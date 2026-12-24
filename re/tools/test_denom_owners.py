@@ -136,6 +136,98 @@ class StatusTests(unittest.TestCase):
         with patch.object(check_status, "rows", changed), self.assertRaisesRegex(SystemExit, "confirmed-std-or-3p"):
             check_status.main()
 
+    def test_all_resolved_bucket_swaps_with_matching_totals_fail(self):
+        """In the current real-missing=0 state, swapping buckets (with or without FDE/global_triage
+        lockstep edits) must still fail per-address reconciliation."""
+        original = check_status.rows
+
+        # 1. Swap only bucket between confirmed-std-or-3p (0x3c03b0) and confirmed-fde-split (0x47b940)
+        def swap_lib_and_split_bucket(name, **opts):
+            data = original(name, **opts)
+            if name == "triage_248_audit":
+                lib = next(r for r in data if r["addr"] == "0x3c03b0")
+                split = next(r for r in data if r["addr"] == "0x47b940")
+                lib["bucket"], split["bucket"] = split["bucket"], lib["bucket"]
+            return data
+
+        with patch.object(check_status, "rows", swap_lib_and_split_bucket), self.assertRaisesRegex(
+            SystemExit, "confirmed-fde-split|confirmed-std-or-3p"
+        ):
+            check_status.main()
+
+        # 2. Swap bucket between confirmed-std-or-3p (0x3c03b0) and confirmed-game-fn (0x4581d0):
+        #    both are real FDE starts (addr == fde_start), so only per-address ledger binding catches it.
+        def swap_lib_and_game_bucket(name, **opts):
+            data = original(name, **opts)
+            if name == "triage_248_audit":
+                lib = next(r for r in data if r["addr"] == "0x3c03b0")
+                game = next(r for r in data if r["addr"] == "0x4581d0")
+                lib["bucket"], game["bucket"] = game["bucket"], lib["bucket"]
+            return data
+
+        with patch.object(check_status, "rows", swap_lib_and_game_bucket), self.assertRaisesRegex(
+            SystemExit, "confirmed-game-fn|confirmed-std-or-3p"
+        ):
+            check_status.main()
+
+        # 3. Synchronized swap in BOTH triage_248_audit AND global_triage (0x3c03b0 <-> 0x4581d0):
+        #    still caught by binding against independent global_triage_entries.tsv.
+        def sync_swap_lib_and_game(name, **opts):
+            data = original(name, **opts)
+            if name == "triage_248_audit":
+                lib = next(r for r in data if r["addr"] == "0x3c03b0")
+                game = next(r for r in data if r["addr"] == "0x4581d0")
+                lib["bucket"], game["bucket"] = game["bucket"], lib["bucket"]
+            elif name == "global_triage":
+                lib = next(r for r in data if r["addr"] == "0x3c03b0")
+                game = next(r for r in data if r["addr"] == "0x4581d0")
+                for col in ("cls", "sub", "layer", "attributed"):
+                    lib[col], game[col] = game[col], lib[col]
+            return data
+
+        with patch.object(check_status, "rows", sync_swap_lib_and_game), self.assertRaisesRegex(
+            SystemExit, "global_triage_entries"
+        ):
+            check_status.main()
+
+        # 4. Synchronized swap in BOTH triage_248_audit AND global_triage (0x3c03b0 <-> 0x47b940):
+        #    still caught by FDE interior/start check and independent audit194_g3_fdesplit.tsv.
+        def sync_swap_lib_and_split(name, **opts):
+            data = original(name, **opts)
+            if name == "triage_248_audit":
+                lib = next(r for r in data if r["addr"] == "0x3c03b0")
+                split = next(r for r in data if r["addr"] == "0x47b940")
+                lib["bucket"], split["bucket"] = split["bucket"], lib["bucket"]
+                # Even if fde_start/fde_end were tampered to appear consistent, g3 ledger still catches it.
+                lib["fde_start"], split["fde_start"] = "0x3c03a0", "0x47b940"
+            elif name == "global_triage":
+                lib = next(r for r in data if r["addr"] == "0x3c03b0")
+                split = next(r for r in data if r["addr"] == "0x47b940")
+                for col in ("cls", "sub", "layer", "attributed"):
+                    lib[col], split[col] = split[col], lib[col]
+            return data
+
+        with patch.object(check_status, "rows", sync_swap_lib_and_split), self.assertRaisesRegex(
+            SystemExit, "audit194_g3_fdesplit"
+        ):
+            check_status.main()
+
+        # 5. Replacing an archived confirmed-std-or-3p row (0x3c03b0) with a non-archive
+        #    L6-unknown-b-std row (0x3b76c0) must fail layer allowlist reconciliation.
+        def replace_with_non_archive_unknown_b(name, **opts):
+            data = original(name, **opts)
+            if name == "triage_248_audit":
+                r = next(x for x in data if x["addr"] == "0x3c03b0")
+                r["addr"] = "0x3b76c0"
+                r["fde_start"] = "0x3b76c0"
+                r["fde_end"] = "0x3b784e"
+            return data
+
+        with patch.object(check_status, "rows", replace_with_non_archive_unknown_b), self.assertRaisesRegex(
+            SystemExit, "未预期终态.*L6-unknown-b-std"
+        ):
+            check_status.main()
+
     def test_f3_subclass_drift_with_same_total_and_exclusions(self):
         original = check_status.rows
 

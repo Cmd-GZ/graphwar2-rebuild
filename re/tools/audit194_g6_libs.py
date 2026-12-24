@@ -8,6 +8,7 @@ import argparse
 import bisect
 import collections
 import difflib
+import hashlib
 import os
 import re
 import struct
@@ -42,14 +43,21 @@ def find_reference():
 
 REF = find_reference()
 LIN = REF / "game" / "libgraphwarrust.so"
+LINUX_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
 MACP = REF / "macos" / "libgraphwarrust-x86_64.dylib"
 MACP_ARM = REF / "macos" / "libgraphwarrust-arm64.dylib"
+
+
+def require(cond, msg=""):
+    if not cond:
+        raise AssertionError(msg)
 
 
 # ----------------------------------------------------------------------------- Linux ELF
 class Elf:
     def __init__(self, path):
         d = self.d = Path(path).read_bytes()
+        require(hashlib.sha256(d).hexdigest() == LINUX_SHA256, "unexpected Linux ELF SHA-256")
         shoff, = struct.unpack_from("<Q", d, 0x28)
         shent, shnum, shstr = struct.unpack_from("<HHH", d, 0x3A)
         raw = [struct.unpack_from("<IIQQQQIIQQ", d, shoff + i * shent) for i in range(shnum)]
@@ -101,7 +109,7 @@ class Elf:
     def fde_body(self, a):
         """Full FDE instruction list without the 0x1000 cap of `body`."""
         rng = self.fde_range(a)
-        assert rng is not None, "missing FDE for %x" % a
+        require(rng is not None, "missing FDE for %x" % a)
         return list(self.md.disasm(self.rd(rng[0], rng[1] - rng[0]), rng[0]))
 
     def panic_loc(self, loc_va):
@@ -347,24 +355,26 @@ class Ctx:
         self.e = Elf(LIN)
         self.m = Mac(MACP)
         self.lab = module_labels()
+        self._pins_for_row = []
 
     def pin(self, lin, mac, sub, minr):
         """Cross-binary single-symbol pin: macOS `mac` must have EXACTLY 1 symbol containing `sub`."""
         nms = self.m.demangle_all(mac)
-        assert len(nms) == 1, "mac %x is %d-way ICF (%s); use pin_icf" % (mac, len(nms), nms)
+        require(len(nms) == 1, "mac %x is %d-way ICF (%s); use pin_icf" % (mac, len(nms), nms))
         nm = nms[0]
-        assert sub in nm, "mac %x is %s, expected %s" % (mac, nm[:80], sub)
+        require(sub in nm, "mac %x is %s, expected %s" % (mac, nm[:80], sub))
         r = ratio([i.mnemonic for i in self.e.body(lin)], self.m.mnems(mac))
-        assert r >= minr, "mac pin %x ratio %.3f < %.2f" % (mac, r, minr)
+        require(r >= minr, "mac pin %x ratio %.3f < %.2f" % (mac, r, minr))
+        self._pins_for_row.append((lin, mac, list(nms)))
         return "mac:%x~%s(r=%.2f)" % (mac, short(nm), r)
 
     def pin_icf(self, lin, mac, subs, minr):
         """Cross-binary ICF pin: exact set of macOS symbols at `mac` matches `subs`."""
         nms = self.m.demangle_all(mac)
-        assert len(nms) == len(subs) and all(any(sub in nm for nm in nms) for sub in subs), \
-            "mac %x icf mismatch: %s vs %s" % (mac, nms, subs)
+        require(len(nms) == len(subs) and all(any(sub in nm for nm in nms) for sub in subs), "mac %x icf mismatch: %s vs %s" % (mac, nms, subs))
         r = ratio([i.mnemonic for i in self.e.body(lin)], self.m.mnems(mac))
-        assert r >= minr, "mac pin %x ratio %.3f < %.2f" % (mac, r, minr)
+        require(r >= minr, "mac pin %x ratio %.3f < %.2f" % (mac, r, minr))
+        self._pins_for_row.append((lin, mac, list(nms)))
         return "mac:%x~%d-way-ICF(%s)(r=%.2f)" % (mac, len(nms), "/".join(subs), r)
 
     def callers_txt(self, a, skip_data=False):
@@ -411,30 +421,30 @@ def has_imm(ins, mnem, val):
 def chk_tls(c, a):
     e = c.e
     b = e.body(a)
-    assert mn(b) == ["push", "mov", "lea", "call", "cmp", "je", "pop", "ret", "mov", "mov", "mov",
-                     "call", "mov", "pop", "ret"], "getter shape differs"
-    assert e.slot_of(b[2]) == TLS_INDEX and e.rela[TLS_INDEX][0] == 16, "tls_index not DTPMOD64"
+    require(mn(b) == ["push", "mov", "lea", "call", "cmp", "je", "pop", "ret", "mov", "mov", "mov",
+                     "call", "mov", "pop", "ret"], "getter shape differs")
+    require(e.slot_of(b[2]) == TLS_INDEX and e.rela[TLS_INDEX][0] == 16, "tls_index not DTPMOD64")
     off = e.u64(TLS_INDEX + 8)
-    assert off == 0x1E0, "tls offset %x" % off
-    assert e.plt(b[3].operands[0].imm) == "__tls_get_addr"
-    assert b[4].op_str == "byte ptr [rax + 0x10], 0" and b[11].op_str == "0x%x" % KEYS_INIT
+    require(off == 0x1E0, "tls offset %x" % off)
+    require(e.plt(b[3].operands[0].imm) == "__tls_get_addr")
+    require(b[4].op_str == "byte ptr [rax + 0x10], 0" and b[11].op_str == "0x%x" % KEYS_INIT)
     init = e.body(KEYS_INIT)
-    assert any(i.mnemonic == "mov" and i.op_str == "byte ptr [rax + 0x10], 1" for i in init), "no state=1"
+    require(any(i.mnemonic == "mov" and i.op_str == "byte ptr [rax + 0x10], 1" for i in init), "no state=1")
     g = [x for x in e.calls(KEYS_INIT) if x.startswith("g:")]
     rk = int(g[0][2:], 16)  # hashmap_random_keys
-    assert e.rd(rk, 1)  # reachable
+    require(e.rd(rk, 1))  # reachable
     inner = [x for x in e.calls(rk) if x.startswith("d:")]
-    assert "p:getrandom" in e.calls(int(inner[0][2:], 16)) or any(
+    require("p:getrandom" in e.calls(int(inner[0][2:], 16)) or any(
         (e.rela.get(e.slot_of(i)) or (0, ""))[1] == "getrandom"
-        for i in e.body(int(inner[0][2:], 16)) if e.slot_of(i)), "no getrandom import"
+        for i in e.body(int(inner[0][2:], 16)) if e.slot_of(i)), "no getrandom import")
     cs = [f for f, k in e.callers(a) if k == "call"]
-    assert cs, "no callers"
+    require(cs, "no callers")
     for f in cs:
         bb = e.body(f)
         k = next(j for j, i in enumerate(bb) if i.mnemonic == "call" and i.op_str == "0x%x" % a)
         win = bb[k + 1:k + 12]
-        assert any(i.mnemonic == "inc" and i.op_str == "qword ptr [rax]" for i in win), "no k0+=1 at %x" % f
-        assert any(i.mnemonic in ("movups", "movdqu") and "[rax]" in i.op_str for i in win)
+        require(any(i.mnemonic == "inc" and i.op_str == "qword ptr [rax]" for i in win), "no k0+=1 at %x" % f)
+        require(any(i.mnemonic in ("movups", "movdqu") and "[rax]" in i.op_str for i in win))
     users = {e.fn_of(x) for x in e.scan()[2][TLS_INDEX]}
     game_copies, gdext_copies = [], []
     for f in sorted(users):
@@ -444,7 +454,7 @@ def chk_tls(c, a):
                 game_copies.append(f)
             elif bb[11].op_str == "0x%x" % KEYS_INIT_GDEXT:
                 gdext_copies.append(f)
-    assert len(game_copies) == 6 and gdext_copies == [0x8D6E70], (game_copies, gdext_copies)
+    require(len(game_copies) == 6 and gdext_copies == [0x8D6E70], (game_copies, gdext_copies))
     return ["15-insn getter: lea tls_index 0x%x(DTPMOD64,dtpoff=0x1e0)+__tls_get_addr, byte[+0x10] init flag, cold 0x%x" % (TLS_INDEX, KEYS_INIT),
             "0x%x stores (k0,k1)+state=1 via hashmap_random_keys(getrandom); callers movups+inc qword[rax] (RandomState::new)" % KEYS_INIT,
             "6 game CGU copies calling 0x%x (+1 gdext copy 0x8d6e70->0x%x = 7 total among %d users)" % (KEYS_INIT, KEYS_INIT_GDEXT, len(users))]
@@ -452,10 +462,10 @@ def chk_tls(c, a):
 
 def chk_sipw(c, a):
     b = c.e.body(a)
-    assert not c.e.calls(a, b), "not a leaf"
+    require(not c.e.calls(a, b), "not a leaf")
     r = rolset(b)
-    assert set(r) == {"0xd", "0x10", "0x20", "0x11", "0x15"}, r
-    assert r["0x20"] == 4 and r["0xd"] == 2 and r["0x10"] == 2 and r["0x11"] == 2 and r["0x15"] == 2
+    require(set(r) == {"0xd", "0x10", "0x20", "0x11", "0x15"}, r)
+    require(r["0x20"] == 4 and r["0xd"] == 2 and r["0x10"] == 2 and r["0x11"] == 2 and r["0x15"] == 2)
     return ["leaf, %d rol: 2 SipRound copies (rot 13,16,32|17,21,32) = 1 c-round per 8-byte block" % sum(r.values())]
 
 
@@ -476,25 +486,24 @@ def chk_hash(c, a, want_sig, key, load_op=None, req_callers=None, exact_callers=
     e = c.e
     b = e.body(a)
     px = [e.slot_of(i) for i in b if i.mnemonic == "pxor" and e.slot_of(i)]
-    assert px[:2] == [s for s, _ in SIP_C], "init constants not loaded"
+    require(px[:2] == [s for s, _ in SIP_C], "init constants not loaded")
     for s, (q0, q1) in SIP_C:
-        assert (e.u64(s), e.u64(s + 8)) == (q0, q1), "constant mismatch @%x" % s
+        require((e.u64(s), e.u64(s + 8)) == (q0, q1), "constant mismatch @%x" % s)
     r = rolset(b)
-    assert all(r[k] == 4 for k in ("0xd", "0x10", "0x11", "0x15")) and r["0x20"] >= 7, r  # 4 SipRounds (1 c + 3 d)
-    assert any(i.mnemonic == "xor" and i.operands[1].type == X86_OP_IMM and i.operands[1].imm == 0xFF for i in b), \
-        "no v2^=0xff finalisation"
-    assert not [x for x in e.calls(a, b) if x != "d:%x" % SIPW], "unexpected callee"
+    require(all(r[k] == 4 for k in ("0xd", "0x10", "0x11", "0x15")) and r["0x20"] >= 7, r)  # 4 SipRounds (1 c + 3 d)
+    require(any(i.mnemonic == "xor" and i.operands[1].type == X86_OP_IMM and i.operands[1].imm == 0xFF for i in b), "no v2^=0xff finalisation")
+    require(not [x for x in e.calls(a, b) if x != "d:%x" % SIPW], "unexpected callee")
     sig = hash_sig(e, b)
-    assert ",".join(sig) == want_sig, "write signature %s != %s" % (",".join(sig), want_sig)
+    require(",".join(sig) == want_sig, "write signature %s != %s" % (",".join(sig), want_sig))
     if load_op is not None:
-        assert any((i.mnemonic + " " + i.op_str) == load_op for i in b[:20]), "missing key load: %s" % load_op
+        require(any((i.mnemonic + " " + i.op_str) == load_op for i in b[:20]), "missing key load: %s" % load_op)
     cfns = sorted({f for f, k in e.callers(a) if k != "data-slot"})
     if req_callers is not None:
-        assert set(req_callers) <= set(cfns), "missing callers %s in %s" % (req_callers, cfns)
+        require(set(req_callers) <= set(cfns), "missing callers %s in %s" % (req_callers, cfns))
     if exact_callers is not None:
-        assert cfns == sorted(exact_callers), "caller set %s != %s" % (cfns, sorted(exact_callers))
+        require(cfns == sorted(exact_callers), "caller set %s != %s" % (cfns, sorted(exact_callers)))
     if min_callers is not None:
-        assert len(cfns) == min_callers, "caller count %d != %d" % (len(cfns), min_callers)
+        require(len(cfns) == min_callers, "caller count %d != %d" % (len(cfns), min_callers))
     facts = ["init consts v0/v1=0x736f6d6570736575/0x6c7967656e657261, v2/v3=0x646f72616e646f6d/0x7465646279746573 "
              "bit-equal to SipHash spec; %d rol, finalisation v2^=0xff then 3 d-rounds (Sip13)" % sum(r.values()),
              "write calls (size of each, *=caller-supplied len): [%s]" % want_sig, "key: " + key]
@@ -528,13 +537,13 @@ def caller_str_args(e, target, ptr_reg="rsi", len_reg="edx"):
 def chk_ser(c, a, extra, want_fields=(), abi=False):
     e = c.e
     b = e.body(a)
-    assert any(i.mnemonic == "cmp" and i.op_str == "byte ptr [rdi + 8], 1" for i in b), "no State::First test"
-    assert has_imm(b, ("mov",), 0x2C) and has_imm(b, ("mov",), 0x3A), "no ',' / ':' tokens"
+    require(any(i.mnemonic == "cmp" and i.op_str == "byte ptr [rdi + 8], 1" for i in b), "no State::First test")
+    require(has_imm(b, ("mov",), 0x2C) and has_imm(b, ("mov",), 0x3A), "no ',' / ':' tokens")
     cl = e.calls(a, b)
-    assert cl.count("d:3bdf00") >= 1 and "d:461100" in cl, cl
+    require(cl.count("d:3bdf00") >= 1 and "d:461100" in cl, cl)
     got_fields = {f for _, f in caller_str_args(e, a, "rsi", "edx")}
     for wf in want_fields:
-        assert wf in got_fields, "missing caller field literal %r in %s" % (wf, sorted(got_fields)[:10])
+        require(wf in got_fields, "missing caller field literal %r in %s" % (wf, sorted(got_fields)[:10]))
     out = ["Compound field writer: tests State::First byte [rdi+8]==1, writes ',' (0x2c) and ':' (0x3a), "
            "key via 0x3bdf00 (format_escaped_str), Vec<u8> grow 0x461100"] + extra(c, a, b, cl)
     if want_fields:
@@ -545,54 +554,54 @@ def chk_ser(c, a, extra, want_fields=(), abi=False):
 
 
 def x_str(c, a, b, cl):
-    assert cl.count("d:3bdf00") == 2, cl
-    assert any(i.address == 0x3CB2B4 and i.mnemonic == "call" and i.op_str == "0x3bdf00" for i in b), "no 2nd 0x3bdf00 at 0x3cb2b4"
+    require(cl.count("d:3bdf00") == 2, cl)
+    require(any(i.address == 0x3CB2B4 and i.mnemonic == "call" and i.op_str == "0x3bdf00" for i in b), "no 2nd 0x3bdf00 at 0x3cb2b4")
     ops = [i.mnemonic + " " + i.op_str for i in b]
-    assert "mov rdx, qword ptr [r14 + 8]" in ops and "mov rcx, qword ptr [r14 + 0x10]" in ops, "missing String ptr/len loads"
+    require("mov rdx, qword ptr [r14 + 8]" in ops and "mov rcx, qword ptr [r14 + 0x10]" in ops, "missing String ptr/len loads")
     return ["value alloc::string::String: loads String.ptr=[r14+8], String.len=[r14+0x10], then 2nd call 0x3bdf00 (format_escaped_str) at 0x3cb2b4"]
 
 
 def x_f64(c, a, b, cl):
     e = c.e
-    assert has_imm(b, ("movabs",), 0x7FFFFFFFFFFFFFFF) and has_imm(b, ("movabs",), 0x7FF0000000000000)
-    assert has_imm(b, ("mov",), 0x6C6C756E) and "g:74eaa0" in cl
+    require(has_imm(b, ("movabs",), 0x7FFFFFFFFFFFFFFF) and has_imm(b, ("movabs",), 0x7FF0000000000000))
+    require(has_imm(b, ("mov",), 0x6C6C756E) and "g:74eaa0" in cl)
     return ["value f64: |x|<inf test (0x7fff.., 0x7ff0..) else 'null'(0x6c6c756e), finite path via 0x74eaa0 = ryu::pretty::format64 "
             + c.pin(0x74EAA0, 0x3D0BF0, "ryu::pretty::format64", 0.85)]
 
 
 def x_opt_str(c, a, b, cl):
-    assert cl.count("d:3bdf00") == 2, cl
-    assert has_imm(b, ("mov",), 0x6C6C756E), "no 'null' arm"
+    require(cl.count("d:3bdf00") == 2, cl)
+    require(has_imm(b, ("mov",), 0x6C6C756E), "no 'null' arm")
     niche = [i for i in b if 0x3CB49D <= i.address <= 0x3CB4A2]
-    assert [i.mnemonic + " " + i.op_str for i in niche] == ["xor eax, eax", "cmp rax, qword ptr [rbx]", "jno 0x3cb4cd"], niche
-    assert any(i.address == 0x3CB4D8 and i.mnemonic == "call" and i.op_str == "0x3bdf00" for i in b), "no 2nd 0x3bdf00 at 0x3cb4d8"
+    require([i.mnemonic + " " + i.op_str for i in niche] == ["xor eax, eax", "cmp rax, qword ptr [rbx]", "jno 0x3cb4cd"], niche)
+    require(any(i.address == 0x3CB4D8 and i.mnemonic == "call" and i.op_str == "0x3bdf00" for i in b), "no 2nd 0x3bdf00 at 0x3cb4d8")
     ops = [i.mnemonic + " " + i.op_str for i in b]
-    assert "mov rdx, qword ptr [rbx + 8]" in ops and "mov rcx, qword ptr [rbx + 0x10]" in ops, "missing Some(String) ptr/len loads"
+    require("mov rdx, qword ptr [rbx + 8]" in ops and "mov rcx, qword ptr [rbx + 0x10]" in ops, "missing Some(String) ptr/len loads")
     return ["value Option<alloc::string::String>: i64::MIN niche test at 0x3cb49d (xor eax,eax; cmp rax,[rbx]; jno 0x3cb4cd), "
             "'null'(0x6c6c756e) on None, Some loads [rbx+8]/[rbx+0x10] and executes 2nd call 0x3bdf00 (format_escaped_str) at 0x3cb4d8"]
 
 
 def x_event(c, a, b, cl):
     t = [x for x in cl if x.startswith("d:504640")]
-    assert t, cl
+    require(t, cl)
     n = len(c.e.calls(0x504640))
-    assert n >= 60, n
+    require(n >= 60, n)
     return ["value tail-jumps (jmp) to 0x504640, a %d-arm variant dispatcher (enum serializer; no mac symbol for the dispatcher itself); "
             "mac matches this Compound body to serialize_entry::<str, GraphwarEvent>" % n]
 
 
 def x_color(c, a, b, cl):
-    assert "d:464c00" in cl
+    require("d:464c00" in cl)
     return ["value tail-jumps to 0x464c00 = " + c.pin(0x464C00, 0x17A980, "GraphwarColor as serde::ser::Serialize", 0.9)]
 
 
 def x_u32(opt):
     def f(c, a, b, cl):
-        assert has_imm(b, ("mov", "cmp"), 0x2710) and has_imm(b, ("mov", "cmp"), 0x5F5E0FF) and \
-            has_imm(b, ("mov", "imul", "movabs"), 0xD1B71759), "no u32 itoa constants"
+        require(has_imm(b, ("mov", "cmp"), 0x2710) and has_imm(b, ("mov", "cmp"), 0x5F5E0FF) and \
+            has_imm(b, ("mov", "imul", "movabs"), 0xD1B71759), "no u32 itoa constants")
         txt = "value u32: itoa constants 10000/99999999/0xd1b71759 + digit-pair table 0x1be37f"
         if opt:
-            assert has_imm(b, ("mov",), 0x6C6C756E)
+            require(has_imm(b, ("mov",), 0x6C6C756E))
             txt = "value Option<u32>: 'null' arm + " + txt[len("value u32: "):]
         return [txt]
     return f
@@ -600,9 +609,9 @@ def x_u32(opt):
 
 def x_effect_type(c, a, b, cl):
     e = c.e
-    assert cl.count("d:3bdf00") == 2, cl
+    require(cl.count("d:3bdf00") == 2, cl)
     base = 0x1BE114
-    assert any(i.mnemonic == "lea" and e.slot_of(i) == base for i in b), "no jump table 0x1be114"
+    require(any(i.mnemonic == "lea" and e.slot_of(i) == base for i in b), "no jump table 0x1be114")
     names = []
     for k in range(4):
         t = base + struct.unpack("<i", e.rd(base + 4 * k, 4))[0]
@@ -619,19 +628,19 @@ def x_effect_type(c, a, b, cl):
                           if y.mnemonic == "mov" and y.op_str.startswith("ecx,"))
                 break
         names.append(e.rd(e.slot_of(lea_i), ln).decode())
-    assert names == EFFECT_NAMES, names
+    require(names == EFFECT_NAMES, names)
     return ["value graphwar_effect_manager::EffectType: 4-entry jump table 0x1be114 -> " + "/".join(names) + " passed to 2nd call 0x3bdf00"]
 
 
 def chk_de_unit(c, a):
     e = c.e
     b = e.body(a)
-    assert has_imm(b, ("movabs",), 0x100002600), "no whitespace mask"
+    require(has_imm(b, ("movabs",), 0x100002600), "no whitespace mask")
     ch = [i.operands[1].imm for i in b if i.mnemonic == "cmp" and i.operands[1].type == X86_OP_IMM]
     for want in (0x6E, 0x75, 0x6C):
-        assert want in ch, "missing %r" % chr(want)
+        require(want in ch, "missing %r" % chr(want))
     cl = e.calls(a, b)
-    assert len(cl) == 4, cl
+    require(len(cl) == 4, cl)
     return ["parse_whitespace (mask 0x100002600) + 'n','u','l','l'; error codes 0x37bd70/0x37ca10/0x37c700",
             "callers: " + c.callers_txt(a)]
 
@@ -639,21 +648,21 @@ def chk_de_unit(c, a):
 def chk_expected(c, a, mac_va=0x195D80):
     e = c.e
     b = e.body(a)
-    assert mn(b) == ["mov", "mov", "mov", "mov", "jmp"] and b[1].op_str == "rax, qword ptr [rdi]" \
-        and b[2].op_str == "rsi, qword ptr [rdi + 8]", "unexpected shape"
-    assert e.calls(a, b) == ["g:74fac0"], e.calls(a, b)
+    require(mn(b) == ["mov", "mov", "mov", "mov", "jmp"] and b[1].op_str == "rax, qword ptr [rdi]" \
+        and b[2].op_str == "rsi, qword ptr [rdi + 8]", "unexpected shape")
+    require(e.calls(a, b) == ["g:74fac0"], e.calls(a, b))
     tb = e.body(0x74FAC0)
-    assert [i.op_str for i in tb[:3]] == ["rax, qword ptr [rsi + 0x18]", "rsi, rdx", "rax"], "vtable thunk differs"
-    assert e.callers(a) == [(0x3E72B0, "lea")], e.callers(a)
+    require([i.op_str for i in tb[:3]] == ["rax, qword ptr [rsi + 0x18]", "rsi, rdx", "rax"], "vtable thunk differs")
+    require(e.callers(a) == [(0x3E72B0, "lea")], e.callers(a))
     cins = e.fde_body(0x3E72B0)
     k = next(j for j, i in enumerate(cins) if i.mnemonic == "lea" and e.slot_of(i) == a)
     p_sl = next(e.slot_of(i) for i in cins[k + 1:k + 6] if i.mnemonic == "lea" and i.op_str.startswith("rdi, [rip"))
-    assert p_sl == 0x1B4407 and b"invalid length " in e.rd(p_sl, 40) and b", expected " in e.rd(p_sl, 40), hex(p_sl)
-    assert c.m.demangle_all(mac_va) == ["<&dyn serde::de::Expected as core::fmt::Display>::fmt"], c.m.demangle_all(mac_va)
-    assert c.m.demangle_all(0x3D1A30) == ["<dyn serde::de::Expected as core::fmt::Display>::fmt"]
+    require(p_sl == 0x1B4407 and b"invalid length " in e.rd(p_sl, 40) and b", expected " in e.rd(p_sl, 40), hex(p_sl))
+    require(c.m.demangle_all(mac_va) == ["<&dyn serde::de::Expected as core::fmt::Display>::fmt"], c.m.demangle_all(mac_va))
+    require(c.m.demangle_all(0x3D1A30) == ["<dyn serde::de::Expected as core::fmt::Display>::fmt"])
     mins = [i.mnemonic + " " + i.op_str for i in c.m.insns(mac_va, 0x20)]
-    assert ["mov rdx, rsi", "mov rax, qword ptr [rdi]", "mov rsi, qword ptr [rdi + 8]", "mov rdi, rax"] == mins[2:6] \
-        and mins[7] == "jmp 0x3d1a30", mins[:8]
+    require(["mov rdx, rsi", "mov rax, qword ptr [rdi]", "mov rsi, qword ptr [rdi + 8]", "mov rdi, rax"] == mins[2:6] \
+        and mins[7] == "jmp 0x3d1a30", mins[:8])
     return ["loads fat ptr [rdi],[rdi+8] -> tail-jmp 0x74fac0 (vtable+0x18 Display thunk)",
             "closed sole ref 0x3e72b0 loads 0x4ffdb0 + 0x1b4407 'invalid length '/', expected '; mac:%x (and twin 0x3d0bd0) -> 0x3d1a30 (refutes false 0x5642a0 ToSocketAddrs)" % mac_va]
 
@@ -663,13 +672,13 @@ def chk_derive_clone(c, a):
     b = e.body(a)
     jt = next(i for i in b if i.mnemonic == "movsxd" and "rax*4" in i.op_str)
     lea = [i for i in b if i.mnemonic == "lea" and e.slot_of(i) == 0x1BF2A0]
-    assert lea, "no jump table 0x1bf2a0"
+    require(lea, "no jump table 0x1bf2a0")
     arms = {0x1BF2A0 + struct.unpack("<i", e.rd(0x1BF2A0 + 4 * k, 4))[0] for k in range(63)}
-    assert all(a <= t < a + len(b) * 8 for t in arms) and len(arms) == 25, len(arms)
+    require(all(a <= t < a + len(b) * 8 for t in arms) and len(arms) == 25, len(arms))
     cl = e.calls(a, b)
-    assert "d:3e8fd0" in cl and "d:3e9050" in cl and cl.count("g:91e260") >= 8
-    assert has_imm(b, ("movabs",), 0x8000000000000000), "no niche xor"
-    assert [f for f, _ in e.callers(0x3E8FD0)] == [a]
+    require("d:3e8fd0" in cl and "d:3e9050" in cl and cl.count("g:91e260") >= 8)
+    require(has_imm(b, ("movabs",), 0x8000000000000000), "no niche xor")
+    require([f for f, _ in e.callers(0x3E8FD0)] == [a])
     return ["niche-tagged first word (xor 0x8000..; default arm 0x3e) -> 63-entry jump table 0x1bf2a0 -> 25 distinct arms; arms clone Strings/Vecs "
             "via 0x3e8fd0/0x3e9050 (both called only from here) and 0x91e260 (alloc+memcpy)",
             "compiler-generated Clone: no hand-written logic in any arm; the repo's src enum carries #[derive(Clone)]",
@@ -679,7 +688,7 @@ def chk_derive_clone(c, a):
 def chk_derive_ser(c, a):
     e = c.e
     b = e.body(a)
-    assert any(i.mnemonic == "movsxd" for i in b)
+    require(any(i.mnemonic == "movsxd" for i in b))
     names = []
     base = 0x1C6350
     for k in range(6):
@@ -696,8 +705,8 @@ def chk_derive_ser(c, a):
                 break
         names.append(e.rd(e.slot_of(j), ln.operands[1].imm).decode())
     cl = e.calls(a, b)
-    assert "d:3bdf00" in cl and "g:74c1b0" in cl, cl
-    assert names == DISC_NAMES, names
+    require("d:3bdf00" in cl and "g:74c1b0" in cl, cl)
+    require(names == DISC_NAMES, names)
     return ["u8 discriminant jump table 0x1c6350 (6 entries) -> variant-name literals " + "/".join(names)
             + " passed to 0x3bdf00 (format_escaped_str)", "serialize_unit_variant shape; "
             + c.pin(a, 0x1619F0, "TimeMode as serde::ser::Serialize", 0.9),
@@ -709,9 +718,9 @@ def chk_godot_getter(cls_expect, mac):
         e = c.e
         b = e.body(a)
         cl = e.calls(a, b)
-        assert len(b) < 60 and cl[1:3] == ["g:8bc210", "g:8a3bf0"], cl
+        require(len(b) < 60 and cl[1:3] == ["g:8bc210", "g:8a3bf0"], cl)
         first = int(cl[0][2:], 16)
-        assert e.class_name(first) == cls_expect, e.class_name(first)
+        require(e.class_name(first) == cls_expect, e.class_name(first))
         return ["body = RawGd<%s>::check_rtti: ClassId 0x%x->\"%s\", 0x8bc210=%s, 0x8a3bf0=%s" % (
                 cls_expect, first, cls_expect, c.pin(0x8BC210, 0x50CEF0, "ClassId>::to_cow_str", 0.8), c.pin(0x8A3BF0, 0x523DE0, "ensure_object_alive", 0.9)),
             c.pin(a, mac, "::%s>>::check_rtti" % cls_expect, 0.9), "callers: " + c.callers_txt(a)]
@@ -722,24 +731,23 @@ def chk_godot_gdext(c, a, kind):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert not [x for x in cl if x.startswith("d:") and int(x[2:], 16) < 0x800000 and int(x[2:], 16) >= 0x37B940], \
-        "calls into game .text: %s" % cl
+    require(not [x for x in cl if x.startswith("d:") and int(x[2:], 16) < 0x800000 and int(x[2:], 16) >= 0x37B940], "calls into game .text: %s" % cl)
     return b, cl
 
 
 def chk_drop_callable(c, a):
     e = c.e
     b, cl = chk_godot_gdext(c, a, "drop")
-    assert len(b) <= 12 and any(i.mnemonic == "jmp" and "[rax + 0xb10]" in i.op_str for i in b)
-    assert cl[0] == "g:8cf3e0", cl  # interface getter
-    assert any(i.mnemonic == "movzx" and i.op_str == "ecx, byte ptr [rax + 0x14f0]" for i in b), "no iface-init flag test"
+    require(len(b) <= 12 and any(i.mnemonic == "jmp" and "[rax + 0xb10]" in i.op_str for i in b))
+    require(cl[0] == "g:8cf3e0", cl)  # interface getter
+    require(any(i.mnemonic == "movzx" and i.op_str == "ecx, byte ptr [rax + 0x14f0]" for i in b), "no iface-init flag test")
     mac_ins = c.m.insns(0x8BD30, 0x35)
-    assert any(i.mnemonic == "jmp" and "[rax + 0xb10]" in i.op_str for i in mac_ins), "mac 0x8bd30 missing [rax+0xb10]"
-    assert any(i.mnemonic == "movzx" and i.op_str == "ecx, byte ptr [rax + 0x14f0]" for i in mac_ins), "mac 0x8bd30 missing +0x14f0"
+    require(any(i.mnemonic == "jmp" and "[rax + 0xb10]" in i.op_str for i in mac_ins), "mac 0x8bd30 missing [rax+0xb10]")
+    require(any(i.mnemonic == "movzx" and i.op_str == "ecx, byte ptr [rax + 0x14f0]" for i in mac_ins), "mac 0x8bd30 missing +0x14f0")
     pin = c.pin(a, 0x8BD30, "drop_glue::<godot_core::builtin::callable::Callable>", 0.65)
     drop_callers = sorted({f for d in CALLABLE_DROPS for f, k in e.callers(d) if k == "call"})
     ctor_callers = sorted({f for f, k in e.callers(CALLABLE_CTOR) if k == "call"})
-    assert len(ctor_callers) == 7 and drop_callers == ctor_callers, (drop_callers, ctor_callers)
+    require(len(ctor_callers) == 7 and drop_callers == ctor_callers, (drop_callers, ctor_callers))
     return ["gdext Callable drop glue: GOT 0x9ba6a8, [iface+0x14f0], tail-jmp [rax+0xb10]",
             pin + " (mac 0x8bd30 matches +0x14f0/+0xb10); 3 CGU copies cover exact 7 callers of #061 0x4362f0",
             "callers: " + c.callers_txt(a)]
@@ -751,17 +759,17 @@ def chk_drop_game(name, mac, minr, vt_slot, vt_loader, init_fn, cls_lit, reg_fn,
         b = e.body(a)
         cl = e.calls(a, b)
         txt = c.pin(a, mac, "drop_glue::<graphwarrust::" + name, minr)
-        assert [i for i in b if i.mnemonic == "dec" and i.op_str.startswith("qword ptr [rax]")] or name.startswith("entity_drawer"), "no Rc dec"
-        assert "g:528070" in cl, "no dealloc (__rust_dealloc slot)"
+        require([i for i in b if i.mnemonic == "dec" and i.op_str.startswith("qword ptr [rax]")] or name.startswith("entity_drawer"), "no Rc dec")
+        require("g:528070" in cl, "no dealloc (__rust_dealloc slot)")
         # Connected Linux proof from `a`: a <- vt_slot[0] (sz=0x110,al=8) <- lea in vt_loader <- sole call in init_fn (cls_lit)
-        assert e.rela.get(vt_slot) == (8, "", a) and (e.u64(vt_slot + 8), e.u64(vt_slot + 16)) == (0x110, 8), hex(vt_slot)
+        require(e.rela.get(vt_slot) == (8, "", a) and (e.u64(vt_slot + 8), e.u64(vt_slot + 16)) == (0x110, 8), hex(vt_slot))
         _, _, lea, _ = e.scan()
-        assert vt_loader in {e.fn_of(x) for x in lea.get(vt_slot, [])}, hex(vt_loader)
-        assert [fn for fn, k in e.callers(vt_loader) if k == "call"] == [init_fn], e.callers(vt_loader)
-        assert any(i.mnemonic == "lea" and e.slot_of(i) and e.slot_of(i) not in e.rela
-                   and cls_lit.encode() in e.rd(e.slot_of(i), len(cls_lit) + 8) for i in e.fde_body(init_fn)), "missing %s" % cls_lit
-        assert any(i.mnemonic == "lea" and e.slot_of(i) in e.rela and e.rela[e.slot_of(i)][0] == 8
-                   and src_file.encode() in e.rd(e.rela[e.slot_of(i)][2], len(src_file) + 4) for i in e.fde_body(reg_fn)), "missing %s" % src_file
+        require(vt_loader in {e.fn_of(x) for x in lea.get(vt_slot, [])}, hex(vt_loader))
+        require([fn for fn, k in e.callers(vt_loader) if k == "call"] == [init_fn], e.callers(vt_loader))
+        require(any(i.mnemonic == "lea" and e.slot_of(i) and e.slot_of(i) not in e.rela
+                   and cls_lit.encode() in e.rd(e.slot_of(i), len(cls_lit) + 8) for i in e.fde_body(init_fn)), "missing %s" % cls_lit)
+        require(any(i.mnemonic == "lea" and e.slot_of(i) in e.rela and e.rela[e.slot_of(i)][0] == 8
+                   and src_file.encode() in e.rd(e.rela[e.slot_of(i)][2], len(src_file) + 4) for i in e.fde_body(reg_fn)), "missing %s" % src_file)
         return ["compiler drop glue of game struct, connected Linux chain: vt 0x%x[0]==0x%x (sz=0x110) -> loader 0x%x -> sole caller init 0x%x ('%s'), reg 0x%x ('%s') (%s)" % (
                     vt_slot, a, vt_loader, init_fn, cls_lit, reg_fn, src_file, c.callers_txt(a)), txt,
                 "reclassified from the brief's godot-core family: the macOS symbol is core::ptr::drop_glue::<%s>, not InstanceStorage<T>" % name]
@@ -772,9 +780,9 @@ def chk_connect(c, a):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert "g:9ba730" not in cl and len([x for x in cl if x.startswith("g:")]) >= 4
+    require("g:9ba730" not in cl and len([x for x in cl if x.startswith("g:")]) >= 4)
     ops = " ".join(i.op_str for i in b)
-    assert "r8" not in ops.split("mov rbx, rcx")[0], "5th arg used (connect_flags)"
+    require("r8" not in ops.split("mov rbx, rcx")[0], "5th arg used (connect_flags)")
     return ["4 args (self,&str ptr,len,Callable) -> Object::connect (no flags in r8; connect_flags would take a 5th arg), builds StringName via iface +0x1220, destroys via +0x1228",
             c.pin(a, 0x59630, "Object>::connect::<&str>", 0.85), "callers: " + c.callers_txt(a)]
 
@@ -782,12 +790,12 @@ def chk_connect(c, a):
 def chk_gd_call_method(c, a):
     e = c.e
     cl = e.calls(a)
-    assert len(cl) >= 5
+    require(len(cl) >= 5)
     cfns = sorted({f for f, k in e.callers(a) if k == "call"})
-    assert cfns == [0x3A2E10, 0x4B4130, 0x4B7A70, 0x4CF670, 0x4E3F20, 0x4E6480, 0x4FD1B0], cfns
+    require(cfns == [0x3A2E10, 0x4B4130, 0x4B7A70, 0x4CF670, 0x4E3F20, 0x4E6480, 0x4FD1B0], cfns)
     methods = {s for _, s in caller_str_args(e, a, "rdx", "ecx")}
     want_m = {"pressed", "button_up", "button_down", "on_resized", "on_text_change", "on_text_submitted", "request_permissions_result"}
-    assert want_m <= methods, methods
+    require(want_m <= methods, methods)
     return ["4-way LLVM ICF Callable::from_object_method::<Control/Button/Node/LineEdit, &str>: closed 7 Linux callers pass methods %s" % ",".join(sorted(want_m)),
             c.pin_icf(a, 0xE9560, ["Control, &str", "Button, &str", "Node, &str", "LineEdit, &str"], 0.9),
             "callers: " + c.callers_txt(a)]
@@ -800,8 +808,8 @@ def chk_inherits(c, a):
     for i in b:
         if i.mnemonic == "call" and e.slot_of(i):
             names.append(e.rela[e.slot_of(i)][2])
-    assert [e.class_name(x) for x in sorted(set(names))] == sorted(["CanvasItem", "Node", "Object"]) or \
-        sorted(e.class_name(x) for x in set(names)) == ["CanvasItem", "Node", "Object"]
+    require([e.class_name(x) for x in sorted(set(names))] == sorted(["CanvasItem", "Node", "Object"]) or \
+        sorted(e.class_name(x) for x in set(names)) == ["CanvasItem", "Node", "Object"])
     return ["ClassId getters resolve to \"CanvasItem\", \"Node\", \"Object\" (parent chain walk)", c.pin(a, 0x17AFB0, "CanvasItem as godot_core::obj::traits::GodotClass>::inherits", 0.9),
             "callers: " + c.callers_txt(a)]
 
@@ -809,9 +817,9 @@ def chk_inherits(c, a):
 def chk_thunk(c, a, tgt, mac, sub, minr, what):
     e = c.e
     b = e.body(a)
-    assert mn(b) == ["mov", "jmp"] and b[0].op_str == "rdi, qword ptr [rdi]", "not a deref thunk"
+    require(mn(b) == ["mov", "jmp"] and b[0].op_str == "rdi, qword ptr [rdi]", "not a deref thunk")
     t = e.calls(a, b)
-    assert t == ["g:%x" % tgt], t
+    require(t == ["g:%x" % tgt], t)
     return ["%s: mov rdi,[rdi]; jmp GOT->0x%x" % (what, tgt), "target " + c.pin(tgt, mac, sub, minr),
             "refs: " + c.callers_txt(a)]
 
@@ -819,11 +827,11 @@ def chk_thunk(c, a, tgt, mac, sub, minr, what):
 def chk_bindmut_noop(c, a):
     e = c.e
     b = e.body(a)
-    assert [i.op_str for i in b] == ["eax, eax", ""] and mn(b) == ["xor", "ret"]
+    require([i.op_str for i in b] == ["eax, eax", ""] and mn(b) == ["xor", "ret"])
     refs = sorted({f for f, k in e.callers(a) if k == "lea"})
-    assert len(refs) == 15 and all(f % 16 == 0 for f in refs)
+    require(len(refs) == 15 and all(f % 16 == 0 for f in refs))
     bind = [e.body(f) for f in refs]
-    assert all(len(x) == len(bind[0]) for x in bind), "non-uniform glue"
+    require(all(len(x) == len(bind[0]) for x in bind), "non-uniform glue")
     n_bind = n_bind_mut = 0
     for f, ins in zip(refs, bind):
         texts = []
@@ -838,15 +846,15 @@ def chk_bindmut_noop(c, a):
             n_bind_mut += 1
         elif any("Gd<T>::bind() failed" in t for t in texts):
             n_bind += 1
-    assert n_bind == 3 and n_bind_mut == 12, (n_bind, n_bind_mut)
+    require(n_bind == 3 and n_bind_mut == 12, (n_bind, n_bind_mut))
     mac_ins = c.m.insns(0x104900, 0x60)
     ins34 = next(i for i in mac_ins if i.address == 0x104934)
-    assert ins34.mnemonic == "lea" and "rip" in ins34.op_str, ins34
+    require(ins34.mnemonic == "lea" and "rip" in ins34.op_str, ins34)
     s = ins34.op_str[ins34.op_str.index("rip") + 3:].split("]")[0].replace(" ", "")
     mac_tgt = ins34.address + ins34.size + (int(s, 16) if s[0] == "+" else -int(s[1:], 16))
     mac_nms = c.m.demangle_all(mac_tgt)
     want = "<&godot_core::storage::borrow_info_noop::DebugBorrowTracker as core::fmt::Display>::fmt"
-    assert want in mac_nms, (hex(mac_tgt), mac_nms)
+    require(want in mac_nms, (hex(mac_tgt), mac_nms))
     return ["3-byte `xor eax,eax; ret` (core::fmt::Result Ok(())), lea-referenced by 15 uniform panic helpers 0x497520..0x498240 (stride 0xf0): 3 bind_failed + 12 bind_mut_failed",
             "caller match " + c.pin(0x497520, 0x104900, "godot_core::storage::bind_mut_failed", 0.9),
             "macOS 0x104900 at 0x104934 loads 0x%x = %s (fmt::Display on release ZST DebugBorrowTracker)" % (mac_tgt, want)]
@@ -856,8 +864,8 @@ def chk_classmethodinfo(c, a):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert not any(x.startswith("d:") and int(x[2:], 16) >= 0x37B940 and int(x[2:], 16) < 0x8A0000 and x[2:] not in ("502400", "502640", "502520", "3c9d10") for x in cl), cl
-    assert any(i.mnemonic == "call" and "[rax + 0x1228]" in i.op_str for i in b)
+    require(not any(x.startswith("d:") and int(x[2:], 16) >= 0x37B940 and int(x[2:], 16) < 0x8A0000 and x[2:] not in ("502400", "502640", "502520", "3c9d10") for x in cl), cl)
+    require(any(i.mnemonic == "call" and "[rax + 0x1228]" in i.op_str for i in b))
     return ["body is pure drop glue (iface +0x1228 StringName destroy, Vec<0x38>/Vec<0x18> element drops, dealloc); it does NOT call register_extension_class_method",
             c.pin(a, 0x1345E0, "drop_glue::<godot_core::registry::method::ClassMethodInfo>", 0.9),
             "callers (class registration fns): " + c.callers_txt(a)]
@@ -868,8 +876,8 @@ def chk_string_add(c, a, mac):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert cl.count("d:461100") == 1 and "g:528070" in cl
-    assert any(i.mnemonic == "sub" or i.mnemonic == "cmp" for i in b)
+    require(cl.count("d:461100") == 1 and "g:528070" in cl)
+    require(any(i.mnemonic == "sub" or i.mnemonic == "cmp" for i in b))
     return ["rdi=sret String, rsi=String, rdx/rcx=&str: if cap-len<n -> 0x461100 reserve, memcpy, move to sret; cleanup deallocates",
             c.pin(a, mac, "String as core::ops::arith::Add<&str>>::add", 0.85), "callers: " + c.callers_txt(a)]
 
@@ -878,13 +886,13 @@ def chk_collect(c, a):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert "d:461100" in cl and cl.count("g:528070") >= 2
+    require("d:461100" in cl and cl.count("g:528070") >= 2)
     ops = [i.mnemonic + " " + i.op_str for i in b]
-    assert "shr r12, 5" in ops and "mov r8d, 0x20" in ops and "mov ecx, 4" in ops, "SocketAddr 32B/align-4 layout mismatch"
+    require("shr r12, 5" in ops and "mov r8d, 0x20" in ops and "mov ecx, 4" in ops, "SocketAddr 32B/align-4 layout mismatch")
     cfns = sorted({f for f, k in e.callers(a) if k != "data-slot"})
-    assert cfns == [0x44DD60], cfns
+    require(cfns == [0x44DD60], cfns)
     locs = set(e.fn_locs(0x44DD60).values())
-    assert ("src/graphwar_logger.rs", 44, 64) in locs and "g:90e360" in e.calls(0x44DD60), locs
+    require(("src/graphwar_logger.rs", 44, 64) in locs and "g:90e360" in e.calls(0x44DD60), locs)
     return ["in-place Vec<SocketAddr> collect: stride 32 (shr r12,5; mov r8d,0x20), align 4 (mov ecx,4), sole caller 0x44dd60 (src/graphwar_logger.rs:44:64 calling ToSocketAddrs 0x90e360)",
             c.pin(a, 0xE8370, "SpecFromIter<core::net::socket_addr::SocketAddr", 0.9), "callers: " + c.callers_txt(a)]
 
@@ -893,21 +901,21 @@ def chk_extend(c, a, mac_va=0xE24F0):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert sorted(cl) == ["d:461100", "p:memcpy"], cl
+    require(sorted(cl) == ["d:461100", "p:memcpy"], cl)
     ops = [i.mnemonic + " " + i.op_str for i in b]
-    assert "mov ecx, 1" in ops and "mov r8d, 1" in ops, "elem size/align not 1"
-    assert any(o.startswith("mov qword ptr [r14 + 0x10], r15") for o in ops) and any(o.startswith("sub rax, r15") for o in ops)
+    require("mov ecx, 1" in ops and "mov r8d, 1" in ops, "elem size/align not 1")
+    require(any(o.startswith("mov qword ptr [r14 + 0x10], r15") for o in ops) and any(o.startswith("sub rax, r15") for o in ops))
     # ABI proof distinguishing Vec<u8>::extend_from_slice (returns ()) from <Vec<u8> as io::Write>::write_all (sets xor eax,eax before ret)
     ret_idx = next(k for k, i in enumerate(b) if i.mnemonic == "ret")
-    assert not any(i.mnemonic == "xor" and i.op_str == "eax, eax" for i in b[max(0, ret_idx - 8):ret_idx]), "unexpected io::Result Ok(()) tag"
+    require(not any(i.mnemonic == "xor" and i.op_str == "eax, eax" for i in b[max(0, ret_idx - 8):ret_idx]), "unexpected io::Result Ok(()) tag")
     mac_ins = list(c.m.md.disasm(c.m.d[mac_va:mac_va + 0x80], mac_va))
     mret = next(k for k, i in enumerate(mac_ins) if i.mnemonic == "ret")
-    assert not any(i.mnemonic == "xor" and i.op_str == "eax, eax" for i in mac_ins[max(0, mret - 8):mret]), "mac candidate returns io::Result (write_all ABI)"
+    require(not any(i.mnemonic == "xor" and i.op_str == "eax, eax" for i in mac_ins[max(0, mret - 8):mret]), "mac candidate returns io::Result (write_all ABI)")
     # Closed 5-caller serde_json proof: all 9 sites across 5 callers pass b"}" (len=1)
     cfns = sorted({f for f, k in e.callers(a) if k != "data-slot"})
-    assert cfns == [0x5060D0, 0x50C450, 0x50D760, 0x50EB20, 0x50F990], cfns
+    require(cfns == [0x5060D0, 0x50C450, 0x50D760, 0x50EB20, 0x50F990], cfns)
     args = caller_str_args(e, a, "rsi", "edx")
-    assert len(args) == 9 and all(lit == "}" for _, lit in args), args
+    require(len(args) == 9 and all(lit == "}" for _, lit in args), args)
     return ["Vec{cap,ptr,len}: reserve 0x461100(1,1), memcpy, len+=n; returns () (no xor eax,eax, refuting write_all mac 0x564230)",
             "closed 5-caller/9-site serde_json proof: all 9 pass b\"}\" (0x1c4eb7, len=1)",
             c.pin(a, mac_va, "<alloc::vec::Vec<u8>>::extend_from_slice", 0.94),
@@ -918,11 +926,11 @@ def chk_from_iter_char(c, a):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert cl.count("d:461100") >= 2
+    require(cl.count("d:461100") >= 2)
     for v in (0x80, 0x800, 0x10000):
-        assert any(i.mnemonic == "cmp" and i.operands[1].type == X86_OP_IMM and i.operands[1].imm == v for i in b), hex(v)
+        require(any(i.mnemonic == "cmp" and i.operands[1].type == X86_OP_IMM and i.operands[1].imm == v for i in b), hex(v))
     for v in (0xC0, 0xE0, 0xF0, 0x110000):
-        assert any(i.operands and len(i.operands) == 2 and i.operands[1].type == X86_OP_IMM and i.operands[1].imm & 0xFFFFFFFF == v for i in b), hex(v)
+        require(any(i.operands and len(i.operands) == 2 and i.operands[1].type == X86_OP_IMM and i.operands[1].imm & 0xFFFFFFFF == v for i in b), hex(v))
     return ["UTF-8 encoder loop (cmp 0x80/0x800/0x10000 thresholds, continuation bytes) growing a String via 0x461100; iterator state "
             "(start,end,skip,take) in rsi+0..0x20 => String::from_iter::<Take<Skip<Chars>>>",
             "mac inlines it into GraphwarFunctionInput::substr (r=0.52, name not pinned)", "callers: " + c.callers_txt(a)]
@@ -931,7 +939,7 @@ def chk_from_iter_char(c, a):
 def chk_finish_grow(c, a):
     e = c.e
     cl = e.calls(a)
-    assert cl.count("g:528080") == 1 and "g:528060" in cl and "g:5280a0" in cl, cl
+    require(cl.count("g:528080") == 1 and "g:528060" in cl and "g:5280a0" in cl, cl)
     return ["cap!=0 -> realloc slot 0x528080 else (0x5280a0 + alloc 0x528060); Layout-error niche 0x8000000000000000",
             c.pin(a, 0x5B0AB0, "RawVecInner>::finish_grow", 0.9), "callers: " + c.callers_txt(a)]
 
@@ -939,7 +947,7 @@ def chk_finish_grow(c, a):
 def chk_reserve(c, a):
     e = c.e
     cl = e.calls(a)
-    assert "d:460fa0" in cl and "g:91dd8c" in cl
+    require("d:460fa0" in cl and "g:91dd8c" in cl)
     return ["max(2*cap, needed, min_non_zero_cap) then 0x460fa0 finish_grow; capacity_overflow slot 0x91dd8c",
             c.pin(a, 0x5AA430, "RawVecInner<_>>::reserve::do_reserve_and_handle", 0.9), "callers: " + c.callers_txt(a)]
 
@@ -948,9 +956,9 @@ def chk_pushback(c, a):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert cl[0] == "g:5097f0", cl
-    assert any(i.mnemonic == "lea" and "rax*9" in i.op_str.replace(" ", "") or "rax + rax*8" in i.op_str for i in b), "stride"
-    assert "d:5093f0" in cl
+    require(cl[0] == "g:5097f0", cl)
+    require(any(i.mnemonic == "lea" and "rax*9" in i.op_str.replace(" ", "") or "rax + rax*8" in i.op_str for i in b), "stride")
+    require("d:5093f0" in cl)
     return ["ring-buffer push_back, element stride 72 (lea idx*9 *8), full -> grow via GOT 0x9baee8 -> 0x5097f0, unwind drops the item with 0x5093f0",
             "0x5093f0 = " + c.pin(0x5093F0, 0xDC110, "drop_glue::<graphwarrust::graphwar_event::GraphwarEvent>", 0.85),
             "grow target 0x5097f0 = " + c.pin(0x5097F0, 0x10EDB0, "VecDeque<graphwarrust::graphwar_event::GraphwarEvent>>::grow", 0.9),
@@ -960,13 +968,13 @@ def chk_pushback(c, a):
 def chk_display_string(c, a):
     e = c.e
     b = e.body(a)
-    assert [i.op_str for i in b[:4]] == ["rdx, rsi", "rax, qword ptr [rdi + 8]", "rsi, qword ptr [rdi + 0x10]", "rdi, rax"]
-    assert e.calls(a, b) == ["g:92f250"] and e.calls(0x92F250) == ["g:9240f0"]
-    assert e.callers(a) == [(0x515590, "lea")], e.callers(a)
+    require([i.op_str for i in b[:4]] == ["rdx, rsi", "rax, qword ptr [rdi + 8]", "rsi, qword ptr [rdi + 0x10]", "rdi, rax"])
+    require(e.calls(a, b) == ["g:92f250"] and e.calls(0x92F250) == ["g:9240f0"])
+    require(e.callers(a) == [(0x515590, "lea")], e.callers(a))
     cins = e.fde_body(0x515590)
     k = next(j for j, i in enumerate(cins) if i.mnemonic == "lea" and e.slot_of(i) == a)
     f_sl = next(e.slot_of(i) for i in cins[k + 1:k + 5] if i.mnemonic == "lea" and i.op_str.startswith("rdi, [rip"))
-    assert f_sl == 0x1AD54B and b"src/graphwar_backend.rs:142" in e.rd(f_sl, 48), hex(f_sl)
+    require(f_sl == 0x1AD54B and b"src/graphwar_backend.rs:142" in e.rd(f_sl, 48), hex(f_sl))
     return ["String layout (cap,ptr,len): ptr=[rdi+8], len=[rdi+0x10], f=rdx -> tail jmp 0x92f250 -> jmp 0x9240f0; closed sole ref GraphwarBackend::start_client_to_local_server 0x515590 (adjacent fmt piece 0x1ad54b 'src/graphwar_backend.rs:142')",
             "0x9240f0 = " + c.pin(0x9240F0, 0x576EF0, "core::fmt::Formatter>::pad", 0.85) + " (str Display = Formatter::pad)",
             "refs: " + c.callers_txt(a)]
@@ -976,17 +984,17 @@ def chk_debug_option(c, a):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert "g:923430" in cl and "g:9245a0" in cl, cl
-    assert e.rd(0x1BA2B0, 4) == b"Some" and e.rd(0x1BAFF4, 4) == b"None"
-    assert e.rela[0x953168][2] == a, "missing vtable slot 0x953168"
+    require("g:923430" in cl and "g:9245a0" in cl, cl)
+    require(e.rd(0x1BA2B0, 4) == b"Some" and e.rd(0x1BAFF4, 4) == b"None")
+    require(e.rela[0x953168][2] == a, "missing vtable slot 0x953168")
     _, _, lea, _ = e.scan()
     vt_refs = [(ad, e.fn_of(ad)) for ad in lea.get(0x953150, [])]
-    assert vt_refs == [(0x3D0A06, 0x3D09F0)], vt_refs
+    require(vt_refs == [(0x3D0A06, 0x3D09F0)], vt_refs)
     u8_ins = e.body(0x3D09F0)
     u8_strs = b"".join(e.rd(e.slot_of(i), 16) for i in u8_ins
                        if i.mnemonic == "lea" and e.slot_of(i) and e.slot_of(i) not in e.rela)
     for tok in (b"Utf8Error", b"valid_up_to", b"error_len"):
-        assert tok in u8_strs, tok
+        require(tok in u8_strs, tok)
     return ["<&Option<u8> as Debug>::fmt: derefs, tests niche tag, writes \"None\" (0x1baff4) or debug_tuple(\"Some\", &u8) (0x1ba2b0)",
             "sole vtable 0x953150 (slot 0x953168) is referenced at 0x3d0a06 inside 0x3d09f0 (<core::str::error::Utf8Error as Debug>::fmt: Utf8Error/valid_up_to/error_len), where error_len is Option<u8>",
             c.pin(a, 0x519AC0, "<&core::option::Option<u8> as core::fmt::Debug>::fmt", 0.8),
@@ -998,10 +1006,10 @@ def chk_each_addr(kind, mac):
         e = c.e
         b = e.body(a)
         cl = e.calls(a, b)
-        assert "g:90ae60" in cl and any(x in cl for x in ("g:90e360", "g:90d8c0")), cl
+        require("g:90ae60" in cl and any(x in cl for x in ("g:90e360", "g:90d8c0")), cl)
         inner = e.calls(0x90AE60)
-        assert [x for x in inner if x.startswith("p:")][:6] == ["p:socket", "p:setsockopt", "p:socket", "p:setsockopt", "p:bind", "p:listen"] or \
-            {"p:socket", "p:setsockopt", "p:bind", "p:listen"} <= set(inner), inner
+        require([x for x in inner if x.startswith("p:")][:6] == ["p:socket", "p:setsockopt", "p:socket", "p:setsockopt", "p:bind", "p:listen"] or \
+            {"p:socket", "p:setsockopt", "p:bind", "p:listen"} <= set(inner), inner)
         return ["resolver (%s) then loop calling 0x90ae60 = TcpListener::bind::inner (imports socket,setsockopt,bind,listen); "
                 "last error kept, drops io::Error via 0x3b8a90" % ("0x90e360 thunk->0x90d8c0" if kind == "String" else "0x90d8c0"),
                 "lead claim UdpSocket::bind is REFUTED for this row: the inner bind issues listen()",
@@ -1014,10 +1022,10 @@ def chk_quicksort(c, a):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert "d:4603f0" in cl and "d:41ae60" in cl, cl
+    require("d:4603f0" in cl and "d:41ae60" in cl, cl)
     # Verify 32-bit unsigned comparison (cmp dword [r12], edx; jb) — excludes signed i32 (jl/jge)
-    assert any(i.mnemonic == "cmp" and i.op_str == "dword ptr [r12], edx" for i in b) and any(i.mnemonic == "jb" for i in b), "missing unsigned u32 cmp/jb"
-    assert not any(i.mnemonic in ("jl", "jge", "jg", "jle") for i in b), "unexpected signed comparison"
+    require(any(i.mnemonic == "cmp" and i.op_str == "dword ptr [r12], edx" for i in b) and any(i.mnemonic == "jb" for i in b), "missing unsigned u32 cmp/jb")
+    require(not any(i.mnemonic in ("jl", "jge", "jg", "jle") for i in b), "unexpected signed comparison")
     return ["recursive pdqsort over unsigned 32-bit u32 (`cmp dword [r12], edx; jb`, 0 signed branches); pivot 0x4603f0 = "
             + c.pin(0x4603F0, 0x17A690, "pivot::median3_rec::<u32", 0.9)
             + "; small-sort 0x41ae60 = " + c.pin(0x41AE60, 0x2C850, "smallsort::small_sort_network::<u32", 0.9),
@@ -1028,57 +1036,57 @@ def chk_assert_failed(c, a, mac_va=0x594A45, mac_arm_va=0x4C9F7C):
     e = c.e
     b = e.body(a)
     cl = e.calls(a, b)
-    assert cl == ["g:925535"], cl
-    assert a in e.starts and e.fde_range(a) == (0x4AF928, 0x4AF95B), (a in e.starts, e.fde_range(a))
-    assert e.rela[0x9BBFD8][2] == a, "missing GOT slot 0x9bbfd8"
+    require(cl == ["g:925535"], cl)
+    require(a in e.starts and e.fde_range(a) == (0x4AF928, 0x4AF95B), (a in e.starts, e.fde_range(a)))
+    require(e.rela[0x9BBFD8][2] == a, "missing GOT slot 0x9bbfd8")
     _, gotref, _, _ = e.scan()
     gcalls = sorted((ad, e.fn_of(ad)) for ad, m in gotref.get(0x9BBFD8, []) if m == "call")
-    assert gcalls == [(0x4B02C2, 0x4AFC10), (0x4B0A6F, 0x4B03C0)], gcalls
+    require(gcalls == [(0x4B02C2, 0x4AFC10), (0x4B0A6F, 0x4B03C0)], gcalls)
     # 1. Verify Linux call-site panic::Location -> openh264-0.6.1/src/formats/yuv.rs:122:9 & rgb.rs:178/179
     loc_yuv = e.panic_loc(0x95E0F0)
-    assert loc_yuv and loc_yuv[0].endswith("openh264-0.6.1/src/formats/yuv.rs") and loc_yuv[1:] == (122, 9), loc_yuv
+    require(loc_yuv and loc_yuv[0].endswith("openh264-0.6.1/src/formats/yuv.rs") and loc_yuv[1:] == (122, 9), loc_yuv)
     loc_rgba = e.panic_loc(0x95E0D8)
     loc_rgb = e.panic_loc(0x95E0C0)
-    assert loc_rgba and loc_rgba[0].endswith("openh264-0.6.1/src/formats/rgb.rs") and loc_rgba[1:] == (179, 1), loc_rgba
-    assert loc_rgb and loc_rgb[0].endswith("openh264-0.6.1/src/formats/rgb.rs") and loc_rgb[1:] == (178, 1), loc_rgb
+    require(loc_rgba and loc_rgba[0].endswith("openh264-0.6.1/src/formats/rgb.rs") and loc_rgba[1:] == (179, 1), loc_rgba)
+    require(loc_rgb and loc_rgb[0].endswith("openh264-0.6.1/src/formats/rgb.rs") and loc_rgb[1:] == (178, 1), loc_rgb)
     for call_ad, caller_fn, want_rgb_loc in ((0x4B02C2, 0x4AFC10, 0x95E0D8), (0x4B0A6F, 0x4B03C0, 0x95E0C0)):
         cins = e.fde_body(caller_fn)
         ci = next(k for k, i in enumerate(cins) if i.address == call_ad)
         win = cins[max(0, ci - 10):ci]
-        assert any(i.mnemonic == "lea" and i.op_str.startswith("r9, [rip") and e.slot_of(i) == 0x95E0F0 for i in win), hex(call_ad)
-        assert any(i.mnemonic == "lea" and "rsi, [rsp + 0xb8]" in i.op_str for i in win) \
-            and any(i.mnemonic == "lea" and "rdx, [rsp + 0xc8]" in i.op_str for i in win), "expected 16B (usize,usize) stack args"
-        assert want_rgb_loc in e.fn_locs(caller_fn), hex(caller_fn)
+        require(any(i.mnemonic == "lea" and i.op_str.startswith("r9, [rip") and e.slot_of(i) == 0x95E0F0 for i in win), hex(call_ad))
+        require(any(i.mnemonic == "lea" and "rsi, [rsp + 0xb8]" in i.op_str for i in win) \
+            and any(i.mnemonic == "lea" and "rdx, [rsp + 0xc8]" in i.op_str for i in win), "expected 16B (usize,usize) stack args")
+        require(want_rgb_loc in e.fn_locs(caller_fn), hex(caller_fn))
     # 2. Verify Debug vtable 0x95e088 {drop:0, size:8 (ptr word size of &(usize,usize)!), align:8, fmt:0x43ad70}
-    assert any(i.mnemonic == "lea" and i.op_str.startswith("rdx, [rip") and e.slot_of(i) == 0x95E088 for i in b), "no Debug vtable arg"
-    assert (e.u64(0x95E088), e.u64(0x95E090), e.u64(0x95E098), e.rela[0x95E0A0][2]) == (0, 8, 8, 0x43AD70), "vtable 0x95e088 mismatch"
+    require(any(i.mnemonic == "lea" and i.op_str.startswith("rdx, [rip") and e.slot_of(i) == 0x95E088 for i in b), "no Debug vtable arg")
+    require((e.u64(0x95E088), e.u64(0x95E090), e.u64(0x95E098), e.rela[0x95E0A0][2]) == (0, 8, 8, 0x43AD70), "vtable 0x95e088 mismatch")
     fmt_ins = e.body(0x43AD70)
-    assert any(i.mnemonic == "mov" and i.op_str == "r14, qword ptr [rdi]" for i in fmt_ins), "0x43ad70 missing &(usize,usize) deref"
-    assert any(i.mnemonic == "lea" and e.slot_of(i) == 0x955AF8 for i in fmt_ins), "0x43ad70 missing inner &usize vtable 0x955af8"
-    assert sum(1 for i in fmt_ins if i.mnemonic == "call" and i.op_str == "r15") == 2, "0x43ad70 must emit 2 DebugTuple::field calls"
-    assert any(e.slot_of(i) == 0x9BB9C8 and e.rela[0x9BB9C8][2] == 0x921600 for i in fmt_ins) \
-        and e.calls(0x43AD70, fmt_ins) == ["g:922a10", "g:921730"], "0x43ad70 debug_tuple/field/finish mismatch"
-    assert (e.u64(0x955AF8), e.u64(0x955B00), e.u64(0x955B08), e.rela[0x955B10][2]) == (0, 8, 8, 0x43ACF0), "inner &usize vtable 0x955af8"
+    require(any(i.mnemonic == "mov" and i.op_str == "r14, qword ptr [rdi]" for i in fmt_ins), "0x43ad70 missing &(usize,usize) deref")
+    require(any(i.mnemonic == "lea" and e.slot_of(i) == 0x955AF8 for i in fmt_ins), "0x43ad70 missing inner &usize vtable 0x955af8")
+    require(sum(1 for i in fmt_ins if i.mnemonic == "call" and i.op_str == "r15") == 2, "0x43ad70 must emit 2 DebugTuple::field calls")
+    require(any(e.slot_of(i) == 0x9BB9C8 and e.rela[0x9BB9C8][2] == 0x921600 for i in fmt_ins) \
+        and e.calls(0x43AD70, fmt_ins) == ["g:922a10", "g:921730"], "0x43ad70 debug_tuple/field/finish mismatch")
+    require((e.u64(0x955AF8), e.u64(0x955B00), e.u64(0x955B08), e.rela[0x955B10][2]) == (0, 8, 8, 0x43ACF0), "inner &usize vtable 0x955af8")
     # 3. Verify macOS x86_64 candidate by BOTH exact symbol AND openh264 YUVBuffer::read_rgb caller chain AND vtable fmt symbol
     mac_pin = c.pin(a, mac_va, "core::panicking::assert_failed::<(usize, usize), (usize, usize)>", 0.9)
     for msite, mcaller, mslice in ((0x115C3A, 0x1155A0, "RgbSliceU8"), (0x116399, 0x115D00, "RgbaSliceU8")):
-        assert any("YUVBuffer>::read_rgb" in s and mslice in s for s in c.m.demangle_all(mcaller)), hex(mcaller)
+        require(any("YUVBuffer>::read_rgb" in s and mslice in s for s in c.m.demangle_all(mcaller)), hex(mcaller))
         mi = list(c.m.md.disasm(c.m.d[msite:msite + 6], msite))[0]
-        assert mi.mnemonic == "call" and mi.op_str == "0x%x" % mac_va, "mac caller 0x%x calls %s != 0x%x" % (mcaller, mi.op_str, mac_va)
+        require(mi.mnemonic == "call" and mi.op_str == "0x%x" % mac_va, "mac caller 0x%x calls %s != 0x%x" % (mcaller, mi.op_str, mac_va))
     m59_ins = c.m.insns(mac_va, 0x40)
     m_vts = []
     for i in m59_ins:
         if i.mnemonic == "lea" and "rip" in i.op_str:
             s = i.op_str[i.op_str.index("rip") + 3:].split("]")[0].replace(" ", "")
             m_vts.append(i.address + i.size + (int(s, 16) if s[0] == "+" else -int(s[1:], 16)))
-    assert 0x76A4D0 in m_vts and c.m.demangle_all(0xD90E0) == ["<&(usize, usize) as core::fmt::Debug>::fmt"], m_vts
+    require(0x76A4D0 in m_vts and c.m.demangle_all(0xD90E0) == ["<&(usize, usize) as core::fmt::Debug>::fmt"], m_vts)
     # 4. Verify macOS arm64 candidate 0x4c9f7c & both YUVBuffer::read_rgb callers (0xa7c08, 0xa8110)
     arm_m = ms.Mach("arm64", MACP_ARM.read_bytes(), extra_crates=(b"core", b"openh264"))
-    assert mac_arm_va in arm_m.names.get("core::panicking::assert_failed::<(usize, usize), (usize, usize)>", set()), hex(mac_arm_va)
+    require(mac_arm_va in arm_m.names.get("core::panicking::assert_failed::<(usize, usize), (usize, usize)>", set()), hex(mac_arm_va))
     amd = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
     for asite, acaller in ((0xA800C, 0xA7C08), (0xA8514, 0xA8110)):
         ai = list(amd.disasm(arm_m.data[asite:asite + 4], asite))[0]
-        assert ai.mnemonic == "bl" and ai.op_str == "#0x%x" % mac_arm_va, (hex(acaller), ai.mnemonic, ai.op_str)
+        require(ai.mnemonic == "bl" and ai.op_str == "#0x%x" % mac_arm_va, (hex(acaller), ai.mnemonic, ai.op_str))
     return ["FDE 0x4af928..0x4af95b (%d insns) -> GOT 0x925535 assert_failed_inner; GOT 0x9bbfd8 called solely by YUVBuffer::read_rgb::<RgbaSliceU8> 0x4afc10@0x4b02c2 (rgb.rs:179) & ::<RgbSliceU8> 0x4b03c0@0x4b0a6f (rgb.rs:178), passing 16B [rsp+0xb8]/[rsp+0xc8] & r9->0x95e0f0 openh264-0.6.1/src/formats/yuv.rs:122:9" % len(b),
             "vtable 0x95e088={0,8(ptr sz of &(usize,usize)),8,0x43ad70}; 0x43ad70=<&(usize,usize) as Debug>::fmt calls debug_tuple(0x922a10), 2x field(0x921600) w/ &usize vt 0x955af8->0x43acf0, finish(0x921730)",
             mac_pin + " (mac x86_64 0x1155a0/0x115d00->0x594a45 vt 0x76a4d0->0xd90e0; arm64 0xa7c08/0xa8110->0x4c9f7c; refutes wrong 0x5b1b18)",
@@ -1090,7 +1098,7 @@ def chk_hound_debug(c, a):
     b = e.body(a)
     s = e.strings(a, b)
     want = {"IoError", "FormatError", "TooWide", "UnfinishedSample", "Unsupported", "InvalidSampleFormat"}
-    assert want <= set(s), s
+    require(want <= set(s), s)
     return ["variant literals " + "/".join(sorted(set(s))) + " via debug_tuple/write_str", c.pin(a, 0xE8EF0, "hound::Error as core::fmt::Debug>::fmt", 0.8),
             "refs: " + c.callers_txt(a)]
 
@@ -1099,7 +1107,7 @@ def chk_hound_next(c, a):
     e = c.e
     b = e.body(a)
     szs = {i.operands[1].imm for i in b if i.mnemonic == "cmp" and i.operands[1].type == X86_OP_IMM}
-    assert {1, 2, 3, 8, 0x10} <= szs, szs
+    require({1, 2, 3, 8, 0x10} <= szs, szs)
     return ["bits-per-sample dispatch (cmp 8/16, byte widths 1/2/3) + io::Error slot 0x8e3f80", c.pin(a, 0x10FEE0, "hound::read::WavSamples<&[u8], i16>", 0.9),
             "callers: " + c.callers_txt(a)]
 
@@ -1108,17 +1116,17 @@ def chk_drop_regex(mac, sub, is_hybrid):
     def f(c, a):
         e = c.e
         cl = e.calls(a)
-        assert cl.count("g:528070") >= 7
+        require(cl.count("g:528070") >= 7)
         # Caller-chain proof: 0x3ca020 (meta::regex::Cache drop) called by 0x3c7cb0 (regex-automata-0.4.7/src/util/pool.rs)
         c3ca = e.body(0x3CA020)
-        assert any(f.endswith("regex-automata-0.4.7/src/util/pool.rs") for f, _, _ in e.fn_locs(0x3C7CB0).values()), "missing pool.rs"
+        require(any(f.endswith("regex-automata-0.4.7/src/util/pool.rs") for f, _, _ in e.fn_locs(0x3C7CB0).values()), "missing pool.rs")
         if is_hybrid:
-            assert "d:484e20" in cl and "d:3c9c00" in cl, cl
-            assert any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x160]" for i in c3ca) \
-                and any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x2c0]" for i in c3ca), "missing 0x160/0x2c0 hybrid offsets"
+            require("d:484e20" in cl and "d:3c9c00" in cl, cl)
+            require(any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x160]" for i in c3ca) \
+                and any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x2c0]" for i in c3ca), "missing 0x160/0x2c0 hybrid offsets")
             struct_note = "calls HashMap drop 0x484e20 + 0x3c9c00; invoked by 0x3ca020 at [rbx]/[rbx+0x160]/[rbx+0x2c0]"
         else:
-            assert cl == ["g:528070"] * 7 and any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x448]" for i in c3ca), cl
+            require(cl == ["g:528070"] * 7 and any(i.mnemonic == "lea" and i.op_str == "rdi, [rbx + 0x448]" for i in c3ca), cl)
             struct_note = "7 plain Vec deallocs (0 HashMap drops); invoked by 0x3ca020 at [rbx+0x448]"
         return ["compiler drop glue (%s; caller chain 0x3c7cb0 regex-automata-0.4.7/src/util/pool.rs -> 0x3ca020)" % struct_note,
                 c.pin(a, mac, sub, 0.85), "callers: " + c.callers_txt(a)]
@@ -1128,17 +1136,17 @@ def chk_drop_regex(mac, sub, is_hybrid):
 def chk_normal(c, a):
     e = c.e
     cl = e.calls(a)
-    assert cl.count("d:47f700") == 4
+    require(cl.count("d:47f700") == 4)
     f = lambda va, k: struct.unpack("<d", e.rd(va + 8 * k, 8))[0]
     b = e.body(a)
     ptrs = [e.rela[e.slot_of(i)][2] for i in b if i.mnemonic == "mov" and e.slot_of(i) in e.rela and e.rela[e.slot_of(i)][0] == 8][:2]
-    assert abs(ptrs[0] - ptrs[1]) == 257 * 8, ptrs
+    require(abs(ptrs[0] - ptrs[1]) == 257 * 8, ptrs)
     xt, ft = (ptrs[0], ptrs[1]) if f(ptrs[0], 0) > 1 else (ptrs[1], ptrs[0])
     X = [f(xt, k) for k in range(257)]
     F = [f(ft, k) for k in range(257)]
-    assert abs(X[0] - 3.910757959537090045) < 1e-15 and abs(X[1] - 3.654152885361008796) < 1e-15, X[:2]
-    assert X[256] == 0.0 and all(X[k] > X[k + 1] for k in range(256))
-    assert F[256] == 1.0 and all(F[k] < F[k + 1] for k in range(256))
+    require(abs(X[0] - 3.910757959537090045) < 1e-15 and abs(X[1] - 3.654152885361008796) < 1e-15, X[:2])
+    require(X[256] == 0.0 and all(X[k] > X[k + 1] for k in range(256)))
+    require(F[256] == 1.0 and all(F[k] < F[k + 1] for k in range(256)))
     return ["Ziggurat 257-entry f64 tables 0x%x (X[0]=%.15f, X[1]=%.15f, X[256]=0) & 0x%x (F[256]=1.0) match rand_distr ZIG_NORMAL_X/F; 4x BlockRng 0x47f700" % (xt, X[0], X[1], ft),
             "mac unpairable (r=0.34), table-pinned rand_distr Normal<f64>::sample", "callers: " + c.callers_txt(a)]
 
@@ -1146,13 +1154,13 @@ def chk_normal(c, a):
 def chk_reqwest(c, a):
     e = c.e
     cl = e.calls(a)
-    assert "g:597b90" in cl and cl.count("g:528070") >= 5
+    require("g:597b90" in cl and cl.count("g:528070") >= 5)
     cfns = sorted({f for f, k in e.callers(a) if k != "data-slot"})
-    assert cfns == [0x4C6520] and any(
+    require(cfns == [0x4C6520] and any(
         i.mnemonic == "lea" and e.slot_of(i) and e.slot_of(i) not in e.rela
         and b"https://graphwar.com/graphwar_II_ip.txt" in e.rd(e.slot_of(i), 48)
         for i in e.fde_body(0x4C6520)
-    ), cfns
+    ), cfns)
     return ["compiler drop glue of Result<blocking::Response, reqwest::Error>; sole caller 0x4c6520 loads 'https://graphwar.com/graphwar_II_ip.txt'",
             c.pin(a, 0x262B0, "reqwest::blocking::response::Response, reqwest::error::Error", 0.9),
             "callers: " + c.callers_txt(a)]
@@ -1160,27 +1168,27 @@ def chk_reqwest(c, a):
 
 def chk_variant_debug(c, a):
     e = c.e
-    assert any("Variant" in s for s in e.strings(0x8AA130)), "0x8aa130 missing Variant"
+    require(any("Variant" in s for s in e.strings(0x8AA130)), "0x8aa130 missing Variant")
     for cf in (0x503A30, 0x503D60):
-        assert any(f.endswith("godot-ffi/src/toolbox.rs") for f, _, _ in e.fn_locs(cf).values()), hex(cf)
+        require(any(f.endswith("godot-ffi/src/toolbox.rs") for f, _, _ in e.fn_locs(cf).values()), hex(cf))
     return chk_thunk(c, a, 0x8AA130, 0x5134B0, "Variant as core::fmt::Debug>::fmt", 0.85, "<&Variant as Debug>::fmt") \
         + ["target 0x8aa130 carries 'Variant'; callers 0x503a30/0x503d60 carry godot-ffi/src/toolbox.rs:155/158"]
 
 
 def chk_sockaddr_v4_display(c, a):
     e = c.e
-    assert any(f.endswith("serde-1.0.204/src/ser/impls.rs") and ln in (944, 964) for f, ln, _ in e.fn_locs(0x3E73A0).values()), "missing serde impls.rs"
+    require(any(f.endswith("serde-1.0.204/src/ser/impls.rs") and ln in (944, 964) for f, ln, _ in e.fn_locs(0x3E73A0).values()), "missing serde impls.rs")
     return chk_thunk(c, a, 0x92DB40, 0x5802D0, "SocketAddrV4 as core::fmt::Display>::fmt", 0.9, "<&T as Display>::fmt deref thunk") \
         + ["sole caller 0x3e73a0 carries serde-1.0.204/src/ser/impls.rs:944/964"]
 
 
 def chk_classid_debug(c, a):
     e = c.e
-    assert e.rela.get(0x957758) == (8, "", a), "0x957758 slot != a"
+    require(e.rela.get(0x957758) == (8, "", a), "0x957758 slot != a")
     _, _, lea, _ = e.scan()
-    assert {e.fn_of(x) for x in lea.get(0x957740, [])} == {0x45D4B0}, "vtable 0x957740 owner != 0x45d4b0"
-    assert "ClassId(none)" in e.strings(0x8C54D0), "0x8c54d0 missing ClassId(none)"
-    assert {"WrongClass", "BadType", "DeadObject"} <= set(e.strings(0x45D4B0)), "0x45d4b0 missing error strings"
+    require({e.fn_of(x) for x in lea.get(0x957740, [])} == {0x45D4B0}, "vtable 0x957740 owner != 0x45d4b0")
+    require("ClassId(none)" in e.strings(0x8C54D0), "0x8c54d0 missing ClassId(none)")
+    require({"WrongClass", "BadType", "DeadObject"} <= set(e.strings(0x45D4B0)), "0x45d4b0 missing error strings")
     return chk_thunk(c, a, 0x8C54D0, 0x512810, "ClassId as core::fmt::Debug>::fmt", 0.9, "<&T as Debug>::fmt deref thunk") \
         + ["target 0x8c54d0 loads 'ClassId(none)'; connected vtable 0x957740 (slot 0x957758==0x47ac70) sole owner 0x45d4b0 loads WrongClass/BadType/DeadObject"]
 
@@ -1311,11 +1319,234 @@ FAMILY = {i: f for f, ids in [
 ] for i in ids.split()}
 
 
+def _camel_to_snake(name):
+    return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower()
+
+
+def _canon_g6_sym(s):
+    """Lossless Rust path-reexport canonicalizer (NEVER drops crate/module typos, primitive types, or arg order)."""
+    s = s.strip()
+    s = s.replace("core::ptr::drop_glue::<", "core::ptr::drop_in_place::<")
+    s = s.replace("core::ptr::drop_in_place<", "core::ptr::drop_in_place::<")
+    s = s.replace("core::ops::arith::Add", "core::ops::Add")
+    s = s.replace("core::iter::traits::collect::FromIterator", "FromIterator")
+    s = s.replace("core::iter::traits::iterator::Iterator", "Iterator")
+    s = s.replace("core::hash::sip::Sip13Rounds", "Sip13Rounds")
+    s = s.replace("serde_json::read::StrRead", "StrRead")
+    s = s.replace("serde_json::ser::CompactFormatter", "CompactFormatter")
+    s = s.replace("alloc::vec::spec_from_iter::SpecFromIter", "SpecFromIter")
+    s = s.replace("alloc::vec::into_iter::IntoIter", "vec::IntoIter")
+    s = s.replace("std::sys::net::connection::each_addr", "std::net::each_addr")
+    s = s.replace("<std::sys::net::connection::socket::TcpListener>::bind::inner", "TcpListener::bind::inner")
+    s = s.replace("std::sys::net::connection::socket::TcpListener", "TcpListener")
+    s = s.replace("<u32 as core::cmp::PartialOrd>::lt", "u32::lt")
+    s = re.sub(r"<alloc::raw_vec::RawVecInner(?:<_>)?>::", "alloc::raw_vec::RawVecInner::", s)
+    s = re.sub(r"<alloc::vec::Vec<([^<>]+)>>::", r"alloc::vec::Vec::<\1>::", s)
+    s = s.replace("alloc::string::String", "String")
+    s = s.replace("alloc::vec::Vec", "Vec")
+    s = s.replace("alloc::alloc::Global", "Global")
+    s = s.replace("core::option::Option", "Option")
+    s = s.replace("core::result::Result", "Result")
+    s = s.replace("core::net::socket_addr::SocketAddrV4", "core::net::SocketAddrV4")
+    s = s.replace("core::net::socket_addr::SocketAddr", "core::net::SocketAddr")
+    s = s.replace("core::net::SocketAddr", "SocketAddr")
+    s = s.replace("reqwest::blocking::response::Response", "reqwest::blocking::Response")
+    s = s.replace("reqwest::error::Error", "reqwest::Error")
+    s = s.replace("godot_core::meta::class_id::ClassId", "godot_core::meta::ClassId")
+    s = s.replace("godot_core::builtin::variant::Variant", "godot_core::builtin::Variant")
+    s = s.replace("godot_core::builtin::callable::Callable", "godot_core::builtin::Callable")
+    s = s.replace("godot_core::obj::traits::GodotClass", "GodotClass")
+
+    def _godot_cls(m):
+        mod_nm, cls_nm = m.group(1), m.group(2)
+        if mod_nm == _camel_to_snake(cls_nm):
+            return f"godot_core::classes::{cls_nm}"
+        return m.group(0)
+
+    s = re.sub(r"godot_core::gen::classes::([a-z0-9_]+)::(?:re_export::)?([A-Z]\w*)", _godot_cls, s)
+    s = re.sub(r"<godot_core::classes::([A-Z]\w*)>::", r"godot_core::classes::\1::", s)
+    s = re.sub(r"RawGd<godot_core::classes::([A-Z]\w*)>", r"RawGd<\1>", s)
+    s = re.sub(r"::inherits::<godot_core::classes::([A-Z]\w*)>", r"::inherits::<\1>", s)
+    return s
+
+
+# Exact allowed suffix annotations per row idx (prevents CGU-copy swaps or arbitrary tag injection)
+_G6_ALLOWED_SUFFIX = {
+    "011": " (CGU copy 1)",
+    "212": " (CGU copy 2)",
+    "220": " (CGU copy 3)",
+    "214": " (CGU copy 2)",
+    "227": " (#[derive(Serialize)])",
+}
+
+
+def verify_g6_row_symbol(ctx, idx, addr, cls, sub, sym, facts):
+    """Layer 2 symbol binding (A2): bind every Group 6 row's (cls, sub, sym) to live verified evidence."""
+    fam = FAMILY[idx]
+    fam_cls_sub = {
+        "godot-core": {("na:gdext-glue", "godot-core"), ("na:other", "drop-glue")},
+        "serde": {("na:other", "spec:serde-json"), ("na:other", "third-party")},
+        "derive": {("na:other", "macro-derive")},
+        "siphash": {("na:std-mono", "spec-hash")},
+        "tls-random-state": {("na:std-mono", "spec-tls")},
+        "alloc": {("na:std-mono", "spec-std"), ("na:std-mono", "spec-from-iter"), ("na:std-mono", "spec-io")},
+        "fmt": {("na:std-mono", "spec-fmt")},
+        "net-each-addr": {("na:std-mono", "spec-net")},
+        "quicksort": {("na:std-mono", "spec-sort")},
+        "assert_failed": {("na:std-mono", "spec-std")},
+        "hound": {("na:other", "third-party")},
+        "regex-automata": {("na:other", "third-party")},
+        "rand-distr": {("na:other", "third-party")},
+        "reqwest": {("na:other", "third-party")},
+    }
+    require((cls, sub) in fam_cls_sub[fam], f"#{idx}: ({cls}, {sub}) invalid for family {fam}")
+    joined = " ; ".join(facts)
+    direct_pins = [(mac, nms) for lin, mac, nms in ctx._pins_for_row if lin == addr]
+
+    # Special Linux-caller corroboration for identical-body 1-byte enum hash_one functions
+    caller_fns = {fn for fn, _ in ctx.e.callers(addr)}
+    if addr == 0x47DC00:
+        require("AxisMode" in sym and "AxisMode" in joined and 0x43F7C0 in caller_fns, f"#{idx}: AxisMode binding failed")
+    elif addr == 0x47DD60:
+        require("TimeMode" in sym and "TimeMode" in joined and 0x43FEE0 in caller_fns, f"#{idx}: TimeMode binding failed")
+    elif addr == 0x47EA80:
+        require("ChatTextures" in sym and "ChatTextures" in joined and 0x4C1AE0 in caller_fns, f"#{idx}: ChatTextures binding failed")
+
+    if direct_pins:
+        mac_va, nms = direct_pins[-1]
+        if len(nms) > 1:
+            # Closed ICF set: strict template + exact member set equality (zero extra/missing members)
+            if idx == "061":
+                m = re.fullmatch(
+                    rf"<godot_core::builtin::Callable>::from_object_method::<([^,]+), &str> \({len(nms)}-way ICF\)",
+                    sym,
+                )
+                require(m is not None, f"#{idx}: malformed Callable ICF sym {sym!r}")
+                claimed = [tok.strip() for tok in m.group(1).split(" / ")]
+                mac_classes = []
+                for nm in nms:
+                    mc = re.fullmatch(
+                        r"<godot_core::builtin::callable::Callable>::from_object_method::<godot_core::gen::classes::([a-z0-9_]+)::re_export::([A-Z]\w*), &str>",
+                        nm,
+                    )
+                    require(mc is not None and mc.group(1) == _camel_to_snake(mc.group(2)), f"#{idx}: unexpected mac ICF {nm!r}")
+                    mac_classes.append(mc.group(2))
+                require(
+                    len(claimed) == len(mac_classes) and set(claimed) == set(mac_classes),
+                    f"#{idx}: ICF classes {claimed} != macOS {mac_classes}",
+                )
+                return
+            if idx == "149":
+                m = re.fullmatch(
+                    rf"<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<([^>]+)> \({len(nms)}-way ICF\)",
+                    sym,
+                )
+                require(m is not None, f"#{idx}: malformed hash_one ICF sym {sym!r}")
+                claimed = [tok.strip() for tok in m.group(1).split(" / ")]
+                mac_keys = []
+                for nm in nms:
+                    mc = re.fullmatch(
+                        r"<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&graphwarrust::[a-z0-9_]+::([A-Z]\w*)>",
+                        nm,
+                    )
+                    require(mc is not None, f"#{idx}: unexpected mac ICF {nm!r}")
+                    mac_keys.append(f"&{mc.group(1)}")
+                require(
+                    len(claimed) == len(mac_keys) and set(claimed) == set(mac_keys),
+                    f"#{idx}: ICF keys {claimed} != macOS {mac_keys}",
+                )
+                return
+            raise AssertionError(f"#{idx}: unhandled multi-symbol ICF pin {nms!r}")
+
+        mac_nm = nms[0]
+        want_suffix = _G6_ALLOWED_SUFFIX.get(idx, "")
+        if want_suffix:
+            require(sym.endswith(want_suffix), f"#{idx}: expected suffix {want_suffix!r} in {sym!r}")
+            sym_core = sym[: -len(want_suffix)]
+        else:
+            sym_core = sym
+
+        mac_core = mac_nm
+        if idx == "227":
+            ser_tail = "::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>"
+            require(mac_core.endswith(ser_tail), f"#{idx}: unexpected mac Serialize signature {mac_core!r}")
+            mac_core = mac_core[: -len(ser_tail)]
+        elif idx == "039":
+            mac_core = mac_core.replace("graphwarrust::graphwar_event::GraphwarEvent", "GraphwarEvent")
+        elif idx == "154":
+            mac_core = mac_core.replace("graphwarrust::graphwar_path_calculator::V32", "graphwar_path_calculator::V32")
+
+        c_sym = _canon_g6_sym(sym_core)
+        c_mac = _canon_g6_sym(mac_core)
+        require(
+            c_sym == c_mac,
+            f"#{idx}: canonical concrete_symbol {c_sym!r} != macOS {mac_va:#x} {c_mac!r}",
+        )
+        return
+
+    # Non-directly-pinned rows: exact full-string binding against live binary proofs + indirect target pins
+    if fam == "tls-random-state":
+        copy_no = {"048": 1, "120": 2, "207": 3}[idx]
+        want = f"std::hash::random::RandomState::new::KEYS thread_local __getit (CGU copy {copy_no})"
+        require(sym == want, f"#{idx}: TLS sym {sym!r} != {want!r}")
+    elif idx in ("035", "036", "037", "038", "040"):
+        if idx == "040":
+            want = "<serde_json::ser::Compound<&mut Vec<u8>, CompactFormatter> as serde::ser::SerializeStruct>::serialize_field::<GraphwarColor>"
+            require(
+                sym == want and any("graphwarrust::graphwar_color_manager::GraphwarColor" in nm for _, _, nms in ctx._pins_for_row for nm in nms),
+                f"#{idx}: GraphwarColor serialize_field mismatch {sym!r}",
+            )
+        else:
+            m_val = re.search(r"value ([A-Za-z0-9_:<>]+):", joined)
+            require(m_val is not None, f"#{idx}: missing serde value proof in facts")
+            vty = m_val.group(1)
+            if vty == "graphwar_effect_manager::EffectType":
+                vty = "graphwarrust::graphwar_effect_manager::EffectType"
+            elif vty == "Option<alloc::string::String>":
+                vty = "core::option::Option<alloc::string::String>"
+            want = f"<serde_json::ser::Compound<&mut Vec<u8>, CompactFormatter> as serde::ser::SerializeStruct>::serialize_field::<{vty}>"
+            require(sym == want, f"#{idx}: serde_field sym {sym!r} != {want!r}")
+    elif idx in ("047", "052", "115"):
+        require(len(ctx._pins_for_row) >= 1, f"#{idx}: missing thunk target pin")
+        tgt_nm = ctx._pins_for_row[-1][2][0]
+        m_t = re.match(r"^<(.+) as (core::fmt::(?:Display|Debug))>::fmt$", tgt_nm)
+        require(m_t is not None, f"#{idx}: unexpected thunk target {tgt_nm!r}")
+        want = _canon_g6_sym(f"<&{m_t.group(1)} as {m_t.group(2)}>::fmt")
+        require(_canon_g6_sym(sym) == want, f"#{idx}: thunk sym {_canon_g6_sym(sym)!r} != {want!r}")
+    elif idx == "050":
+        want = "<graphwarrust::graphwar_event::GraphwarEvent as core::clone::Clone>::clone (#[derive(Clone)])"
+        require(sym == want and "63-entry jump table 0x1bf2a0" in joined, f"#{idx}: GraphwarEvent::clone mismatch {sym!r}")
+    elif idx == "051":
+        want = "<String as FromIterator<char>>::from_iter::<Take<Skip<Chars>>>"
+        require(sym == want and "UTF-8 encoder loop" in joined, f"#{idx}: String::from_iter mismatch {sym!r}")
+    elif idx == "089":
+        want = "<rand_distr::Normal<f64> as rand_distr::Distribution<f64>>::sample (Ziggurat)"
+        require(sym == want and "ZIG_NORMAL_X/F" in joined, f"#{idx}: Normal<f64>::sample mismatch {sym!r}")
+    elif idx == "116":
+        want = "<&godot_core::storage::borrow_info_noop::DebugBorrowTracker as core::fmt::Display>::fmt"
+        require(sym == want and "DebugBorrowTracker as core::fmt::Display>::fmt" in joined, f"#{idx}: DebugBorrowTracker::fmt mismatch {sym!r}")
+    elif idx == "216":
+        require(ctx.m.demangle_all(0x195D80) == [sym] and "0x4ffdb0" in joined, f"#{idx}: Expected::fmt mismatch {sym!r}")
+    elif idx == "223":
+        want = "alloc::collections::VecDeque::<GraphwarEvent>::push_back"
+        require(
+            sym == want and any("VecDeque<graphwarrust::graphwar_event::GraphwarEvent>>::grow" in nm for _, _, nms in ctx._pins_for_row for nm in nms),
+            f"#{idx}: VecDeque<GraphwarEvent>::push_back mismatch {sym!r}",
+        )
+    elif idx == "226":
+        want = "<alloc::string::String as core::fmt::Display>::fmt"
+        require(sym == want and "Formatter>::pad" in joined, f"#{idx}: String::Display mismatch {sym!r}")
+    else:
+        raise AssertionError(f"#{idx}: unhandled row in verify_g6_row_symbol")
+
+
 def build_rows(ctx):
     rows = []
     for idx, addr, cls, sub, sym, chk in ROWS:
         try:
+            ctx._pins_for_row = []
             facts = chk(ctx, addr)
+            verify_g6_row_symbol(ctx, idx, addr, cls, sub, sym, facts)
             size = sum(i.size for i in ctx.e.body(addr))
             verdict, ev, reason, c = "resolved", "观测", "-", cls
             detail = "size=0x%x; " % size + "; ".join(facts)
@@ -1343,8 +1574,8 @@ def main():
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--write", action="store_true")
     a = ap.parse_args()
-    assert len(ROWS) == 68 and [r[0] for r in ROWS] == ASSIGNED and len({r[1] for r in ROWS}) == 68
-    assert all(r[2] in {STD, GD, OTH} for r in ROWS)
+    require(len(ROWS) == 68 and [r[0] for r in ROWS] == ASSIGNED and len({r[1] for r in ROWS}) == 68)
+    require(all(r[2] in {STD, GD, OTH} for r in ROWS))
     rows = build_rows(Ctx())
     text = render(rows)
     if a.write:
@@ -1354,6 +1585,7 @@ def main():
             print("MISMATCH: %s differs from recomputed audit (run --write after reviewing)" % TSV)
             return 1
         res = sum(1 for r in rows if r[2] == "resolved")
+        require(res == len(ASSIGNED) and len(rows) == len(ASSIGNED), f"audit194_g6_libs: unresolved rows present ({res}/{len(ASSIGNED)})")
         print("audit194_g6_libs: OK %d rows (%d resolved, %d unresolved)" % (len(rows), res, len(rows) - res))
     print(summary(rows))
     return 0

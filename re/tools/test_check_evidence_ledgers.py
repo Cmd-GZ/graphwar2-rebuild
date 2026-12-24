@@ -13,12 +13,14 @@ import unittest
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent.parent
 FIXTURES_DIR = REPO_ROOT / "re" / "fixtures"
-LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
 
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import check_evidence_ledgers as cel  # noqa: E402
+import unknown_b_std as ubs  # noqa: E402
+
+LINUX_SO = cel.default_reference_dir(REPO_ROOT) / "game" / "libgraphwarrust.so"
 
 LEDGER_FILES = (
     "c08_adjudications.tsv",
@@ -75,10 +77,18 @@ def mutate_tsv_row(path: Path, key_col: str, key_val: str, col: str, new_val: st
 
 class TestCheckEvidenceLedgers(unittest.TestCase):
     elf_index = None
+    ubs_elf = None
+    ubs_callers = None
+    ubs_xp = None
+    ubs_by_addr = None
 
     @classmethod
     def setUpClass(cls) -> None:
         cls.elf_index = cel.load_elf_index(LINUX_SO, TOOLS_DIR)
+        cls.ubs_elf = ubs.ElfImage(LINUX_SO)
+        cls.ubs_callers = cls.ubs_elf.scan_callers({s.addr for s in ubs.SPECS})
+        cls.ubs_xp = ubs._get_default_xp()
+        cls.ubs_by_addr = {s.addr: s for s in ubs.SPECS}
 
     def test_positive_real_fixtures_pass(self) -> None:
         errors, summary = cel.validate_ledgers(FIXTURES_DIR, self.elf_index)
@@ -304,6 +314,189 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             for fragment in ("wrong ban lookup", "wrong game identity", "library identity at 0x43de50",
                              "Unexpected L6-ban starts"):
                 self.assertTrue(any(fragment in e for e in errors), errors)
+
+    def test_a2_case1_swap_concrete_symbol_only_fails_layer1_and_layer2(self) -> None:
+        """A2 Case 1: Swapping ONLY concrete_symbol (0x3b76c0 <-> 0x3b7920, plus other groups)
+        MUST fail BOTH Layer 1 (cross-table linkage) AND Layer 2 (original-binary verifier)."""
+        srv_sym = "core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_game_server::GraphwarGameServer>>"
+        rep_sym = "core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>>"
+
+        # Layer 1: swap ONLY concrete_symbol in unknown_b_std.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "unknown_b_std.tsv", "addr", "0x3b76c0", "concrete_symbol", rep_sym)
+            mutate_tsv_row(fx / "unknown_b_std.tsv", "addr", "0x3b7920", "concrete_symbol", srv_sym)
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("unknown_bc entry at 0x3b76c0" in e for e in errors), errors)
+            self.assertTrue(any("unknown_bc entry at 0x3b7920" in e for e in errors), errors)
+
+        # Layer 1: swap ONLY concrete_symbol in unknown_b_weak.tsv and audit194_g2_mgrdrop.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(
+                fx / "unknown_b_weak.tsv", "addr", "0x8dbdd0", "concrete_symbol",
+                "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&&str> (godot-ffi CGU)",
+            )
+            mutate_tsv_row(
+                fx / "audit194_g2_mgrdrop.tsv", "addr", "0x5215a0", "concrete_symbol",
+                "core::ptr::drop_in_place<graphwarrust::graphwar_game_server::GraphwarGameServer>",
+            )
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("unknown_bc entry at 0x8dbdd0" in e for e in errors), errors)
+            self.assertTrue(any("audit194 entry at 0x5215a0" in e for e in errors), errors)
+
+        # Layer 2: swap ONLY concrete_symbol on 0x3b76c0 / 0x3b7920 in unknown_b_std.verify_one
+        import dataclasses
+        bad_srv = dataclasses.replace(self.ubs_by_addr[0x3B76C0], concrete_symbol=rep_sym)
+        bad_rep = dataclasses.replace(self.ubs_by_addr[0x3B7920], concrete_symbol=srv_sym)
+        with self.assertRaises(AssertionError):
+            ubs.verify_one(self.ubs_elf, bad_srv, self.ubs_callers, self.ubs_xp)
+        with self.assertRaises(AssertionError):
+            ubs.verify_one(self.ubs_elf, bad_rep, self.ubs_callers, self.ubs_xp)
+
+    def test_a2_case2_swap_global_triage_name_only_fails_layer1(self) -> None:
+        """A2 Case 2: Swapping ONLY global_triage.tsv `name` (across Task B std/core/weak,
+        Task C mid/edge, and Audit-194) MUST fail Layer 1 (validate_three_table_linkage)."""
+        srv_sym = "core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_game_server::GraphwarGameServer>>"
+        rep_sym = "core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>>"
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            gt = fx / "global_triage.tsv"
+            mutate_tsv_row(gt, "addr", "0x3b76c0", "name", rep_sym)
+            mutate_tsv_row(gt, "addr", "0x3b7920", "name", srv_sym)
+            mutate_tsv_row(gt, "addr", "0x461ef0", "name",
+                           "<godot_cell::guards::InaccessibleGuard<graphwarrust::graphwar_button::GraphwarButton>>::new")
+            mutate_tsv_row(gt, "addr", "0x4801ad", "name", "mid-insn(0x4801a0..0x4801b8, +2@0x4801ab)")
+            mutate_tsv_row(gt, "addr", "0x94eb50", "name",
+                           "glibc libc_nonshared.a::fstat64 wrapper (edi=1 -> jmp __fxstat64@plt)")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            for addr_s in ("0x3b76c0", "0x3b7920", "0x461ef0", "0x4801ad", "0x94eb50"):
+                self.assertTrue(any(f"unknown_bc entry at {addr_s}" in e for e in errors), (addr_s, errors))
+
+    def test_a2_case3_synchronized_wrong_name_distinguishes_layer1_vs_layer2(self) -> None:
+        """A2 Case 3: Synchronously swapping BOTH unknown_b_std.tsv concrete_symbol AND
+        global_triage.tsv name (0x3b76c0 <-> 0x3b7920):
+          - Layer 1 (cross-table consistency: check_evidence_ledgers) sees consistent tables;
+          - Layer 2 (original-binary truth: unknown_b_std.verify_one) MUST reject the wrong names!"""
+        srv_sym = "core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_game_server::GraphwarGameServer>>"
+        rep_sym = "core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>>"
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "unknown_b_std.tsv", "addr", "0x3b76c0", "concrete_symbol", rep_sym)
+            mutate_tsv_row(fx / "unknown_b_std.tsv", "addr", "0x3b7920", "concrete_symbol", srv_sym)
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x3b76c0", "name", rep_sym)
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x3b7920", "name", srv_sym)
+            # Layer 1 checks cross-table consistency ONLY -> 0 cross-table errors
+            l1_errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertEqual(l1_errors, [], f"Layer 1 should accept consistent synchronized tables, got: {l1_errors}")
+
+            # Layer 2 checks original binary + cross-platform witnesses -> MUST REJECT!
+            import dataclasses
+            for a, wrong_sym in ((0x3B76C0, rep_sym), (0x3B7920, srv_sym)):
+                with self.assertRaises(AssertionError):
+                    ubs.verify_one(
+                        self.ubs_elf,
+                        dataclasses.replace(self.ubs_by_addr[a], concrete_symbol=wrong_sym),
+                        self.ubs_callers,
+                        self.ubs_xp,
+                    )
+
+    def test_a2_case4_wrong_parent_module_grade_and_generic_arg(self) -> None:
+        """A2 Case 4: Wrong parent FDE, wrong module, wrong evidence grade, and wrong generic arg
+        MUST be rejected at Layer 1 and/or Layer 2."""
+        # 4a. Wrong parent FDE in unknown_c_mid.tsv and unknown_c_edge.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "unknown_c_mid.tsv", "addr", "0x4801ad", "parent_fde_lo", "0x480190")
+            mutate_tsv_row(fx / "unknown_c_edge.tsv", "addr", "0x485c10", "parent_fde", "0x485b00..0x485d1b")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x4801ad" in e and "parent FDE" in e for e in errors), errors)
+            self.assertTrue(any("0x485c10" in e and "parent_fde" in e for e in errors), errors)
+
+        # 4b. Wrong module on closure:recovered (0x438220) in global_triage.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x438220", "module", "src/graphwar_game_server.rs")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("unknown_bc entry at 0x438220" in e for e in errors), errors)
+
+        # 4c. Wrong evidence grade (mismatching grade in evid AND forbidden '推断' in resolved ledger)
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "unknown_b_std.tsv", "addr", "0x3b76c0", "evidence_grade", "逐位")
+            mutate_tsv_row(fx / "unknown_b_weak.tsv", "addr", "0x3d09f0", "evidence_grade", "推断")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("unknown_bc entry at 0x3b76c0" in e for e in errors), errors)
+            self.assertTrue(any("0x3d09f0" in e and "invalid grade='推断'" in e for e in errors), errors)
+
+        # 4d. Wrong generic argument, wrong owner_or_caller, grade overclaim, & partial tamper in Layer 2
+        import dataclasses
+        wrong_gen_srv = dataclasses.replace(
+            self.ubs_by_addr[0x3B76C0],
+            concrete_symbol="core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_game_client::GraphwarGameClient>>",
+        )
+        wrong_gen_rehash = dataclasses.replace(
+            self.ubs_by_addr[0x4872E0],
+            concrete_symbol=self.ubs_by_addr[0x488BE0].concrete_symbol,
+        )
+        wrong_owner_rehash = dataclasses.replace(
+            self.ubs_by_addr[0x48A990],
+            owner_or_caller="0x43e500 <- 0x4785f0 (src/wrong_module.rs:221)",
+        )
+        wrong_grade_srv = dataclasses.replace(
+            self.ubs_by_addr[0x3B76C0],
+            evidence_grade="逐位",
+        )
+        wrong_partial_arc = dataclasses.replace(
+            self.ubs_by_addr[0x43D1C0],
+            concrete_symbol=self.ubs_by_addr[0x43D1C0].concrete_symbol.replace("<=8B no-drop", "<=999B bogus"),
+        )
+        for bad_spec in (wrong_gen_srv, wrong_gen_rehash, wrong_owner_rehash, wrong_grade_srv, wrong_partial_arc):
+            with self.assertRaises(AssertionError):
+                ubs.verify_one(self.ubs_elf, bad_spec, self.ubs_callers, self.ubs_xp)
+
+    def test_a2_case5_positive_controls_icf_multitype_and_partial_inner_types(self) -> None:
+        """A2 Case 5: Legitimate closed-ICF multi-type sets AND partial/undetermined inner types
+        MUST pass BOTH Layer 1 (check_evidence_ledgers) AND Layer 2 (unknown_b_std.verify_one)."""
+        # Layer 1: real committed fixtures pass with closed-ICF and partial rows present
+        errors, _ = cel.validate_ledgers(FIXTURES_DIR, self.elf_index)
+        self.assertEqual(errors, [])
+
+        # Layer 2: verify closed-ICF (0x460ad0, 0x4846d0) and partial/undetermined (0x43d1c0, 0x460c20) pass
+        for icf_addr in (0x460AD0, 0x4846D0):
+            self.assertEqual(self.ubs_by_addr[icf_addr].inner_certainty, "closed-icf")
+            ubs.verify_one(self.ubs_elf, self.ubs_by_addr[icf_addr], self.ubs_callers, self.ubs_xp)
+        for partial_addr in (0x43D1C0, 0x460C20):
+            self.assertEqual(self.ubs_by_addr[partial_addr].inner_certainty, "partial")
+            ubs.verify_one(self.ubs_elf, self.ubs_by_addr[partial_addr], self.ubs_callers, self.ubs_xp)
+
+    def test_a4_trailing_tab_and_empty_ledger_rejected(self) -> None:
+        """A4: Trailing tab (git diff --check violation) and empty/truncated ledgers MUST be rejected."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            # Inject trailing tab on unknown_b_weak.tsv (reproducing historical empty trailing column bug)
+            p = fx / "unknown_b_weak.tsv"
+            lines = p.read_text(encoding="utf-8").splitlines()
+            lines[1] = lines[1][:-1]  # remove '-' leaving trailing '\t'
+            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("trailing whitespace/tab" in e for e in errors), errors)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            # Non-dash unresolved_reason on a resolved row MUST fail Layer 1
+            mutate_tsv_row(fx / "unknown_b_weak.tsv", "addr", "0x3d09f0", "unresolved_reason", "bogus_reason")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x3d09f0" in e and "unresolved_reason" in e for e in errors), errors)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            # Empty data ledger (header only) MUST fail, never silent-pass!
+            p = fx / "unknown_b_std.tsv"
+            header = p.read_text(encoding="utf-8").splitlines()[0]
+            p.write_text(header + "\n", encoding="utf-8")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("unknown_b_std.tsv expected 66 rows, got 0" in e for e in errors), errors)
 
     def test_cli_help_and_negative_exit_code(self) -> None:
         help_res = subprocess.run(

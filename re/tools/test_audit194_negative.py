@@ -10,9 +10,12 @@ Usage:
 """
 from __future__ import annotations
 
+import builtins
 import copy
 import dataclasses
+import pickle
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,12 +24,15 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+import addr_probe as ap  # noqa: E402
 import audit194_g1_typeid as g1  # noqa: E402
 import audit194_g2_mgrdrop as g2  # noqa: E402
 import audit194_g3_fdesplit as g3  # noqa: E402
 import audit194_g4_dropmutex as g4  # noqa: E402
 import audit194_g5_hashbrown as g5  # noqa: E402
 import audit194_g6_libs as g6  # noqa: E402
+import unknown_c_edge as uce  # noqa: E402
+import unknown_c_mid as ucm  # noqa: E402
 
 
 class TestAudit194Negative(unittest.TestCase):
@@ -305,6 +311,205 @@ class TestAudit194Negative(unittest.TestCase):
         swapped_172_on_174 = dataclasses.replace(s172, addr=s174.addr, fde_end=s174.fde_end)
         with self.assertRaises(ValueError):
             g5._verify_closed_callers(ctx, swapped_172_on_174, direct, rips, imms, rel_rev)
+
+        # 3. A2: Swapping (macos_symbols, macos_x86_addr) ONLY on identical-body #068<->#072
+        #    AND #172<->#174 MUST fail g5._verify_cross_platform() via SVG & macOS caller binding!
+        caller_locs = {
+            0x3F1D30: "src/graphwar_obstacle_manager.rs",
+            0x454020: "src/graphwar_life_manager.rs",
+            0x470840: "src/graphwar_game_state_manager.rs",
+            0x469220: "src/graphwar_graphics_manager.rs",
+            0x519030: "src/graphwar_name_manager.rs",
+        }
+        swapped_svg_068 = dataclasses.replace(
+            s068, macos_symbols=s072.macos_symbols, macos_x86_addr=s072.macos_x86_addr
+        )
+        with self.assertRaises(ValueError):
+            g5._verify_cross_platform(ctx, md, caller_locs, specs=(swapped_svg_068,))
+        swapped_sym_172 = dataclasses.replace(
+            s172, macos_symbols=s174.macos_symbols, macos_x86_addr=s174.macos_x86_addr, android_icf_addrs=()
+        )
+        with self.assertRaises(ValueError):
+            g5._verify_cross_platform(ctx, md, caller_locs, specs=(swapped_sym_172,))
+
+    # ------------------------------------------------------------------ A2: Symbol-only swaps across G2, G3, G4, G6
+    def test_a2_symbol_only_swaps_fail_across_g2_g3_g4_g6(self):
+        """A2: Swapping ONLY concrete_symbol / parent name (keeping all binary params intact)
+        MUST fail in G2, G3, G4, and G6."""
+        # G2: swap ONLY s["sym"] on tw (0x5215a0 Client <-> 0x521700 Server) and sq (0x3b7550 <-> 0x3b7ac0)
+        g2_audit = object.__new__(g2.Audit)
+        g2_audit.lin = self.g2_lin
+        g2_audit.mac = g2.Mac()
+        g2_audit.andr = g2.Android(g2.ANDROID_SO)
+        g2_audit.win = g2.Windows(g2.WIN_DLL)
+        g2_audit.cand = [
+            (n, a, g2_audit.mac.trace(a))
+            for n, ads in g2_audit.mac.m.names.items()
+            for a in ads
+        ]
+        by_g2 = {s["addr"]: s for s in g2.SPECS}
+        bad_tw = dict(by_g2[0x5215A0], sym=by_g2[0x521700]["sym"])
+        with self.assertRaises(SystemExit):
+            g2_audit.row_tw(bad_tw)
+        bad_sq = dict(by_g2[0x3B7550], sym=by_g2[0x3B7AC0]["sym"])
+        with self.assertRaises(SystemExit):
+            g2_audit.row_sq(bad_sq)
+        bad_ch = dict(by_g2[0x400B20], sym="core::ptr::drop_in_place<alloc::string::String>")
+        with self.assertRaises(SystemExit):
+            g2_audit.row_ch(bad_ch)
+
+        # G3: swap ONLY PARENT_SPECS["name"] between two 80B RefCell vtables (0x47b920 <-> 0x47cef0)
+        so = g3.find_so()
+        bad_parents = copy.deepcopy(g3.PARENT_SPECS)
+        bad_parents[0x47B920]["name"], bad_parents[0x47CEF0]["name"] = (
+            bad_parents[0x47CEF0]["name"],
+            bad_parents[0x47B920]["name"],
+        )
+        with mock.patch.object(g3, "PARENT_SPECS", bad_parents):
+            with self.assertRaises(AssertionError):
+                g3.analyze_all(so)
+
+        # G4: swap ONLY row.sym between #054 (ObstacleData) <-> #135 (TurnData), drop ICF member from #077,
+        #     swap by-val #008 <-> by-ref #083, append bogus tag to #043, and tamper #234 Weak crate/module
+        g4.FAILS.clear()
+        g4_rows, g4_ctx = g4.build(self.g4_lin, return_ctx=True)
+        self.assertEqual(g4.FAILS, [])
+        self.assertEqual(g4.verify_row_symbols(g4_rows, g4_ctx), [])
+        bad_g4 = copy.deepcopy(g4_rows)
+        bad_g4["054"].sym, bad_g4["135"].sym = bad_g4["135"].sym, bad_g4["054"].sym
+        bad_g4["077"].sym = bad_g4["077"].sym.replace(", bool", "")
+        bad_g4["234"].sym = bad_g4["234"].sym.replace("graphwar_play_screen_control", "wrong_mod").replace("alloc::rc::Weak", "alloc::sync::Weak")
+        bad_g4["245"].sym = g4_rows["234"].sym
+        bad_g4["008"].sym = g4_rows["083"].sym
+        bad_g4["043"].sym = g4_rows["043"].sym + " [BOGUS TAG]"
+        errs = g4.verify_row_symbols(bad_g4, g4_ctx)
+        for tag in ("#054", "#135", "#077", "#234", "#245", "#008", "#043"):
+            self.assertTrue(any(tag in e for e in errs), (tag, errs))
+
+        # G6: swap ONLY sym on #055 RawGd<Label> <-> #060 RawGd<Button>, #147 <-> #148, #004 <-> #005,
+        #     plus adversarial crate/module swap, primitive generic swap, ICF extra member, and CGU copy tamper
+        c = self.g6_ctx
+        by_g6 = {r[0]: r for r in g6.ROWS}
+        for i1, i2 in (("055", "060"), ("147", "148"), ("004", "005")):
+            _, a1, cls1, sub1, _, chk1 = by_g6[i1]
+            sym2 = by_g6[i2][4]
+            c._pins_for_row = []
+            facts1 = chk1(c, a1)
+            with self.assertRaises(AssertionError):
+                g6.verify_g6_row_symbol(c, i1, a1, cls1, sub1, sym2, facts1)
+        for idx_m, old_s, new_s in (
+            ("001", "serde_json::", "bogus_json::"),
+            ("034", "Vec::<u8>", "Vec::<u16>"),
+            ("036", "graphwar_effect_manager", "wrong_mod"),
+            ("041", ", u32>", ", u64>"),
+            ("061", "LineEdit", "LineEdit / BogusClass"),
+            ("048", "CGU copy 1", "CGU copy 99"),
+            ("011", "CGU copy 1", "CGU copy 2"),
+        ):
+            _, am, clsm, subm, symm, chkm = by_g6[idx_m]
+            c._pins_for_row = []
+            factsm = chkm(c, am)
+            with self.assertRaises(AssertionError):
+                g6.verify_g6_row_symbol(c, idx_m, am, clsm, subm, symm.replace(old_s, new_s, 1), factsm)
+
+        # G3 + unknown_b_weak + unknown_c_edge sibling/tag swaps
+        import unknown_b_weak as ubw
+        wctx = ubw.Ctx()
+        w_by_addr = {r[1]: r for r in ubw.ROWS}
+        for addr_w, bad_sym_w in (
+            (0x6F3380, w_by_addr[0x6F3380][5].replace("[openh264-sys2]", "[minimp4]")),
+            (0x4D87E0, w_by_addr[0x4D87E0][5].replace("(CGU copy 2)", "[minimp4]")),
+        ):
+            _, _, _, clsw, subw, _, chkw = w_by_addr[addr_w]
+            _, slw, _, fcw = chkw(wctx, addr_w)
+            with self.assertRaises(AssertionError):
+                ubw.verify_row_symbol_binding(wctx, addr_w, clsw, subw, bad_sym_w, slw, fcw)
+        # unknown_c_edge: swapping _aesni_encrypt6 <-> _aesni_encrypt8 parent identities MUST fail
+        bad_ce_parents = copy.deepcopy(uce.PARENT_META)
+        bad_ce_parents[0x64D4A0]["identity"], bad_ce_parents[0x64D580]["identity"] = (
+            bad_ce_parents[0x64D580]["identity"],
+            bad_ce_parents[0x64D4A0]["identity"],
+        )
+        with mock.patch.object(uce, "PARENT_META", bad_ce_parents):
+            with self.assertRaises(AssertionError):
+                uce.analyze_all(uce.find_so(), uce.find_funcstarts_pkl())
+
+    # ------------------------------------------------------------------ A4: Circularity perturbation & cache invalidation
+    def test_a4_non_circular_verifiers_never_read_global_triage(self):
+        """A4: Blocking opens of global_triage.tsv MUST NOT break audit194_g2.Linux, unknown_c_mid, or unknown_c_edge.analyze_all."""
+        real_open = builtins.open
+
+        def guarded_open(file, *args, **kwargs):
+            if "global_triage.tsv" in str(file):
+                raise RuntimeError(f"Circular read of global_triage.tsv forbidden: {file}")
+            return real_open(file, *args, **kwargs)
+
+        with mock.patch.object(builtins, "open", side_effect=guarded_open):
+            lin = g2.Linux()
+            self.assertIn(0x4500C0, lin.names)
+            mid_rows, mid_stats = ucm.analyze_all(ucm.find_so())
+            self.assertEqual(mid_stats["resolved"], 167)
+            self.assertEqual(len(mid_rows), 167)
+            edge_rows, _ = uce.analyze_all(uce.find_so(), uce.find_funcstarts_pkl())
+            self.assertEqual(len(edge_rows), 97)
+
+    def test_a4_c5_preaudit_invariant_under_same_layer_perturbation(self):
+        """A4: Deleting and mutating ALL L6-unknown-* & L6-audit194-* rows in a temp global_triage.tsv
+        MUST leave unknown_c_edge.analyze_c5_preaudit() output 100% identical."""
+        so = uce.find_so()
+        pkl = uce.find_funcstarts_pkl()
+        baseline_rows, baseline_sum = uce.analyze_c5_preaudit(so, pkl)
+        self.assertEqual(len(baseline_rows), 183)
+
+        orig_lines = Path(uce.GT_PATH).read_text(encoding="utf-8").splitlines()
+        perturbed = []
+        hdr = None
+        mutated_n = 0
+        for line in orig_lines:
+            if not line.strip() or line.startswith("#"):
+                perturbed.append(line)
+                continue
+            cells = line.split("\t")
+            if hdr is None:
+                hdr = cells
+                perturbed.append(line)
+                continue
+            layer = cells[hdr.index("layer")]
+            if layer.startswith("L6-unknown-"):
+                mutated_n += 1
+                # Delete half, corrupt half to bogus implemented game rows
+                if mutated_n % 2 == 0:
+                    continue
+                cells[hdr.index("cls")] = "implemented"
+                cells[hdr.index("module")] = "src/bogus_perturbed.rs"
+                cells[hdr.index("name")] = "BOGUS_PERTURBED"
+            elif layer.startswith("L6-audit194-"):
+                mutated_n += 1
+                cells[hdr.index("cls")] = "implemented"
+                cells[hdr.index("module")] = "src/bogus_audit194.rs"
+            perturbed.append("\t".join(cells))
+        self.assertEqual(mutated_n, 194 + 385)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_gt = Path(tmp) / "global_triage.tsv"
+            tmp_gt.write_text("\n".join(perturbed) + "\n", encoding="utf-8")
+            with mock.patch.object(uce, "GT_PATH", str(tmp_gt)):
+                pert_rows, pert_sum = uce.analyze_c5_preaudit(so, pkl)
+        self.assertEqual(pert_rows, baseline_rows)
+        self.assertEqual(pert_sum, baseline_sum)
+
+    def test_a4_addr_probe_cache_invalidates_stale_sha256_and_legacy_key(self):
+        """A4: Stale/corrupt cache keys in addr_probe.Ctx.index() MUST be rejected and recomputed."""
+        ctx = ap.Ctx(str(g5.LINUX_SO))
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_file = Path(tmp) / "probe_index.pkl"
+            # Write a poisoned cache entry with wrong SHA-256 key
+            with cache_file.open("wb") as fh:
+                pickle.dump(("v2:0000000000000000:1", ({}, {}, {})), fh)
+            calls, rip, imm = ctx.index(cache=str(cache_file))
+            # Must NOT have returned empty poisoned dicts; positive GOT control 0x9bac98 must have real RIP refs!
+            self.assertIn(0x3C30C1, rip.get(0x9BAC98, []))
+            self.assertTrue(len(calls) > 1000)
 
 
 if __name__ == "__main__":

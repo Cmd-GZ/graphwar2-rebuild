@@ -20,8 +20,8 @@ the historical `triage_248_audit.tsv` lead table:
    symbols and ICF alias sets.
 
 Usage:
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/audit194_g2_mgrdrop.py --check
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/audit194_g2_mgrdrop.py --write
+    .reference/venv/bin/python re/tools/audit194_g2_mgrdrop.py --check
+    .reference/venv/bin/python re/tools/audit194_g2_mgrdrop.py --write
 """
 import argparse
 import collections
@@ -40,7 +40,8 @@ REPO = ROOT.parent
 sys.path.insert(0, str(HERE))
 
 TSV = ROOT / "fixtures" / "audit194_g2_mgrdrop.tsv"
-TRIAGE = ROOT / "fixtures" / "global_triage.tsv"
+FUNC_COV = ROOT / "fixtures" / "function_coverage.tsv"
+GTE_TSV = ROOT / "fixtures" / "global_triage_entries.tsv"
 LINUX_SHA = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
 ANDROID_SHA = "8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df"
 HEADER = (
@@ -149,6 +150,7 @@ VERIFIED_HELPER_LABELS = {
     0x47cfc0: "drop_in_place<RefCell<GraphwarComputerPlayerManager>> (vt 0x958578)",
     0x47d9f0: "drop_in_place<GraphwarFunctionEvolutionator>",
     0x484d40: "<RawTable<(u32, BotData)> as Drop>::drop",
+    0x504a80: "<GraphwarEvent as Deserialize>::deserialize",
     0x5091f0: "drop_in_place<Result<GraphwarEvent, serde_json::Error>>",
     0x509760: "<alloc::collections::vec_deque::VecDeque<GraphwarEvent>>::push_back",
     0x50be00: "<VecDeque<GraphwarEvent> as Drop>::drop",
@@ -156,6 +158,7 @@ VERIFIED_HELPER_LABELS = {
     0x5215a0: "drop_in_place<GraphwarGameClient>",
     0x5248a0: "<Rc<RefCell<GraphwarEventQueue>>>::drop_slow",
     0x525a30: "<Rc<RefCell<GraphwarComputerPlayerManager>>>::drop_slow",
+    0x525f60: "<alloc::rc::Rc<core::cell::RefCell<graphwarrust::graphwar_backend::GraphwarBackend>>>::drop_slow",
     0x5273f0: "<Rc<RefCell<GraphwarGameRecorder>>>::drop_slow",
 }
 
@@ -312,7 +315,7 @@ def lin_callees(code, base, pad=False):
 
 class Android:
     def __init__(self, path):
-        self.data = open(path, "rb").read()
+        self.data = Path(path).read_bytes()
         need(hashlib.sha256(self.data).hexdigest() == ANDROID_SHA, "unexpected Android build")
         d = self.data
         phoff, = struct.unpack_from("<Q", d, 0x20)
@@ -461,13 +464,30 @@ class Linux:
         self.tbase = text["addr"]
         self.text = self.ctx.elf.data[text["offset"]:text["offset"] + text["size"]]
         self.names = {}
-        with open(TRIAGE, encoding="utf-8") as fh:
+        # Load strictly non-circular upstream game-function names from function_coverage.tsv
+        # (F1-pinned) and global_triage_entries.tsv (L6-entry) — never reads global_triage.tsv.
+        with open(FUNC_COV, encoding="utf-8") as fh:
             for line in fh:
-                if line.startswith("#") or line.startswith("addr\t"):
+                if line.startswith("#") or not line.strip():
                     continue
                 f = line.rstrip("\n").split("\t")
-                if f[1] and not (len(f) > 8 and f[8].startswith(("L6-audit194-", "L6-unknown-"))):
+                if len(f) >= 2 and f[0].startswith("0x") and f[1]:
                     self.names[int(f[0], 16)] = f[1]
+        with open(GTE_TSV, encoding="utf-8") as fh:
+            hdr = None
+            for line in fh:
+                if line.startswith("#") or not line.strip():
+                    continue
+                f = line.rstrip("\n").split("\t")
+                if hdr is None:
+                    hdr = f
+                    continue
+                row = dict(zip(hdr, f))
+                self.names[int(row["linux"], 16)] = (
+                    f"{row['module']}.rs::{row['owner']}::{row['method']}"
+                )
+        for ha, hlbl in VERIFIED_HELPER_LABELS.items():
+            self.names.setdefault(ha, hlbl)
         self._callers = None
         self._jcc = None
         ctrl_refs = self.rip_mem_refs({0x9bac98}).get(0x9bac98, [])
@@ -518,7 +538,7 @@ class Linux:
         return {k: sorted(v) for k, v in res.items()}
 
     def rip_mem_refs(self, targets):
-        _, rip, _ = self.ctx.index()
+        _, rip, _ = self.ctx.index(cache=None)
         return {t: sorted(rip[t]) for t in targets if t in rip}
 
     def all_callees(self, a):
@@ -659,10 +679,18 @@ class Audit:
              "0x509760 must be VecDeque<GraphwarEvent>::push_back (stride 72, grow 0x5097f0, unwind drop 0x5093f0)")
         need("VecDeque<GraphwarEvent>>::push_back" in VERIFIED_HELPER_LABELS[0x509760],
              "VERIFIED_HELPER_LABELS[0x509760] mislabeled")
+        # Binary-verify 0x525f60 (Rc<RefCell<GraphwarBackend>>::drop_slow) and 0x504a80 (GraphwarEvent::deserialize).
+        c525f60_callees = set(self.lin.all_callees(0x525f60))
+        need(
+            {0x521700, 0x5215a0, 0x521930, 0x521b50}.issubset(c525f60_callees),
+            "0x525f60 must call all 4 GraphwarBackend field drops (Server/Client/Replay/Lan)",
+        )
+        c504a80_callees = set(self.lin.all_callees(0x504a80))
+        need(0x5093f0 in c504a80_callees, "0x504a80 must call 0x5093f0 drop_in_place<GraphwarEvent>")
         # Cross-validate direct callers against Capstone ctx.index() across all 28 rows:
         # direct calls + tail jmps (stored in imms by ctx.index) must match raw scan 1-for-1,
         # and every tail jmp must decode as `jmp addr` with 0 direct RIP refs.
-        direct, rips, imms = self.lin.ctx.index()
+        direct, rips, imms = self.lin.ctx.index(cache=None)
         for s in SPECS:
             a = s["addr"]
             got = sorted(x for sites in self.lin.owners(a).values() for x in sites)
@@ -842,6 +870,10 @@ class Audit:
         ok_and = sum(1 for v in votes if v[3])
         and_n = len(self.andr.byname[squash(s["sym"])])
         win_n = len(self.win.byname[squash(s["sym"])])
+        need(
+            squash(s["sym"]) == android_name(s["claim"]),
+            f"{a:#x} concrete_symbol {s['sym']!r} != verified claim {s['claim']!r}",
+        )
         need(and_n >= 1 and win_n >= 1, f"{a:#x} missing Android/Windows GraphwarEvent drop")
         n_sites = sum(len(v) for v in own.values())
         det = (
@@ -874,8 +906,23 @@ class Audit:
         bad = [v for v in votes if v[2] is False]
         need(not bad and (ok_mac or ok_and), f"{a:#x} owner consensus failed: bad={bad}")
         and_key = squash(s.get("android") or android_name(s["claim"]))
+        need(
+            squash(s["sym"]) == and_key,
+            f"{a:#x} concrete_symbol {s['sym']!r} != verified cross-platform symbol {and_key!r}",
+        )
         and_addrs = self.andr.byname.get(and_key, [])
         win_rvas = self.win.byname.get(and_key, set())
+        if s.get("android"):
+            need(
+                bool(and_addrs) or bool(win_rvas),
+                f"{a:#x} explicit android override {and_key!r} absent from BOTH Android .symtab and Windows COFF",
+            )
+            # Also confirm s["android"] is the inner RefCell of s["claim"] (RcInner<RefCell<...>>)
+            need(
+                android_name(s["claim"]).replace("alloc::rc::RcInner<", "", 1).rstrip(">")
+                == and_key.rstrip(">"),
+                f"{a:#x} android override {and_key!r} mismatches claim {s['claim']!r}",
+            )
         for aa in and_addrs:
             aliases = [n for n in self.andr.sym[aa] if "drop" in n]
             need(len(aliases) == 1, f"{a:#x} unexpected Android ICF alias at {aa:#x}: {aliases}")
@@ -961,6 +1008,10 @@ class Audit:
         fam = [s["claim"]] + s["fam"]
         rc = [x for x in ranked if x[1] == s["claim"]][0]
         need(ranked[0][1] in fam and rc[0] >= 0.85, f"{a:#x} family twin mismatch (r={rc[0]:.3f})")
+        need(
+            squash(s["sym"]) == android_name(s["claim"]),
+            f"{a:#x} concrete_symbol {s['sym']!r} != verified Option field claim {s['claim']!r}",
+        )
         and_n = len(self.andr.byname[squash(s["sym"])])
         win_n = len(self.win.byname[squash(s["sym"])])
         need(and_n == 1 and win_n == 1, f"{a:#x} missing unique Android/Windows Option drop symbol")
@@ -1010,6 +1061,11 @@ class Audit:
         need(w_str == w_rx and len(w_str) == 1, f"Windows ICF mismatch: {w_str} vs {w_rx}")
         wrva = next(iter(w_str))
         need(len(self.win.byrva[wrva]) == 2, f"Windows {wrva:#x} extra aliases")
+        exp_ch_sym = f"{dip(CH_STR)} / {dip(CH_RXTX)}"
+        need(
+            squash(s["sym"]) == squash(exp_ch_sym),
+            f"{a:#x} concrete_symbol {s['sym']!r} != verified 2-way ICF pair {exp_ch_sym!r}",
+        )
         det = (
             f"Linux FDE {e[0]:#x}..{e[1]:#x} (3 total call sites: 0x3a2e10 GraphwarRootNode::ready [0x3a5388] x1 for "
             f"`String`, 0x44f990 GraphwarGameServer::start [0x45006b,0x4500a9] x2 for `RxTxData`; 0 reloc slots); "
@@ -1033,6 +1089,7 @@ class Audit:
         need(jh[1] == dg(opt("std::thread::join_handle::JoinHandle<()>")) and jh[0] == 1.0, "0x47b5e0 JoinHandle twin")
         need("mpmc::Receiver<alloc::vec::Vec<graphwarrust::graphwar_function_evolutionator::FunctionResult>>" in rx[1],
              "0x404df0 Receiver twin")
+        need(squash(s["sym"]) == squash(dip(opt(TDATA))), f"{a:#x} concrete_symbol mismatch: {s['sym']!r}")
         aa = self.andr.byname[squash(s["sym"])]
         need(aa == [0x4b29cc] and self.andr.sym[0x4b29cc] == [s["sym"]], f"Android 0x4b29cc mismatch: {aa}")
         ains = "\n".join(f"{i.mnemonic} {i.op_str}" for i in AMD.disasm(self.andr.read(0x4b29cc, self.andr.size[0x4b29cc]), 0x4b29cc))
@@ -1077,6 +1134,11 @@ class Audit:
         ))
         need(self.andr.byname.get(abroker) == [0x4581d0], "Android 0x4581d0 closure symbol mismatch")
         need(self.win.byname.get(abroker) == {0x46070}, "Windows 0x46070 closure symbol mismatch")
+        exp_cl_sym = f"{dip(LAN_CLOS_BROKER)} / {dip(LAN_CLOS_MAP)}"
+        need(
+            squash(s["sym"]) == squash(exp_cl_sym),
+            f"{a:#x} concrete_symbol {s['sym']!r} != verified 2-way closure ICF pair {exp_cl_sym!r}",
+        )
         vref_s = "; ".join(f"vt {vt:#x} [{','.join(hex(p) for p, _ in refs[vt])}]" for vt in slots)
         det = (
             f"Linux FDE {e[0]:#x}..{e[1]:#x}: slot 0 of two adjacent 40B `dyn FnMut(&str)` vtables 0x9601e8 & 0x960210 "
@@ -1091,6 +1153,7 @@ class Audit:
 
     def row_vt(self, s):
         a, vt, mod = s["addr"], s["vt"], s["mod"]
+        need(s["ty"].rsplit("::", 1)[-1] == mod, f"{a:#x} mod {mod!r} != ty {s['ty']!r}")
         e, own, slots = self.base(s)
         need(slots == [vt] and not own, f"{a:#x} expected sole vtable slot {vt:#x}")
         vts = [0x958398 + 0x20 * i for i in range(25)]

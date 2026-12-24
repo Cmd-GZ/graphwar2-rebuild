@@ -60,6 +60,34 @@ POS_LOC_EXPECTED = ("src/math_function.rs", 75, 10)
 sys.path.insert(0, HERE)
 from loc_xrefs import Elf, _pe_decode, _uleb  # noqa: E402
 
+C5_UPSTREAM_LAYERS = frozenset(
+    {
+        "L1-ledger",
+        "L1-location",
+        "L6-callback",
+        "L6-classdb",
+        "L6-codec",
+        "L6-diagnostic",
+        "L6-drawer",
+        "L6-entry",
+        "L6-fde",
+        "L6-level-once",
+        "L6-manager",
+        "L6-once",
+        "L6-panic",
+        "L6-register",
+        "L6-replay",
+        "L6-startup",
+        "L6-subscriber",
+        "L6-weak",
+    }
+)
+
+
+def require(cond: bool, msg: object = "") -> None:
+    if not cond:
+        raise AssertionError(msg)
+
 HEADER = [
     "addr",
     "orig_sub",
@@ -716,9 +744,12 @@ def plt_symbol_map(elf: Elf) -> Dict[int, str]:
     return out
 
 
-def load_global_triage() -> Dict[int, Dict[str, str]]:
+def load_c5_upstream_triage(gt_path: Optional[str] = None) -> Dict[int, Dict[str, str]]:
+    """Load ONLY strictly upstream game layers for C5 diagnostic labeling (never reads L6-unknown-* or L6-audit194-*)."""
+    path = gt_path or GT_PATH
+    frozen_set = {x[0] for x in FROZEN_97}
     out: Dict[int, Dict[str, str]] = {}
-    with open(GT_PATH, "r", encoding="utf-8") as f:
+    with open(path, "r", encoding="utf-8") as f:
         hdr = None
         for line in f:
             if not line.strip() or line.startswith("#"):
@@ -728,7 +759,10 @@ def load_global_triage() -> Dict[int, Dict[str, str]]:
                 hdr = cells
                 continue
             r = dict(zip(hdr, cells))
-            out[int(r["addr"], 16)] = r
+            addr = int(r["addr"], 16)
+            if addr in frozen_set or r["layer"] not in C5_UPSTREAM_LAYERS:
+                continue
+            out[addr] = r
     return out
 
 
@@ -815,7 +849,7 @@ def verify_gt_tail_clamp(elf: Elf, pkl_path: str) -> Tuple[Dict[str, int], List[
     """Replicate global_triage.py:build_index() to prove exact 1,526+39+6=1,571 clamp on 0x94eb70."""
     with open(pkl_path, "rb") as f:
         gstarts = sorted(pickle.load(f))
-    assert len(gstarts) == EXPECTED_GHIDRA_STARTS and gstarts[-1] == 0x94EB70
+    require(len(gstarts) == EXPECTED_GHIDRA_STARTS and gstarts[-1] == 0x94EB70)
     plt = elf.sec(".plt")
     lcxx = elf.sec("__lcxx_override")
     plt_lo, plt_hi = plt["addr"], plt["addr"] + plt["size"]
@@ -841,11 +875,9 @@ def verify_gt_tail_clamp(elf: Elf, pkl_path: str) -> Tuple[Dict[str, int], List[
                         counts["unmapped_mid_insn"] += 1
                         unmapped_gstarts.append(s)
     expected_unmapped = [0x505B5F, 0x505CF5, 0x528FB8, 0x53BB78, 0x555548, 0x5E4F61]
-    assert counts[".plt"] == 1526 and counts["__lcxx_override"] == 39 and counts["unmapped_mid_insn"] == 6, (
-        f"Unexpected 0x94eb70 clamp breakdown: {dict(counts)}"
-    )
-    assert unmapped_gstarts == expected_unmapped, f"Unexpected unmapped gstarts: {[hex(x) for x in unmapped_gstarts]}"
-    assert sum(counts.values()) == 1571
+    require(counts[".plt"] == 1526 and counts["__lcxx_override"] == 39 and counts["unmapped_mid_insn"] == 6, f"Unexpected 0x94eb70 clamp breakdown: {dict(counts)}")
+    require(unmapped_gstarts == expected_unmapped, f"Unexpected unmapped gstarts: {[hex(x) for x in unmapped_gstarts]}")
+    require(sum(counts.values()) == 1571)
     return dict(counts), unmapped_gstarts
 
 
@@ -929,32 +961,152 @@ def verify_parent_fde(
                         strs.append(buf.decode("ascii"))
 
     for mn in spec.get("must_have_mnem", []):
-        assert mn in mnems, f"Parent {fs:#x} missing mnemonic {mn}"
+        require(mn in mnems, f"Parent {fs:#x} missing mnemonic {mn}")
     for dc in spec.get("must_call_direct", []):
-        assert dc in direct_calls, f"Parent {fs:#x} missing direct call {dc:#x}"
+        require(dc in direct_calls, f"Parent {fs:#x} missing direct call {dc:#x}")
     for gt_tgt in spec.get("must_call_got", []):
-        assert gt_tgt in got_targets, f"Parent {fs:#x} missing GOT ref to {gt_tgt:#x}"
+        require(gt_tgt in got_targets, f"Parent {fs:#x} missing GOT ref to {gt_tgt:#x}")
     for lf in spec.get("must_loc_files", []):
-        assert any(f == lf for f, _, _ in locs), f"Parent {fs:#x} missing loc {lf}"
+        require(any(f == lf for f, _, _ in locs), f"Parent {fs:#x} missing loc {lf}")
     for ls in spec.get("must_loc_substr", []):
-        assert any(ls in f for f, _, _ in locs), f"Parent {fs:#x} missing loc substr {ls}"
+        require(any(ls in f for f, _, _ in locs), f"Parent {fs:#x} missing loc substr {ls}")
     for ss in spec.get("must_str_substr", []):
-        assert any(ss in s for s in strs), f"Parent {fs:#x} missing string {ss!r}"
+        require(any(ss in s for s in strs), f"Parent {fs:#x} missing string {ss!r}")
     if "got_slot" in spec:
         slot = spec["got_slot"]
-        assert rel_map.get(slot) == fs, f"Parent {fs:#x} GOT {slot:#x} mismatch"
+        require(rel_map.get(slot) == fs, f"Parent {fs:#x} GOT {slot:#x} mismatch")
     if "rcbox_size" in spec:
         sz_hex = f"{spec['rcbox_size']:#x}"
-        assert any(i.mnemonic == "mov" and i.op_str == f"esi, {sz_hex}" for i in insns), (
-            f"Parent {fs:#x} missing RcBox size {sz_hex}"
-        )
+        require(any(i.mnemonic == "mov" and i.op_str == f"esi, {sz_hex}" for i in insns), f"Parent {fs:#x} missing RcBox size {sz_hex}")
     if "vtable_pair" in spec:
         vt, sz, al = spec["vtable_pair"]
-        assert elf.u64(vt + 8) == sz and elf.u64(vt + 16) == al, f"Parent {fs:#x} vtable {vt:#x} mismatch"
+        require(elf.u64(vt + 8) == sz and elf.u64(vt + 16) == al, f"Parent {fs:#x} vtable {vt:#x} mismatch")
     if "vtable_slot" in spec:
         vt, off, sz, al = spec["vtable_slot"]
-        assert rel_map.get(vt + off) == fs, f"Parent {fs:#x} vtable {vt:#x}+{off:#x} mismatch"
-        assert elf.u64(vt + 8) == sz and elf.u64(vt + 16) == al, f"Parent {fs:#x} vtable {vt:#x} layout mismatch"
+        require(rel_map.get(vt + off) == fs, f"Parent {fs:#x} vtable {vt:#x}+{off:#x} mismatch")
+        require(elf.u64(vt + 8) == sz and elf.u64(vt + 16) == al, f"Parent {fs:#x} vtable {vt:#x} layout mismatch")
+
+    # Layer 2 identity string binding (A2): bind spec["identity"] to live verified binary facts
+    ident = str(spec["identity"])
+    if "got_slot" in spec:
+        require(f"{spec['got_slot']:#x}" in ident, f"Parent {fs:#x} identity missing GOT {spec['got_slot']:#x}")
+    if "rcbox_size" in spec:
+        require(f"rcbox={spec['rcbox_size']:#x}" in ident, f"Parent {fs:#x} identity missing rcbox={spec['rcbox_size']:#x}")
+    if "vtable_slot" in spec:
+        require(f"{spec['vtable_slot'][0]:#x}" in ident, f"Parent {fs:#x} identity missing vtable {spec['vtable_slot'][0]:#x}")
+    if "vtable_pair" in spec:
+        vt_sz = spec["vtable_pair"][1]
+        if vt_sz == 128:
+            require("GraphwarColorManager" in ident, f"Parent {fs:#x} 128B vtable identity mismatch: {ident!r}")
+        elif vt_sz == 136:
+            require("GraphwarServerConnectionHandler" in ident, f"Parent {fs:#x} 136B vtable identity mismatch: {ident!r}")
+    if fs == 0x525410:
+        require("GraphwarModuleContainer" in ident and "rcbox=0x48" in ident, f"Parent {fs:#x} identity mismatch: {ident!r}")
+    if fs == 0x521B50:
+        require(
+            any("[rdi + 0xb8]" in i.op_str for i in insns[:12])
+            and any("0x7ffffffffffffff1" in i.op_str for i in insns[:16])
+            and ident == "core::ptr::drop_in_place<graphwarrust::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>",
+            f"Parent {fs:#x} GraphwarLanBroadcasterV6 identity mismatch: {ident!r}",
+        )
+    if "aesenc" in spec.get("must_have_mnem", []):
+        n_last = sum(1 for i in insns if i.mnemonic == "aesenclast")
+        require(
+            f"aesni-x86_64::_aesni_encrypt{n_last} [{n_last}-block AES-NI helper]" in ident,
+            f"Parent {fs:#x} aesenclast={n_last} identity mismatch: {ident!r}",
+        )
+    if "palignr" in spec.get("must_have_mnem", []):
+        require("vpaes-x86_64" in ident, f"Parent {fs:#x} palignr identity mismatch: {ident!r}")
+    for ss in spec.get("must_str_substr", []):
+        if ss == "expand 32-byte k":
+            require("chacha20_poly1305" in ident, f"Parent {fs:#x} chacha20 identity mismatch: {ident!r}")
+        elif ss == "about-with-newli":
+            require("HelpTemplate" in ident, f"Parent {fs:#x} HelpTemplate identity mismatch: {ident!r}")
+        elif ss == "Unknown argument or group id.":
+            require("arg_matches" in ident, f"Parent {fs:#x} arg_matches identity mismatch: {ident!r}")
+        elif "b\"\\n\\r\\t\\0" in ss:
+            require("reqwest" in ident, f"Parent {fs:#x} reqwest identity mismatch: {ident!r}")
+    for lf in spec.get("must_loc_files", []):
+        if lf == "src/graphwar_setup_control.rs":
+            require("graphwar_setup_control" in ident, f"Parent {fs:#x} loc identity mismatch: {ident!r}")
+    for ls in spec.get("must_loc_substr", []):
+        if "borrowed_buf.rs" in ls:
+            require("borrowed_buf.rs" in ident, f"Parent {fs:#x} borrowed_buf identity mismatch: {ident!r}")
+        elif "std/src/io/mod.rs" in ls:
+            require("std/src/io/mod.rs" in ident, f"Parent {fs:#x} io/mod.rs identity mismatch: {ident!r}")
+        elif "reqwest-0.12.5/src/connect.rs" in ls:
+            require("reqwest-0.12.5/src/connect.rs" in ident, f"Parent {fs:#x} connect.rs identity mismatch: {ident!r}")
+
+
+def verify_no_fde_symbol_binding(addr: int, spec: Dict[str, object], insns: Optional[list] = None, elf: Optional[Elf] = None) -> None:
+    """Layer 2 symbol binding (A2) for C3 no-FDE entries."""
+    sym = str(spec["symbol"])
+    if "expected_plt_target" in spec:
+        _, plt_nm = spec["expected_plt_target"]
+        require(plt_nm in sym and "glibc libc_nonshared.a::" in sym, f"{addr:#x}: PLT {plt_nm} not bound in {sym!r}")
+        if plt_nm == "__xstat64":
+            require("stat64 wrapper" in sym and "fstat64" not in sym, f"{addr:#x}: stat64 mismatch {sym!r}")
+        elif plt_nm == "__fxstat64":
+            require("fstat64 wrapper" in sym, f"{addr:#x}: fstat64 mismatch {sym!r}")
+    elif spec.get("expected_tail") == "jmp rcx":
+        require("jumpto" in sym and "libunwind::" in sym, f"{addr:#x}: libunwind jumpto mismatch {sym!r}")
+    elif spec.get("expected_tail") == "ret":
+        require("unw_getcontext" in sym and "libunwind::" in sym, f"{addr:#x}: libunwind getcontext mismatch {sym!r}")
+    elif spec.get("caller_fde") == 0x64DFD0:
+        require("ring-0.17.8 aesni-x86_64::.Lkey_expansion_" in sym, f"{addr:#x}: ring key_expansion mismatch {sym!r}")
+        # Disambiguate all 5 AES-NI key-expansion leaf helpers via live x86-64 instructions & caller count:
+        #   0x64e360 (128_cold):  movups [rax], xmm0 + shufps xmm1, xmm1, 0xff + 9 calls
+        #   0x64e367 (128):       shufps xmm4, xmm0, 0x10 + preceded by 0x64e360 (movups [rax], xmm0)
+        #   0x64e3e0 (256a_cold): movups [rax], xmm2 + shufps xmm1, xmm1, 0xff + 6 calls
+        #   0x64e3e7 (256a):      shufps xmm4, xmm0, 0x10 + preceded by 0x64e3e0 (movups [rax], xmm2)
+        #   0x64e400 (256b):      movups [rax], xmm0 + shufps xmm1, xmm1, 0xaa + 6 calls
+        ops = [f"{i.mnemonic} {i.op_str}" for i in (insns or ())]
+        if spec.get("expected_first_mnem") == "shufps":
+            # Distinguish .Lkey_expansion_128 (preceded by 0x64e360 movups [rax], xmm0)
+            # from .Lkey_expansion_256a (preceded by 0x64e3e0 movups [rax], xmm2).
+            if elf is not None:
+                prev_bytes = elf.read(addr - 7, 3)
+                # 0f 11 00 = movups [rax], xmm0 (128); 0f 11 10 = movups [rax], xmm2 (256a)
+                if prev_bytes == b"\x0f\x11\x00":
+                    want_tag = ".Lkey_expansion_128 ("
+                elif prev_bytes == b"\x0f\x11\x10":
+                    want_tag = ".Lkey_expansion_256a ("
+                else:
+                    raise AssertionError(f"{addr:#x}: unexpected preceding movups bytes {prev_bytes!r}")
+            else:
+                want_tag = ".Lkey_expansion_128 (" if addr == 0x64E367 else ".Lkey_expansion_256a ("
+            require(want_tag in sym, f"{addr:#x}: expected {want_tag!r} in {sym!r}")
+        elif spec.get("expected_br_count") == 9:
+            require(".Lkey_expansion_128_cold (" in sym, f"{addr:#x}: 9-call AES-128 cold entry mismatches {sym!r}")
+            if ops:
+                require("movups xmmword ptr [rax], xmm0" in ops[0] and any("0xff" in o for o in ops),
+                        f"{addr:#x}: unexpected 128_cold instructions {ops[:8]}")
+        elif spec.get("expected_br_count") == 6:
+            if ops:
+                if "movups xmmword ptr [rax], xmm2" in ops[0]:
+                    require(".Lkey_expansion_256a_cold (" in sym and any("0xff" in o for o in ops),
+                            f"{addr:#x}: movups xmm2 entry expects 256a_cold, got {sym!r}")
+                elif "movups xmmword ptr [rax], xmm0" in ops[0] and any("0xaa" in o for o in ops):
+                    require(".Lkey_expansion_256b (" in sym,
+                            f"{addr:#x}: shufps 0xaa entry expects 256b, got {sym!r}")
+                else:
+                    raise AssertionError(f"{addr:#x}: unrecognized 6-call AES-256 helper insns {ops[:8]}")
+            else:
+                want_tag = ".Lkey_expansion_256a_cold (" if addr == 0x64E3E0 else ".Lkey_expansion_256b ("
+                require(want_tag in sym, f"{addr:#x}: expected {want_tag!r} in {sym!r}")
+
+
+def verify_multi_entry_symbol_binding(addr: int, fs: int, mspec: Dict[str, object], pmeta: Dict[str, object]) -> None:
+    """Layer 2 symbol binding (A2) for inside-FDE multi-entry assembly routines."""
+    sym = str(mspec["symbol"])
+    p_ident = str(pmeta["identity"])
+    base_fn = p_ident.split("[", 1)[0].strip()
+    require(base_fn.split("::")[-1] in sym, f"{addr:#x}: multi-entry symbol {sym!r} unbound to parent {base_fn!r}")
+    ext_mn = mspec["expected_ext_br"][0][1]
+    if ext_mn == "call":
+        require(mspec["cfg_role"] == "multi-entry-asm-call", f"{addr:#x}: call role mismatch")
+    elif ext_mn == "jmp":
+        require(mspec["cfg_role"] == "multi-entry-asm-tailjmp", f"{addr:#x}: jmp role mismatch")
 
 
 def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict[str, int]]:
@@ -969,11 +1121,13 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
         raise RuntimeError(f"Expected {EXPECTED_FDE_COUNT} FDEs, got {len(fdes)}")
     fde_starts = [x[0] for x in fdes]
     fde_by_start = {fs: (fs, fe, lsda) for fs, fe, lsda in fdes}
-    gt = load_global_triage()
+    with open(pkl_path, "rb") as f:
+        gstarts = set(pickle.load(f))
+    require(len(gstarts) == EXPECTED_GHIDRA_STARTS, f"Expected {EXPECTED_GHIDRA_STARTS} Ghidra starts, got {len(gstarts)}")
     plt_syms = plt_symbol_map(elf)
 
     target_set = {row[0] for row in FROZEN_97}
-    assert len(target_set) == 97, f"Expected 97 unique targets, got {len(target_set)}"
+    require(len(target_set) == 97, f"Expected 97 unique targets, got {len(target_set)}")
     watch_slots = {0x9BF810, 0x9BF6E8}  # GOT slots for 0x94eb50 (stat64) and 0x94eb70 (fstat64)
 
     rel_by_addend, branch_hits, rip_hits, imm_hits, nonexec_8b_hits, rel_map = scan_binary_refs(
@@ -984,7 +1138,7 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
 
     # Disassemble and verify all 26 parent FDEs
     parent_set = sorted({row[3] for row in FROZEN_97 if row[3]})
-    assert len(parent_set) == 26, f"Expected 26 parent FDEs, got {len(parent_set)}"
+    require(len(parent_set) == 26, f"Expected 26 parent FDEs, got {len(parent_set)}")
     targets_by_parent: Dict[int, Set[int]] = collections.defaultdict(set)
     for row in FROZEN_97:
         if row[3]:
@@ -996,13 +1150,11 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
     for fs in parent_set:
         _, fe, lsda = fde_by_start[fs]
         code = elf.read(fs, fe - fs)
-        assert code is not None and len(code) == fe - fs
+        require(code is not None and len(code) == fe - fs)
         insns = list(md.disasm(code, fs))
-        assert insns and insns[0].address == fs and insns[-1].address + insns[-1].size == fe
+        require(insns and insns[0].address == fs and insns[-1].address + insns[-1].size == fe)
         for prev, cur in zip(insns, insns[1:]):
-            assert prev.address + prev.size == cur.address, (
-                f"Decode gap in {fs:#x}..{fe:#x}: {prev.address:#x}+{prev.size} != {cur.address:#x}"
-            )
+            require(prev.address + prev.size == cur.address, f"Decode gap in {fs:#x}..{fe:#x}: {prev.address:#x}+{prev.size} != {cur.address:#x}")
         verify_parent_fde(elf, rel_map, fs, fe, insns)
         lpads = parse_lsda(elf, lsda, fs)
         lpad_set = {lp for _, _, lp, _ in lpads if lp is not None}
@@ -1046,48 +1198,47 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
     rows: List[Dict[str, str]] = []
     for addr, orig_sub, gsize, exp_lo, exp_hi, in_task_b, pos_kind in FROZEN_97:
         sec_name = sec_name_of(elf, addr)
-        assert sec_name == ".text", f"{addr:#x} expected in .text, got {sec_name}"
+        require(sec_name == ".text", f"{addr:#x} expected in .text, got {sec_name}")
 
         if pos_kind == "no_fde":
             pos = bisect.bisect_right(fde_starts, addr) - 1
             if pos >= 0:
                 p_fs, p_fe, _ = fdes[pos]
-                assert not (p_fs <= addr < p_fe), f"{addr:#x} unexpectedly inside FDE {p_fs:#x}..{p_fe:#x}"
+                require(not (p_fs <= addr < p_fe), f"{addr:#x} unexpectedly inside FDE {p_fs:#x}..{p_fe:#x}")
             spec = NO_FDE_SPECS[addr]
             ext_rel = rel_by_addend.get(addr, [])
             ext_br = branch_hits.get(addr, [])
             ext_rip = rip_hits.get(addr, [])
             ext_imm = imm_hits.get(addr, [])
-            assert len(ext_br) == spec["expected_br_count"], f"{addr:#x} br={len(ext_br)}"
+            require(len(ext_br) == spec["expected_br_count"], f"{addr:#x} br={len(ext_br)}")
             if "expected_br_sites" in spec:
-                assert sorted(c for c, _, _ in ext_br) == spec["expected_br_sites"], (
-                    f"{addr:#x} br_sites={[hex(c) for c, _, _ in ext_br]}"
-                )
-            assert len(ext_rel) == spec["expected_rel_count"], f"{addr:#x} rel={len(ext_rel)}"
-            assert not ext_rip and not ext_imm
+                require(sorted(c for c, _, _ in ext_br) == spec["expected_br_sites"], f"{addr:#x} br_sites={[hex(c) for c, _, _ in ext_br]}")
+            require(len(ext_rel) == spec["expected_rel_count"], f"{addr:#x} rel={len(ext_rel)}")
+            require(not ext_rip and not ext_imm)
 
             # Disassemble entry instructions directly from .text
-            probe_len = max(gsize, 0x15)
+            probe_len = max(gsize, 0x20)
             insns = list(md.disasm(elf.read(addr, probe_len), addr))
-            assert insns and insns[0].address == addr
+            require(insns and insns[0].address == addr)
+            verify_no_fde_symbol_binding(addr, spec, insns=insns, elf=elf)
             if "expected_first_mnem" in spec:
-                assert insns[0].mnemonic == spec["expected_first_mnem"], f"{addr:#x} first={insns[0].mnemonic}"
+                require(insns[0].mnemonic == spec["expected_first_mnem"], f"{addr:#x} first={insns[0].mnemonic}")
             if "caller_fde" in spec:
                 cfs, cfe, _ = fde_by_start[spec["caller_fde"]]
-                assert all(cfs <= c < cfe and mn == "call" for c, mn, _ in ext_br)
+                require(all(cfs <= c < cfe and mn == "call" for c, mn, _ in ext_br))
             if "expected_tail" in spec:
-                assert any(f"{i.mnemonic} {i.op_str}".strip() == spec["expected_tail"] for i in insns)
+                require(any(f"{i.mnemonic} {i.op_str}".strip() == spec["expected_tail"] for i in insns))
             extra = ""
             if "expected_got_slot" in spec:
                 gslot = spec["expected_got_slot"]
-                assert any(off == gslot for _, _, off in ext_rel)
+                require(any(off == gslot for _, _, off in ext_rel))
                 gcallers = rip_hits[gslot]
-                assert len(gcallers) == spec["expected_got_callers"]
+                require(len(gcallers) == spec["expected_got_callers"])
                 plt_va, plt_nm = spec["expected_plt_target"]
-                assert plt_syms.get(plt_va) == plt_nm
-                assert any(
+                require(plt_syms.get(plt_va) == plt_nm)
+                require(any(
                     i.mnemonic == "jmp" and i.operands and i.operands[0].imm == plt_va for i in insns
-                )
+                ))
                 c_list = ",".join(f"{c:#x}" for c, _, _ in gcallers)
                 extra = f"; got={gslot:#x}({len(gcallers)} rip callers:{c_list}); plt={plt_va:#x}({plt_nm})"
                 if addr == 0x94EB70:
@@ -1138,11 +1289,9 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
 
         # Inside-FDE target
         pos = bisect.bisect_right(fde_starts, addr) - 1
-        assert pos >= 0
+        require(pos >= 0)
         fs, fe, lsda = fdes[pos]
-        assert fs == exp_lo and fe == exp_hi and fs < addr < fe, (
-            f"{addr:#x} FDE mismatch: got {fs:#x}..{fe:#x}, expected {exp_lo:#x}..{exp_hi:#x}"
-        )
+        require(fs == exp_lo and fe == exp_hi and fs < addr < fe, f"{addr:#x} FDE mismatch: got {fs:#x}..{fe:#x}, expected {exp_lo:#x}..{exp_hi:#x}")
         pinfo = parent_info[fs]
         pmeta = PARENT_META[fs]
         insns = pinfo["insns"]
@@ -1152,13 +1301,13 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
         jt_hits = pinfo["jt_hits"]
 
         enc_list = [i for i in insns if i.address <= addr < i.address + i.size]
-        assert len(enc_list) == 1
+        require(len(enc_list) == 1)
         enc = enc_list[0]
         off_in = addr - enc.address
         if pos_kind == "mid_insn":
-            assert off_in > 0, f"{addr:#x} expected mid_insn, got boundary"
+            require(off_in > 0, f"{addr:#x} expected mid_insn, got boundary")
         else:
-            assert off_in == 0, f"{addr:#x} expected insn_boundary, got +{off_in}"
+            require(off_in == 0, f"{addr:#x} expected insn_boundary, got +{off_in}")
 
         ext_rel = rel_by_addend.get(addr, [])
         ext_br = [x for x in branch_hits.get(addr, []) if not (fs <= x[0] < fe)]
@@ -1192,10 +1341,11 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
 
         if addr in MULTI_ENTRY_SPECS:
             mspec = MULTI_ENTRY_SPECS[addr]
-            assert pos_kind == "insn_boundary" and not is_lpad
+            verify_multi_entry_symbol_binding(addr, fs, mspec, pmeta)
+            require(pos_kind == "insn_boundary" and not is_lpad)
             got_pairs = [(c, mn) for c, mn, _ in ext_br]
-            assert got_pairs == mspec["expected_ext_br"], f"{addr:#x} ext_br={got_pairs}"
-            assert not ext_rel and not ext_rip and not ext_imm
+            require(got_pairs == mspec["expected_ext_br"], f"{addr:#x} ext_br={got_pairs}")
+            require(not ext_rel and not ext_rip and not ext_imm)
             evid = (
                 f"FDE={fs:#x}..{fe:#x}(+{addr - fs:#x},linear={len(insns)} insns,0 gaps); "
                 f"enc={enc.address:#x}+0({enc.bytes.hex()}:{enc_desc}); prev={prev_desc}; "
@@ -1218,7 +1368,7 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
                     "evidence_grade": "观测",
                     "cfg_role": str(mspec["cfg_role"]),
                     "parent_fde": f"{fs:#x}..{fe:#x}",
-                    "parent_in_gt": str(fs in gt).lower(),
+                    "parent_in_gt": str(fs in gstarts).lower(),
                     "parent_identity": str(pmeta["identity"]),
                     "parent_identity_unknown": str(bool(pmeta["unknown"])).lower(),
                     "ext_ref_count": str(ext_total),
@@ -1230,10 +1380,10 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
             continue
 
         # Pure non-independent Ghidra split inside parent FDE
-        assert ext_total == 0, f"{addr:#x} unexpected ext_refs={ext_total}"
-        assert not nonexec_8b_hits.get(addr), f"{addr:#x} unexpected non-exec 8B hits={nonexec_8b_hits[addr]}"
+        require(ext_total == 0, f"{addr:#x} unexpected ext_refs={ext_total}")
+        require(not nonexec_8b_hits.get(addr), f"{addr:#x} unexpected non-exec 8B hits={nonexec_8b_hits[addr]}")
         if off_in > 0:
-            assert not is_lpad
+            require(not is_lpad)
             cfg_role = "mid-insn"
             role_note = f"mid-insn {enc.address:#x}+{off_in}"
             if addr == 0x50908D:
@@ -1256,7 +1406,7 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
             role_note = f"internal BB targeted by [{br_desc}]"
         else:
             pr = preds.get(addr, [])
-            assert pr and all(m == "fallthrough" for _, m in pr), f"{addr:#x} unexpected preds={pr}"
+            require(pr and all(m == "fallthrough" for _, m in pr), f"{addr:#x} unexpected preds={pr}")
             cfg_role = "fallthrough"
             role_note = f"pure fallthrough after {prev_desc}"
 
@@ -1282,7 +1432,7 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
                 "evidence_grade": "观测",
                 "cfg_role": cfg_role,
                 "parent_fde": f"{fs:#x}..{fe:#x}",
-                "parent_in_gt": str(fs in gt).lower(),
+                "parent_in_gt": str(fs in gstarts).lower(),
                 "parent_identity": str(pmeta["identity"]),
                 "parent_identity_unknown": str(bool(pmeta["unknown"])).lower(),
                 "ext_ref_count": "0",
@@ -1303,22 +1453,20 @@ def analyze_c5_preaudit(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str
     tsec = elf.sec(".text")
     t_lo, t_hi = tsec["addr"], tsec["addr"] + tsec["size"]
     text_fdes = [(fs, fe, lsda) for fs, fe, lsda in fdes if t_lo <= fs < t_hi]
-    assert len(text_fdes) == EXPECTED_TEXT_FDE_COUNT
+    require(len(text_fdes) == EXPECTED_TEXT_FDE_COUNT)
 
     with open(pkl_path, "rb") as f:
         gstarts = set(pickle.load(f))
-    assert len(gstarts) == EXPECTED_GHIDRA_STARTS
+    require(len(gstarts) == EXPECTED_GHIDRA_STARTS)
 
     missing_fdes = [(fs, fe, lsda) for fs, fe, lsda in text_fdes if fs not in gstarts]
-    assert len(missing_fdes) == EXPECTED_C5_MISSING
+    require(len(missing_fdes) == EXPECTED_C5_MISSING)
 
-    gt = load_global_triage()
+    gt = load_c5_upstream_triage()
     game_fdes = {
         a for a, r in gt.items()
-        if not r["layer"].startswith("L6-unknown-") and (
-            r["cls"] in ("implemented", "real-missing")
-            or (r["module"] != "—" and r["module"].startswith("src/"))
-        )
+        if r["cls"] in ("implemented", "real-missing")
+        or (r["module"] != "—" and r["module"].startswith("src/"))
     }
     all_fde_starts = [x[0] for x in fdes]
 
@@ -1396,7 +1544,7 @@ def analyze_c5_preaudit(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str
                         elif t != 0x9254AB:
                             dealloc_only = False
 
-        assert "src" not in fams, f"Unexpected src/ Location in missing FDE {fs:#x}"
+        require("src" not in fams, f"Unexpected src/ Location in missing FDE {fs:#x}")
         if "std" in fams:
             loc_fam = "std"
         elif "gdext" in fams:
@@ -1447,15 +1595,15 @@ def analyze_c5_preaudit(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str
                 if i.mnemonic == "call" and i.operands and i.operands[0].type == X86_OP_IMM
                 and i.operands[0].imm in (0x3B76C0, 0x3B7550, 0x3B7920, 0x3B7AC0)
             ]
-            assert seq_calls[:4] == [0x3B76C0, 0x3B7550, 0x3B7920, 0x3B7AC0], f"0x3b7dd0 drop seq={seq_calls}"
-            assert any(
+            require(seq_calls[:4] == [0x3B76C0, 0x3B7550, 0x3B7920, 0x3B7AC0], f"0x3b7dd0 drop seq={seq_calls}")
+            require(any(
                 i.mnemonic == "cmp" and i.op_str == "dword ptr [rdi], 4"
                 for i in md.disasm(elf.read(0x3B76C0, 0x20), 0x3B76C0)
-            ), "0x3b76c0 missing Option<GraphwarGameServer> niche 4"
-            assert any(
+            ), "0x3b76c0 missing Option<GraphwarGameServer> niche 4")
+            require(any(
                 i.mnemonic == "cmp" and i.op_str == "dword ptr [rdi], 2"
                 for i in md.disasm(elf.read(0x3B7920, 0x20), 0x3B7920)
-            ), "0x3b7920 missing Option<GraphwarReplayPlayer> niche 2"
+            ), "0x3b7920 missing Option<GraphwarReplayPlayer> niche 2")
             note = (
                 "core::ptr::drop_in_place<alloc::rc::RcInner<core::cell::RefCell<"
                 "graphwarrust::graphwar_backend::GraphwarBackend>>> "
@@ -1576,10 +1724,29 @@ def run_negative_tests(rows: List[Dict[str, str]]) -> None:
         pass
 
 
+    # Test 4 (A2): swapping stat64 <-> fstat64, jumpto <-> getcontext, AND sibling AES-NI key_expansion symbols MUST fail
+    for a1, a2 in ((0x94EB50, 0x94EB70), (0x94EA98, 0x94EAF8), (0x64E367, 0x64E3E7), (0x64E3E0, 0x64E400)):
+        bad_spec = dict(NO_FDE_SPECS[a1], symbol=NO_FDE_SPECS[a2]["symbol"])
+        try:
+            verify_no_fde_symbol_binding(a1, bad_spec)
+            raise AssertionError(f"Negative test 4 failed: accepted swapped no_fde symbol {a1:#x}<->{a2:#x}")
+        except AssertionError as exc:
+            if "Negative test 4 failed" in str(exc):
+                raise
+    # Test 5 (A2): swapping multi-entry _aesni_encrypt6 <-> _aesni_encrypt8 MUST fail
+    bad_me = dict(MULTI_ENTRY_SPECS[0x64D4F0], symbol=MULTI_ENTRY_SPECS[0x64D5FA]["symbol"])
+    try:
+        verify_multi_entry_symbol_binding(0x64D4F0, 0x64D4A0, bad_me, PARENT_META[0x64D4A0])
+        raise AssertionError("Negative test 5 failed: accepted swapped multi-entry symbol")
+    except AssertionError as exc:
+        if "Negative test 5 failed" in str(exc):
+            raise
+
+
 def check_handoff_parity(handoff_path: str) -> None:
-    """Cross-check exact 97/97 parity with frozen handoff task_c_edge.tsv if present."""
+    """Cross-check exact 97/97 parity with frozen handoff task_c_edge.tsv when explicitly requested."""
     if not os.path.exists(handoff_path):
-        return
+        raise FileNotFoundError(f"explicit --handoff-tsv does not exist: {handoff_path}")
     got: List[Tuple[int, str, int, int, int, int, str]] = []
     with open(handoff_path, "r", encoding="utf-8") as f:
         hdr = f.readline().rstrip("\n").split("\t")
@@ -1626,9 +1793,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     pkl_path = find_funcstarts_pkl(args.funcstarts)
     if args.handoff_tsv:
         check_handoff_parity(args.handoff_tsv)
-    else:
-        default_handoff = os.path.join(find_ref_root(), ".agent-work", "handoff", "task_c_edge.tsv")
-        check_handoff_parity(default_handoff)
 
     rows, clamp_calls = analyze_all(so_path, pkl_path)
     validate_invariants(rows)
@@ -1672,7 +1836,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             f"OK: 97/97 Task C Edge rows verified byte-for-byte "
             f"(independent=13[4 inside-FDE ring asm + 9 no-FDE], dup:ghidra-split=84[51 mid + 33 boundary]; "
             f"roles={dict(sorted(c_role.items()))}; parent_identity_unknown={dict(sorted(c_p_unk.items()))}; "
-            f"0x94eb70_clamp={clamp_calls}; neg_tests=3/3 PASS)"
+            f"0x94eb70_clamp={clamp_calls}; neg_tests=5/5 PASS)"
         )
         if c5_rows is not None:
             print(f"OK: C5 read-only pre-audit verified ({len(c5_rows)} game-connected / 1545 missing .text FDEs; 0 src/ locs)")

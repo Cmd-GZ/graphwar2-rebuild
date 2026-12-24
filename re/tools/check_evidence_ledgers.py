@@ -85,23 +85,23 @@ CONFIRMED_LIBRARY_STARTS = {
     *level_shims.ARCHIVED,
 }
 AUDIT194_GROUPS = (
-    ("g1", "audit194_g1_typeid.tsv"),
-    ("g2", "audit194_g2_mgrdrop.tsv"),
-    ("g3", "audit194_g3_fdesplit.tsv"),
-    ("g4", "audit194_g4_dropmutex.tsv"),
-    ("g5", "audit194_g5_hashbrown.tsv"),
-    ("g6", "audit194_g6_libs.tsv"),
+    ("g1", "audit194_g1_typeid.tsv", "tools/audit194_g1_typeid.py", 25),
+    ("g2", "audit194_g2_mgrdrop.tsv", "tools/audit194_g2_mgrdrop.py", 28),
+    ("g3", "audit194_g3_fdesplit.tsv", "tools/audit194_g3_fdesplit.py", 17),
+    ("g4", "audit194_g4_dropmutex.tsv", "tools/audit194_g4_dropmutex.py", 33),
+    ("g5", "audit194_g5_hashbrown.tsv", "tools/audit194_g5_hashbrown.py", 23),
+    ("g6", "audit194_g6_libs.tsv", "tools/audit194_g6_libs.py", 68),
 )
 EXPECTED_AUDIT194_ROWS = 194
 UNKNOWN_B_GROUPS = (
-    ("core", "unknown_b_core.tsv", 39),
-    ("std", "unknown_b_std.tsv", 66),
-    ("weak", "unknown_b_weak.tsv", 16),
+    ("core", "unknown_b_core.tsv", "tools/unknown_b_core.py", 39),
+    ("std", "unknown_b_std.tsv", "tools/unknown_b_std.py", 66),
+    ("weak", "unknown_b_weak.tsv", "tools/unknown_b_weak.py", 16),
 )
 EXPECTED_UNKNOWN_B_ROWS = 121
 UNKNOWN_C_GROUPS = (
-    ("mid", "unknown_c_mid.tsv", 167),
-    ("edge", "unknown_c_edge.tsv", 97),
+    ("mid", "unknown_c_mid.tsv", "tools/unknown_c_mid.py", 167),
+    ("edge", "unknown_c_edge.tsv", "tools/unknown_c_edge.py", 97),
 )
 EXPECTED_UNKNOWN_C_ROWS = 264
 EXPECTED_C08_ROWS = 261
@@ -151,6 +151,8 @@ def read_tsv_rows(path: Path) -> Tuple[List[str], List[Tuple[int, Dict[str, str]
     headers: Optional[List[str]] = None
     rows: List[Tuple[int, Dict[str, str]]] = []
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line != line.rstrip(" \t\r"):
+            raise ValueError(f"{path.name}:{lineno} has trailing whitespace/tab (breaks git diff --check)")
         if not line.strip() or line.startswith("#"):
             continue
         cells = line.split("\t")
@@ -632,6 +634,7 @@ def validate_three_table_linkage(
     t248_non_game: Set[int],
     gte_addrs: Set[int],
     errors: List[str],
+    idx: Optional[ElfEvidenceIndex] = None,
 ) -> Dict[str, int]:
     _, rows = read_tsv_rows(global_triage_path)
     if len(rows) != EXPECTED_GT_ROWS:
@@ -717,13 +720,17 @@ def validate_three_table_linkage(
         errors.append(f"Invalid level adapters: {exc}")
 
     audit194_expected: Dict[int, Dict[str, str]] = {}
-    for group, tsv_name in AUDIT194_GROUPS:
+    for group, tsv_name, tool_path, exp_n in AUDIT194_GROUPS:
         tsv_path = global_triage_path.parent / tsv_name
         try:
             _, a_rows = read_tsv_rows(tsv_path)
         except (PrerequisiteError, OSError, ValueError) as exc:
             errors.append(f"3-table linkage mismatch: cannot read {tsv_name}: {exc}")
             continue
+        if len(a_rows) != exp_n:
+            errors.append(
+                f"3-table linkage mismatch: {tsv_name} expected {exp_n} rows, got {len(a_rows)}"
+            )
         for lineno, a_row in a_rows:
             key = f"{tsv_name}:{lineno}"
             try:
@@ -736,22 +743,49 @@ def validate_three_table_linkage(
                 continue
             if a_row.get("verdict") != "resolved":
                 errors.append(f"3-table linkage mismatch: {key} {addr:#x} verdict != 'resolved'")
+            if "unresolved_reason" in a_row and a_row["unresolved_reason"] != "-":
+                errors.append(
+                    f"3-table linkage mismatch: {key} {addr:#x} resolved row has unresolved_reason={a_row['unresolved_reason']!r} != '-'"
+                )
             if a_row.get("proposed_cls") not in ("na:std-mono", "na:gdext-glue", "na:other"):
                 errors.append(
                     f"3-table linkage mismatch: {key} {addr:#x} invalid proposed_cls={a_row.get('proposed_cls')!r}"
                 )
-            if not a_row.get("proposed_sub", "").strip():
+            sub = a_row.get("proposed_sub", "").strip()
+            if not sub:
                 errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty proposed_sub")
-            if a_row.get("evidence_grade") not in ("逐位", "观测"):
+            grade = a_row.get("evidence_grade", "").strip()
+            if grade not in ("逐位", "观测"):
                 errors.append(
-                    f"3-table linkage mismatch: {key} {addr:#x} invalid evidence_grade={a_row.get('evidence_grade')!r}"
+                    f"3-table linkage mismatch: {key} {addr:#x} invalid evidence_grade={grade!r}"
                 )
+            sym = a_row.get("concrete_symbol", "").strip()
+            if not sym or sym in ("-", "—"):
+                errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty concrete_symbol")
+            row_idx = a_row.get("idx", "").strip()
+            owner = a_row.get("owner_or_caller", "").strip()
+            if not row_idx or not owner:
+                errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty idx or owner_or_caller")
+            if idx is not None:
+                real_fs = idx.fde_of(addr)
+                if real_fs is None:
+                    errors.append(f"3-table linkage mismatch: {key} {addr:#x} not inside any ELF FDE")
+                else:
+                    real_fe = idx.frames[real_fs]
+                    if group == "g3":
+                        if not (real_fs < addr < real_fe):
+                            errors.append(f"3-table linkage mismatch: {key} {addr:#x} g3 split is not FDE-interior")
+                    elif addr != real_fs:
+                        errors.append(f"3-table linkage mismatch: {key} {addr:#x} != ELF FDE start {real_fs:#x}")
+            exp_evid = f"{grade} #{row_idx} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
             audit194_expected[addr] = {
                 "group": group,
                 "tsv": tsv_name,
                 "cls": a_row["proposed_cls"],
-                "sub": a_row["proposed_sub"].strip(),
-                "name": a_row["concrete_symbol"].strip(),
+                "sub": sub,
+                "name": sym,
+                "module": "—",
+                "evid": exp_evid,
             }
     if len(audit194_expected) != EXPECTED_AUDIT194_ROWS:
         errors.append(
@@ -782,11 +816,15 @@ def validate_three_table_linkage(
             gt_row.get("cls") != exp["cls"]
             or gt_row.get("sub") != exp["sub"]
             or gt_row.get("layer") != f"L6-audit194-{exp['group']}"
+            or gt_row.get("module") != exp["module"]
             or gt_row.get("name") != exp["name"]
             or gt_row.get("attributed") != want_attr
-            or exp["tsv"] not in gt_row.get("evid", "")
+            or gt_row.get("evid") != exp["evid"]
         ):
-            errors.append(f"3-table linkage mismatch: incorrect audit194 entry at {addr:#x}")
+            errors.append(
+                f"3-table linkage mismatch: incorrect audit194 entry at {addr:#x} "
+                f"(gt_name={gt_row.get('name')!r}, tsv_name={exp['name']!r})"
+            )
 
     if gt_real_missing & (CONFIRMED_LIBRARY_STARTS | audit194_addrs):
         errors.append("3-table linkage mismatch: library addresses still in real-missing")
@@ -839,15 +877,17 @@ def validate_three_table_linkage(
         )
 
     # Validate Task B (121) + Task C (264) = 385 resolved unknown-ledger rows against global_triage.tsv.
+    # Layer 1 (cross-table consistency): exact 1-to-1 projection of cls/sub/layer/module/name/attributed/evid
+    # plus ELF FDE bounds; Layer 2 (original binary truth) is enforced by each group's binary verifier.
     unknown_bc_expected: Dict[int, Dict[str, str]] = {}
     bc_specs = [
-        ("b", group, tsv_name, exp_n) for group, tsv_name, exp_n in UNKNOWN_B_GROUPS
+        ("b", group, tsv_name, tool_path, exp_n) for group, tsv_name, tool_path, exp_n in UNKNOWN_B_GROUPS
     ] + [
-        ("c", group, tsv_name, exp_n) for group, tsv_name, exp_n in UNKNOWN_C_GROUPS
+        ("c", group, tsv_name, tool_path, exp_n) for group, tsv_name, tool_path, exp_n in UNKNOWN_C_GROUPS
     ]
     b_addrs: Set[int] = set()
     c_addrs: Set[int] = set()
-    for task, group, tsv_name, exp_n in bc_specs:
+    for task, group, tsv_name, tool_path, exp_n in bc_specs:
         tsv_path = global_triage_path.parent / tsv_name
         try:
             _, u_rows = read_tsv_rows(tsv_path)
@@ -870,6 +910,10 @@ def validate_three_table_linkage(
                 continue
             if u_row.get("verdict") != "resolved":
                 errors.append(f"3-table linkage mismatch: {key} {addr:#x} verdict != 'resolved'")
+            if "unresolved_reason" in u_row and u_row["unresolved_reason"] != "-":
+                errors.append(
+                    f"3-table linkage mismatch: {key} {addr:#x} resolved row has unresolved_reason={u_row['unresolved_reason']!r} != '-'"
+                )
             cls = (u_row.get("proposed_cls") or u_row.get("cls") or "").strip()
             sub = (u_row.get("proposed_sub") or u_row.get("sub") or "").strip()
             grade = (u_row.get("evidence_grade") or u_row.get("grade") or "").strip()
@@ -879,11 +923,119 @@ def validate_three_table_linkage(
                 errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty sub")
             if grade not in ("逐位", "观测"):
                 errors.append(f"3-table linkage mismatch: {key} {addr:#x} invalid grade={grade!r}")
+
+            exp_mod = "—"
+            if task == "b":
+                sym = u_row.get("concrete_symbol", "").strip()
+                owner = u_row.get("owner_or_caller", "").strip()
+                if not sym or sym in ("-", "—"):
+                    errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty concrete_symbol")
+                if not owner:
+                    errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty owner_or_caller")
+                if sub == "closure:recovered":
+                    m_mod = re.search(r"src/[a-z0-9_]+\.rs", owner)
+                    if m_mod is None:
+                        errors.append(
+                            f"3-table linkage mismatch: {key} {addr:#x} closure:recovered missing src/<mod>.rs in owner_or_caller"
+                        )
+                    else:
+                        exp_mod = m_mod.group(0)
+                exp_name = sym
+                exp_evid = f"{grade} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+                if idx is not None:
+                    real_fs = idx.fde_of(addr)
+                    if real_fs != addr:
+                        errors.append(
+                            f"3-table linkage mismatch: {key} {addr:#x} != ELF FDE start {real_fs}"
+                        )
+                    else:
+                        real_fe = idx.frames[real_fs]
+                        real_sz = real_fe - real_fs
+                        if "fde_start" in u_row:
+                            try:
+                                fs = parse_hex(u_row["fde_start"], f"{key} fde_start")
+                                fe = parse_hex(u_row["fde_end"], f"{key} fde_end")
+                                if (fs, fe) != (real_fs, real_fe):
+                                    errors.append(
+                                        f"3-table linkage mismatch: {key} {addr:#x} FDE {fs:#x}..{fe:#x} != ELF {real_fs:#x}..{real_fe:#x}"
+                                    )
+                            except ValueError as exc:
+                                errors.append(str(exc))
+                        if "fde_size" in u_row:
+                            try:
+                                fsz_raw = u_row["fde_size"].strip()
+                                fsz = int(fsz_raw, 16) if fsz_raw.startswith("0x") else int(fsz_raw)
+                                if fsz != real_sz:
+                                    errors.append(
+                                        f"3-table linkage mismatch: {key} {addr:#x} fde_size={fsz:#x} != ELF {real_sz:#x}"
+                                    )
+                            except ValueError:
+                                errors.append(f"3-table linkage mismatch: {key} {addr:#x} invalid fde_size={u_row['fde_size']!r}")
+            elif group == "mid":
+                pfs = u_row.get("parent_fde_lo", "").strip()
+                pfe = u_row.get("parent_fde_hi", "").strip()
+                enc_a = u_row.get("enc_insn_addr", "").strip()
+                enc_d = u_row.get("enc_delta", "").strip()
+                enc_sz = u_row.get("enc_insn_size", "").strip()
+                pid = u_row.get("parent_identity", "").strip()
+                exp_name = f"mid-insn({pfs}..{pfe}, +{enc_d}@{enc_a})"
+                exp_evid = f"{grade} parent={pfs}..{pfe} ({pid})；见 fixtures/{tsv_name} 与 {tool_path}"
+                if idx is not None:
+                    real_fs = idx.fde_of(addr)
+                    if real_fs is None or not (real_fs < addr < idx.frames[real_fs]):
+                        errors.append(f"3-table linkage mismatch: {key} {addr:#x} not strictly inside an ELF FDE")
+                    else:
+                        real_fe = idx.frames[real_fs]
+                        try:
+                            lo_i = parse_hex(pfs, f"{key} parent_fde_lo")
+                            hi_i = parse_hex(pfe, f"{key} parent_fde_hi")
+                            ea_i = parse_hex(enc_a, f"{key} enc_insn_addr")
+                            ed_i = int(enc_d)
+                            esz_i = int(enc_sz)
+                            if (lo_i, hi_i) != (real_fs, real_fe):
+                                errors.append(
+                                    f"3-table linkage mismatch: {key} {addr:#x} parent FDE {lo_i:#x}..{hi_i:#x} != ELF {real_fs:#x}..{real_fe:#x}"
+                                )
+                            if not (ea_i < addr and ed_i == addr - ea_i and 0 < ed_i < esz_i):
+                                errors.append(
+                                    f"3-table linkage mismatch: {key} {addr:#x} invalid mid-insn span enc={ea_i:#x}+{ed_i}/{esz_i}"
+                                )
+                        except ValueError as exc:
+                            errors.append(str(exc))
+            else:
+                sym = u_row.get("concrete_symbol", "").strip()
+                pf = u_row.get("parent_fde", "").strip()
+                role = u_row.get("cfg_role", "").strip()
+                pos_kind = u_row.get("pos_kind", "").strip()
+                if not sym or sym in ("-", "—"):
+                    errors.append(f"3-table linkage mismatch: {key} {addr:#x} empty concrete_symbol")
+                exp_name = sym
+                exp_evid = f"{grade} parent={pf} ({role})；见 fixtures/{tsv_name} 与 {tool_path}"
+                if idx is not None:
+                    real_fs = idx.fde_of(addr)
+                    if pos_kind == "no_fde":
+                        if real_fs is not None or pf != "-":
+                            errors.append(
+                                f"3-table linkage mismatch: {key} {addr:#x} no_fde mismatch (real_fs={real_fs}, parent_fde={pf!r})"
+                            )
+                    else:
+                        if real_fs is None or not (real_fs < addr < idx.frames[real_fs]):
+                            errors.append(f"3-table linkage mismatch: {key} {addr:#x} not strictly inside an ELF FDE")
+                        else:
+                            want_pf = f"{real_fs:#x}..{idx.frames[real_fs]:#x}"
+                            if pf != want_pf:
+                                errors.append(
+                                    f"3-table linkage mismatch: {key} {addr:#x} parent_fde={pf!r} != ELF {want_pf!r}"
+                                )
+
             unknown_bc_expected[addr] = {
                 "layer": f"L6-unknown-{task}-{group}",
                 "tsv": tsv_name,
                 "cls": cls,
                 "sub": sub,
+                "module": exp_mod,
+                "name": exp_name,
+                "evid": exp_evid,
             }
             if task == "b":
                 b_addrs.add(addr)
@@ -933,10 +1085,15 @@ def validate_three_table_linkage(
             gt_row.get("cls") != exp["cls"]
             or gt_row.get("sub") != exp["sub"]
             or gt_row.get("layer") != exp["layer"]
+            or gt_row.get("module") != exp["module"]
+            or gt_row.get("name") != exp["name"]
             or gt_row.get("attributed") != want_attr
-            or exp["tsv"] not in gt_row.get("evid", "")
+            or gt_row.get("evid") != exp["evid"]
         ):
-            errors.append(f"3-table linkage mismatch: incorrect unknown_bc entry at {addr:#x}")
+            errors.append(
+                f"3-table linkage mismatch: incorrect unknown_bc entry at {addr:#x} "
+                f"(gt_name={gt_row.get('name')!r}, tsv_name={exp['name']!r})"
+            )
 
     return {
         "gt_rows": len(rows),
@@ -1032,6 +1189,7 @@ def validate_ledgers(
         t248_non_game,
         gte_addrs,
         errors,
+        idx=idx,
     )
     cph_rows = validate_cross_platform_helpers(
         fixtures_dir / "cross_platform_helpers.tsv", errors, root=root or default_repo_root()
@@ -1054,6 +1212,30 @@ def validate_ledgers(
 
 def default_repo_root() -> Path:
     return Path(__file__).resolve().parent.parent.parent
+
+
+def default_reference_dir(root: Optional[Path] = None) -> Path:
+    env = os.environ.get("GW2_REFERENCE_DIR") or os.environ.get("GW2_REFERENCE")
+    if env:
+        p = Path(env)
+        if p.is_dir():
+            return p.resolve()
+    base = (root or default_repo_root()).resolve()
+    local = base / ".reference"
+    if local.is_dir():
+        return local
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(base), "rev-parse", "--git-common-dir"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        cand = (base / common).resolve().parent / ".reference"
+        if cand.is_dir():
+            return cand
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return local
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -1098,7 +1280,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     root = args.root.resolve()
     fixtures_dir = (args.fixtures_dir or (root / "re" / "fixtures")).resolve()
-    so_path = (args.so or (root / ".reference" / "game" / "libgraphwarrust.so")).resolve()
+    so_path = (args.so or (default_reference_dir(root) / "game" / "libgraphwarrust.so")).resolve()
     tools_dir = Path(__file__).resolve().parent
 
     idx = load_elf_index(so_path, tools_dir)

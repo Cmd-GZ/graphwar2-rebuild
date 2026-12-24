@@ -70,10 +70,95 @@ def main():
 
     # Reconcile the archived cohort by address even if the global total did not move.
     archive = rows("triage_248_audit")
-    current = {r["addr"]: r["cls"] for r in linux}
+    current_rows = {r["addr"]: r for r in linux}
+    current = {addr: r["cls"] for addr, r in current_rows.items()}
     if (len(current) != len(linux) or len({r["addr"] for r in archive}) != len(archive)
             or any(r["addr"] not in current for r in archive)):
         raise SystemExit("历史候选与现行 Linux 地址重复或缺失")
+    g3_splits = {r["addr"] for r in rows("audit194_g3_fdesplit")}
+    g_lib_audit194 = {
+        r["addr"]
+        for ledger in (
+            "audit194_g1_typeid",
+            "audit194_g2_mgrdrop",
+            "audit194_g4_dropmutex",
+            "audit194_g5_hashbrown",
+            "audit194_g6_libs",
+        )
+        for r in rows(ledger)
+    }
+    gte_addrs = {r["linux"] for r in rows("global_triage_entries")}
+    archive_addrs = {r["addr"] for r in archive}
+    if not g3_splits <= archive_addrs:
+        raise SystemExit(f"历史候选缺少 audit194_g3_fdesplit 地址：{sorted(g3_splits - archive_addrs)[:5]}")
+    if not g_lib_audit194 <= archive_addrs:
+        raise SystemExit(f"历史候选缺少 audit194 非切段地址：{sorted(g_lib_audit194 - archive_addrs)[:5]}")
+    allowed_lib_layers = frozenset({
+        "L6-audit194-g1", "L6-audit194-g2", "L6-audit194-g4", "L6-audit194-g5", "L6-audit194-g6",
+        "L6-level-once", "L6-startup", "L6-collect", "L6-mutation", "L6-ban",
+    })
+    valid_buckets = {"confirmed-game-fn", "confirmed-std-or-3p", "confirmed-fde-split"}
+    for r in archive:
+        addr = r["addr"]
+        bucket = r["bucket"]
+        if bucket not in valid_buckets:
+            raise SystemExit(f"历史候选 {addr} 出现未知分桶 {bucket}")
+        addr_i = int(addr, 16)
+        fs_i, fe_i = int(r["fde_start"], 16), int(r["fde_end"], 16)
+        if bucket == "confirmed-fde-split":
+            if not (fs_i < addr_i < fe_i):
+                raise SystemExit(
+                    f"历史候选 {addr} 归档为 {bucket}，但未严格落于 FDE {r['fde_start']}..{r['fde_end']} 内部"
+                )
+            if addr not in g3_splits:
+                raise SystemExit(
+                    f"历史候选逐地址核对失败：{addr} 归档为 {bucket}，但不在 audit194_g3_fdesplit.tsv 中"
+                )
+        else:
+            if addr_i != fs_i:
+                raise SystemExit(
+                    f"历史候选 {addr} 归档为 {bucket}，但不是 FDE 起点 {r['fde_start']}"
+                )
+            if addr in g3_splits:
+                raise SystemExit(
+                    f"历史候选逐地址核对失败：{addr} 归档为 {bucket}，但在 audit194_g3_fdesplit.tsv 中为 FDE 内切段"
+                )
+        if addr in g_lib_audit194 and bucket != "confirmed-std-or-3p":
+            raise SystemExit(
+                f"历史候选逐地址核对失败：{addr} 在 audit194 非切段台账中，却归档为 {bucket}"
+            )
+        if bucket == "confirmed-game-fn":
+            if addr not in gte_addrs:
+                raise SystemExit(
+                    f"历史候选逐地址核对失败：{addr} 归档为 {bucket}，但不在 global_triage_entries.tsv 中"
+                )
+        elif addr in gte_addrs:
+            raise SystemExit(
+                f"历史候选逐地址核对失败：{addr} 归档为 {bucket}，但在 global_triage_entries.tsv 中已提升为游戏入口"
+            )
+        gt_row = current_rows[addr]
+        if gt_row["cls"] != "real-missing":
+            if (gt_row["cls"] == "implemented" and gt_row["sub"] == "entry:no-loc"
+                    and gt_row["layer"] == "L6-entry"):
+                reconciled = "confirmed-game-fn"
+            elif (gt_row["cls"] == "na:other" and gt_row["sub"] == "dup:ghidra-split"
+                    and gt_row["layer"] == "L6-audit194-g3" and gt_row["attributed"] == "fragment"):
+                reconciled = "confirmed-fde-split"
+            elif (gt_row["cls"] in ("na:std-mono", "na:gdext-glue", "na:other")
+                    and gt_row["sub"] != "dup:ghidra-split"
+                    and gt_row["attributed"] == ("callback" if gt_row["layer"] == "L6-level-once" else "entry")
+                    and gt_row["layer"] in allowed_lib_layers):
+                reconciled = "confirmed-std-or-3p"
+            else:
+                raise SystemExit(
+                    f"历史候选 {addr} ({bucket}) 在 global_triage.tsv 中处于未预期终态 "
+                    f"{gt_row['cls']}/{gt_row['sub']}/{gt_row['layer']}"
+                )
+            if bucket != reconciled:
+                raise SystemExit(
+                    f"历史候选逐地址分桶不符：{addr} 归档为 {bucket}，现行台账为 {reconciled} "
+                    f"({gt_row['cls']}/{gt_row['sub']}/{gt_row['layer']})"
+                )
     pending = Counter(r["bucket"] for r in archive if current[r["addr"]] == "real-missing")
     resolved = Counter(r["bucket"] for r in archive if current[r["addr"]] != "real-missing")
     games = resolved["confirmed-game-fn"]

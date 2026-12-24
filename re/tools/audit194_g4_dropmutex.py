@@ -601,7 +601,9 @@ def verify_030_vt_lines(L: Linux, want_lines: dict, fn: int = 0x3C2BC0, tag: str
         need(got == exp, "%s vt %#x line mismatch: got %s want %s" % (tag, vt, got, exp))
 
 
-def mutex_rows(L: Linux, rows: dict):
+def mutex_rows(L: Linux, rows: dict, sym_ctx: dict = None):
+    if sym_ctx is None:
+        sym_ctx = {}
     val_rows = (0x3C75E0, 0x400BE0, 0x45E580, 0x45EBA0, 0x47CDA0, 0x47D130, 0x520AF0)
     ref_rows = (0x3C7B90, 0x45E530, 0x45EF10, 0x47D4D0, 0x521340)
     cv, cr = L.canon(MG_VAL), L.canon(MG_REF)
@@ -809,6 +811,20 @@ def mutex_rows(L: Linux, rows: dict):
          "Closed 5-vtable ICF in Evolutionator (15/15 direct calls verified across 0x51a750..0x51eb90; 0x51eb90 lines): 0x962db8=FunctionData(:67), 0x962dd8=LifeData(:70), 0x962df8=PlanePosData(:69), 0x962e18=TurnData(:71), 0x962e38=TeamData(:72)",
          "-"),
     ]
+    proven_mutex = {
+        "028": ("val", ("GraphwarTeamData", "GraphwarPlanePosData")),
+        "030": ("ref", ("GraphwarFunctionData", "GraphwarLifeData", "GraphwarPlanePosData", "GraphwarTurnData", "GraphwarTeamData", "GraphwarObstacleData")),
+        "054": ("val", ("graphwarrust::graphwar_obstacle_manager::GraphwarObstacleData",)),
+        "077": ("ref", ("ConnectionState", "Option<std::net::tcp::TcpStream>", "bool")),
+        "078": ("val", ("bool", "GameInfo", "Option<ServerBrokerRequestConnectionClient>", "Option<std::net::tcp::TcpStream>")),
+        "080": ("val", ("GraphwarLifeData", "GraphwarFunctionData")),
+        "082": ("ref", ("GraphwarFunctionData", "GraphwarLifeData", "GameInfo", "Option<ServerBrokerRequestConnectionClient>")),
+        "135": ("val", ("graphwarrust::graphwar_turn_manager::GraphwarTurnData",)),
+        "141": ("val", ("graphwarrust::graphwar_obstacle_manager::GraphwarObstacleData",)),
+        "143": ("ref", ("GraphwarTurnData", "GraphwarObstacleData")),
+        "231": ("val", ("GraphwarFunctionData", "GraphwarLifeData", "GraphwarPlanePosData", "GraphwarTurnData", "GraphwarTeamData")),
+        "236": ("ref", ("GraphwarFunctionData", "GraphwarLifeData", "GraphwarPlanePosData", "GraphwarTurnData", "GraphwarTeamData")),
+    }
     for idx, a, v, sym, t_proof, unres in specs:
         r = L.refs(a)
         f = L.fp(a)
@@ -830,9 +846,12 @@ def mutex_rows(L: Linux, rows: dict):
         )
         row.unres = unres
         rows[idx] = row
+        sym_ctx[idx] = ("mutex", proven_mutex[idx][0], proven_mutex[idx][1])
 
 
-def other_rows(L: Linux, rows: dict):
+def other_rows(L: Linux, rows: dict, sym_ctx: dict = None):
+    if sym_ctx is None:
+        sym_ctx = {}
     W, M, A = cross("win"), cross("mac"), cross("android")
 
     def mk(idx, a, cls, sub, sym):
@@ -868,6 +887,7 @@ def other_rows(L: Linux, rows: dict):
         "Option/Result niche wrapper `test rdi,rdi; jne 0x3b8a90`. %s."
         % (f[0], f[1], len(iohits[0x3B8A90]), ref_summary(r))
     )
+    sym_ctx["008"] = ("exact", "na:other", "drop-glue", "core::ptr::drop_in_place<std::io::error::Error>", " [by-value bit-packed Repr word]")
     for idx, a, copy_no in (("083", 0x45F160, 1), ("211", 0x4DA5D0, 2)):
         row, r, f = mk(idx, a, "na:other", "drop-glue",
                        "core::ptr::drop_in_place<std::io::error::Error> [by-ref, CGU copy %d]" % copy_no)
@@ -878,6 +898,7 @@ def other_rows(L: Linux, rows: dict):
             "drop_in_place<std::io::error::Error> symbols match constants. %s."
             % (f[0], f[1], len(iohits[a]), ref_summary(r))
         )
+        sym_ctx[idx] = ("exact", "na:other", "drop-glue", "core::ptr::drop_in_place<std::io::error::Error>", f" [by-ref, CGU copy {copy_no}]")
 
     # ---- #062: Result<TcpStream, io::Error>
     a = 0x43D120
@@ -898,6 +919,7 @@ def other_rows(L: Linux, rows: dict):
         "paths 0x437ce0 (src/server_broker_request_connection.rs) and 0x438880 (src/graphwar_client_connection_handler.rs); macOS symbol at %s. %s."
         % (f[0], f[1], ",".join(hex(x) for x, _ in mt), ref_summary(r))
     )
+    sym_ctx["062"] = ("exact", "na:other", "drop-glue", mt[0][1].replace("drop_glue::<", "drop_in_place<").replace("core::io::error::Error", "std::io::error::Error"))
 
     # ---- #043: <Vec<FunctionResult> as Drop>::drop
     a = 0x3CC980
@@ -919,6 +941,7 @@ def other_rows(L: Linux, rows: dict):
         "sole caller is computer_function_thread 0x47a300). Unique equal-constant macOS symbol at %#x; Windows <Vec<T,A> as Drop>::drop match at %#x. %s."
         % (f[0], f[1], mv[0][0], wv[0][0], ref_summary(r))
     )
+    sym_ctx["043"] = ("exact", "na:std-mono", "spec-drop", mv[0][1])
 
     # ---- #045: <Splice<Map<array::IntoIter<&String, 1>, <&String as Into<OsString>>::into>> as Drop>::drop
     a = 0x3CCB50
@@ -947,6 +970,7 @@ def other_rows(L: Linux, rows: dict):
         "symbol on macOS at %#x, plus %d Windows and %d Android <Splice<I,A> as Drop>::drop symbols. %s."
         % (f[0], f[1], ms_[0][0], len(wsp), len(asp), ref_summary(r))
     )
+    sym_ctx["045"] = ("exact", "na:std-mono", "spec-drop", ms_[0][1].replace("1: usize", "1"))
 
     # ---- #076 & #081: GameServerData::subscribe_to_room_info_updates::{closure#0} vtable shim & drop glue
     V1 = 0x956120
@@ -993,6 +1017,7 @@ def other_rows(L: Linux, rows: dict):
         "macOS arm64={%#x,0x18,8,%#x,%#x}. %s."
         % (f[0], f[1], wvt[0], wvt[3], wvt[4], avt_addr, avt[0], avt[3], avt[4], D, S, C, vt_ma[0], vt_ma[3], vt_ma[4], ref_summary(r))
     )
+    sym_ctx["076"] = ("exact", "na:other", "vtable-shim", msh[0][1])
 
     a = 0x45EE00
     row, r, f = mk("081", a, "na:other", "drop-glue", f"core::ptr::drop_in_place<<{GSD}>::{SUBC}{{closure#0}}>")
@@ -1013,6 +1038,7 @@ def other_rows(L: Linux, rows: dict):
         "paired with shim #076 (0x45df60) and Box<closure> drop 0x45ef60; equal-constant match on both Windows (%#x) and macOS (%#x), plus Android %#x. %s."
         % (f[0], f[1], wdg[0][0], D, avt[0], ref_summary(r))
     )
+    sym_ctx["081"] = ("exact", "na:other", "drop-glue", mdg[0][1].replace("drop_glue::<", "drop_in_place<"))
 
     # ---- #079: Result<GameInfo, serde_json::Error>
     a = 0x45EB10
@@ -1034,6 +1060,7 @@ def other_rows(L: Linux, rows: dict):
         "symbol across the entire same-rustc Windows DLL is drop_in_place<Result<GameInfo, serde_json::error::Error>> at %#x. %s."
         % (f[0], f[1], wg[0][0], ref_summary(r))
     )
+    sym_ctx["079"] = ("exact", "na:other", "drop-glue", wg[0][1], " [by-value (cap, ptr/err) pair]")
 
     # ---- #085: FunctionState (refutes historical MathFunction lead)
     a = 0x45FD30
@@ -1058,6 +1085,7 @@ def other_rows(L: Linux, rows: dict):
         "from HashMap::insert 0x4413b0 after i64::MIN None check); corroborated by Windows (%s) and macOS (%s). %s."
         % (f[0], f[1], ",".join(hex(x) for x, _ in wf), ",".join(hex(x) for x, _ in mf), ref_summary(r))
     )
+    sym_ctx["085"] = ("exact", "na:other", "drop-glue", mf[0][1].replace("drop_glue::<", "drop_in_place<"))
 
     # ---- #118: GraphwarGameStateManager::queue_end_turn_trigger::{closure#0} vtable shim
     V2 = 0x959350
@@ -1102,6 +1130,7 @@ def other_rows(L: Linux, rows: dict):
         "0x473249 (cs 0x4726f3..0x4726fd); body 0x4759f0 skeleton ratio %.2f (Win) / %.2f (Mac). %s."
         % (f[0], f[1], wvt2[3], wvt2[4], avt2_addr, avt2[3], avt2[4], qs, qc, q_vta[3], q_vta[4], ratio_w, ratio_m, ref_summary(r))
     )
+    sym_ctx["118"] = ("exact", "na:other", "vtable-shim", q_sh[0][1])
 
     # ---- #121 & #229: Option<JoinHandle<()>>
     P(L, 0x90C7F0, ["mov rdi, qword ptr [rdi]", "jmp qword ptr [@0x9bf8e0]"])
@@ -1125,6 +1154,7 @@ def other_rows(L: Linux, rows: dict):
             "only on panic Err, 0-byte Ok(())). Canonical twin across #121/#229; equal-constant macOS symbols at %s. %s."
             % (f[0], f[1], ",".join(hex(x) for x, _ in mj), ref_summary(r))
         )
+        sym_ctx[idx] = ("exact", "na:other", "drop-glue", mj[0][1].replace("drop_glue::<", "drop_in_place<").replace("join_handle::JoinHandle", "JoinHandle"), f" [CGU copy {copy_no}]")
 
     # ---- #122: Vec<GraphwarShotResult> & #129: Vec<FunctionResult>
     a = 0x47B670
@@ -1145,6 +1175,7 @@ def other_rows(L: Linux, rows: dict):
         "drop_in_place<RefCell<GraphwarGameStateManager>>); equal-constant match on Windows (%d symbols) and macOS (%d symbols). %s."
         % (f[0], f[1], len(w122), len(m122), ref_summary(r))
     )
+    sym_ctx["122"] = ("exact", "na:other", "drop-glue", m122[0][1].replace("drop_glue::<", "drop_in_place<"))
 
     a = 0x47BD70
     row, r, f = mk("129", a, "na:other", "drop-glue",
@@ -1164,6 +1195,7 @@ def other_rows(L: Linux, rows: dict):
         "macOS (%d symbols). %s."
         % (f[0], f[1], len(w129), len(m129), ref_summary(r))
     )
+    sym_ctx["129"] = ("exact", "na:other", "drop-glue", m129[0][1].replace("drop_glue::<", "drop_in_place<"))
 
     # ---- #217: Box<dyn for<'a> FnMut(&'a str)> (GraphwarButton callback unwind drop)
     a = 0x5010F0
@@ -1197,6 +1229,7 @@ def other_rows(L: Linux, rows: dict):
         "GraphwarButton::subscribers ([btn+0x38]: grow GOT 0x9ba7f0->0x460c20, len@[btn+0x48], MutGuard drop GOT 0x9ba7e8->0x8ca920); %d Windows Box<dyn ..> matches. %s."
         % (f[0], f[1], len(wb), ref_summary(r))
     )
+    sym_ctx["217"] = ("exact", "na:other", "drop-glue", "core::ptr::drop_in_place<alloc::boxed::Box<dyn for<'a> core::ops::function::FnMut<(&'a str,), Output = ()>>>", " [by-value (data, vtable) fat-ptr]")
 
     # ---- #233, #234, #235, #244, #245: alloc::rc::Weak
     need(A.find(r"^<alloc::rc::Weak<T,A> as core::ops::drop::Drop>::drop$"), "android Weak::drop symbol")
@@ -1260,15 +1293,114 @@ def other_rows(L: Linux, rows: dict):
             "Arc::Weak 0x43d1c0), on zero tail-jmp dealloc(ptr, %#x, 8). %s; macOS equal-constant Weak set={%s}. %s."
             % (f[0], f[1], size, proof, ",".join(mts), ref_summary(r))
         )
+        linux_icf_n = (2 + len(L.refs(0x522890)["owners"])) if idx == "233" else len(mts)
+        sym_ctx[idx] = ("weak", size, byref, tuple(mts), linux_icf_n)
 
 
-def build(L: Linux):
+def _norm_g4_sym(s: str) -> str:
+    return s.strip().replace(" ", "")
+
+
+def _camel_to_snake_g4(name: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower()
+
+
+def verify_row_symbols(rows: dict, sym_ctx: dict) -> list:
+    """Layer 2 symbol binding (A2): verify every row's (cls, sub, sym) against live binary/cross-platform evidence."""
+    errs = []
+    MV = "core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<"
+    MR = "core::ptr::drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<"
+    for idx, row in sorted(rows.items()):
+        if idx not in sym_ctx:
+            errs.append(f"#{idx}: missing live symbol binding context")
+            continue
+        spec = sym_ctx[idx]
+        kind = spec[0]
+        if kind == "mutex":
+            _, form, types = spec
+            if (row.cls, row.sub) != ("na:std-mono", "mutex-guard-drop"):
+                errs.append(f"#{idx}: wrong cls/sub ({row.cls}, {row.sub})")
+            if form == "val":
+                if len(types) == 1:
+                    cgu_sfx = {"054": "; CGU copy 1", "141": "; CGU copy 2"}.get(idx, "")
+                    want = f"{MV}{types[0]}>> [by-value (lock, panicking) pair{cgu_sfx}]"
+                    if row.sym != want:
+                        errs.append(f"#{idx}: single-T by-value MutexGuard symbol {row.sym!r} != {want!r}")
+                else:
+                    m = re.fullmatch(
+                        re.escape(MV) + r"T>> \[by-value \(lock, panicking\) pair; (\d+)-way ICF: T in \{([^}]+)\}\]",
+                        row.sym,
+                    )
+                    got_set = {x.strip() for x in m.group(2).split(",")} if m else set()
+                    if not m or int(m.group(1)) != len(types) or got_set != set(types):
+                        errs.append(f"#{idx}: ICF by-value MutexGuard symbol {row.sym!r} != proven {sorted(types)}")
+            else:
+                if len(types) == 1:
+                    want = f"{MR}{types[0]}>>> [by-ref]"
+                    if row.sym != want:
+                        errs.append(f"#{idx}: single-T by-ref MutexGuard symbol {row.sym!r} != {want!r}")
+                else:
+                    m = re.fullmatch(
+                        re.escape(MR) + r"T>>> \[by-ref; (\d+)-way ICF: T in \{([^}]+)\}\]",
+                        row.sym,
+                    )
+                    got_set = {x.strip() for x in m.group(2).split(",")} if m else set()
+                    if not m or int(m.group(1)) != len(types) or got_set != set(types):
+                        errs.append(f"#{idx}: ICF by-ref MutexGuard symbol {row.sym!r} != proven {sorted(types)}")
+        elif kind == "weak":
+            _, size, byref, mts, linux_mod_cnt = spec
+            exp_cls, exp_sub = ("na:other", "drop-glue") if byref else ("na:std-mono", "spec-rc")
+            if (row.cls, row.sub) != (exp_cls, exp_sub):
+                errs.append(f"#{idx}: Weak cls/sub ({row.cls}, {row.sub}) != ({exp_cls}, {exp_sub})")
+            if len(mts) == 1:
+                mod = _camel_to_snake_g4(mts[0])
+                full_ty = f"graphwarrust::{mod}::{mts[0]}"
+                if byref:
+                    want = f"core::ptr::drop_in_place<alloc::rc::Weak<core::cell::RefCell<{full_ty}>>> [by-ref; RcBox {size:#x}]"
+                else:
+                    want = f"<alloc::rc::Weak<core::cell::RefCell<{full_ty}>> as core::ops::drop::Drop>::drop [by-value ptr; RcBox {size:#x}]"
+                if row.sym != want:
+                    errs.append(f"#{idx}: unique Weak symbol {row.sym!r} != {want!r}")
+            elif byref:
+                m = re.fullmatch(
+                    rf"core::ptr::drop_in_place<alloc::rc::Weak<core::cell::RefCell<T>>> \[by-ref; RcBox {size:#x}; (\d+)-way ICF: T in \{{([^}}]+)\}}\]",
+                    row.sym,
+                )
+                got_set = {x.strip() for x in m.group(2).split(",")} if m else set()
+                if not m or int(m.group(1)) != len(mts) or got_set != set(mts):
+                    errs.append(f"#{idx}: ICF by-ref Weak symbol {row.sym!r} != macOS {sorted(mts)}")
+            else:
+                want = f"<alloc::rc::Weak<core::cell::RefCell<M>> as core::ops::drop::Drop>::drop [by-value ptr; RcBox {size:#x}; {linux_mod_cnt}-way ICF across 80B-RefCell managers]"
+                if not (row.sym == want and size - 16 == 80 and len(mts) >= 5):
+                    errs.append(f"#{idx}: ICF by-value Weak symbol {row.sym!r} != {want!r}")
+        elif kind == "exact":
+            exp_cls, exp_sub, exp_sym = spec[1], spec[2], spec[3]
+            exp_tag = spec[4] if len(spec) > 4 else ""
+            if (row.cls, row.sub) != (exp_cls, exp_sub):
+                errs.append(f"#{idx}: cls/sub ({row.cls}, {row.sub}) != ({exp_cls}, {exp_sub})")
+            if exp_tag:
+                if not row.sym.endswith(exp_tag):
+                    errs.append(f"#{idx}: concrete_symbol {row.sym!r} missing exact tag {exp_tag!r}")
+                    continue
+                sym_core = row.sym[: -len(exp_tag)]
+            else:
+                sym_core = row.sym
+            if _norm_g4_sym(sym_core) != _norm_g4_sym(exp_sym):
+                errs.append(f"#{idx}: concrete_symbol {_norm_g4_sym(sym_core)!r} != witness {_norm_g4_sym(exp_sym)!r}")
+        else:
+            errs.append(f"#{idx}: unknown sym_ctx kind {kind!r}")
+    return errs
+
+
+def build(L: Linux, return_ctx: bool = False):
     common_proofs(L)
-    rows = {}
-    mutex_rows(L, rows)
-    other_rows(L, rows)
+    rows, sym_ctx = {}, {}
+    mutex_rows(L, rows, sym_ctx)
+    other_rows(L, rows, sym_ctx)
     need({k: v.addr for k, v in rows.items()} == ASSIGNED, "row set differs from assigned 33 idx/addr pairs")
-    return rows
+    for err in verify_row_symbols(rows, sym_ctx):
+        FAILS.append(err)
+    return (rows, sym_ctx) if return_ctx else rows
 
 
 def main():

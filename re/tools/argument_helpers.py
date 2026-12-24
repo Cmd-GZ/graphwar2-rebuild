@@ -78,9 +78,14 @@ def entries(ctx):
             for pc, name in NAMES.items()}
 
 
+def _require(cond, msg=''):
+    if not cond:
+        raise AssertionError(msg)
+
+
 def read_str(vm, p):
     n = vm.rq(p + 8)
-    assert 0 < n <= 32
+    _require(0 < n <= 32)
     return vm.rd(vm.rq(p), n).decode()
 
 
@@ -90,26 +95,26 @@ def check_setters(vm):
 
     def enter(uc, pc):
         out, src, value = [uc.reg_read(reg) for reg in (DI, SI, DX)]
-        assert not pending
+        _require(not pending)
         if pc == 0x3c0a30:
-            assert read_str(vm, value) == FIELDS[len(seen) // 2 % len(FIELDS)].upper()
+            _require(read_str(vm, value) == FIELDS[len(seen) // 2 % len(FIELDS)].upper())
         pending.append((pc, out, vm.rd(src, 0x228), vm.rd(value, {0x3c0a30: 16, 0x3c0b00: 24, 0x3c0be0: 32}[pc])))
         seen.append(pc)
 
     def leave(uc, ret):
         pc, out, old, arg = pending.pop()
-        assert ret - 5 in BOUNDS[pc][2]
+        _require(ret - 5 in BOUNDS[pc][2])
         now = vm.rd(out, len(old))
         off = 0x158 if pc == 0x3c0a30 else 0x50
-        assert old[:off] == now[:off] and old[off + 24:] == now[off + 24:]
+        _require(old[:off] == now[:off] and old[off + 24:] == now[off + 24:])
         kind, p, last = struct.unpack_from('<3Q', now, off)
         if pc == 0x3c0a30:
-            assert (kind, last) == (1, 1) and vm.rd(p, 16) == arg
+            _require((kind, last) == (1, 1) and vm.rd(p, 16) == arg)
         elif pc == 0x3c0b00:
-            assert kind == 1 and now[off:off + 24] == arg
+            _require(kind == 1 and now[off:off + 24] == arg)
         else:
-            assert (kind, last) == (4, 0x95f990)
-            assert vm.rd(p, 32) == arg == struct.pack('<4Q', 0, 0, 0, 65535)
+            _require((kind, last) == (4, 0x95f990))
+            _require(vm.rd(p, 32) == arg == struct.pack('<4Q', 0, 0, 0, 65535))
 
     for pc in SETTERS:
         vm.trace(pc, enter)
@@ -120,8 +125,8 @@ def check_setters(vm):
 
 def check_args(args, freed):
     first = args[0][0]
-    assert args == [(first + 0x228 * i, key) for i, key in enumerate([*FIELDS, 'help', 'version'])]
-    assert freed.count((first, 0x228 * 8, 8)) == 1
+    _require(args == [(first + 0x228 * i, key) for i, key in enumerate([*FIELDS, 'help', 'version'])])
+    _require(freed.count((first, 0x228 * 8, 8)) == 1)
 
 
 def linux(row):
@@ -142,16 +147,16 @@ def linux(row):
         else:
             events.append((pc, b if pc in (0x3c0d00, 0x3bd640) else a))
             if pc == 0x3b8b40:
-                assert vm.rq(outputs[-1] + 8) == a
-                assert vm.rd(a + 0xdd, 1)[0] == row['kind']
+                _require(vm.rq(outputs[-1] + 8) == a)
+                _require(vm.rd(a + 0xdd, 1)[0] == row['kind'])
                 errors.append(a)
 
     for pc in (*DROPS, 0x3aab20, 0x3cca90, 0x528070, 0x3bb8b0, 0x3c0d00, 0x3bd640):
         vm.trace(pc, watch)
-    assert dict(case=row['case'], **vm.run()) == row
+    _require(dict(case=row['case'], **vm.run()) == row)
     passes = 1 if row['exit'] == 0 else 2
-    assert len(outputs) == passes and seen == SEQUENCE * passes and not pending
-    assert len(args) == 7 * passes
+    _require(len(outputs) == passes and seen == SEQUENCE * passes and not pending)
+    _require(len(args) == 7 * passes)
     for i in range(passes):
         cmd = events[0][1]
         want = [(0x3bb8b0, cmd), (0x3c0d00, cmd), (0x3c9280, cmd), (0x3cca90, cmd + 0xf8)]
@@ -160,11 +165,11 @@ def linux(row):
             want.extend([(0x3bd640, matches), (0x3bac20, matches)])
         elif row['exit'] != 0:
             want.append((0x3b8b40, errors[i]))
-            assert freed.count((errors[i], 224, 8)) == 1
-        assert events[:len(want)] == want, (row['case'], events)
+            _require(freed.count((errors[i], 224, 8)) == 1)
+        _require(events[:len(want)] == want, (row['case'], events))
         del events[:len(want)]
         check_args(args[i * 7:(i + 1) * 7], freed)
-    assert not events
+    _require(not events)
     return Counter(parse=passes, matches=passes if row['kind'] is None else 0, errors=len(errors), args=len(args))
 
 
@@ -183,7 +188,7 @@ def isolated_drop(argv, pc):
     vm.hook(0x3c9280, take)
     result = parse(vm, 0x3aab20, ['Graphwar II', *argv])
     vm.hook_funcs.pop(0x3c9280)
-    assert len(pending) == 1
+    _require(len(pending) == 1)
     vm.trace(0x528070, lambda uc, _: freed.append(tuple(uc.reg_read(r) for r in (DI, SI, DX))))
     vm.trace(0x3c88c0, lambda uc, _: args.append((uc.reg_read(DI), read_str(vm, uc.reg_read(DI) + 0x1e8))))
     obj = vm.alloc(0x2c8)
@@ -215,9 +220,9 @@ def boxes(vm, pc, live=None):
         freed.clear()
         vm.invoke(pc, vec)
         if live is None:
-            assert freed == rows
+            _require(freed == rows)
         else:
-            assert not live
+            _require(not live)
 
 
 def other_images():
@@ -232,17 +237,17 @@ def other_images():
 
     def run(vm, entry, setters, **kwargs):
         events = traces(vm, {v: k for k, v in setters.items()})
-        assert parse(vm, entry, ['Graphwar II'], **kwargs)[0] is None
-        assert events == [key for key in SEQUENCE if key in setters]
+        _require(parse(vm, entry, ['Graphwar II'], **kwargs)[0] is None)
+        _require(events == [key for key in SEQUENCE if key in setters])
 
     android, windows = symbols(SO_ANDROID), WindowsMachine()
     a = {0x3c0a30: 0x380064, 0x3c0b00: 0x380214, 0x3c0be0: 0x38010c}
     w = {0x3c0a30: 0x18011a000, 0x3c0b00: 0x18011a0d0, 0x3c0be0: 0x18011a1b0}
     for pc in SETTERS:
         method = 'value_names' if pc == 0x3c0a30 else 'value_parser'
-        assert android[a[pc]] == f'{ARG}::{method}'
+        _require(android[a[pc]] == f'{ARG}::{method}')
         prefix = f'_ZN12clap_builder7builder3arg3Arg{len(method)}{method}17h'
-        assert any(name.startswith(prefix) for name in windows.text[w[pc]])
+        _require(any(name.startswith(prefix) for name in windows.text[w[pc]]))
     run(AndroidOracle(), 0x3a1854, a)
     run(windows, 0x1801cb910, w, allocated=windows.memory_imports())
 
@@ -251,9 +256,9 @@ def other_images():
         entry = g.one(prefix + 'Parser>::try_parse_from::<alloc::vec::Vec<alloc::string::String>, alloc::string::String>')
         augment = g.one(prefix + 'Args>::augment_args')
         setters = {pc: g.one(name) for pc, name in SETTERS.items() if name in g.names}
-        assert set(SETTERS) - setters.keys() == ({0x3c0a30} if arch == 'arm64' else set())
-        assert [dst for _, dst in direct_calls(g, augment) if dst in setters.values()] == [
-            setters[pc] for pc in SEQUENCE if pc in setters]
+        _require(set(SETTERS) - setters.keys() == ({0x3c0a30} if arch == 'arm64' else set()))
+        _require([dst for _, dst in direct_calls(g, augment) if dst in setters.values()] == [
+            setters[pc] for pc in SEQUENCE if pc in setters])
         vm = MachMachine(g, lse=True)
         live = mac_imports(vm, random_bytes=bytes(16), mutexes={})
         boxes(vm, g.one(BOXES), live)
@@ -263,15 +268,15 @@ def other_images():
             return g.names[f'core::ptr::drop_glue::<{t}>']
 
         commands = glue(CMD)
-        assert len(commands) == (3 if arch == 'arm64' else 2)
+        _require(len(commands) == (3 if arch == 'arm64' else 2))
         for pc in commands:
             edges = Counter(dst for _, dst in direct_calls(g, pc))
-            assert sum(edges[d] for d in commands) == sum(edges[d] for d in glue(ARG)) == 2
-            assert edges[g.one(BOXES)] == 1
+            _require(sum(edges[d] for d in commands) == sum(edges[d] for d in glue(ARG)) == 2)
+            _require(edges[g.one(BOXES)] == 1)
         edges = Counter(dst for _, dst in direct_calls(g, entry))
-        assert sum(edges[d] for d in glue(MATCH)) == 2
+        _require(sum(edges[d] for d in glue(MATCH)) == 2)
         if arch == 'x86_64':
-            assert sum(edges[d] for d in glue(ERR)) == 1 and sum(edges[d] for d in commands) == 4
+            _require(sum(edges[d] for d in glue(ERR)) == 1 and sum(edges[d] for d in commands) == 4)
         print(arch, len(commands), 'Command drops', len(setters), 'setters')
 
 
@@ -279,15 +284,13 @@ def check():
     from addr_probe import Ctx, SO_DEFAULT
     from linux_oracle import LinuxOracle
     from root_args_oracle import OUT
-    if not __debug__:
-        raise RuntimeError('Enable Python assertions')
     print('Linux clap entries', len(entries(Ctx(SO_DEFAULT))))
     counts = Counter()
     for line in OUT.read_text().splitlines():
         counts.update(linux(json.loads(line)))
     print('Linux CLI', dict(counts))
     for argv in ([], ['--help'], ['--version'], ['--nope'], ['--logger-port', '65536']):
-        assert isolated_drop(argv, 0x3b9320) == isolated_drop(argv, 0x3c9280)
+        _require(isolated_drop(argv, 0x3b9320) == isolated_drop(argv, 0x3c9280))
     boxes(LinuxOracle(), 0x3cca90)
     other_images()
 

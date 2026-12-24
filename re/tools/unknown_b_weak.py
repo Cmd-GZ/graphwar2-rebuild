@@ -114,6 +114,12 @@ HEADER = "\t".join([
 ])
 
 
+def require(cond: bool, msg: str = "") -> None:
+    """Explicit runtime guard that NEVER vanishes under `python -O`."""
+    if not cond:
+        raise AssertionError(msg)
+
+
 def find_reference() -> Path:
     cands: List[Path] = []
     if os.environ.get("GW2_REFERENCE"):
@@ -344,7 +350,7 @@ class MacMachO:
             elif cmd == 0x02:
                 symtab = struct.unpack_from("<IIII", self.d, off + 8)
             off += cmdsize
-        assert symtab is not None, "missing LC_SYMTAB in macOS dylib"
+        require(symtab is not None, "missing LC_SYMTAB in macOS dylib")
         symoff, nsyms, stroff, _ = symtab
         raw_syms: List[Tuple[int, str]] = []
         for i in range(nsyms):
@@ -405,32 +411,30 @@ class Ctx:
         self.e = LinuxElf(ref / "game" / "libgraphwarrust.so")
         self.m = MacMachO(ref / "macos" / "libgraphwarrust-x86_64.dylib")
         # Positive controls required by AGENTS.md §4 (verify scanner before any negative/zero claim)
-        assert self.e.rela.get(POSITIVE_GOT_SLOT) == (8, "", POSITIVE_GOT_TARGET), \
-            "positive GOT control failed"
+        require(self.e.rela.get(POSITIVE_GOT_SLOT) == (8, "", POSITIVE_GOT_TARGET), "positive GOT control failed")
         locs = self.e.panic_locations(POSITIVE_LOC_FUNC)
-        assert any(f == POSITIVE_LOC_FILE and ln == POSITIVE_LOC_LINE for f, ln, _ in locs), \
-            "positive Location control failed"
+        require(any(f == POSITIVE_LOC_FILE and ln == POSITIVE_LOC_LINE for f, ln, _ in locs), "positive Location control failed")
 
     def mac_sim(self, linux_va: int, mac_va: int, expect_substr: str, min_ratio: float) -> str:
-        assert mac_va in self.m.syms, f"mac symbol {hex(mac_va)} missing"
+        require(mac_va in self.m.syms, f"mac symbol {hex(mac_va)} missing")
         nm, _ = self.m.syms[mac_va]
-        assert expect_substr in nm, f"mac {hex(mac_va)} symbol {nm!r} lacks {expect_substr!r}"
+        require(expect_substr in nm, f"mac {hex(mac_va)} symbol {nm!r} lacks {expect_substr!r}")
         lm = self.e.mnems(linux_va)
         mm = self.m.mnems(mac_va)
         r = difflib.SequenceMatcher(None, lm, mm, autojunk=False).ratio()
-        assert r >= min_ratio, f"mac sim {r:.3f} < {min_ratio:.3f} for {hex(linux_va)} vs {hex(mac_va)}"
+        require(r >= min_ratio, f"mac sim {r:.3f} < {min_ratio:.3f} for {hex(linux_va)} vs {hex(mac_va)}")
         return f"mac:{mac_va:x}~{expect_substr}(r={r:.2f})"
 
     def verify_bleed(self, rodata_va: int, exact_len: int, expected_bytes: bytes) -> Tuple[str, List[str]]:
         """Verify exact slice `data[va:va+len] == expected_bytes` has NO GAME_WEAK match,
         while `cstr(160)` from `va` DOES bleed into GAME_WEAK."""
         actual = self.e.rd(rodata_va, exact_len)
-        assert actual == expected_bytes, f"exact slice @{hex(rodata_va)}[{exact_len}]={actual!r} != {expected_bytes!r}"
+        require(actual == expected_bytes, f"exact slice @{hex(rodata_va)}[{exact_len}]={actual!r} != {expected_bytes!r}")
         exact_txt = actual.decode("latin1")
-        assert not GAME_WEAK.search(exact_txt), f"unexpected GAME_WEAK in exact slice {actual!r}"
+        require(not GAME_WEAK.search(exact_txt), f"unexpected GAME_WEAK in exact slice {actual!r}")
         bled = self.e.cstr(rodata_va, 160).decode("utf-8", "replace")
         weak_hits = sorted(set(GAME_WEAK.findall(bled)))
-        assert weak_hits, f"expected cstr(160) bleed at {hex(rodata_va)} to hit GAME_WEAK, got {bled!r}"
+        require(weak_hits, f"expected cstr(160) bleed at {hex(rodata_va)} to hit GAME_WEAK, got {bled!r}")
         return f"({hex(rodata_va)},{exact_len})={actual.decode('ascii', 'replace')!r}", weak_hits
 
     def extract_lea_rodata(self, fn: int) -> Dict[int, List[int]]:
@@ -464,7 +468,7 @@ class Ctx:
     ) -> Tuple[str, List[str]]:
         ins = self.e.body(fn)
         # Verify call to Formatter::debug_struct_field2_finish (0x923c40)
-        assert 0x923C40 in self.e.calls(fn), f"{hex(fn)} does not call debug_struct_field2_finish (0x923c40)"
+        require(0x923C40 in self.e.calls(fn), f"{hex(fn)} does not call debug_struct_field2_finish (0x923c40)")
         # Check deref vs non-deref of rdi
         has_deref = any(
             i.mnemonic == "mov" and i.op_str == "r9, qword ptr [rdi]" for i in ins[:8]
@@ -472,33 +476,30 @@ class Ctx:
         has_direct = any(
             i.mnemonic == "mov" and i.op_str == "r9, rdi" for i in ins[:8]
         )
-        assert (has_deref if expect_deref else has_direct), \
-            f"{hex(fn)} receiver deref mismatch (expect_deref={expect_deref})"
+        require(has_deref if expect_deref else has_direct, f"{hex(fn)} receiver deref mismatch (expect_deref={expect_deref})")
         leas = self.extract_lea_rodata(fn)
         imms = self.extract_imm_loads(fn)
         imm_vals = [v for _, v in imms]
         slice_strs: List[str] = []
         all_bleeds: List[str] = []
         for va, ln, raw in slices:
-            assert va in leas, f"{hex(fn)} missing lea to .rodata {hex(va)}"
-            assert ln in imm_vals, f"{hex(fn)} missing immediate length {ln} for {hex(va)}"
+            require(va in leas, f"{hex(fn)} missing lea to .rodata {hex(va)}")
+            require(ln in imm_vals, f"{hex(fn)} missing immediate length {ln} for {hex(va)}")
             actual = self.e.rd(va, ln)
-            assert actual == raw, f"slice mismatch at {hex(va)}: {actual!r} != {raw!r}"
+            require(actual == raw, f"slice mismatch at {hex(va)}: {actual!r} != {raw!r}")
             slice_strs.append(f"({hex(va)},{ln})={raw.decode()!r}")
             bled = self.e.cstr(va, 160).decode("utf-8", "replace")
             all_bleeds.extend(GAME_WEAK.findall(bled))
         bleed_words = sorted(set(all_bleeds))
-        assert bleed_words, f"{hex(fn)} expected at least one cstr(160) GAME_WEAK bleed"
+        require(bleed_words, f"{hex(fn)} expected at least one cstr(160) GAME_WEAK bleed")
         # Verify field vtable refs
         rip_targets = {self.e.rip_target(i) for i in ins if i.mnemonic == "lea"}
         for fvt in field_vts:
-            assert fvt in rip_targets, f"{hex(fn)} missing field vtable ref {hex(fvt)}"
+            require(fvt in rip_targets, f"{hex(fn)} missing field vtable ref {hex(fvt)}")
         if expect_vtable is not None:
-            assert self.e.rela.get(expect_vtable + 0x18) == (8, "", fn), \
-                f"vtable {hex(expect_vtable)}+0x18 != {hex(fn)}"
+            require(self.e.rela.get(expect_vtable + 0x18) == (8, "", fn), f"vtable {hex(expect_vtable)}+0x18 != {hex(fn)}")
             if expect_vtable_size is not None:
-                assert self.e.u64(expect_vtable + 8) == expect_vtable_size, \
-                    f"vtable {hex(expect_vtable)} size != {hex(expect_vtable_size)}"
+                require(self.e.u64(expect_vtable + 8) == expect_vtable_size, f"vtable {hex(expect_vtable)} size != {hex(expect_vtable_size)}")
         return "; ".join(slice_strs), bleed_words
 
     def check_debug_tuple1(
@@ -512,20 +513,17 @@ class Ctx:
         field_vt: int,
         field_fmt: int,
     ) -> Tuple[str, List[str]]:
-        assert 0x923430 in self.e.calls(fn), f"{hex(fn)} does not call debug_tuple_field1_finish (0x923430)"
+        require(0x923430 in self.e.calls(fn), f"{hex(fn)} does not call debug_tuple_field1_finish (0x923430)")
         leas = self.extract_lea_rodata(fn)
-        assert rodata_va in leas, f"{hex(fn)} missing lea {hex(rodata_va)}"
+        require(rodata_va in leas, f"{hex(fn)} missing lea {hex(rodata_va)}")
         imms = self.extract_imm_loads(fn)
-        assert ("edx", ln) in imms, f"{hex(fn)} missing mov edx, {ln}"
+        require(("edx", ln) in imms, f"{hex(fn)} missing mov edx, {ln}")
         s_txt, weak_hits = self.verify_bleed(rodata_va, ln, raw)
-        assert self.e.rela.get(expect_vtable + 0x18) == (8, "", fn), \
-            f"vtable {hex(expect_vtable)}+0x18 != {hex(fn)}"
-        assert self.e.u64(expect_vtable + 8) == expect_size, \
-            f"vtable {hex(expect_vtable)} size != {hex(expect_size)}"
+        require(self.e.rela.get(expect_vtable + 0x18) == (8, "", fn), f"vtable {hex(expect_vtable)}+0x18 != {hex(fn)}")
+        require(self.e.u64(expect_vtable + 8) == expect_size, f"vtable {hex(expect_vtable)} size != {hex(expect_size)}")
         rip_targets = {self.e.rip_target(i) for i in self.e.body(fn) if i.mnemonic == "lea"}
-        assert field_vt in rip_targets, f"{hex(fn)} missing field vtable {hex(field_vt)}"
-        assert self.e.rela.get(field_vt + 0x18) == (8, "", field_fmt), \
-            f"field vtable {hex(field_vt)}+0x18 != {hex(field_fmt)}"
+        require(field_vt in rip_targets, f"{hex(fn)} missing field vtable {hex(field_vt)}")
+        require(self.e.rela.get(field_vt + 0x18) == (8, "", field_fmt), f"field vtable {hex(field_vt)}+0x18 != {hex(field_fmt)}")
         return s_txt, weak_hits
 
     def check_siphash_consts(self, fn: int) -> Tuple[str, List[str]]:
@@ -536,8 +534,7 @@ class Ctx:
                 s = self.e.rip_target(ins)
                 if s is not None:
                     pxor_vas.add(s)
-        assert {0x19CF20, 0x19C790}.issubset(pxor_vas), \
-            f"{hex(fn)} missing SipHash pxor constants (got {[hex(x) for x in sorted(pxor_vas)]})"
+        require({0x19CF20, 0x19C790}.issubset(pxor_vas), f"{hex(fn)} missing SipHash pxor constants (got {[hex(x) for x in sorted(pxor_vas)]})")
         s0, w0 = self.verify_bleed(0x19CF20, 16, SIP_V01)
         s1, w1 = self.verify_bleed(0x19C790, 16, SIP_V23)
         rol_imms = [
@@ -545,8 +542,7 @@ class Ctx:
             for i in self.e.body(fn)
             if i.mnemonic == "rol" and len(i.operands) == 2 and i.operands[1].type == X86_OP_IMM
         ]
-        assert len(rol_imms) >= 19 and {0xD, 0x10, 0x11, 0x15, 0x20}.issubset(set(rol_imms)), \
-            f"{hex(fn)} missing SipHash rol signature (count={len(rol_imms)}, imms={sorted(set(rol_imms))})"
+        require(len(rol_imms) >= 19 and {0xD, 0x10, 0x11, 0x15, 0x20}.issubset(set(rol_imms)), f"{hex(fn)} missing SipHash rol signature (count={len(rol_imms)}, imms={sorted(set(rol_imms))})")
         return f"{s0}; {s1}", sorted(set(w0 + w1))
 
 
@@ -562,10 +558,10 @@ def chk_01_utf8_error(c: Ctx, a: int):
     ]
     s_txt, bleeds = c.check_debug_struct2(a, False, slices, 0x954C40, 0x10, (0x953130, 0x953150))
     # Field 1 vtable 0x953150 -> 0x51fed0 (<&Option<u8> as Debug>::fmt, verified in audit194_g6_libs #228)
-    assert c.e.rela.get(0x953150 + 0x18) == (8, "", 0x51FED0)
-    assert c.e.rela.get(0x953130 + 0x18) == (8, "", 0x3D0C00)
+    require(c.e.rela.get(0x953150 + 0x18) == (8, "", 0x51FED0))
+    require(c.e.rela.get(0x953130 + 0x18) == (8, "", 0x3D0C00))
     vt_users = c.e.lea_users_of(0x954C40)
-    assert 0x3E73A0 in vt_users
+    require(0x3E73A0 in vt_users)
     mac_note = c.mac_sim(a, 0x110370, "Utf8ErrorNtNtB9_3fmt5Debug3fmt", 0.70)
     return (
         "rodata-bleed-str",
@@ -588,9 +584,13 @@ def chk_02_addr_parse_error(c: Ctx, a: int):
         ln = c.e.u64(0x1C6308 + i * 8)
         rel, = struct.unpack_from("<i", c.e.rd(0x1C6338 + i * 4, 4))
         kind_strs.append(c.e.rd(0x1C6338 + rel, ln))
-    assert kind_strs == [b"Ip", b"Ipv4", b"Ipv6", b"Socket"], f"AddrKind table mismatch: {kind_strs}"
+    require(kind_strs == [b"Ip", b"Ipv4", b"Ipv6", b"Socket"], f"AddrKind table mismatch: {kind_strs}")
     vt_users = c.e.lea_users_of(0x954CE0)
-    assert 0x3D38F0 in vt_users
+    require(0x3D38F0 in vt_users, "0x3d38f0 missing from vtable 0x954ce0 users")
+    require(
+        0x3E380 in c.m.syms and "AddrParseError" in c.m.syms[0x3E380][0],
+        f"macOS 0x3e380 AddrParseError symbol missing: {c.m.syms.get(0x3E380)}",
+    )
     return (
         "rodata-bleed-str",
         s_txt,
@@ -608,9 +608,13 @@ def chk_03_system_time_error(c: Ctx, a: int):
     s_txt, bleeds = c.check_debug_tuple1(a, 0x1BF528, 15, b"SystemTimeError", 0x954CC0, 0x10, 0x9531A8, 0x508F70)
     # Verify 0x508f70 is <&Duration as Debug>::fmt deref thunk (mov rdi,[rdi]; jmp GOT->0x92ea20)
     f_ins = c.e.body(0x508F70)
-    assert len(f_ins) == 2 and f_ins[0].mnemonic == "mov" and f_ins[1].mnemonic == "jmp"
+    require(len(f_ins) == 2 and f_ins[0].mnemonic == "mov" and f_ins[1].mnemonic == "jmp")
     vt_users = c.e.lea_users_of(0x954CC0)
-    assert 0x3D5740 in vt_users
+    require(0x3D5740 in vt_users, "0x3d5740 missing from vtable 0x954cc0 users")
+    require(
+        0x57F30 in c.m.syms and "SystemTimeError" in c.m.syms[0x57F30][0],
+        f"macOS 0x57f30 SystemTimeError symbol missing: {c.m.syms.get(0x57F30)}",
+    )
     return (
         "rodata-bleed-str",
         s_txt,
@@ -627,7 +631,7 @@ def chk_03_system_time_error(c: Ctx, a: int):
 def chk_04_hound_error(c: Ctx, a: int):
     # Verify 6-arm jump table at 0x1c2954 and exact 6 hound::Error variant slices
     leas = c.extract_lea_rodata(a)
-    assert 0x1C2954 in leas, "missing jump table lea 0x1c2954"
+    require(0x1C2954 in leas, "missing jump table lea 0x1c2954")
     imms = c.extract_imm_loads(a)
     expected = [
         (0x1C3AB4, 7, b"IoError"),
@@ -639,17 +643,17 @@ def chk_04_hound_error(c: Ctx, a: int):
     ]
     slice_strs = []
     for va, ln, raw in expected:
-        assert va in leas, f"missing lea {hex(va)}"
-        assert ("edx", ln) in imms, f"missing mov edx, {ln}"
-        assert c.e.rd(va, ln) == raw
+        require(va in leas, f"missing lea {hex(va)}")
+        require(("edx", ln) in imms, f"missing mov edx, {ln}")
+        require(c.e.rd(va, ln) == raw)
         slice_strs.append(f"({hex(va)},{ln})={raw.decode()!r}")
     _, bleeds = c.verify_bleed(0x19E840, 16, b"UnfinishedSample")
-    assert c.e.rela.get(0x95F910 + 0x18) == (8, "", a)
-    assert c.e.u64(0x95F910 + 8) == 0x18
+    require(c.e.rela.get(0x95F910 + 0x18) == (8, "", a))
+    require(c.e.u64(0x95F910 + 8) == 0x18)
     # Confirm CGU copy 1 at 0x3c70a0 has identical instruction count & mnemonic sequence
-    assert c.e.mnems(a) == c.e.mnems(0x3C70A0), "mnemonics differ from CGU copy 1 (0x3c70a0)"
+    require(c.e.mnems(a) == c.e.mnems(0x3C70A0), "mnemonics differ from CGU copy 1 (0x3c70a0)")
     vt_users = c.e.lea_users_of(0x95F910)
-    assert 0x4BF550 in vt_users
+    require(0x4BF550 in vt_users)
     mac_note = c.mac_sim(a, 0xE8EF0, "5houndNtB5_5ErrorNtNtCsl7QZrza34zr_4core3fmt5Debug3fmt", 0.80)
     return (
         "rodata-bleed-str",
@@ -667,19 +671,18 @@ def chk_04_hound_error(c: Ctx, a: int):
 def chk_05_cursor_read_exact(c: Ctx, a: int):
     # Static std::io::Error SimpleMessage at 0x961230: (ptr=0x1c4e78, len=27) = "failed to fill whole buffer"
     rip_targets = {c.e.rip_target(i) for i in c.e.body(a) if i.mnemonic == "lea"}
-    assert 0x961230 in rip_targets, f"{hex(a)} missing lea 0x961230"
-    assert c.e.rela.get(0x961230) == (8, "", 0x1C4E78)
-    assert c.e.u64(0x961238) == 27
+    require(0x961230 in rip_targets, f"{hex(a)} missing lea 0x961230")
+    require(c.e.rela.get(0x961230) == (8, "", 0x1C4E78))
+    require(c.e.u64(0x961238) == 27)
     s_txt, bleeds = c.verify_bleed(0x1C4E78, 27, b"failed to fill whole buffer")
-    assert "memcpy" in c.e.plt_calls(a)
+    require("memcpy" in c.e.plt_calls(a))
     # Distinguishes read_exact (0x50ab10: 1-byte fast path cmp rdx,1 + vtable slot +0x40=0x955ba0) from read_buf_exact
-    assert any(i.mnemonic == "cmp" and i.op_str == "rdx, 1" for i in c.e.body(a)), \
-        f"{hex(a)} missing read_exact 1-byte fast path"
-    assert c.e.rela.get(0x955B60 + 0x40) == (8, "", a)
-    assert c.e.u64(0x955B60 + 8) == 0x20  # sizeof(Cursor<Vec<u8>>) == 32
+    require(any(i.mnemonic == "cmp" and i.op_str == "rdx, 1" for i in c.e.body(a)), f"{hex(a)} missing read_exact 1-byte fast path")
+    require(c.e.rela.get(0x955B60 + 0x40) == (8, "", a))
+    require(c.e.u64(0x955B60 + 8) == 0x20)  # sizeof(Cursor<Vec<u8>>) == 32
     vt_users = c.e.lea_users_of(0x955B60)
-    assert 0x4455F0 in vt_users and 0x446130 in vt_users
-    assert any("tiny_http-0.12.0/src/response.rs" in f for f, _, _ in c.e.panic_locations(0x4455F0))
+    require(0x4455F0 in vt_users and 0x446130 in vt_users)
+    require(any("tiny_http-0.12.0/src/response.rs" in f for f, _, _ in c.e.panic_locations(0x4455F0)))
     mac_note = c.mac_sim(a, 0x110410, "6CursorINtNtCsleUFRS6CW9P_5alloc3vec3VechEENtB6_4Read10read_exact", 0.90)
     return (
         "rodata-bleed-io-msg",
@@ -696,15 +699,15 @@ def chk_05_cursor_read_exact(c: Ctx, a: int):
 
 def chk_06_cursor_read_buf_exact(c: Ctx, a: int):
     rip_targets = {c.e.rip_target(i) for i in c.e.body(a) if i.mnemonic == "lea"}
-    assert 0x961230 in rip_targets, f"{hex(a)} missing lea 0x961230"
-    assert c.e.rela.get(0x961230) == (8, "", 0x1C4E78)
-    assert c.e.u64(0x961238) == 27
+    require(0x961230 in rip_targets, f"{hex(a)} missing lea 0x961230")
+    require(c.e.rela.get(0x961230) == (8, "", 0x1C4E78))
+    require(c.e.u64(0x961238) == 27)
     s_txt, bleeds = c.verify_bleed(0x1C4E78, 27, b"failed to fill whole buffer")
-    assert c.e.plt_calls(a).count("memcpy") == 2, f"{hex(a)} expected 2 memcpy sites (short/full BorrowedCursor)"
-    assert c.e.rela.get(0x955B60 + 0x50) == (8, "", a)
-    assert c.e.u64(0x955B60 + 8) == 0x20
+    require(c.e.plt_calls(a).count("memcpy") == 2, f"{hex(a)} expected 2 memcpy sites (short/full BorrowedCursor)")
+    require(c.e.rela.get(0x955B60 + 0x50) == (8, "", a))
+    require(c.e.u64(0x955B60 + 8) == 0x20)
     vt_users = c.e.lea_users_of(0x955B60)
-    assert 0x4455F0 in vt_users and 0x446130 in vt_users
+    require(0x4455F0 in vt_users and 0x446130 in vt_users)
     mac_note = c.mac_sim(a, 0x110670, "6CursorINtNtCsleUFRS6CW9P_5alloc3vec3VechEENtB6_4Read14read_buf_exact", 0.90)
     return (
         "rodata-bleed-io-msg",
@@ -721,16 +724,16 @@ def chk_06_cursor_read_buf_exact(c: Ctx, a: int):
 
 def chk_07_write_fmt_adapter(c: Ctx, a: int):
     rip_targets = {c.e.rip_target(i) for i in c.e.body(a) if i.mnemonic == "lea"}
-    assert 0x961248 in rip_targets, f"{hex(a)} missing lea 0x961248"
-    assert c.e.rela.get(0x961248) == (8, "", 0x1C4E93)
-    assert c.e.u64(0x961250) == 28
+    require(0x961248 in rip_targets, f"{hex(a)} missing lea 0x961248")
+    require(c.e.rela.get(0x961248) == (8, "", 0x1C4E93))
+    require(c.e.u64(0x961250) == 28)
     s_txt, bleeds = c.verify_bleed(0x1C4E93, 28, b"failed to write whole buffer")
-    assert "memcpy" in c.e.plt_calls(a)
-    assert 0x509340 in c.e.calls(a), f"{hex(a)} missing io::Error drop call 0x509340"
-    assert c.e.rela.get(0x961D40 + 0x18) == (8, "", a)
-    assert c.e.u64(0x961D40 + 8) == 0x10
+    require("memcpy" in c.e.plt_calls(a))
+    require(0x509340 in c.e.calls(a), f"{hex(a)} missing io::Error drop call 0x509340")
+    require(c.e.rela.get(0x961D40 + 0x18) == (8, "", a))
+    require(c.e.u64(0x961D40 + 8) == 0x10)
     vt_users = c.e.lea_users_of(0x961D40)
-    assert 0x3E73A0 in vt_users and 0x5091B0 in vt_users
+    require(0x3E73A0 in vt_users and 0x5091B0 in vt_users)
     mac_note = c.mac_sim(a, 0x56E70, "17default_write_fmtINtB2_7AdapterQShENtNtCsl7QZrza34zr_4core3fmt5Write9write_str", 0.78)
     return (
         "rodata-bleed-io-msg",
@@ -746,12 +749,11 @@ def chk_07_write_fmt_adapter(c: Ctx, a: int):
 
 def chk_08_http_hash_elem(c: Ctx, a: int):
     s_txt, bleeds = c.check_siphash_consts(a)
-    assert 0x6785A0 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x6785a0"
+    require(0x6785A0 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x6785a0")
     callers = [fn for fn, _ in c.e.callers_of(a)]
-    assert callers == [0x675120], f"expected sole caller 0x675120, got {[hex(x) for x in callers]}"
+    require(callers == [0x675120], f"expected sole caller 0x675120, got {[hex(x) for x in callers]}")
     caller_locs = c.e.panic_locations(0x675120)
-    assert any("http-1.1.0/src/header/map.rs" in f for f, _, _ in caller_locs), \
-        "caller 0x675120 missing http-1.1.0/src/header/map.rs Location"
+    require(any("http-1.1.0/src/header/map.rs" in f for f, _, _ in caller_locs), "caller 0x675120 missing http-1.1.0/src/header/map.rs Location")
     mac_note = c.mac_sim(a, 0x1B0290, "4http6header3map15hash_elem_usingRNtNtB4_4name10HeaderNameE", 0.95)
     return (
         "rodata-bleed-simd",
@@ -767,15 +769,13 @@ def chk_08_http_hash_elem(c: Ctx, a: int):
 
 def chk_09_hyper_hash_one_string(c: Ctx, a: int):
     s_txt, bleeds = c.check_siphash_consts(a)
-    assert 0x67FA00 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x67fa00"
+    require(0x67FA00 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x67fa00")
     # Key type discrimination: &alloc::string::String loads ptr=[rsi+8], len=[rsi+0x10]
     ops = [f"{i.mnemonic} {i.op_str}" for i in c.e.body(a)]
-    assert "mov rax, qword ptr [rsi + 8]" in ops and "mov rdx, qword ptr [rsi + 0x10]" in ops, \
-        f"{hex(a)} does not load String layout [rsi+8]/[rsi+0x10]"
-    assert any(i.mnemonic == "mov" and "0xff" in i.op_str for i in c.e.body(a)), \
-        f"{hex(a)} missing str::hash 0xff terminator byte"
+    require("mov rax, qword ptr [rsi + 8]" in ops and "mov rdx, qword ptr [rsi + 0x10]" in ops, f"{hex(a)} does not load String layout [rsi+8]/[rsi+0x10]")
+    require(any(i.mnemonic == "mov" and "0xff" in i.op_str for i in c.e.body(a)), f"{hex(a)} missing str::hash 0xff terminator byte")
     callers = [fn for fn, _ in c.e.callers_of(a)]
-    assert set(callers) == {0x67BCD0, 0x686730}, f"unexpected callers {[hex(x) for x in callers]}"
+    require(set(callers) == {0x67BCD0, 0x686730}, f"unexpected callers {[hex(x) for x in callers]}")
     mac_note = c.mac_sim(a, 0x2EE9C0, "8hash_oneRNtNtCsleUFRS6CW9P_5alloc6string6StringECsiurIgDwYLPG_5hyper", 0.95)
     caller_mac = c.mac_sim(0x686730, 0x2F14F0, "5hyper5proto2h16encode25allowed_trailer_field_map", 0.88)
     return (
@@ -800,10 +800,10 @@ def chk_10_openh264_ref_list(c: Ctx, a: int):
         (0x1A8DAA, b"WelsBuildRefListScreen()\tRefLot[%d]: NULL"),
     ]
     for va, raw in expect_cstrs:
-        assert va in leas, f"{hex(a)} missing lea {hex(va)}"
+        require(va in leas, f"{hex(a)} missing lea {hex(va)}")
         actual = c.e.cstr(va, 256)
-        assert actual == raw, f"C string mismatch @{hex(va)}: {actual!r}"
-        assert c.e.rd(va + len(raw), 1) == b"\0"
+        require(actual == raw, f"C string mismatch @{hex(va)}: {actual!r}")
+        require(c.e.rd(va + len(raw), 1) == b"\0")
     mac_note = c.mac_sim(a, 0x37CBC0, "WelsBuildRefListScreen", 0.90)
     callers = [fn for fn, _ in c.e.callers_of(a)]
     return (
@@ -822,19 +822,19 @@ def chk_11_openh264_detect_scene_change(c: Ctx, a: int):
     leas = c.extract_lea_rodata(a)
     s1 = b"iVaaFrameSceneChangeIdc = %d,codingIdx = %d"
     s2 = b"SceneChangeDetect() iAvailableRefNum=0 but not I."
-    assert 0x1A2178 in leas and c.e.cstr(0x1A2178, 128) == s1 and c.e.rd(0x1A2178 + len(s1), 1) == b"\0"
-    assert 0x1B8CA7 in leas and c.e.cstr(0x1B8CA7, 128) == s2 and c.e.rd(0x1B8CA7 + len(s2), 1) == b"\0"
+    require(0x1A2178 in leas and c.e.cstr(0x1A2178, 128) == s1 and c.e.rd(0x1A2178 + len(s1), 1) == b"\0")
+    require(0x1B8CA7 in leas and c.e.cstr(0x1B8CA7, 128) == s2 and c.e.rd(0x1B8CA7 + len(s2), 1) == b"\0")
     # Verify C++ vtable 0x9768f8 + Itanium RTTI 0x976928 -> "N7WelsEnc21CWelsPreProcessScreenE"
-    assert c.e.rela.get(0x976920) == (8, "", a), "vtable slot 0x976920 != 0x71f630"
-    assert c.e.rela.get(0x976900) == (8, "", 0x976928), "vtable RTTI ptr 0x976900 != 0x976928"
+    require(c.e.rela.get(0x976920) == (8, "", a), "vtable slot 0x976920 != 0x71f630")
+    require(c.e.rela.get(0x976900) == (8, "", 0x976928), "vtable RTTI ptr 0x976900 != 0x976928")
     rtti_name_va = c.e.rela[0x976930][2]
     rtti_name = c.e.cstr(rtti_name_va, 64)
-    assert rtti_name == b"N7WelsEnc21CWelsPreProcessScreenE", f"unexpected RTTI {rtti_name!r}"
+    require(rtti_name == b"N7WelsEnc21CWelsPreProcessScreenE", f"unexpected RTTI {rtti_name!r}")
     # Cross-check macOS symbol 0x3815b0 references the exact same two C log strings
     mac_nm, _ = c.m.syms[0x3815B0]
-    assert "CWelsPreProcessScreen17DetectSceneChange" in mac_nm
+    require("CWelsPreProcessScreen17DetectSceneChange" in mac_nm)
     mac_strs = set(c.m.cstrings_in(0x3815B0))
-    assert s1 in mac_strs and s2 in mac_strs, f"macOS 0x3815b0 missing shared C log strings"
+    require(s1 in mac_strs and s2 in mac_strs, f"macOS 0x3815b0 missing shared C log strings")
     vt_users = c.e.lea_users_of(0x9768F8)
     return (
         "literal-3p-cstring",
@@ -856,10 +856,10 @@ def chk_12_openh264_rc_target_bits(c: Ctx, a: int):
         (0x1A74DD, b"iMaxTh = %d,iMinTh = %d,pWelsSvcRc->iTargetBits = %d,pWelsSvcRc->iBufferSizeSkip = %d, pWelsSvcRc->iBufferFullnessSkip= % ld"),
     ]
     for va, raw in expect_cstrs:
-        assert va in leas, f"{hex(a)} missing lea {hex(va)}"
-        assert c.e.cstr(va, 200) == raw and c.e.rd(va + len(raw), 1) == b"\0"
+        require(va in leas, f"{hex(a)} missing lea {hex(va)}")
+        require(c.e.cstr(va, 200) == raw and c.e.rd(va + len(raw), 1) == b"\0")
     callers = [fn for fn, _ in c.e.callers_of(a)]
-    assert callers == [0x737EF0]
+    require(callers == [0x737EF0])
     mac_note = c.mac_sim(a, 0x3A4A90, "RcDecideTargetBitsTimestamp", 0.94)
     caller_mac = c.mac_sim(0x737EF0, 0x3A5DF0, "WelsRcPictureInitGom", 0.88)
     return (
@@ -875,14 +875,14 @@ def chk_12_openh264_rc_target_bits(c: Ctx, a: int):
 
 def chk_13_minimp4_flush_index(c: Ctx, a: int):
     leas = c.extract_lea_rodata(a)
-    assert 0x1A21A4 in leas and c.e.cstr(0x1A21A4, 32) == b"VideoHandler" and c.e.rd(0x1A21A4 + 12, 1) == b"\0"
-    assert 0x1ADEAB in leas and c.e.cstr(0x1ADEAB, 32) == b"SoundHandler" and c.e.rd(0x1ADEAB + 12, 1) == b"\0"
+    require(0x1A21A4 in leas and c.e.cstr(0x1A21A4, 32) == b"VideoHandler" and c.e.rd(0x1A21A4 + 12, 1) == b"\0")
+    require(0x1ADEAB in leas and c.e.cstr(0x1ADEAB, 32) == b"SoundHandler" and c.e.rd(0x1ADEAB + 12, 1) == b"\0")
     # Verify 16-byte MP4 box atom header constant at 0x19e0b0 ("\x00\x00\x00$dinf\x00\x00\x00\x1cdref")
     mov_vas = {c.e.rip_target(i) for i in c.e.body(a) if i.mnemonic == "movdqa"}
-    assert 0x19E0B0 in mov_vas
-    assert c.e.rd(0x19E0B0, 16) == b"\x00\x00\x00$dinf\x00\x00\x00\x1cdref"
+    require(0x19E0B0 in mov_vas)
+    require(c.e.rd(0x19E0B0, 16) == b"\x00\x00\x00$dinf\x00\x00\x00\x1cdref")
     callers = [fn for fn, _ in c.e.callers_of(a)]
-    assert set(callers) == {0x73A9F0, 0x73CDC0}
+    require(set(callers) == {0x73A9F0, 0x73CDC0})
     mac_note = c.mac_sim(a, 0x3BD7E0, "_mp4e_flush_index", 0.90)
     c1 = c.mac_sim(0x73A9F0, 0x3BD1B0, "_MP4E_put_sample", 0.94)
     c2 = c.mac_sim(0x73CDC0, 0x3BF620, "_MP4E_close", 0.92)
@@ -906,11 +906,11 @@ def chk_14_godot_rect2_debug(c: Ctx, a: int):
     ]
     s_txt, bleeds = c.check_debug_struct2(a, True, slices, None, None, (0x9B2C40, 0x9B2C60))
     # Verify field vtables point to Vector2::fmt (0x8c57d0) and <&Vector2 as Debug>::fmt (0x8a1390)
-    assert c.e.rela.get(0x9B2C40 + 0x18) == (8, "", 0x8C57D0)
-    assert c.e.rela.get(0x9B2C60 + 0x18) == (8, "", 0x8A1390)
-    assert c.e.rd(0x29FC15, 7) == b"Vector2"
+    require(c.e.rela.get(0x9B2C40 + 0x18) == (8, "", 0x8C57D0))
+    require(c.e.rela.get(0x9B2C60 + 0x18) == (8, "", 0x8A1390))
+    require(c.e.rd(0x29FC15, 7) == b"Vector2")
     callers = [fn for fn, _ in c.e.callers_of(a)]
-    assert callers == [0x8B34A0]
+    require(callers == [0x8B34A0])
     mac_note = c.mac_sim(a, 0x51CA10, "5rect25Rect2NtB6_5Debug3fmt", 0.85)
     caller_mac = c.mac_sim(0x8B34A0, 0x502730, "15VariantDispatchNtNtCsl7QZrza34zr_4core3fmt5Debug3fmt", 0.80)
     return (
@@ -928,17 +928,15 @@ def chk_14_godot_rect2_debug(c: Ctx, a: int):
 
 def chk_15_godot_ffi_hash_one_str(c: Ctx, a: int):
     s_txt, bleeds = c.check_siphash_consts(a)
-    assert 0x8DC250 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x8dc250"
+    require(0x8DC250 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x8dc250")
     # Key type discrimination: &str passes incoming (rsi, rdx) directly to 0x8dc250 without loading from [rsi]
     ops = [f"{i.mnemonic} {i.op_str}" for i in c.e.body(a)]
-    assert "mov rax, qword ptr [rsi]" not in ops and "mov rax, qword ptr [rsi + 8]" not in ops, \
-        f"{hex(a)} unexpectedly dereferences [rsi] (not direct &str)"
-    assert any(i.mnemonic == "mov" and "0xff" in i.op_str for i in c.e.body(a))
+    require("mov rax, qword ptr [rsi]" not in ops and "mov rax, qword ptr [rsi + 8]" not in ops, f"{hex(a)} unexpectedly dereferences [rsi] (not direct &str)")
+    require(any(i.mnemonic == "mov" and "0xff" in i.op_str for i in c.e.body(a)))
     callers = [fn for fn, _ in c.e.callers_of(a)]
-    assert callers == [0x8D7050], f"expected sole caller 0x8d7050, got {[hex(x) for x in callers]}"
+    require(callers == [0x8D7050], f"expected sole caller 0x8d7050, got {[hex(x) for x in callers]}")
     caller_locs = c.e.panic_locations(0x8D7050)
-    assert any("godot-ffi/src/string_cache.rs" in f for f, _, _ in caller_locs), \
-        "caller 0x8d7050 missing godot-ffi/src/string_cache.rs Location"
+    require(any("godot-ffi/src/string_cache.rs" in f for f, _, _ in caller_locs), "caller 0x8d7050 missing godot-ffi/src/string_cache.rs Location")
     mac_note = c.mac_sim(a, 0x532D00, "8hash_oneReECsiI9y2Fi2OjR_9godot_ffi", 0.95)
     return (
         "rodata-bleed-simd",
@@ -954,15 +952,13 @@ def chk_15_godot_ffi_hash_one_str(c: Ctx, a: int):
 
 def chk_16_godot_ffi_hash_one_ref_str(c: Ctx, a: int):
     s_txt, bleeds = c.check_siphash_consts(a)
-    assert 0x8DC250 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x8dc250"
+    require(0x8DC250 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x8dc250")
     # Key type discrimination: &&str loads fat pointer ptr=[rsi], len=[rsi+8]
     ops = [f"{i.mnemonic} {i.op_str}" for i in c.e.body(a)]
-    assert "mov rax, qword ptr [rsi]" in ops and "mov rdx, qword ptr [rsi + 8]" in ops, \
-        f"{hex(a)} does not load &&str layout [rsi]/[rsi+8]"
-    assert any(i.mnemonic == "mov" and "0xff" in i.op_str for i in c.e.body(a))
+    require("mov rax, qword ptr [rsi]" in ops and "mov rdx, qword ptr [rsi + 8]" in ops, f"{hex(a)} does not load &&str layout [rsi]/[rsi+8]")
+    require(any(i.mnemonic == "mov" and "0xff" in i.op_str for i in c.e.body(a)))
     callers = [fn for fn, _ in c.e.callers_of(a)]
-    assert set(callers) == {0x8CFDB0, 0x8D03B0, 0x8D5A40, 0x8D5C90}, \
-        f"unexpected callers {[hex(x) for x in callers]}"
+    require(set(callers) == {0x8CFDB0, 0x8D03B0, 0x8D5A40, 0x8D5C90}, f"unexpected callers {[hex(x) for x in callers]}")
     mac_note = c.mac_sim(a, 0x532B90, "8hash_oneRReECsiI9y2Fi2OjR_9godot_ffi", 0.95)
     c1 = c.mac_sim(0x8CFDB0, 0x5AABB0, "9godot_ffi6opaque6Opaque", 0.92)
     c2 = c.mac_sim(0x8D5A40, 0x529310, "9godot_ffi6opaque6Opaque", 0.88)
@@ -1020,11 +1016,97 @@ ROWS = [
 ]
 
 
+# Live macOS VA -> expected demangled/v0 binding for symbol verification (A2)
+ROW_SYMBOL_BINDINGS: Dict[int, Tuple[int, Tuple[str, ...], str, str]] = {
+    0x3D09F0: (0x110370, ("Utf8Error", "Debug>::fmt"), "na:std-mono", "spec-fmt"),
+    0x3D0C30: (0x3E380, ("AddrParseError", "Debug>::fmt"), "na:std-mono", "spec-fmt"),
+    0x3D0E30: (0x57F30, ("SystemTimeError", "Debug>::fmt"), "na:std-mono", "spec-fmt"),
+    0x4D87E0: (0xE8EF0, ("hound::Error", "Debug>::fmt"), "na:other", "third-party"),
+    0x50AB10: (0x110410, ("Cursor<alloc::vec::Vec<u8>>", "::read_exact"), "na:std-mono", "spec-io"),
+    0x50AD70: (0x110670, ("Cursor<alloc::vec::Vec<u8>>", "::read_buf_exact"), "na:std-mono", "spec-io"),
+    0x50BBE0: (0x56E70, ("Adapter<&mut [u8]>", "::write_str"), "na:std-mono", "spec-io"),
+    0x6787F0: (0x1B0290, ("hash_elem_using", "HeaderName"), "na:other", "third-party"),
+    0x67F4B0: (0x2EE9C0, ("hash_one::<&alloc::string::String>", "hyper"), "na:std-mono", "spec-hash"),
+    0x6F3380: (0x37CBC0, ("WelsBuildRefListScreen",), "na:other", "third-party"),
+    0x71F630: (0x3815B0, ("CWelsPreProcessScreen::DetectSceneChange",), "na:other", "third-party"),
+    0x736D40: (0x3A4A90, ("RcDecideTargetBitsTimestamp",), "na:other", "third-party"),
+    0x73AFA0: (0x3BD7E0, ("mp4e_flush_index",), "na:other", "third-party"),
+    0x8C15C0: (0x51CA10, ("Rect2", "Debug>::fmt"), "na:gdext-glue", "godot-core"),
+    0x8DBDD0: (0x532D00, ("hash_one::<&str>", "godot-ffi"), "na:std-mono", "spec-hash"),
+    0x8DBF30: (0x532B90, ("hash_one::<&&str>", "godot-ffi"), "na:std-mono", "spec-hash"),
+}
+
+
+def _demangle_macho_sym(raw_mac: str) -> str:
+    s = raw_mac[1:] if raw_mac.startswith("_") else raw_mac
+    cmd = ["c++filt", "--format", "rust"] if s.startswith("_R") else ["c++filt"]
+    dem = subprocess.run(cmd, input=s + "\n", text=True, capture_output=True, check=True).stdout.strip()
+    return re.sub(r"\[[0-9a-f]{16}\]", "", dem)
+
+
+_WEAK_ALLOWED_SUFFIX: Dict[int, str] = {
+    0x4D87E0: " (CGU copy 2)",
+    0x67F4B0: " (hyper CGU)",
+    0x6F3380: " [openh264-sys2]",
+    0x71F630: " [openh264-sys2]",
+    0x736D40: " [openh264-sys2]",
+    0x73AFA0: " [minimp4]",
+    0x8DBDD0: " (godot-ffi CGU)",
+    0x8DBF30: " (godot-ffi CGU)",
+}
+
+
+def _norm_weak_sym(sym: str) -> str:
+    s = sym.strip()
+    s = s.replace("core::io::cursor::Cursor", "std::io::Cursor")
+    s = s.replace("godot_core::builtin::rect2::Rect2", "godot_core::builtin::Rect2")
+    return s
+
+
+def verify_row_symbol_binding(
+    c: Ctx, addr: int, cls: str, sub: str, sym: str, exact_slices: str, facts: Sequence[str]
+) -> None:
+    """Verify `sym`, `cls`, and `sub` are bound to the live macOS & Linux binary evidence."""
+    require(addr in ROW_SYMBOL_BINDINGS, f"{hex(addr)}: missing ROW_SYMBOL_BINDINGS entry")
+    mac_va, req_tokens, exp_cls, exp_sub = ROW_SYMBOL_BINDINGS[addr]
+    require(
+        (cls, sub) == (exp_cls, exp_sub),
+        f"{hex(addr)}: ({cls}, {sub}) != expected ({exp_cls}, {exp_sub})",
+    )
+    require(mac_va in c.m.syms, f"{hex(addr)}: missing macOS witness {hex(mac_va)}")
+    raw_mac = c.m.syms[mac_va][0]
+    dem_mac = _demangle_macho_sym(raw_mac)
+    want_suffix = _WEAK_ALLOWED_SUFFIX.get(addr, "")
+    if want_suffix:
+        require(sym.endswith(want_suffix), f"{hex(addr)}: concrete_symbol {sym!r} missing required tag {want_suffix!r}")
+        sym_core = sym[: -len(want_suffix)]
+    else:
+        sym_core = sym
+    for tok in req_tokens:
+        require(tok in sym, f"{hex(addr)}: concrete_symbol {sym!r} lacks verified token {tok!r}")
+    require(
+        _norm_weak_sym(sym_core) == _norm_weak_sym(dem_mac),
+        f"{hex(addr)}: concrete_symbol {_norm_weak_sym(sym_core)!r} != macOS {_norm_weak_sym(dem_mac)!r}",
+    )
+    if want_suffix == " (hyper CGU)":
+        require("5hyper" in raw_mac, f"{hex(addr)}: (hyper CGU) tag mismatches macOS {raw_mac!r}")
+    elif want_suffix == " (godot-ffi CGU)":
+        require("9godot_ffi" in raw_mac, f"{hex(addr)}: (godot-ffi CGU) tag mismatches macOS {raw_mac!r}")
+    # For Debug struct/tuple rows, also bind the Linux .rodata exact slice type name directly
+    if addr in (0x3D09F0, 0x3D0C30, 0x3D0E30, 0x8C15C0):
+        m_slice = re.search(r"='([^']+)'", exact_slices)
+        require(
+            m_slice is not None and m_slice.group(1) in sym and m_slice.group(1) in dem_mac,
+            f"{hex(addr)}: exact_slice type not bound to sym {sym!r} & macOS {dem_mac!r}",
+        )
+
+
 def run_negative_tests(c: Ctx) -> int:
     """Prove checkers are genuinely discriminative:
     1) Every checker MUST reject a known unrelated game function (0x3c2530 / 0x4ed670).
     2) Sibling/confusable functions MUST fail each other's checkers (key-layout & method specificity).
     3) Exact-slice bleed verifier MUST fail on tampered length or bytes.
+    4) Swapping ONLY concrete_symbol or cls/sub between sibling rows MUST fail verify_row_symbol_binding.
     """
     neg_pairs = [
         # Sibling confusion tests
@@ -1062,28 +1144,50 @@ def run_negative_tests(c: Ctx) -> int:
         checked += 1
     else:
         raise AssertionError("NEGATIVE TEST FAILED: verify_bleed accepted GAME_WEAK-containing slice")
+
+    # Symbol-only swap negative tests (A2): swapping ONLY concrete_symbol between sibling rows MUST fail
+    by_addr = {r[1]: r for r in ROWS}
+    swap_pairs = [
+        (0x3D0C30, 0x3D0E30),  # AddrParseError <-> SystemTimeError
+        (0x50AB10, 0x50AD70),  # Cursor::read_exact <-> Cursor::read_buf_exact
+        (0x8DBDD0, 0x8DBF30),  # hash_one::<&str> <-> hash_one::<&&str>
+        (0x3D09F0, 0x8C15C0),  # Utf8Error <-> Rect2
+    ]
+    for a1, a2 in swap_pairs:
+        _, _, _, cls1, sub1, sym1, chk1 = by_addr[a1]
+        _, _, _, cls2, sub2, sym2, chk2 = by_addr[a2]
+        _, s1, _, f1 = chk1(c, a1)
+        _, s2, _, f2 = chk2(c, a2)
+        for a, cls, sub, bad_sym, sl, fc in ((a1, cls1, sub1, sym2, s1, f1), (a2, cls2, sub2, sym1, s2, f2)):
+            try:
+                verify_row_symbol_binding(c, a, cls, sub, bad_sym, sl, fc)
+            except AssertionError:
+                checked += 1
+            else:
+                raise AssertionError(f"NEGATIVE TEST FAILED: swapped concrete_symbol {bad_sym!r} accepted at {hex(a)}")
     return checked
 
 
 def build_rows(c: Ctx) -> List[List[str]]:
     out: List[List[str]] = []
     for idx, addr, kind, cls, sub, sym, chk in ROWS:
-        assert kind in ALLOWED_KINDS, f"invalid kind {kind!r}"
+        require(kind in ALLOWED_KINDS, f"invalid kind {kind!r}")
         f0, f1 = c.e.fde_range(addr)
-        assert f0 == addr, f"{hex(addr)} is not an FDE start ({hex(f0)})"
+        require(f0 == addr, f"{hex(addr)} is not an FDE start ({hex(f0)})")
         fsize = f1 - f0
         try:
             bleed_status, exact_slices, owner, facts = chk(c, addr)
-            verdict, grade, reason = "resolved", "观测", ""
+            verify_row_symbol_binding(c, addr, cls, sub, sym, exact_slices, facts)
+            verdict, grade, reason = "resolved", "观测", "-"
             eff_kind, eff_cls, eff_sub = kind, cls, sub
             detail = f"FDE={hex(f0)}..{hex(f1)}(0x{fsize:x}); " + "; ".join(facts)
         except (AssertionError, KeyError, ValueError, StopIteration, IndexError) as ex:
             verdict, grade = "unresolved", "未知"
             eff_kind, eff_cls, eff_sub = "unresolved", "unknown", "str-weak-game"
-            bleed_status, exact_slices, owner = "unverified", "", ""
+            bleed_status, exact_slices, owner = "unverified", "-", "-"
             reason = f"check failed: {ex or type(ex).__name__}"
             detail = "automatic verification failed"
-        assert grade in ALLOWED_GRADES
+        require(grade in ALLOWED_GRADES, f"invalid grade {grade!r}")
         row = [
             idx,
             f"0x{addr:x}",
@@ -1112,16 +1216,16 @@ def render(rows: Sequence[Sequence[str]]) -> str:
 
 def check_frozen_parity(frozen_tsv: Optional[Path]) -> None:
     addrs = tuple(r[1] for r in ROWS)
-    assert len(addrs) == 16 and addrs == FROZEN_ADDRS and len(set(addrs)) == 16, \
-        "ROWS address set does not match FROZEN_ADDRS"
-    if frozen_tsv is not None and frozen_tsv.exists():
+    require(len(addrs) == 16 and addrs == FROZEN_ADDRS and len(set(addrs)) == 16, "ROWS address set does not match FROZEN_ADDRS")
+    if frozen_tsv is not None:
+        require(frozen_tsv.exists(), f"explicit --frozen-tsv does not exist: {frozen_tsv}")
         ext = []
         with frozen_tsv.open(encoding="utf-8") as f:
             f.readline()
             for line in f:
                 if line.strip():
                     ext.append(int(line.split("\t")[0], 16))
-        assert tuple(ext) == FROZEN_ADDRS, f"frozen TSV {frozen_tsv} != FROZEN_ADDRS"
+        require(tuple(ext) == FROZEN_ADDRS, f"frozen TSV {frozen_tsv} != FROZEN_ADDRS")
 
 
 def main() -> int:
@@ -1146,6 +1250,10 @@ def main() -> int:
         neg_ok = run_negative_tests(ctx)
         res = sum(1 for r in rows if r[5] == "resolved")
         unres = len(rows) - res
+        require(
+            res == len(FROZEN_ADDRS) and unres == 0,
+            f"unknown_b_weak: expected {len(FROZEN_ADDRS)}/16 resolved, got resolved={res} unresolved={unres}",
+        )
         by_kind = collections.Counter(r[6] for r in rows)
         by_bleed = collections.Counter(r[10] for r in rows)
         print(

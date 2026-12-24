@@ -16,10 +16,11 @@ Verifies all 167 frozen mid-instruction targets directly against `.reference/gam
      non-exec 8B pointer tables, and `.text` RIP-rel refs; `0x5093f0` for direct `.text` calls)
      AND a negative control on a real FDE entry (`0x4ed670`) to prove the classifier rejects real
      function entries.
-  4. Independently records C4 parent-function provenance for every row: `parent_in_gt`,
-     `parent_gt_cls`/`parent_gt_sub`, direct `.so` `panic::Location` anchors, and independently
-     verified parent symbols (`0x484940`, `0x5093f0`, `0x526540`), keeping all `L4-prop` inferred
-     and unattributed parents honestly marked `parent_identity_unknown=true`.
+  4. Independently records C4 parent-function provenance for every row: `parent_in_gt`
+     (derived directly from upstream Ghidra starts `funcstarts_ghidra_va.pkl`, with zero
+     read of `global_triage.tsv`), direct `.so` `panic::Location` anchors, and independently
+     binary-verified parent symbols (`0x484940`, `0x5093f0`, `0x526540`), keeping all
+     unattributed parents honestly marked `parent_identity_unknown=true`.
 
 Usage:
     .reference/venv/bin/python re/tools/unknown_c_mid.py --write
@@ -33,6 +34,7 @@ import bisect
 import collections
 import hashlib
 import os
+import pickle
 import struct
 import subprocess
 import sys
@@ -44,11 +46,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RE_DIR = os.path.dirname(HERE)
 REPO_ROOT = os.path.dirname(RE_DIR)
 TSV_PATH = os.path.join(RE_DIR, "fixtures", "unknown_c_mid.tsv")
-GT_PATH = os.path.join(RE_DIR, "fixtures", "global_triage.tsv")
 KNOWN_SO_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
+EXPECTED_GHIDRA_STARTS = 13263
 
 sys.path.insert(0, HERE)
 from loc_xrefs import Elf, _pe_decode, _uleb  # noqa: E402
+
+
+def require(cond: bool, msg: object = "") -> None:
+    if not cond:
+        raise AssertionError(msg)
 
 HEADER = [
     "addr",
@@ -138,6 +145,18 @@ def find_main_root() -> str:
     return REPO_ROOT
 
 
+def find_reference_dir() -> str:
+    """Locate read-only `.reference` directory (worktree-safe, no hardcoded user paths)."""
+    env = os.environ.get("GW2_REFERENCE_DIR") or os.environ.get("GW2_REFERENCE")
+    if env and os.path.isdir(env):
+        return os.path.abspath(env)
+    for base in (REPO_ROOT, find_main_root()):
+        cand = os.path.join(base, ".reference")
+        if os.path.isdir(cand):
+            return cand
+    raise FileNotFoundError("Unable to locate .reference directory (set GW2_REFERENCE_DIR)")
+
+
 def find_so(override: str | None = None) -> str:
     """Locate libgraphwarrust.so without hardcoded user paths."""
     if override:
@@ -145,19 +164,31 @@ def find_so(override: str | None = None) -> str:
     env = os.environ.get("GW2_SO") or os.environ.get("GW2_TARGET_SO")
     if env and os.path.exists(env):
         return env
-    bases = [REPO_ROOT, find_main_root()]
-    rel_paths = [
-        os.path.join(".reference", "game", "libgraphwarrust.so"),
-        os.path.join(".reference", "steam", "2026-08-28", "libgraphwarrust.so"),
-    ]
-    for base in bases:
-        for rp in rel_paths:
-            cand = os.path.join(base, rp)
-            if os.path.exists(cand):
-                return cand
+    ref = find_reference_dir()
+    for rp in (
+        os.path.join("game", "libgraphwarrust.so"),
+        os.path.join("steam", "2026-08-28", "libgraphwarrust.so"),
+    ):
+        cand = os.path.join(ref, rp)
+        if os.path.exists(cand):
+            return cand
     raise FileNotFoundError(
         "Unable to locate .reference/game/libgraphwarrust.so; set GW2_SO or pass --so"
     )
+
+
+def load_ghidra_starts() -> set[int]:
+    """Load the 13,263 upstream Ghidra function starts (non-circular; never reads global_triage.tsv)."""
+    pkl_path = os.path.join(find_reference_dir(), "upstream", "analysis", "funcstarts_ghidra_va.pkl")
+    if not os.path.exists(pkl_path):
+        raise FileNotFoundError(f"Missing upstream Ghidra starts pickle: {pkl_path}")
+    with open(pkl_path, "rb") as f:
+        starts = set(int(x) for x in pickle.load(f))
+    require(
+        len(starts) == EXPECTED_GHIDRA_STARTS,
+        f"Expected {EXPECTED_GHIDRA_STARTS} Ghidra starts, got {len(starts)}",
+    )
+    return starts
 
 
 def _sleb(buf: bytes, p: int) -> tuple[int, int]:
@@ -336,26 +367,6 @@ def shorten_loc_path(path: str) -> str:
     return path
 
 
-def load_global_triage() -> dict[int, tuple[str, str]]:
-    """Load pre-Task-B/C `{addr: (cls, sub)}` from `re/fixtures/global_triage.tsv` (ignoring L6-unknown-*)."""
-    out: dict[int, tuple[str, str]] = {}
-    with open(GT_PATH, encoding="utf-8") as f:
-        hdr = None
-        for line in f:
-            if line.startswith("#") or not line.strip():
-                continue
-            parts = line.rstrip("\n").split("\t")
-            if hdr is None:
-                hdr = parts
-                continue
-            layer = parts[hdr.index("layer")]
-            if layer.startswith("L6-unknown-"):
-                out[int(parts[0], 16)] = ("unknown", "no-evidence")
-            else:
-                out[int(parts[0], 16)] = (parts[hdr.index("cls")], parts[hdr.index("sub")])
-    return out
-
-
 def scan_all_refs(
     elf: Elf,
     target_set: set[int],
@@ -480,8 +491,43 @@ def classify_mid_insn(
 
 
 def verify_binary_parent_invariants(elf: Elf, rel_map: dict[int, int], parent_insns: dict[int, list]) -> None:
-    """Independently verify binary invariants for 0x526540 (Rc<RefCell<GraphwarGameStateManager>>::drop_slow)."""
-    assert rel_map.get(0x9BA940) == 0x526540, "GOT 0x9ba940 != 0x526540"
+    """Independently verify binary invariants AND symbol bindings for ALL entries in VERIFIED_PARENT_SYMBOLS."""
+    # 1. 0x484940: <RawTable<(u32, EffectState|PosDef)> as Drop>::drop (32B Copy fast-path)
+    ins_484 = parent_insns[0x484940]
+    require(
+        any(i.mnemonic == "shl" and i.op_str.endswith(", 5") for i in ins_484)
+        and any(i.mnemonic == "add" and i.op_str.endswith(", 0x31") for i in ins_484)
+        and any(i.mnemonic == "mov" and i.op_str == "edx, 0x10" for i in ins_484)
+        and rel_map.get(0x9BA5A0) == 0x528070,
+        "0x484940 Copy-32B RawTable::drop binary invariant failed",
+    )
+    sym_484 = VERIFIED_PARENT_SYMBOLS[0x484940][0]
+    require(
+        sym_484 == "<hashbrown::raw::RawTable<(u32, EffectState|PosDef)> as Drop>::drop",
+        f"0x484940 parent symbol binding mismatch: {sym_484!r}",
+    )
+
+    # 2. 0x5093f0: core::ptr::drop_in_place<graphwarrust::graphwar_event::GraphwarEvent> (69-entry jump table)
+    ins_509 = parent_insns[0x5093F0]
+    require(
+        any(i.mnemonic == "movabs" and "0x8000000000000000" in i.op_str for i in ins_509[:4])
+        and any(i.mnemonic == "cmp" and i.op_str.endswith("0x44") for i in ins_509[:14]),
+        "0x5093f0 GraphwarEvent 69-arm drop_in_place binary invariant failed",
+    )
+    jt_leas = [
+        i.address + i.size + i.operands[1].mem.disp
+        for i in ins_509
+        if i.mnemonic == "lea" and "[rip" in i.op_str
+    ]
+    require(0x1C4D64 in jt_leas, f"0x5093f0 missing jump table 0x1c4d64 in {jt_leas}")
+    sym_509 = VERIFIED_PARENT_SYMBOLS[0x5093F0][0]
+    require(
+        sym_509 == "core::ptr::drop_in_place<graphwarrust::graphwar_event::GraphwarEvent>",
+        f"0x5093f0 parent symbol binding mismatch: {sym_509!r}",
+    )
+
+    # 3. 0x526540: alloc::rc::Rc::<RefCell<GraphwarGameStateManager>>::drop_slow
+    require(rel_map.get(0x9BA940) == 0x526540, "GOT 0x9ba940 != 0x526540")
     insns = parent_insns[0x526540]
     has_rcbox = any(i.mnemonic == "mov" and i.op_str == "esi, 0x140" for i in insns)
     has_inner = any(
@@ -492,7 +538,12 @@ def verify_binary_parent_invariants(elf: Elf, rel_map: dict[int, int], parent_in
         and i.operands[0].imm == 0x484270
         for i in insns
     )
-    assert has_rcbox and has_inner, "0x526540 RcBox=0x140 / inner call 0x484270 check failed"
+    require(has_rcbox and has_inner, "0x526540 RcBox=0x140 / inner call 0x484270 check failed")
+    sym_526 = VERIFIED_PARENT_SYMBOLS[0x526540][0]
+    require(
+        sym_526 == "alloc::rc::Rc::<RefCell<GraphwarGameStateManager>>::drop_slow",
+        f"0x526540 parent symbol binding mismatch: {sym_526!r}",
+    )
 
 
 def analyze_all(so_path: str) -> tuple[list[dict[str, str]], dict[str, int]]:
@@ -525,11 +576,11 @@ def analyze_all(so_path: str) -> tuple[list[dict[str, str]], dict[str, int]]:
     parent_fdes: dict[int, tuple[int, int, int | None]] = {}
     for addr in TARGETS:
         pos = bisect.bisect_right(fde_starts, addr) - 1
-        assert pos >= 0, f"No FDE enclosing {addr:#x}"
+        require(pos >= 0, f"No FDE enclosing {addr:#x}")
         fs, fe, lsda = fdes[pos]
-        assert fs < addr < fe, f"{addr:#x} not strictly inside FDE {fs:#x}..{fe:#x}"
-        assert addr not in hdr_fdes, f"Target {addr:#x} unexpectedly in .eh_frame_hdr"
-        assert fs in hdr_fdes, f"Parent {fs:#x} missing from .eh_frame_hdr"
+        require(fs < addr < fe, f"{addr:#x} not strictly inside FDE {fs:#x}..{fe:#x}")
+        require(addr not in hdr_fdes, f"Target {addr:#x} unexpectedly in .eh_frame_hdr")
+        require(fs in hdr_fdes, f"Parent {fs:#x} missing from .eh_frame_hdr")
         target_fde[addr] = (fs, fe, lsda)
         parent_fdes[fs] = (fs, fe, lsda)
 
@@ -540,7 +591,7 @@ def analyze_all(so_path: str) -> tuple[list[dict[str, str]], dict[str, int]]:
     )
 
     locs = extract_panic_locations(elf, rel_map)
-    gt = load_global_triage()
+    gstarts = load_ghidra_starts()
 
     # Complete gap-free linear disassembly + LSDA + panic::Location scan for all 138 parent FDEs
     parent_insns: dict[int, list] = {}
@@ -548,14 +599,12 @@ def analyze_all(so_path: str) -> tuple[list[dict[str, str]], dict[str, int]]:
     parent_locs: dict[int, list[tuple[int, str, int, int]]] = {}
     for fs, (_, fe, lsda) in sorted(parent_fdes.items()):
         code = elf.read(fs, fe - fs)
-        assert code is not None and len(code) == fe - fs
+        require(code is not None and len(code) == fe - fs)
         insns = list(md.disasm(code, fs))
-        assert insns and insns[0].address == fs, f"Disasm start mismatch {fs:#x}"
-        assert insns[-1].address + insns[-1].size == fe, f"Disasm end mismatch {fs:#x}..{fe:#x}"
+        require(insns and insns[0].address == fs, f"Disasm start mismatch {fs:#x}")
+        require(insns[-1].address + insns[-1].size == fe, f"Disasm end mismatch {fs:#x}..{fe:#x}")
         for prev, cur in zip(insns, insns[1:]):
-            assert prev.address + prev.size == cur.address, (
-                f"Decode gap in {fs:#x}..{fe:#x}: {prev.address:#x}+{prev.size} != {cur.address:#x}"
-            )
+            require(prev.address + prev.size == cur.address, f"Decode gap in {fs:#x}..{fe:#x}: {prev.address:#x}+{prev.size} != {cur.address:#x}")
         parent_insns[fs] = insns
 
         lpads = parse_lsda(elf, lsda, fs)
@@ -593,7 +642,7 @@ def analyze_all(so_path: str) -> tuple[list[dict[str, str]], dict[str, int]]:
         lpad_set = parent_lpads[fs]
 
         is_mid, c_lo, c_hi, enc, delta = classify_mid_insn(addr, fdes, fde_starts, hdr_fdes, insns)
-        assert is_mid and c_lo == fs and c_hi == fe and enc is not None and delta > 0
+        require(is_mid and c_lo == fs and c_hi == fe and enc is not None and delta > 0)
 
         ext_rel = len(rel_hits.get(addr, []))
         ext_8b = len(nonexec_8b_hits.get(addr, []))
@@ -603,21 +652,24 @@ def analyze_all(so_path: str) -> tuple[list[dict[str, str]], dict[str, int]]:
         ext_total = ext_rel + ext_8b + ext_br + ext_rip + ext_imm
         lpad_match = addr in lpad_set
 
-        in_gt = fs in gt
-        gt_cls, gt_sub = gt[fs] if in_gt else ("-", "-")
+        in_gt = fs in gstarts
 
-        # Parent identity (C4): ONLY independently verified symbols or direct panic::Location.
+        # Parent identity (C4): ONLY independently verified binary symbols or direct panic::Location
+        # (zero circular reads of global_triage.tsv).
         if fs in VERIFIED_PARENT_SYMBOLS:
             p_ident, p_src = VERIFIED_PARENT_SYMBOLS[fs]
+            gt_cls, gt_sub = ("binary-verified", "parent-symbol") if in_gt else ("-", "-")
             p_unknown = False
         elif parent_locs[fs]:
             loc_parts = [f"{p}:{ln}:{col}@{ia:#x}" for ia, p, ln, col in parent_locs[fs][:2]]
             p_ident = "loc:" + ",".join(loc_parts)
             p_src = f"panic_loc({len(parent_locs[fs])})"
+            gt_cls, gt_sub = ("binary-loc", "panic-location") if in_gt else ("-", "-")
             p_unknown = False
         else:
             p_ident = "-"
-            p_src = f"gt={gt_cls}:{gt_sub}" if in_gt else "not_in_gt"
+            p_src = "in_ghidra_starts" if in_gt else "not_in_ghidra_starts"
+            gt_cls, gt_sub = ("in-ghidra", "unclassified-binary") if in_gt else ("-", "-")
             p_unknown = True
 
         # Verdict: resolved ONLY when strictly mid-insn + 0 ext refs + not an LSDA landing pad.
@@ -683,19 +735,20 @@ def analyze_all(so_path: str) -> tuple[list[dict[str, str]], dict[str, int]]:
         "parents_unknown": sum(
             1 for fs in parent_fdes if fs not in VERIFIED_PARENT_SYMBOLS and not parent_locs[fs]
         ),
-        "parents_in_gt": sum(1 for fs in parent_fdes if fs in gt),
-        "parents_not_in_gt": sum(1 for fs in parent_fdes if fs not in gt),
+        "parents_in_gt": sum(1 for fs in parent_fdes if fs in gstarts),
+        "parents_not_in_gt": sum(1 for fs in parent_fdes if fs not in gstarts),
     }
     return rows, stats
 
 
-def verify_handoff_parity(rows: list[dict[str, str]]) -> None:
-    """If `.agent-work/handoff/task_c_mid.tsv` is present, assert exact 167/167 parity."""
-    handoff = os.path.join(find_main_root(), ".agent-work", "handoff", "task_c_mid.tsv")
-    if not os.path.exists(handoff):
+def verify_handoff_parity(rows: list[dict[str, str]], handoff_tsv: str | None = None) -> None:
+    """Optionally assert exact 167/167 parity when `--handoff-tsv` is explicitly passed."""
+    if not handoff_tsv:
         return
+    if not os.path.exists(handoff_tsv):
+        raise FileNotFoundError(f"explicit --handoff-tsv does not exist: {handoff_tsv}")
     expected: list[tuple[str, str, str]] = []
-    with open(handoff, encoding="utf-8") as f:
+    with open(handoff_tsv, encoding="utf-8") as f:
         f.readline()
         for line in f:
             p = line.rstrip("\n").split("\t")
@@ -704,7 +757,7 @@ def verify_handoff_parity(rows: list[dict[str, str]]) -> None:
     actual = [(r["addr"], r["parent_fde_lo"], r["parent_fde_hi"]) for r in rows]
     if actual != expected:
         raise RuntimeError(
-            f"Handoff parity mismatch vs {handoff}: actual={len(actual)} expected={len(expected)}"
+            f"Handoff parity mismatch vs {handoff_tsv}: actual={len(actual)} expected={len(expected)}"
         )
 
 
@@ -718,6 +771,7 @@ def format_tsv(rows: list[dict[str, str]]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Task C mid-instruction bad-slice independent verifier")
     ap.add_argument("--so", default=None, help="Path to libgraphwarrust.so")
+    ap.add_argument("--handoff-tsv", default=None, help="Optional frozen task_c_mid.tsv path for parity check")
     ap.add_argument("--write", action="store_true", help="Write re/fixtures/unknown_c_mid.tsv")
     ap.add_argument("--check", action="store_true", help="Verify TSV matches fresh binary audit")
     args = ap.parse_args(argv)
@@ -727,7 +781,11 @@ def main(argv: list[str] | None = None) -> int:
 
     so_path = find_so(args.so)
     rows, stats = analyze_all(so_path)
-    verify_handoff_parity(rows)
+    verify_handoff_parity(rows, args.handoff_tsv)
+    require(
+        stats["targets"] == 167 and stats["resolved"] == 167 and stats["anomalies"] == 0,
+        f"unexpected unknown_c_mid stats: {stats}",
+    )
     expected = format_tsv(rows)
 
     if args.write:

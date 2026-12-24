@@ -34,6 +34,7 @@ import bisect
 import collections
 import hashlib
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -49,6 +50,60 @@ KNOWN_SO_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed
 
 sys.path.insert(0, HERE)
 from loc_xrefs import Elf, _pe_decode, _uleb  # noqa: E402
+
+
+def require(cond: bool, msg: object = "") -> None:
+    if not cond:
+        raise AssertionError(msg)
+
+
+def _load_module_add_map(elf: Elf, fde_starts: list[int], fde_ends: dict[int, int]) -> dict[int, tuple[str, int]]:
+    """Read 25 module add_module FDE starts from re_meta and cross-check sizes against Linux vtables."""
+    src_path = os.path.join(RE_DIR, "scaffold", "re_meta", "graphwar_module_container.rs")
+    with open(src_path, "r", encoding="utf-8") as fh:
+        body = fh.read().split("pub const MODULES:", 1)[1].split("];", 1)[0]
+    out: dict[int, tuple[str, int]] = {}
+    for chunk in body.split("ModuleEntry {")[1:]:
+        name = re.search(r'name:\s*"(\w+)"', chunk)[1]
+        size = int(re.search(r"size:\s*(\d+)", chunk)[1])
+        x86_blk = re.search(r"x86:\s*Slots\s*\{([^}]+)", chunk)[1]
+        add_va = int(re.search(r"add:\s*(\w+)", x86_blk)[1], 0)
+        require(add_va in fde_ends, f"re_meta add_module {name}@{add_va:#x} not an ELF FDE start")
+        out[add_va] = (name, size)
+    require(len(out) == 25, f"expected 25 modules in re_meta, got {len(out)}")
+    return out
+
+
+def _fn_panic_src_files(elf: Elf, rel_map: dict[int, int], md: Cs, fn_va: int, fe: int) -> set[str]:
+    """Extract live `src/*.rs` panic::Location file paths directly from Linux ELF function `fn_va`."""
+    out: set[str] = set()
+    code = elf.read(fn_va, fe - fn_va)
+    if not code:
+        return out
+    for ins in md.disasm(code, fn_va):
+        if ins.mnemonic == "lea":
+            for op in ins.operands:
+                if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP:
+                    slot = ins.address + ins.size + op.mem.disp
+                    if slot in rel_map:
+                        raw_hdr = elf.read(slot + 8, 8)
+                        if raw_hdr and len(raw_hdr) == 8:
+                            ln = struct.unpack("<Q", raw_hdr)[0]
+                            if 4 <= ln <= 160:
+                                raw_s = elf.read(rel_map[slot], ln)
+                                if raw_s and len(raw_s) == ln:
+                                    try:
+                                        s = raw_s.decode("ascii")
+                                        if s.startswith("src/") and s.endswith(".rs"):
+                                            out.add(s)
+                                    except UnicodeDecodeError:
+                                        pass
+    return out
+
+
+def _snake_to_camel(mod_path: str) -> str:
+    stem = os.path.basename(mod_path).removesuffix(".rs")
+    return "".join(part.capitalize() for part in stem.split("_"))
 
 HEADER = [
     "idx",
@@ -449,34 +504,69 @@ def verify_parent_fde(
     insns: list,
     branch_hits: dict[int, list],
     rip_hits: dict[int, list],
+    fde_starts: list[int],
+    fde_ends: dict[int, int],
+    add_mod_map: dict[int, tuple[str, int]],
+    md: Cs,
 ) -> str:
-    """Independently verify parent FDE structural identity directly from binary."""
+    """Independently verify parent FDE structural identity AND concrete name binding directly from binary."""
     spec = PARENT_SPECS[fs]
     kind = spec["kind"]
+    name = spec["name"]
+
+    def fde_of(pc: int) -> int:
+        p = bisect.bisect_right(fde_starts, pc) - 1
+        require(p >= 0 and pc < fde_ends[fde_starts[p]], f"{pc:#x} not inside any FDE")
+        return fde_starts[p]
+
     if kind == "vtable":
         parts = []
+        mod_names: list[str] = []
         for vt, sz, al, tid_fn, lea_va in spec["vtables"]:
-            assert rel_map.get(vt) == fs, f"vtable {vt:#x} drop != {fs:#x}"
-            assert elf.u64(vt + 8) == sz, f"vtable {vt:#x} size != {sz}"
-            assert elf.u64(vt + 16) == al, f"vtable {vt:#x} align != {al}"
-            assert rel_map.get(vt + 24) == tid_fn, f"vtable {vt:#x} type_id != {tid_fn:#x}"
+            require(rel_map.get(vt) == fs, f"vtable {vt:#x} drop != {fs:#x}")
+            require(elf.u64(vt + 8) == sz, f"vtable {vt:#x} size != {sz}")
+            require(elf.u64(vt + 16) == al, f"vtable {vt:#x} align != {al}")
+            require(rel_map.get(vt + 24) == tid_fn, f"vtable {vt:#x} type_id != {tid_fn:#x}")
             lea_sites = {a for a, m, _ in rip_hits[vt] if m == "lea"}
-            assert lea_va in lea_sites, f"vtable {vt:#x} missing lea at {lea_va:#x}"
+            require(lea_va in lea_sites, f"vtable {vt:#x} missing lea at {lea_va:#x}")
+            add_fn = fde_of(lea_va)
+            require(add_fn in add_mod_map, f"vtable {vt:#x} lea_va {lea_va:#x} in non-add_module FDE {add_fn:#x}")
+            mname, msize = add_mod_map[add_fn]
+            require(msize + 8 == sz, f"vtable {vt:#x} size {sz} != {mname} RefCell size {msize + 8}")
+            mod_names.append(mname)
             parts.append(f"vt={vt:#x}(sz={sz},tid={tid_fn:#x},lea={lea_va:#x})")
+        # Bind PARENT_SPECS[fs]["name"] directly to verified module name(s) (A2)
+        if len(mod_names) == 1:
+            want_name = f"core::ptr::drop_in_place<RefCell<{mod_names[0]}>>"
+        else:
+            inner = ",".join(
+                sorted(m.removeprefix("Graphwar").removesuffix("Manager") for m in mod_names)
+            )
+            want_name = f"core::ptr::drop_in_place<RefCell<Graphwar{{{inner}}}Manager>>"
+        require(name == want_name, f"parent {fs:#x} name {name!r} != binary-bound {want_name!r}")
         return "parent_vtable:" + ",".join(parts)
     if kind == "vec_drop":
         call_sites = {a for a, m, _ in branch_hits[fs] if m == "call"}
+        caller_srcs: set[str] = set()
         for cs in spec["callers"]:
-            assert cs in call_sites, f"parent {fs:#x} missing caller {cs:#x}"
+            require(cs in call_sites, f"parent {fs:#x} missing caller {cs:#x}")
+            cfn = fde_of(cs)
+            caller_srcs |= _fn_panic_src_files(elf, rel_map, md, cfn, fde_ends[cfn])
         has_stride = any(i.mnemonic == "add" and "0x30" in i.op_str for i in insns)
         has_shift = any(i.mnemonic == "shl" and ", 4" in i.op_str for i in insns)
-        assert has_stride and has_shift, f"parent {fs:#x} Vec stride mismatch"
+        require(has_stride and has_shift, f"parent {fs:#x} Vec stride mismatch")
+        require("src/graphwar_computer_player_manager.rs" in caller_srcs, f"parent {fs:#x} caller src mismatch: {caller_srcs}")
+        want_name = (
+            "core::ptr::drop_in_place<alloc::vec::Vec<graphwarrust::graphwar_function_evolutionator::FunctionResult>> "
+            "[GraphwarComputerPlayerManager::handle_tick]"
+        )
+        require(name == want_name, f"parent {fs:#x} name {name!r} != {want_name!r}")
         c_str = ",".join(f"{c:#x}" for c in spec["callers"])
         return f"parent_calls={c_str};vec_strides=0x30/0x10"
     if kind == "rawtable_drop":
         call_sites = {a for a, m, _ in branch_hits[fs] if m == "call"}
         for cs in spec["callers"]:
-            assert cs in call_sites, f"parent {fs:#x} missing caller {cs:#x}"
+            require(cs in call_sites, f"parent {fs:#x} missing caller {cs:#x}")
         has_stride = any(i.mnemonic == "imul" and "0x78" in i.op_str for i in insns)
         has_edrop = any(
             i.mnemonic == "call" and i.operands and i.operands[0].type == X86_OP_IMM
@@ -484,8 +574,15 @@ def verify_parent_fde(
             for i in insns
         )
         vt, owner_drop, sz, al = spec["owner_vtable"]
-        assert rel_map.get(vt) == owner_drop and elf.u64(vt + 8) == sz and elf.u64(vt + 16) == al
-        assert has_stride and has_edrop
+        require(rel_map.get(vt) == owner_drop and elf.u64(vt + 8) == sz and elf.u64(vt + 16) == al)
+        require(has_stride and has_edrop)
+        vt_leas = [a for a, m, _ in rip_hits[vt] if m == "lea"]
+        require(len(vt_leas) == 1, f"owner_vtable {vt:#x} expected 1 lea, got {vt_leas}")
+        om_name, om_sz = add_mod_map[fde_of(vt_leas[0])]
+        require(om_sz + 8 == sz, f"owner_vtable {vt:#x} size mismatch vs {om_name}")
+        om_mod = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", om_name).lower()
+        want_name = f"<hashbrown::raw::RawTable<(u32, graphwarrust::{om_mod}::BotData)> as core::ops::drop::Drop>::drop [{om_name}]"
+        require(name == want_name, f"parent {fs:#x} name {name!r} != {want_name!r}")
         c_str = ",".join(f"{c:#x}" for c in spec["callers"])
         return (
             f"parent_calls={c_str}(owner_vt={vt:#x}->{owner_drop:#x},sz={sz});"
@@ -493,24 +590,46 @@ def verify_parent_fde(
         )
     if kind == "rc_drop_slow":
         slot = spec["got_slot"]
-        assert rel_map.get(slot) == fs, f"GOT {slot:#x} != {fs:#x}"
-        assert len(rip_hits[slot]) >= 10, f"GOT {slot:#x} unexpectedly few refs"
+        require(rel_map.get(slot) == fs, f"GOT {slot:#x} != {fs:#x}")
+        require(len(rip_hits[slot]) >= 10, f"GOT {slot:#x} unexpectedly few refs")
         sz_hex = f"{spec['rcbox_size']:#x}"
         has_dealloc = any(i.mnemonic == "mov" and i.op_str == f"esi, {sz_hex}" for i in insns)
         ca, ct = spec["inner_call"]
         has_inner = any(
             i.address == ca and i.mnemonic == "call" and i.operands[0].imm == ct for i in insns
         )
-        assert has_dealloc and has_inner
+        require(has_dealloc and has_inner)
+        # Bind RcBox size (16 + RefCell<M> size) to unique matching module size in re_meta
+        matches = [m for m, msz in add_mod_map.values() if msz + 24 == spec["rcbox_size"]]
+        require(len(matches) == 1, f"parent {fs:#x} rcbox_size {sz_hex} not unique: {matches}")
+        want_name = f"alloc::rc::Rc::<RefCell<{matches[0]}>>::drop_slow"
+        require(name == want_name, f"parent {fs:#x} name {name!r} != binary-bound {want_name!r}")
         return f"parent_got={slot:#x}({len(rip_hits[slot])} refs);rcbox_sz={sz_hex};inner_call={ca:#x}->{ct:#x}"
     if kind == "weak_drop":
         call_sites = [a for a, m, _ in branch_hits[fs] if m == "call"]
-        assert len(call_sites) >= spec["min_callers"], f"{fs:#x} caller count {len(call_sites)}"
+        require(len(call_sites) >= spec["min_callers"], f"{fs:#x} caller count {len(call_sites)}")
         sz_hex = f"{spec['rcbox_size']:#x}"
         has_cmp = any(i.mnemonic == "cmp" and i.op_str == "rdi, -1" for i in insns)
         has_dec = any(i.mnemonic == "dec" and i.op_str == "qword ptr [rdi + 8]" for i in insns)
         has_sz = any(i.mnemonic == "mov" and i.op_str == f"esi, {sz_hex}" for i in insns)
-        assert has_cmp and has_dec and has_sz
+        require(has_cmp and has_dec and has_sz)
+        # Bind Weak drop name to live Linux caller panic::Location + RcBox size (A2)
+        caller_srcs: set[str] = set()
+        for cs in call_sites:
+            cfn = fde_of(cs)
+            caller_srcs |= _fn_panic_src_files(elf, rel_map, md, cfn, fde_ends[cfn])
+        non_wc_srcs = sorted(s for s in caller_srcs if s != "src/weak_caller.rs")
+        if spec["rcbox_size"] == 0x60:
+            want_name = "core::ptr::drop_in_place<alloc::rc::Weak<RefCell<Manager80>>> [ICF RcBox=0x60]"
+            require(
+                len(non_wc_srcs) >= 2 and name == want_name,
+                f"parent {fs:#x} ICF Weak name {name!r} != {want_name!r} (caller_srcs={non_wc_srcs})",
+            )
+        else:
+            require(len(non_wc_srcs) == 1, f"parent {fs:#x} expected 1 non-weak_caller src, got {non_wc_srcs}")
+            want_ty = _snake_to_camel(non_wc_srcs[0])
+            want_name = f"core::ptr::drop_in_place<alloc::rc::Weak<RefCell<{want_ty}>>>"
+            require(name == want_name, f"parent {fs:#x} name {name!r} != caller-bound {want_name!r}")
         return f"parent_weak_drop(rcbox_sz={sz_hex},align=8,direct_callers={len(call_sites)})"
     raise AssertionError(f"Unknown parent spec kind: {kind}")
 
@@ -526,16 +645,18 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
     rel_map = elf.relative_relocs()
     fdes = parse_eh_frame_with_lsda(elf)
     fde_starts = [x[0] for x in fdes]
+    fde_ends = {x[0]: x[1] for x in fdes}
+    add_mod_map = _load_module_add_map(elf, fde_starts, fde_ends)
 
     # Map each target to its strictly enclosing FDE
     target_fde: dict[int, tuple[int, int, int | None]] = {}
     parent_fdes: dict[int, tuple[int, int, int | None]] = {}
     for _, addr in TARGETS:
         pos = bisect.bisect_right(fde_starts, addr) - 1
-        assert pos >= 0, f"No FDE enclosing {addr:#x}"
+        require(pos >= 0, f"No FDE enclosing {addr:#x}")
         fs, fe, lsda = fdes[pos]
-        assert fs < addr < fe, f"{addr:#x} not strictly inside FDE {fs:#x}..{fe:#x}"
-        assert fs in PARENT_SPECS, f"Unexpected parent FDE {fs:#x} for {addr:#x}"
+        require(fs < addr < fe, f"{addr:#x} not strictly inside FDE {fs:#x}..{fe:#x}")
+        require(fs in PARENT_SPECS, f"Unexpected parent FDE {fs:#x} for {addr:#x}")
         target_fde[addr] = (fs, fe, lsda)
         parent_fdes[fs] = (fs, fe, lsda)
 
@@ -546,6 +667,8 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
                 watch_slots.add(vt)
         elif spec["kind"] == "rc_drop_slow":
             watch_slots.add(spec["got_slot"])
+        elif spec["kind"] == "rawtable_drop":
+            watch_slots.add(spec["owner_vtable"][0])
 
     target_set = {a for _, a in TARGETS}
     parent_set = set(parent_fdes.keys())
@@ -559,15 +682,13 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
     parent_info: dict[int, dict] = {}
     for fs, (_, fe, lsda) in sorted(parent_fdes.items()):
         code = elf.read(fs, fe - fs)
-        assert code is not None and len(code) == fe - fs
+        require(code is not None and len(code) == fe - fs)
         insns = list(md.disasm(code, fs))
         # Assert 100% gap-free linear instruction coverage across [fs, fe)
-        assert insns and insns[0].address == fs
-        assert insns[-1].address + insns[-1].size == fe
+        require(insns and insns[0].address == fs)
+        require(insns[-1].address + insns[-1].size == fe)
         for prev, cur in zip(insns, insns[1:]):
-            assert prev.address + prev.size == cur.address, (
-                f"Decode gap in {fs:#x}..{fe:#x}: {prev.address:#x}+{prev.size} != {cur.address:#x}"
-            )
+            require(prev.address + prev.size == cur.address, f"Decode gap in {fs:#x}..{fe:#x}: {prev.address:#x}+{prev.size} != {cur.address:#x}")
         lpads = parse_lsda(elf, lsda, fs)
         lpad_set = {lp for _, _, lp, _ in lpads if lp is not None}
 
@@ -590,11 +711,9 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
                 else:
                     # Only allow RIP-relative GOT tail-jumps (e.g. __rust_dealloc), never register/table jumps.
                     op0 = ins.operands[0] if ins.operands else None
-                    assert (
-                        op0 is not None
+                    require(op0 is not None
                         and op0.type == X86_OP_MEM
-                        and op0.mem.base == X86_REG_RIP
-                    ), f"Unexpected indirect jmp in parent FDE {fs:#x} at {ins.address:#x}: {ins.op_str}"
+                        and op0.mem.base == X86_REG_RIP, f"Unexpected indirect jmp in parent FDE {fs:#x} at {ins.address:#x}: {ins.op_str}")
             elif mn.startswith("j"):
                 dst = ins.operands[0].imm
                 if fs <= dst < fe:
@@ -608,7 +727,9 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
                     succs[ins.address].append((nxt, "fallthrough"))
                     preds[nxt].append((ins.address, "fallthrough"))
 
-        parent_proof = verify_parent_fde(elf, rel_map, fs, fe, insns, branch_hits, rip_hits)
+        parent_proof = verify_parent_fde(
+            elf, rel_map, fs, fe, insns, branch_hits, rip_hits, fde_starts, fde_ends, add_mod_map, md
+        )
         parent_info[fs] = {
             "fs": fs,
             "fe": fe,
@@ -636,14 +757,12 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
         ext_br = branch_hits.get(addr, [])
         ext_rip = rip_hits.get(addr, [])
         ext_imm = imm_hits.get(addr, [])
-        assert not ext_rel and not ext_br and not ext_rip and not ext_imm, (
-            f"Unexpected external ref to {addr:#x}: rel={ext_rel} br={ext_br} rip={ext_rip} imm={ext_imm}"
-        )
-        assert addr not in lpad_set, f"{addr:#x} unexpectedly matched LSDA lpad"
+        require(not ext_rel and not ext_br and not ext_rip and not ext_imm, f"Unexpected external ref to {addr:#x}: rel={ext_rel} br={ext_br} rip={ext_rip} imm={ext_imm}")
+        require(addr not in lpad_set, f"{addr:#x} unexpectedly matched LSDA lpad")
 
         # Locate exact enclosing instruction
         enc_list = [i for i in insns if i.address <= addr < i.address + i.size]
-        assert len(enc_list) == 1, f"{addr:#x} enclosing insns={enc_list}"
+        require(len(enc_list) == 1, f"{addr:#x} enclosing insns={enc_list}")
         enc = enc_list[0]
         off_in_insn = addr - enc.address
 
@@ -691,9 +810,9 @@ def analyze_all(so_path: str) -> list[dict[str, str]]:
                 via = f"fallthrough({prev_va}->{enc.address:#x}); mid-insn {enc.address:#x}+{off_in_insn}"
         else:
             # Instruction boundary inside parent FDE (specifically #134 0x47cc03: jo 0x47cc19)
-            assert prev_ins is not None and not preds[enc.address] or all(
+            require(prev_ins is not None and not preds[enc.address] or all(
                 m == "fallthrough" for _, m in preds[enc.address]
-            )
+            ))
             split_kind = "mid-fde-fallthrough"
             prev_desc = f"{prev_ins.address:#x} {prev_ins.mnemonic} {prev_ins.op_str}".strip()
             cfg_role = f"fallthrough insn {enc.address:#x} {enc_desc} after {prev_desc}"

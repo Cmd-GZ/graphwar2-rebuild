@@ -21,6 +21,7 @@ Historical `re/fixtures/triage_248_audit.tsv` is never read or cited.
 from __future__ import annotations
 
 import argparse
+import bisect
 import csv
 import difflib
 import hashlib
@@ -74,13 +75,9 @@ MACOS_DYLIB = REF_DIR / "macos" / "Graphwar.app" / "Contents" / "Frameworks" / "
 ANDROID_SO = REF_DIR / "steam" / "android-2.0.60" / "libgraphwarrust.so"
 OUT_TSV = RE_ROOT / "fixtures" / "audit194_g5_hashbrown.tsv"
 
-# Configure addr_probe before importing so it binds the Linux 2.0.60 binary & shared probe cache.
+# Configure addr_probe before importing so it binds the Linux 2.0.60 binary (never writes .agent-work cache).
 if "GW2_SO" not in os.environ and LINUX_SO.is_file():
     os.environ["GW2_SO"] = str(LINUX_SO)
-if "GW2_PROBE_CACHE" not in os.environ:
-    shared_cache = REF_DIR.parent / ".agent-work" / "addr-audit" / "probe_index.pkl"
-    local_cache = REPO_ROOT / ".agent-work" / "addr-audit" / "probe_index.pkl"
-    os.environ["GW2_PROBE_CACHE"] = str(shared_cache if shared_cache.is_file() else local_cache)
 
 sys.path.insert(0, str(HERE))
 import addr_probe as ap  # noqa: E402
@@ -1096,8 +1093,14 @@ def _verify_remove_entry(ctx: ap.Ctx, md: Cs, spec: TargetSpec) -> str:
     )
 
 
-def _verify_cross_platform(ctx: ap.Ctx, md: Cs) -> tuple[dict[str, tuple[int, int, float]], dict[int, list[str]]]:
-    """Verify macOS (x86_64 + arm64) Rust v0 symbols, Linux-vs-macOS mnemonic parity, and Android .symtab."""
+def _verify_cross_platform(
+    ctx: ap.Ctx,
+    md: Cs,
+    caller_locs: dict[int, str],
+    specs: tuple[TargetSpec, ...] = SPECS,
+) -> tuple[dict[str, tuple[int, int, float]], dict[int, list[str]]]:
+    """Verify macOS (x86_64 + arm64) Rust v0 symbols, Linux-vs-macOS mnemonic parity,
+    macOS caller-to-callee & SVG binding (A2), and Android .symtab."""
     _require(MACOS_DYLIB.is_file(), f"missing macOS reference dylib: {MACOS_DYLIB}")
     _require(ANDROID_SO.is_file(), f"missing Android reference ELF: {ANDROID_SO}")
 
@@ -1105,16 +1108,39 @@ def _verify_cross_platform(ctx: ap.Ctx, md: Cs) -> tuple[dict[str, tuple[int, in
     mac_x86 = ms.Mach("x86_64", fat["x86_64"], extra_crates=(b"hashbrown", b"std", b"core", b"alloc"))
     mac_arm = ms.Mach("arm64", fat["arm64"], extra_crates=(b"hashbrown", b"std", b"core", b"alloc"))
 
-    # Reverse map macOS x86_64 address -> all hashbrown RawTable/HashMap symbols at that address
+    # Reverse map macOS x86_64 address -> all symbols at that address
     x86_addr_to_syms: dict[int, list[str]] = {}
+    x86_addr_to_all: dict[int, list[str]] = {}
     for sym, addrs in mac_x86.names.items():
-        if sym.startswith("<hashbrown::"):
-            for a in addrs:
+        for a in addrs:
+            x86_addr_to_all.setdefault(a, []).append(sym)
+            if sym.startswith("<hashbrown::"):
                 x86_addr_to_syms.setdefault(a, []).append(sym)
+
+    # Direct call/jmp scan of macOS x86_64 slice to extract live callers of each spec.macos_x86_addr (A2)
+    want_mac = {s.macos_x86_addr for s in specs}
+    mac_callers: dict[int, set[int]] = {w: set() for w in want_mac}
+    mstarts = mac_x86.starts
+    mdata = mac_x86.data
+    mlen = len(mdata)
+    for m in re.finditer(rb"[\xe8\xe9]", mdata):
+        off = m.start()
+        if off + 5 <= mlen:
+            dst = off + 5 + struct.unpack_from("<i", mdata, off + 1)[0]
+            if dst in mac_callers:
+                k = bisect.bisect_right(mstarts, off) - 1
+                if k >= 0:
+                    mac_callers[dst].add(mstarts[k])
 
     mac_summary: dict[str, tuple[int, int, float]] = {}
     seen_non_icf_x86: set[int] = set()
-    for spec in SPECS:
+    svg_to_key = {
+        b"res://turns_": "graphwar_turn_manager::TurnMode",
+        b"res://axis_option_": "graphwar_mode_manager::AxisMode",
+        b"res://view_": "graphwar_play_screen_control::ViewFunctionMode",
+        b"res://turn_30s": "graphwar_mode_manager::TimeMode",
+    }
+    for spec in specs:
         x86_set = set()
         arm_set = set()
         for sym in spec.macos_symbols:
@@ -1122,6 +1148,14 @@ def _verify_cross_platform(ctx: ap.Ctx, md: Cs) -> tuple[dict[str, tuple[int, in
             _require(sym in mac_arm.names, f"idx {spec.idx}: missing macOS arm64 symbol {sym}")
             x86_set |= mac_x86.names[sym]
             arm_set |= mac_arm.names[sym]
+            if spec.op_kind == "rustc_entry":
+                _require(sym.endswith("::rustc_entry"), f"idx {spec.idx}: op_kind=rustc_entry mismatches {sym}")
+            elif spec.op_kind == "insert":
+                _require(sym.endswith("::insert"), f"idx {spec.idx}: op_kind=insert mismatches {sym}")
+            elif spec.op_kind == "drop":
+                _require(sym.endswith("as core::ops::drop::Drop>::drop"), f"idx {spec.idx}: op_kind=drop mismatches {sym}")
+            elif spec.op_kind == "remove_entry":
+                _require("::remove_entry::" in sym, f"idx {spec.idx}: op_kind=remove_entry mismatches {sym}")
         _require(
             x86_set == {spec.macos_x86_addr},
             f"idx {spec.idx}: expected macOS x86_64 addr {spec.macos_x86_addr:#x}, got {x86_set}",
@@ -1139,6 +1173,58 @@ def _verify_cross_platform(ctx: ap.Ctx, md: Cs) -> tuple[dict[str, tuple[int, in
         mac_mn = [i.mnemonic for i in md.disasm(mac_x86.span(spec.macos_x86_addr), spec.macos_x86_addr) if i.mnemonic != "int3"]
         r_mac = difflib.SequenceMatcher(None, lin_mn, mac_mn, autojunk=False).ratio()
         _require(r_mac >= 0.70, f"idx {spec.idx}: Linux-vs-macOS mnemonic ratio {r_mac:.3f} < 0.70")
+
+        # Bind macOS caller symbols directly to Linux verified caller modules (prevents identical-body swaps like #172<->#174)
+        mac_caller_syms = [nm for ca in mac_callers[spec.macos_x86_addr] for nm in x86_addr_to_all.get(ca, ())]
+        _require(bool(mac_caller_syms), f"idx {spec.idx}: 0 macOS callers for {spec.macos_x86_addr:#x}")
+        linux_caller_mods = {
+            caller_locs[cfn].removeprefix("src/").removesuffix(".rs")
+            for _, cfn, _ in spec.call_sites
+            if cfn in caller_locs
+        }
+        if spec.op_kind != "drop":
+            for mod in sorted(linux_caller_mods):
+                _require(
+                    any(f"graphwarrust::{mod}::" in nm for nm in mac_caller_syms),
+                    f"idx {spec.idx}: macOS {spec.macos_x86_addr:#x} callers lack Linux caller module {mod!r} "
+                    f"(mac_callers={mac_caller_syms[:5]})",
+                )
+        else:
+            # For RawTable::drop, bind drop_kind directly to value layout in macos_symbols AND
+            # check that macOS callers include the owning Linux manager/struct type(s).
+            drop_tok = {
+                "box_fn_vec": ("GraphwarGameStateManager",),
+                "u32_vec": ("(u32, alloc::vec::Vec<u32>)",),
+                "string_val": ("(u32, alloc::string::String)",),
+                "copy32": ("EffectState", "PosDef"),
+                "box_fn": ("GraphwarEvent",),
+                "level_data": ("LevelData",),
+                "game_info": ("SocketAddr", "GameInfo"),
+            }[spec.drop_kind]
+            joined_syms = " | ".join(spec.macos_symbols)
+            for tok in drop_tok:
+                _require(
+                    tok in joined_syms,
+                    f"idx {spec.idx}: drop_kind={spec.drop_kind} mismatches macos_symbols {spec.macos_symbols}",
+                )
+            # Every Linux caller label's owner struct (before '::' or inside '<...>') must intersect macOS callers
+            owner_types = set(re.findall(r"(Graphwar[A-Za-z0-9]+)", " ".join(lbl for _, _, lbl in spec.call_sites)))
+            _require(
+                any(ot in nm for ot in owner_types for nm in mac_caller_syms),
+                f"idx {spec.idx}: macOS drop {spec.macos_x86_addr:#x} callers disjoint from Linux owners {sorted(owner_types)}",
+            )
+        # Bind TextureLoader SVG prefixes directly to key type (prevents identical-body swaps like #068<->#072, #071<->#074)
+        if spec.texture_rodata:
+            _require(
+                any("graphwar_texture_loader::GraphwarTextureLoader" in nm for nm in mac_caller_syms),
+                f"idx {spec.idx}: macOS {spec.macos_x86_addr:#x} not called by GraphwarTextureLoader",
+            )
+            first_svg = spec.texture_rodata[0][1]
+            matched_key = next((k for pfx, k in svg_to_key.items() if first_svg.startswith(pfx)), None)
+            _require(
+                matched_key is not None and any(matched_key in sym for sym in spec.macos_symbols),
+                f"idx {spec.idx}: SVG {first_svg!r} expects key {matched_key!r}, got {spec.macos_symbols}",
+            )
         mac_summary[spec.idx] = (spec.macos_x86_addr, next(iter(arm_set)), r_mac)
 
     # Verify Android 2.0.60 SHA256 & .symtab hashbrown ICF counts
@@ -1153,7 +1239,7 @@ def _verify_cross_platform(ctx: ap.Ctx, md: Cs) -> tuple[dict[str, tuple[int, in
             dem = re.sub(r"::h[0-9a-f]{16}$", "", parts[3])
             android_by_addr.setdefault(va, []).append(dem)
 
-    for spec in SPECS:
+    for spec in specs:
         for ava in spec.android_icf_addrs:
             syms_here = android_by_addr.get(ava, [])
             _require(
@@ -1206,7 +1292,7 @@ def build_rows() -> list[dict[str, str]]:
     _require(linux_sha == LINUX_SHA256, f"unexpected Linux SHA256: {linux_sha}")
 
     ctx = ap.Ctx(str(LINUX_SO))
-    direct, rips, imms = ctx.index()
+    direct, rips, imms = ctx.index(cache=None)
 
     # Positive control for RIP-relative / GOT relocation scanning (AGENTS.md §4)
     _require(
@@ -1221,7 +1307,6 @@ def build_rows() -> list[dict[str, str]]:
     md = Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
 
-    mac_summary, _ = _verify_cross_platform(ctx, md)
     # Programmatic Linux caller panic::Location checks across all 35 callers with src/*.rs Locations
     _caller_loc_expect = {
         0x3C1980: "src/graphwar_team_manager.rs",
@@ -1277,6 +1362,7 @@ def build_rows() -> list[dict[str, str]]:
                     except (UnicodeDecodeError, KeyError, ValueError):
                         pass
         _require(want_src in locs, f"caller {cfn:#x} expected Location {want_src}, got {sorted(locs)}")
+    mac_summary, _ = _verify_cross_platform(ctx, md, _caller_loc_expect)
     checked_hashes: set[int] = set()
     rows: list[dict[str, str]] = []
 

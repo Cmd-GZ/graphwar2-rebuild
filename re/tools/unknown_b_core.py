@@ -90,6 +90,11 @@ HEADER = [
 
 LINUX_SO_SHA256 = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
 
+
+def require(cond: bool, msg: object = "") -> None:
+    if not cond:
+        raise AssertionError(msg)
+
 # Exact frozen 39 target addresses from task_b_core.tsv (ordered ascending).
 ASSIGNED_ADDRS = [
     0x3CB560, 0x3CB670, 0x3CBCE0, 0x3CBF70,
@@ -131,15 +136,6 @@ def find_linux_so(ref: Path) -> Path:
     raise FileNotFoundError(f"missing Linux libgraphwarrust.so under {ref}")
 
 
-def find_task_tsv(ref: Path) -> Path | None:
-    """Optionally locate frozen task_b_core.tsv handoff file when present (never required)."""
-    for base in (REPO_ROOT, ref.parent):
-        cand = base / ".agent-work/handoff/task_b_core.tsv"
-        if cand.is_file():
-            return cand
-    return None
-
-
 class LinuxElf:
     """Self-contained ELF64 x86-64 reader with FDE, relocations, and xref scanner."""
 
@@ -147,7 +143,7 @@ class LinuxElf:
         self.path = path
         self.data = path.read_bytes()
         self.sha256 = hashlib.sha256(self.data).hexdigest()
-        assert self.sha256 == LINUX_SO_SHA256, f"Linux ELF sha256 mismatch: {self.sha256}"
+        require(self.sha256 == LINUX_SO_SHA256, f"Linux ELF sha256 mismatch: {self.sha256}")
 
         if str(SCRIPT_DIR) not in sys.path:
             sys.path.insert(0, str(SCRIPT_DIR))
@@ -217,9 +213,9 @@ class LinuxElf:
 
     def fde_of(self, va: int) -> tuple[int, int]:
         i = bisect.bisect_right(self.fde_lo, va) - 1
-        assert i >= 0, f"no FDE for {va:#x}"
+        require(i >= 0, f"no FDE for {va:#x}")
         lo, hi = self.fdes[i]
-        assert lo <= va < hi, f"{va:#x} outside FDE [{lo:#x}, {hi:#x})"
+        require(lo <= va < hi, f"{va:#x} outside FDE [{lo:#x}, {hi:#x})")
         return lo, hi
 
     def disasm_fde(self, va: int):
@@ -319,13 +315,13 @@ class LinuxElf:
             if ins.mnemonic == "call" and ins.operands[0].type == X86_OP_IMM:
                 init_va = ins.operands[0].imm
                 break
-        assert init_va is not None, f"no init call in {getter_va:#x}"
+        require(init_va is not None, f"no init call in {getter_va:#x}")
         vt = None
         for ins in self.disasm_fde(init_va):
             if ins.mnemonic == "lea" and ins.op_str.startswith("rcx, [rip"):
                 vt = self.rip_target(ins)
                 break
-        assert vt is not None, f"no Once closure vtable in {init_va:#x}"
+        require(vt is not None, f"no Once closure vtable in {init_va:#x}")
         fn_va = self.rel[vt + 0x18]
         insns = self.disasm_fde(fn_va)
         for idx, ins in enumerate(insns):
@@ -441,8 +437,7 @@ class MiniEmu:
         for r, val in zip(xregs, xmm):
             self.uc.reg_write(r, val)
         self.uc.emu_start(fn_va, self.RET_SENTINEL, count=200_000)
-        assert self.uc.reg_read(x86c.UC_X86_REG_RIP) == self.RET_SENTINEL, \
-            f"call {fn_va:#x} did not return cleanly (rip={self.uc.reg_read(x86c.UC_X86_REG_RIP):#x})"
+        require(self.uc.reg_read(x86c.UC_X86_REG_RIP) == self.RET_SENTINEL, f"call {fn_va:#x} did not return cleanly (rip={self.uc.reg_read(x86c.UC_X86_REG_RIP):#x})")
         return self.uc.reg_read(x86c.UC_X86_REG_RAX)
 
 
@@ -504,7 +499,7 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
         vptr = emu.alloc(8)
         emu.uc.mem_write(vptr, struct.pack("<B", disc))
         rc = emu.call(fn_va, (comp, kptr, len(key), vptr))
-        assert rc == 0, f"{fn_va:#x} returned non-zero error {rc:#x}"
+        require(rc == 0, f"{fn_va:#x} returned non-zero error {rc:#x}")
         ln = struct.unpack("<Q", bytes(emu.uc.mem_read(vec + 16, 8)))[0]
         return bytes(emu.uc.mem_read(buf, ln))
 
@@ -513,14 +508,14 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
     for d, want in axis_exp.items():
         got0 = run_compound_field(0x3CB560, b"axis_mode", d, True)
         got1 = run_compound_field(0x3CB560, b"axis_mode", d, False)
-        assert got0 == b'"axis_mode":' + want, (d, got0)
-        assert got1 == b',"axis_mode":' + want, (d, got1)
+        require(got0 == b'"axis_mode":' + want, (d, got0))
+        require(got1 == b',"axis_mode":' + want, (d, got1))
     proofs[0x3CB560] = "Unicorn 4/4 variants: 0='NoAxis',1='OnlyMain',2='EveryFive',3='EveryUnit' (first & comma)"
 
     # 0x3cb670: FunctionMode (0=NormalFunction, 1=DiffEqFunction)
     for d, want in ((0, b'"NormalFunction"'), (1, b'"DiffEqFunction"')):
-        assert run_compound_field(0x3CB670, b"function_mode", d, True) == b'"function_mode":' + want
-        assert run_compound_field(0x3CB670, b"function_mode", d, False) == b',"function_mode":' + want
+        require(run_compound_field(0x3CB670, b"function_mode", d, True) == b'"function_mode":' + want)
+        require(run_compound_field(0x3CB670, b"function_mode", d, False) == b',"function_mode":' + want)
     proofs[0x3CB670] = "Unicorn 2/2 variants: 0='NormalFunction',1='DiffEqFunction' (first & comma)"
 
     # 0x3cbce0: TimeMode (tail-jumps 0x518a10; 0..5 = Timer30s..TimerInf)
@@ -529,14 +524,14 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
         3: b'"Timer3m"', 4: b'"Timer5m"', 5: b'"TimerInf"',
     }
     for d, want in time_exp.items():
-        assert run_compound_field(0x3CBCE0, b"time_mode", d, True) == b'"time_mode":' + want
-        assert run_compound_field(0x3CBCE0, b"time_mode", d, False) == b',"time_mode":' + want
+        require(run_compound_field(0x3CBCE0, b"time_mode", d, True) == b'"time_mode":' + want)
+        require(run_compound_field(0x3CBCE0, b"time_mode", d, False) == b',"time_mode":' + want)
     proofs[0x3CBCE0] = "Unicorn 6/6 variants via 0x518a10: 0='Timer30s'..5='TimerInf' (first & comma)"
 
     # 0x3cbf70: TurnMode (0=SequentialTurns, 1=SimultaneousTurns)
     for d, want in ((0, b'"SequentialTurns"'), (1, b'"SimultaneousTurns"')):
-        assert run_compound_field(0x3CBF70, b"turn_mode", d, True) == b'"turn_mode":' + want
-        assert run_compound_field(0x3CBF70, b"turn_mode", d, False) == b',"turn_mode":' + want
+        require(run_compound_field(0x3CBF70, b"turn_mode", d, True) == b'"turn_mode":' + want)
+        require(run_compound_field(0x3CBF70, b"turn_mode", d, False) == b',"turn_mode":' + want)
     proofs[0x3CBF70] = "Unicorn 2/2 variants: 0='SequentialTurns',1='SimultaneousTurns' (first & comma)"
 
     # 0x464c00: GraphwarColor::serialize ({r,g,b} u8 struct)
@@ -547,10 +542,10 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
     emu.uc.mem_write(ser, struct.pack("<QQ", vec, 0))
     color = emu.alloc(8)
     emu.uc.mem_write(color, struct.pack("<BBB", 18, 52, 255))
-    assert emu.call(0x464C00, (color, ser)) == 0
+    require(emu.call(0x464C00, (color, ser)) == 0)
     ln = struct.unpack("<Q", bytes(emu.uc.mem_read(vec + 16, 8)))[0]
     got_color = bytes(emu.uc.mem_read(buf, ln))
-    assert got_color == b'{"r":18,"g":52,"b":255}', got_color
+    require(got_color == b'{"r":18,"g":52,"b":255}', got_color)
     proofs[0x464C00] = "Unicorn GraphwarColor(18,52,255) -> {r:18,g:52,b:255} JSON exact"
 
     # 0x46f020: GraphwarGameState::serialize (0..7)
@@ -566,10 +561,10 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
         emu.uc.mem_write(ser, struct.pack("<QQ", vec, 0))
         val = emu.alloc(8)
         emu.uc.mem_write(val, struct.pack("<B", d))
-        assert emu.call(0x46F020, (val, ser)) == 0
+        require(emu.call(0x46F020, (val, ser)) == 0)
         ln = struct.unpack("<Q", bytes(emu.uc.mem_read(vec + 16, 8)))[0]
         got = bytes(emu.uc.mem_read(buf, ln))
-        assert got == want, (d, got, want)
+        require(got == want, (d, got, want))
     proofs[0x46F020] = "Unicorn 8/8 variants: 0='Connecting'..7='Disconnected'"
 
     # 2. 0x43ad70: <&(usize, usize) as core::fmt::Debug>::fmt
@@ -605,13 +600,13 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
         emu.uc.mem_write(ref_to_tup, struct.pack("<Q", tup))
         fmt_dummy = emu.alloc(32)
         rc = emu.call(0x43AD70, (ref_to_tup, fmt_dummy))
-        assert rc == 0
-        assert dbg_log == [
+        require(rc == 0)
+        require(dbg_log == [
             ("debug_tuple", 0),
             ("field", 0x955AF8, a),
             ("field", 0x955AF8, b),
             ("finish",),
-        ], dbg_log
+        ], dbg_log)
     proofs[0x43AD70] = (
         "Unicorn &&(1920,1080) & &&(640,480): derefs 8B ref -> debug_tuple(len=0) + "
         "2x DebugTuple::field(vt=0x955af8 <usize as Debug>) -> exact (a,b) + finish()"
@@ -627,20 +622,20 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
         return struct.unpack("<d", struct.pack("<Q", rx))[0], struct.unpack("<d", struct.pack("<Q", ry))[0]
 
     nx, ny = run_norm(3.0, 4.0)
-    assert (nx, ny) == (0.6, 0.8), (nx, ny)
+    require((nx, ny) == (0.6, 0.8), (nx, ny))
     zx, zy = run_norm(0.0, 0.0)
-    assert (zx, zy) == (0.0, 0.0) and not math.copysign(1.0, zx) < 0
+    require((zx, zy) == (0.0, 0.0) and not math.copysign(1.0, zx) < 0)
     nzx, nzy = run_norm(-0.0, 0.0)
-    assert (nzx, nzy) == (0.0, 0.0) and math.copysign(1.0, nzx) < 0
+    require((nzx, nzy) == (0.0, 0.0) and math.copysign(1.0, nzx) < 0)
     dx, dy = run_norm(1.0, 1.0)
-    assert (dx, dy) == (1.0 / math.sqrt(2.0), 1.0 / math.sqrt(2.0)), (dx, dy)
+    require((dx, dy) == (1.0 / math.sqrt(2.0), 1.0 / math.sqrt(2.0)), (dx, dy))
     proofs[0x8870B0] = "Unicorn IEEE-754 bit-exact: (3,4)->(0.6,0.8), (0,0)->(0,0), (-0,0)->(-0,0), (1,1)->(1/sqrt2,1/sqrt2)"
 
     # 4. Zero-returning stubs: 0x4dc190, 0x70c4a0, 0x882710, 0x882770 & no-op ret 0x4d9820
     for stub in (0x4DC190, 0x70C4A0, 0x882710, 0x882770):
-        assert emu.call(stub, (0x1234,), init_rax=0xDEADBEEF) == 0, f"{stub:#x} != 0"
+        require(emu.call(stub, (0x1234,), init_rax=0xDEADBEEF) == 0, f"{stub:#x} != 0")
         proofs[stub] = "Unicorn: returns rax=0 (None/0) with pre-seeded rax=0xdeadbeef"
-    assert emu.call(0x4D9820, init_rax=0x12345678) == 0x12345678
+    require(emu.call(0x4D9820, init_rax=0x12345678) == 0x12345678)
     proofs[0x4D9820] = "Unicorn: 1B ret preserves rax=0x12345678 without side effects"
 
     # 5. 0x438780 (AI worker closure forwarder -> 0x47a300) & 0x438830 (Server worker -> 0x4500c0)
@@ -670,8 +665,8 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
     emu.uc.mem_write(cap_ai + 0x68, struct.pack("<6I", 7, 13, 100, 10, 5, 25))
     emu.uc.mem_write(cap_ai + 0x80, struct.pack("<BB", 1, 1))
     emu.call(0x438780, (cap_ai,))
-    assert ai_seen["regs"] == (0x1111, 0x2222, 7, 13, 100, 10), ai_seen
-    assert ai_seen["stack_u32"] == (5, 25) and ai_seen["stack_mode"] == 1 and ai_seen["stack_through"] == 1
+    require(ai_seen["regs"] == (0x1111, 0x2222, 7, 13, 100, 10), ai_seen)
+    require(ai_seen["stack_u32"] == (5, 25) and ai_seen["stack_mode"] == 1 and ai_seen["stack_through"] == 1)
     proofs[0x438780] = "Unicorn: unpacks 136B capture -> forwards exact (0x1111,0x2222,7,13,100,10,5,25,mode=1,through=1) to 0x47a300"
 
     srv_seen = {}
@@ -694,8 +689,8 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
     emu.uc.mem_write(cap_srv, struct.pack("<6Q", 1, 2, 3, 4, 5, 6))
     emu.uc.mem_write(cap_srv + 0x40, struct.pack("<HHB", 1, 9876, 1))
     emu.call(0x438830, (cap_srv,))
-    assert srv_seen["regs"] == (1, 2, 3, 4, 5, 6), srv_seen
-    assert srv_seen["port_val"] == 9876 and srv_seen["flag"] == 1
+    require(srv_seen["regs"] == (1, 2, 3, 4, 5, 6), srv_seen)
+    require(srv_seen["port_val"] == 9876 and srv_seen["flag"] == 1)
     proofs[0x438830] = "Unicorn: unpacks 72B capture -> forwards exact 6 reg args + port=9876 + flag=1 to 0x4500c0"
 
     # 6. 0x461ef0: InaccessibleGuard<GraphwarRootNode>::new mismatch branch ("wrong reference passed in")
@@ -713,8 +708,8 @@ def run_unicorn_verifications(elf: LinuxElf) -> dict[int, str]:
     cell = emu.alloc(32)
     emu.uc.mem_write(cell + 8, struct.pack("<Q", 0xAAAA))
     emu.call(0x461EF0, (sret, cell, 0xBBBB))
-    assert err_seen["msg"] == b"wrong reference passed in"
-    assert struct.unpack("<QQQ", bytes(emu.uc.mem_read(sret, 24))) == (0, 0xDEADC0DE, 0xCAFEBABE)
+    require(err_seen["msg"] == b"wrong reference passed in")
+    require(struct.unpack("<QQQ", bytes(emu.uc.mem_read(sret, 24))) == (0, 0xDEADC0DE, 0xCAFEBABE))
     proofs[0x461EF0] = "Unicorn mismatch path ([rsi+8]!=rdx): passes 'wrong reference passed in' (len 25) -> Box<dyn Error>"
 
     return proofs
@@ -727,12 +722,12 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     def fde_check(va: int, exp_len: int) -> str:
         lo, hi = elf.fde_of(va)
-        assert lo == va and (hi - lo) == exp_len, f"{va:#x}: got [{lo:#x},{hi:#x}) len {hi-lo:#x}, expected {exp_len:#x}"
+        require(lo == va and (hi - lo) == exp_len, f"{va:#x}: got [{lo:#x},{hi:#x}) len {hi-lo:#x}, expected {exp_len:#x}")
         return f"FDE {lo:#x}..{hi:#x} ({exp_len:#x}B)"
 
     def mac_hit(sym: str) -> str:
         addrs = mac_syms.get(sym, [])
-        assert addrs, f"missing macOS v0 symbol: {sym}"
+        require(addrs, f"missing macOS v0 symbol: {sym}")
         return f"macOS {addrs[0]:#x}"
 
     def and_hit(substr: str) -> str:
@@ -771,6 +766,12 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
         })
 
     # --- 1..4: B2 serde_json Compound::serialize_field enum instances ---
+    enum_uc_anchor = {
+        "AxisMode": "NoAxis",
+        "FunctionMode": "NormalFunction",
+        "TimeMode": "Timer30s",
+        "TurnMode": "SequentialTurns",
+    }
     for va, exp_len, enum_mod, enum_ty, callers_exp, mac_check in [
         (0x3CB560, 0x10F, "graphwar_mode_manager", "AxisMode", [0x5060D0, 0x510F80], False),
         (0x3CB670, 0x0E2, "graphwar_mode_manager", "FunctionMode", [0x5060D0, 0x512C80], False),
@@ -779,8 +780,9 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     ]:
         fstr = fde_check(va, exp_len)
         callers = elf.direct_call_fns(va)
-        assert callers == callers_exp, f"{va:#x} callers {callers} != {callers_exp}"
-        assert not elf.rel_by_target.get(va)
+        require(callers == callers_exp, f"{va:#x} callers {callers} != {callers_exp}")
+        require(not elf.rel_by_target.get(va))
+        require(enum_uc_anchor[enum_ty] in uc_proofs[va], f"{va:#x}: Unicorn proof does not match {enum_ty}")
         sym = (
             "<serde_json::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter> "
             f"as serde::ser::SerializeStruct>::serialize_field::<graphwarrust::{enum_mod}::{enum_ty}>"
@@ -797,11 +799,11 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     fstr = fde_check(0x403400, 0x14E)
     c_403400 = elf.direct_call_fns(0x403400)
     j_403400 = elf.direct_jmp_fns(0x403400)
-    assert c_403400 == [0x3BA3E0, 0x419E10, 0x4DB2E0, 0x4F8E80, 0x4F90B0, 0x500070, 0x501360], c_403400
-    assert j_403400 == [0x500070, 0x501360], j_403400
+    require(c_403400 == [0x3BA3E0, 0x419E10, 0x4DB2E0, 0x4F8E80, 0x4F90B0, 0x500070, 0x501360], c_403400)
+    require(j_403400 == [0x500070, 0x501360], j_403400)
     # Verify Array block size 0x4e0 = 31*(32+8)+8 in 0x401370 and List slot stride 40B in 0x401430
-    assert any(i.mnemonic == "mov" and i.op_str == "esi, 0x4e0" for i in elf.disasm_fde(0x401370))
-    assert any(i.mnemonic == "lea" and i.op_str == "rsi, [rax + rax*4]" for i in elf.disasm_fde(0x401430))
+    require(any(i.mnemonic == "mov" and i.op_str == "esi, 0x4e0" for i in elf.disasm_fde(0x401370)))
+    require(any(i.mnemonic == "lea" and i.op_str == "rsi, [rax + rax*4]" for i in elf.disasm_fde(0x401430)))
     sym_403400 = "<std::sync::mpmc::Sender<core::net::socket_addr::SocketAddr> as core::ops::drop::Drop>::drop"
     add(
         0x403400, "generic-monomorphization", "resolved", "na:std-mono", "spec-drop", "unique", sym_403400,
@@ -820,14 +822,14 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
         (0x407580, 0x890140, "Texture2D", "texture_2d"),
     ]:
         fstr = fde_check(va, 0xAF)
-        assert elf.class_id_name(getter) == cls_name
+        require(elf.class_id_name(getter) == cls_name)
         insns = elf.disasm_fde(va)
         gots = [elf.rel[elf.rip_target(i)] for i in insns if i.mnemonic == "call" and elf.rip_target(i) in elf.rel]
-        assert gots[:3] == [getter, 0x8BC210, 0x8A3BF0], (hex(va), [hex(x) for x in gots])
-        assert any("godot-core/src/classes/class_runtime.rs" in f for f, _, _ in elf.fn_locations(0x8A3BF0))
-        assert any("godot-core/src/meta/class_id.rs" in f for f, _, _ in elf.fn_locations(0x8BC210))
+        require(gots[:3] == [getter, 0x8BC210, 0x8A3BF0], (hex(va), [hex(x) for x in gots]))
+        require(any("godot-core/src/classes/class_runtime.rs" in f for f, _, _ in elf.fn_locations(0x8A3BF0)))
+        require(any("godot-core/src/meta/class_id.rs" in f for f, _, _ in elf.fn_locations(0x8BC210)))
         dcalls = elf.scan_text()[0].get(va, [])
-        assert len(dcalls) > 10
+        require(len(dcalls) > 10)
         sym = f"<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::{mod_name}::re_export::{cls_name}>>::check_rtti"
         add(
             va, "generic-monomorphization", "resolved", "na:gdext-glue", "godot-core", "unique", sym,
@@ -841,10 +843,18 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     # 0x40e610: register_user_properties::<GraphwarButton>
     fstr = fde_check(0x40E610, 0x6)
     ins_40e610 = elf.disasm_fde(0x40E610)
-    assert len(ins_40e610) == 1 and ins_40e610[0].mnemonic == "jmp"
-    assert elf.rel[elf.rip_target(ins_40e610[0])] == 0x4E4AC0
-    assert elf.lea_fns(0x40E610) == [0x4E8020]
-    assert ("src/graphwar_button.rs", 14, 10) in elf.fn_locations(0x4E8020)
+    require(len(ins_40e610) == 1 and ins_40e610[0].mnemonic == "jmp")
+    require(elf.rel[elf.rip_target(ins_40e610[0])] == 0x4E4AC0)
+    require(elf.lea_fns(0x40E610) == [0x4E8020])
+    require(("src/graphwar_button.rs", 14, 10) in elf.fn_locations(0x4E8020))
+    # Verify 0x4e4ac0 actually registers GraphwarButton's input_text & long_press_input_text properties
+    props_4e4 = [
+        elf.cstr(elf.rip_target(i), 32)
+        for i in elf.disasm_fde(0x4E4AC0)
+        if i.mnemonic == "lea" and elf.rip_target(i) is not None and elf.rip_target(i) not in elf.rel
+    ]
+    require(any(s.startswith("input_text") for s in props_4e4) and any(s.startswith("long_press_input_text") for s in props_4e4),
+            f"0x4e4ac0 missing GraphwarButton property literals: {props_4e4[:6]}")
     add(
         0x40E610, "compiler-wrapper", "resolved", "na:gdext-glue", "godot-core", "unique",
         "godot_core::registry::callbacks::register_user_properties::<graphwarrust::graphwar_button::GraphwarButton>",
@@ -857,9 +867,9 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     fstr = fde_check(0x40E620, 0xE)
     ins_40e620 = elf.disasm_fde(0x40E620)
     targets_40e620 = [elf.rel[elf.rip_target(i)] for i in ins_40e620 if i.mnemonic in ("call", "jmp") and elf.rip_target(i) in elf.rel]
-    assert targets_40e620 == [0x4B2260, 0x4B23E0]
-    assert elf.lea_fns(0x40E620) == [0x4BC6B0]
-    assert ("src/graphwar_plane.rs", 68, 1) in elf.fn_locations(0x4BC6B0)
+    require(targets_40e620 == [0x4B2260, 0x4B23E0])
+    require(elf.lea_fns(0x40E620) == [0x4BC6B0])
+    require(("src/graphwar_plane.rs", 68, 1) in elf.fn_locations(0x4BC6B0))
     sym_40e620 = "godot_core::registry::callbacks::register_user_methods_constants::<graphwarrust::graphwar_plane::GraphwarPlane>"
     add(
         0x40E620, "compiler-wrapper", "resolved", "na:gdext-glue", "godot-core", "unique", sym_40e620,
@@ -876,10 +886,15 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     ]:
         fstr = fde_check(va, 0x15)
         insns = elf.disasm_fde(va)
-        assert any(i.mnemonic == "mov" and i.op_str == "byte ptr [rsi + 0x20], 1" for i in insns)
-        assert any(i.mnemonic == "call" and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x3A1310 for i in insns)
-        assert elf.lea_fns(va) == [reg_fn]
-        assert exp_loc in elf.fn_locations(reg_fn)
+        require(any(i.mnemonic == "mov" and i.op_str == "byte ptr [rsi + 0x20], 1" for i in insns))
+        require(any(i.mnemonic == "call" and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x3A1310 for i in insns))
+        require(elf.lea_fns(va) == [reg_fn])
+        require(exp_loc in elf.fn_locations(reg_fn))
+        require(
+            exp_loc[0] == f"src/{mod_name}.rs"
+            and "".join(p.capitalize() for p in mod_name.split("_")) == cls_name,
+            f"{va:#x}: free::<{mod_name}::{cls_name}> mismatches Location {exp_loc[0]}",
+        )
         sym = f"godot_core::registry::callbacks::free::<graphwarrust::{mod_name}::{cls_name}>"
         add(
             va, "compiler-wrapper", "resolved", "na:gdext-glue", "godot-core", "unique", sym,
@@ -891,9 +906,9 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     # --- 14..16: B1 worker thread closures 0x438220, 0x438780, 0x438830 ---
     # 0x438220: Crash report worker closure
     fstr = fde_check(0x438220, 0x523)
-    assert elf.rel_by_target[0x438220] == [0x9BB918]
-    assert elf.got_call_fns(0x9BB918) == [0x43AE20]
-    assert elf.cstr(0x1C04FB, 69).startswith("Crash report pending but no crash report server address is available.")
+    require(elf.rel_by_target[0x438220] == [0x9BB918])
+    require(elf.got_call_fns(0x9BB918) == [0x43AE20])
+    require(elf.cstr(0x1C04FB, 69).startswith("Crash report pending but no crash report server address is available."))
     sym_438220 = (
         "std::sys::backtrace::__rust_begin_short_backtrace::"
         "<<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::send_pending_report::{closure#0}, ()>"
@@ -909,9 +924,9 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # 0x438780: AI worker thread closure
     fstr = fde_check(0x438780, 0xA5)
-    assert elf.rel_by_target[0x438780] == [0x9BB930]
-    assert elf.got_call_fns(0x9BB930) == [0x43B3B0]
-    assert any(i.mnemonic == "call" and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x47A300 for i in elf.disasm_fde(0x438780))
+    require(elf.rel_by_target[0x438780] == [0x9BB930])
+    require(elf.got_call_fns(0x9BB930) == [0x43B3B0])
+    require(any(i.mnemonic == "call" and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x47A300 for i in elf.disasm_fde(0x438780)))
     sym_438780 = (
         "std::sys::backtrace::__rust_begin_short_backtrace::"
         "<<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::handle_turn_info_event::{closure#2}, ()>"
@@ -926,9 +941,9 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # 0x438830: Room server thread closure
     fstr = fde_check(0x438830, 0x4B)
-    assert elf.rel_by_target[0x438830] == [0x9BB938]
-    assert elf.got_call_fns(0x9BB938) == [0x43B5B0]
-    assert any(i.mnemonic == "call" and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x4500C0 for i in elf.disasm_fde(0x438830))
+    require(elf.rel_by_target[0x438830] == [0x9BB938])
+    require(elf.got_call_fns(0x9BB938) == [0x43B5B0])
+    require(any(i.mnemonic == "call" and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x4500C0 for i in elf.disasm_fde(0x438830)))
     sym_438830 = (
         "std::sys::backtrace::__rust_begin_short_backtrace::"
         "<<graphwarrust::graphwar_game_server::GraphwarGameServer>::start::{closure#0}, ()>"
@@ -943,15 +958,15 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 17: 0x43ad70 <&(usize, usize) as core::fmt::Debug>::fmt ---
     fstr = fde_check(0x43AD70, 0x6C)
-    assert elf.rel_by_target[0x43AD70] == [0x95E0A0]
+    require(elf.rel_by_target[0x43AD70] == [0x95E0A0])
     vt_43ad70 = 0x95E088
-    assert elf.u64(vt_43ad70) == 0 and elf.u64(vt_43ad70 + 8) == 8 and elf.u64(vt_43ad70 + 16) == 8
-    assert elf.rel[vt_43ad70 + 0x18] == 0x43AD70
-    assert elf.lea_fns(vt_43ad70) == [0x4AF928]
-    assert elf.rel_by_target[0x4AF928] == [0x9BBFD8]
-    assert elf.got_call_fns(0x9BBFD8) == [0x4AFC10, 0x4B03C0]
-    assert any("openh264-0.6.1/src/formats/yuv.rs" in f for f, _, _ in elf.fn_locations(0x4AFC10))
-    assert any("openh264-0.6.1/src/formats/rgb.rs" in f for f, _, _ in elf.fn_locations(0x4B03C0))
+    require(elf.u64(vt_43ad70) == 0 and elf.u64(vt_43ad70 + 8) == 8 and elf.u64(vt_43ad70 + 16) == 8)
+    require(elf.rel[vt_43ad70 + 0x18] == 0x43AD70)
+    require(elf.lea_fns(vt_43ad70) == [0x4AF928])
+    require(elf.rel_by_target[0x4AF928] == [0x9BBFD8])
+    require(elf.got_call_fns(0x9BBFD8) == [0x4AFC10, 0x4B03C0])
+    require(any("openh264-0.6.1/src/formats/yuv.rs" in f for f, _, _ in elf.fn_locations(0x4AFC10)))
+    require(any("openh264-0.6.1/src/formats/rgb.rs" in f for f, _, _ in elf.fn_locations(0x4B03C0)))
     sym_43ad70 = "<&(usize, usize) as core::fmt::Debug>::fmt"
     add(
         0x43AD70, "generic-monomorphization", "resolved", "na:std-mono", "spec-fmt", "unique", sym_43ad70,
@@ -963,12 +978,12 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 18: 0x43b210 spawn_unchecked vtable shim for GraphwarServerBrokerHandler::start ---
     fstr = fde_check(0x43B210, 0x17C)
-    assert elf.rel_by_target[0x43B210] == [0x955988]
+    require(elf.rel_by_target[0x43B210] == [0x955988])
     vt_43b210 = 0x955970
-    assert elf.rel[vt_43b210] == 0x43C160 and elf.u64(vt_43b210 + 8) == 0x50 and elf.u64(vt_43b210 + 16) == 8
-    assert elf.lea_fns(vt_43b210) == [0x439260]
-    assert elf.direct_call_fns(0x439260) == [0x4587F0]
-    assert ("src/graphwar_server_broker_handler.rs", 60, 55) in elf.fn_locations(0x437CE0)
+    require(elf.rel[vt_43b210] == 0x43C160 and elf.u64(vt_43b210 + 8) == 0x50 and elf.u64(vt_43b210 + 16) == 8)
+    require(elf.lea_fns(vt_43b210) == [0x439260])
+    require(elf.direct_call_fns(0x439260) == [0x4587F0])
+    require(("src/graphwar_server_broker_handler.rs", 60, 55) in elf.fn_locations(0x437CE0))
     sym_43b210 = (
         "<std::thread::lifecycle::spawn_unchecked<<"
         "graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>::start::{closure#0}, ()>"
@@ -985,13 +1000,13 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 19: 0x43d4f0 Arc<Mutex<Option<ServerBrokerRequestConnectionClient>>>::drop_slow ---
     fstr = fde_check(0x43D4F0, 0x39)
-    assert elf.rel_by_target[0x43D4F0] == [0x9BAB98]
+    require(elf.rel_by_target[0x43D4F0] == [0x9BAB98])
     c_43d4f0 = elf.got_call_fns(0x9BAB98)
-    assert set(c_43d4f0) >= {0x3B7DD0, 0x437CE0, 0x439260, 0x43B210}, [hex(x) for x in c_43d4f0]
+    require(set(c_43d4f0) >= {0x3B7DD0, 0x437CE0, 0x439260, 0x43B210}, [hex(x) for x in c_43d4f0])
     ins_43d4f0 = elf.disasm_fde(0x43D4F0)
-    assert any(i.mnemonic == "cmp" and i.op_str == "dword ptr [rbx + 0x20], 0x3b9aca00" for i in ins_43d4f0)
-    assert any(i.mnemonic == "call" and elf.sym_rel.get(elf.rip_target(i)) == "close" for i in ins_43d4f0)
-    assert any(i.mnemonic == "mov" and i.op_str == "esi, 0x50" for i in ins_43d4f0)
+    require(any(i.mnemonic == "cmp" and i.op_str == "dword ptr [rbx + 0x20], 0x3b9aca00" for i in ins_43d4f0))
+    require(any(i.mnemonic == "call" and elf.sym_rel.get(elf.rip_target(i)) == "close" for i in ins_43d4f0))
+    require(any(i.mnemonic == "mov" and i.op_str == "esi, 0x50" for i in ins_43d4f0))
     sym_43d4f0 = (
         "<alloc::sync::Arc<std::sync::poison::mutex::Mutex<core::option::Option<"
         "graphwarrust::server_broker_request_connection::ServerBrokerRequestConnectionClient>>>>::drop_slow"
@@ -1013,8 +1028,9 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
         (0x462440, 0x4DDB40, 0x498630, "graphwar_function_input", "GraphwarFunctionInput", "LineEdit"),
     ]:
         fstr = fde_check(va, 0x109)
-        assert elf.direct_call_fns(va) == [mid_fn]
-        assert any("godot-core/src/obj/traits.rs" in f for f, _, _ in elf.fn_locations(mid_fn))
+        require(elf.direct_call_fns(va) == [mid_fn])
+        require(mid_fn in elf.direct_call_fns(err_fn), f"{va:#x}: caller {mid_fn:#x} does not call error helper {err_fn:#x}")
+        require(any("godot-core/src/obj/traits.rs" in f for f, _, _ in elf.fn_locations(mid_fn)))
         # Verify exact Rust type_name literal inside the sole caller's base_mut() failure helper
         full_ty = f"graphwarrust::{mod_name}::{cls_name}"
         found_ty = False
@@ -1024,7 +1040,7 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
                 if elf.cstr(t, len(full_ty) + 1).startswith(full_ty):
                     found_ty = True
                     break
-        assert found_ty, f"type_name {full_ty} not found in {err_fn:#x}"
+        require(found_ty, f"type_name {full_ty} not found in {err_fn:#x}")
         sym = f"<godot_cell::guards::InaccessibleGuard<{full_ty}>>::new"
         u_note = f"; {uc_proofs[va]}" if va in uc_proofs else ""
         add(
@@ -1038,7 +1054,7 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 25..26: 0x464c00 GraphwarColor::serialize & 0x46f020 GraphwarGameState::serialize ---
     fstr = fde_check(0x464C00, 0x107)
-    assert elf.direct_call_fns(0x464C00) == [] and elf.direct_jmp_fns(0x464C00) == [0x3CB9E0]
+    require(elf.direct_call_fns(0x464C00) == [] and elf.direct_jmp_fns(0x464C00) == [0x3CB9E0])
     sym_464c00 = "<graphwarrust::graphwar_color_manager::GraphwarColor as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>"
     add(
         0x464C00, "macro-derive", "resolved", "na:other", "macro-derive", "unique", sym_464c00,
@@ -1048,7 +1064,7 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     )
 
     fstr = fde_check(0x46F020, 0x9F)
-    assert elf.direct_call_fns(0x46F020) == [] and elf.direct_jmp_fns(0x46F020) == [0x3CC260]
+    require(elf.direct_call_fns(0x46F020) == [] and elf.direct_jmp_fns(0x46F020) == [0x3CC260])
     sym_46f020 = "<graphwarrust::graphwar_game_state_manager::GraphwarGameState as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>"
     add(
         0x46F020, "macro-derive", "resolved", "na:other", "macro-derive", "unique", sym_46f020,
@@ -1059,10 +1075,10 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 27: 0x4b1da0 godot_core::tools::save_load::load::<AudioStreamMp3, &str> ---
     fstr = fde_check(0x4B1DA0, 0x114)
-    assert elf.direct_call_fns(0x4B1DA0) == [0x4BF550]
-    assert len(elf.scan_text()[0].get(0x4B1DA0, [])) == 5
-    assert elf.class_id_name(0x8B0C00) == "AudioStreamMP3"
-    assert any("godot-core/src/tools/save_load.rs" in f for f, _, _ in elf.fn_locations(0x4B1EC0))
+    require(elf.direct_call_fns(0x4B1DA0) == [0x4BF550])
+    require(len(elf.scan_text()[0].get(0x4B1DA0, [])) == 5)
+    require(elf.class_id_name(0x8B0C00) == "AudioStreamMP3")
+    require(any("godot-core/src/tools/save_load.rs" in f for f, _, _ in elf.fn_locations(0x4B1EC0)))
     sym_4b1da0 = "godot_core::tools::save_load::load::<godot_core::gen::classes::audio_stream_mp3::re_export::AudioStreamMp3, &str>"
     add(
         0x4B1DA0, "generic-monomorphization", "resolved", "na:gdext-glue", "godot-core", "unique", sym_4b1da0,
@@ -1074,15 +1090,15 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 28: 0x4d9820 #[godot_api] empty registration callback (5-slot/4-class ICF) ---
     fstr = fde_check(0x4D9820, 0x1)
-    assert elf.rd(0x4D9820, 1) == b"\xc3"
-    assert elf.lea_fns(0x4D9820) == [0x4BC090, 0x4BCAB0, 0x4BCE80, 0x4BDA50]
+    require(elf.rd(0x4D9820, 1) == b"\xc3")
+    require(elf.lea_fns(0x4D9820) == [0x4BC090, 0x4BCAB0, 0x4BCE80, 0x4BDA50])
     for fn_va, src_f in [
         (0x4BC090, "src/entity_drawer.rs"),
         (0x4BCAB0, "src/graphwar_plane.rs"),
         (0x4BCE80, "src/graphwar_setup_control.rs"),
         (0x4BDA50, "src/graphwar_long_press_animation.rs"),
     ]:
-        assert any(f == src_f for f, _, _ in elf.fn_locations(fn_va))
+        require(any(f == src_f for f, _, _ in elf.fn_locations(fn_va)))
     add(
         0x4D9820, "macro-derive", "resolved", "na:gdext-glue", "godot-core", "closed-icf",
         "#[godot_api] empty registration callback (ICF: EntityDrawer::constants_cb, GraphwarPlane::constants_cb, GraphwarSetupControl::constants_cb, GraphwarLongPressAnimation::{methods_cb,constants_cb})",
@@ -1094,12 +1110,12 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 29: 0x4dc190 5-slot/4-vtable ICF None stub ---
     fstr = fde_check(0x4DC190, 0x3)
-    assert elf.rd(0x4DC190, 3) == b"\x31\xc0\xc3"
-    assert elf.rel_by_target[0x4DC190] == [0x953530, 0x95E210, 0x95F620, 0x95F638, 0x95F9C0]
-    assert elf.u64(0x9534F0) == 0x18 and elf.rel[0x9534E8] == 0x3E63B0
-    assert elf.u64(0x95E1E8) == 0x20 and elf.rel[0x95E1E0] == 0x4DA8A0
-    assert elf.u64(0x95F5F8) == 0x18 and elf.rel[0x95F5F0] == 0x4DA4E0
-    assert elf.u64(0x95F998) == 0x20 and elf.u64(0x95F990) == 0
+    require(elf.rd(0x4DC190, 3) == b"\x31\xc0\xc3")
+    require(elf.rel_by_target[0x4DC190] == [0x953530, 0x95E210, 0x95F620, 0x95F638, 0x95F9C0])
+    require(elf.u64(0x9534F0) == 0x18 and elf.rel[0x9534E8] == 0x3E63B0)
+    require(elf.u64(0x95E1E8) == 0x20 and elf.rel[0x95E1E0] == 0x4DA8A0)
+    require(elf.u64(0x95F5F8) == 0x18 and elf.rel[0x95F5F0] == 0x4DA4E0)
+    require(elf.u64(0x95F998) == 0x20 and elf.u64(0x95F990) == 0)
     add(
         0x4DC190, "compiler-wrapper", "resolved", "na:other", "vtable-shim", "closed-icf",
         "ICF None vtable stub (5 slots/4 vtables: StringError::cause @0x953530, godot_cell::borrow_state::BorrowStateErr::source @0x95e210, StringError::{source,cause} @0x95f620/0x95f638, clap_builder::RangedI64ValueParser<u16>::possible_values @0x95f9c0)",
@@ -1112,10 +1128,10 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     # --- 30: 0x528070 __rustc::__rust_dealloc ---
     fstr = fde_check(0x528070, 0x5)
     ins_528070 = elf.disasm_fde(0x528070)
-    assert len(ins_528070) == 1 and ins_528070[0].mnemonic == "jmp" and ins_528070[0].operands[0].imm == 0x8F3620
+    require(len(ins_528070) == 1 and ins_528070[0].mnemonic == "jmp" and ins_528070[0].operands[0].imm == 0x8F3620)
     ins_8f3620 = elf.disasm_fde(0x8F3620)
-    assert len(ins_8f3620) == 1 and elf.sym_rel[elf.rip_target(ins_8f3620[0])] == "free"
-    assert elf.rel_by_target[0x528070] == [0x9BA5A0]
+    require(len(ins_8f3620) == 1 and elf.sym_rel[elf.rip_target(ins_8f3620[0])] == "free")
+    require(elf.rel_by_target[0x528070] == [0x9BA5A0])
     add(
         0x528070, "compiler-wrapper", "resolved", "na:std-mono", "spec-std", "n/a",
         "__rustc::__rust_dealloc",
@@ -1127,13 +1143,13 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     # --- 31: 0x537c80 <std::io::Cursor<Vec<u8>> as std::io::BufRead>::read_until ---
     fstr = fde_check(0x537C80, 0x5)
     ins_537c80 = elf.disasm_fde(0x537C80)
-    assert len(ins_537c80) == 1 and ins_537c80[0].mnemonic == "jmp" and ins_537c80[0].operands[0].imm == 0x58E370
-    assert any("std/src/io/mod.rs" in f for f, _, _ in elf.fn_locations(0x58E370))
-    assert elf.rel_by_target[0x537C80] == [0x964AB8]
+    require(len(ins_537c80) == 1 and ins_537c80[0].mnemonic == "jmp" and ins_537c80[0].operands[0].imm == 0x58E370)
+    require(any("std/src/io/mod.rs" in f for f, _, _ in elf.fn_locations(0x58E370)))
+    require(elf.rel_by_target[0x537C80] == [0x964AB8])
     vt_537c80 = 0x964A48
-    assert elf.rel[vt_537c80] == 0x54A640 and elf.u64(vt_537c80 + 8) == 0x20 and elf.u64(vt_537c80 + 16) == 8
-    assert elf.rel[vt_537c80 + 0x70] == 0x537C80
-    assert elf.lea_fns(vt_537c80) == [0x54B830]
+    require(elf.rel[vt_537c80] == 0x54A640 and elf.u64(vt_537c80 + 8) == 0x20 and elf.u64(vt_537c80 + 16) == 8)
+    require(elf.rel[vt_537c80 + 0x70] == 0x537C80)
+    require(elf.lea_fns(vt_537c80) == [0x54B830])
     sym_537c80 = "<std::io::Cursor<alloc::vec::Vec<u8>> as std::io::BufRead>::read_until"
     mac_sym_537c80 = "<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::BufRead>::read_until"
     add(
@@ -1147,10 +1163,10 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 32: 0x70c4a0 WelsEnc::CWelsConstrainedSizeSlicingEncodingTask::GetTaskType() const ---
     fstr = fde_check(0x70C4A0, 0x8)
-    assert elf.rel_by_target[0x70C4A0] == [0x9767C0]
+    require(elf.rel_by_target[0x70C4A0] == [0x9767C0])
     ti_va = elf.rel[0x9767A0]
-    assert elf.cstr(elf.rel[ti_va + 8], 64) == "N7WelsEnc39CWelsConstrainedSizeSlicingEncodingTaskE"
-    assert elf.lea_fns(0x976798) == [0x709400]
+    require(elf.cstr(elf.rel[ti_va + 8], 64) == "N7WelsEnc39CWelsConstrainedSizeSlicingEncodingTaskE")
+    require(elf.lea_fns(0x976798) == [0x709400])
     add(
         0x70C4A0, "std-or-third-party", "resolved", "na:other", "third-party", "n/a",
         "WelsEnc::CWelsConstrainedSizeSlicingEncodingTask::GetTaskType() const",
@@ -1164,12 +1180,12 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 33: 0x818ee0 local_ip_address::local_ip ---
     fstr = fde_check(0x818EE0, 0x13)
-    assert elf.rel_by_target[0x818EE0] == [0x9BC178]
-    assert elf.got_call_fns(0x9BC178) == [0x4D3180]
+    require(elf.rel_by_target[0x818EE0] == [0x9BC178])
+    require(elf.got_call_fns(0x9BC178) == [0x4D3180])
     ins_818ee0 = elf.disasm_fde(0x818EE0)
-    assert any(i.mnemonic == "mov" and i.op_str == "esi, 2" for i in ins_818ee0)
-    assert any(i.mnemonic == "call" and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x819850 for i in ins_818ee0)
-    assert elf.cstr(0x29814D, 56).startswith("An error occurred retrieving Netlink's route payload")
+    require(any(i.mnemonic == "mov" and i.op_str == "esi, 2" for i in ins_818ee0))
+    require(any(i.mnemonic == "call" and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x819850 for i in ins_818ee0))
+    require(elf.cstr(0x29814D, 56).startswith("An error occurred retrieving Netlink's route payload"))
     add(
         0x818EE0, "std-or-third-party", "resolved", "na:other", "third-party", "n/a",
         "local_ip_address::local_ip",
@@ -1181,12 +1197,12 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 34: 0x882710 clap_builder 5-slot/4-vtable ICF None stub ---
     fstr = fde_check(0x882710, 0x3)
-    assert elf.rd(0x882710, 3) == b"\x31\xc0\xc3"
-    assert elf.rel_by_target[0x882710] == [0x9B0AB0, 0x9B0AF0, 0x9B0B30, 0x9B0C08, 0x9B0C20]
+    require(elf.rd(0x882710, 3) == b"\x31\xc0\xc3")
+    require(elf.rel_by_target[0x882710] == [0x9B0AB0, 0x9B0AF0, 0x9B0B30, 0x9B0C08, 0x9B0C20])
     for vt in (0x9B0A80, 0x9B0AC0, 0x9B0B00, 0x9B0BD8):
-        assert elf.u64(vt) == 0 and elf.u64(vt + 8) == 0 and elf.u64(vt + 16) == 1
-    assert elf.lea_fns(0x9B0BD8) == [0x881200]
-    assert any("clap_builder-4.5.11" in f for f, _, _ in elf.fn_locations(0x881200))
+        require(elf.u64(vt) == 0 and elf.u64(vt + 8) == 0 and elf.u64(vt + 16) == 1)
+    require(elf.lea_fns(0x9B0BD8) == [0x881200])
+    require(any("clap_builder-4.5.11" in f for f, _, _ in elf.fn_locations(0x881200)))
     add(
         0x882710, "compiler-wrapper", "resolved", "na:other", "vtable-shim", "closed-icf",
         "ICF None vtable stub (5 slots/4 ZST vtables in clap_builder: {StringValueParser,OsStringValueParser,PathBufValueParser}::possible_values @0x9b0ab0/0x9b0af0/0x9b0b30, core::num::TryFromIntError::{source,cause} @0x9b0c08/0x9b0c20)",
@@ -1198,12 +1214,12 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 35: 0x882770 clap_builder 4-slot/3-vtable ICF None stub ---
     fstr = fde_check(0x882770, 0x3)
-    assert elf.rd(0x882770, 3) == b"\x31\xc0\xc3"
-    assert elf.rel_by_target[0x882770] == [0x9B0198, 0x9B0A00, 0x9B0A18, 0x9B0D68]
+    require(elf.rd(0x882770, 3) == b"\x31\xc0\xc3")
+    require(elf.rel_by_target[0x882770] == [0x9B0198, 0x9B0A00, 0x9B0A18, 0x9B0D68])
     # Both 0x9b0168 (+0x28=0x8624c0) and 0x9b0d38 (+0x28=0x8827c0) load identical TypeId at 0x19e320 (RangedI64ValueParser<u8>)
-    assert elf.rip_target(elf.disasm_fde(0x8624C0)[1]) == 0x19E320
-    assert elf.rip_target(elf.disasm_fde(0x8827C0)[1]) == 0x19E320
-    assert elf.u64(0x9B09D8) == 0x18 and elf.rel[0x9B09D0] == 0x881F60
+    require(elf.rip_target(elf.disasm_fde(0x8624C0)[1]) == 0x19E320)
+    require(elf.rip_target(elf.disasm_fde(0x8827C0)[1]) == 0x19E320)
+    require(elf.u64(0x9B09D8) == 0x18 and elf.rel[0x9B09D0] == 0x881F60)
     add(
         0x882770, "compiler-wrapper", "resolved", "na:other", "vtable-shim", "closed-icf",
         "ICF None vtable stub (4 slots/3 vtables in clap_builder: RangedI64ValueParser<u8>::possible_values @0x9b0198/0x9b0d68, StringError::{source,cause} @0x9b0a00/0x9b0a18)",
@@ -1215,9 +1231,9 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 36: 0x8870b0 <vector2d::Vector2D<f64>>::normalise ---
     fstr = fde_check(0x8870B0, 0x5E)
-    assert elf.rel_by_target[0x8870B0] == [0x9BBFD0]
+    require(elf.rel_by_target[0x8870B0] == [0x9BBFD0])
     c_8870b0 = elf.got_call_fns(0x9BBFD0)
-    assert 0x49EB90 in c_8870b0 and 0x4E1520 in c_8870b0, [hex(x) for x in c_8870b0]
+    require(0x49EB90 in c_8870b0 and 0x4E1520 in c_8870b0, [hex(x) for x in c_8870b0])
     sym_8870b0 = "<vector2d::Vector2D<f64>>::normalise"
     add(
         0x8870B0, "generic-monomorphization", "resolved", "na:other", "third-party", "unique", sym_8870b0,
@@ -1228,11 +1244,11 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 37: 0x887f30 godot_core::meta::signature::dispatch_class_ptrcall ---
     fstr = fde_check(0x887F30, 0x52)
-    assert elf.rel_by_target[0x887F30] == [0x9BB448]
+    require(elf.rel_by_target[0x887F30] == [0x9BB448])
     c_887f30 = elf.got_call_fns(0x9BB448)
-    assert 0x40A970 in c_887f30 and len(c_887f30) >= 6
+    require(0x40A970 in c_887f30 and len(c_887f30) >= 6)
     ins_887f30 = elf.disasm_fde(0x887F30)
-    assert any(i.mnemonic == "mov" and i.op_str == "rax, qword ptr [rax + 0x410]" for i in ins_887f30)
+    require(any(i.mnemonic == "mov" and i.op_str == "rax, qword ptr [rax + 0x410]" for i in ins_887f30))
     sym_887f30 = "godot_core::meta::signature::dispatch_class_ptrcall"
     add(
         0x887F30, "std-or-third-party", "resolved", "na:gdext-glue", "godot-core", "n/a", sym_887f30,
@@ -1243,13 +1259,13 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 38: 0x8d3b20 <HashSet<&str> as Default>::default (ONCE_EMITTED_MESSAGES init_fn) ---
     fstr = fde_check(0x8D3B20, 0x6D)
-    assert elf.rel_by_target[0x8D3B20] == [0x9C2E10]
-    assert elf.sec_of(0x9C2E10) == ".data"
-    assert elf.lea_fns(0x9C2E10) == [0x8D4900]
-    assert any("godot-ffi/src/lib.rs" in f for f, _, _ in elf.fn_locations(0x8D4900))
-    assert elf.cstr(0x2A2625, 26) == "GDRUST_SUPPRESSED_WARNINGS"
+    require(elf.rel_by_target[0x8D3B20] == [0x9C2E10])
+    require(elf.sec_of(0x9C2E10) == ".data")
+    require(elf.lea_fns(0x9C2E10) == [0x8D4900])
+    require(any("godot-ffi/src/lib.rs" in f for f, _, _ in elf.fn_locations(0x8D4900)))
+    require(elf.cstr(0x2A2625, 26) == "GDRUST_SUPPRESSED_WARNINGS")
     # Verify 0x8d5c90 bucket stride = 16B (shl rcx, 4) -> &str
-    assert any(i.mnemonic == "shl" and i.op_str == "rcx, 4" for i in elf.disasm_fde(0x8D5C90))
+    require(any(i.mnemonic == "shl" and i.op_str == "rcx, 4" for i in elf.disasm_fde(0x8D5C90)))
     sym_8d3b20 = "<std::collections::hash::set::HashSet<&str> as core::default::Default>::default"
     add(
         0x8D3B20, "generic-monomorphization", "resolved", "na:std-mono", "spec-hash", "unique", sym_8d3b20,
@@ -1263,10 +1279,10 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
 
     # --- 39: 0x94b340 _Unwind_Resume ---
     fstr = fde_check(0x94B340, 0x89)
-    assert elf.cstr(0x1B5D48, 32) == "_Unwind_Resume"
-    assert elf.cstr(0x1A47B8, 40) == "_Unwind_Resume() can't return"
+    require(elf.cstr(0x1B5D48, 32) == "_Unwind_Resume")
+    require(elf.cstr(0x1A47B8, 40) == "_Unwind_Resume() can't return")
     n_unwind = len(elf.scan_text()[0].get(0x94B340, []))
-    assert n_unwind > 6000, n_unwind
+    require(n_unwind > 6000, n_unwind)
     add(
         0x94B340, "std-or-third-party", "resolved", "na:std-mono", "spec-std", "n/a",
         "_Unwind_Resume",
@@ -1312,8 +1328,281 @@ def validate_rows(rows: list[dict[str, str]], expected_addrs: list[int]) -> None
                 raise ValueError(f"{r['addr']}: control char in {col}")
 
 
+def verify_row_symbol_binding(row: dict[str, str], elf: LinuxElf) -> None:
+    """Layer 2 symbol binding check (A2): verify EVERY ONE of the 39 rows' concrete_symbol, cls/sub,
+    grade, and owner module directly against live Linux binary evidence (0 silent fallthroughs)."""
+    va = int(row["addr"], 16)
+    sym = row["concrete_symbol"]
+    cls = row["proposed_cls"]
+    sub = row["proposed_sub"]
+    grade = row["evidence_grade"]
+    owner = row["owner_or_caller"]
+
+    # 1. Serde enum serializers (Unicorn variant literals + exact module/type/grade)
+    serde_anchors = {
+        0x3CB560: ("graphwar_mode_manager", "AxisMode", "NoAxis"),
+        0x3CB670: ("graphwar_mode_manager", "FunctionMode", "NormalFunction"),
+        0x3CBCE0: ("graphwar_mode_manager", "TimeMode", "Timer30s"),
+        0x3CBF70: ("graphwar_turn_manager", "TurnMode", "SequentialTurns"),
+    }
+    if va in serde_anchors:
+        enum_mod, ty, lit = serde_anchors[va]
+        want = (
+            "<serde_json::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter> "
+            f"as serde::ser::SerializeStruct>::serialize_field::<graphwarrust::{enum_mod}::{ty}>"
+        )
+        require(
+            sym == want and (cls, sub, grade) == ("na:other", "spec:serde-json", "逐位") and lit in row["evidence_detail"],
+            f"{va:#x}: serde enum binding failed (got sym={sym!r}, cls/sub/grade={(cls, sub, grade)})",
+        )
+        return
+
+    # 2. RawGd<T>::check_rtti (live ClassId getter name -> exact symbol)
+    rtti_getters = {0x4066C0: 0x890850, 0x4068F0: 0x8AA900, 0x407580: 0x890140}
+    if va in rtti_getters:
+        cls_nm = elf.class_id_name(rtti_getters[va])
+        mod_nm = "".join(("_" + ch.lower()) if ch.isupper() and i else ch.lower() for i, ch in enumerate(cls_nm))
+        if mod_nm == "texture2_d":
+            mod_nm = "texture_2d"
+        want = f"<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::{mod_nm}::re_export::{cls_nm}>>::check_rtti"
+        require(
+            sym == want and (cls, sub, grade) == ("na:gdext-glue", "godot-core", "观测"),
+            f"{va:#x}: symbol {sym!r} mismatches ClassId-derived {want!r}",
+        )
+        return
+
+    # 3. InaccessibleGuard<T>::new (sole caller -> err_helper type_name literal)
+    guard_errs = {0x461EF0: 0x4986F0, 0x462000: 0x4987B0, 0x462220: 0x498570, 0x462330: 0x498870, 0x462440: 0x498630}
+    if va in guard_errs:
+        mid = elf.direct_call_fns(va)
+        require(len(mid) == 1 and mid[0] in elf.direct_call_fns(guard_errs[va]), f"{va:#x}: guard caller->err_fn mismatch")
+        err_insns = elf.disasm_fde(guard_errs[va])
+        ty_lit = None
+        for idx_i, ins in enumerate(err_insns):
+            t = elf.rip_target(ins)
+            if ins.mnemonic == "lea" and t is not None and t not in elf.rel:
+                for nxt in err_insns[idx_i + 1: idx_i + 6]:
+                    if nxt.mnemonic == "mov" and len(nxt.operands) == 2 and nxt.operands[1].type == X86_OP_IMM:
+                        ln = nxt.operands[1].imm
+                        if 16 <= ln <= 100:
+                            s = elf.rd(t, ln).decode("ascii", "replace")
+                            if s.startswith("graphwarrust::"):
+                                ty_lit = s
+                                break
+            if ty_lit is not None:
+                break
+        require(
+            ty_lit is not None
+            and sym == f"<godot_cell::guards::InaccessibleGuard<{ty_lit}>>::new"
+            and (cls, sub, grade) == ("na:gdext-glue", "godot-core", "观测")
+            and f"{mid[0]:#x}" in owner,
+            f"{va:#x}: symbol {sym!r} mismatches binary type_name {ty_lit!r}",
+        )
+        return
+
+    # 4. Callbacks::free::<T> & register_user_* (registration Location -> module/class)
+    reg_cbs = {
+        0x40E610: (0x4E8020, "register_user_properties"),
+        0x40E620: (0x4BC6B0, "register_user_methods_constants"),
+        0x40E6E0: (0x4E98E0, "free"),
+        0x40E780: (0x4E7260, "free"),
+        0x40E7C0: (0x4E8D70, "free"),
+    }
+    if va in reg_cbs:
+        reg_fn, cb_name = reg_cbs[va]
+        require(elf.lea_fns(va) == [reg_fn], f"{va:#x}: lea_fns != [{reg_fn:#x}]")
+        locs = [f for f, _, _ in elf.fn_locations(reg_fn) if f.startswith("src/")]
+        require(len(locs) == 1, f"{va:#x}: unexpected reg locs {locs}")
+        mod = locs[0].removeprefix("src/").removesuffix(".rs")
+        cls_nm = "".join(p.capitalize() for p in mod.split("_"))
+        want = f"godot_core::registry::callbacks::{cb_name}::<graphwarrust::{mod}::{cls_nm}>"
+        require(
+            sym == want and (cls, sub, grade) == ("na:gdext-glue", "godot-core", "观测") and locs[0] in owner,
+            f"{va:#x}: symbol {sym!r} mismatches reg Location {locs[0]} (want {want!r})",
+        )
+        return
+
+    # 5. Recovered worker closures (sole GOT slot + live panic::Location / rodata + owner module)
+    closures = {
+        0x438220: (
+            0x9BB918, "src/graphwar_crash_reporter.rs",
+            "std::sys::backtrace::__rust_begin_short_backtrace::<<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::send_pending_report::{closure#0}, ()>",
+        ),
+        0x438780: (
+            0x9BB930, "src/graphwar_computer_player_manager.rs",
+            "std::sys::backtrace::__rust_begin_short_backtrace::<<graphwarrust::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::handle_turn_info_event::{closure#2}, ()>",
+        ),
+        0x438830: (
+            0x9BB938, "src/graphwar_game_server.rs",
+            "std::sys::backtrace::__rust_begin_short_backtrace::<<graphwarrust::graphwar_game_server::GraphwarGameServer>::start::{closure#0}, ()>",
+        ),
+    }
+    if va in closures:
+        got_slot, src_mod, want = closures[va]
+        require(elf.rel_by_target[va] == [got_slot], f"{va:#x}: GOT slot mismatch")
+        require(
+            sym == want and (cls, sub, grade) == ("implemented", "closure:recovered", "观测") and src_mod in owner,
+            f"{va:#x}: worker closure mismatch (got sym={sym!r}, owner={owner!r})",
+        )
+        return
+
+    # 6. Remaining 19 targets: bind EVERY ONE to live Linux ELF structural/rodata/RTTI/ClassId/slot evidence
+    if va == 0x403400:
+        require(
+            any(i.mnemonic == "mov" and i.op_str == "esi, 0x4e0" for i in elf.disasm_fde(0x401370))
+            and sym == "<std::sync::mpmc::Sender<core::net::socket_addr::SocketAddr> as core::ops::drop::Drop>::drop"
+            and (cls, sub, grade) == ("na:std-mono", "spec-drop", "观测"),
+            f"{va:#x}: mpmc::Sender<SocketAddr> binding failed",
+        )
+    elif va == 0x43AD70:
+        require(
+            elf.rel_by_target[va] == [0x95E0A0] and elf.u64(0x95E088 + 8) == 8
+            and sym == "<&(usize, usize) as core::fmt::Debug>::fmt"
+            and (cls, sub, grade) == ("na:std-mono", "spec-fmt", "观测"),
+            f"{va:#x}: <&(usize, usize) as Debug>::fmt binding failed",
+        )
+    elif va == 0x43B210:
+        require(
+            elf.rel_by_target[va] == [0x955988]
+            and any(f == "src/graphwar_server_broker_handler.rs" for f, _, _ in elf.fn_locations(0x437CE0))
+            and sym == "<std::thread::lifecycle::spawn_unchecked<<graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>::start::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}"
+            and (cls, sub, grade) == ("na:other", "vtable-shim", "观测"),
+            f"{va:#x}: broker spawn_unchecked vtable shim binding failed",
+        )
+    elif va == 0x43D4F0:
+        require(
+            elf.rel_by_target[va] == [0x9BAB98]
+            and any(i.mnemonic == "cmp" and i.op_str == "dword ptr [rbx + 0x20], 0x3b9aca00" for i in elf.disasm_fde(va))
+            and sym == "<alloc::sync::Arc<std::sync::poison::mutex::Mutex<core::option::Option<graphwarrust::server_broker_request_connection::ServerBrokerRequestConnectionClient>>>>::drop_slow"
+            and (cls, sub, grade) == ("na:std-mono", "spec-rc", "观测"),
+            f"{va:#x}: ServerBrokerRequestConnectionClient Arc::drop_slow binding failed",
+        )
+    elif va == 0x464C00:
+        require(
+            elf.direct_jmp_fns(va) == [0x3CB9E0]
+            and sym == "<graphwarrust::graphwar_color_manager::GraphwarColor as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>"
+            and (cls, sub, grade) == ("na:other", "macro-derive", "逐位"),
+            f"{va:#x}: GraphwarColor::serialize binding failed",
+        )
+    elif va == 0x46F020:
+        require(
+            elf.direct_jmp_fns(va) == [0x3CC260]
+            and sym == "<graphwarrust::graphwar_game_state_manager::GraphwarGameState as serde::ser::Serialize>::serialize::<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>"
+            and (cls, sub, grade) == ("na:other", "macro-derive", "逐位"),
+            f"{va:#x}: GraphwarGameState::serialize binding failed",
+        )
+    elif va == 0x4B1DA0:
+        cid = elf.class_id_name(0x8B0C00)
+        require(
+            cid == "AudioStreamMP3"
+            and sym == "godot_core::tools::save_load::load::<godot_core::gen::classes::audio_stream_mp3::re_export::AudioStreamMp3, &str>"
+            and (cls, sub, grade) == ("na:gdext-glue", "godot-core", "观测"),
+            f"{va:#x}: save_load::load<AudioStreamMp3> binding failed (ClassId={cid!r})",
+        )
+    elif va == 0x4D9820:
+        reg_fns = elf.lea_fns(va)
+        require(reg_fns == [0x4BC090, 0x4BCAB0, 0x4BCE80, 0x4BDA50], f"{va:#x}: lea_fns mismatch")
+        want_cls = [
+            "".join(p.capitalize() for p in f.removeprefix("src/").removesuffix(".rs").split("_"))
+            for fn_va in reg_fns
+            for f, _, _ in elf.fn_locations(fn_va)[:1]
+        ]
+        require(
+            sym == "#[godot_api] empty registration callback (ICF: EntityDrawer::constants_cb, GraphwarPlane::constants_cb, GraphwarSetupControl::constants_cb, GraphwarLongPressAnimation::{methods_cb,constants_cb})"
+            and all(cn in sym for cn in want_cls)
+            and (cls, sub, grade) == ("na:gdext-glue", "godot-core", "观测"),
+            f"{va:#x}: empty registration callback ICF binding failed",
+        )
+    elif va == 0x4DC190:
+        require(
+            elf.rel_by_target[va] == [0x953530, 0x95E210, 0x95F620, 0x95F638, 0x95F9C0]
+            and sym == "ICF None vtable stub (5 slots/4 vtables: StringError::cause @0x953530, godot_cell::borrow_state::BorrowStateErr::source @0x95e210, StringError::{source,cause} @0x95f620/0x95f638, clap_builder::RangedI64ValueParser<u16>::possible_values @0x95f9c0)"
+            and (cls, sub, grade) == ("na:other", "vtable-shim", "观测"),
+            f"{va:#x}: 5-slot ICF None stub binding failed",
+        )
+    elif va == 0x528070:
+        require(
+            elf.rel_by_target[va] == [0x9BA5A0]
+            and sym == "__rustc::__rust_dealloc"
+            and (cls, sub, grade) == ("na:std-mono", "spec-std", "观测"),
+            f"{va:#x}: __rust_dealloc binding failed",
+        )
+    elif va == 0x537C80:
+        require(
+            elf.rel_by_target[va] == [0x964AB8] and elf.u64(0x964A48 + 8) == 0x20
+            and sym == "<std::io::Cursor<alloc::vec::Vec<u8>> as std::io::BufRead>::read_until"
+            and (cls, sub, grade) == ("na:std-mono", "spec-io", "观测"),
+            f"{va:#x}: Cursor<Vec<u8>>::read_until binding failed",
+        )
+    elif va == 0x70C4A0:
+        ti_va = elf.rel[0x9767A0]
+        rtti = elf.cstr(elf.rel[ti_va + 8], 64)
+        require(
+            rtti == "N7WelsEnc39CWelsConstrainedSizeSlicingEncodingTaskE"
+            and sym == "WelsEnc::CWelsConstrainedSizeSlicingEncodingTask::GetTaskType() const"
+            and (cls, sub, grade) == ("na:other", "third-party", "观测"),
+            f"{va:#x}: OpenH264 RTTI binding failed ({rtti!r})",
+        )
+    elif va == 0x818EE0:
+        require(
+            elf.rel_by_target[va] == [0x9BC178]
+            and elf.cstr(0x29814D, 56).startswith("An error occurred retrieving Netlink's route payload")
+            and sym == "local_ip_address::local_ip"
+            and (cls, sub, grade) == ("na:other", "third-party", "观测"),
+            f"{va:#x}: local_ip binding failed",
+        )
+    elif va == 0x882710:
+        require(
+            elf.rel_by_target[va] == [0x9B0AB0, 0x9B0AF0, 0x9B0B30, 0x9B0C08, 0x9B0C20]
+            and sym == "ICF None vtable stub (5 slots/4 ZST vtables in clap_builder: {StringValueParser,OsStringValueParser,PathBufValueParser}::possible_values @0x9b0ab0/0x9b0af0/0x9b0b30, core::num::TryFromIntError::{source,cause} @0x9b0c08/0x9b0c20)"
+            and (cls, sub, grade) == ("na:other", "vtable-shim", "观测"),
+            f"{va:#x}: clap 5-slot ICF stub binding failed",
+        )
+    elif va == 0x882770:
+        require(
+            elf.rel_by_target[va] == [0x9B0198, 0x9B0A00, 0x9B0A18, 0x9B0D68]
+            and sym == "ICF None vtable stub (4 slots/3 vtables in clap_builder: RangedI64ValueParser<u8>::possible_values @0x9b0198/0x9b0d68, StringError::{source,cause} @0x9b0a00/0x9b0a18)"
+            and (cls, sub, grade) == ("na:other", "vtable-shim", "观测"),
+            f"{va:#x}: clap 4-slot ICF stub binding failed",
+        )
+    elif va == 0x8870B0:
+        require(
+            elf.rel_by_target[va] == [0x9BBFD0]
+            and sym == "<vector2d::Vector2D<f64>>::normalise"
+            and (cls, sub, grade) == ("na:other", "third-party", "逐位"),
+            f"{va:#x}: Vector2D<f64>::normalise binding failed",
+        )
+    elif va == 0x887F30:
+        require(
+            elf.rel_by_target[va] == [0x9BB448]
+            and sym == "godot_core::meta::signature::dispatch_class_ptrcall"
+            and (cls, sub, grade) == ("na:gdext-glue", "godot-core", "观测"),
+            f"{va:#x}: dispatch_class_ptrcall binding failed",
+        )
+    elif va == 0x8D3B20:
+        require(
+            elf.rel_by_target[va] == [0x9C2E10]
+            and elf.cstr(0x2A2625, 26) == "GDRUST_SUPPRESSED_WARNINGS"
+            and sym == "<std::collections::hash::set::HashSet<&str> as core::default::Default>::default"
+            and (cls, sub, grade) == ("na:std-mono", "spec-hash", "观测"),
+            f"{va:#x}: HashSet<&str>::default binding failed",
+        )
+    elif va == 0x94B340:
+        require(
+            elf.cstr(0x1B5D48, 32) == "_Unwind_Resume"
+            and sym == "_Unwind_Resume"
+            and (cls, sub, grade) == ("na:std-mono", "spec-std", "观测"),
+            f"{va:#x}: _Unwind_Resume binding failed",
+        )
+    else:
+        raise AssertionError(f"{va:#x}: unhandled target in verify_row_symbol_binding")
+
+
 def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf) -> None:
-    """Prove schema, parity, and binary-level assertions actively catch corruptions."""
+    """Prove schema, parity, symbol-binding, and binary-level assertions actively catch corruptions."""
+    for r in rows:
+        verify_row_symbol_binding(r, elf)
+
     # Neg 1: Missing address must fail parity check
     try:
         validate_rows(rows[:-1], ASSIGNED_ADDRS)
@@ -1340,7 +1629,7 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf) -> None:
         pass
 
     # Neg 4: 0x43ad70 vtable 0x95e088 size must be 8 (reference word), NOT 16 (tuple size)
-    assert elf.u64(0x95E088 + 8) != 16, "0x95e088 size unexpectedly 16"
+    require(elf.u64(0x95E088 + 8) != 16, "0x95e088 size unexpectedly 16")
 
     # Neg 5: Unicorn negative check — normalise(3,4) must NOT equal (3,4) and 0x3cb560 disc=0 != "OnlyMain"
     emu = MiniEmu(elf)
@@ -1348,7 +1637,7 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf) -> None:
     yb = struct.unpack("<Q", struct.pack("<d", 4.0))[0]
     emu.call(0x8870B0, xmm=(xb, yb))
     rx = struct.unpack("<d", struct.pack("<Q", emu.uc.reg_read(x86c.UC_X86_REG_XMM0) & 0xFFFFFFFFFFFFFFFF))[0]
-    assert rx != 3.0, "negative test 5 failed: normalise returned unnormalized x"
+    require(rx != 3.0, "negative test 5 failed: normalise returned unnormalized x")
 
     # Neg 6: Non-circularity — this script must never open/load global_triage.tsv
     import ast
@@ -1358,6 +1647,22 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf) -> None:
             # Ignore module docstring and this negative-test check literal
             if node.value == "global_triage" + ".tsv":
                 raise AssertionError("negative test 6 failed: circular reference to triage TSV")
+
+    # Neg 7..10 (A2): Swapping concrete_symbol between sibling identical-body functions MUST fail
+    by_addr = {int(r["addr"], 16): r for r in rows}
+    for a1, a2 in (
+        (0x461EF0, 0x462000),  # InaccessibleGuard<GraphwarRootNode> <-> <GraphwarButton>
+        (0x3CB560, 0x3CB670),  # serialize_field::<AxisMode> <-> <FunctionMode>
+        (0x4066C0, 0x4068F0),  # RawGd<Control>::check_rtti <-> RawGd<Node>::check_rtti
+        (0x40E6E0, 0x40E780),  # callbacks::free::<GraphwarAdSwitch> <-> <AxisDrawer>
+    ):
+        r1 = dict(by_addr[a1], concrete_symbol=by_addr[a2]["concrete_symbol"])
+        try:
+            verify_row_symbol_binding(r1, elf)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError(f"negative test failed: swapped concrete_symbol {a1:#x}<->{a2:#x} was accepted")
 
 
 def write_tsv(rows: list[dict[str, str]]) -> None:
@@ -1370,11 +1675,11 @@ def write_tsv(rows: list[dict[str, str]]) -> None:
 
 def read_tsv_plain(path: Path) -> list[dict[str, str]]:
     lines = path.read_text(encoding="utf-8").splitlines()
-    assert lines and lines[0].split("\t") == HEADER, f"unexpected header in {path}"
+    require(lines and lines[0].split("\t") == HEADER, f"unexpected header in {path}")
     out = []
     for line in lines[1:]:
         parts = line.split("\t")
-        assert len(parts) == len(HEADER), f"column count mismatch in {path}: {len(parts)}"
+        require(len(parts) == len(HEADER), f"column count mismatch in {path}: {len(parts)}")
         out.append(dict(zip(HEADER, parts)))
     return out
 
@@ -1383,16 +1688,18 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Independent verifier for Task B-core (39 targets)")
     ap.add_argument("--write", action="store_true", help="Write re/fixtures/unknown_b_core.tsv")
     ap.add_argument("--check", action="store_true", help="Verify binary proofs + TSV parity + negative tests")
+    ap.add_argument("--frozen-tsv", type=Path, default=None, help="Optional frozen task_b_core.tsv path for parity check")
     args = ap.parse_args()
     if not args.write and not args.check:
         args.check = True
 
     ref = find_reference_dir()
-    task_tsv = find_task_tsv(ref)
+    task_tsv = args.frozen_tsv
     if task_tsv is not None:
+        require(task_tsv.is_file(), f"explicit --frozen-tsv does not exist: {task_tsv}")
         with task_tsv.open(encoding="utf-8") as f:
             frozen_addrs = [int(r["addr"], 16) for r in csv.DictReader(f, delimiter="\t")]
-        assert frozen_addrs == ASSIGNED_ADDRS, f"frozen task_b_core.tsv mismatch: {len(frozen_addrs)}"
+        require(frozen_addrs == ASSIGNED_ADDRS, f"frozen task_b_core.tsv mismatch: {len(frozen_addrs)}")
 
     elf = LinuxElf(find_linux_so(ref))
     rows = build_and_verify_rows(ref, elf)
@@ -1404,15 +1711,15 @@ def main() -> int:
         print(f"Wrote {len(rows)} rows to {TSV_PATH}")
 
     if args.check:
-        assert TSV_PATH.is_file(), f"missing {TSV_PATH} (run with --write first)"
+        require(TSV_PATH.is_file(), f"missing {TSV_PATH} (run with --write first)")
         disk_rows = read_tsv_plain(TSV_PATH)
         validate_rows(disk_rows, ASSIGNED_ADDRS)
-        assert disk_rows == rows, "on-disk unknown_b_core.tsv differs from live verification output"
+        require(disk_rows == rows, "on-disk unknown_b_core.tsv differs from live verification output")
         cats = collections.Counter(r["category"] for r in rows)
         clss = collections.Counter((r["proposed_cls"], r["proposed_sub"]) for r in rows)
         grades = collections.Counter(r["evidence_grade"] for r in rows)
         inners = collections.Counter(r["inner_type_status"] for r in rows)
-        print(f"OK: {len(rows)}/39 verified (0 unresolved, 0 independent-game-method, 6 negative tests passed)")
+        print(f"OK: {len(rows)}/39 verified (0 unresolved, 0 independent-game-method, 10 negative tests passed)")
         print("  by category:", dict(sorted(cats.items())))
         print("  by cls/sub :", {f"{k[0]}/{k[1]}": v for k, v in sorted(clss.items())})
         print("  by grade   :", dict(sorted(grades.items())))

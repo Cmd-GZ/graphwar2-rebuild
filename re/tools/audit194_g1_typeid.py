@@ -91,6 +91,11 @@ ASSIGNED_ADDRS = [addr for _, addr in ASSIGNED_ROWS]
 ADDR_TO_IDX = {addr: idx for idx, addr in ASSIGNED_ROWS}
 
 
+def require(cond: bool, msg: object = "") -> None:
+    if not cond:
+        raise AssertionError(msg)
+
+
 def find_reference_dir() -> Path:
     """Locate `.reference` relative to this repo or its shared git common dir."""
     direct = REPO_ROOT / ".reference"
@@ -127,7 +132,7 @@ def load_module_meta() -> dict[str, dict]:
                 for k in ("add", "get", "wk")
             }
         out[name] = {"name": name, "module_path": mod_path, "size": size, **slots}
-    assert len(out) == 25, f"expected 25 modules, got {len(out)}"
+    require(len(out) == 25, f"expected 25 modules, got {len(out)}")
     return out
 
 
@@ -222,7 +227,7 @@ def verify_linux(
     # GraphwarBackend::start_client_to_{local,remote}_server (0x515590, 0x5159a0).
     if mac_reg_seqs is not None:
         add_to_name = {info["x86"]["add"]: name for name, info in meta.items()}
-        assert len(add_to_name) == 25, "duplicate Linux add_module addresses in meta"
+        require(len(add_to_name) == 25, "duplicate Linux add_module addresses in meta")
         lin_reg_fns = {
             "server": 0x4500C0,
             "client": 0x517690,
@@ -237,11 +242,9 @@ def verify_linux(
                 for i in md.disasm(ctx.read(fstart, fend - fstart), fstart)
                 if i.mnemonic == "call" and i.op_str.startswith("0x") and int(i.op_str, 16) in add_to_name
             ]
-            assert seq == mac_reg_seqs[key], (
-                f"Linux {key} ({fn:#x}) add_module order mismatch vs macOS: {seq} != {mac_reg_seqs[key]}"
-            )
+            require(seq == mac_reg_seqs[key], f"Linux {key} ({fn:#x}) add_module order mismatch vs macOS: {seq} != {mac_reg_seqs[key]}")
             seen_names.update(seq)
-        assert seen_names == set(meta), f"registration sequences missed modules: {set(meta) - seen_names}"
+        require(seen_names == set(meta), f"registration sequences missed modules: {set(meta) - seen_names}")
 
     rel_inv: dict[int, list[int]] = {}
     for slot, target in ctx.rel.items():
@@ -255,29 +258,29 @@ def verify_linux(
         so_bytes, text_sec["va"], text_sec["off"], text_sec["size"],
         set(ASSIGNED_ADDRS) | {0x4EB9D0, 0x9585F8},
     )
-    assert len(call_hits[0x4EB9D0]) > 0, "positive control call rel32 scan failed"
-    assert len(lea_hits[0x9585F8]) > 0, "positive control RIP lea scan failed"
+    require(len(call_hits[0x4EB9D0]) > 0, "positive control call rel32 scan failed")
+    require(len(lea_hits[0x9585F8]) > 0, "positive control RIP lea scan failed")
     for addr in ASSIGNED_ADDRS:
-        assert call_hits[addr] == [], f"unexpected direct call to {addr:#x}: {call_hits[addr]}"
-        assert lea_hits[addr] == [], f"unexpected RIP lea to {addr:#x}: {lea_hits[addr]}"
+        require(call_hits[addr] == [], f"unexpected direct call to {addr:#x}: {call_hits[addr]}")
+        require(lea_hits[addr] == [], f"unexpected RIP lea to {addr:#x}: {lea_hits[addr]}")
 
     # Static check of all 25 FDEs, 4-insn bodies, rodata TypeId constants, and sole .rela.dyn slots.
     static_info: dict[int, dict] = {}
     for addr in ASSIGNED_ADDRS:
         fstart, fend = ctx.fde_extent(addr)
-        assert (fstart, fend) == (addr, addr + 0xE), f"unexpected FDE for {addr:#x}: {(fstart, fend)}"
+        require((fstart, fend) == (addr, addr + 0xE), f"unexpected FDE for {addr:#x}: {(fstart, fend)}")
         code = ctx.read(addr, 0xE)
         insns = list(md.disasm(code, addr))
-        assert [i.mnemonic for i in insns] == ["mov", "movups", "movups", "ret"], (addr, insns)
-        assert insns[0].op_str == "rax, rdi", (addr, insns[0].op_str)
-        assert insns[2].op_str == "xmmword ptr [rdi], xmm0", (addr, insns[2].op_str)
+        require([i.mnemonic for i in insns] == ["mov", "movups", "movups", "ret"], (addr, insns))
+        require(insns[0].op_str == "rax, rdi", (addr, insns[0].op_str))
+        require(insns[2].op_str == "xmmword ptr [rdi], xmm0", (addr, insns[2].op_str))
         b1 = bytes(insns[1].bytes)
-        assert b1[:3] == b"\x0f\x10\x05" and len(b1) == 7, (addr, b1.hex())
+        require(b1[:3] == b"\x0f\x10\x05" and len(b1) == 7, (addr, b1.hex()))
         disp = struct.unpack_from("<i", b1, 3)[0]
         ro_addr = insns[1].address + insns[1].size + disp
         ro_bytes = ctx.read(ro_addr, 16)
         slots = rel_inv.get(addr, [])
-        assert len(slots) == 1, f"{addr:#x} expected 1 .rela.dyn slot, got {[hex(s) for s in slots]}"
+        require(len(slots) == 1, f"{addr:#x} expected 1 .rela.dyn slot, got {[hex(s) for s in slots]}")
         static_info[addr] = {
             "fde": (fstart, fend),
             "ro_addr": ro_addr,
@@ -285,8 +288,8 @@ def verify_linux(
             "rel_slot": slots[0],
         }
 
-    assert len({v["ro_addr"] for v in static_info.values()}) == 25, "duplicate .rodata TypeId addresses"
-    assert len({v["ro_bytes"] for v in static_info.values()}) == 25, "duplicate 16-byte TypeIds"
+    require(len({v["ro_addr"] for v in static_info.values()}) == 25, "duplicate .rodata TypeId addresses")
+    require(len({v["ro_bytes"] for v in static_info.values()}) == 25, "duplicate 16-byte TypeIds")
 
     # Dynamic Unicorn check: execute all 25 add_module, invoke vtable[3], and verify downcast hooks.
     rc = lo.module_container()
@@ -318,26 +321,26 @@ def verify_linux(
         vt_align = lo.rq(vt + 16)
         tid_fn = lo.rq(vt + 24)
 
-        assert 0x958398 <= vt <= 0x958698 and (vt - 0x958398) % 0x20 == 0, (name, hex(vt))
-        assert vt_size == info["size"] + 8, (name, vt_size, info["size"])
-        assert vt_align == 8, (name, vt_align)
-        assert tid_fn in static_info, (name, hex(tid_fn))
-        assert static_info[tid_fn]["rel_slot"] == vt + 0x18, (name, hex(vt + 0x18))
+        require(0x958398 <= vt <= 0x958698 and (vt - 0x958398) % 0x20 == 0, (name, hex(vt)))
+        require(vt_size == info["size"] + 8, (name, vt_size, info["size"]))
+        require(vt_align == 8, (name, vt_align))
+        require(tid_fn in static_info, (name, hex(tid_fn)))
+        require(static_info[tid_fn]["rel_slot"] == vt + 0x18, (name, hex(vt + 0x18)))
 
         out = lo.alloc(16)
         lo.wr(out, b"\x00" * 16)
         ret = lo.invoke(tid_fn, out, obj + 16)
-        assert ret == out, (name, hex(ret), hex(out))
+        require(ret == out, (name, hex(ret), hex(out)))
         tid_bytes = lo.rd(out, 16)
-        assert tid_bytes == static_info[tid_fn]["ro_bytes"], (name, tid_bytes.hex())
-        assert tid_bytes != map_key, (name, "map_key unexpectedly equal to RefCell<M> TypeId")
+        require(tid_bytes == static_info[tid_fn]["ro_bytes"], (name, tid_bytes.hex()))
+        require(tid_bytes != map_key, (name, "map_key unexpectedly equal to RefCell<M> TypeId"))
         map_keys.add(map_key)
         tid_vals.add(tid_bytes)
 
         # Verify every get_module / get_module_wk dispatches to tid_fn and compares the exact rodata addr.
         get_fn = info["x86"]["get"]
         wk_fn = info["x86"]["wk"]
-        assert get_fn or wk_fn, name
+        require(get_fn or wk_fn, name)
         downcast_checks = []
         for kind, fn, arg, span in [
             ("get", get_fn, rc + 24, 368),
@@ -349,7 +352,7 @@ def verify_linux(
             h = lo.uc.hook_add(UC_HOOK_CODE, lambda _uc, pc, *_: hits.append(pc), begin=tid_fn, end=tid_fn)
             got = lo.invoke(fn, arg)
             lo.uc.hook_del(h)
-            assert got == obj and hits == [tid_fn], (name, kind, hex(got), hits)
+            require(got == obj and hits == [tid_fn], (name, kind, hex(got), hits))
             lo.wq(obj, lo.rq(obj) - 1)
 
             cmp_targets = []
@@ -358,7 +361,7 @@ def verify_linux(
                     raw_ins = bytes(ins.bytes)
                     d = struct.unpack_from("<i", raw_ins, len(raw_ins) - 4)[0]
                     cmp_targets.append(ins.address + ins.size + d)
-            assert cmp_targets == [static_info[tid_fn]["ro_addr"]], (name, kind, cmp_targets)
+            require(cmp_targets == [static_info[tid_fn]["ro_addr"]], (name, kind, cmp_targets))
             downcast_checks.append(kind)
 
         by_addr[tid_fn] = {
@@ -389,13 +392,13 @@ def verify_linux(
         get_fn = meta[name]["x86"]["get"]
         wk_fn = meta[name]["x86"]["wk"]
         if get_fn:
-            assert lo.invoke(get_fn, rc + 24) == 0, (name, "get accepted wrong vtable")
+            require(lo.invoke(get_fn, rc + 24) == 0, (name, "get accepted wrong vtable"))
         if wk_fn:
-            assert lo.invoke(wk_fn, weak) == 0, (name, "wk accepted wrong vtable")
+            require(lo.invoke(wk_fn, weak) == 0, (name, "wk accepted wrong vtable"))
         lo.wq(slot_vt, orig_vt)
 
-    assert set(by_addr) == set(ASSIGNED_ADDRS), "Linux 25/25 bijection failed"
-    assert len(map_keys) == 25 and len(tid_vals) == 25 and not (map_keys & tid_vals)
+    require(set(by_addr) == set(ASSIGNED_ADDRS), "Linux 25/25 bijection failed")
+    require(len(map_keys) == 25 and len(tid_vals) == 25 and not (map_keys & tid_vals))
     return by_addr
 
 
@@ -431,7 +434,7 @@ def verify_android(
     # for the 3 ICF drop_in_place modules (Player/Rank/Soldier).
     if mac_reg_seqs is not None:
         add_to_name = {info["arm64"]["add"]: name for name, info in meta.items()}
-        assert len(add_to_name) == 25, "duplicate Android add_module addresses in meta"
+        require(len(add_to_name) == 25, "duplicate Android add_module addresses in meta")
         and_reg_syms = {
             "server": "graphwarrust::graphwar_game_server::game_server_thread",
             "client": "graphwarrust::graphwar_game_client::GraphwarGameClient::new",
@@ -443,7 +446,7 @@ def verify_android(
         icf_names = {"GraphwarPlayerManager", "GraphwarRankManager", "GraphwarSoldierManager"}
         for key, sym in and_reg_syms.items():
             cands = and_by_name.get(sym, [])
-            assert len(cands) == 1, f"Android {key} symbol {sym} count={len(cands)}"
+            require(len(cands) == 1, f"Android {key} symbol {sym} count={len(cands)}")
             fva, fsz = cands[0]
             seq: list[str] = []
             prev_bl: int | None = None
@@ -456,16 +459,12 @@ def verify_android(
                         if mname in icf_names and prev_bl is not None:
                             icf_ctors.setdefault(mname, set()).update(and_all.get(prev_bl, ()))
                     prev_bl = t
-            assert seq == mac_reg_seqs[key], (
-                f"Android {key} ({fva:#x}) add_module order mismatch vs macOS: {seq} != {mac_reg_seqs[key]}"
-            )
+            require(seq == mac_reg_seqs[key], f"Android {key} ({fva:#x}) add_module order mismatch vs macOS: {seq} != {mac_reg_seqs[key]}")
             seen_names.update(seq)
-        assert seen_names == set(meta), f"Android registration sequences missed: {set(meta) - seen_names}"
+        require(seen_names == set(meta), f"Android registration sequences missed: {set(meta) - seen_names}")
         for mname in icf_names:
             want_ctor = f"graphwarrust::{meta[mname]['module_path']}::{mname}::new"
-            assert want_ctor in icf_ctors.get(mname, set()), (
-                f"Android ICF {mname} missing preceding ctor {want_ctor}, got {icf_ctors.get(mname)}"
-            )
+            require(want_ctor in icf_ctors.get(mname, set()), f"Android ICF {mname} missing preceding ctor {want_ctor}, got {icf_ctors.get(mname)}")
 
     rc = ao.module_container()
     weak = ao.alloc(8)
@@ -485,26 +484,26 @@ def verify_android(
         vt_align = ao.rq(vt + 16)
         tid_fn = ao.rq(vt + 24)
 
-        assert vt_size == info["size"] + 8 and vt_align == 8, (name, vt_size, vt_align)
-        assert symtab.get(tid_fn) == "<T as core::any::Any>::type_id", (name, hex(tid_fn), symtab.get(tid_fn))
+        require(vt_size == info["size"] + 8 and vt_align == 8, (name, vt_size, vt_align))
+        require(symtab.get(tid_fn) == "<T as core::any::Any>::type_id", (name, hex(tid_fn), symtab.get(tid_fn)))
         expected_drop = (
             f"core::ptr::drop_in_place<core::cell::RefCell<graphwarrust::{info['module_path']}::{name}>>"
         )
         drop_syms = and_all.get(drop_fn, [])
-        assert expected_drop in drop_syms, (name, hex(drop_fn), drop_syms, expected_drop)
+        require(expected_drop in drop_syms, (name, hex(drop_fn), drop_syms, expected_drop))
         if name not in ("GraphwarPlayerManager", "GraphwarRankManager", "GraphwarSoldierManager"):
-            assert drop_syms == [expected_drop], (name, hex(drop_fn), drop_syms)
+            require(drop_syms == [expected_drop], (name, hex(drop_fn), drop_syms))
         else:
-            assert len(drop_syms) == 3, (name, hex(drop_fn), drop_syms)
+            require(len(drop_syms) == 3, (name, hex(drop_fn), drop_syms))
         insns = list(md.disasm(ao.rd(tid_fn, 20), tid_fn))
-        assert [i.mnemonic for i in insns] == ["adrp", "add", "ldr", "str", "ret"], (name, insns)
-        assert insns[3].op_str == "q0, [x8]", (name, insns[3].op_str)
+        require([i.mnemonic for i in insns] == ["adrp", "add", "ldr", "str", "ret"], (name, insns))
+        require(insns[3].op_str == "q0, [x8]", (name, insns[3].op_str))
 
         buf = ao.alloc(16)
         ao.wr(buf, b"\x00" * 16)
         ao.call(tid_fn, [obj + 16], sret=buf, max_steps=1000)
         tid_bytes = ao.rd(buf, 16)
-        assert tid_bytes != b"\x00" * 16 and tid_bytes != map_key
+        require(tid_bytes != b"\x00" * 16 and tid_bytes != map_key)
         tids.add(tid_bytes)
         keys.add(map_key)
 
@@ -514,7 +513,7 @@ def verify_android(
         h = ao.uc.hook_add(UC_HOOK_CODE, lambda _uc, pc, *_: hits.append(pc), begin=tid_fn, end=tid_fn)
         got = ao.invoke(get_fn, rc + 24) if get_fn else ao.invoke(wk_fn, weak)
         ao.uc.hook_del(h)
-        assert got == obj and hits == [tid_fn], (name, hex(got), hits)
+        require(got == obj and hits == [tid_fn], (name, hex(got), hits))
         ao.wq(obj, ao.rq(obj) - 1)
 
         out[name] = {
@@ -526,8 +525,8 @@ def verify_android(
             "sym": symtab[tid_fn],
         }
 
-    assert len({v["tid_fn"] for v in out.values()}) == 25
-    assert len(tids) == 25 and len(keys) == 25 and not (tids & keys)
+    require(len({v["tid_fn"] for v in out.values()}) == 25)
+    require(len(tids) == 25 and len(keys) == 25 and not (tids & keys))
     return out
 
 
@@ -551,7 +550,7 @@ def verify_macos(
         add_map = macos_module_check.specializations(
             mach, "graphwar_module_container::GraphwarModuleContainer", "add_module"
         )
-        assert set(add_map) == set(meta), (arch, set(add_map) ^ set(meta))
+        require(set(add_map) == set(meta), (arch, set(add_map) ^ set(meta)))
         if arch == "x86_64":
             add_inv = {va: name for name, va in add_map.items()}
             mac_reg_syms = {
@@ -568,9 +567,9 @@ def verify_macos(
                     if i.mnemonic == "call" and i.op_str.startswith("0x") and int(i.op_str, 16) in add_inv
                 ]
                 reg_seqs[key] = seq
-            assert len(reg_seqs["server"]) == 20 and len(reg_seqs["client"]) == 22
-            assert reg_seqs["rec_local"] == ["GraphwarGameRecorder"]
-            assert reg_seqs["rec_remote"] == ["GraphwarGameRecorder"]
+            require(len(reg_seqs["server"]) == 20 and len(reg_seqs["client"]) == 22)
+            require(reg_seqs["rec_local"] == ["GraphwarGameRecorder"])
+            require(reg_seqs["rec_remote"] == ["GraphwarGameRecorder"])
         emu = macos_module_check.Modules(mach)
         rc = emu.module_container()
         arch_out: dict[str, dict] = {}
@@ -585,25 +584,25 @@ def verify_macos(
             vt_align = emu.rq(vt + 16)
             tid_fn = emu.rq(vt + 24)
 
-            assert vt_size == info["size"] + 8 and vt_align == 8, (arch, name, vt_size, vt_align)
+            require(vt_size == info["size"] + 8 and vt_align == 8, (arch, name, vt_size, vt_align))
             expected_sym = (
                 f"<core::cell::RefCell<graphwarrust::{info['module_path']}::{name}>"
                 f" as core::any::Any>::type_id"
             )
             syms = addr2syms.get(tid_fn, [])
-            assert syms == [expected_sym], (arch, name, hex(tid_fn), syms, expected_sym)
+            require(syms == [expected_sym], (arch, name, hex(tid_fn), syms, expected_sym))
 
             # Execute macOS vtable[3] in Unicorn to verify 25 distinct 16-byte TypeIds.
             buf = emu.alloc(16)
             emu.wr(buf, b"\x00" * 16)
             if arch == "x86_64":
                 ret = emu.invoke(tid_fn, buf, obj + 16)
-                assert ret == buf, (arch, name, hex(ret), hex(buf))
+                require(ret == buf, (arch, name, hex(ret), hex(buf)))
             else:
                 emu.uc.reg_write(a64c.UC_ARM64_REG_X8, buf)
                 emu.invoke(tid_fn, obj + 16)
             tid_bytes = emu.rd(buf, 16)
-            assert tid_bytes != b"\x00" * 16
+            require(tid_bytes != b"\x00" * 16)
             tids.add(tid_bytes)
 
             arch_out[name] = {
@@ -614,8 +613,8 @@ def verify_macos(
                 "tid_hex": tid_bytes.hex(),
             }
 
-        assert len({v["tid_fn"] for v in arch_out.values()}) == 25
-        assert len(tids) == 25
+        require(len({v["tid_fn"] for v in arch_out.values()}) == 25)
+        require(len(tids) == 25)
         results[arch] = arch_out
 
     return results, reg_seqs
@@ -635,7 +634,7 @@ def verify_windows(
         for pc, names in w.text.items()
         if any("GraphwarModuleContainer" in n and "add_module" in n for n in names)
     )
-    assert len(win_adds) == 25, f"expected 25 Windows add_module symbols, got {len(win_adds)}"
+    require(len(win_adds) == 25, f"expected 25 Windows add_module symbols, got {len(win_adds)}")
 
     # Extract ordered Windows add_module sequences in GraphwarGameClient::new & game_server_thread
     # to uniquely pin the 3 ICF drop_in_place modules (Player/Soldier/Rank) and cross-check all 22+20.
@@ -669,7 +668,7 @@ def verify_windows(
     for seq, ref_seq in ((w_client_seq, mac_reg_seqs["client"]), (w_server_seq, mac_reg_seqs["server"])):
         for (add_pc, prev_pc), mname in zip(seq, ref_seq):
             prev = seq_name_by_add.get(add_pc)
-            assert prev is None or prev == mname, (hex(add_pc - base), prev, mname)
+            require(prev is None or prev == mname, (hex(add_pc - base), prev, mname))
             seq_name_by_add[add_pc] = mname
             if prev_pc is not None:
                 ctor_by_add.setdefault(add_pc, set()).update(w.text.get(prev_pc, ()))
@@ -692,9 +691,9 @@ def verify_windows(
                     if syms:
                         found = (target, w.rq(target + 0), w.rq(target + 8), w.rq(target + 16), slot3)
                         break
-        assert found is not None, f"no dyn Any vtable found in Windows add_module {pc:#x}"
+        require(found is not None, f"no dyn Any vtable found in Windows add_module {pc:#x}")
         vt, drop_fn, vt_size, vt_align, tid_fn = found
-        assert vt_align == 8, (hex(pc), vt_align)
+        require(vt_align == 8, (hex(pc), vt_align))
 
         s0_syms = [n for n in w.text.get(drop_fn, ()) if "drop_in_place" in n]
         cands = sorted({
@@ -706,35 +705,33 @@ def verify_windows(
         if len(cands) == 1:
             name = cands[0]
             if pc in seq_name_by_add:
-                assert seq_name_by_add[pc] == name, (hex(pc - base), name, seq_name_by_add[pc])
+                require(seq_name_by_add[pc] == name, (hex(pc - base), name, seq_name_by_add[pc]))
             win_pin = "drop_sym"
         else:
-            assert set(cands) == icf_names, (hex(pc - base), cands)
+            require(set(cands) == icf_names, (hex(pc - base), cands))
             name = seq_name_by_add[pc]
-            assert name in icf_names, (hex(pc - base), name)
+            require(name in icf_names, (hex(pc - base), name))
             # Independently verify on Windows COFF itself that the immediately preceding call is `<name>::new`!
             ctors = ctor_by_add.get(pc, set())
-            assert any(f"{name}3new" in s for s in ctors), (
-                f"Windows ICF add_module {pc - base:#x} claimed {name}, but preceding COFF call is {ctors}"
-            )
+            require(any(f"{name}3new" in s for s in ctors), f"Windows ICF add_module {pc - base:#x} claimed {name}, but preceding COFF call is {ctors}")
             win_pin = "3-way-ICF+ctor_sym+reg_seq"
 
         expected_sz = meta[name]["size"] + (16 if name == "GraphwarServerConnectionHandler" else 8)
-        assert vt_size == expected_sz, (name, vt_size, expected_sz)
+        require(vt_size == expected_sz, (name, vt_size, expected_sz))
 
         insns = list(md.disasm(w.rd(tid_fn, 14), tid_fn))
-        assert [i.mnemonic for i in insns] == ["mov", "movups", "movups", "ret"], (hex(tid_fn), insns)
-        assert insns[0].op_str == "rax, rcx" and insns[2].op_str == "xmmword ptr [rcx], xmm0"
+        require([i.mnemonic for i in insns] == ["mov", "movups", "movups", "ret"], (hex(tid_fn), insns))
+        require(insns[0].op_str == "rax, rcx" and insns[2].op_str == "xmmword ptr [rcx], xmm0")
 
         buf = w.alloc(16)
         w.wr(buf, b"\x00" * 16)
         rax, _ = w.invoke(tid_fn, buf, 0)
-        assert rax == buf
+        require(rax == buf)
         tid_bytes = w.rd(buf, 16)
-        assert tid_bytes != b"\x00" * 16
+        require(tid_bytes != b"\x00" * 16)
         tid_pcs.add(tid_fn)
         tid_vals.add(tid_bytes)
-        assert name not in by_name, f"duplicate Windows module binding: {name}"
+        require(name not in by_name, f"duplicate Windows module binding: {name}")
         by_name[name] = {
             "add_rva": pc - base,
             "vt_rva": vt - base,
@@ -743,7 +740,7 @@ def verify_windows(
             "pin": win_pin,
         }
 
-    assert set(by_name) == set(meta) and len(tid_pcs) == 25 and len(tid_vals) == 25
+    require(set(by_name) == set(meta) and len(tid_pcs) == 25 and len(tid_vals) == 25)
     return by_name
 
 
@@ -764,7 +761,7 @@ def build_rows(
         wn = win[name]
 
         symbol = mx["sym"]
-        assert symbol == ma["sym"]
+        require(symbol == ma["sym"])
 
         get_part = f"get_module={lx['get_fn']:#x}" if lx["get_fn"] else "get_module=none"
         wk_part = f"get_module_wk={lx['wk_fn']:#x}" if lx["wk_fn"] else "get_module_wk=none"
@@ -801,8 +798,8 @@ def build_rows(
 def render_tsv(rows: list[list[str]]) -> str:
     lines = ["\t".join(HEADER)]
     for row in rows:
-        assert len(row) == len(HEADER)
-        assert all("\t" not in cell and "\n" not in cell for cell in row)
+        require(len(row) == len(HEADER))
+        require(all("\t" not in cell and "\n" not in cell for cell in row))
         lines.append("\t".join(row))
     return "\n".join(lines) + "\n"
 
@@ -811,26 +808,26 @@ def validate_tsv_schema(path: Path) -> tuple[int, int]:
     """Validate TSV headers, exact 25 assigned rows, and allowed enum values."""
     with path.open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
-        assert reader.fieldnames == HEADER, f"bad header: {reader.fieldnames}"
+        require(reader.fieldnames == HEADER, f"bad header: {reader.fieldnames}")
         rows = list(reader)
-    assert len(rows) == 25, f"expected 25 rows, got {len(rows)}"
+    require(len(rows) == 25, f"expected 25 rows, got {len(rows)}")
     got_pairs = [(r["idx"], int(r["addr"], 16)) for r in rows]
-    assert got_pairs == ASSIGNED_ROWS, "assigned (idx, addr) mismatch"
+    require(got_pairs == ASSIGNED_ROWS, "assigned (idx, addr) mismatch")
 
     resolved = unresolved = 0
     for r in rows:
-        assert r["verdict"] in ("resolved", "unresolved"), r
-        assert r["evidence_grade"] in ("逐位", "观测", "推断", "未知"), r
+        require(r["verdict"] in ("resolved", "unresolved"), r)
+        require(r["evidence_grade"] in ("逐位", "观测", "推断", "未知"), r)
         if r["verdict"] == "resolved":
-            assert r["proposed_cls"] == "na:std-mono", r
-            assert r["proposed_sub"] == "spec-any-type-id", r
-            assert r["evidence_grade"] in ("逐位", "观测"), r
-            assert r["unresolved_reason"] == "-", r
+            require(r["proposed_cls"] == "na:std-mono", r)
+            require(r["proposed_sub"] == "spec-any-type-id", r)
+            require(r["evidence_grade"] in ("逐位", "观测"), r)
+            require(r["unresolved_reason"] == "-", r)
             resolved += 1
         else:
-            assert r["proposed_cls"] == "real-missing", r
-            assert r["proposed_sub"] == "unresolved", r
-            assert r["unresolved_reason"] and r["unresolved_reason"] != "-", r
+            require(r["proposed_cls"] == "real-missing", r)
+            require(r["proposed_sub"] == "unresolved", r)
+            require(r["unresolved_reason"] and r["unresolved_reason"] != "-", r)
             unresolved += 1
     return resolved, unresolved
 
@@ -841,9 +838,6 @@ def main() -> int:
     mode.add_argument("--check", action="store_true", help="verify live binaries and match TSV byte-for-byte")
     mode.add_argument("--write", action="store_true", help="verify live binaries and write TSV")
     args = parser.parse_args()
-
-    if not __debug__:
-        raise SystemExit("Python assertions must be enabled (do not run with -O)")
 
     ref = find_reference_dir()
     tools = bind_tools(ref)

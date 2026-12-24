@@ -9,6 +9,11 @@ from windows_pe_check import DEFAULT_DLL, load_dll
 import win_names
 
 
+def _require(cond, msg=''):
+    if not cond:
+        raise AssertionError(msg)
+
+
 class WindowsMachine:
     """No OS or engine. Hook only boundaries explicitly selected by the caller."""
     ARENA = 0x400000
@@ -20,8 +25,6 @@ class WindowsMachine:
         return load_dll(DEFAULT_DLL)
 
     def __init__(self):
-        if not __debug__:
-            raise RuntimeError('Enable Python assertions')
         pe = self.pe = self.specimen()
         self.text = defaultdict(set)
         coff = win_names.PE(pe.path)
@@ -41,7 +44,7 @@ class WindowsMachine:
         """Require a single COFF Rust method with this module, type, name and RVA."""
         prefix = '_ZN12graphwarrust' + ''.join(f'{len(p)}{p}' for p in (*owner, name)) + '17h'
         matches = [pc for pc, names in self.text.items() if any(n.startswith(prefix) for n in names)]
-        assert matches == [self.pe.image_base + rva], (owner, name, matches, rva)
+        _require(matches == [self.pe.image_base + rva], (owner, name, matches, rva))
         return matches[0]
 
     def rd(self, ptr, size):
@@ -57,10 +60,10 @@ class WindowsMachine:
         self.wr(ptr, struct.pack('<Q', value))
 
     def alloc(self, size, align=16):
-        assert 0 < size <= 0x300000 and 0 < align <= 0x1000 and align & (align - 1) == 0
+        _require(0 < size <= 0x300000 and 0 < align <= 0x1000 and align & (align - 1) == 0)
         start = (self.free + align - 1) & -align
         self.free = start + size
-        assert self.free <= self.END + self.ARENA
+        _require(self.free <= self.END + self.ARENA)
         return start
 
     def hook(self, address, callback):
@@ -77,7 +80,7 @@ class WindowsMachine:
         self.uc.hook_add(UC_HOOK_CODE, shim, begin=address, end=address)
 
     def invoke(self, address, *args):
-        assert len(args) <= len(self.ARGS) and address in self.text
+        _require(len(args) <= len(self.ARGS) and address in self.text)
         uc = self.uc
         self.wq(self.SP, self.END)
         uc.reg_write(x86.UC_X86_REG_RSP, self.SP)
@@ -87,8 +90,8 @@ class WindowsMachine:
             uc.emu_start(address, self.END, count=1_000_000)
         except UcError as error:
             raise RuntimeError(f'Windows {address:#x} stopped at {uc.reg_read(x86.UC_X86_REG_RIP):#x}') from error
-        assert uc.reg_read(x86.UC_X86_REG_RIP) == self.END
-        assert uc.reg_read(x86.UC_X86_REG_RSP) == self.SP + 8
+        _require(uc.reg_read(x86.UC_X86_REG_RIP) == self.END)
+        _require(uc.reg_read(x86.UC_X86_REG_RSP) == self.SP + 8)
         return uc.reg_read(x86.UC_X86_REG_RAX), uc.reg_read(x86.UC_X86_REG_RDX)
 
     def memory_imports(self):
@@ -112,7 +115,7 @@ class WindowsMachine:
             return ptr
 
         def deallocate(ptr, size, align, *_):
-            assert allocations.pop(ptr) == (size, align)
+            _require(allocations.pop(ptr) == (size, align))
 
         def reallocate(ptr, size, align, new_size):
             deallocate(ptr, size, align)
