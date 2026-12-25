@@ -90,10 +90,14 @@ You can build and run the client with custom replacement art (`.svg`/`.png`/`.we
 # Build with zero original assets (procedural SVG/audio placeholders + system font)
 ./build.sh --fill-missing
 
-# Generate a copyright-free starter pack scaffold, or export a local reference pack from v2.0.60
+# Create a starter pack or export a private reference pack from v2.0.60
 python3 re/tools/extract_assets.py --init-pack /path/to/my-starter-pack
 python3 re/tools/extract_assets.py --pck /path/to/Graphwar.pck --export-pack /path/to/gw2-ref-pack
 ```
+
+Choose an empty directory or a new ZIP path for either command. The starter includes generated pictures and sounds. Supply your own fonts or use `--fill-missing` for local testing. Check the terms for each asset before sharing a pack. Keep exports from the original game private.
+
+Use `python3 re/tools/extract_assets.py --validate-pack /path/to/my-pack` for a quick check of names and file headers. Add `--partial` for an overlay. The full build also imports resources in Godot and checks that the scene loads.
 
 See [`re/docs/22-asset-packs.md`](../re/docs/22-asset-packs.md) for the complete `GW2 Asset Pack v1` format specification and slot catalog.
 

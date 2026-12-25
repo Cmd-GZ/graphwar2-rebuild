@@ -154,11 +154,12 @@ def prepare_assets(source, directory, *, also_dump_rsc=False):
     import extract_audio
     sounds = extract_audio.decode(entries)
     files = {dest: ("res://" + src, read_entry(e)) for src, dest, e in plan(entries)}
+    sounds_dir = output_file(directory, "sounds")
     stale_marker = output_file(directory, asset_pack.STAGED_MARKER_NAME)
     if stale_marker.is_file():
         stale_marker.unlink()
     write_assets(directory, files, GRAPHICS)
-    write_assets(Path(directory) / "sounds", sounds, SOUNDS)
+    write_assets(sounds_dir, sounds, SOUNDS)
     data = json.dumps(settings, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     output_file(directory, SETTINGS).write_bytes(data.encode("utf-8"))
     verify_client(directory, strict_original=True)
@@ -202,10 +203,17 @@ def main(argv):
     mode.add_argument("--export-pack", type=Path, default=None,
                       help="将原版 2.0.60 安装包导出为符合 GW2 Asset Pack v1 规范的目录或 .zip")
     mode.add_argument("--init-pack", type=Path, default=None,
-                      help="生成零版权素材的 GW2 Asset Pack v1 创作者脚手架目录或 .zip")
+                      help="生成含程序化占位素材的 GW2 Asset Pack v1 创作者模板目录或 .zip")
     mode.add_argument("--validate-pack", type=Path, default=None,
                       help="仅校验指定 GW2 Asset Pack v1 的格式与完整性，不写文件")
     args = ap.parse_args(argv)
+    if (args.check or args.list or args.export_pack or args.init_pack or args.validate_pack) and (
+            args.pack or args.overlay or args.fill_missing):
+        ap.error("检查、列举、导出或初始化命令不能与资源准备参数 --pack / --overlay / --fill-missing 混用")
+    if args.strict_original and not args.check:
+        ap.error("--strict-original 需要配合 --check")
+    if args.pck and (args.check or args.init_pack or args.validate_pack):
+        ap.error("--pck 仅用于读取原包，不能与 --check / --init-pack / --validate-pack 混用")
     try:
         if args.check:
             marker = verify_client(args.out, strict_original=args.strict_original)

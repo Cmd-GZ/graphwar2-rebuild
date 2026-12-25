@@ -18,14 +18,14 @@
 | **客户端运行时层** | `client/assets/`（开发端）与 `.gw2-build/client/assets/`（独立试玩端，均已 gitignore） | 最终供 Godot 4.7 加载的 `.ctex`/`.fontdata`/`button_font.res`/音频与完整性清单 | `re/tools/extract_assets.py`（`client/run.sh assets`）与 `re/tools/build_client.py`（`./build.sh` / `build.cmd`） |
 
 **两条路线共用统一底层：**
-- **路线 A（原版 2.0.60 直通）**：复用 `re/tools/pck_extract.py` 校验 `rsc/MANIFEST.tsv`（692 条 MD5 + SHA-256），原样直通 `.ctex`/`.fontdata`/`button_font.res` 并解码 10 个音频。不经过二次重编码，保持与原版 2.0.60 的逐帧 `0 px` 基线；未显式传入 `--also-dump-rsc` 时不会改动 `rsc/`。
+- **路线 A（原版 2.0.60 直通）** 先核对 PCK 内部的 MD5，再对照 `rsc/MANIFEST.tsv` 的 692 个路径、大小与 SHA-256。工具原样复制 `.ctex`、`.fontdata` 和 `button_font.res`，并解码 10 个音频。〔逐位〕完整性校验只覆盖这些资源及项目设置。帧差还受运行时和渲染器影响，需另行采样。仅显式传入 `--also-dump-rsc` 才写入 `rsc/`。
 - **路线 B（自定义资源包 / 叠加 / 占位模式）**：由 `re/tools/asset_pack.py` 校验槽位与文件头，通过本机 Godot 4.7 (`--headless --import`) 将创作者提供的标准图片与字体原生编译为 `.ctex` / `.fontdata` / `button_font.res`，并对音频做格式规范化，落盘到与路线 A 完全相同的路径。**无需手搓 `.ctex`/`.fontdata`/`.gdc`，无需修改 `src/*.rs` 或跟踪的 `client/*.import` 映射。**
 
 ---
 
 ## 2. `GW2 Asset Pack v1` 目录规范
 
-资源包可以是普通目录，也可以是 `.zip` 压缩包（允许单层顶层目录包装，加载时自动剥离，忽略 `__MACOSX/` 与点文件）：
+资源包可以是普通目录或 `.zip` 压缩包。ZIP 可多一层外包装目录。工具忽略 `__MACOSX/` 与点文件，跳过未识别的文件，拒绝重复路径、绝对路径和链接。单文件上限为 64 MiB，总计 512 MiB。
 
 ```text
 my-pack/                  # 或 my-pack.zip
@@ -51,9 +51,7 @@ my-pack/                  # 或 my-pack.zip
 │   ├── ComicRelief-Bold.ttf   # [必需] 主界面、按钮与标签粗体
 │   ├── EraserRegular.ttf      # [必需] 标题与粉笔手写风字体
 │   ├── button_font.ttf        # [可选] 单独覆写 button_font.res（默认复用 ComicRelief-Bold）
-│   ├── ComicRelief.ttf        # [可选] 原版遗留备用字体
-│   ├── CrayonLibre.ttf        # [可选] 原版遗留备用字体
-│   └── EraserDust.ttf         # [可选] 原版遗留备用字体
+│   └── ...                    # [可选] 备用字体见 §3.2
 └── sounds/               # 支持 .mp3 / .wav / .ogg
     ├── explosion.mp3          # [必需] 爆炸音效（.wav/.ogg 需本机 ffmpeg 自动转 .mp3）
     ├── squash.mp3             # [必需] 士兵阵亡音效
@@ -61,10 +59,7 @@ my-pack/                  # 或 my-pack.zip
     ├── pop.mp3                # [必需] 士兵出现音效
     ├── unpop.mp3              # [必需] 实体移除音效
     ├── humm.wav               # [必需] 轨迹持续嗡鸣（16-bit 单声道 16 kHz PCM WAV）
-    ├── tear.mp3               # [可选] 原版孤儿音频
-    ├── humm_2.wav             # [可选] 原版孤儿音频
-    ├── humm_b.wav             # [可选] 原版孤儿音频
-    └── shepard_2.wav          # [可选] 原版孤儿音频
+    └── ...                    # [可选] 其余 4 项见 §3.3
 ```
 
 ### 2.1 `pack.json` 结构
@@ -75,19 +70,20 @@ my-pack/                  # 或 my-pack.zip
   "name": "My GW2 Custom Pack",
   "version": "1.0.0",
   "author": "Author Name",
-  "license": "CC-BY-4.0",
+  "license": "Unspecified",
   "description": "Custom replacement art, fonts, and audio for Graphwar II."
 }
 ```
 
 - 若存在 `format` 字段，必须严格等于 `"gw2-asset-pack/v1"`。
+- `license` 记录创作者声明。初始化模板留为 `Unspecified`。分享前请逐项确认素材和字体的授权范围。
 - `--export-pack` 与 `--init-pack` 会额外写入 `slots` 参考索引（列出每个槽位的原版参考尺寸与 `required` 标记），仅供创作者查阅，运行时不要求手写。
 
 ---
 
 ## 3. 全量资源槽位分类与格式规则
 
-仓库中 `re/tools/asset_pack.py` 维护唯一槽位注册表，与 `client/` 下 144 份 `.import` 存根和 `client/button_font.tres.remap` 逐条对应〔观测〕：
+〔观测〕`re/tools/asset_pack.py` 的 142 个贴图槽位和两个必需字体对应 `client/` 下的 144 份 `.import` 存根。`client/button_font.tres.remap` 另指向派生资源 `button_font.res`。
 
 ### 3.1 贴图槽位（共 142 项：140 必需 + 2 可选）
 
@@ -101,7 +97,7 @@ my-pack/                  # 或 my-pack.zip
 | `faces/` 表情贴图 | 18 | `512 × 512`（`faces/no_face` 为 `128 × 128`） | 17 项必需（`faces/no_face` 应为透明）+ 1 项可选参考模板 `faces/reference` |
 | `hats/` 帽子与发型 | 28 | `512 × 512` | 28 项必需（`hats/no_hat` 应为透明） |
 
-> 创作者未提供 `faces/reference` 或 `skins/reference` 时，工具会自动补一张透明 `512 × 512` 贴图，确保 Godot 扫描 `client/**/*.svg.import` 时零告警。
+> 创作者未提供 `faces/reference` 或 `skins/reference` 时，工具会为相应的导入路径补一张透明 `512 × 512` 贴图。
 
 ### 3.2 字体槽位（共 6 项：2 必需 + 4 可选）
 
@@ -148,13 +144,15 @@ python3 re/tools/extract_assets.py --check --strict-original
 
 ### 4.2 创作者工具命令（导出参考包 / 初始化空白包 / 静态校验）
 
+`--export-pack` 和 `--init-pack` 只接受空目录、新目录或尚不存在的 ZIP 路径，避免覆盖原始安装包和已经编辑的素材。导出原版字体需要 Python 3.14 的 `compression.zstd`、`zstandard` 模块或 `zstd` 命令之一。
+
 ```bash
 # 从正版 2.0.60 导出一份标准 GW2 Asset Pack v1（纯本地参考模板，严禁再分发或提交入库）
 # 实测 142/142 原版 .ctex 为 GST2+WebP，5/5 原版 .fontdata 为 RSCC(Zstd) 内嵌原始 TTF〔观测〕
 python3 re/tools/extract_assets.py --pck /path/to/Graphwar.pck --export-pack /path/to/gw2-ref-pack
 python3 re/tools/extract_assets.py --pck /path/to/Graphwar.pck --export-pack /path/to/gw2-min.zip --required-only
 
-# 生成 100% 零版权素材的创作者脚手架（带精确尺寸的占位 SVG 与音频模板；加 --empty 只生成 pack.json）
+# 默认生成占位 SVG 与音频模板。加 --empty 只生成 pack.json 和 README.txt
 python3 re/tools/extract_assets.py --init-pack /path/to/my-starter-pack
 
 # 仅静态校验包结构、文件头与槽位完整性，不触发 Godot 编译（叠加包可加 --partial）
@@ -164,20 +162,13 @@ python3 re/tools/extract_assets.py --validate-pack /path/to/skin-patch --partial
 
 ### 4.3 独立试玩构建（`./build.sh` 与 `build.cmd`）
 
-`re/tools/build_client.py` 与上述路线完全共用核心逻辑，且能自动识别目录或含 `pack.json`/`textures/`/`fonts/`/`sounds/` 的 `.zip`：
+`re/tools/build_client.py` 可识别原版包、自定义目录和 ZIP。Windows 在命令行中将 `./build.sh` 换成 `build.cmd` 即可。
 
 ```bash
-# 路线 A：原版 2.0.60 构建
 ./build.sh /path/to/Graphwar.pck
-
-# 路线 B：直接传入自定义资源包目录或 .zip（自动识别，也可显式写 --pack）
 ./build.sh /path/to/my-pack.zip
 ./build.sh --pack /path/to/my-pack --fill-missing
-
-# 叠加模式：在原版之上叠加自定义皮肤/音效补丁
 ./build.sh /path/to/Graphwar.pck --overlay /path/to/my-overlay
-
-# 零原版素材占位构建
 ./build.sh --fill-missing --build-only
 ```
 
@@ -186,4 +177,6 @@ python3 re/tools/extract_assets.py --validate-pack /path/to/skin-patch --partial
 ## 5. 落盘完整性校验机制
 
 - **路线 A 产物**：保持原有严格 2.0.60 校验（`MANIFEST.tsv` 148 项、`AUDIO_MANIFEST.tsv` 10 项、`original_project_settings.json` 各自锁定原版 SHA-256，不写 `ASSET_PACK.json`）。
-- **路线 B / `--overlay` / `--fill-missing` 产物**：额外写入 `ASSET_PACK.json`（`format = "gw2-asset-pack-staged/v1"`），记录两份清单与项目设置的 SHA-256 及来源模式。`verify_client()` 会校验清单与每个落盘文件的大小及 SHA-256、核对全部必需槽位齐全、并复检 `sounds/humm.wav` 的 `16-bit mono 16 kHz PCM` 格式；调用 `--strict-original` 时一律拒绝自定义包。
+- **路线 B、`--overlay` 和 `--fill-missing`** 另写 `ASSET_PACK.json`（`format = "gw2-asset-pack-staged/v1"`）。复用本地缓存前，`verify_client()` 会核对两份清单和项目设置摘要、槽位名称和计数、各文件的大小、SHA-256 和文件头，以及 `sounds/humm.wav` 的 `16-bit mono 16 kHz PCM` 格式。重复行和额外路径会使校验失败。只有全部通过后才复制清单内的文件和元数据。
+
+自定义摘要由本地工具生成，可检测文件损坏，不能证明来源。`--check --strict-original` 按路线 A 的固定摘要核对内容。`--validate-pack` 只检查输入包，实际导入与主场景加载仍须通过构建验证。

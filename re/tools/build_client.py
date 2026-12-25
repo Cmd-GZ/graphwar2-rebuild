@@ -189,7 +189,7 @@ def build(args):
         else:
             if source is None:
                 print("[1/4] 使用已校验的本地资源")
-                verify_client(CLIENT / "assets", copy_to=stage / "assets")
+                use_custom = verify_client(CLIENT / "assets", copy_to=stage / "assets") is not None
             else:
                 print(f"[1/4] 读取并校验 {source}")
                 prepare_assets(source, stage / "assets", also_dump_rsc=also_dump_rsc)

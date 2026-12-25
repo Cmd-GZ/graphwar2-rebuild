@@ -114,9 +114,10 @@ def verify_client(directory, copy_to=None, strict_original=False):
     if not strict_original and marker.is_file():
         import asset_pack
         return asset_pack.verify_staged_pack(directory, copy_to=copy_to)
+    sounds = output_file(directory, "sounds")
+    sounds_copy = None if copy_to is None else output_file(copy_to, "sounds")
     check_assets(directory, GRAPHICS, copy_to)
-    sounds = None if copy_to is None else Path(copy_to) / "sounds"
-    check_assets(Path(directory) / "sounds", SOUNDS, sounds)
+    check_assets(sounds, SOUNDS, sounds_copy)
     settings = output_file(directory, SETTINGS).read_text(encoding="utf-8")
     if sha(settings.encode("utf-8")) != SETTINGS_SHA:
         raise PackError(f"{SETTINGS} 与 2.0.60 不匹配")

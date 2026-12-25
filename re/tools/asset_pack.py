@@ -11,22 +11,23 @@ provides Route B (custom GW2 Asset Pack v1), `--overlay`, `--fill-missing`,
 """
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import hashlib
 import json
 import math
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import stat
 import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import wave
 import zipfile
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from pck_extract import DEFAULT_PCK, ROOT, PackError, output_file, read_entry, safe_name
+from pck_extract import ROOT, PackError, output_file, read_entry, safe_name
 
 PACK_FORMAT = "gw2-asset-pack/v1"
 STAGED_FORMAT = "gw2-asset-pack-staged/v1"
@@ -36,6 +37,8 @@ STAGED_MARKER_NAME = "ASSET_PACK.json"
 TEXTURE_EXTS = (".svg", ".png", ".webp")
 FONT_EXTS = (".ttf", ".otf")
 AUDIO_EXTS = (".mp3", ".wav", ".ogg")
+MAX_FILE_BYTES = 64 * 1024 * 1024
+MAX_PACK_BYTES = 512 * 1024 * 1024
 
 # ------------------------------------------------------------------ Canonical Slot Catalog
 # Exact 142 texture slots matching tracked `client/**/*.svg.import`, with 2.0.60 reference
@@ -276,7 +279,7 @@ def _sha256(data):
 
 
 def default_custom_project_settings():
-    """Minimal non-copyright runtime metadata matching client expectations."""
+    """Minimal runtime metadata matching client expectations."""
     return {
         "application/boot_splash/bg_color": [0.054902, 0.145098, 0.109804, 1.0],
         "application/boot_splash/show_image": False,
@@ -357,53 +360,81 @@ def is_asset_pack_source(path):
     return False
 
 
+def _raw_slot(rel):
+    kind, _, sub = rel.partition("/")
+    stem, ext = _split_stem_ext(sub)
+    if ((kind == "textures" and stem in TEXTURE_SLOTS and ext in TEXTURE_EXTS)
+            or (kind == "fonts" and stem in FONT_SLOTS and ext in FONT_EXTS)
+            or (kind == "sounds" and stem in AUDIO_SLOTS and ext in AUDIO_EXTS)):
+        return kind, stem, ext
+    return None
+
+
 def _load_raw_pack_files(path):
     p = Path(path)
     if not p.exists():
         raise PackError(f"资源包路径不存在：{p}")
+    seen = set()
+    total_bytes = 0
+
+    def check_member(rel, size):
+        nonlocal total_bytes
+        safe_name(rel)
+        if rel.casefold() in seen:
+            raise PackError(f"资源包存在重复路径：{rel}")
+        seen.add(rel.casefold())
+        if size > MAX_FILE_BYTES:
+            raise PackError(f"资源包条目过大（>64 MB）：{rel}")
+        total_bytes += size
+        if total_bytes > MAX_PACK_BYTES:
+            raise PackError("资源包总大小超过 512 MB 上限")
+
+    # Unknown files count as warnings, but their contents are never needed.
+    def wanted(rel):
+        return rel == PACK_MANIFEST_NAME or _raw_slot(rel) is not None
+
     raw = {}
     if p.is_dir():
         base = p.resolve()
         for root_dir, dirnames, filenames in os.walk(base):
             dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "__MACOSX")
+            for name in dirnames:
+                folder = Path(root_dir) / name
+                if folder.is_symlink() or folder.resolve() != folder:
+                    raise PackError(f"资源包包含目录链接：{folder.relative_to(base)}")
             for fname in sorted(filenames):
                 full = Path(root_dir) / fname
                 rel = full.relative_to(base).as_posix()
                 parts = PurePosixPath(rel).parts
                 if _ignore_member(parts):
                     continue
-                if full.is_symlink() or not full.resolve().is_relative_to(base):
-                    raise PackError(f"资源包包含越界符号链接：{rel}")
-                safe_name(rel)
-                raw[rel] = full.read_bytes()
+                if full.is_symlink() or not full.is_file() or not full.resolve().is_relative_to(base):
+                    raise PackError(f"资源包包含链接或非常规文件：{rel}")
+                check_member(rel, full.stat().st_size)
+                raw[rel] = full.read_bytes() if wanted(rel) else None
         return raw
     if p.suffix.lower() != ".zip":
         raise PackError(f"资源包必须是目录或 .zip 归档：{p}")
     try:
         with zipfile.ZipFile(p) as zf:
             members = {}
-            total_bytes = 0
             for info in zf.infolist():
                 if info.is_dir():
                     continue
                 if info.flag_bits & 1:
                     raise PackError(f"不支持加密的资源包 ZIP：{p}")
-                rel = info.filename.replace("\\", "/").lstrip("/")
+                rel = info.filename.replace("\\", "/")
                 parts = PurePosixPath(rel).parts
                 if _ignore_member(parts):
                     continue
-                safe_name(rel)
-                if info.file_size > 64 * 1024 * 1024:
-                    raise PackError(f"资源包条目过大（>64 MB）：{rel}")
-                total_bytes += info.file_size
-                if total_bytes > 512 * 1024 * 1024:
-                    raise PackError("资源包解压总大小超过 512 MB 上限")
-                if rel.casefold() in {k.casefold() for k in members}:
-                    raise PackError(f"资源包 ZIP 存在重复路径：{rel}")
-                members[rel] = zf.read(info)
-    except (zipfile.BadZipFile, NotImplementedError) as err:
+                if stat.S_ISLNK(info.external_attr >> 16):
+                    raise PackError(f"资源包 ZIP 包含符号链接：{rel}")
+                check_member(rel, info.file_size)
+                members[rel] = info
+            return {rel: zf.read(info) if wanted(rel) else None
+                    for rel, info in _strip_single_zip_root(members).items()}
+    except (zipfile.BadZipFile, NotImplementedError, zlib.error) as err:
         raise PackError(f"无法读取资源包 ZIP：{err}") from err
-    return _strip_single_zip_root(members)
 
 
 def _split_stem_ext(rel):
@@ -432,47 +463,15 @@ def read_pack(path):
     for rel, blob in sorted(raw.items()):
         if rel in (PACK_MANIFEST_NAME, "README.txt", "README.md", "LICENSE", "LICENSE.txt"):
             continue
-        if rel.startswith("textures/"):
-            sub = rel[len("textures/"):]
-            stem, ext = _split_stem_ext(sub)
-            if ext not in TEXTURE_EXTS:
-                pack.unknown.append(rel)
-                continue
-            if stem in pack.textures:
-                prev = pack.textures[stem][1]
-                raise PackError(f"同一贴图槽位存在多个文件：{prev} 与 {rel}")
-            if stem not in TEXTURE_SLOTS:
-                pack.unknown.append(rel)
-                continue
-            pack.textures[stem] = (ext, rel, blob)
-        elif rel.startswith("fonts/"):
-            sub = rel[len("fonts/"):]
-            stem, ext = _split_stem_ext(sub)
-            if ext not in FONT_EXTS:
-                pack.unknown.append(rel)
-                continue
-            if stem in pack.fonts:
-                prev = pack.fonts[stem][1]
-                raise PackError(f"同一字体槽位存在多个文件：{prev} 与 {rel}")
-            if stem not in FONT_SLOTS:
-                pack.unknown.append(rel)
-                continue
-            pack.fonts[stem] = (ext, rel, blob)
-        elif rel.startswith("sounds/"):
-            sub = rel[len("sounds/"):]
-            stem, ext = _split_stem_ext(sub)
-            if ext not in AUDIO_EXTS:
-                pack.unknown.append(rel)
-                continue
-            if stem in pack.sounds:
-                prev = pack.sounds[stem][1]
-                raise PackError(f"同一音频槽位存在多个文件：{prev} 与 {rel}")
-            if stem not in AUDIO_SLOTS:
-                pack.unknown.append(rel)
-                continue
-            pack.sounds[stem] = (ext, rel, blob)
-        else:
+        slot = _raw_slot(rel)
+        if slot is None:
             pack.unknown.append(rel)
+            continue
+        kind, stem, ext = slot
+        group = getattr(pack, kind)
+        if stem in group:
+            raise PackError(f"同一槽位存在多个文件：{group[stem][1]} 与 {rel}")
+        group[stem] = (ext, rel, blob)
     return pack
 
 
@@ -496,6 +495,8 @@ def _validate_texture_blob(ext, blob, rel):
 
 
 def _validate_font_blob(ext, blob, rel):
+    if ext not in FONT_EXTS:
+        raise PackError(f"字体文件须为 TTF 或 OTF：{rel}")
     if len(blob) < 12:
         raise PackError(f"字体文件过小：{rel}")
     magic = blob[:4]
@@ -519,7 +520,7 @@ def _validate_audio_blob(ext, blob, rel):
         raise PackError(f"不支持的音频扩展名 {ext}：{rel}")
 
 
-def parse_wav_chunks(blob):
+def parse_wav_chunks(blob, *, for_hound=False):
     """Parse RIFF/WAVE chunks -> (fmt_tag, channels, sample_rate, bits_per_sample, data_bytes)."""
     if len(blob) < 44 or blob[:4] != b"RIFF" or blob[8:12] != b"WAVE":
         raise PackError("不是有效的 RIFF/WAVE 文件")
@@ -534,34 +535,48 @@ def parse_wav_chunks(blob):
             raise PackError(f"WAV 块 {cid!r} 长度越界")
         chunk = blob[pos:pos + csz]
         pos += csz + (csz & 1)
-        if cid == b"fmt " and csz >= 16:
+        if cid == b"fmt ":
+            if csz < 16 or (for_hound and csz not in (16, 18, 40)):
+                raise PackError("WAV fmt 块长度无效")
             fmt = struct.unpack_from("<HHIIHH", chunk, 0)
         elif cid == b"data":
             pcm = chunk
+            break  # The player reads only the first data chunk.
+        elif for_hound and (csz & 1 or (cid == b"fact" and csz != 4)):
+            raise PackError("WAV 附加块需要重新封装")
     if fmt is None or pcm is None:
         raise PackError("WAV 缺少 fmt 或 data 块")
-    fmt_tag, channels, sample_rate, _byte_rate, _block_align, bits = fmt
+    fmt_tag, channels, sample_rate, byte_rate, block_align, bits = fmt
+    if fmt_tag == 1 and (not channels or not sample_rate or not bits
+                         or block_align != channels * ((bits + 7) // 8)
+                         or byte_rate != sample_rate * block_align
+                         or not pcm or len(pcm) % block_align):
+        raise PackError("WAV PCM 块对齐、字节率或数据长度无效")
     return fmt_tag, channels, sample_rate, bits, pcm
 
 
 def validate_humm_wav(blob):
     """Verify strict Graphwar II `humm.wav` requirement: 16-bit signed mono 16 kHz PCM."""
-    fmt_tag, channels, sample_rate, bits, pcm = parse_wav_chunks(blob)
+    fmt_tag, channels, sample_rate, bits, pcm = parse_wav_chunks(blob, for_hound=True)
     if fmt_tag != 1 or channels != 1 or sample_rate != 16000 or bits != 16:
         raise PackError(
             f"sounds/humm.wav 必须是 16-bit 单声道 16000 Hz PCM WAV"
             f"（实测 format={fmt_tag}, ch={channels}, rate={sample_rate}, bits={bits}）"
         )
-    if len(pcm) < 2 or len(pcm) % 2 != 0:
-        raise PackError(f"sounds/humm.wav 的 PCM 字节长度无效：{len(pcm)}")
 
 
-def _encode_pcm16_wav(samples, sample_rate=16000):
-    pcm = struct.pack(f"<{len(samples)}h", *samples)
+def _pcm16_wav(pcm, sample_rate=16000):
     hdr = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
     hdr += b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, sample_rate, sample_rate * 2, 2, 16)
     hdr += b"data" + struct.pack("<I", len(pcm))
     return hdr + pcm
+
+
+def _resampled_length(n_frames, sample_rate):
+    out_len = max(1, round(n_frames * 16000 / sample_rate))
+    if 44 + out_len * 2 > MAX_FILE_BYTES:
+        raise PackError("重采样后的 humm.wav 将超过 64 MB 上限")
+    return out_len
 
 
 def _pcm_to_mono_16k(channels, sample_rate, bits, pcm):
@@ -573,8 +588,10 @@ def _pcm_to_mono_16k(channels, sample_rate, bits, pcm):
     if bits not in (8, 16, 24, 32) or frame_size == 0 or len(pcm) < frame_size:
         raise PackError(f"不支持的 PCM 位深 {bits}-bit 或空音频")
     n_frames = len(pcm) // frame_size
-    mono = []
-    for i in range(n_frames):
+    out_len = _resampled_length(n_frames, sample_rate)
+
+    @lru_cache(maxsize=2)
+    def mono(i):
         base = i * frame_size
         acc = 0.0
         for ch in range(channels):
@@ -592,27 +609,19 @@ def _pcm_to_mono_16k(channels, sample_rate, bits, pcm):
             else:
                 s = struct.unpack_from("<i", pcm, off)[0] / 2147483648.0
             acc += s
-        mono.append(acc / channels)
+        return acc / channels
 
-    target_rate = 16000
-    if sample_rate == target_rate:
-        resampled = mono
-    else:
-        out_len = max(1, int(round(len(mono) * target_rate / sample_rate)))
-        ratio = sample_rate / target_rate
-        last = len(mono) - 1
-        resampled = []
-        for idx in range(out_len):
-            src_pos = idx * ratio
-            i0 = int(src_pos)
-            if i0 >= last:
-                resampled.append(mono[last])
-            else:
-                frac = src_pos - i0
-                resampled.append(mono[i0] * (1.0 - frac) + mono[i0 + 1] * frac)
-
-    int16_samples = [max(-32768, min(32767, int(round(v * 32767.0)))) for v in resampled]
-    return _encode_pcm16_wav(int16_samples, target_rate)
+    ratio = sample_rate / 16000
+    out = bytearray(out_len * 2)
+    for idx in range(out_len):
+        pos = idx * ratio
+        i = min(int(pos), n_frames - 1)
+        v = mono(i)
+        if i < n_frames - 1:
+            frac = pos - i
+            v = v * (1.0 - frac) + mono(i + 1) * frac
+        struct.pack_into("<h", out, idx * 2, max(-32768, min(32767, round(v * 32767.0))))
+    return _pcm16_wav(out)
 
 
 def _run_ffmpeg_convert(blob, src_ext, out_ext, extra_args):
@@ -623,10 +632,16 @@ def _run_ffmpeg_convert(blob, src_ext, out_ext, extra_args):
         inp = Path(td) / f"in{src_ext}"
         out = Path(td) / f"out{out_ext}"
         inp.write_bytes(blob)
-        cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", str(inp), *extra_args, str(out)]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        cmd = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-f", src_ext[1:],
+               "-i", str(inp), "-vn", *extra_args, "-fs", str(MAX_FILE_BYTES + 1), str(out)]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        except subprocess.TimeoutExpired as err:
+            raise PackError("ffmpeg 转码超时") from err
         if proc.returncode != 0 or not out.is_file():
             raise PackError(f"ffmpeg 转码失败（{src_ext} -> {out_ext}）：{proc.stderr.strip()}")
+        if out.stat().st_size > MAX_FILE_BYTES:
+            raise PackError("ffmpeg 转码后文件超过 64 MB 上限")
         return out.read_bytes()
 
 
@@ -640,6 +655,8 @@ def normalize_humm_wav(blob, ext, rel="sounds/humm"):
         except PackError:
             pass
         fmt_tag, channels, sample_rate, bits, pcm = parse_wav_chunks(blob)
+        if (fmt_tag, channels, sample_rate, bits) == (1, 1, 16000, 16):
+            return _pcm16_wav(pcm)
         if fmt_tag == 1 and bits in (8, 16, 24, 32):
             converted = _pcm_to_mono_16k(channels, sample_rate, bits, pcm)
             validate_humm_wav(converted)
@@ -698,7 +715,9 @@ def validate_pack(path, partial=False):
         try:
             _validate_audio_blob(ext, blob, rel)
             if stem == "humm" and ext == ".wav":
-                fmt_tag, ch, rate, bits, _ = parse_wav_chunks(blob)
+                fmt_tag, ch, rate, bits, pcm = parse_wav_chunks(blob)
+                if fmt_tag == 1 and bits in (8, 16, 24, 32):
+                    _resampled_length(len(pcm) // (ch * (bits // 8)), rate)
                 if (fmt_tag, ch, rate, bits) != (1, 1, 16000, 16):
                     warnings.append(
                         f"{rel} 当前为 {bits}-bit {ch}ch {rate} Hz（构建时将自动重采样为 16-bit mono 16 kHz PCM）"
@@ -923,7 +942,7 @@ def _short_label(slot):
 
 
 def make_placeholder_svg(slot):
-    """Generate a clean, copyright-free SVG placeholder at exact canonical dimensions."""
+    """Generate an SVG placeholder at the reference dimensions."""
     info = TEXTURE_SLOTS[slot]
     w, h = info["width"], info["height"]
     if info["transparent"]:
@@ -998,7 +1017,7 @@ def make_placeholder_humm_wav():
     rate = 16000
     n = rate // 2
     samples = [int(round(math.sin(2.0 * math.pi * 220.0 * i / rate) * 600)) for i in range(n)]
-    return _encode_pcm16_wav(samples, rate)
+    return _pcm16_wav(struct.pack(f"<{len(samples)}h", *samples), rate)
 
 
 def find_system_font(explicit=None, bold=False):
@@ -1059,23 +1078,26 @@ def find_system_font(explicit=None, bold=False):
 
 def _write_pack_archive_or_dir(dest, files_map):
     dest = Path(dest)
+    if dest.is_symlink() or (dest.exists() and (
+            dest.suffix.lower() == ".zip" or not dest.is_dir() or any(dest.iterdir()))):
+        raise PackError(f"目标已存在，请指定新的 ZIP 或空目录：{dest}")
     if dest.suffix.lower() == ".zip":
         dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(".zip.tmp")
+        stream = dest.open("xb")
         try:
-            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            with stream, zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                 for rel, data in sorted(files_map.items()):
                     zf.writestr(rel, data)
-            tmp.replace(dest)
-        finally:
-            if tmp.exists():
-                tmp.unlink()
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
     else:
         dest.mkdir(parents=True, exist_ok=True)
         for rel, data in sorted(files_map.items()):
             target = output_file(dest, rel)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            with target.open("xb") as stream:
+                stream.write(data)
 
 
 def _slot_catalog_json(required_only=False):
@@ -1156,7 +1178,7 @@ def export_original_as_pack(source, dest, required_only=False):
 
 
 def init_starter_pack(dest, empty=False, include_optional=False, fallback_font=None):
-    """Create a 100% copyright-free starter GW2 Asset Pack v1 scaffold."""
+    """Create a starter GW2 Asset Pack v1 with optional user-supplied fonts."""
     files = {}
     tex_count = font_count = sound_count = 0
 
@@ -1187,7 +1209,7 @@ def init_starter_pack(dest, empty=False, include_optional=False, fallback_font=N
         "name": "My GW2 Custom Asset Pack",
         "version": "0.1.0",
         "author": "Your Name",
-        "license": "CC-BY-4.0",
+        "license": "Unspecified",
         "description": "Custom replacement assets for Graphwar II (GW2 Asset Pack v1).",
         "slots": _slot_catalog_json(required_only=not include_optional),
     }
@@ -1195,6 +1217,7 @@ def init_starter_pack(dest, empty=False, include_optional=False, fallback_font=N
     files["README.txt"] = (
         "GW2 Asset Pack v1 Starter Scaffold\n"
         "==================================\n\n"
+        "Check the terms of each asset, including any fonts, before sharing your pack.\n\n"
         "Directories:\n"
         "  textures/  Replace .svg templates with .svg, .png, or .webp images (keep slot names).\n"
         "  fonts/     Place ComicRelief-Bold.ttf (or .otf) and EraserRegular.ttf (or .otf).\n"
@@ -1341,30 +1364,34 @@ def _build_manifest_text(files, graphics=True):
     header = "# source\tfile\tbytes\tsha256\n" if graphics else "# file\tsource\tbytes\tsha256\n"
     lines = [header]
     for filename, (source, data) in sorted(files.items()):
+        if "\t" in source or source.splitlines() != [source]:
+            raise PackError(f"资源来源名称包含分隔符：{source!r}")
         pair = (source, filename) if graphics else (filename, source)
         lines.append("\t".join((*pair, str(len(data)), _sha256(data))) + "\n")
     return "".join(lines)
 
 
-def _clean_stale_staged_files(directory, keep_graphics, keep_sounds):
-    """Remove stale asset files from an earlier pack so switching packs leaves no orphans."""
-    base = Path(directory)
-    if not base.exists():
-        return
-    for name in list(TEXTURE_SLOTS) + list(FONT_SLOTS):
-        staged = TEXTURE_SLOTS[name]["staged"] if name in TEXTURE_SLOTS else FONT_SLOTS[name]["staged"]
-        if staged not in keep_graphics:
-            p = base / staged
-            if p.is_file():
-                p.unlink()
-    sounds_dir = base / "sounds"
-    if sounds_dir.is_dir():
-        for info in AUDIO_SLOTS.values():
-            staged = info["staged"]
-            if staged not in keep_sounds:
-                p = sounds_dir / staged
-                if p.is_file():
-                    p.unlink()
+_TEXTURES = frozenset(v["staged"] for v in TEXTURE_SLOTS.values())
+_FONTS = frozenset(v["staged"] for v in FONT_SLOTS.values())
+_AUDIO = frozenset(v["staged"] for v in AUDIO_SLOTS.values())
+
+
+def _write_staged_files(directory, files):
+    """Check every destination relative to the same root before writing or removing anything."""
+    if Path(directory).is_symlink():
+        raise PackError(f"资源输出目录不能是链接：{directory}")
+    slots = _TEXTURES | _FONTS | {"sounds/" + name for name in _AUDIO}
+    paths = {name: output_file(directory, name) for name in slots | files.keys()}
+    for path in paths.values():
+        if path.exists() and (not path.is_file() or path.stat().st_nlink > 1):
+            raise PackError(f"资源输出路径不是独立的普通文件：{path}")
+    if paths["MANIFEST.tsv"].is_file():
+        for name in slots - files.keys():
+            paths[name].unlink(missing_ok=True)
+    for name, data in files.items():
+        path = paths[name]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
 
 
 def stage_asset_pack(
@@ -1390,6 +1417,9 @@ def stage_asset_pack(
 
     if pck_source is not None and pack_source is not None:
         raise PackError("--pck 与 --pack 不能同时指定；请在 --pck 上使用 --overlay")
+    for source in (pack_source, *overlays):
+        if source is not None and Path(source).resolve() == Path(directory).resolve():
+            raise PackError(f"请将资源输出目录与输入包分开：{directory}")
 
     passthrough_tex = {}    # stem -> (source_label, ctex_bytes)
     passthrough_fonts = {}  # stem -> (source_label, fontdata_bytes)
@@ -1516,30 +1546,11 @@ def stage_asset_pack(
         raise PackError("无法确定 button_font.res 来源")
 
     # 8. Write files, manifests, settings, and ASSET_PACK.json
-    out_dir = Path(directory)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    _clean_stale_staged_files(out_dir, graphics_out, sounds_out)
-
-    for rel, (_src, data) in graphics_out.items():
-        dest = output_file(out_dir, rel)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
     g_manifest = _build_manifest_text(graphics_out, graphics=True).encode("utf-8")
-    output_file(out_dir, "MANIFEST.tsv").write_bytes(g_manifest)
-
-    sounds_dir = out_dir / "sounds"
-    sounds_dir.mkdir(parents=True, exist_ok=True)
-    for rel, (_src, data) in sounds_out.items():
-        dest = output_file(sounds_dir, rel)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
     a_manifest = _build_manifest_text(sounds_out, graphics=False).encode("utf-8")
-    output_file(sounds_dir, "AUDIO_MANIFEST.tsv").write_bytes(a_manifest)
-
     settings_bytes = (json.dumps(settings, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    output_file(out_dir, SETTINGS).write_bytes(settings_bytes)
 
-    mode = "overlay" if (pck_source and overlays) else ("custom" if pack_source else "placeholder")
+    mode = "overlay" if pck_source else ("custom" if pack_source else "placeholder")
     marker = {
         "format": STAGED_FORMAT,
         "mode": mode,
@@ -1558,10 +1569,15 @@ def stage_asset_pack(
             "placeholders": placeholder_count,
         },
     }
-    output_file(out_dir, STAGED_MARKER_NAME).write_bytes(
-        (json.dumps(marker, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    )
-    verify_staged_pack(out_dir)
+    _write_staged_files(directory, {
+        **{name: data for name, (_, data) in graphics_out.items()},
+        **{"sounds/" + name: data for name, (_, data) in sounds_out.items()},
+        "MANIFEST.tsv": g_manifest,
+        "sounds/AUDIO_MANIFEST.tsv": a_manifest,
+        SETTINGS: settings_bytes,
+        STAGED_MARKER_NAME: (json.dumps(marker, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+    })
+    verify_staged_pack(directory)
     return marker
 
 
@@ -1586,82 +1602,102 @@ def _apply_pack_layer(pack, raw_tex, raw_fonts, sounds_out, passthrough_tex, pas
         sounds_out[info["staged"]] = (prefix + rel, final)
 
 
-def _check_manifest_rows(directory, manifest_name, index, expected_sha, copy_to=None):
-    manifest_bytes = output_file(directory, manifest_name).read_bytes()
-    if _sha256(manifest_bytes) != expected_sha:
+def _staged_bytes(directory, name):
+    path = output_file(directory, name)
+    if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+        raise PackError(f"资源文件缺失或过大：{path}")
+    return path.read_bytes()
+
+
+def _check_manifest_rows(directory, files, *, graphics, expected_sha):
+    prefix = "" if graphics else "sounds/"
+    manifest_name = "MANIFEST.tsv" if graphics else "sounds/AUDIO_MANIFEST.tsv"
+    allowed = _TEXTURES | _FONTS if graphics else _AUDIO
+    manifest = _staged_bytes(directory, manifest_name)
+    if _sha256(manifest) != expected_sha:
         raise PackError(f"{manifest_name} 摘要与 {STAGED_MARKER_NAME} 不匹配")
-    lines = manifest_bytes.decode("utf-8").splitlines()
-    if not lines or not lines[0].startswith("# "):
+    lines = manifest.decode("utf-8").splitlines()
+    if not lines or lines[0] != _build_manifest_text({}, graphics).rstrip("\n"):
         raise PackError(f"{manifest_name} 格式无效")
-    present = set()
+    files[manifest_name] = manifest
+    present = {}
+    total_bytes = sum(map(len, files.values()))
     for line in lines[1:]:
         row = line.split("\t")
         if len(row) != 4:
             raise PackError(f"{manifest_name} 行格式无效：{line!r}")
-        rel = row[index]
-        dest = output_file(directory, rel)
-        if not dest.is_file():
-            raise PackError(f"缺少资源文件：{dest}")
-        data = dest.read_bytes()
-        if len(data) != int(row[2]) or _sha256(data) != row[3]:
-            raise PackError(f"资源大小或 SHA-256 校验失败：{dest}")
-        present.add(rel)
-        if copy_to is not None:
-            out = output_file(copy_to, rel)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(dest, out)
-    if copy_to is not None:
-        out_manifest = output_file(copy_to, manifest_name)
-        out_manifest.parent.mkdir(parents=True, exist_ok=True)
-        out_manifest.write_bytes(manifest_bytes)
+        source, rel = row[:2] if graphics else row[1::-1]
+        if rel not in allowed or rel in present:
+            raise PackError(f"{manifest_name} 包含未知或重复槽位：{rel!r}")
+        data = _staged_bytes(directory, prefix + rel)
+        if str(len(data)) != row[2] or _sha256(data) != row[3]:
+            raise PackError(f"资源大小或 SHA-256 校验失败：{rel}")
+        if not graphics:
+            _validate_audio_blob(Path(rel).suffix, data, rel)
+            if rel == "humm.wav":
+                validate_humm_wav(data)
+        elif (rel in _TEXTURES and data[:4] != b"GST2") or (rel in _FONTS and data[:4] not in (b"RSCC", b"RSRC")):
+            raise PackError(f"Godot 资源文件头无效：{rel}")
+        present[rel] = source
+        files[prefix + rel] = data
+        total_bytes += len(data)
+        if total_bytes > MAX_PACK_BYTES:
+            raise PackError("资源包总大小超过 512 MB 上限")
     return present
 
 
 def verify_staged_pack(directory, copy_to=None):
-    """Verify a staged custom/overlay/placeholder asset directory via ASSET_PACK.json."""
+    """Check all slots and metadata before copying a cached custom build."""
     from client_assets import SETTINGS
 
-    marker_path = output_file(directory, STAGED_MARKER_NAME)
-    if not marker_path.is_file():
-        raise PackError(f"缺少 {STAGED_MARKER_NAME}")
-    marker_bytes = marker_path.read_bytes()
+    marker_bytes = _staged_bytes(directory, STAGED_MARKER_NAME)
     try:
         marker = json.loads(marker_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as err:
         raise PackError(f"{STAGED_MARKER_NAME} 解析失败：{err}") from err
-    if not isinstance(marker, dict) or marker.get("format") != STAGED_FORMAT:
-        raise PackError(f"不支持的 {STAGED_MARKER_NAME} 格式：{marker.get('format')!r}")
+    if (not isinstance(marker, dict) or marker.get("format") != STAGED_FORMAT
+            or marker.get("mode") not in ("custom", "placeholder", "overlay")):
+        raise PackError(f"不支持的 {STAGED_MARKER_NAME} 格式或模式")
 
-    g_present = _check_manifest_rows(
-        directory, "MANIFEST.tsv", 1, marker.get("graphics_manifest_sha256"), copy_to=copy_to
-    )
-    sounds_copy = None if copy_to is None else Path(copy_to) / "sounds"
-    a_present = _check_manifest_rows(
-        Path(directory) / "sounds", "AUDIO_MANIFEST.tsv", 0,
-        marker.get("audio_manifest_sha256"), copy_to=sounds_copy,
-    )
-
-    required_graphics = (
-        {v["staged"] for v in TEXTURE_SLOTS.values()}
-        | {FONT_SLOTS[k]["staged"] for k in REQUIRED_FONT_SLOTS}
-        | {"button_font.res"}
-    )
-    missing_g = sorted(required_graphics - g_present)
+    files = {}
+    graphics = _check_manifest_rows(directory, files, graphics=True, expected_sha=marker.get("graphics_manifest_sha256"))
+    sounds = _check_manifest_rows(directory, files, graphics=False, expected_sha=marker.get("audio_manifest_sha256"))
+    missing_g = sorted((_TEXTURES | {FONT_SLOTS[k]["staged"] for k in REQUIRED_FONT_SLOTS}
+                        | {"button_font.res"}) - graphics.keys())
     if missing_g:
         raise PackError(f"自定义资源目录缺少必需图形/字体：{', '.join(missing_g[:5])}")
-
-    required_sounds = {AUDIO_SLOTS[k]["staged"] for k in REQUIRED_AUDIO_SLOTS}
-    missing_a = sorted(required_sounds - a_present)
+    missing_a = sorted({AUDIO_SLOTS[k]["staged"] for k in REQUIRED_AUDIO_SLOTS} - sounds.keys())
     if missing_a:
         raise PackError(f"自定义资源目录缺少必需音频：{', '.join(missing_a)}")
 
-    validate_humm_wav(output_file(Path(directory) / "sounds", "humm.wav").read_bytes())
+    # The two optional reference textures and derived button_font.res do not
+    # count towards the number of missing required slots filled by the tool.
+    required = ({TEXTURE_SLOTS[k]["staged"] for k in REQUIRED_TEXTURE_SLOTS}
+                | {FONT_SLOTS[k]["staged"] for k in REQUIRED_FONT_SLOTS}
+                | {AUDIO_SLOTS[k]["staged"] for k in REQUIRED_AUDIO_SLOTS})
+    sources = {**graphics, **sounds}
+    counts = marker.get("counts")
+    expected = {
+        "textures": len(_TEXTURES),
+        "fonts": len(_FONTS & graphics.keys()) - 1,
+        "resources": 1,
+        "sounds": len(sounds),
+        "placeholders": sum(sources[k].startswith("placeholder:") for k in required),
+    }
+    if not isinstance(counts, dict) or any(
+            type(counts.get(k)) is not int or counts[k] != v for k, v in expected.items()):
+        raise PackError(f"{STAGED_MARKER_NAME} 的 counts 与清单不匹配")
 
-    settings_bytes = output_file(directory, SETTINGS).read_bytes()
+    settings_bytes = _staged_bytes(directory, SETTINGS)
     if _sha256(settings_bytes) != marker.get("settings_sha256"):
         raise PackError(f"{SETTINGS} 摘要与 {STAGED_MARKER_NAME} 不匹配")
+    settings = json.loads(settings_bytes.decode("utf-8"))
+    if (not isinstance(settings, dict) or settings.get("application/config/name") != "Graphwar"
+            or settings.get("application/config/version") != "2.0.60"):
+        raise PackError(f"{SETTINGS} 中的项目名称或版本不匹配")
 
     if copy_to is not None:
-        output_file(copy_to, SETTINGS).write_bytes(settings_bytes)
-        output_file(copy_to, STAGED_MARKER_NAME).write_bytes(marker_bytes)
+        files[SETTINGS] = settings_bytes
+        files[STAGED_MARKER_NAME] = marker_bytes
+        _write_staged_files(copy_to, files)
     return marker
