@@ -48,7 +48,7 @@ def configuration(case: int, popup: bool) -> dict:
     require(not popup or case == 4, "only the two-kill case reaches ending")
     if case == 4:
         return dict(CONFIG, first_exit_screen="EndGamePopUp" if popup else "GameSetup")
-    return CONFIG
+    return dict(CONFIG, wait_for_bot_handoff=True)
 
 
 def play(stage: Path, client: Path, target: str, case: int, wire_only: bool, *, popup=False) -> dict:
@@ -121,6 +121,14 @@ def shot(events: list) -> dict:
                 endpoints=points, deaths=hits, effects=[e["effect_id"] for e in effects])
 
 
+def check_handoff(events):
+    # Do not accept two identical but truncated captures as a full first turn.
+    states = [v["game_state"] for k, v in events if k == "GameStateInfo"]
+    turns = [v["player_id"] for k, v in events if k == "TurnInfo"]
+    require(states[-2:] == ["ExecutingResults", "WaitingForFunctions"] and
+            len(turns) == 2 and turns[0] != turns[1], "missing post-shot handoff")
+
+
 def summarize(result: dict, case: int, wire_only: bool = False, *, popup=False) -> dict:
     cfg = configuration(case, popup)
     require(result["driver_cfg"] == cfg and result["pin_hash"] == SEED_B and
@@ -140,6 +148,8 @@ def summarize(result: dict, case: int, wire_only: bool = False, *, popup=False) 
                                    if e["role"] == "search"), "search outside the first turn")
     frames = trace["wire_frames"]
     events = notifications(frames, 1)
+    if cfg.get("wait_for_bot_handoff"):
+        check_handoff(events)
     first = shot(events)
     second = opening(frames, 2, CONFIG["soldiers"])
     soldiers = [list(dict.fromkeys(v["soldier_id"] for k, v in notifications(frames, i)

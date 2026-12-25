@@ -3,7 +3,7 @@ import copy
 import json
 import unittest
 
-from bot_opening_scene import CASES, OUT, check_saves, inputs, shot
+from bot_opening_scene import CASES, OUT, check_handoff, check_saves, configuration, inputs, shot
 from id_lifetime_evidence import validate_capture
 from life_confirmation_scene import check, check_calls, expected
 
@@ -57,6 +57,20 @@ def replay():
 
 
 class BotOpeningTests(unittest.TestCase):
+    def test_wait_for_local_turn_instead_of_exiting_during_the_shot(self):
+        for case in CASES[:3]:
+            self.assertTrue(configuration(case, False)["wait_for_bot_handoff"])
+        for popup in (False, True):
+            self.assertNotIn("wait_for_bot_handoff", configuration(4, popup))
+        turn = ("TurnInfo", {"player_id": 2})
+        waiting = ("GameStateInfo", {"game_state": "WaitingForFunctions"})
+        during_shot = [turn, waiting, ("GameStateInfo", {"game_state": "ExecutingResults"})]
+        handoff = [("TurnInfo", {"player_id": 1}), waiting]
+        check_handoff(during_shot + handoff)
+        for truncated in (during_shot, during_shot + handoff[:1], during_shot + [turn, waiting]):
+            with self.assertRaisesRegex(ValueError, "missing post-shot handoff"):
+                check_handoff(truncated)
+
     def test_life_dispatch_keeps_the_clock_only_for_direct_writes(self):
         get = ["life", [2, 0], None]
         finish = ["return", [1, 0], None]

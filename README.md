@@ -2,7 +2,7 @@
 
 A source-code reconstruction of **Graphwar II** (v2.0.60), consisting of the Rust GDExtension core (`src/`) and the Godot 4.7 project (`client/`).
 
-This repository contains **no copyrighted artwork, fonts, audio files, or proprietary binary packages**. Building and running a playable client requires an authentic copy of Graphwar II v2.0.60 (`Graphwar.pck`, `Graphwar.exe`, or an official release archive) supplied locally by the user.
+This repository omits the original artwork, fonts, audio and game binaries. For the original presentation, supply your own Graphwar II v2.0.60 package (`Graphwar.pck`, `Graphwar.exe` or a release ZIP containing one of them). You can also use a [custom asset pack](client/README.md#custom-asset-packs-gw2-asset-pack-v1) or generated placeholders.
 
 ---
 
@@ -15,6 +15,8 @@ This repository contains **no copyrighted artwork, fonts, audio files, or propri
   ```
 - **Windows x64**:
   Double-click `build.cmd` and select your `Graphwar.exe`, `Graphwar.pck`, or official `.zip` archive. Use `play.cmd` for subsequent launches.
+
+For a test build with generated graphics and audio and a local font, run `./build.sh --fill-missing` or `build.cmd --fill-missing`.
 
 See [`client/README.md`](client/README.md) for offline/mirror options, MP4 replay export (`--video-codecs`), custom server ports, and troubleshooting.
 
@@ -59,3 +61,12 @@ All reverse-engineering evidence, address mappings, machine-code oracles, and ga
 - Reverse-engineering overview & verification commands: [`re/README.md`](re/README.md)
 - Technical documentation index: [`re/docs/INDEX.md`](re/docs/INDEX.md)
 - Gameplay mechanism & strategy guide manual: [`re/docs/guide/README.md`](re/docs/guide/README.md)
+
+---
+
+## Notice & Licensing
+
+- **Unofficial Research Project**: This is an independent, non-commercial reverse-engineering project created to study game mechanics and document accurate gameplay behavior. It is not affiliated with, endorsed by, or sponsored by the creator of Graphwar II.
+- **Rights & Assets**: *Graphwar II*, its name, artwork, fonts, audio, and original game assets belong to their respective owner(s). Please support the developer by purchasing the official game.
+- **License (`UNLICENSED`)**: No open-source, commercial, or redistribution license is granted for this repository.
+- **Takedown / Contact**: If you are the copyright holder and have concerns about any material in this repository, please contact the repository maintainer and it will be addressed promptly.

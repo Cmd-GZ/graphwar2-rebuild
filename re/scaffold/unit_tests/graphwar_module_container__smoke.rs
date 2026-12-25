@@ -12,3 +12,9 @@
         assert_eq!(*c.get_module::<u8>().unwrap().borrow(), 7);
         assert!(c.get_module::<u16>().is_none());
     }
+
+    impl GraphwarModuleContainer {
+        pub(crate) fn test_hasher(&self) -> &std::collections::hash_map::RandomState {
+            self.modules.hasher()
+        }
+    }

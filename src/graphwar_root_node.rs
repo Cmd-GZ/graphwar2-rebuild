@@ -2968,7 +2968,7 @@ impl INode for GraphwarRootNode {
         self.button_manager = Some(ButtonManager::new(
             root.clone(),
             Box::new(move |command| {
-                let _ = tx.send(command.to_owned());
+                tx.send(command.to_owned()).unwrap();
             }),
         ));
         let play =

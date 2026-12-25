@@ -11,7 +11,6 @@ use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_server::{GameServerData, SERVER_MANAGER_NAMES, ROOM_INFO_UPDATE_EVENTS};
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
 use gw2_rebuild::graphwar_server_connection_handler::{ConnectionInfo, GraphwarServerConnectionHandler, SUBSCRIPTIONS};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
@@ -49,11 +48,7 @@ fn module<M: 'static>(server: &GameServerData) -> Rc<RefCell<M>> {
 }
 
 fn room(listener: Listener, single: bool) -> GameServerData {
-    let mut server = GameServerData::new(
-        Rc::new(RefCell::new(GraphwarModuleContainer::new())),
-        Default::default(),
-        Default::default(),
-    );
+    let mut server = GameServerData::new(Default::default(), Default::default());
     server.assemble(listener, single);
     assert_eq!(
         server.event_handler.process_observed(),

@@ -616,6 +616,20 @@ func wait_screen(name: String, max_frames: int = 1200) -> bool:
 	push_error("TIMEOUT waiting for screen " + name + " visible=" + str(visible_screens()))
 	return false
 
+func wait_for_bot_handoff() -> bool:
+	var field := screen_node("PlayScreen").find_child("GraphwarFunctionInput", true, false) as LineEdit
+	var saw_bot := false
+	for _i in range(3600):
+		if not field.editable:
+			saw_bot = true
+		elif saw_bot:
+			# Allow the rest of the turn notifications to reach the recorder.
+			await wait_frames(5)
+			return true
+		await process_frame
+	push_error("TIMEOUT waiting for the local input after the bot turn")
+	return false
+
 func find_graphwar_button(container: Node, input_key: String) -> Button:
 	if container == null:
 		return null
@@ -1007,6 +1021,8 @@ func run_scenario() -> void:
 					await create_timer(1.25).timeout
 					if not is_screen_visible("EndGamePopUp"): quit(1); return
 				mark(tag + "_exit_from_" + exit_screen)
+			elif m == 1 and cfg.get("wait_for_bot_handoff", false):
+				if not await wait_for_bot_handoff(): quit(1); return
 			elif int(cfg.get("wait_frames_in_play", 0)) > 0:
 				await wait_frames(int(cfg.get("wait_frames_in_play", 0)))
 			else:

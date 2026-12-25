@@ -14,7 +14,8 @@ from zipfile import BadZipFile
 
 # Embeddable Python on Windows omits the script directory from sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from client_assets import DEFAULT_PCK, verify_client
+import asset_pack
+from client_assets import DEFAULT_PCK, dump_raw_rsc, verified_pack, verify_client
 from client_toolchain import ROOT, WINDOWS, WORK, compile_library, godot_path
 from extract_assets import prepare_assets
 
@@ -56,9 +57,13 @@ def choose_windows_file():
 
 
 def choose_source(args):
+    if getattr(args, "pack", None):
+        return None
+    if getattr(args, "fill_missing", False) and not args.source and not args.select:
+        return None
     if args.source:
         return args.source.expanduser()
-    if not args.select:
+    if not args.select and not getattr(args, "overlay", None):
         if os.environ.get("GW2_PCK"):
             return Path(os.environ["GW2_PCK"]).expanduser()
         if (CLIENT / MARKER).is_file():
@@ -67,17 +72,19 @@ def choose_source(args):
                 return None
             except (OSError, ValueError) as error:
                 print(f"已生成的资源需要重建，{error}")
+    elif not args.select and os.environ.get("GW2_PCK"):
+        return Path(os.environ["GW2_PCK"]).expanduser()
     if WINDOWS:
         return choose_windows_file()
     for source in [Path(DEFAULT_PCK), Path.home() / ".local/share/Steam/steamapps/common/Graphwar II/Graphwar.pck"]:
         if not args.select and source.is_file():
             return source
     if sys.stdin.isatty():
-        name = input("请输入正版 Graphwar.pck、Graphwar.exe 或 ZIP 路径 > ").strip().strip('"')
+        name = input("请输入正版 Graphwar.pck、Graphwar.exe、ZIP 或自定义资源包路径 > ").strip().strip('"')
         if name:
             return Path(name).expanduser()
         raise KeyboardInterrupt
-    raise ValueError("请运行 ./build.sh /path/to/Graphwar.pck")
+    raise ValueError("请运行 ./build.sh /path/to/Graphwar.pck，或使用 --pack / --fill-missing")
 
 
 def stage_views(client, stage):
@@ -141,26 +148,60 @@ def publish(stage):
 
 
 def build(args):
+    pack_source = getattr(args, "pack", None)
+    overlays = getattr(args, "overlay", []) or []
+    fill_missing = bool(getattr(args, "fill_missing", False))
+    fallback_font = getattr(args, "fallback_font", None)
+    also_dump_rsc = bool(getattr(args, "also_dump_rsc", False))
+
     source = choose_source(args)
+    if pack_source is None and source is not None and asset_pack.is_asset_pack_source(source):
+        pack_source = source
+        source = None
+
+    use_custom = bool(pack_source is not None or overlays or fill_missing)
+    if also_dump_rsc and source is None:
+        raise ValueError("--also-dump-rsc 仅适用于输入原版 Graphwar.pck / Graphwar.exe / ZIP 时使用")
+
     WORK.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="build-", dir=WORK) as tmp:
         stage = Path(tmp) / "client"
         stage_views(ROOT / "client", stage)
-        if source is None:
-            print("[1/4] 使用已校验的本地资源")
-            verify_client(CLIENT / "assets", copy_to=stage / "assets")
+        if use_custom:
+            print("[1/4] 准备 Godot 4.7.2（用于编译自定义资源包与首次导入）")
+            engine, console = godot_path(args.godot, args.offline)
+            desc = str(pack_source or source or "placeholder")
+            if overlays:
+                desc += " + overlay(" + ", ".join(str(o) for o in overlays) + ")"
+            print(f"[2/4] 准备并校验自定义资源：{desc}")
+            asset_pack.stage_asset_pack(
+                stage / "assets",
+                pck_source=source,
+                pack_source=pack_source,
+                overlays=overlays,
+                fill_missing=fill_missing,
+                fallback_font=fallback_font,
+                godot=console,
+            )
+            if also_dump_rsc and source is not None:
+                count, manifest_path = dump_raw_rsc(verified_pack(source))
+                print(f"已同步写出原始 rsc/ 解包文件 {count} 个，清单 {manifest_path}")
         else:
-            print(f"[1/4] 读取并校验 {source}")
-            prepare_assets(source, stage / "assets")
-        print("[2/4] 准备 Godot 4.7.2")
-        engine, console = godot_path(args.godot, args.offline)
+            if source is None:
+                print("[1/4] 使用已校验的本地资源")
+                use_custom = verify_client(CLIENT / "assets", copy_to=stage / "assets") is not None
+            else:
+                print(f"[1/4] 读取并校验 {source}")
+                prepare_assets(source, stage / "assets", also_dump_rsc=also_dump_rsc)
+            print("[2/4] 准备 Godot 4.7.2")
+            engine, console = godot_path(args.godot, args.offline)
         print("[3/4] 构建 Rust 扩展")
         library = compile_library(args.offline, args.portable, args.video_codecs)
         shutil.copyfile(library, stage / library.name)
         print("[4/4] 首次导入并加载主场景、字体、图形和音频")
         shutil.copyfile(ROOT / "re/tools/client_smoke.gd", stage / "smoke.gd")
         check_engine(console, stage)
-        (stage / MARKER).write_text("2.0.60\n", encoding="ascii")
+        (stage / MARKER).write_text("asset-pack-v1\n" if use_custom else "2.0.60\n", encoding="ascii")
         publish(stage)
     print(f"构建完成，客户端位于 {CLIENT}")
     return engine
@@ -172,9 +213,20 @@ def main(argv=None):
         epilog="分隔符 -- 后的参数原样交给游戏。例如 --play -- --server-port=35245",
     )
     inputs = parser.add_mutually_exclusive_group()
-    inputs.add_argument("source", type=Path, nargs="?", help="Graphwar.exe、Graphwar.pck 或原版 ZIP")
+    inputs.add_argument("source", type=Path, nargs="?",
+                        help="原版 Graphwar.exe / Graphwar.pck / ZIP，或自定义 GW2 Asset Pack v1 目录/ZIP")
+    inputs.add_argument("--pack", type=Path, default=None,
+                        help="显式指定自定义 GW2 Asset Pack v1 目录或 .zip（路线 B）")
     inputs.add_argument("--select", action="store_true", help="重新选择资源包")
     inputs.add_argument("--play", action="store_true", help="直接启动上一次已验证的客户端")
+    parser.add_argument("--overlay", type=Path, action="append", default=[],
+                        help="在底包之上叠加自定义资源包（可重复指定）")
+    parser.add_argument("--fill-missing", action="store_true",
+                        help="为缺失的必需槽位生成程序化占位贴图、占位音频与系统备用字体")
+    parser.add_argument("--fallback-font", type=Path, default=None,
+                        help="配合 --fill-missing 指定备用 TTF/OTF 字体")
+    parser.add_argument("--also-dump-rsc", action="store_true",
+                        help="路线 A 可选：顺带将原版 692 个原始文件解包至 rsc/")
     parser.add_argument("--build-only", action="store_true", help="完成构建和检查后退出")
     parser.add_argument("--offline", action="store_true", help="仅使用本地工具与 Cargo 缓存")
     parser.add_argument("--godot", help="指定本机 Godot 4.7.2 可执行文件")
@@ -188,6 +240,8 @@ def main(argv=None):
         parser.error("--build-only 不会启动游戏，不能同时传入游戏参数")
     if args.play and args.build_only:
         parser.error("--play 与 --build-only 不能同时使用")
+    if args.play and (args.overlay or args.fill_missing or args.also_dump_rsc):
+        parser.error("--play 不能与 --overlay、--fill-missing 或 --also-dump-rsc 合用")
     if args.video_codecs and (args.play or args.portable):
         parser.error("--video-codecs 用于本机编译，不能与 --play 或 --portable 合用")
     if args.portable and not WINDOWS:

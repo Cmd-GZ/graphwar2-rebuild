@@ -70,14 +70,107 @@ def main():
 
     # Reconcile the archived cohort by address even if the global total did not move.
     archive = rows("triage_248_audit")
-    current = {r["addr"]: r["cls"] for r in linux}
+    current_rows = {r["addr"]: r for r in linux}
+    current = {addr: r["cls"] for addr, r in current_rows.items()}
     if (len(current) != len(linux) or len({r["addr"] for r in archive}) != len(archive)
             or any(r["addr"] not in current for r in archive)):
         raise SystemExit("历史候选与现行 Linux 地址重复或缺失")
+    g3_splits = {r["addr"] for r in rows("audit194_g3_fdesplit")}
+    g_lib_audit194 = {
+        r["addr"]
+        for ledger in (
+            "audit194_g1_typeid",
+            "audit194_g2_mgrdrop",
+            "audit194_g4_dropmutex",
+            "audit194_g5_hashbrown",
+            "audit194_g6_libs",
+        )
+        for r in rows(ledger)
+    }
+    gte_addrs = {r["linux"] for r in rows("global_triage_entries")}
+    archive_addrs = {r["addr"] for r in archive}
+    if not g3_splits <= archive_addrs:
+        raise SystemExit(f"历史候选缺少 audit194_g3_fdesplit 地址：{sorted(g3_splits - archive_addrs)[:5]}")
+    if not g_lib_audit194 <= archive_addrs:
+        raise SystemExit(f"历史候选缺少 audit194 非切段地址：{sorted(g_lib_audit194 - archive_addrs)[:5]}")
+    allowed_lib_layers = frozenset({
+        "L6-audit194-g1", "L6-audit194-g2", "L6-audit194-g4", "L6-audit194-g5", "L6-audit194-g6",
+        "L6-level-once", "L6-startup", "L6-collect", "L6-mutation", "L6-ban",
+    })
+    valid_buckets = {"confirmed-game-fn", "confirmed-std-or-3p", "confirmed-fde-split"}
+    for r in archive:
+        addr = r["addr"]
+        bucket = r["bucket"]
+        if bucket not in valid_buckets:
+            raise SystemExit(f"历史候选 {addr} 出现未知分桶 {bucket}")
+        addr_i = int(addr, 16)
+        fs_i, fe_i = int(r["fde_start"], 16), int(r["fde_end"], 16)
+        if bucket == "confirmed-fde-split":
+            if not (fs_i < addr_i < fe_i):
+                raise SystemExit(
+                    f"历史候选 {addr} 归档为 {bucket}，但未严格落于 FDE {r['fde_start']}..{r['fde_end']} 内部"
+                )
+            if addr not in g3_splits:
+                raise SystemExit(
+                    f"历史候选逐地址核对失败：{addr} 归档为 {bucket}，但不在 audit194_g3_fdesplit.tsv 中"
+                )
+        else:
+            if addr_i != fs_i:
+                raise SystemExit(
+                    f"历史候选 {addr} 归档为 {bucket}，但不是 FDE 起点 {r['fde_start']}"
+                )
+            if addr in g3_splits:
+                raise SystemExit(
+                    f"历史候选逐地址核对失败：{addr} 归档为 {bucket}，但在 audit194_g3_fdesplit.tsv 中为 FDE 内切段"
+                )
+        if addr in g_lib_audit194 and bucket != "confirmed-std-or-3p":
+            raise SystemExit(
+                f"历史候选逐地址核对失败：{addr} 在 audit194 非切段台账中，却归档为 {bucket}"
+            )
+        if bucket == "confirmed-game-fn":
+            if addr not in gte_addrs:
+                raise SystemExit(
+                    f"历史候选逐地址核对失败：{addr} 归档为 {bucket}，但不在 global_triage_entries.tsv 中"
+                )
+        elif addr in gte_addrs:
+            raise SystemExit(
+                f"历史候选逐地址核对失败：{addr} 归档为 {bucket}，但在 global_triage_entries.tsv 中已提升为游戏入口"
+            )
+        gt_row = current_rows[addr]
+        if gt_row["cls"] != "real-missing":
+            if (gt_row["cls"] == "implemented" and gt_row["sub"] == "entry:no-loc"
+                    and gt_row["layer"] == "L6-entry"):
+                reconciled = "confirmed-game-fn"
+            elif (gt_row["cls"] == "na:other" and gt_row["sub"] == "dup:ghidra-split"
+                    and gt_row["layer"] == "L6-audit194-g3" and gt_row["attributed"] == "fragment"):
+                reconciled = "confirmed-fde-split"
+            elif (gt_row["cls"] in ("na:std-mono", "na:gdext-glue", "na:other")
+                    and gt_row["sub"] != "dup:ghidra-split"
+                    and gt_row["attributed"] == ("callback" if gt_row["layer"] == "L6-level-once" else "entry")
+                    and gt_row["layer"] in allowed_lib_layers):
+                reconciled = "confirmed-std-or-3p"
+            else:
+                raise SystemExit(
+                    f"历史候选 {addr} ({bucket}) 在 global_triage.tsv 中处于未预期终态 "
+                    f"{gt_row['cls']}/{gt_row['sub']}/{gt_row['layer']}"
+                )
+            if bucket != reconciled:
+                raise SystemExit(
+                    f"历史候选逐地址分桶不符：{addr} 归档为 {bucket}，现行台账为 {reconciled} "
+                    f"({gt_row['cls']}/{gt_row['sub']}/{gt_row['layer']})"
+                )
     pending = Counter(r["bucket"] for r in archive if current[r["addr"]] == "real-missing")
     resolved = Counter(r["bucket"] for r in archive if current[r["addr"]] != "real-missing")
-    games, libraries = resolved["confirmed-game-fn"], resolved["confirmed-std-or-3p"]
+    games = resolved["confirmed-game-fn"]
+    libraries = resolved["confirmed-std-or-3p"]
+    resolved_splits = resolved["confirmed-fde-split"]
     old_libs, splits = pending["confirmed-std-or-3p"], pending["confirmed-fde-split"]
+    audit194 = sum(1 for r in linux if r["layer"].startswith("L6-audit194-"))
+    unknown_b = sum(1 for r in linux if r["layer"].startswith("L6-unknown-b-"))
+    unknown_c = sum(1 for r in linux if r["layer"].startswith("L6-unknown-c-"))
+    v2_in = sum(1 for r in linux if r["layer"].startswith("L6-v2-"))
+    v3_in = sum(1 for r in linux if r["layer"].startswith("L6-v3-"))
+    unknowns = sum(1 for r in linux if r["cls"] == "unknown")
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     status = (ROOT / "docs/00-status.md").read_text(encoding="utf-8")
@@ -126,20 +219,32 @@ def main():
           f"{layered} 组分层锚点", f"{review} 组待核查")
     check(status, "| Linux `fixtures/global_triage.tsv`", f"{len(linux):,} 个", f"`{sum(candidates.values())}`",
           f"区域推断 {candidates['region:game']}", f"邻居传播 {candidates['prop:game']}",
-          f"字符串线索 {candidates['str-game']}", f"登记 {games} 个游戏入口和 {libraries} 个库与编译器入口",
-          f"其余 {old_libs} + {splits}")
+          f"字符串线索 {candidates['str-game']}", f"实证实缺 {candidates['entry:no-loc'] + candidates['backtracer']}",
+          f"`implemented = {len(entries)}`",
+          f"`unknown = {unknowns:,}`", f"{games} 个游戏入口",
+          f"库与编译器入口 {libraries} 条和 FDE 内切段 {resolved_splits} 条",
+          f"{audit194} 条 `L6-audit194-g1..g6`", f"{unknown_b} 条 `L6-unknown-b-*`",
+          f"{unknown_c} 条 `L6-unknown-c-*`", f"{v2_in} 条 `L6-v2-*`", f"{v3_in:,} 条 `L6-v3-*`", f"其余 {old_libs} + {splits}")
     check(modules, "| 零锚函数簇", f"`implemented = {len(entries)}`", f"`real-missing = {sum(candidates.values())}`",
+          f"`unknown = {unknowns:,}`",
           f"{candidates['prop:game']} 条 `L4-prop`", f"{candidates['region:game']} 条 `L5-region`",
-          f"`{old_libs} confirmed-std-or-3p`", f"`{splits} confirmed-fde-split`")
+          f"{audit194} 条 `L6-audit194-g1..g6`", f"{unknown_b} 条 `L6-unknown-b-*`",
+          f"{unknown_c} 条 `L6-unknown-c-*`", f"{v2_in} 条 `L6-v2-*`", f"{v3_in:,} 条 `L6-v3-*`",
+          f"`{libraries} confirmed-std-or-3p`", f"`{resolved_splits} confirmed-fde-split`")
     check(status, "Linux 全局表的", f"`implemented = {len(entries)}`", f"{m} 条 F1",
-          f"{by_sub['entry:no-loc']} 个 `entry:no-loc`", f"{by_sub['entry:split-loc']} 个 `entry:split-loc`")
+          f"{by_sub['entry:no-loc']} 个 `entry:no-loc`", f"{by_sub['entry:split-loc']} 个 `entry:split-loc`",
+          f"{by_sub['closure:recovered']} 个 `closure:recovered`")
     check(status, "| 函数身份归属 |", f"{n} 个有项目行号归属",
           f"{by_sub['entry:no-loc'] + by_sub['entry:split-loc']} 个独立实现入口",
           f"{len(linux):,} 个 `.text` 起点", f"{excluded} 条排除项")
     check(readme, "| **Unattributed entries**", f"{len(entries)} implemented entries",
-          f"({m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']})",
-          f"{len(archive)} historical candidates", f"{games} game functions and {libraries} library or compiler entries",
-          f"The other {sum(pending.values())} comprise {old_libs} library labels and {splits} internal splits",
+          f"({m} + {by_sub['entry:no-loc']} + {by_sub['entry:split-loc']} + {by_sub['closure:recovered']})",
+          f"`unknown = {unknowns:,}`",
+          f"{len(archive)} historical candidates",
+          f"{games} game functions, {libraries} library or compiler entries, and {resolved_splits} internal splits",
+          f"{audit194} via `L6-audit194-g1..g6`",
+          f"{unknown_b} via `L6-unknown-b-*`", f"{unknown_c} via `L6-unknown-c-*`",
+          f"{v2_in} via `L6-v2-*`", f"{v3_in:,} via `L6-v3-*`",
           f"{sum(candidates.values())} candidates", f"{x} no-Location source groups",
           f"{methods} same-type methods", f"{free} free function", f"{layered} layered anchors", f"{review} pending review")
     axes = json.loads((ROOT / "fixtures/guardrails.json").read_text(encoding="utf-8"))["axes"]

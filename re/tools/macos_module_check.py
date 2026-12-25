@@ -15,6 +15,11 @@ from macos_symbols import images
 from module_container_oracle import LinuxOracle, OUT, exercise
 
 
+def _require(cond, msg=''):
+    if not cond:
+        raise AssertionError(msg)
+
+
 class Modules(MachMachine):
     rc = LinuxOracle.rc
     add_module = LinuxOracle.add_module
@@ -33,7 +38,7 @@ def specializations(mach, owner, method):
     prefix = f"<graphwarrust::{owner}>::{method}::<graphwarrust::"
     symbols = [name for name in mach.names if name.startswith(prefix)]
     entries = {name.rsplit("::", 1)[1].removesuffix(">"): mach.one(name) for name in symbols}
-    assert len(symbols) == len(entries)
+    _require(len(symbols) == len(entries))
     return entries
 
 
@@ -43,8 +48,8 @@ def run(version, mach):
     add, get, wk = [specializations(mach, container, method)
                     for method in ("add_module", "get_module", "get_module_wk")]
     wrappers = specializations(mach, client, "get_module")
-    assert set(wrappers) == {"GraphwarGameRecorder", "GraphwarTickHandler"}
-    assert set(get) | set(wk) == set(add)
+    _require(set(wrappers) == {"GraphwarGameRecorder", "GraphwarTickHandler"})
+    _require(set(get) | set(wk) == set(add))
     table = [(k, None, add[k], get.get(k), wk.get(k)) for k in sorted(add)]
     return exercise(version + " " + mach.arch, Modules(mach), table, wrappers)
 
@@ -56,8 +61,8 @@ def main():
     reference = sorted(map(json.loads, OUT.read_text().splitlines()), key=lambda row: row["module"])
     for version, slices in versions.items():
         x86, arm = [run(version, slices[arch]) for arch in ("x86_64", "arm64")]
-        assert x86 == arm
-        assert x86 == reference, version
+        _require(x86 == arm)
+        _require(x86 == reference, version)
         print(version, "both client lookups preserve identity and shared borrows")
 
 

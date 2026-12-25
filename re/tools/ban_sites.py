@@ -32,6 +32,11 @@ def validate(ctx):
     return NAMES
 
 
+def _require(cond, msg=""):
+    if not cond:
+        raise AssertionError(msg)
+
+
 def mac_sites(image):
     from capstone import Cs, CS_ARCH_X86, CS_MODE_64
     from macos_closures import direct_calls
@@ -52,17 +57,17 @@ def mac_sites(image):
     typed = dict(names())
     insert, reserve = (one(typed[a]) for a in (INSERT[3], RESERVE[3]))
     edges = [(pc, t) for pc, t in direct_calls(image, handler) if t in (wk, lookup)]
-    assert [t for pc, t in edges] == [wk, lookup], edges
+    _require([t for pc, t in edges] == [wk, lookup], edges)
     if image.arch == "x86_64":
         contains = image.one(CONTAINS_NAME)
         code = Cs(CS_ARCH_X86, CS_MODE_64)
         tail, = [pc for pc, _, insn, op in code.disasm_lite(image.span(lookup), lookup)
                  if insn == "jmp" and op == hex(contains)]
-        assert lookup <= tail < lookup + len(image.span(lookup))
+        _require(lookup <= tail < lookup + len(image.span(lookup)))
     else:
         contains = None
     for parent, count in ((contains or lookup, 1), (insert, 1), (reserve, 2)):
-        assert sum(t == key for _, t in direct_calls(image, parent)) == count
+        _require(sum(t == key for _, t in direct_calls(image, parent)) == count)
     return handler, add, wk, lookup, contains, key
 
 
@@ -71,24 +76,24 @@ def windows_sites(vm):
 
     def edge(site, expected):
         data = vm.rd(b + site, 5)
-        assert data[0] == 0xe8 and site + 5 + int.from_bytes(data[1:], "little", signed=True) == expected
+        _require(data[0] == 0xe8 and site + 5 + int.from_bytes(data[1:], "little", signed=True) == expected)
         return b + expected
 
     ctor = vm.method(("graphwar_ban_list", "GraphwarBanList"), "new", 0x18c680)
-    assert edge(0x170f55, 0x18c680) == ctor
+    _require(edge(0x170f55, 0x18c680) == ctor)
     add, wk = edge(0x170f61, 0x4e970), edge(0x198056, 0x52890)
     contains = edge(0x199c12, 0xeff30)
     for pc, label in ((add, "10add_module"), (wk, "13get_module_wk"), (contains, "12contains_key")):
-        assert any(label in n for n in vm.text[pc])
+        _require(any(label in n for n in vm.text[pc]))
     # R9 carries the actual queue on this build. The other four load an Rc slot.
-    assert vm.rd(b + 0x1976ca, 3) == b"\x4d\x89\xce"  # mov r14, r9
+    _require(vm.rd(b + 0x1976ca, 3) == b"\x4d\x89\xce")  # mov r14, r9
     return b + 0x197680, add, wk, None, contains, None
 
 
 def android_sites(vm):
     from module_container_oracle import targets
     _, size, add, _, wk = next(row for row in targets("arm64") if row[0] == "GraphwarBanList")
-    assert size == 96
+    _require(size == 96)
     for site, dest in ((0x3e4364, wk), (0x3e5948, 0x408460), (0x408534, 0x3ebd24)):
-        assert int.from_bytes(vm.rd(site, 4), "little") == 0x94000000 | (((dest - site) >> 2) & 0x3ffffff)
+        _require(int.from_bytes(vm.rd(site, 4), "little") == 0x94000000 | (((dest - site) >> 2) & 0x3ffffff))
     return 0x3e3ad0, add, wk, 0x408460, None, 0x3ebd24

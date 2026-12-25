@@ -5,7 +5,6 @@ use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_server::GameServerData;
 use gw2_rebuild::_scaffold::level_catalog::SETUPS;
 use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
-use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::Value;
@@ -34,11 +33,7 @@ pub struct Room {
 impl Room {
     pub fn empty() -> Self {
         let ids = IdProbe::install(1);
-        let mut data = GameServerData::new(
-            Rc::new(RefCell::new(GraphwarModuleContainer::new())),
-            Default::default(),
-            Default::default(),
-        );
+        let mut data = GameServerData::new(Default::default(), Default::default());
         let listener = Listener::default();
         let seed = std::array::from_fn(|i| i as u8);
         let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&seed)));

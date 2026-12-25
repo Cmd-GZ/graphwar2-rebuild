@@ -46,6 +46,7 @@
 | [16-client.md](16-client.md) | Godot 4.7 客户端结构、15 界面运行时台账、内核 FFI 与像素保真记录 |
 | [161-manager-gaps.md](161-manager-gaps.md) | `GraphwarGameClient` 22 个管理器槽位的接线状态、订阅/发布指令证据与剩余缺口 |
 | [17-resources.md](17-resources.md) | `Graphwar.pck` v4 解包规范、资源组成与音频映射/播放链路 |
+| [22-asset-packs.md](22-asset-packs.md) | `GW2 Asset Pack v1` 自定义美术/字体/音频资源包规范、导出模板与双路线构建流程 |
 | [18-build.md](18-build.md) | GDExtension 构建流程、Godot 4.7.2 加载验证与环境配置 |
 | [19-android.md](19-android.md) | Linux、Android、Windows 和 macOS 的发行包、广告与内购、跨架构对拍、Mach-O 符号索引与历史包对照 |
 | [20-source-recovery.md](20-source-recovery.md) | 从 `.pck` 回收原始 `.gd`/`.tscn`/`.tres` 文件的方法与 `.gdc` 字节码分析 |

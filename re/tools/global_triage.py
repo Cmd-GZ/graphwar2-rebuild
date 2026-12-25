@@ -118,6 +118,7 @@ OUT = os.path.join(ROOT, "fixtures", "global_triage.tsv")
 OUT_SAMPLE = os.path.join(ROOT, "fixtures", "global_triage_sampling.tsv")
 WORK = os.path.join(REPO_ROOT, ".agent-work", "metric-total")
 INDEX_PKL = os.path.join(WORK, "text_index.pkl")
+INDEX_CACHE_VERSION = 3   # A3: trimmed FDE/no-FDE code units + exact target/caller/self attribution + direct/indirect/legacy call stats
 BOUNDARY = os.path.join(ROOT, "fixtures", "boundary_audit.tsv")
 F3TSV = os.path.join(ROOT, "fixtures", "f3_triage.tsv")
 COV = os.path.join(ROOT, "fixtures", "function_coverage.tsv")
@@ -240,7 +241,7 @@ def _exec_ranges(ctx):
 
 def _sec_of(ctx, va):
     for s in ctx.elf.secs:
-        if s["size"] and s["addr"] <= va < s["addr"] + s["size"]:
+        if s["size"] and (s["flags"] & 0x2) and s["addr"] <= va < s["addr"] + s["size"]:
             return s["name"]
     return None
 
@@ -289,41 +290,221 @@ def resolve_target(ctx, t, strcache):
     return out
 
 
-def build_index(verbose=True):
+def _index_cache_key(ctx, starts):
+    return "v%d:%s:%d:%d:%s" % (
+        INDEX_CACHE_VERSION,
+        os.path.abspath(ctx.so),
+        os.path.getsize(ctx.so),
+        os.stat(ctx.so).st_mtime_ns,
+        hashlib.sha256(b",".join(b"%x" % s for s in starts)).hexdigest()[:16],
+    )
+
+
+def _trim_no_fde_end(ctx, lo, hi, md=None):
+    """Trim trailing `int3` alignment padding from a no-FDE `.text` range `[lo, hi)`."""
+    blob = ctx.read(lo, hi - lo)
+    if not blob:
+        return hi
+    if md is None:
+        md = Cs(CS_ARCH_X86, CS_MODE_64)
+    insns = list(md.disasm(blob, lo))
+    if not insns:
+        return hi
+    # Preserve full range if Capstone stopped before hi (unexpected non-decodable bytes).
+    if insns[-1].address + insns[-1].size != hi:
+        return hi
+    while len(insns) > 1 and insns[-1].mnemonic == "int3":
+        insns.pop()
+    return insns[-1].address + insns[-1].size
+
+
+def _build_no_fde_ranges(ctx, starts):
+    """Build sorted non-overlapping `(lo, hi)` extents for `.text` Ghidra starts without an FDE."""
+    tsec = ctx.elf.sec(".text")
+    t_hi = (tsec["addr"] + tsec["size"]) if tsec else 0
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    out = []
+    for s in starts:
+        if ctx.fde_extent(s) is None:
+            idx = bisect.bisect_right(starts, s)
+            nxt_s = starts[idx] if idx < len(starts) else t_hi
+            fi = bisect.bisect_right(ctx.fde_lo, s)
+            nxt_f = ctx.fde_lo[fi] if fi < len(ctx.fde_lo) else t_hi
+            end = min(nxt_s, nxt_f, t_hi) if t_hi else min(nxt_s, nxt_f)
+            if end > s:
+                end = _trim_no_fde_end(ctx, s, end, md)
+                out.append((s, end))
+    out.sort()
+    return out
+
+
+def _find_no_fde_extent(ctx, starts_set, tgt, no_fde_ranges=None):
+    """Return `(lo, hi)` if `tgt` lies inside a no-FDE `.text` code unit, else None."""
+    if no_fde_ranges is not None:
+        idx = bisect.bisect_right(no_fde_ranges, (tgt, 1 << 64)) - 1
+        if 0 <= idx < len(no_fde_ranges):
+            lo, hi = no_fde_ranges[idx]
+            if lo <= tgt < hi:
+                return (lo, hi)
+        return None
+    prev_s = max((s for s in starts_set if s <= tgt), default=None)
+    if prev_s is None or ctx.fde_extent(prev_s) is not None:
+        return None
+    tsec = ctx.elf.sec(".text")
+    t_hi = (tsec["addr"] + tsec["size"]) if tsec else 0
+    nxt_s = min((s for s in starts_set if s > prev_s), default=t_hi)
+    fi = bisect.bisect_right(ctx.fde_lo, prev_s)
+    nxt_f = ctx.fde_lo[fi] if fi < len(ctx.fde_lo) else t_hi
+    end = min(nxt_s, nxt_f, t_hi) if t_hi else min(nxt_s, nxt_f)
+    if end <= prev_s:
+        return None
+    end = _trim_no_fde_end(ctx, prev_s, end)
+    return (prev_s, end) if prev_s <= tgt < end else None
+
+
+def _unit_has_insn(ctx, lo, hi, tgt):
+    """Return True iff `tgt` is an exact instruction boundary inside `[lo, hi)`."""
+    blob = ctx.read(lo, hi - lo)
+    if not blob:
+        return False
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    for ins in md.disasm(blob, lo):
+        if ins.address == tgt:
+            return True
+        if ins.address > tgt:
+            return False
+    return False
+
+
+def _build_code_units(ctx, starts):
+    """Build sorted non-overlapping executable code units: all executable FDEs + no-FDE .text starts."""
+    units = []
+    for lo, ln in ctx.fde_ranges:
+        sec = _sec_of(ctx, lo)
+        if sec is not None and _in_exec(ctx, lo):
+            units.append((lo, lo + ln, sec, "fde"))
+    for lo, hi in _build_no_fde_ranges(ctx, starts):
+        units.append((lo, hi, _sec_of(ctx, lo) or ".text", "no_fde"))
+    units.sort()
+    return units
+
+
+def resolve_call_target(ctx, starts_set, tgt, valid_insns=None, no_fde_ranges=None):
+    """Resolve a call/GOT target VA to `(owner_start_or_None, kind, section_name)`.
+
+    Never clamps out-of-range, cross-section, function-gap, missing-FDE, or
+    mid-instruction targets onto a preceding Ghidra funcstart.
+    """
+    sec = _sec_of(ctx, tgt)
+    if sec in (".plt", ".plt.sec", ".plt.got"):
+        return None, "plt", sec
+    if sec is None:
+        return None, "unmapped", None
+    if sec != ".text":
+        return None, "cross_section", sec
+    ex = ctx.fde_extent(tgt)
+    if tgt in starts_set:
+        if ex is not None and ex[0] == tgt:
+            return tgt, "exact_fde_start", sec
+        if ex is None:
+            if valid_insns is None or tgt in valid_insns:
+                return tgt, "exact_no_fde_start", sec
+            return None, "mid_insn_target", sec
+        # Inside an enclosing FDE: accept genuine multi-entry instruction boundaries,
+        # reject mid-instruction Ghidra splits (verified on-demand if valid_insns is omitted).
+        is_valid = (tgt in valid_insns) if valid_insns is not None else _unit_has_insn(ctx, ex[0], ex[1], tgt)
+        if is_valid:
+            return tgt, "fde_interior_entry", sec
+        return None, "mid_insn_target", sec
+    if ex is not None and ex[0] == tgt:
+        return None, "missing_fde_start", sec
+    if ex is not None and ex[0] < tgt < ex[1]:
+        is_valid = (tgt in valid_insns) if valid_insns is not None else _unit_has_insn(ctx, ex[0], ex[1], tgt)
+        if not is_valid:
+            return None, "mid_insn_target", sec
+        if ex[0] in starts_set:
+            return ex[0], "fde_interior_parent", sec
+        return None, "missing_fde_interior", sec
+    nf = _find_no_fde_extent(ctx, starts_set, tgt, no_fde_ranges)
+    if nf is not None and nf[0] < tgt < nf[1]:
+        is_valid = (tgt in valid_insns) if valid_insns is not None else _unit_has_insn(ctx, nf[0], nf[1], tgt)
+        if not is_valid:
+            return None, "mid_insn_target", sec
+        return nf[0], "no_fde_interior_parent", sec
+    return None, "text_gap", sec
+
+
+def build_index(verbose=True, cache_path=None):
     ctx = ap.Ctx(ap.SO_DEFAULT)
     p = os.environ.get("GW2_FUNCSTARTS") or _find_funcstarts()
     with open(p, "rb") as stream:
         raw = pickle.load(stream)
     starts = sorted(int(x, 16) if isinstance(x, str) else int(x) for x in raw)
-    key = "%s:%d:%d:%s" % (os.path.abspath(ctx.so), os.path.getsize(ctx.so),
-                           os.stat(ctx.so).st_mtime_ns,
-                           hashlib.sha256(b",".join(b"%x" % s for s in starts)).hexdigest()[:16])
-    if os.path.exists(INDEX_PKL):
+    pkl_path = cache_path or os.environ.get("GW2_INDEX_CACHE") or INDEX_PKL
+    key = _index_cache_key(ctx, starts)
+    if os.path.exists(pkl_path):
         try:
-            with open(INDEX_PKL, "rb") as stream:
+            with open(pkl_path, "rb") as stream:
                 k, data = pickle.load(stream)
-            if k == key:
+            if (k == key and isinstance(data, dict)
+                    and data.get("cache_version") == INDEX_CACHE_VERSION):
                 if verbose:
-                    print("index cache 命中：%s" % INDEX_PKL)
+                    print("index cache 命中（v%d）：%s" % (INDEX_CACHE_VERSION, pkl_path))
                 return ctx, starts, data
         except Exception:
             pass
-    os.makedirs(WORK, exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(pkl_path)), exist_ok=True)
     md = Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
     strcache = {}
     funcs = {}
-    callers = collections.defaultdict(list)
+    starts_set = set(starts)
     fde_set = set(ctx.fde_lo)
+    tsec = ctx.elf.sec(".text")
+    text_hi = (tsec["addr"] + tsec["size"]) if tsec else 0
     t0 = __import__("time").time()
+
+    # Pass 1: disassemble true executable code units (all executable FDEs + trimmed no-FDE .text starts)
+    # so direct/indirect call statistics and self-call counts use exact ELF boundaries with zero
+    # mid-instruction corruption or swallowed-FDE leakage.
+    units = _build_code_units(ctx, starts)
+    no_fde_ranges = [(u_lo, u_hi) for u_lo, u_hi, _u_sec, u_kind in units if u_kind == "no_fde"]
+    valid_insn_unit = {}  # exact instruction VA -> enclosing code unit start u_lo
+    unit_direct = []      # (u_lo, pc, tgt)
+    unit_indirect = []    # (u_lo, pc, slot, tgt, mnem)
+    for u_lo, u_hi, _u_sec, _u_kind in units:
+        blob = ctx.read(u_lo, u_hi - u_lo)
+        if not blob:
+            continue
+        for ins in md.disasm(blob, u_lo):
+            valid_insn_unit[ins.address] = u_lo
+            m = ins.mnemonic
+            ops = ins.operands
+            if m == "call" and ops and ops[0].type == X86_OP_IMM:
+                unit_direct.append((u_lo, ins.address, ops[0].imm & 0xFFFFFFFFFFFFFFFF))
+            elif (m in ("call", "jmp") and len(ops) == 1
+                  and ops[0].type == X86_OP_MEM and ops[0].mem.base == X86_REG_RIP):
+                slot = ins.address + ins.size + ops[0].mem.disp
+                if slot in ctx.rel:
+                    unit_indirect.append((u_lo, ins.address, slot, ctx.rel[slot], m))
+
+    # Pass 2: per-Ghidra-funcstart feature extraction (L1/L2/L3 non-call features) plus exact
+    # legacy bisect_right direct-call traceability (target, caller, and self-call anomalies).
+    legacy_callers = collections.defaultdict(list)
+    legacy_external_pcs = collections.defaultdict(set)
+    legacy_clamped = collections.defaultdict(collections.Counter)
+    legacy_wrong_caller = collections.Counter()
+    legacy_self_anomalies = []
+    legacy_direct_pcs = set()
     for i, s in enumerate(starts):
-        nxt = starts[i + 1] if i + 1 < len(starts) else s + 16
+        nxt = starts[i + 1] if i + 1 < len(starts) else (text_hi if s < text_hi else s + 16)
         ex = ctx.fde_extent(s)
         size_fde = (ex[1] - ex[0]) if (ex and s in fde_set) else 0
         blob = ctx.read(s, nxt - s)
         f = dict(size=nxt - s, size_fde=size_fde, n_insn=0, self_calls=0, strides=[],
                  ucomisd=0, jp=0, bulk=0, cmov=0, atomics=[], borrow=[],
-                 n_direct_call=0, n_plt=0, callees=[], rips=[], ret_like=False)
+                 n_direct_call=0, n_plt=0, callees=[],
+                 n_indirect_call=0, indirect_callees=[], rips=[], ret_like=False)
         rips = []
         for ins in md.disasm(blob, s):
             f["n_insn"] += 1
@@ -331,19 +512,36 @@ def build_index(verbose=True):
             ops = ins.operands
             if m == "call" and ops and ops[0].type == X86_OP_IMM:
                 tgt = ops[0].imm & 0xFFFFFFFFFFFFFFFF
-                f["n_direct_call"] += 1
-                # 调用目标**按 funcstart 归属**（与 tools/propagate.py 同口径：
-                # 线性反汇编与 FDE 边界有漂移，调用目标不一定正好是 funcstart）
+                legacy_direct_pcs.add((ins.address, tgt))
                 ti = bisect.bisect_right(starts, tgt) - 1
-                owner = starts[ti] if ti >= 0 else None
-                if owner == s:
-                    f["self_calls"] += 1
-                elif owner is not None:
-                    f["callees"].append(owner)
-                    callers[owner].append(s)
-                    sn = _sec_of(ctx, tgt)
-                    if sn in (".plt", ".plt.sec", ".plt.got"):
-                        f["n_plt"] += 1
+                legacy_owner = starts[ti] if ti >= 0 else None
+                true_caller = valid_insn_unit.get(ins.address)
+                res_owner, res_kind, res_sec = resolve_call_target(
+                    ctx, starts_set, tgt, valid_insn_unit, no_fde_ranges
+                )
+                if legacy_owner == s:
+                    if true_caller is None:
+                        reason = "unmapped_mid_insn" if res_sec is None else "mid_insn_bogus_call"
+                        legacy_self_anomalies.append((s, ins.address, tgt, reason))
+                    elif res_owner != s:
+                        reason = "swallowed_fde_self_call" if tgt == true_caller else res_kind
+                        legacy_self_anomalies.append((s, ins.address, tgt, reason))
+                    elif true_caller != s:
+                        legacy_self_anomalies.append((s, ins.address, tgt, "swallowed_fde_calling_host"))
+                elif legacy_owner is not None:
+                    legacy_callers[legacy_owner].append(s)
+                    legacy_external_pcs[legacy_owner].add(ins.address)
+                    if true_caller is None:
+                        reason = "unmapped_mid_insn" if res_sec is None else "mid_insn_bogus_call"
+                        legacy_clamped[legacy_owner][reason] += 1
+                    elif res_owner != legacy_owner:
+                        reason = ("cross_section:%s" % res_sec) if res_kind == "cross_section" else res_kind
+                        legacy_clamped[legacy_owner][reason] += 1
+                    elif true_caller == res_owner:
+                        legacy_clamped[legacy_owner]["internal_split_self_call"] += 1
+                    elif true_caller != s:
+                        reason = "internal_split_caller" if true_caller in starts_set else "swallowed_fde_caller"
+                        legacy_wrong_caller[reason] += 1
             if m in ("imul", "mul") and len(ops) == 3 and ops[2].type == X86_OP_IMM:
                 v = ops[2].imm
                 if 0x20 <= v <= 0x10000:
@@ -374,18 +572,123 @@ def build_index(verbose=True):
         f["rips"] = rips
         f["ret_like"] = bool(f["n_insn"] <= 3 and blob)
         funcs[s] = f
+
+    # Populate accurate direct & indirect call statistics from Pass 1 (true code units).
+    # `callers[owner]` records every direct call site's caller function (length = direct call sites;
+    # `direct_caller_fns[owner]` = sorted distinct direct caller functions).
+    callers = collections.defaultdict(list)
+    direct_call_sites = collections.defaultdict(list)
+    indirect_call_sites = collections.defaultdict(list)
+    direct_target_kinds = collections.Counter()
+    indirect_target_kinds = collections.Counter()
+    legacy_recovered_external = collections.Counter()
+    true_direct_pcs = set()
+    direct_self_calls = 0
+    indirect_self_calls = 0
+
+    for u_lo, pc, tgt in unit_direct:
+        true_direct_pcs.add((pc, tgt))
+        owner, kind, _tgt_sec = resolve_call_target(
+            ctx, starts_set, tgt, valid_insn_unit, no_fde_ranges
+        )
+        direct_target_kinds[kind] += 1
+        if u_lo in funcs:
+            funcs[u_lo]["n_direct_call"] += 1
+            if kind == "plt":
+                funcs[u_lo]["n_plt"] += 1
+        if owner == u_lo:
+            direct_self_calls += 1
+            if u_lo in funcs:
+                funcs[u_lo]["self_calls"] += 1
+        elif owner is not None:
+            callers[owner].append(u_lo)
+            direct_call_sites[owner].append((u_lo, pc))
+            if u_lo in funcs:
+                funcs[u_lo]["callees"].append(owner)
+            if pc not in legacy_external_pcs[owner]:
+                pc_sec = _sec_of(ctx, pc)
+                if pc_sec != ".text":
+                    legacy_recovered_external["cross_section_caller:%s" % pc_sec] += 1
+                else:
+                    ti = bisect.bisect_right(starts, pc) - 1
+                    host_s = starts[ti] if ti >= 0 else None
+                    if host_s == owner:
+                        legacy_recovered_external["swallowed_fde_calling_host"] += 1
+                    else:
+                        legacy_recovered_external["sliced_by_mid_insn_split"] += 1
+
+    for u_lo, pc, slot, tgt, mnem in unit_indirect:
+        owner, kind, _tgt_sec = resolve_call_target(
+            ctx, starts_set, tgt, valid_insn_unit, no_fde_ranges
+        )
+        indirect_target_kinds[kind] += 1
+        if u_lo in funcs:
+            funcs[u_lo]["n_indirect_call"] += 1
+        if owner == u_lo:
+            indirect_self_calls += 1
+        elif owner is not None:
+            indirect_call_sites[owner].append((u_lo, pc, slot, mnem))
+            if u_lo in funcs:
+                funcs[u_lo]["indirect_callees"].append(owner)
+
+    direct_caller_fns = {k: sorted(set(v)) for k, v in callers.items()}
+    indirect_caller_fns = {
+        k: sorted({c for c, _pc, _sl, _m in v})
+        for k, v in indirect_call_sites.items()
+    }
+    legacy_clamped_dict = {k: dict(sorted(v.items())) for k, v in sorted(legacy_clamped.items())}
+    legacy_self_kinds = collections.Counter(reason for _s, _pc, _tgt, reason in legacy_self_anomalies)
+    call_target_summary = dict(
+        direct=dict(sorted(direct_target_kinds.items())),
+        direct_self_calls=direct_self_calls,
+        indirect=dict(sorted(indirect_target_kinds.items())),
+        indirect_self_calls=indirect_self_calls,
+        legacy_misattributed_total=sum(sum(v.values()) for v in legacy_clamped.values()),
+        legacy_misattributed_owners=len(legacy_clamped),
+        legacy_wrong_caller_sites=dict(sorted(legacy_wrong_caller.items())),
+        legacy_self_call_anomalies=len(legacy_self_anomalies),
+        legacy_self_call_anomaly_kinds=dict(sorted(legacy_self_kinds.items())),
+        legacy_recovered_external_sites=dict(sorted(legacy_recovered_external.items())),
+        legacy_bogus_mid_insn_calls=len(legacy_direct_pcs - true_direct_pcs),
+        legacy_missed_real_calls=len(true_direct_pcs - legacy_direct_pcs),
+    )
+
     # 引用解析
     for s, f in funcs.items():
         for t in f["rips"]:
             if t not in strcache:
                 resolve_target(ctx, t, strcache)
         f["rips"] = sorted(set(f["rips"]))
-    data = dict(funcs=funcs, callers=dict(callers), targets=strcache)
-    with open(INDEX_PKL, "wb") as stream:
-        pickle.dump((key, data), stream)
+    data = dict(
+        cache_version=INDEX_CACHE_VERSION,
+        funcs=funcs,
+        callers=dict(callers),
+        direct_call_sites=dict(direct_call_sites),
+        direct_caller_fns=direct_caller_fns,
+        indirect_call_sites=dict(indirect_call_sites),
+        indirect_caller_fns=indirect_caller_fns,
+        legacy_callers=dict(legacy_callers),
+        legacy_clamped_breakdown=legacy_clamped_dict,
+        legacy_self_call_anomalies=legacy_self_anomalies,
+        call_target_summary=call_target_summary,
+        targets=strcache,
+    )
+    tmp_pkl = "%s.tmp.%d" % (pkl_path, os.getpid())
+    try:
+        with open(tmp_pkl, "wb") as stream:
+            pickle.dump((key, data), stream)
+        os.replace(tmp_pkl, pkl_path)
+    except Exception:
+        try:
+            if os.path.exists(tmp_pkl):
+                os.unlink(tmp_pkl)
+        except OSError:
+            pass
+        raise
     if verbose:
-        print("index 建好：%d funcs，%d 个 rip 目标，%.1fs → %s"
-              % (len(funcs), len(strcache), __import__("time").time() - t0, INDEX_PKL))
+        print("index 建好（v%d）：%d funcs，%d code units，%d 个 rip 目标，%.1fs → %s"
+              % (INDEX_CACHE_VERSION, len(funcs), len(units), len(strcache),
+                 __import__("time").time() - t0, pkl_path))
     return ctx, starts, data
 
 
@@ -1173,6 +1476,575 @@ def observed_entries(ctx, starts, cov):
                        module=f"src/{module}.rs", name=name,
                        attributed="fragment" if sub.startswith("dup:") else "entry",
                        evid=f"观测 {note}。见 tools/enum_codec_oracle.py")
+    out.update(audit194_entries(starts, cov, out))
+    out.update(unknown_b_entries(starts, cov, out))
+    out.update(unknown_c_entries(starts, cov, out))
+    out.update(v2_task_b_entries(starts, cov, out))
+    out.update(v2_c23_entries(starts, cov, out))
+    out.update(v2_d12_entries(starts, cov, out))
+    out.update(v2_d34_entries(starts, cov, out))
+    out.update(v2_e13_entries(starts, cov, out))
+    out.update(v2_e2_entries(starts, cov, out))
+    out.update(v2_g13_entries(starts, cov, out))
+    out.update(v2_g46_entries(starts, cov, out))
+    import global_triage_v3
+    out.update(global_triage_v3.v3_entries(ROOT, starts, cov, out, T93_MANUAL_NA))
+    return out
+
+
+AUDIT194_GROUPS = (
+    ("g1", "audit194_g1_typeid.tsv", "tools/audit194_g1_typeid.py"),
+    ("g2", "audit194_g2_mgrdrop.tsv", "tools/audit194_g2_mgrdrop.py"),
+    ("g3", "audit194_g3_fdesplit.tsv", "tools/audit194_g3_fdesplit.py"),
+    ("g4", "audit194_g4_dropmutex.tsv", "tools/audit194_g4_dropmutex.py"),
+    ("g5", "audit194_g5_hashbrown.tsv", "tools/audit194_g5_hashbrown.py"),
+    ("g6", "audit194_g6_libs.tsv", "tools/audit194_g6_libs.py"),
+)
+AUDIT194_EXPECTED_COUNT = 194
+
+UNKNOWN_B_GROUPS = (
+    ("core", "unknown_b_core.tsv", "tools/unknown_b_core.py", 39),
+    ("std", "unknown_b_std.tsv", "tools/unknown_b_std.py", 66),
+    ("weak", "unknown_b_weak.tsv", "tools/unknown_b_weak.py", 16),
+)
+UNKNOWN_B_EXPECTED_COUNT = 121
+
+UNKNOWN_C_GROUPS = (
+    ("mid", "unknown_c_mid.tsv", "tools/unknown_c_mid.py", 167),
+    ("edge", "unknown_c_edge.tsv", "tools/unknown_c_edge.py", 97),
+)
+UNKNOWN_C_EXPECTED_COUNT = 264
+
+V2_TASK_B_SUPERSEDED = frozenset({
+    0x43d1c0, 0x460c20, 0x438220, 0x438780, 0x438830, 0x537c80,
+})
+V2_C23_PRIOR_L6 = frozenset({
+    0x4846d0, 0x5091f0, 0x524520, 0x524920, 0x525830, 0x525a30, 0x526390,
+})
+V2_G13_FAMILY_SUB = {
+    "std_fmt_write_string": "spec-fmt",
+    "std_fmt_debug_error": "spec-fmt",
+    "std_sync_tls_io": "spec-std",
+    "hashbrown_swisstable": "spec-hash",
+    "gdext_class_name_init": "godot-core",
+    "gdext_drop_glue": "godot-core",
+    "gdext_glue": "godot-core",
+    "libcxxabi_demangle": "dep:libc++abi",
+    "http_reqwest_hyper_net": "third-party",
+    "libunwind_runtime": "dep:libunwind",
+    "ring_crypto_asm": "dep:ring",
+    "neli_netlink": "dep:neli",
+    "openh264_codec": "dep:openh264",
+    "clap_cli": "dep:clap",
+    "bytes_alloc_collections": "third-party",
+}
+V2_G46_FAMILY_SUB = {
+    "ring_crypto_asm": "dep:ring",
+    "std_fmt_write_char": "spec-fmt",
+    "std_thread_spawn_closure": "spec-std",
+}
+
+
+def _check_clean_fields(tsv_name, addr, *fields):
+    for field in fields:
+        if "\t" in field or "\n" in field or "\r" in field:
+            raise ValueError(f"{tsv_name} {addr:#x}: control char in field")
+
+
+def v2_task_b_entries(starts, cov, previous):
+    """加载 Campaign v2 Task B（8 条复核/C-08 收口，覆盖 V2_TASK_B_SUPERSEDED 6 址）。"""
+    tsv_name = "v2_task_b_review.tsv"
+    tool_path = "tools/v2_task_b_review.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_IMPL, CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 8:
+        raise ValueError(f"{tsv_name}: expected 8 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        if addr in previous and addr not in V2_TASK_B_SUPERSEDED:
+            raise ValueError(f"{tsv_name} {addr:#x}: unexpected L6 collision")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        tid = row["task_id"].strip()
+        verdict = row["verdict"].strip()
+        callers_s = row["linux_callers_and_slots"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, tid, verdict, callers_s)
+        if sub == "closure:recovered":
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            if not m:
+                raise ValueError(f"{tsv_name} {addr:#x}: closure:recovered missing module in symbol")
+            module = f"src/{m.group(1)}.rs"
+            attributed = "closure"
+        else:
+            module = "—"
+            attributed = "entry"
+        evid = f"{grade} {tid} ({verdict}) {callers_s}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-task-b", module=module,
+            name=sym, attributed=attributed, evid=evid,
+        )
+    if not V2_TASK_B_SUPERSEDED.issubset(out):
+        raise ValueError(f"{tsv_name}: missing V2_TASK_B_SUPERSEDED addresses")
+    return out
+
+
+def v2_c23_entries(starts, cov, previous):
+    """加载 Campaign v2 Task C2/C3（117 条在分母父 FDE；7 条已在 L6-unknown-b-std 保持一致，新增 110 条）。"""
+    tsv_name = "v2_task_c23_parents.tsv"
+    tool_path = "tools/v2_task_c23_parents.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 136:
+        raise ValueError(f"{tsv_name}: expected 136 rows, got {len(rows)}")
+    out = {}
+    in_denom = 0
+    prior_matched = set()
+    for row in rows:
+        if row.get("in_ghidra_13263") != "true":
+            continue
+        in_denom += 1
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: in_ghidra_13263=true but not in Ghidra starts")
+        if row.get("verdict") != "resolved":
+            raise ValueError(f"{tsv_name} {addr:#x}: verdict != resolved")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        owner = row["owner_or_caller"].strip()
+        subtask = row["subtask"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, owner, subtask)
+        if addr in V2_C23_PRIOR_L6:
+            prev = previous.get(addr)
+            if not prev or prev["cls"] != cls or prev["sub"] != sub:
+                raise ValueError(f"{tsv_name} {addr:#x}: prior L6 mismatch")
+            prior_matched.add(addr)
+            continue
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        evid = f"{grade} {subtask} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-c23", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if in_denom != 117 or prior_matched != V2_C23_PRIOR_L6 or len(out) != 110:
+        raise ValueError(
+            f"{tsv_name}: expected 117 in-denom (7 prior + 110 new), got {in_denom}/{len(prior_matched)}/{len(out)}"
+        )
+    return out
+
+
+def v2_d12_entries(starts, cov, previous):
+    """加载 Campaign v2 Task D1/D2（95 条游戏直调未知 FDE，含 0x4eb2c0 real-missing/entry:no-loc）。"""
+    tsv_name = "v2_task_d12_calls.tsv"
+    tool_path = "tools/v2_task_d12_calls.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER, CLS_REAL)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 95:
+        raise ValueError(f"{tsv_name}: expected 95 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["cls"].strip()
+        sub = row["sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        owner = row["owner_or_caller"].strip()
+        part = row["partition"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, owner, part)
+        module = "—"
+        if cls == CLS_REAL:
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            if m:
+                module = f"src/{m.group(1)}.rs"
+        evid = f"{grade} {part} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-d12", module=module,
+            name=sym, attributed="entry", evid=evid,
+        )
+    return out
+
+
+def v2_d34_entries(starts, cov, previous):
+    """加载 Campaign v2 Task D3/D4（40 条 GOT/LEA 游戏关联未知 FDE，含 0x4b9490 real-missing/backtracer）。"""
+    tsv_name = "v2_task_d34_calls_lea.tsv"
+    tool_path = "tools/v2_task_d34_calls_lea.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER, CLS_REAL)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 40:
+        raise ValueError(f"{tsv_name}: expected 40 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        if row.get("verdict") != "resolved":
+            raise ValueError(f"{tsv_name} {addr:#x}: verdict != resolved")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        owner = row["owner_or_caller"].strip()
+        subtask = row["subtask"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, owner, subtask)
+        module = "—"
+        if cls == CLS_REAL:
+            m = re.search(r"graphwarrust::([a-z0-9_]+)::", sym)
+            if m:
+                module = f"src/{m.group(1)}.rs"
+        evid = f"{grade} {subtask} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-d34", module=module,
+            name=sym, attributed="entry", evid=evid,
+        )
+    return out
+
+
+def v2_e13_entries(starts, cov, previous):
+    """加载 Campaign v2 Task E1/E3（仅 280 条 verdict=resolved；6 条 unknown 保持 unknown）。"""
+    tsv_name = "v2_task_e13_short.tsv"
+    tool_path = "tools/v2_task_e13_short.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 286:
+        raise ValueError(f"{tsv_name}: expected 286 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        if row.get("verdict") != "resolved":
+            continue
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        subtask = row["subtask"].strip()
+        rbg = row["raw_byte_group"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, subtask, rbg)
+        evid = f"{grade} {subtask} {rbg}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-e13", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if len(out) != 280:
+        raise ValueError(f"{tsv_name}: expected 280 resolved rows, got {len(out)}")
+    return out
+
+
+def v2_e2_entries(starts, cov, previous):
+    """加载 Campaign v2 Task E2（仅 265 条 verdict=resolved；8 条 unknown 保持 unknown）。"""
+    tsv_name = "v2_task_e2_short.tsv"
+    tool_path = "tools/v2_task_e2_short.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 273:
+        raise ValueError(f"{tsv_name}: expected 273 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        if row.get("verdict") != "resolved":
+            continue
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["proposed_cls"].strip()
+        sub = row["proposed_sub"].strip()
+        grade = row["evidence_grade"].strip()
+        sym = row["concrete_symbol"].strip()
+        rbg = row["raw_byte_group"].strip()
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, rbg)
+        evid = f"{grade} E2 {rbg}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-e2", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if len(out) != 265:
+        raise ValueError(f"{tsv_name}: expected 265 resolved rows, got {len(out)}")
+    return out
+
+
+def v2_g13_entries(starts, cov, previous):
+    """加载 Campaign v2 Task G1-G3（仅 106 条 verdict=resolved；943 条 preclass 不入表）。"""
+    tsv_name = "v2_task_g13_preclass.tsv"
+    tool_path = "tools/v2_task_g13_preclass.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 1049:
+        raise ValueError(f"{tsv_name}: expected 1049 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        if row.get("verdict") != "resolved":
+            continue
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["proposed_cls"].strip()
+        fam = row["preclass_family"].strip()
+        sub = V2_G13_FAMILY_SUB.get(fam, "")
+        grade = row["evidence_grade"].strip()
+        bucket = row["bucket"].strip()
+        bin_ev = row["binary_evidence"].strip()
+        lead_ev = bin_ev.split(";")[0].strip() if bin_ev else fam
+        sym = f"{fam} ({lead_ev})"
+        if cls not in allowed_cls or not sub or not sym or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade (fam={fam!r})")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, bucket, fam)
+        evid = f"{grade} {bucket} {fam}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-g13", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if len(out) != 106:
+        raise ValueError(f"{tsv_name}: expected 106 resolved rows, got {len(out)}")
+    return out
+
+
+def v2_g46_entries(starts, cov, previous):
+    """加载 Campaign v2 Task G4-G6（仅 66 条 verdict=resolved；618 条 preclass 不入表）。"""
+    tsv_name = "v2_task_g46_preclass.tsv"
+    tool_path = "tools/v2_task_g46_preclass.py"
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    rows = read_tsv(os.path.join(ROOT, "fixtures", tsv_name), need_hex_first=False)
+    if len(rows) != 684:
+        raise ValueError(f"{tsv_name}: expected 684 rows, got {len(rows)}")
+    out = {}
+    for row in rows:
+        if row.get("verdict") != "resolved":
+            continue
+        addr = int(row["addr"], 16)
+        if addr not in starts_set:
+            raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+        if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+            raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+        cls = row["proposed_cls"].strip()
+        fam = row["preclass_family"].strip()
+        sub = V2_G46_FAMILY_SUB.get(fam, "")
+        grade = row["evidence_grade"].strip()
+        bucket = row["bucket"].strip()
+        sym = row["concrete_symbol"].strip()
+        if cls not in allowed_cls or not sub or not sym or sym in ("-", "—") or grade not in ("逐位", "观测"):
+            raise ValueError(f"{tsv_name} {addr:#x}: invalid cls/sub/sym/grade (fam={fam!r})")
+        _check_clean_fields(tsv_name, addr, cls, sub, sym, bucket, fam)
+        evid = f"{grade} {bucket} {fam}；见 fixtures/{tsv_name} 与 {tool_path}"
+        out[addr] = dict(
+            cls=cls, sub=sub, layer="L6-v2-g46", module="—",
+            name=sym, attributed="entry", evid=evid,
+        )
+    if len(out) != 66:
+        raise ValueError(f"{tsv_name}: expected 66 resolved rows, got {len(out)}")
+    return out
+
+
+def unknown_b_entries(starts, cov, previous):
+    """逐地址加载 Task B 三组 121 条跨台账未知地址审计（fixtures/unknown_b_*.tsv）。"""
+    starts_set = set(starts)
+    allowed_cls = (CLS_IMPL, CLS_STD, CLS_GDX, CLS_OTHER)
+    out = {}
+    for group, tsv_name, tool_path, expected_n in UNKNOWN_B_GROUPS:
+        path = os.path.join(ROOT, "fixtures", tsv_name)
+        rows = read_tsv(path, need_hex_first=False)
+        if len(rows) != expected_n:
+            raise ValueError(f"{tsv_name}: expected {expected_n} rows, got {len(rows)}")
+        for row in rows:
+            addr = int(row["addr"], 16)
+            if addr not in starts_set:
+                raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+            if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+                raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+            if row.get("verdict") != "resolved":
+                continue
+            cls = (row.get("proposed_cls") or row.get("cls") or "").strip()
+            if cls == CLS_UNK:
+                continue
+            sub = (row.get("proposed_sub") or row.get("sub") or "").strip()
+            grade = (row.get("evidence_grade") or "").strip()
+            sym = (row.get("concrete_symbol") or "").strip()
+            owner = (row.get("owner_or_caller") or "").strip()
+            if cls not in allowed_cls:
+                raise ValueError(f"{tsv_name} {addr:#x}: disallowed cls={cls!r}")
+            if not sub or not sym or grade not in ("逐位", "观测"):
+                raise ValueError(f"{tsv_name} {addr:#x}: invalid sub/symbol/grade")
+            for field in (cls, sub, sym, owner):
+                if "\t" in field or "\n" in field or "\r" in field:
+                    raise ValueError(f"{tsv_name} {addr:#x}: control char in field")
+            if sub == "closure:recovered":
+                m = re.search(r"\b(src/[A-Za-z0-9_]+\.rs)\b", owner)
+                if not m:
+                    raise ValueError(f"{tsv_name} {addr:#x}: closure:recovered missing src/*.rs module in owner")
+                module = m.group(1)
+                attributed = "closure"
+            elif sub == "dup:ghidra-split":
+                module = "—"
+                attributed = "fragment"
+            else:
+                module = "—"
+                attributed = "entry"
+            evid = f"{grade} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+            out[addr] = dict(
+                cls=cls,
+                sub=sub,
+                layer=f"L6-unknown-b-{group}",
+                module=module,
+                name=sym,
+                attributed=attributed,
+                evid=evid,
+            )
+    if len(out) != UNKNOWN_B_EXPECTED_COUNT:
+        raise ValueError(
+            f"unknown_b_entries: expected {UNKNOWN_B_EXPECTED_COUNT} unique addrs, got {len(out)}"
+        )
+    return out
+
+
+def unknown_c_entries(starts, cov, previous):
+    """逐地址加载 Task C 两组 264 条边界/切段/无 FDE 未知地址审计（fixtures/unknown_c_*.tsv）。"""
+    starts_set = set(starts)
+    allowed_cls = (CLS_IMPL, CLS_STD, CLS_GDX, CLS_OTHER)
+    out = {}
+    for group, tsv_name, tool_path, expected_n in UNKNOWN_C_GROUPS:
+        path = os.path.join(ROOT, "fixtures", tsv_name)
+        rows = read_tsv(path, need_hex_first=False)
+        if len(rows) != expected_n:
+            raise ValueError(f"{tsv_name}: expected {expected_n} rows, got {len(rows)}")
+        for row in rows:
+            addr = int(row["addr"], 16)
+            if addr not in starts_set:
+                raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+            if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+                raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+            if row.get("verdict") != "resolved":
+                continue
+            cls = (row.get("proposed_cls") or "").strip()
+            if cls == CLS_UNK:
+                continue
+            sub = (row.get("proposed_sub") or "").strip()
+            grade = (row.get("evidence_grade") or row.get("grade") or "").strip()
+            if group == "mid":
+                pf_lo = row.get("parent_fde_lo", "").strip()
+                pf_hi = row.get("parent_fde_hi", "").strip()
+                enc_a = row.get("enc_insn_addr", "").strip()
+                enc_d = row.get("enc_delta", "").strip()
+                p_id = row.get("parent_identity", "-").strip()
+                sym = f"mid-insn({pf_lo}..{pf_hi}, +{enc_d}@{enc_a})"
+                owner = f"parent={pf_lo}..{pf_hi} ({p_id})"
+            else:
+                sym = (row.get("concrete_symbol") or "").strip()
+                pf = (row.get("parent_fde") or "-").strip()
+                role = (row.get("cfg_role") or "-").strip()
+                owner = f"parent={pf} ({role})"
+            if cls not in allowed_cls:
+                raise ValueError(f"{tsv_name} {addr:#x}: disallowed cls={cls!r}")
+            if not sub or not sym or grade not in ("逐位", "观测"):
+                raise ValueError(f"{tsv_name} {addr:#x}: invalid sub/symbol/grade")
+            for field in (cls, sub, sym, owner):
+                if "\t" in field or "\n" in field or "\r" in field:
+                    raise ValueError(f"{tsv_name} {addr:#x}: control char in field")
+            if sub == "dup:ghidra-split":
+                attributed = "fragment"
+            elif sub == "closure:recovered":
+                attributed = "closure"
+            else:
+                attributed = "entry"
+            evid = f"{grade} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+            out[addr] = dict(
+                cls=cls,
+                sub=sub,
+                layer=f"L6-unknown-c-{group}",
+                module="—",
+                name=sym,
+                attributed=attributed,
+                evid=evid,
+            )
+    if len(out) != UNKNOWN_C_EXPECTED_COUNT:
+        raise ValueError(
+            f"unknown_c_entries: expected {UNKNOWN_C_EXPECTED_COUNT} unique addrs, got {len(out)}"
+        )
+    return out
+
+
+def audit194_entries(starts, cov, previous):
+    """逐地址加载六组 194 候选审计台账（fixtures/audit194_g*.tsv）。"""
+    starts_set = set(starts)
+    allowed_cls = (CLS_STD, CLS_GDX, CLS_OTHER)
+    out = {}
+    for group, tsv_name, tool_path in AUDIT194_GROUPS:
+        path = os.path.join(ROOT, "fixtures", tsv_name)
+        rows = read_tsv(path, need_hex_first=False)
+        if not rows:
+            raise ValueError(f"{tsv_name}: empty audit194 ledger")
+        for row in rows:
+            addr = int(row["addr"], 16)
+            if addr not in starts_set:
+                raise ValueError(f"{tsv_name} {addr:#x}: not in Ghidra starts")
+            if addr in cov or addr in previous or addr in T93_MANUAL_NA or addr in out:
+                raise ValueError(f"{tsv_name} {addr:#x}: address collision")
+            if row.get("verdict") != "resolved":
+                raise ValueError(f"{tsv_name} {addr:#x}: verdict={row.get('verdict')!r} != 'resolved'")
+            cls = row.get("proposed_cls", "")
+            sub = row.get("proposed_sub", "").strip()
+            grade = row.get("evidence_grade", "").strip()
+            sym = row.get("concrete_symbol", "").strip()
+            owner = row.get("owner_or_caller", "").strip()
+            idx = row.get("idx", "").strip()
+            if cls not in allowed_cls:
+                raise ValueError(f"{tsv_name} {addr:#x}: disallowed proposed_cls={cls!r}")
+            if not sub or not sym or grade not in ("逐位", "观测"):
+                raise ValueError(f"{tsv_name} {addr:#x}: invalid sub/symbol/grade")
+            for field in (cls, sub, sym, owner, idx):
+                if "\t" in field or "\n" in field or "\r" in field:
+                    raise ValueError(f"{tsv_name} {addr:#x}: control char in field")
+            evid = f"{grade} #{idx} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+            out[addr] = dict(
+                cls=cls,
+                sub=sub,
+                layer=f"L6-audit194-{group}",
+                module="—",
+                name=sym,
+                attributed="fragment" if sub.startswith("dup:") else "entry",
+                evid=evid,
+            )
+    if len(out) != AUDIT194_EXPECTED_COUNT:
+        raise ValueError(f"audit194_entries: expected {AUDIT194_EXPECTED_COUNT} unique addrs, got {len(out)}")
     return out
 
 
@@ -1733,10 +2605,14 @@ def campaign_entries(ctx, starts, cov, android, groups):
     return out
 
 
-def build_all(verbose=True, use_manual=True, use_entries=True):
-    ctx, starts, data = build_index(verbose=verbose)
+def build_all(verbose=True, use_manual=True, use_entries=True, cache_path=None):
+    ctx, starts, data = build_index(verbose=verbose, cache_path=cache_path)
     funcs = data["funcs"]
     callers = {k: v for k, v in data["callers"].items()}
+    direct_caller_fns = data.get("direct_caller_fns", {})
+    indirect_call_sites = data.get("indirect_call_sites", {})
+    indirect_caller_fns = data.get("indirect_caller_fns", {})
+    legacy_callers = data.get("legacy_callers", {})
     idx = data["targets"]
     bnd = read_boundary()
     cov = {int(r["addr"], 16): r for r in read_cov()}
@@ -1775,7 +2651,12 @@ def build_all(verbose=True, use_manual=True, use_entries=True):
             module=b.get("loc_main_file") or "—",
             attributed=("hard" if s in bnd else "—"),
             cls=r["cls"], sub=r["sub"], layer=r["layer"], evid=r["evid"],
-            callers=len(callers.get(s, ())), slots=len(f["slots"]),
+            callers=len(callers.get(s, ())),
+            caller_fns=len(direct_caller_fns.get(s, ())),
+            indirect_callers=len(indirect_call_sites.get(s, ())),
+            indirect_caller_fns=len(indirect_caller_fns.get(s, ())),
+            callers_legacy=len(legacy_callers.get(s, ())),
+            slots=len(f["slots"]),
         ))
     apply_region_prior(rows, verbose=verbose)      # 先补布局局部性（强于邻居投票）
     apply_propagation(rows, data, verbose=verbose)
@@ -1915,10 +2796,8 @@ def apply_region_prior(rows, verbose=True):
             continue                       # 已一致
         if r["layer"] in ("L1-location", "L1-ledger"):
             continue                       # **硬证据优先于布局推断**，不许被 region 覆盖
-        if now is not None and r["layer"] in HARD_LAYERS and fam in ("game",):
-            pass                           # gdext/std/third 的强结构证据也保留（下面 continue）
-        if now is not None and r["layer"] in ("L2-struct", "L3-str") and fam != "game":
-            continue                       # 强结构/强串证据不覆盖
+        if now is not None and r["layer"] in HARD_LAYERS:
+            continue                       # L2/L3 已判族时保留。仅有弱串的 unknown 仍可补全。
         r["cls"] = FAMILY_CLS[fam]
         r["sub"] = "region:" + fam
         r["layer"] = "L5-region"
@@ -1958,8 +2837,12 @@ def module_propagation(data, bnd, verbose=True):
     return label, origin
 
 
+LEGACY_GLOBAL_COLS = ["addr", "name", "size", "size_fde", "module", "attributed",
+                      "cls", "sub", "layer", "callers", "slots", "evid"]
 GLOBAL_COLS = ["addr", "name", "size", "size_fde", "module", "attributed",
-               "cls", "sub", "layer", "callers", "slots", "evid"]
+               "cls", "sub", "layer",
+               "callers", "caller_fns", "indirect_callers", "indirect_caller_fns",
+               "callers_legacy", "slots", "evid"]
 
 
 def write_tsv(rows, path=OUT):
@@ -1969,6 +2852,10 @@ def write_tsv(rows, path=OUT):
         fh.write("# 一行 = 一个 Linux Ghidra 起点。real-missing 是游戏逻辑候选，不代表确认缺失的源码函数。计数单位见 docs/00-status.md §2.1。\n")
         fh.write("# 重算：.reference/venv/bin/python tools/global_triage.py\n")
         fh.write("# 地址口径 = ELF vaddr（RVA）；size = funcstart 分区，size_fde = .eh_frame 范围（非 FDE 起点为 —）\n")
+        fh.write("# 调用统计口径（A3，cache v%d）：callers = 直接 `call rel32` 调用点数（不含自递归；按真实可执行 FDE/no-FDE 代码单元与精确目标归属统计，排除 .plt/__lcxx_override/函数间隙/缺漏 FDE/指令错位）；\n"
+                 "#   caller_fns = 去重直接调用函数数；indirect_callers = 经 `.rela.dyn`/GOT 槽的间接 `call/jmp qword ptr [rip+disp]` 调用点数（不含自递归）；\n"
+                 "#   indirect_caller_fns = 去重间接调用函数数；callers_legacy = 修复前 `bisect_right(starts, tgt)-1` 直接调用点数（仅保留追溯，不进分类）。\n"
+                 % INDEX_CACHE_VERSION)
         fh.write("# L1-ledger 取自当前 527 排除台账。L6-entry / L6-fde 核对独立入口并归并分段，见 global_triage_entries.tsv。\n")
         fh.write("# L6-register 为实测的 Godot 方法注册，见 room_entries.jsonl。\n")
         fh.write("# L6-startup 为进程参数收集、clap 派生、目录取址共用的 reqwest 和空白裁切，见 tools/startup_sites.py。\n")
@@ -1997,6 +2884,11 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-once 为实测闭包表的消费入口，见 button_callbacks.tsv，按编译器适配入口单列。\n")
         fh.write("# L6-level-once 为关卡生成两个实参表的 +24 消费入口，见 level_shims.tsv，普通调用走 +32。\n")
         fh.write("# L6-callback 为原版调用实参确认的表外闭包，归入父方法，见 campaign_callbacks.tsv。\n")
+        fh.write("# L6-audit194-g1..g6 为原 194 条 real-missing 候选的六组逐地址实证审计，见 fixtures/audit194_g*.tsv 与 docs/06-verification.md §226。\n")
+        fh.write("# L6-unknown-b-{core,std,weak} 为 121 条跨台账/弱证据未知地址审计，见 fixtures/unknown_b_*.tsv 与 docs/06-verification.md §227。\n")
+        fh.write("# L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。\n")
+        fh.write("# L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。\n")
+        fh.write("# L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
                  % sum(r["layer"] == MANUAL_LAYER for r in rows))
@@ -3645,29 +4537,48 @@ def load_noloc_counts():
 # 单条取证 / 抽样
 # ---------------------------------------------------------------------------
 def cmd_dump(addrs):
-    ctx = ap.Ctx(ap.SO_DEFAULT)
-    _, starts, data = build_index(verbose=False)
+    ctx, starts, data = build_index(verbose=False)
     funcs = data["funcs"]
     idx = data["targets"]
+    starts_set = set(starts)
+    rev = collections.defaultdict(list)
+    for slot, tgt in ctx.rel.items():
+        rev[tgt].append(slot)
     for a in addrs:
-        s = int(a, 16)
-        f = funcs.get(s)
+        req = int(a, 16)
+        f = funcs.get(req)
+        s = req
         if not f:
-            # 找所属 funcstart
-            i = bisect.bisect_right(starts, s) - 1
-            s = starts[i]
+            owner, kind, sec = resolve_call_target(ctx, starts_set, req)
+            if owner is None:
+                print("\n%#x 不属于任何 Ghidra 起点（kind=%s, sec=%s）" % (req, kind, sec))
+                continue
+            s = owner
             f = funcs[s]
-            print("\n%#x 不是 funcstart，落到所属 %#x" % (int(a, 16), s))
-        print("\n=== %#x size=%#x size_fde=%#x insn=%d callers=%d slots=%d ==="
-              % (s, f["size"], f["size_fde"], f["n_insn"], len(data["callers"].get(s, ())),
-                 len(f["slots"])))
+            print("\n%#x 不是 funcstart，归属 %#x（%s）" % (req, s, kind))
+        d_sites = data.get("direct_call_sites", {}).get(s, ())
+        d_fns = data.get("direct_caller_fns", {}).get(s, ())
+        i_sites = data.get("indirect_call_sites", {}).get(s, ())
+        i_fns = data.get("indirect_caller_fns", {}).get(s, ())
+        leg_n = len(data.get("legacy_callers", {}).get(s, ()))
+        leg_brk = data.get("legacy_clamped_breakdown", {}).get(s)
+        slots = rev.get(s, ())
+        print("\n=== %#x size=%#x size_fde=%#x insn=%d direct_callers=%d(fns=%d) "
+              "indirect_callers=%d(fns=%d) legacy=%d slots=%d ==="
+              % (s, f["size"], f["size_fde"], f["n_insn"],
+                 len(d_sites), len(d_fns), len(i_sites), len(i_fns), leg_n, len(slots)))
+        if leg_brk:
+            print("  legacy_clamped=%s" % dict(leg_brk))
+        if i_sites:
+            print("  indirect_sites=%s"
+                  % ", ".join("%#x@%#x[slot %#x %s]" % x for x in i_sites[:8]))
         locs = []
         strs = []
         for t in f["rips"]:
             k = idx.get(t)
             if not k:
                 continue
-            if k[0].startswith("loc:"):
+            if k[0] == "loc" or k[0].startswith("loc:"):
                 L = any_location(ctx, t)
                 locs.append((k[0], "%s:%d:%d" % L if L else k[1]))
             elif k[0] == "str":
@@ -3747,9 +4658,11 @@ def cmd_sample(args):
                     nbl.append("%s(%s%s)" % ("%#x" % x, rr["cls"],
                                              (":" + nm.split("::")[-1][:18]) if nm else ""))
             nbc = collections.Counter(clsof[x]["cls"] for x in nb if x in clsof)
-            fh.write("\n[%s] %s size=%s layer=%s sub=%s module=%s callers=%d slots=%d\n"
+            d_sites = data["callers"].get(a, ())
+            i_sites = data.get("indirect_call_sites", {}).get(a, ())
+            fh.write("\n[%s] %s size=%s layer=%s sub=%s module=%s callers=%d(fns=%d) indirect=%d slots=%d\n"
                      % (cls, r["addr"], r["size"], r["layer"], r["sub"], r["module"],
-                        len(nb), len(f["slots"])))
+                        len(d_sites), len(nb), len(i_sites), len(f["slots"])))
             fh.write("   locs: %s\n" % ("; ".join(locs[:3]) or "—"))
             fh.write("   strs: %s\n" % (" | ".join(x[:60] for x in strs[:4]) or "—"))
             fh.write("   feat: self=%d strides=%s cmp=%d/%d bulk=%d cmov=%d atomics=%d borrow=%d\n"
@@ -3816,19 +4729,24 @@ def _read_modules_tsv(path):
     return out
 
 
-def checked_rows(path, starts):
+def checked_rows(path, starts, allow_legacy=False):
     """不能先转成 dict 再数行，否则重复地址会被覆盖。"""
     out = {}
     with open(path, encoding="utf-8") as src:
         lines = (line.rstrip("\n").split("\t") for line in src
                  if line.strip() and not line.startswith("#"))
-        if next(lines, None) != GLOBAL_COLS:
+        hdr = next(lines, None)
+        if hdr == GLOBAL_COLS:
+            cols = GLOBAL_COLS
+        elif allow_legacy and hdr == LEGACY_GLOBAL_COLS:
+            cols = LEGACY_GLOBAL_COLS
+        else:
             raise ValueError("%s 表头不符" % path)
         for fields in lines:
             a = int(fields[0], 16)
-            if len(fields) != len(GLOBAL_COLS) or a in out or fields[0] != "%#x" % a:
+            if len(fields) != len(cols) or a in out or fields[0] != "%#x" % a:
                 raise ValueError("%s 列数、地址格式或重复地址 %s" % (path, fields[0]))
-            out[a] = dict(zip(GLOBAL_COLS, fields))
+            out[a] = dict(zip(cols, fields))
     if list(out) != list(starts):
         raise ValueError("%s 起点缺失、多余或行序不符，读到 %d 条" % (path, len(out)))
     return out
@@ -3923,7 +4841,8 @@ def cmd_write_diff(old_path, path=None):
     if not os.path.exists(old_path):
         raise SystemExit("找不到旧快照：%s" % old_path)
     starts = build_index(verbose=False)[1]
-    old, new = checked_rows(old_path, starts), checked_rows(OUT, starts)
+    old = checked_rows(old_path, starts, allow_legacy=True)
+    new = checked_rows(OUT, starts)
     cov = {int(r["addr"], 16): r for r in read_cov()}
     out = []
     kinds = collections.Counter()
@@ -3945,8 +4864,10 @@ def cmd_write_diff(old_path, path=None):
 
     for a in sorted(set(old) | set(new)):
         o, n = old.get(a), new.get(a)
-        if o == n:
-            continue
+        if o is not None and n is not None:
+            common = [c for c in GLOBAL_COLS if c in o and c in n]
+            if all(o[c] == n[c] for c in common):
+                continue
         if n["layer"] == "L6-once":
             add("vtable-shim", a, n["evid"], "fixtures/button_callbacks.tsv")
         elif n["layer"] == "L6-level-once":
@@ -4011,6 +4932,35 @@ def cmd_write_diff(old_path, path=None):
             add("registration", a, n["evid"], "fixtures/room_entries.jsonl")
         elif n["layer"] == "L6-callback":
             add("callback", a, n["evid"], "fixtures/campaign_callbacks.tsv")
+        elif n["layer"].startswith("L6-audit194-"):
+            grp = n["layer"].split("-")[-1]
+            tsv = dict((g, f) for g, f, _ in AUDIT194_GROUPS).get(grp, "audit194_g*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-unknown-b-"):
+            grp = n["layer"].split("-")[-1]
+            tsv = dict((g, f) for g, f, _, _ in UNKNOWN_B_GROUPS).get(grp, "unknown_b_*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-unknown-c-"):
+            grp = n["layer"].split("-")[-1]
+            tsv = dict((g, f) for g, f, _, _ in UNKNOWN_C_GROUPS).get(grp, "unknown_c_*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-v2-"):
+            v2_map = {
+                "L6-v2-task-b": "v2_task_b_review.tsv",
+                "L6-v2-c23": "v2_task_c23_parents.tsv",
+                "L6-v2-d12": "v2_task_d12_calls.tsv",
+                "L6-v2-d34": "v2_task_d34_calls_lea.tsv",
+                "L6-v2-e13": "v2_task_e13_short.tsv",
+                "L6-v2-e2": "v2_task_e2_short.tsv",
+                "L6-v2-g13": "v2_task_g13_preclass.tsv",
+                "L6-v2-g46": "v2_task_g46_preclass.tsv",
+            }
+            tsv = v2_map.get(n["layer"], "v2_task_*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-v3-"):
+            import global_triage_v3
+            tsv = global_triage_v3.V3_LAYER_TSV_MAP.get(n["layer"], "v3_task_*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
         elif n["layer"].startswith("L6-"):
             add("entry", a, n["evid"], "fixtures/global_triage_entries.tsv")
         elif a in T93_MANUAL_NA:

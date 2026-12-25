@@ -556,10 +556,10 @@ where
             } else {
                 factory_child_w(&parent, mode, w)
             };
-            // Replace over-limit unadjusted candidates with constant 0 before scoring.
+            // Replace over-limit unadjusted candidates with a freshly parsed "0" before scoring.
             record_length(tokens.len());
             if tokens.len() > p.limit as usize {
-                tokens = vec![Token::constant(0.0)];
+                tokens = MathFunction::new("0".to_owned()).into_tokens();
             }
             let eval = score(&tokens, Phase::Coarse);
             out.push(Individual::with_evaluation(tokens, eval));

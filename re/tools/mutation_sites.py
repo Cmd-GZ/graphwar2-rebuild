@@ -38,6 +38,11 @@ def names(crate):
             f'SpecFromIterNested<{token}, {inner}>>::from_iter', f'core::ptr::drop_glue::<{inner}>')
 
 
+def _require(cond, msg=''):
+    if not cond:
+        raise AssertionError(msg)
+
+
 def check_types(android, mac, library):
     from crossarch_emu import SO_ANDROID
     from function_collectors import symbols
@@ -45,20 +50,20 @@ def check_types(android, mac, library):
 
     collect, drop = names('graphwarrust')
     table = symbols(SO_ANDROID)
-    assert table[0x4475fc] == 'graphwarrust::math_function::FunctionRandomizer::mutate_function'
-    assert table[0x3b3d04] == ('<alloc::vec::Vec<T> as alloc::vec::spec_from_iter_nested::'
-                              'SpecFromIterNested<T,I>>::from_iter')
-    assert table[0x3b9270] == drop.replace('drop_glue::', 'drop_in_place')
+    _require(table[0x4475fc] == 'graphwarrust::math_function::FunctionRandomizer::mutate_function')
+    _require(table[0x3b3d04] == ('<alloc::vec::Vec<T> as alloc::vec::spec_from_iter_nested::'
+                                 'SpecFromIterNested<T,I>>::from_iter'))
+    _require(table[0x3b9270] == drop.replace('drop_glue::', 'drop_in_place'))
     for pc, to in [(0x447788, 0x3b3d04), *[(p, 0x3b9270) for p in (0x3b3ea0, 0x3b3ef0, 0x3b3f20)]]:
-        assert int.from_bytes(android.rd(pc, 4), 'little') == 0x94000000 | (((to - pc) // 4) & 0x3ffffff)
+        _require(int.from_bytes(android.rd(pc, 4), 'little') == 0x94000000 | (((to - pc) // 4) & 0x3ffffff))
     for arch, (caller, site, callee, glue, calls) in {
             'x86_64': (0x9b900, 0x9bb28, 0xe2d80, 0xdb3c0, 4),
             'arm64': (0xc33d4, 0xc354c, 0xa2454, 0x9ab64, 3)}.items():
         image = mac[arch]
-        assert image.one('<graphwarrust::math_function::FunctionRandomizer>::mutate_function') == caller
-        assert (image.one(collect), image.one(drop)) == (callee, glue)
-        assert (site, callee) in direct_calls(image, caller)
-        assert sum(to == glue for _, to in direct_calls(image, callee)) == calls
+        _require(image.one('<graphwarrust::math_function::FunctionRandomizer>::mutate_function') == caller)
+        _require((image.one(collect), image.one(drop)) == (callee, glue))
+        _require((site, callee) in direct_calls(image, caller))
+        _require(sum(to == glue for _, to in direct_calls(image, callee)) == calls)
     if library:
         debug = set(symbols(library).values())
         for name in names('gw2_rebuild'):

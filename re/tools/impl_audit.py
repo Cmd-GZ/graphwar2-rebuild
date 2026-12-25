@@ -550,7 +550,8 @@ def adjudicate(rows):
         print(f"历史人工判词中 {len(extra)} 个地址已离开 S-A；不参与本次判定")
     for r in rows:
         v, pin_ok, why, dest = MANUAL[r["addr"]]
-        assert v in VERDICTS, (r["addr"], v)
+        if v not in VERDICTS:
+            raise AssertionError((r["addr"], v))
         r.update(verdict=v, pin_ok=pin_ok, why=why, dest=dest)
         r["fake_class"] = FAKE_CLASS.get(r["addr"], "") if v == "fake" else ""
     return rows

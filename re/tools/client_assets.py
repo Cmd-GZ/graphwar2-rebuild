@@ -89,13 +89,38 @@ def check_assets(directory, spec, copy_to=None):
         output_file(copy_to, name).write_bytes(text.encode("utf-8"))
 
 
-def verify_client(directory, copy_to=None):
+def dump_raw_rsc(entries, directory=None):
+    """Write all raw verified PCK entries and MANIFEST.tsv into rsc/ (opt-in)."""
+    out_dir = ROOT / "rsc" if directory is None else Path(directory)
+    manifest = []
+    for entry in entries:
+        name = entry[0]
+        dest = output_file(out_dir, name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        data = read_entry(entry)
+        dest.write_bytes(data)
+        manifest.append((name, len(data), sha(data)))
+    path = output_file(out_dir, "MANIFEST.tsv")
+    with path.open("w", encoding="utf-8", newline="\n") as out:
+        out.write("path\tsize\tsha256\n")
+        for name, size, digest in sorted(manifest):
+            out.write(f"{name}\t{size}\t{digest}\n")
+    return len(entries), path
+
+
+def verify_client(directory, copy_to=None, strict_original=False):
     # Only copy verified resources, never stale import caches or extra scripts.
+    marker = output_file(directory, "ASSET_PACK.json")
+    if not strict_original and marker.is_file():
+        import asset_pack
+        return asset_pack.verify_staged_pack(directory, copy_to=copy_to)
+    sounds = output_file(directory, "sounds")
+    sounds_copy = None if copy_to is None else output_file(copy_to, "sounds")
     check_assets(directory, GRAPHICS, copy_to)
-    sounds = None if copy_to is None else Path(copy_to) / "sounds"
-    check_assets(Path(directory) / "sounds", SOUNDS, sounds)
+    check_assets(sounds, SOUNDS, sounds_copy)
     settings = output_file(directory, SETTINGS).read_text(encoding="utf-8")
     if sha(settings.encode("utf-8")) != SETTINGS_SHA:
         raise PackError(f"{SETTINGS} 与 2.0.60 不匹配")
     if copy_to is not None:
         output_file(copy_to, SETTINGS).write_bytes(settings.encode("utf-8"))
+    return None

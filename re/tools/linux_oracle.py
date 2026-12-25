@@ -6,7 +6,9 @@ No game data or executable code is embedded in the text fixtures.
 import argparse
 import hashlib
 import json
+import os
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -18,21 +20,48 @@ from unicorn.x86_const import (
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
-sys.path.insert(0, str(REPO_ROOT / '.reference/analysis-repo/analysis'))
+
+
+def _reference_dir():
+    for key in ('GW2_REFERENCE_DIR', 'GW2_REFERENCE'):
+        val = os.environ.get(key)
+        if val and Path(val).is_dir():
+            return Path(val).resolve()
+    local = REPO_ROOT / '.reference'
+    if local.is_dir():
+        return local
+    try:
+        common = subprocess.check_output(
+            ['git', '-C', str(REPO_ROOT), 'rev-parse', '--git-common-dir'],
+            text=True, stderr=subprocess.DEVNULL,
+        ).strip()
+        cand = (REPO_ROOT / common).resolve().parent / '.reference'
+        if cand.is_dir():
+            return cand
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return local
+
+
+REF_DIR = _reference_dir()
+sys.path.insert(0, str(REF_DIR / 'analysis-repo/analysis'))
 import emu
 
-emu.SO = str(REPO_ROOT / '.reference/upstream/libgraphwarrust.so')
+emu.SO = str(REF_DIR / 'upstream/libgraphwarrust.so')
 SHA256 = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187'
+
+
+def _require(cond, msg=''):
+    if not cond:
+        raise AssertionError(msg)
 
 
 class LinuxOracle(emu.Emu):
     def __init__(self):
         super().__init__()
-        if not __debug__:
-            raise RuntimeError('Oracle preconditions require Python assertions')
         if hashlib.sha256(self.data).hexdigest() != SHA256:
             raise ValueError('Linux ELF does not match ' + SHA256)
-        assert self.rq(0x9bac98) == 0x3c2530  # relocation control
+        _require(self.rq(0x9bac98) == 0x3c2530)  # relocation control
 
     def bind_function_math(self):
         """Resolve the seven scalar imports used by the evaluator in this image.
@@ -57,11 +86,11 @@ class LinuxOracle(emu.Emu):
                 args = [self.xmm_get(i) for i in range(count)]
                 self.xmm_set(0, call(*args))
 
-            assert address not in self.hook_funcs
+            _require(address not in self.hook_funcs)
             del self.imports[address]
             self.hook(address, run)
             resolved.add(name)
-        assert resolved == names
+        _require(resolved == names)
 
     def invoke(self, addr, *args, xmm=None, max_steps=1000000):
         # Upstream Emu.call returns *(u64*)rax even for void or integer results.
@@ -70,7 +99,7 @@ class LinuxOracle(emu.Emu):
         except UcError:
             if self.uc.reg_read(UC_X86_REG_RIP) != 0xdeadbeef:
                 raise
-        assert self.uc.reg_read(UC_X86_REG_RIP) == 0xdeadbeef, hex(addr)
+        _require(self.uc.reg_read(UC_X86_REG_RIP) == 0xdeadbeef, hex(addr))
         return self.uc.reg_read(UC_X86_REG_RAX)
 
     def invoke_sparse(self, addr, *args, stack=None, timeout_us=30_000_000):
@@ -81,7 +110,7 @@ class LinuxOracle(emu.Emu):
         """
         regs = (UC_X86_REG_RDI, UC_X86_REG_RSI, UC_X86_REG_RDX,
                 UC_X86_REG_RCX, UC_X86_REG_R8, UC_X86_REG_R9)
-        assert len(args) <= len(regs)
+        _require(len(args) <= len(regs))
         uc = self.uc
         if stack is None:
             stack = (emu.STACK + emu.STACK_SZ - 0x1000) & -16
@@ -105,7 +134,7 @@ class LinuxOracle(emu.Emu):
                     uc.reg_write(UC_X86_REG_RAX, result)
 
         end = emu.TRAP + emu.TRAP_SZ
-        assert all(emu.TRAP <= p < end for p in self.imports)
+        _require(all(emu.TRAP <= p < end for p in self.imports))
         hooks = [uc.hook_add(UC_HOOK_CODE, dispatch, begin=emu.TRAP, end=end - 1)]
         try:
             for pc in self.traces.keys() | self.hook_funcs.keys():
@@ -115,7 +144,7 @@ class LinuxOracle(emu.Emu):
             uc.ctl_flush_tb()
             uc.emu_start(addr, 0xdeadbeef, timeout=timeout_us)
             pc = uc.reg_read(UC_X86_REG_RIP)
-            assert pc == 0xdeadbeef, f'{addr:#x} stopped at {pc:#x}'
+            _require(pc == 0xdeadbeef, f'{addr:#x} stopped at {pc:#x}')
             return uc.reg_read(UC_X86_REG_RAX)
         finally:
             for h in hooks:
@@ -142,7 +171,7 @@ class LinuxOracle(emu.Emu):
         count = self.rq(module)
         self.wq(module, count + 1)
         self.invoke(add, container + 24, module)
-        assert self.rq(module) == count + 1
+        _require(self.rq(module) == count + 1)
 
     def singleton_ids(self, rc, key, owner=None):
         """Set a one-entry soldier map or target set at manager +24."""
@@ -175,11 +204,11 @@ class LinuxOracle(emu.Emu):
         self.wq(self.handler, self.queue)
         self.wr(self.handler + 8, self.rd(0x953228, 32))  # empty RawTable
         self.wr(self.handler + 40, struct.pack('<QQ', 123456, 123457))
-        assert self.u32(0x9c10c0) == 1
+        _require(self.u32(0x9c10c0) == 1)
 
     def buckets(self, table, stride):
         ctrl, mask = self.rq(table), self.rq(table + 8)
-        assert mask < 128
+        _require(mask < 128)
         for i, byte in enumerate(self.rd(ctrl, mask + 1)):
             if byte < 128:
                 yield ctrl - stride * (i + 1)
@@ -189,7 +218,7 @@ class LinuxOracle(emu.Emu):
         cap, buf = self.rq(ptr), self.rq(ptr + 8)
         head = 0 if staged else self.rq(ptr + 16)
         length = self.rq(ptr + (16 if staged else 24))
-        assert length <= cap
+        _require(length <= cap)
         return [self.event(buf + ((head + i) % cap) * 72) for i in range(length)]
 
 

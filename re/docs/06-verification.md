@@ -5991,6 +5991,8 @@ python3 re/tools/test_bot_opening_scene.py
 
 〔观测〕`40a82847` 的脚本等固定的 972 帧，再直接触发对局页退出命令。它曾在第一房正常结算、已回到准备页时触发隐藏控件，记录了 156、0、142 条事件。另一次在原版仅等 655 帧，弹窗仍在，同样得到 156、0、142。旧检查器要求看到 `Setup` 才接受空文件，错拒了后一个样本。把等待改为 780 帧也不可靠。同一轮原版回到准备页，复原端还在结算弹窗。
 
+〔观测〕组 1–3 等机器人一枪后交还本地玩家。合入 `b3ac5997` 时，旧驱动等固定 972 帧，两次都在开发版首例的 `ExecutingResults` 退出。只收到前 153 条，原版末尾另有 `TurnCountInfo`、`TurnInfo`、`EndOfTurnInfo`、`GameStateInfo`、`FunctionInfo`。现等函数输入框由只读变为可编辑，再核对服务器已从执行切回等待且行动人已变。一轮开发版对照中从按开始到发射约 12.05 秒，原版约 2.72 秒。另一轮玩家版约 2.82 秒，原版约 2.72 秒。三者均收到 158 条，归一后摘要相同。耗时含跟踪开销，不能据此确定机器人时限。
+
 〔观测〕[双房脚本](../tools/bot_opening_scene.py)现在对组 4 重复相同输入，先等到 `EndGamePopUp` 再分两种操作。下表为原版与开发版的一次对照，按文件名顺序列出事件数。带符号玩家版和优化版各另跑一轮。死亡确认的早晚可使首份记录条数变化。
 
 | 操作 | 原版 | 开发版 | 第一房归一化通知 |
@@ -6629,4 +6631,293 @@ do
     "$P" "re/tools/$t.py" --check
 done
 cargo test --offline -p gw2-rebuild --lib graphwar_level_generator::generation_flow_tests
+```
+
+## 225. 业务 HashMap 构造次序与生命周期对照
+
+〔观测〕在 Linux 2.0.60 中定位 `RandomState::new::KEYS` 唯一 TLS GOT 槽 `0x9ba778`（`dtpoff=0x1e0`，零 Local Dynamic 引用）与 7 个 `__getit` 入口，共提取 **54 个 FDE、75 处 `k0` 写回点**（34 个 `graphwarrust` / 52 写回点 + 20 个第三方/依赖）。[hashmap_order_scene.py](../tools/hashmap_order_scene.py) 在目标库首个 `getrandom(16)`（`.init_array` 期）即完成挂钩，对原版全部 75 处、复原 debug 全部 `<RandomState>::new::{closure#0}` 及复原 release `player-build` 动态提取的全部 `k0` 写回 FDE（`--no-default-features --features player-build` 为 62 FDE / 82 处写回点，含默认 `video-codecs` 为 63 FDE）插桩，在每条线程上要求实录 `seed_k0` 且从序号 `0` 起严格守恒（`k0_before[i] == k0_after[i-1]`，零缺口）。同时单独挂钩 `GraphwarBackend::resubscribe_to_events`（Linux `0x514d80`）以仅放行 `resub:*` 块的多重集置换（`GameClient`/`GameRecorder`/启动 `sub:*` 严格按序校验），并由未内联的 debug 追踪与纯 Rust `ThreadHashProbe` 回归按具体键值类型校验 `BanList`、`ServerConnectionHandler`、`LifeData`、`EntityDrawer` 与 `TextureLoader` 12 表字段序（release 追踪负责守恒、FDE 级位置与零开发诊断隔离验证）。全部 34/34 个 `graphwarrust` FDE（52/52 写回点）及 9 组多表结构体映射双向校验入库于 [hashmap_order_ledger.tsv](../fixtures/hashmap_order_ledger.tsv)（177 行：`137 server_p1 + 29 main_startup + 3 client_room_open + 8 runtime_dynamic`）。
+
+〔观测〕**正负对照（`e32f26d2` 前后）**：先以隔离 worktree 构建修复前 `bb59f580` 与修复后 `e32f26d2` 验证方法灵敏度。`bb59f580` 在 `p1_mid` `server#1` 上为 96 对原版 137（零守恒缺口），序号 51 直接检出原版 `sub:new_connection_event` 对复原端 `GraphwarSoldierManager::new` 偏移（首局站位 `[230,234,231,233]` vs `[233,230,231,234]`，先手 `232` vs `229`）；`e32f26d2` 后 `server#1` 恢复 137==137，序号 `2..136` 全部对齐，同时暴露此前被掩盖的序号 `[0,1]` 颠倒。
+
+〔观测〕**两处生产实现差异及单变量复验（五平台 2.0.60 交叉核验）**：
+
+| 差异点 | 五平台原版（2.0.60） | 复原端原行为与修正 | 单变量前后对照 |
+|---|---|---|---|
+| 服务端装配 `[0,1]` | `EventHandler` 先于 `ModuleContainer`（Linux `0x450233→0x450273`，Win `0x170df7→0x170e37`，Android `0x483630→0x48366c`，macOS x64 `0x039963→0x0399c7`、arm64 `0x14fac4→0x14fb00` 同序） | `src/graphwar_game_server.rs` 统一 `GameServerData::new` 先建 `EventHandler` 后建 `ModuleContainer`（覆盖 `run_server` 与离线全服测试） | 全部已测服务端线程（9 场景 15 房 + 修正后双进程远端加入 `server#1=140/140` 等）序号 `0..N` 差异 `2 → 0`，`search#*` 不变；纯 Rust 回归测试直验 `k0` 序号与 113 项 `assemble` 建表 |
+| AI 普通模式超限重置 | `len > limit` 在父/子两分支调 `MathFunction::new("0")`（Linux `0x51ba93/0x51beff→0x4ed670`，Win `0x138073/0x1384bc`，Android `0x412da4/0x413080`，macOS x64/arm64 同） | `src/graphwar_function_evolutionator.rs` 改调 `MathFunction::new("0".to_owned()).into_tokens()` | `p3_paired_turn` `search#1..4` 由 `159×4` 精确对齐 `282/333/297/327`；tier-3 `p3_bot_case1`（`31,862`）与 `p3_bot4_rematch`（`31,316`）全 63,178 项零差异；tier-3 微分方程 `search#1/#2` `4,100==4,100`；`bot_opening_scene.py --check` 4/4 通过 |
+
+〔观测〕**四类归因、11 场景真值夹具与对拍器加固**：[hashmap_order_truth.jsonl](../fixtures/hashmap_order_truth.jsonl) 由 release `player-build` 与原版对拍生成，覆盖优先级 1–5 共 **11 组**守恒实测：7 组默认场景（`p1_mid`、`p2_team_swap`、`p3_paired_turn`、`p3_diffeq_fire`、`p4_same_room_skip`、`p4_campaign_switch`、`p5_client_screens`）、2 组 tier-3 普通模式搜索（`--include-tier3`：`p3_bot_case1`、`p3_bot4_rematch`）以及 2 组可复跑扩展场景（`--include-extended` / `--all`：`p3_diffeq_tier3` 的 `server#1=165/165, search#1/#2=4,100/4,100, main=214/214, non_rx=175/175` 与 `p2_two_process_remote` 双进程远端加入的 `host server#1=140/140, main=192/192`、`remote main=270/270`，均零守恒缺口、零轮询剥离、零差异），命中 34/34 个 `graphwarrust` FDE 与 7/20 个第三方 FDE（含 `.init_array` `ClassIdCache::new` `0x8bbf90`）。为满足单文件体积治理与验证可靠性，[hashmap_order_scene.py](../tools/hashmap_order_scene.py) 已按职责拆分为 6 个 `< 40 KB` 模块（`hashmap_order_{static,analysis,scenarios,runner,truth,scene}.py`），并落实三项硬护栏：(1) 严格校验 `--only` 选择器（未知/空串/重复/部分漏命中/缺 `--include-tier3` 或 `--include-extended` 均以非零退出）并断言实际执行集与请求集全等；(2) 严格隔离 `--write` 与 `--check`（禁止同次 `--write --check` 自证），禁止部分选集、非 `--strict-main` 调试产物或低档位覆写缩减既有真值文件，加载与写入均校验 schema 与不变量，写入走同目录临时文件 + `fsync` + 目录 `fsync` + 回读校验 + `os.replace` 原子替换；(3) 在原版（Linux `0x4f2200`）与复原 debug/release 双侧挂钩 `GraphwarFunctionInput::force_update_cb`，将 `strip_validated_regex_triples()` 严格收紧为主线程、已证轮询 phase 白名单（`p3_bot_case1` 仅 `m1_play_active`、`p3_bot4_rematch` 仅 `m1_play_active`/`m1_endgame_popup`/`m2_same_room_start`；其余 9 场景零剥离）、`polling_rx=True`（且 `resub=False`）调用上下文、序号连续且不跨 phase 边界的完整三元组（任一连续 regex 簇含畸形/多余元素则整簇零剥离），保留全部业务 `FunctionInfo`（`polling_rx=False`）与启动/非轮询三元组供逐项与段级 phase 守恒比对（离线单测 `test_hashmap_order_scene.py` 扩展至 27 条，覆盖全部 5 组 D3 正负对照、跨 phase 瞬移负对照及 D1/D2/D4 边界）。11/11 场景的 `server#*`（17 线程）、`search#*`（10 线程）及主线程非 regex 业务容器（9 组非轮询场景连同全部 regex 三元组逐项一致）均零差异。除上述 2 处生产差异外，其余差异分属：(a) 开发版主线程额外项（17 张开发节点 `gdext` 注册 + 36–69 张 `#[cfg(not(feature = "player-build"))]` 诊断表，`player-build` 为 `0`）；(b) 上游 `gdext` 版本与构建配置差（原版 32 vs `gdext 0.5.5` release `player-build` 27；debug 构建开启 `safeguards strict` 另增 1 张 `base_weak_initialization` 校验集，故 debug 开发版共 `27 + 1 + 17 = 45` 张）；(c) 墙钟/调度差（主线程 `resubscribe_to_events` 19 项排列、tier-3 搜索等待期间 `GraphwarFunctionInput::force_update_cb` 轮询的 `[GroupInfo, DfaCache, DfaCache]` 三元组计数差，以及提前退房时未等待的后台搜索线程进度）。〔未知〕13 个未命中的第三方 FDE（`0x543f20..0x8d3b20`）、异常展开及真实公网 Broker/多人并发网络时序未测。
+
+```bash
+P=.reference/venv/bin/python
+PYTHONPATH=re/tools "$P" -m unittest discover -s re/tools -p test_hashmap_order_scene.py -v
+"$P" re/tools/hashmap_order_scene.py --static-check
+"$P" re/tools/hashmap_order_scene.py --check
+"$P" re/tools/hashmap_order_scene.py --client <player-build> --all --strict-main --check
+cargo test --offline -p gw2-re --test hashmap_order_truth
+cargo test --offline -p gw2-rebuild game_server_data_new_constructs_event_handler_before_module_container
+```
+
+## 226. 194 条启发式候选的六组逐地址实证清底
+
+〔逐位/观测〕本轮对 `re/fixtures/global_triage.tsv` 此前保留的全部 **194 条** Linux `real-missing` 启发式候选（`117 L4-prop + 77 L5-region`，对应历史归档 [triage_248_audit.tsv](../fixtures/triage_248_audit.tsv) 中除 3 个 `L6-entry` 游戏入口与 51 个既有 `L6-*` 库/编译器入口之外的其余 194 行）按 6 个互不重叠的分组逐地址独立取证，并经独立反向审计与对抗复核后合入 `re/tools/global_triage.py`（`L6-audit194-g1..g6`）。本次集成不修改历史 `triage_248_audit.tsv`、不放宽 `global_triage.py` 启发式规则（`VOL_CAP` / `struct_na` / `GAME_STRONG`）、不改动冻结分母（`13,263` `.text` 起点与 `527` `function_coverage.tsv`）与 `src/*.rs`。
+
+| 分组层 | 条数 | TSV 证据档位 | `cls / sub` 分布 | 台账与可复跑校验器 |
+|---|---|---|---|---|
+| `L6-audit194-g1` | 25 | 25 `观测`（明细限定 `逐位[Linux stub+Unicorn TypeId+vtable]`） | `na:std-mono / spec-any-type-id`（25） | [audit194_g1_typeid.tsv](../fixtures/audit194_g1_typeid.tsv) · [audit194_g1_typeid.py](../tools/audit194_g1_typeid.py) |
+| `L6-audit194-g2` | 28 | 28 `观测` | `na:other / drop-glue`（26）、`na:std-mono / spec-drop`（2） | [audit194_g2_mgrdrop.tsv](../fixtures/audit194_g2_mgrdrop.tsv) · [audit194_g2_mgrdrop.py](../tools/audit194_g2_mgrdrop.py) |
+| `L6-audit194-g3` | 17 | 17 `观测` | `na:other / dup:ghidra-split`（17） | [audit194_g3_fdesplit.tsv](../fixtures/audit194_g3_fdesplit.tsv) · [audit194_g3_fdesplit.py](../tools/audit194_g3_fdesplit.py) |
+| `L6-audit194-g4` | 33 | 33 `观测` | `na:other / drop-glue`（15）、`na:std-mono / mutex-guard-drop`（12）、`na:std-mono / spec-drop`（2）、`na:other / vtable-shim`（2）、`na:std-mono / spec-rc`（2） | [audit194_g4_dropmutex.tsv](../fixtures/audit194_g4_dropmutex.tsv) · [audit194_g4_dropmutex.py](../tools/audit194_g4_dropmutex.py) |
+| `L6-audit194-g5` | 23 | 23 `观测` | `na:std-mono / spec-hash`（23） | [audit194_g5_hashbrown.tsv](../fixtures/audit194_g5_hashbrown.tsv) · [audit194_g5_hashbrown.py](../tools/audit194_g5_hashbrown.py) |
+| `L6-audit194-g6` | 68 | 68 `观测` | `na:gdext-glue / godot-core`（16）、`na:std-mono / spec-hash`（14）、`na:other / spec:serde-json`（9）、`na:other / third-party`（7）、`na:std-mono / spec-std`（6）、`na:std-mono / spec-fmt`（3）、`na:std-mono / spec-tls`（3）、`na:std-mono / spec-net`（2）、`na:std-mono / spec-from-iter`（2）、`na:other / drop-glue`（2）、`na:other / macro-derive`（2）、`na:std-mono / spec-io`（1）、`na:std-mono / spec-sort`（1） | [audit194_g6_libs.tsv](../fixtures/audit194_g6_libs.tsv) · [audit194_g6_libs.py](../tools/audit194_g6_libs.py) |
+| **合计** | **194** | **194 `观测`**（G1 25 条在明细中显式限定 `逐位` 范围） | `na:std-mono = 98`、`na:other = 80`、`na:gdext-glue = 16` | 零重叠、零遗漏，6/6 校验器 + 10 项负测试全通 |
+
+〔观测〕**7 桶精确对账（`194 = 159 唯一具体类型 + 18 完整闭合 ICF 集合 + 17 G3 分段`）**：反向审计证伪了初版 `54dd8e84` 所谓“186 条精确指认”口径（当时混入了 17 条 G3 非入口分段、10 条多类型 ICF、`#209` 假阳性、`#061` 隐蔽 4 路 ICF 与 `#034` 不实 ABI 等价）。订正后 194 条精确划分为：① 外层库/编译器/分段身份确认 `194 / 194`；② 唯一具体类型 `159` 条（G1 25、G2 26、G4 22、G5 20、G6 66）；③ 完整闭合 ICF 集合 `18` 条（G2 2：`#053/#218`；G4 11：`#028/#030/#077/#078/#080/#082/#143/#231/#233/#236/#244`；G5 3：`#167/#172/#173`；G6 2：`#061/#149`）；④ 部分候选 `0` 条；⑤ 内层类型未知 `0` 条；⑥ G3 FDE 内非入口切段 `17` 条（`dup:ghidra-split`，`0/17` 为合法内部入口）；⑦ 需退回 `real-missing` 候选池 `0` 条。
+
+〔观测〕**反向审计与对抗复核的关键订正**（`triage_248_audit.tsv` 保持逐字节只读存档，所有订正记入六组新台账）：
+
+- **G1（25 条，TSV 单格 `观测`，明细限定 `逐位[Linux stub+Unicorn TypeId+vtable]`）**：25 个 `RefCell<M> as core::any::Any::type_id` 14 B stub 经 Unicorn 实跑输出 16 B `TypeId`、`.rodata` 与 `pcmpeqb` 对拍、负对照虚表互换拦截均属 `逐位`；但无符号 Linux 与类型擦除端对具体模块类型 `M` 的绑定依赖跨平台注册序（`20+22+1+1`）与 `vtable[0]` 析构符号对应（128 位 `TypeId` 哈希随构建变化），故单格 `evidence_grade` 统一标为 `观测`。Android 与 Windows 均升至 **25/25 逐项绑定**（22 个唯一 `drop_in_place<RefCell<M>>` 符号 + 3 个 80 B ICF 模块 `{Player, Rank, Soldier}` 经注册序与紧邻前导 `<M>::new` 构造调用逐一钉死；Windows `GraphwarServerConnectionHandler` 为 144 B、Unix 为 136 B）。
+- **G2（28 条，`观测`）**：保留 `#046 0x3cd220`（`IntoIter<EventInfo>::drop`）与 `#224 0x50be00`（`VecDeque<GraphwarEvent>::drop`）订正；纠正 `#222` 调用方 `0x509760` 误标（旧误写为 `drop_in_place<Result<EventInfo, serde_json::Error>>`，实为 `VecDeque<GraphwarEvent>::push_back` = G6 `#223`）；四平台实证 `GraphwarBackend` 选项析构链 `0x3b7dd0`（连续 `lseq + lseq`：`0x3b76c0` 判别字 `4` → `Option<GraphwarGameServer>`、`0x3b7550` → `Option<GraphwarGameClient>`、`0x3b7920` 判别字 `2` → `Option<GraphwarReplayPlayer>`、`0x3b7ac0` → `Option<GraphwarLanBroadcasterV6>`），并将 `row_sq` 下限由 `0.44` 提至 `0.85`。
+- **G3（17 条，`观测`）**：统一归为 `na:other / dup:ghidra-split`（`attributed = fragment`），补充原始字节 `rel8`/`rel32`/`jcc32` 与 RIP 相对 `lea` 扫描（双阳性对照 `0x4eb9d0` 与 `0x9585f8`）、全 ELF 8 字节指针扫描及 12 个父 FDE 内 0 非 GOT 间接跳转，确认 `0/17` 为合法内部入口。
+- **G4（33 条，`观测`；原 8 条未决条目已全部闭合清零）**：
+  - `#217`（`0x5010f0`）：订正为唯一具体类型 `core::ptr::drop_in_place<Box<dyn for<'a> FnMut<(&'a str,), Output = ()>>>`——全部 8 个调用方的 21/21 处展开点均有配对正常路径经 `0x4098f0`（`Gd<GraphwarButton>::bind_mut`）、`GOT[0x9ba7f0]→0x460c20` 扩容向 `GraphwarButton::subscribers`（`[btn+0x38]`、`len@[btn+0x48]`、`GOT[0x9ba7e8]→0x8ca920`）推入闭包（同步纠正旧草稿 `[btn+0x40]` 误写）。
+  - `#028`（`0x3c75e0`）：闭合 **2 路 ICF** `{GraphwarTeamData, GraphwarPlanePosData}`（7 调用方 / 8 调用点，含 `0x3c2bc0` `[rsp+0x50]` TeamData 与 `[rsp+0x158]` PlanePosData）。
+  - `#030`（`0x3c7b90`）：闭合 **6 路 ICF** `{FunctionData, LifeData, PlanePosData, TurnData, TeamData, ObstacleData}`（17/17 直接调用点经 LSDA 着陆点 CFG 可达性核验；4 个 `ShotCalculator` 虚表由 `src/graphwar_shot_calculator.rs` `panic::Location` 精确行号 `0x952d70:416`、`0x952d90:299`、`0x952dd0:410`、`0x952e30:181/229` 钉定）。
+  - `#077`（`0x45e530`）：闭合 **3 路 ICF** `{ConnectionState, Option<TcpStream>, bool}`（7/7 直接调用点经 CFG 可达性核验；`ConnectionState` 由 `0x459840`/`0x45a340` 访问 `ClientConnectionHandler +0x48` 1 B `[r+0x15]` 钉定）。
+  - `#078`（`0x45e580`）：闭合 **4 路 ICF** `{bool, GameInfo, Option<ServerBrokerRequestConnectionClient>, Option<TcpStream>}`（5 调用方 / 6 调用点逐点钉定）。
+  - `#082`（`0x45ef10`）：闭合 **4 路 ICF** `{FunctionData, LifeData, GameInfo, Option<ServerBrokerRequestConnectionClient>}`（17/17 直接调用点经 CFG 可达性核验）。
+  - `#231`（`0x520af0`）：闭合 **5 路 ICF** `{FunctionData, LifeData, PlanePosData, TurnData, TeamData}`（8/8 调用点：`0x51a750` `0x51b36a/0x51b42d` 与 `0x51d080` `0x51e95c` 为 `FunctionData`；`0x51eb90` 5 处覆盖全 5 类，其中 `0x51fafa` 由展开着陆点 `0x51f9ed → 0x51f9f5: call 0x5210b0 (drop_in_place<GraphwarTurnData>) → jmp 0x51faf3 → 0x51fafa` 证明为 `TurnData`）。
+  - `#236`（`0x521340`）：闭合 **5 路 ICF** `{FunctionData, LifeData, PlanePosData, TurnData, TeamData}`（15/15 直接调用点经 CFG 可达性核验，且由 `0x51eb90` `src/graphwar_function_evolutionator.rs` `panic::Location` 行号 `0x962db8:67`、`0x962df8:69`、`0x962dd8:70`、`0x962e18:71`、`0x962e38:72` 逐一钉定）。
+- **G5（23 条，`观测`）**：23 个 `hashbrown::map::HashMap` 单态化入口全部核验元素步长、对齐、SipHash-1-3、macOS 精确 ICF 集合与助记符相似度（`>= 0.70`）、Android `.symtab` ICF 计数及全部 **35** 个含 `src/*.rs` `panic::Location` 的调用方；独立负测试对同体 `#172 ↔ #174` 直接调用真实 `_verify_closed_callers` 拒绝互换。
+- **G6（68 条，`观测`）**：`Ctx.pin` 强制 `len(demangle_all(mac)) == 1` 消除隐蔽 ICF，并推翻/订正多项历史误判：
+  - **`#209`（`0x4af928`）**：推翻旧误判 `assert_failed::<u64|usize, u64|usize>`（旧引错误 macOS `0x5b1b18`，与真目标同为 `28/31` 助记符比），订正为 **`core::panicking::assert_failed::<(usize, usize), (usize, usize)>`**（唯一 GOT `0x9bbfd8`、唯二调用方 `0x4afc10`/`0x4b03c0`、`0x95e0f0 → openh264-0.6.1/src/formats/yuv.rs:122:9`、虚表 `0x95e088` `size=8` 为 `&(usize, usize)` 指针尺寸、`0x43ad70` 为 `<&(usize, usize) as Debug>::fmt`、macOS `x86_64 0x594a45` / `arm64 0x4c9f7c`）。
+  - **`#061`（`0x4362f0`）**：推翻单类型 `Node`，订正为闭合 **4 路 ICF** `<Callable>::from_object_method::<Control / Button / Node / LineEdit, &str>`（macOS `0xe9560`、7 处 Linux 信号名调用方）。
+  - **`#034`（`0x3ca9b0`）**：推翻 `== write_all` 表述，订正为唯一 **`alloc::vec::Vec::<u8>::extend_from_slice`**（`()` 返回 ABI 无 `xor eax, eax`，证伪 macOS `0x564230` `write_all`；对拍 macOS `0xe24f0` 与 5 调用方 / 9 处 `b"}"` 闭合调用）。
+  - **`#216`（`0x4ffdb0`）**：移除错误 `mac 0x5642a0`（实为 `String::to_socket_addrs`），钉定真 macOS `0x195d80`（及孪生 `0x3d0bd0`）与闭合唯一引用方 `0x3e72b0`（加载 `0x4ffdb0` 与 `0x1b4407`）。
+  - **`#035..#042`、`#055..#060`、`#012/#013/#115`、`#226`**：`#039`/`#041` 对齐为 `SerializeMap::serialize_entry`；`#035..#038, #040` 补记 ABI 说明（`SerializeStruct::serialize_field` 直接委托 `SerializeMap::serialize_entry`，无符号 Linux 上 ABI 相同，值类型 `T` 均已由 JSON 键字面量与值编码逐一核实）；`#055..#060` 改用各自真实类 macOS 符号取代旧 `TextEdit 0x6a060`；`#012`/`#013`/`#115` 改为直接从地址经虚表链核验；`#226`（`0x514790`）唯一引用方 `owner_or_caller` 订正为 `0x515590[graphwar_backend]`（紧邻格式串 `0x1ad54b` `"src/graphwar_backend.rs:142"`）；保留 `#227 0x518a10`（`graphwar_mode_manager::TimeMode` `#[derive(Serialize)]`）、`#050 0x3e8a60`（`GraphwarEvent::clone`）与 `#051 0x3e90f0`（`<String as FromIterator<char>>::from_iter::<Take<Skip<Chars>>>`）订正。
+
+〔观测〕合入后 `re/fixtures/global_triage.tsv`（`13,263` 行）全量重算结果为：`implemented = 555`（4.18%）、`real-missing = 0`（0.00%）、`na:std-mono = 1,808`（13.63%）、`na:gdext-glue = 1,461`（11.02%）、`na:other = 6,546`（49.36%）、`unknown = 2,893`（21.81%）。`re/tools/check_evidence_ledgers.py` 已接入六表逐行双向校验，强制满足三表精确划分 `triage_248_audit 非游戏 (245) == real_missing (0) ∪ 既有 L6 库与编译器入口 (51) ∪ L6-audit194-g1..g6 (194)`。复跑下列命令：
+
+```bash
+P=.reference/venv/bin/python
+for s in audit194_g1_typeid audit194_g2_mgrdrop audit194_g3_fdesplit audit194_g4_dropmutex audit194_g5_hashbrown audit194_g6_libs
+do
+    "$P" "re/tools/$s.py" --check
+done
+"$P" re/tools/test_audit194_negative.py
+"$P" re/tools/global_triage.py --control
+"$P" re/tools/global_triage.py --denom-outside --check-ledger
+"$P" re/tools/check_evidence_ledgers.py --check
+"$P" -m unittest discover -s re/tools -p test_check_evidence_ledgers.py -v
+python3 re/tools/check_status.py
+```
+
+## 227. 385 条未知起点的跨台账与边界实证审计（Task B / Task C）
+
+〔逐位/观测〕在 §226 完成 `real-missing = 0` 清底后，本轮进一步对 `re/fixtures/global_triage.tsv` 此前 `2,893` 条 `unknown`（`2,866 no-evidence + 27 str-weak-game`）中的 **385 条**高价值目标完成逐地址二进制取证与独立对抗复核，按互不重叠的 5 张台账接入 `re/tools/global_triage.py`（`L6-unknown-b-{core,std,weak}` `121` 条 + `L6-unknown-c-{mid,edge}` `264` 条 = `385` 条，与 194 条 `L6-audit194-*` 及历史 248 条 `triage_248_audit.tsv` 均 `0` 重叠），另附只读 C5 预审台账 `re/fixtures/c5_missing_fde_preaudit.tsv`。本轮严守红线：不改动 `src/*.rs`、`re/fixtures/triage_248_audit.tsv`、`re/fixtures/global_triage_entries.tsv`（132 行）、冻结分母（`13,263` `.text` 起点与 `527` `function_coverage.tsv`）及 `global_triage.py` 启发式规则（`VOL_CAP` / `struct_na` / `GAME_STRONG`）。
+
+| 组层 | 条数 | 证据档位 | `cls / sub` 分布 | 台账与可复跑校验器 |
+|---|---|---|---|---|
+| `L6-unknown-b-core` | 39 | 7 `逐位` + 32 `观测` | `na:gdext-glue/godot-core` 16、`na:other/spec:serde-json` 4、`na:other/vtable-shim` 4、`na:other/third-party` 3、`implemented/closure:recovered` 3、`na:other/macro-derive` 2、`na:std-mono/spec-std` 2、`na:std-mono/{spec-drop,spec-fmt,spec-rc,spec-io,spec-hash}` 各 1 | [unknown_b_core.tsv](../fixtures/unknown_b_core.tsv) / [unknown_b_core.py](../tools/unknown_b_core.py) |
+| `L6-unknown-b-std` | 66 | 66 `观测` | `na:std-mono` 53（`spec-hash` 21、`spec-rc` 15、`spec-std` 10、`spec-sort` 3、`spec-fmt` 2、`spec-tls` 2）、`na:other` 11（`drop-glue` 9、`macro-derive` 2）、`na:gdext-glue/godot-core` 2 | [unknown_b_std.tsv](../fixtures/unknown_b_std.tsv) / [unknown_b_std.py](../tools/unknown_b_std.py) |
+| `L6-unknown-b-weak` | 16 | 16 `观测` | `na:other/third-party` 6、`na:std-mono/{spec-fmt,spec-io,spec-hash}` 各 3、`na:gdext-glue/godot-core` 1 | [unknown_b_weak.tsv](../fixtures/unknown_b_weak.tsv) / [unknown_b_weak.py](../tools/unknown_b_weak.py) |
+| `L6-unknown-c-mid` | 167 | 167 `观测` | `na:other/dup:ghidra-split` 167（`attributed = fragment`） | [unknown_c_mid.tsv](../fixtures/unknown_c_mid.tsv) / [unknown_c_mid.py](../tools/unknown_c_mid.py) |
+| `L6-unknown-c-edge` | 97 | 97 `观测` | `na:other/dup:ghidra-split` 84（`attributed = fragment`）、`na:other/third-party` 9、`na:std-mono/spec-std` 2、`na:other/crt-runtime` 2 | [unknown_c_edge.tsv](../fixtures/unknown_c_edge.tsv) / [unknown_c_edge.py](../tools/unknown_c_edge.py) |
+| **合计（去重）** | **385** | **7 `逐位` + 378 `观测`** | **`implemented` +3、`na:std-mono` +71、`na:gdext-glue` +19、`na:other` +292、`unknown` −385** | `check_evidence_ledgers.py --check` 双向校验 |
+
+### 227.1 Task B：121 条跨台账与弱信号 `unknown` 审计
+
+- **核心组 `L6-unknown-b-core`（39 条，0 未决，0 新增未实现独立游戏业务方法）**：按类别含 `18 generic-monomorphization`、`11 compiler-wrapper`、`3 recovered-method-closure`、`3 macro-derive`、`4 std-or-third-party`（内部类型状态：`30 unique + 4 closed-icf + 5 n/a`）。关键核证项：
+  - **`0x43ad70`（`na:std-mono / spec-fmt`，`观测`）**：实证为 `<&(usize, usize) as core::fmt::Debug>::fmt`；虚表 `0x95e088` 处 `size = 8` 为引用字长而非底层 16 B 元组尺寸，避免误判为 8 B 业务对象。
+  - **`0x537c80`（`na:std-mono / spec-io`，`观测`）**：5 B 尾跳至 `0x58e370`（`std/src/io/mod.rs:2240:53 default_read_until`），经虚表宿主链定型为 `<std::io::Cursor<alloc::vec::Vec<u8>> as std::io::BufRead>::read_until`，补充 [C-08](CONFLICTS.md) 宿主证据而不提前关闭其余两项未定型第三方条目（`0x52da20` / `0x52fb80`）。
+  - **3 条恢复线程闭包（`implemented / closure:recovered`，`attributed = closure`，`观测`）**：均经 `std::sys::backtrace::__rust_begin_short_backtrace` 经唯一 GOT 槽与 `spawn_unchecked` 适配层钉回父方法且已核实存在于复原源码 `src/`，无新增源码缺口：
+    - `0x438220`（GOT `0x9bb918 ← 0x43ae20` ← `0x4c5fa0`）：`GraphwarCrashReporter::send_pending_report::{closure#0}`（`src/graphwar_crash_reporter.rs`）；
+    - `0x438780`（GOT `0x9bb930 ← 0x43b3b0` ← `0x479520`）：`GraphwarComputerPlayerManager::handle_turn_info_event::{closure#2}`（`src/graphwar_computer_player_manager.rs:276`）；
+    - `0x438830`（GOT `0x9bb938 ← 0x43b5b0` ← `0x44f990`）：`GraphwarGameServer::start::{closure#0}`（`src/graphwar_game_server.rs:130`）。
+- **标准库/容器单态化组 `L6-unknown-b-std`（66 条，`观测`）**：`51 generic-monomorphization + 9 std-or-third-party + 4 compiler-wrapper + 2 macro-derive`；内部类型确定度为 `55 unique + 6 closed-icf + 2 partial + 3 n/a`（3 条 `n/a` 为 `__rustc::__rust_{alloc,realloc,no_alloc_shim_is_unstable_v2}`）。其中 **2 条诚实保留 `inner_certainty = partial`**（类/子类已确认，但无符号 Linux 下泛型内部实参未完全唯一闭合）：`0x43d1c0`（`Arc<Mutex<T>>::drop_slow`，`T ∈ {ConnectionState, bool, <=8B no-drop}`）与 `0x460c20`（5 槽 `RawVec<T>::grow_one` ICF）。
+- **弱游戏词组 `L6-unknown-b-weak`（16 条，`观测`）**：针对 `global_triage.py` 用 `cstr(160)` 跨串读取命中的 `str-weak-game` 逐条校验精确 `(ptr, len)` 切片，证实全部 16/16 为非游戏代码（`5 rodata-bleed-str + 3 rodata-bleed-io-msg + 4 rodata-bleed-simd + 4 literal-3p-cstring`）。连同归入 `b-core` 的 10 条与归入 `c-edge` 的 1 条，全表原有 **27 条 `str-weak-game` 全部清零**。
+- **跨组重叠裁定**：原 122 条跨台账候选与 Task C 的唯一交集地址 **`0x50908d`** 归属 `L6-unknown-c-edge`（`unknown_c_edge.tsv`），实证为父 FDE `0x508fb0..0x50908f` 内指令中段切分（`dup:ghidra-split`），故 B 实际登记 121 条、C 登记 264 条，去重合计 **385** 条。
+
+### 227.2 Task C：264 条边界/切段/无 FDE 审计、C4 溯源与 C5 只读预审
+
+- **纯指令中段组 `L6-unknown-c-mid`（167 条，`观测`）**：对 138 个父 FDE 实施无空洞线性反汇编、`.eh_frame_hdr` 校验、LSDA 着陆点解析与全 ELF 5 类外部引用扫描（重定位、非可执行 8 B 指针、分支、RIP 相对、立即数），确认 167/167 均落于合法指令中段、`ext_ref_count = 0`、`lsda_lpad_match = false`，统一归为 `na:other / dup:ghidra-split`（`attributed = fragment`）。
+- **混合边界与无 FDE 组 `L6-unknown-c-edge`（97 条，`观测`）**：
+  - **51 条指令中段切分**（含跨组交集 `0x50908d` 与 `0x4d90df`；与 `c-mid` 167 条合计 **218** 条指令中段）+ **33 条父 FDE 内合法指令边界切分**（`19 internal-branch + 8 fallthrough + 3 jump-table-arm + 2 align-nop + 1 lsda-lpad`），合共 `84` 条（与 `c-mid` 合计 **251** 条）归 `na:other / dup:ghidra-split`（`attributed = fragment`）。
+  - **4 条 `ring-0.17.8` 多入口手写汇编**（指令边界独立次级入口：`0x64d4f0` `_aesni_encrypt6`、`0x64d5fa` `_aesni_encrypt8`、`0x64e921` `_vpaes_schedule_low_round`、`0x65ea14` `chacha20_poly1305_open` 共享尾跳），归 `na:other / third-party`。
+  - **9 条无 `.eh_frame` 覆盖的独立汇编/运行时入口**：5 条 `ring-0.17.8` AES 密钥扩展叶例程（`0x64e360`/`0x64e367`/`0x64e3e0`/`0x64e3e7`/`0x64e400` → `na:other / third-party`）、2 条 `libunwind` 汇编（`0x94ea98` `__libunwind_Registers_x86_64_jumpto` 与 `0x94eaf8` `__unw_getcontext` → `na:std-mono / spec-std`）、2 条 `glibc` `libc_nonshared.a` 包装（`0x94eb50` `stat64` 与 `0x94eb70` `fstat64` → `na:other / crt-runtime`）。复算 `global_triage.py:build_index()` 的 `bisect_right` 归属证实 `0x94eb70` 上报的 **`1,571` 调用方为表尾钳位伪影**（`1,526 .plt + 39 __lcxx_override + 6 未映射中段 = 1,571`），实际 `0x94eb70` 零直接调用、仅通过唯一 GOT 槽 `0x9bf6e8` 被 `std::sys::pal::unix::fs` 调用 3 次（`0x905196`/`0x9074f9`/`0x90b24d`）。
+- **C4 父 FDE 身份溯源**：251 条 `dup:ghidra-split` 归属 **164 个**去重父 FDE（`c-mid` 138 + `c-edge` 26，零交集），其中 22 个父 FDE 已有独立符号或 `panic::Location` 证据、**142 个**父 FDE 仍诚实标记 `parent_identity_unknown = true`（对应 `c-mid` 158 行 + `c-edge` 46 行），不因切段排除而倒推父函数业务身份。
+- **C5 只读预审（[c5_missing_fde_preaudit.tsv](../fixtures/c5_missing_fde_preaudit.tsv)）**：Linux `.eh_frame` 13,426 个 `.text` FDE 中有 **1,545 个**未进入 Ghidra `13,263` 起点集；按与既有游戏函数直接/槽位相连筛出 **183 个** FDE 形成只读预审台账（`0` 个含 `src/` `panic::Location`：`182 none + 1 std`；分布为 `57 weak_caller_vtable_shim`、`42 dealloc_drop_glue`、`37 tiny_vtable_stub_le_32B`、`36 other_game_connected`、`10 serde_deserialize_helper`、`1 std_io_mono`），保持冻结 `13,263` 分母不变。
+
+〔观测〕合入后 `re/fixtures/global_triage.tsv`（`13,263` 行）全量重算结果为：`implemented = 558`（4.21%，含 `426 F1 + 127 entry:no-loc + 2 entry:split-loc + 3 closure:recovered`）、`real-missing = 0`（0.00%）、`na:std-mono = 1,879`（14.17%）、`na:gdext-glue = 1,480`（11.16%）、`na:other = 6,838`（51.56%）、`unknown = 2,508`（18.91%，全部为 `no-evidence`，`str-weak-game = 0`）。`re/tools/check_evidence_ledgers.py` 已接入全部 5 张 Task B/C 台账的逐行双向校验与负测试；`audit194_g2_mgrdrop.py`、`unknown_c_mid.py` 与 `unknown_c_edge.py` 均已屏蔽 `L6-unknown-*` 自读循环。复跑下列命令：
+
+```bash
+P=.reference/venv/bin/python
+for s in unknown_b_core unknown_b_std unknown_b_weak unknown_c_mid unknown_c_edge
+do
+    "$P" "re/tools/$s.py" --check
+done
+"$P" re/tools/global_triage.py --control
+"$P" re/tools/global_triage.py --self-check
+"$P" re/tools/global_triage.py --check-entries
+"$P" re/tools/global_triage.py --denom-outside --check-ledger
+"$P" re/tools/check_evidence_ledgers.py --check
+"$P" -m unittest discover -s re/tools -p test_check_evidence_ledgers.py -v
+python3 re/tools/check_status.py
+```
+
+## 228. Campaign v2 全库审计、调用图修复与 C-08 收口
+
+〔逐位/观测〕在 [§226](#226-194-条启发式候选的六组逐地址实证清底) 与 [§227](#227-385-条未知起点的跨台账与边界实证审计task-b--task-c) 之后，Campaign v2 对全库工具链、剩余 `unknown`、分母外 `.text` FDE 与历史悬案 C-08 开展了四阶段系统审计（A1–A4、B1–B4、C1–C8、D1–D4、E1–E3、F、G1–G6、H）并经 R1–R4 独立对抗复核，所有校验器均通过 `python -O` 无断言检查：
+
+1. **工具链加固与调用图归属修复（A1–A4）**：
+   - **A1 / A2 / A4**：在 [check_status.py](../tools/check_status.py)、[test_denom_owners.py](../tools/test_denom_owners.py)、[check_evidence_ledgers.py](../tools/check_evidence_ledgers.py) 与 [test_check_evidence_ledgers.py](../tools/test_check_evidence_ledgers.py) 中落实逐地址桶绑定、Layer-1/Layer-2 符号真名强校验、非循环自证与 `-O` 安全（零 `ast.Assert`）。
+   - **A3**：修复 [global_triage.py](../tools/global_triage.py) 早期 `bisect_right(starts, tgt) - 1` 将 `.plt`、`__lcxx_override`、函数间隙、缺漏 FDE 与指令错位调用错误归并到前驱 Ghidra 起点的问题，升级至 cache v3（精确 `.eh_frame` / no-FDE 代码单元划分），新增 `caller_fns`、`indirect_callers`、`indirect_caller_fns` 与保留追溯列 `callers_legacy`（不参与分类）。修复后原 `L4-prop` 新浮现 3 条 `real-missing/prop:game`：`0x497270` 与 `0x508910` 在 D1/D2 中实证归为标准库/第三方特化，`0x43c3c0` 诚实保留为 `real-missing/prop:game`（`L4-prop`）。
+
+2. **八组在分母实证定型层（`L6-v2-*`，共 `970` 条入表；严格隔离 `preclass` 与 `unknown`）**：
+
+| 层 / 批次 | 台账与校验器 | 总行 | 入表 `L6-v2-*` | 未入表（`preclass` / `unknown` / 既有 `L6`） | 核心结论（证据等级） |
+|---|---|---:|---:|---:|---|
+| `L6-v2-task-b`（B1–B4） | [v2_task_b_review.tsv](../fixtures/v2_task_b_review.tsv) / `v2_task_b_review.py` | 8 | **8** | 0（覆盖原 `L6-unknown-b-*` 6 址） | 〔观测〕闭合 B1（`0x43d1c0` 3-type `Arc<T>::drop_slow`）与 B2（`0x460c20` 6-type `RawVec::grow_one`）；**正式关闭 C-08（202/202）**（`0x52da20` `hyper`、`0x52fb80` `tokio::sync::oneshot`、`0x537c80` `Cursor<Vec<u8>>::read_until`）；B4 将 `0x438780`/`0x438830` 改判为 `na:std-mono/spec-std`（消除与父方法双计），保留 `0x438220` 为 `implemented/closure:recovered` 并标记 2 处源码缺口。 |
+| `L6-v2-c23`（C2/C3） | [v2_task_c23_parents.tsv](../fixtures/v2_task_c23_parents.tsv) / `v2_task_c23_parents.py` | 136 | **110** | 7 已在 `L6-unknown-b-std` 一致；19 分母外不入表 | 〔观测〕264 条 `unknown_c` 切段对应的 136 个宿主父 FDE 全部定型（`na:std-mono 46 / na:other 87 / na:gdext-glue 3`，0 条漏检游戏函数）。 |
+| `L6-v2-d12`（D1/D2） | [v2_task_d12_calls.tsv](../fixtures/v2_task_d12_calls.tsv) / `v2_task_d12_calls.py` | 95 | **95** | 0 | 〔逐位/观测〕游戏直调未知 FDE 全量定型；发现 1 条独立未建方法边界 **`0x4eb2c0`**（`EffectDrawer::clear_state`，`real-missing/entry:no-loc`，`逐位`）；解决 A3 浮现的 `0x497270`（`RawTable`）与 `0x508910`（`flate2::GzEncoder`）。 |
+| `L6-v2-d34`（D3/D4） | [v2_task_d34_calls_lea.tsv](../fixtures/v2_task_d34_calls_lea.tsv) / `v2_task_d34_calls_lea.py` | 40 | **40** | 0 | 〔逐位/观测〕GOT/LEA 游戏关联未知 FDE 全量定型；发现 1 条 Linux 专用信号处理器 **`0x4b9490`**（`backtracer::signal_handler`，`real-missing/backtracer`，`观测`）。 |
+| `L6-v2-e13`（E1/E3） | [v2_task_e13_short.tsv](../fixtures/v2_task_e13_short.tsv) / `v2_task_e13_short.py` | 286 | **280** | 6 `verdict=unknown` 保持 `unknown` | 〔逐位/观测〕≤32 B 短函数（E1/E3）实证定型 280 条（`openh264`、`libc++abi`、`godot-core`、`tiny_http`、`std` 等），0 条游戏逻辑。 |
+| `L6-v2-e2`（E2） | [v2_task_e2_short.tsv](../fixtures/v2_task_e2_short.tsv) / `v2_task_e2_short.py` | 273 | **265** | 8 `verdict=unknown` 保持 `unknown` | 〔观测〕≤32 B 短函数（E2）实证定型 265 条（`third-party`、`Any::type_id`、`fmt`、`godot-core`、`classdb:register`），0 条游戏逻辑。 |
+| `L6-v2-g13`（G1–G3） | [v2_task_g13_preclass.tsv](../fixtures/v2_task_g13_preclass.tsv) / `v2_task_g13_preclass.py` | 1,049 | **106** | 943 `verdict=preclass` 严禁入表 | 〔观测/推断〕>32 B 中小函数仅将 106 条独立实证 `verdict=resolved` 接入 `L6-v2-g13`；其余 943 条 `preclass`（`推断`）仅保留在独立台账供后续批次使用，0 条游戏函数。 |
+| `L6-v2-g46`（G4–G6） | [v2_task_g46_preclass.tsv](../fixtures/v2_task_g46_preclass.tsv) / `v2_task_g46_preclass.py` | 684 | **66** | 618 `verdict=preclass` 严禁入表 | 〔观测/推断〕>32 B 大函数仅将 66 条独立实证 `verdict=resolved`（45 `ring_crypto_asm` + 19 `String::write_char` + 2 `thread::Builder::spawn_unchecked_`）接入 `L6-v2-g46`；618 条 `preclass` 严禁入表，0 条游戏函数。 |
+
+3. **五组冻结分母外 `.text` FDE 独立台账（原始记录 `1,557` 条、去重唯一 `1,545` 个 [= 全量缺失 `.text` FDE `13,426 - 11,881`]，跨表重叠 `12` 个均落在 `F ∩ H` [0 语义冲突；其中 5 条在 H 侧仍留弱预分类 `preclass/推断`、以 F 侧 `resolved/观测` 为准]，最终去重有效裁决 `223` `resolved` + `1,322` `preclass` = `1,545`，详见 [v3_task_a2_offdenom_overlap.tsv](../fixtures/v3_task_a2_offdenom_overlap.tsv)；与 13,263 Ghidra 起点严格零重叠，绝不混入 `global_triage.tsv`）**：
+   - `v2_task_c1_intersect.tsv`（**6** 条：C1 交集 FDE，全 `resolved`：`4 na:other + 2 na:std-mono`，0 漏检游戏行为）；
+   - `v2_task_c23_parents.tsv` 分母外子集（**19** 条：`in_ghidra_13263=false` 父 FDE，全 `resolved`）；
+   - `v2_task_c48_offdenom.tsv`（**177** 条：C4–C8 独立分母外 FDE，0 新独立游戏助手 [`is_new_game_helper=false` 177/177]，但暴露 **1 处真实源码缺口**：`0x3b7dd0` 内联 `GraphwarBackend::drop` 缺口，见下方第 4 项）；
+   - `v2_task_f_c5missed.tsv`（**21** 条：补扫修复原 C5 扫描器遗漏的 RIP-LEA 与 vtable 槽引用 FDE，含 20 条 `std::fmt`/库代码 + 1 条已实现游戏闭包 `0x3dcb90` [`GraphwarPlayScreenControl::new::{closure#2}` 2-way ICF]，0 源码缺口）；
+   - `v2_task_h_missing_fdes.tsv`（**1,334** 条：`H_rest` 剩余分母外 FDE，7 `resolved` + 1,327 `preclass`，0 漏检游戏行为）。
+
+4. **新暴露的 5 处真实 `src/*.rs` 缺口与台账勘误（保留诚实记录，不越界修改 `src/`）**：
+   - **`0x4eb2c0`（`EffectDrawer::clear_state`，`逐位`，D1/D2）**：Linux 2.0.60 独立 388 B 方法，由 `GraphwarPlane::clear_state`（`0x4bdf71`）调用；当前 `src/graphwar_plane.rs:706` 内联重建 `runtime.groups`，`src/effect_drawer.rs` 尚缺独立 `EffectDrawer::clear_state(&mut self)` 方法边界，且 `re/fixtures/cross_platform_helpers.tsv:36` 将其误标为 `historical-standalone`（与 Linux 2.0.60 真机实证冲突，待后续源码与台账同步修正）。
+   - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）；`src/backtracer.rs` 尚缺对应信号处理器。
+   - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：`src/graphwar_crash_reporter.rs` 已存在对应实现，但生产启动/退出路径尚未完成接线。
+   - **`0x438830`（`GraphwarGameServer::start::{closure#0}`，`观测`，B4）**：地址本身为 `std::sys::backtrace::__rust_begin_short_backtrace` 跳板（已改判 `na:std-mono/spec-std` 避免与 `GraphwarGameServer::start` 双计），但比对暴露 `src/graphwar_game_server.rs` 线程启动闭包存在行为细节差异待后续对齐。
+   - **`0x3b7dd0`（`core::ptr::drop_in_place<RcInner<RefCell<GraphwarBackend>>>` 内联 `GraphwarBackend::drop`，`观测`，C4–C8 分母外；同见在分母 `L6-media` `0x525f60` `Rc::drop_slow`）**：本身属于编译器 drop glue（`is_new_game_helper=false`），但内联了原版 `<GraphwarBackend as Drop>::drop`：`0x3b7de9` 判 `client` 非空后经 GOT `0x9ba958` 调 `0x516370`（`GraphwarGameClient::disconnect`），`0x3b7e00` 判 `server` 非空（niche `!= 4`）后直调 `0x44f750`（`GraphwarGameServer::stop`），随后按声明序析构 9 字段（`function_text → room_name → server → client → replay → lan_broadcaster → broker → player_config → subscriptions`），LSDA `0x96540` 令 `disconnect`/`stop` 异常均落 `0x3b7ff6` 清理全部 9 字段并 `_Unwind_Resume`（`0x94b340`），清理期二次 panic 走 `0x9254ab` 中止；Android 2.0.60（`0x3ad7f4`）、macOS x86_64（`0x117a00`/`0x83740`）、macOS arm64（`0x15bc88`/`0x345c8`）与 Windows x64 2.0.60（RVA `0x1da1a0`/`0x141f10` → `0x1305b0`/`0x170070`）五端一致。当前 `src/graphwar_backend.rs:616-625` 仅在 `not(feature = "player-build")` 下清理 dev 诊断表，**`player-build` 下完全无 `Drop` 实现**，且双配置均遗漏 `client.disconnect()` 与 `server.stop()`。
+
+5. **收官后的 `global_triage.tsv`（冻结分母 `13,263` / `527` 均不变）**：
+   - `implemented = 556`（`426 F1 + 127 entry:no-loc + 2 entry:split-loc + 1 closure:recovered`）
+   - `real-missing = 3`（历史 `triage_248_audit.tsv` 待查 `0`；非 248 实缺/候选 `3`：`0x43c3c0` `L4-prop`、`0x4eb2c0` `L6-v2-d12`、`0x4b9490` `L6-v2-d34`）
+   - `na:std-mono = 2,144`、`na:gdext-glue = 1,568`、`na:other = 7,253`、`unknown = 1,739`（较前轮 `2,508` / A3 后 `2,668` 净收敛 `769` / `929` 条；剩余 1,739 条仍保持诚实 `unknown`，无任何 `preclass` 混入）。
+
+```bash
+P=.reference/venv/bin/python
+for s in v2_task_b_review v2_task_c1_intersect v2_task_c23_parents v2_task_c48_offdenom \
+         v2_task_d12_calls v2_task_d34_calls_lea v2_task_e13_short v2_task_e2_short \
+         v2_task_f_c5missed v2_task_g13_preclass v2_task_g46_preclass v2_task_h_missing_fdes
+do
+    "$P" -O "re/tools/$s.py" --check
+done
+"$P" -O re/tools/global_triage.py --control
+"$P" -O re/tools/global_triage.py --self-check
+"$P" -O re/tools/global_triage.py --check-entries
+"$P" -O re/tools/global_triage.py --denom-outside --check-ledger
+"$P" -O re/tools/check_evidence_ledgers.py --check
+PYTHONPATH=re/tools "$P" -O -m unittest test_denom_owners test_global_triage test_check_evidence_ledgers test_audit194_negative test_hashmap_order_scene
+python3 -O re/tools/check_status.py
+```
+
+## 229. Campaign v3 验收加固、源码缺口蓝图与剩余未知全量审计
+
+〔逐位/观测〕在 [§228](#228-campaign-v2-全库审计调用图修复与-c-08-收口) 基线（`3b9e203c`：`unknown = 1,739`、`real-missing = 3`、`L6-v2-* = 970`）之上，Campaign v3 完成 Task A–G 共 21 个并行工作流并全部通过跨模型独立对抗复审（R1a/R1b、R2、R3、R4、R5）与 `python -O` 零 `ast.Assert` 校验。本轮严守边界：零改动 `src/`、`client/`、冻结分母（`13,263` / `527`）、历史 `triage_248_audit.tsv` 与 12 份冻结 `v2_task_*.{tsv,py}` 验证器。
+
+### 229.1 Task A & B：v2 验收加固、34 条勘误、`0x43c3c0` 结案与 5 处源码缺口蓝图
+
+- **A1/A2/A4**：[check_evidence_ledgers.py](../tools/check_evidence_ledgers.py) 与 [check_evidence_ledgers_v3.py](../tools/check_evidence_ledgers_v3.py) 新增全表 `src_gap` 防漏闸、有界 `--check-docs` 同步与全局跨表 `seen_off` 修复，证实 v2 分母外原始 `1,557` 行 = 去重唯一 **`1,545`** 个缺失 `.text` FDE（`F ∩ H` 12 条重叠 0 冲突、5 条 H 弱 `preclass` 由 F 升格，去重有效 `223 resolved + 1,322 preclass`，见 [v3_task_a2_offdenom_overlap.tsv](../fixtures/v3_task_a2_offdenom_overlap.tsv)），并补证 Windows 2.0.60 PE `0x1da1a0`/`0x141f10` 令 `0x3b7dd0` 五端全达 `观测`。可复用扫描器 [v3_cross_ledger_scan.py](../tools/v3_cross_ledger_scan.py) 在基线检出 155 条 `candidate-only`（含阳性对照 `0x43c3c0`）；合入 `L6-v3-*` 后 137 条已传播，[v3_task_a4_unpropagated.tsv](../fixtures/v3_task_a4_unpropagated.tsv) 余 18 条 `candidate-only`（仍内置 `0x43c3c0` 实时阳性对照）。
+- **A3（970 条反向审计与 `L6-v3-a3-errata`）**：[v3_task_a3_970_audit.tsv](../fixtures/v3_task_a3_970_audit.tsv) / [v3_task_a_audit.py](../tools/v3_task_a_audit.py) 检出 106 项缺陷（`34` critical `defect_wrong_symbol`、`10` `defect_overclaim_icf_or_vtable`、`15` `defect_formatting_or_sub`、`47` `defect_certainty_label`，并修复 `CONFLICTS.md:18` `0x52da20` 漂移）。保留冻结 v2 台账不变，由 [global_triage_v3.py](../tools/global_triage_v3.py) 通过 **`L6-v3-a3-errata`（34 条）**直接纠正全部 34 条二进制证伪项：`.dynsym #134` `0x4dc6d0`（`__cxa_thread_atexit_impl`）、颠倒回调 `0x436010`/`0x436020`、`0x537da0` `Cursor::read_line`、14 条 ZST `std::io::Empty`、2 条 `Cursor::is_read_vectored`、`0x9302a0` `libm::sqrtf`、`0x930b20`/`0x9492c0` `libc++abi`、`0x94b530`/`0x94b540` `libunwind::_Unwind_{SetGR,GetIP}`、3 条 `UnwindCursor` 虚表串读（`0x94bb60`/`0x94be40`/`0x94be50`）与 6 条 `reqwest/src/connect.rs` 虚表项。
+- **B1（`0x43c3c0` → `L6-v3-b1`，`real-missing: 3 → 2`）**：[v3_task_b1_43c3c0.tsv](../fixtures/v3_task_b1_43c3c0.tsv) / `v3_task_b1_43c3c0.py` 实证 `0x43c3c0`（175 B / 55 指令）为 `drop_in_place<std::io::error::Error>`（`na:other/drop-glue`，与 `0x45f160`/`0x4da5d0` `160/175 B` 同体、14/14 Linux 引用、0 游戏 ICF），启发式 `real-missing` 清零。
+- **B2–B6 源码修复蓝图**：[v3_gap_b2_effect_drawer.tsv](../fixtures/v3_gap_b2_effect_drawer.tsv)（`0x4eb2c0`，证实 `cross_platform_helpers.tsv:36` 为全表唯一误标）、[v3_gap_b3_signal_handler.tsv](../fixtures/v3_gap_b3_signal_handler.tsv)（`0x4b9490` Linux-only `SIGUSR1`/`SIGUSR2`）、[v3_gap_b4_crash_reporter.tsv](../fixtures/v3_gap_b4_crash_reporter.tsv)（`0x438220` 生产接线 + 检出 `Cargo.toml:45` Windows `native-tls` vs 五端 `rustls`）、[v3_gap_b5_game_server.tsv](../fixtures/v3_gap_b5_game_server.tsv)（`0x438830`/`0x4500c0`，新发现 `B5-04..B5-06` 三处差异含 `start` 遗漏清零 `cached_port`）与 [v3_gap_b6_backend_drop.tsv](../fixtures/v3_gap_b6_backend_drop.tsv)（`0x3b7dd0` 五端 `Drop` 与 LSDA 路径，0 `Drop` 于 client/server）。
+
+### 229.2 Task C / D / E / F：1,739 条 `unknown` 与分母外 `H_rest` 审计（0 新增漏检游戏方法）
+
+| 层 / 工作组 | 台账（`-O` 校验器同名 `.py`） | 目标 | 入表 `L6-v3-*` | 余量 / 分母外 | 核心实证结论（证据等级） |
+|---|---|---:|---:|---:|---|
+| `L6-v3-b1` / `a3-errata` | [v3_task_b1_43c3c0.tsv](../fixtures/v3_task_b1_43c3c0.tsv) / [v3_task_a3_970_audit.tsv](../fixtures/v3_task_a3_970_audit.tsv) | 35 | **35** | 0（取代 34 `L6-v2`） | 〔观测〕`0x43c3c0` 结案 + 34 条 v2 关键误标二进制勘误。 |
+| `L6-v3-c134` / `c2` / `d` | [v3_task_c134_splits_sort_gu.tsv](../fixtures/v3_task_c134_splits_sort_gu.tsv) / [v3_task_c2_reexposed.tsv](../fixtures/v3_task_c2_reexposed.tsv) / [v3_task_d_short14.tsv](../fixtures/v3_task_d_short14.tsv) | 204 | **204** | 0 | 〔观测〕C1 27 条 `dup:ghidra-split`；C3 `0x45e5d0` `reqwest::Response` drop；C4 13 `G-U` 纠正 4/13 `L4-prop` 误判；C2 149 条纠正 48/149 `L4-prop` 误判；D 14 条短函数全解。 |
+| `L6-v3-e-{openh264,cppabi,ruststd,gdext}` | `v3_task_e_{openh264,cppabi,ruststd,gdext}.tsv` | 1,106 | **1,106** | 0 | 〔逐位/观测〕OpenH264 439（推翻 8）、C++ABI/Unwind 261（推翻 128；2 `libm` Unicorn `逐位`）、Rust std 336（推翻 81；0 游戏 `Drop`）、GDExt 70（推翻 25）。 |
+| `L6-v3-e-{net,ring,clap,other}` | `v3_task_e_{net,ring,clap_regex,other}.tsv` | 442 | **321** | **121 `unknown`** | 〔观测/推断/未知〕Net 89 入表 + **118 诚实保留 `unknown`**；Ring 73 全解；Clap/Regex 123 入表 + **3 `unknown`**；Other 36（4 条原 `unattributed` 全解）。 |
+| 分母外 **F1 / F2** | [v3_task_f1_hrest_2hop.tsv](../fixtures/v3_task_f1_hrest_2hop.tsv) / [v3_task_f2_hrest_rest.tsv](../fixtures/v3_task_f2_hrest_rest.tsv) | 1,322 | — | 1,322 分母外 | 〔观测/推断〕F1 90/90 `resolved`（2 内联音频 `Drop` 已对齐源码，21 `Manager` 0 `Drop`）；F2 `358 resolved + 874 preclass`，0 `src_gap`，`F1∪F2∪(F∩H) == H_rest(1,334)`。 |
+
+### 229.3 Task G 与收官台账（`13,263` / `527` 分母不变）
+
+- **G1–G3**：[v3_task_g1_holdout.tsv](../fixtures/v3_task_g1_holdout.tsv)（留出 1,524 条，按已给出预测的起点计，单用 L5 判对 18/149（12.08%），单用 L4 判对 71/223（31.84%）。`0x5186c0` 的优先级修正见 §230）；[v3_task_g2_match_bench.tsv](../fixtures/v3_task_g2_match_bench.tsv)（`N=13,007` 单趟 `detail=True` 0% 漂移，`N_rec` Linux↔Win `92.2%` / Linux↔macOS `88.1%`，x86_64↔arm64 `off_J=0.566` / `imm_J=0.360`）；[v3_source_gaps.tsv](../fixtures/v3_source_gaps.tsv) / [v3_source_gap_audit.py](../tools/v3_source_gap_audit.py) 全量扫描 28 张台账，沿 5 正交轴跟踪 11 项（`5 open-src-fix` [`SG-01..SG-05`，含 `na_suppress_guard=true` 保护 `0x3b7dd0` 与 `0x438830`]、`0 open-ledger-fix`、`3 open-platform-limited`、`3 closed` 含 `SG-06` `0x43c3c0`），双向校验活体 `src/*.rs`。
+- **收官统计（`0` 级联变化、`0` 新增 `unknown`）**：`implemented = 556`、`real-missing = 2`（`0x4eb2c0`、`0x4b9490`）、`na:std-mono = 2,593`、`na:gdext-glue = 1,630`、`na:other = 8,361`、`unknown = 121`（`E_net 118 + E_clap 3`）；`L6-v2-*` 保留 `936` + `L6-v3-*` 共 **`1,666`**（`1,632` 新增 + `34` `L6-v3-a3-errata`）。
+
+```bash
+P=.reference/venv/bin/python
+for s in v3_task_a_audit v3_cross_ledger_scan v3_task_b1_43c3c0 v3_gap_b2_effect_drawer \
+         v3_gap_b3_signal_handler v3_gap_b4_crash_reporter v3_gap_b5_game_server v3_gap_b6_backend_drop \
+         v3_task_c134_splits_sort_gu v3_task_c2_reexposed v3_task_d_short14 \
+         v3_task_e_openh264 v3_task_e_cppabi v3_task_e_ruststd v3_task_e_gdext \
+         v3_task_e_net v3_task_e_ring v3_task_e_clap_regex v3_task_e_other \
+         v3_task_f1_hrest_2hop v3_task_f2_hrest_rest v3_task_g1_callgraph_bias v3_task_g2_disasm_match v3_source_gap_audit
+do
+    "$P" -O "re/tools/$s.py" --check
+done
+"$P" -O re/tools/check_evidence_ledgers.py --check --check-docs
+"$P" -O re/tools/v3_task_a_audit.py --check --check-docs
+PYTHONPATH=re/tools "$P" -O -m unittest test_denom_owners test_global_triage test_check_evidence_ledgers test_v3_source_gap_audit test_audit194_negative test_hashmap_order_scene
+python3 -O re/tools/check_status.py
+```
+
+## 230. Teamwork 独立审计与合入复核
+
+### 230.1 固定样本与证据边界
+
+〔观测〕Teamwork M6 在 `3b9e203c` 选样。[审计摘录](../fixtures/teamwork_coverage.tsv)保留起点、FDE 范围、原分类、分簇、深度、结论及原交付内相对索引。只导入审计记录，不以审计者给出的类型名替换 [Linux 总表](../fixtures/global_triage.tsv)。[核对工具](../tools/teamwork_review.py)独立解析 Linux 2.0.60 的 `.eh_frame`，可从固定提交重选样本，也可与原交付逐行比对。
+
+| 集合 | v2 选取规则，均限 `na:*` | 起点 | 深查或获外证 | 其中含游戏逻辑 |
+|---|---|---:|---:|---:|
+| A | 名称含 `graphwarrust` 或子类为 `drop-glue`、`vtable-shim` | 425 | 425 | 16 |
+| B | L4 传播，排除 G1–G6 预分类 | 713 | 713 | 0 |
+| C | L5 区域投票 | 4,961 | 1,276 | 4 |
+
+〔观测〕6,099 个起点落在 5,305 个 FDE，分 4,244 簇。M6 深查 2,059 条、外证覆盖 355 条，两组合计判非游戏 2,394 条、含已覆盖逻辑 19 条、含缺口 1 条。到 `b3ac5997`，样本的 `cls/sub/layer` 均未变。按 v3 重选时，A 组新增 142 条，原审计没有覆盖。样本之外的被调函数另行记账。
+
+〔未知〕3,685 条仅自动筛查。C 组 `region:gdext` 的 337 条中，61 条深查或有外证，4 条含游戏逻辑，余下 276 条待核。B 组 92 个跨类标记也要逐条核实，其中 16 个从 `na:other` 标向编译器胶水，不能把标记总数当成应改分类的数量。
+
+〔观测〕留出 414 条归入 225 簇。任一成员高风险则预测阳性，含游戏逻辑即实际阳性，包括已覆盖逻辑。TP 2、FN 1、FP 63、TN 159。只有 3 个实际阳性簇，不能外推全库漏检率。
+
+### 230.2 源码差异与按钮通道
+
+| M6 发现 | Linux 2.0.60 入口 | 与 [v3 差异表](../fixtures/v3_source_gaps.tsv) 的关系 |
+|---|---|---|
+| `gap_001` | `0x525f60` 与分母外 `0x3b7dd0` | 同一 `SG-01` 后端释放链 |
+| `gap_002` | `0x3b6e90 → 0x3a5660` | 从 A 组包装器追到已指认为 F1 的回调，本次补回发送失败时的 `unwrap` |
+| `gap_003` | `0x438830 → 0x4500c0` | 包含在 `SG-05` 服务端线程差异中。修正构造顺序没有解决绑定监听端口的先后问题 |
+
+〔观测〕[按钮通道复跑](../tools/button_channel_oracle.py)从 `ready` 的 `0x3a3584` 执行到 `0x3a3745`，取得普通按钮回调的 `FnMut` 与 `FnOnce` 两个入口。发送点 `0x3a56de → 0x3f3890`。接收端仍在时，首槽内容等于传入命令。先经 `0x403550` 销毁最后一个接收端时，发送失败，经 `0x3a572a → [0x9ba678] → 0x925430` 进入 `unwrap_failed`，位置为 `src/graphwar_root_node.rs:1338:35`。
+
+〔逐位〕两入口均核对 `fire`、中文和空串在原版队列或 `SendError` 内的字节。〔观测〕复原端单独编译实际闭包，对照成功入队和断开后 panic。原版模拟替代分配器与内存复制，止于 panic 入口。未测实际展开、终止或普通网络掉线。功能按钮走另一套回调。
+
+### 230.3 归属勘误
+
+〔观测〕[D1/D2](../fixtures/v2_task_d12_calls.tsv)改正两个同长排序实例和一次迭代器释放的调用者。主函数名不变。以下前两行的四个后继各自共享比较器的 `Location`，按调用链核对，仍属通用库特化。
+
+| 入口 | Linux 调用点与目标 | 对应后继与原版行列 | macOS x86_64 调用点与目标 |
+|---|---|---|---|
+| `calculate_functions` `0x51b440` | `0x51cb96 → [0x9bbdc0] → 0x4605f0` | `0x481140 / 0x482c20 / 0x41b880 / 0x4600e0`，`169:94` | `0xb516f → 0x8c070` |
+| `calculate_functions_old` `0x51d080` | `0x51e53b → [0x9bbdb8] → 0x4604c0` | `0x481870 / 0x4825b0 / 0x41bdf0 / 0x4602f0`，`273:90` | `0xb6a31 → 0x8c1a0` |
+| 同上 | `0x51ea7b → 0x3cd180` | `IntoIter<FunctionResult>` 析构 | `0xb6f15 → 0xe8c20` |
+
+〔观测〕通道析构 `0x402820 / 0x403550` 对应的 macOS `0xc3420 / 0xc4f60` 各有 `String` 和 `RxTxData` 两个别名。32 字节是槽距，不能据此称消息长 32 字节。已收窄为 `closed-icf`。[A3](../fixtures/v3_task_a3_970_audit.tsv)标出这五处复核，原 v3 的 34 条错名和 72 条其他标记单独保留。
+
+〔观测〕`0x43c3c0` 沿用 [B1](../fixtures/v3_task_b1_43c3c0.tsv) 的 `std::io::Error` 析构归属。与 `0x45f160 / 0x4da5d0` 各有 160/175 字节相同，相对寻址归一后 55 条指令相同，另有低两位标签与 `0x43d120` 错误分支尾跳。M6 的 `FnOnce` 猜测缺少同等级支持。
+
+〔观测〕[区域优先级](../fixtures/v3_task_g1_holdout.tsv)修正后，L5 会保留已判族的 L2/L3，弱字符串未定项仍能补全。旧规则仅在 `0x5186c0` 覆盖了 G2 误判。此项最后仍由 L6 原版证据确认为 `GraphwarModeManager::new`，最终分类没有变化。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O re/tools/teamwork_review.py --check --baseline --list-new
+# 持有 M6 原交付时可追加 --audit-root "$AUDIT_ROOT"
+"$P" -O re/tools/button_channel_oracle.py --check
+for s in v2_task_d12_calls v3_task_a_audit v3_task_b1_43c3c0 v3_task_g1_callgraph_bias
+do
+    "$P" -O "re/tools/$s.py" --check
+done
 ```

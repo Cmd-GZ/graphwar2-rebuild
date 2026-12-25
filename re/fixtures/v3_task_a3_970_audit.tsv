@@ -1,0 +1,974 @@
+# Campaign v3 Task A3: Structural and high-risk deep audit of all 970 Campaign v2 L6-v2-* formal verdicts.
+# Total=970 | defects=106 (wrong_symbol=34, overclaim_icf_or_vtable=10, formatting_or_sub=15, certainty_label=47) | doc_drift_only=0, ok_honest_bounded=348, ok_verified=516.
+# All 12 v2_task_*.py verifiers verified 0 ast.Assert nodes (python -O safe).
+addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evidence_grade	fde_bound_ok	binding_ok	dynsym_export	risk_level	audit_flags	audit_verdict	audit_detail
+0x39f260	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x3a0e20	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3b6700	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6710	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6720	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6730	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6740	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6750	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6760	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6770	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6780	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b6790	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b67a0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b67b0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3b7140	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3b7850	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x3bb680	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3bb690	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-str	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x3bb790	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-fmt	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3bb850	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-fmt	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3bda90	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3bdba0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x3c7590	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	closed-icf	逐位	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x3cd180	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	info	caller_rechecked	ok_verified	corrected D1/D2 binding after b3ac5997: calculate_functions_old at 0x51ea7b
+0x3cd5e0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3d0a80	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3d0b90	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x3e6130	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x3e6290	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x3e6430	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3e6600	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3e6970	L6-v2-d12	v2_task_d12_calls.tsv	na:other	drop-glue	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x3e69b0	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3e7010	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-str	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3edeb0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x401160	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x401260	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x401870	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x402820	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x402c20	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x402dc0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x403550	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x403bc0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4054c0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x4055d0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x405a60	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x405bc0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x405de0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x405eb0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x406300	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x406520	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x406840	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x406b00	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x406bb0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x407100	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4071d0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x407350	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x407400	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4076e0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x407790	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4079b0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40cb50	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x40cb60	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x40cb70	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x40dac0	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x40e630	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e640	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e650	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e660	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e670	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e680	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e690	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e6a0	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e6b0	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e6c0	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e6d0	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	classdb:register	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x40e700	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40e720	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40e740	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40e760	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40e7a0	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40e7e0	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40e800	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40e820	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x40e840	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x418b00	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x41d2e0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x434c20	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x435f40	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error;verifier_weak_non_cpp	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_exact (ZST vt 0x955bb8+0x40) (na:std-mono/spec-io); misclassified as na:other/third-party via tiny_http caller-crate propagation
+0x435f50	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_to_end/read_to_string (ZST vt 0x955bb8+0x30) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x435f60	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_vectored (ZST vt 0x955bb8+0x20) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x435f70	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_buf_exact (ZST vt 0x955bb8+0x50) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x435f90	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::is_read_vectored (ZST vt 0x955bb8+0x28) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x435fa0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read (ZST vt 0x955bb8+0x18) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x435fb0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_buf (ZST vt 0x955bb8+0x48) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x436010	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	false	-	critical	inverted_lifecycle_callback;verifier_weak_non_cpp	defect_wrong_symbol	0x436030 writes 0x436010 to InitUserData+0x08 (GDExtensionMainLoopCallbacks.startup_func) calling 0x8d51f0 (godot_ffi::print_deferred_startup_messages), NOT gdext_ffi::deinitialize_library_extern_c (real deinit is 0x436240)
+0x436020	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	false	-	critical	inverted_lifecycle_callback;verifier_weak_non_cpp	defect_wrong_symbol	0x436030 writes 0x436020 to InitUserData+0x10 (GDExtensionMainLoopCallbacks.shutdown_func) calling 0x894850 (godot_core::task::mark_engine_exiting), NOT gdext_ffi::init_callback_extern_c (real init is 0x4361a0)
+0x436e60	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x438220	L6-v2-task-b	v2_task_b_review.tsv	implemented	closure:recovered	src/graphwar_crash_reporter.rs	closure	unique	观测	true	true	-	clean	none	ok_verified	-
+0x438780	L6-v2-task-b	v2_task_b_review.tsv	na:std-mono	spec-std	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x438830	L6-v2-task-b	v2_task_b_review.tsv	na:std-mono	spec-std	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x43ab90	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-fmt	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x43ac60	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x43aca0	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x43acc0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-fmt	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x43acd0	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x43ad20	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x43ad30	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x43ad50	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x43adf0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-fmt	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x43ae20	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-std	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x43b070	L6-v2-d12	v2_task_d12_calls.tsv	na:other	vtable-shim	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x43b390	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x43b3b0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-std	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x43be20	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	closed-icf	逐位	true	true	-	high	closed_icf_overclaim_single_type	defect_overclaim_icf_or_vtable	inner_certainty=closed-icf between MutexGuard and PoisonError<MutexGuard>, but name lists only one of the two types
+0x43c110	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	closed-icf	逐位	true	true	-	high	closed_icf_overclaim_single_type	defect_overclaim_icf_or_vtable	inner_certainty=closed-icf between MutexGuard and PoisonError<MutexGuard>, but name lists only one of the two types
+0x43c800	L6-v2-d12	v2_task_d12_calls.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x43d1c0	L6-v2-task-b	v2_task_b_review.tsv	na:std-mono	spec-rc	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x43d380	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x43d490	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x43d530	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x43d6f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	vtable 0x955b60+0x28 alongside L6-unknown-b-weak 0x50ab10/0x50ad70 proves <std::io::Cursor<Vec<u8>> as std::io::Read>::is_read_vectored (na:std-mono/spec-io), NOT na:other/dep:tiny_http
+0x43d700	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x43d730	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x43d760	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x43d8c0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x43d8f0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x45da40	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x45da50	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x45e320	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-tls	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x45e390	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x45e520	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x45f0a0	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x45f230	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x45fca0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4604c0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-sort	—	entry	unique	观测	true	true	-	info	caller_rechecked	ok_verified	corrected D1/D2 binding after b3ac5997: calculate_functions_old at 0x51e53b
+0x4605f0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-sort	—	entry	unique	观测	true	true	-	info	caller_rechecked	ok_verified	corrected D1/D2 binding after b3ac5997: calculate_functions at 0x51cb96
+0x460c20	L6-v2-task-b	v2_task_b_review.tsv	na:std-mono	spec-std	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x460d00	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x460de0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x460e50	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x460ec0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x460f30	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x461050	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x462550	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x480190	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x4801a0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-hash	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x4801f0	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4806a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-hash	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x483400	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:anstream	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x483420	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x483550	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4838a0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	closed-icf	观测	true	true	-	high	closed_icf_overclaim_single_type	defect_overclaim_icf_or_vtable	inner_certainty=closed-icf across (u32,bool) & (u32,GraphwarTeam) in 0x51eb90, but name claims unique RawTable<(u32, bool)>
+0x4839e0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x484090	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4841d0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x484970	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x484f20	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4854c0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x485630	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-hash	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x485bb0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x485d20	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x485e80	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x486000	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x486150	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x486610	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x486740	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x486ac0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x486cf0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x486e20	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x487060	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x489d30	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x48b790	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x4971e0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x497270	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x497410	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-hash	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4b0b40	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-std	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4b0d30	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x4b0e40	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4b1b60	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4b1c80	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4b2860	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4b88a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4b9490	L6-v2-d34	v2_task_d34_calls_lea.tsv	real-missing	backtracer	src/backtracer.rs	entry	n/a	观测	true	false	-	medium	csv_quote_artifact	defect_formatting_or_sub	CSV writer escaped quotes leaked literally into global_triage.tsv name (""C"")
+0x4d85d0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x4d9d50	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x4da290	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4da500	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4da680	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	drop-glue	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x4da810	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x4db030	L6-v2-d12	v2_task_d12_calls.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4db970	L6-v2-d12	v2_task_d12_calls.tsv	na:other	drop-glue	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x4db9c0	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4dc2d0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x4dc5b0	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4dc6a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4dc6d0	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	medium	观测	true	false	__cxa_thread_atexit_impl	critical	dynsym_misattribution;wrong_sub_godot_core_vs_ffi;medium_certainty_promoted;verifier_weak_non_cpp	defect_wrong_symbol	.dynsym #134 exports __cxa_thread_atexit_impl (godot-ffi linux_reload_workaround::thread_atexit @ 0x8dbc80), NOT fabricated gdext_ffi::on_init_extern_c; v2_task_e2_short.py skipped .dynsym check
+0x4dc6e0	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	gdext_rust_init	medium	dynsym_uncited;sub_godot_core_vs_ffi	defect_formatting_or_sub	.dynsym #135 literally exports gdext_rust_init (godot-ffi entry); TSV omits .dynsym and uses sub=godot-core
+0x4dc7a0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x4dc8b0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4dcb60	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4dcb90	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4dcc80	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4de050	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4e3ad0	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x4eb2c0	L6-v2-d12	v2_task_d12_calls.tsv	real-missing	entry:no-loc	src/effect_drawer.rs	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x500570	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x500fe0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x500ff0	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x501520	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5015f0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x501e90	L6-v2-c23	v2_task_c23_parents.tsv	na:gdext-glue	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x502b20	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x503840	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-fmt	—	entry	partial	逐位	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x503910	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x503a00	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x504170	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x504190	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x5068c0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	serde-derive	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x506a20	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:serde	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x506b80	L6-v2-c23	v2_task_c23_parents.tsv	na:other	serde-derive	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x507970	L6-v2-c23	v2_task_c23_parents.tsv	na:other	serde-derive	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x507b90	L6-v2-c23	v2_task_c23_parents.tsv	na:other	serde-derive	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x507d90	L6-v2-c23	v2_task_c23_parents.tsv	na:other	serde-derive	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x507ed0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	serde-derive	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5084a0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-io	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x508740	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x508910	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x508ea0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party-derive	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x508f70	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x508f80	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-fmt	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x509620	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:serde	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x509890	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x509930	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x50afb0	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x520010	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x520750	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5207e0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x520c80	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x520cf0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x520d90	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x520df0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x520e10	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x520e50	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x520e70	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x520ed0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x520fa0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x520fc0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x5211e0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x521200	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x521220	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5212a0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x5212c0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x521300	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x521390	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x5213b0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x5213d0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5213f0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x521410	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x521430	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x521490	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x5214b0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x521510	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x524660	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x524850	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x525530	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x525620	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x525710	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x525cb0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x525d40	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x525e30	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5262d0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x526870	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x526cf0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5271f0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5272b0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5277d0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x527930	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x527b00	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-rc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x527e40	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-fmt	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x527e60	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x527e70	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x528090	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-std	—	entry	n/a	观测	true	true	-	clean	none	ok_verified	-
+0x528d10	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x528dd0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-alloc	—	entry	family-bounded	观测	true	true	-	medium	family_bounded_over_narrow_generic	defect_certainty_label	inner_certainty=family-bounded 29B align=1 dealloc, yet symbol narrows to RawVec<u8> instead of RawVec<T: align=1>
+0x528e50	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x528f90	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x529480	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x5297c0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x529a80	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x529d30	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x52a000	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x52a120	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x52a670	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x52a820	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-rc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x52a840	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x52aa00	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x52af50	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x52b400	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x52b430	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http-body-util	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x52b5a0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x52da20	L6-v2-task-b	v2_task_b_review.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	binary+Windows 0x18024c500 confirm hyper::Connection::into_parts; CONFLICTS.md synced
+0x52dc70	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x52fb80	L6-v2-task-b	v2_task_b_review.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5302a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x5302b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tokio	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x530820	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x530a00	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x530d90	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5312f0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x531610	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x531950	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5319d0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x531a20	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x531a60	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x531b70	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x532030	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x532120	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x532230	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x532400	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x532720	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5344b0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x536c00	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tokio	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x536c10	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tokio	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x536c20	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tokio	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x536c30	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tokio	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x536da0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tokio	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x536db0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tokio	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x536fc0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:reqwest	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x537c80	L6-v2-task-b	v2_task_b_review.tsv	na:std-mono	spec-io	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x537d80	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:reqwest	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x537da0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	false	-	critical	wrong_cls_other_vs_std;wrong_crate_and_trait;verifier_weak_non_cpp	defect_wrong_symbol	vtable 0x964a48+0x80 (already verified in v2_task_b_review.py:947) proves <std::io::Cursor<Vec<u8>> as std::io::BufRead>::read_line (na:std-mono/spec-io), NOT na:other/third-party <tokio/rustls::_ as Read>::read_to_string_shim
+0x538bd0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x539d30	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:reqwest	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x53aab0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:reqwest	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x53b0c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x53ba30	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x53bd90	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x53f660	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x53f670	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x53f690	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5906b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:reqwest	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x591280	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x5912a0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:hyper	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x5914d0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x592e90	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x597290	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5978b0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-arc	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x598120	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-arc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5981e0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-arc	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x598370	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-arc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5986d0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-arc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x5991b0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x59acd0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:futures-util	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x59ace0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:futures-util	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x59acf0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:futures-util	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x59ad00	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:futures-util	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x59af00	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_std_vs_other;caller_crate_propagation_error	defect_wrong_symbol	actual na:other/dep:reqwest (vt 0x969fe8+0x18 (sz=0x880, tail-jmp 0x54f420) in reqwest-0.12.5/src/connect.rs vtable cluster); misclassified na:std-mono/spec-std via inlined std/src/thread/local.rs:428:25 panic::Location in reqwest caller 0x59ec00/0x59eda0/0x59ef40
+0x59b0a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x59b0b0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x59b610	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_std_vs_other;caller_crate_propagation_error	defect_wrong_symbol	actual na:other/dep:reqwest (vt 0x96a188+0x00 drop_in_place thunk (sz=0x450, jmp 0x59b480) alongside reqwest/connect.rs:1159 (0x59ff90)); misclassified na:std-mono/spec-std via inlined std/src/thread/local.rs:428:25 panic::Location in reqwest caller 0x59ec00/0x59eda0/0x59ef40
+0x59b620	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_std_vs_other;caller_crate_propagation_error	defect_wrong_symbol	actual na:other/dep:reqwest (vt 0x96a278+0x00 drop_in_place thunk (sz=0x448, jmp 0x59b9b0) in reqwest/connect.rs vtable cluster); misclassified na:std-mono/spec-std via inlined std/src/thread/local.rs:428:25 panic::Location in reqwest caller 0x59ec00/0x59eda0/0x59ef40
+0x59bad0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_std_vs_other;caller_crate_propagation_error	defect_wrong_symbol	actual na:other/dep:reqwest (vt 0x96a368+0x00 drop_in_place thunk (sz=0x450, jmp 0x59b9b0) alongside reqwest/connect.rs:1159 (0x5a00b0)); misclassified na:std-mono/spec-std via inlined std/src/thread/local.rs:428:25 panic::Location in reqwest caller 0x59ec00/0x59eda0/0x59ef40
+0x59bb20	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x59beb0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x59c2b0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x59c760	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x59ce20	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x59d730	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x59da80	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_std_vs_other;caller_crate_propagation_error	defect_wrong_symbol	actual na:other/dep:reqwest (vt 0x96a098+0x30/0x96a150/0x96a240 AsyncWrite::is_write_vectored alongside reqwest/connect.rs:1174 (0x5a0630)); misclassified na:std-mono/spec-std via inlined std/src/thread/local.rs:428:25 panic::Location in reqwest caller 0x59ec00/0x59eda0/0x59ef40
+0x59dae0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x59f0e0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x59fce0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_std_vs_other;caller_crate_propagation_error	defect_wrong_symbol	actual na:other/dep:reqwest (vt 0x969fa8+0x20 (sz=0x880, jmp 0x53a460) alongside reqwest/connect.rs:1159 (0x59fea0) & :1174 (0x5a01f0)); misclassified na:std-mono/spec-std via inlined std/src/thread/local.rs:428:25 panic::Location in reqwest caller 0x59ec00/0x59eda0/0x59ef40
+0x640770	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:ring	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x640790	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x643f30	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x644780	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:ring	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x6447a0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:ring	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x644b10	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x645a70	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:ring	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x645bb0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x645f80	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x646370	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:ring	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x646390	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:ring	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6463b0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x64a9b8	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64b7c0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64bb60	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64bd80	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64d340	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x64d3a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x64d410	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x64d4a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x64d580	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64d690	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64e420	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64e580	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64ea70	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:ring	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x64eba0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64ee40	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64f3a0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x64fb40	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x6502a0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x650a80	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x651640	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x651e20	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x652970	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:ring	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6529a0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x652ca0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x653000	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x653300	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x6536c0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x653a80	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x653d40	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x653ee0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x654140	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x6544a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x654560	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6547a0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x654ac0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x655240	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x655940	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x655c60	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x656920	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x656ec0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x657000	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x6575c0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x6578e0	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x657f40	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x658780	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x65ab40	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x65ad40	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x65f180	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
+0x670110	L6-v2-e2	v2_task_e2_short.tsv	na:other	vtable-shim	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x670360	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:rustls	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x670680	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x6707f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:hyper	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x670a90	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x670d30	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6711c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x6718a0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x671ef0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x672560	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x672650	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:futures-channel	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6726a0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:hyper-util	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672a40	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672a60	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672a80	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672a90	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672aa0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672ab0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672ac0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672ad0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672ae0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672af0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672b10	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x672dc0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tracing-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6731a0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x673270	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x6734a0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x6738a0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x673b40	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x673b50	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x673b70	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x675090	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x67ba70	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x67bcd0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-hash	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x67dc70	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x67def0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x67e5e0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x67e680	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x67e760	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x67e8a0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x67fbe0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x67fdf0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x67fe50	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x67ffc0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	spec-arc	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x6a51e0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6a52f0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6a7330	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6a7440	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6a87a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x6b19b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:idna	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b2260	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b2ca0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b2ea0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b2eb0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b2ed0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b3070	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6b3740	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b37b0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b38b0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b38e0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b39f0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b7d10	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b8100	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b8110	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b8130	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b8140	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b8410	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b8de0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b8e80	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	third-party	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6b8f20	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b8f60	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b8f80	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b9040	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b9050	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x6b94b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:bytes	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6b9b90	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x6b9d50	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6ba140	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x6ba6a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error;verifier_weak_non_cpp	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_exact (ZST vt 0x974c80+0x40) (na:std-mono/spec-io); misclassified as na:other/third-party via tiny_http caller-crate propagation
+0x6ba6b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_to_end/read_to_string (ZST vt 0x974c80+0x30) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x6ba6c0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_vectored (ZST vt 0x974c80+0x20) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x6ba6d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_buf_exact (ZST vt 0x974c80+0x50) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x6ba6f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::is_read_vectored (ZST vt 0x974c80+0x28) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x6ba700	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read (ZST vt 0x974c80+0x18) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x6ba710	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	actual <std::io::Empty as std::io::Read>::read_buf (ZST vt 0x974c80+0x48) (na:std-mono/spec-io); misclassified as na:other/dep:tiny_http via tiny_http caller-crate propagation
+0x6badd0	L6-v2-e2	v2_task_e2_short.tsv	na:other	drop-glue	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6bb360	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	vtable 0x974cd8+0x28 (drop=0x6bb1e0 Vec<u8> align=1, sz=32, al=8, +0x18=0x6dfc10 Cursor::read) proves CGU copy 2 of <std::io::Cursor<Vec<u8>> as std::io::Read>::is_read_vectored (na:std-mono/spec-io), NOT na:other/dep:tiny_http
+0x6d1050	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6d1160	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6d1170	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6d1180	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6d1190	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6d4550	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-std	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6d5ac0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	drop-glue	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6d99a0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6d9ab0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6db5f0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6db620	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6dcfe0	L6-v2-c23	v2_task_c23_parents.tsv	na:std-mono	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x6dd580	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6dd590	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6dd5a0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6dd5d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6de3a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6de3d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:tiny_http	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6df680	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6df6a0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6df760	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6f1310	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x6f3e30	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	high	multi_vtable_overclaim_first_class	defect_overclaim_icf_or_vtable	shared across 3 vtable slots (base-class virtual method); derive_cpp_expected blindly picked first derived class with certainty=high
+0x6f3e40	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f3e50	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f3e60	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f3f30	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x6f3f40	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f3f50	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f3f60	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f4150	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f4160	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f4170	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f42e0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f42f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f4300	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x6f4310	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x6f4640	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:openh264	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x6f9120	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6ff090	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6ff0a0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x6ffd60	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x7012b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x704f00	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x705480	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x705d30	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x705d40	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x706100	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x708b30	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x708bd0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x709970	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x70b2c0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x70c390	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x70c3b0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x70c450	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x70c460	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	high	multi_vtable_overclaim_first_class	defect_overclaim_icf_or_vtable	shared across 3 vtable slots (base-class virtual method); derive_cpp_expected blindly picked first derived class with certainty=high
+0x70c4b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x70c4c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x70c4d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x715650	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x7156f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x71c600	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x71f610	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x720850	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x720cf0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x720fe0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x720ff0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x721010	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x721030	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x721050	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x721070	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x721090	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x7210b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x7212d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x7212e0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x7212f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x721300	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x721310	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x721530	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x721540	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x721550	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x721560	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x7216e0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x7216f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x722bd0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x722d30	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x7255e0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x7257c0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x7260f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x727e20	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x727e90	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x728530	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x728550	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x728610	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x729f10	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x72a4f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x72aa40	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x72aa50	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x72eaa0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x731770	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x731c50	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x731e20	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x732f40	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x734900	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x734910	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x734920	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x734a30	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x734a40	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x734c00	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	high	multi_vtable_overclaim_first_class	defect_overclaim_icf_or_vtable	shared across 5 vtable slots (base-class virtual method); derive_cpp_expected blindly picked first derived class with certainty=high
+0x734c70	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x734ce0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x734e90	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:openh264	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x734ef0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x7350a0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x735340	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x735350	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x7354d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x735650	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x7356b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x7356c0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x7356d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x7356e0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x7356f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x735700	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x735710	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x735720	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x735730	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x735740	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x735750	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x735760	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x735770	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x735780	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x735790	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x737880	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:openh264	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x737c20	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x737c30	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x738a00	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x738ac0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x7391f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x73cdc0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:other	third-party	—	entry	n/a	观测	true	true	-	clean	none	ok_verified	-
+0x73f6c0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:other	third-party	—	entry	n/a	观测	true	true	-	clean	none	ok_verified	-
+0x73f6e0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x73f6f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x73f700	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:other	third-party	—	entry	n/a	观测	true	true	-	clean	none	ok_verified	-
+0x73f8d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x73f9d0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:other	third-party	—	entry	n/a	观测	true	true	-	clean	none	ok_verified	-
+0x813d60	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x813e70	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x813f10	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x815ac0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x8185f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:regex-automata	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x818fb0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:neli	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x819030	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:neli	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x8190a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:neli	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x81f350	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:neli	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x81f380	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:neli	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x81f440	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:neli	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x8301a0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:log	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8301b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:log	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8301c0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:log	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8301f0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x830300	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x830390	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:clap	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x839970	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x839a80	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x83f510	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x8445f0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x844700	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x84f340	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x84fe80	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x850100	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x850200	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x850510	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x8505d0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x850830	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x850940	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x855450	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x855460	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x858b80	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:clap_builder	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8613b0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x8613c0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861410	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861420	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861430	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861440	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861450	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861460	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861470	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861480	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	std:	—	entry	high	观测	true	false	-	high	malformed_sub_trailing_colon;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	proposed_sub='std:' has trailing colon (missing suffix e.g. spec-io) and labels StdoutLock/StderrLock::method placeholder as high certainty
+0x861710	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x8619a0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x862170	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:clap_builder	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8624c0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8624d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:is-terminal	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x8624f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:is-terminal	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x862510	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x862620	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x862900	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x8645c0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x8667f0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x86f750	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x8737e0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x8738f0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x875110	L6-v2-c23	v2_task_c23_parents.tsv	na:other	third-party	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
+0x875ca0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8760f0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	drop-glue	—	entry	high	观测	true	true	-	high	multi_vtable_icf_overclaim;verifier_weak_non_cpp	defect_overclaim_icf_or_vtable	shared across 2 vtable slots (0x9b0698/0x9b06e0 StdoutLock/StderrLock Write::write_fmt::Adapter<T>), yet labeled unique WriteAdapter with certainty=high
+0x876120	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x876230	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x87b030	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x87c1f0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x87c300	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x8807c0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x880810	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x880920	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x880a50	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-alloc	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x881ee0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x881ef0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x881f00	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x881f10	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x881f20	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x882780	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x882790	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8827a0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8827b0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8827c0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8827d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8827e0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8827f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x882800	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x882d80	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:clap	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x882e20	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x882f30	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x884b80	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x8852b0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:strsim	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x885990	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:anstream	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x885ac0	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x886120	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:clap_builder	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8862d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x886590	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:anstyle	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x887090	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:other	third-party	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x887f90	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x887fa0	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x88f7e0	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x88fc20	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-ffi	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8c04b0	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x8c0520	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x8c05c0	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8c13e0	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x8c1500	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x8c1530	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x8c1740	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x8c1790	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x8c17a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x8c1970	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x8c1e80	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8c5600	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-ffi	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8ca920	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:gdext-glue	godot-core	—	entry	n/a	逐位	true	true	-	clean	none	ok_verified	-
+0x8cb250	L6-v2-c23	v2_task_c23_parents.tsv	na:gdext-glue	gdext-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x8cb870	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8cf3c0	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8d36e0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x8d3b00	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-ffi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x8d4810	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	medium	sub_godot_core_vs_ffi;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	godot_ffi symbol assigned sub=godot-core (instead of godot-ffi) and uses synthetic address/wrapper name with certainty=high
+0x8d4820	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	medium	sub_godot_core_vs_ffi;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	godot_ffi symbol assigned sub=godot-core (instead of godot-ffi) and uses synthetic address/wrapper name with certainty=high
+0x8d48e0	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x8d5a30	L6-v2-e2	v2_task_e2_short.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	medium	sub_godot_core_vs_ffi;placeholder_symbol_labeled_high;verifier_weak_non_cpp	defect_formatting_or_sub	godot_ffi symbol assigned sub=godot-core (instead of godot-ffi) and uses synthetic address/wrapper name with certainty=high
+0x8dbc30	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x9302a0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_other_vs_std;caller_crate_propagation_error	defect_wrong_symbol	5B 'sqrtss xmm0, xmm0; ret' in compiler_builtins/libm band (0x9302a0 near 0x930330 fmodf) is libm::sqrtf (na:std-mono), NOT na:other/dep:openh264 (depth-3 caller propagation error)
+0x930330	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-std	—	entry	n/a	逐位	true	true	-	clean	none	ok_verified	-
+0x930650	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-std	—	entry	n/a	逐位	true	true	-	clean	none	ok_verified	-
+0x930960	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9309b0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x930a10	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x930b00	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x930b20	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	family-bounded	观测	true	false	-	critical	caller_crate_propagation_error	defect_wrong_symbol	25B TLS descriptor @0x9ba548 + __tls_get_addr (called by 0x94a400/0x94a540 in libc++abi) is libc++abi::__cxa_get_globals (dep:libc++abi), NOT dep:openh264 (depth-3 caller propagation error)
+0x930b40	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x931240	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x931330	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x931340	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x931360	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x931380	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x931390	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x934aa0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x934b60	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x934c20	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x934ce0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x934da0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x934ff0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x935160	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x935220	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x9352e0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x9353a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x935650	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x935660	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x935670	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x935680	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	high	multi_vtable_overclaim_first_class	defect_overclaim_icf_or_vtable	shared across 86 vtable slots (base-class virtual method); derive_cpp_expected blindly picked first derived class with certainty=high
+0x935690	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x9356a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	high	multi_vtable_overclaim_first_class	defect_overclaim_icf_or_vtable	shared across 78 vtable slots (base-class virtual method); derive_cpp_expected blindly picked first derived class with certainty=high
+0x9356b0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x935780	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x935790	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x935be0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x935bf0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x935c80	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x937640	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93a3e0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x93af20	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x93b970	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93be20	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93bed0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93bf80	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93c080	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93c140	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93c5a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93c760	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93c930	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93caf0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93cc00	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93ce20	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93dcc0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93dfb0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93e050	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93e230	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93e590	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93e980	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93f2f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93f640	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93f840	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93f910	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93fa00	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93fb00	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93fd10	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x93fda0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x93fdc0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x940230	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x940320	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x940600	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9406f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x940be0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x940dc0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x940fe0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x941200	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x941330	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x941510	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9417d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9418e0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9419f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x941d40	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x942040	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9421a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9421b0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9421c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x942750	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x942760	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x942c40	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x942cd0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x942d90	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x942e50	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x942e60	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9430a0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x943110	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9432d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x943500	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x943510	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x943660	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9438c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9439c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9439d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x943ac0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x943ad0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x943bc0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x943bd0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x943ed0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x944120	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9441d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9442c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9442d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x944360	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x944370	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x944380	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9443e0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9444d0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x944580	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x944590	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x9445a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x944a30	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x946670	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x946730	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libc++abi	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x9467f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x946930	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x946a70	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x946a80	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x946a90	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x946e70	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x946fd0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x947120	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x9471a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x947300	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x947320	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x947490	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x947540	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9476f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9478f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x947a00	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x947bf0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x947c00	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x948400	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x948410	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x948640	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x948660	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9488c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9489e0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x948a00	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x948e00	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x948e20	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x948e30	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x9492c0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:openh264	—	entry	closed-icf	观测	true	false	-	critical	wrong_crate_vtable_owner	defect_wrong_symbol	18B loads rodata@0x1a0cf8 'Pure virtual function called!' -> abort_message(0x949340): libc++abi::__cxa_pure_virtual (dep:libc++abi), NOT dep:openh264 CWelsThread virtual method
+0x9492e0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x9492f0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x949300	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x949310	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x949320	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
+0x949410	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	high	multi_vtable_overclaim_first_class	defect_overclaim_icf_or_vtable	shared across 3 vtable slots (base-class virtual method); derive_cpp_expected blindly picked first derived class with certainty=high
+0x949420	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x949430	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
+0x94a370	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x94a380	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x94a390	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libc++abi	—	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x94b530	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	false	-	critical	wrong_crate_libunwind_vs_libcxxabi;verifier_weak_non_cpp	defect_wrong_symbol	10B tail-jumps to unw_set_reg(0x94b630) immediately before _Unwind_GetIP(0x94b540)/_Unwind_SetIP(0x94b560): libunwind::_Unwind_SetGR (dep:libunwind), NOT libc++abi::__cxa_tail_thunk
+0x94b540	L6-v2-e13	v2_task_e13_short.tsv	na:std-mono	spec-std	—	entry	family-bounded	观测	true	false	-	critical	wrong_cls_std_vs_other;caller_crate_propagation_error	defect_wrong_symbol	32B passes UNW_REG_IP (-1) to unw_get_reg(0x94b5f0) right before _Unwind_SetIP(0x94b560): libunwind::_Unwind_GetIP (na:other/dep:libunwind), NOT na:std-mono/spec-std
+0x94b560	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libunwind	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x94b6c0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
+0x94b6d0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libunwind	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x94b720	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libunwind	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x94bb40	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libunwind	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x94bb50	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libunwind	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x94bb60	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	false	-	critical	cpp_vtable_boundary_bleed;wrong_crate_libunwind_vs_libcxxabi	defect_wrong_symbol	slot 0x9ba1a8 is libunwind::UnwindCursor slot[2] (validReg (-2..=16 check)) inside -fno-rtti vtable 0x9ba198 (preceded by 0,0 at 0x9ba188..0x9ba190), NOT __cxxabiv1::__vmi_class_type_info (build_cpp_vtable_map scanned past -fno-rtti header into prior vtable)
+0x94bb70	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94bc60	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94bcc0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libunwind	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x94bcd0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94bd10	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94be40	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	false	-	critical	cpp_vtable_boundary_bleed;wrong_crate_libunwind_vs_libcxxabi	defect_wrong_symbol	slot 0x9ba1e8 is libunwind::UnwindCursor slot[10] (getInfo (rdi+0x10 -> 0x94ea98)) inside -fno-rtti vtable 0x9ba198 (preceded by 0,0 at 0x9ba188..0x9ba190), NOT __cxxabiv1::__vmi_class_type_info (build_cpp_vtable_map scanned past -fno-rtti header into prior vtable)
+0x94be50	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	false	-	critical	cpp_vtable_boundary_bleed;wrong_crate_libunwind_vs_libcxxabi	defect_wrong_symbol	slot 0x9ba1f0 is libunwind::UnwindCursor slot[11] (isSignalFrame (byte [rdi+0x101])) inside -fno-rtti vtable 0x9ba198 (preceded by 0,0 at 0x9ba188..0x9ba190), NOT __cxxabiv1::__vmi_class_type_info (build_cpp_vtable_map scanned past -fno-rtti header into prior vtable)
+0x94d150	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94e300	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94e860	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94e8f0	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94e930	L6-v2-g13	v2_task_g13_preclass.tsv	na:other	dep:libunwind	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
+0x94ea50	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:libunwind	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-

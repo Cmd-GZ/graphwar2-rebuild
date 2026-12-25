@@ -949,22 +949,26 @@ def build():
     for slot, (module, _l, _c) in locs.items():
         anchors_by_module[module] = anchors_by_module.get(module, 0) + 1
 
+    def _req(cond, msg=""):
+        if not cond:
+            raise AssertionError(msg)
+
     # §1.4 分开检查 Ghidra 起点分区和 FDE 尾部，避免把分区空白当成整条函数无锚。
     math = by_module.get("math_function.rs", [])
-    assert 0x4ED670 in math, "解析器 0x4ed670 归属改变"
-    assert 0x3C2530 not in per_func, "采样器 0x3c2530 出现 Location"
-    assert locs[0x95FE90] == ("math_function.rs", 184, 24)
+    _req(0x4ED670 in math, "解析器 0x4ed670 归属改变")
+    _req(0x3C2530 not in per_func, "采样器 0x3c2530 出现 Location")
+    _req(locs[0x95FE90] == ("math_function.rs", 184, 24))
     for entry, tail, pc in ((0x4EB920, 0x4EB94B, 0x4EB9B9), (0x4EB9D0, 0x4EBB68, 0x4EBBCE)):
-        assert entry not in per_func and tail in math, hex(entry)
-        assert pc in refs[0x95FE90], hex(pc)
+        _req(entry not in per_func and tail in math, hex(entry))
+        _req(pc in refs[0x95FE90], hex(pc))
 
     rows = []
     for module in sorted(M, key=lambda m: (SCOPE_ORDER[M[m]["scope"]], m)):
         rec = M[module]
         if rec["status"] in ("未做", "未知"):
-            assert not rec["ours"], "--check 不变式：%s 标了 %s 却有 ours_file" % (module, rec["status"])
+            _req(not rec["ours"], "--check 不变式：%s 标了 %s 却有 ours_file" % (module, rec["status"]))
         else:
-            assert rec["ours"], "--check 不变式：%s 标了 %s 却没有 ours_file" % (module, rec["status"])
+            _req(rec["ours"], "--check 不变式：%s 标了 %s 却没有 ours_file" % (module, rec["status"]))
         rows.append(dict(
             module=module,
             scope=rec["scope"],
@@ -983,7 +987,7 @@ def build():
     for module, expect, how in SPOT_CHECKS:
         got = len(by_module.get(module, []))
         spot_rows.append((module, expect, got, how))
-        assert got == expect, "抽查失败：%s 期望 %d 个归属函数，脚本算出 %d" % (module, expect, got)
+        _req(got == expect, "抽查失败：%s 期望 %d 个归属函数，脚本算出 %d" % (module, expect, got))
 
     # ---- 总账 ----
     def tally(scope):

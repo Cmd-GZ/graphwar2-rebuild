@@ -37,9 +37,11 @@
 
 import argparse
 import bisect
+import hashlib
 import os
 import pickle
 import struct
+import subprocess
 import sys
 from collections import Counter
 
@@ -54,8 +56,22 @@ sys.path.insert(0, HERE)
 
 from loc_xrefs import Elf, parse_eh_frame, parse_eh_frame_hdr  # noqa: E402
 
+def _git_common_parent():
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", ROOT, "rev-parse", "--git-common-dir"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        if out:
+            return os.path.dirname(os.path.abspath(os.path.join(ROOT, out)))
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return None
+
+
 def _find_so():
-    """目标 `.so`：环境变量 > **本 checkout 自己的** `.reference/steam/<tag>/` > 逐级向上找。
+    """目标 `.so`：环境变量 > **本 checkout 自己的** `.reference/steam/<tag>/` > git common dir > 逐级向上找。
 
     2026-11-26 修：旧写法从 `ROOT` 起就直接往上走，而本机 checkout 的**父目录**里也有一个
     `.reference/`（不是我方 checkout 的）⇒ `addr_probe locs` 会静默读到另一份 `.so` 并抛
@@ -65,13 +81,18 @@ def _find_so():
     env = os.environ.get("GW2_SO")
     if env:
         return env
-    cands = [ROOT, _WS_FALLBACK]
+    cands = [ROOT]
+    common_parent = _git_common_parent()
+    if common_parent and common_parent not in cands:
+        cands.append(common_parent)
+    cands.append(_WS_FALLBACK)
     d = ROOT
     for _ in range(6):
         d = os.path.dirname(d)
         if not d or d == os.path.dirname(d):
             break
-        cands.append(d)
+        if d not in cands:
+            cands.append(d)
     for base in cands:
         sd = os.path.join(base, ".reference", "steam")
         if not os.path.isdir(sd):
@@ -87,7 +108,7 @@ def _find_so():
 SO_DEFAULT = _find_so()
 CACHE_DEFAULT = os.environ.get(
     "GW2_PROBE_CACHE",
-    os.path.join(_WS_FALLBACK, ".agent-work", "addr-audit", "probe_index.pkl"),
+    os.path.join(ROOT, ".agent-work", "addr-audit", "probe_index.pkl"),
 )
 PRINTABLE = set(range(0x20, 0x7F))
 
@@ -157,8 +178,8 @@ class Ctx:
     def index(self, cache=CACHE_DEFAULT):
         if self._idx is not None:
             return self._idx
-        stat = os.stat(self.so)
-        key = "%s:%d:%d" % (os.path.abspath(self.so), stat.st_size, int(stat.st_mtime))
+        digest = hashlib.sha256(self.elf.data).hexdigest()
+        key = "v2:%s:%d" % (digest, len(self.elf.data))
         if cache and os.path.exists(cache):
             try:
                 with open(cache, "rb") as stream:
@@ -187,8 +208,10 @@ class Ctx:
         if cache:
             try:
                 os.makedirs(os.path.dirname(cache), exist_ok=True)
-                with open(cache, "wb") as stream:
+                tmp_path = "%s.%d.tmp" % (cache, os.getpid())
+                with open(tmp_path, "wb") as stream:
                     pickle.dump((key, idx), stream)
+                os.replace(tmp_path, cache)
             except Exception:
                 pass
         self._idx = idx
@@ -265,6 +288,12 @@ def ghidra_starts():
     p = os.environ.get("GW2_FUNCSTARTS")
     if not p:
         p = os.path.join(ROOT, ".reference", "upstream", "analysis", "funcstarts_ghidra_va.pkl")
+    if not os.path.exists(p):
+        cp = _git_common_parent()
+        if cp:
+            cand = os.path.join(cp, ".reference", "upstream", "analysis", "funcstarts_ghidra_va.pkl")
+            if os.path.exists(cand):
+                p = cand
     if not os.path.exists(p):
         d = ROOT
         p = None

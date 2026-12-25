@@ -1,0 +1,703 @@
+"""Frida instrumentation agent and headless Godot traced runner for HashMap order comparison."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+
+import frida
+
+from id_lifetime_analysis import require
+from id_lifetime_cases import CHACHA_PIN, HOST, REMOTE, SEED_A
+from id_lifetime_probe import ensure_loopback_only, make_isolated_env, stage_target
+
+from hashmap_order_analysis import annotate_and_verify
+from hashmap_order_scenarios import CUSTOM_DRIVER
+from hashmap_order_static import (
+    ORIG_FORCE_UPDATE_CB_FN,
+    ORIG_RESUB_FN,
+    ORIG_SHARED_CALLER_FNS,
+    ORIG_SO,
+    extract_orig_k0_sites,
+    extract_rebuilt_release_k0_sites,
+    resolve_rebuilt_backend_subs,
+    resolve_rebuilt_force_update_cb,
+    resolve_rebuilt_release_hooks,
+    resolve_rebuilt_rs_sites,
+)
+
+
+def build_agent_js(cfg: dict) -> str:
+    return f"""
+'use strict';
+const CFG = {json.dumps(cfg)};
+const IS_ORIG = CFG.target === 'original';
+const PIN_HASH = CFG.pin_hash || '';
+const PIN_CHACHA = CFG.pin_chacha || '';
+const ORIG_K0_SITES = CFG.orig_k0_sites || [];
+const ORIG_SHARED = CFG.orig_shared_callers || [];
+const REBUILT_RS_ADDRS = CFG.rebuilt_rs_addrs || [];
+const REBUILT_K0_SITES = CFG.rebuilt_k0_sites || [];
+const REBUILT_SHARED = CFG.rebuilt_shared_callers || [];
+const REBUILT_CTOR_HOOKS = CFG.rebuilt_ctor_hooks || [];
+
+let modBase = null;
+let modEnd = null;
+let attached = false;
+let seq = 0;
+let currentPhase = 'pre_dlopen';
+
+let serverSeq = 0;
+let searchSeq = 0;
+const tidRole = {{}};
+
+function roleOf(tid) {{
+  return tidRole[tid] || ('tid:' + tid);
+}}
+
+const mapInits = [];
+const lifecycle = [];
+const entropyLog = [];
+const wireFrames = [];
+const txBufs = {{}};
+const rxBufs = {{}};
+const sharedCallerStack = {{}};
+const pendingEventSub = {{}};
+const pendingBackendSub = {{}};
+const pendingCtorStack = {{}};
+const inResubscribe = {{}};
+const inPollingRx = {{}};
+
+function pushLife(kind, extra) {{
+  const tid = Process.getCurrentThreadId();
+  const row = {{ seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase, kind: kind }};
+  if (extra) for (const k of Object.keys(extra)) row[k] = extra[k];
+  lifecycle.push(row);
+}}
+
+function safeUtf8(ptr, len) {{
+  if (ptr.isNull() || len <= 0 || len > 128) return '';
+  try {{ return ptr.readUtf8String(len); }} catch (e) {{ return ''; }}
+}}
+
+function attachLibrary(mod) {{
+  if (attached) return;
+  attached = true;
+  tidRole[Process.getCurrentThreadId()] = 'main';
+  modBase = mod.base;
+  modEnd = mod.base.add(mod.size);
+
+  Interceptor.attach(modBase.add(CFG.server_entry), {{
+    onEnter() {{
+      const tid = Process.getCurrentThreadId();
+      if (!tidRole[tid]) tidRole[tid] = 'server#' + (++serverSeq);
+      pushLife('server_enter');
+    }},
+    onLeave() {{ pushLife('server_leave'); }},
+  }});
+
+  if (CFG.bot_test) {{
+    Interceptor.attach(modBase.add(CFG.bot_test.entry), {{
+      onEnter() {{
+        const tid = Process.getCurrentThreadId();
+        if (!tidRole[tid]) tidRole[tid] = 'search#' + (++searchSeq);
+        pushLife('search_enter');
+      }},
+      onLeave() {{ pushLife('search_leave'); }},
+    }});
+  }}
+
+  for (let i = 0; i < CFG.sub_entries.length; i++) {{
+    const ent = CFG.sub_entries[i];
+    Interceptor.attach(modBase.add(ent.addr), {{
+      onEnter(args) {{
+        const tid = Process.getCurrentThreadId();
+        pendingEventSub[tid] = safeUtf8(args[1], args[2].toUInt32());
+      }},
+      onLeave() {{ delete pendingEventSub[Process.getCurrentThreadId()]; }},
+    }});
+  }}
+
+  if (CFG.polling_rx_entry) {{
+    Interceptor.attach(modBase.add(CFG.polling_rx_entry), {{
+      onEnter() {{
+        const tid = Process.getCurrentThreadId();
+        inPollingRx[tid] = (inPollingRx[tid] || 0) + 1;
+      }},
+      onLeave() {{
+        const tid = Process.getCurrentThreadId();
+        inPollingRx[tid] = Math.max(0, (inPollingRx[tid] || 1) - 1);
+      }},
+    }});
+  }}
+
+  if (CFG.resub_entry) {{
+    Interceptor.attach(modBase.add(CFG.resub_entry), {{
+      onEnter() {{
+        const tid = Process.getCurrentThreadId();
+        inResubscribe[tid] = (inResubscribe[tid] || 0) + 1;
+      }},
+      onLeave() {{
+        const tid = Process.getCurrentThreadId();
+        inResubscribe[tid] = Math.max(0, (inResubscribe[tid] || 1) - 1);
+      }},
+    }});
+  }}
+
+  if (IS_ORIG) {{
+    Interceptor.attach(modBase.add(CFG.backend_sub_entry), {{
+      onEnter(args) {{
+        pendingBackendSub[Process.getCurrentThreadId()] = safeUtf8(args[1], args[2].toUInt32());
+      }},
+      onLeave() {{ delete pendingBackendSub[Process.getCurrentThreadId()]; }},
+    }});
+    for (let i = 0; i < ORIG_SHARED.length; i++) {{
+      const fnRva = ORIG_SHARED[i];
+      Interceptor.attach(modBase.add(fnRva), {{
+        onEnter() {{
+          const tid = Process.getCurrentThreadId();
+          const st = sharedCallerStack[tid] || (sharedCallerStack[tid] = []);
+          const ret = this.returnAddress;
+          const rva = (ret.compare(modBase) >= 0 && ret.compare(modEnd) < 0) ? ret.sub(modBase).toUInt32() : 0;
+          st.push([fnRva, rva]);
+        }},
+        onLeave() {{
+          const st = sharedCallerStack[Process.getCurrentThreadId()];
+          if (st && st.length) st.pop();
+        }},
+      }});
+    }}
+    for (let i = 0; i < ORIG_K0_SITES.length; i++) {{
+      const s = ORIG_K0_SITES[i];
+      Interceptor.attach(modBase.add(s.addr), function () {{
+        const tid = Process.getCurrentThreadId();
+        const k0 = this.context[s.reg].readU64().toString();
+        const st = sharedCallerStack[tid];
+        let caller = 0;
+        if (st && st.length) {{
+          for (let j = st.length - 1; j >= 0; j--) {{
+            if (st[j][0] === s.fn) {{ caller = st[j][1]; break; }}
+          }}
+        }}
+        const ev = pendingEventSub[tid] || pendingBackendSub[tid] || null;
+        mapInits.push({{
+          seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
+          k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller,
+          ev: ev, resub: Boolean(inResubscribe[tid]),
+          polling_rx: Boolean(inPollingRx[tid]),
+        }});
+      }});
+    }}
+  }} else {{
+    for (let i = 0; i < (CFG.backend_sub_entries || []).length; i++) {{
+      const ent = CFG.backend_sub_entries[i];
+      Interceptor.attach(modBase.add(ent.addr), {{
+        onEnter(args) {{
+          pendingBackendSub[Process.getCurrentThreadId()] = safeUtf8(args[1], args[2].toUInt32());
+        }},
+        onLeave() {{ delete pendingBackendSub[Process.getCurrentThreadId()]; }},
+      }});
+    }}
+    for (let i = 0; i < REBUILT_CTOR_HOOKS.length; i++) {{
+      const ch = REBUILT_CTOR_HOOKS[i];
+      Interceptor.attach(modBase.add(ch.addr), {{
+        onEnter() {{
+          const tid = Process.getCurrentThreadId();
+          const st = pendingCtorStack[tid] || (pendingCtorStack[tid] = []);
+          st.push(ch.tag);
+        }},
+        onLeave() {{
+          const st = pendingCtorStack[Process.getCurrentThreadId()];
+          if (st && st.length) st.pop();
+        }},
+      }});
+    }}
+    if (REBUILT_RS_ADDRS.length > 0) {{
+      for (let i = 0; i < REBUILT_RS_ADDRS.length; i++) {{
+        const addr = REBUILT_RS_ADDRS[i];
+        Interceptor.attach(modBase.add(addr), {{
+          onEnter(args) {{
+            const tid = Process.getCurrentThreadId();
+            const k0 = args[0].readU64().toString();
+            const bt = Thread.backtrace(this.context, Backtracer.FUZZY);
+            const frames = [];
+            for (let j = 0; j < bt.length && frames.length < 24; j++) {{
+              const p = bt[j];
+              if (p.compare(modBase) >= 0 && p.compare(modEnd) < 0) {{
+                frames.push(p.sub(modBase).toUInt32());
+              }}
+            }}
+            const ev = pendingEventSub[tid] || pendingBackendSub[tid] || null;
+            const cs = pendingCtorStack[tid];
+            const ctor = (cs && cs.length) ? cs[cs.length - 1] : null;
+            mapInits.push({{
+              seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
+              k0: k0, delta: 1, site: addr, frames: frames, ev: ev, ctor: ctor,
+              resub: Boolean(inResubscribe[tid]),
+              polling_rx: Boolean(inPollingRx[tid]),
+            }});
+          }},
+        }});
+      }}
+    }} else {{
+      for (let i = 0; i < REBUILT_SHARED.length; i++) {{
+        const fnRva = REBUILT_SHARED[i];
+        Interceptor.attach(modBase.add(fnRva), {{
+          onEnter() {{
+            const tid = Process.getCurrentThreadId();
+            const st = sharedCallerStack[tid] || (sharedCallerStack[tid] = []);
+            const ret = this.returnAddress;
+            const rva = (ret.compare(modBase) >= 0 && ret.compare(modEnd) < 0) ? ret.sub(modBase).toUInt32() : 0;
+            st.push([fnRva, rva]);
+          }},
+          onLeave() {{
+            const st = sharedCallerStack[Process.getCurrentThreadId()];
+            if (st && st.length) st.pop();
+          }},
+        }});
+      }}
+      for (let i = 0; i < REBUILT_K0_SITES.length; i++) {{
+        const s = REBUILT_K0_SITES[i];
+        Interceptor.attach(modBase.add(s.addr), function () {{
+          const tid = Process.getCurrentThreadId();
+          const basePtr = this.context[s.reg];
+          const k0 = (s.off ? basePtr.add(s.off) : basePtr).readU64().toString();
+          const st = sharedCallerStack[tid];
+          let caller = 0;
+          if (st && st.length) {{
+            for (let j = st.length - 1; j >= 0; j--) {{
+              if (st[j][0] === s.fn) {{ caller = st[j][1]; break; }}
+            }}
+          }}
+          const ev = pendingEventSub[tid] || pendingBackendSub[tid] || null;
+          mapInits.push({{
+            seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
+            k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller, ev: ev,
+            resub: Boolean(inResubscribe[tid]),
+            polling_rx: Boolean(inPollingRx[tid]),
+            release: true,
+          }});
+        }});
+      }}
+    }}
+  }}
+}}
+
+const libc = Process.getModuleByName('libc.so.6');
+const dlopenPtr = Module.findGlobalExportByName('dlopen');
+if (dlopenPtr) {{
+  Interceptor.attach(dlopenPtr, {{
+    onEnter(args) {{ this._path = args[0].isNull() ? '' : args[0].readUtf8String(); }},
+    onLeave(retval) {{
+      if (attached || retval.isNull() || !this._path) return;
+      if (this._path.indexOf(CFG.lib_name) >= 0) {{
+        const m = Process.findModuleByName(CFG.lib_name);
+        if (m) attachLibrary(m);
+      }}
+    }},
+  }});
+}}
+
+function gameCaller(addr, rolePrefix) {{
+  return modEnd && addr.compare(modBase) >= 0 && addr.compare(modEnd) < 0 &&
+    (!rolePrefix || roleOf(Process.getCurrentThreadId()).startsWith(rolePrefix));
+}}
+
+const gr = libc.findExportByName('getrandom');
+if (gr) {{
+  Interceptor.attach(gr, {{
+    onEnter(args) {{
+      if (args[1].toUInt32() === 16) {{
+        if (!attached) {{
+          const m = Process.findModuleByAddress(this.returnAddress);
+          if (m && m.name === CFG.lib_name) {{
+            attachLibrary(m);
+          }}
+        }}
+        if (gameCaller(this.returnAddress, null)) {{
+          this._buf = args[0];
+          this._pin = Boolean(PIN_HASH && gameCaller(this.returnAddress, 'server#'));
+        }}
+      }}
+    }},
+    onLeave(r) {{
+      if (this._buf && r.toInt32() === 16) {{
+        if (this._pin) {{
+          const b = [];
+          for (let i = 0; i < 16; i++) b.push(parseInt(PIN_HASH.substr(i * 2, 2), 16));
+          this._buf.writeByteArray(b);
+        }}
+        const k0 = this._buf.readU64().toString();
+        const k1 = this._buf.add(8).readU64().toString();
+        const tid = Process.getCurrentThreadId();
+        entropyLog.push({{
+          seq: seq++, kind: 'hash16', tid: tid, role: roleOf(tid), phase: currentPhase,
+          pinned: this._pin, k0: k0, k1: k1,
+        }});
+      }}
+    }},
+  }});
+}}
+
+if (PIN_CHACHA) {{
+  let draws = 0;
+  const sc = libc.findExportByName('syscall');
+  if (sc) {{
+    Interceptor.attach(sc, {{
+      onEnter(args) {{
+        if (args[0].toInt32() !== 318 || args[2].toUInt32() !== 32) return;
+        this.bot = Boolean(CFG.bot_test && gameCaller(this.returnAddress, 'search#'));
+        if (this.bot || gameCaller(this.returnAddress, 'server#')) this._buf = args[1];
+      }},
+      onLeave(r) {{
+        if (this._buf && r.toInt32() === 32) {{
+          const input = this.bot ? CFG.bot_test.inputs[draws] : PIN_CHACHA;
+          if (!input) throw new Error('unexpected extra search input');
+          const b = [];
+          for (let i = 0; i < 32; i++) b.push(parseInt(input.substr(i * 2, 2), 16));
+          this._buf.writeByteArray(b);
+          const tid = Process.getCurrentThreadId();
+          if (this.bot) {{
+            pushLife('search_input', {{ index: draws++, test_input: input }});
+          }} else {{
+            entropyLog.push({{ seq: seq++, kind: 'chacha32', tid: tid, role: roleOf(tid), phase: currentPhase }});
+          }}
+        }}
+      }},
+    }});
+  }}
+}}
+
+let stdoutCarry = '';
+function scanStdout(u8) {{
+  let s = '';
+  for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+  stdoutCarry += s;
+  let nl;
+  while ((nl = stdoutCarry.indexOf('\\n')) >= 0) {{
+    const line = stdoutCarry.slice(0, nl).trim();
+    stdoutCarry = stdoutCarry.slice(nl + 1);
+    if (line.indexOf('PHASE_MARK ') === 0) {{
+      const tag = line.slice(11).trim();
+      currentPhase = tag;
+      pushLife('phase_mark', {{ tag: tag }});
+      if (tag === 'scenario_done' || tag === 'scenario_abort') {{
+        send({{
+          kind: 'final_trace',
+          done: tag === 'scenario_done',
+          trace: {{ map_inits: mapInits, lifecycle: lifecycle, wire_frames: wireFrames, entropy: entropyLog }},
+        }});
+      }}
+    }}
+  }}
+  if (stdoutCarry.length > 8192) stdoutCarry = stdoutCarry.slice(-1024);
+}}
+
+function feedWire(table, dir, fd, u8, tid) {{
+  let st = table[fd];
+  if (!st) st = table[fd] = {{ buf: new Uint8Array(0), bad: 0 }};
+  if (st.bad > 3) return;
+  const nb = new Uint8Array(st.buf.length + u8.length);
+  nb.set(st.buf, 0);
+  nb.set(u8, st.buf.length);
+  st.buf = nb;
+  let off = 0;
+  while (st.buf.length - off >= 2) {{
+    const len = (st.buf[off] << 8) | st.buf[off + 1];
+    if (len === 0 || len > 60000) {{ st.bad++; st.buf = new Uint8Array(0); return; }}
+    if (st.buf.length - off < 2 + len) break;
+    const body = st.buf.subarray(off + 2, off + 2 + len);
+    if (body[0] !== 0x7b) {{ st.bad++; st.buf = new Uint8Array(0); return; }}
+    let txt = '';
+    for (let i = 0; i < body.length; i++) txt += String.fromCharCode(body[i]);
+    wireFrames.push({{ seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase, dir: dir, fd: fd, raw: txt }});
+    off += 2 + len;
+  }}
+  if (off > 0) st.buf = st.buf.slice(off);
+}}
+
+const writeFn = libc.findExportByName('write');
+if (writeFn) {{
+  Interceptor.attach(writeFn, {{
+    onEnter(args) {{
+      const fd = args[0].toInt32();
+      const cnt = args[2].toInt32();
+      if (cnt <= 0 || cnt > 65536) return;
+      if (fd === 1 || fd === 2) {{
+        const ab = args[1].readByteArray(cnt);
+        if (ab) scanStdout(new Uint8Array(ab));
+      }} else if (fd >= 3 && gameCaller(this.returnAddress, null)) {{
+        const ab = args[1].readByteArray(cnt);
+        if (ab) feedWire(txBufs, 'tx', fd, new Uint8Array(ab), Process.getCurrentThreadId());
+      }}
+    }},
+  }});
+}}
+for (const nm of ['send', 'sendto']) {{
+  const fn = libc.findExportByName(nm);
+  if (fn) {{
+    Interceptor.attach(fn, {{
+      onEnter(args) {{
+        const fd = args[0].toInt32();
+        const cnt = args[2].toInt32();
+        if (fd >= 3 && cnt > 0 && cnt <= 65536 && gameCaller(this.returnAddress, null)) {{
+          const ab = args[1].readByteArray(cnt);
+          if (ab) feedWire(txBufs, 'tx', fd, new Uint8Array(ab), Process.getCurrentThreadId());
+        }}
+      }},
+    }});
+  }}
+}}
+const recvFn = libc.findExportByName('recv');
+if (recvFn) {{
+  Interceptor.attach(recvFn, {{
+    onEnter(args) {{
+      const flags = args[3].toInt32();
+      if ((flags & 2) === 0 && args[0].toInt32() >= 3 && gameCaller(this.returnAddress, null)) {{
+        this._fd = args[0].toInt32();
+        this._buf = args[1];
+      }}
+    }},
+    onLeave(r) {{
+      const n = r.toInt32();
+      if (this._buf && n > 0 && n <= 65536) {{
+        const ab = this._buf.readByteArray(n);
+        if (ab) feedWire(rxBufs, 'rx', this._fd, new Uint8Array(ab), Process.getCurrentThreadId());
+      }}
+    }},
+  }});
+}}
+const readFn = libc.findExportByName('read');
+if (readFn) {{
+  Interceptor.attach(readFn, {{
+    onEnter(args) {{
+      if (args[0].toInt32() >= 3 && gameCaller(this.returnAddress, null)) {{
+        this._fd = args[0].toInt32();
+        this._buf = args[1];
+      }}
+    }},
+    onLeave(r) {{
+      const n = r.toInt32();
+      if (this._buf && n > 0 && n <= 65536) {{
+        const ab = this._buf.readByteArray(n);
+        if (ab) feedWire(rxBufs, 'rx', this._fd, new Uint8Array(ab), Process.getCurrentThreadId());
+      }}
+    }},
+  }});
+}}
+
+rpc.exports = {{
+  flush() {{
+    return {{ map_inits: mapInits, lifecycle: lifecycle, wire_frames: wireFrames, entropy: entropyLog }};
+  }},
+}};
+"""
+
+
+def run_traced(
+    target: str,
+    scenario_cfg: dict,
+    client_dir: Path,
+    stage: Path,
+    *,
+    pin_hash: str = SEED_A,
+    pin_chacha: str = CHACHA_PIN,
+    bot_test: tuple[int, tuple[str, ...] | list[str]] | None = None,
+    seed_campaign_save: str | None = None,
+    seed_replay: Path | None = None,
+    timeout_s: float = 150.0,
+) -> dict:
+    ensure_loopback_only()
+    orig_sites, orig_fdes = extract_orig_k0_sites(ORIG_SO)
+    rebuilt_rs_addrs: list[int] = []
+    rebuilt_syms: list[tuple[int, int, str]] = []
+    rebuilt_ctor_hooks: list[dict] = []
+    release_fn_names: dict[int, str] = {}
+    release_site_ranks: dict[int, int] = {}
+
+    with tempfile.TemporaryDirectory(dir=stage) as tmp:
+        work_dir = Path(tmp)
+        if target == "original":
+            argv_prefix, _meta, hook_cfg = stage_target(target, client_dir, stage, True, False)
+            hooks = hook_cfg["hooks"]
+            cfg = dict(
+                target="original",
+                lib_name=hook_cfg["lib_name"],
+                server_entry=hooks["server_thread"],
+                sub_entries=[dict(addr=hooks["event_sub_enter"], name="orig_sub")],
+                resub_entry=ORIG_RESUB_FN,
+                polling_rx_entry=ORIG_FORCE_UPDATE_CB_FN,
+                backend_sub_entry=hooks["backend_sub_enter"],
+                orig_k0_sites=orig_sites,
+                orig_shared_callers=sorted(ORIG_SHARED_CALLER_FNS),
+                pin_hash=pin_hash,
+                pin_chacha=pin_chacha,
+            )
+        else:
+            so_path = client_dir / "libgw2_rebuild.so"
+            rebuilt_rs_addrs, rebuilt_syms, rebuilt_ctor_hooks, resub_addr = resolve_rebuilt_rs_sites(so_path)
+            polling_rx_addr = resolve_rebuilt_force_update_cb(so_path)
+            is_release = not rebuilt_rs_addrs
+            argv_prefix, _meta, hook_cfg = stage_target(target, client_dir, stage, True, is_release)
+            if is_release:
+                hooks = resolve_rebuilt_release_hooks(so_path)
+                rebuilt_k0_sites, release_fn_names = extract_rebuilt_release_k0_sites(so_path)
+                rebuilt_shared_callers = sorted({
+                    s["fn"] for s in rebuilt_k0_sites
+                    if "new_cyclic" in release_fn_names.get(s["fn"], "")
+                })
+                by_fn_sites: dict[int, list[int]] = {}
+                for s in rebuilt_k0_sites:
+                    by_fn_sites.setdefault(s["fn"], []).append(s["addr"])
+                for fn_addr, addrs in by_fn_sites.items():
+                    for r_idx, a in enumerate(sorted(addrs)):
+                        release_site_ranks[a] = r_idx
+            else:
+                hooks = hook_cfg["hooks"]
+                rebuilt_k0_sites = []
+                rebuilt_shared_callers = []
+            cfg = dict(
+                target="rebuilt",
+                lib_name=hook_cfg["lib_name"],
+                server_entry=hooks["server_thread"],
+                sub_entries=[dict(addr=hooks["event_sub_enter"], name="reb_sub")],
+                resub_entry=resub_addr,
+                polling_rx_entry=polling_rx_addr,
+                backend_sub_entries=resolve_rebuilt_backend_subs(so_path),
+                rebuilt_rs_addrs=rebuilt_rs_addrs,
+                rebuilt_k0_sites=rebuilt_k0_sites,
+                rebuilt_shared_callers=rebuilt_shared_callers,
+                rebuilt_ctor_hooks=[] if is_release else rebuilt_ctor_hooks,
+                pin_hash=pin_hash,
+                pin_chacha=pin_chacha,
+            )
+        if bot_test:
+            cfg["bot_test"] = dict(entry=bot_test[0], inputs=list(bot_test[1]))
+
+        script_path = work_dir / "driver.gd"
+        script_path.write_text(CUSTOM_DRIVER, encoding="utf-8")
+        home_dir = work_dir / "home"
+        env = make_isolated_env(home_dir, target, scenario_cfg, seed_campaign_save, seed_replay)
+        argv = [
+            *argv_prefix,
+            "--headless",
+            "--max-fps", "60",
+            "--quit-after", str(int(60 * timeout_s)),
+            "--script", str(script_path),
+            "--",
+            "--broker-address=127.0.0.1:9",
+            "--crash-report-address=127.0.0.1:9",
+        ]
+
+        dev = frida.get_local_device()
+        done_evt = threading.Event()
+        detached_evt = threading.Event()
+        pushed_trace: list[dict | None] = [None]
+        pushed_done = [False]
+        script_errors: list[str] = []
+        stdout_chunks: list[str] = []
+        pid_box: list[int | None] = [None]
+
+        def on_output(pid, fd, data):
+            if pid_box[0] == pid:
+                stdout_chunks.append(data.decode("utf-8", "replace"))
+
+        dev.on("output", on_output)
+        session = None
+        try:
+            pid = dev.spawn(argv, env=env, cwd=str(work_dir), stdio="pipe")
+            pid_box[0] = pid
+            session = dev.attach(pid)
+            session.on("detached", lambda *_: detached_evt.set())
+            script = session.create_script(build_agent_js(cfg), runtime="v8")
+
+            def on_msg(message, _data):
+                if message.get("type") == "error":
+                    script_errors.append(message.get("stack") or message.get("description") or str(message))
+                elif message.get("type") == "send":
+                    p = message.get("payload")
+                    if isinstance(p, dict) and p.get("kind") == "final_trace":
+                        pushed_trace[0] = p.get("trace")
+                        pushed_done[0] = bool(p.get("done"))
+                        done_evt.set()
+
+            script.on("message", on_msg)
+            script.load()
+            dev.resume(pid)
+            deadline = time.monotonic() + timeout_s
+            while time.monotonic() < deadline and not detached_evt.is_set() and not done_evt.is_set():
+                time.sleep(0.02)
+            if done_evt.is_set():
+                trace = pushed_trace[0]
+                detached_evt.wait(timeout=3.0)
+            else:
+                trace = pushed_trace[0] or (script.exports_sync.flush() if not detached_evt.is_set() else None)
+        finally:
+            if pid_box[0] is not None and not detached_evt.is_set():
+                try:
+                    dev.kill(pid_box[0])
+                except Exception:
+                    pass
+                detached_evt.wait(timeout=2.0)
+            if session is not None:
+                try:
+                    session.detach()
+                except Exception:
+                    pass
+            try:
+                dev.off("output", on_output)
+            except Exception:
+                pass
+
+    require(
+        pushed_done[0] and not script_errors and trace is not None,
+        f"{target} run failed: done={pushed_done[0]} errs={script_errors} stdout={''.join(stdout_chunks)[-400:]}",
+    )
+    return annotate_and_verify(
+        target, trace, orig_fdes, rebuilt_syms, release_fn_names, release_site_ranks
+    )
+
+
+def run_two_process_traced(
+    target: str,
+    client_dir: Path,
+    stage: Path,
+    *,
+    host_cfg_base: dict | None = None,
+    remote_cfg_base: dict | None = None,
+    pin_hash: str = SEED_A,
+    pin_chacha: str = CHACHA_PIN,
+    turn_mode: str = "seq",
+    soldiers: int = 2,
+    timeout_s: float = 120.0,
+) -> dict[str, dict]:
+    """Run host + remote client processes concurrently over loopback with independent Frida tracing."""
+    ensure_loopback_only()
+    with tempfile.TemporaryDirectory(dir=stage, prefix="two-proc-") as tmp:
+        ip_file = Path(tmp) / "host_ip.txt"
+        host_cfg = dict(host_cfg_base or HOST, turn_mode=turn_mode, soldiers=soldiers, write_ip_file=str(ip_file))
+        remote_cfg = dict(remote_cfg_base or REMOTE, read_ip_file=str(ip_file))
+        results: dict[str, dict] = {}
+        errors: list[tuple[str, BaseException]] = []
+
+        def worker(role_name: str, cfg: dict) -> None:
+            try:
+                results[role_name] = run_traced(
+                    target, cfg, client_dir, stage,
+                    pin_hash=pin_hash, pin_chacha=pin_chacha, timeout_s=timeout_s,
+                )
+            except BaseException as exc:
+                errors.append((role_name, exc))
+
+        t_host = threading.Thread(target=worker, args=("host", host_cfg))
+        t_remote = threading.Thread(target=worker, args=("remote", remote_cfg))
+        t_host.start()
+        t_remote.start()
+        t_host.join()
+        t_remote.join()
+        if errors:
+            role_name, exc = errors[0]
+            raise RuntimeError(f"two-process {target}/{role_name} failed: {exc}") from exc
+    return results

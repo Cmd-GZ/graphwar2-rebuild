@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Unit and negative tests for re/tools/v3_source_gap_audit.py (Campaign v3 Task G3).
+
+Proves:
+  - Live repository passes all 7 invariants (including under `python -O`).
+  - Zero ast.Assert statements in both verifier and test module.
+  - Omitting ANY recorded src_gap / behavioral_parity / src_parity / real-missing FAILS --check.
+  - Classifying an address as `na:*` or `drop-glue` (e.g. 0x3b7dd0, 0x438830, or newly
+    injected na:* rows) NEVER suppresses a recorded game-behavior gap.
+  - Cross-ledger contradictions (cross_platform_helpers.tsv vs v2_task_d12_calls.tsv)
+    and 5-axis logical violations FAIL --check.
+
+Usage:
+  .reference/venv/bin/python -m unittest discover -s re/tools -p test_v3_source_gap_audit.py -v
+  .reference/venv/bin/python -O -m unittest discover -s re/tools -p test_v3_source_gap_audit.py -v
+"""
+
+from __future__ import annotations
+
+import ast
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Tuple
+
+TOOLS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TOOLS_DIR.parent.parent
+FIXTURES_DIR = REPO_ROOT / "re" / "fixtures"
+
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+import v3_source_gap_audit as sga  # noqa: E402
+
+
+def copy_sandbox(dst: Path) -> Tuple[Path, Path]:
+    fx = dst / "fixtures"
+    fx.mkdir(parents=True, exist_ok=True)
+    for name in sga.SCANNED_LEDGERS:
+        shutil.copy2(FIXTURES_DIR / name, fx / name)
+    reg = fx / "v3_source_gaps.tsv"
+    shutil.copy2(FIXTURES_DIR / "v3_source_gaps.tsv", reg)
+    return fx, reg
+
+
+def mutate_tsv_cell(path: Path, key_col: str, key_val: str, col: str, new_val: str) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    hdr = None
+    out = []
+    changed = False
+    for ln in lines:
+        if not ln.strip() or ln.startswith("#"):
+            out.append(ln)
+            continue
+        cells = ln.split("\t")
+        if hdr is None:
+            hdr = cells
+            out.append(ln)
+            continue
+        if cells[hdr.index(key_col)] == key_val:
+            cells[hdr.index(col)] = new_val
+            changed = True
+            out.append("\t".join(cells))
+        else:
+            out.append(ln)
+    if not changed:
+        raise RuntimeError(f"row {key_col}={key_val} not found in {path}")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def drop_tsv_row(path: Path, key_col: str, key_val: str) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    hdr = None
+    out = []
+    dropped = False
+    for ln in lines:
+        if not ln.strip() or ln.startswith("#"):
+            out.append(ln)
+            continue
+        cells = ln.split("\t")
+        if hdr is None:
+            hdr = cells
+            out.append(ln)
+            continue
+        if cells[hdr.index(key_col)] == key_val:
+            dropped = True
+            continue
+        out.append(ln)
+    if not dropped:
+        raise RuntimeError(f"row {key_col}={key_val} not found in {path}")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+class TestV3SourceGapAudit(unittest.TestCase):
+    def test_zero_ast_assert_in_tool_and_test(self) -> None:
+        for path in (
+            TOOLS_DIR / "v3_task_g1_callgraph_bias.py",
+            TOOLS_DIR / "v3_task_g2_disasm_match.py",
+            TOOLS_DIR / "v3_source_gap_audit.py",
+            Path(__file__).resolve(),
+        ):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            found = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)]
+            self.assertEqual(found, [], f"{path.name} contains ast.Assert at lines {found}")
+
+    def test_live_repo_passes_check(self) -> None:
+        rows, sigs, counts = sga.validate_registry(
+            fixtures_dir=FIXTURES_DIR,
+            registry_path=FIXTURES_DIR / "v3_source_gaps.tsv",
+            repo_root=REPO_ROOT,
+            check_live_src=True,
+        )
+        self.assertEqual(len(rows), 11)
+        self.assertEqual(len(sigs), 11)
+        self.assertEqual(counts["v2_task_c48_offdenom.tsv"], 177)
+        self.assertEqual(counts["global_triage.tsv"], 13263)
+        self.assertEqual(counts["v2_task_h_game_connected_unresolved"], 0)
+        self.assertEqual(counts["v2_task_h_stale_preclass_resolved_by_f"], 5)
+        # Verify both NA-suppressed-risk items are explicitly guarded and SG-09 keeps 推断
+        by_id = {r["gap_id"]: r for r in rows}
+        self.assertEqual(by_id["SG-01"]["na_suppress_guard"], "true")
+        self.assertEqual(by_id["SG-05"]["na_suppress_guard"], "true")
+        self.assertEqual(by_id["SG-09"]["evidence_grade"], "推断")
+
+    def test_negative_omit_na_drop_glue_0x3b7dd0_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            drop_tsv_row(reg, "addr", "0x3b7dd0")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("0x3b7dd0", str(ctx.exception))
+
+    def test_negative_omit_na_std_thunk_0x438830_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            drop_tsv_row(reg, "addr", "0x438830")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("0x438830", str(ctx.exception))
+
+    def test_negative_suppress_na_guard_flag_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(reg, "addr", "0x3b7dd0", "na_suppress_guard", "false")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("na_suppress_guard", str(ctx.exception))
+
+    def test_negative_silently_close_na_gap_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(reg, "addr", "0x438830", "status", "closed-in-3b9e203c")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("silently closed", str(ctx.exception))
+
+    def test_negative_injected_src_gap_on_other_drop_glue_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            # Pick a benign drop-glue row in v2_task_c48_offdenom.tsv and inject a src_gap
+            _, rows_c48 = sga.read_tsv(fx / "v2_task_c48_offdenom.tsv")
+            benign = next(
+                r["addr"] for r in rows_c48 if r["kind"] == "drop-glue" and r["src_gap"] == "none"
+            )
+            mutate_tsv_cell(
+                fx / "v2_task_c48_offdenom.tsv",
+                "addr",
+                benign,
+                "src_gap",
+                "src/example.rs:inlined Drop skips cleanup",
+            )
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn(benign, str(ctx.exception))
+
+    def test_negative_injected_c1_na_missing_behavior_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            _, rows_c1 = sga.read_tsv(fx / "v2_task_c1_intersect.tsv")
+            target = rows_c1[0]["fde_start"]
+            mutate_tsv_cell(
+                fx / "v2_task_c1_intersect.tsv",
+                "fde_start",
+                target,
+                "src_missing_behavior",
+                "inlined game side-effect omitted",
+            )
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn(target, str(ctx.exception))
+
+    def test_negative_injected_f_missing_behavior_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            _, rows_f = sga.read_tsv(fx / "v2_task_f_c5missed.tsv")
+            target = rows_f[0]["fde_start"]
+            mutate_tsv_cell(
+                fx / "v2_task_f_c5missed.tsv",
+                "fde_start",
+                target,
+                "has_missing_src_behavior",
+                "true",
+            )
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn(target, str(ctx.exception))
+
+    def test_negative_injected_d34_na_src_parity_gap_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            _, rows_d34 = sga.read_tsv(fx / "v2_task_d34_calls_lea.tsv")
+            na_addr = next(
+                r["addr"] for r in rows_d34 if r["proposed_cls"].startswith("na:")
+            )
+            mutate_tsv_cell(
+                fx / "v2_task_d34_calls_lea.tsv",
+                "addr",
+                na_addr,
+                "src_parity",
+                "GAP: na-wrapped game callback diverged",
+            )
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn(na_addr, str(ctx.exception))
+
+    def test_negative_omit_cross_ledger_contradiction_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(
+                reg, "gap_id", "SG-02", "trigger_field", "cls=real-missing;attributed=independent-game-method"
+            )
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("cross-ledger contradiction", str(ctx.exception))
+
+    def test_negative_5axis_contradiction_and_ghost_row_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            # Open-src-fix with all 3 source axes set to true must fail
+            mutate_tsv_cell(reg, "gap_id", "SG-04", "behavior_aligned", "true")
+            mutate_tsv_cell(reg, "gap_id", "SG-04", "prod_callchain_wired", "true")
+            with self.assertRaises(sga.GapAuditError):
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            # Platform-limited status with all_5_platforms must fail
+            mutate_tsv_cell(reg, "gap_id", "SG-10", "platform_evidence_scope", "all_5_platforms")
+            with self.assertRaises(sga.GapAuditError):
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            # Appending an unbacked ghost row must fail
+            with reg.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    "SG-99\t0xdeadbeef\treal-missing\tentry:no-loc\tfalse\tv2_task_d12_calls.tsv\t"
+                    "cls=real-missing\tsrc-behavior-missing\topen-src-fix\ttrue\tfalse\tfalse\tfalse\t"
+                    "linux_only\tsrc/lib.rs\tgraphwarrust::ghost\t观测\tghost\n"
+                )
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("GHOST", str(ctx.exception))
+
+    def test_negative_injected_gap_in_every_zero_gap_v2_ledger_fails(self) -> None:
+        # Prove EVERY previously 0-gap v2 ledger rejects an unregistered real-missing entry
+        cases = [
+            ("v2_task_c23_parents.tsv", "addr", "proposed_cls", "real-missing"),
+            ("v2_task_e13_short.tsv", "addr", "proposed_cls", "real-missing"),
+            ("v2_task_e2_short.tsv", "addr", "proposed_cls", "real-missing"),
+            ("v2_task_g13_preclass.tsv", "addr", "proposed_cls", "real-missing"),
+            ("v2_task_g46_preclass.tsv", "addr", "proposed_cls", "real-missing"),
+            ("v2_task_h_missing_fdes.tsv", "fde_start", "verdict", "real-missing"),
+        ]
+        for fname, key_col, col, val in cases:
+            with self.subTest(ledger=fname):
+                with tempfile.TemporaryDirectory() as td:
+                    fx, reg = copy_sandbox(Path(td))
+                    _, lrows = sga.read_tsv(fx / fname)
+                    target = lrows[0][key_col]
+                    mutate_tsv_cell(fx / fname, key_col, target, col, val)
+                    with self.assertRaises(sga.GapAuditError) as ctx:
+                        sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+                    self.assertIn(sga.norm_addr(target), str(ctx.exception))
+
+    def test_v2_task_f_game_closure_icf_not_misclassified_as_na(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, _reg = copy_sandbox(Path(td))
+            # 0x3dcb90 has identity_kind=game_closure_icf (underscores); must NOT be marked is_na_surface
+            mutate_tsv_cell(
+                fx / "v2_task_f_c5missed.tsv",
+                "fde_start",
+                "0x3dcb90",
+                "has_missing_src_behavior",
+                "true",
+            )
+            sigs, _ = sga.scan_all_ledgers(fx)
+            self.assertIn("0x3dcb90", sigs)
+            sig = sigs["0x3dcb90"][0]
+            self.assertFalse(sig.is_na_surface)
+            self.assertEqual(sig.triage_cls, "off-denom:real-missing")
+
+    def test_negative_global_triage_cls_sub_drift_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            # Drifting SG-05 (0x438830) triage_sub against live global_triage.tsv must fail
+            mutate_tsv_cell(reg, "gap_id", "SG-05", "triage_sub", "wrong-sub")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("global_triage.tsv drift", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            # Marking in-denom SG-02 as off-denom must fail
+            mutate_tsv_cell(reg, "gap_id", "SG-02", "triage_cls", "off-denom:real-missing")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("present in global_triage.tsv", str(ctx.exception))
+
+    def test_negative_evidence_grade_upgrade_fails(self) -> None:
+        for gid, bad_grade in (("SG-01", "逐位"), ("SG-06", "逐位"), ("SG-09", "观测")):
+            with self.subTest(gap_id=gid, bad_grade=bad_grade):
+                with tempfile.TemporaryDirectory() as td:
+                    fx, reg = copy_sandbox(Path(td))
+                    mutate_tsv_cell(reg, "gap_id", gid, "evidence_grade", bad_grade)
+                    with self.assertRaises(sga.GapAuditError) as ctx:
+                        sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+                    self.assertIn("evidence_grade", str(ctx.exception))
+
+    def test_negative_concrete_symbol_swap_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(reg, "gap_id", "SG-01", "concrete_symbol", "graphwarrust::bogus::Symbol")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("concrete_symbol drift", str(ctx.exception))
+
+    def test_negative_non_linux_triage_sub_drift_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(reg, "gap_id", "SG-09", "triage_sub", "target-2.0.60-standalone")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("non-linux triage_sub drift", str(ctx.exception))
+
+    def test_negative_silently_close_non_na_src_gap_fails(self) -> None:
+        # 1. Flipping status to closed-* without fixing 5-axis columns fails even with check_live_src=False
+        for gid in ("SG-02", "SG-03", "SG-04"):
+            with self.subTest(axis_close=gid):
+                with tempfile.TemporaryDirectory() as td:
+                    fx, reg = copy_sandbox(Path(td))
+                    mutate_tsv_cell(reg, "gap_id", gid, "status", "closed-in-3b9e203c")
+                    with self.assertRaises(sga.GapAuditError) as ctx:
+                        sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+                    self.assertIn("silently closed", str(ctx.exception))
+
+        # 2. Even if all 3 src axes are forged to true, live src/*.rs verification STILL rejects fake closure!
+        for gid in ("SG-01", "SG-02", "SG-03", "SG-04", "SG-05"):
+            with self.subTest(live_close=gid):
+                with tempfile.TemporaryDirectory() as td:
+                    fx, reg = copy_sandbox(Path(td))
+                    mutate_tsv_cell(reg, "gap_id", gid, "status", "closed-in-3b9e203c")
+                    mutate_tsv_cell(reg, "gap_id", gid, "source_boundary_recovered", "true")
+                    mutate_tsv_cell(reg, "gap_id", gid, "behavior_aligned", "true")
+                    mutate_tsv_cell(reg, "gap_id", gid, "prod_callchain_wired", "true")
+                    with self.assertRaises(sga.GapAuditError) as ctx:
+                        sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=True)
+                    self.assertIn(gid, str(ctx.exception))
+
+    def test_negative_trigger_field_and_gap_kind_tamper_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(reg, "gap_id", "SG-01", "trigger_field", "fabricated=bogus")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("trigger_field drift", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(reg, "gap_id", "SG-01", "gap_kind", "ledger-false-real-missing")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("gap_kind", str(ctx.exception))
+
+    def test_negative_evidence_grade_downgrade_fails(self) -> None:
+        for gid, bad_grade in (("SG-01", "未知"), ("SG-02", "推断"), ("SG-06", "推断")):
+            with self.subTest(gap_id=gid, bad_grade=bad_grade):
+                with tempfile.TemporaryDirectory() as td:
+                    fx, reg = copy_sandbox(Path(td))
+                    mutate_tsv_cell(reg, "gap_id", gid, "evidence_grade", bad_grade)
+                    with self.assertRaises(sga.GapAuditError) as ctx:
+                        sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+                    self.assertIn("evidence_grade", str(ctx.exception))
+
+    def test_negative_sg06_entry_attributed_and_symbol_drift_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(reg, "gap_id", "SG-06", "concrete_symbol", "bogus::FakeSymbol")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("concrete_symbol drift", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(fx / "global_triage.tsv", "addr", "0x43c3c0", "cls", "real-missing")
+            mutate_tsv_cell(fx / "global_triage.tsv", "addr", "0x43c3c0", "layer", "L4-prop")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("SG-06", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(fx / "v3_task_f1_hrest_2hop.tsv", "fde_start", "0x43cc10", "src_gap", "injected-v3-f1-gap")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("0x43cc10", str(ctx.exception))
+
+    def test_negative_cross_platform_helpers_missing_rebuild_status_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(
+                fx / "cross_platform_helpers.tsv",
+                "method",
+                "initialize_turns",
+                "rebuild_status",
+                "missing-in-src",
+            )
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("initialize_turns", str(ctx.exception))
+
+    def test_simulated_src_fix_triggers_open_gap_alert(self) -> None:
+        # Prove fixing any of SG-01..SG-05 in a sandboxed repo copy immediately alerts to sync v3_source_gaps.tsv
+        fix_cases = [
+            ("SG-01", "src/graphwar_backend.rs", '#[cfg(not(feature = "player-build"))]\nimpl Drop for GraphwarBackend', "impl Drop for GraphwarBackend"),
+            ("SG-02", "src/effect_drawer.rs", "pub struct EffectDrawer", "impl EffectDrawer { pub fn clear_state(&mut self) {} }\npub struct EffectDrawer"),
+            ("SG-03", "src/backtracer.rs", "pub struct Backtracer;", "pub extern \"C\" fn signal_handler(_s: i32) {}\npub struct Backtracer;"),
+            ("SG-04", "src/graphwar_root_node.rs", "install_panic_log_hook(", "send_pending_report();\ninstall_panic_log_hook("),
+            ("SG-05", "src/graphwar_game_server.rs", 'eprintln!("{SERVER_STOP_LOG_MSG}")', 'println!("{SERVER_STOP_LOG_MSG}")'),
+        ]
+        for gid, rel_src, old_snip, new_snip in fix_cases:
+            with self.subTest(gap_id=gid):
+                with tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    fx, reg = copy_sandbox(root)
+                    # Mirror target files referenced by registry into sandbox root
+                    (root / "re" / "fixtures").mkdir(parents=True, exist_ok=True)
+                    (root / "re" / "docs").mkdir(parents=True, exist_ok=True)
+                    (root / "re" / "scaffold").mkdir(parents=True, exist_ok=True)
+                    (root / "src").mkdir(parents=True, exist_ok=True)
+                    for fname in ("cross_platform_helpers.tsv", "global_triage.tsv", "v3_task_b1_43c3c0.tsv"):
+                        shutil.copy2(FIXTURES_DIR / fname, root / "re" / "fixtures" / fname)
+                    shutil.copy2(REPO_ROOT / "re" / "docs" / "CONFLICTS.md", root / "re" / "docs" / "CONFLICTS.md")
+                    shutil.copy2(
+                        REPO_ROOT / "re" / "scaffold" / "server_broker_room_request_handler.rs",
+                        root / "re" / "scaffold" / "server_broker_room_request_handler.rs",
+                    )
+                    for rs in (
+                        "graphwar_backend.rs",
+                        "effect_drawer.rs",
+                        "graphwar_plane.rs",
+                        "backtracer.rs",
+                        "graphwar_root_node.rs",
+                        "graphwar_crash_reporter.rs",
+                        "graphwar_game_server.rs",
+                        "server_broker_request_connection.rs",
+                    ):
+                        shutil.copy2(REPO_ROOT / "src" / rs, root / "src" / rs)
+                    target_p = root / rel_src
+                    orig_txt = target_p.read_text(encoding="utf-8")
+                    self.assertIn(old_snip, orig_txt)
+                    target_p.write_text(orig_txt.replace(old_snip, new_snip, 1), encoding="utf-8")
+                    with self.assertRaises(sga.GapAuditError) as ctx:
+                        sga.validate_registry(fx, reg, root, check_live_src=True)
+                    self.assertIn(gid, str(ctx.exception))
+
+    def test_g1_and_g2_tsv_parsers_reject_header_and_column_tamper(self) -> None:
+        import v3_task_g1_callgraph_bias as g1
+        import v3_task_g2_disasm_match as g2
+
+        for label, mod, path, err_cls in (
+            ("G1", g1, FIXTURES_DIR / "v3_task_g1_holdout.tsv", g1.BiasBenchError),
+            ("G2", g2, FIXTURES_DIR / "v3_task_g2_match_bench.tsv", g2.DisasmBenchError),
+        ):
+            txt = path.read_text(encoding="utf-8")
+            lines = txt.splitlines()
+            hdr_idx = next(i for i, ln in enumerate(lines) if ln.strip() and not ln.startswith("#"))
+            # Header rename
+            l_hdr = list(lines)
+            hc = l_hdr[hdr_idx].split("\t")
+            hc[0] = "bogus_header"
+            l_hdr[hdr_idx] = "\t".join(hc)
+            with self.subTest(tool=label, mode="header_rename"):
+                with self.assertRaises(err_cls):
+                    mod.parse_tsv_text("\n".join(l_hdr) + "\n", expected_cols=mod.TSV_COLS)
+            # Extra column
+            l_ex = list(lines)
+            for i in range(hdr_idx, len(l_ex)):
+                if l_ex[i].strip() and not l_ex[i].startswith("#"):
+                    l_ex[i] += "\textra"
+            with self.subTest(tool=label, mode="extra_column"):
+                with self.assertRaises(err_cls):
+                    mod.parse_tsv_text("\n".join(l_ex) + "\n", expected_cols=mod.TSV_COLS)
+            # Reordered columns
+            l_ro = list(lines)
+            for i in range(hdr_idx, len(l_ro)):
+                if l_ro[i].strip() and not l_ro[i].startswith("#"):
+                    cs = l_ro[i].split("\t")
+                    cs[0], cs[1] = cs[1], cs[0]
+                    l_ro[i] = "\t".join(cs)
+            with self.subTest(tool=label, mode="reordered_columns"):
+                with self.assertRaises(err_cls):
+                    mod.parse_tsv_text("\n".join(l_ro) + "\n", expected_cols=mod.TSV_COLS)
+            # Trailing tab on row
+            l_tb = list(lines)
+            l_tb[hdr_idx + 1] += "\tgarbage"
+            with self.subTest(tool=label, mode="trailing_tab"):
+                with self.assertRaises(err_cls):
+                    mod.parse_tsv_text("\n".join(l_tb) + "\n", expected_cols=mod.TSV_COLS)
+
+    def test_subprocess_under_python_O_pass_and_fail(self) -> None:
+        # 1. Real repo passes under python -O
+        res_ok = subprocess.run(
+            [sys.executable, "-O", str(TOOLS_DIR / "v3_source_gap_audit.py"), "--check"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_ok.returncode, 0, res_ok.stderr)
+        self.assertIn("OK v3_source_gap_audit", res_ok.stdout)
+
+        # 2. Mutated copy omitting 0x3b7dd0 FAILS under python -O
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            drop_tsv_row(reg, "addr", "0x3b7dd0")
+            res_fail = subprocess.run(
+                [
+                    sys.executable,
+                    "-O",
+                    str(TOOLS_DIR / "v3_source_gap_audit.py"),
+                    "--check",
+                    "--skip-live-src",
+                    "--fixtures-dir",
+                    str(fx),
+                    "--registry",
+                    str(reg),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(res_fail.returncode, 0)
+            self.assertIn("0x3b7dd0", res_fail.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
