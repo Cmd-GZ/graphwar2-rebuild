@@ -53,6 +53,7 @@ LEDGER_FILES = (
     "v2_task_g13_preclass.tsv",
     "v2_task_g46_preclass.tsv",
     "v2_task_h_missing_fdes.tsv",
+    "v3_task_a2_offdenom_overlap.tsv",
 )
 
 
@@ -115,6 +116,9 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["unknown_c_rows"], 264)
         self.assertEqual(summary["v2_in_denom_rows"], 970)
         self.assertEqual(summary["v2_off_denom_rows"], 1557)
+        self.assertEqual(summary["v2_off_denom_unique_rows"], 1545)
+        self.assertEqual(summary["v2_off_denom_overlap_rows"], 12)
+        self.assertEqual(summary["v2_src_gaps"], 5)
         self.assertEqual(summary["cph_rows"], 24)
 
     def test_helper_locations_must_point_to_the_named_source(self) -> None:
@@ -578,6 +582,134 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
             self.assertTrue(any("non-248 real-missing set" in e for e in errors), errors)
             self.assertTrue(any("L6-v2-d34 entry at 0x4b9490" in e for e in errors), errors)
+
+    def test_v3_a2_unexpected_cross_table_offdenom_duplicate_rejected(self) -> None:
+        """Task A2 Neg 1: Re-using an off-denom FDE from C1 inside C48 (replacing a distinct
+        C48 row so per-table counts stay unchanged) MUST be caught by global cross-table seen_off."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            c48 = fx / "v2_task_c48_offdenom.tsv"
+            # Replace 0x37cbf0 with 0x4dad50 (which already lives in v2_task_c1_intersect.tsv)
+            mutate_tsv_row(c48, "addr", "0x37cbf0", "fde_end", "0x4dae5a")
+            mutate_tsv_row(c48, "addr", "0x37cbf0", "fde_size", "266")
+            mutate_tsv_row(c48, "addr", "0x37cbf0", "addr", "0x4dad50")
+            errors, summary = cel.validate_ledgers(fx, self.elf_index)
+            self.assertEqual(summary["v2_off_denom_rows"], 1557)
+            self.assertEqual(summary["v2_off_denom_unique_rows"], 1544)
+            self.assertTrue(any("cross-table duplicate" in e and "0x4dad50" in e for e in errors), errors)
+            self.assertTrue(any("unique addrs 1544 != 1545" in e for e in errors), errors)
+
+    def test_v3_a2_contradictory_attribution_on_overlap_rejected(self) -> None:
+        """Task A2 Neg 2: Contradictory attribution between Task F and Task H on an overlapping
+        address (both unsynchronized and synchronized with the overlap ledger) MUST be rejected."""
+        # 2a. Unsynchronized: mutate Task H struct_family on 0x39ef10 (F says fmt::Error Debug)
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v2_task_h_missing_fdes.tsv", "fde_start", "0x39ef10", "struct_family", "weak_caller_vtable_fn")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("contradictory attribution" in e and "0x39ef10" in e for e in errors), errors)
+
+        # 2b. Synchronized: mutate BOTH Task H AND v3_task_a2_offdenom_overlap.tsv -> semantic check catches it
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v2_task_h_missing_fdes.tsv", "fde_start", "0x39ef10", "struct_family", "weak_caller_vtable_fn")
+            mutate_tsv_row(fx / "v3_task_a2_offdenom_overlap.tsv", "addr", "0x39ef10", "task_h_struct_family", "weak_caller_vtable_fn")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("contradictory attribution" in e and "0x39ef10" in e and "conflicts with" in e for e in errors), errors)
+
+        # 2c. Marking identity_agreement=conflict in overlap ledger MUST be rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v3_task_a2_offdenom_overlap.tsv", "addr", "0x3e6170", "identity_agreement", "conflict")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("contradictory attribution" in e and "0x3e6170" in e for e in errors), errors)
+
+        # 2d. Downgrading effective_verdict or masking verdict_strength_status on 0x3e6170 MUST be rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v3_task_a2_offdenom_overlap.tsv", "addr", "0x3e6170", "verdict_strength_status", "both-resolved")
+            mutate_tsv_row(fx / "v3_task_a2_offdenom_overlap.tsv", "addr", "0x91e1d0", "effective_verdict", "preclass")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("contradictory attribution" in e and "0x3e6170" in e for e in errors), errors)
+            self.assertTrue(any("contradictory attribution" in e and "0x91e1d0" in e for e in errors), errors)
+
+    def test_v3_a2_forged_non_fde_address_and_wrong_boundary_rejected(self) -> None:
+        """Task A2 Neg 3 & 4: Forged non-FDE address and off-by-1 FDE boundary in off-denom ledgers MUST fail."""
+        # Neg 3: Forged non-FDE interior address (0x4dad51 inside 0x4dad50..0x4dae5a)
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v2_task_c1_intersect.tsv", "fde_start", "0x4dad50", "fde_start", "0x4dad51")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x4dad51" in e and "not an ELF FDE start" in e for e in errors), errors)
+
+        # Neg 4: Wrong FDE end / size boundary on 0x3b7dd0 in C48 AND on 0x3e6170 in overlap ledger
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v2_task_c48_offdenom.tsv", "addr", "0x3b7dd0", "fde_end", "0x3b80aa")
+            mutate_tsv_row(fx / "v2_task_c48_offdenom.tsv", "addr", "0x3b7dd0", "fde_size", "730")
+            mutate_tsv_row(fx / "v3_task_a2_offdenom_overlap.tsv", "addr", "0x3e6170", "fde_end", "0x3e6184")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x3b7dd0" in e and "fde_end" in e for e in errors), errors)
+            self.assertTrue(any("0x3b7dd0" in e and "fde_size" in e for e in errors), errors)
+            self.assertTrue(any("v3_task_a2_offdenom_overlap.tsv:0x3e6170" in e and "fde_end" in e for e in errors), errors)
+
+    def test_v3_a1_omitted_src_gap_and_doc_sync_rejected(self) -> None:
+        """Task A1 Neg 5: Any unregistered non-empty src_gap in any v2 ledger, stale gap registry,
+        or permanent-doc omission of 0x3b7dd0 MUST be rejected."""
+        # 5a. Inject an unrecorded src_gap in v2_task_c48_offdenom.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v2_task_c48_offdenom.tsv", "addr", "0x3b7ca0", "src_gap", "synthetic_unrecorded_gap")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("v2 src_gap omission" in e and "0x3b7ca0" in e for e in errors), errors)
+
+        # 5b. Inject an unrecorded has_missing_src_behavior in v2_task_f_c5missed.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v2_task_f_c5missed.tsv", "fde_start", "0x39ef10", "has_missing_src_behavior", "true")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("v2 src_gap omission" in e and "0x39ef10" in e for e in errors), errors)
+
+        # 5c. Silently clearing 0x3b7dd0 src_gap to none MUST trigger stale-registry error
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v2_task_c48_offdenom.tsv", "addr", "0x3b7dd0", "src_gap", "none")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("v2 src_gap registry stale" in e and "0x3b7dd0" in e for e in errors), errors)
+
+        # 5d. validate_v2_doc_sync rejects current pre-integrator docs (missing 0x3b7dd0 / 1,545 / 0x52da20 fix),
+        #     rejects §228 omission masked by a later §229 section or missing 00-status.md 1,545,
+        #     and passes when all four permanent docs are synced.
+        doc_errs: list[str] = []
+        cel.validate_v2_doc_sync(REPO_ROOT, doc_errs)
+        self.assertTrue(any("0x3b7dd0" in e for e in doc_errs), doc_errs)
+        self.assertTrue(any("00-status.md" in e and "1,545" in e for e in doc_errs), doc_errs)
+        with tempfile.TemporaryDirectory() as tmp:
+            docs_dir = Path(tmp) / "re" / "docs"
+            docs_dir.mkdir(parents=True)
+            (docs_dir / "06-verification.md").write_text(
+                "## 228. Campaign v2\n0x438220 0x438830 0x4b9490 0x4eb2c0\n"
+                "\n## 229. Later section\n0x3b7dd0 1,545\n",
+                encoding="utf-8",
+            )
+            (docs_dir / "00-status.md").write_text("1,557 raw only\n", encoding="utf-8")
+            (docs_dir / "HANDOVER.md").write_text("5 gaps incl. 0x3b7dd0\n", encoding="utf-8")
+            (docs_dir / "CONFLICTS.md").write_text("5 gaps incl. 0x3b7dd0; 0x52da20 Connection::into_parts\n", encoding="utf-8")
+            bleed_errs: list[str] = []
+            cel.validate_v2_doc_sync(Path(tmp), bleed_errs)
+            self.assertTrue(any("§228 omits source gap 0x3b7dd0" in e for e in bleed_errs), bleed_errs)
+            self.assertTrue(any("00-status.md omits 1,545" in e for e in bleed_errs), bleed_errs)
+            self.assertTrue(any("HANDOVER.md omits 1,545" in e for e in bleed_errs), bleed_errs)
+
+            (docs_dir / "06-verification.md").write_text(
+                "## 228. Campaign v2\n1,545 unique off-denom; 5 gaps: 0x3b7dd0 0x438220 0x438830 0x4b9490 0x4eb2c0\n",
+                encoding="utf-8",
+            )
+            (docs_dir / "00-status.md").write_text("1,557 raw / 1,545 unique off-denom\n", encoding="utf-8")
+            (docs_dir / "HANDOVER.md").write_text("1,545 unique off-denom; 5 gaps incl. 0x3b7dd0\n", encoding="utf-8")
+            ok_errs: list[str] = []
+            cel.validate_v2_doc_sync(Path(tmp), ok_errs)
+            self.assertEqual(ok_errs, [], f"fixed docs should pass validate_v2_doc_sync, got {ok_errs}")
 
 
 if __name__ == "__main__":
