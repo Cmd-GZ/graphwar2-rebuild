@@ -33,7 +33,10 @@
             .borrow_mut()
             .set_turn_mode(TurnMode::SimultaneousTurns);
 
-        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let state = Arc::new(Mutex::new(false));
+        let room_info = Arc::new(Mutex::new(GameInfo::default()));
+        let mut data = GameServerData::new(Arc::clone(&state), Arc::clone(&room_info));
+        let modules = Rc::clone(&data.modules);
         {
             let mut container = modules.borrow_mut();
             container.add_module(Rc::clone(&game_state_manager));
@@ -42,13 +45,6 @@
             container.add_module(Rc::clone(&turn_manager));
         }
 
-        let state = Arc::new(Mutex::new(false));
-        let room_info = Arc::new(Mutex::new(GameInfo::default()));
-        let mut data = GameServerData::with_modules(
-            Rc::clone(&modules),
-            Arc::clone(&state),
-            Arc::clone(&room_info),
-        );
         let connection = GraphwarServerConnectionHandler::new(
             &mut GraphwarEventHandler::default(),
             data.event_queue.clone(),

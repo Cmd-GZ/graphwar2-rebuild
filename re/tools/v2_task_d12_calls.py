@@ -493,6 +493,25 @@ def load_macos_syms(ref: Path) -> dict[str, list[int]]:
     import audit194_g6_libs as g6
 
     mac = g6.Mac(ref / "macos/libgraphwarrust-x86_64.dylib")
+    # The two specializations have the same size. Bind names to actual calls,
+    # not the order of the Mach-O symbols relative to the Linux addresses.
+    for method, caller, pc, target in (
+        ("calculate_functions", 0xB3AB0, 0xB516F, 0x8C070),
+        ("calculate_functions_old", 0xB5610, 0xB6A31, 0x8C1A0),
+        ("calculate_functions_old", 0xB5610, 0xB6F15, 0xE8C20),
+    ):
+        owner = f"<graphwarrust::graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::{method}"
+        check(mac.demangle(caller) == owner, f"macOS owner at {caller:#x}")
+        end = mac.addrs[bisect.bisect_right(mac.addrs, caller)]
+        check(any(i.address == pc and i.mnemonic == "call" and i.op_str == hex(target)
+                  for i in mac.insns(caller, end - caller)), f"macOS call at {pc:#x}")
+        if target != 0xE8C20:
+            check(owner + "::" in mac.demangle(target), f"macOS comparator at {target:#x}")
+        else:
+            check(mac.demangle(target) == OTHER_SPECS[0x3CD180]["sym"], "macOS IntoIter drop")
+    for kind, address in (("Sender", 0xC3420), ("Receiver", 0xC4F60)):
+        aliases = {f"<{MPMC}{kind}<{ty}> as {DRP}>::drop" for ty in (RXTX, STR)}
+        check(set(mac.demangle_all(address)) == aliases, f"macOS {kind} aliases at {address:#x}")
     needles = (
         "connect_flags", "simd_contains", "map_or_else", "MutexGuard", "IntoIter",
         "GzDecoder", "GzEncoder", "gz_encoder", "VersionInfoEvent", "replace",
@@ -598,7 +617,7 @@ OTHER_SPECS: dict[int, dict] = {
     cal=[0x8F5DB0, 0x907300], clr=[0x3C2BC0, 0x3C7CB0], mn=["xchg"]),
 0x3CD180: _sp(SM, "spec-drop", GM, UQ, OB,
     f"<alloc::vec::into_iter::IntoIter<{FN_RES}> as {DRP}>::drop",
-    "0x51d080 (GraphwarFunctionEvolutionator::calculate_functions)",
+    "0x51d080 (GraphwarFunctionEvolutionator::calculate_functions_old)",
     "drops 0x30B FunctionResult elements (inner 16B Vec<FunctionToken>, shl 4) then deallocs cap*0x30B outer buffer",
     mac=True, cal=[0x528070], clr=[0x51D080], imm=[0x30]),
 0x3CD5E0: _sp(SM, "spec-drop", GM, UQ, OB,
@@ -652,11 +671,11 @@ OTHER_SPECS: dict[int, dict] = {
     "0x479520 (GraphwarComputerPlayerManager), 0x402c20 (+1 non-G)",
     "mpmc list::Channel block=0x3e8 (31*32B+8), drops Vec<FunctionResult>(0x30B elem -> 16B Vec) + tail-jumps Waker drop(0x401cc0)",
     mac="dg", cal=[0x528070, 0x401CC0], clr=[0x479520, 0x402C20], imm=[0x3E8, 0x30]),
-0x402820: _sp(SM, "spec-drop", GM, UQ, OB,
-    f"<{MPMC}Sender<{RXTX}> as {DRP}>::drop",
+0x402820: _sp(SM, "spec-drop", GM, ICF, OB,
+    f"<{MPMC}Sender<{RXTX}|{STR}> as {DRP}>::drop",
     "0x3a2e10,0x44f990,0x4500c0 (+5 non-G; 18 sites)",
-    "3-flavor mpmc Sender drop (decs +0x180/+0x200/+0x70); inlined block=0x3e8 drops 32B RxTxData (Vec<u8> align=1)",
-    mac=True, cal=[0x3FC690, 0x401CC0, 0x3E9640, 0x528070, 0x4010B0], clr=[0x3A2E10, 0x44F990, 0x4500C0], imm=[0x3E8, 0x180, 0x200]),
+    "3-flavor mpmc Sender drop (decs +0x180/+0x200/+0x70); inlined block=0x3e8 32B slots (24B payload + state), byte buffer align=1; button and server channels share drop glue",
+    mac=f"<{MPMC}Sender<{RXTX}> as {DRP}>::drop", cal=[0x3FC690, 0x401CC0, 0x3E9640, 0x528070, 0x4010B0], clr=[0x3A2E10, 0x3B6E90, 0x44F990, 0x4500C0], imm=[0x3E8, 0x180, 0x200]),
 0x402C20: _sp(SM, "spec-drop", GM, UQ, OB,
     f"<{MPMC}Sender<{VEC}<{FN_RES}>> as {DRP}>::drop",
     "0x479520,0x47a300 (GraphwarComputerPlayerManager, +1 non-G)",
@@ -667,11 +686,11 @@ OTHER_SPECS: dict[int, dict] = {
     "0x44f990,0x4500c0 (GraphwarGameServer, +1 non-G)",
     "3-flavor mpmc Sender drop (decs +0x180/+0x200/+0x70); delegates list-channel destroy directly to 0x401260",
     mac=True, cal=[0x3FC690, 0x401CC0, 0x3E9640, 0x401260, 0x4010B0], clr=[0x44F990, 0x4500C0], imm=[0x180, 0x200]),
-0x403550: _sp(SM, "spec-drop", GM, UQ, OB,
-    f"<{MPMC}Receiver<{RXTX}> as {DRP}>::drop",
+0x403550: _sp(SM, "spec-drop", GM, ICF, OB,
+    f"<{MPMC}Receiver<{RXTX}|{STR}> as {DRP}>::drop",
     "0x3a2e10,0x44f560,0x44f990,0x4500c0 (+6 non-G; 21 sites)",
-    "3-flavor mpmc Receiver drop (decs +0x188/+0x208) draining array ring-buffer (stride 32B, drops Vec<u8> at +8/+0x10)",
-    mac=True, cal=[0x3E9640, 0x907030, 0x3FC690, 0x401CC0, 0x4010B0], clr=[0x3A2E10, 0x44F560, 0x44F990, 0x4500C0], imm=[0x188, 0x208]),
+    "3-flavor mpmc Receiver drop (decs +0x188/+0x208) draining array ring-buffer (stride 32B, byte buffer align=1; button and server channels share drop glue)",
+    mac=f"<{MPMC}Receiver<{RXTX}> as {DRP}>::drop", cal=[0x3E9640, 0x907030, 0x3FC690, 0x401CC0, 0x4010B0], clr=[0x3A2E10, 0x44F560, 0x44F990, 0x4500C0], imm=[0x188, 0x208]),
 0x403BC0: _sp(SM, "spec-drop", GM, UQ, OB,
     f"<{MPMC}Receiver<{RES}<u16, {STR}>> as {DRP}>::drop",
     "0x44f2b0,0x44f990 (GraphwarGameServer, +2 non-G)",
@@ -741,13 +760,13 @@ OTHER_SPECS: dict[int, dict] = {
     "detaches OS thread(0x90c7f0), decs Arc<thread::Inner>(0x904590) and Arc<Packet<()>>(0x696570)",
     mac="dg", cal=[0x90C7F0, 0x904590, 0x696570], clr=[0x44F560, 0x44F750, 0x44F990, 0x4587F0, 0x45A340]),
 0x4604C0: _sp(SM, "spec-sort", GM, UQ, OB,
-    f"core::slice::sort::stable::driftsort_main::<{FN_RES}, <[{FN_RES}]>::sort_by<<{GW}graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::calculate_functions::{{closure#0}}>::{{closure#0}}, {VEC}<{FN_RES}>>",
-    "GOT 0x9bbdb8 <- 0x51d080 (GraphwarFunctionEvolutionator::calculate_functions)",
+    f"core::slice::sort::stable::driftsort_main::<{FN_RES}, <[{FN_RES}]>::sort_by<<{GW}graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::calculate_functions_old::{{closure#0}}>::{{closure#0}}, {VEC}<{FN_RES}>>",
+    "GOT 0x9bbdb8 <- 0x51d080 (GraphwarFunctionEvolutionator::calculate_functions_old)",
     "driftsort scratch allocator (4KB stack buf <=85x48B else heap cap<=0x28b0a) calling drift::sort(0x481870); sole caller 0x51d080",
     mac=True, cal=[0x528060, 0x481870, 0x528070], clr=[0x51D080], sl=[0x9BBDB8], imm=[0x28B0A]),
 0x4605F0: _sp(SM, "spec-sort", GM, UQ, OB,
-    f"core::slice::sort::stable::driftsort_main::<{FN_RES}, <[{FN_RES}]>::sort_by<<{GW}graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::calculate_functions_old::{{closure#0}}>::{{closure#0}}, {VEC}<{FN_RES}>>",
-    "GOT 0x9bbdc0 <- 0x51b440 (GraphwarFunctionEvolutionator::calculate_functions_old)",
+    f"core::slice::sort::stable::driftsort_main::<{FN_RES}, <[{FN_RES}]>::sort_by<<{GW}graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::calculate_functions::{{closure#0}}>::{{closure#0}}, {VEC}<{FN_RES}>>",
+    "GOT 0x9bbdc0 <- 0x51b440 (GraphwarFunctionEvolutionator::calculate_functions)",
     "driftsort scratch allocator (4KB stack buf <=85x48B else heap cap<=0x28b0a) calling drift::sort(0x481140); sole caller 0x51b440",
     mac=True, cal=[0x528060, 0x481140, 0x528070], clr=[0x51B440], sl=[0x9BBDC0], imm=[0x28B0A]),
 0x461050: _sp(SM, "spec-vec", GM, UQ, OB,
@@ -998,10 +1017,53 @@ def build_rows(elf: LinuxElf, mac_syms: dict[str, list[int]], uproofs: dict[int,
     return rows
 
 
+# Independent caller/Location checks. Matching two ledgers or finding the
+# same generic name somewhere in the macOS symbol table is insufficient.
+AI_BINDINGS = {
+    0x4605F0: ("calculate_functions", 0x51B440, 0x51CB96, 0x9BBDC0, 0x8C070),
+    0x4604C0: ("calculate_functions_old", 0x51D080, 0x51E53B, 0x9BBDB8, 0x8C1A0),
+    0x3CD180: ("calculate_functions_old", 0x51D080, 0x51EA7B, None, 0xE8C20),
+}
+
+
+def verify_ai_callers(rows: dict[int, dict[str, str]], elf: LinuxElf) -> None:
+    path = "src/graphwar_function_evolutionator.rs"
+    anchors = {
+        0x4605F0: (169, 94, 0x481140, 0x9BBF38, 0x482C20, 0x41B880, 0x4600E0),
+        0x4604C0: (273, 90, 0x481870, 0x9BBF40, 0x4825B0, 0x41BDF0, 0x4602F0),
+    }
+    for target, (method, parent, pc, slot, mac) in AI_BINDINGS.items():
+        row = rows[target]
+        owner = f"{parent:#x} (GraphwarFunctionEvolutionator::{method})"
+        call = next((i for i in elf.disasm_fde(parent) if i.address == pc), None)
+        check(call is not None and call.mnemonic == "call", f"AI call site {pc:#x}")
+        check(row["evidence_detail"].endswith(f"macOS {mac:#x}"), f"{target:#x}: macOS witness")
+        if slot is None:
+            check(call.operands[0].type == X86_OP_IMM and call.operands[0].imm == target,
+                  f"{pc:#x}: direct IntoIter drop")
+            check(row["owner_or_caller"] == owner, "IntoIter caller name")
+            continue
+        check(elf.rip_target(call) == slot and elf.rel.get(slot) == target, f"{pc:#x}: sort GOT")
+        check(row["owner_or_caller"] == f"GOT {slot:#x} <- {owner}", f"{target:#x}: sort owner")
+        check(f"GraphwarFunctionEvolutionator>::{method}::" in row["concrete_symbol"],
+              f"{target:#x}: comparator owner")
+        line, col, drift, inner_slot, inner, small, merge = anchors[target]
+        check(drift in elf.callees_of(target), f"{target:#x}: drift sort")
+        sites = [i for i in elf.disasm_fde(drift)
+                 if i.mnemonic == "call" and elf.rip_target(i) == inner_slot]
+        check(len(sites) == 4 and elf.rel.get(inner_slot) == inner,
+              f"{drift:#x}: indirect sort helper")
+        check({small, merge, drift, inner} <= elf.callees_of(inner), f"{inner:#x}: sort helpers")
+        for helper in (drift, inner, small, merge):
+            hits = {(ln, c) for file, ln, c in elf.fn_locations(helper) if file == path}
+            check(hits == {(line, col)}, f"{helper:#x}: wrong comparator Location {hits}")
+
+
 def verify_rows(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict[str, list[int]]) -> None:
     """Independently verify schema, parity, AND every row's binary/symbol bindings."""
     check(len(rows) == len(ASSIGNED_ADDRS) == 95, f"expected 95 rows, got {len(rows)}")
     check([int(r["addr"], 16) for r in rows] == ASSIGNED_ADDRS, "address parity/order mismatch")
+    verify_ai_callers({int(r["addr"], 16): r for r in rows}, elf)
 
     for r in rows:
         for col in HEADER:
@@ -1093,7 +1155,19 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict
     bad_cls[0]["cls"] = "bogus:class"
     expect_fail("invalid cls", lambda: verify_rows(bad_cls, elf, mac_syms))
 
+    for va in (0x402820, 0x403550):
+        bad = [dict(r) for r in rows]
+        bad[ASSIGNED_ADDRS.index(va)]["inner_certainty"] = "unique"
+        expect_fail(f"unique channel drop {va:#x}", lambda: verify_rows(bad, elf, mac_syms))
+
+    for va in AI_BINDINGS:
+        bad = [dict(r) for r in rows]
+        row = bad[ASSIGNED_ADDRS.index(va)]
+        row["owner_or_caller"] = row["owner_or_caller"].replace("calculate_functions", "wrong_owner")
+        expect_fail(f"bad AI caller {va:#x}", lambda: verify_rows(bad, elf, mac_syms))
+
     for label, a, b in (
+        ("swap AI sort comparators", 0x4604C0, 0x4605F0),
         ("swap concrete_symbol check_rtti SceneTree<->Sprite2D", 0x405A60, 0x405BC0),
         ("swap concrete_symbol RawVec Vector2D<i32><->GraphwarColor", 0x460D00, 0x460F30),
         ("swap concrete_symbol remove_entry EffectType<->GraphwarColor", 0x486AC0, 0x486CF0),

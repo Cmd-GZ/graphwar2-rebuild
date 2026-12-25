@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 94073737019715505795f36d2f5163a3f3fb35738c8891e20f0a56a17c375791
+# src_tree_sha256: 5c010523a3fca45a52d56a4b47ca94f7a63321adcd82ed3731b7ddda0f115c4a
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 2591
+# src_fns: 2590
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	14	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -42,7 +42,7 @@ graphwar_function_manager.rs	graphwar	7	0	12	src/graphwar_function_manager.rs	29
 graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	177	观测	0x517690 构造 22 个模块，69 条订阅。0x518400 追赶至首个无需推进的探测。0x516fd0 等连接有玩家，未命中时处理一帧再睡 1 ms。跨构建调用与五组完整 Linux 时序见 docs/06 §73	14
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	1	观测	九字段 GameInfo 复用同一 serde 类型。0x5060d0 键序，0x5041b0 的 +24 地址、+56 人数与 5 个枚举的位置均已复核，见 docs/06 §29。	1
 graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	22	观测	Linux 0x3d5260 与 Android 0x3d7e3c 注册 32 个订阅。0x3d4fa0 按客户端时钟记录，0x3d5740 写单成员 gzip 后清空，打开失败也清空。见 tools/game_recorder_oracle.py	3
-graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs	24	逐位	0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。	7
+graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs	23	逐位	0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。	7
 graphwar_game_state_manager.rs	graphwar	33	10	207	src/graphwar_game_state_manager.rs	62	逐位	0x4780c0 发布八态 GameStateInfo，状态 2/4 替换待发名单，6 计算可选胜负。tools/game_state_platforms.py 记录发布和借用顺序。0x46f690 开局按原版玩家桶序洗牌、交替取队、随机旋转，0x470266 进入 next_turn。受控随机字和回合状态见 fixtures/turn_start_truth.jsonl	44
 graphwar_graphics_manager.rs	graphwar	6	0	8	src/graphwar_graphics_manager.rs	22	观测	6 函数。**TextureLoader 不在本模块**——它是独立模块 graphwar_texture_loader（三张 HashMap<String,Gd<Texture2D>> @ +0x150/+0x180/+0x1b0，按名字 memcmp 索引，GraphwarRootNode 的 INode impl 里 0x39a328 唯一构造、21KB 饿汉加载）。本模块只管 player_id→名字 三张表（+0x18/+0x48/+0x78）与 51/53/55 三条 info 事件（docs/16 §31）	8
 graphwar_id_maker.rs	graphwar	0	0	0	src/graphwar_id_maker.rs	1	逐位	**Android `.symtab` 里 `FUNC = 0`，只剩 1 个 LOCAL OBJECT** `graphwarrust::graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID`（4 字节 @ arm64 `0x8b4378`），`get_unique_id` 本体被内联 ⇒ 只数 FUNC 会漏它。已落码：初值 `1`（arm64 `.data` 与 Linux `0x474b50` 的 `mov ebx,1`）、取值 = `lock xadd`（先返回旧值再 +1，计数器槽 Linux `0x9c10c0`）⇒ `AtomicU32::new(1).fetch_add(1)`。内存序在 x86 上无法区分（取 SeqCst）；调用者清单未解	0

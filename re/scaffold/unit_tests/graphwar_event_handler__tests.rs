@@ -98,3 +98,56 @@
         }
         assert!(queue.borrow().is_empty());
     }
+
+    #[path = "../../tests/support/random_state.rs"]
+    mod random_state;
+
+    #[test]
+    fn game_server_data_new_constructs_event_handler_before_module_container() {
+        use crate::graphwar_game_info::GameInfo;
+        use crate::graphwar_game_server::GameServerData;
+        use std::sync::{Arc, Mutex};
+        use random_state::ThreadHashProbe;
+
+        std::thread::spawn(|| {
+            let probe = ThreadHashProbe::calibrate();
+            let k0_before = probe.next_k0();
+
+            let mut data = GameServerData::new(
+                Arc::new(Mutex::new(false)),
+                Arc::new(Mutex::new(GameInfo::default())),
+            );
+            let k0_after_new = probe.next_k0();
+            assert_eq!(
+                k0_after_new.wrapping_sub(k0_before).wrapping_sub(1),
+                2,
+                "GameServerData::new must construct exactly 2 HashMaps"
+            );
+
+            let eh_k0 = probe.ordinal(data.event_handler.subscribers.hasher());
+            let mc_k0 = probe.ordinal(data.modules.borrow().test_hasher());
+            assert_eq!(
+                eh_k0.wrapping_sub(k0_before),
+                1,
+                "ordinal 0 must be GraphwarEventHandler::new"
+            );
+            assert_eq!(
+                mc_k0.wrapping_sub(k0_before),
+                2,
+                "ordinal 1 must be GraphwarModuleContainer::new"
+            );
+
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+            data.assemble(listener, false);
+            let k0_after_assemble = probe.next_k0();
+            // `server_p1` ordinals 2..=114 = 113 HashMaps/HashSets constructed inside `assemble`
+            // (25 manager containers + 88 event subscription maps, including duplicate subscriptions).
+            let assemble_maps = k0_after_assemble.wrapping_sub(k0_after_new).wrapping_sub(1);
+            assert_eq!(
+                assemble_maps, 113,
+                "GameServerData::assemble must construct 113 maps (25 manager maps + 88 subscriptions)"
+            );
+        })
+        .join()
+        .expect("server startup order test thread panicked");
+    }

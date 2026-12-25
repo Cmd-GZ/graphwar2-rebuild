@@ -57,6 +57,10 @@ def simplify_rebuilt_stack(frames: list[str]) -> str:
     )
     useful = []
     for f in frames:
+        # A fuzzy backtrace can start at this allocation helper. It cannot
+        # construct a map and would hide the first actual caller.
+        if f == "<alloc::raw_vec::RawVecInner>::current_memory":
+            continue
         if any(s in f for s in skip_substrings):
             continue
         cleaned = re.sub(r"gw2_rebuild::[a-z0-9_]+::", "", f)

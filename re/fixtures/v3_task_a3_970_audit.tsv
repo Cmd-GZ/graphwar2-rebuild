@@ -1,5 +1,5 @@
 # Campaign v3 Task A3: Structural and high-risk deep audit of all 970 Campaign v2 L6-v2-* formal verdicts.
-# Total=970 | defects=106 (wrong_symbol=34, overclaim_icf_or_vtable=10, formatting_or_sub=15, certainty_label=47) | doc_drift_only=0, ok_honest_bounded=346, ok_verified=518.
+# Total=970 | defects=106 (wrong_symbol=34, overclaim_icf_or_vtable=10, formatting_or_sub=15, certainty_label=47) | doc_drift_only=0, ok_honest_bounded=348, ok_verified=516.
 # All 12 v2_task_*.py verifiers verified 0 ast.Assert nodes (python -O safe).
 addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evidence_grade	fde_bound_ok	binding_ok	dynsym_export	risk_level	audit_flags	audit_verdict	audit_detail
 0x39f260	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
@@ -25,7 +25,7 @@ addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evi
 0x3bda90	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
 0x3bdba0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
 0x3c7590	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	closed-icf	逐位	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
-0x3cd180	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x3cd180	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	info	caller_rechecked	ok_verified	corrected D1/D2 binding after b3ac5997: calculate_functions_old at 0x51ea7b
 0x3cd5e0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x3d0a80	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
 0x3d0b90	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
@@ -40,10 +40,10 @@ addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evi
 0x401160	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x401260	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x401870	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
-0x402820	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x402820	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
 0x402c20	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x402dc0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
-0x403550	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x403550	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
 0x403bc0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x4054c0	L6-v2-g46	v2_task_g46_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
 0x4055d0	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
@@ -137,8 +137,8 @@ addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evi
 0x45f0a0	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x45f230	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x45fca0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-drop	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
-0x4604c0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-sort	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
-0x4605f0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-sort	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
+0x4604c0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-sort	—	entry	unique	观测	true	true	-	info	caller_rechecked	ok_verified	corrected D1/D2 binding after b3ac5997: calculate_functions_old at 0x51e53b
+0x4605f0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-sort	—	entry	unique	观测	true	true	-	info	caller_rechecked	ok_verified	corrected D1/D2 binding after b3ac5997: calculate_functions at 0x51cb96
 0x460c20	L6-v2-task-b	v2_task_b_review.tsv	na:std-mono	spec-std	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
 0x460d00	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x460de0	L6-v2-d12	v2_task_d12_calls.tsv	na:std-mono	spec-vec	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-

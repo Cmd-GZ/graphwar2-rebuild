@@ -24,9 +24,9 @@ Proves:
      `drop_in_place<std::io::error::Repr>` (0 on every platform).
 
 Usage:
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v3_task_b1_43c3c0.py --write
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v3_task_b1_43c3c0.py --check
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python -O re/tools/v3_task_b1_43c3c0.py --check
+    .reference/venv/bin/python re/tools/v3_task_b1_43c3c0.py --write
+    .reference/venv/bin/python re/tools/v3_task_b1_43c3c0.py --check
+    .reference/venv/bin/python -O re/tools/v3_task_b1_43c3c0.py --check
 """
 from __future__ import annotations
 

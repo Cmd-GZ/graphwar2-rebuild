@@ -17,9 +17,9 @@ Design guarantees:
      are rejected.
 
 Usage:
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v3_gap_b4_crash_reporter.py --write
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v3_gap_b4_crash_reporter.py --check
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python -O re/tools/v3_gap_b4_crash_reporter.py --check
+    .reference/venv/bin/python re/tools/v3_gap_b4_crash_reporter.py --write
+    .reference/venv/bin/python re/tools/v3_gap_b4_crash_reporter.py --check
+    .reference/venv/bin/python -O re/tools/v3_gap_b4_crash_reporter.py --check
 """
 from __future__ import annotations
 

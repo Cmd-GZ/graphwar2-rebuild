@@ -27,6 +27,7 @@ from hashmap_order_scene import (
     main as scene_main,
     resolve_selected_scenarios,
     scenarios_list,
+    simplify_rebuilt_stack,
     strip_validated_regex_triples,
     validate_cli_modes,
     verify_against_truth,
@@ -116,6 +117,24 @@ def sample_truth_row(name: str, *, polling: bool = False) -> dict:
 
 
 class HashMapOrderTests(unittest.TestCase):
+    def test_replay_cleanup_uses_first_owner_past_allocator_noise(self):
+        frames = [
+            "<std::collections::hash::set::HashSet<u16>>::new",
+            "<alloc::raw_vec::RawVecInner>::current_memory",
+            "<GraphwarRootNode>::diag_clear_session::{closure#0}",
+        ]
+        def compare(stack, **opts):
+            event = reb_ev(0, simplify_rebuilt_stack(stack), phase="p5_replay_playing")
+            return compare_main_ledger([], [event], **opts)
+
+        self.assertEqual(compare(frames)["dev_diag_count"], 1)
+        self.assertFalse(compare(frames)["diffs"])
+        self.assertTrue(compare(frames, strict_main=True)["diffs"])
+        # A real constructor before the diagnostic frame still counts.
+        frames.insert(2, "<GraphwarModuleContainer>::new")
+        self.assertTrue(compare(frames)["diffs"])
+        self.assertEqual(compare(frames)["dev_diag_count"], 0)
+
     def test_conservation_gap_and_missing_seed_detected(self):
         base_trace = dict(
             map_inits=[

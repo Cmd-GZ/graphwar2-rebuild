@@ -2796,10 +2796,8 @@ def apply_region_prior(rows, verbose=True):
             continue                       # 已一致
         if r["layer"] in ("L1-location", "L1-ledger"):
             continue                       # **硬证据优先于布局推断**，不许被 region 覆盖
-        if now is not None and r["layer"] in HARD_LAYERS and fam in ("game",):
-            pass                           # gdext/std/third 的强结构证据也保留（下面 continue）
-        if now is not None and r["layer"] in ("L2-struct", "L3-str") and fam != "game":
-            continue                       # 强结构/强串证据不覆盖
+        if now is not None and r["layer"] in HARD_LAYERS:
+            continue                       # L2/L3 已判族时保留。仅有弱串的 unknown 仍可补全。
         r["cls"] = FAMILY_CLS[fam]
         r["sub"] = "region:" + fam
         r["layer"] = "L5-region"

@@ -18,6 +18,7 @@ import copy
 import csv
 import re
 import struct
+import subprocess
 import sys
 from pathlib import Path
 from typing import Callable
@@ -73,12 +74,19 @@ def find_ref_dir(override: str | None = None) -> Path:
         p = Path(override)
         check(p.is_dir(), f"reference dir missing: {p}")
         return p
-    for cand in (
-        REPO_ROOT / ".reference",
-        Path("/home/CG/Myprojects/graphwar2-rebuild/.reference"),
-    ):
-        if (cand / "game/libgraphwarrust.so").is_file():
-            return cand
+    here = REPO_ROOT / ".reference"
+    if (here / "game/libgraphwarrust.so").is_file():
+        return here
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", str(REPO_ROOT), "rev-parse", "--git-common-dir"],
+            text=True, stderr=subprocess.DEVNULL,
+        ).strip()
+        shared = (REPO_ROOT / common).resolve().parent / ".reference"
+        if (shared / "game/libgraphwarrust.so").is_file():
+            return shared
+    except (OSError, subprocess.CalledProcessError):
+        pass
     raise VerifyError("could not locate .reference/ directory with shipping binaries")
 
 

@@ -420,24 +420,6 @@ impl GameServerData {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_modules(
-        modules: Rc<RefCell<GraphwarModuleContainer>>,
-        state: Arc<Mutex<bool>>,
-        room_info: Arc<Mutex<GameInfo>>,
-    ) -> Self {
-        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        Self {
-            default_name: String::new(),
-            event_queue: Rc::clone(&queue),
-            event_handler: GraphwarEventHandler::new(queue),
-            modules,
-            room_info,
-            state,
-            running: true,
-        }
-    }
-
     /// Construct and register all 20 server managers in order, then subscribe to room info update events.
     pub fn assemble<L: ServerListener>(
         &mut self,

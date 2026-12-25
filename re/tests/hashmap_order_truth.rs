@@ -6,79 +6,19 @@
 //! 1. `GraphwarFunctionEvolutionator::next_generation_w` resets over-limit candidates via
 //!    `MathFunction::new("0".to_owned())`, consuming the exact three `regex_automata` maps
 //!    (`1×GroupInfo` + `2×DfaCache`) per over-limit reset on normal-mode search worker threads.
-//! 2. `GameServerData::new` initializes `GraphwarEventHandler::new` (ordinal 0) before
-//!    `GraphwarModuleContainer::new` (ordinal 1), and `assemble` constructs the full 115 startup
-//!    maps (including all 88 event subscriptions with duplicate-subscription map construction).
+//! 2. The server's concrete hashers are checked in graphwar_event_handler__tests.rs.
 
-use std::collections::hash_map::RandomState;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 use gw2_rebuild::Token;
 use gw2_rebuild::graphwar_function_evolutionator::{
     Evaluation, Individual, Params, Phase, VarMode, Words, next_generation_w,
 };
-use gw2_rebuild::graphwar_game_info::GameInfo;
-use gw2_rebuild::graphwar_game_server::GameServerData;
 use gw2_rebuild::math_function::MathFunction;
 
-/// Self-calibrating reader for the current thread's `RandomState::new::KEYS` `(k0, k1)` state.
-///
-/// Creates two consecutive `RandomState` values to discover which 8-byte lane increments by `+1`
-/// (`k0`) and which remains invariant (`k1`), avoiding any assumption about struct field layout.
-struct ThreadHashProbe {
-    k0_lane: usize,
-    k1: u64,
-}
-
-impl ThreadHashProbe {
-    fn words(rs: RandomState) -> [u64; 2] {
-        assert_eq!(std::mem::size_of::<RandomState>(), 16);
-        // SAFETY: `RandomState` is two `u64` SipHash keys `(k0, k1)` with no padding or drop glue.
-        unsafe { std::mem::transmute::<RandomState, [u64; 2]>(rs) }
-    }
-
-    fn calibrate() -> Self {
-        let a = Self::words(RandomState::new());
-        let b = Self::words(RandomState::new());
-        if b[0] == a[0].wrapping_add(1) && b[1] == a[1] {
-            Self { k0_lane: 0, k1: a[1] }
-        } else if b[1] == a[1].wrapping_add(1) && b[0] == a[0] {
-            Self { k0_lane: 1, k1: a[0] }
-        } else {
-            panic!("failed to calibrate RandomState k0 lane: a={a:?} b={b:?}");
-        }
-    }
-
-    /// Consumes one `RandomState::new()` and returns the `k0` value it received.
-    fn next_k0(&self) -> u64 {
-        let w = Self::words(RandomState::new());
-        assert_eq!(w[1 - self.k0_lane], self.k1, "thread-local k1 changed");
-        w[self.k0_lane]
-    }
-
-    /// Scans the raw `u64`-aligned words of `value` for this thread's `k1` and returns the
-    /// adjacent `k0` word stored inside its embedded `RandomState`.
-    fn find_embedded_k0<T>(&self, value: &T) -> u64 {
-        let size = std::mem::size_of::<T>();
-        assert!(size >= 16 && size % 8 == 0);
-        // SAFETY: reading initialized bytes of a single struct as aligned `u64` words to locate
-        // the `k1` sentinel written by `RandomState::new()`.
-        let words = unsafe { std::slice::from_raw_parts((value as *const T).cast::<u64>(), size / 8) };
-        let mut found = Vec::new();
-        for idx in 0..words.len() {
-            if words[idx] == self.k1 {
-                if self.k0_lane == 0 && idx > 0 {
-                    found.push(words[idx - 1]);
-                } else if self.k0_lane == 1 && idx + 1 < words.len() {
-                    found.push(words[idx + 1]);
-                }
-            }
-        }
-        assert_eq!(found.len(), 1, "expected exactly one embedded RandomState with thread k1");
-        found[0]
-    }
-}
+#[path = "support/random_state.rs"]
+mod random_state;
+use random_state::ThreadHashProbe;
 
 #[test]
 fn over_limit_parent_and_children_reset_consumes_three_regex_maps_each() {
@@ -136,51 +76,6 @@ fn over_limit_parent_and_children_reset_consumes_three_regex_maps_each() {
     })
     .join()
     .expect("over-limit reset test thread panicked");
-}
-
-#[test]
-fn game_server_data_new_constructs_event_handler_before_module_container() {
-    std::thread::spawn(|| {
-        let probe = ThreadHashProbe::calibrate();
-        let k0_before = probe.next_k0();
-
-        let mut data = GameServerData::new(
-            Arc::new(Mutex::new(false)),
-            Arc::new(Mutex::new(GameInfo::default())),
-        );
-        let k0_after_new = probe.next_k0();
-        assert_eq!(
-            k0_after_new.wrapping_sub(k0_before).wrapping_sub(1),
-            2,
-            "GameServerData::new must construct exactly 2 HashMaps"
-        );
-
-        let eh_k0 = probe.find_embedded_k0(&data.event_handler);
-        let mc_k0 = probe.find_embedded_k0(&*data.modules.borrow());
-        assert_eq!(
-            eh_k0,
-            k0_before.wrapping_add(1),
-            "ordinal 0 must be GraphwarEventHandler::new"
-        );
-        assert_eq!(
-            mc_k0,
-            k0_before.wrapping_add(2),
-            "ordinal 1 must be GraphwarModuleContainer::new"
-        );
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-        data.assemble(listener, false);
-        let k0_after_assemble = probe.next_k0();
-        // `server_p1` ordinals 2..=114 = 113 HashMaps/HashSets constructed inside `assemble`
-        // (25 manager containers + 88 event subscription maps, including duplicate subscriptions).
-        let assemble_maps = k0_after_assemble.wrapping_sub(k0_after_new).wrapping_sub(1);
-        assert_eq!(
-            assemble_maps, 113,
-            "GameServerData::assemble must construct 113 maps (25 manager maps + 88 subscriptions)"
-        );
-    })
-    .join()
-    .expect("server startup order test thread panicked");
 }
 
 #[test]

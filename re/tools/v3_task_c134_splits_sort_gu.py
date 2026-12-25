@@ -30,8 +30,8 @@ Verifier guarantees:
     and 10 built-in adversarial negative tests executed on every `--check`.
 
 Usage:
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v3_task_c134_splits_sort_gu.py --write
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python -O re/tools/v3_task_c134_splits_sort_gu.py --check
+    .reference/venv/bin/python re/tools/v3_task_c134_splits_sort_gu.py --write
+    .reference/venv/bin/python -O re/tools/v3_task_c134_splits_sort_gu.py --check
 """
 
 from __future__ import annotations

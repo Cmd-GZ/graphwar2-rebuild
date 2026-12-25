@@ -19,9 +19,9 @@ Design guarantees:
      counts, false B4 parity claims, and circular references are rejected.
 
 Usage:
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v2_task_b_review.py --write
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v2_task_b_review.py --check
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python -O re/tools/v2_task_b_review.py --check
+    .reference/venv/bin/python re/tools/v2_task_b_review.py --write
+    .reference/venv/bin/python re/tools/v2_task_b_review.py --check
+    .reference/venv/bin/python -O re/tools/v2_task_b_review.py --check
 """
 from __future__ import annotations
 

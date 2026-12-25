@@ -716,6 +716,10 @@ def build_a3_970_audit_rows(
             src_by_addr[a] = (fn, r)
     require(set(src_by_addr) == set(gt_v2), "A3: source TSV set != 970 global_triage L6-v2-* set")
 
+    # Revisit the three D1/D2 rows whose names survived a ledger-only comparison.
+    import v2_task_d12_calls as d12
+    d12.verify_ai_callers({a: src_by_addr[a][1] for a in d12.AI_BINDINGS}, d12.LinuxElf(idx.so_path))
+
     # Count actual C++ vtable slots & live binary witnesses for A3 deep checks
     raw = idx.so_path.read_bytes()
     secs = _read_elf_sections(raw)
@@ -1060,6 +1064,13 @@ def build_a3_970_audit_rows(
             if a in (0x434C20, 0x45DA40, 0x591280, 0x8C1500):
                 flags.append("verifier_weak_non_cpp")
             notes.append("wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded")
+        elif a in d12.AI_BINDINGS:
+            require(bind_ok and layer == "L6-v2-d12" and sr["owner_or_caller"] in gr["evid"],
+                    f"A3: AI caller mismatch for {a:#x}")
+            risk = "info"
+            flags.append("caller_rechecked")
+            method, _, pc, _, _ = d12.AI_BINDINGS[a]
+            notes.append(f"corrected D1/D2 binding after b3ac5997: {method} at {pc:#x}")
         # 9. Doc drift on 0x52da20 in CONFLICTS.md
         elif a == 0x52DA20:
             risk = "medium" if "Dispatcher<Client<Body>" in conflicts_txt else "clean"

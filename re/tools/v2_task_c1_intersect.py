@@ -22,9 +22,9 @@ Design guarantees:
   - Built-in adversarial negative tests executed on every `--check` (or via `--neg-only`).
 
 Usage:
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v2_task_c1_intersect.py --write
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v2_task_c1_intersect.py --check
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python -O re/tools/v2_task_c1_intersect.py --check
+    .reference/venv/bin/python re/tools/v2_task_c1_intersect.py --write
+    .reference/venv/bin/python re/tools/v2_task_c1_intersect.py --check
+    .reference/venv/bin/python -O re/tools/v2_task_c1_intersect.py --check
 """
 
 from __future__ import annotations

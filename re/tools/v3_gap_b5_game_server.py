@@ -19,9 +19,9 @@ Design guarantees:
      tampering, source-gap tamper checks, and AST isolation/no-assert guards.
 
 Usage:
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v3_gap_b5_game_server.py --write
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python re/tools/v3_gap_b5_game_server.py --check
-    /home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python -O re/tools/v3_gap_b5_game_server.py --check
+    .reference/venv/bin/python re/tools/v3_gap_b5_game_server.py --write
+    .reference/venv/bin/python re/tools/v3_gap_b5_game_server.py --check
+    .reference/venv/bin/python -O re/tools/v3_gap_b5_game_server.py --check
 """
 from __future__ import annotations
 
@@ -812,7 +812,7 @@ def verify_source_gaps(
     )
 
     # Confirm §225 GameServerData::new EventHandler-before-ModuleContainer is ALREADY identical
-    new_slice = src_text.split("pub fn new(state: Arc<Mutex<bool>>", 1)[1].split("pub(crate) fn with_modules", 1)[0]
+    new_slice = src_text.split("pub fn new(state: Arc<Mutex<bool>>", 1)[1].split("pub fn assemble<", 1)[0]
     idx_eh = new_slice.find("GraphwarEventHandler::new(")
     idx_mc = new_slice.find("GraphwarModuleContainer::new()")
     check(0 < idx_eh < idx_mc, "GameServerData::new must construct EventHandler before ModuleContainer")

@@ -27,7 +27,7 @@ vaddr	真名	FDE范围	字节	语义	被调者	调用者	Location	档位	落点
 0x4602f0	—	0x4602f0..0x4603f0	0x100	同上（0x100，比较器来自 273:90）	自身 ×3；panic 0x925410	0x4602f0, 0x4825b0	src/graphwar_function_evolutionator.rs:273:90（补充：273:90）	观测(形状)/推断(=std)	不落码：std 单态化
 0x481140	—	0x481140..0x481861	0x721	std 排序内核：递归分块排序主体（0x721）	自身 ×2	0x4605f0, 0x482c20	src/graphwar_function_evolutionator.rs:169:94（补充：169:94）	观测(形状)/推断(=std)	不落码：std 单态化
 0x481870	—	0x481870..0x481f91	0x721	同上（0x721，比较器来自 273:90）	自身 ×2	0x4604c0, 0x4825b0	src/graphwar_function_evolutionator.rs:273:90（补充：273:90）	观测(形状)/推断(=std)	不落码：std 单态化
-0x4825b0	—	0x4825b0..0x482c1f	0x66f	std 排序内核：收尾/搬移（0x66f；引用 GOT 槽 0x9bbf40 = memcpy 族）	5 处 + GOT 0x9bbf40	0x481870, 0x4825b0	src/graphwar_function_evolutionator.rs:273:90（补充：273:90）	观测(形状)/推断(=std)	不落码：std 单态化
+0x4825b0	—	0x4825b0..0x482c1f	0x66f	std 排序内核：收尾/搬移（0x66f；GOT 槽 0x9bbf40 → 本函数，含自递归）	5 处 + GOT 0x9bbf40	0x481870, 0x4825b0	src/graphwar_function_evolutionator.rs:273:90（补充：273:90）	观测(形状)/推断(=std)	不落码：std 单态化
 0x482c20	—	0x482c20..0x48328f	0x66f	同上（0x66f；GOT 槽 0x9bbf38）	5 处 + GOT 0x9bbf38	0x481140, 0x482c20	src/graphwar_function_evolutionator.rs:169:94（补充：169:94）	观测(形状)/推断(=std)	不落码：std 单态化
 0x51d080	GraphwarFunctionEvolutionator::calculate_functions_old	0x51d080..0x51eb86	0x1b06	AI 变体 B：(1+λ) 单点爬山（1407 条指令；调 0x51a750 score_function、0x4eb9d0/0x4ebbe0 求值器、0x47dec0；读 f64 常量 0x19f6d0=0.5）	0x51a750/0x4eb9d0/0x4ebbe0/0x47dec0/0x4558c0	0x47a300	src/graphwar_function_evolutionator.rs:203:54（补充：203:54）	观测(调用/常量)	本轮未落码：6918 字节未读完 ⇒ 只登记（不编语义）
 # --- graphwar_root_node.rs（13 条，F3 13 / 13 / 9 与 fixtures/function_coverage.tsv 一致）

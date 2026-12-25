@@ -15,6 +15,21 @@ import function_coverage as fc
 import global_triage as gt
 
 
+class RegionPriority(unittest.TestCase):
+    def test_region_only_fills_unassigned_families(self):
+        for seed, opposing in ((gt.CLS_IMPL, gt.CLS_GDX), (gt.CLS_STD, gt.CLS_REAL)):
+            rows = [dict(addr=hex(i * 16), cls=seed, sub="seed", layer="L1-location")
+                    for i in range(max(32, gt.REGION_MIN))]
+            rows.extend(dict(addr=hex(0x4000 + 16 * i), cls=opposing, sub="confirmed", layer=layer)
+                        for i, layer in enumerate(("L2-struct", "L3-str")))
+            assigned = copy.deepcopy(rows)
+            rows.append(dict(addr="0x5000", cls=gt.CLS_UNK, sub="str-weak-game", layer="L3-str"))
+            gt.apply_region_prior(rows, verbose=False)
+            self.assertEqual(rows[:-1], assigned)
+            self.assertEqual(rows[-1]["layer"], "L5-region")
+            self.assertEqual(gt.family_of(rows[-1]), gt.family_of(rows[0]))
+
+
 class GlobalEntryChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

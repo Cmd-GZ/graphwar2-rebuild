@@ -14,7 +14,7 @@ and NEVER reading/writing `.agent-work/`):
   6. Duplicate-edge / site-weighted multiset voting, undirected vs directed asymmetry,
      and in-place Gauss-Seidel order dependence vs synchronous Jacobi rounds
   7. L4 <-> L5 interaction (covariate-shift collapse on no-Location functions,
-     L5-seeded L4 error amplification, and asymmetric L5 overwrite of L2/L3)
+     L5-seeded L4 error amplification, and the L5 priority regression for L2/L3)
   8. Incremental cascade impact of L6 ground-truth verdicts fed before L5 & L4
 
 Zero `ast.Assert` statements (verified by AST self-check; passes `python -O`),
@@ -912,11 +912,11 @@ def compute_benchmark(ref_dir: Path) -> List[Dict[str, str]]:
         if b["layer"] in ("L2-struct", "L3-str") and b["cls"] != gt.CLS_UNK and a["layer"] == "L5-region"
     ]
     emit(
-        "metric", "F7_l4_l5_interaction", "l5_overwrites_l2_l3_bug",
+        "metric", "F7_l4_l5_interaction", "l5_overwrites_l2_l3",
         "all_13263", "all", f"overwritten={len(l5_overwrites)}",
         len(l5_overwrites), sum(1 for b in base_rows if b["layer"] in ("L2-struct", "L3-str") and b["cls"] != gt.CLS_UNK),
-        "addrs=" + ",".join(x[0] for x in l5_overwrites), "观测",
-        "apply_region_prior() asymmetric guard `and fam != 'game'` violates hard-layer hierarchy by letting L5 region:game overwrite L2-struct/L3-str",
+        "addrs=" + (",".join(x[0] for x in l5_overwrites) or "-"), "观测",
+        "L5 cannot overwrite an assigned L2/L3 family, even when the region votes game",
     )
 
     # Benchmark A: Independent L6 + T93 natural holdout (base=unknown, non-dup)
@@ -1159,7 +1159,16 @@ def compute_benchmark(ref_dir: Path) -> List[Dict[str, str]]:
     require(not callers.get(0x438220), "expected 0 direct calls on 0x438220")
     require(not callers.get(0x4AF928), "expected 0 direct calls on 0x4af928")
     require(not any(0x537C80 in cs for cs in callers.values()), "expected 0 outgoing direct calls from 0x537c80")
-    require(any(x[0] == "0x5186c0" for x in l5_overwrites), "expected 0x5186c0 in l5_overwrites")
+    require(not l5_overwrites, f"L5 overwrote L2/L3 assignments: {l5_overwrites}")
+    # Reconstruct the pre-fix guard independently from the raw region votes.
+    old_conflicts = [
+        a for a, row in base_map.items()
+        if row["layer"] in ("L2-struct", "L3-str") and gt.family_of(row) not in (None, "game")
+        and l5_good.get(a // gt.REGION) == "game"
+    ]
+    require(old_conflicts == [0x5186C0], f"unexpected historical region conflicts: {old_conflicts}")
+    require(l5_map[0x5186C0] == base_map[0x5186C0] and truth_l6[0x5186C0]["family"] == "game",
+            "expected L5 to preserve the L2 false positive until the L6 correction")
 
     # Live computation for ms_flip_addr (multiset vs unique-caller vote breakdown)
     ms_votes_set = collections.Counter(seeds_curr[n] for n in nbr_undir[ms_flip_addr] if n in seeds_curr)
@@ -1265,12 +1274,12 @@ def compute_benchmark(ref_dir: Path) -> List[Dict[str, str]]:
             "Concrete node whose L4 majority flips when duplicate call sites are counted instead of unique neighbors",
         ),
         (
-            "F7_l4_l5_interaction", "ce_l5_overwrites_l2_struct", "0x5186c0",
+            "F7_l4_l5_interaction", "ce_l5_preserves_l2_struct", "0x5186c0",
             str(truth_l6[0x5186C0]["family"]),
             f"base={base_map[0x5186c0]['cls']}/{base_map[0x5186c0]['layer']}->l5={l5_map[0x5186c0]['cls']}/{l5_map[0x5186c0]['sub']}",
             1, 1,
             f"reg=0x510000;borrow_sites={len(funcs[0x5186c0]['borrow'])}", "观测",
-            "Asymmetric L5 bug violates hard-layer hierarchy by overwriting L2-struct na:gdext-glue with real-missing/region:game on 0x5186c0 (true family=game: GraphwarModeManager::new, itself an L2-struct G2 false positive)",
+            "Before the fix, 0x5186c0 was overwritten by region:game. L5 now preserves L2-struct na:gdext-glue until L6 corrects this G2 false positive (GraphwarModeManager::new)",
         ),
         (
             "F7_l4_l5_interaction", "ce_l5_seeded_l4_poison_serde", "0x37f7f0",

@@ -5991,6 +5991,8 @@ python3 re/tools/test_bot_opening_scene.py
 
 〔观测〕`40a82847` 的脚本等固定的 972 帧，再直接触发对局页退出命令。它曾在第一房正常结算、已回到准备页时触发隐藏控件，记录了 156、0、142 条事件。另一次在原版仅等 655 帧，弹窗仍在，同样得到 156、0、142。旧检查器要求看到 `Setup` 才接受空文件，错拒了后一个样本。把等待改为 780 帧也不可靠。同一轮原版回到准备页，复原端还在结算弹窗。
 
+〔观测〕组 1–3 等机器人一枪后交还本地玩家。合入 `b3ac5997` 时，旧驱动等固定 972 帧，两次都在开发版首例的 `ExecutingResults` 退出。只收到前 153 条，原版末尾另有 `TurnCountInfo`、`TurnInfo`、`EndOfTurnInfo`、`GameStateInfo`、`FunctionInfo`。现等函数输入框由只读变为可编辑，再核对服务器已从执行切回等待且行动人已变。一轮开发版对照中从按开始到发射约 12.05 秒，原版约 2.72 秒。另一轮玩家版约 2.82 秒，原版约 2.72 秒。三者均收到 158 条，归一后摘要相同。耗时含跟踪开销，不能据此确定机器人时限。
+
 〔观测〕[双房脚本](../tools/bot_opening_scene.py)现在对组 4 重复相同输入，先等到 `EndGamePopUp` 再分两种操作。下表为原版与开发版的一次对照，按文件名顺序列出事件数。带符号玩家版和优化版各另跑一轮。死亡确认的早晚可使首份记录条数变化。
 
 | 操作 | 原版 | 开发版 | 第一房归一化通知 |
@@ -6653,6 +6655,7 @@ PYTHONPATH=re/tools "$P" -m unittest discover -s re/tools -p test_hashmap_order_
 "$P" re/tools/hashmap_order_scene.py --check
 "$P" re/tools/hashmap_order_scene.py --client <player-build> --all --strict-main --check
 cargo test --offline -p gw2-re --test hashmap_order_truth
+cargo test --offline -p gw2-rebuild game_server_data_new_constructs_event_handler_before_module_container
 ```
 
 ## 226. 194 条启发式候选的六组逐地址实证清底
@@ -6842,7 +6845,7 @@ python3 -O re/tools/check_status.py
 
 ### 229.3 Task G 与收官台账（`13,263` / `527` 分母不变）
 
-- **G1–G3**：[v3_task_g1_holdout.tsv](../fixtures/v3_task_g1_holdout.tsv)（`N=1,524` 留出验证证实 `L5` `12.08%` / `L4` `31.84%` 偏差，并定位 `apply_region_prior` `0x5186c0` 优先级缺陷）；[v3_task_g2_match_bench.tsv](../fixtures/v3_task_g2_match_bench.tsv)（`N=13,007` 单趟 `detail=True` 0% 漂移，`N_rec` Linux↔Win `92.2%` / Linux↔macOS `88.1%`，x86_64↔arm64 `off_J=0.566` / `imm_J=0.360`）；[v3_source_gaps.tsv](../fixtures/v3_source_gaps.tsv) / [v3_source_gap_audit.py](../tools/v3_source_gap_audit.py) 全量扫描 28 张台账，沿 5 正交轴跟踪 11 项（`5 open-src-fix` [`SG-01..SG-05`，含 `na_suppress_guard=true` 保护 `0x3b7dd0` 与 `0x438830`]、`0 open-ledger-fix`、`3 open-platform-limited`、`3 closed` 含 `SG-06` `0x43c3c0`），双向校验活体 `src/*.rs`。
+- **G1–G3**：[v3_task_g1_holdout.tsv](../fixtures/v3_task_g1_holdout.tsv)（留出 1,524 条，按已给出预测的起点计，单用 L5 判对 18/149（12.08%），单用 L4 判对 71/223（31.84%）。`0x5186c0` 的优先级修正见 §230）；[v3_task_g2_match_bench.tsv](../fixtures/v3_task_g2_match_bench.tsv)（`N=13,007` 单趟 `detail=True` 0% 漂移，`N_rec` Linux↔Win `92.2%` / Linux↔macOS `88.1%`，x86_64↔arm64 `off_J=0.566` / `imm_J=0.360`）；[v3_source_gaps.tsv](../fixtures/v3_source_gaps.tsv) / [v3_source_gap_audit.py](../tools/v3_source_gap_audit.py) 全量扫描 28 张台账，沿 5 正交轴跟踪 11 项（`5 open-src-fix` [`SG-01..SG-05`，含 `na_suppress_guard=true` 保护 `0x3b7dd0` 与 `0x438830`]、`0 open-ledger-fix`、`3 open-platform-limited`、`3 closed` 含 `SG-06` `0x43c3c0`），双向校验活体 `src/*.rs`。
 - **收官统计（`0` 级联变化、`0` 新增 `unknown`）**：`implemented = 556`、`real-missing = 2`（`0x4eb2c0`、`0x4b9490`）、`na:std-mono = 2,593`、`na:gdext-glue = 1,630`、`na:other = 8,361`、`unknown = 121`（`E_net 118 + E_clap 3`）；`L6-v2-*` 保留 `936` + `L6-v3-*` 共 **`1,666`**（`1,632` 新增 + `34` `L6-v3-a3-errata`）。
 
 ```bash
@@ -6860,4 +6863,61 @@ done
 "$P" -O re/tools/v3_task_a_audit.py --check --check-docs
 PYTHONPATH=re/tools "$P" -O -m unittest test_denom_owners test_global_triage test_check_evidence_ledgers test_v3_source_gap_audit test_audit194_negative test_hashmap_order_scene
 python3 -O re/tools/check_status.py
+```
+
+## 230. Teamwork 独立审计与合入复核
+
+### 230.1 固定样本与证据边界
+
+〔观测〕Teamwork M6 在 `3b9e203c` 选样。[审计摘录](../fixtures/teamwork_coverage.tsv)保留起点、FDE 范围、原分类、分簇、深度、结论及原交付内相对索引。只导入审计记录，不以审计者给出的类型名替换 [Linux 总表](../fixtures/global_triage.tsv)。[核对工具](../tools/teamwork_review.py)独立解析 Linux 2.0.60 的 `.eh_frame`，可从固定提交重选样本，也可与原交付逐行比对。
+
+| 集合 | v2 选取规则，均限 `na:*` | 起点 | 深查或获外证 | 其中含游戏逻辑 |
+|---|---|---:|---:|---:|
+| A | 名称含 `graphwarrust` 或子类为 `drop-glue`、`vtable-shim` | 425 | 425 | 16 |
+| B | L4 传播，排除 G1–G6 预分类 | 713 | 713 | 0 |
+| C | L5 区域投票 | 4,961 | 1,276 | 4 |
+
+〔观测〕6,099 个起点落在 5,305 个 FDE，分 4,244 簇。M6 深查 2,059 条、外证覆盖 355 条，两组合计判非游戏 2,394 条、含已覆盖逻辑 19 条、含缺口 1 条。到 `b3ac5997`，样本的 `cls/sub/layer` 均未变。按 v3 重选时，A 组新增 142 条，原审计没有覆盖。样本之外的被调函数另行记账。
+
+〔未知〕3,685 条仅自动筛查。C 组 `region:gdext` 的 337 条中，61 条深查或有外证，4 条含游戏逻辑，余下 276 条待核。B 组 92 个跨类标记也要逐条核实，其中 16 个从 `na:other` 标向编译器胶水，不能把标记总数当成应改分类的数量。
+
+〔观测〕留出 414 条归入 225 簇。任一成员高风险则预测阳性，含游戏逻辑即实际阳性，包括已覆盖逻辑。TP 2、FN 1、FP 63、TN 159。只有 3 个实际阳性簇，不能外推全库漏检率。
+
+### 230.2 源码差异与按钮通道
+
+| M6 发现 | Linux 2.0.60 入口 | 与 [v3 差异表](../fixtures/v3_source_gaps.tsv) 的关系 |
+|---|---|---|
+| `gap_001` | `0x525f60` 与分母外 `0x3b7dd0` | 同一 `SG-01` 后端释放链 |
+| `gap_002` | `0x3b6e90 → 0x3a5660` | 从 A 组包装器追到已指认为 F1 的回调，本次补回发送失败时的 `unwrap` |
+| `gap_003` | `0x438830 → 0x4500c0` | 包含在 `SG-05` 服务端线程差异中。修正构造顺序没有解决绑定监听端口的先后问题 |
+
+〔观测〕[按钮通道复跑](../tools/button_channel_oracle.py)从 `ready` 的 `0x3a3584` 执行到 `0x3a3745`，取得普通按钮回调的 `FnMut` 与 `FnOnce` 两个入口。发送点 `0x3a56de → 0x3f3890`。接收端仍在时，首槽内容等于传入命令。先经 `0x403550` 销毁最后一个接收端时，发送失败，经 `0x3a572a → [0x9ba678] → 0x925430` 进入 `unwrap_failed`，位置为 `src/graphwar_root_node.rs:1338:35`。
+
+〔逐位〕两入口均核对 `fire`、中文和空串在原版队列或 `SendError` 内的字节。〔观测〕复原端单独编译实际闭包，对照成功入队和断开后 panic。原版模拟替代分配器与内存复制，止于 panic 入口。未测实际展开、终止或普通网络掉线。功能按钮走另一套回调。
+
+### 230.3 归属勘误
+
+〔观测〕[D1/D2](../fixtures/v2_task_d12_calls.tsv)改正两个同长排序实例和一次迭代器释放的调用者。主函数名不变。以下前两行的四个后继各自共享比较器的 `Location`，按调用链核对，仍属通用库特化。
+
+| 入口 | Linux 调用点与目标 | 对应后继与原版行列 | macOS x86_64 调用点与目标 |
+|---|---|---|---|
+| `calculate_functions` `0x51b440` | `0x51cb96 → [0x9bbdc0] → 0x4605f0` | `0x481140 / 0x482c20 / 0x41b880 / 0x4600e0`，`169:94` | `0xb516f → 0x8c070` |
+| `calculate_functions_old` `0x51d080` | `0x51e53b → [0x9bbdb8] → 0x4604c0` | `0x481870 / 0x4825b0 / 0x41bdf0 / 0x4602f0`，`273:90` | `0xb6a31 → 0x8c1a0` |
+| 同上 | `0x51ea7b → 0x3cd180` | `IntoIter<FunctionResult>` 析构 | `0xb6f15 → 0xe8c20` |
+
+〔观测〕通道析构 `0x402820 / 0x403550` 对应的 macOS `0xc3420 / 0xc4f60` 各有 `String` 和 `RxTxData` 两个别名。32 字节是槽距，不能据此称消息长 32 字节。已收窄为 `closed-icf`。[A3](../fixtures/v3_task_a3_970_audit.tsv)标出这五处复核，原 v3 的 34 条错名和 72 条其他标记单独保留。
+
+〔观测〕`0x43c3c0` 沿用 [B1](../fixtures/v3_task_b1_43c3c0.tsv) 的 `std::io::Error` 析构归属。与 `0x45f160 / 0x4da5d0` 各有 160/175 字节相同，相对寻址归一后 55 条指令相同，另有低两位标签与 `0x43d120` 错误分支尾跳。M6 的 `FnOnce` 猜测缺少同等级支持。
+
+〔观测〕[区域优先级](../fixtures/v3_task_g1_holdout.tsv)修正后，L5 会保留已判族的 L2/L3，弱字符串未定项仍能补全。旧规则仅在 `0x5186c0` 覆盖了 G2 误判。此项最后仍由 L6 原版证据确认为 `GraphwarModeManager::new`，最终分类没有变化。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O re/tools/teamwork_review.py --check --baseline --list-new
+# 持有 M6 原交付时可追加 --audit-root "$AUDIT_ROOT"
+"$P" -O re/tools/button_channel_oracle.py --check
+for s in v2_task_d12_calls v3_task_a_audit v3_task_b1_43c3c0 v3_task_g1_callgraph_bias
+do
+    "$P" -O "re/tools/$s.py" --check
+done
 ```

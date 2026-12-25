@@ -7,11 +7,11 @@
 ⇒ 把「读遗留清单 / 核范围 / 查污染 / 四件套」压成一条命令：
 缺节、碰禁区、二进制、dispatch 带进 master 都直接非 0 —— 不跑完就不许合。
 
-    python3 tools/merge_check.py --cg origin/CG               # 默认：< 5 s，不跑测试
-    python3 tools/merge_check.py --cg origin/CG --run-tests   # 再跑四件套
-    python3 tools/merge_check.py --branch CG                  # 没有远端时用本地分支
-    python3 tools/merge_check.py --self-test                  # 自测大文件三档（造假分支，不碰真仓库）
-    python3 tools/merge_check.py --cg origin/CG --allow-large 'fixtures/foo.tsv=任务书 §5 的真值表'
+    python3 re/tools/merge_check.py --cg origin/gemini               # 默认：< 5 s，不跑测试
+    python3 re/tools/merge_check.py --cg origin/gemini --run-tests   # 再跑四件套
+    python3 re/tools/merge_check.py --branch gemini                  # 没有远端时用本地分支
+    python3 re/tools/merge_check.py --self-test                  # 自测大文件三档（造假分支，不碰真仓库）
+    python3 re/tools/merge_check.py --cg origin/gemini --allow-large 'fixtures/foo.tsv=任务书 §5 的真值表'
 
 退出码：0 = 通过；1 = 有阻断项；2 = 用法 / 环境错（不是 git 仓库、分支解析不到）。
 
@@ -119,7 +119,7 @@ def find_repo(start):
 
 
 def resolve_ref(repo, name):
-    """解析成一个能用的 ref；``--cg origin/CG`` 在无远端的仓库里退化成 ``CG``。"""
+    """解析成一个能用的 ref；``--cg origin/gemini`` 在无远端的仓库里退化成 ``gemini``。"""
     cands = [name]
     if name.startswith("origin/"):
         cands.append(name[len("origin/"):])
@@ -950,9 +950,9 @@ def parse_args(argv):
         prog="merge_check.py",
         description="合并前的一条命令：报告体检 / 范围核对 / 污染检查 / 四件套",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="例：python3 tools/merge_check.py --cg origin/CG\n"
-               "    python3 tools/merge_check.py --branch CG --allow client/src/x.gd")
-    ap.add_argument("--cg", default="origin/CG", help="待合入的分支（默认 origin/CG）")
+        epilog="例：python3 re/tools/merge_check.py --cg origin/gemini\n"
+               "    python3 re/tools/merge_check.py --branch gemini --allow client/src/x.gd")
+    ap.add_argument("--cg", default="origin/gemini", help="待合入的分支（默认 origin/gemini）")
     ap.add_argument("--branch", help="本地分支名；没有远端时用它（等价于 --cg）")
     ap.add_argument("--base", help="基线分支（默认 origin/master → master → main）")
     ap.add_argument("--repo", help="仓库目录（默认当前目录的 git 顶层）")
