@@ -169,6 +169,7 @@ def main():
     unknown_b = sum(1 for r in linux if r["layer"].startswith("L6-unknown-b-"))
     unknown_c = sum(1 for r in linux if r["layer"].startswith("L6-unknown-c-"))
     v2_in = sum(1 for r in linux if r["layer"].startswith("L6-v2-"))
+    v3_in = sum(1 for r in linux if r["layer"].startswith("L6-v3-"))
     unknowns = sum(1 for r in linux if r["cls"] == "unknown")
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -223,12 +224,12 @@ def main():
           f"`unknown = {unknowns:,}`", f"{games} 个游戏入口",
           f"库与编译器入口 {libraries} 条和 FDE 内切段 {resolved_splits} 条",
           f"{audit194} 条 `L6-audit194-g1..g6`", f"{unknown_b} 条 `L6-unknown-b-*`",
-          f"{unknown_c} 条 `L6-unknown-c-*`", f"{v2_in} 条 `L6-v2-*`", f"其余 {old_libs} + {splits}")
+          f"{unknown_c} 条 `L6-unknown-c-*`", f"{v2_in} 条 `L6-v2-*`", f"{v3_in:,} 条 `L6-v3-*`", f"其余 {old_libs} + {splits}")
     check(modules, "| 零锚函数簇", f"`implemented = {len(entries)}`", f"`real-missing = {sum(candidates.values())}`",
           f"`unknown = {unknowns:,}`",
           f"{candidates['prop:game']} 条 `L4-prop`", f"{candidates['region:game']} 条 `L5-region`",
           f"{audit194} 条 `L6-audit194-g1..g6`", f"{unknown_b} 条 `L6-unknown-b-*`",
-          f"{unknown_c} 条 `L6-unknown-c-*`", f"{v2_in} 条 `L6-v2-*`",
+          f"{unknown_c} 条 `L6-unknown-c-*`", f"{v2_in} 条 `L6-v2-*`", f"{v3_in:,} 条 `L6-v3-*`",
           f"`{libraries} confirmed-std-or-3p`", f"`{resolved_splits} confirmed-fde-split`")
     check(status, "Linux 全局表的", f"`implemented = {len(entries)}`", f"{m} 条 F1",
           f"{by_sub['entry:no-loc']} 个 `entry:no-loc`", f"{by_sub['entry:split-loc']} 个 `entry:split-loc`",
@@ -243,7 +244,7 @@ def main():
           f"{games} game functions, {libraries} library or compiler entries, and {resolved_splits} internal splits",
           f"{audit194} via `L6-audit194-g1..g6`",
           f"{unknown_b} via `L6-unknown-b-*`", f"{unknown_c} via `L6-unknown-c-*`",
-          f"{v2_in} via `L6-v2-*`",
+          f"{v2_in} via `L6-v2-*`", f"{v3_in:,} via `L6-v3-*`",
           f"{sum(candidates.values())} candidates", f"{x} no-Location source groups",
           f"{methods} same-type methods", f"{free} free function", f"{layered} layered anchors", f"{review} pending review")
     axes = json.loads((ROOT / "fixtures/guardrails.json").read_text(encoding="utf-8"))["axes"]

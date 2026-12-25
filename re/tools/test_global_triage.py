@@ -765,7 +765,9 @@ class CallAttributionAndCacheTests(unittest.TestCase):
         self.assertEqual(self.data["funcs"][0x45e5d0]["self_calls"], 0)
         self.assertEqual(self.data["funcs"][0x5909c0]["self_calls"], 0)
         self.assertEqual(self.data["funcs"][0x7a0a80]["self_calls"], 2)
-        self.assertEqual(self.rows[0x45e5d0]["layer"], "L-none")
+        self.assertEqual(self.rows[0x45e5d0]["layer"], "L6-v3-c134")
+        self.assertEqual(self.rows[0x45e5d0]["cls"], "na:other")
+        self.assertEqual(self.rows[0x45e5d0]["sub"], "drop-glue")
         self.assertEqual(self.rows[0x7a0a80]["layer"], "L2-struct")
         self_anomalies = set(self.data["legacy_self_call_anomalies"])
         for want_anom in (

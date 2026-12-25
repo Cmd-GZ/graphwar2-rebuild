@@ -74,6 +74,20 @@ SCANNED_LEDGERS: Tuple[str, ...] = (
     "v2_task_h_missing_fdes.tsv",
     "global_triage.tsv",
     "cross_platform_helpers.tsv",
+    "v3_task_b1_43c3c0.tsv",
+    "v3_task_c134_splits_sort_gu.tsv",
+    "v3_task_c2_reexposed.tsv",
+    "v3_task_d_short14.tsv",
+    "v3_task_e_openh264.tsv",
+    "v3_task_e_cppabi.tsv",
+    "v3_task_e_ruststd.tsv",
+    "v3_task_e_gdext.tsv",
+    "v3_task_e_net.tsv",
+    "v3_task_e_ring.tsv",
+    "v3_task_e_clap_regex.tsv",
+    "v3_task_e_other.tsv",
+    "v3_task_f1_hrest_2hop.tsv",
+    "v3_task_f2_hrest_rest.tsv",
 )
 
 VALID_BOOL = frozenset({"true", "false"})
@@ -101,6 +115,7 @@ VALID_STATUSES = frozenset({
     "open-ledger-fix",
     "open-platform-limited",
     "closed-in-3b9e203c",
+    "closed-in-v3",
 })
 VALID_GRADES = frozenset({"逐位", "观测", "推断", "未知"})
 GRADE_RANK = {"未知": 0, "推断": 1, "观测": 2, "逐位": 3}
@@ -557,6 +572,77 @@ def scan_all_ledgers(
             )
         elif cls_v == "inferred-still-present-inlined" and rstat == "kept-wired":
             counts["cross_platform_inferred_inlined_client"] += 1
+
+    # 15. v3_task_b1_43c3c0.tsv (reclassification closure of SG-06 0x43c3c0)
+    b1_path = fixtures_dir / "v3_task_b1_43c3c0.tsv"
+    if b1_path.is_file():
+        _, rows_b1 = read_tsv(b1_path)
+        counts["v3_task_b1_43c3c0.tsv"] = len(rows_b1)
+        for r in rows_b1:
+            if r["verdict"].strip() == "reclassify":
+                addr = norm_addr(r["addr"])
+                pcls = r["proposed_cls"].strip()
+                psub = r["proposed_sub"].strip()
+                add_sig(
+                    TriggerSignal(
+                        key=addr,
+                        addr=addr,
+                        ledger="v3_task_b1_43c3c0.tsv",
+                        trigger=f"verdict=reclassify;proposed_cls={pcls};proposed_sub={psub}",
+                        triage_cls=pcls,
+                        symbol=r["concrete_symbol"].strip(),
+                        is_game_behavior_gap=False,
+                        is_na_surface=False,
+                        evidence_grade=r["evidence_grade"].strip(),
+                    )
+                )
+
+    # 16-28. Remaining Campaign v3 ledgers (11 in-denom + 2 off-denom F1/F2): guard against any new src_gap / real-missing
+    v3_other_specs = (
+        ("v3_task_c134_splits_sort_gu.tsv", "addr", False),
+        ("v3_task_c2_reexposed.tsv", "addr", False),
+        ("v3_task_d_short14.tsv", "addr", False),
+        ("v3_task_e_openh264.tsv", "addr", False),
+        ("v3_task_e_cppabi.tsv", "addr", False),
+        ("v3_task_e_ruststd.tsv", "addr", False),
+        ("v3_task_e_gdext.tsv", "addr", False),
+        ("v3_task_e_net.tsv", "addr", False),
+        ("v3_task_e_ring.tsv", "addr", False),
+        ("v3_task_e_clap_regex.tsv", "addr", False),
+        ("v3_task_e_other.tsv", "addr", False),
+        ("v3_task_f1_hrest_2hop.tsv", "fde_start", True),
+        ("v3_task_f2_hrest_rest.tsv", "fde_start", True),
+    )
+    for v3_name, addr_col, is_off in v3_other_specs:
+        v3_path = fixtures_dir / v3_name
+        if not v3_path.is_file():
+            continue
+        _, v3_rows = read_tsv(v3_path)
+        counts[v3_name] = len(v3_rows)
+        for r in v3_rows:
+            gap_v = r.get("src_gap", "").strip()
+            pcls = r.get("proposed_cls", "").strip()
+            verdict_v = r.get("verdict", "").strip()
+            is_gap = bool(gap_v) and gap_v.lower() not in BENIGN_NONE and not (
+                verdict_v == "unknown" and gap_v == "needs_xplat_anchor_or_rodata_literal"
+            )
+            if is_gap or pcls == "real-missing":
+                addr = norm_addr(r[addr_col])
+                tcls = f"off-denom:{pcls or 'na:other'}" if is_off else (pcls or "na:other")
+                trig = f"src_gap={gap_v}" if is_gap else "proposed_cls=real-missing"
+                add_sig(
+                    TriggerSignal(
+                        key=addr,
+                        addr=addr,
+                        ledger=v3_name,
+                        trigger=trig,
+                        triage_cls=tcls,
+                        symbol=r.get("concrete_symbol", r.get("crate_family", "")).strip(),
+                        is_game_behavior_gap=True,
+                        is_na_surface=is_na_class(tcls),
+                        evidence_grade=r.get("evidence_grade", r.get("evidence_tier", "观测")).strip(),
+                    )
+                )
 
     return signals, counts
 
@@ -1069,7 +1155,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         open_src = sum(1 for r in reg_rows if r["status"] == "open-src-fix")
         open_led = sum(1 for r in reg_rows if r["status"] == "open-ledger-fix")
         open_plat = sum(1 for r in reg_rows if r["status"] == "open-platform-limited")
-        closed = sum(1 for r in reg_rows if r["status"] == "closed-in-3b9e203c")
+        closed = sum(1 for r in reg_rows if r["status"].startswith("closed"))
         na_g = sum(1 for r in reg_rows if r["na_suppress_guard"] == "true")
         print(
             f"OK v3_source_gap_audit: {len(reg_rows)} registry items verified across "

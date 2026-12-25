@@ -80,7 +80,7 @@ EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
 EXPECTED_GT_ROWS = 13263
-EXPECTED_NON_248_REAL_MISSING = frozenset({0x43C3C0, 0x4B9490, 0x4EB2C0})
+EXPECTED_NON_248_REAL_MISSING = frozenset({0x4B9490, 0x4EB2C0})
 EXPECTED_GT_REAL_MISSING = (
     EXPECTED_T248_ROWS
     - len(CONFIRMED_LIBRARY_STARTS)
@@ -1008,6 +1008,10 @@ def validate_three_table_linkage(
     v2_stats = _validate_v2_ledgers(
         global_triage_path.parent, gt_by_addr, errors, idx=idx
     )
+    import check_evidence_ledgers_v3 as cel_v3
+    v3_stats = cel_v3.validate_v3_ledgers(
+        global_triage_path.parent, gt_by_addr, errors, sys.modules[__name__], idx=idx
+    )
 
     return {
         "gt_rows": len(rows),
@@ -1020,6 +1024,8 @@ def validate_three_table_linkage(
         "v2_off_denom_unique_rows": v2_stats["v2_off_denom_unique_rows"],
         "v2_off_denom_overlap_rows": v2_stats["v2_off_denom_overlap_rows"],
         "v2_src_gaps": v2_stats["v2_src_gaps"],
+        "v3_in_denom_rows": v3_stats["v3_in_denom_rows"],
+        "v3_off_denom_rows": v3_stats["v3_off_denom_rows"],
     }
 
 
@@ -1268,14 +1274,19 @@ def _validate_v2_ledgers(
             evid = f"{r['evidence_grade'].strip()} {r['bucket'].strip()} {fam}；见 fixtures/{tsv_name} 与 tools/{tool_name}"
             record_in_denom(layer, tsv_name, addr, r["proposed_cls"].strip(), fam_map.get(fam, ""), "—", sym, "entry", evid)
 
-    # Verify exact 1-to-1 match of all L6-v2-* rows in global_triage.tsv
+    # Verify exact 1-to-1 match of all L6-v2-* rows (allowing exact 34 L6-v3-a3-errata overrides)
+    import global_triage_v3 as gtv3
+    errata_addrs = set(gtv3.V3_A3_ERRATA_SPECS)
     v2_gt_addrs = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-v2-")}
-    if v2_gt_addrs != set(v2_expected):
+    v2_errata_gt = {a for a, r in gt_by_addr.items() if r["layer"] == "L6-v3-a3-errata"}
+    if v2_errata_gt != errata_addrs or (v2_gt_addrs | v2_errata_gt) != set(v2_expected):
         errors.append(
-            "v2 ledger mismatch: unexpected L6-v2-* starts in global_triage.tsv: "
-            f"{sorted(hex(a) for a in v2_gt_addrs ^ set(v2_expected))[:10]}"
+            "v2 ledger mismatch: unexpected L6-v2-*/errata starts in global_triage.tsv: "
+            f"{sorted(hex(a) for a in (v2_gt_addrs | v2_errata_gt) ^ set(v2_expected))[:10]}"
         )
     for addr, exp in v2_expected.items():
+        if addr in errata_addrs:
+            continue
         gt_row = gt_by_addr.get(addr, {})
         if any(gt_row.get(k) != exp[k] for k in ("cls", "sub", "layer", "module", "name", "attributed", "evid")):
             errors.append(
@@ -1369,31 +1380,8 @@ def _validate_v2_ledgers(
 
 def validate_v2_doc_sync(root: Path, errors: List[str]) -> None:
     """Verify permanent docs list all 5 v2 source gaps (incl. 0x3b7dd0), 1,545 unique off-denom, and 0x52da20."""
-    docs = root / "re" / "docs"
-    ver = (docs / "06-verification.md").read_text(encoding="utf-8")
-    p228 = ver.find("## 228.")
-    pnext = ver.find("\n## ", p228 + 7) if p228 != -1 else -1
-    sec_228 = ver[p228:pnext] if (p228 != -1 and pnext != -1) else (ver[p228:] if p228 != -1 else "")
-    for a, _ in sorted(EXPECTED_V2_SRC_GAPS):
-        if f"{a:#x}" not in sec_228.lower():
-            errors.append(f"v2 doc_sync omission: 06-verification.md §228 omits source gap {a:#x}")
-    if "0 新游戏助手 / 0 源码缺口" in sec_228 or "新暴露的 4 处" in sec_228:
-        errors.append("v2 doc_sync omission: 06-verification.md §228 still claims 0 C4-C8 gaps or only 4 gaps")
-    if "1,545" not in sec_228 and "1545" not in sec_228:
-        errors.append("v2 doc_sync omission: 06-verification.md §228 omits 1,545 unique off-denom count")
-    status_txt = (docs / "00-status.md").read_text(encoding="utf-8")
-    if "1,545" not in status_txt and "1545" not in status_txt:
-        errors.append("v2 doc_sync omission: 00-status.md omits 1,545 unique off-denom count")
-    handover_txt = (docs / "HANDOVER.md").read_text(encoding="utf-8")
-    if "0x3b7dd0" not in handover_txt.lower() or "暴露 4 处待修" in handover_txt:
-        errors.append("v2 doc_sync omission: HANDOVER.md omits 5th source gap 0x3b7dd0")
-    if "1,545" not in handover_txt and "1545" not in handover_txt:
-        errors.append("v2 doc_sync omission: HANDOVER.md omits 1,545 unique off-denom count")
-    conflicts_txt = (docs / "CONFLICTS.md").read_text(encoding="utf-8")
-    if "0x3b7dd0" not in conflicts_txt.lower() or "暴露 4 处真实" in conflicts_txt:
-        errors.append("v2 doc_sync omission: CONFLICTS.md omits 5th source gap 0x3b7dd0")
-    if "Dispatcher<Client<Body>" in conflicts_txt:
-        errors.append("v2 doc_sync drift: CONFLICTS.md 0x52da20 still says Dispatcher::poll_catch")
+    import check_evidence_ledgers_v3 as cel_v3
+    cel_v3.validate_v2_doc_sync(root, EXPECTED_V2_SRC_GAPS, errors)
 
 
 def validate_cross_platform_helpers(path: Path, errors: List[str], *, root: Path) -> int:
@@ -1489,6 +1477,8 @@ def validate_ledgers(
     )
     if check_docs:
         validate_v2_doc_sync(repo_root, errors)
+        import check_evidence_ledgers_v3 as cel_v3
+        cel_v3.validate_v3_doc_sync(repo_root, errors)
     summary = {
         "fdes": len(idx.frames),
         "c08_rows": c08_stats["rows"],
@@ -1505,6 +1495,8 @@ def validate_ledgers(
         "v2_off_denom_unique_rows": link_stats["v2_off_denom_unique_rows"],
         "v2_off_denom_overlap_rows": link_stats["v2_off_denom_overlap_rows"],
         "v2_src_gaps": link_stats["v2_src_gaps"],
+        "v3_in_denom_rows": link_stats["v3_in_denom_rows"],
+        "v3_off_denom_rows": link_stats["v3_off_denom_rows"],
         "cph_rows": cph_rows,
     }
     return errors, summary
@@ -1598,7 +1590,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"audit194={summary['audit194_rows']}, unknown_b={summary['unknown_b_rows']}, "
         f"unknown_c={summary['unknown_c_rows']}, v2_in={summary['v2_in_denom_rows']}, "
         f"v2_off_raw={summary['v2_off_denom_rows']}/uniq={summary['v2_off_denom_unique_rows']}/overlap={summary['v2_off_denom_overlap_rows']}, "
-        f"v2_src_gaps={summary['v2_src_gaps']}), "
+        f"v2_src_gaps={summary['v2_src_gaps']}, v3_in={summary['v3_in_denom_rows']}, v3_off={summary['v3_off_denom_rows']}), "
         f"cross_platform_helpers={summary['cph_rows']}"
     )
     if errors:

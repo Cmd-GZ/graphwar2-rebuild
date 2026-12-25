@@ -6783,18 +6783,19 @@ python3 re/tools/check_status.py
 | `L6-v2-g13`（G1–G3） | [v2_task_g13_preclass.tsv](../fixtures/v2_task_g13_preclass.tsv) / `v2_task_g13_preclass.py` | 1,049 | **106** | 943 `verdict=preclass` 严禁入表 | 〔观测/推断〕>32 B 中小函数仅将 106 条独立实证 `verdict=resolved` 接入 `L6-v2-g13`；其余 943 条 `preclass`（`推断`）仅保留在独立台账供后续批次使用，0 条游戏函数。 |
 | `L6-v2-g46`（G4–G6） | [v2_task_g46_preclass.tsv](../fixtures/v2_task_g46_preclass.tsv) / `v2_task_g46_preclass.py` | 684 | **66** | 618 `verdict=preclass` 严禁入表 | 〔观测/推断〕>32 B 大函数仅将 66 条独立实证 `verdict=resolved`（45 `ring_crypto_asm` + 19 `String::write_char` + 2 `thread::Builder::spawn_unchecked_`）接入 `L6-v2-g46`；618 条 `preclass` 严禁入表，0 条游戏函数。 |
 
-3. **五组冻结分母外 `.text` FDE 独立台账（合计 `1,557` 条，与 13,263 Ghidra 起点严格零重叠，绝不混入 `global_triage.tsv`）**：
+3. **五组冻结分母外 `.text` FDE 独立台账（原始记录 `1,557` 条、去重唯一 `1,545` 个 [= 全量缺失 `.text` FDE `13,426 - 11,881`]，跨表重叠 `12` 个均落在 `F ∩ H` [0 语义冲突；其中 5 条在 H 侧仍留弱预分类 `preclass/推断`、以 F 侧 `resolved/观测` 为准]，最终去重有效裁决 `223` `resolved` + `1,322` `preclass` = `1,545`，详见 [v3_task_a2_offdenom_overlap.tsv](../fixtures/v3_task_a2_offdenom_overlap.tsv)；与 13,263 Ghidra 起点严格零重叠，绝不混入 `global_triage.tsv`）**：
    - `v2_task_c1_intersect.tsv`（**6** 条：C1 交集 FDE，全 `resolved`：`4 na:other + 2 na:std-mono`，0 漏检游戏行为）；
    - `v2_task_c23_parents.tsv` 分母外子集（**19** 条：`in_ghidra_13263=false` 父 FDE，全 `resolved`）；
-   - `v2_task_c48_offdenom.tsv`（**177** 条：C4–C8 独立分母外 FDE，0 新游戏助手 / 0 源码缺口）；
-   - `v2_task_f_c5missed.tsv`（**21** 条：补扫修复原 C5 扫描器遗漏的 RIP-LEA 与 vtable 槽引用 FDE，全为 `std::fmt`/库代码，0 源码缺口）；
+   - `v2_task_c48_offdenom.tsv`（**177** 条：C4–C8 独立分母外 FDE，0 新独立游戏助手 [`is_new_game_helper=false` 177/177]，但暴露 **1 处真实源码缺口**：`0x3b7dd0` 内联 `GraphwarBackend::drop` 缺口，见下方第 4 项）；
+   - `v2_task_f_c5missed.tsv`（**21** 条：补扫修复原 C5 扫描器遗漏的 RIP-LEA 与 vtable 槽引用 FDE，含 20 条 `std::fmt`/库代码 + 1 条已实现游戏闭包 `0x3dcb90` [`GraphwarPlayScreenControl::new::{closure#2}` 2-way ICF]，0 源码缺口）；
    - `v2_task_h_missing_fdes.tsv`（**1,334** 条：`H_rest` 剩余分母外 FDE，7 `resolved` + 1,327 `preclass`，0 漏检游戏行为）。
 
-4. **新暴露的 4 处真实 `src/*.rs` 缺口与台账勘误（保留诚实记录，不越界修改 `src/`）**：
+4. **新暴露的 5 处真实 `src/*.rs` 缺口与台账勘误（保留诚实记录，不越界修改 `src/`）**：
    - **`0x4eb2c0`（`EffectDrawer::clear_state`，`逐位`，D1/D2）**：Linux 2.0.60 独立 388 B 方法，由 `GraphwarPlane::clear_state`（`0x4bdf71`）调用；当前 `src/graphwar_plane.rs:706` 内联重建 `runtime.groups`，`src/effect_drawer.rs` 尚缺独立 `EffectDrawer::clear_state(&mut self)` 方法边界，且 `re/fixtures/cross_platform_helpers.tsv:36` 将其误标为 `historical-standalone`（与 Linux 2.0.60 真机实证冲突，待后续源码与台账同步修正）。
    - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）；`src/backtracer.rs` 尚缺对应信号处理器。
    - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：`src/graphwar_crash_reporter.rs` 已存在对应实现，但生产启动/退出路径尚未完成接线。
    - **`0x438830`（`GraphwarGameServer::start::{closure#0}`，`观测`，B4）**：地址本身为 `std::sys::backtrace::__rust_begin_short_backtrace` 跳板（已改判 `na:std-mono/spec-std` 避免与 `GraphwarGameServer::start` 双计），但比对暴露 `src/graphwar_game_server.rs` 线程启动闭包存在行为细节差异待后续对齐。
+   - **`0x3b7dd0`（`core::ptr::drop_in_place<RcInner<RefCell<GraphwarBackend>>>` 内联 `GraphwarBackend::drop`，`观测`，C4–C8 分母外；同见在分母 `L6-media` `0x525f60` `Rc::drop_slow`）**：本身属于编译器 drop glue（`is_new_game_helper=false`），但内联了原版 `<GraphwarBackend as Drop>::drop`：`0x3b7de9` 判 `client` 非空后经 GOT `0x9ba958` 调 `0x516370`（`GraphwarGameClient::disconnect`），`0x3b7e00` 判 `server` 非空（niche `!= 4`）后直调 `0x44f750`（`GraphwarGameServer::stop`），随后按声明序析构 9 字段（`function_text → room_name → server → client → replay → lan_broadcaster → broker → player_config → subscriptions`），LSDA `0x96540` 令 `disconnect`/`stop` 异常均落 `0x3b7ff6` 清理全部 9 字段并 `_Unwind_Resume`（`0x94b340`），清理期二次 panic 走 `0x9254ab` 中止；Android 2.0.60（`0x3ad7f4`）、macOS x86_64（`0x117a00`/`0x83740`）、macOS arm64（`0x15bc88`/`0x345c8`）与 Windows x64 2.0.60（RVA `0x1da1a0`/`0x141f10` → `0x1305b0`/`0x170070`）五端一致。当前 `src/graphwar_backend.rs:616-625` 仅在 `not(feature = "player-build")` 下清理 dev 诊断表，**`player-build` 下完全无 `Drop` 实现**，且双配置均遗漏 `client.disconnect()` 与 `server.stop()`。
 
 5. **收官后的 `global_triage.tsv`（冻结分母 `13,263` / `527` 均不变）**：
    - `implemented = 556`（`426 F1 + 127 entry:no-loc + 2 entry:split-loc + 1 closure:recovered`）
@@ -6815,5 +6816,48 @@ done
 "$P" -O re/tools/global_triage.py --denom-outside --check-ledger
 "$P" -O re/tools/check_evidence_ledgers.py --check
 PYTHONPATH=re/tools "$P" -O -m unittest test_denom_owners test_global_triage test_check_evidence_ledgers test_audit194_negative test_hashmap_order_scene
+python3 -O re/tools/check_status.py
+```
+
+## 229. Campaign v3 验收加固、源码缺口蓝图与剩余未知全量审计
+
+〔逐位/观测〕在 [§228](#228-campaign-v2-全库审计调用图修复与-c-08-收口) 基线（`3b9e203c`：`unknown = 1,739`、`real-missing = 3`、`L6-v2-* = 970`）之上，Campaign v3 完成 Task A–G 共 21 个并行工作流并全部通过跨模型独立对抗复审（R1a/R1b、R2、R3、R4、R5）与 `python -O` 零 `ast.Assert` 校验。本轮严守边界：零改动 `src/`、`client/`、冻结分母（`13,263` / `527`）、历史 `triage_248_audit.tsv` 与 12 份冻结 `v2_task_*.{tsv,py}` 验证器。
+
+### 229.1 Task A & B：v2 验收加固、34 条勘误、`0x43c3c0` 结案与 5 处源码缺口蓝图
+
+- **A1/A2/A4**：[check_evidence_ledgers.py](../tools/check_evidence_ledgers.py) 与 [check_evidence_ledgers_v3.py](../tools/check_evidence_ledgers_v3.py) 新增全表 `src_gap` 防漏闸、有界 `--check-docs` 同步与全局跨表 `seen_off` 修复，证实 v2 分母外原始 `1,557` 行 = 去重唯一 **`1,545`** 个缺失 `.text` FDE（`F ∩ H` 12 条重叠 0 冲突、5 条 H 弱 `preclass` 由 F 升格，去重有效 `223 resolved + 1,322 preclass`，见 [v3_task_a2_offdenom_overlap.tsv](../fixtures/v3_task_a2_offdenom_overlap.tsv)），并补证 Windows 2.0.60 PE `0x1da1a0`/`0x141f10` 令 `0x3b7dd0` 五端全达 `观测`。可复用扫描器 [v3_cross_ledger_scan.py](../tools/v3_cross_ledger_scan.py) 在基线检出 155 条 `candidate-only`（含阳性对照 `0x43c3c0`）；合入 `L6-v3-*` 后 137 条已传播，[v3_task_a4_unpropagated.tsv](../fixtures/v3_task_a4_unpropagated.tsv) 余 18 条 `candidate-only`（仍内置 `0x43c3c0` 实时阳性对照）。
+- **A3（970 条反向审计与 `L6-v3-a3-errata`）**：[v3_task_a3_970_audit.tsv](../fixtures/v3_task_a3_970_audit.tsv) / [v3_task_a_audit.py](../tools/v3_task_a_audit.py) 检出 106 项缺陷（`34` critical `defect_wrong_symbol`、`10` `defect_overclaim_icf_or_vtable`、`15` `defect_formatting_or_sub`、`47` `defect_certainty_label`，并修复 `CONFLICTS.md:18` `0x52da20` 漂移）。保留冻结 v2 台账不变，由 [global_triage_v3.py](../tools/global_triage_v3.py) 通过 **`L6-v3-a3-errata`（34 条）**直接纠正全部 34 条二进制证伪项：`.dynsym #134` `0x4dc6d0`（`__cxa_thread_atexit_impl`）、颠倒回调 `0x436010`/`0x436020`、`0x537da0` `Cursor::read_line`、14 条 ZST `std::io::Empty`、2 条 `Cursor::is_read_vectored`、`0x9302a0` `libm::sqrtf`、`0x930b20`/`0x9492c0` `libc++abi`、`0x94b530`/`0x94b540` `libunwind::_Unwind_{SetGR,GetIP}`、3 条 `UnwindCursor` 虚表串读（`0x94bb60`/`0x94be40`/`0x94be50`）与 6 条 `reqwest/src/connect.rs` 虚表项。
+- **B1（`0x43c3c0` → `L6-v3-b1`，`real-missing: 3 → 2`）**：[v3_task_b1_43c3c0.tsv](../fixtures/v3_task_b1_43c3c0.tsv) / `v3_task_b1_43c3c0.py` 实证 `0x43c3c0`（175 B / 55 指令）为 `drop_in_place<std::io::error::Error>`（`na:other/drop-glue`，与 `0x45f160`/`0x4da5d0` `160/175 B` 同体、14/14 Linux 引用、0 游戏 ICF），启发式 `real-missing` 清零。
+- **B2–B6 源码修复蓝图**：[v3_gap_b2_effect_drawer.tsv](../fixtures/v3_gap_b2_effect_drawer.tsv)（`0x4eb2c0`，证实 `cross_platform_helpers.tsv:36` 为全表唯一误标）、[v3_gap_b3_signal_handler.tsv](../fixtures/v3_gap_b3_signal_handler.tsv)（`0x4b9490` Linux-only `SIGUSR1`/`SIGUSR2`）、[v3_gap_b4_crash_reporter.tsv](../fixtures/v3_gap_b4_crash_reporter.tsv)（`0x438220` 生产接线 + 检出 `Cargo.toml:45` Windows `native-tls` vs 五端 `rustls`）、[v3_gap_b5_game_server.tsv](../fixtures/v3_gap_b5_game_server.tsv)（`0x438830`/`0x4500c0`，新发现 `B5-04..B5-06` 三处差异含 `start` 遗漏清零 `cached_port`）与 [v3_gap_b6_backend_drop.tsv](../fixtures/v3_gap_b6_backend_drop.tsv)（`0x3b7dd0` 五端 `Drop` 与 LSDA 路径，0 `Drop` 于 client/server）。
+
+### 229.2 Task C / D / E / F：1,739 条 `unknown` 与分母外 `H_rest` 审计（0 新增漏检游戏方法）
+
+| 层 / 工作组 | 台账（`-O` 校验器同名 `.py`） | 目标 | 入表 `L6-v3-*` | 余量 / 分母外 | 核心实证结论（证据等级） |
+|---|---|---:|---:|---:|---|
+| `L6-v3-b1` / `a3-errata` | [v3_task_b1_43c3c0.tsv](../fixtures/v3_task_b1_43c3c0.tsv) / [v3_task_a3_970_audit.tsv](../fixtures/v3_task_a3_970_audit.tsv) | 35 | **35** | 0（取代 34 `L6-v2`） | 〔观测〕`0x43c3c0` 结案 + 34 条 v2 关键误标二进制勘误。 |
+| `L6-v3-c134` / `c2` / `d` | [v3_task_c134_splits_sort_gu.tsv](../fixtures/v3_task_c134_splits_sort_gu.tsv) / [v3_task_c2_reexposed.tsv](../fixtures/v3_task_c2_reexposed.tsv) / [v3_task_d_short14.tsv](../fixtures/v3_task_d_short14.tsv) | 204 | **204** | 0 | 〔观测〕C1 27 条 `dup:ghidra-split`；C3 `0x45e5d0` `reqwest::Response` drop；C4 13 `G-U` 纠正 4/13 `L4-prop` 误判；C2 149 条纠正 48/149 `L4-prop` 误判；D 14 条短函数全解。 |
+| `L6-v3-e-{openh264,cppabi,ruststd,gdext}` | `v3_task_e_{openh264,cppabi,ruststd,gdext}.tsv` | 1,106 | **1,106** | 0 | 〔逐位/观测〕OpenH264 439（推翻 8）、C++ABI/Unwind 261（推翻 128；2 `libm` Unicorn `逐位`）、Rust std 336（推翻 81；0 游戏 `Drop`）、GDExt 70（推翻 25）。 |
+| `L6-v3-e-{net,ring,clap,other}` | `v3_task_e_{net,ring,clap_regex,other}.tsv` | 442 | **321** | **121 `unknown`** | 〔观测/推断/未知〕Net 89 入表 + **118 诚实保留 `unknown`**；Ring 73 全解；Clap/Regex 123 入表 + **3 `unknown`**；Other 36（4 条原 `unattributed` 全解）。 |
+| 分母外 **F1 / F2** | [v3_task_f1_hrest_2hop.tsv](../fixtures/v3_task_f1_hrest_2hop.tsv) / [v3_task_f2_hrest_rest.tsv](../fixtures/v3_task_f2_hrest_rest.tsv) | 1,322 | — | 1,322 分母外 | 〔观测/推断〕F1 90/90 `resolved`（2 内联音频 `Drop` 已对齐源码，21 `Manager` 0 `Drop`）；F2 `358 resolved + 874 preclass`，0 `src_gap`，`F1∪F2∪(F∩H) == H_rest(1,334)`。 |
+
+### 229.3 Task G 与收官台账（`13,263` / `527` 分母不变）
+
+- **G1–G3**：[v3_task_g1_holdout.tsv](../fixtures/v3_task_g1_holdout.tsv)（`N=1,524` 留出验证证实 `L5` `12.08%` / `L4` `31.84%` 偏差，并定位 `apply_region_prior` `0x5186c0` 优先级缺陷）；[v3_task_g2_match_bench.tsv](../fixtures/v3_task_g2_match_bench.tsv)（`N=13,007` 单趟 `detail=True` 0% 漂移，`N_rec` Linux↔Win `92.2%` / Linux↔macOS `88.1%`，x86_64↔arm64 `off_J=0.566` / `imm_J=0.360`）；[v3_source_gaps.tsv](../fixtures/v3_source_gaps.tsv) / [v3_source_gap_audit.py](../tools/v3_source_gap_audit.py) 全量扫描 28 张台账，沿 5 正交轴跟踪 11 项（`5 open-src-fix` [`SG-01..SG-05`，含 `na_suppress_guard=true` 保护 `0x3b7dd0` 与 `0x438830`]、`0 open-ledger-fix`、`3 open-platform-limited`、`3 closed` 含 `SG-06` `0x43c3c0`），双向校验活体 `src/*.rs`。
+- **收官统计（`0` 级联变化、`0` 新增 `unknown`）**：`implemented = 556`、`real-missing = 2`（`0x4eb2c0`、`0x4b9490`）、`na:std-mono = 2,593`、`na:gdext-glue = 1,630`、`na:other = 8,361`、`unknown = 121`（`E_net 118 + E_clap 3`）；`L6-v2-*` 保留 `936` + `L6-v3-*` 共 **`1,666`**（`1,632` 新增 + `34` `L6-v3-a3-errata`）。
+
+```bash
+P=.reference/venv/bin/python
+for s in v3_task_a_audit v3_cross_ledger_scan v3_task_b1_43c3c0 v3_gap_b2_effect_drawer \
+         v3_gap_b3_signal_handler v3_gap_b4_crash_reporter v3_gap_b5_game_server v3_gap_b6_backend_drop \
+         v3_task_c134_splits_sort_gu v3_task_c2_reexposed v3_task_d_short14 \
+         v3_task_e_openh264 v3_task_e_cppabi v3_task_e_ruststd v3_task_e_gdext \
+         v3_task_e_net v3_task_e_ring v3_task_e_clap_regex v3_task_e_other \
+         v3_task_f1_hrest_2hop v3_task_f2_hrest_rest v3_task_g1_callgraph_bias v3_task_g2_disasm_match v3_source_gap_audit
+do
+    "$P" -O "re/tools/$s.py" --check
+done
+"$P" -O re/tools/check_evidence_ledgers.py --check --check-docs
+"$P" -O re/tools/v3_task_a_audit.py --check --check-docs
+PYTHONPATH=re/tools "$P" -O -m unittest test_denom_owners test_global_triage test_check_evidence_ledgers test_v3_source_gap_audit test_audit194_negative test_hashmap_order_scene
 python3 -O re/tools/check_status.py
 ```

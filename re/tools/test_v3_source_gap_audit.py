@@ -398,17 +398,25 @@ class TestV3SourceGapAudit(unittest.TestCase):
     def test_negative_sg06_entry_attributed_and_symbol_drift_fails(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             fx, reg = copy_sandbox(Path(td))
-            mutate_tsv_cell(reg, "gap_id", "SG-06", "entry_attributed", "true")
-            with self.assertRaises(sga.GapAuditError) as ctx:
-                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
-            self.assertIn("entry_attributed", str(ctx.exception))
-
-        with tempfile.TemporaryDirectory() as td:
-            fx, reg = copy_sandbox(Path(td))
             mutate_tsv_cell(reg, "gap_id", "SG-06", "concrete_symbol", "bogus::FakeSymbol")
             with self.assertRaises(sga.GapAuditError) as ctx:
                 sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
             self.assertIn("concrete_symbol drift", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(fx / "global_triage.tsv", "addr", "0x43c3c0", "cls", "real-missing")
+            mutate_tsv_cell(fx / "global_triage.tsv", "addr", "0x43c3c0", "layer", "L4-prop")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("SG-06", str(ctx.exception))
+
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            mutate_tsv_cell(fx / "v3_task_f1_hrest_2hop.tsv", "fde_start", "0x43cc10", "src_gap", "injected-v3-f1-gap")
+            with self.assertRaises(sga.GapAuditError) as ctx:
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            self.assertIn("0x43cc10", str(ctx.exception))
 
     def test_negative_cross_platform_helpers_missing_rebuild_status_fails(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -443,7 +451,7 @@ class TestV3SourceGapAudit(unittest.TestCase):
                     (root / "re" / "docs").mkdir(parents=True, exist_ok=True)
                     (root / "re" / "scaffold").mkdir(parents=True, exist_ok=True)
                     (root / "src").mkdir(parents=True, exist_ok=True)
-                    for fname in ("cross_platform_helpers.tsv", "global_triage.tsv"):
+                    for fname in ("cross_platform_helpers.tsv", "global_triage.tsv", "v3_task_b1_43c3c0.tsv"):
                         shutil.copy2(FIXTURES_DIR / fname, root / "re" / "fixtures" / fname)
                     shutil.copy2(REPO_ROOT / "re" / "docs" / "CONFLICTS.md", root / "re" / "docs" / "CONFLICTS.md")
                     shutil.copy2(

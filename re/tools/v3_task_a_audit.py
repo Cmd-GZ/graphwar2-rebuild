@@ -674,10 +674,25 @@ def build_a3_970_audit_rows(
     dynsyms = _load_dynsym_funcs(idx.so_path)
     conflicts_txt = (repo_root / "re" / "docs" / "CONFLICTS.md").read_text(encoding="utf-8")
 
-    # Load global_triage.tsv L6-v2-* rows
+    # Load global_triage.tsv L6-v2-* rows (plus the exact 34 L6-v3-a3-errata remediated rows)
+    import global_triage_v3 as gtv3
     _, gt_rows = cel.read_tsv_rows(fixtures_dir / "global_triage.tsv")
-    gt_v2 = {int(r["addr"], 16): r for _, r in gt_rows if r["layer"].startswith("L6-v2-")}
-    require(len(gt_v2) == 970, f"A3: expected 970 L6-v2-* rows in global_triage.tsv, got {len(gt_v2)}")
+    gt_v2 = {
+        int(r["addr"], 16): r
+        for _, r in gt_rows
+        if r["layer"].startswith("L6-v2-") or r["layer"] == "L6-v3-a3-errata"
+    }
+    require(len(gt_v2) == 970, f"A3: expected 970 L6-v2-*/errata rows in global_triage.tsv, got {len(gt_v2)}")
+    v2_fn_to_layer = {
+        "v2_task_b_review.tsv": "L6-v2-task-b",
+        "v2_task_c23_parents.tsv": "L6-v2-c23",
+        "v2_task_d12_calls.tsv": "L6-v2-d12",
+        "v2_task_d34_calls_lea.tsv": "L6-v2-d34",
+        "v2_task_e13_short.tsv": "L6-v2-e13",
+        "v2_task_e2_short.tsv": "L6-v2-e2",
+        "v2_task_g13_preclass.tsv": "L6-v2-g13",
+        "v2_task_g46_preclass.tsv": "L6-v2-g46",
+    }
 
     # Load source rows from all 8 in-denominator v2 TSVs
     src_by_addr: Dict[int, Tuple[str, Dict[str, str]]] = {}
@@ -789,12 +804,26 @@ def build_a3_970_audit_rows(
     for a in sorted(gt_v2):
         gr = gt_v2[a]
         src_fn, sr = src_by_addr[a]
-        layer = gr["layer"]
-        cls = gr["cls"]
-        sub = gr["sub"]
-        mod = gr["module"]
-        attr = gr["attributed"]
-        name = gr["name"]
+        if gr["layer"] == "L6-v3-a3-errata":
+            require(a in gtv3.V3_A3_ERRATA_SPECS, f"A3: unauthorized L6-v3-a3-errata at {a:#x}")
+            e_cls, e_sub, e_sym = gtv3.V3_A3_ERRATA_SPECS[a]
+            require(
+                gr["cls"] == e_cls and gr["sub"] == e_sub and gr["name"] == e_sym,
+                f"A3: L6-v3-a3-errata mismatch at {a:#x}: got ({gr['cls']},{gr['sub']},{gr['name']})",
+            )
+            layer = v2_fn_to_layer[src_fn]
+            cls = (sr.get("proposed_cls") or sr.get("cls") or "").strip()
+            sub = (sr.get("proposed_sub") or sr.get("sub") or "").strip()
+            mod = "—"
+            attr = "entry"
+            name = sr.get("concrete_symbol", "").strip()
+        else:
+            layer = gr["layer"]
+            cls = gr["cls"]
+            sub = gr["sub"]
+            mod = gr["module"]
+            attr = gr["attributed"]
+            name = gr["name"]
 
         # ELF FDE bound check
         real_end = idx.frames.get(a)
@@ -1038,6 +1067,8 @@ def build_a3_970_audit_rows(
             if risk != "clean":
                 flags.append("doc_drift_conflicts_md")
                 notes.append("binary+Windows 0x18024c500 confirm hyper::Connection::into_parts, but CONFLICTS.md:18 still says Dispatcher::poll_catch")
+            else:
+                notes.append("binary+Windows 0x18024c500 confirm hyper::Connection::into_parts; CONFLICTS.md synced")
         # 10. Honest bounded/family/partial/closed-icf classifications (explicitly tracked, not defects)
         elif layer == "L6-v2-g13":
             risk = "info"

@@ -1487,6 +1487,8 @@ def observed_entries(ctx, starts, cov):
     out.update(v2_e2_entries(starts, cov, out))
     out.update(v2_g13_entries(starts, cov, out))
     out.update(v2_g46_entries(starts, cov, out))
+    import global_triage_v3
+    out.update(global_triage_v3.v3_entries(ROOT, starts, cov, out, T93_MANUAL_NA))
     return out
 
 
@@ -2888,6 +2890,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-unknown-b-{core,std,weak} 为 121 条跨台账/弱证据未知地址审计，见 fixtures/unknown_b_*.tsv 与 docs/06-verification.md §227。\n")
         fh.write("# L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。\n")
         fh.write("# L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。\n")
+        fh.write("# L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
                  % sum(r["layer"] == MANUAL_LAYER for r in rows))
@@ -4955,6 +4958,10 @@ def cmd_write_diff(old_path, path=None):
                 "L6-v2-g46": "v2_task_g46_preclass.tsv",
             }
             tsv = v2_map.get(n["layer"], "v2_task_*.tsv")
+            add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-v3-"):
+            import global_triage_v3
+            tsv = global_triage_v3.V3_LAYER_TSV_MAP.get(n["layer"], "v3_task_*.tsv")
             add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
         elif n["layer"].startswith("L6-"):
             add("entry", a, n["evid"], "fixtures/global_triage_entries.tsv")

@@ -1,5 +1,5 @@
 # Campaign v3 Task A3: Structural and high-risk deep audit of all 970 Campaign v2 L6-v2-* formal verdicts.
-# Total=970 | defects=106 (wrong_symbol=34, overclaim_icf_or_vtable=10, formatting_or_sub=15, certainty_label=47) | doc_drift_only=1, ok_honest_bounded=346, ok_verified=517.
+# Total=970 | defects=106 (wrong_symbol=34, overclaim_icf_or_vtable=10, formatting_or_sub=15, certainty_label=47) | doc_drift_only=0, ok_honest_bounded=346, ok_verified=518.
 # All 12 v2_task_*.py verifiers verified 0 ast.Assert nodes (python -O safe).
 addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evidence_grade	fde_bound_ok	binding_ok	dynsym_export	risk_level	audit_flags	audit_verdict	audit_detail
 0x39f260	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
@@ -303,7 +303,7 @@ addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evi
 0x52b400	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x52b430	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:http-body-util	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
 0x52b5a0	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
-0x52da20	L6-v2-task-b	v2_task_b_review.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	medium	doc_drift_conflicts_md	ok_doc_drift_only	binary+Windows 0x18024c500 confirm hyper::Connection::into_parts, but CONFLICTS.md:18 still says Dispatcher::poll_catch
+0x52da20	L6-v2-task-b	v2_task_b_review.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	binary+Windows 0x18024c500 confirm hyper::Connection::into_parts; CONFLICTS.md synced
 0x52dc70	L6-v2-e2	v2_task_e2_short.tsv	na:std-mono	spec-any-type-id	—	entry	high	观测	true	true	-	clean	none	ok_verified	-
 0x52fb80	L6-v2-task-b	v2_task_b_review.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x5302a0	L6-v2-e2	v2_task_e2_short.tsv	na:other	third-party	—	entry	high	观测	true	true	-	clean	none	ok_verified	-

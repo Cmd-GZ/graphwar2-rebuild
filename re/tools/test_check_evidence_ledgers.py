@@ -54,6 +54,21 @@ LEDGER_FILES = (
     "v2_task_g46_preclass.tsv",
     "v2_task_h_missing_fdes.tsv",
     "v3_task_a2_offdenom_overlap.tsv",
+    "v3_task_a3_970_audit.tsv",
+    "v3_task_b1_43c3c0.tsv",
+    "v3_task_c134_splits_sort_gu.tsv",
+    "v3_task_c2_reexposed.tsv",
+    "v3_task_d_short14.tsv",
+    "v3_task_e_openh264.tsv",
+    "v3_task_e_cppabi.tsv",
+    "v3_task_e_ruststd.tsv",
+    "v3_task_e_gdext.tsv",
+    "v3_task_e_net.tsv",
+    "v3_task_e_ring.tsv",
+    "v3_task_e_clap_regex.tsv",
+    "v3_task_e_other.tsv",
+    "v3_task_f1_hrest_2hop.tsv",
+    "v3_task_f2_hrest_rest.tsv",
 )
 
 
@@ -110,7 +125,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["c08_rows"], 261)
         self.assertEqual(summary["t248_rows"], 248)
         self.assertEqual(summary["gte_rows"], 132)
-        self.assertEqual(summary["gt_real_missing"], 3)
+        self.assertEqual(summary["gt_real_missing"], 2)
         self.assertEqual(summary["audit194_rows"], 194)
         self.assertEqual(summary["unknown_b_rows"], 115)
         self.assertEqual(summary["unknown_c_rows"], 264)
@@ -119,6 +134,8 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["v2_off_denom_unique_rows"], 1545)
         self.assertEqual(summary["v2_off_denom_overlap_rows"], 12)
         self.assertEqual(summary["v2_src_gaps"], 5)
+        self.assertEqual(summary["v3_in_denom_rows"], 1666)
+        self.assertEqual(summary["v3_off_denom_rows"], 1322)
         self.assertEqual(summary["cph_rows"], 24)
 
     def test_helper_locations_must_point_to_the_named_source(self) -> None:
@@ -230,7 +247,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x37f7f0", "layer", "L-none")
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x47e180", "cls", "real-missing")
             errors, summary = cel.validate_ledgers(fx, self.elf_index)
-            self.assertEqual(summary["gt_real_missing"], 4)
+            self.assertEqual(summary["gt_real_missing"], 3)
             self.assertTrue(any("missing_in_gt=['0x37f7f0']" in e for e in errors), errors)
             self.assertTrue(any("library addresses still" in e for e in errors), errors)
 
@@ -300,7 +317,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             mutate_tsv_row(path, "addr", "0x3c0030", "name", cel.ARG_COLLECTORS[0x3BFB50])
             mutate_tsv_row(path, "addr", "0x3bfb50", "name", cel.ARG_COLLECTORS[0x3C0030])
             errors, summary = cel.validate_ledgers(fx, self.elf_index)
-            self.assertEqual(summary["gt_real_missing"], 3)
+            self.assertEqual(summary["gt_real_missing"], 2)
             for addr in cel.ARG_COLLECTORS:
                 self.assertTrue(any(f"startup collector at {addr:#x}" in e for e in errors), errors)
 
@@ -677,13 +694,12 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
             self.assertTrue(any("v2 src_gap registry stale" in e and "0x3b7dd0" in e for e in errors), errors)
 
-        # 5d. validate_v2_doc_sync rejects current pre-integrator docs (missing 0x3b7dd0 / 1,545 / 0x52da20 fix),
+        # 5d. validate_v2_doc_sync passes on synced live REPO_ROOT docs,
         #     rejects §228 omission masked by a later §229 section or missing 00-status.md 1,545,
         #     and passes when all four permanent docs are synced.
         doc_errs: list[str] = []
         cel.validate_v2_doc_sync(REPO_ROOT, doc_errs)
-        self.assertTrue(any("0x3b7dd0" in e for e in doc_errs), doc_errs)
-        self.assertTrue(any("00-status.md" in e and "1,545" in e for e in doc_errs), doc_errs)
+        self.assertEqual(doc_errs, [], f"synced REPO_ROOT docs should pass validate_v2_doc_sync, got {doc_errs}")
         with tempfile.TemporaryDirectory() as tmp:
             docs_dir = Path(tmp) / "re" / "docs"
             docs_dir.mkdir(parents=True)
@@ -710,6 +726,39 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             ok_errs: list[str] = []
             cel.validate_v2_doc_sync(Path(tmp), ok_errs)
             self.assertEqual(ok_errs, [], f"fixed docs should pass validate_v2_doc_sync, got {ok_errs}")
+
+    def test_v3_ledger_tamper_unknown_leakage_errata_and_offdenom_rejected(self) -> None:
+        """Campaign v3 negative tests: tampering L6-v3-b1, leaking one of the 121 remaining
+        unknown rows, forging an unauthorized L6-v3-a3-errata override, or leaking an
+        in-denominator address into F1/F2 MUST be rejected."""
+        # 1. Tamper L6-v3-b1 (0x43c3c0) cls in global_triage.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x43c3c0", "cls", "na:std-mono")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("L6-v3-b1 entry at 0x43c3c0" in e for e in errors), errors)
+
+        # 2. Leak one of the 3 E_clap unknown rows (0x860020) into L6-v3-e-clap
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x860020", "cls", "na:other")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x860020", "layer", "L6-v3-e-clap")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("v3 unknown leakage" in e and "0x860020" in e for e in errors), errors)
+
+        # 3. Forge an unauthorized L6-v3-a3-errata override on a non-errata L6-v2 row (0x39f260)
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x39f260", "layer", "L6-v3-a3-errata")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("0x39f260" in e for e in errors), errors)
+
+        # 4. Leak an in-denominator Ghidra address into off-denom v3_task_f1_hrest_2hop.tsv
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = copy_ledgers(Path(tmp))
+            mutate_tsv_row(fx / "v3_task_f1_hrest_2hop.tsv", "fde_start", "0x43cc10", "fde_start", "0x3a22f0")
+            errors, _ = cel.validate_ledgers(fx, self.elf_index)
+            self.assertTrue(any("v3 off-denom leakage" in e and "0x3a22f0" in e for e in errors), errors)
 
 
 if __name__ == "__main__":

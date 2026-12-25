@@ -398,6 +398,9 @@ def verify_candidates(
     disk_rows: List[Dict[str, str]],
     live_rows: List[Dict[str, str]],
     targets: Dict[int, Dict[str, str]],
+    *,
+    root: Optional[Path] = None,
+    gt: Optional[Dict[int, Dict[str, str]]] = None,
 ) -> None:
     require(len(disk_rows) == len(live_rows), f"row count mismatch: disk={len(disk_rows)} vs live={len(live_rows)}")
     seen: Set[int] = set()
@@ -417,13 +420,35 @@ def verify_candidates(
             f"{r['addr']}: invalid signal_tier {r['signal_tier']!r}",
         )
 
-    # Positive control: 0x43c3c0 MUST be caught as tier1 with audit194_g4_dropmutex provenance
-    require(POSITIVE_CONTROL_ADDR in by_addr, f"positive control {POSITIVE_CONTROL_ADDR:#x} NOT caught!")
-    ctrl = by_addr[POSITIVE_CONTROL_ADDR]
-    require(ctrl["gt_cls"] == "real-missing" and ctrl["gt_layer"] == "L4-prop", f"unexpected 0x43c3c0 gt status: {ctrl}")
-    require(ctrl["signal_tier"] == "tier1_verifier_or_oracle", f"0x43c3c0 expected tier1, got {ctrl['signal_tier']}")
-    require(POSITIVE_CONTROL_TOOL in ctrl["tool_sources"], f"0x43c3c0 missing {POSITIVE_CONTROL_TOOL}")
-    require(POSITIVE_CONTROL_FIXTURE in ctrl["fixture_sources"], f"0x43c3c0 missing {POSITIVE_CONTROL_FIXTURE}")
+    # Positive control: 0x43c3c0.
+    # Pre-v3 (still unpropagated in targets): must be in by_addr as tier1.
+    # Post-v3 (propagated to L6-v3-b1 na:other/drop-glue): must NOT be in by_addr,
+    # AND live scan_repository(root, simulated_unpropagated_0x43c3c0) must still catch it!
+    if POSITIVE_CONTROL_ADDR in targets:
+        require(POSITIVE_CONTROL_ADDR in by_addr, f"positive control {POSITIVE_CONTROL_ADDR:#x} NOT caught!")
+        ctrl = by_addr[POSITIVE_CONTROL_ADDR]
+        require(ctrl["gt_cls"] == "real-missing" and ctrl["gt_layer"] == "L4-prop", f"unexpected 0x43c3c0 gt status: {ctrl}")
+        require(ctrl["signal_tier"] == "tier1_verifier_or_oracle", f"0x43c3c0 expected tier1, got {ctrl['signal_tier']}")
+        require(POSITIVE_CONTROL_TOOL in ctrl["tool_sources"], f"0x43c3c0 missing {POSITIVE_CONTROL_TOOL}")
+        require(POSITIVE_CONTROL_FIXTURE in ctrl["fixture_sources"], f"0x43c3c0 missing {POSITIVE_CONTROL_FIXTURE}")
+    else:
+        require(POSITIVE_CONTROL_ADDR not in by_addr, f"propagated {POSITIVE_CONTROL_ADDR:#x} leaked into candidates")
+        if gt is not None:
+            gt_ctrl = gt.get(POSITIVE_CONTROL_ADDR, {})
+            require(
+                gt_ctrl.get("cls") == "na:other" and gt_ctrl.get("layer") == "L6-v3-b1",
+                f"expected 0x43c3c0 propagated to L6-v3-b1 na:other, got {gt_ctrl}",
+            )
+        if root is not None:
+            sim_targets = {
+                POSITIVE_CONTROL_ADDR: {"cls": "real-missing", "sub": "prop:game", "layer": "L4-prop", "size_fde": "0xaf"}
+            }
+            sim_rows = scan_repository(root, sim_targets)
+            require(len(sim_rows) == 1, f"live positive control 0x43c3c0 failed: got {len(sim_rows)} rows")
+            ctrl = sim_rows[0]
+            require(ctrl["signal_tier"] == "tier1_verifier_or_oracle", f"0x43c3c0 expected tier1, got {ctrl['signal_tier']}")
+            require(POSITIVE_CONTROL_TOOL in ctrl["tool_sources"], f"0x43c3c0 missing {POSITIVE_CONTROL_TOOL}")
+            require(POSITIVE_CONTROL_FIXTURE in ctrl["fixture_sources"], f"0x43c3c0 missing {POSITIVE_CONTROL_FIXTURE}")
 
     # Negative cross-platform collision & range-end boundary controls
     require(
@@ -448,11 +473,14 @@ def run_negative_tests(live_rows: List[Dict[str, str]], targets: Dict[int, Dict[
             return
         raise ScanError(f"negative test {name!r} unexpectedly passed!")
 
-    # 1. Removing positive control 0x43c3c0 must fail
-    must_fail(
-        "drop_positive_control_0x43c3c0",
-        [dict(r) for r in live_rows if int(r["addr"], 16) != POSITIVE_CONTROL_ADDR],
-    )
+    # 1. Dropping a candidate row (or positive control 0x43c3c0 when present) must fail
+    if POSITIVE_CONTROL_ADDR in targets:
+        must_fail(
+            "drop_positive_control_0x43c3c0",
+            [dict(r) for r in live_rows if int(r["addr"], 16) != POSITIVE_CONTROL_ADDR],
+        )
+    else:
+        must_fail("drop_first_candidate_row", [dict(r) for r in live_rows[1:]])
     # 2. Promoting candidate-only to resolved must fail
     m2 = [dict(r) for r in live_rows]
     m2[0]["adjudication_status"] = "resolved"
@@ -485,7 +513,11 @@ def run_negative_tests(live_rows: List[Dict[str, str]], targets: Dict[int, Dict[
             "0x3a22f0\t0x3b89a0\t0x50adf0\tFDE=0x50ad70..0x50adf0\n",
             encoding="utf-8",
         )
-        syn_rows = scan_repository(tr, targets)
+        syn_targets = dict(targets)
+        syn_targets[POSITIVE_CONTROL_ADDR] = {
+            "cls": "real-missing", "sub": "prop:game", "layer": "L4-prop", "size_fde": "0xaf"
+        }
+        syn_rows = scan_repository(tr, syn_targets)
         syn_addrs = {int(r["addr"], 16) for r in syn_rows}
         require(syn_addrs == {POSITIVE_CONTROL_ADDR}, f"Neg 5 scan_repository filter mismatch: got {[hex(a) for a in sorted(syn_addrs)]}")
         require(syn_rows[0]["adjudication_status"] == "candidate-only", "Neg 5 synthetic row must be candidate-only")
@@ -515,7 +547,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     if args.check:
         disk_rows = read_tsv(out_path)
-        verify_candidates(disk_rows, live_rows, targets)
+        verify_candidates(disk_rows, live_rows, targets, root=root, gt=gt)
         neg_n = run_negative_tests(live_rows, targets)
         by_tier = collections.Counter(r["signal_tier"] for r in disk_rows)
         print(
