@@ -1,0 +1,208 @@
+addr	bucket	fde_size	v2_preclass_family	verdict	proposed_cls	evidence_grade	resolution_scope	verified_family	preclass_overturned	game_proximity	concrete_symbol	proof_channel	binary_evidence	src_gap
+0x50ab80	G4	285	http_net_tls	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_to_end	P2_xplat_vtable_mac	vt=std:0x955b60[4/9];sz=32;al=8;mac_n=1	-
+0x50aca0	G3	193	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_vectored	P2_xplat_vtable_mac	vt=std:0x955b60[2/9];sz=32;al=8;mac_n=1	-
+0x50adf0	G3	237	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_to_string	P2_xplat_vtable_mac	vt=std:0x955b60[5/9];sz=32;al=8;mac_n=1	-
+0x50aee0	G2	86	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read	P2_xplat_vtable_mac	vt=std:0x955b60[1/9];sz=32;al=8;mac_n=1	-
+0x50af40	G2	99	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_buf	P2_xplat_vtable_mac	vt=std:0x955b60[7/9];sz=32;al=8;mac_n=1	-
+0x5287c0	G4	330	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=7	needs_xplat_anchor_or_rodata_literal
+0x528910	G3	226	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=5	needs_xplat_anchor_or_rodata_literal
+0x528a00	G4	313	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=8	needs_xplat_anchor_or_rodata_literal
+0x528b40	G3	211	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=5	needs_xplat_anchor_or_rodata_literal
+0x529150	G2	122	tokio_mio_async_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	core::ptr::drop_glue::<tokio::sync::oneshot::Sender<core::result::Result<(), reqwest::error::Error>>>	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x5291d0	G3	184	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=-;out_1h=tokio;vts=0;in_deg=1;out_deg=5	needs_xplat_anchor_or_rodata_literal
+0x5294e0	G3	167	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=tokio;out_1h=-;vts=0;in_deg=1;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x52b920	G3	174	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=hyper;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x530430	G3	131	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	none	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x5304c0	G3	131	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	none	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x530550	G3	131	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	none	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x5327e0	G3	138	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=hyper-util;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x533140	G2	113	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x5331c0	G3	137	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x533250	G2	115	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x5332d0	G2	115	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x533350	G5	538	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=5	needs_xplat_anchor_or_rodata_literal
+0x533570	G6	1424	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=9	needs_xplat_anchor_or_rodata_literal
+0x533b00	G4	428	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=5	needs_xplat_anchor_or_rodata_literal
+0x5340e0	G1	57	rustls_webpki_tls	unknown	unknown	未知	-	rustls_webpki_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x534120	G2	96	rustls_webpki_tls	unknown	unknown	未知	-	rustls_webpki_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x534240	G2	74	rustls_webpki_tls	unknown	unknown	未知	-	rustls_webpki_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x534290	G4	327	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x5343e0	G1	57	rustls_webpki_tls	unknown	unknown	未知	-	rustls_webpki_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x534420	G2	69	rustls_webpki_tls	unknown	unknown	未知	-	rustls_webpki_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x534470	G1	57	rustls_webpki_tls	unknown	unknown	未知	-	rustls_webpki_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x534570	G3	189	rustls_webpki_tls	unknown	unknown	未知	-	rustls_webpki_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x534790	G4	323	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x536dc0	G1	37	tokio_mio_async_net	resolved	na:other	观测	family-only	rustls_webpki_tls	yes	none	<tokio_rustls::common::SyncReadAdapter<hyper_util::rt::tokio::TokioIo<hyper_<...>	P2_xplat_vtable_mac	vt=std:0x963358[5/9];sz=16;al=8;mac_n=2	-
+0x536df0	G1	37	tokio_mio_async_net	resolved	na:other	观测	family-only	rustls_webpki_tls	yes	none	<tokio_rustls::common::SyncReadAdapter<hyper_util::rt::tokio::TokioIo<hyper_<...>	P2_xplat_vtable_mac	vt=std:0x9633b0[5/9];sz=16;al=8;mac_n=2	-
+0x539460	G3	156	tokio_mio_async_net	unknown	unknown	未知	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x539560	G2	102	tokio_mio_async_net	resolved	na:std-mono	观测	closed-icf	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_exact	P3_lin_fp_clone	clone_of=P2;nofp_fp=87826e5104cfedaf;nins=35	-
+0x5395d0	G4	285	tokio_async	resolved	na:std-mono	观测	closed-icf	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_to_end	P3_lin_fp_clone	clone_of=P2;nofp_fp=2474ef15e3c67ac3;nins=80	-
+0x5396f0	G3	193	tokio_mio_async_net	resolved	na:std-mono	观测	closed-icf	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_vectored	P3_lin_fp_clone	clone_of=P2;nofp_fp=c3745b0369ea549e;nins=59	-
+0x5397c0	G2	128	tokio_mio_async_net	resolved	na:std-mono	观测	closed-icf	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_buf_exact	P3_lin_fp_clone	clone_of=P2;nofp_fp=444c5bb4af16f81d;nins=43	-
+0x539840	G3	237	tokio_mio_async_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_to_string	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x539930	G2	86	tokio_mio_async_net	resolved	na:std-mono	观测	closed-icf	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read	P3_lin_fp_clone	clone_of=P2;nofp_fp=ae0945ac44e22a26;nins=30	-
+0x539990	G2	99	tokio_mio_async_net	resolved	na:std-mono	观测	closed-icf	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_buf	P3_lin_fp_clone	clone_of=P2;nofp_fp=4f6ae2d4be399c2b;nins=34	-
+0x539a20	G1	33	tokio_mio_async_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::BufRead>::fill_buf	P1_xplat_fp_mac	nofp_fp=d51232090bde1171;nins=10;lin_n=1;mac_n=1	-
+0x539b70	G2	127	rustls_webpki_tls	resolved	na:other	观测	family-only	rustls_webpki_tls	no	none	<tokio_rustls::common::SyncWriteAdapter<hyper_util::rt::tokio::TokioIo<hyper_<...>	P2_xplat_vtable_mac	vt=std:0x9632a0[2/8];sz=16;al=8;mac_n=2	-
+0x539bf0	G1	52	rustls_webpki_tls	resolved	na:other	观测	family-only	rustls_webpki_tls	no	none	<tokio_rustls::common::SyncWriteAdapter<hyper_util::rt::tokio::TokioIo<hyper_<...>	P2_xplat_vtable_mac	vt=std:0x963308[2/8];sz=16;al=8;mac_n=2	-
+0x539d40	G2	74	rustls_webpki_tls	resolved	na:other	观测	family-only	rustls_webpki_tls	no	none	<tokio_rustls::common::SyncWriteAdapter<hyper_util::rt::tokio::TokioIo<hyper_<...>	P2_xplat_vtable_mac	vt=std:0x9632a0[1/8];sz=16;al=8;mac_n=2	-
+0x539d90	G1	52	rustls_webpki_tls	resolved	na:other	观测	family-only	rustls_webpki_tls	no	none	<tokio_rustls::common::SyncWriteAdapter<hyper_util::rt::tokio::TokioIo<hyper_<...>	P2_xplat_vtable_mac	vt=std:0x963308[1/8];sz=16;al=8;mac_n=2	-
+0x53b040	G2	102	http_reqwest_hyper_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<&(http::uri::scheme::Scheme, http::uri::authority::Authority) as core::fmt::Debug>::fmt	P5_xplat_graph_mac	anchored_cues=6;mac_n=1	-
+0x53b2d0	G1	61	http_reqwest_hyper_net	resolved	na:std-mono	观测	family-only	std_mono	yes	none	core::ptr::drop_glue<...>	P5_xplat_graph_mac	anchored_cues=2;mac_n=2	-
+0x53b310	G3	185	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=http;out_1h=-;vts=0;in_deg=2;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x53b5f0	G1	54	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=http;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x53bcd0	G1	36	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x53f5f0	G2	102	http_reqwest_hyper_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<(http::uri::scheme::Scheme, http::uri::authority::Authority) as core::fmt::Debug>::fmt	P5_xplat_graph_mac	anchored_cues=5;mac_n=1	-
+0x590f10	G5	663	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	none	-	none	in_1h=reqwest;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x591580	G4	343	http_net_tls	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	<reqwest::error::Error as core::fmt::Display>::fmt	P4_rodata_exact	rodata_slices=builder error|error decoding response body	-
+0x5928f0	G2	112	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=hyper-util;vts=1;in_deg=0;out_deg=7	needs_xplat_anchor_or_rodata_literal
+0x592ba0	G1	41	http_reqwest_hyper_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<std::thread::id::ThreadId as core::fmt::Debug>::fmt	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x592c00	G3	163	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=alloc,futures-channel,hyper-util;out_1h=-;vts=0;in_deg=1;out_deg=6	needs_xplat_anchor_or_rodata_literal
+0x592ea0	G1	35	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x592fa0	G1	59	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x596b90	G4	304	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x597100	G3	211	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x5977a0	G4	266	http_net_tls	resolved	na:std-mono	观测	family-only	std_mono	yes	2-hop	<alloc::sync::Arc<...>	P5_xplat_graph_mac	anchored_cues=4;mac_n=2	-
+0x597b90	G2	106	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=http;out_1h=-;vts=0;in_deg=7;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x598250	G3	174	http_reqwest_hyper_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<alloc::sync::Arc<tokio::sync::oneshot::Inner<core::result::Result<http::response::Response<hyper::body::incoming::Incoming>, hyper::client::dispatch::TrySendError<http::request::Request<reqwest::async_impl::body::Body>>>>>>::drop_slow	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x598610	G3	186	tokio_mio_async_net	resolved	na:std-mono	观测	family-only	std_mono	yes	2-hop	<alloc::sync::Arc<...>	P5_xplat_graph_mac	anchored_cues=2;mac_n=2	-
+0x598790	G3	162	http_reqwest_hyper_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<alloc::sync::Arc<tokio::sync::oneshot::Inner<core::result::Result<reqwest::async_impl::response::Response, reqwest::error::Error>>>>::drop_slow	P5_xplat_graph_mac	anchored_cues=9;mac_n=1	-
+0x598840	G2	125	http_reqwest_hyper_net	resolved	na:std-mono	观测	family-only	std_mono	yes	2-hop	<alloc::sync<...>	P5_xplat_graph_mac	anchored_cues=2;mac_n=2	-
+0x599210	G4	377	http_net_tls	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	2-hop	<reqwest::async_impl::decoder::Decoder as http_body::Body>::poll_frame	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x599ab0	G1	36	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=http;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x59ae90	G2	107	tokio_mio_async_net	unknown	unknown	未知	-	tokio_mio_async_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x59af10	G2	90	tokio_mio_async_net	unknown	unknown	未知	-	tokio_mio_async_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x59af70	G2	107	tokio_mio_async_net	unknown	unknown	未知	-	tokio_mio_async_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x59afe0	G3	182	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x59d0d0	G3	156	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x59da90	G2	72	rustls_webpki_tls	unknown	unknown	推断	-	rustls_webpki_tls	no	none	-	none	in_1h=-;out_1h=tokio-rustls;vts=2;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x59e780	G4	440	http_net_tls	resolved	na:other	观测	closed-icf	bytes_alloc_collections	yes	none	<bytes::fmt::BytesRef as core::fmt::Debug>::fmt	P4_rodata_exact	"rodata_literal=b""\n\r\t\0"	-
+0x59e940	G2	126	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x670120	G4	330	tokio_async	unknown	unknown	未知	-	tokio_async	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=6	needs_xplat_anchor_or_rodata_literal
+0x670270	G1	48	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	none	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x670380	G2	86	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x670730	G3	186	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=futures-channel;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x670810	G5	628	tokio_async	resolved	na:other	观测	unique	tokio_mio_async_net	no	2-hop	tokio::runtime::blocking::pool::spawn_blocking::<<hyper_util::client::legacy::connect::dns::GaiResolver as tower_service::Service<hyper_util::client::legacy::connect::dns::Name>>::call::{closure#0}, core::result::Result<hyper_util::client::legacy::connect::dns::SocketAddrs, core::io::error::Error>>	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x670af0	G4	318	tokio_async	unknown	unknown	推断	-	tokio_async	no	2-hop	-	none	in_1h=-;out_1h=tokio;vts=0;in_deg=5;out_deg=7	needs_xplat_anchor_or_rodata_literal
+0x670c30	G2	117	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=hyper-util;out_1h=-;vts=0;in_deg=1;out_deg=7	needs_xplat_anchor_or_rodata_literal
+0x670f40	G2	65	tokio_mio_async_net	resolved	na:std-mono	观测	family-only	std_mono	yes	2-hop	core::ptr::drop_glue::<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<...>	P2_xplat_vtable_mac	vt=std:0x971230[0/2];sz=16;al=8;mac_n=2	-
+0x6710a0	G3	186	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=futures-channel;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x671170	G2	65	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=futures-channel;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x671840	G2	85	tokio_mio_async_net	unknown	unknown	推断	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=tokio;out_1h=std;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6719c0	G2	67	tokio_mio_async_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<std::sys::thread_local::native::lazy::Storage<tracing_core::dispatcher::State, ()>>::get_or_init_slow::<tracing_core::dispatcher::CURRENT_STATE::__rust_std_internal_init_fn>	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x671a10	G1	63	tokio_mio_async_net	unknown	unknown	未知	-	tokio_mio_async_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x671cc0	G1	38	http_reqwest_hyper_net	resolved	na:other	观测	unique	tracing_log_diag	yes	none	<tracing_core::event::Event>::dispatch	P5_xplat_graph_mac	anchored_cues=22;mac_n=1	-
+0x671f20	G2	71	tokio_mio_async_net	unknown	unknown	推断	-	tracing_log_diag	yes	none	-	none	in_1h=tracing-core;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6723a0	G1	33	tokio_mio_async_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	core::ptr::drop_glue::<std::sync::poison::PoisonError<std::sync::poison::rwlock::RwLockReadGuard<alloc::vec::Vec<tracing_core::dispatcher::Registrar>>>>	P2_xplat_vtable_mac	vt=std:0x971370[0/2];sz=16;al=8;mac_n=1	-
+0x672590	G2	125	tokio_mio_async_net	unknown	unknown	推断	-	tracing_log_diag	yes	2-hop	-	none	in_1h=tracing-core;out_1h=std;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x67260d	G1	55	tokio_mio_async_net	unknown	unknown	推断	-	tracing_log_diag	yes	none	-	none	in_1h=tracing-core;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x672670	G1	39	tokio_mio_async_net	unknown	unknown	未知	-	tokio_mio_async_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6730b0	G3	226	http_reqwest_hyper_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	<hyper::proto::h1::role::FastWrite as core::fmt::Write>::write_char	P2_xplat_vtable_mac	vt=std:0x9716d8[2/4];sz=8;al=8;mac_n=1	-
+0x673660	G3	217	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=http,hyper;out_1h=-;vts=0;in_deg=1;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x6750b0	G2	103	http_reqwest_hyper_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	<hyper::proto::h1::role::FastWrite as core::fmt::Write>::write_str	P2_xplat_vtable_mac	vt=std:0x9716d8[1/4];sz=8;al=8;mac_n=1	-
+0x6785a0	G4	471	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=2;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x67ba90	G3	182	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x67cf70	G4	479	http_net_tls	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	hyper::headers::connection_keep_alive	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x67df60	G5	646	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=6	needs_xplat_anchor_or_rodata_literal
+0x67e1f0	G4	359	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=6	needs_xplat_anchor_or_rodata_literal
+0x67ecc0	G4	278	http_net_tls	resolved	na:other	观测	family-only	http_reqwest_hyper_net	no	2-hop	<hyper::proto::h1::conn<...>	P5_xplat_graph_mac	anchored_cues=2;mac_n=4	-
+0x67ede0	G3	208	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=hyper;out_1h=-;vts=0;in_deg=1;out_deg=6	needs_xplat_anchor_or_rodata_literal
+0x67eeb0	G4	347	tokio_async	unknown	unknown	未知	-	tokio_async	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=3;out_deg=4	needs_xplat_anchor_or_rodata_literal
+0x67f310	G2	97	tokio_mio_async_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	yes	none	<hyper::proto::h1::encode::Kind as core::fmt::Debug>::fmt	P4_rodata_exact	rodata_variants=Chunked|Length|KeepAlive|Closed	-
+0x67f380	G3	191	http_reqwest_hyper_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	<hyper::proto::h1::conn::Writing as core::fmt::Debug>::fmt	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x67f440	G2	99	tokio_mio_async_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	yes	none	<hyper::proto::h1::encode::Encoder as core::fmt::Debug>::fmt	P4_rodata_exact	rodata_fields=Encoder|kind|is_last	-
+0x67f620	G2	100	http_reqwest_hyper_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<alloc::raw_vec::RawVec<http::header::map::Bucket<http::header::value::HeaderValue>>>::grow_one	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x67f690	G2	100	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=bytes,http,hyper;out_1h=-;vts=0;in_deg=3;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x67f700	G2	100	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=bytes,http,hyper;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x67f920	G2	110	http_reqwest_hyper_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	<hyper::proto::h1::io::ReadStrategy>::record	P1_xplat_fp_mac	nofp_fp=3b3789d99043a283;nins=33;lin_n=1;mac_n=1	-
+0x67fa00	G4	471	tokio_async	unknown	unknown	未知	-	tokio_async	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x67fcc0	G4	290	tokio_async	unknown	unknown	未知	-	tokio_async	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=4	needs_xplat_anchor_or_rodata_literal
+0x6a4b60	G4	436	http_net_tls	resolved	na:other	观测	unique	url_encoding_net	yes	none	<&str as url::parser::Pattern>::split_prefix	P5_xplat_graph_mac	anchored_cues=3;mac_n=1	-
+0x6a50b0	G3	130	http_reqwest_hyper_net	resolved	na:other	观测	unique	url_encoding_net	yes	none	<url::parser::SchemeType as core::convert::From<&alloc::string::String>>::from	P1_xplat_fp_mac	nofp_fp=bf0348d7ced73037;nins=41;lin_n=1;mac_n=1	-
+0x6a78d0	G4	325	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	none	-	none	in_1h=url;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6a7bd6	G1	51	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=url;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6a7e70	G2	100	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=url;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6ab430	G2	118	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=idna;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6abe80	G2	100	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=idna;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6b1e00	G3	233	http_reqwest_hyper_net	resolved	na:other	观测	unique	url_encoding_net	yes	2-hop	<percent_encoding::PercentDecode>::decode_utf8	P5_xplat_graph_mac	anchored_cues=3;mac_n=1	-
+0x6b1ef0	G3	175	http_reqwest_hyper_net	resolved	na:other	观测	unique	url_encoding_net	yes	2-hop	<percent_encoding::PercentDecode>::decode_utf8_lossy	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x6b1fa0	G2	127	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x6b2020	G2	111	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=percent-encoding;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6b2330	G4	493	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=hyper-util;out_1h=-;vts=0;in_deg=4;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x6b2c70	G1	37	http_reqwest_hyper_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	<http::uri::Uri>::port	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x6b2f40	G4	291	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=hyper-util;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6b3170	G4	429	http_net_tls	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	2-hop	<http::uri::path::PathAndQuery>::from_shared	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x6b3320	G3	233	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=http,hyper-util,reqwest;out_1h=-;vts=0;in_deg=2;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6b43f0	G3	144	http_reqwest_hyper_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::str::iter::SplitInternal<char>>::next_back	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x6b4480	G4	288	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b4790	G4	363	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	none	-	none	in_1h=http;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b4aa0	G1	36	http_reqwest_hyper_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	<http::uri::authority::Authority>::port_u16	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x6b4af0	G2	113	http_reqwest_hyper_net	resolved	na:other	观测	unique	http_reqwest_hyper_net	no	none	<http::uri::authority::Authority as core::cmp::PartialEq>::eq	P1_xplat_fp_mac	nofp_fp=ea035f83920ac614;nins=31;lin_n=1;mac_n=1	-
+0x6b4b70	G4	358	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	none	-	none	in_1h=reqwest,url;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6b4d10	G2	108	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=bytes,http,hyper;out_1h=-;vts=0;in_deg=3;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b5120	G6	10896	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	none	-	none	in_1h=bytes;out_1h=-;vts=0;in_deg=2;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b7bb0	G4	337	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=http;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6b7d70	G2	92	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=0;in_deg=3;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6b7dd0	G2	72	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=http,hyper,reqwest,url;out_1h=-;vts=0;in_deg=4;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b7e50	G3	206	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=core,http,reqwest,url;out_1h=-;vts=0;in_deg=2;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b7f20	G3	199	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=core,http,reqwest,url;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b7ff0	G2	90	http_reqwest_hyper_net	unknown	unknown	未知	-	http_reqwest_hyper_net	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b81d0	G2	112	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	none	-	none	in_1h=bytes,http,hyper;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b8700	G4	288	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	none	-	none	in_1h=http;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6b8c20	G4	440	http_net_tls	resolved	na:other	观测	closed-icf	bytes_alloc_collections	yes	none	<bytes::fmt::BytesRef as core::fmt::Debug>::fmt	P4_rodata_exact	"rodata_literal=b""\n\r\t\0"	-
+0x6b8fa0	G3	136	http_reqwest_hyper_net	unknown	unknown	推断	-	http_reqwest_hyper_net	no	2-hop	-	none	in_1h=-;out_1h=-;vts=9;in_deg=0;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x6b9630	G3	148	http_reqwest_hyper_net	resolved	na:other	观测	unique	bytes_alloc_collections	yes	2-hop	<bytes::bytes::Bytes>::copy_from_slice	P5_xplat_graph_mac	anchored_cues=9;mac_n=1	-
+0x6b9a40	G3	255	http_reqwest_hyper_net	resolved	na:other	观测	unique	bytes_alloc_collections	yes	2-hop	<bytes::bytes::Bytes as core::convert::From<alloc::vec::Vec<u8>>>::from	P5_xplat_graph_mac	anchored_cues=7;mac_n=1	-
+0x6b9c00	G4	324	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=4	needs_xplat_anchor_or_rodata_literal
+0x6ba2e0	G3	176	http_reqwest_hyper_net	resolved	na:other	观测	family-only	bytes_alloc_collections	yes	2-hop	<bytes::bytes_mut::BytesMut as core<...>	P5_xplat_graph_mac	anchored_cues=2;mac_n=2	-
+0x6ba390	G2	97	http_reqwest_hyper_net	resolved	na:other	观测	unique	bytes_alloc_collections	yes	2-hop	<bytes::bytes_mut::BytesMut as core::ops::drop::Drop>::drop	P5_xplat_graph_mac	anchored_cues=12;mac_n=1	-
+0x6ba570	G4	304	http_net_tls	resolved	na:std-mono	观测	unique	std_mono	yes	none	<[u8]>::eq_ignore_ascii_case_simple	P1_xplat_fp_mac	nofp_fp=8ff42259728e5a7d;nins=99;lin_n=1;mac_n=1	-
+0x6ba720	G5	946	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	none	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6bae40	G3	172	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=std,tiny_http;out_1h=-;vts=0;in_deg=2;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6bc920	G3	129	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=2;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6bdca0	G6	1627	http_net_tls	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<std::sync::mpmc::list::Channel<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>::recv	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x6be300	G6	2735	http_net_tls	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<std::sync::mpmc::list::Channel<()>>::recv	P5_xplat_graph_mac	anchored_cues=5;mac_n=1	-
+0x6d0bb0	G2	109	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x6d11a0	G1	37	tiny_http_net	resolved	na:other	观测	unique	tiny_http_net	no	none	<tiny_http::util::fused_reader::FusedReader<tiny_http::util::equal_reader::EqualReader<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>> as std::io::Read>::read_to_string	P2_xplat_vtable_mac	vt=std:0x974d48[5/10];sz=96;al=8;mac_n=1	-
+0x6d11d0	G1	37	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	none	-	none	in_1h=-;out_1h=-;vts=1;in_deg=0;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6d2660	G4	306	http_net_tls	resolved	na:other	观测	unique	tiny_http_net	no	2-hop	<tiny_http::util::equal_reader::EqualReader<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>> as core::ops::drop::Drop>::drop	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x6d27a0	G4	351	http_net_tls	resolved	na:other	观测	unique	tiny_http_net	no	2-hop	<tiny_http::util::equal_reader::EqualReader<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>>::new	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x6d3f60	G4	318	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=tiny_http;out_1h=std;vts=0;in_deg=11;out_deg=9	needs_xplat_anchor_or_rodata_literal
+0x6d54e0	G2	65	tiny_http_net	resolved	na:std-mono	观测	family-only	std_mono	yes	2-hop	core::ptr::drop_glue<...>	P2_xplat_vtable_mac	vt=std:0x975858[2/3];sz=8;al=8;mac_n=3	-
+0x6d5bb0	G2	100	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<alloc::raw_vec::RawVec<tiny_http::common::Header>>::grow_one	P5_xplat_graph_mac	anchored_cues=3;mac_n=1	-
+0x6d5e20	G3	162	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x6d5f60	G3	146	tiny_http_net	resolved	na:other	观测	unique	tiny_http_net	no	2-hop	<tiny_http::util::refined_tcp_stream::RefinedTcpStream as core::ops::drop::Drop>::drop	P5_xplat_graph_mac	anchored_cues=7;mac_n=1	-
+0x6d6140	G4	270	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=tiny_http;out_1h=std;vts=0;in_deg=1;out_deg=8	needs_xplat_anchor_or_rodata_literal
+0x6d72a0	G2	100	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=4	needs_xplat_anchor_or_rodata_literal
+0x6d76f0	G1	49	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6da240	G3	166	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<alloc::sync::Arc<tiny_http::util::messages_queue::MessagesQueue<tiny_http::Message>>>::drop_slow	P5_xplat_graph_mac	anchored_cues=4;mac_n=1	-
+0x6da450	G4	278	http_net_tls	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<alloc::sync::Arc<tiny_http::util::task_pool::Sharing>>::drop_slow	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
+0x6da570	G1	33	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=std,tiny_http;out_1h=-;vts=0;in_deg=6;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6dae20	G4	382	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	none	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=0	needs_xplat_anchor_or_rodata_literal
+0x6db2c0	G4	440	http_net_tls	resolved	na:other	观测	unique	tiny_http_net	no	2-hop	<tiny_http::common::Header as core::str::traits::FromStr>::from_str	P5_xplat_graph_mac	anchored_cues=3;mac_n=1	-
+0x6db480	G4	366	http_net_tls	unknown	unknown	未知	-	http_net_tls	no	none	-	none	in_1h=-;out_1h=-;vts=0;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6dbc00	G2	113	tiny_http_net	resolved	na:other	观测	unique	tiny_http_net	no	2-hop	<tiny_http::common::HeaderField>::equiv	P1_xplat_fp_mac	nofp_fp=e86ee6b79a3d64c1;nins=31;lin_n=1;mac_n=1	-
+0x6dbde0	G4	422	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=std,tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=3	needs_xplat_anchor_or_rodata_literal
+0x6dbf90	G3	237	tiny_http_net	resolved	na:std-mono	观测	family-only	std_mono	yes	2-hop	std::sys::net::connection::each_addr::<...>	P4_rodata_exact	rodata_slice=could not resolve to any addresses	-
+0x6dcbc0	G4	409	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=tiny_http;vts=0;in_deg=0;out_deg=9	needs_xplat_anchor_or_rodata_literal
+0x6dcd60	G4	409	http_net_tls	unknown	unknown	推断	-	http_net_tls	no	2-hop	-	none	in_1h=-;out_1h=tiny_http;vts=1;in_deg=0;out_deg=9	needs_xplat_anchor_or_rodata_literal
+0x6dd800	G2	90	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=2;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6dd920	G2	65	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	2-hop	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x6de260	G3	152	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	none	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6de300	G3	159	tiny_http_net	unknown	unknown	推断	-	tiny_http_net	no	none	-	none	in_1h=tiny_http;out_1h=-;vts=0;in_deg=1;out_deg=1	needs_xplat_anchor_or_rodata_literal
+0x6df420	G4	304	http_net_tls	resolved	na:other	观测	family-only	tiny_http_net	no	2-hop	<chunked_transfer::decoder::Decoder<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>>::read_<...>	P5_xplat_graph_mac	anchored_cues=2;mac_n=2	-
+0x6df550	G4	304	http_net_tls	resolved	na:other	观测	family-only	tiny_http_net	no	2-hop	<chunked_transfer::decoder::Decoder<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>>::read_<...>	P5_xplat_graph_mac	anchored_cues=2;mac_n=2	-
+0x6df840	G2	102	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_exact	P2_xplat_vtable_mac	vt=std:0x9751d8[6/9];sz=32;al=8;mac_n=1	-
+0x6df8b0	G4	285	http_net_tls	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_to_end	P2_xplat_vtable_mac	vt=std:0x9751d8[4/9];sz=32;al=8;mac_n=1	-
+0x6df9d0	G3	193	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_vectored	P2_xplat_vtable_mac	vt=std:0x9751d8[2/9];sz=32;al=8;mac_n=1	-
+0x6dfaa0	G2	128	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_buf_exact	P2_xplat_vtable_mac	vt=std:0x9751d8[8/9];sz=32;al=8;mac_n=1	-
+0x6dfb20	G3	237	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	2-hop	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_to_string	P2_xplat_vtable_mac	vt=std:0x9751d8[5/9];sz=32;al=8;mac_n=1	-
+0x6dfc10	G2	86	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read	P2_xplat_vtable_mac	vt=std:0x9751d8[1/9];sz=32;al=8;mac_n=1	-
+0x6dfc70	G2	99	tiny_http_net	resolved	na:std-mono	观测	unique	std_mono	yes	none	<core::io::cursor::Cursor<alloc::vec::Vec<u8>> as std::io::Read>::read_buf	P2_xplat_vtable_mac	vt=std:0x9751d8[7/9];sz=32;al=8;mac_n=1	-
+0x818f30	G2	113	neli_netlink	unknown	unknown	推断	-	neli_netlink	no	none	-	none	in_1h=neli;out_1h=-;vts=0;in_deg=0;out_deg=2	needs_xplat_anchor_or_rodata_literal
+0x81ee90	G6	1216	neli_netlink	resolved	na:other	观测	closed-icf	neli_netlink	no	none	<neli::consts::rtnl::Rtm as core::fmt::Debug>::fmt	P4_rodata_exact	rodata_variants=Newlink|Dellink|UnrecognizedConst	-
+0x81f500	G3	166	neli_netlink	resolved	na:other	观测	family-only	neli_netlink	no	none	<neli::nl::NlPayload<_, _> as core::fmt::Debug>::fmt	P4_rodata_exact	rodata_variants=Ack|Err|Payload|Empty	-
+0x81f5b0	G3	166	neli_netlink	resolved	na:other	观测	family-only	neli_netlink	no	none	<neli::nl::NlPayload<_, _> as core::fmt::Debug>::fmt	P4_rodata_exact	rodata_variants=Ack|Err|Payload|Empty	-
+0x81f6f0	G3	166	neli_netlink	resolved	na:other	观测	family-only	neli_netlink	no	none	<neli::nl::NlPayload<_, _> as core::fmt::Debug>::fmt	P4_rodata_exact	rodata_variants=Ack|Err|Payload|Empty	-
+0x81fcc0	G6	1216	neli_netlink	resolved	na:other	观测	closed-icf	neli_netlink	no	none	<neli::consts::rtnl::Rtm as core::fmt::Debug>::fmt	P4_rodata_exact	rodata_variants=Newlink|Dellink|UnrecognizedConst	-
+0x8300a0	G2	73	http_reqwest_hyper_net	resolved	na:other	观测	unique	tracing_log_diag	yes	none	log::__private_api::enabled	P5_xplat_graph_mac	anchored_cues=2;mac_n=1	-
