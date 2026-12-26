@@ -44,10 +44,14 @@ impl ReplayStorage for Capture {
         (!io.fail).then_some(())
     }
 
-    fn store_and_close(&self, _: (), data: &[u8]) {
+    fn store(&self, _: &mut (), data: Vec<u8>) {
         let mut io = self.0.borrow_mut();
-        io.ops.push("store_and_close");
-        io.bytes = Some(data.to_owned());
+        io.ops.push("store");
+        io.bytes = Some(data);
+    }
+
+    fn close(&self, _: &mut ()) {
+        self.0.borrow_mut().ops.push("close");
     }
 }
 
@@ -167,7 +171,7 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
         let ops: &[&str] = match row.open_failed {
             None => &[],
             Some(true) => &["mkdir", "clock", "open"],
-            Some(false) => &["mkdir", "clock", "open", "store_and_close"],
+            Some(false) => &["mkdir", "clock", "open", "store", "close"],
         };
         assert_eq!(io.ops, ops);
         assert_eq!(io.bytes.as_ref().map(Vec::len), row.compressed);

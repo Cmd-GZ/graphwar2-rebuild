@@ -114,7 +114,9 @@ func check_rows(scene: Node, home: String) -> bool:
 	return true
 
 func check(scene: Node) -> bool:
+	print("FIRST_SCAN_BEGIN")
 	scene.replay_update()
+	print("FIRST_SCAN_END")
 	if not scene.replay_control_mounted() or scene.replay_pending_count() != 0:
 		return false
 	if DirAccess.dir_exists_absolute(REPLAYS) or scene.replay_entry_count() != 0:

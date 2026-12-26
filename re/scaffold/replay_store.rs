@@ -12,7 +12,8 @@ pub trait ReplayStorage {
             .as_secs()
     }
     fn open_write(&self, path: &str) -> Option<Self::File>;
-    fn store_and_close(&self, file: Self::File, bytes: &[u8]);
+    fn store(&self, file: &mut Self::File, bytes: Vec<u8>);
+    fn close(&self, file: &mut Self::File);
 }
 
 #[derive(Clone, Copy)]
@@ -36,8 +37,12 @@ impl ReplayStorage for GameFiles {
         FileAccess::open(path, ModeFlags::WRITE)
     }
 
-    fn store_and_close(&self, mut file: Self::File, bytes: &[u8]) {
-        let _ = file.store_buffer(&godot::builtin::PackedByteArray::from(bytes));
+    fn store(&self, file: &mut Self::File, bytes: Vec<u8>) {
+        let packed: godot::builtin::PackedByteArray = bytes.into_iter().collect();
+        let _ = file.store_buffer(&packed);
+    }
+
+    fn close(&self, file: &mut Self::File) {
         file.close();
     }
 }
@@ -51,7 +56,19 @@ impl ReplayStorage for GameFiles {
     fn open_write(&self, _: &str) -> Option<Self::File> {
         None
     }
-    fn store_and_close(&self, file: Self::File, _: &[u8]) {
-        match file {}
+    fn store(&self, file: &mut Self::File, _: Vec<u8>) {
+        match *file {}
     }
+    fn close(&self, file: &mut Self::File) {
+        match *file {}
+    }
+}
+
+#[cfg(not(feature = "player-build"))]
+/// Compresses the complete UTF-8 JSONL buffer into a single default-level gzip stream.
+pub fn compress_replay(text: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gzip.write_all(text).expect("write gzip into Vec");
+    gzip.finish().expect("finish gzip into Vec")
 }

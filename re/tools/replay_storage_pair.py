@@ -1,0 +1,683 @@
+#!/usr/bin/env python3
+"""Compare the Linux 2.0.60 recorder with unstripped Linux player builds.
+
+Use guest memory only. Stop construction before registration. Stub the module
+lookup, wall clock and Godot I/O, leaving cloning, serde, gzip, array conversion
+and destruction to the guest. Error probes inject a single return value and
+stop at panic entry, before formatting the synthetic error or unwinding.
+"""
+
+import argparse
+import gzip
+import struct
+from functools import lru_cache
+from pathlib import Path
+from types import SimpleNamespace
+
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+
+from linux_oracle import REF_DIR, _require as check
+from player_machine import AX, CX, DI, DX, IP, SI, SP, Machine
+
+REF = REF_DIR / "game/libgraphwarrust.so"
+TAG = 1 << 63
+MASK = 2 * TAG - 1
+SECOND = 1735689600
+PATH = f"user://replays/{SECOND}"
+ERROR = (5 << 32) | 2  # non-boxed std::io::Error
+UNWRAP = "called `Result::unwrap()` on an `Err` value"
+
+
+def words(*xs):
+    return struct.pack(f"<{len(xs)}Q", *xs)
+
+
+def linux_sites(vm):
+    # Machine checks the full original ELF hash before resolving these slots.
+    slot = vm.relative_slots.__getitem__
+    return SimpleNamespace(
+        new=0x3D5260,
+        borrowed=0x3D52EB,
+        event=0x3D4FA0,
+        save=0x3D5740,
+        clock=0x46D040,
+        now=slot(0x9BA8C0),
+        mkdir=0x3EA170,
+        open=0x3EAFF0,
+        rtti=0x4076E0,
+        unref=slot(0x9BA8B8),
+        panic=slot(0x9BA678),
+        pack=0x506280,
+        owned=True,
+        default=slot(0x9BB220),
+        resize=slot(0x9BC3E8),
+        index=slot(0x9BB268),
+        size=slot(0x9BA968),
+        empty=slot(0x9BA918),
+        destroy=slot(0x9BA920),
+        store=slot(0x9BAF18),
+        close=slot(0x9BAF20),
+        serde_return=0x3D59C4,
+        write=0x508910,
+        finish=0x50B380,
+        drop=0x3E6830,
+    )
+
+
+def player_sites(vm):
+    """Resolve each build independently, including duplicated drop and RTTI symbols."""
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+
+    @lru_cache(None)
+    def body(pc):
+        end = min(p for p, _ in vm.symbols if p > pc)
+        return list(cs.disasm(vm.rd(pc, end - pc), pc))
+
+    def target(ins):
+        if ins.mnemonic in ("call", "jmp"):
+            arg = ins.operands[0]
+            if arg.type == X86_OP_IMM:
+                return arg.imm
+            if arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP:
+                return vm.relative_slots.get(ins.address + ins.size + arg.mem.disp)
+        return None
+
+    @lru_cache(None)
+    def targets(pc):
+        return {target(i) for i in body(pc)} - {None}
+
+    def called(pc, name):
+        hits = targets(pc).intersection(vm.sites(name))
+        check(len(hits) == 1, ("expected one direct or GOT target", hex(pc), name, hits))
+        return hits.pop()
+
+    owner = "<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>::"
+    backend = "::<gw2_rebuild::_scaffold::replay_store::GameFiles>"
+    event_type = "gw2_rebuild::graphwar_event::GraphwarEvent"
+    new = vm.one(owner + "new")
+    # Stop at the first instruction after RefCell acquires its mutable borrow.
+    [borrowed] = [
+        i.address + i.size
+        for i in body(new)
+        if i.mnemonic == "mov" and i.op_str == "qword ptr [rax + 0x10], 0xffffffffffffffff"
+    ]
+    event = vm.one(owner + "save_event")
+    record = called(event, owner + "record_with_storage" + backend)
+    save = called(record, owner + "save_game" + backend)
+    drop = f"core::ptr::drop_glue::<{event_type}>"
+    drop_pc = called(record, drop)
+    check(drop_pc == called(save, drop), "different recorder event destructors")
+
+    text = called(save, owner + "save_game_text")
+    line = called(text, "<gw2_rebuild::graphwar_game_recorder::EventInfo>::to_json_line")
+    # Depending on inlining, the error reaches to_json_line either through
+    # GraphwarEvent::serialize or through the encompassing map entry.
+    event_serializers = {
+        f"<{event_type} as serde_core::ser::Serialize>::serialize::"
+        "<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>",
+        "<serde_json::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter>"
+        f" as serde_core::ser::SerializeMap>::serialize_entry::<str, {event_type}>",
+    }
+    [serialize] = {p for p, name in vm.symbols if name in event_serializers and p in targets(line)}
+    [serde_return] = [i.address + i.size for i in body(line) if target(i) == serialize]
+    check(vm.rd(serde_return, 5) == bytes.fromhex("4885c00f85"), "expected test rax, rax / jne")
+
+    # The earlier player kept gzip and store_and_close out of line and borrowed
+    # a slice. Detect the call graph from the image, independently of CLI role.
+    compress = "gw2_rebuild::graphwar_game_recorder::compress_replay"
+    store = (
+        "<gw2_rebuild::_scaffold::replay_store::GameFiles as "
+        "gw2_rebuild::_scaffold::replay_store::ReplayStorage>::store_and_close"
+    )
+    owned = not any(n == store and p in targets(save) for p, n in vm.symbols)
+    io = save if owned else called(save, store)
+    encoder = save if owned else called(save, compress)
+    conversion = (
+        "core::iter::traits::collect::FromIterator<u8>>::from_iter::<alloc::vec::into_iter::IntoIter<u8>>"
+        if owned
+        else "core::convert::From<&[u8]>>::from"
+    )
+    pack = called(
+        io, "<godot_core::builtin::collections::packed_array::PackedArray<u8> as " + conversion
+    )
+    elem = "<u8 as godot_core::builtin::collections::packed_array_element::PackedElement>::"
+    file = "godot_core::gen::classes::file_access::re_export::FileAccess"
+    gz = "flate2::gz::write::GzEncoder<alloc::vec::Vec<u8>>"
+    write_all = f"<{gz} as core::io::write::Write>::write_all"
+    inline = None
+    if any(p in targets(encoder) and n == write_all for p, n in vm.symbols):
+        write = called(encoder, write_all)
+    else:
+        # The video build inlines write_all. Track both out-pointers and
+        # inject a compression error at the first run_vec result check.
+        create = called(encoder, "flate2::gz::write::gz_encoder::<alloc::vec::Vec<u8>>")
+        compress_vec = called(encoder, "<flate2::mem::Compress as flate2::zio::Ops>::run_vec")
+        error = called(encoder, "<core::io::error::Error>::new::<&str>")
+        code = body(encoder)
+        [created] = [i.address + i.size for i in code if target(i) == create]
+        [index] = [k for k, i in enumerate(code) if target(i) == compress_vec]
+        call, cmp_, branch = code[index : index + 3]
+        check(created < call.address and cmp_.mnemonic == "cmp" and cmp_.op_str == "eax, 2")
+        check(branch.mnemonic == "jne" and branch.operands[0].type == X86_OP_IMM)
+        failure = branch.operands[0].imm
+        check(any(target(i) == error and failure <= i.address < failure + 32 for i in code))
+        write = call.address
+        inline = (text, create, created, cmp_.address)
+    return SimpleNamespace(
+        new=new,
+        borrowed=borrowed,
+        event=event,
+        save=save,
+        clock=called(
+            event,
+            "<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>"
+            "::get_module_wk::<gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler>",
+        ),
+        initialized=called(
+            save, "<godot_ffi::binding::single_threaded::BindingStorage>::is_initialized"
+        ),
+        now=called(save, "<std::time::SystemTime>::now"),
+        mkdir=called(
+            save,
+            "<godot_core::gen::classes::dir_access::re_export::DirAccess>"
+            "::make_dir_recursive_absolute::<&str>",
+        ),
+        open=called(save, f"<{file}>::open::<&str>"),
+        rtti=called(io, f"<godot_core::obj::raw_gd::RawGd<{file}>>::check_rtti"),
+        unref=called(
+            io, "<godot_core::gen::classes::ref_counted::re_export::RefCounted>::unreference"
+        ),
+        panic=called(line, "core::result::unwrap_failed"),
+        pack=pack,
+        owned=owned,
+        default=called(pack, elem + "ffi_default"),
+        resize=called(pack, elem + "op_resize"),
+        index=called(pack, elem + "ffi_index_mut"),
+        size=called(pack, elem + "op_size") if owned else None,
+        empty=called(pack, elem + "op_is_empty") if owned else None,
+        destroy=called(io, elem + "ffi_destroy"),
+        store=called(io, f"<{file}>::store_buffer"),
+        close=called(io, f"<{file}>::close"),
+        serde_return=serde_return,
+        write=write,
+        inline=inline,
+        finish=called(encoder, f"<{gz}>::try_finish"),
+        drop=drop_pc,
+    )
+
+
+class PanicEntry(Exception):
+    pass
+
+
+class Recorder(Machine):
+    def __init__(self, path):
+        self.ref = path is None
+        super().__init__(REF if self.ref else path, reference=self.ref)
+        self.s = s = linux_sites(self) if self.ref else player_sites(self)
+        self.tick, self.event, self.name, self.gdfile = [self.alloc(n) for n in (128, 72, 32, 32)]
+        self.wr(self.tick, words(3, 1, 0))
+        self.tracked = {}
+
+        def code(pc, fn):
+            self.uc.hook_add(UC_HOOK_CODE, fn, begin=pc, end=pc)
+
+        def stub(pc, fn):
+            check(pc not in self.hooks, ("duplicate hook", pc))
+            self.hooks[pc] = fn
+            code(pc, self._dispatch)
+
+        def stop(u, *_):
+            self.me = u.reg_read(AX)
+            u.reg_write(IP, self.RET_SENTINEL)
+
+        code(s.borrowed, stop)
+        queue, modules = self.alloc(88), self.alloc(72)
+        self.invoke(s.new, self.alloc(56), queue, modules)
+        self.body = self.me + 24
+        check(self.blocks[self.me] == (80, 8))
+        check(self.rd(self.me, 72) == words(1, 2, MASK, 0, 8, 0, self.me, queue, modules))
+        self.initial = self.state()
+        check(self.initial == (8 if self.ref else 255), ("raw None", self.initial))
+        self.wr(self.me + 16, words(0))
+
+        def clock(u):
+            check(u.reg_read(DI) == self.body + 40 and self.rq(self.tick) == 3)
+            self.wr(self.tick, words(4))
+            return self.tick
+
+        def now(u):
+            self.log.append("now")
+            u.reg_write(DX, 123456789)
+            return SECOND
+
+        stub(s.clock, clock)
+        stub(s.now, now)
+        stub(s.mkdir, self.mkdir)
+        stub(s.open, self.open)
+        stub(s.rtti, lambda _: 0)
+        if self.ref:
+            stub(0x405D20, lambda _: 0)  # RefCounted RTTI
+        else:
+            stub(s.initialized, lambda _: 1)
+        stub(s.unref, self.unref)
+        code(s.pack, self.pack)
+        stub(s.default, self.empty_pack)
+        stub(s.resize, self.resize_pack)
+        stub(s.index, lambda _: self.packed_addr)
+        if s.owned:
+            stub(s.size, lambda _: self.packed_size)
+            stub(s.empty, lambda _: int(self.packed_size == 0))
+        stub(s.store, self.store)
+        stub(s.destroy, self.destroy)
+        stub(s.close, self.close)
+        stub(s.panic, self.panic)
+        dealloc = self.one("__rustc::__rust_dealloc")
+        release = self.hooks[dealloc]
+
+        def free(u):
+            ptr = u.reg_read(DI)
+            if ptr in self.tracked:
+                self.log.append("drop_" + self.tracked.pop(ptr))
+            return release(u)
+
+        self.hooks[dealloc] = free
+        code(s.serde_return, self.serde_result)
+        self.inline = getattr(s, "inline", None)
+        if self.inline:
+            text, create, created, _ = self.inline
+
+            def output(u, *_):
+                self.text = u.reg_read(DI)
+
+            def encoder(u, *_):
+                self.encoder = u.reg_read(DI)
+
+            def track(u, *_):
+                self.track_buffers(self.encoder, self.rq(self.text + 8), self.rq(self.text + 16))
+
+            code(text, output)
+            code(create, encoder)
+            code(created, track)
+        code(s.write, self.io)
+        code(s.finish, self.io)
+        code(s.drop, self.drop)
+        for offset in (16, 48):
+            field = self.body + offset
+            self.uc.hook_add(UC_HOOK_MEM_WRITE, self.field, begin=field, end=field)
+        self.uc.ctl_flush_tb()
+
+    def state(self):
+        return self.rd(self.body + 48, 1)[0]
+
+    def field(self, u, op, addr, width, value, _):
+        length = addr == self.body + 16
+        check(width == (8 if length else 1))
+        self.log.append(("len" if length else "state", value))
+
+    def drop(self, u, *_):
+        ptr = u.reg_read(DI)
+        offset = ptr - self.rq(self.body + 8)
+        if 0 <= offset < self.rq(self.body) * 80:
+            check(offset % 80 == 0)
+            self.log.append(("drop", self.rq(ptr) - TAG, self.state()))
+
+    def mkdir(self, u):
+        check(self.rd(u.reg_read(DI), u.reg_read(SI)) == b"user://replays/")
+        self.log.append("mkdir")
+        return 0
+
+    def open(self, u):
+        out, arg = u.reg_read(DI), u.reg_read(SI)
+        if self.ref:
+            path = self.rd(self.rq(arg + 8), self.rq(arg + 16))
+            mode = u.reg_read(DX)
+        else:
+            path = self.rd(arg, u.reg_read(DX))
+            mode = u.reg_read(CX)
+        check(mode == 2 and path.decode() == PATH)
+        self.log.append("open")
+        self.wr(out, words(int(self.fault != "open"), self.gdfile, 0x123))
+        return out
+
+    def unref(self, u):
+        check(self.rq(u.reg_read(DI)) == self.gdfile)
+        self.log.append("file_unref")
+        return 0
+
+    def pack(self, u, *_):
+        self.array, ptr = u.reg_read(DI), u.reg_read(SI)
+        if self.s.owned:
+            addr = self.rq(ptr)
+            size = self.rq(ptr + 24) - addr
+            check(self.rq(ptr + 8) == addr and self.rq(ptr + 16) == self.blocks[addr][0])
+        else:
+            addr, size = ptr, u.reg_read(DX)
+        check(0 < size <= self.blocks[addr][0])
+        self.compressed = self.rd(addr, size)
+        self.tracked[addr] = "gzip"
+        self.log.append("pack")
+
+    def empty_pack(self, u):
+        self.packed_size = 0
+        self.wr(u.reg_read(DI), bytes(16))
+        return u.reg_read(DI)
+
+    def resize_pack(self, u):
+        self.packed_size = u.reg_read(SI)
+        check(self.packed_size == len(self.compressed))
+        self.packed_addr = self.alloc(self.packed_size)
+        return 0
+
+    def store(self, u):
+        check(self.rq(u.reg_read(DI)) == self.gdfile and u.reg_read(SI) == self.array)
+        self.payload = self.rd(self.packed_addr, self.packed_size)
+        check(self.payload == self.compressed and gzip.decompress(self.payload) == self.plain)
+        self.log.append("store")
+        return int(self.fault != "store")
+
+    def destroy(self, u):
+        check(u.reg_read(DI) == self.array)
+        self.log.append("packed_drop")
+
+    def close(self, u):
+        check(self.rq(u.reg_read(DI)) == self.gdfile)
+        self.log.append("close")
+
+    def panic(self, u):
+        msg = self.rd(u.reg_read(DI), u.reg_read(SI)).decode()
+        self.log.append(("panic", msg))
+        raise PanicEntry(msg)
+
+    def serde_result(self, u, *_):
+        check(u.reg_read(AX) == 0)
+        if self.fault == "serde" and not self.injected:
+            self.injected = True
+            self.log.append("serde_err")
+            u.reg_write(AX, self.alloc(64))
+
+    def track_buffers(self, encoder, addr, size):
+        for off, length, align in ((8, 32768, 1), (48, 65688, 8)):
+            buf = self.rq(encoder + off)
+            check(self.blocks[buf] == (length, align), ("encoder allocation", off))
+            self.tracked[buf] = f"encoder_{length}"
+        self.plain = self.rd(addr, size)
+        if size:
+            check(size <= self.blocks[addr][0])
+            self.tracked[addr] = "text"
+
+    def io(self, u, pc, *_):
+        step = "write" if pc == self.s.write else "finish"
+        if step == "write" and not self.inline:
+            self.track_buffers(u.reg_read(DI), u.reg_read(SI), u.reg_read(DX))
+        if self.fault == step and not self.injected:
+            self.injected = True
+            self.log.append(step + "_err")
+            if self.inline and step == "write":
+                check(self.plain and self.rd(u.reg_read(SI), u.reg_read(DX)) == self.plain)
+                u.reg_write(AX, 0)
+                u.reg_write(IP, self.inline[-1])
+                return
+            sp = u.reg_read(SP)
+            u.reg_write(AX, ERROR)
+            u.reg_write(SP, sp + 8)
+            u.reg_write(IP, self.rq(sp))
+
+    def entries(self):
+        rows = []
+        for i in range(self.rq(self.body + 16)):
+            ptr = self.rq(self.body + 8) + i * 80
+            tag = self.rq(ptr) - TAG
+            if tag == 30:
+                value = self.rd(ptr + 8, 1)[0]
+            else:
+                check(tag == 60)
+                text, size = self.rq(ptr + 16), self.rq(ptr + 24)
+                check(text != self.name and text in self.blocks)
+                value = self.rd(text, size).decode()
+            rows.append((tag, value, self.u32(ptr + 72)))
+        return rows
+
+    def step(self, op, tick=1, fault=None):
+        self.log, self.fault, self.injected = [], fault, False
+        self.payload = self.compressed = self.plain = None
+        self.wr(self.tick + 88, struct.pack("<I", tick))
+        outcome = "return"
+        try:
+            if op == "save":
+                self.invoke(self.s.save, self.body)
+            else:
+                if isinstance(op, str):
+                    data = op.encode()
+                    check(len(data) < 32)
+                    self.wr(self.name, data)
+                    self.wr(
+                        self.event, words(TAG + 60, len(data), self.name, len(data), 42) + bytes(32)
+                    )
+                else:
+                    self.wr(self.event, words(TAG + 30, op) + bytes(56))
+                if self.ref:
+                    self.invoke(self.s.event, self.me + 48, self.event)
+                else:
+                    self.wr(self.me + 16, words(MASK))
+                    self.invoke(self.s.event, self.body, self.event)
+                    self.wr(self.me + 16, words(0))
+                check(self.rq(self.tick) == 3 and self.rq(self.me + 16) == 0)
+            check(not self.tracked, ("unreleased buffers", self.tracked))
+        except PanicEntry:
+            outcome = "panic entry"
+        check(self.injected == (fault in ("write", "finish", "serde")), (op, fault, self.log))
+        state = self.state()
+        return dict(
+            state=None if state == self.initial else state,
+            capacity=self.rq(self.body),
+            entries=self.entries(),
+            log=self.log,
+            outcome=outcome,
+            payload=self.payload,
+        )
+
+    def reset(self):
+        check(not self.rq(self.body + 16) and not self.tracked)
+        self.wr(self.body + 48, bytes([self.initial]))
+
+
+SEQUENCE = (
+    (1,),
+    ("甲", 42),
+    (2, 42),
+    (2, 42),
+    (5, 43),
+    (6, 44),
+    (6, 44),
+    ("乙", 45),
+    (1, 46),
+    (1, 47),
+    ("丙", 48),
+    (2, 49),
+    (6, 0, "store"),
+    ("save",),
+    (6, 5),
+    (7, 6),
+    (1, 7),
+    (6, 8, "open"),
+    (6, 9),
+    ("save",),
+)
+
+
+def exercise(path):
+    vm = Recorder(path)
+    keys = ("new", "borrowed", "event", "save", "drop", "pack", "serde_return", "write", "finish")
+    print("sites", *(f"{k}={getattr(vm.s, k):#x}" for k in keys), "raw None", vm.initial)
+    rows = {}
+    for prev in (*range(8), None):
+        for new in range(8):
+            key = (prev, new)
+            vm.reset()
+            if prev is not None:
+                rows[key, "prior"] = vm.step(prev, 2)
+            rows[key, "name"] = vm.step("甲", 0xFFFFFFFF)
+            rows[key, "transition"] = row = vm.step(new, 0)
+            if row["entries"]:
+                rows[key, "clear"] = vm.step("save", fault="open")
+    vm.reset()
+    for i, action in enumerate(SEQUENCE):
+        rows["sequence", i] = vm.step(*action)
+    for fault in ("write", "finish", "serde"):
+        # A panic hook ends the trial without unwinding. Start each fault fresh.
+        vm = Recorder(path)
+        rows[fault, "name"] = vm.step("甲", 44)
+        rows[fault, "failure"] = vm.step(6, 45, fault)
+    return rows
+
+
+OPEN = ["mkdir", "now", "open"]
+ENCODER = ["drop_encoder_65688", "drop_encoder_32768"]
+CLEAR = [("len", 0), ("drop", 60, 6), ("drop", 30, 6)]
+FAILURE = [("len", 2), ("state", 6), *OPEN]
+PENDING = [(60, "甲", 44), (30, 6, 45)]
+
+
+def scope(empty, previous):
+    text = [] if empty else ["drop_text"]
+    if previous:
+        return [*text, "pack", "store", "packed_drop", "close", "file_unref", "drop_gzip"]
+    return ["pack", "drop_gzip", "store", "packed_drop", "close", *text, "file_unref"]
+
+
+def failure(fault, previous):
+    prefix = [*FAILURE, fault + "_err"]
+    if fault == "serde" or previous:
+        if fault == "finish":
+            prefix += ENCODER
+        msg = "serialize EventInfo" if fault == "serde" else f"{fault} gzip into Vec"
+        log = [*prefix, ("panic", msg if previous else UNWRAP)]
+        return dict(outcome="panic entry", entries=PENDING, log=log)
+    close = ["close", *ENCODER] if fault == "write" else [*ENCODER, "close"]
+    log = [*prefix, *close, "drop_text", "file_unref", *CLEAR]
+    return dict(outcome="return", entries=[], log=log)
+
+
+def check_reference(rows):
+    transitions = {key: row for (key, kind), row in rows.items() if kind == "transition"}
+    check(len(transitions) == 72 and len(SEQUENCE) == 20)
+    check(sum(row["payload"] is not None for row in rows.values()) == 20)
+    for (prev, new), row in transitions.items():
+        save = new == 6 and prev != 6
+        clear = prev == 6 and new == 1
+        check(row["state"] == new and bool(row["payload"]) == save, (prev, new, row))
+        check((not row["entries"]) == (clear or save), (prev, new, row))
+        if not (clear or save):
+            check(row["entries"][-2:] == [(60, "甲", 0xFFFFFFFF), (30, new, 0)])
+    check(transitions[6, 1]["log"] == [("len", 2), *CLEAR, ("state", 1)])
+    check(
+        rows["sequence", 8]["log"]
+        == [
+            ("len", 3),
+            ("len", 0),
+            ("drop", 30, 6),
+            ("drop", 60, 6),
+            ("drop", 30, 6),
+            ("state", 1),
+        ]
+    )
+    for key, row in rows.items():
+        if row["payload"] is not None:
+            empty = not gzip.decompress(row["payload"])
+            check(empty == (key == ("sequence", 13)))
+            start = row["log"].index("mkdir")
+            prefix = [*OPEN, *ENCODER, *scope(empty, False), ("len", 0)]
+            check(row["log"][start : start + len(prefix)] == prefix, (key, row["log"]))
+            check(not row["entries"] and row["outcome"] == "return")
+    for i, length in ((5, 6), (12, 4)):
+        row = rows["sequence", i]
+        check(row["payload"] and row["log"][:3] == [("len", length), ("state", 6), "mkdir"])
+    check(rows["sequence", 13]["log"] == [*OPEN, *ENCODER, *scope(True, False), ("len", 0)])
+    check(gzip.decompress(rows["sequence", 13]["payload"]) == b"")
+    check(
+        rows["sequence", 17]["log"]
+        == [
+            ("len", 4),
+            ("state", 6),
+            *OPEN,
+            ("len", 0),
+            *[("drop", 30, 6)] * 4,
+        ]
+    )
+    for fault in ("write", "finish", "serde"):
+        row = rows[fault, "failure"]
+        ref = failure(fault, False)
+        check(row == dict(ref, state=6, capacity=4, payload=None), (fault, row))
+        print("reference", fault, row["log"])
+
+
+def previous_row(key, ref):
+    """Permit only the known previous traces. Every other field still compares."""
+    log = ref["log"]
+    if ref["payload"] is not None:
+        empty = not gzip.decompress(ref["payload"])
+        start = log.index("pack")
+        end = log.index("file_unref") + 1
+        check(log[start:end] == scope(empty, False), (key, log))
+        return dict(ref, log=log[:start] + scope(empty, True) + log[end:])
+    if key in (((6, 1), "transition"), ("sequence", 8)):
+        drops = [("drop", tag, 1) for _, tag, _ in log[2:-1]]
+        return dict(ref, log=[log[0], ("state", 1), log[1], *drops])
+    if key[1] == "failure":
+        return dict(ref, **failure(key[0], True))
+    return ref
+
+
+def compare(reference, path, previous):
+    rows = exercise(path)
+    check(rows.keys() == reference.keys(), ("case mismatch", rows.keys() ^ reference.keys()))
+    for key, ref in reference.items():
+        wanted = previous_row(key, ref) if previous else ref
+        got = rows[key]
+        check(got == wanted, (key, {k: (wanted[k], v) for k, v in got.items() if v != wanted[k]}))
+    differing = sum(rows[k] != ref for k, ref in reference.items())
+    check(differing == (25 if previous else 0), differing)
+    print(
+        "previous" if previous else "player",
+        "EndingGame -> Setup",
+        rows[(6, 1), "transition"]["log"],
+    )
+    print("successful save", rows["sequence", 5]["log"])
+    if previous:
+        for fault in ("write", "finish", "serde"):
+            print("previous", fault, rows[fault, "failure"]["log"])
+        print(
+            "PASS negative control: 20 storage scopes, 2 clear orders and 3 failure traces differ"
+        )
+    else:
+        print(
+            "PASS player: 72 transitions, 20 sequential actions, 20 exact gzip payloads, 3 injected errors"
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument(
+        "--player", type=Path, help="unstripped Linux player to compare with the original"
+    )
+    parser.add_argument(
+        "--previous", type=Path, help="require all pre-fix differences, also usable alone"
+    )
+    args = parser.parse_args()
+    if not (args.player or args.previous):
+        parser.error("provide --player and/or --previous")
+    reference = exercise(None)
+    check_reference(reference)
+    if args.previous:
+        compare(reference, args.previous, True)
+    if args.player:
+        compare(reference, args.player, False)
+
+
+if __name__ == "__main__":
+    main()

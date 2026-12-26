@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise real Godot saves and replay playback in a fresh user directory."""
+import argparse
 import gzip
 import json
 import os
@@ -30,14 +31,14 @@ def prepare_menu(home):
     (home / 'rows.json').write_text(json.dumps(records))
 
 
-def check(home):
+def check(home, client=REPO_ROOT / 'client'):
     prepare_menu(home)
     snapshot = REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays'
     env = dict(os.environ, HOME=str(home), GW2_TEMP_REPLAY_HOME=str(home),
                GW2_SCREEN_SNAPSHOT=str(snapshot) if snapshot.is_dir() else "",
                XDG_DATA_HOME=str(home / 'data'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_CACHE_HOME=str(home / 'cache'), LIBGL_ALWAYS_SOFTWARE='1')
-    run = subprocess.run([env.get('GODOT') or str(GODOT), '--headless', '--path', str(REPO_ROOT / 'client'),
+    run = subprocess.run([env.get('GODOT') or str(GODOT), '--headless', '--path', str(client),
                           '--script', str(ROOT / 'tools/replay_roundtrip.gd')],
                          env=env, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          timeout=70, text=True)
@@ -49,7 +50,14 @@ def check(home):
     assert 'REPLAY_ROUNDTRIP_READY' in log and 'REPLAY_CALLBACKS_READY' in log
     if snapshot.is_dir():
         assert 'REPLAY_ROWS 390' in log
-    assert not any(key in log for key in ('ERROR:', 'panicked at', 'SIGSEGV', 'leaked at exit'))
+    # The original scans before the directory exists. See verification §217.
+    missing = 'ERROR: Couldn\'t open directory at path "user://replays/".'
+    assert log.count('FIRST_SCAN_BEGIN') == log.count('FIRST_SCAN_END') == 1
+    scan = log.split('FIRST_SCAN_BEGIN', 1)[1].split('FIRST_SCAN_END', 1)[0]
+    assert 'FIRST_SCAN_END' in log[log.index('FIRST_SCAN_BEGIN'):]
+    assert [line for line in log.splitlines() if 'ERROR:' in line] == [missing]
+    assert missing in scan and 'at: get_files_at ' in scan
+    assert not any(key in log for key in ('panicked at', 'SIGSEGV', 'leaked at exit'))
     markers = {}
     for line in log.splitlines():
         key, _, value = line.partition(' ')
@@ -85,7 +93,11 @@ def check(home):
 if __name__ == '__main__':
     if not __debug__:
         raise RuntimeError('Checks require assertions')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client',
+                        help='imported development project to run in a fresh user directory')
+    args = parser.parse_args()
     work = REPO_ROOT / '.agent-work'
     work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='recording-', dir=work) as tmp:
-        check(Path(tmp))
+        check(Path(tmp), args.client.resolve(strict=True))

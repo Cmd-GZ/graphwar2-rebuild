@@ -15,7 +15,7 @@ use crate::weak_caller::WeakCaller;
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_game_recorder::*;
+pub use crate::_scaffold::{re_meta::graphwar_game_recorder::*, replay_store::compress_replay};
 
 /// Replay output directory (with trailing slash).
 pub const REPLAY_DIR: &str = "user://replays/";
@@ -60,7 +60,7 @@ pub const SUBSCRIPTIONS: [&str; 32] = [
 pub const STATE_ENDING_GAME: u8 = GameState::EndingGame as u8;
 pub const STATE_SETUP: u8 = GameState::Setup as u8;
 
-/// Sentinel discriminant representing `Option<GameState>::None` before any state event arrives.
+/// Replay state reported before the first state event.
 pub const INITIAL_LAST_STATE: u8 = 8;
 
 /// Single recorded replay entry pairing a cloned [`GraphwarEvent`] with the local integer tick.
@@ -73,19 +73,12 @@ pub struct EventInfo {
 
 impl EventInfo {
     pub fn to_json_line(&self) -> String {
-        serde_json::to_string(self).expect("serialize EventInfo")
+        serde_json::to_string(self).unwrap()
     }
 }
 
 pub fn replay_path(unix_secs: u64) -> String {
     format!("{REPLAY_DIR}{unix_secs}")
-}
-
-/// Compresses the complete UTF-8 JSONL buffer into a single default-level gzip stream.
-pub fn compress_replay(text: &[u8]) -> Vec<u8> {
-    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gzip.write_all(text).expect("write gzip into Vec");
-    gzip.finish().expect("finish gzip into Vec")
 }
 
 /// Buffers subscribed match events and flushes them to disk on game completion or manual save.
@@ -231,14 +224,13 @@ impl GraphwarGameRecorder {
         };
         self.events.push(EventInfo { event, tick });
         if let Some(state) = next {
-            let previous = self.last_state.replace(state);
-            // Update `last_state` before `save_game`; transitioning from `EndingGame` directly
-            // to `Setup` discards the post-match buffer, including the `Setup` event itself.
-            match (previous, state) {
-                (Some(GameState::EndingGame), GameState::Setup) => self.events.clear(),
-                (Some(GameState::EndingGame), GameState::EndingGame) => {}
-                (_, GameState::EndingGame) => self.save_game(storage),
-                _ => {}
+            let was_ending = self.last_state == Some(GameState::EndingGame);
+            if was_ending && state == GameState::Setup {
+                self.events.clear();
+            }
+            self.last_state = Some(state);
+            if !was_ending && state == GameState::EndingGame {
+                self.save_game(storage);
             }
         }
     }
@@ -256,9 +248,15 @@ impl GraphwarGameRecorder {
     pub fn save_game(&mut self, storage: &impl ReplayStorage) {
         storage.make_directory(REPLAY_DIR);
         let path = replay_path(storage.unix_seconds());
-        if let Some(file) = storage.open_write(&path) {
-            let data = compress_replay(self.save_game_text().as_bytes());
-            storage.store_and_close(file, &data);
+        if let Some(mut file) = storage.open_write(&path) {
+            let text = self.save_game_text();
+            let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+            if gzip.write_all(text.as_bytes()).is_ok() {
+                if let Ok(bytes) = gzip.finish() {
+                    storage.store(&mut file, bytes);
+                }
+            }
+            storage.close(&mut file);
         }
         // Clear buffered events even if opening the output file fails.
         self.events.clear();
