@@ -240,10 +240,10 @@ src/graphwar_computer_player_manager.rs	195	GraphwarComputerPlayerManager::add_c
 src/graphwar_computer_player_manager.rs	221	GraphwarComputerPlayerManager::handle_tick	src/graphwar_computer_player_manager.rs:616	3	26	顺序一致	17	4	221..248	1	是	0x4785f0	S	—
 src/graphwar_computer_player_manager.rs	276	GraphwarComputerPlayerManager::handle_turn_info_event	src/graphwar_computer_player_manager.rs:661	4	55	顺序一致	27	9	276..321	1	是	0x479520	S	—
 src/graphwar_computer_player_manager.rs	331	GraphwarComputerPlayerManager::handle_entity_removed_event	src/graphwar_computer_player_manager.rs:821	5	55	顺序一致	9	1	331..331	1	是	0x47a520	S	—
-src/graphwar_level_generator.rs	49	GraphwarLevelGenerator::generate_level_custom	src/graphwar_level_generator.rs:44	1	0	首个匹配	—	10	49..197	1	是	0x466d20	S	—
-src/graphwar_level_generator.rs	94	GraphwarLevelGenerator::generate_level	src/graphwar_level_generator.rs:87	2	45	交叠(G2)	0	5	94..111	1	是	0x4661a0	W	—
-src/graphwar_level_generator.rs	179	GraphwarLevelGenerator::generate_terrain	src/graphwar_level_generator.rs:145	3	85	顺序一致	67	2	179..180	1	是	0x466c40	S	—
-src/graphwar_level_generator.rs	208	GraphwarLevelGenerator::place_entity	src/graphwar_level_generator.rs:160	4	29	顺序一致	27	9	208..261	1	是	0x465a70	S	—
+src/graphwar_level_generator.rs	49	GraphwarLevelGenerator::generate_level_custom	src/graphwar_level_generator.rs:43	1	0	首个匹配	—	10	49..197	1	是	0x466d20	S	—
+src/graphwar_level_generator.rs	94	GraphwarLevelGenerator::generate_level	src/graphwar_level_generator.rs:86	2	45	交叠(G2)	0	5	94..111	1	是	0x4661a0	W	—
+src/graphwar_level_generator.rs	179	GraphwarLevelGenerator::generate_terrain	src/graphwar_level_generator.rs:144	3	85	顺序一致	67	2	179..180	1	是	0x466c40	S	—
+src/graphwar_level_generator.rs	208	GraphwarLevelGenerator::place_entity	src/graphwar_level_generator.rs:159	4	29	顺序一致	27	9	208..261	1	是	0x465a70	S	—
 src/graphwar_function_evolutionator.rs	67	GraphwarFunctionEvolutionator::new	src/graphwar_function_evolutionator.rs:725	1	0	首个匹配	—	5	67..72	1	是	0x51eb90	S	—
 src/graphwar_function_evolutionator.rs	106	GraphwarFunctionEvolutionator::calculate_functions	src/graphwar_function_evolutionator.rs:762	2	39	顺序一致	33	3	106..188	1	是	0x51b440	S	—
 src/graphwar_function_evolutionator.rs	169	—	—	3	63	交叠(G2)	0	1	169..169	6	否	0x41a9d0,0x41b500,0x41b880,0x4600e0…	—	—

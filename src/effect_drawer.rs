@@ -4,7 +4,7 @@
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::effect_drawer::*;
 
-use crate::{function_math::sin_cos_turn, graphwar_effect_manager::EffectType};
+use crate::graphwar_effect_manager::EffectType;
 
 /// Backend event names subscribed to during `EffectDrawer::ready`.
 pub const SUBSCRIBED_EVENTS: [&str; 2] = ["effect_info_event", "tick_event"];
@@ -556,7 +556,7 @@ impl EffectData {
                     (doubled + 2.0, Phase::LineA)
                 }
             };
-            let (sin, cos) = sin_cos_turn(theta);
+            let (sin, cos) = theta.sin_cos();
             let vel = Vec2D::new(sin * speed, cos * speed);
             let pos = if kind == EffectType::Spark {
                 let x = jitter(uniform());

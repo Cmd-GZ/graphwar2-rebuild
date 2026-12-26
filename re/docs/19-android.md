@@ -163,7 +163,7 @@ P=$PWD/.reference/venv/bin/python
   - 建房路径：普通 Create 路径不激活 broker room provider（`fixtures/windows_provider_activation.json`）
   - 字体恢复：可经 Godot `FontFile.data` 提取 `EraserRegular`（128,312 B）与 `ComicRelief-Bold`（80,704 B）两套 TTF。
 
-跨平台未闭合项（如 C-12 Windows 历史 `ln` 舍入来源等；C-01/C-02/C-03/C-04/C-05/C-07/C-11 已三平台逐位关闭）统一登记在 [`CONFLICTS.md`](CONFLICTS.md)。
+两台 CPU 上的原版 Windows 实测见[验证 §359](06-verification.md#359-两台处理器的-x87-舍入)。跨平台未闭合项（如 C-12 历史主机的浮点环境等；C-01/C-02/C-03/C-04/C-05/C-07/C-11 已三平台逐位关闭）统一登记在 [`CONFLICTS.md`](CONFLICTS.md)。
 
 ## 6. itch.io 发行包与 macOS 符号
 

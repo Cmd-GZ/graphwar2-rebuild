@@ -262,6 +262,8 @@ rustc -L "native=${wlibs48[0]}" -L "native=${wlibs[0]}" --edition=2021 --crate-t
 
 [验证 §41](06-verification.md#41-windows-公式入口与浮点环境) 与 §120 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。Windows 电脑玩家的独立原版执行用 64 位 Python 和 `unicorn`，另编译 `re/tests/support/windows_x87.rs` 作为进程内的测试辅助 DLL，见[验证 §121](06-verification.md#121-windows-电脑玩家的搜索与常数)。这些工具只用于复核。
 
+复核数学运行库时，先分开检查 CPU、链接输入和运行时，见[验证 §359](06-verification.md#359-两台处理器的-x87-舍入)、[验证 §360](06-verification.md#360-windows-玩家库的数学调用)、[验证 §361](06-verification.md#361-linux-数学库的链接与装载)。角度循环已直接使用 Rust `sin_cos`。标量实验只在临时副本中切换实现，普通玩家构建保留平台适配。
+
 〔观测〕Windows x64 的数值内核单元测试默认逐位比较历史 Windows 真机记录。用 `GW2_WINDOWS_MATH_ORACLE=dll` 仅在本次测试中选择同进程原版 DLL，仍比较全部输入，并另报历史差异。该模式需要上述 DLL 及依赖，校验指纹后才调用。不影响客户端运行。历史、Wine 和 Windows 11 的结果分列在 [C-12](CONFLICTS.md) 与[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。
 
 在完整检出的根目录打开独立 PowerShell 会话。先用 `build.cmd --portable --build-only` 完成 Windows 便携版构建，备齐测试所需的 Cargo 缓存、原版 DLL、同目录下的三个运行库与冻结回放。若复用另一测试目录的 Cargo 缓存，`CARGO_HOME` 需指向实际缓存。下面只改变本次会话，工具路径按 `d41e12c` 所用版本列出。

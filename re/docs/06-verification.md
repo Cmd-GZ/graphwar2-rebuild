@@ -10046,3 +10046,98 @@ done
 "$P" re/tools/bot_worker_entropy.py --check --player "$PLAYER"
 "$P" re/tools/bot_exit_receiver.py --check --player "$PLAYER"
 ```
+
+## 359. 两台处理器的 x87 舍入
+
+〔观测〕沿用 §137 的 Windows 2.0.60 DLL，SHA-256 `ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8`。在 Ryzen 9 7945HX 的 Wine 11.23 和 Core i5-1340P 的 Wine 11.23 Staging 上，各用同一份 `probe_slice.exe` 调用原版 7 个标量入口。各机指定逻辑 CPU 0、8 各跑一次，机内两份 `--all-diffs` 日志逐字节相同。原版输出按位与 30,106 条历史记录比较，下表两列为原版相对历史的差异数，末列直接比较两台原版的输出。
+
+| x87 控制字 | AMD | Intel | 两机原版逐位相同 |
+|---|---:|---:|---:|
+| `027f` | 139 | 138 | 30,105 / 30,106 |
+| `037f` | 4,991 | 4,990 | 30,102 / 30,106 |
+
+〔逐位〕以下为两机的全部差异。行号从文件首行算起，含表头。两台的 `tan`、`log10` 在 `027f` 下各有 72、66 条偏离历史，逐行对上。`037f` 的 `pow` 各有 1,948 条偏离历史，其中三条在两台机器上又相差一个双精度间隔。只核计数会漏掉这三条。
+
+| 控制字 | 原表行 | 运算 | AMD | Intel | 历史 `027f` |
+|---|---:|---|---|---|---|
+| 两档 | 17729 | `ln` | `3fbb31158e24bad4` | `3fbb31158e24bad3` | `3fbb31158e24bad3` |
+| `037f` | 27992 | `pow` | `484788fbaa74d8aa` | `484788fbaa74d8a9` | `484788fbaa74d86b` |
+| `037f` | 28523 | `pow` | `4fc371b9c378e56b` | `4fc371b9c378e56a` | `4fc371b9c378e55e` |
+| `037f` | 28677 | `pow` | `35d3d8d7f46c86a1` | `35d3d8d7f46c86a2` | `35d3d8d7f46c86b5` |
+
+〔逐位〕原版 `0x1378a80` 在输入 `3ff1cb0395302059` 上走 `FYL2XP1`。直接读出的 80 位值在 AMD 为 `3ffbd988ac7125d69c00`，恰在中点，在 Intel 为 `3ffbd988ac7125d69bff`，低一个扩展精度单位。两台两档都与各自的 Linux 原生指令探针一致。AMD 的 Windows 11 客体也得到前者。〔未知〕未取得历史采集机的中间值。此处证明两种舍入结果都可复现，不据此判定历史机型。
+
+〔观测〕原版 `pow` 的普通有限数路径在 `0x1375d12..0x1375d33` 调用 `log2l`、乘指数、调用 `exp2l`，两函数为 `0x1378bb0`、`0x1378a00`。三组底数均走 `FYL2X`。原生探针中，AMD 对应的 80 位对数尾部分别是 `6cc3/4d03/2d6f`，Intel 是 `6cc2/4d02/2d6e`。两档的对数均差一格，`027f` 下乘法舍入后相同，`037f` 下从乘积到最后存回仍有差异。〔逐位〕原生探针最终输出全部对上本机 DLL。〔推断〕中间差异来自上述指令，未逐指令截取 DLL 内三个幂运算的中间值。
+
+同一份 Linux x86-64 基础指令集 ELF 在 AMD 32 个和 Intel 16 个逻辑 CPU 上运行。Intel 的 CPUID `1aH` 核心类型 `40h` 与 `20h` 各 8 个逻辑 CPU，机内输出完全相同。另在每台分别用 GCC、Clang 重编，三份程序输出在各机内逐字节一致。`ln` 每个逻辑 CPU 每档重复 256 次，另测 1 和 2 的分支。Linux 探针不加载 DLL。只执行 `windows_runtime_probe.py --check` 只能检查历史舍入区间。
+
+```bash
+# 每台机器各留一份 CPU 日志。保留同一可执行文件作跨机对照。
+cc -std=c11 -O2 -Wall -Wextra -Werror re/tools/x87_log_cpu.c -lm -o "$OUT/cpu"
+"$OUT/cpu" >"$OUT/cpu.log"
+# 从含 .reference/windows 的目录执行 §360 的产物。只重定向标准输出。
+wine "$OUT/probe_slice.exe" --all-diffs >"$OUT/math.log"
+# 收齐两机日志后，以相同顺序传入。去掉 --cpu 可单独核对 DLL。
+"$P" re/tools/compare_windows_math.py "$AMD/math.log" "$INTEL/math.log" \
+  --cpu "$AMD/cpu.log" "$INTEL/cpu.log"
+```
+
+## 360. Windows 玩家库的数学调用
+
+〔观测〕原版 `place_entity` 的 `0xd67e1` 和 `EffectData::new` 的 `0xc75b1/0xc774a/0xc793e/0xc7ade/0xc7c31` 直接调 `0x13753d0`。Rust 1.99.1、llvm-mingw 20240917 UCRT 下，角度循环直接写 `f64::sin_cos` 时，玩家 DLL 两处函数各有 1、3 个直接调用点，均无内联三角指令。〔逐位〕与原版 `0x13753e0` 起的 39 字节核心相同。旧库两函数各有 1、2 处内联路径，新的调用检查会拒绝。独立调用点数和函数栈帧仍不同。
+
+〔逐位〕Windows 11 x64 客体和 §359 两台 Wine，各用 `-Copt-level=0` 和 `3` 在 `027f`、`037f` 下比较原版与 Rust。每组的 4,384 对正弦和余弦均一致，包括 16 个放置角、240 个爆炸角、边界、大数和特殊值。故删除角度循环的手写 x87 包装。该结论不外推到单独的 `sin` 或 `cos`。
+
+另对 7 个标量分别构建独立 EXE 和完整无视频玩家 DLL。EXE 做 21 个 COFF 转跳检查并逐项核对 IAT，DLL 直接运行复原端 `evaluate_recursive`，对照原版 `0x2cbd0` 和 `0x2f4f0`，核对参数、游标、控制字和输出 64 位。下表为 AMD 上完整 DLL 的逐位差异数，每格分母 30,106。四个实验库只在独立源码副本中将计算改为 Rust 常规调用。均以同一进程、同一控制字下的原版为对照。
+
+| 链接配置 | Win11 `027f` | Win11 `037f` | Wine `027f` | Wine `037f` |
+|---|---:|---:|---:|---:|
+| 当前适配 | 0 | 0 | 0 | 0 |
+| 默认 UCRT | 7,633 | 5,243 | 7,550 | 5,156 |
+| `-lmsvcrt-os -lmingwex` | 0 | 0 | 0 | 0 |
+| 只引入所需对象和两个导入 | 0 | 0 | 0 | 0 |
+| Rust 1.99.0 便携包的 MinGW 库配 rust-lld | 0 | 0 | 0 | 0 |
+
+〔观测〕部分链接取 `libmsvcrt-os.a` 的 `sin/cos/exp/log/pow`、`libmingwex.a` 的 `ldexp`，仅从 MSVCRT 导入 `tan/log10`。全库链接的实验 DLL 另带非数学导入。便携库实验仅替换链接输入，仍用 Linux 上的 Rust 1.99.1 交叉编译。〔未知〕未证明与发行版工具链、全部 CRT 副作用和 Windows MSVC 构建等价。现有默认构建需兼容 UCRT，保留七个标量适配。程序不主动修改玩家的浮点控制字。
+
+```bash
+# Linux。PATH 放入 llvm-mingw bin。OUT 取新目录，RUST_MINGW 为已校验的便携包 tar.xz。
+"$P" re/tools/windows_math_link.py --out "$OUT" --players "$RUST_MINGW"
+"$P" re/tools/windows_math_link.py --out "$OUT" --players "$RUST_MINGW" --check
+for opt in 0 3; do
+  CARGO_MANIFEST_DIR=. rustc --edition 2021 --cfg test --target x86_64-pc-windows-gnu \
+    -Clinker=x86_64-w64-mingw32-gcc -Copt-level="$opt" -Ccodegen-units=1 \
+    re/tools/windows_sincos_probe.rs -o "$OUT/sincos-O$opt.exe"
+done
+"$P" re/tools/check_windows_sincos.py --player "$OUT/current.dll" \
+  --probe "$OUT/sincos-O0.exe" --probe "$OUT/sincos-O3.exe"
+rustc --edition 2021 --crate-type cdylib -O --target x86_64-pc-windows-gnu \
+  -Clinker=x86_64-w64-mingw32-gcc re/tests/support/windows_x87.rs -o "$OUT/windows_x87.dll"
+```
+
+Windows 端从可信目录运行。`.reference/windows/` 中须有 `graphwarrust-2.0.60.dll` 和配套的三个运行库。逐一执行 `sincos-O0.exe`、`sincos-O3.exe`、`probe_{slice,os_ex,ucrt}.exe`。再以 `python -BI re/tools/windows_player_math.py --check --player 路径 --x87 路径` 分别测 `current.dll` 和 `plain-{slice,os_ex,portable,ucrt}.dll`。仅 `plain-ucrt.dll` 传 `--negative`。负对照要求两档都能检出差异。`--inspect` 只检查标记和已核的函数入口，编译器引起布局变化时须重新核对。
+
+## 361. Linux 数学库的链接与装载
+
+〔观测〕原版 `.comment` 记录 Rust 1.96.0 `ac68faa20`、Clang 21.1.0、LLD 21.1.0。以 `4316a915` 的玩家归档、同版 Rust、同一 Cargo.lock，在临时副本切换到 `ln/exp/powf` 常规调用。只改链接环境即可改变 ELF 对数学函数的符号版本要求。
+
+| 编译条件 | 动态 libm 导入 | GLIBC 最高要求 |
+|---|---|---|
+| 原版 | 10 个均为 `2.2.5` | `2.17` |
+| 宿主普通版 | 9 个，`log/exp/pow` 为 `2.29`、`expf` 为 `2.27` | `2.34` |
+| Zig 0.13.0，目标 glibc 2.17 | 9 个均为 `2.2.5` | `2.17` |
+| 同目标加视频 | 10 个均为 `2.2.5`，多 `logf` | `2.17` |
+
+〔观测〕两份 2.17 产物的 `DT_NEEDED` 集合与原版相同，顺序不同。Zig 的 Clang 与 LLD 是 18.1.6，检查不涵盖本地 `fmodf` 实现。无法据此认定原版使用 Zig 或完整复现编译环境。
+
+〔逐位〕沿用 Windows 表的 30,106 个输入，直接调用 Linux 原版和玩家库的递归求值器。以宿主 glibc 2.44 和 Steam sniper 2.31 的不同 libm 分别作为运行时，两个 2.17 构建各自都对上同库的原版全部返回位。宿主普通链接的负对照在两套运行时各差 1,432 个 `ln`，全部为原版 `7ff8000000000000`、实验版 `fff8000000000000`。原版本身换库则有 10 条返回位变化，`tan` 4 条，`cos/exp/pow` 各 2 条。保留普通宿主构建的版本选择，当前对照不能保证任意系统上的相同结果。
+
+```bash
+# GW2_RUST_BIN 指向 1.96.0 的 bin，ZIG 为 0.13.0 可执行路径，ABI 是新目录。
+"$P" re/tools/linux_abi_repro.py --build "$ABI"
+"$P" re/tools/linux_abi_repro.py --check "$ABI"
+for kind in plain-glibc217 full-glibc217; do
+  "$P" re/tools/linux_math_probe.py --check --candidate "$ABI/$kind.so" --libm231 "$LIBM231"
+done
+# 将 kind 另换为 plain-native 应因差异返回 1。省略 --libm231 只测宿主。
+```

@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Call complete unstripped x64 GNU Windows players, without starting Godot.
+
+Use only locally built trusted DLLs. Each invocation tests one DLL against
+the same pinned original at two x87 precisions. --inspect only reads COFF
+and the prologue. --check additionally requires Windows x64 and a control
+adapter built from re/tests/support/windows_x87.rs. --negative is for the
+plain UCRT control, which must differ at both precisions.
+"""
+import argparse
+from collections import Counter
+import ctypes as C
+import hashlib
+from pathlib import Path
+import sys
+
+if sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from compare_windows_math import archive, WORDS
+from win_names import PE
+from windows_path_probe import Oracle, Token, bits, number, token_array
+
+TAGS = {"sin": 14, "cos": 15, "tan": 16, "exp": 12, "ln": 11, "log10": 10, "pow": 8}
+# (pdata length, SHA-256 of first 112 bytes). Both frames check index@r8
+# against rdx, read [rcx+16*i] and load y/dy from stack slots 5 and 6.
+# Re-inspect the private ABI on a new compiler or a changed signature.
+FRAMES = {
+    (370, "d5cb77e4be4376211adf682bff9667019eb1be23e4565bbfd63664eb0b6b7579"),
+    (562, "56011348316a80208a396027d0332bd2c1a12dc35acda4a640d753cedeeac408"),
+}
+
+
+def entry(path):
+    image = PE(path)
+    text = image.sec(".text")
+    if image.machine != 0x8664 or not image.chars & 0x2000 or not text:
+        raise ValueError("expected an AMD64 player DLL")
+    [addr] = {text["vaddr"] + off for name, off, section, *_ in image.symbols()
+              if section == text["idx"] and "11gw2_rebuild13math_function" in name
+              and "12MathFunction18evaluate_recursive" in name}
+    prefix = image.read(image.image_base + addr, 112)
+    frame = dict(image.pdata_funcs())[addr] - addr, hashlib.sha256(prefix).hexdigest()
+    print(f"PLAYER {path.name} SHA256={hashlib.sha256(image.data).hexdigest()} "
+          f"evaluate_recursive={addr:#x} length={frame[0]} prefix={frame[1]}", flush=True)
+    if frame not in FRAMES:
+        raise ValueError("unknown player evaluator frame")
+    return addr
+
+
+class Player:
+    def __init__(self, path, addr):
+        self.library = C.CDLL(str(path.resolve()), winmode=0x1100)
+        signature = C.CFUNCTYPE(C.c_double, C.POINTER(Token), C.c_size_t,
+                                C.POINTER(C.c_size_t), C.c_double, C.c_double, C.c_double)
+        self.function = signature(self.library._handle + addr)
+
+    def eval(self, tokens, x, y, dy):
+        cursor = C.c_size_t()
+        v = self.function(token_array(tokens), len(tokens), C.byref(cursor), x, y, dy)
+        return bits(v), cursor.value
+
+
+def compare(reference, player, adapter, word, data):
+    if adapter.x87_select(word) != word:
+        raise ValueError("cannot set x87 precision")
+    raw = (0x8000000000000000, 0x7ff0123456789abc, 0xfff8123456789abc)
+    for index, expected in enumerate(raw):
+        for image in reference, player:
+            if image.eval([(index, 0)], *map(number, raw)) != (expected, 1):
+                raise ValueError("register, stack or cursor control failed")
+    diff = Counter()
+    drift = Counter()
+    digest = hashlib.sha256()
+    for i, (op, x, saved, y) in data.items():
+        tokens = [(TAGS[op], 0), (0, 0)] + ([(1, 0)] if op == "pow" else [])
+        args = (number(int(x, 16)), number(int(y, 16)) if y != "-" else 0.0, 0.0)
+        a, cursor = reference.eval(tokens, *args)
+        if cursor != len(tokens) or adapter.x87_control_word() != word:
+            raise ValueError(f"original ABI at {i}")
+        b, cursor = player.eval(tokens, *args)
+        if cursor != len(tokens) or adapter.x87_control_word() != word:
+            raise ValueError(f"player ABI at {i}")
+        digest.update(a.to_bytes(8, "big"))
+        if a != int(saved, 16):
+            drift[op] += 1
+        if a != b:
+            if not diff[op]:
+                print(f"DIFF cw={word:04x} op={op} line={i} original={a:016x} player={b:016x}")
+            diff[op] += 1
+    print(f"RESULT cw={word:04x} rows={len(data)} original={digest.hexdigest()} "
+          f"diff={diff.total()} {dict(diff)} archive={dict(drift)}", flush=True)
+    return diff.total()
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    action = cli.add_mutually_exclusive_group(required=True)
+    action.add_argument("--inspect", action="store_true")
+    action.add_argument("--check", action="store_true")
+    cli.add_argument("--player", type=Path, required=True)
+    cli.add_argument("--original", type=Path, default=Path(".reference/windows/graphwarrust-2.0.60.dll"))
+    cli.add_argument("--x87", type=Path)
+    cli.add_argument("--negative", action="store_true")
+    args = cli.parse_args()
+    addr = entry(args.player)
+    if args.inspect:
+        return
+    if not args.x87 or sys.platform != "win32" or C.sizeof(C.c_void_p) != 8:
+        cli.error("--check needs Windows x64 and --x87")
+    data = archive()
+    adapter = C.CDLL(str(args.x87.resolve()), winmode=0x1100)
+    adapter.x87_select.argtypes = (C.c_uint16,)
+    adapter.x87_control_word.argtypes = ()
+    adapter.x87_select.restype = adapter.x87_control_word.restype = C.c_uint16
+    incoming = adapter.x87_control_word()
+    if incoming not in (0x027f, 0x037f):
+        raise ValueError(f"unexpected incoming x87 word {incoming:04x}")
+    try:
+        reference = Oracle(args.original)
+        player = Player(args.player, addr)
+        counts = [compare(reference, player, adapter, int(w, 16), data) for w in WORDS]
+    finally:
+        if adapter.x87_select(incoming) != incoming:
+            raise RuntimeError("x87 restore failed")
+    if any(bool(count) != args.negative for count in counts):
+        raise SystemExit(f"unexpected difference counts {counts}")
+    print(f"PASS {args.player.name} restored={incoming:04x} negative={args.negative}")
+
+
+if __name__ == "__main__":
+    main()

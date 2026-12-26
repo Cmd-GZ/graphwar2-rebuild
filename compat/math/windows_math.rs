@@ -7,6 +7,7 @@
 //! word, restoring it after temporarily selecting truncation for FRNDINT.
 
 /*
+ Removed the per-turn sincos assembly on 2026-12-27.
  Moved to the build compatibility layer on 2026-12-26. Tests now live separately.
  Adapted to Rust/x87 inline assembly on 2026-11-29 from mingw-w64 v12.0.0
  math/x86/{exp.def.h,log.def.h,pow.def.h}; original control-flow and numeric
@@ -122,41 +123,6 @@ pub(crate) fn sin(value: f64) -> f64 {
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 pub(crate) fn cos(value: f64) -> f64 {
     value.cos()
-}
-
-/// The angle loops in place_entity (PE 0xd67e1) and EffectData::new
-/// (0xc75b1, 0xc774a, 0xc793e, 0xc7ade, 0xc7c31) call one MinGW sincos.
-/// Restrict the x87 fast path to a single turn, as in both callers.
-#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-pub(crate) fn sin_cos_turn(value: f64) -> (f64, f64) {
-    if !(0.0..=std::f64::consts::TAU).contains(&value) {
-        return value.sin_cos();
-    }
-    let (mut sine, mut cosine) = (0.0, 0.0);
-    // SAFETY: the range check excludes non-finite values and the C2 path
-    // (|input| >= 2^63), so FSINCOS always pushes the second result. Both
-    // temporaries are popped to distinct live f64s in the DLL's store order.
-    unsafe {
-        core::arch::asm!(
-            "fld qword ptr [{input}]",
-            "fsincos",
-            "fxch st(1)",
-            "fstp qword ptr [{sine}]",
-            "fstp qword ptr [{cosine}]",
-            input = in(reg) &value,
-            sine = in(reg) &mut sine,
-            cosine = in(reg) &mut cosine,
-            out("st(0)") _,
-            out("st(1)") _,
-            options(nostack),
-        );
-    }
-    (sine, cosine)
-}
-
-#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-pub(crate) fn sin_cos_turn(value: f64) -> (f64, f64) {
-    value.sin_cos()
 }
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]

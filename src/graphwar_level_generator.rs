@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use crate::function_math::sin_cos_turn;
 #[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::level_catalog::{
     generate, generate_center, obstacles_from_seed, params_for_level, place_entity_x_abs,
@@ -241,7 +240,7 @@ fn placement_blocked(mut occupied: impl FnMut([f64; 2]) -> bool, x: f64, y: f64)
     let mut i: i32 = 0;
     while i != PLACE_ENTITY_ANGLE_LIMIT {
         let ang = (i as f64) * std::f64::consts::PI * PLACE_ENTITY_ANGLE_STEP;
-        let (sin, cos) = sin_cos_turn(ang);
+        let (sin, cos) = ang.sin_cos();
         for k in [0.25_f64, 0.5, 1.0] {
             let (ox, oy) = probe_offset(cos, sin, k);
             if occupied([x + ox, y + oy]) {
