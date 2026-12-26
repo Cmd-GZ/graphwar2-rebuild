@@ -457,10 +457,10 @@ impl GraphwarTurnManager {
 
     /// Remove an entity from the active player table while leaving `order` and other rosters untouched.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        self.data.lock().unwrap().players.remove(entity_id);
+        self.data.lock().unwrap().players.remove(&entity_id);
     }
 }
 

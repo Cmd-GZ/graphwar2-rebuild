@@ -210,12 +210,13 @@ impl GraphwarFunctionManager {
         };
         let mut data = self.data.lock().unwrap();
         data.functions.insert(owner_id, state);
+        let corrected_function = corrected_function.map(str::to_owned);
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
                 owner_id,
                 function: function.to_owned(),
-                corrected_function: corrected_function.map(str::to_owned),
+                corrected_function,
             }));
     }
 

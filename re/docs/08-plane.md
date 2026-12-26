@@ -81,6 +81,8 @@ setne al                         ; != 0xFF 判命中
 
 〔观测〕`0x3f20f0` 先存 `[x,y,r]`，再发布 tag 42。`0x3f1d80` 移出键值等于当前 tick 的整桶，同一桶保留重复项与先后顺序。迟到的 tick 不补执行旧桶。清图不清排队表。`0x3f1840` 与 `0x3f1bd3` 在发 40、41 前解锁，`0x3f1a35` 发布清图事件时仍持锁。
 
+〔逐位〕半径 0.5 的圆在相同位置挖第二次，受控样本有 56 个边缘字节再次变亮，仍全部小于 255。多桶回显、移除、清图和释放最后一个句柄的复验见[验证 §304](06-verification.md#304-同一处挖两次和清图后仍在等待的洞)。
+
 ## 5. `GraphwarPathCalculator::calculate_paths`（`0x467530`）
 
 `0x467530`（Ghidra `0x567530`，5,408 B，含 `graphwar_path_calculator.rs` 全部 9 个 `Location` 锚点）按 `0.5 * idx + 0.25` 网格（100 × 60 格，每格 10 px）调用 `is_obstacle`、`get_position` 和 `get_all_positions`。

@@ -9159,3 +9159,39 @@ for t in team_queue_pair color_position_scope name_rank_pair event_pump_pair loc
 done
 "$P" -B re/tools/soldier_removal_entry.py --check --player "$L" --cross
 ```
+
+## 303. 函数文本与移除编号在何时复制
+
+〔观测〕Linux 2.0.60 的 `set_function` 在 `0x4561db` 更新表，随后依次释放旧 token、原文、修正文本和点列。在同一把锁内，先为事件复制非空修正文本（`0x4562b5 / 0x4562ce`），再独占借用队列（`0x4562ec / 0x4562fc`），最后复制原文（`0x456317 / 0x456334`）并在 `0x45638f` 发布 35。旧玩家库先借队列，先复制原文。两端出现差异的 6 组中，有 3 组能正常入队。
+
+〔逐位〕[函数替换](../tools/function_records_pair.py)用实体 210 的旧行，更新时刻 101，激活时刻 115，另有三个点。到 210 时，10 组都已更新行并清空激活状态和点列。比较有效文本、token、常量和时刻，排除未启用字段。修订后 6 组发布的载荷、2 组队列借用冲突和 2 组受控分配失败的停止位置均与原版对应。以 `sinx` 和 `sin(x)-0.875` 为例，队列已有读者时原版已复制 12 字节修正文本，旧库未复制。失败样本在栈展开前停止，不代表常规游戏会失败。
+
+〔观测〕[回合表移除](../tools/turn_removal_oracle.py)从客户端队列送入 5 次通知，共 8 次相关回调。原版在 `0x4635a5 / 0x4635a8` 读取并保存编号副本，`0x4635bc` 取锁后，哈希与删除共用栈上副本。旧玩家库在锁内从事件读两次。按值取出编号后，两端均先读一次再取锁。包括士兵、未持有回合的玩家以及已有回合的玩家。〔逐位〕两版所比事件序列化字节、回合顺序、游标和名单未发现内容变化。
+
+## 304. 同一处挖两次和清图后仍在等待的洞
+
+〔逐位〕[待执行挖洞](../tools/obstacle_pending_pair.py)以两个种子各跑 107 步，每步比较 Linux 2.0.60 与玩家库的 600,000 字节掩膜，另比较每条发布时的掩膜、队列、待办桶、借用变化和回合状态。在半径 5 的实心障碍上，同一拍排入 `A B A C B A A B C`。9 个圆依次落地，比较下表两次操作各自前后的掩膜。所有改变处在两次读取时均仍能挡住采样点。判定见[棋盘掩膜](08-plane.md) §3.1。
+
+| 圆心与半径 | 第几次操作 | 改变字节数 | 首个变化的下标 | 原值 → 新值 |
+|---|---:|---:|---:|---:|
+| A (1, 1), 0.25 | 3 | 28 | 315517 | 43 → 78 |
+| C (0, 0), 0.5 | 9 | 56 | 290496 | 58 → 103 |
+
+〔观测〕远端 41 在 `0x3e2f6f / 0x3e2f7e / 0x3e2f8d` 依次比较 x、y、半径。待办表含 23 个不同 tick，最深一次检查 23 个 x。移走 10 桶后再查 20 个有限圆，只有仍在表内的圆继续抑制回显。正负零相等，任一字段偏一格或含 NaN 均未命中。NaN 只用内存事件直接构造。
+
+〔观测〕在装齐 22 个模块的客户端内，临时将第 7 槽设为服务端角色。两次空结果经回合触发器到 `EndingGame`，303 回到准备页。清图、补墙、再开局后，501 的桶和向量还在。保持时钟为 303 并送入 `Tick(501)`，旧桶挖掉新墙。保留第 12 槽的额外强引用时，销毁客户端后最后 13 桶仍在，释放最后一个引用才一起析构。〔未知〕未测自然对局出现跨局待办的频率。
+
+〔观测〕另比 4 个受控停止点。管理器借用冲突时未执行 tick，排队时的冲突发生在追加之后，到期时的冲突发生在移走整桶、画完首个圆并解锁之后。误把 41 送给只订阅 0 的回调时，原版 `0x3f1e08` 传 `explicit panic`（`graphwar_obstacle_manager.rs:295:18`）。旧库的附加文字已移除。两端行号有别，正常订阅没有这条误投路径。
+
+本节与 §303 均在 Unicorn 内执行原版与保留符号的 Linux 玩家库，用受控的时钟、分配器和系统边界。在仓库根执行以下命令。可选 `--previous` 指向修订前的玩家库作负对照，函数替换探针锁定了 `9f0f970b` 开头的 SHA-256。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+cargo build --release --offline --locked -p gw2-rebuild --no-default-features --features player-build
+L="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+P=.reference/venv/bin/python
+for x in function_records_pair turn_removal_oracle obstacle_pending_pair; do
+    "$P" -B "re/tools/$x.py" --check --player "$L" || exit 1
+done
+"$P" -B re/tools/obstacle_pending_pair.py --check --player "$L" --trace
+```

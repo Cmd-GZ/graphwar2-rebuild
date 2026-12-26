@@ -74,7 +74,7 @@
     }
 
     #[test]
-    #[should_panic(expected = "expected TickEvent")]
+    #[should_panic(expected = "explicit panic")]
     fn bad_dispatch_matches_explicit_panic_at_line_295() {
         let mut handler = GraphwarEventHandler::default();
         let m = GraphwarObstacleManager::new(&mut handler, Rc::default(), Weak::new());
