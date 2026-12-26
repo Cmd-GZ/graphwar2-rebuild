@@ -12,10 +12,8 @@ use std::time::{Duration, Instant};
 
 use gw2_rebuild::events::Event;
 use gw2_rebuild::game::GraphwarGameStateManager;
-use gw2_rebuild::graphwar_backend::{
-    BackendButtonAction, GraphwarBackend,
-    DEFAULT_ROOM_NAME, LOCAL_SERVER_IP,
-};
+use gw2_rebuild::_scaffold::function_probe::{button_requests, ButtonRequest};
+use gw2_rebuild::graphwar_backend::{GraphwarBackend, DEFAULT_ROOM_NAME, LOCAL_SERVER_IP};
 use gw2_rebuild::graphwar_client_connection_handler::{
     ConnectionState, GraphwarClientConnectionHandler, EVENT_CONNECTED_TO_SERVER_NAME, EVENT_TICK,
     FORWARDED_REQUEST_EVENTS, GAME_STATE_ON_CONNECT_FAILED, SUBSCRIBED_EVENT_COUNT,
@@ -613,15 +611,9 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     assert!(!backend.connect_local_server());
 
     // 无 client 时 button_pressed 全部忽略
-    assert_eq!(
-        backend.button_pressed("start_game"),
-        BackendButtonAction::Ignored
-    );
+    assert!(button_requests(&mut backend, "start_game").is_empty());
     backend.function_text_update("sin(x)");
-    assert_eq!(
-        backend.button_pressed("fire"),
-        BackendButtonAction::Ignored
-    );
+    assert!(button_requests(&mut backend, "fire").is_empty());
 
     // 直连远端已解析 SocketAddr
     let remote: SocketAddr = "[::1]:45000".parse().unwrap();
@@ -644,18 +636,15 @@ fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     );
 
     assert_eq!(
-        backend.button_pressed("start_game"),
-        BackendButtonAction::GameStartRequest
+        button_requests(&mut backend, "start_game"),
+        [ButtonRequest::StartGame]
     );
     backend.function_text_update("x^2");
     assert_eq!(
-        backend.button_pressed("fire"),
-        BackendButtonAction::FireFunction("x^2".into())
+        button_requests(&mut backend, "fire"),
+        [ButtonRequest::Fire("x^2".into())]
     );
-    assert_eq!(
-        backend.button_pressed("unknown"),
-        BackendButtonAction::Ignored
-    );
+    assert!(button_requests(&mut backend, "unknown").is_empty());
 }
 
 #[test]

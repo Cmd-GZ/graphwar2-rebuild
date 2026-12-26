@@ -44,6 +44,11 @@ pub fn on_command(name: &str) -> CommandAction {
 impl GraphwarGameClient {
     /// Queue a `GameStartRequest` event.
     pub fn request_start_game(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        {
+            use crate::_scaffold::function_probe::{record_button, ButtonRequest};
+            record_button(|| ButtonRequest::StartGame);
+        }
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::GameStartRequest(ge::GameStartRequestEvent {}),
         );
@@ -402,6 +407,11 @@ impl GraphwarGameClient {
 
     /// Send [`Self::update_function`] followed by a `FunctionFireRequest` for the first active local human player.
     pub fn fire_function(&mut self, function: &str) -> bool {
+        #[cfg(not(feature = "player-build"))]
+        {
+            use crate::_scaffold::function_probe::{record_button, ButtonRequest};
+            record_button(|| ButtonRequest::Fire(function.to_owned()));
+        }
         use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
         self.update_function(function);
@@ -1695,9 +1705,12 @@ pub mod live_runtime {
         }
 
         pub fn send_start_game(&mut self) -> bool {
-            !self.is_replay()
-                && self.backend.borrow_mut().button_pressed("start_game")
-                    == crate::graphwar_backend::BackendButtonAction::GameStartRequest
+            if self.is_replay() {
+                return false;
+            }
+            let mut backend = self.backend.borrow_mut();
+            backend.button_pressed("start_game");
+            backend.has_client()
         }
 
         pub fn send_add_bot(&mut self, level: u32) -> bool {

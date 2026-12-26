@@ -38,6 +38,49 @@ def physical_cases():
             yield [keycode, label, unicode, True, False, editable]
 
 
+# Supplied Linux scene at 60 FPS. Each step records the text synchronously,
+# after one idle frame and after a second one with no auto-repeat.
+HOLD_STEPS = (
+    ('button_down button_up', '', ''),
+    ('button_down', '', 'x'),
+    ('wait', 'x', 'x'),
+    ('pressed', 'xβ', 'xβ'),
+    ('button_up', 'xβ', 'xβ'),
+    ('clear button_down', 'xβ', 'xβ'),
+    ('set', 'xβ', 'xβπ'),
+    ('replace', 'xβπ', 'xβπ'),
+    ('button_up', 'xβπ', 'xβπ'),
+    ('button_down pressed', 'xβπβ', 'xβπβy'),
+    ('button_up', 'xβπβy', 'xβπβy'),
+    ('button_down button_down', 'xβπβy', 'xβπβyy'),
+    ('button_up', 'xβπβyy', 'xβπβyy'),
+    ('clear button_down button_up', 'xβπβyy', 'xβπβyy'),
+    ('set', 'xβπβyy', 'xβπβyy'),
+)
+
+
+def check_button_samples(scene, animation, fire, holds, fonts):
+    if animation != [[10, True, 19]]:
+        raise SystemExit(f'{scene}: unexpected animation {animation}')
+    if fire != [['', 'fire', ['pressed', 'button_up', 'button_down'], 1, 0]]:
+        raise SystemExit(f'{scene}: unexpected FireButton wiring {fire}')
+    if len(holds) != len(HOLD_STEPS):
+        raise SystemExit(f'{scene}: incomplete hold sequence ({len(holds)})')
+    for index, (step, now, idle) in enumerate(HOLD_STEPS):
+        expected = [step, [now, len(now)], [idle, len(idle)], [idle, len(idle)]]
+        if holds[index] != expected:
+            raise SystemExit(f'{scene}: hold {index} expected {expected}, got {holds[index]}')
+    # The original and rebuilt headless projects have different viewport widths.
+    if [row[0] for row in fonts] != [4096, 16384, 0]:
+        raise SystemExit(f'{scene}: incomplete font sequence {fonts}')
+    for _, _, override, effective in fonts[:2]:
+        if override != 0 or effective <= 0 or effective == 91:
+            raise SystemExit(f'{scene}: stale font override {fonts}')
+    _, width, override, effective = fonts[2]
+    if not override == int(width) // 30 == effective > 0:
+        raise SystemExit(f'{scene}: unexpected font size {fonts}')
+
+
 def observe(base, program, extra, events):
     env = isolated_home(base)
     process = subprocess.run([*program, '--headless', '--fixed-fps', '60', '--quit-after', '5000',
@@ -45,16 +88,23 @@ def observe(base, program, extra, events):
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90,
                              encoding='utf-8')
     log = process.stdout
+    lines = log.splitlines()
+
+    def records(tag):
+        prefix = tag + " "
+        return [json.loads(line[len(prefix):]) for line in lines if line.startswith(prefix)]
+
     if process.returncode or 'ERROR:' in log or 'panicked at' in log:
-        raise SystemExit('\n'.join(l for l in log.splitlines() if not l.startswith(('KEY ', 'EVENT ', 'ROUTE ')))[-3000:])
-    rows = [json.loads(l[4:]) for l in log.splitlines() if l.startswith('KEY ')]
-    if (not rows or 'NODES [58,47]' not in log or f'DONE {len(rows)}' not in log or
-            len(rows) < 1200 or len({tuple(row[0]) for row in rows}) != len(rows)):
+        raise SystemExit('\n'.join(line for line in lines if not line.startswith(('KEY ', 'EVENT ', 'ROUTE ')))[-3000:])
+    rows = records('KEY')
+    if (lines.count('NODES [58,47]') != 1 or
+            [line for line in lines if line.startswith('DONE ')] != [f'DONE {len(rows)}'] or
+            any(len(row) != 4 for row in rows) or len(rows) < 1238 or len({tuple(row[0]) for row in rows}) != len(rows)):
         raise SystemExit(f'Incomplete {base.name} trace ({len(rows)})\n{log[:600]}\n{log[-300:]}')
     if 'SUBMIT [false,true," x + π "]' not in log:
         raise SystemExit(f'Unexpected {base.name} submit/focus result\n{log[-480:]}')
-    physical = [json.loads(l[6:]) for l in log.splitlines() if l.startswith('EVENT ')]
-    if [row[0] for row in physical] != events or not all(row[-1] for row in physical):
+    physical = records('EVENT')
+    if [row[0] for row in physical] != events or not all(len(row) == 4 and row[-1] for row in physical):
         raise SystemExit(f'Incomplete physical key trace in {base.name} ({len(physical)} events)')
     traces = {tuple(test): states for test, *states in physical}
     if len(traces) != len(events):
@@ -65,7 +115,7 @@ def observe(base, program, extra, events):
             expected = [f'12{upper}3', 2 + len(upper)]
             if traces[key, key, u, True, False, editable][:2] != [expected, expected]:
                 raise SystemExit(f'{base.name} did not insert {upper} for {key}, U+{u:04X}')
-    routing = [json.loads(l[6:]) for l in log.splitlines() if l.startswith('ROUTE ')]
+    routing = records('ROUTE')
     if 'ROOT_INPUT [false,false,false]' not in log:
         raise SystemExit(f'{base.name} has extra root input handlers')
     if len(routing) != 32 or len({tuple(row[0]) for row in routing}) != len(routing):
@@ -77,27 +127,17 @@ def observe(base, program, extra, events):
     if any(traces[True, 83, 83, ctrl][0] != ['sin(Sx)', 5] for ctrl in (False, True)):
         raise SystemExit(f'{base.name}: focused LineEdit lost uppercase text')
 
-    traces.update({tuple(test): states for test, *states in rows})
-    animation = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('ANIM ')]
+    buttons = {tuple(test): states for test, *states in rows}
+    if traces.keys() & buttons.keys():
+        raise SystemExit(f'{base.name}: overlapping routing and button trace keys')
+    traces.update(buttons)
+    animation = records('ANIM')
     print(f'{base.name}: animation ready Z, processing, next Z = {animation}')
-    assert animation == [[10, True, 19]], animation
-    fire = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('FIRE ')]
-    holds = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('HOLD ')]
-    assert fire == [['', 'fire', ['pressed', 'button_up', 'button_down'], 1, 0]], fire
-    assert len(holds) == 15, holds
-    # Guard against both scripts failing to tick, dispatching on down, or repeating.
-    assert holds[0][1:] == [['', 0]] * 3 and holds[1][1:] == [['', 0], ['x', 1], ['x', 1]]
-    assert holds[6][1:] == [['xβ', 2], ['xβπ', 3], ['xβπ', 3]]
-    assert holds[9][1:] == [['xβπβ', 4], ['xβπβy', 5], ['xβπβy', 5]]
-    assert holds[-1][1:] == [['xβπβyy', 6]] * 3
-    fonts = [json.loads(l[5:]) for l in log.splitlines() if l.startswith('FONT ')]
-    # The original and rebuilt headless projects have different viewport widths.
-    assert [row[0] for row in fonts] == [4096, 16384, 0], fonts
-    for _, _, override, effective in fonts[:2]:
-        assert override == 0 and 0 < effective != 91, fonts
-    _, width, override, effective = fonts[2]
-    assert override == int(width) // 30 == effective > 0, fonts
-    return traces, holds
+    fire = records('FIRE')
+    holds = records('HOLD')
+    fonts = records('FONT')
+    check_button_samples(base.name, animation, fire, holds, fonts)
+    return traces
 
 
 def main():
@@ -108,9 +148,8 @@ def main():
         extra = work / 'positions.json'
         events = list(physical_cases())
         extra.write_text(json.dumps(dict(buttons=list(extra_cases()), physical=events), ensure_ascii=False))
-        expected, holds = observe(work / 'original', original, extra, events)
-        actual, rebuilt = observe(work / 'rebuilt', client, extra, events)
-        assert holds == rebuilt, (holds, rebuilt)
+        expected = observe(work / 'original', original, extra, events)
+        actual = observe(work / 'rebuilt', client, extra, events)
     mismatches = [f'{k}: ELF={v} rebuilt={actual.get(k)}'
                   for k, v in expected.items() if actual.get(k) != v]
     if actual.keys() != expected.keys():

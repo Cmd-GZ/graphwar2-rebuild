@@ -2674,9 +2674,11 @@ impl GraphwarRootNode {
     #[func]
     fn live_send_start_game(&mut self) -> bool {
         let mut backend = self.backend.borrow_mut();
-        !backend.is_replay_active()
-            && backend.button_pressed("start_game")
-                == crate::graphwar_backend::BackendButtonAction::GameStartRequest
+        if backend.is_replay_active() {
+            return false;
+        }
+        backend.button_pressed("start_game");
+        backend.has_client()
     }
 
     #[func]

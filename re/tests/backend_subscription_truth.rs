@@ -327,7 +327,6 @@ fn starting_a_second_recorder_leaves_only_weak_callbacks_on_the_first() {
 #[test]
 fn setup_requests_use_the_attached_client_and_respect_buffering() {
     use gw2_rebuild::events::Event;
-    use gw2_rebuild::graphwar_backend::BackendButtonAction;
 
     let mut backend = GraphwarBackend::default();
     for has_client in [false, true] {
@@ -359,12 +358,11 @@ fn setup_requests_use_the_attached_client_and_respect_buffering() {
             assert_eq!(backend.request_function_mode_change(), has_client);
             assert_eq!(backend.request_turn_mode_change(), has_client);
             assert_eq!(backend.request_time_mode_change(), has_client);
-            let action = backend.button_pressed("start_game");
+            backend.button_pressed("start_game");
             if !has_client {
-                assert_eq!(action, BackendButtonAction::Ignored);
+                assert!(!backend.has_client());
                 continue;
             }
-            assert_eq!(action, BackendButtonAction::GameStartRequest);
             let mut q = backend.client.as_ref().unwrap().event_queue.borrow_mut();
             if staged {
                 assert_eq!(q.staged_len(), 11);

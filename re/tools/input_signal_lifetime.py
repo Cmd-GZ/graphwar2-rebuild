@@ -461,7 +461,8 @@ def icons(m):
             "::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>",
             lambda u: sink("icon", u),
         )
-        h = m.pick("::hash_one::<&bool>")
+        # A two-value enum can use a different discriminant width than bool.
+        h = m.pick("::hash_one::<&gw2_rebuild::graphwar_mode_manager::FunctionMode>")
 
     def sink(op, u):
         node = m.rq(u.reg_read(SI if op == "icon" else DI))
@@ -758,8 +759,9 @@ def ready_edges(tables, path=None):
 
     # The player build moves the returned Callable to its final stack slot.
     # Track a token in its payload rather than the constructor's out pointer.
-    def create(u):
-        key = m.string(u, DX, CX)
+    def create(u, key=None):
+        if key is None:
+            key = m.string(u, DX, CX)
         token = m.alloc(8)
         known[token] = key
         m.wr(u.reg_read(DI), Q(token, 0))
@@ -794,18 +796,40 @@ def ready_edges(tables, path=None):
                 "<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::" + name + ">>::check_rtti"
             ):
                 m._hook(pc, lambda _: 0)
+        # rustc sometimes inlines Callable::from_object_method for LineEdit.
+        # Intercept the Godot constructor and trace the owned name to its drop.
+        names = {}
+        binding = m.pick("::BindingStorage>::storage::BINDING")
+
+        def name(u):
+            token = m.alloc(8)
+            names[token] = m.string(u, SI, DX)
+            m.wr(u.reg_read(DI), Q(0, token))
+
+        def construct(u):
+            obj, method = u.reg_read(SI), u.reg_read(SI) + 8
+            check(m.rq(m.rq(obj)) == 2)
+            create(u, names[m.rq(m.rq(method))])
+
+        def drop_name(u):
+            names.pop(m.rq(u.reg_read(DI)))
+
         m._hook(
-            "::Callable>::from_object_method::<godot_core::gen::classes::line_edit::re_export::LineEdit, &str>",
-            create,
+            "<&str as godot_core::meta::args::as_arg::AsArg<godot_core::builtin::strings::string_name::StringName>>::into_arg",
+            name,
         )
+        for offset, func in ((0xB08, construct), (0x1228, drop_name), (0xB10, destroy)):
+            stub = m.alloc(16)
+            m.wq(binding + offset, stub)
+            m._hook(stub, func)
         m._hook("::Object>::connect::<&str>", capture)
         m._hook("::BindingStorage>::ensure_main_thread", lambda _: 0)
-        destructor = m.alloc(16)
-        m.wq(m.pick("::BindingStorage>::storage::BINDING") + 0xB10, destructor)
-        m._hook(destructor, destroy)
 
         def ready():
-            return m.run(entry)
+            try:
+                return m.run(entry)
+            finally:
+                check(not names, names)
 
     check(
         ready()

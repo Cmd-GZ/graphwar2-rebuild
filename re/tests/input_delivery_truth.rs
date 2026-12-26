@@ -1,7 +1,8 @@
 //! Slot captures and game-client requests from tools/input_delivery_oracle.py.
 //! No sockets or game loop. Read each new event at the return of the callback.
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-use gw2_rebuild::graphwar_backend::{BackendButtonAction, GraphwarBackend};
+use gw2_rebuild::_scaffold::function_probe::{button_requests, ButtonRequest};
+use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
@@ -55,7 +56,6 @@ fn prepare(backend: &mut GraphwarBackend, state: &Value) -> Vec<u32> {
 }
 
 fn exercise(backend: &mut GraphwarBackend, steps: &Value) {
-    use BackendButtonAction::*;
     for step in steps.as_array().unwrap() {
         let text = step["text"].as_str().unwrap();
         let calls = &step["calls"];
@@ -65,16 +65,16 @@ fn exercise(backend: &mut GraphwarBackend, steps: &Value) {
                 assert_eq!(sent, calls == &json!(["update", "players"]), "{step}");
             }
             "submit" | "keypad" => {
-                let action = backend.button_pressed(text);
+                let requests = button_requests(backend, text);
                 let expected =
                     if calls == &json!(["button", "fire", "update", "players", "players"]) {
-                        FireFunction(step["cached"].as_str().unwrap().to_owned())
+                        vec![ButtonRequest::Fire(step["cached"].as_str().unwrap().to_owned())]
                     } else if step["added"][0][0] == 31 {
-                        GameStartRequest
+                        vec![ButtonRequest::StartGame]
                     } else {
-                        Ignored
+                        Vec::new()
                     };
-                assert_eq!(action, expected, "{step}");
+                assert_eq!(requests, expected, "{step}");
             }
             role => panic!("unknown callback {role}"),
         }

@@ -1,4 +1,4 @@
-//! Offline trajectory inspection and the legacy event-table interface.
+//! Offline trajectory inspection and client request tracing.
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -239,4 +239,43 @@ impl FunctionTable {
     pub fn outbox_len(&self) -> usize {
         self.outbox.len()
     }
+}
+
+/// Observe client calls without changing the backend's command return type.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ButtonRequest {
+    StartGame,
+    Fire(String),
+}
+
+thread_local! {
+    static BUTTON_CALLS: RefCell<Option<Vec<ButtonRequest>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn record_button(call: impl FnOnce() -> ButtonRequest) {
+    BUTTON_CALLS.with_borrow_mut(|slot| {
+        if let Some(calls) = slot {
+            calls.push(call());
+        }
+    });
+}
+
+/// Include calls that do not emit a wire event, e.g. when no human can fire.
+pub fn button_requests(
+    backend: &mut crate::graphwar_backend::GraphwarBackend,
+    command: &str,
+) -> Vec<ButtonRequest> {
+    struct Scope;
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            BUTTON_CALLS.take();
+        }
+    }
+    BUTTON_CALLS.with_borrow_mut(|slot| {
+        assert!(slot.is_none(), "nested button probe");
+        *slot = Some(Vec::new());
+    });
+    let _scope = Scope;
+    backend.button_pressed(command);
+    BUTTON_CALLS.take().unwrap()
 }

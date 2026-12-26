@@ -8016,3 +8016,37 @@ done
 "$P" -B re/tools/hybrid_names.py selfcheck
 "$P" -B re/tools/test_name_bridge.py
 ```
+
+## 260. 键盘派发与光标编辑的临时量
+
+〔观测〕[键盘探针](../tools/keypad_dispatch.py)从七节点树取得订阅表，运行 Linux 2.0.60 的 `0x4ef560 / 0x4e42a0`。保留两个管理器、根回调、后端和编辑方法，替代 Godot 接口、通道发送和客户端开火入口。按 324 个命令各测点按和长按，另测 36 个开火组合、279 个既有位置与 117 个额外位置各四个编辑键，共 2,268 例。包含换行、变体选择符和内嵌 NUL，实际场景未必能输入这些值。
+
+〔逐位〕原版、旧玩家库（`a7222a20`，SHA-256 前缀 `20669af2`）与本次玩家库的命令、通道接管文本、客户端收到的文本、光标参数和 2,066 次子串选择参数相符。〔观测〕普通路径 2,267 次，键盘路径 2,255 次，其中绑定输入框 2,207 次。另有 12 例移除外部管理器后经订阅表派发。下表同一次操作可计入多行。
+
+| 计数 | 原版 | 旧库 | 当前 |
+|---|---:|---:|---:|
+| 341 个非空长按各处理两帧，清除计时的写次数 | 341 | 682 | 341 |
+| 直接传 `&str` 插入文本 | 609 | 0 | 609 |
+| 后端内部释放的非空开火副本 | 18 | 8 | 18 |
+| 四键各四种长度的子串返回地址 | 16 | 8 | 16 |
+| 与原版释放或借用顺序有差异的输入 | 0 | 1,511 | 0 |
+| 与原版插入或后端调用方式有差异的输入 | 0 | 635 | 0 |
+
+- 〔观测〕长按无计时值时原版不再写回空值。旧库多写一次，两边都只派发一次。普通回调 `0x3a5660` 发送命令。键盘回调 `0x3a5620` 直达后端 `0x514a10`，先复制文本（26 次），再检查客户端（14 次命中），两条路径的非空副本都从 `0x514af0` 返回。复原端去掉了携带字符串的动作返回值，测试改在实际客户端请求处记录。
+- 〔观测〕Linux `0x4f4363` 与 [Mac 双架构调用点](../tools/keypad_sites.py)中的 ARM64 `0xbc6f0` 对应直接传入字符串切片。移动和删除时，读出全文并格式化后先释放 Godot 字符串，保留 Rust 全文和匹配子串至对应操作结束。例 `πsqrt(sin(x)` 从列 6 右移至 10，`sin(` 在设列之后才释放。返回地址反映本次编译的调用点，原作者是否提取了内联辅助函数仍未知。
+- 〔观测〕注入列 `-1`，左移、右移、退格、向前删除均在读正文前进入转换错误，原版行号依次为 253、145、97、198。另注入 `i32::MAX`，右移在借用底层控件后、设列前报错，原版行号 189。正常操作未见这五种输入，也未证实上述差异改变玩家可见结果。
+
+〔观测〕[双场景检查](../tools/function_button_live.py)运行真实 Godot。开发版和玩家版分别与原版对照 1,238 例各三帧、774 组物理键各两次采样、32 组焦点路由、回车、15 步长按各三次采样和三档字号。长按现在按原版每一步的文本与光标检查。配套的[信号探针](../tools/input_signal_lifetime.py)改用 `FunctionMode` 自身的哈希实例构造图标表，在 Godot 构造与析构接口跟踪 `Callable` 和方法名，允许 Rust 内联构造器。
+
+`keypad_dispatch.py` 的上游建树检查和双场景运行器的原件校验需启用 Python 断言。使用未剥符号的玩家库，在仅回环的网络中运行场景检查。可另加 `--previous` 传入上述旧库复核差异。
+
+```bash
+P=.reference/venv/bin/python
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+cargo build --locked --offline --release -p gw2-rebuild --no-default-features --features player-build
+SO="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/keypad_sites.py --check
+for f in keypad_dispatch input_signal_lifetime; do "$P" -B "re/tools/$f.py" --check --player "$SO"; done
+"$P" -B re/tools/function_button_live.py --client client
+"$P" -B re/tools/input_room_live.py --client client --check
+```

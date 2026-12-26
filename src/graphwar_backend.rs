@@ -728,24 +728,20 @@ impl GraphwarBackend {
     }
 
     /// Handles `"start_game"` and `"fire"` commands from buttons or keyboard submission.
-    pub fn button_pressed(&mut self, command: &str) -> BackendButtonAction {
+    pub fn button_pressed(&mut self, command: &str) {
         match Self::classify_button(command) {
             CommandAction::Queue(_) => {
-                let Some(client) = &mut self.client else {
-                    return BackendButtonAction::Ignored;
-                };
-                client.request_start_game();
-                BackendButtonAction::GameStartRequest
+                if let Some(client) = &mut self.client {
+                    client.request_start_game();
+                }
             }
             CommandAction::FireRequest => {
                 let text = self.function_text.clone();
-                let Some(client) = &mut self.client else {
-                    return BackendButtonAction::Ignored;
-                };
-                client.fire_function(&text);
-                BackendButtonAction::FireFunction(text)
+                if let Some(client) = &mut self.client {
+                    client.fire_function(&text);
+                }
             }
-            CommandAction::Ignored => BackendButtonAction::Ignored,
+            CommandAction::Ignored => {}
         }
     }
 
@@ -758,14 +754,6 @@ impl GraphwarBackend {
     pub fn is_replay_active(&self) -> bool {
         self.client.is_some() && self.replay.is_some()
     }
-}
-
-/// Action dispatched by [`GraphwarBackend::button_pressed`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BackendButtonAction {
-    Ignored,
-    GameStartRequest,
-    FireFunction(String),
 }
 
 #[cfg(not(feature = "player-build"))]

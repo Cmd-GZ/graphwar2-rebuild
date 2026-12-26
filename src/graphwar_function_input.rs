@@ -221,16 +221,22 @@ impl GraphwarFunctionInput {
 
 /// Computes the number of characters to step or delete to the left of `caret`.
 pub fn token_len_at_caret(text: &str, caret: usize) -> usize {
+    token_at_caret(text, caret).0
+}
+
+// The edit uses the matching substring until the operation finishes.
+#[inline(always)]
+fn token_at_caret(text: &str, caret: usize) -> (usize, Option<String>) {
     for (n, tokens) in DELETE_TOKEN_TOKENS_AT_CARET.iter() {
         if caret < *n {
             continue;
         }
         let cand = GraphwarFunctionInput::substr(text, caret - n, *n);
         if tokens.iter().any(|t| *t == cand) {
-            return *n;
+            return (*n, Some(cand));
         }
     }
-    1
+    (1, None)
 }
 
 /// Computes the number of characters to step or delete to the right of `caret`.
@@ -238,8 +244,13 @@ pub fn token_len_at_caret(text: &str, caret: usize) -> usize {
 /// The bounds checks compare `caret` against the UTF-8 byte length `text.len()` while
 /// candidate slicing counts Unicode scalar values.
 pub fn token_len_after_caret(text: &str, caret: usize) -> usize {
+    token_after_caret(text, caret).0
+}
+
+#[inline(always)]
+fn token_after_caret(text: &str, caret: usize) -> (usize, Option<String>) {
     if caret >= text.len() {
-        return 0;
+        return (0, None);
     }
     for (n, tokens) in DELETE_TOKEN_TOKENS_AFTER_CARET.iter() {
         if text.len() - caret < *n {
@@ -247,10 +258,10 @@ pub fn token_len_after_caret(text: &str, caret: usize) -> usize {
         }
         let cand = GraphwarFunctionInput::substr(text, caret, *n);
         if tokens.iter().any(|t| *t == cand) {
-            return *n;
+            return (*n, Some(cand));
         }
     }
-    1
+    (1, None)
 }
 
 impl Buffer {
@@ -350,7 +361,7 @@ impl finput::FunctionInputHost for GraphwarFunctionInput {
     }
 
     fn insert_text_at_caret(&mut self, text: &str) {
-        self.base_mut().insert_text_at_caret(&GString::from(text));
+        self.base_mut().insert_text_at_caret(text);
     }
 
     fn set_editable(&mut self, editable: bool) {
@@ -512,34 +523,41 @@ impl GraphwarFunctionInput {
 
     /// Deletes the function token (or character) immediately before the caret.
     fn delete_token_at_caret(&mut self) {
-        let col = self.base().get_caret_column() as usize;
-        let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
+        let col = usize::try_from(self.base().get_caret_column()).unwrap();
+        let text = self.base().get_text().to_string();
+        let (n, _token) = token_at_caret(&text, col);
         self.delete_chars_at_caret(n);
     }
 
     /// Moves the caret one function token (or character) to the right.
     fn move_caret_right(&mut self) {
-        let col = self.base().get_caret_column() as usize;
-        let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
-        self.base_mut().set_caret_column((col + n.max(1)) as i32);
+        let col = usize::try_from(self.base().get_caret_column()).unwrap();
+        let text = self.base().get_text().to_string();
+        let (n, _token) = token_after_caret(&text, col);
+        self.base_mut()
+            .set_caret_column(i32::try_from(col + n.max(1)).unwrap());
     }
 
     /// Advances the caret past the next token and queues `n` deferred backspace calls.
     fn delete_token_after_caret(&mut self) {
-        let col = self.base().get_caret_column() as usize;
-        let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
+        let col = usize::try_from(self.base().get_caret_column()).unwrap();
+        let text = self.base().get_text().to_string();
+        let (n, _token) = token_after_caret(&text, col);
         if n != 0 {
-            self.base_mut().set_caret_column((col + n) as i32);
+            self.base_mut()
+                .set_caret_column(i32::try_from(col + n).unwrap());
             self.delete_chars_at_caret(n);
         }
     }
 
     /// Moves the caret one function token (or character) to the left.
     fn move_caret_left(&mut self) {
-        let col = self.base().get_caret_column() as usize;
+        let col = usize::try_from(self.base().get_caret_column()).unwrap();
         if col != 0 {
-            let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
-            self.base_mut().set_caret_column((col - n) as i32);
+            let text = self.base().get_text().to_string();
+            let (n, _token) = token_at_caret(&text, col);
+            self.base_mut()
+                .set_caret_column(i32::try_from(col - n).unwrap());
         }
     }
 

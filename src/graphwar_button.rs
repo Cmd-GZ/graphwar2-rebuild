@@ -141,9 +141,10 @@ impl IButton for GraphwarButton {
     fn process(&mut self, _delta: f64) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_process();
-        if self.long_press_input_text.is_empty() || self.pressed_at.take().is_none() {
+        if self.long_press_input_text.is_empty() || self.pressed_at.is_none() {
             return;
         }
+        self.pressed_at = None;
         for callback in &mut self.subscribers {
             callback(&self.long_press_input_text.to_string());
         }

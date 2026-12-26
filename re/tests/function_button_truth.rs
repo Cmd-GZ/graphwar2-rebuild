@@ -4,7 +4,8 @@ use gw2_rebuild::button_manager::{ButtonHandle, ButtonManager, ButtonTree, Subsc
 use gw2_rebuild::function_button_manager::{
     ButtonEdit, FunctionButtonInput, FunctionButtonManager,
 };
-use gw2_rebuild::graphwar_backend::{BackendButtonAction, GraphwarBackend};
+use gw2_rebuild::_scaffold::function_probe::{button_requests, ButtonRequest};
+use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_button::{ButtonState, Stamp};
 use gw2_rebuild::graphwar_function_input as input;
@@ -135,7 +136,10 @@ fn update(backend: &mut GraphwarBackend, calls: &Log, text: &str) {
 
 fn fire(backend: &mut GraphwarBackend, calls: &Log, command: &str) {
     calls.borrow_mut().push(json!(["backend", command]));
-    if let BackendButtonAction::FireFunction(text) = backend.button_pressed(command) {
+    for request in button_requests(backend, command) {
+        let ButtonRequest::Fire(text) = request else {
+            panic!("unexpected start-game call from keypad");
+        };
         calls.borrow_mut().push(json!(["fire", text]));
     }
 }
