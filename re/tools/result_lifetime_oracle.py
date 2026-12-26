@@ -330,7 +330,22 @@ def play(m, scenario):
     if end > 121:
         m.advance(end - 1)
         _require(phase(m) == 5 and triggers(m) == [(end, 1)], "early trigger")
+    event_cut, rc_cut = len(a.events), len(a.changes)
+    a.scope = "end_turn"
     m.advance(end)
+    a.scope = None
+    end_events = a.events[event_cut:]
+    if a.original:
+        step = [x for x in end_events if x[0] in (43, 49, 30)]
+        if scenario == "hits":
+            _require(step == [(30, 6, "", (), ())], "expected match end")
+        else:
+            _require(
+                step
+                == [(43, None, "R", (11, 13), ((11, 1), (13, -1)))] * (2 if wall else 1)
+                + [(49, None, "R", (1, 13, 15), ((13, -1),)), (30, 2, "", (13,), ())],
+                ("rotation publication", step),
+            )
     _require(phase(m) == (6 if scenario == "hits" else 2), "next phase")
     _require(not triggers(m) and not a.live() and not a.borrowed() and not a.queue, "end of turn")
     return dict(
@@ -342,8 +357,10 @@ def play(m, scenario):
         before=before,
         after=mask(m, a.tables),
         ids=m.u32(m.ident),
-        events=a.events,
-        changes=a.changes,
+        events=a.events[:event_cut],
+        changes=a.changes[:rc_cut],
+        end_events=end_events,
+        end_changes=a.changes[rc_cut:],
         locks=a.locks,
         arcs=a.arcs,
         copy_ready=marker,
@@ -412,8 +429,10 @@ def main():
             len(expected["history"]),
             "events",
             sum(map(len, expected["history"])),
-            "manager count writes",
+            "fire/execute count writes",
             len(expected["changes"]),
+            "last pump count writes",
+            len(expected["end_changes"]),
             "end",
             expected["trigger"][0][0],
         )

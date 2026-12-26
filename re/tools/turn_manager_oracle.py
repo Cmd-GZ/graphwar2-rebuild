@@ -9,7 +9,7 @@ import struct
 
 from unicorn.x86_const import UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI, UC_X86_REG_RDX as DX
 
-from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, _require, fixture_mode, jsonl
 
 HIGH = 1 << 63
 
@@ -63,7 +63,11 @@ class Oracle(LinuxOracle):
         assert uc.reg_read(DI) == self.queue + 24
         e = self.event(uc.reg_read(SI))
         if e[0] in (43, 47, 49):
-            assert self.u32(self.a + 16) == 1
+            _require(self.u32(self.a + 16) == 1, ('turn lock', e))
+        if self.opening is not None and e[0] in (43, 49):
+            _require(self.rq(self.t - 8) == (1 << 64) - 1, ('opening turn borrow', e))
+            expected = int(e[0] == 43 and e[2] != 0)
+            _require(self.rq(self.life - 8) == expected, ('opening life borrow', e))
         if e[0] == 48:
             assert e[1] == self.rd(self.m+24, 1)[0]
         self.events.append(e)
@@ -105,7 +109,7 @@ class Oracle(LinuxOracle):
             self.opening.append('count' if tag == 58 else 'name')
         else:
             assert pc == 0x4780c0 and arg == self.gsm and uc.reg_read(SI) == 2
-            assert not self.rq(self.t - 8)
+            _require(not self.rq(self.t - 8), 'turn borrow at state transition')
             self.opening.append('wait')
 
     def vec(self, p):
@@ -138,7 +142,7 @@ class Oracle(LinuxOracle):
     def advance(self, tick, time, start=False):
         self.wr(self.tick+64, struct.pack('<I', tick))
         self.invoke(0x518530, self.m, time)
-        assert self.flush() == [[48, time]]
+        _require(self.flush() == [[48, time]], 'time mode')
         self.lookups.clear()
         self.checks.clear()
         refs = [self.rq(x-24) for x in (self.life, self.tick, self.m)]
@@ -174,7 +178,7 @@ class Oracle(LinuxOracle):
         for pid, sid in roster:
             self.invoke(0x4638f0, self.t, pid, sid)
         self.invoke(0x462d20, self.t, mode)
-        assert self.flush() == [[43, p, s] for p, s in roster] + [[47, mode]]
+        _require(self.flush() == [[43, p, s] for p, s in roster] + [[47, mode]], 'initial roster')
         for sid in alive + dead:
             self.invoke(0x454b40, self.life, sid, int(sid in alive), 0)
         self.flush()
@@ -258,7 +262,7 @@ def turn_rows():
         for key in (12345, 3):
             o = Oracle(key)
             o.invoke(0x462d20, o.t, mode)
-            assert o.flush() == [[47, mode]]
+            _require(o.flush() == [[47, mode]], 'turn mode')
             orders.append(o.incoming(5, 501))
         assert orders[0] != orders[1]
         yield dict(case='connection', mode=mode, orders=orders)

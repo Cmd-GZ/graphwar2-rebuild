@@ -387,7 +387,8 @@ impl GraphwarGameStateManager {
                         }
                     }
                 }
-                gsm.get_module::<TurnManager>().borrow().next_turn();
+                let turns = gsm.get_module::<TurnManager>();
+                turns.borrow_mut().next_turn();
                 gsm.set_state(GameState::WaitingForFunctions);
             }));
     }

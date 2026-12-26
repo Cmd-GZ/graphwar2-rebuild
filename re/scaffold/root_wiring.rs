@@ -1306,7 +1306,7 @@ impl RootWiring {
                 l.set_alive(9023, true, None);
                 let _ = l.take_outbox();
             }
-            turn.borrow().next_turn();
+            turn.borrow_mut().next_turn();
             let events = self.pump_session();
             let soldier = events.iter().find_map(|ev| match ev {
                 GraphwarEvent::TurnInfo(ge::TurnInfoEvent {

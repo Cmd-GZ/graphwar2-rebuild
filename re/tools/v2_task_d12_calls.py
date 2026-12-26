@@ -302,12 +302,20 @@ class MiniEmu:
 
     def __init__(self, elf: LinuxElf, *, dispatch_all=True):
         self.uc = Uc(UC_ARCH_X86, UC_MODE_64)
-        mapped: set[int] = set()
-        for lo, hi_f, off, msz in elf.segs:
-            for page in range(lo & ~0xFFF, (lo + msz + 0xFFF) & ~0xFFF, 0x1000):
-                if page not in mapped:
-                    self.uc.mem_map(page, 0x1000, UC_PROT_ALL)
-                    mapped.add(page)
+        # Map adjacent pages together to avoid thousands of memory regions.
+        # Keep unmapped holes and the original section write order.
+        ranges = []
+        for lo, _, _, msz in sorted(elf.segs):
+            start, end = lo & ~0xFFF, (lo + msz + 0xFFF) & ~0xFFF
+            if end <= start:
+                continue
+            if ranges and start <= ranges[-1][1]:
+                ranges[-1] = ranges[-1][0], max(ranges[-1][1], end)
+            else:
+                ranges.append((start, end))
+        for start, end in ranges:
+            self.uc.mem_map(start, end - start, UC_PROT_ALL)
+        for lo, hi_f, off, _ in elf.segs:
             if hi_f > lo:
                 self.uc.mem_write(lo, elf.data[off: off + (hi_f - lo)])
         for sl, tgt in elf.rel.items():

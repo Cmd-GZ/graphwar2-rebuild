@@ -1047,7 +1047,7 @@ fn waved_mode_and_turn_manager_offsets_and_deltas_match_unicorn() {
         mode_mgr.borrow_mut().set_time_mode(tm);
         let _ = queue.borrow_mut().drain_entries();
         tick_mgr.borrow_mut().current_tick = 100;
-        turn_mgr.borrow().next_turn();
+        turn_mgr.borrow_mut().next_turn();
 
         let deadline = turn_mgr.borrow().get_end_of_turn_tick();
         assert_eq!(deadline.is_some(), has_timer, "time_mode {tm_byte}");

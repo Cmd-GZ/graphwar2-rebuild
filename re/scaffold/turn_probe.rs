@@ -4,8 +4,64 @@
 use crate::events::Event;
 use crate::graphwar_event::{GraphwarEvent, TurnInfoEvent, TurnModeInfoEvent};
 use crate::graphwar_life_manager::{is_alive_byte, LifeState, MISSING_STATE};
-use crate::graphwar_turn_manager::{TurnMode, SUBSCRIBED_EVENTS};
+use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder, TurnMode, SUBSCRIBED_EVENTS};
 use std::collections::BTreeMap;
+
+// Standalone roster model for the diagnostic and fixture tests. Live rooms
+// advance through GraphwarTurnManager::next_turn with the actual life table.
+impl TurnHolder {
+    fn select(&mut self, alive: &mut impl FnMut(u32) -> bool) -> Option<u32> {
+        // Advance the cursor before testing liveness; wraps back to the starting index if none are alive.
+        for _ in 0..self.soldiers.len() {
+            self.current = self.current.wrapping_add(1) % self.soldiers.len();
+            let id = self.soldiers[self.current];
+            if alive(id) {
+                return Some(id);
+            }
+        }
+        None
+    }
+}
+
+impl GraphwarTurnData {
+    /// Advance turn cursors to the next alive soldier(s) and invoke `announce` for each broadcast.
+    pub fn rotate(
+        &mut self,
+        mut alive: impl FnMut(u32) -> bool,
+        mut announce: impl FnMut(u32, u32),
+    ) {
+        match self.mode {
+            TurnMode::SequentialTurns => {
+                // Skip removed players and players with no living soldiers, scanning at most one full cycle.
+                for _ in 0..self.order.len() {
+                    self.current = self.current.wrapping_add(1) % self.order.len();
+                    let id = self.order[self.current];
+                    if let Some(sid) = self.players.get_mut(&id).and_then(|p| p.select(&mut alive))
+                    {
+                        announce(id, sid);
+                        break;
+                    }
+                }
+            }
+            TurnMode::SimultaneousTurns => {
+                // Announce soldier 0 for eliminated players during iteration, then remove them afterwards.
+                let mut removed = Vec::new();
+                for (&id, p) in &mut self.players {
+                    match p.select(&mut alive) {
+                        Some(sid) => announce(id, sid),
+                        None => {
+                            removed.push(id);
+                            announce(id, 0);
+                        }
+                    }
+                }
+                for id in removed {
+                    self.players.remove(&id);
+                }
+            }
+        }
+    }
+}
 
 /// "没有射手"的哨兵 id。
 ///

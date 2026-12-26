@@ -214,7 +214,7 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" "$G
 
 ## 13. 开局、回合与单位归属
 
-〔观测〕`re/tools/turn_manager_oracle.py` 使用 Linux 原版队列、事件泵、模块容器、生命表、时钟、模式和回合管理器。时钟返回值、哈希键、玩家与士兵两张输入表及线程随机数缓冲由驱动提供。原版执行 `0x46f690`、`0x463da0` 以及相应 getter，记录进入换人前后的出场表、每个玩家的名单和游标、实际判活序列、倒计时的两个原始字及队列载荷。详见 [14-turn.md](14-turn.md) §2.1–2.2。
+〔观测〕`re/tools/turn_manager_oracle.py` 使用 Linux 原版队列、事件泵、模块容器、生命表、时钟、模式和回合管理器。时钟返回值、哈希键、玩家与士兵两张输入表及线程随机数缓冲由驱动提供。原版执行 `0x46f690`、`0x463da0` 以及相应 getter，记录进入换人前后的出场表、每个玩家的名单和游标、实际判活序列、倒计时的两个原始字及队列载荷。详见 [14-turn.md](14-turn.md) §2.1–2.2。两端固定相同回合表键的复核见[§242](#242-轮转时的生命查询和回合借用)。
 
 | 夹具 | 直接执行的范围 | 比较范围 |
 |---|---|---|
@@ -7285,4 +7285,36 @@ for mode in -B -BO; do
   done
 done
 "$P" -B re/tools/result_scope_trace.py --check
+```
+
+## 242. 轮转时的生命查询和回合借用
+
+〔观测〕[轮转探针](../tools/turn_lifetime_oracle.py)在两份 Linux 库中各建 22 个管理器，取[§13](#13-开局回合与单位归属)的 20 组名单，各跑六次 `next_turn`。将初始熵首字设为 12281，实际读出回合表键 `(12345,45678)` 后才与原版夹具逐项比较。此处没有重放接入回调。名单、移除通知、存活和计时用实际入口处理。
+
+| Linux 2.0.60 路径 | 生命管理器 #11 的共享借用 |
+|---|---|
+| 顺序轮转 | `0x4641ff` 在递增玩家游标前借用一次，可跨多次士兵检查。移除后留在出场表里的玩家也经过这一步。跳至下一人前在 `0x464293` 归还，选中时在 `0x4643e0` 入队后于 `0x4643ea` 归还 |
+| 同时轮转 | `0x463fac` 按士兵借用。未命中在 `0x463fc3` 归还。命中在 `0x464090` 入队后于 `0x46409a` 归还。全员不可用时 `0x46403c` 发 `(player,0)`，此时借用已归还 |
+| 计时 | `0x46441c` 解回合锁，`0x46442e` 放下 #11 强引用。依次取时钟 #1 和模式 #15，再于 `0x4644a1` 取得回合锁，发布 `EndOfTurnInfo` |
+
+〔逐位〕120 次轮转的前后名单、游标、310 次判活的士兵编号、当前玩家和士兵列表、计时器两字及队列载荷与原版夹具相同。两份库另比较实际序列化字节。〔观测〕共 266 次借用，132 次公告选中的士兵，24 次公告 0，120 次发布计时。`9f3b0a3c` 两种模式都按士兵查表并立刻归还，16 组的借用顺序有差异，其中 14 组在事件入队时仍可识别。另两组是顺序模式下全灭与没有生命记录，不能只查入队点。
+
+〔观测〕直接调 `next_turn` 不经过调用者对 #13 的借用，另核两条路径。
+
+- 开局 `0x46f690` 在 `0x470266` 转入首次轮转。[开局探针](../tools/turn_manager_oracle.py)检查发布 43 和 49 时 #13 独占，写入等待状态时已归还。
+- [§241](#241-从求解到回合结束的轨迹与引用)的墙、缺位置和空路径三组触发下一轮。`0x475d85` 查 #13，`0x475da6` 开始独占，`0x475db5` 调 `0x463da0`，`0x475dba` 归还。`0x475dc6` 经槽 `0x9bb0b8` 调 `0x4780c0` 写入等待状态，`0x475dd1` 才放下强引用。五组最后一次事件处理合计另有 108 次管理器计数写入，包含两组直接进入结算。旧版在后三组只共享借用 #13，调用状态切换前已放下引用。
+
+〔推断〕两个调用者均按独占借用复原为 `next_turn(&mut self)`。原始接收器语法未确定。顺序与同时模式在该方法内分别实现。旧的 `rotate` 和 `select` 只供[离线测试模型](../scaffold/turn_probe.rs)使用。测试模型能核对名单，无法验证优化库的实际借用范围。未验证锁竞争、并发中毒或玩家可见影响。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+# 轮转探针的 --previous 使用 9f3b0a3c。结算探针仍使用 §241 的 0ea169e4。
+for mode in -B -BO; do
+  "$P" "$mode" re/tools/turn_manager_oracle.py --check
+  "$P" "$mode" re/tools/turn_lifetime_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+  "$P" "$mode" re/tools/result_lifetime_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+done
+PYTHONPATH=re/tools "$P" -BO -m unittest test_guest_map
 ```

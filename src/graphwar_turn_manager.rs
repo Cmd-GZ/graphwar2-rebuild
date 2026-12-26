@@ -100,20 +100,6 @@ pub struct TurnHolder {
     pub current: usize,
 }
 
-impl TurnHolder {
-    fn select(&mut self, alive: &mut impl FnMut(u32) -> bool) -> Option<u32> {
-        // Advance the cursor before testing liveness; wraps back to the starting index if none are alive.
-        for _ in 0..self.soldiers.len() {
-            self.current = self.current.wrapping_add(1) % self.soldiers.len();
-            let id = self.soldiers[self.current];
-            if alive(id) {
-                return Some(id);
-            }
-        }
-        None
-    }
-}
-
 /// Shared mutable turn rotation state protected by a mutex inside [`GraphwarTurnManager`].
 #[repr(C)]
 #[derive(Debug, Default, Clone)]
@@ -176,44 +162,6 @@ impl GraphwarTurnData {
         } else {
             let player = self.players.entry(player_id).or_default();
             player.current = find_or_append(&mut player.soldiers, soldier_id);
-        }
-    }
-
-    /// Advance turn cursors to the next alive soldier(s) and invoke `announce` for each broadcast.
-    pub fn rotate(
-        &mut self,
-        mut alive: impl FnMut(u32) -> bool,
-        mut announce: impl FnMut(u32, u32),
-    ) {
-        match self.mode {
-            TurnMode::SequentialTurns => {
-                // Skip removed players and players with no living soldiers, scanning at most one full cycle.
-                for _ in 0..self.order.len() {
-                    self.current = self.current.wrapping_add(1) % self.order.len();
-                    let id = self.order[self.current];
-                    if let Some(sid) = self.players.get_mut(&id).and_then(|p| p.select(&mut alive))
-                    {
-                        announce(id, sid);
-                        break;
-                    }
-                }
-            }
-            TurnMode::SimultaneousTurns => {
-                // Announce soldier 0 for eliminated players during iteration, then remove them afterwards.
-                let mut removed = Vec::new();
-                for (&id, p) in &mut self.players {
-                    match p.select(&mut alive) {
-                        Some(sid) => announce(id, sid),
-                        None => {
-                            removed.push(id);
-                            announce(id, 0);
-                        }
-                    }
-                }
-                for id in removed {
-                    self.players.remove(&id);
-                }
-            }
         }
     }
 }
@@ -308,20 +256,58 @@ impl GraphwarTurnManager {
     }
 
     /// Advance to the next turn, emit `TurnInfo` announcements, and schedule `EndOfTurnInfo`.
-    pub fn next_turn(&self) {
-        let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
-        self.data.lock().unwrap().rotate(
-            |sid| life.borrow().get_alive(sid) == Some(true),
-            |player_id, soldier_id| {
+    pub fn next_turn(&mut self) {
+        {
+            let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
+            let mut data = self.data.lock().unwrap();
+            let announce = |player_id, soldier_id| {
                 self.event_queue
                     .borrow_mut()
                     .add_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
                         player_id,
                         soldier_id,
                     }));
-            },
-        );
-        drop(life);
+            };
+            match data.mode {
+                TurnMode::SequentialTurns => {
+                    'players: for _ in 0..data.order.len() {
+                        let life = life.borrow();
+                        data.current = data.current.wrapping_add(1) % data.order.len();
+                        let id = data.order[data.current];
+                        let Some(player) = data.players.get_mut(&id) else {
+                            continue;
+                        };
+                        for _ in 0..player.soldiers.len() {
+                            player.current = player.current.wrapping_add(1) % player.soldiers.len();
+                            let sid = player.soldiers[player.current];
+                            if life.get_alive(sid) == Some(true) {
+                                announce(id, sid);
+                                break 'players;
+                            }
+                        }
+                    }
+                }
+                TurnMode::SimultaneousTurns => {
+                    let mut removed = Vec::new();
+                    'players: for (&id, player) in &mut data.players {
+                        for _ in 0..player.soldiers.len() {
+                            player.current = player.current.wrapping_add(1) % player.soldiers.len();
+                            let sid = player.soldiers[player.current];
+                            let life = life.borrow();
+                            if life.get_alive(sid) == Some(true) {
+                                announce(id, sid);
+                                continue 'players;
+                            }
+                        }
+                        removed.push(id);
+                        announce(id, 0);
+                    }
+                    for id in removed {
+                        data.players.remove(&id);
+                    }
+                }
+            }
+        }
         let tick =
             GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container).unwrap();
         let now = tick.borrow().current_tick;

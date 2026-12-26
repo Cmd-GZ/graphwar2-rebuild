@@ -199,7 +199,7 @@ impl Rig {
             .borrow_mut()
             .set_time_mode(TimeMode::ALL[step.time]);
         assert_eq!(self.drain(), [vec![48, step.time as u32]]);
-        let turns = self.turns.borrow();
+        let mut turns = self.turns.borrow_mut();
         let (bucket_order, simultaneous) = {
             let data = turns.data.lock().unwrap();
             step.before.verify(&data);
