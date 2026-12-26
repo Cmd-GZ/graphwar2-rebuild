@@ -3,7 +3,28 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::graphwar_server_broker_handler::BrokerTickSummary;
+use crate::graphwar_server_broker_handler::Applied;
+
+/// Counters for one global room directory poll.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BrokerTickSummary {
+    pub frames_read: usize,
+    pub inserted: usize,
+    pub removed: usize,
+    pub unexpected: usize,
+    pub disconnected: bool,
+}
+
+impl BrokerTickSummary {
+    pub(crate) fn record(&mut self, result: Applied) {
+        match result {
+            Applied::Inserted => self.inserted += 1,
+            Applied::Removed => self.removed += 1,
+            Applied::Unexpected => self.unexpected += 1,
+            Applied::NotFound => {}
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct BrokerDiagnostics {

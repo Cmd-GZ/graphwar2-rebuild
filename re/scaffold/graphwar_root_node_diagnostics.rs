@@ -2684,11 +2684,7 @@ impl GraphwarRootNode {
         }
         let sent = {
             let mut backend = self.backend.borrow_mut();
-            !backend.is_replay_active()
-                && backend
-                    .client
-                    .as_mut()
-                    .is_some_and(|c| c.fire_function(&s))
+            !backend.is_replay_active() && backend.probe_function_fire(&s)
         };
         self.process_frame_controls();
         sent
@@ -2702,11 +2698,7 @@ impl GraphwarRootNode {
             .map(|i| i.get_text().to_string())
             .unwrap_or_default();
         let mut backend = self.backend.borrow_mut();
-        !backend.is_replay_active()
-            && backend
-                .client
-                .as_mut()
-                .is_some_and(|c| c.fire_function(&expr))
+        !backend.is_replay_active() && backend.probe_function_fire(&expr)
     }
 
     #[func]
@@ -2723,17 +2715,13 @@ impl GraphwarRootNode {
     fn live_send_add_bot(&mut self, strength: i64) -> bool {
         self.backend
             .borrow_mut()
-            .request_add_bot(strength.max(0) as u32)
+            .probe_add_bot(strength.max(0) as u32)
     }
 
     #[func]
     fn live_send_chat(&mut self, message: GString) -> bool {
         let mut backend = self.backend.borrow_mut();
-        !backend.is_replay_active()
-            && backend
-                .client
-                .as_mut()
-                .is_some_and(|c| c.send_chat_message(message.to_string()))
+        !backend.is_replay_active() && backend.probe_chat(message)
     }
 
     #[func]

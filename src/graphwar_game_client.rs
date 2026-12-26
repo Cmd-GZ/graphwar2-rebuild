@@ -393,7 +393,7 @@ impl GraphwarGameClient {
     }
 
     /// Send [`Self::update_function`] followed by a `FunctionFireRequest` for the first active local human player.
-    pub fn fire_function(&mut self, function: &str) -> bool {
+    pub fn fire_function(&mut self, function: &str) {
         #[cfg(not(feature = "player-build"))]
         {
             use crate::_scaffold::function_probe::{record_button, ButtonRequest};
@@ -416,13 +416,12 @@ impl GraphwarGameClient {
                 .add_event(GraphwarEvent::FunctionFireRequest(
                     ge::FunctionFireRequestEvent { player_id },
                 ));
-            return true;
+            return;
         }
-        false
     }
 
     /// Queue a `FunctionUpdateRequest` for the first current-turn player that is local and not a bot.
-    pub fn update_function(&mut self, function: &str) -> bool {
+    pub fn update_function(&mut self, function: &str) {
         use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
         let turns = self.get_module::<GraphwarTurnManager>();
@@ -442,37 +441,34 @@ impl GraphwarGameClient {
                         function: function.to_owned(),
                     },
                 ));
-            return true;
+            return;
         }
-        false
     }
 
     /// Queue a `NewBotRequest` with `level` if the client connection has an assigned `connection_id`.
-    pub fn request_add_bot(&mut self, level: u32) -> bool {
+    pub fn request_add_bot(&mut self, level: u32) {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         let handler = handler.borrow_mut();
-        let Some(connection_id) = handler.connection_id else { return false };
+        let Some(connection_id) = handler.connection_id else { return };
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
                 connection_id,
                 level,
             }),
         );
-        true
     }
 
     /// Queue a `ChatMessageRequest` tagged with the local `connection_id` if connected.
-    pub fn send_chat_message(&mut self, message: String) -> bool {
+    pub fn send_chat_message(&mut self, message: String) {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
         let handler = handler.borrow_mut();
-        let Some(connection_id) = handler.connection_id else { return false };
+        let Some(connection_id) = handler.connection_id else { return };
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
                 entity_id: connection_id,
                 message,
             }),
         );
-        true
     }
 
     /// Queue a `LockRequest` toggling the current room lock state in `GraphwarGameStateManager`.

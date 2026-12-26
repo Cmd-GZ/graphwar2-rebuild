@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""Check the backend's broker call and the independent connection result.
+
+Exercise the supplied 2.0.60 images and unstripped Linux players in Unicorn.
+Run the real poll, frame decoder and room operations with scripted recv, close,
+clock and logging. No host socket or worker is created. An older player optionally
+serves as a positive control for the discarded BrokerTickSummary.
+"""
+
+import argparse
+import json
+import struct
+from pathlib import Path
+
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
+
+from broker_events_oracle import UnexpectedEvent, frame, info
+from broker_lifetime_oracle import ABSENT, DIRECT, Lifetime
+from lan_lifetime_oracle import EMPTY, address
+from linux_oracle import LinuxOracle, REF_DIR, ROOT, _require as check
+from module_container_oracle import AndroidOracle, MAGIC, a64c
+from player_client_machine import PlayerRoom
+from player_machine import CX, DI, DX, SI, SP, Machine
+
+
+REF = REF_DIR / "game/libgraphwarrust.so"
+FD = 37
+U64 = (1 << 64) - 1
+BROKER = "::GraphwarServerBrokerHandler>::"
+STATES = {"Connecting", "WaitingForFunctions", "CalculatingResults",
+          "SynchronizingResults", "ExecutingResults", "EndingGame", "Disconnected"}
+
+
+def q(*items):
+    return struct.pack(f"<{len(items)}Q", *items)
+
+
+class Poll(PlayerRoom):
+    """Use PlayerRoom's clock and entropy, without starting a game client."""
+
+    def __init__(self, path=None, previous=False):
+        self.ref = path is None
+        self.previous = previous
+        self.seed = 12345
+        Machine.__init__(self, path or REF, reference=self.ref)
+        self.err = self.alloc(4)
+        self.wr(self.err, struct.pack("<I", 11))  # EAGAIN
+        self.backend = self.alloc(0x270)
+        self.lan = self.backend + 0x110
+        self.slot = self.backend + 0x228
+        self.wr(self.backend, q(2))  # no replay or game client
+        self.wr(self.lan, q(EMPTY if self.ref else U64 - 1))
+        self.buf = self.tail = b""
+
+        if self.ref:
+            check(self.rq(0x9BAC98) == 0x3C2530, "GOT control")
+            self.entry = self.rq(0x9BA938)
+            lan, process = self.rq(0x9BBD40), self.rq(0x9BBD70)
+            check((self.entry, lan, process) == (0x515DC0, 0x457790, 0x4588D0), "backend GOT")
+            new, self.stop, self.lookup = 0x4585E0, 0x4586D0, 0x458030
+            drain, apply = 0x3E5A80, 0x458CE2
+            for slot in [0x9BA768, 0x9BA770]:
+                self.stub(self.rq(slot), lambda _: None)
+            self.stub(self.rq(0x9BA718), lambda u: self.wr(u.reg_read(DI), q(0, 1, 0)))
+            self.trace(0x458FD8, self.unexpected)
+        else:
+            backend = "::GraphwarBackend>::process"
+            [self.entry] = {pc for pc, name in self.symbols
+                            if name.endswith(backend) or backend + "::<" in name}
+            lan = self.pick("::GraphwarLanBroadcasterV6>::process")
+            new, self.stop, self.lookup, process, apply = (
+                self.pick(BROKER + m) for m in ("new", "stop", "get_game_info", "process", "apply")
+            )
+            drain = self.pick("::ServerBrokerRequestConnectionClient>::process")
+            self.trace(self.pick(BROKER + "process_events"), self.events)
+            for name in ("<chrono::offset::utc::Utc>::now", "std::io::stdio::_print"):
+                self.stub(self.one(name), lambda _: None)
+
+        self.stub(lan, self.lan_call)
+        self.trace(self.entry, self.backend_call)
+        self.trace(process, self.broker_call)
+        self.trace(drain, self.drain)
+        self.trace(apply, self.apply)
+        self.invoke(new, self.slot)
+        self.arc = self.rq(self.slot)
+        check(self.blocks[self.arc] == (80, 8) and self.rq(self.arc) == 1, "connection owner")
+        self.absent = self.u32(self.arc + 32)
+        check(self.absent == (ABSENT if self.ref else 0xFFFFFFFF), "Option<connection> niche")
+        lock = self.arc + 16
+        self.uc.hook_add(UC_HOOK_MEM_WRITE, self.lock_change, begin=lock, end=lock)
+        self.uc.hook_add(UC_HOOK_MEM_WRITE, self.table_change, begin=self.slot + 8, end=self.slot + 55)
+        if self.previous:
+            self.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.summary_access,
+                             begin=self.STACK_BASE, end=self.STACK_BASE + self.STACK_SIZE - 1)
+        print("backend", hex(self.entry), "broker", hex(process), "connection", hex(drain))
+
+    def trace(self, pc, callback):
+        self.uc.hook_add(UC_HOOK_CODE, lambda u, *_: callback(u), begin=pc, end=pc)
+
+    def stub(self, pc, callback):
+        check(pc not in self.hooks, ("duplicate stub", hex(pc)))
+        self.hooks[pc] = callback
+        self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=pc, end=pc)
+
+    def locked(self):
+        return self.u32(self.arc + 16)
+
+    def connected(self):
+        return self.u32(self.arc + 32) != self.absent
+
+    def connect(self):
+        check(not self.connected() and not self.locked(), "synthetic connection")
+        self.wr(self.arc + 24, q(98765, 451) + DIRECT + struct.pack("<I", FD))
+
+    def host(self, u, name):
+        if name == "__errno_location":
+            return self.err
+        if name in ("recv", "close"):
+            check(self.locked() == 1 and self.connected(), ("unlocked stream", name))
+            check(u.reg_read(DI) == self.u32(self.arc + 72) == FD, "broker fd")
+            if name == "close":
+                self.closed += 1
+                return 0
+            buf, n, flags = (u.reg_read(r) for r in (SI, DX, CX))
+            check(flags in (0, 2), flags)
+            self.peeks += int(flags == 2 and n == 2)
+            if not self.buf:
+                return 0 if self.eof else -1
+            part = self.buf[:n if flags else min(n, 9)]
+            self.wr(buf, part)
+            if not flags:
+                self.buf = self.buf[len(part):]
+            return len(part)
+        return super().host(u, name)
+
+    def backend_call(self, u):
+        self.entry_sp = u.reg_read(SP)
+        check(self.rq(self.entry_sp) == self.RET_SENTINEL, "backend return")
+
+    def lan_call(self, u):
+        check(u.reg_read(DI) == self.lan, "LAN receiver")
+        self.calls.append("lan")
+
+    def broker_call(self, u):
+        self.calls.append("broker")
+        sp, di, si = (u.reg_read(r) for r in (SP, DI, SI))
+        if self.previous:
+            check(si == self.slot and sp + 8 <= di and di + 40 <= self.entry_sp, "old result area")
+            check(self.rq(sp) != self.RET_SENTINEL, "old call unexpectedly tail-dispatched")
+            self.summary = di
+            self.handler_sp, self.written = sp, set()
+        else:
+            check(di == self.slot, "broker receiver in rdi")
+            check(sp == self.entry_sp and self.rq(sp) == self.RET_SENTINEL, "not a tail transfer")
+
+    def summary_access(self, u, op, p, n, value, _):
+        if self.summary and p < self.summary + 33 and p + n > self.summary:
+            check(u.reg_read(SP) <= self.handler_sp, "backend accessed the discarded summary")
+            if op != UC_MEM_READ:
+                self.written.update(range(p - self.summary, p + n - self.summary))
+
+    def drain(self, u):
+        check(self.batch is None and self.locked() == 1, "duplicate or unlocked connection poll")
+        check(u.reg_read(SI) == self.arc + 24, "connection receiver")
+        self.batch = u.reg_read(DI)
+        check(u.reg_read(SP) + 8 <= self.batch and self.batch + 24 <= self.entry_sp, "connection result")
+        if self.summary:
+            check(self.batch + 24 <= self.summary, "overlapping results")
+
+    def events(self, u):
+        check(not self.locked() and self.locks == [1, 0], "processing a locked batch")
+        args = [u.reg_read(r) for r in (DI, SI, DX)]
+        want = ([self.summary] if self.previous else []) + [self.slot, self.batch]
+        check(args[:len(want)] == want, "process_events arguments")
+        self.batches += 1
+
+    def lock_change(self, uc, op, p, size, value, _):
+        check(size == 4 and self.locked() == 1 - value, "lock transition")
+        self.locks.append(value)
+        if value == 0 and self.batch and len(self.locks) == 2:
+            # Inspect the returned Option<Vec<_>> before any event is consumed.
+            cap, ptr, n = struct.unpack("<3Q", self.rd(self.batch, 24))
+            if cap == (1 << 63 if self.ref else U64):
+                self.drained = None
+            else:
+                check(n <= cap <= 1024, ("batch header", cap, n))
+                if cap:
+                    check(self.blocks[ptr] == (72 * cap, 8), "event vector")
+                self.drained = n
+
+    def table_change(self, *args):
+        check(not self.locked(), "room table modified under the connection lock")
+
+    def apply(self, u):
+        check(not self.locked() and self.locks == [1, 0], "event dispatch before unlock")
+        if not self.ref:
+            check(u.reg_read(DI) == self.slot, "apply receiver")
+        self.applied += 1
+
+    def unexpected(self, u):
+        location = u.reg_read(DX)
+        check(self.rd(self.rq(location), self.rq(location + 8)) == b"src/graphwar_server_broker_handler.rs")
+        check((self.u32(location + 16), self.u32(location + 20)) == (129, 22))
+        raise UnexpectedEvent
+
+    def rooms(self):
+        result = []
+        for key in LinuxOracle.buckets(self, self.slot + 8, 104):
+            val = key + 32
+            check(self.invoke(self.lookup, self.slot, key) == val, "room lookup")
+            name = self.rd(self.rq(val + 8), self.rq(val + 16)).decode()
+            addr = address(self.rd(key, 32))
+            check(addr == address(self.rd(val + 24, 32)), "room key and advertised address")
+            # Compare the populated tail only. SocketAddr and GameInfo have padding.
+            result.append((name, addr, self.rd(val + 56, 10)))
+        check(len(result) == self.rq(self.slot + 32), "room count")
+        return sorted(result)
+
+    def run(self, case, lan=False):
+        self.applied = self.closed = self.peeks = self.batches = 0
+        self.calls, self.locks = [], []
+        self.summary = self.batch = None
+        self.drained = "skipped"
+        self.eof = case.get("eof", False)
+        wire = self.tail + b"".join(map(frame, case.get("frames", ()))) * case.get("repeat", 1)
+        end = len(wire) - case.get("cut", 0)
+        self.buf += wire[:end]
+        self.tail = wire[end:]
+        enabled, connected = bool(self.rq(self.slot)), self.connected()
+        old_lan = self.rq(self.lan)
+        if lan:
+            self.wr(self.lan, q(0))
+        panic = False
+        try:
+            self.invoke(self.entry, self.backend)
+        except UnexpectedEvent:
+            panic = True
+        self.wr(self.lan, q(old_lan))
+        label = case["case"]
+        check(self.calls == ["lan"] * lan + ["broker"] * enabled, (label, self.calls))
+        check(self.locks == [1, 0] * (enabled + self.closed), (label, self.locks))
+        check(not self.locked() and self.closed <= 1, (label, "lock/close"))
+        check((self.batch is not None) == (enabled and connected), (label, "batch"))
+        check(self.batches == int(not self.ref and enabled and connected), (label, "process_events"))
+        count = self.drained if isinstance(self.drained, int) else 0
+        check(self.applied == count, (label, self.applied, self.drained))
+        if self.previous and enabled:
+            check(set(range(33)) <= self.written, (label, "partial summary write"))
+            got = struct.unpack("<4QB", self.rd(self.summary, 33))
+            self.summary = None
+            removed = int(label in STATES or label == "removed")
+            unexpected = int(case.get("unexpected", False))
+            inserted = count - removed - unexpected - int(label == "absent")
+            expected = (count, inserted, removed, unexpected, int(self.drained is None))
+            check(got == expected, (label, "previous summary", got, expected))
+            if label in ("replace", "removed", "absent", "burst", "final-data", "other"):
+                print("Previous summary", label, got)
+        rooms = self.rooms() if enabled else []
+        result = dict(remaining=len(self.buf), peeks=self.peeks, drained=self.drained,
+                      rooms=[r[0] for r in rooms], closed=bool(self.closed), connected=self.connected())
+        for field, value in result.items():
+            check(value == case[field], (label, field, value, case[field]))
+        check(panic == (self.ref and case["unexpected"]), (label, "unexpected event policy"))
+        return result, rooms, self.locks
+
+    def suite(self, cases):
+        idle = dict(remaining=0, peeks=0, drained="skipped", rooms=[], closed=False,
+                    connected=False, unexpected=False)
+        rows = []
+        self.wr(self.slot, q(0))
+        for lan in (False, True):
+            rows.append(self.run(dict(idle, case="disabled"), lan))
+        self.wr(self.slot, q(self.arc))
+        for lan in (False, True):
+            rows.append(self.run(dict(idle, case="pending"), lan))
+        for case in cases:
+            if case["case"] in ("idle", "fresh", "other"):
+                self.connect()
+            rows.append(self.run(case, case["case"] == "replace"))
+            if case["case"] == "fresh":
+                self.closed, self.locks, self.batch = 0, [], None
+                self.invoke(self.stop, self.slot)
+                check(self.closed == 1 and self.locks == [1, 0], "explicit stop")
+                rows.append(self.run(dict(idle, case="stopped", rooms=["again"])))
+                self.connect()
+        return rows
+
+
+class Android(AndroidOracle):
+    def _do_import(self, name):
+        if name == "clock_gettime":
+            self.wr(self.uc.reg_read(a64c.UC_ARM64_REG_X1), q(98765, 451))
+            return 0
+        return super()._do_import(name)
+
+
+def android():
+    """Check x8 at both boundaries, first pending and then with actual frames."""
+    e = Android()
+    life = Lifetime(e)
+    e.wq(life.backend, 2)
+    e.wq(life.backend + 0x110, EMPTY)
+    life.run("start", DIRECT)
+    calls = []
+
+    def broker(u, *_):
+        check(life.arg(0) == life.slot and life.arg(8) == life.arc, "ARM broker arguments")
+        check(u.reg_read(a64c.UC_ARM64_REG_X30) == MAGIC, "ARM broker tail transfer")
+        calls.append("broker")
+
+    def drain(u, *_):
+        check(life.arg(0) == life.arc + 24, "ARM connection receiver")
+        check(life.arg(8) == u.reg_read(a64c.UC_ARM64_REG_SP) + 0x48, "ARM batch result")
+        check(u.reg_read(a64c.UC_ARM64_REG_X30) == 0x48A154, "ARM batch caller")
+        calls.append("drain")
+
+    def read(peek):
+        nonlocal buf
+        check(life.arg(0) == life.arc + 72 and e.rq(life.arc + 16) & 0xFFFFFFFF == 1, "ARM stream")
+        part = buf[:life.arg(2)]
+        if not peek:
+            buf = buf[len(part):]
+        e.wr(life.arg(1), part)
+        e.uc.reg_write(a64c.UC_ARM64_REG_X1, len(part))
+        return 0
+
+    e.uc.hook_add(UC_HOOK_CODE, broker, begin=0x48A078, end=0x48A078)
+    e.uc.hook_add(UC_HOOK_CODE, drain, begin=0x3EA0CC, end=0x3EA0CC)
+    life.hook(0, 0x80B6C8, lambda: read(True))
+    life.hook(0, 0x80B820, lambda: read(False))
+    e.invoke(0x407EF0, life.backend)
+    check(calls == ["broker"] and life.nanos() == ABSENT, "ARM pending connection")
+    life.run("worker")
+    for event, expected in [(info(), ["a"]), (info("b"), ["b"]), (info(state="Connecting"), [])]:
+        calls.clear()
+        buf = frame(event) + b"\0"  # incomplete next header
+        e.invoke(0x407EF0, life.backend)
+        check(calls == ["broker", "drain"] and buf == b"\0", "ARM drain")
+        check(e.rq(life.arc + 16) & 0xFFFFFFFF == 0, "ARM lock leaked")
+        names = []
+        for key in e.buckets(life.slot + 8, 104):
+            val = e.invoke(0x489B98, life.slot, key)
+            check(val == key + 32, "ARM room lookup")
+            names.append(e.rd(e.rq(val + 8), e.rq(val + 16)).decode())
+        check(names == expected and e.rq(life.slot + 32) == len(expected), "ARM room table")
+    print("Android ARM64: x0 broker, x8 owner then connection batch, pending/insert/replace/remove")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--check", action="store_true", required=True)
+    ap.add_argument("--player", type=Path, required=True, help="unstripped Linux player ELF")
+    ap.add_argument("--previous", type=Path, help="earlier Linux player with BrokerTickSummary")
+    args = ap.parse_args()
+    if not __debug__:
+        ap.error("use a Python interpreter with assertions enabled")
+    if args.previous and args.previous.samefile(args.player):
+        ap.error("provide separate player and previous libraries")
+    cases = [json.loads(s) for s in (ROOT / "fixtures/broker_events_truth.jsonl").read_text().splitlines()]
+    check(len(cases) == 24 and {r["case"] for r in cases if r["unexpected"]} == {"other"}, "fixtures")
+    reference = Poll().suite(cases)
+    android()
+    if args.previous:
+        check(Poll(args.previous, previous=True).suite(cases) == reference, "previous player differs")
+        print("Previous player: stack result checked (frames, inserted, removed, unexpected, disconnected)")
+    check(Poll(args.player).suite(cases) == reference, "player differs")
+    print(len(reference), "backend frames per Linux image including", len(cases), "broker fixtures")
+    print("Linux reference and player: tail call with broker in rdi, separate connection result")
+    print("Known difference: GameHeartbeat reaches the reference assertion, players return normally")
+
+
+if __name__ == "__main__":
+    main()

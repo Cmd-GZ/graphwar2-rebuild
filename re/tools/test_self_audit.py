@@ -481,7 +481,7 @@ class TestDynamicRustStructParser(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertIn("LiveGameClient.diag_buf", errs[0])
 
-    def test_player_lifecycle_runs_six_library_tests(self) -> None:
+    def test_player_lifecycle_includes_both_request_receipt_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             steps = {step.name: step for step in sa.build_step_plan(_make_ctx(Path(tmp)), ["rust"])}
         self.assertNotIn("live_client_lifecycle_truth", steps["cargo_test_release_player_suites"].cmd)
@@ -490,7 +490,11 @@ class TestDynamicRustStructParser(unittest.TestCase):
         self.assertIn("gw2-rebuild", step.cmd)
         self.assertIn("player-build", step.cmd)
         self.assertIn("live_client_lifecycle_truth", step.cmd)
-        self.assertIn("test result: ok. 6 passed; 0 failed; 0 ignored", step.expected_output_substrings)
+        self.assertIn("request_probe::tests", step.cmd)
+        self.assertIn("test result: ok. 8 passed; 0 failed; 0 ignored", step.expected_output_substrings)
+        for name in ("request_receipts_only_count_new_events_on_the_attached_client",
+                     "update_only_does_not_confirm_fire_even_with_a_pending_fire"):
+            self.assertIn(f"::{name} ... ok", step.expected_output_substrings)
 
     def test_archive_measures_the_core_client_in_both_builds(self) -> None:
         targets = {name: (path, optional) for path, name, optional, _, _ in sa.LAYOUT_TARGETS}

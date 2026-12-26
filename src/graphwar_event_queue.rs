@@ -97,6 +97,10 @@ impl GraphwarEventQueue {
     }
 }
 
+#[cfg(any(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/request_probe.rs"]
+mod request_probe;
+
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_event_queue.rs"]
 mod tests;

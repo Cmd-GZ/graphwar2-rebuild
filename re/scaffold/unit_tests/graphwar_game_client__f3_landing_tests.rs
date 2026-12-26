@@ -85,7 +85,7 @@
                 .add_event(GraphwarEvent::GameStartRequest(
                     ge::GameStartRequestEvent {},
                 ));
-            assert_eq!(client.request_add_bot(level), !row["record"].is_null());
+            client.request_add_bot(level);
             let mut queue = client.event_queue.borrow_mut();
             assert_eq!(
                 queue.get_event(),
@@ -111,6 +111,7 @@
                 assert_eq!(wire, row["wire"].as_str().unwrap().as_bytes());
             }
             assert!(queue.is_empty());
+            assert_eq!(queue.staged_len(), 0);
         }
     }
 
@@ -159,7 +160,7 @@
         let handler = client.modules.borrow()
             .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>().unwrap();
         handler.borrow_mut().connection_id = Some(232);
-        assert!(client.send_chat_message("hi".into()));
+        client.send_chat_message("hi".into());
         let item = client.event_queue.borrow_mut().get_event().unwrap();
         assert_eq!(item.wire_tag(), 70);
         assert_eq!(item, GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
@@ -170,10 +171,14 @@
     }
 
     #[test]
-    fn chat_message_sends_nothing_when_not_connected() {
+    fn no_connection_skips_the_queue_for_chat_and_bot_requests() {
         let mut client = after_initial_state();
-        assert!(!client.send_chat_message("hi".into()));
-        assert!(client.event_queue.borrow().is_empty());
+        let queue = client.event_queue.clone();
+        let held = queue.borrow();
+        client.send_chat_message("hi".into());
+        assert_eq!((held.len(), held.staged_len()), (0, 0));
+        client.request_add_bot(25);
+        assert_eq!((held.len(), held.staged_len()), (0, 0));
     }
 
     // -- 12.6 update_function / fire_function -------------------------------
@@ -183,9 +188,12 @@
         let mut client = after_initial_state();
         let local = client.modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
         local.borrow_mut().player_ids.push(3);
-        assert!(!client.update_function("x"));
-        assert!(!client.fire_function("x"));
-        assert!(client.event_queue.borrow().is_empty());
+        let queue = client.event_queue.clone();
+        let held = queue.borrow();
+        client.update_function("x");
+        assert_eq!((held.len(), held.staged_len()), (0, 0));
+        client.fire_function("x");
+        assert_eq!((held.len(), held.staged_len()), (0, 0));
     }
 
     // -- 12.7 wait_for_players ---------------------------------------------

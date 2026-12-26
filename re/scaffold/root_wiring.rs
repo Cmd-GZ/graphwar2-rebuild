@@ -1215,7 +1215,8 @@ impl RootWiring {
 
         if let Some(tick) = self.tick_handler() {
             let before = tick.borrow().current_tick;
-            let now = tick.borrow_mut().tick();
+            tick.borrow_mut().tick();
+            let now = tick.borrow().current_tick;
             out.push(("tick.delta", now.wrapping_sub(before).to_string()));
             out.push((
                 "tick.event_tag",
@@ -2984,9 +2985,12 @@ mod tests {
         {
             let mut t = tick.borrow_mut();
             let base = t.current_tick;
-            let a = t.tick();
-            let b = t.tick();
-            let c = t.tick();
+            t.tick();
+            let a = t.current_tick;
+            t.tick();
+            let b = t.current_tick;
+            t.tick();
+            let c = t.current_tick;
             assert_eq!((a, b, c), (base + 1, base + 2, base + 3));
             assert_eq!(t.outbox_len(), 3);
         }

@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Check LAN return use on pinned Linux/Android code and Linux player ELFs.
+
+Unicorn executes the guest polling and serialization code with synthetic clocks
+and UDP calls. A previous player is an equivalence control for the LAN path.
+This tests observable register use, not a Rust source signature.
+"""
+import argparse
+import gc
+from pathlib import Path
+import struct
+
+from unicorn import UC_HOOK_CODE
+from unicorn.arm64_const import (
+    UC_ARM64_REG_X0 as X0, UC_ARM64_REG_X1 as X1,
+    UC_ARM64_REG_X8 as X8, UC_ARM64_REG_X30 as LR,
+)
+
+from backend_frame_oracle import Frames, OUT
+from backend_lan_oracle import Publish
+from lan_lifetime_oracle import Lan, NS, PORT, address
+from linux_oracle import LinuxOracle, _require as check, jsonl
+from module_container_oracle import AndroidOracle
+from player_machine import AX, CX, DI, DX, SI, SP, Machine
+from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
+
+
+LIFETIME = OUT.with_name("lan_lifetime_truth.jsonl")
+PUBLICATION = OUT.with_name("backend_lan_truth.jsonl")
+CANARY = b"\xab" * 32
+POISON = 0xF6F6F6F6F6F6F6F6
+
+
+def observe(vm, pc, callback):
+    vm.uc.hook_add(UC_HOOK_CODE, callback, begin=pc, end=pc)
+
+
+def watch_returns(vm, slot, start, ret, caller=None):
+    """Check receiver and return PC. Replace only the two integer result registers."""
+    arm = isinstance(vm, AndroidOracle)
+    first, second = (X0, X1) if arm else (AX, DX)
+    canary = vm.alloc(len(CANARY))
+    vm.wr(canary, CANARY)
+    seen = []
+    active = False
+
+    def enter(u, *_):
+        nonlocal active
+        check(not active and u.reg_read(X0 if arm else DI) == slot, "LAN receiver")
+        if caller is not None:
+            after = u.reg_read(LR) if arm else vm.rq(u.reg_read(SP))
+            check(after == caller, ("LAN caller", hex(after), hex(caller)))
+        # X8 is the AArch64 indirect result pointer. SysV sret would have
+        # displaced the receiver from RDI, so RSI only tests an extra argument.
+        u.reg_write(X8 if arm else SI, canary)
+        active = True
+
+    def leave(u, *_):
+        nonlocal active
+        check(active and vm.rd(canary, len(CANARY)) == CANARY, "LAN return buffer")
+        active = False
+        seen.append((u.reg_read(first), u.reg_read(second)))
+        u.reg_write(first, POISON)
+        u.reg_write(second, POISON ^ 0xFF)
+
+    observe(vm, start, enter)
+    observe(vm, ret, leave)
+    return seen
+
+
+def reference(oracle, scenario):
+    vm = oracle()
+    obj = scenario(vm)
+    if obj.arm:
+        start, ret, after = 0x3DE310, 0x3DE910, 0x408228
+    else:
+        start, ret, after = 0x457790, 0x457DEC, 0x516154
+        check((vm.rq(0x9BAC98), vm.rq(0x9BBD40)) == (0x3C2530, start), "Linux GOT")
+    seen = watch_returns(vm, obj.slot, start, ret, None if scenario is Lan else after)
+    if scenario is Frames:
+        rows = obj.matrix()
+        path, count = OUT, sum(row["lan"] for row in rows)
+        check((len(rows), count, sum(len(r["events"]) for r in rows)) == (128, 64, 340),
+              "backend slot matrix")
+    elif scenario is Publish:
+        rows = list(obj.rows())
+        path, count = PUBLICATION, 12
+        check(len(rows) == count, "backend publication frames")
+    else:
+        rows = list(obj.rows())
+        path, count = LIFETIME, sum(row["action"] == "process" for row in rows)
+        check((len(rows), count) == (38, 20), "LAN lifecycle")
+    check(len(seen) == count, (scenario.__name__, len(seen), count))
+    print(f"{oracle.__name__} {count} LAN returns poisoned", flush=True)
+    jsonl(path, rows, write=False)
+    if scenario is Lan:
+        return next(s for row in rows for s in row["steps"] if s[0] == "send")
+
+
+def body(vm, pc):
+    end = min(a for a, _ in vm.symbols if a > pc)
+    return disasm_x64(vm.rd(pc, end - pc), pc)
+
+
+def edge(vm, instructions, target, kinds=("call",)):
+    """Require one matching direct or relocated edge in this specific caller."""
+    hits = []
+    for ins in instructions:
+        if ins.mnemonic not in kinds:
+            continue
+        dest = resolve_x64_call(ins, vm.relative_slots)
+        if dest and dest[0] == target:
+            if dest[1] is not None:
+                check(vm.rq(dest[1]) == target, ("GOT", hex(dest[1]), hex(target)))
+            hits.append(ins)
+    check(len(hits) == 1, ("caller", hex(instructions[0].address), hex(target), len(hits)))
+    return hits[0]
+
+
+class Player(Machine):
+    def host(self, u, name):
+        if name == "clock_gettime":
+            self.wr(u.reg_read(SI), struct.pack("<QQ", *divmod(self.now, NS)))
+            return 0
+        if name == "syscall" and u.reg_read(DI) == 318:  # getrandom
+            n = u.reg_read(DX)
+            check(n <= 256, ("entropy", n))
+            self.wr(u.reg_read(SI), bytes(range(n)))
+            return n
+        if name in ("pthread_atfork", "__cxa_thread_atexit_impl", "__register_atfork"):
+            return 0
+        return super().host(u, name)
+
+    def stub(self, pc, fn):
+        check(pc not in self.hooks, ("duplicate stub", hex(pc)))
+        self.hooks[pc] = fn
+        observe(self, pc, self._dispatch)
+
+    def recv(self, u):
+        check(self.u32(u.reg_read(SI)) == 37 and u.reg_read(CX) == 1000, "UDP recv")
+        self.steps.append("recv")
+        # This std build accepts a direct ErrorKind::WouldBlock tag.
+        self.wr(u.reg_read(DI), struct.pack("<QH", (13 << 32) | 3, 2))
+
+    def send(self, u):
+        check(self.u32(u.reg_read(DI)) == 37, "UDP send")
+        self.steps.append("send")
+        n = u.reg_read(DX)
+        check(n == len(self.packet) and self.rd(u.reg_read(SI), n) == self.packet, "packet")
+        check(address(self.rd(u.reg_read(CX), 32)) == self.target, "multicast address")
+        u.reg_write(DX, ((101 << 32) | 2) if self.fail else n)
+        return int(self.fail)
+
+    def broker(self, u):
+        # An older BrokerTickSummary used a hidden output pointer. It belongs
+        # to the next call, independently of the LAN return being tested.
+        sp = u.reg_read(SP)
+        if self.broker_edge.mnemonic == "jmp":
+            check(self.rq(sp) == self.RET_SENTINEL and u.reg_read(DI) == self.broker_slot,
+                  "broker tail call")
+        else:
+            check(self.rq(sp) == self.broker_edge.address + self.broker_edge.size, "broker caller")
+            check(u.reg_read(SI) == self.broker_slot and sp < u.reg_read(DI) < self.stack_top,
+                  "broker receiver and stack output")
+        self.steps.append("broker")
+
+    def run(self, first_send):
+        self.packet, self.target = first_send[-1].encode(), first_send[2]
+        backend = self.alloc(608)
+        slot = backend + 0x110
+        self.broker_slot = backend + 0x228
+        self.stack_top = self.STACK_BASE + self.STACK_SIZE - 0x2000
+        self.now = 100 * NS
+        frames = {pc for pc, name in self.symbols if "::GraphwarBackend>::process::<" in name
+                  and "::GraphwarRootNode>::pump_live_backend_frame::" in name}
+        check(len(frames) == 1, ("live backend", frames))
+        frame_pc = frames.pop()
+        lan = self.pick("::GraphwarLanBroadcasterV6>::process")
+        recv = self.pick("::udp::UdpSocket>::recv_from")
+        send = self.pick("::socket::UdpSocket>::send_to")
+        broker = self.pick("::GraphwarServerBrokerHandler>::process")
+        backend_code, lan_code = body(self, frame_pc), body(self, lan)
+        call = edge(self, backend_code, lan)
+        self.broker_edge = edge(self, backend_code, broker, ("call", "jmp"))
+        edge(self, lan_code, recv)
+        edge(self, lan_code, send)
+        ret, = [i.address for i in lan_code if i.mnemonic == "ret"]
+        seen = watch_returns(self, slot, lan, ret, call.address + call.size)
+        self.stub(recv, self.recv)
+        self.stub(send, self.send)
+        self.stub(broker, self.broker)
+        print(f"backend={frame_pc:#x} LAN call={call.address:#x} entry={lan:#x} ret={ret:#x} "
+              f"broker {self.broker_edge.mnemonic}={self.broker_edge.address:#x}")
+        trace = []
+
+        def frame(t, steps, last, fail=False, broker_on=False):
+            self.now = 100 * NS + t
+            self.fail, self.steps = fail, []
+            self.wr(self.broker_slot, struct.pack("<Q", int(broker_on)))
+            before = len(seen)
+            self.invoke(frame_pc, backend, 0)
+            check(len(seen) - before == int(last is not None), ("LAN returns", t, last))
+            expected = steps + (["broker"] if broker_on else [])
+            check(self.steps == expected, ("frame", t, self.steps, expected))
+            state = None
+            if last is not None:
+                stamp = self.rq(slot + 0x48) * NS + self.u32(slot + 0x50)
+                check(stamp == 100 * NS + last, ("last broadcast", t, stamp, last))
+                fd = self.u32(slot + 0xB8)
+                check(fd == (37 if "recv" in steps else 0xFFFFFFFF), ("socket", t, fd))
+                state = (stamp, fd, self.rq(slot + 0x90))
+            trace.append((tuple(self.steps), state))
+
+        self.wr(slot, struct.pack("<q", -2))
+        frame(0, [], None)
+        self.invoke(self.pick("::GraphwarLanBroadcasterV6>::new"), slot, PORT)
+        frame(0, [], 0)
+        self.wr(slot + 0xB8, struct.pack("<I", 37))
+        frame(0, ["recv"], 0)
+        name, text = self.alloc(24), self.new(3, 1)
+        self.wr(text, b"LAN")
+        self.wr(name, struct.pack("<3Q", 3, text, 3))
+        self.wr(self.stack_top, struct.pack("<4Q", 0, 1, 2, 1))
+        setter = self.pick("::GraphwarLanBroadcasterV6>::set_room_info")
+        self.invoke(setter, slot, name, 1, 2, 35245, 1)
+        frame(NS, ["recv"], 0)
+        frame(NS + 1, ["recv", "send"], NS + 1)
+        frame(2 * NS + 2, ["recv", "send"], 2 * NS + 2, fail=True)
+        frame(3 * NS + 2, ["recv"], 2 * NS + 2)
+        check(len(seen) == 6, "seven broker-free cases")
+        frame(3 * NS + 3, ["recv", "send"], 3 * NS + 3, broker_on=True)
+        self.wr(slot, struct.pack("<q", -2))
+        frame(4 * NS, [], None, broker_on=True)
+        check(len(seen) == 7, "broker controls")
+        print(f"{len(trace)} frames, {len(seen)} LAN returns poisoned, 3 datagrams "
+              f"({len(self.packet)} bytes each), 2 broker visits")
+        return trace
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument("--player", type=Path, required=True, help="unstripped Linux x86-64 player ELF")
+    parser.add_argument("--previous", type=Path, help="also check a previous Linux player ELF")
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("the reference oracles require Python assertions")
+    sends = []
+    for oracle in (LinuxOracle, AndroidOracle):
+        for scenario in (Lan, Frames, Publish):
+            first_send = reference(oracle, scenario)
+            if first_send:
+                sends.append(first_send)
+            gc.collect()
+    check(len(sends) == 2 and sends[0] == sends[1], "reference datagram")
+    current = Player(args.player).run(sends[0])
+    if args.previous:
+        gc.collect()
+        previous = Player(args.previous).run(sends[0])
+        check(current == previous, "player LAN trace mismatch")
+        print("Previous and current LAN traces match")
+
+
+if __name__ == "__main__":
+    main()

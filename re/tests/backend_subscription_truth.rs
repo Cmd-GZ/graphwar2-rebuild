@@ -366,7 +366,7 @@ fn setup_requests_use_the_attached_client_and_respect_buffering() {
             assert_eq!(backend.function_text_update(&text), has_client);
             assert_eq!(backend.function_text, text);
             assert_ne!(backend.function_text.as_ptr(), text.as_ptr());
-            assert!(!backend.request_add_bot(25)); // neither state has a connection ID
+            backend.request_add_bot(25); // neither state has a connection ID
             assert_eq!(backend.request_lock_change(), has_client);
             assert_eq!(backend.request_team_change(0), has_client);
             assert_eq!(backend.request_remove_player(12), has_client);

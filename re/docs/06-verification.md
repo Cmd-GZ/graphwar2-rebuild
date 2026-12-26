@@ -4429,7 +4429,7 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
      * `LiveGameClient` 字段数 **`31 -> 18`**（`-13`），尺寸 **`640 B -> 336 B`**（`0x280 -> 0x150`，`-304 B`，内联净和 `334 B` + `2 B` 尾部对齐），编译器直接引用点 **`148 / 159 -> 99 / 104`**（`player-build` / `gdext-bindings`，`-49 / -55`）；
      * `GraphwarRootNode`（`live_client` 保持 `+0x58`）同步收缩 `-304 B`：`video-codecs` OFF（`player-build`）**`1,192 B -> 888 B`**（`0x04a8 -> 0x0378`，相对原版 `520 B` 非视频段净差 `+672 -> +368 B`），`video-codecs` ON（`gdext-bindings` release）**`6,568 B -> 6,264 B`**（`0x19a8 -> 0x1878`，`video_writer` 偏移 `+0x0390 -> +0x0260`，debug `920 B` / `6,296 B`），已同步固化于 [gdext_ui_layout_truth.rs](../tests/gdext_ui_layout_truth.rs) 与 [§148.1](#1481-graphwarrootnode-切换至-contract-12-与诚实尺寸拆解)；
      * `check_player_build_isolation.py --check` 确认 `player-build` 仅导出精确 2 项符号（`['__cxa_thread_atexit_impl', 'gdext_rust_init']`，0 项 `gw2_*`）且 `libgw2_rebuild.d` 零引入 `live_client_diagnostics.rs`（`scaffold` 依赖数 `35`）。
-   - 现行复跑使用 `gw2-rebuild --lib live_client_lifecycle_truth`。六例在测试程序内直接调用后端的同 crate 接口。正式玩家库不挂载这组测试和 `live_runtime`。本节历史读数按当时构建保留。
+   - 现行复跑使用 `gw2-rebuild --lib`，在同 crate 中核对六项会话生命周期及两项请求回执。正式玩家库不挂载这组测试和 `live_runtime`。本节历史读数按当时构建保留。
    - **5 场景生命周期与资源归属真值套件**：新增 [live_client_lifecycle_truth.rs](../scaffold/unit_tests/live_client_lifecycle_truth.rs)，在 `default` 与 `--no-default-features --features player-build` 双配置下均全量运行并 **5/5 PASS**：战役开局/结算无重复写档（`campaign_lifecycle_and_no_duplicate_save`）、建房/入房跨房无队列泄漏（`create_join_and_no_cross_room_queue_leakage`）、断线重连重订不残留旧态（`reconnect_rejoin_resubscribe_clean`）、退房释放管理器与 Bot（`leave_cleanup_releases_managers_and_bots`）、回放启动/倒带重订且绝不写战役档（`replay_start_rewind_resubscribe_and_no_campaign_save`）。
 2. **真实服务端跨端互操作物理/回合/死亡验证（`6e0f36a4`）**：
    - 新增永久工具 [dual_end_physics_room.py](../tools/dual_end_physics_room.py)、协议旁路与求解模块 [dual_end_physics_wire.py](../tools/dual_end_physics_wire.py) 与单元测试 [test_dual_end_physics_room.py](../tools/test_dual_end_physics_room.py)（**24/24 PASS**，三文件均 `< 56 KB`，满足 `merge_check.py` `≤ 100 KB` 门禁），专门填补 [dual_end_room_truth.py](../tools/dual_end_room_truth.py) 脚本化假服务端帧回放之外的真实物理计算验证空白。
@@ -4440,7 +4440,7 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
 
 ```bash
 cargo test --release --offline -p gw2-re --no-default-features --features player-build --test gdext_ui_layout_truth
-cargo test --release --offline -p gw2-rebuild --lib --no-default-features --features player-build live_client_lifecycle_truth
+cargo test --release --offline -p gw2-rebuild --lib --no-default-features --features player-build -- live_client_lifecycle_truth request_probe::tests
 unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/venv/bin/python re/tools/dual_end_physics_room.py --rebuilt-so .reference/cargo-home/target/release/libgw2_rebuild.so'
 .reference/venv/bin/python re/tools/test_dual_end_physics_room.py -v
 ```
@@ -4496,7 +4496,7 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
 ```bash
 .reference/venv/bin/python re/tools/self_audit.py --mode full --auto-unshare --base 8a2922b29f97efd6398f08730e40b8fda3a462e5 --rebuilt-so .reference/cargo-home/target/release/libgw2_rebuild.so --dev-so .reference/cargo-home/target/debug/libgw2_rebuild.so
 cargo test --release --offline -p gw2-re --no-default-features --features player-build --test gdext_ui_layout_truth
-cargo test --release --offline -p gw2-rebuild --lib --no-default-features --features player-build live_client_lifecycle_truth
+cargo test --release --offline -p gw2-rebuild --lib --no-default-features --features player-build -- live_client_lifecycle_truth request_probe::tests
 .reference/venv/bin/python re/tools/file_structure.py check --ours-so .reference/cargo-home/target/debug/libgw2_rebuild.so
 ```
 
@@ -8449,7 +8449,7 @@ L="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 2. `0x514814` 调 `0x5215a0` 释放客户端。模块表释放机器人管理器的一份强引用。表是唯一持有者时，这一步就触发管理器析构。
 3. `0x526cf0 → 0x47cfc0 → 0x480820` 释放任务。`0x48084a` 分离线程句柄，随后 `0x48087a → 0x404df0` 释放接收端。若外部还保留一份管理器 `Rc`，直到放下最后一份才发生这两步。额外的管理器读借用不妨碍停客。
 
-〔观测〕原版 27 组及复原端 15 组均符合各自的调用序列。旧发布库的 15 组在断线前就试图清空任务，其中 5 组因读借用失败。把旧库作为修正后库传给 §274 和本节探针，两者均拒绝。另以[战役根节点](../tools/campaign_root.py)检查退出和返回 Setup 各 96 组，跟踪 `completed_level` 的实际存档判定、上帧状态和断线先于释放的顺序，未写玩家存档。
+〔观测〕本节初次核对时原版 27 组及复原端 15 组均符合各自的调用序列。复原端后续扩展至 21 组，见 §319。旧发布库的 15 组在断线前就试图清空任务，其中 5 组因读借用失败。把旧库作为修正后库传给 §274 和本节探针，两者均拒绝。另以[战役根节点](../tools/campaign_root.py)检查退出和返回 Setup 各 96 组，跟踪 `completed_level` 的实际存档判定、上帧状态和断线先于释放的顺序，未写玩家存档。
 
 〔未知〕探针用合成句柄，不执行真实线程。复原端仍将未完成句柄交给宿主管理以便安全卸载。分离句柄、关闭接收端都无法证明求解线程已经结束。
 
@@ -9426,3 +9426,48 @@ M=.reference/steam/sniper-3.0.20261110.268881/x86_64-linux-gnu/libm-2.31.so
 - `1783428358`。首次差异在 6638，同样没有传到保存点。第 2773 点的第二和第三次斜率用到 63452、63454，输入同为 `0x1.120e44e4c681cp+3`。两套原始纵坐标尾数末三位为 `39b` 和 `39d`，只换其中一次会得到中间的 `39c`。在两个方向上，交换分布在 8 个点的 10 次 `exp` 足以复现对方输出。全程横坐标相同。
 
 〔逐位〕稀疏替换后还比较了每个接受点处已执行的数学调用总数。〔未知〕以上替换集合是否最小，以及被拒绝的所有中间试算值能否逐一相同。这里描述的效果限于这两例和指定的两套库。
+
+## 316. 时钟与客户端请求如何报告结果
+
+〔逐位〕[时钟探针](../tools/tick_return.py)对 Linux、Android 原版及修订前后 Linux 玩家库各执行 7 条正常路径，比较时长两字段、当前计数、借用字、两队列长度、事件判别字和 Tick 载荷。覆盖跨秒、计数回绕、每 60 tick 边界、环形队列折返和暂存。另各有 2 个异常停点。时长溢出尚未写状态，借用冲突则已写时长和计数，未入队。两份原版的后者都指向 `graphwar_tick_handler.rs:76:26`。
+
+〔观测〕Linux `0x519840` 的调用点有 `0x451bd3 / 0x518297`，Android `0x40b6e0` 的有 `0x3d8fb4 / 0x40aa1c / 0x484ca0`。同样从 59 到 60，只改队首位置或切到暂存，原版 Linux 的 RAX 分别为 9、0、暂存数据地址，旧玩家库三次均为 60。在受测调用方边界内未见依赖该寄存器取得计数。复原端改从时钟字段取值。
+
+〔观测〕[请求探针](../tools/client_request_return.py)在三份 Linux 库上各执行函数与输入回调 258 例、机器人与聊天 32 例。四个原版入口分别为 `fire_function / update_function / request_add_bot / send_chat_message`，地址 `0x516510 / 0x516ad0 / 0x516970 / 0x5172d0`。仅取直接请求，按以上顺序，有入队与跳过两种结果的样本数分别为 9 与 5、7 与 4、12 与 4、12 与 4。旧库四组的 AL 均指示是否入队。原版各组都有寄存器读数相同、入队结果不同的样本。调用点 `0x3a559c` 的一条后继路径直接返回，观测到此为止。
+
+〔推断〕这些接口及后端加机器人转发采用 `()`。具体 Rust 类型仍未知，编译优化也可能消除未使用的返回值。开发端[请求回执](../scaffold/request_probe.rs)仅对同步追加请求检查主队列和暂存区的新区间。对发射要求出现新发射事件，旧发射和本次仅更新文本都不算成功。回执不代表服务器已接受请求。
+
+## 317. 后端与两个房间目录的返回区
+
+〔观测〕[Global](../tools/broker_tick_return.py) 在 Linux `0x515dc0` 中从 `0x516177` 尾跳 `0x4588d0`，RDI 指向处理器，栈顶仍是后端的返回地址。内层连接 `0x3e5a80` 才收到 24 字节的批次返回区。Android `0x407ef0 → 0x48a078 → 0x3ea0cc` 的四帧分别覆盖等待、插入、覆盖和移除。外层 X0 为处理器，X30 未变，内层 X8 才指向栈上批次。
+
+〔观测〕每份 Linux 库执行 29 帧，含 `broker_events_truth.jsonl` 全部 24 帧。连接使用模拟收包，核对真实解码、锁序、房间表、查表和断开行为。旧库外层另用调用方的栈写出五项统计，33 个有效字节。修订后玩家库的外层传参及尾调用与原版相符，开发端仍可用 `BrokerTickSummary`。这里保留一项差异。离线模拟意外下行 `GameHeartbeat` 时，原版到达断言，复原端继续处理。未向线上目录发包。
+
+〔逐位〕[LAN](../tools/lan_tick_return.py) 在 Linux 和 Android 原版分别对 96 次返回后的寄存器读数施加扰动，仍复现生命周期 38 行、后端帧 128 行、发布 12 行的夹具字节。〔观测〕新旧玩家库各 9 帧，其中 7 次扰动，均有 3 份各 213 字节的数据报和 2 次访问 Global。玩家版 LAN 原本已用 `()`。〔未知〕这些结果无法唯一确定被优化前的源码签名。
+
+## 318. 从回放请求离开时的后端借用
+
+〔观测〕[请求退出](../tools/replay_ask_exit.py)令根节点从 Replay 处理 `ask_exit_play`。Linux `0x3b410f` 先显示回放大厅，`0x3b4126` 才独占借用后端。解除静音、清空所选关卡、停客 `0x3b4197`、停服直至 `0x3b41b0` 的录像清理均在这次借用内，`0x3b41b8` 释放。旧库到停客前才借用，并在停服时重新借用，借用字依次为 `-1, 0, -1, 0`。
+
+〔观测〕组合客户端、音频、回放槽是否存在与切屏时保持模式、改为战役、改为多人，共 24 组。后两种是人为重入对照。旧玩家库全部与原版有别，修订后均为 `-1, 0`，即使重入也不保存。只比较非视频玩家库和原版共有的步骤。常规 `exit_play` 保留切屏后按当前模式判断保存的路径，另核对 200 组及 8 组切屏前模式写入。这里替代了界面和部分后端动作，未运行真实录像编码。
+
+## 319. 内联后的观测点与复跑
+
+〔观测〕§316–318 以 §274 的带符号 Linux 玩家库复核。取 `02149296` 同配置构建作为可选的 `--previous` 对照，不给该参数也会验证原版和新库。普通版和视频版都跑前四项，录像退出探针单独使用普通版。
+
+```bash
+for name in tick_return client_request_return broker_tick_return lan_tick_return; do
+  "$P" -B "re/tools/$name.py" --check --player "$L"
+done
+for name in replay_ask_exit campaign_commands bot_exit_receiver vbox_update; do
+  "$P" -B "re/tools/$name.py" --check --player "$L"
+done
+"$P" -B re/tools/soldier_removal_entry.py --check --player "$L" --cross
+"$P" -B re/tools/backend_frame_trace.py --check
+```
+
+〔观测〕编译时内联改变了三个探针的落点，分开处理。
+
+- [停客](../tools/bot_exit_receiver.py)从退出准备页、确认断线、取消连接的命令进入，跟到后端释放。原版 27 组，两种玩家构建各 21 组。§275 的更早对照库 `f9e61752` 仍按 15 组独立复验。
+- [移除士兵](../tools/soldier_removal_entry.py)同时识别独立和内联的弱引用处理。修订前后的普通及视频玩家库各核 11 组。
+- [房间行](../tools/vbox_update.py)为四种图标填入真实查表结构。原探针只替代独立取图函数，视频版内联时从空表读出缺图。新旧普通及视频版各核 12 帧、464 个观察点，另核四种缺图。后端帧跟踪的单例和矩阵也都走 `LanBroadcaster::process`。

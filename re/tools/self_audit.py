@@ -1502,9 +1502,13 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
         ))
         add("cargo_test_release_player_lifecycle", "rust", (
             "cargo", "test", "--release", "--offline", "-p", "gw2-rebuild", "--lib",
-            "--no-default-features", "--features", "player-build", "live_client_lifecycle_truth",
-            "--", "--color", "never",
-        ), expected_output_substrings=("test result: ok. 6 passed; 0 failed; 0 ignored",))
+            "--no-default-features", "--features", "player-build",
+            "--", "--color", "never", "live_client_lifecycle_truth", "request_probe::tests",
+        ), expected_output_substrings=(
+            "test result: ok. 8 passed; 0 failed; 0 ignored",
+            "::request_receipts_only_count_new_events_on_the_attached_client ... ok",
+            "::update_only_does_not_confirm_fire_even_with_a_pending_fire ... ok",
+        ))
         add("cargo_test_release_gdext_suites", "rust", (
             "cargo", "test", "--release", "--offline", "-p", "gw2-re", "--features", "gdext-bindings",
             "--test", "gdext_ui_layout_truth", "--test", "gdext_drawers_layout_truth",

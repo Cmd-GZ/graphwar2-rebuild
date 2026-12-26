@@ -69,6 +69,112 @@ fn new_backend(name: &str) -> Rc<RefCell<GraphwarBackend>> {
     Rc::new(RefCell::new(GraphwarBackend::new(cfg)))
 }
 
+#[test]
+fn request_receipts_only_count_new_events_on_the_attached_client() {
+    use crate::graphwar_game_client::GraphwarGameClient;
+    use crate::graphwar_turn_manager::GraphwarTurnManager;
+
+    for staged in [false, true] {
+        let backend = new_backend("requests");
+        let core = GraphwarGameClient::new(None, None);
+        let mut live = LiveGameClient::attach(
+            backend.clone(),
+            #[cfg(not(feature = "player-build"))]
+            None,
+            &core,
+            false,
+        );
+        let queue = core.event_queue.clone();
+        queue.borrow_mut().clear();
+        assert!(!live.send_function_update("x"));
+        assert!(!live.send_function_fire("x"));
+        assert!(!live.send_add_bot(25));
+        assert!(!live.send_chat("no client"));
+        let handler = core.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        let turns = core.get_module::<GraphwarTurnManager>();
+        let bots = core.get_module::<ComputerPlayers>();
+        backend.borrow_mut().client = Some(core);
+        live.local_player_mgr.borrow_mut().player_ids.push(7);
+        {
+            let mut q = queue.borrow_mut();
+            q.set_buffering(staged);
+            assert!(!live.send_add_bot(25));
+            assert!(!live.send_chat("no connection"));
+            assert!(!live.send_function_update("no turn"));
+            assert!(!live.send_function_fire("no turn"));
+            assert_eq!((q.len(), q.staged_len()), (0, 0));
+        }
+        handler.borrow_mut().connection_id = Some(0);
+        turns.borrow().data.lock().unwrap().order.push(7);
+        assert!(live.send_add_bot(25));
+        assert!(live.send_chat(""));
+        assert!(live.send_function_update("x"));
+        assert!(live.send_function_fire("x\0π"));
+        handler.borrow_mut().connection_id = None;
+        assert!(!live.send_add_bot(25));
+        assert!(!live.send_chat(""));
+        turns.borrow().data.lock().unwrap().order.clear();
+        assert!(!live.send_function_update("x"));
+        assert!(!live.send_function_fire("x\0π"));
+        {
+            let mut q = queue.borrow_mut();
+            assert_eq!(q.is_buffering(), staged);
+            assert_eq!(
+                (q.len(), q.staged_len()),
+                if staged { (0, 5) } else { (5, 0) }
+            );
+            q.send_buffer();
+            assert_eq!(
+                q.drain_entries(),
+                [
+                    GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
+                        connection_id: 0,
+                        level: 25
+                    }),
+                    GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
+                        entity_id: 0,
+                        message: String::new()
+                    }),
+                    GraphwarEvent::FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
+                        player_id: 7,
+                        function: "x".into()
+                    }),
+                    GraphwarEvent::FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
+                        player_id: 7,
+                        function: "x\0π".into()
+                    }),
+                    GraphwarEvent::FunctionFireRequest(ge::FunctionFireRequestEvent {
+                        player_id: 7
+                    }),
+                ]
+            );
+        }
+        turns.borrow().data.lock().unwrap().order.push(7);
+        bots.borrow_mut().add_computer_player(7, 0, 0, 0, 0);
+        queue.borrow_mut().clear();
+        assert!(!live.send_function_update("bot"));
+        assert!(!live.send_function_fire("bot"));
+        let q = queue.borrow();
+        assert_eq!((q.len(), q.staged_len()), (0, 0));
+        drop(q);
+
+        #[cfg(not(feature = "player-build"))]
+        {
+            handler.borrow_mut().connection_id = Some(9);
+            assert!(live.send_chat("dispatch"));
+            assert_eq!(live.frames_sent(), 0);
+            if staged {
+                live.drain_client_events();
+                assert_eq!(live.frames_sent(), 0);
+                queue.borrow_mut().send_buffer();
+            }
+            live.drain_client_events();
+            live.drain_client_events();
+            assert_eq!(live.frames_sent(), 1);
+        }
+    }
+}
+
 // The player binary has no deterministic clock or RNG override.
 #[cfg(feature = "player-build")]
 fn name_room(server: &mut GraphwarGameServer, name: &str) {

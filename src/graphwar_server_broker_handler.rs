@@ -106,15 +106,10 @@ fn parse_global_server_address(text: &str) -> Result<SocketAddr, String> {
         .map_err(|e| format!("Failed to parse global server address: {e}."))
 }
 
-/// Host-side summary of a single [`GraphwarServerBrokerHandler::process`] poll.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct BrokerTickSummary {
-    pub frames_read: usize,
-    pub inserted: usize,
-    pub removed: usize,
-    pub unexpected: usize,
-    pub disconnected: bool,
-}
+#[cfg(not(feature = "player-build"))]
+pub use crate::_scaffold::broker_runtime::BrokerTickSummary;
+#[cfg(feature = "player-build")]
+type BrokerTickSummary = ();
 
 /// Maintains the asynchronous broker connection and the active global room table.
 #[repr(C)]
@@ -248,7 +243,7 @@ impl GraphwarServerBrokerHandler {
         let events = {
             let mut connection = self.connection.lock().unwrap();
             let Some(client) = connection.as_mut() else {
-                return BrokerTickSummary::default();
+                return Default::default();
             };
             client.process()
         };
@@ -256,23 +251,26 @@ impl GraphwarServerBrokerHandler {
     }
 
     pub fn process_events(&mut self, events: Option<Vec<GraphwarEvent>>) -> BrokerTickSummary {
-        let mut summary = BrokerTickSummary::default();
-        let Some(events) = events else {
+        #[cfg(not(feature = "player-build"))]
+        let mut summary = BrokerTickSummary {
+            frames_read: events.as_ref().map_or(0, Vec::len),
+            disconnected: events.is_none(),
+            ..Default::default()
+        };
+        if let Some(events) = events {
+            for event in events {
+                let _applied = self.apply(event);
+                #[cfg(not(feature = "player-build"))]
+                summary.record(_applied);
+            }
+        } else {
             self.stop();
             self.rooms.clear();
-            summary.disconnected = true;
-            return summary;
-        };
-        summary.frames_read = events.len();
-        for event in events {
-            match self.apply(event) {
-                Applied::Inserted => summary.inserted += 1,
-                Applied::Removed => summary.removed += 1,
-                Applied::Unexpected => summary.unexpected += 1,
-                Applied::NotFound => {}
-            }
         }
-        summary
+        #[cfg(not(feature = "player-build"))]
+        {
+            summary
+        }
     }
 
     /// Number of rooms currently listed in the table.

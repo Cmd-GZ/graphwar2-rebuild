@@ -208,9 +208,12 @@ fn turn_borrow_precedes_local_lookup() {
         assert!(msg.contains("already mutably borrowed"), "{msg}");
         assert_eq!(Rc::strong_count(&turns), owners);
         assert_eq!(client.event_queue.borrow().len(), queued);
+        assert_eq!(client.event_queue.borrow().staged_len(), 0);
     }
     drop(busy);
     client.modules.replace(original);
-    assert!(!client.fire_function("x"));
+    client.fire_function("x");
+    assert_eq!(client.event_queue.borrow().len(), queued);
+    assert_eq!(client.event_queue.borrow().staged_len(), 0);
     assert!(turns.try_borrow_mut().is_ok());
 }

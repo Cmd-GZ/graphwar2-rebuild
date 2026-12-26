@@ -15,10 +15,14 @@
     /// 一次最小交互：`tick()` 三次 ⇒ 计数 3、发件箱 3 条 `TickEvent`，没有 `TickRequest`。
     #[test]
     fn three_ticks_make_three_tick_events() {
+        let _: fn(&mut GraphwarTickHandler) = GraphwarTickHandler::tick;
         let mut h = GraphwarTickHandler::default();
-        assert_eq!(h.tick(), 1);
-        assert_eq!(h.tick(), 2);
-        assert_eq!(h.tick(), 3);
+        h.tick();
+        assert_eq!(h.current_tick(), 1);
+        h.tick();
+        assert_eq!(h.current_tick(), 2);
+        h.tick();
+        assert_eq!(h.current_tick(), 3);
         assert_eq!(h.current_tick, 3);
         assert_eq!(h.take_outbox(), vec![Event::TickEvent; 3]);
         assert_eq!(h.elapsed, 3 * TICK);
@@ -34,7 +38,8 @@
         }
         assert_eq!(h.outbox_len(), 59, "前 59 个只有 TickEvent");
         let _ = h.take_outbox();
-        assert_eq!(h.tick(), 60);
+        h.tick();
+        assert_eq!(h.current_tick(), 60);
         assert_eq!(h.take_outbox(), vec![Event::TickEvent, Event::TickRequest]);
     }
 
@@ -193,7 +198,8 @@
     fn tick_accumulator_overflow_panics_before_other_mutations() {
         let mut h = GraphwarTickHandler::default();
         h.elapsed = Duration::MAX - TICK;
-        assert_eq!(h.tick(), 1);
+        h.tick();
+        assert_eq!(h.current_tick(), 1);
         assert_eq!(h.elapsed, Duration::MAX);
         h.take_outbox();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.tick()));
@@ -209,11 +215,13 @@
         let mut h = GraphwarTickHandler::default();
         h.elapsed = 3 * TICK;
         h.current_tick = u32::MAX;
-        assert_eq!(h.tick(), 0);
+        h.tick();
+        assert_eq!(h.current_tick(), 0);
         assert_eq!(h.elapsed, 4 * TICK);
         assert_eq!(h.take_outbox(), vec![Event::TickEvent, Event::TickRequest]);
         h.current_tick = 1_000_000;
-        assert_eq!(h.tick(), 1_000_001);
+        h.tick();
+        assert_eq!(h.current_tick(), 1_000_001);
         assert_eq!(h.elapsed, 5 * TICK);
     }
 

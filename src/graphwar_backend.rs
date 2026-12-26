@@ -9,7 +9,7 @@ use std::rc::Rc;
 pub use crate::_scaffold::lan_runtime::BackendNetworkTickSummary;
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::{
-    broker_runtime::BrokerDiagnostics,
+    broker_runtime::{BrokerDiagnostics, BrokerTickSummary},
     lan_runtime::{LanDiagnostics, LanTickSummary},
 };
 use crate::graphwar_event::{self as ge, GraphwarEvent};
@@ -17,7 +17,7 @@ use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_game_server::GraphwarGameServer;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
-use crate::graphwar_server_broker_handler::{BrokerEndpoint, BrokerTickSummary, GraphwarServerBrokerHandler};
+use crate::graphwar_server_broker_handler::{BrokerEndpoint, GraphwarServerBrokerHandler};
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
@@ -189,6 +189,11 @@ impl GraphwarBackend {
             #[cfg(not(feature = "player-build"))]
             self.record_lan_diagnostics(&_tick);
         }
+        #[cfg(feature = "player-build")]
+        if let Some(broker) = &mut self.broker {
+            broker.process();
+        }
+        #[cfg(not(feature = "player-build"))]
         self.process_broker();
     }
 
@@ -457,9 +462,10 @@ impl GraphwarBackend {
         self.broker_diagnostics_counts().1
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn process_broker(&mut self) -> Option<BrokerTickSummary> {
         let tick = self.broker.as_mut()?.process();
-        #[cfg(not(feature = "player-build"))] self.observe_broker_diagnostics(&tick);
+        self.observe_broker_diagnostics(&tick);
         Some(tick)
     }
 
@@ -604,10 +610,10 @@ impl GraphwarBackend {
     }
 
     /// Forwards an add-bot request for difficulty `level` to the active client.
-    pub fn request_add_bot(&mut self, level: u32) -> bool {
-        self.client
-            .as_mut()
-            .is_some_and(|client| client.request_add_bot(level))
+    pub fn request_add_bot(&mut self, level: u32) {
+        if let Some(client) = &mut self.client {
+            client.request_add_bot(level);
+        }
     }
 
     /// Forwards a team-change request for `player_id` to the active client.

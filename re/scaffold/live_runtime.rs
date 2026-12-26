@@ -1224,14 +1224,14 @@ impl LiveGameClient {
         if self.is_replay() {
             return false;
         }
-        self.backend.borrow_mut().client.as_mut().is_some_and(|c| c.update_function(expr))
+        self.backend.borrow_mut().probe_function_update(expr)
     }
 
     pub fn send_function_fire(&mut self, expr: &str) -> bool {
         if self.is_replay() {
             return false;
         }
-        self.backend.borrow_mut().client.as_mut().is_some_and(|c| c.fire_function(expr))
+        self.backend.borrow_mut().probe_function_fire(expr)
     }
 
     pub fn send_start_game(&mut self) -> bool {
@@ -1244,7 +1244,7 @@ impl LiveGameClient {
     }
 
     pub fn send_add_bot(&mut self, level: u32) -> bool {
-        self.backend.borrow_mut().request_add_bot(level)
+        self.backend.borrow_mut().probe_add_bot(level)
     }
 
     pub fn send_change_team(&mut self, player_id: u32) -> bool {
@@ -1305,9 +1305,7 @@ impl LiveGameClient {
     }
 
     pub fn send_chat(&mut self, message: &str) -> bool {
-        !self.is_replay()
-            && self.backend.borrow_mut().client.as_mut()
-                .is_some_and(|c| c.send_chat_message(message.to_owned()))
+        !self.is_replay() && self.backend.borrow_mut().probe_chat(message)
     }
 
     /// Close the active connection without ending the session.

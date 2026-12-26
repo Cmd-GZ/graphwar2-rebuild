@@ -9,12 +9,14 @@ import argparse
 import struct
 from pathlib import Path
 
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.arm64_const import UC_ARM64_REG_X0 as X0, UC_ARM64_REG_LR as LR
+from unicorn.x86_const import UC_X86_REG_RBX as BX
 
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import handler_inputs, seed_map
-from player_machine import Machine, DI, SI, DX, CX, R8, SP
+from player_machine import Machine, AX, DI, SI, DX, CX, R8, SP
 
 HI = 1 << 63
 MUT = 2**64 - 1
@@ -35,6 +37,28 @@ class Halt(Exception):
     pass
 
 
+def player_end(m, start):
+    return min(pc for pc, _ in m.symbols if pc > start)
+
+
+def inline_sites(m, once, mutable, retain):
+    """Resolve the two direct calls and both inlined checks from the installed slots."""
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+
+    def site(start, op, arg):
+        code = cs.disasm_lite(m.rd(start, player_end(m, start) - start), start)
+        hits = [pc for pc, _, ins, operands in code if (ins, operands) == (op, arg)]
+        check(len(hits) == 1, ("inline callback", hex(start), op, arg, hits))
+        return hits[0]
+
+    shim = site(once, "call", hex(mutable))
+    strong = site(mutable, "mov", "rsi, qword ptr [rbx]")
+    tag = site(mutable, "cmp", "rcx, rdx")
+    call = site(mutable, "call", hex(retain))
+    check(strong < tag < call, "upgrade, tag and retain order")
+    return shim, strong, tag, call
+
+
 class Run:
     def __init__(self, linux, m, platform):
         self.linux, self.m, self.platform = linux, m, platform
@@ -42,6 +66,7 @@ class Run:
         self.regs = (DI, SI, DX, CX, R8) if self.x86_elf else getattr(m, "args", range(X0, X0 + 5))
         self.trace, self.installed, self.panics = [], [], []
         self.body_calls = self.upgrades = self.handled = self.filtered = 0
+        self.retain_call = None
         if platform == "linux":
             new, sub, self.pump, add = 0x455760, 0x3D38F0, 0x3D3630, 0x3D3530
             weak, self.method, retain = 0x3D1EE0, 0x4556D0, 0x444FD0
@@ -52,13 +77,19 @@ class Run:
         else:
             if self.x86_elf:
                 one = m.pick
-                weak = one(
+                weak_name = (
                     "::call::<gw2_rebuild::"
                     + NAME
                     + ", &gw2_rebuild::graphwar_event::GraphwarEvent>"
                 )
-                self.method, retain = one(NAME + ">::handle_entity_removed_event"), None
-                self.end = min(pc for pc, _ in m.symbols if pc > self.method)
+                method_name = NAME + ">::handle_entity_removed_event"
+                if any(n.endswith((weak_name, method_name)) for _, n in m.symbols):
+                    weak, self.method, retain = one(weak_name), one(method_name), None
+                else:
+                    weak = self.method = None
+                    retain = one("::retain::<<gw2_rebuild::" + method_name + "::{closure#0}>")
+                self.emit_from = retain or self.method
+                self.end = player_end(m, self.emit_from)
                 borrow, tag = (
                     one("core::cell::panic_already_borrowed"),
                     one("core::panicking::panic"),
@@ -121,6 +152,12 @@ class Run:
         self.once, self.mutable = m.rq(table + 24), m.rq(table + 32)
         if platform == "linux":
             check((table, self.once, self.mutable) == (0x9569A8, 0x45DE10, 0x455720))
+        self.inline = platform == "player" and retain is not None
+        if self.inline:
+            inline = inline_sites(m, self.once, self.mutable, retain)
+            self.shim, strong, compare, self.retain_call = inline
+            at(strong, self.inline_upgrade)
+            at(compare, self.inline_handle)
         at(self.once, lambda *args: self.callback(True, *args))
         at(self.mutable, lambda *args: self.callback(False, *args))
         self.watch = {
@@ -134,6 +171,8 @@ class Run:
             self.hooks.append(m.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=p, end=p))
         m.uc.ctl_flush_tb()
         self.sites = table, self.once, self.mutable, weak, getattr(self, "method", None), retain
+        if self.inline:
+            self.sites += inline
 
     def close(self):
         for hook in self.hooks:
@@ -148,16 +187,33 @@ class Run:
         check(self.m.rq(env) == self.rc)
         if not once:
             self.body_calls += 1
-        # Darwin's consuming shim re-enters the mutable body with a stack copy.
+        # Some consuming shims re-enter the mutable body with a stack copy.
         if env != self.env:
-            check(self.platform.startswith("mac") and not once and self.event == event)
-            sp = self.m.uc.reg_read(self.m.sp)
+            check(self.inline or self.platform.startswith("mac"))
+            check(not once and self.event == event)
+            sp = self.m.uc.reg_read(SP if self.inline else self.m.sp)
             check(sp <= env < sp + 128)
+            if self.inline:
+                check(self.m.rq(sp) == self.shim + 5, "consuming shim caller")
+                return
             site = self.m.uc.reg_read(LR) - 4 if self.m.arm else self.m.rq(sp) - 5
             check(site == (0x31598 if self.m.arm else 0x7B991), hex(site))
             return
         self.event = event
         self.trace.append(("callback", self.m.rq(event + 8) & 0xFFFFFFFF))
+
+    def inline_upgrade(self, _, event, *_args):
+        # RSI still holds &event just before the strong count load overwrites it.
+        check((self.m.uc.reg_read(BX), event) == (self.rc, self.event), "inline WeakCaller arguments")
+        check(self.m.rq(self.rc + 8) == self.initial_weak + 1)
+        self.upgrades += 1
+
+    def inline_handle(self, _di, _si, expected, tag, _r8):
+        m = self.m
+        check(m.uc.reg_read(BX) == self.rc and m.rd(self.rc, 24) == pack(2, 5, MUT), "handler borrow")
+        check((tag, expected) == (m.rq(self.event), REMOVED), "inline event tag")
+        check(m.uc.reg_read(AX) == m.u32(self.event + 8), "inline event ID")
+        self.handled += 1
 
     def upgrade(self, rc, fn, event, *_):
         check((rc, fn, event) == (self.rc, self.method, self.event), "WeakCaller arguments")
@@ -183,6 +239,7 @@ class Run:
                 "android": 0x49D50C,
                 "mac-x86_64": 0x7A707,
                 "mac-arm64": 0x30188,
+                "player": self.retain_call,
             }[self.platform],
             hex(site),
         )
@@ -199,7 +256,7 @@ class Run:
         check(q == self.q + 24 and m.rq(event) == REMOVED)
         if self.platform == "player":
             resume = m.rq(m.uc.reg_read(SP))
-            check(self.method < resume < self.end, ("expected inlined retain", hex(resume)))
+            check(self.emit_from < resume < self.end, ("expected retain caller", hex(resume)))
         check(m.rd(self.rc, 24) == pack(2, 5, MUT))
         check(m.rd(self.q, 24) == pack(2, 1, MUT))
         soldier = struct.unpack("<I", m.rd(event + 8, 4))[0]
@@ -265,10 +322,10 @@ class Run:
         if self.x86_elf or self.platform == "android":
             check(self.upgrades == len(calls))
             check(self.handled == len(calls) - int(name == "manager"))
-            check(self.body_calls == len(calls) - int(name == "once"))
+            check(self.body_calls == len(calls) - int(name == "once" and not self.inline))
         else:
             check(self.body_calls == len(calls))
-        if self.platform != "player":
+        if self.platform != "player" or self.inline:
             check(self.filtered == len(calls) - int(name in ("manager", "tag")))
         wanted = {
             "manager": ("borrow", "src/weak_caller.rs"),
@@ -316,7 +373,9 @@ class Run:
         m.invoke(self.once, self.env, event)
         check(
             self.upgrades == 2
+            and self.body_calls == 1 + int(self.inline)
             and not self.handled
+            and not self.filtered
             and m.frees.count(rc) == 1
             and rc not in m.blocks
         )
@@ -361,7 +420,9 @@ def main():
                 },
                 panics,
             )
-        print(platform, "table/once/mut/weak/method/retain", *(hex(x) if x else "-" for x in pcs))
+        print(platform, "table/once/mut/weak/method/retain", *(hex(x) if x else "-" for x in pcs[:6]))
+        if pcs[6:]:
+            print(platform, "inline shim/strong/tag/retain call", *map(hex, pcs[6:]))
         print(platform, len(matrix), "cases", *sorted(panics))
 
     run(linux, "linux")

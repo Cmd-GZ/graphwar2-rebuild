@@ -15,12 +15,10 @@ KEYS = ["gamestate", "mode", "turn", "player"]
 def symbols(binary, matrix):
     sites = {}
     mapping = {("GameServer", "get_server_port"): "port", ("TurnManager", "get_turn_mode"): "readTurn",
-               ("LanBroadcasterV6", "set_room_info"): "set", ("Backend", "process_lan"): "lan"}
+               ("LanBroadcasterV6", "set_room_info"): "set", ("LanBroadcasterV6", "process"): "lan"}
     if matrix:
         mapping.update({("ServerBrokerHandler", "process"): "broker", ("Backend", "process"): "frame",
-                        ("GameStateManager", "game_state"): "state", ("PlayerManager", "len"): "count",
-                        ("LanBroadcasterV6", "process"): "lan"})
-        del mapping["Backend", "process_lan"]
+                        ("GameStateManager", "game_state"): "state", ("PlayerManager", "len"): "count"})
     for addr, _, owner, method, suffix in functions(binary):
         if owner == "ModuleContainer" and method == "get_module":
             m = re.fullmatch(r"::<gw2_rebuild::\w+::Graphwar(\w+)Manager>", suffix)

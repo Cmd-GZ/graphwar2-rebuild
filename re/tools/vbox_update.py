@@ -211,8 +211,16 @@ class Player(Observe, PlayerNodes):
         }
         for site in self.child_sites.values():
             self.hook(site, self.child)
-        for i, mode in enumerate(MODES, 1):
-            self.hook("::get_" + mode + "_mode_texture", lambda u, i=i: self.tex(u, i))
+        # process can inline every mode getter even when their symbols survive.
+        # Seed the same four tables as the reference and observe actual Gd clones.
+        self.hashers = tuple(
+            get("::hash_one::<&gw2_rebuild::", f"::{mode.title()}Mode>") for mode in MODES
+        )
+        for pc in set(self.hashers):
+            self.watch(pc, self.texture_key)
+        Rooms.icons(self, self.hashers)
+        self.texture_id = None
+        self.hook("::RefCounted>::init_ref", self.tex)
 
         def optional(method, fn):
             if any(n.endswith(method) for _, n in self.symbols):
@@ -339,9 +347,19 @@ class Player(Observe, PlayerNodes):
         k = u.reg_read(SI)
         return self.output(u, name, 1, k, k + 1, k + 2)
 
-    def tex(self, u, i):
-        eq(u.reg_read(SI), self.loader + 24)
-        return self.output(u, "texture", 1, i, 1)
+    def texture_key(self, u, pc, *_):
+        # The hasher receives &table.random_state at +32, even for inlined lookups.
+        slot, offset = divmod(u.reg_read(DI) - (self.loader + 24 + 32), 48)
+        eq(offset, 0)
+        eq(0 <= slot < len(MODES), True)
+        eq(pc, self.hashers[slot])
+        self.texture_id = 10 * (slot + 1) + self.rd(u.reg_read(SI), 1)[0]
+
+    def tex(self, u):
+        eq(self.rd(u.reg_read(DI), 16), words(self.texture_id, 1))
+        self.texture_id = None
+        self.mark("texture")
+        return 1
 
     def run(self, source, case, row):
         self.before(source, case)
@@ -510,14 +528,10 @@ def missing_root(path, previous, queued):
 
 def missing_icon(path, mode):
     """No icon for this slot. Finish the row and update every other slot in order."""
-    if path:
-        m = Player(path, False, False)
-        m.hook("::get_" + MODES[mode] + "_mode_texture", lambda u: m.result(u, 0, 0, 0))
-    else:
-        m = Original(False)
-        table = m.loader + 24 + mode * 48
-        m.wr(m.rq(table), bytes([255]) * 48)
-        m.wq(table + 24, 0)
+    m = Player(path, False, False) if path else Original(False)
+    table = m.loader + 24 + mode * 48
+    m.wr(m.rq(table), bytes([255]) * 48)
+    m.wq(table + 24, 0)
     observed = m.run("lan", "create", room())
     regular = list(expected("create", False))
     first = [i for i, e in enumerate(regular) if e[0] == "texture"][mode]

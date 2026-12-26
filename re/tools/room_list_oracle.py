@@ -78,9 +78,8 @@ class Rooms(LinuxOracle):
         self.hook(0x3ec6f0, lambda u: self.steps.append(['icon', self.rq(u.reg_read(SI))]))
         self.icons()
 
-    def icons(self):
-        for i, (count, hasher) in enumerate(((4, 0x47dc00), (2, 0x47e020),
-                                            (2, 0x47e020), (6, 0x47dd60))):
+    def icons(self, hashers=(0x47dc00, 0x47e020, 0x47e020, 0x47dd60)):
+        for i, (count, hasher) in enumerate(zip((4, 2, 2, 6), hashers, strict=True)):
             table = self.loader + 24 + i*48
             ctrl = self.alloc(24*32+48)+24*32
             self.wr(table, struct.pack('<6Q', ctrl, 31, 28-count, count, 171, 73))

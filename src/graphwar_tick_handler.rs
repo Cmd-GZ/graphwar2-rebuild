@@ -196,7 +196,7 @@ impl GraphwarTickHandler {
 
     /// Advances the accumulated duration by one tick, increments `current_tick` with wrapping,
     /// enqueues `TickEvent`, and enqueues `TickRequest` every 60 ticks.
-    pub fn tick(&mut self) -> u32 {
+    pub fn tick(&mut self) {
         self.elapsed += TICK;
         self.current_tick = self.current_tick.wrapping_add(1);
         self.queue
@@ -209,7 +209,6 @@ impl GraphwarTickHandler {
                 .borrow_mut()
                 .add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
         }
-        self.current_tick
     }
 
     /// Returns `current_tick` plus the sub-tick elapsed fraction `((now - base) - elapsed) / TICK`.

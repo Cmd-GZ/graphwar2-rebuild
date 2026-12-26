@@ -784,8 +784,8 @@ pub trait CommandBusHost {
     }
     fn on_check_save_level(&mut self, _state: &RootControlState) {}
     fn on_save_game(&mut self) {}
-    fn on_finish_play(&mut self, state: &mut RootControlState) {
-        if matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
+    fn on_finish_play(&mut self, state: &mut RootControlState, save_if_playing: bool) {
+        if save_if_playing && matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
             self.on_save_game();
         }
         self.on_set_hidden_muted(false);
@@ -920,7 +920,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
                     host.on_show_screen(Screen::MainMenu);
                 }
             }
-            host.on_finish_play(state);
+            host.on_finish_play(state, true);
         }
         ButtonCommand::AddBotTier(tier) => {
             let strength = ADD_BOT_STRENGTHS[tier as usize];
@@ -1021,11 +1021,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             }
             AppMode::Replay => {
                 host.on_show_screen(Screen::ReplayLobby);
-                host.on_set_hidden_muted(false);
-                *host.selected_level_mut(state) = None;
-                host.on_stop_client();
-                host.on_stop_server();
-                host.on_drop_video_writer();
+                host.on_finish_play(state, false);
             }
             AppMode::MainMenu | AppMode::PlayerSettings => {}
         },
@@ -2045,10 +2041,10 @@ impl CommandBusHost for GraphwarRootNode {
         }
     }
 
-    fn on_finish_play(&mut self, _state: &mut RootControlState) {
+    fn on_finish_play(&mut self, _state: &mut RootControlState, save_if_playing: bool) {
         let mut backend = self.backend.borrow_mut();
         if let Some(client) = &backend.client {
-            if matches!(self.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
+            if save_if_playing && matches!(self.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
                 let recorder = client.get_module::<GraphwarGameRecorder>();
                 recorder.borrow_mut().save_game(&GameFiles);
             }

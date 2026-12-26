@@ -39,6 +39,7 @@ SITES = {
     0x3B4024: (0x3B3F30, 0x3B402A),
     0x3B4197: (0x3B4114, 0x3B419D),
 }
+BUTTONS = ("exit_game_setup", "ok_disconnected", "cancel_connecting")
 PLAYER = (
     "GameStateTransitionHost>::on_stop_client",
     "CommandBusHost>::on_stop_client",
@@ -111,7 +112,8 @@ class Run:
                 m.wr(self.root + 0xC8, pack(2**64 - 1))
             else:
                 offset = 0x168
-            check(struct.pack("<I", offset) in m.rd(m.pick("::" + site), 32), "root backend offset")
+            if site not in BUTTONS:
+                check(struct.pack("<I", offset) in m.rd(m.pick("::" + site), 32), "root backend offset")
         m.wr(self.root + offset, pack(self.rc))
         m.wr(self.root + offset + 0x9C, bytes([mode]))
         self.get = m.pick(BOT) if path else 0x46B460
@@ -276,11 +278,42 @@ class Run:
             m.uc.hook_add(UC_HOOK_MEM_WRITE, store, begin=addr, end=addr, user_data=label)
         m.uc.ctl_flush_tb()
 
+    def stop_from_button(self):
+        """Enter the real dispatcher and stop after the first backend guard drops."""
+        m = self.m
+        changes = []
+        self.released = False
+
+        def borrow(u, _, addr, size, value, data):
+            check(size == 8 and value == (0 if changes else -1), ("button borrow", value, changes))
+            changes.append(value)
+            if value == 0:
+                check(m.rq(self.client) == 0)
+                self.released = True
+
+        def after(u, *_):
+            if self.released:
+                raise End
+
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, borrow, begin=self.rc + 16, end=self.rc + 16)
+        token = self.site.encode()
+        arg = m.alloc(len(token))
+        m.wr(arg, token)
+        h = m.uc.hook_add(UC_HOOK_CODE, after)
+        try:
+            self.call(m.pick("::GraphwarRootNode>::process_button_pressed"), self.root, arg, len(token))
+            raise AssertionError("command did not release the client")
+        finally:
+            m.uc.hook_del(h)
+
     def run(self, previous):
         m = self.m
         try:
-            if self.player:
-                self.call(m.pick("::" + self.site), self.root, m.alloc(64))
+            if self.site in BUTTONS:
+                self.stop_from_button()
+            elif self.player:
+                # The new finish helper also takes save_if_playing. Older builds ignore it.
+                self.call(m.pick("::" + self.site), self.root, m.alloc(64), 1)
             elif self.site:
                 m.uc.reg_write(BX, self.root)
                 self.call(SITES[self.site][0])
@@ -293,7 +326,10 @@ class Run:
                 check(m.rq(self.client) == m.queue and m.rq(self.b + 16) == 1)
                 self.channel_state(True)
                 return
-            check(not self.player and self.site and m.uc.reg_read(IP) == SITES[self.site][1])
+            if self.site in BUTTONS:
+                check(self.released)
+            else:
+                check(not self.player and self.site and m.uc.reg_read(IP) == SITES[self.site][1])
         self.event("returned")
         check(m.rq(self.client) == 0 and m.u32(self.rc + 24) == 2)
         # The final two Linux calls still hold the backend until stop_server.
@@ -347,7 +383,8 @@ def suite(path=None, previous=False):
     label = "previous" if previous else "player" if path else "Linux"
     print(label, sha)
     count = 0
-    for site in PLAYER if path else (0, *SITES):
+    sites = PLAYER if previous else (PLAYER[0], *BUTTONS, PLAYER[-1])
+    for site in sites if path else (0, *SITES):
         modes = (0, 1, 2) if site in (0x3B4024, PLAYER[-1]) else (0,)
         for mode in modes:
             for owner in ("sole", "held", "reader"):
