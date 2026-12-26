@@ -8,21 +8,20 @@ import os
 from pathlib import Path
 import platform
 import re
-import struct
 import subprocess
 import sys
 import tempfile
 
-from check_player_build_isolation import check_player_dep_info, parse_dep_info_files
-from clean_player import check_tree, export_player
+from check_player_build_isolation import (
+    DESKTOP_TARGETS as TARGETS,
+    check_binary,
+    check_player_dep_info,
+    parse_dep_info_files,
+    require,
+)
+from clean_player import check_player, check_tree, export_player
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGETS = {
-    "x86_64-unknown-linux-gnu": ("Linux", "x86_64", "libgw2_rebuild.so"),
-    "x86_64-pc-windows-msvc": ("Windows", "x86_64", "gw2_rebuild.dll"),
-    "x86_64-apple-darwin": ("Darwin", "x86_64", "libgw2_rebuild.dylib"),
-    "aarch64-apple-darwin": ("Darwin", "arm64", "libgw2_rebuild.dylib"),
-}
 SUITES = (
     "enum_codec_truth",
     "event_layout_truth",
@@ -65,9 +64,64 @@ def summary(message):
             print(message + "\n", file=out)
 
 
-def require(condition, message):
-    if not condition:
-        raise ValueError(message)
+def annotate(level, message):
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        data = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::{level} title=Native player::{data}", flush=True)
+
+
+def failed_checks(output):
+    """Keep annotations limited to public test names, source locations and error codes."""
+    names = re.findall(r"^test ([a-zA-Z0-9_:]{1,150}) \.\.\. FAILED$", output, re.M)
+    sites = re.findall(
+        r"(?:panicked at |--> )((?:re/)?(?:tests|src)/[A-Za-z0-9_/]+\.rs:\d+:\d+)",
+        output.replace("\\", "/"),
+    )
+    codes = re.findall(r"^error\[(E\d{4})\]", output, re.M)
+    kinds = [
+        label
+        for text, label in (
+            ("error: linking with", "linker error"),
+            ("could not compile", "compilation failed"),
+            ("failed to get", "dependency unavailable"),
+            ("failed to download", "download failed"),
+            ("failed to run custom build command", "build script failed"),
+            ("process didn't exit successfully", "subprocess failed"),
+        )
+        if text in output
+    ]
+    return list(dict.fromkeys(names + sites + codes + kinds))[:10]
+
+
+def cargo_run(cmd, **kwargs):
+    process = subprocess.run(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        **kwargs,
+    )
+    print(process.stdout, flush=True)
+    if process.returncode:
+        items = failed_checks(process.stdout)
+        annotate(
+            "error", f"Cargo {cmd[1]} exited {process.returncode}. " + ", ".join(items)
+        )
+    return process
+
+
+def smoke(target):
+    sys.path.insert(0, str(ROOT))
+    from build_support.client_toolchain import godot_path
+
+    engine, _ = godot_path(None, False)
+    check_player(None, engine, False)
+    summary(
+        f"**Headless scene passed** · `{target}` · offline build from a second clean export. "
+        "Synthetic images, fonts and sounds only. No comparison to the original."
+    )
 
 
 def native_host(target):
@@ -79,44 +133,12 @@ def native_host(target):
     require(f"host: {target}" in version.splitlines(), f"wrong Rust host for {target}")
 
 
-def check_binary(path, target):
-    """Verify the actual shared library header before loading it in a child."""
-    system, arch, _ = TARGETS[target]
-    with path.open("rb") as lib:
-        head = lib.read(64)
-        require(len(head) == 64, "truncated library header")
-        if system == "Linux":
-            require(
-                head[:6] == b"\x7fELF\x02\x01"
-                and struct.unpack_from("<HH", head, 16) == (3, 62),
-                "expected ELF64 x86-64 shared object",
-            )
-        elif system == "Windows":
-            require(head[:2] == b"MZ", "missing DOS header")
-            lib.seek(struct.unpack_from("<I", head, 60)[0])
-            pe = lib.read(26)
-            require(
-                len(pe) == 26
-                and pe[:6] == b"PE\0\0\x64\x86"
-                and (pe[23] & 0x20)
-                and pe[24:26] == b"\x0b\x02",
-                "expected AMD64 PE32+ DLL",
-            )
-        else:
-            cpu = 0x0100000C if arch == "arm64" else 0x01000007
-            magic, kind, _, filetype = struct.unpack_from("<4I", head)
-            require(
-                (magic, kind, filetype) == (0xFEEDFACF, cpu, 6),
-                f"expected thin {arch} dylib",
-            )
-
-
 def build_player(target):
     sys.path.insert(0, str(ROOT))
     from build_support.client_toolchain import player_manifest
 
     with tempfile.TemporaryDirectory(prefix="gw2-native-") as work:
-        root = Path(work) / "source"
+        root = Path(work).resolve() / "source"
         dest = Path(work) / "build"
         commit = export_player(root)
         manifest = root / "Cargo.toml"
@@ -136,9 +158,9 @@ def build_player(target):
             "--features",
             "player-build",
         ]
-        subprocess.run(
-            cmd, check=True, cwd=root, env=dict(os.environ, CARGO_TARGET_DIR=str(dest))
-        )
+        cargo_run(
+            cmd, cwd=root, env=dict(os.environ, CARGO_TARGET_DIR=str(dest))
+        ).check_returncode()
         system, _, name = TARGETS[target]
         library = dest / target / "release" / name
         check_binary(library, target)
@@ -240,16 +262,7 @@ def regressions():
     for name in SUITES:
         cmd += ["--test", name]
     cmd += ["--", "--test-threads=1", "--format", "pretty"]
-    process = subprocess.run(
-        cmd,
-        cwd=ROOT,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    print(process.stdout, flush=True)
+    process = cargo_run(cmd, cwd=ROOT)
     counts, ignored, passed = results(process.stdout)
     n, failed, skipped = totals(counts)
     if process.returncode != 0:
@@ -265,6 +278,10 @@ def regressions():
     process.check_returncode()
     validate(counts, ignored, passed, windows=sys.platform == "win32")
     ran = sum(int(row[1]) > 0 for row in counts)
+    annotate(
+        "notice",
+        f"{n} passed, {failed} failed, {skipped} ignored. {ran}/{len(SUITES)} suites ran tests.",
+    )
     summary(
         f"**Public regression results** · {n} passed · {failed} failed · {skipped} ignored "
         f"· {ran}/{len(SUITES)} suites ran tests · {len(counts) - ran} entirely ignored"
@@ -273,16 +290,21 @@ def regressions():
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("stage", choices=("player", "tests"))
+    cli.add_argument("stage", choices=("player", "tests", "smoke"))
     cli.add_argument("target", choices=TARGETS)
     args = cli.parse_args()
     try:
         native_host(args.target)
         if args.stage == "player":
             build_player(args.target)
+        elif args.stage == "smoke":
+            smoke(args.target)
         else:
             regressions()
-    except Exception:
+    except Exception as exc:
+        annotate(
+            "error", f"{args.stage} on {args.target} failed ({type(exc).__name__})."
+        )
         summary(f"**Failed** · {args.stage} on `{args.target}`. See the failing step.")
         raise
 

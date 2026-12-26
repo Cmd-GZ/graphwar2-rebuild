@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Linux player and development exports and Cargo compile inputs.
+"""Check desktop player binaries, Cargo compile inputs and Linux exports.
 
 The player library must use the original modules and platform compatibility
 files only. The development library retains the research API and its sources.
@@ -14,9 +14,55 @@ import os
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+import struct
 import subprocess
 import sys
 from typing import Iterable
+
+DESKTOP_TARGETS = {
+    "x86_64-unknown-linux-gnu": ("Linux", "x86_64", "libgw2_rebuild.so"),
+    "x86_64-pc-windows-msvc": ("Windows", "x86_64", "gw2_rebuild.dll"),
+    "x86_64-apple-darwin": ("Darwin", "x86_64", "libgw2_rebuild.dylib"),
+    "aarch64-apple-darwin": ("Darwin", "arm64", "libgw2_rebuild.dylib"),
+}
+
+
+def require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def check_binary(path: Path, target: str) -> None:
+    """Check the shared library architecture and image type before loading."""
+    system, arch, _ = DESKTOP_TARGETS[target]
+    with path.open("rb") as lib:
+        head = lib.read(64)
+        require(len(head) == 64, "truncated library header")
+        if system == "Linux":
+            require(
+                head[:6] == b"\x7fELF\x02\x01"
+                and struct.unpack_from("<HH", head, 16) == (3, 62),
+                "expected ELF64 x86-64 shared object",
+            )
+        elif system == "Windows":
+            require(head[:2] == b"MZ", "missing DOS header")
+            lib.seek(struct.unpack_from("<I", head, 60)[0])
+            pe = lib.read(26)
+            require(
+                len(pe) == 26
+                and pe[:6] == b"PE\0\0\x64\x86"
+                and (pe[23] & 0x20)
+                and pe[24:26] == b"\x0b\x02",
+                "expected AMD64 PE32+ DLL",
+            )
+        else:
+            cpu = 0x0100000C if arch == "arm64" else 0x01000007
+            magic, kind, _, filetype = struct.unpack_from("<4I", head)
+            require(
+                (magic, kind, filetype) == (0xFEEDFACF, cpu, 6),
+                f"expected thin {arch} dylib",
+            )
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ORIG_LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
@@ -376,8 +422,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--orig-so",
         type=Path,
-        default=ORIG_LINUX_SO,
-        help="Path to reference original libgraphwarrust.so (optional if absent).",
+        help="Require the specified original library. Otherwise compare the default one if available.",
     )
     parser.add_argument(
         "--json",
@@ -392,6 +437,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     target_dir = (args.target_dir or default_target_dir()).resolve()
 
+    if args.orig_so is not None and not args.orig_so.is_file():
+        raise FileNotFoundError(f"original library not found: {args.orig_so}")
+    orig_so = args.orig_so or ORIG_LINUX_SO
     if not args.no_build:
         build_artifacts(target_dir, video_codecs=args.video_codecs)
 
@@ -403,7 +451,7 @@ def main(argv: list[str] | None = None) -> int:
 
     player_syms = read_nm_defined_symbols(player_so)
     dev_syms = read_nm_defined_symbols(dev_so)
-    orig_syms = read_nm_defined_symbols(args.orig_so) if args.orig_so and args.orig_so.is_file() else None
+    orig_syms = read_nm_defined_symbols(orig_so) if args.orig_so is not None or orig_so.exists() else None
 
     if not dep_info_path.is_file():
         raise FileNotFoundError(f"dep-info file not found: {dep_info_path}")
@@ -437,7 +485,9 @@ def main(argv: list[str] | None = None) -> int:
         "player_src_count": sum(p.startswith("src/") for p in player_inputs),
         "player_compat_count": sum(p.startswith("compat/") for p in player_inputs),
         "player_re_inputs": [p for p in player_inputs if p.startswith("re/")],
-        "orig_so": str(args.orig_so) if orig_syms is not None else None,
+        "orig_so": str(orig_so) if orig_syms is not None else None,
+        "original_exports_check": ("skipped" if orig_syms is None else
+                                   "passed" if player_syms == orig_syms else "failed"),
         "player_exports": sorted(player_syms),
         "player_gw2_exports": sorted(s for s in player_syms if s.startswith("gw2_")),
         "orig_exports": sorted(orig_syms) if orig_syms is not None else None,
@@ -460,7 +510,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  defined exports ({len(player_syms)}): {', '.join(sorted(player_syms))}")
         print(f"  gw2_* exports   ({len(report['player_gw2_exports'])}): {report['player_gw2_exports']}")
         if orig_syms is not None:
-            print(f"original .so     : {args.orig_so} ({len(orig_syms)} symbols, exact match={player_syms == orig_syms})")
+            print(f"original .so     : {orig_so} ({len(orig_syms)} symbols, exact match={player_syms == orig_syms})")
+        else:
+            print("SKIP: original library unavailable. Checked the expected export list only.")
         print(f"dev-build .so    : {dev_so}")
         print(f"  gw2_* exports   ({len(report['dev_gw2_exports'])}/8): {', '.join(report['dev_gw2_exports'])}")
         print(

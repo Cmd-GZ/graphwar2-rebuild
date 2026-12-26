@@ -63,6 +63,43 @@ class NativeCI(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci.check_player_dep_info(sources, windows=True, macos=True)
 
+    def test_failed_checks_are_bounded_and_exclude_arbitrary_output(self):
+        text = (
+            "test inputs::preserve_log ... FAILED\n"
+            "test inputs::ok ... ok\n"
+            "test x %0A::extra:: ... FAILED\n"
+            "thread 't' panicked at re\\tests\\inputs.rs:71:5:\n"
+            "thread 't' panicked at /private/replays/test.rs:8:9:\n"
+            "error[E0422]: private details\n --> src/helper.rs:77:9\n"
+            "error: linking with cc failed\n"
+        )
+        self.assertEqual(
+            ci.failed_checks(text * 4),
+            [
+                "inputs::preserve_log",
+                "re/tests/inputs.rs:71:5",
+                "src/helper.rs:77:9",
+                "E0422",
+                "linker error",
+            ],
+        )
+        self.assertEqual(
+            len(
+                ci.failed_checks(
+                    "".join(f"test foo{x} ... FAILED\n" for x in range(40))
+                )
+            ),
+            10,
+        )
+        with (
+            patch.dict(ci.os.environ, GITHUB_ACTIONS="true"),
+            patch("builtins.print") as log,
+        ):
+            ci.annotate("error", "example%\r\n::extra::")
+            log.assert_called_once_with(
+                "::error title=Native player::example%25%0D%0A::extra::", flush=True
+            )
+
     def test_report_rejects_missing_suites_and_false_passes(self):
         report = (
             "test fixture ... ok\n"

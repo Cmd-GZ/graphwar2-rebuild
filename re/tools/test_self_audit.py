@@ -698,13 +698,16 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             stage_root = Path(tmp) / "stage"
             stage_root.mkdir()
-            ref_dir = sa.resolve_reference_dir(REPO_ROOT)
+            ref_dir = Path(tmp) / "reference"
+            sa._stage_godot_repo_links(REPO_ROOT, ref_dir, stage_root)
+            self.assertFalse((stage_root / ".reference").is_symlink())
+            ref_dir.mkdir()
             sa._stage_godot_repo_links(REPO_ROOT, ref_dir, stage_root)
             self.assertTrue((stage_root / "re" / "fixtures" / "replay_player84.txt").is_file())
             self.assertTrue((stage_root / "re" / "recovered-src").is_dir())
             self.assertTrue((stage_root / "src" / "lib.rs").is_file())
-            if ref_dir.exists():
-                self.assertTrue((stage_root / ".reference").is_symlink())
+            self.assertTrue((stage_root / ".reference").is_symlink())
+            self.assertEqual((stage_root / ".reference").resolve(), ref_dir.resolve())
 
     def test_selftest_coverage_parser_detects_full_and_degraded_runs(self) -> None:
         full_out = (

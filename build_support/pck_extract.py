@@ -25,6 +25,9 @@ DEFAULT_PCK = os.environ.get("GW2_PCK") or next(
 HEADER = struct.Struct("<4s5I2Q")
 RECORD = struct.Struct("<QQ16sI")
 FOOTER = struct.Struct("<Q4s")
+# Whole sorted manifests of path, size and SHA-256, including the header and final LF.
+DESKTOP_MANIFEST = "7c70fb9a7764698e7fa38cb5acb4bb8432354c21698ebc66d67b059508055de2"
+MACOS_MANIFEST = "5173d07617e561da2734fe2a237aafe760f03ed5e890b12be157c8b5ca31a88b"
 
 
 class PackError(ValueError):
@@ -147,28 +150,43 @@ def read_entry(entry):
     return data[off:off + size]
 
 
+def pack_manifest(entries):
+    rows = sorted((e[0], e[2], hashlib.sha256(read_entry(e)).hexdigest()) for e in entries)
+    return "path\tsize\tsha256\n" + "".join(
+        f"{name}\t{size}\t{digest}\n" for name, size, digest in rows
+    )
+
+
+def dump_raw_rsc(entries, directory=None):
+    """Keep the tracked desktop inventory intact when inspecting a different export."""
+    out = (ROOT / "rsc" if directory is None else Path(directory)).resolve()
+    text = pack_manifest(entries)
+    if out == (ROOT / "rsc").resolve():
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if digest == MACOS_MANIFEST:
+            out = output_file(out, "macos")
+        elif digest != DESKTOP_MANIFEST:
+            raise PackError("该包与仓库的 2.0.60 清单不符，请用 --out 指定独立目录")
+    path = output_file(out, "MANIFEST.tsv")
+    for entry in entries:
+        dest = output_file(out, entry[0])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(read_entry(entry))
+    if not path.is_file() or path.read_text(encoding="utf-8") != text:
+        path.write_bytes(text.encode("utf-8"))
+    return len(entries), path
+
+
 def main(argv):
-    ap = argparse.ArgumentParser(description="按原始路径解包，生成 rsc/MANIFEST.tsv")
+    ap = argparse.ArgumentParser(description="按原始路径解包，默认输出到 rsc/，macOS 版输出到 rsc/macos/")
     ap.add_argument("--pck", "--exe", "--zip", default=DEFAULT_PCK)
     ap.add_argument("--out", type=Path, default=ROOT / "rsc")
     ap.add_argument("--verify", action="store_true", help="先校验所有条目的 MD5")
     args = ap.parse_args(argv)
     try:
         entries = list(iter_pck(args.pck, args.verify))
-        manifest = []
-        for entry in entries:
-            name = entry[0]
-            dest = output_file(args.out, name)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            data = read_entry(entry)
-            dest.write_bytes(data)
-            manifest.append((name, len(data), hashlib.sha256(data).hexdigest()))
-        path = output_file(args.out, "MANIFEST.tsv")
-        with path.open("w", encoding="utf-8", newline="\n") as out:
-            out.write("path\tsize\tsha256\n")
-            for name, size, digest in sorted(manifest):
-                out.write(f"{name}\t{size}\t{digest}\n")
-        print(f"写出 {len(entries)} 个文件，清单 {path}")
+        count, path = dump_raw_rsc(entries, args.out)
+        print(f"写出 {count} 个文件，清单 {path}")
         return 0
     except (OSError, ValueError) as error:
         ap.error(str(error))

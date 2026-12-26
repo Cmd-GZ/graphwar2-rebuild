@@ -81,11 +81,12 @@ class TestAudit194Negative(unittest.TestCase):
         with self.assertRaises(AssertionError):
             g6.chk_assert_failed(c, 0x4AF928, mac_va=0x594A45, mac_arm_va=0x4C9F00)
 
-        # Verify local openh264-0.6.1 source line 122 matches (if registry present in .reference)
+    def test_local_openh264_yuv_source_line(self):
         matches = list(g6.REF.glob("cargo-home/registry/src/*/openh264-0.6.1/src/formats/yuv.rs"))
-        if matches:
-            line122 = matches[0].read_text(encoding="utf-8").splitlines()[121].strip()
-            self.assertEqual(line122, "assert_eq!(self.dimensions(), rgb.dimensions());")
+        if not matches:
+            self.skipTest("requires the local openh264 0.6.1 crate source")
+        line122 = matches[0].read_text(encoding="utf-8").splitlines()[121].strip()
+        self.assertEqual(line122, "assert_eq!(self.dimensions(), rgb.dimensions());")
 
     # ------------------------------------------------------------------ G6 #061 hidden ICF
     def test_g6_061_pin_rejects_hidden_multi_symbol_icf(self):

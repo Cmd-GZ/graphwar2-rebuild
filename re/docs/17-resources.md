@@ -19,11 +19,13 @@ python3 re/tools/extract_assets.py --exe /path/to/Graphwar.exe
 python3 re/tools/extract_assets.py --check
 ```
 
-两种提取器都接受 `--pck`、`--exe` 和 `--zip`。省略路径时先读 `GW2_PCK`，再找本机 `.reference/game/Graphwar.pck`、仓库根目录和上一级目录的 `Graphwar.pck`。前一条解包命令会重建原始清单。核对其他包时使用独立的 `--out`，避免覆盖基准。
+两种提取器都接受 `--pck`、`--exe` 和 `--zip`。省略路径时先读 `GW2_PCK`，再找本机 `.reference/game/Graphwar.pck`、仓库根目录和上一级目录的 `Graphwar.pck`。原始解包默认在 `rsc/` 重建 Linux 和 Windows 共用的清单。遇到匹配的 Mac 包则输出到 `rsc/macos/`。其他版本须用独立的 `--out`，避免覆盖基准。
 
 〔逐位〕2.0.60 Windows EXE 的末 12 B 依次为小端 `u64` 长度和 `GDPC`。从文件末尾减去这 12 B 和长度，得到包起点。下表及目录项的偏移均在截出的 PCK 内解释。Linux 独立包和 Windows 内嵌包的文件内容与目录均一致，见[跨平台对拍](19-android.md)。[Godot 4.7 PCK 读取实现](https://github.com/godotengine/godot/blob/4.7-stable/core/io/file_access_pack.cpp)可供对照。
 
-〔观测〕玩家入口先核验 692 条 MD5，再逐条比对 `rsc/MANIFEST.tsv` 的路径、大小和 SHA-256。`re/tools/client_assets.py` 另固定客户端两份清单及项目设置的 SHA-256。图形、字体和样式资源 148 份，音频 10 份（6 个 MP3、3 个转换后的 WAV 和原始 `humm.wav`，未导出 Ogg）。`--check` 对清单本身和每个文件进行复核，缺音频也会非零退出。原版实际播放的六个资源见 §3。
+〔观测〕玩家入口先核验 692 条 MD5，再以路径排序，按 `rsc/MANIFEST.tsv` 格式重建包含文件大小和 SHA-256 的整份清单。编码为 UTF-8，含表头与末尾 LF。Linux 与 Windows 要求清单全文相同，Mac 按同格式的整份摘要核验。两份清单的摘要固定在 [PCK 读取器](../../build_support/pck_extract.py)。逐项混用各版内容会被拒绝。
+
+〔逐位〕Mac 2.0.60 原始 ZIP 与包内独立 PCK 生成同一清单。完整原包有 63 项差异，见[跨平台对拍](19-android.md)。[客户端校验器](../../build_support/client_assets.py)按输出清单另验摘要，图形清单只因 `button_font.res` 不同而有两个合法值。音频和项目设置各一个。图形、字体和样式资源 148 份，音频 10 份（6 个 MP3、3 个转换后的 WAV 和原始 `humm.wav`，未导出 Ogg）。`--check` 对清单本身和每个文件进行复核，缺音频也会非零退出。原版实际播放的六个资源见 §3。
 
 ### 1.1 PCK v4 头部布局（实测）
 

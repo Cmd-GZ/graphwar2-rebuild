@@ -127,6 +127,18 @@ class TestV3SourceGapAudit(unittest.TestCase):
         self.assertEqual(by_id["SG-05"]["status"], "closed-after-v3")
         self.assertEqual(by_id["SG-09"]["evidence_grade"], "推断")
 
+    def test_ledger_with_no_registered_gaps_must_still_be_present_and_nonempty(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fx, reg = copy_sandbox(Path(td))
+            path = fx / "v3_task_e_net.tsv"
+            header, _ = sga.read_tsv(path)
+            path.unlink()
+            with self.assertRaisesRegex(sga.GapAuditError, path.name):
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+            path.write_text("\t".join(header) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(sga.GapAuditError, path.name):
+                sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
+
     def test_negative_omit_na_drop_glue_0x3b7dd0_fails(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             fx, reg = copy_sandbox(Path(td))

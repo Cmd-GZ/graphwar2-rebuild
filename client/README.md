@@ -1,6 +1,6 @@
 # Building and Running the Graphwar II Client
 
-Supply your own **Graphwar II v2.0.60** package (`Graphwar.pck`, Windows `Graphwar.exe`, or an official `.zip` archive) to use the original assets. The build script reads the package without running `Graphwar.exe`, loading bundled libraries, or changing your installation. You can also use a [custom asset pack or generated placeholders](#custom-asset-packs-gw2-asset-pack-v1).
+Supply your own **Graphwar II v2.0.60** package (`Graphwar.pck`, Windows `Graphwar.exe`, `Graphwar.app`, or an official desktop `.zip` archive) to use the original assets. The build script reads the package without running `Graphwar.exe`, loading bundled libraries, or changing your installation. You can also use a [custom asset pack or generated placeholders](#custom-asset-packs-gw2-asset-pack-v1).
 
 Run the commands below from the source root. **`build.cmd` and `./build.sh` work with or without `re/`.** For a player-only copy, keep the launchers, `Cargo.toml`, `Cargo.lock`, `src/`, `compat/`, `build_support/`, `client/`, and `rsc/MANIFEST.tsv`. The manifest lists the original assets. It contains no game media. Direct Cargo commands at the repository root require the full workspace, including `re/`.
 
@@ -24,6 +24,17 @@ Prerequisites: Python 3.9+, Rust 1.94+, Cargo, and `cc` (e.g., `build-essential`
 Omit `--build-only` to launch the game immediately after the checks pass. You can also pass a Windows `Graphwar.exe` or official `.zip` archive instead of `Graphwar.pck`.
 
 ---
+
+## macOS on Intel and Apple silicon (experimental)
+
+Install Python 3.9 or later, the Xcode command line tools, Cargo and native stable Rust 1.94 or later. Run the terminal, Python, Rust and Godot on the same architecture. The script selects `x86_64-apple-darwin` or `aarch64-apple-darwin` and builds a single-architecture library. It downloads and verifies the universal Godot 4.7.2 editor. To use a local copy, pass `--godot /Applications/Godot.app`.
+
+```bash
+./build.sh "/path/to/Graphwar.app" --build-only
+./build.sh --play
+```
+
+You can also pass the original Mac ZIP or `Graphwar.app/Contents/Resources/Graphwar.pck`. All desktop hosts check the complete package against one of the two supported inventories. With `--also-dump-rsc`, Mac resources go to `rsc/macos/` and the Linux or Windows resources go to `rsc/`.
 
 ## Windows x64
 

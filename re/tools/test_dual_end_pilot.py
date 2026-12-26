@@ -239,7 +239,7 @@ class PlayerBuildIdentityGateTest(unittest.TestCase):
                     with self.assertRaises(pilot.PlayerBuildIdentityError):
                         pilot.verify_player_build_so(bad)
 
-    def test_original_linux_so_rejected_as_rebuilt_but_accepted_by_positive_abi_helper(self):
+    def test_mocked_original_identity_rejected_for_rebuild_but_accepted_for_abi(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake_orig = make_fake_elf(Path(tmp) / 'libgraphwarrust.so')
             nm_out = (
@@ -272,15 +272,17 @@ class PlayerBuildIdentityGateTest(unittest.TestCase):
                 self.assertNotEqual(pilot.main(['--check', '--rebuilt-so', str(fake_orig)]), 0)
                 self.assertNotEqual(room_truth.main(['--rebuilt-so', str(fake_orig)]), 0)
 
+    def test_original_linux_so_rejected_as_rebuilt_but_accepted_by_positive_abi_helper(self):
         orig_so = pilot.GAME_DIR / 'libgraphwarrust.so'
-        if orig_so.is_file():
-            with self.assertRaises(pilot.PlayerBuildIdentityError) as ctx:
-                pilot.verify_player_build_so(orig_so)
-            self.assertIn(pilot.ORIG_SO_SHA256, str(ctx.exception))
-            ident = pilot.verify_player_build_abi(orig_so)
-            self.assertTrue(ident['exports_verified'])
-            self.assertEqual(ident['sha256'], pilot.ORIG_SO_SHA256)
-            self.assertEqual(ident['defined_exports'], ['__cxa_thread_atexit_impl', 'gdext_rust_init'])
+        if not orig_so.exists():
+            self.skipTest("requires the original Linux library in .reference/game")
+        with self.assertRaises(pilot.PlayerBuildIdentityError) as ctx:
+            pilot.verify_player_build_so(orig_so)
+        self.assertIn(pilot.ORIG_SO_SHA256, str(ctx.exception))
+        ident = pilot.verify_player_build_abi(orig_so)
+        self.assertTrue(ident['exports_verified'])
+        self.assertEqual(ident['sha256'], pilot.ORIG_SO_SHA256)
+        self.assertEqual(ident['defined_exports'], ['__cxa_thread_atexit_impl', 'gdext_rust_init'])
 
     def test_cli_hard_fails_before_staging_on_dev_so(self):
         with tempfile.TemporaryDirectory() as tmp:

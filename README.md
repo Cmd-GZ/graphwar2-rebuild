@@ -2,7 +2,7 @@
 
 A source-code reconstruction of **Graphwar II** (v2.0.60), consisting of the Rust GDExtension core (`src/`) and the Godot 4.7 project (`client/`).
 
-This repository omits the original artwork, fonts, audio and game binaries. For the original presentation, supply your own Graphwar II v2.0.60 package (`Graphwar.pck`, `Graphwar.exe` or a release ZIP containing one of them). You can also use a [custom asset pack](client/README.md#custom-asset-packs-gw2-asset-pack-v1) or generated placeholders.
+This repository omits the original artwork, fonts, audio and game binaries. For the original presentation, supply your own Graphwar II v2.0.60 package (`Graphwar.pck`, `Graphwar.exe`, `Graphwar.app` or a desktop release ZIP). You can also use a [custom asset pack](client/README.md#custom-asset-packs-gw2-asset-pack-v1) or generated placeholders.
 
 ---
 
@@ -11,6 +11,11 @@ This repository omits the original artwork, fonts, audio and game binaries. For 
 - **Linux x86_64** (requires Python 3.9+, Rust 1.94+, Cargo, and `cc`; Godot 4.7.2 is fetched automatically if not installed):
   ```bash
   ./build.sh "/path/to/Graphwar.pck"
+  ./build.sh --play
+  ```
+- **macOS Intel and Apple silicon** (experimental). Use native stable Rust 1.94+, Cargo, Python 3.9+ and the Xcode command line tools.
+  ```bash
+  ./build.sh "/path/to/Graphwar.app"
   ./build.sh --play
   ```
 - **Windows x64**:
@@ -59,7 +64,7 @@ The game source lives in `src/` and `client/`. The [research workspace](re/READM
 
 ## Development & Verification
 
-[Native player checks](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/workflows/native.yml) run public fixture tests and load a clean player library on Linux x64, Windows x64 and both Mac architectures. The job summary lists tests that require local data separately. [Build and evidence checks](re/docs/18-build.md) cover the limits of each step.
+[Native player checks](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/workflows/native.yml) cover public fixture tests, a clean player library and a separate headless launch with synthetic assets on Linux x64, Windows x64 and both Mac architectures. The job summary lists tests that require local data separately. [Build and evidence checks](re/docs/18-build.md) cover the limits of each step.
 
 All reverse-engineering evidence, address mappings, machine-code oracles, and gameplay mechanism manuals live in [`re/`](re/README.md):
 

@@ -16,7 +16,7 @@ from zipfile import BadZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asset_pack
 from client_assets import DEFAULT_PCK, dump_raw_rsc, verified_pack, verify_client
-from client_toolchain import ROOT, WINDOWS, WORK, compile_library, godot_path
+from client_toolchain import MAC_HOSTS, ROOT, WINDOWS, WORK, compile_library, godot_path
 from extract_assets import prepare_assets
 
 CLIENT = WORK / "client"
@@ -76,11 +76,14 @@ def choose_source(args):
         return Path(os.environ["GW2_PCK"]).expanduser()
     if WINDOWS:
         return choose_windows_file()
-    for source in [Path(DEFAULT_PCK), Path.home() / ".local/share/Steam/steamapps/common/Graphwar II/Graphwar.pck"]:
+    steam = (Path.home() / "Library/Application Support/Steam/steamapps/common/Graphwar II/"
+             "Graphwar.app/Contents/Resources/Graphwar.pck" if sys.platform == "darwin" else
+             Path.home() / ".local/share/Steam/steamapps/common/Graphwar II/Graphwar.pck")
+    for source in (Path(DEFAULT_PCK), steam):
         if not args.select and source.is_file():
             return source
     if sys.stdin.isatty():
-        name = input("请输入正版 Graphwar.pck、Graphwar.exe、ZIP 或自定义资源包路径 > ").strip().strip('"')
+        name = input("请输入正版 Graphwar.pck、Graphwar.exe、Graphwar.app、ZIP 或自定义资源包路径 > ").strip().strip('"')
         if name:
             return Path(name).expanduser()
         raise KeyboardInterrupt
@@ -109,6 +112,10 @@ def stage_views(client, stage):
 def check_engine(engine, stage):
     # Keep first-run checks independent of the player's settings and saves.
     env = os.environ.copy()
+    if sys.platform == "darwin":
+        home = stage.parent / "home"
+        home.mkdir(exist_ok=True)
+        env["HOME"] = env["CFFIXED_USER_HOME"] = str(home)
     for key in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
         scratch = stage.parent / key
         scratch.mkdir(exist_ok=True)
@@ -155,13 +162,15 @@ def build(args):
     also_dump_rsc = bool(getattr(args, "also_dump_rsc", False))
 
     source = choose_source(args)
+    if source and source.suffix.lower() == ".app" and source.is_dir():
+        source = source / "Contents/Resources/Graphwar.pck"
     if pack_source is None and source is not None and asset_pack.is_asset_pack_source(source):
         pack_source = source
         source = None
 
     use_custom = bool(pack_source is not None or overlays or fill_missing)
     if also_dump_rsc and source is None:
-        raise ValueError("--also-dump-rsc 仅适用于输入原版 Graphwar.pck / Graphwar.exe / ZIP 时使用")
+        raise ValueError("--also-dump-rsc 仅适用于输入原版 Graphwar.pck / Graphwar.exe / Graphwar.app / ZIP 时使用")
 
     WORK.mkdir(exist_ok=True)
     with TemporaryDirectory(prefix="build-", dir=WORK) as tmp:
@@ -214,7 +223,7 @@ def main(argv=None):
     )
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("source", type=Path, nargs="?",
-                        help="原版 Graphwar.exe / Graphwar.pck / ZIP，或自定义 GW2 Asset Pack v1 目录/ZIP")
+                        help="原版 Graphwar.exe / Graphwar.pck / Graphwar.app / ZIP，或自定义 GW2 Asset Pack v1 目录/ZIP")
     inputs.add_argument("--pack", type=Path, default=None,
                         help="显式指定自定义 GW2 Asset Pack v1 目录或 .zip（路线 B）")
     inputs.add_argument("--select", action="store_true", help="重新选择资源包")
@@ -229,7 +238,7 @@ def main(argv=None):
                         help="路线 A 可选：顺带将原版 692 个原始文件解包至 rsc/")
     parser.add_argument("--build-only", action="store_true", help="完成构建和检查后退出")
     parser.add_argument("--offline", action="store_true", help="仅使用本地工具与 Cargo 缓存")
-    parser.add_argument("--godot", help="指定本机 Godot 4.7.2 可执行文件")
+    parser.add_argument("--godot", help="指定本机 Godot 4.7.2 可执行文件，macOS 也可指定 Godot.app")
     parser.add_argument("--portable", action="store_true", help="Windows 强制使用独立 GNU 工具链")
     parser.add_argument("--video-codecs", action="store_true", help="编入回放 MP4 导出，需要本机 C/C++ 和 libclang")
     argv = sys.argv[1:] if argv is None else argv
@@ -246,8 +255,10 @@ def main(argv=None):
         parser.error("--video-codecs 用于本机编译，不能与 --play 或 --portable 合用")
     if args.portable and not WINDOWS:
         parser.error("--portable 只适用于 Windows")
-    if not WINDOWS and (sys.platform != "linux" or platform.machine() not in ("x86_64", "amd64")):
-        parser.error("仅支持 Windows x64 和 Linux x86_64")
+    if not WINDOWS:
+        machines = {"linux": ("x86_64", "amd64"), "darwin": MAC_HOSTS}
+        if platform.machine() not in machines.get(sys.platform, ()):
+            parser.error("仅支持 Windows x64、Linux x86_64 和 macOS x86_64 / arm64")
     if args.play:
         if not (CLIENT / MARKER).is_file():
             raise ValueError("请先运行 build.cmd 或 ./build.sh 完成首次构建")

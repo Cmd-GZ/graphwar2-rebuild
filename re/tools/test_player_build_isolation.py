@@ -162,14 +162,22 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
                 player.write_text(text, encoding="utf-8")
                 output = io.StringIO()
                 exports = [iso.EXPECTED_PLAYER_EXPORTS, iso.EXPECTED_DEV_GW2_EXPORTS | {"gdext_rust_init"}]
-                with patch.object(iso, "read_nm_defined_symbols", side_effect=exports), redirect_stdout(output):
+                with (patch.object(iso, "ORIG_LINUX_SO", folder / "absent"),
+                      patch.object(iso, "read_nm_defined_symbols", side_effect=exports), redirect_stdout(output)):
                     rc = iso.main(["--check", "--no-build", "--json", "--player-so", str(player.with_suffix(".so")),
-                                   "--dev-so", str(dev.with_suffix(".so")), "--orig-so", str(folder / "absent")])
+                                   "--dev-so", str(dev.with_suffix(".so"))])
                 report = json.loads(output.getvalue())
+                self.assertEqual(report["original_exports_check"], "skipped")
                 self.assertEqual(rc == 0, ok)
                 self.assertEqual(report["ok"], ok)
                 self.assertEqual(report["scaffold_dep_info_after"], 0)
                 self.assertEqual(report["player_re_inputs"], ["re/readme.txt"] if "re/readme.txt" in text else [])
+
+    def test_explicit_original_library_is_required_before_build(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(iso, "build_artifacts") as build:
+            with self.assertRaisesRegex(FileNotFoundError, "original library"):
+                iso.main(["--check", "--orig-so", str(Path(tmp) / "absent")])
+            build.assert_not_called()
 
     def test_no_research_input_is_permitted(self):
         clean = self.player_inputs()

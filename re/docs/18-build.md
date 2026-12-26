@@ -36,8 +36,8 @@ python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-cod
 
 
 1. `build_support/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
-2. 按[原始清单与客户端清单](17-resources.md)准备资源。原版 ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。若使用自定义替换素材、局部叠加或零原版占位构建，见[`GW2 Asset Pack v1` 资源包规范](22-asset-packs.md)（`--pack`、`--overlay`、`--fill-missing`）。只有提供原版包时才能用 `--also-dump-rsc` 将原始文件另存到 `rsc/`。
-3. Windows 首次启动用 PowerShell 获取 [Python 3.14.11 嵌入包](https://www.python.org/downloads/release/python-31411/)。本机无合适 Rust 或传入 `--portable` 时，在项目内准备 [Rust 1.99.0 GNU](https://static.rust-lang.org/dist/channel-rust-1.99.0.toml) 的 cargo、rustc、rust-std、rust-mingw 和 llvm-tools。扩展用 `rust-lld` 链接，导入库使用 LLVM 的 dlltool 入口。Linux 使用本机 Rust、Cargo 和 `cc`。工具包下载后校验 SHA-256，[Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/) 另按[官方 SHA-512 清单](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt)核对。
+2. 按[原始清单与客户端清单](17-resources.md)准备资源。原版 ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。若使用自定义替换素材、局部叠加或零原版占位构建，见[`GW2 Asset Pack v1` 资源包规范](22-asset-packs.md)（`--pack`、`--overlay`、`--fill-missing`）。只有提供原版包时才能用 `--also-dump-rsc` 将原始文件另存到 `rsc/` 或 `rsc/macos/`。
+3. Windows 首次启动用 PowerShell 获取 [Python 3.14.11 嵌入包](https://www.python.org/downloads/release/python-31411/)。本机无合适 Rust 或传入 `--portable` 时，在项目内准备 [Rust 1.99.0 GNU](https://static.rust-lang.org/dist/channel-rust-1.99.0.toml) 的 cargo、rustc、rust-std、rust-mingw 和 llvm-tools。扩展用 `rust-lld` 链接，导入库使用 LLVM 的 dlltool 入口。Linux 和 macOS 使用本机 Rust、Cargo 和 `cc`。macOS 根据宿主选择原生 Rust 目标，用 `ditto` 展开完整的通用 `Godot.app`。工具包下载后校验 SHA-256，[Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/) 另按[官方 SHA-512 清单](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt)核对。
 4. `build_support/client_toolchain.py` 以 `cargo build --locked --release -p gw2-rebuild --lib --no-default-features --features player-build` 编译玩家库，另指定目标三元组和独立的 `.gw2-build/target`。完整检出使用根工作区。缺少 `re/Cargo.toml` 时，脚本在 `.gw2-build/` 内创建只含根包的临时工作区，保留包定义，复制锁文件和 `src/`、`compat/` 下的 Rust 源码。依赖探测与编译通过 `--manifest-path` 共用这份临时清单，原件不变。普通构建无需 C++ 和 libclang。加 `--video-codecs` 时同时启用 `player-build,video-codecs`。常规 Cargo 默认功能含视频编码。即使关闭编码，Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
 5. 放入 DLL 或 SO 后运行 `--headless --import`，再由 `build_support/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图和字体。五个 MP3 在检查前应已被资源缓存，另从 WAV 文件验证能解码出非空嗡鸣音轨。后者不检查 Rust 内部 PCM 缓冲或实际发声。仅当退出码为零、没有错误或崩溃标记且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
 
@@ -299,7 +299,7 @@ if ($LASTEXITCODE) { throw "Player layout tests failed" }
 
 〔观测〕研究工具的 `re/scaffold/rng.rs` 用 `rand` 的线程随机源或固定种子驱动离线测试，`seed_from_os` 用 `OsRng` 取种子。`re/scaffold/replaydiff.rs` 在 Windows 下默认从 `%APPDATA%\Godot\app_userdata\Graphwar\replays` 读取玩家回放。同进程对照则使用仓库中的冻结样本。
 
-**尚未在真机验证**：Windows 物理机的图形及全场交互、Android 真机/APK 导出（缺 `export_presets.cfg`、Android SDK 与 JDK）、macOS `.dylib` 及 `arm64` 桌面目标。
+〔未知〕Windows 物理机上的全场交互、Android APK 真机运行和 macOS 实体显示仍需另验。Android 已有 JDK 和 NDK，APK 导出还需核对 SDK、模板和导出预设。四个桌面目标的编译、加载和主场景启动分开记录。
 
 ## 5. 公开构建与本地物证
 
@@ -310,7 +310,9 @@ if ($LASTEXITCODE) { throw "Player layout tests failed" }
 | `ubuntu-24.04` | `x86_64-unknown-linux-gnu` | ELF64 x86-64 |
 | `windows-2025` | `x86_64-pc-windows-msvc` | PE32+ AMD64 DLL |
 | `macos-15-intel` | `x86_64-apple-darwin` | Mach-O x86_64 dylib |
-| `macos-15` | `aarch64-apple-darwin` | Mach-O arm64 dylib |
+| `macos-26` | `aarch64-apple-darwin` | Mach-O arm64 dylib |
+
+〔观测〕[首轮运行](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52020500361)中，Linux 与 Windows 的公开回归和干净库加载均成功。Intel Mac 通过库加载，但回归失败。原 `macos-15` 的 arm64 任务未获分配，计为未执行。改用上表标准运行器后，两种 Mac 的系统版本也不同，不能把数值差异单独归因于 CPU。
 
 在没有 `.reference/`、未设置回放覆盖变量的全新检出中，使用 Python 3.12 和 stable Rust。以下以 Linux 为例，其他平台替换为表中目标。
 
@@ -318,10 +320,14 @@ if ($LASTEXITCODE) { throw "Player layout tests failed" }
 python3 re/tools/test_native_ci.py
 python3 re/tools/native_ci.py tests x86_64-unknown-linux-gnu
 python3 re/tools/native_ci.py player x86_64-unknown-linux-gnu
+# 在隔离 Python 环境中安装生成测试字体所需的工具
+python3 -m pip install fonttools==4.69.1
+python3 re/tools/native_ci.py smoke x86_64-unknown-linux-gnu
 ```
 
 - `tests` 对 `gw2-re` 关闭默认功能，运行[脚本](../tools/native_ci.py)所列的公开测试与仓库夹具。事件布局检查按字段位置和线上字节比较，各平台内存里的空值首字另见[验证 §111](06-verification.md#111-各端事件解码与空值)。摘要区分执行通过、失败、忽略和整组未执行。核对每条执行结果、忽略名单和完整套件数。私有测试意外通过、重复、漏报、被过滤、进程失败都会使检查失败。Windows x64 多编入 `windows_function::original_windows_function_entries`，需要自备 DLL 和快照。
 - `player` 按当前提交导出白名单文件，用独立 Cargo 目录和 `player-build` 编译无视频库。检查依赖清单、目标格式和架构，在新进程加载动态库并查找 `gdext_rust_init`。这一步只到符号查找，仍需另验 Godot 初始化、资源导入、显示、视频和原版对照。Windows 这一步走 MSVC，原版数值环境见[验证 §360](06-verification.md#360-windows-玩家库的数学调用)。
+- `smoke` 重新导出另一份干净源码，用公开的 `build.cmd` 或 `build.sh` 离线构建，资源全部生成，字体只画方框。检查占位来源、Godot 导入、主场景、装入的库与本次构建输出、同目标 `.d` 依赖。先前的 `player` 步骤提供 Cargo 下载缓存，两个构建目录互不共用。CI 下载的 [fontTools](https://pypi.org/project/fonttools/4.69.1/) 纯 Python wheel 固定 SHA-256。已备齐依赖时也可运行 `python3 re/tools/clean_player.py --check-placeholder --godot "$GODOT"`。
 - 公开任务不接收原版包、私有回放或玩家目录，不发布构建产物。仓库内有真值的部分可检验所选字段。合成用例仅用于回归。没有运行的项目不计作通过或原版复原证据。
 
 ### 5.1 本地语料的选择和失败条件
@@ -335,4 +341,18 @@ GW2_REQUIRE_REPLAY_SNAPSHOT=1 GW2_PARITY_FULL=1 cargo test --release --offline -
 
 首个开关要求 `MANIFEST.tsv`、`SHA256SUMS` 和其中列出的 401 份不同回放都在。内容摘要由三轴命令的 `bit_exact_attrib.py --snapshot` 另验。第二个开关增加全量收敛层和内核的对照。Windows 的点列对照还需自备原版 DLL，命令见 §4。Linux 默认核对存档，指定 `GW2_ORACLE_PYTHON` 才额外执行原版机器码。两类结果应分开记录。
 
+`check_player_build_isolation.py` 未指定原版库时会单列 `original_exports_check`。默认文件不存在则显示 `skipped`，此时只核对固定符号集。显式传入 `--orig-so` 会要求文件存在。`v3_source_gap_audit.py --check` 要求所有声明扫描的台账存在且有数据，即使某张表无需登记缺口。
+
 〔观测〕本轮 Linux 无私有文件的副本编入 19 组，16 组执行了 122 项，3 组全部忽略，合计 10 项忽略。分别给 9 个含忽略项的测试目标追加 `-- --ignored`，10 项均失败，0 项通过。另以 `--features gdext-bindings --test wave4_slice3a_truth -- --ignored live_replay_` 强跑 3 项，均因缺物证失败。只保留清单却缺实际回放的目录也未通过必备检查。这些是本机对检查流程的负控，其他架构须查各自的任务记录。
+
+### 5.2 Mac 数学库与回归用例
+
+〔观测〕[原版分派检查](../tools/macos_token_dispatch.py)读入两个有指纹的 2.0.60 切片。`evaluate_token` 在 x86_64 为 `0x8d3f0`，arm64 为 `0xb647c`。每端 82 个输入中，52 个直接求值，2 个括号走到 `panic_fmt`，另外 28 个经尾跳调用 `pow`、`log10`、`log`、`exp`、`sin`、`cos`、`tan`，各 4 次。〔逐位〕核对外部调用的实参与模拟返回值，直接结果中的 NaN 仅核类别。未执行原生 Apple 数学库或异常展开。
+
+```bash
+.reference/venv/bin/python re/tools/macos_token_dispatch.py --check
+# 下列测量只能在 macOS 运行
+python3 re/tools/macos_token_dispatch.py --host-libm
+```
+
+第二条只在宿主实测这 28 个数学调用，单列相对 Linux 夹具的不同位型。此测量本身不执行游戏代码。公开 CI 的真实用例、未执行的私有对照和本机原版指令检查分别记录。

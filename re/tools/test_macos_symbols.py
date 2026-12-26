@@ -47,11 +47,14 @@ class MacSymbols(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(function_starts(stream))
 
-    def test_architecture_and_slice_contents(self):
+    def test_unpacked_slice_contents(self):
         for arch, data in slices().items():
             path = MAC / f"libgraphwarrust-{arch}.dylib"
-            if path.is_file():
-                self.assertEqual(data, path.read_bytes())
+            if not path.exists():
+                self.skipTest(f"requires unpacked {arch} dylib")
+            self.assertEqual(data, path.read_bytes())
+
+    def test_architecture_signatures(self):
         signatures = {
             "<graphwarrust::graphwar_level_manager::GraphwarLevelManager>::new": (0x176ac0, 0x71e90),
             "<graphwarrust::graphwar_root_node::GraphwarRootNode>::user_args": (0x120ff0, 0x16515c),

@@ -2,8 +2,10 @@
 
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 from pathlib import Path
 import os
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -11,8 +13,8 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import asset_pack
 import clean_player as clean
+import asset_pack
 import client_toolchain as tools
 
 
@@ -136,6 +138,7 @@ class CleanPlayer(unittest.TestCase):
             ".reference",
             "target",
             "client/assets",
+            "client/libgw2_rebuild.dylib",
             "client/gw2_rebuild.dll",
         ):
             path = self.root / name
@@ -149,11 +152,14 @@ class CleanPlayer(unittest.TestCase):
         client.mkdir(parents=True)
         (client / ".gw2-ready").write_text("2.0.60\n")
         name = "libgw2_rebuild.so"
-        lib = self.work / "target/host/release" / name
+        lib = self.work / "target/x86_64-unknown-linux-gnu/release" / name
         lib.parent.mkdir(parents=True)
-        lib.write_bytes(b"new")
+        header = bytearray(64)
+        header[:6] = b"\x7fELF\x02\x01"
+        struct.pack_into("<HH", header, 16, 3, 62)
+        lib.write_bytes(header)
         installed = client / name
-        installed.write_bytes(b"new")
+        installed.write_bytes(header)
         info = lib.with_suffix(".d")
         inputs = ["src/" + p.name for p in (tools.ROOT / "src").glob("*.rs")]
         inputs += [
@@ -170,6 +176,8 @@ class CleanPlayer(unittest.TestCase):
         with redirect_stdout(StringIO()):
             counts = clean.verify_build(self.root, windows=False, video=True)
         self.assertEqual(counts, {"src": 83, "compat": 4, "re": 0})
+        with self.assertRaisesRegex(ValueError, "asset-pack-v1"):
+            clean.verify_build(self.root, windows=False, video=True, placeholder=True)
         foreign = info.read_bytes().replace(b".gw2-build", b"external")
         for path, bad in [
             (info, b""),
@@ -177,12 +185,244 @@ class CleanPlayer(unittest.TestCase):
             (info, info.read_bytes() + b" re/test.rs"),
             (smoke, b"no GW2_CLIENT_READY"),
             (installed, b"old"),
+            (lib, b"NOT-ELF"),
         ]:
             data = path.read_bytes()
             path.write_bytes(bad)
             with self.assertRaises(ValueError):
                 clean.verify_build(self.root, windows=False, video=True)
             path.write_bytes(data)
+
+    @staticmethod
+    def placeholder_data():
+        marker = {
+            "mode": "placeholder",
+            "base": None,
+            "overlays": [],
+            "fill_missing": True,
+            "counts": {
+                "textures": 142,
+                "fonts": 2,
+                "resources": 1,
+                "sounds": 6,
+                "placeholders": 148,
+            },
+        }
+        fonts = "# source\tfile\tbytes\tsha256\n" + "".join(
+            f"placeholder:system-font:CIBoxes.ttf\t{name}.fontdata\t1\tx\n"
+            for name in ("ComicRelief-Bold", "EraserRegular")
+        )
+        return marker, fonts
+
+    def test_synthetic_check_rejects_original_overlay_or_system_font(self):
+        marker, fonts = self.placeholder_data()
+        path = self.root / "ASSET_PACK.json"
+        manifest = self.root / "MANIFEST.tsv"
+        manifest.write_text(fonts, encoding="utf-8")
+        for key, value in (
+            ("mode", "custom"),
+            ("base", "original-2.0.60"),
+            ("overlays", ["custom"]),
+            ("fill_missing", False),
+            ("counts", dict(marker["counts"], placeholders=147)),
+        ):
+            path.write_text(json.dumps({**marker, key: value}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "purely synthetic"):
+                clean.verify_placeholders(self.root)
+        path.write_text(json.dumps(marker), encoding="utf-8")
+        clean.verify_placeholders(self.root)
+        manifest.write_text(fonts.replace("CIBoxes", "system", 1), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "generated CI"):
+            clean.verify_placeholders(self.root)
+
+    def mac_build(self, root, arch="arm64", *, video=False, placeholder=False):
+        work = root / ".gw2-build"
+        client = work / "client"
+        assets = client / "assets"
+        assets.mkdir(parents=True)
+        if placeholder:
+            marker, fonts = self.placeholder_data()
+            (assets / "ASSET_PACK.json").write_text(
+                json.dumps(marker), encoding="utf-8"
+            )
+            (assets / "MANIFEST.tsv").write_text(fonts, encoding="utf-8")
+        (client / ".gw2-ready").write_text("asset-pack-v1" if placeholder else "2.0.60")
+        (work / "smoke.log").write_text("GW2_CLIENT_READY\n")
+        target, cpu = {
+            "arm64": ("aarch64-apple-darwin", 0x0100000C),
+            "x86_64": ("x86_64-apple-darwin", 0x01000007),
+        }[arch]
+        lib = work / "target" / target / "release/libgw2_rebuild.dylib"
+        lib.parent.mkdir(parents=True)
+        lib.write_bytes(struct.pack("<4I", 0xFEEDFACF, cpu, 0, 6).ljust(64, b"\0"))
+        (client / lib.name).write_bytes(lib.read_bytes())
+        files = [
+            "src/" + p.name
+            for p in (tools.ROOT / "src").glob("*.rs")
+            if video or p.name != "graphwar_video_writer.rs"
+        ]
+        files += [
+            "compat/math/mod.rs",
+            "compat/math/elf_math.rs",
+            "compat/runtime/bot_workers.rs",
+        ]
+        stage = work.resolve() / "player-fresh"
+        paths = [str(stage / p).replace(" ", "\\ ") for p in files]
+        lib.with_suffix(".d").write_text(
+            "library: " + " ".join(paths), encoding="utf-8"
+        )
+        return lib
+
+    def test_mac_checks_use_isolated_homes_and_explicit_inputs(self):
+        godot = self.root / "Godot"
+        package = self.root / "Graphwar.pck"
+        godot.touch()
+        package.touch()
+        private = self.root / "private"
+
+        def export(root):
+            root.mkdir()
+            (root / "Cargo.toml").touch()
+            (root / "Cargo.lock").touch()
+            return "test"
+
+        def run(cmd, *, cwd, env, check):
+            self.assertTrue(check)
+            self.assertFalse((cwd / "re").exists())
+            for key in (
+                "HOME",
+                "CFFIXED_USER_HOME",
+                "USERPROFILE",
+                "XDG_DATA_HOME",
+                "XDG_CACHE_HOME",
+                "XDG_CONFIG_HOME",
+                "APPDATA",
+                "LOCALAPPDATA",
+            ):
+                self.assertTrue(Path(env[key]).is_relative_to(cwd.parent))
+                self.assertTrue(Path(env[key]).is_dir())
+            self.assertEqual(env["CFFIXED_USER_HOME"], env["HOME"])
+            self.assertEqual(env["CARGO_NET_OFFLINE"], "true")
+            self.assertEqual(env["CARGO_HOME"], str(private / "cargo-cache"))
+            self.assertEqual(env["RUSTUP_HOME"], str(private / ".rustup"))
+            for key in (
+                "GW2_REFERENCE",
+                "GW2_REPLAY_DIR",
+                "CARGO_TARGET_DIR",
+                "BASH_ENV",
+            ):
+                self.assertNotIn(key, env)
+            self.assertEqual(env["GODOT"], str(godot.resolve()))
+            if "--check" in cmd:
+                self.assertEqual("--strict-original" in cmd, not placeholder)
+                return
+            self.assertIn("--build-only", cmd)
+            self.assertIn("--offline", cmd)
+            self.assertEqual("--video-codecs" in cmd, video)
+            if placeholder:
+                self.assertIn("--fill-missing", cmd)
+                self.assertIn("--fallback-font", cmd)
+                self.assertEqual(Path(env["GW2_PCK"]), cwd.parent / "disabled.pck")
+                self.assertNotIn(str(package.resolve()), cmd)
+            else:
+                self.assertEqual(env["GW2_PCK"], str(package.resolve()))
+                self.assertIn(str(package.resolve()), cmd)
+                self.assertNotIn("--fill-missing", cmd)
+            self.mac_build(cwd, arch, video=video, placeholder=placeholder)
+
+        overrides = dict.fromkeys(
+            (
+                "HOME",
+                "USERPROFILE",
+                "CFFIXED_USER_HOME",
+                "GW2_PCK",
+                "GW2_REFERENCE",
+                "GW2_REPLAY_DIR",
+                "CARGO_TARGET_DIR",
+                "GODOT",
+                "BASH_ENV",
+            ),
+            str(private),
+        )
+        overrides.update(CARGO_HOME=str(private / "cargo-cache"), RUSTUP_HOME="")
+        for arch in ("arm64", "x86_64"):
+            for placeholder, video in ((True, False), (False, True)):
+                with (
+                    self.subTest(arch=arch, placeholder=placeholder),
+                    patch.dict(os.environ, overrides),
+                    patch.object(clean.sys, "platform", "darwin"),
+                    patch.object(clean.platform, "machine", return_value=arch),
+                    patch.object(clean, "export_player", side_effect=export),
+                    patch.object(clean, "make_test_font") as font,
+                    patch.object(clean.subprocess, "run", side_effect=run) as runner,
+                    redirect_stdout(StringIO()) as output,
+                ):
+                    clean.check_player(None if placeholder else package, godot, video)
+                    self.assertEqual(runner.call_count, 2)
+                    self.assertEqual(font.call_count, int(placeholder))
+                    self.assertIn(
+                        f"'src': {82 + video}, 'compat': 3, 're': 0", output.getvalue()
+                    )
+
+    def test_mac_rejects_wrong_architecture_and_foreign_inputs(self):
+        lib = self.mac_build(self.root)
+        installed = self.work / "client" / lib.name
+        info = lib.with_suffix(".d")
+
+        def verify():
+            clean.verify_build(self.root, windows=False, macos=True, video=False)
+
+        with patch.object(clean.platform, "machine", return_value="x86_64"):
+            with self.assertRaisesRegex(ValueError, "native macOS"):
+                verify()
+        with patch.object(clean.platform, "machine", return_value="arm64"):
+            binary = lib.read_bytes()
+            for bad in (
+                binary[:8],
+                binary[:4] + b"\x07" + binary[5:],
+                binary[:12] + b"\x02" + binary[13:],
+            ):
+                lib.write_bytes(bad)
+                installed.write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "dylib|truncated"):
+                    verify()
+            lib.write_bytes(binary)
+            with self.assertRaisesRegex(ValueError, "newly built"):
+                verify()
+            installed.write_bytes(binary)
+            original = info.read_bytes()
+            for extra in (b" compat/runtime/linux_signals.rs", b" re/scaffold/mod.rs"):
+                info.write_bytes(original + extra)
+                with self.assertRaisesRegex(ValueError, "unexpected player-build"):
+                    verify()
+            info.write_bytes(original)
+            (self.root / "re").mkdir()
+            with self.assertRaisesRegex(ValueError, "research member"):
+                verify()
+
+    @unittest.skipIf(os.name == "nt", "requires POSIX symlinks")
+    def test_mac_does_not_follow_build_links(self):
+        lib = self.mac_build(self.root)
+        with patch.object(clean.platform, "machine", return_value="arm64"):
+            for path in (
+                lib,
+                lib.with_suffix(".d"),
+                self.work / "client" / lib.name,
+                lib.parent,
+                lib.parent.parent,
+                self.work / "target",
+                self.work / "client",
+                self.work,
+            ):
+                external = self.root / "private"
+                path.rename(external)
+                path.symlink_to(external)
+                with self.assertRaisesRegex(ValueError, "unexpected build link"):
+                    clean.verify_build(
+                        self.root, windows=False, macos=True, video=False
+                    )
+                path.unlink()
+                external.rename(path)
 
 
 if __name__ == "__main__":

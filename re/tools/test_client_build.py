@@ -39,6 +39,23 @@ class TempCase(unittest.TestCase):
 
 
 class Package(TempCase):
+    def test_other_exports_cannot_replace_the_tracked_manifest(self):
+        input_file = self.tmp / "other.pck"
+        input_file.write_bytes(sample())
+        tracked = self.tmp / "rsc/MANIFEST.tsv"
+        tracked.parent.mkdir()
+        tracked.write_bytes(b"preserve this inventory")
+        with patch.object(pck, "ROOT", self.tmp):
+            entries = list(pck.iter_pck(input_file))
+            with self.assertRaisesRegex(pck.PackError, "--out"):
+                pck.dump_raw_rsc(entries)
+            self.assertFalse((tracked.parent / "example.txt").exists())
+            self.assertEqual(tracked.read_bytes(), b"preserve this inventory")
+            count, output = pck.dump_raw_rsc(entries, self.tmp / "independent")
+            self.assertEqual(count, 1)
+            self.assertEqual(output.read_text(), pck.pack_manifest(entries))
+
+
     def test_offset_and_zip(self):
         data = sample()
         exe = b"MZ" + bytes(128) + data + pck.FOOTER.pack(len(data), b"GDPC")
@@ -546,6 +563,179 @@ class Installation(TempCase):
                     build.check_engine("godot", stage)
             result = b"GW2_CLIENT_READY\n"
             build.check_engine("godot", stage)
+
+
+class MacPlayer(TempCase):
+    """Use a local ZIP and mock every external command, including macOS ditto."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = self.tmp.resolve()
+        self.work = self.tmp / ".gw2-build"
+        self.client = self.work / "client"
+        suffix, _ = toolchain.GODOT_BUILDS["darwin"]
+        self.name = f"Godot_v{toolchain.GODOT}-stable_{suffix}"
+        self.assertEqual(self.name, "Godot_v4.7.2-stable_macos.universal")
+        for change in (
+            patch.object(sys, "platform", "darwin"),
+            patch.dict(os.environ, GODOT="", GW2_RUST="direct", GW2_GITHUB="direct", RUSTC="rustc"),
+            patch.multiple(build, CLIENT=self.client, WORK=self.work, WINDOWS=False),
+            patch.multiple(toolchain, ENGINE=self.name, CACHE=self.tmp, WORK=self.work,
+                           ROOT=self.tmp, TOOLS=self.work / "tools", WINDOWS=False),
+            patch.object(toolchain, "urlopen", side_effect=AssertionError("unexpected download")),
+        ):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def test_offline_bundle_install_and_reuse(self):
+        package = self.tmp / (self.name + ".zip")
+        binary = "Godot.app/Contents/MacOS/Godot"
+        engine = toolchain.TOOLS / self.name / binary
+
+        def unpack(command, check):
+            self.assertEqual(command[:4], ["/usr/bin/ditto", "-x", "-k", package])
+            self.assertTrue(check)
+            with ZipFile(package) as archive:
+                archive.extractall(command[4])
+
+        with patch.object(subprocess, "run", side_effect=unpack) as ditto, \
+                patch.object(subprocess, "check_output", return_value=b"4.7.2.stable.official") as version:
+            package.write_bytes(b"invalid")
+            with self.assertRaisesRegex(ValueError, "离线缓存"):
+                toolchain.godot_path(None, True)
+            ditto.assert_not_called()
+            for complete in (False, True):
+                with ZipFile(package, "w") as archive:
+                    archive.writestr(binary, b"mock")
+                    if complete:
+                        archive.writestr("Godot.app/Contents/Info.plist", b"plist")
+                        archive.writestr("Godot.app/Contents/Resources/icon.icns", b"icon")
+                with patch.object(toolchain, "ENGINE_SHA", hashlib.sha512(package.read_bytes()).hexdigest()):
+                    if not complete:
+                        with self.assertRaisesRegex(ValueError, "Godot.app"):
+                            toolchain.godot_path(None, True)
+                        self.assertFalse(engine.exists())
+                        continue
+                    self.assertEqual(toolchain.godot_path(None, True), (engine, engine))
+            package.unlink()
+            self.assertEqual(toolchain.godot_path(None, True), (engine, engine))
+            self.assertEqual(ditto.call_count, 2)
+            version.assert_called_with([engine, "--headless", "--version"], timeout=60)
+        self.assertEqual((engine.parents[1] / "Resources/icon.icns").read_bytes(), b"icon")
+        if os.name != "nt":
+            self.assertTrue(engine.stat().st_mode & 0o111)
+
+    def test_require_stable_native_toolchain(self):
+        for machine, host, release in (
+            ("arm64", "x86_64-apple-darwin", "1.99.0"),
+            ("x86_64", "aarch64-apple-darwin", "1.99.0"),
+            ("x86_64", "x86_64-apple-darwin-extra", "1.99.0"),
+            ("arm64", "aarch64-apple-darwin", "1.93.0"),
+            ("arm64", "aarch64-apple-darwin", "1.99.0-nightly"),
+        ):
+            info = f"host: {host}\nrelease: {release}\n"
+            with self.subTest(machine=machine, host=host, release=release), \
+                    patch.object(build.platform, "machine", return_value=machine), \
+                    patch.object(toolchain.shutil, "which", return_value="tool"), \
+                    patch.object(subprocess, "check_output", return_value=info), \
+                    self.assertRaisesRegex(ValueError, "macOS.*stable"):
+                toolchain.compile_library(True, False)
+        with patch.object(build.platform, "machine", return_value="i386"), \
+                redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            build.main(["--build-only"])
+
+    def test_build_only_with_app_or_executable_without_re(self):
+        app = self.tmp / "Godot 4.7.2.app"
+        engine = app / "Contents/MacOS/Godot"
+        engine.parent.mkdir(parents=True)
+        engine.touch()
+        game = self.tmp / "Graphwar.app"
+        game.mkdir()
+        (self.tmp / "Cargo.toml").write_text(
+            '[workspace]\nmembers=[".", "re"]\ndefault-members=[".", "re"]\n[package]\n'
+        )
+        (self.tmp / "Cargo.lock").touch()
+
+        def run(command, **kwargs):
+            if command[0] == "cargo":
+                self.assertIn("--offline", command)
+                self.assertIn("--manifest-path", command)
+                self.assertEqual(kwargs["env"]["RUSTUP_AUTO_INSTALL"], "0")
+                self.assertEqual(command[command.index("--target") + 1], host)
+                out = self.work / "target" / host / "release/libgw2_rebuild.dylib"
+                out.parent.mkdir(parents=True)
+                out.write_bytes(host.encode())
+            else:
+                self.assertEqual(command[:3], [engine, "--headless", "--path"])
+                self.assertTrue(Path(kwargs["env"]["HOME"]).is_relative_to(self.work))
+                if "--script" in command:
+                    kwargs["stdout"].write(b"GW2_CLIENT_READY\n")
+                else:
+                    self.assertIn("--import", command)
+            return subprocess.CompletedProcess(command, 0)
+
+        for machine, host, supplied in (
+            ("arm64", "aarch64-apple-darwin", app),
+            ("x86_64", "x86_64-apple-darwin", engine),
+        ):
+            info = f"host: {host}\nrelease: 1.94.0\n"
+            with self.subTest(machine=machine), patch.object(build.platform, "machine", return_value=machine), \
+                    patch.object(build, "prepare_assets") as assets, patch.object(build.os, "execv") as launch, \
+                    patch.object(toolchain.shutil, "which", side_effect=lambda p: p), \
+                    patch.object(subprocess, "check_output", side_effect=[b"4.7.2.stable.official", info]) as probe, \
+                    patch.object(subprocess, "run", side_effect=run) as commands:
+                self.assertEqual(build.main([str(game), "--godot", str(supplied), "--offline", "--build-only"]), 0)
+                self.assertEqual(assets.call_args.args[0], game / "Contents/Resources/Graphwar.pck")
+                self.assertEqual(probe.call_args.kwargs["env"]["RUSTUP_AUTO_INSTALL"], "0")
+                self.assertEqual(commands.call_count, 3)
+                self.assertEqual((self.client / "libgw2_rebuild.dylib").read_bytes(), host.encode())
+                launch.assert_not_called()
+
+
+class MacPackage(TempCase):
+    def setUp(self):
+        super().setUp()
+        self.archive = Path(os.getenv("GW2_TEST_MAC_ZIP", pck.ROOT / ".reference/macos/Graphwar_II_macos.zip"))
+        if not self.archive.is_file() and "GW2_TEST_MAC_ZIP" not in os.environ:
+            self.skipTest("set GW2_TEST_MAC_ZIP to check the 2.0.60 Mac package")
+
+    def test_mac_graphics_audio_and_raw_output(self):
+        out = self.tmp / "assets"
+        tracked = self.tmp / "rsc/MANIFEST.tsv"
+        tracked.parent.mkdir()
+        tracked.write_bytes((pck.ROOT / "rsc/MANIFEST.tsv").read_bytes())
+        with patch.object(pck, "ROOT", self.tmp):
+            extract_assets.prepare_assets(self.archive, out, also_dump_rsc=True)
+        assets.verify_client(out, strict_original=True)
+        self.assertEqual(assets.sha(tracked.read_bytes()), pck.DESKTOP_MANIFEST)
+        raw = tracked.parent / "macos/MANIFEST.tsv"
+        self.assertEqual(assets.sha(raw.read_bytes()), pck.MACOS_MANIFEST)
+        self.assertEqual(assets.sha((out / "MANIFEST.tsv").read_bytes()), assets.MACOS_GRAPHICS_SHA)
+        self.assertEqual(assets.sha((out / "sounds/AUDIO_MANIFEST.tsv").read_bytes()), assets.SOUNDS[3])
+        for file in (out / "button_font.res", out / "sounds/humm.wav", out / "MANIFEST.tsv"):
+            with self.subTest(file=file.name):
+                data = file.read_bytes()
+                file.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+                with self.assertRaises(pck.PackError):
+                    assets.verify_client(out, strict_original=True)
+                file.write_bytes(data)
+
+    def test_reject_mixed_desktop_packs(self):
+        reference = pck.ROOT / ".reference/game/Graphwar.pck"
+        if not reference.is_file():
+            self.skipTest("requires the Linux 2.0.60 reference pack")
+        desktop = {r[0]: r for r in assets.verified_pack(reference)}
+        mac = {r[0]: r for r in assets.verified_pack(self.archive)}
+        self.assertEqual(desktop.keys(), mac.keys())
+        changed = [k for k in mac if pck.read_entry(mac[k]) != pck.read_entry(desktop[k])]
+        self.assertEqual(len(changed), 63)
+        for base, other in ((desktop, mac), (mac, desktop)):
+            mixed = dict(base)
+            mixed[changed[0]] = other[changed[0]]
+            # Every entry has its original size, data and MD5.
+            with patch.object(assets, "iter_pck", return_value=mixed.values()):
+                with self.assertRaisesRegex(pck.PackError, "2.0.60"):
+                    assets.verified_pack(self.archive)
 
 
 class PlayerPackage(TempCase):

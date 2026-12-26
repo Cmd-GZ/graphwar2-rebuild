@@ -4,6 +4,7 @@ import hashlib
 from http.client import HTTPException
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -44,13 +45,21 @@ GODOT = "4.7.2"
 GITHUB_PROXY = "https://gh-proxy.org/"
 GIT_DEPENDENCY = "https://github.com/darkskygit/minimp4.rs"
 CARGO_PROXY = SUPPORT / "cargo-github-proxy.toml"
-ENGINE = f"Godot_v{GODOT}-stable_" + ("win64.exe" if WINDOWS else "linux.x86_64")
-ENGINE_SHA = (
-    "83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb7"
-    "09bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993" if WINDOWS else
-    "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b14"
-    "67edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65"
-)
+GODOT_BUILDS = {
+    "win32": ("win64.exe",
+              "83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb7"
+              "09bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993"),
+    "linux": ("linux.x86_64",
+              "9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b14"
+              "67edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65"),
+    "darwin": ("macos.universal",
+               "38aa16e5bba2083941fc5b3e54be0089bd4cc35e32415f5b9fd9a8a6a7b98182"
+               "55d44532ea8ef94b5aef56c4b407c2d634fa4f657e4ebe681ebbf59b7bac69ca"),
+}
+ENGINE_SUFFIX, ENGINE_SHA = GODOT_BUILDS.get(sys.platform, GODOT_BUILDS["linux"])
+ENGINE = f"Godot_v{GODOT}-stable_{ENGINE_SUFFIX}"
+MAC_EXECUTABLE = Path("Contents/MacOS/Godot")
+MAC_HOSTS = {"x86_64": "x86_64-apple-darwin", "arm64": "aarch64-apple-darwin"}
 
 
 def github_mode():
@@ -128,25 +137,38 @@ def download(url, digest, offline, *, github_release=False, rust_servers=None):
 
 def godot_path(explicit, offline):
     supplied = explicit or os.environ.get("GODOT")
-    engine = TOOLS / ENGINE / ENGINE
+    macos = sys.platform == "darwin" and not WINDOWS
+    relative = Path("Godot.app") / MAC_EXECUTABLE if macos else Path(ENGINE)
+    install = TOOLS / ENGINE
+    engine = install / relative
     if supplied:
-        engine = Path(shutil.which(str(supplied)) or supplied).resolve()
+        engine = Path(shutil.which(str(supplied)) or supplied).expanduser().resolve()
+        if macos and engine.is_dir() and engine.suffix.lower() == ".app":
+            engine /= MAC_EXECUTABLE
     elif not engine.is_file():
-        existing = ROOT / ".reference/godot" / ENGINE
+        existing = ROOT / ".reference/godot" / relative
         if existing.is_file():
             engine = existing
         else:
             url = f"https://github.com/godotengine/godot-builds/releases/download/{GODOT}-stable/{ENGINE}.zip"
             package = download(url, ENGINE_SHA, offline, github_release=True)
             TOOLS.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=TOOLS) as tmp, ZipFile(package) as archive:
+            with TemporaryDirectory(dir=TOOLS) as tmp:
                 root = Path(tmp) / "godot"
-                archive.extract(ENGINE, root)
-                if WINDOWS:
-                    archive.extract(ENGINE[:-4] + "_console.exe", root)
+                if macos:
+                    # Keep the signed bundle, including resources and framework links.
+                    subprocess.run(["/usr/bin/ditto", "-x", "-k", package, root], check=True)
+                    if not (root / relative).is_file() or not (root / "Godot.app/Contents/Info.plist").is_file():
+                        raise ValueError(f"{package} 缺少完整的 Godot.app")
+                    (root / relative).chmod(0o755)
                 else:
-                    (root / ENGINE).chmod(0o755)
-                root.rename(engine.parent)
+                    with ZipFile(package) as archive:
+                        archive.extract(ENGINE, root)
+                        if WINDOWS:
+                            archive.extract(ENGINE[:-4] + "_console.exe", root)
+                        else:
+                            (root / ENGINE).chmod(0o755)
+                root.rename(install)
     if not engine.is_file():
         raise ValueError(f"找不到 Godot {GODOT} 可执行文件 {engine}")
     console = engine.with_name(engine.stem + "_console.exe")
@@ -208,18 +230,25 @@ def install_rust(offline):
     return dest / "bin"
 
 
-def local_rust():
-    if not shutil.which("rustc") or not shutil.which("cargo"):
+def local_rust(env=None):
+    macos = sys.platform == "darwin" and not WINDOWS
+    rustc = (env or os.environ).get("RUSTC", "rustc") if macos else "rustc"
+    if not shutil.which(rustc) or not shutil.which("cargo"):
         return None
     try:
-        version = subprocess.check_output(["rustc", "-vV"], text=True, stderr=subprocess.DEVNULL,
-                                          timeout=15)
+        version = subprocess.check_output([rustc, "-vV"], text=True, stderr=subprocess.DEVNULL,
+                                          cwd=ROOT if macos else None, env=env, timeout=15)
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return None
-    match = re.search(r"^release: (\d+)\.(\d+)", version, re.M)
-    hosts = ("x86_64-pc-windows-msvc", TRIPLE) if WINDOWS else ("x86_64-unknown-linux-gnu",)
+    if macos:
+        match = re.search(r"^release: (\d+)\.(\d+)\.\d+$", version, re.M)
+        host = MAC_HOSTS.get(platform.machine())
+        hosts = (host,) if host else ()
+    else:
+        match = re.search(r"^release: (\d+)\.(\d+)", version, re.M)
+        hosts = ("x86_64-pc-windows-msvc", TRIPLE) if WINDOWS else ("x86_64-unknown-linux-gnu",)
     if match and tuple(map(int, match.groups())) >= (1, 94):
-        return next((host for host in hosts if "host: " + host in version), None)
+        return next((host for host in hosts if "host: " + host in version.splitlines()), None)
     return None
 
 
@@ -354,12 +383,18 @@ def _run_cargo(cargo, host, env, offline, video_codecs, manifest):
 
 
 def compile_library(offline, portable, video_codecs=False):
-    host = None if portable else local_rust()
+    env = os.environ.copy()
+    if offline and sys.platform == "darwin":
+        # Rustup proxies run before Cargo can apply --offline.
+        env["RUSTUP_AUTO_INSTALL"] = "0"
+    host = None if portable else local_rust(env)
     if host == TRIPLE and not all(shutil.which(t) for t in ("dlltool", "as", "gcc")):
         host = None
-    env = os.environ.copy()
     if not host:
         if not WINDOWS:
+            if sys.platform == "darwin":
+                raise ValueError("macOS 需要与本机架构匹配的 Rust stable 1.94 或更新版本和 Cargo，"
+                                 f"预期宿主为 {MAC_HOSTS.get(platform.machine(), platform.machine())}")
             raise ValueError("Linux 需要 x86_64 GNU 版 Rust 1.94 或更新版本和 Cargo，见 client/README.md")
         if video_codecs:
             raise ValueError("--video-codecs 需要已安装的 Windows Rust、C/C++ 工具链和 libclang。"
@@ -375,6 +410,8 @@ def compile_library(offline, portable, video_codecs=False):
     else:
         cargo = "cargo"
     if not WINDOWS and not shutil.which("cc"):
+        if sys.platform == "darwin":
+            raise ValueError("缺少链接器 cc，请安装 Xcode Command Line Tools（xcode-select --install）")
         raise ValueError("缺少链接器 cc，请安装系统构建工具，例如 Debian 的 build-essential")
     print(f"编译 {host}，首次构建可能需要几分钟", flush=True)
     if video_codecs:
@@ -384,7 +421,10 @@ def compile_library(offline, portable, video_codecs=False):
         if video_codecs:
             hint = "。请检查 C/C++ 工具链和 libclang，或去掉 --video-codecs"
         raise ValueError("Cargo 构建失败，请检查上面的错误" + hint)
-    lib = WORK / "target" / host / "release" / ("gw2_rebuild.dll" if WINDOWS else "libgw2_rebuild.so")
+    name = "gw2_rebuild.dll" if WINDOWS else "libgw2_rebuild.so"
+    if host.endswith("-apple-darwin"):
+        name = "libgw2_rebuild.dylib"
+    lib = WORK / "target" / host / "release" / name
     if not lib.is_file():
         raise ValueError(f"编译未生成预期的库 {lib}")
     return lib

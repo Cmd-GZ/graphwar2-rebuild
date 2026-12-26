@@ -1502,19 +1502,22 @@ class HashMapOrderTests(unittest.TestCase):
             canonical_reb_release(rel_ev("<EntityDrawer>::init", rank=3), 0, []).startswith("REL_OOB:")
         )
 
-    def test_orig_fn_names_match_real_fdes(self):
+    def test_orig_fn_name_constants(self):
         self.assertIn(0x3C2BC0, ORIG_FN_NAMES)
         self.assertNotIn(0x3C4790, ORIG_FN_NAMES)
-        if ORIG_SO.exists():
-            sites, all_fdes = extract_orig_k0_sites(ORIG_SO)
-            fde_starts = {a for a, _ in all_fdes}
-            self.assertIn(ORIG_RESUB_FN, fde_starts)
-            self.assertIn(ORIG_FORCE_UPDATE_CB_FN, fde_starts)
-            for addr in ORIG_FN_NAMES:
-                self.assertIn(addr, fde_starts)
-            for s in sites:
-                if s["fn"] <= 0x524518:
-                    self.assertIn(s["fn"], ORIG_FN_NAMES)
+
+    def test_orig_fn_names_match_real_fdes(self):
+        if not ORIG_SO.exists():
+            self.skipTest("requires the original Linux library in .reference/upstream")
+        sites, all_fdes = extract_orig_k0_sites(ORIG_SO)
+        fde_starts = {a for a, _ in all_fdes}
+        self.assertIn(ORIG_RESUB_FN, fde_starts)
+        self.assertIn(ORIG_FORCE_UPDATE_CB_FN, fde_starts)
+        for addr in ORIG_FN_NAMES:
+            self.assertIn(addr, fde_starts)
+        for s in sites:
+            if s["fn"] <= 0x524518:
+                self.assertIn(s["fn"], ORIG_FN_NAMES)
 
     def test_fixtures_schema_and_invariants(self):
         ledger_rows = [l.split("\t") for l in LEDGER.read_text().splitlines() if l and not l.startswith("#")]
@@ -1522,24 +1525,22 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(ledger_rows[1][4], "EventHandler::new")
         self.assertEqual(ledger_rows[2][4], "ModuleContainer::new")
 
-        if OUT.exists():
-            rows, _ = load_truth_file(OUT)
-            names = [r["scenario"] for r in rows]
-            self.assertIn("p1_mid", names)
-            self.assertIn("p3_paired_turn", names)
-            self.assertIn("p5_client_screens", names)
-            for r in rows:
-                sub_rows = [r["host"], r["remote"]] if r.get("kind") == "two_process" else [r]
-                for sr in sub_rows:
-                    self.assertEqual(sr["gdext_orig"], 32)
-                    self.assertEqual(sr["gdext_reb"], 27)
-                    self.assertEqual(sr["dev_diag_count"], 0)
-                    self.assertEqual(sr["main_diffs"], 0)
-                    self.assertEqual(sr["main_non_regex_biz"], sr["main_orig_biz"] - 3 * sr["main_orig_regex_triples"])
-                    self.assertEqual(sr["main_non_regex_biz"], sr["main_reb_biz"] - 3 * sr["main_reb_regex_triples"])
-                    if not sr.get("polling_regex_allowed"):
-                        self.assertEqual(sr["main_orig_biz"], sr["main_reb_biz"])
-                        self.assertEqual(sr["main_orig_regex_triples"], sr["main_reb_regex_triples"])
+        rows, _ = load_truth_file(OUT)
+        names = [r["scenario"] for r in rows]
+        specs = scenarios_list(include_tier3=True, include_extended=True)
+        self.assertCountEqual(names, [spec.name for spec in specs])
+        for r in rows:
+            sub_rows = [r["host"], r["remote"]] if r.get("kind") == "two_process" else [r]
+            for sr in sub_rows:
+                self.assertEqual(sr["gdext_orig"], 32)
+                self.assertEqual(sr["gdext_reb"], 27)
+                self.assertEqual(sr["dev_diag_count"], 0)
+                self.assertEqual(sr["main_diffs"], 0)
+                self.assertEqual(sr["main_non_regex_biz"], sr["main_orig_biz"] - 3 * sr["main_orig_regex_triples"])
+                self.assertEqual(sr["main_non_regex_biz"], sr["main_reb_biz"] - 3 * sr["main_reb_regex_triples"])
+                if not sr.get("polling_regex_allowed"):
+                    self.assertEqual(sr["main_orig_biz"], sr["main_reb_biz"])
+                    self.assertEqual(sr["main_orig_regex_triples"], sr["main_reb_regex_triples"])
 
 
 if __name__ == "__main__":

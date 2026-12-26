@@ -645,6 +645,8 @@ def scan_all_ledgers(
                     )
                 )
 
+    for ledger in SCANNED_LEDGERS:
+        require(counts.get(ledger, 0) > 0, f"missing or empty ledger: {ledger}")
     return signals, counts
 
 
@@ -967,7 +969,7 @@ def validate_registry(
                 f"{gid}: na_suppress_guard=true requires triage_cls starting with na: or off-denom:na:",
             )
 
-    # I2 & I3 & I4: Scan all 14 ledgers and verify exact bijection + anti-NA-suppression
+    # I2 & I3 & I4: Scan all declared ledgers and verify exact bijection + anti-NA-suppression
     signals_by_key, counts = scan_all_ledgers(fixtures_dir)
 
     missing_keys = sorted(set(signals_by_key) - set(reg_by_key))

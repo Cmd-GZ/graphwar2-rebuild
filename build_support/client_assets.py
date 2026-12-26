@@ -4,12 +4,15 @@ from pathlib import Path
 import shutil
 
 from pck_extract import DEFAULT_PCK as DEFAULT_PCK
-from pck_extract import (ROOT, PackError, iter_pck, output_file,
-                         read_entry, safe_name)
+from pck_extract import dump_raw_rsc as dump_raw_rsc
+from pck_extract import (DESKTOP_MANIFEST, MACOS_MANIFEST, ROOT, PackError, iter_pck,
+                         output_file, pack_manifest, read_entry, safe_name)
 
 # SHA-256 of the generated UTF-8 manifests (LF). Verify the lists themselves so
 # deleting an entry from the list cannot turn a partial install into a pass.
 GRAPHICS = ("MANIFEST.tsv", 1, 148, "b77cba17dfef5c917d9f7481b41965e884a700b4335f7b2496eedc35cc283764")
+# The macOS container for button_font.res differs from Linux and Windows.
+MACOS_GRAPHICS_SHA = "b9df7d25c2bb098ae4ad855e22b384a5cd14f14d21630d4244d9e54b4b216753"
 SOUNDS = ("AUDIO_MANIFEST.tsv", 0, 10, "50d022cac415dbb925a66a9f04b3e7a1585406f3629fc24a186a54b0da2c0a01")
 SETTINGS = "original_project_settings.json"
 SETTINGS_SHA = "bd86afaca74d1a125c90637745417c1280ea34f512c49e43653b62d04410b24d"
@@ -22,14 +25,12 @@ def sha(data):
 def verified_pack(source):
     """Check every path, size and SHA-256 before parsing any resource."""
     entries = list(iter_pck(source))
-    manifest = (ROOT / "rsc/MANIFEST.tsv").read_text(encoding="utf-8").splitlines()
-    expected = sorted(manifest[1:])
-    if len(expected) != 692 or manifest[0] != "path\tsize\tsha256":
-        raise PackError("仓库 rsc/MANIFEST.tsv 不完整，请重新检出")
-    found = sorted(f"{e[0]}\t{e[2]}\t{sha(read_entry(e))}" for e in entries)
-    if found != expected:
-        different = sorted(set(expected).symmetric_difference(found))[0].split("\t")[0]
-        raise PackError(f"所选包与 Graphwar II 2.0.60 不匹配，首个差异为 {different}")
+    manifest = (ROOT / "rsc/MANIFEST.tsv").read_text(encoding="utf-8")
+    if sha(manifest.encode("utf-8")) != DESKTOP_MANIFEST:
+        raise PackError("仓库 rsc/MANIFEST.tsv 与 2.0.60 不匹配，请重新检出")
+    found = pack_manifest(entries)
+    if found != manifest and sha(found.encode("utf-8")) != MACOS_MANIFEST:
+        raise PackError("所选包与 Graphwar II 2.0.60 的 Linux/Windows 或 macOS 完整清单均不匹配")
     return entries
 
 
@@ -55,7 +56,8 @@ def import_map(entries):
 def _validate_list(text, spec):
     name, index, count, digest = spec
     lines = text.splitlines()
-    if len(lines) != count + 1 or sha(text.encode("utf-8")) != digest:
+    digests = (digest, MACOS_GRAPHICS_SHA) if spec == GRAPHICS else (digest,)
+    if len(lines) != count + 1 or sha(text.encode("utf-8")) not in digests:
         raise PackError(f"{name} 与 2.0.60 不匹配，应有 {count} 个文件")
     return [line.split("\t") for line in lines[1:]]
 
@@ -88,25 +90,6 @@ def check_assets(directory, spec, copy_to=None):
             shutil.copyfile(dest, out)
     if copy_to is not None:
         output_file(copy_to, name).write_bytes(text.encode("utf-8"))
-
-
-def dump_raw_rsc(entries, directory=None):
-    """Write all raw verified PCK entries and MANIFEST.tsv into rsc/ (opt-in)."""
-    out_dir = ROOT / "rsc" if directory is None else Path(directory)
-    manifest = []
-    for entry in entries:
-        name = entry[0]
-        dest = output_file(out_dir, name)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        data = read_entry(entry)
-        dest.write_bytes(data)
-        manifest.append((name, len(data), sha(data)))
-    path = output_file(out_dir, "MANIFEST.tsv")
-    with path.open("w", encoding="utf-8", newline="\n") as out:
-        out.write("path\tsize\tsha256\n")
-        for name, size, digest in sorted(manifest):
-            out.write(f"{name}\t{size}\t{digest}\n")
-    return len(entries), path
 
 
 def verify_client(directory, copy_to=None, strict_original=False):

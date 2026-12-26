@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -eu
-here="$(cd -- "$(dirname -- "$0")" && pwd)"
+here="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
 python="${GW2_PYTHON:-python3}"
 if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
     echo 'Python 3.9 or newer is required. Check python3 or set GW2_PYTHON.' >&2
