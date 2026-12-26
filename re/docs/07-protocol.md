@@ -40,34 +40,36 @@
 ## 2. 74 个事件权威目录（按判别值升序）
 
 类型记号：`str|null` = `Option<String>`，`u32|null` = `Option<u32>`，`enum(str)` = 线上序列化为字符串的枚举（完整值域见 §4）。
-“证据等级”列中的“+ 观测”/“无抓包”指该事件是否已在 401 份冻结回放或官服实机抓包（`re/fixtures/protocol_live_frames.jsonl`，1,717 帧）中观测到真实报文；全部 74 行的键名与键序均已从二进制 `Serialize` 逐位核对（`re/tools/wire_fields.py --verify`、`re/tools/protocol_recount.py`）。
+〔观测〕事件名按首次能证明它出现的样本分组。表中“逐位 + 观测”指 1,717 帧去重抓包已收录。另标“旧抓包”的见于早期对局，“仅回放”只证明在 401 份冻结回放中出现。“样本未见”限于这三份语料。来源和计数见[证据复算](06-verification.md#266-本地订阅键与连接转发名单)。
+
+全部 74 行的键名与键序均已从二进制 `Serialize` 逐位核对（`re/tools/wire_fields.py --verify`、`re/tools/protocol_recount.py`）。
 
 | Tag | 线上事件名 | 内部事件名（`0x3d38f0`） | 线上字段（按序列化顺序） | 证据等级 |
 |---:|---|---|---|---|
-| 0 | `Tick` | `tick_event` | `current_tick`: u32 | 逐位（无抓包） |
+| 0 | `Tick` | `tick_event` | `current_tick`: u32 | 逐位（样本未见） |
 | 1 | `TickRequest` | `tick_request_event` | `{}` | 逐位 + 观测 |
 | 2 | `TickReply` | `tick_reply_event` | `current_tick`: u32 | 逐位 + 观测 |
-| 3 | `Subscribe` | `subscribe_event` | `subscriber_id`: u32, `subscribed_event_type`: str | 逐位（无抓包） |
+| 3 | `Subscribe` | `subscribe_event` | `subscriber_id`: u32, `subscribed_event_type`: str | 逐位（样本未见） |
 | 4 | `NewConnectionRequest` | `new_connection_request_event` | `major_version`: str, `minor_version`: str | 逐位 + 观测 |
 | 5 | `NewConnection` | `new_connection_event` | `connection_id`: u32 | 逐位 + 观测 |
-| 6 | `ConnectionRemoved` | `connection_removed_event` | `connection_id`: u32, `reason`: str\|null | 逐位（无抓包） |
-| 7 | `ConnectedToServer` | `connected_to_server_event` | `connection_id`: u32 | 逐位（无抓包） |
+| 6 | `ConnectionRemoved` | `connection_removed_event` | `connection_id`: u32, `reason`: str\|null | 逐位（样本未见） |
+| 7 | `ConnectedToServer` | `connected_to_server_event` | `connection_id`: u32 | 逐位（样本未见） |
 | 8 | `NewPlayerRequest` | `new_player_request_event` | `connection_id`: u32 | 逐位 + 观测 |
 | 9 | `NewBotRequest` | `new_bot_request_event` | `connection_id`: u32, `level`: u32 | 逐位 + 观测 |
 | 10 | `BotAdded` | `bot_added_event` | `connection_id`: u32, `player_id`: u32, `level`: u32 | 逐位 + 观测 |
-| 11 | `ChangeTeamRequest` | `change_team_request_event` | `player_id`: u32 | 逐位（无抓包） |
-| 12 | `RemovePlayerRequest` | `remove_player_request_event` | `player_id`: u32 | 逐位（无抓包） |
+| 11 | `ChangeTeamRequest` | `change_team_request_event` | `player_id`: u32 | 逐位（样本未见） |
+| 12 | `RemovePlayerRequest` | `remove_player_request_event` | `player_id`: u32 | 逐位（样本未见） |
 | 13 | `PlayerInfo` | `player_info_event` | `player_id`: u32, `connection_id`: u32 | 逐位 + 观测 |
 | 14 | `EntityRemoved` | `entity_removed_event` | `entity_id`: u32 | 逐位 + 观测 |
 | 15 | `SoldierInfo` | `soldier_info_event` | `soldier_id`: u32, `player_id`: u32 | 逐位 + 观测 |
-| 16 | `AddSoldierRequest` | `add_soldier_request_event` | `player_id`: u32 | 逐位（无抓包） |
-| 17 | `RemoveSoldierRequest` | `remove_soldier_request_event` | `player_id`: u32 | 逐位（无抓包） |
-| 18 | `AxisModeChangeRequest` | `axis_mode_change_request_event` | `{}` | 逐位（无抓包） |
-| 19 | `FunctionModeChangeRequest` | `function_mode_change_request_event` | `{}` | 逐位（无抓包） |
-| 20 | `TurnModeChangeRequest` | `turn_mode_change_request_event` | `{}` | 逐位 + 观测 |
-| 21 | `TimeModeChangeRequest` | `time_mode_change_request_event` | `{}` | 逐位 + 观测 |
+| 16 | `AddSoldierRequest` | `add_soldier_request_event` | `player_id`: u32 | 逐位（样本未见） |
+| 17 | `RemoveSoldierRequest` | `remove_soldier_request_event` | `player_id`: u32 | 逐位（样本未见） |
+| 18 | `AxisModeChangeRequest` | `axis_mode_change_request_event` | `{}` | 逐位（样本未见） |
+| 19 | `FunctionModeChangeRequest` | `function_mode_change_request_event` | `{}` | 逐位（样本未见） |
+| 20 | `TurnModeChangeRequest` | `turn_mode_change_request_event` | `{}` | 逐位 + 观测（旧抓包） |
+| 21 | `TimeModeChangeRequest` | `time_mode_change_request_event` | `{}` | 逐位 + 观测（旧抓包） |
 | 22 | `GameNameRequest` | `game_name_request_event` | `game_name`: str | 逐位 + 观测 |
-| 23 | `TargetInfo` | `target_info_event` | `target_id`: u32 | 逐位 + 观测 |
+| 23 | `TargetInfo` | `target_info_event` | `target_id`: u32 | 逐位 + 观测（仅回放） |
 | 24 | `TeamInfo` | `team_info_event` | `entity_id`: u32, `team`: enum(str) | 逐位 + 观测 |
 | 25 | `RemoveTeam` | `remove_team_event` | `entity_id`: u32 | 逐位 + 观测 |
 | 26 | `PosInfo` | `pos_info_event` | `entity_id`: u32, `pos_x`: f64, `pos_y`: f64, `radius`: f64 | 逐位 + 观测 |
@@ -101,23 +103,23 @@
 | 54 | `HatGraphicsRequest` | `hat_graphics_request_event` | `entity_id`: u32, `graphics_str`: str | 逐位 + 观测 |
 | 55 | `HatGraphicsInfo` | `hat_graphics_info_event` | `entity_id`: u32, `graphics_str`: str | 逐位 + 观测 |
 | 56 | `EntityEffectInfo` | `entity_effect_info_event` | `entity_id`: u32, `effect_type`: enum(str) | 逐位 + 观测 |
-| 57 | `TurnLimitInfo` | `turn_limit_info_event` | `turn_limit`: u32\|null | 逐位 + 观测 |
+| 57 | `TurnLimitInfo` | `turn_limit_info_event` | `turn_limit`: u32\|null | 逐位 + 观测（仅回放） |
 | 58 | `TurnCountInfo` | `turn_count_info_event` | `turn_count`: u32 | 逐位 + 观测 |
 | 59 | `NameRequest` | `name_request_event` | `entity_id`: u32, `name`: str | 逐位 + 观测 |
 | 60 | `NameInfo` | `name_info_event` | `entity_id`: u32, `name`: str | 逐位 + 观测 |
 | 61 | `ColorInfo` | `color_info_event` | `entity_id`: u32, `color`: `GraphwarColor` | 逐位 + 观测 |
 | 62 | `GameInfo` | `game_info_event` | `game_info`: `GameInfo` | 逐位 + 观测 |
-| 63 | `GameHeartbeat` | `game_heartbeat_event`（无订阅分支） | `{}` | 逐位（无抓包） |
+| 63 | `GameHeartbeat` | `game_heartbeat_event`（无订阅分支） | `{}` | 逐位（样本未见） |
 | 64 | `GameRemoved` | `game_removed_event` | `game_address`: SocketAddr（字符串） | 逐位 + 观测 |
-| 65 | `VersionInfo` | `version_info_event`（无订阅分支） | `version`: str, `system`: str | 逐位 + 观测 |
+| 65 | `VersionInfo` | `version_info_event`（无订阅分支） | `version`: str, `system`: str | 逐位 + 观测（旧抓包） |
 | 66 | `RankRequest` | `rank_request_event` | `entity_id`: u32, `rank`: u32\|null | 逐位 + 观测 |
 | 67 | `RankInfo` | `rank_info_event` | `entity_id`: u32, `rank`: u32\|null | 逐位 + 观测 |
 | 68 | `LockRequest` | `lock_request_event` | `lock`: bool | 逐位 + 观测 |
 | 69 | `LockInfo` | `lock_info_event` | `lock`: bool | 逐位 + 观测 |
 | 70 | `ChatMessageRequest` | `chat_message_request_event` | `entity_id`: u32, `message`: str | 逐位 + 观测 |
 | 71 | `ChatMessage` | `chat_message_event` | `entity_id`: u32, `message`: str | 逐位 + 观测 |
-| 72 | `BanConnectionRequest` | `ban_connection_request_event` | `player_connection_id`: u32, `leader_connection_id`: u32 | 逐位（无抓包） |
-| 73 | `ClearBansRequest` | `clear_bans_request_event` | `{}` | 逐位（无抓包） |
+| 72 | `BanConnectionRequest` | `ban_connection_request_event` | `player_connection_id`: u32, `leader_connection_id`: u32 | 逐位（样本未见） |
+| 73 | `ClearBansRequest` | `clear_bans_request_event` | `{}` | 逐位（样本未见） |
 
 **判别值来源**：
 - `0..=73` 中除 `63`/`65` 外的 72 条均由 `GraphwarEventHandler::subscribe_to_event`（`0x3d38f0`）的长度跳表与 SIMD 比较指令逐位解出（`re/tools/event_tags.py`）〔逐位〕；
@@ -206,7 +208,9 @@ TurnCountInfo{turn_count}
 ## 7. 实机抓包与静态扫描说明
 
 - **官服与本地实机抓包**：`re/fixtures/protocol_live_frames.jsonl`（1,717 条去重真帧）覆盖了 `LockRequest/Info`、`ChatMessageRequest/Info`、`GameRemoved`、`GameStateInfo("EndingGame")` 等事件，与 `WIRE_SPEC` 0 差异〔观测〕。
-- **仍无真实流量的 13 个事件**：`Tick`(0)、`Subscribe`(3)、`ConnectionRemoved`(6)、`ConnectedToServer`(7)、`ChangeTeamRequest`(11)、`RemovePlayerRequest`(12)、`AddSoldierRequest`(16)、`RemoveSoldierRequest`(17)、`AxisModeChangeRequest`(18)、`FunctionModeChangeRequest`(19)、`GameHeartbeat`(63)、`BanConnectionRequest`(72)、`ClearBansRequest`(73)（其中 `GameHeartbeat` 在普通游戏客户端侧不发送，但在 Windows 2.0.60 房间提供端轮询超过 10 秒时发送，见 [`06-verification.md`](06-verification.md#133-提供端的房间数量和心跳) §133；`Ban`/`ClearBans` 在客户端 UI 中无入口）。
+- 〔观测〕去重抓包中有 56 种。[早期对局记录](../fixtures/protocol_match.jsonl)第 16、17、83 行补上 `TimeModeChangeRequest`、`TurnModeChangeRequest` 和 `VersionInfo`。第 81、82 行是局域网房间广播，不计入 74 种事件。回放再补上 `TargetInfo`（254 条）与 `TurnLimitInfo`（21 条）。合计 61 种。
+- **三份样本均未见的 13 种事件**为 `Tick`(0)、`Subscribe`(3)、`ConnectionRemoved`(6)、`ConnectedToServer`(7)、`ChangeTeamRequest`(11)、`RemovePlayerRequest`(12)、`AddSoldierRequest`(16)、`RemoveSoldierRequest`(17)、`AxisModeChangeRequest`(18)、`FunctionModeChangeRequest`(19)、`GameHeartbeat`(63)、`BanConnectionRequest`(72)、`ClearBansRequest`(73)。
+- 〔观测〕未收录的事件仍可能出现在其他路径。Windows 2.0.60 的[房间提供端](06-verification.md#133-提供端的房间数量和心跳)会在轮询中检查是否已过 10 秒并发送 `GameHeartbeat`。`BanConnectionRequest` 和 `ClearBansRequest` 在客户端 UI 中未见入口。`Subscribe` 可编解码，四平台的[连接转发名单](06-verification.md#266-本地订阅键与连接转发名单)都没登记它。
 - **静态 tag 物化扫描**：`re/tools/addr_probe.py tags` 支持全部 5 种 LLVM tag word 构造形态（`i64::MAX + add/inc`、直接 `movabs 0x8000..|n`、形态③再修饰 `add/or/inc/lea`、`2^63 + add/or/inc/lea`），在 Linux x86-64 目标上统计 3,379 处站点 / 66 个非空 tag 桶（`re/fixtures/tag_counts91.tsv`、`re/fixtures/tag_sites91.tsv`）。
 
 验证命令：

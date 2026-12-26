@@ -13,7 +13,7 @@
 
 21 个战役关卡（`level_0` … `level_20`）的元数据与开场配置均硬编码在 `libgraphwarrust.so` 的 `.text` 与 `.data.rel.ro` 中，不来自外部数据文件或服务器下发〔观测 + 逐位〕：
 
-- **元数据表**　〔观测〕`GraphwarLevelManager::new`（Linux `0x4ad380..0x4af54a`）连续调用 `0x442aa0` 插入 21 项。键为 `level_<n>`，值包含标题、描述、可选回合上限和模式字。`get_level_data`（`0x4a51c0`）在预览时按键查表。双端返回指针和字段比对见[验证 §56](06-verification.md#56-安卓源码组归属与关卡预览表)。
+- **元数据表**　〔观测〕`GraphwarLevelManager::new`（Linux `0x4ad380..0x4af54a`）连续调用 `0x442aa0` 插入 21 项。键为 `level_<n>`，值包含标题、描述、可选回合上限和模式字。`get_level_data`（`0x4a51c0`）在预览时按键查表。双端返回指针和字段比对见[安卓源码组归属与关卡预览表](06-verification.md#56-安卓源码组归属与关卡预览表)。
 - **开场配置与命令分派**：`0x499740` 接收按钮的 `level_<n>` 命令键（7 字节键 `level_0..9` 在 `0x49976d`..`0x49983e`，8 字节键 `level_10..20` 在 `0x499865`..`0x49992d`），内联了 8 关（0/10/1/11/2/12/3/13），其余 13 关为独立开场函数〔逐位〕。
 - **生成驱动**：每关开场调用 `0x466d20` 并传入两个闭包（fat pointer：data + `.data.rel.ro` vtable），分别对应障碍生成预设（闭包 A）与布局接受谓词（闭包 B）〔观测〕。
 - **代码落点**：`src/graphwar_campaign_control.rs::LEVEL_INFO`（以及 `src/graphwar_level_manager.rs` 中与内核逐字段对齐的 21 关配置；旧仿制 `client/src/app/campaign.gd` 已于 Wave 3 Batch 3A 退役删除）。
@@ -37,9 +37,9 @@
 - `str::parse::<u32>()` 不跳过空白字符，若手动在文件末尾加入 `\n`，解析失败会导致进度归零〔逐位 + 观测〕。
 - `0x4183b0` 的单调写入分支（`0x418570`..`0x4185b7`）：旧值无效时允许写入；旧值有效但新串无效时不写入（避免损坏已有存档）；两者均有效时仅当 `new > old` 才写入〔逐位〕。
 
-**什么时候写入**〔观测〕　Linux 2.0.60 的首关胜利弹窗出现时，下一关仍锁定。点退出或等它自动回到选关页后，下一关解锁，进度文件才出现。重玩低于已有进度的关卡不会回退。写盘失败时按钮照样可能解锁，重启后能否保留要看文件。两个调用点、胜方条件和分支实验见[验证 §103](06-verification.md#103-战役胜利后的存档时机)。
+**什么时候写入**〔观测〕　Linux 2.0.60 的首关胜利弹窗出现时，下一关仍锁定。点退出或等它自动回到选关页后，下一关解锁，进度文件才出现。重玩低于已有进度的关卡不会回退。写盘失败时按钮照样可能解锁，重启后能否保留要看文件。两个调用点、胜方条件和分支实验见[战役胜利后的存档时机](06-verification.md#103-战役胜利后的存档时机)。
 
-〔观测〕普通读取先解析再关文件。覆盖存档则先释放文件引用，再转换旧文本。主动退出时保留选关键到解除隐藏静音后，自动返回时保留原键。两条路径的借用与保存时机见[验证 §251](06-verification.md#251-战役控制器与退出时的关卡键)。
+〔观测〕普通读取先解析再关文件。覆盖存档则先释放文件引用，再转换旧文本。主动退出时保留选关键到解除隐藏静音后，自动返回时保留原键。两条路径的借用与保存时机见[战役控制器与退出时的关卡键](06-verification.md#251-战役控制器与退出时的关卡键)。
 
 ### 2.2 `user://player.config`
 
@@ -51,7 +51,7 @@
 
 〔观测〕Android 与桌面版的读盘初值不同。Android 成功读入外观后，当前外观来自文件，保存用外观仍为初始三项。此处只描述初始化，不能据此判断后续平台回调。见[跨平台档案对照](06-verification.md#102-根节点与玩家档案初始化)。
 
-状态切换、读盘/OS 名字回退（`USERNAME -> USER -> "player"`）、保存条件及 110 场景原版机器码复跑命令见 [16-client.md](16-client.md) §26.4。
+状态切换、读盘/OS 名字回退（`USERNAME -> USER -> "player"`）、保存条件及 110 场景原版机器码复跑命令见 [玩家档案状态与读写协议](16-client.md#264-玩家档案状态与读写协议)。
 
 ### 2.3 `user://local_ip.config`
 
@@ -73,7 +73,7 @@
 
 证据来源：`S` = 开场臂立即数与调用次数，`C` = `.data.rel.ro` 闭包记录与预设 thunk，`R` = 401 份冻结回放语料运行时核对（21/21 全匹配）〔逐位 + 观测〕。
 
-| 关 | 键（0 基） | 标题 | 障碍模式 | `min_count` | 士兵 | 目标 | Bot 难度值 / 皮肤 | 回合上限 | 模式 `func / turn / axis` |
+| 第几关 | 按钮键（0 基） | 标题 | 障碍模式 | `min_count` | 士兵 | 目标 | Bot 难度值 / 皮肤 | 回合上限 | 模式 `func / turn / axis` |
 |---:|---|---|---|---:|---:|---:|---|---:|---|
 | 1 | `level_0` | `Level 0` | 无障碍 | — | 1 | 1 | — | 无上限 | `0 / 0 / 3` |
 | 2 | `level_1` | `Level 1` | 无障碍 | — | 1 | 1 | — | 5 | `0 / 0 / 3` |
@@ -168,7 +168,7 @@
 
 ### 5.1 房间准备和派发次序
 
-〔观测〕按原版交给生成器的两组实参区分地形和布局。21 关有 21 个不同的布局回调。散布地形的 15 处调用共用 4 个入口，各自的弱引用操作和下限立即数都在回调内。比如 `level_20` 和 `level_4` 共用 `0x49fe80`，下限均为 15。`level_16` 与 `level_0` 的斜率条件相同，验收入口分别是 `0x4a91b0`、`0x49e650`。捕获数据与跨平台对应见[验证 §63](06-verification.md#63-关卡开场和普通对局的生成回调)。
+〔观测〕按原版交给生成器的两组实参区分地形和布局。21 关有 21 个不同的布局回调。散布地形的 15 处调用共用 4 个入口，各自的弱引用操作和下限立即数都在回调内。比如 `level_20` 和 `level_4` 共用 `0x49fe80`，下限均为 15。`level_16` 与 `level_0` 的斜率条件相同，验收入口分别是 `0x4a91b0`、`0x49e650`。捕获数据与跨平台对应见[关卡开场和普通对局的生成回调](06-verification.md#63-关卡开场和普通对局的生成回调)。
 
 〔观测〕Android `0x406b80` 先等待玩家，`0x406b9c` 再交给服务端。Linux `0x516fd0` 循环检查是否已连接，并从全局玩家表按连接号寻找名下玩家，未就绪就调用 `process` 后睡眠 1 ms。服务端 `0x4523f8` 从连接表选首条，`0x499afe..0x499b19` 取该连接的首名玩家。没有玩家、连接号不符或键名不匹配，均未见开局事件。复原侧在连接终止时提前退出等待，避免宿主被阻塞。握手前先到的 `PlayerInfo` 也可能满足条件，见[等待时序](06-verification.md#73-等待玩家与归属表查询)。
 
@@ -190,7 +190,7 @@
 
 〔观测〕直线探针按 `0x8870b0` 的方向归一化，零长度时保留原分量。先前进 0.05 再调用 `0x3f15b0`。取完首个超过靶子 x 的点或累计 1,000 点才停止。2、4、7 即使已经命中也会继续探测，整段无命中也会求路径。12 命中即停。路径缺行和空行用单独输入测试，不能据此认定正常生成会缺行。
 
-〔观测〕`0x466e10` 把每张地形的布阵次数限制为 5。重排只清位置表，同一张地形上已暂存的 `PosInfo` 仍保留。换地形时清暂存队列，成功后 `0x4671e1` 发送暂存事件。`level_4` 两个原版样本分别经过 17、61 次完整尝试，`level_7` 样本用了 8 次。可复跑的轨迹、输入和比对范围见 [验证方法 §25](06-verification.md#25-战役开场与布局验收)。
+〔观测〕`0x466e10` 把每张地形的布阵次数限制为 5。重排只清位置表，同一张地形上已暂存的 `PosInfo` 仍保留。换地形时清暂存队列，成功后 `0x4671e1` 发送暂存事件。`level_4` 两个原版样本分别经过 17、61 次完整尝试，`level_7` 样本用了 8 次。可复跑的轨迹、输入和比对范围见 [战役开场与布局验收](06-verification.md#25-战役开场与布局验收)。
 
 ---
 
@@ -198,11 +198,11 @@
 
 ### 6.1 分队规则（`graphwar_team_manager`）
 
-〔观测〕`0x3c1fc0` 构造 32 B 的 `GraphwarTeamManager`。`+0x18` 的 `Arc<Mutex<GraphwarTeamData>>` 共享一张以实体 ID 为键的表（数据方法与锁范围见 [06-verification.md](06-verification.md) §87），每桶 8 B。玩家、士兵和靶子都可在表中。`0x3c2120` 查不到返回 2。`0x3c17d0` 覆盖旧值也发 24，`0x3c1980` 只在实际删到时发 25。重连 `0x3c1cf0` 持锁重发全表。`0x3c1f40` 处理移除消息。
+〔观测〕`0x3c1fc0` 构造 32 B 的 `GraphwarTeamManager`。`+0x18` 的 `Arc<Mutex<GraphwarTeamData>>` 共享一张以实体 ID 为键的表（数据方法与锁范围见 [队伍数据与四类管理器的重发和移除](06-verification.md#87-队伍数据与四类管理器的重发和移除)），每桶 8 B。玩家、士兵和靶子都可在表中。`0x3c2120` 查不到返回 2。`0x3c17d0` 覆盖旧值也发 24，`0x3c1980` 只在实际删到时发 25。重连 `0x3c1cf0` 持锁重发全表。`0x3c1f40` 处理移除消息。
 
-〔逐位〕Linux 字段序列化器 `0x3cbe80` 直接写出 `0 → "Team1"`、`1 → "Team2"`。`0x3c1b40` 遍历整张表，用两个 32 位累加器统计两队条目数。`0x3c1c1c` 的有符号比较只在 Team2 较少时选择 Team2，平手进 Team1。复算见 [06-verification.md](06-verification.md) §18。
+〔逐位〕Linux 字段序列化器 `0x3cbe80` 直接写出 `0 → "Team1"`、`1 → "Team2"`。`0x3c1b40` 遍历整张表，用两个 32 位累加器统计两队条目数。`0x3c1c1c` 的有符号比较只在 Team2 较少时选择 Team2，平手进 Team1。复算见 [生命、队伍与工作线程快照](06-verification.md#18-生命队伍与工作线程快照)。
 
-〔观测〕`GraphwarGameStateManager::request_new_player` 在 `0x4739ce` 检查 Setup，`0x473a34` 检查玩家数上限 10，`0x473ae0` 才查队伍表。人数上限和分队使用不同的表。只有从空表开始、连续加入玩家且没有其他条目变化时，才保证依次分到 Team1、Team2。`0x473ee8` 和 `0x474002` 在换队时分别写玩家和名下士兵。原版执行也能看到这个差别。两队各一名玩家，Team1 的玩家先加两名士兵，此时再加入的玩家进入 Team2。换队时先给玩家重配色，然后按士兵表的桶序更新其名下士兵的队伍。复跑见 [06-verification.md](06-verification.md) §126。
+〔观测〕`GraphwarGameStateManager::request_new_player` 在 `0x4739ce` 检查 Setup，`0x473a34` 检查玩家数上限 10，`0x473ae0` 才查队伍表。人数上限和分队使用不同的表。只有从空表开始、连续加入玩家且没有其他条目变化时，才保证依次分到 Team1、Team2。`0x473ee8` 和 `0x474002` 在换队时分别写玩家和名下士兵。原版执行也能看到这个差别。两队各一名玩家，Team1 的玩家先加两名士兵，此时再加入的玩家进入 Team2。换队时先给玩家重配色，然后按士兵表的桶序更新其名下士兵的队伍。复跑见 [申请玩家、换队与移除](06-verification.md#126-申请玩家换队与移除)。
 
 ### 6.2 队伍半场与开火方向
 
@@ -244,7 +244,7 @@
 | `graphwar_soldier_manager` | `HashMap<u32 soldier_id, u32 owner_id>`（桶步长 8） | `add_soldier`（Linux 内联/`0x49d2fc`）、`send_all_info_events`（`0x455570`）、`get_soldiers_from_owner`（`0x455660`）、`handle_entity_removed_event`（`0x4556d0`）、`new`（`0x455760`） | 键或值命中即删行，值命中另为该士兵发 `EntityRemoved`(14) | 观测 |
 | `graphwar_name_manager` | `HashMap<u32 player_id, String>` | `new` (内联/`0x40af68`), `set_name` (`0x519350`/`0x40b190`), `send_all_info_events` (`0x518f10`/`0x40ad58`), `handle_entity_removed_event` (`0x519030`/`0x40ae74`) | 仅从 `RemoteEventHandler` 写入；输入为 `NameRequest`(59)，广播输出为 `NameInfo`(60)；与 `graphics_manager` 的外观三表（51/53/55）独立 | 逐位 / 观测 |
 | `graphwar_rank_manager` | 单张 `HashMap<u32 player_id, u32 rank>`（`+0x18`，hasher 在 `+0x38`） | `new` (`0x454f30`/`0x498d2c`), `set_rank` (`0x455090`/`0x498eb8`), `send_all_info_events` (`0x454d80`/`0x498b5c`), `handle_entity_removed_event` (`0x454e80`/`0x498c58`) | 仅从远端事件写入（arm64 `0x3e4fe4` / `0x3e7000`），自身无分数→段位换算；实则「段位」即客户端本地战役进度（由 `graphwar_local_player_manager` `0x51a408..0x51a451` 调 `0x418170` 读 `user://campaign.save` 发 `RankRequest`(66) = `Some(level.unwrap_or(0))`，服务端 `0x3dee00` 校验归属后原样广播 `RankInfo`(67)，并非远程服务端段位算法）；`RankInfo`(67) 内存 3 dword 为 `Option<u32>`（flag + rank）与 `player_id`（对应 serde 的 2 字段） | 逐位 / 观测 |
-| `graphwar_local_player_manager` | `Vec<u32>` + 可选连接号（推断为 `Option<u32>`，见 [验证 §88](06-verification.md#88-本机连接号机器人和首次资料请求)）+ 本地配置引用 | `handle_connected_to_server` (`0x51a570`/`0x411be8`), `handle_player_info` (`0x519f40`/`0x4115d0`), `handle_entity_removed_event` (`0x51a610`/`0x411c9c`) | 收到 `ConnectedToServer`(7) 清表并发 `NewPlayerRequest`(8)；首次收到本连接 `PlayerInfo`(13) 时 5 连发请求：`59/50/52/54/66`，其中 `0x51a408..0x51a451` 显式调用 `0x418170`（`GraphwarCampaignControl::get_current_level()` 读 `user://campaign.save`）并发出 `RankRequest`(66) = `Some(level.unwrap_or(0))`（供 `GameSetup` `RankIcon` 经 `update_rank` `0x4c2140` 显示 `res://ranks/rank_<n>.svg`）；移除时 `Vec::retain` | 逐位 |
+| `graphwar_local_player_manager` | `Vec<u32>` + 可选连接号（推断为 `Option<u32>`，见 [本机连接号、机器人和首次资料请求](06-verification.md#88-本机连接号机器人和首次资料请求)）+ 本地配置引用 | `handle_connected_to_server` (`0x51a570`/`0x411be8`), `handle_player_info` (`0x519f40`/`0x4115d0`), `handle_entity_removed_event` (`0x51a610`/`0x411c9c`) | 收到 `ConnectedToServer`(7) 清表并发 `NewPlayerRequest`(8)；首次收到本连接 `PlayerInfo`(13) 时 5 连发请求：`59/50/52/54/66`，其中 `0x51a408..0x51a451` 显式调用 `0x418170`（`GraphwarCampaignControl::get_current_level()` 读 `user://campaign.save`）并发出 `RankRequest`(66) = `Some(level.unwrap_or(0))`（供 `GameSetup` `RankIcon` 经 `update_rank` `0x4c2140` 显示 `res://ranks/rank_<n>.svg`）；移除时 `Vec::retain` | 逐位 |
 | `graphwar_lobby_control` | `ShowLocalButton` / `ShowGlobalButton` / `GraphwarLanVBox` 句柄 | `new` (`0x3ef990`/`0x423de4`), `show_local_button` (内联/`0x4237e0`), `show_global_button` (内联/`0x423ae0`) | 互斥切换本地/全球大厅按钮（`set_pressed`），切换时对 LAN 列表逐项 `queue_free`；回调挂在按钮自身回调表（`+0x48`），不走 Godot 信号 | 逐位 |
 
 ### 7.1 所有权表与轮转表的区别
@@ -257,17 +257,18 @@
 
 ## 8. 棋盘与关卡界面测量参考
 
-客户端自研棋盘（`client/src/play/plane_view.gd`）从原版实机帧逐像素提取了基准配色〔观测〕：
+〔逐位〕[四份原版实现](06-verification.md#57-四份坐标轴实现)调用绘图接口时，原点在控件中心，每单位占 `控件宽度 / 50` 像素。以下为[绘图参数](../fixtures/axis_drawer_truth.jsonl)中的 f32 数值，线宽单位为棋盘单位。当前实现见 [AxisDrawer](../../src/axis_drawer.rs)。
 
-| 元素 | 颜色 | 线宽 |
-|---|---|---|
-| 棋盘底色 | `#FFFFFF` | 填充 |
-| 细网格（每 1 单位） | `#E6E6E6` | 1 canvas px |
-| 粗网格（每 5 单位） | `#B2B2B2` | 2 canvas px |
-| 主坐标轴（`x=0` / `y=0`） | `#333333` | 2 canvas px |
-| 棋盘外框 | `#000000` | 3 canvas px |
+| 绘图调用 | RGB 三通道同值 | 线宽 | 每单位 20 像素时的几何宽度 |
+|---|---:|---:|---:|
+| 棋盘矩形 | 1.0 | 填充 | — |
+| 细网格，每 1 单位 | 0.9 | 0.05 | 1 px |
+| 粗网格，每 5 单位 | 0.7 | 0.05 | 1 px |
+| 主坐标轴 | 0.2 | 0.075 | 1.5 px |
 
-逻辑画布为 `1000 × 600`（`20 px / 单位`），按控件尺寸等比缩放。士兵/靶子 SVG 可见内容占 512×512 画布的 `46.5%`（士兵身体直径 ≈ 1.0 棋盘单位，精灵外框 ≈ 2.15 单位）。其余客户端 UI 差异见 [`16-client.md`](16-client.md)。
+〔观测〕旧版客户端原型的截图读数含 2 像素粗线和 3 像素黑框。像素覆盖取决于变换和渲染器，在上述 `AxisDrawer` 调用中没看到单独绘制黑框的操作。固定 `1000 × 600` 的是[障碍掩膜](08-plane.md)，显示区尺寸可以变化。`level_15` 和 `level_20` 的[四档对照](06-verification.md#265-坐标轴显示与实体障碍)中，改显示模式未改变同一发的轨迹和判定。另见[战役首回合输入检查](06-verification.md#264-战役首回合的输入与采样)。
+
+〔观测〕士兵/靶子 SVG 可见内容占 512×512 画布的 `46.5%`（士兵身体直径 ≈ 1.0 棋盘单位，精灵外框 ≈ 2.15 单位）。其余客户端 UI 差异见 [`16-client.md`](16-client.md)。
 
 ---
 

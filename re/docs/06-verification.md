@@ -8120,3 +8120,103 @@ cargo test --offline --features gdext-bindings --test function_button_truth
 "$P" -B re/tools/function_button_live.py --client "$CLIENT"
 "$P" -B re/tools/input_room_live.py --check --client "$CLIENT"
 ```
+
+## 263. 射手豁免的实际分支
+
+〔观测〕在 Linux 2.0.60 新建的本机交叉模式房间中，双方各有两名士兵。[进程探针](../tools/shooter_immunity_live.py)用 `0x4500c0` 标记服务端线程，在 `0x3c3dce` 读取每条轨迹。对每次编号比较单步走过 `cmp` 和 `je`，核对编号、零标志和实际后继。普通循环也可到达相同的尾部，单数尾部会多算。探针以回放中的射手号、起点和终点横坐标识别实际发射，坐标容差 `1e-12`。
+
+| 两轮独立运行 | 轨迹 | 编号比较 | 相同并跳过 | 其他实体 |
+|---|---:|---:|---:|---:|
+| 6 个房间的服务端线程 | 12 | 48 | 12 | 36 |
+| 其他线程，含机器人试算 | 954 | 3,816 | 954 | 2,862 |
+
+每轮输入一次 `0` 和两次 `sin(17*x)`。非空分支 `0x3c4452` 比较相等后到 `0x3c4640`，其余到 `0x3c445c`。4 发正弦弹道都回到过射手半径内。其中一发的点下标 `0..108`、`363..428` 和 `434..474` 落在半径内，仍只按实体跳过一次。区间两端都包含。随机地图会改变轨迹长度与回入次数。
+
+〔观测〕[房间探针](../tools/shooter_immunity_oracle.py)在原版 22 模块房间中用事件指定站位。前 12 行[样本](../fixtures/shooter_immunity_truth.jsonl)共 151 步，15 条轨迹上比较 30 次、跳过 15 次。复原端按开火前的实际出手顺序选择对应样本，逐步比对通知和抽取的状态。仅两个死亡通知互换或下述经原版验证的一对通知互换允许异序。
+
+- 起点 `(−4,0)`，输入 `20*(x+4)*(0.4-(x+4))`。射手半径内的下标为 `0..50`、`133..194`。重合的另一单位在下标 0 被击中，移到 `(−3.25,−0.25)` 后在 160 被击中。
+- 在起点放半径 0.1 的障碍，轨迹只剩首点。半径 0.5 的目标距起点 0.49 时中弹，距离恰为 0.5 时幸存。种子 77 和 1 下 tick 60 的 `DestroyObstacle` 与 `LifeInfo` 先后相反，判定结果和后续状态相同。
+- 两名射手同时输入 `0`。普通函数、微分方程各观察到两种出手顺序，均在下标 801 互相击中。仅发开火请求而未更新函数时仍有 3,094 点。发 `x/` 有 1 点。缺少射手位置时未生成这条轨迹。
+
+〔观测〕采样器 `0x3c258d..0x3c259b` 先写首点和长度。仅最后一行合成对照在 `0x3c30c7` 将返回长度从 2,667 改为 0。此时 `0x3c3e81` 比较两次，射手到 `0x3c3e30`，另一单位到 `0x3c3e88`，未命中的距离位型为 `0x7fefffffffffffff`。〔未知〕自然对局中能否产生空向量。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/shooter_immunity_oracle.py --check
+for i in 1 2; do
+  unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/venv/bin/python -B re/tools/shooter_immunity_live.py --check'
+done
+cargo test --offline --test room_cycle_truth shooter_immunity
+```
+
+## 264. 战役首回合的输入与采样
+
+〔观测〕[客户端回调检查](../tools/campaign_callback_inputs.py)在 Linux 2.0.60 注册原版回调，提供可行动的本地玩家。在普通顺序、普通同时、微分顺序三种组合各试 8 个文本。编辑追加更新，提交 `fire` 追加更新和开火。〔逐位〕提交的两个请求由 `0x504500` 序列化，补两字节大端长度后与[服务端探针](../tools/campaign_function_rules.py)的输入相同。〔观测〕另 8 个无回合的普通顺序对照只缓存文字。
+
+〔观测〕每个文本重建一次原版服务端。固定时钟和熵，种子 77。在 `level_9/15/18/20` 派发前额外取两次随机数以获得真人先手。以开局事件中最后一次有效位置为准。`level_11/14` 同时回合用脚本给另一玩家提交 `x/`。经过 `0x3dee00` 收包，核对 `0x475f50 / 0x4754c0` 的阶段、玩家和文本，再查 `0x470eb0 → 0x3c2bc0` 的开火配置。进入同步阶段后重送 `x`，21 关均只见 tick，无再次解析或采样。
+
+| 提交 | 同关同起点，比较碰撞前的坐标 |
+|---|---|
+| `0`、空串、`y'` | 三者逐位相同 |
+| `y` | `level_0..15` 与 `0` 相同，`level_16..20` 与 `0` 不同 |
+| `x` | 每关均与 `0` 不同 |
+| `x/` | 只保留起点 |
+| `sin(x)+0.125*y`、`(X+π` | 每关均得到开火与采样事件 |
+
+〔逐位〕21 关各 8 发，共 168 发。比较服务端实参和返回值、一份不含关卡状态的原版数学调用、独立运行的 Linux 优化玩家库。校正文本、解析后标签与数值 token 的有效位以及 `0x3c2530` 返回的 541,935 个采样点（每点两个 f64）全部相同。普通模式走 `0x3c5c50` 校正，微分模式直接使用原文。两者均走 `0x4ed670` 解析。数学库调用共用宿主 Linux 实现。
+
+〔未知〕其他写法、布局、后续回合和跨平台结果。回调与收包分开执行，未模拟输入法或从选关页逐键输入。机器人决策、截断和输赢不在这一组比较内。
+
+```bash
+P=.reference/venv/bin/python
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+cargo build --locked --offline --release -p gw2-rebuild --no-default-features --features player-build
+"$P" -B re/tools/campaign_callback_inputs.py --check
+"$P" -B re/tools/campaign_function_rules.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+```
+
+## 265. 坐标轴显示与实体障碍
+
+〔观测〕[坐标轴对照](../tools/campaign_axis.py)查 Linux 2.0.60 关卡表，坐标轴字段为 0 的只有 `level_15` 和 `level_20`。向 `AxisDrawer::draw`（`0x4e05b0`）单独输入四档模式，画布 1702 × 914，`NoAxis / OnlyMain / EveryFive / EveryUnit` 分别调用画线接口 0、2、20、102 次。未测屏幕像素。
+
+〔观测〕每次重开战役，固定同一随机流。原版写入 `NoAxis` 后，在 `0x4a7d5b` 或 `0x4ac8ee` 只改动 `GraphwarModeManager +0x19` 一个字节，0 组原样运行。进入布局闭包时核对新值。第一次通知直接取指令中的 `NoAxis`，新连接收到的第二次通知才反映改值。除已单验的坐标轴通知外，同关同式的开局事件相同。
+
+〔逐位〕每关三式、每式四档，共 24 发。逐组对比同关同式的 600,000 字节障碍掩膜、截断前后轨迹、命中记录、从提交到换人所采各步的出站帧和结算后的掩膜，四档均相同。下标从 0 起。命中顺序为先队友 92，再敌人 99。
+
+| `level_15` 普通函数 | `level_20` 微分方程 | 采样点 → 保留点 | 命中下标 | 撞障下标 |
+|---|---|---:|---|---|
+| `0` | `0` | 4,984 → 185 | 无 | 184 |
+| `1.4*x` | `1.4` | 2,896 → 1,303 | 892 | 1,302 |
+| `-10.15*exp(-0.28*(x+21.72))` | `2.842*exp(-0.28*(x+21.72))` | 5,415 → 5,415 | 987、2,872 | 无 |
+
+〔观测〕追踪到覆盖模式字节的读取位于 `0x44eae0` 与 `0x5185d3`，涉及房间信息与模式补发。正对照保持 `NoAxis`，仅用 `0x3f17a0` 在 `(−19.32,−5.4)` 放半径 0.6 的障碍。两关末式在碰撞前仍有相同的 5,415 点，碰撞后均只剩 491 点，命中归零。
+
+〔逐位〕表中点数相同不保证跨关逐点一致。输入 `0` 时，起点高度都是 `-10.334851838651069`。第二点普通模式取 `-10.335`，微分方程仍为原高度。〔未知〕其他布局与回合的具体结果。
+
+```bash
+.reference/venv/bin/python -B re/tools/campaign_axis.py --check
+```
+
+## 266. 本地订阅键与连接转发名单
+
+〔观测〕[连接订阅检查](../tools/connection_subscriptions.py)复核本地登记路径。Linux 2.0.60 的 `0x3d38f0` 识别 `subscribe_event` 后，`0x3d47a2..0x3d47bd` 填入空串和零编号，`0x3d47cf` 组装判别值 3，`0x3d47da` 当即调用 `0x3e6830` 析构临时值。`0x3d47df` 取判别值 3 继续登记，参见[订阅键与回调投递](#109-订阅键与回调投递)。
+
+〔观测〕从五份原版映像独立读取注册参数。核对单独调用、批量名称的指针和长度、步长、循环边界、虚表 `+32` 的闭包和对应方法。客户端 2 项单独登记、24 项批量转发，服务端 6 项单独登记、37 项批量转发。以下各列为批量注册调用点和 `forward_event` 入口，Windows 列使用 RVA。
+
+| 映像 | 客户端 | 服务端 |
+|---|---|---|
+| Linux | `0x459ddd → 0x459690` | `0x450e9d → 0x45a560` |
+| Android | `0x48b2f4 → 0x48ac54` | `0x483e6c → 0x48badc` |
+| Windows | `0x181023 → 0x1808e0` | `0x1a14b8 → 0x19f460` |
+| macOS Intel | `0x371b9 → 0x36b00` | `0x53149 → 0x51c80` |
+| macOS ARM | `0x14d4a8 → 0x14ced0` | `0xf5970 → 0xf4650` |
+
+五份名单都没有 `Subscribe`。各取服务端映像的内存副本，将 `life_info_event` 替换为等长的 `subscribe_event`，均能在原位置读出 3。Linux 合成上行 `0x3e00e1` 和下行 `0x3e4267` 都记为未处理。1,717 帧中有 163 个上行 `TickRequest`、144 个下行 `LifeInfo`，没有 `Subscribe`。〔未知〕是否有独立写流或动态生产路径，未发现可确定真实收发双方和字段语义的样本。
+
+〔观测〕[协议目录复算](../tools/protocol_observations.py)按来源分别核对 74 行。1,717 帧含 56 种。401 份回放的 103,183 条记录含 32 种，新增两种。早期[对局记录](../fixtures/protocol_match.jsonl)剔除两条局域网广播后 84 条，另增三种。三份样本合计 61 种，未见 13 种。回放只证明记录了对应事件。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/connection_subscriptions.py --check --list
+"$P" -B re/tools/protocol_observations.py --check --snapshot .reference/replays/gw2-replays-snapshot/replays
+```

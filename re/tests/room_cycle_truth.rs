@@ -81,7 +81,8 @@ fn prepare(case: &Value) -> Room {
     }
     let radius = case["wall"].as_f64().unwrap();
     if radius > 0. {
-        grid.borrow_mut().add_obstacle([0., 0.], radius);
+        let x = case["wall_x"].as_f64().unwrap_or(0.);
+        grid.borrow_mut().add_obstacle([x, 0.], radius);
     }
     if case["both"] == true {
         turns
@@ -93,13 +94,20 @@ fn prepare(case: &Value) -> Room {
     } else {
         [74, 71]
     } {
-        let (x, y) = if sid == 71 {
-            (-4., 0.)
-        } else {
-            (4., case["height"].as_f64().unwrap())
-        };
         if case["omit_pos"] != true || sid == 74 {
-            pos.borrow().set_position(sid, [x, y, 0.4].into());
+            let input = if sid == 71 {
+                &case["shooter"]
+            } else {
+                &case["target"]
+            };
+            let point: [f64; 3] = if !input.is_null() {
+                serde_json::from_value(input.clone()).unwrap()
+            } else if sid == 71 {
+                [-4., 0., 0.4]
+            } else {
+                [4., case["height"].as_f64().unwrap(), 0.4]
+            };
+            pos.borrow().set_position(sid, point.into());
         }
         life.borrow_mut().set_alive(sid, true, None);
         turns.borrow_mut().set_turn(sid - 1, sid);
@@ -174,7 +182,23 @@ fn run(case: &Value, variants: &[Value]) {
             && expected[1..].iter().all(|ev| ev.get("LifeInfo").is_some())
         {
             expected[1..].sort_by_key(Value::to_string);
+            assert_eq!(actual.len(), expected.len(), "{context}");
             actual[1..].sort_by_key(Value::to_string);
+        }
+        // The same notification pair was emitted in reverse order with
+        // a second original seed. Keep both traces and the exact post-state.
+        if let Some(other) = step["alternate"].as_array() {
+            assert_eq!(name, "wall_inside");
+            assert_eq!(expected.len(), 3);
+            assert_eq!(expected[0]["Tick"]["current_tick"], 60);
+            assert!(expected[1].get("DestroyObstacle").is_some());
+            assert!(expected[2].get("LifeInfo").is_some());
+            let mut flipped = expected.clone();
+            flipped.swap(1, 2);
+            assert_eq!(&flipped, other, "{context}");
+            if actual == flipped {
+                expected = flipped;
+            }
         }
         assert_eq!(actual, expected, "{context}");
         assert_eq!(state(), step["after"], "{context}");
@@ -365,6 +389,22 @@ fn two_connections_through_shot_ack_execution_and_turn_or_lobby() {
     assert_eq!(cases.len(), 18);
     for case in &cases {
         run(case, &cases);
+    }
+}
+
+#[test]
+fn shooter_immunity_through_room_settlement() {
+    let rows = include_str!("../fixtures/shooter_immunity_truth.jsonl")
+        .lines()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .collect::<Vec<_>>();
+    // The final zero-length input is a separate direct call in the oracle.
+    assert_eq!(rows.last().unwrap()["mode"], "synthetic");
+    let rooms = &rows[..rows.len() - 1];
+    assert_eq!(rooms.len(), 12);
+    for row in rooms {
+        assert_eq!(row["mode"], "room");
+        run(row, rooms);
     }
 }
 
