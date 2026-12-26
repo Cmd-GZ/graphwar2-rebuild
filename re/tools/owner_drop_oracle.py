@@ -79,7 +79,7 @@ def player(path, *, previous=False):
         return hits.pop()
 
     drop = "core::ptr::drop_glue::<"
-    loader = "core::cell::RefCell<gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader<godot_core::"
+    loader = "core::cell::RefCell<gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader"
     rc = "<alloc::rc::Rc<core::cell::RefCell<gw2_rebuild::"
     maps = {pc for pc, name in symbols if name.startswith("<hashbrown::raw::RawTable<(")
             and "::texture_2d::re_export::Texture2D>" in name and name.endswith("Drop>::drop")}

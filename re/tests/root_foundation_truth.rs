@@ -834,7 +834,7 @@ fn gdext_foundation_api_signatures_compile_cleanly() {
     use gw2_rebuild::graphwar_button::GraphwarButton;
     use gw2_rebuild::graphwar_nodes::GraphwarNodes;
     use gw2_rebuild::graphwar_root_node::GraphwarRootNode;
-    use gw2_rebuild::graphwar_texture_loader::GodotTextureLoader;
+    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
 
     // C-18：GraphwarAdSwitch 必须继承 Control
     fn assert_inherits_control<T: godot::obj::Inherits<Control>>() {}
@@ -850,14 +850,34 @@ fn gdext_foundation_api_signatures_compile_cleanly() {
     let _b1: fn(&mut GraphwarButton, &str) = GraphwarButton::set_input_text_native;
     let _b2: fn(&mut GraphwarButton, Box<dyn FnMut(&str)>) = GraphwarButton::add_pressed_callback;
 
-    // GodotTextureLoader 空实例与全部 getter 签名检查
+    // 签名来自原版 Windows 方法符号，空缺值测试用离线表。
     use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use gw2_rebuild::graphwar_play_screen_control::ViewFunctionMode;
     use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
-    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
-    let _construct: fn() -> GodotTextureLoader = GraphwarTextureLoader::new;
-    let empty = GodotTextureLoader::default();
+    use gw2_rebuild::graphwar_texture_loader::{ChatTextures, TextureCatalog};
+    use godot::classes::Texture2D;
+    type Texture = Gd<Texture2D>;
+    type Loader = GraphwarTextureLoader;
+    let _: fn() -> Loader = Loader::new;
+    let _: fn(&Loader, &str) -> Option<Texture> = Loader::get_skin_texture;
+    let _: fn(&Loader, &str) -> Option<Texture> = Loader::get_face_texture;
+    let _: fn(&Loader, &str) -> Option<Texture> = Loader::get_hat_texture;
+    let _: fn(&Loader, u32) -> Option<Texture> = Loader::get_rank_texture;
+    let _: fn(&Loader, &bool) -> Option<Texture> = Loader::get_mute_button_texture;
+    let _: fn(&Loader, &bool) -> Option<Texture> = Loader::get_names_button_texture;
+    let _: fn(&Loader, &ViewFunctionMode) -> Option<Texture> = Loader::get_view_function_texture;
+    let _: fn(&Loader, &AxisMode) -> Option<Texture> = Loader::get_axis_mode_texture;
+    let _: fn(&Loader, &FunctionMode) -> Option<Texture> = Loader::get_function_mode_texture;
+    let _: fn(&Loader, &TurnMode) -> Option<Texture> = Loader::get_turn_mode_texture;
+    let _: fn(&Loader, &TimeMode) -> Option<Texture> = Loader::get_time_mode_texture;
+    let _: fn(&Loader, ChatTextures) -> Texture = Loader::get_chat_texture;
+    let _: fn(&Loader) -> Texture = Loader::get_play_option_texture;
+    let _: fn(&Loader) -> Texture = Loader::get_pause_option_texture;
+    let _: fn(&Loader, bool) -> Texture = Loader::get_lock_option_texture;
+    let _: fn(&Loader) -> Texture = Loader::get_empty_texture;
+    let _: fn(&Loader) -> Texture = Loader::get_empty_set_texture;
+    let empty = TextureCatalog::<String>::default();
     assert_eq!(empty.loaded_count(), 0);
     assert!(empty.get_skin_texture("yellow").is_none());
     assert!(empty.get_face_texture("regular_eyes").is_none());
@@ -877,7 +897,7 @@ fn gdext_foundation_api_signatures_compile_cleanly() {
     assert!(empty.chat.is_empty());
 
     // GraphwarRootNode 暴露 texture_loader 与 process_button_pressed
-    let _r1: fn(&GraphwarRootNode) -> std::rc::Rc<std::cell::RefCell<GodotTextureLoader>> =
+    let _r1: fn(&GraphwarRootNode) -> std::rc::Rc<std::cell::RefCell<GraphwarTextureLoader>> =
         GraphwarRootNode::texture_loader;
     let _r2: fn(&mut GraphwarRootNode, &str) = GraphwarRootNode::process_button_pressed;
     let mut st = RootControlState::new();

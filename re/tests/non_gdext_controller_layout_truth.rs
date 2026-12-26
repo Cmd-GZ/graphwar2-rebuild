@@ -6,7 +6,7 @@
 //! 3. `GraphwarPlayerScreenControl`
 //! 4. `GraphwarReplayScreenControl`
 //! 5. `GraphwarAudioControl`
-//! 6. `GraphwarTextureLoader` / `GodotTextureLoader`
+//! 6. `GraphwarTextureLoader`
 //! 7. `ButtonManager<Gd<GraphwarButton>>`
 //! 8. `FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>`
 //! 9. `GraphwarLogger`
@@ -245,7 +245,7 @@ mod gdext_controllers_layout_truth {
     use gw2_rebuild::graphwar_logger::GraphwarLogger;
     use gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl;
     use gw2_rebuild::graphwar_replay_control::GraphwarReplayScreenControl;
-    use gw2_rebuild::graphwar_texture_loader::GodotTextureLoader;
+    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
 
     fn gd_extra() -> usize {
         let extra = size_of::<Gd<Node>>() - 16;
@@ -367,16 +367,16 @@ mod gdext_controllers_layout_truth {
             );
         }
 
-        // 6. GodotTextureLoader: 672 B release (`RcBox` 696 B = 0x2b8), 12 maps + 6 nullable RawGd<Texture2D>.
+        // 6. GraphwarTextureLoader: 672 B release (`RcBox` 696 B = 0x2b8), 12 maps + 6 Gd<Texture2D>.
         let expected_tex = ORIG_TEXTURE_LOADER_SIZE + 6 * extra;
-        assert_eq!(size_of::<GodotTextureLoader>(), expected_tex);
-        assert_eq!(align_of::<GodotTextureLoader>(), 8);
+        assert_eq!(size_of::<GraphwarTextureLoader>(), expected_tex);
+        assert_eq!(align_of::<GraphwarTextureLoader>(), 8);
         assert_eq!(
-            16 + size_of::<RefCell<GodotTextureLoader>>(),
+            16 + size_of::<RefCell<GraphwarTextureLoader>>(),
             expected_tex + RC_REFCELL_HEADER
         );
-        let tex_fields = GodotTextureLoader::field_layout();
-        assert_disjoint_offsets("GodotTextureLoader", expected_tex, &tex_fields);
+        let tex_fields = GraphwarTextureLoader::field_layout();
+        assert_disjoint_offsets("GraphwarTextureLoader", expected_tex, &tex_fields);
         assert_eq!(tex_fields[0], ("axis", 0x000, 48));
         assert_eq!(tex_fields[7], ("skin", 0x150, 48));
         assert_eq!(tex_fields[11], ("chat", 0x210, 48));
@@ -426,14 +426,17 @@ mod gdext_controllers_layout_truth {
     }
 
     #[test]
-    fn nullable_raw_gd_slots_are_offline_safe_without_godot_runtime() {
-        // Constructing, querying, and dropping null `RawNode` / `TextureHandle` slots must never
-        // invoke Godot FFI so offline unit tests stay sound under `--features gdext-bindings`.
+    fn player_screen_default_does_not_require_a_godot_runtime() {
         let psc = GraphwarPlayerScreenControl::default();
         assert_eq!(psc.config().saved_skin, "yellow");
         drop(psc);
+    }
 
-        let loader = GodotTextureLoader::default();
+    #[cfg(not(feature = "player-build"))]
+    #[test]
+    fn only_the_offline_texture_catalog_accepts_missing_direct_handles() {
+        use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
+        let loader = TextureCatalog::<String>::default();
         assert_eq!(loader.loaded_count(), 0);
         assert!(loader.get_play_option_texture().is_none());
         assert!(loader.get_pause_option_texture().is_none());

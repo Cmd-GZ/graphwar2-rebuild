@@ -50,7 +50,7 @@ use gw2_rebuild::graphwar_plane::{
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
-use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
+use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use gw2_rebuild::obstacle_drawer::{
@@ -1274,7 +1274,7 @@ fn entity_drawer_live_process_death_fade_removal_and_local_human_draw() {
     tick_handler.set_elapsed_time(std::time::Duration::ZERO);
     tick_handler.sync_to_now();
     tick_handler.set_tick(200);
-    let textures = GraphwarTextureLoader::paths();
+    let textures = TextureCatalog::paths();
 
     // 玩家 1（本地人类，士兵 101）与 玩家 2（AI，士兵 201），玩家 3（远端，士兵 301 死亡中）
     soldiers.add_soldier(101, 1);

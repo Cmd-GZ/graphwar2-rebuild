@@ -388,7 +388,7 @@ use {
     crate::graphwar_life_manager::LifeState,
     crate::graphwar_plane_pos_manager::GraphwarPlanePosManager,
     crate::graphwar_root_node::GraphwarRootNode,
-    crate::graphwar_texture_loader::GodotTextureLoader,
+    crate::graphwar_texture_loader::GraphwarTextureLoader,
     godot::classes::{
         canvas_item::TextureFilter, Control, IControl, PackedScene, RichTextLabel, Sprite2D,
     },
@@ -401,7 +401,7 @@ use {
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 use {
     crate::graphwar_event_queue::GraphwarEventQueue,
-    crate::graphwar_texture_loader::{GraphwarTextureLoader, TextureKind},
+    crate::graphwar_texture_loader::{TextureCatalog, TextureKind},
     crate::graphwar_turn_manager::GraphwarTurnManager,
     crate::player_showcase::{DEFAULT_FACE, DEFAULT_HAT, DEFAULT_SKIN},
     godot::classes::image::Format,
@@ -796,7 +796,7 @@ impl EntityDrawer {
         dirty: bool,
         alive: bool,
         show_names: bool,
-        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+        live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
         death_age: impl FnOnce() -> Option<u32>,
     ) {
         if alive && !dirty {
@@ -854,7 +854,7 @@ impl EntityDrawer {
     fn get_entity_skin_sprite(
         &mut self,
         id: i64,
-        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+        live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
         self.entity_sprite(id, EntityChildNode::SkinSprite, live)
     }
@@ -863,7 +863,7 @@ impl EntityDrawer {
     fn get_entity_face_sprite(
         &mut self,
         id: i64,
-        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+        live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
         self.entity_sprite(id, EntityChildNode::FaceSprite, live)
     }
@@ -872,7 +872,7 @@ impl EntityDrawer {
     fn get_entity_hat_sprite(
         &mut self,
         id: i64,
-        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+        live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
         self.entity_sprite(id, EntityChildNode::HatSprite, live)
     }
@@ -927,7 +927,7 @@ impl EntityDrawer {
         &mut self,
         id: i64,
         kind: EntityChildNode,
-        live: Option<(&GraphwarGameClient, &GodotTextureLoader)>,
+        live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
         let key = u32::try_from(id).ok()?;
         let index = kind.sprite_index()?;

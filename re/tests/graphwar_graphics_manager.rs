@@ -153,8 +153,8 @@ fn entity_removed_clears_all_three() {
 /// 两张表共享键 `bot_0`，必须按类别查找。实体存在不代表资源名可解析。
 #[test]
 fn entity_names_resolve_in_the_right_texture_table() {
-    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
-    let loader = GraphwarTextureLoader::paths();
+    use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
+    let loader = TextureCatalog::paths();
     let mut g = GraphwarGraphicsManager::default();
     g.set_skin_graphics(519, "bot_0".into());
     g.set_face_graphics(519, "bot_0".into());

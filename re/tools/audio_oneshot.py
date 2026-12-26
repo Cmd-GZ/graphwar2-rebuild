@@ -111,7 +111,10 @@ def monitor(m):
     bind(got(0x9BB2F8), ("::RefCounted>", "::init_ref"), clone_stream)
     bind(0x420840, ("construct_engine_object::<", "::AudioStreamPlayer>"), node)
     bind(got(0x9BB260), ("::Node>", "::add_child_full"), child)
-    bind(0x3EB8B0, ("::AudioStreamPlayer>::set_stream::<", "::AudioStreamMp3>>"), stream)
+    if is_player:
+        m.on_mp3 = lambda player_id, source: record("stream", player_id, source)
+    else:
+        m.hook(0x3EB8B0, stream)
     bind(got(0x9BC0D0), ("::AudioStreamPlayer>", "::set_volume_db"), volume)
     bind(got(0x9BA8B8), ("::RefCounted>", "::unreference"), lambda u: record("unref", player(u)) or 0)
     bind(got(0x9BAD68), ("::InstanceId>", "::lookup_validity"), valid)

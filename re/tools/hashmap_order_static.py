@@ -128,6 +128,7 @@ DEV_DIAG_MARKERS = (
     "AXIS_DIAG",
     "receive_probe::",
     "<GraphwarTextureLoader>::paths",
+    "<TextureCatalog>::paths",
     "_scaffold::",
 )
 DEV_DIAG_FIRST_FRAME_MARKERS = (

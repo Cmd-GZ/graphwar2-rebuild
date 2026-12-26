@@ -11,7 +11,6 @@ use std::rc::{Rc, Weak};
 
 /// Coordinate axis and grid line density on the game plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
-#[repr(u8)]
 pub enum AxisMode {
     #[default]
     NoAxis = 0,
@@ -22,7 +21,6 @@ pub enum AxisMode {
 
 /// Mathematical evaluation mode for fired trajectories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
-#[repr(u8)]
 pub enum FunctionMode {
     #[default]
     NormalFunction = 0,
@@ -31,7 +29,6 @@ pub enum FunctionMode {
 
 /// Per-turn countdown duration setting, ordered from shortest duration to unlimited.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, serde::Serialize, serde::Deserialize)]
-#[repr(u8)]
 pub enum TimeMode {
     #[default]
     Timer30s = 0,

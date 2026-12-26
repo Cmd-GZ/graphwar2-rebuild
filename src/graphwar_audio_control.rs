@@ -7,7 +7,7 @@ use crate::graphwar_game_state_manager::GraphwarGameState;
 
 #[cfg(feature = "gdext-bindings")]
 use {
-    crate::{graphwar_nodes::GraphwarNodes, graphwar_texture_loader::GodotTextureLoader},
+    crate::{graphwar_nodes::GraphwarNodes, graphwar_texture_loader::GraphwarTextureLoader},
     godot::{
         classes::{
             AudioServer, AudioStreamGenerator, AudioStreamGeneratorPlayback, AudioStreamMp3,
@@ -364,7 +364,7 @@ impl Drop for FunctionAudioData {
 /// Owns players and keeps the shared streams alive through player teardown.
 pub struct GraphwarAudioControl {
     weak_self: Weak<RefCell<Self>>,
-    loader: Rc<RefCell<GodotTextureLoader>>,
+    loader: Rc<RefCell<GraphwarTextureLoader>>,
     humm_players: HashMap<u32, FunctionAudioData>,
     pub queue: Vec<EffectAudioData>,
     parent: Gd<Node>,
@@ -414,7 +414,7 @@ impl GraphwarAudioControl {
     pub fn new(
         parent: Gd<Node>,
         backend: &mut GraphwarBackend,
-        loader: Rc<RefCell<GodotTextureLoader>>,
+        loader: Rc<RefCell<GraphwarTextureLoader>>,
     ) -> Rc<RefCell<Self>> {
         let slot_streams =
             SoundSlot::ALL.map(|slot| load::<AudioStreamMp3>(&sound_path(slot.path())));

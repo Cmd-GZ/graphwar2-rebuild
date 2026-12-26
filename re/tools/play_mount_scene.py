@@ -146,8 +146,8 @@ def debug(library):
               names=find("GraphwarPlayScreenControl>::update_names_button_texture"),
               subscribe=[int(s.split()[0], 16) for s in rows if "GraphwarBackend>::subscribe_to_event::" in s
                          and "GraphwarPlayScreenControl>" in s and " t <gw2_rebuild::graphwar_backend" in s],
-              keys={"view": (find("TextureHandle>>::get_view_function_texture"), layout["view_functions"]),
-                    "names": (find("TextureHandle>>::get_names_button_texture"), layout["show_names"])},
+              keys={"view": (find("::GraphwarTextureLoader>::get_view_function_texture"), layout["view_functions"]),
+                    "names": (find("::GraphwarTextureLoader>::get_names_button_texture"), layout["show_names"])},
               arg=2, clear=find("::RichTextLabel>::clear"),
               set_icon=find("::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>"))
     assert len(at["subscribe"]) == 2, at

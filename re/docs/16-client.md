@@ -484,7 +484,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 22.10 活体双模式节点（Wave 2 PlayerScreen 切换后）
 
-- **活体树模式**：`src/player_showcase.rs` 的 `node_class::PlayerShowcase` 挂在真实场景树时，从 `GraphwarRootNode` 借用共享 `Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`）与 `Rc<RefCell<GodotTextureLoader>>`（`+0x16a0`），经 `GraphwarNodes::get_node_by_name` 取真实 `PlayerNameLineEdit` 写入初始名并连接 `text_changed -> on_text_change`；`on_text_change` 经 `GraphwarPlayerConfig::set_name` 写盘 `user://player.config`（`re/scaffold/player_config_file.rs` 的 `GodotPlayerConfigFile` 走 `FileAccess`），`draw` 绘制三张真实 `Texture2D` 图层。
+- **活体树模式**：`src/player_showcase.rs` 的 `node_class::PlayerShowcase` 挂在真实场景树时，从 `GraphwarRootNode` 借用共享 `Rc<RefCell<GraphwarPlayerConfig>>`（`+0x16a8`）与 `Rc<RefCell<GraphwarTextureLoader>>`（`+0x16a0`），经 `GraphwarNodes::get_node_by_name` 取真实 `PlayerNameLineEdit` 写入初始名并连接 `text_changed -> on_text_change`；`on_text_change` 经 `GraphwarPlayerConfig::set_name` 写盘 `user://player.config`（`re/scaffold/player_config_file.rs` 的 `GodotPlayerConfigFile` 走 `FileAccess`），`draw` 绘制三张真实 `Texture2D` 图层。
 - **独立回退模式**：找不到 `GraphwarRootNode` 时保留旧行为（自建本地 `PlayerNameLineEdit`、纯色贴图、不写盘），供 `client/tools/draw_classes_check.gd` 单独实例化验收。
 - **档位**：观测（宿主借用链、写盘路径）；回退模式为我方自建，不属于原版行为。
 

@@ -217,7 +217,7 @@ def source(client=None):
         methods = dict(click=callbacks[5], message=callbacks[7],
                        clear=site(ctrl+"clear_state"), frame=process)
         texture = "godot_core::gen::classes::texture_2d::re_export::Texture2D"
-        calls = dict(get=site("TextureHandle>>::get_chat_texture"),
+        calls = dict(get=site("::GraphwarTextureLoader>::get_chat_texture"),
                      clone=site(f"<godot_core::obj::raw_gd::RawGd<{texture}> as core::clone::Clone>::clone"),
                      icon=site(f"::Button>::set_button_icon::<&godot_core::obj::gd::Gd<{texture}>>"),
                      clear=site("::RichTextLabel>::clear"), visible=site("::CanvasItem>::set_visible"),

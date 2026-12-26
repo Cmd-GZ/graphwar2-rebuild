@@ -30,7 +30,7 @@ use crate::{
     graphwar_root_node::GraphwarRootNode,
     graphwar_soldier_manager::SoldierTable,
     graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager},
-    graphwar_texture_loader::GodotTextureLoader,
+    graphwar_texture_loader::GraphwarTextureLoader,
     graphwar_turn_manager::GraphwarTurnManager,
 };
 #[cfg(feature = "gdext-bindings")]
@@ -1603,7 +1603,7 @@ impl GraphwarSetupControl {
     /// Missing ranks and ranks without a loaded icon share the empty texture.
     pub fn update_rank(
         client: &GraphwarGameClient,
-        loader: &GodotTextureLoader,
+        loader: &GraphwarTextureLoader,
         player_id: u32,
         row: &Gd<Control>,
     ) {
@@ -1615,16 +1615,14 @@ impl GraphwarSetupControl {
         let texture = ranks
             .get_rank(player_id)
             .and_then(|rank| loader.get_rank_texture(rank))
-            .or_else(|| loader.get_empty_texture());
-        if let Some(texture) = texture {
-            icon.call("set_texture", &[texture.to_variant()]);
-        }
+            .unwrap_or_else(|| loader.get_empty_texture());
+        icon.call("set_texture", &[texture.to_variant()]);
     }
 
     /// Each slot keeps its previous textures until the new graphics are available.
     pub fn update_soldiers(
         client: &GraphwarGameClient,
-        loader: &GodotTextureLoader,
+        loader: &GraphwarTextureLoader,
         player_id: u32,
         row: &Gd<Control>,
     ) {
@@ -1763,7 +1761,7 @@ impl GraphwarSetupControl {
     }
 
     /// Clear the displayed history without discarding messages or player rows.
-    pub fn clear_state(&mut self, loader: &GodotTextureLoader) {
+    pub fn clear_state(&mut self, loader: &GraphwarTextureLoader) {
         if let Some(chat_box) = self.chat_box.as_mut() {
             chat_box.clear();
         }
@@ -2245,9 +2243,8 @@ impl IControl for GraphwarSetupControl {
                     let locked = state.borrow().lock;
                     if locked != self.prev_locked {
                         self.prev_locked = locked;
-                        if let Some(tex) = loader.get_lock_option_texture(locked) {
-                            btn.set_button_icon(&tex);
-                        }
+                        let tex = loader.get_lock_option_texture(locked);
+                        btn.set_button_icon(&tex);
                     }
                 }
             }

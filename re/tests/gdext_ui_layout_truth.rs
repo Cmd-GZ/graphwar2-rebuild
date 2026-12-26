@@ -143,7 +143,7 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ),
     ("selected_level", "Option<String>", None),
     ("level_manager", "GraphwarLevelManager", None),
-    ("texture_loader", "Rc<RefCell<GodotTextureLoader>>", None),
+    ("texture_loader", "Rc<RefCell<GraphwarTextureLoader>>", None),
     ("player_config", "Rc<RefCell<GraphwarPlayerConfig>>", None),
     (
         "video_writer",
@@ -576,7 +576,7 @@ mod gdext_layout_truth {
         // `0x52235b..0x5223f7`:
         // - `refresh_tick: Option<u32>` (8 B)
         // - `weak_self: Weak<RefCell<Self>>` (8 B)
-        // - `texture_loader: Rc<RefCell<GodotTextureLoader>>` (8 B)
+        // - `texture_loader: Rc<RefCell<GraphwarTextureLoader>>` (8 B)
         // - 7 `Gd<Node/Label/RichTextLabel/Button>` handles (`7 * (16 + extra)`)
         // - 5 1-byte state flags (`5 B` + `3 B` natural tail alignment = `8 B`)
         // Total = `144 + 7 * extra` (144 B release / 200 B debug), identical in default and `player-build`.

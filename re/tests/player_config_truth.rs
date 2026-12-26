@@ -250,7 +250,7 @@ fn root_init_and_backend_keep_the_same_profile() {
     use gw2_rebuild::graphwar_campaign_control::LEVEL_INFO;
     use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
     use gw2_rebuild::graphwar_root_node::{user_args_from, Args, RootControlState};
-    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
+    use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
     use serde_json::{json, Value};
     use std::{cell::RefCell, rc::Rc};
 
@@ -288,7 +288,7 @@ fn root_init_and_backend_keep_the_same_profile() {
         let levels = GraphwarLevelManager::new();
         let found = LEVEL_INFO.iter().filter(|l| levels.get_level_data(l.key).is_some()).count();
         assert_eq!(json!(found), row["levels"]);
-        assert_eq!(json!(GraphwarTextureLoader::paths().loaded_count()), row["textures"]);
+        assert_eq!(json!(TextureCatalog::paths().loaded_count()), row["textures"]);
         let root = RootControlState::new();
         assert!(root.clear_media_message_at.is_none());
         assert_eq!(json!([

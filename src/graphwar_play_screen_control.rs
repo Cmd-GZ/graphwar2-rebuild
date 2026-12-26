@@ -26,7 +26,6 @@ pub const PLAYER_INFO_SIGNAL: &str = "player_info_event";
 
 /// Display mode key for the function history toggle button texture table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(u8)]
 pub enum ViewFunctionMode {
     Recent = 0,
     All = 1,
@@ -1753,7 +1752,7 @@ use {
     crate::graphwar_backend::GraphwarBackend,
     crate::graphwar_game_client::GraphwarGameClient,
     crate::graphwar_nodes::GraphwarNodes,
-    crate::graphwar_texture_loader::GodotTextureLoader,
+    crate::graphwar_texture_loader::GraphwarTextureLoader,
     crate::weak_caller::WeakCaller,
     godot::classes::{Button, Control, Label, Node, RichTextLabel},
     godot::prelude::{Color, Gd, ToGodot, Variant},
@@ -1767,7 +1766,7 @@ use {
 pub struct GraphwarPlayScreenControl {
     refresh_tick: Option<u32>,
     weak_self: Weak<RefCell<Self>>,
-    texture_loader: Rc<RefCell<GodotTextureLoader>>,
+    texture_loader: Rc<RefCell<GraphwarTextureLoader>>,
     root_node: Gd<Node>,
     timer_label: Gd<Label>,
     view_functions_label: Gd<RichTextLabel>,
@@ -1820,7 +1819,7 @@ impl GraphwarPlayScreenControl {
     pub fn new(
         root_node: Gd<Node>,
         backend: Rc<RefCell<GraphwarBackend>>,
-        texture_loader: Rc<RefCell<GodotTextureLoader>>,
+        texture_loader: Rc<RefCell<GraphwarTextureLoader>>,
     ) -> Rc<RefCell<Self>> {
         let mut view_functions_label = GraphwarNodes::get_node_by_name::<RichTextLabel>(
             root_node.clone(),
@@ -2027,9 +2026,9 @@ impl GraphwarPlayScreenControl {
             GraphwarNodes::get_node_by_name_rec::<Control>(container.clone().upcast(), "SkinIcon")
                 .unwrap();
         container.set_visible(true);
-        if let Some(texture) = self.texture_loader.borrow().get_empty_set_texture() {
-            skin.call(ICON_SET_TEXTURE, &[texture.to_variant()]);
-        }
+        let loader = self.texture_loader.borrow();
+        let texture = loader.get_empty_set_texture();
+        skin.call(ICON_SET_TEXTURE, &[texture.to_variant()]);
     }
 
     /// Update the four sections in order. Each one reads its own inputs.
@@ -2146,10 +2145,8 @@ impl GraphwarPlayScreenControl {
                 PlayPauseIcon::Pause => loader.get_pause_option_texture(),
             }
         };
-        if let Some(tex) = target {
-            if self.play_pause_button.get_button_icon() != Some(tex.clone()) {
-                self.play_pause_button.set_button_icon(&tex);
-            }
+        if self.play_pause_button.get_button_icon() != Some(target.clone()) {
+            self.play_pause_button.set_button_icon(&target);
         }
     }
 
@@ -2295,7 +2292,7 @@ impl GraphwarPlayScreenControl {
             (
                 "texture_loader",
                 offset_of!(Self, texture_loader),
-                size_of::<Rc<RefCell<GodotTextureLoader>>>(),
+                size_of::<Rc<RefCell<GraphwarTextureLoader>>>(),
             ),
             (
                 "root_node",

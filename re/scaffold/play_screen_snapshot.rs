@@ -50,15 +50,9 @@ impl GraphwarPlayScreenControl {
             (loader.get_pause_option_texture(), loader.get_play_option_texture())
         };
         let cur_id = self.play_pause_button.get_button_icon()?.instance_id();
-        if play_tex
-            .as_ref()
-            .is_some_and(|tex| tex.instance_id() == cur_id)
-        {
+        if play_tex.instance_id() == cur_id {
             Some(PlayPauseIcon::Play)
-        } else if pause_tex
-            .as_ref()
-            .is_some_and(|tex| tex.instance_id() == cur_id)
-        {
+        } else if pause_tex.instance_id() == cur_id {
             Some(PlayPauseIcon::Pause)
         } else {
             None

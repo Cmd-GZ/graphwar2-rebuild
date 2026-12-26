@@ -300,6 +300,16 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(compare_thread_ledgers(oe_tex, re_tex_ok)["diffs"], [])
         self.assertEqual(len(compare_thread_ledgers(oe_tex, [re_tex_ok[1], re_tex_ok[0]])["diffs"]), 2)
 
+    def test_string_catalog_is_offline_and_texture_handles_are_live(self):
+        catalog = reb_ev(0, "HashMap<AxisMode, String> @ <TextureCatalog<_>>::load_with::<<TextureCatalog>::paths>")
+        expected = orig_ev(0, "0x4c91cd", "GraphwarTextureLoader::new")
+        live = reb_ev(1, "HashMap<AxisMode, gd::Gd<gd::Texture2D>> @ <GraphwarTextureLoader>::new")
+        result = compare_main_ledger([expected], [catalog, live])
+        self.assertEqual(result["dev_diag_count"], 1)
+        self.assertEqual(result["diffs"], [])
+        self.assertTrue(compare_main_ledger([expected], [catalog])["diffs"])
+        self.assertTrue(compare_main_ledger([expected], [live, live])["diffs"])
+
     def test_regex_map_type_prefix_precedence(self):
         ev = reb_ev(
             0,

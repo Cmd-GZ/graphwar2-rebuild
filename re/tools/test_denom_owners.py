@@ -85,7 +85,7 @@ impl<T: Fn() -> Option<Vec<u8>>> api::Factory<Vec<T>> for Widget<Gd<T>, Slot>
         self.assertEqual(filename, "src/graphwar_texture_loader.rs")
         source = (check_status.ROOT.parent / filename).read_text().splitlines()
         self.assertIn("fn new(", source[int(line) - 1])
-        self.assertIn("impl GraphwarTextureLoader<Gd<Texture2D>", source[int(line) - 2])
+        self.assertEqual(source[int(line) - 2], "impl GraphwarTextureLoader {")
 
     def test_dont_guess(self):
         for source in [

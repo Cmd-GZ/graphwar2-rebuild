@@ -4500,7 +4500,7 @@ cargo test --release --offline -p gw2-re --no-default-features --features player
 〔观测〕Wave N 在四条零文件重叠轨道（`5473e365`、`05e4e714`、`c1b77f47`、`b44644d6`）及本集成提交中完成核心控制器/后端全量零差布局收敛、`AppMode::Replay` `EndingGame` 原版门控修复、三大全新实机双端真值套件与全工作区零告警收口：
 
 1. **`GraphwarBackend`（`608 B`）与全部 9 项非 GDExtension 控制器零差布局（`45/45` 核心对象 `0 B` 差）与 `player-build` 依赖再收口（`24 -> 19`）**：
-   - **后端与控制器零字节差**：`GraphwarBackend` 去除死字段 `client_addr`（`-24 B`），在 64 位 Linux/Android release 下收敛至原版精确 **`608 B`**（`0x260`，Windows `616 B`，`RcBox = 0x278`，原版 Linux `0x3a2938` / Android `0x39a2f8`）；同步将 `GraphwarRootNode` 持有的其余 9 项非 GDExtension 控制器全部收敛至原版精确 `0 B` release 差：`LiveCampaignControl` **`16 B`**（`0x10`，`0x3a3e51`）、`LiveLobbyControl` **`96 B`**（`0x60`，`0x3ef990->0x523c37`）、`GraphwarPlayerScreenControl` **`32 B`**（`0x20`，`0x4f8799`，以离线安全可空 `RawNode` 替代 `Option<Gd<Node>>`）、`LiveReplayScreenControl` **`160 B`**（`0xa0`，`0x4c6b40->0x523427`，消除双重装箱与外包装，并在 `not(player-build)` 下为 `REPLAY_DIAG` 旁路补齐 `Drop` 即时清理）、`GodotAudioControl` **`216 B`**（`0xd8`，`0x4bf550->0x5238da`）、`GodotTextureLoader` **`672 B`**（`0x2a0`，`0x3a29ce`，6 枚直接图标槽改用 `#[repr(transparent)] TextureHandle(RawTexture)`）、`ButtonManager<Gd<GraphwarButton>>` **`40 B`**（`0x28`，`0x3a374b`）、`FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>` **`64 B`**（`0x40`，`0x3f02d4`）及 `GraphwarLogger` **`160 B`**（`0xa0`，`0x3a281a`）。至此 **12 项 GDExtension 类 + 10 项根节点非 GDExt 控制器（`LivePlayScreenControl` + 上述 9 项）+ `GraphwarBackend` + 22 项客户端管理器 = 45/45 核心运行期对象全部达到 `0 B` release 字节差**（另有 `GraphwarVideoWriter` `5,376 B`、3 项服务端/录制容器管理器与 9 项核心会话/引擎基础设施类型亦保持 `0 B` 差），均固化于 [non_gdext_controller_layout_truth.rs](../tests/non_gdext_controller_layout_truth.rs) 与 [manager_layout_truth.rs](../tests/manager_layout_truth.rs)。`LiveGameClient` 亦同步收缩为 **`48 B`**（7 字段，零 `#[cfg]` 字段，默认与 `player-build` 一致）。
+   - **后端与控制器零字节差**：`GraphwarBackend` 去除死字段 `client_addr`（`-24 B`），在 64 位 Linux/Android release 下收敛至原版精确 **`608 B`**（`0x260`，Windows `616 B`，`RcBox = 0x278`，原版 Linux `0x3a2938` / Android `0x39a2f8`）；同步将 `GraphwarRootNode` 持有的其余 9 项非 GDExtension 控制器全部收敛至原版精确 `0 B` release 差：`LiveCampaignControl` **`16 B`**（`0x10`，`0x3a3e51`）、`LiveLobbyControl` **`96 B`**（`0x60`，`0x3ef990->0x523c37`）、`GraphwarPlayerScreenControl` **`32 B`**（`0x20`，`0x4f8799`，以离线安全可空 `RawNode` 替代 `Option<Gd<Node>>`）、`LiveReplayScreenControl` **`160 B`**（`0xa0`，`0x4c6b40->0x523427`，消除双重装箱与外包装，并在 `not(player-build)` 下为 `REPLAY_DIAG` 旁路补齐 `Drop` 即时清理）、`GodotAudioControl` **`216 B`**（`0xd8`，`0x4bf550->0x5238da`）、`GodotTextureLoader` **`672 B`**（`0x2a0`，`0x3a29ce`，当时的六个直接图标槽采用 `TextureHandle(RawTexture)`，后续见[§258](#258-贴图的键值与释放顺序)）、`ButtonManager<Gd<GraphwarButton>>` **`40 B`**（`0x28`，`0x3a374b`）、`FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>` **`64 B`**（`0x40`，`0x3f02d4`）及 `GraphwarLogger` **`160 B`**（`0xa0`，`0x3a281a`）。至此 **12 项 GDExtension 类 + 10 项根节点非 GDExt 控制器（`LivePlayScreenControl` + 上述 9 项）+ `GraphwarBackend` + 22 项客户端管理器 = 45/45 核心运行期对象全部达到 `0 B` release 字节差**（另有 `GraphwarVideoWriter` `5,376 B`、3 项服务端/录制容器管理器与 9 项核心会话/引擎基础设施类型亦保持 `0 B` 差），均固化于 [non_gdext_controller_layout_truth.rs](../tests/non_gdext_controller_layout_truth.rs) 与 [manager_layout_truth.rs](../tests/manager_layout_truth.rs)。`LiveGameClient` 亦同步收缩为 **`48 B`**（7 字段，零 `#[cfg]` 字段，默认与 `player-build` 一致）。
    - **脚手架消解与 `player-build` 隔离收口**：删除 `re/scaffold/player_screen_host.rs` 与 `re/scaffold/replay_screen.rs`（逻辑并入对应原版模块 `src/graphwar_player_screen_control.rs` 与 `src/graphwar_replay_control.rs`），将 `windows_math.rs`（Linux `player-build` 改用内联 `f64` 封装与 `elf_math`）、`plane_events.rs` 与 `receive_probe.rs` 迁出 Linux `player-build` 编译单元；[check_player_build_isolation.py](../tools/check_player_build_isolation.py) 上限收紧至 `MAX_LINUX_SCAFFOLD_COUNT = 19`（`dep-info` 从 `63 -> 24 -> 19`），本轮 release `player-build` `.so`（sha256 `8537db72c148dc3bcc853225c9ff48c14bdd72cbfceb2d39e3481369a039918f`）`nm -D` 保持精确 2 项原版导出（`['__cxa_thread_atexit_impl', 'gdext_rust_init']`，`0` 项 `gw2_*`）。
 2. **Linux 2.0.60 `0x3a6f50` `AppMode::Replay` `EndingGame` 弹窗抑制修复**：
    - 新建实机回放对拍工具 [dual_end_replay_truth.py](../tools/dual_end_replay_truth.py) 在首跑 CP 4（`tick=7246`，`EndingGame`）捕获真实行为差异：原版 Linux 2.0.60 在 `0x3a6f50..0x3a6f5e -> 0x3a8a09`（`movzbl 0x1704(%rbx),%eax; dec %al; cmp $0x2,%al; jae 0x3a8a09`）仅对 `AppMode::Campaign(1) | AppMode::Multiplayer(2)` 调用 `update_end_game_pop_up`（`0x3da130`）并弹出 `EndGamePopUp`，而在 `AppMode::Replay(4)` 下保持隐藏（`popup_visible=False`）。
@@ -5602,7 +5602,7 @@ cargo build --frozen --release -p gw2-rebuild --lib --no-default-features --feat
 
 〔观测〕[Linux 原版隔离执行](../tools/play_subscription_oracle.py)检查 4 种键组合乘两张表各 4 种占用情况。空表跳过散列，非空表用控件字段的地址查表。实机场景中，每种层级有 3 轮查询，键对依次为 `(0,1)`、`(1,0)`、`(0,1)`。原版在散列入口读引用，开发库与带符号的玩家库在对应类型的取图函数读引用，字段偏移由各自的 DWARF 给出。
 
-〔观测〕`b3be98fd` 在正常层级的六个键值均正确，却全部来自临时变量。此前同名 `GraphwarTextureLoader::new` 构造的是离线路径表，运行时另有 `GodotTextureLoader` 包装类型。修订后同名构造入口用于真实纹理，离线取路径用 `GraphwarTextureLoader::paths()`。`GodotTextureLoader` 只保留为特化的类型别名。按钮直接按面板枚举字段、布尔字段的引用查表。两种层级每组 20 处记录分别对上，原有 14 处之外新增 6 个查表参数。发行版的 12 张表与 6 个直接槽位仍占 672 字节。〔推断〕函数显示状态的字段类型采用与表键一致的两值枚举。直接地址与散列类型支持这一判断，单看大小不能恢复原始声明。
+〔观测〕`b3be98fd` 在正常层级的六个键值均正确，却全部来自临时变量。此前同名 `GraphwarTextureLoader::new` 构造的是离线路径表，运行时另有 `GodotTextureLoader` 包装类型。该次修订把同名构造入口用于真实纹理，保留了离线路径表和类型别名。[§258](#258-贴图的键值与释放顺序)进一步分离二者。按钮直接按面板枚举字段、布尔字段的引用查表。两种层级每组 20 处记录分别对上，原有 14 处之外新增 6 个查表参数。发行版的 12 张表与 6 个直接槽位仍占 672 字节。〔推断〕函数显示状态的字段类型采用与表键一致的两值枚举。直接地址与散列类型支持这一判断，单看大小不能恢复原始声明。
 
 〔观测〕复算还发现 `function_coverage.py` 只去了一层泛型，曾把 `GraphwarTextureLoader<Gd<Texture2D>, TextureHandle>` 的方法归到最后一个类型实参。对修订后的 `src/`、`re/scaffold/`、`re/tests/` 和 `re/examples/` 逐文件比较两版扫描器，只有 `new` 和 `field_layout` 的归属变化。原版分母和计数不变。新增反例要求嵌套泛型及带返回值的泛型约束均不能冒充外层类型，保留同一组中多个归属的人工复核。
 
@@ -7573,7 +7573,7 @@ done
 
 〔观测〕21 个实际键和 7 个异常键分别配三种屏幕表、两种关卡表，共 168 组。两端都查弹窗 224 次、查关卡 56 次、显示 56 次。另 6 组在两次查询间换表，仅第二次命中新表的 2 组显示。比较了命令分配、上一键释放、根字段内容及控件操作。复原端仍通过 `RootControlState` 传递命令状态，核对只覆盖查表、显示和返回时的根字段，未证明其间每条指令的存放位置相同。
 
-〔观测〕[填充探针](../tools/campaign_join.py)比较原版命令分支和玩家库对应方法。两端用真实关卡表，替代 Godot 控件和贴图边界。标题、说明、坐标轴、函数、轮次、时间各转换和查找一次。逐个移除控件，原版在 `src/graphwar_root_node.rs` 的 824、827、830、835、840、845 行进入 `unwrap_failed`。玩家库在同一查找处停止，未比较展开后的行为或源码行号。每个图标从取引用、设图到解引用，加载器的只读借用计数始终为 1。
+〔观测〕[填充探针](../tools/campaign_join.py)比较原版命令分支和玩家库对应方法。两端用真实关卡表，替代 Godot 控件和贴图边界。标题、说明、坐标轴、函数、轮次、时间各转换和查找一次。逐个移除控件，原版在 `src/graphwar_root_node.rs` 的 824、827、830、835、840、845 行进入 `unwrap_failed`。玩家库在同一查找处停止，未比较展开后的行为或源码行号。每个图标从取引用、设图到解引用，加载器的只读借用计数始终为 1。优化器固定说明框名字时，探针核对长度和两段常量。保留名字参数时逐次核对 `LevelDescriptionEdit` 的长度与内容。
 
 | 条件 | 时间按钮操作 |
 |---|---|
@@ -7868,7 +7868,7 @@ unshare --user --map-root-user --net bash -ec '
 
 〔观测〕Linux 2.0.60 的 `0x4bf090 / 0x4bf340 / 0x4bf480` 依次对应特效、士兵和实体移除回调。以士兵为例，`0x4bf36e` 检查父节点的 `clone`，`0x4bf382` 复制 MP3。`EffectAudioData::new` 在 `0x4bedc3` 再次检查父节点复制，之后才创建播放器、挂到父节点、指定音源、写增益并释放局部 MP3 引用。队列扩容检查在构造之后。Mac Intel 和 ARM64 分别在 `0xda000 / 0x99cd4` 保留 `Vec<EffectAudioData>::retain`，闭包来自 `GraphwarAudioControl::process_effect_audio`。
 
-〔观测〕[队列探针](../tools/audio_oneshot.py)在 Linux 原件和复原玩家库各执行 38 步，含 16 次音效构造、9 次状态通知和 13 帧处理。引擎调用与扩容合计各 198 个观察点。`b835bbe0` 只有 164 个，16 个一次性播放器和 1 个轨迹播放器各少两次父节点复制。旧库的清理闭包在 `retain_mut` 内。
+〔观测〕[队列探针](../tools/audio_oneshot.py)在 Linux 原件和复原玩家库各执行 38 步，含 16 次音效构造、9 次状态通知和 13 帧处理。引擎调用与扩容合计各 198 个观察点。`b835bbe0` 只有 164 个，16 个一次性播放器和 1 个轨迹播放器各少两次父节点复制。旧库的清理闭包在 `retain_mut` 内。若复原库内联 `set_stream`，探针在参数打包处核对方法槽、`AudioStreamPlayer` 类名、方法名、接收对象和音源。
 
 〔逐位〕每步比较队列容量、顺序、每项的 16 字节模拟句柄、4 字节开始刻、1 字节启动标志以及增益位型，跳过尾部填充。旧库也符合这些字段。〔观测〕同帧先响的轨迹不会占用一次性队列的启动机会。暂停、双静音、回拨、启动后未播放和句柄失效样本见脚本。帧内时钟与锁见[§203](#203-音频帧的时钟和锁)。
 
@@ -7914,4 +7914,45 @@ for probe in audio_oneshot audio_humm; do
 done
 "$P" -B re/tools/audio_control_oracle.py --check
 "$P" -B re/tools/audio_start_oracle.py --check
+```
+
+## 258. 贴图的键值与释放顺序
+
+### 258.1 表内的键与送入散列器的字节
+
+〔观测〕按[构造顺序](#97-房间模板和贴图加载器)取得同一批贴图，并不能确定销毁顺序。[键探针](../tools/texture_hash_keys.py)分别调用 Linux 和 macOS 两个架构中的 `RandomState::hash_one`，记录底层 `write` 的输入。用三个种子，六种枚举加布尔和段位编号，共 129 组。枚举在表中占 1 字节，散列时传 8 字节。布尔值传 1 字节，段位编号传 4 字节。
+
+〔逐位〕`a7222a20` 在 `AxisMode`、`FunctionMode`、`TimeMode`、`ViewFunctionMode`、`ChatTextures` 上只传 1 字节，51 组的返回值随之改变。去掉五个 `repr(u8)` 后，复原 Linux 玩家库的 129 组输入和返回值均与三份原件一致。`TurnMode` 原先已经一致。〔推断〕原作者具体用了何种声明仍无直接证据。
+
+〔逐位〕[构造与释放探针](../tools/texture_storage.py)执行 Linux `0x4c9190` 和复原库的 `new`。对每个种子分别让所有 `unreference` 返回假或真，执行最后一个强引用的 `drop_slow`（原版 `0x526d80`）。每次比较 355 次散列写入、12 张表的容量与控制字节、113 个表项、6 个直接句柄和 119 个释放位置。下表以第一次取用的 `k0` 区分种子，`k1` 为 45678。中列实验只在旧库送进散列器前补齐五类键，保留同一份构造和析构代码。
+
+| 初始 `k0` | 旧库释放位置不同 | 旧库仅补宽度 | 复原库 |
+|---|---:|---:|---:|
+| 12345 | 15 | 0 | 0 |
+| `u64::MAX` | 12 | 0 | 0 |
+| `0x3210fedcba987654` | 9 | 0 | 0 |
+
+〔观测〕[四端桶位对照](../tools/texture_buckets.py)中，Mac Intel 与 Linux 相同，Mac ARM64 与 Android 相同。第三组中两种架构的帽子表在桶 24、25、28、31 处不同。Mac 两端插入第 85 个资源 `mad_hair` 前，32 个控制字节相同，散列结果均为 `0x1d2725a87b7ec607`。Intel 在 `0x10a34e` 按 16 字节扫描，从 7、23 开始，落在 24。ARM64 在 `0xaae38 / 0xaaf0c` 按 8 字节扫描，从 7、15、31 开始，落在 31。各端的 119 个键值和句柄仍相符。〔未知〕其他种子下的桶位分布。
+
+### 258.2 加载失败与查表失败
+
+〔观测〕Linux `0x4b1c80` 进入 `0x40be90`，用 `Texture2D` 类型提示加载。逐个让 119 个位置返回空资源或转型失败，两组都停在 `0x4b1f05` 前的 panic 调用，位置为 `save_load.rs:35:42`。错误类型的原句柄先释放。实验用模拟引擎返回值，未执行栈展开，无法据此断言真实引擎遇到损坏文件时的最终画面或退出方式。
+
+〔观测〕旧库用空提示。令路径不存在、加载返回空、转型失败三种情况分别覆盖 119 个位置并关闭所有备用路径，旧库 357 次都带着剩余 118 个句柄返回。复原库现直接持有六个 `Gd<Texture2D>`，在这些输入上均于相应路径停止。保留复原工程的本地资源回退，逐类在五处提供 `ctex / png / webp / svg` 之一，60 次构造均补齐全部句柄。离线的可空记录只在[离线贴图表](../scaffold/texture_catalog.rs)使用。
+
+〔观测〕构造后查询已有表时，Windows 2.0.60 的 [17 个取图方法](../tools/windows_resource_check.py)共检查 295 次。11 个查询允许返回空。聊天图标查不到时走 `unwrap_failed`，其余 5 个方法直接返回所选句柄。按键对应关系见[§191](#191-纹理构造函数与按钮查表参数)。
+
+〔观测〕Godot 4.7.2 的原路径 `res://axis_option_0.svg` 在游戏里可用 `Texture2D` 读取，直接读 `res://assets/axis_option_0.ctex` 时该提示返回空，`CompressedTexture2D` 成功。编辑器扫描时还可能缺少源 SVG。复原端仅对直接读取的 CTEX 使用具体类型。原素材两次导入、142 条路径及一个别名的图像散列和缓存关系复测见[§190](#190-贴图路径与缓存对象)。另在独立目录用 `extract_assets.py --fill-missing` 生成替代资源，两次导入并启动玩家版。两个根节点逐次创建、释放时，原素材和替代素材均为每份 119 个引用、118 个不同对象，均在释放后归零。此处只比较替代资源的计数。
+
+在仓库根运行。`D` 是未剥符号的 Linux 玩家客户端副本，`OLD` 指向 `a7222a20` 的同配置库。没有旧库时可以省略 `--previous`。最后两项在仅回环网络中运行。
+
+```bash
+P=.reference/venv/bin/python
+for f in texture_hash_keys texture_storage; do
+  "$P" -B re/tools/$f.py --check --player "$D/libgw2_rebuild.so" --previous "$OLD"
+done
+"$P" -B re/tools/texture_buckets.py --check
+"$P" -B re/tools/windows_resource_check.py --check
+"$P" -B re/tools/texture_paths_scene.py --check --client "$D" --reimport
+"$P" -B re/tools/resource_scene.py --check --client "$D"
 ```

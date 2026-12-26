@@ -52,6 +52,8 @@ python3 re/tools/extract_assets.py --check
 
 〔观测〕149 条 SVG 路径中 7 条属于插件，其余 142 条由 `client/` 下的文本 `.svg.import` 映射到 `res://assets/` 下的本地 `.ctex`。构建时从根目录和 `skins/`、`faces/`、`hats/`、`ranks/` 一起暂存。定位一个图标时可先查原始路径，例如 `res://skins/yellow.svg`。若直接读 `res://assets/skins/yellow.ctex`，即使解码相同，Godot 也可能返回另一个对象。两轮导入、缓存和解码的复测见[验证 §190](06-verification.md#190-贴图路径与缓存对象)。
 
+〔观测〕逻辑 SVG 路径使用 `Texture2D` 类型提示。编辑器在找不到源 SVG 时可直接加载本地 CTEX，此时使用 `CompressedTexture2D`。类型提示、缺失资源和表内释放顺序的复测见[验证 §258](06-verification.md#258-贴图的键值与释放顺序)。
+
 ---
 
 ## 2. 音频资源清单与完整性验证

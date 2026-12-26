@@ -161,7 +161,7 @@ def source(client=None):
                      clone=find(f"<godot_core::obj::raw_gd::RawGd<{texture}> as core::clone::Clone>::clone"),
                      write=find(f"::Button>::set_button_icon::<&godot_core::obj::gd::Gd<{texture}>>"))
         for i, key in enumerate(("axis", "function", "turn", "time")):
-            calls[f"key{i}"] = find(f"TextureHandle>>::get_{key}_mode_texture")
+            calls[f"key{i}"] = find(f"::GraphwarTextureLoader>::get_{key}_mode_texture")
     return "const {library,tick,layout,methods,managers,calls,original} = " + json.dumps(
         dict(library=library, tick=tick, layout=layout, methods=methods, managers=managers,
              calls=calls, original=client is None)) + ";\n" + TRACE

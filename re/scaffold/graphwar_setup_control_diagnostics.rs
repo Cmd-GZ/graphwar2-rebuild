@@ -456,7 +456,7 @@ impl GraphwarSetupControl {
 
     fn live_root_handles(
         &self,
-    ) -> Option<(Rc<RefCell<GraphwarBackend>>, Rc<RefCell<GodotTextureLoader>>)> {
+    ) -> Option<(Rc<RefCell<GraphwarBackend>>, Rc<RefCell<GraphwarTextureLoader>>)> {
         let root = self.live_root()?;
         let root = root.bind();
         Some((root.get_graphwar_backend(), root.get_texture_loader()))
@@ -504,7 +504,7 @@ impl GraphwarSetupControl {
     pub(crate) fn on_chat_button_pressed_live(
         &mut self,
         slot: setup::ChatButtonSlot,
-        texture_loader: &RefCell<GodotTextureLoader>,
+        texture_loader: &RefCell<GraphwarTextureLoader>,
     ) {
         let new_open = self.chat_icon_state.toggled_open();
         let next_state = self.chat_icon_state.toggled_state();
@@ -526,7 +526,7 @@ impl GraphwarSetupControl {
         &mut self,
         sender_connection_id: u32,
         message: String,
-        texture_loader: &RefCell<GodotTextureLoader>,
+        texture_loader: &RefCell<GraphwarTextureLoader>,
     ) {
         self.chat_messages.push(setup::ChatMessageEntry {
             sender_connection_id,

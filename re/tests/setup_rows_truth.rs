@@ -6,7 +6,7 @@ use gw2_rebuild::{
     graphwar_game_client::live_runtime::LiveGameClient,
     graphwar_setup_control::{resolve_rank_icon, soldier_slot_visibility, Team},
     graphwar_team_manager::GraphwarTeam,
-    graphwar_texture_loader::{GraphwarTextureLoader, FACES, HATS, SKINS},
+    graphwar_texture_loader::{TextureCatalog, FACES, HATS, SKINS},
 };
 use serde::Deserialize;
 
@@ -29,7 +29,7 @@ struct Frame {
 #[test]
 fn delayed_player_fields_match_the_original_setup_pass() {
     let mut client = LiveGameClient::from_replay(Vec::new(), None, Default::default());
-    let loader = GraphwarTextureLoader::paths();
+    let loader = TextureCatalog::paths();
     let trace = include_str!("../fixtures/setup_rows_truth.jsonl");
     for (i, text) in trace.lines().enumerate() {
         let mut frame: Frame = serde_json::from_str(text).unwrap();

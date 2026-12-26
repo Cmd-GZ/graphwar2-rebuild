@@ -21,7 +21,7 @@ use godot::{
 #[cfg(feature = "gdext-bindings")]
 use crate::{
     graphwar_button::GraphwarButton, graphwar_nodes::GraphwarNodes,
-    graphwar_texture_loader::GodotTextureLoader,
+    graphwar_texture_loader::GraphwarTextureLoader,
 };
 
 use crate::graphwar_game_recorder::EventInfo;
@@ -313,13 +313,13 @@ impl GraphwarReplayScreenControl {
     }
 
     /// Populate one row per frame.
-    pub fn process(&mut self, texture_loader: &GodotTextureLoader) {
+    pub fn process(&mut self, texture_loader: &GraphwarTextureLoader) {
         if let Some(file_name) = self.pending_replays.pop_front() {
             self.update_replay_list(texture_loader, file_name);
         }
     }
 
-    fn update_replay_list(&mut self, textures: &GodotTextureLoader, file_name: String) {
+    fn update_replay_list(&mut self, textures: &GraphwarTextureLoader, file_name: String) {
         #[cfg(not(feature = "player-build"))]
         let (directory, path_tx) = self.diag_paths();
         let info = ReplayEntryInfo::with_defaults(file_name.clone());

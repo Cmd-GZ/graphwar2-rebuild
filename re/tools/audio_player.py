@@ -86,7 +86,74 @@ class AudioMachine(Machine):
                 lambda u: node_arg(self, u, builder=True),
             )
         self.bind("::AudioStreamGenerator as ", "::__godot_default", lambda u: Audio.handle(self, u))
-        self.bind("::AudioStreamPlayer>::set_stream::<", "::AudioStreamGenerator>>", lambda _: 0)
+        self.on_mp3 = lambda player, stream: None
+        self.bind_streams()
+
+    def bind_streams(self):
+        """Observe set_stream either at its wrapper or at its typed ptrcall."""
+
+        def emit(kind, player, handle):
+            if kind == "AudioStreamMp3":
+                self.on_mp3(player, handle)
+            else:
+                eq((kind, handle), ("AudioStreamGenerator", 44))
+
+        setters = "::AudioStreamPlayer>::set_stream::<"
+        inlined = []
+        for kind in ("AudioStreamGenerator", "AudioStreamMp3"):
+            suffix = f"::{kind}>>"
+            if any(setters in n and n.endswith(suffix) for _, n in self.symbols):
+                self.bind(
+                    setters,
+                    suffix,
+                    lambda u, k=kind: emit(k, self.rq(u.reg_read(DI)), self.rq(u.reg_read(SI))),
+                )
+            else:
+                inlined.append(kind)
+        if not inlined:
+            return
+
+        # Preserve the wrapper's player and stream arguments through CowArg.
+        bind = self.pick("single_threaded::BindingStorage>::storage::BINDING")
+        table = self.alloc(0x11410)
+        word(self, bind + 0x12A0, table)
+        self.wr(bind + 0x12E8, b"\1")
+        word(self, table + 0x8F70, 0x5E75)
+        self.hook(self.pick("single_threaded::BindingStorage>::ensure_main_thread"), lambda _: 0)
+        self.bind("::AudioStreamPlayer>", "::__validated_obj", lambda u: self.rq(u.reg_read(DI)))
+        pending = []
+
+        def convert(u, kind):
+            out = u.reg_read(DI)
+            handle = self.rd(u.reg_read(SI), 16)
+            eq(pending, [])
+            pending.append((kind, handle))
+            self.wr(out, struct.pack("<Q", 1) + handle)
+            return out
+
+        def send(u):
+            arg, ctx = u.reg_read(DI), u.reg_read(SI)
+            call, slot, receiver = struct.unpack("<3Q", self.rd(ctx, 24))
+            eq(self.rq(slot), 0x5E75)
+            for offset, label in ((8, b"AudioStreamPlayer"), (24, b"set_stream")):
+                address, n = struct.unpack("<2Q", self.rd(call + offset, 16))
+                eq(n, len(label))
+                eq(self.rd(address, n), label)
+            kind, handle = pending.pop()
+            eq(self.rd(arg, 24), struct.pack("<Q", 1) + handle)
+            emit(kind, self.rq(receiver), self.rq(arg + 8))
+
+        for kind in inlined:
+            self.bind(
+                f"::{kind}> as godot_core::meta::args::as_arg::AsArg<",
+                ">::into_arg",
+                lambda u, k=kind: convert(u, k),
+            )
+        self.bind(
+            "::AudioStream>>>,) as godot_core::meta::param_tuple::OutParamTuple>::with_type_pointers",
+            ", ()>",
+            send,
+        )
 
     def one_audio(self, fragment, suffix):
         hits = {pc for pc, name in self.symbols if fragment in name and name.endswith(suffix)}

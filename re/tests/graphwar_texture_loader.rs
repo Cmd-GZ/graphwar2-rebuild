@@ -3,6 +3,53 @@
 
 use gw2_rebuild::graphwar_texture_loader::*;
 
+// Compare the bytes fed to SipHash independently of the table's random seed.
+#[test]
+fn texture_key_hash_bytes_match_the_constructor() {
+    use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use gw2_rebuild::graphwar_play_screen_control::ViewFunctionMode;
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+    use std::hash::{Hash, Hasher};
+
+    #[derive(Default)]
+    struct Bytes(Vec<u8>);
+
+    impl Hasher for Bytes {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+        fn finish(&self) -> u64 {
+            unreachable!()
+        }
+    }
+
+    fn input(key: impl Hash) -> Vec<u8> {
+        let mut bytes = Bytes::default();
+        key.hash(&mut bytes);
+        bytes.0
+    }
+
+    fn modes<T: Hash>(keys: &[T]) {
+        assert_eq!(std::mem::size_of::<T>(), 1);
+        for (i, key) in keys.iter().enumerate() {
+            assert_eq!(input(key), i.to_ne_bytes());
+        }
+    }
+
+    modes(&AxisMode::ALL);
+    modes(&FunctionMode::ALL);
+    modes(&TurnMode::ALL);
+    modes(&TimeMode::ALL);
+    modes(&[ViewFunctionMode::Recent, ViewFunctionMode::All]);
+    modes(&ChatTextures::ALL);
+    for key in [true, false] {
+        assert_eq!(input(key), [key as u8]);
+    }
+    for rank in 0..RANKS.len() as u32 {
+        assert_eq!(input(rank), rank.to_ne_bytes());
+    }
+}
+
 #[test]
 fn three_maps_are_thirty_bytes_apart() {
     assert_eq!(SKIN_MAP_OFFSET, 0x150);
@@ -32,7 +79,7 @@ fn three_tables_have_the_rodata_counts() {
     assert_eq!(UI_ICONS.len(), 28);
 
     // 三个 getter 各自查自己的表。
-    let t = GraphwarTextureLoader::paths();
+    let t = TextureCatalog::paths();
     assert_eq!(t.skin.len(), SKINS.len());
     assert_eq!(t.face.len(), FACES.len());
     assert_eq!(t.hat.len(), HATS.len());
@@ -49,7 +96,7 @@ fn name_maps_to_path() {
     assert_eq!(path_of(TextureKind::Face, "no_face"), "res://faces/no_face.svg");
     assert_eq!(path_of(TextureKind::Hat, "crown"), "res://hats/crown.svg");
 
-    let t = GraphwarTextureLoader::paths();
+    let t = TextureCatalog::paths();
     // 靶子的皮肤就叫 target（`docs/123` §2.1 的 SkinGraphics="target"）。
     assert_eq!(t.get_skin_texture("target").unwrap(), "res://skins/target.svg");
     assert_eq!(t.get_hat_texture("no_hat").unwrap(), "res://hats/no_hat.svg");
@@ -70,7 +117,7 @@ fn no_hat_has_two_paths_in_the_binary() {
 
 #[test]
 fn miss_returns_none_no_fallback() {
-    let t = GraphwarTextureLoader::paths();
+    let t = TextureCatalog::paths();
     // 未命中直接 None（`0x40c068` 写 0），兜底在调用方（entity_drawer）。
     assert!(t.get_skin_texture("no_such_skin").is_none());
     assert!(t.get_face_texture("no_face").is_none() == false);
@@ -94,7 +141,7 @@ fn every_load_reaches_the_original_field_and_key() {
     assert_eq!(rows.next().unwrap()["scenes"], json!([TEAM1_ENTRY_SCENE_PATH, TEAM2_ENTRY_SCENE_PATH]));
     let textures: Vec<_> = rows.collect();
     let mut loads = 0;
-    let t = GraphwarTextureLoader::load_with(|path| {
+    let t = TextureCatalog::load_with(|path| {
         let tag = loads;
         assert_eq!(textures[tag]["path"], path);
         loads += 1;
@@ -139,7 +186,7 @@ fn every_load_reaches_the_original_field_and_key() {
 
 #[test]
 fn partial_asset_tree_keeps_the_independent_rank_fallback() {
-    let loader = GraphwarTextureLoader::load_with(|path| (path == NO_HAT_TYPO_PATH).then_some(42));
+    let loader = TextureCatalog::load_with(|path| (path == NO_HAT_TYPO_PATH).then_some(42));
     assert_eq!(loader.loaded_count(), 1);
     assert_eq!(loader.empty, Some(42));
     assert_eq!(loader.empty_set, None);
@@ -150,6 +197,6 @@ fn partial_asset_tree_keeps_the_independent_rank_fallback() {
 #[test]
 #[should_panic]
 fn windows_chat_lookup_unwraps_a_missing_key() {
-    let empty = GraphwarTextureLoader::<String>::default();
+    let empty = TextureCatalog::<String>::default();
     empty.get_chat_texture(ChatTextures::ClosedNoUnread);
 }

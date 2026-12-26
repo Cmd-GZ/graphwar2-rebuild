@@ -44,7 +44,7 @@ use gw2_rebuild::graphwar_setup_control::{
     SetupSignalSource, Team, DEFERRED_FORCE_TITLE_UPDATE, READY_SIGNAL_WIRINGS,
 };
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
-use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
+use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use gw2_rebuild::time_probe::{TimeProbe, PRINT_THRESHOLD_SECS};
@@ -259,7 +259,7 @@ fn entity_drawer_init_matches_linux_unicorn_truth() {
             tick_handler.set_elapsed_time(Duration::ZERO);
             tick_handler.sync_to_now();
             tick_handler.set_tick(42);
-            let textures = GraphwarTextureLoader::paths();
+            let textures = TextureCatalog::paths();
 
             soldiers.add_soldier(101, 1);
             names.set_name(1, "InitCheck".into());

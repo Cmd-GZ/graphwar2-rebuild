@@ -71,9 +71,9 @@ def screen_hash(m, entry):
     return targets.pop()
 
 
-def check_description(m, addr):
-    # The optimizer has specialized away the name argument. Check the
-    # length and both literals in the actual TextEdit lookup.
+def specialized_description(m, addr):
+    # Some players specialize away the name. Check both chunks when present,
+    # otherwise require the full &str at every TextEdit call below.
     chunks = []
     length_ok = False
     for ins in function_insns(m, addr):
@@ -85,10 +85,13 @@ def check_description(m, addr):
         arg = ins.operands[1]
         if arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP:
             chunks.append(m.rd(ins.address + ins.size + arg.mem.disp, 16))
+    if not chunks and not length_ok:
+        return False
     check(
         length_ok and len(chunks) == 2 and chunks[0] + chunks[1][:4] == NAMES[1].encode(),
         ("description lookup", hex(addr), chunks),
     )
+    return True
 
 
 class Popup(CampaignGuest):
@@ -165,7 +168,7 @@ class Popup(CampaignGuest):
         node = gen + "node::re_export::Node"
         lookup = "::GraphwarNodes>::get_node_by_name_rec::<" + gen
         desc = m.pick(lookup + "text_edit::re_export::TextEdit>")
-        check_description(m, desc)
+        self.specialized = specialized_description(m, desc)
         self.hook(desc, self.description)
         for item in (
             group,
@@ -268,6 +271,9 @@ class Popup(CampaignGuest):
         self.lookup(u, NAMES.index(self.plain(u, CX, R8)))
 
     def description(self, u):
+        if not self.orig and not self.specialized:
+            check(u.reg_read(R8) == len(NAMES[1]))
+            check(self.plain(u, CX, R8) == NAMES[1])
         self.lookup(u, 1)
 
     def lookup(self, u, i):

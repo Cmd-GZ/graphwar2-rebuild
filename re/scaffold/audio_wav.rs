@@ -71,7 +71,7 @@ impl GraphwarAudioControl {
             (
                 "loader",
                 offset_of!(Self, loader),
-                size_of::<Rc<RefCell<GodotTextureLoader>>>(),
+                size_of::<Rc<RefCell<GraphwarTextureLoader>>>(),
             ),
             (
                 "humm_players",

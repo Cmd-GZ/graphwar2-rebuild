@@ -46,7 +46,7 @@ use crate::{
     graphwar_replay_player::ReplayInjectTarget,
     graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL},
     graphwar_setup_control::GraphwarSetupControl,
-    graphwar_texture_loader::{GodotTextureLoader, GraphwarTextureLoader},
+    graphwar_texture_loader::GraphwarTextureLoader,
     graphwar_tick_handler::GraphwarTickHandler,
 };
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
@@ -1511,7 +1511,7 @@ impl GameStateTransitionHost for GraphwarRootNode {
 /// Populates `JoinLevelPopUp` labels, mode icons, and optional turn-limit text for `level_key`.
 fn populate_join_level_popup_nodes(
     screens: &mut ScreenMap,
-    texture_loader: &Rc<RefCell<GodotTextureLoader>>,
+    texture_loader: &Rc<RefCell<GraphwarTextureLoader>>,
     level_manager: &GraphwarLevelManager,
     level_key: &str,
 ) -> bool {
@@ -2300,7 +2300,7 @@ pub struct GraphwarRootNode {
     level_manager: GraphwarLevelManager,
 
     /// Shared texture loader handle initialized in `init`.
-    texture_loader: Rc<RefCell<GodotTextureLoader>>,
+    texture_loader: Rc<RefCell<GraphwarTextureLoader>>,
 
     /// Shared player configuration handle (`user://player.config`) initialized in `init`.
     player_config: Rc<RefCell<GraphwarPlayerConfig>>,
@@ -2353,7 +2353,7 @@ impl GraphwarRootNode {
         false
     }
 
-    pub fn get_texture_loader(&self) -> Rc<RefCell<GodotTextureLoader>> {
+    pub fn get_texture_loader(&self) -> Rc<RefCell<GraphwarTextureLoader>> {
         Rc::clone(&self.texture_loader)
     }
 
@@ -2380,7 +2380,7 @@ impl GraphwarRootNode {
     }
 
     /// Returns a shared handle to the root texture loader.
-    pub fn texture_loader(&self) -> Rc<RefCell<GodotTextureLoader>> {
+    pub fn texture_loader(&self) -> Rc<RefCell<GraphwarTextureLoader>> {
         self.get_texture_loader()
     }
 

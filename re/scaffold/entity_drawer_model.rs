@@ -140,7 +140,7 @@ pub struct EntityProcessContext<'a> {
     pub colors: &'a crate::graphwar_color_manager::GraphwarColorManager,
     pub soldiers: &'a crate::graphwar_soldier_manager::SoldierTable,
     pub tick_handler: &'a crate::graphwar_tick_handler::GraphwarTickHandler,
-    pub textures: &'a crate::graphwar_texture_loader::GraphwarTextureLoader,
+    pub textures: &'a crate::graphwar_texture_loader::TextureCatalog,
 }
 
 /// Live manager context passed to [`EntityDrawerCore::draw_live`].

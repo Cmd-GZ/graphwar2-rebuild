@@ -558,7 +558,7 @@ mod live {
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_nodes::GraphwarNodes;
     use crate::graphwar_root_node::GraphwarRootNode;
-    use crate::graphwar_texture_loader::GodotTextureLoader;
+    use crate::graphwar_texture_loader::GraphwarTextureLoader;
     use godot::classes::control::MouseFilter;
     use godot::classes::{Button, Control, HBoxContainer, Node, Texture2D, VBoxContainer};
     use godot::prelude::*;
@@ -566,14 +566,14 @@ mod live {
     /// Ephemeral Godot scene-tree adapter constructed around a borrowed [`GraphwarPlayerScreenControl`].
     pub(crate) struct GodotPlayerScreenHost {
         node: Gd<Node>,
-        loader: Option<Rc<RefCell<GodotTextureLoader>>>,
+        loader: Option<Rc<RefCell<GraphwarTextureLoader>>>,
         file: GodotPlayerConfigFile,
     }
 
     impl GodotPlayerScreenHost {
         pub(crate) fn new(
             ctrl: &GraphwarPlayerScreenControl,
-            loader: Option<Rc<RefCell<GodotTextureLoader>>>,
+            loader: Option<Rc<RefCell<GraphwarTextureLoader>>>,
         ) -> Self {
             Self {
                 node: ctrl.node().expect("mounted player screen"),

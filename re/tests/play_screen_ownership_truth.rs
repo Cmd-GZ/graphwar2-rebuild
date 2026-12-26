@@ -51,7 +51,7 @@ use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_replay_player::ReplayInjectTarget;
 use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
-use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
+use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager;
 
@@ -303,7 +303,7 @@ impl PlayScreenProcessHost for SnapshotProcessHarness {
 }
 
 struct RecordingEndGameHarness {
-    loader: GraphwarTextureLoader<String>,
+    loader: TextureCatalog<String>,
     nodes: Vec<String>,
     textures: Vec<String>,
     labels: BTreeMap<String, String>,
@@ -322,7 +322,7 @@ impl RecordingEndGameHarness {
     fn from_backend(backend: &GraphwarBackend) -> Option<Self> {
         let data = extract_backend_endgame_data(backend)?;
         Some(Self {
-            loader: GraphwarTextureLoader::paths(),
+            loader: TextureCatalog::paths(),
             nodes: Vec::new(),
             textures: Vec::new(),
             labels: BTreeMap::new(),
@@ -701,12 +701,12 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
     use godot::classes::Node;
     use godot::obj::Gd;
     use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
-    use gw2_rebuild::graphwar_texture_loader::GodotTextureLoader;
+    use gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader;
 
     let _mount: fn(
         Gd<Node>,
         Rc<RefCell<GraphwarBackend>>,
-        Rc<RefCell<GodotTextureLoader>>,
+        Rc<RefCell<GraphwarTextureLoader>>,
     ) -> Rc<RefCell<GraphwarPlayScreenControl>> = GraphwarPlayScreenControl::new;
     let _process_live: fn(&mut GraphwarPlayScreenControl, &GraphwarBackend) =
         GraphwarPlayScreenControl::process;
@@ -1744,7 +1744,7 @@ fn end_game_popup_preserves_non_ascending_host_candidate_order_without_sorting()
     // 1. Fixed non-ascending winning-player sequence: controller must preserve caller's exact
     //    input order while skipping non-winning-team and unteamed players.
     let mut host = RecordingEndGameHarness {
-        loader: GraphwarTextureLoader::paths(),
+        loader: TextureCatalog::paths(),
         nodes: Vec::new(),
         textures: Vec::new(),
         labels: BTreeMap::new(),
