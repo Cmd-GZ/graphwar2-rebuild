@@ -44,7 +44,7 @@ pub const RECEIVER_OFFSET: usize = 0x10;
 /// Byte offset of `Base<VBoxContainer>` inside `GraphwarLanVBox`.
 pub const BASE_OFFSET: usize = 0x20;
 
-/// Byte offset of the cached row `HashMap<SocketAddr, Gd<Node>>` inside `GraphwarLanVBox`.
+/// Byte offset of the cached row `HashMap<SocketAddr, Gd<Control>>` inside `GraphwarLanVBox`.
 pub const ROWS_OFFSET: usize = 0x38;
 
 /// Byte offset of `show_global` inside `GraphwarLanVBox`.
@@ -56,7 +56,7 @@ pub const INSTANCE_SIZE: usize = 0x70;
 /// Initial value of `show_global` (`false` selects the local LAN tab).
 pub const DEFAULT_SHOW_GLOBAL: bool = false;
 
-/// Byte stride of each `(SocketAddr, Gd<Node>)` bucket in the row cache.
+/// Byte stride of each `(SocketAddr, Gd<Control>)` bucket in the row cache.
 pub const ROW_BUCKET_BYTES: usize = 48;
 
 /// Byte stride of each bucket in the LAN broadcaster room table.
@@ -158,7 +158,11 @@ where
             RowAction::Create
         });
     }
-    let mut stale: Vec<SocketAddr> = rows.keys().filter(|a| !order.contains(a)).copied().collect();
+    let mut stale: Vec<SocketAddr> = rows
+        .keys()
+        .filter(|a| !order.contains(a))
+        .copied()
+        .collect();
     // Sort `stale` only for deterministic removal order in pure tests; display order uses `order`.
     stale.sort_unstable();
     FramePlan {
@@ -603,10 +607,7 @@ use {
     crate::graphwar_button::GraphwarButton,
     crate::graphwar_nodes::GraphwarNodes,
     crate::graphwar_root_node::GraphwarRootNode,
-    crate::graphwar_texture_loader::GodotTextureLoader,
-    godot::classes::{
-        Button, IVBoxContainer, Label, Node, PackedScene, ResourceLoader, VBoxContainer,
-    },
+    godot::classes::{Button, Control, IVBoxContainer, Label, Node, PackedScene, VBoxContainer},
     godot::prelude::*,
     std::{cell::RefCell, rc::Rc},
 };
@@ -620,7 +621,7 @@ pub struct GraphwarLanVBox {
     sender: Sender<SocketAddr>,
     receiver: Receiver<SocketAddr>,
     base: Base<VBoxContainer>,
-    rows: HashMap<SocketAddr, Gd<Node>>,
+    rows: HashMap<SocketAddr, Gd<Control>>,
     #[cfg_attr(not(feature = "player-build"), var(get = get_show_global, set = set_show_global))]
     show_global: bool,
 }
@@ -642,28 +643,24 @@ impl IVBoxContainer for GraphwarLanVBox {
     fn process(&mut self, _delta: f64) {
         // Deliver every queued join address even if the room list has already been hidden.
         while let Ok(addr) = self.receiver.try_recv() {
-            if let Some(mut root) = self.root_node() {
-                root.bind_mut().process_join_button_pressed(addr);
-            }
+            let mut root = self.root_node().unwrap();
+            root.bind_mut().process_join_button_pressed(addr);
         }
         if !self.base().is_visible_in_tree() {
             return;
         }
-        let Some(root) = self.root_node() else { return };
-        let (backend, textures) = {
-            let node = root.bind();
-            (node.get_graphwar_backend(), node.get_texture_loader())
-        };
+        let root = self.root_node().unwrap();
+        let backend = root.bind().get_graphwar_backend();
         let directory = backend.borrow();
         if self.show_global {
             // Skip row retention if the broker handler is not currently active.
             if let Some(broker) = &directory.broker {
-                self.update_game_list(broker.get_all_games(), &backend, &textures);
+                self.update_game_list(broker.get_all_games(), root.clone());
                 self.retain_rooms(|addr| broker.get_game_info(addr).is_some());
             }
         } else if let Some(lan) = &directory.lan_broadcaster {
             // LAN iteration strips receive timestamps while keeping the sender address as the row key.
-            self.update_game_list(lan.get_all_games(), &backend, &textures);
+            self.update_game_list(lan.get_all_games(), root.clone());
             self.retain_rooms(|addr| lan.get_game_info(addr).is_some());
         }
     }
@@ -692,9 +689,7 @@ impl GraphwarLanVBox {
     }
 
     pub fn clear_live_rows(&mut self) {
-        for (_, mut row) in self.rows.drain() {
-            row.queue_free();
-        }
+        self.retain_rooms(|_| false);
     }
 
     pub(crate) fn retain_rooms(&mut self, present: impl Fn(&SocketAddr) -> bool) {
@@ -702,38 +697,33 @@ impl GraphwarLanVBox {
             if present(addr) {
                 true
             } else {
-                row.queue_free();
+                row.clone().queue_free();
                 false
             }
         });
     }
 
     /// Instantiates missing room rows, wires `JoinButton` callbacks, and refreshes row labels and icons.
-    pub(crate) fn update_game_list<'a, I>(
-        &mut self,
-        games: I,
-        backend: &Rc<RefCell<GraphwarBackend>>,
-        textures: &Rc<RefCell<GodotTextureLoader>>,
-    ) where
+    pub(crate) fn update_game_list<'a, I>(&mut self, games: I, root: Gd<GraphwarRootNode>)
+    where
         I: Iterator<Item = (&'a SocketAddr, &'a GameInfo)>,
     {
         use GraphwarNodes as Nodes;
+
+        let textures = root.bind().get_texture_loader();
         for (&addr, info) in games {
             let mut owner = self.base().clone();
             let sender = self.sender.clone();
             let row = self.rows.entry(addr).or_insert_with(|| {
-                let scene = ResourceLoader::singleton()
-                    .load(ROW_SCENE)
-                    .unwrap()
-                    .cast::<PackedScene>();
-                let row = scene.instantiate().unwrap();
-                owner.add_child(&row);
+                let scene = load::<PackedScene>(ROW_SCENE);
+                let row = scene.instantiate_as::<Control>();
+                owner.add_child(&row.clone().upcast::<Node>());
                 let mut join = Nodes::get_child_node_by_name::<GraphwarButton>(
-                    row.clone(),
+                    row.clone().upcast(),
                     ROW_NODE_NAMES[0].0,
                 )
                 .unwrap();
-                let backend = backend.clone();
+                let backend = root.bind().get_graphwar_backend().clone();
                 join.bind_mut().add_pressed_callback(Box::new(move |_| {
                     // Resolve the live room address at click time and release the borrow before sending.
                     let target = Self::get_join_address(&backend, &addr);
@@ -743,9 +733,11 @@ impl GraphwarLanVBox {
                 }));
                 row
             });
-            let mut join =
-                Nodes::get_child_node_by_name::<GraphwarButton>(row.clone(), ROW_NODE_NAMES[0].0)
-                    .unwrap();
+            let mut join = Nodes::get_child_node_by_name::<GraphwarButton>(
+                row.clone().upcast(),
+                ROW_NODE_NAMES[0].0,
+            )
+            .unwrap();
             join.set_disabled(info.locked);
             // Exposed for headless inspection scripts; join callbacks always re-query the directory.
             #[cfg(not(feature = "player-build"))]
@@ -753,26 +745,40 @@ impl GraphwarLanVBox {
                 "room_address",
                 &GString::from(info.address.to_string().as_str()).to_variant(),
             );
-            Nodes::get_node_by_name_rec::<Label>(row.clone(), ROW_NODE_NAMES[1].0)
+            Nodes::get_node_by_name_rec::<Label>(row.clone().upcast(), ROW_NODE_NAMES[1].0)
                 .unwrap()
                 .set_text(&GString::from(info.room_name.as_str()));
-            Nodes::get_node_by_name_rec::<Label>(row.clone(), ROW_NODE_NAMES[2].0)
+            Nodes::get_node_by_name_rec::<Label>(row.clone().upcast(), ROW_NODE_NAMES[2].0)
                 .unwrap()
                 .set_text(&GString::from(
                     format_player_count(info.current_player_count).as_str(),
                 ));
-            let textures = textures.borrow();
-            for (name, icon) in ROW_NODE_NAMES[3..].iter().zip([
-                textures.get_axis_mode_texture(&info.axis_mode),
-                textures.get_function_mode_texture(&info.function_mode),
-                textures.get_turn_mode_texture(&info.turn_mode),
-                textures.get_time_mode_texture(&info.time_mode),
-            ]) {
-                let mut button =
-                    Nodes::get_node_by_name_rec::<Button>(row.clone(), name.0).unwrap();
-                if let Some(texture) = icon {
-                    button.set_button_icon(&texture);
-                }
+            let mut axis =
+                Nodes::get_node_by_name_rec::<Button>(row.clone().upcast(), ROW_NODE_NAMES[3].0)
+                    .unwrap();
+            if let Some(icon) = textures.borrow().get_axis_mode_texture(&info.axis_mode) {
+                axis.set_button_icon(&icon);
+            }
+            let mut function =
+                Nodes::get_node_by_name_rec::<Button>(row.clone().upcast(), ROW_NODE_NAMES[4].0)
+                    .unwrap();
+            if let Some(icon) = textures
+                .borrow()
+                .get_function_mode_texture(&info.function_mode)
+            {
+                function.set_button_icon(&icon);
+            }
+            let mut turn =
+                Nodes::get_node_by_name_rec::<Button>(row.clone().upcast(), ROW_NODE_NAMES[5].0)
+                    .unwrap();
+            if let Some(icon) = textures.borrow().get_turn_mode_texture(&info.turn_mode) {
+                turn.set_button_icon(&icon);
+            }
+            let mut time =
+                Nodes::get_node_by_name_rec::<Button>(row.clone().upcast(), ROW_NODE_NAMES[6].0)
+                    .unwrap();
+            if let Some(icon) = textures.borrow().get_time_mode_texture(&info.time_mode) {
+                time.set_button_icon(&icon);
             }
         }
     }

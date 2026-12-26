@@ -1472,7 +1472,7 @@ cargo test --offline --test function_manager_truth --test evolutionator_truth --
 | Linux `0x3f0090 / 0x3f0070`，Android `0x42443c / 0x424468` | 按钮订阅表从 +56 开始，+72 为长度。保留旧回调。构造结束强计数为 1，弱计数含隐含引用为 4。回调执行时为 2 和 5，独占借用字为 -1 |
 | Local `0x3ef5f0 / 0x4237e0`，Global `0x3ef7c0 / 0x423ae0` | 两端都先写本地按钮，再写全球按钮，最后借用列表。Local 在 `0x3ef67b / 0x423880` 写 0，Global 在 `0x3ef84b / 0x423bc0` 写 1 |
 
-〔逐位〕`fixtures/lobby_control_truth.jsonl` 从两种初值各执行构造和 7 次点击，共 16 步。两个平台用相同桶位，逐次比较按钮值、来源和行释放轨迹。来源变化后才移除旧行。保持来源时即使重复点击也没有释放调用。模拟强计数归零、仅余两条按钮弱引用时，再调两个闭包都没有引擎操作。〔观测〕复原端使用实际 `LanVBoxCore`，比较释放集合时按输入编号排序，避开随机散列种子。真实销毁控制器后测试按钮仍能执行原有订阅。
+〔逐位〕`fixtures/lobby_control_truth.jsonl` 从两种初值各执行构造和 7 次点击，共 16 步。两个平台用相同桶位，逐次比较按钮值、来源和行释放轨迹。来源变化后才移除旧行。保持来源时即使重复点击也没有释放调用。模拟强计数归零、仅余两条按钮弱引用时，再调两个闭包都没有引擎操作。〔观测〕离线测试用 `LanVBoxCore`，按输入编号排序比较释放集合。该测试无法证明场景中的行类型、逐次删除时点和控制器销毁顺序。真实控制器机器码的独立检查见 [§256](#256-大厅按钮订阅与房间行更新)。
 
 〔观测〕开发版和 Linux、Windows x64 发布版（Wine）在本地目录与 Broker 上运行 `global_broker_check.gd`。重复点击 Global 保留行实例。通过探针直接改列表来源，控制器同步读取新值，旧行本帧进入释放队列，切回 Global 后新建行。〔推断〕复原端把查找入参表示为 `Gd<Node>`。`show_global` 可写属性是自建测试入口，未计作原版属性。缺节点时复原端允许测试场景跳过挂载。
 
@@ -7810,4 +7810,50 @@ unshare --user --map-root-user --net bash -ec '
   P=.reference/venv/bin/python
   "$P" -B re/tools/bot_opening_scene.py --check --ending-only
   "$P" -B re/tools/bot_opening_scene.py --check --ending-only --wire-only --client .gw2-build/client'
+```
+
+## 256. 大厅按钮订阅与房间行更新
+
+### 256.1 构造和最后一个强引用
+
+〔观测〕[构造探针](../tools/lobby_owner.py)执行 Linux 2.0.60 的 `0x3ef990` 和复原玩家库入口。先找 `ShowLocalButton`、`ShowGlobalButton`、`GraphwarLanVBox`，再循环构造控制器。逐个取走节点时，原版分别在 `src/graphwar_lobby_control.rs` 的 28:122、29:124、30:110 到达 `unwrap_failed`，未继续查找或分配控制器。`82e4ec4a` 三例都返回空。
+
+〔观测〕两个按钮分别先独占绑定（`0x3efb86/0x3efc89`），再分配闭包（`0x3efbcb/0x3efcc9`），追加订阅后归还借用。旧库先装箱再绑定。macOS 两个架构有具名的 `GraphwarLobbyControl`、`Rc<RefCell<…>>` 循环构造、按钮和列表绑定。句柄布局与 §55 相符。复原端改用具体的 `Gd<Node>`、两个 `Gd<GraphwarButton>` 和 `Gd<GraphwarLanVBox>`。无引擎的模拟按钮留在测试支持代码中。
+
+〔观测〕两种原始来源、两种回调表容量、三者的六种销毁排列，每个 Linux 库 24 次构造与销毁。控制器仍在时共 112 次点击，最后一个强引用消失后 32 次。后者均未触发按钮或列表操作。两个按钮的弱引用允许控制器值析构，最后一条弱引用释放后才归还 120 字节分配。〔推断〕构造器在正常路径直接返回 `Rc`。〔未知〕原始返回类型是否还有包装，凭必需节点缺失时的失败分支无法单独判定。
+
+### 256.2 换页时每一行的归属
+
+〔观测〕[列表切换](../tools/lobby_tabs.py)追踪原版 Linux、Android ARM64 与复原 Linux 玩家库。macOS 两个切片各自给出 `HashMap<SocketAddr, Gd<Control>>` 的具名 `retain` 或内联路径。来源变化时先改标志，再逐行复制句柄、请求 `queue_free`，调用返回后才移除行。Local 路径的两个动作在 Linux `0x44412e/0x44416c`，Android `0x423928/0x423958`。
+
+〔观测〕每端 56 例、172 次释放请求，比较选中态、借用、表长、占用槽和删除标记。例中有两行时，两个释放入口分别看到 2 行、1 行。`82e4ec4a` 的 `drain` 让两次入口都看到 0 行，16 个非空换页样本均有差异。重复选择同一来源时不清空。
+
+### 256.3 逐帧更新和缺失控件
+
+〔观测〕[逐帧探针](../tools/vbox_update.py)执行 `0x4f90b0`。LAN 和 Global 各跑创建、复用、换键、处理器缺席、空目录清除、保持空目录六帧。每个 Linux 库对照 12 帧，原版与修订版各 464 个观察点一致，旧库 338 个。计数涵盖选定的引擎方法、通道发送者数、行数、后端和纹理加载器的强引用与借用变化。
+
+- 先通过根节点取得后端。仅在所选处理器存在时另借根节点取纹理加载器，空目录也会取。处理器缺席时保留旧行。
+- 新键用 `load::<PackedScene>` 和 `instantiate_as::<Control>`。加入子节点后先查加入按钮，再通过根节点取后端并绑定回调。降低场景引用后插表，第二次查同一按钮才设置禁用位。复用同键只做后一次查找，订阅数保持 1。
+- 四个模式各自依次找按钮、借用加载器、取图、写图、放下纹理和借用。最后放下加载器再清理过期行。单独移除四种图片时，缺失项不写图，其他三个仍更新。
+- 逐个移除必需控件，两个目录分支各八次。加入按钮的两次查找在原源码 90、110 行失败，两项文字在 113、116 行，四个模式按钮分别在 122、127、132、137 行。第一次失败时行尚未插入，另七次均已入表。
+- 缺失根节点时，排队的加入地址先于可见性判断触发 `0x4fbe55`（167:141），可见列表的常规刷新触发 `0x4fbf7d`（172:137）。旧库均跳过。另核对行按钮的两种闭包入口。`0x4f027b` 调用发送后经 `0x4f0280` 直接返回，`0x50012b` 发送后立刻释放捕获值。两处均未解包发送结果。
+
+〔未知〕引擎替身未执行整棵节点树的实际回收和异常展开，原始字段名、缓存行将来的复用顺序及可见影响未定。正常路径另在仅回环网络中用真实 Godot 运行 LAN、模拟目录、手动和列表加入。参见[客户端 §104](16-client.md#104-房间列表与加入时序)。
+
+复跑按 §246 构建保留符号的 Linux 玩家库。三个机器码脚本都接受 `--previous`，可另传 `82e4ec4a` 的玩家库复验旧行为。
+
+```bash
+P=.reference/venv/bin/python
+D=.gw2-build/client
+for name in lobby_owner lobby_tabs vbox_update; do
+  "$P" -B "re/tools/$name.py" --check --player "$D/libgw2_rebuild.so"
+done
+"$P" -B re/tools/lobby_tabs.py --check --mac
+unshare --user --map-root-user --net bash -ec '
+  ip link set lo up
+  P=.reference/venv/bin/python
+  D=.gw2-build/client
+  "$P" -B re/tools/lan_output_scene.py --check --player --client "$D"
+  "$P" -B re/tools/broker_scene.py --check --client "$D"
+  "$P" -B re/tools/join_scene.py --check --client "$D"'
 ```

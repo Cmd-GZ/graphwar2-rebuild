@@ -18,7 +18,6 @@ use gw2_rebuild::graphwar_lan_vbox::{
     format_player_count, LanVBox, LanVBoxCore, RoomRowView, RoomSnapshot, RowId,
     Source,
 };
-use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_replay_control::{
     extract_replay_entry_info, format_replay_timestamp, ReplayScreenHarness, LoadedGame,
@@ -175,9 +174,9 @@ fn lan_vbox_set_room_source_clears_only_when_source_changes() {
 }
 
 #[test]
-fn lobby_control_toggles_buttons_in_order_and_propagates_set_room_source() {
+fn lobby_harness_toggles_buttons_in_order_and_propagates_set_room_source() {
     let scene = Scene::default();
-    let lobby = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    let lobby = scene.bind_tabs();
     let local = [
         json!(["ShowLocalButton", 1]),
         json!(["ShowGlobalButton", 0]),

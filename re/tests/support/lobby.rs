@@ -1,15 +1,14 @@
 //! Godot call recorder backed by the real LanVBoxCore and button subscriptions.
+use gw2_rebuild::weak_caller::WeakCaller;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
 
 use gw2_rebuild::events::GameInfo;
 use gw2_rebuild::graphwar_lan_vbox::{LanVBoxCore, LanVBoxHost, RoomRowView, RoomSnapshot, RowId};
-use gw2_rebuild::graphwar_lobby_control::{
-    LobbyControlHost, NODE_LAN_VBOX, NODE_SHOW_GLOBAL, NODE_SHOW_LOCAL,
-};
+use gw2_rebuild::graphwar_lobby_control::{NODE_LAN_VBOX, NODE_SHOW_GLOBAL, NODE_SHOW_LOCAL};
 use serde_json::{json, Value};
 
 #[derive(Default)]
@@ -143,11 +142,56 @@ impl Scene {
     }
 }
 
-impl LobbyControlHost for Scene {
-    type Button = (Self, usize);
-    type List = Self;
+/// Engine-free trace driver. Check real node and button lifetimes with lobby_owner.py.
+pub struct RecordingLobby {
+    owner: Weak<RefCell<Self>>,
+    local: (Scene, usize),
+    global: (Scene, usize),
+    list: Scene,
+}
 
-    fn find_button(&self, name: &str) -> Option<Self::Button> {
+impl RecordingLobby {
+    fn activate(&mut self, global: bool) {
+        Scene::set_pressed(&mut self.local, !global);
+        Scene::set_pressed(&mut self.global, global);
+        self.list.set_room_source(global);
+    }
+
+    pub fn show_global(&self) -> bool {
+        self.lan_vbox().show_global()
+    }
+
+    pub fn lan_vbox(&self) -> Scene {
+        self.list.clone()
+    }
+}
+
+impl Scene {
+    pub fn bind_tabs(&self) -> Rc<RefCell<RecordingLobby>> {
+        let local = self.find_button(NODE_SHOW_LOCAL).unwrap();
+        let global = self.find_button(NODE_SHOW_GLOBAL).unwrap();
+        let list = self.find_list(NODE_LAN_VBOX).unwrap();
+        let owner = Rc::new_cyclic(|weak| {
+            RefCell::new(RecordingLobby {
+                owner: weak.clone(),
+                local,
+                global,
+                list,
+            })
+        });
+        let actions: [fn(&mut RecordingLobby); 2] = [|r| r.activate(false), |r| r.activate(true)];
+        for (index, action) in actions.into_iter().enumerate() {
+            let weak = owner.borrow().owner.clone();
+            self.objects.borrow_mut().registered.push(index);
+            self.buttons[index].borrow_mut().push(Box::new(move |_| {
+                WeakCaller::call_0(weak.clone(), action);
+            }));
+        }
+        owner.borrow_mut().activate(false);
+        owner
+    }
+
+    fn find_button(&self, name: &str) -> Option<(Self, usize)> {
         self.objects.borrow_mut().lookups.push(name.to_owned());
         Some((
             self.clone(),
@@ -160,19 +204,14 @@ impl LobbyControlHost for Scene {
         (name == NODE_LAN_VBOX).then(|| self.clone())
     }
 
-    fn register((scene, index): &mut Self::Button, callback: Box<dyn FnMut(&str)>) {
-        scene.objects.borrow_mut().registered.push(*index);
-        scene.buttons[*index].borrow_mut().push(callback);
-    }
-
-    fn set_pressed((scene, index): &mut Self::Button, pressed: bool) {
+    fn set_pressed((scene, index): &mut (Self, usize), pressed: bool) {
         let mut objects = scene.objects.borrow_mut();
         objects.pressed[*index] = pressed;
         objects.calls.push(json!([BUTTONS[*index], pressed as u8]));
     }
 
-    fn set_room_source(scene: &mut Self, global: bool) {
-        let mut objects = scene.objects.borrow_mut();
+    pub fn set_room_source(&mut self, global: bool) {
+        let mut objects = self.objects.borrow_mut();
         let Objects {
             list, host, calls, ..
         } = &mut *objects;
@@ -197,7 +236,7 @@ impl LobbyControlHost for Scene {
         );
     }
 
-    fn show_global(scene: &Self) -> bool {
-        scene.objects.borrow().list.show_global()
+    pub fn show_global(&self) -> bool {
+        self.objects.borrow().list.show_global()
     }
 }

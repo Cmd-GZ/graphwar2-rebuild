@@ -123,7 +123,7 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ),
     (
         "lobby_control",
-        "Option<Rc<RefCell<LiveLobbyControl>>>",
+        "Option<Rc<RefCell<GraphwarLobbyControl>>>",
         None,
     ),
     (

@@ -2,7 +2,7 @@
 //! `GraphwarRootNode` (excluding `PlayScreenState` / `GraphwarPlayScreenControl`,
 //! which is pinned in `gdext_ui_layout_truth.rs`):
 //! 1. `GraphwarCampaignControl`
-//! 2. `GraphwarLobbyControl` / `LiveLobbyControl`
+//! 2. `GraphwarLobbyControl`
 //! 3. `GraphwarPlayerScreenControl`
 //! 4. `GraphwarReplayScreenControl`
 //! 5. `GraphwarAudioControl` / `GodotAudioControl`
@@ -241,7 +241,7 @@ mod gdext_controllers_layout_truth {
     use gw2_rebuild::graphwar_button::GraphwarButton;
     use gw2_rebuild::graphwar_campaign_control::GraphwarCampaignControl;
     use gw2_rebuild::graphwar_function_input::GraphwarFunctionInput;
-    use gw2_rebuild::graphwar_lobby_control::godot_host::LiveLobbyControl;
+    use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
     use gw2_rebuild::graphwar_logger::GraphwarLogger;
     use gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl;
     use gw2_rebuild::graphwar_replay_control::GraphwarReplayScreenControl;
@@ -271,16 +271,16 @@ mod gdext_controllers_layout_truth {
         assert_disjoint_offsets("GraphwarCampaignControl", expected_campaign, &campaign_fields);
         assert_eq!(campaign_fields, [("root_node", 0x00, 16 + extra)]);
 
-        // 2. LiveLobbyControl: 96 B release (`RcBox` 120 B = 0x78), 4 direct Gd handles.
+        // 2. GraphwarLobbyControl: 96 B release (`RcBox` 120 B = 0x78), 4 direct Gd handles.
         let expected_lobby = ORIG_LOBBY_SIZE + 4 * extra;
-        assert_eq!(size_of::<LiveLobbyControl>(), expected_lobby);
-        assert_eq!(align_of::<LiveLobbyControl>(), 8);
+        assert_eq!(size_of::<GraphwarLobbyControl>(), expected_lobby);
+        assert_eq!(align_of::<GraphwarLobbyControl>(), 8);
         assert_eq!(
-            16 + size_of::<RefCell<LiveLobbyControl>>(),
+            16 + size_of::<RefCell<GraphwarLobbyControl>>(),
             expected_lobby + RC_REFCELL_HEADER
         );
-        let lobby_fields = LiveLobbyControl::field_layout();
-        assert_disjoint_offsets("LiveLobbyControl", expected_lobby, &lobby_fields);
+        let lobby_fields = GraphwarLobbyControl::field_layout();
+        assert_disjoint_offsets("GraphwarLobbyControl", expected_lobby, &lobby_fields);
         assert_eq!(
             lobby_fields,
             [

@@ -2992,16 +2992,22 @@ impl GraphwarRootNode {
         self.campaign_control = Some(ctrl);
     }
 
-    /// Mounts `LiveLobbyControl` binding the LAN/global lobby source buttons.
+    /// Mounts `GraphwarLobbyControl` binding the LAN/global lobby source buttons.
     fn mount_lobby_control_if_present(&mut self) {
         if self.lobby_control.is_some() || self.has_demo_wiring() {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
-        let Some(ctrl) = LiveLobbyControl::new(self_node) else {
-            return;
-        };
-        self.lobby_control = Some(ctrl);
+        use crate::graphwar_lobby_control::{NODE_LAN_VBOX, NODE_SHOW_GLOBAL, NODE_SHOW_LOCAL};
+        use crate::graphwar_lan_vbox::GraphwarLanVBox;
+        // Diagnostic scenes may only mount a subset of the lobby.
+        if self_node.is_inside_tree()
+            && GraphwarNodes::get_node_by_name::<GraphwarButton>(self_node.clone(), NODE_SHOW_LOCAL).is_some()
+            && GraphwarNodes::get_node_by_name::<GraphwarButton>(self_node.clone(), NODE_SHOW_GLOBAL).is_some()
+            && GraphwarNodes::get_node_by_name::<GraphwarLanVBox>(self_node.clone(), NODE_LAN_VBOX).is_some()
+        {
+            self.lobby_control = Some(GraphwarLobbyControl::new(self_node));
+        }
     }
 
     /// Resolves the live `GraphwarSetupControl` node directly from the scene tree.

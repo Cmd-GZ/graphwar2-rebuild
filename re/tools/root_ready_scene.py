@@ -247,7 +247,7 @@ def hooks(client):
             play=one(" <gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl>", "::new"),
             progress=one("::GraphwarCampaignControl>", "::get_current_level"),
             levels=one("::GraphwarCampaignControl>", "::show_hide_campaign_levels"),
-            lobby=one("<gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl<", ">::new"),
+            lobby=one("<gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl", ">::new"),
             player=one(" <gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl>", "::new"),
             items=one("::GraphwarPlayerScreenControl>::load_items::<", "::GodotPlayerScreenHost>"),
             replay=one(" <gw2_rebuild::graphwar_replay_control::GraphwarReplayScreenControl>", "::new"),

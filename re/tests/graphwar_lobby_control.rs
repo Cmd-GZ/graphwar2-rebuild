@@ -1,4 +1,4 @@
-//! Stored button callbacks and room lifetimes from both 2.0.60 constructors.
+//! Offline button traces. The controller itself runs under lobby_owner.py and lobby_tabs.py.
 #[path = "support/lobby.rs"]
 mod lobby;
 
@@ -10,7 +10,7 @@ use lobby::Scene;
 use serde_json::Value;
 
 #[test]
-fn constructor_and_clicks_match_both_originals() {
+fn recorded_lobby_calls_match_the_linux_and_android_fixtures() {
     let mut scene = Scene::default();
     let mut controller = None;
     for line in include_str!("../fixtures/lobby_control_truth.jsonl").lines() {
@@ -25,7 +25,7 @@ fn constructor_and_clicks_match_both_originals() {
         let slots: Vec<u8> = serde_json::from_value(row["slots"].clone()).unwrap();
         scene.populate(&slots);
         match op {
-            "new" => controller = GraphwarLobbyControl::new(scene.clone()),
+            "new" => controller = Some(scene.bind_tabs()),
             NODE_SHOW_LOCAL => scene.click(false),
             NODE_SHOW_GLOBAL => scene.click(true),
             _ => panic!("unknown {op}"),
@@ -53,7 +53,7 @@ fn new_starts_on_local() {
     let mut scene = Scene::default();
     Scene::set_room_source(&mut scene, true);
     scene.populate(&[1, 2]);
-    let rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    let rc = scene.bind_tabs();
     assert!(!rc.borrow().show_global());
     let state = scene.objects.borrow();
     assert_eq!(state.pressed, [true, false]);
@@ -63,7 +63,7 @@ fn new_starts_on_local() {
 #[test]
 fn external_source_changes_are_visible_to_the_controller() {
     let mut scene = Scene::default();
-    let rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    let rc = scene.bind_tabs();
     Scene::set_room_source(&mut scene, true);
     assert!(rc.borrow().show_global());
     scene.populate(&[1]);
@@ -77,7 +77,7 @@ fn external_source_changes_are_visible_to_the_controller() {
 #[test]
 fn node_names_and_offsets() {
     let scene = Scene::default();
-    let _rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    let _rc = scene.bind_tabs();
     assert_eq!(
         scene.objects.borrow().lookups,
         ["ShowLocalButton", "ShowGlobalButton", "GraphwarLanVBox"]
@@ -100,7 +100,7 @@ fn callbacks_append_and_outlive_the_controller_without_retaining_it() {
             .borrow_mut()
             .push(Box::new(move |_| count.set(count.get() + 1)));
     }
-    let rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    let rc = scene.bind_tabs();
     assert_eq!(scene.objects.borrow().registered, [0, 1]);
     for button in scene.buttons.iter() {
         assert_eq!(button.borrow().len(), 2);

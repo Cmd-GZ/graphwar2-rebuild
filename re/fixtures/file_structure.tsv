@@ -266,8 +266,8 @@ src/graphwar_player_screen_control.rs	260	GraphwarPlayerScreenControl::pending	s
 src/graphwar_player_screen_control.rs	268	GraphwarPlayerScreenControl::unlock	src/graphwar_player_screen_control.rs:478	8	8	顺序一致	4	2	268..271	1	是	0x4f8990	S	—
 src/graphwar_lan_vbox.rs	30	—	—	1	0	未匹配	—	1	30..30	1	是	0x4e9380	—	—
 src/graphwar_lan_vbox.rs	54	—	—	2	24	同锚组不可定序	23	1	54..54	4	否	0x4e3b00,0x4e3c80,0x4e91d0,0x4e9590	—	—
-src/graphwar_lan_vbox.rs	59	GraphwarLanVBox::update_game_list	—	3	5	同锚组不可定序	4	1	59..59	4	否	0x4dec00,0x4f01c0,0x500070,0x5005b0	—	hyb:fp:推断同源:score=0.5906:margin=0.2475 src/graphwar_lan_vbox.rs:712
-src/graphwar_lan_vbox.rs	90	GraphwarLanVBox::process	src/graphwar_lan_vbox.rs:642	4	31	孤立锚	30	15	90..174	1	是	0x4f90b0	S	—
+src/graphwar_lan_vbox.rs	59	GraphwarLanVBox::update_game_list	—	3	5	同锚组不可定序	4	1	59..59	4	否	0x4dec00,0x4f01c0,0x500070,0x5005b0	—	hyb:fp:推断同源:score=0.5906:margin=0.2475 src/graphwar_lan_vbox.rs:707
+src/graphwar_lan_vbox.rs	90	GraphwarLanVBox::process	src/graphwar_lan_vbox.rs:643	4	31	孤立锚	30	15	90..174	1	是	0x4f90b0	S	—
 src/graphwar_lan_vbox.rs	145	—	—	5	55	交叠(G2)	0	1	145..145	1	是	0x4e8f80	—	—
 src/graphwar_plane.rs	33	—	—	1	0	未匹配	—	1	33..33	1	是	0x4bc490	—	—
 src/graphwar_plane.rs	68	—	—	2	35	同锚组不可定序	34	1	68..68	4	否	0x4b2260,0x4b23e0,0x4bc6b0,0x4bcab0	—	—

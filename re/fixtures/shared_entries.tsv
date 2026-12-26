@@ -10,10 +10,10 @@ src/graphwar_backend.rs:542	0x5153f0	graphwar_backend.rs	GraphwarBackend::subscr
 src/graphwar_backend.rs:542	0x520100	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-once	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
 src/graphwar_game_client.rs:393	0x516450	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarTickHandler -> 0x46aa50	tools/module_container_oracle.py	—
 src/graphwar_game_client.rs:393	0x5164b0	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarGameRecorder -> 0x46aea0	tools/module_container_oracle.py	—
-src/graphwar_lan_vbox.rs:712	0x4dec00	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	registration	GraphwarFunctionInput 的参数元数据构造	fixtures/room_entries.jsonl	C-23
-src/graphwar_lan_vbox.rs:712	0x4f01c0	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	fn-mut	0x9601e8,0x960210	fixtures/room_entries.jsonl	—
-src/graphwar_lan_vbox.rs:712	0x500070	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	fn-once	0x9601e8,0x960210	fixtures/room_entries.jsonl	—
-src/graphwar_lan_vbox.rs:712	0x5005b0	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	registration	PlayerShowcase 的 on_text_change 注册	fixtures/room_entries.jsonl	C-23
+src/graphwar_lan_vbox.rs:707	0x4dec00	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	registration	GraphwarFunctionInput 的参数元数据构造	fixtures/room_entries.jsonl	C-23
+src/graphwar_lan_vbox.rs:707	0x4f01c0	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	fn-mut	0x9601e8,0x960210	fixtures/room_entries.jsonl	—
+src/graphwar_lan_vbox.rs:707	0x500070	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	fn-once	0x9601e8,0x960210	fixtures/room_entries.jsonl	—
+src/graphwar_lan_vbox.rs:707	0x5005b0	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	registration	PlayerShowcase 的 on_text_change 注册	fixtures/room_entries.jsonl	C-23
 src/graphwar_level_manager.rs:446	0x49e570	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_0	closure	terrain @ 0	fixtures/campaign_callbacks.tsv	—
 src/graphwar_level_manager.rs:446	0x49e650	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_0	closure	layout @ 0	fixtures/campaign_callbacks.tsv	—
 src/graphwar_level_manager.rs:460	0x49e880	graphwar_level_manager.rs	GraphwarLevelManager::setup_level_1	closure	layout @ 1	fixtures/campaign_callbacks.tsv	—

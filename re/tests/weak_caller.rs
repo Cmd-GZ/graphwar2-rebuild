@@ -17,7 +17,6 @@ use std::rc::{Rc, Weak};
 
 #[path = "support/lobby.rs"]
 mod lobby;
-use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
 use gw2_rebuild::graphwar_play_screen_control::PlayScreenState;
 use gw2_rebuild::weak_caller::WeakCaller;
 use serde_json::{json, Value};
@@ -242,7 +241,7 @@ fn lobby_callbacks_match_both_linux_destinations() {
         .find(|row| row["rva"] == "0x3d2b50")
         .unwrap();
     let scene = lobby::Scene::default();
-    let rc = GraphwarLobbyControl::new(scene.clone()).unwrap();
+    let rc = scene.bind_tabs();
     let steps = row["lobby"].as_array().unwrap();
     assert_eq!(steps.len(), 4);
     for event in steps {

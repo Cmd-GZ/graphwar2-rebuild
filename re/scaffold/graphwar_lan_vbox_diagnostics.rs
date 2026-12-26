@@ -17,7 +17,7 @@ impl GraphwarLanVBox {
         if self.base().is_inside_tree() || root.is_inside_tree() {
             return -1;
         }
-        crate::_scaffold::lan_vbox_probe::project(self, &root.bind(), &rows.to_string())
+        crate::_scaffold::lan_vbox_probe::project(self, root, &rows.to_string())
             .then_some(self.row_count())
             .unwrap_or(-1)
     }

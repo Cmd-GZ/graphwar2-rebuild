@@ -35,7 +35,7 @@ use crate::{
     graphwar_game_state_manager::GraphwarGameStateManager,
     graphwar_lan_vbox::RoomSnapshot,
     graphwar_level_manager::GraphwarLevelManager,
-    graphwar_lobby_control::godot_host::LiveLobbyControl,
+    graphwar_lobby_control::GraphwarLobbyControl,
     graphwar_logger::GraphwarLogger,
     graphwar_nodes::GraphwarNodes,
     graphwar_plane::GraphwarPlane,
@@ -2282,7 +2282,7 @@ pub struct GraphwarRootNode {
     campaign_control: Option<Rc<RefCell<GraphwarCampaignControl>>>,
 
     /// Multiplayer lobby source toggle controller mounted in `ready`.
-    lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
+    lobby_control: Option<Rc<RefCell<GraphwarLobbyControl>>>,
 
     /// Player customization screen controller mounted in `ready`.
     player_screen_control: Option<Rc<RefCell<GraphwarPlayerScreenControl>>>,
@@ -3005,7 +3005,7 @@ impl INode for GraphwarRootNode {
                     root.clone(),
                 ))));
         campaign.borrow_mut().load_current_level();
-        self.lobby_control = LiveLobbyControl::new(root.clone());
+        self.lobby_control = Some(GraphwarLobbyControl::new(root.clone()));
 
         let player = self
             .player_screen_control

@@ -1346,7 +1346,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：修的三处里有**三处是时序/取值错**（不是版式）：例如"该在哪一刻取实体表"、"队色从哪取"、"名字标签在什么时机建"；**一处结构性列宽**（表头比例 1:0.1:1，§7）；GameSetup 的玩家行按 `.tscn` 结构 + 真帧尺寸重做（5 槽 + 4 按钮）。
 - **证据**：真帧 + `recovered-src/` 的 `.tscn`；`frame_capture.py` 差值。
 - **档位**：观测。
-- **后续进展**：`lan_lobby.gd::GLOBAL_ROOMS` 5 条静态占位已随 **Wave 3 Batch 3C** 整份删除，现由活体 Rust `LiveLobbyControl` + `GraphwarLanVBox` + `GraphwarBackend`（UDP `42968` LAN 发现 + TCP Broker `Setup` 门控）接管（Xvfb `lan_lobby_local` `0 px`，见 §15.10）；`_entry_card()` 的 faces/hats 1176 px 历史记录留存备查。
+- **后续进展**：`lan_lobby.gd::GLOBAL_ROOMS` 5 条静态占位已随 **Wave 3 Batch 3C** 整份删除，现由 Rust `GraphwarLobbyControl`、`GraphwarLanVBox` 和 `GraphwarBackend`（UDP `42968` LAN 发现 + TCP Broker `Setup` 门控）接管（Xvfb `lan_lobby_local` `0 px`，见 §15.10）；`_entry_card()` 的 faces/hats 1176 px 历史记录留存备查。
 
 ## 75. 对局屏 S7/S8 的消费端接线 + 回放光标的节奏
 
@@ -1783,7 +1783,9 @@ python3 re/tools/frame_diff.py --orig "$D/original" --mine "$D/ours" --screens p
 
 ## 104. 房间列表与加入时序
 
-〔观测〕`GraphwarLanVBox` 持有发送端、接收端、Godot 基类、按 `SocketAddr` 索引的行表和 `show_global`。实机 `process` 直接迭代广播器或 Broker 的 `get_all_games`。新键实例化 `game_room_entry.tscn` 并添加一次订阅，每次投影都刷新七个控件。行键和房间实际公布的地址可以不同，按钮只捕获发送端、行键和后端句柄。控制器下一次执行 `process` 时先交付请求，再检查可见性。根节点无需再轮询第二条地址队列。跨版本差异及控制流见[验证 §71](06-verification.md#71-房间列表的构造与点击入口)。
+〔观测〕`GraphwarLanVBox` 持有发送端、接收端、Godot 基类、以 `SocketAddr` 索引 `Gd<Control>` 的行表和 `show_global`。实机 `process` 直接迭代广播器或 Broker 的 `get_all_games`。新键实例化 `game_room_entry.tscn` 并添加一次订阅，每次投影都刷新七个控件。行键和房间实际公布的地址可以不同，按钮只捕获发送端、行键和后端句柄。控制器下一次执行 `process` 时先交付请求，再检查可见性。根节点无需再轮询第二条地址队列。跨版本差异及控制流见[验证 §71](06-verification.md#71-房间列表的构造与点击入口)。
+
+〔观测〕切页清理逐行调用 `queue_free` 后再移除行。构造、同键复用、控件缺失和换页时点见[大厅按钮订阅与房间行更新](06-verification.md#256-大厅按钮订阅与房间行更新)。
 
 复原端自检分三层。`base_classes_check.gd` 向未入树的控件注入有序样本，复用实机的行投影方法。`lan_broadcast_check.gd` 和 `global_broker_check.gd` 用本地回环建立房间，暂停根节点的逐帧处理，按下 Join 时没有立即建客户端，经过列表帧后建立。`LanVBoxCore` 仅供无引擎宿主核对原版记录。Godot 检查使用本地房间，不能据此推断公网目录的可用性。
 
