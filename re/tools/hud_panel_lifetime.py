@@ -17,7 +17,7 @@ from struct import pack
 from typing import NamedTuple
 from unittest.mock import patch
 
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, x86_const
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 from player_node_misses import calls
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
@@ -68,18 +68,27 @@ class Overlay(Probe):
             pc = ops[i][0]
             # Resume at the backend borrow, before the panel Option check.
             # Suppress the backend pump itself to keep all manager inputs frozen.
-            offset = self.hi - self.root + 0x168
-            start = next(
-                k
-                for k in range(i - 1, i - 40, -1)
-                if ops[k][2] == "mov" and ops[k][3].endswith(f"[rbx + {offset:#x}]")
-            )
-            [target] = [target for _, _, op, target in ops[start:i] if op == "call"]
-            backend = int(target, 16)
-            assert any(p == backend and "::GraphwarBackend>::process" in n for p, n in m.symbols)
-            self.hook(backend, lambda u: equal(u.reg_read(DI), self.backend + 24, "frozen backend"))
+            def root_load(offset, end):
+                field = self.hi - self.root + offset
+                return next(
+                    k for k in reversed(range(end))
+                    if ops[k][2] == "mov" and ops[k][3].endswith(f", qword ptr [rbx + {field:#x}]")
+                )
+
+            panel = root_load(0x1C8, i)
+            start = root_load(0x168, panel)
+            targets = [arg for _, _, op, arg in ops[start:i] if op == "call"]
+            if len(targets) == 1:
+                backend = int(targets[0], 16)
+                assert any(p == backend and "::GraphwarBackend>::process" in n for p, n in m.symbols)
+                self.hook(backend, lambda u: self.freeze(u.reg_read(DI)))
+                check_from = start
+            else:
+                self.bind_inline_backend(ops, start, panel, i)
+                check_from = panel
             self.entry = ops[start][0]
-            [self.exit] = [int(target, 16) for _, _, op, target in ops[start:i] if op == "je"]
+            assert all(op != "call" for _, _, op, _ in ops[panel:i]), "unexpected panel prelude"
+            [self.exit] = [int(target, 16) for _, _, op, target in ops[check_from:i] if op == "je"]
             equal(self.exit, ops[i + 3][0], "panel branch join")
         print("root panel call", hex(pc), "target", hex(self.process))
 
@@ -89,6 +98,49 @@ class Overlay(Probe):
             self.visits += 1
 
         m.uc.hook_add(UC_HOOK_CODE, enter, begin=self.process, end=self.process)
+
+    def freeze(self, receiver):
+        equal(receiver, self.backend + 24, "frozen backend")
+        equal((self.m.rq(self.backend + 16), self.m.rq(self.panel + 16)), (MASK, 0), "backend borrow")
+        self.pumps += 1
+
+    def bind_inline_backend(self, ops, start, panel, call):
+        """Skip just the inlined pump, retaining the root's RefMut and release."""
+        m = self.m
+        cell = ops[start][3].split(",")[0]
+        borrow = f"qword ptr [{cell} + 0x10]"
+        equal(ops[start + 1][2:], ("cmp", borrow + ", 0"), "backend borrow check")
+        equal(ops[start + 2][2], "jne", "backend borrow failure")
+        limit = ops[start + 3][3].split(",")[0]
+        equal(ops[start + 3][2:], ("movabs", f"{limit}, {MASK >> 1:#x}"), "borrow limit")
+        equal(ops[start + 4][2:], ("mov", borrow + f", {MASK:#x}"), "backend RefMut")
+        receiver = ops[start + 5][3].split(",")[0]
+        equal(ops[start + 5][2:], ("lea", f"{receiver}, [{cell} + 0x18]"), "backend receiver")
+        equal(ops[call - 1][2:], ("mov", f"rsi, {receiver}"), "panel backend argument")
+        register = getattr(x86_const, f"UC_X86_REG_{receiver.upper()}")
+        first = start + 6
+        equal(ops[first][2:], ("cmp", f"qword ptr [{cell} + 0x1f8], 0"), "backend client")
+        release = panel - 1
+        equal(ops[release][2:], ("inc", borrow), "backend release")
+        steps = []
+        for owner in (
+            "GraphwarReplayPlayer",
+            "GraphwarGameClient",
+            "GraphwarLanBroadcasterV6",
+            "GraphwarServerBrokerHandler",
+        ):
+            target = m.pick(f"::{owner}>::process")
+            [index] = [j for _, j in calls(m, self.frame, target) if first < j < release]
+            steps.append(index)
+        equal(steps, sorted(steps), "inlined pump order")
+        equal(steps[-1] + 1, release, "broker before release")
+
+        def skip(u, *_):
+            self.freeze(u.reg_read(register))
+            u.reg_write(IP, ops[release][0])
+
+        pc = ops[first][0]
+        m.uc.hook_add(UC_HOOK_CODE, skip, begin=pc, end=pc)
 
     def start_client(self):
         m = self.m
@@ -234,6 +286,7 @@ class Overlay(Probe):
         self.in_panel = True
         self.times = repeat((100, 0))
         self.visits = 0
+        self.pumps = 0
         m.uc.reg_write(SP, m.STACK_BASE + m.STACK_SIZE - 0x2000)
         m.uc.reg_write(BX, self.root)
         try:
@@ -242,6 +295,7 @@ class Overlay(Probe):
             print("panel fault", hex(m.uc.reg_read(IP)), "stack", hex(m.uc.reg_read(SP)), self.actions)
             raise
         self.in_panel = False
+        equal(self.pumps, int(not self.original), "backend pump skips")
         equal(len(self.timer), int(present), "panel timer")
         equal((m.uc.reg_read(IP), self.visits), (self.exit, 1), "panel caller")
         equal((m.rq(self.backend + 16), m.rq(self.panel + 16)), (0, 0), "caller releases")

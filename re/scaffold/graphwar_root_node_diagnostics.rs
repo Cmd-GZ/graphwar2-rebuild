@@ -15,6 +15,7 @@ use crate::graphwar_game_client::live_runtime::{
     state_sync_progress_from_diag, ReceiveSummary,
 };
 use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
+use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_play_screen_control::{
@@ -27,6 +28,33 @@ use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::player_showcase::NODE_NAME_EDIT;
 
 impl GraphwarRootNode {
+    /// Converts a discovered room snapshot into a Godot `VarDictionary` for inspection.
+    fn room_snapshot_to_dict(
+        sender_addr: std::net::SocketAddr,
+        snap: &RoomSnapshot,
+    ) -> VarDictionary {
+        let mut d = VarDictionary::new();
+        d.set("room_name", &GString::from(snap.room_name.as_str()));
+        d.set("game_state", &GString::from("Setup"));
+        d.set("current_player_count", i64::from(snap.current_player_count));
+        d.set("players", i64::from(snap.current_player_count));
+        let addr_str = snap
+            .address
+            .map(|a| a.to_string())
+            .unwrap_or_else(|| sender_addr.to_string());
+        d.set("address", &GString::from(addr_str.as_str()));
+        d.set(
+            "sender_address",
+            &GString::from(sender_addr.to_string().as_str()),
+        );
+        d.set("axis_mode", &GString::from(snap.axis_mode.as_str()));
+        d.set("function_mode", &GString::from(snap.function_mode.as_str()));
+        d.set("turn_mode", &GString::from(snap.turn_mode.as_str()));
+        d.set("time_mode", &GString::from(snap.time_mode.as_str()));
+        d.set("locked", snap.locked);
+        d
+    }
+
     fn live_backend_current_tick(&self) -> Option<u32> {
         let backend = self.backend.borrow();
         let client = backend.client.as_ref()?;

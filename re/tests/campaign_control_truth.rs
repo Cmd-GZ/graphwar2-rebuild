@@ -18,7 +18,9 @@ use cc as harness;
 #[cfg(feature = "player-build")]
 use cc::{save_action, SaveAction};
 #[cfg(feature = "player-build")]
-use gw2_rebuild::{graphwar_backend, graphwar_root_node};
+use gw2_rebuild::graphwar_backend;
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
 #[cfg(feature = "player-build")]
 #[path = "../scaffold/campaign_control_harness.rs"]
 mod harness;
@@ -400,7 +402,7 @@ mod check_save_level {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameStateManager};
     use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
-    use gw2_rebuild::graphwar_root_node::{GraphwarGameState, RootControlState};
+    use crate::graphwar_root_node::{GraphwarGameState, RootControlState};
     use std::cell::RefCell;
     use std::rc::Rc;
 

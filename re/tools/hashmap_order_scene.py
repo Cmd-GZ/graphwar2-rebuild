@@ -37,7 +37,7 @@ from hashmap_order_analysis import (
     strip_validated_regex_triples,
     summarize_pair,
 )
-from hashmap_order_runner import build_agent_js, run_traced, run_two_process_traced
+from hashmap_order_runner import TraceFailure, build_agent_js, run_traced, run_two_process_traced
 from hashmap_order_scenarios import (
     CUSTOM_DRIVER,
     EXTRA_CASES_GD,
@@ -146,7 +146,7 @@ def execute_scenarios(
                 orig_pair = run_two_process_traced(
                     "original", reb_dir, stage,
                     host_cfg_base=spec.driver_cfg,
-                    pin_hash=spec.seed, pin_chacha=spec.chacha,
+                    scenario_name=spec.name, pin_hash=spec.seed, pin_chacha=spec.chacha,
                     turn_mode=spec.driver_cfg.get("turn_mode", "seq"),
                     soldiers=int(spec.driver_cfg.get("soldiers", 2)),
                     timeout_s=spec.timeout_s,
@@ -154,7 +154,7 @@ def execute_scenarios(
                 reb_pair = run_two_process_traced(
                     "rebuilt", reb_dir, stage,
                     host_cfg_base=spec.driver_cfg,
-                    pin_hash=spec.seed, pin_chacha=spec.chacha,
+                    scenario_name=spec.name, pin_hash=spec.seed, pin_chacha=spec.chacha,
                     turn_mode=spec.driver_cfg.get("turn_mode", "seq"),
                     soldiers=int(spec.driver_cfg.get("soldiers", 2)),
                     timeout_s=spec.timeout_s,
@@ -176,7 +176,7 @@ def execute_scenarios(
                 reb_bot = (reb_worker, spec.bot_inputs) if spec.bot_inputs else None
                 orig = run_traced(
                     "original", spec.driver_cfg, reb_dir, stage,
-                    pin_hash=spec.seed, pin_chacha=spec.chacha,
+                    scenario_name=spec.name, pin_hash=spec.seed, pin_chacha=spec.chacha,
                     bot_test=orig_bot,
                     p1_tail=trace_tail,
                     seed_campaign_save=spec.seed_campaign_save,
@@ -185,7 +185,7 @@ def execute_scenarios(
                 )
                 reb = run_traced(
                     "rebuilt", spec.driver_cfg, reb_dir, stage,
-                    pin_hash=spec.seed, pin_chacha=spec.chacha,
+                    scenario_name=spec.name, pin_hash=spec.seed, pin_chacha=spec.chacha,
                     bot_test=reb_bot,
                     p1_tail=trace_tail,
                     seed_campaign_save=spec.seed_campaign_save,
@@ -261,4 +261,8 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except TraceFailure as exc:
+        # Keep a nonzero exit without printing absolute traceback paths.
+        raise SystemExit(str(exc)) from None

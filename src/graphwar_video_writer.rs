@@ -38,7 +38,6 @@ impl FrameFormat {
 pub enum FrameError {
     Empty,
     SizeMismatch,
-    Encoder,
 }
 
 pub struct GraphwarVideoWriter {
@@ -56,33 +55,24 @@ pub struct GraphwarVideoWriter {
 }
 
 impl GraphwarVideoWriter {
-    /// Creates a video writer for full-rate clips (`summary = false`) or turn-summary slides (`summary = true`).
-    pub fn new(width: i32, height: i32, summary: bool) -> Result<Self, FrameError> {
-        if width <= 0 || height <= 0 {
-            return Err(FrameError::Empty);
-        }
-        // Reject dimensions that overflow when rounded up to even YUV420 sizes.
+    /// Builds the encoder for a viewport image, padding odd dimensions for YUV420.
+    pub fn new(width: i32, height: i32, summary: bool) -> Self {
         let (frame_width, frame_height) = Self::even_dims(width, height);
-        if frame_width <= 0 || frame_height <= 0 {
-            return Err(FrameError::SizeMismatch);
-        }
-        let encoder = Encoder::new().map_err(|_| FrameError::Encoder)?;
-        Ok(Self {
+        let interval = if summary { 0.5 } else { 1.0 / f64::from(FPS) };
+        let duration = Duration::from_secs_f64(interval);
+        let encoder = Encoder::new().unwrap();
+        Self {
             encoder,
             stream: Vec::new(),
-            yuv: YUVBuffer::new(frame_width as usize, frame_height as usize),
-            duration: if summary {
-                Duration::from_millis(500)
-            } else {
-                Duration::from_secs_f64(1.0 / f64::from(FPS))
-            },
+            yuv: YUVBuffer::new(frame_width as u32 as usize, frame_height as u32 as usize),
+            duration,
             timestamp: Timestamp::ZERO,
             width,
             height,
             frame_width,
             frame_height,
             summary,
-        })
+        }
     }
 
     pub fn even_dims(w: i32, h: i32) -> (i32, i32) {

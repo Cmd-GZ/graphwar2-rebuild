@@ -1,12 +1,10 @@
 //! Match setup controller (`GraphwarSetupControl`) managing room options, team player rows,
 //! leader permissions, chat overlay state, and local IP display on the `GameSetup` screen.
 
-use crate::graphwar_campaign_control::LEVEL_INFO;
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode};
 use crate::graphwar_player_manager::GraphwarPlayerManager;
-use crate::graphwar_root_node::Screen;
 use crate::graphwar_turn_manager::TurnMode;
 
 #[cfg(feature = "gdext-bindings")]
@@ -245,92 +243,6 @@ impl TurnMode {
     }
 }
 
-/// Four-mode room configuration displayed by the setup mode buttons and advertised in `GameInfo`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SetupOptions {
-    pub axis: AxisMode,
-    pub function: FunctionMode,
-    pub turns: TurnMode,
-    pub time: TimeMode,
-}
-
-/// Default mode configuration when creating a new room.
-pub const ROOM_DEFAULT_OPTIONS: SetupOptions = SetupOptions {
-    axis: AxisMode::EveryUnit,
-    function: FunctionMode::NormalFunction,
-    turns: TurnMode::SequentialTurns,
-    time: TimeMode::Timer1m,
-};
-
-impl SetupOptions {
-    /// Returns [`ROOM_DEFAULT_OPTIONS`].
-    pub const fn room_default() -> SetupOptions {
-        ROOM_DEFAULT_OPTIONS
-    }
-
-    /// Builds the four-mode configuration for campaign level `index`.
-    pub fn from_level(index: usize) -> Option<SetupOptions> {
-        let info = LEVEL_INFO.get(index)?;
-        let m = info.modes;
-        let axis = match m.axis() {
-            0 => AxisMode::NoAxis,
-            1 => AxisMode::OnlyMain,
-            2 => AxisMode::EveryFive,
-            3 => AxisMode::EveryUnit,
-            _ => return None,
-        };
-        let function = match m.function() {
-            0 => FunctionMode::NormalFunction,
-            1 => FunctionMode::DiffEqFunction,
-            _ => return None,
-        };
-        let turns = match m.turn() {
-            0 => TurnMode::SequentialTurns,
-            1 => TurnMode::SimultaneousTurns,
-            _ => return None,
-        };
-        Some(SetupOptions {
-            axis,
-            function,
-            turns,
-            time: TimeMode::from_level_byte(m.time())?,
-        })
-    }
-
-    /// Returns the four mode button icon paths in panel order (`[axis, function, turns, time]`).
-    pub fn icons(&self) -> [&'static str; 4] {
-        [
-            AXIS_ICONS[self.axis as usize],
-            FUNCTION_MODE_ICONS[self.function as usize],
-            TURN_MODE_ICONS[self.turns as usize],
-            self.time.icon_path(),
-        ]
-    }
-
-    /// Returns the four wire mode names in panel order (`[axis, function, turns, time]`).
-    pub fn names(&self) -> [&'static str; 4] {
-        [
-            MODE_NAME_TABLE[2 + self.axis as usize],
-            MODE_NAME_TABLE[self.function as usize],
-            TURN_MODE_NAMES[self.turns as usize],
-            self.time.name(),
-        ]
-    }
-
-    /// Returns the initial `mm:ss` countdown label, or `None` when unlimited.
-    pub fn timer_label(&self) -> Option<String> {
-        self.time.timer_label()
-    }
-
-    /// Returns `true` when the selected time mode has a finite per-turn countdown.
-    pub fn has_turn_clock(&self) -> bool {
-        self.time.duration_secs().is_some()
-    }
-}
-
-/// Maximum number of soldier slots per player row.
-pub const MAX_SOLDIERS_PER_PLAYER: u8 = 5;
-
 /// Team column in the setup lobby (`Team1Container` or `Team2Container`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Team {
@@ -364,149 +276,6 @@ impl Team {
     }
 }
 
-/// Standalone model of a single player entry row in `GameSetup`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlayerEntry {
-    pub name: String,
-    /// Bot difficulty tier (`0..=5`), or `None` for a human player.
-    pub bot_level: Option<u8>,
-    pub team: Team,
-    /// Active soldier count clamped to `0..=MAX_SOLDIERS_PER_PLAYER`.
-    pub soldiers: u8,
-}
-
-impl PlayerEntry {
-    /// Creates a human player row with `soldiers` clamped to [`MAX_SOLDIERS_PER_PLAYER`].
-    pub fn human(name: impl Into<String>, team: Team, soldiers: u8) -> PlayerEntry {
-        PlayerEntry {
-            name: name.into(),
-            bot_level: None,
-            team,
-            soldiers: soldiers.min(MAX_SOLDIERS_PER_PLAYER),
-        }
-    }
-
-    /// Creates a bot player row with `level` clamped to `0..=5` and `soldiers` clamped to [`MAX_SOLDIERS_PER_PLAYER`].
-    pub fn bot(level: u8, name: impl Into<String>, team: Team, soldiers: u8) -> PlayerEntry {
-        PlayerEntry {
-            name: name.into(),
-            bot_level: Some(level.min(5)),
-            team,
-            soldiers: soldiers.min(MAX_SOLDIERS_PER_PLAYER),
-        }
-    }
-
-    pub fn is_bot(&self) -> bool {
-        self.bot_level.is_some()
-    }
-
-    /// Increments `soldiers` up to [`MAX_SOLDIERS_PER_PLAYER`], returning `true` if changed.
-    pub fn add_soldier(&mut self) -> bool {
-        if self.soldiers >= MAX_SOLDIERS_PER_PLAYER {
-            return false;
-        }
-        self.soldiers += 1;
-        true
-    }
-
-    /// Decrements `soldiers` down to `0`, returning `true` if changed.
-    pub fn remove_soldier(&mut self) -> bool {
-        if self.soldiers == 0 {
-            return false;
-        }
-        self.soldiers -= 1;
-        true
-    }
-
-    /// Moves this player row to the opposing team.
-    pub fn change_team(&mut self) {
-        self.team = self.team.other();
-    }
-
-    /// Returns `(slot_index, occupied)` pairs for all [`MAX_SOLDIERS_PER_PLAYER`] slots.
-    pub fn soldier_slots(&self) -> [(u8, bool); MAX_SOLDIERS_PER_PLAYER as usize] {
-        let mut out = [(0u8, false); MAX_SOLDIERS_PER_PLAYER as usize];
-        let mut i = 0;
-        while i < out.len() {
-            out[i] = (i as u8, (i as u8) < self.soldiers);
-            i += 1;
-        }
-        out
-    }
-}
-
-/// Returns the player soldier count configured for campaign level `index`.
-pub fn campaign_soldier_count(index: usize) -> Option<u32> {
-    LEVEL_INFO.get(index).map(|l| l.soldiers)
-}
-
-/// Returns the optional turn limit configured for campaign level `index` (`Some(None)` if unlimited).
-pub fn campaign_turn_limit(index: usize) -> Option<Option<u32>> {
-    LEVEL_INFO.get(index).map(|l| l.turn_limit)
-}
-
-/// Screen transition outcome triggered by setup start, cancel, or exit controls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SetupAction {
-    /// Enter the active match screen (`Screen::PlayScreen`).
-    StartMatch,
-    /// Ignore the press silently without showing a prompt.
-    SilentNoOp,
-    /// Return to `Screen`.
-    Back(Screen),
-}
-
-/// Returns `true` when both `Team::One` and `Team::Two` contain at least one player entry.
-pub fn can_start(entries: &[PlayerEntry]) -> bool {
-    entries.iter().any(|e| e.team == Team::One) && entries.iter().any(|e| e.team == Team::Two)
-}
-
-/// Evaluates pressing `Start` on `GameSetup`: transitions to `PlayScreen` only when both teams are populated.
-pub fn start_action(entries: &[PlayerEntry]) -> SetupAction {
-    if can_start(entries) {
-        SetupAction::StartMatch
-    } else {
-        SetupAction::SilentNoOp
-    }
-}
-
-/// Evaluates pressing the exit button on `GameSetup`.
-pub const fn exit_action() -> SetupAction {
-    SetupAction::Back(Screen::LanLobby)
-}
-
-/// Evaluates pressing `Start` on `JoinLevelPopUp`.
-pub const fn join_level_start() -> SetupAction {
-    SetupAction::StartMatch
-}
-
-/// Evaluates pressing `Cancel` on `JoinLevelPopUp`.
-pub const fn join_level_cancel() -> SetupAction {
-    SetupAction::Back(Screen::Campaign)
-}
-
-/// Byte offset of the cached `ChatBox` `RichTextLabel` handle on `GraphwarSetupControl`.
-pub const CLEAR_STATE_CHAT_OFFSET: usize = 0x118;
-
-/// Byte offsets of the two cached chat toggle button handles (`ChatButtonSetup` and `ChatButtonPlay`).
-pub const CLEAR_STATE_ICON_BUTTON_OFFSETS: [usize; 2] = [0xc0, 0xe0];
-
-/// Default chat texture lookup key (`ClosedNoUnread`) restored by `clear_state`.
-pub const CLEAR_STATE_DEFAULT_ICON_KEY: u8 = 0;
-
-/// Scene node name of the rich-text chat history box cleared by `clear_state`.
-pub const CLEAR_STATE_CHAT_NODE: &str = "ChatBox";
-
-/// Resets standalone signal-test chat log and icon state keys to their initial defaults.
-pub fn clear_state_pure(chat_log: &mut Vec<String>, icon_keys: &mut [u8; 2]) -> usize {
-    chat_log.clear();
-    *icon_keys = [CLEAR_STATE_DEFAULT_ICON_KEY; 2];
-    CLEAR_STATE_ICON_BUTTON_OFFSETS.len()
-}
-
-/// Scene node name of the in-match chat toggle button.
-pub const PLAY_CHAT_BUTTON_NODE: &str = "ChatButtonPlay";
-
 /// Converts an `enable_play_chat_button(enabled)` flag into the `BaseButton::set_disabled` boolean (`!enabled`).
 pub const fn play_chat_button_disabled(enabled: bool) -> bool {
     !enabled
@@ -530,14 +299,6 @@ pub const TEAM2_ENTRY_SCENE_PATH: &str = "res://team2_entry.tscn";
 
 /// Crash-canary file path guarding local LAN IP probing for `GameIpLabel`.
 pub const LOCAL_IP_CONFIG_PATH: &str = "user://local_ip.config";
-
-/// Icon resource path for `LockButton` when the room is locked.
-pub const LOCK_ICON_PATH: &str = "res://lock.svg";
-/// Icon resource path for `LockButton` when the room is unlocked.
-pub const UNLOCK_ICON_PATH: &str = "res://unlock.svg";
-
-/// Fallback texture resource path used by `update_rank` when a player has no resolved rank icon.
-pub const EMPTY_RANK_FALLBACK_ICON_PATH: &str = crate::graphwar_texture_loader::NO_HAT_TYPO_PATH;
 
 /// Tri-state chat toggle button icon resource paths (`0` = closed, `1` = open, `2` = unread).
 pub const CHAT_ICON_PATHS: [&str; 3] = [
@@ -591,15 +352,6 @@ impl ChatIconState {
         } else {
             ChatIconState::ClosedNoUnread
         }
-    }
-}
-
-/// Selects the `LockButton` icon resource path for `locked`.
-pub const fn lock_option_icon_path(locked: bool) -> &'static str {
-    if locked {
-        LOCK_ICON_PATH
-    } else {
-        UNLOCK_ICON_PATH
     }
 }
 

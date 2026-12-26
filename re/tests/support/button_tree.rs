@@ -1,6 +1,12 @@
 //! Replace only the node tree and button handles. Both managers must do
 //! their own discovery and leave an observable registration order.
-use gw2_rebuild::_scaffold::button_scene::{
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::button_scene;
+#[cfg(feature = "player-build")]
+#[allow(dead_code)]
+#[path = "../../scaffold/button_scene.rs"]
+mod button_scene;
+use button_scene::{
     button_manager::ButtonManager, function_button_manager::FunctionButtonManager,
     Gd, GraphwarFunctionInput, Node as Host,
 };

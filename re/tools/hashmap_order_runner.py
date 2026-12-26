@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import signal
 import tempfile
 import threading
 import time
@@ -15,7 +16,7 @@ from id_lifetime_cases import CHACHA_PIN, HOST, REMOTE, SEED_A
 from id_lifetime_probe import ensure_loopback_only, make_isolated_env, stage_target
 
 from hashmap_order_analysis import annotate_and_verify, release_site_ordinals
-from hashmap_order_scenarios import CUSTOM_DRIVER
+from hashmap_order_scenarios import CUSTOM_DRIVER, scenarios_list
 from hashmap_order_static import (
     ORIG_FORCE_UPDATE_CB_FN,
     ORIG_RESUB_FN,
@@ -539,21 +540,106 @@ rpc.exports = {{
 """
 
 
-# Known markers for the three-match skip test. Never log arbitrary tag text.
+class TraceFailure(ValueError):
+    """A failed child run with a redacted diagnostic suitable for CLI output."""
+
+
+# Expand only closed sets from the local driver. Never echo arbitrary output.
+_SCENARIOS = {s.name for s in scenarios_list(include_tier3=True, include_extended=True)}
+_MARKS = set(re.findall(r'\bmark\("([a-z0-9_]+)"\)', CUSTOM_DRIVER))
+_MARKS.update(
+    prefix + suffix for prefix in ("m1", "m2", "mp")
+    for suffix in re.findall(r'\bmark\((?:match_tag|tag) \+ "(_[a-z0-9_]+)"\)', CUSTOM_DRIVER)
+)
 _SKIP_MARKS = {
-    "PHASE_MARK " + tag: tag for tag in (
-        "boot_ready", "lan_lobby", "create_game_pressed", "m1_setup_joined",
-        "m1_bot_added", "m1_start_pressed", "m1_play_active", "m2_skip_vote_sent",
-        "m2_after_skip", "m3_skip_vote_sent", "m3_after_skip", "final_exited_to_lobby",
-        "scenario_abort", "scenario_done",
-    )
+    "boot_ready", "lan_lobby", "create_game_pressed", "m1_setup_joined",
+    "m1_bot_added", "m1_start_pressed", "m1_play_active", "m2_skip_vote_sent",
+    "m2_after_skip", "m3_skip_vote_sent", "m3_after_skip", "final_exited_to_lobby",
+    "scenario_abort", "scenario_done",
+}
+_MARKS.update(f"camp_level_{i}_{step}" for i in (0, 6, 7, 8)
+              for step in ("select", "start", "before_exit", "exited"))
+_MODULES = {
+    "libgw2_rebuild.so", "libgraphwarrust.so", "Graphwar.x86_64",
+    "Godot_v4.7.2-stable_linux.x86_64", "libc.so.6", "libm.so.6",
+    "libgcc_s.so.1", "libstdc++.so.6", "ld-linux-x86-64.so.2",
 }
 
 
-def _failure_excerpt(text: str) -> str:
-    # Even local driver errors can mention a path. Don't expand the old log window.
-    text = re.sub(r"PHASE_MARK [^\r\n]*", "PHASE_MARK <omitted>", text)
-    return re.sub(r"(?:[A-Za-z]:)?[/\\][^\r\n]*", "<path>", text)[-400:]
+def _exec_maps(pid: int) -> list:
+    # Keep only this child's executable spans in memory. Both Rust ELFs have
+    # p_vaddr != p_offset for .text, so use the image's offset-zero mapping.
+    bases, spans = {}, []
+    try:
+        with open(f"/proc/{pid}/maps", encoding="utf-8", errors="replace") as maps:
+            for row in maps:
+                span, perms, offset, dev, inode, *path = row.split(None, 5)
+                lo, hi = (int(v, 16) for v in span.split("-"))
+                if inode != "0" and int(offset, 16) == 0:
+                    bases[dev, inode] = lo
+                if "x" not in perms:
+                    continue
+                name = Path(path[0].rstrip().removesuffix(" (deleted)")).name if path else ""
+                if re.fullmatch(r"(?:memfd:)?frida-agent(?:-64)?\.so", name):
+                    name = "frida-agent"
+                elif name not in _MODULES:
+                    name = "other-file" if inode != "0" else "anonymous"
+                base = bases.get((dev, inode))
+                spans.append((lo, hi, name if base else name + "-map", base or lo))
+    except (OSError, ValueError):
+        return []
+    return spans
+
+
+class _FailureContext:
+    def __init__(self, scenario_name):
+        self.marks = _SKIP_MARKS if scenario_name == "p4_same_room_skip" else _MARKS
+        self.carry = {1: b"", 2: b""}
+        self.mark = "unseen"
+        self.signal = None
+        self.maps, self.snapshot = [], "unavailable"
+        self.frames = []
+
+    def feed(self, pid, fd, data):
+        # stdout and stderr can interleave in the middle of a marker or frame.
+        *lines, tail = (self.carry[fd] + data).split(b"\n")
+        self.carry[fd] = tail[:2048]
+        for raw in lines:
+            line = raw.decode("utf-8", "replace").removesuffix("\r")
+            if fd == 1 and line.startswith("PHASE_MARK ") and line[11:] in self.marks:
+                self.mark = line[11:]
+                if self.mark == "boot_ready" and self.signal is None:
+                    self._snapshot(pid, self.mark)
+            match = re.fullmatch(r"(?:\w+: )?(?:Program crashed )?with signal (\d{1,2})", line.strip())
+            if match and self.signal is None:
+                self.signal = int(match[1])
+                self._snapshot(pid, "signal")
+            elif len(self.frames) < 12 and line.lstrip().startswith("["):
+                # Even Godot's '<unknown module>+...' may be an absolute PC.
+                frame = re.fullmatch(r"\s*\[(\d{1,3})\] .* - \[0x([\da-fA-F]{1,16})\]\s*", line)
+                if frame:
+                    pc = int(frame[2], 16)
+                    location = next((f"{name}+{pc - base:#x}" for lo, hi, name, base in self.maps
+                                     if lo <= pc < hi and 0 < base <= pc < base + 2**32), "unknown")
+                    self.frames.append(f"#{frame[1]}={location}")
+                driver = re.fullmatch(r"\s*\[\d+\] run_scenario \(.*[/\\]driver\.gd:(\d{1,4})\)", line)
+                if driver:
+                    self.frames.append(f"run_scenario:driver.gd:{driver[1]}")
+
+    def _snapshot(self, pid, when):
+        spans = _exec_maps(pid)
+        if spans:
+            self.maps, self.snapshot = spans, when
+
+    def summary(self):
+        status = "signal=unseen"
+        if self.signal is not None:
+            try:
+                kind = signal.Signals(self.signal).name
+            except ValueError:
+                kind = "unknown"
+            status = f"with signal {self.signal} ({kind})"
+        return f"{status} maps={self.snapshot} frames=[{', '.join(self.frames)}]"
 
 
 def run_traced(
@@ -569,6 +655,7 @@ def run_traced(
     seed_replay: Path | None = None,
     timeout_s: float = 150.0,
     p1_tail: bool = False,
+    scenario_name: str | None = None,
 ) -> dict:
     ensure_loopback_only()
     orig_sites, orig_fdes = extract_orig_k0_sites(ORIG_SO)
@@ -655,25 +742,26 @@ def run_traced(
         pushed_trace: list[dict | None] = [None]
         pushed_done = [False]
         script_errors: list[str] = []
-        output_tail = partial_line = ""
-        skip = scenario_cfg.get("scenario") == "same_room_skip"
-        last_mark = "unseen"
+        if scenario_name not in _SCENARIOS:
+            scenario_name = "p4_same_room_skip" if scenario_cfg.get("scenario") == "same_room_skip" else "unknown"
+        context = _FailureContext(scenario_name)
         detach_reason = "unseen"
         crash_reported = timed_out = kill_requested = False
         pid_box: list[int | None] = [None]
 
+        closed_pipes = set()
+        drained = threading.Event()
+
         def on_output(pid, fd, data):
-            nonlocal output_tail, partial_line, last_mark
-            if pid_box[0] is None or pid_box[0] != pid or fd not in (1, 2):
-                return
-            text = data.decode("utf-8", "replace")
-            output_tail = (output_tail + text)[-400:]
-            if skip and fd == 1:
-                # Keep split stdout lines intact even if stderr arrives between them.
-                *lines, carry = (partial_line + text).split("\n")
-                partial_line = carry[:64]
-                for line in lines:
-                    last_mark = _SKIP_MARKS.get(line.removesuffix("\r"), last_mark)
+            if pid_box[0] is not None and pid_box[0] == pid and fd in (1, 2):
+                if data:
+                    context.feed(pid, fd, data)
+                else:
+                    if context.carry[fd] and not context.carry[fd].startswith(b"PHASE_MARK "):
+                        context.feed(pid, fd, b"\n")
+                    closed_pipes.add(fd)
+                    if len(closed_pipes) == 2:
+                        drained.set()
 
         def on_detached(reason, crash=None):
             nonlocal detach_reason, crash_reported
@@ -696,7 +784,10 @@ def run_traced(
             def on_msg(message, _data):
                 if message.get("type") == "error":
                     error = message.get("stack") or message.get("description")
-                    script_errors.append(_failure_excerpt(error) if isinstance(error, str) else "script error")
+                    # Frida descriptions can include addresses, script paths and input.
+                    label = "bad hook <path>" if isinstance(error, str) and re.search(r"[/\\]", error) else "bad hook"
+                    line = message.get("lineNumber")
+                    script_errors.append(f"{label} line={line}" if type(line) is int and 0 < line < 10000 else label)
                 elif message.get("type") == "send":
                     p = message.get("payload")
                     if isinstance(p, dict) and p.get("kind") == "final_trace":
@@ -729,21 +820,25 @@ def run_traced(
                     session.detach()
                 except Exception:
                     pass
+            if detach_reason == "process-terminated" and not kill_requested:
+                # Frida can deliver the final stderr chunk just after detaching.
+                drained.wait(timeout=0.1)
             try:
                 dev.off("output", on_output)
             except Exception:
                 pass
 
     # Frida's detached event has no exit status. A marker cannot replace final_trace.
-    stage_info = f"scenario=p4_same_room_skip last_stdout_mark={last_mark} " if skip else ""
-    require(
-        pushed_done[0] and not script_errors and trace is not None,
-        f"{target} run failed: done={pushed_done[0]} {stage_info}"
-        f"final_trace={done_evt.is_set()} trace_present={trace is not None} "
-        f"timed_out={timed_out} kill_requested={kill_requested} detached={detach_reason} "
-        f"crash_reported={crash_reported} returncode=unknown "
-        f"errs={script_errors} stdout={_failure_excerpt(output_tail)}",
-    )
+    stage_info = f"scenario={scenario_name} last_stdout_mark={context.mark} "
+    if not (pushed_done[0] and not script_errors and trace is not None
+            and not crash_reported and context.signal is None):
+        raise TraceFailure(
+            f"{target} run failed: done={pushed_done[0]} {stage_info}"
+            f"final_trace={done_evt.is_set()} trace_present={trace is not None} "
+            f"timed_out={timed_out} kill_requested={kill_requested} detached={detach_reason} "
+            f"crash_reported={crash_reported} returncode=unknown "
+            f"errs={script_errors} {context.summary()}"
+        )
     return annotate_and_verify(
         target, trace, orig_fdes, rebuilt_syms, release_fn_names, release_site_ranks
     )
@@ -761,6 +856,7 @@ def run_two_process_traced(
     turn_mode: str = "seq",
     soldiers: int = 2,
     timeout_s: float = 120.0,
+    scenario_name: str = "p2_two_process_remote",
 ) -> dict[str, dict]:
     """Run host + remote client processes concurrently over loopback with independent Frida tracing."""
     ensure_loopback_only()
@@ -774,7 +870,7 @@ def run_two_process_traced(
         def worker(role_name: str, cfg: dict) -> None:
             try:
                 results[role_name] = run_traced(
-                    target, cfg, client_dir, stage,
+                    target, cfg, client_dir, stage, scenario_name=scenario_name,
                     pin_hash=pin_hash, pin_chacha=pin_chacha, timeout_s=timeout_s,
                 )
             except BaseException as exc:
@@ -788,5 +884,6 @@ def run_two_process_traced(
         t_remote.join()
         if errors:
             role_name, exc = errors[0]
-            raise RuntimeError(f"two-process {target}/{role_name} failed: {exc}") from exc
+            error = TraceFailure if isinstance(exc, TraceFailure) else RuntimeError
+            raise error(f"two-process {target}/{role_name} failed: {exc}") from exc
     return results

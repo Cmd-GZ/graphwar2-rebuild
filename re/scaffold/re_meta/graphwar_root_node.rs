@@ -74,26 +74,32 @@ pub const SCREEN_TABLE: [(&str, u64, u32, Option<u64>); 15] = [
     ("DisconnectedPopUp", 0x1b_da73, 17, Some(0x3a_7555)),
 ];
 
+/// Returns the `.rodata` vaddr of this screen's string literal.
+pub const fn screen_addr(screen: Screen) -> u64 {
+    match screen {
+        Screen::MainMenu => 0x19_fc70,
+        Screen::Campaign => 0x19_fcc0,
+        Screen::LanLobby => 0x19_f380,
+        Screen::GameSetup => 0x1b_da32,
+        Screen::PlayScreen => 0x1b_d92b,
+        Screen::ReplayLobby => 0x1b_daec,
+        Screen::PlayerScreen => 0x1b_db2f,
+        Screen::ChatPopUp => 0x1c_39ee,
+        Screen::JoinIpPopUp => 0x1b_daf7,
+        Screen::AddBotPopUp => 0x1b_db02,
+        Screen::ConfirmPlayExitPopUp => 0x1b_db0d,
+        Screen::JoinLevelPopUp => 0x1b_db21,
+        Screen::ConnectingPopUp => 0x1b_da23,
+        Screen::EndGamePopUp => 0x1b_da3b,
+        Screen::DisconnectedPopUp => 0x1b_da73,
+    }
+}
+
+#[cfg(not(feature = "player-build"))]
 impl Screen {
     /// Returns the `.rodata` vaddr of this screen's string literal.
     pub const fn addr(self) -> u64 {
-        match self {
-            Screen::MainMenu => 0x19_fc70,
-            Screen::Campaign => 0x19_fcc0,
-            Screen::LanLobby => 0x19_f380,
-            Screen::GameSetup => 0x1b_da32,
-            Screen::PlayScreen => 0x1b_d92b,
-            Screen::ReplayLobby => 0x1b_daec,
-            Screen::PlayerScreen => 0x1b_db2f,
-            Screen::ChatPopUp => 0x1c_39ee,
-            Screen::JoinIpPopUp => 0x1b_daf7,
-            Screen::AddBotPopUp => 0x1b_db02,
-            Screen::ConfirmPlayExitPopUp => 0x1b_db0d,
-            Screen::JoinLevelPopUp => 0x1b_db21,
-            Screen::ConnectingPopUp => 0x1b_da23,
-            Screen::EndGamePopUp => 0x1b_da3b,
-            Screen::DisconnectedPopUp => 0x1b_da73,
-        }
+        screen_addr(self)
     }
 
     /// Returns the instruction vaddr loading the byte-length immediate for this screen name, if any.

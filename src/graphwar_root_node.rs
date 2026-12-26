@@ -29,7 +29,6 @@ use crate::{
     graphwar_function_input::GraphwarFunctionInput,
     graphwar_game_recorder::{GameFiles, GraphwarGameRecorder},
     graphwar_game_state_manager::GraphwarGameStateManager,
-    graphwar_lan_vbox::RoomSnapshot,
     graphwar_level_manager::GraphwarLevelManager,
     graphwar_lobby_control::GraphwarLobbyControl,
     graphwar_logger::GraphwarLogger,
@@ -195,90 +194,6 @@ impl core::fmt::Display for UnknownScreenName {
 
 impl std::error::Error for UnknownScreenName {}
 
-/// Named UI button command subset recognized by the root command dispatcher.
-///
-/// Full command classification across all 39 + 2 branches is provided by [`classify_button_command`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Command {
-    PlayerSettings,
-    StartLevel,
-    Multiplayer,
-    CreateGame,
-    ToggleMute,
-    ExitCampaign,
-    AskExitPlay,
-    CancelAddBot,
-    ExitLanLobby,
-    CancelJoinIp,
-    AddBot,
-    JoinIp,
-}
-
-impl Command {
-    /// Returns the string key for this command.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Command::PlayerSettings => "player_settings",
-            Command::StartLevel => "start_level",
-            Command::Multiplayer => "multiplayer",
-            Command::CreateGame => "create_game",
-            Command::ToggleMute => "toggle_mute",
-            Command::ExitCampaign => "exit_campaign",
-            Command::AskExitPlay => "ask_exit_play",
-            Command::CancelAddBot => "cancel_add_bot",
-            Command::ExitLanLobby => "exit_lan_lobby",
-            Command::CancelJoinIp => "cancel_join_ip",
-            Command::AddBot => "add_bot",
-            Command::JoinIp => "join_ip",
-        }
-    }
-
-    /// Returns the UTF-8 byte length of this command key.
-    pub const fn len(self) -> u8 {
-        match self {
-            Command::PlayerSettings => 15,
-            Command::StartLevel => 11,
-            Command::Multiplayer => 11,
-            Command::CreateGame => 11,
-            Command::ToggleMute => 11,
-            Command::ExitCampaign => 13,
-            Command::AskExitPlay => 13,
-            Command::CancelAddBot => 14,
-            Command::ExitLanLobby => 14,
-            Command::CancelJoinIp => 14,
-            Command::AddBot => 7,
-            Command::JoinIp => 7,
-        }
-    }
-
-    /// Looks up a [`Command`] by its exact string key.
-    pub fn from_name(name: &str) -> Option<Command> {
-        ALL_COMMANDS.iter().copied().find(|c| c.as_str() == name)
-    }
-}
-
-/// All 12 [`Command`] variants in declaration order.
-pub const ALL_COMMANDS: [Command; 12] = [
-    Command::PlayerSettings,
-    Command::StartLevel,
-    Command::Multiplayer,
-    Command::CreateGame,
-    Command::ToggleMute,
-    Command::ExitCampaign,
-    Command::AskExitPlay,
-    Command::CancelAddBot,
-    Command::ExitLanLobby,
-    Command::CancelJoinIp,
-    Command::AddBot,
-    Command::JoinIp,
-];
-
-impl core::fmt::Display for Command {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// Visibility and ad-banner transition decided for a single screen map entry during `show_screen`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenSwap {
@@ -346,54 +261,6 @@ pub fn screen_swap(
     }
 }
 
-/// Evaluates [`screen_swap`] across `entries` in slice order.
-pub fn screen_swap_plan<'a>(
-    entries: &'a [&'a str],
-    queried: &str,
-    ads_slot: bool,
-    play_screen_visible: bool,
-) -> Vec<(&'a str, ScreenSwap)> {
-    entries
-        .iter()
-        .map(|e| (*e, screen_swap(e, queried, ads_slot, play_screen_visible)))
-        .collect()
-}
-
-/// Host abstraction for applying `show_screen` visibility and deferred ad-banner calls.
-pub trait ScreenHost {
-    /// Sets the visibility of `screen`.
-    fn set_visible(&mut self, screen: &str, visible: bool);
-    /// Schedules a deferred `method` call on `Ad_holder`.
-    fn call_deferred(&mut self, method: &str);
-    /// Queries whether `PlayScreen` is currently visible.
-    fn play_screen_visible(&self) -> bool;
-}
-
-/// Applies a single [`ScreenSwap`] decision to `host`, invoking `call_deferred` before `set_visible`.
-pub fn apply_screen_swap<H: ScreenHost + ?Sized>(host: &mut H, entry: &str, swap: ScreenSwap) {
-    if let Some(method) = swap.deferred_method() {
-        host.call_deferred(method);
-    }
-    if let Some(visible) = swap.visible() {
-        host.set_visible(entry, visible);
-    }
-}
-
-/// Executes a full `show_screen` pass across `entries`, querying `play_screen_visible` only for `PlayScreen`.
-pub fn apply_show_screen<H: ScreenHost + ?Sized>(
-    host: &mut H,
-    entries: &[&str],
-    queried: &str,
-    ads_slot: bool,
-) {
-    for entry in entries {
-        let needs_play_visible = *entry == SPECIAL_MAP_KEYS[1];
-        let play_visible = needs_play_visible && host.play_screen_visible();
-        let swap = screen_swap(entry, queried, ads_slot, play_visible);
-        apply_screen_swap(host, entry, swap);
-    }
-}
-
 /// Top-level application mode tracked by `GraphwarRootNode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
@@ -439,104 +306,32 @@ impl AppMode {
 
 pub use crate::graphwar_game_state_manager::GraphwarGameState;
 
-/// Single-byte niche encoding for `Option<GraphwarGameState>::None`.
-pub const GAME_STATE_NONE_NICHE: u8 = 8;
-
-/// All 8 valid [`GraphwarGameState`] variants in ascending discriminant order.
-pub const ALL_GAME_STATES: [GraphwarGameState; 8] = GraphwarGameState::VARIANTS;
-
-/// Decodes a 1-byte niche representation of `Option<GraphwarGameState>` (`0..=7 => Some`, `8 => None`).
-pub const fn decode_optional_game_state(raw: u8) -> Result<Option<GraphwarGameState>, u8> {
-    match GraphwarGameState::from_u8(raw) {
-        Some(st) => Ok(Some(st)),
-        None if raw == GAME_STATE_NONE_NICHE => Ok(None),
-        None => Err(raw),
-    }
-}
-
-/// Encodes `Option<GraphwarGameState>` into its 1-byte representation (`None => 8`).
-pub const fn encode_optional_game_state(state: Option<GraphwarGameState>) -> u8 {
-    match state {
-        Some(st) => st.as_u8(),
-        None => GAME_STATE_NONE_NICHE,
-    }
-}
-
 /// Fallback message displayed on `DisconnectedPopUp` when no specific reason was provided.
 pub const DEFAULT_DISCONNECT_REASON: &str = "You have been disconnected.";
 
-/// Control-plane state owned by `GraphwarRootNode`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RootControlState {
-    /// Active top-level application mode.
-    pub app_mode: AppMode,
-    /// Client game state observed on the previous frame.
-    pub previous_game_state: Option<GraphwarGameState>,
-    /// Currently selected campaign level key (for example, `"level_0"`).
-    pub selected_level: Option<String>,
-    /// Whether a summary video export is currently running.
-    pub is_saving_summary: bool,
-    /// Target end tick when recording a video clip or summary.
-    pub video_end_tick: Option<u32>,
-    /// Whether screenshot or video capture is awaiting an OS permissions callback.
-    pub waiting_for_permissions: bool,
-    /// Whether a screenshot or summary frame capture is active.
-    pub capture_active: bool,
-    /// Number of frames remaining to wait before capturing the viewport.
-    pub capture_countdown: u32,
-    /// Deadline after which the media save status message is cleared.
-    pub clear_media_message_at: Option<std::time::Instant>,
-}
-
-impl RootControlState {
-    /// Creates a control state with default initial values.
-    pub fn new() -> Self {
-        Self {
-            app_mode: AppMode::DEFAULT_INIT,
-            previous_game_state: None,
-            selected_level: None,
-            is_saving_summary: false,
-            video_end_tick: None,
-            waiting_for_permissions: false,
-            capture_active: false,
-            capture_countdown: 0,
-            clear_media_message_at: None,
-        }
-    }
-}
-
-impl Default for RootControlState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Host callbacks invoked when [`process_game_state_transition`] observes a state change.
 pub trait GameStateTransitionHost {
+    fn current_app_mode(&self) -> AppMode;
+    fn previous_game_state_mut(&mut self) -> &mut Option<GraphwarGameState>;
     fn on_show_screen(&mut self, screen: Screen);
     fn on_show_pop_up(&mut self, popup: Screen);
-    fn on_check_save_level(&mut self, _state: &RootControlState) {}
+    fn on_check_save_level(&mut self) {}
     fn on_stop_client(&mut self) {}
     fn on_stop_server(&mut self) {}
-    fn on_stop_lan_broadcaster(&mut self) {}
-    fn on_stop_server_broker_handler(&mut self) {}
-    fn on_drop_replay_player(&mut self) {}
     fn on_plane_clear_state(&mut self) {}
     fn on_update_end_game_pop_up(&mut self) {}
-    fn on_save_game(&mut self) {}
-    fn on_disconnect_reason(&self) -> Option<String> {
+    fn on_disconnect(&mut self) -> Option<String> {
         None
     }
-    fn on_set_disconnected_label(&mut self, _text: &str) {}
+    fn on_set_disconnected_label(&mut self, _reason: Option<String>) {}
 }
 
-/// Applies side effects when the observed client game state changes, updating `state.previous_game_state`.
+/// Apply a changed game state and write it back after the callbacks.
 pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
-    state: &mut RootControlState,
     host: &mut H,
     current: Option<GraphwarGameState>,
 ) -> bool {
-    let prev = state.previous_game_state;
+    let prev = *host.previous_game_state_mut();
     if current == prev {
         return false;
     }
@@ -545,10 +340,10 @@ pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
             host.on_show_pop_up(Screen::ConnectingPopUp);
         }
         Some(GraphwarGameState::Setup) => {
-            match state.app_mode {
+            match host.current_app_mode() {
                 AppMode::Campaign => {
-                    host.on_check_save_level(state);
-                    if prev == Some(GraphwarGameState::EndingGame) {
+                    host.on_check_save_level();
+                    if *host.previous_game_state_mut() == Some(GraphwarGameState::EndingGame) {
                         host.on_stop_client();
                         host.on_stop_server();
                         host.on_show_screen(Screen::Campaign);
@@ -566,39 +361,28 @@ pub fn process_game_state_transition<H: GameStateTransitionHost + ?Sized>(
             if matches!(
                 prev,
                 Some(GraphwarGameState::Connecting | GraphwarGameState::Setup | GraphwarGameState::Disconnected)
-            ) || state.app_mode == AppMode::Replay
+            ) || host.current_app_mode() == AppMode::Replay
             {
                 host.on_show_screen(Screen::PlayScreen);
             }
         }
         Some(GraphwarGameState::EndingGame) => {
-            if matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
+            if matches!(host.current_app_mode(), AppMode::Campaign | AppMode::Multiplayer) {
                 host.on_update_end_game_pop_up();
                 host.on_show_pop_up(Screen::EndGamePopUp);
             }
         }
         Some(GraphwarGameState::Disconnected) => {
-            let in_playable_mode = matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer);
-            if in_playable_mode {
-                host.on_save_game();
-            }
-            let reason = host
-                .on_disconnect_reason()
-                .unwrap_or_else(|| DEFAULT_DISCONNECT_REASON.to_owned());
-            host.on_stop_client();
-            host.on_drop_replay_player();
-            host.on_stop_server();
-            host.on_stop_lan_broadcaster();
-            host.on_stop_server_broker_handler();
-            host.on_set_disconnected_label(&reason);
-            if in_playable_mode {
+            let reason = host.on_disconnect();
+            host.on_set_disconnected_label(reason);
+            if matches!(host.current_app_mode(), AppMode::Campaign | AppMode::Multiplayer) {
                 host.on_show_pop_up(Screen::DisconnectedPopUp);
             }
         }
         None => {}
         Some(_) => {}
     }
-    state.previous_game_state = current;
+    *host.previous_game_state_mut() = current;
     true
 }
 
@@ -610,50 +394,6 @@ pub const CMD_NEXT_CHECKPOINT: &str = "\u{23ed}";
 
 /// Replay previous-checkpoint button command string (`U+23EE U+FE0E`).
 pub const CMD_PREV_CHECKPOINT: &str = "\u{23ee}\u{fe0e}";
-
-/// All 40 fixed button command keys (38 handled by `process_button_pressed` plus 2 backend fallbacks).
-pub const STATIC_BUTTON_COMMAND_KEYS: [&str; 40] = [
-    "player_settings",
-    "exit_player_settings",
-    "campaign",
-    CMD_NEXT_CHECKPOINT,
-    "replay",
-    CMD_PREV_CHECKPOINT,
-    "add_bot",
-    "join_ip",
-    "exit_play",
-    "add_bot_0",
-    "add_bot_1",
-    "add_bot_2",
-    "add_bot_3",
-    "add_bot_4",
-    "add_bot_5",
-    "save_clip",
-    "play_pause",
-    "start_level",
-    "multiplayer",
-    "create_game",
-    "toggle_mute",
-    "cancel_level",
-    "join_join_ip",
-    "toggle_names",
-    "save_summary",
-    "unlock_skins",
-    "exit_campaign",
-    "ask_exit_play",
-    "cancel_add_bot",
-    "exit_lan_lobby",
-    "cancel_join_ip",
-    "exit_game_setup",
-    "ok_disconnected",
-    "save_screenshot",
-    "cancel_exit_play",
-    "exit_replay_lobby",
-    "cancel_connecting",
-    "toggle_view_functions",
-    "start_game",
-    "fire",
-];
 
 /// Exhaustive button command classification for `GraphwarRootNode::process_button_pressed`
 /// and `GraphwarBackend::button_pressed`.
@@ -756,12 +496,8 @@ pub trait CommandBusHost {
     fn on_show_screen(&mut self, screen: Screen);
     fn on_show_pop_up(&mut self, popup: Screen);
     fn on_populate_join_level_popup(&mut self, _level_key: &str) {}
-    fn app_mode_mut<'a>(&'a mut self, state: &'a mut RootControlState) -> &'a mut AppMode {
-        &mut state.app_mode
-    }
-    fn selected_level_mut<'a>(&'a mut self, state: &'a mut RootControlState) -> &'a mut Option<String> {
-        &mut state.selected_level
-    }
+    fn app_mode_mut(&mut self) -> &mut AppMode;
+    fn selected_level_mut(&mut self) -> &mut Option<String>;
     fn on_open_join_level_popup(&mut self, level_key: &str) {
         self.on_populate_join_level_popup(level_key);
         self.on_show_pop_up(Screen::JoinLevelPopUp);
@@ -772,26 +508,9 @@ pub trait CommandBusHost {
     fn on_start_client_to_local_server(&mut self) {}
     fn on_start_client_to_remote_server(&mut self, _addr: std::net::SocketAddr) {}
     fn on_stop_client(&mut self) {}
-    fn on_setup_level(&mut self, _level_key: &str) {}
-    fn on_start_level(&mut self, state: &RootControlState) {
-        if let Some(level_key) = state.selected_level.as_deref() {
-            self.on_start_server((state.app_mode == AppMode::Campaign).then_some(level_key));
-            self.on_start_client_to_local_server();
-            self.on_setup_level(level_key);
-        }
-    }
-    fn on_check_save_level(&mut self, _state: &RootControlState) {}
-    fn on_save_game(&mut self) {}
-    fn on_finish_play(&mut self, state: &mut RootControlState, save_if_playing: bool) {
-        if save_if_playing && matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
-            self.on_save_game();
-        }
-        self.on_set_hidden_muted(false);
-        *self.selected_level_mut(state) = None;
-        self.on_stop_client();
-        self.on_stop_server();
-        self.on_drop_video_writer();
-    }
+    fn on_start_level(&mut self);
+    fn on_check_save_level(&mut self) {}
+    fn on_finish_play(&mut self, save_if_playing: bool);
     fn on_start_lan_broadcaster(&mut self) {}
     fn on_stop_lan_broadcaster(&mut self) {}
     fn on_start_server_broker_handler(&mut self) {}
@@ -819,20 +538,17 @@ pub trait CommandBusHost {
     fn on_plane_queue_redraw(&mut self) {}
     fn on_play_screen_clear_state(&mut self) {}
     fn on_play_screen_queue_redraw(&mut self) {}
-    fn permission_wait_mut<'a>(&'a mut self, state: &'a mut RootControlState) -> &'a mut bool {
-        &mut state.waiting_for_permissions
-    }
-    fn on_request_permissions(&mut self, _state: &RootControlState) -> bool {
+    fn arm_capture(&mut self);
+    fn summary_mut(&mut self) -> &mut bool;
+    fn permission_wait_mut(&mut self) -> &mut bool;
+    fn on_request_permissions(&mut self) -> bool {
         true
     }
     fn on_replay_pause(&mut self) {}
-    fn on_start_video(&mut self, _summary: bool, _state: &mut RootControlState) -> bool {
+    fn on_start_video(&mut self, _summary: bool) -> bool {
         true
     }
-    fn with_video_target(&mut self, _summary: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
-        apply(self, None);
-    }
-    fn on_drop_video_writer(&mut self) {}
+    fn on_video_target(&mut self, summary: bool);
     fn on_log(&mut self, _line: u32, _message: &str) {}
     fn on_iap_unlock_skins(&mut self) {}
     fn on_backend_button_pressed(&mut self, _cmd: &str) {}
@@ -853,30 +569,29 @@ fn show_exit_screen_for_mode<H: CommandBusHost + ?Sized>(app_mode: AppMode, host
 
 /// Dispatches a button command through `GraphwarRootNode::process_button_pressed` and returns the matched [`ButtonCommand`].
 pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
-    state: &mut RootControlState,
     host: &mut H,
     cmd: &'a str,
 ) -> ButtonCommand<'a> {
     let parsed = classify_button_command(cmd);
     match parsed {
         ButtonCommand::PlayerSettings => {
-            *host.app_mode_mut(state) = AppMode::PlayerSettings;
+            *host.app_mode_mut() = AppMode::PlayerSettings;
             host.on_show_screen(Screen::PlayerScreen);
         }
         ButtonCommand::ExitPlayerSettings => {
-            *host.app_mode_mut(state) = AppMode::MainMenu;
+            *host.app_mode_mut() = AppMode::MainMenu;
             host.on_show_screen(Screen::MainMenu);
         }
         ButtonCommand::Campaign => {
-            *host.app_mode_mut(state) = AppMode::Campaign;
+            *host.app_mode_mut() = AppMode::Campaign;
             host.on_show_screen(Screen::Campaign);
         }
         ButtonCommand::Level(level_key) => {
-            *host.selected_level_mut(state) = Some(level_key.to_owned());
+            *host.selected_level_mut() = Some(level_key.to_owned());
             host.on_open_join_level_popup(level_key);
         }
         ButtonCommand::NextCheckpoint => {
-            if state.app_mode == AppMode::Replay {
+            if *host.app_mode_mut() == AppMode::Replay {
                 host.on_replay_next_checkpoint();
             }
         }
@@ -884,11 +599,11 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_replay_update();
             host.on_enable_replay_buttons();
             host.on_enable_play_chat_button(false);
-            *host.app_mode_mut(state) = AppMode::Replay;
+            *host.app_mode_mut() = AppMode::Replay;
             host.on_show_screen(Screen::ReplayLobby);
         }
         ButtonCommand::PrevCheckpoint => {
-            if state.app_mode == AppMode::Replay {
+            if *host.app_mode_mut() == AppMode::Replay {
                 host.on_plane_clear_state();
                 host.on_play_screen_clear_state();
                 host.on_replay_prev_checkpoint();
@@ -902,9 +617,9 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_show_pop_up(Screen::JoinIpPopUp);
         }
         ButtonCommand::ExitPlay => {
-            match state.app_mode {
+            match *host.app_mode_mut() {
                 AppMode::Campaign => {
-                    host.on_check_save_level(state);
+                    host.on_check_save_level();
                     host.on_show_screen(Screen::Campaign);
                 }
                 AppMode::Multiplayer => {
@@ -919,7 +634,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
                     host.on_show_screen(Screen::MainMenu);
                 }
             }
-            host.on_finish_play(state, true);
+            host.on_finish_play(true);
         }
         ButtonCommand::AddBotTier(tier) => {
             let strength = ADD_BOT_STRENGTHS[tier as usize];
@@ -927,7 +642,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_show_screen(Screen::GameSetup);
         }
         ButtonCommand::SaveClip => {
-            if !host.on_start_video(false, state) {
+            if !host.on_start_video(false) {
                 return parsed;
             }
             host.on_disable_replay_buttons();
@@ -936,26 +651,19 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             // Mute and pause playback first, then resolve the next clip checkpoint strictly after the current tick.
             host.on_set_hidden_muted(true);
             host.on_replay_pause();
-            host.with_video_target(false, |host, target| {
-                state.video_end_tick = target;
-                if state.video_end_tick.is_none() {
-                    host.on_drop_video_writer();
-                    host.on_enable_replay_buttons();
-                    host.on_set_hidden_muted(false);
-                }
-            });
+            host.on_video_target(false);
         }
         ButtonCommand::PlayPause => {
-            if state.app_mode == AppMode::Replay {
+            if *host.app_mode_mut() == AppMode::Replay {
                 host.on_replay_toggle_pause();
                 host.on_update_replay_mute();
             }
         }
-        ButtonCommand::StartLevel => host.on_start_level(state),
+        ButtonCommand::StartLevel => host.on_start_level(),
         ButtonCommand::Multiplayer => {
             host.on_start_lan_broadcaster();
             host.on_start_server_broker_handler();
-            *host.app_mode_mut(state) = AppMode::Multiplayer;
+            *host.app_mode_mut() = AppMode::Multiplayer;
             host.on_show_screen(Screen::LanLobby);
         }
         ButtonCommand::CreateGame => {
@@ -966,7 +674,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_toggle_mute();
         }
         ButtonCommand::CancelLevel => {
-            *host.selected_level_mut(state) = None;
+            *host.selected_level_mut() = None;
             host.on_show_screen(Screen::Campaign);
         }
         ButtonCommand::JoinJoinIp => {
@@ -979,14 +687,13 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_plane_update_entities();
         }
         ButtonCommand::SaveSummary => {
-            state.capture_active = true;
-            state.capture_countdown = 1;
-            state.is_saving_summary = true;
-            if !host.on_request_permissions(state) {
+            host.arm_capture();
+            *host.summary_mut() = true;
+            if !host.on_request_permissions() {
                 host.on_log(532, "Waiting for permissions.");
-                *host.permission_wait_mut(state) = true;
+                *host.permission_wait_mut() = true;
             }
-            if !host.on_start_video(true, state) {
+            if !host.on_start_video(true) {
                 return parsed;
             }
             host.on_replay_first_checkpoint();
@@ -995,31 +702,24 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_play_screen_queue_redraw();
             host.on_plane_queue_redraw();
             // Summary export targets the final clip checkpoint while stepping across regular checkpoints.
-            host.with_video_target(true, |host, target| {
-                state.video_end_tick = target;
-                if state.video_end_tick.is_none() {
-                    host.on_drop_video_writer();
-                    host.on_enable_replay_buttons();
-                    state.is_saving_summary = false;
-                }
-            });
+            host.on_video_target(true);
         }
         ButtonCommand::UnlockSkins => {
             host.on_log(613, "unlock_skins");
             host.on_iap_unlock_skins();
         }
         ButtonCommand::ExitCampaign => {
-            *host.selected_level_mut(state) = None;
-            *host.app_mode_mut(state) = AppMode::MainMenu;
+            *host.selected_level_mut() = None;
+            *host.app_mode_mut() = AppMode::MainMenu;
             host.on_show_screen(Screen::MainMenu);
         }
-        ButtonCommand::AskExitPlay => match state.app_mode {
+        ButtonCommand::AskExitPlay => match *host.app_mode_mut() {
             AppMode::Campaign | AppMode::Multiplayer => {
                 host.on_show_pop_up(Screen::ConfirmPlayExitPopUp);
             }
             AppMode::Replay => {
                 host.on_show_screen(Screen::ReplayLobby);
-                host.on_finish_play(state, false);
+                host.on_finish_play(false);
             }
             AppMode::MainMenu | AppMode::PlayerSettings => {}
         },
@@ -1029,7 +729,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
         ButtonCommand::ExitLanLobby => {
             host.on_stop_lan_broadcaster();
             host.on_stop_server_broker_handler();
-            *host.app_mode_mut(state) = AppMode::MainMenu;
+            *host.app_mode_mut() = AppMode::MainMenu;
             host.on_show_screen(Screen::MainMenu);
         }
         ButtonCommand::CancelJoinIp => {
@@ -1041,19 +741,18 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_stop_client();
             host.on_stop_server();
             host.on_setup_clear_state();
-            show_exit_screen_for_mode(*host.app_mode_mut(state), host);
+            show_exit_screen_for_mode(*host.app_mode_mut(), host);
         }
         ButtonCommand::OkDisconnected => {
             host.on_stop_client();
             host.on_stop_server();
-            show_exit_screen_for_mode(*host.app_mode_mut(state), host);
+            show_exit_screen_for_mode(*host.app_mode_mut(), host);
         }
         ButtonCommand::SaveScreenshot => {
-            state.capture_active = true;
-            state.capture_countdown = 1;
-            if !host.on_request_permissions(state) {
+            host.arm_capture();
+            if !host.on_request_permissions() {
                 host.on_log(513, "Waiting for permissions.");
-                *host.permission_wait_mut(state) = true;
+                *host.permission_wait_mut() = true;
             }
             host.on_disable_replay_buttons();
             host.on_play_screen_queue_redraw();
@@ -1065,7 +764,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
         ButtonCommand::ExitReplayLobby => {
             host.on_disable_replay_buttons();
             host.on_enable_play_chat_button(true);
-            *host.app_mode_mut(state) = AppMode::MainMenu;
+            *host.app_mode_mut() = AppMode::MainMenu;
             host.on_show_screen(Screen::MainMenu);
         }
         ButtonCommand::CancelConnecting => {
@@ -1120,17 +819,11 @@ pub struct GraphwarRootNode;
 /// Host interface for screenshot capture and media status banner expiration.
 pub trait MediaCaptureHost: MediaPathHost {
     type Image;
-    fn capture_state(&mut self) -> &mut RootControlState;
-    fn set_capture_countdown(&mut self, remaining: Option<u32>) {
-        let state = self.capture_state();
-        state.capture_active = remaining.is_some();
-        if let Some(n) = remaining {
-            state.capture_countdown = n;
-        }
-    }
-    fn media_deadline_mut(&mut self) -> &mut Option<std::time::Instant> {
-        &mut self.capture_state().clear_media_message_at
-    }
+    fn is_saving_summary(&self) -> bool;
+    fn capture_countdown_mut(&mut self) -> Option<&mut u32>;
+    fn clear_capture_countdown(&mut self);
+    fn waiting_for_permissions(&self) -> bool;
+    fn media_deadline_mut(&mut self) -> &mut Option<std::time::Instant>;
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str);
     fn viewport_image(&mut self) -> Option<Self::Image>;
     fn make_directory(&mut self, dir: &str);
@@ -1144,29 +837,17 @@ pub trait MediaCaptureHost: MediaPathHost {
 
 /// Host interface for frame-by-frame video clip and summary capture.
 pub trait VideoCaptureHost: MediaCaptureHost {
+    fn has_video_writer(&self) -> bool;
+    fn video_end_tick(&self) -> u32;
+    fn has_capture_panel(&self) -> bool;
+    fn clear_summary(&mut self);
     fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()>;
     fn current_tick(&self) -> u32;
-    fn next_checkpoint(&mut self);
+    fn advance_summary(&mut self);
     fn next_tick(&mut self);
     fn write_video(&mut self, path: &str) -> std::io::Result<()>;
     fn drop_writer(&mut self);
     fn set_hidden_muted(&mut self, hidden: bool);
-}
-
-impl RootControlState {
-    /// Logs the permission callback outcome and clears `waiting_for_permissions`.
-    pub fn finish_permissions_request(
-        &mut self,
-        log: impl FnOnce(String),
-        stamp: &str,
-        result: &PermissionsResult,
-    ) {
-        log(format!(
-            "[{stamp}] src/graphwar_root_node.rs:861 - {}{} = {}.",
-            PERMISSIONS_RESULT_PREFIX, result.permission, result.granted
-        ));
-        self.waiting_for_permissions = false;
-    }
 }
 
 impl GraphwarRootNode {
@@ -1180,32 +861,38 @@ impl GraphwarRootNode {
         }
     }
 
+    fn capture_ready(host: &mut impl MediaCaptureHost) -> bool {
+        let Some(delay) = host.capture_countdown_mut() else {
+            return false;
+        };
+        if *delay != 0 {
+            *delay -= 1;
+            return false;
+        }
+        !host.waiting_for_permissions()
+    }
+
     /// Processes pending screenshot capture and clears expired media status messages at the start of a frame.
     pub fn process_capture(host: &mut impl MediaCaptureHost) {
-        let state = host.capture_state();
-        if !state.is_saving_summary && state.capture_active {
-            if state.capture_countdown != 0 {
-                let remaining = state.capture_countdown - 1;
-                host.set_capture_countdown(Some(remaining));
-            } else if !state.waiting_for_permissions {
-                if let Some(image) = host.viewport_image() {
-                    let dir = Self::get_media_storage_path(host);
-                    host.make_directory(&dir);
-                    let path = format!("{dir}/graphwar_{}.png", host.unix_seconds());
-                    let result = host.save_png(&image, &path);
-                    let stamp = host.utc_now_text();
-                    host.media_log(format!(
-                        "[{stamp}] src/graphwar_root_node.rs:939 - saving {path} = {result}."
-                    ));
-                    Self::publish_media(host, "publish_image_to_album", &path);
-                    host.show_save_result(if result == "OK" {
-                        path
-                    } else {
-                        format!("Error saving image {result}")
-                    });
-                }
-                Self::finish_capture(host);
+        if !host.is_saving_summary() && Self::capture_ready(host) {
+            if let Some(image) = host.viewport_image() {
+                let dir = Self::get_media_storage_path(host);
+                host.make_directory(&dir);
+                let path = format!("{dir}/graphwar_{}.png", host.unix_seconds());
+                let result = host.save_png(&image, &path);
+                let stamp = host.utc_now_text();
+                host.media_log(format!(
+                    "[{stamp}] src/graphwar_root_node.rs:939 - saving {path} = {result}."
+                ));
+                Self::publish_media(host, "publish_image_to_album", &path);
+                host.show_save_result(if result == "OK" {
+                    path
+                } else {
+                    format!("Error saving image {result}")
+                });
             }
+            Self::restore_replay_buttons(host);
+            host.clear_capture_countdown();
         }
 
         // Clear the status message strictly after the expiration instant has passed.
@@ -1218,34 +905,26 @@ impl GraphwarRootNode {
 
     /// Captures the previous frame's viewport into the active video encoder before advancing replay ticks.
     pub fn process_video_capture(host: &mut impl VideoCaptureHost) {
-        let state = host.capture_state();
-        let Some(end) = state.video_end_tick else { return };
-        let summary = state.is_saving_summary;
-        if summary {
-            if !state.capture_active {
-                return;
-            }
-            if state.capture_countdown != 0 {
-                let remaining = state.capture_countdown - 1;
-                host.set_capture_countdown(Some(remaining));
-                return;
-            }
-            if state.waiting_for_permissions {
-                return;
-            }
+        // A pending screenshot can overlap clip recording. Check both paths in order.
+        if host.capture_countdown_mut().is_some() && host.has_video_writer() && Self::capture_ready(host) {
+            Self::capture_video_frame(host, true);
         }
+        if !host.is_saving_summary() && host.has_video_writer() {
+            Self::capture_video_frame(host, false);
+        }
+    }
 
+    fn capture_video_frame(host: &mut impl VideoCaptureHost, summary: bool) {
         if let Some(image) = host.viewport_image() {
             if let Err(err) = host.add_video_frame(&image) {
                 // Abort cleanly if the viewport was resized mid-recording.
-                Self::finish_video(host, format!("Error saving clip {err}."));
+                Self::finish_video(host, summary, format!("Error saving clip {err}."));
                 return;
             }
         }
-        if host.current_tick() < end {
+        if host.current_tick() < host.video_end_tick() {
             if summary {
-                host.next_checkpoint();
-                host.set_capture_countdown(Some(1));
+                host.advance_summary();
             } else {
                 host.next_tick();
             }
@@ -1262,28 +941,30 @@ impl GraphwarRootNode {
             "[{stamp}] src/graphwar_root_node.rs:{line} - saving {path} = {result:?}."
         ));
         Self::publish_media(host, "publish_video_to_album", &path);
-        Self::finish_video(host, if result.is_ok() {
+        Self::finish_video(host, summary, if result.is_ok() {
             path
         } else {
             format!("Error saving clip {result:?}.")
         });
     }
 
-    fn finish_video(host: &mut impl VideoCaptureHost, message: String) {
-        host.capture_state().video_end_tick = None;
+    fn finish_video(host: &mut impl VideoCaptureHost, summary: bool, message: String) {
         host.drop_writer();
-        host.show_save_result(message);
-        Self::finish_capture(host);
-        if !host.capture_state().is_saving_summary {
+        if host.has_capture_panel() {
+            host.show_save_result(message);
+            Self::restore_replay_buttons(host);
+        }
+        if summary {
+            host.clear_capture_countdown();
+            host.clear_summary();
+        } else {
             host.set_hidden_muted(false);
         }
-        host.capture_state().is_saving_summary = false;
     }
 
-    fn finish_capture(host: &mut impl MediaCaptureHost) {
+    fn restore_replay_buttons(host: &mut impl MediaCaptureHost) {
         *host.media_deadline_mut() = Some(host.now() + std::time::Duration::from_secs(3));
         host.enable_replay_buttons();
-        host.set_capture_countdown(None);
     }
 }
 
@@ -1333,6 +1014,14 @@ type ScreenMap = HashMap<String, Gd<CanvasItem>>;
 
 #[cfg(feature = "gdext-bindings")]
 impl GameStateTransitionHost for GraphwarRootNode {
+    fn current_app_mode(&self) -> AppMode {
+        self.app_mode
+    }
+
+    fn previous_game_state_mut(&mut self) -> &mut Option<GraphwarGameState> {
+        &mut self.previous_game_state
+    }
+
     fn on_show_screen(&mut self, screen: Screen) {
         self.switch_to(screen.name());
     }
@@ -1341,7 +1030,7 @@ impl GameStateTransitionHost for GraphwarRootNode {
         self.open_popup(popup.name());
     }
 
-    fn on_check_save_level(&mut self, _state: &RootControlState) {
+    fn on_check_save_level(&mut self) {
         self.check_save_level();
     }
 
@@ -1358,14 +1047,6 @@ impl GameStateTransitionHost for GraphwarRootNode {
         self.backend.borrow_mut().stop_server();
     }
 
-    fn on_stop_lan_broadcaster(&mut self) {
-        self.backend.borrow_mut().stop_lan_broadcaster();
-    }
-
-    fn on_stop_server_broker_handler(&mut self) {
-        let _ = self.backend.borrow_mut().stop_server_broker_handler();
-    }
-
     fn on_plane_clear_state(&mut self) {
         self.clear_plane_state();
     }
@@ -1379,22 +1060,43 @@ impl GameStateTransitionHost for GraphwarRootNode {
         }
     }
 
-    fn on_save_game(&mut self) {
-        Self::save_live_game(&self.backend);
+    fn on_disconnect(&mut self) -> Option<String> {
+        let mut backend = self.backend.borrow_mut();
+        let reason = backend.client.as_ref().and_then(|client| {
+            if matches!(self.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
+                let recorder = client.get_module::<GraphwarGameRecorder>();
+                recorder.borrow_mut().save_game(&GameFiles);
+            }
+            client
+                .get_module::<GraphwarGameStateManager>()
+                .borrow()
+                .get_disconnect_reason()
+                .map(str::to_owned)
+        });
+        backend.stop_client();
+        backend.stop_server();
+        backend.stop_lan_broadcaster();
+        backend.stop_server_broker_handler();
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.diag_clear_session();
+            self.diag_clear_manual_audio_functions();
+        }
+        reason
     }
 
-    fn on_disconnect_reason(&self) -> Option<String> {
-        let backend = self.backend.borrow();
-        let client = backend.client.as_ref()?;
-        client
-            .get_module::<GraphwarGameStateManager>()
-            .borrow()
-            .get_disconnect_reason()
-            .map(str::to_owned)
-    }
-
-    fn on_set_disconnected_label(&mut self, text: &str) {
-        self.set_disconnected_label_text(text);
+    fn on_set_disconnected_label(&mut self, reason: Option<String>) {
+        let mut label = GraphwarNodes::get_node_by_name::<Label>(
+            self.base_mut().clone().upcast::<Node>(),
+            "DisconnectedLabel",
+        )
+        .unwrap();
+        #[cfg(not(feature = "player-build"))]
+        self.diag_set_last_disconnect_reason(reason.as_deref().unwrap_or(DEFAULT_DISCONNECT_REASON));
+        match reason {
+            Some(reason) => label.set_text(&reason),
+            None => label.set_text(DEFAULT_DISCONNECT_REASON),
+        }
     }
 }
 
@@ -1512,62 +1214,38 @@ impl MediaPathHost for GraphwarRootNode {
 }
 
 #[cfg(feature = "gdext-bindings")]
-/// Short-lived proxy adapting `GraphwarRootNode`'s flat control fields to [`MediaCaptureHost`] and [`VideoCaptureHost`].
-struct RootCaptureProxy<'a> {
-    root: &'a mut GraphwarRootNode,
-    state: RootControlState,
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl MediaPathHost for RootCaptureProxy<'_> {
-    fn media_log(&mut self, line: String) {
-        self.root.media_log(line);
-    }
-
-    fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
-        self.root.system_dir(dir, shared_storage)
-    }
-
-    fn utc_now_text(&mut self) -> String {
-        self.root.utc_now_text()
-    }
-
-    fn os_name(&mut self) -> String {
-        self.root.os_name()
-    }
-
-    fn globalize_media_dir(&mut self, path: &str) -> String {
-        self.root.globalize_media_dir(path)
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl MediaCaptureHost for RootCaptureProxy<'_> {
+impl MediaCaptureHost for GraphwarRootNode {
     type Image = Gd<Image>;
 
-    fn capture_state(&mut self) -> &mut RootControlState {
-        &mut self.state
+    fn is_saving_summary(&self) -> bool {
+        self.is_saving_summary
     }
 
-    fn set_capture_countdown(&mut self, remaining: Option<u32>) {
-        self.root.capture_countdown = remaining;
-        self.state.capture_active = remaining.is_some();
-        self.state.capture_countdown = remaining.unwrap_or(0);
+    fn capture_countdown_mut(&mut self) -> Option<&mut u32> {
+        self.capture_countdown.as_mut()
+    }
+
+    fn clear_capture_countdown(&mut self) {
+        self.capture_countdown = None;
+    }
+
+    fn waiting_for_permissions(&self) -> bool {
+        self.waiting_for_permissions
     }
 
     fn media_deadline_mut(&mut self) -> &mut Option<std::time::Instant> {
-        &mut self.root.clear_media_message_at
+        &mut self.clear_media_message_at
     }
 
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
-        let root = self.root.to_gd().upcast::<Node>();
+        let root = self.to_gd().upcast::<Node>();
         if let Some(mut node) = GraphwarNodes::get_node_by_name::<Control>(root, holder) {
             node.call_deferred(method, &[path.to_variant()]);
         }
     }
 
     fn viewport_image(&mut self) -> Option<Self::Image> {
-        self.root.viewport_image_live()
+        self.viewport_image_live().ok().flatten()
     }
 
     fn make_directory(&mut self, dir: &str) {
@@ -1586,17 +1264,17 @@ impl MediaCaptureHost for RootCaptureProxy<'_> {
     }
 
     fn show_save_result(&mut self, message: String) {
-        self.root.show_save_result_live(message);
+        self.show_save_result_live(message);
     }
 
     fn enable_replay_buttons(&mut self) {
-        if let Some(panel) = self.root.play_screen_control.as_ref() {
+        if let Some(panel) = self.play_screen_control.as_ref() {
             panel.borrow_mut().enable_replay_buttons();
         }
     }
 
     fn clear_message(&mut self) {
-        if let Some(panel) = self.root.play_screen_control.as_ref() {
+        if let Some(panel) = self.play_screen_control.as_ref() {
             panel.borrow_mut().clear_state();
             panel.borrow_mut().request_function_refresh();
         }
@@ -1609,37 +1287,25 @@ impl MediaCaptureHost for RootCaptureProxy<'_> {
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarRootNode {
-    fn viewport_image_live(&self) -> Option<Gd<Image>> {
+    fn viewport_image_live(&self) -> Result<Option<Gd<Image>>, &'static str> {
         if DisplayServer::singleton().get_name() == "headless" {
-            return None;
+            return Err("No viewport image");
         }
-        let screen = self.screens.get(Screen::PlayScreen.name())?;
-        Some(
+        Ok(self.screens.get(Screen::PlayScreen.name()).map(|screen| {
             screen
                 .get_viewport()
                 .unwrap()
                 .get_texture()
                 .unwrap()
                 .get_image()
-                .unwrap(),
-        )
+                .unwrap()
+        }))
     }
 
     fn show_save_result_live(&self, message: String) {
         if let Some(panel) = self.play_screen_control.as_ref() {
             panel.borrow_mut().clear_state();
             panel.borrow_mut().append_debug_text(message);
-        }
-    }
-
-    fn has_video_writer(&self) -> bool {
-        #[cfg(feature = "video-codecs")]
-        {
-            self.video_writer.is_some()
-        }
-        #[cfg(not(feature = "video-codecs"))]
-        {
-            false
         }
     }
 
@@ -1677,33 +1343,6 @@ impl GraphwarRootNode {
         self.diag_action(|| AppBridgeAction::StartLevel(level_key.to_owned()));
     }
 
-    fn control_state(&self) -> RootControlState {
-        #[cfg(feature = "video-codecs")]
-        let video_end_tick = self.video_writer.is_some().then_some(self.video_end_tick);
-        #[cfg(not(feature = "video-codecs"))]
-        let video_end_tick = None;
-        RootControlState {
-            app_mode: self.app_mode,
-            previous_game_state: self.previous_game_state,
-            // Commands and capture write mode, selection, permission waits and deadlines directly.
-            selected_level: None,
-            is_saving_summary: self.is_saving_summary,
-            video_end_tick,
-            waiting_for_permissions: self.waiting_for_permissions,
-            capture_active: self.capture_countdown.is_some(),
-            capture_countdown: self.capture_countdown.unwrap_or(0),
-            clear_media_message_at: self.clear_media_message_at,
-        }
-    }
-
-    fn restore_control_state(&mut self, state: RootControlState) {
-        self.is_saving_summary = state.is_saving_summary;
-        if let Some(end) = state.video_end_tick {
-            self.video_end_tick = end;
-        }
-        self.capture_countdown = state.capture_active.then_some(state.capture_countdown);
-    }
-
     fn finish_capture_live(&mut self) {
         self.clear_media_message_at =
             Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
@@ -1714,28 +1353,44 @@ impl GraphwarRootNode {
     }
 
     #[cfg(feature = "video-codecs")]
-    fn start_video(&mut self, summary: bool) -> Result<(), &'static str> {
-        let image = self.viewport_image_live().ok_or("No viewport image")?;
-        let writer = GraphwarVideoWriter::new(image.get_width(), image.get_height(), summary)
-            .map_err(|_| "Could not initialize video encoder")?;
+    fn start_video(&mut self, summary: bool) -> Result<bool, &'static str> {
+        let Some(image) = self.viewport_image_live()? else {
+            return Ok(false);
+        };
+        let writer = GraphwarVideoWriter::new(image.get_width(), image.get_height(), summary);
         self.video_writer = Some(writer);
-        Ok(())
+        Ok(true)
     }
 
     #[cfg(not(feature = "video-codecs"))]
-    fn start_video(&mut self, _summary: bool) -> Result<(), &'static str> {
+    fn start_video(&mut self, _summary: bool) -> Result<bool, &'static str> {
         Err("Video export requires a build with video-codecs")
     }
 }
 
 #[cfg(all(feature = "gdext-bindings", feature = "video-codecs"))]
-impl VideoCaptureHost for RootCaptureProxy<'_> {
+impl VideoCaptureHost for GraphwarRootNode {
+    fn has_video_writer(&self) -> bool {
+        self.video_writer.is_some()
+    }
+
+    fn video_end_tick(&self) -> u32 {
+        self.video_end_tick
+    }
+
+    fn has_capture_panel(&self) -> bool {
+        self.play_screen_control.is_some()
+    }
+
+    fn clear_summary(&mut self) {
+        self.is_saving_summary = false;
+    }
+
     fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()> {
         let Some(format) = FrameFormat::from_godot(image.get_format().ord()) else {
             return Ok(());
         };
         let writer = self
-            .root
             .video_writer
             .as_mut()
             .ok_or_else(|| std::io::Error::other("No video writer"))?;
@@ -1750,25 +1405,25 @@ impl VideoCaptureHost for RootCaptureProxy<'_> {
     }
 
     fn current_tick(&self) -> u32 {
-        let backend = self.root.backend.borrow_mut();
+        let backend = self.backend.borrow_mut();
         let Some(client) = &backend.client else { return 0 };
         let clock = client.get_module::<GraphwarTickHandler>();
         let tick = clock.borrow().current_tick();
         tick
     }
 
-    fn next_checkpoint(&mut self) {
-        self.root.replay_next_checkpoint_live();
+    fn advance_summary(&mut self) {
+        self.replay_next_checkpoint_live();
+        self.capture_countdown = Some(1);
     }
 
     fn next_tick(&mut self) {
-        self.root.replay_next_tick_live();
+        self.replay_next_tick_live();
     }
 
     fn write_video(&mut self, path: &str) -> std::io::Result<()> {
         use godot::classes::{file_access::ModeFlags, FileAccess};
         let writer = self
-            .root
             .video_writer
             .as_ref()
             .ok_or_else(|| std::io::Error::other("No video writer"))?;
@@ -1792,11 +1447,11 @@ impl VideoCaptureHost for RootCaptureProxy<'_> {
     }
 
     fn drop_writer(&mut self) {
-        self.root.video_writer = None;
+        self.video_writer = None;
     }
 
     fn set_hidden_muted(&mut self, hidden: bool) {
-        if let Some(audio) = self.root.audio_control.as_ref() {
+        if let Some(audio) = self.audio_control.as_ref() {
             audio.borrow_mut().set_hidden_muted(hidden);
         }
     }
@@ -1804,13 +1459,19 @@ impl VideoCaptureHost for RootCaptureProxy<'_> {
 
 #[cfg(feature = "gdext-bindings")]
 impl CommandBusHost for GraphwarRootNode {
-    fn permission_wait_mut<'a>(&'a mut self, _state: &'a mut RootControlState) -> &'a mut bool {
+    fn permission_wait_mut(&mut self) -> &mut bool {
         &mut self.waiting_for_permissions
     }
 
-    fn on_request_permissions(&mut self, state: &RootControlState) -> bool {
-        self.capture_countdown = Some(state.capture_countdown);
-        self.is_saving_summary = state.is_saving_summary;
+    fn arm_capture(&mut self) {
+        self.capture_countdown = Some(1);
+    }
+
+    fn summary_mut(&mut self) -> &mut bool {
+        &mut self.is_saving_summary
+    }
+
+    fn on_request_permissions(&mut self) -> bool {
         Os::singleton().request_permissions()
     }
 
@@ -1824,38 +1485,52 @@ impl CommandBusHost for GraphwarRootNode {
         self.backend.borrow_mut().pause_replay();
     }
 
-    fn on_start_video(&mut self, summary: bool, state: &mut RootControlState) -> bool {
-        if let Err(reason) = self.start_video(summary) {
-            self.show_save_result_live(reason.to_owned());
-            self.finish_capture_live();
-            state.capture_active = false;
-            state.is_saving_summary = false;
-            return false;
+    fn on_start_video(&mut self, summary: bool) -> bool {
+        match self.start_video(summary) {
+            Ok(started) => started,
+            Err(reason) => {
+                self.show_save_result_live(reason.to_owned());
+                self.finish_capture_live();
+                self.is_saving_summary = false;
+                false
+            }
         }
-        true
     }
 
-    fn on_drop_video_writer(&mut self) {
+    fn on_video_target(&mut self, summary: bool) {
+        let backend = self.backend.borrow_mut();
+        // Keep the clip clock alive through cleanup and release it before the backend.
+        let clock;
+        let target = if summary {
+            backend
+                .replay
+                .as_ref()
+                .and_then(|replay| replay.clip_checkpoints.last().copied())
+        } else {
+            // A clip requested after disconnect keeps the writer and the previous target.
+            let Some(client) = &backend.client else { return };
+            clock = client.get_module::<GraphwarTickHandler>();
+            let tick = clock.borrow().current_tick();
+            backend.get_next_clip_checkpoint(tick)
+        };
+        if let Some(end) = target {
+            self.video_end_tick = end;
+            return;
+        }
         #[cfg(feature = "video-codecs")]
         {
             self.video_writer = None;
         }
-    }
-
-    fn with_video_target(&mut self, summary: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
-        // A clip requested after disconnect keeps the writer and the previous target.
-        let shared = Rc::clone(&self.backend);
-        let backend = shared.borrow_mut();
-        if summary {
-            let end = backend
-                .replay
-                .as_ref()
-                .and_then(|replay| replay.clip_checkpoints.last().copied());
-            apply(self, end);
-        } else if let Some(client) = &backend.client {
-            let clock = client.get_module::<GraphwarTickHandler>();
-            let tick = clock.borrow().current_tick();
-            apply(self, backend.get_next_clip_checkpoint(tick));
+        if let Some(panel) = &self.play_screen_control {
+            panel.borrow_mut().enable_replay_buttons();
+            if summary {
+                self.is_saving_summary = false;
+            }
+        }
+        if !summary {
+            if let Some(audio) = &self.audio_control {
+                audio.borrow_mut().set_hidden_muted(false);
+            }
         }
     }
 
@@ -1871,11 +1546,11 @@ impl CommandBusHost for GraphwarRootNode {
         self.diag_action(|| AppBridgeAction::ShowPopUp(popup.name()));
     }
 
-    fn app_mode_mut<'a>(&'a mut self, _state: &'a mut RootControlState) -> &'a mut AppMode {
+    fn app_mode_mut(&mut self) -> &mut AppMode {
         &mut self.app_mode
     }
 
-    fn selected_level_mut<'a>(&'a mut self, _state: &'a mut RootControlState) -> &'a mut Option<String> {
+    fn selected_level_mut(&mut self) -> &mut Option<String> {
         &mut self.selected_level
     }
 
@@ -1910,7 +1585,7 @@ impl CommandBusHost for GraphwarRootNode {
         self.start_local_client();
     }
 
-    fn on_start_level(&mut self, _state: &RootControlState) {
+    fn on_start_level(&mut self) {
         self.start_selected_level();
     }
 
@@ -2076,7 +1751,7 @@ impl CommandBusHost for GraphwarRootNode {
         }
     }
 
-    fn on_finish_play(&mut self, _state: &mut RootControlState, save_if_playing: bool) {
+    fn on_finish_play(&mut self, save_if_playing: bool) {
         let mut backend = self.backend.borrow_mut();
         if let Some(client) = &backend.client {
             if save_if_playing && matches!(self.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
@@ -2102,7 +1777,7 @@ impl CommandBusHost for GraphwarRootNode {
         }
     }
 
-    fn on_check_save_level(&mut self, _state: &RootControlState) {
+    fn on_check_save_level(&mut self) {
         self.check_save_level();
     }
 
@@ -2346,38 +2021,9 @@ impl GraphwarRootNode {
         self.replay_events_rx = Some(events_rx);
     }
 
-    /// Converts a discovered room snapshot into a Godot `VarDictionary` for inspection.
-    fn room_snapshot_to_dict(
-        sender_addr: std::net::SocketAddr,
-        snap: &RoomSnapshot,
-    ) -> VarDictionary {
-        let mut d = VarDictionary::new();
-        d.set("room_name", &GString::from(snap.room_name.as_str()));
-        d.set("game_state", &GString::from("Setup"));
-        d.set("current_player_count", i64::from(snap.current_player_count));
-        d.set("players", i64::from(snap.current_player_count));
-        let addr_str = snap
-            .address
-            .map(|a| a.to_string())
-            .unwrap_or_else(|| sender_addr.to_string());
-        d.set("address", &GString::from(addr_str.as_str()));
-        d.set(
-            "sender_address",
-            &GString::from(sender_addr.to_string().as_str()),
-        );
-        d.set("axis_mode", &GString::from(snap.axis_mode.as_str()));
-        d.set("function_mode", &GString::from(snap.function_mode.as_str()));
-        d.set("turn_mode", &GString::from(snap.turn_mode.as_str()));
-        d.set("time_mode", &GString::from(snap.time_mode.as_str()));
-        d.set("locked", snap.locked);
-        d
-    }
-
     /// Handle one button before receiving the next command.
     pub fn process_button_pressed(&mut self, cmd: &str) {
-        let mut state = self.control_state();
-        let matched = process_button_pressed(&mut state, self, cmd);
-        self.restore_control_state(state);
+        let matched = process_button_pressed(self, cmd);
         #[cfg(not(feature = "player-build"))]
         self.diag_set_last_command(button_command_tag(matched));
         #[cfg(feature = "player-build")]
@@ -2434,18 +2080,6 @@ impl GraphwarRootNode {
         shown
     }
 
-    fn set_disconnected_label_text(&mut self, reason: &str) {
-        #[cfg(not(feature = "player-build"))]
-        self.diag_set_last_disconnect_reason(reason);
-        if let Some(popup) = self.screens.get(Screen::DisconnectedPopUp.name()).cloned() {
-            if let Some(mut label) =
-                GraphwarNodes::get_node_by_name_rec::<Label>(popup.upcast::<Node>(), "DisconnectedLabel")
-            {
-                label.set_text(&GString::from(reason));
-            }
-        }
-    }
-
     fn clear_plane_state(&mut self) {
         if let Some(plane) = &mut self.play_plane {
             plane.bind_mut().clear_state();
@@ -2461,20 +2095,6 @@ impl GraphwarRootNode {
                 .borrow()
                 .game_state(),
         )
-    }
-
-    fn save_live_game(backend: &RefCell<GraphwarBackend>) {
-        let recorder = {
-            let backend = backend.borrow();
-            if backend.is_replay_active() {
-                return;
-            }
-            let Some(client) = backend.client.as_ref() else {
-                return;
-            };
-            client.get_module::<GraphwarGameRecorder>()
-        };
-        recorder.borrow_mut().save_game(&GameFiles);
     }
 
     fn replay_first_checkpoint_live(&self) {
@@ -2542,29 +2162,14 @@ impl GraphwarRootNode {
 
         self.process_frame_controls();
         let current = self.live_backend_game_state();
-        if current != self.previous_game_state {
-            let mut state = self.control_state();
-            if process_game_state_transition(&mut state, self, current) {
-                self.previous_game_state = state.previous_game_state;
-            }
-        }
+        process_game_state_transition(self, current);
     }
 
     /// Runs pending screenshot and video capture processing for the current frame.
     fn process_media_capture_frame(&mut self) {
-        if self.capture_countdown.is_none()
-            && !self.has_video_writer()
-            && self.clear_media_message_at.is_none()
-        {
-            return;
-        }
-        let state = self.control_state();
-        let mut proxy = RootCaptureProxy { root: self, state };
-        Self::process_capture(&mut proxy);
+        Self::process_capture(self);
         #[cfg(feature = "video-codecs")]
-        Self::process_video_capture(&mut proxy);
-        let state = proxy.state;
-        self.restore_control_state(state);
+        Self::process_video_capture(self);
     }
 
     pub(crate) fn is_demo_wired(&self) -> bool {
@@ -2967,34 +2572,6 @@ impl INode for GraphwarRootNode {
     }
 }
 
-/// Target visibility passed to `CanvasItem::set_visible` when opening an overlay popup.
-pub const SHOW_POP_UP_VISIBLE: bool = true;
-
-/// Host abstraction for looking up and revealing an overlay popup by name.
-pub trait PopUpHost {
-    /// Handle to a popup scene node.
-    type Node: Copy;
-
-    /// Looks up a popup node by its exact name.
-    fn popup_by_name(&mut self, name: &str) -> Option<Self::Node>;
-
-    /// Upcasts the matched popup handle to `CanvasItem`.
-    fn upcast_canvas_item(&mut self, node: Self::Node) -> Self::Node;
-
-    /// Sets the visibility of the popup node.
-    fn set_visible(&mut self, node: Self::Node, visible: bool);
-}
-
-/// Looks up `name` in `host` and sets its visibility to `true` without hiding underlying screens.
-pub fn show_pop_up<H: PopUpHost + ?Sized>(host: &mut H, name: &str) -> bool {
-    let Some(node) = host.popup_by_name(name) else {
-        return false;
-    };
-    let node = host.upcast_canvas_item(node);
-    host.set_visible(node, SHOW_POP_UP_VISIBLE);
-    true
-}
-
 /// Synthetic `argv[0]` prepended before user arguments forwarded after `--`.
 pub const USER_ARGS_PROGRAM_NAME: &str = "graphwar";
 
@@ -3127,6 +2704,9 @@ pub const CLI_COMMAND_NAME: &str = "Graphwar II";
 
 /// Crate version reported by `--version` on the `clap` command parser.
 pub const CLI_VERSION: &str = "0.1.0";
+
+#[cfg(any(test, not(feature = "player-build")))]
+include!("../re/scaffold/graphwar_root_node_model.rs");
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]

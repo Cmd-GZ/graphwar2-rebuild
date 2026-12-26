@@ -198,13 +198,24 @@ def player_path_reg(code, cmp_offset):
     assert code[cmp_offset + 4 : hit - 4] == bytes.fromhex("0f84"), review
     loop = hit + struct.unpack_from("<i", code, hit - 4)[0]
     assert 0 <= loop < cmp_offset, review
-    assert code[loop : loop + 9] == bytes.fromhex("4883c520 4839eb 0f84"), review
-    bounds = code[loop + 13 : loop + 25]
+    assert code[loop : loop + 7] == bytes.fromhex("4883c520 4839eb"), review
+    # The end-of-paths JE can be near or short. In both layouts the
+    # out-of-bounds JAE must return to the same ADD RBP, 32.
+    branch = code[loop + 7 : loop + 9]
+    if branch == bytes.fromhex("0f84"):
+        bounds = loop + 13
+    else:
+        assert branch == bytes.fromhex("74c7"), review
+        bounds = loop + 9
+    assert code[bounds + 5 : bounds + 7] == struct.pack("<Bb", 0x73, loop - bounds - 7), review
+    length = code[bounds : bounds + 5]
+    points = code[bounds + 7 : bounds + 12]
     # On a hit, MOV reads the owner (+24) from the very same path.
-    if bounds == bytes.fromhex("4d3b742c10 73ec 498b442c08"):
+    if length == bytes.fromhex("4d3b742c10"):
+        assert points == bytes.fromhex("498b442c08"), review
         assert code[hit : hit + 11] == bytes.fromhex("4c89fb 4d89e5 458b642c18"), review
         return R12
-    assert bounds == bytes.fromhex("4d3b742d10 73ec 498b442d08"), review
+    assert length == bytes.fromhex("4d3b742d10") and points == bytes.fromhex("498b442d08"), review
     assert code[hit : hit + 5] == bytes.fromhex("458b642d18"), review
     return R13
 

@@ -15,6 +15,8 @@
 //!    types; `RcBox<RefCell<T>>` allocation minus 0x18 header for `GraphwarPlayScreenControl`).
 
 include!("support/play_screen.rs");
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
 
 use std::mem::{align_of, offset_of, size_of};
 
@@ -349,7 +351,7 @@ fn root_node_declared_fields_order_types_and_gates_are_strictly_checked() {
 #[test]
 fn root_control_state_field_offsets_and_size_are_build_invariant() {
     use gw2_rebuild::graphwar_game_state_manager::GraphwarGameState;
-    use gw2_rebuild::graphwar_root_node::{AppMode, RootControlState};
+    use crate::graphwar_root_node::{AppMode, RootControlState};
 
     let total = size_of::<RootControlState>();
     assert_eq!(align_of::<RootControlState>(), 8);
@@ -473,7 +475,7 @@ mod gdext_layout_truth {
     use gw2_rebuild::graphwar_plane::GraphwarPlane;
     use crate::play_model::PlayScreenState;
     use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
-    use gw2_rebuild::graphwar_root_node::{GraphwarRootNode, RootControlState};
+    use crate::graphwar_root_node::{GraphwarRootNode, RootControlState};
     use gw2_rebuild::graphwar_setup_control::GraphwarSetupControl;
     use gw2_rebuild::player_showcase::PlayerShowcase;
 
@@ -680,7 +682,7 @@ mod gdext_layout_truth {
         assert_eq!(ad_holder_sz, 24 + extra);
         assert_eq!(ad_switch_sz, 32 + extra);
 
-        // Verify key inline sub-structs contribute real size.
+        // Check the live level manager and the separate offline control model.
         let level_mgr_sz = size_of::<GraphwarLevelManager>();
         let ctrl_state_sz = size_of::<RootControlState>();
         assert!(level_mgr_sz > 0, "GraphwarLevelManager must be non-empty");

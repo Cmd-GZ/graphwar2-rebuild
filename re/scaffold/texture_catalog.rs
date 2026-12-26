@@ -254,7 +254,7 @@ impl<T> TextureCatalog<T> {
     }
 }
 
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 impl GraphwarTextureLoader {
     pub fn loaded_count(&self) -> usize {
         self.axis.len()

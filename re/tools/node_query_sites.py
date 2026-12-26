@@ -167,9 +167,16 @@ def owner_name(name):
     return "::".join(match.groups())
 
 
-MEDIA_HELPER = (
+MEDIA_HELPERS = {
     "<gw2_rebuild::graphwar_root_node::GraphwarRootNode>::publish_media::"
-    "<gw2_rebuild::graphwar_root_node::RootCaptureProxy>"
+    f"<gw2_rebuild::graphwar_root_node::{owner}>"
+    for owner in ("GraphwarRootNode", "RootCaptureProxy")
+}
+
+
+VIDEO_FRAME = (
+    "<gw2_rebuild::graphwar_root_node::GraphwarRootNode>::capture_video_frame::"
+    "<gw2_rebuild::graphwar_root_node::GraphwarRootNode>"
 )
 
 
@@ -194,10 +201,14 @@ def player(m, path):
         a for a, n in m.symbols if n.startswith("<gw2_rebuild::") and n.split(">::")[-1] in helpers
     }
     # With video support, image and video saves share one holder lookup.
-    media = [a for a, n in m.symbols if n == MEDIA_HELPER]
+    media = [a for a, n in m.symbols if n in MEDIA_HELPERS]
     if media:
         eq(len(media), 1)
         aux.update(media)
+    frames = [a for a, n in m.symbols if n == VIDEO_FRAME]
+    if frames:
+        eq((len(media), len(frames)), (1, 1))
+        aux.update(frames)
     sec = Elf(path).sec(".text")
     base = sec["addr"]
     incoming, direct = defaultdict(list), []
@@ -210,9 +221,13 @@ def player(m, path):
             incoming[e.target].append(e)
 
     if media:
+        root = "graphwar_root_node::GraphwarRootNode::"
+        process = root + "process"
+        if frames:
+            eq([owner_name(names[e.owner]) for e in incoming[frames[0]]], [process] * 2)
         eq(
-            [owner_name(names[e.owner]) for e in incoming[media[0]]],
-            ["graphwar_root_node::GraphwarRootNode::process"] * 2,
+            Counter(owner_name(names[e.owner]) for e in incoming[media[0]]),
+            Counter([process, root + "capture_video_frame" if frames else process]),
         )
 
     def roots(e, chain=()):

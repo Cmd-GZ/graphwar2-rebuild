@@ -40,7 +40,7 @@ use crate::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlay
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_root_node::{
-    process_button_pressed, process_game_state_transition, AppMode, ButtonCommand, CommandBusHost,
+    AppMode, ButtonCommand, CommandBusHost,
     GameStateTransitionHost, GraphwarRootNode, RootControlState, Screen,
 };
 use crate::graphwar_team_manager::GraphwarTeam;
@@ -349,7 +349,9 @@ impl LifecycleHost {
     }
 }
 
-impl GameStateTransitionHost for LifecycleHost {
+impl GameStateTransitionHost for button_model::Model<'_, LifecycleHost> {
+    transition_model::transition_fields!();
+
     fn on_show_screen(&mut self, screen: Screen) {
         self.screens.push(screen);
     }
@@ -358,13 +360,19 @@ impl GameStateTransitionHost for LifecycleHost {
         self.popups.push(popup);
     }
 
+    fn on_disconnect(&mut self) -> Option<String> {
+        self.stop_client_slot();
+        self.backend.borrow_mut().stop_server();
+        None
+    }
+
     fn on_update_end_game_pop_up(&mut self) {
         self.endgame_updates += 1;
     }
 
-    fn on_check_save_level(&mut self, state: &RootControlState) {
+    fn on_check_save_level(&mut self) {
         self.check_save_calls += 1;
-        self.save_completed_level(state);
+        self.recorder.save_completed_level(self.state);
     }
 
     fn on_stop_client(&mut self) {
@@ -376,7 +384,19 @@ impl GameStateTransitionHost for LifecycleHost {
     }
 }
 
-impl CommandBusHost for LifecycleHost {
+use crate::graphwar_root_node as buttons;
+#[path = "../button_model.rs"]
+mod button_model;
+use button_model::{process_button_pressed, ModelHooks};
+#[path = "../transition_model.rs"]
+mod transition_model;
+use transition_model::process_game_state_transition;
+
+impl ModelHooks for button_model::Model<'_, LifecycleHost> {}
+
+impl CommandBusHost for button_model::Model<'_, LifecycleHost> {
+    button_model::model_fields!();
+
     fn on_show_screen(&mut self, screen: Screen) {
         self.screens.push(screen);
     }
@@ -385,9 +405,9 @@ impl CommandBusHost for LifecycleHost {
         self.popups.push(popup);
     }
 
-    fn on_check_save_level(&mut self, state: &RootControlState) {
+    fn on_check_save_level(&mut self) {
         self.check_save_calls += 1;
-        self.save_completed_level(state);
+        self.recorder.save_completed_level(self.state);
     }
 
     fn on_stop_client(&mut self) {

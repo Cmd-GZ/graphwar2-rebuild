@@ -330,24 +330,14 @@ def disassemble(library, symbol):
     return rows
 
 
-def layout(button, player, start):
-    """Recover release field offsets without DWARF. Reject ambiguous codegen."""
-    # The button method copies the control state before decoding the command.
-    # Identify the mode from all five enum stores, and previous_game_state
-    # from the paired byte loads. Validate the writer in the start method.
-    body = [ins for _, ins in button]
+def snapshot_fields(body, start, mode):
+    """Older builds copy control state before decoding the command."""
     prefix = body[: next(i for i, ins in enumerate(body) if ins.startswith("call "))]
     reads = []
     for ins in prefix:
         m = re.match(r"mov(?:zx)? \w+,(BYTE|DWORD|WORD) PTR \[(r\w+)\+(0x\w+)\]", ins)
         if m and m[2] not in ("rsp", "rip"):
             reads.append((m[1], int(m[3], 16)))
-    stores = {}
-    for ins in body:
-        m = re.fullmatch(r"mov BYTE PTR \[(?!rsp)\w+\+(0x\w+)\],0x([0-4])", ins)
-        if m:
-            stores.setdefault(int(m[1], 16), set()).add(int(m[2]))
-    mode = only((key for key, values in stores.items() if values == set(range(5))), "app_mode")
     require(
         ("BYTE", mode) in reads and ("BYTE", mode + 1) in reads,
         "expected paired app_mode and previous_game_state byte reads",
@@ -370,6 +360,86 @@ def layout(button, player, start):
         any(re.match(rf"mov DWORD PTR \[\w+\+{target:#x}\],\w+", ins) for ins in body),
         "no matching video_end_tick store",
     )
+    return dict(mode=mode, prev=prev, writer=writer, absent=absent, target=target)
+
+
+def root_register(rows):
+    """Find the saved root receiver before the first call."""
+    copies = []
+    for _, ins in rows:
+        if ins.startswith("call "):
+            break
+        if m := re.fullmatch(r"mov (r\w+),rdi", ins):
+            copies.append(m[1])
+    return only(copies, "root receiver")
+
+
+def direct_fields(mode, frame, start, scope, capture):
+    """The direct host reads state in process and writes the target in on_video_target."""
+    root = root_register(frame)
+    body = [ins for _, ins in frame]
+    # Only previous_game_state is checked against EndingGame in the transition.
+    ending = rf"cmp BYTE PTR \[{root}\+(0x\w+)\],0x6"
+    prev = only((int(m[1], 16) for ins in body if (m := re.fullmatch(ending, ins))), "previous_game_state")
+    require(
+        prev == mode + 1
+        and all(
+            any(re.fullmatch(rf"movzx \w+,BYTE PTR \[{root}\+{offset:#x}\]", ins) for ins in body)
+            for offset in (mode, prev)
+        )
+        and f"cmp BYTE PTR [{root}+{mode:#x}],0x4" in body
+        and any(f"cmp BYTE PTR [{root}+{prev:#x}],{tag}" in body for tag in ("0x8", "0xff")),
+        "expected paired Replay and previous_game_state reads in process",
+    )
+    # The clip and summary arms write the same tick. Capture compares it
+    # against the current tick. Failure clears the writer in the same host.
+    host = root_register(scope)
+    store = rf"mov DWORD PTR \[{host}\+(0x\w+)\],(?!0x)\w+"
+    stores = [int(m[1], 16) for _, ins in scope if (m := re.fullmatch(store, ins))]
+    target = only(stores, "video_end_tick")
+    reader = root_register(capture)
+    require(
+        len(stores) == 2 and any(ins == f"cmp eax,DWORD PTR [{reader}+{target:#x}]" for _, ins in capture),
+        "expected two video_end_tick stores and a matching capture comparison",
+    )
+    reset = rf"mov QWORD PTR \[{host}\+(0x\w+)\],(0x[0-9a-f]+)"
+    writer, absent = only(
+        ((int(m[1], 16), m[2]) for _, ins in scope if (m := re.fullmatch(reset, ins))), "writer reset"
+    )
+    require(
+        any(
+            (m := re.fullmatch(rf"mov (r\w+),QWORD PTR \[{root}\+{writer:#x}\]", load))
+            and check == f"cmp {m[1]},{absent}"
+            for load, check in zip(body, body[1:])
+        ),
+        "missing matching writer presence check in process",
+    )
+    maker = root_register(start)
+    require(
+        any(
+            ins == f"lea rdi,[{maker}+{writer:#x}]"
+            or (ins == f"add {maker},{writer:#x}" and arg == f"mov rdi,{maker}")
+            for (_, ins), (_, arg) in zip(start, start[1:])
+        ),
+        "on_start_video does not address the writer slot",
+    )
+    return dict(mode=mode, prev=prev, writer=writer, absent=absent, target=target)
+
+
+def layout(button, player, start, live=None):
+    """Recover release field offsets without DWARF. Reject ambiguous codegen."""
+    root = root_register(button)
+    stores = {}
+    for _, ins in button:
+        m = re.fullmatch(rf"mov BYTE PTR \[{root}\+(0x\w+)\],0x([0-4])", ins)
+        if m:
+            stores.setdefault(int(m[1], 16), set()).add(int(m[2]))
+    mode = only((key for key, values in stores.items() if values == set(range(5))), "app_mode")
+    if live:
+        fields = direct_fields(mode, start=start, **live)
+    else:
+        fields = snapshot_fields([ins for _, ins in button], start, mode)
+
     # Only register stores to the replay receiver qualify. The clock read
     # happens to use the same displacement as tick in several builds.
     receiver = only(
@@ -382,15 +452,7 @@ def layout(button, player, start):
             (int(m[1], 16) for _, ins in player if (m := re.fullmatch(pat, ins))), f"replay {size} store"
         )
 
-    return dict(
-        mode=mode,
-        prev=prev,
-        writer=writer,
-        absent=absent,
-        target=target,
-        cursor=field("QWORD"),
-        tick=field("DWORD"),
-    )
+    return dict(fields, cursor=field("QWORD"), tick=field("DWORD"))
 
 
 def release(library):
@@ -422,10 +484,23 @@ def release(library):
     }
     syms = {key: find(pattern) for key, pattern in methods.items()}
     start = find(r"::CommandBusHost>::on_start_video$")
+    scopes = matches(r"::CommandBusHost>::with_video_target::<.*process_button_pressed.*>$")
+    current = matches(r"::CommandBusHost>::on_video_target$")
+    require(not (current and scopes), "ambiguous video target host")
+    live = None
+    if current:
+        scope = only(current, "on_video_target")
+        capture = find(r"::GraphwarRootNode>?::capture_video_frame::<.*::GraphwarRootNode>$")
+        live = dict(
+            frame=disassemble(library, syms["frame"]),
+            scope=disassemble(library, scope),
+            capture=disassemble(library, capture),
+        )
     fields = layout(
         disassemble(library, syms["button"]),
         disassemble(library, syms["played"]),
         disassemble(library, start),
+        live,
     )
     sites = {key: sym[0] for key, sym in syms.items()}
     direct = matches(r"::GraphwarBackend>?::get_next_clip_checkpoint$")
@@ -434,11 +509,10 @@ def release(library):
         sites["query"] = only(direct, "clip query")[0]
     else:
         clock = find(r"::GraphwarModuleContainer>?::get_module::<.*::GraphwarTickHandler>$")
-        scopes = matches(r"::CommandBusHost>::with_video_target::<.*process_button_pressed.*>$")
-        require(scopes, "clip query inlined without a target scope")
+        require(current or scopes, "clip query inlined without a target scope")
         returns = []
-        for scope in sorted(scopes):
-            lines = disassemble(library, scope)
+        bodies = [live["scope"]] if live else [disassemble(library, scope) for scope in sorted(scopes)]
+        for lines in bodies:
             for (_, ins), (ret, _) in zip(lines, lines[1:]):
                 if re.match(rf"call {clock[0]:x}\b", ins):
                     returns.append(ret)

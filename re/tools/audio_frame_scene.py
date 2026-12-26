@@ -41,6 +41,7 @@ SCENE = r'''
         if paused and tracks.is_empty() and i > 320:
             break
     print("RESULT ",JSON.stringify([paused,report,snapshot()]))
+    FileAccess.open(go + ".cleanup", FileAccess.WRITE).close()
     await finish_audio(main, generators)
 ''' + AUDIO_CLEANUP
 
@@ -87,7 +88,16 @@ def run(home, program, script, trace, case):
     cmd = [*program, "--headless", "--disable-crash-handler", "--script", script,
            "--max-fps", "100", "--", "--broker-address=127.0.0.1:9", "--logger-port=0",
            "--crash-report-address=127.0.0.1:9"]
+    if trace:
+        trace = 'const gate = ' + json.dumps(str(go)) + ';\n' + trace
     rows, log, status = trace_selection(home, cmd, env, go, trace)
+    for i, message in enumerate(rows):
+        if message["type"] != "send":
+            frames = [j for j, row in enumerate(rows)
+                      if row["type"] == "send" and isinstance(row["payload"][0], bool)]
+            print(home.name, "trace error", i, "completed pumps before/after",
+                  sum(j < i for j in frames), sum(j > i for j in frames), message, flush=True)
+            break
     if status or "ERROR:" in log or "panicked at" in log or "RESULT " not in log or "DONE" not in log:
         raise RuntimeError(f"{home.name}: {log[-1950:]}")
     data, = [json.loads(line[7:]) for line in log.splitlines() if line.startswith("RESULT ")]
@@ -105,6 +115,22 @@ const watch = (name, handlers) => Interceptor.attach(base.add(sites[name]), hand
 const borrow = p => p ? p.add(16).readS64().toNumber() : null;
 const strong = p => p ? p.readU64().toNumber() : null;
 let frame, current;
+let entered = 0, left = 0, pumps = 0, frameTid = null, aw = null;
+
+function unexpected(ctx, why) {
+    // Only touch the scene's phase markers when the trace is already invalid.
+    let phase = 'unknown';
+    for (const [suffix, name] of [['.cleanup','cleanup'], ['', 'go'], ['.ok','attaching']]) {
+        try {
+            new File(gate + suffix, 'rb').close();
+            phase = name;
+            break;
+        } catch (_) {}
+    }
+    throw Error(why + ' ' + JSON.stringify({phase, entered, left, pumps, pid:Process.id,
+        tid:ctx.threadId, frameTid, frame:!!frame, active:current ? current.tid : null,
+        depth:ctx.depth, caller:ctx.returnAddress.sub(base).toString(), aw}));
+}
 
 let relay = null;
 const counts = p => [strong(p), strong(p.add(8)), borrow(p)];
@@ -158,12 +184,22 @@ if (original) {
     trackPush(main.base.add(offset));
 }
 watch("frame", {
-    onEnter(args) { frame = ptr(args[0].toString()); },
-    onLeave() { frame = null; }
+    onEnter(args) {
+        if (frame) unexpected(this, "nested frame");
+        ++entered;
+        frameTid = this.threadId;
+        frame = ptr(args[0].toString());
+    },
+    onLeave() { ++left; frame = null; }
+});
+if (!original) watch("aw", {
+    onEnter() { aw = {tid:this.threadId, caller:this.returnAddress.sub(base).toString()}; },
+    onLeave() { aw = null; }
 });
 watch("audio", {
     onEnter(args) {
-        if (!frame || current) throw Error("unexpected pump");
+        ++pumps;
+        if (!frame || current || frameTid !== this.threadId) unexpected(this, "unexpected pump");
         const a = frame.add(layout.audio_control).readPointer();
         const b = frame.add(layout.backend).readPointer();
         const index = args[0].equals(a.add(24)) ? 0 : 1;
@@ -171,9 +207,11 @@ watch("audio", {
             throw Error("unexpected owner");
         const ready = !b.add(24+layout.client).readPointer().isNull();
         current = {tid:this.threadId, calls:[], a, b, ready, index};
+        this.started = true;
         note("enter");
     },
     onLeave() {
+        if (!this.started) return; // Failed entry already threw. Preserve any outer pump.
         note("leave");
         send([current.ready, current.index, current.calls]);
         current = null;
@@ -252,6 +290,7 @@ def hooks(client, offset):
 
         module = 'GraphwarModuleContainer>::get_module::<gw2_rebuild::'
         sites = dict(frame=address('::INode>::process', 'GraphwarRootNode as '),
+                     aw=address('::GraphwarRootNode>::pump_audio_frame'),
                      audio=address('::GraphwarAudioControl>::process'),
                      fm=address(module + 'graphwar_function_manager::GraphwarFunctionManager>'),
                      clock=address(module + 'graphwar_tick_handler::GraphwarTickHandler>'),

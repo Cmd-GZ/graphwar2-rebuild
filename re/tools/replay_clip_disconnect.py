@@ -284,11 +284,17 @@ def frame_clock(path, summary, held, present, previous=False):
     got = None
     try:
         if path:
-            proxy = m.alloc(0x50)
-            writeq(m, proxy + 0x40, root)
             addr = m.pick("::VideoCaptureHost>::current_tick")
-            # RootCaptureProxy holds the root after 64 bytes of frame data.
-            got = m.invoke(addr, proxy) & 0xFFFFFFFF
+            names = [name for pc, name in m.symbols if pc == addr and name.endswith("::VideoCaptureHost>::current_tick")]
+            assert len(names) == 1, names
+            receiver = root
+            if "::RootCaptureProxy as " in names[0]:
+                # Older players stored the root reference after the frame snapshot.
+                receiver = m.alloc(0x50)
+                writeq(m, receiver + 0x40, root)
+            else:
+                assert "::GraphwarRootNode as " in names[0], names[0]
+            got = m.invoke(addr, receiver) & 0xFFFFFFFF
         else:
             start = 0x3A64F6 if summary else 0x3A6914
             stop = (0x3A658A if present else 0x3A7BFF) if summary else (0x3A69A8 if present else 0x3A6E98)

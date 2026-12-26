@@ -1,8 +1,10 @@
 //! Linux and Android machine-code traces in tools/logger_oracle.py.
 //! Use a real local socket for the reconstructed tiny_http responses.
 use gw2_rebuild::graphwar_logger::GraphwarLogger;
-use gw2_rebuild::graphwar_root_node::{
-    process_button_pressed, CommandBusHost, RootControlState, Screen,
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
+use graphwar_root_node::{
+    CommandBusHost, RootControlState, Screen,
 };
 use serde_json::{json, Value};
 use std::net::Ipv4Addr;
@@ -68,10 +70,19 @@ struct ButtonHost {
     lines: Vec<String>,
 }
 
-impl CommandBusHost for ButtonHost {
+use graphwar_root_node as buttons;
+#[path = "../scaffold/button_model.rs"]
+mod button_model;
+use button_model::{process_button_pressed, ModelHooks};
+
+impl ModelHooks for button_model::Model<'_, ButtonHost> {}
+
+impl CommandBusHost for button_model::Model<'_, ButtonHost> {
+    button_model::model_fields!();
+
     fn on_show_screen(&mut self, _: Screen) {}
     fn on_show_pop_up(&mut self, _: Screen) {}
-    fn on_request_permissions(&mut self, _: &RootControlState) -> bool {
+    fn on_request_permissions(&mut self) -> bool {
         self.permitted
     }
     fn on_log(&mut self, line: u32, message: &str) {

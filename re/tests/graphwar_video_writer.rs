@@ -16,16 +16,19 @@ fn muxer_arguments() {
 }
 
 #[test]
+fn zero_area_starts_with_an_empty_stream() {
+    for (w, h) in [(0, 31), (33, 0), (0, 0), (i32::MAX, 0), (0, i32::MAX)] {
+        for summary in [false, true] {
+            let writer = GraphwarVideoWriter::new(w, h, summary);
+            assert!(writer.bitstream().is_empty());
+            assert_eq!(writer.timestamp_ms(), 0);
+        }
+    }
+}
+
+#[test]
 fn reject_changed_viewport_or_incomplete_pixels_before_read_rgb() {
-    assert!(matches!(
-        GraphwarVideoWriter::new(0, 32, false),
-        Err(FrameError::Empty)
-    ));
-    assert!(matches!(
-        GraphwarVideoWriter::new(i32::MAX, 32, false),
-        Err(FrameError::SizeMismatch)
-    ));
-    let mut w = GraphwarVideoWriter::new(32, 32, false).unwrap();
+    let mut w = GraphwarVideoWriter::new(32, 32, false);
     let rgba = [0; 32 * 32 * 4];
     assert_eq!(
         w.add_frame(FrameFormat::Rgba, 0, 32, &[]),
@@ -70,7 +73,7 @@ fn native_encoder_against_linux_machine_code() {
             row["height"].as_u64().unwrap() as usize,
         );
         let summary = row["summary"].as_bool().unwrap();
-        let mut writer = GraphwarVideoWriter::new(w as i32, h as i32, summary).unwrap();
+        let mut writer = GraphwarVideoWriter::new(w as i32, h as i32, summary);
         let (fw, fh) = GraphwarVideoWriter::even_dims(w as i32, h as i32);
         assert_eq!(row["dims"], serde_json::json!([fw, fh]));
         for (k, fmt) in row["formats"].as_array().unwrap().iter().enumerate() {

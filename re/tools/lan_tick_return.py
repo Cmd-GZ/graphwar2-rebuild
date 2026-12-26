@@ -15,13 +15,14 @@ from unicorn.arm64_const import (
     UC_ARM64_REG_X0 as X0, UC_ARM64_REG_X1 as X1,
     UC_ARM64_REG_X8 as X8, UC_ARM64_REG_X30 as LR,
 )
+from unicorn.x86_const import UC_X86_REG_R13 as R13
 
 from backend_frame_oracle import Frames, OUT
 from backend_lan_oracle import Publish
 from lan_lifetime_oracle import Lan, NS, PORT, address
 from linux_oracle import LinuxOracle, _require as check, jsonl
 from module_container_oracle import AndroidOracle
-from player_machine import AX, CX, DI, DX, SI, SP, Machine
+from player_machine import AX, CX, DI, DX, IP, SI, SP, XMM0, Machine
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
 
 
@@ -117,6 +118,54 @@ def edge(vm, instructions, target, kinds=("call",)):
     return hits[0]
 
 
+ROOT_PROCESS = "::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::process"
+
+
+class InlineBackend:
+    """Run the root through the release of its inlined backend borrow."""
+
+    def __init__(self, vm, backend, code, broker_edge):
+        self.vm, self.entry = vm, vm.pick(ROOT_PROCESS)
+        check(code[0].address == self.entry and broker_edge.mnemonic == "call", "root broker call")
+        idx = code.index(broker_edge)
+        test, skip, arg, _, release = code[idx - 3:idx + 2]
+        self.guard = test.address
+        check(test.mnemonic == "cmp" and test.op_str == "qword ptr [r13 + 0x240], 0" and
+              skip.mnemonic == "je" and skip.operands[0].imm == release.address and
+              arg.mnemonic == "lea" and arg.op_str == "rdi, [r13 + 0x240]", "broker guard")
+        check(release.address == broker_edge.address + broker_edge.size and
+              release.mnemonic == "inc" and release.op_str == "qword ptr [r13 + 0x10]",
+              "backend release after broker")
+        self.end = release.address + release.size
+        self.owner = backend - 24
+        vm.wr(self.owner, struct.pack("<3Q", 1, 1, 0))
+        self.root = vm.alloc(0x210)
+        # No button/replay receivers or pending capture timer.
+        for offset in (0x90, 0xA0):
+            vm.wr(self.root + offset, struct.pack("<q", -1))
+        vm.wr(self.root + 0xD8, struct.pack("<i", -1))
+        vm.wr(self.root + 0x168, struct.pack("<Q", self.owner))
+        observe(vm, release.address, self.before_release)
+
+    def before_release(self, u, *_):
+        check(not self.released and u.reg_read(R13) == self.owner and
+              self.vm.rq(self.owner + 16) == (1 << 64) - 1,
+              "exclusive backend borrow")
+        self.released = True
+
+    def invoke(self):
+        vm = self.vm
+        sp = vm.STACK_BASE + vm.STACK_SIZE - 0x2008
+        vm.wr(sp, struct.pack("<Q", vm.RET_SENTINEL))
+        vm.uc.reg_write(SP, sp)
+        vm.uc.reg_write(DI, self.root)
+        vm.uc.reg_write(XMM0, 0)
+        self.released = False
+        vm.uc.emu_start(self.entry, self.end, timeout=30_000_000)
+        check(vm.uc.reg_read(IP) == self.end and self.released and
+              vm.rd(self.owner, 24) == struct.pack("<3Q", 1, 1, 0), "backend release")
+
+
 class Player(Machine):
     def host(self, u, name):
         if name == "clock_gettime":
@@ -160,21 +209,28 @@ class Player(Machine):
                   "broker tail call")
         else:
             check(self.rq(sp) == self.broker_edge.address + self.broker_edge.size, "broker caller")
-            check(u.reg_read(SI) == self.broker_slot and sp < u.reg_read(DI) < self.stack_top,
-                  "broker receiver and stack output")
+            if self.inline:
+                check(sp < self.stack_top - 8 and u.reg_read(DI) == self.broker_slot,
+                      "inlined backend broker receiver")
+            else:
+                check(u.reg_read(SI) == self.broker_slot and sp < u.reg_read(DI) < self.stack_top,
+                      "broker receiver and stack output")
         self.steps.append("broker")
 
     def run(self, first_send):
         self.packet, self.target = first_send[-1].encode(), first_send[2]
-        backend = self.alloc(608)
+        backend = self.alloc(24 + 608) + 24
         slot = backend + 0x110
         self.broker_slot = backend + 0x228
         self.stack_top = self.STACK_BASE + self.STACK_SIZE - 0x2000
         self.now = 100 * NS
         frames = {pc for pc, name in self.symbols if "::GraphwarBackend>::process::<" in name
                   and "::GraphwarRootNode>::pump_live_backend_frame::" in name}
-        check(len(frames) == 1, ("live backend", frames))
-        frame_pc = frames.pop()
+        if frames:
+            check(len(frames) == 1, ("live backend", frames))
+            [frame_pc] = frames
+        else:
+            frame_pc = self.pick(ROOT_PROCESS)
         lan = self.pick("::GraphwarLanBroadcasterV6>::process")
         recv = self.pick("::udp::UdpSocket>::recv_from")
         send = self.pick("::socket::UdpSocket>::send_to")
@@ -182,6 +238,9 @@ class Player(Machine):
         backend_code, lan_code = body(self, frame_pc), body(self, lan)
         call = edge(self, backend_code, lan)
         self.broker_edge = edge(self, backend_code, broker, ("call", "jmp"))
+        self.inline = None if frames else InlineBackend(self, backend, backend_code, self.broker_edge)
+        if self.inline:
+            check(call.address + call.size == self.inline.guard, "LAN return to broker guard")
         edge(self, lan_code, recv)
         edge(self, lan_code, send)
         ret, = [i.address for i in lan_code if i.mnemonic == "ret"]
@@ -189,7 +248,8 @@ class Player(Machine):
         self.stub(recv, self.recv)
         self.stub(send, self.send)
         self.stub(broker, self.broker)
-        print(f"backend={frame_pc:#x} LAN call={call.address:#x} entry={lan:#x} ret={ret:#x} "
+        caller = "root" if self.inline else "backend"
+        print(f"{caller}={frame_pc:#x} LAN call={call.address:#x} entry={lan:#x} ret={ret:#x} "
               f"broker {self.broker_edge.mnemonic}={self.broker_edge.address:#x}")
         trace = []
 
@@ -198,7 +258,10 @@ class Player(Machine):
             self.fail, self.steps = fail, []
             self.wr(self.broker_slot, struct.pack("<Q", int(broker_on)))
             before = len(seen)
-            self.invoke(frame_pc, backend, 0)
+            if self.inline:
+                self.inline.invoke()
+            else:
+                self.invoke(frame_pc, backend, 0)
             check(len(seen) - before == int(last is not None), ("LAN returns", t, last))
             expected = steps + (["broker"] if broker_on else [])
             check(self.steps == expected, ("frame", t, self.steps, expected))

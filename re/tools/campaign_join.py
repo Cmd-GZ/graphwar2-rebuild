@@ -22,6 +22,7 @@ from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from linux_oracle import ROOT, SHA256
 from linux_oracle import _require as check
 from player_machine import CX, DI, DX, IP, R8, R9, SI, SP
+from setup_pair import WRITER
 
 NAMES = (
     "LevelTitleLabel",
@@ -100,12 +101,13 @@ class Popup(CampaignGuest):
         super().__init__(path, previous=previous)
         m = self.vm
         self.root = m.alloc(6200)
-        self.screen = self.root + (0x1638 if self.orig else 0x138)
+        video = self.orig or any(name == WRITER for _, name in m.symbols)
+        self.screen = self.root + (0x1638 if video else 0x138)
         self.textures = m.alloc(512)
         self.manager = self.screen + 0x38
         m.wr(self.root, bytes(6200))
         m.wr(self.textures, words(1, 1, 0) + bytes(488))
-        m.wr(self.root + (0x16A0 if self.orig else 0x1A0), words(self.textures))
+        m.wr(self.root + (0x16A0 if video else 0x1A0), words(self.textures))
         m.wr(self.root + 0xB0, words(1 << 63))
         self.cmd = m.alloc(8)
         self.active = Counter()

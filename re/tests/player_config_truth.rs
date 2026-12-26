@@ -3,6 +3,9 @@
 //! 不验证真实 Godot 磁盘 I/O 或进程环境。
 use std::collections::BTreeMap;
 
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
+
 use gw2_rebuild::_scaffold::player_config_file::{
     PlayerConfigEnv, PlayerConfigFile, PlayerConfigReadFile,
 };
@@ -249,7 +252,7 @@ fn root_init_and_backend_keep_the_same_profile() {
     use gw2_rebuild::graphwar_backend::GraphwarBackend;
     use gw2_rebuild::graphwar_campaign_control::LEVEL_INFO;
     use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
-    use gw2_rebuild::graphwar_root_node::{user_args_from, Args, RootControlState};
+    use crate::graphwar_root_node::{user_args_from, Args, RootControlState};
     use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
     use serde_json::{json, Value};
     use std::{cell::RefCell, rc::Rc};

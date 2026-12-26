@@ -13,12 +13,23 @@ use std::net::SocketAddr;
 #[path = "support/button_tree.rs"]
 mod button_tree;
 use button_tree::Node as ButtonTreeNode;
-use gw2_rebuild::graphwar_campaign_control::{
-    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignControlHarness,
-    JoinLevelTimeDisplay, CAMPAIGN_LEVEL_COUNT, LEVEL_INFO,
-};
-use gw2_rebuild::graphwar_root_node::{
-    apply_show_screen, process_button_pressed, show_pop_up, AppMode, ButtonCommand,
+#[path = "support/campaign_model.rs"]
+mod campaign;
+use campaign::{join_level_time_display, JoinLevelTimeDisplay, CAMPAIGN_LEVEL_COUNT, LEVEL_INFO};
+#[cfg(not(feature = "player-build"))]
+use campaign as harness;
+#[cfg(feature = "player-build")]
+use campaign::{save_action, GraphwarCampaignControl, SaveAction, CAMPAIGN_SAVE_PATH};
+#[cfg(feature = "player-build")]
+use gw2_rebuild::graphwar_backend;
+#[cfg(feature = "player-build")]
+#[path = "../scaffold/campaign_control_harness.rs"]
+pub mod harness;
+use harness::{CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes};
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
+use graphwar_root_node::{
+    apply_show_screen, show_pop_up, AppMode, ButtonCommand,
     CommandBusHost, PopUpHost, RootControlState, Screen, ScreenHost, ADD_BOT_STRENGTHS,
 };
 
@@ -151,28 +162,28 @@ fn level_10_popup_turn_limit_quirk_and_all_21_time_displays() {
         "JoinLevelPopUp 中 level_10 显示特异点 4"
     );
     assert_eq!(
-        lv10.join_level_time_display(),
+        join_level_time_display(lv10),
         JoinLevelTimeDisplay::TurnLimit(4)
     );
 
     let lv0 = &LEVEL_INFO[0];
     assert_eq!(lv0.popup_turn_limit(), None);
     assert_eq!(
-        lv0.join_level_time_display(),
+        join_level_time_display(lv0),
         JoinLevelTimeDisplay::TimeIcon(lv0.modes.time())
     );
 
     for lv in &LEVEL_INFO {
         match lv.popup_turn_limit() {
             Some(n) => assert_eq!(
-                lv.join_level_time_display(),
+                join_level_time_display(lv),
                 JoinLevelTimeDisplay::TurnLimit(n),
                 "{} 应显示回合数字 {}",
                 lv.key,
                 n
             ),
             None => assert_eq!(
-                lv.join_level_time_display(),
+                join_level_time_display(lv),
                 JoinLevelTimeDisplay::TimeIcon(lv.modes.time()),
                 "{} 应显示时间模式图标",
                 lv.key
@@ -236,7 +247,21 @@ struct RecordingCommandHost {
     setup_levels: Vec<String>,
 }
 
-impl CommandBusHost for RecordingCommandHost {
+use graphwar_root_node as buttons;
+#[path = "../scaffold/button_model.rs"]
+mod button_model;
+use button_model::{process_button_pressed, ModelHooks};
+
+impl ModelHooks for button_model::Model<'_, RecordingCommandHost> {
+    fn on_setup_level(&mut self, level_key: &str) {
+        self.setup_levels.push(level_key.to_owned());
+        self.events.push(format!("setup_level:{level_key}"));
+    }
+}
+
+impl CommandBusHost for button_model::Model<'_, RecordingCommandHost> {
+    button_model::model_fields!();
+
     fn on_show_screen(&mut self, screen: Screen) {
         self.events.push(format!("screen:{}", screen.name()));
     }
@@ -267,10 +292,6 @@ impl CommandBusHost for RecordingCommandHost {
     }
     fn on_stop_client(&mut self) {
         self.events.push("stop_client".to_owned());
-    }
-    fn on_setup_level(&mut self, level_key: &str) {
-        self.setup_levels.push(level_key.to_owned());
-        self.events.push(format!("setup_level:{level_key}"));
     }
     fn on_join_address(&mut self) -> Option<std::net::SocketAddr> {
         self.join_ip_text.parse().ok()

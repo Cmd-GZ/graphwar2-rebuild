@@ -8,8 +8,7 @@
             let w = row["width"].as_u64().unwrap() as usize;
             let h = row["height"].as_u64().unwrap() as usize;
             let mut writer =
-                GraphwarVideoWriter::new(w as i32, h as i32, row["summary"].as_bool().unwrap())
-                    .unwrap();
+                GraphwarVideoWriter::new(w as i32, h as i32, row["summary"].as_bool().unwrap());
             assert_eq!(writer.duration.as_nanos() as u64, row["duration_ns"]);
             for (i, fmt) in row["formats"].as_array().unwrap().iter().enumerate() {
                 let Some(format) = FrameFormat::from_godot(fmt.as_i64().unwrap() as i32) else {

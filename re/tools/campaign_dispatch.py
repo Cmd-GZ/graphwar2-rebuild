@@ -23,9 +23,15 @@ from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from unicorn.x86_const import UC_X86_REG_RAX
 
 
-def callsite(m, caller, callee, *, after=None):
-    """Locate a unique call in the player's named method, including calls via GOT."""
-    sites = []
+SCREEN_GET_MUT = (
+    "<hashbrown::map::HashMap<alloc::string::String, godot_core::obj::gd::Gd<"
+    "godot_core::gen::classes::canvas_item::re_export::CanvasItem>, "
+    "std::hash::random::RandomState>>::get_mut::<str>"
+)
+
+
+def calls(m, caller):
+    """Resolve direct and GOT calls, leaving other targets unknown."""
     for ins in function_insns(m, caller):
         if ins.mnemonic != "call":
             continue
@@ -35,11 +41,13 @@ def callsite(m, caller, callee, *, after=None):
         elif operand.type == X86_OP_MEM and operand.mem.base == X86_REG_RIP:
             target = m.relative_slots.get(ins.address + ins.size + operand.mem.disp)
         else:
-            continue
-        if target == callee and (after is None or ins.address >= after):
-            sites.append((ins.address, ins.address + ins.size))
-            if after is not None:
-                break
+            target = None
+        yield ins.address, ins.address + ins.size, target
+
+
+def callsite(m, caller, callee):
+    """Locate a unique call in the player's named method."""
+    sites = [(pc, end) for pc, end, target in calls(m, caller) if target == callee]
     check(len(sites) == 1, (hex(caller), hex(callee), sites))
     return sites[0]
 
@@ -93,7 +101,16 @@ class Dispatch(Popup):
         after = callsite(m, self.entry, filling)[1]
         self.observe(filling, self.start)
         self.observe(callsite(m, filling, self.hasher[0])[0], self.probe)
-        self.observe(callsite(m, self.entry, self.hasher[0], after=after)[0], self.probe)
+        # On the nonempty path, the first call after population hashes the
+        # popup key directly or enters the screen map's out-of-line get_mut.
+        site = next((s for s in calls(m, self.entry) if s[0] >= after), None)
+        check(site is not None, ("missing popup lookup", hex(after)))
+        pc, _, target = site
+        if target != self.hasher[0]:
+            check(target == m.one(SCREEN_GET_MUT), ("unexpected popup lookup", site))
+            self.observe(pc, self.get_mut)
+            pc = callsite(m, target, self.hasher[0])[0]
+        self.observe(pc, self.probe)
         self.observe(level, self.level)
         self.observe(
             callsite(m, filling, level)[1],
@@ -115,6 +132,10 @@ class Dispatch(Popup):
     def start(self, _):
         self.selected()
         self.event("selected", self.key.decode())
+
+    def get_mut(self, u):
+        table, p, n = values(u, DI, SI, DX)
+        check(table == self.screen and n == len(POPUP) and self.vm.rd(p, n) == POPUP)
 
     def probe(self, u):
         self.selected()

@@ -209,79 +209,74 @@ class Trial:
         )
         self.bind_master_bus()
         self.hook(m.one("__rustc::__rust_dealloc"), "free", self.deallocate)
+        # Locate the old-state load by the same-state branch over the write.
+        # LLVM can hold the previous byte in a caller-saved register and
+        # materialize the field pointer separately with lea or add.
         proc = list(function_insns(m, process))
-        # Recover the new-state register from the write and require the
-        # same byte to be compared against the previous state before the gate.
-        i = single(
-            (
-                j
-                for j, ins in enumerate(proc)
-                if ins.mnemonic == "mov"
-                and ins.operands[0].type == X86_OP_MEM
-                and field(ins, self.mode + 1)
-                and ins.operands[1].type == X86_OP_REG
-                and ins.operands[1].size == 1
-            ),
-            "new state",
-        )
-        self.setup_end = proc[i].address + proc[i].size
-        store = proc[i]
-        base = store.operands[0].mem.base
-        root = store.reg_name(base)
-        state = store.reg_name(store.operands[1].reg)
-        # LLVM can reassign both the root and previous state. Only accept
-        # a byte comparison using the exact register loaded from the root.
+        self.process = process
+        disp = self.mode + 1
+        setup = single((
+            j for j, ins in enumerate(proc[:-2])
+            if ins.mnemonic == "movzx" and field(ins, disp)
+            and ins.operands[1].size == 1 and not ins.operands[1].mem.index
+            and proc[j + 1].mnemonic == "cmp"
+            and proc[j + 2].mnemonic == "je"
+            and ins.address < self.after_gate["setup"] < proc[j + 2].operands[0].imm
+        ), "old state")
+        load, cmp, branch = proc[setup:setup + 3]
+        base = load.operands[1].mem.base
         callee = {"rbx": "bl", "rbp": "bpl", **{f"r{n}": f"r{n}b" for n in range(12, 16)}}
-        low = {"ebx": "bl", "ebp": "bpl", **{f"r{n}d": f"r{n}b" for n in range(12, 16)}}
-        check(root in callee and state in callee.values() and state != callee[root], (root, state))
+        low = {"eax": "al", "ecx": "cl", "edx": "dl", "esi": "sil", "edi": "dil",
+               "ebx": "bl", "ebp": "bpl", **{f"r{n}d": f"r{n}b" for n in range(8, 16)}}
+        root = load.reg_name(base)
+        old = low[load.reg_name(load.operands[0].reg)]
+        state = cmp.reg_name(cmp.operands[0].reg)
+        check(root in callee and state in callee.values() and len({old, state, callee[root]}) == 3)
+        check(cmp.op_str == f"{state}, {old}", "previous state comparison")
         self.root_register = getattr(regs, "UC_X86_REG_" + root.upper())
         self.state_register = getattr(regs, "UC_X86_REG_" + state.upper())
-        # The frame starts at the comparison, after the prologue saved self.
-        # A release can keep it in a callee-saved register or spill it.
+        self.setup, self.setup_end = load.address, branch.operands[0].imm
+        store = single((
+            ins for ins in proc if self.after_gate["setup"] <= ins.address < self.setup_end
+            and ins.mnemonic == "mov" and ins.operands[0].type == X86_OP_MEM
+            and ins.operands[0].size == 1 and ins.operands[1].type == X86_OP_REG
+            and ins.reg_name(ins.operands[1].reg) == state
+        ), "new state")
+        dst = store.operands[0].mem
+        check(not dst.index)
+        if dst.disp == 0:
+            addr = store.reg_name(dst.base)
+            single((
+                i for i in proc[setup:] if i.address < self.after_gate["setup"]
+                and ((i.mnemonic == "lea" and i.operands[0].reg == dst.base and field(i, disp, base))
+                     or (i.mnemonic == "add" and dst.base == base and i.op_str == f"{addr}, {disp:#x}"))
+            ), "previous state pointer")
+        else:
+            check(dst.base == base and dst.disp == disp)
+        self.setup_store = store.address
+        # Follow the prologue's first save of self. A register save can
+        # itself spill before dispatch, e.g. to restore self after add.
         saved = next(ins for ins in proc if ins.mnemonic == "mov" and
                      ins.operands[1].type == X86_OP_REG and ins.operands[1].reg == X86_REG_RDI)
         check(saved.address < next(ins.address for ins in proc if ins.mnemonic == "call"))
         dest = saved.operands[0]
         self.root_spill = None
+        if dest.type == X86_OP_REG:
+            check(dest.reg == base)
+            if store.address + store.size != self.setup_end:
+                reload = proc[proc.index(store) + 1]
+                check(reload.mnemonic == "mov" and reload.operands[0].reg == base and
+                      reload.address + reload.size == self.setup_end)
+                dest = reload.operands[1]
+                check(dest.type == X86_OP_MEM)
+                single((
+                    i for i in proc[proc.index(saved) + 1:setup] if i.mnemonic == "mov"
+                    and i.operands[1].type == X86_OP_REG and i.operands[1].reg == base
+                    and field(i, dest.mem.disp, X86_REG_RSP)
+                ), "saved root")
         if dest.type == X86_OP_MEM:
             check(dest.mem.base == X86_REG_RSP and not dest.mem.index and dest.size == 8)
             self.root_spill = dest.mem.disp
-        else:
-            check(dest.type == X86_OP_REG and dest.reg == base)
-        setup = single(
-            (
-                j
-                for j, ins in enumerate(proc[:-2])
-                if ins.mnemonic == "movzx"
-                and ins.operands[0].type == X86_OP_REG
-                and ins.operands[1].size == 1
-                and field(ins, self.mode + 1, base)
-                and (old := low.get(ins.reg_name(ins.operands[0].reg))) is not None
-                and old not in (state, callee[root])
-                and proc[j + 1].mnemonic == "cmp"
-                and proc[j + 1].op_str == f"{state}, {old}"
-                and proc[j + 2].mnemonic == "je"
-                and proc[j + 2].operands[0].imm == self.setup_end
-            ),
-            "old state",
-        )
-        self.setup = proc[setup].address
-        if self.root_spill is not None:
-            gate_index = next(j for j, ins in enumerate(proc)
-                              if ins.address == self.after_gate["setup"])
-            reload = proc[gate_index - 3]
-            if self.video and reload.mnemonic == "jmp":
-                # Some builds keep the root live from the earlier audio update.
-                j = next(j for j in reversed(range(setup)) if base in proc[j].regs_access()[1])
-                reload = proc[j]
-                audio = proc[j + 1]
-                check(audio.mnemonic == "mov" and audio.operands[1].size == 8
-                      and field(audio, self.audio_ptr - self.root, base), "audio root")
-            check(reload.mnemonic == "mov" and reload.operands[0].reg == base
-                  and field(reload, self.root_spill, X86_REG_RSP)
-                  and not reload.operands[1].mem.index and reload.operands[1].size == 8
-                  and proc[gate_index - 2].mnemonic == "mov"
-                  and proc[gate_index - 2].op_str == f"rdi, {root}", "unexpected root reload")
         self.trace(self.setup_end, "end", lambda u: u.reg_write(IP, m.RET_SENTINEL))
 
     def bind_master_bus(self):
@@ -352,6 +347,8 @@ class Trial:
 
     def writes(self, u, kind, addr, n, value, *_):
         if addr <= self.prev < addr + n:
+            if not self.orig:
+                check(u.reg_read(IP) == self.setup_store and addr == self.prev and n == 1)
             self.snap("prev." + str((value >> ((self.prev - addr) * 8)) & 255))
         if addr <= self.slot < addr + n:
             self.snap("key." + str((value >> ((self.slot - addr) * 8)) & MAX))

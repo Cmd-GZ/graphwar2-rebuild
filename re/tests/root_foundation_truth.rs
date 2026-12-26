@@ -8,10 +8,12 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
-use gw2_rebuild::graphwar_root_node::{
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
+use graphwar_root_node::{
     apply_show_screen, classify_button_command, constructor_init_fields,
-    decode_optional_game_state, encode_optional_game_state, process_button_pressed,
-    process_game_state_transition, screen_swap, show_pop_up, AppMode, ButtonCommand,
+    decode_optional_game_state, encode_optional_game_state,
+    screen_swap, show_pop_up, AppMode, ButtonCommand,
     CommandBusHost, GameStateTransitionHost, GraphwarGameState, PopUpHost, RootControlState,
     Screen, ScreenHost, ScreenSwap, ADD_BOT_STRENGTHS, ALL_GAME_STATES, ALL_SCREENS,
     CMD_NEXT_CHECKPOINT, CMD_PREV_CHECKPOINT, DEFAULT_DISCONNECT_REASON, FN_SCREEN_GET,
@@ -179,16 +181,19 @@ fn game_state_transitions_match_eight_arm_process_table() {
     struct Rec {
         ops: Vec<String>,
         reason: Option<String>,
+        mode_at_label: Option<AppMode>,
     }
-    impl GameStateTransitionHost for Rec {
+    impl GameStateTransitionHost for button_model::Model<'_, Rec> {
+        transition_model::transition_fields!();
+
         fn on_show_screen(&mut self, s: Screen) {
             self.ops.push(format!("screen:{}", s.name()));
         }
         fn on_show_pop_up(&mut self, p: Screen) {
             self.ops.push(format!("popup:{}", p.name()));
         }
-        fn on_check_save_level(&mut self, state: &RootControlState) {
-            assert_eq!(state.previous_game_state, Some(GraphwarGameState::EndingGame));
+        fn on_check_save_level(&mut self) {
+            assert_eq!(self.state.previous_game_state, Some(GraphwarGameState::EndingGame));
             self.ops.push("check_save_level".into());
         }
         fn on_stop_client(&mut self) {
@@ -197,29 +202,22 @@ fn game_state_transitions_match_eight_arm_process_table() {
         fn on_stop_server(&mut self) {
             self.ops.push("stop_server".into());
         }
-        fn on_stop_lan_broadcaster(&mut self) {
-            self.ops.push("stop_lan".into());
-        }
-        fn on_stop_server_broker_handler(&mut self) {
-            self.ops.push("stop_broker".into());
-        }
-        fn on_drop_replay_player(&mut self) {
-            self.ops.push("drop_replay".into());
-        }
         fn on_plane_clear_state(&mut self) {
             self.ops.push("plane_clear".into());
         }
         fn on_update_end_game_pop_up(&mut self) {
             self.ops.push("update_end_game".into());
         }
-        fn on_save_game(&mut self) {
-            self.ops.push("save_game".into());
+        fn on_disconnect(&mut self) -> Option<String> {
+            self.ops.push("disconnect".into());
+            self.reason.take()
         }
-        fn on_disconnect_reason(&self) -> Option<String> {
-            self.reason.clone()
-        }
-        fn on_set_disconnected_label(&mut self, text: &str) {
+        fn on_set_disconnected_label(&mut self, reason: Option<String>) {
+            let text = reason.as_deref().unwrap_or(DEFAULT_DISCONNECT_REASON);
             self.ops.push(format!("disc_label:{text}"));
+            if let Some(mode) = self.mode_at_label {
+                self.state.app_mode = mode;
+            }
         }
     }
 
@@ -301,7 +299,7 @@ fn game_state_transitions_match_eight_arm_process_table() {
         ]
     );
 
-    // Disconnected (Multiplayer): save_game + fallback reason + drop all + DisconnectedPopUp
+    // The native probe checks backend cleanup inside the disconnect callback.
     st.app_mode = AppMode::Multiplayer;
     rec.ops.clear();
     process_game_state_transition(&mut st, &mut rec, Some(GraphwarGameState::Disconnected));
@@ -309,26 +307,33 @@ fn game_state_transitions_match_eight_arm_process_table() {
     assert_eq!(
         rec.ops,
         vec![
-            "save_game",
-            "stop_client",
-            "drop_replay",
-            "stop_server",
-            "stop_lan",
-            "stop_broker",
+            "disconnect",
             expected_disc.as_str(),
             "popup:DisconnectedPopUp"
         ]
     );
 
-    // Disconnected (Replay): 不 save_game 也不弹 DisconnectedPopUp
+    // Replay still sets the reason, but does not open a popup.
     st.app_mode = AppMode::Replay;
     st.previous_game_state = Some(GraphwarGameState::ExecutingResults);
     rec.ops.clear();
     rec.reason = Some("EOF".into());
     process_game_state_transition(&mut st, &mut rec, Some(GraphwarGameState::Disconnected));
-    assert!(!rec.ops.iter().any(|s| s == "save_game"));
     assert!(!rec.ops.iter().any(|s| s == "popup:DisconnectedPopUp"));
     assert!(rec.ops.contains(&"disc_label:EOF".to_owned()));
+
+    // Decide whether to open the popup after updating the label.
+    for (before, after, show) in [
+        (AppMode::Multiplayer, AppMode::Replay, false),
+        (AppMode::Replay, AppMode::Multiplayer, true),
+    ] {
+        st.app_mode = before;
+        st.previous_game_state = Some(GraphwarGameState::ExecutingResults);
+        rec.ops.clear();
+        rec.mode_at_label = Some(after);
+        process_game_state_transition(&mut st, &mut rec, Some(GraphwarGameState::Disconnected));
+        assert_eq!(rec.ops.iter().any(|s| s == "popup:DisconnectedPopUp"), show);
+    }
 
     // None -> 写回 None (niche 8)
     assert!(process_game_state_transition(&mut st, &mut rec, None));
@@ -346,19 +351,25 @@ fn setup_transition_matches_root_calls_before_writeback() {
     }
     struct Trace {
         previous: Option<GraphwarGameState>,
+        inject: Option<GraphwarGameState>,
         events: Vec<&'static str>,
     }
-    impl GameStateTransitionHost for Trace {
+    impl GameStateTransitionHost for button_model::Model<'_, Trace> {
+        transition_model::transition_fields!();
+
         fn on_show_screen(&mut self, screen: Screen) {
             self.events.push(screen.name());
         }
         fn on_show_pop_up(&mut self, popup: Screen) {
             panic!("unexpected {popup:?}");
         }
-        fn on_check_save_level(&mut self, state: &RootControlState) {
-            assert_eq!(state.previous_game_state, self.previous);
-            assert_eq!(state.app_mode, AppMode::Campaign);
+        fn on_check_save_level(&mut self) {
+            assert_eq!(self.state.previous_game_state, self.previous);
+            assert_eq!(self.state.app_mode, AppMode::Campaign);
             self.events.push("check");
+            if let Some(value) = self.inject {
+                self.state.previous_game_state = Some(value);
+            }
         }
         fn on_stop_client(&mut self) {
             self.events.push("stop_client");
@@ -381,11 +392,26 @@ fn setup_transition_matches_root_calls_before_writeback() {
         let mut state = RootControlState::new();
         state.app_mode = AppMode::from_u8(mode).unwrap();
         state.previous_game_state = previous;
-        let mut trace = Trace { previous, events: vec![] };
+        let mut trace = Trace { previous, inject: None, events: vec![] };
         let changed = process_game_state_transition(&mut state, &mut trace, current);
         assert_eq!(changed, current != previous);
         assert_eq!(state.previous_game_state, current);
         assert_eq!(trace.events, events, "mode={mode}, {previous:?} → {current:?}");
+    }
+
+    // Inject a change at the save gate to distinguish a reload from a cached value.
+    use GraphwarGameState::{EndingGame, ExecutingResults, Setup};
+    for (before, after, expected) in [
+        (EndingGame, ExecutingResults, vec!["check", "clear"]),
+        (ExecutingResults, EndingGame, vec!["check", "stop_client", "stop_server", "Campaign", "clear"]),
+    ] {
+        let mut state = RootControlState::new();
+        state.app_mode = AppMode::Campaign;
+        state.previous_game_state = Some(before);
+        let mut trace = Trace { previous: Some(before), inject: Some(after), events: vec![] };
+        assert!(process_game_state_transition(&mut state, &mut trace, Some(Setup)));
+        assert_eq!(state.previous_game_state, Some(Setup));
+        assert_eq!(trace.events, expected);
     }
 }
 
@@ -402,7 +428,9 @@ fn match_screen_calls_follow_the_original_previous_state_gate() {
 
     #[derive(Default)]
     struct Trace(Vec<Screen>);
-    impl GameStateTransitionHost for Trace {
+    impl GameStateTransitionHost for button_model::Model<'_, Trace> {
+        transition_model::transition_fields!();
+
         fn on_show_screen(&mut self, screen: Screen) {
             self.0.push(screen);
         }
@@ -445,7 +473,32 @@ struct BusRecorder {
     perms_granted: bool,
 }
 
-impl CommandBusHost for BusRecorder {
+use graphwar_root_node as buttons;
+#[path = "../scaffold/button_model.rs"]
+mod button_model;
+use button_model::{process_button_pressed, ModelHooks};
+#[path = "../scaffold/transition_model.rs"]
+mod transition_model;
+use transition_model::process_game_state_transition;
+
+impl ModelHooks for button_model::Model<'_, BusRecorder> {
+    fn on_setup_level(&mut self, level_key: &str) {
+        self.ops.push(format!("setup_level:{level_key}"));
+    }
+    fn on_save_game(&mut self) {
+        self.ops.push("save_game".into());
+    }
+    fn with_video_target(&mut self, _: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
+        apply(self, Some(180));
+    }
+    fn on_drop_video_writer(&mut self) {
+        self.ops.push("drop_video".into());
+    }
+}
+
+impl CommandBusHost for button_model::Model<'_, BusRecorder> {
+    button_model::model_fields!();
+
     fn on_show_screen(&mut self, s: Screen) {
         self.ops.push(format!("screen:{}", s.name()));
     }
@@ -475,15 +528,9 @@ impl CommandBusHost for BusRecorder {
     fn on_stop_client(&mut self) {
         self.ops.push("stop_client".into());
     }
-    fn on_setup_level(&mut self, level_key: &str) {
-        self.ops.push(format!("setup_level:{level_key}"));
-    }
-    fn on_check_save_level(&mut self, state: &RootControlState) {
-        assert_eq!(state.selected_level.as_deref(), Some("level_2"));
+    fn on_check_save_level(&mut self) {
+        assert_eq!(self.state.selected_level.as_deref(), Some("level_2"));
         self.ops.push("check_save_level".into());
-    }
-    fn on_save_game(&mut self) {
-        self.ops.push("save_game".into());
     }
     fn on_start_lan_broadcaster(&mut self) {
         self.ops.push("start_lan".into());
@@ -523,7 +570,8 @@ impl CommandBusHost for BusRecorder {
         self.ops.push("replay_toggle_pause".into());
     }
     fn on_update_replay_mute(&mut self) {
-        self.on_set_hidden_muted(self.replay_paused);
+        let paused = self.replay_paused;
+        self.on_set_hidden_muted(paused);
     }
     fn on_replay_next_checkpoint(&mut self) {
         self.ops.push("replay_next".into());
@@ -561,19 +609,13 @@ impl CommandBusHost for BusRecorder {
     fn on_play_screen_queue_redraw(&mut self) {
         self.ops.push("play_redraw".into());
     }
-    fn on_request_permissions(&mut self, _: &RootControlState) -> bool {
+    fn on_request_permissions(&mut self) -> bool {
         self.ops.push("req_perms".into());
         self.perms_granted
     }
-    fn with_video_target(&mut self, _: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
-        apply(self, Some(180));
-    }
-    fn on_start_video(&mut self, summary: bool, _: &mut RootControlState) -> bool {
+    fn on_start_video(&mut self, summary: bool) -> bool {
         self.ops.push(if summary { "start_summary" } else { "start_clip" }.into());
         true
-    }
-    fn on_drop_video_writer(&mut self) {
-        self.ops.push("drop_video".into());
     }
     fn on_iap_unlock_skins(&mut self) {
         self.ops.push("iap_unlock_skins".into());
@@ -827,6 +869,20 @@ fn texture_loader_ui_and_rank_mappings_are_exact() {
 // 5. `gdext-bindings` API 签名编译闸（不碰运行期 Godot 引擎）
 // ---------------------------------------------------------------------------
 
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+use gw2_rebuild::graphwar_texture_loader as catalog;
+
+#[cfg(feature = "player-build")]
+pub mod catalog {
+    use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use gw2_rebuild::graphwar_play_screen_control::ViewFunctionMode;
+    use gw2_rebuild::graphwar_texture_loader::*;
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+    use std::collections::HashMap;
+
+    include!("../scaffold/texture_catalog.rs");
+}
+
 #[cfg(feature = "gdext-bindings")]
 #[test]
 fn gdext_foundation_api_signatures_compile_cleanly() {
@@ -857,7 +913,8 @@ fn gdext_foundation_api_signatures_compile_cleanly() {
     use gw2_rebuild::graphwar_play_screen_control::ViewFunctionMode;
     use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
-    use gw2_rebuild::graphwar_texture_loader::{ChatTextures, TextureCatalog};
+    use gw2_rebuild::graphwar_texture_loader::ChatTextures;
+    use catalog::TextureCatalog;
     use godot::classes::Texture2D;
     type Texture = Gd<Texture2D>;
     type Loader = GraphwarTextureLoader;

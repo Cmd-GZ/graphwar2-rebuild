@@ -7,7 +7,9 @@
 //! 本文件只碰公开 API，故意**不**依赖 `src/` 里的 `mod tests`，这样内部重构不会顺手
 //! 把验收断言一起改掉。
 
-use gw2_rebuild::graphwar_root_node::*;
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
+use graphwar_root_node::*;
 
 /// §15.2：15 个屏名，**地址与长度逐条**。这些数是从 `.rodata` 读回的字节 + 使用点的
 /// 长度立即数两路互证的（`EndGamePopUp = 12`，旧表的 11 是错的）。
@@ -33,7 +35,7 @@ fn fifteen_screens_with_verified_rodata_addresses() {
     assert_eq!(ALL_SCREENS.len(), want.len());
     for (s, (name, addr, len)) in ALL_SCREENS.iter().zip(want.iter()) {
         assert_eq!(s.name(), *name);
-        assert_eq!(s.addr(), *addr, "{} 的 .rodata 地址", name);
+        assert_eq!(screen_addr(*s), *addr, "{} 的 .rodata 地址", name);
         assert_eq!(s.len(), *len, "{} 的字节长度", name);
     }
 }
@@ -51,7 +53,7 @@ fn screen_names_round_trip_in_both_directions() {
     ] {
         let s = Screen::from_name(name).expect(name);
         assert_eq!(s.name(), name);
-        assert_eq!(s.addr(), Screen::from_name(s.name()).unwrap().addr());
+        assert_eq!(screen_addr(s), screen_addr(Screen::from_name(s.name()).unwrap()));
     }
 }
 

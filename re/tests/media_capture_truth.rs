@@ -2,8 +2,10 @@
 //! at the Godot, replay and encoder boundaries. The encoder has its own byte comparison.
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer;
-use gw2_rebuild::graphwar_root_node::{
-    process_button_pressed, CommandBusHost, GraphwarRootNode, MediaCaptureHost, MediaPathHost,
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
+use graphwar_root_node::{
+    CommandBusHost, GraphwarRootNode, MediaCaptureHost, MediaPathHost,
     PermissionsResult, RootControlState, Screen, VideoCaptureHost,
 };
 use serde_json::{json, Value};
@@ -55,8 +57,20 @@ impl MediaPathHost for Host<'_> {
 impl MediaCaptureHost for Host<'_> {
     type Image = ();
 
-    fn capture_state(&mut self) -> &mut RootControlState {
-        &mut self.state
+    fn is_saving_summary(&self) -> bool {
+        self.state.is_saving_summary
+    }
+    fn capture_countdown_mut(&mut self) -> Option<&mut u32> {
+        self.state.capture_active.then_some(&mut self.state.capture_countdown)
+    }
+    fn clear_capture_countdown(&mut self) {
+        self.state.capture_active = false;
+    }
+    fn waiting_for_permissions(&self) -> bool {
+        self.state.waiting_for_permissions
+    }
+    fn media_deadline_mut(&mut self) -> &mut Option<Instant> {
+        &mut self.state.clear_media_message_at
     }
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
         self.ops.push(json!(["lookup", holder]));
@@ -164,20 +178,45 @@ fn directory_permissions_and_png_capture_against_linux() {
     }
 }
 
-impl CommandBusHost for Host<'_> {
+use graphwar_root_node as buttons;
+#[path = "../scaffold/button_model.rs"]
+mod button_model;
+use button_model::{process_button_pressed, ModelHooks};
+
+impl ModelHooks for button_model::Model<'_, Host<'_>> {
+    fn on_drop_video_writer(&mut self) {
+        self.drop_writer();
+    }
+    fn with_video_target(&mut self, summary: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
+        let mut backend = GraphwarBackend::default();
+        let mut player = GraphwarReplayPlayer::new(Vec::new());
+        player.clip_checkpoints = serde_json::from_value(self.row["clips"].clone()).unwrap();
+        backend.replay = Some(player);
+        let tick = if summary {
+            backend.replay.as_ref().and_then(|p| p.clip_checkpoints.last().copied())
+        } else {
+            backend.get_next_clip_checkpoint(self.row["tick"].as_u64().unwrap() as u32)
+        };
+        apply(self, tick);
+    }
+}
+
+impl CommandBusHost for button_model::Model<'_, Host<'_>> {
+    button_model::model_fields!();
+
     fn on_show_screen(&mut self, _: Screen) {
         unreachable!()
     }
     fn on_show_pop_up(&mut self, _: Screen) {
         unreachable!()
     }
-    fn on_request_permissions(&mut self, _: &RootControlState) -> bool {
+    fn on_request_permissions(&mut self) -> bool {
         self.ops.push(json!(["permit"]));
         true
     }
-    fn on_start_video(&mut self, summary: bool, state: &mut RootControlState) -> bool {
-        assert_eq!(state.capture_active, summary);
-        assert_eq!(state.is_saving_summary, summary);
+    fn on_start_video(&mut self, summary: bool) -> bool {
+        assert_eq!(self.state.capture_active, summary);
+        assert_eq!(self.state.is_saving_summary, summary);
         self.viewport_image().unwrap();
         self.ops.push(json!(["new", 33, 31, u8::from(summary)]));
         true
@@ -200,24 +239,21 @@ impl CommandBusHost for Host<'_> {
     fn on_replay_first_checkpoint(&mut self) {
         self.ops.push(json!(["first"]));
     }
-    fn on_drop_video_writer(&mut self) {
-        self.drop_writer();
-    }
-    fn with_video_target(&mut self, summary: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
-        let mut backend = GraphwarBackend::default();
-        let mut player = GraphwarReplayPlayer::new(Vec::new());
-        player.clip_checkpoints = serde_json::from_value(self.row["clips"].clone()).unwrap();
-        backend.replay = Some(player);
-        let tick = if summary {
-            backend.replay.as_ref().and_then(|p| p.clip_checkpoints.last().copied())
-        } else {
-            backend.get_next_clip_checkpoint(self.row["tick"].as_u64().unwrap() as u32)
-        };
-        apply(self, tick);
-    }
 }
 
 impl VideoCaptureHost for Host<'_> {
+    fn has_video_writer(&self) -> bool {
+        self.state.video_end_tick.is_some()
+    }
+    fn video_end_tick(&self) -> u32 {
+        self.state.video_end_tick.unwrap()
+    }
+    fn has_capture_panel(&self) -> bool {
+        self.row["panel"] != false
+    }
+    fn clear_summary(&mut self) {
+        self.state.is_saving_summary = false;
+    }
     fn add_video_frame(&mut self, _: &()) -> std::io::Result<()> {
         self.ops.push(json!(["add", 5]));
         Ok(())
@@ -225,8 +261,10 @@ impl VideoCaptureHost for Host<'_> {
     fn current_tick(&self) -> u32 {
         self.row["frames"][self.index]["tick"].as_u64().unwrap() as u32
     }
-    fn next_checkpoint(&mut self) {
+    fn advance_summary(&mut self) {
         self.ops.push(json!(["next"]));
+        self.state.capture_active = true;
+        self.state.capture_countdown = 1;
     }
     fn next_tick(&mut self) {
         let tick = self.row["frames"][self.index]["player"].as_u64().unwrap();
@@ -241,6 +279,7 @@ impl VideoCaptureHost for Host<'_> {
     }
     fn drop_writer(&mut self) {
         self.ops.push(json!(["drop"]));
+        self.state.video_end_tick = None;
     }
     fn set_hidden_muted(&mut self, hidden: bool) {
         self.ops.push(json!([

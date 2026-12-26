@@ -278,9 +278,11 @@ def main():
         eq(len(fx), 1)
         extras.add((f"{owner}::{method}", "GraphwarRootNode", "GraphwarRootNode"))
     expected = Counter(extras)
-    if any(name == sites.MEDIA_HELPER for _, name in player.symbols):
+    if any(name in sites.MEDIA_HELPERS for _, name in player.symbols):
+        # The shared video helper is entered separately for summaries and clips.
+        paths = 2 if any(name == sites.VIDEO_FRAME for _, name in player.symbols) else 1
         for holder in ("IOS_album_holder", "Android_mediastore_holder"):
-            expected["graphwar_root_node::GraphwarRootNode::process", "Control", holder] += 1
+            expected["graphwar_root_node::GraphwarRootNode::process", "Control", holder] += paths
     eq((a - b, b - a), (Counter(), expected))
     left, right = linux.execute(), player.execute()
     paired = set()

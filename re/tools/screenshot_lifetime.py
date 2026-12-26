@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import NamedTuple
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-from capstone.x86_const import X86_OP_IMM, X86_OP_MEM
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
 from linux_oracle import REF_DIR, emu
 from play_screen_process_oracle import Panel, events
@@ -77,6 +77,50 @@ def player_shift(machine, callback):
     return stores[0] - 0x203
 
 
+def button_edges(machine, pc, width):
+    """Validate the receiver tag test and return its Some/None successors.
+
+    LLVM can duplicate this test before and after clearing a stale deadline.
+    Accept inverted branches only when both paths still lead to the same code.
+    """
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    code = cs.disasm(machine.rd(pc, 32), pc)
+    test = next(code)
+    tag = None
+    if test.mnemonic == "mov":
+        reg, mem = test.operands
+        equal((reg.type, reg.size, width), (X86_OP_REG, 8, 8), "button_rx load")
+        tag = reg.reg
+        test = next(code)
+        lhs = test.operands[0]
+        equal((lhs.type, lhs.size, lhs.reg), (X86_OP_REG, 8, tag), "button_rx register")
+    else:
+        mem = test.operands[0]
+        equal(width, 4, "button_rx direct compare")
+    equal((mem.type, mem.size), (X86_OP_MEM, width), "button_rx operand")
+    equal((mem.mem.disp, mem.mem.index), (0x90, 0), "button_rx field")
+    rhs = test.operands[1]
+    equal((test.mnemonic, rhs.type, rhs.imm), ("cmp", X86_OP_IMM, -1), "button_rx None")
+    branch = next(code)
+    # Some inlined receivers copy the root to a callee-saved register here.
+    if branch.mnemonic == "mov":
+        dst, src = branch.operands
+        equal((dst.type, dst.size), (X86_OP_REG, 8), "button_rx root destination")
+        equal((src.type, src.size, src.reg), (X86_OP_REG, 8, mem.mem.base), "button_rx root copy")
+        assert dst.reg != tag, "button_rx register overwritten"
+        branch = next(code)
+    assert branch.mnemonic in ("je", "jne") and branch.operands[0].type == X86_OP_IMM
+    taken = branch.operands[0].imm
+    fall = next(code)
+    other = fall.address
+    if fall.mnemonic == "jmp":
+        equal(fall.operands[0].type, X86_OP_IMM, "button_rx fallthrough")
+        other = fall.operands[0].imm
+    assert taken != other
+    return (other, taken) if branch.mnemonic == "je" else (taken, other)
+
+
 class Probe:
     def __init__(self, path=None):
         self.original = path is None
@@ -87,7 +131,9 @@ class Probe:
         self.strings = []
         self.command = m.alloc(len(COMMAND))
         m.wr(self.command, COMMAND)
+        self.stop_pcs = set()
         self.stop_pc = None
+        self.boundary = None
         if self.original:
             equal(m.rq(0x9BAC98), 0x3C2530, "relocation control")
             # Inspect the original None locations statically. No null image handle is executed.
@@ -120,6 +166,7 @@ class Probe:
             self.frame = m.pick(
                 "::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::process"
             )
+            self.frame_end = min(pc for pc, _ in m.symbols if pc > self.frame)
             self.callback = m.pick("::GraphwarRootNode>::request_permissions_result")
             self.hi = self.root + player_shift(m, self.callback)
             self.ns_none = 0xFFFFFFFF
@@ -128,7 +175,7 @@ class Probe:
             rtti = {pc for pc, name in m.symbols if name.endswith(">>::check_rtti")}
             # Stop on the first actual button_rx read, regardless of register allocation.
             rx = self.root + 0x90
-            m.uc.hook_add(UC_HOOK_MEM_READ, self.stop, begin=rx, end=rx)
+            m.uc.hook_add(UC_HOOK_MEM_READ, self.stop, begin=rx, end=rx + 15)
         for pc in rtti:
             self.hook(pc, lambda u: 0)
         drop = m.alloc(8)
@@ -141,10 +188,21 @@ class Probe:
         m.uc.hook_add(UC_HOOK_MEM_WRITE, self.refresh, begin=flag, end=flag)
         m.uc.ctl_flush_tb()
 
-    def stop(self, u, *_):
+    def stop(self, u, *args):
         pc = u.reg_read(IP)
-        if self.stop_pc is None:
-            self.stop_pc = pc
+        boundary = pc
+        if not self.original:
+            kind, addr, width, *_ = args
+            equal((kind, addr), (UC_MEM_READ, self.root + 0x90), "button_rx read")
+            present, absent = button_edges(self.m, pc, width)
+            assert all(self.frame <= p < self.frame_end for p in (pc, present, absent))
+            boundary = (width, present, absent)
+        if self.boundary is None:
+            self.boundary = boundary
+        equal(boundary, self.boundary, "media boundary")
+        self.stop_pc = pc
+        if pc not in self.stop_pcs:
+            self.stop_pcs.add(pc)
             print(
                 "button",
                 hex(self.button),
@@ -155,7 +213,6 @@ class Probe:
                 "stop",
                 hex(pc),
             )
-        equal(pc, self.stop_pc, "media boundary")
         self.hit = True
         u.reg_write(IP, self.m.RET_SENTINEL)
         u.emu_stop()
@@ -296,7 +353,11 @@ class Probe:
             "::DirAccess>::make_dir_recursive_absolute::<&str>",
             lambda u: self.record("mkdir", self.arg(u, DI, SI)) or 0,
         )
-        choose(0x3EBE50, "::Image>::save_png::<&str>", save)
+        png = "::Image>::save_png::<&str>"
+        if self.original or any(name.endswith(png) for _, name in m.symbols):
+            choose(0x3EBE50, png, save)
+        else:
+            self.inline_png()
         if self.original:
             for pc in (0x3A0810, 0x41D110, 0x447D10, 0x3BB810, 0x47FB90, m.rq(0x9BA720)):
                 self.hook(pc, lambda u: 1)
@@ -333,6 +394,44 @@ class Probe:
             self.hook(m.pick("::DisplayServer>::get_name"), lambda u: self.token("X11"))
             self.hook(m.pick("::GString as core::cmp::PartialEq<&str>>::eq"), headless)
             self.hook(m.pick("::MediaCaptureHost>::call_album_holder"), holder)
+
+    def inline_png(self):
+        """Supply the Godot ptrcall when Image::save_png is inlined.
+
+        Leave the actual path, Error conversion, as_str and log formatting in
+        the guest. Only the save_png method slot gets a synthetic binding.
+        """
+        m = self.m
+        start = m.pick("::MediaCaptureHost>::save_png")
+        end = min(pc for pc, _ in m.symbols if pc > start)
+        binding = m.pick("::BindingStorage>::storage::BINDING")
+        table = m.alloc(0x16968)
+        m.wr(binding + 0x12A0, words(table))
+        m.wr(table + 0x16960, words(71))
+
+        def argument(u):
+            assert start <= m.rq(u.reg_read(SP)) < end
+            m.wr(u.reg_read(DI), words(0, self.token(self.arg(u, SI, DX))))
+
+        def image(u):
+            equal(m.rq(u.reg_read(DI)), 3, "synthetic image")
+            return 3
+
+        def ptrcall(u):
+            equal((u.reg_read(DI), u.reg_read(SI)), (71, 3), "Image.save_png")
+            token = m.rq(m.rq(u.reg_read(DX)))
+            equal(token, len(self.strings), "PNG path argument")
+            self.record("png", self.strings[token - 1])
+            m.wr(u.reg_read(CX), words(self.error))
+
+        self.hook(m.pick("::BindingStorage>::ensure_main_thread"), lambda u: 0)
+        self.hook(m.pick("::Image>::__validated_obj"), image)
+        into_arg = (
+            "<&str as godot_core::meta::args::as_arg::AsArg<"
+            "godot_core::builtin::strings::gstring::GString>>::into_arg"
+        )
+        self.hook(m.one(into_arg), argument)
+        self.hook(m.pick("::signature::dispatch_class_ptrcall"), ptrcall)
 
     def reset(
         self,
@@ -580,6 +679,7 @@ def run(probe, reference=None, previous=False, trace=False):
         counts["refresh"],
     )
     if previous:
+        equal(len(probe.stop_pcs), 1, "previous media boundary")
         assert {"disable", "redraw", "enable", "instant", "refresh"} <= deltas.keys(), deltas
         print("previous differences by observation", dict(deltas))
     elif reference is not None:

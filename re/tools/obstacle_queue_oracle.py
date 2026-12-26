@@ -301,6 +301,10 @@ DRAWER_TYPE = "graphwarrust::obstacle_drawer::ObstacleDrawer"
 RECT_TYPE = "graphwarrust::obstacle_drawer::ObstacleUpdateData"
 SPRITE_ARG = ("<&godot_core::obj::gd::Gd<", "::Sprite2D> as ", "::Node>>>::into_arg")
 SPRITE_BUILDER = ("::ExAddChild>::new::<&godot_core::obj::gd::Gd<", "::Sprite2D>>")
+IMAGE_TEXTURE = {
+    ("::ImageTexture>::update::<",): b"update",
+    ("::ImageTexture>::create_from_image::<",): b"create_from_image",
+}
 SET_TEXTURE = ("::Sprite2D>::set_texture::<", "::ImageTexture>")
 
 
@@ -417,6 +421,17 @@ class Player(MiniEmu):
             return addrs.pop()
 
         def hook(fn, *parts):
+            if parts == ("::Image>::create_from_data",):
+                def image(u):
+                    out = u.reg_read(DI)
+                    fn(u)
+                    self.created_image = self.rd(out, 24)
+
+                self.hooks[one(*parts)] = image
+                return
+            if parts in IMAGE_TEXTURE and not locate(*parts):
+                self.inline_image_call(fn, IMAGE_TEXTURE[parts], one, symbols)
+                return
             if parts == SET_TEXTURE and not locate(*parts):
                 self.inline_texture(fn, one, symbols)
                 return
@@ -460,6 +475,9 @@ class Player(MiniEmu):
         one(f"core::ptr::drop_glue::<{drawer_type}>")
         update = self.update_fn or self.inline_update
         self.install = hook
+        self.method_binds = None
+        self.created_image = None
+        self.image_arg = self.texture_receiver = None
         self.runtime = {n: a for a, n in symbols if n.startswith("__rustc::")}
         self.cold_mode = False
         self.uc.hook_add(UC_HOOK_CODE, self.enter, begin=update, end=update)
@@ -515,14 +533,121 @@ class Player(MiniEmu):
             hook(fn, "<u8 as ", "::PackedElement>::" + name)
         observe(self)
 
+    def scene_method(self, one, cls, method):
+        """Run the ELF's scene table loader once, assigning distinct mock method binds."""
+        if self.method_binds is None:
+            bind = one("single_threaded::BindingStorage>::storage::BINDING")
+            api, lookup = self.alloc(0x500), self.alloc(8)
+            self.wq(api + 0x4C8, lookup)  # classdb_get_method_bind
+            names, methods = [None], {}
+
+            def fetch(u):
+                names.append(self.rd(u.reg_read(SI), u.reg_read(DX)))
+                return len(names) - 1
+
+            def resolve(u):
+                key = names[u.reg_read(DI)], names[u.reg_read(SI)]
+                check(key not in methods, ("duplicate method", key))
+                methods[key] = len(methods) + 1
+                return methods[key]
+
+            def allocate(u):
+                n = u.reg_read(DI)
+                check(u.reg_read(SI) == 8 and 0 < n < self.HEAP_BASE + self.HEAP_SIZE - self.heap_ptr)
+                return self.alloc(n)
+
+            saved = self.hooks
+            self.hooks = {
+                self.runtime["__rustc::__rust_no_alloc_shim_is_unstable_v2"]: lambda _: 0,
+                self.runtime["__rustc::__rust_alloc"]: allocate,
+                one("::StringCache>::fetch"): fetch,
+                lookup: resolve,
+            }
+            try:
+                sp = self.STACK_BASE + self.STACK_SIZE - 0x2008
+                self.wq(sp, self.RET_SENTINEL)
+                for reg, arg in ((SP, sp), (DI, bind + 0x1298), (SI, api), (DX, 0)):
+                    self.uc.reg_write(reg, arg)
+                loader = one("::ClassSceneMethodTable>::load")
+                self.uc.emu_start(loader, self.RET_SENTINEL, count=1_500_000)
+                check(self.uc.reg_read(IP) == self.RET_SENTINEL)
+                check(self.rq(bind + 0x12A8) == len(methods))
+            finally:
+                self.hooks = saved
+            self.method_binds = methods
+            self.wr(bind + 0x12E8, b"\1")
+            self.hooks[one("single_threaded::BindingStorage>::ensure_main_thread")] = lambda _: 0
+        token = self.method_binds[cls, method]
+
+        def receiver(ctx):
+            call, slot, obj = struct.unpack("<3Q", self.rd(ctx, 24))
+            check(self.rq(slot) == token, ("method bind", cls, method))
+            for offset, label in ((8, cls), (24, method)):
+                ptr, n = struct.unpack("<2Q", self.rd(call + offset, 16))
+                check(n == len(label) and self.rd(ptr, n) == label, ("ptrcall label", label))
+            return self.rq(obj)
+
+        return receiver
+
+    def inline_image_call(self, fn, method, one, symbols):
+        """Observe both ImageTexture ptrcalls, including the static factory's return buffer."""
+        create = method == b"create_from_image"
+        validate = self.scene_method(one, b"ImageTexture", method)
+
+        def convert(u):
+            out, ptr = u.reg_read(DI), u.reg_read(SI)
+            check(self.image_arg is None and self.created_image is not None, "Image argument")
+            check(self.created_image == struct.pack("<Q", 1) + self.rd(ptr, 16), "new Image handle")
+            self.image_arg = ptr
+            self.wr(out, struct.pack("<Q", 1) + self.rd(ptr, 16))
+            return out
+
+        def receiver(u):
+            ptr = u.reg_read(DI)
+            check(self.texture_receiver is None and ptr == self.scene + 8)
+            check(self.rd(ptr, 16) == struct.pack("<2Q", 101, 102))
+            self.texture_receiver = ptr
+            return self.rq(ptr)
+
+        def dispatch(u):
+            di, si = u.reg_read(DI), u.reg_read(SI)
+            arg, ctx = (si, u.reg_read(DX)) if create else (di, si)
+            obj = validate(ctx)
+            image, texture = self.image_arg, self.texture_receiver
+            check(image is not None and self.rd(arg, 24) == self.created_image, "Image ptrcall argument")
+            if create:
+                check(image == self.scene + 64 and texture is None and obj == 0, "static factory")
+                check(self.STACK_BASE <= di <= self.STACK_BASE + self.STACK_SIZE - 24)
+            else:
+                check(self.STACK_BASE <= image < self.STACK_BASE + self.STACK_SIZE)
+                check(texture == self.scene + 8 and obj == self.rq(texture), "update receiver")
+                u.reg_write(DI, texture)
+            u.reg_write(SI, image)
+            fn(u)
+            u.reg_write(DI, di)
+            u.reg_write(SI, si)
+            self.created_image = self.image_arg = self.texture_receiver = None
+            if create:
+                return di
+
+        self.hooks[one("<&godot_core::obj::gd::Gd<", "::Image> as ", "::Image>>>>::into_arg")] = convert
+        if not create:
+            self.hooks[one("::ImageTexture>::__validated_obj")] = receiver
+        # The two calls take the same Image but have distinct result types.
+        suffix = "::ImageTexture>>>" if create else ", ()>"
+        (pc,) = {
+            pc for pc, name in symbols
+            if name.startswith("<(godot_core::meta::args::cow_arg::CowArg<")
+            and "::Image>>>,) as godot_core::meta::param_tuple::OutParamTuple>" in name
+            and "::with_type_pointers::<godot_core::meta::signature::pack_ptrcall_args<" in name
+            and "::out_class_ptrcall::" in name and name.endswith(suffix)
+        }
+        self.hooks[pc] = dispatch
+        print(f"player: inline ImageTexture::{method.decode()} ptrcall={pc:#x}")
+
     def inline_texture(self, fn, one, symbols):
         """Check both Gd arguments and the typed ptrcall when set_texture is inlined."""
-        bind = one("single_threaded::BindingStorage>::storage::BINDING")
-        table = self.alloc(0x11410)
-        self.wq(bind + 0x12A0, table)
-        self.wr(bind + 0x12E8, b"\1")
-        self.wq(table + 0x30B0, 0x5E7)
-        self.hooks[one("single_threaded::BindingStorage>::ensure_main_thread")] = lambda _: 0
+        validate = self.scene_method(one, b"Sprite2D", b"set_texture")
 
         def convert(u):
             out = u.reg_read(DI)
@@ -539,12 +664,8 @@ class Player(MiniEmu):
 
         def dispatch(u):
             arg, ctx = u.reg_read(DI), u.reg_read(SI)
-            call, slot, obj = struct.unpack("<3Q", self.rd(ctx, 24))
-            check(self.rq(slot) == 0x5E7 and self.rq(obj) == 201, "set_texture receiver")
+            check(validate(ctx) == 201, "set_texture receiver")
             check(self.rd(arg, 24) == struct.pack("<3Q", 1, 101, 102), "set_texture argument")
-            for offset, label in ((8, b"Sprite2D"), (24, b"set_texture")):
-                ptr, n = struct.unpack("<2Q", self.rd(call + offset, 16))
-                check(n == len(label) and self.rd(ptr, n) == label)
             u.reg_write(DI, self.sprite_arg)
             u.reg_write(SI, self.texture_arg)
             fn(u)

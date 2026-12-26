@@ -10,8 +10,11 @@
 
 #![allow(dead_code)]
 
-use gw2_rebuild::graphwar_play_screen_control::{DebugLabelSink, PlayScreenState};
-use gw2_rebuild::graphwar_root_node::{
+include!("support/play_screen.rs");
+use play_model::{DebugLabelSink, PlayScreenState};
+#[path = "support/root_model.rs"]
+pub mod graphwar_root_node;
+use graphwar_root_node::{
     classify_cli_error, show_pop_up, HelpOutcome, PopUpHost, CLAP_ERROR_INNER_SIZE,
     CLAP_ERROR_KIND_OFFSET, CLAP_PRINT_KINDS_EQ, CLAP_PRINT_KINDS_MASK,
     POPUP_TABLE_ITEMS_OFFSET, POPUP_TABLE_STRIDE,
