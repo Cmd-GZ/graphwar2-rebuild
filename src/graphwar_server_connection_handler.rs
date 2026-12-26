@@ -206,14 +206,6 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         self.connections.keys().next().copied()
     }
 
-    fn ban_list(&self) -> Rc<RefCell<GraphwarBanList>> {
-        GraphwarModuleContainer::get_module_wk(&self.modules).expect("GraphwarBanList")
-    }
-
-    fn send(stream: &mut L::Stream, event: &GraphwarEvent) -> bool {
-        GraphwarStreamBuffer::write_event(stream, event).is_ok()
-    }
-
     fn queue_removal(&self, connection_id: u32) {
         self.event_queue
             .borrow_mut()
@@ -230,7 +222,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                 Ok((stream, address)) => {
                     let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
                     stream.set_nonblocking(true).expect("Cannot set non-blocking");
-                    let list = self.ban_list();
+                    let list = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(&self.modules).unwrap();
                     list.borrow_mut().by_connection.insert(id, address.ip());
                     self.connections.insert(id, ConnectionInfo { address, stream });
                     #[cfg(not(feature = "player-build"))]
@@ -246,7 +238,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         for (&id, info) in &mut self.connections {
             // Sample the current tick before reading frames, releasing the RefCell borrow immediately.
             let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
-                .expect("GraphwarTickHandler");
+                .unwrap();
             let now = clock.borrow().current_tick();
             let stream = &mut info.stream;
             loop {
@@ -273,7 +265,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             }
         }
         let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
-            .expect("GraphwarTickHandler");
+            .unwrap();
         let now = clock.borrow().current_tick();
         if self.connections.len() > 1 || self.check_single_connection {
             for (&id, &last) in &self.last_received {
@@ -286,18 +278,21 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
 
     /// Forwards the removal notice to the client, shuts down its socket, and clears per-connection state.
     pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {
-            connection_id: id, ..
-        }) = *event
-        else {
+        let GraphwarEvent::ConnectionRemoved(removed) = event else {
             panic!("explicit panic")
         };
-        self.forward_connection_specific_event(event);
+        let id = removed.connection_id;
+        let removed = removed.clone();
+        // The preliminary lookup does not gate forwarding.
+        let _ = self.connections.get(&id);
+        let notice = GraphwarEvent::ConnectionRemoved(removed);
+        self.forward_connection_specific_event(&notice);
         if let Some(info) = self.connections.remove(&id) {
             let _ = info.stream.shutdown(Shutdown::Both);
         }
         self.last_received.remove(&id);
-        self.ban_list().borrow_mut().by_connection.remove(&id);
+        let list = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(&self.modules).unwrap();
+        list.borrow_mut().by_connection.remove(&id);
     }
 
     /// Adds the target connection's IP address to the ban list unless it matches the leader's IP.
@@ -309,18 +304,20 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         else {
             panic!("explicit panic")
         };
-        let list = self.ban_list();
-        let mut list = list.borrow_mut();
-        if let Some(&address) = list.by_connection.get(player_connection_id) {
-            if list.by_connection.get(leader_connection_id) != Some(&address) {
-                list.banned.insert(address);
+        let list = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(&self.modules).unwrap();
+        let player = list.borrow().by_connection.get(player_connection_id).copied();
+        let leader = list.borrow().by_connection.get(leader_connection_id).copied();
+        if let Some(ip) = player {
+            if leader != Some(ip) {
+                list.borrow_mut().banned.insert(ip);
             }
         }
     }
 
     /// Clears the banned IP set while keeping active `connection_id -> IpAddr` mappings intact.
     pub fn handle_clear_bans_request_event(&mut self, _event: &GraphwarEvent) {
-        self.ban_list().borrow_mut().banned.clear();
+        let list = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(&self.modules).unwrap();
+        list.borrow_mut().banned.clear();
     }
 
     /// Sends a connection-targeted event (`NewConnection`, `BotAdded`, or `ConnectionRemoved`)
@@ -335,7 +332,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         let Some(info) = self.connections.get_mut(&id) else {
             return;
         };
-        if !Self::send(&mut info.stream, event) {
+        if let Err(_error) = GraphwarStreamBuffer::write_event(&mut info.stream, event) {
             self.queue_removal(id);
         }
     }
@@ -343,7 +340,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     /// Broadcasts `event` to every active connection, queueing [`ConnectionRemovedEvent`] on write failure.
     pub fn forward_event(&mut self, event: &GraphwarEvent) {
         for (&connection_id, info) in &mut self.connections {
-            if !Self::send(&mut info.stream, event) {
+            if let Err(_error) = GraphwarStreamBuffer::write_event(&mut info.stream, event) {
                 self.event_queue
                     .borrow_mut()
                     .add_event(GraphwarEvent::ConnectionRemoved(ConnectionRemovedEvent {

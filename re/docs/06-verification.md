@@ -2068,13 +2068,13 @@ cargo test --release --offline --features gdext-bindings --lib room_list_object_
 
 ### 72.2 逐地址复核
 
-[共享表](../fixtures/shared_entries.tsv)保留所有共用文件和行号的 F1。当前 31 处共 146 条。`location_module` 是历史行号归属，`recorded_parent` 是按历史落点找到的父方法。`role` 和 `detail` 记录外部证据支持的机器码职责，包括已发现的冲突。
+[共享表](../fixtures/shared_entries.tsv)保留所有共用文件和行号的 F1。当前 32 处共 148 条。`location_module` 是历史行号归属，`recorded_parent` 是按历史落点找到的父方法。`role` 和 `detail` 记录外部证据支持的机器码职责，包括已发现的冲突。
 
 | 类别 | 条数 | 判据 |
 |---|---:|---|
 | 泛型实例 | 65 | 弱调用 39、模块容器 20、客户端取模块 2、节点查询 4。按实参记录，仍共用泛型定义 |
-| 父方法 | 19 | 13 个独立关卡入口、4 个按钮相关入口、特效初始化、士兵移除 |
-| 关卡闭包 | 22 | 按生成器实参及共用入口记录所有关号 |
+| 父方法 | 20 | 13 个独立关卡入口、4 个按钮相关入口、特效初始化、士兵移除、客户端建连 |
+| 闭包 | 23 | 关卡 22 条按生成器实参及共用入口记录所有关号，另有[连接线程](#267-连接入口的借用范围与线程捕获) 1 条 |
 | 复用与消费入口 | 22 + 15 | 按按钮、加入房间、绘制和后端的回调表区分。只统计位于共享 F1 内的槽 |
 | 归属表筛选 | 1 | Linux `0x4556f4 → 0x444fd0`、Android `0x49d50c → 0x468224` 都传入管理器 `+24` 的表、编号指针和 `+8` 的队列槽 |
 | 已证伪的历史归属 | 2 | C-23 的参数元数据与方法注册。保留旧记录供追溯，行为归于注册代码 |
@@ -4171,7 +4171,7 @@ cargo test --offline --test enum_codec_truth
 | **6 条依据偏薄补强** | `na_ledger_full.tsv` 6 行（`0x3f11e0`/`0x4f5450` `real-missing`，`0x41a9d0`/`0x41ab40`/`0x4600e0`/`0x4602f0` `na:std-mono`） | 6 行均因仅走 GOT 间接调用与浮点/跳转表常量而未触发直接 `call rel32`/ASCII 串标记。补入实测 `被调者(GOT)`、主调者、`rodata` 浮点表与 macOS 符号（`sort4_stable`/`median3_rec`），并同步后 4 行至 `f3_triage.tsv:L62,63,68,69`；**0 改判**，两台账均达 ≥3 标记、`--stats` 零警告。 | 0 裁决变更；`f3_triage.tsv` 行号与类别不变（`M8` 通过）。 |
 | **12 条 `unknown` 复核** | `na_ledger_full.tsv` 7 行（`T82:148–156`）+ `denom_outside.tsv` 5 行（Android `>0x800`） | `na_ledger_full` 中 5 条盒装闭包/shim（`0x4c5c00`/`0x4c5cb0`/`0x4c5d60` `connect_entry_buttons` 事件标签 `0x10`/`0x11`/`0x0c`；`0x5153f0`/`0x520100` `subscribe_to_event_with_id` 同虚表 `0x961fa8` `FnMut`/`FnOnce`）均为 `real-missing`（已在 `F1`）；`denom_outside` 5 条 = 2 `na:macro-derive`（`0x3b0bd8` `clap::Args`、`0x46b9f8` `GraphwarEvent::__FieldVisitor`）+ 3 条已进 527 `F1`（`0x3db8a8↔0x4661a0`、`0x4820a8↔0x44e8f0`、`0x4cef94↔0x4d2600`），**`ΔX = 0`**。 | **`0x4eb86a`**（`MathFunction::remove_offset` `0x4eb830..0x4eb920` 指令立即数字节 `0xfd`）与 **`0x4eccb3`**（`to_string_recursive` `0x4ec160..0x4ed66e` 内部目标 `+0xb53`）依 `T172-E2` 必须保留 `unknown`，防止误删 2 个已实现方法；另记 `0x520100` 旧表残余错误 `fp_name`。 |
 | **C-08 与 `fc hyb:*` 裁决** | `hybrid_names_conflicts.tsv` 202 行 + `function_coverage.tsv` `hyb:*` 64 行（交集 2 行：`0x4ebbe0`/`0x519840`） | 归档 [c08_adjudications.tsv](../fixtures/c08_adjudications.tsv) 共 **261** 条确定性裁决（全标 `观测`）：`fc hyb:*` **64/64**（63 确认，**纠正 1 条**：`0x3caa20` `hyb:未知` 非 `request_update_function`，实为 `Vec<u32>::retain::<request_fire_function::{closure#0}>`、macOS `0xda230`，`F3`/`na:std-mono` 不变；527 内其余 175/176 已正确）；C-08 **199/202**（527 内 `114/114` + 外 `85/88`：`93 order` / `92 fp` / `13 third` / `1 not_a_func_start` 即 `0x4efc81` 实为 `0x4efc80..0x4efd70` 字节 `+1` 误切；原 `adopted_mode` 误选 91/199）。Wave F 对其中 10 条 FDE 边界、Location 与偏移描述完成独立 ELF 复核并拆出结构化校验列（`fde_start/fde_end/fde_size/locations/got_slots/callers`），10 条符号裁决均维持不变，详见 [§146](#146-wave-f-机器证据复核历史勘误与台账校验器)。 | **3/202 条 C-08 诚实保留未定型**（已排除于归档表）：`0x52da20`（`hyper`）、`0x52fb80`（`tokio::sync::oneshot`）、`0x537c80`（5 B `std::io` 虚表尾跳 thunk），两侧 `graphwarrust` 候选均证伪但精确单态化未定。 |
-| **`shared_entries.tsv` 复核** | 31 组 / 146 条 `F1` 共用落点 | 与 `function_coverage.tsv` 多址 `F1` 1:1 吻合（`65 generic` / `19 method` / `22 closure` / `22 fn-mut` / `15 fn-once` / `1 retain` / `2 registration [C-23]`），全部 146 址均为真 FDE 起点，**0 条隐藏独立原版助手函数**；7/26 非泛型组无 527 内独立父 FDE。 | 冻结口径不对称项（`0x444fd0` `HashMap::retain` vs `0x3caa20`、`C-20`、`C-23`）保持不动。 |
+| **`shared_entries.tsv` 复核** | 当时 31 组 / 146 条 `F1` 共用落点，现值见[§72](#72-绘制事件与共享源码落点) | 与 `function_coverage.tsv` 多址 `F1` 1:1 吻合（`65 generic` / `19 method` / `22 closure` / `22 fn-mut` / `15 fn-once` / `1 retain` / `2 registration [C-23]`），全部 146 址均为真 FDE 起点，**0 条隐藏独立原版助手函数**；7/26 非泛型组无 527 内独立父 FDE。 | 冻结口径不对称项（`0x444fd0` `HashMap::retain` vs `0x3caa20`、`C-20`、`C-23`）保持不动。 |
 | **248 条候选清底** | `f18416c7` 基线 `global_triage.tsv` `real-missing` 248 行（`1 L3-str` + `136 L4-prop` + `111 L5-region`） | 归档 [triage_248_audit.tsv](../fixtures/triage_248_audit.tsv)（`248/248` 标 `观测`，`0 unknown`）：**`3 confirmed-game-fn`**（`#075 0x4581d0` Broker 地址获取助手〔已过 `broker_address_oracle.py`；`broker_output_oracle.py` 另证 stdout/sret `逐位`〕、`#215 0x4f8770` `GraphwarPlayerScreenControl::new`〔macOS `0x67770`，分配 `0x38` B 并调 `0x4f8990` `unlock`〕、`#219 0x501d50` `drop_in_place<TimeProbe>`〔阈值 `0x19fdc0=0.005`，`always_print` `+0x28`〕）；**`17 confirmed-fde-split`**（均落于 12 个 drop-glue / `Weak::drop` FDE 内）；**`228 confirmed-std-or-3p`**（`49 drop-glue`、`35 vtable-shim`、`25 any::type_id`、`18 godot-core`、`15 siphash`、`23 hashbrown`、`12 MutexGuard::drop`、`10 FromIterator`、`9 serde_json`、`7 clap`、`6 alloc`、其余 19）。`global_triage.tsv`（`245 real-missing`）↔ `triage_248_audit.tsv`（`248 = 245 + {0x4581d0,0x4f8770,0x501d50}`）↔ `global_triage_entries.tsv`（`131`）三表地址连接由 `re/tools/check_evidence_ledgers.py --check` 自动核验（见 [§146](#146-wave-f-机器证据复核历史勘误与台账校验器)）。 | 显式保留 5 条边界项（2 条派生 `#050 0x3e8a60` `GraphwarEvent::clone`、`#227 0x518a10` `TimeMode::serialize`；3 条内联游戏闭包/子串的 std 迭代器 `#015 0x3be540`/`#019 0x3bf620`/`#051 0x3e90f0`，父方法均已 `F1`）；`0x4581d0` 原名 `get_global_server_address` 仍属〔推断〕，无符号的泛型内层 `T` 均不强猜；范围与三表连接校验不替代逐条语义复证。 |
 
 〔观测〕随后在 [global_triage_entries.tsv](../fixtures/global_triage_entries.tsv) 合流登记 **5 项 Unicorn 实跑验证的独立入口**（`L6-entry` / `entry:no-loc`）：`0x4581d0`（`graphwar_server_broker_handler` Broker 地址获取助手，原 `L3-str`，[broker_address_oracle.py](../tools/broker_address_oracle.py)）、`0x4b3ff0`（`EntityDrawer::init`，原 `L-none`，[entity_drawer_init_oracle.py](../tools/entity_drawer_init_oracle.py)，同时修正我方 `EntityDrawer::init` 脏标记）、`0x4c4ba0`（`GraphwarSetupControl::on_visibility_change`，原 `na:gdext-glue`，[setup_visibility_oracle.py](../tools/setup_visibility_oracle.py)）、`0x4f8770`（`GraphwarPlayerScreenControl::new`，原 `L4-prop`，[player_screen_new_oracle.py](../tools/player_screen_new_oracle.py)）与 `0x501d50`（`TimeProbe::drop`，原 `L4-prop`，[time_probe_drop_oracle.py](../tools/time_probe_drop_oracle.py)，同步在 `GraphwarFunctionInput::process` 补回 `TimeProbe`）。重算 `global_triage.tsv`（13,263 起点）后，`implemented` 由 `549` 升至 **`554`**（`426 F1` + `126 entry:no-loc` + `2 entry:split-loc`），`real-missing` 由 `248` 降至 **`245`**（`0 L3-str` + `134 L4-prop` + `111 L5-region`，恰余原 `triage_248_audit.tsv` 中的 `17 confirmed-fde-split` + `228 confirmed-std-or-3p`），`unknown` 由 `2898` 降至 `2897`，`na:gdext-glue` 由 `1447` 降至 `1446`；冻结 527 分母与 `triage_248_audit.tsv` 历史归档均保持不变。
@@ -8219,4 +8219,48 @@ cargo build --locked --offline --release -p gw2-rebuild --no-default-features --
 P=.reference/venv/bin/python
 "$P" -B re/tools/connection_subscriptions.py --check --list
 "$P" -B re/tools/protocol_observations.py --check --snapshot .reference/replays/gw2-replays-snapshot/replays
+```
+
+## 267. 连接入口的借用范围与线程捕获
+
+〔观测〕[客户端借用探针](../tools/client_connection_scope.py)分别从 Linux 2.0.60 的 `connect`（`0x518320`）和 `disconnect`（`0x516370`）进入。在真实的 22 项客户端模块表上构造读者、写者或空表。命中时 `0x46b180` 将连接处理器的强引用从 1 增为 2。先归还本次对容器的共享借用，再对连接处理器取写借用。若容器已有一个读者，容器计数依次为 2、1。缺项的 `unwrap` 入口仍持有本次容器借用。
+
+| 条件 | 建连与断开调用点 | GOT 槽与目标 | 原版 `graphwar_game_client.rs` |
+|---|---|---|---|
+| 模块容器已有写者 | `0x5183a1`、`0x5163f1` | `0x9ba878 → 0x925320` | `152:22` |
+| 查找结果为空 | `0x5183ae`、`0x5163fe` | `0x9ba870 → 0x925410` | `152:49` |
+| 连接处理器已有读者或写者 | `0x5183bd`、`0x51640d` | `0x9ba6d0 → 0x9252f0` | `93:57`、`118:57` |
+
+〔观测〕容器冲突的格式化入口 `0x92fd00` 写出 `RefCell already mutably borrowed`，处理器冲突的 `0x92fd20` 写出 `RefCell already borrowed`。旧注释所推断的处理器文案误用了前者。每个入口 10 组，合计正常取得 4、容器冲突 6、缺项 4、处理器冲突 6。旧优化库 `bc57b1e3` 在最后 6 组走 `Result::expect`。改用直接写借用后，20 组的操作序列、停止点类别和报错文案均一致。探针在取得处理器写借用或 panic 路径停止，不展开栈。故意制造的冲突不说明普通断线能触发 panic。
+
+〔观测〕[两架构符号和线程调用链](19-android.md#72-两条-linux-严格类型记录)将 `0x438880` 归入 `0x45a340` 的 `connect::{closure#0}`。[线程探针](../tools/stream_lifetime_oracle.py)从两边的客户端入口启动，在原版 `0x439e80` 和玩家库的系统线程创建处截获真实捕获，接管线程调度与系统 I/O。原版 48 字节环境依次传入 32 字节的地址、流的 Arc 和状态的 Arc。复原端移除手写的环境与 `connect_thread` 助手。两个地址现共用一个源码落点，计数见[§72](#72-绘制事件与共享源码落点)。〔未知〕原作者的局部变量名、闭包写法和实际线程交错。
+
+〔逐位〕两组都分发 9 条事件、读 5 次、关流 1 次。断开两次再释放有 98 次变化和调用，写 4 次计 192 字节。保持连接直接释放有 78 次变化和调用，写 3 次计 134 字节。两边的分步记录、事件和输出字节一致。范围沿用[§244 的流测试](#244-共享连接的存储与房间提供端退出)，不包含实际远端响应。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+P=.reference/venv/bin/python
+L="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/client_connection_scope.py --check --player "$L"
+"$P" -B re/tools/stream_lifetime_oracle.py --check --player "$L"
+cargo test --offline --test server_lifetime_truth backend_drop_unwinds_without_sending_stop_on_client_borrow_failure
+```
+
+## 268. 断线回调与封禁借用
+
+〔观测〕[连接回调探针](../tools/connection_callback_lifetime.py)运行 Linux 原版和优化玩家库，各 36 组。控制套接字写入结果、文件描述符与模块查询边界，保留来宾程序的查表、借用、入队和移除操作。按操作和 panic 类别比对，不要求两份源码行号相同。`fe46794a` 的 33 组有顺序或分支差异，当前 36 组均与原版吻合。以下数量只计这些特定输入。
+
+- 〔观测〕客户端 `0x459690` 写失败，仍持流锁分发断线事件后才析构错误。服务端广播 `0x45a560`、单发 `0x45aab0` 及移除中的转发，均先将断线事件入队并归还队列借用，随后析构错误。用带受控析构的 `io::Error` 观察顺序，原版看 24 字节释放，玩家库看 32 字节载荷的释放入口。实际系统错误未必带该载荷。
+- 〔观测〕`0x45a7b0` 在 `0x45a7fd` 复制非空原因。表非空时在 `0x45a818` 先查一次连接，随后在 `0x45a8d8` 以局部事件转发，`0x45a8eb` 才开始移除。命中时有三次连接表哈希，写失败依旧关闭流、删除末次收包记录和地址记录。归还地址表借用后释放原因副本（`0x45aa04`）。没有连接也会复制和释放原因。〔未知〕未见第一次查表结果控制转发，保留单独查询，原源码表达式待定。
+- 〔观测〕`0x45ad30` 分别共享读取玩家和房主地址，哈希点为 `0x45ada6`、`0x45ae5d`。即使没有玩家地址也查房主。玩家地址存在且不等于房主地址时才独占插入（`0x45af5e`），包括房主地址缺失、IPv4 与对应 IPv4 映射 IPv6。两编号同 IPv4 或同 IPv6 时，另有读者仍可返回。已有读者且需要写入才在 `238:34` 冲突，已有写者则先在 `234:42` 失败。
+- 〔观测〕缺模块时走 `Option::unwrap`。原版 `graphwar_server_connection_handler.rs` 接入、移除、封禁与清空封禁分别落在 `207:97`、`224:97`、`233:105`、`247:97`，收包与过期所用时钟落在 `258:99`、`291:105`。这些都是人工缺项测试。
+
+复跑沿用[§267](#267-连接入口的借用范围与线程捕获)的优化玩家库。两个新探针各可追加 `--previous`，只接受各自固定指纹的旧库。省去 `--player` 可单独检查原版。
+
+```bash
+"$P" -B re/tools/connection_callback_lifetime.py --check --player "$L"
+for tool in ban_lookup_oracle connection_option client_connection_oracle server_connection_oracle broker_stream_oracle; do
+  "$P" -B "re/tools/$tool.py" --check
+done
 ```

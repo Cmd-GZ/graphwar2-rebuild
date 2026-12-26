@@ -241,9 +241,9 @@ MANUAL = {
                  "内联客户端 Location 与同地址的界面调用注释均不作归属依据。", "—"),
     # ---- 不该搬 -----------------------------------------------------------
     "0x438880": ("keep", "ok",
-                 "落点 `connect_thread`（`impl GraphwarClientConnectionHandler`）注释明写"
-                 "「`connect` 里那个 move 闭包的**本体**」⇒ 类型/文件都对；"
-                 "原版是**闭包**（匿名类型，无 impl 归属）", "—"),
+                 "连接线程由 `GraphwarClientConnectionHandler::connect` 创建。"
+                 "macOS 两架构的 spawn_unchecked 指向 connect::{closure#0}。"
+                 "Linux 0x9bb940 指向工作入口，与父方法共享源码落点。", "—"),
     "0x444fd0": ("keep", "ok",
                  "GraphwarSoldierManager::handle_entity_removed_event 调用的 retain 实例。"
                  "Linux 0x4556f4 和 Android 0x49d50c 传入 +24 的归属表、实体编号和 +8 队列槽。"

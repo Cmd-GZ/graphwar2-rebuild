@@ -53,7 +53,7 @@ vaddr	file	impl_type	fn_name	role	note
 0x3d3170	src/weak_caller.rs	WeakCaller	call_0	F1	weak_caller::WeakCaller::call_0
 0x3d3250	src/weak_caller.rs	WeakCaller	call_0	F1	weak_caller::WeakCaller::call_0
 0x3d3330	src/weak_caller.rs	WeakCaller	call_0	F1	weak_caller::WeakCaller::call_0
-0x438880	src/graphwar_client_connection_handler.rs	GraphwarClientConnectionHandler	connect_thread	F1	connect move closure 本体 -> GraphwarClientConnectionHandler::connect_thread (0x438880)
+0x438880	src/graphwar_client_connection_handler.rs	GraphwarClientConnectionHandler	connect	F1	connect::{closure#0} (0x438880 via 0x9bb940)
 0x444fd0	src/graphwar_soldier_manager.rs	GraphwarSoldierManager	handle_entity_removed_event	F1	—
 0x472400	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	set_turn_limit	F1	graphwar_game_state_manager::GraphwarGameStateManager::set_turn_limit
 0x477fa0	src/graphwar_game_state_manager.rs	GraphwarGameStateManager	set_lock	F1	GraphwarGameStateManager::set_lock (0x477fa0..0x478008, [rdi+0x11e])

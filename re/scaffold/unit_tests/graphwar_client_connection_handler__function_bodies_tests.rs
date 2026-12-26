@@ -1,10 +1,6 @@
     use super::*;
     use crate::events::Event;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    /// `connect_thread` 的 Ok 臂/Err 臂由这个开关选（原版由真 socket 决定）。
-    static CONNECT_OK: AtomicBool = AtomicBool::new(false);
 
     #[derive(Default)]
     struct FakeSock {
@@ -15,6 +11,7 @@
         tx: Arc<Mutex<Vec<u8>>>,
         /// `true` ⇒ 每次 `write` 都返回 Err（模拟已断）。
         write_fails: bool,
+        nonblocking: bool,
     }
 
     impl PeekRead for FakeSock {
@@ -51,15 +48,17 @@
     }
 
     impl Transport for FakeSock {
-        fn connect_timeout(_addr: &SocketAddr, _timeout: Duration) -> io::Result<Self> {
-            if CONNECT_OK.load(Ordering::SeqCst) {
+        fn connect_timeout(target: &SocketAddr, timeout: Duration) -> io::Result<Self> {
+            assert_eq!(timeout, Duration::from_secs(30));
+            if *target == addr() {
                 Ok(FakeSock::default())
             } else {
                 Err(io::Error::new(io::ErrorKind::ConnectionRefused, "no"))
             }
         }
 
-        fn set_nonblocking(&mut self, _nonblocking: bool) -> io::Result<()> {
+        fn set_nonblocking(&mut self, nonblocking: bool) -> io::Result<()> {
+            self.nonblocking = nonblocking;
             Ok(())
         }
     }
@@ -118,42 +117,25 @@
 
     /// `0x4388ee mov byte [r15+0x15],3`（Err 臂）与 `0x438a0e mov byte [r15+0x15],2`（Ok 臂）。
     #[test]
-    fn connect_thread_maps_tcp_outcome_to_state_3_or_2() {
-        // Err 臂
-        CONNECT_OK.store(false, Ordering::SeqCst);
-        let state = Arc::new(Mutex::new(ConnectionState::Connecting));
-        let stream: Arc<Mutex<Option<FakeSock>>> = Arc::new(Mutex::new(None));
-        let worker =
-            GraphwarClientConnectionHandler::<FakeSock>::connect_thread(ConnectThreadEnv {
-                addr: addr(),
-                stream: Arc::clone(&stream),
-                state: Arc::clone(&state),
-            });
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        assert_eq!(std::mem::size_of_val(&worker), 48);
-        worker();
-        assert_eq!(*state.lock().unwrap(), ConnectionState::Failed);
-        assert!(
-            stream.lock().unwrap().is_none(),
-            "失败不碰 stream 槽（0x4388ad 分支不写 +0x18）"
-        );
+    fn connect_worker_updates_the_actual_shared_stream_and_state() {
+        let tx = Arc::new(Mutex::new(Vec::new()));
+        let mut h = handler(&tx, false, ConnectionState::Disconnected, 0);
+        h.addr.set_port(0);
+        h.latched = true;
+        h.connect();
+        h.join_handle.take().unwrap().join().unwrap();
+        assert!(!h.latched);
+        assert_eq!(*h.state.lock().unwrap(), ConnectionState::Failed);
+        assert!(Arc::ptr_eq(&h.stream.lock().unwrap().as_ref().unwrap().tx, &tx));
 
-        // Ok 臂：先 set_nonblocking 再写 stream 槽再写 state=2
-        CONNECT_OK.store(true, Ordering::SeqCst);
-        let state = Arc::new(Mutex::new(ConnectionState::Connecting));
-        let stream = Arc::new(Mutex::new(None));
-        let worker =
-            GraphwarClientConnectionHandler::<FakeSock>::connect_thread(ConnectThreadEnv {
-                addr: addr(),
-                stream: Arc::clone(&stream),
-                state: Arc::clone(&state),
-            });
-        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        assert_eq!(std::mem::size_of_val(&worker), 48);
-        worker();
-        assert_eq!(*state.lock().unwrap(), ConnectionState::Connected);
-        assert!(stream.lock().unwrap().is_some());
-        CONNECT_OK.store(false, Ordering::SeqCst);
+        h.addr = addr();
+        h.connect();
+        h.join_handle.take().unwrap().join().unwrap();
+        assert_eq!(*h.state.lock().unwrap(), ConnectionState::Connected);
+        let stream = h.stream.lock().unwrap();
+        let socket = stream.as_ref().unwrap();
+        assert!(socket.nonblocking);
+        assert!(!Arc::ptr_eq(&socket.tx, &tx));
     }
 
     #[test]

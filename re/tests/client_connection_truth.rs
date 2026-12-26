@@ -9,9 +9,7 @@ use std::time::{Duration, Instant};
 
 use gw2_rebuild::_scaffold::receive_probe::ReceiveProbe;
 use gw2_rebuild::game::GraphwarGameStateManager;
-use gw2_rebuild::graphwar_client_connection_handler::{
-    ConnectThreadEnv, GraphwarClientConnectionHandler, Transport,
-};
+use gw2_rebuild::graphwar_client_connection_handler::{GraphwarClientConnectionHandler, Transport};
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
@@ -21,7 +19,7 @@ use serde_json::{json, Value};
 
 #[test]
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-fn linux_offsets_and_connect_capture() {
+fn linux_connection_handler_offsets() {
     type C = GraphwarClientConnectionHandler<TcpStream>;
     assert_eq!(size_of::<C>(), 112);
     assert_eq!(offset_of!(C, connection_id), 0);
@@ -34,11 +32,7 @@ fn linux_offsets_and_connect_capture() {
     assert_eq!(offset_of!(C, state), 72);
     assert_eq!(offset_of!(C, join_handle), 80);
     assert_eq!(offset_of!(C, latched), 104);
-    type Capture = ConnectThreadEnv<TcpStream>;
-    assert_eq!(size_of::<Capture>(), 48);
-    assert_eq!(offset_of!(Capture, addr), 0);
-    assert_eq!(offset_of!(Capture, stream), 32);
-    assert_eq!(offset_of!(Capture, state), 40);
+    // stream_lifetime_oracle.py reads the 48-byte capture from the actual spawn.
 }
 
 #[derive(Default)]

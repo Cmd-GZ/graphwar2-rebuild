@@ -68,7 +68,7 @@ class Probe:
         self.ops = []
         if self.original:
             self.conn = m.managers[2]
-            self.connect_pc = 0x45A340
+            self.connect_pc = 0x518320
             self.tick_pc = 0x518240
             self.disconnect_pc = 0x516370
             self.worker_pc = 0x438880
@@ -92,17 +92,17 @@ class Probe:
         else:
             m.probe = self
             [handler] = [
-                n[1 : -len(">::connect")]
+                n[1 : -len(">::forward_event")]
                 for _, n in m.symbols
                 if n.startswith("<gw2_rebuild::graphwar_client_connection_handler::")
-                and n.endswith(">::connect")
+                and n.endswith(">::forward_event")
             ]
             get = m.pick("::get_module::<" + handler + ">")
             rc = m.invoke(get, m.rq(m.modules) + 24)
             check(rc and m.rq(rc) == 2, "lookup")
             m.wr(rc, struct.pack("<Q", 1))
             self.conn = rc + 24
-            self.connect_pc = m.one("<" + handler + ">::connect")
+            self.connect_pc = m.pick("::GraphwarGameClient>::connect")
             self.tick_pc = m.pick("::GraphwarGameClient>::tick")
             self.disconnect_pc = m.pick("::GraphwarGameClient>::disconnect")
             [self.worker_pc] = hooks(
@@ -110,7 +110,7 @@ class Probe:
                 lambda s: s.startswith(
                     "std::sys::backtrace::__rust_begin_short_backtrace::<<"
                     + handler
-                    + ">::connect_thread::"
+                    + (">::connect_thread::" if previous else ">::connect::")
                 ),
             )
             # spawn_unchecked may be inlined. Let the player build its own
@@ -318,10 +318,10 @@ class Probe:
         self.ops = []
         self.out = b""
         self.code = []
-        # Enter the handler's connect directly in both builds. Subsequent
+        # Enter the game client's connect in both builds. Subsequent
         # actions use actual game-client methods and queue subscribers.
         if op == "start":
-            m.invoke(self.connect_pc, self.conn)
+            m.invoke(self.connect_pc, m.client)
         elif op == "worker":
             m.invoke(self.worker_pc, self.worker)
         elif op == "disconnect":

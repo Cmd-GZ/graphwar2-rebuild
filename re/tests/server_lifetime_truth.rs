@@ -572,7 +572,7 @@ fn backend_drop_unwinds_without_sending_stop_on_client_borrow_failure() {
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(backend)))
         .expect_err("the failed disconnect must propagate");
     let message = panic.downcast_ref::<String>().expect("borrow panic message");
-    assert!(message.contains("already mutably borrowed"), "{message}");
+    assert_eq!(message, "RefCell already borrowed");
     // The landing pad drops both fields. Only normal shutdown sends "stop".
     assert!(matches!(
         rx.recv_timeout(Duration::from_secs(5)).unwrap(),

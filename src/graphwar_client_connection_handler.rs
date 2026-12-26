@@ -137,17 +137,6 @@ impl Transport for TcpStream {
     }
 }
 
-/// Environment captured by the background connection thread spawned in `connect()`.
-#[repr(C)]
-pub struct ConnectThreadEnv<S> {
-    /// Target server socket address.
-    pub addr: SocketAddr,
-    /// Shared stream slot populated on success.
-    pub stream: Arc<Mutex<Option<S>>>,
-    /// Shared connection state updated by the connect worker.
-    pub state: Arc<Mutex<ConnectionState>>,
-}
-
 /// Manages client TCP connectivity, handshake dispatch, outbound request forwarding, and inbound frame polling.
 #[repr(C)]
 pub struct GraphwarClientConnectionHandler<S: Send> {
@@ -228,27 +217,21 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     pub fn connect(&mut self) {
         *self.state.lock().unwrap() = ConnectionState::Connecting;
         self.latched = false;
-        let env = ConnectThreadEnv {
-            addr: self.addr,
-            stream: Arc::clone(&self.stream),
-            state: Arc::clone(&self.state),
-        };
-        let handle = std::thread::spawn(Self::connect_thread(env));
-        self.join_handle = Some(handle);
-    }
-
-    /// Closure executed on the background thread to establish a non-blocking TCP connection.
-    fn connect_thread(env: ConnectThreadEnv<S>) -> impl FnOnce() + Send {
-        move || match S::connect_timeout(&env.addr, Duration::new(CONNECT_TIMEOUT_SECS, 0)) {
-            Ok(mut stream) => {
-                stream.set_nonblocking(true).expect(MSG_SET_NONBLOCKING);
-                *env.stream.lock().unwrap() = Some(stream);
-                *env.state.lock().unwrap() = ConnectionState::Connected;
+        let addr = self.addr;
+        let stream = Arc::clone(&self.stream);
+        let state = Arc::clone(&self.state);
+        self.join_handle = Some(std::thread::spawn(move || {
+            match S::connect_timeout(&addr, Duration::new(CONNECT_TIMEOUT_SECS, 0)) {
+                Ok(mut socket) => {
+                    socket.set_nonblocking(true).expect(MSG_SET_NONBLOCKING);
+                    *stream.lock().unwrap() = Some(socket);
+                    *state.lock().unwrap() = ConnectionState::Connected;
+                }
+                Err(_) => {
+                    *state.lock().unwrap() = ConnectionState::Failed;
+                }
             }
-            Err(_) => {
-                *env.state.lock().unwrap() = ConnectionState::Failed;
-            }
-        }
+        }));
     }
 
     /// Sends a best-effort `ConnectionRemoved` frame if shook hands, drops the stream, and resets state to `Disconnected`.
@@ -324,7 +307,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     fn forward_event(&mut self, event: &GraphwarEvent) {
         let mut guard = self.stream.lock().unwrap();
         let Some(stream) = guard.as_mut() else { return };
-        if GraphwarStreamBuffer::write_event(stream, event).is_err() {
+        if let Err(_error) = GraphwarStreamBuffer::write_event(stream, event) {
             if let Some(connection_id) = self.connection_id {
                 self.dispatch(Self::connection_removed(connection_id));
             }

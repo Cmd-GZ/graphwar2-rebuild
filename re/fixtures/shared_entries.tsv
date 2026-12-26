@@ -8,8 +8,10 @@ src/function_button_manager.rs:31	0x3f0270	function_button_manager.rs	FunctionBu
 src/function_button_manager.rs:31	0x3f06b0	function_button_manager.rs	FunctionButtonManager::new	fn-mut	play_buttons @ 0x954f98	fixtures/button_callbacks.tsv	—
 src/graphwar_backend.rs:542	0x5153f0	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-mut	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
 src/graphwar_backend.rs:542	0x520100	graphwar_backend.rs	GraphwarBackend::subscribe_to_event_with_id	fn-once	event_proxy @ 0x961fa8	fixtures/drawer_callbacks.tsv	—
-src/graphwar_game_client.rs:398	0x516450	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarTickHandler -> 0x46aa50	tools/module_container_oracle.py	—
-src/graphwar_game_client.rs:398	0x5164b0	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarGameRecorder -> 0x46aea0	tools/module_container_oracle.py	—
+src/graphwar_client_connection_handler.rs:217	0x438880	graphwar_client_connection_handler.rs	GraphwarClientConnectionHandler::connect	closure	0x9bb940 -> connect::{closure#0}	tools/stream_lifetime_oracle.py	—
+src/graphwar_client_connection_handler.rs:217	0x45a340	graphwar_client_connection_handler.rs	GraphwarClientConnectionHandler::connect	method	0x45a41e -> spawn	tools/stream_lifetime_oracle.py	—
+src/graphwar_game_client.rs:386	0x516450	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarTickHandler -> 0x46aa50	tools/module_container_oracle.py	—
+src/graphwar_game_client.rs:386	0x5164b0	graphwar_game_client.rs	GraphwarGameClient::get_module	generic	GraphwarGameRecorder -> 0x46aea0	tools/module_container_oracle.py	—
 src/graphwar_lan_vbox.rs:707	0x4dec00	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	registration	GraphwarFunctionInput 的参数元数据构造	fixtures/room_entries.jsonl	C-23
 src/graphwar_lan_vbox.rs:707	0x4f01c0	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	fn-mut	0x9601e8,0x960210	fixtures/room_entries.jsonl	—
 src/graphwar_lan_vbox.rs:707	0x500070	graphwar_lan_vbox.rs	GraphwarLanVBox::update_game_list	fn-once	0x9601e8,0x960210	fixtures/room_entries.jsonl	—

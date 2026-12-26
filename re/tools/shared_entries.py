@@ -69,6 +69,9 @@ def roles():
             yield (row['entry'], room, role, ','.join(row['vtables']), 'fixtures/room_entries.jsonl')
     for addr, detail in fc.room_registration_conflicts().items():
         yield (addr, room, 'registration', detail, 'fixtures/room_entries.jsonl')
+    connect = 'GraphwarClientConnectionHandler::connect'
+    yield ('0x45a340', connect, 'method', '0x45a41e -> spawn', 'tools/stream_lifetime_oracle.py')
+    yield ('0x438880', connect, 'closure', '0x9bb940 -> connect::{closure#0}', 'tools/stream_lifetime_oracle.py')
     manager = 'GraphwarSoldierManager::handle_entity_removed_event'
     yield ('0x4556d0', manager, 'method', 'event 14', 'tools/soldier_manager_oracle.py')
     yield ('0x444fd0', manager, 'retain', '0x4556f4 -> retain', 'tools/soldier_manager_oracle.py')
@@ -116,9 +119,10 @@ def audit(groups, records):
             cross = row[3] != Path(file).name
             client_request = (row[3] == 'graphwar_game_client.rs' and fn.impl_type == 'GraphwarSetupControl'
                               and role in ('fn-mut', 'fn-once') and row[8] == 'name-other')
+            unnamed = {'0x444fd0': 'retain', '0x438880': 'closure'}
             if (parent != f'{fn.impl_type}::{fn.name}' or cross != client_request
                     or (name != '—' and name.partition('::')[0].removesuffix('.rs') != Path(file).stem)
-                    or (name == '—' and role != 'retain')
+                    or (name == '—' and unnamed.get(addr) != role)
                     or (name != '—' and name.split('::', 1)[-1] != parent)):
                 raise ValueError(f'{addr} {pin} 源码类型、方法或记录归属与 {parent} 不一致')
             conflict = 'C-23' if role == 'registration' else '—'

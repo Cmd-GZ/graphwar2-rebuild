@@ -183,6 +183,42 @@ fn clearing_bans_ignores_the_payload_and_preserves_connected_addresses() {
 }
 
 #[test]
+fn ban_checks_read_both_addresses_before_requesting_exclusive_access() {
+    use gw2_rebuild::graphwar_ban_list::GraphwarBanList;
+
+    let server = room(Listener::default(), false);
+    let list = module::<GraphwarBanList>(&server);
+    let handler = module::<Handler>(&server);
+    let apply = |player, leader| {
+        let request = GraphwarEvent::BanConnectionRequest(ge::BanConnectionRequestEvent {
+            player_connection_id: player,
+            leader_connection_id: leader,
+        });
+        handler.borrow_mut().handle_ban_connection_request_event(&request);
+    };
+    for (source, other) in [
+        ("192.0.2.17", "192.0.2.18"),
+        ("2001:db8::7", "2001:db8::8"),
+        ("192.0.2.17", "::ffff:192.0.2.17"),
+    ] {
+        let ip = source.parse().unwrap();
+        list.borrow_mut().by_connection.insert(7, ip);
+        list.borrow_mut().by_connection.insert(8, ip);
+        let held = list.borrow();
+        apply(7, 8);
+        apply(9, 8);
+        assert!(held.banned.is_empty());
+        drop(held);
+        list.borrow_mut().by_connection.insert(8, other.parse().unwrap());
+        apply(7, 8);
+        assert_eq!(list.borrow().banned.len(), 1);
+        assert!(list.borrow_mut().banned.remove(&ip));
+        apply(7, 9);
+        assert!(list.borrow_mut().banned.remove(&ip));
+    }
+}
+
+#[test]
 fn ban_lookup_uses_current_connection_address_before_admission() {
     use gw2_rebuild::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
     use std::collections::HashSet;

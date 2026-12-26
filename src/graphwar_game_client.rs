@@ -137,12 +137,6 @@ pub struct FrameTicks {
     pub pumps: u32,
 }
 
-/// Standard panic message when `Option::unwrap` fails on `None`.
-pub const MSG_OPTION_UNWRAP: &str = "called `Option::unwrap()` on a `None` value";
-
-/// Panic message when `RefCell::try_borrow_mut` detects an active borrow.
-pub const MSG_ALREADY_MUTABLY_BORROWED: &str = "already mutably borrowed";
-
 /// Core game client owning the shared event queue, event handler, and 22-manager module container.
 #[repr(C)]
 pub struct GraphwarGameClient {
@@ -206,10 +200,7 @@ impl GraphwarGameClient {
     /// Start the asynchronous TCP connection via [`GraphwarClientConnectionHandler::connect`].
     pub fn connect(&self) {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
-        handler
-            .try_borrow_mut()
-            .expect(MSG_ALREADY_MUTABLY_BORROWED)
-            .connect();
+        handler.borrow_mut().connect();
     }
 
     /// Dispatch a single inbound server [`GraphwarEvent`] into the client managers without pumping the queue.
@@ -364,10 +355,7 @@ impl GraphwarGameClient {
     /// Close the active TCP connection via [`GraphwarClientConnectionHandler::disconnect`].
     pub fn disconnect(&self) {
         let handler = self.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
-        handler
-            .try_borrow_mut()
-            .expect(MSG_ALREADY_MUTABLY_BORROWED)
-            .disconnect();
+        handler.borrow_mut().disconnect();
     }
 
     /// Run the 60 Hz fixed-step catch-up loop, ticking and pumping events while ticks are due.

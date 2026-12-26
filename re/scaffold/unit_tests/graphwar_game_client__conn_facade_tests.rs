@@ -51,18 +51,28 @@
         client.connect();
     }
 
-    /// `0x5183b6` / `0x5163b6`：句柄已被可变借用 ⇒ `RefCell` 冲突 panic。
     #[test]
-    #[should_panic(expected = "already mutably borrowed")]
-    fn already_borrowed_panics_like_the_original_refcell() {
+    fn handler_borrow_conflicts_come_from_refcell_in_both_directions() {
         let client = GraphwarGameClient::new(None, None);
         let handler = client
             .modules
             .borrow()
             .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
             .unwrap();
-        let _held = handler.borrow_mut();
-        client.disconnect();
+        let conflict = |operation: fn(&GraphwarGameClient)| {
+            let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| operation(&client)))
+                .expect_err("the connection handler is borrowed");
+            let text = err.downcast_ref::<String>().map(String::as_str)
+                .or_else(|| err.downcast_ref::<&str>().copied()).unwrap();
+            assert!(text.contains("already borrowed"), "{text}");
+        };
+        for op in [GraphwarGameClient::connect, GraphwarGameClient::disconnect] {
+            let held = handler.borrow();
+            conflict(op);
+            drop(held);
+            let _held = handler.borrow_mut();
+            conflict(op);
+        }
     }
 
     /// 取模块的地址 = `docs/02` §22.3 表里 `GraphwarClientConnectionHandler` 的 x86 `get`。

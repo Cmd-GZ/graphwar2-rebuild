@@ -227,7 +227,7 @@ python3 re/tools/test_macos_symbols.py
 [函数台账](../fixtures/function_coverage.tsv) 的 `0x444fd0` 和 `0x438880` 均靠地址指认，原名栏为 `—`。严格检查把空类型段和实现中的具名 `impl` 比较，结果为 `tight-mismatch`。两项均维持原判，严格同类型数仍为 424。以下补充各自的调用关系。
 
 - 〔观测〕Linux `0x4556d0` 在 `0x4556f4` 调 `0x444fd0`，Android `0x49d4d4` 对应调用 `0x468224`。macOS 53 的 `GraphwarSoldierManager::handle_entity_removed_event` 在 x86_64 `0xc8bf9 → 0xae2c0`、arm64 `0xcca28 → 0x13931c` 调 `HashMap::retain`，泛型参数具名为该方法的 `{closure#0}`。54 同样有 `0x3b6a9 → 0x23e00` 和 `0x39efc → 0x24024`。60 仍有该特化，分别在 `0x1071e0`、`0xa8f80`。〔推断〕Linux 子入口对应携带删除回调的集合遍历，保留在 [士兵管理器](../../src/graphwar_soldier_manager.rs) 的 `owners.retain` 内。
-- 〔观测〕Linux `0x518377 → 0x45a340`，后者在 `0x45a41e` 调 `0x439e80`，`0x43b101` 引用指向 `0x438880` 的 `0x9bb940` 槽。macOS 60 的 `GraphwarClientConnectionHandler::connect` 在 x86_64 `0x378de → 0x2bd20`、arm64 `0x14db20 → 0x145894` 调 `spawn_unchecked`，类型参数是 `connect::{closure#0}`。Linux 对拍分开拦截线程创建、用捕获的环境执行工作入口，未运行宿主线程调度。〔推断〕[连接处理器](../../src/graphwar_client_connection_handler.rs) 的 `connect_thread` 表达该闭包。原源码是否另有同名方法仍未知。
+- 〔观测〕Linux `0x518377 → 0x45a340`，后者在 `0x45a41e` 调 `0x439e80`，`0x43b101` 引用指向 `0x438880` 的 `0x9bb940` 槽。macOS 60 的 `GraphwarClientConnectionHandler::connect` 在 x86_64 `0x378de → 0x2bd20`、arm64 `0x14db20 → 0x145894` 调 `spawn_unchecked`，类型参数是 `connect::{closure#0}`。Linux 对拍分开拦截线程创建、用捕获的环境执行工作入口，未运行宿主线程调度。[连接处理器](../../src/graphwar_client_connection_handler.rs) 已将线程体移入 `connect`，不再为旧助手 `connect_thread` 单列源码落点。捕获与回归见[验证 §267](06-verification.md#267-连接入口的借用范围与线程捕获)。
 
 ### 7.3. 复核
 

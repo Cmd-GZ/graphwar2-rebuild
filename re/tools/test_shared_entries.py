@@ -11,12 +11,23 @@ class SharedChecks(unittest.TestCase):
         cls.groups = audit.shared_groups(audit.fc.read_rows('fixtures/function_coverage.tsv'))
         cls.roles = list(audit.roles())
 
+    def test_worker_is_the_connect_closure(self):
+        rows = audit.audit(self.groups, self.roles)
+        pair = {r[1]: r for r in rows if r[3] == 'GraphwarClientConnectionHandler::connect'}
+        self.assertEqual({k: r[4] for k, r in pair.items()},
+                         {'0x438880': 'closure', '0x45a340': 'method'})
+        self.assertEqual(len({r[0] for r in pair.values()}), 1)
+        wrong = [(a, p, 'retain' if a == '0x438880' else k, d, f)
+                 for a, p, k, d, f in self.roles]
+        with self.assertRaisesRegex(ValueError, '类型'):
+            audit.audit(self.groups, wrong)
+
     def test_population(self):
         audit.check()
         data = audit.table(audit.OUT.name)
-        self.assertEqual(len(self.groups), 31)
+        self.assertEqual(len(self.groups), 32)
         self.assertEqual(Counter(r['role'] for r in data),
-                         {'method': 19, 'generic': 65, 'closure': 22, 'fn-mut': 22,
+                         {'method': 20, 'generic': 65, 'closure': 23, 'fn-mut': 22,
                           'fn-once': 15, 'retain': 1, 'registration': 2})
         self.assertEqual({r['addr'] for r in data if r['conflict'] != '—'},
                          {'0x5005b0', '0x4dec00'})
