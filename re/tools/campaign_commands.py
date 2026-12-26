@@ -37,7 +37,6 @@ class Commands(Trial):
         if not self.orig and self.inline_stop:
             slot = self.be + 0x1F8
             m.uc.hook_add(UC_HOOK_MEM_READ, self.empty_client, begin=slot, end=slot)
-        self.audio_ptr = self.root + (0x16F0 if self.orig else 0x1F0)
         m.uc.hook_add(UC_HOOK_MEM_WRITE, self.store, begin=self.mode_ptr - 15, end=self.mode_ptr)
         for pc, name in [
             (0x514EA0, "start_lan_broadcaster"),
@@ -175,8 +174,10 @@ class Commands(Trial):
         if audio:
             expected.append("unmute")
         expected.extend(["key." + str(self.none), "client", "server"])
+        if self.video:
+            expected.append("video")
         if self.orig:
-            expected.extend(["video", "end"])
+            expected.append("end")
         check(actions == expected, (mode, flip, client, audio, replay, actions))
         common = self.log[actions.index("show") + 1 :]
         for name, held, prev, counts in common:

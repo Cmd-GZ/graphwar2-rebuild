@@ -354,6 +354,27 @@ def head(route, addr, lock):
     raise AssertionError(("unresolved head", fmt(route[-1]), trace))
 
 
+def saved_stack_alias(prefix, base):
+    # LLVM may hoist a payload LEA across String::clone and earlier calls.
+    # Only a callee-saved pointer survives. Reject even partial clobbers.
+    if base not in SAVED:
+        return
+    for z in reversed(prefix):
+        if z.mnemonic == "call":
+            continue  # RSP is restored on return.
+        writes = {full_reg(z.reg_name(r)) for r in z.regs_access()[1]}
+        if "rsp" in writes:
+            break
+        if base in writes:
+            if (
+                z.mnemonic == "lea"
+                and z.reg_name(z.operands[0].reg) == base
+                and stack(z, z.operands[1]) is not None
+            ):
+                return z
+            break
+
+
 def payload(route, addr, tag, lock, clone):
     # Only accept writes after this borrow (and after cloning, when present).
     # Both builds also use lea rcx,[rsp+off] followed by [rcx] and [rcx+16].
@@ -362,9 +383,8 @@ def payload(route, addr, tag, lock, clone):
     if clone is not None:
         base, result, result_lea = argument(route[: start + 1], "rdi")
         assert base == "rsp" and lock.address < result_lea.address, fmt(result_lea)
-    local = route[start + 1 : -1]
     aliases, loads, stores = {}, {}, {}
-    for z in local:
+    for i, z in enumerate(route[start + 1 : -1], start + 1):
         assert z.mnemonic != "call", fmt(z)
         for reg in z.regs_access()[1]:
             aliases.pop(reg, None)
@@ -387,6 +407,8 @@ def payload(route, addr, tag, lock, clone):
         off, trace = stack(z, dst), []
         if off is None:
             alias = aliases.get(dst.mem.base)
+            if alias is None and clone is not None and not dst.mem.segment:
+                alias = saved_stack_alias(route[:i], z.reg_name(dst.mem.base))
             if alias is None:
                 continue
             off = alias.operands[1].mem.disp + dst.mem.disp

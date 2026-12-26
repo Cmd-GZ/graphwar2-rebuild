@@ -308,7 +308,9 @@ class Mirror(Packed, PlayerRoom):
 
     def feed(self, events):
         for name, data in events:
-            self.remote_event(name, **data)
+            self.remote_event(name, drain=False, **data)
+        # Match Ring.feed: dispatch a whole batch before running subscribers.
+        self.invoke(self.pump, self.handler)
 
     def render(self, value):
         self.order, self.arcs, self.arrows = [], [], []

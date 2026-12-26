@@ -3,7 +3,16 @@
 //! ⚠️ 按 `AGENTS.md` §0.2 / §0.5：**这些断言是回归保护，不是复原证据。**
 //! 每一条右侧的真值都能指到反汇编地址；地址与口径见 `docs/14-turn.md` §9。
 
-use gw2_rebuild::graphwar_play_screen_control::*;
+include!("support/play_screen.rs");
+
+#[cfg(feature = "player-build")]
+#[allow(dead_code)]
+#[path = "../scaffold/re_meta/graphwar_play_screen_control.rs"]
+mod play_meta;
+
+#[cfg(feature = "player-build")]
+use play_meta::*;
+use play_model::*;
 
 /// `0x3d9b50` / `0x3d9e40` 这一对：5 个节点的布尔值**恰好互补**。
 ///

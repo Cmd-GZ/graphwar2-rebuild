@@ -108,7 +108,11 @@ def connected(g, regs):
     """Use a synthetic typed lookup and the real handler borrow and queue."""
     m = g.m
     client, modules, handler, queue = [m.alloc(160) for _ in range(4)]
-    for rc in (modules, handler, queue):
+    # A caller-clobbered register can still hold the last handler pointer.
+    # Keep the original layout, then vary all 16-byte aligned low bytes.
+    base = (m.alloc(17 * 256 + 160) + 255) & ~255
+    handlers = [handler] + [base + i * 256 + i * 16 for i in range(16)]
+    for rc in (modules, *handlers, queue):
         m.wr(rc, words(3, 1, 0))
     m.wr(client, words(queue))
     m.wr(client + 64, words(modules))
@@ -135,10 +139,10 @@ def connected(g, regs):
     m.uc.hook_add(UC_HOOK_CODE, enqueue, begin=add, end=add)
     m.uc.ctl_flush_tb()
     main, stage, msg = m.alloc(144), m.alloc(144), m.alloc(24)
-    g.watch = {modules + 16: "M", handler + 16: "H", queue + 16: "Q"}
     rows = []
     inputs = (("bot", 3), ("bot", 0xFFFFFFFF), ("chat", b""), ("chat", " π\0x ".encode()))
-    for key, value in inputs:
+    for handler, (key, value) in product(handlers, inputs):
+        g.watch = {modules + 16: "M", handler + 16: "H", queue + 16: "Q"}
         tag = 9 if key == "bot" else 70
         prefix = words(HIGH + tag, 0, 1, 0, 42).ljust(72, b"\0")
         for buffered, cid in product((0, 1), (None, 0, 18, 0xFFFFFFFF)):
@@ -181,7 +185,10 @@ def connected(g, regs):
                 check(m.rd(event, 8 + len(body)) == words(HIGH + tag) + body)
             regs[key].append((queued, ax & 255, RC_NAMES["H"] if ax == handler else None))
             rows.append((key, value, buffered, cid, calls_seen))
-    print(len(rows), "bot and chat requests")
+    check(len(rows) == 32 * len(handlers))
+    for start in range(32, len(rows), 32):
+        check(rows[start:start + 32] == rows[:32], ("handler-dependent queue", start))
+    print(len(rows), "bot and chat requests across", len(handlers), "handler layouts")
     return rows
 
 

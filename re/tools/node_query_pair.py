@@ -35,8 +35,20 @@ class Panic(Exception):
     pass
 
 
+def window_unwrap(path):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    (position,) = [
+        (i, s.index("unwrap()") + 1) for i, s in enumerate(lines, 1)
+        if "node.get_tree().get_root().unwrap()" in s
+    ]
+    return position
+
+
 class Tree(PlayerNodes):
-    def __init__(self, path=None):
+    def __init__(self, path=None, *, source=None):
+        self.window_location = (8, 62) if path is None else window_unwrap(
+            source or Path(__file__).resolve().parents[2] / "src/graphwar_nodes.rs"
+        )
         self.original = path is None
         if self.original:
             Machine.__init__(self, REF_DIR / "game/libgraphwarrust.so", reference=True)
@@ -135,7 +147,7 @@ class Tree(PlayerNodes):
         else:
             eq(self.case, "window")
             eq(filename, b"src/graphwar_nodes.rs")
-            eq(pos, (8, 62) if self.original else (91, 47))
+            eq(pos, self.window_location)
             eq(msg, b"called `Option::unwrap()` on a `None` value")
         raise Panic(msg)
 
@@ -238,25 +250,38 @@ def main():
         action="store_true",
         help="verify 2.0.60 Mac and Android static type/caller evidence",
     )
+    ap.add_argument(
+        "--source", type=Path, help="matching graphwar_nodes.rs for a historical player build"
+    )
     args = ap.parse_args()
     if not __debug__:
         ap.error("run without -O")
-    linux, player = Tree(), Tree(args.player)
+    linux, player = Tree(), Tree(args.player, source=args.source)
     a, b = [Counter({key: len(v) for key, v in m.queries.items()}) for m in (linux, player)]
     extras = {
         ("graphwar_root_node::GraphwarRootNode::process", "Control", "IOS_album_holder"),
         ("graphwar_root_node::GraphwarRootNode::process", "Control", "Android_mediastore_holder"),
-        (
-            "graphwar_function_input::GraphwarFunctionInput::set_fx_button_icon_mode",
-            "GraphwarRootNode",
-            "GraphwarRootNode",
-        ),
         *(
             ("graphwar_player_screen_control::GraphwarPlayerScreenControl::new", "Control", name)
             for name in ("SkinBlock", "PendingBlock")
         ),
     }
-    eq((a - b, b - a), (Counter(), Counter(extras)))
+    # The offline host queries the root when it sets the FX icon. The live
+    # process already has the root. Require this extra path exactly when the
+    # optimized library retains the separate trait method.
+    owner = "graphwar_function_input::GraphwarFunctionInput"
+    method = "set_fx_button_icon_mode"
+    host = "graphwar_function_input::FunctionInputHost"
+    symbol = f"<gw2_rebuild::{owner} as gw2_rebuild::{host}>::{method}"
+    fx = [pc for pc, name in player.symbols if name == symbol]
+    if fx:
+        eq(len(fx), 1)
+        extras.add((f"{owner}::{method}", "GraphwarRootNode", "GraphwarRootNode"))
+    expected = Counter(extras)
+    if any(name == sites.MEDIA_HELPER for _, name in player.symbols):
+        for holder in ("IOS_album_holder", "Android_mediastore_holder"):
+            expected["graphwar_root_node::GraphwarRootNode::process", "Control", holder] += 1
+    eq((a - b, b - a), (Counter(), expected))
     left, right = linux.execute(), player.execute()
     paired = set()
     for key, paths in player.queries.items():

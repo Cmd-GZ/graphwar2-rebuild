@@ -15,9 +15,21 @@
 //! 内容。文档对二进制那一步由 `tools/campaign_params.py` + §7.1 的 `R` 列负责
 //! （见 `docs/10-campaign.md` §12.7 的同一做法）。
 
-use gw2_rebuild::graphwar_campaign_control as cc;
+#[path = "support/campaign_model.rs"]
+mod cc;
 use gw2_rebuild::graphwar_level_generator as lg;
+
+#[cfg(not(feature = "player-build"))]
 use gw2_rebuild::_scaffold::level_catalog as lm;
+#[cfg(feature = "player-build")]
+use gw2_rebuild::{
+    graphwar_campaign_control, graphwar_level_generator, graphwar_level_manager,
+    graphwar_mode_manager, graphwar_turn_manager,
+};
+#[cfg(feature = "player-build")]
+#[allow(dead_code)]
+#[path = "../scaffold/level_catalog.rs"]
+mod lm;
 
 // ===========================================================================
 // 1. 文档 §7.1 的 21 行，逐字段抄下来（关号 1..21 = index+1）
@@ -403,7 +415,7 @@ fn all_21_levels_match_docs_118_s7_field_by_field() {
             "{ctx}：描述必须逐字节等于 §4.2 原文"
         );
         assert_eq!(
-            lv.description_len(),
+            cc::description_len(lv),
             doc.description_len,
             "{ctx}：描述长度必须等于 §4.2 的 mov [rsp+0x38] 立即数"
         );
@@ -469,7 +481,7 @@ fn the_eight_opponent_levels_have_no_targets_and_one_bot() {
     let opponents: Vec<usize> = cc::LEVEL_INFO
         .iter()
         .enumerate()
-        .filter(|(_, lv)| lv.has_opponent())
+        .filter(|(_, lv)| cc::has_opponent(lv))
         .map(|(i, _)| i)
         .collect();
     assert_eq!(
@@ -489,7 +501,7 @@ fn the_eight_opponent_levels_have_no_targets_and_one_bot() {
     // 反向：其余 13 关都没有对手（靶子关）
     for (i, lv) in cc::LEVEL_INFO.iter().enumerate() {
         if !opponents.contains(&i) {
-            assert!(!lv.has_opponent(), "level_{i}：不该有对手");
+            assert!(!cc::has_opponent(lv), "level_{i}：不该有对手");
             assert!(lv.targets >= 1, "level_{i}：靶子关至少 1 个目标");
         }
     }
@@ -534,7 +546,7 @@ fn the_original_typo_writting_is_preserved() {
 // 3. 与既有两份拷贝交叉校验（防漂）
 // ===========================================================================
 
-/// `graphwar_level_manager.rs` 里那份**临时副本**（`docs/10` §12.6 说它要搬走）。
+/// 对照独立的离线关卡目录 `re/scaffold/level_catalog.rs`。
 #[test]
 fn table_matches_level_manager_copy() {
     assert_eq!(lm::LEVELS.len(), cc::LEVEL_INFO.len());
@@ -549,7 +561,7 @@ fn table_matches_level_manager_copy() {
         assert_eq!(ui.description, a.description, "level_{i}：description");
         assert_eq!(
             ui.description_len,
-            a.description_len(),
+            cc::description_len(a),
             "level_{i}：description_len"
         );
         assert_eq!(
@@ -578,7 +590,7 @@ fn table_matches_level_manager_copy() {
             (x, y) => panic!("level_{i}：障碍模式不一致 {x:?} vs {y:?}"),
         }
         // 离线参数表从 SETUPS 派生。按关卡核对控制器预览字段。
-        let params = lg::params_for_level(i).expect("21 关都必须有障碍参数");
+        let params = lm::params_for_level(i).expect("21 关都必须有障碍参数");
         assert_eq!(
             params.min_count, a.min_count as i32,
             "level_{i}：level_generator 的 min_count"
@@ -873,8 +885,7 @@ fn client_campaign_table_is_gone_and_reads_the_kernel() {
 // 4. `campaign.save` 那一簇：**两份拷贝互相钉住**（2026-11-26 新增）
 // ===========================================================================
 //
-// 关卡预览由 GraphwarLevelManager 构造。存档辅助接口另行保留，
-// 这里继续对照 graphwar_campaign_control 与 graphwar_level_manager 的存档逻辑。
+// 对照控制器的存档逻辑与离线关卡目录保留的独立实现。
 /// 一串精心挑的 `campaign.save` 内容（合法 / 边界 / 脏数据）——两份实现都要在这些输入上一致。
 const SAVE_SAMPLES: &[&str] = &[
     "",                 // 空文件

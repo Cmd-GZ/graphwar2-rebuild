@@ -21,6 +21,7 @@ from linux_oracle import _require as check
 from module_registration import start_recorder
 from player_client_machine import PlayerRoom
 from player_machine import AX, CX, DI, DX, IP, SI, SP, module_getter
+from setup_pair import WRITER
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as regs
 from unicorn.x86_const import UC_X86_REG_R15 as R15
@@ -65,9 +66,8 @@ class Trial:
                 m.gsm,
                 m.rc_cell,
             )
-            self.mode = 0x1704
+            bias = 0x1500
             self.none = HIGH
-            m.wr(self.root + 0x16D0, words(self.campaign))
         else:
             m = self.m = PlayerRoom(path, 12345)
             start_recorder(m)
@@ -77,7 +77,8 @@ class Trial:
                 m.wr(p, bytes(n))
                 return p
 
-            self.root = allocate(0x240)
+            bias = 0x1500 if any(name == WRITER for _, name in m.symbols) else 0
+            self.root = allocate(0x240 + bias)
             self.be = allocate(0x400)
             self.mods = m.rq(m.modules)
             self.gsm = m.gsm - 24
@@ -85,13 +86,14 @@ class Trial:
             self.campaign = allocate(0x80)
             for p in (self.be, self.campaign):
                 m.wr(p, words(8, 1))
-            m.wr(self.root + 0x168, words(self.be))
-            m.wr(self.root + 0x1D0, words(self.campaign))
+            m.wr(self.root + bias + 0x168, words(self.be))
             m.wr(self.be + 0x18, words(2))
             m.wr(self.be + 0x78, words(MAX - 1))
             m.wr(self.be + 0x1F8, m.rd(m.client, 72))
-            self.mode = 0x204
             self.none = empty_level(m)
+        self.video = bool(bias)
+        m.wr(self.root + bias + 0x1D0, words(self.campaign))
+        self.mode = bias + 0x204
         self.prev = self.root + self.mode + 1
         self.slot = self.root + 0xB0
         self.frame = (m.alloc(0x20000) + 0x18000) & -16
@@ -104,9 +106,14 @@ class Trial:
             m.add_module(m.modules, 0x469C70, self.rec)
             m.wq(m.modules + 16, 0)
         self.rec_count = m.rq(self.rec)
-        m.wr(self.root + (0x16F0 if orig else 0x1F0), words(self.audio))
+        self.audio_ptr = self.root + bias + 0x1F0
+        m.wr(self.audio_ptr, words(self.audio))
         m.wr(self.root + self.mode, b"\x01")
-        m.wr(self.root + 0xC8, words(HIGH if orig else 0))
+        if self.video:
+            writer = self.root + 0xC8
+            m.wr(writer, words(HIGH if orig else MAX))
+            if not orig:
+                m.uc.hook_add(UC_HOOK_MEM_WRITE, self.clear_writer, begin=writer, end=writer)
         self.cmd = m.alloc(16)
         m.wr(self.cmd, b"exit_play")
         self.old_count = m.rq(self.gsm)
@@ -236,17 +243,11 @@ class Trial:
         if dest.type == X86_OP_MEM:
             check(dest.mem.base == X86_REG_RSP and not dest.mem.index and dest.size == 8)
             self.root_spill = dest.mem.disp
-            gate_index = next(j for j, ins in enumerate(proc)
-                              if ins.address == self.after_gate["setup"])
-            reload = proc[gate_index - 3]
-            check(reload.mnemonic == "mov" and reload.operands[0].reg == base
-                  and field(reload, self.root_spill, X86_REG_RSP)
-                  and proc[gate_index - 2].op_str == f"rdi, {root}", "unexpected root reload")
         else:
             check(dest.type == X86_OP_REG and dest.reg == base)
-        self.setup = single(
+        setup = single(
             (
-                ins.address
+                j
                 for j, ins in enumerate(proc[:-2])
                 if ins.mnemonic == "movzx"
                 and ins.operands[0].type == X86_OP_REG
@@ -261,6 +262,23 @@ class Trial:
             ),
             "old state",
         )
+        self.setup = proc[setup].address
+        if self.root_spill is not None:
+            gate_index = next(j for j, ins in enumerate(proc)
+                              if ins.address == self.after_gate["setup"])
+            reload = proc[gate_index - 3]
+            if self.video and reload.mnemonic == "jmp":
+                # Some builds keep the root live from the earlier audio update.
+                j = next(j for j in reversed(range(setup)) if base in proc[j].regs_access()[1])
+                reload = proc[j]
+                audio = proc[j + 1]
+                check(audio.mnemonic == "mov" and audio.operands[1].size == 8
+                      and field(audio, self.audio_ptr - self.root, base), "audio root")
+            check(reload.mnemonic == "mov" and reload.operands[0].reg == base
+                  and field(reload, self.root_spill, X86_REG_RSP)
+                  and not reload.operands[1].mem.index and reload.operands[1].size == 8
+                  and proc[gate_index - 2].mnemonic == "mov"
+                  and proc[gate_index - 2].op_str == f"rdi, {root}", "unexpected root reload")
         self.trace(self.setup_end, "end", lambda u: u.reg_write(IP, m.RET_SENTINEL))
 
     def bind_master_bus(self):
@@ -342,6 +360,10 @@ class Trial:
 
     def bewrite(self, u, kind, addr, n, value, *_):
         self.borrows.append((hex(u.reg_read(IP)), value if value != -1 else -1))
+
+    def clear_writer(self, u, kind, addr, n, value, *_):
+        check(n == 8 and (value & MAX) == self.m.rq(addr) == MAX)
+        self.snap("video")
 
     def modwrite(self, u, kind, addr, n, value, *_):
         check(n == 8 and self.m.rq(addr) == 1 - value, ("module borrow", n, value))
@@ -498,7 +520,6 @@ class Trial:
 def validate(vm, route, previous, winner, key):
     rows = vm.run(route, previous, winner, key)
     active = route == "exit" or previous != 1
-    original = vm.orig
     valid = previous == 6 and key is not None
     won = valid and winner == 0
     take = f"key.{vm.none}"
@@ -515,7 +536,7 @@ def validate(vm, route, previous, winner, key):
                 expected.append("free")
             expected.append(take)
             expected.extend(["client", "server"])
-            if original:
+            if vm.video:
                 expected.append("video")
         else:
             if previous == 6:

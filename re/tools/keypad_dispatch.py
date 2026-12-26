@@ -68,6 +68,9 @@ class Dispatch:
         self.heads = set()
         self.dispatch_sites = {}
         self.substr_sites = {}
+        self.inline_insert = False
+        self.insert_stage = None
+        self.line_handle = 1
         if self.original:
             # Replace the sink and method traces installed for original-only tests.
             vm.traces.clear()
@@ -112,11 +115,14 @@ class Dispatch:
             hits = [
                 (pc, name) for pc, name in vm.symbols if "::LineEdit>::insert_text_at_caret::<" in name
             ]
-            ((self.insert, name),) = hits
-            self.api = "str" if name.endswith("::<&str>") else "GString"
-            if self.api == "GString":
-                check(name.endswith("::<&" + L + ">"), name)
-                vm.hook("::GString as core::convert::From<&str>>::from", self.to_gstring)
+            if hits:
+                ((self.insert, name),) = hits
+                self.api = "str" if name.endswith("::<&str>") else "GString"
+                if self.api == "GString":
+                    check(name.endswith("::<&" + L + ">"), name)
+                    vm.hook("::GString as core::convert::From<&str>>::from", self.to_gstring)
+            else:
+                self.trace_inline_insert(table)
             self.sender_ok = MUT
             vm.hook("::InitTracker>::assert_constructed", lambda u: 0)
             vm.hook("::LineEdit>>::from_obj_sys_weak", lambda u: u.reg_write(DX, 3) or 2)
@@ -173,7 +179,8 @@ class Dispatch:
         )
         self.hook(0x39FE10, "::Object>::call_deferred::<&str>", self.defer)
         self.hook(0x925430, "core::result::unwrap_failed", self.panic)
-        vm.hook(self.insert, self.entry_insert)
+        if not self.inline_insert:
+            vm.hook(self.insert, self.entry_insert)
         if self.original:
             vm.hook(0x47FB90, self.base_end)
             vm.hook(0x8AA2C0, self.variant)
@@ -185,6 +192,61 @@ class Dispatch:
         else:
             dealloc = vm.hooks[self.release]
             vm.hook(self.release, lambda u: self.dealloc(u) or dealloc(u))
+
+    def trace_inline_insert(self, table):
+        """Keep the host, AsArg conversion, receiver validation and ptrcall pack in guest code."""
+        vm = self.vm
+        self.inline_insert = True
+        self.api = "str"
+        self.insert = vm.pick("::FunctionInputHost>::insert_text_at_caret")
+        self.line_handle = vm.alloc(8)
+        # Generated LineEdit::insert_text_at_caret uses scene method 372 (hash 83702148).
+        scene = vm.alloc(0x11410)
+        method = vm.alloc(8)
+        vm.wq(table + 0x12A0, scene)
+        vm.wq(scene + 372 * 8, method)
+
+        def check_text(u):
+            ptr, n = u.reg_read(SI), u.reg_read(DX)
+            eq((ptr, n), (self.expected, len(self.command)))
+            eq(self.data(ptr, n), self.command)
+
+        def host(u):
+            eq((self.insert_stage, self.bound, self.base), (None, True, False))
+            eq(u.reg_read(DI), self.editor)
+            check_text(u)
+            self.insert_stage = "host"
+
+        def into_arg(u):
+            eq((self.insert_stage, self.base), ("host", True))
+            check_text(u)
+            self.insert_stage = "arg"
+            self.arg_out = u.reg_read(DI)
+
+        def utf8(u):
+            eq((self.insert_stage, u.reg_read(DI)), ("arg", self.arg_out + 8))
+            check_text(u)
+            # A stale argument from an earlier insertion must not compare equal.
+            self.insert_token = vm.alloc(8)
+            vm.wq(u.reg_read(DI), self.insert_token)
+            self.insert_stage = "utf8"
+            return 0
+
+        def ptrcall(u):
+            eq(self.insert_stage, "utf8")
+            eq((u.reg_read(DI), u.reg_read(SI)), (method, self.line_handle))
+            self.insert_temp = vm.rq(u.reg_read(DX))
+            eq(vm.rd(self.insert_temp - 8, 16), q(0, self.insert_token))
+            self.insert_stage = "ptrcall"
+            self.record_insert()
+
+        self.trace(self.insert, host)
+        as_arg = "<&str as godot_core::meta::args::as_arg::AsArg<" + L + ">>::into_arg"
+        self.trace(vm.one(as_arg), into_arg)
+        for offset, callback in ((0x250, utf8), (0x410, ptrcall)):
+            addr = vm.alloc(8)
+            vm.wq(table + offset, addr)
+            vm.hook(addr, callback)
 
     def track_time(self, u, access, addr, size, value, *_):
         eq((addr, size, value), (self.active + 0x68, 4, self.none))
@@ -383,6 +445,10 @@ class Dispatch:
 
     def drop_gstring(self, u):
         token = self.vm.rq(u.reg_read(DI))
+        if self.inline_insert and self.insert_stage == "ptrcall":
+            eq((self.base, u.reg_read(DI), token), (True, self.insert_temp, self.insert_token))
+            self.insert_stage = None
+            return
         if token == TOKEN_INSERT:
             self.aux.append("free-gstring")
             return
@@ -394,9 +460,10 @@ class Dispatch:
         self.guard = u.reg_read(DI)
         self.base = True
         self.log("base")
-        self.vm.wr(self.guard, q(0, 0, 0, 1, 2))
+        self.vm.wr(self.guard, q(0, 0, 0, self.line_handle, 2))
 
     def base_end(self, u):
+        eq(self.insert_stage, None)
         eq((u.reg_read(DI), self.base), (self.guard, True))
         self.log("unbase")
         self.base = False
@@ -421,6 +488,9 @@ class Dispatch:
             eq((u.reg_read(SI), u.reg_read(DX)), (self.expected, len(self.command)))
         else:
             eq(self.vm.rq(u.reg_read(SI)), TOKEN_INSERT)
+        self.record_insert()
+
+    def record_insert(self):
         self.aux.append("insert-" + self.api)
         self.log("insert", self.command)
         if not self.command:
@@ -475,6 +545,7 @@ class Dispatch:
                 self.frame = 2
                 vm.invoke(self.process, self.active)
             eq(vm.u32(self.active + 0x68), self.when)
+            eq(self.insert_stage, None)
             eq((self.bound, self.base, self.variant_ptr, self.tmp), (False, False, None, {}))
             eq([vm.rq(o + 16) for o in self.owners], [0, 0, 0])
             if self.channel:
@@ -627,6 +698,21 @@ def inspect_case(row, ops, aux, previous):
         eq(base, name in ("base", "unbase", "insert", "defer", "drop-variant", "setcol"))
     if insert:
         eq(aux, ["convert", "insert-GString", "free-gstring"] if previous else ["insert-str"])
+        # Insertion ends the first base borrow. Refresh uses a second one.
+        eq(
+            [e[:-3] for e in ops if e[-2]],
+            [
+                ("bind",),
+                ("base",),
+                ("insert", key.encode()),
+                ("unbase",),
+                ("base",),
+                ("defer", b"force_update_cb"),
+                ("drop-variant",),
+                ("unbase",),
+                ("unbind",),
+            ],
+        )
     elif fire:
         eq(
             aux,
@@ -779,6 +865,7 @@ def main():
     for machine, _ in machines:
         print(
             "pressed, process, ready #2, ready #3, backend, insert",
+            "(host with inlined LineEdit)" if machine.inline_insert else "(LineEdit)",
             *[
                 hex(pc)
                 for pc in (

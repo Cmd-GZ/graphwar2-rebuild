@@ -7,10 +7,22 @@
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use gw2_rebuild::graphwar_campaign_control::{
-    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignControlHarness, GraphwarCampaignControl,
-    JoinLevelTimeDisplay, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH, LEVEL_INFO,
+#[path = "support/campaign_model.rs"]
+mod cc;
+use cc::{
+    GraphwarCampaignControl, JoinLevelTimeDisplay, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
+    LEVEL_INFO,
 };
+#[cfg(not(feature = "player-build"))]
+use cc as harness;
+#[cfg(feature = "player-build")]
+use cc::{save_action, SaveAction};
+#[cfg(feature = "player-build")]
+use gw2_rebuild::{graphwar_backend, graphwar_root_node};
+#[cfg(feature = "player-build")]
+#[path = "../scaffold/campaign_control_harness.rs"]
+mod harness;
+use harness::{CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -366,7 +378,7 @@ fn popup_turn_limit_and_time_button_match_linux_and_windows_level_data() {
     ];
     for (idx, lv) in LEVEL_INFO.iter().enumerate() {
         assert_eq!(lv.popup_turn_limit(), expected[idx], "level_{idx}");
-        let disp = lv.join_level_time_display();
+        let disp = cc::join_level_time_display(lv);
         match expected[idx] {
             Some(n) => assert_eq!(disp, JoinLevelTimeDisplay::TurnLimit(n), "level_{idx}"),
             None => assert_eq!(
@@ -388,7 +400,7 @@ mod check_save_level {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameStateManager};
     use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
-    use gw2_rebuild::graphwar_root_node::{GraphwarGameState, GraphwarRootNode, RootControlState};
+    use gw2_rebuild::graphwar_root_node::{GraphwarGameState, RootControlState};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -431,7 +443,7 @@ mod check_save_level {
             // Block every unvisited borrow. Reading a later field early must fail.
             let _state = case.steps.is_empty().then(|| manager.borrow_mut());
             let _campaign = (!case.steps.iter().any(|s| s == "save")).then(|| ctrl.borrow());
-            GraphwarRootNode::check_save_level_with(
+            CampaignControlHarness::check_save_level_with(
                 &root, &backend, case.controller.then_some(&ctrl), &mut file,
             );
             assert_eq!(file.opens, case.opens, "{line}");
@@ -451,10 +463,10 @@ mod check_save_level {
         let ctrl = RefCell::new(CampaignControlHarness::new(MockNodes::default()));
         let mut file = MockFile::new(None, true);
         root.previous_game_state = Some(GraphwarGameState::EndingGame);
-        GraphwarRootNode::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
+        CampaignControlHarness::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
         root.previous_game_state = Some(GraphwarGameState::Setup);
         root.selected_level = Some("level_0".into());
-        GraphwarRootNode::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
+        CampaignControlHarness::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
         assert!(file.opens.is_empty());
     }
 
@@ -488,7 +500,7 @@ mod check_save_level {
             let _state = (lock == "state").then(|| manager.borrow_mut());
             let _campaign = (lock == "campaign").then(|| ctrl.borrow_mut());
             let result = catch_unwind(AssertUnwindSafe(|| {
-                GraphwarRootNode::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
+                CampaignControlHarness::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
             }));
             assert!(result.is_err(), "{lock}");
             assert!(file.opens.is_empty(), "{lock}");

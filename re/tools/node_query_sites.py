@@ -167,6 +167,12 @@ def owner_name(name):
     return "::".join(match.groups())
 
 
+MEDIA_HELPER = (
+    "<gw2_rebuild::graphwar_root_node::GraphwarRootNode>::publish_media::"
+    "<gw2_rebuild::graphwar_root_node::RootCaptureProxy>"
+)
+
+
 def player(m, path):
     from loc_xrefs import Elf
 
@@ -187,6 +193,11 @@ def player(m, path):
     aux = {
         a for a, n in m.symbols if n.startswith("<gw2_rebuild::") and n.split(">::")[-1] in helpers
     }
+    # With video support, image and video saves share one holder lookup.
+    media = [a for a, n in m.symbols if n == MEDIA_HELPER]
+    if media:
+        eq(len(media), 1)
+        aux.update(media)
     sec = Elf(path).sec(".text")
     base = sec["addr"]
     incoming, direct = defaultdict(list), []
@@ -198,11 +209,18 @@ def player(m, path):
         else:
             incoming[e.target].append(e)
 
+    if media:
+        eq(
+            [owner_name(names[e.owner]) for e in incoming[media[0]]],
+            ["graphwar_root_node::GraphwarRootNode::process"] * 2,
+        )
+
     def roots(e, chain=()):
         if e.owner in aux:
             assert e.owner not in chain and incoming[e.owner], names[e.owner]
             for outer in incoming[e.owner]:
-                yield from roots(outer, chain + (e.owner,))
+                for owner, _ in roots(outer, chain + (e.owner,)):
+                    yield owner, outer
         else:
             yield owner_name(names[e.owner]), e
 

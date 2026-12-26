@@ -6,8 +6,21 @@ use std::net::SocketAddr;
 use std::rc::{Rc, Weak};
 use std::sync::mpsc::Sender;
 
-use gw2_rebuild::events::GameInfo;
-use gw2_rebuild::graphwar_lan_vbox::{LanVBoxCore, LanVBoxHost, RoomRowView, RoomSnapshot, RowId};
+use gw2_rebuild::graphwar_game_info::GameInfo;
+use gw2_rebuild::graphwar_lan_vbox::RoomSnapshot;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::graphwar_lan_vbox as rooms;
+#[cfg(feature = "player-build")]
+#[allow(dead_code)]
+mod rooms {
+    use super::{HashMap, Sender, SocketAddr};
+    use std::sync::mpsc::{self, Receiver};
+    use gw2_rebuild::graphwar_lan_vbox::*;
+    use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+    include!("../../scaffold/graphwar_lan_vbox_model.rs");
+}
+use rooms::{LanVBoxCore, LanVBoxHost, RoomRowView, RowId};
 use gw2_rebuild::graphwar_lobby_control::{NODE_LAN_VBOX, NODE_SHOW_GLOBAL, NODE_SHOW_LOCAL};
 use serde_json::{json, Value};
 

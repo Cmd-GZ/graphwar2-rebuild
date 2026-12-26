@@ -1,5 +1,7 @@
 //! Compare the offline label model with both original ELF runs.
-use gw2_rebuild::graphwar_play_screen_control::{
+include!("support/play_screen.rs");
+
+use crate::play_model::{
     PlayScreenState, RichTextDebugSink, ZERO_WIDTH_OPERATORS, ZERO_WIDTH_SPACE,
 };
 use serde_json::{json, Value};

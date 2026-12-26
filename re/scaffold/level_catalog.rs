@@ -4,11 +4,15 @@
 //! `GraphwarLevelManager` (`new`, `get_level_data`, `setup_level`, and `setup_level_0..=20`)
 //! and its terrain-acceptance predicates.
 
-use crate::_scaffold::rng::{ChaCha12, WordRng};
+// Player tests use the tables without the library-private scatter sampler.
+#[cfg(not(feature = "player-build"))]
+use {
+    crate::_scaffold::rng::{ChaCha12, WordRng},
+    crate::graphwar_obstacle_manager::GraphwarObstacleManager,
+    std::cell::RefCell,
+};
 use crate::graphwar_campaign_control::ObstacleMode;
 use crate::graphwar_level_generator::Obstacle;
-use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
-use std::cell::RefCell;
 use crate::graphwar_level_manager::{LEVEL_COUNT, MAX_LEVEL_INDEX};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode};
 use crate::graphwar_turn_manager::TurnMode;
@@ -582,6 +586,7 @@ pub fn runtime_config_by_name(level_name: &str) -> Option<CampaignLevelRuntimeCo
 /// Generates obstacle placements according to level `index`'s [`ObstaclePreset`].
 ///
 /// Callers are responsible for resetting the obstacle raster mask beforehand.
+#[cfg(not(feature = "player-build"))]
 pub fn generate_obstacles(index: usize, next: &mut dyn FnMut() -> u64) -> Option<Vec<Obstacle>> {
     let setup = level_setup(index)?;
     Some(match setup.preset {
@@ -655,6 +660,7 @@ pub fn is_unlocked(saved: u32, level: usize) -> bool {
 }
 
 /// Generates a scattered obstacle layout with at least `min_count` obstacles.
+#[cfg(not(feature = "player-build"))]
 pub fn generate(next: &mut dyn FnMut() -> u64, min_count: i32) -> Vec<Obstacle> {
     let read = RefCell::new(next);
     GraphwarObstacleManager::scatter(|| WordRng(|| read.borrow_mut()()), min_count).collect()
@@ -733,6 +739,7 @@ pub fn params_for_level(level_index: usize) -> Option<ObstacleParams> {
 }
 
 /// Deterministically generates campaign obstacles for `(level_index, seed)`.
+#[cfg(not(feature = "player-build"))]
 pub fn obstacles_from_seed(level_index: usize, seed: u64) -> Option<Vec<Obstacle>> {
     let mut rng = ChaCha12::from_seed(&seed_key(seed));
     generate_obstacles(level_index, &mut || rng.next_u64())

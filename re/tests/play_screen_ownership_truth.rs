@@ -16,6 +16,8 @@
 //!    `VictoryPlayerContainer1..=10` texture fallback, Draw `empty_set.svg`, spectator/hotseat),
 //!    plus clear, restart, and `Drop` teardown without stale state or `RefCell` borrow panics.
 
+include!("support/play_screen.rs");
+
 #[cfg(feature = "gdext-bindings")]
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -38,7 +40,7 @@ use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::graphwar_plane_pos_manager::{GraphwarPlanePosManager, PosDef};
-use gw2_rebuild::graphwar_play_screen_control::{
+use crate::play_model::{
     extract_backend_frame_snapshot, ButtonIconSink, ButtonSlot,
     DebugLabelSink, EndGamePopUpHost, PlayScreenState, IconTable, PlayPauseIcon,
     PlayScreenFrameSnapshot, PlayScreenProcessHost, RichTextDebugSink, TeamOverview,
@@ -166,7 +168,7 @@ impl SnapshotProcessHarness {
         &mut self,
         ctrl: &mut PlayScreenState,
         backend: &GraphwarBackend,
-    ) -> gw2_rebuild::graphwar_play_screen_control::ProcessReport {
+    ) -> crate::play_model::ProcessReport {
         self.snapshot = ctrl.snapshot_for_backend(backend);
         ctrl.process(self)
     }
@@ -511,7 +513,9 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
         "legacy PlayScreenButtonTextures bridge must be removed after Root cutover"
     );
 
-    let pure_body = extract_struct_body(src, "PlayScreenState");
+    let model = include_str!("../scaffold/play_screen_model.rs");
+    assert!(!src.contains("pub struct PlayScreenState {"));
+    let pure_body = extract_struct_body(model, "PlayScreenState");
     let live_body = extract_struct_body(src, "GraphwarPlayScreenControl");
 
     for (name, body) in [
@@ -663,7 +667,7 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
     let _process_snap: fn(
         &mut GraphwarPlayScreenControl,
         &PlayScreenFrameSnapshot,
-    ) -> gw2_rebuild::graphwar_play_screen_control::ProcessReport =
+    ) -> crate::play_model::ProcessReport =
         GraphwarPlayScreenControl::process_snapshot;
     let _endgame_live: fn(&mut GraphwarPlayScreenControl, &GraphwarGameClient) =
         GraphwarPlayScreenControl::update_end_game_pop_up;

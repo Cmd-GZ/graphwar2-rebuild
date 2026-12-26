@@ -206,6 +206,12 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         self.assertTrue(iso.check_player_dep_info(dev))
         self.assertTrue(iso.check_dev_dep_info(self.player_inputs()))
         self.assertTrue(iso.check_dev_dep_info([]))
+        for path in sorted(iso.REQUIRED_DEV_SCAFFOLD):
+            with self.subTest(path=path):
+                errors = iso.check_dev_dep_info(dev - {path})
+                self.assertTrue(any(path in error for error in errors), errors)
+                errors = iso.check_player_dep_info(self.player_inputs() | {path})
+                self.assertTrue(any(path in error for error in errors), errors)
 
     def test_cli_profile_selects_build_feature(self):
         parser = iso.build_parser()

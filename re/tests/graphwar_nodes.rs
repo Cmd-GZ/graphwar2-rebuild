@@ -7,7 +7,9 @@
 //! `tools/graphwar_nodes_oracle.py --check --library client/libgw2_rebuild.so`
 //! 还会比较调试构建中实际产生的 29 个方法与类型组合。
 
-use gw2_rebuild::graphwar_nodes::*;
+#[path = "support/nodes_model.rs"]
+mod graphwar_nodes;
+use graphwar_nodes::*;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 

@@ -86,40 +86,13 @@ pub struct CampaignLevel {
     pub modes: LevelModes,
 }
 
-/// Rendering action for `TimeModeButton` inside `JoinLevelPopUp`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JoinLevelTimeDisplay {
-    /// Clears the button icon and displays the numeric turn limit.
-    TurnLimit(u32),
-    /// Displays the time-mode icon and clears the button text.
-    TimeIcon(u8),
-}
-
 impl CampaignLevel {
-    /// Byte length of [`Self::description`].
-    pub fn description_len(&self) -> usize {
-        self.description.len()
-    }
-
-    /// Returns `true` if this level spawns an enemy bot.
-    pub fn has_opponent(&self) -> bool {
-        self.bot.is_some()
-    }
-
     /// Turn limit shown in `JoinLevelPopUp` (`level_10` displays `Some(4)` in preview data while starting with `Some(6)`).
     pub const fn popup_turn_limit(&self) -> Option<u32> {
         if self.index == 10 {
             Some(4)
         } else {
             self.turn_limit
-        }
-    }
-
-    /// Returns the `TimeModeButton` display state for `JoinLevelPopUp`.
-    pub const fn join_level_time_display(&self) -> JoinLevelTimeDisplay {
-        match self.popup_turn_limit() {
-            Some(n) => JoinLevelTimeDisplay::TurnLimit(n),
-            None => JoinLevelTimeDisplay::TimeIcon(((self.modes.mode_word >> 24) & 0xff) as u8),
         }
     }
 }
@@ -409,16 +382,6 @@ pub const LEVEL_INFO: [CampaignLevel; 21] = [
     },
 ];
 
-/// Looks up a campaign level by zero-based index.
-pub fn level_info(index: usize) -> Option<&'static CampaignLevel> {
-    LEVEL_INFO.get(index)
-}
-
-/// Looks up a campaign level by command key (`"level_0"` through `"level_20"`).
-pub fn level_info_by_key(key: &str) -> Option<&'static CampaignLevel> {
-    LEVEL_INFO.iter().find(|lv| lv.key == key)
-}
-
 /// Godot user path storing campaign progress.
 pub const CAMPAIGN_SAVE_PATH: &str = "user://campaign.save";
 
@@ -426,16 +389,6 @@ pub const CAMPAIGN_SAVE_PATH: &str = "user://campaign.save";
 /// Trailing whitespace or newlines are rejected by `u32::from_str`.
 pub fn parse_level_key(text: &str) -> Option<u32> {
     GraphwarCampaignControl::get_level_as_int(text)
-}
-
-/// Extracts the level index from a level identifier string (`GraphwarCampaignControl::get_level_as_int`).
-pub fn get_level_as_int(level: &str) -> Option<u32> {
-    GraphwarCampaignControl::get_level_as_int(level)
-}
-
-/// Formats a campaign save string (`"level_<level>"`, without a trailing newline).
-pub fn encode_save(level: u32) -> String {
-    format!("level_{level}")
 }
 
 /// Monotonic save decision comparing a candidate level string against existing save contents.
@@ -460,90 +413,6 @@ pub fn save_action(existing: Option<&str>, new_text: &str) -> SaveAction {
     } else {
         SaveAction::Write
     }
-}
-
-/// Returns the save string to write after clearing `level`, or `None` if progress did not advance.
-pub fn save_level(existing: Option<&str>, level: u32) -> Option<String> {
-    let text = encode_save(level);
-    match save_action(existing, &text) {
-        SaveAction::Write => Some(text),
-        SaveAction::Skip => None,
-    }
-}
-
-/// Clamped highest unlocked level index (`min(new_level + 1, 20)`).
-pub fn refresh_index(new_level: u32) -> u32 {
-    new_level.saturating_add(1).min(CAMPAIGN_LEVEL_COUNT - 1)
-}
-
-/// In-memory model of monotonic `campaign.save` state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CampaignSave {
-    /// Zero-based index of the highest cleared level (`None` when missing or unparseable).
-    pub last_cleared: Option<u32>,
-}
-
-impl CampaignSave {
-    /// Parses optional save file text (`None` when the file cannot be opened).
-    pub fn from_text(content: Option<&str>) -> Self {
-        Self {
-            last_cleared: content.and_then(parse_level_key),
-        }
-    }
-
-    /// Encodes the current progress for disk storage (`None` when no level has been cleared).
-    pub fn text(&self) -> Option<String> {
-        self.last_cleared.map(encode_save)
-    }
-
-    /// Computes the string to persist after clearing `level`, or `None` if progress would not increase.
-    pub fn text_after_clearing(&self, level: u32) -> Option<String> {
-        let existing = self.text();
-        save_level(existing.as_deref(), level)
-    }
-
-    /// Highest unlocked zero-based level index (`0` when no save exists).
-    pub fn highest_playable_level(&self) -> u32 {
-        match self.last_cleared {
-            Some(n) => refresh_index(n),
-            None => 0,
-        }
-    }
-
-    /// Returns `true` if the zero-based `level` is unlocked and within `0..21`.
-    pub fn is_level_unlocked(&self, level: u32) -> bool {
-        level <= self.highest_playable_level() && level < CAMPAIGN_LEVEL_COUNT
-    }
-}
-
-/// Unlocked campaign progress helper.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CampaignProgress {
-    pub unlocked_through: u32,
-}
-
-impl CampaignProgress {
-    pub fn from_save_text(text: &str) -> Self {
-        Self {
-            unlocked_through: get_level_as_int(text).unwrap_or(0),
-        }
-    }
-
-    /// One-based level visibility check (`1..=21`) preserved for compatibility tests.
-    pub fn is_level_visible(&self, level: u32) -> bool {
-        level >= 1 && level <= CAMPAIGN_LEVEL_COUNT && level <= self.unlocked_through + 1
-    }
-}
-
-/// Pure helper parsing the current level from optional save text (`None` when the file is absent).
-pub fn get_current_level(existing: Option<&str>) -> Option<u32> {
-    let text = existing?;
-    get_level_as_int(text)
-}
-
-/// Pure helper returning `true` when `new_text` should overwrite `existing`.
-pub fn save_current_level(existing: Option<&str>, new_text: &str) -> bool {
-    save_action(existing, new_text) == SaveAction::Write
 }
 
 /// Campaign progress and level-button visibility on the root scene.
@@ -620,6 +489,11 @@ impl GraphwarCampaignControl {
         [("root_node", offset_of!(Self, root_node), size_of::<Gd<Node>>())]
     }
 }
+
+#[cfg(not(feature = "player-build"))]
+include!("../re/scaffold/campaign_level_diagnostics.rs");
+#[cfg(not(feature = "player-build"))]
+include!("../re/scaffold/campaign_save_model.rs");
 
 #[cfg(not(feature = "player-build"))]
 #[path = "../re/scaffold/campaign_control_harness.rs"]

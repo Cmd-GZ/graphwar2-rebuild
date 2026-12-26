@@ -228,18 +228,25 @@ impl LanVBox {
     }
 }
 
-impl RoomSnapshot {
-    /// Projects this room snapshot into the 7 UI fields written to `game_room_entry.tscn`.
-    pub fn to_row_view(&self) -> RoomRowView {
-        RoomRowView {
-            join_disabled: self.locked,
-            room_name: self.room_name.clone(),
-            player_count_text: format_player_count(self.current_player_count),
-            axis_mode: self.axis_mode,
-            function_mode: self.function_mode,
-            turn_mode: self.turn_mode,
-            time_mode: self.time_mode,
+impl From<&RoomSnapshot> for RoomRowView {
+    fn from(snapshot: &RoomSnapshot) -> Self {
+        Self {
+            join_disabled: snapshot.locked,
+            room_name: snapshot.room_name.clone(),
+            player_count_text: format_player_count(snapshot.current_player_count),
+            axis_mode: snapshot.axis_mode,
+            function_mode: snapshot.function_mode,
+            turn_mode: snapshot.turn_mode,
+            time_mode: snapshot.time_mode,
         }
+    }
+}
+
+#[cfg(not(feature = "player-build"))]
+impl RoomSnapshot {
+    /// Projects this snapshot into the seven fields of a room row.
+    pub fn to_row_view(&self) -> RoomRowView {
+        self.into()
     }
 
     /// Formats `current_player_count` as `"  {n}  "`.
@@ -437,7 +444,7 @@ impl<R> LanVBoxCore<R> {
 
         // 4. Create or reuse rows in source iteration order and refresh all 7 child controls.
         for (addr, snapshot) in rooms {
-            let view = snapshot.to_row_view();
+            let view = RoomRowView::from(&snapshot);
             let join_tx = self.join_tx.clone();
             let mut is_new = false;
             let row = self.rows.entry(addr).or_insert_with(|| {

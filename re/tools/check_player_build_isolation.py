@@ -56,6 +56,16 @@ REQUIRED_DEV_SCAFFOLD = frozenset({
     "re/scaffold/capi.rs",
     "re/scaffold/replay.rs",
     "re/scaffold/live_runtime.rs",
+    "re/scaffold/axis_drawer_model.rs",
+    "re/scaffold/campaign_level_diagnostics.rs",
+    "re/scaffold/campaign_save_model.rs",
+    "re/scaffold/graphwar_function_input_buffer.rs",
+    "re/scaffold/graphwar_function_input_model.rs",
+    "re/scaffold/graphwar_nodes_model.rs",
+    "re/scaffold/graphwar_setup_control_model.rs",
+    "re/scaffold/obstacle_drawer_model.rs",
+    "re/scaffold/play_screen_model.rs",
+    "re/scaffold/player_screen_offline.rs",
 })
 
 

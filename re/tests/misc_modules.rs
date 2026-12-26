@@ -1,37 +1,29 @@
 //! 最后一批杂项小模块的验收（`docs/16-client.md` §33）。
 //!
-//! function_token、polish_notation_converter、draw_util、logger、mode_manager、event_queue 与 campaign_control 从实际库引入，其余保留独立编译的历史用例。
-
+//! 两种构建均使用库中的 token、事件与控制器。玩家版测试单独引入战役存档夹具。
+//!
 //! ⚠️ 按 `AGENTS.md` §0 第 2 条：这些断言是**回归保护**，不是复原证据。
 //! 复原证据是 `docs/16-client.md` §33 里逐条标的地址与字节。
 
-// ---- 让 `#[path]` 进来的源码能解析 `crate::…` ----
-pub use gw2_rebuild::{Function, Token, E, PI};
-pub use gw2_rebuild::_scaffold;
+use gw2_rebuild::function_token::FunctionToken as Token;
 
-pub mod events {
-    pub use gw2_rebuild::events::{Event, GameInfo, GAME_INFO_FIELD_COUNT};
+// Match the ABI check in function_token_truth.rs without inspecting unused payload bytes.
+fn token_tag(token: Token) -> u64 {
+    // SAFETY: FunctionToken is repr(u64). Its first word is the initialized discriminant.
+    unsafe { std::ptr::addr_of!(token).cast::<u64>().read() }
 }
 
-pub use gw2_rebuild::{function_token, polish_notation_converter};
-pub use gw2_rebuild::graphwar_mode_manager;
-pub use gw2_rebuild::graphwar_event_queue;
-pub use gw2_rebuild::graphwar_crash_reporter;
-pub use gw2_rebuild::backtracer;
-pub use gw2_rebuild::graphwar_logger;
-pub use gw2_rebuild::graphwar_draw_util;
-pub use gw2_rebuild::graphwar_player_config;
-pub use gw2_rebuild::graphwar_campaign_control;
-pub use gw2_rebuild::graphwar_game_info;
+#[path = "support/campaign_model.rs"]
+mod graphwar_campaign_control;
 
 // ===========================================================================
 // §33.10 function_token：字符串 → token
 // ===========================================================================
 mod function_token_tests {
-    use super::function_token::{self as ft, FunctionToken};
-    use super::{Function, Token, E, PI};
+    use super::{token_tag, Token};
+    use gw2_rebuild::{function_token as ft, E, PI};
 
-    fn tok(s: &str) -> FunctionToken {
+    fn tok(s: &str) -> Token {
         ft::new(s).unwrap_or_else(|| panic!("{s:?} 应该能切出 token"))
     }
 
@@ -52,61 +44,65 @@ mod function_token_tests {
 
     #[test]
     fn numbers_win_over_symbol_table() {
-        assert_eq!(tok("0.5"), Token::constant(0.5));
-        assert_eq!(tok("7"), Token::constant(7.0));
+        assert_eq!(tok("0.5"), Token::CONST(0.5));
+        assert_eq!(tok("7"), Token::CONST(7.0));
+        assert_eq!(token_tag(tok("7")), 17);
     }
 
     #[test]
     fn brackets_are_18_and_19() {
-        assert_eq!(tok("(").tag() as u64, 18);
-        assert_eq!(tok(")").tag() as u64, 19);
-        assert_eq!(tok("(").tag(), Function::LeftBracket);
-        assert_eq!(tok(")").tag(), Function::RightBracket);
+        assert_eq!(token_tag(tok("(")), 18);
+        assert_eq!(token_tag(tok(")")), 19);
+        assert_eq!(tok("("), Token::LEFT_BRACKET);
+        assert_eq!(tok(")"), Token::RIGHT_BRACKET);
     }
 
     #[test]
     fn every_operator_and_function_maps_like_the_jump_table() {
+        // See fixtures/function_token_truth.jsonl for the tag-to-variant mapping.
         let cases = [
-            ("x", Function::VarX),
-            ("y", Function::VarY),
-            ("y'", Function::VarDy),
-            ("+", Function::Add),
-            ("-", Function::Sub),
-            ("*", Function::Mul),
-            ("/", Function::Divide),
-            ("^", Function::Pow),
-            ("sqrt", Function::Sqrt),
-            ("log", Function::Log),
-            ("ln", Function::Ln),
-            ("exp", Function::Exp),
-            ("abs", Function::Abs),
-            ("sin", Function::Sin),
-            ("cos", Function::Cos),
-            ("tan", Function::Tan),
+            ("x", Token::VAR_X, 0),
+            ("y", Token::VAR_Y, 1),
+            ("y'", Token::VAR_DY, 2),
+            ("+", Token::ADD, 3),
+            ("-", Token::SUBTRACT, 4),
+            ("*", Token::MULTIPLY, 6),
+            ("/", Token::DIVIDE, 7),
+            ("^", Token::POW, 8),
+            ("sqrt", Token::SQRT, 9),
+            ("log", Token::LOG, 10),
+            ("ln", Token::LN, 11),
+            ("exp", Token::EXP, 12),
+            ("abs", Token::ABS, 13),
+            ("sin", Token::SIN, 14),
+            ("cos", Token::COS, 15),
+            ("tan", Token::TAN, 16),
         ];
-        for (s, f) in cases {
-            assert_eq!(tok(s), Token::op(f), "{s:?}");
+        for (s, f, tag) in cases {
+            let parsed = tok(s);
+            assert_eq!(parsed, f, "{s:?}");
+            assert_eq!(token_tag(parsed), tag, "{s:?}");
         }
     }
 
     #[test]
     fn n_and_e_are_pi_and_e() {
-        assert_eq!(tok("n"), Token::constant(PI));
-        assert_eq!(tok("e"), Token::constant(E));
+        assert_eq!(tok("n"), Token::CONST(PI));
+        assert_eq!(tok("e"), Token::CONST(E));
         // "pi" 在 MathFunction::new 里已被换成 "n"，但这一臂原版仍在（死臂），行为一致
-        assert_eq!(tok(ft::PI_ALIAS_UNREACHABLE), Token::constant(PI));
+        assert_eq!(tok(ft::PI_ALIAS_UNREACHABLE), Token::CONST(PI));
     }
 
     #[test]
     fn caret_alias_is_tag_8() {
-        assert_eq!(ft::new_with_caret_alias("\u{02c6}"), Some(Token::op(Function::Pow)));
+        assert_eq!(ft::new_with_caret_alias("\u{02c6}"), Some(Token::POW));
         // 普通 ^ 也还是 8
-        assert_eq!(ft::new_with_caret_alias("^"), Some(Token::op(Function::Pow)));
+        assert_eq!(ft::new_with_caret_alias("^"), Some(Token::POW));
     }
 
     #[test]
     fn unrecognised_fragment_has_no_token() {
-        // 原版返回 tag 20；本 crate 的 Function 只到 19，所以映射成 None
+        // 原版返回 tag 20；FunctionToken 只到 19，所以映射成 None
         assert_eq!(ft::new("%"), None);
         assert_eq!(ft::new("xyz"), None);
     }
@@ -131,9 +127,11 @@ mod polish_tests {
     //!   多了一趟分词（`-x` 在解析器路径上分词成 tag 5 `UnaryMinus`，而这里的输入是
     //!   `ft::new("-")` = tag 4 `Sub`）——两份口径不同，混用会把分词器的行为记成转换器的行为。
 
-    use super::function_token as ft;
-    use super::polish_notation_converter::{self as pnc, PolishNotationConverter, PRECEDENCE};
-    use super::{Function, Token};
+    use super::{token_tag, Token};
+    use gw2_rebuild::function_token as ft;
+    use gw2_rebuild::polish_notation_converter::{
+        self as pnc, PolishNotationConverter, PRECEDENCE,
+    };
 
     fn infix(s: &[&str]) -> Vec<Token> {
         s.iter().map(|t| ft::new(t).expect("token")).collect()
@@ -143,33 +141,23 @@ mod polish_tests {
         PolishNotationConverter::to_polish_notation(infix(s))
     }
 
-    fn op(f: Function) -> Token {
-        Token::op(f)
-    }
-
-    fn c(v: f64) -> Token {
-        Token::constant(v)
-    }
-
-    /// 与我方输出逐 token 对拍**真二进制 `0x4f5450` 的结果**。
-    ///
-    /// `real` 每一对是 `(tag, CONST 的 value)`；非 CONST 的 value 不参与比较
-    /// （真侧那一位是堆残留）。
-    fn assert_reorder(infix_tokens: &[&str], real: &[(Function, f64)]) {
+    /// 逐 token 对拍原版 `0x4f5450` 的结果。只有 CONST 的载荷有定义，按位比较。
+    fn assert_reorder(infix_tokens: &[&str], real: &[Token]) {
         let got = to_prefix(infix_tokens);
         assert_eq!(
             got.len(),
             real.len(),
             "reorder({infix_tokens:?}) 的 token 个数与真二进制 0x4f5450 不一致"
         );
-        for (i, (g, (tag, val))) in got.iter().zip(real).enumerate() {
+        for (i, (&g, &expected)) in got.iter().zip(real).enumerate() {
             assert_eq!(
-                g.tag(), *tag,
+                token_tag(g),
+                token_tag(expected),
                 "reorder({infix_tokens:?}) 第 {i} 个 token 的 tag 与真二进制 0x4f5450 不一致"
             );
-            if *tag == Function::Const {
+            if let (Token::CONST(value), Token::CONST(val)) = (g, expected) {
                 assert_eq!(
-                    g.value().to_bits(),
+                    value.to_bits(),
                     val.to_bits(),
                     "reorder({infix_tokens:?}) 第 {i} 个 CONST 的 value 位型与真二进制不一致"
                 );
@@ -186,7 +174,7 @@ mod polish_tests {
     #[test]
     fn single_atom_passes_through() {
         // 真值 M02：[VarX] → [VarX]
-        assert_reorder(&["x"], &[(Function::VarX, 0.0)]);
+        assert_reorder(&["x"], &[Token::VAR_X]);
     }
 
     #[test]
@@ -195,11 +183,11 @@ mod polish_tests {
         assert_reorder(
             &["1", "+", "2", "*", "3"],
             &[
-                (Function::Add, 0.0),
-                (Function::Const, 1.0),
-                (Function::Mul, 0.0),
-                (Function::Const, 2.0),
-                (Function::Const, 3.0),
+                Token::ADD,
+                Token::CONST(1.0),
+                Token::MULTIPLY,
+                Token::CONST(2.0),
+                Token::CONST(3.0),
             ],
         );
     }
@@ -210,11 +198,11 @@ mod polish_tests {
         assert_reorder(
             &["(", "1", "+", "2", ")", "*", "3"],
             &[
-                (Function::Mul, 0.0),
-                (Function::Add, 0.0),
-                (Function::Const, 1.0),
-                (Function::Const, 2.0),
-                (Function::Const, 3.0),
+                Token::MULTIPLY,
+                Token::ADD,
+                Token::CONST(1.0),
+                Token::CONST(2.0),
+                Token::CONST(3.0),
             ],
         );
     }
@@ -226,7 +214,7 @@ mod polish_tests {
         assert_eq!(out.len(), 5, "真值 M05：输出 5 个 token");
         assert!(!out
             .iter()
-            .any(|t| matches!(t.tag(), Function::LeftBracket | Function::RightBracket)));
+            .any(|t| matches!(t, Token::LEFT_BRACKET | Token::RIGHT_BRACKET)));
     }
 
     #[test]
@@ -235,11 +223,11 @@ mod polish_tests {
         assert_reorder(
             &["1", "-", "2", "-", "3"],
             &[
-                (Function::Sub, 0.0),
-                (Function::Sub, 0.0),
-                (Function::Const, 1.0),
-                (Function::Const, 2.0),
-                (Function::Const, 3.0),
+                Token::SUBTRACT,
+                Token::SUBTRACT,
+                Token::CONST(1.0),
+                Token::CONST(2.0),
+                Token::CONST(3.0),
             ],
         );
     }
@@ -250,11 +238,11 @@ mod polish_tests {
         assert_reorder(
             &["2", "^", "3", "^", "2"],
             &[
-                (Function::Pow, 0.0),
-                (Function::Pow, 0.0),
-                (Function::Const, 2.0),
-                (Function::Const, 3.0),
-                (Function::Const, 2.0),
+                Token::POW,
+                Token::POW,
+                Token::CONST(2.0),
+                Token::CONST(3.0),
+                Token::CONST(2.0),
             ],
         );
     }
@@ -265,11 +253,11 @@ mod polish_tests {
         assert_reorder(
             &["1", "/", "2", "*", "3"],
             &[
-                (Function::Mul, 0.0),
-                (Function::Divide, 0.0),
-                (Function::Const, 1.0),
-                (Function::Const, 2.0),
-                (Function::Const, 3.0),
+                Token::MULTIPLY,
+                Token::DIVIDE,
+                Token::CONST(1.0),
+                Token::CONST(2.0),
+                Token::CONST(3.0),
             ],
         );
     }
@@ -277,10 +265,7 @@ mod polish_tests {
     #[test]
     fn unary_function_wraps_everything_to_its_right() {
         // 真值 M09：sin x（括号在转换器里被消化掉）
-        assert_reorder(
-            &["sin", "(", "x", ")"],
-            &[(Function::Sin, 0.0), (Function::VarX, 0.0)],
-        );
+        assert_reorder(&["sin", "(", "x", ")"], &[Token::SIN, Token::VAR_X]);
     }
 
     #[test]
@@ -288,11 +273,7 @@ mod polish_tests {
         // 真值 M10：sin cos x（先出现的当根 = 右结合）
         assert_reorder(
             &["sin", "cos", "x"],
-            &[
-                (Function::Sin, 0.0),
-                (Function::Cos, 0.0),
-                (Function::VarX, 0.0),
-            ],
+            &[Token::SIN, Token::COS, Token::VAR_X],
         );
     }
 
@@ -308,16 +289,12 @@ mod polish_tests {
     ///   （补洞的是转换器，不是分词器）。
     #[test]
     fn raw_sub_and_contextual_minus_are_distinct() {
-        assert_eq!(ft::new("-").unwrap().tag(), Function::Sub);
-        assert_ne!(ft::new("-").unwrap().tag(), Function::UnaryMinus);
+        assert_eq!(ft::new("-").unwrap(), Token::SUBTRACT);
+        assert_ne!(ft::new("-").unwrap(), Token::UNARY_MINUS);
         // 真值 M11：4 17:0 0
         assert_reorder(
             &["-", "x"],
-            &[
-                (Function::Sub, 0.0),
-                (Function::Const, 0.0),
-                (Function::VarX, 0.0),
-            ],
+            &[Token::SUBTRACT, Token::CONST(0.0), Token::VAR_X],
         );
     }
 
@@ -328,14 +305,20 @@ mod polish_tests {
         //
         // 真值 M12：把 `[UnaryMinus, VarX, Pow, Const(2)]` 这份**中缀** token 喂 `0x4f5450`
         // ⇒ `[UnaryMinus, Pow, VarX, Const(2)]`（即 `-(x^2)`：tag 5 比 `^` 松）。
-        let input = vec![op(Function::UnaryMinus), op(Function::VarX), op(Function::Pow), c(2.0)];
+        assert_eq!(token_tag(Token::UNARY_MINUS), 5);
+        let input = vec![
+            Token::UNARY_MINUS,
+            Token::VAR_X,
+            Token::POW,
+            Token::CONST(2.0),
+        ];
         assert_eq!(
             PolishNotationConverter::to_polish_notation(input),
             vec![
-                op(Function::UnaryMinus),
-                op(Function::Pow),
-                op(Function::VarX),
-                c(2.0)
+                Token::UNARY_MINUS,
+                Token::POW,
+                Token::VAR_X,
+                Token::CONST(2.0)
             ]
         );
     }
@@ -345,11 +328,7 @@ mod polish_tests {
         // 真值 M13：[Const1, Add] → `+ 1 CONST0`（补洞在转换器里）
         assert_reorder(
             &["1", "+"],
-            &[
-                (Function::Add, 0.0),
-                (Function::Const, 1.0),
-                (Function::Const, 0.0),
-            ],
+            &[Token::ADD, Token::CONST(1.0), Token::CONST(0.0)],
         );
     }
 
@@ -358,18 +337,14 @@ mod polish_tests {
         // 真值 M14：[Add, Const1] → `+ CONST0 1`
         assert_reorder(
             &["+", "1"],
-            &[
-                (Function::Add, 0.0),
-                (Function::Const, 0.0),
-                (Function::Const, 1.0),
-            ],
+            &[Token::ADD, Token::CONST(0.0), Token::CONST(1.0)],
         );
     }
 
     #[test]
     fn only_plus_and_minus_fill_holes() {
         // 真值 M15：`*` 打头**不补** 0（输出 2 个 token：Mul, Const2）
-        assert_reorder(&["*", "2"], &[(Function::Mul, 0.0), (Function::Const, 2.0)]);
+        assert_reorder(&["*", "2"], &[Token::MULTIPLY, Token::CONST(2.0)]);
         // 正对照：同一个位置换成 `+` 就补（真值 M14 已给），这里只钉"不补"
         assert_eq!(to_prefix(&["*", "2"]).len(), 2, "真值 M15：只有 2 个 token");
     }
@@ -382,10 +357,11 @@ mod polish_tests {
             [2, 2, 2, 7, 7, 4, 6, 6, 4, 3, 3, 3, 3, 3, 3, 3, 3, 2, 1, 1]
         );
         // 数值越大 = 结合越松
-        assert!(PRECEDENCE[Function::Add as usize] > PRECEDENCE[Function::Mul as usize]);
-        assert!(PRECEDENCE[Function::Mul as usize] > PRECEDENCE[Function::Pow as usize]);
-        assert!(PRECEDENCE[Function::Pow as usize] > PRECEDENCE[Function::Sin as usize]);
-        assert!(PRECEDENCE[Function::Sin as usize] > PRECEDENCE[Function::VarX as usize]);
+        let precedence = |t| PRECEDENCE[token_tag(t) as usize];
+        assert!(precedence(Token::ADD) > precedence(Token::MULTIPLY));
+        assert!(precedence(Token::MULTIPLY) > precedence(Token::POW));
+        assert!(precedence(Token::POW) > precedence(Token::SIN));
+        assert!(precedence(Token::SIN) > precedence(Token::VAR_X));
     }
 
     #[test]
@@ -395,21 +371,26 @@ mod polish_tests {
         assert_eq!(pnc::MASK_LEAF, 0xe0007);
         // 掩码 1：二元操作符不在里面
         for f in [
-            Function::Add,
-            Function::Sub,
-            Function::Mul,
-            Function::Divide,
-            Function::Pow,
+            Token::ADD,
+            Token::SUBTRACT,
+            Token::MULTIPLY,
+            Token::DIVIDE,
+            Token::POW,
         ] {
-            assert_eq!(pnc::MASK_NOT_BINARY & (1u64 << (f as u64)), 0, "{f:?}");
+            assert_eq!(pnc::MASK_NOT_BINARY & (1u64 << token_tag(f)), 0, "{f:?}");
         }
         // 一元与原子在里面
-        for f in [Function::VarX, Function::UnaryMinus, Function::Sin, Function::Const] {
-            assert_ne!(pnc::MASK_NOT_BINARY & (1u64 << (f as u64)), 0, "{f:?}");
+        for f in [
+            Token::VAR_X,
+            Token::UNARY_MINUS,
+            Token::SIN,
+            Token::CONST(0.0),
+        ] {
+            assert_ne!(pnc::MASK_NOT_BINARY & (1u64 << token_tag(f)), 0, "{f:?}");
         }
         // 掩码 2 = 掩码 1 + 括号
         assert_ne!(
-            pnc::MASK_NOT_BINARY_OR_BRACKET & (1u64 << (Function::LeftBracket as u64)),
+            pnc::MASK_NOT_BINARY_OR_BRACKET & (1u64 << token_tag(Token::LEFT_BRACKET)),
             0
         );
     }
@@ -417,16 +398,11 @@ mod polish_tests {
     #[test]
     fn deep_nesting_still_reaches_atoms() {
         // 真值 M16（顺带）：`((x))` → `[VarX]`（真 reorder 输出 1 个 token）
-        assert_reorder(&["(", "(", "x", ")", ")"], &[(Function::VarX, 0.0)]);
+        assert_reorder(&["(", "(", "x", ")", ")"], &[Token::VAR_X]);
         // sin(cos(tan(x))) → sin cos tan x
         assert_reorder(
             &["sin", "(", "cos", "(", "tan", "(", "x", ")", ")", ")"],
-            &[
-                (Function::Sin, 0.0),
-                (Function::Cos, 0.0),
-                (Function::Tan, 0.0),
-                (Function::VarX, 0.0),
-            ],
+            &[Token::SIN, Token::COS, Token::TAN, Token::VAR_X],
         );
     }
 }
@@ -435,7 +411,7 @@ mod polish_tests {
 // §33.4 mode_manager
 // ===========================================================================
 mod mode_manager_tests {
-    use super::graphwar_mode_manager::*;
+    use gw2_rebuild::graphwar_mode_manager::*;
 
     #[test]
     fn discriminants_are_the_wire_values() {
@@ -468,18 +444,29 @@ mod mode_manager_tests {
         assert_eq!(m.axis_mode, AxisMode::EveryUnit);
         assert_eq!(m.function_mode, FunctionMode::DiffEqFunction);
         assert_eq!(m.time_mode, TimeMode::Timer3m);
-        assert_eq!(m.event_queue.borrow_mut().drain_entries(), [
-            GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent { axis_mode: m.axis_mode }),
-            GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent { function_mode: m.function_mode }),
-            GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent { time_mode: m.time_mode }),
-        ]);
+        assert_eq!(
+            m.event_queue.borrow_mut().drain_entries(),
+            [
+                GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
+                    axis_mode: m.axis_mode
+                }),
+                GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent {
+                    function_mode: m.function_mode
+                }),
+                GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent {
+                    time_mode: m.time_mode
+                }),
+            ]
+        );
     }
 
     #[test]
     fn send_all_info_events_is_three_and_in_order() {
         use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
         let mut m = GraphwarModeManager::with_modes(
-            AxisMode::OnlyMain, FunctionMode::NormalFunction, TimeMode::Timer2m,
+            AxisMode::OnlyMain,
+            FunctionMode::NormalFunction,
+            TimeMode::Timer2m,
         );
         m.send_all_info_events();
         assert_eq!(
@@ -505,14 +492,13 @@ mod mode_manager_tests {
 /// 完整事件入队后检查判别值的 FIFO 顺序。Linux `add_event`（0x3d3530）及 `send_buffer`（0x3d3410）
 /// 的完整载荷与暂存语义由 `tools/function_manager_oracle.py` 独立复核。
 mod event_queue_tests {
-    use super::events::Event;
-    use super::graphwar_event_queue::GraphwarEventQueue;
+    use gw2_rebuild::graphwar_event::{Event, GraphwarEvent, TickEvent, TickRequestEvent};
+    use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 
     #[test]
     fn add_then_drain_is_fifo() {
         let mut q = GraphwarEventQueue::new();
         assert!(q.is_empty());
-        use gw2_rebuild::graphwar_event::{GraphwarEvent, TickEvent, TickRequestEvent};
         q.add_event(GraphwarEvent::Tick(TickEvent { current_tick: 1 }));
         q.add_event(GraphwarEvent::TickRequest(TickRequestEvent {}));
         assert_eq!(q.len(), 2);
@@ -533,8 +519,8 @@ mod event_queue_tests {
 // §33.2 crash_reporter + backtracer
 // ===========================================================================
 mod crash_tests {
-    use super::backtracer::{panic_log_line, version_line};
-    use super::graphwar_crash_reporter as cr;
+    use gw2_rebuild::backtracer::{panic_log_line, version_line};
+    use gw2_rebuild::graphwar_crash_reporter as cr;
 
     // ===================================================================
     // T73 真值表：`fixtures/test_expectation_truth4.tsv` 的 `R/*` 段
@@ -585,14 +571,21 @@ mod crash_tests {
     fn port_is_42972() {
         assert_eq!(cr::CRASH_REPORT_PORT, 42972);
         // 二进制身份：整份 arm64 .so 的 sha256（换构建 ⇒ 立刻发现）
-        assert_eq!(truth4("R", "binary_sha256"),
-                   "8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df");
-        assert_eq!(truth4("R", "port_function"),
-                   "GraphwarCrashReporter::resolve_default_address");
+        assert_eq!(
+            truth4("R", "binary_sha256"),
+            "8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df"
+        );
+        assert_eq!(
+            truth4("R", "port_function"),
+            "GraphwarCrashReporter::resolve_default_address"
+        );
         assert_eq!(truth4("R", "port_function_addr"), "0x4ca8b4");
         assert_eq!(truth4("R", "port_function_len"), "980");
         let func_addr = u64::from_str_radix(
-            truth4("R", "port_function_addr").trim_start_matches("0x"), 16).unwrap();
+            truth4("R", "port_function_addr").trim_start_matches("0x"),
+            16,
+        )
+        .unwrap();
         let func_len: u64 = truth4("R", "port_function_len").parse().unwrap();
 
         let words = truth4("R", "port_words");
@@ -601,19 +594,28 @@ mod crash_tests {
             let (addr, word) = part.split_once(':').expect("addr:word");
             let addr = u64::from_str_radix(addr.trim_start_matches("0x"), 16).unwrap();
             let word = u32::from_str_radix(word.trim_start_matches("0x"), 16).unwrap();
-            assert!((func_addr..func_addr + func_len).contains(&addr),
-                    "0x{addr:x} 应落在 resolve_default_address 内");
-            let value = decode_movz(word)
-                .unwrap_or_else(|| panic!("0x{word:08x} 不是 MOVZ"));
+            assert!(
+                (func_addr..func_addr + func_len).contains(&addr),
+                "0x{addr:x} 应落在 resolve_default_address 内"
+            );
+            let value = decode_movz(word).unwrap_or_else(|| panic!("0x{word:08x} 不是 MOVZ"));
             decoded.push(value);
         }
         assert_eq!(decoded.len(), 2, "函数体里应有两条端口立即数");
         assert_eq!(truth4("R", "port_value"), "42972");
         for (i, v) in decoded.iter().enumerate() {
-            assert_eq!(*v, cr::CRASH_REPORT_PORT as u64,
-                       "第 {} 条 MOVZ 解出的端口 {v} 与我方常量不一致", i + 1);
+            assert_eq!(
+                *v,
+                cr::CRASH_REPORT_PORT as u64,
+                "第 {} 条 MOVZ 解出的端口 {v} 与我方常量不一致",
+                i + 1
+            );
         }
-        assert_eq!(cr::CRASH_REPORT_PORT as u64, 0xa7dc, "端口位型（mov w8,#0xa7dc）");
+        assert_eq!(
+            cr::CRASH_REPORT_PORT as u64,
+            0xa7dc,
+            "端口位型（mov w8,#0xa7dc）"
+        );
     }
 
     // 旧的环境变量优先级和补全裸 IP 假设已由原版执行否定。
@@ -629,7 +631,10 @@ mod crash_tests {
 
     #[test]
     fn hook_renders_header_and_message_separately() {
-        assert_eq!(version_line("2.0.60", None), "Graphwar version: 2.0.60 (unknown)\n");
+        assert_eq!(
+            version_line("2.0.60", None),
+            "Graphwar version: 2.0.60 (unknown)\n"
+        );
         assert_eq!(
             panic_log_line("TS", None, "panicked at src/x.rs:1:1:\nboom"),
             "[TS] PANIC in thread '<unnamed>': panicked at src/x.rs:1:1:\nboom\n"
@@ -641,8 +646,8 @@ mod crash_tests {
 // §33.5 logger / §33.6 draw_util
 // ===========================================================================
 mod logger_draw_tests {
-    use super::graphwar_draw_util::{GraphwarDrawUtil, TeamOverview};
-    use super::graphwar_logger::GraphwarLogger;
+    use gw2_rebuild::graphwar_draw_util::{GraphwarDrawUtil, TeamOverview};
+    use gw2_rebuild::graphwar_logger::GraphwarLogger;
 
     #[test]
     fn no_request_leaves_the_entire_log_available() {
@@ -667,8 +672,11 @@ mod logger_draw_tests {
 // §33.7 player_config / §33.8 campaign_control / §33.9 game_info
 // ===========================================================================
 mod config_campaign_tests {
-    use super::graphwar_campaign_control::{get_level_as_int, CampaignProgress, CAMPAIGN_LEVEL_COUNT};
-    use super::graphwar_game_info::{GAME_INFO_FIELD_COUNT, GAME_INFO_FIELDS, GAME_INFO_EVENT_TAG};
+    use super::graphwar_campaign_control::{
+        get_level_as_int, CampaignProgress, CAMPAIGN_LEVEL_COUNT,
+    };
+    use gw2_rebuild::graphwar_event::{Event, GameInfoEvent, GraphwarEvent};
+    use gw2_rebuild::graphwar_game_info::{GameInfo, GAME_INFO_FIELDS, GAME_INFO_FIELD_COUNT};
 
     // PlayerConfig 状态/保存验收已迁到 tests/player_config_truth.rs，
     // 真值由原版机器码产生；不再断言旧的解锁集合与自建文本协议。
@@ -683,7 +691,9 @@ mod config_campaign_tests {
 
     #[test]
     fn campaign_visibility_follows_progress() {
-        let p = CampaignProgress { unlocked_through: 4 };
+        let p = CampaignProgress {
+            unlocked_through: 4,
+        };
         assert!(p.is_level_visible(1));
         assert!(p.is_level_visible(5)); // 下一关也放出来
         assert!(!p.is_level_visible(6));
@@ -696,6 +706,11 @@ mod config_campaign_tests {
         assert_eq!(GAME_INFO_FIELD_COUNT, 9);
         assert_eq!(GAME_INFO_FIELDS.len(), 9);
         assert_eq!(GAME_INFO_FIELDS[0], "room_name");
-        assert_eq!(GAME_INFO_EVENT_TAG, 62);
+        let event = GraphwarEvent::GameInfo(GameInfoEvent {
+            game_info: GameInfo::default(),
+        });
+        assert_eq!(event.event(), Event::GameInfo);
+        assert_eq!(event.event() as u16, 62);
+        assert_eq!(event.event().wire_tag(), 62);
     }
 }

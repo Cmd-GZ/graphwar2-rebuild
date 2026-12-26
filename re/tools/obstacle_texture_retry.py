@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Run four consecutive ObstacleDrawer::update calls in each x86-64 ELF.
+"""Check four consecutive ObstacleDrawer updates in each x86-64 ELF.
 
 The original uses a real manager lookup, the player uses Player.lookup.
+When update is inlined, run one rectangle per GraphwarPlane::process call.
+Check AL only for a separately callable player update.
 Godot, reference-release results and a 256-byte mask are controlled. The last
 case forcibly clears a tag during lookup, without asserting engine reachability.
 """
@@ -58,7 +60,11 @@ def finish(m, player):
         check(m.rd(m.scene + 32, 16) == struct.pack("<2Q", 201, 202))
     image = 402 if not n else 404
     check(m.rd(m.scene + 64, 16) == struct.pack("<2Q", image, image + 1))
-    check(m.clones == ([0] if n < 2 else []), m.clones)
+    if player and m.update_fn is None:
+        # Plane clones the Control for the queue and the rectangle before drawer entry.
+        check(m.clones == ([0, 0, 1] if n < 2 else [0, 0]), m.clones)
+    else:
+        check(m.clones == ([0] if n < 2 else []), m.clones)
     check(m.initial == (LA8 if n < 2 else b""), len(m.initial))
     check(m.indices == ([5, 7, 9] if n == 2 else []), m.indices)
     if player:
@@ -129,7 +135,7 @@ class RetryPlayer(q.Player):
     def __init__(self, path):
         super().__init__(path, False)
         self.flip = False
-        self.cold_mode = True  # Direct by-value update, without processing a queue.
+        self.cold_mode = self.update_fn is not None  # Direct calls bypass queue instrumentation.
         self.wr(self.scene, bytes(64) + struct.pack("<2Q", 400, 401))
         self.wr(self.arc + 24, struct.pack("<3Q", 256, self.cells, 256))
         self.wr(self.cells, MASK)
@@ -200,7 +206,8 @@ class RetryPlayer(q.Player):
             self.wr(u.reg_read(DI), struct.pack("<3Q", 0, 201, 202))
 
         def child(u):
-            check(self.rd(u.reg_read(DI), 16) == struct.pack("<2Q", 10, 11))
+            parent = (1, 2) if self.update_fn is None else (10, 11)
+            check(self.rd(u.reg_read(DI), 16) == struct.pack("<2Q", *parent))
             check(self.rq(u.reg_read(SI) + 8) == 201)
             self.ops.append("child")
 
@@ -228,15 +235,38 @@ class RetryPlayer(q.Player):
         check(self.rq(u.reg_read(DI)) == 101 and self.rq(u.reg_read(SI)) == 406)
         self.ops.append("upload")
 
+    def record(self, ptr, mirror):
+        # Player.enter has already checked the inlined drawer, parent and backend.
+        check(ptr == self.vec and not (mirror & 1) and self.rq(self.scene + 96) == 1)
+        check(self.ops == ["backend=1"] and self.clones == [0, 0], (self.ops, self.clones))
+        self.seen.append(ptr - self.vec)
+
+    def inline_frame(self):
+        self.overview_calls, self.seen = [], []
+        self.wr(self.scene + 80, struct.pack("<3Q", 8, self.vec, 1))
+        self.process_once()
+        check(len(self.overview_calls) == 1 and self.seen == [0], (self.overview_calls, self.seen))
+        check(self.rect_reads == ([0, 4, 8, 12] if self.step == "warm" else []), self.rect_reads)
+        check(self.rd(self.scene + 80, 24) == struct.pack("<3Q", 8, self.vec, 0))
+        check(self.rd(self.vec, 16) == struct.pack("<4i", *RECT))
+        check(self.rq(self.owner) == 8 and not self.rq(self.owner + 16))
+        check(self.ops[:1] == ["backend=1"] and self.ops[-2:] == ["len=0", "backend=0"], self.ops)
+        self.ops = self.ops[1:-2]
+
     def compare(self, rows):
         for n, self.step in enumerate(STEPS):
             self.ops, self.rechecks, self.clones = [], [], []
             self.initial, self.indices, self.writes, self.size_reads = bytearray(), [], [], []
-            ax, _ = self.call(self.update_fn, (self.scene, 10, 11, self.client, self.vec, 0))
-            check(ax & 255 == int(n in (1, 2)), (self.step, ax))
+            if self.update_fn is None:
+                self.inline_frame()
+                status = "inline (no update AL)"
+            else:
+                ax, _ = self.call(self.update_fn, (self.scene, 10, 11, self.client, self.vec, 0))
+                check(ax & 255 == int(n in (1, 2)), (self.step, ax))
+                status = f"AL {ax & 255}"
             result = finish(self, True)
             check(result == rows[n], (self.step, self.ops, rows[n][0]))
-            print("player", self.step, "matched", "AL", ax & 255, "image/texture/sprite",
+            print("player", self.step, "matched", status, "image/texture/sprite",
                   result[-3:], "recheck", [(hex(pc), t) for pc, t in self.rechecks])
 
 

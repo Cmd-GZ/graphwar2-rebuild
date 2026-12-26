@@ -86,96 +86,6 @@ pub fn delete_chars_at_caret_plan(n: usize) -> Vec<&'static str> {
     vec![BACKSPACE_METHOD; n]
 }
 
-/// Character-indexed text and caret buffer modeling `LineEdit` token editing operations.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Buffer {
-    chars: Vec<char>,
-    caret: usize,
-}
-
-impl Buffer {
-    /// Creates a buffer with the caret positioned at column `0`.
-    pub fn new(text: &str) -> Self {
-        Self {
-            chars: text.chars().collect(),
-            caret: 0,
-        }
-    }
-
-    /// Creates a buffer with the caret positioned at the end of `text`.
-    pub fn with_caret_at_end(text: &str) -> Self {
-        let chars: Vec<char> = text.chars().collect();
-        let caret = chars.len();
-        Self { chars, caret }
-    }
-
-    /// Returns the buffer contents as a `String`.
-    pub fn text(&self) -> String {
-        self.chars.iter().collect()
-    }
-
-    /// Returns the caret position as a character index.
-    pub fn caret(&self) -> usize {
-        self.caret
-    }
-
-    /// Returns the number of characters in the buffer.
-    pub fn len(&self) -> usize {
-        self.chars.len()
-    }
-
-    /// Returns whether the buffer contains no characters.
-    pub fn is_empty(&self) -> bool {
-        self.chars.is_empty()
-    }
-
-    /// Moves the caret to the end of the buffer.
-    pub fn move_caret_end(&mut self) {
-        self.caret = self.chars.len();
-    }
-
-    /// Moves the caret to the start of the buffer.
-    pub fn move_caret_home(&mut self) {
-        self.caret = 0;
-    }
-
-    /// Moves the caret left by `n` characters, clamping at `0`.
-    pub fn move_caret_left(&mut self, n: usize) {
-        self.caret = self.caret.saturating_sub(n);
-    }
-
-    /// Moves the caret right by `n` characters, clamping at the end of the buffer.
-    pub fn move_caret_right(&mut self, n: usize) {
-        self.caret = (self.caret + n).min(self.chars.len());
-    }
-
-    /// Inserts `text` verbatim at the caret and advances the caret past the inserted characters.
-    pub fn insert_text_at_caret(&mut self, text: &str) {
-        let ins: Vec<char> = text.chars().collect();
-        let n = ins.len();
-        self.chars.splice(self.caret..self.caret, ins);
-        self.caret += n;
-    }
-
-    /// Deletes up to `n` characters immediately before the caret and returns the count removed.
-    pub fn delete_chars_at_caret(&mut self, n: usize) -> usize {
-        let k = n.min(self.caret);
-        let start = self.caret - k;
-        self.chars.drain(start..self.caret);
-        self.caret = start;
-        k
-    }
-
-    /// Executes a deferred deletion plan produced by [`delete_chars_at_caret_plan`].
-    pub fn run_plan(&mut self, plan: &[&'static str]) -> usize {
-        assert!(
-            plan.iter().all(|m| *m == BACKSPACE_METHOD),
-            "deletion plan must only call delete_char_at_caret"
-        );
-        self.delete_chars_at_caret(plan.len())
-    }
-}
-
 /// Returns the native button callback command (`"fire"`) paired with the unmodified input text.
 pub fn submit_intent(text: &str) -> (&'static str, &str) {
     ("fire", text)
@@ -207,9 +117,6 @@ pub const DELETE_TOKEN_TOKENS_AFTER_CARET: [(usize, &[&str]); 4] = [
         &["n(", "ln", "bs", "in", "os", "an", "xp", "rt", "s(", "p(", "t("],
     ),
 ];
-
-#[cfg(not(feature = "gdext-bindings"))]
-use FunctionInputCore as GraphwarFunctionInput;
 
 impl GraphwarFunctionInput {
     /// Extracts a character-indexed substring starting at `start`; `count == 0` reads to the end.
@@ -262,25 +169,6 @@ fn token_after_caret(text: &str, caret: usize) -> (usize, Option<String>) {
         }
     }
     (1, None)
-}
-
-impl Buffer {
-    /// Deletes one function token (or single character) to the left of the caret.
-    pub fn delete_token_at_caret(&mut self) -> usize {
-        let n = token_len_at_caret(&self.text(), self.caret);
-        self.delete_chars_at_caret(n)
-    }
-
-    /// Deletes one function token (or single character) to the right of the caret by
-    /// advancing the caret by `n` columns and deleting `n` characters backwards.
-    pub fn delete_token_after_caret(&mut self) -> usize {
-        let n = token_len_after_caret(&self.text(), self.caret);
-        if n == 0 {
-            return 0;
-        }
-        self.move_caret_right(n);
-        self.delete_chars_at_caret(n)
-    }
 }
 
 #[cfg(all(test, not(feature = "player-build")))]
@@ -919,31 +807,7 @@ pub fn format_offset_label(
     offset
 }
 
-/// Input parameters for [`FunctionInputCore::force_update_cb`].
-pub struct FunctionInputForceUpdateContext<'a> {
-    pub text: &'a str,
-    pub input_width: f32,
-    pub viewport_width: f32,
-    pub active_soldier: Option<u32>,
-    pub pos_mgr: Option<&'a crate::graphwar_plane_pos_manager::GraphwarPlanePosManager>,
-    pub teams: Option<&'a crate::graphwar_team_manager::GraphwarTeamManager>,
-    pub modes: Option<&'a crate::graphwar_mode_manager::GraphwarModeManager>,
-}
-
-/// Manager snapshot passed to [`FunctionInputCore::process`].
-pub struct FunctionInputProcessContext<'a> {
-    /// Active game state discriminant (`2` = `WaitingForFunctions`).
-    pub game_state: u8,
-    pub turn_number: u32,
-    pub turns: &'a crate::graphwar_turn_manager::GraphwarTurnManager,
-    pub soldiers: &'a crate::graphwar_soldier_manager::SoldierTable,
-    pub functions: &'a crate::graphwar_function_manager::GraphwarFunctionManager,
-    pub modes: &'a crate::graphwar_mode_manager::GraphwarModeManager,
-    pub local_players: &'a [u32],
-    pub ai_players: &'a [u32],
-}
-
-/// Host abstraction bridging [`FunctionInputCore`] to Godot `LineEdit` or test recorders.
+/// Input operations shared by the live control and recording hosts.
 pub trait FunctionInputHost {
     fn connect_root_size_changed(&mut self, handler: &'static str);
     fn connect_self_signal(&mut self, signal: &'static str, handler: &'static str);
@@ -1036,138 +900,5 @@ fn process_turn(host: &mut dyn FunctionInputHost, local: bool, target: Option<Op
     }
 }
 
-/// Engine-independent core state for `GraphwarFunctionInput`.
-#[derive(Clone, Debug, Default)]
-pub struct FunctionInputCore {
-    pub last_turn_number: Option<u32>,
-    pub last_function_mode: Option<crate::graphwar_mode_manager::FunctionMode>,
-    pub last_offset_text: String,
-    pub last_font_size: i32,
-}
-
-impl FunctionInputCore {
-    /// Creates an empty [`FunctionInputCore`].
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Connects `size_changed`, updates font size, and connects `text_changed` and `text_submitted`.
-    pub fn ready(
-        &mut self,
-        input_width: f32,
-        viewport_width: f32,
-        host: &mut dyn FunctionInputHost,
-    ) {
-        host.connect_root_size_changed("on_size_changed");
-        self.apply_update_sizes(input_width, viewport_width, host);
-        host.connect_self_signal("text_changed", "on_text_change");
-        host.connect_self_signal("text_submitted", "on_text_submitted");
-    }
-
-    /// Recalculates font size when the root window size changes.
-    pub fn on_size_changed(
-        &mut self,
-        input_width: f32,
-        viewport_width: f32,
-        host: &mut dyn FunctionInputHost,
-    ) -> i32 {
-        self.apply_update_sizes(input_width, viewport_width, host)
-    }
-
-    /// Computes and applies the adaptive `font_size` theme override for the current text.
-    pub fn apply_update_sizes(
-        &mut self,
-        input_width: f32,
-        viewport_width: f32,
-        host: &mut dyn FunctionInputHost,
-    ) -> i32 {
-        let text = host.get_text();
-        let font_size = update_sizes(&text, input_width, viewport_width);
-        self.last_font_size = font_size;
-        host.set_font_size_override(font_size);
-        font_size
-    }
-
-    /// Forwards `text_changed` notifications to [`Self::force_update_cb`].
-    pub fn on_text_change(
-        &mut self,
-        ctx: &FunctionInputForceUpdateContext<'_>,
-        host: &mut dyn FunctionInputHost,
-    ) -> String {
-        self.force_update_cb(ctx, host)
-    }
-
-    /// Dispatches the `"fire"` button command and reclaims keyboard focus.
-    pub fn on_text_submitted(&mut self, text: &str, host: &mut dyn FunctionInputHost) {
-        host.on_button_callback(submit_intent(text).0);
-        host.grab_focus();
-    }
-
-    /// Invokes the update callback, refreshes `OffsetLabel` for the active soldier, and updates font size.
-    pub fn force_update_cb(
-        &mut self,
-        ctx: &FunctionInputForceUpdateContext<'_>,
-        host: &mut dyn FunctionInputHost,
-    ) -> String {
-        host.on_update_callback(ctx.text);
-
-        let Some(sid) = ctx.active_soldier else {
-            self.apply_update_sizes(ctx.input_width, ctx.viewport_width, host);
-            return self.last_offset_text.clone();
-        };
-        let function_mode = ctx
-            .modes
-            .map(|m| m.function_mode)
-            .unwrap_or(crate::graphwar_mode_manager::FunctionMode::NormalFunction);
-        let pos = ctx.pos_mgr.and_then(|p| p.get_position(sid));
-        let team = ctx.teams.and_then(|t| t.get_team(sid));
-
-        let label = format_offset_label(ctx.text, pos, team, function_mode);
-        self.last_offset_text = label.clone();
-        host.set_offset_label_text(&label);
-        self.apply_update_sizes(ctx.input_width, ctx.viewport_width, host);
-        label
-    }
-
-    /// Updates active soldier text, editability, focus, and function mode button icon each frame.
-    pub fn process(
-        &mut self,
-        ctx: &FunctionInputProcessContext<'_>,
-        host: &mut dyn FunctionInputHost,
-    ) {
-        let mut active = None;
-        let local = select_input_soldier(&mut active, ctx.turns, ctx.soldiers, |id| {
-            ctx.local_players.contains(&id) && !ctx.ai_players.contains(&id)
-        });
-        let text = turn_text(
-            ctx.functions,
-            active,
-            local,
-            (ctx.game_state == 2).then_some(ctx.turn_number),
-            &mut self.last_turn_number,
-        );
-        process_turn(host, local, text);
-        let mode = ctx.modes.function_mode;
-        if self.last_function_mode != Some(mode) {
-            host.set_fx_button_icon_mode(mode);
-            self.last_function_mode = Some(mode);
-        }
-    }
-
-    /// Handles dead-key `'^'` and superscript/circumflex folding, queueing a deferred refresh.
-    pub fn gui_input(
-        &mut self,
-        pressed: bool,
-        echo: bool,
-        key_label: u32,
-        unicode: u32,
-        host: &mut dyn FunctionInputHost,
-    ) -> bool {
-        let Some(inserted) = gui_input_key_action(pressed, echo, key_label, unicode) else {
-            return false;
-        };
-        insert_and_refresh(host, &inserted);
-        host.accept_event();
-        true
-    }
-}
+#[cfg(not(feature = "player-build"))]
+include!("../re/scaffold/graphwar_function_input_model.rs");

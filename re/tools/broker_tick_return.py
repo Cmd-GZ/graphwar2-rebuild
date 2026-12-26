@@ -12,11 +12,13 @@ import json
 import struct
 from pathlib import Path
 
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
+from capstone.x86_const import X86_REG_RDI, X86_REG_RSI, X86_REG_RSP
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ, x86_const
 
 from broker_events_oracle import UnexpectedEvent, frame, info
 from broker_lifetime_oracle import ABSENT, DIRECT, Lifetime
 from lan_lifetime_oracle import EMPTY, address
+from lan_tick_return import body, edge
 from linux_oracle import LinuxOracle, REF_DIR, ROOT, _require as check
 from module_container_oracle import AndroidOracle, MAGIC, a64c
 from player_client_machine import PlayerRoom
@@ -51,6 +53,7 @@ class Poll(PlayerRoom):
         self.wr(self.backend, q(2))  # no replay or game client
         self.wr(self.lan, q(EMPTY if self.ref else U64 - 1))
         self.buf = self.tail = b""
+        self.inline_batch = None
 
         if self.ref:
             check(self.rq(0x9BAC98) == 0x3C2530, "GOT control")
@@ -71,8 +74,13 @@ class Poll(PlayerRoom):
             new, self.stop, self.lookup, process, apply = (
                 self.pick(BROKER + m) for m in ("new", "stop", "get_game_info", "process", "apply")
             )
-            drain = self.pick("::ServerBrokerRequestConnectionClient>::process")
-            self.trace(self.pick(BROKER + "process_events"), self.events)
+            events = self.pick(BROKER + "process_events")
+            connection = "::ServerBrokerRequestConnectionClient>::process"
+            if any(name.endswith(connection) for _, name in self.symbols):
+                drain = self.pick(connection)
+            else:
+                drain = self.inline_drain(process, events)
+            self.trace(events, self.events)
             for name in ("<chrono::offset::utc::Utc>::now", "std::io::stdio::_print"):
                 self.stub(self.one(name), lambda _: None)
 
@@ -92,7 +100,33 @@ class Poll(PlayerRoom):
         if self.previous:
             self.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.summary_access,
                              begin=self.STACK_BASE, end=self.STACK_BASE + self.STACK_SIZE - 1)
-        print("backend", hex(self.entry), "broker", hex(process), "connection", hex(drain))
+        kind = "inline stream" if self.inline_batch is not None else "connection"
+        print("backend", hex(self.entry), "broker", hex(process), kind, hex(drain))
+
+    def inline_drain(self, process, events):
+        """Locate the stream setup before the loop and the batch passed after unlock."""
+        code = body(self, process)
+        decoder = self.pick("::GraphwarStreamBuffer>::read_event::<std::net::tcp::TcpStream>")
+        read = edge(self, code, decoder)
+        call = edge(self, code, events)
+        [stream] = [i for i in code[:code.index(read)] if i.mnemonic == "lea"
+                    and i.operands[1].mem.disp == 72 and not i.operands[1].mem.index]
+        owner = stream.reg_name(stream.operands[1].mem.base)
+        self.inline_owner = getattr(x86_const, "UC_X86_REG_" + owner.upper())
+        load, receiver = code[code.index(call) - 2:code.index(call)]
+        check(read.address < load.address and load.mnemonic == "lea" and
+              load.operands[0].reg == X86_REG_RSI and receiver.mnemonic == "mov" and
+              receiver.operands[0].reg == X86_REG_RDI, "inline process_events arguments")
+        batch = load.operands[1].mem
+        check(batch.base == X86_REG_RSP and not batch.index, "inline batch base")
+        self.inline_batch = batch.disp
+        self.trace(read.address, self.read_event)
+        return stream.address
+
+    def read_event(self, u):
+        check(self.locked() == 1 and u.reg_read(SI) == self.arc + 72, "inline stream receiver")
+        check(self.batch == u.reg_read(SP) + self.inline_batch, "inline poll frame")
+        self.reads += 1
 
     def trace(self, pc, callback):
         self.uc.hook_add(UC_HOOK_CODE, lambda u, *_: callback(u), begin=pc, end=pc)
@@ -161,8 +195,12 @@ class Poll(PlayerRoom):
 
     def drain(self, u):
         check(self.batch is None and self.locked() == 1, "duplicate or unlocked connection poll")
-        check(u.reg_read(SI) == self.arc + 24, "connection receiver")
-        self.batch = u.reg_read(DI)
+        if self.inline_batch is None:
+            check(u.reg_read(SI) == self.arc + 24, "connection receiver")
+            self.batch = u.reg_read(DI)
+        else:
+            check(u.reg_read(self.inline_owner) == self.arc, "inline connection owner")
+            self.batch = u.reg_read(SP) + self.inline_batch
         check(u.reg_read(SP) + 8 <= self.batch and self.batch + 24 <= self.entry_sp, "connection result")
         if self.summary:
             check(self.batch + 24 <= self.summary, "overlapping results")
@@ -217,7 +255,7 @@ class Poll(PlayerRoom):
         return sorted(result)
 
     def run(self, case, lan=False):
-        self.applied = self.closed = self.peeks = self.batches = 0
+        self.applied = self.closed = self.peeks = self.batches = self.reads = 0
         self.calls, self.locks = [], []
         self.summary = self.batch = None
         self.drained = "skipped"
@@ -241,6 +279,8 @@ class Poll(PlayerRoom):
         check(self.locks == [1, 0] * (enabled + self.closed), (label, self.locks))
         check(not self.locked() and self.closed <= 1, (label, "lock/close"))
         check((self.batch is not None) == (enabled and connected), (label, "batch"))
+        if self.inline_batch is not None:
+            check(self.reads == self.peeks, (label, "inline read calls", self.reads, self.peeks))
         check(self.batches == int(not self.ref and enabled and connected), (label, "process_events"))
         count = self.drained if isinstance(self.drained, int) else 0
         check(self.applied == count, (label, self.applied, self.drained))

@@ -254,6 +254,17 @@ fn grid_loading_checks_order_subscribers_and_stops_at_first_failed_lookup() {
         let ctrl = GraphwarPlayerScreenControl::without_node(Rc::new(RefCell::new(cfg)));
         let result = catch_unwind(AssertUnwindSafe(|| ctrl.borrow_mut().load_items(&mut host)));
         assert_eq!(result.is_err(), !sample["panic"].is_null(), "{sample}");
+        if let Err(payload) = &result {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+            assert_eq!(
+                message,
+                Some("called `Option::unwrap()` on a `None` value"),
+                "{sample}"
+            );
+        }
         assert_eq!(host.raw, sample["raw"]);
         assert_eq!(host.scenes, sample["scenes"]);
         let lengths = host

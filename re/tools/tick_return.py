@@ -57,7 +57,7 @@ def player_sites(symbols):
     for name, start in (("client", pick("::GraphwarGameClient>::tick")),
                         ("server", pick("::graphwar_game_server::game_server_thread"))):
         ranges[name] = range(start, min(pc for pc, _ in symbols if pc > start))
-    return sites, ranges
+    return sites, ranges, pick("::GameServerData>::new"), pick("::GraphwarTickHandler>::new")
 
 
 def x86_calls(path, sites, slots):
@@ -121,6 +121,7 @@ def callers(path, data, sites, ranges):
 # Synthetic guest allocation. Both Rc boxes have {strong, weak, borrow} headers.
 BOX, RC, FIFO, STAGE, EVENT, STOP, SP = (0x10000000 + n * 4096 for n in (0, 1, 2, 3, 4, 5, 8))
 H, Q = BOX + 24, RC + 24
+SAVED = ("RBX", "RBP", "R12", "R13", "R14", "R15")
 MAX = (1 << 64) - 1
 CASES = (
     # count, elapsed seconds and nanos, staging, deque head, panic
@@ -154,7 +155,7 @@ class Probe:
                 image, self.sites = LinuxElf(path), LINUX  # SHA and relocation control
             else:
                 image, symbols = player_image(path)
-                self.sites, ranges = player_sites(symbols)
+                self.sites, ranges, make_data, make_tick = player_sites(symbols)
             self.uc = MiniEmu(image, dispatch_all=False).uc
             self.dis = cs.Cs(cs.CS_ARCH_X86, cs.CS_MODE_64)
             self.pc, self.sp = x.UC_X86_REG_RIP, x.UC_X86_REG_RSP
@@ -165,8 +166,34 @@ class Probe:
         self.dis.detail = True
         self.uc.mem_map(BOX, 0xA000)
         self.initial = self.uc.context_save()
+        self.server_event, self.event_regs = EVENT, set()
+        if ranges:
+            self.player_receiver(ranges["server"].start, make_data, make_tick)
         self.events = []
         self.uc.hook_add(UC_HOOK_CODE, self.on_add, begin=self.sites.add, end=self.sites.add)
+
+    def player_receiver(self, worker, make_data, make_tick):
+        # Observe &mut data.event_handler independently at GraphwarTickHandler::new.
+        # Stub only the two Rc fields read after GameServerData::new returns.
+        u = self.uc
+        u.reg_write(self.sp, SP + 0x808)
+        u.reg_write(self.arg, EVENT)
+        u.emu_start(worker, make_data, count=32)
+        check(u.reg_read(self.pc) == make_data, "server data constructor")
+        data, rsp = u.reg_read(self.arg), u.reg_read(self.sp)
+        check(rsp + 8 <= data <= SP + 0x808 - 120, "server data stack slot")
+        for offset, ptr in ((24, RC), (88, BOX)):
+            u.mem_write(data + offset, pack("<Q", ptr))
+            u.mem_write(ptr, pack("<QQQ", 1, 1, 0))
+        u.reg_write(self.sp, rsp + 8)
+        u.reg_write(self.result, data)
+        u.emu_start(unpack("<Q", self.read(rsp, 8))[0], make_tick, count=32)
+        check(u.reg_read(self.pc) == make_tick and u.reg_read(self.sp) == rsp and
+              u.reg_read(self.arg) == data + 32 and u.reg_read(self.arg2) == RC,
+              "server tick constructor arguments")
+        # Rebase the receiver onto the synthetic pre-call stack used in run().
+        self.server_event = SP + (data + 32 - (rsp + 8))
+        self.event_regs = {r for r in SAVED if u.reg_read(getattr(x, "UC_X86_REG_" + r)) == data + 32}
 
     def read(self, addr, size):
         return bytes(self.uc.mem_read(addr, size))
@@ -212,8 +239,9 @@ class Probe:
                 check(release.mnemonic == "inc" and release.operands[0].mem.disp == 16,
                       ("unrecognized caller borrow release", hex(end)))
                 base = release.reg_name(release.operands[0].mem.base).upper()
-                for reg in ("RBX", "RBP", "R12", "R13", "R14", "R15"):
-                    u.reg_write(getattr(x, "UC_X86_REG_" + reg), BOX if reg == base else EVENT)
+                for reg in SAVED:
+                    ptr = self.server_event if caller == "server" and reg in self.event_regs else EVENT
+                    u.reg_write(getattr(x, "UC_X86_REG_" + reg), BOX if reg == base else ptr)
         elif self.arm:
             u.reg_write(a.UC_ARM64_REG_LR, STOP)
         else:
@@ -289,7 +317,8 @@ class Probe:
             check(ins.mnemonic == "ret", "client return")
             arg = None
         else:
-            check(pc == self.sites.process and arg == EVENT, "event dispatch")
+            expected = self.server_event if caller == "server" else EVENT
+            check(pc == self.sites.process and arg == expected, "event dispatch")
         return trace, fields, arg, self.read(BOX, EVENT - BOX), live
 
     def verify(self):

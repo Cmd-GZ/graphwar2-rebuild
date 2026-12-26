@@ -37,6 +37,19 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 | `ai_explain.rs` | AI 决策链解释器（把 evolutionator 的零件按原版顺序跑一遍并留痕） | 同上：它**不引入新行为**，只是把已对过地址的零件串起来读 | `docs/147` |
 | `turnstate.rs` | 离线阶段转换、自动提交和胜负判据的兼容入口 | 重导出 `GraphwarGameState`，实时逻辑由原版同名管理器负责 | [阶段与胜负](../docs/06-verification.md#118-对局状态与胜负类型) |
 
+## 界面模型和测试
+
+开发库在各原模块内用 `include!` 引入以下文件。带 `player-build` 的库不编译它们。部分集成测试用 [support](../tests/support/) 单独引入同一份模型，实际调用的库仍按玩家配置编译。检查方法见[构建输入与测试](../docs/06-verification.md#330-界面测试和玩家库的边界)。
+
+| 离线文件 | 用途 |
+|---|---|
+| `axis_drawer_model.rs`、`obstacle_drawer_model.rs` | 记录线段、纹理和绘制操作 |
+| `campaign_level_diagnostics.rs`、`campaign_save_model.rs` | 离线查询关卡属性、模拟存档 |
+| `graphwar_function_input_model.rs`、`graphwar_function_input_buffer.rs` | 模拟编辑器及其字符缓冲 |
+| `graphwar_nodes_model.rs` | 在无引擎节点上演练递归查找 |
+| `graphwar_setup_control_model.rs`、`play_screen_model.rs` | 记录准备页和对局页的绑定、回调及逐帧状态 |
+| `player_screen_offline.rs` | 无节点的档案和商品操作 |
+
 ## 与早期混装文件的区别
 
 早期位于 `src/` 根目录的混装文件（原 `src/events.rs`、`src/game.rs`、`src/plane.rs`、`src/server.rs` 与 `src/graphwar_shot_calculator/settle.rs`）已随双区物理隔离迁入本目录，现对应 `re/scaffold/{events,offline_match,plane,server,shot_settle}.rs`；`src/` 根目录现严格仅保留 `lib.rs` 与 82 个原版扁平 `.rs` 模块文件（对照见 [`re/docs/02-module-map.md`](../docs/02-module-map.md)）。

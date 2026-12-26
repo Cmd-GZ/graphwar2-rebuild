@@ -14,7 +14,7 @@ import subprocess
 from hashlib import sha256
 from pathlib import Path
 
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import UC_X86_REG_RIP as IP, UC_X86_REG_RAX as AX, UC_X86_REG_XMM2 as X2
 
 from linux_oracle import _require as check
@@ -301,6 +301,7 @@ DRAWER_TYPE = "graphwarrust::obstacle_drawer::ObstacleDrawer"
 RECT_TYPE = "graphwarrust::obstacle_drawer::ObstacleUpdateData"
 SPRITE_ARG = ("<&godot_core::obj::gd::Gd<", "::Sprite2D> as ", "::Node>>>::into_arg")
 SPRITE_BUILDER = ("::ExAddChild>::new::<&godot_core::obj::gd::Gd<", "::Sprite2D>>")
+SET_TEXTURE = ("::Sprite2D>::set_texture::<", "::ImageTexture>")
 
 
 def original_sites():
@@ -373,8 +374,8 @@ class Player(MiniEmu):
     """Execute player process/update with stub lookups and Godot calls.
 
     All addresses resolved from an unstripped optimized ELF. This adapter
-    targets the x86_64 Arch rustc 1.100.1 build. The compiler can inline
-    these functions or change the ABI in other builds.
+    supports a standalone update and the observed inlined x86_64 loop.
+    In the latter case the parent and cursor are live locals, not an ABI.
     """
 
     HEAP_SIZE = 0x400000
@@ -416,6 +417,9 @@ class Player(MiniEmu):
             return addrs.pop()
 
         def hook(fn, *parts):
+            if parts == SET_TEXTURE and not locate(*parts):
+                self.inline_texture(fn, one, symbols)
+                return
             if parts == SPRITE_ARG and locate(*SPRITE_BUILDER):
                 # ExAddChild::new may inline into_arg. Pass its sprite through
                 # the same converter, then append the parent and default options.
@@ -440,9 +444,21 @@ class Player(MiniEmu):
             "gw2_rebuild::obstacle_drawer::" + ("live::" if previous else "") + "ObstacleDrawer"
         )
         self.process = one(PROCESS_METHOD.format(plane_type))
-        update = one(f"<{drawer_type}>::update")
+        name = f"<{drawer_type}>::update"
+        self.inline_update = None
+        if previous or locate(name):
+            self.update_fn = one(name)
+        else:
+            from plane_stack import inline_layout
+
+            end = min(pc for pc, _ in symbols if pc > self.process)
+            self.layout = inline_layout(self, self.process, end)
+            self.inline_update, step = self.layout[:2]
+            self.update_fn = None
+            self.uc.hook_add(UC_HOOK_MEM_READ, self.rect_read, begin=self.vec, end=self.vec + 127)
+            print(f"player: inline update={self.inline_update:#x} step={step:#x}")
         one(f"core::ptr::drop_glue::<{drawer_type}>")
-        self.update_fn = update
+        update = self.update_fn or self.inline_update
         self.install = hook
         self.runtime = {n: a for a, n in symbols if n.startswith("__rustc::")}
         self.cold_mode = False
@@ -499,6 +515,53 @@ class Player(MiniEmu):
             hook(fn, "<u8 as ", "::PackedElement>::" + name)
         observe(self)
 
+    def inline_texture(self, fn, one, symbols):
+        """Check both Gd arguments and the typed ptrcall when set_texture is inlined."""
+        bind = one("single_threaded::BindingStorage>::storage::BINDING")
+        table = self.alloc(0x11410)
+        self.wq(bind + 0x12A0, table)
+        self.wr(bind + 0x12E8, b"\1")
+        self.wq(table + 0x30B0, 0x5E7)
+        self.hooks[one("single_threaded::BindingStorage>::ensure_main_thread")] = lambda _: 0
+
+        def convert(u):
+            out = u.reg_read(DI)
+            self.texture_arg = u.reg_read(SI)
+            check(self.texture_arg == self.scene + 8)
+            self.wr(out, struct.pack("<Q", 1) + self.rd(self.texture_arg, 16))
+            return out
+
+        def receiver(u):
+            self.sprite_arg = u.reg_read(DI)
+            check(self.sprite_arg == self.scene + 32)
+            check(self.rd(self.sprite_arg, 16) == struct.pack("<2Q", 201, 202))
+            return self.rq(self.sprite_arg)
+
+        def dispatch(u):
+            arg, ctx = u.reg_read(DI), u.reg_read(SI)
+            call, slot, obj = struct.unpack("<3Q", self.rd(ctx, 24))
+            check(self.rq(slot) == 0x5E7 and self.rq(obj) == 201, "set_texture receiver")
+            check(self.rd(arg, 24) == struct.pack("<3Q", 1, 101, 102), "set_texture argument")
+            for offset, label in ((8, b"Sprite2D"), (24, b"set_texture")):
+                ptr, n = struct.unpack("<2Q", self.rd(call + offset, 16))
+                check(n == len(label) and self.rd(ptr, n) == label)
+            u.reg_write(DI, self.sprite_arg)
+            u.reg_write(SI, self.texture_arg)
+            fn(u)
+            u.reg_write(DI, arg)
+            u.reg_write(SI, ctx)
+
+        self.hooks[one("::ImageTexture> as ", "::Texture2D>>>>::into_arg")] = convert
+        self.hooks[one("::Sprite2D>::__validated_obj")] = receiver
+        # This monomorphization contains closure names, which one() excludes.
+        (pc,) = {
+            pc for pc, name in symbols
+            if name.startswith("<(godot_core::meta::args::cow_arg::CowArg<")
+            and "::Texture2D>>>,) as " in name
+            and "::with_type_pointers" in name and name.endswith(", ()>")
+        }
+        self.hooks[pc] = dispatch
+
     def overview(self, u, expected):
         arg = u.reg_read(DI)
         check(arg == expected, ("overview", hex(arg), hex(expected)))
@@ -508,6 +571,8 @@ class Player(MiniEmu):
 
     def control(self, u):
         if self.rd(u.reg_read(SI), u.reg_read(DX)) == b"clone":
+            if self.inline_update:
+                check(self.rd(u.reg_read(DI), 16) == struct.pack("<2Q", 1, 2), "Control clone")
             self.clones.append(len(self.seen))
         return 0
 
@@ -521,6 +586,20 @@ class Player(MiniEmu):
         return self.claim(self.manager)
 
     def enter(self, u, *_):
+        if self.inline_update:
+            _, _, drawer, parent, backend, cursor, mirror = self.layout
+            sp = u.reg_read(SP)
+            check(u.reg_read(drawer) == self.scene and self.rq(sp + backend) == self.owner)
+            check(self.rd(sp + parent, 16) == struct.pack("<2Q", 1, 2), "inline Control")
+            check(self.rq(self.owner + 16) == 1 and self.rq(self.manager + 16) == 0)
+            self.rect_reads = []
+            ptr, flip = self.rq(sp + cursor), self.rd(sp + mirror, 1)[0]
+            check(flip == int(self.flip), "inline mirror")
+            if self.cold_mode:
+                check(self.clones == [0, 0] and ptr == self.vec and self.rq(self.scene + 96) == 1)
+            else:
+                self.record(ptr, flip)
+            return
         if self.cold_mode:
             return
         check(u.reg_read(DI) == self.scene)
@@ -534,6 +613,9 @@ class Player(MiniEmu):
             check(u.reg_read(DX) == self.client)
             check(self.rd(u.reg_read(SI), 16) == struct.pack("<2Q", 1, 2), "Control reference")
             ptr, mirror = u.reg_read(CX), u.reg_read(R8)
+        self.record(ptr, mirror)
+
+    def record(self, ptr, mirror):
         check(mirror & 1 == int(self.flip))
         check(self.rq(self.scene + 96) == len(RECTS))
         check(self.rd(ptr, 16) == struct.pack("<4i", *RECTS[len(self.seen)]))
@@ -541,12 +623,22 @@ class Player(MiniEmu):
         self.ops.append("update")
         self.size_reads, self.writes, self.indices = [], [], []
 
+    def rect_read(self, u, access, ptr, width, value, _):
+        check(not self.cold_mode and self.seen and len(self.rect_reads) < 4, "extra rectangle read")
+        check(width == 4 and self.rq(self.manager + 16) == self.rq(self.arc + 16) == 1)
+        self.rect_reads.append(ptr - self.vec - self.seen[-1])
+
     def image(self, u, marker="image"):
         check([u.reg_read(r) for r in (SI, DX, CX, R8, R9)] == [1000, 600, 0, 1, self.scene + 48])
         self.ops.append(marker)
         self.wr(u.reg_read(DI), struct.pack("<3Q", 1, 402, 403))
 
     def upload(self, u):
+        if self.inline_update:
+            check(self.rect_reads == [0, 4, 8, 12], ("rectangle reads", self.rect_reads))
+            check(u.reg_read(DI) == self.scene + 8)
+            check(self.rd(u.reg_read(DI), 16) == struct.pack("<2Q", 101, 102))
+            check(self.rd(u.reg_read(SI), 16) == struct.pack("<2Q", 402, 403))
         self.ops.append("upload")
         self.images.append(self.rd(self.pixels, 1200000))
         check(self.writes == order(RECTS[len(self.images) - 1]))
@@ -555,6 +647,15 @@ class Player(MiniEmu):
             self.indices == expected,
             ("mutable indices", self.indices[:8], len(self.indices), len(expected)),
         )
+
+    def process_once(self):
+        sp = self.STACK_BASE + self.STACK_SIZE - 0x2008
+        self.wq(sp, self.RET_SENTINEL)
+        self.uc.reg_write(SP, sp)
+        self.uc.reg_write(DI, self.scene)
+        self.uc.reg_write(X0, int.from_bytes(struct.pack("<d", 0.016), "little"))
+        self.uc.emu_start(self.process, self.RET_SENTINEL, count=3000000)
+        check(self.uc.reg_read(IP) == self.RET_SENTINEL)
 
     def run(self, original, previous):
         self.previous = previous
@@ -566,13 +667,7 @@ class Player(MiniEmu):
         self.wr(self.cells, original.mask)
         self.wr(self.pixels, b"\xa5\x5a" * 600000)
         self.wr(self.vec, original.queue_bytes)
-        sp = self.STACK_BASE + self.STACK_SIZE - 0x2008
-        self.wq(sp, self.RET_SENTINEL)
-        self.uc.reg_write(SP, sp)
-        self.uc.reg_write(DI, self.scene)
-        self.uc.reg_write(X0, int.from_bytes(struct.pack("<d", 0.016), "little"))
-        self.uc.emu_start(self.process, self.RET_SENTINEL, count=3000000)
-        check(self.uc.reg_read(IP) == self.RET_SENTINEL)
+        self.process_once()
         check(len(self.overview_calls) == 1, ("overview count", self.overview_calls))
         pc, ret = self.overview_calls[0]
         print(f"player: flip={int(self.flip)} overview entry={pc:#x} return={ret:#x}")
@@ -598,7 +693,7 @@ class Player(MiniEmu):
         else:
             check(self.seen == original.seen, ("not consuming the original vector in place", self.seen))
             check(self.ops == original.ops, ("access order", self.ops))
-            if self.by_value:
+            if self.by_value or self.inline_update:
                 check(self.clones == [0, *range(len(RECTS))], self.clones)
                 print("player: Control cloned once for the queue and once per rectangle")
             else:
@@ -705,16 +800,26 @@ class Player(MiniEmu):
         self.install(image, "::Image>::create_from_data")
         self.install(texture, "::ImageTexture>::create_from_image::<")
         self.install(sprite, "::construct_engine_object::<", "::Sprite2D>")
-        self.install(set_texture, "::Sprite2D>::set_texture::<", "::ImageTexture>")
+        self.install(set_texture, *SET_TEXTURE)
         self.install(convert, *SPRITE_ARG)
         self.install(child, "::Node>::add_child_full")
-        # Called once after both warm traces, directly at update rather than process.
+        # An inlined drawer needs the surrounding one-item frame.
         self.cold_mode = True
         self.seen, self.clones = [], []
-        args = (1, 2) if self.by_value else (parent,)
-        self.call(self.update_fn, (self.scene, *args, self.client, self.vec, 0))
-        check(self.clones == ([0] if self.by_value else []), self.clones)
-        check(self.ops == ["lookup"] + expected_ops, self.ops)
+        ops = ["lookup"] + expected_ops
+        if self.inline_update:
+            self.flip, self.overview_calls = False, []
+            self.process_once()
+            check(len(self.overview_calls) == 1 and self.clones == [0, 0, 0], self.clones)
+            check(self.rq(self.owner) == 8 and not self.rq(self.owner + 16))
+            check(self.rd(self.scene + 80, 24) == struct.pack("<3Q", 8, self.vec, 0))
+            check(self.rd(self.vec, 16) == struct.pack("<4i", *FULL))
+            ops = ["backend=1"] + ops + ["len=0", "backend=0"]
+        else:
+            args = (1, 2) if self.by_value else (parent,)
+            self.call(self.update_fn, (self.scene, *args, self.client, self.vec, 0))
+            check(self.clones == ([0] if self.by_value else []), self.clones)
+        check(self.ops == ops, self.ops)
         check(
             self.rq(self.manager) == 2 and self.rq(self.arc) == 1 and self.rq(self.container + 16) == 0
         )
@@ -750,7 +855,10 @@ def main():
             for original in originals:
                 m.run(original, previous)
             if not previous:
-                check(m.by_value == (path == args.player), ("Control argument", path, m.by_value))
+                if m.inline_update:
+                    check(path == args.player, "borrowed control requires a standalone update")
+                else:
+                    check(m.by_value == (path == args.player), ("Control argument", path, m.by_value))
                 m.cold_start(path, first)
 
 

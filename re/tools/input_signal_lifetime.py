@@ -405,7 +405,7 @@ class Player(PlayerRoom):
         self.text = self.variants[self.rq(u.reg_read(SI))]
         self.log("set", self.text)
 
-    def remote_event(self, key, **kwargs):
+    def remote_event(self, key, *, drain=True, **kwargs):
         raw = json.dumps({key: kwargs}, ensure_ascii=False).encode()
         p = self.alloc(len(raw))
         self.wr(p, raw)
@@ -413,7 +413,8 @@ class Player(PlayerRoom):
         self.invoke(self.decode, msg, p, len(raw))
         check(0 <= self.rq(msg) - HIGH < 74, key)
         self.invoke(self.remote, msg, self.client, self.modules)
-        self.invoke(self.pump, self.handler)
+        if drain:
+            self.invoke(self.pump, self.handler)
 
     def start(self, local):
         self.remote_event("NewConnection", connection_id=18)

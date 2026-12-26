@@ -30,7 +30,8 @@ use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
-use gw2_rebuild::graphwar_setup_control::{
+include!("support/setup_screen.rs");
+use setup_model::{
     ChatButtonSlot, ChatIconState, ChatMessageEntry, EntryButtonKind, PlayerGraphicsNames,
     SetupBoundNodes, SetupButtonCallback, SetupButtonTarget, SetupControlCore, SetupControlHost,
     SetupModeButton, SetupOptions, SetupSignalSource, Team, EMPTY_RANK_FALLBACK_ICON_PATH,

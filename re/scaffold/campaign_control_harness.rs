@@ -99,17 +99,18 @@ impl<N: CampaignLevelNodes> CampaignControlHarness<N> {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
-impl crate::graphwar_root_node::GraphwarRootNode {
+impl CampaignControlHarness {
     pub fn check_save_level_with<N: CampaignLevelNodes>(
         state: &crate::graphwar_root_node::RootControlState,
         backend: &std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>,
         campaign: Option<&std::cell::RefCell<CampaignControlHarness<N>>>,
         file: &mut impl CampaignFileAccess,
     ) {
-        let Some(level) =
-            Self::completed_level(&state.selected_level, state.previous_game_state, backend)
-        else {
+        let Some(level) = crate::graphwar_root_node::GraphwarRootNode::completed_level(
+            &state.selected_level,
+            state.previous_game_state,
+            backend,
+        ) else {
             return;
         };
         if let Some(control) = campaign {

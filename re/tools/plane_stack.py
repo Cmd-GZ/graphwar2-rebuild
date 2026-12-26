@@ -101,18 +101,23 @@ class Trace:
         check([self.vm.rq(m + 16) for m in self.vm.managers] == [1, 1, 1, 1, 0])
 
     def rect(self, u):
-        self.event("rect")
         m = self.vm
         ptr = self.queue + self.i * 16
-        check(u.reg_read(DI) == m.scene and self.guard is None)
-        check(m.rq(m.scene + 96) == 2)
         regs = [u.reg_read(r) for r in (SI, DX, CX, R8, R9)]
         if self.native or regs[3] == ptr:
             parent1, parent2, client, rect, mirror = regs
         else:
             parent, client, rect, mirror, _ = regs
             parent1, parent2 = struct.unpack("<QQ", m.rd(parent, 16))
-        check((parent1, parent2, client, rect) == (1, 2, m.owner + 0x1f8, ptr), regs)
+        self.check_rect(u.reg_read(DI), parent1, parent2, client, rect, mirror)
+
+    def check_rect(self, drawer, parent1, parent2, client, rect, mirror):
+        self.event("rect")
+        m = self.vm
+        check(drawer == m.scene and self.guard is None)
+        check(m.rq(m.scene + 96) == 2)
+        args = parent1, parent2, client, rect
+        check(args == (1, 2, m.owner + 0x1f8, self.queue + self.i * 16), args)
         self.outputs.append((rect - self.queue, mirror & 1))
         self.i += 1
 
@@ -139,6 +144,76 @@ def original():
     def execute(drawing):
         m.invoke(0x4b5df0 if drawing else 0x4b83f0, m.scene)
     return t, execute
+
+
+def inline_layout(m, process, end):
+    """Find the inlined drawer boundary, iterator step and live argument locations."""
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+    from capstone.x86_const import X86_OP_MEM, X86_REG_RSP
+    from unicorn import x86_const
+
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    md.detail = True
+    code = list(md.disasm(m.rd(process, end - process), process))
+    text = [f"{ins.mnemonic} {ins.op_str}" for ins in code]
+
+    def find(*prefix):
+        hits = [i for i in range(len(code) - len(prefix) + 1)
+                if all(text[i + j].startswith(p) for j, p in enumerate(prefix))]
+        check(len(hits) == 1, ("inline update", prefix, hits))
+        return hits[0]
+
+    def slot(i, operand):
+        op = code[i].operands[operand]
+        mem = op.mem
+        check(op.type == X86_OP_MEM and mem.base == X86_REG_RSP and not mem.index, text[i])
+        return mem.disp
+
+    # The loop cursor also supplies all four coordinates in the warm path.
+    step = find("mov rax, qword ptr [rsp", "add rax, 0x10", "mov qword ptr [rsp",
+                "cmp rax, qword ptr [rsp", "je ")
+    coords = find("mov rcx, qword ptr [rsp", "mov eax, dword ptr [rcx]",
+                  "mov edi, dword ptr [rcx + 4]")
+    cursor = slot(coords, 1)
+    check(cursor == slot(step, 1) == slot(step + 2, 0))
+
+    # The parent stored just before texture/sprite tests feeds get_size.
+    tag = find("cmp byte ptr [r", "je ", "cmp byte ptr [r", "je ", "mov edx, 0xa", "lea rdi, [rsp")
+    base = code[tag].reg_name(code[tag].operands[0].mem.base)
+    check(text[tag] == f"cmp byte ptr [{base}], 0"
+          and text[tag + 2] == f"cmp byte ptr [{base} + 0x18], 0")
+    drawer = getattr(x86_const, "UC_X86_REG_" + base.upper())
+    parent = slot(tag + 5, 1)
+    check(slot(tag - 2, 0) == parent and slot(tag - 1, 0) == parent + 8)
+
+    # Read the scale selector and the Rc base used to access client.modules.
+    flip = find("cmp byte ptr [rsp", "jne ", "movss dword ptr [rsp")
+    check(text[flip].endswith("], 0"))
+    owners = [i - 1 for i, op in enumerate(text) if op == "mov rbx, qword ptr [rax + 0x238]"]
+    check(len(owners) == 2 and all(text[i].startswith("mov rax, qword ptr [rsp") for i in owners))
+    warm, cold = owners
+    check(step < tag < flip < warm < coords < cold)
+    check(code[tag + 3].operands[0].imm == code[warm].address and slot(warm, 1) == slot(cold, 1))
+    return code[tag].address, code[step].address, drawer, parent, slot(warm, 1), cursor, slot(flip, 0)
+
+
+def inline_update(t, process, end):
+    """Trap the texture test and resume at the real iterator increment."""
+    from unicorn import UC_HOOK_CODE
+
+    m = t.vm
+    entry, step, drawer, parent, backend, cursor, mirror = inline_layout(m, process, end)
+
+    def enter(u, pc, size, data):
+        sp = u.reg_read(SP)
+        flip = m.rd(sp + mirror, 1)[0]
+        check(flip in (0, 1))
+        t.check_rect(u.reg_read(drawer), m.rq(sp + parent), m.rq(sp + parent + 8),
+                     m.rq(sp + backend) + 0x1f8, m.rq(sp + cursor), flip)
+        u.reg_write(IP, step)
+
+    print(f"inline update {entry:#x} -> {step:#x}")
+    m.uc.hook_add(UC_HOOK_CODE, enter, begin=entry, end=entry)
 
 
 def player(path):
@@ -202,7 +277,6 @@ def player(path):
         (("::CanvasItem>::queue_redraw",), lambda u: t.event("redraw", 0)),
         (("::FunctionDrawer>::update_transform",), t.lines),
         (("::FunctionDrawer>::draw",), t.comets),
-        (("::ObstacleDrawer>::update",), t.rect),
         (("::GraphwarTickHandler>::get_fractional_tick",), lambda u: 0),
         (("::GraphwarFunctionManager>::get_active_functions_on_tick",),
          lambda u: m.wr(u.reg_read(DI), words(0, 4, 0))),
@@ -210,6 +284,11 @@ def player(path):
         (("::BorrowState>::decrement_mut",), lambda u: m.wr(u.reg_read(DI), b"\xff" * 4)),
     ]:
         m.hooks[one(*parts)] = f
+    update = "::ObstacleDrawer>::update"
+    if locate(update):
+        m.hooks[one(update)] = t.rect
+    else:
+        inline_update(t, process, min(pc for pc, _ in symbols if pc > process))
     for a in locate("::Control>>::check_rtti"):
         m.hooks[a] = t.check_rtti
     for a in locate("::Control>>::cast::<", p + ">"):

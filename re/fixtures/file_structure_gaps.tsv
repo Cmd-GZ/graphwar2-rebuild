@@ -1,9 +1,9 @@
 # file_structure_gaps.tsv —— 由 re/tools/file_structure.py build 生成，**不要手改**
 # 重算：.reference/venv/bin/python re/tools/file_structure.py build
 # 用途：给后续「找回未归属函数」任务的输入 —— 这些行号区间里**疑似还有原版函数**
-# 形态：G1        = 相邻两锚之间无锚空白 ≥ τ_eff（τ_eff=417，plan §4）——**主口径**
+# 形态：G1        = 相邻两锚之间无锚空白 ≥ τ_eff（τ_eff=302，plan §4）——**主口径**
 #       G1(灵敏度 τ=N) = 未达 τ_eff，但按 plan §4 预注册的灵敏度档 τ∈{100,200,400} 会命中；
-#                      **只作参考，不进主数字**（本轮 τ_eff=417）
+#                      **只作参考，不进主数字**（本轮 τ_eff=302）
 #       G2        = 相邻锚点区间交叠，不能仅按行号定序（plan §4、§9.4）
 #       G3        = 同一 (文件,行) 被 ≥2 个可定序位点引用，内联或共享位置待核（plan §4、§9.4）
 #       G4        = 同锚组里有 ≥3 个 funcstart（宏展开/泛型单态化/共享位点 ⇒ 我们分辨不出这些函数；
@@ -71,8 +71,8 @@ src/graphwar_plane.rs	交叠：A.hi=292 / B.lo=174	0x4b5df0(lo=84,hi=292,锚点=
 src/graphwar_plane.rs	68..68	同锚组 4 个 funcstart：0x4b2260,0x4b23e0,0x4bc6b0,0x4bcab0	3	宏展开 / 泛型单态化 / 多个函数共享同一套 Location 行：行号证据**无法**把它们分开	每个 funcstart 各自的符号名或调用者（arm64 `.symtab` / 调用图）；`re/fixtures/hybrid_names.tsv` 里的候选名只能当线索	G4
 src/graphwar_play_screen_control.rs	交叠：A.hi=105 / B.lo=79	0x3dc7f0(lo=71,hi=105,锚点=7) ↔ 0x522070(lo=79,hi=84,锚点=5)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2
 src/graphwar_player_screen_control.rs	交叠：A.hi=192 / B.lo=118	0x4f57d0(lo=113,hi=192,锚点=9) ↔ 0x4f7940(lo=118,hi=123,锚点=3)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2
+src/graphwar_root_node.rs	905..1245	0x3b00d0(lo=904,hi=904,锚点=1,实例=1) ↔ 0x3b56c0(lo=1246,hi=1246,锚点=1,实例=1)	341	线索（hyb 名，**不当结论**）：本文件有 11 个 funcstart 被预测属于它但无锚点，如 0x3a22f0, 0x3af700, 0x3af850, 0x3b5290, 0x3b5390	第三个独立来源：arm64 `.symtab` 按文件的符号条数/顺序，或另一版本二进制的 Location 行号；本轮只有行号空白	G1
 src/graphwar_root_node.rs	677..860	0x3afcf0(lo=656,hi=676,锚点=3,实例=1) ↔ 0x3b4ec0(lo=861,hi=861,锚点=1,实例=1)	184	线索（hyb 名，**不当结论**）：本文件有 11 个 funcstart 被预测属于它但无锚点，如 0x3a22f0, 0x3af700, 0x3af850, 0x3b5290, 0x3b5390	第三个独立来源：arm64 `.symtab` 按文件的符号条数/顺序，或另一版本二进制的 Location 行号；本轮只有行号空白	G1(灵敏度 τ=100)
-src/graphwar_root_node.rs	905..1245	0x3b00d0(lo=904,hi=904,锚点=1,实例=1) ↔ 0x3b56c0(lo=1246,hi=1246,锚点=1,实例=1)	341	线索（hyb 名，**不当结论**）：本文件有 11 个 funcstart 被预测属于它但无锚点，如 0x3a22f0, 0x3af700, 0x3af850, 0x3b5290, 0x3b5390	第三个独立来源：arm64 `.symtab` 按文件的符号条数/顺序，或另一版本二进制的 Location 行号；本轮只有行号空白	G1(灵敏度 τ=200)
 src/graphwar_root_node.rs	交叠：A.hi=851 / B.lo=635	0x3b0830(lo=225,hi=851,锚点=84) ↔ 0x3a5760(lo=635,hi=1445,锚点=47)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2
 src/graphwar_root_node.rs	交叠：A.hi=1445 / B.lo=656	0x3a5760(lo=635,hi=1445,锚点=47) ↔ 0x3afcf0(lo=656,hi=676,锚点=3)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2
 src/graphwar_root_node.rs	交叠：A.hi=1402 / B.lo=1319	0x3a2e10(lo=1302,hi=1402,锚点=12) ↔ 0x3a54e0(lo=1319,hi=1319,锚点=1)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2

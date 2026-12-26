@@ -16,20 +16,6 @@ pub trait ButtonRows<T> {
     fn append_row(&mut self, button: T);
 }
 
-impl<T> ButtonRows<T> for Vec<Vec<T>> {
-    fn row_size(&self, index: usize) -> Option<usize> {
-        self.get(index).map(Vec::len)
-    }
-
-    fn push_to_row(&mut self, index: usize, button: T) {
-        self[index].push(button);
-    }
-
-    fn append_row(&mut self, button: T) {
-        self.push(vec![button]);
-    }
-}
-
 /// Tree traversal and button icon update seam shared by offline hosts and Godot.
 pub trait ButtonIconSink {
     type Node;
@@ -69,6 +55,9 @@ pub trait PlayerScreenHost: PlayerConfigFile + ButtonIconSink {
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::graphwar_player_screen_control::*;
 
+#[cfg(not(feature = "player-build"))]
+include!("../re/scaffold/player_screen_offline.rs");
+
 /// Maximum number of item buttons placed into each `HBoxContainer` row.
 pub const BUTTONS_PER_ROW: usize = 3;
 
@@ -78,35 +67,6 @@ pub enum ConfigField {
     Skin,
     Face,
     Hat,
-}
-
-impl ConfigField {
-    /// Returns the byte offset of this active appearance `String` in `GraphwarPlayerConfig`.
-    pub fn offset(self) -> u32 {
-        match self {
-            ConfigField::Skin => 0x60,
-            ConfigField::Face => 0x78,
-            ConfigField::Hat => 0x90,
-        }
-    }
-
-    /// Returns the default appearance identifier for this category.
-    pub fn default_value(self) -> &'static str {
-        match self {
-            ConfigField::Skin => "yellow",
-            ConfigField::Face => "regular_eyes",
-            ConfigField::Hat => "soldier_helmet",
-        }
-    }
-
-    /// Returns the `GraphwarPlayerConfig` setter method name for this category.
-    pub fn setter(self) -> &'static str {
-        match self {
-            ConfigField::Skin => "set_skin",
-            ConfigField::Face => "set_face",
-            ConfigField::Hat => "set_hat",
-        }
-    }
 }
 
 /// Overlay block node names toggled by `lock`, `pending`, and `unlock`.
@@ -132,12 +92,6 @@ impl BlockState {
             BlockState::Unlocked => [false, false],
         }
     }
-
-    /// Pairs each block node name in [`BLOCKS`] with its target visibility.
-    pub fn blocks(self) -> [(&'static str, bool); 2] {
-        let v = self.visibility();
-        [(BLOCKS[0], v[0]), (BLOCKS[1], v[1])]
-    }
 }
 
 /// PackedScene path instantiated for each face and hat shop button entry.
@@ -160,39 +114,6 @@ pub const ROOT_NODE: &str = "GraphwarRootNode";
 
 /// Background button node name inside face and hat entries tinted with the skin texture.
 pub const SKIN_BACKGROUND_BUTTON: &str = "SkinBackgroundButton";
-
-/// Row container class created by `insert_button_in_vbox`.
-pub const INSERT_ROW_CLASS: &str = "HBoxContainer";
-
-/// Capacity of each `HBoxContainer` row before a new row is appended.
-pub const INSERT_ROW_CAPACITY: usize = BUTTONS_PER_ROW;
-
-/// Static item lists for the three appearance containers in load order.
-pub const VBOXES: [VboxSpec; 3] = [
-    VboxSpec {
-        node: SKINS_VBOX,
-        name_len: 9,
-        items: SKIN_ITEMS,
-    },
-    VboxSpec {
-        node: FACES_VBOX,
-        name_len: 9,
-        items: FACE_ITEMS,
-    },
-    VboxSpec {
-        node: HATS_VBOX,
-        name_len: 8,
-        items: HAT_ITEMS,
-    },
-];
-
-/// Pairing of a container node name and its static cosmetic identifier list.
-#[derive(Debug, Clone, Copy)]
-pub struct VboxSpec {
-    pub node: &'static str,
-    pub name_len: usize,
-    pub items: &'static [&'static str],
-}
 
 /// All 15 selectable skin identifiers in grid order.
 pub const SKIN_ITEMS: &[&str] = &[
@@ -333,20 +254,6 @@ impl GraphwarPlayerScreenControl {
         ]
     }
 
-    /// Creates an unmounted controller for a host without a scene tree.
-    pub fn without_node(config: Rc<RefCell<GraphwarPlayerConfig>>) -> Rc<RefCell<Self>> {
-        Rc::new_cyclic(|weak| {
-            RefCell::new(Self {
-                config,
-                weak_self: weak.clone(),
-                #[cfg(feature = "gdext-bindings")]
-                node: godot::meta::GodotType::into_ffi(
-                    Option::<godot::prelude::Gd<godot::classes::Node>>::None,
-                ),
-            })
-        })
-    }
-
     #[cfg(feature = "gdext-bindings")]
     pub fn new(
         node: godot::prelude::Gd<godot::classes::Node>,
@@ -485,7 +392,7 @@ impl GraphwarPlayerScreenControl {
         let vbox = host.vbox(SKINS_VBOX).unwrap();
         for &name in SKIN_ITEMS {
             let (entry, button) = host.new_button();
-            let icon = host.texture(ConfigField::Skin, name).expect(name);
+            let icon = host.texture(ConfigField::Skin, name).unwrap();
             let weak = self.weak_self.clone();
             host.configure(
                 button,
@@ -504,11 +411,9 @@ impl GraphwarPlayerScreenControl {
     fn load_faces<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) -> usize {
         let vbox = host.vbox(FACES_VBOX).unwrap();
         for &name in FACE_ITEMS {
-            let icon = host.texture(ConfigField::Face, name).expect(name);
+            let icon = host.texture(ConfigField::Face, name).unwrap();
             let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
-            let button = host
-                .node_by_name_rec(&entry, BUTTON_CHILD)
-                .expect(BUTTON_CHILD);
+            let button = host.node_by_name_rec(&entry, BUTTON_CHILD).unwrap();
             let weak = self.weak_self.clone();
             host.configure(
                 button,
@@ -527,11 +432,9 @@ impl GraphwarPlayerScreenControl {
     fn load_hats<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) -> usize {
         let vbox = host.vbox(HATS_VBOX).unwrap();
         for &name in HAT_ITEMS {
-            let icon = host.texture(ConfigField::Hat, name).expect(name);
+            let icon = host.texture(ConfigField::Hat, name).unwrap();
             let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
-            let button = host
-                .node_by_name_rec(&entry, BUTTON_CHILD)
-                .expect(BUTTON_CHILD);
+            let button = host.node_by_name_rec(&entry, BUTTON_CHILD).unwrap();
             let weak = self.weak_self.clone();
             host.configure(
                 button,

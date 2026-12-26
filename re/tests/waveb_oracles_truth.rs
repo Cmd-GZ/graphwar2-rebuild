@@ -38,7 +38,8 @@ use gw2_rebuild::graphwar_player_screen_control::{
 use gw2_rebuild::graphwar_server_broker_handler::{
     BROKER_CONNECT_TIMEOUT_SECS, DEFAULT_BROKER_URL,
 };
-use gw2_rebuild::graphwar_setup_control::{
+include!("support/setup_screen.rs");
+use setup_model::{
     ChatButtonSlot, EntryButtonKind, PlayerGraphicsNames, SetupBoundNodes, SetupButtonCallback,
     SetupButtonTarget, SetupControlCore, SetupControlHost, SetupModeButton, SetupOptions,
     SetupSignalSource, Team, DEFERRED_FORCE_TITLE_UPDATE, READY_SIGNAL_WIRINGS,

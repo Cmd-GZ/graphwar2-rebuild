@@ -8,6 +8,8 @@
 //! 从 Mac v0 符号取得方法类型参数，重新执行 Linux 各注册闭包确定类型归属。
 //! 下面的 Rust 行为测试不独立证明源码声明。
 
+include!("support/play_screen.rs");
+
 #[path = "support/weak_caller_layout.rs"]
 mod layout;
 use layout::*;
@@ -17,7 +19,7 @@ use std::rc::{Rc, Weak};
 
 #[path = "support/lobby.rs"]
 mod lobby;
-use gw2_rebuild::graphwar_play_screen_control::PlayScreenState;
+use crate::play_model::PlayScreenState;
 use gw2_rebuild::weak_caller::WeakCaller;
 use serde_json::{json, Value};
 

@@ -7,12 +7,14 @@
 //! - `PlayerShowcase`
 //!
 //! Verifies two properties without faking padding:
-//! 1. Zero parasitic diagnostic bloat: every struct has IDENTICAL `size_of`,
+//! 1. Zero parasitic diagnostic bloat: each live struct has identical `size_of`,
 //!    `align_of`, and field list in default builds and `--features player-build`,
 //!    with zero `#[cfg(not(feature = "player-build"))]` struct fields.
 //! 2. Honest layout comparison against original Linux x86-64 and Android arm64
 //!    2.0.60 disassembly (`GdCell<T>` allocation minus 0x30 header for `GodotClass`
 //!    types; `RcBox<RefCell<T>>` allocation minus 0x18 header for `GraphwarPlayScreenControl`).
+
+include!("support/play_screen.rs");
 
 use std::mem::{align_of, offset_of, size_of};
 
@@ -214,8 +216,8 @@ fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
             15, // seven handles, texture loader, weak self, refresh tick and five state bytes
         ),
         (
-            "src/graphwar_play_screen_control.rs",
-            include_str!("../../src/graphwar_play_screen_control.rs"),
+            "re/scaffold/play_screen_model.rs",
+            include_str!("../scaffold/play_screen_model.rs"),
             "PlayScreenState",
             7, // weak_self, refresh_tick, view_functions, show_names, 2 dirty flags, last_game_state
         ),
@@ -409,10 +411,10 @@ fn root_control_state_field_offsets_and_size_are_build_invariant() {
 
 #[test]
 fn play_screen_control_pure_state_layout_is_build_invariant() {
-    use gw2_rebuild::graphwar_play_screen_control::PlayScreenState;
+    use crate::play_model::PlayScreenState;
 
     // Pure-Rust state machine (7 fields: Weak<RefCell<Self>> + Option<u32> + 4 bools + u8).
-    // Identical across default, gdext-bindings, and player-build.
+    // Player tests compile the model in the test crate only.
     // Honest binary comparison: original Linux/arm64 `GraphwarPlayScreenControl` is 144 B (`0x90`,
     // `RcBox` 168 B `0xa8`) because it stores `texture_loader` and 7 `Gd<Node>` handles inline
     // alongside these 7 state fields; `GraphwarPlayScreenControl` matches that exact 144 B release
@@ -469,7 +471,7 @@ mod gdext_layout_truth {
     use gw2_rebuild::graphwar_lan_vbox::GraphwarLanVBox;
     use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
     use gw2_rebuild::graphwar_plane::GraphwarPlane;
-    use gw2_rebuild::graphwar_play_screen_control::PlayScreenState;
+    use crate::play_model::PlayScreenState;
     use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
     use gw2_rebuild::graphwar_root_node::{GraphwarRootNode, RootControlState};
     use gw2_rebuild::graphwar_setup_control::GraphwarSetupControl;

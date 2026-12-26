@@ -5,7 +5,22 @@
 //!
 //! 地址口径：本文件用 **ELF 虚地址**（`objdump` 口径）；Ghidra = 该值 + `0x100000`。
 
+#[cfg(not(feature = "player-build"))]
 use gw2_rebuild::graphwar_function_input as fi;
+
+#[cfg(feature = "player-build")]
+#[allow(dead_code)]
+#[path = "../scaffold/re_meta/graphwar_function_input.rs"]
+mod input_meta;
+
+#[cfg(feature = "player-build")]
+#[allow(dead_code)]
+mod fi {
+    pub use super::input_meta::*;
+    pub use gw2_rebuild::graphwar_function_input::*;
+
+    include!("../scaffold/graphwar_function_input_buffer.rs");
+}
 
 /// 判据 1：`fixtures/name_to_addr.tsv` 的 7 个"唯一锚"逐条复核。
 ///
