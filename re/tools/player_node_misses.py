@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Compare required PlayerScreen lookups in Linux 2.0.60 and an optimized player.
+
+Start at the caller's node-name load, supply only the receiver at the call,
+and stop at panic_fmt or the optional ChatPopUp store. Use the existing
+synthetic seven-node Godot tree. No real engine, unwinder or full callbacks.
+"""
+
+import argparse
+import struct
+from pathlib import Path
+from typing import NamedTuple
+
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from graphwar_nodes_oracle import Oracle
+from linux_oracle import REF_DIR, SHA256, emu
+from player_machine import CX, DI, DX, R8, SI, SP
+from replay_owner import PlayerTree, eq, words
+from unicorn.x86_const import UC_X86_REG_RBX as BX
+
+# Only the SHA-256-pinned original has fixed code addresses.
+WRAPPERS = {"VBoxContainer": 0x3AAFA0, "Control": 0x3AB190, "GraphwarRootNode": 0x3AB590}
+BLOCKS = ("SkinBlock", "PendingBlock")
+METHODS = {
+    "load_items": (0x4F57D0, "VBoxContainer", ("SkinsVbox", "FacesVbox", "HatsVbox")),
+    "skin_button_pressed": (0x4F7940, "GraphwarRootNode", ("GraphwarRootNode",)),
+    "update_buttons_background": (0x4F8050, "VBoxContainer", ("FacesVbox", "HatsVbox")),
+    "lock": (0x4F8850, "Control", BLOCKS),
+    "unlock": (0x4F8990, "Control", BLOCKS),
+    "pending": (0x4F8AD0, "Control", BLOCKS),
+    "ready": (0x4CF670, "Control", ("ChatPopUp",)),
+}
+UNWRAP = b"called `Option::unwrap()` on a `None` value"
+
+
+class Done(Exception):
+    pass
+
+
+class Site(NamedTuple):
+    start: int
+    call: int
+    helper: str | None
+    after: int
+    stop: int | None
+
+
+class Original(Oracle):
+    watch = Oracle.trace
+    stack = emu.STACK + emu.STACK_SZ - 0x2000
+
+    def __init__(self):
+        super().__init__()
+        assert self.data == (REF_DIR / "game/libgraphwarrust.so").read_bytes()
+        print("Linux reference", SHA256)
+        owner, _ = self.ctx.fde_extent(0x3C30C1)
+        eq([ops[j][:2] for ops, j in calls(self, owner, 0x3C2530)], [(0x3C30C1, 6)])
+        self.unwrap = self.rq(0x9BA870)
+        del self.hook_funcs[self.unwrap]  # Run unwrap_failed through panic_fmt.
+        self.wrappers = WRAPPERS
+        self.fmt = self.rq(0x9BA698)
+
+    def enter(self, pc):
+        self.invoke_sparse(pc, stack=self.stack)
+
+
+class Player(PlayerTree):
+    def __init__(self, path):
+        super().__init__(path)
+        self.stack = self.STACK_BASE + self.STACK_SIZE - 0x2000
+        self.unwrap = self.one("core::option::unwrap_failed")
+        del self.hooks[self.unwrap]
+        self.fmt = self.one("core::panicking::panic_fmt")
+        self.hook("::Node>::get_tree", lambda u: Oracle.get_tree(self, u))
+        self.hook("::SceneTree>::get_root", lambda u: Oracle.get_root(self, u))
+        self.hook(self.find("::Window>>::owned_cast::<", "::Node>"), self.window)
+        for pc, name in self.symbols:
+            if name.endswith("::SceneTree>>::check_rtti"):
+                self.hook(pc, self.check_node)
+        self.wrappers = {
+            ty: self.find("::GraphwarNodes>::get_node_by_name::<", f"::{ty}>") for ty in WRAPPERS
+        }
+
+    def window(self, u):
+        eq((u.reg_read(SI), u.reg_read(DX)), (1, 1001))
+        self.wr(u.reg_read(DI), words(0, 1, 1001))
+        return u.reg_read(DI)
+
+    def find(self, part, suffix):
+        (addr,) = {a for a, n in self.symbols if part in n and n.endswith(suffix)}
+        return addr
+
+    def method(self, name):
+        if name == "ready":
+            return self.find("::GraphwarSetupControl as ", "::IControl>::ready")
+        if name == "skin_button_pressed":
+            return self.find("::PlayerScreenHost>::SKIN_PRESSED::", ">::call_once")
+        return self.find(f"::GraphwarPlayerScreenControl>::{name}::<", "::GodotPlayerScreenHost>")
+
+    def enter(self, pc):
+        self.uc.reg_write(SP, self.stack)
+        self.uc.emu_start(pc, self.RET_SENTINEL, count=50000)
+
+
+def calls(m, owner, target):
+    """Restrict the search to one method, resolving rel32 and relocated GOT calls."""
+    if isinstance(m, Original):
+        _, end = m.ctx.fde_extent(owner)
+    else:
+        end = min(p for p, _ in m.symbols if p > owner)
+    ops = list(Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(m.rd(owner, end - owner), owner))
+    for j, (pc, size, op, arg) in enumerate(ops):
+        if op != "call":
+            continue
+        raw = m.rd(pc, size)
+        if raw.startswith(b"\xe8"):
+            dest = int(arg, 16)
+        elif raw.startswith(b"\xff\x15"):
+            dest = m.rq(pc + size + struct.unpack("<i", raw[2:])[0])
+        else:
+            continue
+        if dest == target:
+            yield ops, j
+
+
+def sites(m):
+    for name, (owner, ty, queries) in METHODS.items():
+        target = m.wrappers[ty]
+        helper = inner_return = None
+        if isinstance(m, Player):
+            owner = m.method(name)
+            helper = {"VBoxContainer": "vbox", "GraphwarRootNode": "root_loader"}.get(ty)
+            if helper:
+                outer = m.pick(f"::PlayerScreenHost>::{helper}")
+                ((inner, i),) = calls(m, outer, target)
+                inner_return = inner[i + 1][0]
+                target = outer
+        found = []
+        for ops, j in calls(m, owner, target):
+            # Run the literal load and argument moves, including saved expect() arguments.
+            k = next(
+                k for k in range(j - 1, -1, -1)
+                if ops[k][2] == "lea" and "[rip " in ops[k][3]
+            )
+            setup = ops[k:j]
+            if any(x[2:] == ("xor", "esi, esi") for x in setup):
+                continue  # Duplicate branch for a null receiver.
+            assert all(x[2] in ("mov", "lea") for x in setup), setup
+            stop = None
+            if name == "ready":
+                stop = next(a for a, _, op, _ in ops[j + 1:] if op == "call")
+            found.append(Site(ops[k][0], ops[j][0], helper, inner_return or ops[j + 1][0], stop))
+        eq(len(found), len(queries))
+        for query, site in zip(queries, found):
+            yield (name, query, ty), site
+
+
+class Lookup:
+    def __init__(self, path):
+        self.m = m = Player(path) if path else Original()
+        m.no_root = False
+        m.watch(m.unwrap, self.failure)
+        if path:
+            m.watch(m.one("core::option::expect_failed"), self.failure)
+        m.hook(m.fmt, self.panic)
+        self.host = m.alloc(0x200)
+        self.sites = dict(sites(m))
+        for ty, pc in m.wrappers.items():
+            m.watch(pc, lambda u, _, *args, ty=ty: self.begin(u, ty))
+        for pc in {site.call for site in self.sites.values()}:
+            m.watch(pc, self.receiver)
+        for pc in {site.after for site in self.sites.values()}:
+            m.watch(pc, self.returned)
+        for pc in {site.stop for site in self.sites.values()} - {None}:
+            m.watch(pc, self.stored)
+
+    def receiver(self, u, pc, *_):
+        eq(pc, self.site.call)
+        if self.site.helper:
+            host = u.reg_read(DI) if self.site.helper == "root_loader" else self.host
+            self.m.wr(host + 0x18, words(6, 1006))
+            u.reg_write(DI if self.site.helper == "root_loader" else SI, host)
+        else:
+            u.reg_write(SI, 6)
+            u.reg_write(DX, 1006)
+
+    def begin(self, u, ty):
+        m = self.m
+        eq((ty, u.reg_read(SI), u.reg_read(DX)), (self.ty, 6, 1006))
+        eq(m.rd(u.reg_read(CX), u.reg_read(R8)), self.query.encode())
+        eq(m.rq(u.reg_read(SP)), self.site.after)
+        eq(self.out, None)
+        self.out = u.reg_read(DI)
+        self.before = m.rd(self.out, 32)
+
+    def returned(self, u, pc, *_):
+        eq(pc, self.site.after)
+        self.raw = self.m.rd(self.out, 8)
+        eq(self.raw, words(0))
+        eq(self.m.rd(self.out + 8, 24), self.before[8:])
+
+    def stored(self, u, pc, *_):
+        eq(self.query, "ChatPopUp")
+        eq(self.m.rq(self.host + 0xF8), 0)
+        raise Done("stored", b"", "-")
+
+    def failure(self, u, pc, *_):
+        eq(self.pending, None)
+        self.pending = u.reg_read(DI if pc == self.m.unwrap else DX), pc == self.m.unwrap
+
+    def panic(self, u):
+        # Rust fmt::Arguments stores either a literal length tag or an argument list.
+        m = self.m
+        data, args, loc = (u.reg_read(r) for r in (DI, SI, DX))
+        eq(self.pending, (loc, bool(args & 1)))
+        eq(m.rd(m.rq(loc), m.rq(loc + 8)), b"src/graphwar_player_screen_control.rs")
+        position = f"{m.u32(loc + 16)}:{m.u32(loc + 20)}"
+        if args & 1:
+            raise Done("unwrap", m.rd(data, args >> 1), position)
+        eq(m.rd(data, 2), b"\xc0\x00")
+        s = m.rq(args)
+        raise Done("expect", m.rd(m.rq(s), m.rq(s + 8)), position)
+
+    def run(self, key, wrong_class):
+        m = self.m
+        _, self.query, self.ty = key
+        self.site = self.sites[key]
+        self.out = self.raw = self.pending = None
+        m.visits, m.casts, m.entries, m.log = [], [], [], []
+        other = self.query[:-1] + "!"
+        m.names = {i: self.query if wrong_class and i in (2, 3, 7) else other for i in range(1, 8)}
+        m.compatible = set() if wrong_class else {2, 3, 7}
+        m.wr(m.stack - 0x1000, b"\xaa" * 0x2000)
+        m.wr(self.host, b"\xcc" * 0x200)
+        m.uc.reg_write(BX, self.host)
+        try:
+            m.enter(self.site.start)
+        except Done as exc:
+            result = exc.args
+        else:
+            raise AssertionError((key, hex(self.site.call), "no panic or optional store"))
+        eq(m.visits, [2, 4, 7, 3, 5, 6])
+        eq(m.casts, [[i, self.ty] for i in (2, 7, 3)] if wrong_class else [])
+        eq(self.raw, words(0))
+        if isinstance(m, Player):
+            eq(m.blocks, {})
+        return result
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--player", type=Path, required=True, help="unstripped optimized Linux gdext build")
+    ap.add_argument("--check", action="store_true", required=True)
+    ap.add_argument("--previous", action="store_true", help="require the pre-fix named expect diagnostics")
+    args = ap.parse_args()
+    if not __debug__:
+        ap.error("run without -O to retain oracle assertions")
+    linux, player = Lookup(None), Lookup(args.player)
+    eq(linux.sites.keys(), player.sites.keys())
+    locations = set(), set()
+    for key in linux.sites:
+        name, query, _ = key
+        missing = None
+        for wrong_class in (False, True):
+            a, b = linux.run(key, wrong_class), player.run(key, wrong_class)
+            eq(a[:2], ("stored", b"") if name == "ready" else ("unwrap", UNWRAP))
+            wanted = ("expect", query.encode()) if args.previous and name != "ready" else a[:2]
+            eq(b[:2], wanted)
+            if name != "ready":
+                locations[0].add(a[2])
+                locations[1].add(b[2])
+            if wrong_class:
+                eq((a[2], b[2]), missing)
+            else:
+                missing = a[2], b[2]
+        print(name, query, hex(linux.site.call), a[0], a[2], hex(player.site.call), b[0], b[2])
+    eq(tuple(map(len, locations)), (12, 8 if args.previous else 12))
+    print("12 required + 1 optional, wrong name and wrong class, 26 paired None tags")
+
+
+if __name__ == "__main__":
+    main()

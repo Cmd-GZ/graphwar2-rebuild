@@ -397,7 +397,7 @@ impl GraphwarPlayerScreenControl {
     /// Updates the player's selected skin and refreshes all face and hat button backgrounds.
     pub fn skin_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
         self.config.borrow_mut().set_skin(value, host);
-        host.root_loader(ROOT_NODE).expect(ROOT_NODE);
+        host.root_loader(ROOT_NODE).unwrap();
         self.update_buttons_background(host, value);
     }
 
@@ -420,25 +420,25 @@ impl GraphwarPlayerScreenControl {
         let Some(tex) = host.texture(ConfigField::Skin, skin) else {
             return false;
         };
-        for name in [FACES_VBOX, HATS_VBOX] {
-            let vbox = host.vbox(name).expect(name);
-            Self::update_buttons_background_in_vbox(host, vbox, &tex);
-        }
+        let faces = host.vbox(FACES_VBOX).unwrap();
+        Self::update_buttons_background_in_vbox(host, faces, &tex);
+        let hats = host.vbox(HATS_VBOX).unwrap();
+        Self::update_buttons_background_in_vbox(host, hats, &tex);
         true
     }
 
     /// Shows `SkinBlock` and hides `PendingBlock`.
     pub fn lock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
-        for (block, visible) in BlockState::Locked.blocks() {
-            host.set_block_visible(block, visible).expect(block);
-        }
+        let [skin, pending] = BlockState::Locked.visibility();
+        host.set_block_visible(BLOCKS[0], skin).unwrap();
+        host.set_block_visible(BLOCKS[1], pending).unwrap();
     }
 
     /// Hides `SkinBlock` and shows `PendingBlock`.
     pub fn pending<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
-        for (block, visible) in BlockState::Pending.blocks() {
-            host.set_block_visible(block, visible).expect(block);
-        }
+        let [skin, pending] = BlockState::Pending.visibility();
+        host.set_block_visible(BLOCKS[0], skin).unwrap();
+        host.set_block_visible(BLOCKS[1], pending).unwrap();
     }
 
     /// Places `button` into the first row with fewer than [`BUTTONS_PER_ROW`] children,
@@ -476,14 +476,14 @@ impl GraphwarPlayerScreenControl {
 
     /// Hides both `SkinBlock` and `PendingBlock`.
     pub fn unlock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
-        for (block, visible) in BlockState::Unlocked.blocks() {
-            host.set_block_visible(block, visible).expect(block);
-        }
+        let [skin, pending] = BlockState::Unlocked.visibility();
+        host.set_block_visible(BLOCKS[0], skin).unwrap();
+        host.set_block_visible(BLOCKS[1], pending).unwrap();
     }
 
     /// Allocates bare buttons for all skins in [`SKIN_ITEMS`] and wires their press callbacks.
     fn load_skins<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) -> usize {
-        let vbox = host.vbox(SKINS_VBOX).expect(SKINS_VBOX);
+        let vbox = host.vbox(SKINS_VBOX).unwrap();
         for &name in SKIN_ITEMS {
             let (entry, button) = host.new_button();
             let icon = host.texture(ConfigField::Skin, name).expect(name);
@@ -503,7 +503,7 @@ impl GraphwarPlayerScreenControl {
 
     /// Instantiates shop entries for all faces in [`FACE_ITEMS`] and wires their press callbacks.
     fn load_faces<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) -> usize {
-        let vbox = host.vbox(FACES_VBOX).expect(FACES_VBOX);
+        let vbox = host.vbox(FACES_VBOX).unwrap();
         for &name in FACE_ITEMS {
             let icon = host.texture(ConfigField::Face, name).expect(name);
             let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
@@ -526,7 +526,7 @@ impl GraphwarPlayerScreenControl {
 
     /// Instantiates shop entries for all hats in [`HAT_ITEMS`] and wires their press callbacks.
     fn load_hats<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) -> usize {
-        let vbox = host.vbox(HATS_VBOX).expect(HATS_VBOX);
+        let vbox = host.vbox(HATS_VBOX).unwrap();
         for &name in HAT_ITEMS {
             let icon = host.texture(ConfigField::Hat, name).expect(name);
             let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);

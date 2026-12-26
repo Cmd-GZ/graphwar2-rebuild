@@ -188,12 +188,12 @@ impl GraphwarPlane {
         let count = self.partial_updates.len();
         let manager = self.obstacle_manager();
         let flip = self.diag_get_mirror_x();
-        let mut parent = self.to_gd().upcast::<Control>();
+        let parent = self.to_gd().upcast::<Control>();
         let updated = gp::flush_obstacle_updates(
             &mut self.partial_updates,
             || Some((manager?, flip)),
             |manager, rect, flip| {
-                let ok = self.obstacle_drawer.update_with(&mut parent, rect, flip, || manager.clone());
+                let ok = self.obstacle_drawer.update_with(&parent, rect, flip, || manager.clone());
                 crate::_scaffold::plane_probes::record_upload(key, ok);
             },
         );
@@ -272,7 +272,7 @@ impl GraphwarPlane {
         let backend = self.live_backend();
         let borrowed = backend.as_ref().map(|b| b.borrow());
         if let Some(client) = borrowed.as_ref().and_then(|b| b.client.as_ref()) {
-            self.feed_functions_from(client, None) as i64
+            self.feed_functions_from(client, false) as i64
         } else {
             let added = self.diag_feed_probe_functions();
             self.diag_add_function_points(added as i64);

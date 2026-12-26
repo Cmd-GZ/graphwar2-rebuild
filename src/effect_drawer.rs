@@ -207,14 +207,16 @@ pub enum Primitive {
 #[cfg(feature = "gdext-bindings")]
 use {
     crate::effect_drawer::runtime::{Clock, Groups, Obstacles},
-    crate::graphwar_backend::GraphwarBackend,
-    godot::classes::{Control, IControl},
+    crate::graphwar_root_node::GraphwarRootNode,
+    godot::classes::{Control, IControl, Node},
     godot::prelude::*,
-    std::{cell::RefCell, rc::Rc},
 };
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
-use crate::effect_drawer;
+use {
+    crate::{effect_drawer, graphwar_backend::GraphwarBackend},
+    std::{cell::RefCell, rc::Rc},
+};
 
 #[cfg(feature = "gdext-bindings")]
 fn color_of(c: Color) -> godot::builtin::Color {
@@ -274,32 +276,34 @@ impl IControl for EffectDrawer {
     fn ready(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_ready_calls();
-        let Some(backend) = self.live_backend() else {
+        let Some(root) = Self::live_root(self.base().clone().upcast()) else {
             return;
         };
+        let backend = root.bind().get_graphwar_backend();
+        let mut backend = backend.borrow_mut();
+        if let Some(client) = &backend.client {
+            Self::refresh(&mut self.obstacles, &mut self.clock, client);
+        }
         let mut info = self.to_gd();
+        backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], move |event| {
+            info.bind_mut().effect_info_event(event);
+        });
         let mut tick = self.to_gd();
-        Self::subscribe(
-            &mut self.obstacles,
-            &mut self.clock,
-            &mut backend.borrow_mut(),
-            move |event| {
-                info.bind_mut().effect_info_event(event);
-            },
-            move |_| {
-                let mut drawer = tick.bind_mut();
-                if drawer.on_tick().is_some() {
-                    #[cfg(not(feature = "player-build"))]
-                    drawer.diag_inc_actual_tick_steps();
-                }
-            },
-        );
+        backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], move |_| {
+            let mut drawer = tick.bind_mut();
+            if drawer.on_tick().is_some() {
+                #[cfg(not(feature = "player-build"))]
+                drawer.diag_inc_actual_tick_steps();
+            }
+        });
     }
 
     /// Spawns ready pending effects, prunes expired groups while unpaused, and queues a redraw.
     fn process(&mut self, delta: f64) {
         let _probe = crate::time_probe::TimeProbe::new("src/effect_drawer.rs:507", false);
-        let link = self.live_backend();
+        // Release the base guard after lookup and before binding the root.
+        let root = Self::live_root(self.base_mut().clone().upcast());
+        let link = root.as_ref().map(|root| root.bind().get_graphwar_backend());
         let backend = link.as_ref().map(|b| b.borrow());
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_process_calls();
@@ -336,21 +340,27 @@ impl IControl for EffectDrawer {
     fn draw(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_draw_calls();
-        let size = || {
-            let size = self.base().get_size();
-            (size.x, size.y)
-        };
+        let mut base = self.base_mut().clone();
+        let root = Self::live_root(base.clone().upcast());
+        let link = root.as_ref().map(|root| root.bind().get_graphwar_backend());
+        let backend = link.as_ref().map(|b| b.borrow());
+        if backend.as_ref().is_some_and(|b| b.client.is_none()) {
+            return;
+        }
+        let mut canvas = base.clone();
+        let dimensions = canvas.get_size();
+        let size = || (dimensions.x, dimensions.y);
         #[cfg(not(feature = "player-build"))]
         let (mut transform, mut circle, mut polygon, mut line) = (0i64, 0i64, 0i64, 0i64);
 
-        let mut base = self.to_gd().upcast::<Control>();
         let mut emit = |prim: Primitive| match &prim {
             Primitive::SetTransform(t) => {
                 #[cfg(not(feature = "player-build"))]
                 {
                     transform += 1;
                 }
-                base.draw_set_transform_ex(v2(t.position))
+                canvas
+                    .draw_set_transform_ex(v2(t.position))
                     .rotation(t.rotation)
                     .scale(v2(t.scale))
                     .done();
@@ -406,8 +416,7 @@ impl IControl for EffectDrawer {
             }
         };
 
-        if let Some(backend) = self.live_backend() {
-            let backend = backend.borrow();
+        if let Some(backend) = backend {
             let Some(_now) =
                 Self::draw_frame(&self.groups, backend.client.as_ref(), size, &mut emit)
             else {
@@ -441,20 +450,23 @@ impl EffectDrawer {
         Self::step_cached_groups(&mut self.groups, &self.obstacles, &self.clock)
     }
 
-    fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
+    #[track_caller]
+    fn live_root(node: Gd<Node>) -> Option<Gd<GraphwarRootNode>> {
         use crate::graphwar_nodes::GraphwarNodes;
-        use crate::graphwar_root_node::GraphwarRootNode;
 
-        let node = self.to_gd().upcast::<godot::classes::Node>();
         #[cfg(not(feature = "player-build"))]
         if !node.is_inside_tree() {
             return None;
         }
         let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
-        #[cfg(not(feature = "player-build"))]
-        let root = root?;
         #[cfg(feature = "player-build")]
-        let root = root.unwrap();
+        let root = Some(root.unwrap());
+        root
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
+        let root = Self::live_root(self.base().clone().upcast())?;
         let backend = root.bind().get_graphwar_backend();
         Some(backend)
     }
@@ -791,15 +803,14 @@ pub mod runtime {
     use std::collections::HashMap;
     use std::rc::Rc;
 
-    use super::{
-        EffectData, EffectDrawer, Vec2D, SUBSCRIBED_EVENTS, TICKS_PER_SECOND, TICK_DELTA_SECONDS,
-    };
-    use crate::graphwar_backend::GraphwarBackend;
+    use super::{EffectData, EffectDrawer, Vec2D, TICKS_PER_SECOND, TICK_DELTA_SECONDS};
     use crate::graphwar_effect_manager::GraphwarEffectManager;
     use crate::graphwar_event::{self as ge, GraphwarEvent};
     use crate::graphwar_game_client::GraphwarGameClient;
     use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_tick_handler::GraphwarTickHandler;
+    #[cfg(not(feature = "player-build"))]
+    use {super::SUBSCRIBED_EVENTS, crate::graphwar_backend::GraphwarBackend};
 
     pub(super) type Groups = HashMap<u32, EffectData>;
     pub(super) type Obstacles = Option<Rc<RefCell<GraphwarObstacleManager>>>;
@@ -809,12 +820,17 @@ pub mod runtime {
     include!("../re/scaffold/effect_runtime.rs");
 
     impl EffectDrawer {
-        fn refresh(obstacles: &mut Obstacles, clock: &mut Clock, client: &GraphwarGameClient) {
+        pub(super) fn refresh(
+            obstacles: &mut Obstacles,
+            clock: &mut Clock,
+            client: &GraphwarGameClient,
+        ) {
             *obstacles = Some(client.get_module());
             *clock = Some(client.get_module());
         }
 
         /// Caches client modules if connected and registers `effect_info_event` and `tick_event` callbacks.
+        #[cfg(not(feature = "player-build"))]
         pub(super) fn subscribe(
             obstacles: &mut Obstacles,
             clock: &mut Clock,

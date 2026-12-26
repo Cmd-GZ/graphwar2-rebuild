@@ -202,7 +202,10 @@ def cold():
     observe(m)
     for pc, name in ((0x3EE79E, "new"), (0x3EE7BA, "replace"), (0x3EE845, "image"), (0x3EEF53, "child")):
         m.trace(pc, lambda u, pc, name=name: m.ops.append(f"{name}={len(m.initial)}"))
+    control = []
+    m.trace(0x4066C0, lambda u, _: control.append(bytes(m.rd(u.reg_read(SI), u.reg_read(DX)))))
     m.full(True, False)
+    check(control == [b"clone", b"upcast_ref"], control)
     expected = "borrow=1 lock=1 lock=0 new=0 replace=0 image=512 child=512 borrow=0".split()
     check(m.ops == expected, m.ops)
     check(m.initial == b"".join(bytes((0, 255 - i)) for i in range(256)))
@@ -249,8 +252,19 @@ def case(flip, bound):
     m.queue_bytes = bytes(m.rd(m.rq(m.scene + 88), 16 * len(RECTS)))
     m.expect = bytearray(m.rd(m.pixels, 1_200_000))
     observe(m)
+    clones = []
+
+    def control(u, _):
+        if u.reg_read(DX) == 5 and m.rd(u.reg_read(SI), 5) == b"clone":
+            site = m.rq(u.reg_read(SP)) - 5
+            if site in (0x4B85C8, 0x4B8626):
+                clones.append((site, len(m.seen)))
+
+    m.trace(0x4066C0, control)
     m.xmm_set(0, 0.016)
     m.invoke_sparse(PROCESS, m.scene)
+    expected = [(0x4B85C8, 0)] + [(0x4B8626, i) for i in range(len(RECTS))]
+    check(clones == (expected if bound else []), clones)
     check(m.rd(m.scene + 80, 16) == vec and not m.rects())
     check(m.seen == OFFSETS, m.seen)
     check(m.rd(m.rq(m.scene + 88), len(m.queue_bytes)) == m.queue_bytes, "changed the queue contents")
@@ -414,12 +428,17 @@ class Player(MiniEmu):
         self.runtime = {n: a for a, n in symbols if n.startswith("__rustc::")}
         self.cold_mode = False
         self.uc.hook_add(UC_HOOK_CODE, self.enter, begin=update, end=update)
+        self.by_value = None
+        self.clones = []
+        hook(
+            lambda u: self.wr(u.reg_read(DI), struct.pack("<5Q", 0, 0, 0, 1, 2)),
+            plane + " as ",
+            "::WithBaseField>::base_mut",
+        )
         for parts in [
-            (plane + " as ", "::WithBaseField>::base_mut"),
             ("::InaccessibleGuard<", plane + "> as ", "::drop"),
             ("::CanvasItem>::queue_redraw",),
             ("::InitTracker>::assert_constructed",),
-            ("::Control>>::cast::<", plane + ">"),
             ("::RefCounted>::unreference",),
         ]:
             hook(lambda _: 0, *parts)
@@ -427,12 +446,15 @@ class Player(MiniEmu):
             pcs = [pc for pc, n in symbols if n.endswith("::" + cl + ">>::check_rtti")]
             check(pcs, cl)
             for pc in pcs:
+                self.hooks[pc] = self.control if cl == "Control" else lambda _: 0
+        # The borrowed-parent implementation obtains a Control via to_gd().upcast().
+        for pc, name in symbols:
+            if "::{closure#" in name:
+                continue
+            if "::Control>>::cast::<" in name and plane + ">" in name:
                 self.hooks[pc] = lambda _: 0
-        hook(
-            lambda u: self.wr(u.reg_read(DI), struct.pack("<3Q", 0, 1, 2)),
-            plane + ">>::owned_cast::<",
-            "::Control>",
-        )
+            if plane + ">>::owned_cast::<" in name and "::Control>" in name:
+                self.hooks[pc] = lambda u: self.wr(u.reg_read(DI), struct.pack("<3Q", 0, 1, 2))
         hook(lambda _: self.claim(self.owner), plane + ">::live_backend")
         hook(lambda _: 0x100 if self.flip else 0, "::GraphwarDrawUtil>::from_modules")
         hook(self.lookup, "::GraphwarModuleContainer>::get_module::<", "::GraphwarObstacleManager>")
@@ -449,6 +471,11 @@ class Player(MiniEmu):
             hook(fn, "<u8 as ", "::PackedElement>::" + name)
         observe(self)
 
+    def control(self, u):
+        if self.rd(u.reg_read(SI), u.reg_read(DX)) == b"clone":
+            self.clones.append(len(self.seen))
+        return 0
+
     def claim(self, ptr):
         self.wq(ptr, self.rq(ptr) + 1)
         return ptr
@@ -461,9 +488,18 @@ class Player(MiniEmu):
     def enter(self, u, *_):
         if self.cold_mode:
             return
-        ptr = u.reg_read(CX)
-        check(u.reg_read(DI) == self.scene and u.reg_read(DX) == self.client)
-        check(u.reg_read(R8) & 1 == int(self.flip))
+        check(u.reg_read(DI) == self.scene)
+        by_value = u.reg_read(CX) == self.client
+        check(self.by_value is None or self.by_value == by_value, "inconsistent update ABI")
+        self.by_value = by_value
+        if by_value:
+            check((u.reg_read(SI), u.reg_read(DX)) == (1, 2), "Control value")
+            ptr, mirror = u.reg_read(R8), u.reg_read(R9)
+        else:
+            check(u.reg_read(DX) == self.client)
+            check(self.rd(u.reg_read(SI), 16) == struct.pack("<2Q", 1, 2), "Control reference")
+            ptr, mirror = u.reg_read(CX), u.reg_read(R8)
+        check(mirror & 1 == int(self.flip))
         check(self.rq(self.scene + 96) == len(RECTS))
         check(self.rd(ptr, 16) == struct.pack("<4i", *RECTS[len(self.seen)]))
         self.seen.append(ptr - self.vec)
@@ -487,6 +523,7 @@ class Player(MiniEmu):
 
     def run(self, original, previous):
         self.previous = previous
+        self.clones.clear()
         self.ops, self.seen, self.images = [], [], []
         self.wr(self.scene + 80, struct.pack("<3Q", 8, self.vec, len(RECTS)))
         self.flip = original.flip
@@ -522,6 +559,11 @@ class Player(MiniEmu):
         else:
             check(self.seen == original.seen, ("not consuming the original vector in place", self.seen))
             check(self.ops == original.ops, ("access order", self.ops))
+            if self.by_value:
+                check(self.clones == [0, *range(len(RECTS))], self.clones)
+                print("player: Control cloned once for the queue and once per rectangle")
+            else:
+                print("player: detected legacy borrowed Control argument")
             print("player: seven pixel buffers, queue offsets, size order and lifetimes matched")
 
     def cold_start(self, path, expected):
@@ -591,7 +633,8 @@ class Player(MiniEmu):
             self.wr(u.reg_read(DI), struct.pack("<3Q", 0, 201, 202))
 
         def child(u):
-            check(self.assigned and u.reg_read(DI) == parent and self.rq(u.reg_read(SI) + 8) == 201)
+            check(self.assigned and self.rd(u.reg_read(DI), 16) == self.rd(parent, 16))
+            check(self.rq(u.reg_read(SI) + 8) == 201)
             trace("child")
 
         self.assigned = False
@@ -618,7 +661,10 @@ class Player(MiniEmu):
         self.install(child, "::Node>::add_child_full")
         # Called once after both warm traces, directly at update rather than process.
         self.cold_mode = True
-        self.call(self.update_fn, (self.scene, parent, self.client, self.vec, 0))
+        self.seen, self.clones = [], []
+        args = (1, 2) if self.by_value else (parent,)
+        self.call(self.update_fn, (self.scene, *args, self.client, self.vec, 0))
+        check(self.clones == ([0] if self.by_value else []), self.clones)
         check(self.ops == ["lookup"] + expected_ops, self.ops)
         check(
             self.rq(self.manager) == 2 and self.rq(self.arc) == 1 and self.rq(self.container + 16) == 0
@@ -631,6 +677,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Run all original checks (default)")
     parser.add_argument("--player", type=Path, help="Also compare an optimized unstripped Linux player")
+    parser.add_argument("--borrowed", type=Path, help="Check a pre-fix player with borrowed Control")
     parser.add_argument(
         "--previous",
         type=Path,
@@ -648,12 +695,13 @@ def main():
     for flip in (False, True):
         absent = case(flip, False)
         check(absent.images == originals[int(flip)].images)
-    for path, previous in ((args.previous, True), (args.player, False)):
+    for path, previous in ((args.previous, True), (args.borrowed, False), (args.player, False)):
         if path:
             m = Player(path, previous)
             for original in originals:
                 m.run(original, previous)
             if not previous:
+                check(m.by_value == (path == args.player), ("Control argument", path, m.by_value))
                 m.cold_start(path, first)
 
 

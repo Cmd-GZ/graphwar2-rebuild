@@ -387,8 +387,8 @@ impl GraphwarPlane {
         Some(backend)
     }
 
-    fn transform_args(&self, client: Option<&GraphwarGameClient>) -> ((f32, f32), f32, bool) {
-        let (center, scale) = board_transform_args(self.base().get_size());
+    fn transform_args(size: Vector2, client: Option<&GraphwarGameClient>) -> ((f32, f32), f32, bool) {
+        let (center, scale) = board_transform_args(size);
         let mirror = Self::mirror_x_for(client);
         (center, scale, mirror)
     }
@@ -424,11 +424,7 @@ impl GraphwarPlane {
         }
     }
 
-    fn feed_functions_from(
-        &mut self,
-        client: &GraphwarGameClient,
-        canvas: Option<&mut Gd<Control>>,
-    ) -> usize {
+    fn feed_functions_from(&mut self, client: &GraphwarGameClient, draw_heads: bool) -> usize {
         let functions = client.get_module::<GraphwarFunctionManager>();
         let functions = functions.borrow();
         let soldiers = client.get_module::<SoldierTable>();
@@ -465,8 +461,9 @@ impl GraphwarPlane {
             #[cfg(feature = "player-build")]
             let _ = faded;
         }
-        if let Some(canvas) = canvas {
-            self.function_drawer.draw(canvas);
+        if draw_heads {
+            let mut canvas = self.base_mut().clone();
+            self.function_drawer.draw(&mut canvas);
         }
         #[cfg(not(feature = "player-build"))]
         self.diag_add_function_points(appended as i64);
@@ -639,9 +636,9 @@ impl IControl for GraphwarPlane {
         let client = backend.client.as_ref();
         let flip = Self::mirror_x_for(client);
         if let Some(client) = client {
-            let mut parent = self.to_gd().upcast::<Control>();
+            let parent = self.base_mut().clone();
             for rect in &self.partial_updates {
-                let _uploaded = self.obstacle_drawer.update(&mut parent, client, rect, flip);
+                let _uploaded = self.obstacle_drawer.update(parent.clone(), client, rect, flip);
                 #[cfg(not(feature = "player-build"))]
                 crate::_scaffold::plane_probes::record_upload(self.diag_key(), _uploaded);
             }
@@ -666,29 +663,32 @@ impl IControl for GraphwarPlane {
         let mut backend = backend.borrow_mut();
         let client = backend.client.as_mut();
 
-        let ((x, y), scale, flip) = self.transform_args(client.as_deref());
-        let (sx, sy) = board_scale_xy(scale, flip, true);
-        let mut canvas = self.to_gd().upcast::<Control>();
-        canvas
-            .draw_set_transform_ex(Vector2::new(x, y))
-            .rotation(0.0)
-            .scale(Vector2::new(sx, sy))
-            .done();
+        {
+            let base = self.base_mut();
+            let mut canvas = base.clone();
+            let ((x, y), scale, flip) = Self::transform_args(canvas.get_size(), client.as_deref());
+            let (sx, sy) = board_scale_xy(scale, flip, true);
+            canvas
+                .draw_set_transform_ex(Vector2::new(x, y))
+                .rotation(0.0)
+                .scale(Vector2::new(sx, sy))
+                .done();
+        }
 
         // Only lines that existed before this draw get the board transform.
-        let (center, scale, flip) = self.transform_args(client.as_deref());
+        let (center, scale, flip) = Self::transform_args(self.base().get_size(), client.as_deref());
         self.apply_update_transform(center, scale, flip);
         let Some(client) = client else {
             self.function_drawer.clear_functions();
             return;
         };
-        Self::draw_border(&mut canvas);
+        Self::draw_border(&mut self.base_mut());
         #[cfg(not(feature = "player-build"))]
         {
             self.diag_add_rects(1);
             self.diag_reconcile_lines(Some(client));
         }
-        self.feed_functions_from(client, Some(&mut canvas));
+        self.feed_functions_from(client, true);
         let modes = client.get_module::<GraphwarModeManager>();
         let axis_mode = modes.borrow().axis_mode;
         self.axis_drawer.bind_mut().axis_mode = axis_mode.as_u8();

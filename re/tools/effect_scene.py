@@ -143,7 +143,7 @@ Interceptor.attach(ptr(0x3ba2c28), {onEnter() {
 def debug_sites(path):
     suffixes = {
         "draw": "EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::draw",
-        "backend": "EffectDrawer>::live_backend",
+        "backend": "GraphwarRootNode>::get_graphwar_backend",
         "size": "::control::re_export::Control>::get_size",
         "team": "GraphwarDrawUtil>::get_team_overview",
         "transform": "CanvasItem>::draw_set_transform_full",

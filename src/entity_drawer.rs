@@ -885,11 +885,12 @@ impl EntityDrawer {
         live_client: Option<&GraphwarGameClient>,
     ) -> Option<Gd<RichTextLabel>> {
         let key = u32::try_from(id).ok()?;
-        if let Some(label) = self.name_labels.get(&key) {
+        if let Some(label) = self.name_labels.get_mut(&key) {
             if live_client.is_none() || !self.kernel_dirty {
                 return Some(label.clone());
             }
-            self.name_labels.remove(&key)?.queue_free();
+            label.queue_free();
+            self.name_labels.remove(&key);
         }
 
         let Some(client) = live_client else {

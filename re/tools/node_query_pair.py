@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Run the four Linux F1 node queries in both images, from call/jmp to return.
+
+Arguments at this boundary are supplied from the static literal scan and a
+synthetic tree. Engine method caches, ptrcall results, RTTI and membership are
+mocked. Actual guest get_tree, get_root, traversal and owned_cast run. No
+outer callback or caller-side unwrap is executed. --cross adds static checks.
+"""
+
+import argparse
+from collections import Counter
+from pathlib import Path
+
+from linux_oracle import REF_DIR
+import node_query_sites as sites
+from player_machine import CX, DI, DX, IP, R8, SI, SP, Machine
+from replay_owner import eq, words
+from screen_lifetime import PlayerNodes, ignore
+
+CHILDREN = {1: (2, 3, 6), 2: (4, 8), 3: (5,), 4: (7,)}
+ORDER = [2, 4, 7, 8, 3, 5, 6]
+CASES = {
+    "early": 2,
+    "deep": 7,
+    "sibling": 3,
+    "last": 6,
+    "wrong-class": 0,
+    "wrong-name": 0,
+    "detached": None,
+    "window": None,
+}
+
+
+class Panic(Exception):
+    pass
+
+
+class Tree(PlayerNodes):
+    def __init__(self, path=None):
+        self.original = path is None
+        if self.original:
+            Machine.__init__(self, REF_DIR / "game/libgraphwarrust.so", reference=True)
+            self.entries, rec, self.queries = sites.linux(self)
+            for slot, fn in [
+                (0x9BA808, self.children),
+                (0x9BA810, self.count),
+                (0x9BA818, lambda u: u.reg_read(DI)),
+                (0x9BA6A8, ignore),
+                (0x9BA820, lambda u: self.rq(u.reg_read(DI))),
+                (0x9BA828, self.display),
+                (0x9BC380, self.register),
+            ]:
+                self.hook(self.rq(slot), fn)
+            for addr in (0x405A60, 0x4068F0, 0x889F50, 0x889E80):
+                self.hook(addr, self.rtti_check)
+            self.hook(0x407DC0, self.window)
+            self.hook(0x44CCC0, self.to_node)
+            self.hook(0x409070, self.cast)
+            self.hook(0x8C68E0, self.cache)
+            self.hook(self.rq(0x9BA698), self.panic)
+            table = self.rq(0x9BA6B0)
+            self.wr(table + 0x14F0, b"\1")
+        else:
+            super().__init__(path)
+            self.entries, rec, self.queries = sites.player(self, path)
+            for pc, name in self.symbols:
+                if name.endswith(("::Node>>::check_rtti", "::SceneTree>>::check_rtti")):
+                    self.hook(pc, self.rtti_check)
+                if "::Window>>::owned_cast::<" in name and name.endswith("::Node>"):
+                    self.hook(pc, self.window)
+            self.hook("core::panicking::panic_fmt", self.panic)
+            table = self.pick("::BindingStorage>::storage::BINDING")
+            self.wr(table + 0x12E8, b"\1")
+            cache = self.alloc(0x12700)
+            self.wr(table + 0x1298, words(0, cache))
+            self.wq(cache + 0x12630, 10006)
+            self.wq(cache + 0x10918, 10009)
+        for off, fn in [
+            (0x410, self.ptrcall),
+            (0x460, lambda u: u.reg_read(DI) + 1000),
+            (0x3D8, self.element),
+            (0x1228, self.drop_name),
+            (0xC10, self.drop_array),
+        ]:
+            stub = self.alloc(16)
+            self.wq(table + off, stub)
+            self.hook(stub, fn)
+        for pc in self.entries:
+            self.watch(pc, lambda u, a, *_: self.log.append(("entry", self.entries[a])))
+        for pc in rec:
+            self.watch(pc, lambda u, a, *_: self.log.append(("rec", rec[a], u.reg_read(SI))))
+        self.out = self.alloc(40)
+        self.classes = {}
+        for pc, ty in self.entries.items():
+            (body,) = (a for a in rec if rec[a] == ty)
+            print(ty, hex(pc), "->", hex(body))
+
+    def cache(self, u):
+        key = u.reg_read(DX)
+        name = self.rd(self.rq(key + 16), self.rq(key + 24))
+        value = self.alloc(8)
+        self.wq(value, {b"get_tree": 10006, b"get_root": 10009}[name])
+        self.wr(u.reg_read(DI), words(0, value + 8))
+        return u.reg_read(DI)
+
+    def rtti_check(self, u):
+        if u.reg_read(IP) in (0x889F50, 0x889E80) and self.original:
+            assert self.rq(u.reg_read(DI)) in (6, 9)
+        else:
+            assert self.rd(u.reg_read(SI), u.reg_read(DX)) in (
+                b"validated_object",
+                b"cast",
+                b"clone",
+                b"upcast_ref",
+            )
+
+    def ptrcall(self, u):
+        obj = u.reg_read(SI)
+        eq(u.reg_read(DI), 10000 + obj)
+        self.log.append(("ptrcall", obj))
+        value = {6: 9, 9: 1}[obj]
+        self.wq(u.reg_read(CX), 0 if self.case == {6: "detached", 9: "window"}[obj] else value)
+
+    def panic(self, u):
+        loc = u.reg_read(DX)
+        filename = self.rd(self.rq(loc), self.rq(loc + 8))
+        pos = self.u32(loc + 16), self.u32(loc + 20)
+        n = u.reg_read(SI)
+        eq(n & 1, 1)
+        msg = self.rd(u.reg_read(DI), n >> 1)
+        if self.case == "detached":
+            assert filename.endswith(b"/src/classes/type_safe_replacements.rs")
+            eq(pos, (88, 32))
+            assert msg.startswith(b"node outside scene tree") and b"get_tree_or_null" in msg
+        else:
+            eq(self.case, "window")
+            eq(filename, b"src/graphwar_nodes.rs")
+            eq(pos, (8, 62) if self.original else (91, 47))
+            eq(msg, b"called `Option::unwrap()` on a `None` value")
+        raise Panic(msg)
+
+    def window(self, u):
+        eq((u.reg_read(SI), u.reg_read(DX)), (1, 1001))
+        self.wr(u.reg_read(DI), words(0, 1, 1001))
+        return u.reg_read(DI)
+
+    def children(self, u):
+        eq(u.reg_read(DX), 0)
+        self.wq(u.reg_read(DI) + 16, self.rq(u.reg_read(SI)))
+
+    def count(self, u):
+        return len(CHILDREN.get(self.rq(u.reg_read(DI) + 16), ()))
+
+    def element(self, u):
+        obj = CHILDREN[self.rq(u.reg_read(DI))][u.reg_read(SI)]
+        self.log.append(("visit", obj))
+        return obj
+
+    def drop_array(self, u):
+        self.log.append(("array", self.rq(u.reg_read(DI))))
+
+    def cast(self, u):
+        obj = self.rq(u.reg_read(DI))
+        (ty,) = (n for n, idx in self.classes.items() if idx == u.reg_read(SI))
+        self.log.append(("cast", obj, ty))
+        return int(obj in self.compatible)
+
+    def run(self, q, case):
+        target = CASES[case]
+        self.case, self.log = case, []
+        name = q.name
+        other = name[:-1] + "!"
+        self.names = {i: name for i in range(1, 9)}
+        self.names.update({4: other, 8: name + "!", 5: "!" + name})
+        if case == "wrong-name":
+            self.names = dict.fromkeys(self.names, other)
+        self.compatible = {1, 2, 3, 6, 7} if case == "wrong-name" else {1, target}
+        if case in ("early", "deep"):
+            self.compatible.add(3)
+        u = self.uc
+        sp = self.STACK_BASE + self.STACK_SIZE - 0x2000
+        self.wr(self.out, b"\xaa" * 40)
+        self.wr(sp - 0x2000, b"\xcc" * 0x2000)
+        self.wq(sp - 8, self.RET_SENTINEL)
+        eq(self.rd(q.site, 1), b"\xe9" if q.tail else b"\xe8")
+        stop = self.RET_SENTINEL if q.tail else q.site + 5
+        # Linux specializes Setup to the fixed string. Supply invalid name arguments.
+        args = (sp - 8 if q.tail else sp, self.out, 6, 1006, q.ptr, len(name) if q.ptr else 0x1234)
+        for reg, val in zip((SP, DI, SI, DX, CX, R8), args):
+            u.reg_write(reg, val)
+        try:
+            u.emu_start(q.site, stop, count=50000)
+            eq((u.reg_read(IP), u.reg_read(SP)), (stop, sp))
+            assert target is not None
+            result = words(0)
+            if target:
+                result = words(1, target, target + 1000) + (
+                    words(0) if q.ty.startswith("Graphwar") else b""
+                )
+            eq(self.rd(self.out, 40), result.ljust(40, b"\xaa"))
+            raw = self.rd(self.out, len(result))
+        except Panic as exc:
+            eq(target, None)
+            raw = exc.args
+        eq(self.blocks, {})
+        start = [("entry", q.ty), ("ptrcall", 6)]
+        if case != "detached":
+            start.append(("ptrcall", 9))
+        if target is None:
+            eq(self.log, start)
+        else:
+            start.append(("rec", q.ty, 1))
+            eq(self.log[: len(start)], start)
+            visits = ORDER[: ORDER.index(target) + 1] if target else ORDER
+            eq([x[1] for x in self.log if x[0] == "visit"], visits)
+            eq(
+                [x for x in self.log if x[0] == "cast"],
+                [("cast", i, q.ty) for i in visits if i in (2, 3, 6, 7) and case != "wrong-name"],
+            )
+        return raw, self.log
+
+    def execute(self):
+        unique = sorted({q for group in self.queries.values() for q in group})
+        results = {q: [self.run(q, c) for c in CASES] for q in unique}
+        eq(set(self.classes), set(sites.COUNTS))
+        print(len(unique), "distinct inner branch/name samples x", len(CASES), "cases")
+        return results
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--check", action="store_true", required=True)
+    ap.add_argument(
+        "--player", type=Path, required=True, help="unstripped optimized Linux gdext library"
+    )
+    ap.add_argument(
+        "--cross",
+        action="store_true",
+        help="verify 2.0.60 Mac and Android static type/caller evidence",
+    )
+    args = ap.parse_args()
+    if not __debug__:
+        ap.error("run without -O")
+    linux, player = Tree(), Tree(args.player)
+    a, b = [Counter({key: len(v) for key, v in m.queries.items()}) for m in (linux, player)]
+    extras = {
+        ("graphwar_root_node::GraphwarRootNode::process", "Control", "IOS_album_holder"),
+        ("graphwar_root_node::GraphwarRootNode::process", "Control", "Android_mediastore_holder"),
+        (
+            "graphwar_function_input::GraphwarFunctionInput::set_fx_button_icon_mode",
+            "GraphwarRootNode",
+            "GraphwarRootNode",
+        ),
+        *(
+            ("graphwar_player_screen_control::GraphwarPlayerScreenControl::new", "Control", name)
+            for name in ("SkinBlock", "PendingBlock")
+        ),
+    }
+    eq((a - b, b - a), (Counter(), Counter(extras)))
+    left, right = linux.execute(), player.execute()
+    paired = set()
+    for key, paths in player.queries.items():
+        if key in extras:
+            print("additional", *key)
+            continue
+        # Repeated names within a method describe indistinguishable inputs.
+        # Compare every result in the group rather than assuming branch order.
+        for q in paths:
+            paired.add(q)
+            for ref in linux.queries[key]:
+                eq(left[ref], right[q])
+    print(
+        a.total(),
+        "reference paths,",
+        len(paired),
+        "distinct player samples paired,",
+        len(right) - len(paired),
+        "additional samples",
+    )
+    print("Some 24/32 bytes, None tag 8 bytes, DFS/casts/drops, detached and missing-window panic")
+    if args.cross:
+        sites.cross(linux.queries)
+
+
+if __name__ == "__main__":
+    main()

@@ -136,7 +136,7 @@ python3 re/tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jso
 | 战役开局与布阵 | 观测 / 逐位 | 21 关按连接建人和分队，调用原版两组闭包并记录布局重试、路径表、待发事件及后续随机字 | [06-verification.md §25](06-verification.md#25-战役开场与布局验收) |
 | 函数文法、求值与 `to_text` | 逐位 / 观测 | Linux 原版 CPU 的 7,106 条矩阵与 16,821 条真实语料词元、167,489 次求值全匹配。仅 Unicorn 有 7 个 NaN 位差 | [03-function-language.md](03-function-language.md) |
 | 等弦长采点与 RK4 | 逐位 | 224 条夹具与原生机器码逐位相等 | [04-path-sampling.md](04-path-sampling.md) |
-| 本地视角与障碍刷新 | 逐位 / 观测 | 170 组视角、35 组矩形及错误输入、49 帧回调、16 组 LA8 探针。原版引擎上传未对拍 | [06-verification.md](06-verification.md) §12 |
+| 本地视角与障碍刷新 | 逐位 / 观测 | 170 组视角、35 组矩形及错误输入、49 帧回调、16 组 LA8 探针。Linux 双端实播回读 11 份纹理，未测显存传输量 | [视角](06-verification.md#12-视角平面回调与障碍纹理)、[引擎回读](06-verification.md#297-棋盘绘制与障碍纹理回读) |
 | 障碍掩膜、碰撞与挖洞 | 逐位 | 光栅化逐字节、300 随机点一致；挖洞半径固定 `0.5` | [08-plane.md](08-plane.md) |
 | 弹道与命中结算 | 逐位 | 实况 `step = 0.01` 下同时回合致死并集 152/152 | [05-shot-pipeline.md](05-shot-pipeline.md)、[14-turn.md](14-turn.md) |
 | 回合状态机与生命规则 | 逐位 | 6 状态 7 事件 13 次迁移一致；统一胜负规则指令闭环 | [14-turn.md](14-turn.md)、[15-target-life.md](15-target-life.md) |

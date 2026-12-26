@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Compare cached EntityDrawer labels in Linux 2.0.60 and an unstripped release player.
+
+Enter both process callbacks with synthetic server events. Run the real manager
+lookups, label creation, hash table operations and retain passes. Use inert
+Godot handles, stub the player's sprite getter and omit all graphics events.
+This checks the queue_free request. Engine-side destruction is out of scope.
+The release player must have symbols and the 24-byte Base<Control> layout.
+"""
+
+import argparse
+from pathlib import Path
+from struct import pack
+
+from unicorn import UC_HOOK_MEM_WRITE
+
+from entity_sprite_oracle import Sprites, initial
+from input_signal_lifetime import Player, Q
+from linux_oracle import LinuxOracle, _require as check
+from plane_oracle import PlaneOracle, f32
+from player_client_machine import PlayerRoom
+from player_machine import DI, DX, IP, SI, SP, XMM0
+
+
+def frames():
+    yield "start", 70, True, [*initial(), ("NameInfo", dict(entity_id=7, name="A"))]
+    yield "life-false", 80, True, [("LifeInfo", dict(entity_id=107, alive=False))]
+    yield "late-name-clean", 81, False, [("NameInfo", dict(entity_id=7, name="B"))]
+    yield "moved-dead-dirty", 82, True, [
+        ("PosInfo", dict(entity_id=107, pos_x=2.0, pos_y=3.0, radius=0.5))
+    ]
+    yield "backwards-repaint", 70, True, []
+    yield "life-true", 90, True, [("LifeInfo", dict(entity_id=107, alive=True))]
+
+
+class Watch:
+    def watch(self):
+        self.table = self.scene + 0xD8
+        self.ops = []
+        self.returns = set()
+        length = self.table + 24
+        self.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=length, end=length)
+
+    def labels(self):
+        return {self.u32(p): self.rq(p + 8) for p in LinuxOracle.buckets(self, self.table, 24)}
+
+    def write(self, u, access, addr, size, value, _):
+        check(size == 8, ("length write", size))
+        if value != self.rq(addr):
+            self.ops.append(("length", value))
+
+    def free(self, u):
+        handle = self.rq(u.reg_read(DI))
+        check(handle == self.old, ("unexpected queue_free", handle, self.old))
+        self.returns.add(self.rq(u.reg_read(SP)))
+        self.ops.append(("queue_free", self.rq(self.table + 24), self.labels().get(107) == handle))
+
+    def layout(self, u):
+        handle = self.rq(u.reg_read(DI))
+        check(handle == self.labels().get(107) == self.handle, ("layout", handle))
+        self.ops.append(("layout", "cached" if handle == self.old else "new"))
+
+    def run(self, tick, dirty, events):
+        self.ops.clear()
+        self.old = self.labels().get(107)
+        self.frame(tick, dirty, events)
+        after = self.labels()
+        check(after == {107: self.handle} and self.rq(self.table + 24) == 1, after)
+        check((after[107] != self.old) == dirty, (self.old, after, dirty))
+        return self.ops.copy()
+
+
+class Original(Watch, Sprites):
+    entry = 0x4B4B60
+
+    def __init__(self):
+        super().__init__()
+        check(self.rq(0x9BAD70) == 0x8AEA80)
+        self.watch()
+
+    def method(self, u, name):
+        if name == "queue_free":
+            self.free(u)
+        super().method(u, name)
+
+    def frame(self, tick, dirty, events):
+        self.step(tick, dirty, events)
+
+    def size(self, u, i):
+        if i == 2:
+            self.layout(u)
+        super().size(u, i)
+
+    def append_text(self, u):
+        super().append_text(u)
+        self.ops.append(tuple(self.calls[-1]))
+
+
+class Mirror(Watch, PlayerRoom):
+    _hook = Player._hook
+    remote_event = Player.remote_event
+
+    def __init__(self, path):
+        super().__init__(path, 77)
+        self.entry = self.pick(
+            "::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::process"
+        )
+        self.decode = self.pick("::GraphwarEvent>::deserialize")
+        self.scene = self.alloc(0x110)
+        self.wr(self.scene, Q(1, 2, 3))
+        empty = self.alloc(16)
+        self.wr(empty, b"\xff" * 16)
+        for offset in (0x18, 0x48, 0x78, 0xA8, 0xD8):
+            self.wr(self.scene + offset, Q(empty, 0, 0, 0, 12345, 67890))
+        self.root, self.guard = self.alloc(0x200), self.alloc(64)
+        self.owner, self.loader, self.play = [self.alloc(0x300) for _ in range(3)]
+        for offset, rc in ((0x168, self.owner), (0x1A0, self.loader), (0x1C8, self.play)):
+            self.wr(self.root + offset, Q(rc))
+            self.wr(rc, Q(2, 1, 0))
+        self.wr(self.play + 0xA1, b"\1")
+        self.wr(self.owner + 0x1F8, self.rd(self.client, 72))
+        self.client = self.owner + 0x1F8
+        self.modules, self.handler = self.client + 64, self.client + 8
+        self.handle = 1000
+        self.watch()
+        self.install()
+
+    def out(self, u, *values):
+        self.wr(u.reg_read(DI), Q(*values))
+        return u.reg_read(DI)
+
+    def bind(self, u):
+        self.wr(self.guard + 16, Q(1, 0, 0, 0))
+        u.reg_write(DX, self.root)
+        return self.guard
+
+    def scene_path(self, u):
+        check(self.rd(u.reg_read(SI), u.reg_read(DX)) == b"res://name_label.tscn")
+        return self.out(u, 0, 703)
+
+    def instantiate(self, u):
+        check(self.rd(u.reg_read(DI), 16) == Q(31, 32))
+        self.handle += 1
+        u.reg_write(DX, 123)
+        return self.handle
+
+    def gstring(self, u):
+        self.text = self.rd(u.reg_read(DI), u.reg_read(SI)).decode()
+        return 704
+
+    def append(self, u):
+        check(self.rq(u.reg_read(DI)) == self.handle and self.rq(u.reg_read(SI)) == 704)
+        self.ops.append(("append_text", self.text))
+
+    def minimum_size(self, u):
+        self.layout(u)
+        u.reg_write(XMM0, f32(60.0))
+        u.reg_write(XMM0 + 1, f32(18.0))
+
+    def install(self):
+        hook = self._hook
+        hook("::entity_drawer::EntityDrawer>::scene_root", lambda u: self.out(u, 1, 1, 2, 3))
+        hook("::GraphwarRootNode>>::bind", self.bind)
+        hook("::entity_drawer::EntityDrawer>::entity_sprite", lambda u: self.out(u, 0, 0, 0))
+        hook("::Node>::queue_free", self.free)
+        hook(
+            "<&str as godot_core::meta::args::as_arg::AsArg<godot_core::builtin::strings::gstring::GString>>::into_arg",
+            self.scene_path,
+        )
+        hook(
+            "::save_load::load_impl::<godot_core::gen::classes::packed_scene::re_export::PackedScene>",
+            lambda u: self.out(u, 2**32 - 1, 31, 32),
+        )
+        hook(
+            "::PackedScene>::instantiate_as::<godot_core::gen::classes::rich_text_label::re_export::RichTextLabel>",
+            self.instantiate,
+        )
+        hook("::GString as core::convert::From<&str>>::from", self.gstring)
+        hook("::RichTextLabel>::append_text::<&godot_core::builtin::strings::gstring::GString>", self.append)
+        hook(
+            "::entity_drawer::EntityDrawer as godot_core::obj::traits::WithBaseField>::base_mut",
+            lambda u: self.out(u, 1, 2, 3, 4, 5),
+        )
+        hook(self.base_guard_drop(self.entry), lambda u: 0)
+        hook("::Control>>::from_obj_sys_weak", lambda u: u.reg_write(DX, 3) or 2)
+        hook("::Control>::get_size", lambda u: PlaneOracle.get_size(self, u))
+        hook("::Control>::get_minimum_size", self.minimum_size)
+        [as_node] = {
+            pc for pc, name in self.symbols
+            if "::RichTextLabel> as " in name and name.endswith("::Node>>>::into_arg")
+        }
+        hook(as_node, lambda u: self.out(u, 1, u.reg_read(SI), 0))
+        rtti = ("::Control>>::check_rtti", "::RichTextLabel>>::check_rtti", "::PackedScene>>::check_rtti")
+        for pc in {pc for pc, name in self.symbols if name.endswith(rtti)}:
+            hook(pc, lambda u: 0)
+        for name in (
+            "::InitTracker>::assert_constructed", "::RefCounted>::unreference",
+            "::CanvasItem>::set_modulate", "::Control>::set_position_full",
+            "::CanvasItem>::set_visible", "::CanvasItem>::queue_redraw",
+            "::Node>::add_child_full", "::RichTextLabel>::push_color",
+            "::RichTextLabel>::push_font_size", "::RichTextLabel>::push_outline_size",
+            "::RichTextLabel>::push_outline_color", "::RichTextLabel>::pop",
+        ):
+            hook(name, lambda u: 0)
+        binding = self.pick("::BindingStorage>::storage::BINDING")
+        destructor = self.alloc(16)
+        self.wr(binding + 0x12E8, b"\1")
+        self.wr(binding + 0x11E0, Q(destructor))
+        hook(destructor, lambda u: 0)
+
+    def frame(self, tick, dirty, events):
+        self.wr(self.tick + 64, pack("<I", tick))
+        for name, data in events:
+            self.remote_event(name, **data)
+        self.wr(self.scene + 0x108, bytes([dirty]))
+        try:
+            self.uc.reg_write(XMM0, int.from_bytes(pack("<d", 1 / 60), "little"))
+            self.invoke(self.entry, self.scene)
+        except Exception:
+            print("IP", hex(self.uc.reg_read(IP)), "return", hex(self.rq(self.uc.reg_read(SP))))
+            raise
+        check(self.rd(self.scene + 0x108, 1) == b"\0")
+        check(all(self.rq(p + 16) == 0 for p in (self.owner, self.loader, self.play)))
+
+
+def collect(machine, role):
+    print(role, "process", hex(machine.entry))
+    result = {}
+    for case, tick, dirty, events in frames():
+        result[case] = machine.run(tick, dirty, events)
+        print(case, tick, result[case])
+    print("queue_free returned to", sorted(map(hex, machine.returns)))
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument("--player", type=Path, help="unstripped candidate release player")
+    parser.add_argument("--previous", type=Path, help="negative control that removed the label first")
+    args = parser.parse_args()
+    observed = collect(Original(), "original")
+    old = {}
+    for case, ops in observed.items():
+        if case == "late-name-clean":
+            check(ops == [("layout", "cached")], (case, ops))
+            old[case] = ops
+            continue
+        text = " A " if case in ("start", "life-false") else " B "
+        add = [("append_text", text), ("length", 1), ("layout", "new")]
+        hit = case != "start"
+        eviction = [("queue_free", 1, True), ("length", 0)] if hit else []
+        check(ops == eviction + add, (case, ops))
+        old[case] = ([("length", 0), ("queue_free", 0, False)] if hit else []) + add
+
+    for path, role, expected in ((args.previous, "previous", old), (args.player, "player", observed)):
+        if path:
+            actual = collect(Mirror(path), role)
+            for case, ops in expected.items():
+                check(actual[case] == ops, (role, case, "expected", ops, "got", actual[case]))
+    print("entity label lifetime checks passed")
+
+
+if __name__ == "__main__":
+    main()

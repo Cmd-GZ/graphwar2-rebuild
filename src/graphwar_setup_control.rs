@@ -1589,7 +1589,7 @@ pub struct GraphwarSetupControl {
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarSetupControl {
     /// Missing names leave the label untouched. An empty name clears it.
-    pub fn update_name(client: &GraphwarGameClient, player_id: u32, row: &Gd<Control>) {
+    pub fn update_name(player_id: u32, row: Gd<Control>, client: &GraphwarGameClient) {
         let names = client.get_module::<GraphwarNameManager>();
         let mut label =
             GraphwarNodes::get_node_by_name_rec::<Label>(row.clone().upcast(), "PlayerNameLabel")
@@ -1602,29 +1602,32 @@ impl GraphwarSetupControl {
 
     /// Missing ranks and ranks without a loaded icon share the empty texture.
     pub fn update_rank(
+        player_id: u32,
+        row: Gd<Control>,
         client: &GraphwarGameClient,
         loader: &GraphwarTextureLoader,
-        player_id: u32,
-        row: &Gd<Control>,
     ) {
         let ranks = client.get_module::<GraphwarRankManager>();
         let mut icon =
             GraphwarNodes::get_node_by_name_rec::<Control>(row.clone().upcast(), "RankIcon")
                 .unwrap();
         let ranks = ranks.borrow();
-        let texture = ranks
+        if let Some(texture) = ranks
             .get_rank(player_id)
             .and_then(|rank| loader.get_rank_texture(rank))
-            .unwrap_or_else(|| loader.get_empty_texture());
-        icon.call("set_texture", &[texture.to_variant()]);
+        {
+            icon.call("set_texture", &[texture.to_variant()]);
+        } else {
+            icon.call("set_texture", &[loader.get_empty_texture().to_variant()]);
+        }
     }
 
     /// Each slot keeps its previous textures until the new graphics are available.
     pub fn update_soldiers(
+        player_id: u32,
+        row: Gd<Control>,
         client: &GraphwarGameClient,
         loader: &GraphwarTextureLoader,
-        player_id: u32,
-        row: &Gd<Control>,
     ) {
         let soldiers = client.get_module::<SoldierTable>();
         let soldiers = soldiers.borrow();
@@ -1636,16 +1639,16 @@ impl GraphwarSetupControl {
             GraphwarTeam::Team1 => Team::One,
             GraphwarTeam::Team2 => Team::Two,
         });
-        let count = soldiers.get_soldiers_from_owner(player_id).len();
+        let owned = soldiers.get_soldiers_from_owner(player_id);
         let container = GraphwarNodes::get_node_by_name_rec::<HBoxContainer>(
             row.clone().upcast(),
             "SoldierIconContainer",
         )
         .unwrap();
         let slots = container.get_children();
-        for (slot, visible) in slots.iter_shared().zip(soldier_slots(team, count)) {
+        for (slot, visible) in slots.iter_shared().zip(soldier_slots(team, owned.len())) {
             let mut skin =
-                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone(), "SkinIcon").unwrap();
+                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone().upcast(), "SkinIcon").unwrap();
             skin.set_visible(visible);
             if let Some(texture) = graphics
                 .get_skin_graphics(player_id)
@@ -1655,7 +1658,7 @@ impl GraphwarSetupControl {
             }
 
             let mut face =
-                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone(), "FaceIcon").unwrap();
+                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone().upcast(), "FaceIcon").unwrap();
             face.set_visible(visible);
             if let Some(texture) = graphics
                 .get_face_graphics(player_id)
@@ -1665,7 +1668,7 @@ impl GraphwarSetupControl {
             }
 
             let mut hat =
-                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone(), "HatIcon").unwrap();
+                GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone().upcast(), "HatIcon").unwrap();
             hat.set_visible(visible);
             if let Some(texture) = graphics
                 .get_hat_graphics(player_id)
@@ -1674,7 +1677,7 @@ impl GraphwarSetupControl {
                 hat.call("set_texture", &[texture.to_variant()]);
             }
 
-            GraphwarNodes::get_node_by_name_rec::<Control>(slot, "EmptyIcon")
+            GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone().upcast(), "EmptyIcon")
                 .unwrap()
                 .set_visible(!visible);
         }
@@ -2158,9 +2161,9 @@ impl IControl for GraphwarSetupControl {
                             self.connect_entry_buttons(pid, row.clone());
                             row
                         };
-                        Self::update_soldiers(client, &loader, pid, &row);
-                        Self::update_name(client, pid, &row);
-                        Self::update_rank(client, &loader, pid, &row);
+                        Self::update_soldiers(pid, row.clone(), client, &loader);
+                        Self::update_name(pid, row.clone(), client);
+                        Self::update_rank(pid, row.clone(), client, &loader);
                     }
                 }
 
@@ -2171,14 +2174,13 @@ impl IControl for GraphwarSetupControl {
                     let container = GraphwarNodes::get_node_by_name::<HBoxContainer>(
                         self.base_mut().clone().upcast(),
                         "PlayerListContainer",
-                    );
-                    if let Some(container) = container {
-                        let disabled = !leader;
-                        for mut btn in GraphwarNodes::get_node_by_type_rec::<Button>(
-                            container.upcast::<Node>(),
-                        ) {
-                            btn.upcast_mut::<BaseButton>().set_disabled(disabled);
-                        }
+                    )
+                    .unwrap();
+                    let disabled = !leader;
+                    for mut btn in GraphwarNodes::get_node_by_type_rec::<Button>(
+                        container.upcast::<Node>(),
+                    ) {
+                        btn.upcast_mut::<BaseButton>().set_disabled(disabled);
                     }
                 }
 

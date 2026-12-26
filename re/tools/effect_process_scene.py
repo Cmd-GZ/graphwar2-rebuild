@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Compare guards in real EffectDrawer::process and tick callbacks."""
 import argparse
+from collections import Counter
+from itertools import zip_longest
 import gzip
 import json
 from pathlib import Path
@@ -28,16 +30,47 @@ SUFFIXES = dict(
     process="EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::process",
     rng="rand::rngs::thread::thread_rng",
     redraw="CanvasItem>::queue_redraw",
-    backend="EffectDrawer>::live_backend",
+    backend="GraphwarRootNode>::get_graphwar_backend",
     tick="EffectDrawer>::on_tick",
     step="EffectDrawer>::step_effect",
 )
+
+CLOCK_NAMES = {
+    "root": "GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::process",
+    "toggle": "GraphwarReplayPlayer>::toggle_pause",
+    "instant": "graphwar_tick_handler::read_clock",
+}
 
 JS = r'''
 const base = Process.getModuleByName(library).base;
 const watch = (name, handlers) => Interceptor.attach(base.add(at[name]), handlers);
 const guard = p => p.add(16).readS64().toNumber();
-let frame, tick;
+let frame, tick, seq = 0, play = null, mainTid = null;
+if (schedule) {
+
+watch("root", {onEnter() { mainTid = this.threadId; ++seq; }});
+watch("toggle", {onEnter() {
+    if (play !== null || this.threadId !== mainTid) throw Error("unexpected toggle");
+    play = seq;
+}});
+// Restrict the Linux Instant hook to the tick handler and replay callers.
+const returns = new Set([0x5196df, 0x519465, 0x519545, 0x3d6685, 0x3d66b0,
+                         0x3d699a, 0x3d60ea, 0x3d60f6]);
+if (shift !== null) watch("instant", {
+    onEnter() {
+        this.use = this.threadId === mainTid &&
+            (!original || returns.has(this.returnAddress.sub(base).toUInt32()));
+    },
+    onLeave(ret) {
+        if (!this.use) return;
+        const i = play === null ? 0 : seq - play;
+        const ns = (i + (i >= 65 ? shift : 0)) * 16666667;
+        ret.replace(ptr(1000 + Math.floor(ns / 1e9)));
+        this.context.rdx = ptr(ns % 1e9);
+    }
+});
+}
+
 watch("process", {
     onEnter(args) {
         if (frame !== undefined) throw Error("recursive process");
@@ -60,6 +93,14 @@ watch("redraw", {onEnter() {
     if (!frame) return;
     if (frame.redraw !== undefined) throw Error("duplicate queue_redraw");
     if (original) frame.backend = this.context.r14;
+    if (schedule) {
+        const rc = frame.runtime.add(56).readPointer();
+        if (!rc.isNull()) {
+            // Option<Instant>::None uses different nanosecond niches in the two toolchains.
+            const paused = rc.add(64).readU32() !== (original ? 1000000000 : 0xffffffff);
+            send(["clock", seq, play, rc.add(88).readU32(), paused]);
+        }
+    }
     frame.redraw = guard(frame.backend);
     frame.groups = frame.runtime.add(24).readU64().toNumber();
 }});
@@ -77,12 +118,18 @@ if (original) {
     });
 }
 watch("step", {onEnter() {
-    if (!tick) return;
+    if (!schedule && !tick) return;
+    const start = schedule ? this.context.rdi.add(40).readU32() : null;
+    if (schedule && frame) {
+        send(["catchup", this.context.rdx.toUInt32(), start]);
+        return;
+    }
+    if (!tick) throw Error("tick cache unavailable");
     const table = tick.add(48).readPointer();
     const clock = tick.add(56).readPointer();
     if (!table.add(24).equals(this.context.rsi)) throw Error("uncached obstacles");
     const now = this.context.rdx.toUInt32();
-    send(["step",now,guard(table),guard(clock),clock.add(88).readU32()]);
+    send(["step",now,guard(table),guard(clock),clock.add(88).readU32(), start]);
 }});
 '''
 
@@ -105,7 +152,7 @@ def recording(home):
     return path
 
 
-def trace(home, exe, project=None):
+def trace(home, exe, project=None, clock=None):
     go = home / "go"
     env = isolated_home(home)
     env.update(GW2_GO=str(go), GW2_REPLAY=str(recording(home)))
@@ -123,14 +170,20 @@ def trace(home, exe, project=None):
             for scope in ("", "particles::"))]
         assert len(builds) == 1, builds
         at["build"] = int(builds[0], 16)
-        for name, suffix in SUFFIXES.items():
+        names = SUFFIXES if clock is None else {**SUFFIXES, **CLOCK_NAMES}
+        for name, suffix in names.items():
             found = [row.split()[0] for row in syms if row.endswith(suffix)]
             assert len(found) == 1, (name, found)
             at[name] = int(found[0], 16)
     else:
         library, at = "libgraphwarrust.so", NATIVE
-    args = json.dumps(dict(at=at, library=library, original=not project))
-    js = "const {at, library, original} = " + args + ";\n" + JS
+        if clock is not None:
+            # Hook the shared entry to include catch-up during construction.
+            at = dict(at, root=0x3a5760, toggle=0x3d6080, instant=0x8f3a10, step=0x4eb450)
+    shift = int(clock) if clock not in (None, "wall") else None
+    args = json.dumps(dict(at=at, library=library, original=not project,
+                           schedule=clock is not None, shift=shift))
+    js = "const {at, library, original, schedule, shift} = " + args + ";\n" + JS
     rows, log, status = trace_selection(home, cmd, env, go, js)
     if status or "DONE" not in log.splitlines() or "ERROR:" in log or "panicked at" in log:
         raise RuntimeError(log[-900:])
@@ -151,12 +204,64 @@ def check(rows, label, old=False):
             redraws += 1
         else:
             assert name == "step", name
-            now, obstacles, clock, value = args
+            now, obstacles, clock, value, _ = args
             assert (obstacles, clock, value) == (1, expected, now), (label, args)
             steps += 1
     assert 0 in groups and 4 in groups and steps, (label, groups, steps)
     assert builds == ([0] * 4 if old else [160, 192, 384, 192]), (label, builds)
     print(f"{label}: {redraws} redraws, {steps} steps, thread_rng per constructor {builds}")
+
+
+def frames_by_tick(rows, label, shift):
+    # Keep the original borrow/address/tick and constructor checks intact.
+    check([r for r in rows if r[0] in ('process', 'step')], label)
+    frames, steps, births = [], [], []
+    clock, first, toggle = None, None, None
+    counts = Counter()
+    for row in rows:
+        kind, *v = row
+        if kind == "clock":
+            assert clock is None
+            clock = v
+        elif kind == "step":
+            steps.append((v[0], v[-1]))
+            counts[v[-1]] += 1
+        elif kind == "catchup":
+            births.append(tuple(v))
+        elif kind == "process":
+            if clock is None:
+                assert not frames and not steps and not births and not v[0] and not v[-1]
+                continue  # The Frida readiness barrier can leave pre-client redraws.
+            seq, play, now, paused = clock
+            if first is None:
+                first = seq
+            assert seq == first + len(frames), (label, seq, first, len(frames))
+            assert paused == (play is None), (label, clock)
+            if play is not None:
+                if toggle is None:
+                    toggle = seq
+                assert play == toggle, (label, clock)
+                i = seq - play
+                if shift != "wall":
+                    expect = 101 + i + (int(shift) if i >= 65 else 0)
+                    assert now == expect, (label, "frame", i, "clock", now, "expected", expect)
+            assert len(births) == len(v[-1]) and all(t == now for t, _ in births)
+            assert all(a[0] <= b[0] for a, b in zip(steps, steps[1:])), (label, steps)
+            # Keep tick order and multiplicity. Only hash bucket order inside one tick is immaterial.
+            frames.append((now, paused, v[0], v[-1], births, sorted(steps)))
+            clock, steps, births = None, [], []
+        else:
+            raise AssertionError(row)
+    assert clock is None and not steps and not births and toggle is not None
+    assert [s for f in frames for _, s in f[4]] == [123, 127, 131, 135]
+    print(label, "client frames", len(frames), "paused", toggle-first, "last tick", frames[-1][0],
+          "catchup (now,start)", [b for f in frames for b in f[4]], "steps by start", sorted(counts.items()))
+    if shift != "wall":
+        delta = int(shift)
+        assert (len(frames), toggle - first, frames[-1][0]) == (89, 16, 173 + delta)
+        assert counts == {123: 24, 127: 45 + delta, 131: 41 + delta, 135: 37 + delta}
+        assert all(now == start + 1 for f in frames for now, start in f[4])
+    return frames
 
 
 def main():
@@ -166,10 +271,29 @@ def main():
     mode.add_argument('--baseline', action='store_true', help='expect 945e5a45 on the rebuilt side')
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client',
                         help='project with a debug library and debug symbols')
+    parser.add_argument('--clock', choices=['-1', '0', '1', 'wall'],
+                        help="Hold, keep or add a tick at replay frame 65. Wall time is diagnostic only.")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without -O to retain assertions")
+    if args.clock is not None and args.baseline:
+        parser.error("--clock requires --check")
     with pair(args.client) as (work, original, debug):
-        check(trace(work / 'original', original), 'Linux')
-        check(trace(work / 'debug', debug, args.client), 'debug', args.baseline)
+        a = trace(work / 'original', original, clock=args.clock)
+        b = trace(work / 'debug', debug, args.client, clock=args.clock)
+    if args.clock is None:
+        check(a, 'Linux')
+        check(b, 'debug', args.baseline)
+        return
+    left = frames_by_tick(a, "Linux", args.clock)
+    right = frames_by_tick(b, "debug", args.clock)
+    for i, (x, y) in enumerate(zip_longest(left, right)):
+        if x != y:
+            print("first differing client frame", i, "Linux", x, "debug", y)
+            if args.clock != "wall":
+                raise SystemExit(1)
+            return
+    print("paired frames agree", len(left))
 
 
 if __name__ == '__main__':

@@ -193,7 +193,7 @@ cargo test --release --offline --test server_match -- --ignored --nocapture sear
 
 ## 12. 视角、平面回调与障碍纹理
 
-连续入队、共享掩码与优化玩家库的逐次上传见[§245](#245-节点所在模块与障碍局部更新)。
+连续入队、共享掩码与优化玩家库的逐次上传见[§245](#245-节点所在模块与障碍局部更新)。引擎回读的双端对照与异常重试见[§297](#297-棋盘绘制与障碍纹理回读)。
 
 - 〔逐位〕`re/tools/draw_util_oracle.py` 执行 Linux `0x4be6e0`，验证空客户端及 170 组本地名册、电脑、队伍和行动者组合。使用原版容器与队伍、回合方法。本地 ID 和电脑键由探针写入，哈希种子固定。
 - 〔观测〕`re/tools/plane_oracle.py` 执行 `0x4b7a70`、后端订阅、障碍管理器、事件派发、平面回调和 `0x4b83f0`，记录 7 组各 7 帧的尺寸同步、回调顺序、调用点、矩形与镜像。Godot 对象查找及绘制器调用由桩截获。另有 35 组 `0x4be3e0` 输入核对整数角点与异常位置。
@@ -8941,4 +8941,95 @@ done
 
 ```bash
 "$P" -B re/tools/life_restart_order.py --check --player "$L"
+```
+
+## 294. 四种节点查询与玩家页缺失分支
+
+〔观测〕[查询位置](../tools/node_query_sites.py)与[配对执行](../tools/node_query_pair.py)沿[§135](#135-从指定节点查找后代)的四个类型检查调用关系。Linux 2.0.60 共有 31 个调用者、15 种名字。按调用者与请求类型核过 Android 和 Mac 双架构各 51 条静态边。这只覆盖这四个泛型入口。
+
+| 查询的类型 | Linux 入口 | 递归查找 | 调用处 |
+|---|---|---|---:|
+| `GraphwarRootNode` | `0x3ab590` | `0x3ae650` | 24 |
+| `GraphwarSetupControl` | `0x3ab0a0` | `0x3ad220` | 3 |
+| `Control` | `0x3ab190` | `0x3acb00` | 17 |
+| `VBoxContainer` | `0x3aafa0` | `0x3ab990` | 7 |
+
+〔观测〕本轮优化玩家库有 36 处调用、3 处尾跳。沿可见的辅助方法向上展开，按调用者、类型与名字复算，56 条路径有 51 条匹配。其余来自玩家页构造时查两块遮罩、函数框 `set_fx_button_icon_mode` 查根和两个相册桥。〔未知〕仅凭这些静态差异无法断言执行频次不同。
+
+〔逐位〕从最内层调用指令开始，用分叉树安排首个、深层、兄弟、末尾命中，同名错型、错名、缺窗口和缺树八种情况。按指令和名字去重，原版 51 个样本对应玩家库 39 个，另跑玩家库 4 个额外样本。命中时核对引擎类 24 字节、项目类 32 字节，未命中只核对 8 字节标记。〔观测〕同名但错类型仍查其子树。另比遍历、转换、释放和缺树、缺窗口的失败点。外层辅助链按静态证据计。
+
+〔观测〕[玩家页缺失探针](../tools/player_node_misses.py)把错名、错型各送一次。三个外观列表、点选时的根、两个背景和三种状态各两块遮罩都进 `Option::unwrap`，有 12 个独立的源码位置。以 `0x4f81df / 0x4f8257` 为例，原版行列分别为 `230:113 / 233:111`。旧实现附带节点名字且循环共用位置，现按原顺序逐项查询。准备页 `ChatPopUp` 在 `0x4d077f` 后把空值存入字段，仍为可选。合计 26 次返回空值。缺节点用例为人工输入。
+
+以下各节从仓库根复跑。`P` 是 `.reference/venv/bin/python`，`L` 是保留符号的 Linux 优化玩家动态库，`D` 和 `C` 是已导入资源的开发版、玩家版 Godot 工程。各编译配置须使用对应的库。
+
+```bash
+"$P" -B re/tools/node_query_pair.py --check --player "$L" --cross
+"$P" -B re/tools/player_node_misses.py --check --player "$L"
+```
+
+## 295. 准备页行与实体标签的持有顺序
+
+〔观测〕[房间行](../tools/setup_row_handles.py)沿[§158](#158-准备页玩家行的四条刷新路径)比较行身份、槽位转换、纹理调用、士兵列表及后端借用。原版前 60 批共 63 次行刷新，另 12 批包含同帧移除重加、缺名与空名、同时换队、无子槽和延后分队。两端分别得到相同的 11,260 和 1,738 条有序记录。同队同批移除并重加的样本复用旧行，收到名字前不写名称。旧库省略了行实参的复制、图标查询前的向上转换等步骤。复原端现保存士兵列表到循环结束，以独立句柄调用各刷新方法。
+
+〔观测〕新建行会使房主缓存失效。下一次刷新即便房主没变，也必须取得 `PlayerListContainer`。手动移除它后，Linux `0x4d4534 / 0x4d453d` 转到 `0x4d673b`，在 `298:149` 退出正常流程。旧库继续刷新模式。另在行尾更新期间重入四个按钮，各自遇到已借用的后端，原版行号为 263、270、277、284。正常场景保留该容器。
+
+〔观测〕[标签探针](../tools/entity_label_lifetime.py)在同一实体上依次触发首次显示、死亡、迟到的名字、移动、回退和复活。四次替换均先在表项仍可见时调用 `queue_free`（原版返回 `0x4ba5ac`），再删除表项、填充新标签并插入。旧库在请求释放前就已删去表项。名字变化本身没有让干净标签当帧重建。此处检查请求的顺序，未测 Godot 何时真正销毁旧标签。
+
+```bash
+"$P" -B re/tools/setup_row_handles.py --check --player "$L"
+"$P" -B re/tools/setup_pair.py --check --player "$L"
+"$P" -B re/tools/entity_label_lifetime.py --check --player "$L"
+for test in setup_binding_scene setup_entry_scene play_mount_scene; do
+    "$P" -B "re/tools/$test.py" --check --client "$D"
+    "$P" -B "re/tools/$test.py" --check --client "$C" --ui-only
+done
+for test in entity_process_scene entity_ring_scene; do
+    "$P" -B "re/tools/$test.py" --check --client "$D"
+done
+```
+
+## 296. 特效的节点句柄和分帧
+
+〔观测〕[特效回调](../tools/effect_base.py)各测有客户端和无客户端两种返回，另测缺根和后端已被独占。两端 6 条正常、6 条失败路径逐项一致。旧库 `239e0606…` 的 12 条轨迹都能被区分。失败停在 panic 入口。
+
+- `ready` 从 `0x4e25b0` 进入。取得后端独占借用后，若有客户端，依次刷新障碍和时钟。两个回调各自在注册前取得抽屉句柄，注册调用在 `0x4e281b / 0x4e28ac`。
+- `process` 在 `0x4e3015` 取得基类可变借用，查根成功于 `0x4e30b4` 结束借用，之后绑定根。缺根分支到 `0x4e378e` 时仍有借用。请求重画时后端仍有读借用。
+- `draw` 在 `0x4e153c..0x4e1587` 的基类借用中复制第一个画布句柄。查根在其后。客户端存在时另取画布供尺寸和变换共用，原版 `0x4e16fe / 0x4e17c0` 收到同一地址。绘制粒子用第一个画布。
+
+〔观测〕[实播分帧](../tools/effect_process_scene.py)复用[§271](#271-特效首次处理的时刻与随机输入)的四种构造记录。比较 Linux 发行版和开发版，按主线程的回放与时钟读数推进。每帧保留步进时刻及次数，同一 tick 内忽略哈希桶遍历顺序。暂停计 16 帧，总计 89 帧。四次首次补步的 `(当前, 起始)` 依次为 `(124,123) (128,127) (132,131) (136,135)`。构造时取得线程随机源的次数分别是 160、192、384、192。
+
+| 自播放第 65 帧起的时钟改变量 | 末 tick | 按起始时刻排列的步数 | 合计 |
+|---|---:|---|---:|
+| −1 tick | 172 | 24、44、40、36 | 144 |
+| 0 | 173 | 24、45、41、37 | 147 |
+| +1 tick | 174 | 24、46、42、38 | 150 |
+
+〔观测〕三组逐帧配对通过。自然计时保留首处差异作为诊断，分开运行时同为 89 帧也曾有 144 和 146 步。〔未知〕只有总次数时，无法判断具体在哪帧产生差异。这组探针也没有对齐粒子随机值。
+
+```bash
+"$P" -B re/tools/effect_base.py --check --player "$L"
+"$P" -B re/tools/effect_scene.py --check --client "$D"
+"$P" -B re/tools/effect_process_scene.py --check --client "$D"
+for shift in -1 0 1 wall; do
+    "$P" -B re/tools/effect_process_scene.py --check --client "$D" --clock "$shift"
+done
+```
+
+## 297. 棋盘绘制与障碍纹理回读
+
+〔观测〕[棋盘句柄](../tools/plane_stack.py)在两份 Linux 库各跑三次绘制、三次含两个矩形的刷新和一次空队列。绘制时，尺寸和变换使用 `0x4b5f3e..0x4b608d` 内取得的画布。边框另借基类。绘制弹头前在 `0x4b6b68..0x4b6bc5` 复制句柄，调用 `0x4b6bd8` 前归还借用。旧实现整帧共用一次向上转换。
+
+〔观测〕[更新队列](../tools/obstacle_queue_oracle.py)核对两种朝向下的七个矩形。刷新时先复制一次父节点句柄，再于 `0x4b8626` 为每个矩形各复制一次。冷启动挂接精灵在 `0x3ee5ea` 再取一次。旧库把父节点按引用传入，省略逐矩形的复制。两版在此前的七组像素、矩形位置及锁顺序检查中都能通过。
+
+〔逐位〕[失败与重试](../tools/obstacle_texture_retry.py)在同一个实例上连续调用四次。两次冷启动各 512 字节 LA8 相同，热更新写入下标 5、7、9 的值为 253、252、251。〔观测〕强制首次建纹理失败时保留新图像，重试成功才添加精灵。两端在前三次调用各请求释放一份旧图像。强制在查询障碍时清除纹理后，原版 `0x3ee318` 与复原端都归还借用并跳过锁、像素处理和上传。〔未知〕实际引擎是否会在这里丢失纹理。该实验控制了 Godot 调用返回值。
+
+〔逐位〕[双端引擎回读](../tools/plane_upload_scene.py)另在独立 Xvfb 中让原版分别与玩家版、开发版回放同一份合成事件。初始化、打开、添加、挖洞、缩放、镜像、恢复、清空、重填、退出和重进共 11 个时点，每端逐次比较 `1000 × 600 × 2` 字节，共 13,200,000 字节。均为 LA8，完整缓冲和变换字节相同。〔观测〕另核对每次八个采样位置的透明度、精灵和纹理身份是否保持。渲染环境为 Linux X11、OpenGL Compatibility、Mesa llvmpipe。〔未知〕硬件显存传输量、其他渲染器和任意游戏帧的结果。
+
+```bash
+"$P" -B re/tools/plane_stack.py --check --player "$L"
+"$P" -B re/tools/obstacle_queue_oracle.py --check --player "$L"
+"$P" -B re/tools/obstacle_texture_retry.py --check --player "$L"
+"$P" -B re/tools/plane_upload_scene.py --check --client "$C"
+"$P" -B re/tools/plane_upload_scene.py --check --client "$D"
+"$P" -B -m unittest discover -s re/tools -p test_plane_upload_scene.py
 ```

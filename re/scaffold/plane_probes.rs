@@ -270,10 +270,10 @@ impl GraphwarPlane {
             probes.begin_frame();
             probes.manager.get_or_insert_with(new_obstacle_manager).clone()
         });
-        let mut parent = self.to_gd().upcast::<Control>();
+        let parent = self.to_gd().upcast::<Control>();
         let ok = self
             .obstacle_drawer
-            .update_with(&mut parent, &FULL_CANVAS_RECT, flip_x, || manager);
+            .update_with(&parent, &FULL_CANVAS_RECT, flip_x, || manager);
         record_upload(key, ok);
         ok
     }

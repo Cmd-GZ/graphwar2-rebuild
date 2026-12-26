@@ -1,0 +1,342 @@
+"""Static branch witnesses for the four F1 GraphwarNodes specializations.
+
+Only immediate calls / tail jumps and Linux RIP-relative relocated slots.
+Outer helper paths are call-graph observations, not executions of callbacks.
+"""
+
+from bisect import bisect_right
+from collections import Counter, defaultdict
+import json
+import re
+import struct
+from typing import NamedTuple
+
+from capstone import CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_64, CS_MODE_ARM, Cs
+from graphwar_nodes_oracle import OUT
+from linux_oracle import REF_DIR, ROOT
+from replay_owner import eq
+
+COUNTS = dict(VBoxContainer=7, GraphwarSetupControl=3, Control=17, GraphwarRootNode=24)
+X86 = Cs(CS_ARCH_X86, CS_MODE_64)
+ARM = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+
+
+class Edge(NamedTuple):
+    owner: int
+    site: int
+    target: int
+    op: str
+    prior: list
+
+
+class Query(NamedTuple):
+    site: int
+    tail: bool
+    ty: str
+    name: str
+    ptr: int
+
+
+def typed(symbols, method):
+    rows = [
+        (pc, n.rsplit("::", 1)[1][:-1])
+        for pc, n in symbols
+        if f"::GraphwarNodes>::{method}::<" in n and n.endswith(">")
+    ]
+    found = [(a, t) for a, t in rows if t in COUNTS]
+    eq(Counter(t for _, t in found), Counter(COUNTS.keys()))
+    eq(len(dict(found)), 4)
+    return dict(found)
+
+
+def edges(buf, base, starts, targets, rel=None, arm=False):
+    """Filter by destination first, then decode from the function start."""
+    pattern = rb"[\x94-\x97\x14-\x17]" if arm else rb"[\xe8\xe9]|\xff[\x15\x25]"
+    cache = {}
+    for match in re.finditer(pattern, buf):
+        k = match.start()
+        if arm:
+            if k % 4 != 3:
+                continue
+            k -= 3
+            field = struct.unpack_from("<I", buf, k)[0] & 0x3FFFFFF
+            dest = base + k + 4 * ((field ^ 0x2000000) - 0x2000000)
+        else:
+            if match.end() + 4 > len(buf):
+                continue
+            dest = base + match.end() + 4 + struct.unpack_from("<i", buf, match.end())[0]
+            if len(match[0]) == 2:
+                dest = rel.get(dest) if rel else None
+        if dest not in targets:
+            continue
+        pc = base + k
+        i = bisect_right(starts, pc) - 1
+        owner = starts[i]
+        if owner not in cache:
+            data = buf[owner - base : starts[i + 1] - base]
+            cache[owner] = list((ARM if arm else X86).disasm_lite(data, owner))
+        ops = cache[owner]
+        j = next(j for j, ins in enumerate(ops) if ins[0] == pc)
+        _, size, op, arg = ops[j]
+        assert op in ("call", "jmp", "b", "bl"), hex(pc)
+        if size == 6:
+            assert arg.startswith("qword ptr [rip ")
+        else:
+            eq(int(arg.lstrip("#"), 0), dest)
+        yield Edge(owner, pc, dest, op, ops[max(j - 40, 0) : j])
+
+
+def literal(m, e, ptr="rcx", length="r8d", team=False):
+    """Read the caller's literal and length. The team loop merges two RBX definitions."""
+    back = e.prior[::-1]
+
+    def definition(reg):
+        for ins in back[:10]:
+            assert ins[2] != "call", (hex(e.site), reg)
+            if ins[3].startswith(reg + ", "):
+                return ins
+        raise ValueError((hex(e.site), "missing definition", reg))
+
+    _, _, op, arg = definition(length)
+    eq(op, "mov")
+    n = int(arg.split(", ")[1], 0)
+    assert 0 < n <= 64, hex(e.site)
+    if team:
+        eq(back[0][2:], ("mov", "rcx, rbx"))
+        ptr = "rbx"
+    loads = [
+        pc + size + struct.unpack("<i", m.rd(pc + size - 4, 4))[0]
+        for pc, size, op, arg in (back if team else [definition(ptr)])
+        if op == "lea" and arg.startswith(ptr + ", [rip ")
+    ]
+    eq(len(loads), 2 if team else 1)
+    for p in loads:
+        name = m.rd(p, n).decode()
+        assert name.isidentifier(), (hex(e.site), name)
+        yield name, p
+
+
+def linux(m):
+    from v2_task_d12_calls import LinuxElf
+
+    elf = LinuxElf(REF_DIR / "game/libgraphwarrust.so")
+    rows = [r for r in map(json.loads, OUT.read_text().splitlines()) if r["target"] in COUNTS]
+    entries = {int(r["entry"], 16): r["target"] for r in rows}
+    rec = {int(r["rec"], 16): r["target"] for r in rows}
+    names = {
+        int(a, 16): n.replace(".rs::", "::")
+        for line in (ROOT / "fixtures/global_triage.tsv").read_text().splitlines()
+        if line.startswith("0x")
+        for a, n in [line.split("\t", 2)[:2]]
+    }
+    sec = elf.secs[".text"]
+    base = sec["addr"]
+    eq(m.relative_slots[0x9BAC98], 0x3C2530)
+    queries, control, observed = defaultdict(list), [], set()
+    for e in edges(
+        m.rd(base, sec["size"]), base, elf.fde_lo, entries.keys() | {0x3C2530}, m.relative_slots
+    ):
+        eq(elf.fde_of(e.site)[0], e.owner)
+        if e.target == 0x3C2530:
+            if (
+                m.rd(e.site, 2) == b"\xff\x15"
+                and e.site + 6 + struct.unpack("<i", m.rd(e.site + 2, 4))[0] == 0x9BAC98
+            ):
+                control.append(e.site)
+            continue
+        eq(e.op, "call")
+        ty = entries[e.target]
+        ((name, ptr),) = [(ty, 0)] if ty == "GraphwarSetupControl" else literal(m, e)
+        observed.add((hex(e.site), hex(e.owner), name, ty))
+        queries[names[e.owner], ty, name].append(Query(e.site, False, ty, name, ptr))
+    eq(control, [0x3C30C1, 0x3E2D35])
+    eq(observed, {(s, o, n, r["target"]) for r in rows for s, o, n in r["callsites"]})
+    eq(Counter(t for _, _, _, t in observed), COUNTS)
+    eq((len({o for _, o, _, _ in observed}), len({q for _, _, q, _ in observed})), (31, 15))
+    print("Linux original 51 direct branches, 31 callers, 15 names", COUNTS)
+    return entries, rec, queries
+
+
+def owner_name(name):
+    if "::PlayerScreenHost>::SKIN_PRESSED::" in name:
+        return "graphwar_player_screen_control::GraphwarPlayerScreenControl::skin_button_pressed"
+    match = re.fullmatch(
+        r"<gw2_rebuild::(\w+)::(?:live::)?(\w+)(?: as .*?)?>::(\w+)(?:::<.*>)?", name
+    )
+    assert match, name
+    return "::".join(match.groups())
+
+
+def player(m, path):
+    from loc_xrefs import Elf
+
+    entries = typed(m.symbols, "get_node_by_name")
+    rec = typed(m.symbols, "get_node_by_name_rec")
+    names = dict(m.symbols)
+    helpers = {
+        "live_backend",
+        "scene_root",
+        "root_node",
+        "live_root",
+        "call_album_holder",
+        "vbox",
+        "root_loader",
+        "on_setup_clear_state",
+        "on_enable_play_chat_button",
+    }
+    aux = {
+        a for a, n in m.symbols if n.startswith("<gw2_rebuild::") and n.split(">::")[-1] in helpers
+    }
+    sec = Elf(path).sec(".text")
+    base = sec["addr"]
+    incoming, direct = defaultdict(list), []
+    for e in edges(
+        m.rd(base, sec["size"]), base, sorted(names), entries.keys() | aux, m.relative_slots
+    ):
+        if e.target in entries:
+            direct.append(e)
+        else:
+            incoming[e.target].append(e)
+
+    def roots(e, chain=()):
+        if e.owner in aux:
+            assert e.owner not in chain and incoming[e.owner], names[e.owner]
+            for outer in incoming[e.owner]:
+                yield from roots(outer, chain + (e.owner,))
+        else:
+            yield owner_name(names[e.owner]), e
+
+    queries = defaultdict(list)
+    for e in direct:
+        ty = entries[e.target]
+        method = owner_name(names[e.owner]).split("::")[-1]
+        for owner, outer in roots(e):
+            if method in ("root_loader", "call_album_holder"):
+                values = literal(m, outer, "rsi", "edx")
+            elif method == "vbox":
+                values = literal(m, outer, "rdx", "ecx")
+            else:
+                loop = method == "process" and ty == "VBoxContainer"
+                values = literal(m, e, team=loop)
+            for name, ptr in values:
+                queries[owner, ty, name].append(Query(e.site, e.op == "jmp", ty, name, ptr))
+    print(
+        "Player wrapper branches",
+        dict(Counter(e.op for e in direct)),
+        "expanded paths",
+        sum(map(len, queries.values())),
+    )
+    print("Player query groups by method (direct branches, before helper expansion)")
+    for ty in COUNTS:
+        counts = Counter(
+            owner_name(names[e.owner]).split("::", 1)[1] for e in direct if entries[e.target] == ty
+        )
+        print(ty, dict(counts))
+    return entries, rec, queries
+
+
+def android():
+    """Resolve the hash-only Android wrappers through the actual CLASS_ID loads."""
+    from hashlib import sha256
+    from module_container_oracle import ANDROID
+    from naming_android import Elf64, android_names, android_universe, demangle_all
+
+    so = Elf64(REF_DIR / "steam/android-2.0.60/libgraphwarrust.so")
+    eq(sha256(so.data).hexdigest(), ANDROID)
+    sizes = android_universe(so)
+    symbols = android_names(so, sizes)
+    ids = [s for s in so.symtab() if "CLASS_ID" in s["name"]]
+    classes = {}
+    for item, n in zip(ids, demangle_all([s["name"] for s in ids])):
+        ty = n.split(" as ")[0].split("::")[-1]
+        if " as godot_core::obj::traits::GodotClass>::class_id::CLASS_ID" in n and ty in COUNTS:
+            classes[item["value"]] = ty
+    eq(Counter(classes.values()), Counter(COUNTS.keys()))
+
+    def ops(pc):
+        return list(ARM.disasm_lite(so.read(pc, sizes[pc]), pc))
+
+    def calls(pc, label):
+        targets = (int(arg[1:], 0) for _, _, op, arg in ops(pc) if op == "bl")
+        return [
+            dst for dst in targets if any(label in s["demangled"] for s in symbols.get(dst, ()))
+        ]
+
+    entries = {}
+    for pc in (0x3A2014, 0x3A21DC, 0x3A22C0, 0x3A238C):
+        eq(
+            (symbols[pc][0]["module"], symbols[pc][0]["method"]),
+            ("graphwar_nodes", "get_node_by_name"),
+        )
+        (rec,) = calls(pc, "::GraphwarNodes::get_node_by_name_rec::")
+        (cast,) = calls(rec, "::owned_cast::")
+        (reader,) = calls(cast, "GodotClass>::class_id::") or [cast]
+        body = ops(reader)
+        slots = []
+        for j, ins in enumerate(body):
+            if ins[2:] != ("ldar", "w8, [x8]"):
+                continue
+            page, add = body[j - 2 : j]
+            if add[2] == "adr" and add[3].startswith("x8, #"):
+                slot = int(add[3].split("#")[1], 0)
+            else:
+                eq((page[2], add[2]), ("adrp", "add"))
+                assert page[3].startswith("x8, #") and add[3].startswith("x8, x8, #")
+                slot = sum(int(op[3].split("#")[1], 0) for op in (page, add))
+            if slot in classes:
+                slots.append(slot)
+        (slot,) = slots
+        entries[pc] = classes[slot]
+        print(
+            "Android",
+            entries[pc],
+            hex(pc),
+            "->",
+            hex(rec),
+            "->",
+            hex(cast),
+            "class_id",
+            "inline" if reader == cast else hex(reader),
+            "CLASS_ID",
+            hex(slot),
+        )
+    eq(set(entries.values()), set(COUNTS))
+    text = so.sec(".text")
+    seen = Counter()
+    for e in edges(
+        so.read(text["addr"], text["size"]), text["addr"], sorted(sizes), entries, arm=True
+    ):
+        assert e.site < e.owner + sizes[e.owner]
+        (n,) = [s for s in symbols[e.owner] if s["game"]]
+        seen["::".join(n[k] for k in ("module", "type", "method")), entries[e.target]] += 1
+    return seen
+
+
+def cross(queries):
+    from macos_history import method_key
+    from macos_symbols import images
+
+    expected = Counter((owner, ty) for (owner, ty, _), rows in queries.items() for _ in rows)
+    eq(android(), expected)
+    for arch, image in images().items():
+        symbols = [(pc, name) for name, addresses in image.names.items() for pc in addresses]
+        entries = typed(symbols, "get_node_by_name")
+        rec = typed(symbols, "get_node_by_name_rec")
+        names = {pc: method_key(n) for pc, n in symbols}
+        seen, linked = Counter(), Counter()
+        for e in edges(
+            image.data[: image.starts[-1]],
+            0,
+            image.starts,
+            entries.keys() | rec.keys(),
+            arm=arch == "arm64",
+        ):
+            if e.owner in entries:
+                eq(rec[e.target], entries[e.owner])
+                linked[entries[e.owner]] += 1
+                print("Mac", arch, entries[e.owner], hex(e.owner), "->", hex(e.target))
+            if e.target in entries:
+                seen[names[e.owner], entries[e.target]] += 1
+        eq(linked, Counter(COUNTS.keys()))
+        eq(seen, expected)
+    print("Android arm64 and Mac x86_64/arm64: 51 direct typed caller edges each")

@@ -1918,3 +1918,9 @@ run=(python3 re/tools/frame_capture.py --flow replay --seed-replays --obstacle-r
 python3 re/tools/frame_diff.py --screens menu,replay_lobby,replay_play,replay_end \
   --orig "$out/orig" --mine "$out/ours" --out "$out/frames.tsv" --thresholds re/fixtures/frame_diff_thresholds.txt
 ```
+
+## 118. 刷新行、名称和画布时的临时句柄
+
+〔观测〕玩家页的三个列表、点选查根、背景更新与遮罩切换分别要求相应节点存在。准备页的 `ChatPopUp` 可空，检测到新行而重新判断房主权限时，`PlayerListContainer` 必须存在。缺节点和错类型的注入方法见[四种节点查询](06-verification.md#294-四种节点查询与玩家页缺失分支)。同批移除再加入和名字迟到须结合行是否复用判断。实体标签则先在缓存里请求释放，再移除后重建，见[行和标签](06-verification.md#295-准备页行与实体标签的持有顺序)。
+
+〔观测〕特效抽屉对查根、绑定、重画和实际绘制分别借用基类。回放时比较粒子步进要对齐播放后的时钟读数，见[按帧核对](06-verification.md#296-特效的节点句柄和分帧)。棋盘在绘制和提交矩形时也分次持有画布。〔逐位〕Linux 同一合成回放的 11 份引擎纹理与原版相同，覆盖挖洞、镜像、清空和重进。运行环境与显存传输的证据边界见[纹理回读](06-verification.md#297-棋盘绘制与障碍纹理回读)。

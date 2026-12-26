@@ -269,24 +269,24 @@ impl ObstacleDrawer {
     /// `Sprite2D` transform and uploads modified alpha bytes within `rect` on subsequent calls.
     pub(crate) fn update(
         &mut self,
-        plane: &mut Gd<Control>,
+        plane: Gd<Control>,
         client: &GraphwarGameClient,
         rect: &ObstacleUpdateData,
         flip_x: bool,
     ) -> bool {
-        self.update_with(plane, rect, flip_x, || {
+        self.update_with(&plane, rect, flip_x, || {
             client.get_module::<GraphwarObstacleManager>()
         })
     }
 
     pub(crate) fn update_with(
         &mut self,
-        plane: &mut Gd<Control>,
+        plane: &Gd<Control>,
         rect: &ObstacleUpdateData,
         flip_x: bool,
         obstacles: impl FnOnce() -> Rc<RefCell<GraphwarObstacleManager>>,
     ) -> bool {
-        if let Some(texture) = self.texture.as_mut() {
+        if self.texture.is_some() {
             if let Some(sprite) = self.sprite.as_mut() {
                 let size = plane.get_size();
                 let (position, _) = sprite_transform((size.x, size.y), flip_x);
@@ -297,6 +297,9 @@ impl ObstacleDrawer {
             }
             let manager = obstacles();
             let manager = manager.borrow();
+            let Some(texture) = self.texture.as_mut() else {
+                return false;
+            };
             let data = manager.get_data();
             let mask = data.lock().unwrap();
             update_alpha(&mask.cells, &mut self.pixels, rect);
@@ -310,6 +313,7 @@ impl ObstacleDrawer {
             .unwrap();
             texture.update(&image);
         } else {
+            let mut parent = plane.clone();
             let manager = obstacles();
             let manager = manager.borrow();
             let mask = manager.get_image();
@@ -332,7 +336,7 @@ impl ObstacleDrawer {
             };
             let sprite = self.sprite.insert(Sprite2D::new_alloc());
             sprite.set_texture(texture);
-            plane.add_child(&*sprite);
+            parent.add_child(&*sprite);
         }
         true
     }
