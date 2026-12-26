@@ -126,7 +126,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["c08_rows"], 261)
         self.assertEqual(summary["t248_rows"], 248)
         self.assertEqual(summary["gte_rows"], 132)
-        self.assertEqual(summary["gt_real_missing"], 1)
+        self.assertEqual(summary["gt_real_missing"], 0)
         self.assertEqual(summary["audit194_rows"], 194)
         self.assertEqual(summary["unknown_b_rows"], 115)
         self.assertEqual(summary["unknown_c_rows"], 264)
@@ -255,7 +255,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x37f7f0", "layer", "L-none")
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x47e180", "cls", "real-missing")
             errors, summary = cel.validate_ledgers(fx, self.elf_index)
-            self.assertEqual(summary["gt_real_missing"], 2)
+            self.assertEqual(summary["gt_real_missing"], 1)
             self.assertTrue(any("missing_in_gt=['0x37f7f0']" in e for e in errors), errors)
             self.assertTrue(any("library addresses still" in e for e in errors), errors)
 
@@ -325,7 +325,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             mutate_tsv_row(path, "addr", "0x3c0030", "name", cel.ARG_COLLECTORS[0x3BFB50])
             mutate_tsv_row(path, "addr", "0x3bfb50", "name", cel.ARG_COLLECTORS[0x3C0030])
             errors, summary = cel.validate_ledgers(fx, self.elf_index)
-            self.assertEqual(summary["gt_real_missing"], 1)
+            self.assertEqual(summary["gt_real_missing"], 0)
             for addr in cel.ARG_COLLECTORS:
                 self.assertTrue(any(f"startup collector at {addr:#x}" in e for e in errors), errors)
 
@@ -600,10 +600,10 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
             self.assertTrue(any("v2 off-denom leakage" in e and "0x3a22f0" in e for e in errors), errors)
 
-        # 4. Tamper non-248 real-missing set by dropping 0x4b9490 to na:other in global_triage.tsv
+        # 4. Undo the post-v3 promotion while leaving the historical row intact.
         with tempfile.TemporaryDirectory() as tmp:
             fx = copy_ledgers(Path(tmp))
-            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x4b9490", "cls", "na:other")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x4b9490", "cls", "real-missing")
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
             self.assertTrue(any("non-248 real-missing set" in e for e in errors), errors)
             self.assertTrue(any("L6-v2-d34 entry at 0x4b9490" in e for e in errors), errors)

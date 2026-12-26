@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+import tempfile
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parents[1]
@@ -80,11 +81,25 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             ["re/scaffold/events.rs", "re/scaffold/mod.rs", "re/scaffold/rng.rs"],
         )
 
+    def test_profile_inputs_are_not_interchangeable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dev = root / "x86_64-unknown-linux-gnu/debug/libgw2_rebuild.d"
+            player = root / "release/libgw2_rebuild.d"
+            for path in (dev, player):
+                path.parent.mkdir(parents=True)
+                path.touch()
+            self.assertEqual(iso.resolve_dep_info_path(root, None), player)
+            self.assertEqual(iso.resolve_dep_info_path(root, None, "debug"), dev)
+            dev.unlink()
+            self.assertFalse(iso.resolve_dep_info_path(root, None, "debug").exists())
+
     def test_dep_info_check_passes_clean_set_and_rejects_regressions(self):
         clean_set = sorted(iso.REQUIRED_KEEP_RUNTIME_LINUX)
         self.assertEqual(iso.check_scaffold_dep_info(clean_set), [])
 
         for leaked_file in (
+            "re/scaffold/sampler.rs",
             "re/scaffold/capi.rs",
             "re/scaffold/audio_control_host.rs",
             "re/scaffold/audio_wav.rs",

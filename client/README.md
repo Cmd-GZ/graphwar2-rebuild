@@ -4,6 +4,8 @@ You need either your own copy of **Graphwar II v2.0.60** (`Graphwar.pck`, Window
 
 > **Local Debug Logger Note:** Both the original v2.0.60 binary and this reconstruction listen on TCP port `46868` (`0.0.0.0:46868`, falling back to an OS-assigned port if busy or when `--logger-port 0` is passed) and expose `/log` over HTTP without authentication. Restrict inbound access to the game process on untrusted networks.
 
+On Linux, `SIGUSR1` and `SIGUSR2` request a backtrace on stdout. The client prints it on the next frame, so it shows the main loop at that time. A stalled main loop cannot respond until it resumes. See the [signal comparison](../re/docs/06-verification.md#235-linux-诊断信号与回溯).
+
 Run `./build.sh` or `build.cmd` again whenever you update the repository source code. `./build.sh --play` and `play.cmd` launch the last verified build inside `.gw2-build/client/`.
 
 ---

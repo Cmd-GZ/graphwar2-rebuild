@@ -47,7 +47,7 @@
 #   src/math_function.rs                           槽=15   锚点行=15   同锚组=5   可定序=4   funcstart=7   lines=52..478   S/W/A/X=2/0/1/0 相邻对一致=100%(1/1) 全局一致=100% [扩展口径 100%(1/1)] 缺口G1/G2/G3/G4=0/0/0/1(+G1灵敏度3) hyb未锚定=6
 # S/W 相邻对一致 130/136，排除锚点同起行 6 对、复原同行 13 对（两侧同时并列只计前者）。
 # S/W 全部 1285 对中，31 对逆序，其中 31 对跨度重叠。以下仅列相邻逆序对。
-# 逆序线索 src/graphwar_root_node.rs 0x3a5760 → 0x3afcf0  635..1445 → 656..676（跨度重叠）  GraphwarRootNode::process:3044 → GraphwarRootNode::check_save_level:2742
+# 逆序线索 src/graphwar_root_node.rs 0x3a5760 → 0x3afcf0  635..1445 → 656..676（跨度重叠）  GraphwarRootNode::process:3046 → GraphwarRootNode::check_save_level:2742
 # 逆序线索 src/graphwar_setup_control.rs 0x4d3180 → 0x4c1e40  100..831 → 178..180（跨度重叠）  GraphwarSetupControl::process:2111 → GraphwarSetupControl::update_name:1592
 # 逆序线索 src/entity_drawer.rs 0x4b4b60 → 0x4b9530  60..597 → 192..192（跨度重叠）  EntityDrawer::process:1080 → EntityDrawer::update_sprite:682
 # 逆序线索 src/entity_drawer.rs 0x4b2890 → 0x4bb6b0  244..608 → 323..323（跨度重叠）  EntityDrawer::draw:1140 → EntityDrawer::get_entity_skin_sprite:819
@@ -130,7 +130,7 @@ src/graphwar_game_state_manager.rs	1187	GraphwarGameStateManager::handle_chat_me
 src/graphwar_root_node.rs	114	—	—	1	0	未匹配	—	1	114..114	1	是	0x3b5ac0	—	—
 src/graphwar_root_node.rs	161	—	—	2	47	同锚组不可定序	46	1	161..161	4	否	0x3aa6a0,0x3aa820,0x3b5910,0x3b5ce0	—	—
 src/graphwar_root_node.rs	225	GraphwarRootNode::process_button_pressed	src/graphwar_root_node.rs:2452	3	64	首个匹配	63	84	225..851	1	是	0x3b0830	S	—
-src/graphwar_root_node.rs	635	GraphwarRootNode::process	src/graphwar_root_node.rs:3044	4	410	交叠(G2)	0	47	635..1445	1	是	0x3a5760	S	—
+src/graphwar_root_node.rs	635	GraphwarRootNode::process	src/graphwar_root_node.rs:3046	4	410	交叠(G2)	0	47	635..1445	1	是	0x3a5760	S	—
 src/graphwar_root_node.rs	656	GraphwarRootNode::check_save_level	src/graphwar_root_node.rs:2742	5	21	交叠(G2)	0	3	656..676	1	是	0x3afcf0	S	—
 src/graphwar_root_node.rs	861	GraphwarRootNode::request_permissions_result	src/graphwar_root_node.rs:2772	6	205	顺序一致	184	1	861..861	1	是	0x3b4ec0	S	—
 src/graphwar_root_node.rs	868	GraphwarRootNode::purchase_confirmed	src/graphwar_root_node.rs:2791	7	7	顺序一致	6	2	868..870	1	是	0x3afe90	S	—

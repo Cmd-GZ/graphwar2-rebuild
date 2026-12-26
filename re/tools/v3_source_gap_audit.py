@@ -799,25 +799,17 @@ def verify_live_source_reality(
         )
 
     if "SG-03" in reg_by_id:
-        st03 = reg_by_id["SG-03"]["status"]
-        bt_txt = (src_dir / "backtracer.rs").read_text(encoding="utf-8")
-        rn_txt = (src_dir / "graphwar_root_node.rs").read_text(encoding="utf-8")
-        no_sig_fn = re.search(r"\bfn\s+signal_handler\b", bt_txt) is None
-        no_sig_reg = ("SIGUSR1" not in rn_txt) and ("signal_handler" not in rn_txt)
-        if st03 == "open-src-fix":
-            require(
-                no_sig_fn,
-                "SG-03: src/backtracer.rs now defines signal_handler -- update v3_source_gaps.tsv!",
-            )
-            require(
-                no_sig_reg,
-                "SG-03: src/graphwar_root_node.rs now references SIGUSR1/signal_handler -- update v3_source_gaps.tsv!",
-            )
-        else:
-            require(
-                (not no_sig_fn) and (not no_sig_reg),
-                f"SG-03: status={st03} yet backtracer::signal_handler is still unfixed (no_fn={no_sig_fn}, no_reg={no_sig_reg})",
-            )
+        import signal_source
+
+        row = reg_by_id["SG-03"]
+        require((row["status"], row["triage_cls"], row["triage_sub"], row["source_boundary_recovered"],
+                 row["behavior_aligned"], row["prod_callchain_wired"]) ==
+                ("open-src-fix", "implemented", "entry:no-loc", "true", "partial", "true"),
+                "SG-03: preserve the deferred capture difference and the implemented entry")
+        try:
+            signal_source.verify(repo_root)
+        except (ValueError, OSError) as exc:
+            raise GapAuditError(f"SG-03: invalid Linux signal path: {exc}") from exc
 
     if "SG-04" in reg_by_id:
         st04 = reg_by_id["SG-04"]["status"]

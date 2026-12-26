@@ -848,9 +848,15 @@ def build_a3_970_audit_rows(
                 "real-missing", "implemented", "L6-v2-d12", "entry:no-loc", "src/effect_drawer.rs",
                 "graphwarrust::effect_drawer::EffectDrawer::clear_state",
             ) and "SG-02" in gr["evid"], "A3: invalid SG-02 transition")
+        elif a == 0x4B9490:
+            require((src_cls, sr["proposed_sub"], cls, layer, sub, mod, name) == (
+                "real-missing", "backtracer", "implemented", "L6-v2-d34", "entry:no-loc",
+                "src/backtracer.rs", "graphwarrust::backtracer::signal_handler",
+            ) and sr["concrete_symbol"].startswith('"' + name + ' [Linux-only extern ""C""')
+                and "SG-03" in gr["evid"], "A3: invalid SG-03 transition")
         elif src_cls and src_cls != cls:
             bind_ok = False
-        if src_fn not in ("v2_task_g13_preclass.tsv", "v2_task_g46_preclass.tsv"):
+        if a != 0x4B9490 and src_fn not in ("v2_task_g13_preclass.tsv", "v2_task_g46_preclass.tsv"):
             src_sub = (sr.get("proposed_sub") or sr.get("sub") or "").strip()
             if src_sub and src_sub != sub:
                 bind_ok = False
@@ -1012,7 +1018,7 @@ def build_a3_970_audit_rows(
             verdict = "defect_formatting_or_sub"
             flags.extend(["sub_godot_core_vs_ffi", "placeholder_symbol_labeled_high", "verifier_weak_non_cpp"])
             notes.append("godot_ffi symbol assigned sub=godot-core (instead of godot-ffi) and uses synthetic address/wrapper name with certainty=high")
-        # 3. CSV double-quoting artifact on 0x4b9490
+        # 3. A CSV-escaped name must never leak into the current ledger.
         elif '"' in name:
             bind_ok = False
             risk = "medium"
@@ -1069,6 +1075,11 @@ def build_a3_970_audit_rows(
             require(bind_ok and sr["owner_or_caller"] in gr["evid"], "A3: SG-02 caller mismatch")
             flags.append("post_v3_src_fix")
             notes.append("SG-02: v2 real-missing, now implemented in the plane reset path")
+        elif a == 0x4B9490:
+            require(bind_ok and sr["owner_or_caller"] in gr["evid"], "A3: SG-03 caller mismatch")
+            risk = "info"
+            flags.append("post_v3_deferred_capture")
+            notes.append("SG-03: implemented Linux entry without TSV quoting artifact. Capture delayed to process().")
         elif a in d12.AI_BINDINGS:
             require(bind_ok and layer == "L6-v2-d12" and sr["owner_or_caller"] in gr["evid"],
                     f"A3: AI caller mismatch for {a:#x}")
@@ -1168,7 +1179,7 @@ def verify_a3_invariants(rows: List[Dict[str, str]]) -> None:
     vc = collections.Counter(r["audit_verdict"] for r in rows)
     require(vc["defect_wrong_symbol"] == 34, f"A3 invariant: expected 34 critical wrong_symbol defects, got {vc['defect_wrong_symbol']}")
     require(vc["defect_overclaim_icf_or_vtable"] == 10, f"A3 invariant: expected 10 ICF/vtable overclaims, got {vc['defect_overclaim_icf_or_vtable']}")
-    require(vc["defect_formatting_or_sub"] == 15, f"A3 invariant: expected 15 formatting/sub defects, got {vc['defect_formatting_or_sub']}")
+    require(vc["defect_formatting_or_sub"] == 14, f"A3 invariant: expected 14 formatting/sub defects, got {vc['defect_formatting_or_sub']}")
     for row in rows:
         if row["audit_verdict"].startswith("ok_") or row["risk_level"] == "clean":
             require(row["binding_ok"] == "true", f"A3: unexplained binding mismatch at {row['addr']}")

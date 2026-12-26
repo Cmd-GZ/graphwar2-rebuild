@@ -9,6 +9,7 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 
 | 文件 | 是什么 | 为什么不在复原层 | 证据 / 说明 |
 |---|---|---|---|
+| `linux_signals.rs` | Linux 信号请求暂存和卸载时恢复原处理器 | 复原端保护异步回调，打印与抓栈仍在 `src/backtracer.rs` | [验证 §235](../docs/06-verification.md#235-linux-诊断信号与回溯) |
 | `server_scope.rs` | 服务端随机流与接入计数 | 按线程和队列限定对拍参数，退出事件泵即恢复外层作用域 | [验证 §93](../docs/06-verification.md#93-服务端连接表与逐流取时) |
 | `receive_probe.rs` | 在指定队列派发时观察接收帧 | 实机统计与测试诊断，不占连接处理器的订阅环境 | [验证 §90](../docs/06-verification.md#90-订阅捕获与机器人删除) |
 | `lan_vbox_probe.rs` | 向未入树的控件提供离线房间样本 | Godot 自检接口，实际房间行仍由 `GraphwarLanVBox::update_game_list` 建立 | [验证 §71](../docs/06-verification.md#71-房间列表的构造与点击入口) |

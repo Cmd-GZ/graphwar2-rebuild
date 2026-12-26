@@ -80,7 +80,7 @@ EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
 EXPECTED_GT_ROWS = 13263
-EXPECTED_NON_248_REAL_MISSING = frozenset({0x4B9490})
+EXPECTED_NON_248_REAL_MISSING = frozenset()
 EXPECTED_GT_REAL_MISSING = (
     EXPECTED_T248_ROWS
     - len(CONFIRMED_LIBRARY_STARTS)
@@ -1236,6 +1236,12 @@ def _validate_v2_ledgers(
                     errors.append(f"{key}: {layer} entry at {addr:#x} changed the historical SG-02 signal")
                 cls = "implemented"
                 evid += "；SG-02 已接入，见 fixtures/v3_gap_b2_effect_drawer.tsv"
+            if addr == 0x4B9490:
+                old = '"graphwarrust::backtracer::signal_handler [Linux-only extern ""C"" fn(c_int) for SIGUSR1/SIGUSR2]"'
+                if (cls, sub, sym) != ("real-missing", "backtracer", old):
+                    errors.append(f"{key}: {layer} entry at {addr:#x} changed the historical SG-03 signal")
+                cls, sub, sym = "implemented", "entry:no-loc", "graphwarrust::backtracer::signal_handler"
+                evid += "；SG-03 名称推断，抓栈延后，见 fixtures/v3_gap_b3_signal_handler.tsv"
             record_in_denom(layer, tsv_name, addr, cls, sub, module, sym, "entry", evid)
 
     # 5-6. v2_task_e13_short.tsv (286) & v2_task_e2_short.tsv (273)

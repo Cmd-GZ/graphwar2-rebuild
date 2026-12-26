@@ -2915,6 +2915,8 @@ impl INode for GraphwarRootNode {
     }
 
     fn ready(&mut self) {
+        #[cfg(target_os = "linux")]
+        crate::_scaffold::linux_signals::install();
         crate::backtracer::Backtracer::install_panic_log_hook(
             ProjectSettings::singleton()
                 .globalize_path(crate::backtracer::USER_LOG_PATH)
@@ -3042,6 +3044,8 @@ impl INode for GraphwarRootNode {
     /// Per-frame driver handling media capture, queued UI button commands, replay selection,
     /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
     fn process(&mut self, _delta: f64) {
+        #[cfg(target_os = "linux")]
+        crate::_scaffold::linux_signals::dispatch(crate::backtracer::signal_handler);
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_process();
         self.process_media_capture_frame();

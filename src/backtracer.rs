@@ -1,4 +1,4 @@
-//! Process-wide panic hook that appends crash records to a local log file.
+//! Backtrace output and the process-wide panic log hook.
 
 use crate::graphwar_version::graphwar_version_get_full_version;
 use std::{fs, panic, sync::OnceLock, thread};
@@ -11,6 +11,13 @@ static OS_NAME: OnceLock<String> = OnceLock::new();
 pub const THREAD_NAME_FALLBACK: &str = "<unnamed>";
 pub const OS_NAME_FALLBACK: &str = "unknown";
 pub const PANIC_LOG_CAP: usize = 10240;
+
+#[cfg(target_os = "linux")]
+pub(crate) extern "C" fn signal_handler(signal: libc::c_int) {
+    println!("Signal {signal}");
+    let trace = std::backtrace::Backtrace::force_capture();
+    println!("Backtrace: {trace}");
+}
 
 pub struct Backtracer;
 

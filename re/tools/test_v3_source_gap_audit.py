@@ -473,8 +473,17 @@ class TestV3SourceGapAudit(unittest.TestCase):
         fix_cases = [
             ("SG-01", "src/graphwar_backend.rs", "impl Drop for GraphwarBackend", '#[cfg(not(feature = "player-build"))]\nimpl Drop for GraphwarBackend'),
             ("SG-02", "src/effect_drawer.rs", "fn clear_state(", "fn stale_clear_state("),
-            ("SG-03", "src/backtracer.rs", "pub struct Backtracer;", "pub extern \"C\" fn signal_handler(_s: i32) {}\npub struct Backtracer;"),
-            ("SG-04", "src/graphwar_root_node.rs", "install_panic_log_hook(", "send_pending_report();\ninstall_panic_log_hook("),
+            ("SG-03", "src/backtracer.rs", "force_capture()", "capture() /* force_capture() */"),
+            ("SG-03", "src/backtracer.rs", 'println!("Signal {signal}")', 'eprintln!("Signal {signal}")'),
+            ("SG-03", "src/backtracer.rs", 'extern "C" fn signal_handler', 'fn signal_handler'),
+            ("SG-03", "src/graphwar_root_node.rs", "crate::_scaffold::linux_signals::install();",
+             '// crate::_scaffold::linux_signals::install();'),
+            ("SG-03", "src/graphwar_root_node.rs", "linux_signals::dispatch", "other::dispatch"),
+            ("SG-03", "src/lib.rs", "linux_signals::restore()", "other::restore()"),
+            ("SG-03", "re/scaffold/linux_signals.rs", "[SIGUSR1, SIGUSR2]", "[SIGUSR2, SIGUSR1]"),
+            ("SG-03", "re/scaffold/linux_signals.rs", "let bit = match signal", 'println!("signal"); let bit = match signal'),
+            ("SG-04", "src/graphwar_root_node.rs", "Os::singleton().get_name().to_string(),\n        );",
+             "Os::singleton().get_name().to_string(),\n        );\n        send_pending_report();"),
             ("SG-05", "src/graphwar_game_server.rs", 'self.cached_port = None;', '// self.cached_port = None;'),
             ("SG-05", "src/graphwar_server_connection_handler.rs", 'let local_addr = listener.local_addr()', 'let local_addr = bogus.local_addr()'),
             ("SG-05", "src/graphwar_backend.rs", 'println!(', 'eprintln!('),
@@ -496,7 +505,10 @@ class TestV3SourceGapAudit(unittest.TestCase):
                         REPO_ROOT / "re" / "scaffold" / "server_broker_room_request_handler.rs",
                         root / "re" / "scaffold" / "server_broker_room_request_handler.rs",
                     )
+                    for bridge in ("mod.rs", "linux_signals.rs"):
+                        shutil.copy2(REPO_ROOT / "re/scaffold" / bridge, root / "re/scaffold" / bridge)
                     for rs in (
+                        "lib.rs",
                         "graphwar_backend.rs",
                         "effect_drawer.rs",
                         "graphwar_plane.rs",

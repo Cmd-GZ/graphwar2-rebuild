@@ -47,6 +47,7 @@ EXPECTED_DEV_GW2_EXPORTS = frozenset({
 REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
     "re/scaffold/mod.rs",
     "re/scaffold/bot_workers.rs",
+    "re/scaffold/linux_signals.rs",
     "re/scaffold/elf_math.rs",
     "re/scaffold/events.rs",
     "re/scaffold/plane.rs",
@@ -58,6 +59,7 @@ REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
 })
 
 FORBIDDEN_ISOLATED_RESEARCH = frozenset({
+    "re/scaffold/sampler.rs",
     "re/scaffold/ai_explain.rs",
     "re/scaffold/audio_control_host.rs",
     "re/scaffold/audio_wav.rs",
@@ -289,14 +291,14 @@ def default_target_dir() -> Path:
     return REPO_ROOT / ".agent-work" / "target-player-isolation"
 
 
-def resolve_dep_info_path(target_dir: Path, explicit: Path | None) -> Path:
+def resolve_dep_info_path(target_dir: Path, explicit: Path | None, profile: str = "release") -> Path:
     if explicit is not None:
         return explicit
     candidates = [
-        target_dir / "release" / "libgw2_rebuild.d",
-        target_dir / "release" / "deps" / "gw2_rebuild.d",
-        target_dir / "x86_64-unknown-linux-gnu" / "release" / "libgw2_rebuild.d",
-        target_dir / "x86_64-unknown-linux-gnu" / "release" / "deps" / "gw2_rebuild.d",
+        target_dir / profile / "libgw2_rebuild.d",
+        target_dir / profile / "deps" / "gw2_rebuild.d",
+        target_dir / "x86_64-unknown-linux-gnu" / profile / "libgw2_rebuild.d",
+        target_dir / "x86_64-unknown-linux-gnu" / profile / "deps" / "gw2_rebuild.d",
     ]
     for cand in candidates:
         if cand.is_file():
@@ -378,6 +380,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override path to release player-build .d dep-info file.",
     )
     parser.add_argument(
+        "--dev-dep-info",
+        type=Path,
+        help="Report the current development inputs from this .d file.",
+    )
+    parser.add_argument(
         "--orig-so",
         type=Path,
         default=ORIG_LINUX_SO,
@@ -401,6 +408,13 @@ def main(argv: list[str] | None = None) -> int:
     player_so = args.player_so or (target_dir / "release" / "libgw2_rebuild.so")
     dev_so = args.dev_so or (target_dir / "debug" / "libgw2_rebuild.so")
     dep_info_path = resolve_dep_info_path(target_dir, args.dep_info)
+    # A separately supplied library may have no corresponding local dep-info.
+    # Do not substitute the historical Wave F baseline or another target's inputs.
+    dev_dep = args.dev_dep_info or (dev_so.with_suffix(".d") if args.dev_so else
+                                    resolve_dep_info_path(target_dir, None, "debug"))
+    if args.dev_dep_info and not dev_dep.is_file():
+        raise FileNotFoundError(f"development dep-info file not found: {dev_dep}")
+    dev_files = parse_dep_info_scaffold_files(dev_dep.read_text(encoding="utf-8")) if dev_dep.is_file() else None
 
     player_syms = read_nm_defined_symbols(player_so)
     dev_syms = read_nm_defined_symbols(dev_so)
@@ -424,6 +438,9 @@ def main(argv: list[str] | None = None) -> int:
         "player_gw2_exports": sorted(s for s in player_syms if s.startswith("gw2_")),
         "orig_exports": sorted(orig_syms) if orig_syms is not None else None,
         "dev_gw2_exports": sorted(s for s in dev_syms if s.startswith("gw2_")),
+        "dev_dep_info": str(dev_dep) if dev_files is not None else None,
+        "scaffold_dep_info_dev": len(dev_files) if dev_files is not None else None,
+        "scaffold_dep_info_dev_files": dev_files,
         "scaffold_dep_info_before": BASELINE_LINUX_SCAFFOLD_COUNT,
         "scaffold_dep_info_after": len(scaffold_files),
         "scaffold_dep_info_removed": BASELINE_LINUX_SCAFFOLD_COUNT - len(scaffold_files),
@@ -444,7 +461,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  gw2_* exports   ({len(report['dev_gw2_exports'])}/8): {', '.join(report['dev_gw2_exports'])}")
         present = len(REQUIRED_KEEP_RUNTIME_LINUX.intersection(scaffold_files))
         print(
-            f"dep-info scaffold: {BASELINE_LINUX_SCAFFOLD_COUNT} -> {len(scaffold_files)} "
+            f"dep-info scaffold: dev={len(dev_files) if dev_files is not None else 'unavailable'}, "
+            f"player={len(scaffold_files)}, Wave F baseline={BASELINE_LINUX_SCAFFOLD_COUNT} "
             f"({present}/{len(REQUIRED_KEEP_RUNTIME_LINUX)} required inputs present)"
         )
         if errors:

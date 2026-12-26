@@ -46,6 +46,10 @@ HEADER = [
     "evidence_grade",
     "notes",
 ]
+SOURCE_NOTES = {
+    "src_gap_backtracer": "Linux C ABI body writes Signal and Backtrace to stdout around Backtrace::force_capture. Original symbol spelling unknown.",
+    "src_gap_root_ready": "SIGUSR1 and SIGUSR2 registered before the panic hook. The adapter queues requests for process(), so capture is deferred.",
+}
 VALID_GRADES = ("逐位", "观测", "推断", "未知")
 
 BIN_SPECS = {
@@ -832,14 +836,13 @@ def collect_binary_facts(ref: Path) -> dict[str, object]:
     }
 
     # 5. Current src/ & Cargo.toml factual inspection (read-only)
+    import signal_source
+    signal_source.verify(REPO_ROOT)
     bt_src = (REPO_ROOT / "src/backtracer.rs").read_text(encoding="utf-8")
-    root_src = (REPO_ROOT / "src/graphwar_root_node.rs").read_text(encoding="utf-8")
     cargo_toml = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
     cargo_lock = (REPO_ROOT / "Cargo.lock").read_text(encoding="utf-8")
     facts["src"] = {
-        "bt_has_signal_handler": ("extern \"C\"" in bt_src and "force_capture" in bt_src),
         "bt_has_panic_hook": ("pub fn install_panic_log_hook" in bt_src),
-        "root_has_signal_reg": ("libc::signal" in root_src and "SIGUSR1" in root_src and "SIGUSR2" in root_src),
         "cargo_has_libc": ('libc = "0.2"' in cargo_toml),
         "lock_has_libc_02191": ('name = "libc"\nversion = "0.2.191"' in cargo_lock),
     }
@@ -911,9 +914,6 @@ def build_expected_rows(facts: dict[str, object]) -> list[tuple[str, str, str, s
     src = facts["src"]
     check(src["bt_has_panic_hook"], "src/backtracer.rs missing Backtracer::install_panic_log_hook")
     check(src["cargo_has_libc"] and src["lock_has_libc_02191"], "Cargo.toml/Cargo.lock libc 0.2.191 missing")
-    exp_bt_gap = "implemented" if src["bt_has_signal_handler"] else "real-missing"
-    exp_root_gap = "implemented" if src["root_has_signal_reg"] else "real-missing"
-
     lin_p = facts["linux_x64"]
     sig_hx, sig_dec = tmpls[0x1A6299]
     bt_hx, bt_dec = tmpls[0x1A2492]
@@ -1001,8 +1001,8 @@ def build_expected_rows(facts: dict[str, object]) -> list[tuple[str, str, str, s
         ("uc_handler_nodrop", "unicorn_oracle", "linux_x64", "0x4b9490(10,tag=0|1)", "skips_0x50bcc0_for_tags_0_and_1;passes_arbitrary_i32_unbranched", "逐位"),
         ("uc_drop_4da680", "unicorn_oracle", "linux_x64", "0x4da680(tag=0|1|2)", "tag0=ret;tag1=ret;tag2=jmp_0x50bcc0(ptr+8)", "逐位"),
         ("uc_ready_sig_err", "unicorn_oracle", "linux_x64", "0x3a2e10..0x3a2e54", "signal(10,0x4b9490)[ret=-1]->signal(12,0x4b9490)[ret=-1]->call_0x4b8bd0", "逐位"),
-        ("src_gap_backtracer", "src_gap", "linux_x64", "src/backtracer.rs", exp_bt_gap, "观测"),
-        ("src_gap_root_ready", "src_gap", "linux_x64", "src/graphwar_root_node.rs::ready", exp_root_gap, "观测"),
+        ("src_gap_backtracer", "src_gap", "linux_x64", "src/backtracer.rs", "implemented", "观测"),
+        ("src_gap_root_ready", "src_gap", "linux_x64", "src/graphwar_root_node.rs::ready", "deferred-capture", "观测"),
         ("src_parity_panic_hook", "src_gap", "all", "Backtracer::install_panic_log_hook", "parity-ok", "逐位"),
         ("src_cargo_libc", "src_gap", "all", "Cargo.toml:libc", "available;version=0.2;locked=0.2.191", "逐位"),
         ("unk_symbol_name", "unknowns", "linux_x64", "0x4b9490:symbol_name", "unknown", "未知"),
@@ -1032,6 +1032,8 @@ def verify_rows(rows: list[dict[str, str]], facts: dict[str, object]) -> None:
         check(row["evidence_grade"] in VALID_GRADES, f"{rid}: invalid grade {row['evidence_grade']!r}")
         check(row["evidence_grade"] == exp_grade, f"{rid}: evidence_grade {row['evidence_grade']!r} != {exp_grade!r}")
         check(bool(row["notes"].strip()), f"{rid}: empty notes")
+        if rid in SOURCE_NOTES:
+            check(row["notes"] == SOURCE_NOTES[rid], f"{rid}: source boundary note changed")
 
 
 def run_negative_tests(rows: list[dict[str, str]], facts: dict[str, object]) -> int:
@@ -1065,7 +1067,9 @@ def run_negative_tests(rows: list[dict[str, str]], facts: dict[str, object]) -> 
         ("claim_unix_cfg_gate", mutate("plat_cfg_gate", "value", "#[cfg(unix)]")),
         ("claim_present_on_android", mutate("plat_android_arm64", "value", "present;ready=0x39a6f0;first_call=signal;signal_imports=1;tmpls=1,1;bt_syms=6")),
         ("claim_present_on_macos", mutate("plat_macos_x64", "value", "present;ready=0x12b240;first_call=signal;signal_imports=1;tmpls=1,1;bt_syms=7")),
-        ("hide_backtracer_gap", mutate("src_gap_backtracer", "value", "implemented")),
+        ("erase_handler", mutate("src_gap_backtracer", "value", "real-missing")),
+        ("wrong_output", mutate("src_gap_backtracer", "notes", "print to stderr then exit")),
+        ("conceal_delay", mutate("src_gap_root_ready", "notes", "direct stack capture in handler")),
         ("hide_root_ready_gap", mutate("src_gap_root_ready", "value", "implemented")),
         ("fabricate_symbol_as_observed", mutate("unk_symbol_name", "evidence_grade", "观测")),
         ("corrupt_lsda_landing_pad", mutate("lin_lsda_cs2", "value", "range=0x4b94e0..0x4b94f2;lp=0x4b9525;action=0")),

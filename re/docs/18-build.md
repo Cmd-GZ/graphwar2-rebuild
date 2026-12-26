@@ -18,7 +18,7 @@
 
 〔观测〕启用 `gdext-bindings`（含 `player-build`）时需要 `hound 3.5.1`。旧离线缓存可在联网时先执行 `cargo fetch --locked`。目录探测与合成输入检查仅在开发构建中使用。两端内存中嗡鸣样本的核对见[音频构造器](06-verification.md#199-音频构造器与静音按钮查找范围)。
 
-〔观测〕按 `check_player_build_isolation.py --check --build` 的 Linux 依赖记录，开发库和玩家库分别编入 63 和 14 份 `re/scaffold/` 文件。LAN 的固定时钟、测试房间注入、网络帧统计及加入按钮的 `room_address` 元数据只供开发构建使用。玩家版保留实际收发和错误输出，见[局域网公告](06-verification.md#210-局域网公告与玩家构建)。
+〔观测〕运行 `check_player_build_isolation.py --check --build --json`，在 Linux 按两份 `.d` 文件分别去重 `re/scaffold/**/*.rs` 路径。开发库 174 份（含 `re_meta/` 83 份），玩家库 14 份。旧输出中的 63 是 Wave F 历史基线。两端都编入[Linux 信号适配器](06-verification.md#235-linux-诊断信号与回溯)，离线采样兼容层 `sampler.rs` 只在开发库。LAN 的固定时钟、测试房间注入、网络帧统计及加入按钮的 `room_address` 元数据只供开发构建使用。玩家版保留实际收发和错误输出，见[局域网公告](06-verification.md#210-局域网公告与玩家构建)。
 
 〔观测〕回放行上的 `replay_path` 和 `replay_file` 也只在开发版可见。无窗口验收进入播放前应设置正常视口尺寸。Godot 4.7.2 在此环境下默认使用 64×64，播放页的控件会反复调整大小。见[回放按钮与窗口尺寸](06-verification.md#211-回放按钮的捕获内容与列表刷新)。
 

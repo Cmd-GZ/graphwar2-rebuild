@@ -1695,7 +1695,7 @@ def v2_d12_entries(starts, cov, previous):
 
 
 def v2_d34_entries(starts, cov, previous):
-    """加载 Campaign v2 Task D3/D4（40 条 GOT/LEA 游戏关联未知 FDE，含 0x4b9490 real-missing/backtracer）。"""
+    """加载 Campaign v2 Task D3/D4（40 条 GOT/LEA 游戏关联未知 FDE，0x4b9490 保留历史缺口，现接延后回溯）。"""
     tsv_name = "v2_task_d34_calls_lea.tsv"
     tool_path = "tools/v2_task_d34_calls_lea.py"
     starts_set = set(starts)
@@ -1727,6 +1727,12 @@ def v2_d34_entries(starts, cov, previous):
             if m:
                 module = f"src/{m.group(1)}.rs"
         evid = f"{grade} {subtask} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+        if addr == 0x4B9490:
+            if (cls, sub, module) != (CLS_REAL, "backtracer", "src/backtracer.rs") or not sym.startswith(
+                    '"graphwarrust::backtracer::signal_handler [Linux-only extern ""C""'):
+                raise ValueError(f"{tsv_name} {addr:#x}: expected the historical SG-03 signal")
+            cls, sub, sym = CLS_IMPL, "entry:no-loc", "graphwarrust::backtracer::signal_handler"
+            evid += "；SG-03 名称推断，抓栈延后，见 fixtures/v3_gap_b3_signal_handler.tsv"
         out[addr] = dict(
             cls=cls, sub=sub, layer="L6-v2-d34", module=module,
             name=sym, attributed="entry", evid=evid,

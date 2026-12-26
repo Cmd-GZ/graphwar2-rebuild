@@ -1,0 +1,11 @@
+{"case":"ready","attempt":1,"calls":[[10,"0x4b9490",0],[12,"0x4b9490",1],"install_panic_log_hook","send_pending_report"]}
+{"case":"ready","attempt":2,"calls":[[10,"0x4b9490",4953232],[12,"0x4b9490",4953232],"install_panic_log_hook","send_pending_report"]}
+{"case":"ready","attempt":3,"calls":[[10,"0x4b9490",-1],[12,"0x4b9490",-1],"install_panic_log_hook","send_pending_report"]}
+{"case":"empty","sig":10,"events":["stdout","force_capture","unwind","display","stdout","return"],"stdout":["Signal 10\n","Backtrace: unsupported backtrace\n"]}
+{"case":"empty","sig":12,"events":["stdout","force_capture","unwind","display","stdout","return"],"stdout":["Signal 12\n","Backtrace: unsupported backtrace\n"]}
+{"case":"frames","sig":10,"events":["stdout","force_capture","unwind","display","stdout","stdout","stdout","drop_inner","return"],"stdout":["Signal 10\n","Backtrace:    0: <unknown>\n","   1: <unknown>\n","\n"]}
+{"case":"frames","sig":12,"events":["stdout","force_capture","unwind","display","stdout","stdout","stdout","drop_inner","return"],"stdout":["Signal 12\n","Backtrace:    0: <unknown>\n","   1: <unknown>\n","\n"]}
+{"case":"empty","sig":-1,"events":["stdout","force_capture","unwind","display","stdout","return"],"stdout":["Signal -1\n","Backtrace: unsupported backtrace\n"]}
+{"case":"busy","sig":10,"events":["stdout","force_capture","futex_wait"],"stdout":["Signal 10\n"]}
+{"case":"fail_write_1","sig":10,"events":["write_error","print_panic"],"stdout":[]}
+{"case":"fail_write_2","sig":10,"events":["stdout","force_capture","unwind","display","write_error","print_panic"],"stdout":["Signal 10\n"]}

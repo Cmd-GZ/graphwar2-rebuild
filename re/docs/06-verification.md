@@ -5947,7 +5947,7 @@ unshare --user --map-root-user --net bash -ec '
 
 〔观测〕[连局实验](id-lifetime.md)的 G4c 固定服务线程的两组输入，机器人另开工作线程。§200 的修改后再跑全组，七组固定开局中，G4a/b/c 的三组零发退出与 G2b 的两组原房实验在检查器列出的字段内相符。G2b 中的两端分别都发出过 3 条和 1 条 `FunctionFire`，旧对照未比较全部函数文本。其余两对仍有开火以后的差异。其中 `g4c_seedB_wait` 的第一房都由 234 先发，原版提交 `(-23.77/(21.75+x))`，复原端提交 `(-2.24/(0.22+exp((-3.30+x))))`。前者命中 230，后者命中 230 和 231。另一对同时模式在规定帧数后退出，一边已经切换回合，另一边仍在执行。仅凭开局输入无法断定分歧发生在结算中。
 
-[新增场景](../tools/bot_opening_scene.py)沿用 B 和同一游戏输入、顺序模式、双方各两兵、按钮 `add_bot_3`。每次运行隔离存档。前三组第一房额外等待 972 个渲染帧，组 4 等指定界面出现（§201.3）。再退回大厅重建，第二房等 5 帧。原版 Linux 2.0.60 限定在工作线程闭包 `0x438780` 内，复原端以调试符号选同一层闭包或优化后的线程入口。仅在游戏库内、这个独立线程的一次搜索期间，依次给它 15 份 32 字节测试输入。组号为 `c` 时，第 `i` 份是 `c + 256 × i` 的 32 字节大端表示，`i=0..14`。少一次、多一次、线程错位或次序不符均失败。普通 `--suite` 不启用此控制。〔观测〕
+〔观测〕[双房脚本](../tools/bot_opening_scene.py)沿用 B 组输入，顺序模式，双方各两兵，按钮 `add_bot_3`。每次运行隔离存档。第一房的组 1–3 等机器人交还回合，组 4 等指定界面（§201.3）。退回大厅重建后，第二房等 5 帧。原版 Linux 2.0.60 限定在工作线程闭包 `0x438780` 内，复原端以调试符号选同一层闭包或优化后的线程入口。仅在游戏库内、这个独立线程的一次搜索期间，依次给它 15 份 32 字节测试输入。组号为 `c` 时，第 `i` 份是 `c + 256 × i` 的 32 字节大端表示，`i=0..14`。少一次、多一次、线程错位或次序不符均失败。普通 `--suite` 不启用此控制。
 
 | 组 | 命中士兵 | 命中特效 | 爆炸 | 退出时移除特效 | 第二房首兵 |
 |---|---|---|---|---|---|
@@ -5990,11 +5990,9 @@ python3 re/tools/test_bot_opening_scene.py
 
 ### 201.3 结算弹窗和准备页使用不同的退出命令
 
-〔观测〕`40a82847` 的脚本等固定的 972 帧，再直接触发对局页退出命令。它曾在第一房正常结算、已回到准备页时触发隐藏控件，记录了 156、0、142 条事件。另一次在原版仅等 655 帧，弹窗仍在，同样得到 156、0、142。旧检查器要求看到 `Setup` 才接受空文件，错拒了后一个样本。把等待改为 780 帧也不可靠。同一轮原版回到准备页，复原端还在结算弹窗。
-
 〔观测〕组 1–3 等机器人一枪后交还本地玩家。合入 `b3ac5997` 时，旧驱动等固定 972 帧，两次都在开发版首例的 `ExecutingResults` 退出。只收到前 153 条，原版末尾另有 `TurnCountInfo`、`TurnInfo`、`EndOfTurnInfo`、`GameStateInfo`、`FunctionInfo`。现等函数输入框由只读变为可编辑，再核对服务器已从执行切回等待且行动人已变。一轮开发版对照中从按开始到发射约 12.05 秒，原版约 2.72 秒。另一轮玩家版约 2.82 秒，原版约 2.72 秒。三者均收到 158 条，归一后摘要相同。耗时含跟踪开销，不能据此确定机器人时限。
 
-〔观测〕[双房脚本](../tools/bot_opening_scene.py)现在对组 4 重复相同输入，先等到 `EndGamePopUp` 再分两种操作。下表为原版与开发版的一次对照，按文件名顺序列出事件数。带符号玩家版和优化版各另跑一轮。死亡确认的早晚可使首份记录条数变化。
+〔观测〕组 4 在 `40a82847` 等固定 972 帧，有一次回到准备页后触发了隐藏控件的退出命令。原版另一次只等 655 帧，弹窗还在。两次都记下 156、0、142 条，旧检查器要求先看到 `Setup`，错拒了第二次。改等 780 帧时两端也可能处在不同界面。现在用相同输入等到 `EndGamePopUp` 再分别执行下表操作，按文件名顺序记录事件数。带符号玩家版和优化版各另跑一轮。死亡确认的早晚可影响首份记录条数。
 
 | 操作 | 原版 | 开发版 | 第一房归一化通知 |
 |---|---|---|---:|
@@ -6140,6 +6138,8 @@ done
 | 优化玩家版 | 59 / 59 | 85 / 91 | 89 / 95 | 95 | 155 |
 
 S 和 C 分别是同一条消息在房主和客户端的观测值，使用各自的时钟。〔观测〕差异在收到开局通知时已出现。重复实验在原版也看到过第二行的时序，另一次原版的执行和激活则为 93 和 153。所有实测都满足 `active_tick = 执行时的服务端 tick + 60`。〔推断〕按渲染帧等待会受计算耗时与线程调度影响。〔未知〕没有把每一拍的耗时归到具体函数，也没有证明其他设备或网络延迟下的收发时刻相同。
+
+〔观测〕固定搜索输入仍会遇到另一种顺序。复核 §235 时，第一组第二房的一次 Linux 原版实跑产生了不同的上行与下行摘要，开火士兵、特效编号、激活偏移和下一回合间隔仍与表中一致。〔逐位〕以同组原版复跑的明细为起点，把第二轮真人清空输入的 `FunctionUpdateRequest` 从 11 条上行里的第 9 条移到第 11 条，同时把对应的 `FunctionInfo` 从 168 条下行里的第 166 条移到第 168 条，恰好复现这次实跑的两份完整摘要（前 16 位 `be7b635010aaa575`、`b0f320acaed16460`）。两次移动都跨过了机器人的 `sin(x)` 更新和发射。〔推断〕这与真人输入刷新和机器人结果交错相符。本次仅保存了差异样本的摘要，无法从中恢复线程调度。随后两组各追加四对原版与开发版测量，全部复现原表顺序。严格检查仍比较消息顺序，未为这组差异放宽。
 
 ```bash
 unshare --user --map-root-user --net bash -ec '
@@ -6796,7 +6796,7 @@ python3 re/tools/check_status.py
 
 4. **新暴露的 5 处真实 `src/*.rs` 缺口与台账勘误（保留诚实记录，不越界修改 `src/`）**：
    - **`0x4eb2c0`（`EffectDrawer::clear_state`，`逐位`，D1/D2）**：Linux 2.0.60 独立 388 B 方法，由 `GraphwarPlane::clear_state`（`0x4bdf71`）调用；v2 时 `src/graphwar_plane.rs:706` 内联重建 `runtime.groups`，`src/effect_drawer.rs` 尚缺独立 `EffectDrawer::clear_state(&mut self)` 方法边界，且 `re/fixtures/cross_platform_helpers.tsv:36` 将其误标为 `historical-standalone`（后续修正见 §232）。
-   - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）；`src/backtracer.rs` 尚缺对应信号处理器。
+   - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）。v2 交付时缺少这一入口，后续接线和时序差异见 [§235](#235-linux-诊断信号与回溯)。
    - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：`src/graphwar_crash_reporter.rs` 已存在对应实现，但生产启动/退出路径尚未完成接线。
    - **`0x438830`（`GraphwarGameServer::start::{closure#0}`，`观测`，B4）**：地址本身为 `std::sys::backtrace::__rust_begin_short_backtrace` 跳板（已改判 `na:std-mono/spec-std` 避免与 `GraphwarGameServer::start` 双计），但比对暴露 `src/graphwar_game_server.rs` 线程启动闭包存在行为细节差异待后续对齐。
    - **`0x3b7dd0`（`core::ptr::drop_in_place<RcInner<RefCell<GraphwarBackend>>>` 内联 `GraphwarBackend::drop`，`观测`，C4–C8 分母外；同见在分母 `L6-media` `0x525f60` `Rc::drop_slow`）**：本身属于编译器 drop glue（`is_new_game_helper=false`），但内联了原版 `<GraphwarBackend as Drop>::drop`：`0x3b7de9` 判 `client` 非空后经 GOT `0x9ba958` 调 `0x516370`（`GraphwarGameClient::disconnect`），`0x3b7e00` 判 `server` 非空（niche `!= 4`）后直调 `0x44f750`（`GraphwarGameServer::stop`），随后按声明序析构 9 字段（`function_text → room_name → server → client → replay → lan_broadcaster → broker → player_config → subscriptions`），LSDA `0x96540` 令 `disconnect`/`stop` 异常均落 `0x3b7ff6` 清理全部 9 字段并 `_Unwind_Resume`（`0x94b340`），清理期二次 panic 走 `0x9254ab` 中止；Android 2.0.60（`0x3ad7f4`）、macOS x86_64（`0x117a00`/`0x83740`）、macOS arm64（`0x15bc88`/`0x345c8`）与 Windows x64 2.0.60（RVA `0x1da1a0`/`0x141f10` → `0x1305b0`/`0x170070`）五端一致。v2 复核时仅开发构建有清理诊断表的 `Drop`，双配置均遗漏这两次调用。修复与复跑见 §231。
@@ -7058,4 +7058,29 @@ P=.reference/venv/bin/python
 # 另核对固定工具链和 6 个依赖文件。目录按本机安装位置指定。
 "$P" -O re/tools/teamwork_followup.py --check --check-global \
   --rustc "$RUSTC_196" --sources "$CARGO_REGISTRY_SRC"
+```
+
+## 235. Linux 诊断信号与回溯
+
+〔观测〕[B3](../fixtures/v3_gap_b3_signal_handler.tsv)的 Linux 2.0.60 入口 `0x4b9490` 是 155 字节的独立 FDE。`GraphwarRootNode::ready` 在 `0x3a2e2b` 取其地址，经 `0x9ba7c0` 在 `0x3a2e41 / 0x3a2e4c` 注册 10、12，随后安装 panic hook，再进入上次报告处理。Android arm64、Windows x64、macOS 双架构 2.0.60 的同一入口均先安装 panic hook，未见这两次注册。〔推断〕源码采用 Linux 条件和 C ABI。〔未知〕原标识符、可见性以及注册代码是否由单独的辅助方法内联。
+
+〔逐位〕[原机码探针](../tools/signal_handler_oracle.py)和[11 条记录](../fixtures/signal_handler_truth.jsonl)保留三次注册的参数顺序，模拟旧处理器、相同处理器和失败返回。注册返回值未改变后续步骤。处理器输出 `Signal <有符号十进制编号>\n`，在 `0x4b94c9` 强制抓栈，再按 Display 写 `Backtrace: <内容>\n`。两个输出都写 fd 1。模拟零帧时内容为 `unsupported backtrace`，合成游标并令符号解析失败时打印两行 `<unknown>`，尾部共两个换行，随后经 `0x4b94fe` 释放。
+
+〔观测〕探针在抓栈锁 `0x9c3a10` 已占用时到达 `0x8f5d73` 的 futex 等待边界。在任一输出位置注入 `EPIPE` 都抵达打印失败 panic 入口，未执行系统等待和 panic 展开。〔推断〕信号打断持有同一把锁的线程时可能无法前进。[Linux 信号安全说明](https://man7.org/linux/man-pages/man7/signal-safety.7.html)解释了异步重入的限制。[Rust 的强制抓栈](https://doc.rust-lang.org/std/backtrace/struct.Backtrace.html#method.force_capture)不受回溯环境变量开关影响。
+
+〔观测〕复原端在 `ready` 注册[适配器](../scaffold/linux_signals.rs)，回调只用原子操作暂存编号。`process` 取出一批请求，依序调用 [`backtracer::signal_handler`](../../src/backtracer.rs) 输出并抓栈。适配器在 64 位目标最多暂存 63 次，队满时舍弃新到请求。对操作系统已经合并的信号无从补计。扩展退出时仅在处理器仍属本扩展时恢复先前的信号配置。重复安装、被其他处理器接管、队满、清空和再次安装由独立测试子进程验证。
+
+〔观测〕[场景对照](../tools/signal_scene.py)只在独立回环网络内以空用户目录启动子进程，用 pidfd 向自己的测试进程逐次发 12、10、10。`RUST_BACKTRACE` 与 `RUST_LIB_BACKTRACE` 都设为 0。在主线程暂停一帧期间，原版在恢复前打印，开发版和玩家版在恢复后打印。各端三次都输出正确信号编号和非空回溯。**复原端抓到的是处理请求时的主循环栈**。主循环卡死时无法及时响应，不能用它替代原版现场栈。未测试所有并发时序和卸载中信号竞态。
+
+〔观测〕[现行差异表](../fixtures/v3_source_gaps.tsv)保留 `SG-03` 为 `open-src-fix`、行为部分一致。现行 `L6-v2-d34` 用 `entry:no-loc` 登记该入口，移除曾进入名称列的 CSV 引号。v2 原始缺口及 §229 的交付数不变，A3 现行格式与子类问题由 15 变为 14。Linux 全局表首次在 v3 后回到 `real-missing = 0`。这项计数不判定抓栈时机、同名方法的内部缺口、未知起点或平台差异。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O re/tools/v3_gap_b3_signal_handler.py --check
+"$P" -O re/tools/signal_handler_oracle.py --check
+"$P" -O re/tools/v3_source_gap_audit.py --check
+cargo test --offline -p gw2-rebuild linux_signals::tests
+# 在仅启用 lo 的独立网络中，分别传入已经导入的两个客户端目录
+"$P" re/tools/signal_scene.py --check --client "$DEBUG_CLIENT"
+"$P" re/tools/signal_scene.py --check --client "$PLAYER_CLIENT"
 ```

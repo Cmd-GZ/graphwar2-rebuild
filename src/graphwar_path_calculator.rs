@@ -1,6 +1,7 @@
 //! Board connectivity path probing used during level generation validation.
 
 // Re-exported for offline sampling utilities.
+#[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::sampler::calculate;
 pub use crate::graphwar_mode_manager::FunctionMode as Mode;
 pub use crate::graphwar_shot_calculator::point_budget;

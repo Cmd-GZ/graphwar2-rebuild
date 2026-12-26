@@ -109,6 +109,8 @@ unsafe impl godot::init::ExtensionLibrary for GraphwarExtension {
             stage,
             godot::init::InitStage::MainLoop | godot::init::InitStage::Scene
         ) {
+            #[cfg(target_os = "linux")]
+            _scaffold::linux_signals::restore();
             _scaffold::bot_workers::WORKERS.shutdown();
             graphwar_logger::clear_global_logger();
         }
