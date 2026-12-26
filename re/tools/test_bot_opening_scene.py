@@ -3,7 +3,9 @@ import copy
 import json
 import unittest
 
-from bot_opening_scene import CASES, OUT, check_handoff, check_saves, configuration, inputs, shot
+from bot_opening_scene import (
+    CASES, OUT, check_handoff, check_observations, check_saves, configuration, inputs, shot,
+)
 from id_lifetime_evidence import validate_capture
 from life_confirmation_scene import check, check_calls, expected
 
@@ -57,6 +59,13 @@ def replay():
 
 
 class BotOpeningTests(unittest.TestCase):
+    def test_fixture_failure_locates_the_differing_observation(self):
+        sample = '{"case":1}\n{"case":2}\n'
+        check_observations(sample, sample)
+        for wrong in (sample[:-1], sample.replace("2", "3"), sample.splitlines(True)[0]):
+            with self.assertRaisesRegex(ValueError, "row 2 at offset"):
+                check_observations(sample, wrong)
+
     def test_wait_for_local_turn_instead_of_exiting_during_the_shot(self):
         for case in CASES[:3]:
             self.assertTrue(configuration(case, False)["wait_for_bot_handoff"])

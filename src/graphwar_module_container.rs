@@ -34,7 +34,8 @@ impl GraphwarModuleContainer {
 
     /// Registers `module` under `TypeId::of::<M>()`, replacing and dropping any previous instance.
     pub fn add_module<M: 'static>(&mut self, module: Rc<RefCell<M>>) {
-        self.modules.insert(TypeId::of::<M>(), module);
+        // Keep the incoming handle alive until the replaced entry is dropped.
+        self.modules.insert(TypeId::of::<M>(), module.clone());
     }
 
     /// Looks up the registered manager of type `M` and returns a cloned strong reference.

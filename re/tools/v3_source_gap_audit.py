@@ -709,7 +709,7 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
     ordered(worker, "GameServerData::new(", "data.assemble(||matchchannels.requested_port{",
             "drop((data.modules,data.event_handler,data.event_queue,data.state,data.room_info));",
             "channels.port_tx.send(Err(error))", "drop(channels.outbound);drop(channels.inbound);return;",
-            "data.module::<GraphwarServerConnectionHandler<L>>().borrow().local_port",
+            "data.modules.borrow().get_module::<GraphwarServerConnectionHandler<L>>().unwrap().borrow().local_port",
             "channels.port_tx.send(Ok(port))", "whiledata.running{",
             "whileletOk(RxTxData(cmd))=channels.inbound.try_recv(){", "ifcmd==SERVER_STOP_CMD{data.running=false;}",
             "tick.get_time_to_tick()", "println!(", "state.remove_all_players();",

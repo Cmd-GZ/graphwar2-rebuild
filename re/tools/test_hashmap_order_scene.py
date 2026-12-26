@@ -6,6 +6,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from hashmap_order_static import resolve_rebuilt_rs_sites
 
 from hashmap_order_analysis import expand_canonical, release_site_ordinals
 from hashmap_order_scene import (
@@ -231,6 +234,28 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(len(diffs), 4)
         self.assertEqual(diffs[0]["orig"], "regex::GroupInfo")
         self.assertEqual(diffs[0]["reb"], "ShotCalculator::seen")
+
+    def test_debug_server_constructors_require_exact_symbols(self):
+        # Reverse the constructor addresses and include non-owning lookalikes.
+        names = [
+            "<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>::new",
+            "<gw2_rebuild::graphwar_event_handler::GraphwarEventHandler>::new",
+            "<gw2_rebuild::graphwar_backend::GraphwarBackend>::resubscribe_to_events",
+        ]
+        names.extend([names[0] + "::{closure#0}", names[1].replace("gw2_rebuild", "other")])
+        symbols = "".join(
+            f"{i:016x} 0000000000000020 t {name}\n" for i, name in enumerate(names, 1)
+        )
+        with patch("hashmap_order_static.subprocess.check_output", return_value=symbols):
+            _, _, hooks, _ = resolve_rebuilt_rs_sites(Path("dummy.so"))
+        self.assertEqual(hooks, [
+            {"addr": 1, "tag": "ModuleContainer::new"},
+            {"addr": 2, "tag": "EventHandler::new"},
+        ])
+        self.assertTrue(canonical_reb(reb_ev(0, "LocalKey::try_with"), []).startswith("REB:"))
+        self.assertEqual(canonical_reb(
+            dict(reb_ev(0, "LocalKey::try_with"), ctor=hooks[0]["tag"]), []
+        ), "ModuleContainer::new")
 
     def test_debug_state_sync_needs_its_own_default_frame(self):
         kind = "<std::collections::hash::set::HashSet<u16> as core::default::Default>::default"

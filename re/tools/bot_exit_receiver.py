@@ -15,6 +15,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 from game_client_oracle import HIGH
 from linux_oracle import SHA256, _require as check, emu
+from module_registration import start_recorder
 from player_client_machine import PlayerRoom
 from player_machine import DI, SI, DX, SP, IP
 from state_callbacks_oracle import Probe
@@ -75,7 +76,7 @@ class Run:
         if mode in (1, 2):
             # The live setup paths optionally install a 23rd module.
             if path:
-                self.call(m.pick("::GraphwarGameClient>::start_game_recorder"), m.client)
+                start_recorder(m)
             else:
                 stack = (emu.STACK + emu.STACK_SZ - 0x1000) & -16
                 m.wr(stack + 0x48, m.rd(m.client, 72))

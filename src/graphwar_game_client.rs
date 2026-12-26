@@ -167,18 +167,17 @@ impl GraphwarGameClient {
             .borrow_mut()
             .add_module(GraphwarTickHandler::new(&mut handler, queue.clone()));
         let endpoint = addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into());
-        let connection = GraphwarClientConnectionHandler::<S>::new(
+        modules.borrow_mut().add_module(GraphwarClientConnectionHandler::<S>::new(
             &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint,
-        );
-        modules.borrow_mut().add_module(connection);
-        let container = Rc::downgrade(&modules);
-        let local = match level_override {
-            None => GraphwarLocalPlayerManager::new(&mut handler, queue.clone(), container, config),
-            Some(read) => GraphwarLocalPlayerManager::with_level_override(
-                &mut handler, queue.clone(), container, config, Some(read),
+        ));
+        modules.borrow_mut().add_module(match level_override {
+            None => GraphwarLocalPlayerManager::new(
+                &mut handler, queue.clone(), Rc::downgrade(&modules), config,
             ),
-        };
-        modules.borrow_mut().add_module(local);
+            Some(read) => GraphwarLocalPlayerManager::with_level_override(
+                &mut handler, queue.clone(), Rc::downgrade(&modules), config, Some(read),
+            ),
+        });
         register_game_modules(&modules, &mut handler, &queue, addr.is_some(), true, false);
         Self {
             event_queue: queue,
@@ -310,7 +309,6 @@ pub(crate) fn register_game_modules(
     use crate::graphwar_team_manager::GraphwarTeamManager;
     use crate::graphwar_turn_manager::GraphwarTurnManager;
 
-    let weak = Rc::downgrade(modules);
     macro_rules! add {
         ($manager:expr) => {
             modules.borrow_mut().add_module($manager)
@@ -320,37 +318,37 @@ pub(crate) fn register_game_modules(
     add!(GraphwarPlayerManager::new(
         handler,
         queue.clone(),
-        weak.clone()
+        Rc::downgrade(modules)
     ));
-    add!(SoldierTable::new(handler, queue.clone(), weak.clone()));
+    add!(SoldierTable::new(handler, queue.clone(), Rc::downgrade(modules)));
     add!(GraphwarPlanePosManager::new(handler, queue.clone()));
     add!(GraphwarGameStateManager::new(
         handler,
         queue.clone(),
-        weak.clone(),
+        Rc::downgrade(modules),
         is_server
     ));
-    add!(GraphwarFunctionManager::new(queue.clone(), weak.clone()));
-    add!(GraphwarTargetManager::new(handler, queue.clone(), weak.clone()));
-    add!(GraphwarTeamManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarFunctionManager::new(queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarTargetManager::new(handler, queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarTeamManager::new(handler, queue.clone(), Rc::downgrade(modules)));
     add!(GraphwarLifeManager::new(handler, queue.clone()));
-    add!(GraphwarObstacleManager::new(handler, queue.clone(), weak.clone()));
-    add!(GraphwarTurnManager::new(handler, queue.clone(), weak.clone()));
-    add!(GraphwarEffectManager::new(handler, queue.clone(), weak.clone()));
-    add!(GraphwarModeManager::new(handler, queue.clone(), weak.clone()));
-    add!(GraphwarGraphicsManager::new(handler, queue.clone(), weak.clone()));
-    add!(GraphwarEntityEffectManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarObstacleManager::new(handler, queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarTurnManager::new(handler, queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarEffectManager::new(handler, queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarModeManager::new(handler, queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarGraphicsManager::new(handler, queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarEntityEffectManager::new(handler, queue.clone(), Rc::downgrade(modules)));
     add!(if enable_bot_workers {
-        GraphwarComputerPlayerManager::new(handler, queue.clone(), weak.clone())
+        GraphwarComputerPlayerManager::new(handler, queue.clone(), Rc::downgrade(modules))
     } else {
-        GraphwarComputerPlayerManager::with_worker(handler, queue.clone(), weak.clone(), None)
+        GraphwarComputerPlayerManager::with_worker(handler, queue.clone(), Rc::downgrade(modules), None)
     });
     if record_history {
-        add!(FunctionHistoryRecorder::new(handler, queue.clone(), weak.clone()));
+        add!(FunctionHistoryRecorder::new(handler, queue.clone(), Rc::downgrade(modules)));
     }
-    add!(GraphwarNameManager::new(handler, queue.clone(), weak.clone()));
-    add!(GraphwarColorManager::new(handler, queue.clone(), weak.clone()));
-    add!(GraphwarRankManager::new(handler, queue.clone(), weak.clone()));
+    add!(GraphwarNameManager::new(handler, queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarColorManager::new(handler, queue.clone(), Rc::downgrade(modules)));
+    add!(GraphwarRankManager::new(handler, queue.clone(), Rc::downgrade(modules)));
 }
 
 impl GraphwarGameClient {

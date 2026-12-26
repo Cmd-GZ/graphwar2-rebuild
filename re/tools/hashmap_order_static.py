@@ -314,6 +314,12 @@ def resolve_rebuilt_rs_sites(
                 rs_addrs.append(addr)
             elif name == "<gw2_rebuild::graphwar_backend::GraphwarBackend>::resubscribe_to_events":
                 resub_addr = addr
+            # The first two server draws can have a one-frame fuzzy trace.
+            # Observe the real constructors, without relying on their order.
+            elif name == "<gw2_rebuild::graphwar_event_handler::GraphwarEventHandler>::new":
+                ctor_hooks.append(dict(addr=addr, tag="EventHandler::new"))
+            elif name == "<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>::new":
+                ctor_hooks.append(dict(addr=addr, tag="ModuleContainer::new"))
             elif name == "<gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager>::new::{closure#0}":
                 ctor_hooks.append(dict(addr=addr, tag="GraphwarFunctionManager::new"))
             elif name == "<gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager>::new::{closure#0}":

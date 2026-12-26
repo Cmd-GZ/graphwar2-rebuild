@@ -12,6 +12,8 @@ from capstone.x86_const import (
     X86_OP_MEM,
     X86_OP_REG,
     X86_REG_RAX,
+    X86_REG_RDI,
+    X86_REG_RSP,
 )
 from check_save_level_oracle import ADDR_SAVE_CURRENT_LEVEL, CHECK, HIGH, Gate
 from linux_oracle import SHA256
@@ -134,6 +136,7 @@ class Trial:
             (a for a, n in m.symbols if "GraphwarRootNode as " in n and n.endswith("::INode>::process")),
             "process",
         )
+
         def has(suffix):
             return any(n.endswith(suffix) for _, n in m.symbols)
 
@@ -229,6 +232,24 @@ class Trial:
         check(root in callee and state in callee.values() and state != callee[root], (root, state))
         self.root_register = getattr(regs, "UC_X86_REG_" + root.upper())
         self.state_register = getattr(regs, "UC_X86_REG_" + state.upper())
+        # The frame starts at the comparison, after the prologue saved self.
+        # A release can keep it in a callee-saved register or spill it.
+        saved = next(ins for ins in proc if ins.mnemonic == "mov" and
+                     ins.operands[1].type == X86_OP_REG and ins.operands[1].reg == X86_REG_RDI)
+        check(saved.address < next(ins.address for ins in proc if ins.mnemonic == "call"))
+        dest = saved.operands[0]
+        self.root_spill = None
+        if dest.type == X86_OP_MEM:
+            check(dest.mem.base == X86_REG_RSP and not dest.mem.index and dest.size == 8)
+            self.root_spill = dest.mem.disp
+            gate_index = next(j for j, ins in enumerate(proc)
+                              if ins.address == self.after_gate["setup"])
+            reload = proc[gate_index - 3]
+            check(reload.mnemonic == "mov" and reload.operands[0].reg == base
+                  and field(reload, self.root_spill, X86_REG_RSP)
+                  and proc[gate_index - 2].op_str == f"rdi, {root}", "unexpected root reload")
+        else:
+            check(dest.type == X86_OP_REG and dest.reg == base)
         self.setup = single(
             (
                 ins.address
@@ -395,7 +416,8 @@ class Trial:
             m.uc.reg_write(BP, self.frame + 0x1000)
             m.invoke_sparse(0x3A6C0D, stack=self.frame)
         else:
-            m.wr(self.frame + 8, words(self.root))
+            if self.root_spill is not None:
+                m.wr(self.frame + self.root_spill, words(self.root))
             m.uc.reg_write(SP, self.frame)
             m.uc.reg_write(self.state_register, 1)
             m.uc.reg_write(self.root_register, self.root)

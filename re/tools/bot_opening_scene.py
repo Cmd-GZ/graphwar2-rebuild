@@ -186,6 +186,18 @@ def check_popup(stage, client, target, late, row, wire_only):
     return run["recordings"]
 
 
+def check_observations(truth: str, encoded: str) -> None:
+    """Retain exact fixture matching and show the first differing field."""
+    if truth == encoded:
+        return
+    pos = next((i for i, (a, b) in enumerate(zip(truth, encoded)) if a != b),
+               min(len(truth), len(encoded)))
+    line = encoded.count("\n", 0, pos) + 1
+    window = slice(max(pos - 44, 0), pos + 56)
+    raise ValueError(f"observations differ from the reference on row {line} at offset {pos}: "
+                     f"expected {truth[window]!r}, observed {encoded[window]!r}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--client", type=Path, default=DEFAULT_CLIENT)
@@ -227,7 +239,7 @@ def main():
         truth = OUT.read_text()
         if args.ending_only:
             truth = "".join(r for r in truth.splitlines(keepends=True) if json.loads(r)["case"] == 4)
-        require(truth == encoded, "observations differ from the reference")
+        check_observations(truth, encoded)
     scope = "server notifications" if args.wire_only else "server notifications and allocation order"
     runs = "search" if len(rows) == 1 else "searches"
     print(f"{len(rows)} paired {runs} matched for {scope}")

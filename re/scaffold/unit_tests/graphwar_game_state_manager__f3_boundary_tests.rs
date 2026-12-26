@@ -364,8 +364,25 @@
 
     /// 原版 0x4748ea / 0x4748f7 / 0x474906 为容器查找失败的 panic 臂。
     #[test]
-    #[should_panic(expected = "missing game-state dependency")]
+    #[should_panic(expected = "Option::unwrap")]
     fn setup_and_start_game_requires_live_modules() {
         let mut gsm = match_new();
         gsm.setup_and_start_game();
+    }
+
+    #[test]
+    fn initial_event_borrow_failure_precedes_subscriptions() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        for is_server in [false, true] {
+            let queue = Rc::new(RefCell::new(GraphwarEventQueue::default()));
+            let mut handler = GraphwarEventHandler::new(queue.clone());
+            let reader = queue.borrow();
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                GraphwarGameStateManager::new(&mut handler, queue.clone(), Weak::new(), is_server)
+            }));
+            assert!(result.is_err());
+            assert!(handler.subscribers().is_empty());
+            assert!(reader.is_empty());
+        }
     }

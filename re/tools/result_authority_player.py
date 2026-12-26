@@ -320,18 +320,6 @@ class BuiltRoom(Guest):
         self.uc.ctl_flush_tb()
         check(self.drain({}) == [{"GameStateInfo": {"game_state": "Setup"}}])
 
-    def bind_name(self):
-        # With the bind closure inlined, the same (out, &str) boundary
-        # is available at the TcpListener specialization of each_addr.
-        name = "gw2_rebuild::graphwar_game_server::game_server_thread::{closure#0}"
-        if any(n == name for _, n in self.symbols):
-            return name
-        return (
-            "std::sys::net::connection::each_addr::<&str, "
-            "<std::sys::net::connection::socket::TcpListener>::bind::inner, "
-            "std::sys::net::connection::socket::TcpListener>"
-        )
-
     def subscribe(self, u, *_):
         self.src = u.reg_read(SI)
 

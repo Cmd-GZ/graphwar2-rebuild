@@ -85,6 +85,18 @@ class PlayerRoom(Machine):
             return b
         return super().host(u, name)
 
+    def bind_name(self):
+        # With the bind closure inlined, the same (out, &str) boundary
+        # is available at the TcpListener specialization of each_addr.
+        name = "gw2_rebuild::graphwar_game_server::game_server_thread::{closure#0}"
+        if any(n == name for _, n in self.symbols):
+            return name
+        return (
+            "std::sys::net::connection::each_addr::<&str, "
+            "<std::sys::net::connection::socket::TcpListener>::bind::inner, "
+            "std::sys::net::connection::socket::TcpListener>"
+        )
+
     def manager(self, slug):
         name = "Graphwar" + "".join(w.title() for w in slug.split("_"))
         key = f"::get_module_wk::<gw2_rebuild::graphwar_{slug}::{name}>"

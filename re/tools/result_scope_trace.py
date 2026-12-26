@@ -36,7 +36,7 @@ def symbols(binary):
     # nm and Frida must agree on the offsets of this PIC test binary.
     table = {}
     for addr, size, owner, method, suffix in functions(binary):
-        if owner == "GameStateManager" and method == "get_module":
+        if owner == "ModuleContainer" and method == "get_module_wk":
             arg = re.fullmatch(r"::<gw2_rebuild::\w+::Graphwar(\w+)>", suffix)
             key = SLOTS.get(arg[1]) if arg else None
         elif not suffix:
