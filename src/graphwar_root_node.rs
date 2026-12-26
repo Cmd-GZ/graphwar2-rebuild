@@ -1923,11 +1923,6 @@ impl CommandBusHost for GraphwarRootNode {
 
     fn on_stop_lan_broadcaster(&mut self) {
         self.backend.borrow_mut().stop_lan_broadcaster();
-        if let Some(lobby) = &self.lobby_control {
-            if !lobby.borrow().show_global() {
-                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
-            }
-        }
         #[cfg(not(feature = "player-build"))]
         self.diag_action(|| AppBridgeAction::StopLanAndBroker);
     }
@@ -1938,11 +1933,6 @@ impl CommandBusHost for GraphwarRootNode {
 
     fn on_stop_server_broker_handler(&mut self) {
         let _ = self.backend.borrow_mut().stop_server_broker_handler();
-        if let Some(lobby) = &self.lobby_control {
-            if lobby.borrow().show_global() {
-                lobby.borrow().lan_vbox().bind_mut().clear_live_rows();
-            }
-        }
     }
 
     fn on_request_add_bot(&mut self, strength: u32) {

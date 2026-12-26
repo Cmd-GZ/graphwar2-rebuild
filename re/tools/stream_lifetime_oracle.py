@@ -97,11 +97,7 @@ class Probe:
                 if n.startswith("<gw2_rebuild::graphwar_client_connection_handler::")
                 and n.endswith(">::forward_event")
             ]
-            get = m.pick("::get_module::<" + handler + ">")
-            rc = m.invoke(get, m.rq(m.modules) + 24)
-            check(rc and m.rq(rc) == 2, "lookup")
-            m.wr(rc, struct.pack("<Q", 1))
-            self.conn = rc + 24
+            self.conn = m.registered_module(handler, m.client)
             self.connect_pc = m.pick("::GraphwarGameClient>::connect")
             self.tick_pc = m.pick("::GraphwarGameClient>::tick")
             self.disconnect_pc = m.pick("::GraphwarGameClient>::disconnect")

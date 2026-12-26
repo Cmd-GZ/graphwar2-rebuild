@@ -18,7 +18,9 @@ from capstone.x86_const import (
 from check_save_level_oracle import ADDR_SAVE_CURRENT_LEVEL, CHECK, HIGH, Gate
 from linux_oracle import SHA256
 from linux_oracle import _require as check
-from player_machine import CX, DI, DX, IP, SI, SP, Machine
+from module_registration import start_recorder
+from player_client_machine import PlayerRoom
+from player_machine import AX, CX, DI, DX, IP, SI, SP, module_getter
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as regs
 from unicorn.x86_const import UC_X86_REG_R15 as R15
@@ -27,6 +29,8 @@ from unicorn.x86_const import UC_X86_REG_RBX as BX
 
 MAX = 2 * HIGH - 1
 MASTER_INDEX = 17  # A nonzero stub result must reach set_bus_mute.
+STATE = "gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager"
+RECORDER = "gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder"
 
 
 def single(items, name):
@@ -48,6 +52,8 @@ class Trial:
         self.orig = orig
         self.log = []
         self.where = []
+        self.mod_borrows = []
+        self.pending = None
         if orig:
             m = self.m = Gate()
             check(hashlib.sha256(m.data).hexdigest() == SHA256)
@@ -63,7 +69,8 @@ class Trial:
             self.none = HIGH
             m.wr(self.root + 0x16D0, words(self.campaign))
         else:
-            m = self.m = Machine(path)
+            m = self.m = PlayerRoom(path, 12345)
+            start_recorder(m)
 
             def allocate(n):
                 p = m.alloc(n)
@@ -72,17 +79,17 @@ class Trial:
 
             self.root = allocate(0x240)
             self.be = allocate(0x400)
-            self.mods = allocate(0x100)
-            self.gsm = allocate(0x300)
+            self.mods = m.rq(m.modules)
+            self.gsm = m.gsm - 24
+            self.rec = m.registered_module(RECORDER, m.client) - 24
             self.campaign = allocate(0x80)
-            for p in (self.be, self.mods, self.gsm, self.campaign):
+            for p in (self.be, self.campaign):
                 m.wr(p, words(8, 1))
             m.wr(self.root + 0x168, words(self.be))
             m.wr(self.root + 0x1D0, words(self.campaign))
             m.wr(self.be + 0x18, words(2))
             m.wr(self.be + 0x78, words(MAX - 1))
-            m.wr(self.be + 0x1F8, words(1))
-            m.wr(self.be + 0x238, words(self.mods))
+            m.wr(self.be + 0x1F8, m.rd(m.client, 72))
             self.mode = 0x204
             self.none = empty_level(m)
         self.prev = self.root + self.mode + 1
@@ -96,9 +103,6 @@ class Trial:
             m.wq(m.modules + 16, MAX)
             m.add_module(m.modules, 0x469C70, self.rec)
             m.wq(m.modules + 16, 0)
-        else:
-            self.rec = m.alloc(80)
-            m.wr(self.rec, words(8, 1) + bytes(64))
         self.rec_count = m.rq(self.rec)
         m.wr(self.root + (0x16F0 if orig else 0x1F0), words(self.audio))
         m.wr(self.root + self.mode, b"\x01")
@@ -129,6 +133,10 @@ class Trial:
             m.uc.hook_add(UC_HOOK_MEM_WRITE, self.writes, begin=a - 15, end=a)
             m.uc.hook_add(UC_HOOK_MEM_READ, self.reads, begin=a - 15, end=a)
         m.uc.hook_add(UC_HOOK_MEM_WRITE, self.bewrite, begin=self.be + 16, end=self.be + 16)
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.modwrite, begin=self.mods + 16, end=self.mods + 16)
+        if not orig:
+            # Both getters may have run while discovering the registry entries.
+            m.uc.ctl_flush_tb()
 
     def bind_player(self):
         m = self.m
@@ -157,15 +165,11 @@ class Trial:
             for route, entry in (("exit", self.entry), ("setup", process))
         }
         self.trace(gate, "gate", self.gate)
-        self.hook(
-            m.pick("::get_module::<gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager>"),
-            "lookup",
-            self.get_state,
-        )
+        self.watch_lookup(STATE, self.gsm, "lookup")
         winner = single(
             (i.address for i in function_insns(m, complete) if field(i, 0x137, X86_REG_RAX)), "winner"
         )
-        self.trace(winner, "winner")
+        self.trace(winner, "winner", self.winner)
         self.hook(save, "progress", self.progress)
         self.hook(m.pick("::GraphwarRootNode>::switch_to"), "show", self.show)
         self.inline_stop = not has("::GraphwarRootNode>::stop_live_client")
@@ -182,15 +186,10 @@ class Trial:
         m.uc.hook_add(
             UC_HOOK_MEM_READ, lambda *_: self.snap("server"), begin=self.be + 0x78, end=self.be + 0x78
         )
+        self.watch_lookup(RECORDER, self.rec, "recorder")
+        save_game = "::GraphwarGameRecorder>::save_game"
         self.hook(
-            m.pick("::get_module::<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>"),
-            "recorder",
-            self.get_record,
-        )
-        self.hook(
-            m.pick(
-                "::GraphwarGameRecorder>::save_game::<gw2_rebuild::_scaffold::replay_store::GameFiles>"
-            ),
+            m.pick((save_game, save_game + "::<gw2_rebuild::_scaffold::replay_store::GameFiles>")),
             "replay",
             self.replay,
         )
@@ -340,6 +339,10 @@ class Trial:
     def bewrite(self, u, kind, addr, n, value, *_):
         self.borrows.append((hex(u.reg_read(IP)), value if value != -1 else -1))
 
+    def modwrite(self, u, kind, addr, n, value, *_):
+        check(n == 8 and self.m.rq(addr) == 1 - value, ("module borrow", n, value))
+        self.mod_borrows.append((hex(u.reg_read(IP)), value))
+
     def snap(self, event):
         m = self.m
         selected = int(m.rq(self.slot) != self.none)
@@ -379,6 +382,10 @@ class Trial:
 
     def replay(self, u):
         check(u.reg_read(DI) == self.rec + 24)
+        check(self.m.rq(self.rec) == self.rec_count + 1)
+
+    def winner(self, u):
+        check(u.reg_read(AX) == self.gsm and self.m.rq(self.gsm) == self.old_count + 1)
 
     def unmute(self, u):
         check(self.m.rq(u.reg_read(DI)) == self.audio_server and u.reg_read(SI) == MASTER_INDEX)
@@ -389,17 +396,30 @@ class Trial:
     def deallocate(self, u):
         check((u.reg_read(DI), u.reg_read(SI), u.reg_read(DX)) == (self.buf, len(self.key), 1))
 
-    def get_state(self, u):
+    def watch_lookup(self, module, rc, event):
+        """Observe the real table lookup where both getter variants clone the Rc."""
         m = self.m
-        check(u.reg_read(DI) == self.mods + 24)
-        m.wr(self.gsm, words(m.rq(self.gsm) + 1))
-        return self.gsm
+        site, receiver = module_getter(m, module, self.mods, self.be + 0x1F8)
+        count = m.rq(rc)
 
-    def get_record(self, u):
-        m = self.m
-        check(u.reg_read(DI) == self.mods + 24)
-        m.wr(self.rec, words(m.rq(self.rec) + 1))
-        return self.rec
+        def enter(u, *_):
+            check(u.reg_read(DI) == receiver and self.pending is None, module)
+            # The client getter takes the borrow itself. The container getter
+            # receives a reference under a borrow already held by its caller.
+            check(m.rq(self.mods + 16) == int(receiver == self.mods + 24), module)
+            self.pending = rc
+
+        def refcount(u, kind, addr, n, value, *_):
+            check(n == 8 and addr == rc, module)
+            if value == count + 1:
+                check(self.pending == rc and m.rq(rc) == count, module)
+                self.snap(event)
+                self.pending = None
+            else:
+                check(value == count and m.rq(rc) == count + 1 and m.rq(self.mods + 16) == 0, module)
+
+        m.uc.hook_add(UC_HOOK_CODE, enter, begin=site, end=site)
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, refcount, begin=rc, end=rc)
 
     def progress(self, u):
         m = self.m
@@ -420,6 +440,8 @@ class Trial:
         self.where = []
         self.access = []
         self.borrows = []
+        self.mod_borrows = []
+        self.pending = None
         m = self.m
         self.key = key
         if key is not None:
@@ -433,7 +455,8 @@ class Trial:
         if not self.orig:
             self.bus_calls = []
             self.disconnected = self.dropped = False
-            m.wr(self.be + 0x1F8, words(1))
+            m.wr(self.be + 0x1F8, words(m.queue))
+            check(m.rq(self.be + 0x238) == self.mods)
             m.wr(self.audio + 0xE9, b"\1")
         m.wr(self.gsm + 0x137, bytes([winner]))
         if route == "exit":
@@ -463,7 +486,8 @@ class Trial:
         if not self.orig and self.inline_stop:
             stopped = route == "exit" or previous == 6
             check(self.disconnected == self.dropped == stopped)
-            check(m.rq(self.be + 0x1F8) == int(not stopped))
+            check(m.rq(self.be + 0x1F8) == (0 if stopped else m.queue))
+        check(self.pending is None and m.rq(self.mods + 16) == 0)
         return self.log
 
 
@@ -495,6 +519,7 @@ def validate(vm, route, previous, winner, key):
             expected.append("prev.1")
     expected.append("end")
     check([e[0] for e in rows] == expected, (expected, rows))
+    check([v for _, v in vm.mod_borrows] == [1, 0] * (valid + (route == "exit")), vm.mod_borrows)
     for name, present, past, counts in rows:
         be = 0
         if name in ("lookup", "winner"):
@@ -587,6 +612,7 @@ def main():
                         print(p, event)
                     print("root slot reads", vm.access)
                     print("backend flag writes", vm.borrows)
+                    print("module flag writes", vm.mod_borrows)
             check(totals["end"] == 96 and totals["gate"] == (96 if route == "exit" else 84))
             print(route, dict(totals))
 

@@ -26,7 +26,7 @@ from eval_oracle import linux_math_symbol
 from game_client_oracle import HIGH, START
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
-from player_machine import BOT_SEND, BotResultPoll, client_process_entry, worker_entry
+from player_machine import BotResultPoll, BotResultSend, client_process_entry, worker_entry
 from player_machine import AX, CX, DI, DX, IP, R8, R9, SI, SP, XMM0
 from result_authority import FD, LEADER
 from result_authority_player import BuiltPeer, BuiltRoom, TCP, subscriber_maps
@@ -188,7 +188,7 @@ class Client(Guest, BuiltPeer):
             worker_entry(self, "::GraphwarFunctionEvolutionator>::calculate_functions"),
             self.calculate,
         )
-        self.worker, self.send = self.one(WORKER), self.one(BOT_SEND)
+        self.worker, self.send = self.one(WORKER), BotResultSend(self)
         self.worker_tls = self.alloc(65536)
         if previous:
             # Exercise the previously published root path, with is_replay=false.
@@ -325,27 +325,20 @@ class Client(Guest, BuiltPeer):
             u.reg_write(SP, sp)
             self.wr(sp, pack(end))
             u.reg_write(DI, self.jobs[0].task)
-            execute(self.worker, self.send)
+            execute(self.worker, self.send.entry)
+            self.send.check_args(self, u, self.jobs[0].channel)
             self.saved = u.context_save()
             self.out = u.reg_read(DI)
-            self.after_send = self.rq(u.reg_read(SP))
             self.vector = self.rd(u.reg_read(DX), 24)
             self.cap, self.pop, n = struct.unpack("<3Q", self.vector)
-            check(self.rd(u.reg_read(SI), 16) == pack(1, self.jobs[0].channel))
             check(n == 10 and self.cap >= n and self.pop in self.blocks)
         else:
             self.receiver(success)
             u.context_restore(self.saved)
             check(self.rd(u.reg_read(DX), 24) == self.vector)
-            execute(self.send, self.after_send)
-            if success:
-                check(self.rq(self.out) == U64, self.rd(self.out, 24).hex())
-            else:
-                check(
-                    self.rd(self.out, 24) == self.vector,
-                    "SendError did not return the original Vec",
-                )
-            execute(self.after_send, end)
+            execute(self.send.entry, self.send.after)
+            self.send.check_result(self, self.out, None if success else self.vector)
+            execute(self.send.after, end)
             check((self.pop in self.blocks) == success)
 
     def frame(self, t, down, cmd):
@@ -493,8 +486,8 @@ def run(path, case, previous, wire, trace):
         )
     if trace:
         print(
-            f"  process={c.process:#x} worker={c.worker:#x} send={c.send:#x} "
-            f"after_send={c.after_send:#x} after_try_recv={c.mailbox.after:#x} Vec={c.pop:#x}"
+            f"  process={c.process:#x} worker={c.worker:#x} send={c.send.entry:#x} "
+            f"after_send={c.send.after:#x} after_try_recv={c.mailbox.after:#x} Vec={c.pop:#x}"
         )
         print(
             "  (spawn, channel)",

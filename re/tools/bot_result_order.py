@@ -18,7 +18,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from bot_exit_receiver import Client, pack, rows
 from game_client_oracle import HIGH
 from linux_oracle import SHA256, _require as check
-from player_machine import BOT_SEND, BotResultPoll, DI, SI, DX, IP, SP, R8
+from player_machine import BotResultPoll, BotResultSend, DI, SI, DX, IP, SP, R8
 from state_callbacks_oracle import Probe
 
 PREVIOUS = "b81a8fdd6026f10fb3c947fce666b3185b43fd9f4eb9b82ec833cd981e31d619"
@@ -45,7 +45,7 @@ class Run:
             add = m.pick(MANAGER + "add_computer_player")
             spawn = m.pick(MANAGER + "handle_turn_info_event::{closure#0}")
             self.tick = m.pick(MANAGER + "handle_tick")
-            self.send = m.one(BOT_SEND)
+            self.send = BotResultSend(m)
             self.mailbox = BotResultPoll(m, self.tick)
             recv = self.mailbox.call
             joins = m.sites("<std::thread::lifecycle::JoinInner<()>>::join")
@@ -133,10 +133,14 @@ class Run:
             + struct.pack("<ddII", 500.0, 3.0, 0, 0)
         )
         self.vec = pack(2, block("population", self.data), 2)
-        arg, out = m.alloc(24), m.alloc(24)
+        arg = m.alloc(24)
         m.wr(arg, self.vec)
-        self.invoke(self.send, out, self.sender, arg)
-        check(m.rq(out) == (U64 if self.player else HIGH), "channel send")
+        if self.player:
+            self.send.inject(m, self.sender, self.channel, arg)
+        else:
+            out = m.alloc(24)
+            self.invoke(self.send, out, self.sender, arg)
+            check(m.rq(out) == HIGH, "channel send")
 
     def saved(self, occupied):
         m = self.m

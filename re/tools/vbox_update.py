@@ -18,6 +18,7 @@ from unicorn import UC_HOOK_MEM_WRITE
 
 MODES = ("axis", "function", "turn", "time")
 NODES = ("AxisModeButton", "FunctionModeButton", "TurnModeButton", "TimeModeButton")
+WRITER = "<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>::new"
 
 
 def eq(got, want):
@@ -185,11 +186,13 @@ class Player(Observe, PlayerNodes):
         self.lookup = PlayerLookup(self)
         self.backend = self.lookup.container
         self.loader = self.alloc(768)
-        self.root = self.alloc(528)
+        # The video-codecs build stores the writer inline before both Rc fields.
+        bias = 0x1500 if any(name == WRITER for _, name in self.symbols) else 0
+        self.root = self.alloc(bias + 0x210)
         self.wr(self.backend, words(1, 1, 0))
         self.wr(self.loader, words(8, 1, 0))
-        self.wq(self.root + 0x168, self.backend)
-        self.wq(self.root + 0x1A0, self.loader)
+        self.wq(self.root + bias + 0x168, self.backend)
+        self.wq(self.root + bias + 0x1A0, self.loader)
         self.install_watches()
         table = self.pick("::BindingStorage>::storage::BINDING")
         drop = self.alloc(16)

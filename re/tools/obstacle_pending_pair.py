@@ -17,7 +17,8 @@ from pathlib import Path
 from struct import pack, unpack
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_RSP
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, x86_const
 
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_sync_oracle import words
@@ -163,6 +164,10 @@ class VM(PlayerRoom):
                 == [0x3E2F6F, 0x3E2F7E, 0x3E2F8D, 0x3E2F95]
             )
             check(self.rq(0x9BAC80) == self.qadd and self.rq(0x9BA5A0) == 0x528070)
+        self.inline = {}
+        if not self.ref:
+            for tag, name in enumerate(("clear", "add", "dig", "queue"), 39):
+                self.locate_publish(name, tag)
         for name, pc in self.entries.items():
             self.watch(pc, self.observe, name)
         self.watch(
@@ -197,6 +202,46 @@ class VM(PlayerRoom):
 
     def watch(self, pc, fn, name=None):
         self.uc.hook_add(UC_HOOK_CODE, fn, user_data=name, begin=pc, end=pc)
+
+    def locate_publish(self, name, tag):
+        """Find one add_event call or its inlined buffering test per producer."""
+        start = self.entries[name]
+        end = min(pc for pc, _ in self.symbols if pc > start)
+        cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        cs.detail = True
+        code = list(cs.disasm(self.rd(start, end - start), start))
+        sites = []
+        for i, ins in enumerate(code):
+            if ins.mnemonic == "call":
+                op = ins.operands[0]
+                if op.type == X86_OP_IMM and op.imm == self.qadd:
+                    sites.append(ins.address)
+                elif op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP:
+                    if self.rq(ins.address + ins.size + op.mem.disp) == self.qadd:
+                        sites.append(ins.address)
+            elif ins.mnemonic == "cmp":
+                field, val = ins.operands
+                if not (
+                    field.type == X86_OP_MEM and field.size == 1
+                    and field.mem.disp == 80 and not field.mem.index
+                    and val.type == X86_OP_IMM and val.imm == 0
+                ):
+                    continue
+                # The tag is the last stack write before testing buffering.
+                # Sample the actual event before either queue branch runs.
+                prev = code[i - 1]
+                dst = prev.operands[0]
+                check(
+                    prev.mnemonic == "mov" and dst.type == X86_OP_MEM
+                    and dst.size == 8 and dst.mem.base == X86_REG_RSP
+                    and not dst.mem.index and code[i + 1].mnemonic == "je",
+                    ("inline add_event", name, hex(ins.address)),
+                )
+                reg = getattr(x86_const, "UC_X86_REG_" + ins.reg_name(field.mem.base).upper())
+                self.inline[ins.address] = (tag, reg, dst.mem.disp)
+                self.entries["inline_" + name] = ins.address
+                sites.append(ins.address)
+        check(len(sites) == 1, ("add_event sites", name, sites))
 
     def stop(self, u, pc, size, name):
         a, n, loc = (u.reg_read(r) for r in (DI, SI, DX))
@@ -250,6 +295,11 @@ class VM(PlayerRoom):
 
     def observe(self, u, pc, size, name):
         a, b = u.reg_read(DI), u.reg_read(SI)
+        if pc in self.inline:
+            expected, reg, offset = self.inline[pc]
+            a, b = u.reg_read(reg) + 24, u.reg_read(SP) + offset
+            check(self.rq(b) == HIGH + expected, ("inline tag", name, hex(pc)))
+            name = "publish"
         lock, queue = self.u32(self.arc + 16), self.rq(self.queue + 16)
         if name == "publish":
             tag = self.rq(b) - HIGH

@@ -6,5 +6,9 @@
   "turn": {
     "commands": "016afbd8a77c75150846ac8cd6afb0a864dc0439b370df0e6c1c0f0eebacb7be",
     "sha256": "6cbdbd3ea0cc8b3d8e721f01d57148d05182f8df8b2d1d950db96cbba5908f85"
-  }
+  },
+  "opening_first_room_prefixes": [
+    "1 ((abs(x)+x)-(sin(x)*3.40)) hit [230] next soldier 451 reference accept ids [224, 449] reference allocation digest 11d278d379a5cf74776f3fd64515e0ad00f7bd788c5023b90c63fe475395122c deaths in replay [[(230, 446), (230, 4",
+    "ValueError: observations differ from the reference on row 1 at offset 831: expected '\"next_soldier\":451,\"allocations\":{\"sha256\":\"e80aeb01c94c6e69d9b2069da78996ad4b879336cd2721dc69926a60', observed '\"next_soldier\":451,\"a"
+  ]
 }

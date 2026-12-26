@@ -1596,9 +1596,11 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 91. Battle 与 Global 的目录发现
 
-〔观测〕原版和复原端在主菜单都不连目录。按 Battle 后，大厅同时启动 LAN 广播处理器和 Global 的连接线程。Show Global 切换显示的表。等待目录响应时多次切换也共用一个处理器。`Setup` 的房间按地址更新，开局或收到 `GameRemoved` 时从列表消失，离开大厅清空。协议证据见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
+〔观测〕原版和复原端在主菜单都不连目录。按 Battle 后，大厅同时启动 LAN 广播处理器和 Global 的连接线程。Show Global 切换显示的表。等待目录响应时多次切换也共用一个处理器。`Setup` 的房间按地址更新，开局或收到 `GameRemoved` 时从列表消失。离开大厅后端释放目录，界面隐藏并保留现有行。协议证据见[网络章节](09-network.md#42-global-broker-graphwar_server_broker_handler--server_broker_request_connection)。
 
 〔观测〕Global 的处理器持有房间表和一个共享连接。切换页签不重新连接。离开大厅释放整张表，仍在进行的查询可以完成一次握手，随后释放旧连接。重新进入时创建新的处理器。点击 Join 时会重查实时记录，先查 LAN，未命中再查 Global，房间消失后不会使用缓存地址。原版查表、迟到请求和本机回环按钮检查见[验证记录](06-verification.md#49-房间目录的连接与查表)。
+
+〔观测〕重进时，当前页若还没有目录处理器，列表保留原行。收到同一来源的公告会更新原行的名字、人数和锁定状态。处理器已存在但给出空表时，首次可见刷新就移除旧行。切到另一页也会移除旧行。详见[四组场景与两种目录的重入记录](06-verification.md#310-离开大厅后房间行何时释放)。
 
 桌面端通常无需配置。以下是复原端选择地址的优先级，后三项包含为本地调试与持续集成增加的选项。
 

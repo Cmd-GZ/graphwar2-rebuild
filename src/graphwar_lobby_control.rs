@@ -89,10 +89,12 @@ impl GraphwarLobbyControl {
         self.lan_vbox.bind_mut().set_room_source(true);
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn show_global(&self) -> bool {
         self.lan_vbox.bind().show_global()
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn lan_vbox(&self) -> Gd<GraphwarLanVBox> {
         self.lan_vbox.clone()
     }

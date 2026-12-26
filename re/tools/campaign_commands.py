@@ -12,7 +12,7 @@ from pathlib import Path
 from campaign_root import Trial, check, words
 from exit_play_oracle import SCREENS
 from player_machine import DI, DX, SI
-from unicorn import UC_HOOK_MEM_WRITE
+from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 
 # Command, resulting mode and screen, original mode store.
 CHANGES = (
@@ -34,6 +34,9 @@ class Commands(Trial):
         self.cmd = m.alloc(64)
         self.mode_ptr = self.root + self.mode
         self.client_word = m.rq(self.be + 0x1F8)
+        if not self.orig and self.inline_stop:
+            slot = self.be + 0x1F8
+            m.uc.hook_add(UC_HOOK_MEM_READ, self.empty_client, begin=slot, end=slot)
         self.audio_ptr = self.root + (0x16F0 if self.orig else 0x1F0)
         m.uc.hook_add(UC_HOOK_MEM_WRITE, self.store, begin=self.mode_ptr - 15, end=self.mode_ptr)
         for pc, name in [
@@ -42,7 +45,20 @@ class Commands(Trial):
             (0x514D20, "stop_lan_broadcaster"),
             (0x5151B0, "stop_server_broker_handler"),
         ]:
-            self.hook(pc if self.orig else m.pick("::CommandBusHost>::on_" + name), name)
+            wrapper = "::CommandBusHost>::on_" + name
+            if self.orig:
+                self.hook(pc, name)
+            elif any(symbol.endswith(wrapper) for _, symbol in m.symbols):
+                self.hook(m.pick(wrapper), name)
+            elif name == "stop_lan_broadcaster":
+                # With both stop methods inlined, observe the actual Option write.
+                slot = self.be + 0x128
+                m.wr(slot, words(0))
+                m.wr(self.be + 0x1E0, words(0xFFFFFFFF))
+                m.uc.hook_add(UC_HOOK_MEM_WRITE, self.lan_stop, begin=slot, end=slot)
+            else:
+                check(name == "stop_server_broker_handler", name)
+                self.trace(m.pick("::GraphwarBackend>::stop_server_broker_handler"), name, self.broker_stop)
         if self.orig:
             self.entry = 0x3B0830
             # Supply a successful setup-node lookup for the replay play-chat toggle.
@@ -63,6 +79,22 @@ class Commands(Trial):
             self.replace(m.pick("::CommandBusHost>::on_enable_play_chat_button"), lambda u: None)
             # The multiplayer button may inline the command-bus adapter.
             self.replace(m.pick("::GraphwarBackend>::start_lan_broadcaster"), self.lan)
+
+    def empty_client(self, u, kind, addr, size, value, *_):
+        # With no client there is no disconnect call. Watch the inlined
+        # stop's Option test after the campaign key is cleared.
+        if self.watch_empty and self.log and self.log[-1][0].startswith("key."):
+            check(size == 8 and self.m.rq(addr) == 0)
+            self.snap("client")
+
+    def lan_stop(self, u, kind, addr, size, value, *_):
+        check(size == 8 and self.m.rq(addr) == 0 and value & ((1 << 64) - 1) == (1 << 64) - 2)
+        check(self.m.rq(self.be + 16) == (1 << 64) - 1)
+        self.snap("stop_lan_broadcaster")
+
+    def broker_stop(self, u):
+        check(u.reg_read(DI) == self.be + 24 and self.m.rq(self.be + 16) == (1 << 64) - 1)
+        check(self.m.rq(self.be + 0x240) == 0)
 
     def lan(self, u):
         dst = u.reg_read(DI)
@@ -85,6 +117,10 @@ class Commands(Trial):
         self.route = "exit"
         self.log, self.where, self.access, self.borrows = [], [], [], []
         self.view = None
+        self.watch_empty = cmd == "exit_play" and not client
+        self.disconnected = self.dropped = False
+        self.mod_borrows = []
+        self.bus_calls = []
         self.flip = flip
         self.initial = words(self.none, 0, 0)
         m.wr(self.slot, self.initial)
@@ -100,6 +136,9 @@ class Commands(Trial):
         invoke(self.entry, self.root, self.cmd, len(cmd))
         check(m.rd(self.prev, 1) == b"\1" and m.rq(self.slot) == self.none)
         check(m.rq(self.be + 16) == 0 and m.rq(self.rec) == self.rec_count)
+        if not self.orig and self.inline_stop:
+            check(self.disconnected == self.dropped == client)
+            check(m.rq(self.be + 0x1F8) == 0)
         mode_end = m.rd(self.mode_ptr, 1)[0]
         return [item[0] for item in self.log], mode_end
 
@@ -112,6 +151,9 @@ class Commands(Trial):
             (cmd, actions),
         )
         check(self.view == (screen, mode) and end == mode, (cmd, self.view, end))
+        if cmd == "exit_lan_lobby":
+            expected = ["stop_lan_broadcaster", "stop_server_broker_handler", stamp, "show"]
+            check(actions == expected + (["end"] if self.orig else []), actions)
         if self.orig:
             check(self.where[actions.index(stamp)] == hex(pc), (cmd, self.where))
         return self.view

@@ -73,6 +73,17 @@ class RecordedOpening(unittest.TestCase):
 
         check_opening()
 
+    def test_first_room_variant_keeps_both_order_and_log_window(self):
+        from room_order_cases import check_order, observations
+
+        first, error = observations()["opening_first_room_prefixes"]
+        with self.assertRaisesRegex(ValueError, "unexpected matches"):
+            check_order(first.replace("224, 449", "225, 449"), error, (4, 0), prefix=219)
+        with self.assertRaisesRegex(ValueError, "wrong mismatch window"):
+            check_order(first, error.replace("offset 831", "offset 832"), (4, 0), prefix=219)
+        with self.assertRaisesRegex(ValueError, "incomplete output"):
+            check_order(first, error[:-1], (4, 0), prefix=219)
+
 
 if __name__ == "__main__":
     unittest.main()

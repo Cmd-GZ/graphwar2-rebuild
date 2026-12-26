@@ -24,7 +24,7 @@ from level_generator_oracle import Oracle
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from player_machine import Machine, DI, SI, DX, CX, SP, IP, XMM0
+from player_machine import Machine, TCP_HANDLER, DI, SI, DX, CX, SP, IP, XMM0
 from result_authority import (
     Room,
     check_batch,
@@ -153,17 +153,6 @@ class Guest(PlayerRoom):
         bits = self.uc.reg_read(XMM0) & ((1 << 64) - 1)
         return struct.unpack("<d", struct.pack("<Q", bits))[0]
 
-    def lookup(self, slug):
-        [pc] = {
-            p
-            for p, n in self.symbols
-            if "::get_module::<gw2_rebuild::graphwar_" + slug + "::" in n
-        }
-        rc = self.invoke(pc, self.rq(self.modules) + ALLOCATION)
-        check(rc and self.rq(rc) == 2)
-        self.wr(rc, struct.pack("<Q", 1))
-        return rc + ALLOCATION
-
     def mask(self):
         arc = self.rq(self.managers[12] + 24)
         check(self.rq(arc + 40) == 600_000 and self.u32(arc + 16) == 0)
@@ -193,7 +182,7 @@ class BuiltPeer(Guest):
     def __init__(self, path, seed):
         super().__init__(path, seed)
         self.io()
-        self.conn = self.lookup("client_connection_handler")
+        self.conn = self.registered_module(TCP_HANDLER, self.client)
         self.stream = self.rq(self.conn + 48)
         state = self.rq(self.conn + 72)
         self.next_tick = self.pick("::GraphwarGameClient>::tick")
@@ -307,7 +296,9 @@ class BuiltRoom(Guest):
             )
         }
         self.tick, self.gsm = self.managers[1], self.managers[7]
-        self.base = self.lookup("server_connection_handler")
+        self.base = self.registered_module(
+            "gw2_rebuild::graphwar_server_connection_handler::GraphwarServerConnectionHandler"
+        )
         check(
             self.rq(self.base + 104) == self.queue
             and self.rq(self.base + 112) == self.rq(self.modules)

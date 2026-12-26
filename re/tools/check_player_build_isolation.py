@@ -79,6 +79,7 @@ FORBIDDEN_ISOLATED_RESEARCH = frozenset({
     "re/scaffold/function_probe.rs",
     "re/scaffold/history_probe.rs",
     "re/scaffold/id_probe.rs",
+    "re/scaffold/graphwar_lan_vbox_model.rs",
     "re/scaffold/lan_vbox_probe.rs",
     "re/scaffold/level_catalog.rs",
     "re/scaffold/obstacle_probe.rs",

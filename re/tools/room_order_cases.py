@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconstruct two noncanonical Linux observations without changing the fixture gates."""
+"""Reconstruct noncanonical Linux observations without changing the fixture gates."""
 
 import argparse
 from itertools import product
@@ -59,7 +59,15 @@ def schedule(order, upper, accept):
 
 
 def check_opening():
-    first, error = observations()["opening"]
+    data = observations()
+    check_order(*data["opening"], (0, 3))
+    # This capture retained only the first 219 characters of each output line.
+    check_order(*data["opening_first_room_prefixes"], (4, 0), prefix=219)
+
+
+def check_order(first, error, delta, prefix=None):
+    if prefix is not None:
+        require(len(first) == len(error) == prefix, "incomplete output prefixes")
     a, b, observed = re.fullmatch(
         r"1 .+ next soldier 451 reference accept ids \[(\d+), (\d+)\] "
         r"reference allocation digest ([0-9a-f]{64}) deaths in replay .+",
@@ -77,16 +85,17 @@ def check_opening():
     )
     windows = [range(i - 19, i + 1) for i in upper]
     matches = [ids for ids in product(*windows) if digest(schedule(order, upper, ids)) == observed]
-    require(matches == [(int(a), int(b))] == [(upper[0], upper[1] - 3)], "unexpected matches")
+    expected = tuple(end - advance for end, advance in zip(upper, delta, strict=True))
+    require(matches == [(int(a), int(b))] == [expected], "unexpected matches")
     # A simulated first difference. No assumptions about the unseen suffix of the capture.
     model = truth.replace(original, observed, 1)
     pos = next(i for i, (x, y) in enumerate(zip(truth, model)) if x != y)
     win = slice(pos - 44, pos + 56)
-    require(
-        error == f"ValueError: observations differ from the reference on row 1 at offset {pos}: "
-        f"expected {truth[win]!r}, observed {model[win]!r}",
-        "wrong mismatch window",
+    report = (
+        f"ValueError: observations differ from the reference on row 1 at offset {pos}: "
+        f"expected {truth[win]!r}, observed {model[win]!r}"
     )
+    require(error == report[:prefix], "wrong mismatch window")
     print(f"baseline {upper} {original}\nmodel match {matches} of 400 {observed} offset {pos}")
 
 

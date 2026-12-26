@@ -24,6 +24,27 @@ from v2_task_d12_calls import LinuxElf, MiniEmu
 from unicorn import UC_HOOK_CODE
 
 
+TCP_HANDLER = (
+    "gw2_rebuild::graphwar_client_connection_handler::"
+    "GraphwarClientConnectionHandler<std::net::tcp::TcpStream>"
+)
+
+
+def module_getter(table, module, registry, client=None):
+    """Identify the surviving get_module instance and its actual receiver."""
+    suffix = f"::get_module::<{module}>"
+    matches = {(pc, n.removesuffix(suffix)) for pc, n in table.symbols if n.endswith(suffix)}
+    _require(len(matches) == 1, ("module getter", module, matches))
+    pc, owner = matches.pop()
+    receivers = {
+        "<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>": registry + 24,
+        "<gw2_rebuild::graphwar_game_client::GraphwarGameClient>": client,
+    }
+    receiver = receivers.get(owner)
+    _require(receiver, ("unexpected module getter", module, owner))
+    return pc, receiver
+
+
 def client_process_entry(image):
     """Locate the direct client loop and its receiver on Linux x86-64."""
     from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -74,33 +95,76 @@ def worker_entry(image, suffix):
 
 
 BOT_POPULATION = "alloc::vec::Vec<gw2_rebuild::graphwar_function_evolutionator::FunctionResult>"
-BOT_SEND = f"<std::sync::mpmc::Sender<{BOT_POPULATION}>>::send"
+
+
+def _bot_mailbox_call(image, symbols, caller, wrapper, method):
+    """Resolve the worker or Tick call, even if another payload shares its body."""
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+
+    outer = f"<std::sync::mpmc::{wrapper}<{BOT_POPULATION}>>::{method}"
+    channel = f"<std::sync::mpmc::list::Channel<{BOT_POPULATION}>>::{method}"
+    targets = {
+        (hex(pc), name == channel)
+        for pc, name in symbols
+        if name in (outer, channel)
+    }
+    end = min(pc for pc, _ in symbols if pc > caller)
+    code = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(image.rd(caller, end - caller), caller)
+    calls = [
+        (pc, pc + size, int(arg, 16), direct)
+        for pc, size, op, arg in code if op == "call"
+        for target, direct in targets if arg == target
+    ]
+    _require(len(calls) == 1, (f"bot result {method} call", hex(caller), targets, calls))
+    return calls[0]
+
+
+class BotResultSend:
+    """Check the Linux worker's Sender::send or its inlined unbounded arm."""
+
+    def __init__(self, image, symbols=None):
+        table = image if symbols is None else symbols
+        worker = worker_entry(table, "::GraphwarComputerPlayerManager>::computer_function_thread")
+        self.call, self.after, self.entry, self.direct = _bot_mailbox_call(
+            image, table.symbols, worker, "Sender", "send"
+        )
+
+    def check_args(self, image, u, channel):
+        _require(image.rq(u.reg_read(SP)) == self.after, "bot send caller")
+        if self.direct:
+            _require(u.reg_read(SI) == channel, "bot list channel")
+            _require(u.reg_read(R8) == 0xFFFFFFFF, "bot send deadline")
+        else:
+            _require(image.rd(u.reg_read(SI), 16) == struct.pack("<QQ", 1, channel), "bot list sender")
+
+    def check_result(self, image, out, failed_vec=None):
+        _require(image.uc.reg_read(AX) == out, "bot send result buffer")
+        # Channel::send returns a tagged SendTimeoutError. Sender::send
+        # narrows this to SendError, using the Vec capacity niche for Ok.
+        if self.direct:
+            _require(image.rq(out) == (2 if failed_vec is None else 1), "bot list send result")
+            out += 8
+        elif failed_vec is None:
+            _require(image.rq(out) == (1 << 64) - 1, "bot sender result")
+        if failed_vec is not None:
+            _require(image.rd(out, 24) == failed_vec, "SendError did not return the original Vec")
+
+    def inject(self, image, sender, channel, arg):
+        """Send a synthetic population using the worker's actual callee and ABI."""
+        _require(image.rd(sender, 16) == struct.pack("<QQ", 1, channel), "bot list sender")
+        out = image.alloc(32 if self.direct else 24)
+        args = (channel, arg, 0, 0xFFFFFFFF) if self.direct else (sender, arg)
+        image.invoke(self.entry, out, *args)
+        self.check_result(image, out)
 
 
 class BotResultPoll:
     """Find the unbounded bot mailbox call inside handle_tick on Linux x86-64."""
 
     def __init__(self, image, tick):
-        from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-
-        # With Receiver::try_recv inlined, the unbounded arm calls list::Channel
-        # directly. Other payloads can share that body, so trace the call site.
-        receiver = f"<std::sync::mpmc::Receiver<{BOT_POPULATION}>>::try_recv"
-        channel = f"<std::sync::mpmc::list::Channel<{BOT_POPULATION}>>::try_recv"
-        targets = {
-            (hex(pc), name == channel)
-            for pc, name in image.symbols
-            if name in (receiver, channel)
-        }
-        end = min(pc for pc, _ in image.symbols if pc > tick)
-        code = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(image.rd(tick, end - tick), tick)
-        calls = [
-            (pc, pc + size, direct)
-            for pc, size, op, arg in code if op == "call"
-            for target, direct in targets if arg == target
-        ]
-        _require(len(calls) == 1, ("bot result try_recv call", hex(tick), targets, calls))
-        self.call, self.after, self.direct = calls[0]
+        self.call, self.after, _, self.direct = _bot_mailbox_call(
+            image, image.symbols, tick, "Receiver", "try_recv"
+        )
 
     def check_args(self, image, u, slot, channel):
         _require(image.rd(slot, 16) == struct.pack("<QQ", 1, channel), "bot list receiver")
@@ -206,6 +270,17 @@ class Machine(MiniEmu):
     def one(self, name):
         [pc] = self.sites(name)
         return pc
+
+    def registered_module(self, module, client=None):
+        """Borrow an existing module and release the probe's temporary Rc."""
+        registry = self.rq(self.modules)
+        get, receiver = module_getter(self, module, registry, client)
+        _require(self.rq(registry + 16) == 0, "lookup borrow")
+        rc = self.invoke(get, receiver)
+        _require(self.rq(registry + 16) == 0, "lookup borrow leaked")
+        _require(rc and self.rq(rc) == 2, ("lookup", module))
+        self.wr(rc, struct.pack("<Q", 1))
+        return rc + 24
 
     def base_guard_drop(self, method):
         """Find the actual guard destructor even if several types share one body."""

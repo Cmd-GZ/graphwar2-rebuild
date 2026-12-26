@@ -28,7 +28,7 @@ from computer_player_oracle import ComputerPlayer
 from evolution_search_oracle import RETURNS, Search
 from linux_oracle import LinuxOracle, SHA256, _require as check, emu
 from owner_drop_oracle import player_image
-from player_machine import BOT_SEND, worker_entry
+from player_machine import BotResultSend, TCP_HANDLER, module_getter, worker_entry
 from player_machine import AX, DI, DX, Machine, SI, SP
 from scoring_inputs import HIGH, ScoringInputs
 
@@ -156,14 +156,19 @@ class Trial:
             return worker_entry(self.sym, suffix)
         return self.sym.pick(suffix)
 
-    def module(self, original, key, rc):
-        def lookup(_):
+    def module(self, original, key, rc, client=None):
+        receiver = None
+
+        def lookup(uc):
+            if receiver is not None:
+                check(uc.reg_read(DI) == receiver, "bot request module lookup")
             self.wq(rc, self.rq(rc) + 1)
             return rc
 
-        if self.sym:
-            name = "::GraphwarModuleContainer>::get_module"
-            name += "::<" if key.startswith("ClientConnectionHandler") else "_wk::<"
+        if self.sym and client is not None:
+            original, receiver = module_getter(self.sym, TCP_HANDLER, self.rq(client + 64), client)
+        elif self.sym:
+            name = "::GraphwarModuleContainer>::get_module_wk::<"
             matches = {
                 pc
                 for pc, n in self.sym.symbols
@@ -210,6 +215,9 @@ class Trial:
         )
         self.job = self.alloc(136)
         self.wr(self.job, self.rd(p, 136))
+        if self.sym:
+            check(self.rq(p) == 1, "bot list sender")
+            self.channel = self.rq(p + 8)
         self.wr(uc.reg_read(DI), pack("<3Q", 7, 0, 0))
         return uc.reg_read(DI)
 
@@ -250,8 +258,8 @@ class Trial:
         self.wr(state + 312, b"\1")
         self.wr(conn + 24, pack("<II", 1, 10))
         self.table(players + 48, [pack("<II", 224, 10), pack("<II", 225, 20)])
+        self.module(0x46B180, "ClientConnectionHandler<std::net::tcp::TcpStream>", conn, client)
         for pc, key, rc in (
-            (0x46B180, "ClientConnectionHandler<std::net::tcp::TcpStream>", conn),
             (0x46D8C0, "PlayerManager", players),
             (0x46C7C0, "GameStateManager", state),
             (0x46C5A0, "ComputerPlayerManager", self.manager - 24),
@@ -381,6 +389,8 @@ class Trial:
 
     def send_result(self, uc, pc):
         check(self.sent is None)
+        if self.sym:
+            self.send.check_args(self, uc, self.channel)
         self.mark("send", pc)
         self.out = uc.reg_read(DI)
         Search.send_population(self, uc, pc)
@@ -390,7 +400,10 @@ class Trial:
         )
 
     def sent_result(self, uc, pc):
-        check(self.rq(self.out) == (U64 if self.sym else HIGH))
+        if self.sym:
+            self.send.check_result(self, self.out)
+        else:
+            check(self.rq(self.out) == HIGH)
         self.delivered = True
 
     def observe(self):
@@ -400,7 +413,6 @@ class Trial:
             "::<rand::rngs::thread::THREAD_RNG_KEY::__rust_std_internal_init_fn>",
         )
         score = self.site(0x51A750, AI + "score_function")
-        send = self.site(0x3F27D0, BOT_SEND)
         self.trace(rng, self.rng_enter)
         self.trace(slow, lambda _, pc: self.mark("init", pc) if self.running else None)
         self.trace(
@@ -417,11 +429,16 @@ class Trial:
             self.search,
         )
         self.trace(score, self.score)
-        self.trace(send, self.send_result)
+        if self.sym:
+            self.send = BotResultSend(self, self.sym)
+            self.trace(self.send.entry, self.send_result)
+            self.trace(self.send.after, self.sent_result)
+        else:
+            self.trace(0x3F27D0, self.send_result)
+            self.trace(0x47A43B, self.sent_result)
         for entry, refs, handler in (
             (rng, (0x7501A9,), self.rng_return),
             (score, RETURNS, self.scored),
-            (send, (0x47A43B,), self.sent_result),
         ):
             for pc in self.sym.returns(self, entry) if self.sym else refs:
                 self.trace(pc, handler)

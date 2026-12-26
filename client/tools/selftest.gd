@@ -507,7 +507,7 @@ const GROUP_EXPECT := {
 	"net_real_server": 33,
 	"play_online_real_server": 28,
 	"play_online_lifeinfo_fake_server": 11,
-	"lobby_fixes": 28,
+	"lobby_fixes": 29,
 	"controller_migration": 22,
 }
 
@@ -5665,6 +5665,10 @@ func _test_lobby_fixes() -> void:
 	udp.close()
 	_command("exit_lan_lobby")
 	await _frames(3)
+	_expect(not list.is_visible_in_tree() and is_instance_valid(row_before)
+		and not row_before.is_queued_for_deletion() and list.get_child_count() > 0
+		and list.get_child(0) == row_before,
+		"退出大厅后隐藏列表并保留原行，等待下次目录刷新")
 
 	# --- bug 4：JoinLevelPopUp 的真值几何 + 坐标那一格白底 ---
 	var saved_win := get_window().size
