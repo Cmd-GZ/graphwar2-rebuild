@@ -3,6 +3,9 @@
 use std::io::Read;
 
 use flate2::read::GzDecoder;
+#[cfg(feature = "gdext-bindings")]
+use godot::classes::{file_access::ModeFlags, DirAccess, FileAccess};
+
 use crate::_scaffold::replay_inflate::{is_gzip, InflateError};
 use crate::graphwar_game_recorder::EventInfo;
 
@@ -42,8 +45,7 @@ impl ReplayReadError {
 
 /// Build the full Godot replay path for `name` under [`REPLAY_DIR`].
 pub fn replay_file(name: &str) -> String {
-    let mut s = String::with_capacity(REPLAY_DIR_LEN + name.len());
-    s.push_str(REPLAY_DIR);
+    let mut s = String::from(REPLAY_DIR);
     s.push_str(name);
     s
 }
@@ -54,24 +56,27 @@ pub struct GraphwarReplayReader {
     pub games: Vec<String>,
 }
 
+#[cfg(feature = "gdext-bindings")]
 impl GraphwarReplayReader {
-    #[cfg(feature = "gdext-bindings")]
-    pub fn load_games(&mut self, root: &str) {
-        let files = godot::classes::DirAccess::get_files_at(root);
-        self.games = files.to_vec().into_iter().map(|name| name.to_string()).collect();
+    pub fn load_games(&mut self) {
+        let files = DirAccess::get_files_at(REPLAY_DIR);
+        self.games = files
+            .to_vec()
+            .into_iter()
+            .map(|name| name.to_string())
+            .collect();
     }
 
-    /// Read and decompress a replay file via the host reader callback.
-    /// Returns an empty vector if opening, decompression, or UTF-8 validation fails.
-    pub fn load_game<B: AsRef<[u8]>>(
-        &self,
-        name: String,
-        read: impl FnOnce(&str, u32) -> Option<B>,
-    ) -> Vec<EventInfo> {
-        let Some(data) = read(&replay_file(&name), FILE_READ_CAP) else {
+    pub fn load_game(&self, name: String) -> Vec<EventInfo> {
+        Self::read_path(replay_file(&name))
+    }
+
+    pub(crate) fn read_path(path: String) -> Vec<EventInfo> {
+        let Some(mut file) = FileAccess::open(&path, ModeFlags::READ) else {
             return Vec::new();
         };
-        decode_gzip(data.as_ref()).unwrap_or_default()
+        let data = file.get_buffer(i64::from(FILE_READ_CAP)).to_vec();
+        decode_gzip(&data).unwrap_or_default()
     }
 }
 
@@ -91,14 +96,15 @@ pub const LINE_SEP: &str = "\n";
 pub const EVENT_INFO_SIZE: usize = 0x50;
 
 /// Decode a captured gzipped replay buffer in memory.
-pub fn load_game(name: &str, bytes: &[u8]) -> Vec<EventInfo> {
-    GraphwarReplayReader::default().load_game(name.to_owned(), |_, _| Some(bytes))
+pub fn load_game(_name: &str, bytes: &[u8]) -> Vec<EventInfo> {
+    decode_gzip(bytes).unwrap_or_default()
 }
 
 fn decode_gzip(bytes: &[u8]) -> Result<Vec<EventInfo>, ReplayReadError> {
     let input = &bytes[..bytes.len().min(FILE_READ_CAP as usize)];
+    let mut reader = GzDecoder::new(input);
     let mut text = String::new();
-    GzDecoder::new(input)
+    reader
         .read_to_string(&mut text)
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::UnexpectedEof => ReplayReadError::Inflate(InflateError::Truncated),

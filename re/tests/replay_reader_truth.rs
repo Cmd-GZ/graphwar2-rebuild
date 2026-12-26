@@ -3,7 +3,9 @@
 //! original load_game -> save_game compressed output bytes.
 use gw2_rebuild::_scaffold::replaydiff::gz::crc32;
 use gw2_rebuild::graphwar_game_recorder::{compress_replay, EventInfo};
-use gw2_rebuild::graphwar_replay_reader::{load_game, load_games, GraphwarReplayReader};
+use gw2_rebuild::graphwar_replay_reader::{
+    load_game, load_games, replay_file, GraphwarReplayReader, FILE_READ_CAP,
+};
 use std::io::Read;
 
 #[derive(serde::Deserialize)]
@@ -83,11 +85,11 @@ fn list_refresh_and_gzip_or_line_failure_scope() {
                 mode,
                 plain,
             } => {
-                let events = reader.load_game(case.clone(), |path, cap| {
-                    assert_eq!(path, format!("user://replays/{case}"));
-                    assert_eq!(cap, 10_000_000);
-                    (mode != "missing").then(|| input(&text, &mode))
-                });
+                assert_eq!(replay_file(&case), format!("user://replays/{case}"));
+                assert_eq!(FILE_READ_CAP, 10_000_000);
+                let events = (mode != "missing")
+                    .then(|| load_game(&case, &input(&text, &mode)))
+                    .unwrap_or_default();
                 assert_eq!(serialize(&events), plain, "{case}");
                 counts.1 += 1;
             }

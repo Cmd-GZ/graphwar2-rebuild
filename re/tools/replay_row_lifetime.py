@@ -53,13 +53,30 @@ class Row(Screen):
             0x3A01A0,
         ):
             self.trace(a, self.observe)
-        self.trace(0x4C7BAE, lambda *_: self.record("copy-file-key"))
-        self.trace(0x4C7D26, lambda *_: self.record("copy-map-key"))
+        for pc in (0x4C701D, 0x4C70C1, 0x4C7BAE, 0x4C7D26):
+            self.trace(pc, self.copy)
         self.hook(0x925410, self.missing)
         eq(self.rq(0x9BA8B8), 0x88D750)
         eq(self.rq(0x9BAD70), 0x8AEA80)
         self.trace(0x8AEA80, self.refresh)
         self.trace(0x3D76F0, self.rescan)
+
+    def copy(self, u, pc):
+        src = u.reg_read(SI)
+        if pc in (0x4C701D, 0x4C70C1):
+            dest = u.reg_read(DI)
+            eq((self.rd(src, 3), u.reg_read(DX)), (b"123", 3))
+            if pc == 0x4C701D:
+                self.pending_name, self.entry_name = src, dest
+                self.record("copy-entry")
+            else:
+                eq(src, self.pending_name)
+                self.reader_name = dest
+                eq(len({self.pending_name, self.entry_name, self.reader_name}), 3)
+                self.record("copy-reader")
+        else:
+            eq(self.rq(src + 8), self.entry_name)
+            self.record("copy-file-key" if pc == 0x4C7BAE else "copy-map-key")
 
     def refresh(self, u, pc):
         eq(self.rq(self.ctrl + 104), 1)
@@ -76,6 +93,8 @@ class Row(Screen):
         self.ordered.append(event)
 
     def observe(self, u, pc):
+        if pc == 0x3D7950:
+            eq(self.rq(u.reg_read(DX) + 8), self.reader_name)
         action = {
             0x4C6F40: "enter",
             0x3D7950: "load",
@@ -154,7 +173,16 @@ class Row(Screen):
             eq(self.info["turn_limit"], 5 if limited else None)
             self.pump()
             eq(self.update([]), 1)
-        expected = ["enter", "load", "scene", "instantiate", "upcast", "add"]
+        expected = [
+            "enter",
+            "copy-entry",
+            "copy-reader",
+            "load",
+            "scene",
+            "instantiate",
+            "upcast",
+            "add",
+        ]
         for i, name in enumerate(NAMES):
             expected += ["upcast", name]
             if i == fail:
@@ -229,8 +257,11 @@ class Browser(Player):
         self.watch(site, self.enter)
         self.update = self.pick("::GraphwarReplayScreenControl>::update")
 
-    def __init__(self, path):
+    def __init__(self, path, *, previous=False):
         super().__init__(path)
+        self.previous = previous
+        owner = "Directory" if previous else "GraphwarReplayReader"
+        self.read_entry = self.pick(f"::{owner}>::load_game")
         self.probe_case("valid", verbose=False)
         self.ctrl = self.rq(self.out) + 24
         self.owner = self.alloc(0x210)
@@ -271,7 +302,7 @@ class Browser(Player):
         )
         self.watch(self.pick("<alloc::string::String as core::clone::Clone>::clone"), self.copy)
         for method, fn in [
-            ("::Directory>::load_game", self.load_game),
+            (self.read_entry, self.load_game),
             (choose("<&str as ", "::GString>>::into_arg"), self.as_arg),
             (
                 "::save_load::load_impl::<godot_core::gen::classes::packed_scene::re_export::PackedScene>",
@@ -336,6 +367,11 @@ class Browser(Player):
         eq(self.rq(self.rq(self.ctrl + 8) + 0x180), n)
 
     def load_game(self, u):
+        if not self.previous:
+            p = u.reg_read(DX)
+            other = self.rq(p + 8)
+            eq(self.rd(other, self.rq(p + 16)), b"123")
+            eq(len({self.pending_name, self.entry_name, other}), 3)
         self.record("load")
         # The initial read supplies EventInfo(GameNameInfo, 1) and optionally
         # EventInfo(TurnLimitInfo(Some(5)), 1). Clicks use the actual gzip reader.
@@ -387,7 +423,19 @@ class Browser(Player):
     def copy(self, u, *_):
         arg = u.reg_read(SI)
         eq(self.rd(self.rq(arg + 8), self.rq(arg + 16)), b"123")
-        self.record("copy-map-key" if self.ordered[-1] == "release" else "copy-file-key")
+        last = self.ordered[-1]
+        if last == "enter":
+            self.pending_name = self.rq(arg + 8)
+            self.entry_dest = u.reg_read(DI)
+            self.record("copy-entry")
+        elif last == "copy-entry":
+            self.entry_name = self.rq(self.entry_dest + 8)
+            eq(self.rq(arg + 8), self.pending_name)
+            self.record("copy-reader")
+        else:
+            if not self.previous:
+                eq(self.rq(arg + 8), self.entry_name)
+            self.record("copy-map-key" if last == "release" else "copy-file-key")
 
     def bind(self, u):
         self.record("bind")
@@ -489,7 +537,7 @@ def main():
             except Exception:
                 print(hex(m.uc.reg_read(IP)), m.ordered)
                 raise
-    eq((len(cases), count), (12, 382))
+    eq((len(cases), count), (12, 406))
     print(len(cases), "cases", count, "observations")
 
 

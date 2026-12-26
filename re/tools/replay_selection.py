@@ -132,13 +132,15 @@ class Click(Screen):
 
 
 class PlayerClick(Browser):
-    def __init__(self, path):
-        super().__init__(path)
+    def __init__(self, path, *, previous=False):
+        super().__init__(path, previous=previous)
         self.fail, self.preset, self.limited = None, False, False
         self.ordered = []
         self.idx = 0
         # Install the actual callback and leave its row in place.
+        self.clicking = False
         self.pump()
+        self.clicking = True
         self.chan = self.rq(self.ctrl + 8)
         self.capture, vtable = unpack("<2Q", self.rd(self.rq(self.button + 64), 16))
         eq(self.rd(vtable + 8, 16), words(40, 8))
@@ -149,7 +151,7 @@ class PlayerClick(Browser):
         )
         self.rx = self.out + 8
         eq(self.rd(self.ctrl, 16), self.rd(self.rx, 16))
-        self.hooks.pop(self.pick("::Directory>::load_game"))
+        self.hooks.pop(self.read_entry)
         self.drop_rx = self.pick(
             "::mpmc::Receiver<alloc::vec::Vec<gw2_rebuild::graphwar_game_recorder::EventInfo>> as core::ops::drop::Drop>::drop"
         )
@@ -162,10 +164,14 @@ class PlayerClick(Browser):
         for pc in self.sites("core::ptr::drop_glue::<gw2_rebuild::graphwar_event::GraphwarEvent>"):
             self.watch(pc, self.drop_event)
         array = "<u8 as godot_core::builtin::collections::packed_array_element::PackedElement>::"
+        if previous:
+            self.hook("::GString as core::convert::From<&str>>::from", self.path)
+        path_type = (
+            "godot_core::builtin::strings::gstring::GString" if previous else "alloc::string::String"
+        )
         for fn, callback in [
             ("::GraphwarReplayReader>::load_games", self.scan),
-            ("::GString as core::convert::From<&str>>::from", self.path),
-            ("::FileAccess>::open::<&godot_core::builtin::strings::gstring::GString>", self.open),
+            (f"::FileAccess>::open::<&{path_type}>", self.open),
             ("::FileAccess>::get_buffer", self.get_buffer),
             ("::RefCounted>::unreference", self.close_file),
             ("godot_core::builtin::to_usize", lambda u: u.reg_read(DI)),
@@ -176,8 +182,17 @@ class PlayerClick(Browser):
         ]:
             self.hook(fn, callback)
 
+    def copy(self, u, *args):
+        if not self.clicking:
+            return super().copy(u, *args)
+        p = u.reg_read(SI)
+        eq(p, self.capture + 16)
+        eq(self.rd(self.rq(p + 8), self.rq(p + 16)), NAME.encode())
+        self.actions.append("copy")
+
     def scan(self, u):
-        eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"user://replays/")
+        if self.previous:
+            eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"user://replays/")
         eq(self.rd(u.reg_read(DI), 24), words(0, 8, 0))
         self.actions.append("scan")
         return self.result(u, words(1, self.block(self.text(b"unrelated"), 8), 1))
@@ -187,7 +202,12 @@ class PlayerClick(Browser):
         return 907
 
     def open(self, u):
-        eq((self.rq(u.reg_read(SI)), u.reg_read(DX)), (907, 1))
+        p = u.reg_read(SI)
+        eq(u.reg_read(DX), 1)
+        if self.previous:
+            eq(self.rq(p), 907)
+        else:
+            eq(self.rd(self.rq(p + 8), self.rq(p + 16)), b"user://replays/" + NAME.encode())
         self.actions.append("open")
         return self.result(u, words(int(self.content is not None), 205, 206))
 
@@ -238,7 +258,8 @@ class PlayerClick(Browser):
         except Exception:
             print(hex(self.uc.reg_read(IP)), self.actions)
             raise
-        eq(self.actions, ["scan", "open"] + ([] if content is None else ["read", "close"]) + ["send"])
+        prefix = ["scan"] if self.previous else ["scan", "copy"]
+        eq(self.actions, prefix + ["open"] + ([] if content is None else ["read", "close"]) + ["send"])
         eq(self.payload, expected)
         self.senders(2 - int(entry == ONCE))
         block = self.rq(channel + 0x88)

@@ -141,8 +141,9 @@ impl<N: Clone, C> ReplayScreenHarness<N, C> {
         host: &mut impl ReplayScreenHost<Node = N, Container = C>,
         file_name: String,
     ) -> ReplayProcessStep<N> {
+        let info = ReplayEntryInfo::with_defaults(file_name.clone());
         let events = host.load_game(&self.replay_reader, &file_name);
-        let info = replay_entry(file_name.clone(), events);
+        let info = replay_entry(info, &file_name, events);
         if info.game_name.is_empty() {
             return ReplayProcessStep::SkippedEmptyGameName { file_name };
         }

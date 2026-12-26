@@ -16,13 +16,17 @@ def check_symbols():
     images = slices()
     require(set(images) == {"x86_64", "arm64"}, list(images))
     for cpu, data in images.items():
-        m = Mach(cpu, data, extra_crates=(b"godot", b"hashbrown"))
+        m = Mach(
+            cpu,
+            data,
+            extra_crates=(b"godot", b"hashbrown", b"flate2", b"alloc", b"miniz_oxide", b"serde"),
+        )
         by_pc = defaultdict(set)
         for name, addresses in m.names.items():
             for a in addresses:
                 by_pc[a].add(
                     re.sub(
-                        r"godot_core::|gen::classes::[a-z0-9_]+::re_export::|obj::gd::|obj::raw_gd::|graphwarrust::|graphwar_replay_control::",
+                        r"godot_core::|gen::classes::[a-z0-9_]+::re_export::|obj::gd::|obj::raw_gd::|graphwarrust::|graphwar_replay_control::|graphwar_replay_reader::",
                         "",
                         name,
                     )
@@ -67,6 +71,20 @@ def check_symbols():
             },
         )
         addr("<GraphwarReplayScreenControl>::update_replay_list::{closure#0}")
+        # Includes cleanup paths. Physical order does not imply execution order.
+        expect(
+            addr("<GraphwarReplayReader>::load_game"),
+            {
+                "<FileAccess>::get_buffer": 1,
+                "<FileAccess>::open::<&alloc::string::String>": 1,
+                "<RefCounted>::unreference": 1,
+                "<flate2::gz::bufread::GzDecoder<flate2::bufreader::BufReader<&[u8]>>>::new": 1,
+                "<u8 as builtin::collections::packed_array_element::PackedElement>::ffi_destroy": 2,
+                "core::ptr::drop_glue::<flate2::gz::read::GzDecoder<&[u8]>>": 2,
+                "serde_json::de::from_trait::<serde_json::read::StrRead, graphwar_game_recorder::EventInfo>": 1,
+                "std::io::append_to_string::<std::io::default_read_to_string<flate2::gz::read::GzDecoder<&[u8]>>::{closure#0}>": 1,
+            },
+        )
 
 
 if __name__ == "__main__":

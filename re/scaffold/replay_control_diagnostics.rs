@@ -1,6 +1,46 @@
 //! Keep replay path overrides out of player builds.
 
 use super::*;
+use crate::graphwar_replay_reader::REPLAY_DIR;
+use godot::classes::DirAccess;
+
+#[derive(Default)]
+pub(super) struct Directory {
+    scan_dir: Option<String>,
+}
+
+impl Directory {
+    fn root(&self) -> &str {
+        self.scan_dir.as_deref().unwrap_or(REPLAY_DIR)
+    }
+
+    pub(super) fn path(&self, file_name: &str) -> String {
+        let dir = self.root();
+        let separator = if dir.ends_with('/') { "" } else { "/" };
+        format!("{dir}{separator}{file_name}")
+    }
+
+    pub(super) fn load_games(&self, reader: &mut GraphwarReplayReader) {
+        if self.root() == REPLAY_DIR {
+            reader.load_games();
+        } else {
+            let files = DirAccess::get_files_at(self.root());
+            reader.games = files
+                .to_vec()
+                .into_iter()
+                .map(|name| name.to_string())
+                .collect();
+        }
+    }
+
+    pub(super) fn load_game(&self, reader: &GraphwarReplayReader, name: &str) -> LoadedGame {
+        if self.root() == REPLAY_DIR {
+            reader.load_game(name.to_owned())
+        } else {
+            GraphwarReplayReader::read_path(self.path(name))
+        }
+    }
+}
 
 struct ReplayDiagEntry {
     owner: Weak<RefCell<GraphwarReplayScreenControl>>,

@@ -14,17 +14,14 @@ use std::{
 
 #[cfg(feature = "gdext-bindings")]
 use godot::{
-    classes::{
-        file_access::ModeFlags, Button, Control, FileAccess, Label, Node, PackedScene, Texture2D,
-        VBoxContainer,
-    },
+    classes::{Button, Control, Label, Node, PackedScene, Texture2D, VBoxContainer},
     prelude::*,
 };
 
 #[cfg(feature = "gdext-bindings")]
 use crate::{
     graphwar_button::GraphwarButton, graphwar_nodes::GraphwarNodes,
-    graphwar_replay_reader::REPLAY_DIR, graphwar_texture_loader::GodotTextureLoader,
+    graphwar_texture_loader::GodotTextureLoader,
 };
 
 use crate::graphwar_game_recorder::EventInfo;
@@ -138,12 +135,19 @@ pub fn format_replay_timestamp(file_name: &str) -> String {
 
 /// Scans `events` in order and extracts the [`ReplayEntryInfo`] metadata for `file_name`.
 pub fn extract_replay_entry_info(file_name: &str, events: &[EventInfo]) -> ReplayEntryInfo {
-    replay_entry(file_name.to_owned(), events.iter().cloned())
+    replay_entry(
+        ReplayEntryInfo::with_defaults(file_name.to_owned()),
+        file_name,
+        events.iter().cloned(),
+    )
 }
 
-fn replay_entry(file_name: String, events: impl IntoIterator<Item = EventInfo>) -> ReplayEntryInfo {
-    let mut info = ReplayEntryInfo::with_defaults(file_name);
-    info.replay_name = format_replay_timestamp(&info.file_name);
+fn replay_entry(
+    mut info: ReplayEntryInfo,
+    file_name: &str,
+    events: impl IntoIterator<Item = EventInfo>,
+) -> ReplayEntryInfo {
+    info.replay_name = format_replay_timestamp(file_name);
 
     use crate::graphwar_event::GraphwarEvent;
     for ev in events {
@@ -230,42 +234,6 @@ const _: () = {
 };
 
 #[cfg(feature = "gdext-bindings")]
-#[derive(Default)]
-struct Directory {
-    #[cfg(not(feature = "player-build"))]
-    scan_dir: Option<String>,
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl Directory {
-    fn root(&self) -> &str {
-        #[cfg(not(feature = "player-build"))]
-        if let Some(dir) = &self.scan_dir {
-            return dir;
-        }
-        REPLAY_DIR
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    fn path(&self, file_name: &str) -> String {
-        let dir = self.root();
-        let separator = if dir.ends_with('/') { "" } else { "/" };
-        format!("{dir}{separator}{file_name}")
-    }
-
-    fn load_game(&self, reader: &GraphwarReplayReader, file_name: &str) -> LoadedGame {
-        reader.load_game(file_name.to_owned(), |path, cap| {
-            #[cfg(not(feature = "player-build"))]
-            let custom = (self.root() != REPLAY_DIR).then(|| self.path(file_name));
-            #[cfg(not(feature = "player-build"))]
-            let path = custom.as_deref().unwrap_or(path);
-            let mut file = FileAccess::open(&GString::from(path), ModeFlags::READ)?;
-            Some(file.get_buffer(i64::from(cap)).to_vec())
-        })
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
 impl GraphwarReplayScreenControl {
     pub fn new(root_node: Gd<Node>) -> (Rc<RefCell<Self>>, Receiver<LoadedGame>) {
         let (replay_tx, rx) = mpsc::channel();
@@ -335,10 +303,9 @@ impl GraphwarReplayScreenControl {
         }
         self.entries.clear();
         #[cfg(not(feature = "player-build"))]
-        let directory = self.diag_paths().0;
+        self.diag_paths().0.load_games(&mut self.replay_reader);
         #[cfg(feature = "player-build")]
-        let directory = Directory::default();
-        self.replay_reader.load_games(directory.root());
+        self.replay_reader.load_games();
         self.pending_replays.clear();
         for name in self.replay_reader.games.iter().rev() {
             self.pending_replays.push_back(name.clone());
@@ -355,10 +322,12 @@ impl GraphwarReplayScreenControl {
     fn update_replay_list(&mut self, textures: &GodotTextureLoader, file_name: String) {
         #[cfg(not(feature = "player-build"))]
         let (directory, path_tx) = self.diag_paths();
-        #[cfg(feature = "player-build")]
-        let directory = Directory::default();
+        let info = ReplayEntryInfo::with_defaults(file_name.clone());
+        #[cfg(not(feature = "player-build"))]
         let events = directory.load_game(&self.replay_reader, &file_name);
-        let info = replay_entry(file_name, events);
+        #[cfg(feature = "player-build")]
+        let events = self.replay_reader.load_game(file_name.clone());
+        let info = replay_entry(info, &file_name, events);
         if info.game_name.is_empty() || self.entries.contains_key(&info.file_name) {
             return;
         }
@@ -388,8 +357,16 @@ impl GraphwarReplayScreenControl {
                 file_name,
             } = &capture;
             let mut reader = GraphwarReplayReader::default();
-            reader.load_games(directory.root());
-            let events = directory.load_game(&reader, file_name);
+            #[cfg(not(feature = "player-build"))]
+            let events = {
+                directory.load_games(&mut reader);
+                directory.load_game(&reader, file_name)
+            };
+            #[cfg(feature = "player-build")]
+            let events = {
+                reader.load_games();
+                reader.load_game(file_name.clone())
+            };
             let _sent = replay_tx.send(events).is_ok();
             #[cfg(not(feature = "player-build"))]
             if _sent {
