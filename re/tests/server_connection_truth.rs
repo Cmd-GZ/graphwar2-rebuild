@@ -185,7 +185,6 @@ fn clearing_bans_ignores_the_payload_and_preserves_connected_addresses() {
 #[test]
 fn ban_lookup_uses_current_connection_address_before_admission() {
     use gw2_rebuild::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
-    use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
     use std::collections::HashSet;
     use std::net::IpAddr;
 
@@ -261,7 +260,7 @@ fn ban_lookup_uses_current_connection_address_before_admission() {
                     major_version: "2.0".into(),
                     minor_version: "60".into(),
                 }),
-                &mut GraphwarStreamBuffer::new(&mut reply),
+                &mut reply,
                 &server.event_queue,
                 &Rc::downgrade(&server.modules),
             );
@@ -853,8 +852,10 @@ fn connection_time_is_sampled_before_peek_but_direct_replies_read_the_fresh_cloc
     let clock = module::<GraphwarTickHandler>(&server);
     let handler = module::<Handler>(&server);
     let mut request = Vec::new();
-    gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer::new(&mut request)
-        .write_event(&GraphwarEvent::TickRequest(ge::TickRequestEvent {})).unwrap();
+    gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer::write_event(
+        &mut request,
+        &GraphwarEvent::TickRequest(ge::TickRequestEvent {}),
+    ).unwrap();
     let addresses: [SocketAddr; 2] = ["[2001:db8::2]:1023".parse().unwrap(), "192.0.2.1:1024".parse().unwrap()];
 
     for line in include_str!("../fixtures/server_tick.jsonl").lines() {

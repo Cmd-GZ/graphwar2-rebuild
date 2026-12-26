@@ -12,7 +12,7 @@ import struct
 
 from unicorn import UC_HOOK_CODE
 
-from linux_oracle import ROOT, fixture_mode, jsonl
+from linux_oracle import _require, ROOT, fixture_mode, jsonl
 from server_room_oracle import SERVER
 from windows_broker_oracle import B, HIGH, NOW, PORT, Broker, Peer, address, failure, info
 
@@ -48,21 +48,21 @@ class Provider(Broker):
             vm.uc.hook_add(UC_HOOK_CODE, self.observe, name, begin=pc, end=pc)
 
     def connect(self, p, secs, ns, *_):
-        assert self.vm.rd(p, 32) == self.peer.addr
-        assert secs == 30 and ns & 0xffffffff == 123
+        _require(self.vm.rd(p, 32) == self.peer.addr)
+        _require(secs == 30 and ns & 0xffffffff == 123)
         return (0, 75) if self.connected else (1, failure('ConnectionReset'))
 
     def stamp(self):
         return self.vm.rq(self.obj + 48) * SECOND + self.u32(self.obj + 56) - EPOCH
 
     def elapsed(self, ptr, *_):
-        assert ptr == self.obj + 48
+        _require(ptr == self.obj + 48)
         self.elapsed_calls += 1
         return divmod(self.ns - self.stamp(), SECOND)
 
     def port(self, p):
         tag, value = struct.unpack('<HH', self.vm.rd(p + 112, 4))
-        assert tag in (0, 1) and self.vm.rd(p + 120, 1) == b'\1'
+        _require(tag in (0, 1) and self.vm.rd(p + 120, 1) == b'\1')
         return value if tag else None
 
     def start(self, p, *_):
@@ -100,17 +100,17 @@ class Provider(Broker):
             vm.wq(vm.SP + 40 + 8*i, v)
         vm.invoke(self.new, self.obj, limit, empty, addr)
         messages = [self.string(vm.rq(p+16)) for _, p in self.platform.outputs]
-        assert not self.peer.output
+        _require(not self.peer.output)
         if fail:
-            assert vm.rq(self.obj) == HIGH and vm.rq(self.obj + 8) == failure('ConnectionReset')
-            assert not self.settings and messages[-1] == 'Connection failed'
+            _require(vm.rq(self.obj) == HIGH and vm.rq(self.obj + 8) == failure('ConnectionReset'))
+            _require(not self.settings and messages[-1] == 'Connection failed')
         else:
-            assert vm.rd(self.obj + 116, 17) == ip_option(ip)
-            assert self.u32(self.obj + 108) == limit and self.u32(self.obj + 112) == empty
-            assert self.stamp() == 0 and not self.servers()
-            assert self.string(self.obj + 24) == base
-            assert vm.rd(self.obj + 64, 32) == self.peer.addr and vm.rq(self.obj + 96) == 75
-            assert self.settings == [75] and messages[-1] == 'Connection successful'
+            _require(vm.rd(self.obj + 116, 17) == ip_option(ip))
+            _require(self.u32(self.obj + 108) == limit and self.u32(self.obj + 112) == empty)
+            _require(self.stamp() == 0 and not self.servers())
+            _require(self.string(self.obj + 24) == base)
+            _require(vm.rd(self.obj + 64, 32) == self.peer.addr and vm.rq(self.obj + 96) == 75)
+            _require(self.settings == [75] and messages[-1] == 'Connection successful')
         return dict(make=dict(limit=limit, empty=empty, base=base, first=first, ip=ip, fail=fail),
                     messages=messages)
 
@@ -137,7 +137,7 @@ class Provider(Broker):
 
         result = vm.invoke(self.process, self.obj)[0]
         status = self.error(result) if result else 'Ok'
-        assert not self.peer.writes
+        _require(not self.peer.writes)
         state = []
         for p in self.servers():
             dirty = bool(vm.rd(vm.rq(p + 80) + 18, 1)[0])

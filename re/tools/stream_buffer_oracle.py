@@ -14,7 +14,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn import arm64_const as arm, x86_const as x86
 
 from event_layout_oracle import DIR, HIGH, OUT, DI, SI, DX, LinuxLayout
-from linux_oracle import jsonl
+from linux_oracle import _require, jsonl
 from macos_closures import direct_calls
 from macos_symbols import images
 from remote_platforms import EVENT, Platform
@@ -32,20 +32,20 @@ def linux_sites():
 
     ctx = addr_probe.Ctx(addr_probe.SO_DEFAULT)
     calls, rips, _ = ctx.index()
-    assert ctx.rel[0x9bac98] == 0x3c2530 and 0x3c30c1 in rips[0x9bac98]
+    _require(ctx.rel[0x9bac98] == 0x3c2530 and 0x3c30c1 in rips[0x9bac98])
     for pc, length, sites in (
         (0x3d86a0, 0x33c, [0x3e5b38, 0x45a0dc, 0x45b40b]),
         (0x3d89e0, 0x5e9, [0x3deea7, 0x437ef8, 0x459360, 0x4596f7, 0x45a607, 0x45abc4]),
     ):
-        assert (pc, length) in ctx.fde_ranges and calls[pc] == sites
-        assert pc not in ctx.rel.values()
+        _require((pc, length) in ctx.fde_ranges and calls[pc] == sites)
+        _require(pc not in ctx.rel.values())
     for pc, length, slot, site in (
         (0x5041b0, 0x27c, 0x9bafb0, 0x3d890e),
         (0x504430, 0xce, 0x9bbd78, 0x459fa8),
         (0x504500, 0x140, 0x9bafb8, 0x3d89f6),
     ):
-        assert (pc, length) in ctx.fde_ranges and not calls.get(pc)
-        assert [s for s, dst in ctx.rel.items() if dst == pc] == [slot] and rips[slot] == [site]
+        _require((pc, length) in ctx.fde_ranges and not calls.get(pc))
+        _require([s for s, dst in ctx.rel.items() if dst == pc] == [slot] and rips[slot] == [site])
 
 
 def mac_io(image, read, write, vm):
@@ -73,8 +73,8 @@ def mac_io(image, read, write, vm):
         return vm.rd(ptr, length)
 
     other, = [n for n in (40, 41) if spelling(n) == b'Other']
-    assert [spelling(n) for n in (3, 13, 35, 37)] == [
-        b'ConnectionReset', b'WouldBlock', b'Interrupted', b'UnexpectedEof']
+    _require([spelling(n) for n in (3, 13, 35, 37)] == [
+        b'ConnectionReset', b'WouldBlock', b'Interrupted', b'UnexpectedEof'])
     yield other
     for suffix in ('4peek', '4Read4read', '5Write5write'):
         target, = [t for t in targets if names.get(t, '').endswith(suffix)]
@@ -87,7 +87,7 @@ def error_names(vm):
     for tag, text in ((3, b'ConnectionReset'), (13, b'WouldBlock'), (35, b'Interrupted'),
                       (37, b'UnexpectedEof'), (40, b'Other')):
         off, = struct.unpack('<i', vm.rd(0x276758 + tag * 4, 4))
-        assert vm.rd(0x276758 + off, vm.rq(0x276608 + tag * 8)) == text
+        _require(vm.rd(0x276758 + off, vm.rq(0x276608 + tag * 8)) == text)
 
 
 class Buffer:
@@ -102,7 +102,7 @@ class Buffer:
             self.read, self.write = 0x3d86a0, 0x3d89e0
             self.decode, self.make, self.encode = 0x5041b0, 0x504430, 0x504500
             io = [vm.rq(slot) for slot in (0x9bafa0, 0x9bc400, 0x9bafc0)]
-            assert all(pc in vm.hook_funcs for pc in io)
+            _require(all(pc in vm.hook_funcs for pc in io))
             for op, pc in zip(OPS, io):
                 vm.hook_funcs[pc] = lambda uc, op=op: self.linux_io(uc, op)
         else:
@@ -165,8 +165,8 @@ class Buffer:
 
     def operation(self, op, fd, buf, want):
         vm = self.vm
-        assert fd == self.fd and vm.rq(fd) == 71, (op, hex(fd), hex(self.fd))
-        assert 0 < want < 65536 and len(self.steps) < 128
+        _require(fd == self.fd and vm.rq(fd) == 71, (op, hex(fd), hex(self.fd)))
+        _require(0 < want < 65536 and len(self.steps) < 128)
         limit = self.plan.pop(0) if self.plan else want
         if isinstance(limit, str):
             self.steps.append([op, want, limit])
@@ -194,7 +194,7 @@ class Buffer:
         vm, out = self.vm, self.out
         vm.wr(out - 8, b'\xa5' * 88)
         self.aggregate(self.read, out, self.fd)
-        assert vm.rd(out - 8, 8) == vm.rd(out + 72, 8) == b'\xa5' * 8
+        _require(vm.rd(out - 8, 8) == vm.rd(out + 72, 8) == b'\xa5' * 8)
         return vm.rq(out)
 
     def write_once(self):
@@ -205,7 +205,7 @@ class Buffer:
         vm, vec = self.vm, self.vec
         self.aggregate(self.encode, vec, self.out)
         n = vm.rq(vec + 16)
-        assert 0 < n <= vm.rq(vec) < 0x40000
+        _require(0 < n <= vm.rq(vec) < 0x40000)
         return vm.rd(vm.rq(vec + 8), n)
 
     def error(self, value):
@@ -214,14 +214,14 @@ class Buffer:
             kind, = [name for name, tag in KINDS.items() if tag == value >> 32]
             return kind
         if value & 3 == 0:
-            assert value and vm.rd(value + 16, 1) == b'\x25'
-            assert vm.rd(vm.rq(value), vm.rq(value + 8)) == b'failed to fill whole buffer'
+            _require(value and vm.rd(value + 16, 1) == b'\x25')
+            _require(vm.rd(vm.rq(value), vm.rq(value + 8)) == b'failed to fill whole buffer')
             return 'UnexpectedEof'
-        assert value & 3 == 1
+        _require(value & 3 == 1)
         ptr = value - 1
-        assert vm.rd(ptr + (32 if self.other == 41 else 16), 1) == bytes([self.other])
+        _require(vm.rd(ptr + (32 if self.other == 41 else 16), 1) == bytes([self.other]))
         cap, buf, n = struct.unpack('<3Q', vm.rd(vm.rq(ptr), 24))
-        assert cap == n and 0 < n < 64
+        _require(cap == n and 0 < n < 64)
         return 'Other: ' + vm.rd(buf, n).decode()
 
     def roundtrip(self, row):
@@ -229,13 +229,14 @@ class Buffer:
         wire = frame(data)
         self.begin(wire + wire)
         head = self.read_once()
-        assert head == row['head'] and self.input == wire, (row['tag'], head)
-        assert self.steps == [['peek', 2, 2], ['peek', len(wire), len(wire)], ['read', len(wire), len(wire)]]
-        assert self.visits == [self.decode]
+        _require(head == row['head'] and self.input == wire, (row['tag'], head))
+        _require(self.steps == [['peek', 2, 2], ['peek', len(wire), len(wire)], ['read', len(wire), len(wire)]])
+        _require(self.visits == [self.decode])
         self.begin()
-        assert self.write_once() == 0
-        assert self.steps == [['write', 2, 2], ['write', len(data), len(data)]]
-        assert self.visits == [self.encode] and self.bytes == wire, row['tag']
+        status = self.write_once()
+        _require(status == 0, (self.name, row['tag'], 'write failed'))
+        _require(self.steps == [['write', 2, 2], ['write', len(data), len(data)]])
+        _require(self.visits == [self.encode] and self.bytes == wire, row['tag'])
 
     def case(self, direction, data, plan):
         vm = self.vm
@@ -243,29 +244,30 @@ class Buffer:
             self.begin(data, plan)
             head = self.read_once()
             consumed = len(data) - len(self.input)
-            assert self.visits == [self.decode] * int(len(data) >= 2 and
-                                                       consumed == int.from_bytes(data[:2], 'big') + 2)
+            _require(self.visits == [self.decode] * int(len(data) >= 2 and
+                                                       consumed == int.from_bytes(data[:2], 'big') + 2))
             if head == self.failure:
                 status = self.error(vm.rq(self.out + 8))
             elif head == self.pending:
                 status = 'None'
             else:
-                assert self.serialize() == data[2:consumed]
+                payload = self.serialize()
+                _require(payload == data[2:consumed], (self.name, 'decoded payload'))
                 status = 'Some'
             messages = len(self.platform.outputs) if self.platform else int(bool(vm.log_bytes))
-            assert messages == int(status == 'None' and consumed > 0)
+            _require(messages == int(status == 'None' and consumed > 0))
         else:
             src = vm.alloc(len(data))
             vm.wr(src, data)
             self.aggregate(self.decode, self.out, src, len(data))
-            assert vm.rq(self.out) in (HIGH, HIGH + 65)
+            _require(vm.rq(self.out) in (HIGH, HIGH + 65))
             self.begin(plan=plan)
             value = self.write_once()
             status = self.error(value) if value else 'Ok'
             consumed = len(self.bytes)
-            assert self.visits == [self.encode]
-            assert self.bytes == (frame(data)[:consumed] if len(data) <= 65535 else b'')
-        assert not self.plan, self.plan
+            _require(self.visits == [self.encode])
+            _require(self.bytes == (frame(data)[:consumed] if len(data) <= 65535 else b''))
+        _require(not self.plan, self.plan)
         return dict(direction=direction, plan=plan, steps=self.steps, bytes=consumed, status=status)
 
 
@@ -300,11 +302,11 @@ def cases(tick):
 def run(driver, corpus, version):
     driver.aggregate(driver.make, driver.out)
     request = driver.serialize()
-    assert json.loads(request) == {'NewConnectionRequest': {'major_version': '2.0', 'minor_version': version}}
+    _require(json.loads(request) == {'NewConnectionRequest': {'major_version': '2.0', 'minor_version': version}})
     if version == '60':
         packet, = [record for line in (DIR / 'protocol_live_frames.jsonl').read_text().splitlines()
                    if (record := json.loads(line)).get('tag') == 4]
-        assert len(request) == packet['n'] and request == bytes.fromhex(packet['hex'])
+        _require(len(request) == packet['n'] and request == bytes.fromhex(packet['hex']))
     for row in corpus:
         driver.roundtrip(row)
     records = []
@@ -337,16 +339,17 @@ def serializer_failure(driver):
 
     driver.aggregate(driver.make, driver.out)
     driver.begin()
-    assert vm.rq(0x9ba5a0) == 0x528070
+    _require(vm.rq(0x9ba5a0) == 0x528070)
     vm.trace(0x528070, lambda uc, _: frees.append(tuple(uc.reg_read(r) for r in (DI, SI, DX))))
     vm.hook(0x504640, fail)
     vm.wr(driver.vec, b'\xa5' * 24)
     driver.aggregate(driver.encode, driver.vec, driver.out)
-    assert vm.rd(driver.vec, 24) == struct.pack('<Q', HIGH) + b'\xa5' * 16
-    assert driver.error(driver.write_once()) == 'Other: Failed to serialize event.'
-    assert driver.visits == [driver.encode] * 2 and not driver.steps
-    assert [f[1:] for f in frees] == [(128, 1), (40, 8)] * 2
-    assert errors == [f[0] for f in frees[1::2]]
+    _require(vm.rd(driver.vec, 24) == struct.pack('<Q', HIGH) + b'\xa5' * 16)
+    status = driver.error(driver.write_once())
+    _require(status == 'Other: Failed to serialize event.', status)
+    _require(driver.visits == [driver.encode] * 2 and not driver.steps)
+    _require([f[1:] for f in frees] == [(128, 1), (40, 8)] * 2)
+    _require(errors == [f[0] for f in frees[1::2]])
 
 
 def main():
@@ -358,12 +361,19 @@ def main():
     args = ap.parse_args()
     linux_sites()
     corpus = [json.loads(line) for line in OUT.read_text().splitlines()]
-    assert [r['tag'] for r in corpus] == list(range(74))
+    _require([r['tag'] for r in corpus] == list(range(74)))
     linux = Buffer('Linux')
     rows = run(linux, corpus, '60')
     serializer_failure(linux)
+
+    def compare(driver, minor):
+        result = run(driver, corpus, minor)
+        _require(len(result) == len(rows), (driver.name, minor, 'case count'))
+        for index, (original, actual) in enumerate(zip(rows, result)):
+            _require(original == actual, (driver.name, minor, index, 'frame trace'))
+
     for name in ('Android', 'Windows'):
-        assert run(Buffer(name), corpus, '60') == rows
+        compare(Buffer(name), '60')
     if args.history:
         from macos_history import load
         versions, _ = load()
@@ -371,7 +381,7 @@ def main():
         versions = {'2.0.60': images()}
     for version, slices in versions.items():
         for m in slices.values():
-            assert run(Buffer('macOS ' + m.arch, m), corpus, version.split('.')[-1]) == rows
+            compare(Buffer('macOS ' + m.arch, m), version.split('.')[-1])
     jsonl(DIR / 'stream_buffer_truth.jsonl', rows, args.write)
 
 

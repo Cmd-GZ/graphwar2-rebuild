@@ -58,8 +58,10 @@ class PlayerRoom(Machine):
         self.qadd = self.pick("::GraphwarEventQueue>::add_event")
         self.pump = self.pick("::GraphwarEventHandler>::process_events")
         self.remote = self.pick("::GraphwarRemoteEventHandler>::handle_server_remote_event")
+        # Old builds wrapped a mutable stream reference in a second buffer.
+        request = "::GraphwarRemoteEventHandler>::handle_client_remote_event::"
         self.request = self.pick(
-            "::GraphwarRemoteEventHandler>::handle_client_remote_event::<&mut std::net::tcp::TcpStream>"
+            (request + "<std::net::tcp::TcpStream>", request + "<&mut std::net::tcp::TcpStream>")
         )
         self.encode = self.pick("::GraphwarEvent>::serialize")
         self.managers = {i: self.manager(name) for i, name in MANAGERS.items()}

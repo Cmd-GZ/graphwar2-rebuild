@@ -127,7 +127,7 @@
 
     #[test]
     fn original_tcp_batches_drive_the_live_decoder_and_table() {
-        use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
+        use crate::graphwar_stream_buffer::PeekRead;
         use std::collections::VecDeque;
         use std::io::{self, Read};
 
@@ -156,7 +156,7 @@
         let mut client = ServerBrokerRequestConnectionClient {
             connected_at: std::time::Instant::now(),
             peer_addr: addr("192.0.2.44:8081"),
-            buffer: GraphwarStreamBuffer::new(Feed::default()),
+            stream: Feed::default(),
         };
         let mut handler = GraphwarServerBrokerHandler::new();
         let mut tail = Vec::new();
@@ -167,7 +167,7 @@
                 assert_eq!(handler.process(), BrokerTickSummary::default());
                 continue;
             }
-            let wire = &mut client.buffer.stream;
+            let wire = &mut client.stream;
             wire.peeks = 0;
             wire.eof = r["eof"].as_bool().unwrap();
             for _ in 0..r["repeat"].as_u64().unwrap() {
@@ -186,8 +186,8 @@
                 serde_json::json!(events.as_ref().map(Vec::len)),
                 "{label}"
             );
-            assert_eq!(r["peeks"], client.buffer.stream.peeks, "{label}");
-            assert_eq!(r["remaining"], client.buffer.stream.data.len(), "{label}");
+            assert_eq!(r["peeks"], client.stream.peeks, "{label}");
+            assert_eq!(r["remaining"], client.stream.data.len(), "{label}");
             let tick = handler.process_events(events);
             assert_eq!(r["closed"], tick.disconnected, "{label}");
             assert_eq!(r["unexpected"], tick.unexpected > 0, "{label}");

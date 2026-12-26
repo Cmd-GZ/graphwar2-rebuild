@@ -154,10 +154,10 @@ fn check_reads(input: &Socket, row: &Value, label: &str) {
         eof: input.eof,
         ..Default::default()
     }));
-    let mut buffer = GraphwarStreamBuffer::new(Stream(replay.clone()));
+    let mut stream = Stream(replay.clone());
     let mut tags = Vec::new();
     loop {
-        match buffer.read_event() {
+        match GraphwarStreamBuffer::read_event(&mut stream) {
             Ok(Some(event)) => tags.push(event.wire_tag()),
             Ok(None) => {
                 tags.push(74);
@@ -178,7 +178,7 @@ fn check_reads(input: &Socket, row: &Value, label: &str) {
 }
 
 fn run(case: &Value) {
-    type Slot = Arc<Mutex<Option<GraphwarStreamBuffer<Stream>>>>;
+    type Slot = Arc<Mutex<Option<Stream>>>;
     let socket = Arc::new(Mutex::new(Socket::default()));
     let slot = Rc::new(OnceCell::<Slot>::new());
     let watch = slot.clone();
@@ -367,7 +367,7 @@ fn linux_function_packets_to_history_samples_and_windows() {
     // a handshake tick. The worker itself is covered by linux_client_tcp_and_event_pump.
     client.tick();
     probe.during(|| client.event_handler.process_events());
-    *c.borrow().stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(Stream(socket.clone())));
+    *c.borrow().stream.lock().unwrap() = Some(Stream(socket.clone()));
     *c.borrow().state.lock().unwrap() = ConnectionState::Connected;
     client.tick();
     probe.during(|| client.event_handler.process_events());
@@ -540,7 +540,7 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
         let local = module::<GraphwarLocalPlayerManager>(&core);
         // Begin at the completed worker. The thread itself is covered above.
         *handler.borrow().stream.lock().unwrap() =
-            Some(GraphwarStreamBuffer::new(Stream(socket.clone())));
+            Some(Stream(socket.clone()));
         *handler.borrow().state.lock().unwrap() = ConnectionState::Connected;
         let feed = |i| {
             for chunk in row["chunks"].as_array().unwrap() {
@@ -674,7 +674,7 @@ fn disconnects_do_not_decide_the_local_player_wait() {
             *handler.borrow().state.lock().unwrap() = ConnectionState::Failed;
         } else {
             *handler.borrow().stream.lock().unwrap() =
-                Some(GraphwarStreamBuffer::new(Stream(socket.clone())));
+                Some(Stream(socket.clone()));
             *handler.borrow().state.lock().unwrap() = ConnectionState::Connected;
         }
         let feed = |i| {

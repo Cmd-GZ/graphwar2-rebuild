@@ -211,7 +211,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     }
 
     fn send(stream: &mut L::Stream, event: &GraphwarEvent) -> bool {
-        GraphwarStreamBuffer::new(stream).write_event(event).is_ok()
+        GraphwarStreamBuffer::write_event(stream, event).is_ok()
     }
 
     fn queue_removal(&self, connection_id: u32) {
@@ -248,9 +248,9 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
                 .expect("GraphwarTickHandler");
             let now = clock.borrow().current_tick();
-            let mut buffer = GraphwarStreamBuffer::new(&mut info.stream);
+            let stream = &mut info.stream;
             loop {
-                let event = match buffer.read_event() {
+                let event = match GraphwarStreamBuffer::read_event(stream) {
                     Ok(Some(event)) => event,
                     Ok(None) => break,
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -261,13 +261,13 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                             reason: None,
                         });
                         GraphwarRemoteEventHandler::handle_client_remote_event(
-                            id, removal, &mut buffer, &self.event_queue, &self.modules,
+                            id, removal, stream, &self.event_queue, &self.modules,
                         );
                         break;
                     }
                 };
                 GraphwarRemoteEventHandler::handle_client_remote_event(
-                    id, event, &mut buffer, &self.event_queue, &self.modules,
+                    id, event, stream, &self.event_queue, &self.modules,
                 );
                 self.last_received.insert(id, now);
             }

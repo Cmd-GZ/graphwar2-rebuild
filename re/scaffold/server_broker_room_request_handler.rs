@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(offset_of!(Handler, port), 104);
         assert_eq!(size_of::<Handler>(), 112);
         assert_eq!(offset_of!(Connection, peer_addr), 0);
-        assert_eq!(offset_of!(Connection, buffer), 32);
+        assert_eq!(offset_of!(Connection, stream), 32);
         assert_eq!(offset_of!(Connection, connected_at), 40);
         assert_eq!(size_of::<(u32, Connection)>(), 64);
         assert_eq!(size_of::<(u32, VersionInfoEvent)>(), 56);

@@ -10,7 +10,7 @@ import json
 import struct
 
 from broker_events_oracle import info
-from linux_oracle import ROOT, fixture_mode, jsonl
+from linux_oracle import _require, ROOT, fixture_mode, jsonl
 from stream_buffer_oracle import Buffer, HIGH, KINDS, frame
 from windows_pe_check import IMAGE_BASE as B
 
@@ -30,7 +30,7 @@ def version(system, build='2.0.60'):
 
 
 def address(port, packed=b'\x00'*15 + b'\x01'):
-    assert len(packed) == 16
+    _require(len(packed) == 16)
     return struct.pack('<H2x16sIIH2x', 1, packed, 0, 0, port)
 
 
@@ -68,7 +68,7 @@ class Broker(Buffer):
         vm.hook(B + 0x12f36a0, self.nonblocking)
         vm.hook(B + 0x1300180, self.accept)
         vm.hook(B + 0x1373e18, self.close)
-        assert self.u32(NEXT_ID) == 1
+        _require(self.u32(NEXT_ID) == 1)
         client = (REQUEST[0], REQUEST[1] + 'Client')
         self.request = vm.method(client, 'new', 0x1ab0c0)
         self.process_client = vm.method(client, 'process', 0x1ab170)
@@ -83,31 +83,31 @@ class Broker(Buffer):
 
     def string(self, p):
         cap, buf, size = struct.unpack('<3Q', self.vm.rd(p, 24))
-        assert 0 <= size <= cap < 4096
+        _require(0 <= size <= cap < 4096)
         return self.vm.rd(buf, size).decode() if size else ''
 
     def entries(self, ptr, stride):
         ctrl, mask, _, count = struct.unpack('<4Q', self.vm.rd(ptr, 32))
-        assert count <= mask + 1 < 1024
+        _require(count <= mask + 1 < 1024)
         if not count:
             return []
         items = [ctrl - stride*(i+1) for i, t in enumerate(self.vm.rd(ctrl, mask+1)) if t < 128]
-        assert len(items) == count
+        _require(len(items) == count)
         return items
 
     def bind(self, addr, *_):
-        assert self.vm.rd(addr, 2) == b'\x01\x00'
-        assert self.vm.rd(addr + 4, 26) == address(self.next_port, bytes(16))[4:30]
+        _require(self.vm.rd(addr, 2) == b'\x01\x00')
+        _require(self.vm.rd(addr + 4, 26) == address(self.next_port, bytes(16))[4:30])
         return (1, failure('ConnectionReset')) if self.bind_error else (0, self.next_fd)
 
     def nonblocking(self, stream, value, *_):
-        assert value & 255 == 1
+        _require(value & 255 == 1)
         self.settings.append(self.vm.rq(stream))
         return 0
 
     def accept(self, out, listener, *_):
         vm = self.vm
-        assert vm.rq(listener) == self.next_fd
+        _require(vm.rq(listener) == self.next_fd)
         if self.accepts:
             handle = self.accepts.pop(0)
             vm.wq(out, handle)
@@ -118,14 +118,14 @@ class Broker(Buffer):
         return out
 
     def close(self, handle, *_):
-        assert not self.peers[handle].closed
+        _require(not self.peers[handle].closed)
         self.peers[handle].closed = True
         return 0
 
     def operation(self, op, fd, buf, want):
         vm = self.vm
         peer = self.peers[vm.rq(fd)]
-        assert not peer.closed and 0 < want <= 65537
+        _require(not peer.closed and 0 < want <= 65537)
         if op == 'write':
             limit = peer.writes.pop(0) if peer.writes else want
             if isinstance(limit, str):
@@ -133,7 +133,7 @@ class Broker(Buffer):
             n = min(limit, want)
             peer.output.extend(vm.rd(buf, n))
             return 0, n
-        assert op in ('peek', 'read')
+        _require(op in ('peek', 'read'))
         if not peer.input:
             return (0, 0) if peer.end == 'EOF' else (1, failure(peer.end))
         chunk = peer.input[:want]
@@ -148,7 +148,7 @@ class Broker(Buffer):
         buf = self.vm.alloc(len(data))
         self.vm.wr(buf, data)
         self.aggregate(self.decode, self.out, buf, len(data))
-        assert self.vm.rq(self.out) not in (self.failure, self.pending)
+        _require(self.vm.rq(self.out) not in (self.failure, self.pending))
         return self.out
 
     def serialized(self, at):
@@ -162,11 +162,11 @@ class Broker(Buffer):
         vm.wr(obj, b'\xa5'*72)
         vm.wr(addr, self.peers[handle].addr)
         vm.invoke(entry, obj, handle, addr)
-        assert self.settings[-1] == handle and vm.rq(obj + 32) == handle
-        assert vm.rd(obj, 32) == self.peers[handle].addr
+        _require(self.settings[-1] == handle and vm.rq(obj + 32) == handle)
+        _require(vm.rd(obj, 32) == self.peers[handle].addr)
         if size == 56:
-            assert (vm.rq(obj + 40), self.u32(obj + 48)) == self.time
-        assert vm.rd(obj + size, 72 - size) == b'\xa5'*(72 - size)
+            _require((vm.rq(obj + 40), self.u32(obj + 48)) == self.time)
+        _require(vm.rd(obj + size, 72 - size) == b'\xa5'*(72 - size))
         return obj
 
     def connections(self):
@@ -183,9 +183,9 @@ class Broker(Buffer):
                 peer.output.clear()
                 peer.writes = writes.copy()
                 value = vm.invoke(B + entry, conn, self.deserialize(event))[0]
-                assert not peer.writes
+                _require(not peer.writes)
                 outputs.append((peer.output.hex(), self.error(value) if value else 'Ok'))
-            assert outputs[0] == outputs[1]
+            _require(outputs[0] == outputs[1])
             yield dict(case='send', event=event, writes=writes, wire=outputs[0][0], status=outputs[0][1])
 
         data = frame(hello.encode()) + frame(room.encode())
@@ -200,7 +200,7 @@ class Broker(Buffer):
             cap, ptr, n = struct.unpack('<3Q', vm.rd(vec, 24))
             batch = None
             if cap != HIGH:
-                assert n <= cap and n <= 4
+                _require(n <= cap and n <= 4)
                 batch = [self.serialized(ptr + 72*i) for i in range(n)]
             remaining = len(peer.input)
             peer.input = packet
@@ -218,10 +218,10 @@ class Broker(Buffer):
         make = vm.method(owner, 'new', rva)
         self.bind_error = True
         vm.invoke(make, obj, port)
-        assert vm.rq(obj) == 2**64 - 1 and vm.rq(obj + 8) == failure('ConnectionReset')
+        _require(vm.rq(obj) == 2**64 - 1 and vm.rq(obj + 8) == failure('ConnectionReset'))
         self.bind_error = False
         vm.invoke(make, obj, port)
-        assert vm.rq(obj) == self.next_fd and self.settings[-1] == self.next_fd
+        _require(vm.rq(obj) == self.next_fd and self.settings[-1] == self.next_fd)
         return obj
 
     def requests(self):
@@ -230,8 +230,8 @@ class Broker(Buffer):
             ('accept_connections', 0x1ab660), ('get_clients_systems', 0x1ab9a0),
             ('process', 0x1ac120), ('send_event', 0x1ab650), ('send_event_to_connection', 0x1abc80))}
         obj = self.initialize(HANDLER, 0x1abf30, PORT)
-        assert vm.rd(obj + 104, 2) == struct.pack('<H', PORT)
-        assert not self.entries(obj + 8, 64) and not self.entries(obj + 56, 56)
+        _require(vm.rd(obj + 104, 2) == struct.pack('<H', PORT))
+        _require(not self.entries(obj + 8, 64) and not self.entries(obj + 56, 56))
         self.peers.clear()
         self.platform.outputs.clear()
         ids = {}
@@ -254,11 +254,11 @@ class Broker(Buffer):
                     self.peers[k] = Peer(address(1000 + k))
                 start = self.u32(NEXT_ID)
                 vm.invoke(entries['accept_connections'], answer, obj)
-                assert not self.accepts
+                _require(not self.accepts)
                 n = vm.rq(answer + 16)
                 accepted = [self.u32(vm.rq(answer + 8) + i*4) for i in range(n)]
-                assert accepted == list(range(start, start + len(args['handles'])))
-                assert self.u32(NEXT_ID) == start + n
+                _require(accepted == list(range(start, start + len(args['handles']))))
+                _require(self.u32(NEXT_ID) == start + n)
                 ids.update(zip(accepted, args['handles'], strict=True))
             elif op == 'process':
                 self.time = (self.time[0] + args.get('advance', 1), self.time[1])
@@ -266,19 +266,19 @@ class Broker(Buffer):
             elif op == 'broadcast':
                 vm.invoke(entries['send_event'], obj, self.deserialize(args['event']))
             else:
-                assert op == 'unicast'
+                _require(op == 'unicast')
                 vm.invoke(entries['send_event_to_connection'], obj, args['id'], self.deserialize(args['event']))
 
             active = {}
             for p in self.entries(obj + 8, 64):
                 cid, handle = self.u32(p), vm.rq(p + 40)
-                assert ids[cid] == handle and vm.rd(p+8, 32) == self.peers[handle].addr
+                _require(ids[cid] == handle and vm.rd(p+8, 32) == self.peers[handle].addr)
                 active[cid] = handle
-            assert sorted(active.values()) == sorted(k for k, peer in self.peers.items() if not peer.closed)
+            _require(sorted(active.values()) == sorted(k for k, peer in self.peers.items() if not peer.closed))
             versions = {self.u32(p): [self.string(p+8), self.string(p+32)] for p in self.entries(obj + 56, 56)}
             vm.invoke(entries['get_clients_systems'], answer, obj)
             systems = {self.string(p): self.u32(p+24) for p in self.entries(answer, 32)}
-            assert all(not p.writes for p in self.peers.values())
+            _require(all(not p.writes for p in self.peers.values()))
             writes = {k: p.output.hex() for k, p in self.peers.items() if p.output}
             messages = [self.string(vm.rq(p+16)) for _, p in self.platform.outputs[before:]]
             return dict(case='requests', op=op, args=args, accepted=accepted,
@@ -313,7 +313,7 @@ class Broker(Buffer):
                    writes={75: ['ConnectionReset'], 76: [1, 1, 3], 79: [2, 5, 'WouldBlock']})
         yield step('process', end={76: 'EOF', 77: 'EOF', 78: 'EOF'})
         yield step('broadcast', event=room)
-        assert all(p.closed for p in self.peers.values())
+        _require(all(p.closed for p in self.peers.values()))
 
 
 def main():

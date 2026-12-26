@@ -70,7 +70,7 @@ fn shared_send_entry_matches_original_bytes_on_short_writes_and_failures() {
         let mut server = ServerBrokerRequestConnectionServer {
             peer_addr: addr,
             connected_at: Instant::now(),
-            buffer: GraphwarStreamBuffer::new(io.stream(2)),
+            stream: io.stream(2),
         };
         let mut provider = ServerBrokerProviderConnectionClient::new(io.stream(3), addr);
         for fd in [1, 2, 3] {
@@ -108,7 +108,7 @@ fn client_drains_a_batch_but_server_returns_after_one_attempt() {
         let mut server = ServerBrokerRequestConnectionServer {
             peer_addr: addr,
             connected_at: Instant::now(),
-            buffer: GraphwarStreamBuffer::new(io.stream(2)),
+            stream: io.stream(2),
         };
         for fd in [1, 2] {
             let mut s = io.0.borrow_mut();
@@ -184,7 +184,7 @@ fn original_request_list_updates_system_counts_one_event_per_client_per_pass() {
             .connections
             .iter()
             .map(|(&id, c)| {
-                let fd = c.buffer.stream.fd;
+                let fd = c.stream.fd;
                 assert_eq!(c.peer_addr.port(), 1000 + fd as u16);
                 (id, fd)
             })
@@ -283,7 +283,7 @@ fn providers_expire_after_sixty_seconds_and_drop_only_their_own_rooms() {
         let full = directory.get_full_info_events();
         for (&id, c) in &directory.connections {
             let ns = c.last_heartbeat.duration_since(origin).as_nanos() as u64;
-            links.insert(id, (c.buffer.stream.fd, c.peer_addr.to_string(), ns));
+            links.insert(id, (c.stream.fd, c.peer_addr.to_string(), ns));
             for (addr, e) in &c.rooms {
                 assert_eq!(full.iter().filter(|&&x| std::ptr::eq(x, e)).count(), 1);
                 stored.push((id, addr.to_string(), encode(e.clone())));
@@ -337,10 +337,10 @@ fn updates_from_one_provider_keep_wire_order_through_the_directory() {
         .find(|r| r["ns"] == 1_000_000_000_u64)
         .unwrap();
     let raw = bytes(&row["feed"]["70"]);
-    let mut stream = GraphwarStreamBuffer::new(raw.as_slice());
-    while !stream.stream.is_empty() {
+    let mut stream = raw.as_slice();
+    while !stream.is_empty() {
         provider
-            .send_event(&stream.read_event().unwrap().unwrap())
+            .send_event(&GraphwarStreamBuffer::read_event(&mut stream).unwrap().unwrap())
             .unwrap();
     }
     fn transfer(io: &Listener, from: u32, to: u32) {
@@ -536,6 +536,64 @@ fn room_provider_matches_original_commands_writes_and_failure_state() {
     }
 }
 
+#[test]
+fn provider_drop_stops_rooms_in_vector_order_before_closing_the_directory() {
+    use gw2_rebuild::_scaffold::room_server_room_provider::RoomServerRoomProvider;
+    use gw2_rebuild::graphwar_game_server::{GraphwarGameServer, SERVER_STOP_CMD};
+    use std::{sync::mpsc, time::Duration};
+
+    #[derive(Debug, PartialEq)]
+    enum Step {
+        Stopped(usize, String),
+        Closed,
+    }
+
+    struct Directory(mpsc::Sender<Step>);
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            self.0.send(Step::Closed).unwrap();
+        }
+    }
+
+    for count in [0, 1, 3] {
+        let (tx, rx) = mpsc::channel();
+        let mut rooms = Vec::new();
+        for i in 0..count {
+            let mut room = GraphwarGameServer::new(None, true);
+            let report = tx.clone();
+            room.start_on(move |channels| {
+                if let Ok(command) = channels.inbound.recv_timeout(Duration::from_secs(5)) {
+                    report.send(Step::Stopped(i, command.0)).unwrap();
+                }
+            });
+            rooms.push(room);
+        }
+        // A room with no worker must not interrupt teardown of its neighbors.
+        if count == 3 {
+            rooms.insert(1, GraphwarGameServer::new(None, true));
+        }
+        let provider = RoomServerRoomProvider {
+            rooms,
+            base_name: String::new(),
+            last_heartbeat: Instant::now(),
+            connection: ServerBrokerProviderConnectionClient {
+                peer_addr: "[::1]:42971".parse().unwrap(),
+                stream: Directory(tx),
+            },
+            first_port: None,
+            max_rooms: 4,
+            target_empty: 1,
+            advertised_ip: None,
+        };
+        drop(provider);
+        let mut expected: Vec<_> = (0..count)
+            .map(|i| Step::Stopped(i, SERVER_STOP_CMD.to_owned()))
+            .collect();
+        expected.push(Step::Closed);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), expected);
+    }
+}
+
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 #[test]
 fn room_provider_has_the_pinned_pe_field_offsets() {
@@ -627,7 +685,7 @@ fn status_reports_connections_before_versions_and_drains_requests_until_read_err
         }
         for (index, system) in row["reports"].as_object().unwrap() {
             let id = clients[index.parse::<usize>().unwrap()];
-            let fd = requests.connections[&id].buffer.stream.fd;
+            let fd = requests.connections[&id].stream.fd;
             let bytes = GraphwarEvent::VersionInfo(VersionInfoEvent {
                 version: "2.0.60".into(),
                 system: system.as_str().unwrap().to_owned(),

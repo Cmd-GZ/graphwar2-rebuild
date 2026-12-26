@@ -8,7 +8,7 @@ import ipaddress
 import json
 import struct
 
-from linux_oracle import ROOT, fixture_mode, jsonl
+from linux_oracle import _require, ROOT, fixture_mode, jsonl
 from windows_broker_oracle import (
     B, HIGH, NOW, PORT, PROVIDER, Broker, NEXT_ID, Peer, address, frame, info, version,
 )
@@ -42,7 +42,7 @@ class Providers(Broker):
         self.full = vm.method(HANDLER, 'get_full_info_events', 0x1ac490)
         self.poll = vm.method(HANDLER, 'process', 0x1ac790)
         self.obj = self.initialize(HANDLER, 0x1ac640, PORT+1)
-        assert vm.rd(self.obj + 56, 2) == struct.pack('<H', PORT+1)
+        _require(vm.rd(self.obj + 56, 2) == struct.pack('<H', PORT+1))
         self.vec = vm.alloc(24)
 
     def read_address(self, p):
@@ -51,9 +51,9 @@ class Providers(Broker):
         if tag == b'\0\0':
             ip, port = struct.unpack('<2x4sH', vm.rd(p, 8))
             return f'{ipaddress.ip_address(ip)}:{port}'
-        assert tag == b'\1\0'
+        _require(tag == b'\1\0')
         ip, flow, scope, port = struct.unpack('<4x16sIIH', vm.rd(p, 30))
-        assert not flow and not scope
+        _require(not flow and not scope)
         return f'[{ipaddress.ip_address(ip)}]:{port}'
 
     def instant(self, p):
@@ -61,14 +61,14 @@ class Providers(Broker):
 
     def elapsed(self, p, *_):
         n = self.ns - self.instant(p)
-        assert n >= 0
+        _require(n >= 0)
         self.elapsed_calls.append(n)
         return divmod(n, SECOND)
 
     def events(self, refs=False):
         vm = self.vm
         size, data, n = struct.unpack('<3Q', vm.rd(self.vec, 24))
-        assert n <= size < HIGH and n < 200
+        _require(n <= size < HIGH and n < 200)
         if refs:
             return [vm.rq(data + 8*i) for i in range(n)]
         return [self.serialized(data + 72*i) for i in range(n)]
@@ -79,15 +79,15 @@ class Providers(Broker):
         self.time = divmod(NOW[0]*SECOND + NOW[1] + self.ns, SECOND)
         self.elapsed_calls.clear()
         if accept is not None:
-            assert not feed and not end
+            _require(not feed and not end)
             self.accepts = list(accept)
             for k, ip in accept.items():
-                assert k not in self.peers
+                _require(k not in self.peers)
                 self.peers[k] = Peer(socket(ip, 1000+k))
             next_id = self.u32(NEXT_ID)
             vm.invoke(self.admit, self.obj)
-            assert not self.accepts
-            assert self.u32(NEXT_ID) == next_id + len(accept)
+            _require(not self.accepts)
+            _require(self.u32(NEXT_ID) == next_id + len(accept))
             delta = []
         else:
             for k, data in (feed or {}).items():
@@ -102,18 +102,18 @@ class Providers(Broker):
         for pair in self.entries(self.obj + 8, 136):
             key, provider = self.u32(pair), pair + 8
             handle = vm.rq(provider + 48)
-            assert vm.rd(provider + 104, 17) == b'\1' + bytes(15) + b'\1'
+            _require(vm.rd(provider + 104, 17) == b'\1' + bytes(15) + b'\1')
             connections[key] = [handle, self.read_address(provider + 16), self.instant(provider)]
             for p in self.entries(provider + 56, 104):
                 addr = self.read_address(p)
                 value = self.serialized(p + 32)
-                assert json.loads(value)['GameInfo']['game_info']['address'] == addr
+                _require(json.loads(value)['GameInfo']['game_info']['address'] == addr)
                 stored[p+32] = [key, addr, value]
-        assert sorted(c[0] for c in connections.values()) == sorted(
-            k for k, stream in self.peers.items() if not stream.closed)
+        _require(sorted(c[0] for c in connections.values()) == sorted(
+            k for k, stream in self.peers.items() if not stream.closed))
         vm.invoke(self.full, self.vec, self.obj)
         pointers = self.events(refs=True)
-        assert sorted(pointers) == sorted(stored)
+        _require(sorted(pointers) == sorted(stored))
         return dict(accept=accept, ns=self.ns, feed=feed or {}, end=end or {},
                     connections=dict(sorted(connections.items())), delta=delta,
                     full=[stored[p] for p in pointers],
@@ -151,7 +151,7 @@ class Providers(Broker):
         yield self.step(feed={75: packets(second)[:-2], 77: packets(HEARTBEAT)}, advance=60*SECOND)
         yield self.step(advance=1)
         yield self.step(advance=60*SECOND)
-        assert all(peer.closed for peer in self.peers.values())
+        _require(all(peer.closed for peer in self.peers.values()))
 
 
 def main():

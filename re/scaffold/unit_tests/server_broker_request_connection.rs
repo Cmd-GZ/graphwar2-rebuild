@@ -8,7 +8,7 @@
         let (time, addr, stream) = if cfg!(windows) { (40, 0, 32) } else { (0, 16, 48) };
         assert_eq!(offset_of!(Client, connected_at), time);
         assert_eq!(offset_of!(Client, peer_addr), addr);
-        assert_eq!(offset_of!(Client, buffer), stream);
+        assert_eq!(offset_of!(Client, stream), stream);
         assert_eq!(size_of::<Client>(), 56);
         assert_eq!(size_of::<Option<Client>>(), 56);
         assert_eq!(size_of::<std::sync::Mutex<Option<Client>>>(), 64);

@@ -69,12 +69,12 @@
         "[::1]:44444".parse().unwrap()
     }
 
-    fn sock_with_tx(tx: &Arc<Mutex<Vec<u8>>>, write_fails: bool) -> GraphwarStreamBuffer<FakeSock> {
-        GraphwarStreamBuffer::new(FakeSock {
+    fn sock_with_tx(tx: &Arc<Mutex<Vec<u8>>>, write_fails: bool) -> FakeSock {
+        FakeSock {
             tx: Arc::clone(tx),
             write_fails,
             ..FakeSock::default()
-        })
+        }
     }
 
     fn handler(
@@ -122,7 +122,7 @@
         // Err 臂
         CONNECT_OK.store(false, Ordering::SeqCst);
         let state = Arc::new(Mutex::new(ConnectionState::Connecting));
-        let stream: Arc<Mutex<Option<GraphwarStreamBuffer<FakeSock>>>> = Arc::new(Mutex::new(None));
+        let stream: Arc<Mutex<Option<FakeSock>>> = Arc::new(Mutex::new(None));
         let worker =
             GraphwarClientConnectionHandler::<FakeSock>::connect_thread(ConnectThreadEnv {
                 addr: addr(),
@@ -335,7 +335,7 @@
         rx.extend_from_slice(&(9u16).to_be_bytes()); // 头到了、身子没到 ⇒ Pending
         {
             let mut slot = h.stream.lock().unwrap();
-            slot.as_mut().unwrap().stream.rx = rx;
+            slot.as_mut().unwrap().rx = rx;
         }
         h.tick();
         let mut q = h.event_queue.borrow_mut();

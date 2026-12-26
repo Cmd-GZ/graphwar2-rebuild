@@ -342,7 +342,6 @@ impl ModuleContainerClientRemoteHost {
     }
 
     pub fn dispatch_graphwar_event(&mut self, connection_id: u32, event: GraphwarEvent) {
-        use crate::graphwar_stream_buffer::GraphwarStreamBuffer;
 
         let scope = crate::_scaffold::server_scope::ServerScope::new(
             &self.event_queue,
@@ -353,7 +352,7 @@ impl ModuleContainerClientRemoteHost {
                 GraphwarRemoteEventHandler::handle_client_remote_event(
                     connection_id,
                     event,
-                    &mut GraphwarStreamBuffer::new(&mut self.reply_bytes),
+                    &mut self.reply_bytes,
                     &self.event_queue,
                     &self.modules,
                 )

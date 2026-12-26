@@ -3,7 +3,6 @@
 import argparse
 import json
 import re
-import subprocess
 from collections import Counter
 
 from client_delivery_oracle import CALLS, WITH_ID, X86_WK, OUT
@@ -11,7 +10,7 @@ from rust_test_trace import ROOT, build, functions, trace_test
 
 TARGET = "client_remote_dispatch_truth"
 TEST = "client_delivery::complete_server_receives_each_explicit_client_request"
-REPLY = f"&mut {TARGET}::client_delivery::Reply"
+REPLY = f"{TARGET}::client_delivery::Reply"
 WRITE = "StreamBuffer::write_event"
 # These small guards are inlined in Linux. Compare their conditional callees.
 WRAPPERS = {
@@ -28,6 +27,8 @@ def symbols(binary):
         key = f"{owner}::{method}"
         if key == "RemoteEventHandler::handle_client_remote_event" and suffix == f"::<{REPLY}>":
             key = "entry"
+        elif key == WRITE and suffix == f"::<{REPLY}>":
+            pass
         elif key == "ModuleContainer::get_module_wk":
             m = re.fullmatch(r"::<gw2_rebuild::\w+::(Graphwar\w+)>", suffix)
             if not m or m[1] not in X86_WK.values():
@@ -37,11 +38,6 @@ def symbols(binary):
             continue
         assert key not in sites, key
         sites[key] = addr, size
-    address, = re.findall(
-        r"^(\w+) \w+ [tT] <gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer<"
-        + re.escape(REPLY) + r">>::write_event$",
-        subprocess.check_output(["nm", "-C", "-S", binary], text=True), re.MULTILINE)
-    sites[WRITE] = (int(address, 16), 0)
     expected = set(CALLS.values()) | WRAPPERS.keys() | {"entry"}
     assert sites.keys() == expected, expected ^ sites.keys()
     return sites

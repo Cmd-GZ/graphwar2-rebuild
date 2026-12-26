@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 #[repr(C)]
 pub struct ServerBrokerProviderConnectionClient<S = TcpStream> {
     pub peer_addr: SocketAddr,
-    pub buffer: GraphwarStreamBuffer<S>,
+    pub stream: S,
 }
 
 impl<S: ServerStream> ServerBrokerProviderConnectionClient<S> {
@@ -22,7 +22,7 @@ impl<S: ServerStream> ServerBrokerProviderConnectionClient<S> {
         stream.set_nonblocking(true).expect(MSG_NONBLOCKING);
         Self {
             peer_addr,
-            buffer: GraphwarStreamBuffer::new(stream),
+            stream,
         }
     }
 }
@@ -30,7 +30,7 @@ impl<S: ServerStream> ServerBrokerProviderConnectionClient<S> {
 impl<S: Write> ServerBrokerProviderConnectionClient<S> {
     /// 0x19e840 → 0xe7c40。
     pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()> {
-        self.buffer.write_event(event)
+        GraphwarStreamBuffer::write_event(&mut self.stream, event)
     }
 }
 
@@ -39,7 +39,7 @@ impl<S: Write> ServerBrokerProviderConnectionClient<S> {
 pub struct ServerBrokerProviderConnectionServer<S = TcpStream> {
     pub last_heartbeat: Instant,
     pub peer_addr: SocketAddr,
-    pub buffer: GraphwarStreamBuffer<S>,
+    pub stream: S,
     pub rooms: HashMap<SocketAddr, GraphwarEvent>,
     local_ip: IpAddr,
 }
@@ -55,7 +55,7 @@ impl<S: ServerStream> ServerBrokerProviderConnectionServer<S> {
         }
         Self {
             peer_addr,
-            buffer: GraphwarStreamBuffer::new(stream),
+            stream,
             rooms: HashMap::new(),
             last_heartbeat: Instant::now(),
             local_ip: IpAddr::V6(Ipv6Addr::LOCALHOST),
@@ -75,7 +75,7 @@ impl<S: PeekRead> ServerBrokerProviderConnectionServer<S> {
     ) -> Option<Vec<GraphwarEvent>> {
         let mut events = Vec::new();
         loop {
-            let mut event = match self.buffer.read_event() {
+            let mut event = match GraphwarStreamBuffer::read_event(&mut self.stream) {
                 Ok(Some(event)) => event,
                 Ok(None) => break,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,

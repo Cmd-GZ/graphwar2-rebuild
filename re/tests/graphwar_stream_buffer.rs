@@ -116,7 +116,7 @@ fn native_io_boundaries_and_failure_schedules() {
         let status = if read {
             cases[0] += 1;
             stream.input = data.clone().into();
-            let result = GraphwarStreamBuffer::new(&mut stream).read_event();
+            let result = GraphwarStreamBuffer::read_event(&mut stream);
             let consumed = data.len() - stream.input.len();
             assert_eq!(row["bytes"], consumed, "{line}");
             assert_eq!(stream.input.make_contiguous(), &data[consumed..]);
@@ -131,7 +131,7 @@ fn native_io_boundaries_and_failure_schedules() {
         } else {
             cases[1] += 1;
             let event = GraphwarEvent::deserialize(&data).unwrap();
-            let result = GraphwarStreamBuffer::new(&mut stream).write_event(&event);
+            let result = GraphwarStreamBuffer::write_event(&mut stream, &event);
             assert_eq!(row["bytes"], stream.output.len(), "{line}");
             if !stream.output.is_empty() {
                 assert_eq!(stream.output, frame(&data)[..stream.output.len()]);
@@ -152,14 +152,12 @@ fn native_payloads_leave_the_next_frame_in_place() {
         let row: Value = serde_json::from_str(line).unwrap();
         let packet = frame(row["event"].as_str().unwrap().as_bytes());
         let wire = packet.repeat(2);
-        let mut buf = GraphwarStreamBuffer::new(wire.as_slice());
-        let event = buf.read_event().unwrap().unwrap();
+        let mut buf = wire.as_slice();
+        let event = GraphwarStreamBuffer::read_event(&mut buf).unwrap().unwrap();
         assert_eq!(row["tag"], event.wire_tag());
-        assert_eq!(buf.stream, packet);
+        assert_eq!(buf, packet);
         let mut out = Vec::new();
-        GraphwarStreamBuffer::new(&mut out)
-            .write_event(&event)
-            .unwrap();
+        GraphwarStreamBuffer::write_event(&mut out, &event).unwrap();
         assert_eq!(out, packet);
         count += 1;
     }
@@ -170,9 +168,7 @@ fn native_payloads_leave_the_next_frame_in_place() {
 fn handshake_matches_captured_bytes() {
     let event = GraphwarEvent::make_new_connection_request_event();
     let mut out = Vec::new();
-    GraphwarStreamBuffer::new(&mut out)
-        .write_event(&event)
-        .unwrap();
+    GraphwarStreamBuffer::write_event(&mut out, &event).unwrap();
     assert_eq!(&out[..2], &[0, 0x45]);
     assert_eq!(
         &out[2..],

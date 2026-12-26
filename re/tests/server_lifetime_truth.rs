@@ -468,7 +468,6 @@ fn drop_cases(case: &str) -> impl Iterator<Item = Value> + '_ {
 #[test]
 fn backend_final_owner_disconnects_before_join_without_early_field_release() {
     use gw2_rebuild::graphwar_client_connection_handler::ConnectionState;
-    use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
     use std::{cell::RefCell, io::Read, rc::Rc};
 
     for manual in [false, true] {
@@ -482,7 +481,7 @@ fn backend_final_owner_disconnects_before_join_without_early_field_release() {
             let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
             let mut h = handler.borrow_mut();
             h.connection_id = Some(92);
-            *h.stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(stream));
+            *h.stream.lock().unwrap() = Some(stream);
             *h.state.lock().unwrap() = ConnectionState::Connected;
             Arc::clone(&h.state)
         };

@@ -113,12 +113,11 @@ fn native_leader_scans_and_default_diagnostics() {
                 }
                 assert!(players.try_borrow_mut().is_ok());
                 if !case.is_leader {
-                    use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
                     let mut written = Vec::new();
                     GraphwarRemoteEventHandler::handle_client_remote_event(
                         case.connection_id,
                         GraphwarEvent::LockRequest(LockRequestEvent { lock: true }),
-                        &mut GraphwarStreamBuffer::new(&mut written),
+                        &mut written,
                         &queue,
                         &weak,
                     );

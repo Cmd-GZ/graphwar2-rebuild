@@ -11,7 +11,7 @@ import struct
 from unicorn.x86_const import UC_X86_REG_RCX as CX
 
 from game_client_oracle import ALLOCATION, Client, DI, DX, MASK, SI, SP
-from linux_oracle import ROOT, fixture_mode, jsonl
+from linux_oracle import _require, ROOT, fixture_mode, jsonl
 from manager_sync_oracle import Sync, words
 from server_connection_oracle import AGAIN, Server, frame
 
@@ -44,7 +44,7 @@ class Connection(Client):
                 self.hook(addr, self.log_time if name == 'clock_gettime' else self.log)
         self.trace(0x3d3841, Sync.dequeue.__get__(self))
         self.trace(0x3e2830, self.dispatch)
-        assert self.rq(0x9bafb0) == 0x5041b0
+        _require(self.rq(0x9bafb0) == 0x5041b0)
         self.decoded, self.results = [], []
         self.trace(0x3d8914, lambda u, _: self.decoded.append(self.rd(u.reg_read(SP), 72)))
         self.trace(0x45a0e1, self.read_result)
@@ -65,41 +65,41 @@ class Connection(Client):
 
     @staticmethod
     def log(uc):
-        assert uc.reg_read(DI) == 1
+        _require(uc.reg_read(DI) == 1)
         return uc.reg_read(DX)
 
     def spawn(self, uc):
-        assert self.rd(self.state + 21, 1) == b'\1' and self.rd(self.conn + 104, 1) == b'\0'
+        _require(self.rd(self.state + 21, 1) == b'\1' and self.rd(self.conn + 104, 1) == b'\0')
         env = self.rq(uc.reg_read(SP) + 8)
-        assert self.rd(env, 32) == self.rd(self.conn + 8, 32)
-        assert (self.rq(env + 32), self.rq(env + 40)) == (self.stream, self.state)
-        assert self.rq(self.stream) == self.rq(self.state) == 2
+        _require(self.rd(env, 32) == self.rd(self.conn + 8, 32))
+        _require((self.rq(env + 32), self.rq(env + 40)) == (self.stream, self.state))
+        _require(self.rq(self.stream) == self.rq(self.state) == 2)
         self.wr(self.worker, self.rd(env, 48))
         self.wr(uc.reg_read(DI), JOIN)
         self.ops.append('spawn')
         return uc.reg_read(DI)
 
     def join(self, uc):
-        assert self.rd(uc.reg_read(DI), 24) == JOIN
-        assert self.rq(self.conn + 80) == 0 and self.rd(self.conn + 104, 1) == b'\1'
-        assert self.rq(self.stream) == self.rq(self.state) == 1
+        _require(self.rd(uc.reg_read(DI), 24) == JOIN)
+        _require(self.rq(self.conn + 80) == 0 and self.rd(self.conn + 104, 1) == b'\1')
+        _require(self.rq(self.stream) == self.rq(self.state) == 1)
         self.ops.append('join')
         return 0
 
     def connect(self, uc):
-        assert uc.reg_read(SI) == self.worker and (uc.reg_read(DX), uc.reg_read(CX)) == (30, 0)
+        _require(uc.reg_read(SI) == self.worker and (uc.reg_read(DX), uc.reg_read(CX)) == (30, 0))
         out = uc.reg_read(DI)
         self.wr(out, struct.pack('<IIQ', 0, FD, 0) if self.success else struct.pack('<QQ', 1, AGAIN))
         self.ops.append('connect')
         return out
 
     def nonblocking(self, uc):
-        assert self.u32(uc.reg_read(DI)) == FD and uc.reg_read(SI) == 1
+        _require(self.u32(uc.reg_read(DI)) == FD and uc.reg_read(SI) == 1)
         self.ops.append('nonblocking')
         return 0
 
     def read(self, uc, peek):
-        assert self.u32(self.stream + 16) == 1 and self.u32(uc.reg_read(DI)) == FD
+        _require(self.u32(self.stream + 16) == 1 and self.u32(uc.reg_read(DI)) == FD)
         if peek and uc.reg_read(DX) == 2:
             self.ops.append('peek')
         return Server.read(self, uc, peek)
@@ -108,18 +108,19 @@ class Connection(Client):
         result = uc.reg_read(SP) + 0xb0
         tag = self.rq(result) - (1 << 63)
         if self.decoded:
-            assert self.rd(result, 72) == self.decoded.pop()
-            assert 0 <= tag <= 74
+            expected = self.decoded.pop()
+            _require(self.rd(result, 72) == expected, "decoded event")
+            _require(0 <= tag <= 74)
         else:
-            assert tag in (74, 75)
+            _require(tag in (74, 75))
         self.results.append(tag)
 
     def dispatch(self, uc, _):
-        assert self.u32(self.stream + 16) == 1
-        assert uc.reg_read(SI) == self.conn + 56 and uc.reg_read(DX) == self.conn + 64
-        assert self.rq(self.conn - 8) == 2**64 - 1
+        _require(self.u32(self.stream + 16) == 1)
+        _require(uc.reg_read(SI) == self.conn + 56 and uc.reg_read(DX) == self.conn + 64)
+        _require(self.rq(self.conn - 8) == 2**64 - 1)
         site = self.rq(uc.reg_read(SP))
-        assert site in (0x45a144, 0x45a1a1, 0x45973a), hex(site)
+        _require(site in (0x45a144, 0x45a1a1, 0x45973a), hex(site))
         self.ops.append('event' if site == 0x45a144 else 'removed')
         self.remote.append(self.rd(uc.reg_read(DI), 72))
 
@@ -136,27 +137,27 @@ class Connection(Client):
         if op == 'start':
             self.invoke(0x518320, self.client)
         elif op in ('success', 'failure'):
-            assert self.rq(self.conn + 80) and self.rq(self.state) == 2
+            _require(self.rq(self.conn + 80) and self.rq(self.state) == 2)
             self.success = op == 'success'
             self.invoke(0x438880, self.worker)
         elif op == 'disconnect':
             self.invoke(0x516370, self.client)
         else:
-            assert op == 'tick'
+            _require(op == 'tick')
             if busy:
                 self.wr(self.stream + 16, b'\1')
             self.invoke(0x518240, self.client)
             if local is not None:
                 self.enqueue(local)
             self.process_events()
-            assert self.u32(self.stream + 16) == int(busy)
+            _require(self.u32(self.stream + 16) == int(busy))
             if busy:
                 self.wr(self.stream + 16, b'\0')
-        assert self.rq(self.queue + 48) == self.rq(self.queue + 72) == 0
-        assert self.rq(self.conn - 8) == self.rq(self.gsm - 8) == 0
-        assert self.u32(self.stream + 16) == self.u32(self.state + 16) == 0
-        assert self.u32(self.stream + 24) in (MASK, FD)
-        assert not self.decoded and self.rq(self.tick) * 10**9 + self.u32(self.tick + 8) == self.timer
+        _require(self.rq(self.queue + 48) == self.rq(self.queue + 72) == 0)
+        _require(self.rq(self.conn - 8) == self.rq(self.gsm - 8) == 0)
+        _require(self.u32(self.stream + 16) == self.u32(self.state + 16) == 0)
+        _require(self.u32(self.stream + 24) in (MASK, FD))
+        _require(not self.decoded and self.rq(self.tick) * 10**9 + self.u32(self.tick + 8) == self.timer)
         reason = None
         if self.rq(self.gsm + 168) != 1 << 63:
             reason = self.rd(self.rq(self.gsm + 176), self.rq(self.gsm + 184)).decode()
@@ -199,7 +200,7 @@ def cases():
         for row, other in zip(rows, trace(12345, script), strict=True):
             if row == other:
                 continue
-            assert all(row[k] == other[k] for k in row.keys() - {'events', 'writes'})
+            _require(all(row[k] == other[k] for k in row.keys() - {'events', 'writes'}))
             row['alternate'] = dict(events=other['events'], writes=other['writes'])
         return dict(case=case, steps=rows)
 

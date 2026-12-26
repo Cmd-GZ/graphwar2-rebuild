@@ -7360,3 +7360,39 @@ done
 "$P" -BO re/tools/v3_task_g1_callgraph_bias.py --check
 "$P" -BO re/tools/teamwork_review.py --check --baseline --list-new
 ```
+
+## 244. 共享连接的存储与房间提供端退出
+
+〔观测〕macOS 2.0.60 的 `RefCell<GraphwarClientConnectionHandler>` 析构在 Intel `0x775f4`、ARM `0x2b6b4` 取 `+0x38`，分别在 `0x775f8`、`0x2b6cc` 调到 `0xc2770`、`0xde100`。两个目标的具名类型均为 `Arc<Mutex<Option<TcpStream>>>::drop_slow`。扣除借用计数后，流句柄在连接对象 `+0x30`。转发时从这个句柄取 `Arc` 内 `+0x1c` 交给 `GraphwarStreamBuffer::write_event`。两架构各核九处调用，含房间端和远程事件回复，见[调用与释放检查](../tools/broker_stream_oracle.py)。`struct_audit2.tsv` 的 `GraphwarStreamBuffer<S>` 是旧轮次的复原端写法。
+
+〔观测〕[连接探针](../tools/stream_lifetime_oracle.py)分别运行 Linux 原版和优化玩家库的 22 个客户端模块。原版从 `0x45a340` 建连，取出传给 `0x439e80` 的 48 字节捕获，执行 `0x438880`。线程创建、等待和系统读写由探针接管。输入为成功建连、编号 92 的 `NewConnection`、`Setup` 和暂时无数据。每次核对帧函数拿到的地址、锁、引用计数和调用次序。Linux 流落在 `Arc+0x18`。最后检查处理器引用确为一且无借用，模拟最后一次减计数，再走实际虚表析构。
+
+| 结束方式 | 交付事件 | 状态变化与调用 | 读帧 / 写帧 | 上行字节 | 唯一一次关闭时的强引用 / 流锁 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 连续断开两次后释放 | 9 | 98 | 5 / 4 | 192 | 1 / 持有，随后写空 |
+| 仍连接时释放 | 9 | 78 | 5 / 3 | 134 | 0 / 未持有 |
+
+〔逐位〕两组上行帧与原版一致。〔观测〕`c5a67145` 的玩家库也通过同样的事件和调用序列对照，但它最后释放的类型多包一层 `GraphwarStreamBuffer<TcpStream>`。本轮连接直接保存流，帧函数按需借用。〔推断〕用无字段类型承载这两个函数，测试保留通用读写参数。原版的方法签名和其余连接是否曾有可消去的单字段包装仍未知。本实验没有调度真实线程。
+
+〔观测〕Windows 2.0.60 目录请求两端与提供端客户端按连接 `+0x20` 找流，提供端服务侧按 `+0x30`。分别核对所经的 `0xe7860` 读帧或 `0xe7c40` 写帧。请求客户端连续停止两次，仅在锁内关闭一次。提供端服务侧读到 EOF，先移出连接，再关流，随后释放房间。Mac 能具名对上的目录请求客户端读写偏移为 `+0x30`，关闭时从 `Arc+0x50` 取描述符，其他三种角色未据此认定。
+
+〔观测〕Windows `RoomServerRoomProvider::drop` 在 `0xe5bb6` 读数量，`0xe5bbf` 取数组首址，按 128 字节步长正序在 `0xe5bd7` 调 `GraphwarGameServer::stop`（`0x170070`）。分别建立 0、1、3 间房，实测每项恰好一次，退出该函数时目录连接仍开着。探针抑制开线程，`+88` 为空，原版仅经过 `0x17008b` 到 `0x170249` 的路径。复原端另用本地线程检查停止命令及连接释放顺序。改前单房只收到关闭，改后先收到停止。该回归不能证明原版有线程时的等待过程或字段自动析构全序。
+
+〔观测〕旧帧探针把非 Linux 执行放在 `assert` 中，Python `-O` 会跳过。改后普通及优化模式均跑 Linux、Android、Windows 与 Mac 2.0.53、54、57、60 双架构共 11 份，每份 74 类往返、64 组读和 21 组写。逐个篡改另十份模拟输出都能检出。六个既有探针在两种模式下的输出均与改前普通模式逐字节相同，85 行帧夹具未变。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+# 可追加 --previous 指定以相同参数构建的 c5a67145 玩家库。
+for mode in -B -BO; do
+  "$P" "$mode" re/tools/stream_lifetime_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+  "$P" "$mode" re/tools/broker_stream_oracle.py --check
+  "$P" "$mode" re/tools/stream_buffer_oracle.py --history --check
+  "$P" "$mode" re/tools/test_stream_oracles.py
+  for name in client_connection server_connection windows_broker windows_providers room_provider; do
+    "$P" "$mode" "re/tools/${name}_oracle.py" --check
+  done
+done
+cargo test --offline --test windows_broker_truth provider_drop_stops_rooms
+```

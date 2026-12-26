@@ -142,8 +142,8 @@ impl Transport for TcpStream {
 pub struct ConnectThreadEnv<S> {
     /// Target server socket address.
     pub addr: SocketAddr,
-    /// Shared framed stream slot populated on success.
-    pub stream: Arc<Mutex<Option<GraphwarStreamBuffer<S>>>>,
+    /// Shared stream slot populated on success.
+    pub stream: Arc<Mutex<Option<S>>>,
     /// Shared connection state updated by the connect worker.
     pub state: Arc<Mutex<ConnectionState>>,
 }
@@ -157,8 +157,8 @@ pub struct GraphwarClientConnectionHandler<S: Send> {
     pub addr: SocketAddr,
     /// Weak self-reference captured by event handler callbacks.
     pub weak_self: Weak<RefCell<Self>>,
-    /// Framed transport buffer (`None` while disconnected).
-    pub stream: Arc<Mutex<Option<GraphwarStreamBuffer<S>>>>,
+    /// Shared stream (`None` while disconnected).
+    pub stream: Arc<Mutex<Option<S>>>,
     /// Shared outbound/local event queue.
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
     /// Weak handle to the client module container.
@@ -242,7 +242,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         move || match S::connect_timeout(&env.addr, Duration::new(CONNECT_TIMEOUT_SECS, 0)) {
             Ok(mut stream) => {
                 stream.set_nonblocking(true).expect(MSG_SET_NONBLOCKING);
-                *env.stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(stream));
+                *env.stream.lock().unwrap() = Some(stream);
                 *env.state.lock().unwrap() = ConnectionState::Connected;
             }
             Err(_) => {
@@ -254,8 +254,8 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// Sends a best-effort `ConnectionRemoved` frame if shook hands, drops the stream, and resets state to `Disconnected`.
     pub fn disconnect(&mut self) {
         if let Some(connection_id) = self.connection_id {
-            if let Some(buffer) = self.stream.lock().unwrap().as_mut() {
-                let _ = buffer.write_event(&Self::connection_removed(connection_id));
+            if let Some(stream) = self.stream.lock().unwrap().as_mut() {
+                let _ = GraphwarStreamBuffer::write_event(stream, &Self::connection_removed(connection_id));
             }
         }
         *self.stream.lock().unwrap() = None;
@@ -295,9 +295,9 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         let Ok(mut guard) = self.stream.try_lock() else {
             return;
         };
-        let Some(buffer) = guard.as_mut() else { return };
+        let Some(stream) = guard.as_mut() else { return };
         loop {
-            match buffer.read_event() {
+            match GraphwarStreamBuffer::read_event(stream) {
                 Ok(Some(event)) => self.dispatch(event),
                 Ok(None) => break,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
@@ -323,8 +323,8 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
     /// Serializes and writes an outbound request event to the stream, dispatching a local disconnect event on I/O failure.
     fn forward_event(&mut self, event: &GraphwarEvent) {
         let mut guard = self.stream.lock().unwrap();
-        let Some(buffer) = guard.as_mut() else { return };
-        if buffer.write_event(event).is_err() {
+        let Some(stream) = guard.as_mut() else { return };
+        if GraphwarStreamBuffer::write_event(stream, event).is_err() {
             if let Some(connection_id) = self.connection_id {
                 self.dispatch(Self::connection_removed(connection_id));
             }

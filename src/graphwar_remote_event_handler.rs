@@ -31,6 +31,7 @@ use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_rank_manager::GraphwarRankManager;
 use crate::graphwar_shot_calculator::GraphwarShotCalculator;
 use crate::graphwar_soldier_manager::GraphwarSoldierManager;
+use crate::graphwar_stream_buffer::GraphwarStreamBuffer;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
@@ -64,7 +65,7 @@ impl GraphwarRemoteEventHandler {
     pub fn handle_client_remote_event<S: std::io::Write>(
         connection_id: u32,
         event: GraphwarEvent,
-        stream: &mut crate::graphwar_stream_buffer::GraphwarStreamBuffer<S>,
+        stream: &mut S,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         modules: &Weak<RefCell<GraphwarModuleContainer>>,
     ) {
@@ -90,9 +91,8 @@ impl GraphwarRemoteEventHandler {
                 let current_tick = manager!(modules, GraphwarTickHandler)
                     .borrow_mut()
                     .current_tick();
-                let _ = stream.write_event(&GraphwarEvent::TickReply(ge::TickReplyEvent {
-                    current_tick,
-                }));
+                let reply = GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick });
+                let _ = GraphwarStreamBuffer::write_event(stream, &reply);
             }
             GraphwarEvent::NewConnectionRequest(e) => {
                 let bans = manager!(modules, GraphwarBanList);

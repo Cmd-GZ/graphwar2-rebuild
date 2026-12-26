@@ -5,7 +5,6 @@ use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::Ser
 use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_game_server::GameServerData;
 use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
-use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
 use std::io::{self, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -168,7 +167,7 @@ fn dispatch(
     GraphwarRemoteEventHandler::handle_client_remote_event(
         number(&req["connection_id"]),
         event,
-        &mut GraphwarStreamBuffer::new(reply),
+        reply,
         &server.event_queue,
         &Rc::downgrade(modules),
     );

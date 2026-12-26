@@ -24,6 +24,14 @@ pub struct RoomServerRoomProvider<S = TcpStream> {
     pub advertised_ip: Option<IpAddr>,
 }
 
+impl<S> Drop for RoomServerRoomProvider<S> {
+    fn drop(&mut self) {
+        for room in &mut self.rooms {
+            room.stop();
+        }
+    }
+}
+
 impl RoomServerRoomProvider {
     /// 0xe8332。连接超时由调用者给出，失败时原样返回连接错误。
     pub fn new(

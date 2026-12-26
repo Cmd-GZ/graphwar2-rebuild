@@ -22,7 +22,7 @@ pub const VERSION: &str = "2.0.60";
 #[derive(Debug)]
 pub struct ServerBrokerRequestConnectionServer<S = TcpStream> {
     pub peer_addr: SocketAddr,
-    pub buffer: GraphwarStreamBuffer<S>,
+    pub stream: S,
     pub connected_at: Instant,
 }
 
@@ -31,7 +31,7 @@ impl<S: ServerStream> ServerBrokerRequestConnectionServer<S> {
         stream.set_nonblocking(true).expect(MSG_NONBLOCKING);
         Self {
             peer_addr,
-            buffer: GraphwarStreamBuffer::new(stream),
+            stream,
             connected_at: Instant::now(),
         }
     }
@@ -39,13 +39,13 @@ impl<S: ServerStream> ServerBrokerRequestConnectionServer<S> {
 
 impl<S: Write> ServerBrokerRequestConnectionServer<S> {
     pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()> {
-        self.buffer.write_event(event)
+        GraphwarStreamBuffer::write_event(&mut self.stream, event)
     }
 }
 
 impl<S: PeekRead> ServerBrokerRequestConnectionServer<S> {
     pub fn read_event(&mut self) -> Option<Option<GraphwarEvent>> {
-        match self.buffer.read_event() {
+        match GraphwarStreamBuffer::read_event(&mut self.stream) {
             Ok(event) => Some(event),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Some(None),
             Err(e) => {
@@ -66,7 +66,7 @@ pub struct ServerBrokerRequestConnectionClient<S = TcpStream> {
     #[cfg(not(windows))]
     pub connected_at: Instant,
     pub peer_addr: SocketAddr,
-    pub buffer: GraphwarStreamBuffer<S>,
+    pub stream: S,
     #[cfg(windows)]
     pub connected_at: Instant,
 }
@@ -78,7 +78,7 @@ impl<S: ServerStream> ServerBrokerRequestConnectionClient<S> {
         Self {
             connected_at: Instant::now(),
             peer_addr,
-            buffer: GraphwarStreamBuffer::new(stream),
+            stream,
         }
     }
 }
@@ -86,7 +86,7 @@ impl<S: ServerStream> ServerBrokerRequestConnectionClient<S> {
 impl<S: Write> ServerBrokerRequestConnectionClient<S> {
     /// Writes a single framed event to the broker stream.
     pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()> {
-        self.buffer.write_event(event)
+        GraphwarStreamBuffer::write_event(&mut self.stream, event)
     }
 }
 
@@ -98,7 +98,7 @@ impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
     pub fn process(&mut self) -> Option<Vec<GraphwarEvent>> {
         let mut events = Vec::new();
         loop {
-            match self.buffer.read_event() {
+            match GraphwarStreamBuffer::read_event(&mut self.stream) {
                 Ok(Some(event)) => events.push(event),
                 Ok(None) => return Some(events),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Some(events),

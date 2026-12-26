@@ -10,7 +10,7 @@ fn client(bytes: &[u8]) -> ServerBrokerRequestConnectionClient<&[u8]> {
     ServerBrokerRequestConnectionClient {
         connected_at: Instant::now(),
         peer_addr: "127.0.0.1:42970".parse().unwrap(),
-        buffer: GraphwarStreamBuffer::new(bytes),
+        stream: bytes,
     }
 }
 
@@ -18,12 +18,12 @@ fn client(bytes: &[u8]) -> ServerBrokerRequestConnectionClient<&[u8]> {
 fn one_pass_drains_valid_events_up_to_a_partial_frame() {
     let mut data = Vec::new();
     for _ in 0..3 {
-        GraphwarStreamBuffer::new(&mut data)
-            .write_event(
-                &GraphwarEvent::deserialize(br#"{"GameRemoved":{"game_address":"[::1]:3000"}}"#)
-                    .unwrap(),
-            )
-            .unwrap();
+        GraphwarStreamBuffer::write_event(
+            &mut data,
+            &GraphwarEvent::deserialize(br#"{"GameRemoved":{"game_address":"[::1]:3000"}}"#)
+                .unwrap(),
+        )
+        .unwrap();
     }
     data.push(0);
     let mut client = client(&data);
@@ -33,20 +33,20 @@ fn one_pass_drains_valid_events_up_to_a_partial_frame() {
         .iter()
         .all(|event| matches!(event, GraphwarEvent::GameRemoved(_))));
     assert!(client.process().unwrap().is_empty());
-    assert_eq!(client.buffer.stream, &[0]);
+    assert_eq!(client.stream, &[0]);
 }
 
 #[test]
 fn partial_body_is_idle_and_eof_discards_the_batch() {
     let mut data = Vec::new();
-    GraphwarStreamBuffer::new(&mut data)
-        .write_event(
-            &GraphwarEvent::deserialize(br#"{"GameRemoved":{"game_address":"[::1]:1"}}"#).unwrap(),
-        )
-        .unwrap();
+    GraphwarStreamBuffer::write_event(
+        &mut data,
+        &GraphwarEvent::deserialize(br#"{"GameRemoved":{"game_address":"[::1]:1"}}"#).unwrap(),
+    )
+    .unwrap();
     let mut partial = client(&data[..data.len() - 1]);
     assert!(partial.process().unwrap().is_empty());
-    assert_eq!(partial.buffer.stream.len(), data.len() - 1);
+    assert_eq!(partial.stream.len(), data.len() - 1);
     assert!(client(&data).process().is_none());
     assert!(client(&[]).process().is_none());
 }
@@ -55,12 +55,14 @@ fn partial_body_is_idle_and_eof_discards_the_batch() {
 fn version_info_first_frame() {
     let f = r#"{"VersionInfo":{"version":"2.0.60","system":"linux"}}"#;
     let mut w = Vec::new();
-    GraphwarStreamBuffer::new(&mut w)
-        .write_event(&GraphwarEvent::VersionInfo(VersionInfoEvent {
+    GraphwarStreamBuffer::write_event(
+        &mut w,
+        &GraphwarEvent::VersionInfo(VersionInfoEvent {
             version: VERSION.to_owned(),
             system: "linux".to_owned(),
-        }))
-        .unwrap();
+        }),
+    )
+    .unwrap();
     assert_eq!(u16::from_be_bytes([w[0], w[1]]) as usize, f.len());
     assert_eq!(&w[2..], f.as_bytes());
     // requested 位：没发过才发

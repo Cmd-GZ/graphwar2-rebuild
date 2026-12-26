@@ -46,7 +46,7 @@ use godot::prelude::*;
 
 use crate::graphwar_stream_buffer as sb;
 
-/// 帧层规则出口（scaffold；原版是 `GraphwarStreamBuffer<S>` 上的两个方法）。
+/// 帧层规则出口（scaffold；原版帧读写入口见 `GraphwarStreamBuffer`）。
 #[derive(GodotClass)]
 #[class(base = RefCounted)]
 pub struct GwStreamBuffer {

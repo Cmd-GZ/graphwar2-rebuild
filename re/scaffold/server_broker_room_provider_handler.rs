@@ -99,11 +99,11 @@ mod tests {
         assert_eq!(offset_of!(Handler, connections), 8);
         assert_eq!(offset_of!(Handler, port), 56);
         assert_eq!(size_of::<Handler>(), 64);
-        assert_eq!(offset_of!(Client, buffer), 32);
+        assert_eq!(offset_of!(Client, stream), 32);
         assert_eq!(size_of::<Client>(), 40);
         assert_eq!(offset_of!(Server, last_heartbeat), 0);
         assert_eq!(offset_of!(Server, peer_addr), 16);
-        assert_eq!(offset_of!(Server, buffer), 48);
+        assert_eq!(offset_of!(Server, stream), 48);
         assert_eq!(offset_of!(Server, rooms), 56);
         assert_eq!(size_of::<(u32, Server)>(), 136);
         assert_eq!(size_of::<(SocketAddr, GraphwarEvent)>(), 104);

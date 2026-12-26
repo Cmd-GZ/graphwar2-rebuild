@@ -14,7 +14,7 @@ from unicorn.x86_const import UC_X86_REG_RBP as BP, UC_X86_REG_RAX as AX
 
 from game_client_oracle import ALLOCATION, DI, DX, HIGH, MASK, SI, SP, START, Client
 from id_maker_oracle import LINUX, StateOracle
-from linux_oracle import LinuxOracle, ROOT, emu, fixture_mode, jsonl
+from linux_oracle import _require, LinuxOracle, ROOT, emu, fixture_mode, jsonl
 from manager_sync_oracle import Sync, words
 from module_container_oracle import targets
 
@@ -34,7 +34,7 @@ def frame(name, /, **fields):
 def address(data):
     if data[0] == 0:
         return str(ipaddress.ip_address(data[1:5]))
-    assert data[0] == 1
+    _require(data[0] == 1)
     return str(ipaddress.ip_address(data[1:17]))
 
 
@@ -90,42 +90,43 @@ class Server(LinuxOracle):
         self.hook(0x451a72, lambda _: 0)
         self.invoke(0x4500c0, 0, 0, 0, 0, 0, 0, max_steps=2_000_000)
         self.check_server()
-        assert self.invoke(0x447470, AGAIN) & 255 == 13
+        kind = self.invoke(0x447470, AGAIN) & 255
+        _require(kind == 13, kind)
         self.invoke(0x3d3630, self.handler)
-        assert [self.wire(e) for e in self.delivered] == [{'GameStateInfo': {'game_state': 'Setup'}}]
+        _require([self.wire(e) for e in self.delivered] == [{'GameStateInfo': {'game_state': 'Setup'}}])
 
     def check_server(self):
-        assert self.rq(self.queue) == 21 and self.rq(self.modules) == 10
-        assert self.rq(self.modules + 16) == 0 and self.rq(self.server + 88) == self.modules
-        assert len(self.registry) == 20 and len(self.subscriptions) == 88 and self.u32(LINUX) == 89
+        _require(self.rq(self.queue) == 21 and self.rq(self.modules) == 10)
+        _require(self.rq(self.modules + 16) == 0 and self.rq(self.server + 88) == self.modules)
+        _require(len(self.registry) == 20 and len(self.subscriptions) == 88 and self.u32(LINUX) == 89)
         self.managers = [None] + [rc + ALLOCATION for _, _, _, rc in self.registry]
         self.tick, self.ban, self.base = self.managers[1:4]
         self.gsm = self.managers[7]
-        assert self.rq(self.base) == self.base - ALLOCATION
-        assert self.rq(self.base + 104) == self.queue and self.rq(self.base + 112) == self.modules
-        assert struct.unpack('<IHB', self.rd(self.base + 120, 7)) == (LISTENER, PORT, self.single)
-        assert self.rd(self.gsm + 284, 1) == b'\1'
+        _require(self.rq(self.base) == self.base - ALLOCATION)
+        _require(self.rq(self.base + 104) == self.queue and self.rq(self.base + 112) == self.modules)
+        _require(struct.unpack('<IHB', self.rd(self.base + 120, 7)) == (LISTENER, PORT, self.single))
+        _require(self.rd(self.gsm + 284, 1) == b'\1')
 
     wire = Sync.wire
 
     def bind(self, uc):
         arg, out = uc.reg_read(SI), uc.reg_read(DI)
-        assert self.rd(self.rq(arg + 8), self.rq(arg + 16)) == f'[::]:{PORT}'.encode()
+        _require(self.rd(self.rq(arg + 8), self.rq(arg + 16)) == f'[::]:{PORT}'.encode())
         self.wr(out, words(0, LISTENER))
         return out
 
     def local(self, uc):
-        assert self.u32(uc.reg_read(SI)) == LISTENER
+        _require(self.u32(uc.reg_read(SI)) == LISTENER)
         self.wr(uc.reg_read(DI), struct.pack('<HIH', 0, 0, PORT))
         return uc.reg_read(DI)
 
     @staticmethod
     def nonblocking(uc):
-        assert uc.reg_read(SI) == 1
+        _require(uc.reg_read(SI) == 1)
         return 0
 
     def take_server(self, uc, _):
-        assert uc.reg_read(BP) & 0xffff == PORT
+        _require(uc.reg_read(BP) & 0xffff == PORT)
         sp = uc.reg_read(SP)
         self.server = self.alloc(120)
         self.wr(self.server, self.rd(sp + 0x138, 120))
@@ -137,24 +138,25 @@ class Server(LinuxOracle):
     def layout(self):
         slots = sorted((self.u32(s), self.rq(r), self.rq(s + 8), self.rq(s + 16))
                        for r in self.buckets(self.handler + 8, 56) for s in self.buckets(r + 8, 24))
-        assert len(slots) == len(self.subscriptions)
+        _require(len(slots) == len(self.subscriptions))
         groups = [[] for _ in range(21)]
         for i, (seq, tag, obj, vt) in enumerate(slots):
             index, name, expected = self.subscriptions[i]
-            assert seq == i + 1 and vt == expected
+            _require(seq == i + 1 and vt == expected)
             if index == 20:
-                assert [self.rq(obj + j) for j in (0, 8, 16)] == [
-                    self.rq(self.server + j) for j in (88, 104, 96)]
+                _require([self.rq(obj + j) for j in (0, 8, 16)] == [
+                    self.rq(self.server + j) for j in (88, 104, 96)])
             else:
-                assert self.rq(obj) == self.registry[index][3]
+                _require(self.rq(obj) == self.registry[index][3])
             groups[index].append([tag, name, self.rq(vt + 32)])
         for index, (site, add, container, rc) in enumerate(self.registry):
             name, size, get = self.types[add]
-            assert container == self.modules + ALLOCATION and self.rq(rc) == 1
-            assert self.rq(rc + 8) == (1 if index == 1 else 2 + len(groups[index]))
-            assert self.rq(rc + 16) == 0
+            _require(container == self.modules + ALLOCATION and self.rq(rc) == 1)
+            _require(self.rq(rc + 8) == (1 if index == 1 else 2 + len(groups[index])))
+            _require(self.rq(rc + 16) == 0)
             if get:
-                assert self.invoke(get, container) == rc and self.rq(rc) == 2
+                handle = self.invoke(get, container)
+                _require(handle == rc and self.rq(rc) == 2, (name, 'lookup'))
                 self.wq(rc, 1)
             pointers = [self.rq(rc + ALLOCATION + i) for i in range(0, size, 8)]
             offsets = [8 * pointers.index(p) if p in pointers else None for p in (rc, self.queue, self.modules)]
@@ -162,7 +164,7 @@ class Server(LinuxOracle):
         yield dict(op='room', port=PORT, subs=groups[20])
 
     def accept(self, uc):
-        assert self.u32(uc.reg_read(SI)) == LISTENER
+        _require(self.u32(uc.reg_read(SI)) == LISTENER)
         out = uc.reg_read(DI)
         if not self.accepted:
             self.wr(out, struct.pack('<QQ', 1, AGAIN))
@@ -211,7 +213,7 @@ class Server(LinuxOracle):
         return 0
 
     def shutdown(self, uc):
-        assert uc.reg_read(SI) == 2
+        _require(uc.reg_read(SI) == 2)
         self.shutdowns.append(self.u32(uc.reg_read(DI)))
         return 0
 
@@ -220,7 +222,7 @@ class Server(LinuxOracle):
         addr, out = self.alloc(len(data)), self.alloc(72)
         self.wr(addr, data)
         self.invoke(0x5041b0, out, addr, len(data))
-        assert self.rq(out) < HIGH + 74 and self.wire(self.rd(out, 72)) == event, event
+        _require(self.rq(out) < HIGH + 74 and self.wire(self.rd(out, 72)) == event, event)
         self.invoke(0x3d3530, self.queue + ALLOCATION, out)
 
     def process_events(self):
@@ -244,8 +246,8 @@ class Server(LinuxOracle):
         if local is not None:
             self.enqueue(local)
         self.process_events()
-        assert not self.accepted and self.rq(self.queue + 48) == self.rq(self.queue + 72) == 0
-        assert self.closed == self.shutdowns
+        _require(not self.accepted and self.rq(self.queue + 48) == self.rq(self.queue + 72) == 0)
+        _require(self.closed == self.shutdowns)
         streams = sorted([self.u32(k), self.u32(k + 36)] for k in self.buckets(self.base + 8, 40))
         last = sorted([self.u32(k), self.u32(k + 4)] for k in self.buckets(self.base + 56, 8))
         ips = sorted([self.u32(k), address(self.rd(k + 4, 17))] for k in self.buckets(self.ban + 48, 24))
@@ -257,10 +259,10 @@ class Server(LinuxOracle):
             decoded = []
             while data:
                 n = int.from_bytes(data[:2], 'big')
-                assert 0 < n <= len(data) - 2
+                _require(0 < n <= len(data) - 2)
                 decoded.append(json.loads(data[2:n + 2]))
                 data = data[n + 2:]
-            assert decoded == attempts[fd]
+            _require(decoded == attempts[fd])
         return dict(now=now, accept=accept,
                     receive=[[fd, None if data is None else data.hex()] for fd, data in receive],
                     fail=fail, local=local, ids=self.u32(LINUX), dispatch=self.calls.copy(), draws=self.draws.copy(),
@@ -317,7 +319,7 @@ def receive_as_client(client, raw):
     while raw:
         n = int.from_bytes(raw[:2], 'big')
         data = raw[2:n + 2]
-        assert n == len(data)
+        _require(n == len(data))
         addr, out = client.alloc(n), client.alloc(72)
         client.wr(addr, data)
         client.invoke(0x5041b0, out, addr, n)
@@ -325,7 +327,7 @@ def receive_as_client(client, raw):
         raw = raw[n + 2:]
     client.invoke(0x3d3630, client.handler)
     ids, n = client.rq(client.local + 8), client.rq(client.local + 16)
-    assert n < 64
+    _require(n < 64)
     return [client.u32(ids + i * 4) for i in range(n)]
 
 
@@ -340,10 +342,10 @@ def cases():
     tags = []
     for event in broadcasts():
         step = s.step(local=event)
-        assert step['attempts'] == {8: [event], 9: [event], 10: [event]}, step
+        _require(step['attempts'] == {8: [event], 9: [event], 10: [event]}, step)
         tags.append(int.from_bytes(s.delivered[0][:8], 'little') - HIGH)
         steps.append(step)
-    assert tags == [tag for tag, _, callback in layout[2]['subs'] if callback == 0x45ac90]
+    _require(tags == [tag for tag, _, callback in layout[2]['subs'] if callback == 0x45ac90])
     steps.append(s.step(local={'FunctionsCalculated': {}}))
     for owner in (89, 90, 91, 92):
         steps.append(s.step(local={'BotAdded': dict(connection_id=owner, player_id=42, level=3)}))

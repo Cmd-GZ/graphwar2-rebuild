@@ -384,7 +384,6 @@ fn request(tag: u32, n: u32, text: String) -> GraphwarEvent {
 fn all_connection_subscriptions_write_the_original_framed_bytes() {
     use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
     use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
-    use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
     use std::sync::{Arc, Mutex};
     let bytes = Arc::new(Mutex::new(Vec::new()));
     let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
@@ -413,7 +412,7 @@ fn all_connection_subscriptions_write_the_original_framed_bytes() {
             bytes: bytes.clone(),
             chunk: u32_of(&row["chunk"]) as usize,
         };
-        *conn.borrow().stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(sink));
+        *conn.borrow().stream.lock().unwrap() = Some(sink);
         if tag == 6 {
             q.borrow_mut().add_event(GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent {
                 connection_id: number,
