@@ -12,10 +12,13 @@ import socket
 import subprocess
 
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, isolated_home, pair
+from id_lifetime_analysis import require
 from replay_start_scene import debug_layout, trace_selection
 
 BIND_ERROR = "src/graphwar_game_server.rs:175 - Server failed to bind: Address already in use (os error 98)"
 LOCAL_ERROR = "src/graphwar_backend.rs:142 - Server failed to start, cannot connect client."
+STOP = "src/graphwar_game_server.rs:336 - Game server thread stopping normally (self.running set to false)."
+STAMP = r"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{3}(?:\d{3}){0,2})? UTC\] "
 
 SCENE = r'''extends SceneTree
 
@@ -146,13 +149,13 @@ def trace_source(client=None):
             "gw2_rebuild::graphwar_backend::GraphwarBackend": ("client", "server"),
         })
         offset = layout["backend"]
-        assert (layout["server"], layout["client"]) == (96, 480), layout
+        require((layout["server"], layout["client"]) == (96, 480), str(layout))
         names = subprocess.check_output(["nm", "-C", "--defined-only", path], text=True).splitlines()
 
         def find(pattern):
             # rustc may emit legacy or v0 symbol names. Include all specialized instances.
             addrs = sorted({int(line.split()[0], 16) for line in names if re.search(pattern, line)})
-            assert addrs, pattern
+            require(addrs, str(pattern))
             return addrs
 
         for key, method in [("start", "start_server"), ("local", "start_client_to_local_server"),
@@ -161,29 +164,29 @@ def trace_source(client=None):
         sites["frame"] = find(r"(?:GraphwarRootNode as .*INode|INode for .*GraphwarRootNode)>::process$")
         sites["clear"] = find(r"::GraphwarPlane>?::clear_state$")
         sites["disable"] = find(r"::GraphwarPlayScreenControl>?::disable_replay_buttons(?:::<|$)")
-        assert len(sites["frame"]) == len(sites["clear"]) == len(sites["disable"]) == 1, sites
+        require(len(sites["frame"]) == len(sites["clear"]) == len(sites["disable"]) == 1, str(sites))
     return "const {lib,offset,sites} = " + json.dumps(dict(lib=lib, offset=offset, sites=sites)) + ";\n" + TRACE
 
 
 def checked_trace(trace, campaign, native):
     # No client at main menu. Infer the empty niche from this build's own frame.
     empty = trace[0][1]
-    assert empty != 1 and (not native or empty == 4), trace
+    require(empty != 1 and (not native or empty == 4), str(trace))
     frames, calls = [], []
     for row in trace:
         if len(row) == 1:
             calls.append(row)
             continue
         server, client, replay, guard = row[-4:]
-        assert server in (1, empty) and replay == 2, row
+        require(server in (1, empty) and replay == 2, str(row))
         state = [int(server != empty), client]
         if row[0] == "frame":
-            assert guard == 0, row
+            require(guard == 0, str(row))
             frames.append(state)
         else:
-            assert guard == -1, row
+            require(guard == -1, str(row))
             calls.append(row[:2] + state)
-    assert frames == [[0, 0], [1, 0], [1, 1], [0, 0]], (frames, trace)
+    require(frames == [[0, 0], [1, 0], [1, 1], [0, 0]], str((frames, trace)))
     expected = []
     for retry in (0, 1):
         expected += [["in", "start", retry, 0], ["out", "start", 1, 0],
@@ -193,7 +196,7 @@ def checked_trace(trace, campaign, native):
     # The scheduling of the first frame with a client varies with the handshake.
     expected += [["clear"], ["in", "client", 1, 1], ["out", "client", 1, 0],
                  ["in", "server", 1, 0], ["out", "server", 0, 0]]
-    assert calls == expected, (calls, expected)
+    require(calls == expected, str((calls, expected)))
     return empty, frames, calls
 
 
@@ -208,21 +211,30 @@ def run(home, program, source, case, native):
     args = [*program, "--headless", "--disable-crash-handler", "--script", script, "--max-fps", "60",
             "--", "--broker-address=127.0.0.1:9", "--logger-port=0", "--crash-report-address=127.0.0.1:9",
             f"--server-port={port}"]
-    result, log, status = trace_selection(home, args, env, go, source)
-    if status or "ERROR:" in log or "panicked at" in log or "ROW " not in log:
-        raise RuntimeError(f"{home.name}: {log[-2000:]}")
+    err = home / "stderr.log"
+    with err.open("w") as stderr:
+        result, log, status = trace_selection(home, args, env, go, source, stderr=stderr)
+    errors = err.read_text()
+    if status or "ERROR:" in log + errors or "panicked at" in log + errors or "ROW " not in log:
+        raise RuntimeError(f"{home.name}: {log[-1200:]} {errors[-800:]}")
     rows = [json.loads(line[4:]) for line in log.splitlines() if line.startswith("ROW ")]
-    assert all(msg["type"] == "send" for msg in result), result
+    require(all(msg["type"] == "send" for msg in result), str(result))
     campaign = case == "campaign"
     entry = ["Campaign", "JoinLevelPopUp"] if campaign else ["LanLobby"]
-    assert rows == [["before", *entry], ["failed", *entry], ["retry", "PlayScreen" if campaign else "GameSetup"],
-                    ["return", entry[0]]], rows
+    require(rows == [["before", *entry], ["failed", *entry], ["retry", "PlayScreen" if campaign else "GameSetup"],
+                    ["return", entry[0]]], str(rows))
     events = [msg["payload"] for msg in result]
     if source:
         empty, frames, calls = checked_trace(events, campaign, native)
         print(f"{home.name}: None={empty:#x} frames={frames} calls={calls}", flush=True)
-    assert log.count(BIND_ERROR) == log.count(LOCAL_ERROR) == 1, log[-1800:]
-    assert log.index('ROW ["before"') < log.index(BIND_ERROR) < log.index(LOCAL_ERROR) < log.index('ROW ["failed"')
+    for msg in (BIND_ERROR, LOCAL_ERROR, STOP):
+        require(msg not in errors and log.count(msg) == 1 and
+                re.search("^" + STAMP + re.escape(msg) + "$", log, re.M) is not None,
+                f"{home.name}: expected one timestamped stdout line for {msg!r}: {log[-1400:]} {errors[-400:]}")
+    require(log.index('ROW ["retry"') < log.index(STOP) < log.index('ROW ["return"'),
+            f"{home.name}: shutdown outside retry/return interval")
+    require(log.index('ROW ["before"') < log.index(BIND_ERROR) < log.index(LOCAL_ERROR) < log.index('ROW ["failed"'),
+            f"{home.name}: expected bind failure, then client connection failure")
     return rows, calls if source else None
 
 
@@ -233,11 +245,11 @@ def main():
     parser.add_argument("--trace-debug", action="store_true", help="also check rebuilt DWARF and callback order")
     args = parser.parse_args()
     debug = trace_source(args.client) if args.trace_debug else None
-    with pair(args.client) as (work, original, rebuilt):
+    with pair(args.client, snapshot_client=True) as (work, original, rebuilt):
         for case in ("lobby", "campaign"):
             rows, calls = run(work / f"original-{case}", original, trace_source(), case, True)
             actual, order = run(work / f"rebuilt-{case}", rebuilt, debug, case, False)
-            assert actual == rows and (not debug or order == calls)
+            require(actual == rows and (not debug or order == calls), f"{case}: page or callback order mismatch")
             print(f"{case}: occupied port, failed bind and local log, successful retry and return OK", flush=True)
 
 

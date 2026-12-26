@@ -209,11 +209,11 @@ def write_replay(home, states):
     return path
 
 
-def trace_selection(home, cmd, env, go, source):
+def trace_selection(home, cmd, env, go, source, *, stderr=subprocess.STDOUT):
     """Attach only to this run's child after its scene signals readiness."""
     rows = []
     with subprocess.Popen(cmd, cwd=home, env=env, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT, text=True) as proc:
+                          stderr=stderr, text=True) as proc:
         try:
             deadline = time.monotonic() + 15
             while (not go.with_suffix('.ok').exists() and proc.poll() is None

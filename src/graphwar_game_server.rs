@@ -12,6 +12,7 @@ use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_server_connection_handler::{GraphwarServerConnectionHandler, ServerListener};
 use crate::graphwar_turn_manager::TurnManager;
 
+use chrono::Utc;
 use std::cell::RefCell;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::rc::Rc;
@@ -25,7 +26,7 @@ pub const SERVER_THREAD_DIED: &str = "Server thread died before reporting port."
 /// Prefix logged when the server thread fails to bind its TCP listener.
 pub const SERVER_BIND_FAILED_PREFIX: &str = "Server failed to bind: ";
 
-/// Source file and line prefix formatted into `get_server_port` error logs.
+/// Source location logged when a server bind fails.
 pub const LOG_FMT_FILE_LINE: &str = "src/graphwar_game_server.rs:175";
 
 /// Thread name used when no explicit port is requested (`None`).
@@ -109,6 +110,10 @@ impl GraphwarGameServer {
         let (to_server, inbound) = mpsc::channel();
         let (outbound, from_server) = mpsc::channel();
         let (port_tx, port_rx) = mpsc::channel();
+        self.to_server = Some(to_server);
+        self.from_server = Some(from_server);
+        self.port_rx = Some(port_rx);
+        self.cached_port = None;
         let channels = ServerThreadChannels {
             port_tx,
             inbound,
@@ -122,9 +127,6 @@ impl GraphwarGameServer {
             .name(Self::thread_name(self.requested_port))
             .spawn(move || run(channels))
             .expect(SPAWN_FAILED_MSG);
-        self.to_server = Some(to_server);
-        self.from_server = Some(from_server);
-        self.port_rx = Some(port_rx);
         self.thread = Some(handle);
     }
 
@@ -172,8 +174,8 @@ impl GraphwarGameServer {
             let rx = self.port_rx.take()?;
             match rx.recv() {
                 Ok(Ok(port)) => self.cached_port = Some(port),
-                Ok(Err(err)) => eprintln!("{LOG_FMT_FILE_LINE} - {SERVER_BIND_FAILED_PREFIX}{err}"),
-                Err(_) => eprintln!("{LOG_FMT_FILE_LINE} - {SERVER_THREAD_DIED}"),
+                Ok(Err(err)) => println!("[{}] {LOG_FMT_FILE_LINE} - {SERVER_BIND_FAILED_PREFIX}{err}", Utc::now()),
+                Err(_) => println!("[{}] src/graphwar_game_server.rs:176 - {SERVER_THREAD_DIED}", Utc::now()),
             }
         }
         self.cached_port
@@ -184,8 +186,8 @@ impl GraphwarGameServer {
         let Some(thread) = self.thread.take() else { return };
         if let Some(tx) = &self.to_server {
             let _ = tx.send(SERVER_STOP_CMD.into());
-            if thread.join().is_err() {
-                eprintln!("{SERVER_JOIN_FAILED_MSG}");
+            if let Err(_payload) = thread.join() {
+                println!("[{}] src/graphwar_game_server.rs:164 - {SERVER_JOIN_FAILED_MSG}", Utc::now());
             }
         }
     }
@@ -245,25 +247,29 @@ pub(crate) fn run_server<L: ServerListener>(
     let default_addr = probe
         .as_ref()
         .map_or(default_addr, |p| p.config.bind_addr.as_str());
-    let result = match channels.requested_port {
-        Some(port) => bind(&format!("[::]:{port}")),
-        None => bind(default_addr),
-    };
-    let listener = match result {
-        Ok(listener) => listener,
+    let mut data = GameServerData::new(channels.room_state, channels.room_info);
+    let result = data.assemble(
+        || match channels.requested_port {
+            Some(port) => bind(&format!("[::]:{port}")),
+            None => bind(default_addr),
+        },
+        channels.check_single_connection,
+    );
+    let _local_addr = match result {
+        Ok(addr) => addr,
         Err(error) => {
-            let _ = channels.port_tx.send(Err(error.to_string()));
+            // Release the partial room before notifying the host.
+            drop((data.modules, data.event_handler, data.event_queue, data.state, data.room_info));
+            let _ = channels.port_tx.send(Err(error));
+            drop(channels.outbound);
+            drop(channels.inbound);
             return;
         }
     };
-    let local_addr = listener
-        .local_addr()
-        .expect("bound listener must have local_addr");
-    let mut data = GameServerData::new(channels.room_state, channels.room_info);
-    data.assemble(listener, channels.check_single_connection);
     #[cfg(not(feature = "player-build"))]
-    let scope = probe.as_mut().map(|p| p.start(&data, local_addr));
-    let _ = channels.port_tx.send(Ok(local_addr.port()));
+    let scope = probe.as_mut().map(|p| p.start(&data, _local_addr));
+    let port = data.module::<GraphwarServerConnectionHandler<L>>().borrow().local_port;
+    let _ = channels.port_tx.send(Ok(port));
 
     while data.running {
         #[cfg(not(feature = "player-build"))]
@@ -296,16 +302,8 @@ pub(crate) fn run_server<L: ServerListener>(
                 }
             }
         } else {
-            loop {
-                let cmd = match channels.inbound.try_recv() {
-                    Ok(RxTxData(cmd)) => cmd,
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => {
-                        // A detached room must not outlive its last control handle.
-                        data.running = false;
-                        break;
-                    }
-                };
+            // Both empty and disconnected channels end only this drain.
+            while let Ok(RxTxData(cmd)) = channels.inbound.try_recv() {
                 #[cfg(not(feature = "player-build"))]
                 let _active = scope.as_ref().map(|s| s.enter());
                 if cmd == SERVER_STOP_CMD {
@@ -375,7 +373,7 @@ pub(crate) fn run_server<L: ServerListener>(
         }
     }
 
-    eprintln!("{SERVER_STOP_LOG_MSG}");
+    println!("[{}] src/graphwar_game_server.rs:336 - {SERVER_STOP_LOG_MSG}", Utc::now());
     let state = data.module::<GraphwarGameStateManager>();
     {
         let mut state = state.borrow_mut();
@@ -394,6 +392,11 @@ pub(crate) fn run_server<L: ServerListener>(
     if let (Some(p), Some(s)) = (probe, scope.as_ref()) {
         p.summary.accepted_connections = s.accepted();
     }
+    drop(state);
+    drop(channels.outbound);
+    drop(channels.inbound);
+    drop(data);
+    drop(channels.port_tx);
 }
 
 impl GameServerData {
@@ -420,12 +423,12 @@ impl GameServerData {
         }
     }
 
-    /// Construct and register all 20 server managers in order, then subscribe to room info update events.
+    /// Bind while assembling the connection manager and return the bound address.
     pub fn assemble<L: ServerListener>(
         &mut self,
-        listener: L,
+        bind: impl FnOnce() -> std::io::Result<L>,
         check_single_connection: bool,
-    ) -> RoomInfoUpdate {
+    ) -> Result<SocketAddr, String> {
         use crate::graphwar_ban_list::GraphwarBanList;
         use crate::graphwar_color_manager::GraphwarColorManager;
         use crate::graphwar_effect_manager::GraphwarEffectManager;
@@ -449,10 +452,10 @@ impl GameServerData {
         modules.borrow_mut().add_module(tick_handler);
         let ban_list = GraphwarBanList::new();
         modules.borrow_mut().add_module(ban_list);
-        let server_conn_handler = GraphwarServerConnectionHandler::new(
-            &mut self.event_handler, event_queue.clone(), weak_modules.clone(), listener,
+        let (server_conn_handler, local_addr) = GraphwarServerConnectionHandler::new(
+            &mut self.event_handler, event_queue.clone(), weak_modules.clone(), bind,
             check_single_connection,
-        );
+        )?;
         modules.borrow_mut().add_module(server_conn_handler);
         let player_manager = GraphwarPlayerManager::new(&mut self.event_handler, event_queue.clone(), weak_modules.clone());
         modules.borrow_mut().add_module(player_manager);
@@ -520,7 +523,8 @@ impl GameServerData {
         );
         modules.borrow_mut().add_module(rank_manager);
 
-        self.subscribe_room_info_for::<L>()
+        self.subscribe_room_info_for::<L>();
+        Ok(local_addr)
     }
 
     /// Subscribe a [`RoomInfoUpdate`] callback to each of the nine [`ROOM_INFO_UPDATE_EVENTS`].

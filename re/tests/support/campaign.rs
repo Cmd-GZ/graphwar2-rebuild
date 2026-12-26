@@ -38,7 +38,7 @@ impl Room {
         let seed = std::array::from_fn(|i| i as u8);
         let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&seed)));
         let scope = ServerScope::new(&data.event_queue, rng.clone());
-        data.assemble(listener.clone(), false);
+        data.assemble(|| Ok(listener.clone()), false).unwrap();
         data.event_handler.process_events();
         assert_eq!(ids.cursor(), 89);
         Self {

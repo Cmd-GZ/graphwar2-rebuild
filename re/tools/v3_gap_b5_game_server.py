@@ -8,15 +8,9 @@ sibling host methods `0x44f2b0` `get_server_port` / `0x44f750` `stop`) across
 all 5 shipping 2.0.60 binaries (Linux x86_64, macOS x86_64, macOS arm64,
 Android arm64, Windows x86_64 PE) against `src/graphwar_game_server.rs`.
 
-Design guarantees:
-  1. Zero circularity: reads ONLY the 5 original 2.0.60 binaries under
-     `.reference/`, `src/graphwar_game_server.rs`, and its own fixture TSV
-     (`re/fixtures/v3_gap_b5_game_server.tsv`). Zero dependency on any prior
-     triage/coverage/review TSV or temporary workspace directory.
-  2. Safe under `python -O`: zero `assert` statements; every check raises
-     `VerificationError` explicitly.
-  3. Includes 10 built-in negative tests covering TSV validation, binary proof
-     tampering, source-gap tamper checks, and AST isolation/no-assert guards.
+The TSV describes the source at 3b9e203c. Check the repaired call chain
+separately and run both success and error paths from the supplied Linux ELF.
+Keep all checks enabled under python -O. No triage verdict is used as proof.
 
 Usage:
     .reference/venv/bin/python re/tools/v3_gap_b5_game_server.py --write
@@ -416,8 +410,6 @@ def verify_linux(
     expect_print_target: int = 0x906630,
     expect_shutdown_fmt: bytes = EXPECTED_SHUTDOWN_FMT,
     expect_try_recv_err_dest: int = 0x4524BF,
-    expect_evh_before_bind: bool = True,
-    expect_arc_drop_before_err_send: bool = True,
     expect_cached_port_clear: bool = True,
 ) -> dict[str, str]:
     """Directly verify all Linux 2.0.60 game server anchors and control flows."""
@@ -509,13 +501,11 @@ def verify_linux(
     check(gst_ins[0x4505AD].mnemonic == "call" and gst_ins[0x4505AD].op_str == "0x3b69a0", "0x4505ad != bind(&str)")
     check(gst_ins[0x4506A4].mnemonic == "call" and gst_ins[0x4506A4].op_str == "0x3b67c0", "0x4506a4 != bind(String)")
     check(elf.read_va(0x1C14FE, 6) == b"[::]:0", "0x1c14fe != [::]:0")
-    check((0x450233 < 0x450273 < 0x45034E < 0x4503AA < 0x4505AD) == expect_evh_before_bind, "pre-bind order mismatch")
 
     # Bind-failure Arc<Mutex<bool>> (0x4529cd) and Arc<Mutex<GameInfo>> (0x4529e9) drop BEFORE port_tx.send(Err) (0x452a1c)
     check(elf.rel_targets.get(elf.rip_target(gst_ins[0x4529CD])) == 0x43D1C0, "0x4529cd != Arc<Mutex<bool>> drop_slow")
     check(elf.rel_targets.get(elf.rip_target(gst_ins[0x4529E9])) == 0x43D6B0, "0x4529e9 != Arc<Mutex<GameInfo>> drop_slow")
     check(gst_ins[0x452A1C].mnemonic == "call" and gst_ins[0x452A1C].op_str == "0x3f6680", "0x452a1c != port_tx.send")
-    check((0x4529CD < 0x4529E9 < 0x452A1C) == expect_arc_drop_before_err_send, "bind-fail Arc drop order mismatch")
 
     # B5-04: Sibling host STDOUT _print sites in get_server_port (0x44f2b0) and stop (0x44f750)
     gsp_ins = {i.address: i for i in elf.disasm_fde(0x44F2B0)}
@@ -761,61 +751,43 @@ def verify_windows(ref: Path) -> None:
     )
 
 
-def verify_source_gaps(
-    src_text: str,
-    *,
-    expect_shutdown_eprintln: bool = True,
-    expect_disconnected_stops: bool = True,
-    expect_bind_before_new: bool = True,
-    expect_sibling_eprintln: bool = True,
-    expect_missing_cached_port_clear: bool = True,
-) -> None:
-    """Verify exact current source gaps in src/graphwar_game_server.rs."""
-    has_shutdown_eprintln = 'eprintln!("{SERVER_STOP_LOG_MSG}");' in src_text
-    check(
-        has_shutdown_eprintln == expect_shutdown_eprintln,
-        f"src shutdown eprintln check failed (got={has_shutdown_eprintln})",
-    )
+def verify_source(src_text: str) -> None:
+    from v3_source_gap_audit import GapAuditError, verify_server_source
+    try:
+        verify_server_source(
+            src_text,
+            (SRC_PATH.parent / "graphwar_server_connection_handler.rs").read_text(encoding="utf-8"),
+            (SRC_PATH.parent / "graphwar_backend.rs").read_text(encoding="utf-8"),
+        )
+    except GapAuditError as exc:
+        raise VerificationError(str(exc)) from exc
 
-    has_disc_stop = (
-        "Err(mpsc::TryRecvError::Disconnected) => {" in src_text
-        and "data.running = false;" in src_text.split("Err(mpsc::TryRecvError::Disconnected) => {", 1)[1][:180]
-    )
-    check(
-        has_disc_stop == expect_disconnected_stops,
-        f"src Disconnected->running=false check failed (got={has_disc_stop})",
-    )
 
-    idx_bind = src_text.find("let result = match channels.requested_port")
-    idx_new = src_text.find("let mut data = GameServerData::new(")
-    check(idx_bind != -1 and idx_new != -1, "src missing bind or GameServerData::new")
-    check(
-        (idx_bind < idx_new) == expect_bind_before_new,
-        f"src bind-before-GameServerData::new mismatch (got={idx_bind < idx_new})",
-    )
-
-    has_sibling_eprintln = (
-        'Ok(Err(err)) => eprintln!("{LOG_FMT_FILE_LINE} - {SERVER_BIND_FAILED_PREFIX}{err}"),' in src_text
-        and 'Err(_) => eprintln!("{LOG_FMT_FILE_LINE} - {SERVER_THREAD_DIED}"),' in src_text
-        and 'eprintln!("{SERVER_JOIN_FAILED_MSG}");' in src_text
-    )
-    check(
-        has_sibling_eprintln == expect_sibling_eprintln,
-        f"src sibling eprintln check failed (got={has_sibling_eprintln})",
-    )
-
-    start_on_slice = src_text.split("pub fn start_on(", 1)[1].split("pub fn set_name(", 1)[0]
-    missing_clear = "self.cached_port = None" not in start_on_slice
-    check(
-        missing_clear == expect_missing_cached_port_clear,
-        f"src start_on missing cached_port=None check failed (got={missing_clear})",
-    )
-
-    # Confirm §225 GameServerData::new EventHandler-before-ModuleContainer is ALREADY identical
-    new_slice = src_text.split("pub fn new(state: Arc<Mutex<bool>>", 1)[1].split("pub fn assemble<", 1)[0]
-    idx_eh = new_slice.find("GraphwarEventHandler::new(")
-    idx_mc = new_slice.find("GraphwarModuleContainer::new()")
-    check(0 < idx_eh < idx_mc, "GameServerData::new must construct EventHandler before ModuleContainer")
+def verify_worker(trace: dict) -> None:
+    """Check actual execution order, including the fast Arc decrement paths."""
+    events = trace["events"]
+    prefix = ["event_handler", "modules", "tick", "ban", "bind"]
+    check(events[:5] == prefix and trace["maps"]["bind"] == 5, "pre-bind order mismatch")
+    refs = trace["refs"]
+    if trace["case"] == "occupied":
+        check(events[5:] == ["release_state", "release_info", "port_error",
+                             "drop_outbound", "drop_inbound", "drop_port"],
+              "failure sequence mismatch")
+        check([refs[key] for key in events[5:8]] == [[2, 2], [2, 1], [1, 1]],
+              "bind-fail Arc drop order mismatch")
+    else:
+        check(events[5:8] == ["local_addr", "nonblocking", "port_ok"] and
+              events.count("local_addr") == 1 and trace["maps"]["port_ok"] == 115,
+              "bound port handoff mismatch")
+        if trace["exit"] == "bounded":
+            check(events[8:] == [trace["case"], "time_to_tick", "sleep"] * 3, "idle loop mismatch")
+        else:
+            check(events[8:] == ["stop", "disconnected" if trace["case"] == "queued_stop" else "empty",
+                                  "time_to_tick", "sleep", "print", "remove_players", "process_events",
+                                  "drop_outbound", "drop_inbound", "drop_data", "drop_port"],
+                  "normal exit sequence mismatch")
+            check(refs["drop_data"] == [11, 11] and refs["drop_port"] == [1, 1],
+                  "server data must release room handles before the port sender")
 
 
 def build_rows() -> list[dict[str, str]]:
@@ -829,7 +801,7 @@ def build_rows() -> list[dict[str, str]]:
             "macos_arm64_anchor": "0x14fa14@0x15146c..0x1514dc (Utc::now 0x353e88 + _print 0x494a78)",
             "android_arm64_anchor": "0x483574@0x485680..0x4856f0 (Utc::now 0x6c30f8 + _print 0x81a7fc)",
             "windows_x64_anchor": "0x180170ca0@0x180172941..0x18017294d (rodata 0x14dfef1 :336 + stdout _print 0x181313150)",
-            "src_location": "src/graphwar_game_server.rs:378",
+            "src_location": "3b9e203c:src/graphwar_game_server.rs:378",
             "five_platform_uniform": "yes",
             "hashmap_k0_impact": "none",
             "evidence_grade": "观测",
@@ -844,7 +816,7 @@ def build_rows() -> list[dict[str, str]]:
             "macos_arm64_anchor": "0x14fa14@0x150ad8..0x150ae4 -> 0x1512cc (try_recv 0xdce34 niche -1 -> sleep 0x4952c8)",
             "android_arm64_anchor": "0x483574@0x484d40..0x484d4c -> 0x4854d8 (try_recv 0x42dc7c -> sleep 0x81b220)",
             "windows_x64_anchor": "0x180170ca0@0x180171eeb..0x180171efb -> 0x180172706 (try_recv 0x18010c0f0 -> sleep 0x181314e60)",
-            "src_location": "src/graphwar_game_server.rs:300-308",
+            "src_location": "3b9e203c:src/graphwar_game_server.rs:300-308",
             "five_platform_uniform": "yes",
             "hashmap_k0_impact": "none",
             "evidence_grade": "观测",
@@ -859,7 +831,7 @@ def build_rows() -> list[dict[str, str]]:
             "macos_arm64_anchor": "0x14fa14@0x14fb9c..0x14fc34 + 0x14fdcc..0x14fe00 (Arc drops before send(Err))",
             "android_arm64_anchor": "0x483574@0x483710..0x483820 + 0x485940..0x48597c (Arc drops before send(Err))",
             "windows_x64_anchor": "0x180170ca0@0x180170df7..0x180170fc2 + 0x180171181..0x1801711c8 (Arc drops before send(Err))",
-            "src_location": "src/graphwar_game_server.rs:248-266",
+            "src_location": "3b9e203c:src/graphwar_game_server.rs:248-266",
             "five_platform_uniform": "yes",
             "hashmap_k0_impact": "bind-success:0-diff(0..114 unchanged); bind-fail:+5 k0 (#0..#4) on exiting worker thread",
             "evidence_grade": "观测",
@@ -874,7 +846,7 @@ def build_rows() -> list[dict[str, str]]:
             "macos_arm64_anchor": "0x14a228@0x14a2f4/0x14a398 (_print 0x494a78) & 0x14a644@0x14a768 (_print 0x494a78)",
             "android_arm64_anchor": "0x482a5c@0x482b60/0x482bfc (_print 0x81a7fc) & 0x482e74@0x482fb8 (_print 0x81a7fc)",
             "windows_x64_anchor": "0x18016fac0@0x18016fbdb/0x18016fca7 (_print 0x181313150) & 0x180170070@0x180170207 (_print)",
-            "src_location": "src/graphwar_game_server.rs:175-176,188",
+            "src_location": "3b9e203c:src/graphwar_game_server.rs:175-176,188",
             "five_platform_uniform": "yes",
             "hashmap_k0_impact": "none",
             "evidence_grade": "观测",
@@ -889,7 +861,7 @@ def build_rows() -> list[dict[str, str]]:
             "macos_arm64_anchor": "0x14a84c@0x14aa20 (strh wzr, [x19, #0x74])",
             "android_arm64_anchor": "0x483090@0x483260 (strh wzr, [x19, #0x74])",
             "windows_x64_anchor": "0x180170310@0x180170634 (mov word ptr [rsi+0x74], 0)",
-            "src_location": "src/graphwar_game_server.rs:108-129",
+            "src_location": "3b9e203c:src/graphwar_game_server.rs:108-129",
             "five_platform_uniform": "yes",
             "hashmap_k0_impact": "none",
             "evidence_grade": "观测",
@@ -904,7 +876,7 @@ def build_rows() -> list[dict[str, str]]:
             "macos_arm64_anchor": "0x14fa14@0x151558..0x151594 (port_tx drop 0xded24 last)",
             "android_arm64_anchor": "0x483574@0x48576c..0x4857a0 (matches Linux normal exit drop order)",
             "windows_x64_anchor": "0x180170ca0 (matches Linux normal exit drop order)",
-            "src_location": "src/graphwar_game_server.rs:233-397",
+            "src_location": "3b9e203c:src/graphwar_game_server.rs:233-397",
             "five_platform_uniform": "yes",
             "hashmap_k0_impact": "none",
             "evidence_grade": "观测",
@@ -919,7 +891,7 @@ def build_rows() -> list[dict[str, str]]:
             "macos_arm64_anchor": "0x14a84c->0x142ea8->0x14fa14",
             "android_arm64_anchor": "0x483090->0x48f80c->0x491758->0x48dc3c->0x483574",
             "windows_x64_anchor": "0x180170310->0x1800600e0->0x180062520->0x180186c30->0x180170ca0",
-            "src_location": "src/graphwar_game_server.rs:99-585",
+            "src_location": "3b9e203c:src/graphwar_game_server.rs:99-585",
             "five_platform_uniform": "yes",
             "hashmap_k0_impact": "0-diff verified by hashmap_order_scene.py (11/11 scenarios, k0 #0..#114)",
             "evidence_grade": "观测",
@@ -981,8 +953,9 @@ def check_ast_hygiene() -> None:
                 check(bad not in node.value, f"Forbidden circular/workspace dependency string: {bad}")
 
 
-def run_negative_tests(elf: LinuxElf, src_text: str, expected_rows: list[dict[str, str]]) -> int:
-    """Run 10 explicit negative tests proving corruptions are rejected."""
+def run_negative_tests(elf: LinuxElf, src_text: str, expected_rows: list[dict[str, str]],
+                       failure: dict) -> int:
+    """Mutate ledger cells, the observed trace and the current implementation."""
     # NT1: Missing TSV row
     expect_fail(lambda: validate_tsv(expected_rows[:-1], expected_rows), "NT1 missing TSV row")
 
@@ -1008,26 +981,31 @@ def run_negative_tests(elf: LinuxElf, src_text: str, expected_rows: list[dict[st
     # NT6: Claiming Linux 0x451ca5 branches to running=false (0x451ccf) instead of 0x4524bf
     expect_fail(lambda: verify_linux(elf, expect_try_recv_err_dest=0x451CCF), "NT6 wrong try_recv Err branch")
 
-    # NT7: Claiming bind precedes EventHandler::new OR send(Err) precedes Arc drops
-    expect_fail(lambda: verify_linux(elf, expect_evh_before_bind=False), "NT7a wrong bind-first claim")
-    expect_fail(lambda: verify_linux(elf, expect_arc_drop_before_err_send=False), "NT7b wrong Arc drop order")
+    # NT7: Both corruptions retain the exact instruction addresses.
+    events = failure["events"].copy()
+    events[0], events[4] = events[4], events[0]
+    expect_fail(lambda: verify_worker(dict(failure, events=events)), "NT7a bind first")
+    refs = dict(failure["refs"], port_error=[2, 2])
+    expect_fail(lambda: verify_worker(dict(failure, refs=refs)), "NT7b premature port error")
 
     # NT8: Claiming Linux start (0x44f990) does NOT clear cached_port (+0x74)
     expect_fail(lambda: verify_linux(elf, expect_cached_port_clear=False), "NT8 wrong cached_port clear claim")
 
-    # NT9: Falsely claiming src/graphwar_game_server.rs already fixed B5-01 or B5-05
-    expect_fail(
-        lambda: verify_source_gaps(src_text, expect_shutdown_eprintln=False),
-        "NT9a false src shutdown parity",
-    )
-    expect_fail(
-        lambda: verify_source_gaps(src_text, expect_missing_cached_port_clear=False),
-        "NT9b false src cached_port parity",
-    )
+    # NT9: Regressions in each of the six restored behaviors.
+    for old, new in (
+        ('println!("[{}] src/graphwar_game_server.rs:336', 'eprintln!("[{}] src/graphwar_game_server.rs:336'),
+        ('data.running = false;', 'data.running = false; } else { data.running = false;'),
+        ('drop((data.modules,', 'drop((data.event_queue,'),
+        ('Utc::now()', 'fake_clock()'),
+        ('self.cached_port = None;', '// self.cached_port = None;'),
+        ('drop(data);', '/* drop(data); */'),
+    ):
+        check(old in src_text, f"missing source control: {old}")
+        altered = src_text.replace(old, new, 1)
+        expect_fail(lambda: verify_source(altered), f"NT9 regression: {old}")
 
-    # NT10: AST hygiene & non-circularity check
     check_ast_hygiene()
-    return 10
+    return 15
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1045,7 +1023,12 @@ def main(argv: list[str] | None = None) -> int:
     verify_macos(ref)
     verify_android(ref)
     verify_windows(ref)
-    verify_source_gaps(src_text)
+    verify_source(src_text)
+    from server_restart_oracle import Trace
+    failure = Trace().execute("occupied")
+    verify_worker(failure)
+    for case in ("stop", "queued_stop", "empty", "disconnected"):
+        verify_worker(Trace().execute(case))
 
     expected_rows = build_rows()
     if args.write:
@@ -1055,7 +1038,7 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = read_tsv(TSV_PATH)
     validate_tsv(rows, expected_rows)
-    n_neg = run_negative_tests(elf, src_text, expected_rows)
+    n_neg = run_negative_tests(elf, src_text, expected_rows, failure)
 
     by_status: dict[str, int] = {}
     for row in rows:
@@ -1065,7 +1048,7 @@ def main(argv: list[str] | None = None) -> int:
         f"OK: {len(rows)}/{len(rows)} B5 game-server audit rows verified across all 5 binaries "
         f"({n_neg} negative tests passed; __debug__={__debug__})"
     )
-    print(f"  by status: {dict(sorted(by_status.items()))}")
+    print(f"  historical status at 3b9e203c: {dict(sorted(by_status.items()))}")
     return 0
 
 

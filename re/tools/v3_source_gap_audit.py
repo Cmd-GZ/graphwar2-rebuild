@@ -681,6 +681,59 @@ def verify_backend_drop_source(text: str) -> None:
     ) is not None, "SG-01: only diagnostics cleanup is excluded from player builds")
 
 
+def verify_server_source(server: str, connection: str, backend: str) -> None:
+    """Check the live call chain of SG-05 separately from the historical B5 findings."""
+    def body(text: str, name: str) -> str:
+        code = rust_code(text)
+        matches = list(re.finditer(
+            rf"(?ms)^([ \t]*)(?:pub(?:\(crate\))?\s+)?fn\s+{name}\b[^{{]*\{{(.*?)^\1\}}",
+            code,
+        ))
+        require(len(matches) == 1, f"SG-05: missing or ambiguous {name}")
+        return "".join(matches[0][2].split())
+
+    def ordered(code: str, *operations: str) -> None:
+        offset = 0
+        for op in operations:
+            pos = code.find(op, offset)
+            require(pos >= 0, f"SG-05: missing or reordered {op}")
+            offset = pos + len(op)
+
+    start = body(server, "start_on")
+    ordered(start, "self.to_server=Some(to_server);", "self.from_server=Some(from_server);",
+            "self.port_rx=Some(port_rx);", "self.cached_port=None;", "self.room_info.clone()",
+            ".spawn(", "self.thread=Some(handle);")
+    require("game_server_thread(channels)" in body(server, "start") and
+            "run_server(channels," in body(server, "game_server_thread"), "SG-05: worker unwired")
+    worker = body(server, "run_server")
+    ordered(worker, "GameServerData::new(", "data.assemble(||matchchannels.requested_port{",
+            "drop((data.modules,data.event_handler,data.event_queue,data.state,data.room_info));",
+            "channels.port_tx.send(Err(error))", "drop(channels.outbound);drop(channels.inbound);return;",
+            "data.module::<GraphwarServerConnectionHandler<L>>().borrow().local_port",
+            "channels.port_tx.send(Ok(port))", "whiledata.running{",
+            "whileletOk(RxTxData(cmd))=channels.inbound.try_recv(){", "ifcmd==SERVER_STOP_CMD{data.running=false;}",
+            "tick.get_time_to_tick()", "println!(", "state.remove_all_players();",
+            "data.event_handler.process_events();",
+            "drop(state);drop(channels.outbound);drop(channels.inbound);drop(data);drop(channels.port_tx);")
+    require(worker.count("data.running=") == 1 and worker.count(".try_recv()") == 1,
+            "SG-05: the command drain must leave the worker running on either receive error")
+    data = server.split("impl GameServerData {")[-1]
+    ordered(body(data, "new"), "GraphwarEventQueue::new()", "GraphwarEventHandler::new(",
+            "GraphwarModuleContainer::new()")
+    ordered(body(data, "assemble"), "GraphwarTickHandler::new(", "GraphwarBanList::new()",
+            "GraphwarServerConnectionHandler::new(", "bind,check_single_connection,)?;",
+            "add_module(server_conn_handler)", "self.subscribe_room_info_for::<L>()")
+    ctor = body(connection, "new")
+    ordered(ctor, "letlistener=bind().map_err(", "listener.local_addr().unwrap()",
+            "connections:HashMap::new()", "last_received:HashMap::new()", ".set_nonblocking(true)")
+    require((worker + ctor).count(".local_addr()") == 1, "SG-05: expected one listener address read")
+    for text, name, count in ((server, "get_server_port", 2), (server, "stop", 1),
+                              (server, "run_server", 1), (backend, "start_client_to_local_server", 1)):
+        code = body(text, name)
+        require(code.count("println!(") == count and "eprintln!(" not in code and
+                code.count("Utc::now()") == count, f"SG-05: missing UTC stdout in {name}")
+
+
 def verify_effect_clear_source(drawer: str, plane: str) -> None:
     """Only the live nodes may satisfy the SG-02 method and caller checks."""
     def clear_body(text: str, owner: str) -> str:
@@ -791,35 +844,13 @@ def verify_live_source_reality(
             )
 
     if "SG-05" in reg_by_id:
-        st05 = reg_by_id["SG-05"]["status"]
-        gs_txt = (src_dir / "graphwar_game_server.rs").read_text(encoding="utf-8")
-        has_eprintln = 'eprintln!("{SERVER_STOP_LOG_MSG}")' in gs_txt
-        has_disc_stop = (
-            re.search(r"TryRecvError::Disconnected\)\s*=>\s*\{[^}]*data\.running\s*=\s*false", gs_txt, re.S)
-            is not None
-        )
-        bind_pos = gs_txt.find("match channels.requested_port")
-        data_pos = gs_txt.find("GameServerData::new(")
-        has_bind_first = 0 <= bind_pos < data_pos
-        if st05 == "open-src-fix":
-            require(
-                has_eprintln,
-                "SG-05: src/graphwar_game_server.rs shutdown log changed -- update v3_source_gaps.tsv!",
-            )
-            require(
-                has_disc_stop,
-                "SG-05: src/graphwar_game_server.rs Disconnected handling changed -- update v3_source_gaps.tsv!",
-            )
-            require(
-                has_bind_first,
-                "SG-05: src/graphwar_game_server.rs bind-vs-GameServerData::new order changed -- update v3_source_gaps.tsv!",
-            )
-        else:
-            require(
-                (not has_eprintln) and (not has_disc_stop) and (not has_bind_first),
-                f"SG-05: status={st05} yet game_server_thread divergences still exist "
-                f"(eprintln={has_eprintln}, disc_stop={has_disc_stop}, bind_first={has_bind_first})",
-            )
+        row = reg_by_id["SG-05"]
+        require(row["status"] == "closed-after-v3" and row["na_suppress_guard"] == "true",
+                "SG-05: retain the v2 wrapper finding and record a post-v3 fix")
+        verify_server_source(*(
+            (src_dir / name).read_text(encoding="utf-8") for name in
+            ("graphwar_game_server.rs", "graphwar_server_connection_handler.rs", "graphwar_backend.rs")
+        ))
 
     # Closed items must genuinely be closed in global_triage.tsv & CONFLICTS.md
     _, gt_rows = read_tsv(fixtures_dir / "global_triage.tsv")
@@ -1100,11 +1131,12 @@ def validate_registry(
             require(
                 row["status"] == "open-src-fix"
                 or (
-                    row["source_boundary_recovered"] == "true"
+                    row["status"] == "closed-after-v3"
+                    and row["source_boundary_recovered"] == "true"
                     and row["behavior_aligned"] == "true"
                     and row["prod_callchain_wired"] == "true"
                 ),
-                f"{gid} ({key}): game-behavior gap was silently closed without fixing src axes!",
+                f"{gid} ({key}): game-behavior gap was silently closed without a post-v3 fix on all src axes!",
             )
         has_na_behavior_gap = any(s.is_na_surface and s.is_game_behavior_gap for s in sigs)
         if has_na_behavior_gap:

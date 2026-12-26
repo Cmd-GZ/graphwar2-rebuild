@@ -53,7 +53,7 @@ fn module<M: 'static>(server: &GameServerData) -> Rc<RefCell<M>> {
 fn prepare(req: &Value) -> GameServerData {
     let ids = IdProbe::install(1);
     let mut server = GameServerData::new(Default::default(), Default::default());
-    server.assemble(server_io::Listener::default(), false);
+    server.assemble(|| Ok(server_io::Listener::default()), false).unwrap();
     assert_eq!(ids.cursor(), 89);
     assert_eq!(
         server.event_handler.process_observed(),

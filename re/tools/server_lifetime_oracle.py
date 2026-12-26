@@ -13,7 +13,7 @@ import struct
 from unicorn.x86_const import UC_X86_REG_RSP as SP, UC_X86_REG_RDX as DX
 from unicorn.arm64_const import UC_ARM64_REG_X1
 
-from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, _require as check, fixture_mode, jsonl
 from module_container_oracle import AndroidOracle, MAGIC, a64c
 from plane_state_oracle import GodotCalls
 from server_connection_oracle import Server as SocketOracle, DI, SI, words, LISTENER
@@ -78,7 +78,7 @@ class Server(GodotCalls):
         self.steps.append(['detach', self.e.rq(self.arg(0) + 16)])
 
     def wait(self):
-        assert self.arg(0) == self.backend + 0x1e0
+        check(self.arg(0) == self.backend + 0x1e0, 'backend client slot')
         self.steps.append('wait')
 
     def start(self, port=None):
@@ -104,7 +104,7 @@ class Server(GodotCalls):
         e.wr(self.result, b'\xfc'*32)
         if self.arm:
             e.call(android, args, sret=self.result, max_steps=1_000_000)
-            assert self.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC
+            check(self.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC, 'Android sret')
         else:
             e.invoke(linux, self.result, *args)
         return e.rq(self.result)
@@ -129,14 +129,14 @@ class Server(GodotCalls):
         value = e.rq(self.slot + 72) + 24
         buf = e.alloc(32)
         e.wr(buf, struct.pack('<4Q', 128, e.alloc(128), 0, buf))
-        assert e.invoke(0x46b210 if self.arm else 0x5060d0, value, buf + 24) == 0
+        check(e.invoke(0x46b210 if self.arm else 0x5060d0, value, buf + 24) == 0, 'game info serialization')
         return json.loads(self.string(buf))
 
     def snapshot(self):
         e, p = self.e, self.slot
         tag, port, cached, result, flag = struct.unpack('<4HB', e.rd(p + 112, 9))
-        assert tag in (0, 1) and cached in (0, 1) and flag in (0, 1)
-        assert struct.unpack('<3Q', e.rd(p + 48, 24)) == (0, 1, 0)
+        check(tag in (0, 1) and cached in (0, 1) and flag in (0, 1), 'server tags')
+        check(struct.unpack('<3Q', e.rd(p + 48, 24)) == (0, 1, 0), 'room name')
         return dict(channels=[e.rq(p + i) for i in (0, 16, 32)],
                     refs=[e.rq(e.rq(p + i)) for i in (72, 80)],
                     dirty=bool(e.rd(e.rq(p + 80) + 21, 1)[0]), info=self.game_info(),
@@ -147,27 +147,27 @@ class Server(GodotCalls):
         # The three channel pairs and two Arcs are passed by value to the closure.
         e, p, c = self.e, self.slot, self.captured[-1]
         for slot, capture in ((0, 16), (16, 32), (32, 0)):
-            assert e.rd(p + slot, 16) == e.rd(c + capture, 16)
-        assert e.rd(p + 72, 16) == e.rd(c + 48, 16)
-        assert e.rd(p + 112, 4) == e.rd(c + 64, 4)
-        assert e.rd(p + 120, 1) == e.rd(c + 68, 1)
+            check(e.rd(p + slot, 16) == e.rd(c + capture, 16), 'channel capture')
+        check(e.rd(p + 72, 16) == e.rd(c + 48, 16), 'room handles')
+        check(e.rd(p + 112, 4) == e.rd(c + 64, 4), 'requested port')
+        check(e.rd(p + 120, 1) == e.rd(c + 68, 1), 'connection flag')
 
     def cases(self):
         e = self.e
         if not self.arm:
-            assert e.rq(0x9bac98) == 0x3c2530
+            check(e.rq(0x9bac98) == 0x3c2530, 'positive GOT control')
         self.setup('no server')
         self.stop()
-        assert not self.steps
+        check(not self.steps, 'empty stop')
         if self.arm:
             e.call(0x482cc4, (1, 4242, 1), sret=self.slot, max_steps=100_000)
-            assert e.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC
+            check(e.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC, 'Android constructor')
         else:
             e.invoke(0x44f560, self.slot, 1, 4242, 1)
         initial = self.snapshot()
         self.setup('no sender')
         self.stop()
-        assert e.rq(self.slot) == 4
+        check(e.rq(self.slot) == 4, 'empty server slot')
         yield dict(case='constructor', initial=initial, steps=self.steps[:])
         for port, report in ((None, 65001), (0, '端口冲突'), (65535, None), (107, 0)):
             self.steps.clear()
@@ -175,7 +175,7 @@ class Server(GodotCalls):
             self.check_capture()
             before = self.snapshot()
             self.setup('no client', live=False)
-            assert self.read() == EMPTY and len(self.steps) == 1
+            check(self.read() == EMPTY and len(self.steps) == 1, 'unexpected command')
             texts = ('level_1', 'raw_中文', '')
             for command in texts:
                 self.setup(command)
@@ -184,30 +184,30 @@ class Server(GodotCalls):
             for i, command in enumerate(texts):
                 n = len(command.encode())
                 at = block + i * 32
-                assert (e.rq(at), self.string(at), e.rq(at + 24)) == (n, command, 1)
+                check((e.rq(at), self.string(at), e.rq(at + 24)) == (n, command, 1), 'queued command')
                 if not n:
-                    assert e.rq(at + 8) == 1
+                    check(e.rq(at + 8) == 1, 'empty command')
             if report is None:
                 e.invoke(0x4359b0 if self.arm else 0x402dc0, self.captured[-1])
             else:
-                assert self.report(report) == EMPTY + 1
-                assert self.report(1337) == EMPTY + 1  # never replaces the first report
+                check(self.report(report) == EMPTY + 1, 'port send')
+                check(self.report(1337) == EMPTY + 1, 'duplicate port send')  # never replaces the first report
             readings = [self.port(), self.port()]
             after = self.snapshot()
             self.stop()
             self.stop()
-            assert e.rq(self.slot) == 4
+            check(e.rq(self.slot) == 4, 'stopped server')
             commands = [self.read() for _ in range(4)]
-            assert self.read() == EMPTY
+            check(self.read() == EMPTY, 'worker queue')
             yield dict(case='run', before=before, report=report, readings=readings,
                        after=after, commands=commands, steps=self.steps[:])
         self.steps.clear()
         self.start()
         self.start(11)
-        assert self.read(-2) == EMPTY
+        check(self.read(-2) == EMPTY, 'replaced worker')
         e.wq(self.slot, 3)  # remove only the command sender
         self.stop()
-        assert self.read() == EMPTY
+        check(self.read() == EMPTY, 'detached worker')
         yield dict(case='replace_then_detach', steps=self.steps[:])
 
 
@@ -230,7 +230,7 @@ class Worker(SocketOracle):
                 self.hook(p, lambda u: u.reg_read(DX))
 
     def strerror(self, uc):
-        assert uc.reg_read(DI) == 98
+        check(uc.reg_read(DI) == 98, 'bind errno')
         self.wr(uc.reg_read(SI), b'Address already in use\x00')
         return 0
 
@@ -251,7 +251,7 @@ class Worker(SocketOracle):
         s.setup('stop')
         self.invoke_sparse(0x438830, s.captured[0], timeout_us=5_000_000)
         # Empty / disconnected after shutdown. The message goes to the log only.
-        assert s.sret(0x3faf60, 0, s.slot + 16) == EMPTY
+        check(s.sret(0x3faf60, 0, s.slot + 16) == EMPTY, 'worker response')
         readings = [s.port(), s.port()]
         after = s.snapshot()
         s.stop()
@@ -263,7 +263,7 @@ class Worker(SocketOracle):
 def main():
     write = fixture_mode(__doc__)
     rows = list(Server(LinuxOracle()).cases())
-    assert rows == list(Server(AndroidOracle()).cases())
+    check(rows == list(Server(AndroidOracle()).cases()), 'Linux/Android lifecycle mismatch')
     for port, occupied in ((None, False), (0, False), (9876, False), (9876, True)):
         rows.append(Worker().run(port, occupied))
     jsonl(ROOT / 'fixtures/server_lifetime_truth.jsonl', rows, write)

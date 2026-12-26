@@ -45,13 +45,13 @@
             container.add_module(Rc::clone(&turn_manager));
         }
 
-        let connection = GraphwarServerConnectionHandler::new(
+        let (connection, _) = GraphwarServerConnectionHandler::new(
             &mut GraphwarEventHandler::default(),
             data.event_queue.clone(),
             Rc::downgrade(&modules),
-            TcpListener::bind("127.0.0.1:0").unwrap(),
+            || TcpListener::bind("127.0.0.1:0"),
             false,
-        );
+        ).unwrap();
         connection.borrow_mut().local_port = 35245;
         modules.borrow_mut().add_module(connection);
         let update = data.subscribe_to_room_info_updates();

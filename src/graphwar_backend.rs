@@ -584,7 +584,10 @@ impl GraphwarBackend {
             return false;
         };
         let Some(port) = server.get_server_port() else {
-            eprintln!("src/graphwar_backend.rs:142 - Server failed to start, cannot connect client.");
+            println!(
+                "[{}] src/graphwar_backend.rs:142 - Server failed to start, cannot connect client.",
+                chrono::Utc::now()
+            );
             return false;
         };
 

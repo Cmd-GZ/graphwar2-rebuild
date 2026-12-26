@@ -1104,7 +1104,7 @@ def verify_b4_438780(elf: LinuxElf, xp: CrossPlatformWitnesses) -> dict[str, str
     }
 
 
-def verify_b4_438830(elf: LinuxElf, xp: CrossPlatformWitnesses, check_src_div: bool = True) -> dict[str, str]:
+def verify_b4_438830(elf: LinuxElf, xp: CrossPlatformWitnesses, server_src: str | None = None) -> dict[str, str]:
     va = 0x438830
     sz, _, sha16 = elf.fde_bytes(va)
     check(sz == 0x4B, f"B4 0x438830 size {sz:#x} != 0x4b")
@@ -1138,13 +1138,18 @@ def verify_b4_438830(elf: LinuxElf, xp: CrossPlatformWitnesses, check_src_div: b
     check(xp.mac_x64.demangle_all(0x28B50) == [sym], "B4 macOS x86_64 0x28b50 mismatch")
     check(xp.mac_arm.demangle_all(0x142EA8) == [sym], "B4 macOS arm64 0x142ea8 mismatch")
 
-    gs_src = (REPO_ROOT / "src" / "graphwar_game_server.rs").read_text(encoding="utf-8")
-    has_eprintln_div = 'eprintln!("{SERVER_STOP_LOG_MSG}");' in gs_src
-    has_disc_div = "Err(mpsc::TryRecvError::Disconnected)" in gs_src and "data.running = false;" in gs_src
-    if check_src_div:
-        check(has_eprintln_div and has_disc_div, "B4 expected shutdown eprintln! and Disconnected divergences in src/graphwar_game_server.rs")
-    else:
-        check(not has_eprintln_div, "negative test: falsely asserted no shutdown eprintln! divergence")
+    # The returned v2 row describes its original snapshot. Check today's call
+    # chain separately, keeping 0x438830 classified as the thread wrapper.
+    from v3_source_gap_audit import GapAuditError, verify_server_source
+    src = REPO_ROOT / "src"
+    try:
+        verify_server_source(
+            (src / "graphwar_game_server.rs").read_text(encoding="utf-8") if server_src is None else server_src,
+            (src / "graphwar_server_connection_handler.rs").read_text(encoding="utf-8"),
+            (src / "graphwar_backend.rs").read_text(encoding="utf-8"),
+        )
+    except GapAuditError as exc:
+        raise VerificationError(str(exc)) from exc
 
     return {
         "task_id": "B4",
@@ -1222,9 +1227,12 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, xp: CrossPlatf
     # Neg 7: Claiming B3 0x52fb80 ArcInner size is 0xc0 (sibling Response oneshot) instead of 0x48 must fail
     expect_fail(lambda: verify_b3_52fb80(elf, xp, expected_arc_sz=0xC0), "B3 0x52fb80 wrong ArcInner size")
 
-    # Neg 8: Falsely claiming B4 0x438220 has live concrete wiring or 0x438830 has no eprintln divergence must fail
+    # Neg 8: Falsely claiming B4 0x438220 has live concrete wiring or regressing SG-05 must fail
     expect_fail(lambda: verify_b4_438220(elf, xp, check_src_gap=False), "B4 0x438220 false live-wiring claim")
-    expect_fail(lambda: verify_b4_438830(elf, xp, check_src_div=False), "B4 0x438830 false no-divergence claim")
+    server = (REPO_ROOT / "src/graphwar_game_server.rs").read_text(encoding="utf-8")
+    broken = server.replace('println!("[{}] src/graphwar_game_server.rs:336', 'eprintln!("[{}] src/graphwar_game_server.rs:336')
+    check(broken != server, "B4 missing shutdown control")
+    expect_fail(lambda: verify_b4_438830(elf, xp, broken), "B4 0x438830 shutdown regression")
 
     # Neg 9: Non-circularity AST check — script must never open/load any prior triage/coverage TSV
     forbidden = {

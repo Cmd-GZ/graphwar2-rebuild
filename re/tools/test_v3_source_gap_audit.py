@@ -124,6 +124,7 @@ class TestV3SourceGapAudit(unittest.TestCase):
         self.assertEqual(by_id["SG-01"]["na_suppress_guard"], "true")
         self.assertEqual(by_id["SG-01"]["status"], "closed-after-v3")
         self.assertEqual(by_id["SG-05"]["na_suppress_guard"], "true")
+        self.assertEqual(by_id["SG-05"]["status"], "closed-after-v3")
         self.assertEqual(by_id["SG-09"]["evidence_grade"], "推断")
 
     def test_negative_omit_na_drop_glue_0x3b7dd0_fails(self) -> None:
@@ -474,7 +475,9 @@ class TestV3SourceGapAudit(unittest.TestCase):
             ("SG-02", "src/effect_drawer.rs", "fn clear_state(", "fn stale_clear_state("),
             ("SG-03", "src/backtracer.rs", "pub struct Backtracer;", "pub extern \"C\" fn signal_handler(_s: i32) {}\npub struct Backtracer;"),
             ("SG-04", "src/graphwar_root_node.rs", "install_panic_log_hook(", "send_pending_report();\ninstall_panic_log_hook("),
-            ("SG-05", "src/graphwar_game_server.rs", 'eprintln!("{SERVER_STOP_LOG_MSG}")', 'println!("{SERVER_STOP_LOG_MSG}")'),
+            ("SG-05", "src/graphwar_game_server.rs", 'self.cached_port = None;', '// self.cached_port = None;'),
+            ("SG-05", "src/graphwar_server_connection_handler.rs", 'let local_addr = listener.local_addr()', 'let local_addr = bogus.local_addr()'),
+            ("SG-05", "src/graphwar_backend.rs", 'println!(', 'eprintln!('),
         ]
         for gid, rel_src, old_snip, new_snip in fix_cases:
             with self.subTest(gap_id=gid):
@@ -501,6 +504,7 @@ class TestV3SourceGapAudit(unittest.TestCase):
                         "graphwar_root_node.rs",
                         "graphwar_crash_reporter.rs",
                         "graphwar_game_server.rs",
+                        "graphwar_server_connection_handler.rs",
                         "server_broker_request_connection.rs",
                     ):
                         shutil.copy2(REPO_ROOT / "src" / rs, root / "src" / rs)

@@ -962,7 +962,7 @@ cargo test --offline --test function_request_truth --test room_cycle_truth --tes
 | `0x451b69 → 0x451ba3 → 0x519450` | 每轮重新取得第 1 槽并独占借用。只有 `now − base > elapsed + 16,666,666 ns` 才到期。 |
 | `0x451bd3 → 0x519840` | 到期时累计时间先加一步。`0x51987b` 自增，`0x51987d` 把 32 位计数写回时钟数据 `+0x40`。`0x5198af` 发布 0，计数是 60 的倍数时 `0x5198eb` 再发布 1，含回绕到 0。 |
 | `0x451bdf → [0x9baef8] → 0x3d3630` | 释放时钟借用后处理队列。`0x451c0b` 再取时钟读当前计数。每 300 拍在 `0x45250c` 查玩家数，有人时还走 `0x45258a` 和 `0x4525c6` 取得连接与状态管理器。空房从 599 走到 600 时，房间更新位保持为零。 |
-| `0x451c95 → 0x3faf60` | 未到期才读控制命令，直到通道暂空。`stop` 只将 `running` 清零，同批后续命令仍生效。`level_` 无连接时跳过。 |
+| `0x451c95 → 0x3faf60` | 未到期才读控制命令，直到通道暂空或发送端断开（见[§233](#233-本机服务端重启与关房)）。`stop` 只将 `running` 清零，同批后续命令仍生效。`level_` 无连接时跳过。 |
 | `0x4524da → 0x519450` | 排空命令后再次独占借用时钟。已超时则回到循环判断，否则在 `0x4524f0` 按余量休眠，含零和已收到停止命令的情形。此处没有额外派发。 |
 | `0x45271a → 0x45278e → 0x45279b` | 写停止日志、移除所有玩家、处理队列。未发生过 tick 就停止时，初始 `Setup` 也在此时派发。 |
 
@@ -1363,7 +1363,7 @@ GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh
 
 〔逐位〕连续派发 `level_1`、`raw_中文`、空串，两侧在实际出队前读到 32 B 步幅，每项前三字为容量、指针、字节长，尾字为 1。Android 的 `0x483534/0x483564` 均调用 `0x433870`，符号表在同址列出 `Channel<RxTxData>` 和 `Channel<String>` 的析构。〔推断〕复原端两向均用 24 B 的 `RxTxData(String)`。仅凭合并符号无法分辨各方向的原始类型写法。反向通道的消息含义仍未知。对象 `+0x30` 存放调用方请求的房名，见[房间命令与快照读取](#130-房间命令与快照读取)。
 
-〔观测〕Linux 直接执行捕获的 `0x438830 → 0x4500c0`，模拟监听、TLS、时钟、熵和系统输出。省略端口、指定 0、指定 9876 的成功样本均得到 9876。注入绑定错误 98 后 `0x452a1c` 报错，未执行 `0x45271a` 的正常退出日志。房间初值和结束值用原版 `0x5060d0` 序列化，Android 构造值用 `0x46b210`。〔未知〕主线程直接丢弃仍运行的服务端后，旧线程的最终回收时刻。复原端在命令发送端全部断开时退出，避免丢失监听器的控制权。
+〔观测〕Linux 直接执行捕获的 `0x438830 → 0x4500c0`，模拟监听、TLS、时钟、熵和系统输出。省略端口、指定 0、指定 9876 的成功样本均得到 9876。注入绑定错误 98 后 `0x452a1c` 报错，未执行 `0x45271a` 的正常退出日志。房间初值和结束值用原版 `0x5060d0` 序列化，Android 构造值用 `0x46b210`。〔未知〕主线程直接丢弃仍运行的服务端后，旧线程的最终回收时刻。断开命令通道后仍轮询的实测见[§233](#233-本机服务端重启与关房)。
 
 〔逐位〕`re/tools/backend_lan_oracle.py` 从 Linux `0x515dc0` 和 Android `0x407ef0` 进入。接管客户端单帧更新、时钟和 UDP，预置端口缓存，保留原版模块查询、状态判断、字段复制、端口读取和报文编码。两侧 12 帧中有 8 帧发送，报文字节、调用次序与 `fixtures/backend_lan_truth.jsonl` 一致。`tests/backend_lan_truth.rs` 用复原端真实 IPv6 回环接收这些报文。未在本轮覆盖跨设备投递。
 
@@ -5235,7 +5235,7 @@ unshare --user --map-root-user --net bash -ec '
 
 〔观测〕根节点 `0x3a5760` 通过 `+0x1668` 持有后端。每次点击都先 `start_server`（`0x5148a0`），再 `start_client_to_local_server`（`0x515590`）。战役两次都接着调用 `setup_level`（`0x5147b0`），首次在 `0x5147b6` 检查到客户端空槽而返回。三种调用的后端借用计数进出均为 −1，帧末释放。只在进入新局时观察到一次 `0x4bded0` 清场，退出时依次 `stop_client`（`0x5147f0`）、`stop_server`（`0x514860`）。两条路径都未观察到 `0x3d9e40` 禁用回放按钮。握手和首帧清场的相对时间取决于调度，脚本分别比对帧末变化和方法顺序。
 
-〔观测〕无服务端时本地连接直接返回。已有服务端但取不到端口时，绑定错误之后还有 `src/graphwar_backend.rs:142 - Server failed to start, cannot connect client.`。保留服务端槽供下一次启动替换，缓存端口仍为空。开发接口 `live_server_active` 仅报告槽位占用，实际监听另查端口和握手。订阅与请求顺序见 §33，返回大厅的广播见 §163。
+〔观测〕无服务端时本地连接直接返回。已有服务端但取不到端口时，绑定错误之后还有 `src/graphwar_backend.rs:142 - Server failed to start, cannot connect client.`。保留服务端槽供下一次启动替换，缓存端口仍为空。[§233](#233-本机服务端重启与关房) 增补了绑定失败、本机连接失败及关房三行日志的输出流、时间戳与先后顺序检查。开发接口 `live_server_active` 仅报告槽位占用，实际监听另查端口和握手。订阅与请求顺序见 §33，返回大厅的广播见 §163。
 
 〔观测〕用 `44697d4e` 的开发库作反例，两次点击前都多出断开客户端、停服和清场，首次失败后又停服一次，丢失表中第二行。改后直接按按钮调用后端。开发库以 rustc 1.96.0、1.99.1 分别构建，均通过两组调用和页面检查。去符号玩家包只比较页面和错误日志。另以指定非零端口运行 `server_lifetime_check.gd`，31 项通过。
 
@@ -6890,7 +6890,7 @@ python3 -O re/tools/check_status.py
 |---|---|---|
 | `gap_001` | `0x525f60` 与分母外 `0x3b7dd0` | 同一 `SG-01` 后端释放链，已在 §231 复核修正 |
 | `gap_002` | `0x3b6e90 → 0x3a5660` | 从 A 组包装器追到已指认为 F1 的回调，本次补回发送失败时的 `unwrap` |
-| `gap_003` | `0x438830 → 0x4500c0` | 包含在 `SG-05` 服务端线程差异中。修正构造顺序没有解决绑定监听端口的先后问题 |
+| `gap_003` | `0x438830 → 0x4500c0` | 归入 `SG-05`。合并时只修正了构造顺序，后续补回[绑定与关房顺序](#233-本机服务端重启与关房) |
 
 〔观测〕[按钮通道复跑](../tools/button_channel_oracle.py)从 `ready` 的 `0x3a3584` 执行到 `0x3a3745`，取得普通按钮回调的 `FnMut` 与 `FnOnce` 两个入口。发送点 `0x3a56de → 0x3f3890`。接收端仍在时，首槽内容等于传入命令。先经 `0x403550` 销毁最后一个接收端时，发送失败，经 `0x3a572a → [0x9ba678] → 0x925430` 进入 `unwrap_failed`，位置为 `src/graphwar_root_node.rs:1338:35`。
 
@@ -6979,4 +6979,45 @@ cargo test --offline --test effect_drawer_truth
 "$P" re/tools/self_audit.py --only godot
 "$P" re/tools/hashmap_order_scene.py --check
 "$P" re/tools/hashmap_order_scene.py --client "$PLAYER_CLIENT" --strict-main --all --check
+```
+
+## 233. 本机服务端重启与关房
+
+〔观测〕[SG-05](../fixtures/v3_source_gaps.tsv) 覆盖 [B5](../fixtures/v3_gap_b5_game_server.tsv) 的六处差异，也包括 Teamwork 的 `gap_003`。B5 的源码栏保留 `3b9e203c` 的判断。`0x438830` 仍是拆开 72 B 闭包的标准库入口，实际工作在 `0x4500c0`。本次没有改动它的全局分类。
+
+〔逐位〕[重启探针](../tools/server_restart_oracle.py)模拟线程创建和等待，直接在同一对象上交替调用 §51 的 `start` 与 `stop`。Linux 与 Android 所取字段、命令和调用序列一致。依次注入 65001、绑定错误、65002、端口发送端丢失、0 加等待失败。每轮读两次端口。成功值在停止后仍在，下一次创建线程前已清空（Linux `0x44fcae`，Android `0x483260`），此时三条通道也已就位。后端按钮每次创建新对象，单靠反复点击测不出旧端口残留。
+
+〔观测〕以下七条工作线程路径只在 Linux 执行。用受控监听器、时钟和线程局部随机状态，记录执行位置与 `RandomState` 的首键增量。成功与失败的共同前缀依次为事件处理器 `0x450233`、模块容器 `0x450273`、时钟 `0x45034e` 和封禁表 `0x4503aa`。
+
+| 路径 | 现场 |
+|---|---|
+| 省略端口、指定端口 | `0x4505ad` 或 `0x4506a4` 绑定时已取 5 次。成功后只在 `0x450737` 取一次本机地址。设置非阻塞时累计 7 次，`0x451a99` 报端口时 115 次 |
+| 绑定失败 | `0x4529c2`、`0x4529db` 依次减少状态、房间信息的强引用。两计数从各 2 降至各 1 后才在 `0x452a1c` 报错。此时无需进入引用归零的慢路径 |
+| 取本机地址失败、设非阻塞失败 | 在 `0x925430` 入口截停。前者为 `unwrap`，后者有专用错误消息。位置分别指向 `graphwar_server_connection_handler.rs` 的 50:59、68:76 |
+| 命令暂空、发送端已断开 | `0x451c9a` 读到不同的错误标签 0、1，均经 `0x451ca5` 进入计算等待时间与睡眠的分支。两例各观测三次 16,666,666 ns 请求，在第四次取命令前截停 |
+| 正常 `stop`、先排入 `stop` 再断开 | 两例都处理命令并睡眠一次。`0x45271a` 打印，`0x45278e` 移除玩家，`0x45279b` 派发事件，随后依次释放反向发送端、命令接收端、房间数据、端口发送端 |
+
+〔推断〕替换仍运行的服务端而只丢弃命令发送端，旧线程可能继续占用端口。三轮空闲观测不能确定它最终何时退出。关房应显式调用 `stop_server`。正常返回和后端最终释放的调用证据见 §178、§231。测试用受控时钟结束轮询，不在宿主留下无人管理的监听器。
+
+〔逐位〕Linux 固定时钟时在文件描述符 1 采集 [9 条记录](../fixtures/server_restart_truth.jsonl)中的日志字节。绑定失败与端口通道断开分别标 `:175` 和 `:176`，等待失败标 `:164`，正常停服标 `:336`。`0x515590` 在没有服务端时不打印。已有服务端而无端口时，首次连接另打印 `graphwar_backend.rs:142`，再次连接只打印后者。复原端[进程测试](../tests/server_restart_truth.rs)单独检查时间戳格式，比较余下字节。
+
+〔观测〕隔离回环中，Linux 原版与两种复原构建经大厅、战役两条入口走通 §178。占用端口时依次打印 `:175`、`:142`，释放端口后重试成功，退出时打印 `:336`。三行都在标准输出。开发库另核对调用顺序与每帧槽位。`DEBUG_CLIENT` 和 `PLAYER_CLIENT` 分别指已导入的带 DWARF 开发客户端和玩家发行客户端。严格顺序检查按实际调用点识别线程入口，避免把绑定闭包泛型名中的 `game_server_thread` 当作调用者本身。
+
+〔观测〕本次重跑[取号矩阵](id-lifetime.md)得到 68 份进程记录。58 份带跟踪的记录共 23,006 次取号，分段和总数均守恒，另 10 份不插桩。29 对中有 20 对报告差异。只看固定开局输入的 7 对，取号序列和分类计数均一致。G2b 两对和 G4 三对零发实验的所比字段均相符。`g4c_seedB_wait` 的首房第二条回合通知为 `(229,230)` 与 `(229,231)`，`g4c_paired_1turn` 的首房复原端多收到一条。这两组未固定机器人搜索输入。另按 §205 同时固定搜索输入和退出条件，4 间房每端 674 条规范化通知相符。两种测量的范围不同，不能单凭后者断定前两处差异的原因。各次自由对局的数字会变，`NEW_SUITE` 须指向新目录。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O re/tools/server_lifetime_oracle.py --check
+"$P" -O re/tools/server_restart_oracle.py --check
+"$P" -O re/tools/v2_task_b_review.py --check
+"$P" -O re/tools/v3_gap_b5_game_server.py --check
+"$P" -O re/tools/v3_source_gap_audit.py --check
+cargo test --offline --test server_restart_truth --test server_lifetime_truth --test server_loop_truth --test server_shutdown_truth --test server_worker_truth
+"$P" re/tools/host_retry_scene.py --check --trace-debug --client "$DEBUG_CLIENT"
+"$P" re/tools/host_retry_scene.py --check --client "$PLAYER_CLIENT"
+"$P" re/tools/hashmap_order_scene.py --check --client "$PLAYER_CLIENT" --strict-main --all
+"$P" re/tools/id_lifetime_probe.py --suite --client "$DEBUG_CLIENT" --out "$NEW_SUITE"
+"$P" -O re/tools/id_lifetime_probe.py --check-raw "$NEW_SUITE"
+"$P" re/tools/paired_turn_scene.py --check --client "$DEBUG_CLIENT"
+"$P" re/tools/paired_turn_scene.py --check --client "$PLAYER_CLIENT" --wire-only
 ```

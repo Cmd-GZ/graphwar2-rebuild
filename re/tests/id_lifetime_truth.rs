@@ -65,7 +65,7 @@ fn assemble_test_server() -> GameServerData {
         Arc::new(Mutex::new(false)),
         Arc::new(Mutex::new(GameInfo::default())),
     );
-    data.assemble(Listener::default(), false);
+    data.assemble(|| Ok(Listener::default()), false).unwrap();
     data
 }
 

@@ -175,7 +175,8 @@ impl WorkerProbe<'_> {
     }
 }
 
-fn observed<L: ServerListener>(
+/// Exercise the real startup and worker loop with both OS boundaries scripted.
+pub fn game_server_thread_with_clock<L: ServerListener>(
     config: ServerThreadConfig,
     channels: ServerThreadChannels,
     bind: impl FnOnce(&str) -> std::io::Result<L>,
@@ -199,7 +200,7 @@ pub fn game_server_thread_on<L: ServerListener>(
     listener: L,
     clock: &mut impl ServerClock,
 ) -> ServerThreadSummary {
-    observed(config, channels, |_| Ok(listener), clock)
+    game_server_thread_with_clock(config, channels, |_| Ok(listener), clock)
 }
 
 /// Override the bind call and record the results of the server run.
@@ -213,7 +214,7 @@ pub fn game_server_thread_with<L: ServerListener>(
         wait_for_commands: false,
         sleep_limit: (config.max_sleep_ms != 0).then(|| Duration::from_millis(config.max_sleep_ms)),
     };
-    observed(config, channels, bind, &mut clock)
+    game_server_thread_with_clock(config, channels, bind, &mut clock)
 }
 
 /// Test entry point with a real TCP listener.

@@ -142,15 +142,17 @@ pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
 }
 
 impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
-    /// Creates the connection handler, configures the listener as non-blocking, and subscribes to server events.
+    /// Bind the listener, record its port and subscribe to server events.
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
-        listener: L,
+        bind: impl FnOnce() -> io::Result<L>,
         check_single_connection: bool,
-    ) -> Rc<RefCell<Self>> {
-        let local_port = listener.local_addr().expect("bound listener").port();
+    ) -> Result<(Rc<RefCell<Self>>, SocketAddr), String> {
+        let listener = bind().map_err(|e| e.to_string())?;
+        let local_addr = listener.local_addr().unwrap();
+        let local_port = local_addr.port();
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 weak_self: weak.clone(),
@@ -170,7 +172,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             .expect(crate::graphwar_game_server::SERVER_NONBLOCKING_ERR_MSG);
 
         manager.borrow().subscribe_to_events_event_handler(handler);
-        manager
+        Ok((manager, local_addr))
     }
 
     /// Registers all 43 event subscriptions through `WeakCaller` closures.

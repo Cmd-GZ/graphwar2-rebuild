@@ -316,7 +316,10 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
         return tags[rank] if 0 <= rank < len(tags) else f"REL_OOB:{rank}:{lbl[:70]}"
     if "GraphwarShotCalculator" in lbl:
         return "ShotCalculator::seen"
-    if "GameServerData>::new" in target_lbl or "game_server_thread" in target_lbl or "GraphwarGameClient>::with_transport" in target_lbl:
+    # The listener's bind closure names game_server_thread in its type arguments.
+    # Only attribute draws to the thread body when that is the actual symbol.
+    if ("GameServerData>::new" in target_lbl or target_lbl.rsplit("::", 1)[-1] == "game_server_thread"
+            or "GraphwarGameClient>::with_transport" in target_lbl):
         idx = sub if e["delta"] == 2 else rank
         if idx == 0:
             return "EventHandler::new"

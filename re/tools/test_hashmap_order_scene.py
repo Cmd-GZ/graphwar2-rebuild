@@ -1114,6 +1114,16 @@ class HashMapOrderTests(unittest.TestCase):
         ban_ev = rel_ev("<gw2_rebuild::graphwar_ban_list::GraphwarBanList>::new", delta=2)
         self.assertEqual(canonical_reb_release(ban_ev, 0, []), "BanList::new#0(banned)")
         self.assertEqual(canonical_reb_release(ban_ev, 1, []), "BanList::new#1(by_connection)")
+        worker = "gw2_rebuild::graphwar_game_server::game_server_thread"
+        listener = (
+            f"{worker} <- <alloc::rc::Rc<GraphwarServerConnectionHandler>>::new_cyclic_in::"
+            f"<<GraphwarServerConnectionHandler>::new<run_server<TcpListener, {worker}::{{closure#0}}>>>"
+        )
+        for symbol, expected in (
+            (worker, ["EventHandler::new", "ModuleContainer::new"]),
+            (listener, ["ServerConnHandler::new#0(connections)", "ServerConnHandler::new#1(last_received)"]),
+        ):
+            self.assertEqual([canonical_reb_release(rel_ev(symbol, delta=2), i, []) for i in (0, 1)], expected)
         self.assertTrue(
             canonical_reb_release(rel_ev("<GraphwarTextureLoader>::load_with_slot", rank=99), 0, []).startswith("REL_OOB:")
         )

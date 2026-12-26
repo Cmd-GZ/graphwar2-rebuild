@@ -49,7 +49,7 @@ fn module<M: 'static>(server: &GameServerData) -> Rc<RefCell<M>> {
 
 fn room(listener: Listener, single: bool) -> GameServerData {
     let mut server = GameServerData::new(Default::default(), Default::default());
-    server.assemble(listener, single);
+    server.assemble(|| Ok(listener), single).unwrap();
     assert_eq!(
         server.event_handler.process_observed(),
         [Event::GameStateInfo]
