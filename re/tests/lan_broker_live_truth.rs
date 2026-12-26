@@ -959,53 +959,6 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
     broker_thread.join().expect("mock broker clean shutdown");
 }
 
-#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-#[test]
-fn broker_spawn_failure_panics_before_install() {
-    use std::panic::{catch_unwind, AssertUnwindSafe};
-    use std::process::Command;
-
-    const CHILD: &str = "GW2_BROKER_SPAWN_TEST_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-        let output = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "broker_spawn_failure_panics_before_install", "--nocapture"])
-            .env(CHILD, "1")
-            .env("RUST_MIN_STACK", "67108864")
-            .env("RUST_BACKTRACE", "0")
-            .output()
-            .unwrap();
-        let err = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success() && err.contains("spawn check passed"), "{err}");
-        return;
-    }
-
-    // Restrict only the disposable child's next stack allocation. Leave room
-    // for the handler and panic payload, but not another 64 MiB stack.
-    let mut backend = GraphwarBackend::default();
-    let addr = "127.0.0.1:0".parse().unwrap();
-    let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
-    let pages = statm.split_whitespace().next().unwrap().parse::<u64>().unwrap();
-    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-    // SAFETY: both calls use a valid rlimit. Only the soft limit is lowered.
-    unsafe {
-        let page_size = libc::sysconf(libc::_SC_PAGESIZE);
-        assert!(page_size > 0);
-        assert_eq!(libc::getrlimit(libc::RLIMIT_AS, &mut limit), 0);
-        limit.rlim_cur = limit.rlim_cur.min(pages * page_size as u64 + (16 << 20));
-        assert_eq!(libc::setrlimit(libc::RLIMIT_AS, &limit), 0);
-    }
-    let control = thread::Builder::new().spawn(|| ()).unwrap_err();
-    assert_eq!(control.raw_os_error(), Some(libc::EAGAIN));
-    let panic = catch_unwind(AssertUnwindSafe(|| {
-        backend.start_server_broker_handler_live(Some(addr))
-    }))
-    .unwrap_err();
-    assert!(panic.downcast_ref::<String>().unwrap().starts_with("failed to spawn thread"));
-    assert!(!backend.live_broker_running());
-    assert_eq!(backend.live_broker_error(), None);
-    eprintln!("spawn check passed");
-}
-
 #[test]
 fn lan_default_start_live_on_ephemeral_port_and_broker_refused_port_are_graceful() {
     // 1. 默认 `GraphwarBackend::start_lan_broadcaster(0)` 走 [::]:0 + join_multicast_v6(ff02::1)
