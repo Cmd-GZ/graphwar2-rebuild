@@ -604,6 +604,22 @@ def classify_all(ea: ElfAnalyzer, and_counts: dict[str, int]) -> list[dict[str, 
     return rows
 
 
+def verify_extra_set(ea: ElfAnalyzer, slot: int = 0x971180) -> None:
+    """The set methods for the envelope and the chain share Extensions::insert."""
+    for base, fields in (
+            (0x971160, (0, 64, 4, 0x670380, 0x670360)),
+            (0x971138, (0x670620, 80, 8, 0x6702a0, 0x670270))):
+        table = tuple(ea.relocs.get(ptr, ea.read_u64(ptr)) for ptr in range(base, base + 40, 8))
+        if table != fields or not {0x670120, fields[3]} <= ea.rip_refs[base]:
+            raise VerificationError(f"HttpInfo vtable or references at {base:#x}")
+    if ea.relocs.get(slot) != 0x670360 or ea.rev_relocs[0x670360] != [slot]:
+        raise VerificationError("HttpInfo method slot")
+    for caller, pc in ((0x670270, 0x670293), (0x670360, 0x67036c)):
+        _, insns, _ = ea.disasm_and_shape(caller)
+        if (pc, 5, "call", "0x669d20") not in insns:
+            raise VerificationError(f"Extensions::insert edge at {pc:#x}")
+
+
 def _classify_one(
     ea: ElfAnalyzer,
     va: int,
@@ -861,7 +877,18 @@ def _classify_one(
             f"{base_prefix}; verified panic::Location {chosen}; owners {[hex(x) for x in sorted(dfns)[:3]]}, callees {[hex(x) for x in sorted(cals)[:2]]}",
         )
 
-    # 13. Caller/callee .rodata diagnostic strings (openh264, libc++abi, libunwind, anstream, clap, rustls)
+    # A string several calls away once misidentified a method in a vtable.
+    if va == 0x670360:
+        verify_extra_set(ea)
+        return _row(
+            va, sub, sz, rbg, shape, "resolved", "na:other", "dep:hyper-util",
+            "hyper_util::ExtraEnvelope<HttpInfo>::set", "family-bounded", "观测",
+            f"{base_prefix}; 0x670120 builds 0x971160 (64B) or 0x971138 (80B); "
+            "slot +32 calls 0x669d20 at 0x67036c or 0x670293; Mac 0x2dec30 and "
+            "synthetic insertion order checked separately in support_67.py",
+        )
+
+    # 13. Caller/callee .rodata diagnostic strings (openh264, libc++abi, libunwind, anstream, clap)
     dn_strs = []
     for f in cals:
         dn_strs.extend((1, f, s) for s in sorted(ea.fn_strs.get(f, set())))
@@ -900,12 +927,6 @@ def _classify_one(
                 va, sub, sz, rbg, shape, "resolved", "na:other", "dep:clap_builder",
                 "clap_builder::util::any_value tail-jmp thunk", "family-bounded", "观测",
                 f"{base_prefix}; caller {f_src:#x} refs clap AnyValue internal error string; tail-jmps {[hex(x) for x in sorted(cals)]}",
-            )
-        if "HKDF_SHA256" in s or "received plaintext" in s:
-            return _row(
-                va, sub, sz, rbg, shape, "resolved", "na:other", "dep:rustls",
-                "rustls TLS/HKDF stack-frame wrapper", "family-bounded", "观测",
-                f"{base_prefix}; caller chain reaches {f_src:#x} ('{s[:42]}'); calls {[hex(x) for x in sorted(cals)]}",
             )
 
     # 14. Honest unknown fallback: never guess without independent binary owner chain!
@@ -1142,6 +1163,14 @@ def main() -> int:
                 print(f"ERROR: {e}", file=sys.stderr)
             raise VerificationError(f"Verification failed with {len(errs)} error(s)")
         run_negative_tests(expected_rows)
+        for wrong_slot in (0x971178, 0x971158):  # clone_box or the chain's set
+            try:
+                verify_extra_set(ea, wrong_slot)
+            except VerificationError as exc:
+                if str(exc) != "HttpInfo method slot":
+                    raise
+            else:
+                raise VerificationError(f"wrong HttpInfo slot accepted: {wrong_slot:#x}")
 
         by_sub = Counter((r["subtask"], r["verdict"]) for r in actual_rows)
         by_cls = Counter(r["proposed_cls"] for r in actual_rows)

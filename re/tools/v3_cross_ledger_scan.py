@@ -14,9 +14,9 @@ Important discipline:
   `xplat*`, `cross_platform*`) and inline cross-platform address mentions
   (e.g. `Android 0x...`, `macOS 0x...`) are filtered out to prevent false
   cross-platform address collisions (such as Android `0x3b89a0`).
-- Positive control: `0x43c3c0` (still `real-missing/prop:game/L4-prop` in
-  `global_triage.tsv` despite canonical-twin proof as `drop_in_place<io::Error>`
-  in `audit194_g4_dropmutex.py` and `audit194_g4_dropmutex.tsv`).
+- The historical missing entry `0x43c3c0` is now classified as drop glue.
+  Always simulate its old status and require the actual tool and fixture hits,
+  even if the live table has no unresolved addresses.
 - Zero `assert` statements (`python -O` safe).
 
 Usage:
@@ -203,6 +203,8 @@ def scan_repository(
     repo_root: Path,
     targets: Dict[int, Dict[str, str]],
 ) -> List[Dict[str, str]]:
+    if not targets:
+        return []
     tools_dir = repo_root / "re" / "tools"
     ann_dir = repo_root / "re" / "annotations"
     fix_dir = repo_root / "re" / "fixtures"
@@ -466,62 +468,60 @@ def verify_candidates(
 
 
 def run_negative_tests(live_rows: List[Dict[str, str]], targets: Dict[int, Dict[str, str]]) -> int:
-    def must_fail(name: str, mutated: List[Dict[str, str]]) -> None:
-        try:
-            verify_candidates(mutated, live_rows, targets)
-        except ScanError:
-            return
-        raise ScanError(f"negative test {name!r} unexpectedly passed!")
-
-    # 1. Dropping a candidate row (or positive control 0x43c3c0 when present) must fail
-    if POSITIVE_CONTROL_ADDR in targets:
-        must_fail(
-            "drop_positive_control_0x43c3c0",
-            [dict(r) for r in live_rows if int(r["addr"], 16) != POSITIVE_CONTROL_ADDR],
-        )
-    else:
-        must_fail("drop_first_candidate_row", [dict(r) for r in live_rows[1:]])
-    # 2. Promoting candidate-only to resolved must fail
-    m2 = [dict(r) for r in live_rows]
-    m2[0]["adjudication_status"] = "resolved"
-    must_fail("promote_candidate_to_resolved", m2)
-    # 3. Injecting already-attributed address (0x3a22f0) must fail
-    m3 = [dict(r) for r in live_rows]
-    fake = dict(m3[0])
-    fake["addr"] = "0x3a22f0"
-    m3.append(fake)
-    must_fail("inject_attributed_addr", m3)
-    # 4. Injecting Android collision 0x3b89a0 must fail
-    m4 = [dict(r) for r in live_rows]
-    col = dict(m4[0])
-    col["addr"] = f"0x{NEGATIVE_COLLISION_ADDR:06x}"
-    m4.append(col)
-    must_fail("inject_android_collision", m4)
-    # 5. End-to-end scan_repository on synthetic repo: rejects Android xplat & `..0x401190` range-end, catches genuine Linux hit
+    # Test the scanner with the distractors in its target set. Otherwise the
+    # column and range filters would never have to reject them.
     with tempfile.TemporaryDirectory() as tmp:
         tr = Path(tmp)
         for sub in ("tools", "annotations", "fixtures"):
             (tr / "re" / sub).mkdir(parents=True)
-        (tr / "re" / "tools" / "v2_task_b_synth.py").write_text(
+        (tr / "re" / "tools" / POSITIVE_CONTROL_TOOL).write_text(
             "ANDROID_ADDR = 'Android 0x3b89a0'\n"
             "RANGE_NOTE = 'FDE=0x401160..0x401190'\n"
             "LINUX_PROVED = 0x43c3c0\n",
             encoding="utf-8",
         )
-        (tr / "re" / "fixtures" / "synth_audit.tsv").write_text(
+        (tr / "re" / "fixtures" / POSITIVE_CONTROL_FIXTURE).write_text(
             "addr\tandroid_va\tfde_end\tnotes\n"
-            "0x3a22f0\t0x3b89a0\t0x50adf0\tFDE=0x50ad70..0x50adf0\n",
+            "0x43c3c0\t0x3b89a0\t0x50adf0\tFDE=0x50ad70..0x50adf0\n",
             encoding="utf-8",
         )
-        syn_targets = dict(targets)
+        syn_targets = {
+            a: {"cls": "unknown", "sub": "no-evidence", "layer": "L-none", "size_fde": "0x10"}
+            for a in (NEGATIVE_COLLISION_ADDR, *NEGATIVE_RANGE_END_ADDRS)
+        }
         syn_targets[POSITIVE_CONTROL_ADDR] = {
             "cls": "real-missing", "sub": "prop:game", "layer": "L4-prop", "size_fde": "0xaf"
         }
         syn_rows = scan_repository(tr, syn_targets)
         syn_addrs = {int(r["addr"], 16) for r in syn_rows}
-        require(syn_addrs == {POSITIVE_CONTROL_ADDR}, f"Neg 5 scan_repository filter mismatch: got {[hex(a) for a in sorted(syn_addrs)]}")
-        require(syn_rows[0]["adjudication_status"] == "candidate-only", "Neg 5 synthetic row must be candidate-only")
-    return 5
+        require(syn_addrs == {POSITIVE_CONTROL_ADDR}, f"synthetic scan filter mismatch: got {[hex(a) for a in sorted(syn_addrs)]}")
+        verify_candidates(syn_rows, syn_rows, syn_targets)
+
+    # An empty live ledger still has to reject additions, and must not turn
+    # dropping a row or promoting a candidate into a vacuous test.
+    def must_fail(name, mutated, expected, selected, message):
+        try:
+            verify_candidates(mutated, expected, selected)
+        except ScanError as e:
+            require(message in str(e), f"{name}: unexpected rejection: {e}")
+            return
+        raise ScanError(f"negative test {name!r} unexpectedly passed")
+
+    must_fail("spurious candidate", [*live_rows, syn_rows[0]], live_rows, targets, "row count mismatch")
+    exercise = [(syn_rows, syn_targets)]
+    if live_rows:
+        exercise.append((live_rows, targets))
+    for rows, selected in exercise:
+        first, *rest = rows
+        must_fail("missing row", rest, rows, selected, "row count mismatch")
+        must_fail("promotion", [dict(first, adjudication_status="resolved"), *rest],
+                  rows, selected, "adjudication_status")
+        must_fail("attributed", [dict(first, addr="0x3a22f0"), *rest],
+                  rows, selected, "non-unpropagated addr")
+        collision = dict(first, addr=f"0x{NEGATIVE_COLLISION_ADDR:06x}")
+        must_fail("collision", [*rows, collision], [*rows, collision],
+                  {**selected, NEGATIVE_COLLISION_ADDR: {}}, "falsely leaked")
+    return 2 + 4 * len(exercise)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -548,6 +548,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.check:
         disk_rows = read_tsv(out_path)
         verify_candidates(disk_rows, live_rows, targets, root=root, gt=gt)
+        require(out_path.read_bytes() == render_tsv(live_rows).encode("utf-8"),
+                f"{out_path.name}: stale counts, header, or formatting")
         neg_n = run_negative_tests(live_rows, targets)
         by_tier = collections.Counter(r["signal_tier"] for r in disk_rows)
         print(

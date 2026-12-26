@@ -675,12 +675,50 @@ def classify_target(idx: BinaryIndex, va: int, v2_fam: str) -> dict[str, str]:
     if "isatty" in plt and 0x8852C0 in c and 0x861D40 in c:
         return row("na:other", "clap-anstream", "anstream::auto::AutoStream::new", "partial", "观测",
                    "R_ANSTREAM_AUTO", f"plt=isatty;0x8852c0+0x861d40;{idx.xplat.count(b'AutoStream')}", True)
-    if 0x862690 in c and 0x862730 in c and any("anstream-" in p for p in desc):
-        return row("na:other", "clap-anstream", "clap_builder::error::Error::print_with_anstream", "family-only", "观测",
-                   "R_ANSTREAM_AUTO", f"0x862690/0x862730(AutoStream::new)+anstream/strip.rs:300;{idx.xplat.count(b'AutoStream')}", True)
-    if any("strsim-" in p for p in desc):
-        return row("na:other", "clap-anstream", "clap_builder::parser::features::suggestions::did_you_mean_score", "partial", "观测",
-                   "R_CLAP_STRSIM", "desc=strsim-0.11.1/src/lib.rs:110;anc=clap_builder/ext.rs:104", True)
+    if va == 0x8600C0:
+        # Error::print hands a Colorizer to this method. The Colorizer
+        # selects stdout/stderr and passes its color policy to AutoStream.
+        ops = {i.address: (i.mnemonic, i.op_str) for i in f["insns"]}
+        expected = {
+            0x8600CB: ("movzx", "ecx, byte ptr [rdi + 0x19]"),
+            0x8600D2: ("mov", "ebp, 0x30200"),
+            0x8600D9: ("cmp", "byte ptr [rdi + 0x18], 1"),
+            0x860105: ("call", "0x862690"),
+            0x860151: ("call", "0x862730"),
+        }
+        if (idx.rel_ptr.get(0x9BB8C8) != va or any(ops.get(pc) != op for pc, op in expected.items())
+                or not {0x862690, 0x862730, 0x8856D0, 0x9112F0, 0x9106F0} <= c
+                or not any("anstream-" in p for p in desc)):
+            raise VerificationError("Colorizer::print stream or color selection changed")
+        return row("na:other", "clap-anstream", "<clap_builder::output::fmt::Colorizer>::print",
+                   "partial", "观测", "R_CLAP_COLORIZER_PRINT",
+                   "Error::print via 0x9bb8c8; stream +24, color +25; AutoStream::new 0x862690/0x862730; "
+                   "see clap_calls.py (Mac 0x4e5280, both writers and return values)", True)
+
+    if va == 0x8656B0:
+        # The Chain consumes the primary command once, then visits the aliases.
+        # Jaro is called by both iterator specializations.
+        ops = {i.address: (i.mnemonic, i.op_str) for i in f["insns"]}
+        expected = {
+            0x8656D2: ("mov", "qword ptr [rsi + 8], 0"),
+            0x8656FC: ("call", "qword ptr [rip + 0x1598d6]"),
+            0x865755: ("ucomisd", "xmm0, qword ptr [rip - 0x6c5ba5]"),
+            0x86575D: ("ja", "0x865782"),
+            0x865778: ("ucomisd", "xmm0, qword ptr [rip - 0x6c5bc8]"),
+            0x865780: ("jbe", "0x865790"),
+            0x8657B8: ("add", "rsi, 0x18"),
+            0x8657C1: ("call", "0x884a40"),
+        }
+        if (any(ops.get(pc) != op for pc, op in expected.items())
+                or idx.rel_ptr.get(0x9BEFD8) != 0x8852B0 or 0x884A40 not in c
+                or idx.elf.read_va(0x19FBB8, 8) != struct.pack("<d", 0.7)
+                or not any("strsim-0.11.1" in p for p in desc)):
+            raise VerificationError("Missing primary command or alias fold")
+        return row("na:std-mono", "spec-iter",
+                   "core::iter::adapters::chain::Chain<Once<&str>, Map<Command::get_all_aliases>>::try_fold [clap did_you_mean]",
+                   "partial", "观测", "R_CLAP_CHAIN_FOLD",
+                   "Once cleared at 0x8656d2; 0x9befd8 -> strsim::jaro; > 0.7; 0x8657c1 -> 0x884a40; "
+                   "see clap_calls.py (Mac 0x4c8e50, Linux cursor and tie checks)", False)
     if any(b == 0x9B0978 and off in (24, 40, 48) for b, off, *_ in vts) and any("clap_builder-" in p for p in anc):
         m = {24: "next", 40: "advance_by", 48: "nth"}[vts[0][1]]
         return row("na:other", "clap-anstream", f"<clap_builder::util::str_or_flat_iter as core::iter::Iterator>::{m}", "family-only", "观测",
@@ -982,6 +1020,10 @@ def run_negative_tests(idx: BinaryIndex, rows: list[dict[str, str]]) -> None:
     m = [dict(r) for r in rows]
     m[by_a[0x646530]]["evidence_grade"] = "逐位"
     expect_fail("grade_upgrade", m)
+    # 8. A similarity callee does not identify the parent iterator.
+    m = [dict(r) for r in rows]
+    m[by_a[0x8656B0]]["concrete_symbol"] = "clap_builder::parser::features::suggestions::did_you_mean_score"
+    expect_fail("alias_chain_labeled_as_score", m)
 
 
 def print_summary(rows: list[dict[str, str]]) -> None:
@@ -1015,7 +1057,7 @@ def main() -> int:
             rows = list(rdr)
         validate_rows(idx, rows)
         run_negative_tests(idx, rows)
-        print(f"PASS: verified {len(rows)} rows + 7 negative counterexample tests (python -O safe)")
+        print(f"PASS: verified {len(rows)} rows + 8 negative counterexample tests (python -O safe)")
         print_summary(rows)
     return 0
 

@@ -70,6 +70,7 @@ LEDGER_FILES = (
     "v3_task_f1_hrest_2hop.tsv",
     "v3_task_f2_hrest_rest.tsv",
     "teamwork_followup.tsv",
+    "entry_review.tsv",
 )
 
 
@@ -741,6 +742,14 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             ("global_triage.tsv", "0x6b8700", "cls", "unknown", "M6 ledger mismatch"),
             ("global_triage.tsv", "0x860060", "layer", "L6-m6-extra", "v3 unknown leakage"),
             ("teamwork_followup.tsv", "0x9302b0", "role", "trunc", "M6 projection rejected"),
+            ("global_triage.tsv", "0x884a40", "sub", "third-party", "Review ledger mismatch"),
+            ("global_triage.tsv", "0x860020", "name", "Message::format", "v3 unknown leakage"),
+            ("global_triage.tsv", "0x890228", "attributed", "entry", "Review ledger mismatch"),
+            ("global_triage.tsv", "0x890228", "size_fde", "0x47", "Review FDE size mismatch"),
+            ("global_triage.tsv", "0x6785a0", "size_fde", "0x1d6", "Review FDE size mismatch"),
+            ("global_triage.tsv", "0x6a7bd6", "layer", "L6-review-io", "Review ledger mismatch"),
+            ("global_triage.tsv", "0x543460", "cls", "na:other", "Review ledger mismatch"),
+            ("entry_review.tsv", "0x8a8d47", "fde_start", "0x8a8d47", "Review projection rejected"),
         ):
             with self.subTest(file=file, addr=addr), tempfile.TemporaryDirectory() as tmp:
                 fx = copy_ledgers(Path(tmp))
@@ -759,10 +768,10 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
             self.assertTrue(any("L6-v3-b1 entry at 0x43c3c0" in e for e in errors), errors)
 
-        # 2. Leak one of the 3 E_clap unknown rows (0x860020) into L6-v3-e-clap
+        # 2. A later review may not retroactively promote 0x860020 in L6-v3-e-clap.
         with tempfile.TemporaryDirectory() as tmp:
             fx = copy_ledgers(Path(tmp))
-            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x860020", "cls", "na:other")
+            mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x860020", "cls", "na:std-mono")
             mutate_tsv_row(fx / "global_triage.tsv", "addr", "0x860020", "layer", "L6-v3-e-clap")
             errors, _ = cel.validate_ledgers(fx, self.elf_index)
             self.assertTrue(any("v3 unknown leakage" in e and "0x860020" in e for e in errors), errors)

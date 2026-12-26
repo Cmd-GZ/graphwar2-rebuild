@@ -6829,7 +6829,7 @@ python3 -O re/tools/check_status.py
 
 ### 229.1 Task A & B：v2 验收加固、34 条勘误、`0x43c3c0` 结案与 5 处源码缺口蓝图
 
-- **A1/A2/A4**：[check_evidence_ledgers.py](../tools/check_evidence_ledgers.py) 与 [check_evidence_ledgers_v3.py](../tools/check_evidence_ledgers_v3.py) 新增全表 `src_gap` 防漏闸、有界 `--check-docs` 同步与全局跨表 `seen_off` 修复，证实 v2 分母外原始 `1,557` 行 = 去重唯一 **`1,545`** 个缺失 `.text` FDE（`F ∩ H` 12 条重叠 0 冲突、5 条 H 弱 `preclass` 由 F 升格，去重有效 `223 resolved + 1,322 preclass`，见 [v3_task_a2_offdenom_overlap.tsv](../fixtures/v3_task_a2_offdenom_overlap.tsv)），并补证 Windows 2.0.60 PE `0x1da1a0`/`0x141f10` 令 `0x3b7dd0` 五端全达 `观测`。可复用扫描器 [v3_cross_ledger_scan.py](../tools/v3_cross_ledger_scan.py) 在基线检出 155 条 `candidate-only`（含阳性对照 `0x43c3c0`）；合入 `L6-v3-*` 后 137 条已传播，[v3_task_a4_unpropagated.tsv](../fixtures/v3_task_a4_unpropagated.tsv) 余 18 条 `candidate-only`（仍内置 `0x43c3c0` 实时阳性对照）。
+- **A1/A2/A4**：[check_evidence_ledgers.py](../tools/check_evidence_ledgers.py) 与 [check_evidence_ledgers_v3.py](../tools/check_evidence_ledgers_v3.py) 新增全表 `src_gap` 防漏闸、有界 `--check-docs` 同步与全局跨表 `seen_off` 修复，证实 v2 分母外原始 `1,557` 行 = 去重唯一 **`1,545`** 个缺失 `.text` FDE（`F ∩ H` 12 条重叠 0 冲突、5 条 H 弱 `preclass` 由 F 升格，去重有效 `223 resolved + 1,322 preclass`，见 [v3_task_a2_offdenom_overlap.tsv](../fixtures/v3_task_a2_offdenom_overlap.tsv)），并补证 Windows 2.0.60 PE `0x1da1a0`/`0x141f10` 令 `0x3b7dd0` 五端全达 `观测`。可复用扫描器 [v3_cross_ledger_scan.py](../tools/v3_cross_ledger_scan.py) 在基线检出 155 条 `candidate-only`（含阳性对照 `0x43c3c0`）；合入 `L6-v3-*` 后 137 条已传播，[v3_task_a4_unpropagated.tsv](../fixtures/v3_task_a4_unpropagated.tsv) 在 v3 交付时余 18 条 `candidate-only`。现行空表及阳性对照见[§237](#237-未定入口与区域推断的复核)。
 - **A3（970 条反向审计与 `L6-v3-a3-errata`）**：[v3_task_a3_970_audit.tsv](../fixtures/v3_task_a3_970_audit.tsv) / [v3_task_a_audit.py](../tools/v3_task_a_audit.py) 检出 106 项缺陷（`34` critical `defect_wrong_symbol`、`10` `defect_overclaim_icf_or_vtable`、`15` `defect_formatting_or_sub`、`47` `defect_certainty_label`，并修复 `CONFLICTS.md:18` `0x52da20` 漂移）。保留冻结 v2 台账不变，由 [global_triage_v3.py](../tools/global_triage_v3.py) 通过 **`L6-v3-a3-errata`（34 条）**直接纠正全部 34 条二进制证伪项：`.dynsym #134` `0x4dc6d0`（`__cxa_thread_atexit_impl`）、颠倒回调 `0x436010`/`0x436020`、`0x537da0` `Cursor::read_line`、14 条 ZST `std::io::Empty`、2 条 `Cursor::is_read_vectored`、`0x9302a0` `libm::sqrtf`、`0x930b20`/`0x9492c0` `libc++abi`、`0x94b530`/`0x94b540` `libunwind::_Unwind_{SetGR,GetIP}`、3 条 `UnwindCursor` 虚表串读（`0x94bb60`/`0x94be40`/`0x94be50`）与 6 条 `reqwest/src/connect.rs` 虚表项。
 - **B1（`0x43c3c0` → `L6-v3-b1`，`real-missing: 3 → 2`）**：[v3_task_b1_43c3c0.tsv](../fixtures/v3_task_b1_43c3c0.tsv) / `v3_task_b1_43c3c0.py` 实证 `0x43c3c0`（175 B / 55 指令）为 `drop_in_place<std::io::error::Error>`（`na:other/drop-glue`，与 `0x45f160`/`0x4da5d0` `160/175 B` 同体、14/14 Linux 引用、0 游戏 ICF），启发式 `real-missing` 清零。
 - **B2–B6 源码修复蓝图**：[v3_gap_b2_effect_drawer.tsv](../fixtures/v3_gap_b2_effect_drawer.tsv)（`0x4eb2c0`，证实 `cross_platform_helpers.tsv:36` 为全表唯一误标）、[v3_gap_b3_signal_handler.tsv](../fixtures/v3_gap_b3_signal_handler.tsv)（`0x4b9490` Linux-only `SIGUSR1`/`SIGUSR2`）、[v3_gap_b4_crash_reporter.tsv](../fixtures/v3_gap_b4_crash_reporter.tsv)（`0x438220` 的启动条件及五份原件中的 `rustls` 字符串，单凭字符串无法确定目录查询实际使用的 TLS 后端）、[v3_gap_b5_game_server.tsv](../fixtures/v3_gap_b5_game_server.tsv)（`0x438830`/`0x4500c0`，新发现 `B5-04..B5-06` 三处差异含 `start` 遗漏清零 `cached_port`）与 [v3_gap_b6_backend_drop.tsv](../fixtures/v3_gap_b6_backend_drop.tsv)（`0x3b7dd0` 五端 `Drop` 与 LSDA 路径，0 `Drop` 于 client/server）。
@@ -6880,7 +6880,7 @@ python3 -O re/tools/check_status.py
 
 〔观测〕6,099 个起点落在 5,305 个 FDE，分 4,244 簇。M6 深查 2,059 条、外证覆盖 355 条，两组合计判非游戏 2,394 条、含已覆盖逻辑 19 条、含缺口 1 条。到 `b3ac5997`，样本的 `cls/sub/layer` 均未变。按 v3 重选时，A 组新增 142 条，原审计没有覆盖。样本之外的被调函数另行记账。
 
-〔未知〕M6 交付时有 3,685 条仅自动筛查。C 组 `region:gdext` 的 337 条中，61 条深查或有外证，4 条含游戏逻辑，余下 276 条待核。B 组 92 个跨类标记中有 16 个从 `na:other` 标向编译器胶水。后续[逐地址复核](#234-teamwork-跨类标记与相邻入口复核)统计了实际改类数。
+〔未知〕M6 交付时有 3,685 条仅自动筛查。C 组 `region:gdext` 的 337 条中，61 条深查或有外证，4 条含游戏逻辑，当时余下 276 条待核。后续先核 9 条（§234），再核 267 条（§237）。B 组 92 个跨类标记中有 16 个从 `na:other` 标向编译器胶水。后续[逐地址复核](#234-teamwork-跨类标记与相邻入口复核)统计了实际改类数。
 
 〔观测〕留出 414 条归入 225 簇。任一成员高风险则预测阳性，含游戏逻辑即实际阳性，包括已覆盖逻辑。TP 2、FN 1、FP 63、TN 159。只有 3 个实际阳性簇，不能外推全库漏检率。
 
@@ -7108,4 +7108,52 @@ cargo test --offline --test crash_report_truth --test panic_hook_truth
 # 只在启用 lo 的独立网络命名空间中，传入已导入的两个客户端目录
 "$P" re/tools/crash_startup_scene.py --check --client "$DEBUG_CLIENT"
 "$P" re/tools/crash_startup_scene.py --check --client "$PLAYER_CLIENT"
+```
+
+## 237. 未定入口与区域推断的复核
+
+### 237.1 样本与现行结论
+
+〔观测〕相对 `9129b1cb`，Linux 2.0.60 的 13,263 个起点集合不变。[389 条新记录](../fixtures/entry_review.tsv)来自两次历史筛选。v3 暂留的 121 项中，§234 已核两项 ASCII 比较，余下 119 项分为标准库特化 54 项、其他库或编译器生成的代码 65 项。[M6 投影](../fixtures/teamwork_coverage.tsv)另提供 C 组 270 条先前只按区域归类的记录。以下数字按起点计数。
+
+| 原范围 | 数量 | 本次依据 |
+|---|---:|---|
+| v3 命令行 | 3 | [错误格式化、颜色和别名](../tools/clap_calls.py) |
+| v3 网络区域 `0x52 / 0x53` | 31 | [两份原件的调用与生命周期](../tools/runtime_calls.py) |
+| `0x59 / 0x81` | 17 | [客户端、请求与调试格式](../tools/net_helpers.py)，各执行 9 个入口，余 8 项看调用、布局与符号 |
+| `0x67 / 0x6a` | 28 | [HTTP 扩展、线程状态和 URL 辅助](../tools/support_67.py) |
+| `0x6b` | 21 | [HTTP 头、缓冲和容器](../tools/headers_6b.py) |
+| `0x6d` | 17 | [读取、投递与释放](../tools/io_6d.py)，含 9 组独立编译对照 |
+| v3 余下两个 `0x67` 与 C 组 `region:third` | 2 + 3 | [标准库同体对照](../tools/library_writers.py) |
+| C 组 `region:gdext` | 267 | [Godot 接口、标准库和指令内切段](../tools/teamwork_gdext_catalog.py) |
+
+〔观测〕C 组 337 条 `region:gdext` 中，M6 已深查或获外证 61 条，§234 核了 9 条。本次 267 条中 210 条保留 Godot 归属，43 条转标准库，10 条转析构胶水。另 4 个起点 `0x890228 / 0x8a83e0 / 0x8a85f1 / 0x8a8d47` 在指令内部。263 个独立 FDE 中，228 个有 Intel Mac 具名方法佐证，35 个由 Linux 侧取证。表中 `mac_x64` 也会记录父入口或同族方法，不能直接数有地址的行当作独立的同名方法。
+
+〔逐位〕Linux 的 `0x6785a0 / 0x67fa00` 和 C 组 `cl_0558` 四条，与已核的 `0x47f520 / 0x8dc250` 及 rustc 1.96.0 的 `DefaultHasher` 标准库调用样本均有 471 字节全同，未屏蔽位移。同尺寸的 `0x4b8210 / 0x514b40` 被排除。〔推断〕接收者的完整类型名仍有歧义。C 组四条中的 `0x8a9f50` 已在上表 267 条内，另三条原属 `region:third`。
+
+### 237.2 三处旧勘误
+
+〔观测〕以下三条另在原生成器中修正。连同上表，共有 392 行发生变化，其中 180 行改了 `cls`，未增加 `implemented`。两份原件指 Linux 和 Intel Mac 2.0.60。Linux 的完整名称均保留为推断。
+
+- [v2 E3](../fixtures/v2_task_e13_short.tsv) 的 `0x670360` 曾因调用链下游字符串被归入 TLS 库。`0x670120` 构造两种 HTTP 扩展对象，64 字节的单项表 `0x971160` 和 80 字节的链表项表 `0x971138` 分别在槽 `+32` 放入 `0x670360` 与 `0x670270`。两处调用 `0x669d20`。Mac `0x2dec30` 名为 `ExtraEnvelope<HttpInfo>::set`。两端原指令按旧项、新项的顺序把同一份 `Extensions` 传给插入桩。负控拒绝同表的克隆槽和链表项的设置槽。
+- [v3 E](../fixtures/v3_task_e_ruststd.tsv) 的 `0x8600c0` 是 `Colorizer::print`。上层 `Error::print` 在 `0x436f17` 先调用 `with_content`，再于 `0x436f20` 经 `0x9bb8c8` 进入该方法。两端各跑 24 例，替换锁、流构造器和底层写入，核对两个输出流、三种颜色策略、直接或去色写入、成功或错误返回及锁计数。未写真实终端。
+- 同表 `0x8656b0` 原按下游相似度函数命名。实际先消费一次命令名，再从 `0x8657c1` 进入别名迭代器 `0x884a40`，两段分别对应 `Chain::try_fold` 和 `Map::try_fold`。原件测试还检查了严格大于 0.7 的分支。
+
+### 237.3 统计限制和复跑
+
+〔观测〕当前 `unknown = 0`，`implemented = 558`。仍有 4,682 条区域推断、621 条邻居传播，分母外 F2 仍有 874 条预分类。按 M6 的旧条件重选，6,099 条原样本中有 371 条的类别、子类或证据来源改变，A 组新增 165 个候选。重选只用于列出后续检查对象。
+
+〔观测〕A4 仅扫描未定和启发式判缺的起点。`9129b1cb` 的 19 条候选已在本轮复核，现行表为空。检查器仍模拟 `0x43c3c0` 的旧状态，从真实工具与夹具中找回该地址。合成样本把 Android 同址和 FDE 右端点明确放入目标集合，确保扫描器实际执行过滤。〔未知〕这些检查无法排除已归类的包装函数内部还有游戏逻辑。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -BO re/tools/entry_review.py --check --check-global
+"$P" -BO re/tools/test_entry_review.py
+"$P" -BO re/tools/v2_task_e13_short.py --check
+"$P" -BO re/tools/v3_task_e_ruststd.py --check
+"$P" -BO re/tools/v3_cross_ledger_scan.py --check
+"$P" -BO re/tools/check_evidence_ledgers.py --check --check-docs
+"$P" -BO re/tools/teamwork_review.py --check --list-new
+# 可选，RUSTC96 指向 Linux x86_64 的 rustc 1.96.0，SOURCES 为 Cargo 本地源码目录
+"$P" -BO re/tools/entry_review.py --check --check-global --rustc "$RUSTC96" --sources "$SOURCES"
 ```

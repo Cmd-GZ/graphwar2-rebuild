@@ -436,7 +436,7 @@ addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evi
 0x65ad40	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
 0x65f180	L6-v2-g46	v2_task_g46_preclass.tsv	na:other	dep:ring	—	entry	high	观测	true	true	-	clean	none	ok_verified	1-to-1 bijective macOS x86_64 norm-insn match inside ring band 0x640000..0x660000
 0x670110	L6-v2-e2	v2_task_e2_short.tsv	na:other	vtable-shim	—	entry	high	观测	true	true	-	medium	placeholder_symbol_labeled_high	defect_certainty_label	wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded
-0x670360	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:rustls	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
+0x670360	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:hyper-util	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
 0x670680	L6-v2-c23	v2_task_c23_parents.tsv	na:other	drop-glue	—	entry	partial	观测	true	true	-	info	partial_honest	ok_honest_bounded	honestly marked partial with wildcard in symbol
 0x6707f0	L6-v2-e13	v2_task_e13_short.tsv	na:other	dep:hyper	—	entry	family-bounded	观测	true	true	-	info	family_bounded_honest	ok_honest_bounded	honestly scoped as family-bounded
 0x670a90	L6-v2-g13	v2_task_g13_preclass.tsv	na:std-mono	spec-fmt	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol

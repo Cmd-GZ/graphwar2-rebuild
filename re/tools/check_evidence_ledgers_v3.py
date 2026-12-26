@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Set
 
 import global_triage_v3 as gtv3
 import teamwork_followup as m6
+import entry_review
 
 EXPECTED_V3_IN_DENOM = gtv3.EXPECTED_V3_NEW_COUNT          # 1632
 EXPECTED_V3_A3_ERRATA = gtv3.EXPECTED_V3_ERRATA_COUNT      # 34
@@ -144,6 +145,44 @@ def validate_v3_ledgers(
     for addr, exp in followups.items():
         if any(gt_by_addr.get(addr, {}).get(k) != v for k, v in exp.items()):
             errors.append(f"M6 ledger mismatch at {addr:#x}")
+
+    # The second projection covers the screened C Godot remainder, three more
+    # regional entries, and all v3 unknowns that did not already have an M6 review.
+    # Keep the historical 121 intact, and bind promotions to their original sample.
+    reviewed = {}
+    try:
+        reviewed = entry_review.classify((fixtures_dir / entry_review.TSV).read_bytes())
+    except (OSError, ValueError) as exc:
+        errors.append(f"Review projection rejected: {exc}")
+    prefix = entry_review.PREFIX
+    if {a for a, r in gt_by_addr.items() if r["layer"].startswith(prefix)} != set(reviewed):
+        errors.append("Review projection address set differs from global_triage.tsv")
+    if reviewed.keys() & (followups.keys() | expected.keys()):
+        errors.append("Review projection overlaps M6 or a v3 verdict")
+    for addr, exp in reviewed.items():
+        if any(gt_by_addr.get(addr, {}).get(k) != v for k, v in exp.items()):
+            errors.append(f"Review ledger mismatch at {addr:#x}")
+        cohort = exp["layer"].removeprefix(prefix)
+        original = must_stay_unknown.get(addr, "").split(":")[0]
+        if entry_review.OLD[cohort][0] == "unknown":
+            parent = "v3_task_e_clap_regex.tsv" if cohort == "clap" else "v3_task_e_net.tsv"
+            if original != parent:
+                errors.append(f"Review promotion at {addr:#x} is outside {parent}")
+            promoted.add(addr)
+        elif original:
+            errors.append(f"Unexpected M6 C overlap with v3 unknown at {addr:#x}")
+    if reviewed and idx is not None:
+        _, review_rows = cel.read_tsv_rows(fixtures_dir / entry_review.TSV)
+        for _, r in review_rows:
+            cel._check_text_fde_start(entry_review.TSV, int(r["fde_start"], 16), idx, errors,
+                                      fde_end_str=r["fde_end"])
+            a, start, end = (int(r[k], 16) for k in ("addr", "fde_start", "fde_end"))
+            size = hex(end - start) if a == start else "—"
+            if gt_by_addr.get(a, {}).get("size_fde") != size:
+                errors.append(f"Review FDE size mismatch at {a:#x}")
+    if reviewed and promoted != must_stay_unknown.keys():
+        errors.append("Review and M6 must partition all v3 unknowns")
+    followups.update(reviewed)
     for addr, key in must_stay_unknown.items():
         gt_row = gt_by_addr.get(addr, {})
         if addr in followups and addr in promoted and all(gt_row.get(k) == v for k, v in followups[addr].items()):
