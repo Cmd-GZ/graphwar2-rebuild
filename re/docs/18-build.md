@@ -140,6 +140,10 @@ cargo test --offline --features gdext-bindings
 cargo build --release --offline
 ```
 
+本地 `cargo test` 默认使用 `line-tables-only`，每个集成测试仍保留回溯需要的文件名和行号。要在调试器里检查局部变量和类型，可为那一条测试命令加 `CARGO_PROFILE_TEST_DEBUG=2`。开发库的完整 DWARF 仍用 `cargo build --offline -p gw2-rebuild --features gdext-bindings` 生成。公开 CI 单独设置 `CARGO_PROFILE_TEST_DEBUG=0`。
+
+清理前先停下使用同一目标目录的构建与测试。用生成缓存的 Cargo 版本执行 `cargo clean --offline --profile dev -p gw2-re -p gw2-rebuild --dry-run` 预览，确认后去掉 `--dry-run`。这会清掉两个包共用的 `debug/` 下的开发、测试及示例产物，保留第三方依赖和 `release/`。切换过 Cargo 版本时，另一个版本的目录布局可能仍有残留。重新运行客户端自测前要按 §3 重建开发库和 `serve_match`。
+
 > 勿将临时产物写入 `/tmp`：沙箱内 `/tmp` 为逐命令独立的 tmpfs，跨命令会消失；临时产物统一放 `.agent-work/`。
 
 ### 1.2 入口契约与 C ABI 探针
