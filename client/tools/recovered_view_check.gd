@@ -227,7 +227,7 @@ func _check_ad_container() -> void:
 			% bare.custom_minimum_size)
 	await _drop(bare)
 
-	# ② 用**我们注册的** GraphwarRootNode 建骨架（只有父子控件，没有平台脚本）。
+	# ② 先验模拟树的桌面脚本，再显式卸载它，保留只有父子控件的反例。
 	var rn: Node = GraphwarRootNode.new()
 	rn.name = "GraphwarRootNode"
 	root.add_child(rn)
@@ -239,6 +239,11 @@ func _check_ad_container() -> void:
 	ok(ad != null and ad.get_class() == "Control", "D②：Ad_holder 是 Control")
 	ok(ad_switch is GraphwarAdSwitch and ad_switch.has_method("are_ads_enabled"),
 		"D②：开关 getter 属于 GraphwarAdSwitch 子节点")
+	ok(ad != null and _has_member(ad, "ad_loaded") and _has_member(ad, "ad_size")
+		and ad.has_method("create_ad_view") and ad.has_method("destroy_ad_view"),
+		"D②：桌面脚本提供广告信号、尺寸和切屏用的两个方法")
+	if ad != null:
+		ad.set_script(null)
 	ok(ad != null and not _has_member(ad, "ad_loaded"),
 		"D②：它**没有** `ad_loaded` 信号 —— 这正是 `AdContainer.gd` 第 8 行要的")
 	ok(ad != null and not _has_member(ad, "ad_size"),

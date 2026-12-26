@@ -7554,3 +7554,61 @@ for opt in -B -BO; do
   "$P" "$opt" re/tools/setup_visibility_oracle.py --check
 done
 ```
+
+## 249. 屏幕表与战役选关弹窗
+
+### 249.1 收集和切换
+
+〔观测〕[屏幕探针](../tools/screen_lifetime.py)从 Linux 原版 `0x3a3b2f` 的父节点查找成功处运行到 `0x3a3d87`。`ScreensControl` 用 `Control` 取出。`0x3a3b6b` 仅枚举直接、非内部子节点。`0x3a3c34` 检查克隆的 `Node`，`0x3a3c5c → 0x447ab0` 尝试转成 `CanvasItem`。成功时从原节点取名，`0x3a3d2a` 插入表后才在 `0x3a3d4d` 释放 `StringName`。macOS 双架构的[具名调用](../tools/campaign_names.py)区分了 `Gd<CanvasItem>` 和 `Gd<Control>` 两种值类型的表。
+
+〔观测〕重用同一张表不会先清空，重复的名字保留最后一个可转换的节点。回收的 15 个子场景根都是 `Control`。合成样本中 `MainMenu` 的最后一个同名节点为 `Node2D`，原版选 #27，`994e50ea` 对照库选前一个 `Control` #26。随后仅传两个子节点，表长分别为 7、1。最后传空数组，表长分别为 7、0。
+
+〔观测〕`0x3af700` 按键显示弹窗，`0x3af850` 按哈希槽顺序切屏。广告容器存在时，离开可见的 `PlayScreen` 在 `0x3afa1e` 延后调用 `create_ad_view`，进入隐藏的 `PlayScreen` 在 `0x3afad5` 延后调用 `destroy_ad_view`。两路都先释放返回值再设可见性。确认购买 `0x3aff82` 也直接延后调用后者。旧库额外查询方法是否存在，合成缺方法样本因此少派发。桌面占位脚本和回收的脚本均有这两种方法。
+
+〔观测〕两组哈希种子覆盖 10 次收集、150 次弹窗和 420 次切屏。修订玩家库的表内容和所测事件顺序与原版一致。模拟了 Godot 子数组、类型归属、名称和调用返回，未观测真实广告或购买服务。
+
+### 249.2 先填充再显示
+
+〔观测〕[分发探针](../tools/campaign_dispatch.py)从原版 `0x3b0830` 和玩家库 `GraphwarRootNode::process_button_pressed` 进入。`0x3b0dc7..0x3b0dd5` 将完整命令存入根对象，`0x3b0dfd` 查 `JoinLevelPopUp`，命中才在 `0x3b0ec6` 查关卡。`0x3b34cc` 起再查一次弹窗，命中则在 `0x3b35b5` 显示。空表省去散列。`level_99` 命中弹窗但查不到关卡时仍显示弹窗，未改标题、说明或模式。
+
+〔观测〕21 个实际键和 7 个异常键分别配三种屏幕表、两种关卡表，共 168 组。两端都查弹窗 224 次、查关卡 56 次、显示 56 次。另 6 组在两次查询间换表，仅第二次命中新表的 2 组显示。比较了命令分配、上一键释放、根字段内容及控件操作。复原端仍通过 `RootControlState` 传递命令状态，核对只覆盖查表、显示和返回时的根字段，未证明其间每条指令的存放位置相同。
+
+〔观测〕[填充探针](../tools/campaign_join.py)比较原版命令分支和玩家库对应方法。两端用真实关卡表，替代 Godot 控件和贴图边界。标题、说明、坐标轴、函数、轮次、时间各转换和查找一次。逐个移除控件，原版在 `src/graphwar_root_node.rs` 的 824、827、830、835、840、845 行进入 `unwrap_failed`。玩家库在同一查找处停止，未比较展开后的行为或源码行号。每个图标从取引用、设图到解引用，加载器的只读借用计数始终为 1。
+
+| 条件 | 时间按钮操作 |
+|---|---|
+| 有回合上限 | `0x3b2974` 构造空值，`0x3b299a` 动态调用 `set_button_icon`，`0x3b29a7 / 0x3b29b5` 依次释放结果和参数，再写十进制文字 |
+| 无上限，贴图存在 | `0x3b304b` 设置图标，`0x3b306e` 写空串 |
+| 无上限，贴图缺失 | 不设图标，也不写文字 |
+
+〔观测〕每关各跑资源齐全、四种单表为空共 105 组，另 84 组用非空表排除目标模式。修订库和原版在所测事件上一致。`9318416c` 对照库在缺时间图的 10 关多写一次空串。缺图时依次预览 1 和 0，再恢复贴图预览 0，原版文字操作为写 `5`、不写、写空串。另将动态清图改成类型化 `None` 的对照构建不能通过事件检查。〔未知〕常规安装中会否出现缺图、缺控件或中途换表。
+
+按 §246 构建 Linux 玩家库。`screen_lifetime.py` 可加 `--previous` 指定旧屏幕实现。`campaign_join.py` 的旧对照绑定固定镜像指纹，未重建的同提交库未必相同。
+
+```bash
+P=.reference/venv/bin/python
+SO="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+for opt in -B -BO; do
+  "$P" "$opt" re/tools/campaign_names.py --check
+  for t in screen_lifetime campaign_join campaign_dispatch; do
+    "$P" "$opt" "re/tools/$t.py" --check --player "$SO"
+  done
+done
+```
+
+## 250. 生命管理器三张表的计数归属
+
+〔观测〕同一段 `GraphwarLifeManager` 初始化代码，在 `f29ee73e` 的 Linux 优化玩家库有三条各加 1 的写入，修改屏幕代码后编译的对照库为一条加 2、一条加 1。按写入地址逐条编号，`p1_mid` 服务器第 75、76 项会分别误报为第 0、1 张表。原版三个写入点为 `0x523e3e / 0x523e98 / 0x52400d`，位于 `0x523de0` 的 `Rc::new_cyclic_in`。
+
+〔逐位〕[离线检查](../tools/hashmap_order_life.py)在同一组人工线程初值下执行三个构造函数实例。直接读取 `Rc` 分配起点加 `0x28` 指向的 `Arc` 中 `+0x38 / +0x68` 和 `Rc+0x50` 三处，每处比较 16 字节。初值为 `0x1234` 时，存活、死亡时刻、延迟死亡依次得到 `0x1234 / 0x1235 / 0x1236`，线程计数变成 `0x1237`。初值 0、`u64::MAX-1`、`u64::MAX` 三组也逐字节相同。线程本地存储和分配器由探针提供，事件队列只传递一个句柄。
+
+〔观测〕[玩家库编号](../tools/hashmap_order_analysis.py)在每个函数内按静态地址累加各写入点的增量，再加单条指令内部序号。测试覆盖 `1+1+1`、`1+2`、`2+1`、`3`。将 `2+1` 两次写入的执行顺序颠倒仍得到 `2,0,1`，不会按到达顺序重新编号。该规则用于已有构造路径。〔未知〕若其他编译器把初始化改写成互斥的代码块，需按实测字段复核站点映射。没有改动原版顺序或场景真值。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -BO re/tools/hashmap_order_life.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+PYTHONPATH=re/tools "$P" -BO -m unittest test_hashmap_order_scene
+"$P" -B re/tools/hashmap_order_scene.py --client "$PLAYER_CLIENT" --strict-main --all --check
+```
+
+可重复传 `--player` 对比不同构建。最后一项在只有回环接口的网络命名空间运行，`PLAYER_CLIENT` 为独立的玩家版项目目录。

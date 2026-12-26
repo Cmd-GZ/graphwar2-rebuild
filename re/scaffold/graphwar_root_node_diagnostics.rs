@@ -342,10 +342,6 @@ impl GraphwarRootNode {
         self.with_diag(|d| d.wiring.is_some())
     }
 
-    fn diag_clear_screen_order(&self) {
-        self.with_diag_mut(|d| d.screen_order.clear());
-    }
-
     fn diag_push_screen_order(&self, name: String) {
         self.with_diag_mut(|d| d.screen_order.push(name));
     }
@@ -536,7 +532,7 @@ impl GraphwarRootNode {
                     d.setup_screen = Some(node.clone());
                     d.screen_order.push(screen_name.clone());
                 });
-                self.screens.insert(screen_name, node.upcast::<Control>());
+                self.screens.insert(screen_name, node.upcast::<CanvasItem>());
                 continue;
             }
             if screen == Screen::PlayScreen {
@@ -546,15 +542,20 @@ impl GraphwarRootNode {
                 self.build_game_screen(&mut node);
                 screens_control.add_child(&node.clone().upcast::<Node>());
                 self.diag_push_screen_order(screen_name.clone());
-                self.screens.insert(screen_name, node);
+                self.screens.insert(screen_name, node.upcast::<CanvasItem>());
                 continue;
             }
-            let mut node = Control::new_alloc();
+            let mut node = if screen == Screen::JoinLevelPopUp {
+                load::<godot::classes::PackedScene>("res://join_level_pop_up.tscn")
+                    .instantiate_as::<Control>()
+            } else {
+                Control::new_alloc()
+            };
             node.set_name(&StringName::from(screen.name()));
             node.set_visible(false);
             screens_control.add_child(&node.clone().upcast::<Node>());
             self.diag_push_screen_order(screen_name.clone());
-            self.screens.insert(screen_name, node);
+            self.screens.insert(screen_name, node.upcast::<CanvasItem>());
         }
         self.base_mut()
             .add_child(&screens_control.upcast::<Node>());
@@ -566,6 +567,7 @@ impl GraphwarRootNode {
 
         let mut holder = Control::new_alloc();
         holder.set_name(&StringName::from(HOLDER_NAMES[2]));
+        holder.set_script(&load::<godot::classes::Script>("res://Ad_holder.gd"));
         let mut switch = GraphwarAdSwitch::new_alloc();
         switch.set_name(&StringName::from(AD_HOLDER_CLASS));
         holder.add_child(&switch.clone().upcast::<Node>());
@@ -1196,7 +1198,7 @@ impl GraphwarRootNode {
     fn populate_join_level_popup(&mut self, level_key: GString) -> bool {
         self.ensure_scene_graph();
         populate_join_level_popup_nodes(
-            &self.screens,
+            &mut self.screens,
             &self.texture_loader,
             &self.level_manager,
             &level_key.to_string(),

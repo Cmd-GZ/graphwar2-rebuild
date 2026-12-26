@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from hashmap_order_analysis import expand_canonical, release_site_ordinals
 from hashmap_order_scene import (
     LEDGER,
     ORIG_FN_NAMES,
@@ -1099,6 +1100,52 @@ class HashMapOrderTests(unittest.TestCase):
             self.assertEqual(truth.read_bytes(), orig_bytes)
 
     # ------------------------------------------------------------------ Existing static & fixture tests
+    def test_release_partial_coalescing_preserves_field_ordinals(self):
+        expected = [
+            "GraphwarLifeManager::new#0(alive)",
+            "GraphwarLifeManager::new#1(death_tick)",
+            "GraphwarLifeManager::new#2(pending_deaths)",
+        ]
+
+        def tags(writes, order):
+            # Interleave a second constructor and give the scanner unsorted sites.
+            sites = [dict(fn=1, addr=10 + i, delta=d) for i, d in enumerate(writes)]
+            sites.append(dict(fn=2, addr=3, delta=2))
+            ranks = release_site_ordinals(sites[::-1])
+            self.assertEqual(ranks[3], 0)
+            events = []
+            ordinal = 74
+            for i in order:
+                events.append(dict(
+                    ordinal=ordinal, delta=writes[i], site_rank=ranks[10 + i], release=True,
+                    label="<GraphwarLifeManager>::new", phase="m1",
+                ))
+                ordinal += writes[i]
+            expanded = expand_canonical("rebuild", events)
+            self.assertEqual([e[0] for e in expanded], [74, 75, 76])
+            return [e[1] for e in expanded]
+
+        for writes in ((1, 1, 1), (2, 1), (1, 2), (3,)):
+            with self.subTest(writes=writes):
+                self.assertEqual(tags(writes, range(len(writes))), expected)
+        self.assertEqual(tags((2, 1), [1, 0]), [expected[2], expected[0], expected[1]])
+        bad = dict(fn=1, addr=10, delta=1)
+        with self.assertRaisesRegex(ValueError, "duplicate k0"):
+            release_site_ordinals([bad, bad])
+        for delta in (0, -1, 1.5, True):
+            with self.assertRaisesRegex(ValueError, "invalid k0"):
+                release_site_ordinals([{**bad, "delta": delta}])
+
+    def test_unmapped_release_write_is_not_the_first_map(self):
+        trace = dict(
+            map_inits=[dict(seq=1, tid=10, role="server#1", phase="m1", k0="100", delta=2,
+                            site=0x123, fn=0x100, release=True)],
+            lifecycle=[],
+            entropy=[dict(kind="hash16", tid=10, k0="100", k1="200")],
+        )
+        with self.assertRaisesRegex(ValueError, "unknown k0 write"):
+            annotate_and_verify("rebuild", trace, [], [])
+
     def test_canonical_reb_release_mapping_and_bounds(self):
         def rel_ev(label: str, *, delta: int = 1, rank: int = 0, ev: str | None = None, resub: bool = False) -> dict:
             return dict(

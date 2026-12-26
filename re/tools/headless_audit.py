@@ -17,7 +17,7 @@ T37（`docs/06-verification.md` (6-85)）点名 `client/tools/*_check.gd` 这批
   * `C`——期望值是**我方插桩计数/接口形状/冻结字面常量**（能防回归，但不是复原证据）；
   * `G`——期望值有**外部出处**（反汇编地址/冻结语料/真帧像素/已入库 `fixtures/`）。
 
-## 三档 + 子码（`fixtures/headless_assertion_audit.tsv` 的 `tier` / `sub` 两列）
+## 三档 + 子码（`re/fixtures/headless_assertion_audit.tsv` 的 `tier` / `sub` 两列）
 
 | tier | sub | 判据（`classify()` 实现，可复算） |
 |---|---|---|
@@ -30,7 +30,7 @@ T37（`docs/06-verification.md` (6-85)）点名 `client/tools/*_check.gd` 这批
 | `C` | `C1-shape` | 接口形状：`class_exists` / `is_class` / `is Sprite2D` / `!= null` / `get_method_list` / `get_property_list` / `has_node` / `is_connected` / `src.contains(...)` / `FileAccess.file_exists` … |
 | `C` | `C2-probe` | **我方插桩观测**：`int(x.call("...count")) == N`、`bool(x.call("gate_..."))`、`is_instance_valid(...)`、`arr.size() == N` —— 证"逻辑跑了/接上了"，**不含算法数值语义** |
 | `C` | `C3-frozen` | 期望是**冻结字面常量**（`Vector2(250.0,150.0)`、`== 0.9`、`== 4`）且没有外部出处 —— **能防回归，不是复原证据**（`AGENTS.md` §0.2） |
-| `G` | `G1-addr` | 断言（或其上下文）带反汇编 vaddr（`0x[0-9a-f]{5,}`）且期望是字面量 |
+| `G` | `G1-addr` | 消息或相邻注释带目标 ELF 已知区段内的 vaddr 候选。G1/G2 仅提示出处，语义仍须人工复核 |
 | `G` | `G2-corpus` | 带「冻结语料 / 真帧 / 真机 / 逐位 / unicorn / `fixtures/` / `bit_exact_*` / `path.tsv` / `eval.tsv` / `protocol.jsonl`」出处 |
 | `?` | — | 机械判据都没命中 ⇒ **人工裁定**，结果写进 `OVERRIDES`（本文件内，逐条带理由） |
 
@@ -46,10 +46,10 @@ T37（`docs/06-verification.md` (6-85)）点名 `client/tools/*_check.gd` 这批
 ## 复跑
 
 ```bash
-python3 tools/headless_audit.py                  # 统计 + 写 fixtures/headless_assertion_audit.tsv
-python3 tools/headless_audit.py --self-test      # 正对照 3 条 + 反面对照 3 条，必须全过
-python3 tools/headless_audit.py --list M         # 只列 M 档（逐条 文件:行 + 子码 + 理由）
-python3 tools/headless_audit.py --list G --file entity_drawer_check
+python3 re/tools/headless_audit.py                  # 统计 + 写 re/fixtures/headless_assertion_audit.tsv
+python3 re/tools/headless_audit.py --self-test      # 正对照与反面对照，必须全过
+python3 re/tools/headless_audit.py --list M         # 只列 M 档（逐条 文件:行 + 子码 + 理由）
+python3 re/tools/headless_audit.py --list G --file entity_drawer_check
 ```
 
 ## 正对照（`--self-test`，不过就不许用这个工具）
@@ -86,7 +86,7 @@ REPO = os.path.dirname(HERE)
 REPO_ROOT = os.path.dirname(REPO)
 TOOLS = os.environ.get("GW2_AUDIT_TOOLS") or os.path.join(REPO_ROOT, "client", "tools")
 #: 想审计**历史版本**（例如修复前的 `238cc1c`）就把这 14 份脚本 checkout 到别的目录，再
-#: `GW2_AUDIT_TOOLS=/path/to/those/gd python3 tools/headless_audit.py`。
+#: `GW2_AUDIT_TOOLS=/path/to/those/gd python3 re/tools/headless_audit.py`。
 #: 本轮修复前的读数就是这么量的：`git show 238cc1c:client/tools/<f>.gd` 写进临时目录。
 
 #: 14 个 headless 验收脚本（`docs/06-verification.md` (6-93.8) 的 for 循环就是这张表）
@@ -114,7 +114,23 @@ G_MARKERS = [
     "fixtures/", "bit_exact", "path.tsv", "eval.tsv", "protocol.jsonl", "真帧", "真机",
     "逐位", "冻结语料", "unicorn", "反汇编", "objdump",
 ]
-ADDR_RE = re.compile(r"0x[0-9a-fA-F]{5,}")
+ADDR_RE = re.compile(r"(?<![a-zA-Z0-9_])0x[0-9a-fA-F]{5,}(?![0-9a-zA-Z_])")
+# Linux 2.0.60 libgraphwarrust.so, readelf -WS (address, size). No binary needed for --check.
+ADDRESS_RANGES = (
+    (0x19C000, 0x113C0C),  # .rodata
+    (0x37B940, 0x5D3244),  # .text
+    (0x9500B0, 0x06A160),  # .data.rel.ro
+    (0x9BA548, 0x005620),  # .got
+)
+
+
+def _has_vaddr(text: str) -> bool:
+    for token in ADDR_RE.findall(text):
+        addr = int(token, 16)
+        if any(start <= addr < start + size for start, size in ADDRESS_RANGES):
+            return True
+    return False
+
 
 C_SHAPE = [
     r"ClassDB\.class_exists", r"\.is_class\(", r"\.get_class\(", r"\bis Control\b",
@@ -311,7 +327,10 @@ def _taint_map(src: str, script: str) -> dict[str, str]:
 def parse_script(name: str) -> list[Site]:
     path = os.path.join(TOOLS, name + ".gd")
     with open(path, encoding="utf-8") as fh:
-        src = fh.read()
+        return _parse_sites(name, fh.read())
+
+
+def _parse_sites(name: str, src: str) -> list[Site]:
     lines = src.split("\n")
     starts = [0]
     for ln in lines:
@@ -346,9 +365,12 @@ def parse_script(name: str) -> list[Site]:
             else:
                 break
         # 断言自身可能跨行，把语句尾部的行内注释也带上
-        tail = lines[line_of(end - 1) - 1] if end - 1 < len(src) else ""
+        tail_end = src.find("\n", end)
+        tail = src[end:tail_end if tail_end >= 0 else None].strip()
+        if not tail.startswith("#"):
+            tail = ""
         sites.append(Site(name, ln, cond, src[m.start():end],
-                          " ".join(reversed(ctx)) + " " + tail.strip()))
+                          " ".join(reversed(ctx)) + " " + tail))
     return sites
 
 
@@ -541,10 +563,11 @@ def classify(site: Site, taint: dict[str, str]) -> tuple[str, str, str]:
         return next(v for v in verdicts if v[0] == "M")
 
     # ---------------- G ----------------
-    if ADDR_RE.search(blob):
-        return "G", "G1-addr", "带反汇编 vaddr 出处（且期望是已声明真值）"
-    if any(k in blob for k in G_MARKERS):
-        return "G", "G2-corpus", "带冻结语料/真帧/真机/逐位出处"
+    provenance = site.msg + " " + site.context
+    if _has_vaddr(provenance):
+        return "G", "G1-addr", "消息或注释含原版 vaddr 候选，需核对引用语义"
+    if any(k in provenance for k in G_MARKERS):
+        return "G", "G2-corpus", "消息或注释含外部证据标记，需核对引用语义"
 
     # ---------------- C ----------------
     for pat in C_SHAPE:
@@ -679,6 +702,19 @@ def self_test() -> int:
         print(f"[self-test] {'ok  ' if okk else 'FAIL'} 正对照④ 实例 A 历史形状"
               f"`{hist_cond[:40]}` → 判 {th}/{subh}（应 M）")
 
+    # Pass through the parser too: the end of the condition must not leak into context.
+    sample = (
+        'ok(value == 0x4b0000, "value")\n'
+        'ok(value == 3,\n   "value")  # 0x4b0000\n'
+        'ok(path == "fixtures/path.tsv", "value")\n'
+        '# 0x4b0000\nok(value == 3, "value")\n'
+        'ok(value == 3, "value")  # 0x4b0000'
+    )
+    tiers = [classify(site, {})[0] for site in _parse_sites("x", sample)]
+    okk = tiers == ["C", "G", "C", "G", "G"]
+    bad += int(not okk)
+    print(f"[self-test] {'ok  ' if okk else 'FAIL'} 条件与注释分离 {tiers}")
+
     # 反面对照：篡改形状，判据必须跟着变
     for i, (site, want, why) in enumerate([
         (Site("x", 1, 'kids[0].position.is_equal_approx(want["position"])',
@@ -689,6 +725,16 @@ def self_test() -> int:
          "M", "反面对照② 往返形状"),
         (Site("x", 1, 'ClassDB.class_exists("Foo")', 'ok(ClassDB.class_exists("Foo"), "类")'),
          "C", "反面对照③ 契约形状"),
+        (Site("x", 1, "id == 0x80000000", 'ok(id == 0x80000000, "0xffffffff")'),
+         "C", "玩家编号不作地址"),
+        (Site("x", 1, "color == 0x00687d", 'ok(color == 0x00687d, "颜色 0x00687d")'),
+         "C", "区段外的颜色不作地址"),
+        (Site("x", 1, "value == 0x4b0000", 'ok(value == 0x4b0000, "值")'),
+         "C", "仅条件里含区段内数字"),
+        (Site("x", 1, "value == 3", 'ok(value == 3, "值")', "# original 0x4b0000"),
+         "G", "行末注释有区段内地址"),
+        (Site("x", 1, "value == 3", 'ok(value == 3, "0x94eb84, 0x4b0000_suffix")'),
+         "C", "区段尾开区间与标识符边界"),
     ], 1):
         t, _, _ = classify(site, {"want": "live"})
         okk = t == want
@@ -710,14 +756,14 @@ def render_tsv(sites: list[Site]) -> str:
     with io.StringIO(newline="") as fh:
         w = csv.writer(fh, delimiter="\t", lineterminator="\n")
         fh.write(
-            "# fixtures/headless_assertion_audit.tsv —— `client/tools/*_check.gd` 逐条断言的**期望值来源**审计\n"
-            "# 生成：`python3 tools/headless_audit.py --out fixtures/headless_assertion_audit.tsv`\n"
-            "# 判据写在 `tools/headless_audit.py` 头部（可复算）；正/反面对照：`--self-test`\n"
+            "# re/fixtures/headless_assertion_audit.tsv —— `client/tools/*_check.gd` 逐条断言的**期望值来源**审计\n"
+            "# 生成：`python3 re/tools/headless_audit.py --out re/fixtures/headless_assertion_audit.tsv`\n"
+            "# 判据写在 `re/tools/headless_audit.py` 头部（可复算）；正/反面对照：`--self-test`\n"
             f"# 本表 {len(sites)} 行 = {len({s.script for s in sites})} 个脚本里 `ok(...)` 的**静态调用点**（运行期 passed 数更多，因为有循环）。\n"
-            f"# 分布：M-镜像 {n['M']} / C-契约 {n['C']} / G-真值 {n['G']} / ?-未定 {n['?']}\n"
+            f"# 分布：M-镜像 {n['M']} / C-契约 {n['C']} / G-出处线索 {n['G']} / ?-未定 {n['?']}\n"
             "# tier  M=期望值由被测代码同一套算术算出（改错不会红）\n"
             "#       C=契约/接线/插桩计数/冻结字面常量（能防回归，不是复原证据）\n"
-            "#       G=期望值有外部出处（反汇编 vaddr / 冻结语料 / 真帧像素 / 已入库 fixtures）\n"
+            "#       G=外部出处候选（反汇编 vaddr / 冻结语料 / 真帧像素 / 已入库 fixtures），语义须另核\n"
             "# sub   见工具头部 R1..R6 / C1..C6 / G1..G2 的判据表\n"
             "# kept  这条 M 是否**允许保留**（纯接线，注释里要写'契约断言，不含语义'）\n"
             "# fix   本轮对这一条的修法（只对 M 档填）\n"

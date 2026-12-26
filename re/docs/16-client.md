@@ -38,6 +38,8 @@
 
 8 个控件：`LevelTitleLabel`（`Level N`）、`LevelDescriptionEdit`（只读）、4 个模式图标按钮（Axis·Function·Turn·`TimeModeButton`，注意 GameSetup 同控件名为 `TurnTimeButton`）、`Cancel` + `Start`（未按下验证，推断）。快照 `campaign_after_level0`（观测）。
 
+〔观测〕选关时先保存整个命令。弹窗存在但关卡键无效时，保留控件内容并照常显示。有回合上限时先清图再写数字，无上限且能找到时间图标时才清文字。缺少预期控件会进入 `unwrap_failed`。合成缺图和错键样本见[选关分发](06-verification.md#2492-先填充再显示)。
+
 #### 2.1.4 LanLobby（联机大厅：Local / Global）
 
 `ShowGlobalButton` 按下后 `GraphwarLanVBox` 出现 5 条公网房间（`US Room 1/3/4`、`EU Room 1/2`），确认其为本地/公网列表开关；房间条目为 `res://game_room_entry.tscn`（`RoomName`/`PlayerCount`/4 模式图标/`Join`）。公网房间列表来自 broker 通道（见 `docs/09-network.md`）；表头比例为 `1:0.1:1`（§7）。（观测）
@@ -256,6 +258,8 @@
 `get_node` 取 `"ScreensControl"`（`0x1bd935`）、`"IAP_holder"`（`0x1bd943`）、`"Ad_holder"`（`0x1bd94d`），并 `upcast_ref` 至 `GraphwarButton`/`GraphwarFunctionInput`/`GraphwarAdSwitch`；连接权限、内购及事件信号并写入 `+0x1638`/`+0x1668`/`+0x16c8`（`0x9bb030` 槽名未定，信号连接为强推断）。
 
 ### 15.5 `0x3af850` 广告可见性闸门与 `0x3af700` `show_pop_up`（观测）
+
+〔观测〕屏幕表保存 `Gd<CanvasItem>`。从 `Control` 父节点收集时跳过普通 `Node`，同名的后一个可绘制节点替换先前的值。再次收集保留未覆盖的项。15 个原场景根均为 `Control`，混合类型和重复收集的反例见[屏幕表复核](06-verification.md#2491-收集和切换)。
 
 〔观测〕`[rdi+0x18]` 是屏表长度，空表时返回。先检查名字长度，再通过 `0x9baa10` 调 `bcmp`。`background` 与 `PlayScreen` 有专门分支。进入原先不可见的 `PlayScreen` 时延后调用 `destroy_ad_view`，离开可见的 `PlayScreen` 时延后调用 `create_ad_view`。两个分支都检查第 4 个参数是否带有 `Ad_holder`，随后通过 `0x9ba978` 更新可见性。确认购买时另有 `0x3aff82` 延后调用 `destroy_ad_view`。`0x3af700` 只显示指定弹窗，保留底层屏。两条路径共用屏名哈希表，切屏按实占桶遍历，弹窗直接查键。原版三端机器码试验见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表)。另见[公开方法与平台回调](06-verification.md#96-公开方法与平台回调)。
 
@@ -1499,6 +1503,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：断言中的期望值不能由被测实现的同一套算术算出 —— 反面案例：`expect_sprite()` 曾把 `src/entity_drawer.rs::sprite_transform` 的算式逐字重写，导致 `scale.x` 漏 `k` 的缺陷长期通过检查（见 `docs/06-verification.md`）。最低门槛：把实现改错时，断言必须失败。
 - **证据**：`fixtures/headless_assertion_audit.tsv`（每行 = 一条断言的 `script/line/tier/sub/kept/reason/condition/message`）；`python3 re/tools/headless_audit.py`（出表）/ `--list M`（只看镜像档）/ `--self-test`（含类注册与画面翻转对照）/ `--check`（只读逐行核对，检查未分类项和未经审定的镜像断言）。
 - **范围**。静态工具仅分析 `SCRIPTS` 列出的 14 份脚本，按 `ok(...)` 调用点计数。画面翻转的固定缩放属于回归断言。三个保留项分别检查标签布局写入和两次批边界差分。全套运行另含其他 `*_check.gd`、`*_probe.gd` 和 `selftest.gd`，不从静态表推算运行时通过数。
+- **复核〔观测〕** 本次重算 1,491 处，其中 M 3、C 1,385、G 103。G 只提示外部出处，需另查对应原版行为。G1 只在断言消息或相邻注释中找 Linux 2.0.60 的 `.rodata`、`.text`、`.data.rel.ro`、`.got` 地址候选，见 `readelf -WS .reference/game/libgraphwarrust.so`。玩家编号 `0x80000000`、`0xffffffff` 和颜色 `0x00687d` 均不作地址。桌面模拟树先核对广告脚本的信号、尺寸与切屏方法，再显式卸载脚本重现缺成员的反例，见 `recovered_view_check.gd`。
 - **档位**：观测（审计表）/ 自定（三档判据是我方标准）。
 
 ## 屏幕上精灵四边形的边长（px）—— 只看两个可观测的量

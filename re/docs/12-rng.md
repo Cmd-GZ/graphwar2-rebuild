@@ -67,6 +67,8 @@
 3. **上游依赖与编译器差异**：计入 `dlopen` `.init_array` 阶段的 `ClassIdCache::new`（2 张表，原版 FDE `0x8bbf90`）后，原版 `gdext`（`477501f`）在主线程启动期构造 32 张内部表，复原端 `gdext 0.5.5` 在 release `player-build` 为 27 张（恒定 `−5` 偏移，不影响服务端/搜索线程；debug 构建开启 `safeguards strict` 另增 1 张 `godot_core::obj::base_weak_initialization` 校验集，故 debug 开发版共 `27 + 1 + 17 = 45` 张）；release 编译器将多表结构体内的连续 `k0` 递增合并为单条 `lea + N`（`delta = 2/3/5`），总增量及字段写回次序完全一致。
 4. **线程调度与墙钟时序**：主线程 `getrandom(16)` 未钉死且存在 `gdext` 启动偏移，使 `GraphwarBackend::resubscribe_to_events`（Linux `0x514d80`）遍历 19 项订阅表呈逐次排列变化（多重集相同；其余 `GameClient`/`GameRecorder`/启动期 `sub:*` 严格有序）；tier-3 搜索等待期间主线程按墙钟帧率轮询 `GraphwarFunctionInput`（每 tick 增加 1 组 `[GroupInfo, DfaCache, DfaCache]` 三元组；release `player-build` 仅差 0–5 tick，非 regex 业务容器 `321/321` 与 `176/176` 零差异），且提前退房场景中后台未等待的搜索线程按各自运行速度停在不同迭代点。
 
+〔观测〕优化器可能把连续两张表的计数合并成一条写入。复原玩家库按每个写入点实际消耗的计数编号。生命管理器的三张表在分开写和前两项合写时均已直接读回字段，详见[验证 §250](06-verification.md#250-生命管理器三张表的计数归属)。
+
 ## 4. 对复原实现与对拍口径的影响
 
 - 复原客户端的战役和新建房间默认使用当前线程的 `rand::thread_rng()`。服务线程上的配色、地形和先手洗牌共享流，投票重开继续消费。AI 搜索在线程内取流。原版开局的消耗次序见 §3.1。一个句柄可读多个字，正态采样的耗字数和布点的借用顺序见[验证 §222](06-verification.md#222-地形采样与布点期间的管理器借用)。〔未知〕不同线程的调度和分支会改变消费位置，不能用单个房间种子推导所有线程的结果。

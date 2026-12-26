@@ -74,6 +74,23 @@ def simplify_rebuilt_stack(frames: list[str]) -> str:
     return f"{mtype} @ {caller_str}" if mtype else caller_str
 
 
+def release_site_ordinals(sites: list[dict]) -> dict[int, int]:
+    """First map per write in address order, local to each optimized function.
+
+    LLVM can combine adjacent initializations into one increment. A site's
+    rank is still static so a reordered execution cannot renumber itself.
+    """
+    ranks: dict[int, int] = {}
+    counts: Counter[int] = Counter()
+    for site in sorted(sites, key=lambda s: s["addr"]):
+        addr, fn, delta = site["addr"], site["fn"], site["delta"]
+        require(addr not in ranks, f"duplicate k0 write at {addr:#x}")
+        require(type(delta) is int and delta > 0, f"invalid k0 increment at {addr:#x}: {delta}")
+        ranks[addr] = counts[fn]
+        counts[fn] += delta
+    return ranks
+
+
 def annotate_and_verify(
     target: str,
     trace: dict,
@@ -164,7 +181,8 @@ def annotate_and_verify(
                 raw_site = f"0x{ev['site']:x}"
                 ctor = None
                 is_rel = True
-                site_rank = rel_ranks.get(ev["site"], 0)
+                require(ev["site"] in rel_ranks, f"unknown k0 write at {ev['site']:#x}")
+                site_rank = rel_ranks[ev["site"]]
             else:
                 frames = [resolve_rebuilt_frame(rebuilt_syms, sym_starts, r) for r in ev["frames"]]
                 label = simplify_rebuilt_stack(frames)
@@ -296,7 +314,7 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     """Canonicalize an event extracted from an optimized release libgw2_rebuild.so."""
     lbl = e["label"]
     ev = e.get("ev")
-    rank = int(e.get("site_rank", 0))
+    rank = int(e["site_rank"]) + sub
     if ev is not None:
         return f"resub:{ev}" if e.get("resub") else f"sub:{ev}"
     if is_dev_diag_event(e):
@@ -320,20 +338,17 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     # Only attribute draws to the thread body when that is the actual symbol.
     if ("GameServerData>::new" in target_lbl or target_lbl.rsplit("::", 1)[-1] == "game_server_thread"
             or "GraphwarGameClient>::with_transport" in target_lbl):
-        idx = sub if e["delta"] == 2 else rank
-        if idx == 0:
+        if rank == 0:
             return "EventHandler::new"
-        if idx == 1:
+        if rank == 1:
             return "ModuleContainer::new"
-        return f"REL_OOB:{idx}:{lbl[:70]}"
+        return f"REL_OOB:{rank}:{lbl[:70]}"
     if "GraphwarBanList>::new" in target_lbl:
-        idx = sub if e["delta"] == 2 else rank
         tags = ("BanList::new#0(banned)", "BanList::new#1(by_connection)")
-        return tags[idx] if 0 <= idx < len(tags) else f"REL_OOB:{idx}:{lbl[:70]}"
+        return tags[rank] if 0 <= rank < len(tags) else f"REL_OOB:{rank}:{lbl[:70]}"
     if "GraphwarServerConnectionHandler" in target_lbl:
-        idx = sub if e["delta"] == 2 else rank
         tags = ("ServerConnHandler::new#0(connections)", "ServerConnHandler::new#1(last_received)")
-        return tags[idx] if 0 <= idx < len(tags) else f"REL_OOB:{idx}:{lbl[:70]}"
+        return tags[rank] if 0 <= rank < len(tags) else f"REL_OOB:{rank}:{lbl[:70]}"
     if "GraphwarPlayerManager" in target_lbl:
         return "GraphwarPlayerManager::new"
     if "GraphwarSoldierManager" in target_lbl:
@@ -362,7 +377,7 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     if "GraphwarEffectManager" in target_lbl:
         return "GraphwarEffectManager::new"
     if "GraphwarGraphicsManager" in target_lbl:
-        return f"GraphwarGraphicsManager::new#{sub}"
+        return f"GraphwarGraphicsManager::new#{rank}"
     if "GraphwarEntityEffectManager" in target_lbl:
         return "GraphwarEntityEffectManager::new"
     if "GraphwarComputerPlayerManager>::add_computer_player" in target_lbl:
@@ -400,7 +415,7 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     if "GraphwarLanVBox" in target_lbl:
         return "GraphwarLanVBox::init"
     if "GraphwarSetupControl" in target_lbl:
-        return f"GraphwarSetupControl::init#{sub}"
+        return f"GraphwarSetupControl::init#{rank}"
     if "GraphwarReplayScreenControl" in target_lbl or "GraphwarReplayControl" in target_lbl:
         return "GraphwarReplayControl::init"
     if "GraphwarAudioControl" in target_lbl:

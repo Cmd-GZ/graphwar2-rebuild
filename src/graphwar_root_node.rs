@@ -12,8 +12,8 @@ use std::{
 #[cfg(feature = "gdext-bindings")]
 use godot::{
     classes::{
-        window::LayoutDirection, Button, Control, DirAccess, DisplayServer, INode, Image, Label,
-        LineEdit, Node, Os, ProjectSettings, TextEdit,
+        window::LayoutDirection, Button, CanvasItem, Control, DirAccess, DisplayServer, INode,
+        Image, Label, LineEdit, Node, Os, ProjectSettings, TextEdit,
     },
     prelude::*,
 };
@@ -760,6 +760,10 @@ pub trait CommandBusHost {
     fn on_show_screen(&mut self, screen: Screen);
     fn on_show_pop_up(&mut self, popup: Screen);
     fn on_populate_join_level_popup(&mut self, _level_key: &str) {}
+    fn on_open_join_level_popup(&mut self, level_key: &str, _state: &mut RootControlState) {
+        self.on_populate_join_level_popup(level_key);
+        self.on_show_pop_up(Screen::JoinLevelPopUp);
+    }
     fn on_is_leader_local(&self) -> bool {
         false
     }
@@ -849,8 +853,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
         }
         ButtonCommand::Level(level_key) => {
             state.selected_level = Some(level_key.to_owned());
-            host.on_populate_join_level_popup(level_key);
-            host.on_show_pop_up(Screen::JoinLevelPopUp);
+            host.on_open_join_level_popup(level_key, state);
         }
         ButtonCommand::NextCheckpoint => {
             if state.app_mode == AppMode::Replay {
@@ -1316,7 +1319,7 @@ pub const PLANE_NODE_NAME: &str = "GraphwarPlane";
 pub const VIEWPORT_SIZE: (f32, f32) = (1600.0, 900.0);
 
 #[cfg(feature = "gdext-bindings")]
-type ScreenMap = HashMap<String, Gd<Control>>;
+type ScreenMap = HashMap<String, Gd<CanvasItem>>;
 
 #[cfg(feature = "gdext-bindings")]
 /// No-op campaign node sink used when saving progress outside an attached scene tree.
@@ -1513,92 +1516,81 @@ impl GameStateTransitionHost for GraphwarRootNode {
 #[cfg(feature = "gdext-bindings")]
 /// Populates `JoinLevelPopUp` labels, mode icons, and optional turn-limit text for `level_key`.
 fn populate_join_level_popup_nodes(
-    screens: &ScreenMap,
+    screens: &mut ScreenMap,
     texture_loader: &Rc<RefCell<GodotTextureLoader>>,
     level_manager: &GraphwarLevelManager,
     level_key: &str,
 ) -> bool {
+    use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use crate::graphwar_turn_manager::TurnMode;
+
+    let Some(popup) = screens.get_mut(Screen::JoinLevelPopUp.name()) else {
+        return false;
+    };
     let Some(level) = level_manager.get_level_data(level_key) else {
         return false;
     };
-    let Some(popup_ctrl) = screens.get(Screen::JoinLevelPopUp.name()) else {
-        return false;
-    };
-    let popup_node = popup_ctrl.clone().upcast::<Node>();
+    let modes = level.modes;
+    let mut title = GraphwarNodes::get_node_by_name_rec::<Label>(
+        popup.clone().upcast::<Node>(),
+        "LevelTitleLabel",
+    )
+    .unwrap();
+    title.set_text(&level.title);
+    let mut desc = GraphwarNodes::get_node_by_name_rec::<TextEdit>(
+        popup.clone().upcast::<Node>(),
+        "LevelDescriptionEdit",
+    )
+    .unwrap();
+    desc.set_text(&level.description);
 
-    if let Some(mut title) =
-        GraphwarNodes::get_node_by_name_rec::<Label>(popup_node.clone(), "LevelTitleLabel")
+    let mut axis = GraphwarNodes::get_node_by_name_rec::<Button>(
+        popup.clone().upcast::<Node>(),
+        "AxisModeButton",
+    )
+    .unwrap();
+    if let Some(tex) = texture_loader
+        .borrow()
+        .get_axis_mode_texture(&AxisMode::ALL[modes.axis() as usize])
     {
-        title.set_text(&GString::from(level.title.as_str()));
+        axis.set_button_icon(Some(&tex));
     }
-    if let Some(mut desc) =
-        GraphwarNodes::get_node_by_name_rec::<TextEdit>(popup_node.clone(), "LevelDescriptionEdit")
+    let mut function = GraphwarNodes::get_node_by_name_rec::<Button>(
+        popup.clone().upcast::<Node>(),
+        "FunctionModeButton",
+    )
+    .unwrap();
+    if let Some(tex) = texture_loader
+        .borrow()
+        .get_function_mode_texture(&FunctionMode::ALL[modes.function() as usize])
     {
-        desc.set_text(&GString::from(level.description.as_str()));
+        function.set_button_icon(Some(&tex));
     }
-
-    let (axis_tex, func_tex, turn_tex, time_tex) = {
-        use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-        use crate::graphwar_turn_manager::TurnMode;
-
-        let loader = texture_loader.borrow();
-        let modes = level.modes;
-        (
-            AxisMode::ALL
-                .get(modes.axis() as usize)
-                .and_then(|mode| loader.get_axis_mode_texture(mode)),
-            FunctionMode::ALL
-                .get(modes.function() as usize)
-                .and_then(|mode| loader.get_function_mode_texture(mode)),
-            TurnMode::ALL
-                .get(modes.turn() as usize)
-                .and_then(|mode| loader.get_turn_mode_texture(mode)),
-            if level.turn_limit.is_none() {
-                TimeMode::ALL
-                    .get(modes.time() as usize)
-                    .and_then(|mode| loader.get_time_mode_texture(mode))
-            } else {
-                None
-            },
-        )
-    };
-    if let Some(mut axis_btn) =
-        GraphwarNodes::get_node_by_name_rec::<Button>(popup_node.clone(), "AxisModeButton")
+    let mut turn = GraphwarNodes::get_node_by_name_rec::<Button>(
+        popup.clone().upcast::<Node>(),
+        "TurnModeButton",
+    )
+    .unwrap();
+    if let Some(tex) = texture_loader
+        .borrow()
+        .get_turn_mode_texture(&TurnMode::ALL[modes.turn() as usize])
     {
-        if let Some(tex) = axis_tex.as_ref() {
-            axis_btn.set_button_icon(tex);
-        }
+        turn.set_button_icon(Some(&tex));
     }
-    if let Some(mut func_btn) =
-        GraphwarNodes::get_node_by_name_rec::<Button>(popup_node.clone(), "FunctionModeButton")
+    let mut time = GraphwarNodes::get_node_by_name_rec::<Button>(
+        popup.clone().upcast::<Node>(),
+        "TimeModeButton",
+    )
+    .unwrap();
+    if let Some(n) = level.turn_limit {
+        time.call("set_button_icon", &[Variant::nil()]);
+        time.set_text(&n.to_string());
+    } else if let Some(tex) = texture_loader
+        .borrow()
+        .get_time_mode_texture(&TimeMode::ALL[modes.time() as usize])
     {
-        if let Some(tex) = func_tex.as_ref() {
-            func_btn.set_button_icon(tex);
-        }
-    }
-    if let Some(mut turn_btn) =
-        GraphwarNodes::get_node_by_name_rec::<Button>(popup_node.clone(), "TurnModeButton")
-    {
-        if let Some(tex) = turn_tex.as_ref() {
-            turn_btn.set_button_icon(tex);
-        }
-    }
-    if let Some(mut time_btn) =
-        GraphwarNodes::get_node_by_name_rec::<Button>(popup_node, "TimeModeButton")
-    {
-        match level.turn_limit {
-            Some(n) => {
-                time_btn.call("set_button_icon", &[Variant::nil()]);
-                let text = n.to_string();
-                time_btn.set_text(&GString::from(text.as_str()));
-            }
-            None => {
-                if let Some(tex) = time_tex.as_ref() {
-                    time_btn.set_button_icon(tex);
-                }
-                time_btn.set_text(&GString::new());
-            }
-        }
+        time.set_button_icon(Some(&tex));
+        time.set_text("");
     }
     true
 }
@@ -1940,9 +1932,16 @@ impl CommandBusHost for GraphwarRootNode {
         self.diag_action(|| AppBridgeAction::ShowPopUp(popup.name()));
     }
 
+    fn on_open_join_level_popup(&mut self, level_key: &str, state: &mut RootControlState) {
+        self.selected_level = state.selected_level.take();
+        self.on_populate_join_level_popup(level_key);
+        CommandBusHost::on_show_pop_up(self, Screen::JoinLevelPopUp);
+        state.selected_level = self.selected_level.take();
+    }
+
     fn on_populate_join_level_popup(&mut self, level_key: &str) {
         populate_join_level_popup_nodes(
-            &self.screens, &self.texture_loader, &self.level_manager, level_key,
+            &mut self.screens, &self.texture_loader, &self.level_manager, level_key,
         );
         #[cfg(not(feature = "player-build"))]
         self.diag_action(|| AppBridgeAction::SelectLevel(level_key.to_owned()));
@@ -2234,7 +2233,7 @@ pub struct GraphwarRootNode {
     /// Math keypad button manager scoped to `PlayScreen` descendants.
     function_button_manager: Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>,
 
-    /// Screen and popup `Control` nodes collected under `ScreensControl`.
+    /// Screen and popup items collected under `ScreensControl`.
     screens: ScreenMap,
 
     /// Shared backend managing sessions, LAN UDP discovery, and global broker connections.
@@ -2331,17 +2330,15 @@ impl GraphwarRootNode {
     }
 
     fn collect_screens(&mut self, screens: Gd<Control>) {
-        self.screens.clear();
-        #[cfg(not(feature = "player-build"))]
-        self.diag_clear_screen_order();
         for node in screens.get_children().iter_shared() {
-            if let Ok(ctrl) = node.try_cast::<Control>() {
-                let name = ctrl.get_name().to_string();
+            if let Ok(item) = node.clone().try_cast::<CanvasItem>() {
+                let node_name = node.get_name();
+                let name = node_name.to_string();
                 #[cfg(not(feature = "player-build"))]
                 if !self.screens.contains_key(&name) {
                     self.diag_push_screen_order(name.clone());
                 }
-                self.screens.insert(name, ctrl);
+                self.screens.insert(name, item);
             }
         }
     }
@@ -2472,9 +2469,7 @@ impl GraphwarRootNode {
             let play_visible = name == GAME_SCREEN_NAME && node.is_visible();
             let swap = screen_swap(name, queried, ad_holder.is_some(), play_visible);
             if let (Some(method), Some(holder)) = (swap.deferred_method(), ad_holder.as_mut()) {
-                if holder.has_method(method) {
-                    holder.call_deferred(method, &[]);
-                }
+                holder.call_deferred(method, &[]);
                 #[cfg(not(feature = "player-build"))]
                 record_root_deferred(root_key, method);
             }
@@ -2800,9 +2795,7 @@ impl GraphwarRootNode {
             switch.bind_mut().write_owned(true);
         }
         if let Some(holder) = &mut self.ad_holder {
-            if holder.has_method(AD_VIEW_METHODS[1]) {
-                holder.call_deferred(AD_VIEW_METHODS[1], &[]);
-            }
+            holder.call_deferred(AD_VIEW_METHODS[1], &[]);
         }
     }
 

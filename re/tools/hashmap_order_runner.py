@@ -13,7 +13,7 @@ from id_lifetime_analysis import require
 from id_lifetime_cases import CHACHA_PIN, HOST, REMOTE, SEED_A
 from id_lifetime_probe import ensure_loopback_only, make_isolated_env, stage_target
 
-from hashmap_order_analysis import annotate_and_verify
+from hashmap_order_analysis import annotate_and_verify, release_site_ordinals
 from hashmap_order_scenarios import CUSTOM_DRIVER
 from hashmap_order_static import (
     ORIG_FORCE_UPDATE_CB_FN,
@@ -548,12 +548,7 @@ def run_traced(
                     s["fn"] for s in rebuilt_k0_sites
                     if "new_cyclic" in release_fn_names.get(s["fn"], "")
                 })
-                by_fn_sites: dict[int, list[int]] = {}
-                for s in rebuilt_k0_sites:
-                    by_fn_sites.setdefault(s["fn"], []).append(s["addr"])
-                for fn_addr, addrs in by_fn_sites.items():
-                    for r_idx, a in enumerate(sorted(addrs)):
-                        release_site_ranks[a] = r_idx
+                release_site_ranks = release_site_ordinals(rebuilt_k0_sites)
             else:
                 hooks = hook_cfg["hooks"]
                 rebuilt_k0_sites = []
