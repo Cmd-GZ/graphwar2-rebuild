@@ -52,6 +52,7 @@ sys.path.insert(0, str(HERE))
 
 from build_client import stage_views  # noqa: E402
 from extract_assets import prepare_assets  # noqa: E402
+from xvfb_screen import screen_args  # noqa: E402
 
 GAME_DIR = REPO_ROOT / '.reference/game'
 GODOT_BIN = REPO_ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
@@ -1672,7 +1673,7 @@ def run_side_case(
     if side == 'original':
         godot_exe = side_dir / 'Graphwar.x86_64'
         cmd = [
-            'xvfb-run', '-a', '-s', '-screen 0 1920x1160x24 -nolisten tcp',
+            'xvfb-run', '-a', '-s', ' '.join([*screen_args(), '-nolisten', 'tcp']),
             str(godot_exe),
             '--main-pack', str(side_dir / 'Graphwar.pck'),
             '--rendering-driver', 'opengl3',
@@ -1684,7 +1685,7 @@ def run_side_case(
     else:
         godot_exe = GODOT_BIN
         cmd = [
-            'xvfb-run', '-a', '-s', '-screen 0 1920x1160x24 -nolisten tcp',
+            'xvfb-run', '-a', '-s', ' '.join([*screen_args(), '-nolisten', 'tcp']),
             str(godot_exe),
             '--path', str(side_dir),
             '--rendering-driver', 'opengl3',

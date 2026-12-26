@@ -80,6 +80,75 @@ for (const [name,addr] of Object.entries(sites)) {
 }
 '''
 
+# Both writers buffer H.264 before muxing. Read the number of buffered bytes
+# at each encode_at entry and once more on add_frame return. Timestamps alone
+# cannot distinguish a successful zero-length write from an encoded sample.
+WRITES = r'''
+let streamLen, stamp, types, block = null;
+function point() {
+    return [streamLen.readU64().toNumber(), stamp.readU64().toNumber()];
+}
+Interceptor.attach(base.add(writer.add), {
+    onEnter(args) {
+        streamLen = args[0].add(writer.stream + 16);
+        stamp = args[0].add(writer.timestamp);
+        block = [];
+        types = [];
+    },
+    onLeave() {
+        block.push(point());
+        send({writes:block, types:types});
+        block = null;
+    }
+});
+Interceptor.attach(base.add(writer.encode), {
+    onEnter(args) {
+        if (block) {
+            this.kind = args[1].add(writer.frame_type);
+            block.push(point());
+        }
+    },
+    onLeave() { if (this.kind) types.push(this.kind.readS32()); }
+});
+'''
+
+# Zero-based indices with no H.264 bytes appended, within each output.
+# These observations apply only to this input sequence and these viewports.
+SIZES = {(768, 464): ((), (1,)), (640, 480): ((), ()), (960, 640): ((1,), (1,))}
+
+
+def check(ok, detail):
+    if not ok:
+        raise ValueError(detail)
+
+
+def check_writes(rows, media, size):
+    runs = [row for row in rows if isinstance(row, dict)]
+    blocks = [row["writes"] for row in runs]
+    for record in runs:
+        block, types = record["writes"], record["types"]
+        # OpenH264 reports videoFrameTypeSkip as 4, even on success.
+        check(len(types) + 1 == len(block), record)
+        for before, after, kind in zip(block, block[1:], types):
+            check(kind in (1, 2, 3, 4) and (kind == 4) == (before[0] == after[0]),
+                  ("frame type", before, after, kind))
+    check([len(b) - 1 for b in blocks] == [1] * 4 + [30] * 3, "unexpected frame/encode counts")
+    for i, (group, dt) in enumerate(((blocks[:4], 16), (blocks[4:], 500))):
+        skipped, prev, index = [], [0, 0], 0
+        for block in group:
+            check(block[0] == prev, ("writer discontinuity", prev, block[0]))
+            for curr in block[1:]:
+                check(curr[1] == prev[1] + dt and curr[0] >= prev[0], ("encode", prev, curr))
+                if curr[0] == prev[0]:
+                    skipped.append(index)
+                prev = curr
+                index += 1
+        check(tuple(skipped) == SIZES[size][i], (size, i, "no output", skipped))
+        check(media[i] == ("h264", *size, index - len(skipped)), (size, i, media))
+    check(media[2:] == [("png", *size, 1)], media)
+    return [row for row in rows if isinstance(row, list)]
+
+
 def source(client=None):
     if client is None:
         offset = dict(backend=0x1668, play_screen_control=0x16c8, audio_control=0x16f0,
@@ -88,10 +157,15 @@ def source(client=None):
                      first=0x3d6a40, next=0x3d68b0, pause=0x3d7270, enable=0x3d9b50,
                      disable=0x3d9e40, hidden=0x4bf000, clip=0x515140, plane=0x4bded0, text=0x3d8fd0)
         lib = "libgraphwarrust.so"
+        writer = dict(add=0x4f0e20, encode=0x485e80, stream=0, timestamp=0x14e0,
+                      frame_type=0x68 + 0x1408)
     else:
         path = client / "libgw2_rebuild.so"
         lib = path.name
         offset = debug_layout(path, {
+            "openh264::encoder::Encoder": ("bit_stream_info",),
+            "openh264_sys2::generated::types::SFrameBSInfo": ("eFrameType",),
+            "gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter": ("stream", "timestamp"),
             ROOT_TYPE:
                 ("backend", "play_screen_control", "audio_control",
                  "capture_countdown", "is_saving_summary", "video_end_tick"),
@@ -100,9 +174,13 @@ def source(client=None):
 
         def find(pattern):
             hits = {int(line.split()[0], 16) for line in names if re.search(pattern, line)}
-            assert len(hits) == 1, (pattern, hits)
+            check(len(hits) == 1, (pattern, hits))
             return hits.pop()
 
+        writer = dict(add=find(r"::GraphwarVideoWriter>?::add_frame$"),
+                      encode=find(r"openh264::encoder::Encoder>?::encode_at::<.*YUVBuffer>$"),
+                      stream=offset.pop("stream"), timestamp=offset.pop("timestamp"),
+                      frame_type=offset.pop("bit_stream_info") + offset.pop("eFrameType"))
         sites = {
             "frame": find(r"(?:GraphwarRootNode as .*INode|INode for .*GraphwarRootNode)>::process$"),
             "button": find(r"::GraphwarRootNode>?::process_button_pressed$"),
@@ -122,13 +200,14 @@ def source(client=None):
             sites[method] = find(r"::GraphwarPlayScreenControl>?::" + method + r"_replay_buttons$")
         for method in ("previous", "next", "first"):
             sites[method] = find(r"::GraphwarReplayPlayer>?::go_to_" + method + r"_checkpoint::<.*RootReplayTarget>$")
-    return "const {lib, offset, sites} = " + json.dumps(dict(lib=lib, offset=offset, sites=sites)) + ";\n" + TRACE
+    config = dict(lib=lib, offset=offset, sites=sites, writer=writer)
+    return "const {lib, offset, sites, writer} = " + json.dumps(config) + ";\n" + TRACE + WRITES
 
 
 def streams(directory, no_video):
     results = []
     files = sorted(directory.glob("graphwar_*"))
-    assert [p.suffix for p in files] == ([".png"] if no_video else [".mp4", ".mp4", ".png"]), files
+    check([p.suffix for p in files] == ([".png"] if no_video else [".mp4", ".mp4", ".png"]), files)
     for path in files:
         raw = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
                                        "stream=codec_name,width,height,nb_read_frames", "-of", "json", path])
@@ -137,7 +216,7 @@ def streams(directory, no_video):
     return results
 
 
-def run(home, program, script, display, trace, no_video=False):
+def run(home, program, script, display, trace, no_video=False, *, size=(768, 464)):
     go = home / "go"
     env = dict(isolated_home(home), GW2_GO=str(go), GW2_STEPS=",".join(BUTTONS),
                DISPLAY=display, LP_NUM_THREADS="3", **frames.MESA_ENV)
@@ -155,58 +234,67 @@ def run(home, program, script, display, trace, no_video=False):
         for tick, event in records:
             out.write(json.dumps(dict(event=event, tick=tick), separators=(",", ":")) + "\n")
     cmd = [*program, "--display-driver", "x11", "--rendering-method", "gl_compatibility",
-           "--audio-driver", "Dummy", "--windowed", "--resolution", "768x464", "--max-fps", "40",
+           "--audio-driver", "Dummy", "--windowed", "--resolution", "%dx%d" % size, "--max-fps", "40",
            "--disable-crash-handler", "--script", script, "--", "--broker-address=127.0.0.1:9",
            "--logger-port=0", "--crash-report-address=127.0.0.1:9"]
     rows, log, status = trace_selection(home, cmd, env, go, trace)
     if status or "ERROR:" in log or "panicked at" in log or "RESULT " not in log:
         raise RuntimeError(f"{home.name}: status={status}, {log[-1200:]}")
     steps, = [json.loads(line[7:]) for line in log.splitlines() if line.startswith("RESULT ")]
-    assert [key for key, _ in steps] == list(BUTTONS), steps
-    assert all(m["type"] == "send" for m in rows), rows
+    check([key for key, _ in steps] == list(BUTTONS), steps)
+    check(all(m["type"] == "send" for m in rows), rows)
     return steps, streams(home / "Pictures" / "Graphwar", no_video), [m["payload"] for m in rows]
+
+
+def check_pair(a, b, media, files, calls, seen, args, size):
+    calls = check_writes(calls, media, size)
+    check(len(calls) == len(BUTTONS), calls)
+    check([row[-1][-1] for row in calls] == [0, 0, 14, 18, 18, 18], calls)
+    check([r[0] for r in calls[4]] == ["in", "new", "disable", "hidden1", "pause", "clip",
+                                      "enable", "hidden0", "out"], calls[4])
+    if args.no_video:
+        check(b[:2] == a[:2] and b[-1] == a[-1], (a, b))
+        check(all(row == a[0][1] for _, row in b[2:5]), b)
+        check(files == media[-1:], (files, media))
+        print("No video-codecs: controls and mute unchanged, only the screenshot was saved.")
+        return
+    check(a == b and media == files, (a, b, media, files))
+    print("Visibility and mute changes:", [[t for t, _ in log] for _, log in a])
+    print("Decoded media:", files, "no bytes at", SIZES[size])
+    if args.trace_debug:
+        seen = check_writes(seen, files, size)
+        check(len(seen) == len(calls), seen)
+        for key, expected, got in zip(BUTTONS, calls, seen):
+            check(expected == got, (key, expected, got))
+        print(len(calls), "presses,", sum(map(len, calls)), "matching observations")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--client", type=Path, default=REPO_ROOT / "client")
+    parser.add_argument("--check-sizes", action="store_true", help="Check all three encoder output patterns")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--trace-debug", action="store_true")
     mode.add_argument("--no-video", action="store_true", help="Exercise the fallback without video-codecs")
     args = parser.parse_args()
     with pair(args.client) as (work, original, rebuilt):
         script = work / "replay_buttons.gd"
-        script.write_text(SCENE, encoding="utf-8")
         live = source(args.client) if args.trace_debug else None
         xvfb, display, env, log = frames.start_xvfb(find_free_display_num(192, 240), work / "display.log")
         try:
             if not frames.wait_display(display, env):
                 raise RuntimeError("Private Xvfb did not start.")
-            a, media, calls = run(work / "original", original, script, display, source())
-            b, files, seen = run(work / "rebuilt", rebuilt, script, display, live, args.no_video)
+            for size in (SIZES if args.check_sizes else [(768, 464)]):
+                suffix = "%dx%d" % size
+                script.write_text(SCENE.replace("768, 464", "%d, %d" % size), encoding="utf-8")
+                a, media, calls = run(work / ("original-" + suffix), original, script, display, source(), size=size)
+                b, files, seen = run(work / ("rebuilt-" + suffix), rebuilt, script, display, live,
+                                     args.no_video, size=size)
+                check_pair(a, b, media, files, calls, seen, args, size)
         finally:
             frames.kill_proc(xvfb)
             log.close()
-    assert len(calls) == len(BUTTONS)
-    assert [row[-1][-1] for row in calls] == [0, 0, 14, 18, 18, 18], calls
-    assert [r[0] for r in calls[4]] == ["in", "new", "disable", "hidden1", "pause", "clip",
-                                        "enable", "hidden0", "out"], calls[4]
-    assert [n for _, _, _, n in media] == [4, 89, 1], media
-    if args.no_video:
-        assert b[:2] == a[:2] and b[-1] == a[-1], (a, b)
-        assert all(row == a[0][1] for _, row in b[2:5]), b
-        assert files == media[-1:], (files, media)
-        print("No video-codecs: controls and mute unchanged, only the screenshot was saved.")
-        return
-    assert a == b and media == files, (a, b, media, files)
-    print("Visibility and mute changes:", [[t for t, _ in log] for _, log in a])
-    print("Decoded media:", files)
-    if args.trace_debug:
-        assert len(seen) == len(calls)
-        for key, expected, got in zip(BUTTONS, calls, seen):
-            assert expected == got, (key, expected, got)
-        print(len(calls), "presses,", sum(map(len, calls)), "matching observations")
 
 
 if __name__ == "__main__":

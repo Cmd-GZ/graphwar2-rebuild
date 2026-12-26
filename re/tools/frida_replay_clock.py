@@ -43,6 +43,8 @@ import subprocess
 import sys
 import time
 
+from xvfb_screen import screen_args
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUB = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
@@ -82,7 +84,7 @@ SNAPSHOT_DIR = os.path.join(EXT, '.reference', 'replays', 'gw2-replays-snapshot'
 def start_xvfb(num, w, h, logpath):
     env = dict(os.environ, **MESA_ENV)
     f = open(logpath, 'wb')
-    p = subprocess.Popen(['Xvfb', ':%d' % num, '-screen', '0', '%dx%dx24' % (w, h),
+    p = subprocess.Popen(['Xvfb', ':%d' % num, *screen_args(w, h),
                           '-listen', 'tcp', '-ac'], env=env, stdout=f, stderr=f)
     time.sleep(1.5)
     return p

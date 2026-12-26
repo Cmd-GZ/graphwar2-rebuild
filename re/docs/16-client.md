@@ -1676,16 +1676,30 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕片段和摘要写完后都按 iOS、Android 的顺序判断是否调用[相册脚本](19-android.md#9-移动平台相册桥与版本线索)，再释放写入器和显示结果。即使写入报错仍会查找节点并向存在的节点传路径。`python3 re/tools/album_scene.py` 在 Linux 临时构建中替换媒体路径所见的系统名，使用原脚本和测试用单例对象。〔未知〕真实系统的相册权限和发布结果。
 
-〔观测〕[窗口测试](../../client/tools/media_capture_check.gd) 加载一份合成回放，设置普通检查点 23、27、30 和剪辑点 8、26、30。从 tick 22 开始录制，片段含 22–26 的 5 帧，摘要含 3 张各持续 30 帧的画面。实际读出并解码的两路视频都是 H.264、60 fps。Linux Godot 4.7.2 开发库与一键构建发布库在 Xvfb 下各得到 640×480。Windows x64 发布 DLL 经 Wine 运行 Windows Godot，得到 640×454。分辨率来自各自视口。没有据此比较两端整帧像素。
+〔观测〕[开发库窗口测试](../../client/tools/media_capture_check.gd)加载一份合成回放，普通检查点是 23、27、30，剪辑点是 8、26、30。从 tick 22 开始录制，640×480 下片段 22–26 解码出 5 帧，摘要三幅画面共 90 帧，均为 H.264、60 fps。此前一键构建发布库在 Xvfb 下得到 640×480，Windows x64 发布 DLL 经 Wine 得到 640×454。现行脚本固定 Linux 的窗口和显示器尺寸，依赖开发库的 `live_start_replay_text` 等诊断方法。
+
+〔观测〕[双端对照](../tools/replay_export_scene.py)从回放列表进入另一份合成样本。片段 11–14 共调用编码器 4 次，摘要三幅画面共调用 90 次。原版 Linux 2.0.60 与开发库每次记录编码前后的时间戳与 H.264 缓冲区长度，并读取返回的帧类型。下表为 `ffprobe -count_frames` 的解码结果，原版、开发库和含视频功能的玩家版三者一致。
+
+| 视口 | 片段 | 摘要 | 原版与开发库的 `videoFrameTypeSkip` |
+|---|---:|---:|---|
+| 640×480 | 4 | 90 | 无 |
+| 768×464 | 4 | 89 | 摘要第 2 次编码 |
+| 960×640 | 3 | 89 | 片段和摘要各自的第 2 次编码 |
+
+〔观测〕原版 `0x4f0e20` 调 `0x485e80`。后者在 `0x485f8b` 取编码器内的 `SFrameBSInfo`，`+0x1408` 的帧类型为 4 时没有追加字节，时间戳仍按片段 16 ms、摘要 500 ms 递增。开发库从 DWARF 读字段偏移。玩家版只核对解码输出与控件、静音时序。〔未知〕其他输入和尺寸的跳帧位置。不能用这里的帧数推算其他视频的时长或认定整帧像素一致。
 
 〔观测〕[实际导出对照](06-verification.md#181-实际回放按钮与导出次序)覆盖前进、后退、片段、摘要、终点片段与截图。片段和摘要共用按秒生成的文件名，同秒写入可能只留下后一份。无可读视口或未编入 `video-codecs` 时，复原端在临时静音与暂停之前提示原因并恢复控件。录制中途改变视口尺寸会终止本次写入并提示。〔未知〕原版遇到上述异常环境时的完整处理、其他系统及原生 Windows 上的导出表现。
 
 ```bash
+# 在仅有回环的网络环境运行。第一、二条用带视频功能的开发库。
 bash client/tools/media_capture_check.sh
-GW2_MEDIA_CLIENT="$PWD/.gw2-build/client" bash client/tools/media_capture_check.sh
+.reference/venv/bin/python re/tools/replay_export_scene.py --check --check-sizes --trace-debug
+# 下面两条按实际玩家版选择一条。
+.reference/venv/bin/python re/tools/replay_export_scene.py --check --check-sizes --client .gw2-build/client
+.reference/venv/bin/python re/tools/replay_export_scene.py --check --check-sizes --client .gw2-build/client --no-video
 ```
 
-第一行用已部署的开发库，第二行用 [一键构建](../../client/README.md#replay-video-export-mp4)生成的客户端。默认要求编入视频功能。若测试精简版，另设 `GW2_TEST_NO_CODECS=1`。脚本隔离图片目录，检测到 `ffprobe` 时还会解码计帧。
+[一键构建](../../client/README.md#replay-video-export-mp4)未启用视频时用 `--no-video`。开发库未编入视频时，给窗口测试设 `GW2_TEST_NO_CODECS=1`。两个测试均隔离图片目录。双端对照要求安装 `ffprobe`，窗口测试在检测到它时解码计帧。
 
 ## 98. 启动参数
 
@@ -1842,7 +1856,9 @@ cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -nam
 
 〔观测〕[开发检查](../../client/tools/host_room.gd)等到本地段位、队伍、姓名、士兵和行数就绪才继续操作，超时向调用者报告失败。等待仅用于测试。`server_lifetime_check.gd` 对系统分配端口以及先占用 35245 再放开重试的情形分别检查握手、房间广播、退出释放和战役重用。
 
-〔观测〕本机 `xvfb-run` 默认创建 640×480 屏幕。原版视图脚本 `MarginContainer.gd` 会根据 `DisplayServer.get_display_safe_area()` 设置四边留白。仅扩大游戏窗口，得到的 PNG 可能足够大，准备页左侧和下半部仍受裁切。[截图脚本](../../client/tools/shots.sh)将 Xvfb 和窗口同时设为 1280×720，逐张检查尺寸并核对主容器和显示器安全区域。此设置只作用于开发截图，未改玩家项目的窗口与渲染器配置。
+〔观测〕原版 `MarginContainer.gd` 按 `DisplayServer.get_display_safe_area()` 设置四边留白。早先的 `xvfb-run` 默认屏幕只有 640×480。本次本机 Xvfb 即便传入 `-screen 0 1920x1160x24`，`xrandr` 仍显示输出为 1280×1024。原版和复原端的 1920×1160 主菜单 PNG 逐字节相同，但 Battle 左侧测试点 (1005, 613) 在按钮外。故单查截图文件的尺寸或两张图是否相同会漏掉裁切。
+
+〔观测〕[场景探针](../tools/xvfb_screen.py)和[客户端截图工具](../../client/tools/xvfb.sh)检查 Xvfb 是否支持 `-crtcs n[@WxH]`。支持时把输出与屏幕设为同一尺寸，旧版仍只指定 `-screen`。本机 1920×1160 下 Godot 报告的安全区域与屏幕吻合，原有坐标的 8 组 Battle 实测通过。[截图脚本](../../client/tools/shots.sh)在 1280×720 下输出 17 张同尺寸 PNG。未改玩家项目的窗口与渲染器配置。
 
 ## 114. 入房时的弹窗
 

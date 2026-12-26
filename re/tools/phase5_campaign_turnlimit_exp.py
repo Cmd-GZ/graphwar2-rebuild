@@ -38,6 +38,7 @@ sys.path.insert(0, str(HERE))
 
 from campaign_cycle_oracle import TargetRoom  # noqa: E402
 from linux_oracle import REPO_ROOT, ROOT, SHA256, jsonl  # noqa: E402
+from xvfb_screen import screen_args  # noqa: E402
 
 GAME_DIR = REPO_ROOT / '.reference/game'
 GODOT_BIN = REPO_ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
@@ -398,7 +399,7 @@ def run_xvfb_case(game_dir: Path, script_path: Path, work_dir: Path, case_id: st
         'GALLIUM_DRIVER': 'llvmpipe',
     })
     cmd = [
-        'xvfb-run', '-a', '-s', '-screen 0 1920x1160x24 -nolisten tcp',
+        'xvfb-run', '-a', '-s', ' '.join([*screen_args(), '-nolisten', 'tcp']),
         str(game_dir / 'Graphwar.x86_64'),
         '--main-pack', str(game_dir / 'Graphwar.pck'),
         '--rendering-driver', 'opengl3',

@@ -34,6 +34,8 @@ import subprocess
 import sys
 import time
 
+from xvfb_screen import screen_args
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -91,7 +93,7 @@ def start_xvfb(display_num, w, h, logpath):
         'LIBGL_ALWAYS_SOFTWARE': '1',
     })
     log = open(logpath, 'wb')
-    p = subprocess.Popen(['Xvfb', ':%d' % display_num, '-screen', '0', '%dx%dx24' % (w, h),
+    p = subprocess.Popen(['Xvfb', ':%d' % display_num, *screen_args(w, h),
                           '-listen', 'tcp', '-ac'], env=env, stdout=log, stderr=log)
     time.sleep(1.5)
     return p

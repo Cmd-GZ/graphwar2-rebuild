@@ -80,6 +80,11 @@ func run() -> void:
 			return
 	preload("res://tools/selftest_runner.gd").prepare_window(root)
 	var main: Node = load("res://scenes/main.tscn").instantiate()
+	if not main.has_method("live_start_replay_text"):
+		main.free()
+		check(false, "Use a diagnostic build here. Test player builds with replay_export_scene.py.")
+		finish()
+		return
 	root.add_child(main)
 	await process_frame
 	await process_frame

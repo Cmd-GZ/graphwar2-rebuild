@@ -46,6 +46,8 @@ import subprocess
 import sys
 import time
 
+from xvfb_screen import screen_args
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -102,7 +104,7 @@ class Driver:
             print('[*] reuse X %s' % self.display, file=sys.stderr)
             return
         num = self.display.split(':')[-1]
-        cmd = ['Xvfb', ':' + num, '-screen', '0', '1920x1160x24', '-listen', 'tcp', '-ac']
+        cmd = ['Xvfb', ':' + num, *screen_args(), '-listen', 'tcp', '-ac']
         print('[*] Xvfb', ' '.join(cmd), file=sys.stderr)
         # Xvfb 自己也会走 GLX/EGL：不指 mesa 就 `libEGL_nvidia → swrast_dri` 段错误
         # （docs/06-verification.md (6-35.1) 第 2 条，本条实测同样适用于 Xvfb 本进程）

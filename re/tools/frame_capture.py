@@ -54,6 +54,8 @@ import subprocess
 import sys
 import time
 
+from xvfb_screen import screen_args
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -619,7 +621,7 @@ def start_xvfb(num, log_path):
         raise RuntimeError('显示器 %s 已被占用，请更换 --display-num' % display)
     f = open(log_path, 'wb')
     proc = subprocess.Popen(
-        ['Xvfb', ':%d' % num, '-screen', '0', '1920x1160x24',
+        ['Xvfb', ':%d' % num, *screen_args(),
          '-nolisten', 'tcp'],
         stdout=f, stderr=subprocess.STDOUT, env=env)
     return proc, display, env, f

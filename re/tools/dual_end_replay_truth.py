@@ -47,6 +47,7 @@ if str(HERE) not in sys.path:
 from build_client import stage_views  # noqa: E402
 import dual_end_pilot as pilot  # noqa: E402
 from extract_assets import prepare_assets  # noqa: E402
+from xvfb_screen import screen_args  # noqa: E402
 
 WORK_BASE = REPO_ROOT / '.agent-work/dual-end-replay-truth'
 DEFAULT_DISPLAY_NUM = 86
@@ -760,7 +761,7 @@ def xvfb_display(display_num: int):
             f'X display :{display_num} is already in use; choose another --display-num'
         )
     proc = subprocess.Popen(
-        ['Xvfb', f':{display_num}', '-screen', '0', '1920x1160x24', '-nolisten', 'tcp'],
+        ['Xvfb', f':{display_num}', *screen_args(), '-nolisten', 'tcp'],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         text=True,
