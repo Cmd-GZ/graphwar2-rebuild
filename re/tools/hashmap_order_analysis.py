@@ -435,12 +435,17 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
         return "regex::DfaCache"
     if "regex_automata::util::captures::GroupInfoInner" in lbl or "Arc<str>, regex_automata" in lbl:
         return "regex::GroupInfo"
-    if "HashMap<(i32, i32), u32>" in lbl:
-        return "PathCalculator::occupants"
-    if "HashSet<(i32, i32)>" in lbl:
-        return "PathCalculator::seen"
-    if ("HashMap<u32, Vec<u32>>" in lbl and "calculate_paths" in lbl) or "<GraphwarPathCalculator>::calculate_paths" in lbl:
-        return "PathCalculator::result"
+    if "GraphwarPathCalculator>::calculate_paths" in lbl:
+        # Accept the earlier tuple builds too. A new collection in the same
+        # caller must be distinguished from the result map.
+        if mtype in ("HashMap<V32, u32>", "HashMap<(i32, i32), u32>"):
+            return "PathCalculator::occupants"
+        if mtype in ("HashSet<V32>", "HashSet<(i32, i32)>"):
+            return "PathCalculator::seen"
+        # extract_map_type may consume the final angle of a nested Vec.
+        if mtype in ("HashMap<u32, Vec<u32>>", "HashMap<u32, Vec<u32>"):
+            return "PathCalculator::result"
+        return f"UNKNOWN_GRID:{lbl[:80]}"
     if "GraphwarShotCalculator" in lbl or "GraphwarShotResult" in lbl or ("HashSet<u32>" in lbl and "Target" not in lbl):
         return "ShotCalculator::seen"
     if "<GraphwarModuleContainer>::new" in lbl:

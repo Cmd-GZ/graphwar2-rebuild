@@ -7141,7 +7141,7 @@ cargo test --offline --test crash_report_truth --test panic_hook_truth
 
 ### 237.3 统计限制和复跑
 
-〔观测〕当前 `unknown = 0`，`implemented = 558`。仍有 4,682 条区域推断、621 条邻居传播，分母外 F2 仍有 874 条预分类。按 M6 的旧条件重选，6,099 条原样本中有 371 条的类别、子类或证据来源改变，A 组新增 165 个候选。重选只用于列出后续检查对象。
+〔观测〕在 `b60517f1`，`unknown = 0`，`implemented = 558`。当时有 4,682 条区域推断、621 条邻居传播，分母外 F2 仍有 874 条预分类。按 M6 的旧条件重选，6,099 条原样本中有 371 条的类别、子类或证据来源改变，A 组新增 165 个候选。重选只用于列出后续检查对象。
 
 〔观测〕A4 仅扫描未定和启发式判缺的起点。`9129b1cb` 的 19 条候选已在本轮复核，现行表为空。检查器仍模拟 `0x43c3c0` 的旧状态，从真实工具与夹具中找回该地址。合成样本把 Android 同址和 FDE 右端点明确放入目标集合，确保扫描器实际执行过滤。〔未知〕这些检查无法排除已归类的包装函数内部还有游戏逻辑。
 
@@ -7317,4 +7317,46 @@ for mode in -B -BO; do
   "$P" "$mode" re/tools/result_lifetime_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 done
 PYTHONPATH=re/tools "$P" -BO -m unittest test_guest_map
+```
+
+## 243. 半格遍历的键、借用与释放
+
+〔观测〕[网格探针](../tools/path_grid_oracle.py)直接执行 Linux 2.0.60 的 `0x467530`。[§224](#224-普通房间的路径与重排) 在这个边界提供路径表，本轮从位置和障碍像素开始。优化版从原版复制位置表、哈希种子、桶序和遮罩，用自己的类型标识、虚表和模块检索。表内结果按起点 ID 比较，独立生成的结果表之间不要求桶序相同。
+
+| 操作 | Linux | Mac Intel | Mac ARM64 | 每个架构的静态调用点数 |
+|---|---|---|---|---|
+| `calculate_paths` | `0x467530` | `0x13fb60` | `0x11e8a0` | — |
+| `HashMap<V32, u32>::insert` 占位 | `0x43fd40` | `0x109b70` | `0xac360` | 1 |
+| `HashMap<V32, ()>::insert` 已见 | `0x4421a0` | `0x109d10` | `0xac520` | 4 |
+| `HashMap<u32, Vec<u32>>::insert` 结果 | `0x440280` | `0x10bbf0` | `0xad780` | 1 |
+| `RawVec<T>::grow_one` | `0x460d00` | `0x594c70` | `0x4c7fc8` | 6 |
+
+〔观测〕Mac 两架构的键均具名 `graphwar_path_calculator::V32`，扩容入口各有 `V32` 和 `vector2d::Vector2D<i32>` 两个符号。Linux 经 `0x9bbde0` 两处、`0x9bbe58` 四处调用同一入口。前一组构造方向向量，后一组供栈使用。〔推断〕栈用 `V32`，方向用一对分量。原字段形式、方向的确切类型及两个槽的类型分配〔未知〕。Mac 限静态核对。
+
+〔逐位〕两种插入经 `0x47e750` 在 `0x47e7b4/0x47e7ca` 调 `0x47f520`，先写 x 再写 y，各 4 字节。4 组种子 × 9 对坐标含负数和 `i32` 极值，两条路径在原版、`795b8b1f` 的元组键与本轮具名键上写入边界、字节和返回的 64 位值相同。8 对交换分量的结果均不同。改走原件 `0x47e5f0` 一次写同样的 8 字节，36 个结果也相同，仅凭返回值无法区分写法。
+
+〔逐位〕空表、十字、同格两种种子、两角、折返和九格开口共 7 图，22 个起点的有序 ID 向量、167 次查询的中心坐标与旧、新两版均相同。〔观测〕在 `0x467e55/0x4680a1/0x4682e4` 已见则跳过插入。折返与九格旧版仍调用 43、155 次插入，新版与原版各为 35、105 次。
+
+〔观测〕原版先取位置句柄，再建结果表。外层遍历持有共享借用。每个起点另取位置、障碍句柄，在收集 ID 和查单个坐标时位置借用深度分别为 2、3。起点查询借用深度为 2。每次障碍查询在 `0x467bd2..0x467c0c` 单独借还。方向、已见表、栈、占位表依序释放，再归还障碍和位置句柄，最后在 `0x467b3b` 插入结果。探针按角色比较 1,254 次计数写入、建表、初次扩容、查找、入表与释放事件，不比较堆地址和分配器内部重哈希。
+
+〔观测〕仅在起点查询时换成不存在的 ID，原版从 `0x46793b` 经 `0x4686d3` 到 `0x925410`，定位 `src/graphwar_path_calculator.rs:86:70`。优化版也到 `Option::unwrap` 失败入口，旧版为 `expect`。合成对照在入口即停。正常生成中能否触发〔未知〕。
+
+〔观测〕[全局表](../fixtures/global_triage.tsv) 中已见和结果两个入口从区域推断改为 `L6-grid`。M6 原审计也把两项判为标准集合。按旧条件重选，6,099 项中 373 项的分类、子类或证据层改变。样本外 A 组从 165 增至 166，仅因 `0x460d00` 的两个候选中出现项目类型。v3 的 970 项中该项从唯一改为共址，明确列出边界的有 349 项，直接核对 516 项，问题 105 项。此处统计的是台账判定。
+
+〔观测〕旧版 `level_generator_oracle.py` 把移除 `sincos` 导入处理器写在 `assert` 里，Python `-O` 会跳过这一步，第一组定位就停在未处理的导入。移出后两种模式复算的 19 组布置及 4 组生成流程均与旧夹具相同。调试版建表检查按实际的 `V32` 类型分别识别两张表，测试中调换占位和已见的次序会报两处差异。
+
+〔观测〕[G1 复算](../fixtures/v3_task_g1_holdout.tsv)收录的共址入口从 115 变为 116。新增项只有一个调用方 `0x467530`，直接调用与 GOT 调用合计跨多个类别的仍有 17 项。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+# 可追加 --previous 指定按同样参数编译的 795b8b1f 玩家库。
+for mode in -B -BO; do
+  "$P" "$mode" re/tools/level_generator_oracle.py --check
+  "$P" "$mode" re/tools/path_grid_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+  "$P" "$mode" re/tools/v2_task_d12_calls.py --check
+done
+"$P" -BO re/tools/v3_task_g1_callgraph_bias.py --check
+"$P" -BO re/tools/teamwork_review.py --check --baseline --list-new
 ```

@@ -318,6 +318,22 @@ class GlobalEntryChecks(unittest.TestCase):
             with change, self.assertRaises(ValueError):
                 gt.parser_entries(self.ctx, self.starts, self.cov)
 
+    def test_grid_insertions(self):
+        grid = gt.grid_sites
+        names = grid.validate(self.ctx)
+        for a, layer, calls in ((0x43fd40, "L6-audit194-g5", 1), (0x440280, "L6-grid", 1),
+                                (0x4421a0, "L6-grid", 4)):
+            r = self.rows[a]
+            self.assertEqual((r["name"], r["layer"], r["cls"], r["sub"]),
+                             (names[a], layer, gt.CLS_STD, "spec-hash"))
+            self.assertEqual(int(r["callers"]), calls)
+        with mock.patch.dict(grid.CALLS, {grid.SEEN: grid.CALLS[grid.SEEN][1:]}):
+            with self.assertRaisesRegex(ValueError, "call sites"):
+                grid.validate(self.ctx)
+        with mock.patch.dict(grid.EXTENTS, {grid.RESULT: 0x210}):
+            with self.assertRaisesRegex(ValueError, "extent"):
+                grid.validate(self.ctx)
+
     def test_contact_sort_and_hash(self):
         entries = gt.read_tsv(gt.contact_sites.OUT, False)
         actual = gt.contact_entries(self.ctx, self.starts, self.cov, entries)

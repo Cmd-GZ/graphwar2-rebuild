@@ -33,6 +33,7 @@ class Machine(MiniEmu):
         super().__init__(image, dispatch_all=False)
         print("Linux player", hashlib.sha256(image.data).hexdigest())
         self.symbols = symbols
+        self.relative_slots = image.rel
         one = self.one
         self.blocks = {}
         self.frees = []

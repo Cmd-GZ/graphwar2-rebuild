@@ -31,6 +31,8 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from unicorn import UC_ARCH_X86, UC_HOOK_CODE, UC_MODE_64, UC_PROT_ALL, Uc
 from unicorn import x86_const as x86c
 
+import grid_sites
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 RE_DIR = SCRIPT_DIR.parent
 REPO_ROOT = RE_DIR.parent
@@ -521,6 +523,8 @@ def load_macos_syms(ref: Path) -> dict[str, list[int]]:
     for kind, address in (("Sender", 0xC3420), ("Receiver", 0xC4F60)):
         aliases = {f"<{MPMC}{kind}<{ty}> as {DRP}>::drop" for ty in (RXTX, STR)}
         check(set(mac.demangle_all(address)) == aliases, f"macOS {kind} aliases at {address:#x}")
+    check(set(mac.demangle_all(0x594C70)) == {grid_sites.grow(t) for t in grid_sites.GROW_TYPES},
+          "macOS coincident grid specializations")
     needles = (
         "connect_flags", "simd_contains", "map_or_else", "MutexGuard", "IntoIter",
         "GzDecoder", "GzEncoder", "gz_encoder", "VersionInfoEvent", "replace",
@@ -577,7 +581,9 @@ CHECK_RTTI_SPECS: dict[int, tuple[str, str, str, str]] = {
 }
 
 RAWVEC_GROW_SPECS: dict[int, tuple[int, int, str, str, list[int], str]] = {
-    0x460D00: (4, 8, "vector2d::Vector2D<i32>", "0x467530 (GraphwarPathCalculator, 6 sites)", [0x467530], "macOS 0x594c70"),
+    grid_sites.GROW: (4, 8, "T in {" + ", ".join(grid_sites.GROW_TYPES) + "}",
+                      "0x467530 (GraphwarPathCalculator, 6 sites)", [grid_sites.CALCULATE],
+                      "Linux 0x9bbde0 (2) + 0x9bbe58 (4), macOS 0x594c70 aliases both types, slot-to-type map inferred"),
     0x460DE0: (8, 0x38, f"(u32, ({OPT}<{STR}>, {STR}))", "0x4d2600 (GraphwarSetupControl)", [0x4D2600], "macOS 0x5950d0"),
     0x460E50: (4, 0x10, f"{GW}obstacle_drawer::ObstacleUpdateData", "0x4b7380,0x4bddb0,0x4bded0,0x4be3e0 (+1 non-G)", [0x4B7380, 0x4BDDB0, 0x4BDED0, 0x4BE3E0], "macOS 0x594ea0"),
     0x460EC0: (8, 0x50, f"{GW}graphwar_game_recorder::EventInfo", "0x3d4fa0,0x3d7950 (recorder/replay_reader)", [0x3D4FA0, 0x3D7950], "macOS 0x594f80"),
@@ -1003,8 +1009,9 @@ def build_rows(elf: LinuxElf, mac_syms: dict[str, list[int]], uproofs: dict[int,
             rows.append({
                 "addr": f"{va:#x}", "partition": part, "fde_start": f"{lo:#x}", "fde_end": f"{hi:#x}", "fde_size": str(sz),
                 "cls": "na:std-mono", "sub": "spec-vec", "attributed": "generic-monomorphization",
-                "concrete_symbol": f"<alloc::raw_vec::RawVec<{elem_ty}>>::grow_one",
-                "inner_certainty": "unique", "owner_or_caller": owner, "evidence_grade": "观测",
+                "concrete_symbol": grid_sites.grow(elem_ty),
+                "inner_certainty": ICF if va == grid_sites.GROW else UQ,
+                "owner_or_caller": owner, "evidence_grade": OB,
                 "evidence_detail": f"Linux FDE {lo:#x}..{hi:#x} ({sz}B), calls 0x460fa0(align={al},size={esz:#x})+0x91dd8c; {xp}",
             })
         else:
@@ -1105,8 +1112,11 @@ def verify_rows(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict[str, l
             check(extract_rawvec_align_size(elf, va) == (exp_al, exp_sz), f"{va:#x}: RawVec layout mismatch")
             check(set(req_c).issubset(callers), f"{va:#x}: missing RawVec callers")
             check(r["cls"] == "na:std-mono" and r["sub"] == "spec-vec", f"{va:#x}: wrong RawVec cls/sub")
-            check(elem_ty in sym and sym.endswith("::grow_one"),
-                  f"{va:#x}: concrete_symbol {sym!r} mismatches RawVec elem {elem_ty!r}")
+            if va == grid_sites.GROW:
+                grid_sites.check_growth(elf)
+            check(sym == grid_sites.grow(elem_ty), f"{va:#x}: wrong RawVec type set {sym!r}")
+            check(r["inner_certainty"] == (ICF if va == grid_sites.GROW else UQ),
+                  f"{va:#x}: wrong RawVec certainty")
         else:
             sp = OTHER_SPECS[va]
             check((r["cls"], r["sub"], r["attributed"], r["inner_certainty"]) ==
@@ -1148,15 +1158,19 @@ def verify_rows(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict[str, l
             check(sym == sp["sym"], f"{va:#x}: concrete_symbol {sym!r} != verified {sp['sym']!r}")
 
 
-def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict[str, list[int]]) -> None:
+def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict[str, list[int]]) -> int:
     """Prove parity, schema, concrete_symbol-swap, cls-tamper, non-circularity, and no-assert guards."""
+    rejected = 0
+
     def expect_fail(label: str, fn) -> None:
+        nonlocal rejected
         failed = False
         try:
             fn()
         except (RuntimeError, ValueError, KeyError):
             failed = True
         check(failed, f"negative test FAILED to reject: {label}")
+        rejected += 1
 
     expect_fail("missing row", lambda: verify_rows(rows[:-1], elf, mac_syms))
 
@@ -1175,10 +1189,16 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict
         row["owner_or_caller"] = row["owner_or_caller"].replace("calculate_functions", "wrong_owner")
         expect_fail(f"bad AI caller {va:#x}", lambda: verify_rows(bad, elf, mac_syms))
 
+    for field, value in (("inner_certainty", UQ),
+                         *(("concrete_symbol", grid_sites.grow(t)) for t in grid_sites.GROW_TYPES)):
+        bad = [dict(r) for r in rows]
+        bad[ASSIGNED_ADDRS.index(grid_sites.GROW)][field] = value
+        expect_fail(f"grid grow {field} = {value}", lambda: verify_rows(bad, elf, mac_syms))
+
     for label, a, b in (
         ("swap AI sort comparators", 0x4604C0, 0x4605F0),
         ("swap concrete_symbol check_rtti SceneTree<->Sprite2D", 0x405A60, 0x405BC0),
-        ("swap concrete_symbol RawVec Vector2D<i32><->GraphwarColor", 0x460D00, 0x460F30),
+        ("swap concrete_symbol RawVec grid<->GraphwarColor", 0x460D00, 0x460F30),
         ("swap concrete_symbol remove_entry EffectType<->GraphwarColor", 0x486AC0, 0x486CF0),
         ("swap concrete_symbol Arc::drop_slow LifeData<->PlanePosData", 0x43D380, 0x43D490),
         ("swap concrete_symbol save_load PackedScene<->Texture2D", 0x4B1B60, 0x4B1C80),
@@ -1200,6 +1220,7 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict
             for forbidden in ("global_" + "triage.tsv", ".agent-" + "work/"):
                 check(forbidden not in node.value or node.value.startswith("Independent multi-platform"),
                       f"forbidden reference {forbidden!r} in verifier")
+    return rejected
 
 
 def write_tsv(rows: list[dict[str, str]]) -> None:
@@ -1237,7 +1258,7 @@ def main() -> int:
 
     rows = build_rows(elf, mac_syms, uproofs, win_old_note)
     verify_rows(rows, elf, mac_syms)
-    run_negative_tests(rows, elf, mac_syms)
+    rejected = run_negative_tests(rows, elf, mac_syms)
 
     if args.write:
         write_tsv(rows)
@@ -1254,7 +1275,7 @@ def main() -> int:
         by_cert = collections.Counter(r["inner_certainty"] for r in rows)
         by_grade = collections.Counter(r["evidence_grade"] for r in rows)
         game_rows = [r for r in rows if r["attributed"] == "independent-game-method"]
-        print(f"OK: {len(rows)}/95 verified ({dict(sorted(by_part.items()))}, {len(game_rows)} game method, 9 negative tests passed)")
+        print(f"OK: {len(rows)}/95 verified ({dict(sorted(by_part.items()))}, {len(game_rows)} game method, {rejected} negative tests passed)")
         print("  by cls      :", dict(sorted(by_cls.items())))
         print("  by attr     :", dict(sorted(by_attr.items())))
         print("  by certainty:", dict(sorted(by_cert.items())))

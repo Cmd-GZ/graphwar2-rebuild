@@ -11,7 +11,7 @@ import struct
 
 from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RDI, UC_X86_REG_RSI
 
-from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, _require, fixture_mode, jsonl
 
 OUT = ROOT / 'fixtures/level_generator_truth.jsonl'
 HALF = 1 << 63
@@ -26,8 +26,8 @@ class Oracle(LinuxOracle):
     def __init__(self):
         super().__init__()
         self.init_event_bus()
-        assert self.rq(0x19fbe8) == 0xc02c000000000000
-        assert self.rq(0x19f7f0) == 0x402c000000000000
+        _require(self.rq(0x19fbe8) == 0xc02c000000000000, 'lower bound')
+        _require(self.rq(0x19f7f0) == 0x402c000000000000, 'upper bound')
         self.container = self.module_container()
         self.generator = self.alloc(16)
         self.wr(self.generator, struct.pack('<QQ', self.container, self.queue))
@@ -38,8 +38,10 @@ class Oracle(LinuxOracle):
         self.hook(self.rq(0x9bb290), self.thread_rng)
         self.hook(0x47f700, self.next_word)
         # The original executable imports sincos from glibc.
-        assert self.imports.pop(self.rq(0x9bbed0)).split('@')[0] == 'sincos'
-        self.hook(self.rq(0x9bbed0), self.sincos)
+        target = self.rq(0x9bbed0)
+        symbol = self.imports.pop(target).split('@')[0]
+        _require(symbol == 'sincos', symbol)
+        self.hook(target, self.sincos)
         self.trace(0x3f15b0, self.probe)
         self.probes = []
         self.consumed = []
@@ -66,7 +68,7 @@ class Oracle(LinuxOracle):
         self.wr(uc.reg_read(UC_X86_REG_RSI), struct.pack('<d', c.value))
 
     def probe(self, uc, _):
-        assert uc.reg_read(UC_X86_REG_RDI) == self.obstacles
+        _require(uc.reg_read(UC_X86_REG_RDI) == self.obstacles, 'probe owner')
         xy = self.rd(uc.reg_read(UC_X86_REG_RSI), 16)
         self.probes.append(struct.unpack('<2Q', xy))
 
@@ -76,7 +78,7 @@ class Oracle(LinuxOracle):
             return [tag, self.u32(ptr + 32), *struct.unpack('<3Q', self.rd(ptr + 8, 24))]
         if tag == 40:
             return [tag, *struct.unpack('<3Q', self.rd(ptr + 8, 24))]
-        assert tag == 39
+        _require(tag == 39, 'obstacle marker')
         return [tag]
 
     def place(self, name, team, pairs, before=None, obstacle=None):
@@ -95,15 +97,16 @@ class Oracle(LinuxOracle):
         attempts = []
         self.trace(0x465b33, lambda *_: attempts.append(len(self.probes)))
         gave_up = self.invoke(0x465a70, self.generator, SID, max_steps=5000000) & 0xff
-        assert gave_up in (0, 1) and len(self.consumed) == len(attempts) * 2
-        assert self.rq(self.rng) == 8
+        _require(gave_up in (0, 1) and len(self.consumed) == len(attempts) * 2, 'RNG consumption')
+        _require(self.rq(self.rng) == 8, 'RNG count')
         events = self.queued()
         result = self.alloc(32)
         self.invoke(0x3c62b0, result, self.positions, SID)
         if self.u32(result) == 1:
-            assert events == [[26, SID, *struct.unpack('<3Q', self.rd(result + 8, 24))]]
+            expected = [[26, SID, *struct.unpack('<3Q', self.rd(result + 8, 24))]]
+            _require(events == expected, (events, expected))
         else:
-            assert not events
+            _require(not events, 'events on failure')
         # Consecutive identical attempts are represented once.
         trials = []
         for i, (start, end) in enumerate(zip(attempts, attempts[1:] + [len(self.probes)])):
@@ -132,7 +135,8 @@ class Oracle(LinuxOracle):
         self.wq(captured, self.container)
         self.wq(accept, captured)
         self.wq(self.container + 8, self.rq(self.container + 8) + 1)
-        assert self.rq(0x957f80 + 32) == 0x466c20 and self.rq(0x957fa8 + 32) == 0x4661a0
+        callbacks = self.rq(0x957f80 + 32), self.rq(0x957fa8 + 32)
+        _require(callbacks == (0x466c20, 0x4661a0), 'generation callbacks')
         small = 0x2800000000000001
         # Terrain one uses a central stack. Later generations use a distinct
         # layout, so leaked old events cannot hide behind equal payloads.
@@ -143,7 +147,7 @@ class Oracle(LinuxOracle):
         staged, paths = [], []
 
         def checkpoint(*_):
-            assert self.queued() == [[39]]
+            _require(self.queued() == [[39]], 'main queue')
             staged.append(len(self.queued(True)))
             return int(accept_on is not None and len(staged) == accept_on)
 
@@ -151,7 +155,7 @@ class Oracle(LinuxOracle):
             table = uc.reg_read(UC_X86_REG_RAX)
             for p in self.buckets(table, 32):
                 ptr, n = self.rq(p + 16), self.rq(p + 24)
-                assert n <= self.rq(p + 8) and n <= 2
+                _require(n <= self.rq(p + 8) and n <= 2, 'path length')
                 paths.append([self.u32(p), [self.u32(ptr + j * 4) for j in range(n)]])
 
         if accept_on is None:
@@ -162,9 +166,9 @@ class Oracle(LinuxOracle):
             self.hook(0x4661a0, checkpoint)
         self.invoke(0x466d20, self.generator, terrain, 0x957f80, accept, 0x957fa8,
                     max_steps=100000000)
-        assert not self.queued(True) and self.rd(self.queue + 0x50, 1) == b'\x00'
-        assert len(staged) == (accept_on or 1)
-        assert (len(paths) == 2) == (accept_on is None)
+        _require(not self.queued(True) and self.rd(self.queue + 0x50, 1) == b'\x00', 'staged queue')
+        _require(len(staged) == (accept_on or 1), 'retries')
+        _require((len(paths) == 2) == (accept_on is None), 'accepted paths')
         return dict(accept_on=accept_on, words=self.consumed, staged=staged, paths=sorted(paths),
                     events=self.queued())
 

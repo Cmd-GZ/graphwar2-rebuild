@@ -95,6 +95,7 @@ import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
 import turn_lists  # noqa: E402
 import value_sites  # noqa: E402
+import grid_sites  # noqa: E402
 import time_probe_sites  # noqa: E402
 import function_collectors  # noqa: E402
 import mutation_sites  # noqa: E402
@@ -1493,6 +1494,17 @@ def observed_entries(ctx, starts, cov):
     out.update(teamwork_followup.entries(ROOT, starts, cov, out, T93_MANUAL_NA))
     import entry_review
     out.update(entry_review.entries(ROOT, starts, cov, out, T93_MANUAL_NA))
+    grid = grid_sites.validate(ctx)
+    if out.get(grid_sites.OCCUPANTS, {}).get("name") != grid.pop(grid_sites.OCCUPANTS):
+        raise ValueError("路径计算的占位表特化与 G5 冲突")
+    for addr, name in grid.items():
+        if addr not in starts or addr in out or addr in cov:
+            raise ValueError(f"{addr:#x} 路径计算插入与其他入口冲突")
+        out[addr] = dict(
+            cls=CLS_STD, sub="spec-hash", layer="L6-grid", module="—",
+            name=name, attributed="entry",
+            evid=(f"观测 Linux 0x467530 调用点 {', '.join(hex(pc) for pc in grid_sites.CALLS[addr])}。"
+                  "Mac 双架构具名特化与 Linux 网格执行见 tools/path_grid_oracle.py"))
     return out
 
 
@@ -2890,6 +2902,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-time 为 TimeProbe 析构副本，0x501d50 已单列，见 tools/time_probe_sites.py。\n")
         fh.write("# L6-mutation 为 FunctionToken 的 Splice 收集与析构，见 tools/function_mutation.py。\n")
         fh.write("# L6-socket 为连接、封禁及共用 u32 映射的哈希表特化，见 tools/server_table_sites.py。\n")
+        fh.write("# L6-grid 为路径已见格和结果表的两份插入特化，见 tools/path_grid_oracle.py。\n")
         fh.write("# L6-ban 为封禁地址集合的查询和键处理特化，见 tools/ban_sites.py。\n")
         fh.write("# L6-value 为位置、效果、队伍、生命表的共用或独立特化，见 tools/value_sites.py。\n")
         fh.write("# L6-subscriber 为服务端、房间来源按钮和玩家外观按钮中的 11 个闭包，见 subscriber_slots.tsv。\n")
@@ -4916,6 +4929,8 @@ def cmd_write_diff(old_path, path=None):
                 a, n["evid"], "tools/media_drop_sites.py")
         elif n["layer"] == "L6-socket":
             add("std-mono", a, n["evid"], "tools/server_table_sites.py")
+        elif n["layer"] == "L6-grid":
+            add("std-mono", a, n["evid"], "tools/path_grid_oracle.py")
         elif n["layer"] == "L6-ban":
             add("std-mono", a, n["evid"], "tools/ban_sites.py")
         elif n["layer"] == "L6-value":

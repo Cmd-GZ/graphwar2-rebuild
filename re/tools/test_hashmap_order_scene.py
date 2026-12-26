@@ -231,6 +231,24 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(diffs[0]["orig"], "regex::GroupInfo")
         self.assertEqual(diffs[0]["reb"], "ShotCalculator::seen")
 
+    def test_path_grid_uses_collection_types_in_the_same_caller(self):
+        module = "gw2_rebuild::graphwar_path_calculator::"
+        caller = f"<{module}GraphwarPathCalculator>::calculate_paths"
+        orig = [orig_ev(i, site, caller) for i, site in enumerate(("0x46759f", "0x4676c4", "0x467858"))]
+
+        def row(i, kind):
+            fn = f"<std::collections::hash::{kind}>::new"
+            return reb_ev(i, simplify_rebuilt_stack([fn, caller]))
+
+        for key in (module + "V32", "(i32, i32)"):
+            actual = [row(0, "map::HashMap<u32, alloc::vec::Vec<u32>>"),
+                      row(1, f"map::HashMap<{key}, u32>"), row(2, f"set::HashSet<{key}>")]
+            self.assertEqual(compare_thread_ledgers(orig, actual)["diffs"], [])
+            swapped = [actual[0], actual[2], actual[1]]
+            self.assertEqual(len(compare_thread_ledgers(orig, swapped)["diffs"]), 2)
+            actual[0] = row(0, "map::HashMap<u32, bool>")
+            self.assertEqual(len(compare_thread_ledgers(orig, actual)["diffs"]), 1)
+
     def test_multi_map_field_order_swaps_detected(self):
         oe_ban = [orig_ev(0, "0x4503aa", "game_server_thread", delta=2)]
         re_ban_ok = [
