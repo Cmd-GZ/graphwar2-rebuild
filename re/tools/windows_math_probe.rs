@@ -1,6 +1,6 @@
 //! Isolated test adapter; not part of the game or the original extension ABI.
-//! rustc --edition 2021 --crate-type cdylib tools/windows_math_probe.rs -o .agent-work/windows_math_probe.dll
-#[path = "../src/_scaffold/windows_math.rs"]
+//! rustc --edition 2021 --crate-type cdylib re/tools/windows_math_probe.rs -o .agent-work/windows_math_probe.dll
+#[path = "../../compat/math/windows_math.rs"]
 mod windows_math;
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]

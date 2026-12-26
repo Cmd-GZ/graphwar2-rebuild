@@ -112,15 +112,15 @@
 | `graphwar_draw_util.rs` | 1 | 4 | `src/graphwar_draw_util.rs` | 4 | 观测 |
 | `graphwar_effect_manager.rs` | 1 | 3 | `src/graphwar_effect_manager.rs` | 15 | 观测 |
 | `graphwar_entity_effect_manager.rs` | 3 | 4 | `src/graphwar_entity_effect_manager.rs` | 17 | 观测 |
-| `graphwar_event.rs` | 0 | 0 | `src/graphwar_event.rs` | 3 | 观测 |
+| `graphwar_event.rs` | 0 | 0 | `src/graphwar_event.rs` | 5 | 观测 |
 | `graphwar_event_handler.rs` | 2 | 4 | `src/graphwar_event_handler.rs` | 14 | 观测 |
 | `graphwar_event_queue.rs` | 0 | 0 | `src/graphwar_event_queue.rs` | 13 | 观测 |
-| `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 71 | 观测 |
+| `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 75 | 观测 |
 | `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 104 | 观测 |
 | `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 29 | 观测 |
 | `graphwar_game_client.rs` | 36 | 59 | `src/graphwar_game_client.rs` | 34 | 观测 |
 | `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 1 | 观测 |
-| `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 21 | 观测 |
+| `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 30 | 观测 |
 | `graphwar_game_server.rs` | 3 | 86 | `src/graphwar_game_server.rs` | 23 | 逐位 |
 | `graphwar_game_state_manager.rs` | 33 | 207 | `src/graphwar_game_state_manager.rs` | 62 | 逐位 |
 | `graphwar_graphics_manager.rs` | 6 | 8 | `src/graphwar_graphics_manager.rs` | 22 | 观测 |
@@ -142,8 +142,8 @@
 | `graphwar_path_calculator.rs` | 1 | 9 | `src/graphwar_path_calculator.rs` | 1 | 逐位 |
 | `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs` | 42 | 观测 |
 | `graphwar_plane_pos_manager.rs` | 6 | 9 | `src/graphwar_plane_pos_manager.rs` | 16 | 观测 |
-| `graphwar_play_screen_control.rs` | 10 | 64 | `src/graphwar_play_screen_control.rs` | 168 | 观测 |
-| `graphwar_player_config.rs` | 0 | 0 | `src/graphwar_player_config.rs` | 12 | 观测 |
+| `graphwar_play_screen_control.rs` | 10 | 64 | `src/graphwar_play_screen_control.rs` | 155 | 观测 |
+| `graphwar_player_config.rs` | 0 | 0 | `src/graphwar_player_config.rs` | 30 | 观测 |
 | `graphwar_player_manager.rs` | 3 | 6 | `src/graphwar_player_manager.rs` | 19 | 观测 |
 | `graphwar_player_screen_control.rs` | 8 | 22 | `src/graphwar_player_screen_control.rs` | 59 | 观测 |
 | `graphwar_rank_manager.rs` | 4 | 4 | `src/graphwar_rank_manager.rs` | 12 | 观测 |
@@ -155,7 +155,7 @@
 | `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 23 | 观测 |
 | `graphwar_server_connection_handler.rs` | 6 | 24 | `src/graphwar_server_connection_handler.rs` | 20 | 逐位 |
 | `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 165 | 观测 |
-| `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs` | 20 | 逐位 |
+| `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs` | 19 | 逐位 |
 | `graphwar_soldier_manager.rs` | 4 | 5 | `src/graphwar_soldier_manager.rs` | 17 | 观测 |
 | `graphwar_stream_buffer.rs` | 0 | 0 | `src/graphwar_stream_buffer.rs` | 12 | 观测 |
 | `graphwar_target_manager.rs` | 3 | 4 | `src/graphwar_target_manager.rs` | 13 | 观测 |
@@ -178,7 +178,7 @@
 | `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 5 | 观测 |
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 12 | 观测 |
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 5 | 观测 |
-| `function_token.rs` | 0 | 0 | `src/function_token.rs` | 4 | 逐位 |
+| `function_token.rs` | 0 | 0 | `src/function_token.rs` | 5 | 逐位 |
 | `math_function.rs` | 7 | 15 | `src/math_function.rs` | 47 | 逐位 |
 | `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 19 | 观测 |
 | `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 8 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、2247 条 `fn`） | `c438e0942ecd0d852eb60d00556bf7279528ebbc27b5458e9640dbf2fd285ba1` |
+| `src/` 树（83 个文件、2267 条 `fn`） | `2aa5d8a225b3e3f56a64409fbcb47d176e5add4a11ee30074580d06a21476669` |
 

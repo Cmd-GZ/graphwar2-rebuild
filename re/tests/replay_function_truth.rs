@@ -52,12 +52,12 @@ fn compare(errors: &mut Vec<String>, label: &str, data: &[u8], want: &[u8]) {
 fn replay_endpoints_and_original_point_vectors() {
     // Cross-built Windows executables can run in a different checkout. The
     // original DLL loader already resolves its pinned image from this root.
-    let root = if WINDOWS_DLL {
-        std::path::Path::new(".")
+    let snapshot = std::path::Path::new(".reference/replays/gw2-replays-snapshot/replays");
+    let dir = if WINDOWS_DLL && snapshot.is_dir() {
+        snapshot.to_path_buf()
     } else {
-        gw2_re::repo_root()
+        gw2_re::repo_root().join(snapshot)
     };
-    let dir = root.join(".reference/replays/gw2-replays-snapshot/replays");
     if !dir.exists() && !WINDOWS_DLL {
         eprintln!("no local replay snapshot");
         return;

@@ -1,23 +1,19 @@
 #!/usr/bin/env python3
-"""Verify `player-build` dynamic export and `re/scaffold` compile-input isolation.
+"""Check Linux player and development exports and Cargo compile inputs.
 
-Checks three invariants on Linux x86-64:
-1. Release `player-build` `libgw2_rebuild.so` exports strictly the two original
-   symbols (`__cxa_thread_atexit_impl`, `gdext_rust_init`) and zero `gw2_*`
-   research C-ABI symbols (matching `.reference/game/libgraphwarrust.so` when present).
-2. Release `player-build` `dep-info` `re/scaffold/**/*.rs` input count drops cleanly
-   from the Wave F baseline (63) to <= 14 with zero forbidden research modules and all
-   11 runtime-critical `keep-runtime` modules intact.
-3. Dev-build (`--features gdext-bindings`) `libgw2_rebuild.so` retains all 8
-   `gw2_*` C-ABI exports required by Python ctypes oracles (`capi_check.py`, etc.).
+The player library must use the original modules and platform compatibility
+files only. The development library retains the research API and its sources.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
+import re
 import subprocess
 import sys
 from typing import Iterable
@@ -26,7 +22,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ORIG_LINUX_SO = REPO_ROOT / ".reference" / "game" / "libgraphwarrust.so"
 
 BASELINE_LINUX_SCAFFOLD_COUNT = 63
-MAX_LINUX_SCAFFOLD_COUNT = 14
 
 EXPECTED_PLAYER_EXPORTS = frozenset({
     "__cxa_thread_atexit_impl",
@@ -44,80 +39,23 @@ EXPECTED_DEV_GW2_EXPORTS = frozenset({
     "gw2_replay_state_at",
 })
 
-REQUIRED_KEEP_RUNTIME_LINUX = frozenset({
-    "re/scaffold/mod.rs",
-    "re/scaffold/bot_workers.rs",
-    "re/scaffold/linux_signals.rs",
-    "re/scaffold/elf_math.rs",
-    "re/scaffold/events.rs",
-    "re/scaffold/plane.rs",
-    "re/scaffold/player_config_file.rs",
-    "re/scaffold/replay_inflate.rs",
-    "re/scaffold/replay_store.rs",
-    "re/scaffold/rng.rs",
-    "re/scaffold/token.rs",
+VIDEO_WRITER = "src/graphwar_video_writer.rs"
+REQUIRED_COMPAT_LINUX = frozenset({
+    "compat/math/mod.rs",
+    "compat/math/elf_math.rs",
+    "compat/runtime/bot_workers.rs",
+    "compat/runtime/linux_signals.rs",
 })
-
-FORBIDDEN_ISOLATED_RESEARCH = frozenset({
-    "re/scaffold/sampler.rs",
-    "re/scaffold/ai_explain.rs",
-    "re/scaffold/audio_control_host.rs",
-    "re/scaffold/audio_wav.rs",
-    "re/scaffold/api.rs",
-    "re/scaffold/axis_drawer_class.rs",
-    "re/scaffold/broker.rs",
-    "re/scaffold/broker_runtime.rs",
-    "re/scaffold/lan_runtime.rs",
-    "re/scaffold/live_runtime.rs",
-    "re/scaffold/unit_tests/live_client_lifecycle_truth.rs",
-    "re/scaffold/live_client_diagnostics.rs",
-    "re/scaffold/replay/probe.rs",
+REQUIRED_COMPAT_WINDOWS = frozenset({
+    "compat/math/mod.rs",
+    "compat/math/windows_math.rs",
+    "compat/runtime/bot_workers.rs",
+})
+REQUIRED_DEV_SCAFFOLD = frozenset({
+    "re/scaffold/mod.rs",
     "re/scaffold/capi.rs",
-    "re/scaffold/diffconv.rs",
-    "re/scaffold/gdext_class.rs",
-    "re/scaffold/gdext_mod.rs",
-    "re/scaffold/function_probe.rs",
-    "re/scaffold/history_probe.rs",
-    "re/scaffold/id_probe.rs",
-    "re/scaffold/graphwar_lan_vbox_model.rs",
-    "re/scaffold/lan_vbox_probe.rs",
-    "re/scaffold/level_catalog.rs",
-    "re/scaffold/obstacle_probe.rs",
-    "re/scaffold/offline_events.rs",
-    "re/scaffold/offline_evolution.rs",
-    "re/scaffold/offline_game_rules.rs",
-    "re/scaffold/offline_handshake.rs",
-    "re/scaffold/offline_match.rs",
-    "re/scaffold/plane_events.rs",
-    "re/scaffold/plane_probes.rs",
-    "re/scaffold/player_showcase_model.rs",
-    "re/scaffold/re_meta/graphwar_client_connection_handler.rs",
-    "re/scaffold/re_meta/graphwar_game_state_manager.rs",
-    "re/scaffold/re_meta/graphwar_module_container.rs",
-    "re/scaffold/receive_probe.rs",
-    "re/scaffold/recording.rs",
-    "re/scaffold/remote.rs",
-    "re/scaffold/replay_driver.rs",
-    "re/scaffold/replay_meta.rs",
-    "re/scaffold/replaydiff.rs",
-    "re/scaffold/room_server_room_provider.rs",
-    "re/scaffold/root_wiring.rs",
-    "re/scaffold/serve_match.rs",
-    "re/scaffold/server.rs",
-    "re/scaffold/server_broker_http_handler.rs",
-    "re/scaffold/server_broker_provider_connection.rs",
-    "re/scaffold/server_broker_request_connection.rs",
-    "re/scaffold/server_broker_room_provider_handler.rs",
-    "re/scaffold/server_broker_room_request_handler.rs",
-    "re/scaffold/effect_drawer_model.rs",
-    "re/scaffold/entity_drawer_model.rs",
-    "re/scaffold/play_screen_snapshot.rs",
-    "re/scaffold/server_clock.rs",
-    "re/scaffold/server_scope.rs",
-    "re/scaffold/shot_settle.rs",
-    "re/scaffold/tick_probe.rs",
-    "re/scaffold/turn_probe.rs",
-    "re/scaffold/windows_math.rs",
+    "re/scaffold/replay.rs",
+    "re/scaffold/live_runtime.rs",
 })
 
 
@@ -187,35 +125,55 @@ def parse_nm_defined_symbols(nm_output: str) -> set[str]:
 def read_nm_defined_symbols(so_path: Path) -> set[str]:
     if not so_path.is_file():
         raise FileNotFoundError(f"shared object not found: {so_path}")
-    out = run_cmd(["nm", "-D", "--defined-only", str(so_path)])
+    out = run_cmd(["nm", "-D", "--defined-only", str(so_path.resolve())])
     return parse_nm_defined_symbols(out)
 
 
-def parse_dep_info_scaffold_files(dep_info_text: str, repo_root: Path = REPO_ROOT) -> list[str]:
-    """Extract normalized, deduplicated `re/scaffold/**/*.rs` paths from a rustc `.d` file."""
-    unfolded = dep_info_text.replace("\\\n", " ")
-    root_resolved = repo_root.resolve()
-    found: set[str] = set()
-    for line in unfolded.splitlines():
-        if ":" not in line:
+def _dep_path(value: str) -> PurePosixPath:
+    """Normalize paths lexically. The standalone build removes its staging tree."""
+    path = posixpath.normpath(value.replace("\\", "/"))
+    if re.match(r"^[A-Za-z]:/|^//", path):
+        path = path.casefold()
+    return PurePosixPath(path)
+
+
+def parse_dep_info_files(
+    dep_info_text: str, repo_root: Path = REPO_ROOT, *, require_staging: bool = False
+) -> list[str]:
+    """Parse all Cargo/rustc prerequisites, including non-Rust files and escaped spaces."""
+    paths: set[PurePosixPath] = set()
+    for line in re.sub(r"\\\r?\n", " ", dep_info_text).splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        rhs = line.split(":", 1)[1]
-        for token in rhs.split():
-            if not token.endswith(".rs"):
-                continue
-            p = Path(token)
-            if p.is_absolute():
-                try:
-                    rel = p.resolve().relative_to(root_resolved).as_posix()
-                except ValueError:
-                    rel = p.as_posix()
-            else:
-                rel = Path(os.path.normpath(token)).as_posix()
-            if rel.startswith("re/scaffold/"):
-                found.add(rel)
-            elif "/re/scaffold/" in rel:
-                found.add("re/scaffold/" + rel.split("/re/scaffold/", 1)[1])
-    return sorted(found)
+        # A drive letter is followed by a slash, not whitespace or end of line.
+        rule = re.search(r":(?=\s|$)", line)
+        if not rule:
+            raise ValueError(f"invalid dep-info rule: {line!r}")
+        rhs = line[rule.end():]
+        for token in re.findall(r"(?:\\[ \t]|[^\s])+", rhs):
+            paths.add(_dep_path(re.sub(r"\\([ \t:])", r"\1", token)))
+
+    # Cargo emits absolute paths. A separate clean copy can be outside this
+    # checkout, even below a parent named "re". Never strip arbitrary suffixes
+    # from each input separately, which could hide a second tree or re/ leak.
+    root = _dep_path(str(repo_root))
+    bases = {path.parent.parent for path in paths if path.parts[-2:] == ("src", "lib.rs")}
+    if require_staging and (
+        len(bases) != 1
+        or any(base.parent != root / ".gw2-build" or not base.name.startswith("player-") for base in bases)
+    ):
+        raise ValueError("expected Cargo prerequisites from the fresh player workspace")
+    if len(bases) == 1:
+        base = next(iter(bases))
+        absolute = base.is_absolute() or re.match(r"^[a-z]:/", str(base))
+        if absolute and not base.is_relative_to(root / "re"):
+            root = base
+    return sorted({str(p.relative_to(root) if p.is_relative_to(root) else p) for p in paths})
+
+
+def scaffold_sources(files: Iterable[str]) -> list[str]:
+    """Keep the historical scaffold Rust count separate from the all-input check."""
+    return sorted(f for f in files if f.startswith("re/scaffold/") and f.endswith(".rs"))
 
 
 def check_player_exports(
@@ -259,34 +217,35 @@ def check_dev_exports(dev_syms: Iterable[str]) -> list[str]:
     return errors
 
 
-def check_scaffold_dep_info(
-    scaffold_files: Iterable[str],
-    *,
-    baseline_count: int = BASELINE_LINUX_SCAFFOLD_COUNT,
-    max_count: int = MAX_LINUX_SCAFFOLD_COUNT,
+def check_player_dep_info(
+    files: Iterable[str], *, video_codecs: bool = False, windows: bool = False,
 ) -> list[str]:
-    """Verify `re/scaffold` dep-info count dropped cleanly without cutting `keep-runtime`."""
-    files = set(scaffold_files)
-    errors: list[str] = []
-    if len(files) >= baseline_count:
-        errors.append(
-            f"re/scaffold dep-info count did not drop below baseline {baseline_count}: got {len(files)}"
-        )
-    if len(files) > max_count:
-        errors.append(
-            f"re/scaffold dep-info count {len(files)} exceeds expected ceiling {max_count}"
-        )
-    leaked_research = sorted(FORBIDDEN_ISOLATED_RESEARCH & files)
-    if leaked_research:
-        errors.append(
-            f"{len(leaked_research)} isolated research file(s) leaked into player-build dep-info: {leaked_research}"
-        )
-    missing_runtime = sorted(REQUIRED_KEEP_RUNTIME_LINUX - files)
-    if missing_runtime:
-        errors.append(
-            f"{len(missing_runtime)} keep-runtime file(s) missing from player-build dep-info: {missing_runtime}"
-        )
+    """Require exactly the audited source set for this x86-64 player profile."""
+    ledger = REPO_ROOT / "re/fixtures/module_denom_audit.tsv"
+    with ledger.open(encoding="utf-8") as stream:
+        rows = csv.DictReader((s for s in stream if not s.startswith("#")), delimiter="\t")
+        modules = {"src/" + row["module"] for row in rows if row["android"] == "yes"}
+    if len(modules) != 82 or VIDEO_WRITER not in modules:
+        raise ValueError(f"expected the 82 original modules in {ledger}")
+    if not video_codecs:
+        modules.remove(VIDEO_WRITER)
+    compat = REQUIRED_COMPAT_WINDOWS if windows else REQUIRED_COMPAT_LINUX
+    required = {"src/lib.rs"} | modules | compat
+    actual = set(files)
+    errors = []
+    if not actual:
+        return ["empty player-build dep-info: no prerequisites"]
+    if extra := sorted(actual - required):
+        errors.append(f"unexpected player-build dep-info inputs (re/ is forbidden): {extra}")
+    if missing := sorted(required - actual):
+        errors.append(f"missing player-build dep-info inputs: {missing}")
     return errors
+
+
+def check_dev_dep_info(files: Iterable[str]) -> list[str]:
+    """Reject a player manifest or empty file supplied as the development control."""
+    missing = sorted(REQUIRED_DEV_SCAFFOLD - set(files))
+    return [f"missing dev-build research inputs: {missing}"] if missing else []
 
 
 def default_target_dir() -> Path:
@@ -296,22 +255,25 @@ def default_target_dir() -> Path:
     return REPO_ROOT / ".agent-work" / "target-player-isolation"
 
 
-def resolve_dep_info_path(target_dir: Path, explicit: Path | None, profile: str = "release") -> Path:
-    if explicit is not None:
-        return explicit
-    candidates = [
-        target_dir / profile / "libgw2_rebuild.d",
-        target_dir / profile / "deps" / "gw2_rebuild.d",
-        target_dir / "x86_64-unknown-linux-gnu" / profile / "libgw2_rebuild.d",
-        target_dir / "x86_64-unknown-linux-gnu" / profile / "deps" / "gw2_rebuild.d",
-    ]
-    for cand in candidates:
-        if cand.is_file():
-            return cand
-    return candidates[0]
+def profile_artifacts(
+    target_dir: Path, profile: str, library: Path | None = None, dep_info: Path | None = None,
+) -> tuple[Path, Path]:
+    """Never pair a library with another profile's or another target's inputs."""
+    if library is not None:
+        return library, dep_info or library.with_suffix(".d")
+    folder = target_dir / profile
+    explicit_target = target_dir / "x86_64-unknown-linux-gnu" / profile
+    if not (folder / "libgw2_rebuild.so").is_file() and (explicit_target / "libgw2_rebuild.so").is_file():
+        folder = explicit_target
+    library = folder / "libgw2_rebuild.so"
+    if dep_info is None:
+        dep_info = library.with_suffix(".d")
+        if not dep_info.is_file() and (folder / "deps/gw2_rebuild.d").is_file():
+            dep_info = folder / "deps/gw2_rebuild.d"
+    return library, dep_info
 
 
-def build_artifacts(target_dir: Path) -> None:
+def build_artifacts(target_dir: Path, *, video_codecs: bool = False) -> None:
     env = cargo_env(target_dir)
     run_cmd(
         [
@@ -324,7 +286,7 @@ def build_artifacts(target_dir: Path) -> None:
             "--lib",
             "--no-default-features",
             "--features",
-            "player-build",
+            "player-build,video-codecs" if video_codecs else "player-build",
         ],
         env=env,
     )
@@ -346,8 +308,8 @@ def build_artifacts(target_dir: Path) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Check Linux player-build dynamic export isolation, re/scaffold dep-info "
-            "reduction (63 -> isolated), and dev-build ctypes oracle exports."
+            "Check Linux player-build dynamic exports, zero re/ inputs, "
+            "required sources and the development ctypes API."
         )
     )
     parser.add_argument(
@@ -356,6 +318,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run all isolation assertions and exit non-zero on any violation.",
     )
     parser.add_argument(
+        "--video-codecs",
+        action="store_true",
+        help="Build and require the optional graphwar_video_writer module.",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--build", dest="no_build", action="store_false", help="Build first (default).")
+    mode.add_argument(
         "--no-build",
         action="store_true",
         help="Inspect existing artifacts instead of invoking cargo build.",
@@ -387,7 +356,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dev-dep-info",
         type=Path,
-        help="Report the current development inputs from this .d file.",
+        help="Verify the development control inputs from this .d file.",
     )
     parser.add_argument(
         "--orig-so",
@@ -400,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Emit machine-readable JSON summary.",
     )
+    parser.set_defaults(no_build=False)
     return parser
 
 
@@ -408,18 +378,13 @@ def main(argv: list[str] | None = None) -> int:
     target_dir = (args.target_dir or default_target_dir()).resolve()
 
     if not args.no_build:
-        build_artifacts(target_dir)
+        build_artifacts(target_dir, video_codecs=args.video_codecs)
 
-    player_so = args.player_so or (target_dir / "release" / "libgw2_rebuild.so")
-    dev_so = args.dev_so or (target_dir / "debug" / "libgw2_rebuild.so")
-    dep_info_path = resolve_dep_info_path(target_dir, args.dep_info)
-    # A separately supplied library may have no corresponding local dep-info.
-    # Do not substitute the historical Wave F baseline or another target's inputs.
-    dev_dep = args.dev_dep_info or (dev_so.with_suffix(".d") if args.dev_so else
-                                    resolve_dep_info_path(target_dir, None, "debug"))
-    if args.dev_dep_info and not dev_dep.is_file():
+    player_so, dep_info_path = profile_artifacts(target_dir, "release", args.player_so, args.dep_info)
+    dev_so, dev_dep = profile_artifacts(target_dir, "debug", args.dev_so, args.dev_dep_info)
+    # An externally supplied development library may lack its dep-info.
+    if (args.dev_dep_info or not args.dev_so) and not dev_dep.is_file():
         raise FileNotFoundError(f"development dep-info file not found: {dev_dep}")
-    dev_files = parse_dep_info_scaffold_files(dev_dep.read_text(encoding="utf-8")) if dev_dep.is_file() else None
 
     player_syms = read_nm_defined_symbols(player_so)
     dev_syms = read_nm_defined_symbols(dev_so)
@@ -427,17 +392,36 @@ def main(argv: list[str] | None = None) -> int:
 
     if not dep_info_path.is_file():
         raise FileNotFoundError(f"dep-info file not found: {dep_info_path}")
-    scaffold_files = parse_dep_info_scaffold_files(dep_info_path.read_text(encoding="utf-8"))
-
     errors: list[str] = []
+
+    def read_inputs(path: Path) -> list[str]:
+        try:
+            return parse_dep_info_files(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            errors.append(f"{path}: {exc}")
+            return []
+
+    player_inputs = read_inputs(dep_info_path)
+    scaffold_files = scaffold_sources(player_inputs)
+    dev_files = None
+    if dev_dep.is_file():
+        dev_inputs = read_inputs(dev_dep)
+        errors.extend(check_dev_dep_info(dev_inputs))
+        dev_files = scaffold_sources(dev_inputs)
+
     errors.extend(check_player_exports(player_syms, orig_syms))
     errors.extend(check_dev_exports(dev_syms))
-    errors.extend(check_scaffold_dep_info(scaffold_files))
+    errors.extend(check_player_dep_info(player_inputs, video_codecs=args.video_codecs))
 
     report = {
         "player_so": str(player_so),
         "dev_so": str(dev_so),
         "dep_info": str(dep_info_path),
+        "video_codecs": args.video_codecs,
+        "player_dep_info_files": player_inputs,
+        "player_src_count": sum(p.startswith("src/") for p in player_inputs),
+        "player_compat_count": sum(p.startswith("compat/") for p in player_inputs),
+        "player_re_inputs": [p for p in player_inputs if p.startswith("re/")],
         "orig_so": str(args.orig_so) if orig_syms is not None else None,
         "player_exports": sorted(player_syms),
         "player_gw2_exports": sorted(s for s in player_syms if s.startswith("gw2_")),
@@ -464,11 +448,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"original .so     : {args.orig_so} ({len(orig_syms)} symbols, exact match={player_syms == orig_syms})")
         print(f"dev-build .so    : {dev_so}")
         print(f"  gw2_* exports   ({len(report['dev_gw2_exports'])}/8): {', '.join(report['dev_gw2_exports'])}")
-        present = len(REQUIRED_KEEP_RUNTIME_LINUX.intersection(scaffold_files))
+        print(
+            f"player inputs: src={report['player_src_count']}, compat={report['player_compat_count']}, "
+            f"re={len(report['player_re_inputs'])}, video-codecs={args.video_codecs}"
+        )
         print(
             f"dep-info scaffold: dev={len(dev_files) if dev_files is not None else 'unavailable'}, "
-            f"player={len(scaffold_files)}, Wave F baseline={BASELINE_LINUX_SCAFFOLD_COUNT} "
-            f"({present}/{len(REQUIRED_KEEP_RUNTIME_LINUX)} required inputs present)"
+            f"player={len(scaffold_files)}, Wave F baseline={BASELINE_LINUX_SCAFFOLD_COUNT}"
         )
         if errors:
             for err in errors:
@@ -476,8 +462,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("OK: player-build isolation checks passed.")
 
-    if errors and args.check:
-        return 1
     return 1 if errors else 0
 
 

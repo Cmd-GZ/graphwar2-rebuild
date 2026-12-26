@@ -4,7 +4,7 @@
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::effect_drawer::*;
 
-use crate::{_scaffold::function_math::sin_cos_turn, graphwar_effect_manager::EffectType};
+use crate::{function_math::sin_cos_turn, graphwar_effect_manager::EffectType};
 
 /// Backend event names subscribed to during `EffectDrawer::ready`.
 pub const SUBSCRIBED_EVENTS: [&str; 2] = ["effect_info_event", "tick_event"];

@@ -45,7 +45,7 @@ use crate::graphwar_root_node::{
 };
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_turn_manager::TurnMode;
-use crate::turnstate::GameState;
+use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 
 #[cfg(not(feature = "player-build"))]
 fn make_seed(v: u64) -> [u8; 32] {

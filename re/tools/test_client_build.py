@@ -261,6 +261,20 @@ class Installation(TempCase):
                 fetch.assert_called_once_with(expected, timeout=15)
                 self.assertEqual(list(self.tmp.iterdir()), [])
 
+    def test_player_tool_paths_and_legacy_imports(self):
+        root = Path(__file__).resolve().parents[2]
+        support = root / "build_support"
+        self.assertEqual(toolchain.ROOT, root)
+        self.assertEqual(toolchain.WORK, root / ".gw2-build")
+        self.assertEqual(toolchain.CARGO_PROXY, support / "cargo-github-proxy.toml")
+        self.assertTrue((support / "client_smoke.gd").is_file())
+        for module in (build, toolchain, assets, extract_assets, pck, build.asset_pack):
+            self.assertEqual(Path(module.__file__).resolve().parent, support)
+        self.assertIs(build.compile_library, toolchain.compile_library)
+        self.assertIs(assets.PackError, pck.PackError)
+        self.assertIs(build.asset_pack.PackError, pck.PackError)
+        self.assertIs(build.prepare_assets, extract_assets.prepare_assets)
+
     def test_cargo_proxy_pins_only_the_locked_repository(self):
         config = toolchain.CARGO_PROXY.read_text(encoding="utf-8")
         lock = (toolchain.ROOT / "Cargo.lock").read_text(encoding="utf-8")

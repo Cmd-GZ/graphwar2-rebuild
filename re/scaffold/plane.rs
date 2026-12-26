@@ -1,39 +1,12 @@
-//! 坐标系与碰撞掩膜。
-//!
-//! 两个独立来源的观测，各自有明确出处：
-//!
-//! - **变换**：**已搬走** —— `px = x*1000/50 + 500`、`py = y*1000/50 + 300` 是从
-//!   `0x4be3e0`（`graphwar_plane.rs:174:18`，`GraphwarPlane::obstacle_partial_update_event`）
-//!   里逐条读出来的，所以函数体搬到 `src/graphwar_plane.rs`（见那里的 [`to_pixel`] 文档）。
-//!   本文件保留 `pub use` 再导出，调用点与既有断言一行未改。
-//! - **掩膜**：`0x3f15b0`（`graphwar_obstacle_manager.rs`）里的伪代码，
-//!   `idx = py*1000 + px`、`mask[idx] != 0xFF`、越界算命中。
-//!
-//! 详见 `docs/08-plane.md` §4 与 §6；搬家理由见 `docs/16-client.md` §23。
+//! 离线掩膜、单发模拟与 C ABI 的兼容接口。原版指令见 re/docs/08-plane.md §2–3。
+//! 局部刷新与碰撞共用中心换算，半径的取整顺序不同。
 
-/// 画布宽度（像素）。
-pub const CANVAS_W: u32 = 1000;
-/// 画布高度（像素）。
-pub const CANVAS_H: u32 = 600;
+use crate::graphwar_mode_manager::FunctionMode;
+use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use crate::graphwar_shot_calculator::shot_points;
 
-/// 棋盘在游戏单位下的宽（`x ∈ [-25, 25]`）。
-pub const BOARD_W: f64 = 50.0;
-/// 棋盘在游戏单位下的高（`y ∈ [-15, 15]`）。
-pub const BOARD_H: f64 = 30.0;
-
-/// 每游戏单位对应的像素数：`1000 / 50`。
-pub const PX_PER_UNIT: f64 = CANVAS_W as f64 / BOARD_W;
-
-/// 掩膜里的"空"值。
-pub const EMPTY: u8 = 0xFF;
-
-/// 游戏坐标 -> 像素坐标（**实现在 `src/graphwar_plane.rs`**）。
-///
-/// 归属证据：这条式子的出处 `0x4be3e0` 是 `GraphwarPlane::obstacle_partial_update_event`
-/// （`panic::Location` 锚 `src/graphwar_plane.rs:174:18`，两侧双向唯一），不属掩膜模块。
-/// 掩膜那两个函数（`0x3f11e0` / `0x3f15b0`）各自内联了同一个式子，所以这里只是**再导出**，
-/// 保证 `_scaffold/` 与 `plane.rs` 既有断言不用改。
-pub use crate::graphwar_plane::to_pixel;
+pub use crate::graphwar_obstacle_manager::CELL_EMPTY as EMPTY;
+pub use crate::graphwar_plane::{to_pixel, BOARD_H, BOARD_W, CANVAS_H, CANVAS_W, PX_PER_UNIT};
 
 /// 像素坐标是否落在画布内。
 pub fn in_canvas(px: i32, py: i32) -> bool {
@@ -45,29 +18,17 @@ pub fn mask_index(px: i32, py: i32) -> usize {
     py as usize * CANVAS_W as usize + px as usize
 }
 
-/// 单点碰撞测试：与 `0x3f15b0` 同构。
-///
-/// **越界一律算命中**（原程序直接返回 1），这是有玩法含义的行为，
-/// 不是防御性编程：棋盘外等价于阻挡。
+/// 越界算命中。离线接口另将截短的掩膜视为命中，原版在下标越过切片时 panic。
 pub fn is_occupied(mask: &[u8], x: f64, y: f64) -> bool {
-    let (px, py) = to_pixel(x, y);
-    if !in_canvas(px, py) {
-        return true;
-    }
-    let idx = mask_index(px, py);
-    match mask.get(idx) {
-        Some(&v) => v != EMPTY,
-        // 掩膜长度不足时原程序会 panic（越界检查），这里保守地当作命中
-        None => true,
-    }
+    GraphwarObstacleData::index_of(x, y).and_then(|i| mask.get(i)) != Some(&EMPTY)
 }
 
 /// 新建一张全空的掩膜。
 pub fn empty_mask() -> Vec<u8> {
-    vec![EMPTY; CANVAS_W as usize * CANVAS_H as usize]
+    GraphwarObstacleData::new().cells
 }
 
-/// 游戏坐标转像素。场景局部刷新、碰撞与光栅化使用相同的截断顺序。
+/// 光栅化将半径换算为像素后截断，局部刷新另用先取上整的半径。
 pub fn raster_params(x: f64, y: f64, size: f64) -> (i32, i32, i32) {
     let (px, py) = to_pixel(x, y);
     (px, py, (size * 1000.0 / BOARD_W) as i32)
@@ -75,7 +36,43 @@ pub fn raster_params(x: f64, y: f64, size: f64) -> (i32, i32, i32) {
 
 /// 历史调用方的切片接口。唯一的绘制算法归属 `GraphwarObstacleData`。
 pub fn rasterize(mask: &mut [u8], x: f64, y: f64, size: f64, fill: u8) {
-    crate::graphwar_obstacle_manager::GraphwarObstacleData::draw_circle(mask, x, y, size, fill);
+    GraphwarObstacleData::draw_circle(mask, x, y, size, fill);
+}
+
+/// Circular obstacle specification for standalone single-shot simulations.
+#[derive(Debug, Clone, Copy)]
+pub struct Obstacle {
+    pub x: f64,
+    pub y: f64,
+    pub size: f64,
+}
+
+/// Single-shot obstacle simulation outcome.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShotOutcome {
+    /// Sampled point index of the first obstacle hit (`0` = start point), or `None`.
+    pub hit_index: Option<usize>,
+    /// Total number of sampled trajectory points.
+    pub point_count: usize,
+}
+
+/// Rasterizes `obstacles` onto a fresh mask and checks sampled trajectory points for the first hit.
+pub fn simulate(
+    text: &str,
+    x0: f64,
+    y0: f64,
+    step: f64,
+    flip: bool,
+    mode: FunctionMode,
+    obstacles: &[Obstacle],
+) -> ShotOutcome {
+    let mut mask = empty_mask();
+    for ob in obstacles {
+        rasterize(&mut mask, ob.x, ob.y, ob.size, 0x00);
+    }
+    let pts = shot_points(text, x0, y0, step, flip, mode, true);
+    let hit_index = pts.iter().position(|&(x, y)| is_occupied(&mask, x, y));
+    ShotOutcome { hit_index, point_count: pts.len() }
 }
 
 #[cfg(test)]

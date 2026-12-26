@@ -8,26 +8,43 @@
 
 ## 试玩构建与验收
 
-[玩家指南](../../client/README.md)介绍 `build.cmd`、`play.cmd` 和 `build.sh` 的日常用法。全新目录无需 `.reference/`。本节说明构建边界和复核方法，§1–4 保留开发者的离线编译与部署流程。
+[玩家指南](../../client/README.md)介绍 `build.cmd`、`play.cmd` 和 `build.sh` 的日常用法。玩家脚本支持完整检出和不含 `re/` 的源码副本，均无需预置 `.reference/`。下文 §1–4 的根目录 Cargo 命令、探针和自检用于完整检出。根清单把 `re` 列为工作区成员，直接运行 Cargo 时，即使指定 `-p gw2-rebuild` 也需要 `re/Cargo.toml`。
 
-1. `re/tools/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
-2. 按[原始清单与客户端清单](17-resources.md)准备资源。ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。若使用自定义替换素材、局部叠加或零原版占位构建，见[`GW2 Asset Pack v1` 资源包规范](22-asset-packs.md)（支持 `--pack`、`--overlay`、`--fill-missing` 与可选 `--also-dump-rsc`）。
+**独立构建验收**　另取一份不含 `re/`、旧构建产物和导入缓存的干净源码副本，保留根目录启动脚本、`Cargo.toml`、`Cargo.lock`、`src/`、`compat/`、`build_support/`、`client/` 和 `rsc/MANIFEST.tsv`。原仓库的研究资料保留原位。资源仍由玩家自备，清单仅用于校验。在副本根目录运行 `./build.sh "/path/to/Graphwar.pck" --build-only` 或 `build.cmd "D:\Games\Graphwar II\Graphwar.exe" --build-only`。检查本次生成的扩展库、`.gw2-build/import.log` 和 `.gw2-build/smoke.log`，再用 `./build.sh --play` 或 `play.cmd` 启动。独立构建是最终验收条件之一，只验证构建与加载链路。源码边界、数据结构和行为仍需按原版物证分别复核。
+
+完整仓库的验收工具从 `HEAD` 导出白名单文件。`--export` 的目标目录必须尚不存在。`--check` 自建临时目录，向构建脚本传 `--offline --build-only`，可复用本地工具链和 Cargo 依赖缓存，必须重新生成本项目的目标文件。运行归档工具需要支持 `tarfile` 数据过滤器的 Python（例如 3.12）。实际玩家构建仍支持 Python 3.9 及以上版本。
+
+```bash
+python3 re/tools/clean_player.py --export ../gw2-player
+python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT"
+python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-codecs
+```
+
+`PACKAGE` 为自备的 2.0.60 PCK、EXE 或原始 ZIP，`GODOT` 为本机 Godot 4.7.2 可执行文件。工具检查导入后的主场景回执、发布库和本次构建库的字节、Cargo 清单和锁文件、实际编译的全部源文件。`re/tools/check_player_build_isolation.py` 还在完整工程比较开发库和玩家库的导出。两项分别保留。
+
+
+1. `build_support/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
+2. 按[原始清单与客户端清单](17-resources.md)准备资源。原版 ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。若使用自定义替换素材、局部叠加或零原版占位构建，见[`GW2 Asset Pack v1` 资源包规范](22-asset-packs.md)（`--pack`、`--overlay`、`--fill-missing`）。只有提供原版包时才能用 `--also-dump-rsc` 将原始文件另存到 `rsc/`。
 3. Windows 首次启动用 PowerShell 获取 [Python 3.14.11 嵌入包](https://www.python.org/downloads/release/python-31411/)。本机无合适 Rust 或传入 `--portable` 时，在项目内准备 [Rust 1.99.0 GNU](https://static.rust-lang.org/dist/channel-rust-1.99.0.toml) 的 cargo、rustc、rust-std、rust-mingw 和 llvm-tools。扩展用 `rust-lld` 链接，导入库使用 LLVM 的 dlltool 入口。Linux 使用本机 Rust、Cargo 和 `cc`。工具包下载后校验 SHA-256，[Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/) 另按[官方 SHA-512 清单](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt)核对。
-4. `cargo build --locked --release -p gw2-rebuild --lib --no-default-features --features player-build` 构建实际加载的控制器。`player-build` 启用官方绑定，并从 Godot 类表中去掉自测接口。由于根工作区 `Cargo.toml` 默认同时包含 `gw2-rebuild` 与测试包 `gw2-re`，构建玩家库须显式指定 `-p gw2-rebuild`；`re/Cargo.toml` 已关闭对根包的默认特性继承（`default-features = false`），故工作区或 `-p gw2-re` 传入 `--no-default-features --features player-build` 也不会再带入 `minimp4`、`openh264` 与 `openh264-sys2`，但 `re/Cargo.toml` 仍为 `serde_json` 启用 `arbitrary_precision`，两者的依赖特性图不能视作相同构建（未推断该特性会改变游戏结果）。工具指定目标三元组和独立的 `.gw2-build/target`。一键构建默认不要求 C++ 和 libclang。加 `--video-codecs` 时同时启用 `player-build,video-codecs`。常规 Cargo 默认功能含视频编码。Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
-5. 放入 DLL 或 SO 后运行 `--headless --import`，再由 `re/tools/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图和字体。五个 MP3 在检查前应已被资源缓存，另从 WAV 文件验证能解码出非空嗡鸣音轨。后者不检查 Rust 内部 PCM 缓冲或实际发声。仅当退出码为零、没有错误或崩溃标记且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
+4. `build_support/client_toolchain.py` 以 `cargo build --locked --release -p gw2-rebuild --lib --no-default-features --features player-build` 编译玩家库，另指定目标三元组和独立的 `.gw2-build/target`。完整检出使用根工作区。缺少 `re/Cargo.toml` 时，脚本在 `.gw2-build/` 内创建只含根包的临时工作区，保留包定义，复制锁文件和 `src/`、`compat/` 下的 Rust 源码。依赖探测与编译通过 `--manifest-path` 共用这份临时清单，原件不变。普通构建无需 C++ 和 libclang。加 `--video-codecs` 时同时启用 `player-build,video-codecs`。常规 Cargo 默认功能含视频编码。即使关闭编码，Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
+5. 放入 DLL 或 SO 后运行 `--headless --import`，再由 `build_support/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图和字体。五个 MP3 在检查前应已被资源缓存，另从 WAV 文件验证能解码出非空嗡鸣音轨。后者不检查 Rust 内部 PCM 缓冲或实际发声。仅当退出码为零、没有错误或崩溃标记且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
+
+独立副本用 `python3 build_support/extract_assets.py` 初始化、导出和校验资源包。完整检出的 `python3 re/tools/extract_assets.py`、`python3 re/tools/build_client.py` 和 `re/tools/bootstrap_python.ps1` 仍转发到对应的 `build_support/` 实现。研究工具和测试可以继续使用旧入口。
 
 〔观测〕启用 `gdext-bindings`（含 `player-build`）时需要 `hound 3.5.1`。旧离线缓存可在联网时先执行 `cargo fetch --locked`。目录探测与合成输入检查仅在开发构建中使用。两端内存中嗡鸣样本的核对见[音频构造器](06-verification.md#199-音频构造器与静音按钮查找范围)。
 
-〔观测〕运行 `check_player_build_isolation.py --check --build --json`，在 Linux 按两份 `.d` 文件分别去重 `re/scaffold/**/*.rs` 路径。开发库 174 份（含 `re_meta/` 83 份），玩家库 14 份。旧输出中的 63 是 Wave F 历史基线。两端都编入[Linux 信号适配器](06-verification.md#235-linux-诊断信号与回溯)，离线采样兼容层 `sampler.rs` 只在开发库。LAN 的固定时钟、测试房间注入、网络帧统计及加入按钮的 `room_address` 元数据只供开发构建使用。玩家版保留实际收发和错误输出，见[局域网公告](06-verification.md#210-局域网公告与玩家构建)。
+〔观测〕`src/lib.rs` 在 `player-build` 下关闭 `_scaffold` 和开发自测入口。`compat/math/` 处理平台数学差异，`compat/runtime/` 负责工作线程生命周期与 [Linux 信号](06-verification.md#235-linux-诊断信号与回溯)。核查玩家库时，从本次构建的 `.d` 文件逐项检查 Rust 输入是否仍指向 `re/`。离线采样兼容层 `sampler.rs`、LAN 固定时钟、测试房间注入、网络帧统计及加入按钮的 `room_address` 元数据只供开发构建使用。玩家版保留实际收发和错误输出，见[局域网公告](06-verification.md#210-局域网公告与玩家构建)。
+
+〔观测〕历史快照记录的是独立构建改动前的依赖。Linux 的 `check_player_build_isolation.py --check --build --json` 按两份 `.d` 文件分别去重 `re/scaffold/**/*.rs` 路径，开发库为 174 份（含 `re_meta/` 83 份），玩家库为 14 份。更早的 Wave F 基线为 63 份。
 
 〔观测〕回放行上的 `replay_path` 和 `replay_file` 也只在开发版可见。无窗口验收进入播放前应设置正常视口尺寸。Godot 4.7.2 在此环境下默认使用 64×64，播放页的控件会反复调整大小。见[回放按钮与窗口尺寸](06-verification.md#211-回放按钮的捕获内容与列表刷新)。
 
-**下载与校验**　Windows 的 `build.cmd` 只为引导脚本的 PowerShell 子进程指定 `-ExecutionPolicy Bypass`，不会改写机器或用户的执行策略，并显式传入根目录的 `-WorkDir "%CD%\.gw2-build"`。`re/tools/bootstrap_python.ps1` 单独运行时也会从 `re/tools` 上退两层定位仓库根 `.gw2-build`（绝不写入 `re/.gw2-build`），已有有效 `python.exe` 时保持幂等；若目标目录损坏或被冲突文件占用，则报明具体路径并退出，不自动删除用户缓存。下载阶段先检查缓存，再依次尝试 python.org、[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。响应和每次读数据各等待至多 15 秒，单站限时 120 秒。只有 SHA-256 正确才替换 ZIP，并在临时目录解压。`--offline` 与 `--play` 禁止引导脚本联网。`GW2_PYTHON` 或已装好的本地解释器优先。
+**下载与校验**　Windows 的 `build.cmd` 只为引导脚本的 PowerShell 子进程指定 `-ExecutionPolicy Bypass`，不会改写机器或用户的执行策略，并显式传入根目录的 `-WorkDir "%CD%\.gw2-build"`。单独运行 `build_support/bootstrap_python.ps1` 且未传目录参数时，脚本在 `build_support/` 的父目录定位 `.gw2-build/`。已有可用的 `python.exe` 时会复用它。若目标目录损坏或被冲突文件占用，则报明具体路径并退出，不自动删除用户缓存。下载阶段先检查缓存，再依次尝试 python.org、[阿里云](https://mirrors.aliyun.com/python-release/windows/)和[华为云](https://mirrors.huaweicloud.com/python/3.14.11/)。响应和每次读数据各等待至多 15 秒，单站限时 120 秒。只有 SHA-256 正确才替换 ZIP，并在临时目录解压。`--offline` 与 `--play` 禁止引导脚本联网。`build.cmd` 优先使用 `GW2_PYTHON` 指定的解释器，其次检查项目内已缓存的 Python。
 
-**GitHub 回退范围**　`re/tools/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../../client/README.md#mirror--proxy-fallbacks)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。
+**GitHub 回退范围**　`build_support/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../../client/README.md#mirror--proxy-fallbacks)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。
 
 - ZIP 两个来源共享文件名和固定 SHA-512。联网时套接字超时设为 15 秒，读取过程中检查单站 10 分钟的总时长。网络错误或摘要不符会触发自动回退。
-- Cargo 更新锁定的 Git 仓库失败时才切换代理。`re/tools/cargo-github-proxy.toml` 由单次 Cargo 命令通过 `--config` 加载，两个源指定相同的完整提交号。升级该依赖时同步修改代理配置并复跑构建测试。
+- 在自动模式下，联网更新锁定的 Git 仓库失败时才切换代理。`build_support/cargo-github-proxy.toml` 由单次 Cargo 命令通过 `--config` 加载，两个源指定相同的完整提交号。升级该依赖时同步修改代理配置并复跑构建测试。
 
 **Rust 下载与缓存**　`GW2_RUST=auto` 允许在默认源失败后依次使用 [RsProxy](https://rsproxy.cn/)、[中科大](https://mirrors.ustc.edu.cn/help/rust-static.html)和[上海交大](https://mirrors.sjtug.sjtu.edu.cn/)。`mirror` 跳过默认源，`direct` 不启用脚本的替换源，`rsproxy`、`ustc`、`sjtu` 分别限定单站。它与 `GW2_GITHUB` 独立。两项均不写用户配置。
 
@@ -58,7 +75,7 @@
 
 〔观测〕`play.cmd` 和 `./build.sh --play` 把首个 `--` 之后的内容作为游戏参数传给 Godot。在隔离副本内用临时启动脚本点击 Create，Windows 经 Wine 运行 `play.cmd -- --server-port=58857 --broadcast-port=0`，Linux 运行 `./build.sh --play -- --server-port 49943 --broadcast-port 0`，游戏中读回的端口分别为 58857 和 49943。正式入口不含该测试脚本。端口的原版行为见[本机服务端](06-verification.md#51-本机服务端与房间广播)。
 
-下列命令会临时解包到测试目录，三种输入均提供时会对比完整 PCK。未指定本地样本时跳过相应原包测试。
+在完整检出中运行下列研究测试。资源测试会临时解包到测试目录，三种输入均提供时会对比完整 PCK。未指定本地样本时跳过相应原包测试。最后两条玩家构建命令也适用于独立副本。
 
 ```bash
 GW2_PCK="/path/to/Graphwar.pck" \
@@ -89,10 +106,10 @@ python3 re/tools/test_feature_isolation.py -v
 | 构建模式 | 命令 | 特点与用途 |
 |---|---|---|
 | 默认（手写 FFI） | `cargo build --release --offline -p gw2-rebuild` | `re/scaffold/gdext.rs` 实现 `gdext_rust_init`。协议、数学解析、时间与回放使用 `serde`、`serde_json`、`regex`、`chrono` 和 `flate2`。游戏参数使用 `clap`，退出路径使用 `libc` |
-| 官方 gdext 绑定 | `cargo build --release --offline -p gw2-rebuild --features gdext-bindings` | `re/scaffold/gdext_mod.rs` 使用 `godot` crate 0.5.x，启用客户端、Godot 文件接口和开发自测入口 |
+| 官方 gdext 绑定 | `cargo build --release --offline -p gw2-rebuild --features gdext-bindings` | `src/lib.rs` 通过 `godot` crate 0.5.x 注册扩展，启用客户端和 Godot 文件接口。`re/scaffold/gdext_mod.rs` 提供开发诊断接口 |
 | 官方绑定的玩家构建 | `cargo build --release --offline -p gw2-rebuild --lib --no-default-features --features player-build` | 一键构建采用此配置。开发自测仍使用上一行。两者的可见成员差异见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表) |
 
-工作区默认成员同时包含库包 `-p gw2-rebuild` 与逆向验证包 `-p gw2-re`（`Cargo.toml` 与 `re/Cargo.toml`）。构建玩家库或核对生产依赖时应显式指定 `-p gw2-rebuild`；运行集成真值测试或 CLI 工具时指定 `-p gw2-re`。`re/Cargo.toml` 通过 `gw2-rebuild = { path = "..", default-features = false }` 保持编解码器特性隔离，但 `re/Cargo.toml` 第 23 行仍为 `serde_json` 启用 `arbitrary_precision`，因此工作区构建与独立 `-p gw2-rebuild` 的依赖特性图并不相同。依赖图正负核验见 `re/tools/test_feature_isolation.py`。
+工作区默认成员同时包含库包 `-p gw2-rebuild` 与逆向验证包 `-p gw2-re`（`Cargo.toml` 与 `re/Cargo.toml`）。构建玩家库或核对生产依赖时应显式指定 `-p gw2-rebuild`。运行集成真值测试或 CLI 工具时指定 `-p gw2-re`。`re/Cargo.toml` 通过 `gw2-rebuild = { path = "..", default-features = false }` 保持编解码器特性隔离。关闭默认特性且只启用 `player-build` 时，研究包也不会带入 `minimp4`、`openh264` 或 `openh264-sys2`。研究包仍为 `serde_json` 启用 `arbitrary_precision`，因此工作区构建与独立 `-p gw2-rebuild` 的依赖特性图不同。不能由此推出游戏行为差异。依赖图正负核验见 `re/tools/test_feature_isolation.py`。
 
 离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。回放压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)。
 
@@ -183,7 +200,7 @@ HOME="$H" GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash cli
 
 ## 4. 跨平台编译（Windows x86_64 / Android arm64）
 
-〔观测〕在 Linux 主机上用默认功能交叉编译 Windows DLL 和 Android `.so`。本节只涉及手写入口。
+〔观测〕在 Linux 主机上用默认功能交叉编译 Windows DLL 和 Android `.so`。下表记录的是手写入口。后文的词元测试另启用开发版绑定。
 
 | 目标三元组 | 所需工具链 | 产物路径 | `.gdextension` 映射 |
 |---|---|---|---|
@@ -209,7 +226,7 @@ cargo build --release --offline --target aarch64-linux-android
 WIN="$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release"
 x86_64-w64-mingw32-gcc -O1 -o "$WIN/gdext_probe.exe" re/tools/gdext_probe.c
 (cd "$WIN" && wine gdext_probe.exe gw2_rebuild.dll)
-cargo test --release --offline --target x86_64-pc-windows-gnu --test function_token_truth --no-run
+cargo test --release --offline --target x86_64-pc-windows-gnu -p gw2-re --no-default-features --features gdext-bindings --test function_token_truth --no-run
 wine "$WIN"/deps/function_token_truth-*.exe
 ```
 
@@ -218,22 +235,26 @@ wine "$WIN"/deps/function_token_truth-*.exe
 交叉链接 `re/tools/windows_path_probe.rs` 需要宿主端过程宏所在的依赖目录和 `windows-targets` 的导入库。下面使用当前 `Cargo.lock` 对应的版本。
 
 ```bash
+wlibs48=("$CARGO_HOME"/registry/src/*/windows_x86_64_gnu-0.48.5/lib)
+test -f "${wlibs48[0]}/libwindows.0.48.5.a"
 wlibs=("$CARGO_HOME"/registry/src/*/windows_x86_64_gnu-0.52.6/lib)
 test -f "${wlibs[0]}/libwindows.0.52.0.a"
-rustc -L "native=${wlibs[0]}" --edition=2021 --crate-type=cdylib --target x86_64-pc-windows-gnu \
-  -C opt-level=3 -C target-feature=+crt-static re/tools/windows_path_probe.rs \
+rustc -L "native=${wlibs48[0]}" -L "native=${wlibs[0]}" --edition=2021 --crate-type=cdylib --target x86_64-pc-windows-gnu \
+  -C linker=x86_64-w64-mingw32-gcc -C opt-level=3 -C target-feature=+crt-static re/tools/windows_path_probe.rs \
   --extern gw2_rebuild="$WIN/libgw2_rebuild.rlib" \
   -L dependency="$WIN/deps" -L dependency="$CARGO_TARGET_DIR/release/deps" \
   -o "$WIN/windows_path_probe.dll"
 ```
 
-若用 `player-build` 编译的 rlib，检查 `objdump -p "$WIN/windows_path_probe.dll"` 列出的导入。加载探针时保证同一工具链的 `libc++.dll` 与其依赖 `libunwind.dll` 可见，可把 `$LMW/../x86_64-w64-mingw32/bin` 的 Windows 路径加入 `WINEPATH`。采样、化简和回放分别按[验证 §120](06-verification.md#120-windows-函数与回放点列)执行。
+探针也可链接 `player-build` 编译的 rlib。此时仅在探针内将输入转成 `FunctionToken`，调用生产采样器。对应的原版 DLL 及同包的 `libstdc++-6.dll`、`libgcc_s_seh-1.dll` 和 `libwinpthread-1.dll` 放在同一私有目录。对比当前 DLL、候选和历史夹具的命令见[验证 §311](06-verification.md#311-玩家源码与研究接口的分离)。检查 `objdump -p "$WIN/windows_path_probe.dll"` 列出的导入。若导入 `libc++.dll`，加载探针时应保证同一工具链的该库与其依赖 `libunwind.dll` 可见，可把 `$LMW/../x86_64-w64-mingw32/bin` 的 Windows 路径加入 `WINEPATH`。采样、化简和回放分别按[验证 §120](06-verification.md#120-windows-函数与回放点列)执行。
 
-[验证 §41](06-verification.md) 与 §120 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。Windows 电脑玩家的独立原版执行用 64 位 Python 和 `unicorn`，另编译 `tests/support/windows_x87.rs` 作为进程内的测试辅助 DLL，见[验证 §121](06-verification.md#121-windows-电脑玩家的搜索与常数)。这些工具只用于复核。
+[验证 §41](06-verification.md#41-windows-公式入口与浮点环境) 与 §120 的可选同进程测试还需要原版 `.reference/windows/graphwarrust-2.0.60.dll`、冻结回放和该 DLL 导入的 MinGW 运行库。本机将 `libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll` 放在测试可执行文件所在目录，加载时使用程序目录与系统目录。原版和复原版使用各自的分配器。这里的额外运行库是原版的依赖。Windows 电脑玩家的独立原版执行用 64 位 Python 和 `unicorn`，另编译 `re/tests/support/windows_x87.rs` 作为进程内的测试辅助 DLL，见[验证 §121](06-verification.md#121-windows-电脑玩家的搜索与常数)。这些工具只用于复核。
 
 〔观测〕Windows x64 的数值内核单元测试默认逐位比较历史 Windows 真机记录。用 `GW2_WINDOWS_MATH_ORACLE=dll` 仅在本次测试中选择同进程原版 DLL，仍比较全部输入，并另报历史差异。该模式需要上述 DLL 及依赖，校验指纹后才调用。不影响客户端运行。历史、Wine 和 Windows 11 的结果分列在 [C-12](CONFLICTS.md) 与[验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。
 
-复跑便携版时，从仓库根目录打开独立 PowerShell 会话。先完成上面的离线构建。原版 DLL 与其三个运行库放在同一目录。若复用另一测试目录的 Cargo 缓存，`CARGO_HOME` 需指向实际缓存。下面只改变本次会话，路径按 `d41e12c` 所用版本列出。
+在完整检出的根目录打开独立 PowerShell 会话。先用 `build.cmd --portable --build-only` 完成 Windows 便携版构建，备齐测试所需的 Cargo 缓存、原版 DLL、同目录下的三个运行库与冻结回放。若复用另一测试目录的 Cargo 缓存，`CARGO_HOME` 需指向实际缓存。下面只改变本次会话，工具路径按 `d41e12c` 所用版本列出。
+
+`gw2-rebuild` 的数学内核单测沿用 `player-build`。`gw2-re` 的词元、回放和 Broker 测试依赖开发接口，使用 `--no-default-features --features gdext-bindings`。UI、管理器和绘制器布局测试单独启用 `player-build`。分开运行可避免 Cargo 合并两组特性。测试本身仍需 `re/`，其中的同进程原版 DLL 对照仅供研究。
 
 ```powershell
 $triple = "x86_64-pc-windows-gnu"
@@ -246,15 +267,22 @@ $env:PATH = "$bin;$env:PATH"
 $env:RUSTC = "$bin\rustc.exe"
 $env:CARGO_HOME = "$base\cargo-home"
 $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "rust-lld.exe"
-$common = @("--target-dir","$base\target","--release","--locked","--offline","--no-default-features","--features","player-build","--target",$triple)
+$common = @("--target-dir","$base\target","--release","--locked","--offline","--target",$triple)
 $env:GW2_WINDOWS_MATH_ORACLE = "dll"
-cargo test @common -p gw2-rebuild --lib matches_the_direct_original_windows_math_oracle -- --include-ignored --nocapture
-cargo test @common -p gw2-re --test function_token_truth --test replay_function_truth --test windows_broker_truth -- --include-ignored --test-threads=1 --nocapture
-Remove-Item Env:GW2_WINDOWS_MATH_ORACLE
+try {
+    cargo test @common -p gw2-rebuild --no-default-features --features player-build --lib matches_the_direct_original_windows_math_oracle -- --nocapture
+    if ($LASTEXITCODE) { throw "Windows math comparison failed" }
+} finally {
+    Remove-Item Env:GW2_WINDOWS_MATH_ORACLE
+}
+cargo test @common -p gw2-re --no-default-features --features gdext-bindings --test function_token_truth --test replay_function_truth --test windows_broker_truth -- --include-ignored --test-threads=1 --nocapture
+if ($LASTEXITCODE) { throw "Windows research tests failed" }
+cargo test @common -p gw2-re --no-default-features --features player-build --test gdext_ui_layout_truth --test manager_layout_truth --test gdext_drawers_layout_truth
+if ($LASTEXITCODE) { throw "Player layout tests failed" }
 ```
 
 〔观测〕`windows_broker_truth` 中的端口占用测试需抢先绑定相同的 `0.0.0.0`。在本次 Windows 11 上先占 `127.0.0.1` 时通配监听仍能成功，使预期的绑定失败没有发生。改为同地址占用后，Windows 本机编译和交叉编译的九项测试均通过。服务端监听代码未变。
 
-- 平台适配（位于 `re/scaffold/`）：`rng.rs` 在 Windows 下改用 `std::collections::hash_map::RandomState` 获取系统熵（替代 `/dev/urandom`）；`replaydiff.rs` 在 Windows 下将默认回放路径切至 `%APPDATA%\Godot\app_userdata\Graphwar\replays`。
+〔观测〕研究工具的 `re/scaffold/rng.rs` 用 `rand` 的线程随机源或固定种子驱动离线测试，`seed_from_os` 用 `OsRng` 取种子。`re/scaffold/replaydiff.rs` 在 Windows 下默认从 `%APPDATA%\Godot\app_userdata\Graphwar\replays` 读取玩家回放。同进程对照则使用仓库中的冻结样本。
 
 **尚未在真机验证**：Windows 物理机的图形及全场交互、Android 真机/APK 导出（缺 `export_presets.cfg`、Android SDK 与 JDK）、macOS `.dylib` 及 `arm64` 桌面目标。

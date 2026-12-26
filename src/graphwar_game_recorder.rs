@@ -3,8 +3,8 @@
 use core::cell::RefCell;
 use std::io::Write;
 use std::rc::{Rc, Weak};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::_scaffold::replay_store::{GameFiles, ReplayStorage};
 pub use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -109,6 +109,7 @@ impl GraphwarGameRecorder {
         })
     }
 
+    #[cfg(not(feature = "player-build"))]
     /// Variant constructor using an injected [`ReplayStorage`] backend for in-memory testing.
     pub fn new_with_storage<S: ReplayStorage + Clone + 'static>(
         event_handler: &mut GraphwarEventHandler,
@@ -260,6 +261,53 @@ impl GraphwarGameRecorder {
         }
         // Clear buffered events even if opening the output file fails.
         self.events.clear();
+    }
+}
+
+/// Directory, clock and file operations used when saving a replay.
+pub trait ReplayStorage {
+    type File;
+    fn make_directory(&self, path: &str);
+    fn unix_seconds(&self) -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+    fn open_write(&self, path: &str) -> Option<Self::File>;
+    fn store(&self, file: &mut Self::File, bytes: Vec<u8>);
+    fn close(&self, file: &mut Self::File);
+}
+
+/// Replay files in the Godot user directory.
+#[derive(Clone, Copy)]
+pub struct GameFiles;
+
+#[cfg(feature = "gdext-bindings")]
+impl ReplayStorage for GameFiles {
+    type File = godot::obj::Gd<godot::classes::FileAccess>;
+
+    fn make_directory(&self, path: &str) {
+        if godot::sys::is_godot_initialized() {
+            godot::classes::DirAccess::make_dir_recursive_absolute(path);
+        }
+    }
+
+    fn open_write(&self, path: &str) -> Option<Self::File> {
+        use godot::classes::{file_access::ModeFlags, FileAccess};
+        if !godot::sys::is_godot_initialized() {
+            return None;
+        }
+        FileAccess::open(path, ModeFlags::WRITE)
+    }
+
+    fn store(&self, file: &mut Self::File, bytes: Vec<u8>) {
+        let packed: godot::builtin::PackedByteArray = bytes.into_iter().collect();
+        let _ = file.store_buffer(&packed);
+    }
+
+    fn close(&self, file: &mut Self::File) {
+        file.close();
     }
 }
 

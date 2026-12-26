@@ -3,7 +3,7 @@
 //! Android 符号表归属 82 个模块（66 个 scope=graphwar，16 个 scope=other）。
 //! 本目录的自建层包括以下几类。
 //!
-//! * 与 Godot / C / 客户端和原版依赖连接的接口（`gdext.rs`、`capi.rs`、`elf_math.rs` 等）。
+//! * 与 Godot / C / 客户端和原版依赖连接的接口（`gdext.rs`、`capi.rs` 等）。
 //! * 我们为了**验证**而写的工具（`replaydiff.rs` / `diffconv.rs` / `ai_explain.rs`）；
 //! * 第三方依赖与对拍适配（`rng.rs` = `rand_chacha`，
 //!   `replay_inflate.rs` = `flate2`）；
@@ -23,6 +23,7 @@ pub mod re_meta;
 pub mod ai_explain;
 #[cfg(not(feature = "player-build"))]
 pub mod api;
+#[cfg(not(feature = "player-build"))]
 pub mod events;
 #[cfg(not(feature = "player-build"))]
 pub mod history_probe;
@@ -36,6 +37,7 @@ pub mod offline_evolution;
 pub mod offline_game_rules;
 #[cfg(not(feature = "player-build"))]
 pub mod offline_match;
+#[cfg(not(feature = "player-build"))]
 pub mod plane;
 #[cfg(not(feature = "player-build"))]
 pub mod receive_probe;
@@ -47,12 +49,11 @@ pub mod serve_match;
 pub mod server_scope;
 #[cfg(not(feature = "player-build"))]
 pub mod shot_settle;
-#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-pub(crate) mod elf_math;
 #[cfg(not(feature = "player-build"))]
 pub mod function_probe;
 #[cfg(not(feature = "player-build"))]
 pub mod obstacle_probe;
+#[cfg(not(feature = "player-build"))]
 pub mod player_config_file;
 #[cfg(not(feature = "player-build"))]
 pub mod graphwar_button_model;
@@ -62,68 +63,21 @@ pub mod button_scene;
 pub mod graphwar_long_press_animation_model;
 #[cfg(not(feature = "player-build"))]
 pub mod player_showcase_model;
-// ⚠️ **这不是原版的东西**：原版 Windows 构建把 x87 的 `exp`/`log`/`pow` 静态链进 DLL
-// （UCRT 与 MinGW 在取整、整数幂、NaN 载荷上不同），这里是 mingw-w64 v12.0.0
-// `math/x86/*.def.h` 的 Rust/x87 内联汇编移植，用来让数值本机逐位对上原版。
-// 文件头保留完整的 ZPL-2.1 正文 + 修改声明（那是正当的第三方声明，与仓库 `UNLICENSED`
-// 不冲突：它只覆盖这个**移植文件**本身，不覆盖任何复原出来的原版模块）。
-// 逐位真值见 PR #1 的 `fixtures/windows_math_truth.tsv`。
-#[cfg(any(
-    not(feature = "player-build"),
-    all(target_os = "windows", target_arch = "x86_64")
-))]
-pub(crate) mod windows_math;
-
-// The numerical ABI is part of the build. Windows x64 uses the DLL's x87
-// kernels and MSVCRT thunks. Elsewhere sin/cos/tan/log10 delegate to f64,
-// while the three versioned glibc imports are handled separately.
-pub(crate) mod function_math {
-    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-    pub(crate) use super::elf_math::{exp, ln, pow};
-    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-    #[inline]
-    pub(crate) fn sin(value: f64) -> f64 {
-        value.sin()
-    }
-    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-    #[inline]
-    pub(crate) fn cos(value: f64) -> f64 {
-        value.cos()
-    }
-    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-    #[inline]
-    pub(crate) fn tan(value: f64) -> f64 {
-        value.tan()
-    }
-    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-    #[inline]
-    pub(crate) fn log10(value: f64) -> f64 {
-        value.log10()
-    }
-    #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-    #[inline]
-    pub(crate) fn sin_cos_turn(value: f64) -> (f64, f64) {
-        value.sin_cos()
-    }
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    pub(crate) use super::windows_math::{cos, exp, ln, log10, pow, sin, sin_cos_turn, tan};
-}
-
 #[cfg(not(feature = "player-build"))]
 pub mod axis_drawer_class;
 #[cfg(not(feature = "player-build"))]
 pub mod broker;
-#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
+#[cfg(not(feature = "player-build"))]
 pub mod room_server_room_provider;
-#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
+#[cfg(not(feature = "player-build"))]
 pub mod server_broker_http_handler;
-#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
+#[cfg(not(feature = "player-build"))]
 pub mod server_broker_provider_connection;
-#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
+#[cfg(not(feature = "player-build"))]
 pub mod server_broker_room_provider_handler;
-#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
+#[cfg(not(feature = "player-build"))]
 pub mod server_broker_request_connection;
-#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
+#[cfg(not(feature = "player-build"))]
 pub mod server_broker_room_request_handler;
 #[cfg(not(feature = "player-build"))]
 pub(crate) mod broker_runtime;
@@ -167,10 +121,12 @@ pub mod gdext_class;
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod gdext_mod;
 
-#[cfg(feature = "gdext-bindings")]
-pub(crate) mod bot_workers;
-#[cfg(all(target_os = "linux", any(feature = "gdext-bindings", test)))]
-pub(crate) mod linux_signals;
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+#[allow(unused_imports)]
+pub(crate) use crate::bot_workers;
+#[cfg(all(target_os = "linux", not(feature = "player-build"), any(feature = "gdext-bindings", test)))]
+#[allow(unused_imports)]
+pub(crate) use crate::linux_signals;
 // T57：`graphwar_plane_class` 的 gdext 节点类已搬回 `src/graphwar_plane.rs` —— 原版把 `#[derive(GodotClass)]`
 // struct 与方法体写在同一个 `graphwar_plane.rs` 里（`panic::Location` 为证）。
 // T57：`long_press_animation_class` 的 gdext 节点类已搬回 `src/graphwar_long_press_animation.rs` —— 原版把 `#[derive(GodotClass)]`
@@ -234,6 +190,7 @@ pub mod play_flow_class;
 // Wave 4 Slice 3A 已退役：`flow_clock_class` 已由实时 `GraphwarGameClient` + `GraphwarTickHandler` 接管。
 #[cfg(not(feature = "player-build"))]
 pub(crate) mod plane_events;
+#[cfg(not(feature = "player-build"))]
 pub mod protocol;
 /// 远端事件的离线管理器探针。
 #[cfg(not(feature = "player-build"))]
@@ -254,8 +211,11 @@ pub mod replay_driver;
 pub mod replay_driver_class;
 #[cfg(not(feature = "player-build"))]
 pub mod recording;
+#[cfg(not(feature = "player-build"))]
 pub mod replay;
+#[cfg(not(feature = "player-build"))]
 pub mod replay_inflate;
+#[cfg(not(feature = "player-build"))]
 pub mod replay_store;
 // 回放**列表行**的元数据（关卡名 / 四个模式 / 文件名时间戳），纯逻辑，
 // `cargo test` 直接测。Wave 4 Slice 3A 已退役 `replay_meta_class`（实时 `GraphwarReplayScreenControl` 已接管）。
@@ -263,56 +223,25 @@ pub mod replay_store;
 pub mod replay_meta;
 #[cfg(not(feature = "player-build"))]
 pub mod replaydiff;
-#[cfg(feature = "player-build")]
-pub mod replaydiff {
-    /// Minimal IEEE CRC-32 helper retained for `gw2-re --features player-build` replay truth checks
-    /// while isolating the full offline replaydiff engine from `player-build`.
-    pub mod gz {
-        fn crc32_table() -> &'static [u32; 256] {
-            static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-            TABLE.get_or_init(|| {
-                let mut t = [0u32; 256];
-                for (i, slot) in t.iter_mut().enumerate() {
-                    let mut c = i as u32;
-                    for _ in 0..8 {
-                        c = if c & 1 != 0 {
-                            0xEDB8_8320 ^ (c >> 1)
-                        } else {
-                            c >> 1
-                        };
-                    }
-                    *slot = c;
-                }
-                t
-            })
-        }
-
-        pub fn crc32(data: &[u8]) -> u32 {
-            let t = crc32_table();
-            let mut c = 0xFFFF_FFFFu32;
-            for &b in data {
-                c = t[((c ^ b as u32) & 0xFF) as usize] ^ (c >> 8);
-            }
-            c ^ 0xFFFF_FFFF
-        }
-    }
-}
-#[cfg(any(not(feature = "player-build"), target_os = "windows"))]
+#[cfg(not(feature = "player-build"))]
 pub mod id_probe;
 #[cfg(not(feature = "player-build"))]
 pub mod offline_events;
 #[cfg(not(feature = "player-build"))]
 pub mod offline_handshake;
 
+#[cfg(not(feature = "player-build"))]
 pub mod rng;
 #[cfg(not(feature = "player-build"))]
 pub mod server_clock;
 #[cfg(not(feature = "player-build"))]
 pub mod sampler;
+#[cfg(not(feature = "player-build"))]
 pub mod token;
 
 #[cfg(not(feature = "player-build"))]
 pub mod turn_probe;
+#[cfg(not(feature = "player-build"))]
 pub mod turnstate;
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]

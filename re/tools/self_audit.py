@@ -44,11 +44,11 @@ if str(HERE) not in sys.path:
 import merge_check  # noqa: E402
 import self_audit_live  # noqa: E402
 from self_audit_live import (  # noqa: E402
-    SELFTEST_COVERAGE_RE,
-    _run_tampered_client_negative,
-    _stage_godot_repo_links,
-    find_free_display_num,
-    parse_selftest_coverage,
+    SELFTEST_COVERAGE_RE as SELFTEST_COVERAGE_RE,
+    _run_tampered_client_negative as _run_tampered_client_negative,
+    _stage_godot_repo_links as _stage_godot_repo_links,
+    find_free_display_num as find_free_display_num,
+    parse_selftest_coverage as parse_selftest_coverage,
     run_godot_suite,
 )
 
@@ -1478,10 +1478,17 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
         ):
             add(name, "cross_target", ("cargo", "check", "--frozen", "--release", "--target", target,
                 "--no-default-features", "--features", "player-build", "-p", "gw2-rebuild", "--lib", "--tests"))
-        add("cross_windows_gw2_re_6", "cross_target", (
+        # Separate Cargo invocations keep player-build out of the probe suites.
+        windows_check = (
             "cargo", "check", "--frozen", "--release", "--target", "x86_64-pc-windows-gnu",
-            "--no-default-features", "--features", "player-build", "-p", "gw2-re",
+            "--no-default-features", "--features",
+        )
+        add("cross_windows_gw2_re_gdext", "cross_target", (
+            *windows_check, "gdext-bindings", "-p", "gw2-re",
             "--test", "function_token_truth", "--test", "replay_function_truth", "--test", "windows_broker_truth",
+        ))
+        add("cross_windows_gw2_re_player", "cross_target", (
+            *windows_check, "player-build", "-p", "gw2-re",
             "--test", "gdext_ui_layout_truth", "--test", "manager_layout_truth", "--test", "gdext_drawers_layout_truth",
         ))
 

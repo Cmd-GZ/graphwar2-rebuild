@@ -20,7 +20,6 @@ use godot::{
 
 #[cfg(feature = "gdext-bindings")]
 use crate::{
-    _scaffold::player_config_file::{GodotPlayerConfigEnv, GodotPlayerConfigFile},
     button_manager::ButtonManager,
     function_button_manager::FunctionButtonManager,
     graphwar_ad_switch::GraphwarAdSwitch,
@@ -28,6 +27,7 @@ use crate::{
     graphwar_backend::GraphwarBackend,
     graphwar_campaign_control::GraphwarCampaignControl,
     graphwar_function_input::GraphwarFunctionInput,
+    graphwar_game_recorder::{GameFiles, GraphwarGameRecorder},
     graphwar_game_state_manager::GraphwarGameStateManager,
     graphwar_lan_vbox::RoomSnapshot,
     graphwar_level_manager::GraphwarLevelManager,
@@ -36,7 +36,7 @@ use crate::{
     graphwar_nodes::GraphwarNodes,
     graphwar_plane::GraphwarPlane,
     graphwar_play_screen_control::GraphwarPlayScreenControl,
-    graphwar_player_config::GraphwarPlayerConfig,
+    graphwar_player_config::{GodotPlayerConfigEnv, GodotPlayerConfigFile, GraphwarPlayerConfig},
     graphwar_player_screen_control::{GodotPlayerScreenHost, GraphwarPlayerScreenControl},
     graphwar_replay_control::{GraphwarReplayScreenControl, LoadedGame},
     graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL},
@@ -2049,8 +2049,8 @@ impl CommandBusHost for GraphwarRootNode {
         let mut backend = self.backend.borrow_mut();
         if let Some(client) = &backend.client {
             if matches!(self.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
-                let recorder = client.get_module::<crate::graphwar_game_recorder::GraphwarGameRecorder>();
-                recorder.borrow_mut().save_game(&crate::_scaffold::replay_store::GameFiles);
+                let recorder = client.get_module::<GraphwarGameRecorder>();
+                recorder.borrow_mut().save_game(&GameFiles);
             }
         }
         if let Some(audio) = &self.audio_control {
@@ -2441,11 +2441,9 @@ impl GraphwarRootNode {
             let Some(client) = backend.client.as_ref() else {
                 return;
             };
-            client.get_module::<crate::graphwar_game_recorder::GraphwarGameRecorder>()
+            client.get_module::<GraphwarGameRecorder>()
         };
-        recorder
-            .borrow_mut()
-            .save_game(&crate::_scaffold::replay_store::GameFiles);
+        recorder.borrow_mut().save_game(&GameFiles);
     }
 
     fn replay_first_checkpoint_live(&self) {
@@ -2786,7 +2784,7 @@ impl INode for GraphwarRootNode {
 
     fn ready(&mut self) {
         #[cfg(target_os = "linux")]
-        crate::_scaffold::linux_signals::install();
+        crate::linux_signals::install();
         crate::backtracer::Backtracer::install_panic_log_hook();
         crate::graphwar_crash_reporter::GraphwarCrashReporter::send_pending_report(
             self.crash_report_address,
@@ -2913,7 +2911,7 @@ impl INode for GraphwarRootNode {
     /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
     fn process(&mut self, _delta: f64) {
         #[cfg(target_os = "linux")]
-        crate::_scaffold::linux_signals::dispatch(crate::backtracer::signal_handler);
+        crate::linux_signals::dispatch(crate::backtracer::signal_handler);
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_process();
         self.process_media_capture_frame();

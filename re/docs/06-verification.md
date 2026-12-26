@@ -346,7 +346,7 @@ unshare --user --map-root-user --net sh -c 'ip link set lo up && python3 re/tool
 
 ### 19.1 对局退出期间的电脑线程
 
-〔观测〕在复原端，电脑开始搜索后立刻断开并退出，曾在扩展卸载后出现段错误。调试器在卸载入口观察到工作线程仍在给候选函数打分。`re/scaffold/bot_workers.rs` 保存失去接收方的线程，在下一次代际预算检查时让它结束，并在卸载前等待其退出。正常回合仍由 `handle_tick` 收取结果并等待线程。〔未知〕原版卸载时的处理。此项仅作复原端宿主回归。
+〔观测〕在复原端，电脑开始搜索后立刻断开并退出，曾在扩展卸载后出现段错误。调试器在卸载入口观察到工作线程仍在给候选函数打分。`compat/runtime/bot_workers.rs` 保存失去接收方的线程，在下一次代际预算检查时让它结束，并在卸载前等待其退出。正常回合仍由 `handle_tick` 收取结果并等待线程。〔未知〕原版卸载时的处理。此项仅作复原端宿主回归。
 
 先按上节构建并复制动态库。在独立用户目录运行。准备阶段和开局重发的 `SoldierInfo` 都会触发 `pop.mp3`。探针在观察到电脑搜索后停止音效，等混音线程回收 0.2 秒，再确认仍是电脑回合且 `searching_bots > 0`，随即断开并退出。脚本末尾的标记早于动态库卸载，需同时检查标记、进程退出码与日志。〔观测〕先前在开局音效刚播放时强制退出偶见 `AudioStreamMP3` 残留。本项隔离了这一时机，没有验证该音频问题已解决。
 
@@ -1070,7 +1070,7 @@ cargo test --offline --release --lib recursive_strings_match_every_original_retu
 
 〔观测〕`0x2f507`、`0x2f536`、`0x2f566` 分别把从零开始的游标交给 `0x2cbd0`、`0x2ce80` 和 `0x2d420`。`0x2c95f` 写入首项 `ADD`，`0x2c983` 写入末尾 `CONST`。复原时把这几个具名入口接到词元转换、采样与电脑评分。Linux 和 Android 上的内联片段不另算为新的独立函数。
 
-〔逐位〕本机 AMD Ryzen 9 7945HX、Wine 11.23、Windows GNU 目标。原先的 Windows 构建经默认数学库计算，`ln(-2)` 的 NaN 符号位与原版相反，且 `path.tsv` 的零基序号 64、66、71 三条正弦曲线有坐标差异。在 Windows x64 的正式求值路径使用 `re/scaffold/windows_math.rs` 后，控制字 `0x037f` 和 `0x027f` 下，同一进程内上表每项与原版一致。构造矩阵有 49,742 次求值，真实回放文本有 117,747 次。控制字在测试结束后还原。
+〔逐位〕本机 AMD Ryzen 9 7945HX、Wine 11.23、Windows GNU 目标。原先的 Windows 构建经默认数学库计算，`ln(-2)` 的 NaN 符号位与原版相反，且 `path.tsv` 的零基序号 64、66、71 三条正弦曲线有坐标差异。在 Windows x64 的正式求值路径使用 `compat/math/windows_math.rs` 后，控制字 `0x037f` 和 `0x027f` 下，同一进程内上表每项与原版一致。构造矩阵有 49,742 次求值，真实回放文本有 117,747 次。控制字在测试结束后还原。
 
 〔观测〕另外将原版 DLL 本次输出与**历史 Windows 真机夹具**比较，保留两组结果。控制字 `0x037f` 时 `sin`、`cos` 各相差 1,216 条，`exp` 相差 472 条，`pow` 相差 1,948 条。切换至历史记录注明的 `0x027f` 后，这四项全部一致。其余三项在两种精度下都仍有 139 条差异，分为 `ln` 1 条、`log10` 66 条、`tan` 72 条。同一物理 CPU 上的 Windows 11 客体只保留了其中的 `ln` 差异，见 [验证 §137](06-verification.md#137-windows-11-与-wine-的同机数值对照)。历史夹具保持原样。
 
@@ -7080,7 +7080,7 @@ P=.reference/venv/bin/python
 
 〔观测〕探针在抓栈锁 `0x9c3a10` 已占用时到达 `0x8f5d73` 的 futex 等待边界。在任一输出位置注入 `EPIPE` 都抵达打印失败 panic 入口，未执行系统等待和 panic 展开。〔推断〕信号打断持有同一把锁的线程时可能无法前进。[Linux 信号安全说明](https://man7.org/linux/man-pages/man7/signal-safety.7.html)解释了异步重入的限制。[Rust 的强制抓栈](https://doc.rust-lang.org/std/backtrace/struct.Backtrace.html#method.force_capture)不受回溯环境变量开关影响。
 
-〔观测〕复原端在 `ready` 注册[适配器](../scaffold/linux_signals.rs)，回调只用原子操作暂存编号。`process` 取出一批请求，依序调用 [`backtracer::signal_handler`](../../src/backtracer.rs) 输出并抓栈。适配器在 64 位目标最多暂存 63 次，队满时舍弃新到请求。对操作系统已经合并的信号无从补计。扩展退出时仅在处理器仍属本扩展时恢复先前的信号配置。重复安装、被其他处理器接管、队满、清空和再次安装由独立测试子进程验证。
+〔观测〕复原端在 `ready` 注册[适配器](../../compat/runtime/linux_signals.rs)，回调只用原子操作暂存编号。`process` 取出一批请求，依序调用 [`backtracer::signal_handler`](../../src/backtracer.rs) 输出并抓栈。适配器在 64 位目标最多暂存 63 次，队满时舍弃新到请求。对操作系统已经合并的信号无从补计。扩展退出时仅在处理器仍属本扩展时恢复先前的信号配置。重复安装、被其他处理器接管、队满、清空和再次安装由独立测试子进程验证。
 
 〔观测〕[场景对照](../tools/signal_scene.py)只在独立回环网络内以空用户目录启动子进程，用 pidfd 向自己的测试进程逐次发 12、10、10。`RUST_BACKTRACE` 与 `RUST_LIB_BACKTRACE` 都设为 0。在主线程暂停一帧期间，原版在恢复前打印，开发版和玩家版在恢复后打印。各端三次都输出正确信号编号和非空回溯。**复原端抓到的是处理请求时的主循环栈**。主循环卡死时无法及时响应，不能用它替代原版现场栈。未测试所有并发时序和卸载中信号竞态。
 
@@ -9325,3 +9325,20 @@ done
 ```
 
 沿用 §308 的路径，在只有回环接口的网络空间执行两个场景。调试版重跑最后一条时去掉 `--player`。旧库对照在首个脚本追加 `--previous "$OLD_LIB"`，实景改用旧客户端并追加 `--expect-early-free`。列表数据模型和离线行计划移入 [graphwar_lan_vbox_model.rs](../scaffold/graphwar_lan_vbox_model.rs)，玩家版按实景的 VBoxContainer 和按钮生命周期验收。
+
+## 311. 玩家源码与研究接口的分离
+
+〔观测〕`player-build` 不再编译 `re/scaffold/mod.rs`。事件编号和载荷取自 `graphwar_event.rs`，配置和录像读写各自归入使用它的模块。实际文件和注入替身共用录像器的事件及保存流程。研究区保留离线表示、脚手架、探针及旧工具名的兼容入口。[平台数学接口](../../compat/math/mod.rs)、[线程退出](../../compat/runtime/bot_workers.rs)和 [Linux 信号暂存](../../compat/runtime/linux_signals.rs) 是复原端兼容代码，不能作为原版新增文件或独立函数计数。
+
+〔观测〕在完整仓库，普通 Linux 玩家库的 dep-info 列出 82 个 `src/` 文件和 4 个兼容文件。82 含 `lib.rs`，不含视频写入器。开启视频编解码后写入器也列入。Windows x64 使用另一套数学接口且不需要 Linux 信号文件。按 [Android 原版模块分母](../fixtures/module_denom_audit.tsv) 逐项检查，空清单、开发库、增减条目和错误的平台或视频配置都应失败。开发库仍保留 8 项 `gw2_*` 接口。另由[独立构建检查](18-build.md#试玩构建与验收)在没有研究区和旧目标文件的源码副本执行正式入口。
+
+〔逐位〕按[构建 §4](18-build.md#4-跨平台编译windows-x86_64--android-arm64)链接玩家版的 `windows_path_probe.dll`。Wine 中同一进程比较用户提供的 2.0.60 原版 Windows DLL 和候选，求值 70 行、化简 104 行的有效字段、轨迹 224 行与原版相同。化简 `J03/J08/K01` 非常量词元的未用区原始字节不同。原版重跑与历史轨迹仍有 7 行不同，零基 208–211、215、219、223。此项不裁决 C-12。
+
+```bash
+python3 re/tools/check_player_build_isolation.py --check --build
+python3 re/tools/check_player_build_isolation.py --check --build --video-codecs
+# 用 64 位 Windows Python 指定两份库，在同一进程核对有效字段
+python re/tools/windows_path_probe.py --original "$ORIGINAL_DLL" --candidate "$PROBE_DLL" --check-fields
+```
+
+〔观测〕客户端重排后某个 Linux 视频构建把端口通道发送端的两字分放在 `RSI/RDX`，结果指针在 `RCX`。另一构建通过 `RSI` 传入发送端地址，结果指针在 `RDX`。`result_authority_player.py` 先读被调用者指令，再核通道身份和结果。原版与复原端 `Ok(port)` 的内存判别字不相同，模拟绑定端口同为 9876。检查止于发送入口。房间后续发包及接收端重算另见 §277–279。

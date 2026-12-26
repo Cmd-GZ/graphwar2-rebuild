@@ -1,7 +1,6 @@
 //! Match the Linux game's libm imports without changing arithmetic on other targets.
 //! `objdump -T libgraphwarrust.so` shows GLIBC_2.2.5 for all three. Newer toolchains
 //! pick GLIBC_2.29 by default, which changes the sign of ln(-2.5)'s NaN.
-//! See `tools/math_function_native.py` for direct execution on the host CPU.
 
 #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64", target_pointer_width = "64"))]
 mod host {

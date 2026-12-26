@@ -157,14 +157,15 @@ pub trait ColorRng {
     fn next_u8(&mut self) -> u8;
 }
 
-/// Draws a 64-bit word for the starting index and one 32-bit word per fallback `u8` channel.
-impl ColorRng for crate::_scaffold::rng::ChaCha12 {
+struct ThreadColors;
+
+impl ColorRng for ThreadColors {
     fn next_usize(&mut self) -> usize {
-        crate::_scaffold::rng::ChaCha12::next_u64(self) as usize
+        rand::random::<u64>() as usize
     }
 
     fn next_u8(&mut self) -> u8 {
-        self.next_u32() as u8
+        rand::random::<u32>() as u8
     }
 }
 
@@ -268,7 +269,7 @@ impl GraphwarColorManager {
         if let Some(rng) = crate::_scaffold::server_scope::generator(&self.event_queue) {
             return self.add_team_color_with_rng(entity_id, team, &mut *rng.borrow_mut());
         }
-        self.add_team_color_with_rng(entity_id, team, &mut crate::_scaffold::rng::ChaCha12::Thread);
+        self.add_team_color_with_rng(entity_id, team, &mut ThreadColors);
     }
 
     /// Assigns a team color using an explicit [`ColorRng`] source.

@@ -4,7 +4,7 @@
 //! parenthesis depth, resolving binary ties left-associatively and unary ties
 //! right-associatively, and pads missing additive operands with `CONST(0.0)`.
 
-use crate::{Function, Token};
+use crate::Token;
 
 // Shared precedence table with `FunctionToken::precedes`.
 pub use crate::function_token::PRECEDENCE;
@@ -78,11 +78,11 @@ impl PolishNotationConverter {
             // Nothing selectable in this span (for example, empty parentheses).
             let Some(root) = best else { return };
 
-            let root_tag = self.input[root].tag();
-            self.output.push(self.input[root]);
+            let token = self.input[root];
+            self.output.push(token);
 
             // Unary operators/functions only consume the right subrange iteratively.
-            if is_unary_function(root_tag) || root_tag == Function::UnaryMinus {
+            if is_unary_function(token) || token == Token::UNARY_MINUS {
                 if root >= end {
                     return;
                 }
@@ -91,12 +91,12 @@ impl PolishNotationConverter {
             }
 
             // Leaf tokens have no children.
-            if MASK_LEAF & (1u64 << (root_tag as u64)) != 0 {
+            if MASK_LEAF & (1u64 << token.index()) != 0 {
                 return;
             }
 
             // Binary operators recurse on left and right subranges; `+` and `-` pad empty branches with 0.
-            let fills_with_zero = matches!(root_tag, Function::Add | Function::Sub);
+            let fills_with_zero = matches!(token, Token::ADD | Token::SUBTRACT);
             let len_before_left = self.output.len();
             if root > 0 {
                 self.reorder_recursive(start, root - 1);
@@ -115,8 +115,8 @@ impl PolishNotationConverter {
 }
 
 /// Returns whether `tag` is one of the eight unary math functions (`sqrt` through `tan`).
-fn is_unary_function(tag: Function) -> bool {
-    (Function::Sqrt as u64..=Function::Tan as u64).contains(&(tag as u64))
+fn is_unary_function(tag: Token) -> bool {
+    (Token::SQRT.index()..=Token::TAN.index()).contains(&tag.index())
 }
 
 /// Determines whether `new` should replace `best` as the root candidate at equal bracket depth.
@@ -125,8 +125,8 @@ fn is_unary_function(tag: Function) -> bool {
 /// yielding left-associativity (including exponentiation). All other combinations require
 /// strictly looser binding (`best.precedes(new)`), keeping the earliest unary operator.
 fn take_new(best: &Token, new: &Token) -> bool {
-    let new_is_binary = MASK_NOT_BINARY & (1u64 << new.tag() as u64) == 0;
-    let best_is_binary = MASK_NOT_BINARY_OR_BRACKET & (1u64 << best.tag() as u64) == 0;
+    let new_is_binary = MASK_NOT_BINARY & (1u64 << new.index()) == 0;
+    let best_is_binary = MASK_NOT_BINARY_OR_BRACKET & (1u64 << best.index()) == 0;
     if new_is_binary && best_is_binary {
         !new.precedes(best)
     } else {

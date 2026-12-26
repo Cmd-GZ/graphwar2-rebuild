@@ -17,11 +17,18 @@ from game_client_oracle import HIGH
 from linux_oracle import SHA256, _require as check, emu
 from module_registration import start_recorder
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from player_machine import DI, SI, DX, SP, IP
+from player_machine import DI, SI, DX, SP, IP, module_getter
 from state_callbacks_oracle import Probe
 
 OLD = "f9e617527a28ab9c86d7f9bc659fba16d96fbf26fa6a2336176e6b69be8a2b08"
 BOT = "::get_module::<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>"
+RECORDER = "gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder"
+SAVE = f"<{RECORDER}>::save_game"
+SAVE_FILES = (
+    SAVE + "::<gw2_rebuild::graphwar_game_recorder::GameFiles>",
+    SAVE + "::<gw2_rebuild::_scaffold::replay_store::GameFiles>",
+)
+VIDEO_DROP = "core::ptr::drop_glue::<core::option::Option<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>>"
 TOKEN = 31337
 # Enter at the load of root.backend and leave at the next independent action.
 SITES = {
@@ -75,6 +82,7 @@ class Run:
         self.vtable = m.rq(slot + 24)
         if mode in (1, 2):
             # The live setup paths optionally install a 23rd module.
+            before = {m.rq(p + 16) for p in rows(m, self.reg + 24, 32)}
             if path:
                 start_recorder(m)
             else:
@@ -84,6 +92,8 @@ class Run:
                 self.call(0x515611, stack=stack)
                 m.wr(m.client, m.rd(stack + 0x48, 72))
             check(m.rq(self.reg + 48) == 23)
+            [self.recorder] = {m.rq(p + 16) for p in rows(m, self.reg + 24, 32)} - before
+            check(m.rq(self.recorder + 48) == self.recorder)
         self.worker()
         # Move the client into an otherwise empty backend. The mock root owns it.
         self.rc, self.root = m.alloc(632), m.alloc(0x1800)
@@ -94,9 +104,14 @@ class Run:
         m.wr(self.client, m.rd(m.client, 72))
         m.wr(m.client, bytes(72))
         m.wr(self.root, bytes(0x1800))
-        offset = 0x168 if path else 0x1668
+        offset = 0x1668
         if path:
-            check(struct.pack("<I", offset) in m.rd(m.pick("::" + site), 32), "expected no-video root")
+            if any(name == VIDEO_DROP for _, name in m.symbols):
+                # on_finish_play drops Option<GraphwarVideoWriter>. Model None.
+                m.wr(self.root + 0xC8, pack(2**64 - 1))
+            else:
+                offset = 0x168
+            check(struct.pack("<I", offset) in m.rd(m.pick("::" + site), 32), "root backend offset")
         m.wr(self.root + offset, pack(self.rc))
         m.wr(self.root + offset + 0x9C, bytes([mode]))
         self.get = m.pick(BOT) if path else 0x46B460
@@ -167,6 +182,16 @@ class Run:
 
     def observe(self):
         m = self.m
+        receiver = self.reg + 24
+        generic = False
+
+        def save(u):
+            check(u.reg_read(DI) == self.recorder + 24, "wrong save_game receiver")
+            check(m.rq(self.reg + 16) == 0 and m.rq(self.recorder) == 2)
+            check(m.rq(self.recorder + 16) == 2**64 - 1, "save without RefMut")
+            if generic:
+                check(u.reg_read(SI) == 1, "expected &GameFiles")
+            self.event("save")
 
         def handle(u):
             if self.player:
@@ -179,9 +204,15 @@ class Run:
         def visit(u, pc, size, name):
             if name == "end":
                 raise End
+            if name == "recorder":
+                check(u.reg_read(DI) == receiver, "wrong recorder lookup receiver")
+                check(m.rq(self.reg + 16) == int(receiver == self.reg + 24))
+                check(m.rq(self.recorder) == 1 and m.rq(self.recorder + 16) == 0)
             if name == "disconnect":
                 check(u.reg_read(DI) == self.client)
                 check(m.rq(self.rc + 16) == (2**64 - 1 if self.site else 0))
+                if self.mode in (1, 2):
+                    check(m.rq(self.recorder) == 1 and m.rq(self.recorder + 16) == 0)
             if name == "manager":
                 check(u.reg_read(DI) == self.b + 16)
             if name == "backend" and self.site:
@@ -199,12 +230,10 @@ class Run:
             self.hook(m.pick("::bot_workers::Registry>::retire"), handle)
             self.slow = m.pick("::rc::Rc<dyn core::any::Any>>::drop_slow")
             if self.mode in (1, 2):
-                rec = "::get_module::<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>"
-                watch[m.pick(rec)] = "recorder"
-                save = m.pick(
-                    "::GraphwarGameRecorder>::save_game::<gw2_rebuild::_scaffold::replay_store::GameFiles>"
-                )
-                self.hook(save, lambda u: self.event("save"))
+                getter, receiver = module_getter(m, RECORDER, self.reg, self.client)
+                watch[getter] = "recorder"
+                [(entry, generic)] = [(p, n != SAVE) for p, n in m.symbols if n in (SAVE, *SAVE_FILES)]
+                self.hook(entry, save)
         else:
             check(m.rq(0x9BA990) == 0x5147F0 and m.rq(0x9BA958) == 0x516370)
             check(m.rq(self.vtable) == 0x47CFC0 and m.rq(0x9BBBB8) == 0x526CF0)
@@ -227,7 +256,7 @@ class Run:
             check(m.rq(0x9BAB48) == 0x90C7F0 and m.rq(0x9BF8E0) == detach)
             del m.imports[detach]
             self.hook(detach, handle)
-            self.hook(0x3D5740, lambda u: self.event("save"))
+            self.hook(0x3D5740, save)
         watch.update({self.get: "lookup", m.rq(self.vtable): "manager"})
         for pc, label in watch.items():
             m.uc.hook_add(UC_HOOK_CODE, visit, begin=pc, end=pc, user_data=label)
@@ -332,7 +361,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--check", action="store_true", required=True)
     p.add_argument("--previous", type=Path, help="also require the pinned pre-fix behavior")
-    p.add_argument("--player", type=Path, help="verify the fixed no-video Linux player")
+    p.add_argument("--player", type=Path, help="verify the fixed Linux player with or without video")
     opts = p.parse_args()
     check(__debug__, "assertions required by imported oracles")
     suite()

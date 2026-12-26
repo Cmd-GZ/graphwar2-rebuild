@@ -15,24 +15,24 @@ pub use crate::_scaffold::re_meta::graphwar_plane::*;
 pub const CLASS_NAME: &str = "GraphwarPlane";
 
 /// Obstacle bitmap width in pixels.
-pub const CANVAS_W: u32 = crate::plane::CANVAS_W;
+pub const CANVAS_W: u32 = crate::graphwar_obstacle_manager::GRID_COLS as u32;
 
 /// Obstacle bitmap height in pixels.
-pub const CANVAS_H: u32 = crate::plane::CANVAS_H;
+pub const CANVAS_H: u32 = crate::graphwar_obstacle_manager::GRID_ROWS as u32;
 
 /// Board width in world units (`x` spans `[-25.0, 25.0]`).
-pub const BOARD_W: f64 = crate::plane::BOARD_W;
+pub const BOARD_W: f64 = 50.0;
 
 /// Board height in world units (`y` spans `[-15.0, 15.0]`).
-pub const BOARD_H: f64 = crate::plane::BOARD_H;
+pub const BOARD_H: f64 = 30.0;
 
 /// Pixels per world unit (`1000.0 / 50.0 = 20.0`).
 pub const PX_PER_UNIT: f64 = CANVAS_W as f64 / BOARD_W;
 
 /// Horizontal scale numerator used in board-to-pixel conversion.
-pub const X_SCALE_MUL: f64 = 1000.0;
+pub const X_SCALE_MUL: f64 = CANVAS_W as f64;
 /// Horizontal scale denominator used in board-to-pixel conversion.
-pub const X_SCALE_DIV: f64 = 50.0;
+pub const X_SCALE_DIV: f64 = BOARD_W;
 /// Pixel origin offset corresponding to board center `(0.0, 0.0)`.
 pub const PIXEL_OFFSET: (f64, f64) = (500.0, 300.0);
 

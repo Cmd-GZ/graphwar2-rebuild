@@ -1,5 +1,7 @@
 //! Replay recorded server events on a game client and navigate checkpoints.
 
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
 pub use crate::_scaffold::replay::*;
 
 #[cfg(not(feature = "player-build"))]

@@ -19,7 +19,7 @@ use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::EffectType;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_function_manager::GraphwarFunctionManager;
-use crate::graphwar_game_recorder::EventInfo;
+use crate::graphwar_game_recorder::{EventInfo, GameFiles, GraphwarGameRecorder};
 use crate::graphwar_game_state_manager::{
     GraphwarGameResult, GraphwarGameState as GameState,
 };
@@ -778,9 +778,9 @@ impl LiveGameClient {
         let recorder = {
             let backend = self.backend.borrow();
             let Some(client) = &backend.client else { return };
-            client.get_module::<crate::graphwar_game_recorder::GraphwarGameRecorder>()
+            client.get_module::<GraphwarGameRecorder>()
         };
-        recorder.borrow_mut().save_game(&crate::_scaffold::replay_store::GameFiles);
+        recorder.borrow_mut().save_game(&GameFiles);
     }
 
     pub fn is_replay(&self) -> bool {

@@ -60,22 +60,11 @@ pub fn next_state(state: GameState, event: TurnEvent) -> Option<GameState> {
     })
 }
 
-/// 原版 `handle_tick`（`0x470840`）第 ② 段的判定：**这一 tick 要不要自动结算这一回合**。
+/// 旧离线工具按传入的等待标志决定是否自动开火。
 ///
-/// 反汇编（`0x470989`–`0x4709ec`，见 `docs/14` §11.3）逐条对应：
-///
-/// ```text
-/// 0x470989  cmp BYTE [self+0x120], 2      ; state == WaitingForFunctions
-/// 0x470999  call TurnManager::get_end_of_turn_tick
-/// 0x4709d7  cmp eax, 1                    ; 取到了截止 tick（`Some`）
-/// 0x4709dc  cmp tick, end                 ; now_tick >= end_of_turn_tick
-/// 0x4709e0  cmp BYTE [self+0x11c], 0      ; "有人在等"标志
-/// 0x4709ec  call fire_functions           ; ⇒ 自动开火
-/// ```
-///
-/// 这条就是 `docs/117` §6 记的"回合超时的**检测**没有证据"：检测点在这里，
-/// 判据是**时钟**（`end_of_turn_tick`），不是"谁按了按钮"。本函数只做判定，
-/// 不接线——`Match` 上没有 `[+0x11c]` 那一位（`docs/14` §11.3 的"未接线"）。
+/// 线上逻辑见 `GraphwarGameStateManager::handle_tick`。Linux 0x470989 检查状态，
+/// 0x4709ce 取截止值，0x4709d7..0x4709de 检查有效性并按无符号时刻比较。
+/// 0x4709e0 的 +0x11c 在复原端对应 `is_server`，与这里的离线标志语义不同。
 pub fn should_auto_fire(
     state: GameState,
     now_tick: i64,
@@ -90,6 +79,157 @@ pub fn should_auto_fire(
 /// Linux 0x478133..0x478236，旧工具按 Linux 的字节表示比较结果。
 pub fn winner_byte(team1_alive: bool, team2_alive: bool, turn_limit_set: bool) -> u8 {
     GraphwarGameResult::from_alive(team1_alive, team2_alive, turn_limit_set) as u8
+}
+
+/// Outcome of a single turn-clock check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnAction {
+    /// Turn has not timed out (or has already auto-fired).
+    Nothing,
+    /// Turn deadline reached: submit pending functions immediately.
+    AutoFire,
+}
+
+/// 60 Hz turn countdown and timeout auto-fire tracker for offline/flow harnesses.
+#[derive(Debug, Clone)]
+pub struct TurnClock {
+    time_mode: crate::graphwar_mode_manager::TimeMode,
+    elapsed_ticks: i64,
+    tick_remainder: f64,
+    auto_fired: bool,
+    auto_fired_total: i64,
+}
+
+impl Default for TurnClock {
+    fn default() -> Self {
+        TurnClock::new(5) // TimerInf
+    }
+}
+
+impl TurnClock {
+    /// Creates a turn clock for `time_mode` (`0 = Timer30s .. 4 = Timer5m, 5 = TimerInf`).
+    pub fn new(time_mode: u8) -> Self {
+        TurnClock {
+            time_mode: time_mode_at(time_mode),
+            elapsed_ticks: 0,
+            tick_remainder: 0.0,
+            auto_fired: false,
+            auto_fired_total: 0,
+        }
+    }
+
+    /// Updates `time_mode` and resets the current turn timer.
+    pub fn set_time_mode(&mut self, time_mode: u8) {
+        self.time_mode = time_mode_at(time_mode);
+        self.restart();
+    }
+
+    /// Resets elapsed ticks and clears the per-turn auto-fire latch.
+    pub fn restart(&mut self) {
+        self.elapsed_ticks = 0;
+        self.tick_remainder = 0.0;
+        self.auto_fired = false;
+    }
+
+    /// Returns the turn duration in 60 Hz ticks, or `None` for `TimerInf`.
+    pub fn turn_duration_ticks(&self) -> Option<i64> {
+        self.time_mode
+            .seconds()
+            .map(|s| s as i64 * crate::graphwar_tick_handler::TICKS_PER_SECOND)
+    }
+
+    /// Returns the deadline tick relative to the start of the turn.
+    pub fn end_of_turn_tick(&self) -> Option<i64> {
+        self.turn_duration_ticks()
+    }
+
+    /// Advances the clock by `seconds` (accumulating fractional 60 Hz ticks) and returns total elapsed ticks.
+    pub fn advance(&mut self, seconds: f64) -> i64 {
+        if seconds > 0.0 {
+            self.tick_remainder += seconds * crate::graphwar_tick_handler::TICKS_PER_SECOND as f64;
+            let whole = self.tick_remainder.floor();
+            self.tick_remainder -= whole;
+            self.elapsed_ticks += whole as i64;
+        }
+        self.elapsed_ticks
+    }
+
+    /// Returns remaining seconds clamped to `0.0`, or `None` for `TimerInf`.
+    pub fn seconds_left(&self) -> Option<f64> {
+        let total = self.turn_duration_ticks()? as f64;
+        Some(
+            ((total - self.elapsed_ticks as f64)
+                / crate::graphwar_tick_handler::TICKS_PER_SECOND as f64)
+                .max(0.0),
+        )
+    }
+
+    /// Returns elapsed whole ticks in the current turn.
+    pub fn elapsed_ticks(&self) -> i64 {
+        self.elapsed_ticks
+    }
+
+    /// Evaluates whether the turn should auto-fire given `in_flight` and `running` match flags.
+    pub fn decide(&mut self, in_flight: bool, running: bool) -> TurnAction {
+        if self.auto_fired {
+            return TurnAction::Nothing;
+        }
+        let state = if !running {
+            GameState::EndingGame
+        } else if in_flight {
+            GameState::ExecutingResults
+        } else {
+            GameState::WaitingForFunctions
+        };
+        let waiting = running && !in_flight;
+        if should_auto_fire(state, self.elapsed_ticks, self.end_of_turn_tick(), waiting) {
+            self.auto_fired = true;
+            self.auto_fired_total += 1;
+            TurnAction::AutoFire
+        } else {
+            TurnAction::Nothing
+        }
+    }
+
+    /// Returns the cumulative count of auto-fires triggered by this clock.
+    pub fn auto_fired_total(&self) -> i64 {
+        self.auto_fired_total
+    }
+
+    /// Captures a read-only [`ClockSnapshot`] of the current turn timer state.
+    pub fn snapshot(&self) -> ClockSnapshot {
+        ClockSnapshot {
+            time_mode: self.time_mode as u8,
+            duration_ticks: self.turn_duration_ticks(),
+            elapsed_ticks: self.elapsed_ticks,
+            seconds_left: self.seconds_left(),
+            auto_fired: self.auto_fired,
+            auto_fired_total: self.auto_fired_total,
+        }
+    }
+}
+
+/// Read-only snapshot of [`TurnClock`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockSnapshot {
+    pub time_mode: u8,
+    pub duration_ticks: Option<i64>,
+    pub elapsed_ticks: i64,
+    pub seconds_left: Option<f64>,
+    pub auto_fired: bool,
+    pub auto_fired_total: i64,
+}
+
+fn time_mode_at(index: u8) -> crate::graphwar_mode_manager::TimeMode {
+    use crate::graphwar_mode_manager::TimeMode;
+    match index {
+        0 => TimeMode::Timer30s,
+        1 => TimeMode::Timer1m,
+        2 => TimeMode::Timer2m,
+        3 => TimeMode::Timer3m,
+        4 => TimeMode::Timer5m,
+        _ => TimeMode::TimerInf,
+    }
 }
 
 #[cfg(test)]

@@ -6,8 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::_scaffold::player_config_file::PlayerConfigFile;
-use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::graphwar_player_config::{GraphwarPlayerConfig, PlayerConfigFile};
 use crate::weak_caller::WeakCaller;
 
 /// Direct child row container abstraction corresponding to a `VBoxContainer` of `HBoxContainer` rows.
@@ -554,9 +553,9 @@ pub(crate) use live::GodotPlayerScreenHost;
 #[cfg(feature = "gdext-bindings")]
 mod live {
     use super::*;
-    use crate::_scaffold::player_config_file::GodotPlayerConfigFile;
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_nodes::GraphwarNodes;
+    use crate::graphwar_player_config::GodotPlayerConfigFile;
     use crate::graphwar_root_node::GraphwarRootNode;
     use crate::graphwar_texture_loader::GraphwarTextureLoader;
     use godot::classes::control::MouseFilter;

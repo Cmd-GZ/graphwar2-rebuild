@@ -100,7 +100,10 @@ def player_sites(vm):
         return site.address
 
     owner = "<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>::"
-    backend = "::<gw2_rebuild::_scaffold::replay_store::GameFiles>"
+    backends = (
+        "::<gw2_rebuild::graphwar_game_recorder::GameFiles>",
+        "::<gw2_rebuild::_scaffold::replay_store::GameFiles>",
+    )
     event_type = "gw2_rebuild::graphwar_event::GraphwarEvent"
     new = vm.one(owner + "new")
     # Stop at the first instruction after RefCell acquires its mutable borrow.
@@ -110,8 +113,15 @@ def player_sites(vm):
         if i.mnemonic == "mov" and i.op_str == "qword ptr [rax + 0x10], 0xffffffffffffffff"
     ]
     event = vm.one(owner + "save_event")
-    record = called(event, owner + "record_with_storage" + backend)
-    save = called(record, owner + "save_game" + backend)
+    # Resolve both edges, including a tail jump to save_game. Match the
+    # storage specialization on both sides, including older release images.
+    routes = {owner + "record": owner + "save_game"}
+    for backend in backends:
+        routes[owner + "record_with_storage" + backend] = owner + "save_game" + backend
+    [(record, save_name)] = [
+        (p, routes[name]) for p, name in vm.symbols if name in routes and p in targets(event)
+    ]
+    save = called(record, save_name)
     drop = f"core::ptr::drop_glue::<{event_type}>"
     drop_pc = called(record, drop)
     check(drop_pc == called(save, drop), "different recorder event destructors")
@@ -206,6 +216,7 @@ def player_sites(vm):
         new=new,
         borrowed=borrowed,
         event=event,
+        record=record,
         save=save,
         clock=called(
             event,
@@ -290,6 +301,18 @@ class Recorder(Machine):
             u.reg_write(DX, 123456789)
             return SECOND
 
+        def record(u, *_):
+            check(u.reg_read(DI) == self.body and self.rq(self.me + 16) == MASK)
+            check(u.reg_read(SI) & 0xFFFFFFFF == self.u32(self.tick + 88))
+            clone = u.reg_read(DX)
+            check(clone != self.event and self.rq(clone) == self.rq(self.event))
+
+        def save(u, *_):
+            check(u.reg_read(DI) == self.body, "wrong save_game receiver")
+
+        if not self.ref:
+            code(s.record, record)
+        code(s.save, save)
         stub(s.clock, clock)
         stub(s.now, now)
         stub(s.mkdir, self.mkdir)

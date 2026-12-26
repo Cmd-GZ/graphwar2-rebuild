@@ -1,15 +1,19 @@
 //! Mathematical expression parsing, prefix-tree evaluation, constant folding, and random function mutation.
 
-use crate::_scaffold::function_math;
+use crate::function_math;
 use crate::function_token::FunctionToken::*;
 use crate::function_token::{FunctionToken, TOKEN_PATTERN};
 use crate::polish_notation_converter::PolishNotationConverter;
-use crate::Function;
 #[cfg(all(test, not(feature = "player-build")))]
-use crate::Function::*;
+use crate::Function::{self, *};
 use crate::Token;
 use regex::Regex;
 
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+#[path = "../re/tests/support/windows_kernels.rs"]
+mod windows_kernels;
+
+#[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::token::{is_printable, to_text, try_to_text, InvalidToken};
 
 pub const CONST_DECIMALS: usize = 2;
@@ -140,13 +144,13 @@ impl MathFunction {
         let Some(&first) = raw.first() else { return input };
         input.push(if first == SUBTRACT { UNARY_MINUS } else { first });
         for pair in raw.windows(2) {
-            let previous = pair[0].tag();
+            let previous = pair[0];
             let mut next = pair[1];
-            if (3..=16).contains(&(previous as u64)) || previous == Function::LeftBracket {
+            if (3..=16).contains(&previous.index()) || previous == LEFT_BRACKET {
                 if next == SUBTRACT {
                     next = UNARY_MINUS;
                 }
-            } else if (0x7fe27_u64 >> next.tag() as u64) & 1 != 0 {
+            } else if (0x7fe27_u64 >> next.index()) & 1 != 0 {
                 // Insert implicit multiplication after a value or closing bracket when the next token begins a term.
                 input.push(MULTIPLY);
             }
@@ -306,7 +310,7 @@ impl FunctionRandomizer {
     pub fn adjust_tokens(self, mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
         let mut missing = 1i32;
         for (i, t) in tokens.iter().enumerate() {
-            missing += TOKEN_ARITY[t.tag() as usize];
+            missing += TOKEN_ARITY[t.index()];
             if missing == 0 {
                 tokens.truncate(i + 1);
                 return tokens;
@@ -341,33 +345,28 @@ impl FunctionRandomizer {
     }
 
     pub(crate) fn draw_token(self, rng: &mut impl FunctionRng) -> Token {
-        let tag = self.draw_tag(rng.word());
-        if tag == Function::Const {
-            CONST(rng.normal(0.0, ADJUST_CONST_RANGE))
-        } else {
-            Token::op(tag)
-        }
+        self.token_for_word(rng.word(), || rng.normal(0.0, ADJUST_CONST_RANGE))
     }
 
-    pub(crate) fn draw_tag(self, word: u32) -> Function {
+    pub(crate) fn token_for_word(self, word: u32, constant: impl FnOnce() -> f64) -> Token {
         match word % 85 {
-            0..=10 => Function::Const,
-            11..=16 => Function::VarX,
-            17..=20 if self.diff_eq => Function::VarY,
-            17..=20 => Function::VarX,
-            21..=30 => Function::Add,
-            31..=35 => Function::Sub,
-            36..=46 => Function::Mul,
-            47..=53 => Function::Divide,
-            54..=55 => Function::Pow,
-            56 => Function::Sqrt,
-            57 => Function::Log,
-            58 => Function::Ln,
-            59..=64 => Function::Exp,
-            65..=71 => Function::Abs,
-            72..=78 => Function::Sin,
-            79..=83 => Function::Cos,
-            _ => Function::Tan,
+            0..=10 => CONST(constant()),
+            11..=16 => VAR_X,
+            17..=20 if self.diff_eq => VAR_Y,
+            17..=20 => VAR_X,
+            21..=30 => ADD,
+            31..=35 => SUBTRACT,
+            36..=46 => MULTIPLY,
+            47..=53 => DIVIDE,
+            54..=55 => POW,
+            56 => SQRT,
+            57 => LOG,
+            58 => LN,
+            59..=64 => EXP,
+            65..=71 => ABS,
+            72..=78 => SIN,
+            79..=83 => COS,
+            _ => TAN,
         }
     }
 
@@ -524,7 +523,7 @@ impl MathFunction {
         } else {
             String::new()
         };
-        #[cfg(test)]
+        #[cfg(all(test, not(feature = "player-build")))]
         crate::_scaffold::token::truth::returned(start, *pos, &out);
         out
     }

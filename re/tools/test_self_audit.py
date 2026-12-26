@@ -173,6 +173,29 @@ class TestDryRunRegistries(unittest.TestCase):
             self.assertEqual(o_data["selected_groups"], ["docs", "layout_archive"])
             self.assertEqual({s["group"] for s in o_data["steps"]}, {"docs", "layout_archive"})
 
+    def test_cross_target_keeps_windows_probes_and_player_layouts_separate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            steps = sa.build_step_plan(_make_ctx(Path(tmp)), ["cross_target"])
+        self.assertEqual(len({s.name for s in steps}), len(steps))
+        self.assertTrue(all(s.group == "cross_target" and s.expected_rc == "zero" for s in steps))
+        self.assertTrue(all(s.handler is None for s in steps))
+
+        windows = "x86_64-pc-windows-gnu"
+        check = ("cargo", "check", "--frozen", "--release", "--target")
+        features = ("--no-default-features", "--features")
+        expected = [
+            (*check, target, *features, "player-build", "-p", "gw2-rebuild", "--lib", "--tests")
+            for target in ("x86_64-unknown-linux-gnu", windows, "aarch64-linux-android")
+        ]
+        suites = {
+            "gdext-bindings": ("function_token_truth", "replay_function_truth", "windows_broker_truth"),
+            "player-build": ("gdext_ui_layout_truth", "manager_layout_truth", "gdext_drawers_layout_truth"),
+        }
+        for feature, tests in suites.items():
+            args = [arg for test in tests for arg in ("--test", test)]
+            expected.append((*check, windows, *features, feature, "-p", "gw2-re", *args))
+        self.assertCountEqual([s.cmd for s in steps], expected)
+
     def test_invalid_cli_flags_rejected(self) -> None:
         for bad_args in (
             ["--only", "nonexistent_group", "--dry-run"],

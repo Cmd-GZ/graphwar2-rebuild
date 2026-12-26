@@ -22,8 +22,8 @@ pub const TEXT_CHANGED_LINK: (&str, &str) = (SIGNAL_TEXT_CHANGED, METHOD_ON_TEXT
 
 #[cfg(feature = "gdext-bindings")]
 use {
-    crate::_scaffold::player_config_file::GodotPlayerConfigFile,
     crate::graphwar_nodes::GraphwarNodes,
+    crate::graphwar_player_config::GodotPlayerConfigFile,
     crate::graphwar_root_node::GraphwarRootNode,
     crate::player_showcase as ps,
     godot::classes::{Control, IControl, LineEdit, Node},

@@ -15,7 +15,7 @@ import unittest
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "re" / "tools" / "bootstrap_python.ps1"
+SCRIPT = ROOT / "build_support" / "bootstrap_python.ps1"
 BUILD_CMD = ROOT / "build.cmd"
 GITIGNORE = ROOT / ".gitignore"
 SHELL = shutil.which("powershell.exe") or shutil.which("pwsh")
@@ -91,9 +91,8 @@ class BootstrapContract(unittest.TestCase):
         cmd_text = BUILD_CMD.read_text(encoding="utf-8")
         ignore_text = GITIGNORE.read_text(encoding="utf-8")
 
-        # Default resolution must climb two levels from re/tools to repo root.
-        self.assertIn("$reDir = Split-Path -Parent $ScriptRoot", ps_text)
-        self.assertIn("Split-Path -Parent $reDir", ps_text)
+        # The player tools live one level below the repository root.
+        self.assertIn("$root = Split-Path -Parent $ScriptRoot", ps_text)
         self.assertIn("Join-Path $root '.gw2-build'", ps_text)
         self.assertIn("[string]$RepoRoot", ps_text)
         self.assertIn("[string]$WorkDir", ps_text)
@@ -102,8 +101,10 @@ class BootstrapContract(unittest.TestCase):
 
         # build.cmd, bootstrap_python.ps1, and .gitignore must agree on root .gw2-build.
         self.assertIn(r'set "GW2_PYTHON=.gw2-build\python-3.14.11\python.exe"', cmd_text)
-        self.assertIn(r'-File "re\tools\bootstrap_python.ps1" -WorkDir "%CD%\.gw2-build"', cmd_text)
+        self.assertIn(r'-File "build_support\bootstrap_python.ps1" -WorkDir "%CD%\.gw2-build"', cmd_text)
         self.assertIn("/.gw2-build/", ignore_text)
+        self.assertIn(r'build_support\build_client.py', cmd_text)
+        self.assertIn('$here/build_support/build_client.py', (ROOT / "build.sh").read_text(encoding="utf-8"))
 
     def test_idempotency_and_non_destructive_conflict_guards(self):
         ps_text = SCRIPT.read_text(encoding="utf-8")
@@ -127,7 +128,7 @@ class Bootstrap(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="测试 Python & 构建 ")
         self.addCleanup(tmp.cleanup)
         self.repo = Path(tmp.name) / "仓库 & repo"
-        self.script = self.repo / "re" / "tools" / "bootstrap_python.ps1"
+        self.script = self.repo / "build_support" / "bootstrap_python.ps1"
         self.script.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(SCRIPT, self.script)
         self.work = self.repo / ".gw2-build"
@@ -166,7 +167,7 @@ class Bootstrap(unittest.TestCase):
         result = subprocess.run(
             ps_cmd(
                 "-Command",
-                ". ./re/tools/bootstrap_python.ps1; "
+                ". ./build_support/bootstrap_python.ps1; "
                 "Get-PythonZip $env:GW2_TEST_CACHE $env:GW2_TEST_HASH "
                 "($env:GW2_TEST_URLS -split ',') -IdleSeconds 1 -TotalSeconds 2",
             ),
@@ -265,6 +266,16 @@ class Bootstrap(unittest.TestCase):
         self.assertTrue(self.python_exe.is_file())
         self.assertEqual(self.python_exe.read_bytes(), PYTHON_EXE_BYTES)
         self.assertFalse(self.re_work.exists())
+
+    def test_legacy_entry_offline(self):
+        self.script = self.repo / "re" / "tools" / "bootstrap_python.ps1"
+        self.script.parent.mkdir(parents=True)
+        shutil.copy2(ROOT / "re/tools/bootstrap_python.ps1", self.script)
+        self.downloads.mkdir(parents=True)
+        self.root_zip.write_bytes(ZIP_DATA)
+        self.run_file_entry("/unused", offline=True, cwd=self.repo.parent)
+        self.assertEqual(self.server.requests, [])
+        self.assertEqual(self.python_exe.read_bytes(), PYTHON_EXE_BYTES)
 
     def test_file_entry_checksum_failure_preserves_cache(self):
         self.downloads.mkdir(parents=True, exist_ok=True)

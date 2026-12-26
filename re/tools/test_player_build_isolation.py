@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
-import unittest
 import tempfile
+import unittest
+from unittest.mock import patch
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parents[1]
@@ -68,78 +72,161 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         self.assertTrue(iso.check_dev_exports(full_dev - {"gdext_rust_init"}))
 
     def test_parse_dep_info_handles_continuations_and_normalizes_paths(self):
-        abs_keep = (REPO_ROOT / "re" / "scaffold" / "rng.rs").as_posix()
+        root = Path("scratch").resolve() / "re" / "Graphwar II"
+        escaped = root.as_posix().replace(" ", "\\ ")
         sample = (
-            f"target/release/libgw2_rebuild.so: src/lib.rs \\\n"
-            f"  re/scaffold/mod.rs \\\n"
-            f"  {abs_keep} \\\n"
+            f"{escaped}/target/libgw2_rebuild.so: src/lib.rs \\\n"
+            f"  re/scaffold/mod.rs \\\r\n"
+            f"  {escaped}/re/scaffold/rng.rs \\\n"
             f"  src/../re/scaffold/events.rs \\\n"
             f"  re/scaffold/mod.rs\n"
+            f"second: {escaped}/re/fixtures/a\\ file.tsv\n"
+            "src/lib.rs:\n"
+            "# env-dep:ignored\n"
         )
         self.assertEqual(
-            iso.parse_dep_info_scaffold_files(sample, REPO_ROOT),
-            ["re/scaffold/events.rs", "re/scaffold/mod.rs", "re/scaffold/rng.rs"],
+            iso.parse_dep_info_files(sample, root),
+            ["re/fixtures/a file.tsv", "re/scaffold/events.rs", "re/scaffold/mod.rs",
+             "re/scaffold/rng.rs", "src/lib.rs"],
+        )
+
+    @staticmethod
+    def player_inputs():
+        # Compare the actual source tree with the independent module ledger.
+        src = {"src/" + p.name for p in (REPO_ROOT / "src").glob("*.rs")}
+        return (src - {iso.VIDEO_WRITER}) | {
+            "compat/math/mod.rs", "compat/math/elf_math.rs",
+            "compat/runtime/bot_workers.rs", "compat/runtime/linux_signals.rs",
+        }
+
+    def test_staged_checkout_under_re_and_mixed_roots(self):
+        root = (Path("scratch").resolve() / "re" / "Graphwar II" / ".gw2-build" / "player-xyz")
+        escaped = root.as_posix().replace(" ", "\\ ")
+        paths = self.player_inputs()
+        sample = "out: " + " ".join(f"{escaped}/{p}" for p in paths)
+        parsed = iso.parse_dep_info_files(sample)
+        self.assertEqual(parsed, sorted(paths))
+        self.assertEqual(iso.check_player_dep_info(parsed), [])
+        for extra in ("re/fixtures/extra.tsv", f"{escaped}/re/notes.txt",
+                      f"{escaped}/../other/src/lib.rs", f"{escaped}/../other/src/axis_drawer.rs"):
+            with self.subTest(extra=extra):
+                files = iso.parse_dep_info_files(sample + " " + extra)
+                self.assertTrue(iso.check_player_dep_info(files))
+
+    def test_windows_drive_letters_escaped_spaces_and_relative_rustc_inputs(self):
+        root = r"C:\work\re\Graphwar\ II"
+        paths = self.player_inputs() - {"compat/math/elf_math.rs", "compat/runtime/linux_signals.rs"}
+        paths.add("compat/math/windows_math.rs")
+        absolute = [root + "\\" + s.replace("/", "\\") for s in sorted(paths)]
+        sample = r"D:\out\gw2_rebuild.dll: " + " \\\r\n ".join(absolute)
+        parsed = iso.parse_dep_info_files(sample)
+        self.assertEqual(parsed, sorted(paths))
+        self.assertEqual(iso.check_player_dep_info(parsed, windows=True), [])
+        self.assertTrue(iso.check_player_dep_info(parsed))
+        for leak in (r"src\..\re\scaffold\capi.rs", root + r"\RE\fixtures\a\ b.txt"):
+            with self.subTest(leak=leak):
+                files = iso.parse_dep_info_files(sample + " " + leak)
+                self.assertTrue(iso.check_player_dep_info(files, windows=True))
+        self.assertEqual(
+            iso.parse_dep_info_files(r"D:\out\gw2_rebuild.d: src\lib.rs src\..\compat\math\mod.rs"),
+            ["compat/math/mod.rs", "src/lib.rs"],
         )
 
     def test_profile_inputs_are_not_interchangeable(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            dev = root / "x86_64-unknown-linux-gnu/debug/libgw2_rebuild.d"
-            player = root / "release/libgw2_rebuild.d"
+            dev = root / "x86_64-unknown-linux-gnu/debug/libgw2_rebuild.so"
+            player = root / "release/libgw2_rebuild.so"
             for path in (dev, player):
                 path.parent.mkdir(parents=True)
                 path.touch()
-            self.assertEqual(iso.resolve_dep_info_path(root, None), player)
-            self.assertEqual(iso.resolve_dep_info_path(root, None, "debug"), dev)
-            dev.unlink()
-            self.assertFalse(iso.resolve_dep_info_path(root, None, "debug").exists())
+                path.with_suffix(".d").touch()
+            self.assertEqual(iso.profile_artifacts(root, "release"), (player, player.with_suffix(".d")))
+            self.assertEqual(iso.profile_artifacts(root, "debug"), (dev, dev.with_suffix(".d")))
+            # A stale dep-info from the native target cannot validate this explicit target.
+            (root / "debug").mkdir()
+            (root / "debug/libgw2_rebuild.d").touch()
+            dev.with_suffix(".d").unlink()
+            self.assertFalse(iso.profile_artifacts(root, "debug")[1].exists())
+            other = root / "external/libgw2_rebuild.so"
+            self.assertEqual(iso.profile_artifacts(root, "release", other)[1], other.with_suffix(".d"))
 
-    def test_dep_info_check_passes_clean_set_and_rejects_regressions(self):
-        clean_set = sorted(iso.REQUIRED_KEEP_RUNTIME_LINUX)
-        self.assertEqual(iso.check_scaffold_dep_info(clean_set), [])
+    def test_no_build_json_does_not_hide_text_inputs_or_empty_manifests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            dev = folder / "dev.d"
+            player = folder / "player.d"
+            dev.write_text("dev: " + " ".join(iso.REQUIRED_DEV_SCAFFOLD), encoding="utf-8")
+            clean = "player: " + " ".join(sorted(self.player_inputs()))
+            for text, ok in ((clean, True), (clean + " re/readme.txt", False), ("", False)):
+                player.write_text(text, encoding="utf-8")
+                output = io.StringIO()
+                exports = [iso.EXPECTED_PLAYER_EXPORTS, iso.EXPECTED_DEV_GW2_EXPORTS | {"gdext_rust_init"}]
+                with patch.object(iso, "read_nm_defined_symbols", side_effect=exports), redirect_stdout(output):
+                    rc = iso.main(["--check", "--no-build", "--json", "--player-so", str(player.with_suffix(".so")),
+                                   "--dev-so", str(dev.with_suffix(".so")), "--orig-so", str(folder / "absent")])
+                report = json.loads(output.getvalue())
+                self.assertEqual(rc == 0, ok)
+                self.assertEqual(report["ok"], ok)
+                self.assertEqual(report["scaffold_dep_info_after"], 0)
+                self.assertEqual(report["player_re_inputs"], ["re/readme.txt"] if "re/readme.txt" in text else [])
 
-        for leaked_file in (
-            "re/scaffold/sampler.rs",
-            "re/scaffold/capi.rs",
-            "re/scaffold/audio_control_host.rs",
-            "re/scaffold/audio_wav.rs",
-            "re/scaffold/lan_runtime.rs",
-            "re/scaffold/live_runtime.rs",
-            "re/scaffold/unit_tests/live_client_lifecycle_truth.rs",
-            "re/scaffold/live_client_diagnostics.rs",
-            "re/scaffold/replay/probe.rs",
-            "re/scaffold/function_probe.rs",
-            "re/scaffold/history_probe.rs",
-            "re/scaffold/id_probe.rs",
-            "re/scaffold/obstacle_probe.rs",
-            "re/scaffold/offline_handshake.rs",
-            "re/scaffold/turn_probe.rs",
-            "re/scaffold/remote.rs",
-            "re/scaffold/room_server_room_provider.rs",
-            "re/scaffold/serve_match.rs",
-            "re/scaffold/effect_drawer_model.rs",
-            "re/scaffold/entity_drawer_model.rs",
-            "re/scaffold/play_screen_snapshot.rs",
-            "re/scaffold/server_clock.rs",
-            "re/scaffold/server_scope.rs",
-            "re/scaffold/server_broker_http_handler.rs",
-        ):
-            with self.subTest(leaked_file=leaked_file):
-                errs_leaked = iso.check_scaffold_dep_info([*clean_set, leaked_file])
-                self.assertTrue(
-                    any(leaked_file in e for e in errs_leaked),
-                    errs_leaked,
-                )
+    def test_no_research_input_is_permitted(self):
+        clean = self.player_inputs()
+        for name in ("re/scaffold/mod.rs", "re/scaffold/rng.rs", "re/scaffold/unknown.rs",
+                     "re/fixtures/truth.jsonl", "re/docs/README.md", "re/fixture file", "re/log"):
+            with self.subTest(name=name):
+                errors = iso.check_player_dep_info(clean | {name})
+                self.assertTrue(any(name in e for e in errors), errors)
+        # Even an entire copy under this checkout's re/ directory must fail.
+        root = (REPO_ROOT / "re").as_posix().replace(" ", "\\ ")
+        sample = "out: " + " ".join(f"{root}/{p}" for p in clean)
+        self.assertTrue(iso.check_player_dep_info(iso.parse_dep_info_files(sample)))
 
-        missing_rt = [f for f in clean_set if f != "re/scaffold/rng.rs"]
-        errs_rt = iso.check_scaffold_dep_info(missing_rt)
-        self.assertTrue(any("rng.rs" in e for e in errs_rt), errs_rt)
+    def test_empty_partial_malformed_or_wrong_video_profile_fails(self):
+        clean = self.player_inputs()
+        video = clean | {iso.VIDEO_WRITER}
+        self.assertEqual(iso.check_player_dep_info(clean), [])
+        self.assertEqual(iso.check_player_dep_info(video, video_codecs=True), [])
+        self.assertTrue(iso.check_player_dep_info(clean, video_codecs=True))
+        self.assertTrue(iso.check_player_dep_info(video))
+        for sample in ("", "src/lib.rs:\n", "# env-dep:x=y", "target: src/lib.rs"):
+            with self.subTest(sample=sample):
+                self.assertTrue(iso.check_player_dep_info(iso.parse_dep_info_files(sample)))
+        with self.assertRaises(ValueError):
+            iso.parse_dep_info_files("target: src/lib.rs\nre/fixtures/bad.txt\n")
+        for omitted in sorted(clean):
+            with self.subTest(omitted=omitted):
+                errors = iso.check_player_dep_info(clean - {omitted})
+                self.assertTrue(any(omitted in e for e in errors), errors)
 
-        too_many = [*clean_set, *(f"re/scaffold/extra_{i}.rs" for i in range(40))]
-        errs_count = iso.check_scaffold_dep_info(too_many)
-        self.assertTrue(any("exceeds expected ceiling" in e for e in errs_count), errs_count)
+    def test_dev_inputs_are_a_negative_control(self):
+        dev = self.player_inputs() | iso.REQUIRED_DEV_SCAFFOLD
+        self.assertEqual(iso.check_dev_dep_info(dev), [])
+        self.assertTrue(iso.check_player_dep_info(dev))
+        self.assertTrue(iso.check_dev_dep_info(self.player_inputs()))
+        self.assertTrue(iso.check_dev_dep_info([]))
+
+    def test_cli_profile_selects_build_feature(self):
+        parser = iso.build_parser()
+        self.assertFalse(parser.parse_args(["--check"]).no_build)
+        self.assertFalse(parser.parse_args(["--build"]).no_build)
+        self.assertTrue(parser.parse_args(["--no-build"]).no_build)
+        for video in (False, True):
+            with self.subTest(video=video), patch.object(iso, "run_cmd") as run:
+                iso.build_artifacts(Path("target"), video_codecs=video)
+                player, dev = run.call_args_list
+                self.assertEqual(player.args[0][-1], "player-build,video-codecs" if video else "player-build")
+                self.assertIn("--no-default-features", player.args[0])
+                self.assertEqual(dev.args[0][-1], "gdext-bindings")
 
     def test_static_source_isolation_contracts(self):
+        lib_rs = (REPO_ROOT / "src/lib.rs").read_text(encoding="utf-8")
+        self.assertIn(
+            '#[cfg(not(feature = "player-build"))]\n#[doc(hidden)]\n'
+            '#[path = "../re/scaffold/mod.rs"]\npub mod _scaffold;', lib_rs,
+        )
+        self.assertIn('#[cfg(feature = "video-codecs")]\npub mod graphwar_video_writer;', lib_rs)
         client_rs = (REPO_ROOT / "src" / "graphwar_game_client.rs").read_text(encoding="utf-8")
         self.assertIn(
             '#[cfg(any(test, not(feature = "player-build")))]\n#[path = "../re/scaffold/live_runtime.rs"]\npub mod live_runtime;',
@@ -158,20 +245,11 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "offline_match",
             "remote",
             "replaydiff",
-            "root_wiring",
             "serve_match",
             "server_clock",
             "server_scope",
             "tick_probe",
             "turn_probe",
-        ):
-            decl = (
-                f"pub(crate) mod {mod_name};"
-                if mod_name in ("broker_runtime", "tick_probe")
-                else f"pub mod {mod_name};"
-            )
-            self.assertIn(f'#[cfg(not(feature = "player-build"))]\n{decl}' if mod_name not in ("root_wiring",) else decl, mod_rs)
-        for win_only_mod in (
             "id_probe",
             "room_server_room_provider",
             "server_broker_http_handler",
@@ -180,10 +258,12 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "server_broker_request_connection",
             "server_broker_room_request_handler",
         ):
-            self.assertIn(
-                f'#[cfg(any(not(feature = "player-build"), target_os = "windows"))]\npub mod {win_only_mod};',
-                mod_rs,
-            )
+            prefix = "pub(crate)" if mod_name in ("broker_runtime", "tick_probe") else "pub"
+            self.assertIn(f'#[cfg(not(feature = "player-build"))]\n{prefix} mod {mod_name};', mod_rs)
+        self.assertIn(
+            '#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]\n'
+            'pub mod root_wiring;', mod_rs,
+        )
         replay_rs = (REPO_ROOT / "re" / "scaffold" / "replay.rs").read_text(encoding="utf-8")
         self.assertIn('#[cfg(not(feature = "player-build"))]\n#[no_mangle]\npub unsafe extern "C" fn gw2_replay_event_count', replay_rs)
         self.assertIn('#[cfg(not(feature = "player-build"))]\n#[no_mangle]\npub unsafe extern "C" fn gw2_replay_state_at', replay_rs)
@@ -198,7 +278,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             (REPO_ROOT / "src" / "function_history_recorder.rs").read_text(encoding="utf-8"),
         )
         self.assertIn(
-            '#[cfg(any(not(feature = "player-build"), target_os = "windows"))]\n        if let Some(id) = crate::_scaffold::id_probe::take()',
+            '#[cfg(not(feature = "player-build"))]\n        if let Some(id) = crate::_scaffold::id_probe::take()',
             (REPO_ROOT / "src" / "graphwar_id_maker.rs").read_text(encoding="utf-8"),
         )
         self.assertIn(

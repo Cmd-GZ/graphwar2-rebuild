@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use crate::_scaffold::function_math::sin_cos_turn;
+use crate::function_math::sin_cos_turn;
 #[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::level_catalog::{
     generate, generate_center, obstacles_from_seed, params_for_level, place_entity_x_abs,

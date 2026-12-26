@@ -358,7 +358,10 @@ class Rebuilt(Recording, Machine):
             hook(self.base_guard_drop(self.entries[method]), returns)
         install("::GString as core::fmt::Display>::fmt", self.convert)
         install(
-            "::GraphwarPlayerConfig>::save::<gw2_rebuild::_scaffold::player_config_file::godot_host::GodotPlayerConfigFile>",
+            (
+                "::GraphwarPlayerConfig>::save::<gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile>",
+                "::GraphwarPlayerConfig>::save::<gw2_rebuild::_scaffold::player_config_file::godot_host::GodotPlayerConfigFile>",
+            ),
             self.save_name,
         )
         install("::BindingStorage>::ensure_main_thread", returns)

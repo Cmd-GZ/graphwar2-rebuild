@@ -1,6 +1,7 @@
 //! Compare the actual Rust numerical kernels to the historical Windows run.
 //! Set GW2_WINDOWS_MATH_ORACLE=dll to use those same inputs with the pinned
 //! original in this process and report host drift separately (C-12).
+use crate::function_math;
 use std::{collections::BTreeMap, env, mem};
 
 #[path = "windows_image.rs"]
@@ -35,13 +36,13 @@ fn matches_the_direct_original_windows_math_oracle() {
         let archived = bits(fields.next().unwrap());
         let exponent = fields.next().unwrap();
         let (actual, offset) = match op {
-            "sin" => (super::sin(a), 0x1375fb0),
-            "cos" => (super::cos(a), 0x13752a0),
-            "tan" => (super::tan(a), 0x1374bd0),
-            "exp" => (super::exp(a), 0x1375480),
-            "ln" => (super::ln(a), 0x1375890),
-            "log10" => (super::log10(a), 0x1374b78),
-            "pow" => (super::pow(a, f64::from_bits(bits(exponent))), 0x1375a50),
+            "sin" => (function_math::sin(a), 0x1375fb0),
+            "cos" => (function_math::cos(a), 0x13752a0),
+            "tan" => (function_math::tan(a), 0x1374bd0),
+            "exp" => (function_math::exp(a), 0x1375480),
+            "ln" => (function_math::ln(a), 0x1375890),
+            "log10" => (function_math::log10(a), 0x1374b78),
+            "pow" => (function_math::pow(a, f64::from_bits(bits(exponent))), 0x1375a50),
             _ => panic!("unknown oracle function {op}"),
         };
         assert_eq!(windows_x87::x87_control_word(), 0x027f);

@@ -48,27 +48,28 @@ def verify(root):
     check_method(node, "ready", '''
         fn ready(&mut self) {
             #[cfg(target_os = "linux")]
-            crate::_scaffold::linux_signals::install();
+            crate::linux_signals::install();
             crate::backtracer::Backtracer::install_panic_log_hook(
     ''')
     check_method(node, "process", '''
         fn process(&mut self, _delta: f64) {
             #[cfg(target_os = "linux")]
-            crate::_scaffold::linux_signals::dispatch(crate::backtracer::signal_handler);
+            crate::linux_signals::dispatch(crate::backtracer::signal_handler);
     ''')
     check_method(read("src/lib.rs"), "on_stage_deinit", '''
         fn on_stage_deinit(stage: godot::init::InitStage) {
             if matches!(stage, godot::init::InitStage::MainLoop | godot::init::InitStage::Scene) {
                 #[cfg(target_os = "linux")]
-                _scaffold::linux_signals::restore();
+                linux_signals::restore();
     ''')
-    mod, shown = clean(read("re/scaffold/mod.rs"))
+    mod, shown = clean(read("src/lib.rs"))
     decl = [i for i, s in enumerate(mod) if "mod linux_signals;" in s]
-    check(len(decl) == 1 and tokens(shown[decl[0]-1:decl[0]+1]) == tokens(['''
+    check(len(decl) == 1 and tokens(shown[decl[0]-2:decl[0]+1]) == tokens(['''
         #[cfg(all(target_os = "linux", any(feature = "gdext-bindings", test)))]
+        #[path = "../compat/runtime/linux_signals.rs"]
         pub(crate) mod linux_signals;
     ''']), "signal adapter must be compiled in both Linux builds")
-    bridge = read("re/scaffold/linux_signals.rs")
+    bridge = read("compat/runtime/linux_signals.rs")
     check_method(bridge, "record", '''
         extern "C" fn record(signal: c_int) {
             let bit = match signal {

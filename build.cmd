@@ -12,7 +12,7 @@ for %%A in (%*) do (
     if /i "%%~A"=="--play" set "GW2_OFFLINE=1"
 )
 echo Preparing local Python 3.14.11...
-powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "re\tools\bootstrap_python.ps1" -WorkDir "%CD%\.gw2-build"
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "build_support\bootstrap_python.ps1" -WorkDir "%CD%\.gw2-build"
 if errorlevel 1 goto failed
 if not exist "%GW2_PYTHON%" (
     echo PowerShell did not prepare Python. See client\README.md or set GW2_PYTHON.
@@ -20,7 +20,7 @@ if not exist "%GW2_PYTHON%" (
 )
 
 :run
-"%GW2_PYTHON%" -X utf8 -u re\tools\build_client.py %*
+"%GW2_PYTHON%" -X utf8 -u build_support\build_client.py %*
 if errorlevel 1 goto failed
 popd
 exit /b 0

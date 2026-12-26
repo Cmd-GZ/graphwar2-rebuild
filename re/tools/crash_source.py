@@ -31,7 +31,7 @@ def verify(root, alter=None):
     sequence(node, """
         fn ready(&mut self) {
             #[cfg(target_os = "linux")]
-            crate::_scaffold::linux_signals::install();
+            crate::linux_signals::install();
             crate::backtracer::Backtracer::install_panic_log_hook();
             crate::graphwar_crash_reporter::GraphwarCrashReporter::send_pending_report(
                 self.crash_report_address,
@@ -69,7 +69,7 @@ def verify(root, alter=None):
         "file.close();",
         "ProjectSettings::singleton().globalize_path(path).to_string()",
         "let handle = std::thread::spawn(move || job(&mut Self)); "
-        "crate::_scaffold::bot_workers::WORKERS.retire(handle);",
+        "crate::bot_workers::WORKERS.retire(handle);",
         "reqwest::blocking::get(url).map_err(|_| DirectoryError::Get)?.text()"
         ".map_err(|_| DirectoryError::Text)",
         "std::net::TcpStream::connect_timeout(&address, timeout)",

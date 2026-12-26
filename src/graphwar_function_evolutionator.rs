@@ -11,10 +11,11 @@ use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::GraphwarTurnData;
 use std::sync::{Arc, Mutex};
 
-use crate::_scaffold::rng::normal;
 use crate::math_function::{FunctionRandomizer, FunctionRng, MathFunction};
 
-use crate::{Function, Token};
+#[cfg(not(feature = "player-build"))]
+use crate::Function;
+use crate::Token;
 
 /// Total weight modulus (`random % 85`) used when drawing random token tags.
 pub const TOTAL_WEIGHT: u32 = 85;
@@ -33,6 +34,7 @@ pub enum VarMode {
 }
 
 /// Weighted token-tag table for [`VarMode::Normal`], summing to [`TOTAL_WEIGHT`].
+#[cfg(not(feature = "player-build"))]
 const TABLE_NORMAL: &[(Function, u32)] = &[
     (Function::Const, 11),
     (Function::VarX, 10),
@@ -52,6 +54,7 @@ const TABLE_NORMAL: &[(Function, u32)] = &[
 ];
 
 /// Weighted token-tag table for [`VarMode::DiffEq`], summing to [`TOTAL_WEIGHT`].
+#[cfg(not(feature = "player-build"))]
 const TABLE_DIFFEQ: &[(Function, u32)] = &[
     (Function::Const, 11),
     (Function::VarX, 6),
@@ -72,6 +75,7 @@ const TABLE_DIFFEQ: &[(Function, u32)] = &[
 ];
 
 /// Returns the token-tag weight table for `mode`.
+#[cfg(not(feature = "player-build"))]
 pub fn table(mode: VarMode) -> &'static [(Function, u32)] {
     match mode {
         VarMode::Normal => TABLE_NORMAL,
@@ -134,17 +138,37 @@ impl<'a> Words<'a> {
 
     /// Draws a standard normal sample `N(0, 1)` from the word stream.
     pub fn normal(&mut self) -> f64 {
+        use rand::distributions::Distribution;
         if self.src.is_none() {
-            use rand::distributions::Distribution;
             return rand_distr::StandardNormal.sample(&mut rand::thread_rng());
         }
-        let mut wide = || self.u64();
-        normal(&mut wide)
+        rand_distr::StandardNormal.sample(self)
     }
 
     /// Draws a signed 32-bit integer used for 50/50 sign-bit branch decisions.
     pub fn sign(&mut self) -> i32 {
         self.word() as i32
+    }
+}
+
+impl rand::RngCore for Words<'_> {
+    fn next_u32(&mut self) -> u32 {
+        self.word()
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.u64()
+    }
+
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        for chunk in dest.chunks_mut(4) {
+            chunk.copy_from_slice(&self.word().to_le_bytes()[..chunk.len()]);
+        }
+    }
+
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand::Error> {
+        self.fill_bytes(dest);
+        Ok(())
     }
 }
 
@@ -174,16 +198,18 @@ pub fn random_length_w(w: &mut Words<'_>) -> i32 {
 }
 
 /// Draws a single weighted [`Function`] tag without sampling constant values.
+#[cfg(not(feature = "player-build"))]
 pub fn draw_tag(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Function {
     draw_tag_w(&mut Words::new(next), mode)
 }
 
 /// Word-stream variant of [`draw_tag`].
+#[cfg(not(feature = "player-build"))]
 pub fn draw_tag_w(w: &mut Words<'_>, mode: VarMode) -> Function {
-    FunctionRandomizer::from(mode).draw_tag(w.word())
+    FunctionRandomizer::from(mode).token_for_word(w.word(), || 0.0).tag()
 }
 
-/// Draws a complete [`Token`], sampling `N(0, 1) * 10.2` when [`Function::Const`] is chosen.
+/// Draws a complete [`Token`], sampling `N(0, 1) * 10.2` for constants.
 pub fn draw_token(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Token {
     draw_token_w(&mut Words::new(next), mode)
 }
@@ -404,6 +430,7 @@ impl FunctionResult {
 }
 
 /// Returns the operand arity of a prefix token tag (`0` for leaves, `2` for binary, `1` for unary).
+#[cfg(not(feature = "player-build"))]
 fn arity(tag: Function) -> i64 {
     match tag {
         Function::Const | Function::VarX | Function::VarY | Function::VarDy => 0,
@@ -413,6 +440,7 @@ fn arity(tag: Function) -> i64 {
 }
 
 /// Returns `true` if `tokens` forms a single complete, balanced prefix expression tree.
+#[cfg(not(feature = "player-build"))]
 pub fn is_well_formed(tokens: &[Token]) -> bool {
     let mut need: i64 = 1;
     for t in tokens {

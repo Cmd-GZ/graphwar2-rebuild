@@ -56,28 +56,7 @@ impl Function {
 
 impl FunctionToken {
     pub const fn tag(self) -> Function {
-        match self {
-            Self::VAR_X => Function::VarX,
-            Self::VAR_Y => Function::VarY,
-            Self::VAR_DY => Function::VarDy,
-            Self::ADD => Function::Add,
-            Self::SUBTRACT => Function::Sub,
-            Self::UNARY_MINUS => Function::UnaryMinus,
-            Self::MULTIPLY => Function::Mul,
-            Self::DIVIDE => Function::Divide,
-            Self::POW => Function::Pow,
-            Self::SQRT => Function::Sqrt,
-            Self::LOG => Function::Log,
-            Self::LN => Function::Ln,
-            Self::EXP => Function::Exp,
-            Self::ABS => Function::Abs,
-            Self::SIN => Function::Sin,
-            Self::COS => Function::Cos,
-            Self::TAN => Function::Tan,
-            Self::CONST(_) => Function::Const,
-            Self::LEFT_BRACKET => Function::LeftBracket,
-            Self::RIGHT_BRACKET => Function::RightBracket,
-        }
+        Function::ALL[self.index()]
     }
 
     pub const fn from_parts(tag: Function, value: f64) -> Self {

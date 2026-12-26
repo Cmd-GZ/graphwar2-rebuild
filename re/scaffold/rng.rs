@@ -1,4 +1,4 @@
-//! 运行时沿用原版 rand 0.8.5 的线程随机源。指定种子时改用独立的
+//! 离线适配器默认跟随 rand 0.8.5 的线程随机源。指定种子时改用独立的
 //! ChaCha12Rng，供固定输入的对拍和回放使用，耗尽缓冲区后仍沿用原种子。
 //! Linux 0x47f400 / 0x47f700 的混合取数和重新播种见 tools/random_stream_oracle.py。
 
@@ -60,6 +60,16 @@ impl ChaCha12 {
             Self::Thread => rand::thread_rng().next_u64(),
             Self::Fixed(rng) => rng.next_u64(),
         }
+    }
+}
+
+impl crate::graphwar_color_manager::ColorRng for ChaCha12 {
+    fn next_usize(&mut self) -> usize {
+        self.next_u64() as usize
+    }
+
+    fn next_u8(&mut self) -> u8 {
+        self.next_u32() as u8
     }
 }
 

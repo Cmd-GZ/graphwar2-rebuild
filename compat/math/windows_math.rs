@@ -1,13 +1,13 @@
 //! Runtime compatibility, not an original game module.
 //!
 //! The Windows fixture bundles MinGW x87 kernels and imports system MSVCRT.
-//! UCRT differs in rounding, integer powers and NaN payloads. Direct original-DLL
-//! comparisons are recorded in fixtures/windows_math_truth.tsv.
+//! UCRT differs in rounding, integer powers and NaN payloads.
 //! This module preserves numerical return bits, not CRT errno/matherr hooks or
 //! floating-point exception flags. The x87 kernels inherit the caller's control
 //! word, restoring it after temporarily selecting truncation for FRNDINT.
 
 /*
+ Moved to the build compatibility layer on 2026-12-26. Tests now live separately.
  Adapted to Rust/x87 inline assembly on 2026-11-29 from mingw-w64 v12.0.0
  math/x86/{exp.def.h,log.def.h,pow.def.h}; original control-flow and numeric
  constants verified against graphwarrust.dll RVAs 0x1375480/0x1375890/0x1375a50.
@@ -517,7 +517,3 @@ pub(crate) fn log10(value: f64) -> f64 {
 pub(crate) fn pow(value: f64, exponent: f64) -> f64 {
     value.powf(exponent)
 }
-
-#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
-#[path = "../tests/support/windows_kernels.rs"]
-mod tests;

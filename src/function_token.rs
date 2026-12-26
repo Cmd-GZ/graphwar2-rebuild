@@ -51,9 +51,35 @@ pub const PRECEDENCE: [u32; 20] = [
 ];
 
 impl FunctionToken {
+    /// Discriminant used by the precedence, arity and operator tables.
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::VAR_X => 0,
+            Self::VAR_Y => 1,
+            Self::VAR_DY => 2,
+            Self::ADD => 3,
+            Self::SUBTRACT => 4,
+            Self::UNARY_MINUS => 5,
+            Self::MULTIPLY => 6,
+            Self::DIVIDE => 7,
+            Self::POW => 8,
+            Self::SQRT => 9,
+            Self::LOG => 10,
+            Self::LN => 11,
+            Self::EXP => 12,
+            Self::ABS => 13,
+            Self::SIN => 14,
+            Self::COS => 15,
+            Self::TAN => 16,
+            Self::CONST(_) => 17,
+            Self::LEFT_BRACKET => 18,
+            Self::RIGHT_BRACKET => 19,
+        }
+    }
+
     /// Returns `true` if `self` binds strictly tighter than `other`.
     pub fn precedes(&self, other: &Self) -> bool {
-        PRECEDENCE[self.tag() as usize] < PRECEDENCE[other.tag() as usize]
+        PRECEDENCE[self.index()] < PRECEDENCE[other.index()]
     }
 
     /// Parses a single lexical fragment into a [`FunctionToken`], trying `f64` first and

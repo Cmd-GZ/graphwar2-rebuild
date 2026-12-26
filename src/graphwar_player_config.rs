@@ -2,10 +2,6 @@
 //! saved and active avatar cosmetics, audio mute state, purchase unlock state, and
 //! change counter backed by `user://player.config`.
 
-use crate::_scaffold::player_config_file::{
-    PlayerConfigEnv, PlayerConfigFile, PlayerConfigReadFile,
-};
-
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::graphwar_player_config::*;
@@ -198,6 +194,98 @@ impl GraphwarPlayerConfig {
         );
         file.store_string(&text);
         file.close();
+    }
+}
+
+// Host interfaces for live profile I/O and test doubles.
+pub trait PlayerConfigFile {
+    fn open_write(&mut self, path: &str) -> bool;
+    fn store_string(&mut self, text: &str);
+    fn close(&mut self);
+}
+
+pub trait PlayerConfigReadFile {
+    fn open_read(&mut self, path: &str) -> bool;
+    fn get_as_text(&mut self) -> String;
+    fn close(&mut self);
+}
+
+pub trait PlayerConfigEnv {
+    fn has_environment(&mut self, key: &str) -> bool;
+    fn get_environment(&mut self, key: &str) -> String;
+}
+
+#[cfg(feature = "gdext-bindings")]
+pub use godot_host::{GodotPlayerConfigEnv, GodotPlayerConfigFile};
+
+#[cfg(feature = "gdext-bindings")]
+mod godot_host {
+    use super::{PlayerConfigEnv, PlayerConfigFile, PlayerConfigReadFile};
+    use godot::classes::{file_access::ModeFlags, FileAccess, Os};
+    use godot::prelude::*;
+
+    #[derive(Default)]
+    pub struct GodotPlayerConfigFile(Option<Gd<FileAccess>>);
+
+    impl GodotPlayerConfigFile {
+        fn open(&mut self, path: &str, mode: ModeFlags) -> bool {
+            self.0 = FileAccess::open(&GString::from(path), mode);
+            self.0.is_some()
+        }
+
+        fn close_file(&mut self) {
+            if let Some(mut file) = self.0.take() {
+                file.close();
+            }
+        }
+    }
+
+    impl PlayerConfigFile for GodotPlayerConfigFile {
+        fn open_write(&mut self, path: &str) -> bool {
+            self.open(path, ModeFlags::WRITE)
+        }
+
+        fn store_string(&mut self, text: &str) {
+            if let Some(file) = self.0.as_mut() {
+                file.store_string(&GString::from(text));
+            }
+        }
+
+        fn close(&mut self) {
+            self.close_file();
+        }
+    }
+
+    impl PlayerConfigReadFile for GodotPlayerConfigFile {
+        fn open_read(&mut self, path: &str) -> bool {
+            self.open(path, ModeFlags::READ)
+        }
+
+        fn get_as_text(&mut self) -> String {
+            self.0
+                .as_ref()
+                .map(|file| file.get_as_text().to_string())
+                .unwrap_or_default()
+        }
+
+        fn close(&mut self) {
+            self.close_file();
+        }
+    }
+
+    #[derive(Default)]
+    pub struct GodotPlayerConfigEnv;
+
+    impl PlayerConfigEnv for GodotPlayerConfigEnv {
+        fn has_environment(&mut self, key: &str) -> bool {
+            Os::singleton().has_environment(&GString::from(key))
+        }
+
+        fn get_environment(&mut self, key: &str) -> String {
+            Os::singleton()
+                .get_environment(&GString::from(key))
+                .to_string()
+        }
     }
 }
 

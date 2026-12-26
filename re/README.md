@@ -2,6 +2,12 @@
 
 This directory isolates all reverse-engineering evidence, address mapping tables, binary-parity oracles, non-original test harnesses, and technical documentation from the clean recovered source tree (`../src/` and `../client/`).
 
+The normal player build also uses `../compat/` and `../build_support/`. The offline test below archives the committed player source without `re/` and runs the shipped entry with a fresh target. Supply the package and Godot executable locally. Add `--video-codecs` to verify the video build. Passing this check says nothing about the completeness of the original function boundaries or behavior.
+
+```bash
+python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT"
+```
+
 ---
 
 ## Workspace Layout

@@ -26,7 +26,7 @@ godot="${GODOT:-$(first_existing \
     "$ws/tools/Godot_v4.7.2-stable_linux.x86_64" \
     "$repo/tools/Godot_v4.7.2-stable_linux.x86_64" \
     "$parent/tools/Godot_v4.7.2-stable_linux.x86_64")}"
-extract="$repo/re/tools/extract_assets.py"
+extract="$repo/build_support/extract_assets.py"
 assets="$here/assets"
 
 mode="${1:-gui}"

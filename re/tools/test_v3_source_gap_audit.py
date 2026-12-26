@@ -479,12 +479,13 @@ class TestV3SourceGapAudit(unittest.TestCase):
             ("SG-03", "src/backtracer.rs", "force_capture()", "capture() /* force_capture() */"),
             ("SG-03", "src/backtracer.rs", 'println!("Signal {signal}")', 'eprintln!("Signal {signal}")'),
             ("SG-03", "src/backtracer.rs", 'extern "C" fn signal_handler', 'fn signal_handler'),
-            ("SG-03", "src/graphwar_root_node.rs", "crate::_scaffold::linux_signals::install();",
-             '// crate::_scaffold::linux_signals::install();'),
+            ("SG-03", "src/graphwar_root_node.rs", "crate::linux_signals::install();",
+             '// crate::linux_signals::install();'),
             ("SG-03", "src/graphwar_root_node.rs", "linux_signals::dispatch", "other::dispatch"),
             ("SG-03", "src/lib.rs", "linux_signals::restore()", "other::restore()"),
-            ("SG-03", "re/scaffold/linux_signals.rs", "[SIGUSR1, SIGUSR2]", "[SIGUSR2, SIGUSR1]"),
-            ("SG-03", "re/scaffold/linux_signals.rs", "let bit = match signal", 'println!("signal"); let bit = match signal'),
+            ("SG-03", "src/lib.rs", "../compat/runtime/linux_signals.rs", "../missing.rs"),
+            ("SG-03", "compat/runtime/linux_signals.rs", "[SIGUSR1, SIGUSR2]", "[SIGUSR2, SIGUSR1]"),
+            ("SG-03", "compat/runtime/linux_signals.rs", "let bit = match signal", 'println!("signal"); let bit = match signal'),
             ("SG-04", "src/graphwar_root_node.rs", "self.crash_report_address,", "self.broker_address,"),
             ("SG-04", "src/backtracer.rs", "pub fn install_panic_log_hook()", "pub fn install_panic_log_hook(x: u32)"),
             ("SG-04", "src/graphwar_crash_reporter.rs", "impl ReportHost for", "/* impl ReportHost for */ impl Other for"),
@@ -513,8 +514,8 @@ class TestV3SourceGapAudit(unittest.TestCase):
                         REPO_ROOT / "re" / "scaffold" / "server_broker_room_request_handler.rs",
                         root / "re" / "scaffold" / "server_broker_room_request_handler.rs",
                     )
-                    for bridge in ("mod.rs", "linux_signals.rs"):
-                        shutil.copy2(REPO_ROOT / "re/scaffold" / bridge, root / "re/scaffold" / bridge)
+                    (root / "compat/runtime").mkdir(parents=True)
+                    shutil.copy2(REPO_ROOT / "compat/runtime/linux_signals.rs", root / "compat/runtime")
                     for rs in (
                         "lib.rs",
                         "graphwar_backend.rs",

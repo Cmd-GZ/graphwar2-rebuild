@@ -4,7 +4,7 @@
 use crate::graphwar_function_manager::GraphwarFunctionData;
 use crate::graphwar_life_manager::GraphwarLifeData;
 use crate::graphwar_mode_manager::FunctionMode;
-use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use crate::graphwar_obstacle_manager::{GraphwarObstacleData, CELL_EMPTY, GRID_COLS, GRID_ROWS};
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PosDef};
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::GraphwarTurnData;
@@ -17,8 +17,12 @@ use crate::{
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
-#[cfg(not(feature = "player-build"))] #[doc(hidden)]
-pub use crate::_scaffold::shot_settle as settle;
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::{
+    plane::{simulate, Obstacle, ShotOutcome},
+    shot_settle as settle,
+};
 
 /// Computes the vertical offset `c = y0 - f(+/-x0)` so that `f(x) + c` passes through `(x0, y0)`.
 pub fn correction(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> f64 {
@@ -84,46 +88,8 @@ pub fn shot_default(text: &str, x0: f64, y0: f64) -> Vec<(f64, f64)> {
     )
 }
 
-use crate::plane::{empty_mask, is_occupied, rasterize, CANVAS_H, CANVAS_W};
-
-/// Circular obstacle specification for standalone single-shot simulations.
-#[derive(Debug, Clone, Copy)]
-pub struct Obstacle {
-    pub x: f64,
-    pub y: f64,
-    pub size: f64,
-}
-
-/// Single-shot obstacle simulation outcome.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ShotOutcome {
-    /// Sampled point index of the first obstacle hit (`0` = start point), or `None`.
-    pub hit_index: Option<usize>,
-    /// Total number of sampled trajectory points.
-    pub point_count: usize,
-}
-
-/// Rasterizes `obstacles` onto a fresh mask and checks sampled trajectory points for the first hit.
-pub fn simulate(
-    text: &str,
-    x0: f64,
-    y0: f64,
-    step: f64,
-    flip: bool,
-    mode: FunctionMode,
-    obstacles: &[Obstacle],
-) -> ShotOutcome {
-    let mut mask = empty_mask();
-    for ob in obstacles {
-        rasterize(&mut mask, ob.x, ob.y, ob.size, 0x00);
-    }
-    let pts = shot_points(text, x0, y0, step, flip, mode, true);
-    let hit_index = pts.iter().position(|&(x, y)| is_occupied(&mask, x, y));
-    ShotOutcome { hit_index, point_count: pts.len() }
-}
-
 /// Total byte count of the obstacle pixel mask buffer.
-pub const MASK_BYTES: usize = CANVAS_W as usize * CANVAS_H as usize;
+pub const MASK_BYTES: usize = GRID_COLS * GRID_ROWS;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__tests.rs"]
@@ -320,10 +286,10 @@ pub fn mask_pixel(x: f64, y: f64) -> (i32, i32) {
 #[must_use]
 pub fn mask_slot(x: f64, y: f64) -> Option<usize> {
     let (col, row) = mask_pixel(x, y);
-    if !crate::plane::in_canvas(col, row) {
+    if col as u32 >= GRID_COLS as u32 || row as u32 >= GRID_ROWS as u32 {
         return None;
     }
-    Some(row as usize * 1000 + col as usize)
+    Some(row as usize * GRID_COLS + col as usize)
 }
 
 /// Returns `true` if `(x, y)` lies inside the canvas and its mask byte is unoccupied.
@@ -331,7 +297,7 @@ pub fn mask_slot(x: f64, y: f64) -> Option<usize> {
 pub fn mask_allows(mask: &[u8], x: f64, y: f64) -> bool {
     match mask_slot(x, y) {
         None => false,
-        Some(i) => mask[i] == 0xff,
+        Some(i) => mask[i] == CELL_EMPTY,
     }
 }
 
@@ -428,7 +394,7 @@ impl GraphwarShotCalculator {
                         out.push(Obstacle { x, y, owner: path.owner, index: i as u32 });
                         path.points.truncate(i + 1);
                         if self.rasterize_obstacles {
-                            crate::plane::rasterize(&mut mask.cells, x, y, 0.5, 0xff);
+                            GraphwarObstacleData::draw_circle(&mut mask.cells, x, y, 0.5, CELL_EMPTY);
                         }
                     }
                 }

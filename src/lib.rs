@@ -12,6 +12,9 @@ use {
 #[cfg(not(feature = "gdext-bindings"))]
 use _scaffold::button_scene::{Gd, GraphwarButton, GraphwarFunctionInput, Node};
 
+#[path = "../compat/math/mod.rs"]
+mod function_math;
+
 pub mod axis_drawer;
 pub mod backtracer;
 pub mod button_manager;
@@ -96,6 +99,14 @@ pub mod server_broker_request_connection;
 pub mod time_probe;
 pub mod weak_caller;
 
+// Host lifetime guards for the dynamically loaded extension.
+#[cfg(feature = "gdext-bindings")]
+#[path = "../compat/runtime/bot_workers.rs"]
+pub(crate) mod bot_workers;
+#[cfg(all(target_os = "linux", any(feature = "gdext-bindings", test)))]
+#[path = "../compat/runtime/linux_signals.rs"]
+pub(crate) mod linux_signals;
+
 #[cfg(feature = "gdext-bindings")]
 struct GraphwarExtension;
 
@@ -110,7 +121,7 @@ unsafe impl godot::init::ExtensionLibrary for GraphwarExtension {
             stage,
             godot::init::InitStage::MainLoop | godot::init::InitStage::Scene
         ) {
-            _scaffold::bot_workers::WORKERS.start();
+            bot_workers::WORKERS.start();
         }
     }
 
@@ -120,8 +131,8 @@ unsafe impl godot::init::ExtensionLibrary for GraphwarExtension {
             godot::init::InitStage::MainLoop | godot::init::InitStage::Scene
         ) {
             #[cfg(target_os = "linux")]
-            _scaffold::linux_signals::restore();
-            _scaffold::bot_workers::WORKERS.shutdown();
+            linux_signals::restore();
+            bot_workers::WORKERS.shutdown();
             graphwar_logger::clear_global_logger();
         }
     }
@@ -140,9 +151,11 @@ pub const E: f64 = std::f64::consts::E;
 
 pub use function_token::FunctionToken as Token;
 
+#[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 #[path = "../re/scaffold/mod.rs"]
 pub mod _scaffold;
+#[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 pub use _scaffold::token::Function;
 #[cfg(not(feature = "player-build"))]
@@ -150,7 +163,7 @@ pub use _scaffold::token::Function;
 pub use _scaffold::{events, offline_match as game, plane, server, turnstate};
 #[cfg(feature = "player-build")]
 #[doc(hidden)]
-pub use _scaffold::{events, plane, turnstate};
+pub use graphwar_event as events;
 #[cfg(feature = "player-build")]
 #[doc(hidden)]
 pub mod game {

@@ -1,25 +1,26 @@
 # `re/scaffold/` 的文件归属
 
-依据 [AGENTS.md §1.4](../../AGENTS.md)，自建桥接、工具、离线驱动与未落原版模块边界的 Broker 服务端统一放在本目录（原位于 `src/_scaffold/`，由 `src/lib.rs` 通过 `#[path = "../re/scaffold/mod.rs"]` 挂载）。
+依据 [AGENTS.md §1.4](../../AGENTS.md)，自建桥接、工具、离线驱动与未落原版模块边界的 Broker 服务端统一放在本目录（原位于 `src/_scaffold/`，开发版由 `src/lib.rs` 通过 `#[path = "../re/scaffold/mod.rs"]` 挂载）。
 [Android 的 82 个模块](../docs/coverage-matrix.tsv)决定 `src/` 根目录的文件名。
 Windows DLL 还保留若干原版服务端入口。它们以原模块名在此登记，证据与自建模拟器分列，
 也不改变 [Android 模块表](../docs/02-module-map.md) 的分母。
+
+构建所需的[数学 ABI 兼容层](../../compat/math/mod.rs)由三个原版模块共用，详见[求值器对照](../docs/03-function-language.md) §7。它不计入 82 个原版模块。
 
 ## 逐文件
 
 | 文件 | 是什么 | 为什么不在复原层 | 证据 / 说明 |
 |---|---|---|---|
-| `linux_signals.rs` | Linux 信号请求暂存和卸载时恢复原处理器 | 复原端保护异步回调，打印与抓栈仍在 `src/backtracer.rs` | [验证 §235](../docs/06-verification.md#235-linux-诊断信号与回溯) |
+| `unit_tests/linux_signals.rs`、`unit_tests/bot_workers.rs` | 异步信号与线程卸载保护的回归测试 | 复原端宿主保护位于 `compat/runtime/` | [验证 §235](../docs/06-verification.md#235-linux-诊断信号与回溯) 和 §19.1 |
 | `server_scope.rs` | 服务端随机流与接入计数 | 按线程和队列限定对拍参数，退出事件泵即恢复外层作用域 | [验证 §93](../docs/06-verification.md#93-服务端连接表与逐流取时) |
 | `receive_probe.rs` | 在指定队列派发时观察接收帧 | 实机统计与测试诊断，不占连接处理器的订阅环境 | [验证 §90](../docs/06-verification.md#90-订阅捕获与机器人删除) |
 | `lan_vbox_probe.rs` | 向未入树的控件提供离线房间样本 | Godot 自检接口，实际房间行仍由 `GraphwarLanVBox::update_game_list` 建立 | [验证 §71](../docs/06-verification.md#71-房间列表的构造与点击入口) |
-| `elf_math.rs` | Linux x86-64 glibc 的版本化数学符号 | 构建环境的 ABI 兼容层 | [原版求值器对照](../docs/03-function-language.md) §7 |
 | `gdext.rs` | GDExtension 入口（`gdext_rust_init`，唯一的动态导出符号） | 原版的入口在 Godot 模块侧，不在原版模块归属范围内 | 导出符号名是从 `.so` 里读出来的（`nm -D`），但**入口代码**本身无法归属到某个 `src/*.rs` |
 | `gdext_class.rs` | `classdb_register_extension_class4` 等 ABI 封装 | 同上：注册动作不是游戏逻辑 | `docs/116-kernel-api.md` §3 |
 | `capi.rs` | 对外 C ABI，供 Python `ctypes` 对拍 | 纯为验证而加，原版没有 | — |
 | `api.rs` | 内核 → GDScript / JSON 的对外 API（`GW2Rebuild.path_calculate` …） | 原版把"给脚本用"这件事直接交给 Godot 模块反射，没有这一层 | `docs/108` §2.3、`docs/116`、`docs/138`（ODE 口径） |
-| `player_config_file.rs` | 玩家档案的 FileAccess 接缝 trait | 自建测试/宿主接口，不是原版类型；真实 Godot I/O 尚待接入 | `docs/16-client.md` §26.4 |
-| `protocol.rs` | 报文编解码装配层（`Frame` / `parse_message` / `emit_*`） | 原版没有同名模块：它的事件编解码分散在 `graphwar_event.rs` 与各 handler 里（我方还没按那些边界拆） | 线格式来自真实抓包：`docs/07`、`docs/33`、`fixtures/protocol*.jsonl` |
+| `player_config_file.rs` | 玩家档案读写接口的兼容重导出 | 测试继续沿用原路径，玩家版直接使用 `graphwar_player_config` | `docs/16-client.md` §26.4 |
+| `protocol.rs` | 离线报文编解码、测试和抓包对读 | 玩家版从 `graphwar_event.rs` 读取事件和编号，不编译此模块 | [协议](../docs/07-protocol.md) |
 | `plane_events.rs` | 无场景的回放、网络探针记录三类障碍事件 | 实际场景在 `GraphwarPlane::ready` 注册三个回调 | `docs/06-verification.md` §72 |
 | `broker_runtime.rs` | 目录线程的错误信息和帧统计 | 复原端诊断，连接与房间表由原版模块持有 | `docs/09-network.md` |
 | `broker.rs` | 自建的房间目录模拟器 | 房主和浏览者共用监听器，供原有命令行实验使用 | [网络 §4](../docs/09-network.md) |
@@ -29,7 +30,7 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 | `server_broker_provider_connection.rs` | Windows 房间提供端和目录侧的连接 | 提供端发送，目录侧处理地址、更新、移除和心跳 | [验证 §132](../docs/06-verification.md#132-目录中的房间提供端) |
 | `server_broker_room_provider_handler.rs` | Windows 目录的提供端监听器 | 独立房间表、增量和完整列表 | [验证 §132](../docs/06-verification.md#132-目录中的房间提供端) |
 | `server_broker_room_request_handler.rs` | Windows 目录浏览连接的接收、轮询、发送和系统统计 | 具名方法由本地 PE 对拍，普通客户端不启动该服务 | [验证 §131](../docs/06-verification.md#131-目录浏览连接与系统统计) |
-| `rng.rs` | 运行时线程随机源与对拍固定流 | `rand` 0.8.5 与 `rand_chacha` 0.3.1 的适配 | [取数和换种子](../docs/12-rng.md) |
+| `rng.rs` | 为离线驱动提供可注入的随机源 | 生产路径由原版模块调用 `rand` | [取数和换种子](../docs/12-rng.md) |
 | `replay_inflate.rs` | 手写 DEFLATE / gzip（RFC 1951/1952） | 原版用 `flate2`；保留可独立复核的解包实现 | `docs/133` §6 |
 | `replaydiff.rs` | 回放**消息级**对拍器（工具） | 原版没有这种工具模块 | `docs/136` |
 | `diffconv.rs` | 上一条的收敛层（模式感知预测 + 分歧归因） | 同上 | `docs/142` |
@@ -42,10 +43,12 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 
 ## 依赖方向
 
-`src/` 中的原版模块尽量不依赖本目录，本目录可以依赖 `src/`。当前仍保留的过渡桥接包括：
+`player-build` 不挂载本目录。开发库保留测试和离线驱动所需的接口。
 
-* `src/graphwar_game_server.rs` 与 `re/scaffold/offline_match.rs`（原 `src/game.rs`）等仍通过 `crate::_scaffold::protocol` 产出报文字节，后续将随 `graphwar_event.rs` 的 serde 边界完全独立而移除。
+* `events.rs` 复用 `graphwar_event.rs` 的事件编号。`protocol.rs`、`token.rs` 和 `plane.rs` 保留离线分析所需的转换和查询。
 
-* `src/graphwar_player_config.rs` 暂用 `player_config_file::PlayerConfigFile` 隔离引擎接缝；档案状态与文本格式留在原版同名模块，trait 不计复原成果。
+* `replay_store.rs` 重导出录像器共享的存储接口。Godot 录制和替身注入使用同一个 `save_game`，无引擎的替身保留在这里。
+
+* `player_config_file.rs` 仅在开发构建重导出档案读写接口。档案状态、文本格式和实际 Godot I/O 位于原版同名模块。宿主接口不计入原版复原成果。
 
 * `re/scaffold/re_meta/` 与各类 `*_diagnostics.rs` / `*_probe.rs` 仅供测试、自检与对拍使用，不计入原版复原分母。

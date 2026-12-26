@@ -86,16 +86,30 @@ class Player(PlayerTree):
         self.wr(u.reg_read(DI), words(0, 1, 1001))
         return u.reg_read(DI)
 
-    def find(self, part, suffix):
-        (addr,) = {a for a, n in self.symbols if part in n and n.endswith(suffix)}
-        return addr
+    def find(self, part, suffix, *, inlined_into=None):
+        matches = {a for a, n in self.symbols if part in n and n.endswith(suffix)}
+        if not matches and inlined_into is not None:
+            return self.find(*inlined_into)
+        assert len(matches) == 1, (part, suffix, sorted(matches))
+        return matches.pop()
 
     def method(self, name):
         if name == "ready":
             return self.find("::GraphwarSetupControl as ", "::IControl>::ready")
         if name == "skin_button_pressed":
             return self.find("::PlayerScreenHost>::SKIN_PRESSED::", ">::call_once")
-        return self.find(f"::GraphwarPlayerScreenControl>::{name}::<", "::GodotPlayerScreenHost>")
+        # Optimized builds can inline these lookups into the root callbacks.
+        # Keep each search scoped to its caller and verify all query literals at runtime.
+        callers = {
+            "load_items": ("::GraphwarRootNode as ", "::INode>::ready"),
+            "lock": ("::GraphwarRootNode>::", "::purchase_denied"),
+            "unlock": ("::GraphwarRootNode>::", "::purchase_confirmed"),
+            "pending": ("::GraphwarRootNode>::", "::purchase_pending"),
+        }
+        return self.find(
+            f"::GraphwarPlayerScreenControl>::{name}::<", "::GodotPlayerScreenHost>",
+            inlined_into=callers.get(name),
+        )
 
     def enter(self, pc):
         self.uc.reg_write(SP, self.stack)

@@ -1,12 +1,13 @@
 //! Isolated C ABI adapter for the compiled production crate; never part of the game.
-//! rustc --edition=2021 --crate-type=cdylib tools/windows_path_probe.rs
+//! rustc --edition=2021 --crate-type=cdylib re/tools/windows_path_probe.rs
 //!   --extern gw2_rebuild=TARGET/libgw2_rebuild.rlib -L dependency=DEPENDENCIES
 //!   -C target-feature=+crt-static -o .agent-work/windows_path_probe.dll
 extern crate gw2_rebuild;
 
-use gw2_rebuild::{Function, Token};
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
+use gw2_rebuild::graphwar_mode_manager::FunctionMode;
+use gw2_rebuild::graphwar_shot_calculator::GraphwarShotCalculator;
 use gw2_rebuild::math_function::{eval, MathFunction};
+use gw2_rebuild::Token;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -15,13 +16,40 @@ pub struct WireToken {
     bits: u64,
 }
 
+// Match re/scaffold/token.rs without linking it into the player. Only CONST
+// carries a payload. Never read a Rust enum's inactive bytes.
+macro_rules! unit_tags {
+    ($($tag:literal => $variant:ident),* $(,)?) => {
+        impl WireToken {
+            fn decode(self) -> Option<Token> {
+                match self.tag {
+                    $($tag => Some(Token::$variant),)*
+                    17 => Some(Token::CONST(f64::from_bits(self.bits))),
+                    _ => None,
+                }
+            }
+
+            fn encode(token: Token) -> Self {
+                match token {
+                    $(Token::$variant => Self { tag: $tag, bits: 0 },)*
+                    Token::CONST(value) => Self { tag: 17, bits: value.to_bits() },
+                }
+            }
+        }
+    };
+}
+
+unit_tags! {
+    0 => VAR_X, 1 => VAR_Y, 2 => VAR_DY,
+    3 => ADD, 4 => SUBTRACT, 5 => UNARY_MINUS, 6 => MULTIPLY, 7 => DIVIDE,
+    8 => POW, 9 => SQRT, 10 => LOG, 11 => LN, 12 => EXP, 13 => ABS,
+    14 => SIN, 15 => COS, 16 => TAN, 18 => LEFT_BRACKET, 19 => RIGHT_BRACKET,
+}
+
 unsafe fn tokens(input: *const WireToken, len: usize) -> Option<Vec<Token>> {
     if input.is_null() && len != 0 { return None; }
     if len == 0 { return Some(Vec::new()); }
-    std::slice::from_raw_parts(input, len).iter().map(|raw| {
-        let tag = *Function::ALL.get(usize::try_from(raw.tag).ok()?)?;
-        Some(Token::from_parts(tag, f64::from_bits(raw.bits)))
-    }).collect()
+    std::slice::from_raw_parts(input, len).iter().copied().map(WireToken::decode).collect()
 }
 
 #[no_mangle]
@@ -30,8 +58,9 @@ pub unsafe extern "C" fn probe_path(
     flip: u8, ode: u8, output: *mut u64, cap: usize,
 ) -> i64 {
     let Some(tokens) = tokens(input, len) else { return -2; };
-    let points = calculate(&tokens, x, y, step, flip != 0,
-        if ode != 0 { Mode::Ode } else { Mode::Normal });
+    let function = MathFunction::from_tokens(tokens);
+    let mode = if ode != 0 { FunctionMode::DiffEqFunction } else { FunctionMode::NormalFunction };
+    let points = GraphwarShotCalculator::calculate_function(&function, flip != 0, mode, x, y, step);
     if points.len() > cap || output.is_null() { return -1; }
     for (i, (x, y)) in points.iter().enumerate() {
         *output.add(i * 2) = x.to_bits();
@@ -49,8 +78,8 @@ pub unsafe extern "C" fn probe_simplify(
     if index.is_null() || output.is_null() { return -2; }
     let result = MathFunction::simplify_recursive(&tokens, &mut *index);
     if result.len() > cap { return -1; }
-    for (i, token) in result.iter().enumerate() {
-        *output.add(i) = WireToken { tag: token.tag() as u64, bits: token.value().to_bits() };
+    for (i, &token) in result.iter().enumerate() {
+        *output.add(i) = WireToken::encode(token);
     }
     result.len() as i64
 }

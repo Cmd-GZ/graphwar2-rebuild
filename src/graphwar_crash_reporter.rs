@@ -149,7 +149,7 @@ impl ReportHost for GraphwarCrashReporter {
     fn spawn(&mut self, job: impl FnOnce(&mut Self::Worker) + Send + 'static) {
         let handle = std::thread::spawn(move || job(&mut Self));
         // Retain the handle until the worker finishes or the extension unloads.
-        crate::_scaffold::bot_workers::WORKERS.retire(handle);
+        crate::bot_workers::WORKERS.retire(handle);
     }
 }
 

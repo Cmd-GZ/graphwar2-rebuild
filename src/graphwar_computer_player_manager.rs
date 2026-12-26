@@ -353,7 +353,7 @@ impl ThreadData {
 impl Drop for ThreadData {
     fn drop(&mut self) {
         if let Some(handle) = self.handle.take() {
-            crate::_scaffold::bot_workers::WORKERS.retire(handle);
+            crate::bot_workers::WORKERS.retire(handle);
         }
     }
 }
@@ -849,7 +849,7 @@ fn search_clock() -> impl FnMut() -> std::time::Duration {
 
 #[cfg(feature = "gdext-bindings")]
 fn search_clock() -> impl FnMut() -> std::time::Duration {
-    crate::_scaffold::bot_workers::WORKERS.clock()
+    crate::bot_workers::WORKERS.clock()
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

@@ -189,7 +189,11 @@ class Trial:
         self.watch_lookup(RECORDER, self.rec, "recorder")
         save_game = "::GraphwarGameRecorder>::save_game"
         self.hook(
-            m.pick((save_game, save_game + "::<gw2_rebuild::_scaffold::replay_store::GameFiles>")),
+            m.pick((
+                save_game,
+                save_game + "::<gw2_rebuild::graphwar_game_recorder::GameFiles>",
+                save_game + "::<gw2_rebuild::_scaffold::replay_store::GameFiles>",
+            )),
             "replay",
             self.replay,
         )

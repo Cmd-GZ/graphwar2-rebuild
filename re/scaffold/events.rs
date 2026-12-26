@@ -11,8 +11,8 @@
 //! 2. 17 条会顺手拼一个 `Event` 前缀的分支里，写进 `+0` 的 tag word
 //!    `0x8000000000000000 | N` 与 `%ebx` **完全相等**（17/17）。
 //!
-//! 复现命令为 `.reference/venv/bin/python tools/event_tags.py`。各平台动态投递见
-//! `tools/event_handler_oracle.py` 与 `docs/06-verification.md` §109。
+//! 复现命令为 `.reference/venv/bin/python re/tools/event_tags.py`。各平台动态投递见
+//! `re/tools/event_handler_oracle.py` 与 `docs/06-verification.md` §109。
 //!
 //! ## ⚠️ 旧版本的「顺序 = `.rodata` 变体名表的位置」是错的
 //!
@@ -52,186 +52,12 @@
 //! **旧写法作废**：曾说"`enum Event` 至少有 75 个变体"并把 `0x800000000000004a`(74)
 //! 当成第 75 个。实际 `0x3d37e8` 比到这个值就结束派发，解码失败也会返回同一首字。
 
-//! ## 2026-11-26（T30 / `task-27`）：本文件只管 `graphwar_event.rs`
-//!
-//! 逐函数边界审计（`docs/06-verification.md` (6-74)、`fixtures/boundary_audit.tsv`）判出本文件里混了三个原版模块，
-//! 其中两条 `mismatch` 的 `panic::Location` 落在 **`graphwar_event_handler.rs`**
-//! （`0x3d3630` `process_events` / `0x3d38f0` `subscribe_to_event`）⇒ 那一半已按
-//! `AGENTS.md` §4「文件名就是证据」搬进 **`src/graphwar_event_handler.rs`**：
-//!
-//! * `DISPATCH_NAME_TAGS`（72 条 名字→判别值）、`NAMED_VARIANT_COUNT`、`Event::from_dispatch_name`
-//!   —— 下面用 `pub use` / 同 crate 的 `impl` 块保**老路径不变**（调用方零改动）。
-//!
-//! 此处保留 `Event` 的 74 个逻辑编号与顺序。
-//! `GameInfo` 定义在原版 serde 符号所属的 `graphwar_game_info`。
+//! `graphwar_event` 定义载荷与逻辑编号，`graphwar_event_handler` 负责按订阅名查找。
+//! 本文件保留旧工具的公开路径和按编号排序的检查表。
 
-// ---- graphwar_event_handler.rs 的再导出（保老路径，调用方零改动）----
-//
-// 判据：`0x3d38f0` = `GraphwarEventHandler::subscribe_to_event`，`panic::Location` 落在
-// `src/graphwar_event_handler.rs`（`fixtures/boundary_audit.tsv`），所以那张表与查表端
-// 已搬到同名文件；下面两条 `pub use` 让 `crate::events::DISPATCH_NAME_TAGS` /
-// `crate::events::NAMED_VARIANT_COUNT` 这两条老路径继续有效。
+pub use crate::graphwar_event::Event;
 pub use crate::graphwar_event_handler::{DISPATCH_NAME_TAGS, NAMED_VARIANT_COUNT};
-
-/// 联机事件枚举。
-///
-/// 72 个订阅名的编号见 `0x3d38f0` 中 `mov $N,%ebx` 的立即数。另两项见模块文档。
-/// **现在连续了**：74 个变体覆盖 `0..=73`（63/65 已于 2026-11-07 定死，见模块文档）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u16)]
-pub enum Event {
-    /// `tick_event`
-    TickEvent = 0,
-    /// `tick_request_event`
-    TickRequest = 1,
-    /// `tick_reply_event`
-    TickReply = 2,
-    /// `subscribe_event`
-    Subscribe = 3,
-    /// `new_connection_request_event`
-    NewConnectionRequest = 4,
-    /// `new_connection_event`
-    NewConnection = 5,
-    /// `connection_removed_event`
-    ConnectionRemoved = 6,
-    /// `connected_to_server_event`
-    ConnectedToServer = 7,
-    /// `new_player_request_event`
-    NewPlayerRequest = 8,
-    /// `new_bot_request_event`
-    NewBotRequest = 9,
-    /// `bot_added_event`
-    BotAdded = 10,
-    /// `change_team_request_event`
-    ChangeTeamRequest = 11,
-    /// `remove_player_request_event`
-    RemovePlayerRequest = 12,
-    /// `player_info_event`
-    PlayerInfo = 13,
-    /// `entity_removed_event`
-    EntityRemoved = 14,
-    /// `soldier_info_event`
-    SoldierInfo = 15,
-    /// `add_soldier_request_event`
-    AddSoldierRequest = 16,
-    /// `remove_soldier_request_event`
-    RemoveSoldierRequest = 17,
-    /// `axis_mode_change_request_event`
-    AxisModeChangeRequest = 18,
-    /// `function_mode_change_request_event`（len = 34，唯一走 `memcmp` 的一条）
-    FunctionModeChangeRequest = 19,
-    /// `turn_mode_change_request_event`
-    TurnModeChangeRequest = 20,
-    /// `time_mode_change_request_event`
-    TimeModeChangeRequest = 21,
-    /// `game_name_request_event`
-    GameNameRequest = 22,
-    /// `target_info_event`
-    TargetInfo = 23,
-    /// `team_info_event`
-    TeamInfo = 24,
-    /// `remove_team_event`
-    RemoveTeam = 25,
-    /// `pos_info_event`
-    PosInfo = 26,
-    /// `life_info_event`
-    LifeInfo = 27,
-    /// `life_queued_death_event`
-    LifeQueuedDeath = 28,
-    /// `game_name_info_event`
-    GameNameInfo = 29,
-    /// `game_state_info_event`
-    GameStateInfo = 30,
-    /// `game_start_request_event`
-    GameStartRequest = 31,
-    /// `function_fire_request_event`
-    FunctionFireRequest = 32,
-    /// `function_fire_event`
-    FunctionFire = 33,
-    /// `function_update_request_event`
-    FunctionUpdateRequest = 34,
-    /// `function_info_event`
-    FunctionInfo = 35,
-    /// `function_active_event`
-    FunctionActive = 36,
-    /// `function_points_event`
-    FunctionPoints = 37,
-    /// `functions_calculated_event`
-    FunctionsCalculated = 38,
-    /// `clear_obstacles_event`
-    ClearObstacles = 39,
-    /// `add_obstacle_event`
-    AddObstacle = 40,
-    /// `destroy_obstacle_event`
-    DestroyObstacle = 41,
-    /// `queue_destroy_obstacle_event`
-    QueueDestroyObstacle = 42,
-    /// `turn_info_event`
-    TurnInfo = 43,
-    /// `effect_info_event`
-    EffectInfo = 44,
-    /// `axis_mode_info_event`
-    AxisModeInfo = 45,
-    /// `function_mode_info_event`
-    FunctionModeInfo = 46,
-    /// `turn_mode_info_event`
-    TurnModeInfo = 47,
-    /// `time_mode_info_event`
-    TimeModeInfo = 48,
-    /// `end_of_turn_info_event`
-    EndOfTurnInfo = 49,
-    /// `skin_graphics_request_event`
-    SkinGraphicsRequest = 50,
-    /// `skin_graphics_info_event`
-    SkinGraphicsInfo = 51,
-    /// `face_graphics_request_event`
-    FaceGraphicsRequest = 52,
-    /// `face_graphics_info_event`
-    FaceGraphicsInfo = 53,
-    /// `hat_graphics_request_event`
-    HatGraphicsRequest = 54,
-    /// `hat_graphics_info_event`
-    HatGraphicsInfo = 55,
-    /// `entity_effect_info_event`
-    EntityEffectInfo = 56,
-    /// `turn_limit_info_event`
-    TurnLimitInfo = 57,
-    /// `turn_count_info_event`
-    TurnCountInfo = 58,
-    /// `name_request_event`
-    NameRequest = 59,
-    /// `name_info_event`
-    NameInfo = 60,
-    /// `color_info_event`
-    ColorInfo = 61,
-    /// `game_info_event`
-    GameInfo = 62,
-    /// 心跳/保活。**判别值 63 已在 2026-11-07 定死**（`docs/07-protocol.md` §2）：
-    /// x86 侧 `.data.rel.ro 0x961608` 的 serde `VARIANTS` 表 `[63]`、
-    /// 与 arm64 侧 `GraphwarEvent::serialize`(`0x4695ac`) 的跳转表(`0x19e770`) `[63]` 臂
-    /// （写 len 13 的 `"GameHeartbeat"`）两条独立机制互校 72/72。
-    GameHeartbeat = 63,
-    /// `game_removed_event`
-    GameRemoved = 64,
-    /// 版本握手。**判别值 65 同法定死**（两张表 `[65]` 一致，arm64 臂写 len 11 的 `"VersionInfo"`）。
-    VersionInfo = 65,
-    /// `rank_request_event`
-    RankRequest = 66,
-    /// `rank_info_event`
-    RankInfo = 67,
-    /// `lock_request_event`
-    LockRequest = 68,
-    /// `lock_info_event`
-    LockInfo = 69,
-    /// `chat_message_request_event`
-    ChatMessageRequest = 70,
-    /// `chat_message_event`
-    ChatMessage = 71,
-    /// `ban_connection_request_event`
-    BanConnectionRequest = 72,
-    /// `clear_bans_request_event`
-    ClearBansRequest = 73,
-}
+pub use crate::graphwar_game_info::{GameInfo, GAME_INFO_FIELD_COUNT};
 
 /// `enum Event` 的**全部 74 个变体**，按判别值升序（2026-11-07 定死，`docs/07-protocol.md` §2）。
 ///
@@ -259,16 +85,5 @@ pub const ALL_VARIANTS: [Event; VARIANT_COUNT] = [
     Event::BanConnectionRequest, Event::ClearBansRequest,
 ];
 
-impl Event {
-    /// 判别值（`0x3d38f0` 里 `mov $N,%ebx` 的立即数）。
-    ///
-    /// **不要**把它写到线上去：线上是外部标签 JSON，没有数值判别值（`docs/07-protocol.md` §1）。
-    pub const fn wire_tag(self) -> u16 {
-        self as u16
-    }
-}
-
-/// `enum Event` 的**变体总数** = 74（判别值 `0..=73` 连续无缺号，2026-11-07 定死）。
+/// 检查表包含的逻辑编号总数。
 pub const VARIANT_COUNT: usize = 74;
-
-pub use crate::graphwar_game_info::{GameInfo, GAME_INFO_FIELD_COUNT};

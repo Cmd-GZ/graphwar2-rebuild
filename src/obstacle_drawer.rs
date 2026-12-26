@@ -1,6 +1,8 @@
 //! Obstacle mask rasterizer and `Sprite2D` texture updater (`ObstacleDrawer`) embedded
 //! in `GraphwarPlane`, encoding the `1000 x 600` obstacle mask into an `LA8` texture.
 
+use crate::graphwar_plane::{CANVAS_H, CANVAS_W};
+
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::obstacle_drawer::*;
@@ -51,8 +53,7 @@ pub const SCALE_DIVISOR: f32 = 1000.0;
 pub const BYTES_PER_PIXEL: usize = 2;
 
 /// Total byte count of a full `1000 x 600` `LA8` obstacle image (`1,200,000` bytes).
-pub const IMAGE_BYTES: usize =
-    crate::plane::CANVAS_W as usize * crate::plane::CANVAS_H as usize * BYTES_PER_PIXEL;
+pub const IMAGE_BYTES: usize = CANVAS_W as usize * CANVAS_H as usize * BYTES_PER_PIXEL;
 
 /// Encodes an entire obstacle mask into an `LA8` byte buffer where every pixel is `(0, !m)`.
 pub fn fill_pixels(mask: &[u8], out: &mut Vec<u8>) {
@@ -71,8 +72,8 @@ pub fn update_alpha<P: std::ops::IndexMut<usize, Output = u8> + ?Sized>(
     pixels: &mut P,
     rect: &ObstacleUpdateData,
 ) -> usize {
-    let w = crate::plane::CANVAS_W as i32;
-    let h = crate::plane::CANVAS_H as i32;
+    let w = CANVAS_W as i32;
+    let h = CANVAS_H as i32;
     let x0 = rect.min_x.max(0);
     let x1 = rect.max_x.min(w - 1);
     let mut count = 0;
@@ -153,11 +154,10 @@ impl ObstacleDrawerCore {
 
     /// Reads the alpha byte at canvas coordinates `(px, py)`, or `None` if uninitialized or out of bounds.
     pub fn pixel_alpha(&self, px: u32, py: u32) -> Option<u8> {
-        if !self.initialized || px >= crate::plane::CANVAS_W || py >= crate::plane::CANVAS_H {
+        if !self.initialized || px >= CANVAS_W || py >= CANVAS_H {
             return None;
         }
-        let idx = (py as usize * crate::plane::CANVAS_W as usize + px as usize) * BYTES_PER_PIXEL
-            + 1;
+        let idx = (py as usize * CANVAS_W as usize + px as usize) * BYTES_PER_PIXEL + 1;
         self.pixels.get(idx).copied()
     }
 
@@ -177,8 +177,8 @@ impl ObstacleDrawerCore {
             fill_pixels(mask, &mut self.pixels);
             self.initialized = true;
             host.create_texture_and_sprite(
-                crate::plane::CANVAS_W,
-                crate::plane::CANVAS_H,
+                CANVAS_W,
+                CANVAS_H,
                 IMAGE_FORMAT_LA8,
                 &self.pixels,
             );
@@ -194,8 +194,8 @@ impl ObstacleDrawerCore {
         self.last_position = position;
         self.last_scale = scale;
         host.update_texture_and_sprite(
-            crate::plane::CANVAS_W,
-            crate::plane::CANVAS_H,
+            CANVAS_W,
+            CANVAS_H,
             IMAGE_FORMAT_LA8,
             &self.pixels,
             position,
@@ -227,7 +227,6 @@ impl ObstacleDrawerCore {
 use {
     crate::graphwar_game_client::GraphwarGameClient,
     crate::graphwar_obstacle_manager::GraphwarObstacleManager,
-    crate::plane::{CANVAS_H, CANVAS_W},
     godot::classes::image::Format,
     godot::classes::{Control, Image, ImageTexture, Sprite2D},
     godot::prelude::*,
@@ -236,7 +235,7 @@ use {
 };
 
 #[cfg(all(feature = "gdext-bindings", test, not(feature = "player-build")))]
-use {crate::obstacle_drawer as od, crate::plane::EMPTY};
+use {crate::graphwar_obstacle_manager::CELL_EMPTY as EMPTY, crate::obstacle_drawer as od};
 
 #[cfg(feature = "gdext-bindings")]
 pub const IMAGE_FORMAT: Format = Format::LA8;

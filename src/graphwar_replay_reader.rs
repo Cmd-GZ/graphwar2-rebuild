@@ -6,6 +6,7 @@ use flate2::read::GzDecoder;
 #[cfg(feature = "gdext-bindings")]
 use godot::classes::{file_access::ModeFlags, DirAccess, FileAccess};
 
+#[cfg(not(feature = "player-build"))]
 use crate::_scaffold::replay_inflate::{is_gzip, InflateError};
 use crate::graphwar_game_recorder::EventInfo;
 
@@ -18,6 +19,7 @@ pub const REPLAY_DIR_LEN: usize = 15;
 /// Godot `FileAccess::ModeFlags::READ` constant.
 pub const FILE_MODE_READ: i32 = 1;
 
+#[cfg(not(feature = "player-build"))]
 /// Failure reason when decoding a replay payload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayReadError {
@@ -31,6 +33,7 @@ pub enum ReplayReadError {
     Empty,
 }
 
+#[cfg(not(feature = "player-build"))]
 impl ReplayReadError {
     /// Short identifier for logging and diagnostics.
     pub fn as_str(self) -> &'static str {
@@ -100,28 +103,28 @@ pub fn load_game(_name: &str, bytes: &[u8]) -> Vec<EventInfo> {
     decode_gzip(bytes).unwrap_or_default()
 }
 
-fn decode_gzip(bytes: &[u8]) -> Result<Vec<EventInfo>, ReplayReadError> {
+fn decode_gzip(bytes: &[u8]) -> Result<Vec<EventInfo>, std::io::ErrorKind> {
     let input = &bytes[..bytes.len().min(FILE_READ_CAP as usize)];
     let mut reader = GzDecoder::new(input);
     let mut text = String::new();
-    reader
-        .read_to_string(&mut text)
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::UnexpectedEof => ReplayReadError::Inflate(InflateError::Truncated),
-            std::io::ErrorKind::InvalidData => ReplayReadError::NotUtf8,
-            _ => ReplayReadError::Inflate(InflateError::BadFormat),
-        })?;
+    reader.read_to_string(&mut text).map_err(|e| e.kind())?;
     Ok(parse_event_lines(&text))
 }
 
+#[cfg(not(feature = "player-build"))]
 /// Decode either gzipped or plain JSONL replay bytes, returning an error if empty.
 pub fn load_game_bytes(name: &str, bytes: &[u8]) -> Result<Vec<EventInfo>, ReplayReadError> {
     load_game_at(&replay_file(name), bytes)
 }
 
+#[cfg(not(feature = "player-build"))]
 pub fn load_game_at(_path: &str, bytes: &[u8]) -> Result<Vec<EventInfo>, ReplayReadError> {
     let events = if is_gzip(bytes) {
-        decode_gzip(bytes)?
+        decode_gzip(bytes).map_err(|kind| match kind {
+            std::io::ErrorKind::UnexpectedEof => ReplayReadError::Inflate(InflateError::Truncated),
+            std::io::ErrorKind::InvalidData => ReplayReadError::NotUtf8,
+            _ => ReplayReadError::Inflate(InflateError::BadFormat),
+        })?
     } else {
         parse_event_lines(std::str::from_utf8(bytes).map_err(|_| ReplayReadError::NotUtf8)?)
     };
@@ -150,6 +153,7 @@ pub fn last_tick(events: &[EventInfo]) -> Option<u32> {
     events.iter().map(|e| e.tick).max()
 }
 
+#[cfg(not(feature = "player-build"))]
 pub fn event_names(events: &[EventInfo]) -> Vec<&'static str> {
     use crate::_scaffold::protocol::WIRE_SPEC;
     events

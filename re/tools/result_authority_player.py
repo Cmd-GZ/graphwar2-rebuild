@@ -232,6 +232,24 @@ class Park(Exception):
     pass
 
 
+def port_payload_register(m, send):
+    """Identify Sender::send's ABI from its first use of RSI or an alias."""
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    for ins in cs.disasm(m.rd(send, 64), send):
+        if ins.mnemonic.startswith(("j", "ret", "call")):
+            break
+        reads, writes = ins.regs_access()
+        if not any(ins.reg_name(r) in ("rsi", "esi", "si", "sil") for r in reads + writes):
+            continue
+        if ins.mnemonic == "mov" and ins.op_str.endswith(", qword ptr [rsi]"):
+            return DX  # &Sender, &Result
+        if ins.mnemonic == "test" and ins.op_str == "rsi, rsi":
+            return CX  # Sender tag, channel pointer, &Result
+        break
+    raise ValueError(("unrecognized port sender ABI", hex(send)))
+
+
 class BuiltRoom(Guest):
     is_server = True
     waiting = Room.waiting
@@ -265,13 +283,16 @@ class BuiltRoom(Guest):
         send = self.one(
             "<std::sync::mpmc::Sender<core::result::Result<u16, alloc::string::String>>>::send"
         )
+        self.port_payload = port_payload_register(self, send)
         self.uc.hook_add(UC_HOOK_CODE, self.ready, begin=send, end=send)
-        # Stop after subscription, before the first port channel write. The
-        # mocked Arcs, empty channel area and room remain alive until teardown.
+        # Stop before the first port write. Give the mock list sender a unique
+        # pointer so a scalarized receiver cannot match an empty channel slot.
         channels, room, state = self.alloc(72), self.alloc(360), self.alloc(64)
         for p in (room, state):
             self.wr(p, struct.pack("<QQ", 2, 1))
         self.channels = channels
+        self.port_sender = (1, self.alloc(16))
+        self.wr(channels, struct.pack("<QQ", *self.port_sender))
         self.wr(channels + 48, struct.pack("<QQHHB", room, state, 1, PORT, 0))
         try:
             self.invoke(
@@ -315,10 +336,13 @@ class BuiltRoom(Guest):
         self.src = u.reg_read(SI)
 
     def ready(self, u, *_):
-        check(u.reg_read(SI) == self.channels)
-        check(
-            struct.unpack("<QH", self.rd(u.reg_read(DX), 10)) == ((1 << 64) - 1, PORT)
-        )
+        check(struct.unpack("<QQ", self.rd(self.channels, 16)) == self.port_sender)
+        if self.port_payload == DX:
+            check(u.reg_read(SI) == self.channels)
+        else:
+            check((u.reg_read(SI), u.reg_read(DX)) == self.port_sender)
+        payload = u.reg_read(self.port_payload)
+        check(struct.unpack("<QH", self.rd(payload, 10)) == ((1 << 64) - 1, PORT))
         self.server = self.alloc(120)
         self.wr(self.server, self.rd(self.src, 120))
         raise Park

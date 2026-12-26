@@ -26,13 +26,16 @@ See [`client/README.md`](client/README.md) for offline/mirror options, MP4 repla
 
 ## Repository Layout
 
-The repository is strictly divided into two zones: the **recovered game project** at the root (`src/`, `client/`) and the **reverse-engineering & verification workspace** under [`re/`](re/README.md).
+The game source lives in `src/` and `client/`. The [research workspace](re/README.md) contains the evidence, tools and tests used to check the reconstruction. A player-only source export omits that workspace and its documentation links. To create one from a full checkout, run `python3 re/tools/clean_player.py --export ../gw2-player` with a new destination. Use the normal build script there and supply your own resources.
 
 ```text
 .
 ├── Cargo.toml / Cargo.lock   Rust workspace & GDExtension crate manifest
 ├── src/                      Recovered Rust source code (lib.rs + the 82 original modules)
 ├── client/                   Godot 4.7 project (recovered scenes and view scripts)
+├── compat/                   Platform math, thread shutdown and signal handling
+├── build_support/            Player build, asset checks and Godot smoke test
+├── rsc/MANIFEST.tsv          Asset names, sizes and hashes
 ├── build.sh / build.cmd      One-click local asset extraction and client builder
 ├── play.cmd                  Windows launch shortcut for a verified build
 └── re/                       Reverse-engineering & verification workspace
