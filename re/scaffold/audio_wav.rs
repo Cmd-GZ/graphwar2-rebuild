@@ -17,15 +17,24 @@ pub struct AudioPlayedRecord {
     pub volume_db: f32,
 }
 
-impl AudioResources {
-    fn slot_of(&self, player: &Gd<AudioStreamPlayer>) -> Option<SoundSlot> {
+impl GraphwarAudioControl {
+    audio_probe_events!();
+    fn slot_of(
+        streams: &[Gd<AudioStreamMp3>],
+        player: &Gd<AudioStreamPlayer>,
+    ) -> Option<SoundSlot> {
         let stream = player.get_stream()?.try_cast::<AudioStreamMp3>().ok()?;
-        let i = self.slot_streams.iter().position(|s| s == &stream)?;
+        let i = streams.iter().position(|s| s == &stream)?;
         Some(SoundSlot::ALL[i])
     }
 
-    fn record_effect(&self, data: &EffectAudioData<Player>, now: u32) {
-        let Some(slot) = self.slot_of(&data.slot.0) else {
+    fn record_effect(
+        parent: &Gd<Node>,
+        streams: &[Gd<AudioStreamMp3>],
+        data: &EffectAudioData,
+        now: u32,
+    ) {
+        let Some(slot) = Self::slot_of(streams, &data.player) else {
             return;
         };
         let event = match slot {
@@ -38,56 +47,51 @@ impl AudioResources {
             event,
             start_tick: data.value,
             played_tick: now,
-            volume_db: data.slot.0.get_volume_db(),
+            volume_db: data.player.get_volume_db(),
         };
-        crate::graphwar_root_node::record_audio_play(self.parent.obj_sys() as usize, play);
+        crate::graphwar_root_node::record_audio_play(parent.obj_sys() as usize, play);
     }
 }
 
-impl GodotAudioControl {
+impl GraphwarAudioControl {
     /// Returns `(field_name, byte_offset, byte_size)` for all 10 flattened controller fields.
     pub const fn field_layout() -> [(&'static str, usize, usize); 10] {
         use std::mem::{offset_of, size_of};
-        let res = offset_of!(Self, resources);
         [
             (
                 "queue",
                 offset_of!(Self, queue),
-                size_of::<Vec<EffectAudioData<Player>>>(),
+                size_of::<Vec<EffectAudioData>>(),
             ),
             (
                 "weak_self",
-                res + offset_of!(AudioResources, weak_self),
+                offset_of!(Self, weak_self),
                 size_of::<std::rc::Weak<RefCell<Self>>>(),
             ),
             (
                 "loader",
-                res + offset_of!(AudioResources, loader),
+                offset_of!(Self, loader),
                 size_of::<Rc<RefCell<GodotTextureLoader>>>(),
             ),
             (
                 "humm_players",
-                res + offset_of!(AudioResources, humm_players),
+                offset_of!(Self, humm_players),
                 size_of::<HashMap<u32, FunctionAudioData>>(),
             ),
             (
                 "humm_pcm",
-                res + offset_of!(AudioResources, humm_pcm),
+                offset_of!(Self, humm_pcm),
                 size_of::<Rc<Vec<i16>>>(),
             ),
-            (
-                "parent",
-                res + offset_of!(AudioResources, parent),
-                size_of::<Gd<Node>>(),
-            ),
+            ("parent", offset_of!(Self, parent), size_of::<Gd<Node>>()),
             (
                 "mute_button",
-                res + offset_of!(AudioResources, mute_button),
+                offset_of!(Self, mute_button),
                 size_of::<Gd<Button>>(),
             ),
             (
                 "slot_streams",
-                res + offset_of!(AudioResources, slot_streams),
+                offset_of!(Self, slot_streams),
                 size_of::<[Gd<AudioStreamMp3>; 5]>(),
             ),
             ("muted", offset_of!(Self, muted), size_of::<bool>()),
@@ -101,8 +105,8 @@ impl GodotAudioControl {
 
     pub(crate) fn process_manual(&mut self, now: u32, entries: &[ActiveFunctionSnapshot]) {
         let active: Vec<_> = entries.iter().map(|f| f.id).collect();
-        Self::create_new_function_audios(&mut self.resources, &active, now);
-        for (&id, entry) in &mut self.resources.humm_players {
+        self.create_new_function_audios(&active, now);
+        for (&id, entry) in &mut self.humm_players {
             let Some(playback) = entry.player.get_stream_playback() else {
                 continue;
             };
@@ -110,7 +114,7 @@ impl GodotAudioControl {
             let f = entries.iter().find(|f| f.id == id).unwrap();
             entry.push(&mut playback, || Some((&f.points, f.active_tick)));
         }
-        Self::process_effect_audio(&mut self.queue, &mut self.resources, now);
+        self.process_effect_audio(now);
     }
 
     pub(crate) fn probe_missing_assets(root: &str) -> PackedStringArray {
@@ -151,15 +155,15 @@ impl GodotAudioControl {
     }
 
     pub fn slot_loaded(&self, slot: SoundSlot) -> bool {
-        self.resources.slot_streams[Self::slot_index(slot)].is_instance_valid()
+        self.slot_streams[Self::slot_index(slot)].is_instance_valid()
     }
 
     pub fn humm_loaded(&self) -> bool {
-        !self.resources.humm_pcm.is_empty()
+        !self.humm_pcm.is_empty()
     }
 
     pub fn humm_sample_count(&self) -> usize {
-        self.resources.humm_pcm.len()
+        self.humm_pcm.len()
     }
 
     pub fn loaded_asset_count(&self) -> usize {
@@ -171,34 +175,34 @@ impl GodotAudioControl {
     }
 
     pub fn has_active_humm_players(&self) -> bool {
-        !self.resources.humm_players.is_empty()
+        !self.humm_players.is_empty()
     }
 
     pub fn active_effect_player_volumes(&self) -> Vec<(SoundSlot, f32)> {
         self.queue
             .iter()
             .filter_map(|data| {
-                let p = &data.slot.0;
+                let p = &data.player;
                 if !p.is_instance_valid() {
                     return None;
                 }
-                Some((self.resources.slot_of(p)?, p.get_volume_db()))
+                Some((Self::slot_of(&self.slot_streams, p)?, p.get_volume_db()))
             })
             .collect()
     }
 
     pub fn stop_all(&mut self) {
         for mut item in self.queue.drain(..) {
-            if item.slot.0.is_instance_valid() {
-                item.slot.0.stop();
+            if item.player.is_instance_valid() {
+                item.player.stop();
             }
         }
-        for entry in self.resources.humm_players.values_mut() {
+        for entry in self.humm_players.values_mut() {
             if entry.player.is_instance_valid() {
                 entry.player.stop();
             }
         }
-        self.resources.humm_players.clear();
+        self.humm_players.clear();
     }
 }
 

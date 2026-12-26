@@ -11,9 +11,7 @@ from campaign_dispatch import callsite, empty_level, function_insns, words
 from capstone.x86_const import (
     X86_OP_MEM,
     X86_OP_REG,
-    X86_REG_EBX,
     X86_REG_RAX,
-    X86_REG_RBP,
 )
 from check_save_level_oracle import ADDR_SAVE_CURRENT_LEVEL, CHECK, HIGH, Gate
 from linux_oracle import SHA256
@@ -193,25 +191,36 @@ class Trial:
                 for j, ins in enumerate(proc)
                 if ins.mnemonic == "mov"
                 and ins.operands[0].type == X86_OP_MEM
-                and field(ins, self.mode + 1, X86_REG_RBP)
+                and field(ins, self.mode + 1)
                 and ins.operands[1].type == X86_OP_REG
                 and ins.operands[1].size == 1
             ),
             "new state",
         )
         self.setup_end = proc[i].address + proc[i].size
-        state = proc[i].reg_name(proc[i].operands[1].reg)
-        check(state not in ("bl", "bpl", "spl"), state)
+        store = proc[i]
+        base = store.operands[0].mem.base
+        root = store.reg_name(base)
+        state = store.reg_name(store.operands[1].reg)
+        # LLVM can reassign both the root and previous state. Only accept
+        # a byte comparison using the exact register loaded from the root.
+        callee = {"rbx": "bl", "rbp": "bpl", **{f"r{n}": f"r{n}b" for n in range(12, 16)}}
+        low = {"ebx": "bl", "ebp": "bpl", **{f"r{n}d": f"r{n}b" for n in range(12, 16)}}
+        check(root in callee and state in callee.values() and state != callee[root], (root, state))
+        self.root_register = getattr(regs, "UC_X86_REG_" + root.upper())
         self.state_register = getattr(regs, "UC_X86_REG_" + state.upper())
         self.setup = single(
             (
                 ins.address
                 for j, ins in enumerate(proc[:-2])
                 if ins.mnemonic == "movzx"
-                and ins.operands[0].reg == X86_REG_EBX
-                and field(ins, self.mode + 1, X86_REG_RBP)
+                and ins.operands[0].type == X86_OP_REG
+                and ins.operands[1].size == 1
+                and field(ins, self.mode + 1, base)
+                and (old := low.get(ins.reg_name(ins.operands[0].reg))) is not None
+                and old not in (state, callee[root])
                 and proc[j + 1].mnemonic == "cmp"
-                and proc[j + 1].op_str == f"{state}, bl"
+                and proc[j + 1].op_str == f"{state}, {old}"
                 and proc[j + 2].mnemonic == "je"
                 and proc[j + 2].operands[0].imm == self.setup_end
             ),
@@ -350,7 +359,7 @@ class Trial:
             m.wr(self.frame + 8, words(self.root))
             m.uc.reg_write(SP, self.frame)
             m.uc.reg_write(self.state_register, 1)
-            m.uc.reg_write(BP, self.root)
+            m.uc.reg_write(self.root_register, self.root)
             m.uc.emu_start(self.setup, m.RET_SENTINEL, timeout=5_000_000)
             check(m.uc.reg_read(IP) == m.RET_SENTINEL)
         return self.log

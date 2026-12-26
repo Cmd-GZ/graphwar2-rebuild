@@ -200,7 +200,7 @@ pub mod stream_buffer_class;
 // 只在 `gdext-bindings` 下编译。
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub mod function_input_rules_class;
-// Batch 3B 已退役：`audio_control_class` 已由实时 `GodotAudioControl` + `GraphwarRootNode` 接管。
+// Batch 3B 已退役：`audio_control_class` 已由实时 `GraphwarAudioControl` + `GraphwarRootNode` 接管。
 // Wave 4 Slice 3A 已退役：`color_manager_class` 已由实时 `GraphwarGameServer` + `LiveGameClient` 接管。
 // T67 留下的战役数据诊断出口。预览表由 GraphwarLevelManager::new
 // （Linux 0x4ad380）构造，开局分派另见 0x499740。

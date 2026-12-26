@@ -252,7 +252,7 @@ def hooks(client, offset):
 
         module = 'GraphwarModuleContainer>::get_module::<gw2_rebuild::'
         sites = dict(frame=address('::INode>::process', 'GraphwarRootNode as '),
-                     audio=address('::AudioResources>>::process', 'GraphwarAudioControl<'),
+                     audio=address('::GraphwarAudioControl>::process'),
                      fm=address(module + 'graphwar_function_manager::GraphwarFunctionManager>'),
                      clock=address(module + 'graphwar_tick_handler::GraphwarTickHandler>'),
                      no_fade=address('GraphwarFunctionManager>::get_active_functions_on_tick_no_fade'),
@@ -263,15 +263,15 @@ def hooks(client, offset):
                      push=address('AudioStreamGeneratorPlayback>::push_buffer'))
         # The four closure numbers follow registration order on the pinned toolchain.
         handlers = ('effect_info_event', 'soldier_info_event', 'entity_removed_event', 'game_state_event')
-        sites['callbacks'] = [address('::AudioResources>>::' + name, 'GraphwarAudioControl<')
+        sites['callbacks'] = [address('::GraphwarAudioControl>::' + name)
                               for name in handlers]
-        sites['weak'] = address('::AudioResources>, &gw2_rebuild::graphwar_event::GraphwarEvent>',
-                                'WeakCaller>::call::<gw2_rebuild::graphwar_audio_control::GraphwarAudioControl<')
+        sites['weak'] = address('::GraphwarAudioControl, &gw2_rebuild::graphwar_event::GraphwarEvent>',
+                                'WeakCaller>::call::<gw2_rebuild::graphwar_audio_control::GraphwarAudioControl,')
         sites['closures'] = []
         for i in range(4):
-            suffix = '::AudioResources>>::subscribe_to_events::{closure#%d}' % i
+            suffix = '::subscribe_to_events::{closure#%d}' % i
             entry, = [int(row.split()[0], 16) for row in names
-                      if ' t <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl<' in row
+                      if ' t <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>' in row
                       and row.endswith(suffix)]
             sites['closures'].append(entry)
         for key, method in (('stream', 'get_stream'), ('volume', 'get_volume_db')):

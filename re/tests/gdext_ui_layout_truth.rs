@@ -138,7 +138,7 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ),
     (
         "audio_control",
-        "Option<Rc<RefCell<GodotAudioControl>>>",
+        "Option<Rc<RefCell<GraphwarAudioControl>>>",
         None,
     ),
     ("selected_level", "Option<String>", None),

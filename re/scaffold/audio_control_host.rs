@@ -10,11 +10,11 @@ pub const GAME_STATE_OFFSET: usize = 0x08;
 /// Setup clears the pending effect queue.
 pub const GAME_STATE_CLEAR: u8 = GraphwarGameState::Setup.as_u8();
 
-/// Byte offset of `queue` capacity within [`GraphwarAudioControl`].
+/// Byte offset of `queue` capacity in the live controller.
 pub const QUEUE_CAP_OFFSET: usize = 0x00;
-/// Byte offset of `queue` pointer within [`GraphwarAudioControl`].
+/// Byte offset of `queue` pointer in the live controller.
 pub const QUEUE_PTR_OFFSET: usize = 0x08;
-/// Byte offset of `queue` length within [`GraphwarAudioControl`].
+/// Byte offset of `queue` length in the live controller.
 pub const QUEUE_LEN_OFFSET: usize = 0x10;
 
 /// Byte offset of the user `muted` flag within the live controller struct.
@@ -31,7 +31,137 @@ pub const MUTE_BUTTON_OFFSET: usize = 0x70;
 /// Sentinel nanosecond value indicating that [`crate::graphwar_tick_handler::GraphwarTickHandler`] is unpaused.
 pub const HUMM_RUNNING_NANOS: u32 = crate::graphwar_tick_handler::NANOS_PER_SECOND;
 
-impl EffectAudioData {
+/// Queued one-shot sound effect entry awaiting its scheduled start tick or completion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordedEffect<P = SoundSlot> {
+    /// Recorded slot or simulated player handle.
+    pub slot: P,
+    /// Scheduled game tick at which playback may start (`0` for immediate events).
+    pub value: u32,
+    /// Whether `play` has already been triggered for this entry.
+    pub started: bool,
+}
+
+/// Headless mirror for driving the event and frame fixtures without Godot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingAudioControl<P = SoundSlot, R = ()> {
+    /// Pending and currently playing one-shot sound effects.
+    pub queue: Vec<RecordedEffect<P>>,
+    resources: R,
+    /// User-toggled mute state.
+    pub muted: bool,
+    /// Implicit mute state (such as fast-forwarding or backgrounded playback).
+    pub hidden_muted: bool,
+}
+
+/// Resource factory and output hooks used by audio event callbacks and mute setters.
+pub trait AudioOutput<P> {
+    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> RecordedEffect<P>;
+    fn mute_icon(&mut self, _: bool) {}
+    fn master_mute(&mut self, _: bool) {}
+}
+
+impl<P, R> RecordingAudioControl<P, R> {
+    pub fn with_resources(resources: R) -> Self {
+        Self {
+            queue: Vec::new(),
+            resources,
+            muted: false,
+            hidden_muted: false,
+        }
+    }
+
+    /// Returns `true` when either user mute or hidden mute is active.
+    pub fn effective_mute(&self) -> bool {
+        self.muted | self.hidden_muted
+    }
+}
+
+impl RecordingAudioControl {
+    /// Total `Rc<RefCell<GraphwarAudioControl>>` allocation size in bytes in the 64-bit live build.
+    pub const RC_SIZE: usize = 0xf0;
+    /// Size in bytes of the live controller struct payload.
+    pub const SIZE: usize = Self::RC_SIZE - 0x18;
+}
+
+impl<P: 'static, R: AudioOutput<P> + 'static> RecordingAudioControl<P, R> {
+    /// Subscribe the four weak callbacks in registration order.
+    pub fn subscribe_to_events(
+        weak: &std::rc::Weak<std::cell::RefCell<Self>>,
+        backend: &mut GraphwarBackend,
+    ) {
+        use crate::weak_caller::WeakCaller;
+
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[0].name, move |event| {
+            WeakCaller::call(caller.clone(), Self::effect_info_event, event);
+        });
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[1].name, move |event| {
+            WeakCaller::call(caller.clone(), Self::soldier_info_event, event);
+        });
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[2].name, move |event| {
+            WeakCaller::call(caller.clone(), Self::entity_removed_event, event);
+        });
+        let caller = weak.clone();
+        backend.subscribe_to_event(SUBSCRIPTIONS[3].name, move |event| {
+            WeakCaller::call(caller.clone(), Self::game_state_event, event);
+        });
+    }
+}
+
+impl<P, R: AudioOutput<P>> RecordingAudioControl<P, R> {
+    pub fn effect_info_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::EffectInfo(effect) = event else {
+            panic!()
+        };
+        let slot = slot_for_effect_kind(effect.effect_type.code());
+        self.queue
+            .push(self.resources.create_effect(slot, effect.start_tick));
+    }
+
+    pub fn soldier_info_event(&mut self, _event: &GraphwarEvent) {
+        self.queue
+            .push(self.resources.create_effect(SoundSlot::Pop, 0));
+    }
+
+    pub fn entity_removed_event(&mut self, _event: &GraphwarEvent) {
+        self.queue
+            .push(self.resources.create_effect(SoundSlot::Unpop, 0));
+    }
+
+    pub fn game_state_event(&mut self, event: &GraphwarEvent) {
+        let GraphwarEvent::GameStateInfo(state) = event else {
+            panic!()
+        };
+        if state.game_state == GraphwarGameState::Setup {
+            self.queue.clear();
+        }
+    }
+
+    /// Updates the user mute flag, refreshes the mute button icon, and syncs the Master bus.
+    pub fn set_muted(&mut self, mute: bool) -> bool {
+        self.muted = mute;
+        self.resources.mute_icon(mute);
+        self.update_muted()
+    }
+
+    /// Updates the hidden mute flag and syncs the Master bus without altering the mute button icon.
+    pub fn set_hidden_muted(&mut self, hidden: bool) -> bool {
+        self.hidden_muted = hidden;
+        self.update_muted()
+    }
+
+    /// Applies `self.muted | self.hidden_muted` to the Master audio bus.
+    fn update_muted(&mut self) -> bool {
+        let effective = self.effective_mute();
+        self.resources.master_mute(effective);
+        effective
+    }
+}
+
+impl RecordedEffect {
     /// Element size in bytes in the 64-bit live build.
     pub const SIZE: usize = 0x18;
     /// Byte offset of `value` in the 64-bit live build.
@@ -60,12 +190,12 @@ impl EffectAudioData {
 }
 
 impl AudioOutput<SoundSlot> for () {
-    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData {
-        EffectAudioData::from_slot(slot, value)
+    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> RecordedEffect {
+        RecordedEffect::from_slot(slot, value)
     }
 }
 
-impl Default for GraphwarAudioControl {
+impl Default for RecordingAudioControl {
     fn default() -> Self {
         Self::with_resources(())
     }
@@ -96,11 +226,8 @@ impl HummStreamState {
 /// Linearly interpolates pre-normalized `f32` PCM samples with wrap-around.
 pub fn sample_humm_pcm_f32(samples: &[f32], phase: f32) -> f32 {
     let len = samples.len();
-    if len == 0 {
-        return 0.0;
-    }
     let idx = (phase.max(0.0) as usize) % len;
-    let frac = (phase - phase.trunc()).abs();
+    let frac = phase % 1.0;
     let next = if idx + 1 == len { 0 } else { idx + 1 };
     (1.0_f32 - frac) * samples[idx] + frac * samples[next]
 }
@@ -114,7 +241,7 @@ pub fn synthesize_humm_frames_i16(
     frames_available: usize,
 ) -> Vec<(f32, f32)> {
     let mut out = Vec::with_capacity(frames_available);
-    if samples.is_empty() || points.len() < 2 {
+    if points.len() < 2 {
         return out;
     }
     for _ in 0..frames_available {
@@ -136,7 +263,7 @@ pub fn synthesize_humm_frames_f32(
     frames_available: usize,
 ) -> Vec<(f32, f32)> {
     let mut out = Vec::with_capacity(frames_available);
-    if samples.is_empty() || points.len() < 2 {
+    if points.len() < 2 {
         return out;
     }
     for _ in 0..frames_available {
@@ -155,54 +282,58 @@ pub fn synthesize_humm_frames_f32(
     out
 }
 
-impl<P, R> GraphwarAudioControl<P, R> {
-    pub fn pending(&self) -> usize {
-        self.queue.len()
-    }
+// Synthetic events for the offline recorder and live scene probes.
+macro_rules! audio_probe_events {
+    () => {
+        pub fn pending(&self) -> usize {
+            self.queue.len()
+        }
+
+        pub fn on_effect_info(&mut self, kind: u8, value: u32) -> RecordedEffect {
+            use crate::graphwar_effect_manager::EffectType;
+            self.effect_info_event(&GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
+                effect_id: 0,
+                effect_type: EffectType::from_code(kind).unwrap_or(EffectType::Spark),
+                start_tick: value,
+                pos_x: 0.0,
+                pos_y: 0.0,
+            }));
+            RecordedEffect::from_slot(slot_for_effect_kind(kind), value)
+        }
+
+        pub fn on_soldier_info(&mut self) -> RecordedEffect {
+            self.soldier_info_event(&GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
+                soldier_id: 0,
+                player_id: 0,
+            }));
+            RecordedEffect::from_slot(SoundSlot::Pop, 0)
+        }
+
+        pub fn on_entity_removed(&mut self) -> RecordedEffect {
+            self.entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: 0,
+            }));
+            RecordedEffect::from_slot(SoundSlot::Unpop, 0)
+        }
+
+        pub fn on_game_state_info(&mut self, state: u8) -> usize {
+            let Some(game_state) = GraphwarGameState::from_u8(state) else {
+                return 0;
+            };
+            let before = self.pending();
+            self.game_state_event(&GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+                game_state,
+            }));
+            before - self.pending()
+        }
+    };
 }
 
-// Synthetic payloads for headless callers and scene probes.
-impl<P, R: AudioOutput<P>> GraphwarAudioControl<P, R> {
-    pub fn on_effect_info(&mut self, kind: u8, value: u32) -> EffectAudioData {
-        use crate::graphwar_effect_manager::EffectType;
-        self.effect_info_event(&GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
-            effect_id: 0,
-            effect_type: EffectType::from_code(kind).unwrap_or(EffectType::Spark),
-            start_tick: value,
-            pos_x: 0.0,
-            pos_y: 0.0,
-        }));
-        EffectAudioData::from_slot(slot_for_effect_kind(kind), value)
-    }
-
-    pub fn on_soldier_info(&mut self) -> EffectAudioData {
-        self.soldier_info_event(&GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
-            soldier_id: 0,
-            player_id: 0,
-        }));
-        EffectAudioData::from_slot(SoundSlot::Pop, 0)
-    }
-
-    pub fn on_entity_removed(&mut self) -> EffectAudioData {
-        self.entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-            entity_id: 0,
-        }));
-        EffectAudioData::from_slot(SoundSlot::Unpop, 0)
-    }
-
-    pub fn on_game_state_info(&mut self, state: u8) -> usize {
-        let Some(game_state) = GraphwarGameState::from_u8(state) else {
-            return 0;
-        };
-        let before = self.pending();
-        self.game_state_event(&GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-            game_state,
-        }));
-        before - self.pending()
-    }
+impl<P, R: AudioOutput<P>> RecordingAudioControl<P, R> {
+    audio_probe_events!();
 }
 
-/// Host interface required by [`GraphwarAudioControl::process_with_host`] and mute synchronization helpers.
+/// Host interface required by [`RecordingAudioControl::process_with_host`] and mute synchronization helpers.
 pub trait AudioControlHost<P = SoundSlot> {
     /// Returns `true` if an active `GraphwarGameClient` session is present.
     fn has_game_client(&self) -> bool;
@@ -235,9 +366,9 @@ pub trait AudioControlHost<P = SoundSlot> {
     /// Returns `true` if the queued one-shot player at `index` is currently playing.
     fn is_effect_playing(&self, index: usize, slot: &P) -> bool;
     /// Starts playback of the queued one-shot effect at `index`.
-    fn play_effect(&mut self, index: usize, data: &mut EffectAudioData<P>);
+    fn play_effect(&mut self, index: usize, data: &mut RecordedEffect<P>);
     /// Frees the queued one-shot player at `index`.
-    fn free_effect(&mut self, index: usize, slot: &mut P);
+    fn free_effect(&mut self, index: usize, slot: &P);
 
     /// Sets the mute state of the Godot `"Master"` audio bus.
     fn set_master_bus_mute(&mut self, muted: bool);
@@ -245,7 +376,7 @@ pub trait AudioControlHost<P = SoundSlot> {
     fn set_mute_button_icon(&mut self, muted: bool);
 }
 
-/// Per-frame execution summary returned by [`GraphwarAudioControl::process_with_host`].
+/// Per-frame execution summary returned by [`RecordingAudioControl::process_with_host`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AudioProcessReport {
     /// Whether processing ran past the active-client check.
@@ -262,47 +393,7 @@ pub struct AudioProcessReport {
     pub effects_freed: usize,
 }
 
-struct RecordingPlayers<'a, H: ?Sized> {
-    host: &'a mut H,
-    report: &'a mut AudioProcessReport,
-}
-
-impl<P, H: AudioControlHost<P> + ?Sized> AudioPlayers<P> for RecordingPlayers<'_, H> {
-    fn has_humm_player(&self, id: u32) -> bool {
-        self.host.has_humm_player(id)
-    }
-
-    fn spawn_humm_player(&mut self, id: u32, base_tick: f32) {
-        self.host.spawn_humm_player(id, base_tick);
-        self.report.humm_spawned.push(id);
-    }
-
-    fn retain_humm_players(&mut self, active: &[u32]) {
-        self.host.retain_humm_players(&mut |id| {
-            if active.contains(&id) {
-                return true;
-            }
-            self.report.humm_freed.push(id);
-            false
-        });
-    }
-
-    fn is_effect_playing(&self, index: usize, slot: &P) -> bool {
-        self.host.is_effect_playing(index, slot)
-    }
-
-    fn play_effect(&mut self, index: usize, data: &mut EffectAudioData<P>, _: u32) {
-        self.host.play_effect(index, data);
-        self.report.effects_started += 1;
-    }
-
-    fn free_effect(&mut self, index: usize, slot: &mut P) {
-        self.host.free_effect(index, slot);
-        self.report.effects_freed += 1;
-    }
-}
-
-impl<P, R> GraphwarAudioControl<P, R> {
+impl<P, R> RecordingAudioControl<P, R> {
     pub fn process_with_host<H: AudioControlHost<P> + ?Sized>(
         &mut self,
         host: &mut H,
@@ -312,25 +403,53 @@ impl<P, R> GraphwarAudioControl<P, R> {
             return report;
         }
         report.ran = true;
-        let mut players = RecordingPlayers {
-            host,
-            report: &mut report,
-        };
-        let now = players.host.now_tick();
-        let active = players.host.active_functions_no_fade(now);
-        Self::create_new_function_audios(&mut players, &active, now);
-        if players.host.tick_override_nanos() == HUMM_RUNNING_NANOS {
-            for id in players.host.humm_player_ids() {
-                players.report.humm_frames_pushed += players.host.pump_humm_frames(id);
+        let now = host.now_tick();
+        let active = host.active_functions_no_fade(now);
+        for &id in &active {
+            if !host.has_humm_player(id) {
+                host.spawn_humm_player(id, now as f32);
+                report.humm_spawned.push(id);
             }
         }
-        let now = players.host.now_tick();
-        Self::process_effect_audio(&mut self.queue, &mut players, now);
+        host.retain_humm_players(&mut |id| {
+            if active.contains(&id) {
+                return true;
+            }
+            report.humm_freed.push(id);
+            false
+        });
+        if host.tick_override_nanos() == HUMM_RUNNING_NANOS {
+            for id in host.humm_player_ids() {
+                report.humm_frames_pushed += host.pump_humm_frames(id);
+            }
+        }
+        let now = host.now_tick();
+        for (index, item) in self.queue.iter_mut().enumerate() {
+            if now < item.value || host.is_effect_playing(index, &item.slot) || item.started {
+                continue;
+            }
+            host.play_effect(index, item);
+            report.effects_started += 1;
+            item.started = true;
+            break;
+        }
+
+        let mut kept = 0;
+        self.queue.retain(|item| {
+            if now < item.value || host.is_effect_playing(kept, &item.slot) {
+                kept += 1;
+                true
+            } else {
+                host.free_effect(kept, &item.slot);
+                report.effects_freed += 1;
+                false
+            }
+        });
         report
     }
 }
 
-impl GraphwarAudioControl {
+impl RecordingAudioControl {
     /// Updates user mute state and synchronizes both the mute button icon and Master bus on `host`.
     pub fn set_muted_with_host<H>(&mut self, mute: bool, host: &mut H) -> bool
     where
@@ -353,9 +472,8 @@ impl GraphwarAudioControl {
     }
 }
 
-impl GraphwarAudioControl {
+impl RecordingAudioControl {
     /// Headless convenience constructor.
-    #[cfg(not(feature = "gdext-bindings"))]
     pub fn new() -> Self {
         Self::default()
     }

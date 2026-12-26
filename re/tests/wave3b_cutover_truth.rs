@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use gw2_rebuild::function_history_recorder::FunctionData;
 use gw2_rebuild::graphwar_audio_control::{
-    AudioControlHost, EFFECT_VOLUME_DB, GAME_STATE_CLEAR, GraphwarAudioControl,
+    AudioControlHost, EFFECT_VOLUME_DB, GAME_STATE_CLEAR, RecordingAudioControl,
     HUM_BUFFER_LENGTH, HUM_FRAMES_PER_BUFFER, HUM_MIX_RATE, HUMM_RUNNING_NANOS,
     SOLDIER_VOLUME_DB, SoundSlot, UNPOP_VOLUME_DB, humm_phase_step, synthesize_humm_frames_f32,
 };
@@ -675,13 +675,13 @@ impl AudioControlHost for MockAudioHost {
     fn is_effect_playing(&self, index: usize, _: &SoundSlot) -> bool {
         self.effect_playing.get(index).copied().unwrap_or(false)
     }
-    fn play_effect(&mut self, index: usize, _: &mut gw2_rebuild::graphwar_audio_control::EffectAudioData) {
+    fn play_effect(&mut self, index: usize, _: &mut gw2_rebuild::graphwar_audio_control::RecordedEffect) {
         self.effects_played.push(index);
         if let Some(flag) = self.effect_playing.get_mut(index) {
             *flag = true;
         }
     }
-    fn free_effect(&mut self, index: usize, _: &mut SoundSlot) {
+    fn free_effect(&mut self, index: usize, _: &SoundSlot) {
         self.effects_freed.push(index);
         if index < self.effect_playing.len() {
             self.effect_playing.remove(index);
@@ -709,7 +709,7 @@ fn audio_control_slots_dual_mute_clear_and_process_match_original() {
     assert_eq!(HUM_BUFFER_LENGTH, 0.1);
     assert_eq!(HUM_FRAMES_PER_BUFFER, 1600);
 
-    let mut ctrl = GraphwarAudioControl::default();
+    let mut ctrl = RecordingAudioControl::default();
     let mut host = MockAudioHost {
         has_client: true,
         now_tick: 10,

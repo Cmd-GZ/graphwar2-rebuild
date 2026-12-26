@@ -24,7 +24,7 @@ use crate::{
     button_manager::ButtonManager,
     function_button_manager::FunctionButtonManager,
     graphwar_ad_switch::GraphwarAdSwitch,
-    graphwar_audio_control::godot_host::GodotAudioControl,
+    graphwar_audio_control::GraphwarAudioControl,
     graphwar_backend::GraphwarBackend,
     graphwar_button::GraphwarButton,
     graphwar_campaign_control::GraphwarCampaignControl,
@@ -53,7 +53,7 @@ use crate::{
 use crate::{
     _scaffold::root_wiring::{RootWiring, DEMO_SOLDIERS},
     entity_drawer::EntityDrawer,
-    graphwar_audio_control::godot_host::{ActiveFunctionSnapshot, AudioPlayedRecord},
+    graphwar_audio_control::{ActiveFunctionSnapshot, AudioPlayedRecord},
     graphwar_mode_manager::GraphwarModeManager,
     graphwar_module_container::{self, MODULES},
 };
@@ -2291,7 +2291,7 @@ pub struct GraphwarRootNode {
     replay_screen_control: Option<Rc<RefCell<GraphwarReplayScreenControl>>>,
 
     /// Match audio and mute controller mounted in `ready`.
-    audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
+    audio_control: Option<Rc<RefCell<GraphwarAudioControl>>>,
 
     /// Currently selected campaign level key (for example, `"level_0"`).
     selected_level: Option<String>,
@@ -2395,12 +2395,12 @@ impl GraphwarRootNode {
     }
 
     /// Returns a shared handle to the audio controller, if mounted.
-    pub fn audio_control(&self) -> Option<Rc<RefCell<GodotAudioControl>>> {
+    pub fn audio_control(&self) -> Option<Rc<RefCell<GraphwarAudioControl>>> {
         self.audio_control.clone()
     }
 
     fn mount_audio_control(&mut self, self_node: Gd<Node>) {
-        let audio = GodotAudioControl::new(
+        let audio = GraphwarAudioControl::new(
             self_node,
             &mut self.backend.borrow_mut(),
             self.texture_loader.clone(),

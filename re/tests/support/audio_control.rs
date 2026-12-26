@@ -26,7 +26,7 @@ struct Host {
     connected: bool,
 }
 
-type Control = GraphwarAudioControl<Player, Output>;
+type Control = RecordingAudioControl<Player, Output>;
 
 struct Player {
     id: u32,
@@ -42,7 +42,7 @@ impl Drop for Player {
 struct Output(Rc<RefCell<Host>>);
 
 impl AudioOutput<Player> for Output {
-    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> EffectAudioData<Player> {
+    fn create_effect(&mut self, slot: SoundSlot, value: u32) -> RecordedEffect<Player> {
         let mut host = self.0.borrow_mut();
         let id = host.new_player();
         let calls = host.calls.clone();
@@ -52,7 +52,7 @@ impl AudioOutput<Player> for Output {
         calls
             .borrow_mut()
             .push(json!(["volume", id, slot.volume_db().to_bits()]));
-        EffectAudioData {
+        RecordedEffect {
             slot: Player { id, calls },
             value,
             started: false,
@@ -207,7 +207,7 @@ impl AudioControlHost<Player> for Host {
         self.playing.contains(&p)
     }
 
-    fn play_effect(&mut self, _: usize, data: &mut EffectAudioData<Player>) {
+    fn play_effect(&mut self, _: usize, data: &mut RecordedEffect<Player>) {
         let p = data.slot.id;
         self.calls.borrow_mut().push(json!(["play", p]));
         if !self.failed {
@@ -215,7 +215,7 @@ impl AudioControlHost<Player> for Host {
         }
     }
 
-    fn free_effect(&mut self, _: usize, _: &mut Player) {}
+    fn free_effect(&mut self, _: usize, _: &Player) {}
 
     fn set_master_bus_mute(&mut self, muted: bool) {
         self.calls.borrow_mut().push(json!(["mute", muted as u8]));
@@ -232,10 +232,10 @@ fn linux_callbacks_start_only_one_effect_and_stop_humm_before_visual_fade() {
         .map(|l| serde_json::from_str::<Value>(l).unwrap());
     let init = cases.next().unwrap();
     assert_eq!(init["case"], "new");
-    assert_eq!(init["layout"], json!([GraphwarAudioControl::RC_SIZE, 8]));
+    assert_eq!(init["layout"], json!([RecordingAudioControl::RC_SIZE, 8]));
     assert_eq!(
-        GraphwarAudioControl::SIZE + 24,
-        GraphwarAudioControl::RC_SIZE
+        RecordingAudioControl::SIZE + 24,
+        RecordingAudioControl::RC_SIZE
     );
     let files = SoundSlot::ALL
         .into_iter()

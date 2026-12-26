@@ -162,7 +162,7 @@
 
 ## 9. 音频播放层
 
-- 〔观测〕`GraphwarRootNode` 挂载 Rust 的 `GodotAudioControl`。客户端从本地 `client/assets/sounds/` 使用五个一次性音效与一条 `humm` 波形。资源不入库。订阅和播放条件见 §88。
+- 〔观测〕`GraphwarRootNode` 挂载 Rust 的 `GraphwarAudioControl`。客户端从本地 `client/assets/sounds/` 使用五个一次性音效与一条 `humm` 波形。资源不入库。订阅和播放条件见 §88。
 - 〔逐位〕`0x80/0x90/0xa0` 三个特效槽设为 −15.0 dB，`0xc0` 移除声为 −5.0 dB，`0xb0` 出现声为 +0.0 dB。五个槽均会显式调用 `set_volume_db`，参见本篇 §27 和 [资源与事件映射](17-resources.md) §3.1。
 - 〔观测〕启动时根节点从 `player.config` 初始化用户静音位。点按钮时翻转控制器中的用户位，再保存到配置。隐式静音参与总线计算，不影响按钮图标与存档。原版和复原端的两种图标、总线读数和写盘对照见[静音按钮、图标与总线](06-verification.md#125-静音按钮图标与总线)。
 
@@ -618,7 +618,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ### 27.4 事件 → 音效
 
 - 〔观测〕`effect_info_event` 按事件 `+0x20` 的类型选择三个槽，`+0x1c` 给出起始 tick。`soldier_info_event` 选 `+0xb0`（`pop`），`entity_removed_event` 选 `+0xc0`（`unpop`）。[资源对应表](17-resources.md)给出各槽的音量。
-- 〔观测〕`GraphwarRootNode` 持有 `GodotAudioControl`。三类一次性音效共享队列，每次 `process` 至多启动一个，未播放且已到期的条目随即清除。移动函数的 `humm` 有独立的生成器，见[音频帧](06-verification.md#203-音频帧的时钟和锁)。
+- 〔观测〕`GraphwarRootNode` 持有 `GraphwarAudioControl`。三类一次性音效共享队列，每次 `process` 至多启动一个，未播放且已到期的条目随即清除。移动函数的 `humm` 有独立的生成器，见[音频帧](06-verification.md#203-音频帧的时钟和锁)。
 - 开发版用 `on_effect_info(kind, tick)`、`on_soldier_info()`、`on_entity_removed()`、`on_game_state_info(state)` 构造合成事件。它们位于 [audio_control_host.rs](../scaffold/audio_control_host.rs)，玩家构建不含这些入口。
 
 ## 28. `graphwar_graphics_manager.rs` 规格 + `GraphwarTextureLoader` 到底在哪
@@ -1844,7 +1844,7 @@ GW2_BROKER_ADDR=off .reference/godot/Godot_v4.7.2-stable_linux.x86_64 \
 
 ## 111. 音频控制器和播放器的所有权
 
-〔观测〕实机的 `GodotAudioControl` 是 `GraphwarAudioControl<Player, AudioResources>` 的类型别名。`new(parent, backend, loader)` 在读完音效与嗡鸣样本后查找窗口内第一个同名 `Button`，随后把四个弱订阅交给后端，换客户端时由后端重装。原版与两份带符号库的构造次序、主音量和存档对照见[音频构造器](06-verification.md#199-音频构造器与静音按钮查找范围)。无引擎的测试用 `GraphwarAudioControl::default()` 创建空控制器，录制宿主可提供自己的播放器类型。Linux 入口 `0x4bf550`、`0x4bfe10` 的落点分别指向现场构造和处理方法。
+〔观测〕`GraphwarAudioControl` 直接持有轨迹表、一次性队列、引擎句柄和共享样本。队列项和轨迹记录分别由 `EffectAudioData` 和 `FunctionAudioData` 负责，见[创建与释放顺序](06-verification.md#257-播放器构造与音频资源释放)。`new(parent, backend, loader)` 在读完音效与嗡鸣样本后查找窗口内第一个同名 `Button`，随后把四个弱订阅交给后端，换客户端时由后端重装。原版与两份带符号库的构造次序、主音量和存档对照见[音频构造器](06-verification.md#199-音频构造器与静音按钮查找范围)。无引擎测试用 `RecordingAudioControl` 记录模拟调用，无法证明运行库中的播放和释放顺序。Linux 入口 `0x4bf550`、`0x4bfe10` 的落点分别指向现场构造和处理方法。
 
 曲线音源由按士兵号索引的表拥有。一次性音效由队列元素拥有。删除记录时释放对应播放器，音效排队和实际启动分开统计。`audio_replay_check.gd` 从场景装入合成回放，核对原始增益、首个到期项、暂停、跳转、重复订阅和曲线尚可见时的音源移除。正常帧只向控制器传入后端。手动轨迹和离线报告在开发工具中处理。原版证据见[时钟与回调](06-verification.md#79-音频订阅和三次时钟查询)与[双端采样](06-verification.md#2032-从回放按钮到双声道样本)，听感的验证范围见[本章的士兵音效与曲线嗡鸣](#88-士兵音效和曲线嗡鸣何时播放)。
 

@@ -13,7 +13,7 @@
 
     #[test]
     fn queue_element_is_24_bytes() {
-        assert_eq!(EffectAudioData::SIZE, 0x18);
+        assert_eq!(RecordedEffect::SIZE, 0x18);
         assert_eq!(
             core::mem::size_of::<u32>() + core::mem::size_of::<bool>(),
             5
@@ -35,7 +35,7 @@
     /// `idx2→0x4bf0fb`、`idx3→0x4bf11f`）与每条臂的 `lea rdi,[rbx+slot]` 立即数。
     #[test]
     fn effect_info_event_uses_the_four_arm_jump_table() {
-        let mut a = GraphwarAudioControl::default();
+        let mut a = RecordingAudioControl::default();
         assert_eq!(a.on_effect_info(0, 7).slot.offset(), 0x80);
         assert_eq!(a.on_effect_info(1, 8).slot.offset(), 0x90);
         assert_eq!(a.on_effect_info(2, 9).slot.offset(), 0xa0);
@@ -53,7 +53,7 @@
     /// `game_state_event`（x86 `0x4bef20`）：**只有** `state == 1` 才清空队列（`0x4bef38 cmp byte[rsi+8],1`）。
     #[test]
     fn game_state_event_clears_only_on_state_one() {
-        let mut a = GraphwarAudioControl::default();
+        let mut a = RecordingAudioControl::default();
         a.on_effect_info(0, 1);
         a.on_effect_info(2, 2);
         assert_eq!(a.on_game_state_info(0), 0, "state 0 不动队列");

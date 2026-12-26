@@ -169,10 +169,10 @@ def debug_symbols(library, extra_types=None):
         "process": ("GraphwarBackend>", "process"),
         "play": ("GraphwarPlayScreenControl>", "process"),
         "lobby": ("::GraphwarReplayScreenControl>", "process"),
-        "audio": ("GraphwarAudioControl<", "process"),
+        "audio": ("GraphwarAudioControl>", "process"),
         "toggle": ("GraphwarReplayPlayer>", "toggle_pause"),
         "paused": ("GraphwarReplayPlayer>", "is_paused"),
-        "hidden": ("GraphwarAudioControl<", "set_hidden_muted"),
+        "hidden": ("GraphwarAudioControl>", "set_hidden_muted"),
         "show": ("::GraphwarRootNode>", "switch_to"),
         "clear": ("::GraphwarPlane>", "clear_state"),
     }

@@ -167,17 +167,17 @@ def hooks(client=None):
             assert len(hits) == count, (key, end, hits)
             return hits.pop() if count == 1 else sorted(hits)
 
-        owner = ' <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl<'
+        owner = ' <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>'
         sites = dict(
             ready=address('GraphwarRootNode as ', '::INode>::ready'),
-            construct=address(owner, '::AudioResources>>::new'),
+            construct=address(owner, '::new'),
             mp3=address(' godot_core::tools::save_load::load::<', '::AudioStreamMp3, &alloc::string::String>'),
             wav=address('::FileAccess>::get_file_as_bytes::', '<&alloc::string::String>'),
             button=address('::GraphwarNodes>::get_node_by_name::<', '::Button>'),
             subscriptions=address('::GraphwarBackend>::subscribe_to_event::<<gw2_rebuild::graphwar_audio_control::',
                                   count=4),
-            mute=address(owner, '::AudioResources>>::set_muted'),
-            icon=address('::button::re_export::Button>::set_button_icon::'),
+            mute=address(owner, '::set_muted'),
+            icon=address('::button::re_export::Button>::set_button_icon::<&godot_core::obj::gd::Gd<', '::Texture2D>>'),
             bus=address('::AudioServer>::set_bus_mute'),
             save=address('::GraphwarPlayerConfig>::save::', '::GodotPlayerConfigFile>'))
     info = dict(lib=library, offsets=offsets, sites=sites)

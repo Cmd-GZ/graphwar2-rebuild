@@ -1,10 +1,7 @@
 //! `graphwar_audio_control` 的验收：**哪个事件放哪个音**。
 //!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
-//!
-//! 每条断言指向的证据见 `src/graphwar_audio_control.rs` 的模块文档
-//! （地址一律 vaddr，Ghidra = vaddr + `0x100000`）：
+//! 无头队列使用 `RecordingAudioControl`，常数、音效映射和 PCM 取自生产模块。
+//! 运行库的实测见 `audio_oneshot.py`、`audio_humm.py` 和 `audio_frame_scene.py`。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
@@ -127,7 +124,7 @@ fn effect_kind_falls_into_three_slots() {
 /// 事件处理之后队列里那一条记录的形状。
 #[test]
 fn handlers_enqueue_one_record_each() {
-    let mut a = GraphwarAudioControl::default();
+    let mut a = RecordingAudioControl::default();
     assert_eq!(a.pending(), 0);
 
     let e = a.on_effect_info(1, 0x1234_5678);
@@ -153,9 +150,9 @@ fn handlers_enqueue_one_record_each() {
 /// `Vec<EffectAudioData>` 的元素步长 0x18，字段偏移 +0x10 / +0x14。
 #[test]
 fn queue_element_is_24_bytes() {
-    assert_eq!(EffectAudioData::SIZE, 0x18);
-    assert_eq!(EffectAudioData::VALUE_OFFSET, 0x10);
-    assert_eq!(EffectAudioData::STARTED_OFFSET, 0x14);
+    assert_eq!(RecordedEffect::SIZE, 0x18);
+    assert_eq!(RecordedEffect::VALUE_OFFSET, 0x10);
+    assert_eq!(RecordedEffect::STARTED_OFFSET, 0x14);
     assert_eq!(
         (QUEUE_CAP_OFFSET, QUEUE_PTR_OFFSET, QUEUE_LEN_OFFSET),
         (0x00, 0x08, 0x10)
@@ -165,7 +162,7 @@ fn queue_element_is_24_bytes() {
 /// `game_state_info_event` 只有 `payload+0x8 == 1` 才清空队列。
 #[test]
 fn game_state_one_clears_the_queue() {
-    let mut a = GraphwarAudioControl::default();
+    let mut a = RecordingAudioControl::default();
     for k in 0..4u8 {
         a.on_effect_info(k, k as u32);
     }
@@ -187,7 +184,7 @@ fn game_state_one_clears_the_queue() {
 /// 有效静音 = 两个标志相或；两个 setter 各写自己的字节。
 #[test]
 fn mute_is_the_or_of_two_flags() {
-    let mut a = GraphwarAudioControl::default();
+    let mut a = RecordingAudioControl::default();
     assert!(!a.effective_mute());
 
     assert!(a.set_muted(true)); // 用户静音 ⇒ 总线静音（返回值就是总线该设的值）
@@ -205,8 +202,8 @@ fn mute_is_the_or_of_two_flags() {
     assert_eq!(MUTED_OFFSET, 0xd0);
     assert_eq!(HIDDEN_MUTED_OFFSET, 0xd1);
     assert_eq!(MASTER_BUS, "Master");
-    assert_eq!(GraphwarAudioControl::SIZE, 0xd8);
-    assert_eq!(GraphwarAudioControl::RC_SIZE, 0xf0);
+    assert_eq!(RecordingAudioControl::SIZE, 0xd8);
+    assert_eq!(RecordingAudioControl::RC_SIZE, 0xf0);
 }
 
 /// `humm.wav` 那条链路的常量：16000 Hz / 0.1 s / 32767 归一化。
@@ -215,12 +212,38 @@ fn humm_pipeline_constants() {
     assert_eq!(HUM_MIX_RATE, 16000.0);
     assert_eq!(HUM_BUFFER_LENGTH, 0.1);
     assert_eq!(PCM_FULL_SCALE, 32767.0);
-    assert_eq!(GraphwarAudioControl::hum_frames_per_buffer(), 1600);
+    assert_eq!(hum_frames_per_buffer(), 1600);
 
     // i16 满量程归一化。
-    assert_eq!(GraphwarAudioControl::normalize_pcm(32767), 1.0);
-    assert_eq!(GraphwarAudioControl::normalize_pcm(-32767), -1.0);
-    assert_eq!(GraphwarAudioControl::normalize_pcm(0), 0.0);
+    assert_eq!(normalize_pcm(32767), 1.0);
+    assert_eq!(normalize_pcm(-32767), -1.0);
+    assert_eq!(normalize_pcm(0), 0.0);
+}
+
+// See audio_humm.py. A forced phase of -1.25 advances to -0.25 on a horizontal line.
+#[test]
+fn negative_phase_keeps_its_signed_remainder() {
+    let wave = [-32768, 32767];
+    assert_eq!(sample_humm_pcm_i16(&wave, -0.25).to_bits(), 0xbfc0_0140);
+    let mut state = HummStreamState::new(101.0);
+    state.phase = -1.25;
+    let frames = synthesize_humm_frames_i16(&wave, &[(0., 0.), (1., 0.)], 100, &mut state, 1);
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0].0.to_bits(), 0xbfc0_0140);
+    assert_eq!(frames[0].1.to_bits(), 0xbfc0_0140);
+}
+
+#[test]
+fn empty_wave_is_only_indexed_by_an_actual_sample() {
+    let points = [(0., 0.), (1., 0.)];
+    let mut state = HummStreamState::new(101.0);
+    assert!(synthesize_humm_frames_i16(&[], &points, 100, &mut state, 0).is_empty());
+    assert!(synthesize_humm_frames_i16(&[], &points, 101, &mut state, 1).is_empty());
+    assert_eq!(state.phase.to_bits(), 0);
+    let failure = std::panic::catch_unwind(move || {
+        synthesize_humm_frames_i16(&[], &points, 100, &mut state, 1)
+    });
+    assert!(failure.is_err());
 }
 
 /// 载荷字段偏移（`effect_info` 的 u8 种类 @+0x20、u32 值 @+0x1c；`game_state` 的 u8 @+0x8）。

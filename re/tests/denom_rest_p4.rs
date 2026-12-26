@@ -17,7 +17,7 @@
 
 #![allow(dead_code)]
 
-use gw2_rebuild::graphwar_audio_control::{GraphwarAudioControl, SoundSlot};
+use gw2_rebuild::graphwar_audio_control::{RecordingAudioControl, SoundSlot};
 use gw2_rebuild::graphwar_campaign_control::{get_current_level, save_current_level};
 use gw2_rebuild::graphwar_function_input::clear as finput_clear;
 use gw2_rebuild::graphwar_game_server::{
@@ -152,7 +152,7 @@ fn clear_defers_the_literal_method_name() {
 #[test]
 fn audio_real_names_match_the_aliases() {
     // 真名入口（0x4c46f4 / 0x4c488c）与旧名别名必须同语义
-    let mut a = GraphwarAudioControl::default();
+    let mut a = RecordingAudioControl::default();
     use gw2_rebuild::graphwar_event::{EntityRemovedEvent, GraphwarEvent, SoldierInfoEvent};
     a.soldier_info_event(&GraphwarEvent::SoldierInfo(SoldierInfoEvent {
         soldier_id: 111,
@@ -164,11 +164,11 @@ fn audio_real_names_match_the_aliases() {
     assert_eq!(SoundSlot::Pop.volume_db(), 0.0);
     assert_eq!(a.pending(), 1);
 
-    let mut b = GraphwarAudioControl::default();
+    let mut b = RecordingAudioControl::default();
     let pop2 = b.on_soldier_info();
     assert_eq!(pop2.slot, pop.slot, "别名与真名同槽");
 
-    let mut c = GraphwarAudioControl::default();
+    let mut c = RecordingAudioControl::default();
     c.entity_removed_event(&GraphwarEvent::EntityRemoved(EntityRemovedEvent {
         entity_id: 111,
     }));
@@ -176,7 +176,7 @@ fn audio_real_names_match_the_aliases() {
     assert_eq!(unpop.slot, SoundSlot::Unpop);
     assert_eq!(unpop.value, 0);
     assert_eq!(SoundSlot::Unpop.volume_db(), -5.0);
-    let mut d = GraphwarAudioControl::default();
+    let mut d = RecordingAudioControl::default();
     assert_eq!(d.on_entity_removed().slot, unpop.slot);
 }
 
@@ -198,7 +198,7 @@ fn audio_callbacks_distinguish_checked_events_from_notifications() {
         pos_x: 0.0,
         pos_y: 0.0,
     });
-    let mut audio = GraphwarAudioControl::default();
+    let mut audio = RecordingAudioControl::default();
     audio.soldier_info_event(&state);
     audio.entity_removed_event(&state);
     let queued = audio.queue.clone();

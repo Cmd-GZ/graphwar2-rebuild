@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 
 use gw2_rebuild::function_history_recorder::FunctionData;
 use gw2_rebuild::graphwar_audio_control::{
-    audio_asset_candidates, humm_phase_step, sample_humm_pcm_f32, sample_humm_pcm_i16,
-    synthesize_humm_frames_f32, synthesize_humm_frames_i16, AudioControlHost, GraphwarAudioControl,
+    audio_asset_candidates, humm_phase_step, normalize_pcm, sample_humm_pcm_f32, sample_humm_pcm_i16,
+    synthesize_humm_frames_f32, synthesize_humm_frames_i16, AudioControlHost, RecordingAudioControl,
     HummStreamState, SoundSlot, GAME_STATE_CLEAR, HUMM_RUNNING_NANOS, HUM_BUFFER_LENGTH,
     HUM_HEIGHT_DIVISOR, HUM_MIX_RATE, HUM_MOD_DEPTH, HUM_POINTS_PER_TICK, HUM_SLOPE_SCALE,
     HUM_TICKS_PER_SAMPLE, MUTE_BUTTON_NODE, MUTE_BUTTON_OFFSET, MUTE_ICON_PATH, PCM_FULL_SCALE,
@@ -849,7 +849,7 @@ fn humm_pitch_modulation_and_linear_interpolation_match_disassembly() {
 
     // 首尾回绕线性插值：samples=[0, 32767]，phase=1.5 ⇒ 0.5*1.0 + 0.5*0.0 = 0.5
     let pcm_i16 = [0i16, 32767];
-    let pcm_f32: Vec<f32> = pcm_i16.iter().copied().map(GraphwarAudioControl::normalize_pcm).collect();
+    let pcm_f32: Vec<f32> = pcm_i16.iter().copied().map(normalize_pcm).collect();
     assert!((sample_humm_pcm_i16(&pcm_i16, 0.25) - 0.25).abs() < 1e-6);
     assert!((sample_humm_pcm_i16(&pcm_i16, 1.5) - 0.5).abs() < 1e-6);
     assert_eq!(
@@ -925,13 +925,13 @@ impl AudioControlHost for MockAudioHost {
     fn is_effect_playing(&self, index: usize, _: &SoundSlot) -> bool {
         self.effect_playing.get(index).copied().unwrap_or(false)
     }
-    fn play_effect(&mut self, index: usize, _: &mut gw2_rebuild::graphwar_audio_control::EffectAudioData) {
+    fn play_effect(&mut self, index: usize, _: &mut gw2_rebuild::graphwar_audio_control::RecordedEffect) {
         self.effect_play_calls.push(index);
         if let Some(flag) = self.effect_playing.get_mut(index) {
             *flag = true;
         }
     }
-    fn free_effect(&mut self, index: usize, _: &mut SoundSlot) {
+    fn free_effect(&mut self, index: usize, _: &SoundSlot) {
         self.effect_playing.remove(index);
         self.effect_freed_count += 1;
     }
@@ -945,7 +945,7 @@ impl AudioControlHost for MockAudioHost {
 
 #[test]
 fn audio_mute_distinguishes_user_mute_from_hidden_mute() {
-    let mut audio = GraphwarAudioControl::default();
+    let mut audio = RecordingAudioControl::default();
     let mut host = MockAudioHost::default();
 
     // set_muted：同时改 MuteButton 图标与 Master 总线
@@ -971,7 +971,7 @@ fn audio_mute_distinguishes_user_mute_from_hidden_mute() {
 
 #[test]
 fn audio_process_pumps_humm_and_drains_effect_queue_by_start_tick() {
-    let mut audio = GraphwarAudioControl::default();
+    let mut audio = RecordingAudioControl::default();
     let pts: Vec<(f64, f64)> = (0..120).map(|i| (i as f64 * 0.1, (i as f64) * 0.05)).collect();
     let mut host = MockAudioHost {
         has_client: true,

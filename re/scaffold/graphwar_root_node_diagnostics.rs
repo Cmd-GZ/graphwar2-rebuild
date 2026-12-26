@@ -6,7 +6,7 @@ use crate::_scaffold::root_wiring::{self, Wired};
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_campaign_control::CAMPAIGN_LEVEL_COUNT;
 use crate::_scaffold::server_clock::ServerThreadConfig;
-use crate::graphwar_audio_control::{GraphwarAudioControl, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM};
+use crate::graphwar_audio_control::{hum_frames_per_buffer, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM};
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_game_client::live_runtime::{
@@ -346,7 +346,7 @@ impl GraphwarRootNode {
         self.with_diag_mut(|d| d.screen_order.push(name));
     }
 
-    fn diag_pump_manual_audio(&self, audio: &RefCell<GodotAudioControl>) -> bool {
+    fn diag_pump_manual_audio(&self, audio: &RefCell<GraphwarAudioControl>) -> bool {
         let Some((now, functions)) = self.with_diag(|d| {
             d.manual_audio.then(|| (d.audio_tick, d.manual_audio_functions.clone()))
         }) else {
@@ -1565,7 +1565,7 @@ impl GraphwarRootNode {
         panel.borrow_mut().update_end_game_pop_up(&client);
     }
 
-    /// `GodotAudioControl` 是否已在真场景树中挂载。
+    /// `GraphwarAudioControl` 是否已在真场景树中挂载。
     #[func]
     fn audio_control_mounted(&self) -> bool {
         self.audio_control.is_some()
@@ -1624,7 +1624,7 @@ impl GraphwarRootNode {
         d.set("pcm_full_scale", PCM_FULL_SCALE as f64);
         d.set(
             "frames_per_buffer",
-            GraphwarAudioControl::hum_frames_per_buffer() as i64,
+            hum_frames_per_buffer() as i64,
         );
         if let Some(audio) = &self.audio_control {
             let a = audio.borrow();
@@ -1868,7 +1868,7 @@ impl GraphwarRootNode {
     /// 开发工具单独检查目录，缺资源时不进入正式构造器。
     #[func]
     fn audio_probe_missing_assets(&self, assets_root: GString) -> PackedStringArray {
-        GodotAudioControl::probe_missing_assets(&assets_root.to_string())
+        GraphwarAudioControl::probe_missing_assets(&assets_root.to_string())
     }
 
     /// 模块容器里有多少个**槽**（`graphwar_module_container::MODULES`，25 个模块类型）。
@@ -2965,7 +2965,7 @@ impl GraphwarRootNode {
         ));
     }
 
-    /// Mounts `GodotAudioControl`, binds `MuteButton`, and applies the persisted mute setting.
+    /// Mounts `GraphwarAudioControl`, binds `MuteButton`, and applies the persisted mute setting.
     fn mount_audio_control_if_present(&mut self) {
         if self.audio_control.is_some() || self.has_demo_wiring() {
             return;

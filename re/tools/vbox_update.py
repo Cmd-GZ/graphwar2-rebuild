@@ -455,9 +455,16 @@ def missing_root(path, previous, queued):
     if queued:
         data, result = m.alloc(32), m.alloc(64)
         m.wr(data, V4)
-        send = m.pick("::mpmc::Sender<core::net::socket_addr::SocketAddr>>::send") if path else 0x3F4970
-        m.invoke(send, result, m.box, data)
-        eq(m.rd(result, 2), b"\x02\x00")
+        sender = "::mpmc::Sender<core::net::socket_addr::SocketAddr>>::send"
+        if path and not any(name.endswith(sender) for _, name in m.symbols):
+            # When Sender::send is inlined, enter its unbounded channel arm.
+            eq(m.rq(m.box), 1)
+            send = m.pick("::mpmc::list::Channel<core::net::socket_addr::SocketAddr>>::send")
+            m.invoke(send, result, m.channel, data, 0, 0xFFFFFFFF)
+            eq(m.u32(result), 2)
+        else:
+            m.invoke(m.pick(sender) if path else 0x3F4970, result, m.box, data)
+            eq(m.rd(result, 2), b"\x02\x00")
     lookup = []
 
     def fail(u):

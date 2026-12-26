@@ -5,7 +5,7 @@
 //! 2. `GraphwarLobbyControl`
 //! 3. `GraphwarPlayerScreenControl`
 //! 4. `GraphwarReplayScreenControl`
-//! 5. `GraphwarAudioControl` / `GodotAudioControl`
+//! 5. `GraphwarAudioControl`
 //! 6. `GraphwarTextureLoader` / `GodotTextureLoader`
 //! 7. `ButtonManager<Gd<GraphwarButton>>`
 //! 8. `FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>`
@@ -237,7 +237,7 @@ mod gdext_controllers_layout_truth {
     use godot::obj::Gd;
     use gw2_rebuild::button_manager::ButtonManager;
     use gw2_rebuild::function_button_manager::FunctionButtonManager;
-    use gw2_rebuild::graphwar_audio_control::godot_host::GodotAudioControl;
+    use gw2_rebuild::graphwar_audio_control::GraphwarAudioControl;
     use gw2_rebuild::graphwar_button::GraphwarButton;
     use gw2_rebuild::graphwar_campaign_control::GraphwarCampaignControl;
     use gw2_rebuild::graphwar_function_input::GraphwarFunctionInput;
@@ -334,22 +334,22 @@ mod gdext_controllers_layout_truth {
             ]
         );
 
-        // 5. GodotAudioControl: 216 B release (`RcBox` 240 B = 0xf0), 7 direct Gd/RawGd handles.
+        // 5. GraphwarAudioControl: 216 B release (`RcBox` 240 B = 0xf0), 7 direct Gd/RawGd handles.
         let expected_audio = ORIG_AUDIO_SIZE + 7 * extra;
-        assert_eq!(size_of::<GodotAudioControl>(), expected_audio);
-        assert_eq!(align_of::<GodotAudioControl>(), 8);
+        assert_eq!(size_of::<GraphwarAudioControl>(), expected_audio);
+        assert_eq!(align_of::<GraphwarAudioControl>(), 8);
         assert_eq!(
-            16 + size_of::<RefCell<GodotAudioControl>>(),
+            16 + size_of::<RefCell<GraphwarAudioControl>>(),
             expected_audio + RC_REFCELL_HEADER
         );
-        // The player checks private resource offsets at compile time in godot_host.
-        assert_eq!(std::mem::offset_of!(GodotAudioControl, queue), 0);
-        assert_eq!(std::mem::offset_of!(GodotAudioControl, muted), 0xd0 + 7 * extra);
-        assert_eq!(std::mem::offset_of!(GodotAudioControl, hidden_muted), 0xd1 + 7 * extra);
+        // The player checks private resource offsets at compile time in graphwar_audio_control.
+        assert_eq!(std::mem::offset_of!(GraphwarAudioControl, queue), 0);
+        assert_eq!(std::mem::offset_of!(GraphwarAudioControl, muted), 0xd0 + 7 * extra);
+        assert_eq!(std::mem::offset_of!(GraphwarAudioControl, hidden_muted), 0xd1 + 7 * extra);
         #[cfg(not(feature = "player-build"))]
         {
-            let audio_fields = GodotAudioControl::field_layout();
-            assert_disjoint_offsets("GodotAudioControl", expected_audio, &audio_fields);
+            let audio_fields = GraphwarAudioControl::field_layout();
+            assert_disjoint_offsets("GraphwarAudioControl", expected_audio, &audio_fields);
             assert_eq!(
                 audio_fields,
                 [

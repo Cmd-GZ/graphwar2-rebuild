@@ -252,8 +252,8 @@ def hooks(client):
             items=one("::GraphwarPlayerScreenControl>::load_items::<", "::GodotPlayerScreenHost>"),
             replay=one(" <gw2_rebuild::graphwar_replay_control::GraphwarReplayScreenControl>", "::new"),
             switch=rec("GraphwarAdSwitch"),
-            audio=one(" <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl<", "::AudioResources>>::new"),
-            mute=one("::GraphwarAudioControl<", "::AudioResources>>::set_muted"),
+            audio=one(" <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>", "::new"),
+            mute=one(" <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>", "::set_muted"),
             callable=one("::GraphwarRootNode>>", "::callable::<&str>"),
             connect=one("::Object>", "::connect::<&str>"), label=rec("Label"))
     config = dict(lib=lib, ready=ready, sites=sites)

@@ -187,7 +187,7 @@ def source(client=None):
             "new": find(r"::GraphwarVideoWriter>?::new$"),
             "clip": find(r"::GraphwarBackend>?::get_next_clip_checkpoint$"),
             "pause": find(r"::GraphwarReplayPlayer>?::pause::.*GraphwarGameClient>$"),
-            "hidden": find(r"::GraphwarAudioControl<.*>::set_hidden_muted$"),
+            "hidden": find(r"::GraphwarAudioControl>::set_hidden_muted$"),
             "plane": find(r"::GraphwarPlane>?::clear_state$"),
             "text": find(r"::GraphwarPlayScreenControl>?::clear_state$"),
         }
