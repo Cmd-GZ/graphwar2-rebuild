@@ -15,13 +15,16 @@
 固定的东西（写死在 `fixtures/frame_diff_thresholds.txt` §1，本脚本只是执行者）：
 
     私有 Xvfb 1920x1160x24 (Unix socket) ｜ 游戏 `--resolution 1920x1160 --position 0,0`
-    mesa llvmpipe（GLX/EGL 都只给 mesa）｜ 取帧 = ImageMagick `import -window <id>`
-    三屏的统一点击脚本见 §STEPS；每屏 3 帧、帧间隔 1.2 s
+    GLX/EGL 用 Mesa，Vulkan 设备和实际渲染器以两侧日志为准
+    ImageMagick `import -window <id>` 取帧，每屏 3 帧、帧间隔 1.2 s
 
 用法（两路各跑一次；产物 = PNG + `manifest.json` + 两侧日志）：
 
-    python3 tools/frame_capture.py --side original --flow replay --seed-replays --out <可写目录>/orig --display-num 81
-    python3 tools/frame_capture.py --side ours     --flow replay --seed-replays --out <可写目录>/mine --display-num 82
+    python3 re/tools/frame_capture.py --side original --flow replay --seed-replays --out <可写目录>/orig --display-num 81
+    python3 re/tools/frame_capture.py --side ours     --flow replay --seed-replays --out <可写目录>/mine --display-num 82
+
+历史回放流程两次均拍暂停画面。另测障碍破坏时，两侧都加 `--obstacle-replay`，
+各用新的输出目录。该模式实点播放，并在 manifest 中记录弹坑区域的两组 RGB 摘要。
 
 `--side ours` 需要 `client/libgw2_rebuild.so` 已就位（`cargo build --features gdext-bindings`
 之后拷进去），否则 gdext 类全空、界面起不来。
@@ -203,7 +206,9 @@ REPLAYS_BTN = (1343, 749)          # 主菜单 Replays
 # （`docs/06-verification.md` (6-56)：S2 整屏 0 像素差），所以两者现在其实是同一个位置
 # （真帧 ▶ 矩形 1780..1846 × 100..166，中心 (1813,133)）；保留两个键只是为了不改旧记录。
 REPLAY_ROW1_PLAY = {'original': (1805, 132), 'ours': (1813, 133)}
-REPLAY_END_WAIT = 45.0             # 2276 tick ÷ 60 = 37.9 s ⇒ 45 s 一定播到文件末尾
+REPLAY_END_WAIT = 45.0             # 历史基线在暂停状态下等 45 秒，未点播放
+OBSTACLE_REPLAY = '1783413739'
+OBSTACLE_SHA256 = '5ec7233c790be737122abd942553815d98254c2353ec2accd05a49011d749cb3'
 
 # 冻结快照里的两份回放（**只拷、不改**；快照本身是全仓库三轴数字的分母，禁止往里写）
 SNAPSHOT_REPLAYS = ['1793897298', '1783255495']
@@ -381,7 +386,34 @@ def count_phases(fixture_path):
         return sum(1 for ln in f if ln.lstrip().startswith('[phase'))
 
 
-def steps_for(flow, side, endgame_wait=None):
+def obstacle_samples(frames_dir):
+    """Record every frame at both impact sites. A second paused capture must fail."""
+    from PIL import Image
+
+    samples = {}
+    for screen in ('replay_play', 'replay_end'):
+        for i in range(1, FRAMES_PER_SCREEN + 1):
+            with Image.open(os.path.join(frames_dir, '%s_%d.png' % (screen, i))) as image:
+                if image.size != (1920, 1160):
+                    raise ValueError('obstacle samples require 1920x1160')
+                for x, y in ((363, 527), (1429, 835)):
+                    rect = image.crop((x - 24, y - 24, x + 24, y + 24)).convert('RGB')
+                    row = samples.setdefault('%d,%d' % (x, y), {})
+                    pixels = rect.tobytes()
+                    if row.setdefault(screen, pixels) != pixels:
+                        raise ValueError(f'unstable obstacle at {x},{y} in {screen}')
+    for center, row in samples.items():
+        before, after = row['replay_play'], row['replay_end']
+        changed = sum(before[i:i+3] != after[i:i+3] for i in range(0, len(before), 3))
+        cleared = any(a == 0 and b >= 220 for a, b in zip(before, after))
+        if not cleared or any(a > b for a, b in zip(before, after)):
+            raise ValueError(f'expected the obstacle to clear at {center}')
+        samples[center] = {'changed': changed, 'loaded': hashlib.sha256(before).hexdigest(),
+                           'played': hashlib.sha256(after).hexdigest()}
+    return samples
+
+
+def steps_for(flow, side, endgame_wait=None, obstacle_replay=False):
     """返回 [(屏名, [ ('click', xy, settle) | ('hold', xy, hold, settle) | ('wait', s) | ('trigger', i) ])]。"""
     if flow == 'campaign':
         return [
@@ -411,7 +443,7 @@ def steps_for(flow, side, endgame_wait=None):
             ('menu', []),
             ('replay_lobby', [('click', REPLAYS_BTN, 2.0)]),
             ('replay_play', [('click', REPLAY_ROW1_PLAY[side], 2.0)]),
-            ('replay_end', [('wait', REPLAY_END_WAIT)]),
+            ('replay_end', [('click', (149, 629), 9.0)] if obstacle_replay else [('wait', REPLAY_END_WAIT)]),
         ]
     if flow == 'match':
         # §T8（2026-11-26）：**对局屏两屏**（`fixtures/frame_match_events.txt` 预注册）。
@@ -638,7 +670,7 @@ def engine_version(binary):
 
 
 def start_game(side, display, home, log_path, extra_args, engine=None, game_dir=None,
-               ours_mode='project', ours_pck_dir=None):
+               ours_mode='project', ours_pck_dir=None, client=None):
     """起游戏。`ours` 侧有两种部署形态（**本轮新增第二种，见文件头 §T2**）：
 
     * `project`（94 号那种）= `godot --path client`，需要带编辑器功能的引擎（4.7.2 编辑器）；
@@ -680,8 +712,8 @@ def start_game(side, display, home, log_path, extra_args, engine=None, game_dir=
             argv = [eng,
                     '--resolution', '1920x1160', '--position', '0,0'] + extra_args
         else:
-            cwd = CLIENT
-            argv = [eng, '--path', CLIENT,
+            cwd = client or CLIENT
+            argv = [eng, '--path', cwd,
                     '--resolution', '1920x1160', '--position', '0,0'] + extra_args
         title = 'Graphwar'
     for d in ('data', 'cache', 'config'):
@@ -1150,8 +1182,11 @@ def main(argv=None):
                     help='LAN 发现端口（原版 LAN 大厅绑 42968，观测值）')
     ap.add_argument('--match-server-duration', type=float, default=300.0,
                     help='服务器进程活多久（秒）；采集全程通常 < 120 s')
+    ap.add_argument('--client', help='复原端工作目录（仅 --side ours --ours-mode project）')
     ap.add_argument('--seed-replays', action='store_true',
-                    help='把冻结快照里的两份回放拷进该侧 user://replays（不写快照）')
+                    help='复制所选冻结回放到独立存档（不写快照）')
+    ap.add_argument('--obstacle-replay', action='store_true',
+                    help='用 --flow replay --seed-replays 实播 1783413739，检查两处弹坑（需 Pillow）')
     # ── T2（消引擎版本混淆项）新增：都不给 ⇒ 行为与 94 号那一轮完全一致 ──────────────
     ap.add_argument('--engine', default=None,
                     help='「我方」侧引擎二进制（默认 <ws>/tools/Godot_v4.7.2-stable_linux.x86_64）')
@@ -1177,6 +1212,12 @@ def main(argv=None):
     ap.add_argument('--stop-timeout', type=float, default=60.0,
                     help='T76 等"探针到目标/值稳定"的上限秒数（默认 60）')
     args = ap.parse_args(argv)
+    if args.client and (args.side != 'ours' or args.ours_mode != 'project'):
+        ap.error('--client 仅用于复原端的 project 模式')
+    client = os.path.abspath(args.client or CLIENT)
+    if args.obstacle_replay and (args.flow != 'replay' or not args.seed_replays or
+                                 args.stop_plan or args.stop_observe):
+        ap.error('--obstacle-replay 需要 --flow replay --seed-replays，不能和停帧模式合用')
 
     out = os.path.abspath(args.out)
     frames_dir = os.path.abspath(args.shots or os.path.join(out, 'frames'))
@@ -1201,7 +1242,7 @@ def main(argv=None):
                 # 2026-11-26：**把"测的是哪棵树"写进 manifest** —— 工作树里跑时原来的
                 # `_find_repo()` 会走到主 checkout（见 `_find_repo` 的 docstring），
                 # 拍出来的是旧客户端却不报错；现在事后可以只查这一行。
-                'repo': REPO, 'client': CLIENT, 'external': _EXT}
+                'repo': REPO, 'client': client, 'external': _EXT}
 
     # ⚠️ 2026-11-26 加：`--flow replay` 不播种回放时，两侧都会停在空的回放列表/黑画面，
     # 跨侧对拍会得到 **假 0 px**（实测亮像素占比 0.0% vs 播种后 55.6%）。
@@ -1211,7 +1252,17 @@ def main(argv=None):
                  'frame_diff 会得到假 0 px（见 AGENTS.md 采集坑、docs/06-verification.md (6-101)）')
 
     if args.seed_replays:
-        manifest['replays_seeded'] = seed_replays(args.side, home, args.snapshot)
+        names = SNAPSHOT_REPLAYS
+        if args.obstacle_replay:
+            names = [OBSTACLE_REPLAY]
+            with open(os.path.join(snapshot_dir(args.snapshot), OBSTACLE_REPLAY), 'rb') as f:
+                if hashlib.sha256(f.read()).hexdigest() != OBSTACLE_SHA256:
+                    ap.error('障碍回放与冻结快照不符')
+            for d in (user_replays_dir(args.side, home), legacy_replays_dir(args.side, home)):
+                if d and os.path.isdir(d) and os.listdir(d):
+                    ap.error('障碍回放必须使用空的回放目录，以免首行指向其他文件')
+            manifest['obstacle_replay_sha256'] = OBSTACLE_SHA256
+        manifest['replays_seeded'] = seed_replays(args.side, home, args.snapshot, names)
         log('回放已就位: %s' % manifest['replays_seeded'])
 
     # ── T76：预注册停帧表（不给 --stop-plan/--stop-observe ⇒ 下面全不生效）───────────────
@@ -1321,7 +1372,7 @@ def main(argv=None):
                                              os.path.join(out, 'game.log'), args.game_arg,
                                              engine=args.engine, game_dir=args.game_dir,
                                              ours_mode=args.ours_mode,
-                                             ours_pck_dir=args.ours_pck_dir)
+                                             ours_pck_dir=args.ours_pck_dir, client=client)
         win = wait_window(display, genv, title)
         if not win:
             raise RuntimeError('等不到游戏窗口（见 game.log）')
@@ -1363,7 +1414,7 @@ def main(argv=None):
         if freezer is not None:
             manifest.setdefault('stops', [])
 
-        for screen, steps in steps_for(args.flow, args.side, args.endgame_wait):
+        for screen, steps in steps_for(args.flow, args.side, args.endgame_wait, args.obstacle_replay):
             for st in steps:
                 if st[0] == 'click':
                     click(genv, st[1], st[2])
@@ -1454,6 +1505,9 @@ def main(argv=None):
                         not args.stop_observe:
                     stop_rec = freezer.end(stop_rec)
                 manifest['stops'].append(dict(stop_rec, screen=screen))
+        if args.obstacle_replay:
+            manifest['obstacle_samples'] = obstacle_samples(frames_dir)
+            log('弹坑采样 ' + json.dumps(manifest['obstacle_samples']))
         ok = True
     except Exception as e:  # noqa: BLE001
         manifest['error'] = str(e)

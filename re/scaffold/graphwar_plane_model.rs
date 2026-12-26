@@ -184,7 +184,7 @@ impl GraphwarPlaneCore {
             },
             |table, rect, flip| {
                 self.obstacle_drawer
-                    .update_from_table(size, table, rect, flip, host.obstacle_host());
+                    .update_from_table(size, table, *rect, flip, host.obstacle_host());
             },
         )
     }

@@ -239,293 +239,293 @@ pub enum Primitive {
 }
 
 #[cfg(feature = "gdext-bindings")]
-mod node_class {
-    //! Godot `Control` subclass implementing `EffectDrawer`.
+use {
+    crate::effect_drawer::runtime::{Clock, Groups, Obstacles},
+    crate::graphwar_backend::GraphwarBackend,
+    godot::classes::{Control, IControl},
+    godot::prelude::*,
+    std::{cell::RefCell, rc::Rc},
+};
 
-    use crate::effect_drawer::runtime::{Clock, Groups, Obstacles};
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+use crate::effect_drawer;
+
+#[cfg(feature = "gdext-bindings")]
+fn color_of(c: Color) -> godot::builtin::Color {
+    godot::builtin::Color::from_rgba(c.r, c.g, c.b, c.a)
+}
+
+#[cfg(feature = "gdext-bindings")]
+fn v2(p: (f32, f32)) -> Vector2 {
+    Vector2::new(p.0, p.1)
+}
+
+#[cfg(feature = "gdext-bindings")]
+/// Particle groups and queued effects for the current battle.
+#[derive(GodotClass)]
+#[class(base = Control)]
+pub struct EffectDrawer {
+    base: Base<Control>,
+    groups: Groups,
+    pending_effects: Vec<u32>,
+    obstacles: Obstacles,
+    clock: Clock,
     #[cfg(not(feature = "player-build"))]
-    use crate::effect_drawer::{self, EffectGroup, Particle, Phase, Vec2D};
-    use crate::effect_drawer::{Color as FxColor, Primitive};
-    use crate::graphwar_backend::GraphwarBackend;
-    use godot::classes::{Control, IControl};
-    use godot::prelude::*;
-    use std::{cell::RefCell, rc::Rc};
+    #[export]
+    #[var(get = diag_get_flip_y, set = diag_set_flip_y)]
+    flip_y: PhantomVar<bool>,
+}
 
-    fn color_of(c: FxColor) -> Color {
-        Color::from_rgba(c.r, c.g, c.b, c.a)
-    }
+#[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    let base = size_of::<Base<Control>>();
+    assert!(matches!(base, 24 | 32));
+    assert!(offset_of!(EffectDrawer, pending_effects) == 0);
+    assert!(offset_of!(EffectDrawer, base) == 0x18);
+    assert!(offset_of!(EffectDrawer, groups) == 0x18 + base);
+    assert!(offset_of!(EffectDrawer, obstacles) == 0x48 + base);
+    assert!(offset_of!(EffectDrawer, clock) == 0x50 + base);
+    assert!(size_of::<EffectDrawer>() == 0x58 + base);
+};
 
-    fn v2(p: (f32, f32)) -> Vector2 {
-        Vector2::new(p.0, p.1)
-    }
-
-    /// Particle groups and queued effects for the current battle.
-    #[derive(GodotClass)]
-    #[class(base = Control)]
-    pub struct EffectDrawer {
-        base: Base<Control>,
-        groups: Groups,
-        pending_effects: Vec<u32>,
-        obstacles: Obstacles,
-        clock: Clock,
-        #[cfg(not(feature = "player-build"))]
-        #[export]
-        #[var(get = diag_get_flip_y, set = diag_set_flip_y)]
-        flip_y: PhantomVar<bool>,
-    }
-
-    #[cfg(target_pointer_width = "64")]
-    const _: () = {
-        use std::mem::{offset_of, size_of};
-        let base = size_of::<Base<Control>>();
-        assert!(matches!(base, 24 | 32));
-        assert!(offset_of!(EffectDrawer, pending_effects) == 0);
-        assert!(offset_of!(EffectDrawer, base) == 0x18);
-        assert!(offset_of!(EffectDrawer, groups) == 0x18 + base);
-        assert!(offset_of!(EffectDrawer, obstacles) == 0x48 + base);
-        assert!(offset_of!(EffectDrawer, clock) == 0x50 + base);
-        assert!(size_of::<EffectDrawer>() == 0x58 + base);
-    };
-
-    #[godot_api]
-    impl IControl for EffectDrawer {
-        fn init(base: Base<Control>) -> Self {
-            Self {
-                base,
-                groups: Groups::new(),
-                pending_effects: Vec::new(),
-                obstacles: None,
-                clock: None,
-                #[cfg(not(feature = "player-build"))]
-                flip_y: PhantomVar::default(),
-            }
-        }
-
-        /// Subscribes to `effect_info_event` followed by `tick_event` on the root backend.
-        fn ready(&mut self) {
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl IControl for EffectDrawer {
+    fn init(base: Base<Control>) -> Self {
+        Self {
+            base,
+            groups: Groups::new(),
+            pending_effects: Vec::new(),
+            obstacles: None,
+            clock: None,
             #[cfg(not(feature = "player-build"))]
-            self.diag_inc_ready_calls();
-            let Some(backend) = self.live_backend() else {
-                return;
-            };
-            let mut info = self.to_gd();
-            let mut tick = self.to_gd();
-            Self::subscribe(
+            flip_y: PhantomVar::default(),
+        }
+    }
+
+    /// Subscribes to `effect_info_event` followed by `tick_event` on the root backend.
+    fn ready(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_ready_calls();
+        let Some(backend) = self.live_backend() else {
+            return;
+        };
+        let mut info = self.to_gd();
+        let mut tick = self.to_gd();
+        Self::subscribe(
+            &mut self.obstacles,
+            &mut self.clock,
+            &mut backend.borrow_mut(),
+            move |event| {
+                info.bind_mut().effect_info_event(event);
+            },
+            move |_| {
+                let mut drawer = tick.bind_mut();
+                if drawer.on_tick().is_some() {
+                    #[cfg(not(feature = "player-build"))]
+                    drawer.diag_inc_actual_tick_steps();
+                }
+            },
+        );
+    }
+
+    /// Spawns ready pending effects, prunes expired groups while unpaused, and queues a redraw.
+    fn process(&mut self, delta: f64) {
+        let _probe = crate::time_probe::TimeProbe::new("src/effect_drawer.rs:507", false);
+        let link = self.live_backend();
+        let backend = link.as_ref().map(|b| b.borrow());
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_process_calls();
+        #[cfg(feature = "player-build")]
+        let _ = delta;
+        if let Some(ref backend) = backend {
+            Self::process_groups(
+                &mut self.groups,
                 &mut self.obstacles,
                 &mut self.clock,
-                &mut backend.borrow_mut(),
-                move |event| {
-                    info.bind_mut().effect_info_event(event);
-                },
-                move |_| {
-                    let mut drawer = tick.bind_mut();
-                    if drawer.on_tick().is_some() {
-                        #[cfg(not(feature = "player-build"))]
-                        drawer.diag_inc_actual_tick_steps();
-                    }
-                },
+                &mut self.pending_effects,
+                backend.client.as_ref(),
+                rand::random::<f64>,
             );
-        }
-
-        /// Spawns ready pending effects, prunes expired groups while unpaused, and queues a redraw.
-        fn process(&mut self, delta: f64) {
-            let _probe = crate::time_probe::TimeProbe::new("src/effect_drawer.rs:507", false);
-            let link = self.live_backend();
-            let backend = link.as_ref().map(|b| b.borrow());
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_process_calls();
-            #[cfg(feature = "player-build")]
-            let _ = delta;
-            if let Some(ref backend) = backend {
-                Self::process_groups(
-                    &mut self.groups,
-                    &mut self.obstacles,
-                    &mut self.clock,
-                    &mut self.pending_effects,
-                    backend.client.as_ref(),
-                    rand::random::<f64>,
-                );
-            } else {
-                #[cfg(not(feature = "player-build"))]
-                {
-                    self.step(delta);
-                    let now = self.now_tick() as u32;
-                    self.groups.retain(|_, group| group.is_retained_at(now));
-                }
-            }
+        } else {
             #[cfg(not(feature = "player-build"))]
             {
-                let started = self.diag_advance_scheduled(self.now_tick() as u32);
-                for id in started {
-                    self.signals().effect_started().emit(id);
-                }
+                self.step(delta);
+                let now = self.now_tick() as u32;
+                self.groups.retain(|_, group| group.is_retained_at(now));
             }
-            self.base_mut().queue_redraw();
         }
+        #[cfg(not(feature = "player-build"))]
+        {
+            let started = self.diag_advance_scheduled(self.now_tick() as u32);
+            for id in started {
+                self.signals().effect_started().emit(id);
+            }
+        }
+        self.base_mut().queue_redraw();
+    }
 
-        /// Queries the active client for team orientation and integer tick, then issues canvas primitives.
-        fn draw(&mut self) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_draw_calls();
-            let size = || {
-                let size = self.base().get_size();
-                (size.x, size.y)
-            };
-            #[cfg(not(feature = "player-build"))]
-            let (mut transform, mut circle, mut polygon, mut line) = (0i64, 0i64, 0i64, 0i64);
+    /// Queries the active client for team orientation and integer tick, then issues canvas primitives.
+    fn draw(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_draw_calls();
+        let size = || {
+            let size = self.base().get_size();
+            (size.x, size.y)
+        };
+        #[cfg(not(feature = "player-build"))]
+        let (mut transform, mut circle, mut polygon, mut line) = (0i64, 0i64, 0i64, 0i64);
 
-            let mut base = self.to_gd().upcast::<Control>();
-            let mut emit = |prim: Primitive| match &prim {
-                Primitive::SetTransform(t) => {
-                    #[cfg(not(feature = "player-build"))]
-                    {
-                        transform += 1;
-                    }
-                    base.draw_set_transform_ex(v2(t.position))
-                        .rotation(t.rotation)
-                        .scale(v2(t.scale))
-                        .done();
-                }
-                Primitive::Circle {
-                    center,
-                    radius,
-                    color,
-                    filled,
-                    width,
-                    antialiased,
-                } => {
-                    #[cfg(not(feature = "player-build"))]
-                    {
-                        circle += 1;
-                    }
-                    base.draw_circle_ex(v2(*center), *radius, color_of(*color))
-                        .filled(*filled)
-                        .width(*width)
-                        .antialiased(*antialiased)
-                        .done();
-                }
-                Primitive::Line {
-                    from,
-                    to,
-                    color,
-                    width,
-                    antialiased,
-                } => {
-                    #[cfg(not(feature = "player-build"))]
-                    {
-                        line += 1;
-                    }
-                    base.draw_line_ex(v2(*from), v2(*to), color_of(*color))
-                        .width(*width)
-                        .antialiased(*antialiased)
-                        .done();
-                }
-                Primitive::Polygon { points, colors } => {
-                    #[cfg(not(feature = "player-build"))]
-                    {
-                        polygon += 1;
-                    }
-                    let mut pts = PackedVector2Array::new();
-                    for &point in points {
-                        pts.push(v2(point));
-                    }
-                    let mut cols = PackedColorArray::new();
-                    for &color in colors {
-                        cols.push(color_of(color));
-                    }
-                    base.draw_polygon(&pts, &cols);
-                }
-            };
-
-            if let Some(backend) = self.live_backend() {
-                let backend = backend.borrow();
-                let Some(_now) =
-                    Self::draw_frame(&self.groups, backend.client.as_ref(), size, &mut emit)
-                else {
-                    return;
-                };
-                #[cfg(not(feature = "player-build"))]
-                self.diag_emit_standalone(_now, &mut emit);
-            } else {
+        let mut base = self.to_gd().upcast::<Control>();
+        let mut emit = |prim: Primitive| match &prim {
+            Primitive::SetTransform(t) => {
                 #[cfg(not(feature = "player-build"))]
                 {
-                    let now = self.now_tick() as u32;
-                    let (w, h) = size();
-                    let t = effect_drawer::draw_transform(w, h, self.diag_get_flip_y());
-                    emit(Primitive::SetTransform(t));
-                    Self::draw_groups(&self.groups, now, &mut emit);
-                    self.diag_emit_standalone(now, &mut emit);
+                    transform += 1;
                 }
+                base.draw_set_transform_ex(v2(t.position))
+                    .rotation(t.rotation)
+                    .scale(v2(t.scale))
+                    .done();
             }
-            #[cfg(not(feature = "player-build"))]
-            self.diag_add_draw_totals(transform, circle, polygon, line);
-        }
-    }
-
-    impl EffectDrawer {
-        pub fn effect_info_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
-            self.pending_effects.push(Self::effect_id(event));
-        }
-
-        fn on_tick(&mut self) -> Option<usize> {
-            Self::step_cached_groups(&mut self.groups, &self.obstacles, &self.clock)
-        }
-
-        fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
-            use crate::graphwar_nodes::GraphwarNodes;
-            use crate::graphwar_root_node::GraphwarRootNode;
-
-            let node = self.to_gd().upcast::<godot::classes::Node>();
-            #[cfg(not(feature = "player-build"))]
-            if !node.is_inside_tree() {
-                return None;
+            Primitive::Circle {
+                center,
+                radius,
+                color,
+                filled,
+                width,
+                antialiased,
+            } => {
+                #[cfg(not(feature = "player-build"))]
+                {
+                    circle += 1;
+                }
+                base.draw_circle_ex(v2(*center), *radius, color_of(*color))
+                    .filled(*filled)
+                    .width(*width)
+                    .antialiased(*antialiased)
+                    .done();
             }
-            let root =
-                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
+            Primitive::Line {
+                from,
+                to,
+                color,
+                width,
+                antialiased,
+            } => {
+                #[cfg(not(feature = "player-build"))]
+                {
+                    line += 1;
+                }
+                base.draw_line_ex(v2(*from), v2(*to), color_of(*color))
+                    .width(*width)
+                    .antialiased(*antialiased)
+                    .done();
+            }
+            Primitive::Polygon { points, colors } => {
+                #[cfg(not(feature = "player-build"))]
+                {
+                    polygon += 1;
+                }
+                let mut pts = PackedVector2Array::new();
+                for &point in points {
+                    pts.push(v2(point));
+                }
+                let mut cols = PackedColorArray::new();
+                for &color in colors {
+                    cols.push(color_of(color));
+                }
+                base.draw_polygon(&pts, &cols);
+            }
+        };
+
+        if let Some(backend) = self.live_backend() {
+            let backend = backend.borrow();
+            let Some(_now) =
+                Self::draw_frame(&self.groups, backend.client.as_ref(), size, &mut emit)
+            else {
+                return;
+            };
             #[cfg(not(feature = "player-build"))]
-            let root = root?;
-            #[cfg(feature = "player-build")]
-            let root = root.unwrap();
-            let backend = root.bind().get_graphwar_backend();
-            Some(backend)
+            self.diag_emit_standalone(_now, &mut emit);
+        } else {
+            #[cfg(not(feature = "player-build"))]
+            {
+                let now = self.now_tick() as u32;
+                let (w, h) = size();
+                let t = effect_drawer::draw_transform(w, h, self.diag_get_flip_y());
+                emit(Primitive::SetTransform(t));
+                Self::draw_groups(&self.groups, now, &mut emit);
+                self.diag_emit_standalone(now, &mut emit);
+            }
         }
-
-        /// Discard active groups without cancelling queued effect IDs.
-        pub(crate) fn clear_state(&mut self) {
-            self.groups = Groups::new();
-        }
-    }
-
-    #[godot_api]
-    impl EffectDrawer {
         #[cfg(not(feature = "player-build"))]
-        #[signal]
-        fn effect_started(effect_id: i64);
-
-        #[cfg(not(feature = "player-build"))]
-        #[func]
-        fn diag_get_flip_y(&self) -> bool {
-            self.diag_read_flip_y()
-        }
-
-        #[cfg(not(feature = "player-build"))]
-        #[func]
-        pub(crate) fn diag_set_flip_y(&mut self, value: bool) {
-            self.diag_write_flip_y(value);
-        }
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    include!("../re/scaffold/effect_drawer_diagnostics.rs");
-
-    #[cfg(all(test, not(feature = "player-build")))]
-    mod tests {
-        include!("../re/scaffold/unit_tests/effect_drawer__d1_tests.rs");
+        self.diag_add_draw_totals(transform, circle, polygon, line);
     }
 }
 
 #[cfg(feature = "gdext-bindings")]
-pub use node_class::*;
+impl EffectDrawer {
+    pub fn effect_info_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
+        self.pending_effects.push(Self::effect_id(event));
+    }
+
+    fn on_tick(&mut self) -> Option<usize> {
+        Self::step_cached_groups(&mut self.groups, &self.obstacles, &self.clock)
+    }
+
+    fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
+        use crate::graphwar_nodes::GraphwarNodes;
+        use crate::graphwar_root_node::GraphwarRootNode;
+
+        let node = self.to_gd().upcast::<godot::classes::Node>();
+        #[cfg(not(feature = "player-build"))]
+        if !node.is_inside_tree() {
+            return None;
+        }
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
+        #[cfg(not(feature = "player-build"))]
+        let root = root?;
+        #[cfg(feature = "player-build")]
+        let root = root.unwrap();
+        let backend = root.bind().get_graphwar_backend();
+        Some(backend)
+    }
+
+    /// Discard active groups without cancelling queued effect IDs.
+    pub(crate) fn clear_state(&mut self) {
+        self.groups = Groups::new();
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl EffectDrawer {
+    #[cfg(not(feature = "player-build"))]
+    #[signal]
+    fn effect_started(effect_id: i64);
+
+    #[cfg(not(feature = "player-build"))]
+    #[func]
+    fn diag_get_flip_y(&self) -> bool {
+        self.diag_read_flip_y()
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    #[func]
+    pub(crate) fn diag_set_flip_y(&mut self, value: bool) {
+        self.diag_write_flip_y(value);
+    }
+}
+
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+include!("../re/scaffold/effect_drawer_diagnostics.rs");
+
+#[cfg(all(feature = "gdext-bindings", test, not(feature = "player-build")))]
+mod tests {
+    include!("../re/scaffold/unit_tests/effect_drawer__d1_tests.rs");
+}
 
 impl EffectDrawer {
     /// Steps a particle group over `delta_seconds`, enabling obstacle collision checks when `source_start_tick < now_tick`.

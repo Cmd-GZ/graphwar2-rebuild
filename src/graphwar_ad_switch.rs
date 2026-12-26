@@ -85,66 +85,63 @@ impl Default for AdSwitch {
 }
 
 #[cfg(feature = "gdext-bindings")]
-mod node_class {
-    use godot::classes::{Control, IControl};
-    use godot::prelude::*;
+use {
+    crate::graphwar_ad_switch,
+    godot::classes::{Control, IControl},
+    godot::prelude::*,
+};
 
-    use crate::graphwar_ad_switch;
+#[cfg(feature = "gdext-bindings")]
+/// Godot `Control` node exposing `are_ads_enabled` and `get_ad_unit_id`.
+#[derive(GodotClass)]
+#[class(base = Control)]
+pub struct GraphwarAdSwitch {
+    base: Base<Control>,
+    owned: bool,
+}
 
-    /// Initial value of `owned` (`true` suppresses ads on startup).
-    pub const DEFAULT_OWNED: bool = graphwar_ad_switch::DEFAULT_OWNED;
-
-    /// Godot `Control` node exposing `are_ads_enabled` and `get_ad_unit_id`.
-    #[derive(GodotClass)]
-    #[class(base = Control)]
-    pub struct GraphwarAdSwitch {
-        base: Base<Control>,
-        owned: bool,
-    }
-
-    impl GraphwarAdSwitch {
-        /// Updates `owned` from `GraphwarRootNode` purchase callbacks (not exported to ClassDB).
-        pub fn write_owned(&mut self, owned: bool) {
-            self.owned = owned;
-        }
-    }
-
-    #[godot_api]
-    impl IControl for GraphwarAdSwitch {
-        fn init(base: Base<Control>) -> Self {
-            Self {
-                base,
-                owned: DEFAULT_OWNED,
-            }
-        }
-    }
-
-    #[godot_api]
-    impl GraphwarAdSwitch {
-        /// Returns whether ads should be shown on the current platform.
-        #[func]
-        pub fn are_ads_enabled(&mut self) -> bool {
-            graphwar_ad_switch::ads_enabled_from_owned(self.owned)
-        }
-
-        /// Returns the platform's fixed 38-byte AdMob unit ID string.
-        #[func]
-        fn get_ad_unit_id(&mut self) -> GString {
-            GString::from(graphwar_ad_switch::unit_id())
-        }
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    include!("../re/scaffold/graphwar_ad_switch_diagnostics.rs");
-
-    #[cfg(all(test, not(feature = "player-build")))]
-    mod tests {
-        include!("../re/scaffold/unit_tests/graphwar_ad_switch__d1_tests.rs");
+#[cfg(feature = "gdext-bindings")]
+impl GraphwarAdSwitch {
+    /// Updates `owned` from `GraphwarRootNode` purchase callbacks (not exported to ClassDB).
+    pub fn write_owned(&mut self, owned: bool) {
+        self.owned = owned;
     }
 }
 
 #[cfg(feature = "gdext-bindings")]
-pub use node_class::*;
+#[godot_api]
+impl IControl for GraphwarAdSwitch {
+    fn init(base: Base<Control>) -> Self {
+        Self {
+            base,
+            owned: DEFAULT_OWNED,
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl GraphwarAdSwitch {
+    /// Returns whether ads should be shown on the current platform.
+    #[func]
+    pub fn are_ads_enabled(&mut self) -> bool {
+        graphwar_ad_switch::ads_enabled_from_owned(self.owned)
+    }
+
+    /// Returns the platform's fixed 38-byte AdMob unit ID string.
+    #[func]
+    fn get_ad_unit_id(&mut self) -> GString {
+        GString::from(graphwar_ad_switch::unit_id())
+    }
+}
+
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+include!("../re/scaffold/graphwar_ad_switch_diagnostics.rs");
+
+#[cfg(all(feature = "gdext-bindings", test, not(feature = "player-build")))]
+mod d1_tests {
+    include!("../re/scaffold/unit_tests/graphwar_ad_switch__d1_tests.rs");
+}
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]

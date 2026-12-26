@@ -24,7 +24,7 @@ import addr_probe
 from arm64_sym import Elf, find_so, pretty
 import classdb_sites
 from gdext_symbols import INIT, SCALAR_CONTROLS, player_binding, player_free_symbols, player_initializers
-from linux_oracle import ROOT, LinuxOracle, emu
+from linux_oracle import _require, ROOT, LinuxOracle, emu
 from macos_machine import MachMachine, mac_imports
 from macos_symbols import images
 from module_container_oracle import AndroidOracle
@@ -45,17 +45,17 @@ def windows():
     keys = {}
 
     def begin(addr, flags, pending, context):
-        assert not flags and not context
+        _require(not flags and not context)
         vm.wr(pending, struct.pack('<I', int(not vm.rq(addr))))
         return 1
 
     def complete(addr, flags, context, _):
-        assert not flags and not context
+        _require(not flags and not context)
         vm.wq(addr, 2)
         return 1
 
     def random(p, n, *_):
-        assert n == 16
+        _require(n == 16)
         vm.wr(p, bytes(range(n)))
         return 1
 
@@ -65,12 +65,12 @@ def windows():
         return k
 
     def store(k, v, *_):
-        assert k in keys
+        _require(k in keys)
         keys[k] = v
         return 1
 
     def heap(h, flags, n, *_):
-        assert h == 77 and flags in (0, 8)
+        _require(h == 77 and flags in (0, 8))
         return vm.alloc(n)
 
     apis = dict(GetProcessHeap=lambda *_: 77, HeapAlloc=heap,
@@ -163,7 +163,7 @@ def initialize(t, pcs):
         if size == 8 and value == 1:
             writes.append(addr)
 
-    assert len(set(pcs)) == len(pcs) == 48 and v.rq(t.registry + 8) == 0
+    _require(len(set(pcs)) == len(pcs) == 48 and v.rq(t.registry + 8) == 0)
     hook = v.uc.hook_add(UC_HOOK_MEM_WRITE, write)
     for pc in pcs:
         writes.clear()
@@ -174,22 +174,22 @@ def initialize(t, pcs):
             # A pair of 24-byte Vec<fn()> tails, initially empty. The identity
             # of this writer is recovered later by following a registered thunk.
             q, = [a for a in writes if a + 24 in writes]
-            assert q not in vectors
+            _require(q not in vectors)
             for p in (q, q + 24):
-                assert v.rq(p - 16) == 4 and v.rq(p) == 1
+                _require(v.rq(p - 16) == 4 and v.rq(p) == 1)
             vectors[q] = pc, v.rq(v.rq(q - 8)), v.rq(v.rq(q + 16))
         else:
-            assert diff == 1
+            _require(diff == 1)
             item = v.rq(t.registry) + 120*count
             tag = v.rq(item) & 255
             entry = v.rq(t.names) + 40*(v.rq(item + 112) & 0xffff)
             cls = v.rd(v.rq(entry + 8), v.rq(entry + 16)).decode()
-            assert tag in range(3) and tag not in rows[cls]
+            _require(tag in range(3) and tag not in rows[cls])
             rows[cls][tag] = pc
             for off, name in CALLBACKS[tag]:
                 rows[cls][name] = v.rq(item + off)
     v.uc.hook_del(hook)
-    assert len(rows) == len(vectors) == 12 and v.rq(t.registry + 8) == 36
+    _require(len(rows) == len(vectors) == 12 and v.rq(t.registry + 8) == 36)
     return rows, vectors
 
 
@@ -210,7 +210,7 @@ def dispatch(t, cls, row, vectors, drivers):
             trace.append(('driver', addr))
         if addr in callbacks:
             # All versions hold the per-class guard while invoking the callback.
-            assert t.locked(lengths[trace[-1][1]] - offset)
+            _require(t.locked(lengths[trace[-1][1]] - offset))
             trace.append(('callback', addr))
             if t.system == 'linux':
                 v.pc = addr
@@ -230,9 +230,9 @@ def dispatch(t, cls, row, vectors, drivers):
     methods, constants = trace[0][1], trace[3][1]
     q = trace[1][1]
     writer, first, second = vectors[q]
-    assert trace == [('driver', methods), ('read', q, 8), ('callback', first),
-                     ('driver', constants), ('read', q + 24, 8), ('callback', second)]
-    assert methods != constants and not t.locked(q - offset)
+    _require(trace == [('driver', methods), ('read', q, 8), ('callback', first),
+                     ('driver', constants), ('read', q + 24, 8), ('callback', second)])
+    _require(methods != constants and not t.locked(q - offset))
     return writer, q - offset, methods, constants, first, second
 
 
@@ -248,7 +248,7 @@ def check_scalar_free(t, rows):
     v = t.vm
     if t.system == 'linux':
         dealloc = v.rq(0x9ba5a0)
-        assert dealloc == 0x528070
+        _require(dealloc == 0x528070)
     else:
         dealloc, = t.symbols['__rustc::__rust_dealloc']
     frees = []
@@ -265,15 +265,15 @@ def check_scalar_free(t, rows):
         v.wr(base, struct.pack('<4Q', 3, 1, 0, 0))
         frees.clear()
         v.invoke(rows[cls]['free'], 0, storage)
-        assert v.rd(storage + 32, 1) == b'\x01' and v.rq(base) == 1, (t.system, cls)
-        assert frees == [(cell, 80, 8), (storage, 40, 8)], (t.system, cls, frees)
+        _require(v.rd(storage + 32, 1) == b'\x01' and v.rq(base) == 1, (t.system, cls))
+        _require(frees == [(cell, 80, 8), (storage, 40, 8)], (t.system, cls, frees))
 
 
 def audit(t, modules, sites):
     pcs = t.initializers()
     rows, vectors = initialize(t, pcs)
     api = classdb_sites.api_table()
-    assert set(rows) == set(modules) == set(api)
+    _require(set(rows) == set(modules) == set(api))
     if t.system == 'linux':
         # Use only hard file and line data. The hybrid name suggestions are
         # specifically what this probe must not rely on.
@@ -313,40 +313,40 @@ def audit(t, modules, sites):
                     # The Linux linker may keep one name for identical no-ops.
                     if t.system == 'player' and (role == 'register_user_rpcs' or
                                                  role == 'register_user_properties' and not api[cls]['properties']):
-                        assert empty(v, t.system, r[role])
+                        _require(empty(v, t.system, r[role]))
                     else:
-                        assert r[role] in t.symbols[symbol], (t.system, cls, role, hex(r[role]))
-        assert len(drivers) == 2
+                        _require(r[role] in t.symbols[symbol], (t.system, cls, role, hex(r[role])))
+        _require(len(drivers) == 2)
         writer, base, m, c, first, second = dispatch(t, cls, r, vectors, drivers)
-        assert empty(v, t.system, second)
-        assert empty(v, t.system, first) == (not api[cls]['methods'])
-        assert writer not in found
+        _require(empty(v, t.system, second))
+        _require(empty(v, t.system, first) == (not api[cls]['methods']))
+        _require(writer not in found)
         found.add(writer)
         if t.system == 'linux':
-            assert all(locs[p][0] == f'src/{module}.rs' for p in (r[0], r[1], r[2]))
-            assert locs[writer] == locs[r[1]]
+            _require(all(locs[p][0] == f'src/{module}.rs' for p in (r[0], r[1], r[2])))
+            _require(locs[writer] == locs[r[1]])
             v.pc = r['register_user_properties']
             v.invoke(v.pc)
         else:
-            assert initializers == {r[0], r[1], r[2], writer}, (cls, initializers)
-            assert (m, c) == (methods, constants)
+            _require(initializers == {r[0], r[1], r[2], writer}, (cls, initializers))
+            _require((m, c) == (methods, constants))
             if t.system == 'android':
-                assert base == storage
+                _require(base == storage)
             if t.system == 'player':
-                assert t.symbols[f'<{owner}>::__registration_storage::STORAGE'] == {base}
+                _require(t.symbols[f'<{owner}>::__registration_storage::STORAGE'] == {base})
         addrs = (r[0], r[1], r[2], writer, base, r['register_user_methods_constants'], m, c,
                  first, second, r['register_user_properties'], r['default_get_virtual'], r['free'],
                  r['register_user_rpcs'], r['create'], r['recreate'], r['get_virtual'])
         yield '\t'.join((t.system, module, cls, *map(hex, addrs)))
-    assert len(found) == 12
+    _require(len(found) == 12)
     if t.system == 'player':
         player_free_symbols(t.symbols, owners, rows)
     if t.system in ('player', 'linux'):
         check_scalar_free(t, rows)
     if t.system == 'linux':
         expected = {a: (k, role, name, r) for a, k, role, name, _, r in sites if r}
-        assert v.methods == expected
-        assert v.props == {(k, p): 0x4e4ac0 for k in api for p in api[k]['properties']}
+        _require(v.methods == expected)
+        _require(v.props == {(k, p): 0x4e4ac0 for k in api for p in api[k]['properties']})
 
 
 def render(path):
@@ -355,7 +355,7 @@ def render(path):
     for sym, pc, size in elf.symbols():
         if '__registration_storage' in sym and size == 56:
             crate, module, cls, field, data, _ = pretty(sym).split('::')
-            assert (crate, field, data) == ('graphwarrust', '__registration_storage', 'STORAGE')
+            _require((crate, field, data) == ('graphwarrust', '__registration_storage', 'STORAGE'))
             modules[cls] = module, pc
     sites = list(classdb_sites.sites(addr_probe.Ctx(addr_probe.SO_DEFAULT)))
     lines = ['# tools/gdext_registration.py 2.0.60, ELF vaddr / PE VA / Mach-O vmaddr',
@@ -365,7 +365,7 @@ def render(path):
     for t in targets(elf, sites):
         lines.extend(audit(t, modules, sites))
         print(f'{t.system}: 48 initializers, 36 shards, 12 storage pairs, 24 callback entries')
-    assert len(lines) == 62
+    _require(len(lines) == 62)
     if path:
         list(audit(player(path), modules, sites))
         print('player: all 12 classes, 48 initializers and 24 callback entries matched')

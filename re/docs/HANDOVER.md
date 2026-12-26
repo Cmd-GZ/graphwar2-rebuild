@@ -56,6 +56,8 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
 
      - **收包舍入与回放点列**见 [06-verification.md §28](06-verification.md#28-收包舍入与客户端点列)。真实收包使用默认浮点读取。夹具直接传入的浮点值和原始报文单独保真。启用 `float_roundtrip` 会让 17 条回放点列多出末点。
 
+     - **绘制与注册**。十二类的四个初始化入口都应直接位于各自源码模块。`ObstacleDrawer` 由棋盘持有，局部刷新借用 `ObstacleUpdateData`。改后同时查模块名、写入下标和上传内容，见[验证 §245](06-verification.md#245-节点所在模块与障碍局部更新)。
+
      - **特效调度**。`EffectDrawer` 以两个后端闭包接收 ID 和单步。回放暂停时仍可单步，切勿在场景同步里追加按帧步进。`0x4e2d50` 的归属、已知字段流与真实场景检查见 [06-verification.md](06-verification.md) §34。字段偏移与释放次序须分别检查，见[特效、按钮、贴图和 AI 任务](06-verification.md#239-对象的字段位置和释放次序)。
 
      - **独立审计**。先查 [源码差异表](../fixtures/v3_source_gaps.tsv)及[合入复核](06-verification.md#230-teamwork-独立审计与合入复核)。Teamwork 的 `gap_001` 与 `SG-01` 重叠，已补回[后端释放时的断开与停服](06-verification.md#231-后端释放时的断开与停服)。`gap_002` 已补回普通按钮回调的错误分支。`gap_003` 已随 `SG-05` 修正，见[本机服务端重启与关房](06-verification.md#233-本机服务端重启与关房)。`SG-02` 已修正[特效清理的方法边界](06-verification.md#232-特效清理与回放倒带)和跨平台记录。`SG-03` 已接入[信号回溯](06-verification.md#235-linux-诊断信号与回溯)，回溯在主循环延后执行，行为仍标部分一致。`SG-04` 启动时已读取[发送开关](06-verification.md#236-崩溃报告的启动与发送)，只用独立用户目录中的合成数据与回环接收端对照，默认保留本地日志。[独立复核](06-verification.md#234-teamwork-跨类标记与相邻入口复核)已覆盖 B 组全部 92 个标记与 C 组 9 个区域样本，复跑 `teamwork_followup.py --check --check-global`。重选 A 组可用 `teamwork_review.py --check --list-new`，新增候选不能计为已审。

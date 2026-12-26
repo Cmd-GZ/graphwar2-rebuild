@@ -70,7 +70,7 @@ def player_image(path):
     return image, symbols
 
 
-def player(path):
+def player(path, *, previous=False):
     """Locate the actual monomorphizations. No hard-coded rebuild code addresses."""
     image, symbols = player_image(path)
     def find(prefix, suffix=""):
@@ -90,7 +90,7 @@ def player(path):
     # Older comparison libraries use the provisional name Individual.
     workers = (sender + "FunctionResult>> ", sender + "Individual>> ")
     sites = Sites(
-        find(drop + "gw2_rebuild::effect_drawer::node_class::EffectDrawer>"),
+        find(drop + "gw2_rebuild::effect_drawer::" + ("node_class::" if previous else "") + "EffectDrawer>"),
         find(drop + "gw2_rebuild::graphwar_button::GraphwarButton>"),
         find(drop + "alloc::rc::RcInner<" + loader),
         find("<alloc::rc::Rc<" + loader, ">::drop_slow"),
@@ -293,7 +293,7 @@ def main():
     if args.player:
         exercise("player", *player(args.player))
     if args.previous:
-        h, sites = player(args.previous)
+        h, sites = player(args.previous, previous=True)
         for test, name, _ in cases:
             try:
                 list(test(h, sites))

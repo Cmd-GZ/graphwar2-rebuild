@@ -42,7 +42,7 @@ NATIVE = {
 
 def debug(library):
     layout, symbols = debug_symbols(library, {
-        "gw2_rebuild::graphwar_function_input::node_class::GraphwarFunctionInput":
+        "gw2_rebuild::graphwar_function_input::GraphwarFunctionInput":
             ("active_soldier", "last_turn_number"),
     })
     settings = dict(layout=layout, symbols=symbols, library=library.name)

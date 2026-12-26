@@ -1,4 +1,4 @@
-"""Resolve a class by its derive shard when the impls live in another scope."""
+"""Require original module paths while retaining a reader for historical layouts."""
 import unittest
 
 from gdext_symbols import INIT, player_binding, player_free_symbols, player_initializers
@@ -29,25 +29,37 @@ class PlayerBinding(unittest.TestCase):
             with self.assertRaises(ValueError):
                 player_initializers(symbols, invalid)
 
-    def resolve(self, outer, inner):
+    def resolve(self, outer, inner, *, allow_nested=False):
         root = 'gw2_rebuild::mod1'
         symbols = {root + INIT: outer, root + '::node_class' + INIT: inner,
                    'gw2_rebuild::mod10' + INIT: {1, 2, 3, 4}}
-        return player_binding(symbols, 'mod1', 'Root', 1)
+        return player_binding(symbols, 'mod1', 'Root', 1, allow_nested=allow_nested)
 
-    def test_binding_follows_the_struct(self):
+    def test_current_player_needs_all_initializers_in_the_original_module(self):
+        every = {1, 2, 3, 4}
+        self.assertEqual(self.resolve(every, set()), ('gw2_rebuild::mod1::Root', every))
+        for mask in range(15):
+            outer = {pc for pc in every if mask & (1 << (pc - 1))}
+            with self.subTest(outer=outer), self.assertRaises(AssertionError):
+                self.resolve(outer, every - outer)
+        root = 'gw2_rebuild::mod1'
+        folded = {root + INIT: every, root + '::extra' + INIT: {1}}
+        with self.assertRaises(AssertionError):
+            player_binding(folded, 'mod1', 'Root', 1)
+
+    def test_historical_binding_follows_the_struct(self):
         all_pcs = {1, 2, 3, 4}
         outer = 'gw2_rebuild::mod1::Root'
         inner = 'gw2_rebuild::mod1::node_class::Root'
         for pcs, owner in [(set(), inner), ({1}, outer), ({2, 3, 4}, inner), (all_pcs, outer)]:
             with self.subTest(pcs=pcs):
-                self.assertEqual(self.resolve(pcs, all_pcs - pcs), (owner, all_pcs))
+                self.assertEqual(self.resolve(pcs, all_pcs - pcs, allow_nested=True), (owner, all_pcs))
 
     def test_rejects_missing_extra_or_duplicate_initializers(self):
         for a, b in [({2, 3}, {4, 5}), ({1}, {2, 3}), ({1}, {2, 3, 4, 5}),
                      ({1, 2}, {1, 3}), ({1, 2}, {2, 3})]:
             with self.subTest(outer=a, inner=b), self.assertRaises(AssertionError):
-                self.resolve(a, b)
+                self.resolve(a, b, allow_nested=True)
 
 
 if __name__ == '__main__':

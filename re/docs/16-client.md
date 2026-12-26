@@ -1615,10 +1615,12 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 | 棋盘内的偏移 | 观测到的用途 | 在场景树里的位置 |
 |---|---|---|
 | `+0x00..+0x50` | 障碍纹理、精灵、字节缓冲、图像 | 第一次上传才创建 `Sprite2D`，直接挂在棋盘 |
-| `+0x50..+0x68` | 待刷新的矩形，起始一项 `(0,0,1000,600)` | 无节点 |
+| `+0x50..+0x68` | `Vec<obstacle_drawer::ObstacleUpdateData>`，起始一项 `(0,0,1000,600)` | 无节点 |
 | `+0x68..+0x80` | 棋盘自身的 `Base<Control>` | 棋盘 |
 | `+0x80..+0xc8` | 曲线表、父控件和线条的 z 值 | 每条 `Line2D` 直接挂在棋盘，z 值为构造时棋盘 z 加 1 |
 | `+0xc8 / +0xe0 / +0xf8` | 坐标轴、实体、特效各占 24 字节 | 依次为 `AxisDrawer`、`EntityDrawer`、`EffectDrawer`，z 值偏移为 −1、+2、+3 |
+
+〔观测〕障碍更新按队列顺序逐项上传。部分更新时先连读两次尺寸再设置位置和缩放，上传期间仍持有掩码锁。首次建图时只在复制掩码时持锁。两种路径和空交集的对照见[障碍更新的连续对照](06-verification.md#245-节点所在模块与障碍局部更新)。
 
 〔逐位〕[两端初始化与第一次建线](../fixtures/plane_init_truth.jsonl) 的四种初始 z 值均给出相同的调用参数和字段关系。棋盘 z 为 −1 时，线条会显式收到 z 值 0。首次传入 0 个可见点就会创建第 4 个直接子节点，随后传入 1 个可见点只追加点。这里的 4 是单线、无障碍贴图条件下的观测值。
 
@@ -1877,3 +1879,27 @@ cmp "$(find "$D/original/home" -name player.config)" "$(find "$D/ours/home" -nam
 〔观测〕根节点在状态变化时直接按分支顺序执行操作，最后写回新状态。回到准备状态会清理曲线和特效，并标记实体需要更新。战役自然结束时，选关页的显示回调发生在棋盘清场之前。停客户端或停服务器本身不要求删除隐藏棋盘上的精灵。回到选关页后，原有精灵仍在树上，重新开始第一关后才观察到新实例。
 
 〔观测〕回放进入 `Setup` 显示对局页。主菜单、多人、玩家设置三种模式在该分支共用 `GameSetup`。〔未知〕主菜单或玩家设置下能否实际收到这一状态，仍需实机路径确认。分支矩阵、战役存档和五组场景复跑见[进入准备状态时的调用顺序](06-verification.md#162-进入准备状态时的调用顺序)。
+
+## 117. 实播障碍破坏
+
+〔观测〕[采集器](../tools/frame_capture.py)的默认回放流程停在载入态。`replay_play` 点击列表首行，`replay_end` 只等 45 秒。保留这套历史判据。加 `--obstacle-replay` 时单独拷贝冻结样本 `1783413739`，仍取同样四屏，最后一步在 (149,629) 点播放并等 9 秒。样本含 18 次添加和 3 次破坏，后两次中心相同。每次使用空回放目录，脚本会核对文件摘要，并拒绝只拍到同一棋盘、采样区仍在变化和混用停帧模式。
+
+〔逐位〕Linux 原版 2.0.60 和复原端优化玩家库在独立 Xvfb 上运行，窗口均为 1920×1160，日志均为 Vulkan 1.4.357 Forward+、RTX 4060 Laptop。前两对先独立试点，后四对用上述开关。每屏取 3 帧。左上角为原点，右下界不含。每处 48×48 区域在两端各 6 次、同状态的全部截图中 RGB 相同。三次破坏中重复上传的核对另见[机器码对照](06-verification.md#245-节点所在模块与障碍局部更新)。
+
+| 区域 | 载入至播放后变化的像素 | 载入 RGB 摘要前 12 位 | 播放后 RGB 摘要前 12 位 |
+| --- | ---: | --- | --- |
+| [339,387) × [503,551) | 362 | `21e7efa45539` | `7830257cc94e` |
+| [1405,1453) × [811,859) | 377 | `25ff0d26d027` | `67953c83070b` |
+
+〔观测〕[整屏比较](../tools/frame_diff.py)用每屏首帧，未加掩膜。六对载入画面有一对逐像素相同，其余五对差异在底部输入框。两端均出现过两种不同的函数显示，和[同时回合的旁观选人](06-verification.md#170-输入框选择士兵和写入回合号的时机)相符。结算屏依次差 20,673、1,934、20,776、20,717、20,761、20,693 像素。输入相同的一对仍在三团粒子和一处待机环有差异。原版两次启动在这些区域也有差异。〔未知〕没有控制粒子的随机输入或逐帧对齐环的相位。
+
+复跑时准备已导入的玩家工程、Pillow 和 NumPy，原版在隔离网络内运行。用独立输出目录和空闲显示号。两端的 `manifest.json` 均需 `ok=true`，核对 `renderer`、`obstacle_replay_sha256` 和 `obstacle_samples`。后者含两块区域的完整 SHA-256。整屏判定另看 TSV。
+
+```bash
+out=$(mktemp -d)
+run=(python3 re/tools/frame_capture.py --flow replay --seed-replays --obstacle-replay)
+"${run[@]}" --side original --out "$out/orig" --display-num 187
+"${run[@]}" --side ours --client .gw2-build/client --out "$out/ours" --display-num 188
+python3 re/tools/frame_diff.py --screens menu,replay_lobby,replay_play,replay_end \
+  --orig "$out/orig" --mine "$out/ours" --out "$out/frames.tsv" --thresholds re/fixtures/frame_diff_thresholds.txt
+```

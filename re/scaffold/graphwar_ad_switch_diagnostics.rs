@@ -1,5 +1,4 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
-use crate::graphwar_ad_switch::AdSwitch;
 
 #[godot_api(secondary)]
 impl GraphwarAdSwitch {

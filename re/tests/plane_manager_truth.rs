@@ -201,6 +201,7 @@ fn obstacle_callbacks_match_native_order_and_per_frame_uploads() {
                 "{case}"
             );
             let capacity = rects.capacity();
+            let queued: Vec<_> = rects.iter().map(std::ptr::from_ref).collect();
             let mut draws = vec![];
             let mut reads = 0;
             let uploads = gp::flush_obstacle_updates(
@@ -211,7 +212,10 @@ fn obstacle_callbacks_match_native_order_and_per_frame_uploads() {
                         ((), c.mirror_x())
                     })
                 },
-                |_, rect, flip| draws.push((corners(rect), u8::from(flip))),
+                |_, rect, flip| {
+                    assert_eq!(std::ptr::from_ref(rect), queued[draws.len()], "{case}");
+                    draws.push((corners(*rect), u8::from(flip)));
+                },
             );
             assert_eq!(frame.redraw, 1);
             assert_eq!(reads * 4, frame.lookups, "{case}");
@@ -230,6 +234,28 @@ fn obstacle_callbacks_match_native_order_and_per_frame_uploads() {
 
 #[test]
 fn obstacle_la8_builder_and_clipped_alpha_writes_match_native() {
+    use std::ops::{Index, IndexMut};
+
+    struct Pixels {
+        bytes: Vec<u8>,
+        indices: Vec<usize>,
+    }
+
+    impl Index<usize> for Pixels {
+        type Output = u8;
+
+        fn index(&self, _: usize) -> &u8 {
+            panic!("unexpected packed array read")
+        }
+    }
+
+    impl IndexMut<usize> for Pixels {
+        fn index_mut(&mut self, index: usize) -> &mut u8 {
+            self.indices.push(index);
+            &mut self.bytes[index]
+        }
+    }
+
     #[derive(Deserialize)]
     struct Row {
         case: String,
@@ -259,18 +285,22 @@ fn obstacle_la8_builder_and_clipped_alpha_writes_match_native() {
             max_y,
         };
         let writes = row.writes.unwrap();
-        let mut pixels = vec![0x96; 2 * mask.len()];
-        let mut expected = pixels.clone();
+        let mut pixels = Pixels {
+            bytes: vec![0x96; 2 * mask.len()],
+            indices: Vec::new(),
+        };
+        let mut expected = pixels.bytes.clone();
         for &(index, byte) in &writes {
             expected[index] = byte;
         }
         assert_eq!(
-            od::update_alpha(&mask, &mut pixels, rect),
+            od::update_alpha(&mask, &mut pixels, &rect),
             writes.len(),
             "{}",
             row.case
         );
-        assert!(pixels == expected, "{} changed unexpected pixels", row.case);
+        assert!(pixels.indices.iter().copied().eq(writes.iter().map(|w| w.0)), "{}", row.case);
+        assert!(pixels.bytes == expected, "{} changed unexpected pixels", row.case);
         if row.sprite {
             let ((x, y), (sx, sy)) = od::sprite_transform(row.dims.into(), row.flip);
             assert_eq!(

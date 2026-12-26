@@ -113,7 +113,7 @@ def run(home, program, script, client=None):
         offset = debug_layout(path, {
             ROOT_TYPE:
                 ("backend", "texture_loader", "play_screen_control"),
-            "gw2_rebuild::entity_drawer::node_class::EntityDrawer": ("kernel_dirty",),
+            "gw2_rebuild::entity_drawer::EntityDrawer": ("kernel_dirty",),
         })
         at, get = symbols(path, SUFFIXES, LOOKUPS)
         library = path.name

@@ -16,7 +16,7 @@ from unicorn import UC_HOOK_CODE, arm64_const as arm, x86_const as x86
 from arm64_sym import Elf, find_so
 import classdb_sites
 from gdext_registration import OUT as REGISTRATIONS, initialize, player, targets
-from linux_oracle import ROOT, REPO_ROOT
+from linux_oracle import _require, ROOT, REPO_ROOT
 
 OUT = ROOT / 'fixtures/gdext_virtuals.tsv'
 FORMAT = {'linux': 0x8aa5c0, 'android': 0x7c65b4, 'windows': 0x18099f040,
@@ -37,9 +37,10 @@ def inputs():
             entry = classes[base]
             for m in entry.get('methods', []):
                 if m.get('is_virtual'):
-                    assert methods.setdefault(m['name'], m['hash']) == m['hash']
+                    signature = methods.setdefault(m['name'], m['hash'])
+                    _require(signature == m['hash'], (base, m['name'], signature, m['hash']))
             base = entry.get('inherits')
-    assert len(methods) == 31 and methods['_enter_tree'] == methods['_draw'] == methods['_ready']
+    _require(len(methods) == 31 and methods['_enter_tree'] == methods['_draw'] == methods['_ready'])
     return methods
 
 
@@ -58,9 +59,9 @@ def lookup(t, pc):
     def fmt(uc, address, size, data):
         nonlocal calls
         calls += 1
-        assert uc.reg_read(arg) == key
+        _require(uc.reg_read(arg) == key)
         out = v.rq(uc.reg_read(dest))
-        assert not v.rq(out) and not v.rq(out + 16)
+        _require(not v.rq(out) and not v.rq(out + 16))
         # Tail-call the actual String writer in the formatter's vtable.
         # It allocates the buffer the caller will drop after the comparison.
         writer = v.rq(v.rq(uc.reg_read(dest) + 8) + 24)
@@ -80,10 +81,10 @@ def lookup(t, pc):
         nonlocal length
         before = calls
         length = len(method)
-        assert method.isascii() and length < 128
+        _require(method.isascii() and length < 128)
         v.wr(key, method.encode())
         result = v.invoke(entry, 0, key, signature)
-        assert calls == before + 1
+        _require(calls == before + 1)
         return result[0] if t.system == 'windows' else result
 
     return resolve
@@ -98,14 +99,15 @@ def probe(t, methods):
         expected = {r[2]: (int(r[14], 16), int(r[19], 16))
                     for r in (s.split('\t') for s in REGISTRATIONS.read_text().splitlines())
                     if r[0] == t.system}
-        assert {c: tuple(r[k] for k in LOOKUP) for c, r in rows.items()} == expected
+        _require({c: tuple(r[k] for k in LOOKUP) for c, r in rows.items()} == expected)
     resolve = lookup(t, pc)
     hits = {}
     for cls, row in rows.items():
         for role in LOOKUP:
             for name, signature in methods.items():
                 match = resolve(row[role], name, signature)
-                assert not resolve(row[role], name, signature ^ 1), (t.system, cls, role, name)
+                wrong = resolve(row[role], name, signature ^ 1)
+                _require(not wrong, (t.system, cls, role, name))
                 if match:
                     hits[cls, role, name] = match
     print(f'{t.system}: {len(rows)*len(LOOKUP)*len(methods)} lookups and as many wrong hashes, '
@@ -118,7 +120,7 @@ def render(client):
     results = {t.system: probe(t, methods) for t in targets(Elf(find_so()), [])}
     linux = results['linux']
     for system, hits in results.items():
-        assert hits.keys() == linux.keys(), (system, hits.keys() ^ linux.keys())
+        _require(hits.keys() == linux.keys(), (system, hits.keys() ^ linux.keys()))
     if client:
         delta = probe(player(client), methods).keys() ^ linux.keys()
         if delta:
@@ -128,13 +130,13 @@ def render(client):
     sites = [s.split('\t') for s in (OUT.parent / 'classdb_bindings.tsv').read_text().splitlines()]
     calls = {int(a, 16): (cls, '_' + name, handler)
              for a, cls, role, name, handler, _ in sites if role == 'virtual'}
-    assert set(linux.values()) == set(calls) and len(linux) == len(calls) == 42
+    _require(set(linux.values()) == set(calls) and len(linux) == len(calls) == 42)
     lines = ['# tools/gdext_virtuals.py 2.0.60, ELF vaddr / PE VA / Mach-O vmaddr',
              '# class\tresolver\tmethod\thash\tlinux_dispatch\t' + '\t'.join(results)]
     for key, addr in sorted(linux.items()):
         owner, _, method = key
         cls, name, handler = calls[addr]
-        assert (owner, method) == (cls, name)
+        _require((owner, method) == (cls, name))
         lines.append('\t'.join([*key, hex(methods[method]), handler, *[hex(h[key]) for h in results.values()]]))
     return '\n'.join(lines) + '\n'
 

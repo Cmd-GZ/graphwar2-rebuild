@@ -13,7 +13,7 @@ from unicorn.x86_const import (UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI,
                                UC_X86_REG_RSP as SP, UC_X86_REG_XMM0 as X0,
                                UC_X86_REG_XMM1 as X1)
 from draw_util_oracle import DrawOracle
-from linux_oracle import ROOT, fixture_mode, jsonl
+from linux_oracle import _require, ROOT, fixture_mode, jsonl
 
 HIGH_BIT = 1 << 63
 
@@ -109,7 +109,7 @@ class PlaneOracle(DrawOracle):
         self.wr(uc.reg_read(DI), struct.pack('<3Q', 0, 1, 2))
 
     def node(self, uc):
-        assert self.rd(uc.reg_read(CX), uc.reg_read(R8)) == b'GraphwarRootNode'
+        _require(self.rd(uc.reg_read(CX), uc.reg_read(R8)) == b'GraphwarRootNode')
         self.wr(uc.reg_read(DI), struct.pack('<4Q', 1, 1, 2, 3))
 
     def root_node(self, uc):
@@ -131,28 +131,28 @@ class PlaneOracle(DrawOracle):
             self.calls.append([name, hex(self.rq(uc.reg_read(R8) + 32))])
 
     def event(self, uc, _):
-        assert uc.reg_read(DI) == self.scene
+        _require(uc.reg_read(DI) == self.scene)
         self.events.append(self.rq(uc.reg_read(SI)) ^ HIGH_BIT)
 
     def clear(self, uc, _):
         self.events.append(self.rq(uc.reg_read(SI)) ^ HIGH_BIT)
 
     def invalid(self, uc):
-        assert self.rd(uc.reg_read(DI), uc.reg_read(SI)) == b'explicit panic'
+        _require(self.rd(uc.reg_read(DI), uc.reg_read(SI)) == b'explicit panic')
         loc = uc.reg_read(DX)
-        assert self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/graphwar_plane.rs'
+        _require(self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/graphwar_plane.rs')
         raise BadEvent(self.u32(loc + 16), self.u32(loc + 20))
 
     def draw(self, uc):
-        assert uc.reg_read(DI) == self.scene and uc.reg_read(CX) == self.client
-        assert self.rq(self.owner + 16) == 1
-        assert bool(uc.reg_read(SI)) == bool(uc.reg_read(DX)) == self.bound
+        _require(uc.reg_read(DI) == self.scene and uc.reg_read(CX) == self.client)
+        _require(self.rq(self.owner + 16) == 1)
+        _require(bool(uc.reg_read(SI)) == bool(uc.reg_read(DX)) == self.bound)
         rect = struct.unpack('<4i', self.rd(uc.reg_read(R8), 16))
         self.draws.append([hex(self.rq(uc.reg_read(SP)) - 5), rect, uc.reg_read(R9)])
 
     def rects(self):
         n = self.rq(self.scene + 0x60)
-        assert n <= self.rq(self.scene + 0x50)
+        _require(n <= self.rq(self.scene + 0x50))
         p = self.rq(self.scene + 0x58)
         return [struct.unpack('<4i', self.rd(p + 16 * i, 16)) for i in range(n)]
 
@@ -168,14 +168,14 @@ class PlaneOracle(DrawOracle):
             self.trace(pc, lambda uc, pc: subscriptions.append((pc, self.rq(self.owner + 16))))
         self.trace(0x4be6e0, lambda uc, _: overviews.append((uc.reg_read(DI), self.rq(self.owner + 16))))
         self.invoke(0x4b7a70, self.scene)
-        assert subscriptions == [(0x44b7f0, 0), (0x514b40, (1 << 64) - 1)] * 3
-        assert self.rq(self.owner + 16) == 0
+        _require(subscriptions == [(0x44b7f0, 0), (0x514b40, (1 << 64) - 1)] * 3)
+        _require(self.rq(self.owner + 16) == 0)
         ready = self.rects()
-        assert self.calls == ['on_resized', 'resized',
+        _require(self.calls == ['on_resized', 'resized',
                               ['add_obstacle_event', '0x4b8210'],
                               ['destroy_obstacle_event', '0x4b8210'],
-                              ['clear_obstacles_event', '0x4b8010']]
-        assert [v[0] for v in self.child_sizes] == [0xc8, 0xe0, 0xf8]
+                              ['clear_obstacles_event', '0x4b8010']])
+        _require([v[0] for v in self.child_sizes] == [0xc8, 0xe0, 0xf8])
         if not client:
             self.wq(self.client, 0)
         frames = []
@@ -200,13 +200,13 @@ class PlaneOracle(DrawOracle):
             self.turn_lists.clear()
             overviews.clear()
             self.invoke(0x4b83f0, self.scene, xmm=[0.016])
-            assert overviews == ([(self.client if client else 0, 1)] if before else [])
-            assert self.rq(self.owner + 16) == 0
-            assert self.redraw == 1 and not self.rects()
+            _require(overviews == ([(self.client if client else 0, 1)] if before else []))
+            _require(self.rq(self.owner + 16) == 0)
+            _require(self.redraw == 1 and not self.rects())
             if before and client:
                 self.validate(turn, mode)
             else:
-                assert not self.lookups
+                _require(not self.lookups)
             frames.append(dict(edits=edits, tags=self.events.copy(), before=before,
                                redraw=self.redraw, lookups=len(self.lookups), draws=self.draws))
         return dict(case=case, local=local, teams=teams, bots=bots, turn=turn, mode=mode,
@@ -222,10 +222,10 @@ class PlaneOracle(DrawOracle):
             row = dict(tag=tag, bits=list(map(bits, (x, y, r))))
             try:
                 self.invoke(0x4be3e0, self.scene, buf)
-                assert len(self.rects()) == len(old) + 1 and self.rects()[:-1] == old
+                _require(len(self.rects()) == len(old) + 1 and self.rects()[:-1] == old)
                 row['rect'] = self.rects()[-1]
             except BadEvent as ex:
-                assert ex.args == (174, 18) and self.rects() == old
+                _require(ex.args == (174, 18) and self.rects() == old)
                 row['panic'] = ex.args
             rows.append(row)
         return rows
@@ -243,7 +243,7 @@ def check_missing_root():
 
         def unwrap(self, uc):
             loc = uc.reg_read(DI)
-            assert self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/graphwar_plane.rs'
+            _require(self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/graphwar_plane.rs')
             raise BadEvent(*struct.unpack('<II', self.rd(loc + 16, 8)))
 
     for pc, where in [(0x4b7a70, (218, 129)), (0x4b83f0, (254, 133)), (0x4b5df0, (274, 129))]:
@@ -251,14 +251,14 @@ def check_missing_root():
         o.hook(o.rq(0x9ba870), o.unwrap)
         if pc == 0x4b83f0:
             o.invoke(pc, o.scene, xmm=[.016])
-            assert o.redraw == 1 and not o.rects()
+            _require(o.redraw == 1 and not o.rects())
             o.invoke(0x4bddb0, o.scene)
         try:
             o.invoke(pc, o.scene, xmm=[.016])
         except BadEvent as error:
-            assert error.args == where
+            _require(error.args == where)
             if pc == 0x4b7a70:
-                assert o.calls == ['on_resized', 'resized'] and len(o.child_sizes) == 3
+                _require(o.calls == ['on_resized', 'resized'] and len(o.child_sizes) == 3)
         else:
             raise AssertionError((hex(pc), where))
 

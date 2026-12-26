@@ -8,7 +8,7 @@ index sequence, data and transform parameters. No frame data is saved.
 """
 import struct
 
-from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
+from linux_oracle import _require, LinuxOracle, ROOT, fixture_mode, jsonl
 from plane_oracle import DI, SI, DX, CX, R8, R9, SP, X0, X1, f32
 
 
@@ -45,7 +45,7 @@ class Oracle(LinuxOracle):
         self.trace(0x46bd00, lambda uc, _: self.lookups.append(self.size_reads))
 
     def get_size(self, uc):
-        assert self.rq(self.manager + 16) == 0 and not self.lookups
+        _require(self.rq(self.manager + 16) == 0 and not self.lookups)
         self.size_reads += 1
         uc.reg_write(X0, f32(self.dims[0]))
         uc.reg_write(X1, f32(self.dims[1]))
@@ -55,25 +55,25 @@ class Oracle(LinuxOracle):
                                      uc.reg_read(X1) & 0xffffffff])
 
     def append(self, uc):
-        assert self.rq(self.manager + 16) == 1 and self.u32(self.arc + 16) == 0
-        assert uc.reg_read(DI) == self.drawer + 48
+        _require(self.rq(self.manager + 16) == 1 and self.u32(self.arc + 16) == 0)
+        _require(uc.reg_read(DI) == self.drawer + 48)
         tag, value = self.rd(uc.reg_read(SI), 2)
-        assert tag == 0
+        _require(tag == 0)
         self.initial.append(value)
 
     def index(self, uc):
-        assert uc.reg_read(DI) == self.drawer + 48
+        _require(uc.reg_read(DI) == self.drawer + 48)
         i = uc.reg_read(SI)
-        assert i < 1_200_000 and self.u32(self.arc + 16) == 1
+        _require(i < 1_200_000 and self.u32(self.arc + 16) == 1)
         self.indices.append(i)
         return self.pixels + i
 
     def image(self, uc):
-        assert self.lookups == [self.size_reads]
-        assert self.rq(self.manager + 16) == 1
-        assert self.u32(self.arc + 16) == int(bool(self.rq(self.drawer)))
-        assert [uc.reg_read(reg) for reg in (SI, DX, CX, R8, R9)] == [
-            1000, 600, 0, 1, self.drawer + 48]
+        _require(self.lookups == [self.size_reads])
+        _require(self.rq(self.manager + 16) == 1)
+        _require(self.u32(self.arc + 16) == int(bool(self.rq(self.drawer))))
+        _require([uc.reg_read(reg) for reg in (SI, DX, CX, R8, R9)] == [
+            1000, 600, 0, 1, self.drawer + 48])
         self.site = self.rq(uc.reg_read(SP)) - 6
         raise ImageReady()
 
@@ -94,10 +94,10 @@ class Oracle(LinuxOracle):
         row = dict(case=name, rect=rect, dims=dims, flip=flip, sprite=sprite,
                    site=hex(self.site), sizes=self.size_reads, transform=self.transform_calls)
         if init:
-            assert self.site == 0x3ee845 and len(self.initial) == 512
+            _require(self.site == 0x3ee845 and len(self.initial) == 512)
             row['initial'] = self.initial.hex()
         else:
-            assert self.site == 0x3ee3ca
+            _require(self.site == 0x3ee3ca)
             row['writes'] = [[i, self.rd(self.pixels + i, 1)[0]] for i in self.indices]
         return row
 
@@ -109,7 +109,7 @@ def check_missing_image():
 
         def unwrap(self, uc):
             loc = uc.reg_read(DI)
-            assert self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/obstacle_drawer.rs'
+            _require(self.rd(self.rq(loc), self.rq(loc + 8)) == b'src/obstacle_drawer.rs')
             raise ValueError(*struct.unpack('<II', self.rd(loc + 16, 8)))
 
     for init, where in [(True, (62, 133)), (False, (128, 136))]:
@@ -118,7 +118,7 @@ def check_missing_image():
         try:
             o.run('missing', [0, 0, 2, 2], [300., 90.], False, init=init)
         except ValueError as error:
-            assert error.args == where, (init, error)
+            _require(error.args == where, (init, error))
         else:
             raise AssertionError(('missing image', init))
 

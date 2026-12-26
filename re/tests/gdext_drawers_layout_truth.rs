@@ -36,16 +36,18 @@ fn non_gdext_drawer_core_and_data_layouts() {
     use gw2_rebuild::axis_drawer::AxisMode;
     use gw2_rebuild::effect_drawer::particles::{EffectData, Particle};
     use gw2_rebuild::graphwar_ad_switch::{AdSwitch, DEFAULT_OWNED, OWNED_FIELD_OFFSET};
-    use gw2_rebuild::graphwar_plane::{PixelRect, FULL_CANVAS_RECT};
+    use gw2_rebuild::graphwar_plane::FULL_CANVAS_RECT;
+    use gw2_rebuild::obstacle_drawer::ObstacleUpdateData;
 
     assert_eq!(size_of::<AxisMode>(), 1);
     assert_eq!(size_of::<AdSwitch>(), 1);
     assert!(DEFAULT_OWNED);
     assert_eq!(OWNED_FIELD_OFFSET, 0x18);
-    assert_eq!(size_of::<PixelRect>(), 16);
+    assert_eq!(size_of::<ObstacleUpdateData>(), 16);
+    assert_eq!(std::mem::align_of::<ObstacleUpdateData>(), 4);
     assert_eq!(
         FULL_CANVAS_RECT,
-        PixelRect {
+        ObstacleUpdateData {
             min_x: 0,
             min_y: 0,
             max_x: 1000,
@@ -104,9 +106,9 @@ mod gdext_layout {
     use gw2_rebuild::graphwar_button::GraphwarButton;
     use gw2_rebuild::graphwar_long_press_animation::GraphwarLongPressAnimation;
     use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
-    use gw2_rebuild::graphwar_plane::{GraphwarPlane, PixelRect};
+    use gw2_rebuild::graphwar_plane::GraphwarPlane;
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
-    use gw2_rebuild::obstacle_drawer::ObstacleDrawer;
+    use gw2_rebuild::obstacle_drawer::{ObstacleDrawer, ObstacleUpdateData};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::mem::align_of;
@@ -217,7 +219,7 @@ mod gdext_layout {
             ORIG_ENTITY_DRAWER + extra + 8
         );
 
-        // GraphwarPlane: ObstacleDrawer (80+3e) + Vec<PixelRect> (24) + Base<Control> (24+e)
+        // GraphwarPlane: ObstacleDrawer (80+3e) + Vec<ObstacleUpdateData> (24) + Base<Control> (24+e)
         // + FunctionDrawer (72+e) + 3 user Gd handles (3*(24+e)) = 272+8e.
         assert_eq!(size_of::<ObstacleDrawer>(), 0x50 + 3 * extra);
         assert_eq!(size_of::<FunctionDrawer>(), 0x48 + extra);
@@ -225,7 +227,7 @@ mod gdext_layout {
         assert_eq!(size_of::<Gd<EntityDrawer>>(), 0x18 + extra);
         assert_eq!(size_of::<Gd<EffectDrawer>>(), 0x18 + extra);
         let plane_fields = size_of::<ObstacleDrawer>()
-            + size_of::<Vec<PixelRect>>()
+            + size_of::<Vec<ObstacleUpdateData>>()
             + size_of::<Base<Control>>()
             + size_of::<FunctionDrawer>()
             + size_of::<Gd<AxisDrawer>>()

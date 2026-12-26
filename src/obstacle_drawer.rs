@@ -5,6 +5,26 @@
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::obstacle_drawer::*;
 
+/// Dirty rectangle in pixel space stored as corner coordinates `(min_x, min_y, max_x, max_y)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ObstacleUpdateData {
+    pub min_x: i32,
+    pub min_y: i32,
+    pub max_x: i32,
+    pub max_y: i32,
+}
+
+impl ObstacleUpdateData {
+    /// Width in pixels.
+    pub const fn width(self) -> i32 {
+        self.max_x.wrapping_sub(self.min_x)
+    }
+    /// Height in pixels.
+    pub const fn height(self) -> i32 {
+        self.max_y.wrapping_sub(self.min_y)
+    }
+}
+
 /// Godot 4 `Image::Format::LA8` discriminant (`L8 = 0`, `LA8 = 1`).
 pub const IMAGE_FORMAT_LA8: i64 = 1;
 
@@ -46,10 +66,10 @@ pub fn fill_pixels(mask: &[u8], out: &mut Vec<u8>) {
 
 /// Updates only the alpha channel bytes within the inclusive intersection of `rect` and the
 /// `1000 x 600` canvas, leaving luminance and out-of-rect bytes untouched.
-pub fn update_alpha(
+pub fn update_alpha<P: std::ops::IndexMut<usize, Output = u8> + ?Sized>(
     mask: &[u8],
-    pixels: &mut [u8],
-    rect: crate::graphwar_plane::PixelRect,
+    pixels: &mut P,
+    rect: &ObstacleUpdateData,
 ) -> usize {
     let w = crate::plane::CANVAS_W as i32;
     let h = crate::plane::CANVAS_H as i32;
@@ -147,7 +167,7 @@ impl ObstacleDrawerCore {
         &mut self,
         size: (f32, f32),
         mask: &[u8],
-        rect: crate::graphwar_plane::PixelRect,
+        rect: ObstacleUpdateData,
         flip_x: bool,
         host: &mut dyn ObstacleDrawerHost,
     ) -> usize {
@@ -164,7 +184,7 @@ impl ObstacleDrawerCore {
             );
             return mask.len();
         }
-        let updated = update_alpha(mask, &mut self.pixels, rect);
+        let updated = update_alpha(mask, &mut self.pixels, &rect);
         self.upload(size, flip_x, host);
         updated
     }
@@ -188,138 +208,137 @@ impl ObstacleDrawerCore {
         &mut self,
         size: (f32, f32),
         table: &crate::graphwar_obstacle_manager::GraphwarObstacleManager,
-        rect: crate::graphwar_plane::PixelRect,
+        rect: ObstacleUpdateData,
         flip_x: bool,
         host: &mut dyn ObstacleDrawerHost,
     ) -> usize {
         if !self.initialized {
             return self.update_rect(size, &table.get_image(), rect, flip_x, host);
         }
-        let updated = update_alpha(&table.data.lock().unwrap().cells, &mut self.pixels, rect);
+        let data = table.get_data();
+        let mask = data.lock().unwrap();
+        let updated = update_alpha(&mask.cells, &mut self.pixels, &rect);
         self.upload(size, flip_x, host);
         updated
     }
 }
 
 #[cfg(feature = "gdext-bindings")]
-mod live {
-    use godot::classes::image::Format;
-    use godot::classes::{Control, Image, ImageTexture, Sprite2D};
-    use godot::prelude::*;
+use {
+    crate::graphwar_game_client::GraphwarGameClient,
+    crate::graphwar_obstacle_manager::GraphwarObstacleManager,
+    crate::plane::{CANVAS_H, CANVAS_W},
+    godot::classes::image::Format,
+    godot::classes::{Control, Image, ImageTexture, Sprite2D},
+    godot::prelude::*,
+    std::cell::RefCell,
+    std::rc::Rc,
+};
 
-    use crate::graphwar_game_client::GraphwarGameClient;
-    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use crate::graphwar_plane::PixelRect;
-    use crate::obstacle_drawer::{self as od, sprite_transform};
-    #[cfg(all(test, not(feature = "player-build")))]
-    use crate::obstacle_drawer::{
-        alpha_of, fill_pixels, BYTES_PER_PIXEL, EMPTY_LUMA, IMAGE_BYTES, IMAGE_FORMAT_LA8,
-        OBSTACLE_LUMA,
-    };
-    #[cfg(all(test, not(feature = "player-build")))]
-    use crate::plane::EMPTY;
-    use crate::plane::{CANVAS_H, CANVAS_W};
+#[cfg(all(feature = "gdext-bindings", test, not(feature = "player-build")))]
+use {crate::obstacle_drawer as od, crate::plane::EMPTY};
 
-    pub const IMAGE_FORMAT: Format = Format::LA8;
+#[cfg(feature = "gdext-bindings")]
+pub const IMAGE_FORMAT: Format = Format::LA8;
 
-    /// Obstacle texture, `Sprite2D`, and backing `LA8` byte buffer embedded in `GraphwarPlane`.
-    pub struct ObstacleDrawer {
-        pub(crate) texture: Option<Gd<ImageTexture>>,
-        pub(crate) sprite: Option<Gd<Sprite2D>>,
-        pub(crate) pixels: PackedByteArray,
-        pub(crate) image: Gd<Image>,
-    }
-
-    impl ObstacleDrawer {
-        #[allow(deprecated)] // Image::create matches the Godot 4 binding call used by the game.
-        pub(crate) fn new() -> Self {
-            let pixels = PackedByteArray::new();
-            let image = Image::create(CANVAS_W as i32, CANVAS_H as i32, false, IMAGE_FORMAT)
-                .expect("ObstacleDrawer: create initial LA8 image");
-            Self {
-                texture: None,
-                sprite: None,
-                pixels,
-                image,
-            }
-        }
-
-        /// Builds the initial `ImageTexture` and child `Sprite2D` on first call, or updates the
-        /// `Sprite2D` transform and uploads modified alpha bytes within `rect` on subsequent calls.
-        pub(crate) fn update(
-            &mut self,
-            plane: &mut Gd<Control>,
-            client: &GraphwarGameClient,
-            rect: PixelRect,
-            flip_x: bool,
-        ) -> bool {
-            self.update_with(plane, rect, flip_x, || client.get_module::<GraphwarObstacleManager>())
-        }
-
-        pub(crate) fn update_with(
-            &mut self,
-            plane: &mut Gd<Control>,
-            rect: PixelRect,
-            flip_x: bool,
-            obstacles: impl FnOnce() -> Rc<RefCell<GraphwarObstacleManager>>,
-        ) -> bool {
-            if let Some(texture) = self.texture.as_mut() {
-                if let Some(sprite) = self.sprite.as_mut() {
-                    let size = plane.get_size();
-                    let (position, _) = sprite_transform((size.x, size.y), flip_x);
-                    sprite.set_position(Vector2::new(position.0, position.1));
-                    let size = plane.get_size();
-                    let (_, scale) = sprite_transform((size.x, size.y), flip_x);
-                    sprite.set_scale(Vector2::new(scale.0, scale.1));
-                }
-                let manager = obstacles();
-                let manager = manager.borrow();
-                let mask = manager.data.lock().expect("obstacle data mutex poisoned");
-                od::update_alpha(&mask.cells, self.pixels.as_mut_slice(), rect);
-                let image = Image::create_from_data(
-                    CANVAS_W as i32,
-                    CANVAS_H as i32,
-                    false,
-                    IMAGE_FORMAT,
-                    &self.pixels,
-                )
-                .unwrap();
-                texture.update(&image);
-            } else {
-                let manager = obstacles();
-                let manager = manager.borrow();
-                let mask = manager.get_image();
-                self.pixels.resize(mask.len() * od::BYTES_PER_PIXEL);
-                for (pixel, cell) in self.pixels.as_mut_slice().chunks_exact_mut(2).zip(mask) {
-                    pixel.copy_from_slice(&[od::OBSTACLE_LUMA, od::alpha_of(cell)]);
-                }
-                self.image = Image::create_from_data(
-                    CANVAS_W as i32,
-                    CANVAS_H as i32,
-                    false,
-                    IMAGE_FORMAT,
-                    &self.pixels,
-                )
-                .unwrap();
-                self.texture = ImageTexture::create_from_image(&self.image);
-                let Some(texture) = self.texture.as_ref() else {
-                    return false;
-                };
-                let sprite = self.sprite.insert(Sprite2D::new_alloc());
-                sprite.set_texture(texture);
-                plane.add_child(&*sprite);
-            }
-            true
-        }
-    }
-
-    #[cfg(all(test, not(feature = "player-build")))]
-    mod tests {
-        include!("../re/scaffold/unit_tests/obstacle_drawer__d1_tests.rs");
-    }
+#[cfg(feature = "gdext-bindings")]
+/// Obstacle texture, `Sprite2D`, and backing `LA8` byte buffer embedded in `GraphwarPlane`.
+pub struct ObstacleDrawer {
+    pub(crate) texture: Option<Gd<ImageTexture>>,
+    pub(crate) sprite: Option<Gd<Sprite2D>>,
+    pub(crate) pixels: PackedByteArray,
+    pub(crate) image: Gd<Image>,
 }
 
 #[cfg(feature = "gdext-bindings")]
-pub use live::*;
+impl ObstacleDrawer {
+    #[allow(deprecated)] // Image::create matches the Godot 4 binding call used by the game.
+    pub(crate) fn new() -> Self {
+        let pixels = PackedByteArray::new();
+        let image = Image::create(CANVAS_W as i32, CANVAS_H as i32, false, IMAGE_FORMAT)
+            .expect("ObstacleDrawer: create initial LA8 image");
+        Self {
+            texture: None,
+            sprite: None,
+            pixels,
+            image,
+        }
+    }
+
+    /// Builds the initial `ImageTexture` and child `Sprite2D` on first call, or updates the
+    /// `Sprite2D` transform and uploads modified alpha bytes within `rect` on subsequent calls.
+    pub(crate) fn update(
+        &mut self,
+        plane: &mut Gd<Control>,
+        client: &GraphwarGameClient,
+        rect: &ObstacleUpdateData,
+        flip_x: bool,
+    ) -> bool {
+        self.update_with(plane, rect, flip_x, || {
+            client.get_module::<GraphwarObstacleManager>()
+        })
+    }
+
+    pub(crate) fn update_with(
+        &mut self,
+        plane: &mut Gd<Control>,
+        rect: &ObstacleUpdateData,
+        flip_x: bool,
+        obstacles: impl FnOnce() -> Rc<RefCell<GraphwarObstacleManager>>,
+    ) -> bool {
+        if let Some(texture) = self.texture.as_mut() {
+            if let Some(sprite) = self.sprite.as_mut() {
+                let size = plane.get_size();
+                let (position, _) = sprite_transform((size.x, size.y), flip_x);
+                let size = plane.get_size();
+                let (_, scale) = sprite_transform((size.x, size.y), flip_x);
+                sprite.set_position(Vector2::new(position.0, position.1));
+                sprite.set_scale(Vector2::new(scale.0, scale.1));
+            }
+            let manager = obstacles();
+            let manager = manager.borrow();
+            let data = manager.get_data();
+            let mask = data.lock().unwrap();
+            update_alpha(&mask.cells, &mut self.pixels, rect);
+            let image = Image::create_from_data(
+                CANVAS_W as i32,
+                CANVAS_H as i32,
+                false,
+                IMAGE_FORMAT,
+                &self.pixels,
+            )
+            .unwrap();
+            texture.update(&image);
+        } else {
+            let manager = obstacles();
+            let manager = manager.borrow();
+            let mask = manager.get_image();
+            self.pixels = PackedByteArray::new();
+            for cell in mask {
+                self.pixels.push(OBSTACLE_LUMA);
+                self.pixels.push(alpha_of(cell));
+            }
+            self.image = Image::create_from_data(
+                CANVAS_W as i32,
+                CANVAS_H as i32,
+                false,
+                IMAGE_FORMAT,
+                &self.pixels,
+            )
+            .unwrap();
+            self.texture = ImageTexture::create_from_image(&self.image);
+            let Some(texture) = self.texture.as_ref() else {
+                return false;
+            };
+            let sprite = self.sprite.insert(Sprite2D::new_alloc());
+            sprite.set_texture(texture);
+            plane.add_child(&*sprite);
+        }
+        true
+    }
+}
+
+#[cfg(all(feature = "gdext-bindings", test, not(feature = "player-build")))]
+mod tests {
+    include!("../re/scaffold/unit_tests/obstacle_drawer__d1_tests.rs");
+}

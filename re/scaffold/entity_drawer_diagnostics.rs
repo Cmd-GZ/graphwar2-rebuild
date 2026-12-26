@@ -988,7 +988,7 @@ impl EntityDrawer {
 
     /// 独立检查的队色设置。实机由 0x4baa8c 对应的 push_color 传入。
     #[func]
-    fn set_entity_name_color(&mut self, id: i64, color: Color) {
+    fn set_entity_name_color(&mut self, id: i64, color: godot::builtin::Color) {
         let key = self.diag_key();
         let found = ENTITY_DIAG.with(|map| {
             let mut map = map.borrow_mut();

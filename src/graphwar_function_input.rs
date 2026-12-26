@@ -277,492 +277,492 @@ impl Buffer {
 mod tests;
 
 #[cfg(feature = "gdext-bindings")]
-mod node_class {
-    use godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit};
-    use godot::prelude::*;
+use {
+    crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager,
+    crate::graphwar_function_input as finput,
+    crate::graphwar_function_manager::GraphwarFunctionManager,
+    crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager},
+    crate::graphwar_local_player_manager::GraphwarLocalPlayerManager,
+    crate::graphwar_mode_manager::{FunctionMode, GraphwarModeManager},
+    crate::graphwar_nodes::GraphwarNodes,
+    crate::graphwar_plane_pos_manager::GraphwarPlanePosManager,
+    crate::graphwar_root_node::GraphwarRootNode,
+    crate::graphwar_soldier_manager::GraphwarSoldierManager,
+    crate::graphwar_team_manager::GraphwarTeamManager,
+    crate::graphwar_turn_manager::GraphwarTurnManager,
+    godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit},
+    godot::prelude::*,
+};
 
-    use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
-    use crate::graphwar_function_input as finput;
-    use crate::graphwar_function_manager::GraphwarFunctionManager;
-    use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
-    use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-    use crate::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
-    use crate::graphwar_nodes::GraphwarNodes;
-    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-    use crate::graphwar_root_node::GraphwarRootNode;
-    use crate::graphwar_soldier_manager::GraphwarSoldierManager;
-    use crate::graphwar_team_manager::GraphwarTeamManager;
-    use crate::graphwar_turn_manager::GraphwarTurnManager;
+#[cfg(feature = "gdext-bindings")]
+/// Godot `LineEdit` subclass handling function entry, token editing, and turn state sync.
+#[repr(C)]
+#[derive(GodotClass)]
+#[class(base = LineEdit)]
+pub struct GraphwarFunctionInput {
+    offset_label: Option<Gd<Label>>,
+    fx_button: Option<Gd<Button>>,
+    active_soldier: Option<u32>,
+    last_turn_number: Option<u32>,
+    base: Base<LineEdit>,
+    update_callback: Option<Box<dyn FnMut(&str)>>,
+    button_callback: Option<Box<dyn FnMut(&str)>>,
+    last_fx_mode: Option<FunctionMode>,
+}
 
-    /// Godot `LineEdit` subclass handling function entry, token editing, and turn state sync.
-    #[repr(C)]
-    #[derive(GodotClass)]
-    #[class(base = LineEdit)]
-    pub struct GraphwarFunctionInput {
-        offset_label: Option<Gd<Label>>,
-        fx_button: Option<Gd<Button>>,
-        active_soldier: Option<u32>,
-        last_turn_number: Option<u32>,
-        base: Base<LineEdit>,
-        update_callback: Option<Box<dyn FnMut(&str)>>,
-        button_callback: Option<Box<dyn FnMut(&str)>>,
-        last_fx_mode: Option<FunctionMode>,
+#[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    type I = GraphwarFunctionInput;
+    let extra = size_of::<Gd<Label>>() - 16;
+    assert!(offset_of!(I, offset_label) == 0);
+    assert!(offset_of!(I, fx_button) == 0x18 + extra);
+    assert!(offset_of!(I, active_soldier) == 0x30 + 2 * extra);
+    assert!(offset_of!(I, last_turn_number) == 0x38 + 2 * extra);
+    assert!(offset_of!(I, base) == 0x40 + 2 * extra);
+    assert!(offset_of!(I, update_callback) == 0x58 + 3 * extra);
+    assert!(offset_of!(I, button_callback) == 0x68 + 3 * extra);
+    assert!(offset_of!(I, last_fx_mode) == 0x78 + 3 * extra);
+    if !cfg!(debug_assertions) {
+        assert!(extra == 0);
+    }
+    assert!(size_of::<I>() == 0x80 + 3 * extra);
+};
+
+#[cfg(feature = "gdext-bindings")]
+impl finput::FunctionInputHost for GraphwarFunctionInput {
+    fn connect_root_size_changed(&mut self, handler: &'static str) {
+        self.connect_input_signal("size_changed", handler);
     }
 
-    #[cfg(target_pointer_width = "64")]
-    const _: () = {
-        use std::mem::{offset_of, size_of};
-        type I = GraphwarFunctionInput;
-        let extra = size_of::<Gd<Label>>() - 16;
-        assert!(offset_of!(I, offset_label) == 0);
-        assert!(offset_of!(I, fx_button) == 0x18 + extra);
-        assert!(offset_of!(I, active_soldier) == 0x30 + 2 * extra);
-        assert!(offset_of!(I, last_turn_number) == 0x38 + 2 * extra);
-        assert!(offset_of!(I, base) == 0x40 + 2 * extra);
-        assert!(offset_of!(I, update_callback) == 0x58 + 3 * extra);
-        assert!(offset_of!(I, button_callback) == 0x68 + 3 * extra);
-        assert!(offset_of!(I, last_fx_mode) == 0x78 + 3 * extra);
-        if !cfg!(debug_assertions) {
-            assert!(extra == 0);
-        }
-        assert!(size_of::<I>() == 0x80 + 3 * extra);
-    };
+    fn connect_self_signal(&mut self, signal: &'static str, handler: &'static str) {
+        self.connect_input_signal(signal, handler);
+    }
 
-    impl finput::FunctionInputHost for GraphwarFunctionInput {
-        fn connect_root_size_changed(&mut self, handler: &'static str) {
-            self.connect_input_signal("size_changed", handler);
-        }
+    fn get_text(&self) -> String {
+        self.base().get_text().to_string()
+    }
 
-        fn connect_self_signal(&mut self, signal: &'static str, handler: &'static str) {
-            self.connect_input_signal(signal, handler);
-        }
+    fn set_text(&mut self, text: &str) {
+        self.base_mut().set_text(&GString::from(text));
+    }
 
-        fn get_text(&self) -> String {
-            self.base().get_text().to_string()
-        }
+    fn insert_text_at_caret(&mut self, text: &str) {
+        self.base_mut().insert_text_at_caret(&GString::from(text));
+    }
 
-        fn set_text(&mut self, text: &str) {
-            self.base_mut().set_text(&GString::from(text));
-        }
+    fn set_editable(&mut self, editable: bool) {
+        self.base_mut().set_editable(editable);
+    }
 
-        fn insert_text_at_caret(&mut self, text: &str) {
-            self.base_mut().insert_text_at_caret(&GString::from(text));
-        }
+    fn grab_focus(&mut self) {
+        self.base_mut().grab_focus();
+    }
 
-        fn set_editable(&mut self, editable: bool) {
-            self.base_mut().set_editable(editable);
-        }
+    fn move_caret_end(&mut self) {
+        GraphwarFunctionInput::move_caret_end(self);
+    }
 
-        fn grab_focus(&mut self) {
-            self.base_mut().grab_focus();
-        }
+    fn accept_event(&mut self) {
+        self.base_mut().accept_event();
+    }
 
-        fn move_caret_end(&mut self) {
-            GraphwarFunctionInput::move_caret_end(self);
-        }
+    fn queue_redraw(&mut self) {
+        self.base_mut().queue_redraw();
+    }
 
-        fn accept_event(&mut self) {
-            self.base_mut().accept_event();
-        }
+    fn call_deferred(&mut self, method: &'static str) {
+        self.base_mut().call_deferred(method, &[]);
+    }
 
-        fn queue_redraw(&mut self) {
-            self.base_mut().queue_redraw();
-        }
+    fn set_font_size_override(&mut self, font_size: i32) {
+        self.base_mut()
+            .add_theme_font_size_override("font_size", font_size);
+    }
 
-        fn call_deferred(&mut self, method: &'static str) {
-            self.base_mut().call_deferred(method, &[]);
-        }
-
-        fn set_font_size_override(&mut self, font_size: i32) {
-            self.base_mut()
-                .add_theme_font_size_override("font_size", font_size);
-        }
-
-        fn set_offset_label_text(&mut self, text: &str) {
-            if let Some(label) = self.offset_label.as_mut() {
-                label.set_text(&GString::from(text));
-            }
-        }
-
-        fn set_fx_button_icon_mode(&mut self, mode: FunctionMode) {
-            if let Some(root) = self.root_node() {
-                self.sync_fx_button(mode, &root.bind());
-            }
-        }
-
-        fn on_update_callback(&mut self, text: &str) {
-            if let Some(update) = self.update_callback.as_mut() {
-                update(text);
-            }
-        }
-
-        fn on_button_callback(&mut self, command: &'static str) {
-            if let Some(callback) = self.button_callback.as_mut() {
-                callback(command);
-            }
+    fn set_offset_label_text(&mut self, text: &str) {
+        if let Some(label) = self.offset_label.as_mut() {
+            label.set_text(&GString::from(text));
         }
     }
 
-    impl GraphwarFunctionInput {
-        fn root_node(&self) -> Option<Gd<GraphwarRootNode>> {
-            GraphwarNodes::get_node_by_name(self.base().clone().upcast(), "GraphwarRootNode")
-        }
-
-        // Lazily looks up `OffsetLabel` and `FxTextureButton` from the root window,
-        // recalculating font size once when `OffsetLabel` is first found.
-        fn cache_controls(&mut self) {
-            if self.offset_label.is_none() {
-                self.offset_label = GraphwarNodes::get_node_by_name(
-                    self.base().clone().upcast(),
-                    finput::OFFSET_LABEL_NODE_NAME,
-                );
-                self.fx_button = GraphwarNodes::get_node_by_name(
-                    self.base().clone().upcast(),
-                    finput::FX_BUTTON_NODE_NAME,
-                );
-                if self.offset_label.is_some() {
-                    self.update_sizes();
-                }
-            }
-        }
-
-        // Updates `FxTextureButton`'s icon when the function mode changes.
-        fn sync_fx_button(&mut self, mode: FunctionMode, root: &GraphwarRootNode) -> bool {
-            let Some(button) = self.fx_button.as_mut() else {
-                return false;
-            };
-            if self.last_fx_mode == Some(mode) {
-                return true;
-            }
-            let texture = root.texture_loader().borrow().get_function_mode_texture(&mode);
-            if let Some(texture) = &texture {
-                button.set_button_icon(texture);
-            }
-            self.last_fx_mode = Some(mode);
-            texture.is_some()
-        }
-
-        fn connect_input_signal(&mut self, signal: &'static str, handler: &'static str) {
-            let callable = self.to_gd().callable(handler);
-            let err = if signal == "size_changed" {
-                let mut root = self
-                    .base()
-                    .get_tree()
-                    .get_root()
-                    .expect("GraphwarFunctionInput::ready requires the root Window");
-                root.connect(signal, &callable)
-            } else {
-                self.base_mut().connect(signal, &callable)
-            };
-            if err == godot::global::Error::OK {
-                #[cfg(not(feature = "player-build"))]
-                self.diag_inc_wired();
-            } else {
-                godot_warn!("GraphwarFunctionInput::ready failed to connect {signal}: {err:?}");
-                #[cfg(not(feature = "player-build"))]
-                self.diag_push_connect_error(format!("{signal}: {err:?}"));
-            }
+    fn set_fx_button_icon_mode(&mut self, mode: FunctionMode) {
+        if let Some(root) = self.root_node() {
+            self.sync_fx_button(mode, &root.bind());
         }
     }
 
-
-    // Borrows the input exclusively across the eight on-screen keyboard editing actions;
-    // deferred calls execute after the mutable `Gd` guard drops.
-    impl crate::function_button_manager::FunctionButtonInput for Gd<GraphwarFunctionInput> {
-        fn edit(&mut self, operation: crate::function_button_manager::ButtonEdit<'_>) {
-            use crate::function_button_manager::ButtonEdit;
-            let mut input = self.bind_mut();
-            match operation {
-                ButtonEdit::Clear => input.clear(),
-                ButtonEdit::Insert(text) => input.insert_text_at_caret(text),
-                ButtonEdit::DeleteAt => input.delete_token_at_caret(),
-                ButtonEdit::DeleteAfter => input.delete_token_after_caret(),
-                ButtonEdit::Left => input.move_caret_left(),
-                ButtonEdit::Right => input.move_caret_right(),
-                ButtonEdit::Home => input.move_caret_home(),
-                ButtonEdit::End => input.move_caret_end(),
-            }
+    fn on_update_callback(&mut self, text: &str) {
+        if let Some(update) = self.update_callback.as_mut() {
+            update(text);
         }
     }
 
-    impl GraphwarFunctionInput {
-        /// Queues a deferred `clear` call on the base `LineEdit`.
-        fn clear(&mut self) {
-            self.base_mut().call_deferred(finput::CLEAR_METHOD, &[]);
+    fn on_button_callback(&mut self, command: &'static str) {
+        if let Some(callback) = self.button_callback.as_mut() {
+            callback(command);
         }
-
-        /// Inserts `text` at the caret and queues a deferred `force_update_cb`.
-        fn insert_text_at_caret(&mut self, text: &str) {
-            finput::insert_and_refresh(self, text);
-        }
-
-        /// Queues `n` deferred `delete_char_at_caret` calls on the base `LineEdit`.
-        fn delete_chars_at_caret(&mut self, n: usize) {
-            for _ in 0..n {
-                self.base_mut().call_deferred(finput::BACKSPACE_METHOD, &[]);
-            }
-        }
-
-        /// Deletes the function token (or character) immediately before the caret.
-        fn delete_token_at_caret(&mut self) {
-            let col = self.base().get_caret_column() as usize;
-            let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
-            self.delete_chars_at_caret(n);
-        }
-
-        /// Moves the caret one function token (or character) to the right.
-        fn move_caret_right(&mut self) {
-            let col = self.base().get_caret_column() as usize;
-            let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
-            self.base_mut().set_caret_column((col + n.max(1)) as i32);
-        }
-
-        /// Advances the caret past the next token and queues `n` deferred backspace calls.
-        fn delete_token_after_caret(&mut self) {
-            let col = self.base().get_caret_column() as usize;
-            let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
-            if n != 0 {
-                self.base_mut().set_caret_column((col + n) as i32);
-                self.delete_chars_at_caret(n);
-            }
-        }
-
-        /// Moves the caret one function token (or character) to the left.
-        fn move_caret_left(&mut self) {
-            let col = self.base().get_caret_column() as usize;
-            if col != 0 {
-                let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
-                self.base_mut().set_caret_column((col - n) as i32);
-            }
-        }
-
-        /// Moves the caret to column `0`.
-        fn move_caret_home(&mut self) {
-            self.base_mut().set_caret_column(0);
-        }
-
-        /// Installs or replaces the text-update callback.
-        pub fn set_update_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
-            self.update_callback = Some(callback);
-        }
-    }
-
-    #[godot_api]
-    impl GraphwarFunctionInput {
-        /// Diagnostic signal emitted when the space-stripped expression changes.
-        #[cfg(not(feature = "player-build"))]
-        #[signal]
-        fn expression_changed(expression: GString);
-
-        /// Diagnostic signal emitted with the raw text when the input is submitted.
-        #[cfg(not(feature = "player-build"))]
-        #[signal]
-        fn function_submitted(text: GString);
-
-        /// Handles `LineEdit::text_changed` by running `force_update_cb` on the current text.
-        #[func]
-        fn on_text_change(&mut self, _text: GString) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_text_change();
-            self.force_update_cb();
-        }
-
-        /// Handles root `Window::size_changed` by recalculating the adaptive font size.
-        #[func]
-        pub fn on_size_changed(&mut self) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_size_changed();
-            self.update_sizes();
-        }
-
-        /// Installs or replaces the button/submit command callback.
-        pub fn set_button_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
-            self.button_callback = Some(callback);
-        }
-
-        /// Moves the caret to the end of the current text.
-        pub fn move_caret_end(&mut self) {
-            let end = self.base().get_text().to_string().chars().count() as i32;
-            self.base_mut().set_caret_column(end);
-        }
-
-        /// Handles `LineEdit::text_submitted` by dispatching `"fire"` and reclaiming focus.
-        #[func]
-        fn on_text_submitted(&mut self, _text: GString) {
-            finput::FunctionInputHost::on_button_callback(self, "fire");
-            self.base_mut().grab_focus();
-            #[cfg(not(feature = "player-build"))]
-            self.observe_submit(_text);
-        }
-
-        /// Notifies the update callback with the current text, updates `OffsetLabel`, and
-        /// refreshes the adaptive font size.
-        #[func]
-        fn force_update_cb(&mut self) {
-            let text = self.base().get_text().to_string();
-            finput::FunctionInputHost::on_update_callback(self, &text);
-            self.cache_controls();
-            if let Some(root) = self.root_node() {
-                self.refresh_offset(&root.bind());
-            }
-            self.update_sizes();
-            #[cfg(not(feature = "player-build"))]
-            self.observe_update(&text);
-        }
-
-        fn refresh_offset(&mut self, root: &GraphwarRootNode) {
-            let text = self.base().get_text().to_string();
-            let (Some(_), Some(sid)) = (&self.offset_label, self.active_soldier) else {
-                return;
-            };
-            let backend = root.backend.borrow();
-            let Some(client) = backend.client.as_ref() else {
-                return;
-            };
-            let pos = client
-                .get_module::<GraphwarPlanePosManager>()
-                .borrow()
-                .get_position(sid);
-            let team = client
-                .get_module::<GraphwarTeamManager>()
-                .borrow()
-                .get_team(sid);
-            let mode = client
-                .get_module::<GraphwarModeManager>()
-                .borrow()
-                .function_mode;
-            drop(backend);
-            let label = finput::format_offset_label(&text, pos, team, mode);
-            finput::FunctionInputHost::set_offset_label_text(self, &label);
-        }
-
-        /// Computes and applies the `font_size` theme override on this `LineEdit`.
-        fn update_sizes(&mut self) {
-            let text = self.base().get_text().to_string();
-            let input_width = self.base().get_size().x;
-            let viewport_width = self.base().get_viewport_rect().size.x;
-            let font_size = finput::update_sizes(&text, input_width, viewport_width);
-            self.base_mut()
-                .add_theme_font_size_override("font_size", font_size);
-        }
-    }
-
-    #[godot_api]
-    impl ILineEdit for GraphwarFunctionInput {
-        fn init(base: Base<LineEdit>) -> Self {
-            #[cfg(not(feature = "player-build"))]
-            reset_input_diagnostics(base.obj_sys() as usize);
-            Self {
-                base,
-                offset_label: None,
-                fx_button: None,
-                active_soldier: None,
-                last_turn_number: None,
-                update_callback: None,
-                button_callback: None,
-                last_fx_mode: None,
-            }
-        }
-
-        fn ready(&mut self) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_ready();
-
-            self.connect_input_signal("size_changed", "on_size_changed");
-            self.update_sizes();
-            self.connect_input_signal("text_changed", "on_text_change");
-            self.connect_input_signal("text_submitted", "on_text_submitted");
-        }
-
-        /// Synchronizes active soldier selection, read-only spectator text, local new-turn focus,
-        /// and the function mode icon button each frame.
-        fn process(&mut self, _delta: f64) {
-            let _probe =
-                crate::time_probe::TimeProbe::new("src/graphwar_function_input.rs:519", false);
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_process();
-            let Some(root) = self.root_node() else {
-                return;
-            };
-            let root = root.bind();
-            let backend = root.backend.borrow();
-            let Some(client) = backend.client.as_ref() else {
-                return;
-            };
-            let turns = client.get_module::<GraphwarTurnManager>();
-            let turns = turns.borrow();
-            let soldiers = client.get_module::<GraphwarSoldierManager>();
-            let soldiers = soldiers.borrow();
-            let local = client.get_module::<GraphwarLocalPlayerManager>();
-            let bots = client.get_module::<GraphwarComputerPlayerManager>();
-            let state = client.get_module::<GraphwarGameStateManager>();
-            let turn = {
-                let state = state.borrow();
-                (state.game_state() == GraphwarGameState::WaitingForFunctions)
-                    .then_some(state.turn_count_u32())
-            };
-            let human = finput::select_input_soldier(
-                &mut self.active_soldier,
-                &turns,
-                &soldiers,
-                |owner| {
-                    let ours = local.borrow().is_local_player(owner);
-                    ours && !bots.borrow().is_computer_player(owner)
-                },
-            );
-            let functions = client.get_module::<GraphwarFunctionManager>();
-            let functions = functions.borrow();
-            let text = finput::turn_text(
-                &functions,
-                self.active_soldier,
-                human,
-                turn,
-                &mut self.last_turn_number,
-            );
-            finput::process_turn(self, human, text.as_deref());
-            if self.fx_button.is_some() {
-                let mode = client
-                    .get_module::<GraphwarModeManager>()
-                    .borrow()
-                    .function_mode;
-                self.sync_fx_button(mode, &root);
-            }
-        }
-
-        /// Intercepts dead-key carets and 43 composed circumflex/superscript characters,
-        /// inserting `^` or `^<ascii>` and accepting the key event.
-        fn gui_input(&mut self, event: Gd<InputEvent>) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_gui_input();
-
-            let Ok(key) = event.try_cast::<InputEventKey>() else {
-                return;
-            };
-            if let Some(text) = finput::read_key(
-                key.is_pressed(),
-                || key.is_echo(),
-                || key.get_key_label().ord() as u32,
-                || key.get_unicode(),
-            ) {
-                self.insert_text_at_caret(&text);
-                #[cfg(not(feature = "player-build"))]
-                self.diag_inc_insert();
-                self.base_mut().accept_event();
-            }
-        }
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    include!("../re/scaffold/graphwar_function_input_diagnostics.rs");
-
-    #[cfg(all(test, not(feature = "player-build")))]
-    mod tests {
-        include!("../re/scaffold/unit_tests/graphwar_function_input__d1_tests.rs");
     }
 }
 
 #[cfg(feature = "gdext-bindings")]
-pub use node_class::*;
+impl GraphwarFunctionInput {
+    fn root_node(&self) -> Option<Gd<GraphwarRootNode>> {
+        GraphwarNodes::get_node_by_name(self.base().clone().upcast(), "GraphwarRootNode")
+    }
+
+    // Lazily looks up `OffsetLabel` and `FxTextureButton` from the root window,
+    // recalculating font size once when `OffsetLabel` is first found.
+    fn cache_controls(&mut self) {
+        if self.offset_label.is_none() {
+            self.offset_label = GraphwarNodes::get_node_by_name(
+                self.base().clone().upcast(),
+                finput::OFFSET_LABEL_NODE_NAME,
+            );
+            self.fx_button = GraphwarNodes::get_node_by_name(
+                self.base().clone().upcast(),
+                finput::FX_BUTTON_NODE_NAME,
+            );
+            if self.offset_label.is_some() {
+                self.update_sizes();
+            }
+        }
+    }
+
+    // Updates `FxTextureButton`'s icon when the function mode changes.
+    fn sync_fx_button(&mut self, mode: FunctionMode, root: &GraphwarRootNode) -> bool {
+        let Some(button) = self.fx_button.as_mut() else {
+            return false;
+        };
+        if self.last_fx_mode == Some(mode) {
+            return true;
+        }
+        let texture = root
+            .texture_loader()
+            .borrow()
+            .get_function_mode_texture(&mode);
+        if let Some(texture) = &texture {
+            button.set_button_icon(texture);
+        }
+        self.last_fx_mode = Some(mode);
+        texture.is_some()
+    }
+
+    fn connect_input_signal(&mut self, signal: &'static str, handler: &'static str) {
+        let callable = self.to_gd().callable(handler);
+        let err = if signal == "size_changed" {
+            let mut root = self
+                .base()
+                .get_tree()
+                .get_root()
+                .expect("GraphwarFunctionInput::ready requires the root Window");
+            root.connect(signal, &callable)
+        } else {
+            self.base_mut().connect(signal, &callable)
+        };
+        if err == godot::global::Error::OK {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_wired();
+        } else {
+            godot_warn!("GraphwarFunctionInput::ready failed to connect {signal}: {err:?}");
+            #[cfg(not(feature = "player-build"))]
+            self.diag_push_connect_error(format!("{signal}: {err:?}"));
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+// Borrows the input exclusively across the eight on-screen keyboard editing actions;
+// deferred calls execute after the mutable `Gd` guard drops.
+impl crate::function_button_manager::FunctionButtonInput for Gd<GraphwarFunctionInput> {
+    fn edit(&mut self, operation: crate::function_button_manager::ButtonEdit<'_>) {
+        use crate::function_button_manager::ButtonEdit;
+        let mut input = self.bind_mut();
+        match operation {
+            ButtonEdit::Clear => input.clear(),
+            ButtonEdit::Insert(text) => input.insert_text_at_caret(text),
+            ButtonEdit::DeleteAt => input.delete_token_at_caret(),
+            ButtonEdit::DeleteAfter => input.delete_token_after_caret(),
+            ButtonEdit::Left => input.move_caret_left(),
+            ButtonEdit::Right => input.move_caret_right(),
+            ButtonEdit::Home => input.move_caret_home(),
+            ButtonEdit::End => input.move_caret_end(),
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl GraphwarFunctionInput {
+    /// Queues a deferred `clear` call on the base `LineEdit`.
+    fn clear(&mut self) {
+        self.base_mut().call_deferred(finput::CLEAR_METHOD, &[]);
+    }
+
+    /// Inserts `text` at the caret and queues a deferred `force_update_cb`.
+    fn insert_text_at_caret(&mut self, text: &str) {
+        finput::insert_and_refresh(self, text);
+    }
+
+    /// Queues `n` deferred `delete_char_at_caret` calls on the base `LineEdit`.
+    fn delete_chars_at_caret(&mut self, n: usize) {
+        for _ in 0..n {
+            self.base_mut().call_deferred(finput::BACKSPACE_METHOD, &[]);
+        }
+    }
+
+    /// Deletes the function token (or character) immediately before the caret.
+    fn delete_token_at_caret(&mut self) {
+        let col = self.base().get_caret_column() as usize;
+        let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
+        self.delete_chars_at_caret(n);
+    }
+
+    /// Moves the caret one function token (or character) to the right.
+    fn move_caret_right(&mut self) {
+        let col = self.base().get_caret_column() as usize;
+        let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
+        self.base_mut().set_caret_column((col + n.max(1)) as i32);
+    }
+
+    /// Advances the caret past the next token and queues `n` deferred backspace calls.
+    fn delete_token_after_caret(&mut self) {
+        let col = self.base().get_caret_column() as usize;
+        let n = finput::token_len_after_caret(&self.base().get_text().to_string(), col);
+        if n != 0 {
+            self.base_mut().set_caret_column((col + n) as i32);
+            self.delete_chars_at_caret(n);
+        }
+    }
+
+    /// Moves the caret one function token (or character) to the left.
+    fn move_caret_left(&mut self) {
+        let col = self.base().get_caret_column() as usize;
+        if col != 0 {
+            let n = finput::token_len_at_caret(&self.base().get_text().to_string(), col);
+            self.base_mut().set_caret_column((col - n) as i32);
+        }
+    }
+
+    /// Moves the caret to column `0`.
+    fn move_caret_home(&mut self) {
+        self.base_mut().set_caret_column(0);
+    }
+
+    /// Installs or replaces the text-update callback.
+    pub fn set_update_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
+        self.update_callback = Some(callback);
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl GraphwarFunctionInput {
+    /// Diagnostic signal emitted when the space-stripped expression changes.
+    #[cfg(not(feature = "player-build"))]
+    #[signal]
+    fn expression_changed(expression: GString);
+
+    /// Diagnostic signal emitted with the raw text when the input is submitted.
+    #[cfg(not(feature = "player-build"))]
+    #[signal]
+    fn function_submitted(text: GString);
+
+    /// Handles `LineEdit::text_changed` by running `force_update_cb` on the current text.
+    #[func]
+    fn on_text_change(&mut self, _text: GString) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_text_change();
+        self.force_update_cb();
+    }
+
+    /// Handles root `Window::size_changed` by recalculating the adaptive font size.
+    #[func]
+    pub fn on_size_changed(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_size_changed();
+        self.update_sizes();
+    }
+
+    /// Installs or replaces the button/submit command callback.
+    pub fn set_button_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
+        self.button_callback = Some(callback);
+    }
+
+    /// Moves the caret to the end of the current text.
+    pub fn move_caret_end(&mut self) {
+        let end = self.base().get_text().to_string().chars().count() as i32;
+        self.base_mut().set_caret_column(end);
+    }
+
+    /// Handles `LineEdit::text_submitted` by dispatching `"fire"` and reclaiming focus.
+    #[func]
+    fn on_text_submitted(&mut self, _text: GString) {
+        finput::FunctionInputHost::on_button_callback(self, "fire");
+        self.base_mut().grab_focus();
+        #[cfg(not(feature = "player-build"))]
+        self.observe_submit(_text);
+    }
+
+    /// Notifies the update callback with the current text, updates `OffsetLabel`, and
+    /// refreshes the adaptive font size.
+    #[func]
+    fn force_update_cb(&mut self) {
+        let text = self.base().get_text().to_string();
+        finput::FunctionInputHost::on_update_callback(self, &text);
+        self.cache_controls();
+        if let Some(root) = self.root_node() {
+            self.refresh_offset(&root.bind());
+        }
+        self.update_sizes();
+        #[cfg(not(feature = "player-build"))]
+        self.observe_update(&text);
+    }
+
+    fn refresh_offset(&mut self, root: &GraphwarRootNode) {
+        let text = self.base().get_text().to_string();
+        let (Some(_), Some(sid)) = (&self.offset_label, self.active_soldier) else {
+            return;
+        };
+        let backend = root.backend.borrow();
+        let Some(client) = backend.client.as_ref() else {
+            return;
+        };
+        let pos = client
+            .get_module::<GraphwarPlanePosManager>()
+            .borrow()
+            .get_position(sid);
+        let team = client
+            .get_module::<GraphwarTeamManager>()
+            .borrow()
+            .get_team(sid);
+        let mode = client
+            .get_module::<GraphwarModeManager>()
+            .borrow()
+            .function_mode;
+        drop(backend);
+        let label = finput::format_offset_label(&text, pos, team, mode);
+        finput::FunctionInputHost::set_offset_label_text(self, &label);
+    }
+
+    /// Computes and applies the `font_size` theme override on this `LineEdit`.
+    fn update_sizes(&mut self) {
+        let text = self.base().get_text().to_string();
+        let input_width = self.base().get_size().x;
+        let viewport_width = self.base().get_viewport_rect().size.x;
+        let font_size = finput::update_sizes(&text, input_width, viewport_width);
+        self.base_mut()
+            .add_theme_font_size_override("font_size", font_size);
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl ILineEdit for GraphwarFunctionInput {
+    fn init(base: Base<LineEdit>) -> Self {
+        #[cfg(not(feature = "player-build"))]
+        reset_input_diagnostics(base.obj_sys() as usize);
+        Self {
+            base,
+            offset_label: None,
+            fx_button: None,
+            active_soldier: None,
+            last_turn_number: None,
+            update_callback: None,
+            button_callback: None,
+            last_fx_mode: None,
+        }
+    }
+
+    fn ready(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_ready();
+
+        self.connect_input_signal("size_changed", "on_size_changed");
+        self.update_sizes();
+        self.connect_input_signal("text_changed", "on_text_change");
+        self.connect_input_signal("text_submitted", "on_text_submitted");
+    }
+
+    /// Synchronizes active soldier selection, read-only spectator text, local new-turn focus,
+    /// and the function mode icon button each frame.
+    fn process(&mut self, _delta: f64) {
+        let _probe = crate::time_probe::TimeProbe::new("src/graphwar_function_input.rs:519", false);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_process();
+        let Some(root) = self.root_node() else {
+            return;
+        };
+        let root = root.bind();
+        let backend = root.backend.borrow();
+        let Some(client) = backend.client.as_ref() else {
+            return;
+        };
+        let turns = client.get_module::<GraphwarTurnManager>();
+        let turns = turns.borrow();
+        let soldiers = client.get_module::<GraphwarSoldierManager>();
+        let soldiers = soldiers.borrow();
+        let local = client.get_module::<GraphwarLocalPlayerManager>();
+        let bots = client.get_module::<GraphwarComputerPlayerManager>();
+        let state = client.get_module::<GraphwarGameStateManager>();
+        let turn = {
+            let state = state.borrow();
+            (state.game_state() == GraphwarGameState::WaitingForFunctions)
+                .then_some(state.turn_count_u32())
+        };
+        let human =
+            finput::select_input_soldier(&mut self.active_soldier, &turns, &soldiers, |owner| {
+                let ours = local.borrow().is_local_player(owner);
+                ours && !bots.borrow().is_computer_player(owner)
+            });
+        let functions = client.get_module::<GraphwarFunctionManager>();
+        let functions = functions.borrow();
+        let text = finput::turn_text(
+            &functions,
+            self.active_soldier,
+            human,
+            turn,
+            &mut self.last_turn_number,
+        );
+        finput::process_turn(self, human, text.as_deref());
+        if self.fx_button.is_some() {
+            let mode = client
+                .get_module::<GraphwarModeManager>()
+                .borrow()
+                .function_mode;
+            self.sync_fx_button(mode, &root);
+        }
+    }
+
+    /// Intercepts dead-key carets and 43 composed circumflex/superscript characters,
+    /// inserting `^` or `^<ascii>` and accepting the key event.
+    fn gui_input(&mut self, event: Gd<InputEvent>) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_gui_input();
+
+        let Ok(key) = event.try_cast::<InputEventKey>() else {
+            return;
+        };
+        if let Some(text) = finput::read_key(
+            key.is_pressed(),
+            || key.is_echo(),
+            || key.get_key_label().ord() as u32,
+            || key.get_unicode(),
+        ) {
+            self.insert_text_at_caret(&text);
+            #[cfg(not(feature = "player-build"))]
+            self.diag_inc_insert();
+            self.base_mut().accept_event();
+        }
+    }
+}
+
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+include!("../re/scaffold/graphwar_function_input_diagnostics.rs");
+
+#[cfg(all(feature = "gdext-bindings", test, not(feature = "player-build")))]
+mod d1_tests {
+    include!("../re/scaffold/unit_tests/graphwar_function_input__d1_tests.rs");
+}
 
 /// Deferred method name invoked by `GraphwarFunctionInput::clear`.
 pub const CLEAR_METHOD: &str = "clear";

@@ -1119,8 +1119,8 @@ class HashMapOrderTests(unittest.TestCase):
             "<alloc::rc::Rc<core::cell::RefCell<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>>>::new_cyclic_in"
         )
         self.assertEqual(canonical_reb_release(rel_ev(icf_lbl), 0, []), "GraphwarSoldierManager::new")
-        drawer = "<gw2_rebuild::effect_drawer::node_class::EffectDrawer>"
-        plane = "<gw2_rebuild::graphwar_plane::node_class::GraphwarPlane>"
+        drawer = "<gw2_rebuild::effect_drawer::EffectDrawer>"
+        plane = "<gw2_rebuild::graphwar_plane::GraphwarPlane>"
         for owner in (drawer, plane):
             with self.subTest(owner=owner):
                 self.assertEqual(

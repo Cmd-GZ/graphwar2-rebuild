@@ -363,87 +363,89 @@ const _: () = {
 mod axis_mode_convergence_tests;
 
 #[cfg(feature = "gdext-bindings")]
-pub use node_class::AxisDrawer;
+use {
+    godot::classes::{Control, IControl},
+    godot::obj::WithBaseField,
+    godot::prelude::{godot_api, Base, GodotClass, Vector2},
+};
 
 #[cfg(feature = "gdext-bindings")]
-mod node_class {
-    use super::{AxisDrawerCore, AxisDrawerHost, AxisMode, Color, Rect2, Vec2};
-    use godot::classes::{Control, IControl};
-    use godot::obj::WithBaseField;
-    use godot::prelude::{godot_api, Base, GodotClass, Vector2};
-
-    #[repr(C)]
-    #[derive(GodotClass)]
-    #[class(base = Control)]
-    pub struct AxisDrawer {
-        base: Base<Control>,
-        #[cfg_attr(not(feature = "player-build"), export)]
-        pub(crate) axis_mode: u8,
-    }
-
-    #[godot_api]
-    impl AxisDrawer {}
-
-    #[godot_api]
-    impl IControl for AxisDrawer {
-        fn init(base: Base<Control>) -> Self {
-            Self {
-                base,
-                axis_mode: AxisMode::NoAxis as u8,
-            }
-        }
-
-        fn process(&mut self, _delta: f64) {}
-
-        fn draw(&mut self) {
-            #[cfg(not(feature = "player-build"))]
-            self.diag_record_draw_call();
-            let size = self.base().get_size();
-            let core = AxisDrawerCore {
-                axis_mode: AxisMode::from_raw(self.axis_mode),
-            };
-            core.draw(Vec2::new(size.x, size.y), self);
-        }
-    }
-
-    fn point(p: Vec2) -> Vector2 {
-        Vector2::new(p.x, p.y)
-    }
-
-    fn rgba(c: Color) -> godot::builtin::Color {
-        godot::builtin::Color::from_rgba(c.r, c.g, c.b, c.a)
-    }
-
-    impl AxisDrawerHost for AxisDrawer {
-        fn draw_set_transform(&mut self, position: Vec2, rotation: f32, scale: Vec2) {
-            self.base_mut()
-                .draw_set_transform_ex(point(position))
-                .rotation(rotation)
-                .scale(point(scale))
-                .done();
-        }
-
-        fn draw_rect(&mut self, rect: Rect2, color: Color, filled: bool, width: f32, aa: bool) {
-            let area = godot::builtin::Rect2::new(point(rect.pos), point(rect.size));
-            self.base_mut()
-                .draw_rect_ex(area, rgba(color))
-                .filled(filled)
-                .width(width)
-                .antialiased(aa)
-                .done();
-        }
-
-        fn draw_line(&mut self, from: Vec2, to: Vec2, color: Color, width: f32, aa: bool) {
-            self.base_mut()
-                .draw_line_ex(point(from), point(to), rgba(color))
-                .width(width)
-                .antialiased(aa)
-                .done();
-            #[cfg(not(feature = "player-build"))]
-            self.diag_record_draw_line();
-        }
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    include!("../re/scaffold/axis_drawer_diagnostics.rs");
+#[repr(C)]
+#[derive(GodotClass)]
+#[class(base = Control)]
+pub struct AxisDrawer {
+    base: Base<Control>,
+    #[cfg_attr(not(feature = "player-build"), export)]
+    pub(crate) axis_mode: u8,
 }
+
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl AxisDrawer {}
+
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl IControl for AxisDrawer {
+    fn init(base: Base<Control>) -> Self {
+        Self {
+            base,
+            axis_mode: AxisMode::NoAxis as u8,
+        }
+    }
+
+    fn process(&mut self, _delta: f64) {}
+
+    fn draw(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_record_draw_call();
+        let size = self.base().get_size();
+        let core = AxisDrawerCore {
+            axis_mode: AxisMode::from_raw(self.axis_mode),
+        };
+        core.draw(Vec2::new(size.x, size.y), self);
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+fn point(p: Vec2) -> Vector2 {
+    Vector2::new(p.x, p.y)
+}
+
+#[cfg(feature = "gdext-bindings")]
+fn rgba(c: Color) -> godot::builtin::Color {
+    godot::builtin::Color::from_rgba(c.r, c.g, c.b, c.a)
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl AxisDrawerHost for AxisDrawer {
+    fn draw_set_transform(&mut self, position: Vec2, rotation: f32, scale: Vec2) {
+        self.base_mut()
+            .draw_set_transform_ex(point(position))
+            .rotation(rotation)
+            .scale(point(scale))
+            .done();
+    }
+
+    fn draw_rect(&mut self, rect: Rect2, color: Color, filled: bool, width: f32, aa: bool) {
+        let area = godot::builtin::Rect2::new(point(rect.pos), point(rect.size));
+        self.base_mut()
+            .draw_rect_ex(area, rgba(color))
+            .filled(filled)
+            .width(width)
+            .antialiased(aa)
+            .done();
+    }
+
+    fn draw_line(&mut self, from: Vec2, to: Vec2, color: Color, width: f32, aa: bool) {
+        self.base_mut()
+            .draw_line_ex(point(from), point(to), rgba(color))
+            .width(width)
+            .antialiased(aa)
+            .done();
+        #[cfg(not(feature = "player-build"))]
+        self.diag_record_draw_line();
+    }
+}
+
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+include!("../re/scaffold/axis_drawer_diagnostics.rs");

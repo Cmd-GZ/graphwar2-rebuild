@@ -193,6 +193,8 @@ cargo test --release --offline --test server_match -- --ignored --nocapture sear
 
 ## 12. 视角、平面回调与障碍纹理
 
+连续入队、共享掩码与优化玩家库的逐次上传见[§245](#245-节点所在模块与障碍局部更新)。
+
 - 〔逐位〕`re/tools/draw_util_oracle.py` 执行 Linux `0x4be6e0`，验证空客户端及 170 组本地名册、电脑、队伍和行动者组合。使用原版容器与队伍、回合方法。本地 ID 和电脑键由探针写入，哈希种子固定。
 - 〔观测〕`re/tools/plane_oracle.py` 执行 `0x4b7a70`、后端订阅、障碍管理器、事件派发、平面回调和 `0x4b83f0`，记录 7 组各 7 帧的尺寸同步、回调顺序、调用点、矩形与镜像。Godot 对象查找及绘制器调用由桩截获。另有 35 组 `0x4be3e0` 输入核对整数角点与异常位置。
 - 〔逐位〕`re/tools/obstacle_drawer_oracle.py` 另执行 `0x3ee190`。16 组输入覆盖首次编码、两种镜像、闭区间两端、反向角点、空交集与精灵缺席。记录原版索引、字节及可见变换的 f32 位模式。首次用 256 字节缩小掩膜穷举单字节映射，后续使用完整 600,000 字节掩膜。截点在引擎建图入口，整帧渲染结果仍属〔未知〕。
@@ -4089,6 +4091,8 @@ cargo test --offline --test replay_endings_truth -- --include-ignored
 
 ## 140. 类注册入口与回调表
 
+后续按原版具名路径复核四个入口的模块归属，见[§245](#245-节点所在模块与障碍局部更新)。
+
 〔观测〕2.0.60 的 12 个类各有 4 个 `__inner_init` 和 2 个注册驱动。每个类有 3 个入口向注册表各追加一条 120 字节记录，另一个向两张函数表各写入一个回调。[逐类地址](../fixtures/gdext_registration.tsv)按类名和实际作用配对。Linux、Android 使用 ELF 虚地址，Windows 使用含映像基址的 VA，macOS 使用未滑动的 vmaddr。Windows 和 macOS 的初始化函数按地址调用，没有校验系统加载次序。
 
 | 原版记录 | 取得类名后的检查 |
@@ -7396,3 +7400,45 @@ for mode in -B -BO; do
 done
 cargo test --offline --test windows_broker_truth provider_drop_stops_rooms
 ```
+
+## 245. 节点所在模块与障碍局部更新
+
+〔观测〕§140 的配对能证明注册到了哪些回调。`f29cb481` 中有七个类在原版路径下多了一层 `node_class`，当时 48 个初始化入口和 24 个回调入口仍然都能配对。这七类是 `AxisDrawer`、`EffectDrawer`、`EntityDrawer`、`GraphwarAdSwitch`、`GraphwarFunctionInput`、`GraphwarPlane`、`PlayerShowcase`。Android、Windows 和 Mac 双架构保留了四个初始化器和方法、常量派发的模块名。例如 `GraphwarPlane` 的初始化器都在 `graphwarrust::graphwar_plane::_::__init`。Linux 原件已剥离符号，文件名和调用记录无法单独区分文件内部的模块。
+
+〔观测〕复原端将七个声明连同对应实现移回原模块。[当前检查](../tools/gdext_symbols.py)要求每个类的四个初始化入口同在该层，覆盖全 12 类。将任意非空子集放回内层或让一个入口同时有额外的子模块名都会被拒绝。旧玩家库首先在 `AxisDrawer` 失败。〔未知〕这无法恢复原宏写法或字段可见性。旧版 [虚方法探针](../tools/gdext_virtuals.py)在 `-O` 下跳过 `setdefault` 与错误签名查询，六份映像各查询零次后误报夹具过期。现两种模式每份均查 12 类 × 2 个入口 × 31 个名称，另做等量错误签名对照。命中 42 个包装入口，注册表与虚方法表未变。
+
+〔观测〕`ObstacleDrawer` 是内嵌的普通对象，原版名为 `obstacle_drawer::ObstacleDrawer`，复原端去掉了中间的 `live`。原版 `GraphwarPlane::process` 有两个调用点，具体走哪一个取决于父句柄。下表地址均为映像地址，Windows 含首选基址。调用次数由队列长度决定。
+
+| 2.0.60 | `process` | 两处调用点 | `update` |
+| --- | --- | --- | --- |
+| Linux | `0x4b83f0` | `0x4b8649`、`0x4b867f` | `0x3ee190` |
+| Android | `0x4be534` | `0x4be784`、`0x4be7b8` | `0x422590` |
+| Windows | `0x1800c6c20` | `0x1800c6e98`、`0x1800c6ed2` | `0x180100400` |
+| Mac Intel | `0x152840` | `0x152ac1`、`0x152aff` | `0xb2470` |
+| Mac ARM | `0x12ea8c` | `0x12ecdc`、`0x12ed10` | `0xd10d8` |
+
+〔观测〕Mac 的障碍回调在 `0x143c4e`、`0x121c0c` 分别调用 `RawVec<obstacle_drawer::ObstacleUpdateData>::grow_one`，都将对齐 4、大小 16 交给扩容函数。Windows `0x180048060` 也保留这个向量的名称。早期 `PixelRect` 称呼保留作测试别名。Linux 回调 `0x4be4f5` 写四个角点，第五项沿 `0x4be4df → [0x9bbdf0] → 0x460e50` 扩容。〔推断〕各角点字段采用现用描述名，原拼写未知。
+
+〔观测〕[连续更新探针](../tools/obstacle_queue_oracle.py)在 Linux 原版依次加、毁交替七次。两种父句柄与两种镜像交叉，共四组。优化玩家库接收原版产生的矩形队列和掩码，执行两种镜像。均将队列元素本身的地址传下去，偏移从 0 到 96，步长 16。读完才清空长度，保留容量 8。已有精灵时，`0x3ee20b` 和 `0x3ee23c` 连读两次不同尺寸，先取第一次的中心、第二次的宽度，随后依次设位置与缩放。管理器共享借用期间，掩码强引用数从 1 增至 2，持锁建图和上传，解锁后减回 1，最后归还管理器借用。
+
+〔逐位〕每组写入 441、400、1681、1681、1681、0、1 个透明度字节。逐次核对可写下标、实际写入和每次上传的 1,200,000 字节。重复区域不合并，空交集也上传。旧库的 14 份缓冲内容也相同，但传栈副本、读一次尺寸就设置位置、没有临时强引用，并一次借用整张可写切片。首次建图另走 256 字节掩码，先复制并解锁，再替换数组、追加 512 字节、建图和挂载精灵。〔未知〕Godot 对象、数组和上传接口由探针模拟，未据此推断 GPU 输出、锁争用或真实分配成本。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+SO="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+for mode in -B -BO; do
+  "$P" "$mode" re/tools/test_gdext_registration.py
+  "$P" "$mode" re/tools/gdext_registration.py --check --player "$SO"
+  "$P" "$mode" re/tools/gdext_virtuals.py --check --player "$SO"
+  # 可为队列检查追加 --previous，指定同参数构建的 f29cb481 玩家库。
+  "$P" "$mode" re/tools/obstacle_queue_oracle.py --check --cross --player "$SO"
+  for name in plane obstacle_drawer obstacle_lifetime; do
+    "$P" "$mode" "re/tools/${name}_oracle.py" --check
+  done
+done
+cargo test --offline --test plane_manager_truth --test plane_drawers_slice2_truth -- obstacle
+```
+
+〔逐位〕另在同一台 RTX 4060 Laptop、Vulkan Forward+ 上[实播六对回放](16-client.md#117-实播障碍破坏)，检查两处 48×48 区域。原版与复原端每次分别有 362 和 377 个像素变亮。载入与播放后分别比较，两块的 RGB 全同。〔观测〕结算画面仍有粒子和待机环差异，六对整屏均未过原门槛。

@@ -6,7 +6,7 @@ method cache, Gd wrappers, engine methods and the packed array boundary.
 """
 import struct
 from obstacle_drawer_oracle import Oracle, DI, SI, DX, CX, R8, R9
-from linux_oracle import ROOT, fixture_mode, jsonl
+from linux_oracle import _require, ROOT, fixture_mode, jsonl
 
 
 class Lifetime(Oracle):
@@ -50,19 +50,19 @@ class Lifetime(Oracle):
         return 201
 
     def child(self, uc):
-        assert self.rq(self.manager + 16) == 1 and self.rq(self.drawer + 24) == 1
+        _require(self.rq(self.manager + 16) == 1 and self.rq(self.drawer + 24) == 1)
         self.calls.append('add_child')
         self.row['parent'] = self.rq(uc.reg_read(DI))
         self.row['child'] = self.rq(uc.reg_read(SI))
 
     def apply(self, uc):
-        assert self.rq(self.manager + 16) == 1
-        assert self.u32(self.arc + 16) == int(not self.row['initial'])
+        _require(self.rq(self.manager + 16) == 1)
+        _require(self.u32(self.arc + 16) == int(not self.row['initial']))
         self.calls.append(self.rd(uc.reg_read(CX), uc.reg_read(R8)).decode())
 
     def image(self, uc):
-        assert self.lookups == [self.size_reads] and self.rq(self.manager + 16) == 1
-        assert self.u32(self.arc + 16) == int(not self.row['initial'])
+        _require(self.lookups == [self.size_reads] and self.rq(self.manager + 16) == 1)
+        _require(self.u32(self.arc + 16) == int(not self.row['initial']))
         self.calls.append('create_from_data')
         self.image_id += 2
         self.wr(uc.reg_read(DI), struct.pack('<3Q', 1, self.image_id, self.image_id + 1))
@@ -80,7 +80,7 @@ class Lifetime(Oracle):
         # Short initial mask, then an in-bounds three-byte partial update.
         self.wq(self.arc + 40, 256)
         self.invoke(0x3ee190, self.drawer, 10, 11, self.client, self.rect, int(flip))
-        assert self.rq(self.arc + 16) == self.rq(self.manager + 16) == 0
+        _require(self.rq(self.arc + 16) == self.rq(self.manager + 16) == 0)
         self.row['sizes'] = self.size_reads
         self.row['texture'] = self.rq(self.drawer + 8)
         self.row['sprite'] = self.rq(self.drawer + 32)

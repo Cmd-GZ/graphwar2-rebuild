@@ -117,8 +117,11 @@ impl FunctionDrawerHost for RecordingFunctionHost {
     }
 }
 
+type Mask = std::sync::Mutex<gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleData>;
+
 #[derive(Default)]
 struct RecordingObstacleHost {
+    mask: Option<(std::sync::Weak<Mask>, usize)>,
     creates: Vec<(u32, u32, i64, usize)>,
     updates: Vec<(u32, u32, i64, usize, (f32, f32), (f32, f32))>,
 }
@@ -131,6 +134,10 @@ impl ObstacleDrawerHost for RecordingObstacleHost {
         format_la8: i64,
         pixels: &[u8],
     ) {
+        if let Some((mask, before)) = &self.mask {
+            assert_eq!(mask.strong_count(), *before);
+            assert!(mask.upgrade().unwrap().try_lock().is_ok());
+        }
         self.creates.push((width, height, format_la8, pixels.len()));
     }
 
@@ -143,6 +150,13 @@ impl ObstacleDrawerHost for RecordingObstacleHost {
         position: (f32, f32),
         scale: (f32, f32),
     ) {
+        if let Some((mask, before)) = &self.mask {
+            assert_eq!(mask.strong_count(), before + 1);
+            assert!(matches!(
+                mask.upgrade().unwrap().try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            ));
+        }
         self.updates
             .push((width, height, format_la8, pixels.len(), position, scale));
     }
@@ -1113,6 +1127,9 @@ fn obstacle_drawer_partial_rect_only_updates_pixels_inside_clipped_inclusive_bou
     let probe = ObstacleTable::new();
     let table = probe.manager.borrow();
 
+    let original_refs = std::sync::Arc::strong_count(&table.data);
+    host.mask = Some((std::sync::Arc::downgrade(&table.data), original_refs));
+
     // 首次更新：空掩膜全量建 1,200,000 字节 LA8（L=0, A=0）
     let written_init = od.update_from_table((1000.0, 600.0), &table, FULL_CANVAS_RECT, false, &mut host);
     assert_eq!(written_init, 600_000);
@@ -1144,6 +1161,8 @@ fn obstacle_drawer_partial_rect_only_updates_pixels_inside_clipped_inclusive_bou
         max_y: 2,
     };
     let written_oob = od.update_from_table((1000.0, 600.0), &table, oob_rect, false, &mut host);
+    assert_eq!(std::sync::Arc::strong_count(&table.data), original_refs);
+    assert!(table.data.try_lock().is_ok());
     assert_eq!(written_oob, 2 * 3); // x in 0..=1 (2), y in 0..=2 (3)
 }
 

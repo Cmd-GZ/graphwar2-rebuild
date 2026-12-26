@@ -317,9 +317,9 @@ def resolve_rebuilt_rs_sites(
                 ctor_hooks.append(dict(addr=addr, tag="GraphwarFunctionManager::new"))
             elif name == "<gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager>::new::{closure#0}":
                 ctor_hooks.append(dict(addr=addr, tag="GraphwarTurnManager::new"))
-            elif name == "<gw2_rebuild::effect_drawer::node_class::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::init":
+            elif name == "<gw2_rebuild::effect_drawer::EffectDrawer as godot_core::gen::classes::control::re_export::IControl>::init":
                 ctor_hooks.append(dict(addr=addr, tag="EffectDrawer::init"))
-            elif name == "<gw2_rebuild::graphwar_plane::node_class::GraphwarPlane>::clear_state":
+            elif name == "<gw2_rebuild::graphwar_plane::GraphwarPlane>::clear_state":
                 ctor_hooks.append(dict(addr=addr, tag="EffectDrawer::clear(groups)"))
             elif name == "<regex_automata::hybrid::dfa::Cache>::new":
                 ctor_hooks.append(dict(addr=addr, tag="regex::DfaCache"))
@@ -334,7 +334,7 @@ def resolve_rebuilt_rs_sites(
 def resolve_rebuilt_force_update_cb(so_path: Path) -> int:
     """Resolve GraphwarFunctionInput::force_update_cb entry (present in both debug and release builds)."""
     out = subprocess.check_output(["nm", "-C", "--defined-only", str(so_path)], text=True)
-    target = "<gw2_rebuild::graphwar_function_input::node_class::GraphwarFunctionInput>::force_update_cb"
+    target = "<gw2_rebuild::graphwar_function_input::GraphwarFunctionInput>::force_update_cb"
     matches = []
     for line in out.splitlines():
         parts = line.split(None, 2)
