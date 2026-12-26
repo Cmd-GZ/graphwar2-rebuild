@@ -94,6 +94,11 @@ def player_sites(vm):
         check(len(hits) == 1, ("expected one direct or GOT target", hex(pc), name, hits))
         return hits.pop()
 
+    def call_site(pc, name):
+        callee = called(pc, name)
+        [site] = [i for i in body(pc) if i.mnemonic == "call" and target(i) == callee]
+        return site.address
+
     owner = "<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>::"
     backend = "::<gw2_rebuild::_scaffold::replay_store::GameFiles>"
     event_type = "gw2_rebuild::graphwar_event::GraphwarEvent"
@@ -147,30 +152,25 @@ def player_sites(vm):
     file = "godot_core::gen::classes::file_access::re_export::FileAccess"
     gz = "flate2::gz::write::GzEncoder<alloc::vec::Vec<u8>>"
     write_all = f"<{gz} as core::io::write::Write>::write_all"
+    finish = f"<{gz}>::try_finish"
     inline = None
     if any(p in targets(encoder) and n == write_all for p, n in vm.symbols):
         write = called(encoder, write_all)
     else:
         # Depending on codegen, write_all and write_with_status may each
         # disappear. Require the actual path from save_game to run_vec.
-        create = called(encoder, "flate2::gz::write::gz_encoder::<alloc::vec::Vec<u8>>")
         status = "<flate2::zio::Writer<alloc::vec::Vec<u8>, flate2::mem::Compress>>::write_with_status"
         writer = (called(encoder, status) if any(
             p in targets(encoder) and n == status for p, n in vm.symbols
         ) else encoder)
         compress_vec = called(writer, "<flate2::mem::Compress as flate2::zio::Ops>::run_vec")
         error = called(writer, "<core::io::error::Error>::new::<&str>")
-        [created] = [i.address + i.size for i in body(encoder) if target(i) == create]
-        if writer != encoder:
-            [invoke] = [i.address for i in body(encoder) if target(i) == writer]
-            check(created < invoke)
         code = body(writer)
         indices = [k for k, i in enumerate(code) if target(i) == compress_vec]
         check(len(indices) in (1, 2), ("write and retry sites", indices))
         failures = set()
         for index in indices:
             call, cmp_, branch = code[index : index + 3]
-            check(writer != encoder or created < call.address)
             check(cmp_.mnemonic == "cmp" and cmp_.op_str == "eax, 2")
             check(branch.mnemonic == "jne" and branch.operands[0].type == X86_OP_IMM)
             failures.add(branch.operands[0].imm)
@@ -180,6 +180,27 @@ def player_sites(vm):
         # identified site with the entire input and run its real error arm.
         call, cmp_ = code[indices[0] : indices[0] + 2]
         write = call.address
+        invoke = call_site(encoder, status) if writer != encoder else write
+        ctor = "flate2::gz::write::gz_encoder::<alloc::vec::Vec<u8>>"
+        if any(p in targets(encoder) and n == ctor for p, n in vm.symbols):
+            create = called(encoder, ctor)
+            [created] = [i.address + i.size for i in body(encoder) if target(i) == create]
+        else:
+            # Inlined gz_encoder has no sret argument. The first branch after
+            # CRC initialization skips the write loop for an empty String.
+            create = None
+            header = call_site(encoder, "<flate2::gz::GzBuilder>::into_header")
+            compressor = call_site(encoder, "<flate2::mem::Compress>::new")
+            crc = call_site(encoder, "<flate2::crc::Crc>::new")
+            check(header < compressor < crc)
+            gate = next(
+                i for i in body(encoder)
+                if i.address > crc and i.mnemonic.startswith(("j", "call", "ret"))
+            )
+            check(gate.mnemonic == "je" and gate.operands[0].type == X86_OP_IMM)
+            check(invoke < gate.operands[0].imm < call_site(encoder, finish))
+            created = gate.address
+        check(created < invoke)
         inline = (text, create, created, cmp_.address)
     return SimpleNamespace(
         new=new,
@@ -219,7 +240,7 @@ def player_sites(vm):
         serde_return=serde_return,
         write=write,
         inline=inline,
-        finish=called(encoder, f"<{gz}>::try_finish"),
+        finish=called(encoder, finish),
         drop=drop_pc,
     )
 
@@ -312,10 +333,15 @@ class Recorder(Machine):
                 self.encoder = u.reg_read(DI)
 
             def track(u, *_):
-                self.track_buffers(self.encoder, self.rq(self.text + 8), self.rq(self.text + 16))
+                self.track_text(self.rq(self.text + 8), self.rq(self.text + 16))
+                if create is not None:
+                    self.track_encoder(self.encoder)
+                else:
+                    self.encoder = None
 
             code(text, output)
-            code(create, encoder)
+            if create is not None:
+                code(create, encoder)
             code(created, track)
         code(s.write, self.io)
         code(s.finish, self.io)
@@ -414,11 +440,13 @@ class Recorder(Machine):
             self.log.append("serde_err")
             u.reg_write(AX, self.alloc(64))
 
-    def track_buffers(self, encoder, addr, size):
+    def track_encoder(self, encoder):
         for off, length, align in ((8, 32768, 1), (48, 65688, 8)):
             buf = self.rq(encoder + off)
             check(self.blocks[buf] == (length, align), ("encoder allocation", off))
             self.tracked[buf] = f"encoder_{length}"
+
+    def track_text(self, addr, size):
         self.plain = self.rd(addr, size)
         if size:
             check(size <= self.blocks[addr][0])
@@ -427,7 +455,18 @@ class Recorder(Machine):
     def io(self, u, pc, *_):
         step = "write" if pc == self.s.write else "finish"
         if step == "write" and not self.inline:
-            self.track_buffers(u.reg_read(DI), u.reg_read(SI), u.reg_read(DX))
+            self.track_encoder(u.reg_read(DI))
+            self.track_text(u.reg_read(SI), u.reg_read(DX))
+        if self.inline and self.encoder is None:
+            # run_vec receives &mut Compress and &mut Vec at offsets 48
+            # and 0. Empty input passes the moved encoder to try_finish.
+            check(self.plain is not None and bool(self.plain) == (step == "write"))
+            self.encoder = u.reg_read(CX if step == "write" else DI)
+            if step == "write":
+                check(u.reg_read(DI) == self.encoder + 48)
+                check(u.reg_read(DX) == len(self.plain), "partial first run_vec input")
+                check(self.rd(u.reg_read(SI), u.reg_read(DX)) == self.plain)
+            self.track_encoder(self.encoder)
         if self.fault == step and not self.injected:
             self.injected = True
             self.log.append(step + "_err")

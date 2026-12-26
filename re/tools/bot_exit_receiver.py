@@ -16,7 +16,7 @@ from unicorn.x86_const import UC_X86_REG_RBX as BX
 from game_client_oracle import HIGH
 from linux_oracle import SHA256, _require as check, emu
 from module_registration import start_recorder
-from player_client_machine import PlayerRoom
+from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
 from player_machine import DI, SI, DX, SP, IP
 from state_callbacks_oracle import Probe
 
@@ -53,7 +53,7 @@ class Client(PlayerRoom):
     def invoke(self, pc, *args):
         if not hasattr(self, "modules"):
             # Both clients receive Some(0.0.0.0:0). No connection is opened.
-            check(pc == self.pick("::GraphwarGameClient>::with_transport::<std::net::tcp::TcpStream>"))
+            check(pc == self.pick(PLAYER_CLIENT_CTOR))
             self.wr(args[1], bytes(32))
         return super().invoke(pc, *args)
 

@@ -197,7 +197,16 @@ class Scope(Probe):
         install("::BorrowState>::set_inaccessible", self.enter, True)
         install("::BorrowState>::unset_inaccessible", self.leave, True)
         install("::BorrowState>::decrement_shared", self.unbind, True)
-        install("::GraphwarDrawUtil>::from_modules", self.team, True)
+        # Either side of the wrapper can be inlined. Trace the real call
+        # and verify its receiver before recording the team lookup.
+        modules = {p for p, s in m.symbols if s.endswith("::GraphwarDrawUtil>::from_modules")}
+        clients = {p for p, s in m.symbols if s.endswith("::GraphwarDrawUtil>::get_team_overview")}
+        check(modules or clients, "missing GraphwarDrawUtil overview entry")
+        check(len(modules) <= 1 and len(clients) <= 1 and not modules & clients, (modules, clients))
+        for pc in modules:
+            self.hook(pc, lambda u: self.team(u, modules=True), True)
+        for pc in clients:
+            self.hook(pc, self.team, True)
         for name, (ty, _) in MODULES.items():
             install(
                 "::get_module::<gw2_rebuild::graphwar_" + ty + ">",
@@ -318,7 +327,10 @@ class Scope(Probe):
         self.event("size")
         PlaneOracle.get_size(self.m, u)
 
-    def team(self, u):
+    def team(self, u, *, modules=False):
+        client = self.backend + 0x1F8
+        expected = self.m.rq(client + 0x40) + 16 if modules else client
+        eq(u.reg_read(DI), expected)
         self.event("team")
 
     def transform(self, u):

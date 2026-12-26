@@ -15,7 +15,7 @@ from event_codec_oracle import replay
 from game_client_oracle import ClientRuntime, PROFILE, START, HIGH
 from linux_oracle import REF_DIR, SHA256, emu
 from player_client_machine import PlayerRoom
-from player_machine import Machine, DI, SI, DX, IP
+from player_machine import Machine, DI, SI, DX, IP, client_process_entry
 from replay_player_oracle import tables
 from replay_reader_oracle import SNAPSHOT
 
@@ -48,6 +48,7 @@ class Run:
         self.ranges = []
         self.logs = []
         self.call = m.invoke if rebuilt else m.invoke_sparse
+        self.client_receiver = DI
         if rebuilt:
             backend_new = m.pick("::GraphwarBackend>::new")
             self.start = m.pick("::GraphwarBackend>::start_client_to_replay")
@@ -56,7 +57,8 @@ class Run:
             [self.frame] = [
                 p
                 for p, n in m.symbols
-                if "::GraphwarBackend>::process::<" in n and "::pump_live_backend_frame::" in n
+                if n.endswith("::GraphwarBackend>::process")
+                or ("::GraphwarBackend>::process::<" in n and "::pump_live_backend_frame::" in n)
             ]
             receive = m.pick("::GraphwarRemoteEventHandler>::handle_server_remote_event")
             watch = {
@@ -69,7 +71,7 @@ class Run:
                     ("I", "inject_events"),
                 )
             }
-            watch["C"] = m.pick("::GraphwarGameClient>::process")
+            watch["C"], self.client_receiver = client_process_entry(m)
             mode, slot = 0x204, 0x168
         else:
             # Let the original RandomState accessors share one ELF TLS block.
@@ -102,7 +104,8 @@ class Run:
         self.call(backend_new, b, m.profile)
         assert m.rq(b + 0x1D0) == m.profile and m.rq(b) == 2
         self.client = b + 0x1E0
-        self.out = m.alloc(8)
+        # Only the old root closure captures a mutable ticks_stepped counter.
+        self.frame_args = (b, m.alloc(4)) if self.client_receiver == SI else (b,)
         for name, pc in dict(**watch, E=receive).items():
             m.uc.hook_add(UC_HOOK_CODE, self.record, begin=pc, end=pc, user_data=name)
         m.uc.ctl_flush_tb()
@@ -114,8 +117,7 @@ class Run:
             assert u.reg_read(SI) == self.client
             self.injected.append((m.rq(b + 8), m.rq(u.reg_read(DI)) - HIGH, m.u32(b + 88)))
         else:
-            # FrameTicks is returned through a hidden output pointer in the rebuild.
-            receiver = SI if self.rebuilt and label == "C" else DI
+            receiver = self.client_receiver if label == "C" else DI
             assert u.reg_read(receiver) == (self.client if label == "C" else b)
             self.commands.append(label)
             if label == "I":
@@ -153,7 +155,7 @@ class Run:
         m = self.m
         m.timer += dt
         if op == "frame":
-            self.call(self.frame, self.backend, self.out)
+            self.call(self.frame, *self.frame_args)
             assert self.commands == ["P", "C"], self.commands
         else:
             cmd = COMMANDS[op]

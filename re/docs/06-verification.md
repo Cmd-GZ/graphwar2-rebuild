@@ -4429,7 +4429,8 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
      * `LiveGameClient` 字段数 **`31 -> 18`**（`-13`），尺寸 **`640 B -> 336 B`**（`0x280 -> 0x150`，`-304 B`，内联净和 `334 B` + `2 B` 尾部对齐），编译器直接引用点 **`148 / 159 -> 99 / 104`**（`player-build` / `gdext-bindings`，`-49 / -55`）；
      * `GraphwarRootNode`（`live_client` 保持 `+0x58`）同步收缩 `-304 B`：`video-codecs` OFF（`player-build`）**`1,192 B -> 888 B`**（`0x04a8 -> 0x0378`，相对原版 `520 B` 非视频段净差 `+672 -> +368 B`），`video-codecs` ON（`gdext-bindings` release）**`6,568 B -> 6,264 B`**（`0x19a8 -> 0x1878`，`video_writer` 偏移 `+0x0390 -> +0x0260`，debug `920 B` / `6,296 B`），已同步固化于 [gdext_ui_layout_truth.rs](../tests/gdext_ui_layout_truth.rs) 与 [§148.1](#1481-graphwarrootnode-切换至-contract-12-与诚实尺寸拆解)；
      * `check_player_build_isolation.py --check` 确认 `player-build` 仅导出精确 2 项符号（`['__cxa_thread_atexit_impl', 'gdext_rust_init']`，0 项 `gw2_*`）且 `libgw2_rebuild.d` 零引入 `live_client_diagnostics.rs`（`scaffold` 依赖数 `35`）。
-   - **5 场景生命周期与资源归属真值套件**：新增 [live_client_lifecycle_truth.rs](../tests/live_client_lifecycle_truth.rs)，在 `default` 与 `--no-default-features --features player-build` 双配置下均全量运行并 **5/5 PASS**：战役开局/结算无重复写档（`campaign_lifecycle_and_no_duplicate_save`）、建房/入房跨房无队列泄漏（`create_join_and_no_cross_room_queue_leakage`）、断线重连重订不残留旧态（`reconnect_rejoin_resubscribe_clean`）、退房释放管理器与 Bot（`leave_cleanup_releases_managers_and_bots`）、回放启动/倒带重订且绝不写战役档（`replay_start_rewind_resubscribe_and_no_campaign_save`）。
+   - 现行复跑使用 `gw2-rebuild --lib live_client_lifecycle_truth`。六例在测试程序内直接调用后端的同 crate 接口。正式玩家库不挂载这组测试和 `live_runtime`。本节历史读数按当时构建保留。
+   - **5 场景生命周期与资源归属真值套件**：新增 [live_client_lifecycle_truth.rs](../scaffold/unit_tests/live_client_lifecycle_truth.rs)，在 `default` 与 `--no-default-features --features player-build` 双配置下均全量运行并 **5/5 PASS**：战役开局/结算无重复写档（`campaign_lifecycle_and_no_duplicate_save`）、建房/入房跨房无队列泄漏（`create_join_and_no_cross_room_queue_leakage`）、断线重连重订不残留旧态（`reconnect_rejoin_resubscribe_clean`）、退房释放管理器与 Bot（`leave_cleanup_releases_managers_and_bots`）、回放启动/倒带重订且绝不写战役档（`replay_start_rewind_resubscribe_and_no_campaign_save`）。
 2. **真实服务端跨端互操作物理/回合/死亡验证（`6e0f36a4`）**：
    - 新增永久工具 [dual_end_physics_room.py](../tools/dual_end_physics_room.py)、协议旁路与求解模块 [dual_end_physics_wire.py](../tools/dual_end_physics_wire.py) 与单元测试 [test_dual_end_physics_room.py](../tools/test_dual_end_physics_room.py)（**24/24 PASS**，三文件均 `< 56 KB`，满足 `merge_check.py` `≤ 100 KB` 门禁），专门填补 [dual_end_room_truth.py](../tools/dual_end_room_truth.py) 脚本化假服务端帧回放之外的真实物理计算验证空白。
    - 沿用 Wave J 全部安全与绑定门禁（仅 `lo` 回环网络、原版资产 SHA-256、`player-build` ELF64 与精确两项导出、拒绝 `ORIG_SO_SHA256` 与开发库、每进程 ClassDB + `/proc/self/maps` 运行时实载核验 `runtime_maps_verified=True`），通过严格被动透明回环 TCP 窃听代理（`LoopbackWireTap`，`injected_bytes=0, modified_bytes=0, parse_errors=[]`）双向实跑真实联机房间，**零脚本注入轨迹、回合或死亡事件**，并在 JSON 报告中显式标注 **`computation_source = "real_server_wire"`** 与跨局随机出生诚实区分 **`cross_run_comparison.spawn_parity = "per_room_random_spawns"`**（同房间 Host 与 Peer 接收同一真实服务端流故满足 `identical_fixed_input=True`，跨两局独立建房由 `GraphwarLevelGenerator` 随机生成障碍与出生坐标，不伪称跨局同初态）。
@@ -4438,7 +4439,8 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
      * **`rebuilt_server_orig_peer`（复原玩家版服务端 ↔ 原版 2.0.60 对端）**：透明旁路转发 `c2s=23`（`955 B`）/ `s2c=151`（`9,426 B`），`injected_bytes=0, modified_bytes=0`；初态单位 `230 (-12.8142, 13.0055, r=0.5)` 与 `235 (1.1121, 6.5843, r=0.5)`；实测真实回合切换 `[(229, 230, Team1, seq=81), (233, 235, Team2, seq=139)]`；第 1 回合偏靶 `20*x`（服务端修正 `20*x + 269.290`，`pts=213`，Host==Peer `Line2D` SHA `c73d0bb02398073b...`，`OffsetLabel=' + 269.290 '`）→ 第 2 回合直击 `0.461087*x`（服务端修正 `0.461087*x + 7.097`，`pts=2,086`，Host==Peer `Line2D` SHA `5875954350f2d61b...`，`OffsetLabel=' + 7.097 '`）→ 真实服务端下发 `entity_id=230` 死亡（`queued_tick=431`、`DeathEffect` `start_tick=431`、`LifeInfo(alive=False)` `seq=166`）→ 双方 `EndGamePopUp`（`Team 2 Victory!`，`YOU lOST`/`YOU WON`，slot 1 `['yellow', 'regular_eyes', 'soldier_helmet']`）**`0` 差异**。
 
 ```bash
-cargo test --release --offline -p gw2-re --no-default-features --features player-build --test live_client_lifecycle_truth --test gdext_ui_layout_truth
+cargo test --release --offline -p gw2-re --no-default-features --features player-build --test gdext_ui_layout_truth
+cargo test --release --offline -p gw2-rebuild --lib --no-default-features --features player-build live_client_lifecycle_truth
 unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/venv/bin/python re/tools/dual_end_physics_room.py --rebuilt-so .reference/cargo-home/target/release/libgw2_rebuild.so'
 .reference/venv/bin/python re/tools/test_dual_end_physics_room.py -v
 ```
@@ -4451,7 +4453,7 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
    - **L1（4 项观测字段外移旁路）**：将 `ticks_processed`、`pending_effect_spawns`、`pending_chat_messages`、`dead_since_tick` 迁出 `LiveGameClient` 至 [live_client_diagnostics.rs](../scaffold/live_client_diagnostics.rs)（`#[cfg(not(feature = "player-build"))]`），同步移除 `src/graphwar_root_node.rs` 对应直接清理写操作。
    - **L2（删除 5 项死/冗余字段）**：删除 `replay_path`、`remote_addr`、`handshake_sent`、`local_connection_id` 与 `conn_handler`（连接状态与本地/回放路径统一归属底层后端与诊断旁路，不保留双份冗余字段）。
    - **L3（紧凑会话句柄与零 `#[cfg]` 字段）**：将 `mode: LiveClientMode` 精简为 `is_replay: bool`，将 `remote_host: ModuleContainerRemoteHost` 收缩为 **`16 B` `LiveRemoteHost`**（`event_queue: Rc<RefCell<GraphwarEventQueue>>` + `modules: Weak<RefCell<GraphwarModuleContainer>>`，2 字段、对齐 `8`）。`LiveGameClient` 最终保持 **9 字段、`64 B`（`0x40`、`Option<LiveGameClient> = 64 B`）**，在 `player-build` 与 `gdext-bindings` 间零 `#[cfg]` 字段且布局逐偏移一致（相对 Wave K `336 B` 再降 **`-272 B`**）。
-   - **`GraphwarRootNode` 同步收缩 `-272 B`**：64 位 release 构建收敛为 **`video-codecs` OFF `0x0268`（`616 B`，debug `0x0288` / `648 B`）**、**`video-codecs` ON `0x1768`（`5,992 B`，debug `0x1788` / `6,024 B`，`video_writer` 偏移 `+0x0260 -> +0x0110`，较原版 `+0x00c8` 净偏 `+0x0048` / `+72 B`）**，非视频区段相对原版 `520 B` 净差由 `+368 B` 收敛至 **`+96 B`**，已固化于 [gdext_ui_layout_truth.rs](../tests/gdext_ui_layout_truth.rs)、[live_client_lifecycle_truth.rs](../tests/live_client_lifecycle_truth.rs) 与 [§148.1](#1481-graphwarrootnode-切换至-contract-12-与诚实尺寸拆解)。
+   - **`GraphwarRootNode` 同步收缩 `-272 B`**：64 位 release 构建收敛为 **`video-codecs` OFF `0x0268`（`616 B`，debug `0x0288` / `648 B`）**、**`video-codecs` ON `0x1768`（`5,992 B`，debug `0x1788` / `6,024 B`，`video_writer` 偏移 `+0x0260 -> +0x0110`，较原版 `+0x00c8` 净偏 `+0x0048` / `+72 B`）**，非视频区段相对原版 `520 B` 净差由 `+368 B` 收敛至 **`+96 B`**，已固化于 [gdext_ui_layout_truth.rs](../tests/gdext_ui_layout_truth.rs)、[live_client_lifecycle_truth.rs](../scaffold/unit_tests/live_client_lifecycle_truth.rs) 与 [§148.1](#1481-graphwarrootnode-切换至-contract-12-与诚实尺寸拆解)。
 2. **`re/docs/guide/` 全量 A 类闭环、C 类二进制收口与微分方程 AI 专节（`425ce761`）**：
    - [guide_debt.tsv](../fixtures/guide_debt.tsv)（226 行）中 **38/38 条 A 类欠账全部核验闭环**（`已核验闭环：就地升级`），同时 **37 条 C 类条目同步更新**（其中 **30 条全量升级**至 `[逐位]`/`[观测]`，**7 条部分闭合** 5/6 态仅保留网络同步耗时为 `[未知]`）；经 `python3 re/fixtures/guide_debt_recount.py --check` 逐章对账全通，[guide/README.md](guide/README.md) §3 的 9 章正文四档合计更新为：**`[逐位] 174`（`+23`）、`[观测] 358`（`+13`）、`[推断] 37`（`±0`）、`[未知] 23`（`-3`）**，共 1,668 行。
    - [guide/bot-行为说明.md](guide/bot-行为说明.md) 新增 **§5 微分方程模式 AI（`0x51d080`，`(1+λ)` 爬山搜索）**，逐项对照普通模式遗传搜索（`0x51b440`）与微分方程模式（`GraphwarModeManager +0x32 == 1`，`0x47a393` 唯一分派，每代 `s` 候选：`0` 号基函数 / `1..=20` 随机 `0x51df0c` / `21..=35` 变异 `0x51df79` / `36..s-1` 简化后变异、`V = source_len`、`0x51dcc6..0x51dd03` 顺序精评与 `25 s` 墙钟 `0x51d398`）。
@@ -4488,12 +4490,13 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
    - **诚实注记 1（`+0x15e0/+0x1600` 对称 32 B 字段 `repr(Rust)` 互换）**：全部 35 项字段实测偏移中，33 项与原版 `0x3a22f0`/`0x3ba4c0` 逐字节一致；仅 `+0x15e0..+0x1620` 区间内一对等长 32 B 相邻字段因 `repr(Rust)` 排布表现为 `crash_report_address: Option<SocketAddr>` 在 `+0x15e0`、`broker_endpoint: Option<BrokerEndpoint>` 在 `+0x1600`（原版 `broker_address` 在 `+0x15e0`、`crash_report_address` 在 `+0x1600`），总跨度仍精确为 64 B 且 `+0x1620`（`base`）起后续偏移零漂移。
    - **诚实注记 2（`file_structure.tsv` 第 134 行 `0x3a5660` 等行号平手）**：重建 [file_structure.tsv](../fixtures/file_structure.tsv) 后全仓维持 `顺序一致=139`、`顺序错=3`（合池 `相邻对一致 136/142 = 95.8%`、`全局 97.6%`）；其中 `src/graphwar_root_node.rs` 第 134 行（`1338 GraphwarRootNode::ready`，`0x3a5660`，`W` 档，标 `顺序错`）实为 `GraphwarRootNode::ready::{{closure}}`，与第 131 行（`1302 GraphwarRootNode::ready`，`0x3a2e10`，`S` 档）共同映射至同一行号 `src/graphwar_root_node.rs:3869`。因 [file_structure.py](../tools/file_structure.py) 判定严格不等式 `prev_m["our_line"] < r["our_line"]`（`3869 < 3869` 恒为假），并非源码函数序颠倒；`src/graphwar_root_node.rs` 全部 `S` 档方法已按原版升序排列，未为此人为搅动源码。
 3. **生命周期回归扩充（`6/6`）、隔离与全量派生台账同步**：
-   - [live_client_lifecycle_truth.rs](../tests/live_client_lifecycle_truth.rs) 在保留既有 5 组 `LiveGameClient` 生命周期场景的同时，新增第 6 组 **`direct_backend_session_lifecycle_without_live_client_wrapper`**，在 `default` 与 `--no-default-features --features player-build` 双配置下全部 **6/6 PASS**，端到端覆盖不经 `LiveGameClient` 包装的 `GraphwarBackend` 战役、远程入房、回放启动/倒带与 `resubscribe_to_events` 闭环。
+   - [live_client_lifecycle_truth.rs](../scaffold/unit_tests/live_client_lifecycle_truth.rs) 在保留既有 5 组 `LiveGameClient` 生命周期场景的同时，新增第 6 组 **`direct_backend_session_lifecycle_without_live_client_wrapper`**，在 `default` 与 `--no-default-features --features player-build` 双配置下全部 **6/6 PASS**，端到端覆盖不经 `LiveGameClient` 包装的 `GraphwarBackend` 战役、远程入房、回放启动/倒带与 `resubscribe_to_events` 闭环。
    - 同步以 Wave M release `player-build` 库（sha256 `5e218d53d4bd9a44df79cb4793d762cfdc1dd05e224921a45c8b30a7a1807f56`，`nm -D` 精确 2 项导出 `['__cxa_thread_atexit_impl', 'gdext_rust_init']`，`dep-info` 保持 `63 -> 24`）在纯回环命名空间（`net=['lo']`）完成 `dual_end_pilot.py --write` 更新 [dual_end_pilot_truth.jsonl](../fixtures/dual_end_pilot_truth.jsonl)（sha256 `f3e04094bce47da9ad2c10ab74808caa0c1b106e01565eb3d0020104907e183e`，四场景保持 `176/177 × 3` 与 `174/177 × 1`、弹窗 RGBA 逐位一致），并重跑全部派生台账（`struct_audit.py tsv/tsv2/tsv4 --check` 零位移全通）。
 
 ```bash
 .reference/venv/bin/python re/tools/self_audit.py --mode full --auto-unshare --base 8a2922b29f97efd6398f08730e40b8fda3a462e5 --rebuilt-so .reference/cargo-home/target/release/libgw2_rebuild.so --dev-so .reference/cargo-home/target/debug/libgw2_rebuild.so
-cargo test --release --offline -p gw2-re --no-default-features --features player-build --test gdext_ui_layout_truth --test live_client_lifecycle_truth
+cargo test --release --offline -p gw2-re --no-default-features --features player-build --test gdext_ui_layout_truth
+cargo test --release --offline -p gw2-rebuild --lib --no-default-features --features player-build live_client_lifecycle_truth
 .reference/venv/bin/python re/tools/file_structure.py check --ours-so .reference/cargo-home/target/debug/libgw2_rebuild.so
 ```
 
@@ -4506,7 +4509,7 @@ cargo test --release --offline -p gw2-re --no-default-features --features player
    - **脚手架消解与 `player-build` 隔离收口**：删除 `re/scaffold/player_screen_host.rs` 与 `re/scaffold/replay_screen.rs`（逻辑并入对应原版模块 `src/graphwar_player_screen_control.rs` 与 `src/graphwar_replay_control.rs`），将 `windows_math.rs`（Linux `player-build` 改用内联 `f64` 封装与 `elf_math`）、`plane_events.rs` 与 `receive_probe.rs` 迁出 Linux `player-build` 编译单元；[check_player_build_isolation.py](../tools/check_player_build_isolation.py) 上限收紧至 `MAX_LINUX_SCAFFOLD_COUNT = 19`（`dep-info` 从 `63 -> 24 -> 19`），本轮 release `player-build` `.so`（sha256 `8537db72c148dc3bcc853225c9ff48c14bdd72cbfceb2d39e3481369a039918f`）`nm -D` 保持精确 2 项原版导出（`['__cxa_thread_atexit_impl', 'gdext_rust_init']`，`0` 项 `gw2_*`）。
 2. **Linux 2.0.60 `0x3a6f50` `AppMode::Replay` `EndingGame` 弹窗抑制修复**：
    - 新建实机回放对拍工具 [dual_end_replay_truth.py](../tools/dual_end_replay_truth.py) 在首跑 CP 4（`tick=7246`，`EndingGame`）捕获真实行为差异：原版 Linux 2.0.60 在 `0x3a6f50..0x3a6f5e -> 0x3a8a09`（`movzbl 0x1704(%rbx),%eax; dec %al; cmp $0x2,%al; jae 0x3a8a09`）仅对 `AppMode::Campaign(1) | AppMode::Multiplayer(2)` 调用 `update_end_game_pop_up`（`0x3da130`）并弹出 `EndGamePopUp`，而在 `AppMode::Replay(4)` 下保持隐藏（`popup_visible=False`）。
-   - `src/graphwar_root_node.rs` 的 `EndingGame` 分支已补齐 `matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer)` 门控（同时保持 `previous_game_state` 无条件更新），并在 [root_foundation_truth.rs](../tests/root_foundation_truth.rs) 与 [live_client_lifecycle_truth.rs](../tests/live_client_lifecycle_truth.rs) 补入 5 态 `AppMode` 回归断言；修复后实机对拍 CP 4 两侧 `popup_visible=False`、`divergences=0`。
+   - `src/graphwar_root_node.rs` 的 `EndingGame` 分支已补齐 `matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer)` 门控（同时保持 `previous_game_state` 无条件更新），并在 [root_foundation_truth.rs](../tests/root_foundation_truth.rs) 与 [live_client_lifecycle_truth.rs](../scaffold/unit_tests/live_client_lifecycle_truth.rs) 补入 5 态 `AppMode` 回归断言；修复后实机对拍 CP 4 两侧 `popup_visible=False`、`divergences=0`。
 3. **三组新增实机双端真值套件（原版 Linux 2.0.60 vs 本轮 release `player-build` `.so`，均在 `net=['lo']` 回环隔离下实测通过）**：
    - **DiffEq RK4 双向真实服务端互操作**（[dual_end_diffeq_room.py](../tools/dual_end_diffeq_room.py) + [test_dual_end_diffeq_room.py](../tools/test_dual_end_diffeq_room.py) 25 项单测）：双向 **2/2 PASS**（`orig_server_rebuilt_peer` 与 `rebuilt_server_orig_peer` 均 `mode=DiffEqFunction(1)`、`injected=0, modified=0`、`YButton` 可见且启用、`dy/dx = ` 标签一致、`runtime_maps_verified=True`、`runtime_classdb_dev_diagnostics=False`），每轮含 `y` 非线性偏微分表达式（`0.2*y` 及带常项 `0.06000*y-...`）均通过直调原版 `.so` `0x3c2530` 的 `NativeOrigRk4Oracle` 实现 Host == Peer == 原版机器码三向 `Line2D` SHA-256 逐位一致。
    - **`.gwr` 回放 5 阶段全流程实机对拍**（[dual_end_replay_truth.py](../tools/dual_end_replay_truth.py) + [test_dual_end_replay_truth.py](../tools/test_dual_end_replay_truth.py) 11 项单测，含缺失 `Line2D` 时安全写 `--out-json` 无 `IndexError` 防护）：只读读取冻结语料 `1783012445`（`US Room 1`，sha256 `756b4f38a977787b03fd206c37bdd0ad094cc40ed1f6c93434667286c4663820`）并隔离种入临时 `HOME`，全 5 阶段 **`divergences=0, ok=True`**：`ReplayLobby`（`US Room 1` / `2026-07-02 17:14:05` + 4 模式图标）、CP 0、CP 1（`16,372/16,372` 点 `Line2D` SHA-256 `e0fdc6e3ecad9dd9...` 逐位一致 + `toggle_view_functions`）、1.6 s 暂停冻结（96 帧均 `01:58`）与恢复递增（`01:58 -> 01:57`）、CP 3（`6,808/6,808` 点 `Line2D` SHA-256 `181964a6337393fb...` 逐位一致）、CP 4 `EndingGame`（两侧 `popup_visible=False`）及 4 次 `⏮︎` 倒带回 CP 0。
@@ -5462,7 +5465,8 @@ P=.reference/venv/bin/python
 "$P" re/tools/test_file_structure.py
 for flags in "--no-default-features --features player-build" "--features gdext-bindings"; do
   cargo test --release --offline -p gw2-re $flags \
-    --test play_screen_ownership_truth --test live_client_lifecycle_truth
+    --test play_screen_ownership_truth
+  cargo test --release --offline -p gw2-rebuild --lib $flags live_client_lifecycle_truth
 done
 ```
 
@@ -9232,3 +9236,62 @@ done
 "$P" -B re/tools/setup_row_handles.py --check --player "$L"
 "$P" -B re/tools/effect_base.py --check --player "$L"
 ```
+
+## 307. 客户端一帧的调用者读取了什么
+
+〔观测〕下列 2.0.60 客户端都从第一个参数直接取模块容器，循环退出时减少时钟的强引用。表内为十六进制调用点和入口，Linux、Android 用 ELF VA，Mac 用各切片 VA，Windows 用 RVA。Linux 用 §274 的时钟条件，§306 的后端订阅不参与是否到期的判定。
+
+| 平台 | 根节点调用后端 | 后端调用客户端 | 等待玩家调用客户端 | 客户端入口及容器读取 |
+|---|---|---|---|---|
+| Linux x64 | 3a6a4e | 515df8 | 517189 | 518400、51840b [rdi+40] |
+| Android ARM64 | 39d850 | 407f38 | 40966c | 40ac00、40ac14 [x0+40] |
+| macOS Intel | 12e981 | 3197e | 90999 | 91a20、91a2f [rdi+40] |
+| macOS ARM64 | 16fb2c | 149d04 | b95c0 | ba96c、ba980 [x0+40] |
+| Windows x64 | 1c6f30 | 13003b | 131c29 | 133390、13339c [rcx+40] |
+
+〔观测〕Linux 阳性槽 `0x9bac98 → 0x3c2530`。后端和等待路径均用 `0x9bc468 → 0x518400`。到期后 `0x518499` 先调用 tick，`0x51849f` 再泵事件。单次追赶四拍的 wait 样本退出时 RAX、RDX 为 0、8,333,330。旧玩家库 `9f0f970b…` 以 RSI 传客户端，`0x4cfc5e..0x4cfc66` 向 RDI 指定的缓冲区写回三个 u32，后端还取了中间的步数。
+
+〔观测〕[返回值对照](../tools/client_process_returns.py)在 Linux 两个调用点返回时分别改写 RAX 和 RDX。等待玩家 5 例 140 次返回仍符合冻结记录。后端回放 5 例 38 次返回，73 处边界与对照相同。Android 还改写了客户端入口的 X8 和客户端、后端返回时的 X0/X1，六例共 27 帧结果相同。两端都只改寄存器，保持实际时钟、队列、回放状态的写入。
+
+〔推断〕`GraphwarGameClient::process` 用 `()`，保持每次到期各调用一次 tick 和事件泵。步数等统计移到研究端。〔未知〕源程序声明能否唯一还原，编译器仍可能消去未使用的返回值。这里没有实跑 Windows 或 Mac 时钟。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/client_process_returns.py --check
+"$P" -B re/tools/client_frame_clock.py --unit --check --player "$L"
+```
+
+## 308. 真实客户端和研究用会话
+
+〔观测〕玩家执行的是 72 字节的 `GraphwarGameClient`，偏移 0、8、64 为队列、事件处理器和模块容器。保留 22 个客户端模块和原来的处理顺序。`LiveGameClient`、`FrameTicks`、离线收包统计及测试驱动集中在 [live_runtime.rs](../scaffold/live_runtime.rs)，只有测试或非玩家构建可见。六项会话测试继续覆盖本地房、重连、战役和回放，另在玩家特性下通过库内测试入口运行。`cfg(test)` 的成功不证明发布库排除了测试依赖，发布构建另查 dep-info 和实际导出。
+
+〔观测〕内联会让同一构造调用在栈上显示为 `GraphwarGameClient::new` 或 TCP 版 `with_transport`。给 Linux 玩家库的 getrandom 返回两项 77 和 45678，读取处理器、模块容器的散列器得到 (77, 45678) 和 (78, 45678)。对照旧库 `e4c9135a…` 与本轮无视频 `f3ff36d7…`、含视频 `07207289…` 一致。按完整构造函数名只认前两次抽取，陌生符号和额外抽取仍须报告。两套场景分别检查玩家构建 11 例和调试构建 7 例，未复现 C-30 中偶发的正则表分歧，保留该项。
+
+〔观测〕本次另用 §305 的后端实现运行 `id_lifetime_probe.py --suite` 和 `--check-raw`。68 份记录中 10 份无探针，58 份插桩记录两两配对。按每份的 `backend_sub` 取号逐项核对，均从 1 到 19，事件、调用点和主线程角色顺序相同。29 对订阅生命周期相符。完整对局仍有 20 对报告首处分歧，未固定调度和全部随机来源。这个结果只把首批后台订阅从这些样本的取号差异中排除。
+
+```bash
+cargo test --release --offline --locked -p gw2-rebuild --lib --no-default-features --features player-build live_client_lifecycle_truth
+"$P" -B re/tools/module_registration.py --player "$L"
+"$P" -B re/tools/hashmap_order_scene.py --client "$CLIENT" --check
+"$P" -B re/tools/id_lifetime_probe.py --suite --client "$DEBUG_CLIENT" --out "$FRESH"
+"$P" -B re/tools/id_lifetime_probe.py --check-raw "$FRESH"
+```
+
+`L` 为保留符号的 Linux 玩家库，`CLIENT` 和 `DEBUG_CLIENT` 分别为带该库和带诊断库的已导入客户端副本。`FRESH` 指向新建的输出位置，场景和编号检查在隔离回环网络执行。
+
+## 309. 内联入队与实际投递
+
+〔观测〕Linux 2.0.60 的队列入口是 `0x3d3530`。研究探针如果只计独立调用，会把编译器在调用方展开的入队漏掉。两种构建分别核对游戏状态管理器的 17 组源码位置、12 个事件编号和两处保留操作。无视频构建识别到 47 个外部调用点，含视频构建识别到 2 个外部调用点和 16 处内联。这是静态指令位置计数，两侧不能按次数相减来计算事件缺口。
+
+〔逐位〕重开、移除与死亡的三组顺序中，含视频库每组有 15 次入队经过内联路径。逐次核对写者、队长变化、环形下标、全部 72 字节的写入与队尾读回，再和各自实际出队的字节逐项比对。〔观测〕跨库比较采用 §293 的事件语义和相对顺序，指针地址没有跨库比较。重连四个种子的启动消息和远端函数的 19 步处理也通过。玩家移除时释放两次查询的差异仍依 §300 单独检查。
+
+〔观测〕同一编译差异也影响绘制探针。队伍查询可在 `get_team_overview` 读客户端或在 `from_modules` 读模块容器，三处绘制探针均检查实参。含视频构建的实体标签探针需把根节点内联写入器占用的 `0x1500` 字节计入偏移。该组只检查请求释放节点的时机，真场景另见 §294–297。
+
+```bash
+for test in state_emit_locations connection_sync_order remote_client_lifetime life_restart_order plane_stack obstacle_queue_oracle obstacle_texture_retry effect_base entity_label_lifetime; do
+    "$P" -B "re/tools/$test.py" --check --player "$L"
+done
+"$P" -B re/tools/remote_server_lifetime.py --check --player "$L" --expect-split-remove
+```
+
+上例针对本节两份出现分开释放的构建。§300 中合并释放的历史库应去掉最后一个开关。

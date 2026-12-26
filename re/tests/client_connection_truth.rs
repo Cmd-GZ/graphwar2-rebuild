@@ -551,7 +551,7 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
         feed(i);
         core.wait_for_players::<Stream>(
             |client| {
-                let frame = client.process();
+                let frame = client.process_counted(GraphwarGameClient::process_events);
                 assert_eq!(frame.probes, frame.ticks + 1);
                 assert_eq!(frame.pumps, frame.ticks);
             },

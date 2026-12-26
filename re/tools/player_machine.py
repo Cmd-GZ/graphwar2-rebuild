@@ -24,12 +24,87 @@ from v2_task_d12_calls import LinuxElf, MiniEmu
 from unicorn import UC_HOOK_CODE
 
 
+def client_process_entry(image):
+    """Locate the direct client loop and its receiver on Linux x86-64."""
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+    from capstone.x86_const import X86_OP_MEM, X86_OP_REG, X86_REG_RDI, X86_REG_RSI
+
+    direct = {pc for pc, n in image.symbols if n.endswith("::GraphwarGameClient>::process")}
+    if not direct:
+        direct = {
+            pc
+            for pc, n in image.symbols
+            if "::GraphwarGameClient>::process_with::<" in n
+            and "GraphwarGameClient>::process_events" in n
+            and n.endswith(">")
+        }
+    _require(len(direct) == 1, ("no unique direct process() symbol", direct))
+    [pc] = direct
+    # Both builds load client.modules (+64) in the entry block. An earlier
+    # FrameTicks return shifted the receiver to RSI. Reject unknown layouts.
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    bases = {X86_REG_RDI: DI, X86_REG_RSI: SI}
+    for ins in cs.disasm(image.rd(pc, 64), pc):
+        if ins.mnemonic.startswith(("j", "call", "ret")):
+            break
+        alias = None
+        if ins.mnemonic == "mov" and len(ins.operands) == 2:
+            dst, src = ins.operands
+            if dst.type == X86_OP_REG and dst.size == 8:
+                if src.type == X86_OP_REG:
+                    alias = bases.get(src.reg)
+                elif src.type == X86_OP_MEM:
+                    mem = src.mem
+                    if mem.disp == 64 and not mem.index and mem.base in bases:
+                        return pc, bases[mem.base]
+        for reg in ins.regs_access()[1]:
+            bases.pop(reg, None)
+        if alias is not None:
+            bases[dst.reg] = alias
+    raise ValueError(("unrecognized client process() receiver", hex(pc)))
+
+
 def worker_entry(image, suffix):
     """Accept the earlier callback or the native-width Words instance, never both."""
     typed = suffix + "::<gw2_rebuild::graphwar_function_evolutionator::Words>"
     matches = {pc for pc, name in image.symbols if name.endswith((suffix, typed))}
     _require(len(matches) == 1, ("worker entry", suffix, matches))
     return next(iter(matches))
+
+
+BOT_POPULATION = "alloc::vec::Vec<gw2_rebuild::graphwar_function_evolutionator::FunctionResult>"
+BOT_SEND = f"<std::sync::mpmc::Sender<{BOT_POPULATION}>>::send"
+
+
+class BotResultPoll:
+    """Find the unbounded bot mailbox call inside handle_tick on Linux x86-64."""
+
+    def __init__(self, image, tick):
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+
+        # With Receiver::try_recv inlined, the unbounded arm calls list::Channel
+        # directly. Other payloads can share that body, so trace the call site.
+        receiver = f"<std::sync::mpmc::Receiver<{BOT_POPULATION}>>::try_recv"
+        channel = f"<std::sync::mpmc::list::Channel<{BOT_POPULATION}>>::try_recv"
+        targets = {
+            (hex(pc), name == channel)
+            for pc, name in image.symbols
+            if name in (receiver, channel)
+        }
+        end = min(pc for pc, _ in image.symbols if pc > tick)
+        code = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(image.rd(tick, end - tick), tick)
+        calls = [
+            (pc, pc + size, direct)
+            for pc, size, op, arg in code if op == "call"
+            for target, direct in targets if arg == target
+        ]
+        _require(len(calls) == 1, ("bot result try_recv call", hex(tick), targets, calls))
+        self.call, self.after, self.direct = calls[0]
+
+    def check_args(self, image, u, slot, channel):
+        _require(image.rd(slot, 16) == struct.pack("<QQ", 1, channel), "bot list receiver")
+        _require(u.reg_read(SI) == (channel if self.direct else slot), "bot try_recv argument")
 
 
 class Machine(MiniEmu):

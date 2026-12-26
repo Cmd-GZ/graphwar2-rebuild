@@ -1229,6 +1229,12 @@ class HashMapOrderTests(unittest.TestCase):
             canonical_reb_release(rel_ev("<gw2_rebuild::graphwar_game_server::GameServerData>::new", rank=1), 0, []),
             "ModuleContainer::new",
         )
+        ctor = "<gw2_rebuild::graphwar_game_client::GraphwarGameClient>::new"
+        self.assertEqual(canonical_reb_release(rel_ev(ctor), 0, []), "EventHandler::new")
+        self.assertEqual(canonical_reb_release(rel_ev(ctor, rank=1), 0, []), "ModuleContainer::new")
+        self.assertTrue(canonical_reb_release(rel_ev(ctor, rank=2), 0, []).startswith("REL_OOB:"))
+        for label in (ctor + "::{closure#0}", "inner::<" + ctor + ">"):
+            self.assertTrue(canonical_reb_release(rel_ev(label), 0, []).startswith("REL:"))
         icf_lbl = (
             "<gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager>::new <- "
             "<alloc::rc::Rc<core::cell::RefCell<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>>>::new_cyclic_in"

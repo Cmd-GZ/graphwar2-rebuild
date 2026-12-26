@@ -12,7 +12,7 @@ with a strict non-swallowing failure contract:
   `--auto-unshare` explicitly wraps them via `unshare --user --map-root-user --net`.
 - `layout_archive` exports `git archive HEAD` to an out-of-repo temp directory,
   dynamically parses struct fields from the archived Rust source (without
-  hardcoding field counts for `LiveGameClient` or `GraphwarRootNode`), injects
+  hardcoding field counts for `GraphwarGameClient` or `GraphwarRootNode`), injects
   read-only `size_of`/`offset_of!` probe tests into the archive copy ONLY, and
   measures both `--no-default-features --features player-build` and
   `--features gdext-bindings` release layouts.
@@ -84,7 +84,7 @@ LAYOUT_MARKER = "@@GW2_LAYOUT "
 # (relative_src_path, struct_name, feature_gated_optional, orig_release_size_or_none, orig_note)
 LAYOUT_TARGETS: tuple[tuple[str, str, bool, int | None, str], ...] = (
     ("src/graphwar_root_node.rs", "GraphwarRootNode", False, 0x1708, "orig 0x1708 (5896 B; video_writer @ +0x00c8)"),
-    ("src/graphwar_game_client.rs", "LiveGameClient", False, None, "slimmed across Waves K-N (48 B, 7 fields, default == player-build)"),
+    ("src/graphwar_game_client.rs", "GraphwarGameClient", False, 0x48, "client slot in GraphwarBackend"),
     ("src/graphwar_setup_control.rs", "GraphwarSetupControl", False, 0x200, "orig 0x200 (512 B)"),
     ("src/graphwar_play_screen_control.rs", "GraphwarPlayScreenControl", False, 0x90, "orig 0x90 (144 B)"),
     ("src/graphwar_video_writer.rs", "GraphwarVideoWriter", True, 0x1500, "orig 0x1500 (5376 B; video-codecs only)"),
@@ -98,6 +98,7 @@ LAYOUT_TARGETS: tuple[tuple[str, str, bool, int | None, str], ...] = (
 )
 
 EXACT_PARITY_STRUCTS: dict[str, int] = {
+    "GraphwarGameClient": 0x48,
     "GraphwarSetupControl": 0x200,
     "GraphwarPlayScreenControl": 0x90,
     "GraphwarVideoWriter": 0x1500,
@@ -111,7 +112,7 @@ EXACT_PARITY_STRUCTS: dict[str, int] = {
 }
 
 BUILD_INVARIANT_STRUCTS: tuple[str, ...] = (
-    "LiveGameClient",
+    "GraphwarGameClient",
     "GraphwarSetupControl",
     "GraphwarPlayScreenControl",
     "GraphwarAdSwitch",
@@ -904,7 +905,7 @@ def format_layout_markdown(layout_data: dict[str, Any]) -> str:
             fmap = dict(g["fields"])
             parts = [f"`{k}=+0x{fmap[k]:x}`" for k in ("stream", "yuv", "encoder", "summary") if k in fmap]
             note = ", ".join(parts)
-        elif name == "LiveGameClient" and p:
+        elif name == "GraphwarGameClient" and p:
             note = f"`Option<Self>={p['option_size']} B`, align={p['align']}"
         elif orig_sz is not None and g:
             delta = g["size"] - orig_sz
@@ -915,18 +916,18 @@ def format_layout_markdown(layout_data: dict[str, Any]) -> str:
     if root_video:
         lines.extend(["", f"Player build with video codecs: GraphwarRootNode {root_video['size']} B."])
 
-    lc_rec = player.get("LiveGameClient") or gdext.get("LiveGameClient")
-    if lc_rec:
+    client_rec = player.get("GraphwarGameClient") or gdext.get("GraphwarGameClient")
+    if client_rec:
         lines.append("")
         lines.append(
-            f"#### `LiveGameClient` Measured Field Offsets "
-            f"(`size_of={lc_rec['size']} B / 0x{lc_rec['size']:x}`, "
-            f"`Option={lc_rec['option_size']} B`, `fields={lc_rec['field_count']}`)"
+            f"#### `GraphwarGameClient` Measured Field Offsets "
+            f"(`size_of={client_rec['size']} B / 0x{client_rec['size']:x}`, "
+            f"`Option={client_rec['option_size']} B`, `fields={client_rec['field_count']}`)"
         )
         lines.append("")
         lines.append("| Field | Offset (dec) | Offset (hex) |")
         lines.append("|---|---:|---:|")
-        for fname, off in sorted(lc_rec["fields"], key=lambda kv: (kv[1], kv[0])):
+        for fname, off in sorted(client_rec["fields"], key=lambda kv: (kv[1], kv[0])):
             lines.append(f"| `{fname}` | {off} | `+0x{off:04x}` |")
     return "\n".join(lines)
 
@@ -1157,12 +1158,12 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
 
         root_p = player["GraphwarRootNode"]
         root_g = gdext["GraphwarRootNode"]
-        lc_p = player["LiveGameClient"]
+        client_p = player["GraphwarGameClient"]
         vw_off = dict(root_g["fields"]).get("video_writer")
         summary = (
             f"12 structs verified + non_gdext_controller_layout_truth & manager_layout_truth (out-of-repo git archive HEAD): "
             f"Root={root_p['size']} B (player) / {root_g['size']} B (player+video and gdext, video_writer=+0x{vw_off:x}), "
-            f"LiveGameClient={lc_p['size']} B ({lc_p['field_count']} fields), "
+            f"GraphwarGameClient={client_p['size']} B ({client_p['field_count']} fields), "
             f"Backend=608 B, 9/9 non-GDExt controllers + 7/7 drawers exact 0 B delta"
         )
         return StepResult(
@@ -1491,8 +1492,12 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
             "cargo", "test", "--release", "--offline", "-p", "gw2-re", "--no-default-features", "--features", "player-build",
             "--test", "gdext_ui_layout_truth", "--test", "gdext_drawers_layout_truth", "--test", "setup_control_ownership_truth",
             "--test", "play_screen_ownership_truth", "--test", "manager_layout_truth", "--test", "non_gdext_controller_layout_truth",
-            "--test", "live_client_lifecycle_truth",
         ))
+        add("cargo_test_release_player_lifecycle", "rust", (
+            "cargo", "test", "--release", "--offline", "-p", "gw2-rebuild", "--lib",
+            "--no-default-features", "--features", "player-build", "live_client_lifecycle_truth",
+            "--", "--color", "never",
+        ), expected_output_substrings=("test result: ok. 6 passed; 0 failed; 0 ignored",))
         add("cargo_test_release_gdext_suites", "rust", (
             "cargo", "test", "--release", "--offline", "-p", "gw2-re", "--features", "gdext-bindings",
             "--test", "gdext_ui_layout_truth", "--test", "gdext_drawers_layout_truth",

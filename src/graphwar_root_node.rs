@@ -2508,12 +2508,13 @@ impl GraphwarRootNode {
         self.pump_audio_frame();
     }
 
-    fn pump_live_backend_frame(&mut self) -> u32 {
+    fn pump_live_backend_frame(&mut self) {
+        #[cfg(not(feature = "player-build"))]
         let mut ticks_stepped = 0;
         self.backend.borrow_mut().process(
             crate::graphwar_replay_player::GraphwarReplayPlayer::process,
             #[cfg(feature = "player-build")]
-            |core, _| ticks_stepped = core.process().ticks,
+            |core, _| core.process(),
             #[cfg(not(feature = "player-build"))]
             |core, replay| ticks_stepped = self.diag_process_client(core, replay),
         );
@@ -2528,8 +2529,6 @@ impl GraphwarRootNode {
                 self.previous_game_state = state.previous_game_state;
             }
         }
-
-        ticks_stepped
     }
 
     /// Runs pending screenshot and video capture processing for the current frame.
@@ -2939,7 +2938,7 @@ impl INode for GraphwarRootNode {
         }
 
         if !self.is_demo_wired() {
-            let _ = self.pump_live_backend_frame();
+            self.pump_live_backend_frame();
         }
         self.logger.borrow_mut().process();
     }

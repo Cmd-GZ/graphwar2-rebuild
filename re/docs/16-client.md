@@ -1042,7 +1042,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 51. 60 Hz 定步 `process` 循环落进内核
 
-- 〔观测〕`GraphwarGameClient::process` 驱动同名 `tick` 与处理器。`LiveGameClient` 的联机和战役路径在同一到期条件下逐步交付收到的载荷。未到期时不读流，不限制单帧追赶步数。`GraphwarTickHandler` 的基准与覆盖值为单调时钟 `Instant`，累计量使用 `Duration`。每步 16,666,666 ns，计数自增后若为 60 的倍数则额外发起 `TickRequest`，回绕到 0 也成立。
+- 〔观测〕`GraphwarGameClient::process` 驱动同名 `tick` 与处理器。玩家版由后端直接持有 `GraphwarGameClient`。研究驱动 `LiveGameClient` 在相同到期条件下交付载荷，见[玩家与研究会话的构建边界](06-verification.md#308-真实客户端和研究用会话)。未到期时不读流，不限制单帧追赶步数。`GraphwarTickHandler` 的基准与覆盖值为单调时钟 `Instant`，累计量使用 `Duration`。每步 16,666,666 ns，计数自增后若为 60 的倍数则额外发起 `TickRequest`，回绕到 0 也成立。
 - 〔逐位〕时钟边界及事件序列见 [验证方法 §20](06-verification.md#20-客户端构造事件队列与连接路由)。演示总线 `KernelBus` 和 [`ProcessLoop`](../scaffold/tick_probe.rs) 供固定时间的接线测试使用。实机由 `GraphwarGameClient::process` 查询时钟。等待结果为 `None` 时才推进，`Some(Duration::ZERO)` 也会退出。各平台原版空值的寄存器表示见[时钟查询](06-verification.md#115-时钟查询和空值表示)。
 
 ### 51.5 剩余差异
@@ -1161,7 +1161,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 58. 60 Hz 活体运行时与纯原版 `main.tscn` 最终切换（Wave 4 Slice 3A / 3B，C-15 关闭）
 
-- **Slice 3A（活体 60 Hz 运行时）**：解除历史“不接 `KernelBus::drive_frame`”门禁，由 `GraphwarRootNode` 直接驱动 60 Hz **`GraphwarBackend::process`**（`LiveGameClient` + 内嵌双栈 `[::]:0` `GraphwarGameServer` + 活体 TCP `GraphwarClientConnectionHandler` + `GraphwarReplayPlayer`），全四模式共用同一时基；删除 8 份仿制 GDScript（−5,359 行）与 4 份无用 `_scaffold/*_class.rs`（−1,421 行），`FunctionDrawer` 彗星头迁至 `z+1`、Bot 未钳位 `difficulty_params(level)` 与 25.0 s 墙钟、`GraphwarFunctionInput` 对齐原版 `process()`；`GraphwarGameClient::process` 与 `GraphwarTurnManager::get_end_of_turn_tick` 升至 F1（`F1 = 366/527`）。
+- **Slice 3A（当时的 60 Hz 运行时，现行客户端见[会话分层](06-verification.md#308-真实客户端和研究用会话)）**：解除历史“不接 `KernelBus::drive_frame`”门禁，由 `GraphwarRootNode` 直接驱动 60 Hz **`GraphwarBackend::process`**（`LiveGameClient` + 内嵌双栈 `[::]:0` `GraphwarGameServer` + 活体 TCP `GraphwarClientConnectionHandler` + `GraphwarReplayPlayer`），全四模式共用同一时基；删除 8 份仿制 GDScript（−5,359 行）与 4 份无用 `_scaffold/*_class.rs`（−1,421 行），`FunctionDrawer` 彗星头迁至 `z+1`、Bot 未钳位 `difficulty_params(level)` 与 25.0 s 墙钟、`GraphwarFunctionInput` 对齐原版 `process()`；`GraphwarGameClient::process` 与 `GraphwarTurnManager::get_end_of_turn_tick` 升至 F1（`F1 = 366/527`）。
 - **Slice 3B（纯原版 `main.tscn` 切换，关闭 C-15）**：`client/scenes/main.tscn` 替换为与 `recovered-src/main.tscn` **逐字节一致**的原版入口场景（配套 15 份 `*.tscn.remap` 含 `GameSetup.tscn.remap` 与 6 份平台 holder 链接），从 `client/project.godot` 移除 `[autoload] App`，删除最后 **14 份仿制 GDScript（2,698 行）+ 12 `.uid`**（`main.gd`、`app/*`、`core/*`、`ui/*`），**`client/src/` 现仅含 44 份原版视图 `views/*.gd`（非视图 `.gd` = 0）**；`client/tools/selftest_runner.gd` 直接加载纯原版 `main.tscn` 跑通全部 34 组自检（`742/0, 0 ObjectDB leaks`），15/15 无头检查 `1,933/0` + `join_handshake_probe` PASS，三轴回放 `647/647/647` 全过。
 - **最终 Xvfb 1920×1160 对拍（纯原版 `main.tscn` vs 原版 Linux 2.0.60 `opengl3`）**：
 

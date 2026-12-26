@@ -7,6 +7,7 @@ The player ABI adapter expects an unstripped Linux x86-64 player build.
 """
 import argparse
 import struct
+from collections import Counter
 from pathlib import Path
 from hashlib import sha256
 from unicorn.x86_const import UC_X86_REG_RIP as IP
@@ -34,6 +35,7 @@ class Trace:
     def __init__(self, vm, native=False):
         self.vm = vm
         self.native = native
+        self.overview_calls = Counter()
         self.queue = vm.alloc(32)
         vm.wr(self.queue, b"".join(struct.pack("<4i", *r) for r in RECTS))
 
@@ -74,7 +76,13 @@ class Trace:
         u.reg_write(X0, f32(x))
         u.reg_write(X1, f32(y))
 
-    def overview(self, u):
+    def overview(self, u, *, modules=False):
+        m = self.vm
+        client = m.owner + 0x1f8
+        expected = m.rq(client + 0x40) + 16 if modules else client
+        check(u.reg_read(DI) == expected, ("overview", hex(u.reg_read(DI)), hex(expected)))
+        ret = m.rq(u.reg_read(SP))
+        self.overview_calls[(u.reg_read(IP), ret)] += 1
         self.event("overview")
         return next(self.flags)
 
@@ -172,6 +180,16 @@ def player(path):
     p = "::GraphwarPlane"
     draw = one(p + " as ", "::IControl>::draw")
     process = one(p + " as ", "::IControl>::process")
+    # Either side of the wrapper can be inlined. Hook only actual entries,
+    # checking &RefCell<GraphwarModuleContainer> vs Option<&GraphwarGameClient>.
+    modules = locate("::GraphwarDrawUtil>::from_modules")
+    clients = locate("::GraphwarDrawUtil>::get_team_overview")
+    check(modules or clients, "missing GraphwarDrawUtil overview entry")
+    check(len(modules) <= 1 and len(clients) <= 1 and not modules & clients, (modules, clients))
+    for pc in modules:
+        m.hooks[pc] = lambda u: t.overview(u, modules=True)
+    for pc in clients:
+        m.hooks[pc] = t.overview
     for parts, f in [
         ((p + " as ", "::WithBaseField>::base_mut"), t.begin),
         (("::InaccessibleGuard<", p + "> as ", "::drop"), t.end),
@@ -179,7 +197,6 @@ def player(path):
         (("::InitTracker>::assert_constructed",), lambda u: 0),
         (("::Control>>::from_obj_sys_weak",), weak),
         (("::Control>::get_size",), t.size),
-        (("::GraphwarDrawUtil>::from_modules",), t.overview),
         (("::CanvasItem>::draw_set_transform_full",), t.canvas),
         (("::CanvasItem>::draw_rect_full",), lambda u: t.event("border")),
         (("::CanvasItem>::queue_redraw",), lambda u: t.event("redraw", 0)),
@@ -217,6 +234,7 @@ def player(path):
 
 def run(machine, previous):
     t, execute = machine
+    t.overview_calls.clear()
     samples = []
     for drawing, dirty, expected in [(True, False, OLD_DRAW if previous else DRAW),
                                      (False, True, OLD_DIRTY if previous else DIRTY),
@@ -235,6 +253,9 @@ def run(machine, previous):
                 values = [(0, int(i == 0)), (16, int(i == 0))] if dirty else []
             check(results == values, (results, values))
             samples.append(results)
+    calls = [f"{pc:#x}/{ret:#x} x{count}" for (pc, ret), count in t.overview_calls.items()]
+    print("overview (entry/return x count)", *calls)
+    check(sum(t.overview_calls.values()) == 3 * len(FLAGS), t.overview_calls)
     return samples
 
 

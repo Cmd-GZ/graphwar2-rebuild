@@ -405,8 +405,11 @@ class Player(MiniEmu):
         self.wr(self.scene, struct.pack("<6Q", 1, 101, 102, 1, 201, 202))
         self.wr(self.scene + 112, struct.pack("<2Q", 1, 2))
 
+        def locate(*parts):
+            return {a for a, n in symbols if "::{closure#" not in n and all(p in n for p in parts)}
+
         def one(*parts):
-            addrs = {a for a, n in symbols if "::{closure#" not in n and all(p in n for p in parts)}
+            addrs = locate(*parts)
             check(len(addrs) == 1, ("requires the unstripped x86_64 player build", parts, addrs))
             return addrs.pop()
 
@@ -456,7 +459,16 @@ class Player(MiniEmu):
             if plane + ">>::owned_cast::<" in name and "::Control>" in name:
                 self.hooks[pc] = lambda u: self.wr(u.reg_read(DI), struct.pack("<3Q", 0, 1, 2))
         hook(lambda _: self.claim(self.owner), plane + ">::live_backend")
-        hook(lambda _: 0x100 if self.flip else 0, "::GraphwarDrawUtil>::from_modules")
+        # Either overview entry may be inlined. Check the live argument for
+        # each surviving entry, even when the ELF contains both symbols.
+        modules = locate("::GraphwarDrawUtil>::from_modules")
+        clients = locate("::GraphwarDrawUtil>::get_team_overview")
+        check(modules or clients, "missing GraphwarDrawUtil overview entry")
+        check(len(modules) <= 1 and len(clients) <= 1 and not modules & clients, (modules, clients))
+        for pc in modules:
+            self.hooks[pc] = lambda u: self.overview(u, self.container + 16)
+        for pc in clients:
+            self.hooks[pc] = lambda u: self.overview(u, self.client)
         hook(self.lookup, "::GraphwarModuleContainer>::get_module::<", "::GraphwarObstacleManager>")
         hook(lambda u: size(self, u), "::Control>::get_size")
         for kind in ("position", "scale"):
@@ -470,6 +482,13 @@ class Player(MiniEmu):
         ]:
             hook(fn, "<u8 as ", "::PackedElement>::" + name)
         observe(self)
+
+    def overview(self, u, expected):
+        arg = u.reg_read(DI)
+        check(arg == expected, ("overview", hex(arg), hex(expected)))
+        check(self.ops == ["backend=1"], ("overview order", self.ops))
+        self.overview_calls.append((u.reg_read(IP), self.rq(u.reg_read(SP))))
+        return 0x100 if self.flip else 0
 
     def control(self, u):
         if self.rd(u.reg_read(SI), u.reg_read(DX)) == b"clone":
@@ -524,6 +543,7 @@ class Player(MiniEmu):
     def run(self, original, previous):
         self.previous = previous
         self.clones.clear()
+        self.overview_calls = []
         self.ops, self.seen, self.images = [], [], []
         self.wr(self.scene + 80, struct.pack("<3Q", 8, self.vec, len(RECTS)))
         self.flip = original.flip
@@ -537,6 +557,9 @@ class Player(MiniEmu):
         self.uc.reg_write(X0, int.from_bytes(struct.pack("<d", 0.016), "little"))
         self.uc.emu_start(self.process, self.RET_SENTINEL, count=3000000)
         check(self.uc.reg_read(IP) == self.RET_SENTINEL)
+        check(len(self.overview_calls) == 1, ("overview count", self.overview_calls))
+        pc, ret = self.overview_calls[0]
+        print(f"player: flip={int(self.flip)} overview entry={pc:#x} return={ret:#x}")
         check(self.images == original.images, "different pixels at texture upload")
         check(self.rd(self.vec, len(original.queue_bytes)) == original.queue_bytes)
         check(self.rd(self.cells, 600_000) == original.mask)
@@ -641,7 +664,13 @@ class Player(MiniEmu):
         parent = self.alloc(16)
         self.wr(parent, struct.pack("<2Q", 1, 2))
         records = subprocess.check_output(["readelf", "-rW", path], text=True).splitlines()
-        (slot,) = [int(row.split()[0], 16) for row in records if " memcpy@" in row]
+        # get_image calls memcpy through the GOT. Video builds also import
+        # memcpy through a separate PLT slot.
+        (slot,) = [
+            int(row.split()[0], 16)
+            for row in records
+            if " memcpy@" in row and " R_X86_64_GLOB_DAT " in row
+        ]
         stub = self.alloc(8)
         self.wq(slot, stub)
         self.hooks[stub] = copy

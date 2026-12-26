@@ -458,6 +458,24 @@ class TestDynamicRustStructParser(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertIn("LiveGameClient.diag_buf", errs[0])
 
+    def test_player_lifecycle_runs_six_library_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            steps = {step.name: step for step in sa.build_step_plan(_make_ctx(Path(tmp)), ["rust"])}
+        self.assertNotIn("live_client_lifecycle_truth", steps["cargo_test_release_player_suites"].cmd)
+        step = steps["cargo_test_release_player_lifecycle"]
+        self.assertIn("--lib", step.cmd)
+        self.assertIn("gw2-rebuild", step.cmd)
+        self.assertIn("player-build", step.cmd)
+        self.assertIn("live_client_lifecycle_truth", step.cmd)
+        self.assertIn("test result: ok. 6 passed; 0 failed; 0 ignored", step.expected_output_substrings)
+
+    def test_archive_measures_the_core_client_in_both_builds(self) -> None:
+        targets = {name: (path, optional) for path, name, optional, _, _ in sa.LAYOUT_TARGETS}
+        self.assertEqual(targets["GraphwarGameClient"], ("src/graphwar_game_client.rs", False))
+        self.assertIn("GraphwarGameClient", sa.BUILD_INVARIANT_STRUCTS)
+        self.assertEqual(sa.EXACT_PARITY_STRUCTS["GraphwarGameClient"], 72)
+        self.assertNotIn("LiveGameClient", targets)
+
     def test_parses_all_12_real_repo_target_structs_cleanly(self) -> None:
         for rel_path, struct_name, _, _, _ in sa.LAYOUT_TARGETS:
             with self.subTest(struct=struct_name):
@@ -522,12 +540,12 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
     def test_json_and_markdown_reports_with_layout_table(self) -> None:
         sample_layout = {
             "player_build": {
-                "GraphwarRootNode": {"struct": "GraphwarRootNode", "size": 888, "align": 8, "option_size": 888, "field_count": 29, "fields": [["base", 0], ["live_client", 88]]},
-                "LiveGameClient": {"struct": "LiveGameClient", "size": 336, "align": 8, "option_size": 336, "field_count": 18, "fields": [["backend", 0], ["mode", 8]]},
+                "GraphwarRootNode": {"struct": "GraphwarRootNode", "size": 520, "align": 8, "option_size": 520, "field_count": 34, "fields": [["base", 288], ["backend", 360]]},
+                "GraphwarGameClient": {"struct": "GraphwarGameClient", "size": 72, "align": 8, "option_size": 72, "field_count": 3, "fields": [["event_queue", 0], ["event_handler", 8], ["modules", 64]]},
             },
             "gdext_bindings": {
-                "GraphwarRootNode": {"struct": "GraphwarRootNode", "size": 6264, "align": 8, "option_size": 6264, "field_count": 30, "fields": [["base", 0], ["live_client", 88], ["video_writer", 608]]},
-                "LiveGameClient": {"struct": "LiveGameClient", "size": 336, "align": 8, "option_size": 336, "field_count": 18, "fields": [["backend", 0], ["mode", 8]]},
+                "GraphwarRootNode": {"struct": "GraphwarRootNode", "size": 5896, "align": 8, "option_size": 5896, "field_count": 35, "fields": [["base", 5664], ["backend", 5736], ["video_writer", 200]]},
+                "GraphwarGameClient": {"struct": "GraphwarGameClient", "size": 72, "align": 8, "option_size": 72, "field_count": 3, "fields": [["event_queue", 0], ["event_handler", 8], ["modules", 64]]},
                 "GraphwarVideoWriter": {"struct": "GraphwarVideoWriter", "size": 5376, "align": 8, "option_size": 5376, "field_count": 10, "fields": [["stream", 0], ["yuv", 24], ["encoder", 64], ["summary", 5368]]},
             },
         }
@@ -562,8 +580,10 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
         md = sa.render_markdown_report(report)
         self.assertIn("# Self-Audit Report (PASS)", md)
         self.assertIn("`GraphwarRootNode`", md)
-        self.assertIn("`video_writer=+0x260`", md)
-        self.assertIn("`LiveGameClient` Measured Field Offsets", md)
+        self.assertIn("`video_writer=+0xc8`", md)
+        self.assertIn("`GraphwarGameClient` Measured Field Offsets", md)
+        self.assertIn("| `modules` | 64 | `+0x0040` |", md)
+        self.assertNotIn("`LiveGameClient`", md)
 
     def test_owned_files_strictly_under_100kb_tier1_limit(self) -> None:
         for rel in ("re/tools/self_audit.py", "re/tools/self_audit_live.py", "re/tools/test_self_audit.py"):

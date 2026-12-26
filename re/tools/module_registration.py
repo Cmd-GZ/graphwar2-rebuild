@@ -24,14 +24,13 @@ from unicorn.arm64_const import UC_ARM64_REG_X0 as X0, UC_ARM64_REG_PC as APC
 from backend_subscription_oracle import Routes
 from linux_oracle import _require as check
 from manager_constructor_oracle import ArmClient, Constructors
-from player_client_machine import PlayerRoom
+from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
 from player_machine import Machine, DI, SI, DX, IP, SP
 from server_connection_oracle import Server, PORT, LISTENER
 
 MASK = 2**64 - 1
 INSERT = "<hashbrown::map::HashMap<core::any::TypeId, alloc::rc::Rc<dyn core::any::Any>, std::hash::random::RandomState>>::insert"
 
-TRANSPORT = "::GraphwarGameClient>::with_transport::<std::net::tcp::TcpStream>"
 RECORDER = "::GraphwarGameClient>::start_game_recorder"
 
 
@@ -66,7 +65,7 @@ def start_recorder(vm):
 
 
 def inline_recorder(m):
-    """Locate the code from with_transport's return up to the call to connect."""
+    """Locate the code from the client constructor's return up to the call to connect."""
     route = m.pick(
         "::GraphwarBackend>::start_client_to_remote_server::"
         "<<gw2_rebuild::graphwar_backend::GraphwarBackend>::network_client>"
@@ -93,7 +92,7 @@ def inline_recorder(m):
         check(len(hits) == 1, ("recorder route", suffix, hits))
         return hits[0]
 
-    start = site(TRANSPORT) + 1
+    start = site(PLAYER_CLIENT_CTOR) + 1
     stop = site("::GraphwarGameClient>::connect")
     new = site("::GraphwarGameRecorder>::new")
     add = site(
@@ -291,13 +290,18 @@ class Player(PlayerRoom):
             addr = self.alloc(32)
             self.wr(addr, struct.pack("<Q", 2))
             self.invoke(
-                self.pick(TRANSPORT),
+                self.pick(PLAYER_CLIENT_CTOR),
                 client,
                 addr,
                 0,
                 0,
                 0,
             )
+            # The TCP wrapper or the whole constructor can carry both draws.
+            handler = client + 8
+            container = self.rq(client + 64) + 16
+            seeds = [struct.unpack("<QQ", self.rd(p + 40, 16)) for p in (handler, container)]
+            check(seeds == [(self.seed, 45678), (self.seed + 1, 45678)], ("client seeds", seeds))
             start_recorder(self)
 
     def server(self):

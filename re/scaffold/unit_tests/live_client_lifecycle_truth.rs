@@ -2,8 +2,8 @@
 //! sidecar isolation/cleanup, reconnect resubscription, replay rewind, live connection_id
 //! querying, and campaign save guards.
 //!
-//! Compiles and passes in BOTH `default` (`not(player-build)`) and
-//! `--no-default-features --features player-build`.
+//! These tests run inside the library test executable so both builds exercise
+//! the backend's crate-private local and remote connection paths.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -11,41 +11,41 @@ use std::net::{SocketAddr, TcpStream};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gw2_rebuild::function_history_recorder::FunctionHistoryRecorder;
-use gw2_rebuild::graphwar_backend::GraphwarBackend;
+use crate::function_history_recorder::FunctionHistoryRecorder;
+use crate::graphwar_backend::GraphwarBackend;
 // The player library excludes the scripted campaign file and scene.
 #[cfg(feature = "player-build")]
-use gw2_rebuild::graphwar_campaign_control::{
+use crate::graphwar_campaign_control::{
     save_action, GraphwarCampaignControl, SaveAction, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
 };
 #[cfg(feature = "player-build")]
-#[path = "../scaffold/campaign_control_harness.rs"]
+#[path = "../campaign_control_harness.rs"]
 mod campaign;
 #[cfg(not(feature = "player-build"))]
-use gw2_rebuild::graphwar_campaign_control::{self as campaign, CAMPAIGN_SAVE_PATH};
+use crate::graphwar_campaign_control::{self as campaign, CAMPAIGN_SAVE_PATH};
 use campaign::{CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes};
-use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
-use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
-use gw2_rebuild::graphwar_effect_manager::EffectType;
-use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-use gw2_rebuild::graphwar_game_client::live_runtime::{LiveClientMode, LiveGameClient};
+use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
+use crate::graphwar_computer_player_manager::ComputerPlayers;
+use crate::graphwar_effect_manager::EffectType;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use super::{LiveClientMode, LiveGameClient};
 #[cfg(not(feature = "player-build"))]
-use gw2_rebuild::graphwar_game_client::live_runtime::live_client_diag_entry_count;
-use gw2_rebuild::graphwar_game_recorder::EventInfo;
+use super::live_client_diag_entry_count;
+use crate::graphwar_game_recorder::EventInfo;
 #[cfg(not(feature = "player-build"))]
-use gw2_rebuild::_scaffold::server_clock::ServerThreadConfig;
-use gw2_rebuild::graphwar_game_server::GraphwarGameServer;
-use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
-use gw2_rebuild::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlayerProfile};
-use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
-use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
-use gw2_rebuild::graphwar_root_node::{
+use crate::_scaffold::server_clock::ServerThreadConfig;
+use crate::graphwar_game_server::GraphwarGameServer;
+use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
+use crate::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlayerProfile};
+use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+use crate::graphwar_player_config::GraphwarPlayerConfig;
+use crate::graphwar_root_node::{
     process_button_pressed, process_game_state_transition, AppMode, ButtonCommand, CommandBusHost,
     GameStateTransitionHost, GraphwarRootNode, RootControlState, Screen,
 };
-use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
-use gw2_rebuild::graphwar_turn_manager::TurnMode;
-use gw2_rebuild::turnstate::GameState;
+use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_turn_manager::TurnMode;
+use crate::turnstate::GameState;
 
 #[cfg(not(feature = "player-build"))]
 fn make_seed(v: u64) -> [u8; 32] {
@@ -1324,13 +1324,18 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
 
 #[test]
 fn direct_backend_session_lifecycle_without_live_client_wrapper() {
-    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-    use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
-    use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-    use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
-    use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
-    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+    use crate::graphwar_game_client::GraphwarGameClient;
+    use crate::graphwar_life_manager::GraphwarLifeManager;
+    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+    use crate::graphwar_soldier_manager::GraphwarSoldierManager;
+    use crate::graphwar_target_manager::GraphwarTargetManager;
+    use crate::graphwar_tick_handler::GraphwarTickHandler;
 
+    // Compare counts before and after wiring up the backend.
+    let subscriber_counts = |client: &GraphwarGameClient| {
+        ["game_state_info_event", "add_obstacle_event", "tick_event"]
+            .map(|name| client.event_handler.subscriber_count(name))
+    };
     let backend = new_backend("DirectRoot");
     let state_events: Rc<RefCell<Vec<GraphwarGameState>>> = Rc::new(RefCell::new(Vec::new()));
     let obs_hits = Rc::new(RefCell::new(0usize));
@@ -1357,17 +1362,6 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
                 }
             }));
     }
-
-    let attach = |b: &mut GraphwarBackend| {
-        let counts = |b: &GraphwarBackend| {
-            let handler = &b.client.as_ref().unwrap().event_handler;
-            ["game_state_info_event", "add_obstacle_event", "tick_event"]
-                .map(|name| handler.subscriber_count(name))
-        };
-        let before = counts(b);
-        b.resubscribe_to_events();
-        assert_eq!(counts(b), before.map(|n| n + 1));
-    };
 
     let pump_backend = |backend: &Rc<RefCell<GraphwarBackend>>,
                         timeout_ms: u64,
@@ -1409,15 +1403,20 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
             .and_then(GraphwarGameServer::get_server_port)
             .expect("embedded server bound port");
         let addr: SocketAddr = (std::net::Ipv6Addr::LOCALHOST, port).into();
-        let mut client = GraphwarGameClient::with_transport::<TcpStream>(
-            Some(addr),
-            Some(b.player_config.clone()),
-            Some(Box::new(|| Some(0))),
+        let expected_config = b.player_config.clone();
+        let mut before = None;
+        assert!(b.start_client_to_local_server(|endpoint, config| {
+            assert_eq!(endpoint, addr);
+            assert!(Rc::ptr_eq(&config, &expected_config));
+            let client = super::connect_with_level(endpoint, config, Some(Box::new(|| Some(0))));
+            before = Some(subscriber_counts(&client));
+            client
+        }));
+        assert_eq!(
+            subscriber_counts(b.client.as_ref().unwrap()),
+            before.unwrap().map(|count| count + 1),
+            "all three persistent callbacks must be installed exactly once"
         );
-        client.start_game_recorder();
-        client.connect();
-        b.client = Some(client);
-        attach(&mut b);
         let deadline = Instant::now() + Duration::from_secs(5);
         b.setup_level("level_0", |core| {
             assert!(Instant::now() < deadline, "level setup stalled");
@@ -1502,15 +1501,20 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     state_events.borrow_mut().clear();
     {
         let mut b = backend.borrow_mut();
-        let mut client = GraphwarGameClient::with_transport::<TcpStream>(
-            Some(remote_addr),
-            Some(b.player_config.clone()),
-            Some(Box::new(|| Some(0))),
+        let expected_config = b.player_config.clone();
+        let mut before = None;
+        b.start_client_to_remote_server(&remote_addr, |endpoint, config| {
+            assert_eq!(endpoint, remote_addr);
+            assert!(Rc::ptr_eq(&config, &expected_config));
+            let client = super::connect_with_level(endpoint, config, Some(Box::new(|| Some(0))));
+            before = Some(subscriber_counts(&client));
+            client
+        });
+        assert_eq!(
+            subscriber_counts(b.client.as_ref().unwrap()),
+            before.unwrap().map(|count| count + 1),
+            "all three persistent callbacks must be installed exactly once"
         );
-        client.start_game_recorder();
-        client.connect();
-        b.client = Some(client);
-        attach(&mut b);
     }
     assert!(
         pump_backend(
@@ -1599,7 +1603,12 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     {
         let mut b = backend.borrow_mut();
         b.client = Some(GraphwarGameClient::new(None, Some(b.player_config.clone())));
-        attach(&mut b);
+        let before = subscriber_counts(b.client.as_ref().unwrap());
+        b.resubscribe_to_events();
+        assert_eq!(
+            subscriber_counts(b.client.as_ref().unwrap()),
+            before.map(|n| n + 1)
+        );
         let GraphwarBackend { replay, client, .. } = &mut *b;
         let player = replay.as_mut().unwrap();
         let core = client.as_mut().unwrap();

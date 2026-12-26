@@ -337,7 +337,7 @@ impl Drop for GraphwarRootNode {
 impl GraphwarRootNode {
     fn diag_process_client(&self, core: &mut GraphwarGameClient, replay: bool) -> u32 {
         let key = self.diag_key();
-        core.process_with(|client| {
+        core.process_counted(|client| {
             if !replay {
                 diag_record_client_tick(key);
             }
@@ -2743,7 +2743,9 @@ impl GraphwarRootNode {
 
     #[func]
     fn live_pump_once(&mut self) -> i64 {
-        i64::from(self.pump_live_backend_frame())
+        let before = self.live_process_ticks_total();
+        self.pump_live_backend_frame();
+        self.live_process_ticks_total() - before
     }
 
     #[func]

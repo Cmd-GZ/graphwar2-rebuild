@@ -20,6 +20,7 @@ from linux_oracle import LinuxOracle, _require as check
 from plane_oracle import PlaneOracle, f32
 from player_client_machine import PlayerRoom
 from player_machine import DI, DX, IP, SI, SP, XMM0
+from setup_pair import WRITER
 
 
 def frames():
@@ -112,10 +113,12 @@ class Mirror(Watch, PlayerRoom):
         self.wr(empty, b"\xff" * 16)
         for offset in (0x18, 0x48, 0x78, 0xA8, 0xD8):
             self.wr(self.scene + offset, Q(empty, 0, 0, 0, 12345, 67890))
-        self.root, self.guard = self.alloc(0x200), self.alloc(64)
+        # The video-codecs build stores the writer inline before all three Rc fields.
+        bias = 0x1500 if any(name == WRITER for _, name in self.symbols) else 0
+        self.root, self.guard = self.alloc(bias + 0x240), self.alloc(64)
         self.owner, self.loader, self.play = [self.alloc(0x300) for _ in range(3)]
         for offset, rc in ((0x168, self.owner), (0x1A0, self.loader), (0x1C8, self.play)):
-            self.wr(self.root + offset, Q(rc))
+            self.wr(self.root + bias + offset, Q(rc))
             self.wr(rc, Q(2, 1, 0))
         self.wr(self.play + 0xA1, b"\1")
         self.wr(self.owner + 0x1F8, self.rd(self.client, 72))

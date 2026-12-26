@@ -347,6 +347,7 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     # The listener's bind closure names game_server_thread in its type arguments.
     # Only attribute draws to the thread body when that is the actual symbol.
     if ("GameServerData>::new" in target_lbl or target_lbl.rsplit("::", 1)[-1] == "game_server_thread"
+            or target_lbl == "<gw2_rebuild::graphwar_game_client::GraphwarGameClient>::new"
             or "GraphwarGameClient>::with_transport" in target_lbl):
         if rank == 0:
             return "EventHandler::new"

@@ -23,7 +23,7 @@ from game_client_oracle import ALLOCATION, HIGH
 from level_generator_oracle import Oracle
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
-from player_client_machine import PlayerRoom
+from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
 from player_machine import Machine, DI, SI, DX, CX, SP, IP, XMM0
 from result_authority import (
     Room,
@@ -186,7 +186,7 @@ class BuiltPeer(Guest):
     def invoke(self, addr, *args):
         if not hasattr(self, "modules"):
             # Same unspecified IPv4:0 as the reference client. No bot is requested.
-            check(addr == self.pick(f"::GraphwarGameClient>::with_transport::<{TCP}>"))
+            check(addr == self.pick(PLAYER_CLIENT_CTOR))
             self.wr(args[1], bytes(32))
         return super().invoke(addr, *args)
 

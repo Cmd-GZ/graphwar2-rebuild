@@ -21,7 +21,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_sync_oracle import words
-from player_client_machine import PlayerRoom
+from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
 from player_machine import DI, DX, SI, SP, Machine
 
 ORIGINAL = REF_DIR / "game/libgraphwarrust.so"
@@ -84,7 +84,7 @@ class VM(PlayerRoom):
         self.execute = site(0x472470, gsm + "execute_results")
         self.constructor = site(
             0x517690,
-            "::GraphwarGameClient>::with_transport::<std::net::tcp::TcpStream>",
+            PLAYER_CLIENT_CTOR,
         )
         self.client = self.alloc(72)
         self.handler, self.modules = self.client + 8, self.client + 64

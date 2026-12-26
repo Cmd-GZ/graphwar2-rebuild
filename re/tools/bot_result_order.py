@@ -18,13 +18,12 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from bot_exit_receiver import Client, pack, rows
 from game_client_oracle import HIGH
 from linux_oracle import SHA256, _require as check
-from player_machine import DI, SI, DX, IP, SP, R8
+from player_machine import BOT_SEND, BotResultPoll, DI, SI, DX, IP, SP, R8
 from state_callbacks_oracle import Probe
 
 PREVIOUS = "b81a8fdd6026f10fb3c947fce666b3185b43fd9f4eb9b82ec833cd981e31d619"
 U64 = (1 << 64) - 1
 MANAGER = "::GraphwarComputerPlayerManager>::"
-POP = "alloc::vec::Vec<gw2_rebuild::graphwar_function_evolutionator::FunctionResult>"
 SOURCE = "src/graphwar_computer_player_manager.rs"
 ERROR = "Failed to join computer player thread."
 UNWRAP = "called `Result::unwrap()` on an `Err` value"
@@ -46,8 +45,9 @@ class Run:
             add = m.pick(MANAGER + "add_computer_player")
             spawn = m.pick(MANAGER + "handle_turn_info_event::{closure#0}")
             self.tick = m.pick(MANAGER + "handle_tick")
-            self.send = m.one(f"<std::sync::mpmc::Sender<{POP}>>::send")
-            recv = m.one(f"<std::sync::mpmc::Receiver<{POP}>>::try_recv")
+            self.send = m.one(BOT_SEND)
+            self.mailbox = BotResultPoll(m, self.tick)
+            recv = self.mailbox.call
             joins = m.sites("<std::thread::lifecycle::JoinInner<()>>::join")
             panic = m.one("core::result::unwrap_failed")
             free = m.one("__rustc::__rust_dealloc")
@@ -208,6 +208,8 @@ class Run:
             label += str(m.rq(u.reg_read(SI)) - HIGH)
             pc = m.rq(u.reg_read(SP))
             self.saved(self.occupied)
+        elif self.player:
+            self.mailbox.check_args(m, u, self.slot, self.channel)
         else:
             check(u.reg_read(SI) == self.slot)
         self.record(label, pc)
@@ -228,10 +230,10 @@ class Run:
                 out.append((tag, m.u32(p + 8)))
         return out
 
-    @staticmethod
-    def describe(event, pc, active):
+    def describe(self, event, pc, active):
         # "ret" is the caller's saved return PC, not the call instruction.
-        site = {"poll": "entry", "join": "entry", "return": "tick"}.get(event, "write")
+        poll = "call" if self.player else "entry"
+        site = {"poll": poll, "join": "entry", "return": "tick"}.get(event, "write")
         if event in ("push34", "push32", "tokens0", "tokens1", "population", "panic"):
             site = "ret"
         return f"{event}@{site}:{pc:x}/{'Some' if active else 'None'}"

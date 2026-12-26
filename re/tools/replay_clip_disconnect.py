@@ -22,7 +22,7 @@ from unicorn.x86_const import (
 )
 
 from unicorn.x86_const import UC_X86_REG_RBP as BP
-from player_machine import SP
+from player_machine import DI, SP, client_process_entry
 from replay_injection_scope import Case, Run, Stopped, writeq
 from eval_oracle import linux_math_symbol
 from gen_test_expectations3 import verify_corpus
@@ -197,13 +197,14 @@ def player(path, data, *, video=False, previous=False, ended=False):
         m.wr(buf, text)
         m.invoke(buttons, root, buf, len(text))
 
-    out = m.alloc(64)
+    process, receiver = client_process_entry(m)
+    args = (core,) if receiver == DI else (m.alloc(12), core)
     m.invoke(m.pick("::GraphwarReplayPlayer>::go_to_next_checkpoint"), p, core)
     for i, expected in enumerate(FRAMES[:2] + [END] if ended else FRAMES):
         if i:
             press("⏭")
         m.invoke(m.pick("::GraphwarReplayPlayer>::process"), p, core)
-        m.invoke(m.pick("::GraphwarGameClient>::process"), out, core)
+        m.invoke(process, *args)
         assert (m.u32(p + 88), m.u32(m.tick + 64), m.rq(p + 8), m.rd(m.gsm + 288, 1)[0]) == expected
     if ended:
         assert m.rq(core) and m.rq(p) == 1

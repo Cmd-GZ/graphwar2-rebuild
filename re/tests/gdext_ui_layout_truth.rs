@@ -259,19 +259,25 @@ fn ui_structs_have_zero_player_build_gated_fields_and_expected_field_counts() {
 }
 
 #[test]
-fn live_game_client_has_zero_player_build_cfg_fields_and_exact_48_byte_layout() {
-    use gw2_rebuild::graphwar_game_client::live_runtime::{LiveGameClient, LiveRemoteHost};
+fn core_client_layout_and_session_harness_fields() {
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 
-    let src = include_str!("../../src/graphwar_game_client.rs");
+    let source = include_str!("../../src/graphwar_game_client.rs");
+    let body = extract_struct_body(source, "GraphwarGameClient");
+    assert!(!body.contains("player-build"));
+    assert_eq!(count_struct_fields(body), 3);
+
+    // The library test executable checks the compiled handle sizes in both modes.
+    let src = include_str!("../scaffold/live_runtime.rs");
     for (name, expected_fields) in [("LiveRemoteHost", 2usize), ("LiveGameClient", 7usize)] {
         let body = extract_struct_body(src, name);
         assert!(
             !body.contains("cfg(not(feature = \"player-build\"))"),
-            "src/graphwar_game_client.rs `{name}` must not contain `#[cfg(not(feature = \"player-build\"))]` struct fields"
+            "re/scaffold/live_runtime.rs `{name}` must not contain `#[cfg(not(feature = \"player-build\"))]` struct fields"
         );
         assert!(
             !body.contains("cfg(feature = \"player-build\")"),
-            "src/graphwar_game_client.rs `{name}` must not contain `#[cfg(feature = \"player-build\")]` struct fields"
+            "re/scaffold/live_runtime.rs `{name}` must not contain `#[cfg(feature = \"player-build\")]` struct fields"
         );
         assert_eq!(
             count_struct_fields(body),
@@ -281,23 +287,12 @@ fn live_game_client_has_zero_player_build_cfg_fields_and_exact_48_byte_layout() 
     }
     #[cfg(target_pointer_width = "64")]
     {
-        assert_eq!(
-            size_of::<LiveRemoteHost>(),
-            16,
-            "LiveRemoteHost must be exact 16 B ((Rc<Queue>, Weak<Container>)) in BOTH default and player-build"
-        );
-        assert_eq!(align_of::<LiveRemoteHost>(), 8);
-        assert_eq!(
-            size_of::<LiveGameClient>(),
-            0x30,
-            "LiveGameClient must be exact 48 B (0x30) in BOTH default and player-build"
-        );
-        assert_eq!(
-            size_of::<Option<LiveGameClient>>(),
-            0x30,
-            "Option<LiveGameClient> must keep exact 48 B (0x30) via Rc niche optimization"
-        );
-        assert_eq!(align_of::<LiveGameClient>(), 8);
+        assert_eq!(size_of::<GraphwarGameClient>(), 72);
+        assert_eq!(size_of::<Option<GraphwarGameClient>>(), 72);
+        assert_eq!(align_of::<GraphwarGameClient>(), 8);
+        assert_eq!(offset_of!(GraphwarGameClient, event_queue), 0);
+        assert_eq!(offset_of!(GraphwarGameClient, event_handler), 8);
+        assert_eq!(offset_of!(GraphwarGameClient, modules), 64);
     }
 }
 

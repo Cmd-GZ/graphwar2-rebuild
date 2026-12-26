@@ -11,8 +11,8 @@ import struct
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from game_client_oracle import HIGH, START
 from linux_oracle import SHA256, _require as check
-from player_client_machine import PlayerRoom
-from player_machine import DI, SI, DX, SP, IP
+from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
+from player_machine import DI, SI, DX, SP, IP, client_process_entry
 from state_callbacks_oracle import Probe as CorpusClient
 
 TICK = 16_666_666
@@ -49,7 +49,7 @@ class Original(CorpusClient):
 class Client(PlayerRoom):
     def invoke(self, pc, *args):
         if not hasattr(self, "modules"):
-            check(pc == self.pick("::GraphwarGameClient>::with_transport::<std::net::tcp::TcpStream>"))
+            check(pc == self.pick(PLAYER_CLIENT_CTOR))
             # Construct with Some(0.0.0.0:0) like the reference client.
             self.wr(args[1], bytes(32))
         return super().invoke(pc, *args)
@@ -110,16 +110,15 @@ class Run:
                 and "::process_root_client_frame::" in n
                 and n.endswith(">")
             ]
-            out = m.alloc(12)
             if roots:
+                check(not unit, "expected a direct client receiver in RDI")
                 [self.frame] = roots
                 self.root = True
                 key = m.alloc(16)
                 m.wr(key, pack(0, int(c.replay)))
-                self.args = (out, m.client, key, key + 8)
+                self.args = (m.alloc(12), m.client, key, key + 8)
                 pump = m.pick("::graphwar_root_node::drain_root_client_events")
             else:
-                # A direct process() may still return the 12-byte FrameTicks.
                 # Never guess which of the other process_with closures to call.
                 check(
                     not any(
@@ -128,18 +127,9 @@ class Run:
                     ),
                     "root path present but no process_with symbol",
                 )
-                direct = [pc for pc, n in m.symbols if n.endswith("::GraphwarGameClient>::process")]
-                if not direct:
-                    direct = [
-                        pc
-                        for pc, n in m.symbols
-                        if "::GraphwarGameClient>::process_with::<" in n
-                        and "GraphwarGameClient>::process_events" in n
-                        and n.endswith(">")
-                    ]
-                check(len(direct) == 1, ("no unique direct process() symbol", direct))
-                [self.frame] = direct
-                self.args = (m.client,) if unit else (out, m.client)
+                self.frame, receiver = client_process_entry(m)
+                check(not unit or receiver == DI, "expected a direct client receiver in RDI")
+                self.args = (m.client,) if receiver == DI else (m.alloc(12), m.client)
                 pump = m.pump
 
             def module(name, kind):
@@ -464,7 +454,7 @@ def main():
     parser.add_argument(
         "--unit",
         action="store_true",
-        help="for a direct client process() returning () instead of FrameTicks",
+        help="require --player to pass the client in RDI without a FrameTicks output",
     )
     args = parser.parse_args()
     check(__debug__, "assertions required by imported oracles")
@@ -476,7 +466,7 @@ def main():
         for path, old in ((args.previous, True), (args.player, False)):
             if path is None:
                 continue
-            new = evaluate(case, path, args.trace, old, args.unit)
+            new = evaluate(case, path, args.trace, old, args.unit and not old)
             delta = sorted(k for k in reference if reference[k] != new[k])
             check(bool(delta) == (old and case.name in CHANGED), (case.name, delta))
             print(case.name, "previous" if old else "player", ",".join(delta) if delta else "match")

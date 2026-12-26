@@ -6,8 +6,11 @@ From the repo root, use the Capstone venv and an unstripped x86-64 player:
 Add --previous OLD_SO --previous-source OLD_RS to check the shared-emit negative
 control. --tsv prints the individual static witnesses (all addresses are ELF VAs).
 
-This follows one CFG path per call and checks the panic edge, queue ABI, head,
-key stores and String::clone order. It does not prove path feasibility, payload
+This follows one CFG path to each enqueue and checks the panic edge, queue ABI,
+head, key stores and String::clone order. Inlined sites must match all four
+normal paths of the same image's add_event. In the TSV, inline add_event denotes
+the buffering test, rdi/rsi show its effective queue and event witnesses, and
+release lists all normal exits. It does not prove path feasibility, payload
 equality, dispatch frequency or the names of private helpers in the original.
 A different compiler may require new instruction patterns. Fail closed.
 """
@@ -276,17 +279,21 @@ def stack(ins, op):
         return op.mem.disp
 
 
+SAVED = {"rbx", "rbp", "r12", "r13", "r14", "r15"}
+QUEUE_OFFSET = 24  # bytes from the Rc allocation to the queue in the RefCell
+
+
+def full_reg(name):
+    """Map partial GPR writes to the pointer they invalidate."""
+    name = re.sub(r"^(r\d+)[dwb]$", r"\1", name)
+    name = re.sub(r"^e?([abcd])(?:x|l|h)$", r"r\1x", name)
+    return re.sub(r"^e?(si|di|bp|sp)l?$", r"r\1", name)
+
+
 def argument(route, register):
     # Track LEAs propagated in callee-saved registers across earlier calls.
     for z in reversed(route[:-1]):
-        if z.mnemonic == "call" and register not in (
-            "rbx",
-            "rbp",
-            "r12",
-            "r13",
-            "r14",
-            "r15",
-        ):
+        if z.mnemonic == "call" and register not in SAVED:
             break
         if not z.operands or z.operands[0].type != ap.X86_OP_REG:
             continue
@@ -414,31 +421,41 @@ def payload(route, addr, tag, lock, clone):
     return " | ".join(f"+{k} {stores[k]}" for k in sorted(stores)) or "-"
 
 
-def guard_and_release(code, at, branch, n, lock):
+def borrow_guard(code, branch, lock, route):
     cell = lock.op_str.split(",")[0]
     g = branch - 1
     while g > 0 and code[g].mnemonic in ("lea", "mov", "movabs"):
         g -= 1
     guard = code[g]
     if guard.mnemonic == "test":
-        # pending_fire keeps the incremented borrow count in RAX, both on
-        # entry from the preceding send and on the loop's back edge.
+        # Follow the entry edge, not a linear scan over a loop's back edge.
+        # RAX is either a fresh load or the preceding send's release count.
         assert guard.op_str == "rax, rax", fmt(guard)
+        base = lock.reg_name(lock.operands[0].mem.base)
         p = next(
             i
-            for i in range(g - 1, max(-1, g - 40), -1)
-            if code[i].mnemonic == "inc" and code[i].op_str == "rax"
+            for i in range(route.index(guard) - 1, -1, -1)
+            if route[i].mnemonic == "call"
+            or any(
+                full_reg(route[i].reg_name(r)) in ("rax", base)
+                for r in route[i].regs_access()[1]
+            )
         )
-        assert (
-            code[p - 1].op_str == f"rax, {cell}"
-            and code[p + 1].op_str == f"{cell}, rax"
-        )
+        if route[p].mnemonic == "inc":
+            check_release(route, p - 1, cell)
+        else:
+            assert (route[p].mnemonic, route[p].op_str) == (
+                "mov", f"rax, {cell}"
+            ), fmt(route[p])
     else:
         assert (guard.mnemonic, guard.op_str) in (
             ("cmp", f"{cell}, 0"),
             ("inc", cell),
         ), fmt(guard)
-    ret = at[imm(code[n + 1])] if code[n + 1].mnemonic == "jmp" else n + 1
+    return guard
+
+
+def check_release(code, ret, cell):
     if code[ret].mnemonic == "inc":
         assert code[ret].op_str == cell, fmt(code[ret])
     else:
@@ -447,13 +464,188 @@ def guard_and_release(code, at, branch, n, lock):
             ("inc", "rax"),
             ("mov", f"{cell}, rax"),
         ], fmt(code[ret])
-    return guard, code[ret]
+    return code[ret]
+
+
+def queue_aliases(code, branch, n, lock):
+    # A caller can save the cell before the -1 store, then use the saved
+    # pointer for both the pushes and the release. Kill partial writes too.
+    base = lock.reg_name(lock.operands[0].mem.base)
+    aliases = {base}
+    for z in code[branch + 1 : n]:
+        if z == lock:
+            assert base in aliases, fmt(z)
+            continue
+        if z.mnemonic == "call":
+            aliases &= SAVED
+            continue
+        assert z.mnemonic in ("mov", "movabs", "movups", "lea", "inc", "add"), fmt(z)
+        dst = z.operands[0]
+        if dst.type == ap.X86_OP_MEM:
+            assert stack(z, dst) is not None and z.mnemonic.startswith("mov"), fmt(z)
+            continue
+        name = full_reg(z.reg_name(dst.reg))
+        assert name != "rsp", fmt(z)
+        if (
+            z.mnemonic == "mov"
+            and dst.size == 8
+            and z.operands[1].type == ap.X86_OP_REG
+            and z.reg_name(z.operands[1].reg) in aliases
+        ):
+            aliases.add(name)
+        else:
+            aliases.discard(name)
+    return aliases
+
+
+def queue_path(ctx, code, at, i, staged, full, aliases=None, first=None):
+    """Record predicates, ordered memory effects and grow calls with symbolic values."""
+    inline = aliases is not None
+    regs = {"rdi": ("queue", 0), "rsi": ("event", 0)}
+    if inline:
+        regs = {r: ("queue", -QUEUE_OFFSET) for r in aliases}
+    trace, saved, seen, reads = [], [], set(), {}
+    flags = addr = release = None
+    choices = iter((not staged, full))  # buffering == 0, then len == capacity
+
+    def address(op):
+        nonlocal addr
+        m = op.mem
+        assert not m.segment and z.addr_size == 8, fmt(z)
+        base = z.reg_name(m.base)
+        if inline and base == "rsp" and addr is None:
+            # Infer the stack origin from the first load in add_event.
+            # Compare all five loads and their indexed stores below.
+            assert not m.index and first is not None, fmt(z)
+            addr = m.disp - first
+            regs[base] = ("event", -addr)
+        assert isinstance(regs.get(base), tuple), ("unknown pointer", fmt(z))
+        ptr = regs[base]
+        if m.index:
+            return ("index", ptr, regs[z.reg_name(m.index)], m.scale, m.disp)
+        if ptr[0] in ("event", "queue"):
+            return ptr[0], ptr[1] + m.disp
+        return ("offset", ptr, m.disp)
+
+    def read(op):
+        if op.type == ap.X86_OP_IMM:
+            return op.imm
+        if op.type == ap.X86_OP_REG:
+            return regs[z.reg_name(op.reg)]
+        ptr = address(op)
+        if ptr[0] == "event":
+            reads[ptr[1], op.size] = z
+        trace.append(("load", ptr, op.size))
+        return ("load", len(trace))
+
+    while i not in seen:
+        seen.add(i)
+        z = code[i]
+        op, args = z.mnemonic, z.operands
+        if inline and op in ("inc", "mov") and args[-1].type == ap.X86_OP_MEM:
+            reg = z.reg_name(args[-1].mem.base)
+            if regs.get(reg) == ("queue", -QUEUE_OFFSET) and args[-1].mem.disp == 16:
+                release = check_release(code, i, f"qword ptr [{reg} + 0x10]")
+                break
+        if not inline and op == "ret":
+            assert not saved, fmt(z)
+            break
+        assert args, fmt(z)
+        if not inline and op == "push":
+            saved.append(z.op_str)
+        elif not inline and op == "pop":
+            assert saved.pop() == z.op_str, fmt(z)
+            regs.pop(z.op_str, None)
+        elif op == "jmp":
+            i = at[imm(z)]
+            continue
+        elif op in ("je", "jne"):
+            assert flags is not None, fmt(z)
+            equal = next(choices, None)
+            assert equal is not None, fmt(z)
+            trace.append(("branch", equal, flags))
+            flags = None
+            if equal == (op == "je"):
+                i = at[imm(z)]
+                continue
+        elif op == "call":
+            assert imm(z) is not None or rip(z) is not None, fmt(z)
+            dest = target(ctx, code, i)
+            assert dest is not None, fmt(z)
+            trace.append(("call", dest, regs["rdi"]))
+            regs = {k: v for k, v in regs.items() if k in SAVED or k == "rsp"}
+            flags = None
+        elif op == "cmp":
+            flags = (args[0].size, read(args[0]), read(args[1]))
+        elif args[0].type == ap.X86_OP_MEM:
+            assert op in ("mov", "movups", "movdqu"), fmt(z)
+            trace.append(("store", address(args[0]), args[0].size, read(args[1])))
+        else:
+            dst = full_reg(z.reg_name(args[0].reg))
+            assert dst != "rsp", fmt(z)
+            if op == "xor" and args[1].type == ap.X86_OP_REG and args[0].reg == args[1].reg:
+                assert args[0].size in (4, 8), fmt(z)
+                flags = None
+                regs[dst] = 0
+            elif op == "mov" and args[0].size == 4:
+                assert args[1].type == ap.X86_OP_IMM, fmt(z)
+                regs[dst] = args[1].imm & 0xFFFFFFFF
+            elif op in ("mov", "movups", "movdqu"):
+                assert args[0].size in (8, 16), fmt(z)
+                regs[dst] = read(args[1])
+            elif op == "lea":
+                assert args[0].size == 8, fmt(z)
+                regs[dst] = address(args[1])
+            elif op == "cmovae":
+                assert flags is not None and args[0].size == 8, fmt(z)
+                regs[dst] = (op, flags, regs[dst], read(args[1]))
+            else:
+                assert op in ("add", "sub", "inc") and args[0].size == 8, fmt(z)
+                regs[dst] = (op, *(read(a) for a in args))
+                flags = None
+        i += 1
+    else:
+        raise AssertionError(("loop inside enqueue", fmt(code[i])))
+    assert next(choices, None) is None, fmt(z)
+    assert set(reads) == {(0, 16), (16, 16), (32, 16), (48, 16), (64, 8)}, fmt(z)
+    assert sum(t[0] == "call" for t in trace) == int(full), fmt(z)
+    assert sum(t[0] == "store" for t in trace) == 6, fmt(z)
+    return trace, addr, reads, release
+
+
+def inline_queue(ctx, code, at, branch, n, lock, queue):
+    aliases = queue_aliases(code, branch, n, lock)
+    body = ap.dis_list(ctx, *ctx.fde_extent(queue))
+    assert body[0].address == queue, hex(queue)
+    entries = {z.address: i for i, z in enumerate(body)}
+    addresses, exits, sources = set(), set(), {}
+    for staged in (False, True):
+        for full in (False, True):
+            expected, _, loads, _ = queue_path(ctx, body, entries, 0, staged, full)
+            first, _ = next(iter(loads))
+            actual, addr, reads, release = queue_path(
+                ctx, code, at, n, staged, full, aliases, first
+            )
+            assert actual == expected, (
+                "inline queue mismatch", fmt(code[n]), staged, full
+            )
+            addresses.add(addr)
+            load = reads[0, 16]
+            sources[load.address] = fmt(load)
+            exits.add(release.address)
+    assert len(addresses) == 1, ("inconsistent event addresses", addresses)
+    return addresses.pop(), " | ".join(sources.values()), sorted(exits)
 
 
 def queue_call(ctx, code, at, branch, origin, queue, clone):
     clones, locks = [], []
+    inline = False
     for n in range(branch + 1, min(len(code), branch + 65)):
         z = code[n]
+        if z.mnemonic in ("je", "jne") and code[n - 1].mnemonic == "cmp":
+            n -= 1
+            inline = True
+            break
         assert not z.mnemonic.startswith(("j", "ret")), fmt(z)
         if z.mnemonic == "call":
             dest = target(ctx, code, n)
@@ -461,21 +653,35 @@ def queue_call(ctx, code, at, branch, origin, queue, clone):
                 break
             assert dest == clone, (fmt(z), dest)
             clones.append(z)
-        if z.mnemonic == "mov" and z.op_str.endswith("+ 0x10], 0xffffffffffffffff"):
+        # An event field at rsp+16 can also store -1. The RefCell is on
+        # the heap. Its address must match both the guard and queue argument.
+        if (
+            z.mnemonic == "mov"
+            and z.op_str.endswith("+ 0x10], 0xffffffffffffffff")
+            and stack(z, z.operands[0]) is None
+        ):
             locks.append(z)
     else:
         raise AssertionError(("no queue call", fmt(code[branch])))
-    (lock,) = locks
-    guard, release = guard_and_release(code, at, branch, n, lock)
+    assert len(locks) == 1, ("expected one exclusive borrow", fmt(code[branch]))
+    lock = locks[0]
+    assert lock.operands[0].size == 8 and not lock.operands[0].mem.index, fmt(lock)
     route = witness(ctx, code, at, n)
+    guard = borrow_guard(code, branch, lock, route)
     assert guard in route and code[branch] in route and lock in route, fmt(code[n])
-    base, offset, di = argument(route, "rdi")
-    assert base == lock.reg_name(lock.operands[0].mem.base) and offset == 24, (
-        fmt(di),
-        fmt(lock),
-    )
-    sp, addr, si = argument(route, "rsi")
-    assert sp == "rsp", fmt(si)
+    if inline:
+        addr, source, exits = inline_queue(ctx, code, at, branch, n, lock, queue)
+        di = code[n]
+    else:
+        ret = at[imm(code[n + 1])] if code[n + 1].mnemonic == "jmp" else n + 1
+        exits = [check_release(code, ret, lock.op_str.split(",")[0]).address]
+        base, offset, di = argument(route, "rdi")
+        assert (base, offset) == (
+            lock.reg_name(lock.operands[0].mem.base), QUEUE_OFFSET
+        ), (fmt(di), fmt(lock))
+        sp, addr, si = argument(route, "rsi")
+        assert sp == "rsp", fmt(si)
+        source = fmt(si)
     tag, trace = head(route, addr, lock)
     if origin:
         assert tag == EXPECTED[origin][1], (fmt(code[n]), origin, tag, trace)
@@ -495,15 +701,16 @@ def queue_call(ctx, code, at, branch, origin, queue, clone):
         branch=f"{code[branch].address:x}",
         lock=f"{lock.address:x}",
         add_event=f"{code[n].address:x}",
-        release=f"{release.address:x}",
+        release=",".join(f"{pc:x}" for pc in exits),
         tag=tag,
         event=EVENTS[tag],
         clone=f"{post.address:x}" if post else "-",
         preclone=f"{pre.address:x}" if pre else "-",
         rdi=fmt(di),
-        rsi=fmt(si),
+        rsi=source,
         field_stores=stores,
         tag_trace=trace,
+        kind="inline" if inline else "call",
     )
 
 
@@ -631,9 +838,11 @@ def audit(mode, path, source=None):
                 "merged rejection arms",
                 field,
             )
+    inline = sum(r["kind"] == "inline" for r in rows)
     print(
         f"{mode} sha256={sha} queue={queue:#x} panic={panic:#x} clone={clone:#x} "
-        f"calls={len(rows)} locations={len(keys)} tags={len(EVENTS)} retain={counts[660]} "
+        f"calls={len(rows) - inline} inline={inline} locations={len(keys)} "
+        f"tags={len(EVENTS)} retain={counts[660]} "
         f"name_clones_before={sum(r['preclone'] != '-' for r in rows)} "
         f"name_clones_after={sum(r['clone'] != '-' for r in rows)}",
         file=sys.stderr,

@@ -26,7 +26,7 @@ from eval_oracle import linux_math_symbol
 from game_client_oracle import HIGH, START
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
-from player_machine import worker_entry
+from player_machine import BOT_SEND, BotResultPoll, client_process_entry, worker_entry
 from player_machine import AX, CX, DI, DX, IP, R8, R9, SI, SP, XMM0
 from result_authority import FD, LEADER
 from result_authority_player import BuiltPeer, BuiltRoom, TCP, subscriber_maps
@@ -39,11 +39,6 @@ WORKER = (
     + LAUNCH
     + "::{closure#0}, ()>"
 )
-SEND = (
-    "<std::sync::mpmc::Sender<alloc::vec::Vec<gw2_rebuild::graphwar_function_evolutionator::"
-    "FunctionResult>>>::send"
-)
-RECV = SEND.replace("Sender", "Receiver").replace("::send", "::try_recv")
 ROOT_FRAME = (
     "::GraphwarGameClient>::process_with::<gw2_rebuild::graphwar_root_node::"
     "process_root_client_frame::{closure#0}>"
@@ -178,15 +173,10 @@ class Client(Guest, BuiltPeer):
         self.trace(
             self.pick("::GraphwarFunctionEvolutionator>::score_function"), self.score
         )
-        recv = self.one(RECV)
         tick = self.pick("::GraphwarComputerPlayerManager>::handle_tick")
-        end = min(pc for pc, _ in self.symbols if pc > tick)
-        ins = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(self.rd(tick, end - tick), tick)
-        [self.after_recv] = [
-            pc + size for pc, size, op, arg in ins if op == "call" and arg == hex(recv)
-        ]
-        self.trace(recv, self.poll)
-        self.trace(self.after_recv, self.receive)
+        self.mailbox = BotResultPoll(self, tick)
+        self.trace(self.mailbox.call, self.poll)
+        self.trace(self.mailbox.after, self.receive)
         self.stub(self.pick(LAUNCH), self.launch)
         self.stub(self.pick("::bot_workers::Registry>::retire"), self.retire)
         for pc in self.sites(JOIN):
@@ -198,18 +188,26 @@ class Client(Guest, BuiltPeer):
             worker_entry(self, "::GraphwarFunctionEvolutionator>::calculate_functions"),
             self.calculate,
         )
-        self.worker, self.send = self.one(WORKER), self.one(SEND)
+        self.worker, self.send = self.one(WORKER), self.one(BOT_SEND)
         self.worker_tls = self.alloc(65536)
-        self.args = (self.alloc(12), self.client)
         if previous:
             # Exercise the previously published root path, with is_replay=false.
             self.process = self.pick(ROOT_FRAME)
             key = self.alloc(16)
             self.wr(key, pack(0, 0))
-            self.args += (key, key + 8)
+            self.args = (self.alloc(12), self.client, key, key + 8)
+            pump = self.pick("::graphwar_root_node::drain_root_client_events")
         else:
-            self.process = self.pick("::GraphwarGameClient>::process")
+            self.process, receiver = client_process_entry(self)
+            self.args = (self.client,) if receiver == DI else (self.alloc(12), self.client)
             check(not any(n.endswith(ROOT_FRAME) for _, n in self.symbols))
+            pump = self.pump
+        # Count calls on both builds, independently of the legacy return buffer.
+        poll = self.pick("::GraphwarTickHandler>::get_time_to_tick")
+        self.frame_order = [poll, self.next_tick, pump, poll]
+        self.steps = []
+        for pc in set(self.frame_order):
+            self.trace(pc, lambda u, addr, *_: self.steps.append(addr))
         self.uc.ctl_flush_tb()
 
     def row(self):
@@ -268,13 +266,13 @@ class Client(Guest, BuiltPeer):
         self.scores += 1
 
     def poll(self, u, *_):
-        check(self.rq(u.reg_read(SP)) == self.after_recv)
         ch = self.jobs[-1].channel
-        check(self.rd(u.reg_read(SI), 16) == pack(1, ch))
+        self.mailbox.check_args(self, u, self.row() + 8, ch)
         self.polls.append((self.at, ch))
         self.reply = u.reg_read(DI)
 
     def receive(self, u, *_):
+        check(u.reg_read(AX) == self.reply, "bot try_recv result buffer")
         if self.rq(self.reply) != U64:
             check(self.rd(self.reply, 24) == self.vector, "received a different Vec")
             self.received.append(self.at)
@@ -362,12 +360,15 @@ class Client(Guest, BuiltPeer):
             self.call(self.decode, event, p, len(raw))
             self.call(self.qadd, self.queue + 24, event)
         self.now = START + (t + 2) * ref.TICK + 1
+        self.steps.clear()
         self.call(self.process, *self.args)
         self.drained()
-        check(
-            struct.unpack("<3I", self.rd(self.args[0], 12)) == (2, 1, 1),
-            (t, "FrameTicks"),
-        )
+        check(self.steps == self.frame_order, (t, "client frame", self.steps))
+        if len(self.args) > 1:
+            check(
+                struct.unpack("<3I", self.rd(self.args[0], 12)) == (2, 1, 1),
+                (t, "FrameTicks"),
+            )
         check(sum(int.from_bytes(e[:8], "little") == HIGH for e in self.delivered) == 1)
         return self.writes.get(FD, b"")
 
@@ -493,7 +494,7 @@ def run(path, case, previous, wire, trace):
     if trace:
         print(
             f"  process={c.process:#x} worker={c.worker:#x} send={c.send:#x} "
-            f"after_send={c.after_send:#x} after_try_recv={c.after_recv:#x} Vec={c.pop:#x}"
+            f"after_send={c.after_send:#x} after_try_recv={c.mailbox.after:#x} Vec={c.pop:#x}"
         )
         print(
             "  (spawn, channel)",

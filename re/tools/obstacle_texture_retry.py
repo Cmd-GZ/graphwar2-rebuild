@@ -153,7 +153,12 @@ class RetryPlayer(q.Player):
             check(self.initial == LA8 and state(self) == (1, 1, 0))
 
         records = subprocess.check_output(["readelf", "-rW", path], text=True).splitlines()
-        (slot,) = [int(line.split()[0], 16) for line in records if " memcpy@" in line]
+        # The video build has a second memcpy import through the PLT.
+        (slot,) = [
+            int(line.split()[0], 16)
+            for line in records
+            if " memcpy@" in line and " R_X86_64_GLOB_DAT " in line
+        ]
         stub = self.alloc(8)
         self.wq(slot, stub)
         self.hooks[stub] = copy

@@ -31,6 +31,15 @@ MANAGERS = {
 }
 
 
+# Optimized clients inline either the TCP wrapper or its generic body.
+# Both use (result, optional address, config); the generic adds a null override.
+# Machine.pick requires a single distinct address across the two spellings.
+PLAYER_CLIENT_CTOR = (
+    "::GraphwarGameClient>::new",
+    "::GraphwarGameClient>::with_transport::<std::net::tcp::TcpStream>",
+)
+
+
 class PlayerRoom(Machine):
     def __init__(self, path, seed):
         super().__init__(path)
@@ -42,7 +51,7 @@ class PlayerRoom(Machine):
         self.wr(addr, words(2))  # None for the optional SocketAddr.
         self.ident = self.pick("::GraphwarIdMaker>::get_unique_id::CURRENT_ID")
         self.invoke(
-            self.pick("::GraphwarGameClient>::with_transport::<std::net::tcp::TcpStream>"),
+            self.pick(PLAYER_CLIENT_CTOR),
             self.client,
             addr,
             0,

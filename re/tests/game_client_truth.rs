@@ -223,7 +223,7 @@ fn client_clock_and_local_player_events_match_the_linux_queue() {
             "frame" => {
                 h.borrow_mut()
                     .set_elapsed_time(Duration::from_nanos(args[0].as_u64().unwrap()));
-                let counts = c.process();
+                let counts = c.process_counted(GraphwarGameClient::process_events);
                 assert_eq!(counts.probes, counts.ticks + 1);
                 assert_eq!(counts.pumps, counts.ticks);
                 assert_eq!(

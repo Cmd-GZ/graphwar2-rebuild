@@ -28,7 +28,7 @@ from computer_player_oracle import ComputerPlayer
 from evolution_search_oracle import RETURNS, Search
 from linux_oracle import LinuxOracle, SHA256, _require as check, emu
 from owner_drop_oracle import player_image
-from player_machine import worker_entry
+from player_machine import BOT_SEND, worker_entry
 from player_machine import AX, DI, DX, Machine, SI, SP
 from scoring_inputs import HIGH, ScoringInputs
 
@@ -400,7 +400,7 @@ class Trial:
             "::<rand::rngs::thread::THREAD_RNG_KEY::__rust_std_internal_init_fn>",
         )
         score = self.site(0x51A750, AI + "score_function")
-        send = self.site(0x3F27D0, "::FunctionResult>>>::send")
+        send = self.site(0x3F27D0, BOT_SEND)
         self.trace(rng, self.rng_enter)
         self.trace(slow, lambda _, pc: self.mark("init", pc) if self.running else None)
         self.trace(

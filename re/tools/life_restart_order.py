@@ -11,8 +11,8 @@ import gc
 import struct
 from pathlib import Path
 
-from linux_oracle import LinuxOracle
-from player_machine import DI, SI
+from linux_oracle import LinuxOracle, emu
+from player_machine import DI, IP, SI, SP
 from turn_lifetime_oracle import EmptyClient, PlayerRoom, fn, words
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
@@ -26,6 +26,104 @@ calls = {
     "phase": (0x4780C0, "set_state"),
 }
 watch = (1, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17)
+MASK = (1 << 64) - 1
+EVENT_SIZE = 72
+
+
+class QueueWrites:
+    """Verify direct and inlined pushes against the live FIFO and each drain."""
+
+    def __init__(self, m, add, record):
+        self.m, self.record = m, record
+        self.direct = self.slot = None
+        self.batch = []
+        self.inline = 0
+        self.owners = {}
+        if isinstance(m, PlayerRoom):
+            heap, size = m.HEAP_BASE, m.HEAP_SIZE
+            self.add = range(add, min(pc for pc, _ in m.symbols if pc > add))
+        else:
+            heap, size = emu.HEAP, emu.HEAP_SZ
+            self.add = range(0x3D3530, 0x3D3630)
+        assert self.add.start == add
+        m.uc.hook_add(UC_HOOK_CODE, self.enter, begin=add, end=add)
+        # Growth and wraparound both change the address of the next slot.
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.store, begin=heap, end=heap + size - 1)
+
+    def enter(self, u, pc, size, _):
+        m = self.m
+        assert self.direct is self.slot is None
+        assert u.reg_read(DI) == m.queue + 24 and m.rq(m.queue + 16) == MASK
+        event = u.reg_read(SI)
+        self.direct = m.rd(event, EVENT_SIZE)
+        self.record(event)
+
+    def store(self, u, _, addr, size, val, __):
+        m, q = self.m, self.m.queue
+        in_slot = self.slot is not None and self.slot <= addr < self.slot + EVENT_SIZE
+        if not in_slot and addr not in (q + 16, q + 48, q + 72, q + 80):
+            return
+        assert size == 8 and addr % 8 == 0 and addr not in (q + 72, q + 80)
+        if addr == q + 16:
+            if val == 0 and self.slot is not None:
+                self.commit(u.reg_read(IP))
+            assert self.direct is self.slot is None
+            return
+        assert m.rq(q + 16) == MASK and m.rd(q + 80, 1) == b"\0"
+        pc = u.reg_read(IP)
+        if addr == q + 48:
+            cap, base, head, n = struct.unpack("<4Q", m.rd(q + 24, 32))
+            assert self.slot is None and head < cap
+            if val == n - 1:
+                assert self.direct is None and n > 0
+                return
+            assert val == n + 1 <= cap
+            self.slot = base + ((head + n) % cap) * EVENT_SIZE
+            self.length, self.sp, self.sites, self.writes = val, u.reg_read(SP), {pc}, {}
+        else:
+            assert u.reg_read(SP) == self.sp and addr not in self.writes
+            self.sites.add(pc)
+            self.writes[addr] = val & MASK
+        assert (pc in self.add) == (self.direct is not None), "unexpected add_event path"
+
+    def commit(self, release):
+        m, q = self.m, self.m.queue
+        assert m.rq(q + 16) == MASK and self.slot is not None
+        cap, base, head, n = struct.unpack("<4Q", m.rd(q + 24, 32))
+        assert head < cap and n == self.length <= cap
+        assert self.slot == base + ((head + n - 1) % cap) * EVENT_SIZE
+        # A recycled slot can already contain the same tag or even the same ID.
+        assert len(self.writes) == EVENT_SIZE // 8, "incomplete queue slot write"
+        assert all(m.rq(p) == v for p, v in self.writes.items()), "queue slot readback"
+        raw = m.rd(self.slot, EVENT_SIZE)
+        if self.direct is not None:
+            assert raw == self.direct, "add_event payload mismatch"
+        else:
+            assert isinstance(m, PlayerRoom) and self.sp == m.uc.reg_read(SP)
+            tag = m.rq(self.slot) - (1 << 63)
+            if release not in self.owners:
+                start = max(pc for pc, _ in m.symbols if pc <= release)
+                end = min(pc for pc, _ in m.symbols if pc > release)
+                self.owners[release] = range(start, end), {
+                    name.split(">::")[-1] for pc, name in m.symbols
+                    if pc == start and "::GraphwarGameStateManager>::" in name
+                }
+            body, names = self.owners[release]
+            allowed = {
+                5: {"start_game"},
+                6: {"start_game", "handle_new_connection_event"},
+                14: {"remove_soldier_from_player"},
+                29: {"send_game_name_info"},
+                30: {"send_game_state_info"},
+                58: {"set_turn_count"},
+            }
+            assert names & allowed.get(tag, set()) and all(pc in body for pc in self.sites), (
+                "inline owner", hex(release), tag, names,
+            )
+            self.inline += 1
+            self.record(self.slot)
+        self.batch.append(raw)
+        self.direct = self.slot = None
 
 
 def exercise(m, order):
@@ -100,10 +198,8 @@ def exercise(m, order):
         if old != v:
             changes.append([*label, v])
 
-    def observe(u, pc, n, _):
-        p = u.reg_read(SI)
+    def observe(p):
         t = m.rq(p) - (1 << 63)
-        assert u.reg_read(DI) == m.queue + 24 and m.rq(m.queue + 16) == 2**64 - 1
         key = (
             m.u32(p + (32 if t in (51, 53, 55) else 8))
             if t in (14, 15, 23, 24, 25, 27, 28, 51, 53, 55, 56)
@@ -123,7 +219,7 @@ def exercise(m, order):
         )
         changes.append(["push", t])
 
-    m.uc.hook_add(UC_HOOK_CODE, observe, begin=q, end=q)
+    fifo = QueueWrites(m, q, observe)
     for i in watch:
         for offset, label in [(24, "rc"), (8, "borrow")]:
             p = mgr[i] - offset
@@ -131,6 +227,7 @@ def exercise(m, order):
     m.uc.ctl_flush_tb()
 
     def point(label, stream=None):
+        assert fifo.direct is fifo.slot is None and m.rq(m.queue + 16) == 0
         rows.append(
             dict(label=label, events=events[:], changes=changes[:], after=state(), stream=stream)
         )
@@ -147,6 +244,8 @@ def exercise(m, order):
 
     def drain():
         m.step()
+        assert fifo.batch == m.delivered, "FIFO delivery order or bytes differ"
+        fifo.batch.clear()
         point("drain", [b.decode() for b in m.history[-1]])
 
     def deaths(t, *ids):
@@ -162,6 +261,9 @@ def exercise(m, order):
         m.wr(m.tick + 64, words(t))
         m.wr(m.queue + 16, bytes([255]) * 8)
         m.invoke(q, m.queue + 24, p)
+        # This injected Tick releases the queue from Python, outside guest hooks.
+        assert fifo.direct == m.rd(p, EVENT_SIZE)
+        fifo.commit(None)
         m.wr(m.queue + 16, bytes(8))
         point("tick" + str(t))
 
@@ -232,6 +334,8 @@ def exercise(m, order):
                 deaths9.append(e["key"])
     assert deaths9 == ([c, b, c, 73, 74] if order == "tick-first" else [b, 73, 74])
     assert sum(len(r["events"]) for r in rows) == sum(len(r["stream"] or []) for r in rows)
+    if vm:
+        print(order, "inlined pushes", fifo.inline)
     return rows
 
 

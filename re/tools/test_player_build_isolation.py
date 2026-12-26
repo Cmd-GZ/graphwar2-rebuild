@@ -104,6 +104,10 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "re/scaffold/audio_control_host.rs",
             "re/scaffold/audio_wav.rs",
             "re/scaffold/lan_runtime.rs",
+            "re/scaffold/live_runtime.rs",
+            "re/scaffold/unit_tests/live_client_lifecycle_truth.rs",
+            "re/scaffold/live_client_diagnostics.rs",
+            "re/scaffold/replay/probe.rs",
             "re/scaffold/function_probe.rs",
             "re/scaffold/history_probe.rs",
             "re/scaffold/id_probe.rs",
@@ -136,6 +140,13 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         self.assertTrue(any("exceeds expected ceiling" in e for e in errs_count), errs_count)
 
     def test_static_source_isolation_contracts(self):
+        client_rs = (REPO_ROOT / "src" / "graphwar_game_client.rs").read_text(encoding="utf-8")
+        self.assertIn(
+            '#[cfg(any(test, not(feature = "player-build")))]\n#[path = "../re/scaffold/live_runtime.rs"]\npub mod live_runtime;',
+            client_rs,
+        )
+        self.assertNotIn("pub struct LiveGameClient", client_rs)
+        self.assertNotIn("pub struct LiveRemoteHost", client_rs)
         mod_rs = (REPO_ROOT / "re" / "scaffold" / "mod.rs").read_text(encoding="utf-8")
         for mod_name in (
             "capi",

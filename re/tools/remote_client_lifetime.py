@@ -9,9 +9,9 @@ from collections import Counter
 from pathlib import Path
 
 from client_function_oracle import SID, active, info, points, team
-from linux_oracle import LinuxOracle
+from linux_oracle import LinuxOracle, emu
 from linux_oracle import _require as check
-from player_machine import DI, DX, IP, SI
+from player_machine import DI, DX, IP, SI, SP
 from stream_lifetime_oracle import HIGH, Game, Probe, Rebuilt, frame
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
@@ -55,6 +55,91 @@ def cases():
     yield "idle", []
     yield "removed", [remove]
     yield "idle-after-removal", []
+
+
+class ConfirmationWrites:
+    """Require a real FIFO append for every FunctionsCalculated notification.
+
+    The state handler may inline add_event. A reused slot can still contain
+    an old event, so check the tag store as well as the value at release.
+    """
+
+    def __init__(self, trial, player, add):
+        self.trial = trial
+        self.direct = self.slot = self.tag_site = None
+        self.calls = self.inlined = 0
+        m = trial.m
+        if player:
+
+            def extent(method):
+                start = m.pick(method)
+                return range(start, min(pc for pc, _ in m.symbols if pc > start))
+
+            self.add = extent("::GraphwarEventQueue>::add_event")
+            self.owner = extent("::GraphwarGameStateManager>::handle_function_points")
+            base, size = m.HEAP_BASE, m.HEAP_SIZE
+        else:
+            self.add = range(0x3D3530, 0x3D3630)
+            self.owner = range(0x475954, 0x475980)
+            base, size = emu.HEAP, emu.HEAP_SZ
+        self.player = player
+        check(self.add.start == add)
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.store, begin=base, end=base + size - 1)
+
+    def enter(self, u):
+        m = self.trial.m
+        check(self.direct is self.slot is None)
+        check(u.reg_read(DI) == m.queue + 24 and m.rq(m.queue + 16) == MASK)
+        self.direct = m.rq(u.reg_read(SP))
+        self.calls += 1
+
+    def store(self, u, _, addr, size, val, __):
+        t = self.trial
+        m = t.m
+        q = m.queue
+        if addr == q + 48 and size == 8 and val == m.rq(addr) + 1:
+            cap, base, head, count = struct.unpack("<4Q", m.rd(q + 24, 32))
+            check(self.slot is None and head < cap and val <= cap)
+            check(m.rq(q + 16) == MASK)
+            self.slot = base + ((head + count) % cap) * 72
+            self.length_site = u.reg_read(IP)
+            self.length = val
+            self.tag_site = None
+        elif addr == self.slot and size == 8 and val & MASK == HIGH + 38:
+            check(self.tag_site is None and m.rq(q + 16) == MASK)
+            self.tag_site = u.reg_read(IP)
+        elif addr == q + 16 and size == 8 and val == 0:
+            if self.slot is not None and m.rq(self.slot) == HIGH + 38:
+                pc = u.reg_read(IP)
+                check(
+                    self.tag_site is not None and pc in self.owner,
+                    ("confirmation store", hex(pc)),
+                )
+                check(
+                    m.rq(q + 16) == MASK
+                    and m.rq(q + 48) == self.length
+                    and m.rd(q + 80, 1) == b"\0"
+                )
+                cap, base, head, count = struct.unpack("<4Q", m.rd(q + 24, 32))
+                check(self.slot == base + ((head + count - 1) % cap) * 72)
+                check(m.rq(m.gsm - 8) == MASK)
+                if self.direct is not None:
+                    check(
+                        self.direct == pc
+                        and self.length_site in self.add
+                        and self.tag_site in self.add
+                    )
+                else:
+                    check(
+                        self.player
+                        and self.length_site in self.owner
+                        and self.tag_site in self.owner
+                    )
+                    self.inlined += 1
+                    t.record_entry(u, "publish38")
+            else:
+                check(self.direct is self.tag_site is None)
+            self.direct = self.slot = self.tag_site = None
 
 
 class Trial(Probe):
@@ -117,6 +202,7 @@ class Trial(Probe):
         if not path:
             check(m.rq(0x9BAC98) == entries["calculate"])
             check(self.hist == m.managers[19])
+        self.confirm = ConfirmationWrites(self, bool(path), entries["publish"])
         for label, pc in entries.items():
             m.uc.hook_add(UC_HOOK_CODE, self.entry, user_data=label, begin=pc, end=pc)
         m.uc.ctl_flush_tb()
@@ -152,12 +238,18 @@ class Trial(Probe):
                 return
             name = "publish" + str(tag)
             check(m.rq(m.queue + 16) == MASK)
-            if tag != 38:
+            if tag == 38:
+                self.confirm.enter(u)
+            else:
                 check(m.u32(self.table - 8) == 1)
                 check(m.rq(m.managers[1] - 24) == 1 + int(tag == 35))
                 check(m.rq(m.managers[1] - 8) == 0)
         elif name == "store":
             self.sizes.append(m.rq(u.reg_read(DX) + 16))
+        self.record_entry(u, name)
+
+    def record_entry(self, u, name):
+        m = self.m
         if name != "publish38":
             check(
                 m.rq(self.fm - 8) == MASK
@@ -200,6 +292,7 @@ class Trial(Probe):
             self.events = []
             self.sizes = []
             self.step(name, b"".join(packets))
+            check(self.confirm.slot is self.confirm.direct is None)
             check(sum(x[0] == "dispatch" for x in self.ops) == len(packets), name)
             for a in self.manager.values():
                 check(m.rq(a - 24) == 1 and m.rq(a - 8) == 0)
@@ -228,6 +321,8 @@ class Trial(Probe):
                 )
                 for pc, row in zip(self.pc, self.events):
                     print(pc, *row)
+        check(self.confirm.calls + self.confirm.inlined == 4)
+        print("FunctionsCalculated", self.confirm.calls, "calls,", self.confirm.inlined, "inline")
         return rows
 
 
