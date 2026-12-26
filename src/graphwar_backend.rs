@@ -18,9 +18,7 @@ use crate::graphwar_game_server::GraphwarGameServer;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_replay_player::ReplayInjectTarget;
-use crate::graphwar_server_broker_handler::{
-    BrokerEndpoint, BrokerTickSummary, GraphwarServerBrokerHandler, BROKER_CONNECT_TIMEOUT_SECS,
-};
+use crate::graphwar_server_broker_handler::{BrokerEndpoint, BrokerTickSummary, GraphwarServerBrokerHandler};
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
@@ -404,21 +402,19 @@ impl GraphwarBackend {
     pub(crate) fn start_server_broker_handler(
         &mut self,
         endpoint: &BrokerEndpoint,
-        timeout: std::time::Duration,
+        #[cfg(not(feature = "player-build"))] timeout: std::time::Duration,
     ) -> bool {
         if self.broker.is_some() {
             return false;
         }
         let mut handler = GraphwarServerBrokerHandler::new();
-        let error = self.take_broker_error_slot();
-        #[cfg(not(feature = "player-build"))] let fallback = error.clone();
-        if let Err(e) = handler.start(endpoint.clone(), timeout, error) {
+        handler.start(
+            endpoint.clone(),
             #[cfg(not(feature = "player-build"))]
-            let _ = fallback.set(format!("Failed to spawn broker thread: {e}"));
-            #[cfg(feature = "player-build")] let _ = e;
-            // Broker thread failed to spawn; keep slot empty.
-            return false;
-        }
+            timeout,
+            #[cfg(not(feature = "player-build"))]
+            self.reset_broker_diagnostics(),
+        );
         self.broker = Some(handler);
         true
     }
@@ -439,6 +435,7 @@ impl GraphwarBackend {
         addr.is_some_and(|addr| self.start_broker_endpoint(&BrokerEndpoint::Direct(addr)))
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn start_server_broker_handler_live_with_timeout(
         &mut self,
         addr: std::net::SocketAddr,
@@ -450,7 +447,8 @@ impl GraphwarBackend {
     pub(crate) fn start_broker_endpoint(&mut self, endpoint: &BrokerEndpoint) -> bool {
         self.start_server_broker_handler(
             endpoint,
-            std::time::Duration::from_secs(BROKER_CONNECT_TIMEOUT_SECS),
+            #[cfg(not(feature = "player-build"))]
+            std::time::Duration::from_secs(crate::graphwar_server_broker_handler::BROKER_CONNECT_TIMEOUT_SECS),
         )
     }
 
@@ -821,10 +819,6 @@ impl GraphwarBackend {
         self.start_client_to_remote_server(addr, Self::offline_client)
     }
 
-    fn take_broker_error_slot(&self) -> std::sync::Arc<std::sync::OnceLock<String>> {
-        self.reset_broker_diagnostics()
-    }
-
     fn diagnostics_key(&self) -> usize {
         Rc::as_ptr(&self.subscriptions) as usize
     }
@@ -886,13 +880,6 @@ impl GraphwarBackend {
         if let Ok(mut table) = backend_diagnostics_table().lock() {
             table.entry(key).or_default().broker.observe(tick);
         }
-    }
-}
-
-#[cfg(feature = "player-build")]
-impl GraphwarBackend {
-    fn take_broker_error_slot(&self) -> std::sync::Arc<std::sync::OnceLock<String>> {
-        std::sync::Arc::new(std::sync::OnceLock::new())
     }
 }
 

@@ -1283,7 +1283,7 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$GODOT" --display-driver x11 --rendering-me
 | 后端停用 | `0x5151b0 → 0x4586d0` | `0x4074f8 → 0x489e50` | 先持锁取走连接，再按引用计数决定是否销毁 |
 | 释放最后一份引用 | `0x43d4f0` | `0x45f2e4` | 线程晚于停用完成时，旧连接仍被关闭 |
 
-〔观测〕原版线程入口仍按历史跨版本名指向 `ServerBrokerRequestConnectionClient::new`。它包含内联建连过程，外层是 `GraphwarServerBrokerHandler::start` 的线程体。地址发现分支另见 §47。复原端主线程只保存一份处理器。连接错误和统计记录放在宿主诊断中。线程创建失败时保留错误并返回，未验证与原版的故障处理一致。
+〔观测〕原版线程入口仍按历史跨版本名指向 `ServerBrokerRequestConnectionClient::new`。它包含内联建连过程，外层是 `GraphwarServerBrokerHandler::start` 的线程体。地址发现分支另见 §47。复原端主线程只保存一份处理器。连接错误和统计记录放在宿主诊断中。线程创建失败与连不上服务器的处理不同，见 §238。
 
 〔观测〕`re/tools/broker_events_oracle.py` 从 Linux `0x4588d0` 经 `0x3e5a80` 到 `0x3d86a0`，接管底层流、时钟和日志，保留帧层和 JSON 解析。`fixtures/broker_events_truth.jsonl` 的 24 轮涵盖半个长度前缀、分段数据、八种对局状态、替换、移除、错误、132 条连读与断开。按每一轮的帧头读取次数、剩余字节、返回数量、表内房间与连接关闭情况对照。最后一个样本只记录意外事件进入原版断言分支。复原端将其计为异常并继续运行。
 
@@ -5324,7 +5324,7 @@ cargo test --offline --test graphwar_backend --test backend_lan_truth
 | 终点再次保存片段 | 查不到更晚的剪辑点。仍独占后端，`0x3b42bd / 0x3b42ec / 0x3b431a` 依次丢弃写入器、恢复控件和解除临时静音。未生成第三份视频。 |
 | 保存截图 | 隐藏控件时捕获位为 1，摘要位为 0，目标仍为 18。目标值单独存在不表示仍在录制。 |
 
-〔观测〕合成回放在 tick 11、16 进入 `ExecutingResults`，14、18 进入 `WaitingForFunctions`。含视频功能的开发版、玩家版与原版在片段、摘要和截图按钮之后分别隔 4、6、2 帧恢复控件。`ffprobe -count_frames` 读到两份 H.264 的 4 和 89 帧及一张 PNG，均为 768×464。这是解码帧数，另一个输入的 5 和 90 帧见[客户端 §97](16-client.md#97-回放视频导出)。未比较整帧像素或要求视口文件逐字节相同。片段与摘要的文件名都按秒生成，一次原版连续导出只留下同秒的一份 MP4。为分别检查两份文件，测试在按摘要前等待秒数变化。此等待不在客户端中。
+〔观测〕合成回放在 tick 11、16 进入 `ExecutingResults`，14、18 进入 `WaitingForFunctions`。含视频功能的开发版、玩家版与原版在片段、摘要和截图按钮之后分别隔 4、6、2 帧恢复控件。`ffprobe -count_frames` 读到两份 H.264 的 4 和 89 帧及一张 PNG，均为 768×464。这是解码帧数。三种视口下的编码器跳帧观测和另一份输入的 5、90 帧见[客户端 §97](16-client.md#97-回放视频导出)。未比较整帧像素或要求视口文件逐字节相同。片段与摘要的文件名都按秒生成，一次原版连续导出只留下同秒的一份 MP4。为分别检查两份文件，测试在按摘要前等待秒数变化。此等待不在客户端中。
 
 〔观测〕无编码器的玩家构建单独验证，仅保存截图。视频按钮失败时维持控件可见与原静音状态。这是复原项目的构建选项。〔未知〕原版初始化编码器失败时的完整行为，其他平台的实际导出时序。
 
@@ -5337,8 +5337,8 @@ P=.reference/venv/bin/python
 "$P" re/tools/media_capture_oracle.py --check
 "$P" re/tools/video_writer_oracle.py --check
 # 以下仅在回环网络命名空间内运行。第二条使用开启 video-codecs 的一键构建。
-"$P" re/tools/replay_export_scene.py --check --trace-debug
-"$P" re/tools/replay_export_scene.py --check --client .gw2-build/client
+"$P" re/tools/replay_export_scene.py --check --check-sizes --trace-debug
+"$P" re/tools/replay_export_scene.py --check --check-sizes --client .gw2-build/client
 # 测试未编入编码器的玩家构建时，在相应客户端路径后加 --no-video。
 bash client/tools/media_capture_check.sh
 ```
@@ -7156,4 +7156,29 @@ P=.reference/venv/bin/python
 "$P" -BO re/tools/teamwork_review.py --check --list-new
 # 可选，RUSTC96 指向 Linux x86_64 的 rustc 1.96.0，SOURCES 为 Cargo 本地源码目录
 "$P" -BO re/tools/entry_review.py --check --check-global --rustc "$RUSTC96" --sources "$SOURCES"
+```
+
+## 238. 房间目录线程的两种失败
+
+〔观测〕[启动探针](../tools/broker_spawn_oracle.py)在原版 Linux 和 Android ARM64 的 `GraphwarServerBrokerHandler::start` 内接管 `pthread_create`。两端使用同一合成地址。创建失败分别返回 11、13，成功则在父线程分离句柄后手动执行原始虚表入口。没有创建真实线程，也不访问目录。
+
+| 步骤 | Linux 2.0.60 | Android 2.0.60 |
+|---|---|---|
+| 启动、标准库、系统层 | `0x4587f0 → 0x439260 → 0x8f6980` | `0x489fa8 → 0x48f2c4 → 0x80d10c` |
+| 取消、释放任务 | `0x8e5ad0 → 0x43c160 → 0x43c740` | `0x7ff870 → 0x492ec4 → 0x4935e8` |
+| 失败调用点、`unwrap_failed` | `0x45889e → 0x925430` | `0x48a058 → 0x836d90` |
+| 成功分离、入口、线程体 | `0x45fca0`、`0x43b210 → 0x437ce0` | `0x493bec`、`0x491590 → 0x48e130` |
+
+〔观测〕两端任务虚表均给出 80 字节、对齐 8。第 40 字节起是 32 字节的地址选项，+72 为共享连接。创建失败时连接强计数先从 2 降到 1，再释放线程结果并进入 `failed to spawn thread`，调用源均为 `library/std/src/thread/functions.rs:131:29`。〔逐位〕比较了地址选项、错误码编码及异常消息。〔未知〕探针停在展开前，未判定宿主最终会退出还是捕获异常。
+
+〔观测〕成功对照在连接入口核到 60 秒超时，再模拟 TCP 拒连。两端都只向标准输出写出源行 62 的连接错误，线程正常返回，连接强计数回到 1。普通拒连不触发上述线程启动异常。
+
+〔观测〕`b60517f1` 用 `Builder::spawn` 接收错误，将创建失败和已有处理器都返回为 `false`。[回归用例](../tests/lan_broker_live_truth.rs)只限制一次性 Linux 子进程的虚拟地址空间。对照线程返回 `EAGAIN` 时，旧实现返回 `false`，改用 `thread::spawn` 后捕获相同的失败消息前缀，处理器槽仍为空。成功、重复启动和已关闭的回环端口另测。
+
+〔观测〕Linux x86_64 玩家版不再跨线程传递开发用的诊断引用与可调超时。检查优化构建的 `spawn_unchecked` 任务，分配从 104 降至 80 字节，虚表大小 80，入口取连接的偏移为 +72。〔未知〕复原端仍可通过 `BrokerEndpoint::Directory` 持有自定义目录 URL。相同大小和偏移不能证明整个枚举的字节或源码类型一致。实际点击按 §156 的 8 种参数复测，使用本地目录与不转发的代理。
+
+```bash
+.reference/venv/bin/python -BO re/tools/broker_spawn_oracle.py --check
+cargo test --offline --test lan_broker_live_truth
+cargo test --offline --features gdext-bindings --test lan_broker_live_truth
 ```

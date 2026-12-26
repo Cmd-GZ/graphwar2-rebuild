@@ -156,11 +156,13 @@ impl GraphwarServerBrokerHandler {
     pub(crate) fn start(
         &mut self,
         endpoint: BrokerEndpoint,
-        timeout: Duration,
-        error: Arc<OnceLock<String>>,
-    ) -> std::io::Result<()> {
+        #[cfg(not(feature = "player-build"))] timeout: Duration,
+        #[cfg(not(feature = "player-build"))] error: Arc<OnceLock<String>>,
+    ) {
         let connection = Arc::clone(&self.connection);
-        let worker = std::thread::Builder::new().spawn(move || {
+        let worker = std::thread::spawn(move || {
+            #[cfg(feature = "player-build")]
+            let (timeout, error) = (Duration::from_secs(BROKER_CONNECT_TIMEOUT_SECS), OnceLock::new());
             let Some(target) = endpoint.resolve(&error) else {
                 return;
             };
@@ -181,9 +183,8 @@ impl GraphwarServerBrokerHandler {
                 let _ = error.set(format!("Failed to send broker version: {e:?}"));
             }
             *connection.lock().unwrap() = Some(client);
-        })?;
+        });
         drop(worker);
-        Ok(())
     }
 
     /// Drop the active broker connection while leaving `rooms` intact until the handler drops.
