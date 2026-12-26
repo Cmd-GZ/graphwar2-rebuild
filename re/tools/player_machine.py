@@ -116,6 +116,26 @@ class Machine(MiniEmu):
         [pc] = self.sites(name)
         return pc
 
+    def base_guard_drop(self, method):
+        """Find the actual guard destructor even if several types share one body."""
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+
+        end = min(pc for pc, _ in self.symbols if pc > method)
+        targets = {
+            pc
+            for pc, name in self.symbols
+            if "godot_cell::guards::InaccessibleGuard<gw2_rebuild::" in name
+            and (name.endswith(" as core::ops::drop::Drop>::drop") or name.startswith("core::ptr::drop_glue::<"))
+        }
+        cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        hits = {
+            int(arg, 16)
+            for _, _, op, arg in cs.disasm_lite(self.rd(method, end - method), method)
+            if op == "call" and arg.startswith("0x") and int(arg, 16) in targets
+        }
+        _require(len(hits) == 1, ("guard drop", hex(method), hits))
+        return hits.pop()
+
     def host(self, u, name):
         a, b, n = (u.reg_read(r) for r in (DI, SI, DX))
         if name in ("memcpy", "memmove"):

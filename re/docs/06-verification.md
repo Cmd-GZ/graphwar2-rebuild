@@ -7442,3 +7442,39 @@ cargo test --offline --test plane_manager_truth --test plane_drawers_slice2_trut
 ```
 
 〔逐位〕另在同一台 RTX 4060 Laptop、Vulkan Forward+ 上[实播六对回放](16-client.md#117-实播障碍破坏)，检查两处 48×48 区域。原版与复原端每次分别有 362 和 377 个像素变亮。载入与播放后分别比较，两块的 RGB 全同。〔观测〕结算画面仍有粒子和待机环差异，六对整屏均未过原门槛。
+
+## 246. 输入框清空、信号连接与玩家改名
+
+〔观测〕[输入回调探针](../tools/input_signal_lifetime.py)沿用[士兵选择](#170-输入框选择士兵和写入回合号的时机)，再区分取文结果。Linux 2.0.60 的 `process` 在 `0x4fd4a0`。本地真人开始编辑或旁观者选中士兵后，查不到函数时分别经 `0x4fdc36 → 0x4fdc6f`、`0x4fdbad → 0x4fdbe6` 直接写空串。已有函数时才比较文本，包括已存空串。下表限同步编辑框这一步，不含旁观路径随后为移动光标而重读的文本。
+
+| 取文结果 | 读框 | 写框 | 此时请求重绘 |
+| --- | ---: | ---: | ---: |
+| 无函数，框内任意 | 0 | 1 | 0 |
+| 有函数，文本相同 | 1 | 0 | 0 |
+| 有函数，文本不同 | 1 | 1 | 1 |
+
+〔观测〕之后两路都禁止编辑。本地真人立即重新允许编辑、取焦点、排队刷新。同一回合再次处理保留草稿。旁观者把光标移到末尾、排队刷新、请求重绘。`9318416c` 把无函数当作已存空串，空框时只读不写，非空时多读并提前重绘一次。原版与修订后的优化玩家库分别核对 14 个首次同步、7 个同回合草稿、4 次标签更新、3 帧节点缓存和 6 帧图标检查。
+
+- 〔观测〕`process` 在 `0x4fd5df..0x4fd60f` 取根绑定、克隆后端并释放根绑定，随后才查管理器。`force_update_cb` 在 `0x4f257a` 再读一次文本，有标签和士兵才在 `0x4f264e..0x4f267e` 取后端。写标签时后端与位置模块各多一个强引用、一个共享借用，队伍模块只多一个强引用，最后更新字号前均归还。缺根时两入口分别在原源码第 521、327 行解包失败。独立节点自测保留缺根处理。
+- 〔观测〕模式改变时另取纹理加载器。`0x4fe3c5` 写图标，`0x4fe3ef` 释放临时纹理，`0x4fe420` 归还加载器借用，`0x4fe429` 才记下新模式。两次普通、一次微分、再一次普通，第二帧未重取纹理。最后两帧先清空纹理表并切至微分，再恢复纹理表但不换模式。`0x4fe358` 未命中也写模式缓存，恢复表后没有补设图标。
+- 〔观测〕`ready`（`0x4fd1b0`）连接窗口尺寸变化、更新字号、连接文字变化与提交。将三次连接都设为失败，仍全部执行。三个 Callable 在 `0x4fd3d0 / 0x4fd3ec / 0x4fd408` 依次释放提交、文字和尺寸回调。单独令 Window 缺失，首个 Callable 构造后在原源码第 508 行解包失败。两端均检查到错误入口，未执行展开。
+- 〔逐位〕[字号对照](../tools/input_size_peer.py)核对 Linux `0x4f1a50`、Android `0x44a540` 和复原端玩家库的 60 组整数参数，含 UTF-8、边界宽度与超长输入。〔观测〕Windows 与两份 Mac 切片只核对调用关系。Linux `ready` 调一次，`force_update_cb` 有两处调用，另有两处尺寸变化回调。退格两个方向各五个调用点，分别覆盖实参 1–5。
+
+〔观测〕[玩家外观探针](../tools/showcase_lifetime.py)中，`PlayerShowcase::ready` 四次取得基类句柄，依次给根查询、两次输入框查找和 Callable。改名 `0x4efe80 → 0x8bc7a0` 取得 GString 所有权，在 `0x8bc7cf` 释放，`0x4efeb5` 保存，`0x4efeba` 增加变更计数。旧库直到计数增加后才释放字符串。空名、Unicode 名和重复名的保存参数相同。原版与修订库各复跑 2 次初始化、3 次改名、14 次更新、38 次绘制和 4 次离树错误。〔逐位〕八种图层组合各取四种大小，核对目标矩形、调制色和两个布尔量。〔未知〕探针替代 Godot 对象、引擎接口与保存入口，未据此判断真实重入、闪烁、丢焦点或存盘失败。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+SO="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+for mode in -B -BO; do
+  for name in input_signal_lifetime input_size_peer showcase_lifetime; do
+    "$P" "$mode" "re/tools/$name.py" --check --player "$SO"
+  done
+done
+# 生命周期两项可额外加 --previous 指向按同一参数构建的 9318416c 玩家库。
+for name in function_input_oracle input_delivery_oracle function_button_oracle player_showcase_oracle; do
+  "$P" -B "re/tools/$name.py" --check
+done
+cargo test --offline --test plane_drawers_slice2_truth function_input_missing_formula
+```

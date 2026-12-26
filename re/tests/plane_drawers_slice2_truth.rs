@@ -424,6 +424,8 @@ impl EntityDrawerHost for RecordingEntityHost {
 
 #[derive(Default)]
 struct RecordingInputHost {
+    text_reads: std::cell::Cell<usize>,
+    text_writes: usize,
     key_ops: Vec<serde_json::Value>,
     text: String,
     root_signals: Vec<&'static str>,
@@ -450,9 +452,11 @@ impl FunctionInputHost for RecordingInputHost {
         self.self_signals.push((signal, handler));
     }
     fn get_text(&self) -> String {
+        self.text_reads.set(self.text_reads.get() + 1);
         self.text.clone()
     }
     fn set_text(&mut self, text: &str) {
+        self.text_writes += 1;
         self.text = text.to_owned();
     }
     fn insert_text_at_caret(&mut self, text: &str) {
@@ -1552,6 +1556,62 @@ fn function_input_offset_label_scientific_threshold_and_trailing_space() {
         ),
         " - 2.5e5 "
     );
+}
+
+#[test]
+fn function_input_missing_formula_clears_without_comparing_or_redrawing_first() {
+    let mut turns = GraphwarTurnManager::default();
+    turns.set_turn_mode(TurnMode::SequentialTurns);
+    turns.set_turn(1, 10);
+    let mut soldiers = SoldierTable::default();
+    soldiers.add_soldier(10, 1);
+    let modes = GraphwarModeManager::with_modes(
+        AxisMode::EveryFive,
+        FunctionMode::NormalFunction,
+        TimeMode::Timer1m,
+    );
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
+    let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
+    for stored in [false, true] {
+        if stored {
+            functions.borrow_mut().set_function(10, "", None);
+        }
+        let functions = functions.borrow();
+        assert_eq!(functions.get_function_text(10).as_deref(), stored.then_some(""));
+        for local in [false, true] {
+            let ctx = FunctionInputProcessContext {
+                game_state: 2,
+                turn_number: 7,
+                turns: &turns,
+                soldiers: &soldiers,
+                functions: &functions,
+                modes: &modes,
+                local_players: if local { &[1] } else { &[] },
+                ai_players: &[],
+            };
+            for initial in ["", "draft"] {
+                let mut host = RecordingInputHost { text: initial.into(), ..Default::default() };
+                let mut core = FunctionInputCore::new();
+                core.process(&ctx, &mut host);
+                assert_eq!(host.text, "");
+                assert_eq!(host.text_reads.get(), usize::from(stored));
+                assert_eq!(host.text_writes, usize::from(!stored || !initial.is_empty()));
+                let first_redraw = stored && !initial.is_empty();
+                assert_eq!(host.redraws, usize::from(first_redraw) + usize::from(!local));
+                assert_eq!(host.focus_grabs, usize::from(local));
+                assert_eq!(host.caret_ends, usize::from(!local));
+                assert_eq!(host.deferred, [REFRESH_METHOD]);
+                if local {
+                    host.text = "draft".into();
+                    core.process(&ctx, &mut host);
+                    assert_eq!(host.text, "draft");
+                    assert_eq!(host.text_reads.get(), usize::from(stored));
+                    assert_eq!(host.deferred, [REFRESH_METHOD]);
+                }
+            }
+        }
+    }
 }
 
 #[test]

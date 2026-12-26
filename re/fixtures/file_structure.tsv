@@ -52,7 +52,7 @@
 # 逆序线索 src/entity_drawer.rs 0x4b4b60 → 0x4b9530  60..597 → 192..192（跨度重叠）  EntityDrawer::process:1103 → EntityDrawer::update_sprite:703
 # 逆序线索 src/entity_drawer.rs 0x4b2890 → 0x4bb6b0  244..608 → 323..323（跨度重叠）  EntityDrawer::draw:1169 → EntityDrawer::get_entity_skin_sprite:841
 # 逆序线索 src/graphwar_plane.rs 0x4b5df0 → 0x4be3e0  84..292 → 174..174（跨度重叠）  GraphwarPlane::draw:657 → GraphwarPlane::obstacle_partial_update_event:363
-# 逆序线索 src/player_showcase.rs 0x4e6480 → 0x4efd70  18..52 → 31..33（跨度重叠）  PlayerShowcase::ready:100 → PlayerShowcase::on_text_change:73
+# 逆序线索 src/player_showcase.rs 0x4e6480 → 0x4efd70  18..52 → 31..33（跨度重叠）  PlayerShowcase::ready:101 → PlayerShowcase::on_text_change:74
 原版文件	行号	我方函数	我方文件:行	位置序	与前一锚行号差	判定	与前锚无锚空白	锚点数	行号跨度	同锚组funcstart数	定序	函数地址(代表+组内)	匹配档	hyb 候选（线索）
 src/graphwar_level_manager.rs	121	GraphwarLevelManager::setup_level	src/graphwar_level_manager.rs:405	1	0	首个匹配	—	128	121..1302	1	是	0x499740	S	—
 src/graphwar_level_manager.rs	148	GraphwarLevelManager::setup_level_0	—	2	27	交叠(G2)	0	2	148..149	1	是	0x49e570	—	hyb:fp:歧义:score=0.7273:margin=0.0000 src/graphwar_level_manager.rs:446
@@ -233,8 +233,8 @@ src/graphwar_function_input.rs	253	GraphwarFunctionInput::move_caret_left	src/gr
 src/graphwar_function_input.rs	327	GraphwarFunctionInput::force_update_cb	src/graphwar_function_input.rs:609	6	74	顺序一致	73	5	327..343	1	是	0x4f2200	S	—
 src/graphwar_function_input.rs	434	—	—	7	107	同锚组不可定序	90	1	434..434	4	否	0x4e6dc0,0x4e6f40,0x4e9ee0,0x4ea2d0	—	—
 src/graphwar_function_input.rs	466	—	—	8	32	未匹配	31	1	466..466	1	是	0x4ea080	—	—
-src/graphwar_function_input.rs	508	GraphwarFunctionInput::ready	src/graphwar_function_input.rs:676	9	42	顺序一致	41	1	508..508	1	是	0x4fd1b0	S	—
-src/graphwar_function_input.rs	521	GraphwarFunctionInput::process	src/graphwar_function_input.rs:688	10	13	顺序一致	12	9	521..607	1	是	0x4fd4a0	S	—
+src/graphwar_function_input.rs	508	GraphwarFunctionInput::ready	src/graphwar_function_input.rs:679	9	42	顺序一致	41	1	508..508	1	是	0x4fd1b0	S	—
+src/graphwar_function_input.rs	521	GraphwarFunctionInput::process	src/graphwar_function_input.rs:691	10	13	顺序一致	12	9	521..607	1	是	0x4fd4a0	S	—
 src/graphwar_computer_player_manager.rs	84	GraphwarComputerPlayerManager::new	src/graphwar_computer_player_manager.rs:508	1	0	首个匹配	—	1	84..84	1	是	0x47a720	S	—
 src/graphwar_computer_player_manager.rs	195	GraphwarComputerPlayerManager::add_computer_player	src/graphwar_computer_player_manager.rs:586	2	111	顺序一致	110	5	195..203	1	是	0x478fc0	S	—
 src/graphwar_computer_player_manager.rs	221	GraphwarComputerPlayerManager::handle_tick	src/graphwar_computer_player_manager.rs:627	3	26	顺序一致	17	4	221..248	1	是	0x4785f0	S	—
@@ -282,12 +282,12 @@ src/graphwar_replay_player.rs	181	GraphwarReplayPlayer::go_to_next_checkpoint	sr
 src/graphwar_replay_player.rs	210	GraphwarReplayPlayer::inject_events	src/graphwar_replay_player.rs:150	4	29	顺序一致	27	5	210..239	1	是	0x3d61a0	S	—
 src/graphwar_replay_player.rs	249	GraphwarReplayPlayer::pause	src/graphwar_replay_player.rs:195	5	39	顺序一致	9	2	249..250	1	是	0x3d7270	S	—
 src/player_showcase.rs	9	—	—	1	0	未匹配	—	1	9..9	1	是	0x4e8d70	—	—
-src/player_showcase.rs	18	PlayerShowcase::ready	src/player_showcase.rs:100	2	9	首个匹配	8	4	18..52	1	是	0x4e6480	S	—
+src/player_showcase.rs	18	PlayerShowcase::ready	src/player_showcase.rs:101	2	9	首个匹配	8	4	18..52	1	是	0x4e6480	S	—
 src/player_showcase.rs	27	—	—	3	9	交叠(G2)	0	1	27..27	4	否	0x4e1160,0x4e12e0,0x4e87d0,0x4e8970	—	—
-src/player_showcase.rs	31	PlayerShowcase::on_text_change	src/player_showcase.rs:73	4	4	逆序线索	3	2	31..33	1	是	0x4efd70	S	—
+src/player_showcase.rs	31	PlayerShowcase::on_text_change	src/player_showcase.rs:74	4	4	逆序线索	3	2	31..33	1	是	0x4efd70	S	—
 src/player_showcase.rs	37	—	—	5	6	未匹配	3	1	37..37	1	是	0x4e8b20	—	—
-src/player_showcase.rs	59	PlayerShowcase::process	src/player_showcase.rs:124	6	22	顺序一致	21	2	59..62	1	是	0x4e68f0	S	—
-src/player_showcase.rs	72	PlayerShowcase::draw	src/player_showcase.rs:147	7	13	顺序一致	9	7	72..82	1	是	0x4e5400	S	—
+src/player_showcase.rs	59	PlayerShowcase::process	src/player_showcase.rs:129	6	22	顺序一致	21	2	59..62	1	是	0x4e68f0	S	—
+src/player_showcase.rs	72	PlayerShowcase::draw	src/player_showcase.rs:152	7	13	顺序一致	9	7	72..82	1	是	0x4e5400	S	—
 src/math_function.rs	52	—	—	1	0	未匹配	—	2	52..53	1	是	0x4eb830	—	—
 src/math_function.rs	75	MathFunction::new	src/math_function.rs:126	2	23	首个匹配	21	1	75..75	1	是	0x4ed670	S	—
 src/math_function.rs	184	MathFunction::simplify_recursive	src/math_function.rs:266	3	109	同锚组不可定序	108	1	184..184	3	否	0x4eb920,0x4eb9d0,0x4ebbe0	A	—

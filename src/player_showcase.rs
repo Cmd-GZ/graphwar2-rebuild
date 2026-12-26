@@ -59,6 +59,7 @@ const _: () = {
 impl PlayerShowcase {
     /// Looks up the active `GraphwarRootNode` when attached to the scene tree.
     fn live_root(&self) -> Option<Gd<GraphwarRootNode>> {
+        #[cfg(not(feature = "player-build"))]
         if !self.base().is_inside_tree() {
             return None;
         }
@@ -79,7 +80,7 @@ impl PlayerShowcase {
         let config = root.unwrap().bind().player_config();
         config
             .borrow_mut()
-            .set_name(text.to_string(), &mut GodotPlayerConfigFile::default());
+            .set_name(text, &mut GodotPlayerConfigFile::default());
     }
 }
 
@@ -106,18 +107,22 @@ impl IControl for PlayerShowcase {
         if root.is_none() {
             return self.ready_standalone_fallback();
         }
-        let node = self.to_gd().upcast::<Node>();
         {
             let config = root.unwrap().bind().player_config();
-            let mut edit =
-                GraphwarNodes::get_node_by_name::<LineEdit>(node.clone(), ps::NODE_NAME_EDIT)
-                    .unwrap();
+            let mut edit = GraphwarNodes::get_node_by_name::<LineEdit>(
+                self.base().clone().upcast::<Node>(),
+                ps::NODE_NAME_EDIT,
+            )
+            .unwrap();
             edit.set_text(&GString::from(config.borrow().name.as_str()));
         }
-        let mut edit =
-            GraphwarNodes::get_node_by_name::<LineEdit>(node, ps::NODE_NAME_EDIT).unwrap();
+        let mut edit = GraphwarNodes::get_node_by_name::<LineEdit>(
+            self.base().clone().upcast::<Node>(),
+            ps::NODE_NAME_EDIT,
+        )
+        .unwrap();
         let (signal, handler) = ps::TEXT_CHANGED_LINK;
-        let _ = edit.connect(signal, &self.to_gd().callable(handler));
+        let _ = edit.connect(signal, &self.base().callable(handler));
     }
 
     /// Polls the player config change counter while visible and queues a redraw on change.

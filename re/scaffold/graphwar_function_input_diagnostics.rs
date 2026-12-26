@@ -1,9 +1,7 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::api::join_text;
 use crate::graphwar_team_manager::GraphwarTeam;
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 #[derive(Default)]
 struct InputDiagnostics {
@@ -149,7 +147,7 @@ impl GraphwarFunctionInput {
         let raw = self.base().get_text().to_string();
         finput::FunctionInputHost::on_update_callback(self, &raw);
         self.cache_controls();
-        self.refresh_offset(root);
+        self.refresh_offset(|| root.get_graphwar_backend());
         self.update_sizes();
         self.observe_update(&raw);
     }
@@ -346,7 +344,6 @@ impl GraphwarFunctionInput {
         self.cache_controls();
         let Some(root) = self.root_node() else { return false };
         let mode = if function_mode == 1 { FunctionMode::DiffEqFunction } else { FunctionMode::NormalFunction };
-        let root = root.bind();
         self.sync_fx_button(mode, &root)
     }
 

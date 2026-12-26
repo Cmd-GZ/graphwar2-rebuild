@@ -278,6 +278,7 @@ mod tests;
 
 #[cfg(feature = "gdext-bindings")]
 use {
+    crate::graphwar_backend::GraphwarBackend,
     crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager,
     crate::graphwar_function_input as finput,
     crate::graphwar_function_manager::GraphwarFunctionManager,
@@ -292,6 +293,7 @@ use {
     crate::graphwar_turn_manager::GraphwarTurnManager,
     godot::classes::{Button, ILineEdit, InputEvent, InputEventKey, Label, LineEdit},
     godot::prelude::*,
+    std::{cell::RefCell, rc::Rc},
 };
 
 #[cfg(feature = "gdext-bindings")]
@@ -388,7 +390,7 @@ impl finput::FunctionInputHost for GraphwarFunctionInput {
 
     fn set_fx_button_icon_mode(&mut self, mode: FunctionMode) {
         if let Some(root) = self.root_node() {
-            self.sync_fx_button(mode, &root.bind());
+            self.sync_fx_button(mode, &root);
         }
     }
 
@@ -430,44 +432,42 @@ impl GraphwarFunctionInput {
     }
 
     // Updates `FxTextureButton`'s icon when the function mode changes.
-    fn sync_fx_button(&mut self, mode: FunctionMode, root: &GraphwarRootNode) -> bool {
+    fn sync_fx_button(&mut self, mode: FunctionMode, root: &Gd<GraphwarRootNode>) -> bool {
         let Some(button) = self.fx_button.as_mut() else {
             return false;
         };
         if self.last_fx_mode == Some(mode) {
             return true;
         }
-        let texture = root
-            .texture_loader()
-            .borrow()
-            .get_function_mode_texture(&mode);
-        if let Some(texture) = &texture {
-            button.set_button_icon(texture);
-        }
+        let loader = root.bind().texture_loader();
+        let found = {
+            let loader = loader.borrow();
+            if let Some(texture) = loader.get_function_mode_texture(&mode) {
+                button.set_button_icon(&texture);
+                true
+            } else {
+                false
+            }
+        };
         self.last_fx_mode = Some(mode);
-        texture.is_some()
+        found
     }
 
-    fn connect_input_signal(&mut self, signal: &'static str, handler: &'static str) {
-        let callable = self.to_gd().callable(handler);
-        let err = if signal == "size_changed" {
-            let mut root = self
-                .base()
-                .get_tree()
-                .get_root()
-                .expect("GraphwarFunctionInput::ready requires the root Window");
-            root.connect(signal, &callable)
+    fn connect_input_signal(&mut self, signal: &'static str, handler: &'static str) -> Callable {
+        let callable = self.base().callable(handler);
+        let _result = if signal == "size_changed" {
+            let mut window = self.base().get_tree().get_root().unwrap();
+            window.connect(signal, &callable)
         } else {
             self.base_mut().connect(signal, &callable)
         };
-        if err == godot::global::Error::OK {
-            #[cfg(not(feature = "player-build"))]
+        #[cfg(not(feature = "player-build"))]
+        if _result == godot::global::Error::OK {
             self.diag_inc_wired();
         } else {
-            godot_warn!("GraphwarFunctionInput::ready failed to connect {signal}: {err:?}");
-            #[cfg(not(feature = "player-build"))]
-            self.diag_push_connect_error(format!("{signal}: {err:?}"));
+            self.diag_push_connect_error(format!("{signal}: {_result:?}"));
         }
+        callable
     }
 }
 
@@ -610,36 +610,39 @@ impl GraphwarFunctionInput {
         let text = self.base().get_text().to_string();
         finput::FunctionInputHost::on_update_callback(self, &text);
         self.cache_controls();
-        if let Some(root) = self.root_node() {
-            self.refresh_offset(&root.bind());
+        let root = self.root_node();
+        #[cfg(not(feature = "player-build"))]
+        if root.is_none() {
+            self.update_sizes();
+            self.observe_update(&text);
+            return;
         }
+        let root = root.unwrap();
+        self.refresh_offset(|| root.bind().get_graphwar_backend());
         self.update_sizes();
         #[cfg(not(feature = "player-build"))]
         self.observe_update(&text);
     }
 
-    fn refresh_offset(&mut self, root: &GraphwarRootNode) {
+    fn refresh_offset(&mut self, get_backend: impl FnOnce() -> Rc<RefCell<GraphwarBackend>>) {
         let text = self.base().get_text().to_string();
         let (Some(_), Some(sid)) = (&self.offset_label, self.active_soldier) else {
             return;
         };
-        let backend = root.backend.borrow();
+        let backend = get_backend();
+        let backend = backend.borrow();
         let Some(client) = backend.client.as_ref() else {
             return;
         };
-        let pos = client
-            .get_module::<GraphwarPlanePosManager>()
-            .borrow()
-            .get_position(sid);
-        let team = client
-            .get_module::<GraphwarTeamManager>()
-            .borrow()
-            .get_team(sid);
+        let positions = client.get_module::<GraphwarPlanePosManager>();
+        let positions = positions.borrow();
+        let pos = positions.get_position(sid);
+        let teams = client.get_module::<GraphwarTeamManager>();
+        let team = teams.borrow().get_team(sid);
         let mode = client
             .get_module::<GraphwarModeManager>()
             .borrow()
             .function_mode;
-        drop(backend);
         let label = finput::format_offset_label(&text, pos, team, mode);
         finput::FunctionInputHost::set_offset_label_text(self, &label);
     }
@@ -677,10 +680,10 @@ impl ILineEdit for GraphwarFunctionInput {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_ready();
 
-        self.connect_input_signal("size_changed", "on_size_changed");
+        let _size = self.connect_input_signal("size_changed", "on_size_changed");
         self.update_sizes();
-        self.connect_input_signal("text_changed", "on_text_change");
-        self.connect_input_signal("text_submitted", "on_text_submitted");
+        let _changed = self.connect_input_signal("text_changed", "on_text_change");
+        let _submitted = self.connect_input_signal("text_submitted", "on_text_submitted");
     }
 
     /// Synchronizes active soldier selection, read-only spectator text, local new-turn focus,
@@ -689,11 +692,14 @@ impl ILineEdit for GraphwarFunctionInput {
         let _probe = crate::time_probe::TimeProbe::new("src/graphwar_function_input.rs:519", false);
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_process();
-        let Some(root) = self.root_node() else {
+        let root = self.root_node();
+        #[cfg(not(feature = "player-build"))]
+        if root.is_none() {
             return;
-        };
-        let root = root.bind();
-        let backend = root.backend.borrow();
+        }
+        let root = root.unwrap();
+        let backend = root.bind().get_graphwar_backend();
+        let backend = backend.borrow();
         let Some(client) = backend.client.as_ref() else {
             return;
         };
@@ -723,12 +729,10 @@ impl ILineEdit for GraphwarFunctionInput {
             turn,
             &mut self.last_turn_number,
         );
-        finput::process_turn(self, human, text.as_deref());
+        finput::process_turn(self, human, text);
         if self.fx_button.is_some() {
-            let mode = client
-                .get_module::<GraphwarModeManager>()
-                .borrow()
-                .function_mode;
+            let modes = client.get_module::<GraphwarModeManager>();
+            let mode = modes.borrow().function_mode;
             self.sync_fx_button(mode, &root);
         }
     }
@@ -987,14 +991,14 @@ pub(crate) fn select_input_soldier(
     false
 }
 
-/// Preserve ongoing edits. An owned soldier with no formula resets the text.
+/// Leave drafts alone. When syncing, distinguish a missing formula from a stored empty one.
 fn turn_text(
     functions: &crate::graphwar_function_manager::GraphwarFunctionManager,
     active: Option<u32>,
     local: bool,
     waiting_turn: Option<u32>,
     last_turn: &mut Option<u32>,
-) -> Option<String> {
+) -> Option<Option<String>> {
     let sid = active?;
     if local {
         let number = waiting_turn?;
@@ -1003,19 +1007,23 @@ fn turn_text(
         }
         *last_turn = Some(number);
     }
-    Some(functions.get_function_text(sid).unwrap_or_default())
+    Some(functions.get_function_text(sid))
 }
 
-fn process_turn(host: &mut dyn FunctionInputHost, local: bool, target: Option<&str>) {
+fn process_turn(host: &mut dyn FunctionInputHost, local: bool, target: Option<Option<String>>) {
     let Some(text) = target else {
         if !local {
             host.set_editable(false);
         }
         return;
     };
-    if host.get_text() != text {
-        host.set_text(text);
-        host.queue_redraw();
+    match text {
+        None => host.set_text(""),
+        Some(text) if host.get_text() != text => {
+            host.set_text(&text);
+            host.queue_redraw();
+        }
+        Some(_) => {}
     }
     host.set_editable(false);
     if local {
@@ -1140,7 +1148,7 @@ impl FunctionInputCore {
             (ctx.game_state == 2).then_some(ctx.turn_number),
             &mut self.last_turn_number,
         );
-        process_turn(host, local, text.as_deref());
+        process_turn(host, local, text);
         let mode = ctx.modes.function_mode;
         if self.last_function_mode != Some(mode) {
             host.set_fx_button_icon_mode(mode);
