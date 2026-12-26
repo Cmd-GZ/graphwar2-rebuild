@@ -812,28 +812,17 @@ def verify_live_source_reality(
             raise GapAuditError(f"SG-03: invalid Linux signal path: {exc}") from exc
 
     if "SG-04" in reg_by_id:
-        st04 = reg_by_id["SG-04"]["status"]
-        rn_txt = (src_dir / "graphwar_root_node.rs").read_text(encoding="utf-8")
-        cr_txt = (src_dir / "graphwar_crash_reporter.rs").read_text(encoding="utf-8")
-        no_call = "send_pending_report(" not in rn_txt
-        no_prod_impl = (
-            re.search(r"\bimpl\s+ReportHost\s+for\b", cr_txt) is None
-            and re.search(r"\bimpl\s+ReportWorker\s+for\b", cr_txt) is None
-        )
-        if st04 == "open-src-fix":
-            require(
-                no_call,
-                "SG-04: src/graphwar_root_node.rs now calls send_pending_report -- update v3_source_gaps.tsv!",
-            )
-            require(
-                no_prod_impl,
-                "SG-04: src/graphwar_crash_reporter.rs now defines concrete ReportHost/ReportWorker impl -- update v3_source_gaps.tsv!",
-            )
-        else:
-            require(
-                (not no_call) and (not no_prod_impl),
-                f"SG-04: status={st04} yet crash reporter production wiring is still unfixed (no_call={no_call}, no_prod_impl={no_prod_impl})",
-            )
+        import crash_source
+
+        row = reg_by_id["SG-04"]
+        require((row["status"], row["triage_cls"], row["triage_sub"], row["source_boundary_recovered"],
+                 row["behavior_aligned"], row["prod_callchain_wired"]) ==
+                ("open-src-fix", "implemented", "closure:recovered", "true", "partial", "true"),
+                "SG-04: retain the opt-in and thread lifetime differences")
+        try:
+            crash_source.verify(repo_root)
+        except (ValueError, OSError) as exc:
+            raise GapAuditError(f"SG-04: invalid startup report path: {exc}") from exc
 
     if "SG-05" in reg_by_id:
         row = reg_by_id["SG-05"]

@@ -47,7 +47,7 @@ python3 re/tools/function_coverage.py --stats
 
 Linux 全局表的 `implemented = 558` 由 426 条 F1、129 个 `entry:no-loc`、2 个 `entry:split-loc` 和 1 个 `closure:recovered`（`0x438220` 崩溃上报线程闭包；原 `0x438780`/`0x438830` 经 Campaign v2 Task B4 改判为 `na:std-mono/spec-std` 以避免与父方法双计）组成。后三类不进 F1，也不能与 Android 的源码组数相加。对照[关卡入口核算](06-verification.md#56-安卓源码组归属与关卡预览表)、[后续核对](06-verification.md#116-随机障碍与正态分布)、[未知起点审计 §227](06-verification.md#227-385-条未知起点的跨台账与边界实证审计task-b--task-c)与[Campaign v2 §228](06-verification.md#228-campaign-v2-全库审计调用图修复与-c-08-收口)。可用 `python3 re/tools/check_status.py` 从台账复核。
 
-〔观测〕[独立复核](06-verification.md#230-teamwork-独立审计与合入复核)从已排除的包装器追到普通按钮回调 `0x3a5660`。该 F1 入口在 `b3ac5997` 缺少本地通道关闭后的失败分支，合入时已修正。6,099 条样本的深查范围、盲测分母和 [v3 源码差异](../fixtures/v3_source_gaps.tsv) 另计。`SG-01` 的后端释放顺序已经修正，见[§231](06-verification.md#231-后端释放时的断开与停服)。`SG-02` 已补回[特效清理入口](06-verification.md#232-特效清理与回放倒带)。`SG-05` 已修正[本机服务端重启与关房](06-verification.md#233-本机服务端重启与关房)。`SG-03` 已接入 [Linux 回溯](06-verification.md#235-linux-诊断信号与回溯)，处理时机与原版有差异，`SG-04` 的崩溃上报尚未接入。两项均保留在差异表，另有三项受平台证据限制。`real-missing = 0` 仅说明按当前判据没有待补入口，不能排除已有实现中的行为缺口。
+〔观测〕[独立复核](06-verification.md#230-teamwork-独立审计与合入复核)从已排除的包装器追到普通按钮回调 `0x3a5660`。该 F1 入口在 `b3ac5997` 缺少本地通道关闭后的失败分支，合入时已修正。6,099 条样本的深查范围、盲测分母和 [v3 源码差异](../fixtures/v3_source_gaps.tsv) 另计。`SG-01` 的后端释放顺序已经修正，见[§231](06-verification.md#231-后端释放时的断开与停服)。`SG-02` 已补回[特效清理入口](06-verification.md#232-特效清理与回放倒带)。`SG-05` 已修正[本机服务端重启与关房](06-verification.md#233-本机服务端重启与关房)。`SG-03` 已接入 [Linux 回溯](06-verification.md#235-linux-诊断信号与回溯)，处理时机与原版有差异，`SG-04` 已接入[崩溃报告发送](06-verification.md#236-崩溃报告的启动与发送)，复原端默认保留本地记录，原版启动即尝试上报。两项均保留在差异表，另有三项受平台证据限制。`real-missing = 0` 仅说明按当前判据没有待补入口，不能排除已有实现中的行为缺口。
 
 #### 指认与调用证据
 

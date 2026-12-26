@@ -256,7 +256,6 @@ class TestV3SourceGapAudit(unittest.TestCase):
             fx, reg = copy_sandbox(Path(td))
             # Open-src-fix with all 3 source axes set to true must fail
             mutate_tsv_cell(reg, "gap_id", "SG-04", "behavior_aligned", "true")
-            mutate_tsv_cell(reg, "gap_id", "SG-04", "prod_callchain_wired", "true")
             with self.assertRaises(sga.GapAuditError):
                 sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
 
@@ -482,8 +481,13 @@ class TestV3SourceGapAudit(unittest.TestCase):
             ("SG-03", "src/lib.rs", "linux_signals::restore()", "other::restore()"),
             ("SG-03", "re/scaffold/linux_signals.rs", "[SIGUSR1, SIGUSR2]", "[SIGUSR2, SIGUSR1]"),
             ("SG-03", "re/scaffold/linux_signals.rs", "let bit = match signal", 'println!("signal"); let bit = match signal'),
-            ("SG-04", "src/graphwar_root_node.rs", "Os::singleton().get_name().to_string(),\n        );",
-             "Os::singleton().get_name().to_string(),\n        );\n        send_pending_report();"),
+            ("SG-04", "src/graphwar_root_node.rs", "self.crash_report_address,", "self.broker_address,"),
+            ("SG-04", "src/backtracer.rs", "pub fn install_panic_log_hook()", "pub fn install_panic_log_hook(x: u32)"),
+            ("SG-04", "src/graphwar_crash_reporter.rs", "impl ReportHost for", "/* impl ReportHost for */ impl Other for"),
+            ("SG-04", "src/graphwar_crash_reporter.rs", 'Ok("direct") if address.is_some()', 'Ok("direct")'),
+            ("SG-04", "src/graphwar_crash_reporter.rs", "_ => return,", "_ => (),"),
+            ("SG-04", "src/graphwar_crash_reporter.rs", "socket.write_all(", "socket.write("),
+            ("SG-04", "src/graphwar_crash_reporter.rs", "WORKERS.retire(handle)", "WORKERS.shutdown()"),
             ("SG-05", "src/graphwar_game_server.rs", 'self.cached_port = None;', '// self.cached_port = None;'),
             ("SG-05", "src/graphwar_server_connection_handler.rs", 'let local_addr = listener.local_addr()', 'let local_addr = bogus.local_addr()'),
             ("SG-05", "src/graphwar_backend.rs", 'println!(', 'eprintln!('),

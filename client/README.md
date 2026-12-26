@@ -73,7 +73,17 @@ Supported flags (each option may be specified at most once; invalid or duplicate
 - `--broadcast-port <PORT>` — UDP port for LAN room discovery (default `42968`)
 - `--broker-address <ADDR:PORT>` — custom room directory server address
 - `--logger-port <PORT>` — preferred HTTP debug logger port
-- `--crash-report-address <ADDR:PORT>` — parsed for CLI compatibility (automatic crash upload is not enabled)
+- `--crash-report-address <IP:PORT>` — crash report receiver, used only when uploads are enabled
+
+### Crash reports
+
+The client keeps panic messages in `user://crash_log.txt`. Uploads are off by default, even with an explicit receiver. Set `GW2_CRASH_REPORTS` only for a run in which you intend to send the previous log.
+
+- `direct` requires a valid `--crash-report-address`. A missing or invalid address keeps the file local.
+- `global` uses the explicit address if valid. Otherwise it looks up the game directory and sends to its IP on port 42972. An invalid address such as `off` can trigger this lookup.
+- Unset the variable to disable sending. Only the two exact lowercase values above enable it.
+
+The log can include local paths and panic text. The client sends the text over **plain TCP** on startup. A successful write clears the whole file without waiting for an acknowledgement, including anything appended during the upload. See the [startup checks](../re/docs/06-verification.md#236-崩溃报告的启动与发送).
 
 ---
 

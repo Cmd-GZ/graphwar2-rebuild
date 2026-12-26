@@ -1,5 +1,4 @@
-//! Background crash-report uploader that sends pending `user://crash_log.txt` files on startup
-//! and truncates the log file once transmission succeeds.
+//! Read pending crash reports on the main thread. Upload only when enabled.
 
 /// Godot virtual path where panic logs are persisted.
 pub const CRASH_LOG_PATH: &str = "user://crash_log.txt";
@@ -99,7 +98,73 @@ pub trait ReportHost {
     fn spawn(&mut self, job: impl FnOnce(&mut Self::Worker) + Send + 'static);
 }
 
+#[cfg(feature = "gdext-bindings")]
+impl ReportOutput for GraphwarCrashReporter {}
+
+#[cfg(feature = "gdext-bindings")]
+impl ReportWorker for GraphwarCrashReporter {
+    type Connection = std::net::TcpStream;
+
+    fn directory_text(&mut self, url: &str) -> Result<String, DirectoryError> {
+        reqwest::blocking::get(url)
+            .map_err(|_| DirectoryError::Get)?
+            .text()
+            .map_err(|_| DirectoryError::Text)
+    }
+
+    fn connect_timeout(
+        &mut self,
+        address: std::net::SocketAddr,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<Self::Connection> {
+        std::net::TcpStream::connect_timeout(&address, timeout)
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl ReportHost for GraphwarCrashReporter {
+    type File = godot::obj::Gd<godot::classes::FileAccess>;
+    type Worker = Self;
+
+    fn open(&mut self, path: &str, mode: i64) -> Option<Self::File> {
+        use godot::classes::{file_access::ModeFlags, FileAccess};
+        debug_assert_eq!(mode, FILE_ACCESS_READ);
+        FileAccess::open(path, ModeFlags::READ)
+    }
+
+    fn read_as_text(&mut self, file: &mut Self::File) -> String {
+        file.get_as_text().to_string()
+    }
+
+    fn close(&mut self, file: &mut Self::File) {
+        file.close();
+    }
+
+    fn globalize_path(&mut self, path: &str) -> String {
+        use godot::classes::ProjectSettings;
+        use godot::obj::Singleton;
+        ProjectSettings::singleton().globalize_path(path).to_string()
+    }
+
+    fn spawn(&mut self, job: impl FnOnce(&mut Self::Worker) + Send + 'static) {
+        let handle = std::thread::spawn(move || job(&mut Self));
+        // Retain the handle until the worker finishes or the extension unloads.
+        crate::_scaffold::bot_workers::WORKERS.retire(handle);
+    }
+}
+
 impl GraphwarCrashReporter {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn send_pending_report(address: Option<std::net::SocketAddr>) {
+        // Reports can contain personal paths and travel over plain TCP.
+        match std::env::var("GW2_CRASH_REPORTS").as_deref() {
+            Ok("direct") if address.is_some() => (),
+            Ok("global") => (),
+            _ => return,
+        }
+        Self::send_pending_report_with(&mut Self, address);
+    }
+
     /// Fetches [`GLOBAL_SERVER_URL`], parses the returned `SocketAddr`, and replaces its port with [`CRASH_REPORT_PORT`].
     pub fn resolve_default_address(worker: &mut impl ReportWorker) -> Option<std::net::SocketAddr> {
         use std::net::SocketAddr;
@@ -136,7 +201,8 @@ impl GraphwarCrashReporter {
     }
 
     /// Reads [`CRASH_LOG_PATH`] and, if non-whitespace content exists, spawns a worker thread to upload and clear it.
-    pub fn send_pending_report(host: &mut impl ReportHost, address: Option<std::net::SocketAddr>) {
+    #[inline]
+    pub fn send_pending_report_with(host: &mut impl ReportHost, address: Option<std::net::SocketAddr>) {
         use std::io::Write;
         let Some(mut file) = host.open(CRASH_LOG_PATH, FILE_ACCESS_READ) else {
             return;

@@ -658,13 +658,15 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 30.3 `graphwar_crash_reporter` —— 崩溃日志的上报端
 
-- 与 `backtracer` 配对：后者落盘、前者上报（`docs/` 其它篇的问题 b 的答案）。
+〔观测〕Linux 原版在 `ready` 安装 panic 钩子后检查上次留下的日志。读到非空白正文，才交给工作线程。线程优先用 `--crash-report-address`，缺失或无效时从目录查询 IP，改用 42972 端口。报告正文走明文 TCP，写完就尝试清空整份文件，不等应用层回执。日志可能含本地路径，发送期间新增的记录也可能一起被清空。
+
+复原端默认只记在本地。设置 `GW2_CRASH_REPORTS=direct` 时必须同时给出有效的显式地址。`global` 允许上面的目录回退，因此 `--crash-report-address=off` 在该模式下也可能导致外发。取消环境变量即可关闭。见[启动与发送的对照](06-verification.md#236-崩溃报告的启动与发送)。
 
 ### 30.4 `backtracer` —— panic 钩子 → 崩溃日志落盘
 
 〔观测〕每次主场景 `ready` 都取出旧钩子，再安装一个持有它的新钩子。复原端在主线程解析 `user://crash_log.txt` 和系统名，首次结果保存在两个 `OnceLock` 里。线程 panic 时，钩子只读写该本地文件。文件为空或读取失败才写版本和系统名。正文记录 UTC 时间、线程名和 `PanicHookInfo`。上限按 10,240 字节计算，截断保留完整 UTF-8 字符。写失败也调用旧钩子。
 
-复原端未接入自动上传或清空本地日志。主菜单的 `VersionLabel` 显示编译期版本，不受运行时项目设置覆盖。原版执行、旧断言更正及复跑见[日志核验](06-verification.md#83-崩溃日志与编译期版本)。
+主菜单的 `VersionLabel` 显示编译期版本，不受运行时项目设置覆盖。原版执行、旧断言更正及复跑见[日志核验](06-verification.md#83-崩溃日志与编译期版本)。
 
 ### 30.5 `graphwar_event_queue` 的主队列与暂存区
 

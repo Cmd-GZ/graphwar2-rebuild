@@ -1653,7 +1653,7 @@ cargo test --offline --test graphwar_video_writer --test media_capture_truth
 
 - 〔观测〕`0x43822f` 检查显式地址，有值时原样使用。缺少时才调用 `0x4c6520` 请求目录。`0x4c6759..0x4c6764` 去首尾空白并解析完整 SocketAddr。单独 IP、域名、非法端口都失败。`0x4c6825..0x4c6880` 只保留 IP，将端口设为 42972。目录返回 `[fe80::c%3]:9191` 时结果为 `[fe80::c]:42972`。显式 IPv6 地址保留作用域和端口。
 - 〔观测〕`0x438380..0x43838a` 设置连接超时 10 秒。`0x4384b9` 把原文交给 write_all。只有成功才在 `0x438628` 调用 `0x4c5e60`，写入零字节清空。Linux 模拟 EACCES 时，错误按 Debug 格式显示。清空失败消息的首个占位符来自 `0x4c5e9b` 读到的路径。时间只在日志前缀中。旧版推断的两次时间、裸 IP 自动补端口和独立环境变量优先级均已移除。
-- 〔未知〕真实服务端对上传的处理、实际线程调度、其他系统本地化的系统错误正文。复原端在注入的 I/O 上执行流程，未启用自动上报。
+- 〔未知〕真实服务端对上传的处理、实际线程调度、其他系统本地化的系统错误正文。本节复跑注入的 I/O。生产路径和默认值差异见[§236](#236-崩溃报告的启动与发送)。
 
 ### 60.3. 入口核算与复核
 
@@ -2348,7 +2348,7 @@ cargo test --offline --test panic_hook_truth --test crash_report_truth
 
 〔逐位〕[文件夹具](../fixtures/panic_hook_truth.jsonl)用 `padding` 表示连续的 ASCII `X` 字节。比较调用顺序和每次送给写入函数的最终文本，2.0.57 唯一替换为自身版本号。Linux `0x4b911e` 和 Android `0x4bf160` 检查旧文本长度。旧测试漏掉了非空分支。只有读取失败或长度为零才追加版本行，空白也算非空。10,239 字节旧文件能再写一个 ASCII 字节，已有 10,240 字节时跳过写入。四字节字符能容纳 0、1、2、3 个字节时全部舍弃，能容纳 4 个时整个保留。无论写入失败还是超限都转交旧钩子。
 
-〔观测〕重复安装仍查询路径和 OS，保留首次结果。第二个钩子调用第一个，两个写入完成才到原来的钩子。Rust 回归在子进程里实装，触发命名线程、匿名线程和不可写路径。复原端把 Godot 路径及 OS 查询放在调用点，工作线程不访问 Godot。仅启用本地落盘。发送器仍由显式测试宿主驱动，见[报告发送](#60-启动参数与崩溃报告)。
+〔观测〕重复安装仍查询路径和 OS，保留首次结果。第二个钩子调用第一个，两个写入完成才到原来的钩子。Rust 回归在子进程里实装，触发命名线程、匿名线程和不可写路径。复原端在主线程的无参安装方法中查询 Godot 路径和系统名，工作线程不访问 Godot。钩子本身只写本地日志。后续启动时的发送条件见[§236](#236-崩溃报告的启动与发送)。
 
 〔逐位〕另对四版 Mac 双架构和两份 ELF 直接执行 `graphwar_version_get_full_version`。各自得到对应包版本，长度 6、容量 8。2.0.53、54 只参与版本核验。Linux 在 `0x3a4723..0x3a47f9` 用相同的三段字面量构造 `VersionLabel` 文本，截获 `set_text` 输入为 `2.0.60`。复原端 `client/tools/server_lifetime_check.gd` 在进树前临时覆盖项目版本，确认标签不变。〔推断〕内联段出自同一自由函数，原始字符串拼接语法未知。
 
@@ -6797,7 +6797,7 @@ python3 re/tools/check_status.py
 4. **新暴露的 5 处真实 `src/*.rs` 缺口与台账勘误（保留诚实记录，不越界修改 `src/`）**：
    - **`0x4eb2c0`（`EffectDrawer::clear_state`，`逐位`，D1/D2）**：Linux 2.0.60 独立 388 B 方法，由 `GraphwarPlane::clear_state`（`0x4bdf71`）调用；v2 时 `src/graphwar_plane.rs:706` 内联重建 `runtime.groups`，`src/effect_drawer.rs` 尚缺独立 `EffectDrawer::clear_state(&mut self)` 方法边界，且 `re/fixtures/cross_platform_helpers.tsv:36` 将其误标为 `historical-standalone`（后续修正见 §232）。
    - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）。v2 交付时缺少这一入口，后续接线和时序差异见 [§235](#235-linux-诊断信号与回溯)。
-   - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：`src/graphwar_crash_reporter.rs` 已存在对应实现，但生产启动/退出路径尚未完成接线。
+   - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：v3 交付时 `src/graphwar_crash_reporter.rs` 仅接入测试宿主，生产启动路径见[§236](#236-崩溃报告的启动与发送)。
    - **`0x438830`（`GraphwarGameServer::start::{closure#0}`，`观测`，B4）**：地址本身为 `std::sys::backtrace::__rust_begin_short_backtrace` 跳板（已改判 `na:std-mono/spec-std` 避免与 `GraphwarGameServer::start` 双计），但比对暴露 `src/graphwar_game_server.rs` 线程启动闭包存在行为细节差异待后续对齐。
    - **`0x3b7dd0`（`core::ptr::drop_in_place<RcInner<RefCell<GraphwarBackend>>>` 内联 `GraphwarBackend::drop`，`观测`，C4–C8 分母外；同见在分母 `L6-media` `0x525f60` `Rc::drop_slow`）**：本身属于编译器 drop glue（`is_new_game_helper=false`），但内联了原版 `<GraphwarBackend as Drop>::drop`：`0x3b7de9` 判 `client` 非空后经 GOT `0x9ba958` 调 `0x516370`（`GraphwarGameClient::disconnect`），`0x3b7e00` 判 `server` 非空（niche `!= 4`）后直调 `0x44f750`（`GraphwarGameServer::stop`），随后按声明序析构 9 字段（`function_text → room_name → server → client → replay → lan_broadcaster → broker → player_config → subscriptions`），LSDA `0x96540` 令 `disconnect`/`stop` 异常均落 `0x3b7ff6` 清理全部 9 字段并 `_Unwind_Resume`（`0x94b340`），清理期二次 panic 走 `0x9254ab` 中止；Android 2.0.60（`0x3ad7f4`）、macOS x86_64（`0x117a00`/`0x83740`）、macOS arm64（`0x15bc88`/`0x345c8`）与 Windows x64 2.0.60（RVA `0x1da1a0`/`0x141f10` → `0x1305b0`/`0x170070`）五端一致。v2 复核时仅开发构建有清理诊断表的 `Drop`，双配置均遗漏这两次调用。修复与复跑见 §231。
 
@@ -6832,7 +6832,7 @@ python3 -O re/tools/check_status.py
 - **A1/A2/A4**：[check_evidence_ledgers.py](../tools/check_evidence_ledgers.py) 与 [check_evidence_ledgers_v3.py](../tools/check_evidence_ledgers_v3.py) 新增全表 `src_gap` 防漏闸、有界 `--check-docs` 同步与全局跨表 `seen_off` 修复，证实 v2 分母外原始 `1,557` 行 = 去重唯一 **`1,545`** 个缺失 `.text` FDE（`F ∩ H` 12 条重叠 0 冲突、5 条 H 弱 `preclass` 由 F 升格，去重有效 `223 resolved + 1,322 preclass`，见 [v3_task_a2_offdenom_overlap.tsv](../fixtures/v3_task_a2_offdenom_overlap.tsv)），并补证 Windows 2.0.60 PE `0x1da1a0`/`0x141f10` 令 `0x3b7dd0` 五端全达 `观测`。可复用扫描器 [v3_cross_ledger_scan.py](../tools/v3_cross_ledger_scan.py) 在基线检出 155 条 `candidate-only`（含阳性对照 `0x43c3c0`）；合入 `L6-v3-*` 后 137 条已传播，[v3_task_a4_unpropagated.tsv](../fixtures/v3_task_a4_unpropagated.tsv) 余 18 条 `candidate-only`（仍内置 `0x43c3c0` 实时阳性对照）。
 - **A3（970 条反向审计与 `L6-v3-a3-errata`）**：[v3_task_a3_970_audit.tsv](../fixtures/v3_task_a3_970_audit.tsv) / [v3_task_a_audit.py](../tools/v3_task_a_audit.py) 检出 106 项缺陷（`34` critical `defect_wrong_symbol`、`10` `defect_overclaim_icf_or_vtable`、`15` `defect_formatting_or_sub`、`47` `defect_certainty_label`，并修复 `CONFLICTS.md:18` `0x52da20` 漂移）。保留冻结 v2 台账不变，由 [global_triage_v3.py](../tools/global_triage_v3.py) 通过 **`L6-v3-a3-errata`（34 条）**直接纠正全部 34 条二进制证伪项：`.dynsym #134` `0x4dc6d0`（`__cxa_thread_atexit_impl`）、颠倒回调 `0x436010`/`0x436020`、`0x537da0` `Cursor::read_line`、14 条 ZST `std::io::Empty`、2 条 `Cursor::is_read_vectored`、`0x9302a0` `libm::sqrtf`、`0x930b20`/`0x9492c0` `libc++abi`、`0x94b530`/`0x94b540` `libunwind::_Unwind_{SetGR,GetIP}`、3 条 `UnwindCursor` 虚表串读（`0x94bb60`/`0x94be40`/`0x94be50`）与 6 条 `reqwest/src/connect.rs` 虚表项。
 - **B1（`0x43c3c0` → `L6-v3-b1`，`real-missing: 3 → 2`）**：[v3_task_b1_43c3c0.tsv](../fixtures/v3_task_b1_43c3c0.tsv) / `v3_task_b1_43c3c0.py` 实证 `0x43c3c0`（175 B / 55 指令）为 `drop_in_place<std::io::error::Error>`（`na:other/drop-glue`，与 `0x45f160`/`0x4da5d0` `160/175 B` 同体、14/14 Linux 引用、0 游戏 ICF），启发式 `real-missing` 清零。
-- **B2–B6 源码修复蓝图**：[v3_gap_b2_effect_drawer.tsv](../fixtures/v3_gap_b2_effect_drawer.tsv)（`0x4eb2c0`，证实 `cross_platform_helpers.tsv:36` 为全表唯一误标）、[v3_gap_b3_signal_handler.tsv](../fixtures/v3_gap_b3_signal_handler.tsv)（`0x4b9490` Linux-only `SIGUSR1`/`SIGUSR2`）、[v3_gap_b4_crash_reporter.tsv](../fixtures/v3_gap_b4_crash_reporter.tsv)（`0x438220` 生产接线 + 检出 `Cargo.toml:45` Windows `native-tls` vs 五端 `rustls`）、[v3_gap_b5_game_server.tsv](../fixtures/v3_gap_b5_game_server.tsv)（`0x438830`/`0x4500c0`，新发现 `B5-04..B5-06` 三处差异含 `start` 遗漏清零 `cached_port`）与 [v3_gap_b6_backend_drop.tsv](../fixtures/v3_gap_b6_backend_drop.tsv)（`0x3b7dd0` 五端 `Drop` 与 LSDA 路径，0 `Drop` 于 client/server）。
+- **B2–B6 源码修复蓝图**：[v3_gap_b2_effect_drawer.tsv](../fixtures/v3_gap_b2_effect_drawer.tsv)（`0x4eb2c0`，证实 `cross_platform_helpers.tsv:36` 为全表唯一误标）、[v3_gap_b3_signal_handler.tsv](../fixtures/v3_gap_b3_signal_handler.tsv)（`0x4b9490` Linux-only `SIGUSR1`/`SIGUSR2`）、[v3_gap_b4_crash_reporter.tsv](../fixtures/v3_gap_b4_crash_reporter.tsv)（`0x438220` 的启动条件及五份原件中的 `rustls` 字符串，单凭字符串无法确定目录查询实际使用的 TLS 后端）、[v3_gap_b5_game_server.tsv](../fixtures/v3_gap_b5_game_server.tsv)（`0x438830`/`0x4500c0`，新发现 `B5-04..B5-06` 三处差异含 `start` 遗漏清零 `cached_port`）与 [v3_gap_b6_backend_drop.tsv](../fixtures/v3_gap_b6_backend_drop.tsv)（`0x3b7dd0` 五端 `Drop` 与 LSDA 路径，0 `Drop` 于 client/server）。
 
 ### 229.2 Task C / D / E / F：1,739 条 `unknown` 与分母外 `H_rest` 审计（0 新增漏检游戏方法）
 
@@ -7083,4 +7083,29 @@ cargo test --offline -p gw2-rebuild linux_signals::tests
 # 在仅启用 lo 的独立网络中，分别传入已经导入的两个客户端目录
 "$P" re/tools/signal_scene.py --check --client "$DEBUG_CLIENT"
 "$P" re/tools/signal_scene.py --check --client "$PLAYER_CLIENT"
+```
+
+## 236. 崩溃报告的启动与发送
+
+〔观测〕Linux 2.0.60 的 `GraphwarRootNode::ready` 在 `0x3a2e4f` 调 `0x4b8bd0` 安装 panic 钩子，在 `0x3a2e7e` 调 `0x4c5fa0` 检查旧报告，之后才写就绪日志。地址实参取自根节点 `+0x1600` 的 32 字节，`+0x15e0` 单独存放 Broker 地址。[B4](../fixtures/v3_gap_b4_crash_reporter.tsv)列出五份原件的对应入口。以下执行结论限 Linux。
+
+〔观测〕[19 组原指令执行](../fixtures/crash_startup_truth.jsonl)把 `init` 产生的两份地址带入另一台模拟器的 `ready`，经原版安装器、发送器、线程创建路径和虚表跳板到 `0x438220`。文件接口、时钟、网络和系统线程用桩。测试指定在就绪日志后运行工作线程，原版只分离线程，不保证这个先后顺序。交换地址或截短交给线程的正文时，两项负控各在相应交界处失败。
+
+〔逐位〕合成正文 20 字节。短写 3 字节后收到 `EINTR`，再写 1 和 16 字节，拼接结果与原文一致。另两例在读取后让原版钩子把文件追加至 131 字节。写完旧的 20 字节后，`0x438628` 调 `0x4c5e60` 清空全部 131 字节。写 3 字节后遇到 `EACCES` 则保留 131 字节。〔推断〕真实并发追加可能丢失，部分写出后再启动也可能重发。
+
+〔观测〕[回环对照](../tools/crash_startup_scene.py)使用各自全新的用户目录、合成日志和临时端口。调试版及玩家版分别与原版对照 9 例，比较接收字节、文件残余和发送日志（略去时间并替换端口）。缺文件、空文件和全空白均不发送。IPv4、IPv6 下划线别名与全局模式的显式地址均发到指定接收端。实际 `FileAccess` 样本去掉开头的 UTF-8 BOM，保留 CRLF，在首个 NUL 处截断。连接遭拒保留原文件。接收端没有回复，成功写入后仍清空文件。
+
+〔观测〕另 4 项控制检查复原端的开关。未设置 `GW2_CRASH_REPORTS` 或值为 `yes` 时，两边都指定回环地址，只有原版发送。复原端 `direct` 对缺失地址和无效的 `off` 均不发送。`global` 允许原版的回退流程，显式地址无效时也可能查询目录。只有地址查询走 HTTPS，正文经明文 TCP 写出。10 秒是连接超时。复原端保留线程句柄以便扩展卸载时回收。[SG-04](../fixtures/v3_source_gaps.tsv)保留为行为部分一致。
+
+〔未知〕未向外部服务发送任何报告。目录响应、真实服务端处理、非 Linux 的运行时结果、线程调度和并发卸载仍待验证。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O re/tools/v3_gap_b4_crash_reporter.py --check
+"$P" -O re/tools/crash_startup_oracle.py --check
+"$P" -O re/tools/test_crash_startup.py
+cargo test --offline --test crash_report_truth --test panic_hook_truth
+# 只在启用 lo 的独立网络命名空间中，传入已导入的两个客户端目录
+"$P" re/tools/crash_startup_scene.py --check --client "$DEBUG_CLIENT"
+"$P" re/tools/crash_startup_scene.py --check --client "$PLAYER_CLIENT"
 ```

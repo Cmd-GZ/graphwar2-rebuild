@@ -85,10 +85,10 @@ fn process_local_hook_chains_and_preserves_first_path() {
     panic::set_hook(Box::new(move |info| {
         let _ = tx.send((info.to_string(), fs::read_to_string(&read).ok()));
     }));
-    Backtracer::install_panic_log_hook(path.to_string_lossy().into_owned(), "first".into());
+    Backtracer::install_panic_log_hook_with(path.to_string_lossy().into_owned(), "first".into());
     let a = thread::Builder::new().name("命名".into()).spawn(|| panic!("one")).unwrap().join();
 
-    Backtracer::install_panic_log_hook(ignored.to_string_lossy().into_owned(), "second".into());
+    Backtracer::install_panic_log_hook_with(ignored.to_string_lossy().into_owned(), "second".into());
     let b = thread::spawn(|| panic::panic_any(String::from("two"))).join();
     let last = fs::read_to_string(&path);
     // An unreadable/unwritable target must still reach the old hook.

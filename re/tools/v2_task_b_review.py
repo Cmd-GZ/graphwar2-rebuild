@@ -996,7 +996,7 @@ def verify_b3_537c80(elf: LinuxElf, xp: CrossPlatformWitnesses, expected_vt_sz: 
     }
 
 
-def verify_b4_438220(elf: LinuxElf, xp: CrossPlatformWitnesses, check_src_gap: bool = True) -> dict[str, str]:
+def verify_b4_438220(elf: LinuxElf, xp: CrossPlatformWitnesses, alter=None) -> dict[str, str]:
     va = 0x438220
     sz, _, sha16 = elf.fde_bytes(va)
     check(sz == 0x523, f"B4 0x438220 size {sz:#x} != 0x523")
@@ -1019,17 +1019,13 @@ def verify_b4_438220(elf: LinuxElf, xp: CrossPlatformWitnesses, check_src_gap: b
     check(xp.mac_x64.demangle_all(0x28BA0) == [sym], "B4 macOS x86_64 0x28ba0 mismatch")
     check(xp.mac_arm.demangle_all(0x142EE8) == [sym], "B4 macOS arm64 0x142ee8 mismatch")
 
-    # Source parity audit across all src/*.rs (including graphwar_crash_reporter.rs & graphwar_root_node.rs)
-    all_src = "\n".join(p.read_text(encoding="utf-8") for p in sorted((REPO_ROOT / "src").glob("*.rs")))
-    rn_src = (REPO_ROOT / "src" / "graphwar_root_node.rs").read_text(encoding="utf-8")
-    has_concrete_host = bool(re.search(r"\bimpl\b[^\{]*\bReportHost\s+for\b", all_src))
-    has_concrete_worker = bool(re.search(r"\bimpl\b[^\{]*\bReportWorker\s+for\b", all_src))
-    root_calls_reporter = "send_pending_report" in rn_src
-    if check_src_gap:
-        check(not has_concrete_host and not has_concrete_worker, "B4 expected no concrete impl ReportHost/ReportWorker in src/*.rs")
-        check(not root_calls_reporter, "B4 expected src/graphwar_root_node.rs not to call send_pending_report")
-    else:
-        check(has_concrete_host and root_calls_reporter, "negative test: falsely asserted live wiring")
+    # Keep v2's finding in the historical row. Verify the current upload
+    # path independently, including its explicit consent and address checks.
+    import crash_source
+    try:
+        crash_source.verify(REPO_ROOT, alter)
+    except ValueError as exc:
+        raise VerificationError(str(exc)) from exc
 
     return {
         "task_id": "B4",
@@ -1227,8 +1223,9 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, xp: CrossPlatf
     # Neg 7: Claiming B3 0x52fb80 ArcInner size is 0xc0 (sibling Response oneshot) instead of 0x48 must fail
     expect_fail(lambda: verify_b3_52fb80(elf, xp, expected_arc_sz=0xC0), "B3 0x52fb80 wrong ArcInner size")
 
-    # Neg 8: Falsely claiming B4 0x438220 has live concrete wiring or regressing SG-05 must fail
-    expect_fail(lambda: verify_b4_438220(elf, xp, check_src_gap=False), "B4 0x438220 false live-wiring claim")
+    # Neg 8: Broken consent checks and shutdown regressions must fail.
+    unguarded = ("graphwar_crash_reporter", 'Ok("direct") if address.is_some()', 'Ok("direct")')
+    expect_fail(lambda: verify_b4_438220(elf, xp, unguarded), "B4 0x438220 missing address guard")
     server = (REPO_ROOT / "src/graphwar_game_server.rs").read_text(encoding="utf-8")
     broken = server.replace('println!("[{}] src/graphwar_game_server.rs:336', 'eprintln!("[{}] src/graphwar_game_server.rs:336')
     check(broken != server, "B4 missing shutdown control")

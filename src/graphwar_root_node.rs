@@ -2284,7 +2284,6 @@ pub struct GraphwarRootNode {
     broker_address: Option<std::net::SocketAddr>,
 
     /// Optional crash report collector endpoint parsed from CLI options.
-    #[allow(dead_code)]
     crash_report_address: Option<std::net::SocketAddr>,
 
     /// Optional local server listen port requested via `--server-port`.
@@ -2917,11 +2916,9 @@ impl INode for GraphwarRootNode {
     fn ready(&mut self) {
         #[cfg(target_os = "linux")]
         crate::_scaffold::linux_signals::install();
-        crate::backtracer::Backtracer::install_panic_log_hook(
-            ProjectSettings::singleton()
-                .globalize_path(crate::backtracer::USER_LOG_PATH)
-                .to_string(),
-            Os::singleton().get_name().to_string(),
+        crate::backtracer::Backtracer::install_panic_log_hook();
+        crate::graphwar_crash_reporter::GraphwarCrashReporter::send_pending_report(
+            self.crash_report_address,
         );
         self.logger.borrow_mut().log(format!(
             "[{}] src/graphwar_root_node.rs:1302 - Root node ready",

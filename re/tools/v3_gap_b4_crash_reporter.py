@@ -77,9 +77,9 @@ HEADER = [
 VALID_KINDS = frozenset({"call_chain", "platform_cfg"})
 VALID_SRC_STATUS = frozenset({
     "identical",
-    "missing-prod-impl",
-    "unwired-call-site",
-    "minor-diff",
+    "wired",
+    "wired-opt-in",
+    "worker-lifetime-diff",
     "platform-cfg-only",
 })
 VALID_GRADES = frozenset({"逐位", "观测", "推断", "未知"})
@@ -544,8 +544,8 @@ def verify_linux_chain(
 
 
 def verify_cross_platform(ref: Path) -> None:
-    """Verify binary identities, symbols, call chains, and #[cfg] parity across all 5 platforms."""
-    # Check SHA-256 + rustls/SIGUSR across all 5 shipping binaries
+    """Verify identities, symbols and selected startup sites in five binaries."""
+    # String markers alone do not establish a TLS backend or feature set.
     for key, relp in BIN_RELPATHS.items():
         p = ref / relp
         check(p.is_file(), f"missing reference binary {p}")
@@ -673,14 +673,15 @@ def verify_cross_platform(ref: Path) -> None:
         check(tok in d_wn_wk, f"Windows worker 0x180185ab0 missing {tok}")
 
 
-def verify_source_gaps(
-    *,
-    expect_no_concrete_impls: bool = True,
-    expect_unwired_ready: bool = True,
-) -> None:
-    """Verify exact current src/ state & gaps against original 2.0.60 behavior."""
+def verify_source_gaps(alter=None) -> None:
+    """Check the opt-in, original call order and concrete I/O path."""
+    import crash_source
+
+    try:
+        crash_source.verify(REPO_ROOT, alter)
+    except ValueError as exc:
+        raise VerificationError(f"source: {exc}") from exc
     cr_src = (REPO_ROOT / "src/graphwar_crash_reporter.rs").read_text(encoding="utf-8")
-    rn_src = (REPO_ROOT / "src/graphwar_root_node.rs").read_text(encoding="utf-8")
     bt_src = (REPO_ROOT / "src/backtracer.rs").read_text(encoding="utf-8")
     cargo_toml = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
 
@@ -701,40 +702,9 @@ def verify_source_gaps(
     ):
         check(needle in cr_src, f"src/graphwar_crash_reporter.rs missing expected marker: {needle}")
 
-    # 2. Concrete prod ReportHost / ReportWorker impl gap across ALL src/*.rs
-    concrete_host = []
-    concrete_worker = []
-    for rs in sorted((REPO_ROOT / "src").glob("*.rs")):
-        txt = rs.read_text(encoding="utf-8")
-        if re.search(r"(?m)^\s*impl\b[^;{]*\bReportHost\b[^;{]*\bfor\b", txt):
-            concrete_host.append(rs.name)
-        if re.search(r"(?m)^\s*impl\b[^;{]*\bReportWorker\b[^;{]*\bfor\b", txt):
-            concrete_worker.append(rs.name)
-    if expect_no_concrete_impls:
-        check(
-            not concrete_host and not concrete_worker,
-            f"unexpected concrete ReportHost/ReportWorker impls found: host={concrete_host}, worker={concrete_worker}",
-        )
-    else:
-        check(bool(concrete_host) and bool(concrete_worker), "expected concrete ReportHost/ReportWorker impls")
-
-    # 3. GraphwarRootNode::ready call-site & dead crash_report_address gap
-    has_send_call = "send_pending_report" in rn_src
-    has_dead_attr = "#[allow(dead_code)]\n    crash_report_address: Option<std::net::SocketAddr>," in rn_src
-    if expect_unwired_ready:
-        check(not has_send_call, "src/graphwar_root_node.rs unexpectedly calls send_pending_report")
-        check(has_dead_attr, "src/graphwar_root_node.rs missing #[allow(dead_code)] on crash_report_address")
-    else:
-        check(has_send_call and not has_dead_attr, "expected live send_pending_report wiring in root_node")
-
-    # 4. Backtracer signature difference (2-arg vs original 0-arg) & wired call in ready
-    check("pub fn install_panic_log_hook(path: String, os_name: String)" in bt_src,
-          "src/backtracer.rs expected 2-arg install_panic_log_hook signature")
-    check("crate::backtracer::Backtracer::install_panic_log_hook(" in rn_src,
-          "src/graphwar_root_node.rs missing Backtracer::install_panic_log_hook call")
     check("pub const PANIC_LOG_CAP: usize = 10240;" in bt_src, "src/backtracer.rs PANIC_LOG_CAP != 10240")
 
-    # 5. Cargo.toml TLS backend note (Windows uses native-tls vs shipping rustls)
+    # The rebuild selects different TLS backends in the manifest.
     check('features = ["blocking", "charset", "native-tls"]' in cargo_toml,
           "Cargo.toml Windows native-tls marker changed")
     check('features = ["blocking", "charset", "rustls-tls"]' in cargo_toml,
@@ -753,63 +723,63 @@ def build_rows(meta: dict[int, tuple[int, str]]) -> list[dict[str, str]]:
             "<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::init",
             "0x12a300", "0x16c244", "0x399dd0", "0x1801c2b40",
             "identical", "观测",
-            "Parses --crash-report-address / --crash_report_address via clap; on SocketAddr parse failure prints '[<Utc::now()>] src/graphwar_root_node.rs:1234 - Failed to parse --crash_report_address: {val}.\\n' to stdout (0x906630 _print); stores 32B Option<SocketAddr> at [self+0x1600..0x1620]. Matches src/graphwar_root_node.rs:2901,3146-3190.",
+            "Parses --crash-report-address / --crash_report_address via clap; on SocketAddr parse failure prints '[<Utc::now()>] src/graphwar_root_node.rs:1234 - Failed to parse --crash_report_address: {val}.\\n' to stdout (0x906630 _print); stores 32B Option<SocketAddr> at [self+0x1600..0x1620]. Checked in Args::startup_from and GraphwarRootNode::init.",
         ),
         (
             "B4-02", "call_chain", *m(0x3A2E10),
             "startup-entry-caller",
             "<graphwarrust::graphwar_root_node::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready",
             "0x12b240", "0x16cde4", "0x39a6f0", "0x1801c3690",
-            "unwired-call-site", "观测",
-            "Sole caller of Backtracer::install_panic_log_hook (@0x3a2e4f) and GraphwarCrashReporter::send_pending_report (@0x3a2e7e, copying 32B [r12+0x1600..0x1620]) immediately BEFORE logging 'Root node ready' (@0x3a2e83). Zero crash-reporter calls on exit/Drop (INode defines only init/ready/process). GAP: src/graphwar_root_node.rs::ready never calls send_pending_report and marks self.crash_report_address #[allow(dead_code)].",
+            "wired-opt-in", "观测",
+            "Sole caller of Backtracer::install_panic_log_hook (@0x3a2e4f) and GraphwarCrashReporter::send_pending_report (@0x3a2e7e, copying 32B [r12+0x1600..0x1620]) immediately BEFORE logging 'Root node ready' (@0x3a2e83). The v3 baseline omitted the sender. The rebuilt ready now passes self.crash_report_address. The sender checks GW2_CRASH_REPORTS before opening a file.",
         ),
         (
             "B4-03", "call_chain", *m(0x4B8BD0),
             "panic-hook-installer",
             "<graphwarrust::backtracer::Backtracer>::install_panic_log_hook",
             "0x4ba80", "0xed6bc", "0x4becec", "0x18016e530",
-            "minor-diff", "观测",
-            "0-arg method across all 5 binaries: resolves ProjectSettings::globalize_path('user://crash_log.txt') and Os::get_name() internally into OnceLock statics, installs panic closure 0x4b8fe0 (10240B cap, version header only when empty, chains previous hook). src/backtracer.rs matches behavior and is wired in ready(), but takes explicit (path, os_name) args computed at ready() call site.",
+            "wired", "观测",
+            "0-arg method across all 5 binaries: resolves ProjectSettings::globalize_path('user://crash_log.txt') and Os::get_name() internally into OnceLock statics, installs panic closure 0x4b8fe0 (10240B cap, version header only when empty, chains previous hook). The rebuilt hook installer now takes no arguments and performs both Godot queries.",
         ),
         (
             "B4-04", "call_chain", *m(0x4C5FA0),
             "main-thread-report-reader-and-spawner",
             "<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::send_pending_report",
             "0x34720", "0x14afe8", "0x4ca444", "0x180175690",
-            "missing-prod-impl", "观测",
-            "Stateless associated fn (no GraphwarCrashReporter::new in any binary). Opens 'user://crash_log.txt' (len 0x14, mode 1=READ), reads get_as_text(), closes file BEFORE trim().is_empty(), globalizes path, moves 0x50B capture (text:String +0x00, path:String +0x18, address:Option<SocketAddr> +0x30) into std::thread::spawn (0x439850; expect 'failed to spawn thread'), drops JoinHandle immediately. GAP: 0 concrete impl ReportHost in src/.",
+            "wired-opt-in", "观测",
+            "Stateless associated fn (no GraphwarCrashReporter::new in any binary). Opens 'user://crash_log.txt' (len 0x14, mode 1=READ), reads get_as_text(), closes file BEFORE trim().is_empty(), globalizes path, moves 0x50B capture (text:String +0x00, path:String +0x18, address:Option<SocketAddr> +0x30) into std::thread::spawn (0x439850; expect 'failed to spawn thread'), drops JoinHandle immediately. Rebuilt ReportHost opens FileAccess after opt-in and retains a handle until worker completion or extension shutdown.",
         ),
         (
             "B4-05", "call_chain", *m(0x439850),
             "thread-spawn-unchecked",
             "std::thread::lifecycle::spawn_unchecked::<<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::send_pending_report::{closure#0}, ()>",
             "0x2ac70", "0x14493c", "0x4902f4", "0x180060cf0",
-            "missing-prod-impl", "观测",
-            "Sole caller 0x4c5fa0@0x4c61ef. Allocates 0x78B spawn_unchecked::{closure#1} box (0x28B thread/packet header + 0x50B user capture) paired with vtable 0x955990 (drop=0x43c1e0, sz=0x78, align=8, call_once=0x43ae20; Windows vt 0x1814ce200 sz=0x78). GAP: no production std::thread::spawn in src/graphwar_crash_reporter.rs.",
+            "worker-lifetime-diff", "观测",
+            "Sole caller 0x4c5fa0@0x4c61ef. Allocates 0x78B spawn_unchecked::{closure#1} box (0x28B thread/packet header + 0x50B user capture) paired with vtable 0x955990 (drop=0x43c1e0, sz=0x78, align=8, call_once=0x43ae20; Windows vt 0x1814ce200 sz=0x78). Rebuilt ReportHost spawns a real thread and keeps its handle for safe unloading.",
         ),
         (
             "B4-06", "call_chain", *m(0x43AE20),
             "thread-entry-vtable-shim",
             "<std::thread::lifecycle::spawn_unchecked<<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::send_pending_report::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}",
             "0x2f8e0", "0x147d1c", "0x490fe4", "0x180061e90",
-            "missing-prod-impl", "观测",
-            "Invoked via vtable 0x955990[+0x18]; calls 5-way ICF 0x438750 (GOT 0x9bb920) then sole caller of 0x438220 via GOT 0x9bb918 (@0x43af5b). Unwind drop glue calls 0x43ba50 (0x50B user capture). Generated automatically by rustc once concrete std::thread::spawn is wired.",
+            "wired", "观测",
+            "Invoked via vtable 0x955990[+0x18]; calls 5-way ICF 0x438750 (GOT 0x9bb920) then sole caller of 0x438220 via GOT 0x9bb918 (@0x43af5b). Unwind drop glue calls 0x43ba50 (0x50B user capture). The concrete spawn site is wired. Compiler-generated shim layout remains unverified.",
         ),
         (
             "B4-07", "call_chain", *m(0x438220),
             "inlined-worker-closure",
             "std::sys::backtrace::__rust_begin_short_backtrace::<<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::send_pending_report::{closure#0}, ()>",
             "0x28ba0", "0x142ee8", "0x48e964", "0x180185ab0",
-            "missing-prod-impl", "观测",
-            "Holds ENTIRE inlined worker closure (no separate closure FDE). If address None calls resolve_default_address; if still None logs :54 stdout (retains log). Connects TcpStream::connect_timeout(10s, 0ns; NO read/write timeout); :68 stdout on Err (retains log). Sends raw UTF-8 text.as_bytes() via write_all (NO HTTP POST/framing/flush/shutdown); :65 stdout on Err (retains log). On Ok logs :62 stdout -> calls clear_report(&path) -> drops socket (close). GAP: 0 concrete impl ReportWorker in src/.",
+            "wired", "观测",
+            "Holds ENTIRE inlined worker closure (no separate closure FDE). If address None calls resolve_default_address; if still None logs :54 stdout (retains log). Connects TcpStream::connect_timeout(10s, 0ns; NO read/write timeout); :68 stdout on Err (retains log). Sends raw UTF-8 text.as_bytes() via write_all (NO HTTP POST/framing/flush/shutdown); :65 stdout on Err (retains log). On Ok logs :62 stdout -> calls clear_report(&path) -> drops socket (close). Rebuilt ReportWorker uses TcpStream. See crash_startup_scene.py for loopback observations.",
         ),
         (
             "B4-08", "call_chain", *m(0x4C6520),
             "directory-http-get-and-port-override",
             "<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::resolve_default_address",
             "inlined@0x28ba0", "inlined@0x142ee8", "0x4ca8b4", "inlined@0x180185ab0",
-            "missing-prod-impl", "观测",
-            "Sole caller 0x438220@0x438242 (standalone on Linux/Android; inlined into worker on macOS x64/arm64 & Windows x64). Calls reqwest::blocking::get('https://graphwar.com/graphwar_II_ip.txt') (default Client 30s timeout 0x1e at 0x599aba; NO error_for_status!), logs :92 stdout on get Err; Response::text(), logs :87 stdout on text Err; body.trim().parse::<SocketAddr>(), logs :82 stdout with UNTRIMMED body on parse Err; reconstructs SocketAddr::new(ip, 42972/0xa7dc) zeroing IPv6 flowinfo/scope_id. GAP: no concrete reqwest impl in src/graphwar_crash_reporter.rs.",
+            "wired-opt-in", "观测",
+            "Sole caller 0x438220@0x438242 (standalone on Linux/Android; inlined into worker on macOS x64/arm64 & Windows x64). Calls reqwest::blocking::get('https://graphwar.com/graphwar_II_ip.txt') (default Client 30s timeout 0x1e at 0x599aba; NO error_for_status!), logs :92 stdout on get Err; Response::text(), logs :87 stdout on text Err; body.trim().parse::<SocketAddr>(), logs :82 stdout with UNTRIMMED body on parse Err; reconstructs SocketAddr::new(ip, 42972/0xa7dc) zeroing IPv6 flowinfo/scope_id. Rebuilt ReportWorker uses blocking GET on opt-in fallback only. Network reference responses are simulated.",
         ),
         (
             "B4-09", "call_chain", *m(0x4C5E60),
@@ -817,7 +787,7 @@ def build_rows(meta: dict[int, tuple[int, str]]) -> list[dict[str, str]]:
             "<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::clear_report",
             "inlined@0x28ba0", "inlined@0x142ee8", "0x4ca340", "inlined@0x180185ab0",
             "identical", "观测",
-            "Sole caller 0x438220@0x438628 (standalone on Linux/Android; inlined into worker on macOS x64/arm64 & Windows x64). Calls std::fs::write::inner(path, &[]) (ptr=1 dangling, len=0 -> truncates file to 0 bytes, does NOT unlink). Silent on Ok; logs '[<Utc::now()>] src/graphwar_crash_reporter.rs:100 - Failed to clear crash log at {path}: {err:?}.\\n' to stdout on Err. Matches src/graphwar_crash_reporter.rs:73-75,131-135.",
+            "Sole caller 0x438220@0x438628 (standalone on Linux/Android; inlined into worker on macOS x64/arm64 & Windows x64). Calls std::fs::write::inner(path, &[]) (ptr=1 dangling, len=0 -> truncates file to 0 bytes, does NOT unlink). Silent on Ok; logs '[<Utc::now()>] src/graphwar_crash_reporter.rs:100 - Failed to clear crash log at {path}: {err:?}.\\n' to stdout on Err. Checked in GraphwarCrashReporter::clear_report.",
         ),
         (
             "B4-10", "platform_cfg", *m(0x4B9490),
@@ -825,7 +795,10 @@ def build_rows(meta: dict[int, tuple[int, str]]) -> list[dict[str, str]]:
             "graphwarrust::graphwar_root_node::ready::{linux_sigusr_handler}",
             "absent", "absent", "absent", "absent",
             "platform-cfg-only", "观测",
-            "Cross-platform #[cfg] audit across all 5 shipping 2.0.60 binaries: ZERO #[cfg] differences inside graphwar_crash_reporter.rs (identical paths/port/URL/timeouts/stdout/truncation + rustls TLS across all 5 binaries, 0 schannel/native_tls; note Cargo.toml currently uses native-tls on Windows). ONLY Linux x64 registers libc::signal(SIGUSR1=10, 0x4b9490) and signal(SIGUSR2=12, 0x4b9490) at start of GraphwarRootNode::ready (prints 'Signal {}\\n' + 'Backtrace: {}\\n').",
+            "All five images contain rustls strings and lack the checked schannel/native_tls strings. "
+            "This does not identify the active TLS backend for directory discovery. The rebuilt manifest requests "
+            "native-tls on Windows and rustls-tls elsewhere. Report data uses a separate TCP stream. "
+            "Only the Linux ready path registers SIGUSR1 and SIGUSR2 here. See B3 for the delivery timing difference.",
         ),
     ]
     return [dict(zip(HEADER, r)) for r in rows]
@@ -909,11 +882,18 @@ def run_negative_tests(elf: LinuxElf, expected_rows: list[dict[str, str]]) -> in
     # 8. Wrong worker caller count (2 instead of 1) rejected
     expect_fail("wrong-worker-callers", lambda: verify_linux_chain(elf, expected_worker_callers=2))
 
-    # 9. False claim that concrete ReportHost/ReportWorker impls already exist in src/ rejected
-    expect_fail("false-concrete-impls", lambda: verify_source_gaps(expect_no_concrete_impls=False))
-
-    # 10. False claim that GraphwarRootNode::ready already calls send_pending_report rejected
-    expect_fail("false-wired-ready", lambda: verify_source_gaps(expect_unwired_ready=False))
+    # Require the intended diagnostic for each source mutation.
+    for module, before, after, reason in (
+        ("graphwar_crash_reporter", "std::net::TcpStream::connect_timeout(&address, timeout)",
+         "unreachable!()", "missing production call"),
+        ("graphwar_root_node", "self.crash_report_address,", "self.broker_address,", "ready order or address"),
+    ):
+        try:
+            verify_source_gaps((module, before, after))
+        except VerificationError as exc:
+            check(str(exc).startswith("source: " + reason), f"unexpected control failure: {exc}")
+        else:
+            raise VerificationError(f"missed {module} control")
 
     return 10
 
@@ -923,7 +903,7 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--write", action="store_true", help="Generate and write the fixture TSV")
     group.add_argument("--check", action="store_true", help="Verify binaries, TSV, src gaps, and negative tests")
-    parser.add_argument("--binary-only", action="store_true", help="Skip baseline src/ gap assertion (for post-fix re-checks)")
+    parser.add_argument("--binary-only", action="store_true", help="Check only the binary inputs and recorded rows")
     args = parser.parse_args()
 
     run_ast_self_audit()

@@ -22,8 +22,19 @@ pub(crate) extern "C" fn signal_handler(signal: libc::c_int) {
 pub struct Backtracer;
 
 impl Backtracer {
-    /// Stores the resolved crash log path and OS name, then chains a file-logging panic hook.
-    pub fn install_panic_log_hook(path: String, os_name: String) {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn install_panic_log_hook() {
+        use godot::classes::{Os, ProjectSettings};
+        use godot::obj::Singleton;
+
+        let path = ProjectSettings::singleton().globalize_path(USER_LOG_PATH);
+        let name = Os::singleton().get_name();
+        Self::install_panic_log_hook_with(path.to_string(), name.to_string());
+    }
+
+    /// Chain the previous hook using the first resolved path and system name.
+    #[inline]
+    pub fn install_panic_log_hook_with(path: String, os_name: String) {
         let _ = CRASH_LOG_PATH.set(path);
         let _ = OS_NAME.set(os_name);
 
