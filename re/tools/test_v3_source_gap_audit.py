@@ -227,15 +227,28 @@ class TestV3SourceGapAudit(unittest.TestCase):
                 sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
             self.assertIn(na_addr, str(ctx.exception))
 
-    def test_negative_omit_cross_ledger_contradiction_fails(self) -> None:
+    def test_reverting_effect_drawer_to_historical_reopens_contradiction(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             fx, reg = copy_sandbox(Path(td))
-            mutate_tsv_cell(
-                reg, "gap_id", "SG-02", "trigger_field", "cls=real-missing;attributed=independent-game-method"
-            )
+            mutate_tsv_cell(fx / "cross_platform_helpers.tsv", "method", "clear_state",
+                            "classification", "historical-standalone")
             with self.assertRaises(sga.GapAuditError) as ctx:
                 sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
-            self.assertIn("cross-ledger contradiction", str(ctx.exception))
+            self.assertIn("SG-02", str(ctx.exception))
+            self.assertIn("cross_platform_helpers.tsv", str(ctx.exception))
+
+    def test_effect_drawer_reset_is_not_clear_or_queue_purge(self) -> None:
+        drawer = (REPO_ROOT / "src/effect_drawer.rs").read_text(encoding="utf-8")
+        plane = (REPO_ROOT / "src/graphwar_plane.rs").read_text(encoding="utf-8")
+        reset = "self.runtime.groups = std::collections::HashMap::new();"
+        call = "self.effect_drawer.bind_mut().clear_state();"
+        for wrong in ("self.runtime.groups.clear();", reset + " self.pending_effects.clear();",
+                      "/* " + reset + " */"):
+            with self.subTest(reset=wrong), self.assertRaisesRegex(sga.GapAuditError, "SG-02"):
+                sga.verify_effect_clear_source(drawer.replace(reset, wrong), plane)
+        for wrong in ("", call + call, "self.effect_drawer.bind_mut().runtime.groups = std::collections::HashMap::new();"):
+            with self.subTest(call=wrong), self.assertRaisesRegex(sga.GapAuditError, "SG-02"):
+                sga.verify_effect_clear_source(drawer, plane.replace(call, wrong))
 
     def test_negative_5axis_contradiction_and_ghost_row_fail(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -349,7 +362,7 @@ class TestV3SourceGapAudit(unittest.TestCase):
 
     def test_negative_silently_close_non_na_src_gap_fails(self) -> None:
         # 1. Flipping status to closed-* without fixing 5-axis columns fails even with check_live_src=False
-        for gid in ("SG-02", "SG-03", "SG-04"):
+        for gid in ("SG-03", "SG-04"):
             with self.subTest(axis_close=gid):
                 with tempfile.TemporaryDirectory() as td:
                     fx, reg = copy_sandbox(Path(td))
@@ -455,10 +468,10 @@ class TestV3SourceGapAudit(unittest.TestCase):
                     sga.verify_backend_drop_source(before + marker + body.replace(original, replacement, 1))
 
     def test_live_source_drift_triggers_registry_alert(self) -> None:
-        # Mutate the closed SG-01 or fix any of SG-02..SG-05 in a sandboxed copy.
+        # Regress closed items or fix open items in a sandboxed copy.
         fix_cases = [
             ("SG-01", "src/graphwar_backend.rs", "impl Drop for GraphwarBackend", '#[cfg(not(feature = "player-build"))]\nimpl Drop for GraphwarBackend'),
-            ("SG-02", "src/effect_drawer.rs", "pub struct EffectDrawer", "impl EffectDrawer { pub fn clear_state(&mut self) {} }\npub struct EffectDrawer"),
+            ("SG-02", "src/effect_drawer.rs", "fn clear_state(", "fn stale_clear_state("),
             ("SG-03", "src/backtracer.rs", "pub struct Backtracer;", "pub extern \"C\" fn signal_handler(_s: i32) {}\npub struct Backtracer;"),
             ("SG-04", "src/graphwar_root_node.rs", "install_panic_log_hook(", "send_pending_report();\ninstall_panic_log_hook("),
             ("SG-05", "src/graphwar_game_server.rs", 'eprintln!("{SERVER_STOP_LOG_MSG}")', 'println!("{SERVER_STOP_LOG_MSG}")'),

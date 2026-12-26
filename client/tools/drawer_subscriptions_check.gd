@@ -54,10 +54,12 @@ func session(id: int, process_before_rewind: bool) -> void:
 		await process_frame
 		await process_frame
 		check(int(effects.call("group_particle_count", id)) == 80, "first group processed")
+		check(int(effects.call("active_group_capacity")) > 0, "group table allocated")
 	# clear_state clears groups, leaving pending IDs untouched (plane_state_truth.jsonl).
 	var retained := 0 if process_before_rewind else 1
 	seek(6, 1)
 	check(int(effects.call("scheduled_count")) == retained, "pending IDs survive clear_state")
+	check(int(effects.call("active_group_capacity")) == 0, "rewind replaces the group table")
 	await process_frame
 	await process_frame
 	check(int(effects.call("scheduled_count")) == retained, "missing IDs remain pending")

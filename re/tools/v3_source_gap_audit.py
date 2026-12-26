@@ -681,6 +681,34 @@ def verify_backend_drop_source(text: str) -> None:
     ) is not None, "SG-01: only diagnostics cleanup is excluded from player builds")
 
 
+def verify_effect_clear_source(drawer: str, plane: str) -> None:
+    """Only the live nodes may satisfy the SG-02 method and caller checks."""
+    def clear_body(text: str, owner: str) -> str:
+        code = rust_code(text)
+        blocks = re.finditer(
+            rf"(?ms)^([ \t]*)impl\s+{owner}\s*\{{(.*?)^\1\}}", code,
+        )
+        methods = [
+            method[1]
+            for block in blocks
+            for method in re.finditer(
+                r"(?:^|\})pub(?:\(crate\))?fnclear_state\(&mutself\)\{([^{}]*)\}",
+                "".join(block[2].split()),
+            )
+        ]
+        require(len(methods) == 1, f"SG-02: expected a single unconditional {owner}::clear_state")
+        return methods[0]
+
+    require(clear_body(drawer, "EffectDrawer") == "self.runtime.groups=std::collections::HashMap::new();",
+            "SG-02: replace the active groups map and leave pending effects intact")
+    before = "self.update_entities();"
+    call = "self.effect_drawer.bind_mut().clear_state();"
+    after = "self.function_drawer.clear_functions();"
+    body = clear_body(plane, "GraphwarPlane")
+    require(body.startswith(before + call + after) and body.count("self.effect_drawer") == 1,
+            "SG-02: expected one call between entity and function resets")
+
+
 def verify_live_source_reality(
     repo_root: Path,
     fixtures_dir: Path,
@@ -709,25 +737,13 @@ def verify_live_source_reality(
         verify_backend_drop_source((src_dir / "graphwar_backend.rs").read_text(encoding="utf-8"))
 
     if "SG-02" in reg_by_id:
-        st02 = reg_by_id["SG-02"]["status"]
-        ed_txt = (src_dir / "effect_drawer.rs").read_text(encoding="utf-8")
-        gp_txt = (src_dir / "graphwar_plane.rs").read_text(encoding="utf-8")
-        no_method = re.search(r"\bfn\s+clear_state\b", ed_txt) is None
-        inline_reset = "effect_drawer.bind_mut().runtime.groups =" in gp_txt
-        if st02 == "open-src-fix":
-            require(
-                no_method,
-                "SG-02: src/effect_drawer.rs now defines clear_state -- update v3_source_gaps.tsv!",
-            )
-            require(
-                inline_reset,
-                "SG-02: expected inline groups reset in src/graphwar_plane.rs",
-            )
-        else:
-            require(
-                (not no_method) and (not inline_reset),
-                f"SG-02: status={st02} yet EffectDrawer::clear_state is still unfixed (no_method={no_method}, inline_reset={inline_reset})",
-            )
+        row = reg_by_id["SG-02"]
+        require(row["status"] == "closed-after-v3" and row["triage_cls"] == "implemented",
+                "SG-02: record the post-v3 implementation and retain the v2 trigger")
+        verify_effect_clear_source(
+            (src_dir / "effect_drawer.rs").read_text(encoding="utf-8"),
+            (src_dir / "graphwar_plane.rs").read_text(encoding="utf-8"),
+        )
 
     if "SG-03" in reg_by_id:
         st03 = reg_by_id["SG-03"]["status"]

@@ -1101,6 +1101,16 @@ class HashMapOrderTests(unittest.TestCase):
             "<alloc::rc::Rc<core::cell::RefCell<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>>>::new_cyclic_in"
         )
         self.assertEqual(canonical_reb_release(rel_ev(icf_lbl), 0, []), "GraphwarSoldierManager::new")
+        drawer = "<gw2_rebuild::effect_drawer::node_class::EffectDrawer>"
+        plane = "<gw2_rebuild::graphwar_plane::node_class::GraphwarPlane>"
+        for owner in (drawer, plane):
+            with self.subTest(owner=owner):
+                self.assertEqual(
+                    canonical_reb_release(rel_ev(f"{owner}::clear_state"), 0, []),
+                    "EffectDrawer::clear(groups)",
+                )
+        self.assertEqual(canonical_reb_release(rel_ev(f"{drawer}::init"), 0, []), "EffectDrawer::init")
+        self.assertEqual(canonical_reb_release(rel_ev(f"{plane}::init"), 0, []), "FunctionDrawer::new")
         ban_ev = rel_ev("<gw2_rebuild::graphwar_ban_list::GraphwarBanList>::new", delta=2)
         self.assertEqual(canonical_reb_release(ban_ev, 0, []), "BanList::new#0(banned)")
         self.assertEqual(canonical_reb_release(ban_ev, 1, []), "BanList::new#1(by_connection)")

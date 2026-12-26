@@ -207,7 +207,7 @@ addr	layer	source_tsv	gt_cls	gt_sub	gt_module	gt_attributed	source_certainty	evi
 0x4dcc80	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
 0x4de050	L6-v2-d12	v2_task_d12_calls.tsv	na:gdext-glue	godot-core	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-
 0x4e3ad0	L6-v2-g13	v2_task_g13_preclass.tsv	na:gdext-glue	godot-core	—	entry	high	观测	true	true	-	info	family_level_honest	ok_honest_bounded	family-level label with binary anchor (own_loc/exact_slice/sig/isa/rodata); does not claim unique concrete symbol
-0x4eb2c0	L6-v2-d12	v2_task_d12_calls.tsv	real-missing	entry:no-loc	src/effect_drawer.rs	entry	unique	逐位	true	true	-	clean	none	ok_verified	-
+0x4eb2c0	L6-v2-d12	v2_task_d12_calls.tsv	implemented	entry:no-loc	src/effect_drawer.rs	entry	unique	逐位	true	true	-	clean	post_v3_src_fix	ok_verified	SG-02: v2 real-missing, now implemented in the plane reset path
 0x500570	L6-v2-e13	v2_task_e13_short.tsv	na:gdext-glue	godot-core	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
 0x500fe0	L6-v2-d34	v2_task_d34_calls_lea.tsv	na:std-mono	spec-drop	—	entry	closed-icf	观测	true	true	-	info	closed_icf_honest	ok_honest_bounded	honestly marked closed-icf with multi-type/generic placeholder in symbol
 0x500ff0	L6-v2-d12	v2_task_d12_calls.tsv	na:other	third-party	—	entry	unique	观测	true	true	-	clean	none	ok_verified	-

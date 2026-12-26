@@ -17,6 +17,34 @@ use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde::Deserialize;
 
 #[test]
+fn disconnected_process_clears_in_place_without_resetting_the_drawer() {
+    use gw2_rebuild::effect_drawer::{EffectData, Vec2D};
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+
+    // The disconnect branch in v3_gap_b2_effect_drawer.tsv keeps the table allocation.
+    let mut drawer = EffectRuntime::default();
+    let mut pending = Vec::new();
+    let client = GraphwarGameClient::new(None, None);
+    drawer.process(&mut pending, Some(&client), || unreachable!());
+    let clock = drawer.clock.clone().unwrap();
+    let obstacles = drawer.obstacles.clone().unwrap();
+    drawer.groups.insert(
+        441,
+        EffectData::new(Vec2D::new(2.0, -1.0), EffectType::Explosion, 16, || 0.5),
+    );
+    let capacity = drawer.groups.capacity();
+    assert!(capacity > 0);
+    pending.extend([442, 443]);
+    drop(client);
+    assert_eq!(drawer.process(&mut pending, None, || unreachable!()), 0);
+    assert!(drawer.groups.is_empty());
+    assert_eq!(drawer.groups.capacity(), capacity);
+    assert_eq!(pending, [442, 443]);
+    assert!(Rc::ptr_eq(&clock, drawer.clock.as_ref().unwrap()));
+    assert!(Rc::ptr_eq(&obstacles, drawer.obstacles.as_ref().unwrap()));
+}
+
+#[test]
 fn missing_cached_clock_skips_the_obstacle_borrow() {
     let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
     let obstacles = client.get_module::<GraphwarObstacleManager>();

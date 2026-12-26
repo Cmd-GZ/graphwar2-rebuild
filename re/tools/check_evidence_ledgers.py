@@ -80,7 +80,7 @@ EXPECTED_C08_ROWS = 261
 EXPECTED_T248_ROWS = 248
 EXPECTED_GTE_ROWS = 132
 EXPECTED_GT_ROWS = 13263
-EXPECTED_NON_248_REAL_MISSING = frozenset({0x4B9490, 0x4EB2C0})
+EXPECTED_NON_248_REAL_MISSING = frozenset({0x4B9490})
 EXPECTED_GT_REAL_MISSING = (
     EXPECTED_T248_ROWS
     - len(CONFIRMED_LIBRARY_STARTS)
@@ -134,10 +134,10 @@ EXPECTED_V2_SRC_GAPS = frozenset({
     (0x4EB2C0, "v2_task_d12_calls.tsv"),
 })
 EXPECTED_CPH_COUNTS = {
-    "target-2.0.60-standalone": 2,
+    "target-2.0.60-standalone": 3,
     "target-2.0.60-confirmed-inline": 1,
     "inferred-still-present-inlined": 16,
-    "historical-standalone": 5,
+    "historical-standalone": 4,
 }
 
 HEX_RE = r"0x[0-9a-fA-F]+"
@@ -1231,6 +1231,11 @@ def _validate_v2_ledgers(
                 if m:
                     module = f"src/{m.group(1)}.rs"
             evid = f"{r['evidence_grade'].strip()} {r[tag_k].strip()} {r['owner_or_caller'].strip()}；见 fixtures/{tsv_name} 与 tools/{tool_name}"
+            if addr == 0x4EB2C0:
+                if (cls, sub, sym) != ("real-missing", "entry:no-loc", "graphwarrust::effect_drawer::EffectDrawer::clear_state"):
+                    errors.append(f"{key}: {layer} entry at {addr:#x} changed the historical SG-02 signal")
+                cls = "implemented"
+                evid += "；SG-02 已接入，见 fixtures/v3_gap_b2_effect_drawer.tsv"
             record_in_denom(layer, tsv_name, addr, cls, sub, module, sym, "entry", evid)
 
     # 5-6. v2_task_e13_short.tsv (286) & v2_task_e2_short.tsv (273)

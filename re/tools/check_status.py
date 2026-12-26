@@ -245,7 +245,7 @@ def main():
           f"{audit194} via `L6-audit194-g1..g6`",
           f"{unknown_b} via `L6-unknown-b-*`", f"{unknown_c} via `L6-unknown-c-*`",
           f"{v2_in} via `L6-v2-*`", f"{v3_in:,} via `L6-v3-*`",
-          f"{sum(candidates.values())} candidates", f"{x} no-Location source groups",
+          f"{sum(candidates.values())} " + ("candidate" if sum(candidates.values()) == 1 else "candidates"), f"{x} no-Location source groups",
           f"{methods} same-type methods", f"{free} free function", f"{layered} layered anchors", f"{review} pending review")
     axes = json.loads((ROOT / "fixtures/guardrails.json").read_text(encoding="utf-8"))["axes"]
     guide = (ROOT / "docs/guide/08-回放格式.md").read_text(encoding="utf-8")

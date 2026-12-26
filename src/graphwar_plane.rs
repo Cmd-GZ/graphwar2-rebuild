@@ -703,7 +703,7 @@ mod node_class {
         /// Resets entities, active effect groups, function curves, and obstacle dirty regions.
         pub fn clear_state(&mut self) {
             self.update_entities();
-            self.effect_drawer.bind_mut().runtime.groups = std::collections::HashMap::new();
+            self.effect_drawer.bind_mut().clear_state();
             self.function_drawer.clear_functions();
             #[cfg(not(feature = "player-build"))]
             self.diag_clear_probe_functions();

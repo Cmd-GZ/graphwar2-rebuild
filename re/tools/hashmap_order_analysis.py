@@ -376,7 +376,8 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
         return "GraphwarRankManager::new"
     if "GraphwarBackend>::new" in target_lbl:
         return "GraphwarBackend::new"
-    if "GraphwarPlane>::clear_state" in target_lbl:
+    # The groups reset can be emitted separately or inlined into its caller.
+    if target_lbl.endswith(("GraphwarPlane>::clear_state", "EffectDrawer>::clear_state")):
         return "EffectDrawer::clear(groups)"
     if "GraphwarLevelManager" in target_lbl:
         return "GraphwarLevelManager::new"

@@ -860,7 +860,7 @@ def verify_cph_all_24(
             if owner in nm and tag in nm and "drop_in_place" not in nm and "drop_glue" not in nm
         ]
 
-    errata = []
+    corrected = []
     for idx, (orig, aud) in enumerate(zip(cph, cph_audit_rows), 1):
         owner, meth, mod = orig["owner"], orig["method"], orig["module"]
         cls = orig["classification"]
@@ -875,7 +875,10 @@ def verify_cph_all_24(
         check(bool(win_old_hits), f"cph row {idx} ({owner}::{meth}) missing expected win_old symbol")
 
         if (owner, meth) == ("EffectDrawer", "clear_state"):
-            check(cls == "historical-standalone", "expected cross_platform_helpers.tsv:36 still marked historical-standalone")
+            check(cls == "target-2.0.60-standalone" and orig["rebuild_status"] == "kept-wired",
+                  "EffectDrawer::clear_state must reflect the verified Linux entry and live call")
+            check("0x4eb2c0" in orig["target_2060_support"] and "0x4bdf71" in orig["original_caller_callee"],
+                  "missing Linux FDE or caller in the helper table")
             check(not sym_2060, f"row 22 unexpectedly standalone on symbolized 2.0.60: {sym_2060}")
             check_row_fields(
                 aud,
@@ -885,7 +888,7 @@ def verify_cph_all_24(
                     "binary_or_module": mod,
                     "owner": owner,
                     "method": meth,
-                    "status": "erratum-false-historical-standalone",
+                    "status": "corrected-standalone",
                     "addr_start": "0x4eb2c0",
                     "addr_end": "0x4eb444",
                     "size_bytes": "388",
@@ -896,7 +899,7 @@ def verify_cph_all_24(
                 },
                 f"cph_row/cph_{idx:02d}",
             )
-            errata.append((idx, owner, meth))
+            corrected.append((idx, owner, meth))
         else:
             if cls == "target-2.0.60-standalone":
                 check("win60" in sym_2060, f"row {idx} ({owner}::{meth}) missing standalone win60 symbol")
@@ -933,7 +936,7 @@ def verify_cph_all_24(
                 f"cph_row/cph_{idx:02d}",
             )
 
-    check(errata == [(22, "EffectDrawer", "clear_state")], f"expected sole erratum on row 22, got {errata}")
+    check(corrected == [(22, "EffectDrawer", "clear_state")], f"expected correction on row 22, got {corrected}")
 
 
 def verify_source_gap(gap_row: dict[str, str]) -> None:
@@ -956,17 +959,10 @@ def verify_source_gap(gap_row: dict[str, str]) -> None:
         },
         "source_gap/head_3b9e203c",
     )
-    eff_txt = EFFECT_RS.read_text(encoding="utf-8")
-    check(
-        re.search(r"\bfn\s+clear_state\s*\(", eff_txt) is None,
-        "src/effect_drawer.rs already defines fn clear_state (update v3_gap_b2_effect_drawer.tsv after Codex fix)",
-    )
-    plane_lines = PLANE_RS.read_text(encoding="utf-8").splitlines()
-    check(len(plane_lines) >= 706, "src/graphwar_plane.rs shorter than 706 lines")
-    line706 = plane_lines[705].strip()
-    check(
-        line706 == "self.effect_drawer.bind_mut().runtime.groups = std::collections::HashMap::new();",
-        f"src/graphwar_plane.rs:706 changed: {line706!r}",
+    # head_3b9e203c describes the audit snapshot, not the current tree.
+    from v3_source_gap_audit import verify_effect_clear_source
+    verify_effect_clear_source(
+        EFFECT_RS.read_text(encoding="utf-8"), PLANE_RS.read_text(encoding="utf-8"),
     )
     # Also confirm v2_task_d12_calls.tsv pins 0x4eb2c0 as real-missing
     d12 = {r["addr"]: r for r in read_tsv(D12_PATH)}
@@ -1020,11 +1016,11 @@ def run_negative_tests(
     # N5: Downgrading cph_row 22 from erratum to accurate
     bad_cph = copy.deepcopy(cph_aud)
     bad_cph[21]["status"] = "accurate"
-    expect_fail("N5: Hiding row 22 false historical-standalone erratum", lambda: verify_cph_all_24(lin, syms_cache, bad_cph))
+    expect_fail("N5: Hiding the verified row 22 correction", lambda: verify_cph_all_24(lin, syms_cache, bad_cph))
 
     # N6: Falsely flagging row 20 (process_replay_button_pressed) as erratum
     bad_cph2 = copy.deepcopy(cph_aud)
-    bad_cph2[19]["status"] = "erratum-false-historical-standalone"
+    bad_cph2[19]["status"] = "corrected-standalone"
     expect_fail("N6: False erratum on row 20", lambda: verify_cph_all_24(lin, syms_cache, bad_cph2))
 
     # N7: Tampering Unicorn status
@@ -1104,8 +1100,8 @@ def run_check(ref_override: str | None = None) -> None:
     print(
         f"OK: v3_gap_b2_effect_drawer verified 6 binaries (2 standalone + 4 inlined), "
         f"4 Unicorn paths (hot/empty/cold/untouched-fields), process::clear distinction, "
-        f"24/24 cross_platform_helpers rows (sole erratum: row 22 EffectDrawer::clear_state), "
-        f"full-column integrity across all 36 rows, source_gap at HEAD, and {n_neg}/{n_neg} negative tests."
+        f"24/24 cross_platform_helpers rows (corrected row 22 EffectDrawer::clear_state), "
+        f"full-column integrity across all 36 rows, historical gap and current SG-02 fix, and {n_neg}/{n_neg} negative tests."
     )
 
 

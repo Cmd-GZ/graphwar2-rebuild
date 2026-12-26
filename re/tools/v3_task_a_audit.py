@@ -843,7 +843,12 @@ def build_a3_970_audit_rows(
         # Structural binding check (including source TSV <-> global_triage consistency)
         bind_ok = True
         src_cls = (sr.get("proposed_cls") or sr.get("cls") or "").strip()
-        if src_cls and src_cls != cls:
+        if a == 0x4EB2C0:
+            require((src_cls, cls, layer, sub, mod, name) == (
+                "real-missing", "implemented", "L6-v2-d12", "entry:no-loc", "src/effect_drawer.rs",
+                "graphwarrust::effect_drawer::EffectDrawer::clear_state",
+            ) and "SG-02" in gr["evid"], "A3: invalid SG-02 transition")
+        elif src_cls and src_cls != cls:
             bind_ok = False
         if src_fn not in ("v2_task_g13_preclass.tsv", "v2_task_g46_preclass.tsv"):
             src_sub = (sr.get("proposed_sub") or sr.get("sub") or "").strip()
@@ -1060,6 +1065,10 @@ def build_a3_970_audit_rows(
             if a in (0x434C20, 0x45DA40, 0x591280, 0x8C1500):
                 flags.append("verifier_weak_non_cpp")
             notes.append("wildcard/ambiguous/synthetic symbol labeled inner_certainty=high instead of partial/family-bounded")
+        elif a == 0x4EB2C0:
+            require(bind_ok and sr["owner_or_caller"] in gr["evid"], "A3: SG-02 caller mismatch")
+            flags.append("post_v3_src_fix")
+            notes.append("SG-02: v2 real-missing, now implemented in the plane reset path")
         elif a in d12.AI_BINDINGS:
             require(bind_ok and layer == "L6-v2-d12" and sr["owner_or_caller"] in gr["evid"],
                     f"A3: AI caller mismatch for {a:#x}")
@@ -1160,6 +1169,9 @@ def verify_a3_invariants(rows: List[Dict[str, str]]) -> None:
     require(vc["defect_wrong_symbol"] == 34, f"A3 invariant: expected 34 critical wrong_symbol defects, got {vc['defect_wrong_symbol']}")
     require(vc["defect_overclaim_icf_or_vtable"] == 10, f"A3 invariant: expected 10 ICF/vtable overclaims, got {vc['defect_overclaim_icf_or_vtable']}")
     require(vc["defect_formatting_or_sub"] == 15, f"A3 invariant: expected 15 formatting/sub defects, got {vc['defect_formatting_or_sub']}")
+    for row in rows:
+        if row["audit_verdict"].startswith("ok_") or row["risk_level"] == "clean":
+            require(row["binding_ok"] == "true", f"A3: unexplained binding mismatch at {row['addr']}")
     for critical_a in (
         0x4DC6D0, 0x436010, 0x436020, 0x537DA0, 0x435F40, 0x6BA6A0,
         0x43D6F0, 0x6BB360, 0x9302A0, 0x930B20, 0x9492C0, 0x94B530, 0x94B540,
@@ -1256,7 +1268,12 @@ def run_negative_tests(
         require(any("§228 omits 5th source gap 0x3b7dd0" in e for e in d_errs), f"Neg 6a failed: {d_errs}")
         require(any("00-status.md omits" in e for e in d_errs), f"Neg 6b failed: {d_errs}")
 
-    return 6
+    # 7. A clean verdict cannot hide a broken ledger binding.
+    a3_mut = [dict(r) for r in a3_live]
+    next(r for r in a3_mut if r["addr"] == "0x4eb2c0")["binding_ok"] = "false"
+    expect_fail("drift_in_clean_row", "unexplained binding mismatch", lambda: verify_a3_invariants(a3_mut))
+
+    return 7
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

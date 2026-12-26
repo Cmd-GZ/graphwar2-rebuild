@@ -4273,7 +4273,8 @@ python3 re/fixtures/guide_debt_recount.py --check
 ### 146.3 跨平台 24 项助手台账与 `f134d7e0` 标题「671」澄清
 
 〔观测 / 推断〕[cross_platform_helpers.tsv](../fixtures/cross_platform_helpers.tsv) 新增 `evidence_grade`、`target_2060_support` 与 `target_2060_counter_evidence` 三列，明确区分：
-- **口径边界**：提交 `f134d7e0` 标题所称「671」系跨构建符号并集历史计数（绝大多数条目在 `f134d7e0` 前已落地 `src/`），而非同版 2.0.60 新增行为完成数；`f134d7e0` 实际增改的审计对象共 **24** 项（19 项保留接入 + 5 项历史移除），细分为：**2 项目标 2.0.60 独立符号**（`ServerBrokerRequestConnectionServer::{send_event,read_event}`，Windows 2.0.60 `0x1801ab0b0`/`0x1801ab4c0`，`观测`）、**1 项目标 2.0.60 实证内联**（`GraphwarTurnManager::initialize_turns`，Linux `0x46f690`/Android `0x4a5b38` 含 11 处 `:200..255` Location，`观测`）、**16 项历史 `win_old` 推断内联**（均标 `推断`）与 **5 项已移除历史符号**（`观测`）。
+- **审计范围**。提交 `f134d7e0` 的标题沿用跨构建符号并集 671 项。该提交实际增改的助手有 24 项。修正 `EffectDrawer::clear_state` 的归属后，当前接入 20 项，另 4 项只见于历史路径。见 §232。
+- 〔观测〕目标 2.0.60 有 3 项独立入口。`ServerBrokerRequestConnectionServer::{send_event,read_event}` 有 Windows 符号 `0x1801ab0b0`、`0x1801ab4c0`，`EffectDrawer::clear_state` 有 Linux 入口 `0x4eb2c0`。另 1 项 `GraphwarTurnManager::initialize_turns` 在 Linux `0x46f690` 和 Android `0x4a5b38` 有 11 处 `:200..255` 行号锚支持内联。
 - **16 项历史推断内联的目标 2.0.60 正反证摘要**：① `ServerBrokerRequestConnectionServer::new` 在 Windows 2.0.60 `accept_connections` (`0x1801ab660`) 内联执行 `set_nonblocking(true)` + `Instant::now()` 且异常点 `0x1801ab8a1` 带 Location `src/server_broker_request_connection.rs:18:42`，但 2.0.60 无独立符号且客户端无服务端半部；② `process_events`/`get_event_discriminant`/`effect_info_event` 在 Linux 2.0.60 主调体（`0x4588d0`/`0x3d38f0`/`0x4e2d50`）保留与 `win_old` `panic_cold_explicit` 同列号的 Location（`:129:22`、`:454:17`、`:456:18`），但 2.0.60 无独立符号；③ `GraphwarLongPressAnimation::{start,stop}` 逻辑分别内联于 Linux 2.0.60 `0x4ef390`/`0x4ef6a0`，但无本模块 Location；④ 6 个 `*_manager::get_data` 在 Linux 2.0.60 `0x470eb0`（`0x471441..0x471760`）与 `0x479520` 均有 6 次对应 `lock inc`（`Arc::clone`）且 Windows/Android 2.0.60 保留全部 6 个 `Graphwar*Data`/`MutexGuard` 类型，但无独立 `get_data` 符号；⑤ `GraphwarRootNode::{get_texture_loader,get_player_config,get_graphwar_backend}` 对应 Linux 2.0.60 `+0x16a0/+0x16a8/+0x1668` 共享 `Rc` 读取（注意 `0x4f90b0` 内 `root_node:630:22` 属内联 `process_join_button_pressed` 〔[§114](#114-手动与列表入房)〕，不计作 getter 证据），但无独立符号；⑥ `GraphwarLanVBox::get_join_address` 在 Linux 2.0.60 闭包 `0x4f01c0`/`0x500070` 内联调 GOT `0x9bbbc0→0x457110` 与 `0x9bbbc8→0x458030`（[§49](#49-房间目录的连接与查表)），但全平台 2.0.60 均无该独立符号（`re/tests/graphwar_lan_vbox.rs:85`）。
 
 ### 146.4 自动化台账校验器与 1 字节负对照测试
@@ -4452,7 +4453,7 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
 3. **`player-build` 依赖隔离收口（`35 -> 24`）、`EntityDrawer` 定义序对齐与 16 项跨平台助手复审（`d13cfd76`）**：
    - 将 `re/scaffold/mod.rs` 中 11 个纯研究/探针/离线服务端模块（`history_probe`、`id_probe`、`obstacle_probe`、`offline_handshake`、`room_server_room_provider`、`server_broker_http_handler`、`server_broker_provider_connection` 等）及 `src/` 对应研究探针入口加挂 `#[cfg(not(feature = "player-build"))]`，[check_player_build_isolation.py](../tools/check_player_build_isolation.py) 门禁上限同步收紧为 `MAX_LINUX_SCAFFOLD_COUNT = 24`。本轮实测 release `player-build` `.so`（sha256 `58135c2d5465669af45be34c233153e850e743e6caff6754cb94c74b78b6c562`）`dep-info` 降至 **`63 -> 24`**（`-39` 项研究文件隔离，18 项必需运行期保持），精确导出 2 项（`['__cxa_thread_atexit_impl', 'gdext_rust_init']`，0 项 `gw2_*`）；[test_player_build_isolation.py](../tools/test_player_build_isolation.py) **10/10 PASS**。
    - `src/entity_drawer.rs` 调整 `impl INode2D for EntityDrawer` 与 `impl EntityDrawer` 块序，经 [file_structure.py](../tools/file_structure.py) 重建 [file_structure.tsv](../fixtures/file_structure.tsv) 确认 `EntityDrawer::{draw, ready}` 两项由 `顺序错` 转为 `顺序一致`，全仓 `顺序错` 由 **`5 -> 3`**（`顺序一致 137 -> 139`，合池 `相邻对一致 136/142 = 95.8%`，`全局 97.6%`；注：因 Rust 单一 `impl INode2D` 块同时包含 `ready`/`process`/`draw`，将整块后移使 `src/entity_drawer.rs` 单文件全局一致率由 `79%` 调为 `61%`，相邻对一致保持 `71% (5/7)`）。
-   - [cross_platform_helpers.tsv](../fixtures/cross_platform_helpers.tsv)（共 24 行）完成全部 **16 项 `inferred-still-present-inlined`** 助手的 Linux / Android / Windows 2.0.60 三平台反汇编与反证核对（含 `5 historical-standalone`、`2 target-2.0.60-standalone`、`1 target-2.0.60-confirmed-inline`，`19 kept-wired` / `5 removed-historical-or-unused`），`check_evidence_ledgers.py --check` 实测 `0 discrepancies`（`c08=261, prose_locs=198, triage_248=248, entries=131, cross_platform_helpers=24`）。
+   - [cross_platform_helpers.tsv](../fixtures/cross_platform_helpers.tsv)（共 24 行）完成全部 **16 项 `inferred-still-present-inlined`** 助手的 Linux / Android / Windows 2.0.60 三平台反汇编与反证核对（本节当时统计，后续校正见 §232。含 `5 historical-standalone`、`2 target-2.0.60-standalone`、`1 target-2.0.60-confirmed-inline`，`19 kept-wired` / `5 removed-historical-or-unused`），`check_evidence_ledgers.py --check` 实测 `0 discrepancies`（`c08=261, prose_locs=198, triage_248=248, entries=131, cross_platform_helpers=24`）。
 4. **本地对抗式自审引擎 `self_audit.py` 与 17 项故障注入单测（`20c64950`）**：
    - 新增 [self_audit.py](../tools/self_audit.py) 与 [test_self_audit.py](../tools/test_self_audit.py)（**17/17 PASS**），把 Waves F–K 外部独立复查的全部 12 组检查（`merge`、`dual_end_unit`、`ledgers`、`docs`、`isolation`、`layout_archive`、`dual_end_live`、`negatives`、`cross_target`、`rust`、`godot`、`replays`）收编为一键可复跑本地自审工具。
    - 内建严格不吞错合同（任一正常步 `rc != 0` 或负对照步 `rc == 0` / 缺失预期拒绝标记均直接置 `overall_ok=False` 并以退出码 `1` 终止）、仓外 `git archive HEAD` 动态结构体字段解析与 `size_of`/`offset_of!` 双配置探测（禁止寄生 `player-build` 条件字段）、回环命名空间硬门禁（支持 `--auto-unshare`）与 `@@SELFTEST_COVERAGE missing=0` 防降级校验。
@@ -6794,7 +6795,7 @@ python3 re/tools/check_status.py
    - `v2_task_h_missing_fdes.tsv`（**1,334** 条：`H_rest` 剩余分母外 FDE，7 `resolved` + 1,327 `preclass`，0 漏检游戏行为）。
 
 4. **新暴露的 5 处真实 `src/*.rs` 缺口与台账勘误（保留诚实记录，不越界修改 `src/`）**：
-   - **`0x4eb2c0`（`EffectDrawer::clear_state`，`逐位`，D1/D2）**：Linux 2.0.60 独立 388 B 方法，由 `GraphwarPlane::clear_state`（`0x4bdf71`）调用；当前 `src/graphwar_plane.rs:706` 内联重建 `runtime.groups`，`src/effect_drawer.rs` 尚缺独立 `EffectDrawer::clear_state(&mut self)` 方法边界，且 `re/fixtures/cross_platform_helpers.tsv:36` 将其误标为 `historical-standalone`（与 Linux 2.0.60 真机实证冲突，待后续源码与台账同步修正）。
+   - **`0x4eb2c0`（`EffectDrawer::clear_state`，`逐位`，D1/D2）**：Linux 2.0.60 独立 388 B 方法，由 `GraphwarPlane::clear_state`（`0x4bdf71`）调用；v2 时 `src/graphwar_plane.rs:706` 内联重建 `runtime.groups`，`src/effect_drawer.rs` 尚缺独立 `EffectDrawer::clear_state(&mut self)` 方法边界，且 `re/fixtures/cross_platform_helpers.tsv:36` 将其误标为 `historical-standalone`（后续修正见 §232）。
    - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）；`src/backtracer.rs` 尚缺对应信号处理器。
    - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：`src/graphwar_crash_reporter.rs` 已存在对应实现，但生产启动/退出路径尚未完成接线。
    - **`0x438830`（`GraphwarGameServer::start::{closure#0}`，`观测`，B4）**：地址本身为 `std::sys::backtrace::__rust_begin_short_backtrace` 跳板（已改判 `na:std-mono/spec-std` 避免与 `GraphwarGameServer::start` 双计），但比对暴露 `src/graphwar_game_server.rs` 线程启动闭包存在行为细节差异待后续对齐。
@@ -6846,7 +6847,7 @@ python3 -O re/tools/check_status.py
 ### 229.3 Task G 与收官台账（`13,263` / `527` 分母不变）
 
 - **G1–G3**：[v3_task_g1_holdout.tsv](../fixtures/v3_task_g1_holdout.tsv)（留出 1,524 条，按已给出预测的起点计，单用 L5 判对 18/149（12.08%），单用 L4 判对 71/223（31.84%）。`0x5186c0` 的优先级修正见 §230）；[v3_task_g2_match_bench.tsv](../fixtures/v3_task_g2_match_bench.tsv)（`N=13,007` 单趟 `detail=True` 0% 漂移，`N_rec` Linux↔Win `92.2%` / Linux↔macOS `88.1%`，x86_64↔arm64 `off_J=0.566` / `imm_J=0.360`）；[v3_source_gaps.tsv](../fixtures/v3_source_gaps.tsv) / [v3_source_gap_audit.py](../tools/v3_source_gap_audit.py) 全量扫描 28 张台账，沿 5 正交轴跟踪 11 项。v3 交付时（`b3ac5997`）的快照为（`5 open-src-fix` [`SG-01..SG-05`，含 `na_suppress_guard=true` 保护 `0x3b7dd0` 与 `0x438830`]、`0 open-ledger-fix`、`3 open-platform-limited`、`3 closed` 含 `SG-06` `0x43c3c0`）。当前状态由脚本对照源码复核，保留每条触发记录。
-- **收官统计（`0` 级联变化、`0` 新增 `unknown`）**：`implemented = 556`、`real-missing = 2`（`0x4eb2c0`、`0x4b9490`）、`na:std-mono = 2,593`、`na:gdext-glue = 1,630`、`na:other = 8,361`、`unknown = 121`（`E_net 118 + E_clap 3`）；`L6-v2-*` 保留 `936` + `L6-v3-*` 共 **`1,666`**（`1,632` 新增 + `34` `L6-v3-a3-errata`）。
+- **v3 交付快照 `b3ac5997`（`0` 级联变化、`0` 新增 `unknown`）**：`implemented = 556`、`real-missing = 2`（`0x4eb2c0`、`0x4b9490`）、`na:std-mono = 2,593`、`na:gdext-glue = 1,630`、`na:other = 8,361`、`unknown = 121`（`E_net 118 + E_clap 3`）；`L6-v2-*` 保留 `936` + `L6-v3-*` 共 **`1,666`**（`1,632` 新增 + `34` `L6-v3-a3-errata`）。
 
 ```bash
 P=.reference/venv/bin/python
@@ -6949,4 +6950,33 @@ P=.reference/venv/bin/python
 "$P" -O re/tools/v3_source_gap_audit.py --check
 cargo test --offline --test server_lifetime_truth backend_
 cargo test --offline --test campaign_control_truth five_original_panic_boundaries
+```
+
+## 232. 特效清理与回放倒带
+
+〔观测〕原版 Linux 2.0.60 的 `GraphwarPlane::clear_state` 在更新实体后借用特效绘制器，`0x4bdf71` 调 `0x4eb2c0`，随后清理函数绘制器。旧版 Windows 的具名方法位于 `0x1800ff9d0`。同版 Windows、macOS 的两个架构及 Android 在平面重置中内联这一操作。各端范围与反证见[六份二进制核对](../fixtures/v3_gap_b2_effect_drawer.tsv)。
+
+| Linux 路径 | 活动粒子表 | 待处理 ID |
+|---|---|---|
+| `EffectDrawer::clear_state`，`0x4eb2c0..0x4eb444` | 释放粒子向量和旧表，换用新建的空表 | 保留 |
+| `EffectDrawer::process` 发现客户端缺席，`0x4e34b1..0x4e35c3` | 清掉粒子，保留表的分配和哈希状态 | 保留 |
+
+〔逐位〕在构造输入上执行 Linux 独立入口，核对已初始化的线程局部状态、空表、首次初始化和相邻字段哨兵四条路径。即使原表已空，也会消费新哈希状态。`+0x00..+0x30` 的队列和 Godot 基类以及 `+0x60..+0x70` 的两个缓存引用保持原值。首次初始化的随机数来自探针指定的输入。缺客户端时的分支依照原版控制流和字段写入判定，证据为〔观测〕。
+
+〔观测〕`SG-02` 补回平面调用的独立方法。原来平面内联的赋值已经会换新表，这次修正源码边界并收窄字段可见性。[客户端回放检查](../../client/tools/drawer_subscriptions_check.gd)分别在处理特效前后倒带，核对未处理的 ID、已分配表的容量归零及再次播放时的 80 个粒子。[断开回归](../tests/effect_drawer_truth.rs)直接向处理函数传入空客户端，核对丢弃粒子时容量、待处理 ID 和缓存引用不变。整场退出还会触发平面重置，无法单独检验后一个分支。
+
+保留 [D1/D2 的原始缺口](../fixtures/v2_task_d12_calls.tsv)与 [B2 的 `3b9e203c` 记录](../fixtures/v3_gap_b2_effect_drawer.tsv)。现行 [全局表](../fixtures/global_triage.tsv)仍按 `L6-v2-d12` 指认 `0x4eb2c0`，分类改为 `implemented/entry:no-loc`。与 §231 相比仅此起点的分类变化。复核器检查旧判定、符号、调用点及新实现，拒绝未解释的绑定差异。该条不进入冻结的 527 行。
+
+〔观测〕发行构建中平面直接调用独立方法后，`p1_mid` 两次建房的主线程业务序号 173、382 被旧跟踪器标成初始化。原版两次均在 `0x4eb2f6`，复原端均落在 `EffectDrawer::clear_state`。将这条符号路径与原先内联到 `GraphwarPlane::clear_state` 的路径归入同一清理动作后，用相同原始记录复算，402 项业务事件的摘要与既有夹具一致。下列 `PLAYER_CLIENT` 指已部署 `player-build` 发行库并完成导入的独立客户端目录。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O re/tools/v3_gap_b2_effect_drawer.py --check
+"$P" -O re/tools/v3_task_a_audit.py --check --check-docs
+"$P" -O re/tools/v3_source_gap_audit.py --check
+"$P" -O re/tools/check_evidence_ledgers.py --check --check-docs
+cargo test --offline --test effect_drawer_truth
+"$P" re/tools/self_audit.py --only godot
+"$P" re/tools/hashmap_order_scene.py --check
+"$P" re/tools/hashmap_order_scene.py --client "$PLAYER_CLIENT" --strict-main --all --check
 ```

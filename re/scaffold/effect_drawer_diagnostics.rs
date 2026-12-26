@@ -426,6 +426,11 @@ impl EffectDrawer {
     }
 
     #[func]
+    fn active_group_capacity(&self) -> i64 {
+        self.runtime.groups.capacity() as i64
+    }
+
+    #[func]
     fn scheduled_count(&self) -> i64 {
         let key = self.diag_key();
         let scheduled_len = EFFECT_DIAG.with(|map| {

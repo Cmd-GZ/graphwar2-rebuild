@@ -1649,7 +1649,7 @@ def v2_c23_entries(starts, cov, previous):
 
 
 def v2_d12_entries(starts, cov, previous):
-    """加载 Campaign v2 Task D1/D2（95 条游戏直调未知 FDE，含 0x4eb2c0 real-missing/entry:no-loc）。"""
+    """加载 Campaign v2 Task D1/D2（95 条游戏直调未知 FDE，0x4eb2c0 在 SG-02 后已接入）。"""
     tsv_name = "v2_task_d12_calls.tsv"
     tool_path = "tools/v2_task_d12_calls.py"
     starts_set = set(starts)
@@ -1679,6 +1679,12 @@ def v2_d12_entries(starts, cov, previous):
             if m:
                 module = f"src/{m.group(1)}.rs"
         evid = f"{grade} {part} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
+        # Keep the v2 observation intact while reporting the live implementation.
+        if addr == 0x4EB2C0:
+            if (cls, sub, sym) != (CLS_REAL, "entry:no-loc", "graphwarrust::effect_drawer::EffectDrawer::clear_state"):
+                raise ValueError(f"{tsv_name} {addr:#x}: expected the historical SG-02 boundary")
+            cls = CLS_IMPL
+            evid += "；SG-02 已接入，见 fixtures/v3_gap_b2_effect_drawer.tsv"
         out[addr] = dict(
             cls=cls, sub=sub, layer="L6-v2-d12", module=module,
             name=sym, attributed="entry", evid=evid,

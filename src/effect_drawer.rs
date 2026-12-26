@@ -267,7 +267,7 @@ mod node_class {
     pub struct EffectDrawer {
         pending_effects: Vec<u32>,
         base: Base<Control>,
-        pub(crate) runtime: EffectRuntime,
+        runtime: EffectRuntime,
         #[cfg(not(feature = "player-build"))]
         #[export]
         #[var(get = diag_get_flip_y, set = diag_set_flip_y)]
@@ -478,6 +478,11 @@ mod node_class {
             let root = root.unwrap();
             let backend = root.bind().get_graphwar_backend();
             Some(backend)
+        }
+
+        /// Discard active groups without cancelling queued effect IDs.
+        pub(crate) fn clear_state(&mut self) {
+            self.runtime.groups = std::collections::HashMap::new();
         }
     }
 
