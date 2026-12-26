@@ -1,6 +1,6 @@
 //! Replace only the node tree and button handles. Both managers must do
 //! their own discovery and leave an observable registration order.
-use gw2_rebuild::button_manager::{ButtonHandle, ButtonManager, ButtonTree, Subscriber};
+use gw2_rebuild::button_manager::{ButtonHandle, ButtonManager, ButtonTree};
 use gw2_rebuild::function_button_manager::{
     ButtonEdit, FunctionButtonInput, FunctionButtonManager,
 };
@@ -65,7 +65,7 @@ impl ButtonTree for Tree<'_> {
 }
 
 impl ButtonHandle for Button {
-    fn subscribe(&mut self, _: Subscriber) {
+    fn subscribe(&mut self, _: impl FnMut(&str) + 'static) {
         self.1.borrow_mut().push(self.0);
     }
 }

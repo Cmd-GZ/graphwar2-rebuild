@@ -1684,13 +1684,12 @@ impl GraphwarSetupControl {
 
     /// Bind each row action to the player and the backend present at registration.
     pub fn connect_entry_buttons(&mut self, player_id: u32, row: Gd<Control>) {
-        let backend = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-            self.to_gd().upcast(),
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+            self.base_mut().clone().upcast(),
             "GraphwarRootNode",
         )
-        .unwrap()
-        .bind()
-        .get_graphwar_backend();
+        .unwrap();
+        let backend = root.bind().get_graphwar_backend();
 
         {
             let mut button = GraphwarNodes::get_child_node_by_name::<GraphwarButton>(
@@ -1827,8 +1826,7 @@ impl GraphwarSetupControl {
     fn on_visibility_change(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_visibility_change();
-        let deferred = self.to_gd().callable(DEFERRED_FORCE_TITLE_UPDATE);
-        let _ = deferred.call_deferred(&[]);
+        self.base_mut().call_deferred(DEFERRED_FORCE_TITLE_UPDATE, &[]);
     }
 
     /// Enables or disables `ChatButtonPlay` (`set_disabled(!enabled)`).
@@ -1851,13 +1849,12 @@ impl GraphwarSetupControl {
                 return;
             }
         }
-        let backend = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-            self.to_gd().upcast(),
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+            self.base_mut().clone().upcast(),
             "GraphwarRootNode",
         )
-        .unwrap()
-        .bind()
-        .get_graphwar_backend();
+        .unwrap();
+        let backend = root.bind().get_graphwar_backend();
         backend.borrow_mut().set_game_name(text.to_string());
     }
 
@@ -1871,13 +1868,12 @@ impl GraphwarSetupControl {
                 return;
             }
         }
-        let backend = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-            self.to_gd().upcast::<Node>(),
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+            self.base_mut().clone().upcast::<Node>(),
             "GraphwarRootNode",
         )
-        .unwrap()
-        .bind()
-        .get_graphwar_backend();
+        .unwrap();
+        let backend = root.bind().get_graphwar_backend();
         let backend = backend.borrow();
         if let (Some(edit), Some(client)) = (self.room_name_line_edit.as_mut(), &backend.client) {
             let state = client.get_module::<GraphwarGameStateManager>();
@@ -1896,13 +1892,12 @@ impl GraphwarSetupControl {
                 return;
             }
         }
-        let backend = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-            self.to_gd().upcast(),
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+            self.base_mut().clone().upcast(),
             "GraphwarRootNode",
         )
-        .unwrap()
-        .bind()
-        .get_graphwar_backend();
+        .unwrap();
+        let backend = root.bind().get_graphwar_backend();
         {
             let mut backend = backend.borrow_mut();
             if let Some(client) = &mut backend.client {
@@ -1954,14 +1949,14 @@ impl IControl for GraphwarSetupControl {
     }
 
     fn ready(&mut self) {
-        let myself = self.to_gd();
+        let myself = self.base_mut().clone();
         let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
             myself.clone().upcast(),
             "GraphwarRootNode",
         );
         #[cfg(not(feature = "player-build"))]
         if self.diag_begin_ready(root.as_ref()) {
-            self.diag_wire_standalone(&myself);
+            self.diag_wire_standalone(&self.to_gd());
             return;
         }
         let root = root.unwrap();
@@ -1970,15 +1965,14 @@ impl IControl for GraphwarSetupControl {
 
         self.room_name_line_edit =
             GraphwarNodes::get_node_by_name(myself.clone().upcast(), "RoomNameLineEdit");
+        let changed = self.base().callable("on_text_change");
         let _changed = if let Some(edit) = self.room_name_line_edit.as_mut() {
-            Some(edit.connect("text_changed", &myself.callable("on_text_change")))
+            Some(edit.connect("text_changed", &changed))
         } else {
             None
         };
-        let _visible = self.base_mut().connect(
-            "visibility_changed",
-            &myself.callable("on_visibility_change"),
-        );
+        let visible = self.base().callable("on_visibility_change");
+        let _visible = self.base_mut().connect("visibility_changed", &visible);
 
         self.axis_mode_button =
             GraphwarNodes::get_node_by_name(myself.clone().upcast(), "AxisModeButton");
@@ -2023,11 +2017,12 @@ impl IControl for GraphwarSetupControl {
             GraphwarNodes::get_node_by_name(myself.clone().upcast(), "ChatButtonSetup");
         self.chat_button_play =
             GraphwarNodes::get_node_by_name(myself.clone().upcast(), "ChatButtonPlay");
-        for button in [&mut self.chat_button_setup, &mut self.chat_button_play]
-            .into_iter()
-            .flatten()
-        {
-            let ctrl = myself.clone();
+        let owner = self.to_gd();
+        for button in [&mut self.chat_button_setup, &mut self.chat_button_play] {
+            let ctrl = owner.clone();
+            let Some(button) = button else {
+                continue;
+            };
             let target = button.clone();
             let loader = texture_loader.clone();
             button.bind_mut().add_pressed_callback(Box::new(move |_| {
@@ -2050,8 +2045,9 @@ impl IControl for GraphwarSetupControl {
             GraphwarNodes::get_node_by_name(self.base().get_parent().unwrap(), "ChatBox");
         self.chat_line_edit =
             GraphwarNodes::get_node_by_name(self.base().get_parent().unwrap(), "ChatLineEdit");
+        let submitted = self.base().callable("on_chat_submitted");
         let _submitted = if let Some(edit) = self.chat_line_edit.as_mut() {
-            Some(edit.connect("text_submitted", &myself.callable("on_chat_submitted")))
+            Some(edit.connect("text_submitted", &submitted))
         } else {
             None
         };
@@ -2062,7 +2058,7 @@ impl IControl for GraphwarSetupControl {
             _submitted == Some(godot::global::Error::OK),
         ]);
 
-        let ctrl = myself.clone();
+        let ctrl = self.to_gd();
         backend
             .borrow_mut()
             .subscribe_to_event(GAME_STATE_INFO_EVENT_NAME, move |event| {
@@ -2075,12 +2071,14 @@ impl IControl for GraphwarSetupControl {
                 }
             });
 
+        let ctrl = self.to_gd();
         let setup_button = self.chat_button_setup.clone();
         let play_button = self.chat_button_play.clone();
+        let texture_loader = texture_loader.clone();
         backend
             .borrow_mut()
             .subscribe_to_event(CHAT_MESSAGE_EVENT_NAME, move |event| {
-                let mut ctrl = myself.clone();
+                let mut ctrl = ctrl.clone();
                 let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event
                 else {
                     panic!()
@@ -2114,7 +2112,7 @@ impl IControl for GraphwarSetupControl {
             return;
         }
         let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
-            self.to_gd().upcast(),
+            self.base_mut().clone().upcast(),
             "GraphwarRootNode",
         )
         .unwrap();
@@ -2136,26 +2134,22 @@ impl IControl for GraphwarSetupControl {
                         let Some(team) = teams.get_team(pid) else {
                             continue;
                         };
-                        let (existing, scene, parent) = match team {
-                            GraphwarTeam::Team1 => (
-                                self.team1_entries.get(&pid),
-                                &self.team1_entry_scene,
-                                "Team1Container",
-                            ),
-                            GraphwarTeam::Team2 => (
-                                self.team2_entries.get(&pid),
-                                &self.team2_entry_scene,
-                                "Team2Container",
-                            ),
+                        let (existing, parent) = match team {
+                            GraphwarTeam::Team1 => (self.team1_entries.get(&pid), "Team1Container"),
+                            GraphwarTeam::Team2 => (self.team2_entries.get(&pid), "Team2Container"),
                         };
                         let row = if let Some(row) = existing {
                             row.clone()
                         } else {
                             let mut container = GraphwarNodes::get_node_by_name::<VBoxContainer>(
-                                self.to_gd().upcast(),
+                                self.base_mut().clone().upcast(),
                                 parent,
                             )
                             .unwrap();
+                            let scene = match team {
+                                GraphwarTeam::Team1 => &self.team1_entry_scene,
+                                GraphwarTeam::Team2 => &self.team2_entry_scene,
+                            };
                             let row = scene.instantiate_as::<Control>();
                             container.add_child(&row);
                             let entries = match team {
@@ -2176,10 +2170,11 @@ impl IControl for GraphwarSetupControl {
                 let leader = GraphwarSetupControl::is_leader_local(client);
                 if self.prev_is_leader_local != Some(leader) {
                     self.prev_is_leader_local = Some(leader);
-                    if let Some(container) = GraphwarNodes::get_node_by_name::<HBoxContainer>(
-                        self.to_gd().upcast(),
+                    let container = GraphwarNodes::get_node_by_name::<HBoxContainer>(
+                        self.base_mut().clone().upcast(),
                         "PlayerListContainer",
-                    ) {
+                    );
+                    if let Some(container) = container {
                         let disabled = !leader;
                         for mut btn in GraphwarNodes::get_node_by_type_rec::<Button>(
                             container.upcast::<Node>(),
@@ -2339,10 +2334,11 @@ impl IControl for GraphwarSetupControl {
         }
 
         if self.ip_dirty {
-            if let (Some(mut label), Some(client)) = (
-                GraphwarNodes::get_node_by_name::<Label>(self.to_gd().upcast(), "GameIpLabel"),
-                backend_ref.client.as_ref(),
-            ) {
+            let label = GraphwarNodes::get_node_by_name::<Label>(
+                self.base_mut().clone().upcast(),
+                "GameIpLabel",
+            );
+            if let (Some(mut label), Some(client)) = (label, backend_ref.client.as_ref()) {
                 let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
                 let handler = handler.borrow();
                 let mut addr = handler.addr;

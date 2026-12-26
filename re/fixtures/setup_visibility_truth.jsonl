@@ -1,2 +1,2 @@
-{"case":"primary","entry":"0x4c4ba0","visits":1,"events":[["to_gd",true,[4097,8194]],["upcast_ref","upcast_ref",[4097,8194]],["call_deferred","force_title_update",0,[4097,8194]],["variant_drop",true],["guard_drop",true]]}
-{"case":"alternate","entry":"0x4c4ba0","visits":1,"events":[["to_gd",true,[30583,34952]],["upcast_ref","upcast_ref",[30583,34952]],["call_deferred","force_title_update",0,[30583,34952]],["variant_drop",true],["guard_drop",true]]}
+{"case":"primary","entry":"0x4c4ba0","visits":1,"events":[["base_mut",true,[4097,8194]],["upcast_ref","upcast_ref",[4097,8194]],["call_deferred","force_title_update",0,[4097,8194]],["variant_drop",true],["guard_drop",true]]}
+{"case":"alternate","entry":"0x4c4ba0","visits":1,"events":[["base_mut",true,[30583,34952]],["upcast_ref","upcast_ref",[30583,34952]],["call_deferred","force_title_update",0,[30583,34952]],["variant_drop",true],["guard_drop",true]]}

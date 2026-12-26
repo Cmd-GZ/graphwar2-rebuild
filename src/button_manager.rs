@@ -18,7 +18,7 @@ pub trait ButtonTree: Sized {
 pub type Subscriber = Box<dyn FnMut(&str)>;
 
 pub trait ButtonHandle: 'static {
-    fn subscribe(&mut self, callback: Subscriber);
+    fn subscribe(&mut self, callback: impl FnMut(&str) + 'static);
 }
 
 #[repr(C)]
@@ -47,9 +47,9 @@ impl<B: ButtonHandle> ButtonManager<B> {
         manager.borrow_mut().find_buttons(root);
         for button in &mut manager.borrow_mut().buttons {
             let owner = Rc::clone(&manager);
-            button.subscribe(Box::new(move |command| {
+            button.subscribe(move |command| {
                 (owner.borrow_mut().send)(command);
-            }));
+            });
         }
         manager
     }
@@ -72,7 +72,7 @@ impl<B> ButtonManager<B> {
 
 #[cfg(feature = "gdext-bindings")]
 mod godot_host {
-    use super::{ButtonHandle, ButtonTree, Subscriber};
+    use super::{ButtonHandle, ButtonTree};
     use crate::graphwar_button::GraphwarButton;
     use godot::classes::Node;
     use godot::prelude::*;
@@ -90,8 +90,8 @@ mod godot_host {
     }
 
     impl ButtonHandle for Gd<GraphwarButton> {
-        fn subscribe(&mut self, callback: Subscriber) {
-            self.bind_mut().add_pressed_callback(callback);
+        fn subscribe(&mut self, callback: impl FnMut(&str) + 'static) {
+            self.bind_mut().add_pressed_callback(Box::new(callback));
         }
     }
 }

@@ -7514,3 +7514,43 @@ done
 python3 re/tools/function_coverage.py --stats
 python3 re/tools/check_status.py
 ```
+
+## 248. 按钮订阅和准备页借用顺序
+
+### 248.1 两个按钮管理器
+
+〔观测〕[订阅检查](../tools/button_subscription.py)在 Linux 原版从根节点 `ready` 的 `0x3a3584` 进入。普通按钮从 `0x3aaca0` 前序查找，函数键盘从 `0x3f00b0` 查找。都从子节点开始，命中按钮后继续递归。下表按调用先后列出借用按钮、分配 8 字节闭包捕获和结束按钮借用的位置。macOS 和 Android 列只核对具名目标、顺序和分配实参。
+
+| 平台 | 普通按钮 | 键盘按钮 |
+|---|---|---|
+| Linux | `0x3a3821 → 0x3a3873 → 0x3a38ca` | `0x3f03aa → 0x3f03f8 → 0x3f0457` |
+| macOS Intel | `0x4c132 → 0x4c17b → 0x4c1d2` | `0x64092 → 0x640de → 0x64135` |
+| macOS ARM | `0x4bb88 → 0x4bbb8 → 0x4bbfc` | `0x4cd40 → 0x4cd70 → 0x4cdb4` |
+| Android | `0x39ae0c → 0x39ae3c → 0x39ae80` | `0x42475c → 0x42478c → 0x4247d0` |
+
+〔观测〕在同一棵七节点合成树上改变三次类型匹配，分别得到 1、6、8 个订阅。管理器始终先增加一个强引用。`994e50ea` 先装箱再进 `bind_mut`，现把装箱移到借用内。普通按钮先订阅，键盘订阅追加。调用实际安装的 `FnMut`，普通通路转发 `fire`、`toggle_chat`、`exit_play` 和 `save_screenshot`，键盘在这四个输入中只转发 `fire`。执行捕获的析构后两个管理器各余一个强引用。此处替代了终端发送和引擎接口，通道失败路径另由 [button_channel_oracle.py](../tools/button_channel_oracle.py) 检查。
+
+### 248.2 准备页
+
+〔观测〕Linux `0x4b1640` 是 `GraphwarSetupControl` 的 `base_mut`。原有 [显隐探针](../tools/setup_visibility_oracle.py) 把该入口记为 `to_gd`。重新执行两组原版后只改事件名。四份原件的[调用点核对](../tools/setup_guard_paths.py)覆盖 7 个方法，每份命中 97 个所选调用点，含 12 个 `base_mut`。地址序列包含互斥分支和异常清理，不能当作执行次数。
+
+[借用对照](../tools/setup_pair.py)在 Linux 原版和优化玩家库中执行实际的 `godot-cell` 保护与归还逻辑。模拟独占调用入口、Godot 方法、节点查找和后端订阅边界。读取不可访问计数、临时值和捕获。三类输入共 76 组。`994e50ea` 各组都至少有一个事件不同，修订库各组的所测事件均与原版相同。
+
+- 〔观测〕显隐回调从 `0x4c4bab` 借用基类，`0x4c4be6` 对对象延迟调用 `force_title_update`，参数为空。`0x4c4bf0` 经槽 `0x9ba720` 释放返回的 Variant，`0x4c4bf9` 才归还借用。旧库通过 Callable 延迟调用，派发时不可访问计数为 0，原版为 1。
+- 〔观测〕5 组命中根节点，6 组缺根。除 `ready` 外，基类借用跨过查根与 `unwrap`，命中时在绑定根之前归还。`force_title_update` 执行到返回，另四条命中路径止于首次根绑定。缺根止于 panic 入口。`process` 后续两队容器、玩家列表和 IP 标签的查找另按静态调用点核对。
+- 〔观测〕`ready` 首次借用只跨过基类克隆。两输入框与两聊天按钮各自有无，另五个按钮一并有无，搭配连接全成功或全失败，共 64 组。`0x4cf8b0 / 0x4cf92d / 0x4d0977` 均先构造 Callable。缺输入框时跳过连接，仍保留临时值。聊天按钮各自在判断有无之前克隆控制器。第二次后端订阅单独克隆纹理加载器。两个聊天按钮都存在时该处强引用数为 5，都缺时为 3。最后在 `0x4d0d0c / 0x4d0d2f / 0x4d0d52` 按提交、显隐、文本改变的顺序释放 Callable。
+
+〔观测〕macOS x86_64 和 arm64 的 `ready` 都有 8 个直接闭包。序号 5 和 7 的入口分别是 `0x138300 / 0x138b70` 和 `0x1157b0 / 0x115f08`。[聊天探针](../tools/setup_chat_scene.py) 在调试库先检查各序号恰好对应一个独立地址，再跟踪点击和消息。对照构建在两次信号连接处使用 `Option::map`，闭包增至 10 个，按旧序号采集会漏掉两类事件，即使界面记录相同。序号只用于定位，行为仍看 Linux 事件序列。
+
+〔未知〕这些借用或分配差异能否单独引起玩家可见故障。缺节点与连接失败来自合成输入。以下命令使用 §246 的构建方式，可另加 `--previous` 指向 `994e50ea` 同参数优化库。
+
+```bash
+P=.reference/venv/bin/python
+SO="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+for opt in -B -BO; do
+  "$P" "$opt" re/tools/button_subscription.py --check --player "$SO"
+  "$P" "$opt" re/tools/setup_pair.py --check --player "$SO"
+  "$P" "$opt" re/tools/setup_guard_paths.py --check --trace
+  "$P" "$opt" re/tools/setup_visibility_oracle.py --check
+done
+```

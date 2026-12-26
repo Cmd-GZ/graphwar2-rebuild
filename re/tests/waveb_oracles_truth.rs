@@ -542,7 +542,7 @@ fn setup_visibility_change_matches_linux_unicorn_truth() {
             .collect();
         assert_eq!(
             tags,
-            ["to_gd", "upcast_ref", "call_deferred", "variant_drop", "guard_drop"],
+            ["base_mut", "upcast_ref", "call_deferred", "variant_drop", "guard_drop"],
             "{}",
             row.case
         );

@@ -210,14 +210,11 @@ def source(client=None):
                     if re.search(r"(?:GraphwarSetupControl as .*IControl|IControl for .*GraphwarSetupControl)>::process$", r)]
         ctrl = "GraphwarSetupControl>::"
 
-        def callback(index):
-            (address,) = {
-                int(r.split()[0], 16) for r in rows if "GraphwarSetupControl" in r
-                and r.endswith(">::ready::{closure#" + str(index) + "}")
-            }
-            return address
+        from setup_guard_paths import ready_callbacks
 
-        methods = dict(click=callback(5), message=callback(7),
+        callbacks = ready_callbacks((int(r.split()[0], 16), r) for r in rows
+                                    if "GraphwarSetupControl" in r)
+        methods = dict(click=callbacks[5], message=callbacks[7],
                        clear=site(ctrl+"clear_state"), frame=process)
         texture = "godot_core::gen::classes::texture_2d::re_export::Texture2D"
         calls = dict(get=site("TextureHandle>>::get_chat_texture"),

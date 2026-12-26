@@ -53,10 +53,10 @@ impl ButtonTree for Node {
 }
 
 impl ButtonHandle for Button {
-    fn subscribe(&mut self, callback: Subscriber) {
+    fn subscribe(&mut self, callback: impl FnMut(&str) + 'static) {
         let scene = self.1.upgrade().unwrap();
         scene.attached.borrow_mut().push(self.0);
-        scene.callbacks[self.0].borrow_mut().push(callback);
+        scene.callbacks[self.0].borrow_mut().push(Box::new(callback));
     }
 }
 

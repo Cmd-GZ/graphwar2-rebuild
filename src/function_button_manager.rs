@@ -59,9 +59,9 @@ impl<B: ButtonHandle, I: FunctionButtonInput> FunctionButtonManager<B, I> {
         manager.borrow_mut().find_buttons(root);
         for button in &mut manager.borrow_mut().buttons {
             let owner = Rc::clone(&manager);
-            button.subscribe(Box::new(move |command| {
+            button.subscribe(move |command| {
                 owner.borrow_mut().on_button_pressed(command);
-            }));
+            });
         }
         manager
     }
