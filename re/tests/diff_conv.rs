@@ -1,7 +1,7 @@
 //! 回放对拍**收敛**层的验收（`docs/142-diff-converge.md`）。
 //!
 //! 每个用例要么钉住一条**从回放里读出来的真值**（逐位验证），要么是它的**负样本**
-//! （证明这条规则不是"怎么写都算过"）。语料相关的那条在没有语料时会打印原因跳过，
+//! （证明这条规则不是"怎么写都算过"）。缺少本地语料时，语料验收项由 libtest 标为 ignored，
 //! 不静默通过（和 `tests/replay_diff.rs::real_corpus_smoke_if_present` 同一约定）。
 
 use gw2_rebuild::_scaffold::diffconv::{
@@ -9,7 +9,7 @@ use gw2_rebuild::_scaffold::diffconv::{
     unbalanced_brackets, ConvPredictor,
 };
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::_scaffold::replaydiff::{captured_execution_tick, default_corpus_dir, Msg, Policy};
+use gw2_rebuild::_scaffold::replaydiff::{captured_execution_tick, Msg, Policy};
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 
 /// 回放里的一行 `FunctionInfo` / `EffectInfo` 原文，按同一口径解析。
@@ -405,28 +405,22 @@ fn real_hole_waits_for_its_exact_tick_instead_of_fire_or_fixed_delay() {
 }
 
 // ---------------------------------------------------------------------------
-// 6. 语料冒烟（没有语料就打印原因跳过，不静默通过）
+// 6. 固定语料的逐字节验收
 // ---------------------------------------------------------------------------
 
 /// 真语料里**已判定完全一致**的几份：逐字节比完整批窗口。
 ///
 /// 这些名字与内容都来自只读语料，改动语料不该影响它们；一旦失败说明回归了。
 #[test]
+#[cfg_attr(not(gw2_corpus), ignore = "requires GW2_REPLAY_DIR or the frozen replay snapshot")]
 fn real_corpus_replays_that_are_byte_identical() {
-    let dir = default_corpus_dir();
-    if !dir.is_dir() {
-        eprintln!("跳过：回放语料目录不存在（{}）", dir.display());
-        return;
-    }
+    let dir = gw2_re::replay_corpus();
     // 覆盖三条不同的机制：target ⇒ SparkEffect、多死效、DiffEq。
     let cases = ["1782640359", "1782640692", "1782760485"];
     let policy = strict_policy();
     for name in cases {
         let p = dir.join(name);
-        if !p.is_file() {
-            eprintln!("跳过 {name}：语料里没有这一份");
-            continue;
-        }
+        assert!(p.is_file(), "missing replay {name}");
         let r = gw2_rebuild::_scaffold::diffconv::run_file(&p, &policy, 8);
         assert!(r.scored_batches > 0, "{name} 应该有结算批");
         assert!(r.clean, "{name} 应当完全一致，逐批成因：{:?}", r.causes);

@@ -14,13 +14,11 @@ struct Tables {
 }
 
 #[test]
+#[cfg_attr(not(gw2_snapshot), ignore = "requires the private frozen replay snapshot")]
 fn original_checkpoint_tables_on_every_frozen_replay() {
     let dir = gw2_re::repo_root()
         .join(".reference/replays/gw2-replays-snapshot/replays");
-    if !dir.exists() {
-        eprintln!("no local replay snapshot");
-        return;
-    }
+    assert!(dir.is_dir(), "missing frozen replay snapshot");
     let mut files = 0;
     let mut ordinary = 0;
     let mut clips = 0;

@@ -110,8 +110,8 @@ fn two_failure_arms_carry_two_different_source_lines() {
     );
 }
 
-/// 判据：两个失败臂都必须把 `TAG_INVALID` 写进返回值首字
-/// （`0x469244` / `0x469268`+`0x469318`）；`0x4a` = 74 = 变体数，落在合法判别空间之外。
+/// Android 2.0.60 的两条失败臂（`0x469244` / `0x469268`+`0x469318`）返回的
+/// 首字低位等于变体数。此处只核对该构建的记录，其他构建见验证 §111。
 #[test]
 fn invalid_sentinel_is_outside_the_74_variant_tag_space() {
     let n = gw2_rebuild::events::ALL_VARIANTS.len();
@@ -277,15 +277,14 @@ fn utf8_failure_stops_at_the_first_arm() {
 // 6. 对照（判据 V3/V4，见 `fixtures/event_serde_body_plan.txt` §4）
 // ---------------------------------------------------------------------------
 
-/// **V4 对照**：74 个变体的判别值必须逐个 = `TAG_BASE | WIRE_SPEC.tag`。
+/// 核对字段表的 74 个逻辑编号。原版内存首字见验证 §29 和 §111。
 ///
 /// 真值来源两处独立：①`0x4695ac` 的 74 格跳表按下标分派；②`0x3d38f0` 里每条分支的
 /// `mov $N,%ebx`（`docs/114` §3）。本断言用 `WIRE_SPEC` 的 tag 列做中间量。
 #[test]
 fn every_variant_discriminant_is_tag_base_or_its_wire_tag() {
     use gw2_rebuild::_scaffold::protocol::WIRE_SPEC;
-    // 只校验"变体名 → tag"这层能对上（判别值本身由 `#[repr(u64)] + 显式值` 保证，
-    // 见 `src/graphwar_event.rs` §7 的 `enum_has_74_variants_...` 单测）。
+    // GraphwarEvent 采用 Rust 默认布局。此处只检查编号集合。
     assert_eq!(WIRE_SPEC.len(), 74);
     let mut tags: Vec<u16> = WIRE_SPEC.iter().filter_map(|e| e.tag).collect();
     tags.sort_unstable();
@@ -369,13 +368,11 @@ fn replay_event_frames_match_sender_and_linux_receiver() {
 }
 
 #[test]
+#[cfg_attr(not(gw2_snapshot), ignore = "requires the private frozen replay snapshot")]
 fn all_replay_frames_match_sender_and_linux_receiver() {
     let dir = gw2_re::repo_root()
         .join(".reference/replays/gw2-replays-snapshot/replays");
-    if !dir.exists() {
-        eprintln!("no frozen replay directory, only testing checked-in frames");
-        return;
-    }
+    assert!(dir.is_dir(), "missing frozen replay snapshot");
     let mut count = 0;
     let mut sources = std::collections::HashSet::new();
     for row in transcripts().filter(|r| !r.source.ends_with(".jsonl")) {

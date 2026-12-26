@@ -22,10 +22,11 @@
 //! cargo run --release --offline --example diffconv_parity -- --dir <快照>
 //! ```
 //!
-//! 本文件默认只跑一个**固定样本**（语料在时），并支持 `GW2_PARITY_FULL=1` 跑全语料。
+//! 默认对冻结快照或 `GW2_REPLAY_DIR` 跑固定样本，缺语料时标为 ignored。
+//! `GW2_PARITY_FULL=1` 另启全量对照，缺语料即失败。
 
 use gw2_rebuild::_scaffold::diffconv::{parity_dir, parity_file, Parity};
-use gw2_rebuild::_scaffold::replaydiff::{default_corpus_dir, split_batches, Msg, Replay};
+use gw2_rebuild::_scaffold::replaydiff::{split_batches, Msg, Replay};
 
 /// 固定样本：覆盖 Normal 单发自由飞行 / Normal 单发撞障碍 / Normal 多发批（11 批）/
 /// Normal 撞障碍但零死亡 / DiffEq（**现在也要求逐位相同**，见 `docs/06-verification.md` (6-33)）。
@@ -60,26 +61,14 @@ fn report(tag: &str, p: &Parity) {
 
 /// **核心断言**：固定样本上，Normal 轴的每一发都逐位相同。
 #[test]
+#[cfg_attr(not(gw2_corpus), ignore = "requires GW2_REPLAY_DIR or the frozen replay snapshot")]
 fn conv_layer_matches_the_kernel_bit_for_bit_on_the_fixed_sample() {
-    let dir = default_corpus_dir();
-    if !dir.is_dir() {
-        eprintln!("跳过：回放语料目录不存在（{}）", dir.display());
-        return;
-    }
+    let dir = gw2_re::replay_corpus();
     let mut p = Parity::default();
-    let mut files = 0usize;
     for name in SAMPLE {
         let path = dir.join(name);
-        if !path.is_file() {
-            eprintln!("跳过 {name}：语料里没有这一份");
-            continue;
-        }
-        files += 1;
+        assert!(path.is_file(), "missing replay {name}");
         parity_file(&path, &mut p, 8);
-    }
-    if files == 0 {
-        eprintln!("跳过：样本里的回放一份都不在语料里（{}）", dir.display());
-        return;
     }
     report("样本", &p);
     assert!(p.shots > 0, "样本里应当有 Normal 结算批（实际 0 发）");
@@ -101,7 +90,8 @@ fn conv_layer_matches_the_kernel_bit_for_bit_on_the_fixed_sample() {
     // 期望值 `end_x = 4.988566611566738` 是**回放原文里的那个值**，由
     // `tools/gen_test_expectations2.py` 的 `D01/D02` 段复算登记。
     let real = dir.join("1782640359");
-    if real.is_file() {
+    assert!(real.is_file(), "missing replay 1782640359");
+    {
         let replay = Replay::load(&real).expect("真回放应能读");
         let batches = split_batches(&replay);
         assert_eq!(batches.len(), 1, "1782640359 只有 1 个结算批");
@@ -149,21 +139,15 @@ fn conv_layer_matches_the_kernel_bit_for_bit_on_the_fixed_sample() {
 
 /// 全语料：`GW2_PARITY_FULL=1` 时跑（约 1080 批 / 1290 发；debug 下很慢，默认不跑）。
 #[test]
+#[cfg_attr(not(gw2_full_parity), ignore = "full replay parity requires GW2_PARITY_FULL=1")]
 fn full_corpus_parity_matches_the_documented_command() {
-    if std::env::var("GW2_PARITY_FULL").is_err() {
-        eprintln!(
-            "跳过：默认只跑固定样本。全语料用 `GW2_PARITY_FULL=1 cargo test --offline --test diffconv_parity`，\
-             或 `cargo run --release --offline --example diffconv_parity -- --dir <快照>`（docs/06-verification.md (6-30.5)）"
-        );
-        return;
-    }
-    let dir = default_corpus_dir();
-    if !dir.is_dir() {
-        eprintln!("跳过：回放语料目录不存在（{}）", dir.display());
-        return;
-    }
+    let dir = gw2_re::replay_corpus();
     let p: Parity = parity_dir(&dir, 8);
     report("全语料", &p);
+    assert!(p.shots > 0, "no replay shots compared");
+    if std::env::var_os("GW2_REPLAY_DIR").is_none() {
+        assert_eq!((p.files, p.batches, p.shots), (286, 1080, 1290));
+    }
     assert!(p.mismatches_total == 0, "全语料必须逐位相同");
     assert_eq!(p.shots_identical, p.shots);
     assert_eq!(p.destroy_equal, p.destroy_compared);

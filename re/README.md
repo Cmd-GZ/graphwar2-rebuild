@@ -49,6 +49,8 @@ All numbers below are reproducible via the verification commands at the bottom o
 
 ## Verification Commands
 
+Public CI runs a subset in a checkout without `.reference/`. It lists ignored tests by name. Set `GW2_REQUIRE_REPLAY_SNAPSHOT=1` to require the local frozen inventory for Cargo tests. The three replay checks below also verify its contents. To run the additional parity comparison, set `GW2_PARITY_FULL=1`. See [native checks and local evidence](docs/18-build.md).
+
 Run from the repository root:
 
 ```bash
@@ -78,4 +80,7 @@ R=.reference/replays/gw2-replays-snapshot/replays
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json .agent-work/f.jsonl
 cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
 cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json .agent-work/c.jsonl
+python3 re/tools/bit_exact_attrib.py --json .agent-work/f.jsonl --check-baseline --axis fire --snapshot "$R"
+python3 re/tools/bit_exact_attrib.py --json .agent-work/b.jsonl --check-baseline --axis batch --snapshot "$R"
+python3 re/tools/bit_exact_attrib.py --json .agent-work/c.jsonl --check-baseline --axis batch_conv --snapshot "$R"
 ```

@@ -300,3 +300,39 @@ if ($LASTEXITCODE) { throw "Player layout tests failed" }
 〔观测〕研究工具的 `re/scaffold/rng.rs` 用 `rand` 的线程随机源或固定种子驱动离线测试，`seed_from_os` 用 `OsRng` 取种子。`re/scaffold/replaydiff.rs` 在 Windows 下默认从 `%APPDATA%\Godot\app_userdata\Graphwar\replays` 读取玩家回放。同进程对照则使用仓库中的冻结样本。
 
 **尚未在真机验证**：Windows 物理机的图形及全场交互、Android 真机/APK 导出（缺 `export_presets.cfg`、Android SDK 与 JDK）、macOS `.dylib` 及 `arm64` 桌面目标。
+
+## 5. 公开构建与本地物证
+
+[Native player checks](../../.github/workflows/native.yml) 在推送到 `master`、提交拉取请求和手动触发时运行。每一行均在对应的 [GitHub 托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 上检查系统、CPU 和 `rustc -vV` 的宿主三元组。
+
+| 运行器 | Rust 目标 | 检查的玩家库 |
+|---|---|---|
+| `ubuntu-24.04` | `x86_64-unknown-linux-gnu` | ELF64 x86-64 |
+| `windows-2025` | `x86_64-pc-windows-msvc` | PE32+ AMD64 DLL |
+| `macos-15-intel` | `x86_64-apple-darwin` | Mach-O x86_64 dylib |
+| `macos-15` | `aarch64-apple-darwin` | Mach-O arm64 dylib |
+
+在没有 `.reference/`、未设置回放覆盖变量的全新检出中，使用 Python 3.12 和 stable Rust。以下以 Linux 为例，其他平台替换为表中目标。
+
+```bash
+python3 re/tools/test_native_ci.py
+python3 re/tools/native_ci.py tests x86_64-unknown-linux-gnu
+python3 re/tools/native_ci.py player x86_64-unknown-linux-gnu
+```
+
+- `tests` 对 `gw2-re` 关闭默认功能，运行[脚本](../tools/native_ci.py)所列的公开测试与仓库夹具。事件布局检查按字段位置和线上字节比较，各平台内存里的空值首字另见[验证 §111](06-verification.md#111-各端事件解码与空值)。摘要区分执行通过、失败、忽略和整组未执行。核对每条执行结果、忽略名单和完整套件数。私有测试意外通过、重复、漏报、被过滤、进程失败都会使检查失败。Windows x64 多编入 `windows_function::original_windows_function_entries`，需要自备 DLL 和快照。
+- `player` 按当前提交导出白名单文件，用独立 Cargo 目录和 `player-build` 编译无视频库。检查依赖清单、目标格式和架构，在新进程加载动态库并查找 `gdext_rust_init`。这一步只到符号查找，仍需另验 Godot 初始化、资源导入、显示、视频和原版对照。Windows 这一步走 MSVC，原版数值环境见[验证 §360](06-verification.md#360-windows-玩家库的数学调用)。
+- 公开任务不接收原版包、私有回放或玩家目录，不发布构建产物。仓库内有真值的部分可检验所选字段。合成用例仅用于回归。没有运行的项目不计作通过或原版复原证据。
+
+### 5.1 本地语料的选择和失败条件
+
+[研究包的构建脚本](../build.rs) 只影响 `gw2-re`。缺少冻结目录时，依赖该目录的用例显示为 `ignored`。三个语料测试文件 `diff_conv`、`diffconv_parity`、`replay_diff` 优先用显式 `GW2_REPLAY_DIR`，默认用冻结快照。命令行工具仍保留各自的目录选择。指定错误目录、缺必需样本或显式强跑却没有数据都会失败。
+
+```bash
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --test replay_function_truth -- --include-ignored
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 GW2_PARITY_FULL=1 cargo test --release --offline --test diffconv_parity
+```
+
+首个开关要求 `MANIFEST.tsv`、`SHA256SUMS` 和其中列出的 401 份不同回放都在。内容摘要由三轴命令的 `bit_exact_attrib.py --snapshot` 另验。第二个开关增加全量收敛层和内核的对照。Windows 的点列对照还需自备原版 DLL，命令见 §4。Linux 默认核对存档，指定 `GW2_ORACLE_PYTHON` 才额外执行原版机器码。两类结果应分开记录。
+
+〔观测〕本轮 Linux 无私有文件的副本编入 19 组，16 组执行了 122 项，3 组全部忽略，合计 10 项忽略。分别给 9 个含忽略项的测试目标追加 `-- --ignored`，10 项均失败，0 项通过。另以 `--features gdext-bindings --test wave4_slice3a_truth -- --ignored live_replay_` 强跑 3 项，均因缺物证失败。只保留清单却缺实际回放的目录也未通过必备检查。这些是本机对检查流程的负控，其他架构须查各自的任务记录。

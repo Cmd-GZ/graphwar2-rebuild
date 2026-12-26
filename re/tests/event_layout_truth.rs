@@ -1,6 +1,7 @@
-//! Compare the Linux and Android decoders' accepted input, re-encoded output and
-//! individual field locations without reading any Rust padding or pointers.
-//! Regenerate with `tools/event_layout_oracle.py --write`.
+//! Compare accepted inputs, serialized bytes and field locations. The five
+//! 2.0.60 images agree on these checks. Native None encodings stay in the
+//! original-image probes. See re/tools/event_platforms.py and §111.
+//! Regenerate with `re/tools/event_layout_oracle.py --write`.
 
 use gw2_rebuild::graphwar_event::{GraphwarEvent, EVENT_BYTES, TAG_BASE};
 use serde::Deserialize;

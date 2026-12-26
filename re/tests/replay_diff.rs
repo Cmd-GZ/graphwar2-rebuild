@@ -9,7 +9,7 @@
 //! 4. 口径里声明排除的东西（tick / `effect_id` 绝对值 / 我方不产的消息）
 //!    确实被排除 —— 否则"全绿"是假的。
 //!
-//! 语料本体在 `~/.local/share/godot/.../replays`（**只读**、不入库），
+//! 本地语料取自冻结快照或 `GW2_REPLAY_DIR`（只读、不入库），
 //! 所以本文件自带一份**合成回放**：它的结算批由我们自己的 `Match::fire` 生成，
 //! 保证"期望值"与"我方预测"在构造上一致 —— 然后只改一个字节，看比对器抓不抓得到。
 
@@ -380,34 +380,29 @@ fn gunzip_rejects_corrupted_streams() {
 // 真实语料上的冒烟（**只读**、可跳过）
 // ---------------------------------------------------------------------------
 
-/// 若本机有真回放，取最小的 3 份跑一遍（只读）。
+/// 若本机有真回放，取最小的 3 份非空回放跑一遍（只读）。
 ///
-/// 目录不存在时**跳过并打印原因**（仓库约定：缺资产不许静默通过）。
+/// 缺少语料时由测试框架标记为忽略。显式运行时须有可读样本。
 #[test]
+#[cfg_attr(not(gw2_corpus), ignore = "requires GW2_REPLAY_DIR or the frozen replay snapshot")]
 fn real_corpus_smoke_if_present() {
-    let dir = gw2_rebuild::_scaffold::replaydiff::default_corpus_dir();
-    if !dir.is_dir() {
-        eprintln!("skip: 没有真回放目录 {}（本测试需要本机语料）", dir.display());
-        return;
+    let dir = gw2_re::replay_corpus();
+    let mut sized = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file()
+            && !matches!(
+                path.file_name().and_then(|v| v.to_str()),
+                Some("SHA256SUMS" | "MANIFEST.tsv")
+            )
+        {
+            sized.push((path.metadata().unwrap().len(), path));
+        }
     }
-    let mut files: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.is_file())
-        .collect();
-    files.sort();
-    if files.is_empty() {
-        eprintln!("skip: {} 是空的", dir.display());
-        return;
-    }
-    // 取最小的 3 份，控制测试时间（整份语料见 examples/replay_diff.rs）
-    let mut sized: Vec<(u64, std::path::PathBuf)> = files
-        .iter()
-        .map(|p| (std::fs::metadata(p).map(|m| m.len()).unwrap_or(0), p.clone()))
-        .collect();
+    assert!(!sized.is_empty(), "empty replay corpus");
     sized.sort();
-    for (n, (_len, p)) in sized.iter().take(3).enumerate() {
+    let mut compared = 0;
+    for (n, (_len, p)) in sized.iter().enumerate() {
         let r = Replay::load(p).unwrap_or_else(|e| panic!("第 {n} 份读不了: {e}"));
         assert!(r.gzipped, "真实回放应当是 gzip");
         if r.msgs.is_empty() {
@@ -418,7 +413,12 @@ fn real_corpus_smoke_if_present() {
         let rep = run_file(p, &Policy::default(), 4);
         assert!(rep.error.is_none(), "{} 跑出错: {:?}", p.display(), rep.error);
         assert_eq!(rep.msgs, r.msgs.len());
+        compared += 1;
+        if compared == 3 {
+            break;
+        }
     }
+    assert!(compared > 0, "no replay events compared");
 }
 
 /// Native samples ambiguous-a/b have identical received positions but

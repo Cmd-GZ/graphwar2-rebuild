@@ -59,6 +59,8 @@ The game source lives in `src/` and `client/`. The [research workspace](re/READM
 
 ## Development & Verification
 
+[Native player checks](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/workflows/native.yml) run public fixture tests and load a clean player library on Linux x64, Windows x64 and both Mac architectures. The job summary lists tests that require local data separately. [Build and evidence checks](re/docs/18-build.md) cover the limits of each step.
+
 All reverse-engineering evidence, address mappings, machine-code oracles, and gameplay mechanism manuals live in [`re/`](re/README.md):
 
 - Reverse-engineering overview & verification commands: [`re/README.md`](re/README.md)

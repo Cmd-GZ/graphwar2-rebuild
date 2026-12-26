@@ -46,8 +46,8 @@ fn compare(errors: &mut Vec<String>, label: &str, data: &[u8], want: &[u8]) {
 
 #[test]
 #[cfg_attr(
-    all(target_os = "windows", target_arch = "x86_64"),
-    ignore = "loads the supplied 2.0.60 DLL and replays"
+    any(not(gw2_snapshot), all(target_os = "windows", target_arch = "x86_64")),
+    ignore = "requires the frozen replay snapshot and, on Windows x64, the original DLL"
 )]
 fn replay_endpoints_and_original_point_vectors() {
     // Cross-built Windows executables can run in a different checkout. The
@@ -58,10 +58,7 @@ fn replay_endpoints_and_original_point_vectors() {
     } else {
         gw2_re::repo_root().join(snapshot)
     };
-    if !dir.exists() && !WINDOWS_DLL {
-        eprintln!("no local replay snapshot");
-        return;
-    }
+    assert!(dir.is_dir(), "missing frozen replay snapshot");
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     let mut windows = windows_replay::Client::new();
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]

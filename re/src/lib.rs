@@ -10,3 +10,12 @@ pub fn repo_root() -> &'static Path {
         .parent()
         .expect("re/ crate must reside under repository root")
 }
+
+/// Use reproducible data for corpus tests. CLI defaults still follow the game.
+pub fn replay_corpus() -> std::path::PathBuf {
+    let dir = std::env::var_os("GW2_REPLAY_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| repo_root().join(".reference/replays/gw2-replays-snapshot/replays"));
+    assert!(dir.is_dir(), "missing replay corpus: {}", dir.display());
+    dir
+}

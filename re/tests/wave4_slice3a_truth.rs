@@ -641,13 +641,11 @@ fn replay_tick_consumes_the_queued_radius_once() {
 }
 
 #[test]
+#[cfg_attr(not(gw2_snapshot), ignore = "requires the private frozen replay snapshot")]
 fn live_replay_history_keeps_correction_across_seek_and_rewind() {
     let repo = gw2_re::repo_root();
     let path = repo.join(".reference/replays/gw2-replays-snapshot/replays/1782641987");
     let path = path.as_path();
-    if !path.exists() {
-        return;
-    }
     let mut client = LiveGameClient::from_replay(load_replay_events(path), None, test_profile("Viewer"));
     for _ in 0..2 {
         let old = std::rc::Rc::downgrade(&client.module::<FunctionHistoryRecorder>());
@@ -673,15 +671,13 @@ fn live_replay_history_keeps_correction_across_seek_and_rewind() {
 }
 
 #[test]
+#[cfg_attr(not(gw2_snapshot), ignore = "requires the private frozen replay snapshot")]
 fn live_replay_history_frozen_corpus() {
     use std::collections::HashMap;
     use gw2_rebuild::_scaffold::replay_inflate::gunzip;
 
     let dir_buf = gw2_re::repo_root().join(".reference/replays/gw2-replays-snapshot/replays");
     let dir = dir_buf.as_path();
-    if !dir.is_dir() {
-        return;
-    }
     let manifest = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
     let mut replays = 0;
     let mut infos = 0;
@@ -752,14 +748,12 @@ fn live_replay_history_frozen_corpus() {
 }
 
 #[test]
+#[cfg_attr(not(gw2_snapshot), ignore = "requires the private frozen replay snapshot")]
 fn live_replay_player_normal_and_diffeq_snapshot_replays() {
     let dir_buf = gw2_re::repo_root().join(".reference/replays/gw2-replays-snapshot/replays");
     let dir = dir_buf.as_path();
     let normal_path = dir.join("1793897298");
     let diffeq_path = dir.join("1783255495");
-    if !normal_path.exists() || !diffeq_path.exists() {
-        return;
-    }
 
     // Normal replay 1793897298
     let events = load_replay_events(&normal_path);

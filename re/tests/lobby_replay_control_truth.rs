@@ -1167,6 +1167,16 @@ fn replay_control_parses_real_replay_jsonl_end_to_end() {
 /// the icon briefly installed before a turn limit overwrites the button.
 #[test]
 fn replay_list_and_clicks_match_supplied_controller() {
+    check_replay_list(false);
+}
+
+#[test]
+#[cfg_attr(not(gw2_snapshot), ignore = "requires the private frozen replay snapshot")]
+fn replay_list_and_clicks_on_frozen_snapshot() {
+    check_replay_list(true);
+}
+
+fn check_replay_list(frozen: bool) {
     use gw2_rebuild::graphwar_replay_reader::load_game;
     use serde::Deserialize;
     use std::rc::Rc;
@@ -1202,6 +1212,9 @@ fn replay_list_and_clicks_match_supplied_controller() {
     let mut added = 0;
     for line in include_str!("../fixtures/replay_control_truth.jsonl").lines() {
         let sample: Directory = serde_json::from_str(line).unwrap();
+        if sample.inputs.is_none() != frozen {
+            continue;
+        }
         let mut files = HashMap::new();
         if let Some(inputs) = sample.inputs {
             for (name, input) in inputs {
@@ -1214,9 +1227,7 @@ fn replay_list_and_clicks_match_supplied_controller() {
             }
         } else {
             assert_eq!(sample.source, "snapshot");
-            if !base.is_dir() {
-                continue;
-            }
+            assert!(base.is_dir(), "missing frozen replay snapshot");
             for name in &sample.names {
                 files.insert(
                     name.clone(),
@@ -1355,6 +1366,6 @@ fn replay_list_and_clicks_match_supplied_controller() {
         drop(control);
         assert!(weak.upgrade().is_none());
     }
-    assert_eq!(checked, if base.is_dir() { 429 } else { 28 });
+    assert_eq!(checked, if frozen { 401 } else { 28 });
     eprintln!("replay controller: {checked} files, {added} rows");
 }

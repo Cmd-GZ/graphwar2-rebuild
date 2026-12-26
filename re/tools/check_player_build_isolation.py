@@ -46,6 +46,7 @@ REQUIRED_COMPAT_LINUX = frozenset({
     "compat/runtime/bot_workers.rs",
     "compat/runtime/linux_signals.rs",
 })
+REQUIRED_COMPAT_MACOS = REQUIRED_COMPAT_LINUX - {"compat/runtime/linux_signals.rs"}
 REQUIRED_COMPAT_WINDOWS = frozenset({
     "compat/math/mod.rs",
     "compat/math/windows_math.rs",
@@ -228,9 +229,11 @@ def check_dev_exports(dev_syms: Iterable[str]) -> list[str]:
 
 
 def check_player_dep_info(
-    files: Iterable[str], *, video_codecs: bool = False, windows: bool = False,
+    files: Iterable[str], *, video_codecs: bool = False, windows: bool = False, macos: bool = False,
 ) -> list[str]:
-    """Require exactly the audited source set for this x86-64 player profile."""
+    """Require exactly the audited source set for this player profile."""
+    if windows and macos:
+        raise ValueError("conflicting platform selections")
     ledger = REPO_ROOT / "re/fixtures/module_denom_audit.tsv"
     with ledger.open(encoding="utf-8") as stream:
         rows = csv.DictReader((s for s in stream if not s.startswith("#")), delimiter="\t")
@@ -240,6 +243,8 @@ def check_player_dep_info(
     if not video_codecs:
         modules.remove(VIDEO_WRITER)
     compat = REQUIRED_COMPAT_WINDOWS if windows else REQUIRED_COMPAT_LINUX
+    if macos:
+        compat = REQUIRED_COMPAT_MACOS
     required = {"src/lib.rs"} | modules | compat
     actual = set(files)
     errors = []

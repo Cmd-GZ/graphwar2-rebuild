@@ -100,13 +100,11 @@ fn list_refresh_and_gzip_or_line_failure_scope() {
 }
 
 #[test]
+#[cfg_attr(not(gw2_snapshot), ignore = "requires the private frozen replay snapshot")]
 fn frozen_replays_compare_original_input_and_typed_reencode_separately() {
     let dir = gw2_re::repo_root()
         .join(".reference/replays/gw2-replays-snapshot/replays");
-    if !dir.exists() {
-        eprintln!("no local replay snapshot");
-        return;
-    }
+    assert!(dir.is_dir(), "missing frozen replay snapshot");
     let mut files = 0;
     let mut unchanged = 0;
     let mut loaded = 0;

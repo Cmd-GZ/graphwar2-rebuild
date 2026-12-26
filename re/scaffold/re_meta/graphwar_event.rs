@@ -2,6 +2,8 @@
 
 pub const TAG_BASE: u64 = 0x8000_0000_0000_0000;
 pub const TAG_NEW_CONNECTION_REQUEST: u64 = 0x8000_0000_0000_0004;
+/// Failed decode in the 2.0.60 Linux, Android and Windows images.
+/// Both macOS images returned u64::MAX. Rust chooses the local representation.
 pub const TAG_INVALID: u64 = 0x8000_0000_0000_004a;
 pub const EVENT_BYTES: usize = 0x48;
 pub const SERIALIZE_VEC_CAPACITY: usize = 128;
