@@ -9,4 +9,4 @@
 ; 判据见 `client/tools/spike_class_check.gd`（`bash client/run.sh spike-class`）。
 
 [node name="AxisDrawer" type="AxisDrawer"]
-axis_mode = 3
+axis_mode = 1

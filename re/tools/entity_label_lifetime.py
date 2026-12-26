@@ -139,13 +139,24 @@ class Mirror(Watch, PlayerRoom):
 
     def scene_path(self, u):
         check(self.rd(u.reg_read(SI), u.reg_read(DX)) == b"res://name_label.tscn")
+        self.creation.append("path")
         return self.out(u, 0, 703)
 
-    def instantiate(self, u):
-        check(self.rd(u.reg_read(DI), 16) == Q(31, 32))
+    def instantiate_full(self, u):
+        check(self.rd(u.reg_read(SI), 16) == Q(31, 32))
+        check(u.reg_read(DX) & 0xFFFFFFFF == 0, "unexpected edit state")
+        self.creation.append("instantiate")
         self.handle += 1
-        u.reg_write(DX, 123)
-        return self.handle
+        return self.out(u, 1, self.handle, 123)  # Some(node)
+
+    def is_class(self, u):
+        check(self.rd(u.reg_read(DI), 16) == Q(self.handle, 123), "label cast")
+        self.creation.append(self.classes[self.rq(u.reg_read(SI))])
+        return 1
+
+    def add_child(self, u):
+        check(self.rd(u.reg_read(SI), 24) == Q(0, self.handle, 123), "label child")
+        self.creation.append("add_child")
 
     def gstring(self, u):
         self.text = self.rd(u.reg_read(DI), u.reg_read(SI)).decode()
@@ -174,10 +185,8 @@ class Mirror(Watch, PlayerRoom):
             "::save_load::load_impl::<godot_core::gen::classes::packed_scene::re_export::PackedScene>",
             lambda u: self.out(u, 2**32 - 1, 31, 32),
         )
-        hook(
-            "::PackedScene>::instantiate_as::<godot_core::gen::classes::rich_text_label::re_export::RichTextLabel>",
-            self.instantiate,
-        )
+        # Run instantiate_as itself, whether outlined or inlined into process.
+        hook("::PackedScene>::instantiate_full", self.instantiate_full)
         hook("::GString as core::convert::From<&str>>::from", self.gstring)
         hook("::RichTextLabel>::append_text::<&godot_core::builtin::strings::gstring::GString>", self.append)
         hook(
@@ -188,19 +197,26 @@ class Mirror(Watch, PlayerRoom):
         hook("::Control>>::from_obj_sys_weak", lambda u: u.reg_write(DX, 3) or 2)
         hook("::Control>::get_size", lambda u: PlaneOracle.get_size(self, u))
         hook("::Control>::get_minimum_size", self.minimum_size)
-        [as_node] = {
-            pc for pc, name in self.symbols
-            if "::RichTextLabel> as " in name and name.endswith("::Node>>>::into_arg")
-        }
-        hook(as_node, lambda u: self.out(u, 1, u.reg_read(SI), 0))
-        rtti = ("::Control>>::check_rtti", "::RichTextLabel>>::check_rtti", "::PackedScene>>::check_rtti")
+        # Keep both real casts, including into_arg inlined into ExAddChild::new.
+        # Use the same token for each synthetic class ID and its GString.
+        self.classes = {705: "RichTextLabel", 706: "Node"}
+        for token, cls in self.classes.items():
+            hook(f"::{cls} as godot_core::obj::traits::GodotClass>::class_id", lambda u, t=token: t)
+        hook("::ClassId>::to_gstring", lambda u: int.from_bytes(self.rd(u.reg_read(DI), 2), "little"))
+        for pc in self.sites(
+            "<godot_core::gen::classes::object::re_export::Object>"
+            "::is_class::<&godot_core::builtin::strings::gstring::GString>"
+        ):
+            hook(pc, self.is_class)
+        hook("::Node>::add_child_full", self.add_child)
+        rtti = tuple(f"::{cls}>>::check_rtti" for cls in ("Control", "RichTextLabel", "PackedScene", "Node"))
         for pc in {pc for pc, name in self.symbols if name.endswith(rtti)}:
             hook(pc, lambda u: 0)
         for name in (
             "::InitTracker>::assert_constructed", "::RefCounted>::unreference",
             "::CanvasItem>::set_modulate", "::Control>::set_position_full",
             "::CanvasItem>::set_visible", "::CanvasItem>::queue_redraw",
-            "::Node>::add_child_full", "::RichTextLabel>::push_color",
+            "::RichTextLabel>::push_color",
             "::RichTextLabel>::push_font_size", "::RichTextLabel>::push_outline_size",
             "::RichTextLabel>::push_outline_color", "::RichTextLabel>::pop",
         ):
@@ -212,6 +228,7 @@ class Mirror(Watch, PlayerRoom):
         hook(destructor, lambda u: 0)
 
     def frame(self, tick, dirty, events):
+        self.creation = []
         self.wr(self.tick + 64, pack("<I", tick))
         for name, data in events:
             self.remote_event(name, **data)
@@ -223,6 +240,8 @@ class Mirror(Watch, PlayerRoom):
             print("IP", hex(self.uc.reg_read(IP)), "return", hex(self.rq(self.uc.reg_read(SP))))
             raise
         check(self.rd(self.scene + 0x108, 1) == b"\0")
+        expected = ["path", "instantiate", "RichTextLabel", "Node", "add_child"] if dirty else []
+        check(self.creation == expected, ("label creation", tick, self.creation, expected))
         check(all(self.rq(p + 16) == 0 for p in (self.owner, self.loader, self.play)))
 
 

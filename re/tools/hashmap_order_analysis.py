@@ -54,6 +54,15 @@ def simplify_rebuilt_stack(frames: list[str]) -> str:
             "as core::default::Default>::default"
         ):
             return f"{mtype} @ {owner}"
+    # Control handle checks can occupy all three retained frames before
+    # HashMap::new. Discard only those checks before this exact map type.
+    if mtype == "HashMap<u32, FunctionData>":
+        table = "<std::collections::hash::map::HashMap<u32, gw2_rebuild::function_drawer::FunctionData>>::new"
+        if table in frames:
+            control = "<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::control::re_export::Control>>::"
+            noise = {control + tail for tail in ("instance_id_unchecked::{closure#0}", "is_ref_counted", "refc_init")}
+            first = frames.index(table)
+            frames = [f for f in frames[:first] if f not in noise] + frames[first:]
     skip_substrings = (
         "RandomState>::new", "RandomState as core::default::Default",
         "LocalKey<", "Storage<", "HashMap<", "HashSet<",
@@ -230,6 +239,15 @@ def annotate_and_verify(
     )
 
 
+ENTITY_DRAWER_MAPS = (
+    "EntityDrawer::init#0(closing_ticks)",
+    "EntityDrawer::init#sprite",
+    "EntityDrawer::init#sprite",
+    "EntityDrawer::init#sprite",
+    "EntityDrawer::init#4(name_labels)",
+)
+
+
 def canonical_orig(e: dict, sub: int) -> str:
     lbl = e["label"]
     site = e["site"]
@@ -296,13 +314,7 @@ def canonical_orig(e: dict, sub: int) -> str:
     if site == "0x522792":
         return f"GraphwarGraphicsManager::new#{sub}"
     if site == "0x4b4047":
-        return (
-            "EntityDrawer::init#0(closing_ticks)",
-            "EntityDrawer::init#sprite",
-            "EntityDrawer::init#sprite",
-            "EntityDrawer::init#sprite",
-            "EntityDrawer::init#4(name_labels)",
-        )[sub]
+        return ENTITY_DRAWER_MAPS[sub]
     if site == "0x4cf4d5":
         return f"GraphwarSetupControl::init#{sub}"
     if site in ORIG_GDEXT_SITES:
@@ -417,8 +429,14 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     if "Sprite2D" in target_lbl and "HashMap<u32" in target_lbl:
         return "EntityDrawer::init#sprite"
     if "EntityDrawer" in target_lbl:
-        tags = ("EntityDrawer::init#0(closing_ticks)", "EntityDrawer::init#4(name_labels)")
-        return tags[rank] if 0 <= rank < len(tags) else f"REL_OOB:{rank}:{lbl[:70]}"
+        # The three-sprite array can stay in its own Default or be folded
+        # into the same five-map increment as the enclosing initializer.
+        if e["delta"] == 5 and e["site_rank"] == 0 and target_lbl.endswith(">::init"):
+            if 0 <= sub < len(ENTITY_DRAWER_MAPS):
+                return ENTITY_DRAWER_MAPS[sub]
+        elif e["delta"] == 1 and sub == 0 and rank in (0, 1):
+            return ENTITY_DRAWER_MAPS[rank * 4]
+        return f"REL_OOB:{rank}:{lbl[:70]}"
     if "EffectDrawer" in target_lbl:
         return "EffectDrawer::init"
     if "GraphwarPlane" in target_lbl:

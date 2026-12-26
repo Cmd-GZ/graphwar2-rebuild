@@ -139,6 +139,21 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertTrue(compare(frames)["diffs"])
         self.assertEqual(compare(frames)["dev_diag_count"], 0)
 
+    def test_curve_map_behind_stale_control_handle_checks(self):
+        control = "<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::control::re_export::Control>"
+        stale = [control + ">::" + suffix for suffix in (
+            "instance_id_unchecked::{closure#0}", "is_ref_counted", "refc_init",
+        )]
+        table = "<std::collections::hash::map::HashMap<u32, gw2_rebuild::function_drawer::FunctionData>>::new"
+        owner = "<gw2_rebuild::function_drawer::FunctionDrawer>::new"
+        frames = stale + [table, control + " as core::clone::Clone>::clone", owner]
+        self.assertEqual(simplify_rebuilt_stack(frames), "HashMap<u32, FunctionData> @ <FunctionDrawer>::new")
+        self.assertNotIn("FunctionDrawer", simplify_rebuilt_stack(frames[:-1]))
+        self.assertNotIn("FunctionDrawer", simplify_rebuilt_stack(stale + [table.replace(
+            "function_drawer::", "function_history_recorder::"), owner]))
+        other = "<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>::new"
+        self.assertIn(" @ <GraphwarModuleContainer>::new", simplify_rebuilt_stack([other, *frames]))
+
     def test_conservation_gap_and_missing_seed_detected(self):
         base_trace = dict(
             map_inits=[
@@ -1229,6 +1244,23 @@ class HashMapOrderTests(unittest.TestCase):
             canonical_reb_release(rel_ev("<gw2_rebuild::graphwar_game_server::GameServerData>::new", rank=1), 0, []),
             "ModuleContainer::new",
         )
+        entity = "<gw2_rebuild::entity_drawer::EntityDrawer as godot_core::IControl>::init"
+        sprite = "<[HashMap<u32, Gd<Sprite2D>>; 3] as Default>::default"
+        expected = ["EntityDrawer::init#0(closing_ticks)", *["EntityDrawer::init#sprite"] * 3,
+                    "EntityDrawer::init#4(name_labels)"]
+        def tags_for(events):
+            return [canonical_reb_release(e, sub, []) for e in events for sub in range(e["delta"])]
+
+        split = [rel_ev(entity), rel_ev(sprite, delta=3), rel_ev(entity, rank=1)]
+        self.assertEqual(tags_for(split), expected)
+        self.assertNotEqual(tags_for(split[::-1]), expected)
+        fused = rel_ev(entity, delta=5)
+        self.assertEqual(tags_for([fused]), expected)
+        self.assertTrue(canonical_reb_release(fused, 5, []).startswith("REL_OOB:"))
+        for bad in (rel_ev(entity, delta=4), rel_ev(entity, delta=5, rank=1),
+                    rel_ev("<EntityDrawer>::clear", delta=5)):
+            self.assertTrue(all(tag.startswith("REL_OOB:") for tag in tags_for([bad])))
+
         ctor = "<gw2_rebuild::graphwar_game_client::GraphwarGameClient>::new"
         self.assertEqual(canonical_reb_release(rel_ev(ctor), 0, []), "EventHandler::new")
         self.assertEqual(canonical_reb_release(rel_ev(ctor, rank=1), 0, []), "ModuleContainer::new")

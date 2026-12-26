@@ -299,6 +299,8 @@ PROCESS_METHOD = "<{} as godot_core::gen::classes::control::re_export::IControl>
 PLANE_TYPE = "graphwarrust::graphwar_plane::GraphwarPlane"
 DRAWER_TYPE = "graphwarrust::obstacle_drawer::ObstacleDrawer"
 RECT_TYPE = "graphwarrust::obstacle_drawer::ObstacleUpdateData"
+SPRITE_ARG = ("<&godot_core::obj::gd::Gd<", "::Sprite2D> as ", "::Node>>>::into_arg")
+SPRITE_BUILDER = ("::ExAddChild>::new::<&godot_core::obj::gd::Gd<", "::Sprite2D>>")
 
 
 def original_sites():
@@ -414,6 +416,20 @@ class Player(MiniEmu):
             return addrs.pop()
 
         def hook(fn, *parts):
+            if parts == SPRITE_ARG and locate(*SPRITE_BUILDER):
+                # ExAddChild::new may inline into_arg. Pass its sprite through
+                # the same converter, then append the parent and default options.
+                def build(u):
+                    out, parent = u.reg_read(DI), u.reg_read(SI)
+                    u.reg_write(SI, u.reg_read(DX))
+                    fn(u)
+                    u.reg_write(SI, parent)
+                    self.wr(out + 24, struct.pack("<QIB", parent, 0, 0))
+                    return out
+
+                self.hooks[one(*SPRITE_BUILDER)] = build
+                if not locate(*parts):
+                    return
             self.hooks[one(*parts)] = fn
 
         plane = "::GraphwarPlane"
@@ -653,11 +669,15 @@ class Player(MiniEmu):
 
         def convert(u):
             check(u.reg_read(SI) == self.scene + 32)
-            self.wr(u.reg_read(DI), struct.pack("<3Q", 0, 201, 202))
+            handle = self.rd(u.reg_read(SI), 16)
+            check(handle == struct.pack("<2Q", 201, 202))
+            self.wr(u.reg_read(DI), bytes(8) + handle)
+            return u.reg_read(DI)
 
         def child(u):
             check(self.assigned and self.rd(u.reg_read(DI), 16) == self.rd(parent, 16))
-            check(self.rq(u.reg_read(SI) + 8) == 201)
+            check(self.rd(u.reg_read(SI), 24) == struct.pack("<3Q", 0, 201, 202))
+            check((u.reg_read(DX) & 255, u.reg_read(CX) & 0xFFFFFFFF) == (0, 0))
             trace("child")
 
         self.assigned = False
@@ -686,7 +706,7 @@ class Player(MiniEmu):
         self.install(texture, "::ImageTexture>::create_from_image::<")
         self.install(sprite, "::construct_engine_object::<", "::Sprite2D>")
         self.install(set_texture, "::Sprite2D>::set_texture::<", "::ImageTexture>")
-        self.install(convert, "<&godot_core::obj::gd::Gd<", "::Sprite2D> as ", "::Node>>>::into_arg")
+        self.install(convert, *SPRITE_ARG)
         self.install(child, "::Node>::add_child_full")
         # Called once after both warm traces, directly at update rather than process.
         self.cold_mode = True

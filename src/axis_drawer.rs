@@ -162,78 +162,90 @@ pub fn unit_px(size: Vec2) -> f32 {
     size.x / SCALE_DIVISOR
 }
 
-/// Materializes the ordered list of `CanvasItem` primitives emitted by `AxisDrawer::draw`.
-pub fn axis_primitives(mode: AxisMode, size: Vec2) -> Vec<Primitive> {
-    let mut out = Vec::with_capacity(2 + line_count(mode));
-    emit_primitives(mode, size, |primitive| out.push(primitive));
-    out
-}
-
-fn emit_primitives(mode: AxisMode, size: Vec2, mut emit: impl FnMut(Primitive)) {
+// Read the mode again after each drawing phase.
+#[inline(always)]
+fn emit_primitives<T: ?Sized>(
+    target: &mut T,
+    size: Vec2,
+    mode: impl Fn(&T) -> AxisMode,
+    mut emit: impl FnMut(&mut T, Primitive),
+) {
     let unit = unit_px(size);
 
     // Center the origin on the control and invert Y so positive Y points upward.
-    emit(Primitive::SetTransform {
-        position: Vec2::new(size.x * HALF, size.y * HALF),
-        rotation: ROTATION,
-        scale: Vec2::new(unit, -unit),
-    });
+    emit(
+        target,
+        Primitive::SetTransform {
+            position: Vec2::new(size.x * HALF, size.y * HALF),
+            rotation: ROTATION,
+            scale: Vec2::new(unit, -unit),
+        },
+    );
 
     // White board background.
-    emit(Primitive::Rect {
-        rect: BOARD_RECT,
-        color: BOARD_COLOR,
-        filled: true,
-        width: RECT_WIDTH,
-        antialiased: ANTIALIASED,
-    });
+    emit(
+        target,
+        Primitive::Rect {
+            rect: BOARD_RECT,
+            color: BOARD_COLOR,
+            filled: true,
+            width: RECT_WIDTH,
+            antialiased: ANTIALIASED,
+        },
+    );
 
     // Minor 1-unit grid lines across [-25, 25] and [-15, 15].
-    if mode.draws_minor_grid() {
+    if mode(target).draws_minor_grid() {
         let mut x = X_MIN as i32;
         while x <= X_MAX as i32 {
-            emit(vline(x as f32, MINOR_COLOR, GRID_WIDTH));
+            emit(target, vline(x as f32, MINOR_COLOR, GRID_WIDTH));
             x += MINOR_STEP;
         }
         let mut y = Y_MIN as i32;
         while y <= Y_MAX as i32 {
-            emit(hline(y as f32, MINOR_COLOR, GRID_WIDTH));
+            emit(target, hline(y as f32, MINOR_COLOR, GRID_WIDTH));
             y += MINOR_STEP;
         }
     }
 
     // Major 5-unit grid lines: left/bottom border lines emitted explicitly before stepping by 5.
-    if mode.draws_major_grid() {
-        emit(vline(X_MIN, MAJOR_COLOR, GRID_WIDTH));
+    if mode(target).draws_major_grid() {
+        emit(target, vline(X_MIN, MAJOR_COLOR, GRID_WIDTH));
         let mut x = X_MIN as i32 + MAJOR_STEP;
         while x <= X_MAX as i32 {
-            emit(vline(x as f32, MAJOR_COLOR, GRID_WIDTH));
+            emit(target, vline(x as f32, MAJOR_COLOR, GRID_WIDTH));
             x += MAJOR_STEP;
         }
-        emit(hline(Y_MIN, MAJOR_COLOR, GRID_WIDTH));
+        emit(target, hline(Y_MIN, MAJOR_COLOR, GRID_WIDTH));
         let mut y = Y_MIN as i32 + MAJOR_STEP;
         while y <= Y_MAX as i32 {
-            emit(hline(y as f32, MAJOR_COLOR, GRID_WIDTH));
+            emit(target, hline(y as f32, MAJOR_COLOR, GRID_WIDTH));
             y += MAJOR_STEP;
         }
     }
 
     // Main vertical (x = 0) and horizontal (y = 0) axes.
-    if mode.draws_main_axis() {
-        emit(Primitive::Line {
-            from: Vec2::new(0.0, Y_MIN),
-            to: Vec2::new(0.0, Y_MAX),
-            color: AXIS_COLOR,
-            width: AXIS_WIDTH,
-            antialiased: ANTIALIASED,
-        });
-        emit(Primitive::Line {
-            from: Vec2::new(X_MIN, 0.0),
-            to: Vec2::new(X_MAX, 0.0),
-            color: AXIS_COLOR,
-            width: AXIS_WIDTH,
-            antialiased: ANTIALIASED,
-        });
+    if mode(target).draws_main_axis() {
+        emit(
+            target,
+            Primitive::Line {
+                from: Vec2::new(0.0, Y_MIN),
+                to: Vec2::new(0.0, Y_MAX),
+                color: AXIS_COLOR,
+                width: AXIS_WIDTH,
+                antialiased: ANTIALIASED,
+            },
+        );
+        emit(
+            target,
+            Primitive::Line {
+                from: Vec2::new(X_MIN, 0.0),
+                to: Vec2::new(X_MAX, 0.0),
+                color: AXIS_COLOR,
+                width: AXIS_WIDTH,
+                antialiased: ANTIALIASED,
+            },
+        );
     }
 }
 
@@ -257,99 +269,8 @@ fn hline(y: f32, color: Color, width: f32) -> Primitive {
     }
 }
 
-/// Returns the number of `draw_line` calls emitted for `mode` (`0`, `2`, `20`, or `102`).
-pub fn line_count(mode: AxisMode) -> usize {
-    let minor = if mode.draws_minor_grid() {
-        (X_MAX as i32 - X_MIN as i32 + 1) + (Y_MAX as i32 - Y_MIN as i32 + 1)
-    } else {
-        0
-    };
-    let major = if mode.draws_major_grid() {
-        let v = 1 + (X_MAX as i32 - X_MIN as i32) / MAJOR_STEP;
-        let h = 1 + (Y_MAX as i32 - Y_MIN as i32) / MAJOR_STEP;
-        v + h
-    } else {
-        0
-    };
-    let axes = if mode.draws_main_axis() { 2 } else { 0 };
-    minor as usize + major as usize + axes
-}
-
-/// Drawing backend receiving the three `CanvasItem` primitives emitted by [`AxisDrawerCore::draw`].
-pub trait AxisDrawerHost {
-    fn draw_set_transform(&mut self, position: Vec2, rotation: f32, scale: Vec2);
-    fn draw_rect(
-        &mut self,
-        rect: Rect2,
-        color: Color,
-        filled: bool,
-        width: f32,
-        antialiased: bool,
-    );
-    fn draw_line(&mut self, from: Vec2, to: Vec2, color: Color, width: f32, antialiased: bool);
-}
-
-/// Engine-agnostic state and draw logic for `AxisDrawer`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AxisDrawerCore {
-    pub axis_mode: AxisMode,
-}
-
-impl AxisDrawerCore {
-    /// Creates a new core defaulting to [`AxisMode::NoAxis`].
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Updates the active axis mode.
-    pub fn set_axis_mode(&mut self, mode: AxisMode) {
-        self.axis_mode = mode;
-    }
-
-    /// Returns the active axis mode.
-    pub fn axis_mode(&self) -> AxisMode {
-        self.axis_mode
-    }
-
-    /// Pulls `axis_mode` from `GraphwarModeManager` and stores it.
-    pub fn sync_from_mode_manager(
-        &mut self,
-        mode_mgr: &crate::graphwar_mode_manager::GraphwarModeManager,
-    ) -> AxisMode {
-        self.axis_mode = mode_mgr.axis_mode;
-        self.axis_mode
-    }
-
-    /// Builds the ordered list of primitives for the current mode and control size.
-    pub fn draw_primitives(&self, size: Vec2) -> Vec<Primitive> {
-        axis_primitives(self.axis_mode, size)
-    }
-
-    /// Emits a full `AxisDrawer::draw` pass to `host`.
-    pub fn draw(&self, size: Vec2, host: &mut dyn AxisDrawerHost) {
-        emit_primitives(self.axis_mode, size, |prim| match prim {
-            Primitive::SetTransform {
-                position,
-                rotation,
-                scale,
-            } => host.draw_set_transform(position, rotation, scale),
-            Primitive::Rect {
-                rect,
-                color,
-                filled,
-                width,
-                antialiased,
-            } => host.draw_rect(rect, color, filled, width, antialiased),
-            Primitive::Line {
-                from,
-                to,
-                color,
-                width,
-                antialiased,
-            } => host.draw_line(from, to, color, width, antialiased),
-        });
-    }
-}
+#[cfg(not(feature = "player-build"))]
+include!("../re/scaffold/axis_drawer_model.rs");
 
 const _: () = {
     assert!(AxisMode::NoAxis as u8 == 0);
@@ -389,7 +310,7 @@ impl IControl for AxisDrawer {
     fn init(base: Base<Control>) -> Self {
         Self {
             base,
-            axis_mode: AxisMode::NoAxis as u8,
+            axis_mode: AxisMode::EveryUnit as u8,
         }
     }
 
@@ -398,11 +319,55 @@ impl IControl for AxisDrawer {
     fn draw(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_record_draw_call();
-        let size = self.base().get_size();
-        let core = AxisDrawerCore {
-            axis_mode: AxisMode::from_raw(self.axis_mode),
-        };
-        core.draw(Vec2::new(size.x, size.y), self);
+        let size = self.base_mut().get_size();
+        emit_primitives(
+            self,
+            Vec2::new(size.x, size.y),
+            |axis| AxisMode::from_raw(axis.axis_mode),
+            |axis, primitive| match primitive {
+                Primitive::SetTransform {
+                    position,
+                    rotation,
+                    scale,
+                } => {
+                    axis.base_mut()
+                        .draw_set_transform_ex(point(position))
+                        .rotation(rotation)
+                        .scale(point(scale))
+                        .done();
+                }
+                Primitive::Rect {
+                    rect,
+                    color,
+                    filled,
+                    width,
+                    antialiased,
+                } => {
+                    let area = godot::builtin::Rect2::new(point(rect.pos), point(rect.size));
+                    axis.base_mut()
+                        .draw_rect_ex(area, rgba(color))
+                        .filled(filled)
+                        .width(width)
+                        .antialiased(antialiased)
+                        .done();
+                }
+                Primitive::Line {
+                    from,
+                    to,
+                    color,
+                    width,
+                    antialiased,
+                } => {
+                    axis.base_mut()
+                        .draw_line_ex(point(from), point(to), rgba(color))
+                        .width(width)
+                        .antialiased(antialiased)
+                        .done();
+                    #[cfg(not(feature = "player-build"))]
+                    axis.diag_record_draw_line();
+                }
+            },
+        );
     }
 }
 
@@ -414,37 +379,6 @@ fn point(p: Vec2) -> Vector2 {
 #[cfg(feature = "gdext-bindings")]
 fn rgba(c: Color) -> godot::builtin::Color {
     godot::builtin::Color::from_rgba(c.r, c.g, c.b, c.a)
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl AxisDrawerHost for AxisDrawer {
-    fn draw_set_transform(&mut self, position: Vec2, rotation: f32, scale: Vec2) {
-        self.base_mut()
-            .draw_set_transform_ex(point(position))
-            .rotation(rotation)
-            .scale(point(scale))
-            .done();
-    }
-
-    fn draw_rect(&mut self, rect: Rect2, color: Color, filled: bool, width: f32, aa: bool) {
-        let area = godot::builtin::Rect2::new(point(rect.pos), point(rect.size));
-        self.base_mut()
-            .draw_rect_ex(area, rgba(color))
-            .filled(filled)
-            .width(width)
-            .antialiased(aa)
-            .done();
-    }
-
-    fn draw_line(&mut self, from: Vec2, to: Vec2, color: Color, width: f32, aa: bool) {
-        self.base_mut()
-            .draw_line_ex(point(from), point(to), rgba(color))
-            .width(width)
-            .antialiased(aa)
-            .done();
-        #[cfg(not(feature = "player-build"))]
-        self.diag_record_draw_line();
-    }
 }
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]

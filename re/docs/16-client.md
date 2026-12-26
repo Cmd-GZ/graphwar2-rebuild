@@ -388,7 +388,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 18. `axis_drawer.rs` / `effect_drawer.rs` 规格（坐标轴网格 + 特效状态机）
 
 - 〔观测〕`AxisDrawer::draw` 在 `0x4e05b0`。`EffectDrawer` 的入口为 `draw 0x4e1520`、`ready 0x4e25b0`、两个闭包 `tick_event 0x4e2a30` 和 `effect_info_event 0x4e2d50`、`process 0x4e2f80`，组的步进在 `0x4eb450`。`EffectData::new` 在 Linux 为 `0x4ea690`，由 `0x3cb184` 调用，对应 Android `0x44486c`。
-- **结论**：`AxisDrawer::draw` 先 `draw_set_transform(pos = size×0.5, rot 0, scale (W/50, −W/50))`（`0x4e0630..0x4e0667`，槽 `0x9bc018`），再 `draw_rect((-25,-15,50,30), 白, filled, width −1, aa false)`（`0x4e069f..0x4e06ca`，槽 `0x9bc028`）；网格自 `mov $0xffffffe8`/`$0xfffffff2` 起的边界画出（上/右无边界），主轴**先竖后横**（`0x4e0b02` → `0x4e0b62`）。
+- 〔观测〕`AxisDrawer::draw` 先 `draw_set_transform(pos = size×0.5, rot 0, scale (W/50, −W/50))`（`0x4e0630..0x4e0667`，槽 `0x9bc018`），再 `draw_rect((-25,-15,50,30), 白, filled, width −1, aa false)`（`0x4e069f..0x4e06ca`，槽 `0x9bc028`）。细网格与粗网格均画到左右、上下四条边，主轴先竖后横（`0x4e0b02 → 0x4e0b62`）。网格、主轴在同一坐标上可重复画线，见[坐标轴原版回调](06-verification.md#320-坐标轴从构造到首次绘制)。
 - 〔逐位〕Linux、Android 和 macOS 双架构的回调在 8 组输入上给出相同的画布指令和浮点位串，含宽度为零时的负零纵向缩放。原始入口和运行时检查见[验证 §57](06-verification.md#57-四份坐标轴实现)。
 - 〔观测〕原版 `0x4eb450` 到共同出口 `0x4eb81c` 之间含两条积分路径。跳表分支属于同一个函数。组和粒子的已知字段对照见 [06-verification.md](06-verification.md) §34。
 
@@ -696,11 +696,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 31. 技术验证（spike）：`AxisDrawer` 真的注册成了 Godot 节点类
 
-- **结论**：**能**。手写绑定只用 `gdextension_interface.h` 的 **9 个函数**就把"类的注册、属性、方法、三条实例化路径"打通，`Cargo.toml` 仍**零依赖**、`cargo build --offline` 可跑；观测到实例化日志 `[gw2-rebuild] AxisDrawer 实例化成功 (object=0x430e56c0, notify_postinitialize=1)`。
+- 〔观测〕早期手写绑定实验仅使用 `gdextension_interface.h` 中 9 个函数，检查了类注册、属性、方法和三条实例化路径。当时的零依赖条件只适用于那次实验，现行引擎构建已使用 gdext。
 - **结论**：原版就是 gdext 构建的：`.rodata` 含 `/home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/class.rs` 等 Location 串（`477501f` 为 checkout 提交前缀，具体 tag 未知），配合 `Initialize godot-rust (API v4.6.stable.official, runtime v4.7.2…)`（见 `docs/18-build.md`），说明 `IControl`/`GodotClass`/`ImplementsGodotVirtual` 均为 gdext 宏产物。
-- **结论（推断，理由即上两条）**：要**源码级还原**就必须走 gdext；但本机 `~/.cargo/registry/cache` 里 `godot|gdext` 计数 **0**，换 gdext 要联网或 vendored 50–100 MB ⇒ `cargo build --offline` 的零依赖性质当场消失。⇒ 现状是"手写绑定先跑通、gdext 是终点方向"。
-- **证据**：`axis_mode` 只到"`self+0x18` 是 `u8` 判别值"这一层**推断**，默认值是我方选择 ⇒ **属性表对不上原版字段**是最容易翻车的地方（属性名/类型/默认值错 ⇒ `.tscn` 里的值写进去没人读）。
-- **档位**：观测（注册成功、9 个函数够用、原版是 gdext）/ 推断（必须走 gdext）。
+- 〔观测〕早期实验给初始属性填了 0。后续实跑原版注册回调确认 `self+0x18` 的初值为 3，手写实验与正式构建均已修正。场景检查专门写 1，防止加载器漏读属性仍通过。父节点另有赋值时机，见[首次赋值与显示](06-verification.md#321-父节点的首次赋值和可见帧)。
 
 ## 32. 最后 8 个可归属函数：5 个非 `graphwar_` 前缀的小模块
 

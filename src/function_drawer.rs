@@ -92,7 +92,7 @@ struct FunctionData {
 pub struct FunctionDrawer {
     lines: HashMap<u32, FunctionData>,
     parent: Gd<Control>,
-    line_z_index: i32,
+    pub(crate) line_z_index: i32,
 }
 
 #[cfg(feature = "gdext-bindings")]

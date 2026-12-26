@@ -26,8 +26,7 @@
 //! `axis_line_count() == axis_line_count_formula()`（并且 0/2/20/102 对得上）⇒ 复原出的
 //! `axis_drawer` 逻辑确实被引擎**调用到了**，而不是只注册了个空壳。
 //!
-//! `axis_mode` 的**默认值未知**（原版构造时写什么值没有证据，只有 `draw` 里的读取）。
-//! 这里用 `0`（`NoAxis`，一条线都不画）——不是从二进制推出来的，是我们自己的选择。
+//! 构造与重建采用原版初始模式 `EveryUnit`，进入对局后由父节点赋值。
 //!
 //! # 还没做的（**未知 / 未做**，别当成做完了）
 //!
@@ -180,8 +179,7 @@ struct Instance {
     axis_mode: u8,
 }
 
-/// `axis_mode` 的默认值。**推断**：原版构造时写什么没有证据，取 `NoAxis`（0）。
-const DEFAULT_AXIS_MODE: u8 = AxisMode::NoAxis as u8;
+const DEFAULT_AXIS_MODE: u8 = AxisMode::EveryUnit as u8;
 
 /// 棋盘尺寸（`BOARD_RECT.size`）：只影响 `axis_primitives` 里的像素换算，
 /// 不影响线的**条数**，所以拿来数线是安全的。
@@ -794,11 +792,10 @@ mod tests {
         }
     }
 
-    /// 默认 `axis_mode` 是 `NoAxis`（**我们自己的选择**，不是二进制证据）。
     #[test]
-    fn default_axis_mode_is_no_axis() {
-        assert_eq!(DEFAULT_AXIS_MODE, 0);
-        assert_eq!(line_primitive_count(DEFAULT_AXIS_MODE), 0);
+    fn registered_axis_mode_starts_at_every_unit() {
+        assert_eq!(DEFAULT_AXIS_MODE, 3);
+        assert_eq!(line_primitive_count(DEFAULT_AXIS_MODE), 102);
     }
 
     /// 没拿到的接口表时，回调必须**安全地什么都不做**（不能解引用空指针）。

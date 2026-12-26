@@ -61,12 +61,12 @@ func _initialize() -> void:
 	# 2) 属性：在 get_property_list 里、能读写、setter/getter 方法也一致。
 	ok(_has_property(inst, "axis_mode"), "get_property_list() 里有 axis_mode")
 	var default_mode: int = int(inst.get("axis_mode"))
-	ok(default_mode == 0, "axis_mode 默认值 = 0（NoAxis；我方选择，非二进制证据）")
-	inst.set("axis_mode", 3)
+	ok(default_mode == 3, "axis_mode 初始值 = 3（EveryUnit）")
+	inst.set("axis_mode", 1)
 	# T50（`docs/06-verification.md` (6-100)）：**契约断言，不含语义** —— 只证明 `@export` 属性真的接到了
 	# Rust 字段（setter/getter 转发），不证明这个值在游戏里被用对。同组的语义断言在下一行/本节后段。
-	ok(int(inst.get("axis_mode")) == 3, "set/get axis_mode=3 往返一致（契约断言）")
-	ok(int(inst.call("get_axis_mode")) == 3, "get_axis_mode() 与属性读一致")
+	ok(int(inst.get("axis_mode")) == 1, "set/get axis_mode=1 往返一致（契约断言）")
+	ok(int(inst.call("get_axis_mode")) == 1, "get_axis_mode() 与属性读一致")
 
 	# 3) 两条"数线"路径全对拍：图元枚举（axis_primitives）vs 闭式公式（line_count）。
 	#    期望值 0 / 2 / 20 / 102 见 docs/16 §21。
@@ -99,10 +99,10 @@ func _initialize() -> void:
 		if node != null:
 			ok(node is Control, "场景节点是 Control")
 			ok(node.is_class(CLASS_NAME), "场景节点 is_class(AxisDrawer)")
-			# `.tscn` 里写了 `axis_mode = 3` ⇒ 场景加载器把属性写进去了。
+			# 场景值与构造初值不同，漏读属性时这条检查必须失败。
 			ok(
-				int(node.call("axis_line_count_formula")) == 102,
-				".tscn 里的 axis_mode=3 生效（102 条线）"
+				int(node.get("axis_mode")) == 1 and int(node.call("axis_line_count_formula")) == 2,
+				".tscn 里的 axis_mode=1 生效（2 条线）"
 			)
 			# 进树这一步要等到**一帧之后**再判：`--script` 模式下 `_initialize()` 跑在
 			# `SceneTree` 自己的 root 进树之前，那一刻 `add_child` 只是记下父子关系，

@@ -1462,6 +1462,7 @@ fn axis_drawer_core_syncs_from_mode_manager_and_draws_exact_counts() {
         TimeMode::Timer1m,
     );
     let mut axis = AxisDrawerCore::new();
+    assert_eq!(axis.axis_mode(), AxisMode::EveryUnit);
 
     for (mode, expected_lines) in [
         (AxisMode::NoAxis, 0usize),

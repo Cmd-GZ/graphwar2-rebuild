@@ -115,8 +115,8 @@ impl IButton for GraphwarButton {
             subscribers: Vec::new(),
             long_press_duration: Duration::new(0, LONG_PRESS_HOLD_NANOS),
             pressed_at: None,
-            input_text: GString::new(),
-            long_press_input_text: GString::new(),
+            input_text: GString::from(""),
+            long_press_input_text: GString::from(""),
         }
     }
 
