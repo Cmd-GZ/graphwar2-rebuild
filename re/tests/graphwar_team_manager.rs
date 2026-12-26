@@ -1,15 +1,15 @@
 //! `graphwar_team_manager` 的验收：**队伍是怎么分的**。
 //!
-//! 每条断言指向的证据见 `src/graphwar_team_manager.rs` 的模块文档
+//! 分队规则见 `re/docs/10-campaign.md` §6.1
 //! （地址一律 vaddr，Ghidra 地址 = vaddr + `0x100000`）：
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
-//! | `pick_team_is_the_fewer_side` | 分队算术 ≡ "Team2 人数严格少于 Team1" | **观测**（`0x3c1b40` 的两条累加 + 出口 `cmp/setb`） |
-//! | `first_player_is_team1` | 空表 ⇒ Team1；满房顺序严格交替 | **观测**（同一段算术 + `docs/10` §10） |
+//! | `pick_team_is_the_fewer_side` | 分队算术 ≡ "Team2 人数严格少于 Team1" | **观测**（`0x3c1b40` 的两条累加 + `0x3c1c1c..0x3c1c1f` 的 `cmp/setg`） |
+//! | `first_player_is_team1` | 空表 ⇒ Team1；满房顺序严格交替 | **观测**（同一段算术 + `10-campaign.md` §6.1） |
 //! | `remove_only_broadcasts_when_it_removed` | 删到了才发 `RemoveTeam` | **观测**（`0x3c1a08` 的 `cmp dl,2`） |
-//! | `entity_removed_is_remove_from_team` | `entity_removed_event` ⇒ 退出队伍 | **观测**（`0x4c1f40`） |
-//! | `events_match_the_project_event_table` | 三条事件判别值与 `src/events.rs` 逐条吻合 | **观测** |
+//! | `entity_removed_is_remove_from_team` | `entity_removed_event` ⇒ 退出队伍 | **观测**（`0x3c1f40`） |
+//! | `events_match_the_project_event_table` | 三条事件判别值与 `src/graphwar_event.rs` 逐条吻合 | **观测** |
 //! | `miss_is_two_not_a_third_team` | 查不到返回 2（`Option` 的 niche） | **观测**（`0x3c2120`） |
 use gw2_rebuild::graphwar_team_manager::*;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
@@ -88,7 +88,7 @@ fn entity_removed_is_remove_from_team() {
     assert_eq!(table.len(), 0);
 }
 
-/// 三条事件的判别值与 `src/events.rs` 的表逐条吻合，tag 就是判别值挂最高位。
+/// 三条事件的判别值与 `src/graphwar_event.rs` 的表逐条吻合，tag 就是判别值挂最高位。
 #[test]
 fn events_match_the_project_event_table() {
     let info = TeamEvent::TeamInfo {

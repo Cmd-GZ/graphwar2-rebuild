@@ -201,7 +201,7 @@ impl GraphwarLocalPlayerManager {
     pub fn handle_connected_to_server(&mut self, event: &GraphwarEvent) {
         let &GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id }) = event
         else {
-            panic!("expected ConnectedToServer");
+            panic!();
         };
         self.connection_id = Some(connection_id);
         self.queue
@@ -242,7 +242,7 @@ impl GraphwarLocalPlayerManager {
             connection_id,
         }) = event
         else {
-            panic!("expected PlayerInfo");
+            panic!();
         };
         if self.connection_id != Some(connection_id) {
             return None;
@@ -296,7 +296,7 @@ impl GraphwarLocalPlayerManager {
     /// Removes all occurrences of `entity_id` from `player_ids`.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
         let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
-            panic!("expected EntityRemoved");
+            panic!();
         };
         self.player_ids.retain(|id| *id != entity_id);
     }

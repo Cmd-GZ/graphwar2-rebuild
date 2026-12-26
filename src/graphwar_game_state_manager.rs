@@ -350,9 +350,11 @@ impl GraphwarGameStateManager {
     /// Updates `turn_limit` and emits `TurnLimitInfo`.
     pub fn set_turn_limit(&mut self, limit: Option<u32>) {
         self.turn_limit = limit;
-        self.emit(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent {
-            turn_limit: limit,
-        }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent {
+                turn_limit: limit,
+            }));
     }
 
     /// Schedules the end-of-turn callback at `trigger_tick` to increment turn count, evaluate win/limit
@@ -413,13 +415,26 @@ impl GraphwarGameStateManager {
         let &GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }) = event else {
             panic!()
         };
-        if self.state != GameState::Setup || self.lock {
-            self.emit(GraphwarEvent::ConnectionRemoved(
-                ge::ConnectionRemovedEvent {
-                    connection_id,
-                    reason: None,
-                },
-            ));
+        if self.state != GameState::Setup {
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::ConnectionRemoved(
+                    ge::ConnectionRemovedEvent {
+                        connection_id,
+                        reason: None,
+                    },
+                ));
+            return;
+        }
+        if self.lock {
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::ConnectionRemoved(
+                    ge::ConnectionRemovedEvent {
+                        connection_id,
+                        reason: None,
+                    },
+                ));
             return;
         }
         let players =
@@ -428,27 +443,27 @@ impl GraphwarGameStateManager {
         if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
             return;
         }
-        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-            game_state: self.state,
-        }));
-        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
-            game_name: self.game_name.clone(),
-        }));
+        self.send_game_state_info();
+        self.send_game_name_info();
         self.players.push(connection_id);
     }
 
     /// Resets entity life states, clears functions, initializes player and soldier turn queues, and enters `WaitingForFunctions`.
     pub fn start_game(&mut self) {
         let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-        self.emit(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
-            connection_id: sync_connection_id,
-        }));
-        self.emit(GraphwarEvent::ConnectionRemoved(
-            ge::ConnectionRemovedEvent {
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
                 connection_id: sync_connection_id,
-                reason: None,
-            },
-        ));
+            }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::ConnectionRemoved(
+                ge::ConnectionRemovedEvent {
+                    connection_id: sync_connection_id,
+                    reason: None,
+                },
+            ));
 
         self.skip_votes.clear();
         self.winner = None;
@@ -465,9 +480,7 @@ impl GraphwarGameStateManager {
             }
         }
         self.set_turn_count(0);
-        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
-            game_name: self.game_name.clone(),
-        }));
+        self.send_game_name_info();
 
         let turns = GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
         {
@@ -481,9 +494,15 @@ impl GraphwarGameStateManager {
     /// Updates the room name and emits `GameNameInfo`.
     pub fn set_name(&mut self, name: String) {
         self.game_name = name;
-        self.emit(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
-            game_name: self.game_name.clone(),
-        }));
+        self.send_game_name_info();
+    }
+
+    fn send_game_name_info(&self) {
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
+                game_name: self.game_name.clone(),
+            }));
     }
 
     /// Records `FunctionsCalculated` confirmation from `connection_id` during `SynchronizingResults`,
@@ -502,9 +521,7 @@ impl GraphwarGameStateManager {
     /// and `SynchronizingResults`, and computes `winner` on `EndingGame`.
     pub fn set_state(&mut self, state: GraphwarGameState) {
         self.state = state;
-        self.emit(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-            game_state: state,
-        }));
+        self.send_game_state_info();
         match state {
             GameState::WaitingForFunctions => {
                 let turns =
@@ -528,8 +545,12 @@ impl GraphwarGameStateManager {
         }
     }
 
-    fn emit(&self, event: GraphwarEvent) {
-        self.event_queue.borrow_mut().add_event(event);
+    fn send_game_state_info(&self) {
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+                game_state: self.state,
+            }));
     }
 
     pub fn take_outbox(&mut self) -> Vec<Event> {
@@ -576,9 +597,11 @@ impl GraphwarGameStateManager {
     pub fn fire_functions(&mut self) {
         self.set_state(GameState::CalculatingResults);
         for &soldier_id in &self.pending_fire {
-            self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
-                soldier_id,
-            }));
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                    soldier_id,
+                }));
         }
         self.pending_fire.clear();
 
@@ -818,9 +841,11 @@ impl GraphwarGameStateManager {
     /// Updates `turn_count` and emits `TurnCountInfo`.
     pub fn set_turn_count(&mut self, count: u32) {
         self.turn_count = count;
-        self.emit(GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent {
-            turn_count: count,
-        }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent {
+                turn_count: count,
+            }));
     }
 
     pub fn turn_count_u32(&self) -> u32 {
@@ -906,25 +931,34 @@ impl GraphwarGameStateManager {
         if self.state != GameState::Setup {
             return;
         }
-        let players =
+        let handle =
             GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container)
                 .unwrap();
+        let players = handle.as_ref();
         let owner = players.borrow().get_player_connection_id(player_id);
         let leader = players.borrow().get_leader_connection_id();
         if let (Some(conn), Some(min)) = (owner, leader) {
             if conn != min {
-                self.emit(GraphwarEvent::BanConnectionRequest(
-                    ge::BanConnectionRequestEvent {
-                        player_connection_id: conn,
-                        leader_connection_id: min,
-                    },
-                ));
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::BanConnectionRequest(
+                        ge::BanConnectionRequestEvent {
+                            player_connection_id: conn,
+                            leader_connection_id: min,
+                        },
+                    ));
             }
         }
+        self.remove_player(player_id);
+    }
+
+    fn remove_player(&mut self, player_id: u32) {
         self.removed_entities.push(player_id);
-        self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-            entity_id: player_id,
-        }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: player_id,
+            }));
     }
 
     /// Adjusts `player_id`'s soldier count to `want` during `Setup` by adding or removing soldiers.
@@ -1020,7 +1054,9 @@ impl GraphwarGameStateManager {
     /// Updates the room lock flag and emits `LockInfo` unconditionally.
     pub fn set_lock(&mut self, lock: bool) {
         self.lock = lock;
-        self.emit(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
     }
 
     /// Generates a new random level and starts the match if both teams are populated and no removals are pending.
@@ -1043,10 +1079,7 @@ impl GraphwarGameStateManager {
                 .unwrap();
         let ids: Vec<_> = players.borrow().get_all_players().map(|&id| id).collect();
         for id in ids {
-            self.removed_entities.push(id);
-            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-                entity_id: id,
-            }));
+            self.remove_player(id);
         }
     }
 
@@ -1087,10 +1120,7 @@ impl GraphwarGameStateManager {
                 .unwrap();
         let ids = owners.borrow().get_players_from_connection(connection_id);
         for player_id in ids {
-            self.removed_entities.push(player_id);
-            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-                entity_id: player_id,
-            }));
+            self.remove_player(player_id);
         }
         drop(owners);
         self.players.retain(|&id| id != connection_id);
@@ -1101,7 +1131,11 @@ impl GraphwarGameStateManager {
             }
         }
         if min_id == Some(connection_id) {
-            self.emit(GraphwarEvent::ClearBansRequest(ge::ClearBansRequestEvent {}));
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::ClearBansRequest(
+                    ge::ClearBansRequestEvent {},
+                ));
         }
     }
 
@@ -1164,9 +1198,11 @@ impl GraphwarGameStateManager {
         let owned = soldiers.borrow().get_soldiers_from_owner(player_id);
         if let Some(&last) = owned.last() {
             self.removed_entities.push(last);
-            self.emit(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-                entity_id: last,
-            }));
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                    entity_id: last,
+                }));
         }
     }
 
@@ -1229,9 +1265,11 @@ impl GraphwarGameStateManager {
     /// Removes `soldier_id` from `pending_fire` and unconditionally broadcasts `FunctionFire`.
     pub fn report_fired_function(&mut self, soldier_id: u32) {
         self.pending_fire.retain(|&x| x != soldier_id);
-        self.emit(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
-            soldier_id,
-        }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                soldier_id,
+            }));
     }
 
     /// Marks all pending shooters owned by `player_id` as fired during `WaitingForFunctions`
@@ -1339,9 +1377,11 @@ impl GraphwarGameStateManager {
         ) {
             self.pending_fire.retain(|&id| id != owner_id);
             if self.pending_fire.is_empty() {
-                self.emit(GraphwarEvent::FunctionsCalculated(
-                    ge::FunctionsCalculatedEvent {},
-                ));
+                self.event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::FunctionsCalculated(
+                        ge::FunctionsCalculatedEvent {},
+                    ));
             }
         }
     }

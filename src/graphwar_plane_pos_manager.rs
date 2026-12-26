@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use crate::events::Event;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
@@ -126,27 +126,26 @@ impl GraphwarPlanePosManager {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, GraphwarPlanePosData> {
-        self.data.lock().unwrap()
-    }
-
     /// Updates `id` to `pos`, releases the table lock, and enqueues a `PosInfo` event.
     pub fn set_position(&self, id: u32, pos: PosDef) {
-        {
-            let mut data = self.lock();
-            data.positions.insert(id, pos);
-        }
-        self.emit_pos_info(id, pos);
+        let info = ge::PosInfoEvent {
+            entity_id: id,
+            pos_x: pos.pos_x,
+            pos_y: pos.pos_y,
+            radius: pos.radius,
+        };
+        self.data.lock().unwrap().positions.insert(id, pos);
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::PosInfo(info));
     }
 
     /// Returns the position of `id`, if present.
     pub fn get_position(&self, id: u32) -> Option<PosDef> {
-        self.lock().get_position(id)
+        self.data.lock().unwrap().get_position(id)
     }
 
     /// Collects all positioned entity IDs in hash-table iteration order.
     pub fn get_all_positions(&self) -> Vec<u32> {
-        self.lock().get_all_positions().map(|(&id, _)| id).collect()
+        self.data.lock().unwrap().get_all_positions().map(|(&id, _)| id).collect()
     }
 
     /// Returns all positioned entity IDs sorted in ascending order for deterministic snapshots.
@@ -168,7 +167,12 @@ impl GraphwarPlanePosManager {
     pub fn send_all_info_events(&mut self) {
         for id in self.get_all_positions() {
             if let Some(pos) = self.get_position(id) {
-                self.emit_pos_info(id, pos);
+                self.event_queue.borrow_mut().add_event(GraphwarEvent::PosInfo(ge::PosInfoEvent {
+                    entity_id: id,
+                    pos_x: pos.pos_x,
+                    pos_y: pos.pos_y,
+                    radius: pos.radius,
+                }));
             }
         }
     }
@@ -178,16 +182,7 @@ impl GraphwarPlanePosManager {
         let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        self.lock().positions.remove(entity_id);
-    }
-
-    fn emit_pos_info(&self, entity_id: u32, PosDef { pos_x, pos_y, radius }: PosDef) {
-        self.event_queue.borrow_mut().add_event(GraphwarEvent::PosInfo(ge::PosInfoEvent {
-            entity_id,
-            pos_x,
-            pos_y,
-            radius,
-        }));
+        self.data.lock().unwrap().positions.remove(entity_id);
     }
 }
 

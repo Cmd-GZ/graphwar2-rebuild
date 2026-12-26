@@ -278,17 +278,23 @@ impl GraphwarColorManager {
         team: GraphwarTeam,
         rng: &mut R,
     ) {
-        if let Some(pool) = self.pools.get(&team) {
-            let start = rng.next_usize() % pool.len();
-            for k in 0..pool.len() {
-                let color = pool[(start + k) % pool.len()];
-                if !self.used.values().any(|&used| used == color) {
-                    self.set_color(entity_id, color);
-                    return;
+        let color = 'pick: {
+            if let Some(pool) = self.pools.get(&team) {
+                let start = rng.next_usize() % pool.len();
+                for k in 0..pool.len() {
+                    let color = pool[(start + k) % pool.len()];
+                    if !self.used.values().any(|&used| used == color) {
+                        break 'pick color;
+                    }
                 }
             }
-        }
-        self.set_color(entity_id, Self::random_color(rng));
+            Self::random_color(rng)
+        };
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
+            entity_id,
+            color,
+        }));
+        self.used.insert(entity_id, color);
     }
 
     /// Generates a fallback color with three independent `next_u8() % 180` channel draws.
@@ -300,25 +306,22 @@ impl GraphwarColorManager {
         )
     }
 
-    fn emit(&self, entity_id: u32, color: GraphwarColor) {
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
-                entity_id,
-                color,
-            }));
-    }
-
     /// Emits `ColorInfo` and records `color` for `entity_id` without checking pool membership.
     pub fn set_color(&mut self, entity_id: u32, color: GraphwarColor) {
-        self.emit(entity_id, color);
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
+            entity_id,
+            color,
+        }));
         self.used.insert(entity_id, color);
     }
 
     /// Broadcasts `ColorInfo` for every currently assigned entity color.
     pub fn send_all_info_events(&mut self) {
-        for (&entity_id, &color) in &self.used {
-            self.emit(entity_id, color);
+        for (entity_id, color) in &self.used {
+            self.event_queue.borrow_mut().add_event(GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
+                entity_id: *entity_id,
+                color: *color,
+            }));
         }
     }
 

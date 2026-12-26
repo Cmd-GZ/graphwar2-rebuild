@@ -93,7 +93,9 @@ class Reader(Recorder):
             lines=lines,
             parse=parse,
             save=self.s.save,
-            write=self.s.write,
+            # For an inlined write_all, count the encoder handoff once.
+            # Confirm each first run_vec input separately below.
+            encoder_ready=self.inline[2] if self.inline else self.s.write,
             finish=self.s.finish,
             serialized=self.s.serde_return,
         )
@@ -107,6 +109,10 @@ class Reader(Recorder):
         for label, pc in self.sites_run.items():
             check(pc not in self.hooks, label)
             self.uc.hook_add(UC_HOOK_CODE, self.visit, label, begin=pc, end=pc)
+        if self.inline:
+            self.uc.hook_add(
+                UC_HOOK_CODE, self.compress, begin=self.s.write, end=self.s.write
+            )
         # Invalid UTF-8 and partial gzip failures can leave a String allocation
         # to destroy without ever entering the split loop.
         release = self.one("__rustc::__rust_dealloc")
@@ -124,6 +130,15 @@ class Reader(Recorder):
                 self.tracked[p] = "text"
                 self.text_header = None
         return self.free(u)
+
+    def compress(self, u, *_):
+        size = u.reg_read(DX)
+        if self.remaining is None:
+            check(size == len(self.plain), "partial initial input")
+        else:
+            check(size < self.remaining, "input is not advancing")
+        check(size > 0 and self.rd(u.reg_read(SI), size) == self.plain[-size:])
+        self.remaining = size
 
     def visit(self, u, pc, _, label):
         self.visits[label] += 1
@@ -225,7 +240,13 @@ class Reader(Recorder):
             check(ptr == 8)
         self.wr(self.body, returned)
         self.wr(self.dest, words(0, 8, 0))
+        self.remaining = None
         saved = self.step("save")
+        if self.inline:
+            check(
+                (self.remaining is not None) == bool(n),
+                "run_vec only for nonempty input",
+            )
         check(saved["outcome"] == "return" and not saved["entries"])
         check(saved["capacity"] == cap and self.rq(self.body + 8) == ptr)
         prefix = [*OPEN, *ENCODER, *scope(not n, False), ("len", 0)]
@@ -296,7 +317,7 @@ def fixture_cases(original, player):
             parse=len(ref["parsed"]),
             save=1,
             serialized=n,
-            write=1,
+            encoder_ready=1,
             finish=1,
         )
         check(ref["visits"] == expected, (name, ref["visits"]))
@@ -394,7 +415,7 @@ def main():
                 parse=n + 1,
                 save=1,
                 serialized=n,
-                write=1,
+                encoder_ready=1,
                 finish=1,
             ),
             ("loop visits", i),

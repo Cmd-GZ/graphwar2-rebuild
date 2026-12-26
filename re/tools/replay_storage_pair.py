@@ -151,19 +151,34 @@ def player_sites(vm):
     if any(p in targets(encoder) and n == write_all for p, n in vm.symbols):
         write = called(encoder, write_all)
     else:
-        # The video build inlines write_all. Track both out-pointers and
-        # inject a compression error at the first run_vec result check.
+        # Depending on codegen, write_all and write_with_status may each
+        # disappear. Require the actual path from save_game to run_vec.
         create = called(encoder, "flate2::gz::write::gz_encoder::<alloc::vec::Vec<u8>>")
-        compress_vec = called(encoder, "<flate2::mem::Compress as flate2::zio::Ops>::run_vec")
-        error = called(encoder, "<core::io::error::Error>::new::<&str>")
-        code = body(encoder)
-        [created] = [i.address + i.size for i in code if target(i) == create]
-        [index] = [k for k, i in enumerate(code) if target(i) == compress_vec]
-        call, cmp_, branch = code[index : index + 3]
-        check(created < call.address and cmp_.mnemonic == "cmp" and cmp_.op_str == "eax, 2")
-        check(branch.mnemonic == "jne" and branch.operands[0].type == X86_OP_IMM)
-        failure = branch.operands[0].imm
+        status = "<flate2::zio::Writer<alloc::vec::Vec<u8>, flate2::mem::Compress>>::write_with_status"
+        writer = (called(encoder, status) if any(
+            p in targets(encoder) and n == status for p, n in vm.symbols
+        ) else encoder)
+        compress_vec = called(writer, "<flate2::mem::Compress as flate2::zio::Ops>::run_vec")
+        error = called(writer, "<core::io::error::Error>::new::<&str>")
+        [created] = [i.address + i.size for i in body(encoder) if target(i) == create]
+        if writer != encoder:
+            [invoke] = [i.address for i in body(encoder) if target(i) == writer]
+            check(created < invoke)
+        code = body(writer)
+        indices = [k for k, i in enumerate(code) if target(i) == compress_vec]
+        check(len(indices) in (1, 2), ("write and retry sites", indices))
+        failures = set()
+        for index in indices:
+            call, cmp_, branch = code[index : index + 3]
+            check(writer != encoder or created < call.address)
+            check(cmp_.mnemonic == "cmp" and cmp_.op_str == "eax, 2")
+            check(branch.mnemonic == "jne" and branch.operands[0].type == X86_OP_IMM)
+            failures.add(branch.operands[0].imm)
+        [failure] = failures
         check(any(target(i) == error and failure <= i.address < failure + 32 for i in code))
+        # Always inject on the first attempt. The guest must reach the
+        # identified site with the entire input and run its real error arm.
+        call, cmp_ = code[indices[0] : indices[0] + 2]
         write = call.address
         inline = (text, create, created, cmp_.address)
     return SimpleNamespace(

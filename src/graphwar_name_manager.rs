@@ -151,7 +151,7 @@ impl GraphwarNameManager {
     /// Removes a player's name entry upon receiving `EntityRemoved` without emitting any event.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
         let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
-            panic!("expected EntityRemoved");
+            panic!();
         };
         self.names.remove(entity_id);
     }

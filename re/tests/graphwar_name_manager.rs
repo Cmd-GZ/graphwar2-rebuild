@@ -119,7 +119,7 @@ fn name_changes_and_callbacks_match_both_clients() {
 }
 
 #[test]
-#[should_panic(expected = "expected EntityRemoved")]
+#[should_panic(expected = "explicit panic")]
 fn remove_checks_the_variant() {
     GraphwarNameManager::default().handle_entity_removed_event(&GraphwarEvent::NewConnection(
         ge::NewConnectionEvent { connection_id: 0 },

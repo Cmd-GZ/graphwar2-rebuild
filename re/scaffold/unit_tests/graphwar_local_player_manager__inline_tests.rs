@@ -26,13 +26,15 @@
             GraphwarLocalPlayerManager::handle_entity_removed_event,
         ] {
             let mut m = GraphwarLocalPlayerManager::default();
-            assert!(catch_unwind(AssertUnwindSafe(|| callback(
-                &mut m,
-                &GraphwarEvent::TickRequest(ge::TickRequestEvent {})
-            )))
-            .is_err());
-            assert!(m.player_ids.is_empty());
-            assert!(!m.is_connected());
+            m.connection_id = Some(42);
+            m.player_ids = vec![42, 17, 42];
+            let panic = catch_unwind(AssertUnwindSafe(|| {
+                callback(&mut m, &GraphwarEvent::TickRequest(ge::TickRequestEvent {}))
+            }))
+            .unwrap_err();
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&"explicit panic"));
+            assert_eq!(m.player_ids, [42, 17, 42]);
+            assert_eq!(m.connection_id, Some(42));
             assert_eq!(m.outbox_len(), 0);
         }
     }

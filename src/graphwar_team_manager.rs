@@ -141,15 +141,6 @@ impl GraphwarTeamManager {
         );
     }
 
-    fn emit_team(&self, entity_id: u32, team: GraphwarTeam) {
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::TeamInfo(ge::TeamInfoEvent {
-                entity_id,
-                team,
-            }));
-    }
-
     /// Drains outbound wire tags from a standalone test instance not attached to a shared event pump.
     pub fn take_outbox(&mut self) -> Vec<u16> {
         assert_eq!(self.self_weak.strong_count(), 0);
@@ -165,7 +156,12 @@ impl GraphwarTeamManager {
     pub fn add_to_team(&mut self, entity_id: u32, team: GraphwarTeam) {
         let mut data = self.data.lock().unwrap();
         data.teams.insert(entity_id, team);
-        self.emit_team(entity_id, team);
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::TeamInfo(ge::TeamInfoEvent {
+                entity_id,
+                team,
+            }));
     }
 
     /// Removes `entity_id` from the team table and emits `RemoveTeam` if an entry was present.
@@ -186,8 +182,13 @@ impl GraphwarTeamManager {
     /// Broadcasts `TeamInfo` for all currently assigned entities on a new connection.
     pub fn send_all_info_events(&mut self, _event: &GraphwarEvent) {
         let data = self.data.lock().unwrap();
-        for (&entity_id, &team) in &data.teams {
-            self.emit_team(entity_id, team);
+        for (entity_id, team) in &data.teams {
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::TeamInfo(ge::TeamInfoEvent {
+                    entity_id: *entity_id,
+                    team: *team,
+                }));
         }
     }
 

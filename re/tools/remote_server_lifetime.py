@@ -193,7 +193,40 @@ def normalized(row):
     return [tuple(e[1:]) for e in row["ops"] if e[-1]]
 
 
-def audit(path, flow, expect_old):
+def check_split_remove(ref, actual, machine):
+    """Require the separate owner and leader reads seen in some release builds."""
+    assert ref["tag"] == actual["tag"] == 12
+    a, b = ref["ops"], actual["ops"]
+    assert [row[0] for row in a[-8:-5]] == ["0x4755e8", "0x4756ad", "0x47575a"]
+    assert [row[1:] for row in a[-8:-5]] == [["Player", "borrow", d] for d in (1, 0, -1)]
+    assert [row[1:] for row in a[-5:]] == [
+        ["Queue", "borrow", -1],
+        ["Queue", "borrow", 1],
+        ["Player", "rc", -1],
+        ["GameState", "borrow", 1],
+        ["GameState", "rc", -1],
+    ]
+    assert [row[1:] for row in b] == (
+        [row[1:] for row in a[:-8]]
+        + [["Player", "borrow", d] for d in (1, -1, 1, -1)]
+        + [row[1:] for row in a[-5:]]
+    )
+    # No intervening call, queue access or successful-path branch between
+    # returning the first borrow and taking the second.
+    begin, end = int(b[-8][0], 16), int(b[-7][0], 16)
+    assert 0 < end - begin <= 32
+    ops = list(Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(machine.rd(begin, end - begin), begin))
+    assert ops[-1][0] + ops[-1][1] == end
+    assert ops[0][2] in {"mov", "dec"} and "+ 0x10]" in ops[0][3]
+    for _, _, op, args in ops[1:]:
+        assert op in {"mov", "cmp", "test", "lea", "jle", "jae"}, (op, args)
+        if op.startswith("j"):
+            assert int(args, 16) > end
+        elif op == "mov":
+            assert "[" not in args.split(",")[0]
+
+
+def audit(path, flow, expect_old, expect_split=False):
     orig, built = OriginalRoom(78901), Room(path, 78901)
     assert subscriber_maps(orig) == subscriber_maps(built)
     names = [orig.types[a][0] for _, a, _, _ in orig.registry]
@@ -227,6 +260,10 @@ def audit(path, flow, expect_old):
                     differs += 1
                 else:
                     assert lx == rx, (lx, rx)
+            elif expect_split and flow is solo and now == 23:
+                assert not expect_old and lx != rx
+                check_split_remove(ref, actual, built)
+                differs += 1
             elif lx != rx:
                 assert expect_old and ref["tag"] in OWNER, (now, ref["tag"], lx, rx)
                 i = rx.index(("Player", "rc", -1))
@@ -251,7 +288,8 @@ def audit(path, flow, expect_old):
             )
     assert printed == (7 if flow is duo else 0)
     assert ticks == (2 if flow is repeated else 0)
-    assert differs == ({duo: 9, solo: 8, repeated: 2}[flow] if expect_old else 0)
+    expected = {duo: 9, solo: 8, repeated: 2}[flow] if expect_old else int(expect_split and flow is solo)
+    assert differs == expected
     print(
         flow.__name__,
         "dispatch",
@@ -276,6 +314,10 @@ def main():
     parser.add_argument("--player", type=Path, required=True)
     parser.add_argument("--previous", type=Path, help="50b5cc82 Linux player as a negative control")
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument(
+        "--expect-split-remove", action="store_true",
+        help="Require exactly one split owner/leader borrow in the player's solo removal",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O to retain oracle assertions")
@@ -284,7 +326,7 @@ def main():
     for binary, previous in ((args.previous, True), (args.player, False)):
         if binary:
             for flow in (repeated, solo, duo):
-                rows = audit(binary, flow, previous)
+                rows = audit(binary, flow, previous, args.expect_split_remove and not previous)
                 if args.trace:
                     print(json.dumps(rows, separators=(",", ":")))
 
