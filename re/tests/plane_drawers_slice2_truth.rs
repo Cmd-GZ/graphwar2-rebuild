@@ -1218,7 +1218,7 @@ fn effect_drawer_core_pending_spawn_fast_forward_pause_gate_and_draw() {
 
     // tick_event 推进 1/60 s
     let before_x = fx.effects[&42].particles[0].pos.x;
-    fx.on_tick_event(106, |p| table.is_obstacle([p.x, p.y]));
+    fx.on_tick_event(106, |p| table.is_obstacle(&p));
     assert_ne!(fx.effects[&42].particles[0].pos.x, before_x);
 
     // 暂停门：tick = 125（已达 start+delay+duration=125，严格大于不成立），但暂停时不回收！
@@ -1238,8 +1238,8 @@ fn effect_drawer_core_pending_spawn_fast_forward_pause_gate_and_draw() {
     fx.effects.insert(
         99,
         EffectGroup::single_particle(
-            Vec2D::ZERO,
-            Particle::new(Vec2D::ZERO, 125, 60, Phase::CircleSmall),
+            Vec2D::new(0.0, 0.0),
+            Particle::new(Vec2D::new(0.0, 0.0), 125, 60, Phase::CircleSmall),
             125,
             0,
             60,

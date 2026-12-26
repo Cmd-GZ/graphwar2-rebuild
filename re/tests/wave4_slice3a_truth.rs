@@ -629,11 +629,11 @@ fn replay_tick_consumes_the_queued_radius_once() {
         GraphwarEvent::AddObstacle(ge::AddObstacleEvent { pos_x: 0.0, pos_y: 0.0, radius: 2.0 }),
     ]);
     assert_eq!(client.replay_advance_ticks(1), 1);
-    assert!(manager.borrow().is_obstacle([0.75, 0.0]));
+    assert!(manager.borrow().is_obstacle(&[0.75, 0.0].into()));
     assert!(client.take_plane_events().is_empty());
     assert_eq!(client.replay_advance_ticks(2), 2);
-    assert!(!manager.borrow().is_obstacle([0.75, 0.0]));
-    assert!(manager.borrow().is_obstacle([1.0, 0.0]));
+    assert!(!manager.borrow().is_obstacle(&[0.75, 0.0].into()));
+    assert!(manager.borrow().is_obstacle(&[1.0, 0.0].into()));
     assert!(manager.borrow().pending_destroy.is_empty());
     assert_eq!(client.take_plane_events(), [
         GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent { pos_x: 0.0, pos_y: 0.0, radius: 0.875 }),

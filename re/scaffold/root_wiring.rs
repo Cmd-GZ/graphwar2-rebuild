@@ -1142,11 +1142,11 @@ impl RootWiring {
                 obstacle.add_obstacle([0.0, 0.0], 1.0);
                 out.push((
                     "obstacle.hit_after_add",
-                    obstacle.is_obstacle([0.0, 0.0]).to_string(),
+                    obstacle.is_obstacle(&[0.0, 0.0].into()).to_string(),
                 ));
                 out.push((
                     "obstacle.hit_far",
-                    obstacle.is_obstacle([20.0, 12.0]).to_string(),
+                    obstacle.is_obstacle(&[20.0, 12.0].into()).to_string(),
                 ));
                 obstacle.queue_destroy_obstacle([0.0, 0.0], 1.0, 165);
                 out.push((
@@ -1168,7 +1168,7 @@ impl RootWiring {
             }
             out.push((
                 "obstacle.hit_after_destroy",
-                obstacle.borrow().is_obstacle([0.0, 0.0]).to_string(),
+                obstacle.borrow().is_obstacle(&[0.0, 0.0].into()).to_string(),
             ));
             out.push(("obstacle.subs", (Rc::weak_count(&obstacle) - 1).to_string()));
         }
@@ -2948,13 +2948,13 @@ mod tests {
         let obstacle = wiring.obstacle_manager().expect("ObstacleManager 取不回来");
         {
             let o = obstacle.borrow();
-            assert!(!o.is_obstacle([10.0, 5.0]));
+            assert!(!o.is_obstacle(&[10.0, 5.0].into()));
             o.add_obstacle([10.0, 5.0], 2.0);
-            assert!(o.is_obstacle([10.0, 5.0]));
-            assert!(o.is_obstacle([11.0, 5.0]));
-            assert!(!o.is_obstacle([-10.0, -5.0]));
+            assert!(o.is_obstacle(&[10.0, 5.0].into()));
+            assert!(o.is_obstacle(&[11.0, 5.0].into()));
+            assert!(!o.is_obstacle(&[-10.0, -5.0].into()));
             o.destroy_obstacle([10.0, 5.0], 2.0);
-            assert!(!o.is_obstacle([10.0, 5.0]));
+            assert!(!o.is_obstacle(&[10.0, 5.0].into()));
         }
         wiring.pump_session();
 

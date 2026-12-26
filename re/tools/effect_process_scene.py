@@ -118,8 +118,9 @@ def trace(home, exe, project=None):
         library = "libgw2_rebuild.so"
         at = {"runtime": 56}
         syms = subprocess.check_output(["nm", "-CS", project / library], text=True).splitlines()
-        builds = [line.split()[0] for line in syms
-                  if " <gw2_rebuild::effect_drawer::particles::EffectData>::new::<&mut " in line]
+        builds = [line.split()[0] for line in syms if any(
+            f" <gw2_rebuild::effect_drawer::{scope}EffectData>::new::<&mut " in line
+            for scope in ("", "particles::"))]
         assert len(builds) == 1, builds
         at["build"] = int(builds[0], 16)
         for name, suffix in SUFFIXES.items():

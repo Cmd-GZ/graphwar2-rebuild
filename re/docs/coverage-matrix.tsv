@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 4ac61d4b20c54f1d1036ce7b5f2d38ca54770a0fe2ce9be0611035d0d278f062
+# src_tree_sha256: be4d8d65ec5c7395fc48cfd81655428634394d48e4874c7f03638a3819d3f1dc
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 2486
+# src_fns: 2475
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	14	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -89,7 +89,7 @@ graphwar_video_writer.rs	graphwar	3	0	4	src/graphwar_video_writer.rs	9	观测	3�
 axis_drawer.rs	other	6	0	3	src/axis_drawer.rs	30	观测	3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）	4
 backtracer.rs	other	0	0	0	src/backtracer.rs	7	观测	panic 钩子写 user://crash_log.txt；两侧都**没有** Backtrace::capture（名字误导）（docs/16 §33）	2
 button_manager.rs	other	2	0	3	src/button_manager.rs	4	观测	0x3a2e10 是根节点 ready，内联 ButtonManager::new。0x3aaca0 收集全树按钮，0x3aae60/0x3b70b0 是同一订阅的 FnMut/FnOnce 入口（docs/16 §32.2）	2
-effect_drawer.rs	other	11	3	17	src/effect_drawer.rs	57	观测	0x4e25b0 在 ready 中订阅效果 ID 和 tick（docs/06 §72），0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知	6
+effect_drawer.rs	other	11	3	17	src/effect_drawer.rs	46	观测	0x4e25b0 在 ready 中订阅效果 ID 和 tick（docs/06 §72），0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知	6
 entity_drawer.rs	other	14	6	36	src/entity_drawer.rs	61	观测	10 个函数定位：draw/ready/process/update_sprite/update_name_label/draw_offset_triangle/get_entity_{hat,name_label,face,skin}。**士兵/靶子不是图元而是子节点**——3 个 Sprite2D（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，由 process 每帧摆位置；draw() 只画准星（3 弧 + 3 箭头）。0x4b347a 按实体取色，视角另从 0x4be6e0 取得，见 docs/16 §23.3、§24	13
 function_button_manager.rs	other	2	0	3	src/function_button_manager.rs	5	观测	0x3f00b0 收集 PlayScreen 后代，0x3f0270 构造，0x3f06b0 追加的回调分发 8 种输入操作、fire 或忽略。原版 ELF 与双端 Godot 场景复核见 docs/16 §32.2	3
 function_drawer.rs	other	1	0	1	src/function_drawer.rs	12	观测	Linux 5 个独立方法中只有 update_function（0x498c70）有源码行号。GraphwarPlane 内嵌 1 个绘制器，按需创建 Line2D。HashMap<u32, FunctionData> 保存节点、颜色与已写点数，仅追加新增点。draw（0x4993c0）绘制彗头圆。已有线条按键表顺序收集和删除，见 docs/06 §213、tools/line_collector.py。	5

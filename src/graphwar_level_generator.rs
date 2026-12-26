@@ -193,7 +193,7 @@ impl GraphwarLevelGenerator {
                     &self.container,
                 ).unwrap();
                 let obstacles = obstacles.borrow();
-                if placement_blocked(|xy| obstacles.is_obstacle(xy), x, y) {
+                if placement_blocked(|xy| obstacles.is_obstacle(&xy.into()), x, y) {
                     continue;
                 }
             }

@@ -1,5 +1,86 @@
 // Standalone particle simulation and primitive collectors for offline checks.
 
+pub use EffectData as EffectGroup;
+pub use EffectParticle as Particle;
+
+impl EffectParticle {
+    pub fn new(pos: Vec2D, start_tick: u32, duration_ticks: u32, phase: Phase) -> Self {
+        Self {
+            pos,
+            vel: Vec2D::new(0.0, 0.0),
+            start_tick,
+            duration_ticks,
+            phase,
+        }
+    }
+
+    /// Normalized draw progress `(now - start) / duration` clamped to `[0, 1]`.
+    pub fn progress(&self, now_tick: u32) -> f32 {
+        if self.duration_ticks == 0 {
+            return 1.0;
+        }
+        let elapsed = now_tick.saturating_sub(self.start_tick) as f32;
+        (elapsed / self.duration_ticks as f32).clamp(0.0, 1.0)
+    }
+}
+
+/// Integrates a slice of particles directly with obstacle collision checks enabled.
+pub fn step_effects(
+    effects: &mut [Particle],
+    now_tick: u32,
+    delta_seconds: f64,
+    mut is_obstacle: impl FnMut(Vec2D) -> bool,
+) {
+    integrate(effects, now_tick, delta_seconds, true, |p| is_obstacle(*p));
+}
+
+impl EffectData {
+    pub const GROUP_SIZE_BYTES: usize = 56;
+    pub const PARTICLE_STRIDE_BYTES: usize = 48;
+
+    /// Constructs a group containing a single particle for diagnostic harnesses and unit tests.
+    pub fn single_particle(
+        center: Vec2D,
+        particle: Particle,
+        source_start_tick: u32,
+        fade_start_delay: u32,
+        fade_duration: u32,
+    ) -> Self {
+        Self {
+            particles: vec![particle],
+            center,
+            source_start_tick,
+            raw_group_2c: fade_start_delay,
+            raw_group_30: fade_duration,
+        }
+    }
+
+    pub fn fade_start_delay(&self) -> u32 {
+        self.raw_group_2c
+    }
+
+    pub fn fade_duration(&self) -> u32 {
+        self.raw_group_30
+    }
+
+    /// Integrates all particles in the group; obstacle hits zero velocity after advancing position when `source_start_tick < now_tick`.
+    pub fn step_effect(
+        &mut self,
+        now_tick: u32,
+        delta_seconds: f64,
+        mut is_obstacle: impl FnMut(Vec2D) -> bool,
+    ) {
+        let collision_path = self.source_start_tick < now_tick;
+        integrate(
+            &mut self.particles,
+            now_tick,
+            delta_seconds,
+            collision_path,
+            |p| is_obstacle(*p),
+        );
+    }
+}
+
 /// Rendering host seam for [`EffectDrawerCore`].
 pub trait EffectDrawerHost {
     fn queue_redraw(&mut self);
@@ -175,7 +256,7 @@ pub fn effect_primitive(
     _flip_y: bool,
     _size: (f32, f32),
 ) -> Option<Primitive> {
-    particles::primitive(Vec2D::ZERO, e, now_tick)
+    primitive(Vec2D::new(0.0, 0.0), e, now_tick)
 }
 
 /// Builds a full-frame primitive list (one transform plus one primitive per live particle).

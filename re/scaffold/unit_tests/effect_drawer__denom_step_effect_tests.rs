@@ -81,7 +81,7 @@
         let mut fx3 = EffectDrawerCore::new();
         fx3.effects.insert(1, group_with(Phase::CircleSmall, 0, 0));
         fx3.step_groups(1, TICK_DELTA_SECONDS, |p| p.x >= 1.05);
-        assert_eq!(fx3.effects[&1].particles[0].vel, Vec2D::ZERO, "撞障碍后速度必须清零");
+        assert_eq!(fx3.effects[&1].particles[0].vel, Vec2D::new(0.0, 0.0), "撞障碍后速度必须清零");
         assert!(fx3.effects[&1].particles[0].pos.x > 1.0 && fx3.effects[&1].particles[0].pos.x <= 1.1 + 1e-15);
     }
 

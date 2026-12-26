@@ -1474,7 +1474,7 @@ mod tests {
             .obstacle_manager()
             .unwrap()
             .borrow()
-            .is_obstacle([0.0, 0.0]));
+            .is_obstacle(&[0.0, 0.0].into()));
 
         wiring
             .session_queue()
@@ -1494,7 +1494,7 @@ mod tests {
             Some(98)
         );
         assert_eq!(old_conn.borrow().connection_id, Some(71));
-        assert!(old_obstacles.borrow().is_obstacle([0.0, 0.0]));
+        assert!(old_obstacles.borrow().is_obstacle(&[0.0, 0.0].into()));
         assert!(old_obstacles.borrow().pending_destroy.contains_key(&1));
     }
 
@@ -1550,7 +1550,7 @@ mod tests {
         dispatch(br#"{"QueueDestroyObstacle":{"pos_x":0.0,"pos_y":0.0,"radius":0.5,"tick":2}}"#);
         let destroy = br#"{"DestroyObstacle":{"pos_x":0.0,"pos_y":0.0,"radius":0.5}}"#;
         assert!(dispatch(destroy).is_empty());
-        assert!(obstacles.borrow().is_obstacle([0.0, 0.0]));
+        assert!(obstacles.borrow().is_obstacle(&[0.0, 0.0].into()));
         for current_tick in [1, 2] {
             queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick }));
             let events = wiring.pump_session();
@@ -1558,7 +1558,7 @@ mod tests {
                 events.iter().any(|e| matches!(e, GraphwarEvent::DestroyObstacle(_))),
                 current_tick == 2
             );
-            assert_eq!(obstacles.borrow().is_obstacle([0.0, 0.0]), current_tick == 1);
+            assert_eq!(obstacles.borrow().is_obstacle(&[0.0, 0.0].into()), current_tick == 1);
         }
         assert!(matches!(dispatch(destroy).as_slice(), [GraphwarEvent::DestroyObstacle(_)]));
     }

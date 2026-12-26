@@ -35,6 +35,7 @@ hound = { version = "=3.5.1", optional = true }
 rand = "=0.8.5"
 rand_chacha = "=0.3.1"
 rand_distr = "=0.4.3"
+vector2d = "=3.1.1"
 openh264 = { version = "=0.6.1", optional = true }
 openh264-sys2 = { version = "=0.6.0", default-features = false, optional = true }
 minimp4 = { git = "https://github.com/darkskygit/minimp4.rs", rev = "f528d5dba523f926b575c1f1f60274233890d0c7", optional = true }

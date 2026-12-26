@@ -8264,3 +8264,83 @@ for tool in ban_lookup_oracle connection_option client_connection_oracle server_
   "$P" -B "re/tools/$tool.py" --check
 done
 ```
+
+## 269. 原版符号中的模块级类型
+
+〔观测〕[类型检查](../tools/project_types.py)读 Android 2.0.60、macOS 2.0.60 双架构与 Windows 2.0.60 的符号。只在 [82 个模块](coverage-matrix.tsv)内取 `graphwarrust::模块::名称`。区分类型实参或 `<类型>::方法` 中的名称与旧式 `名称::方法` 的前缀。后者也可能是子模块。同一映像中两类同时出现时只计前一类。
+
+| 映像 | 出现在类型位置 | 只见于方法路径 |
+|---|---:|---:|
+| Android ARM64 | 175 | 15 |
+| macOS Intel | 200 | 0 |
+| macOS ARM64 | 200 | 0 |
+| Windows x64 | 176 | 16 |
+| 按模块和名称去重 | 200 | 1 |
+
+〔观测〕只有 `server_broker_request_connection::ServerBrokerRequestConnectionServer` 在四份中都没有类型实参或显式的类型位置。Windows 可见 `read_event` 和 `send_event`。四个自由函数另查声明，三个静态项、自动生成路径、根类型和模块范围外的路径另列。两种 Mac 的 `<…::effect_drawer::EffectData>::new` 与 `RawVec<…::effect_drawer::EffectParticle>::grow_one` 分别给出组与单粒的类型路径。共用扩容代码的地址不能单独识别元素类型。
+
+〔观测〕以 `37402329` 的源码作反例，检查报 `EffectData` 位于内层 `particles`，缺 `EffectParticle`，命中 199 项。现将二者放回 [effect_drawer](../../src/effect_drawer.rs) 顶层，旧的 `Particle`、`EffectGroup` 兼容名和单粒测试入口留在[开发辅助代码](../scaffold/effect_drawer_model.rs)。现在 201 个名称均有同模块顶层声明，含 187 个结构体和 14 个枚举。5 个声明带泛型，默认类型参数可从符号中消失，见[§262](#262-按钮管理器的具体类型)。〔未知〕完全内联或消除的类型、原字段名、可见性及条件编译后的实际声明。此处计同名声明，不能当成结构体布局或源码的完成率。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/project_types.py --list --check
+"$P" -B re/tools/test_project_types.py
+"$P" -B re/tools/struct_audit.py tsv2 --check
+"$P" -B re/tools/struct_audit.py tsv4 --check
+```
+
+## 270. 粒子位置与障碍锁
+
+〔观测〕[四端调用点和内存访问](../tools/particle_position.py)按函数边界解码直接分支及列出的 x86 GOT 形式。阳性槽 `0x9bac98 → 0x3c2530` 命中 `0x3c30c1`、`0x3e2d35`。四份原版各找到 9 处查询，布点 3 处、寻路 1 处、关卡 2、4、7、12 各一处传栈坐标。另 1 处来自粒子步进，传入刚写回的位置地址。范围不含其他间接派发。
+
+| 映像 | 步进入口 | 调用点 → 查询入口 |
+|---|---|---|
+| Linux | `0x4eb450` | `0x4eb585 → 0x3f15b0` |
+| Android | `0x444d2c` | `0x444ee0 → 0x425474` |
+| macOS Intel | `0x147c50` | `0x147d94 → 0x194e30` |
+| macOS ARM64 | `0x125340` | `0x1254e8 → 0x988e8` |
+
+〔观测〕给单粒设速度 `(1, 2)`，源 tick 10、当前 11、时长 0.001 秒。分别测空格、实格和横纵越界。Linux、Android 走无争用锁，坐标加载时锁字为 1。Mac 以替身记录 pthread 加解锁边界。四份都是加锁后才读横坐标，两份 ARM 横坐标越界即跳过纵坐标。Linux 在 `0x3f1604`、`0x3f1645` 读坐标。旧优化库 `589ff3a3…` 传栈副本并在取锁前读坐标，当前优化库已与 Linux 一样传原址并在锁内读。
+
+〔逐位〕以上四例在四份原版、旧库和现库的查询结果及单粒偏移 0 到 40 的已写字段相同。组步长 56，粒子步长 48，相位写在粒子 `+40`。未比较末尾 7 字节填充。〔推断〕现用 `&Vector2D<f64>` 表达本次观察到的地址和读取顺序。仅凭参数寄存器和地址无法唯一反推 Rust 引用或按值传递。锁竞争与实际绘制耗时未测。
+
+〔观测〕Mac 两架构 `draw` 的四条归一化调用均指向 `<vector2d::Vector2D<f64>>::normalise`。复原端采用 [vector2d 的归一化实现](https://docs.rs/vector2d/latest/src/vector2d/lib.rs.html#479-496)，锁定 `3.1.1`。〔逐位〕本机 Linux 优化玩家库的该函数与原版 `0x8870b0..0x88710e`（右开）连续 94 字节相同，SHA-256 为 `319cd19da8e17b1b75c074eaaf128f43b654f4fc2b93cd4cb822f6eace18de0e`。〔未知〕原版所用版本。换编译器或优化参数后，指令变化须另行核查。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+# 旧缓存没有 vector2d 时，先运行一次 cargo fetch --locked。
+cargo build --offline --locked --release -p gw2-rebuild --no-default-features --features player-build
+P=.reference/venv/bin/python
+L="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/particle_position.py --check --player "$L"
+"$P" -B re/tools/effect_drawer_oracle.py --check
+"$P" -B re/tools/effect_draw_oracle.py --check
+```
+
+## 271. 特效首次处理的时刻与随机输入
+
+〔观测〕[粒子时钟探针](../tools/particle_clock.py)只从冻结回放 `1783413739` 的 130 条记录中取地形 22 条、状态 5 条和特效 5 条。原始事件文本、次序和时标保留。Linux 原版执行 `0x514f20` 打开、`0x515dc0` 后端帧、22 个客户端模块、`0x4e2f80` 处理和 `0x4e1520` 绘制。代入时钟、哈希输入、线程随机字、场景与画布接口，数学函数用宿主 glibc。首检查点 510842，最后比较刻 511381。选择这个时刻为了同时观察三组圆，未确定[历史截图](16-client.md#117-实播障碍破坏)的实际时刻。
+
+〔观测〕`0x4e32fe` 取整数 tick。`0x4e3397 → 0x3cb080` 按待处理顺序查特效。达到起始刻后在 `0x3cb184` 构造，再以经过的秒数步进。共 896 个 64 位随机字，顺序为灰烬 192、死亡 192、爆炸 160、死亡 192、爆炸 160。到比较刻时两组爆炸都已回收，灰烬相位为 6，两组死亡为 3，各 64 粒。此次三组在移动中都未撞到障碍。
+
+〔逐位〕仅从帧表移除 `[511041, 511041+d)`，使死亡组 180493 第一次快进 `d/60` 秒。其他组的首次处理刻、539 次时钟递增、21 次实际绘制地形的时刻、随机字与最后绘图刻相同。用 `0x4eb585` 计位置更新，按组内索引逐一比较原版画布调用。不同的只有圆心坐标。
+
+| 延后 tick 数 | 该组每粒累计移动次数 | 与基准相比改变的圆心 |
+|---|---:|---:|
+| 0、1、2 | 71 | 0 |
+| 3 到 7 | 72 | 64 |
+| 8、9、10 | 71 | 0 |
+
+〔逐位〕延后 3 刻时，`0x4eb59e` 连加 30 次 `1/600` 得 `0x3fa9999999999995`，仍比目标 `0x3fa999999999999a` 小。`0x4eb62c` 进入第 31 步。延后 8 刻则在首次快进第 71 步转相。不能把循环改成固定的每刻十次。
+
+〔逐位〕保持时间表不变，翻转所有随机字的低 11 位或只翻两组爆炸的第 62 位，三组圆心都不变。只翻首字第 62 位，1 个圆心变化。全部翻第 62 位，192 个圆心变化。位号从 0 起。〔未知〕录像没有保存这些随机字或逐帧调度，圆心差异也不能直接换算为像素差异。
+
+〔逐位〕第二个模拟器运行优化玩家库的构造与步进。输入来自原版的中心、类型、时刻、时间差、随机字与当时的 600,000 字节障碍掩膜。基准、十组延后、四组改随机字共 15 例，75 次构造和 18,200 次步进后逐次比较组长、中心、三个计时字段和每粒前 41 字节。额外 9 种帧间隔只运行原版。范围不含玩家库整段回放、线程调度或 GPU 栅格化。
+
+复跑沿用[§270](#270-粒子位置与障碍锁)的 `P` 和 `L`。最后两项使用已导入且带开发符号的 Godot 工程，检查实际引擎里的回调和绘制参数。
+
+```bash
+"$P" -B re/tools/particle_clock.py --check --full --player "$L"
+"$P" -B re/tools/effect_process_scene.py --check --client client
+"$P" -B re/tools/effect_scene.py --check --client client
+```

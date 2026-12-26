@@ -118,7 +118,7 @@ fn linux_grid_pending_buckets_and_event_stream() {
             "tick" => queue.borrow_mut().add_event(GraphwarEvent::Tick(ge::TickEvent {
                 current_tick: op[1].as_u64().unwrap() as u32,
             })),
-            "query" => assert_eq!(m.borrow().is_obstacle(pos()), row["hit"], "{op}"),
+            "query" => assert_eq!(m.borrow().is_obstacle(&pos().into()), row["hit"], "{op}"),
             "generate" => {
                 let mut words = op[2]
                     .as_array()

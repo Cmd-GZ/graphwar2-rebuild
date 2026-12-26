@@ -73,7 +73,7 @@
                     for b in xy.into_iter().flat_map(f64::to_le_bytes) {
                         hash = (hash ^ u64::from(b)).wrapping_mul(0x100000001b3);
                     }
-                    obstacles.borrow().is_obstacle(xy)
+                    obstacles.borrow().is_obstacle(&xy.into())
                 };
                 let find = |source, goals: &[u32]| {
                     if !paths.is_empty() {
@@ -185,7 +185,7 @@
                         let (x, y) = (p.pos_x, p.pos_y);
                             [x, y]
                         },
-                        |xy| obstacles.borrow().is_obstacle(xy),
+                        |xy| obstacles.borrow().is_obstacle(&xy.into()),
                         || {
                             called = true;
                             let paths = GraphwarPathCalculator::calculate_paths(&container);

@@ -53,7 +53,7 @@ impl ObstacleTable {
     }
 
     pub fn is_obstacle(&self, x: f64, y: f64) -> bool {
-        self.manager.borrow().is_obstacle([x, y])
+        self.manager.borrow().is_obstacle(&[x, y].into())
     }
 
     pub fn queue_destroy_obstacle(&mut self, tick: u32, x: f64, y: f64, radius: f64) {

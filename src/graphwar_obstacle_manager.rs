@@ -172,10 +172,10 @@ impl GraphwarObstacleManager {
         self.data.lock().unwrap().cells.clone()
     }
 
-    /// Returns `true` if `[x, y]` lies outside the board or hits a non-empty grid cell.
-    pub fn is_obstacle(&self, [x, y]: [f64; 2]) -> bool {
+    /// Returns `true` if `position` lies outside the board or hits a non-empty grid cell.
+    pub fn is_obstacle(&self, position: &vector2d::Vector2D<f64>) -> bool {
         let data = self.data.lock().unwrap();
-        match GraphwarObstacleData::index_of(x, y) {
+        match GraphwarObstacleData::index_of(position.x, position.y) {
             Some(index) => data.cells[index] != CELL_EMPTY,
             None => true,
         }

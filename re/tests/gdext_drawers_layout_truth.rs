@@ -34,7 +34,7 @@ use std::mem::{offset_of, size_of};
 #[test]
 fn non_gdext_drawer_core_and_data_layouts() {
     use gw2_rebuild::axis_drawer::AxisMode;
-    use gw2_rebuild::effect_drawer::particles::{EffectData, Particle};
+    use gw2_rebuild::effect_drawer::{EffectData, EffectParticle};
     use gw2_rebuild::graphwar_ad_switch::{AdSwitch, DEFAULT_OWNED, OWNED_FIELD_OFFSET};
     use gw2_rebuild::graphwar_plane::FULL_CANVAS_RECT;
     use gw2_rebuild::obstacle_drawer::ObstacleUpdateData;
@@ -54,14 +54,14 @@ fn non_gdext_drawer_core_and_data_layouts() {
             max_y: 600,
         }
     );
-    assert_eq!(size_of::<Particle>(), 48);
+    assert_eq!(size_of::<EffectParticle>(), 48);
     assert_eq!(
         [
-            offset_of!(Particle, pos),
-            offset_of!(Particle, vel),
-            offset_of!(Particle, start_tick),
-            offset_of!(Particle, duration_ticks),
-            offset_of!(Particle, phase),
+            offset_of!(EffectParticle, pos),
+            offset_of!(EffectParticle, vel),
+            offset_of!(EffectParticle, start_tick),
+            offset_of!(EffectParticle, duration_ticks),
+            offset_of!(EffectParticle, phase),
         ],
         [0, 16, 32, 36, 40]
     );

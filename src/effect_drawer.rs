@@ -4,6 +4,8 @@
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::effect_drawer::*;
 
+use crate::{_scaffold::function_math::sin_cos_turn, graphwar_effect_manager::EffectType};
+
 /// Backend event names subscribed to during `EffectDrawer::ready`.
 pub const SUBSCRIBED_EVENTS: [&str; 2] = ["effect_info_event", "tick_event"];
 
@@ -40,32 +42,8 @@ pub const HALF: f32 = 0.5;
 /// Negative zero used to flip the Y-axis sign.
 pub const Y_FLIP: f32 = -0.0;
 
-/// Double-precision 2D vector used for particle positions and velocities.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(C)]
-pub struct Vec2D {
-    pub x: f64,
-    pub y: f64,
-}
-
-impl Vec2D {
-    pub const ZERO: Vec2D = Vec2D { x: 0.0, y: 0.0 };
-    pub const fn new(x: f64, y: f64) -> Self {
-        Self { x, y }
-    }
-    pub fn scale(self, k: f64) -> Self {
-        Self {
-            x: self.x * k,
-            y: self.y * k,
-        }
-    }
-    pub fn add(self, o: Vec2D) -> Self {
-        Self {
-            x: self.x + o.x,
-            y: self.y + o.y,
-        }
-    }
-}
+/// World-space particle positions and velocities.
+pub type Vec2D = vector2d::Vector2D<f64>;
 
 /// Normalized RGBA color matching Godot's single-precision `Color`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -150,8 +128,6 @@ impl Phase {
     }
 }
 
-pub use particles::{EffectData, EffectGroup, Particle};
-
 /// Computes linear fade alpha for phases 0 and 1 at `now_tick`.
 pub fn alpha_at(now_tick: u32, start_tick: u32, duration_ticks: u32) -> f32 {
     if now_tick <= start_tick {
@@ -175,16 +151,6 @@ pub fn ticks_for_delta(delta_seconds: f64) -> u32 {
         t
     };
     t as u32
-}
-
-/// Integrates a slice of particles directly with obstacle collision checks enabled.
-pub fn step_effects(
-    effects: &mut [Particle],
-    now_tick: u32,
-    delta_seconds: f64,
-    is_obstacle: impl FnMut(Vec2D) -> bool,
-) {
-    particles::integrate(effects, now_tick, delta_seconds, true, is_obstacle);
 }
 
 #[cfg(not(feature = "player-build"))]
@@ -536,12 +502,12 @@ impl EffectDrawer {
         delta_seconds: f64,
     ) {
         let collision_path = group.source_start_tick < now_tick;
-        particles::integrate(
+        integrate(
             &mut group.particles,
             now_tick,
             delta_seconds,
             collision_path,
-            |p| obstacles.is_obstacle([p.x, p.y]),
+            |pos| obstacles.is_obstacle(pos),
         );
     }
 }
@@ -550,365 +516,272 @@ impl EffectDrawer {
 #[path = "../re/scaffold/unit_tests/effect_drawer__denom_step_effect_tests.rs"]
 mod denom_step_effect_tests;
 
-/// Particle group construction, fixed-substep integration, and primitive geometry.
-pub mod particles {
-    //! 56-byte particle group (`EffectData`) and 48-byte particle (`Particle`) implementation.
+/// Single 48-byte particle record within an [`EffectData`] group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct EffectParticle {
+    pub pos: Vec2D,
+    pub vel: Vec2D,
+    /// Motion cutoff/transition tick and draw fade origin.
+    pub start_tick: u32,
+    /// Draw duration in ticks; never read during physics integration.
+    pub duration_ticks: u32,
+    pub phase: Phase,
+}
 
-    use super::{
-        Phase, Primitive, Vec2D, ALPHA_GAIN, ALPHA_PHASE6, ANTIALIASED, COLOR_PHASE45,
-        COLOR_POLYGON_BASE, COLOR_POLYGON_TIP, WIDTH_UNUSED,
-    };
-    use crate::{_scaffold::function_math::sin_cos_turn, graphwar_effect_manager::EffectType};
-
-    pub const TICK_DELTA_SECONDS: f64 = 0.016_666_666_666_666_666;
-    pub const FIXED_STEP_SECONDS: f64 = 0.001_666_666_666_666_666_8;
-
-    /// Single 48-byte particle record within an [`EffectData`] group.
-    #[derive(Clone, Copy, Debug, PartialEq)]
-    #[repr(C)]
-    pub struct Particle {
-        pub pos: Vec2D,
-        pub vel: Vec2D,
-        /// Motion cutoff/transition tick and draw fade origin.
-        pub start_tick: u32,
-        /// Draw duration in ticks; never read during physics integration.
-        pub duration_ticks: u32,
-        pub phase: Phase,
+impl EffectParticle {
+    /// Unsigned wrapped deadline comparison shared across all seven draw branches.
+    pub fn is_alive_at(&self, now_tick: u32) -> bool {
+        self.start_tick.wrapping_add(self.duration_ticks) >= now_tick
     }
 
-    impl Particle {
-        pub fn new(pos: Vec2D, start_tick: u32, duration_ticks: u32, phase: Phase) -> Self {
-            Self {
-                pos,
-                vel: Vec2D::ZERO,
-                start_tick,
-                duration_ticks,
-                phase,
-            }
-        }
-
-        /// Unsigned wrapped deadline comparison shared across all seven draw branches.
-        pub fn is_alive_at(&self, now_tick: u32) -> bool {
-            self.start_tick.wrapping_add(self.duration_ticks) >= now_tick
-        }
-
-        /// Normalized draw progress `(now - start) / duration` clamped to `[0, 1]`.
-        pub fn progress(&self, now_tick: u32) -> f32 {
-            if self.duration_ticks == 0 {
-                return 1.0;
-            }
-            let elapsed = now_tick.saturating_sub(self.start_tick) as f32;
-            (elapsed / self.duration_ticks as f32).clamp(0.0, 1.0)
-        }
-
-        fn transition(&mut self) {
-            self.phase = match self.phase {
-                Phase::CircleLargeA => Phase::CircleLargeB,
-                Phase::LineB => Phase::CircleDark,
-                _ => return,
-            };
-            self.start_tick = self.start_tick.wrapping_add(600);
-        }
-
-        fn has_motion_cutoff(&self) -> bool {
-            matches!(
-                self.phase,
-                Phase::Polygon | Phase::CircleLargeA | Phase::LineB
-            )
-        }
-    }
-
-    /// 56-byte particle effect group (`EffectData`).
-    #[derive(Clone, Debug, PartialEq)]
-    #[repr(C)]
-    pub struct EffectData {
-        pub particles: Vec<Particle>,
-        pub center: Vec2D,
-        pub source_start_tick: u32,
-        pub raw_group_2c: u32,
-        pub raw_group_30: u32,
-    }
-
-    pub use EffectData as EffectGroup;
-
-    impl EffectData {
-        pub const GROUP_SIZE_BYTES: usize = 56;
-        pub const PARTICLE_STRIDE_BYTES: usize = 48;
-
-        /// Constructs a group containing a single particle for diagnostic harnesses and unit tests.
-        pub fn single_particle(
-            center: Vec2D,
-            particle: Particle,
-            source_start_tick: u32,
-            fade_start_delay: u32,
-            fade_duration: u32,
-        ) -> Self {
-            Self {
-                particles: vec![particle],
-                center,
-                source_start_tick,
-                raw_group_2c: fade_start_delay,
-                raw_group_30: fade_duration,
-            }
-        }
-
-        pub fn fade_start_delay(&self) -> u32 {
-            self.raw_group_2c
-        }
-
-        pub fn fade_duration(&self) -> u32 {
-            self.raw_group_30
-        }
-
-        /// Generates a particle group for `kind` at `center`, sampling `uniform` in `[0, 1)` for angles, speeds, and spark jitter.
-        pub fn new(
-            center: Vec2D,
-            kind: EffectType,
-            source_start_tick: u32,
-            mut uniform: impl FnMut() -> f64,
-        ) -> Self {
-            let (count, delay, duration, raw_group_2c, raw_group_30) = match kind {
-                EffectType::Explosion => (80, 10, 15, 10, 15),
-                EffectType::Death | EffectType::Ash => (64, 8, 60, 610, 60),
-                EffectType::Spark => (96, 20, 30, 15, 30),
-            };
-            let mut particles = Vec::new();
-            for index in 0..count {
-                let angle_draw = uniform();
-                let theta = (angle_draw + angle_draw) * core::f64::consts::PI;
-                let speed_draw = uniform();
-                let (speed, phase) = match kind {
-                    EffectType::Explosion if index < 64 => (speed_draw * 7.5, Phase::Polygon),
-                    EffectType::Explosion => (speed_draw * 3.0, Phase::CircleSmall),
-                    EffectType::Death | EffectType::Ash => {
-                        let summed = speed_draw + uniform();
-                        let averaged = summed * 0.5;
-                        let scaled = averaged * 5.0;
-                        (
-                            scaled + 1.0,
-                            if kind == EffectType::Death {
-                                Phase::CircleLargeA
-                            } else {
-                                Phase::LineB
-                            },
-                        )
-                    }
-                    EffectType::Spark => {
-                        let doubled = speed_draw + speed_draw;
-                        (doubled + 2.0, Phase::LineA)
-                    }
-                };
-                let (sin, cos) = sin_cos_turn(theta);
-                let vel = Vec2D::new(sin * speed, cos * speed);
-                let pos = if kind == EffectType::Spark {
-                    let x = jitter(uniform());
-                    let y = jitter(uniform());
-                    Vec2D::new(x + center.x, y + center.y)
-                } else {
-                    center
-                };
-                particles.push(Particle {
-                    pos,
-                    vel,
-                    start_tick: source_start_tick.wrapping_add(delay),
-                    duration_ticks: duration,
-                    phase,
-                });
-            }
-            Self {
-                particles,
-                center,
-                source_start_tick,
-                raw_group_2c,
-                raw_group_30,
-            }
-        }
-
-        /// Group retention predicate (`source_start_tick + raw_group_2c + raw_group_30 > now_tick`).
-        pub fn is_retained_at(&self, now_tick: u32) -> bool {
-            self.raw_group_2c
-                .wrapping_add(self.source_start_tick)
-                .wrapping_add(self.raw_group_30)
-                > now_tick
-        }
-
-        /// Integrates all particles in the group; obstacle hits zero velocity after advancing position when `source_start_tick < now_tick`.
-        pub fn step_effect(
-            &mut self,
-            now_tick: u32,
-            delta_seconds: f64,
-            is_obstacle: impl FnMut(Vec2D) -> bool,
-        ) {
-            let collision_path = self.source_start_tick < now_tick;
-            integrate(
-                &mut self.particles,
-                now_tick,
-                delta_seconds,
-                collision_path,
-                is_obstacle,
-            );
-        }
-
-        pub fn particle_primitive(&self, p: &Particle, now_tick: u32) -> Option<Primitive> {
-            primitive(self.center, p, now_tick)
-        }
-    }
-
-    pub(super) fn integrate(
-        particles: &mut [Particle],
-        now_tick: u32,
-        delta_seconds: f64,
-        collision_path: bool,
-        mut is_obstacle: impl FnMut(Vec2D) -> bool,
-    ) {
-        if particles.is_empty() {
-            return;
-        }
-        // Rust's saturating float cast matches the clamped truncation behavior, including NaN -> 0.
-        let before = now_tick.saturating_sub((60.0 * delta_seconds) as u32);
-        for p in particles {
-            if !(delta_seconds > 0.0) {
-                if p.start_tick <= before {
-                    p.transition();
-                }
-                continue;
-            }
-            if matches!(p.phase, Phase::CircleLargeB | Phase::CircleDark) {
-                continue;
-            }
-            if p.has_motion_cutoff() && p.start_tick <= before {
-                p.transition();
-                continue;
-            }
-            let free_step = p.vel.scale(FIXED_STEP_SECONDS);
-            let mut acc = 0.0;
-            loop {
-                if collision_path {
-                    p.pos = p.vel.scale(FIXED_STEP_SECONDS).add(p.pos);
-                    if is_obstacle(p.pos) {
-                        p.vel = Vec2D::ZERO;
-                    }
-                } else {
-                    p.pos = p.pos.add(free_step);
-                }
-                acc += FIXED_STEP_SECONDS;
-                let remaining_ticks = ((delta_seconds - acc) * 60.0) as u32;
-                let at = now_tick.saturating_sub(remaining_ticks);
-                if p.has_motion_cutoff() && p.start_tick <= at {
-                    p.transition();
-                    break;
-                }
-                if !(delta_seconds > acc) {
-                    break;
-                }
-            }
-        }
-    }
-
-    /// Computes a particle's canvas primitive in `f64` before narrowing vertex coordinates to `f32`.
-    pub(super) fn primitive(center: Vec2D, p: &Particle, now_tick: u32) -> Option<Primitive> {
-        if !p.is_alive_at(now_tick) {
-            return None;
-        }
-        let position = narrow(p.pos);
-        let primitive = match p.phase {
-            Phase::Polygon => {
-                let dx = p.pos.x - center.x;
-                let dy = p.pos.y - center.y;
-                let left = normalise(Vec2D::new(sign_flip(dy), dx)).scale(0.2);
-                let right = normalise(Vec2D::new(dy, sign_flip(dx))).scale(0.2);
-                let a = fade(p, now_tick, ALPHA_GAIN);
-                let base = COLOR_POLYGON_BASE.with_alpha(a);
-                Primitive::Polygon {
-                    points: [
-                        position,
-                        narrow(left.add(center)),
-                        narrow(center.add(right)),
-                    ],
-                    colors: [COLOR_POLYGON_TIP.with_alpha(a), base, base],
-                }
-            }
-            Phase::LineA | Phase::LineB => {
-                let dx = p.pos.x - center.x;
-                let dy = p.pos.y - center.y;
-                let distance2 = dy * dy + dx * dx;
-                // Fade out by squared distance from group center (`f64` threshold, `f32` subtraction).
-                let a = if distance2 > f64::from_bits(0x3ff0_0000_1000_0000) {
-                    maxss_zero(2.0 - distance2 as f32)
-                } else {
-                    1.0
-                };
-                let offset = normalise(p.vel).scale(0.2);
-                Primitive::Line {
-                    from: position,
-                    to: narrow(offset.add(p.pos)),
-                    color: COLOR_PHASE45.with_alpha(a),
-                    width: WIDTH_UNUSED,
-                    antialiased: ANTIALIASED,
-                }
-            }
-            phase => {
-                let gain = if phase == Phase::CircleSmall {
-                    ALPHA_GAIN
-                } else {
-                    ALPHA_PHASE6
-                };
-                Primitive::Circle {
-                    center: position,
-                    radius: phase.circle_radius().unwrap(),
-                    color: phase.base_color().with_alpha(fade(p, now_tick, gain)),
-                    filled: true,
-                    width: WIDTH_UNUSED,
-                    antialiased: ANTIALIASED,
-                }
-            }
+    fn transition(&mut self) {
+        self.phase = match self.phase {
+            Phase::CircleLargeA => Phase::CircleLargeB,
+            Phase::LineB => Phase::CircleDark,
+            _ => return,
         };
-        Some(primitive)
+        self.start_tick = self.start_tick.wrapping_add(PHASE_TICKS);
     }
 
-    fn jitter(draw: f64) -> f64 {
-        let centered = draw + (-0.5);
-        let doubled = centered + centered;
-        let half = doubled * 0.5;
-        half * 0.5
+    fn has_motion_cutoff(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Polygon | Phase::CircleLargeA | Phase::LineB
+        )
     }
+}
 
-    fn narrow(p: Vec2D) -> (f32, f32) {
-        (p.x as f32, p.y as f32)
-    }
-    fn sign_flip(value: f64) -> f64 {
-        f64::from_bits(value.to_bits() ^ (1 << 63))
-    }
-    fn maxss_zero(value: f32) -> f32 {
-        if value > 0.0 {
-            value
-        } else {
-            0.0
+/// 56-byte particle effect group (`EffectData`).
+#[derive(Clone, Debug, PartialEq)]
+#[repr(C)]
+pub struct EffectData {
+    pub particles: Vec<EffectParticle>,
+    pub center: Vec2D,
+    pub source_start_tick: u32,
+    pub raw_group_2c: u32,
+    pub raw_group_30: u32,
+}
+
+impl EffectData {
+    /// Generates a particle group for `kind` at `center`, sampling `uniform` in `[0, 1)` for angles, speeds, and spark jitter.
+    pub fn new(
+        center: Vec2D,
+        kind: EffectType,
+        source_start_tick: u32,
+        mut uniform: impl FnMut() -> f64,
+    ) -> Self {
+        let (count, delay, duration, raw_group_2c, raw_group_30) = match kind {
+            EffectType::Explosion => (80, 10, 15, 10, 15),
+            EffectType::Death | EffectType::Ash => (64, 8, 60, 610, 60),
+            EffectType::Spark => (96, 20, 30, 15, 30),
+        };
+        let mut particles = Vec::new();
+        for index in 0..count {
+            let angle_draw = uniform();
+            let theta = (angle_draw + angle_draw) * core::f64::consts::PI;
+            let speed_draw = uniform();
+            let (speed, phase) = match kind {
+                EffectType::Explosion if index < 64 => (speed_draw * 7.5, Phase::Polygon),
+                EffectType::Explosion => (speed_draw * 3.0, Phase::CircleSmall),
+                EffectType::Death | EffectType::Ash => {
+                    let summed = speed_draw + uniform();
+                    let averaged = summed * 0.5;
+                    let scaled = averaged * 5.0;
+                    (
+                        scaled + 1.0,
+                        if kind == EffectType::Death {
+                            Phase::CircleLargeA
+                        } else {
+                            Phase::LineB
+                        },
+                    )
+                }
+                EffectType::Spark => {
+                    let doubled = speed_draw + speed_draw;
+                    (doubled + 2.0, Phase::LineA)
+                }
+            };
+            let (sin, cos) = sin_cos_turn(theta);
+            let vel = Vec2D::new(sin * speed, cos * speed);
+            let pos = if kind == EffectType::Spark {
+                let x = jitter(uniform());
+                let y = jitter(uniform());
+                Vec2D::new(x + center.x, y + center.y)
+            } else {
+                center
+            };
+            particles.push(EffectParticle {
+                pos,
+                vel,
+                start_tick: source_start_tick.wrapping_add(delay),
+                duration_ticks: duration,
+                phase,
+            });
+        }
+        Self {
+            particles,
+            center,
+            source_start_tick,
+            raw_group_2c,
+            raw_group_30,
         }
     }
 
-    fn fade(p: &Particle, now: u32, gain: f32) -> f32 {
-        if now <= p.start_tick {
-            return gain;
-        }
-        let fraction = (now - p.start_tick) as f32 / p.duration_ticks as f32;
-        let remaining = 1.0 - fraction;
-        maxss_zero(remaining * gain)
+    /// Group retention predicate (`source_start_tick + raw_group_2c + raw_group_30 > now_tick`).
+    pub fn is_retained_at(&self, now_tick: u32) -> bool {
+        self.raw_group_2c
+            .wrapping_add(self.source_start_tick)
+            .wrapping_add(self.raw_group_30)
+            > now_tick
     }
 
-    /// Normalizes `v` in `f64`, preserving zero/subnormal input bits when squared length underflows to `0.0`.
-    fn normalise(v: Vec2D) -> Vec2D {
-        let xx = v.x * v.x;
-        let yy = v.y * v.y;
-        let q = yy + xx;
-        let magnitude = q.sqrt();
-        let divided = Vec2D::new(v.x / magnitude, v.y / magnitude);
-        if q == 0.0 {
-            v
-        } else {
-            divided
+    pub fn particle_primitive(&self, p: &EffectParticle, now_tick: u32) -> Option<Primitive> {
+        primitive(self.center, p, now_tick)
+    }
+}
+
+#[inline]
+fn integrate(
+    particles: &mut [EffectParticle],
+    now_tick: u32,
+    delta_seconds: f64,
+    collision_path: bool,
+    mut is_obstacle: impl FnMut(&Vec2D) -> bool,
+) {
+    if particles.is_empty() {
+        return;
+    }
+    // Rust's saturating float cast matches the clamped truncation behavior, including NaN -> 0.
+    let before = now_tick.saturating_sub((60.0 * delta_seconds) as u32);
+    for p in particles {
+        if !(delta_seconds > 0.0) {
+            if p.start_tick <= before {
+                p.transition();
+            }
+            continue;
+        }
+        if matches!(p.phase, Phase::CircleLargeB | Phase::CircleDark) {
+            continue;
+        }
+        if p.has_motion_cutoff() && p.start_tick <= before {
+            p.transition();
+            continue;
+        }
+        let free_step = p.vel * FIXED_STEP_SECONDS;
+        let mut acc = 0.0;
+        loop {
+            if collision_path {
+                p.pos = p.vel * FIXED_STEP_SECONDS + p.pos;
+                if is_obstacle(&p.pos) {
+                    p.vel = Vec2D::new(0.0, 0.0);
+                }
+            } else {
+                p.pos += free_step;
+            }
+            acc += FIXED_STEP_SECONDS;
+            let remaining_ticks = ((delta_seconds - acc) * 60.0) as u32;
+            let at = now_tick.saturating_sub(remaining_ticks);
+            if p.has_motion_cutoff() && p.start_tick <= at {
+                p.transition();
+                break;
+            }
+            if !(delta_seconds > acc) {
+                break;
+            }
         }
     }
+}
+
+/// Computes a particle's canvas primitive in `f64` before narrowing vertex coordinates to `f32`.
+fn primitive(center: Vec2D, p: &EffectParticle, now_tick: u32) -> Option<Primitive> {
+    if !p.is_alive_at(now_tick) {
+        return None;
+    }
+    let position = narrow(p.pos);
+    let primitive = match p.phase {
+        Phase::Polygon => {
+            let dx = p.pos.x - center.x;
+            let dy = p.pos.y - center.y;
+            let left = Vec2D::new(sign_flip(dy), dx).normalise() * 0.2;
+            let right = Vec2D::new(dy, sign_flip(dx)).normalise() * 0.2;
+            let a = fade(p, now_tick, ALPHA_GAIN);
+            let base = COLOR_POLYGON_BASE.with_alpha(a);
+            Primitive::Polygon {
+                points: [
+                    position,
+                    narrow(left + center),
+                    narrow(center + right),
+                ],
+                colors: [COLOR_POLYGON_TIP.with_alpha(a), base, base],
+            }
+        }
+        Phase::LineA | Phase::LineB => {
+            let dx = p.pos.x - center.x;
+            let dy = p.pos.y - center.y;
+            let distance2 = dy * dy + dx * dx;
+            // Fade out by squared distance from group center (`f64` threshold, `f32` subtraction).
+            let a = if distance2 > f64::from_bits(0x3ff0_0000_1000_0000) {
+                maxss_zero(2.0 - distance2 as f32)
+            } else {
+                1.0
+            };
+            let offset = p.vel.normalise() * 0.2;
+            Primitive::Line {
+                from: position,
+                to: narrow(offset + p.pos),
+                color: COLOR_PHASE45.with_alpha(a),
+                width: WIDTH_UNUSED,
+                antialiased: ANTIALIASED,
+            }
+        }
+        phase => {
+            let gain = if phase == Phase::CircleSmall {
+                ALPHA_GAIN
+            } else {
+                ALPHA_PHASE6
+            };
+            Primitive::Circle {
+                center: position,
+                radius: phase.circle_radius().unwrap(),
+                color: phase.base_color().with_alpha(fade(p, now_tick, gain)),
+                filled: true,
+                width: WIDTH_UNUSED,
+                antialiased: ANTIALIASED,
+            }
+        }
+    };
+    Some(primitive)
+}
+
+fn jitter(draw: f64) -> f64 {
+    let centered = draw + (-0.5);
+    let doubled = centered + centered;
+    let half = doubled * 0.5;
+    half * 0.5
+}
+
+fn narrow(p: Vec2D) -> (f32, f32) {
+    (p.x as f32, p.y as f32)
+}
+fn sign_flip(value: f64) -> f64 {
+    f64::from_bits(value.to_bits() ^ (1 << 63))
+}
+fn maxss_zero(value: f32) -> f32 {
+    if value > 0.0 {
+        value
+    } else {
+        0.0
+    }
+}
+
+fn fade(p: &EffectParticle, now: u32, gain: f32) -> f32 {
+    if now <= p.start_tick {
+        return gain;
+    }
+    let fraction = (now - p.start_tick) as f32 / p.duration_ticks as f32;
+    let remaining = 1.0 - fraction;
+    maxss_zero(remaining * gain)
 }
 
 pub mod runtime {

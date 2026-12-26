@@ -63,7 +63,7 @@ impl GraphwarPathCalculator {
 
                 while let Some(cell @ V32(x, y)) = stack.pop() {
                     let center = [x as f64 * 0.5 + 0.25, y as f64 * 0.5 + 0.25];
-                    if !obstacles.borrow().is_obstacle(center) {
+                    if !obstacles.borrow().is_obstacle(&center.into()) {
                         let mut visit = |next| {
                             if !seen.contains(&next) {
                                 seen.insert(next);

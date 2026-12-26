@@ -154,8 +154,8 @@ fn particle_uses_48_bytes_of_rust() {
     // 编译期类型同一性断言：`EffectData` 与 `EffectGroup` 是同一个类型。
     fn same_type<T>(_: &T, _: &T) {}
     let g = EffectData::single_particle(
-        Vec2D::ZERO,
-        Particle::new(Vec2D::ZERO, 0, 10, Phase::CircleSmall),
+        Vec2D::new(0.0, 0.0),
+        Particle::new(Vec2D::new(0.0, 0.0), 0, 10, Phase::CircleSmall),
         0,
         0,
         10,
@@ -223,7 +223,7 @@ fn step_integrates_with_fixed_1_over_600() {
     }];
     // delta = 0 走"快路径"：不积分
     step_effects(&mut fx2, 0, 0.0, |_| false);
-    assert_eq!(fx2[0].pos, Vec2D::ZERO);
+    assert_eq!(fx2[0].pos, Vec2D::new(0.0, 0.0));
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn step_stops_on_obstacle() {
         }
     });
     assert!(hits > 0, "is_obstacle 必须被调用");
-    assert_eq!(fx[0].vel, Vec2D::ZERO, "撞到障碍后速度清零");
+    assert_eq!(fx[0].vel, Vec2D::new(0.0, 0.0), "撞到障碍后速度清零");
     // 位置停在第 5 个子步附近（1,2,3,4,5 单位处判定为真）
     assert!(fx[0].pos.x >= 4.0 && fx[0].pos.x <= 5.0, "pos.x = {}", fx[0].pos.x);
 }
@@ -268,14 +268,14 @@ fn step_advances_terminal_and_non_terminal_phases_differently() {
     }
 
     // delta <= 0 的快路径：到期就把 2 推到 3、其余推到 6，并把 start_tick 加 600
-    let mut fx = [Particle::new(Vec2D::ZERO, 0, 600, Phase::CircleLargeA)];
+    let mut fx = [Particle::new(Vec2D::new(0.0, 0.0), 0, 600, Phase::CircleLargeA)];
     step_effects(&mut fx, 0, 0.0, |_| false);
     assert_eq!(fx[0].phase, Phase::CircleLargeB); // 2 → 3（mov byte [rbx+rax+0x28],3 @ 0x4eb4f6）
     assert!(fx[0].phase.is_terminal(), "3 恰好在 0x5b 掩码里：换到 3 之后就落地不再推进");
     assert_eq!(fx[0].start_tick, PHASE_TICKS); // start += 0x258（add edx,0x258 @ 0x4eb4c2）
 
     // 还没到期（start_tick > elapsed）时什么都不变
-    let mut fx = [Particle::new(Vec2D::ZERO, 100, 600, Phase::CircleLargeA)];
+    let mut fx = [Particle::new(Vec2D::new(0.0, 0.0), 100, 600, Phase::CircleLargeA)];
     step_effects(&mut fx, 0, 0.0, |_| false);
     assert_eq!(fx[0].phase, Phase::CircleLargeA);
     assert_eq!(fx[0].start_tick, 100);
@@ -356,7 +356,7 @@ fn per_phase_primitives() {
 
 #[test]
 fn expired_effects_are_not_drawn() {
-    let e = Particle::new(Vec2D::ZERO, 10, 20, Phase::CircleSmall);
+    let e = Particle::new(Vec2D::new(0.0, 0.0), 10, 20, Phase::CircleSmall);
     assert!(effect_primitive(&e, 30, true, (1600.0, 900.0)).is_some());
     assert!(effect_primitive(&e, 31, true, (1600.0, 900.0)).is_none());
 }

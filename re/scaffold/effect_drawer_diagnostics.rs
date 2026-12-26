@@ -1,5 +1,4 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
-use crate::graphwar_effect_manager::EffectType;
 use std::collections::HashMap;
 
 const MAX_PHASE_BYTE: i64 = (Phase::COUNT - 1) as i64;
@@ -147,8 +146,8 @@ impl EffectDrawer {
             }
             for effect in &diag.scheduled {
                 if effect.visible_at(now) {
-                    primitives.extend(effect_drawer::particles::primitive(
-                        Vec2D::ZERO,
+                    primitives.extend(primitive(
+                        Vec2D::new(0.0, 0.0),
                         &effect.data,
                         now,
                     ));
@@ -461,7 +460,7 @@ impl EffectDrawer {
             let diag = map.entry(key).or_default();
             let particle = Particle::new(center, diag.now_tick, duration_ticks, phase);
             diag.effects.push(EffectGroup::single_particle(
-                Vec2D::ZERO,
+                Vec2D::new(0.0, 0.0),
                 particle,
                 diag.now_tick,
                 0,
@@ -582,7 +581,7 @@ impl EffectDrawer {
             return -1.0;
         };
         let now = self.now_tick() as u32;
-        match effect_drawer::particles::primitive(Vec2D::ZERO, &e, now) {
+        match primitive(Vec2D::new(0.0, 0.0), &e, now) {
             Some(Primitive::Circle { color, .. } | Primitive::Line { color, .. }) => {
                 f64::from(color.a)
             }

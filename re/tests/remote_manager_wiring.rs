@@ -367,7 +367,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     );
     {
         let om = container.borrow().get_module::<GraphwarObstacleManager>().unwrap();
-        assert!(om.borrow().is_obstacle([2.0, 1.0]));
+        assert!(om.borrow().is_obstacle(&[2.0, 1.0].into()));
     }
     dispatch(
         &mut host,
@@ -386,7 +386,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     );
     {
         let om = container.borrow().get_module::<GraphwarObstacleManager>().unwrap();
-        assert!(!om.borrow().is_obstacle([2.0, 1.0]));
+        assert!(!om.borrow().is_obstacle(&[2.0, 1.0].into()));
         assert!(om.borrow().is_destruction_queued([2.0, 2.5], 0.5));
     }
     let _ = host.event_queue().borrow_mut().drain_entries();
@@ -622,7 +622,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     );
     assert!(host.event_queue().borrow().is_empty(), "-0.0 == 0.0 must be skipped by guard");
     assert!(
-        container.borrow().get_module::<GraphwarObstacleManager>().unwrap().borrow().is_obstacle([0.0, 0.0]),
+        container.borrow().get_module::<GraphwarObstacleManager>().unwrap().borrow().is_obstacle(&[0.0, 0.0].into()),
         "obstacle must remain intact when destruction is queued"
     );
     // Different radius -> not guarded, destroys!
@@ -630,7 +630,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
         GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent { pos_x: 0.0, pos_y: 0.0, radius: 1.5 }),
     );
     assert!(
-        !container.borrow().get_module::<GraphwarObstacleManager>().unwrap().borrow().is_obstacle([0.0, 0.0])
+        !container.borrow().get_module::<GraphwarObstacleManager>().unwrap().borrow().is_obstacle(&[0.0, 0.0].into())
     );
     let _ = host.event_queue().borrow_mut().drain_entries();
 

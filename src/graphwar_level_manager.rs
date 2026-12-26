@@ -276,7 +276,7 @@ impl<'a> TargetAttempt<'a> {
         self.single().barrier(
             rule,
             |id| self.position(id),
-            |p| obstacles.borrow().is_obstacle(p),
+            |p| obstacles.borrow().is_obstacle(&p.into()),
             || path_lookup(modules),
         )
     }

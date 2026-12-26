@@ -161,7 +161,7 @@ fn transform_precedes_clock_borrow_and_particles_hold_it_until_return() {
     rt.groups.insert(
         42,
         EffectData {
-            center: Vec2D::ZERO,
+            center: Vec2D::new(0.0, 0.0),
             source_start_tick: 0,
             raw_group_2c: 10,
             raw_group_30: 15,

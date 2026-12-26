@@ -1298,7 +1298,7 @@ def cmd_tsv2(p, args):
         w = _struct_window(p, anchor)
         actual = current_names.get(name, name)
         if name == "PatternSegment":
-            actual, ours_path = "Particle", "src/effect_drawer.rs"
+            actual, ours_path = "EffectParticle", "src/effect_drawer.rs"
         mine = _ours_layout(os.path.join(REPO_ROOT, ours_path), actual)
         oline = mine[0] if mine else "-"
         ofields = mine[1] if mine else []
@@ -1368,7 +1368,7 @@ def cmd_tsv2(p, args):
         if name == "PatternSegment":
             judge, src_tag = "unknown", "推断 E7/E8（旧键）"
             note = ("原关卡窗口的基址与粒子无关。0x4ea690 和 0x4eb450 的写入与步长见 "
-                    "struct_audit4.tsv ⑦。历史键指向现行 Particle，只按旧窗口判定。")
+                    "struct_audit4.tsv ⑦。历史键指向现行 EffectParticle，只按旧窗口判定。")
         if name == "ShotCalculator" and anchor == 0x3c2bc0:
             judge, src_tag = "unknown", "推断 E7/E8（旧窗口）"
             note = ("rcx 窗口包含连续记录，0x148 是栈工作区的机械界限。"
@@ -1678,12 +1678,12 @@ def cmd_tsv4(p, args):
         "0x4eb475|lea r15, [rax + rax*2]",
     ]
     path = "src/effect_drawer.rs"
-    fields = _ours_layout(os.path.join(REPO_ROOT, path), "Particle")[1]
+    fields = _ours_layout(os.path.join(REPO_ROOT, path), "EffectParticle")[1]
     expected = [("pos", "Vec2D"), ("vel", "Vec2D"), ("start_tick", "u32"),
                 ("duration_ticks", "u32"), ("phase", "Phase")]
     rows.append([
         "⑦ 旧键 `PatternSegment` 的归属与步长",
-        struct_of(path, "Particle")[1],
+        struct_of(path, "EffectParticle")[1],
         "0x3cb184 调用 EffectData::new (0x4ea690)。0x4ea729..0x4ea75b 按索引乘 48，"
         "写位置 +0/+8、速度 +0x10、时间 +0x20/+0x24 和相位 +0x28。"
         "0x4eb471..0x4eb475 用同一步长计算迭代边界。",

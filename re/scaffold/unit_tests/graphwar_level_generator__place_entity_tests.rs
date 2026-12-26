@@ -273,7 +273,7 @@
                 if !position_too_close(&pos, x, y) {
                     placement_blocked(|xy| {
                         actual.push(xy.map(f64::to_bits));
-                        probe.manager.borrow().is_obstacle(xy)
+                        probe.manager.borrow().is_obstacle(&xy.into())
                     }, x, y);
                 }
                 assert_eq!(&actual, probes, "probe coordinates in {name}");
