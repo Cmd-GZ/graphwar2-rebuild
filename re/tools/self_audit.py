@@ -375,6 +375,16 @@ def summarize_output(stdout: str, stderr: str, *, max_lines: int = 8, max_chars:
     return tail
 
 
+def layout_failure(stdout: str, stderr: str) -> str:
+    """Keep the failing assertion or compiler diagnostic ahead of Cargo's footer."""
+    for output in (stdout, stderr):
+        lines = output.splitlines()
+        for i, line in enumerate(lines):
+            if "panicked at " in line or line.startswith(("error[", "error: ")):
+                return "\n".join(lines[i:i + 10])[:1000]
+    return summarize_output(stdout, stderr)
+
+
 # ---------------------------------------------------------------------------
 # Dynamic Rust Struct Field Parser (comments, strings, #[cfg], multi-line)
 # ---------------------------------------------------------------------------
@@ -1016,7 +1026,7 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
                     rc=proc.returncode,
                     duration_s=time.monotonic() - t0,
                     status="fail",
-                    summary_tail=f"[{cfg_name}] cargo test failed:\n" + summarize_output(proc.stdout, proc.stderr),
+                    summary_tail=f"[{cfg_name}] cargo test failed:\n" + layout_failure(proc.stdout, proc.stderr),
                 )
             measured[cfg_name] = parse_layout_marker_lines(proc.stdout)
 
@@ -1114,15 +1124,12 @@ def run_layout_archive_probe(ctx: AuditContext, spec: StepSpec) -> StepResult:
                 errors="replace",
                 check=False,
             )
-            archive_suites[suite_name] = {
-                "rc": sproc.returncode,
-                "tail": summarize_output(sproc.stdout, sproc.stderr, max_lines=4, max_chars=260),
-            }
-            if sproc.returncode != 0:
-                errors.append(
-                    f"[{suite_name}] archive layout test failed (rc={sproc.returncode}): "
-                    + summarize_output(sproc.stdout, sproc.stderr, max_lines=4, max_chars=240)
-                )
+            if sproc.returncode:
+                report = layout_failure(sproc.stdout, sproc.stderr)
+                errors.append(f"[{suite_name}] archive layout test failed (rc={sproc.returncode}): {report}")
+            else:
+                report = summarize_output(sproc.stdout, sproc.stderr, max_lines=4, max_chars=260)
+            archive_suites[suite_name] = {"rc": sproc.returncode, "tail": report}
 
         layout_payload = {
             "archive_dir": str(archive_dir),

@@ -354,23 +354,30 @@ mod gdext_controllers_layout_truth {
             16 + size_of::<RefCell<GodotAudioControl>>(),
             expected_audio + RC_REFCELL_HEADER
         );
-        let audio_fields = GodotAudioControl::field_layout();
-        assert_disjoint_offsets("GodotAudioControl", expected_audio, &audio_fields);
-        assert_eq!(
-            audio_fields,
-            [
-                ("queue", 0x00, 24),
-                ("weak_self", 0x18, 8),
-                ("loader", 0x20, 8),
-                ("humm_players", 0x28, 48),
-                ("humm_pcm", 0x58, 8),
-                ("parent", 0x60, 16 + extra),
-                ("mute_button", 0x70 + extra, 16 + extra),
-                ("slot_streams", 0x80 + 2 * extra, 5 * (16 + extra)),
-                ("muted", 0xd0 + 7 * extra, 1),
-                ("hidden_muted", 0xd1 + 7 * extra, 1),
-            ]
-        );
+        // The player checks private resource offsets at compile time in godot_host.
+        assert_eq!(std::mem::offset_of!(GodotAudioControl, queue), 0);
+        assert_eq!(std::mem::offset_of!(GodotAudioControl, muted), 0xd0 + 7 * extra);
+        assert_eq!(std::mem::offset_of!(GodotAudioControl, hidden_muted), 0xd1 + 7 * extra);
+        #[cfg(not(feature = "player-build"))]
+        {
+            let audio_fields = GodotAudioControl::field_layout();
+            assert_disjoint_offsets("GodotAudioControl", expected_audio, &audio_fields);
+            assert_eq!(
+                audio_fields,
+                [
+                    ("queue", 0x00, 24),
+                    ("weak_self", 0x18, 8),
+                    ("loader", 0x20, 8),
+                    ("humm_players", 0x28, 48),
+                    ("humm_pcm", 0x58, 8),
+                    ("parent", 0x60, 16 + extra),
+                    ("mute_button", 0x70 + extra, 16 + extra),
+                    ("slot_streams", 0x80 + 2 * extra, 5 * (16 + extra)),
+                    ("muted", 0xd0 + 7 * extra, 1),
+                    ("hidden_muted", 0xd1 + 7 * extra, 1),
+                ]
+            );
+        }
 
         // 6. GodotTextureLoader: 672 B release (`RcBox` 696 B = 0x2b8), 12 maps + 6 nullable RawGd<Texture2D>.
         let expected_tex = ORIG_TEXTURE_LOADER_SIZE + 6 * extra;

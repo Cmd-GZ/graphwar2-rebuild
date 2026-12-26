@@ -480,6 +480,23 @@ class TestDynamicRustStructParser(unittest.TestCase):
         self.assertIn("::core::mem::offset_of!(LiveGameClient, backend)", snippet)
 
 
+class TestLayoutFailure(unittest.TestCase):
+    def test_compiler_diagnostic_survives_cargo_footer(self) -> None:
+        message = "error[E0599]: no method named field_layout"
+        report = sa.layout_failure("", f"Compiling\n{message}\n    --> test.rs:357\n" + "rebuild\n" * 50)
+        self.assertIn(message, report)
+        self.assertIn("test.rs:357", report)
+
+    def test_panic_in_stdout_precedes_test_failed_in_stderr(self) -> None:
+        out = "thread 'offsets' panicked at test.rs:7\nassertion failed\nleft: 32\nright: 24\n"
+        report = sa.layout_failure(out + "summary\n" * 50, "error: test failed")
+        self.assertIn("test.rs:7", report)
+        self.assertIn("right: 24", report)
+
+    def test_other_failures_still_print_the_tail(self) -> None:
+        self.assertEqual(sa.layout_failure("", "missing cargo"), "missing cargo")
+
+
 class TestRootOffsets(unittest.TestCase):
     def test_swapped_or_missing_equal_size_addresses_fail(self) -> None:
         offsets = dict(sa.ROOT_OFFSETS)
