@@ -6,7 +6,7 @@ Verifies:
    Campaign v3 in-denominator ledgers + 34 L6-v3-a3-errata overrides against
    `re/fixtures/global_triage.tsv` (total 1,666 `L6-v3-*` rows).
 2. Zero leakage of the 121 `verdict=unknown` rows (`E_net` 118 + `E_clap` 3)
-   into `L6-v3-*`.
+   into `L6-v3-*`. Later reviews require a separate pinned verdict for each promotion.
 3. Strict off-denominator isolation and exact partition of `F1` (`90`) and `F2`
    (`1,232`) with `F ∩ H` (`12`) == `H_rest` (`1,334`), zero overlap with the
    frozen `13,263` Ghidra denominator, and zero unregistered `src_gap` flags.
@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set
 
 import global_triage_v3 as gtv3
+import teamwork_followup as m6
 
 EXPECTED_V3_IN_DENOM = gtv3.EXPECTED_V3_NEW_COUNT          # 1632
 EXPECTED_V3_A3_ERRATA = gtv3.EXPECTED_V3_ERRATA_COUNT      # 34
@@ -127,9 +128,27 @@ def validate_v3_ledgers(
         errors.append(
             f"v3 unknown count mismatch: expected {EXPECTED_V3_STILL_UNKNOWN}, got {len(must_stay_unknown)}"
         )
+    # Bind later verdicts independently, including rows that used to be exclusions.
+    # A layer prefix alone never licenses a promotion out of the frozen v3 set.
+    followups = {}
+    try:
+        followups = m6.classify((fixtures_dir / m6.TSV).read_bytes())
+    except (OSError, ValueError) as exc:
+        errors.append(f"M6 projection rejected: {exc}")
+    live_m6 = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-m6-")}
+    if live_m6 != set(followups):
+        errors.append("M6 projection address set differs from global_triage.tsv")
+    promoted = {a for a, old in m6.EXTRAS.items() if old[0] == "unknown"}
+    if set(followups) & set(must_stay_unknown) != promoted:
+        errors.append("M6 promotion set does not match the frozen v3 baseline")
+    for addr, exp in followups.items():
+        if any(gt_by_addr.get(addr, {}).get(k) != v for k, v in exp.items()):
+            errors.append(f"M6 ledger mismatch at {addr:#x}")
     for addr, key in must_stay_unknown.items():
         gt_row = gt_by_addr.get(addr, {})
-        if gt_row.get("layer", "").startswith("L6-v3-") or gt_row.get("cls") != "unknown":
+        if addr in followups and addr in promoted and all(gt_row.get(k) == v for k, v in followups[addr].items()):
+            continue
+        if (gt_row.get("cls"), gt_row.get("sub"), gt_row.get("layer")) != ("unknown", "no-evidence", "L-none"):
             errors.append(
                 f"v3 unknown leakage: {key} {addr:#x} must stay unknown, got {gt_row.get('cls')}/{gt_row.get('layer')}"
             )
@@ -217,16 +236,16 @@ def validate_v3_doc_sync(root: Path, errors: List[str]) -> None:
     if p229 == -1:
         errors.append("v3 doc_sync omission: 06-verification.md missing §229 Campaign v3 section")
     else:
-        sec_229 = ver[p229:]
+        sec_229 = ver[p229:].split("\n## ", 1)[0]
         for tok in ("1,666", "1,632", "34", "121", "0x43c3c0", "0x3b7dd0", "v3_source_gaps.tsv"):
             if tok not in sec_229:
                 errors.append(f"v3 doc_sync omission: 06-verification.md §229 missing {tok!r}")
     status_txt = (docs / "00-status.md").read_text(encoding="utf-8")
-    for tok in ("L6-v3-*", "1,666", "unknown = 121"):
+    for tok in ("L6-v3-*", "1,666", "交付时保留 `121` 条 `unknown`"):
         if tok not in status_txt:
             errors.append(f"v3 doc_sync omission: 00-status.md missing {tok!r}")
     handover_txt = (docs / "HANDOVER.md").read_text(encoding="utf-8")
-    for tok in ("Campaign v3", "0x43c3c0", "121"):
+    for tok in ("Campaign v3", "0x43c3c0", "交付时保留 `121` 条 `unknown`"):
         if tok not in handover_txt:
             errors.append(f"v3 doc_sync omission: HANDOVER.md missing {tok!r}")
     conflicts_txt = (docs / "CONFLICTS.md").read_text(encoding="utf-8")

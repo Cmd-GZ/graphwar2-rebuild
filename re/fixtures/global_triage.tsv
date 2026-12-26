@@ -38,6 +38,7 @@
 # L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。
 # L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。
 # L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。
+# L6-m6-{b,c,extra} 为 Teamwork 冻结样本复查及关联入口，见 fixtures/teamwork_followup.tsv 与 docs/06-verification.md §234。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
 #   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA
 addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indirect_callers	indirect_caller_fns	callers_legacy	slots	evid
@@ -54,7 +55,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x37ca50		0xb0	0xa1	—	—	na:other	prop:third	L4-prop	77	77	0	0	77	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37cb00		0x5f0	0xe5	—	—	na:other	prop:third	L4-prop	77	77	0	0	221	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37d0f0		0xe0	0xd1	—	—	na:other	prop:third	L4-prop	157	90	0	0	157	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x37d1d0		0xe0	0xd5	—	—	na:other	prop:third	L4-prop	10	3	0	0	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x37d1d0	core::ptr::drop_in_place::<graphwarrust::graphwar_event::GraphwarEvent>	0xe0	0xd5	—	entry	na:other	drop-glue	L6-m6-b	10	3	0	0	10	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x37d2b0		0x5b0	0x5ac	—	—	na:other	third-party	L1-location	77	77	0	0	77	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.121/src/de.rs
 0x37d860		0x160	0x15b	—	—	na:other	prop:third	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x37d9c0		0x150	0x14c	—	—	na:other	prop:third	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -290,13 +291,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x3b7920	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_replay_player::GraphwarReplayPlayer>>	0x160	0x156	—	entry	na:other	drop-glue	L6-unknown-b-std	2	1	0	0	2	0	观测 0x3b7dd0 (drop_in_place<RcInner<RefCell<GraphwarBackend>>>, drop slot 2)；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
 0x3b7a80	core::ptr::drop_in_place::<godot_core::meta::args::cow_arg::CowArg<godot_core::builtin::callable::Callable>>	0x40	0x37	—	entry	na:gdext-glue	godot-core	L6-v3-e-gdext	2	2	0	0	2	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x3b7ac0	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>>	0x730	0x157	—	entry	na:other	drop-glue	L6-audit194-g2	2	1	0	0	3	0	观测 #007 0x3b7dd0 drop_in_place<RcInner<RefCell<GraphwarBackend>>> [0x3b7e69,0x3b8055]；见 fixtures/audit194_g2_mgrdrop.tsv 与 tools/audit194_g2_mgrdrop.py
-0x3b81f0		0x110	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x3b81f0	MutexGuard drop [by-value]	0x110	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	3	3	0	0	4	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x3b8300	core::ptr::drop_in_place::<graphwarrust::graphwar_texture_loader::GraphwarTextureLoader>	0x4e0	0x434	—	entry	na:other	drop-glue	L6-v3-c2	1	1	0	0	2	0	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
-0x3b87e0		0xb0	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x3b87e0	MutexGuard drop [by-value]	0xb0	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	3	3	0	0	6	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x3b8890	core::ptr::drop_in_place::<T>	0xe0	0xe0	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x3b8970		0x30	0x30	—	—	na:std-mono	prop:std	L4-prop	20	20	0	0	20	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x3b8970	Godot Array field drop	0x30	0x30	—	entry	na:gdext-glue	godot-core	L6-m6-b	20	20	0	0	20	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x3b89a0	core::ptr::drop_in_place::<T>	0x80	0x5c	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x3b8a20		0x70	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	6	6	0	0	6	2	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x3b8a20	MutexGuard drop [by-ref]	0x70	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	6	6	0	0	6	2	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x3b8a90	core::ptr::drop_in_place<std::io::error::Error> [by-value bit-packed Repr word]	0xb0	0xac	—	entry	na:other	drop-glue	L6-audit194-g4	11	4	0	0	11	0	观测 #008 0x3a5760;0x3b5290;0x3b67c0;0x3b69a0;0x3bb1c0；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
 0x3b8b40	core::ptr::drop_in_place<clap_builder::error::Error>	0x7e0	0x19c	—	entry	na:other	drop-glue	L6-startup	5	3	0	0	23	0	观测 预检和 Root 对普通错误各清一次，含 224 B 的 ErrorInner。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3b9320	core::ptr::drop_in_place<clap_builder::builder::command::Command>	0x580	0x575	—	entry	na:other	drop-glue	L6-startup	9	2	0	0	9	0	观测 清理分支。单独喂入五个解析后的 Command，与 0x3c9280 的释放记录相同。复核 tools/argument_helpers.py。见 tools/startup_sites.py
@@ -307,11 +308,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x3b9f60		0x240	0x1c8	—	—	na:gdext-glue	prop:gdext	L4-prop	10	1	0	0	11	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3ba1a0	core::ptr::drop_in_place<graphwarrust::graphwar_button::GraphwarButton>	0x130	0x121	—	entry	na:other	drop-glue	L6-v3-c134	1	1	0	0	1	1	观测 C4；见 fixtures/v3_task_c134_splits_sort_gu.tsv 与 tools/v3_task_c134_splits_sort_gu.py
 0x3ba2d0	core::ptr::drop_in_place::<graphwarrust::obstacle_drawer::ObstacleDrawer>	0x110	0x107	—	entry	na:other	drop-glue	L6-v3-e-gdext	2	1	0	0	2	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
-0x3ba3e0		0xe0	0xdc	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	0	0	1	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x3ba3e0	core::ptr::drop_in_place::<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>	0xe0	0xdc	—	entry	na:other	drop-glue	L6-m6-b	1	1	0	0	1	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x3ba4c0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x570	0x570	—	entry	na:other	drop-glue	L6-media	1	1	0	0	1	1	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x3ba77e 调用 0x3b7860，见 tools/media_drop_sites.py
 0x3baa30		0x1f0	0x1eb	—	—	na:gdext-glue	prop:gdext	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x3bac20	core::ptr::drop_in_place<clap_builder::parser::matches::arg_matches::ArgMatches>	0x1d0	0x99	—	entry	na:other	drop-glue	L6-startup	3	2	0	0	5	0	观测 0x3aac35 清理提取后的 ArgMatches，地址同提取函数的可变借用。复核 tools/argument_helpers.py。见 tools/startup_sites.py
-0x3badf0		0x3d0	0x2e7	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	0	0	2	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x3badf0	core::ptr::drop_in_place::<graphwarrust::graphwar_setup_control::GraphwarSetupControl>	0x3d0	0x2e7	—	entry	na:other	drop-glue	L6-m6-b	1	1	0	0	2	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x3bb1c0	core::ptr::drop_in_place<core::result::Result<(), std::io::error::Error>>	0x10	0xa	—	entry	na:other	drop-glue	L6-unknown-b-std	1	1	0	0	1	0	观测 0x3b5290；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
 0x3bb1d0	core::ptr::drop_in_place::<graphwarrust::graphwar_function_input::GraphwarFunctionInput>	0x4b0	0x101	—	entry	na:other	drop-glue	L6-v3-e-gdext	1	1	0	0	6	1	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x3bb680	core::ptr::drop_in_place::<graphwarrust::graphwar_root_node::GraphwarRootNode::ready::{closure}> [captures Rc<RefCell<ButtonManager>>]	0x10	0xf	—	entry	na:std-mono	spec-drop	L6-v2-d34	0	0	0	0	0	1	观测 D4 sole vtable 0x951608 [+0x00] (sz=8 al=8, +0x18=0x3b70b0, +0x20=0x3aae60) loaded via lea at 0x3a38ab & 0x3a512f in 0x3a2e10；见 fixtures/v2_task_d34_calls_lea.tsv 与 tools/v2_task_d34_calls_lea.py
@@ -437,7 +438,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x3d04b0		0xf0	0xe8	—	—	na:gdext-glue	loc-gdext	L1-location	9	8	0	0	9	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs
 0x3d05a0		0x200	0x200	—	—	na:gdext-glue	loc-gdext	L1-location	5	5	0	0	5	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs
 0x3d07a0		0x190	0x187	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/signature.rs
-0x3d0930		0xc0	0xc0	—	—	na:other	prop:third	L4-prop	7	4	0	0	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x3d0930	std::io::Error::kind	0xc0	0xc0	—	entry	na:std-mono	spec-io	L6-m6-b	7	4	0	0	7	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x3d09f0	<core::str::error::Utf8Error as core::fmt::Debug>::fmt	0x90	0x63	—	entry	na:std-mono	spec-fmt	L6-unknown-b-weak	0	0	0	0	0	1	观测 vtable 0x954c40 (used by 0x3e73a0)；见 fixtures/unknown_b_weak.tsv 与 tools/unknown_b_weak.py
 0x3d0a80	<alloc::string::String as core::fmt::Write>::write_char	0x110	0x10e	—	entry	na:std-mono	spec-fmt	L6-v2-g46	0	0	0	0	0	1	观测 G4 std_fmt_write_char；见 fixtures/v2_task_g46_preclass.tsv 与 tools/v2_task_g46_preclass.py
 0x3d0b90	std_fmt_write_string (sig:String::write_str_108B)	0x70	0x6c	—	entry	na:std-mono	spec-fmt	L6-v2-g13	0	0	0	0	0	1	观测 G2 std_fmt_write_string；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
@@ -726,7 +727,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x4078f0		0xc0	0xb3	—	—	na:gdext-glue	prop:gdext	L4-prop	14	13	0	0	14	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4079b0	<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::rich_text_label::re_export::RichTextLabel>>::check_rtti	0xb0	0xaf	—	entry	na:gdext-glue	godot-core	L6-v2-d12	69	15	0	0	69	0	观测 D1 11 G fns (deg=63, 69 total sites across 15 fns)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
 0x407a60		0xc0	0xb2	—	—	na:gdext-glue	str-godot	L3-str	3	3	0	0	3	0	引用 Godot 引擎/gdext 字符串（upcast_refnull instance ID when constructing object; thi）⇒ gdext 侧产物
-0x407b20		0xb0	0xaf	—	—	na:std-mono	prop:std	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x407b20	RawGd<ProjectSettings> call guard	0xb0	0xaf	—	entry	na:gdext-glue	godot-core	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x407bd0		0xb0	0xaf	—	—	na:gdext-glue	prop:gdext	L4-prop	13	7	0	0	13	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x407c80		0x140	0x134	—	—	na:gdext-glue	str-godot	L3-str	1	1	0	0	1	0	引用 Godot 引擎/gdext 字符串（upcast_refnull instance ID when constructing object; thi）⇒ gdext 侧产物
 0x407dc0		0x120	0x120	—	—	na:gdext-glue	str-godot	L3-str	1	1	0	0	1	0	引用 Godot 引擎/gdext 字符串（upcast_refnull instance ID when constructing object; thi）⇒ gdext 侧产物
@@ -882,21 +883,21 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x418b10		0x70	0x66	—	—	na:gdext-glue	prop:gdext	L4-prop	7	5	0	0	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x418b80		0x70	0x6c	—	—	na:gdext-glue	prop:gdext	L4-prop	12	12	0	0	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x418bf0	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>>	0xc0	0xc0	—	entry	na:other	drop-glue	L6-media	2	1	0	0	2	0	观测 0x419fa0 的 +0xc8 析构，Some 依次释放编码器和两个字节缓冲，见 tools/media_drop_sites.py
-0x418cb0		0x60	0x5f	—	—	na:std-mono	prop:std	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x418cb0	Godot RefCounted drop [argument pair]	0x60	0x5f	—	entry	na:gdext-glue	godot-core	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x418d10		0x70	0x66	—	—	na:gdext-glue	prop:gdext	L4-prop	17	17	0	0	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x418d80		0x6b0	0x65	—	—	na:gdext-glue	prop:gdext	L4-prop	3	1	0	0	28	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x419430		0xc0	0x5c	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4194f0		0x70	0x6c	—	—	na:gdext-glue	prop:gdext	L4-prop	4	4	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x419560		0x100	0x72	—	—	na:std-mono	prop:std	L4-prop	3	3	0	0	39	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
-0x419660		0x1f0	0x1e3	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x419850		0x270	0x268	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x419560	Godot RefCounted drop [fields +8/+16]	0x100	0x72	—	entry	na:gdext-glue	godot-core	L6-m6-b	3	3	0	0	39	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
+0x419660	core::ptr::drop_in_place::<graphwarrust::effect_drawer::EffectDrawer>	0x1f0	0x1e3	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
+0x419850	core::ptr::drop_in_place::<graphwarrust::entity_drawer::EntityDrawer>	0x270	0x268	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x419ac0		0x110	0x10a	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x419bd0		0x130	0x121	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x419d00		0x110	0x107	—	—	na:gdext-glue	prop:gdext	L4-prop	2	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x419e10		0xe0	0xdc	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x419ef0		0xb0	0xa8	—	—	na:std-mono	prop:std	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x419e10	core::ptr::drop_in_place::<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>	0xe0	0xdc	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
+0x419ef0	two tagged Godot String field drops	0xb0	0xa8	—	entry	na:gdext-glue	godot-core	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x419fa0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x630	0x568	—	entry	na:other	drop-glue	L6-media	3	3	0	0	4	0	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x41a25b 调用 0x418bf0，见 tools/media_drop_sites.py
-0x41a5d0		0x2f0	0x2e7	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x41a5d0	core::ptr::drop_in_place::<graphwarrust::graphwar_setup_control::GraphwarSetupControl>	0x2f0	0x2e7	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x41a8c0		0x110	0x101	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x41a9d0	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	1	0	0	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x41ab40	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	1	0	0	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
@@ -1202,8 +1203,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x4426c0		0x1f0	0x1e2	—	—	na:gdext-glue	region:gdext	L5-region	22	1	0	0	22	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4428b0		0x1f0	0x1e3	—	—	na:gdext-glue	region:gdext	L5-region	4	1	0	0	4	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x442aa0		0x370	0x36b	—	—	na:gdext-glue	region:gdext	L5-region	21	1	0	0	21	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x442e10		0x180	0x17d	—	—	na:gdext-glue	region:gdext	L5-region	4	4	0	0	4	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x442f90		0x260	0x254	—	—	na:gdext-glue	region:gdext	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x442e10	<hashbrown::map::HashMap<godot_core::meta::class_id::ClassId, (), std::hash::random::RandomState>>::insert	0x180	0x17d	—	entry	na:std-mono	spec-hash	L6-m6-c	4	4	0	0	4	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
+0x442f90	<hashbrown::map::HashMap<u32, graphwarrust::effect_drawer::EffectData, std::hash::random::RandomState>>::insert	0x260	0x254	—	entry	na:std-mono	spec-hash	L6-m6-c	1	1	0	0	1	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
 0x4431f0		0x1b0	0x1af	—	—	na:gdext-glue	region:gdext	L5-region	3	3	0	0	3	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4433a0	HashMap<u32, TurnHolder>::insert	0x210	0x20a	—	entry	na:std-mono	spec-hash	L6-turn	1	1	0	0	1	0	观测 initialize_soldiers_turns。Linux 直接调用或 GOT 调用共 36 次，Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py
 0x4435b0	<hashbrown::map::HashMap<u32, graphwarrust::graphwar_plane_pos_manager::PosDef, std::hash::random::RandomState>>::insert	0x1d0	0x1d0	—	entry	na:std-mono	spec-hash	L6-value	1	1	0	0	1	0	观测 Linux 调用点 0x3c6536。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
@@ -1225,15 +1226,15 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x4454a0		0x150	0x14e	—	—	na:gdext-glue	region:gdext	L5-region	11	3	0	0	11	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4455f0		0xb40	0xb32	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/response.rs
 0x446130		0xd00	0xcf6	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/response.rs
-0x446e30		0x140	0x139	—	—	na:gdext-glue	region:gdext	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x446e30	tiny_http::response::write_message_header::<&mut &mut alloc::boxed::Box<dyn std::io::Write + core::marker::Send>>	0x140	0x139	—	entry	na:other	third-party	L6-m6-c	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
 0x446f70		0x500	0x4fa	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/response.rs
 0x447470		0xc0	0xc0	—	—	na:gdext-glue	region:gdext	L5-region	4	3	0	0	4	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x447530		0x50	0x29	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x447580		0x50	0x41	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x4475d0		0x110	0x10e	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x4476e0		0x70	0x6c	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x447750		0x30	0x23	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x447780		0x70	0x29	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x447580	<alloc::ffi::c_str::NulError as core::fmt::Debug>::fmt	0x50	0x41	—	entry	na:std-mono	spec-fmt	L6-m6-c	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
+0x4475d0	<alloc::string::String as core::fmt::Write>::write_char	0x110	0x10e	—	entry	na:std-mono	spec-fmt	L6-m6-c	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
+0x4476e0	<alloc::string::String as core::fmt::Write>::write_str	0x70	0x6c	—	entry	na:std-mono	spec-fmt	L6-m6-c	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
+0x447750	<usize as core::fmt::Debug>::fmt	0x30	0x23	—	entry	na:std-mono	spec-fmt	L6-m6-c	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
+0x447780	<core::net::parser::AddrParseError as core::fmt::Debug>::fmt	0x70	0x29	—	entry	na:std-mono	spec-fmt	L6-m6-c	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
 0x4477f0		0x1b0	0x1aa	—	—	na:gdext-glue	loc-gdext	L1-location	2	2	0	0	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/traits.rs
 0x4479a0		0x110	0x10e	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/traits.rs
 0x447ab0		0x110	0x10e	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/traits.rs
@@ -1285,7 +1286,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x44c270		0x1c0	0x1bd	—	—	na:gdext-glue	loc-gdext	L1-location	4	2	0	0	4	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/traits.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x44c430		0x1c0	0x1b6	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/traits.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
 0x44c5f0		0x240	0x232	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/traits.rs, /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/obj/gd.rs
-0x44c830		0x1e0	0x1d3	—	—	na:gdext-glue	region:gdext	L5-region	2	1	0	0	2	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x44c830	godot_core::meta::param_tuple::impls::varcall_arg::<bool>	0x1e0	0x1d3	—	entry	na:gdext-glue	godot-core	L6-m6-c	2	1	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
 0x44ca10		0x2b0	0x2a1	—	—	na:gdext-glue	str-godot	L3-str	1	1	0	0	1	0	引用 Godot 引擎/gdext 字符串（godot_core::obj::gd::Gd<godot_core::gen::classes::input_）⇒ gdext 侧产物
 0x44ccc0		0x140	0x140	—	—	na:gdext-glue	region:gdext	L5-region	25	24	0	0	25	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x44ce00		0x90	0x82	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/meta/godot_convert/mod.rs
@@ -1428,7 +1429,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x45eb10	core::ptr::drop_in_place<core::result::Result<graphwarrust::graphwar_game_info::GameInfo, serde_json::error::Error>> [by-value (cap, ptr/err) pair]	0x90	0x8c	—	entry	na:other	drop-glue	L6-audit194-g4	4	1	0	0	4	0	观测 #079 0x457790；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
 0x45eba0	core::ptr::drop_in_place<std::sync::poison::mutex::MutexGuard<T>> [by-value (lock, panicking) pair; 2-way ICF: T in {GraphwarLifeData, GraphwarFunctionData}]	0x260	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-audit194-g4	10	10	0	0	13	0	观测 #080 0x453c60;0x454120;0x454420;0x454b40;0x455b60;0x4565f0;0x456810;0x456b80;0x456df0;0x456f80；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
 0x45ee00	core::ptr::drop_in_place<<graphwarrust::graphwar_game_server::GameServerData>::subscribe_to_room_info_updates::{closure#0}>	0xc0	0x93	—	entry	na:other	drop-glue	L6-audit194-g4	4	3	0	0	4	1	观测 #081 0x4500c0;0x45df60;0x45ef60;vtable 0x956120+0；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
-0x45eec0		0x50	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	4	4	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x45eec0	MutexGuard drop [by-value]	0x50	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	4	4	0	0	4	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x45ef10	core::ptr::drop_in_place<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<T>>> [by-ref; 4-way ICF: T in {GraphwarFunctionData, GraphwarLifeData, GameInfo, Option<ServerBrokerRequestConnectionClient>}]	0x190	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-audit194-g4	17	16	0	0	19	4	观测 #082 0x44e8f0;0x453a60;0x453c60;0x454120;0x454420;0x454950;0x454b40;0x455b60;0x455e30;0x4565f0;0x456810;0x456b80;0x456df0;0x456f80;0x4586d0;0x4588d0；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
 0x45f0a0	core::ptr::drop_in_place::<reqwest::error::Error>	0xc0	0xc0	—	entry	na:other	third-party	L6-v2-d12	1	1	0	0	1	0	观测 D2 0x4581d0 (get_global_server_address), 0x45e5d0, 0x460020；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
 0x45f160	core::ptr::drop_in_place<std::io::error::Error> [by-ref, CGU copy 1]	0xd0	0xaf	—	entry	na:other	drop-glue	L6-audit194-g4	41	20	0	0	41	3	观测 #083 0x3d89e0;0x44dd60;0x44e390;0x44f990;0x4500c0;0x457600;0x457790;0x4587f0;0x4592d0;0x459690;0x459f20;0x45a340;0x45a560;0x45a7b0;0x45aab0;0x45b020;0x45d390;0x45eb10;0x461890;0x461aa0；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
@@ -2182,13 +2183,13 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x4d9c90	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>>	0xc0	0xc0	—	entry	na:other	drop-glue	L6-media	2	1	0	0	2	0	观测 0x4db3c0 的 +0xc8 析构，Some 依次释放编码器和两个字节缓冲，见 tools/media_drop_sites.py
 0x4d9d50	core::ptr::drop_in_place::<{Gd<{Node | HBoxContainer | Control}> | 10 Copy-capturing FnMut(&GraphwarEvent) closures (EntityDrawer/GraphwarPlane/GraphwarSetupControl)}> [CGU 0x4d9 no-op ret]	0x10	0x1	—	entry	na:std-mono	spec-drop	L6-v2-d34	0	0	0	0	0	13	观测 D4 13 vtable [+0x00] slots (0x95e318..0x95f890) loaded via lea in 17 G fns (56 edges)；见 fixtures/v2_task_d34_calls_lea.tsv 与 tools/v2_task_d34_calls_lea.py
 0x4d9d60	core::ptr::drop_in_place::<Result<reqwest::blocking::Response, reqwest::Error>>	0x480	0x2fb	—	entry	na:other	third-party	L6-audit194-g6	2	1	0	0	5	0	观测 #210 1 fn: 0x4c6520；见 fixtures/audit194_g6_libs.tsv 与 tools/audit194_g6_libs.py
-0x4da1e0		0xb0	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	13	13	0	0	15	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4da1e0	MutexGuard drop [by-value]	0xb0	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	13	13	0	0	15	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x4da290	core::ptr::drop_in_place<alloc::vec::Vec<(u32, (core::option::Option<alloc::string::String>, alloc::string::String))>>	0xb	0x9a	—	entry	na:other	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C2 0x4dbab0(GraphwarSetupControl::drop<-0x4bd030)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x4da29b	mid-insn(0x4da290..0x4da32a, +2@0x4da299)	0x95	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x4da290..0x4da32a (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x4da330		0x50	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	12	12	0	0	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4da330	MutexGuard drop [by-value]	0x50	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	12	12	0	0	12	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x4da380	core::ptr::drop_in_place<alloc::vec::Vec<alloc::boxed::Box<dyn ...>>>	0x60	0x5c	—	entry	na:std-mono	drop-glue	L6-v3-c134	1	1	0	0	1	0	观测 C4；见 fixtures/v3_task_c134_splits_sort_gu.tsv 与 tools/v3_task_c134_splits_sort_gu.py
 0x4da3e0	core::ptr::drop_in_place::<alloc::boxed::Box<dyn_T>_or_container>	0x60	0x5f	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	3	2	0	0	3	0	观测 R_DROP_BOX_DYN_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x4da440		0x90	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	26	26	0	0	26	3	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4da440	MutexGuard drop [by-ref]	0x90	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	26	26	0	0	26	3	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x4da4d0	core::ptr::drop_in_place<hound::Error>	0x30	0x10	—	entry	na:other	drop-glue	L6-unknown-b-std	0	0	0	0	0	1	观测 vtable 0x95f910 (caller 0x4bf550 src/graphwar_audio_control.rs:245,269)；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
 0x4da500	core::ptr::drop_in_place::<reqwest::error::Error>	0xd0	0xc5	—	entry	na:other	third-party	L6-v2-d12	1	1	0	0	1	0	观测 D2 0x4c6520 (GraphwarCrashReporter::resolve_default_address), 0x4d9d60, 0x4dc070；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
 0x4da5d0	core::ptr::drop_in_place<std::io::error::Error> [by-ref, CGU copy 2]	0xb0	0xaf	—	entry	na:other	drop-glue	L6-audit194-g4	7	4	0	0	7	1	观测 #211 0x4b8fe0;0x4bf550;0x4c5e60;0x4c5fa0;0x4da4d0;0x4dbe80；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
@@ -2197,21 +2198,21 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x4da810	core::ptr::drop_in_place<alloc::boxed::Box<dyn _>> [GraphwarCrashReporter/reqwest]	0xf	0x5a	—	entry	na:std-mono	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C2 0x4d9d60<-0x4c6520(graphwar_crash_reporter.rs)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x4da81f	mid-insn(0x4da810..0x4da86a, +1@0x4da81e)	0x51	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x4da810..0x4da86a (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x4da870	core::ptr::drop_in_place<godot_core::builtin::callable::Callable> (CGU copy 2)	0x50	0x2c	—	entry	na:gdext-glue	godot-core	L6-audit194-g6	5	3	0	0	5	0	观测 #212 3 fn: 0x4b4130[entity_drawer],0x4b7a70[graphwar_plane],0x4cf670[graphwar_setup_control]；见 fixtures/audit194_g6_libs.tsv 与 tools/audit194_g6_libs.py
-0x4da8c0		0x30	0x22	—	—	na:gdext-glue	prop:gdext	L4-prop	27	27	0	0	27	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x4da8f0		0x4d3	0x1e3	—	—	na:gdext-glue	prop:gdext	L4-prop	2	2	0	0	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4da8c0	byte buffer drop [capacity niche, by-value]	0x30	0x22	—	entry	na:other	drop-glue	L6-m6-b	27	27	0	0	27	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
+0x4da8f0	core::ptr::drop_in_place::<graphwarrust::effect_drawer::EffectDrawer>	0x4d3	0x1e3	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	7	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x4dadc3	mid-insn(0x4dad50..0x4dae5a, +1@0x4dadc2)	0x9d	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x4dad50..0x4dae5a (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x4dae60		0x1d0	0x1c8	—	—	na:gdext-glue	prop:gdext	L4-prop	12	3	0	0	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4db030	core::ptr::drop_in_place::<graphwarrust::function_drawer::FunctionDrawer>	0x70	0x6e	—	entry	na:other	drop-glue	L6-v2-d12	4	2	0	0	4	0	观测 D2 0x4b7380 (GraphwarPlane::init, 3 sites), 0x4dad50 (GraphwarPlane::drop_glue)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
 0x4db0a0		0x130	0x121	—	—	na:gdext-glue	prop:gdext	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x4db1d0	core::ptr::drop_in_place::<graphwarrust::obstacle_drawer::ObstacleDrawer>	0x110	0x107	—	entry	na:other	drop-glue	L6-v3-e-gdext	2	1	0	0	2	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
-0x4db2e0		0xe0	0xdc	—	—	na:gdext-glue	prop:gdext	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4db2e0	core::ptr::drop_in_place::<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>	0xe0	0xdc	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x4db3c0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x18	0x568	—	entry	na:other	drop-glue	L6-media	2	2	0	0	2	0	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x4db67b 调用 0x4d9c90，见 tools/media_drop_sites.py
 0x4db3d8		0x558	—	—	fragment	na:other	dup:ghidra-split	L6-media	0	0	0	0	0	0	观测 FDE 0x4db3c0..0x4db928 内的 0x4db3d8 jne +0，见 tools/media_drop_sites.py
 0x4db930		0x40	0x37	—	—	na:gdext-glue	str-godot	L3-str	7	4	0	0	7	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
 0x4db970	core::ptr::drop_in_place::<graphwarrust::graphwar_replay_control::ReplayEntryInfo>	0x50	0x4e	—	entry	na:other	drop-glue	L6-v2-d12	3	1	0	0	3	0	逐位 D2 0x4c6f40 (GraphwarReplayScreenControl::process, 3 sites)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
 0x4db9c0	core::ptr::drop_in_place::<[godot_core::builtin::variant::Variant; 2]>	0x60	0x5d	—	entry	na:gdext-glue	godot-core	L6-v2-d12	1	1	0	0	1	0	观测 D2 0x4b9a70 (EntityDrawer::draw_offset_triangle)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
 0x4dba20	core::ptr::drop_in_place::<T>	0x90	0x82	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	2	1	0	0	2	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x4dbab0		0x2f0	0x2e7	—	—	na:gdext-glue	prop:gdext	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4dbab0	core::ptr::drop_in_place::<graphwarrust::graphwar_setup_control::GraphwarSetupControl>	0x2f0	0x2e7	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x4dbda0	core::ptr::drop_in_place::<alloc::vec::Vec<godot_core::builtin::Variant>>	0xe0	0xd1	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_VEC_VARIANT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x4dbe80	core::ptr::drop_in_place::<core::result::Result<(), std::io::error::Error>>	0x120	0xb	—	entry	na:std-mono	spec-drop	L6-v3-c2	1	1	0	0	3	0	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x4dbfa0	core::ptr::drop_in_place<alloc::vec::Vec<graphwarrust::graphwar_game_recorder::EventInfo>>	0x1c0	0xc3	—	entry	na:other	drop-glue	L6-audit194-g2	1	1	0	0	3	0	观测 #213 0x4c6f40 graphwar_replay_control.rs::GraphwarReplayScreenControl::process [0x4c8fbd]；见 fixtures/audit194_g2_mgrdrop.tsv 与 tools/audit194_g2_mgrdrop.py
@@ -2548,11 +2549,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x500b60	GraphwarAdSwitch 注册器	0x480	0x47f	src/graphwar_ad_switch.rs	entry	na:gdext-glue	classdb:register	L6-classdb	0	0	0	0	0	0	观测 原版执行注册 are_ads_enabled, get_ad_unit_id。见 tools/classdb_sites.py
 0x500fe0	core::ptr::drop_in_place::<{Gd<{Node | GraphwarButton | VBoxContainer | Control | LineEdit}> | 2 Copy-capturing FnMut(&GraphwarEvent) closures (EffectDrawer)}> [CGU 0x500 no-op ret]	0x10	0x1	—	entry	na:std-mono	spec-drop	L6-v2-d34	0	0	0	0	0	7	观测 D4 7 vtable [+0x00] slots (0x95fb50..0x961058) loaded via lea in 12 G fns (36 edges)；见 fixtures/v2_task_d34_calls_lea.tsv 与 tools/v2_task_d34_calls_lea.py
 0x500ff0	core::ptr::drop_in_place::<minimp4::Mp4Muxer<&mut core::io::cursor::Cursor<alloc::vec::Vec<u8>>>>	0x90	0x81	—	entry	na:other	third-party	L6-v2-d12	1	1	0	0	1	0	观测 D2 0x4f0610 (GraphwarVideoWriter::write_video, src/graphwar_video_writer.rs:154)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
-0x501080		0x70	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	21	21	0	0	21	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x501080	MutexGuard drop [by-value]	0x70	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	21	21	0	0	21	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x5010f0	core::ptr::drop_in_place<alloc::boxed::Box<dyn for<'a> core::ops::function::FnMut<(&'a str,), Output = ()>>> [by-value (data, vtable) fat-ptr]	0x60	0x5a	—	entry	na:other	drop-glue	L6-audit194-g4	21	8	0	0	21	0	观测 #217 0x3a2e10;0x3ef990;0x3f0270;0x4c4c20;0x4c6f40;0x4cf670;0x4f57d0;0x4f90b0；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
-0x501150		0x50	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	21	21	0	0	21	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x501150	MutexGuard drop [by-value]	0x50	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	21	21	0	0	21	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x5011a0		0x90	0x30	—	—	na:gdext-glue	prop:gdext	L4-prop	4	2	0	0	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x501230		0xb0	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	42	42	0	0	43	2	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x501230	MutexGuard drop [by-ref]	0xb0	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	42	42	0	0	43	2	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x5012e0		0x80	0x71	—	—	na:gdext-glue	prop:gdext	L4-prop	2	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x501360	core::ptr::drop_in_place<<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>::update_game_list<std::collections::hash::map::Iter<core::net::socket_addr::SocketAddr, graphwarrust::graphwar_game_info::GameInfo>>::{closure#0}::{closure#0}> / core::ptr::drop_in_place<<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>::update_game_list<core::iter::adapters::map::Map<std::collections::hash::map::Iter<core::net::socket_addr::SocketAddr, graphwarrust::graphwar_lan_broadcaster_v6::LanGameInfoInt>, <graphwarrust::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6>::get_all_games::{closure#0}>>::{closure#0}::{closure#0}>	0x50	0x42	—	entry	na:other	drop-glue	L6-audit194-g2	3	2	0	0	3	2	观测 #218 vt 0x9601e8 [0x4fafb3,0x4fc9f4]; vt 0x960210 [0x4f9b27,0x4fcae0] in 0x4f90b0 GraphwarLanVBox::process; 0x4f90b0 graphwar_lan_vbox.rs::GraphwarLanVBox::process [0x4fcdbc,0x4fcf31]; 0x500070 graphwar_lan_vbox::GraphwarLanVBox::update_game_list::{{closure}} [0x500198]；见 fixtures/audit194_g2_mgrdrop.tsv 与 tools/audit194_g2_mgrdrop.py
 0x5013b0	core::ptr::drop_in_place::<regex_automata::util::pool::Pool<regex_automata::meta::regex::Cache, alloc::boxed::Box<dyn core::ops::function::Fn<(), Output = regex_automata::meta::regex::Cache> + core::marker::Send + core::panic::unwind_safe::RefUnwindSafe + core::marker::Sync + core::panic::unwind_safe::UnwindSafe>>>	0x170	0x101	—	entry	na:other	third-party	L6-v3-c2	2	1	0	0	2	0	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
@@ -2564,7 +2565,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x501b30		0x220	0x214	—	—	na:gdext-glue	prop:gdext	L4-prop	37	17	0	0	37	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x501d50	time_probe.rs::TimeProbe::drop	0xe0	0xdc	src/time_probe.rs	entry	implemented	entry:no-loc	L6-entry	2	2	0	0	2	0	观测 FDE 0x501d50..0x501e2c，Android 仅保留 4 份 drop-glue（无独立 business 符号），TimeProbe::drop，计于 0x501d50，执行见 tools/time_probe_drop_oracle.py
 0x501e30	core::ptr::drop_in_place<godot_core::builtin::callable::Callable> (CGU copy 3)	0x30	0x2c	—	entry	na:gdext-glue	godot-core	L6-audit194-g6	13	3	0	0	13	0	观测 #220 3 fn: 0x4e3f20,0x4e6480[player_showcase],0x4fd1b0[graphwar_function_input]；见 fixtures/audit194_g6_libs.tsv 与 tools/audit194_g6_libs.py
-0x501e60		0x30	0x22	—	—	na:gdext-glue	prop:gdext	L4-prop	52	52	0	0	52	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x501e60	byte buffer drop [capacity niche, by-value]	0x30	0x22	—	entry	na:other	drop-glue	L6-m6-b	52	52	0	0	52	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x501e90	core::ptr::drop_in_place<godot_core::meta::error::convert_error::ErrorKind>	0x10	0x1d3	—	entry	na:gdext-glue	drop-glue	L6-v2-c23	2	1	0	0	2	0	观测 C2 0x501b30<-0x3d05a0,0x41d4d0,0x4de210(godot-core/meta/signature.rs)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x501ea0	mid-insn(0x501e90..0x502063, +5@0x501e9b)	0x1d0	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x501e90..0x502063 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x502070	core::ptr::drop_in_place::<regex_automata::meta::regex::Cache_or_subcache>	0x50	0x4f	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_REGEX_CACHE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
@@ -2711,7 +2712,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x509263	mid-insn(0x5091f0..0x50927c, +2@0x509261)	0x1d	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x5091f0..0x50927c (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x509280	<alloc::vec::drain::Drain<T> as core::ops::drop::Drop>::drop	0x60	0x58	—	entry	na:std-mono	std-alloc	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_ALLOC_DRAIN_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x5092e0	core::ptr::drop_in_place::<alloc::boxed::Box<miniz_oxide::deflate::core::CompressorOxide>>	0x60	0x5f	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	2	2	0	0	2	0	观测 R_FLATE2_COMPRESSOR_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x509340		0xb0	0xaf	—	—	na:other	prop:third	L4-prop	32	21	0	0	32	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x509340	core::ptr::drop_in_place::<std::io::Error> [by-ref]	0xb0	0xaf	—	entry	na:other	drop-glue	L6-m6-b	32	21	0	0	32	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x5093f0	core::ptr::drop_in_place<graphwarrust::graphwar_event::GraphwarEvent>	0x83	0xd4	—	entry	na:other	drop-glue	L6-audit194-g2	8	6	0	0	8	0	观测 #222 0x3d3410 graphwar_event_queue.rs::GraphwarEventQueue::send_buffer [0x3d3516]; 0x3d3530 graphwar_event_queue.rs::GraphwarEventQueue::add_event [0x3d3608]; 0x3d61a0 graphwar_replay_player.rs::GraphwarReplayPlayer::inject_events [0x3d67f0]; 0x504a80 <GraphwarEvent as Deserialize>::deserialize [0x506003,0x5060bd]; 0x5091f0 drop_in_place<Result<GraphwarEvent, serde_json::Error>> [0x509236]; 0x509760 <alloc::collections::vec_deque::VecDeque<GraphwarEvent>>::push_back [0x5097e3]; 0x50be00 <VecDeque<GraphwarEvent> as Drop>::drop [0x50be63,0x50be83]；见 fixtures/audit194_g2_mgrdrop.tsv 与 tools/audit194_g2_mgrdrop.py
 0x509473	mid-insn(0x5093f0..0x5094c4, +2@0x509471)	0x8	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x5093f0..0x5094c4 (core::ptr::drop_in_place<graphwarrust::graphwar_event::GraphwarEvent>)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x50947b	mid-insn(0x5093f0..0x5094c4, +1@0x50947a)	0x55	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x5093f0..0x5094c4 (core::ptr::drop_in_place<graphwarrust::graphwar_event::GraphwarEvent>)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
@@ -3129,7 +3130,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x52a670	core::ptr::drop_in_place<hyper::proto::MessageHead<http::status::StatusCode>|http::response::Parts>	0x26	0x77	—	entry	na:other	drop-glue	L6-v2-c23	2	2	0	0	2	0	观测 C3 0x52bf40(hyper/dispatch.rs:281:18),0x5280b0；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x52a696	mid-insn(0x52a670..0x52a6e7, +4@0x52a692)	0x5a	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x52a670..0x52a6e7 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x52a6f0		0xd0	0xcf	—	—	na:other	prop:third	L4-prop	9	8	0	0	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x52a7c0		0x60	0x5b	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	2	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x52a7c0	dynamic payload drop [by-ref]	0x60	0x5b	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	2	2	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x52a820	alloc::sync::Arc<T> atomic refcount drop_in_place	0x20	0x15	—	entry	na:std-mono	spec-rc	L6-v2-e13	0	0	0	0	0	2	观测 E3 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
 0x52a840	core::ptr::drop_in_place<http::extensions::Extensions>	0x1c	0x51	—	entry	na:other	drop-glue	L6-v2-c23	6	6	0	0	6	0	观测 C3 0x5280b0,0x528e50,0x52a670,0x52b4d0,0x52b630；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x52a85c	mid-insn(0x52a840..0x52a891, +1@0x52a85b)	0x44	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x52a840..0x52a891 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
@@ -3293,10 +3294,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x534630		0x160	0x155	—	—	na:other	prop:third	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x534790		0x150	0x143	—	—	unknown	no-evidence	L-none	1	1	0	0	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5348e0		0x1e0	0x1d2	—	—	na:other	prop:third	L4-prop	8	8	0	0	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x534ac0		0x80	0x7b	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x534ac0	VecDeque drop [8 B elements]	0x80	0x7b	—	entry	na:std-mono	spec-drop	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x534b40	<alloc::vec::Vec<core::net::socket_addr::SocketAddr> as alloc::vec::spec_from_iter::SpecFromIter<core::net::socket_addr::SocketAddr, alloc::boxed::Box<dyn core::iter::traits::iterator::Iterator<Item = core::net::socket_addr::SocketAddr> + core::marker::Send>>>::from_iter	0x3c0	0x3ba	—	entry	na:std-mono	spec-vec	L6-v3-c2	1	1	0	0	1	0	观测 0x520000..0x57ffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x534f00		0x200	0x1f1	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x535100		0xc0	0xc0	—	—	na:other	prop:third	L4-prop	32	20	0	0	32	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x535100	std::io::Error::kind	0xc0	0xc0	—	entry	na:std-mono	spec-io	L6-m6-b	32	20	0	0	32	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x5351c0		0xbc0	0xbbd	—	—	na:other	third-party	L1-location	2	2	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-rustls-0.26.0/src/common/handshake.rs
 0x535d80		0x9d0	0x9c2	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-rustls-0.26.0/src/common/handshake.rs
 0x536750		0x130	0x124	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -3339,7 +3340,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x538bd0	core::ptr::drop_in_place<rustls::error::Error>	0x3a	0x160	—	entry	na:other	drop-glue	L6-v2-c23	5	3	0	0	5	0	观测 C3 0x536880,0x536a40,0x538040(tokio-rustls/handshake.rs)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x538c0a	mid-insn(0x538bd0..0x538d30, +1@0x538c09)	0xc	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x538bd0..0x538d30 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x538c16	mid-insn(0x538bd0..0x538d30, +4@0x538c12)	0x11a	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x538bd0..0x538d30 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x538d30		0xb0	0xac	—	—	na:other	prop:third	L4-prop	50	28	0	0	50	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x538d30	core::ptr::drop_in_place::<std::io::Error> [by-value]	0xb0	0xac	—	entry	na:other	drop-glue	L6-m6-b	50	28	0	0	50	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x538de0		0x140	0x134	—	—	na:other	prop:third	L4-prop	9	6	0	0	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x538f20		0x450	0x44f	—	—	na:other	prop:third	L4-prop	2	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x539370		0x90	0x84	—	—	na:other	prop:third	L4-prop	8	4	0	0	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -3378,7 +3379,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x53b310		0xc0	0xb9	—	—	unknown	no-evidence	L-none	2	1	0	0	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x53b3d0	core::ptr::drop_in_place::<http::uri::Parts>	0xf9	0xcd	—	entry	na:other	third-party	L6-v3-c2	3	2	0	0	5	0	观测 0x520000..0x57ffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x53b4c9	mid-insn(0x53b4a0..0x53b531, +4@0x53b4c5)	0x77	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x53b4a0..0x53b531 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x53b540		0xb0	0xac	—	—	na:other	prop:third	L4-prop	8	5	0	0	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x53b540	core::ptr::drop_in_place::<std::io::Error> [by-value]	0xb0	0xac	—	entry	na:other	drop-glue	L6-m6-b	8	5	0	0	8	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x53b5f0		0x40	0x36	—	—	unknown	no-evidence	L-none	1	1	0	0	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x53b630		0x60	0x51	—	—	na:other	prop:third	L4-prop	3	2	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x53b690		0x3a0	0x151	—	—	na:other	prop:third	L4-prop	8	5	0	0	9	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -3387,21 +3388,21 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x53ba60	core::ptr::drop_in_place::<hyper::proto::h1::encode::Encoder>	0x100	0xd9	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	3	0	观测 0x520000..0x57ffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x53bb60	mid-insn(0x53bb40..0x53bc19, +3@0x53bb5d)	0x18	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x53bb40..0x53bc19 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x53bb78	mid-insn(0x53bb40..0x53bc19, +2@0x53bb76)	0xa8	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x53bb40..0x53bc19 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x53bc20		0xb0	0xa2	—	—	na:other	prop:third	L4-prop	4	3	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x53bc20	dynamic payload drop [nullable 24 B owner]	0xb0	0xa2	—	entry	na:other	drop-glue	L6-m6-b	4	3	0	0	4	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x53bcd0		0xc0	0x24	—	—	unknown	no-evidence	L-none	1	1	0	0	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x53bd90	core::ptr::drop_in_place<hyper::proto::MessageHead<http::status::StatusCode>|http::response::Parts>	0x1c	0x77	—	entry	na:other	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C3 0x540cb0(bytes/bytes_mut.rs:1060)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x53bdac	mid-insn(0x53bd90..0x53be07, +4@0x53bda8)	0x64	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x53bd90..0x53be07 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x53be10		0x70	0x66	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x53be80		0x100	0xfe	—	—	na:other	prop:third	L4-prop	2	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x53bf80		0x260	0x25c	—	—	na:other	prop:third	L4-prop	15	12	0	0	15	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x53c1e0		0x170	0x16b	—	—	na:other	prop:third	L4-prop	3	2	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x53c350		0x160	0x160	—	—	na:other	prop:third	L4-prop	6	6	0	0	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x53bf80	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&(http::uri::scheme::Scheme, http::uri::authority::Authority)>	0x260	0x25c	—	entry	na:std-mono	spec-hash	L6-m6-b	15	12	0	0	15	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_http_headers.py
+0x53c1e0	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&alloc::string::String>	0x170	0x16b	—	entry	na:std-mono	spec-hash	L6-m6-b	3	2	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_http_headers.py
+0x53c350	<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>	0x160	0x160	—	entry	na:std-mono	spec-hash	L6-m6-b	6	6	0	0	6	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_http_headers.py
 0x53c4b0	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	0	0	0	0	1	观测 Error 表槽 0x964840，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x53c4c0	http::uri::Uri::from_parts / http::uri::builder::Builder::build [reqwest::connect URI builder]	0x260	0x259	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	1	0	观测 0x520000..0x57ffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x53c720		0x400	0x3f4	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.6/src/client/legacy/client.rs
 0x53cb20		0x2c0	0x2bd	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x53cde0		0x3c0	0x3bd	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x53d1a0		0x2c0	0x2bd	—	—	na:other	prop:third	L4-prop	10	10	0	0	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x53cde0	http::header::map::hash_elem_using::<http::header::name::HdrName>	0x3c0	0x3bd	—	entry	na:other	third-party	L6-m6-b	1	1	0	0	1	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_http_headers.py
+0x53d1a0	http::header::map::hash_elem_using::<http::header::name::HeaderName>	0x2c0	0x2bd	—	entry	na:other	third-party	L6-m6-b	10	10	0	0	10	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_http_headers.py
 0x53d460		0x2c0	0x2bb	—	—	na:other	third-party	L1-location	2	2	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
 0x53d720		0x210	0x204	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
 0x53d930		0x200	0x1f1	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
@@ -4478,10 +4479,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5906d0	core::ptr::drop_in_place::<T>	0xa0	0x54	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	1	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x590770		0x80	0x77	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x5907f0		0xc0	0xb3	—	—	na:other	prop:third	L4-prop	26	22	0	0	26	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x5908b0		0xb0	0xaf	—	—	na:other	prop:third	L4-prop	35	24	0	0	35	2	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x5908b0	core::ptr::drop_in_place::<std::io::Error> [by-ref]	0xb0	0xaf	—	entry	na:other	drop-glue	L6-m6-b	35	24	0	0	35	2	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x590960		0x60	0x51	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x5909c0		0x2b0	0x151	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x590c70		0x2a0	0x297	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x590c70	str::trim [Unicode whitespace]	0x2a0	0x297	—	entry	na:std-mono	spec-str	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x590f10		0x2a0	0x297	—	—	unknown	no-evidence	L-none	1	1	0	0	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x5911b0	<core::slice::iter::Iter<T> as core::iter::Iterator>::advance_by	0x60	0x57	—	entry	na:std-mono	std-core	L6-v3-e-ruststd	0	0	0	0	0	1	观测 R_CORE_ITER_VT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x591210	<core::slice::iter::Iter<T> as core::iter::Iterator>::nth	0x70	0x69	—	entry	na:std-mono	std-core	L6-v3-e-ruststd	0	0	0	0	0	1	观测 R_CORE_ITER_VT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
@@ -4618,7 +4619,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x598e40		0x200	0x1f1	—	—	na:other	third-party	L1-location	3	3	0	0	3	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-1.4.1/src/client/dispatch.rs
 0x599040		0x170	0x166	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-1.4.1/src/client/dispatch.rs
 0x5991b0	<&rustls::webpki::WebPkiServerVerifier as core::fmt::Debug>::fmt [field+0x10]	0x10	0xd	—	entry	na:other	third-party	L6-v2-e2	0	0	0	0	0	1	观测 E2 uniq；见 fixtures/v2_task_e2_short.tsv 与 tools/v2_task_e2_short.py
-0x5991c0		0x50	0x21	—	—	na:other	prop:third	L4-prop	5	5	0	0	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x5991c0	alloc::sync::Weak drop [232 B allocation]	0x50	0x21	—	entry	na:std-mono	spec-drop	L6-m6-b	5	5	0	0	5	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x599210	<reqwest::async_impl::decoder::Decoder as http_body::Body>::poll_frame	0x1a0	0x179	—	entry	na:other	dep:reqwest	L6-v3-e-net	0	0	1	1	0	1	观测 http_reqwest_hyper_net；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x5993b0		0x150	0x14b	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.6.1/src/buf/take.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-body-util-0.1.2/src/util.rs
 0x599500	tower_or_hyper_or_reqwest::trait_object_vt_+24	0xa0	0x9f	—	entry	na:other	http-reqwest-hyper	L6-v3-e-ruststd	0	0	0	0	0	1	观测 R_NET_TRAIT_OBJ_VT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
@@ -4646,7 +4647,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x59afe0		0xc0	0xb6	—	—	unknown	no-evidence	L-none	0	0	0	0	0	2	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x59b0a0	<&http::status::StatusCode as core::fmt::Debug>::fmt	0x10	0x9	—	entry	na:other	third-party	L6-v2-e2	0	0	0	0	0	1	观测 E2 uniq；见 fixtures/v2_task_e2_short.tsv 与 tools/v2_task_e2_short.py
 0x59b0b0	<&http::status::StatusCode as core::fmt::Display>::fmt	0x10	0x9	—	entry	na:other	third-party	L6-v2-e2	0	0	0	0	0	0	观测 E2 uniq；见 fixtures/v2_task_e2_short.tsv 与 tools/v2_task_e2_short.py
-0x59b0c0		0x30	0x23	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x59b0c0	tagged byte buffer drop	0x30	0x23	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x59b0f0		0x2c0	0x2bd	—	—	na:other	prop:third	L4-prop	4	3	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x59b3b0		0x70	0x67	—	—	na:other	prop:third	L4-prop	3	2	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x59b420	core::ptr::drop_in_place::<alloc::boxed::Box<dyn_T>_or_container>	0x60	0x5a	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	2	1	0	0	2	0	观测 R_DROP_BOX_DYN_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
@@ -4664,11 +4665,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x59bb25	mid-insn(0x59bb20..0x59bb38, +2@0x59bb23)	0x1b	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x59bb20..0x59bb38 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x59bb40		0x40	0x3b	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	4	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x59bb80		0xc0	0xb9	—	—	na:other	prop:third	L4-prop	11	4	0	0	11	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x59bc40		0x60	0x5a	—	—	na:other	prop:third	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x59bc40	dynamic payload drop [by-value]	0x60	0x5a	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x59bca0	core::ptr::drop_in_place<rustls::quic::Quic>	0x210	0x208	—	entry	na:other	drop-glue	L6-v3-e-other	1	1	0	0	1	0	观测 rustls；见 fixtures/v3_task_e_other.tsv 与 tools/v3_task_e_other.py
 0x59beb0	core::ptr::drop_in_place<rustls::error::Error>	0x81	0x160	—	entry	na:other	drop-glue	L6-v2-c23	14	4	0	0	14	0	观测 C3 0x59ce80,0x59dae0(rustls/reqwest)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x59bf31	mid-insn(0x59beb0..0x59c010, +4@0x59bf2d)	0xdf	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x59beb0..0x59c010 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x59c010		0xb0	0xac	—	—	na:other	prop:third	L4-prop	3	2	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x59c010	core::ptr::drop_in_place::<std::io::Error> [by-value]	0xb0	0xac	—	entry	na:other	drop-glue	L6-m6-b	3	2	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x59c0c0		0x140	0x136	—	—	na:other	prop:third	L4-prop	6	3	0	0	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x59c200	core::ptr::drop_in_place::<bytes::bytes::Bytes_or_container>	0xb0	0xa2	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_BYTES_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x59c2b0	core::ptr::drop_in_place<rustls::common_state::CommonState>	0xe6	0x4a9	—	entry	na:other	drop-glue	L6-v2-c23	3	1	0	0	3	0	观测 C3 0x59dae0(tokio-rustls/rustls)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
@@ -6633,7 +6634,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x670d60		0x1e0	0x1b8	—	—	na:std-mono	std:	L1-location	0	0	0	0	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x670f40	core::ptr::drop_glue::<std::sync::poison::PoisonError<std::sync::poison::mutex::MutexGuard<...>	0x50	0x41	—	entry	na:std-mono	spec-std	L6-v3-e-net	2	1	0	0	2	1	观测 std_mono；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x670f90	core::ptr::drop_in_place::<T>	0x60	0x56	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x670ff0		0xb0	0xac	—	—	na:std-mono	prop:std	L4-prop	10	5	0	0	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x670ff0	core::ptr::drop_in_place::<std::io::Error> [by-value]	0xb0	0xac	—	entry	na:other	drop-glue	L6-m6-b	10	5	0	0	10	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x6710a0		0xd0	0xba	—	—	unknown	no-evidence	L-none	4	1	0	0	4	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x671170		0x50	0x41	—	—	unknown	no-evidence	L-none	2	1	0	0	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6711c0	<&http::uri::InvalidUri as core::fmt::Display/Debug>::fmt	0x10	0x9	—	entry	na:other	third-party	L6-v2-e2	0	0	0	0	0	0	观测 E2 uniq；见 fixtures/v2_task_e2_short.tsv 与 tools/v2_task_e2_short.py
@@ -6718,7 +6719,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6785a0		0x1e0	0x1d7	—	—	unknown	no-evidence	L-none	4	2	0	0	4	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x678780		0x70	0x66	—	—	na:other	prop:third	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x6787f0	http::header::map::hash_elem_using::<&http::header::name::HeaderName>	0x2c0	0x2bd	—	entry	na:other	third-party	L6-unknown-b-weak	1	1	0	0	1	0	观测 1 fn: 0x675120[http-1.1.0/src/header/map.rs]；见 fixtures/unknown_b_weak.tsv 与 tools/unknown_b_weak.py
-0x678ab0		0x2c0	0x2bd	—	—	na:other	prop:third	L4-prop	11	11	0	0	11	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x678ab0	http::header::map::hash_elem_using::<http::header::name::HeaderName>	0x2c0	0x2bd	—	entry	na:other	third-party	L6-m6-b	11	11	0	0	11	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_http_headers.py
 0x678d70		0x2c0	0x2b2	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
 0x679030		0x220	0x213	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x679250		0x200	0x1f1	—	—	na:other	third-party	L1-location	2	1	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
@@ -6740,7 +6741,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x67ba7a	mid-insn(0x67ba70..0x67ba88, +2@0x67ba78)	0x16	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x67ba70..0x67ba88 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x67ba90		0xd0	0xb6	—	—	unknown	no-evidence	L-none	1	1	0	0	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x67bb60	mid-insn(0x67bb50..0x67bb8d, +3@0x67bb5d)	0x30	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x67bb50..0x67bb8d (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x67bb90		0x140	0x136	—	—	na:other	prop:third	L4-prop	4	3	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x67bb90	hashbrown::raw::RawTable drop [stride 32]	0x140	0x136	—	entry	na:std-mono	hashbrown	L6-m6-b	4	3	0	0	4	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x67bcd0	<hashbrown::raw::RawTable<_>>::reserve_rehash [http/hyper]	0x63a	0x665	—	entry	na:std-mono	spec-hash	L6-v2-c23	0	0	1	1	0	1	观测 C2 got@0x9bdc20<-0x686730<-http/map.rs:3047,hyper/encode.rs:180；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x67c30a	mid-insn(0x67bcd0..0x67c335, +2@0x67c308)	0x36	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x67bcd0..0x67c335 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x67c340	<u64/usize as core::fmt::Debug>::fmt	0x30	0x23	—	entry	na:std-mono	std-fmt	L6-v3-e-ruststd	0	0	0	0	0	0	观测 R_STD_FMT_INT_DEBUG；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
@@ -6753,7 +6754,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x67d150		0x330	0x32b	—	—	na:other	third-party	L1-location	2	2	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
 0x67d480		0xc0	0xbe	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/map.rs
 0x67d540		0x210	0x209	—	—	na:std-mono	std:	L1-location	2	1	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x67d750		0x190	0x189	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x67d750	Vec collection [str pattern iterator]	0x190	0x189	—	entry	na:std-mono	spec-vec	L6-m6-b	1	1	0	0	1	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x67d8e0		0x300	0x2fa	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x67dbe0	<&[T] as core::fmt::Debug>::fmt	0x90	0x83	—	entry	na:std-mono	std-fmt	L6-v3-e-ruststd	0	0	0	0	0	1	观测 R_STD_FMT_DEBUG_LIST；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x67dc70	core::ptr::drop_in_place<alloc::vec::Vec<http::header::map::ExtraValue<bytes::bytes::Bytes>>>	0xf	0xcc	—	entry	na:other	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C2 0x67e1f0(CGU-clone 65/65 insns == 0x6731a0)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
@@ -6777,7 +6778,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x67e854	mid-insn(0x67e840..0x67e89a, +1@0x67e853)	0x4c	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x67e840..0x67e89a (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x67e8a0	core::ptr::drop_in_place<core::result::Result<hyper::upgrade::Upgraded, hyper::error::Error>>	0x40	0x113	—	entry	na:other	drop-glue	L6-v2-c23	5	4	0	0	5	0	观测 C3 0x67e560,0x67f0d0(tokio/oneshot.rs),0x680230,0x6833a0；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x67e8e0	mid-insn(0x67e8a0..0x67e9b3, +1@0x67e8df)	0xe0	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x67e8a0..0x67e9b3 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x67e9c0		0x2a0	0x297	—	—	na:other	prop:third	L4-prop	5	5	0	0	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x67e9c0	str::trim [Unicode whitespace]	0x2a0	0x297	—	entry	na:std-mono	spec-str	L6-m6-b	5	5	0	0	5	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x67ec60	hyper::proto::h1::role::conn_reset_drop	0x60	0x5d	—	entry	na:other	http-reqwest-hyper	L6-v3-e-ruststd	0	0	9	5	0	1	观测 R_HYPER_H1_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x67ecc0	<hyper::proto::h1::conn<...>	0x120	0x116	—	entry	na:other	dep:reqwest	L6-v3-e-net	0	0	3	2	0	1	观测 http_reqwest_hyper_net；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x67ede0		0xd0	0xd0	—	—	unknown	no-evidence	L-none	0	0	1	1	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -6792,8 +6793,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x67f690		0x70	0x64	—	—	unknown	no-evidence	L-none	0	0	6	3	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x67f700		0x70	0x64	—	—	unknown	no-evidence	L-none	0	0	2	1	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x67f770	alloc::raw_vec::RawVecInner::grow_amortized	0x70	0x64	—	entry	na:std-mono	std-alloc	L6-v3-e-ruststd	0	0	1	1	0	1	观测 R_ALLOC_RAWVEC_GROW；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x67f7e0		0xb0	0xaf	—	—	na:other	prop:third	L4-prop	7	7	0	0	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x67f890		0x90	0x8e	—	—	na:other	prop:third	L4-prop	28	9	0	0	28	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x67f7e0	RawVecInner::finish_grow	0xb0	0xaf	—	entry	na:std-mono	spec-vec	L6-m6-b	7	7	0	0	7	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
+0x67f890	RawVecInner::reserve::do_reserve_and_handle	0x90	0x8e	—	entry	na:std-mono	spec-vec	L6-m6-b	28	9	0	0	28	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x67f920	<hyper::proto::h1::io::ReadStrategy>::record	0x70	0x6e	—	entry	na:other	dep:reqwest	L6-v3-e-net	0	0	1	1	0	1	观测 http_reqwest_hyper_net；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x67f990		0x70	0x6d	—	—	na:std-mono	std:	L1-location	0	0	4	4	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x67fa00		0x1e0	0x1d7	—	—	unknown	no-evidence	L-none	2	1	0	0	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -7368,14 +7369,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6a7640		0xc0	0xc0	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6a7700		0x1d0	0x1cd	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x6a78d0		0x150	0x145	—	—	unknown	no-evidence	L-none	1	1	0	0	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6a7a20		0x190	0x189	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6a7a20	Vec collection [str pattern iterator]	0x190	0x189	—	entry	na:std-mono	spec-vec	L6-m6-b	1	1	0	0	1	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x6a7bb0	<&u8 as core::fmt::Debug>::fmt	0x26	0x26	—	entry	na:std-mono	std-fmt	L6-v3-e-ruststd	0	0	0	0	0	1	观测 R_STD_FMT_INT_DEBUG；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6a7bd6		0x3a	0x33	—	—	unknown	no-evidence	L-none	0	0	1	1	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6a7c10	<alloc::vec::drain::Drain<T> as core::ops::drop::Drop>::drop	0x60	0x55	—	entry	na:std-mono	std-alloc	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_ALLOC_DRAIN_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6a7c70		0x200	0x1f4	—	—	na:std-mono	std:	L1-location	2	1	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6a7e70		0x70	0x64	—	—	unknown	no-evidence	L-none	0	0	1	1	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6a7ee0	alloc::raw_vec::RawVecInner::finish_grow	0xb0	0xaf	—	entry	na:std-mono	std-alloc	L6-v3-e-ruststd	2	2	0	0	2	0	观测 R_ALLOC_RAWVEC_GROW；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x6a7f90		0x90	0x8e	—	—	na:other	prop:third	L4-prop	72	26	0	0	72	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6a7f90	RawVecInner::reserve::do_reserve_and_handle	0x90	0x8e	—	entry	na:std-mono	spec-vec	L6-m6-b	72	26	0	0	72	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x6a8020	<alloc::vec::splice::Splice<I> as core::ops::drop::Drop>::drop	0x3f0	0x3ee	—	entry	na:std-mono	std-alloc	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_ALLOC_SPLICE_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6a8410	core::slice::sort::stable::driftsort_main<(u8, char), <[(u8, char)]>::sort_by_key<u8, unicode_normalization::decompose::Decompositions<core::str::iter::Chars>::sort_pending::{closure#0}>::{closure#0}, alloc::vec::Vec<(u8, char)>>	0x130	0x127	—	entry	na:std-mono	spec-sort	L6-v3-e-other	0	0	2	2	0	1	观测 core_slice_sort；见 fixtures/v3_task_e_other.tsv 与 tools/v3_task_e_other.py
 0x6a8540	core::slice::sort::stable::driftsort_main<(u8, char), <[(u8, char)]>::sort_by_key<u8, unicode_normalization::decompose::Decompositions<idna::uts46::Mapper>::sort_pending::{closure#0}>::{closure#0}, alloc::vec::Vec<(u8, char)>>	0x130	0x127	—	entry	na:std-mono	spec-sort	L6-v3-e-other	0	0	2	2	0	1	观测 core_slice_sort；见 fixtures/v3_task_e_other.tsv 与 tools/v3_task_e_other.py
@@ -7391,7 +7392,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6aa7c0		0x580	0x57f	—	—	na:std-mono	std:	L1-location	0	0	4	1	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6aad40	core::slice::sort::shared::smallsort::small_sort_general::<T, F>	0x2f0	0x2e4	—	entry	na:std-mono	slice-sort	L6-v3-e-ruststd	2	1	0	0	2	0	观测 R_SLICE_SORT_QSORT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6ab030	core::slice::sort::shared::smallsort::small_sort_general::<T, F>	0x380	0x375	—	entry	na:std-mono	slice-sort	L6-v3-e-ruststd	2	1	0	0	2	0	观测 R_SLICE_SORT_QSORT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x6ab3b0		0x80	0x74	—	—	na:other	prop:third	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6ab3b0	core::slice::sort::shared::smallsort::insertion_sort_shift_left [8 B stride, u8 key]	0x80	0x74	—	entry	na:std-mono	spec-sort	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x6ab430		0x80	0x76	—	—	unknown	no-evidence	L-none	1	1	0	0	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6ab4b0		0x3b0	0x3a7	—	—	na:std-mono	prop:std	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x6ab860	core::slice::sort::stable::quicksort::quicksort::<T, F>	0x4a0	0x49d	—	entry	na:std-mono	slice-sort	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_SLICE_SORT_QSORT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
@@ -7478,7 +7479,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6b3ff0		0x1d0	0x1c6	—	—	na:std-mono	std:	L1-location	2	2	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6b41c0		0x230	0x206	—	—	na:std-mono	std:	L1-location	2	1	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6b43f0	<core::str::iter::SplitInternal<char>>::next_back	0x90	0x90	—	entry	na:std-mono	spec-std	L6-v3-e-net	1	1	0	0	1	0	观测 std_mono；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
-0x6b4480		0x120	0x120	—	—	unknown	no-evidence	L-none	0	0	0	0	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x6b4480	<[u8]>::eq_ignore_ascii_case_chunks::<16>	0x120	0x120	—	entry	na:std-mono	spec-str	L6-m6-extra	0	0	0	0	0	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x6b45a0		0x1f0	0x1ee	—	—	na:other	third-party	L1-location	0	0	8	7	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/uri/authority.rs
 0x6b4790		0x170	0x16b	—	—	unknown	no-evidence	L-none	0	0	1	1	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6b4900		0x1a0	0x19b	—	—	na:other	third-party	L1-location	0	0	2	2	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/uri/authority.rs
@@ -7510,7 +7511,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6b83b6		0x5a	—	—	—	na:other	third-party	L1-location	0	0	0	0	0	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/header/value.rs
 0x6b8410	http_reqwest_hyper_net (exact_slice:InvalidHeaderValue@0x24b6c7(len=18))	0x50	0x2c	—	entry	na:other	third-party	L6-v2-g13	0	0	0	0	0	3	观测 G1 http_reqwest_hyper_net；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
 0x6b8460		0x2a0	0x22f	—	—	na:other	third-party	L1-location	0	0	2	2	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.6.1/src/bytes.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/uri/scheme.rs
-0x6b8700		0x120	0x120	—	—	unknown	no-evidence	L-none	0	0	0	0	0	0	无 Location、无结构证据、无可判串 ⇒ 判不了
+0x6b8700	<[u8]>::eq_ignore_ascii_case_chunks::<16>	0x120	0x120	—	entry	na:std-mono	spec-str	L6-m6-extra	0	0	0	0	0	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x6b8820		0x2e0	0x20d	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/uri/scheme.rs
 0x6b8b00		0xd0	0xcb	—	—	na:other	third-party	L1-location	0	0	10	8	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/http-1.1.0/src/uri/scheme.rs
 0x6b8bd0		0x50	0x4c	—	—	na:other	third-party	L1-location	0	0	9	9	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bytes-1.6.1/src/lib.rs
@@ -7737,22 +7738,22 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6d11d0		0x30	0x25	—	—	unknown	no-evidence	L-none	0	0	0	0	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6d1200		0xc0	0xb8	—	—	na:std-mono	std:	L1-location	0	0	0	0	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6d12c0		0x80	0x7e	—	—	na:std-mono	std:	L1-location	0	0	0	0	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x6d1340		0x1a0	0x196	—	—	na:std-mono	prop:std	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x6d1340	<chunked_transfer::encoder::Encoder<tiny_http::util::sequential::SequentialWriter<std::io::buffered::bufwriter::BufWriter<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>> as std::io::Write>::write_all	0x1a0	0x196	—	entry	na:std-mono	spec-io	L6-m6-b	1	1	0	0	1	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_io.py
 0x6d14e0		0x1b0	0x1a6	—	—	na:std-mono	prop:std	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
-0x6d1690		0xb0	0xa4	—	—	na:std-mono	prop:std	L4-prop	13	10	0	0	13	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x6d1690	core::ptr::drop_glue::<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>	0xb0	0xa4	—	entry	na:other	drop-glue	L6-m6-b	13	10	0	0	13	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_io.py
 0x6d1740		0xe0	0xd1	—	—	na:std-mono	std:	L1-location	2	2	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6d1820	core::ptr::drop_in_place::<tiny_http_or_std_io_TcpStream_container>	0x90	0x81	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_FD_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x6d18b0		0xb0	0xac	—	—	na:std-mono	prop:std	L4-prop	7	6	0	0	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x6d18b0	core::ptr::drop_in_place::<std::io::Error> [by-value]	0xb0	0xac	—	entry	na:other	drop-glue	L6-m6-b	7	6	0	0	7	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x6d1960	core::slice::sort::shared::smallsort::insertion_sort_shift_left::<[u8; 24]>	0xb0	0xa1	—	entry	na:std-mono	slice-sort	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_SLICE_SORT_INSERTION；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6d1a10	core::slice::sort::stable::quicksort::quicksort::<T, F>	0x540	0x53c	—	entry	na:std-mono	slice-sort	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_SLICE_SORT_QSORT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6d1f50	core::slice::sort::stable::drift::sort::<T, F>	0x140	0x138	—	entry	na:std-mono	slice-sort	L6-v3-e-ruststd	0	0	1	1	0	1	观测 R_SLICE_SORT_ENTRY；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6d2090		0x1b0	0x1ac	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6d2240		0x40	0x40	—	—	na:other	prop:third	L4-prop	2	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x6d2280		0x120	0x118	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x6d23a0		0xb0	0xa6	—	—	na:std-mono	prop:std	L4-prop	0	0	0	0	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
-0x6d2450		0xf0	0xea	—	—	na:std-mono	prop:std	L4-prop	0	0	0	0	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
-0x6d2540		0xc0	0xb6	—	—	na:std-mono	prop:std	L4-prop	9	5	0	0	9	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
-0x6d2600		0x60	0x58	—	—	na:std-mono	prop:std	L4-prop	0	0	0	0	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x6d23a0	<tiny_http::util::fused_reader::FusedReader<chunked_transfer::decoder::Decoder<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>> as std::io::Read>::read_vectored	0xb0	0xa6	—	entry	na:other	third-party	L6-m6-b	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_io.py
+0x6d2450	<tiny_http::util::fused_reader::FusedReader<tiny_http::util::equal_reader::EqualReader<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>> as std::io::Read>::read_vectored	0xf0	0xea	—	entry	na:other	third-party	L6-m6-b	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_io.py
+0x6d2540	<tiny_http::util::fused_reader::FusedReader<tiny_http::util::equal_reader::EqualReader<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>> as std::io::Read>::read	0xc0	0xb6	—	entry	na:other	third-party	L6-m6-b	9	5	0	0	9	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_io.py
+0x6d2600	<tiny_http::util::fused_reader::FusedReader<chunked_transfer::decoder::Decoder<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>> as std::io::Read>::read	0x60	0x58	—	entry	na:other	third-party	L6-m6-b	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_io.py
 0x6d2660	<tiny_http::util::equal_reader::EqualReader<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>> as core::ops::drop::Drop>::drop	0x140	0x132	—	entry	na:other	dep:tiny_http	L6-v3-e-net	4	4	0	0	4	0	观测 tiny_http_net；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x6d27a0	<tiny_http::util::equal_reader::EqualReader<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>>::new	0x160	0x15f	—	entry	na:other	dep:tiny_http	L6-v3-e-net	1	1	0	0	1	0	观测 tiny_http_net；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x6d2900		0x180	0x17c	—	—	na:std-mono	std:	L1-location	2	1	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -7781,8 +7782,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6d5180	core::ptr::drop_in_place::<<tiny_http::Server>::from_listener<tiny_http::connection::Listener>::{closure#0}>	0x150	0x7b	—	entry	na:other	third-party	L6-v3-c2	2	1	0	0	7	0	观测 0x680000..0x7fffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x6d52d0	core::ptr::drop_in_place::<tiny_http::util::sequential::SequentialReader<std::io::buffered::bufreader::BufReader<tiny_http::util::refined_tcp_stream::RefinedTcpStream>>>	0x110	0x8c	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	2	0	观测 0x680000..0x7fffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x6d53e0	core::ptr::drop_in_place::<T>	0x60	0x55	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x6d5440		0x50	0x41	—	—	na:other	prop:third	L4-prop	3	2	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x6d5490		0x50	0x41	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6d5440	MutexGuard drop [by-value]	0x50	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	3	2	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
+0x6d5490	MutexGuard drop [by-ref]	0x50	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	2	2	0	0	2	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x6d54e0	core::ptr::drop_glue<...>	0x50	0x41	—	entry	na:std-mono	spec-std	L6-v3-e-net	0	0	0	0	0	1	观测 std_mono；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x6d5530	core::ptr::drop_in_place::<std::io::error::Error>	0xb0	0xaf	—	entry	na:std-mono	spec-drop	L6-v3-c2	8	5	0	0	8	1	观测 0x680000..0x7fffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x6d55e0	core::ptr::drop_in_place::<tiny_http::request::Request>	0x260	0x258	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	1	0	观测 0x680000..0x7fffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
@@ -7806,7 +7807,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6d7130		0xe0	0xd1	—	—	na:std-mono	std:	L1-location	6	1	0	0	6	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x6d7210	core::ptr::drop_in_place::<tiny_http_or_std_io_TcpStream_container>	0x90	0x81	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_FD_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6d72a0		0x70	0x64	—	—	unknown	no-evidence	L-none	2	1	0	0	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
-0x6d7310		0xf0	0xac	—	—	na:other	prop:third	L4-prop	7	2	0	0	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6d7310	core::ptr::drop_in_place::<std::io::Error> [by-value]	0xf0	0xac	—	entry	na:other	drop-glue	L6-m6-b	7	2	0	0	8	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x6d7400	core::ptr::drop_in_place::<tiny_http::request::Request>	0x2f0	0x248	—	entry	na:other	third-party	L6-v3-c2	2	1	0	0	5	0	观测 0x680000..0x7fffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x6d76f0		0x40	0x31	—	—	unknown	no-evidence	L-none	2	1	0	0	2	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6d7730		0x200	0x1f4	—	—	na:std-mono	std:	L1-location	3	1	0	0	3	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -7830,16 +7831,16 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6da740	core::ptr::drop_in_place::<alloc::boxed::Box<dyn_T>_or_container>	0xc0	0xbb	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	2	2	0	0	2	0	观测 R_DROP_BOX_DYN_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6da800		0x160	0x160	—	—	na:std-mono	prop:std	L4-prop	6	3	0	0	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
 0x6da960		0x220	0x216	—	—	na:std-mono	prop:std	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
-0x6dab80		0x2a0	0x297	—	—	na:other	prop:third	L4-prop	6	4	0	0	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6dab80	str::trim [Unicode whitespace]	0x2a0	0x297	—	entry	na:std-mono	spec-str	L6-m6-b	6	4	0	0	6	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x6dae20		0x180	0x17e	—	—	unknown	no-evidence	L-none	1	1	0	0	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6dafa0		0x200	0x1f4	—	—	na:std-mono	std:	L1-location	2	1	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x6db1a0		0x120	0x120	—	—	na:other	prop:third	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6db1a0	<[u8]>::eq_ignore_ascii_case_chunks::<16>	0x120	0x120	—	entry	na:std-mono	spec-str	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x6db2c0	<tiny_http::common::Header as core::str::traits::FromStr>::from_str	0x1c0	0x1b8	—	entry	na:other	dep:tiny_http	L6-v3-e-net	0	0	1	1	0	1	观测 tiny_http_net；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x6db480		0x170	0x16e	—	—	unknown	no-evidence	L-none	0	0	0	0	0	1	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6db5f0	std_fmt_debug_error (exact_slice:PoisonError@0x24c948(len=11))	0x30	0x2c	—	entry	na:std-mono	spec-fmt	L6-v2-g13	0	0	0	0	0	1	观测 G1 std_fmt_debug_error；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
 0x6db620	std_fmt_debug_error (exact_slice:PoisonError@0x24c948(len=11))	0x30	0x2c	—	entry	na:std-mono	spec-fmt	L6-v2-g13	0	0	0	0	0	6	观测 G1 std_fmt_debug_error；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
 0x6db650	tiny_http::common::Header::from_bytes_helper	0x280	0x1c7	—	entry	na:other	tiny-http	L6-v3-e-ruststd	0	0	1	1	1	1	观测 R_TINY_HTTP_HEADER；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x6db8d0		0x330	0x32c	—	—	na:gdext-glue	str-godot	L3-str	0	0	3	3	0	1	引用 Godot 引擎/gdext 字符串（Unavailable For Legal ReasonsInternal Server ErrorNot Im）⇒ gdext 侧产物
+0x6db8d0	tiny_http::common::StatusCode::default_reason_phrase	0x330	0x32c	—	entry	na:other	third-party	L6-m6-extra	0	0	3	3	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
 0x6dbc00	<tiny_http::common::HeaderField>::equiv	0x80	0x71	—	entry	na:other	dep:tiny_http	L6-v3-e-net	0	0	6	1	0	1	观测 tiny_http_net；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x6dbc80		0x160	0x15b	—	—	na:other	prop:third	L4-prop	17	5	0	0	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x6dbde0		0x1b0	0x1a6	—	—	unknown	no-evidence	L-none	1	1	0	0	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
@@ -7864,9 +7865,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6dd860	core::ptr::drop_in_place::<alloc::boxed::Box<dyn_T>_or_container>	0xc0	0xb8	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	6	2	0	0	6	0	观测 R_DROP_BOX_DYN_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x6dd920		0x50	0x41	—	—	unknown	no-evidence	L-none	1	1	0	0	1	0	无 Location、无结构证据、无可判串 ⇒ 判不了
 0x6dd970	core::ptr::drop_in_place::<[tiny_http::util::messages_queue::Control<tiny_http::Message>]>	0xa0	0x91	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	1	0	观测 0x680000..0x7fffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
-0x6dda10		0x70	0x41	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6dda10	MutexGuard drop [by-ref]	0x70	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	2	2	0	0	2	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x6dda80	core::ptr::drop_in_place::<tiny_http::request::Request>	0x270	0x268	—	entry	na:other	third-party	L6-v3-c2	8	3	0	0	8	0	观测 0x680000..0x7fffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
-0x6ddcf0		0x1e0	0xaf	—	—	na:other	prop:third	L4-prop	6	2	0	0	12	3	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x6ddcf0	core::ptr::drop_in_place::<std::io::Error> [by-ref]	0x1e0	0xaf	—	entry	na:other	drop-glue	L6-m6-b	6	2	0	0	12	3	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x6dded0	core::error::Error description	0x10	0xd	—	entry	na:std-mono	spec-error	L6-diagnostic	0	0	0	0	0	2	观测 Error 表槽 0x975dd8, 0x975e50，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6ddee0	core::error::Error cause/source	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	0	0	0	0	2	观测 Error 表槽 0x975dc8, 0x975de0，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
 0x6ddef0	core::error::Error provide	0x10	0x1	—	entry	na:std-mono	spec-error	L6-diagnostic	0	0	0	0	0	2	观测 Error 表槽 0x975de8, 0x975e60，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
@@ -10306,8 +10307,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8160a0	alloc::raw_vec::RawVec::<T(al=8,sz=80)>::grow_one	0x70	0x64	—	entry	na:std-mono	spec-vec	L6-v3-e-clap	0	0	1	1	0	1	观测 std_raw_vec；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
 0x816110	alloc::raw_vec::RawVec::<T(al=4,sz=8)>::grow_one	0x70	0x64	—	entry	na:std-mono	spec-vec	L6-v3-e-clap	0	0	16	6	0	2	观测 std_raw_vec；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
 0x816180	alloc::raw_vec::finish_grow	0xb0	0xaf	—	entry	na:std-mono	spec-vec	L6-v3-e-clap	16	16	0	0	16	0	观测 std_raw_vec；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
-0x816230		0xb0	0xa2	—	—	na:other	prop:third	L4-prop	16	8	0	0	16	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x8162e0		0x90	0x8e	—	—	na:other	prop:third	L4-prop	60	31	0	0	60	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x816230	RawVecInner::try_allocate_in	0xb0	0xa2	—	entry	na:std-mono	spec-vec	L6-m6-b	16	8	0	0	16	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
+0x8162e0	RawVecInner::reserve::do_reserve_and_handle	0x90	0x8e	—	entry	na:std-mono	spec-vec	L6-m6-b	60	31	0	0	60	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x816370		0x4d0	0x498	—	—	na:other	third-party	L1-location	0	0	1	1	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-syntax-0.8.4/src/utf8.rs
 0x816840	core::slice::sort::shared::smallsort::small_sort_fallback::<T, F>	0x100	0xf2	—	entry	na:std-mono	slice-sort	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_SLICE_SORT_SMALL；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x816940		0xf0	0xe8	—	—	na:std-mono	struct:sortmono	L2-struct	1	1	0	0	1	0	std 单态化特征 A：自递归 3/步长 0x150/比较器 0+0/搬运 0/cmov 4/尺寸成对 True（0xf0 字节）
@@ -10345,9 +10346,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x81b6b0	core::ptr::drop_in_place::<T>	0x100	0xff	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	3	1	0	0	3	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x81b7b0	core::ptr::drop_in_place::<T>	0x140	0x13e	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	2	1	0	0	2	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x81b8f0	core::ptr::drop_in_place::<T>	0x2c0	0xff	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	3	1	0	0	4	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x81bbb0		0xc0	0xc0	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x81bbb0	std::io::Error::kind	0xc0	0xc0	—	entry	na:std-mono	spec-io	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x81bc70	<u32 as core::fmt::Debug>::fmt	0xb0	0x23	—	entry	na:std-mono	spec-fmt	L6-v3-c2	0	0	0	0	2	1	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
-0x81bd20		0x130	0xac	—	—	na:other	prop:third	L4-prop	2	2	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x81bd20	core::ptr::drop_in_place::<std::io::Error> [by-value]	0x130	0xac	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x81be50		0x180	0xff	—	—	na:other	prop:third	L4-prop	7	2	0	0	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x81bfd0		0x100	0xff	—	—	na:other	prop:third	L4-prop	7	2	0	0	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x81c0d0		0x14e0	0x14de	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/neli-0.6.4/src/nl.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/neli-0.6.4/src/socket.rs
@@ -10526,7 +10527,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x82fe80		0x70	0x64	—	—	na:other	region:third	L5-region	0	0	26	17	0	1	布局局部性推断：region 0x820000 内硬证据 20 条里 20 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x82fef0		0x70	0x64	—	—	na:other	region:third	L5-region	0	0	3	3	0	2	布局局部性推断：region 0x820000 内硬证据 20 条里 20 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x82ff60		0xb0	0xaf	—	—	na:other	region:third	L5-region	3	3	0	0	3	0	布局局部性推断：region 0x820000 内硬证据 20 条里 20 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x830010		0x90	0x8e	—	—	na:other	prop:third	L4-prop	26	12	0	0	26	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x830010	RawVecInner::reserve::do_reserve_and_handle	0x90	0x8e	—	entry	na:std-mono	spec-vec	L6-m6-b	26	12	0	0	26	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x8300a0	log::__private_api::enabled	0x50	0x49	—	entry	na:other	dep:tracing	L6-v3-e-net	0	0	4	4	0	1	观测 tracing_log_diag；见 fixtures/v3_task_e_net.tsv 与 tools/v3_task_e_net.py
 0x8300f0		0xb0	0xad	—	—	na:other	third-party	L1-location	0	0	286	42	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/log-0.4.22/src/__private_api.rs
 0x8301a0	log-0.4.22 empty drop/noop stub	0x10	0x1	—	entry	na:other	dep:log	L6-v2-e13	0	0	0	0	0	1	观测 E1 RBG-04；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
@@ -10594,7 +10595,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x83e840		0x500	0x495	—	—	na:std-mono	struct:sortmono	L2-struct	22	11	0	0	23	0	std 单态化特征 A：自递归 2/步长 0x2c8,0x2c8/比较器 0+0/搬运 0/cmov 0/尺寸成对 True（0x500 字节）
 0x83ed40	core::ptr::drop_in_place::<clap_builder::error::context::ContextValue>	0x3d0	0xf3	—	entry	na:other	third-party	L6-v3-c2	6	3	0	0	26	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x83f110	core::ptr::drop_in_place::<clap_builder::parser::matches::matched_arg::MatchedArg>	0x300	0x1b0	—	entry	na:other	third-party	L6-v3-c2	6	3	0	0	12	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
-0x83f410		0x100	0x100	—	—	na:other	prop:third	L4-prop	10	5	0	0	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x83f410	Vec element drop [stride 32, Arc at +0]	0x100	0x100	—	entry	na:other	drop-glue	L6-m6-b	10	5	0	0	10	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x83f510	core::ptr::drop_in_place<alloc::vec::Vec<clap_builder::builder::arg_group::ArgGroup|_>> [clap_builder]	0x96	0xbc	—	entry	na:other	drop-glue	L6-v2-c23	3	3	0	0	3	0	观测 C3 0x83e840,0x83fe50,0x840760<-clap_builder/parser.rs,ext.rs；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x83f5a6	mid-insn(0x83f510..0x83f5cc, +3@0x83f5a3)	0x2a	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x83f510..0x83f5cc (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x83f5d0	core::ptr::drop_in_place::<alloc::vec::Vec<clap_builder::builder::ext::BoxedExtension>>	0x24	0x5c	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	1	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
@@ -10639,11 +10640,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x84febd	mid-FDE(0x84fe80..0x84ff2b, mid-insn)	0x66	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-edge	0	0	0	0	0	0	观测 parent=0x84fe80..0x84ff2b (mid-insn)；见 fixtures/unknown_c_edge.tsv 与 tools/unknown_c_edge.py
 0x84ff23	mid-FDE(0x84fe80..0x84ff2b, internal-branch)	0xd	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-edge	0	0	0	0	0	0	观测 parent=0x84fe80..0x84ff2b (internal-branch)；见 fixtures/unknown_c_edge.tsv 与 tools/unknown_c_edge.py
 0x84ff30	core::ptr::drop_in_place::<alloc::vec::Vec<T(stride=40)>>	0x90	0x86	—	entry	na:std-mono	drop-glue	L6-v3-e-clap	3	1	0	0	3	0	观测 std_drop_glue；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
-0x84ffc0		0x90	0x82	—	—	na:other	prop:third	L4-prop	12	2	0	0	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x84ffc0	Vec element drop [stride 24, inner unit 1]	0x90	0x82	—	entry	na:other	drop-glue	L6-m6-b	12	2	0	0	12	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x850050	core::ptr::drop_in_place::<clap_builder::parser::arg_matcher::ArgMatcher>	0xb0	0xa6	—	entry	na:other	third-party	L6-v3-c2	3	1	0	0	3	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x850100	core::ptr::drop_in_place<clap_builder::builder::value_parser::ValueParser>	0x2b	0x61	—	entry	na:other	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C2 0x845760(clap_builder/parser.rs:255,mkeymap.rs:108)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x85012b	mid-insn(0x850100..0x850161, +3@0x850128)	0x45	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x850100..0x850161 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x850170		0x90	0x82	—	—	na:other	prop:third	L4-prop	4	2	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x850170	Vec element drop [stride 24, inner unit 1]	0x90	0x82	—	entry	na:other	drop-glue	L6-m6-b	4	2	0	0	4	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x850200	core::ptr::drop_in_place<alloc::vec::Vec<clap_builder::builder::arg::Arg>>	0x48	0xc5	—	entry	na:other	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C3 0x84bed0(clap_builder/parser.rs:642,ext.rs:104)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x850248	mid-insn(0x850200..0x8502c5, +6@0x850242)	0x88	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x850200..0x8502c5 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x8502d0	core::ptr::drop_in_place::<clap_builder::parser::matches::arg_matches::ArgMatches>	0x170	0x149	—	entry	na:other	third-party	L6-v3-c2	3	3	0	0	4	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
@@ -10698,8 +10699,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x858810	alloc::raw_vec::RawVec::<T(al=1,sz=1)>::grow_one	0x70	0x64	—	entry	na:std-mono	spec-vec	L6-v3-e-clap	0	0	3	3	0	1	观测 std_raw_vec；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
 0x858880	alloc::raw_vec::RawVec::<T(al=8,sz=712)>::grow_one	0x70	0x64	—	entry	na:std-mono	spec-vec	L6-v3-e-clap	0	0	3	2	0	1	观测 std_raw_vec；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
 0x8588f0	alloc::raw_vec::finish_grow	0xb0	0xaf	—	entry	na:std-mono	spec-vec	L6-v3-e-clap	11	11	0	0	11	0	观测 std_raw_vec；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
-0x8589a0		0xb0	0xa2	—	—	na:other	prop:third	L4-prop	17	3	0	0	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x858a50		0x90	0x8e	—	—	na:other	prop:third	L4-prop	191	93	0	0	191	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x8589a0	RawVecInner::try_allocate_in	0xb0	0xa2	—	entry	na:std-mono	spec-vec	L6-m6-b	17	3	0	0	17	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
+0x858a50	RawVecInner::reserve::do_reserve_and_handle	0x90	0x8e	—	entry	na:std-mono	spec-vec	L6-m6-b	191	93	0	0	191	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x858ae0		0xa0	0x58	—	—	na:gdext-glue	str-godot	L3-str	0	0	0	0	2	1	引用 Godot 引擎/gdext 字符串（AnyValueVector3iNodePathERR_SKIPget_dataNotFound）⇒ gdext 侧产物
 0x858b80	clap_builder::util::any_value tail-jmp thunk	0x10	0x6	—	entry	na:other	dep:clap_builder	L6-v2-e13	0	0	0	0	0	1	观测 E1 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
 0x858b90		0x240	0x23a	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/error.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/matches/arg_matches.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
@@ -10787,7 +10788,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x861cf0		0x50	0x44	—	—	na:other	prop:third	L4-prop	12	10	0	0	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x861d40	<std::sync::reentrant_lock::ReentrantLockGuard<T> as core::ops::drop::Drop>::drop	0x30	0x24	—	entry	na:std-mono	std-sync	L6-v3-e-ruststd	2	2	0	0	2	4	观测 R_STD_REENTRANT_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x861d70		0x1a0	0x199	—	—	na:other	prop:third	L4-prop	17	17	0	0	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x861f10		0xb0	0x82	—	—	na:other	prop:third	L4-prop	5	5	0	0	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x861f10	Vec element drop [stride 24, inner unit 1]	0xb0	0x82	—	entry	na:other	drop-glue	L6-m6-b	5	5	0	0	5	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x861fc0	core::ptr::drop_in_place::<clap_builder::parser::arg_matcher::ArgMatcher>	0x110	0x102	—	entry	na:other	third-party	L6-v3-c2	2	1	0	0	2	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x8620d0	core::ptr::drop_in_place::<clap_builder::parser::matches::arg_matches::SubCommand>	0xa0	0x95	—	entry	na:other	third-party	L6-v3-c2	5	4	0	0	5	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x862170	clap_builder-4.5.11 tail-jump thunk -> 0x528070	0x20	0x1e	—	entry	na:other	dep:clap_builder	L6-v2-e13	1	1	0	0	1	0	观测 E3 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
@@ -10806,7 +10807,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x862990		0x210	0x20f	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x862ba0		0xb0	0xaf	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x862c50	clap_builder::internal_helper	0xd0	0xc3	—	entry	na:other	clap-anstream	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_CLAP_CORE_HELPER；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x862d20		0x190	0x183	—	—	na:std-mono	prop:std	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 std；**这是推断，不是观测**
+0x862d20	<clap_builder::builder::arg::Arg>::name_no_brackets	0x190	0x183	—	entry	na:other	third-party	L6-m6-b	1	1	0	0	1	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_io.py
 0x862eb0		0xe20	0xe16	—	—	na:other	third-party	L1-location	2	2	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/builder/arg.rs
 0x863cd0	clap_builder::internal_helper	0x310	0x30c	—	entry	na:other	clap-anstream	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_CLAP_CORE_HELPER；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x863fe0		0x310	0x309	—	—	na:other	prop:third	L4-prop	5	3	0	0	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -10900,7 +10901,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x875110	core::slice::sort::shared::smallsort::small_sort_general_with_scratch<_> [clap_builder/help_template.rs]	0x125	0x6ee	—	entry	na:other	third-party	L6-v2-c23	2	1	0	0	2	0	观测 C2 0x86cc60(clap_builder/help_template.rs:696,720)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x875235	mid-FDE(0x875110..0x8757fe, fallthrough)	0x260	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-edge	0	0	0	0	0	0	观测 parent=0x875110..0x8757fe (fallthrough)；见 fixtures/unknown_c_edge.tsv 与 tools/unknown_c_edge.py
 0x875495	mid-FDE(0x875110..0x8757fe, internal-branch)	0x36b	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-edge	0	0	0	0	0	0	观测 parent=0x875110..0x8757fe (internal-branch)；见 fixtures/unknown_c_edge.tsv 与 tools/unknown_c_edge.py
-0x875800		0x70	0x6a	—	—	na:other	prop:third	L4-prop	3	1	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x875800	Vec<u8>::extend_from_slice	0x70	0x6a	—	entry	na:std-mono	spec-vec	L6-m6-b	3	1	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x875870		0x1b0	0x1a8	—	—	na:other	prop:third	L4-prop	6	4	0	0	6	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x875a20	<&clap_builder::builder::styled_str::StyledStr as core::fmt::Display>::fmt	0x80	0x77	—	entry	na:other	dep:clap	L6-v3-e-clap	0	0	0	0	0	0	观测 clap_builder；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
 0x875aa0	<std::io::Write::write_fmt::Adapter<W> as core::fmt::Write>::write_char	0xe0	0xd1	—	entry	na:std-mono	std-io	L6-v3-e-ruststd	0	0	0	0	0	1	观测 R_STD_IO_ADAPTER_FMT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
@@ -10926,15 +10927,15 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x87acb0	alloc::vec::Vec::<clap_builder::Arg>::push	0x60	0x5c	—	entry	na:std-mono	std-alloc	L6-v3-e-ruststd	0	0	1	1	0	1	观测 R_ALLOC_VEC_PUSH；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x87ad10		0x320	0x31a	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x87b030	<&&dyn core::fmt::Display as core::fmt::Display>::fmt [clap vtable+0x20]	0x10	0x10	—	entry	na:std-mono	spec-fmt	L6-v2-e2	0	0	0	0	0	0	观测 E2 dup_10；见 fixtures/v2_task_e2_short.tsv 与 tools/v2_task_e2_short.py
-0x87b040		0x90	0x82	—	—	na:other	prop:third	L4-prop	5	2	0	0	5	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x87b0d0		0x90	0x87	—	—	na:other	prop:third	L4-prop	3	2	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x87b040	Vec element drop [stride 24, inner unit 1]	0x90	0x82	—	entry	na:other	drop-glue	L6-m6-b	5	2	0	0	5	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
+0x87b0d0	Vec element drop [stride 24, inner unit 1]	0x90	0x87	—	entry	na:other	drop-glue	L6-m6-b	3	2	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x87b160		0x120	0x114	—	—	na:other	prop:third	L4-prop	4	2	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x87b280	core::ptr::drop_in_place::<clap_builder::mkeymap::MKeyMap>	0x1d3	0x112	—	entry	na:other	third-party	L6-v3-c2	2	2	0	0	7	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x87b453	mid-insn(0x87b3a0..0x87b94f, +5@0x87b44e)	0x4fd	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x87b3a0..0x87b94f (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x87b950	core::ptr::drop_in_place::<clap_builder::builder::ext::Extensions>	0x80	0x7b	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	1	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x87b9d0	core::ptr::drop_in_place::<clap_builder::builder::command::Command>	0x660	0x49e	—	entry	na:other	third-party	L6-v3-c2	2	1	0	0	4	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x87c030	core::ptr::drop_in_place::<alloc::vec::Vec<clap_builder::builder::arg_group::ArgGroup>>	0xc0	0xbc	—	entry	na:other	third-party	L6-v3-c2	2	2	0	0	2	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
-0x87c0f0		0x90	0x86	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x87c0f0	Vec element drop [stride 40, inner unit 8]	0x90	0x86	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x87c180	core::ptr::drop_in_place::<core::option::Option<clap_builder::builder::value_parser::ValueParser>>	0x70	0x6a	—	entry	na:other	third-party	L6-v3-c2	2	2	0	0	2	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x87c1f0	<alloc::string::String as core::fmt::Write>::write_char	0x110	0x10e	—	entry	na:std-mono	spec-fmt	L6-v2-g46	0	0	0	0	0	1	观测 G4 std_fmt_write_char；见 fixtures/v2_task_g46_preclass.tsv 与 tools/v2_task_g46_preclass.py
 0x87c300	std_fmt_write_string (sig:String::write_str_108B)	0x70	0x6c	—	entry	na:std-mono	spec-fmt	L6-v2-g13	0	0	0	0	0	1	观测 G2 std_fmt_write_string；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
@@ -11836,10 +11837,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8c1980	<&godot_core::meta::class_id::ClassId as core::fmt::Display>::fmt	0x80	0x71	—	entry	na:gdext-glue	godot-core	L6-v3-e-gdext	0	0	0	0	0	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x8c1a00		0xd0	0x88	—	—	na:gdext-glue	str-godot	L3-str	0	0	0	0	0	0	引用 Godot 引擎/gdext 字符串（'expected dictionary of type Dictionary<）⇒ gdext 侧产物
 0x8c1ad0	core::ptr::drop_in_place::<godot_core::builtin::collections::array::Array<godot_core::builtin::variant::Variant>>	0x30	0x30	—	entry	na:gdext-glue	godot-core	L6-v3-e-gdext	1	1	0	0	1	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
-0x8c1b00		0x50	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	8	8	0	0	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x8c1b50		0xc0	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	9	5	0	0	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x8c1b00	MutexGuard drop [by-value]	0x50	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	8	8	0	0	8	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
+0x8c1b50	MutexGuard drop [by-value]	0xc0	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	9	5	0	0	10	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x8c1c10	hashbrown::raw::RawTable<T>::drop_elements	0x110	0x103	—	entry	na:std-mono	hashbrown	L6-v3-e-ruststd	2	1	0	0	2	0	观测 R_HASHBROWN_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x8c1d20		0x50	0x41	—	—	na:gdext-glue	prop:gdext	L4-prop	2	2	0	0	2	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x8c1d20	MutexGuard drop [by-ref]	0x50	0x41	—	entry	na:std-mono	mutex-guard-drop	L6-m6-b	2	2	0	0	2	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x8c1d70	hashbrown::raw::RawTableInner::rehash_in_place_helper	0xc0	0xb6	—	entry	na:std-mono	hashbrown	L6-v3-e-ruststd	3	3	0	0	3	0	观测 R_HASHBROWN_REHASH_HELPER；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x8c1e30		0x50	0x47	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x8c1e80	core tail-jump thunk -> 0x8c2270	0x60	0x12	—	entry	na:std-mono	spec-core	L6-v2-e13	1	1	0	0	4	0	观测 E3 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
@@ -11879,7 +11880,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8c5270	<alloc::raw_vec::RawVec<godot_core::registry::shard::DynTraitImpl>>::grow_one	0x70	0x64	—	entry	na:std-mono	spec-vec	L6-v3-e-gdext	0	0	1	1	0	1	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x8c52e0	alloc::raw_vec::RawVecInner::grow_amortized	0x70	0x64	—	entry	na:std-mono	std-alloc	L6-v3-e-ruststd	0	0	1	1	0	1	观测 R_ALLOC_RAWVEC_GROW；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x8c5350	alloc::raw_vec::RawVecInner::finish_grow	0xb0	0xaf	—	entry	na:std-mono	std-alloc	L6-v3-e-ruststd	7	7	0	0	7	0	观测 R_ALLOC_RAWVEC_GROW；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x8c5400		0xd0	0x8e	—	—	na:gdext-glue	prop:gdext	L4-prop	11	8	0	0	11	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x8c5400	RawVecInner::reserve::do_reserve_and_handle	0xd0	0x8e	—	entry	na:std-mono	spec-vec	L6-m6-b	11	8	0	0	11	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x8c54d0	<godot_core::meta::class_id::ClassId as core::fmt::Debug>::fmt	0xb0	0xac	—	entry	na:gdext-glue	godot-core	L6-unknown-b-std	0	0	2	2	0	1	观测 0x47ac70;0x8c13e0 (GOT 0x9bbf08)；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
 0x8c5580	<godot_core::meta::class_id::ClassId as core::fmt::Display>::fmt	0x80	0x71	—	entry	na:gdext-glue	godot-core	L6-v3-e-gdext	0	0	6	3	0	1	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x8c5600	godot-ffi short helper/vtable method	0x20	0x15	—	entry	na:gdext-glue	godot-ffi	L6-v2-e13	0	0	2	1	0	1	观测 E3 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
@@ -11975,11 +11976,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8d5e90		0x1e0	0x1db	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x8d6070		0x270	0x262	—	—	na:std-mono	std:	L1-location	2	1	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x8d62e0		0x110	0x102	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	145	143	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-ffi/src/toolbox.rs
-0x8d63f0	godot_ffi::godot_version::parse_or_format_binding_meta	0x890	0x885	—	entry	na:gdext-glue	gdext-ffi	L6-v3-e-ruststd	0	0	4	4	0	1	观测 R_GDEXT_VERSION_FMT；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x8d63f0	godot_ffi::toolbox::strip_module_paths	0x890	0x885	—	entry	na:gdext-glue	gdext-ffi	L6-v3-e-ruststd	0	0	4	4	0	1	观测 R_GDEXT_STRIP_PATHS；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x8d6c80	godot_ffi::toolbox::load_builtin_method	0x80	0x7a	—	entry	na:gdext-glue	godot-ffi	L6-v3-e-gdext	0	0	24	24	0	1	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x8d6d00		0x70	0x65	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-ffi/src/toolbox.rs
 0x8d6d70		0x100	0xf8	—	—	na:gdext-glue	prop:gdext	L4-prop	4	2	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x8d6e70		0x30	0x2f	—	—	na:gdext-glue	prop:gdext	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x8d6e70	thread_local lazy access [16 B data]	0x30	0x2f	—	entry	na:std-mono	spec-tls	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x8d6ea0	<godot_ffi::string_cache::StringCache as core::ops::drop::Drop>::drop	0x1b0	0x1b0	—	entry	na:gdext-glue	gdext-ffi	L6-v3-e-ruststd	0	0	13	9	0	1	观测 R_GDEXT_STRING_CACHE_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x8d7050		0x380	0x375	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	116	3	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-ffi/src/string_cache.rs
 0x8d73d0		0x4570	0x456a	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	1	1	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-ffi/src/toolbox.rs
@@ -12830,7 +12831,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x9300a0	<core::net::display_buffer::DisplayBuffer<65> as core::fmt::Write>::write_char	0xf0	0xca	—	entry	na:std-mono	std-fmt	L6-v3-e-ruststd	0	0	0	0	0	1	观测 R_STD_DISPLAY_BUF；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x930190	<core::net::display_buffer::DisplayBuffer<16> as core::fmt::Write>::write_char	0x110	0xca	—	entry	na:std-mono	std-fmt	L6-v3-e-ruststd	0	0	0	0	0	1	观测 R_STD_DISPLAY_BUF；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x9302a0	libm::sqrtf	0x10	0x5	—	entry	na:std-mono	spec-std	L6-v3-a3-errata	3	2	0	0	3	0	观测 A3勘误(取代 L6-v2-e13)；见 fixtures/v3_task_a3_970_audit.tsv 与 tools/v3_task_a_audit.py
-0x9302b0		0x80	0x7e	—	—	na:other	prop:third	L4-prop	3	2	1	1	3	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x9302b0	floor [f64]	0x80	0x7e	—	entry	na:std-mono	spec-float	L6-m6-b	3	2	1	1	3	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_std_oracle.py
 0x930330	compiler_builtins::math::libm::fmodf::fmodf [extern C wrapper]	0x10	0xd	—	entry	na:std-mono	spec-std	L6-v2-d34	0	0	1	1	0	1	逐位 D3 GOT 0x9bc110 <- 0x4bfe10 (src/graphwar_audio_control.rs, 1 site @ 0x4c091b)；见 fixtures/v2_task_d34_calls_lea.tsv 与 tools/v2_task_d34_calls_lea.py
 0x930340	compiler_builtins::math::libm::generic::fmod::fmod::<f32>	0x140	0x13a	—	entry	na:std-mono	spec-std	L6-v3-e-cppabi	1	1	0	0	1	0	逐位 compiler_builtins_libm；见 fixtures/v3_task_e_cppabi.tsv 与 tools/v3_task_e_cppabi.py
 0x930480	compiler_builtins::math::libm::generic::fmod::reduction::<u32>	0x1d0	0x1c8	—	entry	na:std-mono	spec-std	L6-v3-e-cppabi	1	1	0	0	1	0	逐位 compiler_builtins_libm；见 fixtures/v3_task_e_cppabi.tsv 与 tools/v3_task_e_cppabi.py

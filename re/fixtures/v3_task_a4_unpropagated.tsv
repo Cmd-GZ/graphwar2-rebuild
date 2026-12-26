@@ -1,5 +1,5 @@
 # Campaign v3 Task A4: Cross-ledger unpropagated evidence candidates (CANDIDATE-ONLY; NOT formal verdicts).
-# Total candidates=18 (real-missing=0, unknown=18) | tier1=13, tier2=5, tier3=0.
+# Total candidates=19 (real-missing=0, unknown=19) | tier1=13, tier2=5, tier3=1.
 # Positive control 0x43c3c0 verified caught from audit194_g4_dropmutex.{py,tsv}.
 # Every row requires independent binary adjudication before any promotion to global_triage.tsv.
 addr	gt_cls	gt_sub	gt_layer	fde_size	adjudication_status	signal_tier	source_categories	distinct_files	tool_sources	annotation_sources	fixture_sources	sample_evidence_snippet
@@ -18,6 +18,7 @@ addr	gt_cls	gt_sub	gt_layer	fde_size	adjudication_status	signal_tier	source_cate
 0x67fa00	unknown	no-evidence	L-none	0x1d7	candidate-only	tier1_verifier_or_oracle	tools,fixtures	2	unknown_b_weak.py	-	unknown_b_weak.tsv	unknown_b_weak.py:772: require(0x67FA00 in c.e.calls(a), f"{hex(a)} missing SipHash write call 0x67fa00")
 0x67fcc0	unknown	no-evidence	L-none	0x122	candidate-only	tier1_verifier_or_oracle	tools,fixtures	2	v2_task_c23_parents.py	-	v2_task_c23_parents.tsv	v2_task_c23_parents.py:200: (6815216, 2, 1, [6815246], 'M', 1, 'S', 'drop-glue', 'p', '@DIP@@BOX@dyn _>> [hyper/dispatch]', '0x67fcc0<-hyper/dispatch.rs', '观测',
 0x6b7dd0	unknown	no-evidence	L-none	0x48	candidate-only	tier2_annotation_or_audit_ledger	tools	1	startup_sites.py	-	-	startup_sites.py:35: 0x9bbff0: (0x6b7dd0, 0x4af9cd),
+0x6d3f60	unknown	no-evidence	L-none	0x13e	candidate-only	tier3_fixture_crossref	tools	1	teamwork_io.py	-	-	teamwork_io.py:79: for caller, target, kind in ((0x6d1697, 0x6d0970, "call"), (0x6d16eb, 0x6d3f60, "call"),
 0x6da570	unknown	no-evidence	L-none	0x21	candidate-only	tier1_verifier_or_oracle	tools,fixtures	2	v2_task_c48_offdenom.py	-	v2_task_c48_offdenom.tsv	v2_task_c48_offdenom.py:556: {"callers": [0x3A22F0], "rcalls": [0x6DDF20, 0x6DA570, 0x6DA240, DEALLOC_FN]}, _N,
 0x860020	unknown	no-evidence	L-none	0x40	candidate-only	tier1_verifier_or_oracle	tools,fixtures	3	v2_task_d12_calls.py	-	v2_task_d12_calls.tsv,v2_task_d34_calls_lea.tsv	v2_task_d12_calls.py:708: "formats clap Error via RichFormatter(0x870110)/plain(0x860020), prints via 0x860060/0x8600c0; sole caller 0x3b5290",
 0x860060	unknown	no-evidence	L-none	0x51	candidate-only	tier1_verifier_or_oracle	tools,fixtures	2	v2_task_d12_calls.py	-	v2_task_d12_calls.tsv	v2_task_d12_calls.py:708: "formats clap Error via RichFormatter(0x870110)/plain(0x860020), prints via 0x860060/0x8600c0; sole caller 0x3b5290",

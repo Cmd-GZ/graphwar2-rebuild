@@ -1489,6 +1489,8 @@ def observed_entries(ctx, starts, cov):
     out.update(v2_g46_entries(starts, cov, out))
     import global_triage_v3
     out.update(global_triage_v3.v3_entries(ROOT, starts, cov, out, T93_MANUAL_NA))
+    import teamwork_followup
+    out.update(teamwork_followup.entries(ROOT, starts, cov, out, T93_MANUAL_NA))
     return out
 
 
@@ -2895,6 +2897,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。\n")
         fh.write("# L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。\n")
         fh.write("# L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。\n")
+        fh.write("# L6-m6-{b,c,extra} 为 Teamwork 冻结样本复查及关联入口，见 fixtures/teamwork_followup.tsv 与 docs/06-verification.md §234。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
                  "#   证据 fixtures/gap_modcontainer.tsv + docs/06-verification.md (6-139、6-142.3)；表在 tools/global_triage.py::T93_MANUAL_NA\n"
                  % sum(r["layer"] == MANUAL_LAYER for r in rows))
@@ -4963,6 +4966,8 @@ def cmd_write_diff(old_path, path=None):
             }
             tsv = v2_map.get(n["layer"], "v2_task_*.tsv")
             add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith("L6-m6-"):
+            add(n["sub"], a, n["evid"], "fixtures/teamwork_followup.tsv")
         elif n["layer"].startswith("L6-v3-"):
             import global_triage_v3
             tsv = global_triage_v3.V3_LAYER_TSV_MAP.get(n["layer"], "v3_task_*.tsv")

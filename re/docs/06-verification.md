@@ -6880,7 +6880,7 @@ python3 -O re/tools/check_status.py
 
 〔观测〕6,099 个起点落在 5,305 个 FDE，分 4,244 簇。M6 深查 2,059 条、外证覆盖 355 条，两组合计判非游戏 2,394 条、含已覆盖逻辑 19 条、含缺口 1 条。到 `b3ac5997`，样本的 `cls/sub/layer` 均未变。按 v3 重选时，A 组新增 142 条，原审计没有覆盖。样本之外的被调函数另行记账。
 
-〔未知〕3,685 条仅自动筛查。C 组 `region:gdext` 的 337 条中，61 条深查或有外证，4 条含游戏逻辑，余下 276 条待核。B 组 92 个跨类标记也要逐条核实，其中 16 个从 `na:other` 标向编译器胶水，不能把标记总数当成应改分类的数量。
+〔未知〕M6 交付时有 3,685 条仅自动筛查。C 组 `region:gdext` 的 337 条中，61 条深查或有外证，4 条含游戏逻辑，余下 276 条待核。B 组 92 个跨类标记中有 16 个从 `na:other` 标向编译器胶水。后续[逐地址复核](#234-teamwork-跨类标记与相邻入口复核)统计了实际改类数。
 
 〔观测〕留出 414 条归入 225 簇。任一成员高风险则预测阳性，含游戏逻辑即实际阳性，包括已覆盖逻辑。TP 2、FN 1、FP 63、TN 159。只有 3 个实际阳性簇，不能外推全库漏检率。
 
@@ -6908,7 +6908,7 @@ python3 -O re/tools/check_status.py
 
 〔观测〕通道析构 `0x402820 / 0x403550` 对应的 macOS `0xc3420 / 0xc4f60` 各有 `String` 和 `RxTxData` 两个别名。32 字节是槽距，不能据此称消息长 32 字节。已收窄为 `closed-icf`。[A3](../fixtures/v3_task_a3_970_audit.tsv)标出这五处复核，原 v3 的 34 条错名和 72 条其他标记单独保留。
 
-〔观测〕`0x43c3c0` 沿用 [B1](../fixtures/v3_task_b1_43c3c0.tsv) 的 `std::io::Error` 析构归属。与 `0x45f160 / 0x4da5d0` 各有 160/175 字节相同，相对寻址归一后 55 条指令相同，另有低两位标签与 `0x43d120` 错误分支尾跳。M6 的 `FnOnce` 猜测缺少同等级支持。
+〔观测〕`0x43c3c0` 沿用 [B1](../fixtures/v3_task_b1_43c3c0.tsv) 的 `std::io::Error` 析构归属。与 `0x45f160 / 0x4da5d0` 各有 160/175 字节相同，相对寻址归一后 55 条指令相同，另有低两位标签与 `0x43d120` 错误分支尾跳。M6 的 `FnOnce` 猜测另见[编译器反例](#2342-判据和反例)。
 
 〔观测〕[区域优先级](../fixtures/v3_task_g1_holdout.tsv)修正后，L5 会保留已判族的 L2/L3，弱字符串未定项仍能补全。旧规则仅在 `0x5186c0` 覆盖了 G2 误判。此项最后仍由 L6 原版证据确认为 `GraphwarModeManager::new`，最终分类没有变化。
 
@@ -7020,4 +7020,42 @@ cargo test --offline --test server_restart_truth --test server_lifetime_truth --
 "$P" -O re/tools/id_lifetime_probe.py --check-raw "$NEW_SUITE"
 "$P" re/tools/paired_turn_scene.py --check --client "$DEBUG_CLIENT"
 "$P" re/tools/paired_turn_scene.py --check --client "$PLAYER_CLIENT" --wire-only
+```
+
+## 234. Teamwork 跨类标记与相邻入口复核
+
+### 234.1 同一批地址的两次归类
+
+〔观测〕[新表](../fixtures/teamwork_followup.tsv)从[固定样本](../fixtures/teamwork_coverage.tsv)选取 B 组全部 92 个跨类标记和 C 组 `region:gdext` 中 `0x440000..0x44ffff` 的 9 个未深查起点。另沿实测引用加入三个样本外入口。104 个地址各自落在独立的 Linux 2.0.60 FDE 起点。[生成器](../tools/teamwork_followup.py)在原机码上运行六组检查，生成时不读取现行分类。下表与 `92cfbeaf` 比较。
+
+| 选样 | 起点 | 改变大类 | 标准库特化 | Godot 绑定 | 其他库与编译器胶水 |
+|---|---:|---:|---:|---:|---:|
+| B 跨类标记 | 92 | 68 | 45 | 5 | 42 |
+| C 区域样本 | 9 | 8 | 7 | 1 | 1 |
+| 表外关联 | 3 | 3 | 2 | 0 | 1 |
+
+〔观测〕B 组另有 24 条仍属原大类，全部 92 条均补了具体用途。当前重选时，冻结的 6,099 个起点有 101 个变更 `cls/sub/layer`，A 组另有 142 个新入选起点。§230 的历史统计保留。此次复核后未知项 121 → 119（网络组 116、命令行组 3），已实现入口仍为 557。手写方法与编译器为游戏类型生成的释放代码分开计数。
+
+### 234.2 判据和反例
+
+〔逐位〕[标准库对照](../tools/teamwork_std_oracle.py)用 x86-64 Linux Rust 1.96.0（`ac68faa20`）分别生成按值和按引用的样本。仅归一化逐条解码并核验目标的 RIP 位移和外部直接转移的 rel32，保留内部跳转与立即数。26 个函数体归一后逐字节相同，覆盖本表 23 个入口及 3 处对照。`0x43c3c0 / 0x45f160 / 0x4da5d0` 与 B 组 `0x509340 / 0x5908b0 / 0x6ddcf0` 匹配按引用释放 `std::io::Error` 的 175 字节实现，候选 `Option<Box<dyn FnOnce() + Send>>` 是 96 字节。按值释放的 7 个副本均为 172 字节。编译器样本不确证原工程构建参数或唯一泛型类型。
+
+〔观测〕`0x6b4b0b / 0x6b8b3d / 0x6dbc19` 经长度分支尾跳到 `0x6b4480 / 0x6b8700 / 0x6db1a0`。三个 288 字节实现都做 16 字节分块 ASCII 无视大小写比较，向量常量逐字节核对。实跑 256 组异或 `0x20` 字节对及不同长度的逐位错配。单字节 `X/Y` 由三个外层入口均判不等，直接调用内部函数却返回相等。另从 `draw_circle` 的 `0x9bb280` 到 `0x9302b0`，`-1.25` 得 `-2.0`，与 `floor` 相符，排除向零截断。
+
+〔观测〕[分配与释放](../tools/teamwork_storage.py)核对 53 个入口，覆盖锁状态、引用计数、动态大小和对齐、容量、槽距、Godot 接口与线程本地存储。[游戏类型析构](../tools/teamwork_game_drops.py)另查 10 条。`0x419660 / 0x4da8f0` 由 `0x4138e0`、借用守卫中的带长类名及 `0x951168 → 0x3b9900` 确认为 `EffectDrawer`，排除同尺寸的其他类。`0x37d1d0` 与 `0x3c9950` 以 74 个事件标签和两种空值比释放序列。不同地址的等价代码不能据此认定为链接器折叠。
+
+〔观测〕[请求头](../tools/teamwork_http_headers.py)按 Linux 与 macOS x64 两边的调用者、路径行号和操作数区分三个标准库特化、三个 `http` 实例，并以两处引用实参作反例。[流与参数](../tools/teamwork_io.py)对两端机器码喂合成数据。`0x6d23a0 / 0x6d2450 / 0x6d2540 / 0x6d2600` 分别读取两种 `FusedReader`，含向量读和标量读。`0x6d1340` 为 `Write::write_all` 特化，Linux 故障替身返回 errno 4 后重试、5 后返回。另核对释放与命令行参数名称。
+
+〔观测〕[区域复核](../tools/teamwork_gdext_near.py)中，`0x442f90` 的表值为 56 字节 `EffectData`，重复插入同一键返回旧值。`0x446e30` 经 `0x9bbbf8` 调 `0x6db8d0`，8 个 HTTP 状态码中 418 返回 `Unknown`、451 返回 `Unavailable For Legal Reasons`。相邻可打印字符曾导致 Godot 误判。另纠正原 v3 层 `0x8d63f0` 的名称，不重复计入 104 条。两处模式实参均只取 `::` 两字节，5 个试例中 `alloc::vec::Vec<foo::Bar>` 得 `Vec<Bar>`，排除读取相邻版本字符串的解释。
+
+〔推断〕表中 Linux 完整符号名按观测角色、同版具名参照和编译器样本推定。〔未知〕无法仅凭这些入口倒推全部类型别名、源码拼写、源码分区或所有异常路径。合成测试替代了外部 I/O、引擎对象和部分调用边界。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O re/tools/teamwork_review.py --check --baseline
+"$P" -O re/tools/teamwork_followup.py --check --check-global
+"$P" -O re/tools/test_teamwork_followup.py
+# 另核对固定工具链和 6 个依赖文件。目录按本机安装位置指定。
+"$P" -O re/tools/teamwork_followup.py --check --check-global \
+  --rustc "$RUSTC_196" --sources "$CARGO_REGISTRY_SRC"
 ```

@@ -69,6 +69,7 @@ LEDGER_FILES = (
     "v3_task_e_other.tsv",
     "v3_task_f1_hrest_2hop.tsv",
     "v3_task_f2_hrest_rest.tsv",
+    "teamwork_followup.tsv",
 )
 
 
@@ -734,9 +735,22 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             cel.validate_v2_doc_sync(Path(tmp), ok_errs)
             self.assertEqual(ok_errs, [], f"fixed docs should pass validate_v2_doc_sync, got {ok_errs}")
 
+    def test_verified_m6_and_frozen_v3_must_agree(self) -> None:
+        for file, addr, col, value, expected in (
+            ("global_triage.tsv", "0x6b4480", "name", "wrong", "M6 ledger mismatch"),
+            ("global_triage.tsv", "0x6b8700", "cls", "unknown", "M6 ledger mismatch"),
+            ("global_triage.tsv", "0x860060", "layer", "L6-m6-extra", "v3 unknown leakage"),
+            ("teamwork_followup.tsv", "0x9302b0", "role", "trunc", "M6 projection rejected"),
+        ):
+            with self.subTest(file=file, addr=addr), tempfile.TemporaryDirectory() as tmp:
+                fx = copy_ledgers(Path(tmp))
+                mutate_tsv_row(fx / file, "addr", addr, col, value)
+                errors, _ = cel.validate_ledgers(fx, self.elf_index)
+                self.assertTrue(any(expected in e for e in errors), errors)
+
     def test_v3_ledger_tamper_unknown_leakage_errata_and_offdenom_rejected(self) -> None:
-        """Campaign v3 negative tests: tampering L6-v3-b1, leaking one of the 121 remaining
-        unknown rows, forging an unauthorized L6-v3-a3-errata override, or leaking an
+        """Campaign v3 negative tests: tampering L6-v3-b1, leaking a v3 unknown entry without
+        subsequent evidence, forging an unauthorized L6-v3-a3-errata override, or leaking an
         in-denominator address into F1/F2 MUST be rejected."""
         # 1. Tamper L6-v3-b1 (0x43c3c0) cls in global_triage.tsv
         with tempfile.TemporaryDirectory() as tmp:

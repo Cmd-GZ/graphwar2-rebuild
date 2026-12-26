@@ -578,9 +578,24 @@ def classify_target(idx: BinaryIndex, va: int, v2_fam: str) -> dict[str, str]:
     if 0x8C5000 <= va < 0x8C6000 and FMT_PAD in c and FMT_ALLOC in ac and "mov eax, 0x18" in j:
         return row("na:gdext-glue", "gdext-fmt", "godot_core::meta::error::CallError::fmt_helper", "family-only", "观测",
                    "R_GDEXT_ERR_FMT", "band=0x8c5xxx;VariantType::OBJECT(0x18);0x924da0+0x91ded0", True)
-    if any("(invalid UTF-8 in version)" in s for s in strs):
-        return row("na:gdext-glue", "gdext-ffi", "godot_ffi::godot_version::parse_or_format_binding_meta", "partial", "观测",
-                   "R_GDEXT_VERSION_FMT", "rodata='::(invalid UTF-8 in version)';0x8d6070(pattern.rs:1129)", True)
+    if va == 0x8D63F0:
+        # A 64-byte printable run crosses into a neighboring version string.
+        # Check each actual &str operand, including its register length.
+        ops = {i.address: (i.mnemonic, i.op_str) for i in f["insns"]}
+        for pointer, length in ((0x8D6564, 0x8D654F), (0x8D6AC9, 0x8D6AD8)):
+            mn, arg = ops[pointer]
+            match = RIP_RE.search(arg)
+            if not (mn == "lea" and arg.startswith("rcx, ") and match
+                    and ops[length] == ("mov", "r8d, 2")):
+                raise VerificationError(f"Bad pattern argument at {pointer:#x}")
+            target = pointer + 7 + (1 if match[1] == "+" else -1) * int(match[2], 16)
+            if idx.elf.read_va(target, 2) != b"::":
+                raise VerificationError(f"Wrong path separator at {pointer:#x}")
+        if idx.rel_ptr.get(0x9BBC90) != va or not {0x8D6070, 0x924790} <= ac:
+            raise VerificationError("Missing strip_module_paths reference or pattern helper")
+        return row("na:gdext-glue", "gdext-ffi", "godot_ffi::toolbox::strip_module_paths", "partial", "观测",
+                   "R_GDEXT_STRIP_PATHS", "0x8d6564/0x8d6ac9: separator :: length=2; "
+                   "0x9bbc90; see teamwork_gdext_near.py (Mac 0x52e720 and Linux type names)", True)
     if f["has_pmovmskb"] and "[rax + 0x4c0]" in j and any("godot-ffi/src/binding" in p for p in anc):
         return row("na:gdext-glue", "gdext-ffi", "<godot_ffi::string_cache::StringCache as core::ops::drop::Drop>::drop", "partial", "观测",
                    "R_GDEXT_STRING_CACHE_DROP", "godot_iface([rax+0x4c0])+pmovmskb+__rust_dealloc;anc=godot-ffi/single_threaded.rs:60", True)
