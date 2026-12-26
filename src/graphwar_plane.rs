@@ -417,7 +417,8 @@ impl GraphwarPlane {
     /// Removes any `Line2D` curves in `FunctionDrawer` whose owner IDs are no longer active.
     fn retain_lines(&mut self, active: &[u32]) {
         for id in self.function_drawer.get_all_functions() {
-            if !active.contains(&id) && self.function_drawer.remove_function(id) {
+            if !active.contains(&id) {
+                self.function_drawer.remove_function(id);
                 #[cfg(not(feature = "player-build"))]
                 self.diag_inc_removed_function();
             }

@@ -1,5 +1,38 @@
 // Engine-free host and recorded primitives for the drawer tests.
 
+pub const PI: f64 = std::f64::consts::PI;
+
+/// Total half-angle sweep from open to closed (`HALF_ANGLE_MAX_RAD - HALF_ANGLE_MIN_RAD`).
+pub const HALF_ANGLE_SWEEP_RAD: f64 = HALF_ANGLE_MAX_RAD - HALF_ANGLE_MIN_RAD;
+
+impl EntityChildNode {
+    /// Returns `true` for the three `Sprite2D` cosmetic layers, `false` for `NameLabel`.
+    pub const fn is_sprite(self) -> bool {
+        !matches!(self, EntityChildNode::NameLabel)
+    }
+
+    /// Returns the corresponding `GraphwarTextureLoader` lookup method name, or `None` for `NameLabel`.
+    pub const fn texture_method(self) -> Option<&'static str> {
+        match self {
+            EntityChildNode::SkinSprite => Some("get_skin_texture"),
+            EntityChildNode::FaceSprite => Some("get_face_texture"),
+            EntityChildNode::HatSprite => Some("get_hat_texture"),
+            EntityChildNode::NameLabel => None,
+        }
+    }
+}
+
+/// Child node kinds owned by `EntityDrawer` in `process` creation and stacking order.
+pub const ENTITY_CHILD_NODES: [EntityChildNode; 4] = [
+    EntityChildNode::SkinSprite,
+    EntityChildNode::FaceSprite,
+    EntityChildNode::HatSprite,
+    EntityChildNode::NameLabel,
+];
+
+/// `CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS` (`4`) applied to all entity `Sprite2D` nodes.
+pub const SPRITE_TEXTURE_FILTER: i32 = 4;
+
 /// Styled `RichTextLabel` content built when a soldier's owning player has a registered `NameInfo`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NameLabelContent {

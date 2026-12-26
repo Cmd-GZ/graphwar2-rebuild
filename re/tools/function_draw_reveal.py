@@ -1,0 +1,633 @@
+#!/usr/bin/env python3
+"""Compare live GraphwarPlane::draw reveal, fade and retirement in two Linux ELFs.
+
+Use the native client constructors, remote decoders, managers, samplers, clocks
+and drawing routines. No actual engine, sockets, user settings or GUI needed.
+Run from the repository root with PYTHONPATH=re/tools and Python -B.
+"""
+
+import argparse
+import gzip
+import json
+from itertools import zip_longest
+from hashlib import sha256
+from pathlib import Path
+from struct import pack, unpack
+
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+
+from client_function_oracle import frame
+from game_client_oracle import HIGH
+from input_signal_lifetime import Player
+from linux_oracle import LinuxOracle, REF_DIR, _require as check, emu
+from plane_draw_oracle import Shot
+from plane_oracle import f32
+from player_client_machine import PlayerRoom
+from player_machine import DI, SI, DX, CX, R8, R9, XMM0, SP, IP
+from ring_draw_lifetime import MASK, Q, S, TICK, fl, observe_clock, x32
+
+
+class Original(Shot):
+    def __init__(self):
+        super().__init__()
+        self.draw_frame(100, 3, 0, remove=True)  # consume the dummy line in Init
+        self.hook_funcs.pop(0x519530)  # run the actual interpolation routine
+        self.entry = 0x4B5DF0
+        self.niche = S
+        self.mode = self.managers[-1] + 24
+        self.tracking = False
+
+    def now(self, u):
+        if getattr(self, "tracking", False):
+            self.time_reads += 1
+        return super().now(u)
+
+    def record(self, label):
+        if getattr(self, "tracking", True):
+            super().record(label)
+
+    def feed(self, events):
+        # The connection probe advances one tick. Restore its base and remove
+        # the frozen instant, which was set only for the previous draw.
+        self.wr(self.tick, pack("<QI4xQI4xQI4x", *divmod(self.timer, S), 0, 0, 0, self.niche))
+        self.run("draw", [frame(key, **data) for key, data in events], [])
+
+
+class Rebuilt(PlayerRoom):
+    _hook = Player._hook
+
+    def __init__(self, path):
+        super().__init__(path, 77)
+        self.decode = self.pick("::GraphwarEvent>::deserialize")
+        self.entry = self.pick(
+            "::graphwar_plane::GraphwarPlane as godot_core::gen::classes::control::re_export::IControl>::draw"
+        )
+        self.niche = 2**32 - 1
+        self.functions = self.rq(self.managers[8] + 24)
+        self.mode = self.managers[15]
+        self.owner = self.alloc(0x300)
+        self.wr(self.owner, Q(2, 1, 0))
+        self.wr(self.owner + 0x1F8, self.rd(self.client, 72))
+        self.client = self.owner + 0x1F8
+        self.modules = self.client + 64
+        self.handler = self.client + 8
+        self.scene = self.alloc(0x110)
+        self.wr(self.scene + 0x68, Q(1, 10, 11))
+        empty = self.alloc(16)
+        self.wr(empty, b"\xff" * 16)
+        self.wr(self.scene + 0x80, Q(empty, 0, 0, 0, 808, 17, 10, 11, 1))
+        self.guard, self.axis = self.alloc(64), self.alloc(64)
+        self._hook("::GraphwarPlane>::live_backend", self.backend)
+        self._hook("::InitTracker>::assert_constructed", lambda u: 0)
+        self._hook(
+            "::GraphwarPlane as godot_core::obj::traits::WithBaseField>::base_mut",
+            lambda u: self.wr(u.reg_read(DI), Q(0, 0, 0, 1, 2)),
+        )
+        self._hook(self.base_guard_drop(self.entry), lambda u: 0)
+        self._hook("::Control>>::from_obj_sys_weak", lambda u: u.reg_write(DX, 2) or 1)
+        for pc, name in set(self.symbols):
+            if name.endswith(("::Control>>::check_rtti", "::Line2D>>::check_rtti")):
+                self._hook(pc, lambda u: 0)
+        [cast] = {
+            pc
+            for pc, name in self.symbols
+            if "::Line2D> as godot_core::meta::args::" in name and name.endswith("::into_arg")
+        }
+        self._hook(cast, lambda u: self.wr(u.reg_read(DI), self.rd(u.reg_read(SI), 16)))
+        self._hook(
+            "::AxisDrawer>>::bind_mut", lambda u: self.wr(u.reg_read(DI), Q(self.guard, self.axis, 0))
+        )
+        self._hook("::BorrowState>::decrement_mut", lambda u: self.wr(u.reg_read(DI), Q(0xFFFFFFFF)))
+
+    def backend(self, u):
+        self.wr(self.owner, Q(self.rq(self.owner) + 1))
+        return self.owner
+
+    def host(self, u, name):
+        if name == "clock_gettime" and getattr(self, "tracking", False):
+            self.time_reads += 1
+            self.wr(u.reg_read(SI), Q(*divmod(self.timer, S)))
+            return 0
+        return super().host(u, name)
+
+    def feed(self, events):
+        for name, data in events:
+            raw = frame(name, **data)[2:]
+            p, event = self.alloc(len(raw)), self.alloc(72)
+            self.wr(p, raw)
+            self.invoke(self.decode, event, p, len(raw))
+            check(0 <= self.rq(event) - HIGH < 74, name)
+            self.invoke(self.remote, event, self.client, self.modules)
+        self.invoke(self.pump, self.handler)
+        check(not self.rq(self.queue + 48) and not self.rq(self.queue + 72), "pending event")
+
+
+class Renderer:
+    def __init__(self, machine, previous=False):
+        self.m = m = machine
+        self.lines = {}
+        self.next_id = 0
+        self.original = isinstance(m, Original)
+        self.previous = previous
+        self.releases = []
+        # Observe the exact instruction that decrements RawTableInner::items.
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.items, begin=m.scene + 152, end=m.scene + 152)
+        # Resolve original Godot boundaries from relocations, player from symbols.
+        for slot, suffix, hook in [
+            (0x9BB000, "::Control>::get_size", self.get_size),
+            (0x9BC018, "::CanvasItem>::draw_set_transform_full", self.data("canvas", 5)),
+            (0x9BC028, "::CanvasItem>::draw_rect_full", self.data("border", 1)),
+            (0x9BB230, "::Node2D>::set_position", self.data("position", 2)),
+            (0x9BBFA0, "::Line2D>::set_width", self.data("width", 1)),
+            (0x9BB238, "::Node2D>::set_scale", self.data("scale", 2)),
+            (0x9BBFA8, "::Line2D>::set_joint_mode", self.data("joint", 0)),
+            (0x9BBF90, "::Line2D>::set_default_color", self.color),
+            (0x9BB028, "::CanvasItem>::set_z_index", self.data("z", 0)),
+            (0x9BB260, "::Node>::add_child_full", self.attach),
+            (0x9BBF98, "::Line2D>::add_point_full", self.append),
+            (0x9BBFB0, "::Line2D>::get_point_count", self.length),
+            (0x9BBFB8, "::Line2D>::get_point_position", self.point),
+            (0x9BBFC0, "::CanvasItem>::draw_circle_full", self.circle),
+            (0x9BAD70, "::Node>::queue_free", self.free),
+        ]:
+            if self.original:
+                m.hook(m.rq(slot), hook)
+            else:
+                m._hook(suffix, hook)
+        if self.original:
+            m.hook(0x420740, self.allocate)
+            m.trace(0x4B631F, lambda u, pc: self.read_clock(u))
+            m.trace(0x498C70, lambda u, pc: self.update(u))
+            m.trace(0x4992B0, lambda u, pc: self.fade(u))
+        else:
+            m._hook(
+                "::construct_engine_object::<godot_core::gen::classes::line_2d::re_export::Line2D>",
+                self.allocate,
+            )
+            m.clock_entry = m.pick("::GraphwarTickHandler>::get_fractional_tick")
+            observe_clock(m)
+            for suffix, hook in [("update_function", self.update), ("update_function_fade", self.fade)]:
+                pc = m.pick("::FunctionDrawer>::" + suffix)
+                m.uc.hook_add(UC_HOOK_CODE, lambda u, *_, hook=hook: hook(u), begin=pc, end=pc)
+            print(
+                "player functions",
+                *(
+                    f"{key}={m.pick('::' + key):#x}"
+                    for key in [
+                        "GraphwarFunctionManager>::get_active_functions_on_tick",
+                        "GraphwarFunctionData>::get_function_fade_on_tick",
+                        "FunctionDrawer>::update_function",
+                        "FunctionDrawer>::draw",
+                        "FunctionDrawer>::update_function_fade",
+                    ]
+                ),
+            )
+
+    def read_clock(self, u):
+        self.m.fractional.append(u.reg_read(XMM0) & MASK)
+
+    def get_size(self, u):
+        u.reg_write(XMM0, f32(750))
+        u.reg_write(XMM0 + 1, f32(450))
+
+    def key(self, u):
+        return self.m.rq(u.reg_read(DI))
+
+    def data(self, label, n):
+        def capture(u):
+            value = x32(u, n) if n else [u.reg_read(SI) & 0xFFFFFFFF]
+            if label not in ["canvas", "border"]:
+                value.insert(0, self.key(u))
+            self.ops.append((label, *value))
+
+        return capture
+
+    def allocate(self, u):
+        self.next_id += 1
+        line = self.next_id
+        self.lines[line] = []
+        self.ops.append(("new", line))
+        u.reg_write(DX, line + 100)
+        return line
+
+    def attach(self, u):
+        self.ops.append(("child", self.m.rq(u.reg_read(SI))))
+
+    def color(self, u):
+        self.ops.append(("rgba", self.key(u), *unpack("<4I", self.m.rd(u.reg_read(SI), 16))))
+
+    def update(self, u):
+        sid, ptr, n, count, rgb = [u.reg_read(r) for r in (SI, DX, CX, R8, R9)]
+        check(n <= 5000 and count <= n, (sid, n, count))
+        check(self.m.u32(self.m.functions + 16) == 1, "function data mutex not held")
+        self.ops.append(("update", sid & 0xFFFFFFFF, n, count, rgb & 0xFFFFFFFF))
+        self.vectors.append(self.m.rd(ptr, 16 * n))
+
+    def fade(self, u):
+        check(self.m.u32(self.m.functions + 16) == 1, "function data mutex not held")
+        self.ops.append(("fade", u.reg_read(SI) & 0xFFFFFFFF, u.reg_read(XMM0) & MASK))
+
+    def append(self, u):
+        check(u.reg_read(SI) & 0xFFFFFFFF == 0xFFFFFFFF, "non-append index")
+        line = self.key(u)
+        xy = tuple(x32(u, 2))
+        self.lines[line].append(xy)
+        self.ops.append(("add", line, *xy))
+
+    def length(self, u):
+        check(self.m.u32(self.m.functions + 16) == 0, "leaked function data lock")
+        line = self.key(u)
+        n = len(self.lines[line])
+        self.ops.append(("count", line, n))
+        return n
+
+    def point(self, u):
+        idx = u.reg_read(SI)
+        line = self.key(u)
+        self.ops.append(("read", line, idx))
+        x, y = self.lines[line][idx]
+        u.reg_write(XMM0, x)
+        u.reg_write(XMM0 + 1, y)
+
+    def circle(self, u):
+        check((u.reg_read(DX) & 255, u.reg_read(CX) & 255) == (1, 0), "circle flags")
+        self.ops.append(("head", *x32(u, 4), *unpack("<4I", self.m.rd(u.reg_read(SI), 16))))
+
+    def items(self, u, access, addr, size, value, _):
+        if addr == self.m.scene + 152 and size == 8 and value == 0 and self.m.rq(addr) == 1:
+            self.release_ops.append(("remove", hex(u.reg_read(IP))))
+
+    def free(self, u):
+        m = self.m
+        line = self.key(u)
+        # A snapshot only after draw returns misses removal before queue_free.
+        buckets = list(LinuxOracle.buckets(m, m.scene + 128, 48))
+        check(m.rq(m.scene + 152) == len(buckets), "line presence")
+        cached = [(m.u32(p), m.rq(p + 8), m.rq(p + 40), p + 8 == u.reg_read(DI)) for p in buckets]
+        self.release_ops.append(("queue_free", hex(m.rq(u.reg_read(SP))), cached))
+        self.ops.append(("free", line, len(self.lines.pop(line))))
+
+    def verify_release(self, tick, before):
+        if not self.release_ops:
+            return
+        [row] = before
+        events = self.release_ops
+        check(len(events) == 2, ("missing release stage", tick, events))
+        free, remove = events[::-1] if self.previous else events
+        check(free[0] == "queue_free" and remove[0] == "remove", ("release order", tick, events))
+        check(
+            free[2] == ([] if self.previous else [(*row[:3], True)]),
+            ("cache during queue_free", tick, events),
+        )
+        if self.original:
+            check((free[1], remove[1]) == ("0x498c3d", "0x48685e"), "reference sites")
+        check(not self.table(), "line still cached after release")
+        self.releases.append(dict(tick=tick, sid=row[0], handle=row[1], written=row[2], ops=events))
+
+    def table(self):
+        m = self.m
+        rows = sorted(
+            (m.u32(p), m.rq(p + 8), m.rq(p + 40), *unpack("<4I", m.rd(p + 24, 16)))
+            for p in LinuxOracle.buckets(m, m.scene + 128, 48)
+        )
+        check(len(rows) == len(self.lines) == m.rq(m.scene + 152), "table count")
+        for _, line, written, *_ in rows:
+            check(len(self.lines[line]) == written, "written count")
+        return rows
+
+    def draw(self, tick, ns, frozen):
+        m = self.m
+        check(0 <= ns < TICK, ns)
+        base = 13 * S - 1
+        elapsed = tick * TICK
+        m.timer = base + elapsed + ns
+        slot = divmod(m.timer, S) if frozen else (0, m.niche)
+        m.wr(m.tick, pack("<QI4xQI4xQI4x", *divmod(base, S), *divmod(elapsed, S), *slot))
+        m.wr(m.tick + 64, pack("<I", tick))
+        self.ops, self.vectors, self.release_ops = [], [], []
+        before = self.table()
+        m.actions, m.fractional, m.time_reads = [], [], 0
+        m.tracking = True
+        m.invoke(m.entry, m.scene)
+        m.tracking = False
+        check(m.rq(m.owner + 16) == 0 and m.u32(m.functions + 16) == 0, "leaked borrow")
+        check(
+            len(m.fractional) == 1 and m.time_reads == int(not frozen),
+            ("clock reads", m.fractional, m.time_reads),
+        )
+        self.verify_release(tick, before)
+        return m.fractional[0], self.ops, self.vectors, self.table()
+
+
+def start_events(mode, expr, x, y, end, start=100):
+    sid = 210
+    return [
+        ("GameStateInfo", {"game_state": "Setup"}),
+        ("SoldierInfo", {"soldier_id": sid, "player_id": 20}),
+        ("TeamInfo", {"entity_id": sid, "team": "Team1"}),
+        ("ColorInfo", {"entity_id": 20, "color": {"r": 7, "g": 121, "b": 238}}),
+        ("FunctionModeInfo", {"function_mode": mode}),
+        ("FunctionInfo", {"owner_id": sid, "function": expr, "corrected_function": expr}),
+        ("FunctionPoints", {"owner_id": sid, "start_x": x, "start_y": y, "end_x": end}),
+        ("FunctionActive", {"owner_id": sid, "active_tick": start}),
+    ]
+
+
+def ops_named(ops, name):
+    return [op[1:] for op in ops if op[0] == name]
+
+
+def compact(rows):
+    return json.dumps(rows, separators=(",", ":"), sort_keys=True).encode()
+
+
+class Pair:
+    def __init__(self, player, frozen, previous):
+        self.runners = [Renderer(Original()), Renderer(Rebuilt(player), previous=previous)]
+        self.frozen = frozen
+        self.trace = sha256()
+        self.frames = 0
+        self.points = 0
+        self.heads = 0
+        self.freed = 0
+
+    def feed(self, tick, events):
+        for runner in self.runners:
+            m = runner.m
+            # The scripted Linux connection ticks immediately before dispatch.
+            m.wr(m.tick + 64, pack("<I", tick - int(runner.original)))
+            m.feed(events)
+            check(m.u32(m.tick + 64) == tick, "event tick")
+
+    def draw(self, tick, ns=0):
+        a, b = [runner.draw(tick, ns, self.frozen) for runner in self.runners]
+        clock, ops, vectors, table = a
+        check(clock == b[0], ("fractional tick", tick, ns, fl(clock), fl(b[0])))
+        if ops != b[1]:
+            delta = next(
+                (i, left, right)
+                for i, (left, right) in enumerate(zip_longest(ops, b[1]))
+                if left != right
+            )
+            raise AssertionError(("engine call or lookup", tick, ns, delta))
+        check(vectors == b[2], ("full f64 trajectories", tick, ns))
+        check(table == b[3], ("line table", tick, ns, table, b[3]))
+        self.trace.update(compact((tick, ns, clock, ops, table)))
+        for raw in vectors:
+            self.trace.update(raw)
+        self.frames += 1
+        self.points += len(ops_named(ops, "add"))
+        self.heads += len(ops_named(ops, "head"))
+        self.freed += len(ops_named(ops, "free"))
+        return a
+
+    def shot(self, name, start, total, ode):
+        """Cover every integer tick, and adjacent ns across the last point."""
+        q, r = divmod(total, 30)
+        end = start + q + 60 + int(r != 0)
+        edge = (start + q, (r * TICK + 29) // 30)
+        prev = (edge[0], edge[1] - 1) if r else (edge[0] - 1, TICK - 1)
+        samples = {(t, 0) for t in range(start - 1, end + 2)}
+        samples.update([(start, TICK - 1), (start + 1, 1), (start + 1, TICK - 1), (end - 1, TICK - 1)])
+        first_more = (start + 1, (TICK + 29) // 30)
+        preceding = (first_more[0], first_more[1] - 1)
+        if total > 30:
+            samples.update([prev, edge, preceding, first_more])
+        for runner in self.runners:
+            m = runner.m
+            check(m.rd(m.mode + 0x1A, 1) == bytes([ode]), "mode")
+        first, final, last, zero, freed = None, None, None, None, None
+        raw = line = None
+        written = 0
+        marks = []
+        for t, ns in sorted(samples):
+            bits, ops, vectors, table = self.draw(t, ns)
+            updates, fade = ops_named(ops, "update"), ops_named(ops, "fade")
+            added, heads = ops_named(ops, "add"), ops_named(ops, "head")
+            removed, created = ops_named(ops, "free"), ops_named(ops, "new")
+            changed = ops_named(ops, "position")
+            check(bool(changed) == (start + 1 < t <= end or (t == start + 1 and ns > 0)), "transform")
+            check(bool(removed) == (t == end), ("removal", t, ns, removed))
+            if removed:
+                check(line is not None and removed == [(line, total)], "queue_free handle and count")
+                freed = t
+            t0 = (t, ns)
+            if not start < t < end:
+                check(not (updates or fade or added or table or heads or created), "invisible")
+                continue
+            [update], [(sid, alpha)], [cached], [path] = updates, fade, table, vectors
+            owner, n, count, _rgb = update
+            check(n == total and owner == sid == cached[0], "owner and length")
+            check(count == min(total, int((fl(bits) - start) * 30)), ("prefix", t0, update))
+            if total > 30 and t0 in (preceding, first_more):
+                check(count == (31 if t0 == first_more else 30), ("first increment", t0, count))
+            if raw is None:
+                raw, line, first = path, cached[1], t0
+                check(created == [(line,)] and count == min(total, 30), "first append")
+            else:
+                check(not created and cached[1] == line and raw == path, "line identity")
+            check(cached[2] == count and len(added) == count - written, "append window")
+            for i, point in enumerate(added, written):
+                check(point == (line, *map(f32, unpack("<2d", raw[16 * i : 16 * i + 16]))), "point bits")
+            written = count
+            alpha32 = f32(fl(alpha))
+            check(alpha32 == cached[-1] == ops_named(ops, "rgba")[-1][-1], "line alpha")
+            expected = max(0.0, 1.0 - max(0, t - start - q) / 60.0)
+            check(fl(alpha) == expected, ("alpha", t0, fl(alpha), expected))
+            if alpha32:
+                last = t
+            elif zero is None:
+                zero = t
+            indices = [i for handle, i in ops_named(ops, "read") if handle == line]
+            check(indices == list(range(count - 1, max(-1, count - 26), -5)), ("head indices", indices))
+            for i, head in zip(indices, heads, strict=True):
+                check(
+                    head[:2] == tuple(map(f32, unpack("<2d", raw[16 * i : 16 * i + 16]))),
+                    "head position",
+                )
+                check(head[-4:] == cached[-4:], "head rgba")
+            if final is None and count == total:
+                final = t0
+            if t0 in (
+                first,
+                preceding,
+                first_more,
+                prev,
+                edge,
+                (start + q + 1, 0),
+                (start + q + 59, 0),
+                (start + q + 60, 0),
+            ):
+                marks.append([t, ns, count, len(added), f"{alpha32:08x}", indices])
+        check(final == (edge if total > 30 else first), ("last point", final, edge))
+        check((last, zero, freed) == (start + q + 59, end - 1 if r else None, end), "lifetime")
+        return dict(
+            case=name,
+            active=start,
+            total=total,
+            sampled_frames=len(samples),
+            first=first,
+            final=final,
+            last_nonzero=last,
+            zero=zero,
+            queue_free=freed,
+            path_sha256=sha256(raw).hexdigest(),
+            first_xy=unpack("<2d", raw[:16]),
+            last_xy=unpack("<2d", raw[-16:]),
+            marks=marks,
+        )
+
+    def interruption(self):
+        # Same soldier, valid replacement between consecutive draws, then one
+        # draw while the next FunctionInfo has no points or activation yet.
+        self.feed(395, start_events("DiffEqFunction", "x", 0.0, 0.0, 2.0, 400))
+        self.draw(400)
+        self.draw(401)
+        _, ops, [old], [entry] = self.draw(402)
+        check(entry[2] == 60, "initial count")
+        short = start_events("DiffEqFunction", "0", 0.0, 0.0, 0.25, 402)
+        self.feed(403, short[-3:])
+        _, ops, [new], [kept] = self.draw(403)
+        check(len(new) == 27 * 16 and kept[1:3] == entry[1:3], "shorter path")
+        check(not ops_named(ops, "add") and not ops_named(ops, "free"), "no append or free")
+        indices = [i for _, i in ops_named(ops, "read")]
+        check(indices == [59, 54, 49, 44, 39], "old comet")
+        head = ops_named(ops, "head")[0]
+        check(head[:2] == tuple(map(f32, unpack("<2d", old[59 * 16 : 60 * 16]))), "cached position")
+        check(head[:2] != tuple(map(f32, unpack("<2d", new[-16:]))), "control")
+        nxt = start_events("DiffEqFunction", "x", 0.0, 0.0, 2.0, 407)
+        self.feed(405, nxt[-3:-2])
+        _, ops, vectors, table = self.draw(405)
+        check(ops_named(ops, "free") == [(entry[1], 60)] and not (vectors or table), "reset line")
+        self.feed(406, nxt[-2:])
+        self.draw(407, TICK - 1)
+        _, ops, _, [active] = self.draw(408)
+        check(
+            active[1] != entry[1] and active[2] == 30 and len(ops_named(ops, "add")) == 30,
+            "replacement line",
+        )
+        _, ops, _, table = self.draw(477)
+        check(ops_named(ops, "free") == [(active[1], 30)] and not table, "skip to expired")
+        return dict(
+            case="interruption",
+            old=60,
+            new=27,
+            kept=kept[2],
+            head_indices=indices,
+            queued_at=405,
+            new_line_at=408,
+            new_count=30,
+            skipped_tail_free=477,
+        )
+
+
+REPLAY_SHA = "d01bb2fee997fda2fb36734e5fe502d010f38d5f874d6b131f971e7268fedb4d"
+
+
+def run(player, replay, frozen, previous):
+    p = Pair(player, frozen, previous)
+    rows = []
+    for mode, expr, end, start, n in [
+        ("DiffEqFunction", "x", 2.0, 100, 299),
+        ("NormalFunction", "0", 1.96, 200, 210),
+        ("NormalFunction", "0", 0.0, 280, 1),
+    ]:
+        p.feed(start - 4, start_events(mode, expr, 0.0, 0.0, end, start))
+        rows.append(p.shot(f"{mode}-{expr}-{n}", start, n, mode == "DiffEqFunction"))
+    rows.append(p.interruption())
+    blob = replay.read_bytes()
+    check(sha256(blob).hexdigest() == REPLAY_SHA, "unexpected replay bytes")
+    events = gzip.decompress(blob).splitlines()
+
+    def group(*lines):
+        data = []
+        times = set()
+        for line in lines:
+            row = json.loads(events[line - 1])
+            [(key, value)] = row["event"].items()
+            check(frame(key, **value)[2:] in events[line - 1], ("changed wire payload", line))
+            data.append((key, value))
+            times.add(row["tick"])
+        [t] = times
+        p.feed(t, data)
+        return data[-1][1]
+
+    group(141, 147, 175, 178)
+    for info, active, effect, n in [(265, 269, 270, 1918), (301, 304, 305, 1689)]:
+        group(info, info + 1)
+        start = group(active)["active_tick"]
+        row = p.shot(f"{replay.name}:{info}", start, n, True)
+        explosion = json.loads(events[effect - 1])["event"]["EffectInfo"]
+        row.update(
+            explosion_tick=explosion["start_tick"], explosion_xy=(explosion["pos_x"], explosion["pos_y"])
+        )
+        rows.append(row)
+    check(all(len(m.releases) == p.freed == 7 for m in p.runners), "missing queue_free")
+    return dict(
+        cases=rows,
+        frames=p.frames,
+        appends=p.points,
+        heads=p.heads,
+        original_release=p.runners[0].releases,
+        player_release=p.runners[1].releases,
+        queue_free=p.freed,
+        trace_sha256=p.trace.hexdigest(),
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    image = parser.add_mutually_exclusive_group(required=True)
+    image.add_argument("--player", type=Path, help="strict candidate, queue_free before eviction")
+    image.add_argument("--previous", type=Path, help="negative control, must evict before queue_free")
+    parser.add_argument(
+        "--replay", type=Path, default=REF_DIR / "replays/gw2-replays-snapshot/replays/1782764906"
+    )
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--output", type=Path, help="write paired summary")
+    output.add_argument(
+        "--check",
+        nargs="?",
+        const=True,
+        type=Path,
+        help="verify behavior, optionally compare against a saved summary",
+    )
+    args = parser.parse_args()
+    emu.SO = str(REF_DIR / "game/libgraphwarrust.so")
+    path = args.previous or args.player
+    previous = bool(args.previous)
+    running = run(path, args.replay, False, previous)
+    frozen = run(path, args.replay, True, previous)
+    check(running == frozen, "clock sources disagree")
+    out = dict(
+        original_sha256=sha256(Path(emu.SO).read_bytes()).hexdigest(),
+        player_sha256=sha256(path.read_bytes()).hexdigest(),
+        previous=previous,
+        replay_sha256=REPLAY_SHA,
+        clocks=["running", "frozen"],
+        per_clock=running,
+    )
+    if isinstance(args.check, Path):
+        check(compact(json.loads(args.check.read_bytes())) == compact(out), "summary changed")
+    if args.output:
+        args.output.write_text(json.dumps(out, indent=2) + "\n")
+    print("per clock", {k: v for k, v in running.items() if not isinstance(v, list)})
+    for who in ("original_release", "player_release"):
+        print(who, "first", running[who][0])
+    for row in running["cases"]:
+        if "final" in row:
+            print(
+                row["case"],
+                "last point",
+                row["final"],
+                "alpha=0",
+                row["zero"],
+                "queue_free",
+                row["queue_free"],
+            )
+        else:
+            print(row)
+
+
+if __name__ == "__main__":
+    main()

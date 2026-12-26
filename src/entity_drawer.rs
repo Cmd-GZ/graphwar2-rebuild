@@ -4,8 +4,6 @@
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::entity_drawer::*;
 
-pub const PI: f64 = std::f64::consts::PI;
-
 /// Vertex count per arc segment passed to `CanvasItem::draw_arc`.
 pub const ARC_POINT_COUNT: u32 = 10;
 
@@ -44,9 +42,6 @@ pub const ARROW_HALF_SPREAD_RAD: f64 = 0.20943951023931953;
 
 /// Radial thickness added to the ring radius for the outer base vertices of each arrow (`0.5` board units).
 pub const ARROW_RADIUS_DELTA: f64 = 0.5;
-
-/// Total half-angle sweep from open to closed (`HALF_ANGLE_MAX_RAD - HALF_ANGLE_MIN_RAD`).
-pub const HALF_ANGLE_SWEEP_RAD: f64 = HALF_ANGLE_MAX_RAD - HALF_ANGLE_MIN_RAD;
 
 /// Double-precision 2D point in board or control coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -220,21 +215,6 @@ pub enum EntityChildNode {
 }
 
 impl EntityChildNode {
-    /// Returns `true` for the three `Sprite2D` cosmetic layers, `false` for `NameLabel`.
-    pub const fn is_sprite(self) -> bool {
-        !matches!(self, EntityChildNode::NameLabel)
-    }
-
-    /// Returns the corresponding `GraphwarTextureLoader` lookup method name, or `None` for `NameLabel`.
-    pub const fn texture_method(self) -> Option<&'static str> {
-        match self {
-            EntityChildNode::SkinSprite => Some("get_skin_texture"),
-            EntityChildNode::FaceSprite => Some("get_face_texture"),
-            EntityChildNode::HatSprite => Some("get_hat_texture"),
-            EntityChildNode::NameLabel => None,
-        }
-    }
-
     /// Zero-based sprite cache table index matching child stacking order (`Skin` -> `Face` -> `Hat`).
     pub const fn sprite_index(self) -> Option<usize> {
         match self {
@@ -245,17 +225,6 @@ impl EntityChildNode {
         }
     }
 }
-
-/// Child node kinds owned by `EntityDrawer` in `process` creation and stacking order.
-pub const ENTITY_CHILD_NODES: [EntityChildNode; 4] = [
-    EntityChildNode::SkinSprite,
-    EntityChildNode::FaceSprite,
-    EntityChildNode::HatSprite,
-    EntityChildNode::NameLabel,
-];
-
-/// `CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS` (`4`) applied to all entity `Sprite2D` nodes.
-pub const SPRITE_TEXTURE_FILTER: i32 = 4;
 
 /// `Sprite2D::flip_v` value (`true`) applied to all entity `Sprite2D` nodes to compensate for negative Y scale.
 pub const SPRITE_FLIP_V: bool = true;
@@ -411,18 +380,6 @@ use {
 };
 
 #[cfg(feature = "gdext-bindings")]
-/// Edge length in pixels for generated solid-color fallback textures when asset files are absent.
-pub const DEFAULT_TEXTURE_SIZE: i32 = 8;
-
-#[cfg(feature = "gdext-bindings")]
-/// Default directory containing extracted texture assets.
-pub const DEFAULT_ASSETS_ROOT: &str = "res://assets";
-
-#[cfg(feature = "gdext-bindings")]
-/// Asset manifest filename checked by `assets_available`.
-pub const ASSETS_MANIFEST: &str = "MANIFEST.tsv";
-
-#[cfg(feature = "gdext-bindings")]
 /// Candidate container extensions probed when resolving `res://<dir>/<name>.svg` under `assets_root`.
 pub const TEXTURE_EXTS: [&str; 4] = ["ctex", "png", "webp", "svg"];
 
@@ -435,26 +392,6 @@ pub fn asset_candidates(assets_root: &str, res_path: &str) -> Vec<String> {
         .iter()
         .map(|ext| format!("{assets_root}/{stem}.{ext}"))
         .collect()
-}
-
-#[cfg(feature = "gdext-bindings")]
-/// Default packed RGB color (opaque red) used by standalone ring previews when no entity color is bound.
-pub const DEFAULT_TEAM_COLOR: i64 = 0x0000_00ff;
-
-#[cfg(feature = "gdext-bindings")]
-/// Total primitive count emitted per local human on-turn soldier (3 arcs + 3 arrows).
-pub const RING_PRIMITIVES_PER_ENTITY: usize = 6;
-
-#[cfg(feature = "gdext-bindings")]
-/// Projects board coordinates into control pixels using [`entity_drawer::sprite_transform`].
-pub fn ring_center_px(size: BoardVec2, packed: u32, board: BoardVec2) -> BoardVec2 {
-    entity_drawer::sprite_transform(size, packed, 1, board.x, board.y).position
-}
-
-#[cfg(feature = "gdext-bindings")]
-/// Returns pixels per board unit (`size.x / 50.0`).
-pub fn ring_canvas_scale(size: BoardVec2) -> f64 {
-    (size.x as f32 / entity_drawer::PIXELS_PER_UNIT_DIVISOR) as f64
 }
 
 #[cfg(feature = "gdext-bindings")]

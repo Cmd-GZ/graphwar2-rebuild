@@ -169,14 +169,12 @@ impl FunctionDrawer {
         slice.len()
     }
 
-    /// Removes a curve from the table and queues its `Line2D` node for deletion.
-    pub(crate) fn remove_function(&mut self, id: u32) -> bool {
-        if let Some(mut curve) = self.lines.remove(&id) {
+    /// Queues the cached line for deletion, then removes it from the table.
+    pub(crate) fn remove_function(&mut self, id: u32) {
+        if let Some(curve) = self.lines.get_mut(&id) {
             curve.line.queue_free();
-            true
-        } else {
-            false
         }
+        self.lines.remove(&id);
     }
 
     /// Updates position, stroke width, scale, and joint mode on all active `Line2D` nodes.

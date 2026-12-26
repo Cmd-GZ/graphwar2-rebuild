@@ -173,10 +173,7 @@
         assert_eq!(layout.modulate.a, 1.0);
     }
 
-    /// 准备圈的投影就是 sprite 那条投影（本文件**没有第二份**棋盘→像素算式）。
-    ///
-    /// 控件 `500×300`、不翻面、棋盘 `(5, 5)` ⇒ `k = 10` ⇒ `(250 + 50, 150 − 50) = (300, 100)`，
-    /// 与 [`sprite_transform_matches_the_hand_computed_expectation`] 那两个数**必须一样**。
+    /// The preview uses the sprite projection for the same board point.
     #[test]
     fn ring_projection_reuses_the_sprite_projection() {
         let size = BoardVec2::new(500.0, 300.0);
@@ -184,6 +181,14 @@
         assert!((center.x - 300.0).abs() < 1e-4, "x={}", center.x);
         assert!((center.y - 100.0).abs() < 1e-4, "y={}", center.y);
         assert!((ring_canvas_scale(size) - 10.0).abs() < 1e-9);
+    }
+
+    /// Linux draw_set_transform with one local human on turn, first on team 1, then team 2.
+    #[test]
+    fn ring_transform_matches_each_team_orientation() {
+        let size = Vector2::new(500.0, 300.0);
+        assert_eq!(ring_transform(size, 0x0001_0001), (250.0, 150.0, 10.0, -10.0));
+        assert_eq!(ring_transform(size, 0x0100_0100), (250.0, 150.0, -10.0, -10.0));
     }
 
     /// 一具准备态士兵发 **6** 条图元：先 3 段弧（`Arc`）、再 3 个箭头（`Polygon`），
@@ -202,6 +207,7 @@
         };
         let prims = entity_drawer::entity_primitives(input);
         assert_eq!(prims.len(), RING_PRIMITIVES_PER_ENTITY);
+        assert_eq!(RING_PRIMITIVES_PER_ENTITY, 6);
 
         let h = entity_drawer::HALF_ANGLE_MIN_RAD; // base 查不到 ⇒ 恒 π/6
         let angles = entity_drawer::segment_angles(0.0);

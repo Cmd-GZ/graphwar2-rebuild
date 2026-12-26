@@ -18,9 +18,6 @@ pub const FIXED_STEP_SECONDS: f64 = 0.001_666_666_666_666_666_8;
 /// Tick offset added when transitioning non-terminal particle phases (`600` ticks).
 pub const PHASE_TICKS: u32 = 660_u32 - 60;
 
-/// Bitmask of terminal particle phases (`{0, 1, 3, 4, 6}`) that do not transition during integration.
-pub const STATE_TERMINAL_MASK: u32 = 0x5b;
-
 /// Fixed time delta passed to `step_effect` on each `tick_event` (`1/60` s).
 pub const TICK_DELTA_SECONDS: f64 = 0.016_666_666_666_666_666;
 
@@ -39,8 +36,6 @@ pub const ANTIALIASED: bool = false;
 pub const SCALE_DIVISOR: f32 = 50.0;
 /// Centering factor (`0.5`) for positioning the canvas origin at the control midpoint.
 pub const HALF: f32 = 0.5;
-/// Negative zero used to flip the Y-axis sign.
-pub const Y_FLIP: f32 = -0.0;
 
 /// World-space particle positions and velocities.
 pub type Vec2D = vector2d::Vector2D<f64>;
@@ -86,27 +81,6 @@ pub enum Phase {
 }
 
 impl Phase {
-    pub const COUNT: usize = 7;
-
-    /// Converts a raw byte into a [`Phase`], returning `None` if out of range (`>= 7`).
-    pub fn from_byte(v: u8) -> Option<Phase> {
-        const ALL: [Phase; Phase::COUNT] = [
-            Phase::CircleSmall,
-            Phase::Polygon,
-            Phase::CircleLargeA,
-            Phase::CircleLargeB,
-            Phase::LineA,
-            Phase::LineB,
-            Phase::CircleDark,
-        ];
-        ALL.iter().copied().find(|p| *p as u8 == v)
-    }
-
-    /// Returns `true` if this phase does not advance to another phase in `step_effect`.
-    pub fn is_terminal(self) -> bool {
-        (STATE_TERMINAL_MASK >> (self as u8)) & 1 != 0
-    }
-
     /// Circle radius for circular phases, or `None` for polygon and line phases.
     pub fn circle_radius(self) -> Option<f32> {
         match self {
@@ -126,31 +100,6 @@ impl Phase {
             Phase::CircleDark => COLOR_PHASE6,
         }
     }
-}
-
-/// Computes linear fade alpha for phases 0 and 1 at `now_tick`.
-pub fn alpha_at(now_tick: u32, start_tick: u32, duration_ticks: u32) -> f32 {
-    if now_tick <= start_tick {
-        return ALPHA_GAIN;
-    }
-    polygon_alpha((now_tick - start_tick) as f32 / duration_ticks as f32)
-}
-
-/// Scales remaining normalized lifetime `1.0 - t` by [`ALPHA_GAIN`], clamped below at `0.0`.
-pub fn polygon_alpha(t: f32) -> f32 {
-    ((1.0 - t) * ALPHA_GAIN).max(0.0)
-}
-
-/// Converts a time delta in seconds to integer ticks (`clamp(60.0 * delta, 0, u32::MAX)` truncated).
-pub fn ticks_for_delta(delta_seconds: f64) -> u32 {
-    let t = TICKS_PER_SECOND * delta_seconds;
-    let t = t.max(0.0);
-    let t = if t > u32::MAX as f64 {
-        u32::MAX as f64
-    } else {
-        t
-    };
-    t as u32
 }
 
 #[cfg(not(feature = "player-build"))]
@@ -462,13 +411,6 @@ impl EffectDrawer {
         #[cfg(feature = "player-build")]
         let root = Some(root.unwrap());
         root
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
-        let root = Self::live_root(self.base().clone().upcast())?;
-        let backend = root.bind().get_graphwar_backend();
-        Some(backend)
     }
 
     /// Discard active groups without cancelling queued effect IDs.
@@ -809,8 +751,6 @@ pub mod runtime {
     use crate::graphwar_game_client::GraphwarGameClient;
     use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
     use crate::graphwar_tick_handler::GraphwarTickHandler;
-    #[cfg(not(feature = "player-build"))]
-    use {super::SUBSCRIBED_EVENTS, crate::graphwar_backend::GraphwarBackend};
 
     pub(super) type Groups = HashMap<u32, EffectData>;
     pub(super) type Obstacles = Option<Rc<RefCell<GraphwarObstacleManager>>>;
@@ -827,22 +767,6 @@ pub mod runtime {
         ) {
             *obstacles = Some(client.get_module());
             *clock = Some(client.get_module());
-        }
-
-        /// Caches client modules if connected and registers `effect_info_event` and `tick_event` callbacks.
-        #[cfg(not(feature = "player-build"))]
-        pub(super) fn subscribe(
-            obstacles: &mut Obstacles,
-            clock: &mut Clock,
-            backend: &mut GraphwarBackend,
-            info: impl FnMut(&GraphwarEvent) + 'static,
-            tick: impl FnMut(&GraphwarEvent) + 'static,
-        ) {
-            if let Some(client) = &backend.client {
-                Self::refresh(obstacles, clock, client);
-            }
-            backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], Box::new(info));
-            backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], Box::new(tick));
         }
 
         pub(super) fn effect_id(event: &GraphwarEvent) -> u32 {

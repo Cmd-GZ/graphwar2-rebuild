@@ -77,6 +77,12 @@ impl Drop for EffectDrawer {
 }
 
 impl EffectDrawer {
+    fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
+        let root = Self::live_root(self.base().clone().upcast())?;
+        let backend = root.bind().get_graphwar_backend();
+        Some(backend)
+    }
+
     fn diag_key(&self) -> usize {
         self as *const Self as usize
     }

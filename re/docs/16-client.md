@@ -1280,12 +1280,36 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：**揭示量 = `(fractional_tick − active_tick) × 30`**（`0x4b5df0` 内 `0x4b67a0`–`0x4b6815`，即每 tick 揭示 30 个点）；线宽 `Line2D::set_width(**0.125**)`（f32 槽 `0x1baff8`）、`set_joint_mode(**2** = ROUND)`、颜色 = 打包 u32 三通道 `/255`。
 - **结论**：`EntityDrawer::draw`（`0x4b2890`）**不画弹道**：只画 `draw_arc` ×3 + 实心多边形 ×3（走 `0x4b9a70`），**零** `draw_line`/`add_point`。
 - **证据**：`# 绘图原语字面量`：`draw_line 0x29ef7a` / `draw_rect 0x29ef83` / `draw_circle 0x29ef8c` / `draw_polygon 0x29ef97` / `draw_texture_rect 0x29efd8` / `draw_set_transform 0x29efe9` / `draw_arc 0x19f9d0`（单独一片）/ `Line2D: add_point 0x29f39f, set_width 0x29f346, set_default_color 0x29f3c5, set_joint_mode 0x29f3a8, get_point_count 0x29f3b6`。
-- **档位**：逐位（`0x4993c0` `FunctionDrawer::draw` 5 枚彗星头圆半径与参数）/ 观测（全部 vaddr）/ 推断（30 这个揭示步长在 ODE 局是否同样）。
+- **档位**：逐位（`0x4993c0` 的彗星头参数及 §69.5 样本的普通和微分方程轨迹）/ 观测（各调用地址）。
 - **否证**：本篇 §12 与 `docs/06-verification.md` 早期"弹道由 `draw_line` 画"作废（有界穷举，正对照用已知槽 `0x9bc020`）。
 
-### 69.5 仍未证的（照实写）
+### 69.5 普通与微分方程轨迹的首末点和淡出
 
-- ODE（`DiffEqFunction`）局里的揭示步长；`0x4b67a0` 那段在"弹道被打断"时的等价性（注：`0x4993c0` 身份已解出为 `FunctionDrawer::draw`，见本节主结论）。
+〔逐位〕[双端绘制探针](../tools/function_draw_reveal.py) 执行 Linux 2.0.60 与未剥离符号的 Linux 玩家库。两端分别解码事件并采样，保留实际时钟插值、`GraphwarPlane::draw`、函数表与线条表，替换外部时钟源和 Godot 调用。每种时钟各对照 497 帧，运行和冻结时的结果一致。两端每组的本帧目标长度、完整 f64 点列、追加的 4,207 个 f32 坐标对、颜色、2,088 次绘制彗星头圆的参数和 7 次 `queue_free` 的时刻均相同。未测 GPU 像素或引擎实际销毁时刻。
+
+〔观测〕整数刻必须超过激活刻。激活刻末尾仍不建线，下一刻起点直接补至 `min(30, 总点数)`。普通和微分方程模式都以每刻 30 点揭示。下表的纳秒是进入该整数刻后的余量，末点前 1 ns 均少一个点。后两行取自冻结回放 `1782764906`，只送入第 141、147、175、178、265–266、269、301–302、304 行的原始事件载荷。两次发射都来自 Team2 的 5377。
+
+| 输入 | 激活刻 | 点数 | 补入末点的刻与余量 | 最后非零 alpha | 零 alpha 仍有线 | 请求删除 |
+|---|---:|---:|---|---:|---:|---:|
+| 普通 `0` | 200 | 210 | 207 + 0 ns | 266 | 无 | 267 |
+| 微分方程 `x` | 100 | 299 | 109 + 16,111,111 ns | 168 | 169 | 170 |
+| 微分方程 `4x` | 30330 | 1918 | 30393 + 15,555,555 ns | 30452 | 30453 | 30454 |
+| 微分方程 `4x*9` | 32068 | 1689 | 32124 + 5,000,000 ns | 32183 | 32184 | 32185 |
+
+〔观测〕令 `n = 30q + r`，`d` 为激活后经过的整数刻数。淡出在 `d = q+1` 开始，`d = q+59` 时 alpha 为 `1/60`。在 `d = q+60`，`r = 0` 的线已退出活动集合，`r > 0` 的线仍以零 alpha 提交彗星头，下一刻删除。单点合成样本首次绘制就以 `59/60` 提交一个圆。活动筛选和淡出入口见[函数表验证](06-verification.md)及 §90。
+
+〔观测〕请求删除与移出缓存的先后可以独立判别。原版 `0x498c37` 调用 `queue_free` 时，参数仍指向桶内的句柄。返回 `0x498c3d` 后，`0x498c5c → 0x486740` 才在 `0x48685e` 递减表长。旧玩家库（`e599bee9`，SHA-256 前缀 `a9032406c47df298`）两种时钟各 7 次均先出表。首例在 tick 170，`0x47e6ee` 递减表长，随后进入 `queue_free`（返回地址 `0x4721fb`）。相同的引擎调用和帧末空表无法区分两种顺序。探针以 `--previous` 验证旧序，`--player` 要求与原版同序。
+
+〔观测〕合成的同编号换线中，若两次绘制间把已画 60 点的轨迹替换为已激活的 27 点轨迹，两个版本均继续读取旧线的下标 59、54、49、44、39。若单发 `FunctionInfo` 后先绘制一帧，此时还没有新点列和激活刻，旧线立即出表。再补齐事件后，首个活动刻新建线并从头写入 30 点。〔未知〕普通游戏是否会产生前一种无间隔换线。这里没有模拟任意碰撞中断。
+
+〔观测〕[五个原版映像](../tools/function_remove_platforms.py)的 `remove_function` 分别在 Linux `0x498b70`、Android `0x390a2c`、Windows RVA `0x15b6f0`、Mac x86-64 `0x169030`、arm64 `0x15eb38`。非空错键和空表重删都执行最后的 `remove_entry`。命中时先用原位句柄请求删除，再计算第二次哈希。测试只替换引擎类型检查和 `queue_free`，保留原版查表和删除。〔推断〕五处都把删除结果留在局部栈上，调用者也不取返回值，复原方法采用 `()`。优化前的返回类型仍未知。
+
+`PLAYER` 指保留符号的 Linux 玩家库。第一个命令改用 `--previous "$OLD_PLAYER"` 代替 `--player "$PLAYER"` 可复核修正前的顺序。
+
+```bash
+.reference/venv/bin/python -B re/tools/function_draw_reveal.py --check --player "$PLAYER"
+.reference/venv/bin/python -B re/tools/function_remove_platforms.py --check
+```
 
 ## 70. `EndingGame` 之后没有结算弹窗：联机模式下这条链当时不存在
 

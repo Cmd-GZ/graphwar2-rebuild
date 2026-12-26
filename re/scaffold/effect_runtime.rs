@@ -1,3 +1,22 @@
+use {super::SUBSCRIBED_EVENTS, crate::graphwar_backend::GraphwarBackend};
+
+impl EffectDrawer {
+    /// Caches client modules if connected and registers `effect_info_event` and `tick_event` callbacks.
+    pub(super) fn subscribe(
+        obstacles: &mut Obstacles,
+        clock: &mut Clock,
+        backend: &mut GraphwarBackend,
+        info: impl FnMut(&GraphwarEvent) + 'static,
+        tick: impl FnMut(&GraphwarEvent) + 'static,
+    ) {
+        if let Some(client) = &backend.client {
+            Self::refresh(obstacles, clock, client);
+        }
+        backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], Box::new(info));
+        backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], Box::new(tick));
+    }
+}
+
 /// Holds the drawer's map and module handles for tests without a Godot node.
 #[derive(Default)]
 #[repr(C)]

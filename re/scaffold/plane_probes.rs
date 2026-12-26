@@ -116,8 +116,11 @@ impl GraphwarPlane {
 
     #[func]
     fn remove_function(&mut self, player_id: i64) -> bool {
-        let removed =
-            u32::try_from(player_id).is_ok_and(|id| self.function_drawer.remove_function(id));
+        let removed = u32::try_from(player_id).is_ok_and(|id| {
+            let present = self.function_drawer.get_all_functions().contains(&id);
+            self.function_drawer.remove_function(id);
+            present
+        });
         let key = self.diag_key();
         PLANE_PROBES.with(|map| {
             let mut map = map.borrow_mut();

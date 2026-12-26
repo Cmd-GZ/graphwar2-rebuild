@@ -4,6 +4,31 @@ use crate::graphwar_life_manager::MISSING_STATE;
 use crate::graphwar_plane_pos_manager::PosDef;
 use crate::graphwar_turn_manager::{TurnHolder, TurnMode};
 
+/// Edge length in pixels for generated solid-color fallback textures when asset files are absent.
+pub const DEFAULT_TEXTURE_SIZE: i32 = 8;
+
+/// Default directory containing extracted texture assets.
+pub const DEFAULT_ASSETS_ROOT: &str = "res://assets";
+
+/// Asset manifest filename checked by `assets_available`.
+pub const ASSETS_MANIFEST: &str = "MANIFEST.tsv";
+
+/// Total primitive count emitted per local human on-turn soldier (3 arcs + 3 arrows).
+pub const RING_PRIMITIVES_PER_ENTITY: usize = 6;
+
+/// Projects board coordinates into control pixels using [`entity_drawer::sprite_transform`].
+pub fn ring_center_px(size: BoardVec2, packed: u32, board: BoardVec2) -> BoardVec2 {
+    entity_drawer::sprite_transform(size, packed, 1, board.x, board.y).position
+}
+
+/// Returns pixels per board unit (`size.x / 50.0`).
+pub fn ring_canvas_scale(size: BoardVec2) -> f64 {
+    (size.x as f32 / entity_drawer::PIXELS_PER_UNIT_DIVISOR) as f64
+}
+
+/// Default packed RGB color (opaque red) used by standalone ring previews when no entity color is bound.
+pub const DEFAULT_TEAM_COLOR: i64 = 0x0000_00ff;
+
 /// Cosmetic texture names (`skin`, `face`, `hat`) for standalone preview entities.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct EntityLook {

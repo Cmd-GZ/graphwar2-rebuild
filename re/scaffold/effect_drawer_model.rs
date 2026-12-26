@@ -3,6 +3,60 @@
 pub use EffectData as EffectGroup;
 pub use EffectParticle as Particle;
 
+/// Bitmask of terminal particle phases (`{0, 1, 3, 4, 6}`) that do not transition during integration.
+pub const STATE_TERMINAL_MASK: u32 = 0x5b;
+
+/// Negative-zero sign mask for offline transform checks.
+pub const Y_FLIP: f32 = -0.0;
+
+impl Phase {
+    pub const COUNT: usize = 7;
+
+    /// Converts a raw byte into a [`Phase`], returning `None` if out of range (`>= 7`).
+    pub fn from_byte(v: u8) -> Option<Phase> {
+        const ALL: [Phase; Phase::COUNT] = [
+            Phase::CircleSmall,
+            Phase::Polygon,
+            Phase::CircleLargeA,
+            Phase::CircleLargeB,
+            Phase::LineA,
+            Phase::LineB,
+            Phase::CircleDark,
+        ];
+        ALL.iter().copied().find(|p| *p as u8 == v)
+    }
+
+    /// Returns `true` if this phase does not advance to another phase in `step_effect`.
+    pub fn is_terminal(self) -> bool {
+        (STATE_TERMINAL_MASK >> (self as u8)) & 1 != 0
+    }
+}
+
+/// Computes linear fade alpha for phases 0 and 1 at `now_tick`.
+pub fn alpha_at(now_tick: u32, start_tick: u32, duration_ticks: u32) -> f32 {
+    if now_tick <= start_tick {
+        return ALPHA_GAIN;
+    }
+    polygon_alpha((now_tick - start_tick) as f32 / duration_ticks as f32)
+}
+
+/// Scales remaining normalized lifetime `1.0 - t` by [`ALPHA_GAIN`], clamped below at `0.0`.
+pub fn polygon_alpha(t: f32) -> f32 {
+    ((1.0 - t) * ALPHA_GAIN).max(0.0)
+}
+
+/// Converts a time delta in seconds to integer ticks (`clamp(60.0 * delta, 0, u32::MAX)` truncated).
+pub fn ticks_for_delta(delta_seconds: f64) -> u32 {
+    let t = TICKS_PER_SECOND * delta_seconds;
+    let t = t.max(0.0);
+    let t = if t > u32::MAX as f64 {
+        u32::MAX as f64
+    } else {
+        t
+    };
+    t as u32
+}
+
 impl EffectParticle {
     pub fn new(pos: Vec2D, start_tick: u32, duration_ticks: u32, phase: Phase) -> Self {
         Self {

@@ -248,17 +248,16 @@ impl FunctionDrawerCore {
         true
     }
 
-    /// Removes and frees a single curve by `entity_id`.
+    /// Queues the cached line for deletion, then removes it from the table.
     pub fn remove_function(
         &mut self,
         entity_id: u32,
         host: &mut dyn FunctionDrawerHost,
     ) -> bool {
-        let Some(entry) = self.lines.remove(&entity_id) else {
-            return false;
-        };
-        host.queue_free_line(entry.handle);
-        true
+        if let Some(entry) = self.lines.get(&entity_id) {
+            host.queue_free_line(entry.handle);
+        }
+        self.lines.remove(&entity_id).is_some()
     }
 
     /// Removes and frees all curves.
