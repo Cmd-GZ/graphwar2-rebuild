@@ -3,7 +3,8 @@
 
 Run --predict on the public §165 projection. Select before grading and check
 every changed assignment in a fresh predictor with no later requests. No
-replay, prediction cache or per-player data is written to disk.
+replay, prediction cache or per-player data is written to disk. Optionally
+check both choices and all their prefix shots against the Linux release.
 """
 
 import argparse
@@ -438,6 +439,15 @@ def main():
     parser.add_argument("--baseline", type=Path, required=True, help="prefire --predict and --grade")
     parser.add_argument("--matrix", type=Path, help="trial predictor (defaults to --baseline)")
     parser.add_argument("--check", action="store_true", help="compare the complete anonymous summary")
+    parser.add_argument(
+        "--original-jobs",
+        type=int,
+        choices=(1, 2),
+        help="also check changed forecasts against the Linux room and receiver",
+    )
+    parser.add_argument(
+        "--groups", action="store_true", help="compare locked trials with identical shooter positions"
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("requires Python assertions")
@@ -457,9 +467,29 @@ def main():
     result["sample"]["files"] = len(files)
     result.update(blind=blind, controls=checks, forecast_digest=digest)
     text = json.dumps(result, indent=2, sort_keys=True) + "\n"
-    print(text, end="")
+
     if args.check and text != OUT.read_text(encoding="utf-8"):
         raise SystemExit(f"mismatch in {OUT.name}")
+    if args.groups:
+        from prefire_history_groups import inspect
+
+        groups = inspect(locked)
+        assert all(result["sample"][k] == n for k, n in groups["sample"].items() if k != "pool_rows")
+        if args.check:
+            expected = OUT.with_name("prefire_history_groups.json")
+            if groups != json.loads(expected.read_bytes()):
+                raise SystemExit(f"mismatch in {expected.name}")
+        result["groups"] = groups
+    if args.original_jobs:
+        from prefire_history_native import posthoc
+
+        native = posthoc(baseline, files, predictions, locked, digest, args.original_jobs)
+        if args.check:
+            expected = OUT.with_name("prefire_history_native.json")
+            if native != json.loads(expected.read_bytes()):
+                raise SystemExit(f"mismatch in {expected.name}")
+        result["original"] = native
+    print(json.dumps(result, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

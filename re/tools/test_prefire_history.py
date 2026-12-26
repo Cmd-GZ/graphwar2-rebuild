@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 
 from prefire_corpus import as_u64
+from prefire_history_groups import compare, labels, parts
 from prefire_history import Opening, arrivals, controls, cuts, explosion, select, walk
 
 COUNT = "TurnCountInfo", {"turn_count": 0}, None
@@ -30,6 +31,41 @@ def fixture(rows, forecasts):
         for (_, key, _), pairs in zip(tokens, forecasts, strict=True)
     ]
     return tokens, game
+
+
+class BranchGroups(unittest.TestCase):
+    def test_spellings_and_tick_are_separate_from_geometry(self):
+        def build(x, tick):
+            return parts(
+                [
+                    f'{{"QueueDestroyObstacle":{{"pos_x":{x},"pos_y":0.5,"radius":0.5,"tick":{tick}}}}}',
+                    f'{{"LifeQueuedDeath":{{"entity_id":42,"tick":{tick}}}}}',
+                ]
+            )
+
+        first, same, later = build("1.0", 2), build("1.000", 2), build("1.000", 3)
+        self.assertNotEqual(first[0], same[0])
+        self.assertEqual(first[1:], same[1:])
+        self.assertEqual(first[1], ((2, (520, 310, 10)),))
+        self.assertNotEqual(later[1], same[1])
+        self.assertNotEqual(later[2], same[2])
+        self.assertNotEqual(first[1], build("1.05", 2)[1])
+
+    def test_fixed_group_can_detect_a_different_non_shooter(self):
+        earlier = dict(full=labels(["A", "B", "A", "B"]))
+        now = dict(
+            origin=labels([(1, 2), (1, 2), (1, 4), (1, 4)]), full=labels(["live", "hit", "live", "hit"])
+        )
+        counts = Counter()
+        self.assertEqual(compare(counts, range(4), now["origin"], now, earlier, True), 2)
+        self.assertEqual(counts["comparable"], 2)
+        self.assertEqual(counts["current_full_groups"], 2)
+        self.assertEqual(counts["earlier_full_groups"], 2)
+        self.assertEqual(counts["current_full_batches"], 1)
+        pool = Counter()
+        self.assertEqual(compare(pool, [1, 3], now["origin"], now, earlier, True), 2)
+        self.assertEqual(pool["comparable"], 0)
+        self.assertEqual(compare(pool, [], now["origin"], now, earlier, True), 0)
 
 
 class History(unittest.TestCase):
@@ -57,7 +93,9 @@ class History(unittest.TestCase):
             (2, "FunctionInfo", {"owner_id": 7, "function": "future"}),
         ]
         result = arrivals(rows, 5, [(7, "2"), (8, "3"), (9, "")])
-        self.assertEqual(result, dict(earlier_tick=1, same_tick=1, later_tick=1, later_with_earlier_copy=1))
+        self.assertEqual(
+            result, dict(earlier_tick=1, same_tick=1, later_tick=1, later_with_earlier_copy=1)
+        )
 
     def test_trial_order_and_support_ranking(self):
         a, b, c = map(as_u64, (1.0, 2.0, 3.0))

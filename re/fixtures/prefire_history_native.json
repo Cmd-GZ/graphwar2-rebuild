@@ -1,0 +1,33 @@
+{
+  "differences": {
+    "end_x": 10,
+    "pos_x": 19,
+    "pos_y": 17
+  },
+  "digest": "d26b2ecdb72faf5f0854a486c39c66d0b7bd9b6076dc2568315623aa92139687",
+  "native": {
+    "fixed_batches": 178,
+    "fixed_craters": 122,
+    "fixed_shots": 200,
+    "native_points": 652191,
+    "native_queued": 116,
+    "native_shots": 182,
+    "shooters": 19,
+    "support_pairs": 37,
+    "target_checks": 68,
+    "target_prior_holes": 586,
+    "target_with_holes": 44
+  },
+  "verdicts": {
+    "changed_batch_shots": 31,
+    "changed_origins": 25,
+    "changed_outputs": 22,
+    "changed_shot_origins": 25,
+    "changed_shots": 22,
+    "gained": 22,
+    "games_with_gains": 4,
+    "lost": 0,
+    "multishot": 9,
+    "target_shots": 34
+  }
+}

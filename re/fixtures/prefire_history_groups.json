@@ -1,0 +1,78 @@
+{
+  "groups": {
+    "all": {
+      "batches": 568,
+      "comparable": 568,
+      "current_full_batches": 119,
+      "current_full_groups": 119,
+      "current_impact_batches": 119,
+      "current_impact_groups": 119,
+      "current_origin_batches": 191,
+      "current_origin_groups": 191,
+      "current_queue_batches": 36,
+      "current_queue_groups": 36,
+      "earlier_full_batches": 167,
+      "earlier_full_groups": 167,
+      "earlier_impact_batches": 167,
+      "earlier_impact_groups": 167,
+      "earlier_origin_batches": 233,
+      "earlier_origin_groups": 233,
+      "earlier_queue_batches": 85,
+      "earlier_queue_groups": 85,
+      "rows": 16856,
+      "with_history": 397
+    },
+    "all_fixed": {
+      "batches": 442,
+      "comparable": 523,
+      "earlier_full_batches": 104,
+      "earlier_full_groups": 126,
+      "earlier_impact_batches": 104,
+      "earlier_impact_groups": 126,
+      "earlier_origin_batches": 161,
+      "earlier_origin_groups": 198,
+      "earlier_queue_batches": 74,
+      "earlier_queue_groups": 85,
+      "rows": 16574,
+      "with_history": 376
+    },
+    "pool": {
+      "batches": 439,
+      "comparable": 439,
+      "current_full_batches": 58,
+      "current_full_groups": 58,
+      "current_impact_batches": 58,
+      "current_impact_groups": 58,
+      "current_origin_batches": 120,
+      "current_origin_groups": 120,
+      "current_queue_batches": 20,
+      "current_queue_groups": 20,
+      "earlier_origin_batches": 77,
+      "earlier_origin_groups": 77,
+      "rows": 15936,
+      "with_history": 268
+    },
+    "pool_fixed": {
+      "batches": 369,
+      "comparable": 435,
+      "earlier_origin_batches": 67,
+      "earlier_origin_groups": 89,
+      "rows": 15782,
+      "with_history": 288
+    },
+    "prefix_fixed": {
+      "batches": 337,
+      "comparable": 575,
+      "rows": 16260,
+      "with_history": 428
+    }
+  },
+  "sample": {
+    "batches": 1080,
+    "branch_rows": 17368,
+    "empty": 8,
+    "incomplete": 1,
+    "pool_rows": 16575,
+    "shots": 1290
+  }
+}
