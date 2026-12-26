@@ -9,7 +9,7 @@
 * 结构指纹在**关卡闭包族（近孪生）**上系统性失效 —— 族内 **14/27 = 51.9%**、族外 **407/454 = 89.6%**
   （`docs/02` §35.12，任务 75；REF = `W_SAME + scal=0.25`，§43.4 预注册）。
 * 顺序轴反过来 —— 族内 **37/44 = 84%**（tier A **28/28 = 100%**）、族外 **31/282 = 11%**
-  （`docs/02` §35.12b，任务 93 的独立复算；人群 = `fixtures/name_to_addr.tsv` 有地址的 326 条真名）。
+  （任务 93 历史基线）。按更正后的 326 个地址，族外为 32/282。见 `06-verification.md` §259。
 
 所以本工具的规则只有一条实质内容：**在一手证据（指纹）已知失效的那一族里，换成另一手（顺序 + 体量），
 其余一律仍用指纹**。族外顺序轴只有 11%，把它当默认会把全库从 76.4% 拖到 20.9%（§35.12b 的口径警告）。
@@ -158,12 +158,17 @@ def rows(path):
 
 
 def load_truth(path=None):
-    """{x86_addr: (module, type, method)} —— 只有**有地址**的行才进留出（326 条）。"""
+    """One name per address. Never let an inline alias replace the outer function."""
     out = {}
     for r in rows(path or TRUTH_FIXTURE):
         if len(r) < 4 or not r[3].startswith("0x"):
             continue
-        out[int(r[3], 16)] = (r[0], r[1] or None, r[2])
+        if len(r) > 6 and r[6] == "内联":
+            continue
+        addr = int(r[3], 16)
+        if addr in out:
+            raise ValueError(f"地址重复，无法确定独立函数 {addr:#x}")
+        out[addr] = (r[0], r[1] or None, r[2])
     return out
 
 
@@ -540,7 +545,7 @@ def cmd_eval(args):
                     sum(1 for r in c_rows if r["fp_right"] and not r["order_right"]),
                     sum(1 for r in c_rows if not r["order_right"] and not r["fp_right"])))
         fh.write("# 结论规则：%s\n" % CONCLUSION_RULE)
-    with open(OUT_ROWS, "w", encoding="utf-8") as fh:
+    with open(args.rows_out, "w", encoding="utf-8") as fh:
         fh.write("# 留出半逐行审计（326 行）：两条轴各自的名字与对错 + 混合采用谁。\n")
         fh.write("# ok 列 = 规范名与真值严格相等；'-' = 该轴没给出名字（= 未命中，R6）\n")
         fh.write("x86_addr\tD1_family\tD2_family\torder_tier\torder_name\torder_ok\t"
@@ -584,8 +589,31 @@ def cmd_eval(args):
     return 0
 
 
+def check_saved_predictions(truth, holdout, predictions):
+    """Rescore only saved predictions. Never substitute a family order vote for an FP prediction."""
+    prior = {int(r[0], 16): r for r in rows(holdout) if r[0].startswith("0x")}
+    deployed = {int(r[0], 16): r for r in rows(predictions) if r[0].startswith("0x")}
+    fp_hits = hybrid_hits = 0
+    for addr, expected in truth.items():
+        mode, chosen = deployed[addr][1:3]
+        if addr in prior:
+            row = prior[addr]
+            if row[9:11] != [mode, chosen]:
+                raise ValueError(f"留出行与已发布的预测不符 {addr:#x}")
+            fp = row[6]
+        elif mode == "fp":
+            # The corrected mutation entry is outside D2 and has a saved FP prediction.
+            fp = chosen
+        else:
+            raise ValueError(f"未保存该地址的指纹预测 {addr:#x}")
+        fp_hits += fp == fmt_canon(expected)
+        hybrid_hits += chosen == fmt_canon(expected)
+    return [("已保存的指纹候选 274/326", fp_hits == 274),
+            ("已保存的混合候选 290/326", hybrid_hits == 290)]
+
+
 def cmd_selfcheck(args):
-    """**不碰指纹、不碰真名的规则自检**：域计数 + 顺序轴口径复现（§35.12b）。"""
+    """Recheck domain sizes, order predictions and frozen names. Do not refit or rerun matching."""
     truth = load_truth(args.truth)
     order = load_order(args.align)
     anchors = load_anchors(args.anchors)
@@ -608,11 +636,12 @@ def cmd_selfcheck(args):
     checks.append(("顺序轴 D1 族内 tierA 28/28（§35.12b）",
                    sum(1 for a in d1 if (order.get(a) or {}).get("tier") == "A") == 28
                    and sum(1 for a in d1 if (order.get(a) or {}).get("tier") == "A" and loose(a)) == 28))
-    checks.append(("顺序轴族外 31/282（§35.12b）",
-                   sum(1 for a in truth if a not in d1 and loose(a)) == 31
+    checks.append(("顺序轴族外 32/282（§259 订正）",
+                   sum(1 for a in truth if a not in d1 and loose(a)) == 32
                    and len([a for a in truth if a not in d1]) == 282))
     checks.append(("loose 与 strict 在 326 行上逐行一致（规范名口径不改变 §35.12b 的数）",
                    all(loose(a) == strict(a) for a in truth)))
+    checks.extend(check_saved_predictions(truth, args.rows_out, args.out or OUT_HYBRID))
     for name, ok in checks:
         print("%s  %s" % ("OK  " if ok else "FAIL", name))
     return 0 if all(ok for _n, ok in checks) else 1
@@ -628,6 +657,7 @@ def main(argv=None):
     ap.add_argument("--out", default="")
     ap.add_argument("--conflicts", default=OUT_CONFLICTS)
     ap.add_argument("--conflicts-out", default="")
+    ap.add_argument("--rows-out", default=OUT_ROWS, help="逐行评估表，与 --out 的汇总表分开指定")
     a = ap.parse_args(argv)
     if a.cmd == "prereg":
         print(json.dumps(dict(version=PREREG_VERSION, family_label_keywords=FAMILY_LABEL_KEYWORDS,

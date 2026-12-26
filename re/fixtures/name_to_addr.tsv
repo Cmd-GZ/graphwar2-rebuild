@@ -1,8 +1,12 @@
-# 由 tools/name_bridge.py build 生成，不要手改。
+# 由 re/tools/name_bridge.py build 生成。用 --check 复核。
 # x86_addr 是 Linux 2.0.60 的 ELF 虚地址；Ghidra/REA 地址 = 该值 + 0x100000。
-# 名字来自 Android 2.0.60 arm64 的 .symtab，经 panic::Location 的 (file,line) join 到 x86。
-# 手工裁决（4 条）已内建在 name_bridge.py 的 MANUAL_FIXES 里，`build` 直接产出本文件：
+# 名字来自 Android 2.0.60 arm64 .symtab。唯一锚按 panic::Location 的 (file,line,col) 连接。
+# 消去法保留候选，内联仅在 evidence 记录外层地址。构造观测和交叉裁决详见 evidence。
+# 手工裁决（7 条）已内建在 name_bridge.py 的 MANUAL_FIXES 里，`build` 直接产出本文件：
+#   graphwar_color_manager::GraphwarColorManager::set_color @ src/graphwar_color_manager.rs:114
 #   graphwar_game_recorder::GraphwarGameRecorder::save_game @ src/graphwar_game_recorder.rs:150
+#   graphwar_game_state_manager::GraphwarGameStateManager::report_fired_function @ src/graphwar_game_state_manager.rs:677
+#   graphwar_name_manager::GraphwarNameManager::new @ 构造观测
 #   math_function::FunctionRandomizer::mutate_function @ /rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/slice/index.rs:1020
 #   math_function::MathFunction::remove_offset @ src/math_function.rs:52
 #   math_function::MathFunction::to_string_recursive @ src/math_function.rs:285
@@ -79,12 +83,12 @@ graphwar_root_node	GraphwarRootNode	request_permissions_result	0x3b4ec0	src/grap
 graphwar_root_node	GraphwarRootNode	print_help_and_exit_if_requested				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_root_node	GraphwarRootNode	user_args				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_root_node	Args	augment_args				未知	impl-head	该函数不引用任何 panic::Location（无锚，名字无法落地）
-graphwar_root_node	Args	from_arg_matches_mut	0x3bd640	/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/error.rs	32	唯一锚	impl-head	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x3bd640；展示锚 /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/error.rs:32:9
+graphwar_root_node	Args	from_arg_matches_mut	0x3bd640	/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/error.rs	32	消去法	impl-head	一一配对约束下剩余候选 0x3bd640。展示锚 /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/error.rs:32:9
 graphwar_shot_calculator	GraphwarShotCalculator	calculate_function				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_shot_calculator	GraphwarShotCalculator	calculate_shot_results	0x3c2bc0	src/graphwar_shot_calculator.rs	181	唯一锚	direct	12 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_shot_calculator.rs:181:59
 graphwar_shot_calculator	GraphwarShotCalculator	calculate_corrected_function				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_shot_calculator	GraphwarShotCalculator	calculate_function_offset_str				歧义	direct	引用了 1 个 Location 键（src 0 个），但没有一个是两侧一对一；候选 x86（未定）: 0x920850
-graphwar_plane_pos_manager	GraphwarPlanePosManager	get_position	0x3c62b0	src/graphwar_plane_pos_manager.rs	116	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x3c62b0；展示锚 src/graphwar_plane_pos_manager.rs:116:26
+graphwar_plane_pos_manager	GraphwarPlanePosManager	get_position	0x3c62b0	src/graphwar_plane_pos_manager.rs	116	消去法	direct	一一配对约束下剩余候选 0x3c62b0。展示锚 src/graphwar_plane_pos_manager.rs:116:26
 graphwar_plane_pos_manager	GraphwarPlanePosManager	set_position	0x3c64c0	src/graphwar_plane_pos_manager.rs	111	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_plane_pos_manager.rs:111:26
 graphwar_plane_pos_manager	GraphwarPlanePosManager	get_all_positions	0x3c66a0	src/graphwar_plane_pos_manager.rs	120	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_plane_pos_manager.rs:120:26
 graphwar_plane_pos_manager	GraphwarPlanePosManager	send_all_info_events	0x3c6a10	src/graphwar_plane_pos_manager.rs	133	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_plane_pos_manager.rs:133:34
@@ -132,7 +136,7 @@ graphwar_event_queue	GraphwarEventQueue	send_buffer				未知	direct	该函数�
 graphwar_event_queue	GraphwarEventQueue	add_event				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_game_recorder	GraphwarGameRecorder	subscribe_to_events	0x3d4fa0	src/graphwar_game_recorder.rs	107	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_recorder.rs:107:105
 graphwar_game_recorder	GraphwarGameRecorder	new				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
-graphwar_game_recorder	GraphwarGameRecorder	save_game	0x3d5740	src/graphwar_game_recorder.rs	150	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x3d5740；展示锚 src/graphwar_game_recorder.rs:150:81（工具消去法给的是 0x508aba，与 Windows 侧唯一锚 2/2、sym_match、v2 三方冲突，按独立证据取 0x3d5740）
+graphwar_game_recorder	GraphwarGameRecorder	save_game	0x3d5740	src/graphwar_game_recorder.rs	150	交叉裁决	direct	三个 Linux 候选。Windows 两个唯一锚、sym_match、name_to_addr_v2 支持 0x3d5740。排除法所选 0x508aba 与这三项不符。展示锚 src/graphwar_game_recorder.rs:150:81
 graphwar_replay_player	GraphwarReplayPlayer	toggle_pause	0x3d6080	src/graphwar_replay_player.rs	244	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_replay_player.rs:244:22
 graphwar_replay_player	GraphwarReplayPlayer	inject_events	0x3d61a0	src/graphwar_replay_player.rs	210	唯一锚	direct	5 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_replay_player.rs:210:53
 graphwar_replay_player	GraphwarReplayPlayer	go_to_next_checkpoint	0x3d68b0	src/graphwar_replay_player.rs	181	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_replay_player.rs:181:25
@@ -173,7 +177,7 @@ graphwar_play_screen_control	GraphwarPlayScreenControl	new	0x3dc7f0	src/graphwar
 graphwar_play_screen_control	GraphwarPlayScreenControl	new				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_play_screen_control	GraphwarPlayScreenControl	process	0x3dcbb0	src/graphwar_play_screen_control.rs	275	唯一锚	direct	18 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_play_screen_control.rs:275:41
 graphwar_remote_event_handler	GraphwarRemoteEventHandler	handle_client_remote_event	0x3dee00	src/graphwar_remote_event_handler.rs	143	唯一锚	direct	80 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_remote_event_handler.rs:143:99
-graphwar_remote_event_handler	GraphwarRemoteEventHandler	handle_server_remote_event	0x3e2830	src/graphwar_entity_effect_manager.rs	57	唯一锚	direct	89 个双向唯一 (file,line,col) 锚，首个 src/graphwar_entity_effect_manager.rs:57:26
+graphwar_remote_event_handler	GraphwarRemoteEventHandler	handle_server_remote_event	0x3e2830	src/graphwar_remote_event_handler.rs	444	唯一锚	direct	89 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_remote_event_handler.rs:444:99
 graphwar_remote_event_handler	GraphwarRemoteEventHandler	is_leader	0x3e5910	src/graphwar_remote_event_handler.rs	135	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_remote_event_handler.rs:135:103
 graphwar_entity_effect_manager	GraphwarEntityEffectManager	subscribe_to_events_event_handler	0x4783f0	src/graphwar_entity_effect_manager.rs	77	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_entity_effect_manager.rs:77:18
 graphwar_entity_effect_manager	GraphwarEntityEffectManager	subscribe_to_events_event_handler	0x4782f0	src/graphwar_entity_effect_manager.rs	67	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_entity_effect_manager.rs:67:30
@@ -233,7 +237,7 @@ graphwar_backend	GraphwarBackend	setup_level				未知	direct	该函数不引用
 graphwar_backend	GraphwarBackend	stop_client				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_backend	GraphwarBackend	stop_server				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_backend	GraphwarBackend	start_server				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
-graphwar_backend	GraphwarBackend	button_pressed	0x514a10	src/graphwar_game_client.rs	186	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:186:26（非本模块文件，属内联）
+graphwar_backend	GraphwarBackend	button_pressed	0x514a10	src/graphwar_game_client.rs	186	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:186:26（非本模块文件）
 graphwar_backend	GraphwarBackend	subscribe_to_event	0x514b40	src/graphwar_backend.rs	344	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_backend.rs:344:28
 graphwar_backend	GraphwarBackend	stop_lan_broadcaster				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_backend	GraphwarBackend	resubscribe_to_events	0x514d80	src/graphwar_backend.rs	350	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_backend.rs:350:70
@@ -253,29 +257,29 @@ graphwar_ban_list	GraphwarBanList	new				歧义	direct	引用了 2 个 Location 
 graphwar_game_client	GraphwarGameClient	disconnect	0x516370	src/graphwar_game_client.rs	118	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:118:57
 graphwar_game_client	GraphwarGameClient	get_module				歧义	direct	引用了 2 个 Location 键（src 2 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3a5760, 0x3afcf0, 0x3d6080, 0x3d61a0
 graphwar_game_client	GraphwarGameClient	get_module				歧义	direct	引用了 2 个 Location 键（src 2 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3a5760, 0x3afcf0, 0x3d6080, 0x3d61a0
-graphwar_game_client	GraphwarGameClient	fire_function	0x516510	src/graphwar_game_client.rs	152	唯一锚	direct	4 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:152:22
-graphwar_game_client	GraphwarGameClient	request_add_bot	0x516970	src/graphwar_game_client.rs	152	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:152:22
-graphwar_game_client	GraphwarGameClient	update_function	0x516ad0	src/graphwar_game_client.rs	152	唯一锚	direct	4 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:152:22
+graphwar_game_client	GraphwarGameClient	fire_function	0x516510	src/graphwar_game_client.rs	159	唯一锚	direct	4 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:159:41
+graphwar_game_client	GraphwarGameClient	request_add_bot	0x516970	src/graphwar_game_client.rs	234	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:234:57
+graphwar_game_client	GraphwarGameClient	update_function	0x516ad0	src/graphwar_game_client.rs	173	唯一锚	direct	4 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:173:41
 graphwar_game_client	GraphwarGameClient	wait_for_players	0x516fd0	src/graphwar_game_client.rs	101	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:101:61
-graphwar_game_client	GraphwarGameClient	send_chat_message	0x5172d0	src/graphwar_game_client.rs	152	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:152:22
-graphwar_game_client	GraphwarGameClient	request_lock_change	0x517490	src/graphwar_game_client.rs	152	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:152:22
+graphwar_game_client	GraphwarGameClient	send_chat_message	0x5172d0	src/graphwar_game_client.rs	241	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:241:57
+graphwar_game_client	GraphwarGameClient	request_lock_change	0x517490	src/graphwar_game_client.rs	227	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:227:40
 graphwar_game_client	GraphwarGameClient	request_game_name_change				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x515590, 0x5175b0
 graphwar_game_client	GraphwarGameClient	new	0x517690	src/graphwar_game_client.rs	53	唯一锚	direct	22 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:53:17
-graphwar_game_client	GraphwarGameClient	tick	0x518240	src/graphwar_game_client.rs	139	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x518240；展示锚 src/graphwar_game_client.rs:139:41
+graphwar_game_client	GraphwarGameClient	tick	0x518240	src/graphwar_game_client.rs	139	消去法	direct	一一配对约束下剩余候选 0x518240。展示锚 src/graphwar_game_client.rs:139:41
 graphwar_game_client	GraphwarGameClient	connect	0x518320	src/graphwar_game_client.rs	93	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:93:57
 graphwar_game_client	GraphwarGameClient	process	0x518400	src/graphwar_game_client.rs	130	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_client.rs:130:41
 graphwar_name_manager	GraphwarNameManager	send_all_info_events	0x518f10	src/graphwar_name_manager.rs	69	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_name_manager.rs:69:30
 graphwar_name_manager	GraphwarNameManager	handle_entity_removed_event	0x519030	src/graphwar_name_manager.rs	79	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_name_manager.rs:79:18
 graphwar_name_manager	GraphwarNameManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_name_manager	GraphwarNameManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
-graphwar_name_manager	GraphwarNameManager	new	0x519100		唯一锚	direct	dispatch/74 逐条复核：new=0x519100（tsv 旧候选 4 个全错，0x4500c0 实为 game_server_thread）	dispatch/74：new=0x519100（tsv 旧 4 候选全错，0x4500c0 实为 game_server_thread）；订阅 0x5191xx、处理器跳板已核
+graphwar_name_manager	GraphwarNameManager	new	0x519100			构造观测	direct	两端第 20 个管理器。Linux 0x517e63 → 0x519100，Android 0x40a534 → 0x40af68。构造空表，订阅 5 和 14，见 manager_constructor_truth.jsonl。无项目行号锚。
 graphwar_name_manager	GraphwarNameManager	set_name	0x519350	src/graphwar_name_manager.rs	57	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_name_manager.rs:57:26
-graphwar_tick_handler	GraphwarTickHandler	get_time_to_tick	0x519450	/rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs	201	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x519450；展示锚 /rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs:201:18
-graphwar_tick_handler	GraphwarTickHandler	get_fractional_tick	0x519530	/rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs	201	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x519530；展示锚 /rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs:201:18
+graphwar_tick_handler	GraphwarTickHandler	get_time_to_tick	0x519450	/rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs	201	消去法	direct	一一配对约束下剩余候选 0x519450。展示锚 /rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs:201:18
+graphwar_tick_handler	GraphwarTickHandler	get_fractional_tick	0x519530	/rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs	201	消去法	direct	一一配对约束下剩余候选 0x519530。展示锚 /rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/time.rs:201:18
 graphwar_tick_handler	GraphwarTickHandler	handle_connected_to_server_event	0x519630	src/graphwar_tick_handler.rs	125	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_tick_handler.rs:125:26
 graphwar_tick_handler	GraphwarTickHandler	new				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_tick_handler	GraphwarTickHandler	new				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
-graphwar_tick_handler	GraphwarTickHandler	tick	0x519840	src/graphwar_tick_handler.rs	76	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x519840；展示锚 src/graphwar_tick_handler.rs:76:26
+graphwar_tick_handler	GraphwarTickHandler	tick	0x519840	src/graphwar_tick_handler.rs	76	消去法	direct	一一配对约束下剩余候选 0x519840。展示锚 src/graphwar_tick_handler.rs:76:26
 graphwar_effect_manager	_	deserialize				未知	nested-impl	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_effect_manager	GraphwarEffectManager	add_effect				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3e2830, 0x472470, 0x476a20
 graphwar_effect_manager	GraphwarEffectManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
@@ -305,8 +309,8 @@ graphwar_lobby_control	GraphwarLobbyControl	new				未知	direct	该函数不引
 function_button_manager	FunctionButtonManager	find_buttons				歧义	direct	引用了 1 个 Location 键（src 0 个），但没有一个是两侧一对一；候选 x86（未定）: 0x920850
 function_button_manager	FunctionButtonManager	new	0x3f0270	src/function_button_manager.rs	28	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/function_button_manager.rs:28:12
 function_button_manager	FunctionButtonManager	new	0x3f06b0	src/function_button_manager.rs	33	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/function_button_manager.rs:33:26
-graphwar_obstacle_manager	GraphwarObstacleData	draw_circle	0x3f11e0	src/graphwar_obstacle_manager.rs	89	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_obstacle_manager.rs:89:28
-graphwar_obstacle_manager	GraphwarObstacleManager	is_obstacle	0x3f15b0	src/graphwar_obstacle_manager.rs	89	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_obstacle_manager.rs:89:28
+graphwar_obstacle_manager	GraphwarObstacleData	draw_circle	0x3f11e0	src/graphwar_obstacle_manager.rs	100	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_obstacle_manager.rs:100:32
+graphwar_obstacle_manager	GraphwarObstacleManager	is_obstacle	0x3f15b0	src/graphwar_obstacle_manager.rs	223	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_obstacle_manager.rs:223:26
 graphwar_obstacle_manager	GraphwarObstacleManager	add_obstacle	0x3f17a0	src/graphwar_obstacle_manager.rs	258	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_obstacle_manager.rs:258:26
 graphwar_obstacle_manager	GraphwarObstacleManager	clear_obstacles	0x3f19a0	src/graphwar_obstacle_manager.rs	252	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_obstacle_manager.rs:252:41
 graphwar_obstacle_manager	GraphwarObstacleManager	destroy_obstacle	0x3f1b30	src/graphwar_obstacle_manager.rs	263	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_obstacle_manager.rs:263:26
@@ -349,10 +353,10 @@ math_function	MathFunction	remove_offset	0x4eb830	src/math_function.rs	52	唯一
 math_function	MathFunction	evaluate_token				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x4eb94b, 0x4ebb68, 0x4ebbe0
 math_function	MathFunction	evaluate_recursive				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x4eb94b, 0x4ebb68, 0x4ebbe0
 math_function	MathFunction	simplify_recursive				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x4eb94b, 0x4ebb68, 0x4ebbe0
-math_function	MathFunction	to_string_recursive	0x4ec160	src/math_function.rs	285	唯一锚	direct	1 个双向唯一（该函数已被内联进 0x4ec160） (file,line,col) 锚；展示锚 src/math_function.rs:285:28
+math_function	MathFunction	to_string_recursive	0x4ec160	src/math_function.rs	285	唯一锚	direct	1 个双向唯一 (file,line,col) 锚。0x4ec160 递归体含 19 处直接自调，0x4eccb3 为 log 子树汇合点。展示锚 src/math_function.rs:285:28
 math_function	MathFunction	new	0x4ed670	src/math_function.rs	75	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/math_function.rs:75:10
 math_function	FunctionRandomizer	adjust_tokens				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
-math_function	FunctionRandomizer	mutate_function	0x748000	/rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/slice/index.rs	1020	消去法	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x748000；展示锚 /rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/slice/index.rs:1020:51
+math_function	FunctionRandomizer	mutate_function	0x4ee3a0			交叉裁决	direct	Android 0x4475fc。Linux 0x4ee3a0..0x4ee712 内 0x4ee5c9 调用 FunctionToken 的 Splice 收集。见 mutation_sites.py 和 function_mutation.py。旧候选 0x748000 属 miniz_oxide。
 math_function	FunctionRandomizer	mutate_fine_tune	0x4ee720	src/math_function.rs	452	唯一锚	direct	10 个双向唯一 (file,line,col) 锚；展示锚 src/math_function.rs:452:44
 math_function	FunctionRandomizer	create_random_region				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_button	GraphwarButton	button_down				歧义	direct	引用了 3 个 Location 键（src 0 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3a2e10, 0x3a5760, 0x3afb00, 0x3afe90
@@ -438,7 +442,7 @@ graphwar_server_broker_handler	GraphwarServerBrokerHandler	process	0x4588d0	src/
 graphwar_client_connection_handler	GraphwarClientConnectionHandler	disconnect	0x4592d0	src/graphwar_client_connection_handler.rs	150	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_client_connection_handler.rs:150:71
 graphwar_client_connection_handler	GraphwarClientConnectionHandler	forward_event	0x459690	src/graphwar_client_connection_handler.rs	255	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_client_connection_handler.rs:255:67
 graphwar_client_connection_handler	GraphwarClientConnectionHandler	get_connection_state	0x459840	src/graphwar_client_connection_handler.rs	161	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_client_connection_handler.rs:161:39
-graphwar_client_connection_handler	GraphwarClientConnectionHandler	handle_connected_to_server	0x459950	src/graphwar_client_connection_handler.rs	249	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x459950；展示锚 src/graphwar_client_connection_handler.rs:249:18
+graphwar_client_connection_handler	GraphwarClientConnectionHandler	handle_connected_to_server	0x459950	src/graphwar_client_connection_handler.rs	249	消去法	direct	一一配对约束下剩余候选 0x459950。展示锚 src/graphwar_client_connection_handler.rs:249:18
 graphwar_client_connection_handler	GraphwarClientConnectionHandler	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_client_connection_handler	GraphwarClientConnectionHandler	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_client_connection_handler	GraphwarClientConnectionHandler	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
@@ -470,7 +474,7 @@ graphwar_life_manager	GraphwarLifeManager	new	0x454790	src/graphwar_life_manager
 graphwar_life_manager	GraphwarLifeManager	get_alive	0x454950	src/graphwar_life_manager.rs	114	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_life_manager.rs:114:26
 graphwar_life_manager	GraphwarLifeManager	set_alive	0x454b40	src/graphwar_life_manager.rs	109	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_life_manager.rs:109:26
 graphwar_mode_manager	GraphwarModeManager	set_axis_mode				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3e2830, 0x4500c0, 0x4764b0, 0x499740
-graphwar_mode_manager	GraphwarModeManager	set_time_mode	0x518530	src/graphwar_mode_manager.rs	113	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x518530；展示锚 src/graphwar_mode_manager.rs:113:26
+graphwar_mode_manager	GraphwarModeManager	set_time_mode	0x518530	src/graphwar_mode_manager.rs	113	消去法	direct	一一配对约束下剩余候选 0x518530。展示锚 src/graphwar_mode_manager.rs:113:26
 graphwar_mode_manager	GraphwarModeManager	set_function_mode				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3e2830, 0x4500c0, 0x477410, 0x4a8860
 graphwar_mode_manager	GraphwarModeManager	send_all_info_events	0x5185a0	src/graphwar_mode_manager.rs	132	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_mode_manager.rs:132:26
 graphwar_mode_manager	GraphwarModeManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
@@ -519,7 +523,7 @@ graphwar_color_manager	GraphwarColorManager	handle_entity_removed_event	0x465570
 graphwar_color_manager	GraphwarColorManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_color_manager	GraphwarColorManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_color_manager	GraphwarColorManager	new	0x465620	src/graphwar_color_manager.rs	46	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_color_manager.rs:46:26
-graphwar_color_manager	GraphwarColorManager	set_color	0x3e2830	src/graphwar_color_manager.rs	114	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x3e2830；展示锚 src/graphwar_color_manager.rs:114:26
+graphwar_color_manager	GraphwarColorManager	set_color		src/graphwar_color_manager.rs	114	内联	direct	Android 0x49cd74。Linux 0x3e2830 是 handle_server_remote_event，颜色更新在其内联分支。见 remote_dispatch_oracle.py。
 graphwar_player_manager	GraphwarPlayerManager	add_player				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3e2830, 0x4739c0
 graphwar_player_manager	GraphwarPlayerManager	send_all_info_events	0x455160	src/graphwar_player_manager.rs	91	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_player_manager.rs:91:30
 graphwar_player_manager	GraphwarPlayerManager	handle_entity_removed_event	0x455250	src/graphwar_player_manager.rs	120	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_player_manager.rs:120:42
@@ -615,26 +619,26 @@ graphwar_module_container	GraphwarModuleContainer	get_module_wk				歧义	direct
 graphwar_game_state_manager	_	serialize				未知	nested-impl	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_game_state_manager	_	deserialize				未知	nested-impl	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_game_state_manager	GraphwarGameStateManager	add_target	0x46f310	src/graphwar_game_state_manager.rs	593	唯一锚	direct	8 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:593:109
-graphwar_game_state_manager	GraphwarGameStateManager	start_game	0x46f690	src/graphwar_game_state_manager.rs	191	唯一锚	direct	19 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:191:26
-graphwar_game_state_manager	GraphwarGameStateManager	handle_tick	0x470840	src/graphwar_game_state_manager.rs	256	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:256:26
+graphwar_game_state_manager	GraphwarGameStateManager	start_game	0x46f690	src/graphwar_game_state_manager.rs	572	唯一锚	direct	19 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:572:26
+graphwar_game_state_manager	GraphwarGameStateManager	handle_tick	0x470840	src/graphwar_game_state_manager.rs	983	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:983:18
 graphwar_game_state_manager	GraphwarGameStateManager	set_all_alive	0x470b70	src/graphwar_game_state_manager.rs	607	唯一锚	direct	7 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:607:105
-graphwar_game_state_manager	GraphwarGameStateManager	fire_functions	0x470eb0	src/graphwar_game_state_manager.rs	256	唯一锚	direct	30 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:256:26
+graphwar_game_state_manager	GraphwarGameStateManager	fire_functions	0x470eb0	src/graphwar_game_state_manager.rs	684	唯一锚	direct	30 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:684:30
 graphwar_game_state_manager	GraphwarGameStateManager	set_turn_count				歧义	direct	引用了 1 个 Location 键（src 1 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3e2830, 0x46f690, 0x4759f0
-graphwar_game_state_manager	GraphwarGameStateManager	set_turn_limit	0x472400	src/graphwar_game_state_manager.rs	182	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x472400；展示锚 src/graphwar_game_state_manager.rs:182:26
-graphwar_game_state_manager	GraphwarGameStateManager	execute_results	0x472470	src/graphwar_game_state_manager.rs	256	唯一锚	direct	22 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:256:26
+graphwar_game_state_manager	GraphwarGameStateManager	set_turn_limit	0x472400	src/graphwar_game_state_manager.rs	182	消去法	direct	一一配对约束下剩余候选 0x472400。展示锚 src/graphwar_game_state_manager.rs:182:26
+graphwar_game_state_manager	GraphwarGameStateManager	execute_results	0x472470	src/graphwar_game_state_manager.rs	808	唯一锚	direct	22 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:808:105
 graphwar_game_state_manager	GraphwarGameStateManager	get_alive_teams	0x473520	src/graphwar_game_state_manager.rs	867	唯一锚	direct	5 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:867:105
 graphwar_game_state_manager	GraphwarGameStateManager	remove_all_players	0x4737a0	src/graphwar_game_state_manager.rs	485	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:485:109
-graphwar_game_state_manager	GraphwarGameStateManager	request_new_player	0x4739c0	src/graphwar_game_state_manager.rs	282	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x4739c0；展示锚 src/graphwar_game_state_manager.rs:282:117
+graphwar_game_state_manager	GraphwarGameStateManager	request_new_player	0x4739c0	src/graphwar_game_state_manager.rs	282	消去法	direct	一一配对约束下剩余候选 0x4739c0。展示锚 src/graphwar_game_state_manager.rs:282:117
 graphwar_game_state_manager	GraphwarGameStateManager	handle_chat_message	0x473d00	src/graphwar_game_state_manager.rs	1187	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:1187:18
 graphwar_game_state_manager	GraphwarGameStateManager	request_change_team	0x473e50	src/graphwar_game_state_manager.rs	306	唯一锚	direct	8 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:306:113
 graphwar_game_state_manager	GraphwarGameStateManager	handle_graphics_info	0x4741a0	src/graphwar_game_state_manager.rs	1147	唯一锚	direct	5 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:1147:123
 graphwar_game_state_manager	GraphwarGameStateManager	setup_and_start_game	0x474490	src/graphwar_game_state_manager.rs	458	唯一锚	direct	7 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:458:105
 graphwar_game_state_manager	GraphwarGameStateManager	add_soldier_to_player	0x474a10	src/graphwar_game_state_manager.rs	503	唯一锚	direct	17 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:503:111
-graphwar_game_state_manager	GraphwarGameStateManager	report_fired_function	0x3e2830	src/graphwar_game_state_manager.rs	677	唯一锚	direct	1 个双向唯一 (file,line,col) 锚，首个 src/graphwar_game_state_manager.rs:677:26
+graphwar_game_state_manager	GraphwarGameStateManager	report_fired_function		src/graphwar_game_state_manager.rs	677	内联	direct	Android 0x4ab5dc。Linux 0x3e2830 是 handle_server_remote_event，本行只标记其内联分支。见 gap_gamestate.tsv。
 graphwar_game_state_manager	GraphwarGameStateManager	request_fire_function	0x4754c0	src/graphwar_game_state_manager.rs	655	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:655:111
 graphwar_game_state_manager	GraphwarGameStateManager	request_remove_player	0x475590	src/graphwar_game_state_manager.rs	334	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:334:117
 graphwar_game_state_manager	GraphwarGameStateManager	handle_function_points	0x4758b0	src/graphwar_game_state_manager.rs	1129	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:1129:46
-graphwar_game_state_manager	GraphwarGameStateManager	queue_end_turn_trigger	0x4759f0	src/graphwar_game_state_manager.rs	191	唯一锚	direct	10 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:191:26
+graphwar_game_state_manager	GraphwarGameStateManager	queue_end_turn_trigger	0x4759f0	src/graphwar_game_state_manager.rs	839	唯一锚	direct	10 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:839:109
 graphwar_game_state_manager	GraphwarGameStateManager	request_update_function	0x475f50	src/graphwar_game_state_manager.rs	635	唯一锚	direct	6 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:635:105
 graphwar_game_state_manager	GraphwarGameStateManager	set_player_num_soldiers	0x476320	src/graphwar_game_state_manager.rs	370	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:370:119
 graphwar_game_state_manager	GraphwarGameStateManager	request_axis_mode_change	0x4764b0	src/graphwar_game_state_manager.rs	393	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:393:113
@@ -642,7 +646,7 @@ graphwar_game_state_manager	GraphwarGameStateManager	request_time_mode_change	0x
 graphwar_game_state_manager	GraphwarGameStateManager	request_turn_mode_change	0x476730	src/graphwar_game_state_manager.rs	415	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:415:113
 graphwar_game_state_manager	GraphwarGameStateManager	remove_soldier_from_player	0x476830	src/graphwar_game_state_manager.rs	544	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:544:111
 graphwar_game_state_manager	GraphwarGameStateManager	handle_entity_removed_event	0x476a20	src/graphwar_game_state_manager.rs	1064	唯一锚	direct	11 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:1064:119
-graphwar_game_state_manager	GraphwarGameStateManager	handle_new_connection_event	0x477140	src/graphwar_game_state_manager.rs	203	唯一锚	direct	5 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:203:26
+graphwar_game_state_manager	GraphwarGameStateManager	handle_new_connection_event	0x477140	src/graphwar_game_state_manager.rs	1031	唯一锚	direct	5 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:1031:129
 graphwar_game_state_manager	GraphwarGameStateManager	request_function_mode_change	0x477410	src/graphwar_game_state_manager.rs	404	唯一锚	direct	3 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:404:113
 graphwar_game_state_manager	GraphwarGameStateManager	handle_connection_removed_event	0x477540	src/graphwar_game_state_manager.rs	494	唯一锚	direct	6 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:494:109
 graphwar_game_state_manager	GraphwarGameStateManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
@@ -653,8 +657,8 @@ graphwar_game_state_manager	GraphwarGameStateManager	subscribe_to_events_event_h
 graphwar_game_state_manager	GraphwarGameStateManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_game_state_manager	GraphwarGameStateManager	subscribe_to_events_event_handler				未知	direct	该函数不引用任何 panic::Location（无锚，名字无法落地）
 graphwar_game_state_manager	GraphwarGameStateManager	new	0x477bc0	src/graphwar_game_state_manager.rs	116	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:116:28
-graphwar_game_state_manager	GraphwarGameStateManager	set_lock	0x477fa0	src/graphwar_game_state_manager.rs	454	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x477fa0；展示锚 src/graphwar_game_state_manager.rs:454:26
-graphwar_game_state_manager	GraphwarGameStateManager	set_name	0x478010	src/graphwar_game_state_manager.rs	203	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x478010；展示锚 src/graphwar_game_state_manager.rs:203:26
+graphwar_game_state_manager	GraphwarGameStateManager	set_lock	0x477fa0	src/graphwar_game_state_manager.rs	454	消去法	direct	一一配对约束下剩余候选 0x477fa0。展示锚 src/graphwar_game_state_manager.rs:454:26
+graphwar_game_state_manager	GraphwarGameStateManager	set_name	0x478010	src/graphwar_game_state_manager.rs	203	消去法	direct	一一配对约束下剩余候选 0x478010。展示锚 src/graphwar_game_state_manager.rs:203:26
 graphwar_game_state_manager	GraphwarGameStateManager	set_state	0x4780c0	src/graphwar_game_state_manager.rs	223	唯一锚	direct	4 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_game_state_manager.rs:223:113
 graphwar_computer_player_manager	GraphwarComputerPlayerManager	handle_tick	0x4785f0	src/graphwar_computer_player_manager.rs	221	唯一锚	direct	4 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_computer_player_manager.rs:221:72
 graphwar_computer_player_manager	GraphwarComputerPlayerManager	add_computer_player	0x478fc0	src/graphwar_computer_player_manager.rs	195	唯一锚	direct	5 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_computer_player_manager.rs:195:26
@@ -678,7 +682,7 @@ entity_drawer	EntityDrawer	ready	0x4b4130	src/entity_drawer.rs	532	唯一锚	imp
 entity_drawer	EntityDrawer	ready				歧义	impl-head	引用了 3 个 Location 键（src 0 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3a2e10, 0x3a5760, 0x3afb00, 0x3afe90
 entity_drawer	EntityDrawer	process	0x4b4b60	src/entity_drawer.rs	60	唯一锚	impl-head	8 个双向唯一 (file,line,col) 锚；展示锚 src/entity_drawer.rs:60:39
 graphwar_plane	GraphwarPlane	draw	0x4b5df0	src/graphwar_plane.rs	84	唯一锚	impl-head	9 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_plane.rs:84:49
-graphwar_plane	GraphwarPlane	init	0x4b7380	src/obstacle_drawer.rs	37	唯一锚	impl-head	2 个双向唯一 (file,line,col) 锚；展示锚 src/obstacle_drawer.rs:37:97（非本模块文件，属内联）
+graphwar_plane	GraphwarPlane	init	0x4b7380	src/obstacle_drawer.rs	37	唯一锚	impl-head	2 个双向唯一 (file,line,col) 锚；展示锚 src/obstacle_drawer.rs:37:97（非本模块文件）
 graphwar_plane	GraphwarPlane	ready	0x4b7a70	src/graphwar_plane.rs	218	唯一锚	impl-head	4 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_plane.rs:218:129
 graphwar_plane	GraphwarPlane	ready				歧义	impl-head	引用了 3 个 Location 键（src 0 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3a2e10, 0x3a5760, 0x3afb00, 0x3afe90
 graphwar_plane	GraphwarPlane	ready				歧义	impl-head	引用了 3 个 Location 键（src 0 个），但没有一个是两侧一对一；候选 x86（未定）: 0x3a2e10, 0x3a5760, 0x3afb00, 0x3afe90
@@ -713,7 +717,7 @@ graphwar_audio_control	GraphwarAudioControl	entity_removed_event				未知	direc
 graphwar_audio_control	GraphwarAudioControl	new	0x4bf550	src/graphwar_audio_control.rs	245	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_audio_control.rs:245:41
 graphwar_audio_control	GraphwarAudioControl	process	0x4bfe10	src/graphwar_audio_control.rs	170	唯一锚	direct	9 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_audio_control.rs:170:19
 graphwar_audio_control	GraphwarAudioControl	set_muted	0x4c11d0	src/graphwar_audio_control.rs	362	唯一锚	direct	1 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_audio_control.rs:362:59
-graphwar_setup_control	GraphwarSetupControl	clear_state	0x4c1ae0	src/graphwar_texture_loader.rs	145	唯一锚	direct	消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 0x4c1ae0；展示锚 src/graphwar_texture_loader.rs:145:47
+graphwar_setup_control	GraphwarSetupControl	clear_state	0x4c1ae0	src/graphwar_texture_loader.rs	145	消去法	direct	一一配对约束下剩余候选 0x4c1ae0。展示锚 src/graphwar_texture_loader.rs:145:47
 graphwar_setup_control	GraphwarSetupControl	update_name	0x4c1e40	src/graphwar_setup_control.rs	178	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_setup_control.rs:178:127
 graphwar_setup_control	GraphwarSetupControl	update_rank	0x4c2140	src/graphwar_setup_control.rs	187	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_setup_control.rs:187:121
 graphwar_setup_control	GraphwarSetupControl	on_text_change	0x4c27f0	src/graphwar_setup_control.rs	462	唯一锚	direct	2 个双向唯一 (file,line,col) 锚；展示锚 src/graphwar_setup_control.rs:462:133

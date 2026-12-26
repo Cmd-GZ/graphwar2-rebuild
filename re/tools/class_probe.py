@@ -43,7 +43,7 @@
 **一条命令复算 + 交叉验证**：
 
     ../.venv/bin/python tools/loc_xrefs.py stats        # 判据逐形态计数 + 目标 sha256
-    ../.venv/bin/python tools/loc_xrefs.py check-tsv    # 拿 fixtures/name_to_addr.tsv 的 327 个唯一锚对打
+    ../.venv/bin/python tools/loc_xrefs.py check-tsv    # 拿 fixtures/name_to_addr.tsv 的唯一锚对打
 
 `check-tsv` 现状：**324/327 一致**；2 条是函数边界口径问题（一条地址根本不在指令边界上，
 一条是 Ghidra 把 `to_string_recursive` 拆出独立函数而 x86 实际合并在调用者体内），

@@ -230,10 +230,10 @@ impl MathFunction {
             if n != len - 1 {
                 return;
             }
-            if !matches!(self.tokens[len - 1], CONST(_)) {
+            if !matches!(self.tokens[n], CONST(_)) {
                 return;
             }
-            self.tokens.pop();
+            self.tokens.remove(n);
             self.tokens.remove(0);
             len = self.tokens.len();
         }
@@ -486,44 +486,40 @@ impl MathFunction {
     }
 
     pub fn to_string_recursive(&self, pos: &mut usize) -> String {
+        // Keep recursive frames small when compiling without optimizations.
+        #[cfg_attr(not(debug_assertions), inline(always))]
+        fn binary(f: &MathFunction, op: &str, pos: &mut usize) -> String {
+            "(".to_owned() + &f.to_string_recursive(pos) + op + &f.to_string_recursive(pos) + ")"
+        }
+
+        #[cfg_attr(not(debug_assertions), inline(always))]
+        fn unary(f: &MathFunction, name: &str, pos: &mut usize) -> String {
+            name.to_owned() + &f.to_string_recursive(pos) + ")"
+        }
+
         let start = *pos;
-        let out = if let Some(&token) = self.tokens.get(start) {
+        let out = if let Some(token) = self.tokens.get(start) {
             *pos += 1;
             match token {
                 VAR_X => "x".to_owned(),
                 VAR_Y => "y".to_owned(),
                 VAR_DY => "y'".to_owned(),
-                CONST(value) => const_text(value),
+                CONST(value) => const_text(*value),
                 UNARY_MINUS => "-".to_owned() + &self.to_string_recursive(pos),
                 LEFT_BRACKET | RIGHT_BRACKET => panic!("Invalid token {token:?}"),
-                _ => {
-                    let (prefix, operator) = match token {
-                        ADD => ("(", Some('+')),
-                        SUBTRACT => ("(", Some('-')),
-                        MULTIPLY => ("(", Some('*')),
-                        DIVIDE => ("(", Some('/')),
-                        POW => ("(", Some('^')),
-                        SQRT => ("sqrt(", None),
-                        LOG => ("log(", None),
-                        LN => ("ln(", None),
-                        EXP => ("exp(", None),
-                        ABS => ("abs(", None),
-                        SIN => ("sin(", None),
-                        COS => ("cos(", None),
-                        TAN => ("tan(", None),
-                        _ => unreachable!(),
-                    };
-                    let mut out = prefix.to_owned();
-                    let left = self.to_string_recursive(pos);
-                    out.push_str(&left);
-                    if let Some(op) = operator {
-                        out.push(op);
-                        let right = self.to_string_recursive(pos);
-                        out.push_str(&right);
-                    }
-                    out.push(')');
-                    out
-                }
+                ADD => binary(self, "+", pos),
+                SUBTRACT => binary(self, "-", pos),
+                MULTIPLY => binary(self, "*", pos),
+                DIVIDE => binary(self, "/", pos),
+                POW => binary(self, "^", pos),
+                SQRT => unary(self, "sqrt(", pos),
+                LOG => unary(self, "log(", pos),
+                LN => unary(self, "ln(", pos),
+                EXP => unary(self, "exp(", pos),
+                ABS => unary(self, "abs(", pos),
+                SIN => unary(self, "sin(", pos),
+                COS => unary(self, "cos(", pos),
+                TAN => unary(self, "tan(", pos),
             }
         } else {
             String::new()

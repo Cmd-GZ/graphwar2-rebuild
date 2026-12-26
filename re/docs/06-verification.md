@@ -7956,3 +7956,63 @@ done
 "$P" -B re/tools/texture_paths_scene.py --check --client "$D" --reimport
 "$P" -B re/tools/resource_scene.py --check --client "$D"
 ```
+
+## 259. 函数字符串和候选地址的复核
+
+### 259.1 七个旧标记对应哪些代码
+
+〔观测〕[七行复核](../tools/f1_unknown.py)从 527 行台账的 `na=unknown` 取样。这些行现已归入 F1。保留 T82 的原值可以追溯旧猜测。这里的七行与全局表的 `unknown` 各自独立。
+
+| Linux 记录值 | 2.0.60 证据 | 源码落点 |
+|---|---|---|
+| `0x4c5c00 / 0x4c5cb0 / 0x4c5d60` | 按钮表 `+32` 分别发出 16、17、12 号请求。无客户端时不发。两个状态都检查了闭包持有的玩家编号和借用释放 | `GraphwarSetupControl::connect_entry_buttons` 中添加士兵、移除士兵、移除玩家的闭包 |
+| `0x5153f0 / 0x520100` | 同一表的 `0x961fc8 / 0x961fc0`，分别借用与消耗捕获的 `Rc` | `GraphwarBackend::subscribe_to_event_with_id` 的事件代理，`FnMut` 与 `FnOnce` 两个入口 |
+| `0x4eb86a` | 落在 `0x4eb868` 的 `83 c0 fd` 末字节。旧 AI 在 `0x51d312` 经 `0x9bc250` 调到 `0x4eb830`，Android 为 `0x44510c` | `MathFunction::remove_offset` |
+| `0x4eccb3` | `0x4ec160..0x4ed66e` 内 `log` 写入右括号前的汇合点。Android 为 `0x445a38` | `MathFunction::to_string_recursive`，Linux 有 19 处直接递归调用 |
+
+〔观测〕后两行按历史切段留下的 `real-missing` 候选都落在已有函数内部。这次没有增加独立入口。原版行号 `math_function.rs:52:43 / 53:43` 都通向索引移除的异常路径。求值游标到达末项且末项为常数时，先移除游标指向的常数，再移除首项。第一步在 Linux `0x4eb8c0` 触发长度为零的搬移，第二步在 `0x4eb8d8` 搬移余下的词元。
+
+〔逐位〕[偏移量对照](../tools/function_offset.py)运行 Linux、Android 原件和 Linux 玩家库。109 组原有输入中 3 组触发错误，33 组改变向量，共移除 71 层，记录 142 次搬移。另加 8 组边界，20 层对应 40 次搬移。三端核对了正常返回的词元字节、错误分支和搬移序列。旧玩家库 `b835bbe0` 在这 8 组也给出相同向量，但 `pop` 省掉了 20 次零长度搬移。
+
+### 259.2 返回槽与临时字符串
+
+〔逐位〕[打印对照](../tools/function_string.py)使用 1,049 组输入，记录 5,071 次进入和 5,065 次正常返回。四组进入错误分支，其中两组还留有未返回的父帧。原版 Linux 和新旧玩家库的正常返回游标、字符串容量和 UTF-8 字节均相同。
+
+〔观测〕以 `(y'+2.00)` 为例，原版在 `0x4ed3a8` 把容量从 8 扩到 16，写右括号及父帧的 24 字节返回槽，然后才在 `0x4ece3d / 0x4ece55` 释放右、左两棵子树的字符串。旧玩家库 `a7222a20` 的右子串提前释放。非法括号报错时，原版的格式化参数间接指向输入向量，旧库指向栈上词元副本。探针在进入 panic 运行时前停止。
+
+| Linux 轨迹 | 原版 | 旧玩家库 | 当前玩家库 |
+|---|---:|---:|---:|
+| 按操作及参数位置区分的递归返回地址 | 19 | 3 | 19 |
+| 父返回槽已写完才释放右子串 | 860 | 0 | 860 |
+| 父返回槽已写完才释放左子串或一元子串 | 2,551 | 2,551 | 2,551 |
+| 与原版的扩容和释放次序不同的输入 | 0 | 154 | 0 |
+
+〔观测〕三端各有 4,455 次分配、4,540 次扩容。旧库的 154 组差异共交换 175 对相邻操作。另测五个二元运算各五例，旧库有 15 例换序，当前库全部相符。复原端借用词元，连接字符串时保留子串直至表达式求值结束。调试构建把一元、二元拼接放在两个局部函数内，避免为所有分支同时预留大块栈空间。默认和 GDExtension 测试都覆盖 2,000 层 `sin`。〔未知〕原作者具体写法、其他优化配置的递归布局及异常展开行为。
+
+### 259.3 区分唯一位置、排除候选和内联引用
+
+〔观测〕[名称表](../fixtures/name_to_addr.tsv)的 743 行中，310 行有两端分别唯一的 `(file,line,col)`，13 行保留消去法候选，2 行来自交叉裁决，1 行来自构造观测。合计 326 个不同的 Linux 地址。另有 2 行内联、170 行歧义、245 行未知，独立地址留空。唯一位置只证明对应函数引用了该键。独立 Linux 扫描器在 310 行都找到了所展示的文件和行号。
+
+〔观测〕[候选复核](../tools/name_candidates.py)重算旧版 `94977e1b` 所用的传播过程。旧表 16 行的说明提到消去法，其中 15 行原来标为唯一锚。13 个保留候选另有指令或运行证据，包括两端 11 次状态设置和 4 组时钟边界。下列三行要单独处理。
+
+- `FunctionRandomizer::mutate_function`。Android `0x4475fc` 与旧候选 `0x748000` 仅共享标准库 `index.rs:1031:55`。后者另有 23 个 `miniz_oxide` 解压位置。Linux 的 `0x51be93 / 0x51e029 / 0x51e083` 都经 `0x9bc288` 到 `0x4ee3a0`，再由 `0x4ee5c9` 调到词元 `Splice` 收集。Linux、Android、Windows 与 macOS 双架构在[变异对照](../tools/function_mutation.py)的 128 例和 1,565 个随机字上相符。
+- `GraphwarGameRecorder::save_game`。原始传播指向 `0x508910..0x508cd6` 内部的 `0x508aba`。保留早已人工修正的 `0x3d5740`，调用点为 `0x3a70a1 / 0x3b3f96`。
+- `GraphwarColorManager::set_color`。Android `0x49cd74` 有独立符号，Linux 的 `0x3e3cb2 / 0x3e3cc9` 在远程事件处理函数里入队、插表。和 `GraphwarGameStateManager::report_fired_function` 一样，只记录内联证据。两行都曾占用 `0x3e2830`，按地址装入字典时最后一行覆盖外层 `handle_server_remote_event`。
+
+〔观测〕`GraphwarNameManager::new` 的旧行把证据等级挪进了行号列。Linux `0x517e63 → 0x519100`、Android `0x40a534 → 0x40af68` 均为第 20 个管理器，订阅新连接和实体移除。保留 Linux 地址，行号留空。
+
+〔观测〕保留[历史留出评测](../fixtures/hybrid_names_eval.tsv)。按当前地址表对已保存预测重新评分，分母仍为 326。换入正确的变异入口，并恢复远程事件处理函数的名字。顺序轴从 68 到 69，指纹轴从 272 到 274，混合轴从 288 到 290。没有重新训练、调权或生成指纹。这是历史方法的标签订正，不能换算为源码复原进度。
+
+```bash
+P=.reference/venv/bin/python
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+cargo build --locked --offline --release -p gw2-rebuild --no-default-features --features player-build
+SO="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+for f in function_offset function_string; do "$P" -B "re/tools/$f.py" --check --player "$SO"; done
+for f in f1_unknown name_bridge name_candidates manager_constructor_oracle function_mutation remote_dispatch_oracle appearance_sync; do
+  "$P" -B "re/tools/$f.py" --check
+done
+"$P" -B re/tools/loc_xrefs.py check-tsv
+"$P" -B re/tools/hybrid_names.py selfcheck
+"$P" -B re/tools/test_name_bridge.py
+```

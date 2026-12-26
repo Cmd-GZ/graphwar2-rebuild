@@ -542,7 +542,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 24. 工具修订：`class_probe.py` 归属列已修复（新扫描器 `tools/loc_xrefs.py`）
 
 - **结论**：函数归属列整体右漂**一个函数**的真因**不是 pkl 过期**，是 `off2va()` 套错了一次（`xrefs.pkl` 里 `insn_addr` 已是 vaddr，再套一次 `off2va` = `+0x1000`）；影响面 **5301 个 Location 里 5019 个（94.7%）归属错**，只有 282 个"碰巧对"（函数体 > `0x1000` 字节，右漂仍落在同一函数内）。
-- **结论**：新扫描器 `re/tools/loc_xrefs.py`（直接 `bisect` 虚地址，不再过 `off2va`）为权威口径；`fixtures/name_to_addr.tsv` 的 **327 个唯一锚**已按它重建。⇒ **否证 §23.1 的归属列**（0x4b5df0 曾被记成 0x4b7a70 一族）。
+- **结论**：新扫描器 `re/tools/loc_xrefs.py`（直接 `bisect` 虚地址，不再过 `off2va`）为权威口径；旧版 `fixtures/name_to_addr.tsv` 曾把排除候选也列为唯一锚。现行 310 行的展示位置全部通过 `loc_xrefs.py check-tsv`。⇒ **否证 §23.1 的归属列**（0x4b5df0 曾被记成 0x4b7a70 一族）。
 - **证据**：三例逐位复算 —— `:274:129`(槽 `0x95e4f8`) 引用指令 `0x4b6dc5` → 正确函数 `0x4b5df0`（v1 算成 `0x4b7dc5`/归属 `0x4b7a70`）；`:218:129`(`0x95e540`) `0x4b7ee0` → `0x4b7a70`（v1 `0x4b8bd0`）；`:68:1`(`0x95e280`) 四点 → `0x4b2260`/`0x4b23e0`/`0x4bc6b0`/`0x4bcab0`。
 - **档位**：逐位。
 
@@ -550,10 +550,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 - `off2va()` 里 `.text` 的「虚地址 − 文件偏移」= `0x1000`；`va = self.off2va(t[0])` 而 `t[0]` 已是 vaddr，导致每条多加 `0x1000`。复跑：`.reference/venv/bin/python re/tools/loc_xrefs.py slot 0x95e4f8`。
 
-### 24.4 需要重核的旧结论（清单）
+### 24.4 旧切段里的两个内部位置
 
-- ① `0x4eb86a math_function::remove_offset`（锚 `math_function.rs:52:43`）**不是指令边界**：落在 `0x4eb868 add eax,-3`（3 字节）的中间，Ghidra 在这造了个函数头；② `0x4eccb3 math_function::to_string_recursive` 是指令边界但落在 FDE 函数 `0x4ec160`（`to_string`）体内（x86 把递归体内联了）。
-- **档位**：逐位。凡引用这两条旧归属的结论都要按本节重核。
+〔观测〕`0x4eb86a` 是 `0x4eb868 add eax,-3` 的最后一个字节，`MathFunction::remove_offset` 入口在 `0x4eb830`。`0x4eccb3` 是 `log` 子串的汇合点，所属的 `0x4ec160` 是 `to_string_recursive` 本体，含 19 处直接自调。旧版“内联到 `to_string`”的判断已撤回。指令、实际递归轨迹和复跑见[函数文本对照](06-verification.md#259-函数字符串和候选地址的复核)。
 
 ## 25. `graphwar_nodes.rs` 的场景树查找
 
@@ -993,7 +992,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ## 48. 谁每帧驱动事件泵：`GraphwarGameClient::process` = **x86 `0x518400`**，泵挂在 60 Hz 定步循环里
 
-- **结论**：`GraphwarGameClient::process` 的 x86 地址 = **`0x518400`**，四条互不依赖的证据：① Location 锚（arm64 名经 `(file,line,col)` join，`fixtures/name_to_addr.tsv` 第 266 行）② Windows 2.0.60 同名同形（PE `_ZN12graphwarrust20graphwar_game_client18GraphwarGameClient7processE` @ RVA `0x133390`）③ arm64 未 strip 符号同形（`0x40ac00`，344 B，体内四个 `bl` 目标全有名）④ x86 体内唯一性（`call 0x519450` 全 `.text` 只 3 处：`0x4500c0` 两处 + **`0x518484`**）。
+- **结论**：`GraphwarGameClient::process` 的 x86 地址 = **`0x518400`**，四条互不依赖的证据：① Location 锚（arm64 名经 `(file,line,col)` join，`fixtures/name_to_addr.tsv` 的 `GraphwarGameClient::process` 行）② Windows 2.0.60 同名同形（PE `_ZN12graphwarrust20graphwar_game_client18GraphwarGameClient7processE` @ RVA `0x133390`）③ arm64 未 strip 符号同形（`0x40ac00`，344 B，体内四个 `bl` 目标全有名）④ x86 体内唯一性（`call 0x519450` 全 `.text` 只 3 处：`0x4500c0` 两处 + **`0x518484`**）。
 - **结论**：泵挂在 **60 Hz 定步循环**里：墙钟时基（不读 `delta`）、欠几个 tick 转几圈、每圈"先 tick 后泵"；frida 两次独立运行都是 `process` **每帧 1 次**、泵 **60 Hz**。
 - **证据**：`.reference/venv/bin/python re/tools/addr_probe.py callers 0x519450` ⇒ 3 处；frida 运行时观测。
 - **档位**：观测（身份、频率、顺序）/ 未知（原版门 `[backend+0x1e0]` 在我方没有对应物）。

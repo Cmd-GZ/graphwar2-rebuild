@@ -17,35 +17,35 @@
 编译器把 `src/<file>.rs:<line>:<col>` 写进 `.data.rel.ro`，`.rela.dyn` 里有一条
 `R_*_RELATIVE` 重定位指向 `.rodata` 的字符串。**这个常量与指令集无关**，所以：
 
-    Android:  符号名  ↔ 它引用的 (file,line)
-    Linux  :  地址    ↔ 它引用的 (file,line)
+    Android:  符号名  ↔ 它引用的 (file,line,col)
+    Linux  :  地址    ↔ 它引用的 (file,line,col)
                               ↓ join
               符号名  ↔ Linux 地址
 
-## 三级证据（输出里逐条标）
+## 证据来源
 
-* `唯一锚`   —— 某个 `(file,line)` 在两侧**各自只被一个函数引用** ⇒ 双向唯一的硬配对。
-* `歧义`     —— 该锚一对一不成立（内联/macro 让多个函数共享同一行），或一侧多函数。
-* `次级证据` —— 没有唯一锚，但**独有的字符串引用 + 函数大小 + 调用邻居**三项都自洽。
-* `未知`     —— 什么都对不上。
+* `唯一锚` 的展示键 `(file,line,col)` 在两端各只有一个引用函数。一个函数仍可含内联代码。
+* `消去法` 依赖一一配对与候选排除，结果是候选地址。
+* `交叉裁决` 按独立证据修正自动匹配。`构造观测` 来自两端原版初始化过程。
+* `内联` 只在 evidence 记录外层函数，和 `歧义`、`未知` 一样保留空地址。
 
 ## 口径警告
 
 * 本脚本输出的 **`x86_addr` 是 Linux 2.0.60 的 ELF 虚地址**（`objdump` 口径）。
-  Ghidra/REA 地址 = 该值 + `0x100000`（只加一次）。**arm64 地址一律不进任何表**。
+  Ghidra/REA 地址 = 该值 + `0x100000`（只加一次）。Android 地址仅可在证据说明中标明平台后引用。
 * 一个函数可能引用多个 Location（内联），也可能一个都没有；锚点表只写「引用了」，不写「属于」。
-* `src_file` 只保留 `src/*.rs`（游戏自己的源文件）；依赖 crate 的 Location（`library/…`）
-  单独计入 `dep_anchors`，不参与文案输出但参与唯一性判定——因为它们同样是编译期常量。
+* `src_file` 优先展示项目锚。缺少项目锚时可能列出依赖库的 Location，需按对应路径解读。
 
 ## 用法
 
     # 一条命令复现核心交付物
-    .venv/bin/python tools/name_bridge.py build
+    .reference/venv/bin/python re/tools/name_bridge.py build
+    .reference/venv/bin/python re/tools/name_bridge.py --check
 
     # 只看统计 / 只看某个模块 / 查某两个地址有没有锚
-    .venv/bin/python tools/name_bridge.py stats
-    .venv/bin/python tools/name_bridge.py module graphwar_shot_calculator
-    .venv/bin/python tools/name_bridge.py probe 0x3c2530 0x3c2bc0
+    .reference/venv/bin/python re/tools/name_bridge.py stats
+    .reference/venv/bin/python re/tools/name_bridge.py module graphwar_shot_calculator
+    .reference/venv/bin/python re/tools/name_bridge.py probe 0x3c2530 0x3c2bc0
 
 只依赖 binutils（`readelf` / `c++filt`）+ capstone + Python 标准库。
 """
@@ -53,12 +53,14 @@
 import argparse
 import bisect
 import collections
+import io
 import os
 import pickle
 import re
 import struct
 import subprocess
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -569,9 +571,8 @@ def build(arm64_path, x86_path, funcstarts_path):
     # ⑤ 约束传播：把「直接唯一」的配对当种子，用**一一对应**（一个函数只可能是一个函数）
     #    消去已占用的 x86 地址，使一部分原本一对多的锚塌缩成唯一。
     #
-    #    这一步是**消去法**，不是猜：只有当某个函数的候选地址集合被消到只剩 1 个时才落定。
-    #    仍然坚持「不强行选一个」——`pair_votes` 里有多候选的函数（x86 侧被拆开的那种）
-    #    不参与种子，也不参与传播。
+    #    多候选函数不作种子，仍可能在传播时被分配地址。
+    #    编译器可内联或拆出代码，传播结果须单列并逐项复核。
     direct = {fa: next(iter(c)) for fa, c in pair_votes.items() if len(c) == 1}
     claimed = collections.Counter(direct.values())
     direct = {fa: fb for fa, fb in direct.items() if claimed[fb] == 1}   # x86 地址被两个名字抢 ⇒ 不当种子
@@ -689,8 +690,11 @@ def main():
     ap.add_argument("--arm64", default=os.environ.get("GW2_ARM64_SO", DEFAULT_ARM64))
     ap.add_argument("--x86", default=os.environ.get("GW2_X86_SO", DEFAULT_X86))
     ap.add_argument("--funcstarts", default=os.environ.get("GW2_FUNCSTARTS"))
+    ap.add_argument("--check", action="store_true", help="逐字节复核 build 的目标表，不写文件")
     ap.add_argument("--out", default=None, help="TSV 输出路径（缺省 fixtures/name_to_addr.tsv）")
     o = ap.parse_args()
+    if o.check and o.cmd != "build":
+        ap.error("--check 只适用于 build")
 
     for p in (o.arm64, o.x86):
         if not os.path.exists(p):
@@ -745,17 +749,19 @@ def main():
 
     # build
     rows = rows_for_tsv(st)
+    validate_rows(rows, st["manual_fix_hits"])
     out_path = o.out or os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                      "..", "fixtures", "name_to_addr.tsv")
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write("# 由 tools/name_bridge.py build 生成，不要手改。\n")
+    with io.StringIO() as f:
+        f.write("# 由 re/tools/name_bridge.py build 生成。用 --check 复核。\n")
         f.write("# x86_addr 是 Linux 2.0.60 的 ELF 虚地址；Ghidra/REA 地址 = 该值 + 0x100000。\n")
-        f.write("# 名字来自 Android 2.0.60 arm64 的 .symtab，经 panic::Location 的 (file,line) join 到 x86。\n")
+        f.write("# 名字来自 Android 2.0.60 arm64 .symtab。唯一锚按 panic::Location 的 (file,line,col) 连接。\n")
+        f.write("# 消去法保留候选，内联仅在 evidence 记录外层地址。构造观测和交叉裁决详见 evidence。\n")
         f.write("# 手工裁决（%d 条）已内建在 name_bridge.py 的 MANUAL_FIXES 里，`build` 直接产出本文件：\n"
                 % len(MANUAL_FIXES))
         for k in sorted(MANUAL_FIXES):
-            f.write("#   %s::%s::%s @ %s:%s\n" % k)
+            where = "%s:%s" % k[3:] if k[3] else MANUAL_FIXES[k]["join_kind"]
+            f.write("#   %s::%s::%s @ %s\n" % (*k[:3], where))
         f.write("# sym_form = 名字来自哪种 mangling 形态（direct / impl-head / nested-impl；判据见 tools/rust_sym.py）。\n")
         f.write("# 只统计 `graphwarrust` 自己的符号：`_ZN12graphwarrust…`（direct）、"
                 "`_ZN<len>_$LT$graphwarrust..T$u20$as$u20$Trait$GT$…`（impl-head，crate 名没有长度前缀）、"
@@ -766,7 +772,15 @@ def main():
             f.write("\t".join(str(r[k]) for k in
                               ("module", "type", "method", "x86_addr", "src_file",
                                "src_line", "join_kind", "sym_form", "evidence")) + "\n")
-    warn(f"写出 {out_path}：{len(rows)} 行")
+        result = f.getvalue().encode("utf-8")
+    target = Path(out_path)
+    if o.check:
+        if not target.is_file() or target.read_bytes() != result:
+            sys.exit(f"{target} 与生成结果不同")
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(result)
+    warn(f"{'核对' if o.check else '写出'} {target}，{len(rows)} 行")
     tally = collections.Counter(r["join_kind"] for r in rows)
     warn("  " + ", ".join(f"{k}={v}" for k, v in tally.most_common()))
 
@@ -858,32 +872,22 @@ def print_stats(st):
               f" = {100.0 * within / len(ratios):.1f}%  ← 明显离群的配对是可疑的")
 
 
-def best_anchor(st, fa, module):
-    """展示用锚：优先取**本模块自己的** `src/<module>.rs`，否则取任意 src 锚，再否则取任意锚。
-
-    为什么：一个函数体里常有内联进来的别的模块的 `Location`（如 `calculate_shot_results`
-    里就有 `graphwar_obstacle_manager.rs` 的锚）。展示列若随便取一个，会让人误以为
-    该函数属于那个模块。
-    """
-    src = sorted(st["anch_a"].get(fa, ()), key=lambda t: (t[0], t[1], t[2]))
-    want = f"src/{module}.rs"
-    for k in src:
-        if k[0] == want:
-            return k, True
-    for k in src:
-        if k[0].startswith("src/"):
-            return k, False
-    return (src[0] if src else ("", "", "")), False
+def best_anchor(keys, module):
+    """Choose a display key within the evidence class used by this row."""
+    own = f"src/{module}.rs"
+    return min(keys, key=lambda k: (k[0] != own, not k[0].startswith("src/"), k))
 
 
 # ---------------------------------------------------------------- 手工裁决
 #
-# `build` 的输出**曾经**要靠人手改：这两条地址是工具算错、又被独立证据推翻的，
-# 手工改正后只留在夹具的注释里 —— 于是「重跑 build」必然把裁决覆盖掉（谁重跑谁背锅）。
-# 2026-11 把它们搬进来：**生成即可复现**，且每条都写清为什么推翻工具值。
-#
+# 外部证据推翻候选时，在此记录理由，以便重建结果。
 # 键 = (module, type, method, src_file, src_line)；值 = 覆盖项。
 MANUAL_FIXES = {
+    # manager_constructor_oracle.py runs both client initializers and their callbacks.
+    ("graphwar_name_manager", "GraphwarNameManager", "new", "", ""): dict(
+        x86_addr="0x519100", join_kind="构造观测",
+        evidence="两端第 20 个管理器。Linux 0x517e63 → 0x519100，Android 0x40a534 → 0x40af68。"
+                 "构造空表，订阅 5 和 14，见 manager_constructor_truth.jsonl。无项目行号锚。"),
     # 0x4eb86a **不是指令边界**：它落在 `0x4eb868 add eax,-3` 中间。
     # 该函数（`MathFunction::remove_offset`）的入口是 0x4eb830（objdump 可验）。
     ("math_function", "MathFunction", "remove_offset",
@@ -891,27 +895,35 @@ MANUAL_FIXES = {
         x86_addr="0x4eb830",
         evidence="2 个双向唯一 (file,line,col) 锚；展示锚 src/math_function.rs:52:43"
                  "（工具原值 0x4eb86a 不是指令边界 —— 落在 0x4eb868 `add eax,-3` 中间）"),
-    # 已被内联进 0x4ec160（该 .text 区间只有一个函数体）。
+    # 0x4eccb3 是 log 子树的汇合点。所属函数有 19 处直接调用自身。
     ("math_function", "MathFunction", "to_string_recursive",
      "src/math_function.rs", "285"): dict(
         x86_addr="0x4ec160",
-        evidence="1 个双向唯一（该函数已被内联进 0x4ec160） (file,line,col) 锚；"
+        evidence="1 个双向唯一 (file,line,col) 锚。0x4ec160 递归体含 19 处直接自调，0x4eccb3 为 log 子树汇合点。"
                  "展示锚 src/math_function.rs:285:28"),
-    # ⚠️ 工具值随 PYTHONHASHSEED 漂移（0x508aba / 0x50b130 / 0x3d5740 三种都出现过，
+    # ⚠️ 早期工具值随 PYTHONHASHSEED 漂移（0x508aba / 0x50b130 / 0x3d5740 三种都出现过，
     #    见 build() ④ 的排序注释）。**只有 0x3d5740 有三份独立证据**：
     #    Windows 侧唯一锚 2/2（fixtures/windows_name_to_addr.tsv）、
     #    sym_match 的 unique 候选、name_to_addr_v2 的三方一致裁决。
     ("graphwar_game_recorder", "GraphwarGameRecorder", "save_game",
      "src/graphwar_game_recorder.rs", "150"): dict(
-        x86_addr="0x3d5740",
-        evidence="消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」消去后只剩 "
-                 "0x3d5740；展示锚 src/graphwar_game_recorder.rs:150:81"
-                 "（工具消去法给的是 0x508aba，与 Windows 侧唯一锚 2/2、sym_match、v2 三方冲突，"
-                 "按独立证据取 0x3d5740）"),
-    # 这一行本来就写着「消去法唯一」，`join_kind` 列却标成 `唯一锚` —— 分档写错了。
+        x86_addr="0x3d5740", join_kind="交叉裁决",
+        evidence="三个 Linux 候选。Windows 两个唯一锚、sym_match、name_to_addr_v2 支持 0x3d5740。"
+                 "排除法所选 0x508aba 与这三项不符。展示锚 src/graphwar_game_recorder.rs:150:81"),
     ("math_function", "FunctionRandomizer", "mutate_function",
      "/rustc/ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96/library/core/src/slice/index.rs",
-     "1020"): dict(join_kind="消去法"),
+     "1020"): dict(
+        x86_addr="0x4ee3a0", src_file="", src_line="", join_kind="交叉裁决",
+        evidence="Android 0x4475fc。Linux 0x4ee3a0..0x4ee712 内 0x4ee5c9 调用 FunctionToken 的 Splice 收集。"
+                 "见 mutation_sites.py 和 function_mutation.py。旧候选 0x748000 属 miniz_oxide。"),
+    ("graphwar_color_manager", "GraphwarColorManager", "set_color",
+     "src/graphwar_color_manager.rs", "114"): dict(
+        x86_addr="", join_kind="内联", evidence="Android 0x49cd74。Linux 0x3e2830 是 handle_server_remote_event，"
+                                   "颜色更新在其内联分支。见 remote_dispatch_oracle.py。"),
+    ("graphwar_game_state_manager", "GraphwarGameStateManager", "report_fired_function",
+     "src/graphwar_game_state_manager.rs", "677"): dict(
+        x86_addr="", join_kind="内联", evidence="Android 0x4ab5dc。Linux 0x3e2830 是 handle_server_remote_event，"
+                                   "本行只标记其内联分支。见 gap_gamestate.tsv。"),
 }
 
 
@@ -931,15 +943,33 @@ def apply_manual_fixes(rows):
     return hit
 
 
+def validate_rows(rows, hits):
+    """Do not let a changed key, a shifted column or an alias silently change the name map."""
+    if collections.Counter(hits) != collections.Counter(MANUAL_FIXES.keys()):
+        sys.exit(f"人工裁决没有逐项命中，请检查输入版本与锚点。命中 {hits}")
+    named = {}
+    for row in rows:
+        kind, addr = row["join_kind"], row["x86_addr"]
+        if kind not in {"唯一锚", "消去法", "交叉裁决", "构造观测", "内联", "歧义", "未知"}:
+            sys.exit(f"未知证据类型 {kind}")
+        if bool(addr) != (kind not in {"内联", "歧义", "未知"}):
+            sys.exit(f"证据与独立地址不符 {row}")
+        if row["src_file"] or row["src_line"] or kind == "唯一锚":
+            if not row["src_file"] or not str(row["src_line"]).isdecimal():
+                sys.exit(f"源码锚列不完整 {row}")
+        if addr:
+            if addr in named:
+                sys.exit(f"同一入口重复分配 {addr} {named[addr]} / {row['method']}")
+            named[addr] = row["method"]
+
+
 def rows_for_tsv(st):
     """一行 = 一个 arm64 函数（名字）在最优证据下的 x86 地址。"""
     sym_info = st["sym_info"]
     votes = st["pair_votes"]
-    assign = st.get("assign", {})
-    direct = st.get("direct", {})
     propagated = st.get("propagated", {})
     rows = []
-    # 先按 arm64 函数聚合：它拿到哪些唯一锚、指向哪个 x86 地址
+    # 先按 arm64 函数聚合，手工裁决在循环后统一应用。
     for fa, info in sorted(sym_info.items()):
         d, size, form, _raw = info
         parsed = parse_name(d)
@@ -951,27 +981,28 @@ def rows_for_tsv(st):
         if is_boilerplate(method) or method == "_" or method == owner:
             continue
         c = votes.get(fa)
-        # (a) 直接双向唯一
-        if fa in direct:
-            fb = direct[fa]
-            pick, pick_own = best_anchor(st, fa, module)
-            rows.append(dict(module=module, type=owner or "_", method=method,
-                             x86_addr=hex(fb), src_file=pick[0], src_line=pick[1],
-                             join_kind="唯一锚",
-                             evidence=(f"{c[fb]} 个双向唯一 (file,line,col) 锚；"
-                                       f"展示锚 {pick[0]}:{pick[1]}:{pick[2]}"
-                                       f"{'' if pick_own else '（非本模块文件，属内联）'}"),
-                             _closure=is_closure, _size=size, _a=fa))
-            continue
-        # (b) 直接一对多，但用「一一对应」消去已定配对后只剩一个候选
         if fa in propagated:
             fb = propagated[fa]
-            pick, pick_own = best_anchor(st, fa, module)
+            pick = best_anchor(st["anch_a"][fa], module)
+            rows.append(dict(module=module, type=owner or "_", method=method,
+                             x86_addr=hex(fb), src_file=pick[0], src_line=pick[1],
+                             join_kind="消去法",
+                             evidence=(f"一一配对约束下剩余候选 {hex(fb)}。"
+                                       f"展示锚 {pick[0]}:{pick[1]}:{pick[2]}"),
+                             _closure=is_closure, _size=size, _a=fa))
+            continue
+        if c and len(c) == 1:
+            # Two names may point into one Linux function. Preserve the votes,
+            # including those that cannot seed the one-to-one propagation.
+            fb, n = next(iter(c.items()))
+            keys = [k for k in st["anch_a"][fa] if st["unique"].get(k) == (fa, fb)]
+            pick = best_anchor(keys, module)
+            note = "" if pick[0] == f"src/{module}.rs" else "（非本模块文件）"
             rows.append(dict(module=module, type=owner or "_", method=method,
                              x86_addr=hex(fb), src_file=pick[0], src_line=pick[1],
                              join_kind="唯一锚",
-                             evidence=("消去法唯一：无直接一对一锚，按「一个名字只对应一个地址」"
-                                       f"消去后只剩 {hex(fb)}；展示锚 {pick[0]}:{pick[1]}:{pick[2]}"),
+                             evidence=(f"{n} 个双向唯一 (file,line,col) 锚；"
+                                       f"展示锚 {pick[0]}:{pick[1]}:{pick[2]}{note}"),
                              _closure=is_closure, _size=size, _a=fa))
             continue
         # (c) 一个 arm64 函数被唯一锚指向**多个** x86 地址 ⇒ 该函数在两个构建里被拆开了
@@ -989,18 +1020,6 @@ def rows_for_tsv(st):
                              join_kind="歧义",
                              evidence="该名字在 x86 侧被拆成多个函数，候选："
                                       + "；".join(cands) + "。按模块一致性的推荐值见 docs §19.5",
-                             _closure=is_closure, _size=size, _a=fa))
-            continue
-        if c:
-            fb, n = c.most_common(1)[0]
-            kind = "唯一锚"
-            src = sorted(st["anch_a"].get(fa, ()), key=lambda t: (t[0], t[1], t[2]))
-            own = [x for x in src if x[0].startswith("src/")]
-            pick = own[0] if own else (src[0] if src else ("", "", ""))
-            ev = f"{n} 个双向唯一 (file,line,col) 锚，首个 src/{pick[0].split('/')[-1]}:{pick[1]}:{pick[2]}"
-            rows.append(dict(module=module, type=owner or "_", method=method,
-                             x86_addr=hex(fb), src_file=pick[0], src_line=pick[1],
-                             join_kind=kind, evidence=ev,
                              _closure=is_closure, _size=size, _a=fa))
             continue
         # 没有唯一锚：判断是「歧义」还是「未知」

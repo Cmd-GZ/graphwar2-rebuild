@@ -62,7 +62,7 @@
 ## 一条命令复现
 
     ../.venv/bin/python tools/loc_xrefs.py stats                 # 覆盖统计 + 自检
-    ../.venv/bin/python tools/loc_xrefs.py check-tsv             # 327 条唯一锚交叉验证
+    ../.venv/bin/python tools/loc_xrefs.py check-tsv             # 只核对标为唯一锚的展示位置
     ../.venv/bin/python tools/loc_xrefs.py loc src/graphwar_plane.rs:274:129
     ../.venv/bin/python tools/loc_xrefs.py slot 0x95e4f8
     ../.venv/bin/python tools/loc_xrefs.py func 0x4b5df0
