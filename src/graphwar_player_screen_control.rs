@@ -20,33 +20,38 @@ pub trait ButtonRows<T> {
 pub trait ButtonIconSink {
     type Node;
     type Button;
-    type Texture;
+    type Texture: Clone;
 
     fn children(&self, node: Self::Node) -> Vec<Self::Node>;
     fn node_by_name_rec(&self, node: &Self::Node, name: &str) -> Option<Self::Button>;
     fn set_button_icon(&mut self, button: Self::Button, icon: &Self::Texture);
 }
 
-/// Scene-tree and persistence host abstraction for [`GraphwarPlayerScreenControl`].
-pub trait PlayerScreenHost: PlayerConfigFile + ButtonIconSink {
+/// Resolves the skin preview after the profile write has completed.
+pub trait SkinSelection: PlayerConfigFile {
+    fn refresh(&mut self, target: &mut GraphwarPlayerScreenControl, value: &str);
+}
+
+/// Scene operations for the item grids and purchase overlays.
+pub trait PlayerScreenHost: ButtonIconSink {
     /// Callback payload forwarded when a cosmetic item button is pressed.
     type Input<'a>;
+    type Scene;
     const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
     const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
     const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
 
-    fn root_loader(&mut self, name: &str) -> Option<()>;
-    fn set_block_visible(&mut self, block: &str, visible: bool) -> Option<()>;
-    fn vbox(&self, name: &str) -> Option<Self::Node>;
+    fn set_block_visible(&mut self, ctrl: &GraphwarPlayerScreenControl, block: &str, visible: bool) -> Option<()>;
+    fn vbox(&self, ctrl: &GraphwarPlayerScreenControl, name: &str) -> Option<Self::Node>;
     fn texture(&self, kind: ConfigField, name: &str) -> Option<Self::Texture>;
     fn new_button(&mut self) -> (Self::Node, Self::Button);
-    fn instantiate(&mut self, scene: &str) -> Self::Node;
-    fn configure(
+    fn instantiate(&mut self, scene: &str) -> (Self::Node, Self::Scene);
+    fn configure(&mut self, button: &mut Self::Button, icon: &Self::Texture, item: &str);
+    fn connect(
         &mut self,
         button: Self::Button,
-        icon: Self::Texture,
         item: &str,
-        handler: Box<dyn for<'a> FnMut(Self::Input<'a>)>,
+        handler: impl for<'a> FnMut(Self::Input<'a>) + 'static,
     );
     fn insert(&mut self, vbox: &Self::Node, entry: Self::Node);
 }
@@ -184,15 +189,6 @@ pub const HAT_ITEMS: &[&str] = &[
     "crown",
 ];
 
-/// Summary of items populated during [`GraphwarPlayerScreenControl::load_items`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct LoadItemsReport {
-    /// Number of buttons inserted into `[SkinsVbox, FacesVbox, HatsVbox]`.
-    pub buttons: [usize; 3],
-    /// Whether the trailing `update_buttons_background` call resolved a skin texture.
-    pub background_updated: bool,
-}
-
 #[cfg(feature = "gdext-bindings")]
 type RawNode =
     <Option<godot::prelude::Gd<godot::classes::Node>> as godot::meta::GodotType>::Ffi;
@@ -269,7 +265,7 @@ impl GraphwarPlayerScreenControl {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             let mut ctrl = screen.borrow_mut();
-            let mut host = GodotPlayerScreenHost::new(&ctrl, None);
+            let mut host = GodotPlayerScreenHost::new(None);
             ctrl.unlock(&mut host);
         }
         screen
@@ -286,35 +282,28 @@ impl GraphwarPlayerScreenControl {
     }
 
     /// Populates the skin, face, and hat grids and refreshes face/hat backgrounds using `saved_skin`.
-    pub fn load_items<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) -> LoadItemsReport {
-        let buttons = [
-            self.load_skins(host),
-            self.load_faces(host),
-            self.load_hats(host),
-        ];
+    pub fn load_items<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
+        self.load_skins(host);
+        self.load_faces(host);
+        self.load_hats(host);
         let skin = self.config.borrow().saved_skin.clone();
-        let background_updated = self.update_buttons_background(host, &skin);
-        LoadItemsReport {
-            buttons,
-            background_updated,
-        }
+        self.update_buttons_background(host, &skin);
     }
 
-    /// Updates the player's selected skin and refreshes all face and hat button backgrounds.
-    pub fn skin_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
-        self.config.borrow_mut().set_skin(value, host);
-        host.root_loader(ROOT_NODE).unwrap();
-        self.update_buttons_background(host, value);
+    /// Writes the selection before looking up the scene and refreshing its previews.
+    pub fn skin_button_pressed<S: SkinSelection + ?Sized>(&mut self, source: &mut S, value: &str) {
+        self.config.borrow_mut().set_skin(value, source);
+        source.refresh(self, value);
     }
 
     /// Updates the player's selected face in `GraphwarPlayerConfig`.
-    pub fn face_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
-        self.config.borrow_mut().set_face(value, host);
+    pub fn face_button_pressed<F: PlayerConfigFile + ?Sized>(&mut self, file: &mut F, value: &str) {
+        self.config.borrow_mut().set_face(value, file);
     }
 
     /// Updates the player's selected hat in `GraphwarPlayerConfig`.
-    pub fn hat_button_pressed<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H, value: &str) {
-        self.config.borrow_mut().set_hat(value, host);
+    pub fn hat_button_pressed<F: PlayerConfigFile + ?Sized>(&mut self, file: &mut F, value: &str) {
+        self.config.borrow_mut().set_hat(value, file);
     }
 
     /// Applies the texture for `skin` to every `SkinBackgroundButton` in `FacesVbox` and `HatsVbox`.
@@ -322,131 +311,111 @@ impl GraphwarPlayerScreenControl {
         &mut self,
         host: &mut H,
         skin: &str,
-    ) -> bool {
+    ) {
         let Some(tex) = host.texture(ConfigField::Skin, skin) else {
-            return false;
+            return;
         };
-        let faces = host.vbox(FACES_VBOX).unwrap();
-        Self::update_buttons_background_in_vbox(host, faces, &tex);
-        let hats = host.vbox(HATS_VBOX).unwrap();
-        Self::update_buttons_background_in_vbox(host, hats, &tex);
-        true
+        let faces = host.vbox(self, FACES_VBOX).unwrap();
+        Self::update_buttons_background_in_vbox(host, faces, tex.clone());
+        let hats = host.vbox(self, HATS_VBOX).unwrap();
+        Self::update_buttons_background_in_vbox(host, hats, tex.clone());
     }
 
     /// Shows `SkinBlock` and hides `PendingBlock`.
     pub fn lock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
         let [skin, pending] = BlockState::Locked.visibility();
-        host.set_block_visible(BLOCKS[0], skin).unwrap();
-        host.set_block_visible(BLOCKS[1], pending).unwrap();
+        host.set_block_visible(self, BLOCKS[0], skin).unwrap();
+        host.set_block_visible(self, BLOCKS[1], pending).unwrap();
     }
 
     /// Hides `SkinBlock` and shows `PendingBlock`.
     pub fn pending<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
         let [skin, pending] = BlockState::Pending.visibility();
-        host.set_block_visible(BLOCKS[0], skin).unwrap();
-        host.set_block_visible(BLOCKS[1], pending).unwrap();
+        host.set_block_visible(self, BLOCKS[0], skin).unwrap();
+        host.set_block_visible(self, BLOCKS[1], pending).unwrap();
     }
 
     /// Places `button` into the first row with fewer than [`BUTTONS_PER_ROW`] children,
     /// or appends a new row containing `button` when all existing rows are full.
-    pub fn insert_button_in_vbox<T>(rows: &mut impl ButtonRows<T>, button: T) -> usize {
+    pub fn insert_button_in_vbox<T>(rows: &mut impl ButtonRows<T>, button: T) {
         let mut index = 0;
         while let Some(size) = rows.row_size(index) {
             if size < BUTTONS_PER_ROW {
                 rows.push_to_row(index, button);
-                return index;
+                return;
             }
             index += 1;
         }
         rows.append_row(button);
-        index
     }
 
     /// Updates `SkinBackgroundButton` icons across every entry in each row of `parent`.
     pub fn update_buttons_background_in_vbox<S: ButtonIconSink + ?Sized>(
         sink: &mut S,
         parent: S::Node,
-        icon: &S::Texture,
-    ) -> usize {
-        let mut painted = 0;
+        icon: S::Texture,
+    ) {
         for row in sink.children(parent) {
             for entry in sink.children(row) {
                 if let Some(button) = sink.node_by_name_rec(&entry, SKIN_BACKGROUND_BUTTON) {
-                    sink.set_button_icon(button, icon);
-                    painted += 1;
+                    sink.set_button_icon(button, &icon);
                 }
             }
         }
-        painted
     }
 
     /// Hides both `SkinBlock` and `PendingBlock`.
     pub fn unlock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
         let [skin, pending] = BlockState::Unlocked.visibility();
-        host.set_block_visible(BLOCKS[0], skin).unwrap();
-        host.set_block_visible(BLOCKS[1], pending).unwrap();
+        host.set_block_visible(self, BLOCKS[0], skin).unwrap();
+        host.set_block_visible(self, BLOCKS[1], pending).unwrap();
     }
 
     /// Allocates bare buttons for all skins in [`SKIN_ITEMS`] and wires their press callbacks.
-    fn load_skins<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) -> usize {
-        let vbox = host.vbox(SKINS_VBOX).unwrap();
+    fn load_skins<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) {
+        let vbox = host.vbox(self, SKINS_VBOX).unwrap();
         for &name in SKIN_ITEMS {
-            let (entry, button) = host.new_button();
+            let (entry, mut button) = host.new_button();
             let icon = host.texture(ConfigField::Skin, name).unwrap();
+            host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
-            host.configure(
-                button,
-                icon,
-                name,
-                Box::new(move |input| {
-                    WeakCaller::call(weak.clone(), H::SKIN_PRESSED, input);
-                }),
-            );
+            host.connect(button, name, move |input| {
+                WeakCaller::call(weak.clone(), H::SKIN_PRESSED, input);
+            });
             host.insert(&vbox, entry);
         }
-        SKIN_ITEMS.len()
     }
 
     /// Instantiates shop entries for all faces in [`FACE_ITEMS`] and wires their press callbacks.
-    fn load_faces<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) -> usize {
-        let vbox = host.vbox(FACES_VBOX).unwrap();
+    fn load_faces<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) {
+        let vbox = host.vbox(self, FACES_VBOX).unwrap();
         for &name in FACE_ITEMS {
             let icon = host.texture(ConfigField::Face, name).unwrap();
-            let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
-            let button = host.node_by_name_rec(&entry, BUTTON_CHILD).unwrap();
+            let (entry, _scene) = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
+            let mut button = host.node_by_name_rec(&entry, BUTTON_CHILD).unwrap();
+            host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
-            host.configure(
-                button,
-                icon,
-                name,
-                Box::new(move |input| {
-                    WeakCaller::call(weak.clone(), H::FACE_PRESSED, input);
-                }),
-            );
+            host.connect(button, name, move |input| {
+                WeakCaller::call(weak.clone(), H::FACE_PRESSED, input);
+            });
             host.insert(&vbox, entry);
         }
-        FACE_ITEMS.len()
     }
 
     /// Instantiates shop entries for all hats in [`HAT_ITEMS`] and wires their press callbacks.
-    fn load_hats<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) -> usize {
-        let vbox = host.vbox(HATS_VBOX).unwrap();
+    fn load_hats<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) {
+        let vbox = host.vbox(self, HATS_VBOX).unwrap();
         for &name in HAT_ITEMS {
             let icon = host.texture(ConfigField::Hat, name).unwrap();
-            let entry = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
-            let button = host.node_by_name_rec(&entry, BUTTON_CHILD).unwrap();
+            let (entry, _scene) = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
+            let mut button = host.node_by_name_rec(&entry, BUTTON_CHILD).unwrap();
+            host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
-            host.configure(
-                button,
-                icon,
-                name,
-                Box::new(move |input| {
-                    WeakCaller::call(weak.clone(), H::HAT_PRESSED, input);
-                }),
-            );
+            host.connect(button, name, move |input| {
+                WeakCaller::call(weak.clone(), H::HAT_PRESSED, input);
+            });
             host.insert(&vbox, entry);
         }
-        HAT_ITEMS.len()
     }
 }
 
@@ -465,37 +434,24 @@ mod live {
     use godot::classes::{Button, Control, HBoxContainer, Node, Texture2D, VBoxContainer};
     use godot::prelude::*;
 
-    /// Ephemeral Godot scene-tree adapter constructed around a borrowed [`GraphwarPlayerScreenControl`].
-    pub(crate) struct GodotPlayerScreenHost {
-        node: Gd<Node>,
-        loader: Option<Rc<RefCell<GraphwarTextureLoader>>>,
-        file: GodotPlayerConfigFile,
+    pub(crate) struct GodotPlayerScreenHost<'a> {
+        loader: Option<&'a GraphwarTextureLoader>,
     }
 
-    impl GodotPlayerScreenHost {
-        pub(crate) fn new(
-            ctrl: &GraphwarPlayerScreenControl,
-            loader: Option<Rc<RefCell<GraphwarTextureLoader>>>,
-        ) -> Self {
-            Self {
-                node: ctrl.node().expect("mounted player screen"),
-                loader,
-                file: GodotPlayerConfigFile::default(),
-            }
+    impl<'a> GodotPlayerScreenHost<'a> {
+        pub(crate) fn new(loader: Option<&'a GraphwarTextureLoader>) -> Self {
+            Self { loader }
         }
     }
 
-    impl PlayerConfigFile for GodotPlayerScreenHost {
-        fn open_write(&mut self, path: &str) -> bool {
-            self.file.open_write(path)
-        }
-
-        fn store_string(&mut self, text: &str) {
-            self.file.store_string(text);
-        }
-
-        fn close(&mut self) {
-            self.file.close();
+    impl SkinSelection for GodotPlayerConfigFile {
+        fn refresh(&mut self, target: &mut GraphwarPlayerScreenControl, value: &str) {
+            let node = target.node().expect("mounted player screen");
+            let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, ROOT_NODE).unwrap();
+            let loader = root.bind().texture_loader();
+            let loader = loader.borrow();
+            let mut host = GodotPlayerScreenHost::new(Some(&loader));
+            target.update_buttons_background(&mut host, value);
         }
     }
 
@@ -520,7 +476,7 @@ mod live {
         }
     }
 
-    impl ButtonIconSink for GodotPlayerScreenHost {
+    impl ButtonIconSink for GodotPlayerScreenHost<'_> {
         type Node = Gd<Node>;
         type Button = Gd<GraphwarButton>;
         type Texture = Gd<Texture2D>;
@@ -534,46 +490,40 @@ mod live {
         }
 
         fn set_button_icon(&mut self, button: Self::Button, icon: &Self::Texture) {
-            button.upcast::<Button>().set_button_icon(icon);
+            button.upcast::<Button>().set_button_icon(Some(icon));
         }
     }
 
-    impl PlayerScreenHost for GodotPlayerScreenHost {
+    impl PlayerScreenHost for GodotPlayerScreenHost<'_> {
         type Input<'a> = &'a str;
+        type Scene = Gd<PackedScene>;
 
         const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
             |target, name| {
-                target.skin_button_pressed(&mut Self::new(target, None), name);
+                target.skin_button_pressed(&mut GodotPlayerConfigFile::default(), name);
             };
         const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
             |target, name| {
-                target.face_button_pressed(&mut Self::new(target, None), name);
+                target.face_button_pressed(&mut GodotPlayerConfigFile::default(), name);
             };
         const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
             |target, name| {
-                target.hat_button_pressed(&mut Self::new(target, None), name);
+                target.hat_button_pressed(&mut GodotPlayerConfigFile::default(), name);
             };
 
-        fn root_loader(&mut self, name: &str) -> Option<()> {
-            let root =
-                GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.node.clone(), name)?;
-            self.loader = Some(root.bind().texture_loader());
-            Some(())
-        }
-
-        fn set_block_visible(&mut self, block: &str, visible: bool) -> Option<()> {
-            GraphwarNodes::get_node_by_name::<Control>(self.node.clone(), block)?
+        fn set_block_visible(&mut self, ctrl: &GraphwarPlayerScreenControl, block: &str, visible: bool) -> Option<()> {
+            GraphwarNodes::get_node_by_name::<Control>(ctrl.node()?, block)?
                 .set_visible(visible);
             Some(())
         }
 
-        fn vbox(&self, name: &str) -> Option<Gd<Node>> {
-            GraphwarNodes::get_node_by_name::<VBoxContainer>(self.node.clone(), name)
+        fn vbox(&self, ctrl: &GraphwarPlayerScreenControl, name: &str) -> Option<Gd<Node>> {
+            GraphwarNodes::get_node_by_name::<VBoxContainer>(ctrl.node()?, name)
                 .map(|vbox| vbox.upcast::<Node>())
         }
 
         fn texture(&self, kind: ConfigField, name: &str) -> Option<Self::Texture> {
-            let loader = self.loader.as_ref()?.borrow();
+            let loader = self.loader?;
             match kind {
                 ConfigField::Skin => loader.get_skin_texture(name),
                 ConfigField::Face => loader.get_face_texture(name),
@@ -586,28 +536,28 @@ mod live {
             (button.clone().upcast::<Node>(), button)
         }
 
-        fn instantiate(&mut self, path: &str) -> Gd<Node> {
-            load::<PackedScene>(path)
-                .instantiate_as::<Control>()
-                .upcast()
+        fn instantiate(&mut self, path: &str) -> (Gd<Node>, Self::Scene) {
+            let scene = load::<PackedScene>(path);
+            let entry = scene.instantiate_as::<Control>().upcast();
+            (entry, scene)
         }
 
-        fn configure(
-            &mut self,
-            button: Self::Button,
-            icon: Self::Texture,
-            item: &str,
-            handler: Box<dyn for<'a> FnMut(Self::Input<'a>)>,
-        ) {
+        fn configure(&mut self, button: &mut Self::Button, icon: &Self::Texture, item: &str) {
             let mut base = button.clone().upcast::<Button>();
-            base.set_button_icon(&icon);
+            base.set_button_icon(Some(icon));
             base.set_expand_icon(true);
             base.set_mouse_filter(MouseFilter::PASS);
             base.set_force_pass_scroll_events(true);
-            let mut button = button;
-            let mut bound = button.bind_mut();
-            bound.set_input_text_native(item);
-            bound.add_pressed_callback(handler);
+            button.bind_mut().set_input_text_native(item);
+        }
+
+        fn connect(
+            &mut self,
+            mut button: Self::Button,
+            _item: &str,
+            handler: impl for<'a> FnMut(Self::Input<'a>) + 'static,
+        ) {
+            button.bind_mut().add_pressed_callback(Box::new(handler));
         }
 
         fn insert(&mut self, vbox: &Gd<Node>, entry: Gd<Node>) {

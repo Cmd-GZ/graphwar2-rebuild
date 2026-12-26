@@ -187,34 +187,44 @@ class Overlay(Probe):
 
     def bind_label(self):
         m = self.m
-        for pc in (0x4061A0, 0x407630):
+        for pc in (0x4061A0, 0x407630, 0x407580):
             if self.original and pc not in m.hooks:
                 self.hook(pc, lambda _: 0)
+
+        # Run both texture clones in the guest, whether inlined or not.
+        # Only the first copy holds the loader borrow on this unpaused path.
+        def icon(u, op, reg=DI):
+            if self.in_panel:
+                if op != "get":
+                    equal(m.rd(u.reg_read(reg), 16), words(0x268, 0x269), op)
+                self.icons.append((op, m.rq(self.loader + 16)))
+
+        def get_icon(u):
+            icon(u, "get")
+            m.wr(u.reg_read(DI), words(0, 0, 0))
+
+        unref = self.site(m.rq(0x9BA8B8) if self.original else 0, "::RefCounted>::unreference")
+        release = m.hooks[unref]
+        m.hooks[unref] = lambda u: icon(u, "drop") or release(u)
+        if self.original:
+            equal(m.rq(0x9BB2F8), 0x88DCC0, "init_ref slot")
+        self.hook(self.site(0x88DCC0, "::RefCounted>::init_ref"), lambda u: icon(u, "ref") or 1)
         for slot, name, callback in (
             (0x9BAFE8, "<std::time::Instant>::elapsed", lambda u: u.reg_write(DX, 0) or 0),
             (0x9BAD68, "::InstanceId>::lookup_validity", lambda u: 1),
-            (0x9BB040, "::Button>::get_button_icon", lambda u: m.wr(u.reg_read(DI), words(0, 0, 0))),
+            (0x9BB040, "::Button>::get_button_icon", get_icon),
             (0x9BB048, "::BaseButton>::is_disabled", lambda u: 1),
             (0x9BB050, "::BaseButton>::set_disabled", lambda u: 0),
         ):
             self.hook(self.site(m.rq(slot) if self.original else 0, name), callback)
         btn = "::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>"
-        self.hook(self.site(0x3EC6F0, btn), lambda u: 0)
+        self.hook(self.site(0x3EC6F0, btn), lambda u: icon(u, "set", SI) or 0)
         self.hook(
             self.site(0x3EC410, "::Label>::set_text::<&str>"),
             lambda u: self.timer.append(self.arg(u, SI, DX)),
         )
         if self.original:
             self.hook(0x3EC130, lambda u: self.timer.append(self.rust(u.reg_read(SI))))
-        else:
-            self.hook(m.pick("::RefCounted>::init_ref"), lambda u: 1)
-
-        def clone(u):
-            p = u.reg_read(DI)
-            u.reg_write(DX, m.rq(p + 8))
-            return m.rq(p)
-
-        self.hook(self.site(0x41CE80, "::Texture2D> as core::clone::Clone>::clone"), clone)
         rt = "::RichTextLabel>::"
         clear = self.site(0x8B2F10, rt + "clear")
         assert clear in m.hooks
@@ -283,6 +293,7 @@ class Overlay(Probe):
     def panel_step(self, present):
         m = self.m
         self.timer = []
+        self.icons = []
         self.in_panel = True
         self.times = repeat((100, 0))
         self.visits = 0
@@ -297,6 +308,8 @@ class Overlay(Probe):
         self.in_panel = False
         equal(self.pumps, int(not self.original), "backend pump skips")
         equal(len(self.timer), int(present), "panel timer")
+        order = [("ref", 1), ("get", 0), ("ref", 0), ("drop", 0), ("set", 0), ("drop", 0)]
+        equal(self.icons, order if present else [], "panel icon calls and loader borrow")
         equal((m.uc.reg_read(IP), self.visits), (self.exit, 1), "panel caller")
         equal((m.rq(self.backend + 16), m.rq(self.panel + 16)), (0, 0), "caller releases")
         equal((m.rq(self.modules + 16), m.rq(self.loader + 16)), (0, 0), "panel borrows")

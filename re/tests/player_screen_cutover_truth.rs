@@ -7,8 +7,9 @@
 use gw2_rebuild::_scaffold::player_config_file::PlayerConfigFile;
 use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
 use gw2_rebuild::graphwar_player_screen_control::{
-    BlockState, GraphwarPlayerScreenControl, PlayerScreenHost, BUTTON_CHILD, FACE_ITEMS, HAT_ITEMS,
-    ROOT_NODE, SHOP_BUTTON_ENTRY_SCENE, SKINS_VBOX, SKIN_ITEMS, VBOXES,
+    insert_and_observe_row, BlockState, GraphwarPlayerScreenControl, LoadItemsReport,
+    PlayerScreenHost, SkinSelection, BUTTON_CHILD, FACE_ITEMS, HAT_ITEMS, ROOT_NODE, SHOP_BUTTON_ENTRY_SCENE,
+    SKINS_VBOX, SKIN_ITEMS, VBOXES,
 };
 use gw2_rebuild::graphwar_texture_loader::{FACES, HATS, SKINS};
 
@@ -34,6 +35,7 @@ struct TruthHost {
     names: BTreeMap<usize, (&'static str, bool)>,
     root_queries: Vec<String>,
     painted: Vec<(usize, String)>,
+    last_skin_lookup: RefCell<Option<(String, bool)>>,
     raw: usize,
     scenes: usize,
     rows: [Vec<Vec<usize>>; 3],
@@ -84,8 +86,17 @@ impl ButtonIconSink for TruthHost {
     }
 }
 
+impl SkinSelection for TruthHost {
+    fn refresh(&mut self, target: &mut GraphwarPlayerScreenControl, value: &str) {
+        self.root_queries.push(ROOT_NODE.into());
+        assert_ne!(self.missing, ROOT_NODE);
+        target.update_buttons_background(self, value);
+    }
+}
+
 impl PlayerScreenHost for TruthHost {
     type Input<'a> = (&'a mut TruthHost, &'a str);
+    type Scene = ();
     const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
         |target, (host, name)| target.skin_button_pressed(host, name);
     const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
@@ -93,18 +104,14 @@ impl PlayerScreenHost for TruthHost {
     const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
         |target, (host, name)| target.hat_button_pressed(host, name);
 
-    fn root_loader(&mut self, name: &str) -> Option<()> {
-        self.root_queries.push(name.into());
-        (self.missing != name).then_some(())
-    }
-    fn set_block_visible(&mut self, block: &str, visible: bool) -> Option<()> {
+    fn set_block_visible(&mut self, _: &GraphwarPlayerScreenControl, block: &str, visible: bool) -> Option<()> {
         if self.missing == block {
             return None;
         }
         self.visible.push((block.into(), visible));
         Some(())
     }
-    fn vbox(&self, name: &str) -> Option<usize> {
+    fn vbox(&self, _: &GraphwarPlayerScreenControl, name: &str) -> Option<usize> {
         if self.missing == name {
             return None;
         }
@@ -116,13 +123,17 @@ impl PlayerScreenHost for TruthHost {
             ConfigField::Face => FACE_ITEMS,
             ConfigField::Hat => HAT_ITEMS,
         };
-        (!self.empty && self.missing != name && items.contains(&name)).then(|| name.to_string())
+        let found = !self.empty && self.missing != name && items.contains(&name);
+        if kind == ConfigField::Skin {
+            self.last_skin_lookup.replace(Some((name.to_owned(), found)));
+        }
+        found.then(|| name.to_owned())
     }
     fn new_button(&mut self) -> (usize, usize) {
         self.raw += 1;
         (100 + self.raw, 100 + self.raw)
     }
-    fn instantiate(&mut self, scene: &str) -> usize {
+    fn instantiate(&mut self, scene: &str) -> (usize, Self::Scene) {
         assert_eq!(scene, SHOP_BUTTON_ENTRY_SCENE);
         self.scenes += 1;
         let id = 1000 + self.scenes * 3;
@@ -133,20 +144,25 @@ impl PlayerScreenHost for TruthHost {
             ("face_button", 1) | ("hat_button", 16)
         );
         self.names.insert(id + 2, (BUTTON_CHILD, !skip));
-        id
+        (id, ())
     }
-    fn configure(&mut self, button: usize, icon: String, item: &str, handler: Handler) {
+    fn configure(&mut self, button: &mut usize, icon: &String, item: &str) {
         assert_eq!(item, icon);
-        assert_eq!(
-            std::mem::size_of_val(&*handler),
-            std::mem::size_of::<usize>()
-        );
-        assert!(self.handlers.insert(item.into(), handler).is_none());
-        assert!(self.items.insert(button, icon).is_none());
+        assert!(self.items.insert(*button, icon.clone()).is_none());
+    }
+    fn connect(
+        &mut self,
+        button: usize,
+        item: &str,
+        handler: impl for<'a> FnMut(Self::Input<'a>) + 'static,
+    ) {
+        assert_eq!(self.items[&button], item);
+        assert_eq!(std::mem::size_of_val(&handler), std::mem::size_of::<usize>());
+        assert!(self.handlers.insert(item.into(), Box::new(handler)).is_none());
     }
     fn insert(&mut self, vbox: &usize, entry: usize) {
         let rows = &mut self.rows[*vbox - 21];
-        let i = GraphwarPlayerScreenControl::insert_button_in_vbox(rows, entry);
+        let i = insert_and_observe_row(rows, entry);
         let row = 2000 + vbox * 32 + i;
         if rows[i].len() == 1 {
             self.children.entry(*vbox).or_default().push(row);
@@ -277,7 +293,13 @@ fn grid_loading_checks_order_subscribers_and_stops_at_first_failed_lookup() {
             .painted
             .iter()
             .all(|(_, tex)| tex == &sample["texture"]));
-        if let Ok(report) = result {
+        if let Ok(()) = result {
+            let (name, background_updated) = host.last_skin_lookup.take().unwrap();
+            assert_eq!(name, sample["saved"]);
+            let report = LoadItemsReport {
+                buttons: lengths.each_ref().map(|rows| rows.iter().sum()),
+                background_updated,
+            };
             assert_eq!(report.buttons, [15, 15, 27]);
             assert_eq!(report.background_updated, !sample["texture"].is_null());
         }
@@ -358,10 +380,56 @@ fn click_registered(case: &str, total: usize) {
         assert_eq!(json!(saves), sample["saves"]);
         assert_eq!(host.painted.len(), sample["backgrounds"]);
         assert!(host.painted.iter().all(|(_, tex)| tex == name));
-        if host.painted.is_empty() {
-            assert!(host.root_queries.is_empty());
-        } else {
+        if ctrl.is_some() && SKIN_ITEMS.contains(&name) {
             assert_eq!(host.root_queries, [ROOT_NODE]);
+        } else {
+            assert!(host.root_queries.is_empty());
+        }
+    }
+}
+
+// Compare with grid_callback_order.py. A missing root interrupts only a skin
+// callback. A missing texture and an empty grid both leave zero painted icons.
+#[test]
+fn registered_callback_and_supplied_text_have_separate_roles() {
+    for (item, value, root_missing, empty_rows, paints) in [
+        ("pink", "unknown_skin", false, false, 0),
+        ("pink", "unknown_skin", true, false, 0),
+        ("pink", "pink", true, false, 0),
+        ("pink", "pink", false, true, 0),
+        ("pink", "pink", false, false, 42),
+        ("cat_eyes", "cat_eyes", true, false, 0),
+        ("crown", "crown", true, false, 0),
+    ] {
+        let mut cfg = GraphwarPlayerConfig::default();
+        cfg.selection_unlocked = true;
+        cfg.skin = "red".into();
+        let ctrl = GraphwarPlayerScreenControl::without_node(Rc::new(RefCell::new(cfg)));
+        let mut host = TruthHost::default();
+        ctrl.borrow_mut().load_items(&mut host);
+        if root_missing {
+            host.missing = ROOT_NODE.to_string();
+        }
+        if empty_rows {
+            host.children.remove(&22);
+            host.children.remove(&23);
+        }
+        host.painted.clear();
+        host.last_skin_lookup.take();
+        let mut handler = host.handlers.remove(item).unwrap();
+        let result = catch_unwind(AssertUnwindSafe(|| handler((&mut host, value))));
+        let skin = item == "pink";
+        assert_eq!(result.is_err(), skin && root_missing);
+        assert_eq!(host.writes.len(), 1);
+        assert_eq!(host.root_queries.len(), usize::from(skin));
+        let lookup = (skin && !root_missing).then(|| (value.to_owned(), value == "pink"));
+        assert_eq!(host.last_skin_lookup.take(), lookup);
+        assert_eq!(host.painted.len(), paints);
+        let ctrl = ctrl.borrow();
+        let cfg = ctrl.config();
+        assert_eq!(cfg.change_counter, 1);
+        if skin {
+            assert_eq!(cfg.saved_skin, value);
         }
     }
 }
@@ -398,9 +466,9 @@ fn each_entry_uses_first_typed_descendant_and_never_itself() {
             ctrl.update_buttons_background(&mut host, sample["skin"].as_str().unwrap())
         }));
         assert_eq!(result.is_err(), !sample["panic"].is_null());
-        if let Ok(changed) = result {
-            assert_eq!(changed, !sample["painted"].as_array().unwrap().is_empty());
-        }
+        let (name, found) = host.last_skin_lookup.take().unwrap();
+        assert_eq!(name, sample["skin"]);
+        assert_eq!(found, sample["empty"] == false && name == "yellow" && name != host.missing);
         assert_eq!(json!(host.painted), sample["painted"]);
     }
 }

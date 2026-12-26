@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
 """Check five failed shop item lookups in Linux 2.0.60 and optional optimized players.
 
-The reference runs Grid's synthetic tree and texture maps. Players run the
-load_items loops with host calls and lookup results supplied here. Stop at
-panic_fmt, before unwinding. No engine, resource files or fixture writes.
+Both sides enter ready at the controller borrow. The reference uses Grid's
+synthetic tree and texture maps. Players run load_items with host calls and
+lookup results supplied here. Stop at panic_fmt before unwinding. No engine,
+resource files or fixture writes.
 
 .reference/venv/bin/python re/tools/grid_item_lookups.py --check [--previous OLD] [--player NEW]
+Use --player-host shared to require the borrowed loader and retained scenes.
+Use --player-abi unit to also require a load_items call without a report output.
 """
 
 import argparse
 import gc
 import json
+import re
 import struct
 from pathlib import Path
 
+from unicorn import x86_const
+
 from graphwar_nodes_oracle import RootPanic
 from linux_oracle import SHA256
-from player_grid_oracle import Grid, OUT, SCENE, VBOXES
+from player_grid_oracle import Grid, INSERT, LOAD, OUT, SCENE, VBOXES
 from player_machine import CX, DI, DX, R8, R9, SI, SP
 from player_node_misses import Done, Lookup, Player, UNWRAP, calls
 from replay_owner import eq, words
@@ -81,8 +87,40 @@ class Capture:
               "configured", configured, "raw", raw, "scenes", scenes)
 
 
+class ReferenceGrid(Grid):
+    """Observe the reference lookup and release order up to each panic."""
+
+    def run_entry(self, pc, *args):
+        eq((pc, *args), (LOAD, self.ctrl, self.loader))
+        self.events = []
+        self.unref = self.rq(0x9BA8B8)
+        # Only trace hashes after Grid has seeded the texture maps.
+        for target in (LOAD, 0x47DAA0, INSERT, self.unref, self.unwrap):
+            self.trace(target, self.observe)
+        self.uc.reg_write(x86_const.UC_X86_REG_RBX, self.ctrl - 24)
+        self.uc.reg_write(x86_const.UC_X86_REG_R12, self.root)
+        return super().run_entry(0x3A3FBA)
+
+    def observe(self, u, pc):
+        eq(self.rq(self.ctrl - 8), 2**64 - 1)
+        eq(self.rq(self.loader - 8), 1)
+        di, si, dx = (u.reg_read(r) for r in (DI, SI, DX))
+        if pc == LOAD:
+            eq((di, si), (self.ctrl, self.loader))
+        elif pc == 0x47DAA0:
+            group, rem = divmod(di - self.loader - 0x170, 48)
+            eq(rem, 0)
+            self.events.append(("lookup", group, self.rd(si, dx).decode()))
+        elif pc == INSERT:
+            self.events.append(("insert", di - 21, self.text[-1]))
+        elif pc == self.unref:
+            obj = self.rq(di)
+            eq(self.rq(di + 8), obj + 1000)
+            self.events.append(("scene",) if obj == 94 else ("texture", self.texture[obj]))
+
+
 def reference(missing, items, fixture):
-    grid = Grid()
+    grid = ReferenceGrid()
     capture = Capture(grid)
     row = grid.load_grid(missing)
     eq(row, fixture)
@@ -96,23 +134,31 @@ def reference(missing, items, fixture):
         eq(index, 0)
     else:
         eq(items[group][index], missing)
+    attempted = keys + [(group, items[group][index])]
+    events = []
+    for g, key in keys:
+        events.extend([("lookup", g, key), ("insert", g, key)])
+        if g:
+            events.append(("scene",))
+        events.append(("texture", key))
+    events.append(("lookup", *attempted[-1]))
+    eq(grid.events, events)
     capture.report("reference", missing, ("unwrap", UNWRAP), len(keys), grid.raw_buttons, grid.scenes)
-    return keys + [(group, items[group][index])], capture.result[:2]
+    return attempted, capture.result[:2]
 
 
 class Loader(Player):
-    def __init__(self, path):
+    def __init__(self, path, expected_abi=None, expected_host=None):
         super().__init__(path)
-        # A whole-function invocation needs the standalone entry, never Root::ready.
         self.load = self.find("::GraphwarPlayerScreenControl>::load_items::<", "::GodotPlayerScreenHost>")
         self.capture = Capture(self)
-        self.ctrl, self.host, self.loader = (self.alloc(512) for _ in range(3))
-        # No saved-skin read before these failures. Use an empty Weak and live loader.
-        self.wr(self.ctrl, words(0, 2**64 - 1, 6, 1006))
-        self.wr(self.host, words(0, 0, 0, 6, 1006, self.loader))
-        self.wr(self.loader, words(2, 1, 0))
+        self.expected_abi, self.expected_host = expected_abi, expected_host
+        self.ctrl, self.loader = self.alloc(512) + 24, self.alloc(512)
+        self.locate_ready()
+        self.watch(self.load, self.enter_load)
         for name in ("vbox", "instantiate", "configure", "insert"):
             self.hook(f"::PlayerScreenHost>::{name}", getattr(self, name))
+        self.hook("::RefCounted>::unreference", self.unref)
         self.hook("::GraphwarButton>>::default_instance", self.button)
         self.hook("::GraphwarButton>>::check_rtti", lambda _: 0)
         self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Node>"), self.cast_button)
@@ -121,72 +167,190 @@ class Loader(Player):
             self.hook(f"::GraphwarTextureLoader>::get_{part}_texture",
                       lambda u, group=i: self.texture(u, group))
 
+    def locate_ready(self):
+        # Enter ready immediately after storing the new controller. Resolve
+        # both live registers and the loader field from this build's caller.
+        ready = self.find("::GraphwarRootNode as ", "::INode>::ready")
+        ((ops, j),) = calls(self, ready, self.load)
+        self.after = ops[j][0] + ops[j][1]
+        self.start, ctrl = next(
+            (pc, match[1]) for pc, _, op, arg in reversed(ops[:j])
+            if op == "cmp" and (match := re.fullmatch(r"qword ptr \[(r\w+) \+ 0x10\], 0", arg))
+        )
+        root, offset = next(
+            match.groups() for pc, _, op, arg in ops[:j]
+            if pc > self.start and op == "mov"
+            and (match := re.fullmatch(r"r\w+, qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]", arg))
+            and match[1] not in (ctrl, "rsp")
+        )
+        self.ctrl_reg = getattr(x86_const, "UC_X86_REG_" + ctrl.upper())
+        self.root_reg = getattr(x86_const, "UC_X86_REG_" + root.upper())
+        offset = int(offset, 16)
+        self.root = self.alloc(offset + 8)
+        self.wq(self.root + offset, self.loader)
+
+    def enter_load(self, u, *_):
+        # A report return and a shared loader coexist in transitional builds.
+        # Inspect the call arguments and live Rc headers independently.
+        eq(self.rq(u.reg_read(SP)), self.after)
+        di, si, dx = (u.reg_read(r) for r in (DI, SI, DX))
+        self.unit = di == self.ctrl
+        if not self.unit:
+            eq(si, self.ctrl)
+            eq(self.stack <= di < self.stack + 0x1000, True)
+        self.host = si if self.unit else dx
+        eq(self.stack <= self.host < self.stack + 0x1000, True)
+        # A loader-only host has no Node or FileAccess. Rust can leave the
+        # unused receiver registers undefined in methods with no host reads.
+        self.direct = self.unit and self.rq(self.host) == self.loader + 24
+        if self.direct:
+            loader = self.rq(self.host)
+        else:
+            eq(self.rd(self.host + 24, 16), words(6, 1006))
+            loader = self.rq(self.host + 40)
+        eq(loader in (self.loader, self.loader + 24), True)
+        self.shared = loader == self.loader + 24
+        abi = "unit" if self.unit else "report"
+        host = "shared" if self.shared else "owned"
+        if self.expected_abi:
+            eq(abi, self.expected_abi)
+        if self.expected_host:
+            eq(host, self.expected_host)
+        if self.unit:
+            eq(host, "shared")
+        if self.missing == next(iter(CASES)):
+            print("ready", hex(self.start), "load_items", hex(self.load), abi, host)
+        self.idle()
+
+    def output(self, u, data):
+        out = u.reg_read(DI)
+        eq(u.reg_read(SP) < out <= self.stack - len(data), True)
+        self.wr(out, data)
+        return out
+
+    def borrows(self, lookup=False):
+        eq(self.rq(self.ctrl - 8), 2**64 - 1)
+        eq(self.rd(self.loader, 24), words(1 if self.shared else 2, 1, int(self.shared or lookup)))
+
+    def idle(self):
+        eq(self.releases, [])
+        self.borrows()
+
     def vbox(self, u):
-        eq(u.reg_read(SI), self.host)
+        self.idle()
+        if not self.direct:
+            eq(u.reg_read(SI), self.host)
         self.group += 1
-        eq(self.rd(u.reg_read(DX), u.reg_read(CX)), VBOXES[self.group].encode())
+        if self.direct:
+            eq(u.reg_read(DX), self.ctrl)
+        name, n = (CX, R8) if self.direct else (DX, CX)
+        eq(self.rd(u.reg_read(name), u.reg_read(n)), VBOXES[self.group].encode())
         self.box = words(21 + self.group, 1021 + self.group)
-        self.wr(u.reg_read(DI), words(1) + self.box)
+        return self.output(u, words(1) + self.box)
 
     def button(self, u):
+        self.idle()
         eq(self.group, 0)
         self.raw += 1
         self.entry = (30 + self.raw, 1030 + self.raw)
-        self.wr(u.reg_read(DI), words(*self.entry, 2002))
+        return self.output(u, words(*self.entry, 2002))
 
     def cast_button(self, u):
+        self.idle()
         eq(self.rd(u.reg_read(SI), 16), words(*self.entry))
-        self.wr(u.reg_read(DI), words(0, *self.entry))
+        return self.output(u, words(0, *self.entry))
 
     def texture(self, u, group):
-        eq((self.group, u.reg_read(SI), self.rq(self.loader + 16)), (group, self.loader + 24, 1))
+        eq(self.releases, [])
+        self.borrows(lookup=True)
+        eq((self.group, u.reg_read(SI)), (group, self.loader + 24))
         eq(len(self.lookups), len(self.inserted))
         self.key = self.rd(u.reg_read(DX), u.reg_read(CX)).decode()
         self.lookups.append((group, self.key))
         self.icon = (200 + len(self.lookups), 1200 + len(self.lookups))
-        self.wr(u.reg_read(DI), words(int(self.key != self.missing), *self.icon))
+        return self.output(u, words(int(self.key != self.missing), *self.icon))
 
     def instantiate(self, u):
-        eq(self.rd(u.reg_read(SI), u.reg_read(DX)), SCENE)
+        self.idle()
+        host, path, length = (SI, DX, CX) if self.shared else (DI, SI, DX)
+        if not self.direct:
+            eq(u.reg_read(host), self.host)
+        eq(self.rd(u.reg_read(path), u.reg_read(length)), SCENE)
         self.scenes += 1
         self.entry = (100 + self.scenes, 1100 + self.scenes)
+        if self.shared:
+            self.scene = (300 + self.scenes, 1300 + self.scenes)
+            return self.output(u, words(*self.entry, *self.scene))
         u.reg_write(DX, self.entry[1])
         return self.entry[0]
 
     def child(self, u):
+        self.idle()
         eq((u.reg_read(SI), u.reg_read(DX)), self.entry)
         eq(self.rd(u.reg_read(CX), u.reg_read(R8)), b"Button")
         self.child_queries += 1
         hide = self.missing.endswith("_button") and self.group == CASES[self.missing][2]
         self.foreground = (500 + self.scenes, 1500 + self.scenes)
-        self.wr(u.reg_read(DI), words(int(not hide), *self.foreground, 2002))
+        return self.output(u, words(int(not hide), *self.foreground, 2002))
 
     def configure(self, u):
+        self.idle()
+        if not self.direct:
+            eq(u.reg_read(DI), self.host)
         button = self.foreground if self.group else self.entry
         eq(self.rd(u.reg_read(SI), 16), words(*button))
-        eq((u.reg_read(DX), u.reg_read(CX)), self.icon)
+        if self.shared:
+            eq(self.rd(u.reg_read(DX), 16), words(*self.icon))
+            item, length = CX, R8
+        else:
+            eq((u.reg_read(DX), u.reg_read(CX)), self.icon)
+            item, length = R8, R9
         eq(len(self.configured), len(self.inserted))
-        key = self.rd(u.reg_read(R8), u.reg_read(R9)).decode()
+        key = self.rd(u.reg_read(item), u.reg_read(length)).decode()
         self.configured.append((self.group, key))
 
     def insert(self, u):
+        self.idle()
+        if not self.direct:
+            eq(u.reg_read(DI), self.host)
         eq(self.rd(u.reg_read(SI), 16), self.box)
         eq((u.reg_read(DX), u.reg_read(CX)), self.entry)
         eq(len(self.configured), len(self.inserted) + 1)
         self.inserted.append((self.group, self.key))
+        if self.shared:
+            # Only completed entries are released before panic_fmt. Keep the
+            # scene alive through insertion, and release it before the icon.
+            if self.group:
+                self.releases.append(self.scene)
+            self.releases.append(self.icon)
+
+    def unref(self, u):
+        self.borrows()
+        eq(bool(self.releases), True)
+        eq(self.rd(u.reg_read(DI), 16), words(*self.releases.pop(0)))
+        return 0  # Other owners remain.
 
     def run(self, missing, fixture, keys, expected, label):
         self.missing, self.group = missing, -1
         self.configured, self.inserted, self.lookups = [], [], []
+        self.releases = []
         self.raw = self.scenes = self.child_queries = 0
         self.capture.pending = None
+        # No saved-skin read before these failures. Start with a live Rc,
+        # no active borrows and an empty Weak in the screen controller.
+        self.wr(self.ctrl - 24, words(1, 1, 0, 0, 2**64 - 1, 6, 1006))
+        self.wr(self.loader, words(1, 1, 0))
+        self.wr(self.stack, b"\xaa" * 0x1000)
+        self.uc.reg_write(SP, self.stack)
+        self.uc.reg_write(self.ctrl_reg, self.ctrl - 24)
+        self.uc.reg_write(self.root_reg, self.root)
         try:
-            self.invoke(self.load, self.alloc(64), self.ctrl, self.host)
+            self.uc.emu_start(self.start, self.after, timeout=30_000_000)
         except Done:
             pass
         else:
             raise AssertionError((missing, "load_items returned without a panic"))
-        eq(self.rq(self.loader + 16), 0)
+        self.idle()
         eq(self.lookups, keys)
         eq(self.configured, keys[:-1])
         eq(self.inserted, keys[:-1])
@@ -201,7 +365,11 @@ def main():
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--previous", type=Path, help="unstripped optimized Linux player with named expect errors")
     ap.add_argument("--player", type=Path, help="unstripped optimized Linux player matching the original")
+    ap.add_argument("--player-abi", choices=("report", "unit"), help="require this detected --player ABI")
+    ap.add_argument("--player-host", choices=("owned", "shared"), help="require this detected loader ABI")
     args = ap.parse_args()
+    if (args.player_abi or args.player_host) and not args.player:
+        ap.error("--player-abi and --player-host require --player")
     if not __debug__:
         ap.error("run without -O to retain oracle assertions")
     for path in (args.previous, args.player):
@@ -223,7 +391,8 @@ def main():
         if path is None:
             continue
         print(label, path)
-        loader = Loader(path.resolve())
+        abi, host = (args.player_abi, args.player_host) if label == "player" else ("report", "owned")
+        loader = Loader(path.resolve(), abi, host)
         locations = set()
         for missing, (fixture, keys, error) in samples.items():
             if label == "previous":

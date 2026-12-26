@@ -118,6 +118,8 @@ struct Env {
 }
 
 impl PlayerConfigEnv for Env {
+    type Value = String;
+
     fn has_environment(&mut self, key: &str) -> bool {
         self.calls.push(["has".into(), key.into()]);
         self.vars.contains_key(key)

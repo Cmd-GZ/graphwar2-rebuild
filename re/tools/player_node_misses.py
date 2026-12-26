@@ -40,7 +40,7 @@ class Done(Exception):
 class Site(NamedTuple):
     start: int
     call: int
-    helper: str | None
+    receiver: tuple[int, int] | None
     after: int
     stop: int | None
 
@@ -140,13 +140,33 @@ def calls(m, owner, target):
 def sites(m):
     for name, (owner, ty, queries) in METHODS.items():
         target = m.wrappers[ty]
-        helper = inner_return = None
+        helper = inner_return = receiver = None
         if isinstance(m, Player):
             owner = m.method(name)
-            helper = {"VBoxContainer": "vbox", "GraphwarRootNode": "root_loader"}.get(ty)
+            if ty == "GraphwarRootNode":
+                # The newer config writer refreshes from the controller, not a cached root.
+                if any(n.endswith("::SkinSelection>::refresh") for _, n in m.symbols):
+                    refresh = m.find("::GodotPlayerConfigFile as ", "::SkinSelection>::refresh")
+                    eq(len(list(calls(m, owner, refresh))), 1)
+                    owner = refresh
+                if any(n.endswith(">::root_loader") for _, n in m.symbols):
+                    helper = "root_loader"
+                    outer = m.find("::GodotPlayerScreenHost", ">::root_loader")
+            elif ty == "VBoxContainer":
+                helper = "vbox"
+                outer = m.pick("::PlayerScreenHost>::vbox")
             if helper:
-                outer = m.pick(f"::PlayerScreenHost>::{helper}")
                 ((inner, i),) = calls(m, outer, target)
+                # Verify which receiver supplies the raw Node pair. The current
+                # vbox gets a controller argument. Older helpers used host fields.
+                if helper == "vbox":
+                    choices = {(DX, 0x10): "[rdx + 0x10]", (SI, 0x18): "[rsi + 0x18]"}
+                else:
+                    choices = {(DI, 0): "[rdi]", (DI, 0x18): "[rdi + 0x18]"}
+                (receiver,) = (
+                    key for key, operand in choices.items()
+                    if any(op == "mov" and arg.endswith("ptr " + operand) for _, _, op, arg in inner[:i])
+                )
                 inner_return = inner[i + 1][0]
                 target = outer
         found = []
@@ -163,7 +183,7 @@ def sites(m):
             stop = None
             if name == "ready":
                 stop = next(a for a, _, op, _ in ops[j + 1:] if op == "call")
-            found.append(Site(ops[k][0], ops[j][0], helper, inner_return or ops[j + 1][0], stop))
+            found.append(Site(ops[k][0], ops[j][0], receiver, inner_return or ops[j + 1][0], stop))
         eq(len(found), len(queries))
         for query, site in zip(queries, found):
             yield (name, query, ty), site
@@ -190,10 +210,10 @@ class Lookup:
 
     def receiver(self, u, pc, *_):
         eq(pc, self.site.call)
-        if self.site.helper:
-            host = u.reg_read(DI) if self.site.helper == "root_loader" else self.host
-            self.m.wr(host + 0x18, words(6, 1006))
-            u.reg_write(DI if self.site.helper == "root_loader" else SI, host)
+        if self.site.receiver:
+            register, offset = self.site.receiver
+            self.m.wr(self.host + offset, words(6, 1006))
+            u.reg_write(register, self.host)
         else:
             u.reg_write(SI, 6)
             u.reg_write(DX, 1006)

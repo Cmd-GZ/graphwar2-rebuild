@@ -1391,7 +1391,8 @@ impl GraphwarRootNode {
         }
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
-            let mut host = GodotPlayerScreenHost::new(&ctrl, Some(self.texture_loader.clone()));
+            let loader = self.texture_loader.borrow();
+            let mut host = GodotPlayerScreenHost::new(Some(&loader));
             ctrl.update_buttons_background(&mut host, &saved_skin);
         }
         self.apply_mute_state(muted);

@@ -13,11 +13,11 @@
     #[test]
     fn insert_button_in_vbox_fills_the_first_non_full_row() {
         let mut rows: Vec<Vec<u32>> = vec![vec![1, 2], vec![3, 4, 5]];
-        let at = GraphwarPlayerScreenControl::insert_button_in_vbox(&mut rows, 9);
+        let at = insert_and_observe_row(&mut rows, 9);
         assert_eq!(at, 0, "第一个未满行先补");
         assert_eq!(rows[0], vec![1, 2, 9]);
         // 满了才开新行
-        let at = GraphwarPlayerScreenControl::insert_button_in_vbox(&mut rows, 10);
+        let at = insert_and_observe_row(&mut rows, 10);
         assert_eq!((at, rows.len()), (2, 3));
     }
 

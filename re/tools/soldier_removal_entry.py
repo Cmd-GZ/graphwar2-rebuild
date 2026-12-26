@@ -14,6 +14,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.arm64_const import UC_ARM64_REG_X0 as X0, UC_ARM64_REG_LR as LR
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 
+from campaign_dispatch import callsite
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import handler_inputs, seed_map
 from player_machine import Machine, AX, DI, SI, DX, CX, R8, SP
@@ -83,13 +84,17 @@ class Run:
                     + ", &gw2_rebuild::graphwar_event::GraphwarEvent>"
                 )
                 method_name = NAME + ">::handle_entity_removed_event"
+                # The handler and its retain loop can be outlined independently.
+                retain_name = "::retain::<<gw2_rebuild::" + method_name + "::{closure#0}>"
                 if any(n.endswith((weak_name, method_name)) for _, n in m.symbols):
-                    weak, self.method, retain = one(weak_name), one(method_name), None
+                    weak, self.method = one(weak_name), one(method_name)
                 else:
                     weak = self.method = None
-                    retain = one("::retain::<<gw2_rebuild::" + method_name + "::{closure#0}>")
-                self.emit_from = retain or self.method
-                self.end = player_end(m, self.emit_from)
+                retain = one(retain_name) if any(n.endswith(retain_name) for _, n in m.symbols) else None
+                check(self.method or retain, "missing soldier removal handler and retain")
+                if self.method and retain:
+                    self.retain_call, after = callsite(m, self.method, retain)
+                    check(after == self.retain_call + 5, "expected direct retain call")
                 borrow, tag = (
                     one("core::cell::panic_already_borrowed"),
                     one("core::panicking::panic"),
@@ -115,6 +120,10 @@ class Run:
             self.pump = one("::GraphwarEventHandler>::process_events")
             add = one("::GraphwarEventQueue>::add_event")
 
+        if platform == "player":
+            owner = retain or self.method
+            _, self.emit_return = callsite(m, owner, add)
+            check(owner < self.emit_return < player_end(m, owner), "queue call outside handler")
         self.hooks = []
 
         def at(pc, fn):
@@ -152,7 +161,7 @@ class Run:
         self.once, self.mutable = m.rq(table + 24), m.rq(table + 32)
         if platform == "linux":
             check((table, self.once, self.mutable) == (0x9569A8, 0x45DE10, 0x455720))
-        self.inline = platform == "player" and retain is not None
+        self.inline = platform == "player" and weak is None
         if self.inline:
             inline = inline_sites(m, self.once, self.mutable, retain)
             self.shim, strong, compare, self.retain_call = inline
@@ -256,7 +265,7 @@ class Run:
         check(q == self.q + 24 and m.rq(event) == REMOVED)
         if self.platform == "player":
             resume = m.rq(m.uc.reg_read(SP))
-            check(self.emit_from < resume < self.end, ("expected retain caller", hex(resume)))
+            check(resume == self.emit_return, ("expected retain caller", hex(resume), hex(self.emit_return)))
         check(m.rd(self.rc, 24) == pack(2, 5, MUT))
         check(m.rd(self.q, 24) == pack(2, 1, MUT))
         soldier = struct.unpack("<I", m.rd(event + 8, 4))[0]
@@ -325,7 +334,7 @@ class Run:
             check(self.body_calls == len(calls) - int(name == "once" and not self.inline))
         else:
             check(self.body_calls == len(calls))
-        if self.platform != "player" or self.inline:
+        if self.platform != "player" or self.retain_call is not None:
             check(self.filtered == len(calls) - int(name in ("manager", "tag")))
         wanted = {
             "manager": ("borrow", "src/weak_caller.rs"),

@@ -71,15 +71,15 @@ impl GraphwarPlayerConfig {
         if file.open_read(PLAYER_CONFIG_PATH) {
             let content = file.get_as_text();
             for line in content.lines() {
-                let parts: Vec<&str> = line.split(':').collect();
+                let parts: Vec<&str> = line.split(":").collect();
                 if parts.len() >= 2 {
                     let key = parts[0].trim();
                     let value = parts[1].trim().to_string();
                     match key {
-                        "name" => self.name = value,
-                        "skin" => self.skin = value,
-                        "face" => self.face = value,
-                        "hat" => self.hat = value,
+                        "name" => self.name = value.clone(),
+                        "skin" => self.skin = value.clone(),
+                        "face" => self.face = value.clone(),
+                        "hat" => self.hat = value.clone(),
                         "muted" => self.muted = value.parse().unwrap_or(false),
                         _ => {}
                     }
@@ -90,14 +90,14 @@ impl GraphwarPlayerConfig {
                 self.saved_face = self.face.clone();
                 self.saved_hat = self.hat.clone();
             }
-            file.close();
+            file.finish_read(content);
         }
 
         if self.name.is_empty() {
             if env.has_environment("USERNAME") {
-                self.name = env.get_environment("USERNAME");
+                self.name = env.get_environment("USERNAME").to_string();
             } else if env.has_environment("USER") {
-                self.name = env.get_environment("USER");
+                self.name = env.get_environment("USER").to_string();
             } else {
                 self.name = "player".to_string();
             }
@@ -188,12 +188,23 @@ impl GraphwarPlayerConfig {
         if !file.open_write(PLAYER_CONFIG_PATH) {
             return;
         }
-        let text = format!(
-            "name: {}\nskin: {}\nface: {}\nhat: {}\nmuted: {}\n",
-            self.name, self.saved_skin, self.saved_face, self.saved_hat, self.muted
-        );
-        file.store_string(&text);
-        file.close();
+        let mut text = String::new();
+        text.push_str("name: ");
+        text.push_str(&self.name);
+        text.push('\n');
+        text.push_str("skin: ");
+        text.push_str(&self.saved_skin);
+        text.push('\n');
+        text.push_str("face: ");
+        text.push_str(&self.saved_face);
+        text.push('\n');
+        text.push_str("hat: ");
+        text.push_str(&self.saved_hat);
+        text.push('\n');
+        text.push_str("muted: ");
+        text.push_str(if self.muted { "true" } else { "false" });
+        text.push('\n');
+        file.finish_write(text);
     }
 }
 
@@ -202,17 +213,30 @@ pub trait PlayerConfigFile {
     fn open_write(&mut self, path: &str) -> bool;
     fn store_string(&mut self, text: &str);
     fn close(&mut self);
+
+    /// Writes the complete profile once and closes the file.
+    fn finish_write(&mut self, text: String) {
+        self.store_string(&text);
+        self.close();
+        drop(text);
+    }
 }
 
 pub trait PlayerConfigReadFile {
     fn open_read(&mut self, path: &str) -> bool;
     fn get_as_text(&mut self) -> String;
     fn close(&mut self);
+
+    fn finish_read(&mut self, text: String) {
+        self.close();
+        drop(text);
+    }
 }
 
 pub trait PlayerConfigEnv {
+    type Value: std::fmt::Display;
     fn has_environment(&mut self, key: &str) -> bool;
-    fn get_environment(&mut self, key: &str) -> String;
+    fn get_environment(&mut self, key: &str) -> Self::Value;
 }
 
 #[cfg(feature = "gdext-bindings")]
@@ -229,12 +253,14 @@ mod godot_host {
 
     impl GodotPlayerConfigFile {
         fn open(&mut self, path: &str, mode: ModeFlags) -> bool {
-            self.0 = FileAccess::open(&GString::from(path), mode);
+            self.0 = FileAccess::open(path, mode);
             self.0.is_some()
         }
 
-        fn close_file(&mut self) {
+        fn close_file(&mut self, text: String) {
             if let Some(mut file) = self.0.take() {
+                // Release the text before the file even if close unwinds.
+                let _text = text;
                 file.close();
             }
         }
@@ -247,12 +273,19 @@ mod godot_host {
 
         fn store_string(&mut self, text: &str) {
             if let Some(file) = self.0.as_mut() {
-                file.store_string(&GString::from(text));
+                file.store_string(text);
             }
         }
 
         fn close(&mut self) {
-            self.close_file();
+            self.close_file(String::new());
+        }
+
+        fn finish_write(&mut self, text: String) {
+            if let Some(file) = self.0.as_mut() {
+                file.store_string(&text);
+            }
+            self.close_file(text);
         }
     }
 
@@ -269,7 +302,11 @@ mod godot_host {
         }
 
         fn close(&mut self) {
-            self.close_file();
+            self.close_file(String::new());
+        }
+
+        fn finish_read(&mut self, text: String) {
+            self.close_file(text);
         }
     }
 
@@ -277,14 +314,14 @@ mod godot_host {
     pub struct GodotPlayerConfigEnv;
 
     impl PlayerConfigEnv for GodotPlayerConfigEnv {
+        type Value = GString;
+
         fn has_environment(&mut self, key: &str) -> bool {
-            Os::singleton().has_environment(&GString::from(key))
+            Os::singleton().has_environment(key)
         }
 
-        fn get_environment(&mut self, key: &str) -> String {
-            Os::singleton()
-                .get_environment(&GString::from(key))
-                .to_string()
+        fn get_environment(&mut self, key: &str) -> GString {
+            Os::singleton().get_environment(key)
         }
     }
 }

@@ -14,6 +14,25 @@ impl<T> ButtonRows<T> for Vec<Vec<T>> {
     }
 }
 
+/// Summary of items populated during [`GraphwarPlayerScreenControl::load_items`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LoadItemsReport {
+    /// Number of buttons inserted into `[SkinsVbox, FacesVbox, HatsVbox]`.
+    pub buttons: [usize; 3],
+    /// Whether the trailing `update_buttons_background` call resolved a skin texture.
+    pub background_updated: bool,
+}
+
+/// Locate the row changed by the controller without predicting its packing choice.
+pub fn insert_and_observe_row<T>(rows: &mut Vec<Vec<T>>, button: T) -> usize {
+    let before: Vec<_> = rows.iter().map(Vec::len).collect();
+    let () = GraphwarPlayerScreenControl::insert_button_in_vbox(rows, button);
+    rows.iter()
+        .enumerate()
+        .position(|(i, row)| before.get(i).copied() != Some(row.len()))
+        .expect("button insertion must change a row")
+}
+
 impl ConfigField {
     /// Returns the byte offset of this active appearance `String` in `GraphwarPlayerConfig`.
     pub fn offset(self) -> u32 {

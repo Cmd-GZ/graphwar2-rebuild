@@ -157,7 +157,15 @@ def linux(m):
     return entries, rec, queries
 
 
+SKIN_REFRESH = (
+    "<gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile as "
+    "gw2_rebuild::graphwar_player_screen_control::SkinSelection>::refresh"
+)
+
+
 def owner_name(name):
+    if name == SKIN_REFRESH:
+        return "graphwar_player_config::GodotPlayerConfigFile::refresh"
     if "::PlayerScreenHost>::SKIN_PRESSED::" in name:
         return "graphwar_player_screen_control::GraphwarPlayerScreenControl::skin_button_pressed"
     match = re.fullmatch(
@@ -200,6 +208,8 @@ def player(m, path):
     aux = {
         a for a, n in m.symbols if n.startswith("<gw2_rebuild::") and n.split(">::")[-1] in helpers
     }
+    refresh = [a for a, n in m.symbols if n == SKIN_REFRESH]
+    aux.update(refresh)
     # With video support, image and video saves share one holder lookup.
     media = [a for a, n in m.symbols if n in MEDIA_HELPERS]
     if media:
@@ -220,6 +230,12 @@ def player(m, path):
         else:
             incoming[e.target].append(e)
 
+    if refresh:
+        (helper,) = refresh
+        (caller,) = incoming[helper]
+        eq(caller.op, "call")
+        eq("::PlayerScreenHost>::SKIN_PRESSED::" in names[caller.owner], True)
+        eq([entries[e.target] for e in direct if e.owner == helper], ["GraphwarRootNode"])
     if media:
         root = "graphwar_root_node::GraphwarRootNode::"
         process = root + "process"
@@ -247,7 +263,12 @@ def player(m, path):
             if method in ("root_loader", "call_album_holder"):
                 values = literal(m, outer, "rsi", "edx")
             elif method == "vbox":
-                values = literal(m, outer, "rdx", "ecx")
+                # The controller is now passed before the name. Earlier hosts owned the Node.
+                (args,) = (
+                    pair for obj, pair in (("[rdx + 0x10]", ("rcx", "r8d")), ("[rsi + 0x18]", ("rdx", "ecx")))
+                    if any(op == "mov" and arg.endswith("ptr " + obj) for _, _, op, arg in e.prior)
+                )
+                values = literal(m, outer, *args)
             else:
                 loop = method == "process" and ty == "VBoxContainer"
                 values = literal(m, e, team=loop)

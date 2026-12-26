@@ -2303,7 +2303,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
-            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(&ctrl, None);
+            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(None);
             ctrl.unlock(&mut host);
         }
         self.player_config.borrow_mut().unlock();
@@ -2322,7 +2322,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
-            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(&ctrl, None);
+            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(None);
             ctrl.pending(&mut host);
         }
         self.player_config.borrow_mut().lock();
@@ -2335,7 +2335,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         if let Some(psc) = &self.player_screen_control {
             let mut ctrl = psc.borrow_mut();
-            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(&ctrl, None);
+            let mut host = crate::graphwar_player_screen_control::GodotPlayerScreenHost::new(None);
             ctrl.lock(&mut host);
         }
         self.player_config.borrow_mut().lock();
@@ -2514,7 +2514,8 @@ impl INode for GraphwarRootNode {
             ));
         {
             let mut ctrl = player.borrow_mut();
-            let mut host = GodotPlayerScreenHost::new(&ctrl, Some(self.texture_loader.clone()));
+            let loader = self.texture_loader.borrow();
+            let mut host = GodotPlayerScreenHost::new(Some(&loader));
             ctrl.load_items(&mut host);
         }
         self.mount_replay_screen(&root);

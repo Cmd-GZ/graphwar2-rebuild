@@ -143,9 +143,9 @@
 | `graphwar_plane.rs` | 10 | 19 | `src/graphwar_plane.rs` | 42 | 观测 |
 | `graphwar_plane_pos_manager.rs` | 6 | 9 | `src/graphwar_plane_pos_manager.rs` | 16 | 观测 |
 | `graphwar_play_screen_control.rs` | 10 | 64 | `src/graphwar_play_screen_control.rs` | 31 | 观测 |
-| `graphwar_player_config.rs` | 0 | 0 | `src/graphwar_player_config.rs` | 30 | 观测 |
+| `graphwar_player_config.rs` | 0 | 0 | `src/graphwar_player_config.rs` | 34 | 观测 |
 | `graphwar_player_manager.rs` | 3 | 6 | `src/graphwar_player_manager.rs` | 19 | 观测 |
-| `graphwar_player_screen_control.rs` | 8 | 22 | `src/graphwar_player_screen_control.rs` | 51 | 观测 |
+| `graphwar_player_screen_control.rs` | 8 | 22 | `src/graphwar_player_screen_control.rs` | 50 | 观测 |
 | `graphwar_rank_manager.rs` | 4 | 4 | `src/graphwar_rank_manager.rs` | 12 | 观测 |
 | `graphwar_remote_event_handler.rs` | 3 | 171 | `src/graphwar_remote_event_handler.rs` | 12 | 观测 |
 | `graphwar_replay_control.rs` | 2 | 9 | `src/graphwar_replay_control.rs` | 9 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、1893 条 `fn`） | `36dca9e7eba26abf04422ebd4245e998313776d9878b53a949eb159d5a9eb859` |
+| `src/` 树（83 个文件、1896 条 `fn`） | `47b08a551606cb88b0a876eef6977962c9b2c7d3272a6420975e730a2275d47c` |
 

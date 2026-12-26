@@ -31,9 +31,9 @@ use gw2_rebuild::graphwar_nodes::{get_node_by_name_rec, SceneTree};
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
 use gw2_rebuild::graphwar_player_screen_control::{
-    BlockState, ButtonIconSink, ConfigField, GraphwarPlayerScreenControl, PlayerScreenHost,
-    BUTTON_CHILD, FACE_ITEMS, HAT_ITEMS, SHOP_BUTTON_ENTRY_SCENE, SKIN_BACKGROUND_BUTTON,
-    SKIN_ITEMS, VBOXES,
+    insert_and_observe_row, BlockState, ButtonIconSink, ConfigField, GraphwarPlayerScreenControl,
+    PlayerScreenHost, SkinSelection, BUTTON_CHILD, FACE_ITEMS, HAT_ITEMS, SHOP_BUTTON_ENTRY_SCENE,
+    SKIN_BACKGROUND_BUTTON, SKIN_ITEMS, VBOXES,
 };
 use gw2_rebuild::graphwar_server_broker_handler::{
     BROKER_CONNECT_TIMEOUT_SECS, DEFAULT_BROKER_URL,
@@ -690,8 +690,15 @@ impl ButtonIconSink for RecordingPlayerHost {
     fn set_button_icon(&mut self, _button: usize, _tex: &String) {}
 }
 
+impl SkinSelection for RecordingPlayerHost {
+    fn refresh(&mut self, target: &mut GraphwarPlayerScreenControl, value: &str) {
+        target.update_buttons_background(self, value);
+    }
+}
+
 impl PlayerScreenHost for RecordingPlayerHost {
     type Input<'a> = (&'a mut RecordingPlayerHost, &'a str);
+    type Scene = ();
 
     const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
         |target, (host, name)| target.skin_button_pressed(host, name);
@@ -700,11 +707,7 @@ impl PlayerScreenHost for RecordingPlayerHost {
     const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
         |target, (host, name)| target.hat_button_pressed(host, name);
 
-    fn root_loader(&mut self, _name: &str) -> Option<()> {
-        Some(())
-    }
-
-    fn set_block_visible(&mut self, block: &str, visible: bool) -> Option<()> {
+    fn set_block_visible(&mut self, _: &GraphwarPlayerScreenControl, block: &str, visible: bool) -> Option<()> {
         if let Some(observer) = &self.ctrl_observer {
             let strong = observer.strong_count() as i64;
             // Subtract this host's own observer Weak, then add the implicit +1 held while strong > 0.
@@ -721,7 +724,7 @@ impl PlayerScreenHost for RecordingPlayerHost {
         Some(())
     }
 
-    fn vbox(&self, name: &str) -> Option<usize> {
+    fn vbox(&self, _: &GraphwarPlayerScreenControl, name: &str) -> Option<usize> {
         VBOXES.iter().position(|v| v.node == name).map(|j| 21 + j)
     }
 
@@ -739,29 +742,30 @@ impl PlayerScreenHost for RecordingPlayerHost {
         (100 + self.raw, 100 + self.raw)
     }
 
-    fn instantiate(&mut self, scene: &str) -> usize {
+    fn instantiate(&mut self, scene: &str) -> (usize, Self::Scene) {
         assert_eq!(scene, SHOP_BUTTON_ENTRY_SCENE);
         self.scenes += 1;
         let id = 1000 + self.scenes * 3;
         self.children.insert(id, vec![id + 1, id + 2]);
         self.names.insert(id + 1, (SKIN_BACKGROUND_BUTTON, true));
         self.names.insert(id + 2, (BUTTON_CHILD, true));
-        id
+        (id, ())
     }
 
-    fn configure(
+    fn configure(&mut self, _: &mut usize, _: &String, _: &str) {}
+
+    fn connect(
         &mut self,
-        _button: usize,
-        _icon: String,
+        _: usize,
         item: &str,
-        handler: Box<dyn for<'a> FnMut(Self::Input<'a>)>,
+        handler: impl for<'a> FnMut(Self::Input<'a>) + 'static,
     ) {
-        self.handlers.insert(item.to_owned(), handler);
+        self.handlers.insert(item.to_owned(), Box::new(handler));
     }
 
     fn insert(&mut self, vbox: &usize, entry: usize) {
         let rows = &mut self.rows[*vbox - 21];
-        let i = GraphwarPlayerScreenControl::insert_button_in_vbox(rows, entry);
+        let i = insert_and_observe_row(rows, entry);
         let row = 2000 + vbox * 32 + i;
         if rows[i].len() == 1 {
             self.children.entry(*vbox).or_default().push(row);
