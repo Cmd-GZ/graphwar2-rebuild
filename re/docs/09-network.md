@@ -235,10 +235,14 @@
 - `re/scaffold/server_broker_*.rs`（注：`ServerBrokerRequestConnectionServer` 已迁入 `src/server_broker_request_connection.rs`）与 `re/scaffold/room_server_room_provider.rs` 分别复原 Windows 目录的收发及房间提供端的管理逻辑，见 `re/tests/windows_broker_truth.rs`。`re/examples/serve_broker.rs` 启动的是独立的本地模拟器 `re/scaffold/broker.rs`，见 `re/tests/broker.rs`。
 - **`src/graphwar_lan_vbox.rs`、`src/graphwar_client_connection_handler.rs`、`src/graphwar_backend.rs`、`src/graphwar_stream_buffer.rs`、`src/graphwar_lan_broadcaster_v6.rs`、`src/graphwar_server_broker_handler.rs`**：对应原版模块的状态机、活体非阻塞 UDP LAN / TCP Broker 收发及 `GraphwarBackend` 接线实现（环回 UDP/TCP 与 `LanVBoxCore` 验收见 `re/tests/lan_broker_live_truth.rs`）。
 
+### 6.1 联机房的结算权与挖洞
+
+〔观测〕[三端同步执行](06-verification.md#279-联机房的结算和第二次挖洞)中，每个客户端算完后发 `FunctionsCalculated`。服务端等到最后一个确认，在该回调内执行结算并排入 `QueueDestroyObstacle` 和 `EffectInfo`。客户端自行处理已排队的挖洞。若服务器的 `DestroyObstacle` 在本地已挖完后才到，客户端还能再挖一次。不能用本地挖洞次数反推服务端重复结算。
+
 ---
 
 ## 7. 仍未确定项
 
 1. 〔未知〕官方目录线上部署版本、房间配置和实际心跳间隔仍待取证。Windows DLL 的 [发送](06-verification.md#133-提供端的房间数量和心跳) 和 [过期判断](06-verification.md#132-目录中的房间提供端) 均在本地执行。
-2. **联机房权威结算落点**：已知 `EffectInfo`(44) 与 `QueueDestroyObstacle`(42) 由本地 `execute_results` 产出，但联机对局中是仅房主运行还是每端各自运行缺乏双端同步录像〔未知〕。
+2. 〔未知〕真实联机中，挖洞到期与服务端通知的先后分布，以及其他弹道二次挖洞是否会导致空实翻转。
 3. 〔观测〕早期用游戏协议直连 `0.0.0.0:46868` 未获应答。已在原版和复原端确认该端口默认提供 HTTP 调试日志。对局首帧应从当局公布的游戏监听端口取样。
