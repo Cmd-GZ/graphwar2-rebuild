@@ -186,7 +186,7 @@ def source(client=None):
             "button": find(r"::GraphwarRootNode>?::process_button_pressed$"),
             "new": find(r"::GraphwarVideoWriter>?::new$"),
             "clip": find(r"::GraphwarBackend>?::get_next_clip_checkpoint$"),
-            "pause": find(r"::GraphwarReplayPlayer>?::pause::.*GraphwarGameClient>$"),
+            "pause": find(r"::GraphwarReplayPlayer>?::pause$"),
             "hidden": find(r"::GraphwarAudioControl>::set_hidden_muted$"),
             "plane": find(r"::GraphwarPlane>?::clear_state$"),
             "text": find(r"::GraphwarPlayScreenControl>?::clear_state$"),
@@ -199,7 +199,7 @@ def source(client=None):
         for method in ("enable", "disable"):
             sites[method] = find(r"::GraphwarPlayScreenControl>?::" + method + r"_replay_buttons$")
         for method in ("previous", "next", "first"):
-            sites[method] = find(r"::GraphwarReplayPlayer>?::go_to_" + method + r"_checkpoint::<.*RootReplayTarget>$")
+            sites[method] = find(r"::GraphwarReplayPlayer>?::go_to_" + method + r"_checkpoint$")
     config = dict(lib=lib, offset=offset, sites=sites, writer=writer)
     return "const {lib, offset, sites, writer} = " + json.dumps(config) + ";\n" + TRACE + WRITES
 

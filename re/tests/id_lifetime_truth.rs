@@ -33,7 +33,6 @@ use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameSt
 use gw2_rebuild::graphwar_id_maker::GraphwarIdMaker;
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_plane_pos_manager::{GraphwarPlanePosManager, PosDef};
-use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use server_io::Listener;
 
@@ -143,12 +142,16 @@ fn boot_and_room_subscription_accounting() {
     // Replay session: 69 client + 19 resubscribe = 88 event_sub (no 32-sub recorder).
     // Checkpoint navigation (next/prev/first) allocates 0 IDs.
     let before_replay = ids.cursor();
-    backend.start_client_to_replay(vec![], |_| NoInjectTarget);
+    backend.start_client_to_replay(
+        vec![],
+        #[cfg(not(feature = "player-build"))]
+        |_| (),
+    );
     assert_eq!(ids.cursor(), before_replay + 88);
     let after_replay_open = ids.cursor();
-    backend.go_to_next_replay_checkpoint(|_| NoInjectTarget);
-    backend.go_to_previous_replay_checkpoint(|_| NoInjectTarget);
-    backend.go_to_first_replay_checkpoint(|_| NoInjectTarget);
+    backend.go_to_next_replay_checkpoint();
+    backend.go_to_previous_replay_checkpoint();
+    backend.go_to_first_replay_checkpoint();
     assert_eq!(ids.cursor(), after_replay_open);
     backend.stop_client();
     assert_eq!(ids.cursor(), after_replay_open);

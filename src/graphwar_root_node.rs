@@ -42,7 +42,6 @@ use crate::{
     graphwar_player_config::GraphwarPlayerConfig,
     graphwar_player_screen_control::{GodotPlayerScreenHost, GraphwarPlayerScreenControl},
     graphwar_replay_control::{GraphwarReplayScreenControl, LoadedGame},
-    graphwar_replay_player::ReplayInjectTarget,
     graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL},
     graphwar_setup_control::GraphwarSetupControl,
     graphwar_texture_loader::GraphwarTextureLoader,
@@ -1373,70 +1372,12 @@ fn process_root_client_frame(
 ) -> u32 {
     core.process_with(|client| {
         #[cfg(not(feature = "player-build"))]
-        diag_record_client_tick(root_key);
+        if !is_replay {
+            diag_record_client_tick(root_key);
+        }
         drain_root_client_events(root_key, is_replay, client);
     })
     .ticks
-}
-
-#[cfg(feature = "gdext-bindings")]
-/// Direct [`ReplayInjectTarget`] wrapper over `GraphwarGameClient` for `GraphwarBackend`.
-struct RootReplayTarget<'a> {
-    root_key: usize,
-    core: &'a mut GraphwarGameClient,
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl ReplayInjectTarget for RootReplayTarget<'_> {
-    fn dispatch_replay_event(&mut self, ev: &crate::graphwar_game_recorder::EventInfo) {
-        #[cfg(not(feature = "player-build"))]
-        diag_observe_replay_event(self.root_key, &ev.event);
-        self.core.inject_event(ev.event.clone());
-    }
-
-    fn process_replay_events(&mut self) {
-        drain_root_client_events(self.root_key, true, self.core);
-    }
-
-    fn game_state_byte(&self) -> u8 {
-        self.core.game_state_byte()
-    }
-
-    fn tick_handler_tick(&self) -> u32 {
-        self.core.tick_handler_tick()
-    }
-
-    fn set_tick_handler_tick(&mut self, tick: u32) {
-        self.core.set_tick_handler_tick(tick);
-    }
-
-    fn tick_handler_step(&mut self) {
-        self.core.tick_handler_step();
-        #[cfg(not(feature = "player-build"))]
-        diag_record_client_tick(self.root_key);
-    }
-
-    fn game_client_step(&mut self) {
-        self.core.tick();
-        #[cfg(not(feature = "player-build"))]
-        diag_record_client_tick(self.root_key);
-    }
-
-    fn sync_tick_clock(&mut self) {
-        self.core.sync_tick_clock();
-    }
-
-    fn tick_handler_base_nanos(&self) -> u32 {
-        self.core.tick_handler_base_nanos()
-    }
-
-    fn freeze_tick_handler(&mut self) {
-        self.core.freeze_tick_handler();
-    }
-
-    fn toggle_tick_clock(&mut self) {
-        self.core.toggle_tick_clock();
-    }
 }
 
 #[cfg(feature = "gdext-bindings")]
@@ -2571,32 +2512,20 @@ impl GraphwarRootNode {
     }
 
     fn replay_first_checkpoint_live(&self) {
-        let root_key = self.base.obj_sys() as usize;
-        self.backend
-            .borrow_mut()
-            .go_to_first_replay_checkpoint(|core| RootReplayTarget { root_key, core });
+        self.backend.borrow_mut().go_to_first_replay_checkpoint();
     }
 
     fn replay_next_checkpoint_live(&self) {
-        let root_key = self.base.obj_sys() as usize;
-        self.backend
-            .borrow_mut()
-            .go_to_next_replay_checkpoint(|core| RootReplayTarget { root_key, core });
+        self.backend.borrow_mut().go_to_next_replay_checkpoint();
     }
 
     fn replay_prev_checkpoint_live(&self) {
-        let root_key = self.base.obj_sys() as usize;
-        self.backend
-            .borrow_mut()
-            .go_to_previous_replay_checkpoint(|core| RootReplayTarget { root_key, core });
+        self.backend.borrow_mut().go_to_previous_replay_checkpoint();
     }
 
     #[cfg(feature = "video-codecs")]
     fn replay_next_tick_live(&self) {
-        let root_key = self.base.obj_sys() as usize;
-        self.backend
-            .borrow_mut()
-            .advance_replay_tick(|core| RootReplayTarget { root_key, core });
+        self.backend.borrow_mut().advance_replay_tick();
     }
 
     fn stop_live_client(backend: &mut GraphwarBackend) {
@@ -2617,10 +2546,11 @@ impl GraphwarRootNode {
     fn process_replay_button_pressed(&mut self, events: LoadedGame) {
         #[cfg(not(feature = "player-build"))]
         self.diag_init_replay_session();
-        let root_key = self.base.obj_sys() as usize;
-        self.backend
-            .borrow_mut()
-            .start_client_to_replay(events, |core| RootReplayTarget { root_key, core });
+        self.backend.borrow_mut().start_client_to_replay(
+            events,
+            #[cfg(not(feature = "player-build"))]
+            |client| self.diag_observe_replay(client),
+        );
         if let Some(panel) = &self.play_screen_control {
             panel.borrow_mut().enable_replay_buttons();
         }
@@ -2642,7 +2572,7 @@ impl GraphwarRootNode {
         let root_key = self.base.obj_sys() as usize;
         let mut ticks_stepped = 0;
         self.backend.borrow_mut().process(
-            |player, core| player.process(&mut RootReplayTarget { root_key, core }),
+            |player, core| player.process(core),
             |core, replay| ticks_stepped = process_root_client_frame(root_key, replay, core),
         );
         #[cfg(not(feature = "player-build"))]
@@ -2746,7 +2676,8 @@ include!("../re/scaffold/graphwar_root_node_diagnostics.rs");
 mod live_tests;
 
 impl GraphwarRootNode {
-    pub(crate) fn completed_level<'a>(
+    /// Return the selected level after a Team 1 victory in a completed game.
+    pub fn completed_level<'a>(
         selected: &'a Option<String>,
         previous: Option<GraphwarGameState>,
         backend: &std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>,

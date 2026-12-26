@@ -214,6 +214,15 @@ impl GraphwarGameClient {
 
     /// Drain and dispatch all pending events in the client event queue.
     pub fn process_events(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        if let Some(probe) = crate::_scaffold::replay::probe::observer(self) {
+            while let Some((event, _)) = self.event_handler.process_next_event() {
+                probe.dispatched(self, &event);
+            }
+            #[cfg(test)]
+            probe.pumped(self);
+            return;
+        }
         self.event_handler.process_events();
     }
 
@@ -391,6 +400,10 @@ impl GraphwarGameClient {
     pub fn tick(&self) {
         let tick = self.get_module::<GraphwarTickHandler>();
         tick.borrow_mut().tick();
+        #[cfg(not(feature = "player-build"))]
+        if let Some(probe) = crate::_scaffold::replay::probe::observer(self) {
+            probe.step();
+        }
     }
 
     /// Send [`Self::update_function`] followed by a `FunctionFireRequest` for the first active local human player.
@@ -535,7 +548,7 @@ pub mod live_runtime {
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use crate::graphwar_player_manager::GraphwarPlayerManager;
     use crate::graphwar_rank_manager::GraphwarRankManager;
-    use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
+    use crate::graphwar_replay_player::GraphwarReplayPlayer;
     use crate::graphwar_soldier_manager::SoldierTable;
     use crate::graphwar_target_manager::GraphwarTargetManager;
     use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
@@ -1064,6 +1077,9 @@ pub mod live_runtime {
                 }
                 crate::_scaffold::live_client_diagnostics::with_mut(key, |diag| {
                     diag.receive_probe = receive_probe;
+                    if is_replay {
+                        diag.observe_replay(core, &received);
+                    }
                     diag.plane_events = plane_events;
                 });
             }
@@ -1216,18 +1232,20 @@ pub mod live_runtime {
             #[cfg(not(feature = "player-build"))] plane_events: Option<PlaneEvents>,
             events: Vec<EventInfo>,
         ) -> Self {
-            let mut session = None;
-            backend.borrow_mut().start_client_to_replay(events, |core| {
-                let live = session.insert(Self::attach(
-                    backend.clone(),
-                    #[cfg(not(feature = "player-build"))]
-                    plane_events,
-                    core,
-                    true,
-                ));
-                LiveTarget { live, core }
-            });
-            session.unwrap()
+            #[cfg(not(feature = "player-build"))]
+            {
+                let mut session = None;
+                backend.borrow_mut().start_client_to_replay(events, |core| {
+                    session = Some(Self::attach(backend.clone(), plane_events, core, true));
+                });
+                session.unwrap()
+            }
+            #[cfg(feature = "player-build")]
+            {
+                backend.borrow_mut().start_client_to_replay(events);
+                let borrowed = backend.borrow();
+                Self::attach(backend.clone(), borrowed.client.as_ref().unwrap(), true)
+            }
         }
 
         /// Save the recorded match prior to disconnecting or exiting the play screen.
@@ -1802,13 +1820,15 @@ pub mod live_runtime {
             player: &mut GraphwarReplayPlayer,
             core: &mut GraphwarGameClient,
         ) {
-            player.process(&mut LiveTarget { live: self, core });
+            player.process(core);
         }
 
         pub(crate) fn process_game_client(&mut self, core: &mut GraphwarGameClient) -> u32 {
             self.last_frame_ticks = core.process_with(|client| {
                 #[cfg(not(feature = "player-build"))]
-                self.record_tick_processed();
+                if !self.is_replay() {
+                    self.record_tick_processed();
+                }
                 self.drain_events(client);
             }).ticks;
             self.last_frame_ticks
@@ -1820,12 +1840,6 @@ pub mod live_runtime {
             crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
                 flush_receive_summary(&mut received, diag, from_network);
             });
-        }
-
-        fn step_single_tick(&mut self, core: &GraphwarGameClient) {
-            core.tick();
-            #[cfg(not(feature = "player-build"))]
-            self.record_tick_processed();
         }
 
         /// Inject an inbound [`GraphwarEvent`] directly into the underlying client for standalone probes.
@@ -1918,22 +1932,22 @@ pub mod live_runtime {
             }
             self.local_player_mgr = self.module::<GraphwarLocalPlayerManager>();
             #[cfg(not(feature = "player-build"))]
-            crate::_scaffold::live_client_diagnostics::reset_for_replay_rewind(self.diag_key());
+            crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
+                diag.reset_for_replay_rewind();
+                diag.observe_replay(core, &self.received);
+            });
         }
 
         fn with_player<R>(
             &mut self,
-            run: impl FnOnce(&mut GraphwarReplayPlayer, &mut LiveTarget<'_>) -> R,
+            run: impl FnOnce(&mut GraphwarReplayPlayer, &mut GraphwarGameClient) -> R,
         ) -> Option<R> {
             let backend = self.backend.clone();
             let mut backend = backend.borrow_mut();
             let GraphwarBackend { replay, client, .. } = &mut *backend;
             Some(run(
                 replay.as_mut()?,
-                &mut LiveTarget {
-                    live: self,
-                    core: client.as_mut()?,
-                },
+                client.as_mut()?,
             ))
         }
 
@@ -1960,22 +1974,22 @@ pub mod live_runtime {
 
         pub fn replay_first_checkpoint(&mut self) {
             let backend = self.backend.clone();
-            backend.borrow_mut().go_to_first_replay_checkpoint(|core| LiveTarget { live: self, core });
+            backend.borrow_mut().go_to_first_replay_checkpoint();
         }
 
         pub fn replay_next_checkpoint(&mut self) {
             let backend = self.backend.clone();
-            backend.borrow_mut().go_to_next_replay_checkpoint(|core| LiveTarget { live: self, core });
+            backend.borrow_mut().go_to_next_replay_checkpoint();
         }
 
         pub fn replay_prev_checkpoint(&mut self) {
             let backend = self.backend.clone();
-            backend.borrow_mut().go_to_previous_replay_checkpoint(|core| LiveTarget { live: self, core });
+            backend.borrow_mut().go_to_previous_replay_checkpoint();
         }
 
         pub fn replay_next_tick(&mut self) {
             let backend = self.backend.clone();
-            backend.borrow_mut().advance_replay_tick(|core| LiveTarget { live: self, core });
+            backend.borrow_mut().advance_replay_tick();
         }
 
         /// Seek to an arbitrary `target_tick`, including events recorded at `target_tick`.
@@ -1992,7 +2006,7 @@ pub mod live_runtime {
                     player.cursor = None;
                     player.tick = 0;
                     let first_tick = player.events.first().map_or(0, |e| e.tick);
-                    client.set_tick_handler_tick(first_tick.min(target_tick));
+                    client.get_module::<GraphwarTickHandler>().borrow_mut().set_tick(first_tick.min(target_tick));
                 }
                 if target_tick != current {
                     player.inject_events(player.next_index(), target_tick, client);
@@ -2001,7 +2015,7 @@ pub mod live_runtime {
                 if target_tick != current {
                     player.pause(client);
                 }
-                client.process_replay_events();
+                client.process_events();
             });
         }
 
@@ -2009,11 +2023,11 @@ pub mod live_runtime {
         pub fn replay_advance_ticks(&mut self, ticks: u32) -> u32 {
             self.with_player(|player, client| {
                 for _ in 0..ticks {
-                    client.game_client_step();
+                    client.tick();
                     player.process(client);
-                    client.process_replay_events();
+                    client.process_events();
                 }
-                client.sync_tick_clock();
+                client.get_module::<GraphwarTickHandler>().borrow_mut().sync_to_now();
                 ticks
             })
             .unwrap_or(0)
@@ -2244,60 +2258,6 @@ pub mod live_runtime {
 
         pub fn mirror_x(&self) -> bool {
             crate::entity_drawer::team_mirror(self.team_overview().packed())
-        }
-    }
-
-    // Borrows the client slot directly alongside LiveGameClient while GraphwarBackend is mutably borrowed.
-    struct LiveTarget<'a> {
-        live: &'a mut LiveGameClient,
-        core: &'a mut GraphwarGameClient,
-    }
-
-    impl ReplayInjectTarget for LiveTarget<'_> {
-        fn dispatch_replay_event(&mut self, ev: &EventInfo) {
-            self.live.inject_observed(self.core, ev.event.clone());
-        }
-
-        fn process_replay_events(&mut self) {
-            self.live.drain_events(self.core);
-        }
-
-        fn game_state_byte(&self) -> u8 {
-            self.core.game_state_byte()
-        }
-
-        fn tick_handler_tick(&self) -> u32 {
-            self.core.tick_handler_tick()
-        }
-
-        fn set_tick_handler_tick(&mut self, tick: u32) {
-            self.core.set_tick_handler_tick(tick);
-        }
-
-        fn tick_handler_step(&mut self) {
-            self.core.tick_handler_step();
-            #[cfg(not(feature = "player-build"))]
-            self.live.record_tick_processed();
-        }
-
-        fn game_client_step(&mut self) {
-            self.live.step_single_tick(self.core);
-        }
-
-        fn sync_tick_clock(&mut self) {
-            self.core.sync_tick_clock();
-        }
-
-        fn tick_handler_base_nanos(&self) -> u32 {
-            self.core.tick_handler_base_nanos()
-        }
-
-        fn freeze_tick_handler(&mut self) {
-            self.core.freeze_tick_handler();
-        }
-
-        fn toggle_tick_clock(&mut self) {
-            self.core.toggle_tick_clock();
         }
     }
 }

@@ -1,110 +1,103 @@
     use super::*;
 
-    use std::cell::Cell;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use crate::_scaffold::replay::probe::{ClockOp, Observer, Subscription};
+    use crate::graphwar_game_state_manager::GraphwarGameState;
 
     #[derive(Debug, PartialEq, Eq)]
     enum Call {
         Dispatch(u32),
         Pump(u32),
         SetTick(u32),
-        ForcedTick(u32),
         ClientTick(u32),
         Sync(u32),
         Freeze,
         Toggle,
     }
 
-    /// 记录独立的计数器、事件泵、强制 tick、客户端 tick 与最终时钟同步。
-    /// 这里只验证调用顺序；时间相位的真值在 TickHandler 的 Windows 证据里。
-    struct Recorder {
+    #[derive(Default)]
+    struct Trace {
         dispatched: Vec<u32>,
         tick_handler_tick: Vec<u32>,
-        clock_tick: u32,
-        tick_reads: Cell<usize>,
-        state_byte: u8,
+        tick_reads: usize,
         state_after_pump: Option<u8>,
         counter_after_dispatch: Option<u32>,
         panic_on_dispatch: Option<u32>,
-        base_nanos: u32,
         freezes: usize,
         calls: Vec<Call>,
     }
 
-    impl Recorder {
-        fn new(state_byte: u8) -> Self {
-            Self {
-                dispatched: Vec::new(),
-                tick_handler_tick: Vec::new(),
-                clock_tick: 0,
-                tick_reads: Cell::new(0),
-                state_byte,
-                state_after_pump: None,
-                counter_after_dispatch: None,
-                panic_on_dispatch: None,
-                base_nanos: crate::graphwar_tick_handler::NANOS_PER_SECOND,
-                freezes: 0,
-                calls: Vec::new(),
+    struct Watch {
+        trace: Rc<RefCell<Trace>>,
+        clock: Rc<RefCell<GraphwarTickHandler>>,
+    }
+
+    impl Observer for Watch {
+        fn delivery(&self, ev: &EventInfo) {
+            let mut t = self.trace.borrow_mut();
+            t.dispatched.push(ev.tick);
+            t.calls.push(Call::Dispatch(ev.tick));
+            if let Some(tick) = t.counter_after_dispatch {
+                self.clock.borrow_mut().current_tick = tick;
             }
+            assert_ne!(t.panic_on_dispatch, Some(ev.tick), "dispatch interrupted");
+        }
+
+        fn pumped(&self, client: &GraphwarGameClient) {
+            let mut t = self.trace.borrow_mut();
+            t.calls.push(Call::Pump(self.clock.borrow().current_tick));
+            if let Some(state) = t.state_after_pump {
+                client.get_module::<GraphwarGameStateManager>().borrow_mut().state =
+                    GraphwarGameState::from_u8(state).unwrap();
+            }
+        }
+
+        fn step(&self) {
+            let tick = self.clock.borrow().current_tick;
+            self.trace.borrow_mut().calls.push(Call::ClientTick(tick));
+        }
+
+        fn clock(&self, op: ClockOp) {
+            let mut t = self.trace.borrow_mut();
+            let call = match op {
+                ClockOp::Read => {
+                    t.tick_reads += 1;
+                    return;
+                }
+                ClockOp::SetTick(tick) => {
+                    t.tick_handler_tick.push(tick);
+                    Call::SetTick(tick)
+                }
+                ClockOp::Sync(tick) => Call::Sync(tick),
+                ClockOp::Freeze => {
+                    t.freezes += 1;
+                    Call::Freeze
+                }
+                ClockOp::Toggle => Call::Toggle,
+            };
+            t.calls.push(call);
         }
     }
 
-    impl ReplayInjectTarget for Recorder {
-        fn dispatch_replay_event(&mut self, ev: &EventInfo) {
-            self.dispatched.push(ev.tick);
-            self.calls.push(Call::Dispatch(ev.tick));
-            if let Some(tick) = self.counter_after_dispatch {
-                self.clock_tick = tick;
-            }
-            assert_ne!(
-                self.panic_on_dispatch,
-                Some(ev.tick),
-                "dispatch interrupted"
-            );
-        }
-        fn process_replay_events(&mut self) {
-            self.calls.push(Call::Pump(self.clock_tick));
-            if let Some(state) = self.state_after_pump {
-                self.state_byte = state;
-            }
-        }
-        fn game_state_byte(&self) -> u8 {
-            self.state_byte
-        }
-        fn tick_handler_tick(&self) -> u32 {
-            self.tick_reads.set(self.tick_reads.get() + 1);
-            self.clock_tick
-        }
-        fn set_tick_handler_tick(&mut self, tick: u32) {
-            self.tick_handler_tick.push(tick);
-            self.clock_tick = tick;
-            self.calls.push(Call::SetTick(tick));
-        }
-        fn tick_handler_step(&mut self) {
-            self.clock_tick = self.clock_tick.wrapping_add(1);
-            self.calls.push(Call::ForcedTick(self.clock_tick));
-        }
-        fn game_client_step(&mut self) {
-            self.clock_tick = self.clock_tick.wrapping_add(1);
-            self.calls.push(Call::ClientTick(self.clock_tick));
-        }
-        fn sync_tick_clock(&mut self) {
-            self.calls.push(Call::Sync(self.clock_tick));
-        }
-        fn tick_handler_base_nanos(&self) -> u32 {
-            self.base_nanos
-        }
-        fn freeze_tick_handler(&mut self) {
-            self.freezes += 1;
-            self.base_nanos = 123_456_789;
-            self.calls.push(Call::Freeze);
-        }
-        fn toggle_tick_clock(&mut self) {
-            self.base_nanos = if self.base_nanos == crate::graphwar_tick_handler::NANOS_PER_SECOND {
-                123_456_789
-            } else {
-                crate::graphwar_tick_handler::NANOS_PER_SECOND
-            };
-            self.calls.push(Call::Toggle);
+    // Use the registered client and its real clock for both catch-up loops.
+    struct Recorder {
+        client: GraphwarGameClient,
+        clock: Rc<RefCell<GraphwarTickHandler>>,
+        trace: Rc<RefCell<Trace>>,
+        _watch: Subscription,
+    }
+
+    impl Recorder {
+        fn new(state_byte: u8) -> Self {
+            let client = GraphwarGameClient::new(None, None);
+            let clock = client.get_module::<GraphwarTickHandler>();
+            client.get_module::<GraphwarGameStateManager>().borrow_mut().state =
+                GraphwarGameState::from_u8(state_byte).unwrap();
+            let trace = Rc::new(RefCell::new(Trace::default()));
+            let watch = Watch { trace: trace.clone(), clock: clock.clone() };
+            let _watch = Subscription::new(&client, watch);
+            Self { client, clock, trace, _watch }
         }
     }
 
@@ -131,12 +124,12 @@
     fn inject_events_stops_before_until_tick() {
         let mut p = player(&[10, 20, 30, 40], &[]);
         let mut t = Recorder::new(0);
-        p.inject_events(0, 30, &mut t);
-        assert_eq!(t.dispatched, vec![10, 20], "tick 30 是上界，不含");
+        p.inject_events(0, 30, &mut t.client);
+        assert_eq!(t.trace.borrow().dispatched, vec![10, 20], "tick 30 是上界，不含");
         // Windows 0x18018e33d：尾段写 until=30，不停在最后注入事件的 20。
         assert_eq!(p.tick, 30);
-        assert_eq!(t.clock_tick, 30);
-        assert_eq!(t.calls.last(), Some(&Call::Sync(30)));
+        assert_eq!(t.clock.borrow().current_tick, 30);
+        assert_eq!(t.trace.borrow().calls.last(), Some(&Call::Sync(30)));
         assert_eq!(p.cursor, Some(1), "cursor = 最后注入的下标");
     }
 
@@ -146,10 +139,10 @@
         for state in [0, 1] {
             let mut p = player(&[2, 4], &[]);
             let mut t = Recorder::new(state);
-            p.inject_events(0, 6, &mut t);
-            assert_eq!(t.tick_handler_tick, vec![2, 4]);
+            p.inject_events(0, 6, &mut t.client);
+            assert_eq!(t.trace.borrow().tick_handler_tick, vec![2, 4]);
             assert_eq!(
-                t.calls,
+                t.trace.borrow().calls,
                 vec![
                     Call::Dispatch(2),
                     Call::Pump(0),
@@ -166,26 +159,26 @@
             );
             assert_eq!(p.tick, 6);
         }
-        for state in [2, u8::MAX] {
+        for state in 2..=7 {
             let mut p = player(&[2, 4], &[]);
             let mut t = Recorder::new(state);
-            t.base_nanos = 42; // 已暂停也必须强制追赶。
-            p.inject_events(0, 6, &mut t);
-            assert!(t.tick_handler_tick.is_empty());
+            t.clock.borrow_mut().frozen_now = Some(std::time::Instant::now()); // 已暂停也必须强制追赶。
+            p.inject_events(0, 6, &mut t.client);
+            assert!(t.trace.borrow().tick_handler_tick.is_empty());
             assert_eq!(
-                t.calls,
+                t.trace.borrow().calls,
                 vec![
                     Call::Dispatch(2),
                     Call::Pump(0),
-                    Call::ForcedTick(1),
+                    Call::ClientTick(1),
                     Call::Pump(1),
-                    Call::ForcedTick(2),
+                    Call::ClientTick(2),
                     Call::Pump(2),
                     Call::Dispatch(4),
                     Call::Pump(2),
-                    Call::ForcedTick(3),
+                    Call::ClientTick(3),
                     Call::Pump(3),
-                    Call::ForcedTick(4),
+                    Call::ClientTick(4),
                     Call::Pump(4),
                     Call::ClientTick(5),
                     Call::Pump(5),
@@ -195,7 +188,7 @@
                 ]
             );
             assert_eq!(p.tick, 6);
-            assert_eq!(t.freezes, 0);
+            assert_eq!(t.trace.borrow().freezes, 0);
         }
     }
 
@@ -204,12 +197,12 @@
     fn inject_events_from_past_end_runs_final_tail() {
         let mut p = player(&[10], &[]);
         let mut t = Recorder::new(0);
-        p.inject_events(1, 3, &mut t);
-        assert!(t.dispatched.is_empty());
+        p.inject_events(1, 3, &mut t.client);
+        assert!(t.trace.borrow().dispatched.is_empty());
         assert_eq!(p.cursor, None);
         assert_eq!(p.tick, 3);
         assert_eq!(
-            t.calls,
+            t.trace.borrow().calls,
             vec![
                 Call::ClientTick(1),
                 Call::Pump(1),
@@ -227,17 +220,17 @@
     fn first_checkpoint_uses_head_or_zero() {
         let mut p = player(&[5, 50, 500], &[100, 300]);
         let mut t = Recorder::new(0);
-        p.go_to_first_checkpoint(&mut t);
-        assert_eq!(t.tick_handler_tick.first(), Some(&100));
-        assert_eq!(t.dispatched, vec![5, 50], "注入到 100 之前");
-        assert_eq!(t.freezes, 1, "尾部冻结一次");
+        p.go_to_first_checkpoint(&mut t.client);
+        assert_eq!(t.trace.borrow().tick_handler_tick.first(), Some(&100));
+        assert_eq!(t.trace.borrow().dispatched, vec![5, 50], "注入到 100 之前");
+        assert_eq!(t.trace.borrow().freezes, 1, "尾部冻结一次");
 
         let mut p = player(&[5, 50], &[]);
         let mut t = Recorder::new(0);
-        p.go_to_first_checkpoint(&mut t);
-        assert_eq!(t.tick_handler_tick.first(), Some(&0));
-        assert!(t.dispatched.is_empty(), "until=0 ⇒ 一条都不注入");
-        assert_eq!(t.freezes, 1);
+        p.go_to_first_checkpoint(&mut t.client);
+        assert_eq!(t.trace.borrow().tick_handler_tick.first(), Some(&0));
+        assert!(t.trace.borrow().dispatched.is_empty(), "until=0 ⇒ 一条都不注入");
+        assert_eq!(t.trace.borrow().freezes, 1);
     }
 
     /// 「下一个检查点」= 第一个**严格大于**当前 tick 的检查点；起点 = 已注入过则 cursor+1。
@@ -248,13 +241,13 @@
 
         p.cursor = Some(1); // 已注入到下标 1（tick 50）
         let mut t = Recorder::new(0);
-        p.go_to_next_checkpoint(&mut t);
+        p.go_to_next_checkpoint(&mut t.client);
         assert_eq!(
-            t.dispatched,
+            t.trace.borrow().dispatched,
             vec![150, 250],
             "从 cursor+1=2 起，注入到 300 之前"
         );
-        assert_eq!(t.freezes, 1);
+        assert_eq!(t.trace.borrow().freezes, 1);
     }
 
     /// 没有更大的检查点：不注入、不写 tick（`0x3d6914 jae`），但仍然冻结时钟。
@@ -263,10 +256,10 @@
         let mut p = player(&[5, 50, 150], &[100, 200]);
         p.tick = 900;
         let mut t = Recorder::new(0);
-        p.go_to_next_checkpoint(&mut t);
-        assert!(t.dispatched.is_empty());
-        assert!(t.tick_handler_tick.is_empty());
-        assert_eq!(t.freezes, 1);
+        p.go_to_next_checkpoint(&mut t.client);
+        assert!(t.trace.borrow().dispatched.is_empty());
+        assert!(t.trace.borrow().tick_handler_tick.is_empty());
+        assert_eq!(t.trace.borrow().freezes, 1);
     }
 
     /// 「上一个检查点」= 最后一个**严格小于**当前 tick 的检查点；TickHandler 的 tick 写成**首项**。
@@ -275,15 +268,15 @@
         let mut p = player(&[50, 150, 250, 350], &[100, 200, 300]);
         p.tick = 250;
         let mut t = Recorder::new(0);
-        p.go_to_previous_checkpoint(&mut t);
+        p.go_to_previous_checkpoint(&mut t.client);
         // 目标 = 200（严格小于 250 的最后一个）；TickHandler tick 写首项 100（0x3d6c78）
         assert_eq!(
-            t.tick_handler_tick.first(),
+            t.trace.borrow().tick_handler_tick.first(),
             Some(&100),
             "写的是 checkpoints[0]"
         );
-        assert_eq!(t.dispatched, vec![50, 150], "从 0 号事件注入到 200 之前");
-        assert_eq!(t.freezes, 1);
+        assert_eq!(t.trace.borrow().dispatched, vec![50, 150], "从 0 号事件注入到 200 之前");
+        assert_eq!(t.trace.borrow().freezes, 1);
     }
 
     /// Windows 0x18018e9b7/e9bb：查找下标饱和减一，早于或等于首项仍回到首项。
@@ -295,13 +288,13 @@
 
             p.cursor = Some(1);
             let mut t = Recorder::new(0);
-            p.go_to_previous_checkpoint(&mut t);
-            assert_eq!(t.dispatched, vec![5, 50], "始终从文件第 0 项重新注入");
-            assert_eq!(t.tick_handler_tick.first(), Some(&100));
+            p.go_to_previous_checkpoint(&mut t.client);
+            assert_eq!(t.trace.borrow().dispatched, vec![5, 50], "始终从文件第 0 项重新注入");
+            assert_eq!(t.trace.borrow().tick_handler_tick.first(), Some(&100));
             assert_eq!(p.tick, 100);
-            assert_eq!(t.clock_tick, 100);
-            assert_eq!(t.calls.last(), Some(&Call::Freeze));
-            assert_eq!(t.freezes, 1);
+            assert_eq!(t.clock.borrow().current_tick, 100);
+            assert_eq!(t.trace.borrow().calls.last(), Some(&Call::Freeze));
+            assert_eq!(t.trace.borrow().freezes, 1);
         }
     }
 
@@ -311,22 +304,22 @@
         let mut p = player(&[5, 50], &[]);
         p.tick = 10;
         let mut t = Recorder::new(0);
-        p.go_to_previous_checkpoint(&mut t);
-        assert!(t.dispatched.is_empty());
-        assert!(t.tick_handler_tick.is_empty());
+        p.go_to_previous_checkpoint(&mut t.client);
+        assert!(t.trace.borrow().dispatched.is_empty());
+        assert!(t.trace.borrow().tick_handler_tick.is_empty());
         assert_eq!(p.tick, 10);
         assert_eq!(p.cursor, None);
-        assert_eq!(t.calls, vec![Call::Freeze]);
+        assert_eq!(t.trace.borrow().calls, vec![Call::Freeze]);
     }
 
-    /// 已冻结（`nanos != 1e9`）时**不再**冻结（`0x3d6981 jne` 跳过整段）。
+    /// 已暂停时不重复冻结（`0x3d6981 jne` 跳过整段）。
     #[test]
     fn already_frozen_clock_is_not_frozen_again() {
         let mut p = player(&[5], &[100]);
         let mut t = Recorder::new(0);
-        t.base_nanos = 42; // 非哨兵 = 已冻结
-        p.go_to_first_checkpoint(&mut t);
-        assert_eq!(t.freezes, 0);
+        t.clock.borrow_mut().frozen_now = Some(std::time::Instant::now());
+        p.go_to_first_checkpoint(&mut t.client);
+        assert_eq!(t.trace.borrow().freezes, 0);
     }
 
     /// Windows new 0x18018eb60/ebd6/ebdb/ec3a/ec5a/ec80：两表分流、末条、wrapping +9。
@@ -388,28 +381,28 @@
     fn process_is_inclusive_in_file_order_and_captures_counter_once() {
         let mut p = player(&[2, 2, 1, 6, 3], &[]);
         let mut t = Recorder::new(0);
-        t.clock_tick = 2;
-        t.counter_after_dispatch = Some(100);
-        p.process(&mut t);
-        assert_eq!(t.dispatched, vec![2, 2, 1]);
+        t.clock.borrow_mut().current_tick = 2;
+        t.trace.borrow_mut().counter_after_dispatch = Some(100);
+        p.process(&mut t.client);
+        assert_eq!(t.trace.borrow().dispatched, vec![2, 2, 1]);
         assert_eq!(
-            t.calls,
+            t.trace.borrow().calls,
             vec![Call::Dispatch(2), Call::Dispatch(2), Call::Dispatch(1)]
         );
-        assert_eq!(t.tick_reads.get(), 1);
+        assert_eq!(t.trace.borrow().tick_reads, 1);
         assert_eq!((p.cursor, p.tick), (Some(2), 2));
         assert_eq!(
-            t.clock_tick, 100,
+            t.clock.borrow().current_tick, 100,
             "dispatch 后计数器改变不改变本轮的截止 tick"
         );
 
-        t.counter_after_dispatch = None;
-        t.clock_tick = 6;
-        t.calls.clear();
-        p.process(&mut t);
-        assert_eq!(t.dispatched, vec![2, 2, 1, 6, 3]);
-        assert_eq!(t.calls, vec![Call::Dispatch(6), Call::Dispatch(3)]);
-        assert_eq!(t.tick_reads.get(), 2);
+        t.trace.borrow_mut().counter_after_dispatch = None;
+        t.clock.borrow_mut().current_tick = 6;
+        t.trace.borrow_mut().calls.clear();
+        p.process(&mut t.client);
+        assert_eq!(t.trace.borrow().dispatched, vec![2, 2, 1, 6, 3]);
+        assert_eq!(t.trace.borrow().calls, vec![Call::Dispatch(6), Call::Dispatch(3)]);
+        assert_eq!(t.trace.borrow().tick_reads, 2);
         assert_eq!((p.cursor, p.tick), (Some(4), 6));
     }
 
@@ -419,10 +412,10 @@
         let mut p = player(&[10, 20], &[]);
         p.tick = 77;
         let mut t = Recorder::new(0);
-        t.clock_tick = 100;
-        t.panic_on_dispatch = Some(20);
+        t.clock.borrow_mut().current_tick = 100;
+        t.trace.borrow_mut().panic_on_dispatch = Some(20);
         let interrupted =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.process(&mut t)));
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| p.process(&mut t.client)));
         assert!(interrupted.is_err());
         assert_eq!(p.cursor, Some(1));
         assert_eq!(p.tick, 77, "播放器 tick 只在 process 尾部写采样值");
@@ -434,25 +427,25 @@
         let mut p = player(&[1], &[]);
         let mut t = Recorder::new(0);
         for tick in [10, 20, 0] {
-            t.clock_tick = tick;
-            p.process(&mut t);
+            t.clock.borrow_mut().current_tick = tick;
+            p.process(&mut t.client);
             assert_eq!(p.tick, tick);
             assert_eq!(p.cursor, Some(0));
-            assert!(!p.is_paused(&t));
+            assert!(!p.is_paused(&t.client));
         }
         assert_eq!(
-            t.calls,
+            t.trace.borrow().calls,
             vec![Call::Dispatch(1)],
             "EOF 后不重启、不泵、不冻结或同步"
         );
-        assert_eq!(t.tick_reads.get(), 3);
+        assert_eq!(t.trace.borrow().tick_reads, 3);
 
         let mut p = GraphwarReplayPlayer::default();
-        t.clock_tick = 55;
-        t.calls.clear();
-        p.process(&mut t);
+        t.clock.borrow_mut().current_tick = 55;
+        t.trace.borrow_mut().calls.clear();
+        p.process(&mut t.client);
         assert_eq!((p.cursor, p.tick), (None, 55));
-        assert!(t.calls.is_empty());
+        assert!(t.trace.borrow().calls.is_empty());
     }
 
     /// Windows 0x18018e063 在 e077 前：读到的是 pump 后的状态。
@@ -460,16 +453,16 @@
     fn inject_events_uses_state_after_event_pump() {
         let mut p = player(&[2], &[]);
         let mut t = Recorder::new(0);
-        t.state_after_pump = Some(2);
-        p.inject_events(0, 3, &mut t);
+        t.trace.borrow_mut().state_after_pump = Some(2);
+        p.inject_events(0, 3, &mut t.client);
         assert_eq!(
-            t.calls,
+            t.trace.borrow().calls,
             vec![
                 Call::Dispatch(2),
                 Call::Pump(0),
-                Call::ForcedTick(1),
+                Call::ClientTick(1),
                 Call::Pump(1),
-                Call::ForcedTick(2),
+                Call::ClientTick(2),
                 Call::Pump(2),
                 Call::ClientTick(3),
                 Call::Pump(3),
@@ -479,10 +472,10 @@
 
         let mut p = player(&[2], &[]);
         let mut t = Recorder::new(2);
-        t.state_after_pump = Some(0);
-        p.inject_events(0, 3, &mut t);
+        t.trace.borrow_mut().state_after_pump = Some(0);
+        p.inject_events(0, 3, &mut t.client);
         assert_eq!(
-            t.calls,
+            t.trace.borrow().calls,
             vec![
                 Call::Dispatch(2),
                 Call::Pump(0),
@@ -499,9 +492,9 @@
     fn empty_injection_keeps_unconditional_tail_without_rewinding_clock() {
         let mut p = GraphwarReplayPlayer::default();
         let mut t = Recorder::new(2);
-        p.inject_events(0, 2, &mut t);
+        p.inject_events(0, 2, &mut t.client);
         assert_eq!(
-            t.calls,
+            t.trace.borrow().calls,
             vec![
                 Call::ClientTick(1),
                 Call::Pump(1),
@@ -512,14 +505,14 @@
         );
         assert_eq!((p.cursor, p.tick), (None, 2));
 
-        t.calls.clear();
-        t.clock_tick = 7;
+        t.trace.borrow_mut().calls.clear();
+        t.clock.borrow_mut().current_tick = 7;
 
         p.cursor = Some(9);
-        p.inject_events(usize::MAX, 0, &mut t);
-        assert_eq!(t.calls, vec![Call::Sync(7)]);
+        p.inject_events(usize::MAX, 0, &mut t.client);
+        assert_eq!(t.trace.borrow().calls, vec![Call::Sync(7)]);
         assert_eq!((p.cursor, p.tick), (Some(9), 0));
-        assert_eq!(t.clock_tick, 7);
+        assert_eq!(t.clock.borrow().current_tick, 7);
     }
 
     /// Windows 0x18018e0b9：高状态事件 tick 回退时不倒退计数器；尾段仍按 until 推进。
@@ -527,20 +520,20 @@
     fn injection_keeps_file_order_for_regressing_ticks_and_does_not_clamp_eof() {
         let mut p = player(&[3, 1], &[]);
         let mut t = Recorder::new(2);
-        p.inject_events(0, 5, &mut t);
-        assert_eq!(t.dispatched, vec![3, 1]);
+        p.inject_events(0, 5, &mut t.client);
+        assert_eq!(t.trace.borrow().dispatched, vec![3, 1]);
         assert_eq!((p.cursor, p.tick), (Some(1), 5));
-        assert!(t.tick_handler_tick.is_empty());
+        assert!(t.trace.borrow().tick_handler_tick.is_empty());
         assert_eq!(
-            t.calls,
+            t.trace.borrow().calls,
             vec![
                 Call::Dispatch(3),
                 Call::Pump(0),
-                Call::ForcedTick(1),
+                Call::ClientTick(1),
                 Call::Pump(1),
-                Call::ForcedTick(2),
+                Call::ClientTick(2),
                 Call::Pump(2),
-                Call::ForcedTick(3),
+                Call::ClientTick(3),
                 Call::Pump(3),
                 Call::Dispatch(1),
                 Call::Pump(3),
@@ -559,10 +552,10 @@
         let mut p = player(&[50, 150, 250], &[100, 200, 300]);
         p.tick = 200;
         let mut t = Recorder::new(0);
-        p.go_to_previous_checkpoint(&mut t);
-        assert_eq!(t.dispatched, vec![50]);
+        p.go_to_previous_checkpoint(&mut t.client);
+        assert_eq!(t.trace.borrow().dispatched, vec![50]);
         assert_eq!(p.tick, 100);
-        assert_eq!(t.tick_handler_tick.first(), Some(&100));
+        assert_eq!(t.trace.borrow().tick_handler_tick.first(), Some(&100));
     }
 
     /// Windows 0x18018e580：+1 包裹，cursor 续播，只有 inject 尾段，没有 pause。
@@ -571,23 +564,23 @@
         let mut p = player(&[5, 6], &[]);
         p.tick = 5;
         let mut t = Recorder::new(0);
-        t.clock_tick = 5;
-        p.go_to_next_tick(&mut t);
-        assert_eq!(t.dispatched, vec![5], "严格到 6，tick 6 留给下轮");
+        t.clock.borrow_mut().current_tick = 5;
+        p.go_to_next_tick(&mut t.client);
+        assert_eq!(t.trace.borrow().dispatched, vec![5], "严格到 6，tick 6 留给下轮");
         assert_eq!((p.cursor, p.tick), (Some(0), 6));
-        p.go_to_next_tick(&mut t);
-        assert_eq!(t.dispatched, vec![5, 6]);
+        p.go_to_next_tick(&mut t.client);
+        assert_eq!(t.trace.borrow().dispatched, vec![5, 6]);
         assert_eq!((p.cursor, p.tick), (Some(1), 7));
-        assert!(!p.is_paused(&t));
-        assert_eq!(t.freezes, 0);
+        assert!(!p.is_paused(&t.client));
+        assert_eq!(t.trace.borrow().freezes, 0);
 
         let mut p = GraphwarReplayPlayer::default();
         p.tick = u32::MAX;
         let mut t = Recorder::new(2);
-        t.clock_tick = u32::MAX;
-        p.go_to_next_tick(&mut t);
+        t.clock.borrow_mut().current_tick = u32::MAX;
+        p.go_to_next_tick(&mut t.client);
         assert_eq!(p.tick, 0);
-        assert_eq!(t.calls, vec![Call::Sync(u32::MAX)]);
+        assert_eq!(t.trace.borrow().calls, vec![Call::Sync(u32::MAX)]);
     }
 
 
@@ -595,18 +588,84 @@
     #[test]
     fn pause_wrappers_delegate_and_pause_is_idempotent() {
         let p = GraphwarReplayPlayer::default();
-        let mut t = Recorder::new(0);
-        assert!(!p.is_paused(&t));
-        p.pause(&mut t);
-        p.pause(&mut t);
-        assert!(p.is_paused(&t));
-        assert_eq!(t.freezes, 1);
-        p.toggle_pause(&mut t);
-        assert!(!p.is_paused(&t));
-        p.toggle_pause(&mut t);
-        assert!(p.is_paused(&t));
-        assert_eq!(t.calls, vec![Call::Freeze, Call::Toggle, Call::Toggle]);
+        let t = Recorder::new(0);
+        assert!(!p.is_paused(&t.client));
+        p.pause(&t.client);
+        p.pause(&t.client);
+        assert!(p.is_paused(&t.client));
+        assert_eq!(t.trace.borrow().freezes, 1);
+        p.toggle_pause(&t.client);
+        assert!(!p.is_paused(&t.client));
+        p.toggle_pause(&t.client);
+        assert!(p.is_paused(&t.client));
+        assert_eq!(t.trace.borrow().calls, vec![Call::Freeze, Call::Toggle, Call::Toggle]);
         assert_eq!((p.cursor, p.tick), (None, 0));
+    }
+
+    #[test]
+    fn frozen_seeks_read_the_clock_before_requesting_an_exclusive_borrow() {
+        let mut player = GraphwarReplayPlayer::default();
+        let mut client = GraphwarGameClient::new(None, None);
+        let clock = client.get_module::<GraphwarTickHandler>();
+        player.pause(&client);
+        let reader = clock.borrow();
+        let frozen = reader.frozen_now.unwrap();
+        player.pause(&client);
+        player.go_to_previous_checkpoint(&mut client);
+        player.go_to_next_checkpoint(&mut client);
+        assert!(player.is_paused(&client));
+        assert_eq!(reader.frozen_now, Some(frozen));
+    }
+
+    #[test]
+    fn an_empty_range_does_not_borrow_the_state() {
+        let mut player = GraphwarReplayPlayer::default();
+        let mut client = GraphwarGameClient::new(None, None);
+        let state = client.get_module::<GraphwarGameStateManager>();
+        let _writer = state.borrow_mut();
+        let clock = client.get_module::<GraphwarTickHandler>();
+        let before = (Rc::strong_count(&state), Rc::strong_count(&clock));
+        player.inject_events(0, 0, &mut client);
+        assert_eq!((Rc::strong_count(&state), Rc::strong_count(&clock)), before);
+        assert!(client.modules.try_borrow_mut().is_ok());
+    }
+
+    #[test]
+    fn callbacks_see_the_expected_owners_but_no_outstanding_borrows() {
+        use crate::graphwar_event::{GraphwarEvent, GameStateInfoEvent};
+        for (jump, depth) in [("inject", 2), ("first", 3), ("previous", 3), ("next", 2)] {
+            let mut client = GraphwarGameClient::new(None, None);
+            client.process_events();
+            let clock = Rc::downgrade(&client.get_module::<GraphwarTickHandler>());
+            let state = Rc::downgrade(&client.get_module::<GraphwarGameStateManager>());
+            let registry = Rc::downgrade(&client.modules);
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let (observed, time, game) = (seen.clone(), clock.clone(), state.clone());
+            client.subscribe_to_event("game_state_info_event", Box::new(move |_| {
+                observed.borrow_mut().push((time.strong_count(), game.strong_count()));
+                assert!(registry.upgrade().unwrap().try_borrow_mut().is_ok());
+                assert!(time.upgrade().unwrap().try_borrow_mut().is_ok());
+                assert!(game.upgrade().unwrap().try_borrow_mut().is_ok());
+            }));
+            let mut player = GraphwarReplayPlayer::new(vec![
+                EventInfo {
+                    tick: 0,
+                    event: GraphwarEvent::GameStateInfo(GameStateInfoEvent {
+                        game_state: GraphwarGameState::Setup,
+                    }),
+                },
+                ev(2),
+            ]);
+            match jump {
+                "inject" => player.inject_events(0, 2, &mut client),
+                "first" => player.go_to_first_checkpoint(&mut client),
+                "previous" => player.go_to_previous_checkpoint(&mut client),
+                "next" => player.go_to_next_checkpoint(&mut client),
+                _ => unreachable!(),
+            }
+            assert_eq!(*seen.borrow(), [(depth, 2)], "{jump}");
+            assert_eq!((clock.strong_count(), state.strong_count()), (1, 1));
+        }
     }
 
     /// 元素步长与 tick 偏移是反汇编里的立即数（`0x50` / `0x48`）。

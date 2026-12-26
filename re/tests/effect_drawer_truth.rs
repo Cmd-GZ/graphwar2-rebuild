@@ -12,7 +12,6 @@ use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_event::{EffectInfoEvent, GraphwarEvent};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
-use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde::Deserialize;
 
@@ -122,7 +121,11 @@ fn linux_backend_callbacks_cache_expiry_and_all_particles() {
                 );
             }
             "open" => {
-                backend.start_client_to_replay(vec![], |_| NoInjectTarget);
+                backend.start_client_to_replay(
+                    vec![],
+                    #[cfg(not(feature = "player-build"))]
+                    |_| (),
+                );
                 let modules = backend.client.as_ref().unwrap().modules.borrow();
                 let clock = modules.get_module::<GraphwarTickHandler>().unwrap();
                 // Empty replay opens its first checkpoint paused.

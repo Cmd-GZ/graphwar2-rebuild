@@ -28,8 +28,8 @@ use gw2_rebuild::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
 use gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
+#[cfg(feature = "gdext-bindings")]
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_game_recorder::EventInfo;
 use gw2_rebuild::graphwar_game_state_manager::{
     GraphwarGameResult, GraphwarGameState, GraphwarGameStateManager,
 };
@@ -48,10 +48,9 @@ use gw2_rebuild::graphwar_play_screen_control::{
     WAITING_FOR_FUNCTIONS_STATE,
 };
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
-use gw2_rebuild::graphwar_replay_player::ReplayInjectTarget;
 use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
-use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
+use gw2_rebuild::graphwar_texture_loader::{self as textures, TextureKind};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager;
 
@@ -63,46 +62,12 @@ const ORIG_PLAY_SCREEN_RCBOX_SIZE: usize = 168;
 // Shared pure-Rust test harnesses wired to real `GraphwarBackend` / `GraphwarGameClient`
 // ---------------------------------------------------------------------------
 
-struct ClientReplayTarget<'a>(&'a mut GraphwarGameClient);
-
-impl ReplayInjectTarget for ClientReplayTarget<'_> {
-    fn dispatch_replay_event(&mut self, ev: &EventInfo) {
-        self.0.dispatch_replay_event(ev);
-    }
-    fn process_replay_events(&mut self) {
-        self.0.process_replay_events();
-    }
-    fn game_state_byte(&self) -> u8 {
-        self.0.game_state_byte()
-    }
-    fn tick_handler_tick(&self) -> u32 {
-        self.0.tick_handler_tick()
-    }
-    fn set_tick_handler_tick(&mut self, tick: u32) {
-        self.0.set_tick_handler_tick(tick);
-    }
-    fn tick_handler_step(&mut self) {
-        self.0.tick_handler_step();
-    }
-    fn game_client_step(&mut self) {
-        self.0.game_client_step();
-    }
-    fn sync_tick_clock(&mut self) {
-        self.0.sync_tick_clock();
-    }
-    fn tick_handler_base_nanos(&self) -> u32 {
-        self.0.tick_handler_base_nanos()
-    }
-    fn freeze_tick_handler(&mut self) {
-        self.0.freeze_tick_handler();
-    }
-    fn toggle_tick_clock(&mut self) {
-        self.0.toggle_tick_clock();
-    }
-}
-
 fn start_fresh_backend_client(backend: &mut GraphwarBackend) {
-    backend.start_client_to_replay(Vec::new(), ClientReplayTarget);
+    backend.start_client_to_replay(
+        Vec::new(),
+        #[cfg(not(feature = "player-build"))]
+        |_| (),
+    );
     // Replay startup pauses the tick handler; unpause by default unless a test explicitly pauses.
     backend.toggle_replay_pause();
     assert!(!backend.is_paused());
@@ -303,7 +268,6 @@ impl PlayScreenProcessHost for SnapshotProcessHarness {
 }
 
 struct RecordingEndGameHarness {
-    loader: TextureCatalog<String>,
     nodes: Vec<String>,
     textures: Vec<String>,
     labels: BTreeMap<String, String>,
@@ -322,7 +286,7 @@ impl RecordingEndGameHarness {
     fn from_backend(backend: &GraphwarBackend) -> Option<Self> {
         let data = extract_backend_endgame_data(backend)?;
         Some(Self {
-            loader: TextureCatalog::paths(),
+
             nodes: Vec::new(),
             textures: Vec::new(),
             labels: BTreeMap::new(),
@@ -360,29 +324,14 @@ impl RecordingEndGameHarness {
 
     fn resolve_cosmetic(&self, kind: VictoryTextureKind, entity_id: u32) -> Option<String> {
         let (skin, face, hat) = self.graphics.get(&entity_id)?;
-        let raw = match kind {
-            VictoryTextureKind::Skin => skin.as_deref()?,
-            VictoryTextureKind::Face => face.as_deref()?,
-            VictoryTextureKind::Hat => hat.as_deref()?,
+        let (value, dir, names, layer): (_, _, &[&str], _) = match kind {
+            VictoryTextureKind::Skin => (skin, "skins/", &textures::SKINS, TextureKind::Skin),
+            VictoryTextureKind::Face => (face, "faces/", &textures::FACES, TextureKind::Face),
+            VictoryTextureKind::Hat => (hat, "hats/", &textures::HATS, TextureKind::Hat),
         };
-        let trimmed = raw.trim();
-        match kind {
-            VictoryTextureKind::Skin => self.loader.get_skin_texture(trimmed).or_else(|| {
-                trimmed
-                    .strip_prefix("skins/")
-                    .and_then(|s| self.loader.get_skin_texture(s))
-            }),
-            VictoryTextureKind::Face => self.loader.get_face_texture(trimmed).or_else(|| {
-                trimmed
-                    .strip_prefix("faces/")
-                    .and_then(|s| self.loader.get_face_texture(s))
-            }),
-            VictoryTextureKind::Hat => self.loader.get_hat_texture(trimmed).or_else(|| {
-                trimmed
-                    .strip_prefix("hats/")
-                    .and_then(|s| self.loader.get_hat_texture(s))
-            }),
-        }
+        let name = value.as_deref()?.trim();
+        let name = name.strip_prefix(dir).unwrap_or(name);
+        names.contains(&name).then(|| textures::path_of(layer, name))
     }
 }
 
@@ -433,7 +382,7 @@ impl EndGamePopUpHost for RecordingEndGameHarness {
     }
 
     fn empty_set_texture(&mut self) -> Option<usize> {
-        let tex = self.loader.get_empty_set_texture()?;
+        let tex = textures::ui_icon_path(textures::EMPTY_SET_ICON);
         let idx = self.textures.len();
         self.textures.push(tex);
         Some(idx)
@@ -1744,7 +1693,7 @@ fn end_game_popup_preserves_non_ascending_host_candidate_order_without_sorting()
     // 1. Fixed non-ascending winning-player sequence: controller must preserve caller's exact
     //    input order while skipping non-winning-team and unteamed players.
     let mut host = RecordingEndGameHarness {
-        loader: TextureCatalog::paths(),
+
         nodes: Vec::new(),
         textures: Vec::new(),
         labels: BTreeMap::new(),

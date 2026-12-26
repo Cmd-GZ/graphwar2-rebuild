@@ -585,7 +585,11 @@ fn backend_keeps_last_room_until_the_next_setup_publication() {
     assert_eq!(info.address.port(), 35245);
 
     // ④ 有回放播放器和客户端时，仍按客户端帧结束后的 Setup 刷新。
-    backend.start_client_to_replay(Vec::new(), |_| gw2_rebuild::graphwar_replay_player::NoInjectTarget);
+    backend.start_client_to_replay(
+        Vec::new(),
+        #[cfg(not(feature = "player-build"))]
+        |_| (),
+    );
     assert!(backend.is_replay_active());
     set_state(&backend, GameState::WaitingForFunctions);
     let saw_replay = std::cell::Cell::new(false);

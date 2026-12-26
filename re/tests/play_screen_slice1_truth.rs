@@ -442,7 +442,6 @@ fn play_screen_receives_function_events_across_replacement() {
     use gw2_rebuild::_scaffold::id_probe::IdProbe;
     use gw2_rebuild::graphwar_backend::GraphwarBackend;
     use gw2_rebuild::graphwar_event::GraphwarEvent;
-    use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
     use serde_json::{json, Value};
     use std::rc::Rc;
 
@@ -464,7 +463,11 @@ fn play_screen_receives_function_events_across_replacement() {
                 assert!(!screen.as_ref().unwrap().borrow().function_event_dirty);
             }
             "client" => {
-                backend.start_client_to_replay(vec![], |_| NoInjectTarget);
+                backend.start_client_to_replay(
+                    vec![],
+                    #[cfg(not(feature = "player-build"))]
+                    |_| (),
+                );
                 let handler = &backend.client.as_ref().unwrap().event_handler;
                 let mut expected = Vec::new();
                 let mut actual = Vec::new();

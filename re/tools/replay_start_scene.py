@@ -186,7 +186,7 @@ def debug_symbols(library, extra_types=None):
             continue
         for key, (owner, method) in pats.items():
             if owner in match[1] + '>' and match[2] == method:
-                if key in ("step", "start") and "RootReplayTarget" not in name:
+                if key == "start" and "::graphwar_root_node::" not in name:
                     continue
                 assert key not in symbols, (key, name)
                 symbols[key] = int(address, 16)

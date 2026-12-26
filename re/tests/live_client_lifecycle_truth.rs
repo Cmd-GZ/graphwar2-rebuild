@@ -13,10 +13,17 @@ use std::time::{Duration, Instant};
 
 use gw2_rebuild::function_history_recorder::FunctionHistoryRecorder;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
+// The player library excludes the scripted campaign file and scene.
+#[cfg(feature = "player-build")]
 use gw2_rebuild::graphwar_campaign_control::{
-    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignControlHarness,
-    CAMPAIGN_SAVE_PATH,
+    save_action, GraphwarCampaignControl, SaveAction, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
 };
+#[cfg(feature = "player-build")]
+#[path = "../scaffold/campaign_control_harness.rs"]
+mod campaign;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::graphwar_campaign_control::{self as campaign, CAMPAIGN_SAVE_PATH};
+use campaign::{CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes};
 use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
 use gw2_rebuild::graphwar_effect_manager::EffectType;
@@ -222,6 +229,14 @@ impl LifecycleHost {
         }
     }
 
+    fn save_completed_level(&mut self, state: &RootControlState) {
+        if let Some(level) = GraphwarRootNode::completed_level(
+            &state.selected_level, state.previous_game_state, &self.backend,
+        ) {
+            self.campaign.borrow_mut().save_current_level(level, &mut self.save_file);
+        }
+    }
+
     fn stop_client_slot(&mut self) {
         if let Some(client) = self.live_client.take() {
             client.cancel_pending();
@@ -245,12 +260,7 @@ impl GameStateTransitionHost for LifecycleHost {
 
     fn on_check_save_level(&mut self, state: &RootControlState) {
         self.check_save_calls += 1;
-        GraphwarRootNode::check_save_level_with(
-            state,
-            &self.backend,
-            Some(&self.campaign),
-            &mut self.save_file,
-        );
+        self.save_completed_level(state);
     }
 
     fn on_stop_client(&mut self) {
@@ -273,12 +283,7 @@ impl CommandBusHost for LifecycleHost {
 
     fn on_check_save_level(&mut self, state: &RootControlState) {
         self.check_save_calls += 1;
-        GraphwarRootNode::check_save_level_with(
-            state,
-            &self.backend,
-            Some(&self.campaign),
-            &mut self.save_file,
-        );
+        self.save_completed_level(state);
     }
 
     fn on_stop_client(&mut self) {
@@ -408,6 +413,10 @@ fn campaign_lifecycle_and_no_duplicate_save() {
         assert_eq!(host.campaign.borrow().root_node.visible.get("level_0"), Some(&true));
         assert_eq!(host.campaign.borrow().root_node.visible.get("level_1"), Some(&true));
         assert_eq!(host.campaign.borrow().root_node.visible.get("level_2"), Some(&false));
+
+        let mut reopened = CampaignControlHarness::new(MockCampaignNodes::default());
+        reopened.load_current_level(&mut host.save_file);
+        assert_eq!(reopened.root_node.visible, host.campaign.borrow().root_node.visible);
 
         // Repeated transition or trailing ExitPlay must never write a duplicate save.
         process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::Setup));
@@ -1296,12 +1305,7 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
     );
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::Setup));
     // Direct check_save_level call also short-circuits cleanly on `selected_level == None`.
-    GraphwarRootNode::check_save_level_with(
-        &state,
-        &host.backend,
-        Some(&host.campaign),
-        &mut host.save_file,
-    );
+    host.save_completed_level(&state);
     assert_eq!(
         process_button_pressed(&mut state, &mut host, "exit_play"),
         ButtonCommand::ExitPlay
@@ -1326,50 +1330,9 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
     use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-    use gw2_rebuild::graphwar_replay_player::ReplayInjectTarget;
     use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
     use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
-
-    struct DirectReplayTarget<'a> {
-        core: &'a mut GraphwarGameClient,
-    }
-
-    impl ReplayInjectTarget for DirectReplayTarget<'_> {
-        fn dispatch_replay_event(&mut self, ev: &EventInfo) {
-            self.core.inject_event(ev.event.clone());
-        }
-        fn process_replay_events(&mut self) {
-            while self.core.event_handler.process_next_event().is_some() {}
-        }
-        fn game_state_byte(&self) -> u8 {
-            self.core.game_state_byte()
-        }
-        fn tick_handler_tick(&self) -> u32 {
-            self.core.tick_handler_tick()
-        }
-        fn set_tick_handler_tick(&mut self, tick: u32) {
-            self.core.set_tick_handler_tick(tick);
-        }
-        fn tick_handler_step(&mut self) {
-            self.core.tick_handler_step();
-        }
-        fn game_client_step(&mut self) {
-            self.core.tick();
-        }
-        fn sync_tick_clock(&mut self) {
-            self.core.sync_tick_clock();
-        }
-        fn tick_handler_base_nanos(&self) -> u32 {
-            self.core.tick_handler_base_nanos()
-        }
-        fn freeze_tick_handler(&mut self) {
-            self.core.freeze_tick_handler();
-        }
-        fn toggle_tick_clock(&mut self) {
-            self.core.toggle_tick_clock();
-        }
-    }
 
     let backend = new_backend("DirectRoot");
     let state_events: Rc<RefCell<Vec<GraphwarGameState>>> = Rc::new(RefCell::new(Vec::new()));
@@ -1405,7 +1368,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         while Instant::now() < deadline {
             backend.borrow_mut().process(
-                |player, core| player.process(&mut DirectReplayTarget { core }),
+                |player, core| player.process(core),
                 |core, _| { core.process(); },
             );
             if let Some(client) = backend.borrow().client.as_ref() {
@@ -1572,7 +1535,11 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     {
         let mut b = backend.borrow_mut();
         let len = replay_events.len();
-        b.start_client_to_replay(replay_events, |core| DirectReplayTarget { core });
+        b.start_client_to_replay(
+            replay_events,
+            #[cfg(not(feature = "player-build"))]
+            |_| (),
+        );
         let player = b.replay.as_ref().unwrap();
         assert_eq!(player.events.len(), len);
         assert_eq!(Some(&player.tick), player.checkpoints.first());
@@ -1584,7 +1551,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     // Seek forward to explosion+9 checkpoint (tick 29, ExecutingResults), then to final tick 30 (EndingGame).
     backend
         .borrow_mut()
-        .go_to_next_replay_checkpoint(|core| DirectReplayTarget { core });
+        .go_to_next_replay_checkpoint();
     {
         let b = backend.borrow();
         let c = b.client.as_ref().expect("replay client active");
@@ -1596,15 +1563,13 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     }
     backend
         .borrow_mut()
-        .go_to_next_replay_checkpoint(|core| DirectReplayTarget { core });
+        .go_to_next_replay_checkpoint();
     {
         let mut b = backend.borrow_mut();
         let GraphwarBackend { replay, client, .. } = &mut *b;
-        let mut target = DirectReplayTarget {
-            core: client.as_mut().unwrap(),
-        };
-        replay.as_mut().unwrap().process(&mut target);
-        target.process_replay_events();
+        let core = client.as_mut().unwrap();
+        replay.as_mut().unwrap().process(core);
+        core.process_events();
     }
     {
         let b = backend.borrow();
@@ -1632,8 +1597,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         let core = client.as_mut().unwrap();
         player.cursor = None;
         player.tick = 0;
-        let mut target = DirectReplayTarget { core };
-        player.go_to_first_checkpoint(&mut target);
+        player.go_to_first_checkpoint(core);
     }
     assert!(old_gsm.upgrade().is_none(), "old manager must drop on direct backend rewind");
     assert_eq!(*obs_hits.borrow(), 2, "resubscribed obstacle callback must fire once per obstacle");

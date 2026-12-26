@@ -94,7 +94,10 @@ impl Default for GraphwarTickHandler {
 }
 
 #[cfg(all(test, not(feature = "player-build")))]
-use crate::_scaffold::replay::player_truth::read_clock;
+use crate::_scaffold::replay::{
+    player_truth::read_clock,
+    probe::{observe_clock, ClockOp},
+};
 
 #[cfg(any(not(test), feature = "player-build"))]
 fn read_clock() -> Instant {
@@ -155,21 +158,30 @@ impl GraphwarTickHandler {
     }
 
     pub fn pause(&mut self) {
+        #[cfg(all(test, not(feature = "player-build")))]
+        observe_clock(&self.queue, ClockOp::Freeze);
         self.frozen_now.get_or_insert_with(read_clock);
     }
 
     pub fn toggle_pause(&mut self) {
+        #[cfg(all(test, not(feature = "player-build")))]
+        observe_clock(&self.queue, ClockOp::Toggle);
         self.toggle_pause_at(read_clock());
     }
 
     pub(crate) fn toggle_pause_at(&mut self, now: Instant) {
-        match self.frozen_now.take() {
-            None => self.frozen_now = Some(now),
-            Some(frozen) => self.base += now.saturating_duration_since(frozen),
-        }
+        self.frozen_now = match self.frozen_now {
+            Some(frozen) => {
+                self.base += now.saturating_duration_since(frozen);
+                None
+            }
+            None => Some(now),
+        };
     }
 
     pub fn sync_to_now(&mut self) {
+        #[cfg(all(test, not(feature = "player-build")))]
+        observe_clock(&self.queue, ClockOp::Sync(self.current_tick));
         self.sync_with(read_clock);
     }
 
@@ -218,9 +230,18 @@ impl GraphwarTickHandler {
     }
 
     pub fn set_tick(&mut self, tick: u32) {
+        #[cfg(all(test, not(feature = "player-build")))]
+        observe_clock(&self.queue, ClockOp::SetTick(tick));
         self.current_tick = tick;
     }
 
+    #[cfg(all(test, not(feature = "player-build")))]
+    pub fn current_tick(&self) -> u32 {
+        observe_clock(&self.queue, ClockOp::Read);
+        self.current_tick
+    }
+
+    #[cfg(any(not(test), feature = "player-build"))]
     pub const fn current_tick(&self) -> u32 {
         self.current_tick
     }

@@ -105,7 +105,7 @@
             assert!(weak.upgrade().unwrap().try_borrow().is_err());
             results.set(results.get() + 1);
         });
-        b.start_client_to_replay(vec![], |_| crate::graphwar_replay_player::NoInjectTarget);
+        b.start_client_to_replay(vec![], |_| ());
         let client = b.client.as_mut().unwrap();
         client.tick();
         client.event_handler.process_events();
@@ -118,5 +118,5 @@
     fn unknown_name_panics_only_when_attaching_a_client() {
         let mut b = GraphwarBackend::default();
         assert!(!b.subscribe_to_event("unknown_event", |_| {}));
-        b.start_client_to_replay(vec![], |_| crate::graphwar_replay_player::NoInjectTarget);
+        b.start_client_to_replay(vec![], |_| ());
     }

@@ -1247,7 +1247,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：原版播放时基 = `GraphwarTickHandler` 墙钟（`Instant::now()`）驱动的定步，`delta` **从不被读**；一 tick = **`16_666_666 ns`**（与我方 `TICK_PERIOD_NS` 一致）。
 - **证据**：Linux `0x4c6b40`/`0x4c6cc0`/`0x4c6f40`/`0x4c69a0`、Win `0x180175db0`/`0x180175f30`/`0x180176190`、arm64 `0x4cadfc`/`0x4caeec`/`0x4cb138` 三平台核对；`0x4b5df0` 侧 `get_fractional_tick 0x519530` 喂点。
 - **档位**：逐位 / 观测（主线程每帧 1 条列表加载器、无时钟、定步形状）。
-- 〔观测〕后端同时持有播放器和内联客户端。时钟、队列与管理器来自该客户端。`0x3d7380` 在客户端 `0x518400` 前运行，正常帧读到当前 tick，跳转 `0x3d61a0` 停在目标 tick 之前。原先接受浮点 `dt` 的分析入口保留在 `re/scaffold/replay.rs`。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。
+- 〔观测〕后端同时持有播放器和内联客户端。时钟、队列与管理器来自该客户端。`0x3d7380` 在客户端 `0x518400` 前运行，正常帧读到当前 tick，跳转 `0x3d61a0` 停在目标 tick 之前。原先接受浮点 `dt` 的分析入口保留在 `re/scaffold/replay.rs`。复跑见[验证 §31](06-verification.md#31-回放播放与检查点)。播放器直接使用客户端。跳转时两个模块句柄保持到时基同步结束，见[跳转路径](06-verification.md#272-回放跳转时的时钟和状态)及[暂停和恢复](06-verification.md#273-回放时钟的暂停与恢复)。
 
 ## 66. 视图层迁移快照（T10，2026-11-26）
 

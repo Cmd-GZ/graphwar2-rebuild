@@ -99,6 +99,7 @@ impl<N: CampaignLevelNodes> CampaignControlHarness<N> {
     }
 }
 
+#[cfg(not(feature = "player-build"))]
 impl crate::graphwar_root_node::GraphwarRootNode {
     pub fn check_save_level_with<N: CampaignLevelNodes>(
         state: &crate::graphwar_root_node::RootControlState,

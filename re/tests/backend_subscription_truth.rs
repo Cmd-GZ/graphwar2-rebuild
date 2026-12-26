@@ -11,7 +11,6 @@ use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHan
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder;
-use gw2_rebuild::graphwar_replay_player::NoInjectTarget;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -61,7 +60,11 @@ fn linux_backend_registration_delivery_and_replacement() {
             "open" => {
                 let first = ids.cursor();
                 manager_ids = (0..69).map(|i| first.wrapping_add(i)).collect();
-                backend.start_client_to_replay(vec![], |_| NoInjectTarget);
+                backend.start_client_to_replay(
+                    vec![],
+                    #[cfg(not(feature = "player-build"))]
+                    |_| (),
+                );
             }
             "stop" => {
                 backend.stop_client();
@@ -166,7 +169,11 @@ fn linux_ctor_guards_replacement_and_network_routes() {
                 assert!(!backend.connect_local_server());
             }
             "replay" => {
-                backend.start_client_to_replay(vec![], |_| NoInjectTarget);
+                backend.start_client_to_replay(
+                    vec![],
+                    #[cfg(not(feature = "player-build"))]
+                    |_| (),
+                );
             }
             "local" => {
                 backend.room_name = "old".into();
@@ -258,19 +265,26 @@ fn replay_commands_require_both_slots_but_clip_queries_can_run_without_client() 
         b.pause_replay();
         assert_eq!(b.is_paused(), active);
 
-        let mut n = 0;
-        let mut attach = |_: &mut GraphwarGameClient| {
-            n += 1;
-            NoInjectTarget
-        };
-        b.advance_replay_tick(&mut attach);
+        b.advance_replay_tick();
         if let Some(player) = &b.replay {
             assert_eq!(player.tick, if active { 0 } else { u32::MAX });
         }
-        b.go_to_first_replay_checkpoint(&mut attach);
-        b.go_to_next_replay_checkpoint(&mut attach);
-        b.go_to_previous_replay_checkpoint(&mut attach);
-        assert_eq!(n, if active { 4 } else { 0 });
+        for command in [
+            GraphwarBackend::go_to_first_replay_checkpoint,
+            GraphwarBackend::go_to_next_replay_checkpoint,
+            GraphwarBackend::go_to_previous_replay_checkpoint,
+        ] {
+            if let Some(clock) = &clock {
+                clock.borrow_mut().clear_now();
+            }
+            command(&mut b);
+            if let Some(clock) = &clock {
+                assert_eq!(clock.borrow().is_paused(), active);
+            }
+            if let Some(player) = &b.replay {
+                assert_eq!(player.tick, if active { 0 } else { u32::MAX });
+            }
+        }
     }
 }
 
@@ -331,7 +345,11 @@ fn setup_requests_use_the_attached_client_and_respect_buffering() {
     let mut backend = GraphwarBackend::default();
     for has_client in [false, true] {
         if has_client {
-            backend.start_client_to_replay(Vec::new(), |_| NoInjectTarget);
+            backend.start_client_to_replay(
+                Vec::new(),
+                #[cfg(not(feature = "player-build"))]
+                |_| (),
+            );
             let core = backend.client.as_ref().unwrap();
             assert_eq!(core.event_queue.borrow_mut().drain_tags(), [Event::GameStateInfo]);
         }

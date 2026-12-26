@@ -5,9 +5,7 @@
 //! 离线时钟的倍速、快照和跳转行为不用于推断原版逻辑。
 
 #[cfg(not(feature = "player-build"))]
-use crate::graphwar_game_recorder::EventInfo;
-#[cfg(not(feature = "player-build"))]
-use crate::graphwar_replay_player::{ReplayInjectTarget, GAME_STATE_GATE_LIMIT};
+pub(crate) mod probe;
 #[cfg(not(feature = "player-build"))]
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(not(feature = "player-build"))]
@@ -843,35 +841,6 @@ impl ReplayPlayer {
             None => None,
         }
     }
-}
-
-/// 仅供验证后端装配顺序的空目标，不能用于实际播放。
-///
-/// 计数器返回 `u32::MAX` 以跳过追赶循环；其余操作为空，暂停哨兵始终为已冻结。
-/// 这些选择只用于缩短空目标路径，**不是**原版对局行为。
-#[cfg(not(feature = "player-build"))]
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoInjectTarget;
-
-#[cfg(not(feature = "player-build"))]
-impl ReplayInjectTarget for NoInjectTarget {
-    fn dispatch_replay_event(&mut self, _ev: &EventInfo) {}
-    fn process_replay_events(&mut self) {}
-    fn game_state_byte(&self) -> u8 {
-        GAME_STATE_GATE_LIMIT
-    }
-    fn tick_handler_tick(&self) -> u32 {
-        u32::MAX
-    }
-    fn set_tick_handler_tick(&mut self, _tick: u32) {}
-    fn tick_handler_step(&mut self) {}
-    fn game_client_step(&mut self) {}
-    fn sync_tick_clock(&mut self) {}
-    fn tick_handler_base_nanos(&self) -> u32 {
-        0
-    }
-    fn freeze_tick_handler(&mut self) {}
-    fn toggle_tick_clock(&mut self) {}
 }
 
 // ---------------------------------------------------------------------------

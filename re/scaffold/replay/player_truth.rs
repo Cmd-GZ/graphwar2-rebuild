@@ -6,7 +6,7 @@ use crate::graphwar_game_client::live_runtime::LiveGameClient;
 use crate::graphwar_game_recorder::EventInfo;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_name_manager::GraphwarNameManager;
-use crate::graphwar_replay_player::{GraphwarReplayPlayer, ReplayInjectTarget};
+use crate::graphwar_replay_player::GraphwarReplayPlayer;
 use crate::graphwar_replay_reader::load_game;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use std::cell::{Cell, RefCell};
@@ -25,12 +25,12 @@ pub(crate) fn read_clock() -> Instant {
     NOW.get().unwrap_or_else(Instant::now)
 }
 
-pub(crate) fn observe(player: &GraphwarReplayPlayer, target: &impl ReplayInjectTarget) {
+pub(crate) fn observe(player: &GraphwarReplayPlayer, target: &crate::graphwar_game_client::GraphwarGameClient) {
     if NOW.get().is_some() {
         let index = player.cursor.unwrap();
         let tag = player.events[index].event.wire_tag();
         DELIVERIES.with_borrow_mut(|events| {
-            events.push((index, tag, target.tick_handler_tick(), player.tick));
+            events.push((index, tag, target.get_module::<GraphwarTickHandler>().borrow().current_tick(), player.tick));
         });
     }
 }

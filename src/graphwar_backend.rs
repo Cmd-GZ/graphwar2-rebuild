@@ -17,7 +17,6 @@ use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_game_server::GraphwarGameServer;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
-use crate::graphwar_replay_player::ReplayInjectTarget;
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, BrokerTickSummary, GraphwarServerBrokerHandler};
 
 #[cfg(not(feature = "player-build"))]
@@ -252,17 +251,19 @@ impl GraphwarBackend {
     }
 
     /// Initializes an offline client and replay player for `events`, re-subscribes UI listeners, and advances to the first checkpoint.
-    pub fn start_client_to_replay<'a, T: ReplayInjectTarget>(
-        &'a mut self,
+    pub fn start_client_to_replay(
+        &mut self,
         events: Vec<crate::graphwar_game_recorder::EventInfo>,
-        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
+        #[cfg(not(feature = "player-build"))] observe: impl FnOnce(&GraphwarGameClient),
     ) {
         let client = GraphwarGameClient::new(None, Some(self.player_config.clone()));
         let replay = crate::graphwar_replay_player::GraphwarReplayPlayer::new(events);
         self.client = Some(client);
         self.replay = Some(replay);
         self.resubscribe_to_events();
-        self.go_to_next_replay_checkpoint(attach);
+        #[cfg(not(feature = "player-build"))]
+        observe(self.client.as_ref().unwrap());
+        self.go_to_next_replay_checkpoint();
     }
 
     /// Returns the first clip checkpoint strictly greater than `current`, or `None` if no replay player is active.
@@ -300,55 +301,43 @@ impl GraphwarBackend {
             .is_some_and(|player| player.is_paused(client))
     }
 
-    /// Advances the active replay by one tick using `attach` to wrap event injection on the client.
-    pub fn advance_replay_tick<'a, T: ReplayInjectTarget>(
-        &'a mut self,
-        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
-    ) {
+    /// Advances the active replay by one tick.
+    pub fn advance_replay_tick(&mut self) {
         let Some(client) = &mut self.client else {
             return;
         };
         if let Some(player) = &mut self.replay {
-            player.go_to_next_tick(&mut attach(client));
+            player.go_to_next_tick(client);
         }
     }
 
     /// Seeks the active replay to its first checkpoint.
-    pub fn go_to_first_replay_checkpoint<'a, T: ReplayInjectTarget>(
-        &'a mut self,
-        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
-    ) {
+    pub fn go_to_first_replay_checkpoint(&mut self) {
         let Some(client) = &mut self.client else {
             return;
         };
         if let Some(player) = &mut self.replay {
-            player.go_to_first_checkpoint(&mut attach(client));
+            player.go_to_first_checkpoint(client);
         }
     }
 
     /// Seeks the active replay to the next checkpoint.
-    pub fn go_to_next_replay_checkpoint<'a, T: ReplayInjectTarget>(
-        &'a mut self,
-        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
-    ) {
+    pub fn go_to_next_replay_checkpoint(&mut self) {
         let Some(client) = &mut self.client else {
             return;
         };
         if let Some(player) = &mut self.replay {
-            player.go_to_next_checkpoint(&mut attach(client));
+            player.go_to_next_checkpoint(client);
         }
     }
 
     /// Seeks the active replay to the previous checkpoint.
-    pub fn go_to_previous_replay_checkpoint<'a, T: ReplayInjectTarget>(
-        &'a mut self,
-        attach: impl FnOnce(&'a mut GraphwarGameClient) -> T,
-    ) {
+    pub fn go_to_previous_replay_checkpoint(&mut self) {
         let Some(client) = &mut self.client else {
             return;
         };
         if let Some(player) = &mut self.replay {
-            player.go_to_previous_checkpoint(&mut attach(client));
+            player.go_to_previous_checkpoint(client);
         }
     }
 

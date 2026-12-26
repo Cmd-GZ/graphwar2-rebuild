@@ -5,7 +5,13 @@ use std::collections::{HashMap, HashSet};
 
 use crate::_scaffold::plane_events::PlaneEvents;
 use crate::_scaffold::receive_probe::ReceiveProbe;
-use crate::graphwar_game_client::live_runtime::LiveEffectSpawn;
+use crate::graphwar_game_client::{
+    live_runtime::{flush_receive_summary, observe_dispatched_event, LiveEffectSpawn, ReceiveSummary},
+    GraphwarGameClient,
+};
+use crate::graphwar_game_recorder::EventInfo;
+use crate::_scaffold::replay::probe::{Observer, Subscription};
+use std::rc::Rc;
 
 #[derive(Default)]
 pub(crate) struct LiveClientDiagnostics {
@@ -24,11 +30,44 @@ pub(crate) struct LiveClientDiagnostics {
     pub(crate) pending_effect_spawns: Vec<LiveEffectSpawn>,
     pub(crate) pending_chat_messages: Vec<(u32, String)>,
     pub(crate) dead_since_tick: HashMap<u32, u32>,
+    pub(crate) replay_probe: Option<Subscription>,
     pub(crate) receive_probe: Option<ReceiveProbe>,
     pub(crate) plane_events: Option<PlaneEvents>,
 }
 
+struct ReplayStats(Rc<RefCell<ReceiveSummary>>);
+
+impl ReplayStats {
+    fn key(&self) -> usize {
+        Rc::as_ptr(&self.0) as usize
+    }
+}
+
+impl Observer for ReplayStats {
+    fn delivery(&self, entry: &EventInfo) {
+        let mut received = self.0.borrow_mut();
+        received.observe(&entry.event);
+        with_mut(self.key(), |diag| flush_receive_summary(&mut received, diag, false));
+    }
+
+    fn step(&self) {
+        with_mut(self.key(), |diag| diag.ticks_processed = diag.ticks_processed.wrapping_add(1));
+    }
+
+    fn dispatched(&self, client: &GraphwarGameClient, event: &crate::graphwar_event::GraphwarEvent) {
+        with_mut(self.key(), |diag| observe_dispatched_event(client, event, true, diag));
+    }
+}
+
 impl LiveClientDiagnostics {
+    pub(crate) fn observe_replay(
+        &mut self,
+        core: &GraphwarGameClient,
+        received: &Rc<RefCell<ReceiveSummary>>,
+    ) {
+        self.replay_probe = Some(Subscription::new(core, ReplayStats(received.clone())));
+    }
+
     /// Clears per-shot, obstacle, effect, chat, and death caches on replay rewind while
     /// keeping cumulative frame, tick, event, and state-sync counters intact.
     pub(crate) fn reset_for_replay_rewind(&mut self) {
@@ -74,10 +113,6 @@ pub(crate) fn with_mut<R>(key: usize, f: impl FnOnce(&mut LiveClientDiagnostics)
         let entry = guard.entry(key).or_default();
         f(entry)
     })
-}
-
-pub(crate) fn reset_for_replay_rewind(key: usize) {
-    with_mut(key, LiveClientDiagnostics::reset_for_replay_rewind);
 }
 
 pub(crate) fn entry_count() -> usize {

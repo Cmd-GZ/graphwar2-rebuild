@@ -250,6 +250,26 @@ fn diag_session_request_player(key: usize) -> bool {
     })
 }
 
+struct RootReplayStats(usize);
+
+impl crate::_scaffold::replay::probe::Observer for RootReplayStats {
+    fn delivery(&self, entry: &crate::graphwar_game_recorder::EventInfo) {
+        diag_observe_replay_event(self.0, &entry.event);
+    }
+
+    fn step(&self) {
+        diag_record_client_tick(self.0);
+    }
+
+    fn dispatched(&self, client: &GraphwarGameClient, event: &GraphwarEvent) {
+        ROOT_DIAGNOSTICS.with(|map| {
+            let mut guard = map.borrow_mut();
+            let diag = &mut guard.entry(self.0).or_default().session_diag;
+            observe_dispatched_event(client, event, true, diag);
+        });
+    }
+}
+
 fn diag_record_client_tick(key: usize) {
     ROOT_DIAGNOSTICS.with(|map| {
         let mut guard = map.borrow_mut();
@@ -485,6 +505,14 @@ impl GraphwarRootNode {
         } else if self.diag_has_manual_audio_functions() {
             self.diag_inc_audio_tick();
         }
+    }
+
+    fn diag_observe_replay(&self, client: &GraphwarGameClient) {
+        use crate::_scaffold::replay::probe::Subscription;
+        let key = self.diag_key();
+        self.with_diag_mut(|d| {
+            d.session_diag.replay_probe = Some(Subscription::new(client, RootReplayStats(key)));
+        });
     }
 
     fn diag_init_replay_session(&self) {
@@ -2572,7 +2600,6 @@ impl GraphwarRootNode {
             self.clear_live_play_visuals();
         }
         if self.backend.borrow().is_replay_active() {
-            let root_key = self.base.obj_sys() as usize;
             let current = previous.unwrap_or(0);
             if target < current {
                 {
@@ -2584,26 +2611,26 @@ impl GraphwarRootNode {
                     backend.resubscribe_to_events();
                 }
                 self.diag_reset_for_replay_rewind();
+                self.diag_observe_replay(self.backend.borrow().client.as_ref().unwrap());
             }
             {
                 let mut backend = self.backend.borrow_mut();
                 let GraphwarBackend { replay, client, .. } = &mut *backend;
                 if let (Some(player), Some(core)) = (replay.as_mut(), client.as_mut()) {
-                    let mut target_host = RootReplayTarget { root_key, core };
                     if target < current {
                         player.cursor = None;
                         player.tick = 0;
                         let first_tick = player.events.first().map_or(0, |e| e.tick);
-                        target_host.set_tick_handler_tick(first_tick.min(target));
+                        core.get_module::<GraphwarTickHandler>().borrow_mut().set_tick(first_tick.min(target));
                     }
                     if target != current {
-                        player.inject_events(player.next_index(), target, &mut target_host);
+                        player.inject_events(player.next_index(), target, core);
                     }
-                    player.process(&mut target_host);
+                    player.process(core);
                     if target != current {
-                        player.pause(&mut target_host);
+                        player.pause(core);
                     }
-                    target_host.process_replay_events();
+                    core.process_events();
                 }
             }
         }
@@ -2617,18 +2644,16 @@ impl GraphwarRootNode {
     fn live_replay_step_ticks(&mut self, ticks: i64) -> i64 {
         let previous = self.live_backend_current_tick();
         let count = ticks.clamp(0, 10_000) as u32;
-        let root_key = self.base.obj_sys() as usize;
         let ran = {
             let mut backend = self.backend.borrow_mut();
             let GraphwarBackend { replay, client, .. } = &mut *backend;
             if let (Some(player), Some(core)) = (replay.as_mut(), client.as_mut()) {
-                let mut target_host = RootReplayTarget { root_key, core };
                 for _ in 0..count {
-                    target_host.game_client_step();
-                    player.process(&mut target_host);
-                    target_host.process_replay_events();
+                    core.tick();
+                    player.process(core);
+                    core.process_events();
                 }
-                target_host.sync_tick_clock();
+                core.get_module::<GraphwarTickHandler>().borrow_mut().sync_to_now();
                 count
             } else {
                 0
