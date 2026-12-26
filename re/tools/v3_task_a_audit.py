@@ -15,7 +15,7 @@ Independently verifies against pinned Linux 2.0.60 `.reference/game/libgraphwarr
     double-panic abort `0x9254ab`), cross-platform witnesses (Android `0x3ad7f4`,
     macOS x86_64 `0x117a00`/`0x83740`, macOS arm64 `0x15bc88`/`0x345c8`,
     Windows x64 `0x1da1a0`/`0x141f10` -> `0x1305b0`/`0x170070`), and
-    `src/graphwar_backend.rs` `player-build` gap.
+    the fix in both builds of `src/graphwar_backend.rs`.
   * Scans ALL 12 Campaign v2 ledgers for source-gap signals and enforces exact
     5-gap registry completeness (`0x3b7dd0`, `0x438220`, `0x438830`, `0x4b9490`,
     `0x4eb2c0`). With `--check-docs`, also enforces permanent-doc sync in
@@ -332,12 +332,8 @@ def verify_a1_0x3b7dd0(
 
     # 9. Source parity check on src/graphwar_backend.rs
     backend_src = (repo_root / "src" / "graphwar_backend.rs").read_text(encoding="utf-8")
-    m_drop = re.search(r"#\[cfg\(not\(feature = \"player-build\"\)\)\]\s*impl Drop for GraphwarBackend \{[^}]+\}", backend_src, re.S)
-    require(m_drop is not None, "A1: expected cfg(not(player-build)) Drop impl in src/graphwar_backend.rs")
-    drop_body = m_drop.group(0)
-    omits_disconnect = "disconnect" not in drop_body
-    omits_stop = ".stop(" not in drop_body
-    require(omits_disconnect and omits_stop, "A1: src/graphwar_backend.rs Drop unexpectedly already calls disconnect/stop")
+    from v3_source_gap_audit import verify_backend_drop_source
+    verify_backend_drop_source(backend_src)
 
     # 10. Scan ALL 12 v2 ledgers for source gaps and verify exact 5-gap registry
     found_gaps = scan_v2_src_gaps(repo_root / "re" / "fixtures")

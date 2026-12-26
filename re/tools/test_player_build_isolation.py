@@ -164,7 +164,8 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
 
         backend_rs = (REPO_ROOT / "src" / "graphwar_backend.rs").read_text(encoding="utf-8")
         self.assertIn('#[cfg(not(feature = "player-build"))]\nfn backend_diagnostics_table()', backend_rs)
-        self.assertIn('#[cfg(not(feature = "player-build"))]\nimpl Drop for GraphwarBackend', backend_rs)
+        from v3_source_gap_audit import verify_backend_drop_source
+        verify_backend_drop_source(backend_rs)
 
         self.assertIn(
             '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::history_probe::{FunctionRecorderEvent, History};',

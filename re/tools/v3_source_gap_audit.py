@@ -116,6 +116,7 @@ VALID_STATUSES = frozenset({
     "open-platform-limited",
     "closed-in-3b9e203c",
     "closed-in-v3",
+    "closed-after-v3",
 })
 VALID_GRADES = frozenset({"逐位", "观测", "推断", "未知"})
 GRADE_RANK = {"未知": 0, "推断": 1, "观测": 2, "逐位": 3}
@@ -647,6 +648,39 @@ def scan_all_ledgers(
     return signals, counts
 
 
+def rust_code(text: str) -> str:
+    """Keep the player feature token while masking literals and nested comments."""
+    from extract_annotations import lex_rust_comments
+
+    text = re.sub(r'\bfeature\s*=\s*"player-build"', 'feature=PLAYER_BUILD', text)
+    return "\n".join(lex_rust_comments(text)[0])
+
+
+def verify_backend_drop_source(text: str) -> None:
+    """Check the two independent shutdown guards before the diagnostics-only tail."""
+    code = rust_code(text)
+    matches = list(re.finditer(
+        r"(?ms)^[ \t]*((?:#\s*\[[^\]]+\]\s*)*)impl\s+Drop\s+for\s+GraphwarBackend\s*\{(.*?)^\}",
+        code,
+    ))
+    require(len(matches) == 1 and "cfg" not in matches[0][1], "SG-01: backend Drop missing or gated")
+    # stop_client() would clear the client before the server thread joins.
+    body = "".join(matches[0][2].split())
+    shutdown = re.match(
+        r"fndrop\(&mutself\)\{"
+        r"ifletSome\((\w+)\)=&self\.client\{\1\.disconnect\(\);\}"
+        r"ifletSome\((\w+)\)=(?:self\.server\.as_mut\(\)|&mutself\.server)\{\2\.stop\(\);\}",
+        body,
+    )
+    require(shutdown is not None, "SG-01: backend must disconnect, then stop without clearing slots")
+    require(re.fullmatch(
+        r"#\[cfg\(not\(feature=PLAYER_BUILD\)\)\]"
+        r"ifletOk\(mut(\w+)\)=backend_diagnostics_table\(\)\.lock\(\)\{"
+        r"\1\.remove\(&self\.diagnostics_key\(\)\);\}\}",
+        body[shutdown.end():],
+    ) is not None, "SG-01: only diagnostics cleanup is excluded from player builds")
+
+
 def verify_live_source_reality(
     repo_root: Path,
     fixtures_dir: Path,
@@ -670,30 +704,9 @@ def verify_live_source_reality(
     # - open-src-fix must match current unfixed reality (alerts immediately on any partial fix)
     # - closed-* MUST prove every sub-gap is genuinely fixed in live src/*.rs (blocks silent closure!)
     if "SG-01" in reg_by_id:
-        st01 = reg_by_id["SG-01"]["status"]
-        txt = (src_dir / "graphwar_backend.rs").read_text(encoding="utf-8")
-        m = re.search(
-            r'(#\[cfg\(not\(feature = "player-build"\)\)\]\s*\n)?impl Drop for GraphwarBackend\s*\{(.*?)\n\}',
-            txt,
-            re.S,
-        )
-        require(m is not None, "SG-01: expected Drop impl in src/graphwar_backend.rs")
-        gated = m.group(1) is not None
-        no_stop = all(tok not in m.group(2) for tok in ("disconnect(", "stop(", "stop_client(", "stop_server("))
-        if st01 == "open-src-fix":
-            require(
-                gated,
-                "SG-01: src/graphwar_backend.rs Drop is no longer gated by #[cfg(not(feature = \"player-build\"))] -- update v3_source_gaps.tsv!",
-            )
-            require(
-                no_stop,
-                "SG-01: src/graphwar_backend.rs Drop now calls disconnect/stop -- update v3_source_gaps.tsv!",
-            )
-        else:
-            require(
-                (not gated) and (not no_stop),
-                f"SG-01: status={st01} yet src/graphwar_backend.rs Drop is still unfixed (gated={gated}, no_stop={no_stop})",
-            )
+        require(reg_by_id["SG-01"]["status"] == "closed-after-v3",
+                "SG-01: preserve original v2 trigger and record post-v3 closure")
+        verify_backend_drop_source((src_dir / "graphwar_backend.rs").read_text(encoding="utf-8"))
 
     if "SG-02" in reg_by_id:
         st02 = reg_by_id["SG-02"]["status"]
@@ -912,6 +925,8 @@ def validate_registry(
                 f"{gid}: status=open-platform-limited cannot have all_5_platforms",
             )
         elif row["status"].startswith("closed"):
+            if row["status"] == "closed-after-v3":
+                require(row["gap_kind"].startswith("src-"), f"{gid}: preserve original src-* gap_kind")
             require(
                 all(a in ("true", "n/a") for a in src_axes),
                 f"{gid}: status={row['status']} silently closed while src axes remain unfixed: {src_axes}",

@@ -383,6 +383,7 @@ fn popup_turn_limit_and_time_button_match_linux_and_windows_level_data() {
 mod check_save_level {
     use super::*;
     use gw2_rebuild::graphwar_backend::GraphwarBackend;
+    use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameStateManager};
     use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
@@ -465,11 +466,16 @@ mod check_save_level {
         root.selected_level = Some("level_1".into());
         for lock in ["backend", "modules", "missing", "state", "campaign"] {
             let mut backend = GraphwarBackend::default();
-            let mut client = GraphwarGameClient::new(None, None);
+            let client = GraphwarGameClient::new(None, None);
             let manager = client.get_module::<GraphwarGameStateManager>();
             manager.borrow_mut().winner = Some(GraphwarGameResult::Team1);
             if lock == "missing" {
-                client.modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+                // Omit the state manager but keep the connection needed by backend teardown.
+                let mut modules = GraphwarModuleContainer::new();
+                modules.add_module(
+                    client.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>(),
+                );
+                *client.modules.borrow_mut() = modules;
             }
             let modules = client.modules.clone();
             backend.client = Some(client);

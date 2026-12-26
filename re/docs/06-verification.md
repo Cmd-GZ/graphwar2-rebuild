@@ -6798,7 +6798,7 @@ python3 re/tools/check_status.py
    - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）；`src/backtracer.rs` 尚缺对应信号处理器。
    - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：`src/graphwar_crash_reporter.rs` 已存在对应实现，但生产启动/退出路径尚未完成接线。
    - **`0x438830`（`GraphwarGameServer::start::{closure#0}`，`观测`，B4）**：地址本身为 `std::sys::backtrace::__rust_begin_short_backtrace` 跳板（已改判 `na:std-mono/spec-std` 避免与 `GraphwarGameServer::start` 双计），但比对暴露 `src/graphwar_game_server.rs` 线程启动闭包存在行为细节差异待后续对齐。
-   - **`0x3b7dd0`（`core::ptr::drop_in_place<RcInner<RefCell<GraphwarBackend>>>` 内联 `GraphwarBackend::drop`，`观测`，C4–C8 分母外；同见在分母 `L6-media` `0x525f60` `Rc::drop_slow`）**：本身属于编译器 drop glue（`is_new_game_helper=false`），但内联了原版 `<GraphwarBackend as Drop>::drop`：`0x3b7de9` 判 `client` 非空后经 GOT `0x9ba958` 调 `0x516370`（`GraphwarGameClient::disconnect`），`0x3b7e00` 判 `server` 非空（niche `!= 4`）后直调 `0x44f750`（`GraphwarGameServer::stop`），随后按声明序析构 9 字段（`function_text → room_name → server → client → replay → lan_broadcaster → broker → player_config → subscriptions`），LSDA `0x96540` 令 `disconnect`/`stop` 异常均落 `0x3b7ff6` 清理全部 9 字段并 `_Unwind_Resume`（`0x94b340`），清理期二次 panic 走 `0x9254ab` 中止；Android 2.0.60（`0x3ad7f4`）、macOS x86_64（`0x117a00`/`0x83740`）、macOS arm64（`0x15bc88`/`0x345c8`）与 Windows x64 2.0.60（RVA `0x1da1a0`/`0x141f10` → `0x1305b0`/`0x170070`）五端一致。当前 `src/graphwar_backend.rs:616-625` 仅在 `not(feature = "player-build")` 下清理 dev 诊断表，**`player-build` 下完全无 `Drop` 实现**，且双配置均遗漏 `client.disconnect()` 与 `server.stop()`。
+   - **`0x3b7dd0`（`core::ptr::drop_in_place<RcInner<RefCell<GraphwarBackend>>>` 内联 `GraphwarBackend::drop`，`观测`，C4–C8 分母外；同见在分母 `L6-media` `0x525f60` `Rc::drop_slow`）**：本身属于编译器 drop glue（`is_new_game_helper=false`），但内联了原版 `<GraphwarBackend as Drop>::drop`：`0x3b7de9` 判 `client` 非空后经 GOT `0x9ba958` 调 `0x516370`（`GraphwarGameClient::disconnect`），`0x3b7e00` 判 `server` 非空（niche `!= 4`）后直调 `0x44f750`（`GraphwarGameServer::stop`），随后按声明序析构 9 字段（`function_text → room_name → server → client → replay → lan_broadcaster → broker → player_config → subscriptions`），LSDA `0x96540` 令 `disconnect`/`stop` 异常均落 `0x3b7ff6` 清理全部 9 字段并 `_Unwind_Resume`（`0x94b340`），清理期二次 panic 走 `0x9254ab` 中止；Android 2.0.60（`0x3ad7f4`）、macOS x86_64（`0x117a00`/`0x83740`）、macOS arm64（`0x15bc88`/`0x345c8`）与 Windows x64 2.0.60（RVA `0x1da1a0`/`0x141f10` → `0x1305b0`/`0x170070`）五端一致。v2 复核时仅开发构建有清理诊断表的 `Drop`，双配置均遗漏这两次调用。修复与复跑见 §231。
 
 5. **收官后的 `global_triage.tsv`（冻结分母 `13,263` / `527` 均不变）**：
    - `implemented = 556`（`426 F1 + 127 entry:no-loc + 2 entry:split-loc + 1 closure:recovered`）
@@ -6845,7 +6845,7 @@ python3 -O re/tools/check_status.py
 
 ### 229.3 Task G 与收官台账（`13,263` / `527` 分母不变）
 
-- **G1–G3**：[v3_task_g1_holdout.tsv](../fixtures/v3_task_g1_holdout.tsv)（留出 1,524 条，按已给出预测的起点计，单用 L5 判对 18/149（12.08%），单用 L4 判对 71/223（31.84%）。`0x5186c0` 的优先级修正见 §230）；[v3_task_g2_match_bench.tsv](../fixtures/v3_task_g2_match_bench.tsv)（`N=13,007` 单趟 `detail=True` 0% 漂移，`N_rec` Linux↔Win `92.2%` / Linux↔macOS `88.1%`，x86_64↔arm64 `off_J=0.566` / `imm_J=0.360`）；[v3_source_gaps.tsv](../fixtures/v3_source_gaps.tsv) / [v3_source_gap_audit.py](../tools/v3_source_gap_audit.py) 全量扫描 28 张台账，沿 5 正交轴跟踪 11 项（`5 open-src-fix` [`SG-01..SG-05`，含 `na_suppress_guard=true` 保护 `0x3b7dd0` 与 `0x438830`]、`0 open-ledger-fix`、`3 open-platform-limited`、`3 closed` 含 `SG-06` `0x43c3c0`），双向校验活体 `src/*.rs`。
+- **G1–G3**：[v3_task_g1_holdout.tsv](../fixtures/v3_task_g1_holdout.tsv)（留出 1,524 条，按已给出预测的起点计，单用 L5 判对 18/149（12.08%），单用 L4 判对 71/223（31.84%）。`0x5186c0` 的优先级修正见 §230）；[v3_task_g2_match_bench.tsv](../fixtures/v3_task_g2_match_bench.tsv)（`N=13,007` 单趟 `detail=True` 0% 漂移，`N_rec` Linux↔Win `92.2%` / Linux↔macOS `88.1%`，x86_64↔arm64 `off_J=0.566` / `imm_J=0.360`）；[v3_source_gaps.tsv](../fixtures/v3_source_gaps.tsv) / [v3_source_gap_audit.py](../tools/v3_source_gap_audit.py) 全量扫描 28 张台账，沿 5 正交轴跟踪 11 项。v3 交付时（`b3ac5997`）的快照为（`5 open-src-fix` [`SG-01..SG-05`，含 `na_suppress_guard=true` 保护 `0x3b7dd0` 与 `0x438830`]、`0 open-ledger-fix`、`3 open-platform-limited`、`3 closed` 含 `SG-06` `0x43c3c0`）。当前状态由脚本对照源码复核，保留每条触发记录。
 - **收官统计（`0` 级联变化、`0` 新增 `unknown`）**：`implemented = 556`、`real-missing = 2`（`0x4eb2c0`、`0x4b9490`）、`na:std-mono = 2,593`、`na:gdext-glue = 1,630`、`na:other = 8,361`、`unknown = 121`（`E_net 118 + E_clap 3`）；`L6-v2-*` 保留 `936` + `L6-v3-*` 共 **`1,666`**（`1,632` 新增 + `34` `L6-v3-a3-errata`）。
 
 ```bash
@@ -6887,7 +6887,7 @@ python3 -O re/tools/check_status.py
 
 | M6 发现 | Linux 2.0.60 入口 | 与 [v3 差异表](../fixtures/v3_source_gaps.tsv) 的关系 |
 |---|---|---|
-| `gap_001` | `0x525f60` 与分母外 `0x3b7dd0` | 同一 `SG-01` 后端释放链 |
+| `gap_001` | `0x525f60` 与分母外 `0x3b7dd0` | 同一 `SG-01` 后端释放链，已在 §231 复核修正 |
 | `gap_002` | `0x3b6e90 → 0x3a5660` | 从 A 组包装器追到已指认为 F1 的回调，本次补回发送失败时的 `unwrap` |
 | `gap_003` | `0x438830 → 0x4500c0` | 包含在 `SG-05` 服务端线程差异中。修正构造顺序没有解决绑定监听端口的先后问题 |
 
@@ -6920,4 +6920,33 @@ for s in v2_task_d12_calls v3_task_a_audit v3_task_b1_43c3c0 v3_task_g1_callgrap
 do
     "$P" -O "re/tools/$s.py" --check
 done
+```
+
+## 231. 后端释放时的断开与停服
+
+〔观测〕`SG-01` 与 Teamwork `gap_001` 指向同一份 `GraphwarBackend::drop`。在 Linux 2.0.60，最后一个强引用释放进入 `0x525f60`，初始化展开还可经 `0x3b7dd0` 清理内部值。前者在 13,263 个起点内，后者在分母外。两者都带有内联的游戏逻辑，归属仍按原来的析构入口登记。
+
+| 相对 `RcInner` 的条件 | `0x525f60` 内调用点 | `0x3b7dd0` 内调用点 | 动作 |
+|---|---|---|---|
+| `+0x1f8` 的客户端存在 | `0x525f86` | `0x3b7df6` | 经 `0x9ba958` 调 `0x516370` 断开 |
+| `+0x78` 的服务端标记不等于 4 | `0x525f99` | `0x3b7e09` | 调 `0x44f750` 停服 |
+| 两次判断结束 | `0x525f9e` | `0x3b7e0e` | 按 §228 所列顺序清理九个字段 |
+
+〔观测〕[五份发行库的静态核对](../fixtures/v3_gap_b6_backend_drop.tsv)覆盖 11 个入口，包括 Windows x64 的独立函数。若 `disconnect` 抛出异常，异常处理表指向字段清理，跳过普通路径中的 `stop`。手动退出会提前清空客户端和回放槽，直接复用 `stop_client()` 会改变停服时仍存活的对象。复原端两个构建都先借用两个槽完成操作，再让 Rust 按声明顺序释放字段。开发构建还移除诊断表项。九个偏移由编译期断言检查，布局依赖目标和工具链。
+
+〔观测〕[Linux 原机码样本](../fixtures/backend_drop_truth.jsonl)使用构造的所有权头和辅助字段，两个入口各十例。握手后以连接号 92 断开，发出一帧 `ConnectionRemoved`，原因为 `null`。已连通但尚未分配连接号时仅关闭套接字。运行中的服务端收到一条 `stop`。控制通道已关闭时发送失败，仍调用 `join`。手动清空两槽后再释放，没有第二次发送。两次额外负对照保留自动字段清理，只屏蔽显式调用，观察到套接字仍关闭、断开帧消失、线程分离。
+
+〔逐位〕[本机回环回归](../tests/server_lifetime_truth.rs)将直接释放与手动退出两种场景的断开帧完整字节分别对照上表两个入口，另查服务端收到的命令、连接状态及引用存活顺序。战役存档的缺模块测试只保留断开所需的连接模块，仍检验读取状态管理器失败的原异常边界。
+
+〔观测〕本次复核用 Linux x86_64 Rust 1.100.1 编译两套构建，再用本机 Rust 1.99.1、llvm-mingw 和 NDK r27c 交叉链接 Windows x64 及 Android ARM64 的 `player-build`。均通过九个字段的偏移断言，总大小依次为 608、616、608 字节。两份交叉产物均导出 `gdext_rust_init`。交叉构建环境见[构建说明](18-build.md) §4，在相应的 `cargo build` 命令上加 `-p gw2-rebuild --no-default-features --features player-build`。
+
+〔未知〕原机码探针替代了系统网络和线程调度，`join` 只验调用。借用冲突执行至 `0x9252f0` 的异常入口，展开顺序来自静态证据。构造的双槽输入不能说明实机初始化失败时同时持有两槽的频率。其余四份发行库未做动态对拍。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O re/tools/backend_drop_oracle.py --check
+"$P" -O re/tools/v3_gap_b6_backend_drop.py --check
+"$P" -O re/tools/v3_source_gap_audit.py --check
+cargo test --offline --test server_lifetime_truth backend_
+cargo test --offline --test campaign_control_truth five_original_panic_boundaries
 ```

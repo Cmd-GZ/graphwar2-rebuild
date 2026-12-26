@@ -88,18 +88,6 @@ FIELD_DROP_ORDER = (
     "subscriptions",
 )
 
-SRC_DECL_ORDER = (
-    "replay",
-    "server",
-    "function_text",
-    "room_name",
-    "lan_broadcaster",
-    "player_config",
-    "subscriptions",
-    "client",
-    "broker",
-)
-
 HEADER = [
     "record_id",
     "record_kind",
@@ -768,43 +756,23 @@ def verify_linux_positive_controls(linux_elf: Elf, linux_g: GenericElf64, ref: P
     require(0x525F60 in ghidra, "0x525f60 missing from frozen 13,263 Ghidra denominator")
 
 
-def verify_source_state() -> Dict[str, object]:
+def verify_source_state() -> None:
     """Read-only forensic check of current `src/graphwar_backend.rs`, client, and server."""
     backend_src = (ROOT / "src" / "graphwar_backend.rs").read_text(encoding="utf-8")
     client_src = (ROOT / "src" / "graphwar_game_client.rs").read_text(encoding="utf-8")
     server_src = (ROOT / "src" / "graphwar_game_server.rs").read_text(encoding="utf-8")
 
-    # Locate `impl Drop for GraphwarBackend`
-    m = re.search(
-        r"(#\[cfg\([^\]]+\)\]\s*)?impl\s+Drop\s+for\s+GraphwarBackend\s*\{(.*?)\n\}",
-        backend_src,
-        re.S,
-    )
-    require(m is not None, "src/graphwar_backend.rs: missing `impl Drop for GraphwarBackend`")
-    cfg_attr = (m.group(1) or "").strip()
-    drop_body = m.group(2)
-    gated_out_player = 'not(feature = "player-build")' in cfg_attr
-    has_disconnect = "disconnect(" in drop_body
-    has_stop = "stop(" in drop_body
-    has_diag_cleanup = "backend_diagnostics_table" in drop_body
-
-    # Verify struct field declaration order in `src/graphwar_backend.rs`
-    sm = re.search(r"#\[repr\(C\)\]\s*pub\s+struct\s+GraphwarBackend\s*\{(.*?)\n\}", backend_src, re.S)
-    require(sm is not None, "src/graphwar_backend.rs: missing `#[repr(C)] pub struct GraphwarBackend`")
+    from v3_source_gap_audit import rust_code, verify_backend_drop_source
+    verify_backend_drop_source(backend_src)
+    backend_src = rust_code(backend_src)
+    sm = re.search(r"pub\s+struct\s+GraphwarBackend\s*\{(.*?)\n\}", backend_src, re.S)
+    require(sm is not None, "src/graphwar_backend.rs: missing GraphwarBackend")
     fields = tuple(re.findall(r"pub\s+([a-z_]+)\s*:", sm.group(1)))
-    require(fields == SRC_DECL_ORDER, f"src/graphwar_backend.rs field order changed: {fields} != {SRC_DECL_ORDER}")
+    require(fields == FIELD_DROP_ORDER, f"src/graphwar_backend.rs drop order mismatch: {fields}")
 
     # Confirm no `impl Drop for GraphwarGameClient` or `impl Drop for GraphwarGameServer`
     require("impl Drop for GraphwarGameClient" not in client_src, "unexpected impl Drop for GraphwarGameClient")
     require("impl Drop for GraphwarGameServer" not in server_src, "unexpected impl Drop for GraphwarGameServer")
-
-    return {
-        "gated_out_player": gated_out_player,
-        "has_disconnect": has_disconnect,
-        "has_stop": has_stop,
-        "has_diag_cleanup": has_diag_cleanup,
-        "fields": fields,
-    }
 
 
 def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
@@ -826,16 +794,8 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
     and_a64 = GenericElf64(and_a64_path, "android_arm64")
     win_x64 = Pe64(win_x64_path, "windows_x64")
 
-    src_info = verify_source_state()
-    src_gap_summary = (
-        "GAP:src/graphwar_backend.rs:Drop omits client.disconnect()+server.stop();gated_out_in_player_build"
-        if (src_info["gated_out_player"] and not src_info["has_disconnect"] and not src_info["has_stop"])
-        else "FIXED_OR_PARTIAL:recheck_src_graphwar_backend_rs"
-    )
-    require(
-        src_info["gated_out_player"] and not src_info["has_disconnect"] and not src_info["has_stop"] and src_info["has_diag_cleanup"],
-        f"unexpected src/graphwar_backend.rs Drop state: {src_info}",
-    )
+    verify_source_state()
+    src_parity = "MATCH:backend_drop_disconnect_then_stop_in_both_builds"
 
     rows: List[Dict[str, str]] = []
     fld_order_str = ",".join(FIELD_DROP_ORDER)
@@ -882,7 +842,7 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
         "disconnect_va": "0x516370(GOT:0x9ba958)", "stop_va": "0x44f750(direct)",
         "order_or_callees": f"disconnect_before_stop;fields={fld_order_str}",
         "unwind_lp_summary": f"try[0x{cs_s:x}..0x{cs_e:x})->LP=0x{lp:x}(9fields+UnwindResume:0x94b340);act1->0x3b7fd9,0x3b80a3(panic_in_cleanup:0x9254ab)",
-        "src_parity": src_gap_summary, "evidence_grade": "观测",
+        "src_parity": src_parity, "evidence_grade": "观测",
         "evidence_detail": "Off-denom(not in Ghidra 13263); 1 direct caller 0x3a2d64 in GraphwarRootNode::init(0x3a22f0); rustc 1.96 ac68faa20; inlines GraphwarBackend::drop",
     })
 
@@ -921,7 +881,7 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
         "disconnect_va": "0x516370(GOT:0x9ba958)", "stop_va": "0x44f750(direct)",
         "order_or_callees": f"disconnect_before_stop;fields={fld_order_str};rc_dealloc=0x278",
         "unwind_lp_summary": f"try[0x{cs_s2:x}..0x{cs_e2:x})->LP=0x{lp2:x}(9fields+RcWeakDrop:0x521200+UnwindResume:0x94b340);act1->0x5261b3,0x5262ca(panic_in_cleanup:0x9254ab)",
-        "src_parity": src_gap_summary, "evidence_grade": "观测",
+        "src_parity": src_parity, "evidence_grade": "观测",
         "evidence_detail": "In Ghidra 13263; GOT 0x9ba7a0 (102 call/jmp sites); loads rbx=[rdi], inlines Option niche checks before 0x521700/0x5215a0/0x521930/0x521b50, frees 0x278B RcInner",
     })
 
@@ -973,7 +933,7 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
             "disconnect_va": "0x8fc40(direct)", "stop_va": "0x32400(direct)",
             "order_or_callees": f"disconnect_before_stop;fields={fld_order_str}" + (";rc_dealloc=0x278" if role == "rc_drop_slow" else ""),
             "unwind_lp_summary": f"try[0x{cs_s:x}..0x{cs_e:x})->LP=0x{lp:x}(9fields+UnwindResume);act1->{','.join(hex(x) for x in dp_lps)}(panic_in_cleanup:0x5b1cad)",
-            "src_parity": src_gap_summary, "evidence_grade": "观测", "evidence_detail": detail,
+            "src_parity": src_parity, "evidence_grade": "观测", "evidence_detail": detail,
         })
 
     # ------------------------------------------------------------------
@@ -1024,7 +984,7 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
             "disconnect_va": "0xb8824(direct)", "stop_va": "0x14a644(direct)",
             "order_or_callees": f"disconnect_before_stop;fields={fld_order_str}" + (";rc_dealloc=0x278" if role == "rc_drop_slow" else ""),
             "unwind_lp_summary": f"try[0x{cs_s:x}..0x{cs_e:x})->LP=0x{lp:x}(9fields+UnwindResume);act1->{','.join(hex(x) for x in dp_lps)}(panic_in_cleanup:0x4e2b40)",
-            "src_parity": src_gap_summary, "evidence_grade": "观测", "evidence_detail": detail,
+            "src_parity": src_parity, "evidence_grade": "观测", "evidence_detail": detail,
         })
 
     # ------------------------------------------------------------------
@@ -1074,7 +1034,7 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
             "disconnect_va": "0x4087fc(direct)", "stop_va": "0x482e74(direct)",
             "order_or_callees": f"disconnect_before_stop;fields={fld_order_str}" + (";rc_dealloc=0x278" if role == "rc_drop_slow" else ""),
             "unwind_lp_summary": f"try[0x{cs_s:x}..0x{cs_e:x})->LP=0x{lp:x}(9fields+UnwindResume:0x840bf4);act1->{','.join(hex(x) for x in dp_lps)}(panic_in_cleanup:0x836dfc)",
-            "src_parity": src_gap_summary, "evidence_grade": "观测", "evidence_detail": detail,
+            "src_parity": src_parity, "evidence_grade": "观测", "evidence_detail": detail,
         })
 
     # ------------------------------------------------------------------
@@ -1098,7 +1058,7 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
         "disconnect_va": "0x1801305b0(direct)", "stop_va": "0x180170070(tail_jmp)",
         "order_or_callees": "disconnect_before_stop;no_field_drops(pure_Drop_impl)",
         "unwind_lp_summary": "none(flags=0x0;tail-calls stop after disconnect;parent drop_in_place owns field-drop LSDA)",
-        "src_parity": src_gap_summary, "evidence_grade": "观测",
+        "src_parity": src_parity, "evidence_grade": "观测",
         "evidence_detail": "EXPLICIT COFF sym <GraphwarBackend as core::ops::drop::Drop>::drop::heb0599fa0ede6161 (17 insns); proves exact 2-branch source body; Win struct=616B(+8B UdpSocket)",
     })
 
@@ -1146,7 +1106,7 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
             "disconnect_va": "0x1801305b0(direct)", "stop_va": "0x180170070(direct)",
             "order_or_callees": f"disconnect_before_stop;fields={fld_order_str}" + (";rc_dealloc=0x280" if role == "rc_drop_slow" else ""),
             "unwind_lp_summary": f"try[0x{cs_s:x}..0x{cs_e:x})->LP=0x{lp:x}(9fields+UnwindResume);act1->{','.join(hex(x) for x in dp_lps)}(panic_in_cleanup)",
-            "src_parity": src_gap_summary, "evidence_grade": "观测", "evidence_detail": detail,
+            "src_parity": src_parity, "evidence_grade": "观测", "evidence_detail": detail,
         })
 
     # ------------------------------------------------------------------
@@ -1157,55 +1117,55 @@ def audit_all_binaries(ref: Path) -> List[Dict[str, str]]:
          "unix:rc+0xf8/struct+0xe0;win:rc+0xf8/struct+0xe0", "cap!=0->dealloc(align=1)",
          "3b7dd0:inline_dealloc(0x528070);525f60:inline_dealloc(0x528070);unwind:inline@0x3b7ff9",
          "dropped_in_LP_0x3b7ff6_if_Drop_panics",
-         "src_decl_idx=3(orig_idx=1;#[repr(C)]_layout_pin)",
+         "src_decl_idx=1(orig_idx=1)",
          "String(24B: cap+0,ptr+8,len+16); verified by Win function_text_update(0x18012ebc0) writing struct+0xe0"),
         ("B6-FLD-02", "2:room_name", "inline@0x3b7e2c", "0x3b7e4a", "30", "inline@0x525fbc",
          "unix:rc+0x110/struct+0xf8;win:rc+0x110/struct+0xf8", "cap!=0->dealloc(align=1)",
          "3b7dd0:inline_dealloc(0x528070);525f60:inline_dealloc(0x528070);unwind:inline@0x3b8017",
          "dropped_in_LP_0x3b7ff6_if_Drop_panics",
-         "src_decl_idx=4(orig_idx=2;#[repr(C)]_layout_pin)",
+         "src_decl_idx=2(orig_idx=2)",
          "String(24B: cap+0,ptr+8,len+16); verified by Win set_game_name(0x18012e6b0) writing struct+0xf8"),
         ("B6-FLD-03", "3:server", "0x3b76c0", "0x3b784e", "398", "0x521700",
          "unix:rc+0x78/struct+0x60;win:rc+0x78/struct+0x60", "linux/and/win:dword==4;macos:dword==-2",
          "3b7dd0:0x3b76c0(Option<Server>);525f60:inline_cmp4+0x521700(Server);unwind:0x3b8039->0x3b76c0",
          "try[0x3b7e4a..0x3b7e52)->LP=0x3b7ff1->0x3b803e(drops_client..subs)",
-         "src_decl_idx=2(orig_idx=3;#[repr(C)]_layout_pin)",
+         "src_decl_idx=3(orig_idx=3)",
          "Option<GraphwarGameServer>(128B); drops JoinHandle+channels+2Arcs+String; NO stop() call inside drop glue"),
         ("B6-FLD-04", "4:client", "0x3b7550", "0x3b76b7", "359", "0x5215a0",
          "unix:rc+0x1f8/struct+0x1e0;win:rc+0x200/struct+0x1e8", "all_5:qword==0(NonNull_Rc_niche)",
          "3b7dd0:0x3b7550(Option<Client>);525f60:inline_cmp0+0x5215a0(Client);unwind:0x3b8041->0x3b7550",
          "try[0x3b7e52..0x3b7e5a)->LP=0x3b7fec->0x3b8046(drops_replay..subs)",
-         "src_decl_idx=8(orig_idx=4;#[repr(C)]_layout_pin)",
+         "src_decl_idx=4(orig_idx=4)",
          "Option<GraphwarGameClient>(72B); drops 2 EventQueue Rcs+event_handlers RawTable+modules Rc; NO disconnect() inside drop glue"),
         ("B6-FLD-05", "5:replay", "0x3b7920", "0x3b7a76", "342", "0x521930",
          "unix:rc+0x18/struct+0x00;win:rc+0x18/struct+0x00", "all_5:dword==2(bool_niche)",
          "3b7dd0:0x3b7920(Option<Replay>);525f60:inline_cmp2+0x521930(Replay);unwind:0x3b8049->0x3b7920",
          "try[0x3b7e5a..0x3b7e62)->LP=0x3b7fe7->0x3b804e(drops_lan..subs)",
-         "src_decl_idx=1(orig_idx=5;#[repr(C)]_layout_pin)",
+         "src_decl_idx=5(orig_idx=5)",
          "Option<GraphwarReplayPlayer>(96B); drops Vec<EventInfo>(stride 0x50,elem 0x3c9950)+2 Vec<u32>"),
         ("B6-FLD-06", "6:lan_broadcaster", "0x3b7ac0", "0x3b7c17", "343", "0x521b50",
          "unix:rc+0x128/struct+0x110;win:rc+0x128/struct+0x110", "linux/and/win:qword==0x8000000000000001;macos:qword==-2",
          "3b7dd0:0x3b7ac0(Option<Lan>);525f60:inline_niche+0x521b50(Lan);unwind:0x3b8055->0x3b7ac0",
          "no_unwind_try(no_panic_paths_in_Lan_drop_on_x64)",
-         "src_decl_idx=5(orig_idx=6;#[repr(C)]_layout_pin)",
+         "src_decl_idx=6(orig_idx=6)",
          "Option<GraphwarLanBroadcasterV6>(192B Unix/200B Win); closes UdpSocket fd(+0xb8!=-1)+drops RawTable+Option<String>"),
         ("B6-FLD-07", "7:broker", "inline@0x3b7e6e", "0x3b7f73", "261", "inline@0x526024",
          "unix:rc+0x240/struct+0x228;win:rc+0x248/struct+0x230", "all_5:qword==0(Arc_NonNull_niche)",
          "3b7dd0:inline_Arc(0x43d4f0)+inline_RawTable(stride=0x68);unwind_arc:0x3b7fc5->0x4856a0;unwind_full:0x3b8061->0x3b80b0(525f60:0x520b40)",
          "try[0x3b7e8b..0x3b7e91)->LP=0x3b7fc5(calls_RawTable_drop_0x4856a0_then_Rc_fields);act1@0x3b7fcf->0x3b7fd9",
-         "src_decl_idx=9(orig_idx=7;#[repr(C)]_layout_pin)",
+         "src_decl_idx=7(orig_idx=7)",
          "Option<GraphwarServerBrokerHandler>(56B); drops Arc<Mutex<Option<Client>>>(0x43d4f0)+HashMap<SocketAddr,GameInfo>(stride 0x68)"),
         ("B6-FLD-08", "8:player_config", "0x525bd0", "0x525cad", "221", "0x525bd0",
          "unix:rc+0x1e8/struct+0x1d0;win:rc+0x1f0/struct+0x1d8", "non_option_Rc(dec_strong_to_0)",
          "3b7dd0:GOT_0x9ba7b0->0x525bd0;525f60:GOT_0x9ba7b0->0x525bd0;unwind:0x3b8079->0x525bd0",
          "try[0x3b7f7f..0x3b7f8c)->LP=0x3b7fdf->0x3b807f(drops_subscriptions)",
-         "src_decl_idx=6(orig_idx=8;#[repr(C)]_layout_pin)",
+         "src_decl_idx=8(orig_idx=8)",
          "Rc<RefCell<GraphwarPlayerConfig>>(8B); drops 7 Strings inside RcInner<RefCell<GraphwarPlayerConfig>>"),
         ("B6-FLD-09", "9:subscriptions", "0x526870", "0x5268c1", "81", "0x526870",
          "unix:rc+0x1f0/struct+0x1d8;win:rc+0x1f8/struct+0x1e0", "non_option_Rc(dec_strong_to_0)",
          "3b7dd0:tail_jmp_GOT_0x9baba0->0x526870;525f60:call_GOT_0x9baba0->0x526870;unwind:0x3b8095->0x526870",
          "last_field(tail_jmp_in_3b7dd0;in_525f60_try[0x526156..0x526163)->LP=0x5261b9->RcWeakDrop_0x521200)",
-         "src_decl_idx=7(orig_idx=9;#[repr(C)]_layout_pin)",
+         "src_decl_idx=9(orig_idx=9)",
          "Rc<RefCell<HashMap<u32,(String,Box<dyn FnMut(&GraphwarEvent)>)>>>(8B); calls 0x485d20+frees 0x48B RcInner"),
     ]
     # Verify exact Linux FDE sizes of non-inline field callees

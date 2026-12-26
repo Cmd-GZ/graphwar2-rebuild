@@ -57,30 +57,43 @@ type Subscription = (String, Box<dyn FnMut(&GraphwarEvent)>);
 type Subscriptions = Rc<RefCell<HashMap<u32, Subscription>>>;
 
 /// Top-level session backend owning optional replay player, local server, game client, LAN broadcaster, and broker handler slots.
-#[repr(C)]
 pub struct GraphwarBackend {
-    /// Active replay player (`Some` during replay playback).
-    pub replay: Option<crate::graphwar_replay_player::GraphwarReplayPlayer>,
-    /// Embedded local match server.
-    pub server: Option<GraphwarGameServer>,
     /// Latest unsubmitted function input string mirrored from the UI.
     pub function_text: String,
     /// Current hosted room name.
     pub room_name: String,
+    /// Embedded local match server.
+    pub server: Option<GraphwarGameServer>,
+    /// Active game client (local, remote, or replay).
+    pub client: Option<GraphwarGameClient>,
+    /// Active replay player (`Some` during replay playback).
+    pub replay: Option<crate::graphwar_replay_player::GraphwarReplayPlayer>,
     /// Inline IPv6 UDP multicast LAN room broadcaster and scanner.
     pub lan_broadcaster: Option<GraphwarLanBroadcasterV6>,
+    /// Inline TCP directory broker handler for global room listings.
+    pub broker: Option<GraphwarServerBrokerHandler>,
     /// Shared player configuration passed into newly created game clients.
     pub player_config: Rc<RefCell<GraphwarPlayerConfig>>,
     /// Persistent UI event subscriptions re-attached whenever a new client is installed.
     pub subscriptions: Subscriptions,
-    /// Active game client (local, remote, or replay).
-    pub client: Option<GraphwarGameClient>,
-    /// Inline TCP directory broker handler for global room listings.
-    pub broker: Option<GraphwarServerBrokerHandler>,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<GraphwarBackend>() == if cfg!(windows) { 616 } else { 608 });
+const _: () = {
+    use std::mem::{offset_of, size_of};
+
+    let extra = if cfg!(windows) { 8 } else { 0 };
+    assert!(size_of::<GraphwarBackend>() == 608 + extra);
+    assert!(offset_of!(GraphwarBackend, replay) == 0);
+    assert!(offset_of!(GraphwarBackend, server) == 0x60);
+    assert!(offset_of!(GraphwarBackend, function_text) == 0xe0);
+    assert!(offset_of!(GraphwarBackend, room_name) == 0xf8);
+    assert!(offset_of!(GraphwarBackend, lan_broadcaster) == 0x110);
+    assert!(offset_of!(GraphwarBackend, player_config) == 0x1d0 + extra);
+    assert!(offset_of!(GraphwarBackend, subscriptions) == 0x1d8 + extra);
+    assert!(offset_of!(GraphwarBackend, client) == 0x1e0 + extra);
+    assert!(offset_of!(GraphwarBackend, broker) == 0x228 + extra);
+};
 
 /// Placeholder `[::1]:0` address passed when constructing an offline replay client.
 pub const REPLAY_CLIENT_ADDR: ([u8; 16], u16) =
@@ -768,12 +781,18 @@ fn backend_diagnostics_table() -> &'static std::sync::Mutex<HashMap<usize, Backe
     TABLE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
-#[cfg(not(feature = "player-build"))]
 impl Drop for GraphwarBackend {
     fn drop(&mut self) {
-        let key = self.diagnostics_key();
+        if let Some(client) = &self.client {
+            client.disconnect();
+        }
+        if let Some(server) = self.server.as_mut() {
+            server.stop();
+        }
+
+        #[cfg(not(feature = "player-build"))]
         if let Ok(mut table) = backend_diagnostics_table().lock() {
-            table.remove(&key);
+            table.remove(&self.diagnostics_key());
         }
     }
 }

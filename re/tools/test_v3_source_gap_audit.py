@@ -122,6 +122,7 @@ class TestV3SourceGapAudit(unittest.TestCase):
         # Verify both NA-suppressed-risk items are explicitly guarded and SG-09 keeps 推断
         by_id = {r["gap_id"]: r for r in rows}
         self.assertEqual(by_id["SG-01"]["na_suppress_guard"], "true")
+        self.assertEqual(by_id["SG-01"]["status"], "closed-after-v3")
         self.assertEqual(by_id["SG-05"]["na_suppress_guard"], "true")
         self.assertEqual(by_id["SG-09"]["evidence_grade"], "推断")
 
@@ -432,10 +433,31 @@ class TestV3SourceGapAudit(unittest.TestCase):
                 sga.validate_registry(fx, reg, REPO_ROOT, check_live_src=False)
             self.assertIn("initialize_turns", str(ctx.exception))
 
-    def test_simulated_src_fix_triggers_open_gap_alert(self) -> None:
-        # Prove fixing any of SG-01..SG-05 in a sandboxed repo copy immediately alerts to sync v3_source_gaps.tsv
+    def test_backend_drop_partial_fixes_fail(self) -> None:
+        txt = (REPO_ROOT / "src" / "graphwar_backend.rs").read_text(encoding="utf-8")
+        before, marker, body = txt.partition("impl Drop for GraphwarBackend")
+        self.assertTrue(marker)
+        for original, replacement in (
+            ("client.disconnect();", ""),
+            ("server.stop();", "// server.stop();"),
+            ("client.disconnect();", "self.stop_client();"),
+            ("client.disconnect();", "/* client.disconnect(); */"),
+            ("server.stop();", "server.stop(); server.stop();"),
+            ("server.stop();", "server.stop(); self.client = None;"),
+            ('feature = "player-build"', 'feature = "other"'),
+            ("table.remove(&self.diagnostics_key());", ""),
+            ("if let Some(server)", '#[cfg(not(feature = "player-build"))] if let Some(server)'),
+            ('#[cfg(not(feature = "player-build"))]', ""),
+        ):
+            with self.subTest(replacement=replacement):
+                self.assertIn(original, body)
+                with self.assertRaises(sga.GapAuditError):
+                    sga.verify_backend_drop_source(before + marker + body.replace(original, replacement, 1))
+
+    def test_live_source_drift_triggers_registry_alert(self) -> None:
+        # Mutate the closed SG-01 or fix any of SG-02..SG-05 in a sandboxed copy.
         fix_cases = [
-            ("SG-01", "src/graphwar_backend.rs", '#[cfg(not(feature = "player-build"))]\nimpl Drop for GraphwarBackend', "impl Drop for GraphwarBackend"),
+            ("SG-01", "src/graphwar_backend.rs", "impl Drop for GraphwarBackend", '#[cfg(not(feature = "player-build"))]\nimpl Drop for GraphwarBackend'),
             ("SG-02", "src/effect_drawer.rs", "pub struct EffectDrawer", "impl EffectDrawer { pub fn clear_state(&mut self) {} }\npub struct EffectDrawer"),
             ("SG-03", "src/backtracer.rs", "pub struct Backtracer;", "pub extern \"C\" fn signal_handler(_s: i32) {}\npub struct Backtracer;"),
             ("SG-04", "src/graphwar_root_node.rs", "install_panic_log_hook(", "send_pending_report();\ninstall_panic_log_hook("),

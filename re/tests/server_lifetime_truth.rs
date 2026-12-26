@@ -457,3 +457,126 @@ fn backend_queues_the_level_once_the_player_arrives_after_removal() {
     assert_eq!(rx.try_recv().unwrap().0, "level_1");
     assert!(rx.try_recv().is_err());
 }
+
+fn drop_cases(case: &str) -> impl Iterator<Item = Value> + '_ {
+    include_str!("../fixtures/backend_drop_truth.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(move |row| row["case"] == case)
+}
+
+#[test]
+fn backend_final_owner_disconnects_before_join_without_early_field_release() {
+    use gw2_rebuild::graphwar_client_connection_handler::ConnectionState;
+    use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
+    use std::{cell::RefCell, io::Read, rc::Rc};
+
+    for manual in [false, true] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+
+        let client = GraphwarGameClient::new(None, None);
+        let state = {
+            let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+            let mut h = handler.borrow_mut();
+            h.connection_id = Some(92);
+            *h.stream.lock().unwrap() = Some(GraphwarStreamBuffer::new(stream));
+            *h.state.lock().unwrap() = ConnectionState::Connected;
+            Arc::clone(&h.state)
+        };
+
+        let (tx, rx) = mpsc::channel();
+        let mut server = Server::new(None, false);
+        server.start_on(move |channels| {
+            let RxTxData(command) = channels
+                .inbound
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            // Joining before disconnecting leaves the state connected here.
+            // Clearing the client too early drops the handler's Arc.
+            let connection = *state.lock().unwrap();
+            tx.send((command, connection, Arc::strong_count(&state)))
+                .unwrap();
+        });
+
+        let backend = Rc::new(RefCell::new(GraphwarBackend::default()));
+        backend.borrow_mut().server = Some(server);
+        backend.borrow_mut().client = Some(client);
+        let last = backend.clone();
+        drop(backend);
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty));
+        if manual {
+            let mut host = last.borrow_mut();
+            host.stop_client();
+            host.stop_server();
+        }
+        drop(last);
+
+        let (command, state, refs) = rx.try_recv().unwrap();
+        assert_eq!(state, ConnectionState::Disconnected);
+        assert_eq!(refs, if manual { 1 } else { 2 });
+        let mut wire = Vec::new();
+        peer.read_to_end(&mut wire).unwrap();
+        let wire = wire.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let cases: Vec<_> = drop_cases(if manual { "manual" } else { "both" }).collect();
+        assert_eq!(cases.len(), 2);
+        for row in cases {
+            assert_eq!(row["received"], json!([command]));
+            assert_eq!(row["wire"], wire);
+        }
+    }
+}
+
+#[test]
+fn backend_drop_handles_either_slot_alone() {
+    use gw2_rebuild::graphwar_client_connection_handler::ConnectionState;
+
+    let client = GraphwarGameClient::new(None, None);
+    let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+    *handler.borrow().state.lock().unwrap() = ConnectionState::Failed;
+    let mut backend = GraphwarBackend::default();
+    backend.client = Some(client);
+    drop(backend);
+    assert_eq!(
+        handler.borrow().get_connection_state(),
+        ConnectionState::Disconnected
+    );
+
+    let (tx, rx) = mpsc::channel();
+    let mut server = Server::new(None, false);
+    server.start_on(move |channels| {
+        tx.send(channels.inbound.recv_timeout(Duration::from_secs(5)))
+            .unwrap();
+    });
+    let mut backend = GraphwarBackend::default();
+    backend.server = Some(server);
+    drop(backend);
+    assert_eq!(rx.try_recv().unwrap().unwrap().0, "stop");
+}
+
+#[test]
+fn backend_drop_unwinds_without_sending_stop_on_client_borrow_failure() {
+    let client = GraphwarGameClient::new(None, None);
+    let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+    let (tx, rx) = mpsc::channel();
+    let mut server = Server::new(None, false);
+    server.start_on(move |channels| {
+        let result = channels.inbound.recv_timeout(Duration::from_secs(5));
+        tx.send(result).unwrap();
+    });
+    let mut backend = GraphwarBackend::default();
+    backend.client = Some(client);
+    backend.server = Some(server);
+    let _guard = handler.borrow();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(backend)))
+        .expect_err("the failed disconnect must propagate");
+    let message = panic.downcast_ref::<String>().expect("borrow panic message");
+    assert!(message.contains("already mutably borrowed"), "{message}");
+    // The landing pad drops both fields. Only normal shutdown sends "stop".
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+}
