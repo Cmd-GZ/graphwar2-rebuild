@@ -1,0 +1,130 @@
+{
+  "baseline_verdict": "544525a49770bb2429a475b79231225e1b99636ff3545f5a151d9f81575a3093",
+  "batches": {
+    "control": 1010,
+    "forced": 1054,
+    "survivor": 1054,
+    "weighted": 1032
+  },
+  "blind": {
+    "branch_turns": 17386,
+    "branches": 2758,
+    "openings": 287,
+    "turns": 1089
+  },
+  "controls": {
+    "bag_pool_changes": 0,
+    "changed_either": 87,
+    "changed_forced": 83,
+    "changed_survivor": 87,
+    "drop_revert_to_baseline": 22,
+    "f64_pool_changes": 0,
+    "has_previous": 802,
+    "isolated_prefixes": 87,
+    "isolated_shots": 1823,
+    "isolated_turns": 1741,
+    "physical_cut": 1089,
+    "poison_suffix": 1089,
+    "poisoned_past_empty": 802,
+    "prior_impacts": 916,
+    "replaced_suffix": 1089,
+    "weighted_revert_to_baseline": 22
+  },
+  "forecast_digest": "6df51a8c2a9e5f6f49c9a2e9e6c72a169e72c9fc1d93663cc27b05d47e672077",
+  "games": {
+    "control": 249,
+    "forced": 257,
+    "survivor": 257,
+    "weighted": 257
+  },
+  "paired": {
+    "forced": {
+      "changed_origins": 25,
+      "changed_outputs": 22,
+      "gained": 22,
+      "gained_games": 0,
+      "games_with_gains": 4,
+      "lost": 0,
+      "lost_games": 0,
+      "max_gains": 9
+    },
+    "survivor": {
+      "changed_origins": 25,
+      "changed_outputs": 22,
+      "gained": 22,
+      "gained_games": 0,
+      "games_with_gains": 4,
+      "lost": 0,
+      "lost_games": 0,
+      "max_gains": 9
+    }
+  },
+  "paired_verdict": "d33c8ddeb7ba53c707a9b0024f95a9f8da113641e37fdc246fcee4332e4a1b51",
+  "sample": {
+    "batches": 1080,
+    "branch_rows": 17368,
+    "earlier_execution_tick": 802,
+    "empty": 8,
+    "files": 401,
+    "games": 282,
+    "incomplete": 1,
+    "shots": 1290
+  },
+  "timing": {
+    "earlier_tick": 284,
+    "later_tick": 1,
+    "later_with_earlier_copy": 1,
+    "same_tick": 1005
+  },
+  "transition": {
+    "1->0": {
+      "batches": 2,
+      "control": 2,
+      "forced": 2,
+      "survivor": 2,
+      "weighted": 2
+    },
+    "1->1": {
+      "batches": 887,
+      "control": 886,
+      "forced": 886,
+      "survivor": 886,
+      "weighted": 886
+    },
+    "2->1": {
+      "batches": 63,
+      "control": 34,
+      "forced": 63,
+      "survivor": 63,
+      "weighted": 49
+    },
+    "2->2": {
+      "batches": 109,
+      "control": 80,
+      "forced": 89,
+      "survivor": 89,
+      "weighted": 89
+    },
+    "4->1": {
+      "batches": 8,
+      "control": 1,
+      "forced": 8,
+      "survivor": 8,
+      "weighted": 0
+    },
+    "4->4": {
+      "batches": 9,
+      "control": 7,
+      "forced": 6,
+      "survivor": 6,
+      "weighted": 6
+    },
+    "8->8": {
+      "batches": 2,
+      "control": 0,
+      "forced": 0,
+      "survivor": 0,
+      "weighted": 0
+    }
+  }
+}

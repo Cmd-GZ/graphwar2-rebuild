@@ -1,9 +1,12 @@
 //! Anonymous stdin protocol for tools/prefire_corpus.py. Run prediction and
 //! grading in separate processes so predictions can be frozen before scoring.
+//! An open starts the control/weighted pair. A trial starts one fixed opening
+//! assignment and returns the same profile, followed by one wire list per turn.
 use gw2_rebuild::_scaffold::recording::{placement_preimages, recording_views};
 use gw2_rebuild::_scaffold::replaydiff::{
     compare_batch, Batch, Inputs, Msg, Policy, Predictor, Replay, ReplayInput, ShotInput,
 };
+use gw2_rebuild::graphwar_event::GraphwarEvent;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +16,7 @@ use std::io::{self, BufRead, Write};
 #[serde(rename_all = "lowercase")]
 enum Input {
     Open(Vec<String>),
+    Trial((Vec<String>, u64)),
     Turn(Turn),
 }
 
@@ -114,12 +118,37 @@ impl Model {
 
 struct Game {
     teams: BTreeMap<i64, String>,
-    models: [Model; 2],
+    primary: Model,
+    weighted: Option<Model>,
 }
 
-fn opening(wires: &[String]) -> Result<(Game, Value), String> {
+type Objects = BTreeMap<String, BTreeMap<String, Value>>;
+
+fn validate_trial_wire(wire: &str) -> Result<(), String> {
+    // The wire parser accepts trailing data and the event types ignore extra
+    // fields. Require exactly the projected scalar fields before scanning.
+    let raw: Objects = serde_json::from_str(wire).map_err(|e| e.to_string())?;
+    let event: GraphwarEvent = serde_json::from_str(wire).map_err(|e| e.to_string())?;
+    let schema = serde_json::to_value(event).map_err(|e| e.to_string())?;
+    for (kind, fields) in raw {
+        let expected = schema[&kind].as_object().ok_or("invalid setup event")?;
+        if fields.len() != expected.len()
+            || fields
+                .iter()
+                .any(|(k, v)| !expected.contains_key(k) || v.is_array() || v.is_object())
+        {
+            return Err(format!("invalid setup fields for {kind}"));
+        }
+    }
+    Ok(())
+}
+
+fn opening(wires: &[String], mut trial: Option<u64>) -> Result<(Game, Value), String> {
     let mut setup = Replay::default();
     for wire in wires {
+        if trial.is_some() {
+            validate_trial_wire(wire)?;
+        }
         let m = Msg::parse_wire(wire).map_err(|e| e.to_string())?;
         match m.kind.as_str() {
             "SoldierInfo" | "SkinGraphicsInfo" | "EntityRemoved" | "FunctionModeInfo"
@@ -131,25 +160,38 @@ fn opening(wires: &[String]) -> Result<(Game, Value), String> {
     }
     let mut inputs = Inputs::scan(&setup, setup.msgs.len());
     let mut profile = vec![];
-    let mut positions = [BTreeMap::new(), BTreeMap::new()];
+    let mut primary = BTreeMap::new();
+    let mut weighted = trial.is_none().then(BTreeMap::new);
     for (&id, &(x, y)) in &inputs.pos {
         let mut axes = vec![];
-        let mut xy = [[0.; 2]; 2];
+        let mut xy = [0.; 2];
+        let mut weighted_xy = [0.; 2];
         for (axis, v) in [x, y].into_iter().enumerate() {
             let weights = placement_preimages(v, axis == 1);
             let selected = choose(v, &weights)?;
-            for j in 0..2 {
-                xy[j][axis] = selected[j];
-            }
+            xy[axis] = if let Some(n) = &mut trial {
+                // Sorted ID, x then y, least significant digit first. choose()
+                // already rejected empty axes. Never form the Cartesian product.
+                let radix = weights.len() as u64;
+                let digit = (*n % radix) as usize;
+                *n /= radix;
+                weights[digit].0
+            } else {
+                selected[0]
+            };
+            weighted_xy[axis] = selected[1];
             let candidates: Vec<_> = weights.iter().map(|&(a, n)| (a.to_bits(), n)).collect();
             axes.push((v.to_bits(), candidates, selected.map(f64::to_bits)));
         }
-        for (map, [x, y]) in positions.iter_mut().zip(xy) {
-            map.insert(id, (x, y));
+        primary.insert(id, (xy[0], xy[1]));
+        if let Some(map) = &mut weighted {
+            map.insert(id, (weighted_xy[0], weighted_xy[1]));
         }
         profile.push((id, axes));
     }
-    let [control, weighted] = positions;
+    if trial.is_some_and(|n| n != 0) {
+        return Err("assignment outside opening profile".into());
+    }
     let mut model = |pos| -> Result<Model, String> {
         inputs.pos = pos;
         let predictor = Predictor::from_setup(&inputs, Policy::default(), 0)?;
@@ -158,32 +200,38 @@ fn opening(wires: &[String]) -> Result<(Game, Value), String> {
             positions: std::mem::take(&mut inputs.pos),
         })
     };
-    let models = [model(control)?, model(weighted)?];
+    let primary = model(primary)?;
+    let weighted = weighted.map(model).transpose()?;
     Ok((
         Game {
             teams: inputs.team,
-            models,
+            primary,
+            weighted,
         },
         json!(profile),
     ))
 }
 
 fn predict(state: &mut Option<Game>, line: &str) -> Result<Value, String> {
-    match serde_json::from_str(line).map_err(|e| e.to_string())? {
-        Input::Open(wires) => {
-            let (game, profile) = opening(&wires)?;
-            *state = Some(game);
-            Ok(profile)
-        }
+    let (wires, trial) = match serde_json::from_str(line).map_err(|e| e.to_string())? {
+        Input::Open(wires) => (wires, None),
+        Input::Trial((wires, n)) => (wires, Some(n)),
         Input::Turn(turn) => {
             let game = state.as_mut().ok_or("missing setup")?;
-            let [control, weighted] = &mut game.models;
-            Ok(json!([
-                control.predict(&turn, &game.teams)?,
-                weighted.predict(&turn, &game.teams)?
-            ]))
+            if game.weighted.is_none() {
+                // Serde also accepts positional arrays for named structs.
+                serde_json::from_str::<Objects>(line).map_err(|e| e.to_string())?;
+            }
+            let first = game.primary.predict(&turn, &game.teams)?;
+            return match &mut game.weighted {
+                Some(model) => Ok(json!([first, model.predict(&turn, &game.teams)?])),
+                None => Ok(json!(first)),
+            };
         }
-    }
+    };
+    let (game, profile) = opening(&wires, trial)?;
+    *state = Some(game);
+    Ok(profile)
 }
 
 fn grade(line: &str) -> Result<Value, String> {
@@ -232,6 +280,94 @@ fn main() -> Result<(), String> {
 mod tests {
     use super::*;
 
+    const POS: &str = r#"{"PosInfo":{"entity_id":101,"pos_x":-23.72311439353351,"pos_y":0.0324569185983119,"radius":0.5}}"#;
+    const TEAM: &str = r#"{"TeamInfo":{"entity_id":101,"team":"Team1"}}"#;
+    const EMPTY: &str = r#"{"turn":{"removed":[],"shots":[]}}"#;
+
+    #[test]
+    fn trial_uses_every_position_in_sorted_profile_order() {
+        let setup = [POS.replace("101", "202"), POS.to_owned()];
+        let choices = [-23.72311439353351, -23.723114393533514];
+        for n in 0..4 {
+            let (game, _) = opening(&setup, Some(n)).unwrap();
+            assert!(game.weighted.is_none());
+            assert_eq!(game.primary.positions[&101].0, choices[(n % 2) as usize]);
+            assert_eq!(game.primary.positions[&202].0, choices[(n / 2) as usize]);
+        }
+        for n in [4, u64::MAX] {
+            assert!(matches!(opening(&setup, Some(n)), Err(e) if e.contains("outside")));
+        }
+    }
+
+    #[test]
+    fn trial_commits_turns_and_restarts_without_changing_open() {
+        let mut state = None;
+        let open = json!({"open":[POS, TEAM]}).to_string();
+        let shot = r#"{"turn":{"removed":[],"shots":[[101,"sin(x+23.72311439353351)/(x+23.72311439353351)"]]}}"#;
+        let profile = predict(&mut state, &open).unwrap();
+        let pair = predict(&mut state, shot).unwrap();
+        assert_ne!(pair[0], pair[1]);
+        for n in [1usize, 0, 1] {
+            let line = json!({"trial":[[POS, TEAM], n]}).to_string();
+            assert_eq!(predict(&mut state, &line).unwrap(), profile);
+            assert_eq!(predict(&mut state, EMPTY).unwrap(), json!([]));
+            assert_eq!(predict(&mut state, shot).unwrap(), pair[n]);
+            let removed = r#"{"turn":{"removed":[101],"shots":[]}}"#;
+            assert_eq!(predict(&mut state, removed).unwrap(), json!([]));
+            assert!(predict(&mut state, shot).is_err());
+        }
+        assert_eq!(predict(&mut state, &open).unwrap(), profile);
+        assert_eq!(predict(&mut state, EMPTY).unwrap(), json!([[], []]));
+        assert_eq!(predict(&mut state, shot).unwrap(), pair);
+    }
+
+    #[test]
+    fn reject_malformed_trials_and_unprojected_data() {
+        let mut state = None;
+        assert!(predict(&mut state, EMPTY).is_err());
+        for bad in [
+            r#"{"trial":[[],0]}"#,
+            r#"{"trial":[[]]}"#,
+            r#"{"trial":[[],0,[]]}"#,
+            r#"{"swap":[{"removed":[],"shots":[]},0]}"#,
+        ] {
+            assert!(predict(&mut state, bad).is_err(), "{bad}");
+        }
+        for bad in [
+            "-1",
+            "0.0",
+            "null",
+            "true",
+            "18446744073709551616",
+            r#""0""#,
+        ] {
+            let line = format!(r#"{{"trial":[{},{}]}}"#, json!([POS]), bad);
+            assert!(predict(&mut state, &line).is_err(), "{line}");
+        }
+        for wire in [
+            r#"{"FunctionPoints":{}}"#,
+            r#"{"TeamInfo":{"entity_id":101,"team":"Team1","active_tick":4}}"#,
+            r#"{"TurnLimitInfo":{}}"#,
+            r#"{"PosInfo":{"entity_id":3,"pos_x":1.0}}"#,
+            r#"{"ClearObstacles":{}} {"observed":[]}"#,
+        ] {
+            let line = json!({"trial":[[POS, wire], 0]}).to_string();
+            assert!(predict(&mut state, &line).is_err(), "{line}");
+        }
+        assert!(state.is_none());
+        let trial = json!({"trial":[[POS, TEAM], 0]}).to_string();
+        assert!(grade(&trial).is_err());
+        predict(&mut state, &trial).unwrap();
+        for bad in [
+            r#"{"turn":[[],[]]}"#,
+            r#"{"turn":{"shots":[]}}"#,
+            r#"{"turn":{"removed":[],"shots":[],"observed":[]}}"#,
+            r#"{"turn":{"removed":[],"shots":[[101,"raw","corrected"]]}}"#,
+        ] {
+            assert!(predict(&mut state, bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn independent_selection_for_the_same_received_coordinate() {
         // The two server values in recording_endpoints.jsonl's ambiguous-a/b.
@@ -263,6 +399,6 @@ mod tests {
             assert!(serde_json::from_str::<Input>(bad).is_err());
         }
         let future = r#"{"FunctionActive":{"owner_id":7,"active_tick":64}}"#;
-        assert!(matches!(opening(&[future.into()]), Err(e) if e.contains("disallowed")));
+        assert!(matches!(opening(&[future.into()], None), Err(e) if e.contains("disallowed")));
     }
 }

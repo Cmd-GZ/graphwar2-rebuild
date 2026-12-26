@@ -1,0 +1,28 @@
+{
+  "corpus": {
+    "alternate_spellings": 0,
+    "ambiguous_x": 244,
+    "ambiguous_y": 38,
+    "files": 401,
+    "no_opening": 114,
+    "openings": 287,
+    "recorded_variants": 1872,
+    "repeated_axes": 282,
+    "sender_bytes_different_from_replay": 565,
+    "separable_then_collapsed_entities": 280,
+    "two_ambiguous_axes": 2
+  },
+  "initial_coordinates": {
+    "ambiguous": 282,
+    "axes": 3176,
+    "changed": 45,
+    "entities": 1588,
+    "observed_absent": 0,
+    "unequal_support": 85,
+    "words": 3986
+  },
+  "negative_controls": [
+    "x",
+    "y"
+  ]
+}
