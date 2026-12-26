@@ -117,7 +117,7 @@ def hook(client=None, *, release=False):
             return address
 
         spec.update(library=library.name, offset=offset,
-                    processEntry=entry('GraphwarReplayScreenControl<', '>::process_live'),
+                    processEntry=entry('::GraphwarReplayScreenControl>', '>::process'),
                     pressed=entry('graphwar_button::', 'GraphwarButton>::pressed'))
     return f'const {{library,processEntry,pressed,offset}} = {json.dumps(spec)};\n' + TRACE
 

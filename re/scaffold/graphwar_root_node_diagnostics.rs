@@ -987,7 +987,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         self.mount_replay_screen_if_present();
         if let Some(ctrl) = self.replay_screen_control.clone() {
-            ctrl.borrow_mut().update_live();
+            ctrl.borrow_mut().update();
         }
     }
 
@@ -3004,13 +3004,37 @@ impl GraphwarRootNode {
         self.lobby_control = Some(ctrl);
     }
 
-    /// Mounts `LiveReplayScreenControl` for incremental replay browser loading.
+    /// Resolves the live `GraphwarSetupControl` node directly from the scene tree.
+    fn find_setup_control(&self) -> Option<Gd<GraphwarSetupControl>> {
+        if self.has_demo_wiring() {
+            return None;
+        }
+        let self_node = self.to_gd().upcast::<Node>();
+        if self_node.is_inside_tree() {
+            GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
+                self_node,
+                "GraphwarSetupControl",
+            )
+        } else {
+            GraphwarNodes::get_node_by_name_rec::<GraphwarSetupControl>(
+                self_node,
+                "GraphwarSetupControl",
+            )
+        }
+    }
+
+    /// Skip incomplete scene fragments used by diagnostics.
     fn mount_replay_screen_if_present(&mut self) {
         if self.replay_screen_control.is_some() || self.has_demo_wiring() {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
-        self.mount_replay_screen(&self_node);
+        if GraphwarNodes::get_node_by_name_rec::<godot::classes::VBoxContainer>(
+            self_node.clone(),
+            crate::graphwar_replay_control::REPLAYS_CONTAINER,
+        ).is_some() {
+            self.mount_replay_screen(&self_node);
+        }
     }
 
     /// Returns the number of direct child nodes under `GraphwarRootNode`.

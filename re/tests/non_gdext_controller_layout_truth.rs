@@ -4,7 +4,7 @@
 //! 1. `GraphwarCampaignControl`
 //! 2. `GraphwarLobbyControl` / `LiveLobbyControl`
 //! 3. `GraphwarPlayerScreenControl`
-//! 4. `GraphwarReplayScreenControl` / `LiveReplayScreenControl`
+//! 4. `GraphwarReplayScreenControl`
 //! 5. `GraphwarAudioControl` / `GodotAudioControl`
 //! 6. `GraphwarTextureLoader` / `GodotTextureLoader`
 //! 7. `ButtonManager<Gd<GraphwarButton>>`
@@ -39,6 +39,7 @@ const ORIG_CAMPAIGN_SIZE: usize = 0x10;
 const ORIG_LOBBY_SIZE: usize = 0x60;
 #[cfg(feature = "gdext-bindings")]
 const ORIG_PLAYER_SCREEN_SIZE: usize = 0x20;
+#[cfg(feature = "gdext-bindings")]
 const ORIG_REPLAY_SCREEN_SIZE: usize = 0xa0;
 #[cfg(feature = "gdext-bindings")]
 const ORIG_AUDIO_SIZE: usize = 0xd8;
@@ -153,6 +154,16 @@ fn all_nine_controllers_have_zero_player_build_gated_struct_fields() {
 
     for (path, src, name) in cases {
         let body = extract_struct_body(src, name);
+        if name == "GraphwarReplayScreenControl" {
+            // Gd<Node> and Gd<Control> have equal stride in the release layout.
+            for field in [
+                "entries:HashMap<String,Gd<Control>>",
+                "root_node:Gd<Node>",
+                "replays_container:Gd<VBoxContainer>",
+            ] {
+                assert!(body.split_whitespace().collect::<String>().contains(field), "{field}");
+            }
+        }
         assert!(
             !body.contains("cfg(not(feature = \"player-build\"))"),
             "{path} `{name}` contains a `#[cfg(not(feature = \"player-build\"))]` struct field"
@@ -181,7 +192,6 @@ fn non_gdext_logger_and_generic_controllers_match_binary_layout() {
     use gw2_rebuild::button_manager::ButtonManager;
     use gw2_rebuild::function_button_manager::FunctionButtonManager;
     use gw2_rebuild::graphwar_logger::GraphwarLogger;
-    use gw2_rebuild::graphwar_replay_control::GraphwarReplayScreenControl;
 
     // 9. GraphwarLogger: exact 160 B (0xa0) on Linux x86-64 / arm64 (`RcBox = 0xb8 = 184 B`).
     let logger_sz = size_of::<GraphwarLogger>();
@@ -218,28 +228,6 @@ fn non_gdext_logger_and_generic_controllers_match_binary_layout() {
         FunctionButtonManager::<(), [u64; 3]>::field_layout(),
         [("buttons", 0x00, 24), ("backend", 0x18, 16), ("input", 0x28, 24)]
     );
-
-    // 4. Headless GraphwarReplayScreenControl<ReplayRowId, ReplayRowId>: exact 160 B (0xa0).
-    assert_eq!(
-        size_of::<GraphwarReplayScreenControl>(),
-        ORIG_REPLAY_SCREEN_SIZE
-    );
-    assert_eq!(
-        16 + size_of::<RefCell<GraphwarReplayScreenControl>>(),
-        ORIG_REPLAY_SCREEN_SIZE + RC_REFCELL_HEADER
-    );
-    assert_eq!(
-        GraphwarReplayScreenControl::<[u64; 2], [u64; 2]>::field_layout(),
-        [
-            ("replay_tx", 0, 16),
-            ("replay_reader", 16, 24),
-            ("pending_replays", 40, 32),
-            ("self_weak", 72, 8),
-            ("entries", 80, 48),
-            ("root_node", 128, 16),
-            ("replays_container", 144, 16),
-        ]
-    );
 }
 
 #[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
@@ -256,7 +244,7 @@ mod gdext_controllers_layout_truth {
     use gw2_rebuild::graphwar_lobby_control::godot_host::LiveLobbyControl;
     use gw2_rebuild::graphwar_logger::GraphwarLogger;
     use gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl;
-    use gw2_rebuild::graphwar_replay_control::LiveReplayScreenControl;
+    use gw2_rebuild::graphwar_replay_control::GraphwarReplayScreenControl;
     use gw2_rebuild::graphwar_texture_loader::GodotTextureLoader;
 
     fn gd_extra() -> usize {
@@ -323,16 +311,16 @@ mod gdext_controllers_layout_truth {
             ]
         );
 
-        // 4. LiveReplayScreenControl: 160 B release (`RcBox` 184 B = 0xb8), 2 direct Gd handles.
+        // 4. GraphwarReplayScreenControl: 160 B release (`RcBox` 184 B = 0xb8), 2 direct Gd handles.
         let expected_replay = ORIG_REPLAY_SCREEN_SIZE + 2 * extra;
-        assert_eq!(size_of::<LiveReplayScreenControl>(), expected_replay);
-        assert_eq!(align_of::<LiveReplayScreenControl>(), 8);
+        assert_eq!(size_of::<GraphwarReplayScreenControl>(), expected_replay);
+        assert_eq!(align_of::<GraphwarReplayScreenControl>(), 8);
         assert_eq!(
-            16 + size_of::<RefCell<LiveReplayScreenControl>>(),
+            16 + size_of::<RefCell<GraphwarReplayScreenControl>>(),
             expected_replay + RC_REFCELL_HEADER
         );
-        let replay_fields = LiveReplayScreenControl::field_layout();
-        assert_disjoint_offsets("LiveReplayScreenControl", expected_replay, &replay_fields);
+        let replay_fields = GraphwarReplayScreenControl::field_layout();
+        assert_disjoint_offsets("GraphwarReplayScreenControl", expected_replay, &replay_fields);
         assert_eq!(
             replay_fields,
             [

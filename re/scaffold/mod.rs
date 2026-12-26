@@ -256,7 +256,7 @@ pub mod replay;
 pub mod replay_inflate;
 pub mod replay_store;
 // 回放**列表行**的元数据（关卡名 / 四个模式 / 文件名时间戳），纯逻辑，
-// `cargo test` 直接测。Wave 4 Slice 3A 已退役 `replay_meta_class`（实时 `LiveReplayScreenControl` 已接管）。
+// `cargo test` 直接测。Wave 4 Slice 3A 已退役 `replay_meta_class`（实时 `GraphwarReplayScreenControl` 已接管）。
 #[cfg(not(feature = "player-build"))]
 pub mod replay_meta;
 #[cfg(not(feature = "player-build"))]

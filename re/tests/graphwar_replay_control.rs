@@ -1,3 +1,5 @@
+//! The offline host exercises file, metadata and queue behavior only.
+//! The live control is checked against the engine in replay_rows_scene.py.
 //! `graphwar_replay_control` 的验收：**主线程每帧加载 1 份回放 + 点击回调发送事件流**。
 //!
 //! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。
@@ -135,7 +137,7 @@ fn update_clears_rows_and_queues_reversed_order() {
         ]),
         ..Default::default()
     };
-    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let (handle, _rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut c = handle.borrow_mut();
     assert_eq!(c.update(&mut host), 0);
     // `update` 按 `games.iter().rev()` 压入队列：最新的排队首
@@ -171,7 +173,7 @@ fn play_replay_callback_reloads_and_sends_events() {
         ]),
         ..Default::default()
     };
-    let (handle, rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let (handle, rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut c = handle.borrow_mut();
     c.update(&mut host);
     assert!(matches!(
@@ -200,7 +202,7 @@ fn process_pops_one_replay_per_frame_on_main_thread() {
         ]),
         ..Default::default()
     };
-    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let (handle, _rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut c = handle.borrow_mut();
     // 队列为空时 `process` 不工作
     assert_eq!(c.process(&mut host), ReplayProcessStep::Idle);

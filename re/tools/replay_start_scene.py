@@ -168,7 +168,7 @@ def debug_symbols(library, extra_types=None):
         "server": ("GraphwarBackend>", "stop_server"),
         "process": ("GraphwarBackend>", "process"),
         "play": ("GraphwarPlayScreenControl>", "process"),
-        "lobby": ("GraphwarReplayScreenControl<", "process_live"),
+        "lobby": ("::GraphwarReplayScreenControl>", "process"),
         "audio": ("GraphwarAudioControl<", "process"),
         "toggle": ("GraphwarReplayPlayer>", "toggle_pause"),
         "paused": ("GraphwarReplayPlayer>", "is_paused"),

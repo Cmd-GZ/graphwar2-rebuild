@@ -7683,3 +7683,39 @@ P=.reference/venv/bin/python
 "$P" -BO re/tools/ring_draw_lifetime.py --check --player client/libgw2_rebuild.so
 "$P" -B re/tools/ring_pixels.py --check --client client
 ```
+
+## 253. 回放容器、建行与重读
+
+〔观测〕Linux 2.0.60 的列表处理入口是 ELF 虚拟地址 `0x4c6f40`，见[函数台账](../fixtures/function_coverage.tsv)和 §32。旧版 [界面审计](../fixtures/source_audit_client.tsv) 把它写成了 `0x3c6f40`，重复减了 Ghidra 基址。旧表保留当时的迁移规划。
+
+〔观测〕[macOS 两架构的直接调用](../tools/replay_names.py)均指向 `Rc<RefCell<GraphwarReplayScreenControl>>` 的循环构造器、对 `VBoxContainer` 的递归查找、`instantiate_as::<Control>` 和以 `String` 为键、`Gd<Control>` 为值的散列表。Linux 控制器的根、容器、表依次在 `+128/+144/+80`。旧复原端把根与行都写成 `Gd<Node>`，同样能通过 160 字节大小检查。现用三个具体类型，离线行模型另见[测试宿主](../scaffold/replay_control_harness.rs)。
+
+〔观测〕[五种树形](../tools/replay_owner.py)执行 `0x4c6b40`。先建通道，`0x4c6c50 → 0x523410` 内两次检查根句柄，再由 `0x523566 → 0x3ab990` 递归查找。首个同名节点类型错误时继续向下或转同级。旧版预查首个名字再转换，会漏掉这两个样本的后续匹配。完全缺失和同名全错时原版到 `0x925410`，位置 `65:107`。玩家库逐项比较访问顺序、类型转换和通道构造。仅开发用的局部场景允许跳过缺失的容器。
+
+〔观测〕[单帧与刷新](../tools/replay_row_lifetime.py)在两端执行根调度片段。`0x3a6ad3..0x3a6b14` 期间控制器独占、纹理加载器共享，借用字分别为 −1 和 1。空帧也一样。定时按钮有无预填文字与有无回合限制交叉取四组，另依次让八处子节点查找失败。两端的 12 组共 382 项观察一致。Godot 接口使用替身，原版读取合成压缩文件，玩家库在首次读入时注入对应的事件向量。
+
+- `0x4c79d7..0x4c7ae3` 载入场景、实例化并加入树。`0x4c7b59` 查找播放按钮时通道仅有一个发送者。查找失败在 `100:76` 解包失败。
+- `0x4c7bae..0x4c7bfa` 先复制文件名，再克隆发送端，随后借用按钮。`0x4c7ced` 归还借用，`0x4c7d71` 插入行。随后填写两个标签。先找各模式按钮再取图，时间按钮还会再查询一次。预填文字影响图标路径。
+- `0x4c89f5 → 0x88d750` 才降低场景资源的引用计数。旧版在加入树前就降低了计数。刷新时 `0x4c6d34` 对仍在表中的旧行调用 `queue_free`，清表后才在 `0x4c6e59` 重扫目录。这里没有观测 Godot 最终销毁对象的时刻。
+
+〔逐位〕[点击实验](../tools/replay_selection.py)把目录改为只列出无关文件，按钮仍用捕获的名字重开文件。两端均实跑解压、事件解析和通道。输入依次为原内容、同长度改名、替换成两条、合法空 gzip、坏 gzip、移走文件。读到的事件数为 `1/1/2/0/0/0`，核对类型、名字字节和 tick。六种输入分别走可复用和消费入口，接收端分别存活和已析构，共 24 组。接收端存在时，两端分别核对发送参数与队列槽的 24 字节向量头。关闭后原版另比对发送失败返回的向量头，玩家库核对析构地址与元素、缓冲释放。地址只在一次执行内比较。
+
+〔观测〕Linux `0x4d9140` 转调 `0x4c69a0`，消费入口另减一个发送者。最后一个接收端析构后，`0x4c6a30..0x4c6a5c` 按 80 字节步长逐项释放未送达的事件，未发布队列块。回放按钮正常返回，普通命令按钮的发送失败处理不能套用到此处。实验直接调用两个入口，未断定界面会使用消费入口。目录与文件由替身提供，未覆盖真实并发改写。
+
+〔观测〕[三个根命令](../tools/replay_setup_nodes.py)在 `0x3b2312/0x3b2c3a/0x3b2f06` 从树的根窗口查找准备页。进入与退出回放大厅在 `0x4c5e10` 分别禁用、启用聊天按钮，退出准备页调 `0x4c1ae0`。成功时取到节点后才归还根守卫，随后独占借用准备页。缺失时持根守卫到 `355:157/366:157/409:157` 的解包失败处。原版执行 47 组命令，24 组到切屏、11 组解包失败、6 组绑定失败、6 组借用失败。回放、对局或后端已借用的四组在查找前结束。其余 43 组与玩家库的聊天或清理处理方法核对访问、转换、借用和释放顺序。替换末端动作，未执行 panic 展开。
+
+〔观测〕[引擎复测](../tools/replay_rows_scene.py)在调试和优化玩家库分别跑保留文件与替换文件两组，各取 21 个快照。玩家版按钮捕获 40 字节，对齐 8，保留列表的同一通道及文件名 `9`。调试版含诊断路径，捕获 104 字节。两版各记录 14 次尺寸或可见性信号，窗口从 64×64 恢复至 1600×900 后继续播放。
+
+〔未知〕原始字段拼写与函数内联前的完整边界仍无法由大小和调用点确定。上述核对只覆盖所列接口。文件、压缩缓冲和解压器的相互存活期另行核对。
+
+复跑需要带符号的 Linux 优化玩家库，保留 Python 断言。`replay_names.py` 还需两架构 macOS 参考件。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/replay_names.py
+for probe in replay_owner replay_row_lifetime replay_selection replay_setup_nodes
+do
+  "$P" -B "re/tools/$probe.py" --check --player client/libgw2_rebuild.so
+done
+"$P" -B re/tools/replay_rows_scene.py --check --client client --check-narrow --player --release
+```

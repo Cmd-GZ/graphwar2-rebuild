@@ -42,7 +42,7 @@ use crate::{
     graphwar_play_screen_control::GraphwarPlayScreenControl,
     graphwar_player_config::GraphwarPlayerConfig,
     graphwar_player_screen_control::{GodotPlayerScreenHost, GraphwarPlayerScreenControl},
-    graphwar_replay_control::{LiveReplayScreenControl, LoadedGame},
+    graphwar_replay_control::{GraphwarReplayScreenControl, LoadedGame},
     graphwar_replay_player::ReplayInjectTarget,
     graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL},
     graphwar_setup_control::GraphwarSetupControl,
@@ -2094,7 +2094,7 @@ impl CommandBusHost for GraphwarRootNode {
 
     fn on_replay_update(&mut self) {
         if let Some(replay_ctrl) = &self.replay_screen_control {
-            replay_ctrl.borrow_mut().update_live();
+            replay_ctrl.borrow_mut().update();
         }
         #[cfg(not(feature = "player-build"))]
         self.diag_action(|| AppBridgeAction::ReplayUpdate);
@@ -2193,15 +2193,23 @@ impl CommandBusHost for GraphwarRootNode {
     }
 
     fn on_enable_play_chat_button(&mut self, enabled: bool) {
-        if let Some(mut setup) = self.find_setup_control() {
-            setup.bind_mut().enable_play_chat_button(enabled);
+        if self.has_demo_wiring() {
+            return;
         }
+        let mut setup = GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
+            self.base_mut().clone(), "GraphwarSetupControl",
+        ).unwrap();
+        setup.bind_mut().enable_play_chat_button(enabled);
     }
 
     fn on_setup_clear_state(&mut self) {
-        if let Some(mut setup) = self.find_setup_control() {
-            setup.bind_mut().clear_state(&self.texture_loader.borrow());
+        if self.has_demo_wiring() {
+            return;
         }
+        let mut setup = GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
+            self.base_mut().clone(), "GraphwarSetupControl",
+        ).unwrap();
+        setup.bind_mut().clear_state(&self.texture_loader.borrow());
     }
 
     fn on_log(&mut self, line: u32, message: &str) {
@@ -2280,7 +2288,7 @@ pub struct GraphwarRootNode {
     player_screen_control: Option<Rc<RefCell<GraphwarPlayerScreenControl>>>,
 
     /// Replay browser controller loading replay entries incrementally per frame.
-    replay_screen_control: Option<Rc<RefCell<LiveReplayScreenControl>>>,
+    replay_screen_control: Option<Rc<RefCell<GraphwarReplayScreenControl>>>,
 
     /// Match audio and mute controller mounted in `ready`.
     audio_control: Option<Rc<RefCell<GodotAudioControl>>>,
@@ -2414,9 +2422,7 @@ impl GraphwarRootNode {
     }
 
     fn mount_replay_screen(&mut self, root: &Gd<Node>) {
-        let Some((ctrl, events_rx)) = LiveReplayScreenControl::mount(root) else {
-            return;
-        };
+        let (ctrl, events_rx) = GraphwarReplayScreenControl::new(root.clone());
         #[cfg(not(feature = "player-build"))]
         {
             let path_rx = ctrl.borrow().install_path_channel();
@@ -2424,25 +2430,6 @@ impl GraphwarRootNode {
         }
         self.replay_screen_control = Some(ctrl);
         self.replay_events_rx = Some(events_rx);
-    }
-
-    /// Resolves the live `GraphwarSetupControl` node directly from the scene tree.
-    fn find_setup_control(&self) -> Option<Gd<GraphwarSetupControl>> {
-        if self.has_demo_wiring() {
-            return None;
-        }
-        let self_node = self.to_gd().upcast::<Node>();
-        if self_node.is_inside_tree() {
-            GraphwarNodes::get_node_by_name::<GraphwarSetupControl>(
-                self_node,
-                "GraphwarSetupControl",
-            )
-        } else {
-            GraphwarNodes::get_node_by_name_rec::<GraphwarSetupControl>(
-                self_node,
-                "GraphwarSetupControl",
-            )
-        }
     }
 
     /// Converts a discovered room snapshot into a Godot `VarDictionary` for inspection.
@@ -2647,7 +2634,7 @@ impl GraphwarRootNode {
             panel.borrow_mut().process(&self.backend.borrow());
         }
         if let Some(lobby) = &self.replay_screen_control {
-            lobby.borrow_mut().process_live(&self.texture_loader);
+            lobby.borrow_mut().process(&self.texture_loader.borrow());
         }
         self.pump_audio_frame();
     }

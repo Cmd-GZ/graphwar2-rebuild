@@ -170,7 +170,9 @@ class Original(Population, LinuxOracle):
         self.invoke(0x3A3B2F)
 
 
-class Player(Population, Machine):
+class PlayerNodes(Population, Machine):
+    """Engine hooks shared by screen population and replay row lookups."""
+
     def hook(self, pc, fn):
         if isinstance(pc, str):
             pc = self.pick(pc)
@@ -198,6 +200,11 @@ class Player(Population, Machine):
             ("::Node>>::is_dynamic_class", self.cast),
         ]:
             self.hook(name, fn)
+
+
+class Player(PlayerNodes):
+    def __init__(self, path):
+        super().__init__(path)
         for pc, n in self.symbols:
             for ty in ["Node", "Control", "CanvasItem"]:
                 if n.endswith("::" + ty + ">>::check_rtti"):

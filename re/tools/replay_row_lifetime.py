@@ -1,0 +1,497 @@
+"""Observe row ownership, callback lifetime and texture borrows for fixed, synthetic inputs."""
+
+import argparse
+import re
+from pathlib import Path
+
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from player_machine import CX, DI, DX, IP, R8, R9, SI, SP
+from replay_control_oracle import Screen, event, named, packed
+from replay_owner import Player, eq, words
+from unicorn import x86_const as regs
+
+NAMES = (
+    "PlayReplayButton",
+    "ReplayName",
+    "GameName",
+    "AxisModeButton",
+    "FunctionModeButton",
+    "TurnModeButton",
+    "TimeModeButton",
+    "TimeModeButton",
+)
+LOCS = ((100, 76), (170, 124), (173, 127), (176, 133), (182, 141), (188, 133), (194, 133), (202, 133))
+MUT = 2**64 - 1
+
+
+class Stopped(Exception):
+    pass
+
+
+class Row(Screen):
+    def __init__(self):
+        super().__init__()
+        self.transfers = []
+        self.storage = {"123": packed([named("game")])}
+        self.ordered = []
+        self.fail = None
+        self.trace(0x4C6F40, self.observe)
+        for a in (
+            0x3D7950,
+            0x4B1B60,
+            0x40CA50,
+            0x447E20,
+            0x8AEFF0,
+            0x4098F0,
+            0x8CA920,
+            0x441980,
+            0x41CE80,
+            0x3EC6F0,
+            0x88D750,
+            0x3EC130,
+            0x3ECCA0,
+            0x3A01A0,
+        ):
+            self.trace(a, self.observe)
+        self.trace(0x4C7BAE, lambda *_: self.record("copy-file-key"))
+        self.trace(0x4C7D26, lambda *_: self.record("copy-map-key"))
+        self.hook(0x925410, self.missing)
+        eq(self.rq(0x9BA8B8), 0x88D750)
+        eq(self.rq(0x9BAD70), 0x8AEA80)
+        self.trace(0x8AEA80, self.refresh)
+        self.trace(0x3D76F0, self.rescan)
+
+    def refresh(self, u, pc):
+        eq(self.rq(self.ctrl + 104), 1)
+        eq(self.rq(u.reg_read(DI)), self.row)
+        self.ordered.append("queue-free")
+
+    def rescan(self, u, pc):
+        eq(self.rq(self.ctrl + 104), 0)
+        self.ordered.append("rescan")
+
+    def record(self, event):
+        eq(self.rq(self.ctrl - 8), MUT)
+        eq(self.rq(self.textures - 8), 1)
+        self.ordered.append(event)
+
+    def observe(self, u, pc):
+        action = {
+            0x4C6F40: "enter",
+            0x3D7950: "load",
+            0x4B1B60: "scene",
+            0x40CA50: "instantiate",
+            0x447E20: "upcast",
+            0x8AEFF0: "add",
+            0x4098F0: "bind",
+            0x8CA920: "release",
+            0x441980: "insert",
+            0x41CE80: "tex",
+            0x3EC6F0: "icon",
+            0x3EC130: "label",
+            0x3ECCA0: "set-limit",
+            0x3A01A0: "clear-icon",
+        }
+        if pc == 0x88D750:
+            target = self.rq(u.reg_read(DI))
+            if target == 105:
+                eq(self.rq(u.reg_read(SP)), 0x4C89FB)
+            elif target not in range(1, 5):
+                raise ValueError(target)
+            self.record("unref-scene" if target == 105 else "unref-tex")
+        else:
+            if pc == 0x4C6F40:
+                eq(u.reg_read(DI), self.ctrl)
+                eq(u.reg_read(SI), self.textures)
+            if pc == 0x441980:
+                eq(u.reg_read(SI), self.ctrl + 80)
+                eq((u.reg_read(CX), u.reg_read(R8)), (self.row, 108))
+            if pc == 0x40CA50:
+                eq(self.rd(u.reg_read(DI), 16), words(105, 106))
+            self.record(action[pc])
+
+    def find(self, u):
+        name = self.rd(u.reg_read(CX), u.reg_read(R8)).decode()
+        if name != "ReplaysContainer":
+            eq(name, NAMES[self.idx])
+            eq((u.reg_read(SI), u.reg_read(DX)), (self.row, 108))
+            eq(self.rq(self.ctrl + 104), int(self.idx > 0))
+            eq(self.rq(self.rq(self.ctrl + 8) + 0x180), 1 + int(self.idx > 0))
+            self.record(name)
+            self.idx += 1
+            if self.fail == self.idx - 1:
+                self.wr(u.reg_read(DI), words(0, 0, 0))
+                return u.reg_read(DI)
+        return super().find(u)
+
+    def missing(self, u):
+        a = u.reg_read(DI)
+        eq(self.rd(self.rq(a), self.rq(a + 8)), b"src/graphwar_replay_control.rs")
+        eq((self.u32(a + 16), self.u32(a + 20)), LOCS[self.fail])
+        self.record("unwrap")
+        raise Stopped
+
+    def case(self, fail=None, preset=False, limited=False):
+        self.fail = fail
+        self.idx = 0
+        self.text = "T" if preset else ""
+        self.storage = {
+            "123": packed([named("game")] + ([event("TurnLimit", "turn_limit", 5)] if limited else []))
+        }
+        self.update(["123"])
+        self.log.clear()
+        self.ordered.clear()
+        try:
+            self.pump()
+        except Stopped:
+            eq(self.idx, fail + 1)
+        else:
+            eq(fail, None)
+            eq(self.rq(self.ctrl - 8), 0)
+            eq(self.rq(self.textures - 8), 0)
+            eq(self.idx, 8)
+            eq(self.info["game"], "game")
+            eq(self.info["turn_limit"], 5 if limited else None)
+            self.pump()
+            eq(self.update([]), 1)
+        expected = ["enter", "load", "scene", "instantiate", "upcast", "add"]
+        for i, name in enumerate(NAMES):
+            expected += ["upcast", name]
+            if i == fail:
+                expected.append("unwrap")
+                break
+            if i == 0:
+                expected += ["copy-file-key", "bind", "release", "copy-map-key", "insert"]
+            elif i < 3:
+                expected += ["label"]
+            elif i < 6 or (i == 6 and not preset):
+                expected += ["tex", "icon", "unref-tex"]
+            elif i == 7 and limited:
+                expected += ["clear-icon", "set-limit"]
+        if fail is None:
+            expected += ["unref-scene", "enter", "queue-free", "rescan"]
+        eq(self.ordered, expected)
+        print(
+            "original",
+            fail,
+            preset,
+            limited,
+            len(self.ordered),
+            " ".join(expected) if fail is None else (NAMES[fail], LOCS[fail]),
+        )
+
+        return self.ordered
+
+
+def reg(name):
+    return getattr(regs, "UC_X86_REG_" + name.upper())
+
+
+class Browser(Player):
+    """Read the optimized root's replay branch; execute both RefCell guards."""
+
+    def locate(self):
+        (root,) = {
+            a
+            for a, n in self.symbols
+            if "::GraphwarRootNode as " in n and n.endswith("::INode>::process")
+        }
+        end = min(a for a, n in self.symbols if a > root)
+        cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        code = list(cs.disasm_lite(self.rd(root, end - root), root))
+        site = self.pick("::GraphwarReplayScreenControl>::process")
+
+        def at(i):
+            address, size, op, arg = code[i]
+            if op != "call":
+                return False
+            if arg == hex(site):
+                return True
+            m = re.fullmatch(r"qword ptr \[rip ([+-]) (0x\w+)\]", arg)
+            return m and self.rq(address + size + int(m[1] + m[2], 0)) == site
+
+        (index,) = [i for i in range(len(code)) if at(i)]
+        ins = code[index - 20 : index]
+        ((self.start, root_reg),) = [
+            (addr, m[1])
+            for addr, _, op, arg in ins
+            if op == "mov" and (m := re.fullmatch(r"\w+, qword ptr \[(\w+) \+ 0x1e8\]", arg))
+        ]
+        self.root_reg = reg(root_reg)
+        (self.stop,) = [int(arg, 16) for addr, _, op, arg in ins if self.start < addr and op == "je"]
+        (self.limit_reg,) = [
+            reg(m[1])
+            for addr, _, op, arg in ins
+            if self.start < addr and op == "cmp" and (m := re.fullmatch(r"\w+, (r\w+)", arg))
+        ]
+        if self.stop != code[index + 3][0]:
+            raise ValueError((hex(self.start), code[index : index + 5]))
+        self.watch(site, self.enter)
+        self.update = self.pick("::GraphwarReplayScreenControl>::update")
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.probe_case("valid", verbose=False)
+        self.ctrl = self.rq(self.out) + 24
+        self.owner = self.alloc(0x210)
+        self.texture = self.alloc(0x320)
+        self.wr(self.texture, words(1, 1, 0))
+        self.wr(self.owner + 0x1A0, words(self.texture))
+        self.wr(self.owner + 0x1E8, words(self.ctrl - 24))
+        self.wr(self.ctrl + 40, words(1, self.block(self.text(b"123"), 8), 0, 1))
+        self.button = self.alloc(80)
+        self.wr(self.button, bytes(56) + words(0, 8, 0))
+        self.guard = self.alloc(32)
+        self.wr(self.guard, bytes(32))
+        self.locate()
+        table = self.pick("::BindingStorage>::storage::BINDING")
+        drop = self.alloc(16)
+        self.wq(table + 0x11E0, drop)
+        self.hook(drop, lambda _: 0)
+
+        def choose(*parts):
+            (addr,) = set(
+                a for a, n in self.symbols if all(part in n for part in parts) and n.endswith(parts[-1])
+            )
+            return addr
+
+        for pc, name in self.symbols:
+            if name.endswith(">>::check_rtti"):
+                self.hook(pc, lambda _: 0)
+        for name in ("GraphwarButton", "Label", "Button"):
+            self.hook(choose("::GraphwarNodes>::get_node_by_name_rec::<", "::" + name + ">"), self.child)
+        for i, mode in enumerate(("axis", "function", "turn", "time"), 1):
+            self.hook("::get_" + mode + "_mode_texture", lambda u, i=i: self.texture_get(u, i))
+        self.watch(
+            choose(
+                "<hashbrown::map::HashMap<alloc::string::String, ",
+                "::Control>, std::hash::random::RandomState>>::insert",
+            ),
+            self.insert,
+        )
+        self.watch(self.pick("<alloc::string::String as core::clone::Clone>::clone"), self.copy)
+        for method, fn in [
+            ("::Directory>::load_game", self.load_game),
+            (choose("<&str as ", "::GString>>::into_arg"), self.as_arg),
+            (
+                "::save_load::load_impl::<godot_core::gen::classes::packed_scene::re_export::PackedScene>",
+                self.scene,
+            ),
+            (
+                "::PackedScene>::instantiate_as::<godot_core::gen::classes::control::re_export::Control>",
+                self.instantiate,
+            ),
+            ("::Control>>::owned_cast::<godot_core::gen::classes::node::re_export::Node>", self.upcast),
+            ("::Node>::add_child_full", lambda u: self.record("add")),
+            ("::GraphwarButton>>::bind_mut", self.bind),
+            ("::BorrowState>::decrement_mut", self.release),
+            ("::GString as core::convert::From<&alloc::string::String>>::from", self.gstr),
+            (
+                "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>",
+                lambda u: self.record("label"),
+            ),
+            (
+                "::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>",
+                lambda u: self.record("icon"),
+            ),
+            ("::Button>::get_text", lambda _: 9091),
+            ("::GString>::is_empty", lambda _: int(not self.preset)),
+            ("::RefCounted>::unreference", self.unref),
+            ("::Variant>::nil", lambda u: self.result(u, bytes(24))),
+            ("::Object>::call::<&str>", self.clear_icon),
+            ("::Variant as core::ops::drop::Drop>::drop", lambda _: 0),
+            (
+                "::Button>::set_text::<&godot_core::builtin::strings::gstring::GString>",
+                lambda u: self.record("set-limit"),
+            ),
+            ("::Node>::queue_free", self.free),
+            ("::GraphwarReplayReader>::load_games", self.list),
+            ("core::option::unwrap_failed", self.missing),
+        ]:
+            self.hook(method, fn)
+
+    def block(self, data, align):
+        p = self.new(len(data), align)
+        self.wr(p, data)
+        return p
+
+    def text(self, data):
+        return words(len(data), self.block(data, 1), len(data))
+
+    def result(self, u, data):
+        self.wr(u.reg_read(DI), data)
+        return u.reg_read(DI)
+
+    def record(self, event):
+        eq(self.rq(self.ctrl - 8), MUT)
+        eq(self.rq(self.texture + 16), 1)
+        self.ordered.append(event)
+        return 0
+
+    def enter(self, u, *_):
+        eq((u.reg_read(DI), u.reg_read(SI)), (self.ctrl, self.texture + 24))
+        self.record("enter")
+
+    def senders(self, n):
+        eq(self.rq(self.rq(self.ctrl + 8) + 0x180), n)
+
+    def load_game(self, u):
+        self.record("load")
+        # The initial read supplies EventInfo(GameNameInfo, 1) and optionally
+        # EventInfo(TurnLimitInfo(Some(5)), 1). Clicks use the actual gzip reader.
+        events = words(2**63 + 29) + self.text(b"game") + words(0, 0, 0, 0, 0, 1)
+        if self.limited:
+            events += words(2**63 + 57, 1 + (5 << 32), 0, 0, 0, 0, 0, 0, 0, 1)
+        n = 1 + int(self.limited)
+        eq(len(events), 80 * n)
+        return self.result(u, words(n, self.block(events, 8), n))
+
+    def as_arg(self, u):
+        eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"res://replay_entry.tscn")
+        return self.result(u, words(0, 1234))
+
+    def scene(self, u):
+        self.record("scene")
+        self.senders(1)
+        return self.result(u, words(2**32 - 1, 105, 106))
+
+    def instantiate(self, u):
+        eq(self.rd(u.reg_read(DI), 16), words(105, 106))
+        self.record("instantiate")
+        self.senders(1)
+        u.reg_write(DX, 108)
+        return 107
+
+    def upcast(self, u):
+        eq((u.reg_read(SI), u.reg_read(DX)), (107, 108))
+        self.record("upcast")
+        return self.result(u, words(0, 107, 108))
+
+    def child(self, u):
+        name = self.rd(u.reg_read(CX), u.reg_read(R8)).decode()
+        eq(name, NAMES[self.idx])
+        eq((u.reg_read(SI), u.reg_read(DX)), (107, 108))
+        eq(self.rq(self.ctrl + 104), int(self.idx > 0))
+        self.senders(1 + int(self.idx > 0))
+        self.record(name)
+        self.idx += 1
+        present = int(self.idx - 1 != self.fail)
+        return self.result(u, words(present, 109, 110, 0))
+
+    def missing(self, u):
+        a = u.reg_read(DI)
+        eq(self.rd(self.rq(a), self.rq(a + 8)), b"src/graphwar_replay_control.rs")
+        self.record("unwrap")
+        raise Stopped
+
+    def copy(self, u, *_):
+        arg = u.reg_read(SI)
+        eq(self.rd(self.rq(arg + 8), self.rq(arg + 16)), b"123")
+        self.record("copy-map-key" if self.ordered[-1] == "release" else "copy-file-key")
+
+    def bind(self, u):
+        self.record("bind")
+        self.senders(2)
+        return self.result(u, words(self.guard, self.button, 0))
+
+    def release(self, u):
+        eq(self.rq(self.button + 72), 1)
+        box = self.rq(self.rq(self.button + 64))
+        eq(self.blocks[box], (40, 8))
+        eq(self.rd(box, 16), self.rd(self.ctrl, 16))
+        eq(self.rd(self.rq(box + 24), self.rq(box + 32)), b"123")
+        self.record("release")
+        return self.result(u, words(2**32 - 1, 0, 0))
+
+    def insert(self, u, *_):
+        eq(u.reg_read(SI), self.ctrl + 80)
+        eq((u.reg_read(CX), u.reg_read(R8)), (107, 108))
+        self.record("insert")
+
+    def gstr(self, u):
+        p = u.reg_read(DI)
+        raw = self.rd(self.rq(p + 8), self.rq(p + 16))
+        if raw not in [b"game", b"1970-01-01 00:02:03", b"5"]:
+            raise ValueError(raw)
+        return 9090
+
+    def texture_get(self, u, i):
+        eq(u.reg_read(SI), self.texture + 24)
+        self.record("tex")
+        return self.result(u, words(1, i, 1))
+
+    def clear_icon(self, u):
+        eq(self.rd(u.reg_read(DX), u.reg_read(CX)), b"set_button_icon")
+        eq((u.reg_read(R9), self.rd(u.reg_read(R8), 24)), (1, bytes(24)))
+        self.record("clear-icon")
+        return self.result(u, bytes(24))
+
+    def unref(self, u):
+        target = self.rq(u.reg_read(DI))
+        if target not in (1, 2, 3, 4, 105):
+            raise ValueError(target)
+        return self.record("unref-scene" if target == 105 else "unref-tex")
+
+    def free(self, u):
+        eq(self.rq(u.reg_read(DI)), 107)
+        eq(self.rq(self.ctrl + 104), 1)
+        self.ordered.append("queue-free")
+
+    def list(self, u):
+        eq(self.rq(self.ctrl + 104), 0)
+        self.ordered.append("rescan")
+
+    def pump(self):
+        sp = self.STACK_BASE + self.STACK_SIZE - 0x2000
+        self.uc.reg_write(SP, sp)
+        self.uc.reg_write(self.root_reg, self.owner)
+        self.uc.reg_write(self.limit_reg, 2**63 - 1)
+        self.uc.emu_start(self.start, self.stop, timeout=10000000)
+        eq(self.uc.reg_read(IP), self.stop)
+        eq(self.rq(self.texture + 16), 0)
+        eq(self.rq(self.ctrl - 8), 0)
+        eq(self.rq(self.ctrl + 104), 1)
+
+    def observe_case(self, fail=None, preset=False, limited=False):
+        self.fail, self.preset, self.limited = fail, preset, limited
+        self.ordered = []
+        self.idx = 0
+        try:
+            self.pump()
+        except Stopped:
+            eq(self.idx, fail + 1)
+        else:
+            eq(fail, None)
+            eq(self.idx, 8)
+            self.pump()
+            self.invoke(self.update, self.ctrl)
+        return self.ordered
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--check", action="store_true", required=True)
+    ap.add_argument("--player", type=Path)
+    args = ap.parse_args()
+    if not __debug__:
+        raise SystemExit("Run without -O to retain the imported oracle checks")
+    cases = [(None, preset, limited) for preset in [False, True] for limited in [False, True]] + [
+        (i, False, False) for i in range(8)
+    ]
+    count = 0
+    for flags in cases:
+        expected = Row().case(*flags)
+        count += len(expected)
+        if args.player:
+            m = Browser(args.player)
+            try:
+                eq(m.observe_case(*flags), expected)
+            except Exception:
+                print(hex(m.uc.reg_read(IP)), m.ordered)
+                raise
+    eq((len(cases), count), (12, 382))
+    print(len(cases), "cases", count, "observations")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,6 @@
-//! 外部真值验收测试：`GraphwarLanVBox`、`GraphwarLobbyControl` 与 `GraphwarReplayScreenControl`。
+//! The offline host exercises file, metadata and queue behavior only.
+//! The live control is checked against the engine in replay_rows_scene.py.
+//! 外部真值验收测试：`GraphwarLanVBox`、`GraphwarLobbyControl` 与 回放列表离线驱动。
 //!
 //! 每一条测试均对齐 Linux `.so`、Windows 2.0.60 DLL 与 Android 2.0.60 arm64 `.symtab`
 //! 的逐指令反汇编真值，并在注释中注明对应地址与证据档位（`逐位` / `观测`）。
@@ -19,7 +21,7 @@ use gw2_rebuild::graphwar_lan_vbox::{
 use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_replay_control::{
-    extract_replay_entry_info, format_replay_timestamp, GraphwarReplayScreenControl, LoadedGame,
+    extract_replay_entry_info, format_replay_timestamp, ReplayScreenHarness, LoadedGame,
     ReplayEntryInfo, ReplayFiles, ReplayProcessStep, ReplayRowId, ReplayScreenHost, ReplaySelection,
     DEFAULT_AXIS_MODE,
     DEFAULT_FUNCTION_MODE, DEFAULT_TIME_MODE, DEFAULT_TURN_MODE, ENTRY_INFO_SIZE, RC_INNER_SIZE,
@@ -577,7 +579,7 @@ fn lan_vbox_join_button_closure_checks_lan_then_broker_and_requires_some_address
 }
 
 // ===========================================================================
-// 3. GraphwarReplayScreenControl（逐位）
+// 3. ReplayScreenHarness（离线行与回调）
 // ===========================================================================
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -771,7 +773,7 @@ fn replay_control_new_update_reverses_queue_and_drains_one_per_frame() {
         files,
     );
 
-    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let (handle, _rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut ctrl = handle.borrow_mut();
     assert_eq!(host.find_container_calls, 1);
     assert_eq!(ctrl.reader().games.len(), 0);
@@ -867,7 +869,7 @@ fn replay_control_timestamp_formatting_and_error_fallbacks() {
             vec![ev("GameNameInfo", "\"game_name\":\"Custom Match\"", 2)],
         )]),
     );
-    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let (handle, _rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut ctrl = handle.borrow_mut();
     ctrl.update(&mut host);
     match ctrl.process(&mut host) {
@@ -969,7 +971,7 @@ fn replay_control_defaults_event_scanning_latest_wins_and_skip_guards() {
         ],
         files,
     );
-    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let (handle, _rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut ctrl = handle.borrow_mut();
     ctrl.update(&mut host);
 
@@ -1024,7 +1026,7 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
         ),
     ]);
     let mut host = RecordingReplayHost::new(vec!["1782640359".into(), "1782640433".into()], files);
-    let (handle, rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let (handle, rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut ctrl = handle.borrow_mut();
     ctrl.update(&mut host);
 
@@ -1083,7 +1085,7 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
         )]),
     );
     preset_host.initial_time_button_text = "PRESET".into();
-    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut preset_host).unwrap();
+    let (handle, _rx) = ReplayScreenHarness::new([1, 2], &mut preset_host);
     let mut preset_ctrl = handle.borrow_mut();
     preset_ctrl.update(&mut preset_host);
     let row_preset = match preset_ctrl.process(&mut preset_host) {
@@ -1104,7 +1106,7 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
 }
 
 /// 证据（观测）：使用从冻结真实回放语料抽样的原样 JSONL 行，端到端验证
-/// `graphwar_replay_reader::parse_event_lines` -> `GraphwarReplayScreenControl::process`。
+/// `graphwar_replay_reader::parse_event_lines` -> `ReplayScreenHarness::process`。
 #[test]
 fn replay_control_parses_real_replay_jsonl_end_to_end() {
     let raw_1782640359 = "\
@@ -1129,7 +1131,7 @@ fn replay_control_parses_real_replay_jsonl_end_to_end() {
         ("1782640433".into(), parse_event_lines(raw_1782640433)),
     ]);
     let mut host = RecordingReplayHost::new(vec!["1782640359".into(), "1782640433".into()], files);
-    let (handle, _rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+    let (handle, _rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut ctrl = handle.borrow_mut();
     ctrl.update(&mut host);
 
@@ -1224,7 +1226,7 @@ fn replay_list_and_clicks_match_supplied_controller() {
             }
         }
         let mut host = RecordingReplayHost::new(sample.names.clone(), files);
-        let (control, rx) = GraphwarReplayScreenControl::new([1, 2], &mut host).unwrap();
+        let (control, rx) = ReplayScreenHarness::new([1, 2], &mut host);
         assert_eq!(Rc::strong_count(&control), 1);
         assert_eq!(Rc::weak_count(&control), 1);
         let weak = Rc::downgrade(&control);

@@ -133,7 +133,7 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ),
     (
         "replay_screen_control",
-        "Option<Rc<RefCell<LiveReplayScreenControl>>>",
+        "Option<Rc<RefCell<GraphwarReplayScreenControl>>>",
         None,
     ),
     (
