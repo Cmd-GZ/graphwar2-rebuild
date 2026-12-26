@@ -3,10 +3,10 @@
 # lin527 = Linux 侧能按 panic::Location 硬归属到该模块的函数数；lin_F1F2 = 其中已实现
 # lin_F3 = function_coverage.tsv 中所有 F3，含 T82 之后登记的地址。lin_F3_real = 其中 na_ledger_full.tsv 判 real-missing 的条数。
 # gap_proxy = android_fns − lin_F1F2（**代理估计**：Android 比 Linux 少 654 条函数，平台层差异未扣）
-# lin_fns_noloc = **T105 新增**：该模块「有源码身份但**没有** `panic::Location`」的**原版源码函数**数
+# lin_fns_noloc = 沿用 T105 列名。该模块在 Android 无项目行号的源码组数，不能据此判断 Linux 行号
 #   （= `fixtures/denom_outside.tsv` 里 verdict 以 `/denom:no-loc` 结尾、且 form=business 的**源码组**数；
-#    源码组 = 同一条泛型 fn 的多条单态化机器码合并后的个数。判据预注册 fixtures/denom_outside_plan.txt）
-#   ⚠️ 这一列**不在** gap_proxy 里：gap_proxy 是机器码减法，本列是源码函数减法；两者**不可相加**。
+#    按模块、类型、方法归组，闭包归父方法。判据与修订见 fixtures/denom_outside_plan.txt）
+#   gap_proxy 按机器码地址计算，此列按源码组计数，两者不可相加。
 module	android_fns	lin527	lin_F1F2	lin_F3	lin_F3_real	gap_proxy	lin_fns_noloc
 <none>.rs	84	0	0	0	0	84	0
 graphwar_module_container.rs	69	20	20	0	0	49	2
@@ -14,7 +14,7 @@ graphwar_game_state_manager.rs	52	33	32	1	0	20	0
 graphwar_setup_control.rs	52	21	15	6	0	37	3
 graphwar_level_manager.rs	48	40	40	0	0	8	2
 graphwar_root_node.rs	45	23	15	8	0	30	5
-graphwar_function_input.rs	38	13	7	6	0	31	7
+graphwar_function_input.rs	38	13	7	6	0	31	8
 weak_caller.rs	35	39	39	0	0	-4	0
 graphwar_button.rs	35	6	0	6	0	35	6
 graphwar_event.rs	31	0	0	0	0	31	3

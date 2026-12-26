@@ -250,3 +250,10 @@
 而 527 里该模块的 20 行**全部**是 `get_module_wk` —— 三者是三个不同方法。
 ⇒ 该模块的源码级缺口是 **2 个函数**（我方**都已实现**，只是没有 Location ⇒ 527 看不见），
 **不是 0**。详细证据见 `docs/06` §150。**本文件不改 §139，按 AGENTS.md §0.6 交台账主人裁决。**
+
+2026-12-26 修订（原预注册判据与此前快照保留）
+2.0.60 的项目 Location 键限定为 src/<扁平模块>.rs。旧的路径排除表会误收 Godot
+构建目录下的 table_scene_classes.rs 与 gdextension_interface.rs。保留这些行号作为
+other_loc。用 tools/denom_locations.py --check 核对所有键及旧口径的三个反例。
+只改变 graphwar_function_input::GraphwarFunctionInput::update_sizes 的组别。
+Android 的无项目行号组 132 → 133，Linux 入口单独验收，见 docs/06-verification.md §247。

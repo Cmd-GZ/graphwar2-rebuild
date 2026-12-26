@@ -1201,7 +1201,7 @@ def observed_entries(ctx, starts, cov):
         android[row["android_addr"]].append(row)
     entries = read_tsv(ENTRIES, False)
     android_addrs = [r["android"] for r in entries if r["android"] != "—"]
-    if len(entries) != 132 or len(set(android_addrs)) != len(android_addrs):
+    if len(entries) != 133 or len(set(android_addrs)) != len(android_addrs):
         raise ValueError("直接调用输入表缺项或重复，新增入口须同步登记执行证据")
     # Linux-only verified entries inlined (or drop-glue-only) on Android.
     linux_only = {
@@ -3223,10 +3223,10 @@ def cmd_android_census(argv):
                  "lin_F3_real = 其中 na_ledger_full.tsv 判 real-missing 的条数。\n")
         fh.write("# gap_proxy = android_fns − lin_F1F2（**代理估计**：Android 比 Linux 少 654 条函数，平台层差异未扣）\n")
         if noloc is not None:
-            fh.write("# lin_fns_noloc = **T105 新增**：该模块「有源码身份但**没有** `panic::Location`」的**原版源码函数**数\n")
+            fh.write("# lin_fns_noloc = 沿用 T105 列名。该模块在 Android 无项目行号的源码组数，不能据此判断 Linux 行号\n")
             fh.write("#   （= `fixtures/denom_outside.tsv` 里 verdict 以 `/denom:no-loc` 结尾、且 form=business 的**源码组**数；\n")
-            fh.write("#    源码组 = 同一条泛型 fn 的多条单态化机器码合并后的个数。判据预注册 fixtures/denom_outside_plan.txt）\n")
-            fh.write("#   ⚠️ 这一列**不在** gap_proxy 里：gap_proxy 是机器码减法，本列是源码函数减法；两者**不可相加**。\n")
+            fh.write("#    按模块、类型、方法归组，闭包归父方法。判据与修订见 fixtures/denom_outside_plan.txt）\n")
+            fh.write("#   gap_proxy 按机器码地址计算，此列按源码组计数，两者不可相加。\n")
         hdr_cols = "module\tandroid_fns\tlin527\tlin_F1F2\tlin_F3\tlin_F3_real\tgap_proxy"
         if noloc is not None:
             hdr_cols += "\tlin_fns_noloc"
@@ -3260,7 +3260,6 @@ def cmd_android_census(argv):
 DENOM_TSV = os.path.join(ROOT, "fixtures", "denom_outside.tsv")
 DENOM_BINARY = os.path.join(REPO_ROOT, ".reference", "steam", "2026-08-28", "libgraphwarrust.so")
 DENOM_VOL_CAP = 0x800                 # T82/T85 M4，**逐字继承**，一条阈值都没改
-_DENOM_NOISE = ("/rustc/", "/.cargo/", "cargo/registry")
 _DENOM_HASH = re.compile(r"::h[0-9a-f]{16}$")
 _DENOM_CLOSURE = "{{closure}}"
 # 形态 → (类别, 子类)。形态判据见预注册 §2.2
@@ -3278,7 +3277,9 @@ DENOM_FORM_CLASS = {
 
 
 def _denom_game_key(path):
-    return path.endswith(".rs") and not any(n in path for n in _DENOM_NOISE)
+    # Both 2.0.60 builds store the project's flat paths relative to the crate.
+    # In particular, absolute Godot build/.../out/*.rs paths are not game code.
+    return re.fullmatch(r"src/[A-Za-z_][A-Za-z_0-9]*\.rs", path) is not None
 
 
 def _denom_android():
@@ -4313,6 +4314,7 @@ def cmd_denom_outside(argv=None):
     head.append("      Linux   = .reference/steam/2026-08-28/libgraphwarrust.so（stripped，sha256 9a538115…b187）")
     head.append("G = Android .text 内任一 .symtab 名含 graphwarrust 的地址（本表 %d 行）；L527 = fixtures/boundary_audit.tsv 的 527 行" % len(rows))
     head.append("判据（预注册 §2）：形态 → 类别（na:* 要求 st_size ≤ VOL_CAP 0x800，超限降 unknown/volume-gate）；")
+    head.append("  2.0.60 项目键限 src/<文件>.rs，Godot 生成文件的键计入 other_loc（修订见 denom_outside_plan.txt）")
     head.append("  business 再按**组级**判：组内任一条体内有**游戏** panic::Location 键 ⇒ denom:in；全组无 ⇒ denom:no-loc；")
     head.append("  源码组 = (module, owner, method) 抹泛型实参/抹 h<hash>/closure 归父 ⇒ 同组多条机器码 = 1 个源码函数。")
     head.append("列：android_addr | st_size | real_span | module | owner | method | form | n_sym | game_loc | other_loc")
@@ -4322,7 +4324,7 @@ def cmd_denom_outside(argv=None):
     head.append("  rel32 = 全 .text 里 bl 直呼本地址的调用点条数；slot = .rela.dyn 的 R_AARCH64_RELATIVE addend == 本地址的条数（T89 口径，只入表）")
     head.append("  linux_pair 三态：K-join:<linux vaddr>（(file,line) 键集相交 = 观测同源）/ N-join:<linux vaddr>（源码身份名相等 = 推断）")
     head.append("                  / —(L空)（无任何跨构建键 —— 不是\"没有对应函数\"，是\"冻结夹具证不到对应\"）")
-    head.append("  evidence：gameLOC 为空是**观测**；\"Linux 侧也没有 Location\"、\"该由我们写\"是**推断**（缺跨构件键：Linux stripped + 无 Location 无键）")
+    head.append("  evidence：Android 未命中项目行号为观测。Linux 的行号、入口和行为需独立查证，见 global_triage_entries.tsv 等。")
     head.append("计数（机器码 %d / 源码组 %d）：" % (len(rows), len(groups)))
     for k, v in sorted(agg.items()):
         head.append("  %-34s %d" % (k, v))

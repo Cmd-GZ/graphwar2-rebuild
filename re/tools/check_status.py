@@ -61,6 +61,17 @@ def main():
     if methods + free + layered + review != x:
         raise SystemExit(f"未识别的 Android 归属判词，{owners}")
 
+    # Despite the legacy column name, these are groups on Android.
+    modules_by_group = {r["src_fn_group"]: r["module"] + ".rs" for r in android}
+    module_counts = Counter(modules_by_group.values())
+    census = rows("global_triage_modules")
+    indexed = {r["module"]: r for r in census}
+    if len(indexed) != len(census) or module_counts.keys() - indexed.keys():
+        raise SystemExit("无项目行号的模块表缺行或重复")
+    for name, row in indexed.items():
+        if row.get("lin_fns_noloc") != str(module_counts[name]):
+            raise SystemExit(f"Android 无项目行号的源码组数与模块表不符，{name}")
+
     linux = rows("global_triage")
     entries = [r for r in linux if r["cls"] == "implemented"]
     by_sub = Counter(r["sub"] for r in entries)
@@ -201,6 +212,8 @@ def main():
         check(status, f"| **{label}**", f"`{num} / {den} = {pct}`")
         if label not in ("D_B / D_B′", "`M1_strict` / `M1_1to1`"):
             check(readme, "| **Function attribution**", f"{num}/{den} ({pct})")
+    check(status, "| **D_A**", f"分母 {n} + {x} = {n + x}")
+    check(status, "**如何读上限**", f"X = {x}", f"{100 * b / (n + x):.1f}%")
     check(readme, "| **Function attribution**",
           f"{types['ok'] + types['ok-free']}/{n} ({100 * (types['ok'] + types['ok-free']) / n:.1f}%)",
           f"{len(pins)}/{n} ({100 * len(pins) / n:.1f}%)")
@@ -220,7 +233,7 @@ def main():
           f"归并为 {x} 个源码组", f"`{matches['real-missing']}/{x}`",
           f"{matches['implemented'] - layered} 组本模块同名",
           f"{matches['implemented-alt']} 组跨模块同名", f"{layered} 组分层锚点")
-    check(status, "**Android 类型复核**", f"{methods} 组同类型方法", f"{free} 组自由函数",
+    check(status, "**Android 类型复核**", f"把 {x} 组分为", f"{methods} 组同类型方法", f"{free} 组自由函数",
           f"{layered} 组分层锚点", f"{review} 组待核查")
     check(status, "| Linux `fixtures/global_triage.tsv`", f"{len(linux):,} 个", f"`{sum(candidates.values())}`",
           f"区域推断 {candidates['region:game']}", f"邻居传播 {candidates['prop:game']}",
@@ -231,7 +244,11 @@ def main():
           f"{audit194} 条 `L6-audit194-g1..g6`", f"{unknown_b} 条 `L6-unknown-b-*`",
           f"{unknown_c} 条 `L6-unknown-c-*`", f"{v2_in} 条 `L6-v2-*`", f"{v3_in:,} 条 `L6-v3-*`",
           f"{m6} 条 `L6-m6-*`", f"{reviewed} 条 `L6-review-*`", f"其余 {old_libs} + {splits}")
-    check(modules, "| 零锚函数簇", f"`implemented = {len(entries)}`", f"`real-missing = {sum(candidates.values())}`",
+    entry_subs = Counter(r["sub"] for r in entries if r["layer"] == "L6-entry")
+    check(modules, "| 零锚函数簇",
+          f"{sum(entry_subs.values())} 条 `L6-entry`", f"{entry_subs['entry:no-loc']} 条 `entry:no-loc`",
+          f"入口表登记 {len(rows('global_triage_entries'))} 项",
+          f"`implemented = {len(entries)}`", f"`real-missing = {sum(candidates.values())}`",
           f"`unknown = {unknowns:,}`", *excluded_totals,
           f"{candidates['prop:game']} 条 `L4-prop`", f"{candidates['region:game']} 条 `L5-region`",
           f"{audit194} 条 `L6-audit194-g1..g6`", f"{unknown_b} 条 `L6-unknown-b-*`",

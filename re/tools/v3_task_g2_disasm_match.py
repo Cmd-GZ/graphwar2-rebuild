@@ -13,7 +13,7 @@ binaries (Linux ELF x86-64, macOS Mach-O x86-64, Windows PE x86-64, Android ELF 
              frame-pointer stripping, brittle alpha-renaming vs GPR wildcard, field offsets,
              and immediates.
   - Suite 3: Cross-ISA invariant survival benchmark (Linux x86_64 <-> Android arm64,
-             117 verified pairs from global_triage_entries.tsv).
+             verified pairs up to 1,500 bytes per side from global_triage_entries.tsv).
   - Suite 4: 20 concrete counterexample & true-match pairs (#209, #034, #216, #061,
              E2 stride-16 TypeId & ClassDB registrar raw-byte collisions, 0x3b76c0 vs
              0x3b7920 Option drops, 0x3b98a0 vs 0x89bb70 pure field-offset collision,

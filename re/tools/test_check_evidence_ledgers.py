@@ -126,7 +126,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["fdes"], 13430)
         self.assertEqual(summary["c08_rows"], 261)
         self.assertEqual(summary["t248_rows"], 248)
-        self.assertEqual(summary["gte_rows"], 132)
+        self.assertEqual(summary["gte_rows"], 133)
         self.assertEqual(summary["gt_real_missing"], 0)
         self.assertEqual(summary["audit194_rows"], 194)
         self.assertEqual(summary["unknown_b_rows"], 115)

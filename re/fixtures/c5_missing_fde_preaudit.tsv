@@ -147,7 +147,7 @@ fde_start	fde_end	fde_size	has_lsda	loc_family	category	reloc_slots	game_callers
 0x5010d0	0x5010f0	0x20	false	none	tiny_vtable_stub_le_32B	0x960658,0x9607b8,0x960b10	0x4f57d0:graphwar_player_screen_control.rs::GraphwarPlayerScreenControl::load_items	-	-
 0x5011d0	0x50122c	0x5c	true	none	other_game_connected	-	0x4e3e00:graphwar_button.rs::GraphwarButton::init	-	-
 0x5014c0	0x5014dd	0x1d	false	none	tiny_vtable_stub_le_32B	0x9610f8	0x4ed670:math_function.rs::MathFunction::new	-	-
-0x5014e0	0x5014f8	0x18	false	none	tiny_vtable_stub_le_32B	0x960f28	0x4e42a0:graphwar_button.rs::GraphwarButton::process,0x4ef560:graphwar_button.rs::GraphwarButton::pressed,0x4f2010:graphwar_function_input.rs::GraphwarFunctionInput::move_caret_end	-	-
+0x5014e0	0x5014f8	0x18	false	none	tiny_vtable_stub_le_32B	0x960f28	0x4e42a0:graphwar_button.rs::GraphwarButton::process,0x4ef560:graphwar_button.rs::GraphwarButton::pressed,0x4f1a50:graphwar_function_input.rs::GraphwarFunctionInput::update_sizes	-	-
 0x501500	0x50151d	0x1d	false	none	tiny_vtable_stub_le_32B	0x9610d8	0x4f0bb0:graphwar_video_writer.rs::GraphwarVideoWriter::new	-	-
 0x502600	0x50263e	0x3e	false	none	dealloc_drop_glue	-	0x4ed670:math_function.rs::MathFunction::new	-	-
 0x507f90	0x508492	0x502	true	std	std_io_mono	-	0x3d7950:graphwar_replay_reader.rs::GraphwarReplayReader::load_game	-	parent FDE of 6 Task C Edge splits (std::io::read_to_string::<GzDecoder>)

@@ -60,6 +60,16 @@ SET_F_FROZEN: Set[int] = {
     0x504090,
 }
 
+# Current F1 + entry seeds after the corrections below, also checked by address.
+# See §247 for the 553 -> 554 transition.
+EXPECTED_G_COUNT = 554
+EXPECTED_G_SHA256 = "355db45d4371a6d6f35e23e2835dbcae25a6419618d3fa95103d4e27c68d5862"
+
+
+def g_fingerprint(addresses: Set[int]) -> str:
+    return hashlib.sha256(b"".join(struct.pack("<Q", a) for a in sorted(addresses))).hexdigest()
+
+
 # Frozen Set G adjustments (C-23 refuted + line-anchor to FDE-start mapping)
 G_C23_REFUTED: Set[int] = {0x4DEC00, 0x5005B0}
 G_LINE_ANCHOR_REPL: Dict[int, int] = {
@@ -358,7 +368,7 @@ def addr_region_label(va: int) -> str:
 def load_primary_sets(
     ref_dir: str,
 ) -> Tuple[Set[int], Set[int], Dict[int, str], Set[int], Set[int]]:
-    """Derive Ghidra(13263), G(553), P, and H without reading global_triage.tsv."""
+    """Derive Ghidra(13263), current G, P, and H without reading global_triage.tsv."""
     pkl_path = os.path.join(
         ref_dir, "upstream", "analysis", "funcstarts_ghidra_va.pkl"
     )
@@ -1077,6 +1087,7 @@ def analyze_h_rest(ref_dir: str) -> Tuple[List[Dict[str, str]], Dict[str, Any]]:
         "text_fdes_count": len(text_fdes),
         "ghidra_count": len(gh_set),
         "g_count": len(g_set),
+        "g_sha256": g_fingerprint(g_set),
         "hrest_count": len(hrest_set),
         "reloc_count": len(relocs),
         "pos_got_target": relocs.get(POS_GOT_SLOT, 0),
@@ -1278,8 +1289,11 @@ def main() -> int:
         ctrl_errs.append(f"Expected 13426 .text FDEs, got {meta['text_fdes_count']}")
     if meta["ghidra_count"] != 13263:
         ctrl_errs.append(f"Expected 13263 Ghidra starts, got {meta['ghidra_count']}")
-    if meta["g_count"] != 553:
-        ctrl_errs.append(f"Expected 553 Set G entries, got {meta['g_count']}")
+    if meta["g_count"] != EXPECTED_G_COUNT or meta["g_sha256"] != EXPECTED_G_SHA256:
+        ctrl_errs.append(
+            f"Expected {EXPECTED_G_COUNT} Set G entries {EXPECTED_G_SHA256}, "
+            f"got {meta['g_count']} entries {meta['g_sha256']}"
+        )
     if meta["hrest_count"] != 1334:
         ctrl_errs.append(f"Expected 1334 H_rest entries, got {meta['hrest_count']}")
     if ctrl_errs:

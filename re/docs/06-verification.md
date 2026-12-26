@@ -96,7 +96,7 @@ $PWD/.reference/venv/bin/python re/tools/parse_matrix.py --check-truth
 1. `docs/coverage-matrix.tsv` 与 `docs/149-coverage-matrix.md`：模块级覆盖矩阵（82 个原版模块，由 `re/tools/coverage_matrix.py` 生成与校验）。
 2. `fixtures/function_coverage.tsv`：函数级覆盖率台账（分母 527，区分 `F1/F2/F3/F4` 与 `na:*`，由 `re/tools/function_coverage.py --check` 校验 C1/C2/C3 不变式）。
 3. `fixtures/boundary_audit.tsv`：函数边界与模块硬归属台账（527 行，`match 441 / multi 86 / mismatch 0`，由 `re/tools/boundary_audit.py --check` 校验）。配合 **R0 FDE 起点闸门**：527 条中 523 条为 `.eh_frame` FDE 起点，仅 4 条非 FDE 起点（2 条由独立符号锚豁免，另 2 条 `0x4eb94b`/`0x4ebb68` 实为 `evaluate_token`/`evaluate_recursive` 函数体内地址，不计为独立函数）。
-4. `fixtures/denom_outside.tsv`：分母外真实源码函数台账（132 组源码函数 / 194 条机器码，由 `re/tools/global_triage.py --denom-outside --check-ledger` 校验）。
+4. `fixtures/denom_outside.tsv`：Android 无项目行号的源码组台账（133 组 / 195 条机器码，见 §247，由 `re/tools/global_triage.py --denom-outside --check-ledger` 校验）。
 5. `fixtures/impl_mismatch*.{tsv,txt}`：F1 地址指认的 impl 与落点审计，由 `python3 re/tools/impl_audit.py` 重生成；`--check` 只读比较三份产物。
 6. `fixtures/evidence_index.tsv`：由历史 185 节 `docs/06-verification.md`（提交 `61c122f`）抽取的机器可读证据索引表，保留全部历史节号、关联反汇编地址与夹具指针，便于查阅原始轮次取证位置而不污染正文可读性。
 
@@ -7477,4 +7477,40 @@ for name in function_input_oracle input_delivery_oracle function_button_oracle p
   "$P" -B "re/tools/$name.py" --check
 done
 cargo test --offline --test plane_drawers_slice2_truth function_input_missing_formula
+```
+
+## 247. 项目行号与输入框字号入口
+
+〔观测〕[项目行号检查](../tools/denom_locations.py)用 2.0.60 Android 的 1,244 个地址复算两列行号。旧规则排除了编译器和包缓存目录，仍会收进 `target/…/build/godot-ffi-…/out/` 下的文件。现行判据只计 `src/<扁平模块>.rs`，保留其余键到 `other_loc`。每个地址内按路径与行号去重，项目键 2,051 → 2,048。三条差异均由 AArch64 引用和重定位回读，路径字节、长度、行列号逐一核对。
+
+| Android 入口 | Location → 路径地址 | 生成文件与行列号 | 本组尚有项目键 |
+|---|---|---|---|
+| `0x422590` ObstacleDrawer::update | `0x853bf0 → 0x17c584` | `table_scene_classes.rs:28:36` | 有 |
+| `0x44a540` GraphwarFunctionInput::update_sizes | `0x8553d0 → 0x17c584` | `table_scene_classes.rs:28:36` | 无 |
+| `0x4bb508` EntityDrawer::process | `0x8aad30 → 0x17ab0b` | `gdextension_interface.rs:1324:115` | 有 |
+
+〔观测〕合并单态化实例并把闭包归入父方法后，434 组中有项目行号的从 302 变成 301，没有的从 132 变成 133。对应业务入口从 365 / 194 变成 364 / 195。另 13 条形态为 `business` 的 serde 派生代码仍排除。模块表沿用 `lin_fns_noloc` 列名，实际统计 Android 源码组。Linux 项目行号的主文件与行数仍有 527/527 与边界台账相同。旧版数字见 §56 等当时记录。
+
+〔观测〕另外核对 Linux [输入框字号代码](../tools/input_size_peer.py)。`0x4f1a50..0x4f2005` 是独立 FDE。直接调用位于 `0x4236c5`、`0x42c08a`、`0x4f2481`、`0x4f2ad0`、`0x4fd2ae`。此前仅凭绑定库的生成文件路径将其归为 `loc-gdext`，现在按入口执行证据单列为 `entry:no-loc`。相对 `994e50ea`，Linux 全表只有这一个起点改变分类。`implemented` 合计由 558 变为 559，F1 仍为 426。此入口与 Android 的同名组重叠。
+
+〔观测〕用 `994e50ea` 与本次入口分别重放 47 项检查。原有样本的命令和输出保留在该提交。下列四份表由现行入口派生，其余复核没有表格差异。
+
+- [C5](../fixtures/c5_missing_fde_preaudit.tsv) 的 `0x5014e0`、[v2 Task H](../fixtures/v2_task_h_missing_fdes.tsv) 的 `0x4dc720` 各有一条调用方列表变动。新增 `update_sizes` 排进定长列表，分类未变。Task H 的 G 集合只多 `0x4f1a50`，553 → 554。复核时按地址升序，将每项编码为小端 `u64`，校验整个序列的 SHA-256。
+- [G1](../fixtures/v3_task_g1_holdout.tsv) 的四轮级联各增加一个已知入口，未注入的分母 11,278 → 11,277，四轮改变分类的计数仍为 81、166、494、1,243。
+- [G2](../fixtures/v3_task_g2_match_bench.tsv) 两端各不超过 1,500 字节的跨架构样本 117 → 118 对。偏移集合的平均 Jaccard 相似度 0.566 → 0.563，立即数集合 0.360 → 0.359。这些均值仅适用于该样本。
+
+〔逐位〕沿用 §246 的 60 组输入，Android、Linux 原版与优化玩家库交给控件的字号 `i32` 相同。〔未知〕这项证据没有比较字体实际光栅化，也不能把所有仅含绑定库行号的入口都归为游戏代码。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -BO re/tools/denom_locations.py --check
+"$P" -B re/tools/global_triage.py --denom-outside --check-ledger
+"$P" -B re/tools/global_triage.py --check-entries
+for probe in unknown_c_edge v2_task_h_missing_fdes v3_task_g1_callgraph_bias v3_task_g2_disasm_match; do
+  "$P" -BO "re/tools/$probe.py" --check
+done
+"$P" -B re/tools/macos_history.py --check
+"$P" -B re/tools/input_size_peer.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+python3 re/tools/function_coverage.py --stats
+python3 re/tools/check_status.py
 ```

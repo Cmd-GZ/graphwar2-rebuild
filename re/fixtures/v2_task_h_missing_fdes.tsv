@@ -153,7 +153,7 @@ fde_start	fde_end	fde_size	size_bucket	addr_region	has_lsda	ref_kinds	primary_re
 0x4daae0	0x4dad48	616	513..1024	game_gdext_lt_528k	true	direct_call	direct_call	2	0	0	false	none	false	-	none	dealloc_drop_glue_gt64	preclass	推断	-
 0x4dbe90	0x4dbf91	257	257..512	game_gdext_lt_528k	true	direct_call	direct_call	2	0	0	false	none	false	-	none	dealloc_drop_glue_gt64	preclass	推断	-
 0x4dc0a0	0x4dc15f	191	129..256	game_gdext_lt_528k	true	direct_call	direct_call	1	0	0	false	none	false	-	none	dealloc_drop_glue_gt64	preclass	推断	-
-0x4dc720	0x4dc735	21	17..32	game_gdext_lt_528k	false	vtable_nulldrop_method	reloc_slot	0	1	1	true	vtable_only_zero_direct	false	0x4e42a0:process,0x4ef560:pressed,0x4f2010:move_caret_end,0x4f2200:force_update_cb	none	tiny_fmt_write_str_stub	resolved	观测	PROVED <core::fmt::Error as core::fmt::Debug>::fmt (null-drop ZST vtable 0x961018+0x18; rodata 0x1c40d7='Error'[5] -> jmp 0x9245a0)
+0x4dc720	0x4dc735	21	17..32	game_gdext_lt_528k	false	vtable_nulldrop_method	reloc_slot	0	1	1	true	vtable_only_zero_direct	false	0x4e42a0:process,0x4ef560:pressed,0x4f1a50:update_sizes,0x4f2010:move_caret_end	none	tiny_fmt_write_str_stub	resolved	观测	PROVED <core::fmt::Error as core::fmt::Debug>::fmt (null-drop ZST vtable 0x961018+0x18; rodata 0x1c40d7='Error'[5] -> jmp 0x9245a0)
 0x4dc920	0x4dc934	20	17..32	game_gdext_lt_528k	false	direct_lea_mov	lea_ptr	0	0	0	false	none	false	-	none	tiny_fmt_delegate_stub	preclass	推断	-
 0x4ffd30	0x4ffd36	6	1..8	game_gdext_lt_528k	false	vtable_nulldrop_method	reloc_slot	0	1	1	false	none	false	-	none	tiny_tailjmp_thunk_le32	preclass	推断	vt=0x9506e0
 0x4ffd40	0x4ffd46	6	1..8	game_gdext_lt_528k	false	vtable_nulldrop_method	reloc_slot	0	2	2	false	none	false	-	none	tiny_tailjmp_thunk_le32	preclass	推断	vt=0x950100,0x9611b0

@@ -22,6 +22,23 @@ def entry(owner="Widget", method="new", trait=None):
                 note="", ours_hint="src/sample.rs:1")
 
 
+class LocationTests(unittest.TestCase):
+    def test_only_flat_project_paths(self):
+        for path in ["src/lib.rs", "src/graphwar_function_input.rs"]:
+            self.assertTrue(gt._denom_game_key(path), path)
+        for path in [
+            "table_scene_classes.rs",
+            "/game/target/aarch64-linux-android/release/build/godot-ffi-x/out/table_scene_classes.rs",
+            "target/release/build/godot-ffi-x/out/gdextension_interface.rs",
+            "/rustc/commit/library/alloc/src/string.rs",
+            "/some/crate/src/lib.rs",
+            "src/nested/mod.rs",
+            "src/../lib.rs",
+            "src/readme",
+        ]:
+            self.assertFalse(gt._denom_game_key(path), path)
+
+
 class OwnerTests(unittest.TestCase):
     def resolve(self, source, *rows):
         with tempfile.TemporaryDirectory() as root, patch.object(gt, "REPO_ROOT", root), patch.object(fc, "REPO_ROOT", root):
@@ -239,6 +256,20 @@ class StatusTests(unittest.TestCase):
             return rows
 
         with patch.object(check_status, "rows", changed), self.assertRaisesRegex(SystemExit, "缺边界"):
+            check_status.main()
+
+    def test_module_shift_with_unchanged_total(self):
+        original = check_status.rows
+
+        def changed(name, **kwargs):
+            rows = original(name, **kwargs)
+            if name == "global_triage_modules":
+                for row in rows:
+                    delta = {"graphwar_function_input.rs": -1, "graphwar_root_node.rs": 1}.get(row["module"], 0)
+                    row["lin_fns_noloc"] = str(int(row["lin_fns_noloc"]) + delta)
+            return rows
+
+        with patch.object(check_status, "rows", changed), self.assertRaisesRegex(SystemExit, "模块表不符"):
             check_status.main()
 
     def test_whole_numbers(self):

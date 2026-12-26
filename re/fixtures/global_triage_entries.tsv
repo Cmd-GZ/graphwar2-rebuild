@@ -101,6 +101,7 @@ linux	end	android	module	owner	method	hard	probe
 0x4ef390	0x4ef55f	0x448470	graphwar_button	GraphwarButton	button_down	—	tools/graphwar_button_oracle.py
 0x4ef560	0x4ef6a0	0x448624	graphwar_button	GraphwarButton	pressed	—	tools/graphwar_button_oracle.py
 0x4ef6a0	0x4ef85c	0x448750	graphwar_button	GraphwarButton	button_up	—	tools/graphwar_button_oracle.py
+0x4f1a50	0x4f2005	0x44a540	graphwar_function_input	GraphwarFunctionInput	update_sizes	—	tools/input_size_peer.py
 0x4f2010	0x4f21fc	0x44aa6c	graphwar_function_input	GraphwarFunctionInput	move_caret_end	—	tools/function_button_oracle.py
 0x4f31a0	0x4f3201	0x44b950	graphwar_function_input	GraphwarFunctionInput	move_caret_home	—	tools/function_button_oracle.py
 0x4f4250	0x4f431d	0x44c8e4	graphwar_function_input	GraphwarFunctionInput	on_text_submitted	—	tools/function_button_oracle.py

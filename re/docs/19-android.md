@@ -218,7 +218,7 @@ python3 re/tools/test_macos_symbols.py
 
 四版并集有 853 条路径，775 条四版共有。[差异表](../fixtures/macos_history_delta.tsv) 列出其余 78 条的八组地址。53 和 54 相对 60 多出的 53 条相同，包括 `GraphwarRootNode::process_replay_button_pressed` 与 `GraphwarReplayPlayer::get_next_clip_checkpoint`。57 多出 `GraphwarRootNode::log`。〔未知〕未见独立符号的原因，要分别核查内联、裁剪、归属和版本变更。
 
-〔观测〕将 [Android 台账](../fixtures/denom_outside.tsv) 的 `denom:in` 365 行与 `implemented/denom:no-loc` 194 行分别按模块、类型、方法名去重，自由函数的类型写 `_`。仅计完整方法或函数，排除嵌套在闭包和其他库泛型参数中的名字。目标版单独命中 277/302 和 127/132 个键，四版合并命中 302/302 和 130/132。余下 `GraphwarCrashReporter::{clear_report,resolve_default_address}`。历史同名只供追查，不据此认定目标版行为、推定 Linux 地址或增加覆盖率。
+〔观测〕将 [Android 台账](../fixtures/denom_outside.tsv) 的 `denom:in` 364 行与 `implemented/denom:no-loc` 195 行分别按模块、类型、方法名去重，自由函数的类型写 `_`。仅计完整方法或函数，排除嵌套在闭包和其他库泛型参数中的名字。目标版单独命中 276/301 和 128/133 个键，四版合并命中 301/301 和 131/133。[修正生成代码的行号归属](06-verification.md#247-项目行号与输入框字号入口)只改变 `update_sizes` 的分组，命中总数不变。余下 `GraphwarCrashReporter::{clear_report,resolve_default_address}`。历史同名只供追查，不据此认定目标版行为、推定 Linux 地址或增加覆盖率。
 
 〔逐位〕四版 macOS PCK 的 692 条路径相同，105 份 `.gdc` 逐一相同。53→54 与 57→60 各只有 `project.binary` 的 `application/config/version` 版本字节变化。54→57 另有 31 份 `.scn` 不同。逐文件核对 `PackedScene` 的 `node_ids` 数组类型、长度与 `node_count`，共 868 个值全部变化，数组之外的字节相同。未据此推定运行中节点引用的行为。
 
