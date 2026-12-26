@@ -197,8 +197,8 @@ impl GraphwarFunctionManager {
         function: &str,
         corrected_function: Option<&str>,
     ) {
-        let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container)
-            .expect("GraphwarFunctionManager requires GraphwarTickHandler");
+        let clock =
+            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container).unwrap();
         let tick = clock.borrow().current_tick;
         let state = FunctionState {
             function: MathFunction::from_text(corrected_function.unwrap_or("")),
@@ -208,7 +208,7 @@ impl GraphwarFunctionManager {
             update_tick: Some(tick),
             active_tick: None,
         };
-        let mut data = self.data.lock().expect("function data mutex poisoned");
+        let mut data = self.data.lock().unwrap();
         data.functions.insert(owner_id, state);
         self.event_queue
             .borrow_mut()

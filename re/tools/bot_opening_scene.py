@@ -227,6 +227,9 @@ def main():
             rows.append(ref)
             print(case, ref["first"]["function"], "hit", ref["first"]["deaths"],
                   "next soldier", ref["next_soldier"],
+                  "reference accept ids",
+                  [v["actual_accept_id"] for v in reference["analysis"]["accept_resub_intervals"]],
+                  "reference allocation digest", ref["allocations"]["sha256"],
                   "deaths in replay", [r["replays"][0]["deaths"] for r in (reference, run)], flush=True)
             if case == 4:
                 original_popup = check_popup(stage, client[-1], "original", reference, ref, False)

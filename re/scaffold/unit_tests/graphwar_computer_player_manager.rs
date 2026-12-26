@@ -93,6 +93,30 @@
     }
 
     #[test]
+    fn only_an_idle_bot_needs_the_turn_dependencies() {
+        let mut bots = ComputerPlayers::default();
+        let event = GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+            player_id: 7,
+            soldier_id: 11,
+        });
+        bots.turn_with_worker(&event, &mut |_| unreachable!());
+        bots.add_with_name_word(NewBot::from_level(7, 3), 0);
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            bots.turn_with_worker(&event, &mut |_| unreachable!());
+        }))
+        .unwrap_err();
+        let text = error
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| error.downcast_ref::<String>().map(String::as_str));
+        assert_eq!(text, Some("called `Option::unwrap()` on a `None` value"));
+        assert!(bots.get(7).unwrap().can_think());
+        let turn = TurnInfo { player_id: 7, soldier_id: 11 };
+        assert!(bots.start_turn(turn, |_, _, _, _| None));
+        bots.turn_with_worker(&event, &mut |_| unreachable!());
+    }
+
+    #[test]
     fn turn_captures_handles_and_worker_copies_current_state() {
         use crate::graphwar_remote_event_handler::assemble_remote_modules;
 
@@ -103,11 +127,11 @@
             event_queue: queue,
             ..Default::default()
         };
-        let life = bots.module::<LifeState>();
+        let life = modules.borrow().get_module::<LifeState>().unwrap();
         use crate::graphwar_team_manager::GraphwarTeam;
-        let teams = bots.module::<GraphwarTeamManager>();
+        let teams = modules.borrow().get_module::<GraphwarTeamManager>().unwrap();
         bots.add_with_name_word(NewBot::from_level(7, 3), 0);
-        let obstacles = bots.module::<GraphwarObstacleManager>().borrow().get_data();
+        let obstacles = modules.borrow().get_module::<GraphwarObstacleManager>().unwrap().borrow().get_data();
         let mask_ref = Arc::downgrade(&obstacles);
         let before = mask_ref.strong_count();
         let saved = Rc::new(RefCell::new(None));

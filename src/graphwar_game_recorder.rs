@@ -175,7 +175,7 @@ impl GraphwarGameRecorder {
     fn save_event_with_storage(&mut self, event: &GraphwarEvent, storage: &impl ReplayStorage) {
         let clock =
             GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.module_container)
-                .expect("recorder requires GraphwarTickHandler");
+                .unwrap();
         let tick = clock.borrow().current_tick;
         self.record_with_storage(tick, event.clone(), storage);
     }

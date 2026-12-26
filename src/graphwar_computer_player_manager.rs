@@ -5,7 +5,7 @@ use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_evolutionator::{
-    GraphwarFunctionEvolutionator, FunctionResult, Params, VarMode,
+    GraphwarFunctionEvolutionator, FunctionResult, Params, VarMode, Words,
 };
 use crate::graphwar_function_manager::{GraphwarFunctionData, GraphwarFunctionManager};
 use crate::graphwar_life_manager::{GraphwarLifeData, LifeState};
@@ -16,7 +16,6 @@ use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, GraphwarPlanePosMa
 use crate::graphwar_team_manager::{GraphwarTeamData, GraphwarTeamManager};
 use crate::graphwar_turn_manager::{GraphwarTurnData, GraphwarTurnManager};
 use crate::weak_caller::WeakCaller;
-use rand::RngCore;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -429,16 +428,6 @@ impl BotData {
             BOT_STATE_RUNNING
         }
     }
-
-    fn remember(&mut self, soldier: u32, population: Vec<FunctionResult>) {
-        use std::collections::hash_map::Entry;
-        match self.soldiers.entry(soldier) {
-            Entry::Vacant(slot) => {
-                slot.insert(SoldierBotData::first(population[0].clone()));
-            }
-            Entry::Occupied(mut slot) => slot.get_mut().update(population),
-        }
-    }
 }
 
 #[repr(C)]
@@ -625,32 +614,38 @@ impl GraphwarComputerPlayerManager {
 
     /// Polls active bot workers on each tick, recording finished populations and queueing update and fire requests.
     pub fn handle_tick(&mut self, _event: &GraphwarEvent) {
+        use std::collections::hash_map::Entry;
+
         for (&player_id, bot) in &mut self.bots {
-            let Some(thread) = bot.thread.as_ref() else {
+            let Some(thread) = bot.thread.as_mut() else {
                 continue;
             };
-            let Ok(population) = thread.receiver.try_recv() else {
-                continue;
-            };
-            let soldier = thread.soldier_id;
-            let winner = population.first().unwrap();
-            let function = winner.function.to_string();
-            bot.remember(soldier, population);
-            {
-                let mut queue = self.event_queue.borrow_mut();
-                queue.add_event(GraphwarEvent::FunctionUpdateRequest(
-                    ge::FunctionUpdateRequestEvent {
+            if let Ok(population) = thread.receiver.try_recv() {
+                let winner = population.first().unwrap();
+                let function = winner.function.to_string();
+                match bot.soldiers.entry(thread.soldier_id) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(SoldierBotData::first(winner.clone()));
+                    }
+                    Entry::Occupied(mut slot) => slot.get_mut().update(population),
+                }
+
+                self.event_queue.borrow_mut().add_event(
+                    GraphwarEvent::FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
                         player_id,
                         function,
-                    },
-                ));
-                queue.add_event(GraphwarEvent::FunctionFireRequest(
-                    ge::FunctionFireRequestEvent { player_id },
-                ));
+                    }),
+                );
+                self.event_queue.borrow_mut().add_event(
+                    GraphwarEvent::FunctionFireRequest(ge::FunctionFireRequestEvent { player_id }),
+                );
+                if let Some(handle) = thread.handle.take() {
+                    handle.join().expect("Failed to join computer player thread.");
+                }
+            } else {
+                continue;
             }
-            if let Some(handle) = bot.thread.take().unwrap().handle.take() {
-                handle.join().unwrap();
-            }
+            bot.thread = None;
         }
     }
 
@@ -662,17 +657,11 @@ impl GraphwarComputerPlayerManager {
         self.bots.iter().map(|(&id, data)| (id, data))
     }
 
-    fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
-        GraphwarModuleContainer::get_module_wk::<M>(&self.container)
-            .expect("missing bot dependency")
-    }
-
     /// Launches a background search thread when an idle bot receives `TurnInfo`.
     fn handle_turn_info_event(&mut self, event: &GraphwarEvent) {
         self.turn_with_worker(event, &mut |job| {
             Some(std::thread::spawn(move || {
-                let mut rng = rand::thread_rng();
-                Self::computer_function_thread(job, &mut || rng.next_u64(), &mut search_clock());
+                Self::computer_function_thread(job, Words::thread(), &mut search_clock());
             }))
         });
     }
@@ -689,51 +678,76 @@ impl GraphwarComputerPlayerManager {
         else {
             panic!()
         };
-        if !self.bots.get(&player_id).is_some_and(BotData::can_think) {
+        let Some(bot) = self.bots.get_mut(&player_id).filter(|b| b.can_think()) else {
             return;
-        }
-        let turn = TurnInfo {
-            player_id,
-            soldier_id,
         };
-        let obstacles = self.module::<GraphwarObstacleManager>().borrow().get_data();
+        let (sender, receiver) = mpsc::channel();
+        let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
+            &self.container,
+        )
+        .unwrap()
+        .borrow()
+        .get_data();
         let mask = obstacles.lock().unwrap().get_send_data();
-        let positions = self
-            .module::<GraphwarPlanePosManager>()
+        let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
+            &self.container,
+        )
+        .unwrap()
+        .borrow()
+        .get_data();
+        let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container)
+            .unwrap()
             .borrow()
-            .data
-            .clone();
-        // Share data handles across threads; the worker clones snapshots inside its own thread.
-        let life = self.module::<LifeState>().borrow().data.clone();
-        let turn_data = self.module::<GraphwarTurnManager>().borrow().data.clone();
-        let functions = self
-            .module::<GraphwarFunctionManager>()
+            .get_data();
+        let turn_data = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.container)
+            .unwrap()
             .borrow()
-            .data
-            .clone();
-        let teams = self.module::<GraphwarTeamManager>().borrow().data.clone();
-        let mode = match self.module::<GraphwarModeManager>().borrow().function_mode {
+            .get_data();
+        let functions = GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(
+            &self.container,
+        )
+        .unwrap()
+        .borrow()
+        .get_data();
+        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.container)
+            .unwrap()
+            .borrow()
+            .get_data();
+        let mode = match GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container)
+            .unwrap()
+            .borrow()
+            .get_function_mode()
+        {
             FunctionMode::NormalFunction => VarMode::Normal,
             FunctionMode::DiffEqFunction => VarMode::DiffEq,
         };
-        self.start_turn(turn, |sender, params, population, through_obstacles| {
-            launch(ComputerFunctionThread {
-                sender,
-                mask,
-                positions,
-                life,
-                turn_data,
-                functions,
-                teams,
-                population,
-                turn,
-                params,
-                mode,
-                through_obstacles,
-            })
+        let (population, through_obstacles) = bot
+            .soldiers
+            .get_mut(&soldier_id)
+            .map(SoldierBotData::take_population)
+            .unwrap_or_default();
+        let handle = launch(ComputerFunctionThread {
+            sender,
+            mask,
+            positions,
+            life,
+            turn_data,
+            functions,
+            teams,
+            population,
+            turn: TurnInfo { player_id, soldier_id },
+            params: bot.params,
+            mode,
+            through_obstacles,
+        });
+        bot.thread = Some(ThreadData {
+            receiver,
+            handle,
+            soldier_id,
         });
     }
 
+    #[cfg(not(feature = "player-build"))]
     /// Takes any existing population for `turn.soldier_id` (preserving `winner` for comparison) and starts a worker.
     pub fn start_turn(
         &mut self,
@@ -764,9 +778,9 @@ impl GraphwarComputerPlayerManager {
     }
 
     /// Worker thread entry point that runs evolutionary function search and sends back the evolved population.
-    pub fn computer_function_thread(
+    pub fn computer_function_thread<'a>(
         job: ComputerFunctionThread,
-        next: &mut dyn FnMut() -> u64,
+        next: impl Into<Words<'a>>,
         now: &mut dyn FnMut() -> std::time::Duration,
     ) {
         let ComputerFunctionThread {
@@ -795,6 +809,7 @@ impl GraphwarComputerPlayerManager {
             through_obstacles,
         );
         let search = params.search(mode);
+        let next = next.into();
         let result = match mode {
             VarMode::Normal => ai.calculate_functions(turn, population, &search, next, now),
             VarMode::DiffEq => ai.calculate_functions_old(turn, population, &search, next, now),
@@ -825,8 +840,11 @@ impl GraphwarComputerPlayerManager {
 
 #[cfg(not(feature = "gdext-bindings"))]
 fn search_clock() -> impl FnMut() -> std::time::Duration {
-    let start = std::time::Instant::now();
-    move || start.elapsed()
+    let mut start = None;
+    move || {
+        let now = std::time::Instant::now();
+        now.duration_since(*start.get_or_insert(now))
+    }
 }
 
 #[cfg(feature = "gdext-bindings")]

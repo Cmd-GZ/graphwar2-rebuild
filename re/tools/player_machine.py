@@ -24,6 +24,14 @@ from v2_task_d12_calls import LinuxElf, MiniEmu
 from unicorn import UC_HOOK_CODE
 
 
+def worker_entry(image, suffix):
+    """Accept the earlier callback or the native-width Words instance, never both."""
+    typed = suffix + "::<gw2_rebuild::graphwar_function_evolutionator::Words>"
+    matches = {pc for pc, name in image.symbols if name.endswith((suffix, typed))}
+    _require(len(matches) == 1, ("worker entry", suffix, matches))
+    return next(iter(matches))
+
+
 class Machine(MiniEmu):
     HEAP_SIZE = 0x2000000
     FILL = 0xAA

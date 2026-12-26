@@ -591,7 +591,7 @@ impl RoomInfoUpdate {
         let locked = game_state_manager.borrow().lock;
 
         let player_manager = self.modules.borrow().get_module::<GraphwarPlayerManager>().unwrap();
-        let current_player_count = u32::try_from(player_manager.borrow().len()).unwrap_or(u32::MAX);
+        let current_player_count = player_manager.borrow().len() as u32;
 
         let connection = self
             .modules
@@ -610,17 +610,14 @@ impl RoomInfoUpdate {
 
         // Acquire `state` before `room_info` in the same lock order as `get_game_info`,
         // releasing `room_info` before `state` so readers never observe a stale snapshot.
-        let mut updated = self.state.lock().expect("room update mutex poisoned");
+        let mut updated = self.state.lock().unwrap();
         *updated = true;
 
-        let ip = IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).expect("\"::1\" is a valid IpAddr");
-        let address = SocketAddr::new(ip, local_port);
-
-        let mut info = self.room_info.lock().expect("GameInfo mutex poisoned");
+        let mut info = self.room_info.lock().unwrap();
         info.room_name = room_name;
         info.game_state = game_state;
         info.current_player_count = current_player_count;
-        info.address = address;
+        info.address = SocketAddr::new(IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).unwrap(), local_port);
         info.axis_mode = axis_mode;
         info.function_mode = function_mode;
         info.turn_mode = turn_mode;

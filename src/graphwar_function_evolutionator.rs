@@ -79,21 +79,32 @@ pub fn table(mode: VarMode) -> &'static [(Function, u32)] {
     }
 }
 
-/// 32-bit word-stream adapter over a `FnMut() -> u64` ChaCha block source.
-///
-/// Consumes the low 32 bits of each `u64` first and buffers the high 32 bits for the next
-/// single-word draw so 32-bit and 64-bit draws advance the underlying block cursor identically
-/// to a native 32-bit RNG buffer.
+/// Live workers draw the requested width. Recorded sources provide two words per call.
 pub struct Words<'a> {
-    src: &'a mut dyn FnMut() -> u64,
-    /// Buffered upper 32 bits from the previous `u64` draw, if not yet consumed.
+    src: Option<&'a mut dyn FnMut() -> u64>,
     spare: Option<u32>,
 }
 
+impl<'a, F: FnMut() -> u64> From<&'a mut F> for Words<'a> {
+    fn from(src: &'a mut F) -> Self {
+        Self::new(src)
+    }
+}
+
+impl<'a> From<&'a mut (dyn FnMut() -> u64 + 'a)> for Words<'a> {
+    fn from(src: &'a mut (dyn FnMut() -> u64 + 'a)) -> Self {
+        Self::new(src)
+    }
+}
+
 impl<'a> Words<'a> {
+    pub(crate) fn thread() -> Self {
+        Self { src: None, spare: None }
+    }
+
     /// Wraps a `FnMut() -> u64` source as a 32-bit word stream.
     pub fn new(src: &'a mut dyn FnMut() -> u64) -> Self {
-        Self { src, spare: None }
+        Self { src: Some(src), spare: None }
     }
 
     /// Draws a single `u32` word.
@@ -101,7 +112,10 @@ impl<'a> Words<'a> {
         match self.spare.take() {
             Some(w) => w,
             None => {
-                let v = (self.src)();
+                let Some(draw) = &mut self.src else {
+                    return rand::random::<u32>();
+                };
+                let v = draw();
                 self.spare = Some((v >> 32) as u32);
                 v as u32
             }
@@ -110,6 +124,9 @@ impl<'a> Words<'a> {
 
     /// Draws two consecutive `u32` words packed as `lo | (hi << 32)`.
     pub fn u64(&mut self) -> u64 {
+        if self.src.is_none() {
+            return rand::random::<u64>();
+        }
         let lo = u64::from(self.word());
         let hi = u64::from(self.word());
         lo | (hi << 32)
@@ -117,6 +134,10 @@ impl<'a> Words<'a> {
 
     /// Draws a standard normal sample `N(0, 1)` from the word stream.
     pub fn normal(&mut self) -> f64 {
+        if self.src.is_none() {
+            use rand::distributions::Distribution;
+            return rand_distr::StandardNormal.sample(&mut rand::thread_rng());
+        }
         let mut wide = || self.u64();
         normal(&mut wide)
     }
@@ -624,11 +645,11 @@ where
     evolve_with_clock(pop, p, mode, next, score, max_secs, || start.elapsed())
 }
 
-fn evolve_with_clock<F>(
+fn evolve_with_clock<'a, F>(
     mut pop: Vec<FunctionResult>,
     p: &Params,
     mode: VarMode,
-    next: &mut dyn FnMut() -> u64,
+    next: impl Into<Words<'a>>,
     mut score: F,
     max_secs: Option<f64>,
     mut now: impl FnMut() -> std::time::Duration,
@@ -637,7 +658,7 @@ where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
     let start = now();
-    let mut w = Words::new(next);
+    let mut w = next.into();
     for _ in 0..p.generations {
         if let Some(limit) = max_secs {
             if now().saturating_sub(start).as_secs_f64() > limit {
@@ -710,12 +731,12 @@ impl GraphwarFunctionEvolutionator {
     }
 
     /// Runs normal-mode multi-slot evolution for `turn.soldier_id` under [`GAME_TIME_BUDGET_SECS`].
-    pub fn calculate_functions(
+    pub fn calculate_functions<'a>(
         &mut self,
         turn: TurnInfo,
         previous: Vec<FunctionResult>,
         p: &Params,
-        next: &mut dyn FnMut() -> u64,
+        next: Words<'a>,
         now: &mut dyn FnMut() -> std::time::Duration,
     ) -> Vec<FunctionResult> {
         let owner = turn.soldier_id;
@@ -780,12 +801,12 @@ impl GraphwarFunctionEvolutionator {
 
     /// Runs single-incumbent evolution (used for differential-equation mode) starting from the
     /// shooter's current formula in the function table.
-    pub fn calculate_functions_old(
+    pub fn calculate_functions_old<'a>(
         &mut self,
         turn: TurnInfo,
         _previous: Vec<FunctionResult>,
         p: &Params,
-        next: &mut dyn FnMut() -> u64,
+        next: Words<'a>,
         now: &mut dyn FnMut() -> std::time::Duration,
     ) -> Vec<FunctionResult> {
         let owner = turn.soldier_id;
@@ -804,13 +825,13 @@ impl GraphwarFunctionEvolutionator {
 
     /// Runs normal-mode evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
     #[allow(clippy::too_many_arguments)]
-    pub fn calculate_functions_with_score<F>(
+    pub fn calculate_functions_with_score<'a, F>(
         previous: Vec<FunctionResult>,
         p: &Params,
         mode: VarMode,
         origin: (f64, f64),
         flip: bool,
-        next: &mut dyn FnMut() -> u64,
+        next: impl Into<Words<'a>>,
         now: &mut dyn FnMut() -> std::time::Duration,
         mut score: F,
     ) -> Vec<FunctionResult>
@@ -833,13 +854,13 @@ impl GraphwarFunctionEvolutionator {
     ///   of the simplified incumbent) at [`COARSE_STEP`], sorts stably by descending score, and
     ///   adopts the first candidate whose [`FINE_STEP`] evaluation satisfies [`variant_b_converged`].
     /// - Simplifies the winning incumbent before returning a single-element `Vec<FunctionResult>`.
-    pub fn calculate_functions_old_with_score<F>(
+    pub fn calculate_functions_old_with_score<'a, F>(
         initial: Option<MathFunction>,
         p: &Params,
         mode: VarMode,
         origin: (f64, f64),
         flip: bool,
-        next: &mut dyn FnMut() -> u64,
+        next: impl Into<Words<'a>>,
         now: &mut dyn FnMut() -> std::time::Duration,
         mut score: F,
     ) -> Vec<FunctionResult>
@@ -854,11 +875,11 @@ impl GraphwarFunctionEvolutionator {
     }
 }
 
-pub(crate) fn evolve_old_with_clock<F>(
+pub(crate) fn evolve_old_with_clock<'a, F>(
     initial: Option<MathFunction>,
     p: &Params,
     mode: VarMode,
-    next: &mut dyn FnMut() -> u64,
+    next: impl Into<Words<'a>>,
     mut score: F,
     max_secs: Option<f64>,
     mut now: impl FnMut() -> std::time::Duration,
@@ -866,7 +887,7 @@ pub(crate) fn evolve_old_with_clock<F>(
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    let mut w = Words::new(next);
+    let mut w = next.into();
     let mut function = initial.unwrap_or_else(|| FunctionRandomizer::from(mode).create_random_function(&mut w));
     if mode == VarMode::Normal {
         function.remove_offset();

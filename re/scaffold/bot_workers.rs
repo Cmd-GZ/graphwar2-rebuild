@@ -71,14 +71,13 @@ impl Registry {
     /// new thread started. MAX - MAX would otherwise disable the timeout.
     pub(crate) fn clock(&self) -> impl FnMut() -> Duration + '_ {
         let id = thread::current().id();
-        let start = Instant::now();
-        let mut first = true;
+        let mut start = None;
         move || {
-            if !std::mem::take(&mut first) && self.cancelled(id) {
-                Duration::MAX
-            } else {
-                start.elapsed()
+            if start.is_some() && self.cancelled(id) {
+                return Duration::MAX;
             }
+            let now = Instant::now();
+            now.duration_since(*start.get_or_insert(now))
         }
     }
 
@@ -113,11 +112,11 @@ mod tests {
         workers.retire(thread);
         tx.send(()).unwrap();
         let (first, next) = done.recv().unwrap();
-        assert_ne!(first, Duration::MAX);
+        assert_eq!(first, Duration::ZERO);
         assert_eq!(next, Duration::MAX);
         // An unrelated active turn still has its normal budget.
         let mut active = workers.clock();
-        active();
+        assert_eq!(active(), Duration::ZERO);
         assert_ne!(active(), Duration::MAX);
         workers.shutdown();
     }

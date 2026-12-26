@@ -34,7 +34,22 @@
     }
 
     #[test]
-    #[should_panic(expected = "expected FunctionInfo")]
+    #[should_panic(expected = "called `Option::unwrap()` on a `None` value")]
+    fn corrected_text_requires_the_soldier_table() {
+        let mut handler = GraphwarEventHandler::default();
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let recorder = FunctionHistoryRecorder::new(&mut handler, queue, Weak::new());
+        recorder.borrow_mut().handle_function_fire_event(&GraphwarEvent::FunctionInfo(
+            ge::FunctionInfoEvent {
+                owner_id: 5,
+                function: "x".into(),
+                corrected_function: Some("x".into()),
+            },
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "explicit panic")]
     fn direct_call_with_fire_instead_of_info_panics() {
         let mut handler = GraphwarEventHandler::default();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));

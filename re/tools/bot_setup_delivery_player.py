@@ -26,6 +26,7 @@ from eval_oracle import linux_math_symbol
 from game_client_oracle import HIGH, START
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
+from player_machine import worker_entry
 from player_machine import AX, CX, DI, DX, IP, R8, R9, SI, SP, XMM0
 from result_authority import FD, LEADER
 from result_authority_player import BuiltPeer, BuiltRoom, TCP, subscriber_maps
@@ -194,7 +195,7 @@ class Client(Guest, BuiltPeer):
             self.pick("::GraphwarComputerPlayerManager>::turn_with_worker"), self.turn
         )
         self.trace(
-            self.pick("::GraphwarFunctionEvolutionator>::calculate_functions"),
+            worker_entry(self, "::GraphwarFunctionEvolutionator>::calculate_functions"),
             self.calculate,
         )
         self.worker, self.send = self.one(WORKER), self.one(SEND)
@@ -243,7 +244,23 @@ class Client(Guest, BuiltPeer):
         return u.reg_read(DI)
 
     def calculate(self, u, *_):
-        check((u.reg_read(DX), u.reg_read(CX)) == (93, 95))
+        # Launch has already verified both IDs in the captured TurnInfo.
+        # Non-generic builds can overwrite the unused player ID before
+        # its first read. Do not mistake that dead argument for a required ID.
+        check(u.reg_read(CX) == 95)
+        if u.reg_read(DX) != 93:
+            pc = u.reg_read(IP)
+            dis = Cs(CS_ARCH_X86, CS_MODE_64)
+            dis.detail = True
+            aliases = {"rdx", "edx", "dx", "dh", "dl"}
+            for ins in dis.disasm(self.rd(pc, 128), pc):
+                check(not ins.mnemonic.startswith(("call", "j", "ret")))
+                reads, writes = ins.regs_access()
+                check(aliases.isdisjoint(map(ins.reg_name, reads)), ins.mnemonic)
+                if {"rdx", "edx"}.intersection(map(ins.reg_name, writes)):
+                    break
+            else:
+                raise AssertionError("unverified player argument")
         check(struct.unpack("<4I", self.rd(u.reg_read(R9), 16)) == (1, 50, 5, 5))
         self.searches.append(self.at)
 

@@ -82,14 +82,15 @@ impl FunctionHistoryRecorder {
             ..
         }) = event
         else {
-            panic!("FunctionHistoryRecorder expected FunctionInfo");
+            panic!()
         };
         let Some(text) = corrected_function else {
             return;
         };
-        let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container)
-            .expect("FunctionHistoryRecorder requires SoldierManager");
-        let Some(player_id) = soldiers.borrow().get_soldier_owner(*owner_id) else {
+        let soldiers =
+            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+        let soldiers = soldiers.borrow();
+        let Some(player_id) = soldiers.get_soldier_owner(*owner_id) else {
             return;
         };
         self.entries

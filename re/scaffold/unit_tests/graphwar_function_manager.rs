@@ -2,7 +2,7 @@
     use std::mem::{offset_of, size_of};
 
     #[test]
-    #[should_panic(expected = "requires GraphwarTickHandler")]
+    #[should_panic(expected = "called `Option::unwrap()` on a `None` value")]
     fn set_function_requires_a_bound_tick_handler() {
         GraphwarFunctionManager::skeleton().set_function(9, "x", None);
     }

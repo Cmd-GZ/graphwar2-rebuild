@@ -18,7 +18,7 @@ from capstone.x86_const import (
 from check_save_level_oracle import ADDR_SAVE_CURRENT_LEVEL, CHECK, HIGH, Gate
 from linux_oracle import SHA256
 from linux_oracle import _require as check
-from player_machine import DI, DX, IP, SI, SP, Machine
+from player_machine import CX, DI, DX, IP, SI, SP, Machine
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as regs
 from unicorn.x86_const import UC_X86_REG_R15 as R15
@@ -26,6 +26,7 @@ from unicorn.x86_const import UC_X86_REG_RBP as BP
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 
 MAX = 2 * HIGH - 1
+MASTER_INDEX = 17  # A nonzero stub result must reach set_bus_mute.
 
 
 def single(items, name):
@@ -193,17 +194,7 @@ class Trial:
             "replay",
             self.replay,
         )
-        # set_hidden_muted(false) is inlined. Intercept the engine only.
-        self.hook(m.pick("::AudioServer>::set_bus_mute"), "unmute", self.unmute)
-        for address, name in m.symbols:
-            if name.endswith(
-                (
-                    "::AudioServer>>::check_rtti",
-                    "::AudioServer>::get_bus_index::<&str>",
-                    "::AudioServer as godot_core::obj::traits::Singleton>::singleton",
-                )
-            ):
-                self.replace(address, lambda u: 0)
+        self.bind_master_bus()
         self.hook(m.one("__rustc::__rust_dealloc"), "free", self.deallocate)
         proc = list(function_insns(m, process))
         # Recover the new-state register from the write and require the
@@ -268,6 +259,46 @@ class Trial:
             "old state",
         )
         self.trace(self.setup_end, "end", lambda u: u.reg_write(IP, m.RET_SENTINEL))
+
+    def bind_master_bus(self):
+        # LLVM may inline get_bus_index into update_muted. Run both forms
+        # down to Godot's StringName and object_method_bind_ptrcall interface.
+        m = self.m
+        binding = m.pick("::BindingStorage>::storage::BINDING")
+        table = m.alloc(0x2868)
+        method, master = m.alloc(8), m.alloc(8)
+        self.audio_server = m.alloc(8)
+        m.wr(binding + 0x1288, words(table))
+        m.wr(binding + 0x12E8, b"\1")
+        m.wr(table + 0x2860, words(method))  # AudioServer.get_bus_index
+        self.replace(m.pick("::BindingStorage>::ensure_main_thread"), lambda _: 0)
+        singleton = m.pick("::AudioServer as godot_core::obj::traits::Singleton>::singleton")
+        self.replace(singleton, lambda _: self.audio_server)
+        self.hook(m.pick("::AudioServer>::set_bus_mute"), "unmute", self.unmute)
+        for address, name in m.symbols:
+            if name.endswith("::AudioServer>>::check_rtti"):
+                self.replace(address, lambda _: 0)
+
+        def create_name(u):
+            check(u.reg_read(DX) == 6 and m.rd(u.reg_read(SI), 6) == b"Master")
+            self.bus_calls.append("create")
+            m.wr(u.reg_read(DI), words(master))
+
+        def get_index(u):
+            check(u.reg_read(DI) == method and u.reg_read(SI) == self.audio_server)
+            check(m.rq(m.rq(u.reg_read(DX))) == master)
+            self.bus_calls.append("index")
+            m.wr(u.reg_read(CX), words(MASTER_INDEX))
+
+        def drop_name(u):
+            check(m.rq(u.reg_read(DI)) == master)
+            self.bus_calls.append("drop")
+
+        for offset, fn in ((0x2F0, create_name), (0x410, get_index), (0x1228, drop_name)):
+            stub = m.alloc(16)
+            m.wr(stub, b"\xc3")
+            m.wr(binding + offset, words(stub))
+            self.replace(stub, fn)
 
     def replace(self, pc, fn):
         m = self.m
@@ -350,6 +381,8 @@ class Trial:
         check(u.reg_read(DI) == self.rec + 24)
 
     def unmute(self, u):
+        check(self.m.rq(u.reg_read(DI)) == self.audio_server and u.reg_read(SI) == MASTER_INDEX)
+        self.bus_calls.append("mute")
         check(self.m.rd(self.audio + 0xE9, 1) == b"\0")
         check(not (u.reg_read(DX) & 255))
 
@@ -398,6 +431,7 @@ class Trial:
         m.wr(self.slot, self.initial)
         m.wr(self.prev, bytes([previous]))
         if not self.orig:
+            self.bus_calls = []
             self.disconnected = self.dropped = False
             m.wr(self.be + 0x1F8, words(1))
             m.wr(self.audio + 0xE9, b"\1")
@@ -423,6 +457,9 @@ class Trial:
             m.uc.reg_write(self.root_register, self.root)
             m.uc.emu_start(self.setup, m.RET_SENTINEL, timeout=5_000_000)
             check(m.uc.reg_read(IP) == m.RET_SENTINEL)
+        if not self.orig:
+            expected = ["create", "index", "drop", "mute"] if route == "exit" else []
+            check(self.bus_calls == expected, self.bus_calls)
         if not self.orig and self.inline_stop:
             stopped = route == "exit" or previous == 6
             check(self.disconnected == self.dropped == stopped)

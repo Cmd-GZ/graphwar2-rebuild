@@ -109,7 +109,7 @@
     }
 
     #[test]
-    #[should_panic(expected = "recorder requires GraphwarTickHandler")]
+    #[should_panic(expected = "called `Option::unwrap()` on a `None` value")]
     fn live_recorder_requires_the_clock() {
         let mut handler = GraphwarEventHandler::default();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
