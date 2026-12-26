@@ -1,8 +1,7 @@
 //! `entity_drawer` 的验收断言。
 //!
-//! ⚠️ 按 `AGENTS.md` §0.2：**这些条数是回归保护，不是复原证据**。
-//! 这里的每一个期望值都抄自 `libgraphwarrust.so` 的机器码，
-//! 注释里给出指令地址 / `.rodata` 槽地址，方便回到反汇编逐条复核。
+//! 固定的角度反例由 `re/tools/ring_draw_lifetime.py` 执行原版取得。
+//! 几何不变量、内部帮助函数和视图回调间的比较只作回归保护。
 //!
 //! 目标函数：`EntityDrawer::draw` = **vaddr `0x4b2890`**（体 `0x4b2890..=0x4b3fea`）。
 
@@ -154,6 +153,22 @@ fn arcs_carry_the_exact_draw_arc_arguments() {
             }
             other => panic!("expected Arc, got {:?}", other),
         }
+    }
+}
+
+#[test]
+fn third_arc_and_arrow_preserve_their_distinct_rounding() {
+    // Linux: fractional tick, closing tick if any, third arc end (f32), third arrow angle (f64).
+    for (tick, base, arc_end, arrow) in [
+        (0x40a9_1c6c_acb5_9e25, Some(f64::from_bits(0x40a8_3800_0002_0365)), 0x4200_3068, 0x403e_f951_0200_49cd),
+        (0x40fe_5512_0891_8020, None, 0x4482_01c4, 0x4090_3e20_45b8_fa51),
+        (0x411e_1544_e3a4_6009, None, 0x4580_8072, 0x40b0_0f88_456e_3e95),
+    ] {
+        let v = f64::from_bits(tick);
+        let arcs = ring_primitives(input(v, base));
+        let Primitive::Arc { end_angle, .. } = arcs[2] else { panic!("expected third arc") };
+        assert_eq!((end_angle as f32).to_bits(), arc_end);
+        assert_eq!(segment_angles(v)[2].to_bits(), arrow);
     }
 }
 

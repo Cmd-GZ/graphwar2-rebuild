@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Compare 2.0.60 ring inputs and rendering arguments in two Linux guest images.
+
+Feed synthetic events to the 22-manager clients. Keep the actual tick getters
+and draw calls. Substitute either the host time or the frozen instant, plus
+scene lookup, packed array and engine APIs. No wall time or rendering needed.
+"""
+
+import argparse
+from pathlib import Path
+from struct import pack, unpack
+
+from entity_ring_oracle import Ring, frames
+from input_signal_lifetime import Player
+from level_generator_oracle import Oracle as Generator
+from linux_oracle import LinuxOracle
+from linux_oracle import _require as check
+from plane_oracle import PlaneOracle
+from player_client_machine import PlayerRoom
+from player_machine import CX, DI, DX, R8, R9, SI, XMM0
+from unicorn import UC_HOOK_CODE
+
+MASK = 2**64 - 1
+S = 10**9
+TICK = 16_666_666
+
+
+def Q(*a):
+    return pack("<" + "Q" * len(a), *a)
+
+
+def fl(x):
+    return unpack("<d", pack("<Q", x & MASK))[0]
+
+
+def x32(u, n):
+    return [u.reg_read(XMM0 + i) & 0xFFFFFFFF for i in range(n)]
+
+
+def timers(m):
+    return sorted((m.u32(p), m.rq(p + 8)) for p in LinuxOracle.buckets(m, m.scene + 24, 16))
+
+
+def transform(m, u):
+    # Ignore the root lookup before entering the numerical draw path.
+    m.ops.clear()
+    m.views.append(tuple(x32(u, 5)))
+
+
+class Packed:
+    def sincos(self, u):
+        self.trig.append(u.reg_read(XMM0) & MASK)
+        return Generator.sincos(self, u)
+
+    # Engine doubles carry opaque array identities through the guest's
+    # copies and releases. Check every argument at the call boundary.
+    def start_arrays(self, slots=None):
+        self.ops = []
+        for name, n in (("vector2::Vector2", 2), ("color::Color", 4)):
+            prefix = (
+                name + " as godot_core::builtin::collections::packed_array_element::PackedElement>::"
+            )
+            for suffix, fn in (
+                ("ffi_default", self.empty),
+                ("op_push_back", self.push),
+                ("ffi_to_variant", self.convert),
+                ("ffi_destroy", self.drop),
+            ):
+                pc = self.pick(prefix + suffix) if slots is None else self.rq(next(slots))
+                (self._hook if slots is None else self.hook)(pc, lambda u, fn=fn, n=n: fn(u, n))
+        if slots is None:
+            self._hook("::Object>::call::<&str>", self.invoke_polygon)
+            self._hook("::variant::Variant as core::ops::drop::Drop>::drop", self.release)
+        else:
+            self.hook(0x3A01A0, self.invoke_polygon)
+            self.hook(self.rq(0x9BA720), self.release)
+
+    def empty(self, u, n):
+        self.ops.append(("new", n))
+        self.wr(u.reg_read(DI), Q(self.alloc(n * 12), 0))
+
+    def push(self, u, n):
+        self.ops.append(("push", n))
+        a, b = u.reg_read(DI), u.reg_read(SI)
+        p, i = unpack("<2Q", self.rd(a, 16))
+        check(self.u32(b) == 0 and i < 3, (n, i, self.u32(b)))
+        self.wr(p + i * 4 * n, self.rd(b + 4, n * 4))
+        self.wr(a + 8, Q(i + 1))
+        return 1
+
+    def convert(self, u, n):
+        self.ops.append(("convert", n))
+        p, i = unpack("<2Q", self.rd(u.reg_read(DI), 16))
+        check(i == 3)
+        self.wr(u.reg_read(SI), Q(n, p, i))
+
+    def drop(self, u, n):
+        self.ops.append(("drop", n))
+        check(self.rq(u.reg_read(DI) + 8) == 3)
+
+    def invoke_polygon(self, u):
+        check(u.reg_read(CX) == 12 and self.rd(u.reg_read(DX), 12) == b"draw_polygon")
+        check(u.reg_read(R9) == 2)
+        n, p, i, m, c, j = unpack("<6Q", self.rd(u.reg_read(R8), 48))
+        check((n, i, m, j) == (2, 3, 4, 3))
+        self.ops.append(("call", 0))
+        self.wr(u.reg_read(DI), Q(7, 0, 0))
+        pts = [list(unpack("<2I", self.rd(p + i * 8, 8))) for i in range(3)]
+        cs = [list(unpack("<4I", self.rd(c + i * 16, 16))) for i in range(3)]
+        check(cs[0] == cs[1] == cs[2])
+        self.order.append("p")
+        if isinstance(self, Ring):
+            self.arrows[-1].update(points=pts, rgba=cs[0])
+        else:
+            self.arrows.append(dict(points=pts, rgba=cs[0]))
+
+    def release(self, u):
+        self.ops.append(("release", self.rq(u.reg_read(DI))))
+
+    def guard(self, u):
+        self.ops.append(("base", 0))
+        self.wr(u.reg_read(DI), Q(1, 2, 3, 4, 5))
+
+    def unguard(self, u):
+        self.ops.append(("end", 0))
+
+
+class Original(Packed, Ring):
+    def __init__(self):
+        self.clock_calls = []
+        super().__init__()
+        self.hook_funcs.pop(0x519530)
+        self.hook_funcs.pop(0x8AD940)
+        self.hook(0x8AD940, lambda u: transform(self, u))
+        self.start_arrays(
+            iter((0x9BC098, 0x9BC0A0, 0x9BB200, 0x9BB208, 0x9BC0A8, 0x9BC0B0, 0x9BB1F0, 0x9BB1F8))
+        )
+        self.hook(0x4B1800, lambda u: self.ops.append(("base", 0)) or PlaneOracle.plane_base(self, u))
+        self.hook(0x47FB90, self.unguard)
+        self.hook(self.rq(0x9BBED0), self.sincos)
+        self.entry = 0x4B2890
+        self.legacy = False
+        self.clock_entry = 0x519530
+        self.niche = S
+
+    def arc(self, u):
+        self.ops.append(("arc", 0))
+        check(u.reg_read(SI) == 10 and u.reg_read(CX) & 255 == 0)
+        return super().arc(u)
+
+    def now(self, u):
+        self.clock_calls.append(self.timer)
+        return super().now(u)
+
+
+class Mirror(Packed, PlayerRoom):
+    _hook = Player._hook
+    remote_event = Player.remote_event
+
+    def __init__(self, path):
+        super().__init__(path, 77)
+        self.legacy = not any(
+            name.endswith(
+                "::Vector2 as godot_core::builtin::collections::packed_array_element::PackedElement>::ffi_to_variant"
+            )
+            for pc, name in self.symbols
+        )
+        self.niche = 2**32 - 1
+        self.clock_calls = []
+        self.clock_entry = self.pick("::GraphwarTickHandler>::get_fractional_tick")
+        self.scene = self.alloc(0x180)
+        self.owner = self.alloc(0x300)
+        self.wr(self.owner, Q(2, 1, 0))
+        self.wr(self.owner + 0x1F8, self.rd(self.client, 72))
+        self.client = self.owner + 0x1F8
+        self.modules = self.client + 64
+        self.handler = self.client + 8
+        # The 24-byte Base is followed by the empty 48-byte timer map.
+        self.wr(self.scene, Q(1, 2, 3))
+        empty = self.alloc(16)
+        self.wr(empty, b"\xff" * 16)
+        self.wr(self.scene + 24, Q(empty, 0, 0, 0, 12345, 67890))
+        rc = self.invoke(
+            self.pick(
+                "::get_module::<gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager>"
+            ),
+            self.rq(self.modules) + 24,
+        )
+        self.wr(rc, Q(self.rq(rc) - 1))
+        self.local = rc + 24
+        self.bots = self.manager("computer_player_manager") - 24
+        self.decode = self.pick("::GraphwarEvent>::deserialize")
+        self.entry = self.pick(
+            "::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::draw"
+        )
+        self._hook("::entity_drawer::EntityDrawer>::live_backend", self.backend)
+        self._hook("::Control>::get_size", lambda u: PlaneOracle.get_size(self, u))
+        self._hook("::CanvasItem>::draw_arc_full", self.arc)
+        self._hook("::CanvasItem>::draw_set_transform_full", lambda u: transform(self, u))
+        self._hook("::InitTracker>::assert_constructed", lambda u: 0)
+        self._hook(
+            "::entity_drawer::EntityDrawer as godot_core::obj::traits::WithBaseField>::base_mut",
+            self.guard,
+        )
+        self._hook("::Control>>::from_obj_sys_weak", lambda u: u.reg_write(DX, 3) or 2)
+        for pc, name in set(self.symbols):
+            if name.endswith("::Control>>::check_rtti"):
+                self._hook(pc, lambda u: 0)
+        self._hook(
+            "::Control>>::cast::<gw2_rebuild::entity_drawer::EntityDrawer>",
+            lambda u: self.wr(u.reg_read(DI), Q(1, 2, self.scene)),
+        )
+        prefix = "::InaccessibleGuard<gw2_rebuild::entity_drawer::EntityDrawer>>::new"
+        if not any(t.endswith(prefix) for _, t in self.symbols):
+            prefix = "::InstanceStorage<gw2_rebuild::entity_drawer::EntityDrawer> as godot_core::storage::instance_storage::Storage>::get_inaccessible"
+            self.wr(self.scene, Q(1, 2, self.alloc(24)))
+        self._hook(prefix, lambda u: self.ops.append(("base", 0)) or self.wr(u.reg_read(DI), Q(1, 2, 3)))
+        self._hook(self.base_guard_drop(self.entry), self.unguard)
+        if not self.legacy:
+            self.start_arrays()
+            return
+        # Previous guest converted two slices and used a typed polygon.
+        self.ops = []
+        self._hook("::CanvasItem>::draw_polygon_full", self.poly)
+        self._hook(
+            "::ExDrawPolygon>::new",
+            lambda u: self.wr(
+                u.reg_read(DI),
+                Q(1, u.reg_read(DX), 0, 1, u.reg_read(CX), 0, 0, 0, 0, 0, 0, 0, u.reg_read(SI)),
+            ),
+        )
+        for name, n in (("vector2::Vector2", 2), ("color::Color", 4)):
+            self._hook(
+                name
+                + " as godot_core::builtin::collections::packed_array_element::PackedElement>::ffi_destroy",
+                lambda u: 0,
+            )
+            pcs = {
+                p
+                for p, s in self.symbols
+                if ("::" + name + "> as core::convert::From<&[godot_core::builtin::") in s
+                and s.endswith(">>::from")
+            }
+            check(len(pcs) == 1, (name, pcs))
+            self._hook(pcs.pop(), lambda u, n=n: self.packed(u, n))
+
+    def backend(self, u):
+        self.wr(self.owner, Q(self.rq(self.owner) + 1))
+        return self.owner
+
+    def host(self, u, name):
+        if name == "clock_gettime" and hasattr(self, "timer"):
+            self.clock_calls.append(self.timer)
+            self.wr(u.reg_read(SI), Q(*divmod(self.timer, S)))
+            return 0
+        if name == "sincos":
+            return self.sincos(u)
+        return super().host(u, name)
+
+    def xmm_get(self, i):
+        return fl(self.uc.reg_read(XMM0 + i))
+
+    def arc(self, u):
+        self.ops.append(("arc", 0))
+        check(u.reg_read(SI) == 10 and u.reg_read(CX) & 255 == 0)
+        self.arcs.append([*x32(u, 6), *unpack("<4I", self.rd(u.reg_read(DX), 16))])
+        self.order.append("a")
+
+    def packed(self, u, n):
+        self.ops.append(("slice", n))
+        check(u.reg_read(DX) == 3, ("packed", n, u.reg_read(DX)))
+        p = self.alloc(12 * n)
+        self.wr(p, self.rd(u.reg_read(SI), 12 * n))
+        self.wr(u.reg_read(DI), Q(p))
+
+    def poly(self, u):
+        self.ops.append(("typed", 0))
+        p, c = [self.rq(u.reg_read(r)) for r in (SI, DX)]
+        points = [list(unpack("<2I", self.rd(p + i * 8, 8))) for i in range(3)]
+        cs = [list(unpack("<4I", self.rd(c + i * 16, 16))) for i in range(3)]
+        check(
+            cs[0] == cs[1] == cs[2],
+            (cs, points, hex(c), hex(p), [hex(u.reg_read(reg)) for reg in (DI, SI, DX, CX)]),
+        )
+        self.arrows.append(dict(points=points, rgba=cs[0]))
+        self.order.append("p")
+
+    def players(self, local, bots):
+        p = self.alloc(4 * len(local)) if local else 4
+        if local:
+            self.wr(p, pack("<" + "I" * len(local), *local))
+        self.wr(self.local, Q(len(local), p, len(local)))
+        # As in DrawOracle.bot_keys, install a small synthetic computer roster.
+        self.wr(self.bots + 0x50, Q(12345, 67890))
+        key = self.alloc(4)
+        ctrl = self.alloc(16 * 120 + 32) + 16 * 120
+        group = bytearray([255] * 16)
+        for player in bots:
+            self.wr(key, pack("<I", player))
+            h = self.invoke(self.pick("::hash_one::<&u32>"), self.bots + 0x50, key)
+            i = h & 15
+            while group[i] != 255:
+                i = (i + 1) & 15
+            group[i] = h >> 57
+            self.wr(ctrl - 120 * (1 + i), pack("<I", player))
+        self.wr(ctrl, bytes(group * 2))
+        self.wr(self.bots + 0x30, Q(ctrl, 15, 14 - len(bots), len(bots)))
+
+    def feed(self, events):
+        for name, data in events:
+            self.remote_event(name, **data)
+
+    def render(self, value):
+        self.order, self.arcs, self.arrows = [], [], []
+        self.invoke(self.entry, self.scene)
+        check(self.rq(self.owner) == 2 and self.rq(self.owner + 16) == 0)
+        p, n = unpack("<2Q", self.rd(self.gsm + 80, 16))
+        check(n < 50, n)
+        return dict(
+            order="".join(self.order),
+            arcs=self.arcs,
+            arrows=self.arrows,
+            pending=[self.u32(p + 4 * i) for i in range(n)],
+        )
+
+
+def observe_clock(m):
+    # Record the return value as consumed in EntityDrawer::draw, not a separate call.
+    if isinstance(m, Ring):
+        site = 0x4B2E15
+        check(m.rd(site - 5, 1) == b"\xe8")
+        check(site + unpack("<i", m.rd(site - 4, 4))[0] == m.clock_entry)
+    else:
+        from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+        from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+
+        cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        cs.detail = True
+        end = min(pc for pc, _ in m.symbols if pc > m.entry)
+        sites = []
+        for ins in cs.disasm(m.rd(m.entry, end - m.entry), m.entry):
+            if ins.mnemonic != "call":
+                continue
+            arg = ins.operands[0]
+            if arg.type == X86_OP_IMM:
+                target = arg.imm
+            elif arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP:
+                target = m.rq(ins.address + ins.size + arg.mem.disp)
+            else:
+                continue
+            if target == m.clock_entry:
+                sites.append(ins.address + ins.size)
+        [site] = sites
+
+    def leave(u, *_):
+        m.fractional.append(u.reg_read(XMM0) & MASK)
+
+    m.uc.hook_add(UC_HOOK_CODE, leave, begin=site, end=site)
+    print("draw", hex(m.entry), "getter", hex(m.clock_entry), "return to", hex(site))
+
+
+ARC_OPS = [("base", 0), ("arc", 0), ("end", 0)]
+POLY_OPS = (
+    [("new", 2)]
+    + [("push", 2)] * 3
+    + [("new", 4)]
+    + [("push", 4)] * 3
+    + [
+        ("base", 0),
+        ("convert", 2),
+        ("drop", 2),
+        ("convert", 4),
+        ("drop", 4),
+        ("call", 0),
+        ("release", 7),
+        ("release", 2),
+        ("release", 4),
+        ("end", 0),
+    ]
+)
+LEGACY_OPS = [("slice", 2), ("slice", 4), ("base", 0), ("typed", 0), ("end", 0)]
+
+
+def draw(m, whole, rest, frozen):
+    base = 13 * S - 1
+    elapsed = whole * TICK
+    m.timer = base + elapsed + rest
+    slot = divmod(m.timer, S) if frozen else (0, m.niche)
+    m.wr(m.tick, pack("<QI4xQI4xQI4x", *divmod(base, S), *divmod(elapsed, S), *slot))
+    m.wr(m.tick + 64, pack("<I", whole))
+    m.clock_calls.clear()
+    m.views = []
+    m.ops.clear()
+    m.fractional = []
+    m.trig = []
+    state = m.render(None)
+    check(m.clock_calls == ([] if frozen else [m.timer]), (m.clock_calls, m.timer))
+    [f] = m.fractional
+    [view] = m.views
+    check(m.ops[:1] == [("end", 0)], m.ops[:4])
+    expected = [("end", 0)]
+    rings = []
+    ia = ip = 0
+    order = state["order"]
+    while order:
+        check(order[:3] == "aaa", order)
+        order = order[3:]
+        arcs = state["arcs"][ia : ia + 3]
+        check(len(arcs) == 3 and all(a[:2] == arcs[0][:2] for a in arcs))
+        ia += 3
+        expected += 3 * ARC_OPS
+        arrows = []
+        if order.startswith("ppp"):
+            order = order[3:]
+            expected += 3 * (LEGACY_OPS if m.legacy else POLY_OPS)
+            for j in range(3):
+                poly = state["arrows"][ip]
+                trig = m.trig[ip * 3 : ip * 3 + 3]
+                check(len(trig) == 3 and len(set(trig)) == 3, trig)
+                if isinstance(m, Ring):
+                    check(poly["args"][3] == trig[0])
+                arrows.append([poly["points"], poly["rgba"], sorted(trig)])
+                m.trig_orders.add(tuple(sorted(trig, key=fl).index(a) for a in trig))
+                ip += 1
+        rings.append([arcs, arrows])
+    check(ia == len(state["arcs"]) and ip == len(state["arrows"]) and ip * 3 == len(m.trig))
+    check(expected == m.ops, (expected[:32], m.ops[:32]))
+    check(len({tuple(x[0][0][:2]) for x in rings}) == len(rings), "ambiguous position")
+    # Preserve the three arcs and optional arrow triples within each
+    # position. Observe sincos argument bits independently of scheduling.
+    # Compare pending membership and not the order of independent actors.
+    return (f, view, timers(m), sorted(state["pending"]), sorted(rings))
+
+
+def phases(mode):
+    fs = frames(mode)
+    for i, (tick, events) in enumerate(fs):
+        local, bots = ([7, 11], [11]) if i < 11 else ([7], [])
+        if i == 1:
+            local, bots = [], []
+        yield str(i), int(tick), round((tick - int(tick)) * TICK), events, local, bots
+    # Re-enter WaitingForFunctions after a rewind to reopen active rings.
+    reset = [("GameStateInfo", dict(game_state="Setup")), *next(frames(mode))[1][1:]]
+    yield "reset", 3100, 0, reset, [7, 11], []
+    fire = [("FunctionFire", dict(soldier_id=107 if mode == "SimultaneousTurns" else 111))]
+    yield "fire", 3100, 1, fire, [7, 11], []
+    yield "partial", 3114, 3537586, [], [7, 11], []
+    yield "full", 3134, 0, [], [7, 11], []
+    yield "closed-midpoint", 3214, 3537586, [], [7, 11], []
+    yield "back", 3098, 0, [], [7, 11], []
+    yield "pause-delta", 3300, TICK + 1, [], [7, 11], []
+    yield "open-midpoint", 124241, 2118198, reset, [7, 11], []
+    yield "open-second", 492881, 3705112, [], [7, 11], []
+    yield "max", 2**32 - 1, TICK - 1, [], [7, 11], []
+    yield "wrap", 0, 1, [], [7, 11], []
+
+
+# Each tuple is (fractional tick, third arrow angle, third arc end, previous end). The
+# midpoints are representable using integer ticks and integer nanoseconds.
+WITNESSES = {
+    "closed-midpoint": (0x40A91C6CACB59E25, 0x403EF951020049CD, 0x42003068, 0x42003067),
+    "open-midpoint": (0x40FE551208918020, 0x40903E2045B8FA51, 0x448201C4, 0x448201C3),
+    "open-second": (0x411E1544E3A46009, 0x40B00F88456E3E95, 0x45808072, 0x45808073),
+}
+
+
+def run(m, mode):
+    observe_clock(m)
+    result = {}
+    m.trig_orders = set()
+    for label, tick, ns, events, local, bots in phases(mode):
+        if events:
+            m.feed(events)
+        m.players(local, bots)
+        free = draw(m, tick, ns, False)
+        frozen = draw(m, tick, ns, True)
+        check(free == frozen, (mode, label, "running vs frozen"))
+        result[label] = free
+    check(len(result) == 26)
+    counts = [
+        2 * sum(len(group[index]) for row in result.values() for group in row[4]) for index in (0, 1)
+    ]
+    print(
+        mode,
+        2 * len(result),
+        "draws, arcs and arrows",
+        counts,
+        "sincos order (-,center,+ ranks)",
+        sorted(m.trig_orders),
+    )
+    return result
+
+
+def compare(mode, orig, data, previous):
+    check(orig.keys() == data.keys())
+    changes = {}
+    for key, (f, view, stored, pending, rings) in orig.items():
+        candidate = data[key]
+        check((f, view, stored, pending) == candidate[:4], (mode, key, "time, view, timers or pending"))
+        check(len(rings) == len(candidate[4]), (mode, key, "visibility"))
+        diffs = []
+        for (arcs, arrows), (actual, triangles) in zip(rings, candidate[4], strict=True):
+            check(arrows == triangles, (mode, key, "triangle points, colors or angle inputs"))
+            check(arcs[:2] == actual[:2], (mode, key, "first or second arc"))
+            a, b = arcs[2], actual[2]
+            check(a[:4] + a[5:] == b[:4] + b[5:], (mode, key, "third arc except end"))
+            if a[4] != b[4]:
+                diffs.append((a[4], b[4]))
+        if key in WITNESSES:
+            expect = WITNESSES[key][2:]
+            n = 1 if mode == "SequentialTurns" or key == "closed-midpoint" else 2
+            check(sum(arc[2][4] == expect[0] for arc, _ in rings) == n, (key, mode, "original end bits"))
+            check(diffs == ([expect] * n if previous else []), (mode, key, "end bits", diffs))
+            print(
+                key,
+                "fraction",
+                hex(f),
+                "original",
+                hex(expect[0]),
+                "compared",
+                hex(expect[previous]),
+                "count",
+                n,
+            )
+        if diffs:
+            changes[key] = len(diffs)
+    check(set(changes) == (set(WITNESSES) if previous else set()), (mode, changes))
+    print("previous" if previous else "matched", changes)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument(
+        "--previous", type=Path, help="negative control with slice arrays and the old third arc"
+    )
+    parser.add_argument(
+        "--player", type=Path, help="unstripped candidate player with the dynamic two-array call"
+    )
+    args = parser.parse_args()
+    for mode in ("SimultaneousTurns", "SequentialTurns"):
+        orig = run(Original(), mode)
+        for label, (tick, angle, end, _) in WITNESSES.items():
+            fraction, _, stored, _, rings = orig[label]
+            check(fraction == tick, (label, hex(fraction)))
+            if label == "closed-midpoint":
+                check(0x40A8380000020365 in dict(stored).values(), (label, stored))
+            check(any(arcs[2][4] == end for arcs, _ in rings), (label, mode))
+            arrows = [triangles[2][2][1] for _, triangles in rings if triangles]
+            check(arrows and all(actual == angle for actual in arrows), (label, mode, arrows))
+        for path, previous in [(args.previous, True), (args.player, False)]:
+            if path:
+                m = Mirror(path)
+                compare(mode, orig, run(m, mode), previous)
+                check(previous == m.legacy, "unexpected polygon API")
+    print("ring comparison passed")
+
+
+if __name__ == "__main__":
+    main()

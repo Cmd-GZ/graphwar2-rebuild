@@ -94,7 +94,7 @@ impl Color {
     }
 }
 
-/// Computes the three segment center angles `[A0, A0 + 2*pi/3, A0 + 4*pi/3]` at fractional tick `v`.
+/// Computes the three arrow angles `[A0, A0 + 2*pi/3, A0 + 4*pi/3]` at fractional tick `v`.
 pub fn segment_angles(v: f64) -> [f64; SEGMENT_COUNT] {
     let a0 = v / ANGLE_DIVISOR;
     [a0, a0 + SEGMENT_STEP_RAD, a0 + SEGMENT_STEP2_RAD]
@@ -145,7 +145,11 @@ pub struct EntityRingInput {
 impl EntityRingInput {
     fn arcs(self) -> [(f64, f64); SEGMENT_COUNT] {
         let half = half_angle(self.v, self.base);
-        segment_angles(self.v).map(|center| (center - half, center + half))
+        let first = self.v / ANGLE_DIVISOR;
+        let second = first + SEGMENT_STEP_RAD;
+        // The arcs advance one segment at a time. Arrows use the doubled step.
+        [first, second, second + SEGMENT_STEP_RAD]
+            .map(|center| (center - half, center + half))
     }
 }
 
@@ -765,9 +769,18 @@ impl EntityDrawer {
     ) {
         let points = entity_drawer::arrow_head(center, r, theta)
             .map(|p| Vector2::new(p.x as f32, p.y as f32));
-        let vertices = PackedVector2Array::from(&points[..]);
-        let colors = PackedColorArray::from(&[color_of(color); 3][..]);
-        self.base_mut().draw_polygon(&vertices, &colors);
+        let mut vertices = PackedVector2Array::new();
+        for point in points {
+            vertices.push(point);
+        }
+        let mut colors = PackedColorArray::new();
+        for _ in 0..3 {
+            colors.push(color_of(color));
+        }
+        self.base_mut().call(
+            "draw_polygon",
+            &[Variant::from(vertices), Variant::from(colors)],
+        );
         #[cfg(not(feature = "player-build"))]
         self.diag_push_poly(points.to_vec());
     }
