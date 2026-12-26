@@ -8050,3 +8050,37 @@ for f in keypad_dispatch input_signal_lifetime; do "$P" -B "re/tools/$f.py" --ch
 "$P" -B re/tools/function_button_live.py --client client
 "$P" -B re/tools/input_room_live.py --client client --check
 ```
+
+## 261. 编辑和开火时的回合借用
+
+〔观测〕Linux 2.0.60 的提交回调把缓存副本交给 `GraphwarGameClient::fire_function`（`0x516510`）。它在 `0x51652e` 先调用 `update_function`（`0x516ad0`），返回后重新取回合名单。两轮各有一个共享借用。
+
+| 阶段 | 取得回合管理器后建立借用 | 归还借用 | 冲突时的原版源码位置 |
+|---|---|---|---|
+| 更新文本 | `0x516b3f` | `0x516e5b` | `src/graphwar_game_client.rs:173:41` |
+| 请求开火 | `0x51657d` | `0x516804` | `src/graphwar_game_client.rs:159:41` |
+
+〔观测〕[请求探针](../tools/function_requests.py)先用原版的 22 个客户端模块。交叉模式的两组散列初值给出 `[7,11,22]` 和 `[22,7,11]`，本地玩家为 7、22。分别把无人、7、7 与 22 标为机器人，合计运行 12 次编辑或回车回调。共享借用覆盖本地玩家与机器人管理器查找、名单复制和筛选、有合格玩家时的请求入队。释放名单和两个管理器句柄后才归还借用，最后释放回合管理器句柄。内部名单锁只保护取名单这一段。
+
+〔观测〕再将三个模块的查询结果替换为可控句柄，其余仍执行客体里的回调、缓存、回合、名单查表和事件队列。分配与系统调用由宿主提供。经编辑、回车、键盘及三个对应的单次调用入口，另加直接更新和开火，共 258 例。包含排队跨尾、暂存、空文本、内嵌 NUL、模块缺失和借用冲突。157 例正常返回，101 例在首个错误处停止，不含异常展开。
+
+| 与原版比较 | `fe46794a` | 本次玩家库 |
+|---|---:|---:|
+| 所比轨迹相同 | 34 | 258 |
+| 仅回合借用的起止位置不同 | 203 | 0 |
+| 最终同为借用错误，但先查了其他模块 | 8 | 0 |
+| 首个错误由借用冲突变成缺模块 | 13 | 0 |
+
+〔逐位〕两版缓存与请求的文本字节、事件种类、顺序和玩家编号都与原版相符。〔观测〕146 例未入队，49 例只更新，58 例先更新再开火，5 例只开火。最后五例特意在取第二份名单时才加入合格玩家。同样能构造第一轮选 7、第二轮选 22。两轮都按当次顺序选首位本地真人。
+
+〔未知〕正常对局中能否在两轮之间改变名单，或同时遇到回合独占借用和本地管理器缺失。调用点未用到的原始 Rust 返回类型也未确定。复原端保留供诊断使用的布尔返回值。可另加 `--previous` 指向 `fe46794a` 或 `f3c46832` 的已核旧库。
+
+```bash
+P=.reference/venv/bin/python
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+cargo build --locked --offline --release -p gw2-rebuild --no-default-features --features player-build
+"$P" -B re/tools/function_requests.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/input_delivery_oracle.py --check
+"$P" -B re/tools/backend_requests.py --check
+cargo test --offline --test input_delivery_truth
+```

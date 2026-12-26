@@ -184,3 +184,33 @@ fn simultaneous_clients_follow_their_actual_bucket_order_skipping_remote_and_bot
         }
     }
 }
+
+// The original enters the TurnManager borrow error before trying the missing
+// local player slot. See function_requests.py for both passes of a submit.
+#[test]
+fn turn_borrow_precedes_local_lookup() {
+    use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::rc::Rc;
+
+    let mut client = GraphwarGameClient::new(None, None);
+    let turns = client.get_module::<GraphwarTurnManager>();
+    let queued = client.event_queue.borrow().len();
+    let mut partial = GraphwarModuleContainer::new();
+    partial.add_module(turns.clone());
+    let original = client.modules.replace(partial);
+    let owners = Rc::strong_count(&turns);
+    let busy = turns.borrow_mut();
+    for request in [GraphwarGameClient::update_function, GraphwarGameClient::fire_function] {
+        let error = catch_unwind(AssertUnwindSafe(|| request(&mut client, "x"))).unwrap_err();
+        let msg = error.downcast_ref::<String>().map(String::as_str)
+            .or_else(|| error.downcast_ref::<&str>().copied()).unwrap();
+        assert!(msg.contains("already mutably borrowed"), "{msg}");
+        assert_eq!(Rc::strong_count(&turns), owners);
+        assert_eq!(client.event_queue.borrow().len(), queued);
+    }
+    drop(busy);
+    client.modules.replace(original);
+    assert!(!client.fire_function("x"));
+    assert!(turns.try_borrow_mut().is_ok());
+}

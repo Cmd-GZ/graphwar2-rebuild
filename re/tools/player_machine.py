@@ -1,4 +1,4 @@
-"""Run guest-only Linux player code, providing memory, TLS and libc services."""
+"""Run Linux player and reference code with guest memory, TLS and libc services."""
 
 import ctypes
 import hashlib
@@ -18,9 +18,9 @@ from unicorn.x86_const import (
     UC_X86_REG_XMM0 as XMM0,
 )
 from eval_oracle import linux_math_symbol
-from linux_oracle import _require
+from linux_oracle import SHA256, _require
 from owner_drop_oracle import player_image
-from v2_task_d12_calls import MiniEmu
+from v2_task_d12_calls import LinuxElf, MiniEmu
 from unicorn import UC_HOOK_CODE
 
 
@@ -28,10 +28,18 @@ class Machine(MiniEmu):
     HEAP_SIZE = 0x2000000
     FILL = 0xAA
 
-    def __init__(self, path):
-        image, symbols = player_image(path)
+    def __init__(self, path, *, reference=False):
+        if reference:
+            image = LinuxElf(path)
+            _require(hashlib.sha256(image.data).hexdigest() == SHA256, "unexpected Linux reference")
+            symbols = [
+                (0x528060 + 16 * i, "__rustc::__rust_" + name)
+                for i, name in enumerate(("alloc", "dealloc", "realloc", "alloc_zeroed"))
+            ]
+        else:
+            image, symbols = player_image(path)
         super().__init__(image, dispatch_all=False)
-        print("Linux player", hashlib.sha256(image.data).hexdigest())
+        print("Linux reference" if reference else "Linux player", hashlib.sha256(image.data).hexdigest())
         self.symbols = symbols
         self.relative_slots = image.rel
         one = self.one

@@ -416,9 +416,10 @@ impl GraphwarGameClient {
         use crate::graphwar_turn_manager::GraphwarTurnManager;
         self.update_function(function);
         let turns = self.get_module::<GraphwarTurnManager>();
+        let turns = turns.borrow();
         let local = self.get_module::<GraphwarLocalPlayerManager>();
         let bots = self.get_module::<GraphwarComputerPlayerManager>();
-        let players = turns.borrow().get_current_turn_players();
+        let players = turns.get_current_turn_players();
         for player_id in players {
             if !local.borrow().is_local_player(player_id) || bots.borrow().is_computer_player(player_id) {
                 continue;
@@ -438,9 +439,10 @@ impl GraphwarGameClient {
         use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
         let turns = self.get_module::<GraphwarTurnManager>();
+        let turns = turns.borrow();
         let local = self.get_module::<GraphwarLocalPlayerManager>();
         let bots = self.get_module::<GraphwarComputerPlayerManager>();
-        let players = turns.borrow().get_current_turn_players();
+        let players = turns.get_current_turn_players();
         for player_id in players {
             if !local.borrow().is_local_player(player_id) || bots.borrow().is_computer_player(player_id) {
                 continue;

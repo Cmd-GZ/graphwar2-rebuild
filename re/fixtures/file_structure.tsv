@@ -185,10 +185,10 @@ src/graphwar_game_client.rs	118	GraphwarGameClient::disconnect	src/graphwar_game
 src/graphwar_game_client.rs	130	GraphwarGameClient::process	src/graphwar_game_client.rs:374	7	12	交叠(G2)	0	2	130..132	1	是	0x518400	S	—
 src/graphwar_game_client.rs	139	GraphwarGameClient::tick	src/graphwar_game_client.rs:403	8	9	顺序一致	6	2	139..140	1	是	0x518240	A	—
 src/graphwar_game_client.rs	152	GraphwarGameClient::fire_function	src/graphwar_game_client.rs:409	9	13	顺序一致	11	4	152..165	1	是	0x516510	S	—
-src/graphwar_game_client.rs	152	GraphwarGameClient::update_function	src/graphwar_game_client.rs:437	10	0	交叠(G2)	0	4	152..179	1	是	0x516ad0	S	—
-src/graphwar_game_client.rs	152	GraphwarGameClient::request_add_bot	src/graphwar_game_client.rs:462	11	0	交叠(G2)	0	3	152..235	1	是	0x516970	S	—
-src/graphwar_game_client.rs	152	GraphwarGameClient::send_chat_message	src/graphwar_game_client.rs:476	12	0	交叠(G2)	0	3	152..242	1	是	0x5172d0	S	—
-src/graphwar_game_client.rs	152	GraphwarGameClient::request_lock_change	src/graphwar_game_client.rs:490	13	0	交叠(G2)	0	3	152..228	1	是	0x517490	S	—
+src/graphwar_game_client.rs	152	GraphwarGameClient::update_function	src/graphwar_game_client.rs:438	10	0	交叠(G2)	0	4	152..179	1	是	0x516ad0	S	—
+src/graphwar_game_client.rs	152	GraphwarGameClient::request_add_bot	src/graphwar_game_client.rs:464	11	0	交叠(G2)	0	3	152..235	1	是	0x516970	S	—
+src/graphwar_game_client.rs	152	GraphwarGameClient::send_chat_message	src/graphwar_game_client.rs:478	12	0	交叠(G2)	0	3	152..242	1	是	0x5172d0	S	—
+src/graphwar_game_client.rs	152	GraphwarGameClient::request_lock_change	src/graphwar_game_client.rs:492	13	0	交叠(G2)	0	3	152..228	1	是	0x517490	S	—
 src/graphwar_game_client.rs	152	GraphwarGameClient::process	src/graphwar_game_client.rs:374	14	0	交叠(G2)	0	1	152..152	5	否	0x3d6080,0x3d7380,0x3d7630,0x516450…	W	—
 src/graphwar_game_client.rs	186	GraphwarBackend::button_pressed	src/graphwar_backend.rs:731	15	34	他在别文件	33	1	186..186	1	是	0x514a10	X	—
 src/graphwar_game_client.rs	190	—	—	16	4	同锚组不可定序	3	1	190..190	2	否	0x4c5b50,0x4d8d30	—	—
@@ -199,7 +199,7 @@ src/graphwar_game_client.rs	206	—	—	20	4	同锚组不可定序	3	1	206..206	
 src/graphwar_game_client.rs	210	—	—	21	4	同锚组不可定序	3	1	210..210	2	否	0x4d2550,0x4d96e0	—	—
 src/graphwar_game_client.rs	214	—	—	22	4	同锚组不可定序	3	1	214..214	2	否	0x4d1d50,0x4d8ff0	—	—
 src/graphwar_game_client.rs	218	—	—	23	4	同锚组不可定序	3	1	218..218	2	否	0x4d1ca0,0x4d9500	—	—
-src/graphwar_game_client.rs	222	GraphwarGameClient::request_game_name_change	src/graphwar_game_client.rs:500	24	4	顺序一致	3	1	222..222	1	是	0x5175b0	A	—
+src/graphwar_game_client.rs	222	GraphwarGameClient::request_game_name_change	src/graphwar_game_client.rs:502	24	4	顺序一致	3	1	222..222	1	是	0x5175b0	A	—
 src/graphwar_turn_manager.rs	80	GraphwarTurnData::get_current_turn_players	src/graphwar_turn_manager.rs:117	1	0	首个匹配	—	1	80..80	1	是	0x4627c0	S	—
 src/graphwar_turn_manager.rs	98	GraphwarTurnData::get_current_turn_soldiers	src/graphwar_turn_manager.rs:133	2	18	顺序一致	17	3	98..110	1	是	0x4628d0	S	—
 src/graphwar_turn_manager.rs	133	GraphwarTurnManager::new	src/graphwar_turn_manager.rs:215	3	35	顺序一致	22	1	133..133	1	是	0x463790	S	—
