@@ -8465,7 +8465,7 @@ L="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 
 〔观测〕18 组帧、42 组空区间追赶和 21 组迟到输入共 81 组，包含 42 组预期冲突。两端的订阅次序、两级队列、回放游标、过期结果、冲突文件与类型相符。〔逐位〕每个留存 ID 的 21 字节有效数据一致。
 
-〔观测〕保留两项指令差异。原版在冲突检查后读表长，非空时于 `0x519dd4` 只取一次 tick。此批复原库 `b81a8fdd…` 的 27 组成功追赶出现额外一对借用字写入，其中 18 组另有 tick 取值次数差异。24 项的三拍分别读 24、22、21 次。〔未知〕未区分源码临时变量和编译器循环外提的影响。人为冲突也不代表正常游玩中可达。
+〔观测〕该批留下两项指令差异，后续复查见[§287](#287-特效过期时读取几次时钟)。原版在冲突检查后读表长，非空时于 `0x519dd4` 只取一次 tick。此批复原库 `b81a8fdd…` 的 27 组成功追赶出现额外一对借用字写入，其中 18 组另有 tick 取值次数差异。24 项的三拍分别读 24、22、21 次。〔未知〕未区分源码临时变量和编译器循环外提的影响。人为冲突也不代表正常游玩中可达。
 
 ```bash
 "$P" -B re/tools/replay_tick_listener.py --check --player "$L" --trace
@@ -8722,4 +8722,82 @@ cargo build --release --offline --example prefire
 B="$CARGO_TARGET_DIR/release/examples/prefire"
 python3 re/tools/prefire_history.py --baseline "$B" --check
 .reference/venv/bin/python -B re/tools/prefire_positions.py --binary "$B" --check
+```
+
+## 287. 特效过期时读取几次时钟
+
+〔观测〕Linux 2.0.60 的监听器先检查时钟能否共享借用（`0x519db5`），再看特效表长（`0x519dc3`）。空表也能触发借用冲突。非空时于 `0x519dd4` 读一次当前刻，`0x519e6c` 附近逐项淘汰过期记录。复原端把取值与后续遍历分开。只把取值移到循环前、仍拿着借用遍历的对照库，读数正确，仍有额外的借用字写入。
+
+〔观测〕[监听器探针](../tools/replay_tick_listener.py)在 §276 的三组置乱种子上加入「第一次追赶就清空表，再追两刻」的 21 组。现在共 102 组，含 54 次预期冲突。核对 132 次进入特效监听器的访问记录。旧库、对照库与修改后的库用同一批合成输入。
+
+| Linux x86-64 | 当前刻读取 | 时钟借用字写入 |
+| --- | ---: | ---: |
+| 原版 | 63 | 0 |
+| `129a7ba0` | 720 | 216 |
+| 先取值但保留借用 | 63 | 216 |
+| 取出刻值即结束借用 | 63 | 0 |
+
+〔逐位〕本批留存项每个 ID 的 21 字节有效数据相同。〔观测〕读取、计数变化及遍历次序的受监视记录也相同。〔未知〕无法反推作者是否写了局部变量。这里的空表跳读和省略借用计数写入均限于所测优化产物。
+
+下文从仓库根执行。保存两种未剥离符号的玩家库，避免第二次构建覆盖第一次。`CARGO_TARGET_DIR` 为本工作区专用的绝对路径。
+
+```bash
+P="$PWD/.reference/venv/bin/python"
+D=$(mktemp -d)
+L="$D/novideo.so"
+V="$D/video.so"
+cargo build --release --offline --locked -p gw2-rebuild --no-default-features --features player-build
+cp "$CARGO_TARGET_DIR/release/libgw2_rebuild.so" "$L"
+cargo build --release --offline --locked -p gw2-rebuild --features player-build
+cp "$CARGO_TARGET_DIR/release/libgw2_rebuild.so" "$V"
+"$P" -B re/tools/replay_tick_listener.py --check --player "$L" --strict-clock --drain
+```
+
+## 288. 回放末尾连续后退
+
+〔观测〕冻结样本 `1793897386` 有 77 条事件，检查点为 126、263、314。原版 `0x3d6c13` 使用播放器已处理的刻数。在客户端时钟刚走到 315 时，播放器可以仍停在 314。用相同经过时间改变点按与处理帧的先后，[命令探针](../tools/replay_seek_tail.py)核对了两端 5 条路径的 73 个边界。
+
+| 第一次后退前的播放器 / 时钟 | 第一次后退到 | 下一帧 | 再后退到 |
+| --- | ---: | --- | ---: |
+| 314 / 314 | 263 | 执行结算 | 126 |
+| 314 / 315 | 263 | 执行结算 | 126 |
+| 315 / 315 | 314 | 重新注入末两条事件，进入结束状态 | 263 |
+
+〔观测〕`0x3d6c3c..0x3d6c59` 在相等时也向右搜索。人工把检查点表改为 `[1,2,2,3]`，从 2 后退，原版取 2，旧库按小于 2 的前缀长度取 1。复原端现用精确命中的下标或插入点，再饱和减一。正常构造会去重，没有证据表明重复事件会产生这种重复表。
+
+```bash
+"$P" -B re/tools/replay_seek_tail.py --check --player "$L"
+```
+
+## 289. 断线后的片段保存与退出
+
+〔观测〕[命令对照](../tools/replay_clip_disconnect.py)让原版和复原端播放 `1784121825` 的 205 条事件。开始与两次前进后的时刻、游标、状态分别为 `(83649,178,5)`、`(83873,181,5)` 和 `(86581,204,7)`。原版从 `0x3a6b74` 读取断线状态，依次断开、释放客户端和播放器，画面仍在播放页。
+
+- 〔观测〕此时按保存片段，`0x3b1c7c → 0x3b42b3` 跳过目标更新和清理。新写入器和原来的目标刻均保留。旧复原库 `129a7ba0` 当场释放写入器并重新启用按钮。
+- 〔观测〕只在内存中把末条状态换成 `EndingGame`，游标与时刻不变，客户端仍在。找不到后续片段时，`0x3b42ba` 路径当场释放写入器并重新启用按钮。两项操作期间仍持有时钟强引用和后端独占借用。先释放时钟，再解除独占。
+- 〔观测〕录制帧取时钟时，片段 `0x3a6914` 和摘要 `0x3a64f6` 都独占后端。有客户端时读测试刻 777，无客户端时取 0，另测入口已有读者或写者。冲突拦截点分别对应 `graphwar_root_node.rs:1078:66` 和 `1004:74`。
+- 〔未知〕命令探针中复原端直接调用停止钩子、模拟写入器及前次目标。复原端 `with_video_target` 还临时克隆一次后端强引用。不能用这组结果推断所有权细节全部相同。
+
+〔观测〕[场景对照](../tools/replay_clip_exit_scene.py)另用 Godot 4.7.2、Xvfb、768×464 视口，模拟实际点击前进、保存和退出。以下帧号按探针计。从创建写入器到退出后两帧，两端的写入、静音、按钮与页面变化相同。
+
+| 之前的操作 | 断线后按保存 | 退出 | 每端检查 |
+| --- | --- | --- | ---: |
+| 没有保存过，目标为 0 | 第 13 帧开始，第 14 帧加图一次并保存、恢复按钮 | 第 16 帧 | 19 帧 |
+| 曾从 83873 导出，追加 41 帧，目标留在 83913 | 第 55 帧开始，第 56、57 帧各加图一次，均未保存 | 第 58 帧再加图一次，退出并解除静音，没有保存调用 | 61 帧 |
+
+〔观测〕两组各留下一个非空 MP4。第二组文件来自此前已完成的操作。〔未知〕未等待任意长时间，未验证其他平台、选定区间外的录制行为或编码内容等价。攻略见[回放攻略的断线处理](guide/08-回放格式.md#43-断线后保存片段一直没有结束怎么办)。
+
+沿用 §287 的变量，先在 `client/` 完成资源准备与导入。场景脚本要求独立回环网及空的临时内存盘，命令结束时释放该挂载内的文件。
+
+```bash
+"$P" -B re/tools/replay_clip_disconnect.py --check --player "$L" --video "$V"
+cp -a client "$D/client"
+cp "$V" "$D/client/libgw2_rebuild.so"
+unshare --user --map-root-user --mount --net --fork bash -ec '
+  mount --make-rprivate /
+  mount -t tmpfs -o size=768m,mode=700,nosuid,nodev tmpfs /tmp
+  export GW2_CLIP_TMPDIR=/tmp GW2_BROKER_ADDR=off GODOT_SILENCE_ROOT_WARNING=1
+  ip link set lo up
+  exec timeout -k 3s 152s .reference/venv/bin/python -B re/tools/replay_clip_exit_scene.py --check --client "$1"
+' check "$D/client"
 ```

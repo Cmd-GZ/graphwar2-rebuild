@@ -1,0 +1,789 @@
+#!/usr/bin/env python3
+"""Check two bounded replay exports after disconnect on Linux x86-64.
+
+--check runs the original and, with --client DIR, compares a release build.
+--symbols-only performs offline inspection without importing the live probes.
+Use a private loopback-only namespace and a new empty executable tmpfs.
+Use the video player build with symbols. See the verification guide for the invocation.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+
+from godot_pair import FILES, GAME, GODOT
+from self_audit_live import find_free_display_num
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.dont_write_bytecode = True
+
+SAMPLE = ROOT / ".reference/replays/gw2-replays-snapshot/replays/1784121825"
+DIGEST = "74456aaeda38be188e7891dc58b3ab4adbb75e15ad7a8b7556fafc665dc7a958"
+LIB = "libgw2_rebuild.so"
+NATIVE = {
+    "lib": "libgraphwarrust.so",
+    "sites": dict(
+        frame=0x3A5760,
+        open=0x514F20,
+        played=0x3D7380,
+        button=0x3B0830,
+        step=0x3D68B0,
+        create=0x4F0BB0,
+        disable=0x3D9E40,
+        enable=0x3D9B50,
+        query=0x515140,
+        add=0x4F0E20,
+        save=0x4F0610,
+        hidden=0x4BF000,
+    ),
+    "fields": dict(
+        mode=0x1704, prev=0x1705, writer=0xC8, target=0x16FC, tick=88, cursor=8, absent="0x8000000000000000"
+    ),
+}
+
+# SceneTree.process_frame resumes *before* this iteration's root node process.
+# A queued press takes one iteration. The first capture is in the next one.
+SCENE = r"""extends SceneTree
+var main: Node
+var clip
+var forward
+var budget := -1
+var report := {}
+
+func _initialize():
+    process_frame.connect(limit)
+    call_deferred("run")
+
+func limit():
+    if budget > 0:
+        budget -= 1
+        if budget == 0:
+            main.set_process(false)
+
+func stop(code: int):
+    if main:
+        main.set_process(false)
+    print("CLIP_PROBE ", JSON.stringify(report))
+    quit(code)
+
+func find_button(key):
+    var matches = []
+    for node in main.find_children("*", "GraphwarButton", true, false):
+        if node.input_text == key:
+            matches.append(node)
+    return matches[0] if matches.size() == 1 else null
+
+func status():
+    return {"play":main.find_child("PlayScreen", true, false).is_visible_in_tree(),
+        "popup":main.find_child("DisconnectedPopUp", true, false).is_visible_in_tree(),
+        "save":clip.is_visible_in_tree(), "disabled":clip.disabled,
+        "mute":AudioServer.is_bus_mute(0)}
+
+func mouse(node):
+    var row = {"visible":node.is_visible_in_tree(), "disabled":node.disabled,
+        "inside":false, "center_hit":false, "input":[], "pressed":0}
+    if not row.visible or row.disabled:
+        return row
+    var point = (node.get_global_transform_with_canvas() * (node.size * 0.5)).floor() + Vector2(0.5, 0.5)
+    row.point = [point.x, point.y]
+    row.icon = node.icon != null
+    row.inside = node.size.x > 0 and node.size.y > 0 and root.get_visible_rect().has_point(point)
+    if not row.inside:
+        return row
+    var motion = InputEventMouseMotion.new()
+    motion.position = point
+    motion.global_position = point
+    root.push_input(motion, true)
+    row.center_hit = root.gui_get_hovered_control() == node
+    if not row.center_hit:
+        return row
+    var seen = func(event):
+        if event is InputEventMouseButton:
+            row.input.append(event.pressed)
+    var count = func(): row.pressed += 1
+    node.connect("gui_input", seen)
+    node.connect("pressed", count)
+    for down in [true, false]:
+        var event = InputEventMouseButton.new()
+        event.position = point
+        event.global_position = point
+        event.button_index = MOUSE_BUTTON_LEFT
+        event.pressed = down
+        event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+        root.push_input(event, true)
+    node.disconnect("gui_input", seen)
+    node.disconnect("pressed", count)
+    return row
+
+func run():
+    var home = OS.get_environment("HOME")
+    if not ProjectSettings.globalize_path("user://").begins_with(home + "/"):
+        stop(5)
+        return
+    if OS.get_system_dir(OS.SYSTEM_DIR_PICTURES) != home + "/Pictures":
+        stop(6)
+        return
+    DirAccess.make_dir_recursive_absolute("user://replays")
+    if DirAccess.copy_absolute(OS.get_environment("GW2_REPLAY"), "user://replays/1784121825") != OK:
+        stop(7)
+        return
+    root.size = Vector2i(768, 464)
+    root.content_scale_size = root.size
+    main = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
+    root.add_child(main)
+    current_scene = main
+    for i in 8: await process_frame
+    # Set up the menu and replay row only. Never emit a navigation or clip signal.
+    find_button("replay").emit_signal("pressed")
+    var box = main.find_child("ReplaysContainer", true, false)
+    for i in 120:
+        if box.get_child_count() > 0: break
+        await process_frame
+    if box.get_child_count() != 1:
+        stop(8)
+        return
+    for i in 3: await process_frame
+    var go = OS.get_environment("GW2_GO")
+    FileAccess.open(go + ".ok", FileAccess.WRITE).close()
+    for i in 200:
+        if FileAccess.file_exists(go): break
+        await process_frame
+    if not FileAccess.file_exists(go):
+        stop(9)
+        return
+    box.get_child(0).find_child("PlayReplayButton", true, false).emit_signal("pressed")
+    for i in 5: await process_frame
+    clip = find_button("save_clip")
+    forward = find_button("⏭")
+    if not clip or not forward:
+        stop(10)
+        return
+    report.first = mouse(forward)
+    for i in 4: await process_frame
+    if report.first.pressed != 1:
+        stop(11)
+        return
+    if OS.get_environment("GW2_PRIOR") == "1":
+        budget = 42
+        report.prior = mouse(clip)
+        for i in 42: await process_frame
+        report.restored = status()
+        if report.prior.pressed != 1 or not report.restored.save or not forward.is_visible_in_tree():
+            stop(12)
+            return
+        main.set_process(true)
+    report.second = mouse(forward)
+    for i in 4: await process_frame
+    if report.second.pressed != 1:
+        stop(13)
+        return
+    report.before = status()
+    var viewport = root.get_visible_rect().size
+    report.viewport = [viewport.x, viewport.y]
+    budget = 3
+    report.click = mouse(clip)
+    report.after = []
+    for i in 3:
+        await process_frame
+        report.after.append(status())
+    # Re-enable the root only for a bounded exit test.
+    main.set_process(false)
+    report.recovery = []
+    var quit_button = find_button("ask_exit_play")
+    if quit_button:
+        report.exit = mouse(quit_button)
+        budget = 3
+        main.set_process(true)
+        for i in 3:
+            await process_frame
+            report.recovery.append(status())
+        main.set_process(false)
+    for i in 3: await process_frame
+    stop(0)
+"""
+
+
+# The two Option slots live in the same backend for this entire scene.
+# Take both addresses from the actual checkpoint call, then verify that
+# each subsequent replay invocation uses these slots before inspecting them.
+TRACE = r"""
+const base = Process.getModuleByName(lib).base;
+let root = null, f, active = false, n = 0, none = null;
+let player = null, client = null;
+function hook(key, body) { Interceptor.attach(base.add(sites[key]), body); }
+function checkSlots(args) {
+    if (!player) {
+        player = ptr(args[0].toString());
+        client = ptr(args[1].toString());
+    }
+    if (!player.equals(args[0]) || !client.equals(args[1]))
+        throw new Error("replay or client moved");
+}
+function state() {
+    const prev = root.add(fields.prev).readU8();
+    return {mode:root.add(fields.mode).readU8(), prev:prev === none ? null : prev,
+            client:!client.readPointer().isNull(), player:player.readU32() !== 2,
+            target:root.add(fields.target).readU32(),
+            writer:!root.add(fields.writer).readPointer().equals(ptr(fields.absent))};
+}
+hook("frame", {
+    onEnter(args) {
+        root = ptr(args[0].toString());
+        f = {calls:[], commands:[], played:null};
+    },
+    onLeave() {
+        if (active && ++n <= 96) {
+            f.end = state();
+            send(f);
+        }
+        root = null;
+    }
+});
+hook("open", {onEnter() {
+    if (root) {
+        active = true;
+        none = root.add(fields.prev).readU8();
+        f.none = none;
+        f.calls.push("open");
+    }
+}});
+hook("step", {onEnter(args) {
+    if (root && active) { checkSlots(args); f.calls.push("step"); }
+}});
+hook("played", {
+    onEnter(args) {
+        if (root && active) { checkSlots(args); this.observe = true; }
+    },
+    onLeave() {
+        if (this.observe) {
+            if (f.played !== null) throw new Error("duplicate replay process");
+            f.played = [player.add(fields.tick).readU32(), player.add(fields.cursor).readU64().toNumber()];
+        }
+    }
+});
+hook("button", {onEnter(args) {
+    if (!root || !active) return;
+    const len = args[2].toUInt32();
+    const key = (len === 3 || len === 9 || len === 13) ? args[1].readUtf8String(len) : "";
+    f.commands.push(key === "save_clip" ? "clip" : key === "⏭" ? "next" : key === "ask_exit_play" ? "exit" : "other");
+    f.before = state();
+}});
+for (const k of ["create", "disable", "enable", "add", "save"]) {
+    hook(k, {onEnter() { if (root && active) f.calls.push(k); }});
+}
+hook("hidden", {onEnter(args) {
+    if (root && active) f.calls.push("hidden"+(args[1].toUInt32() & 1));
+}});
+hook("query", {onEnter() {
+    if (!root || !active) return;
+    // The release build inlines the checkpoint search. Its clip-target
+    // clock lookup remains distinguishable from the earlier pause lookup.
+    if (queryReturns && !queryReturns.some(pc => this.returnAddress.equals(base.add(pc)))) return;
+    f.calls.push("query");
+}});
+"""
+
+
+def require(ok, detail):
+    if not ok:
+        raise ValueError(detail)
+
+
+def only(items, what):
+    unique = set(items)
+    require(len(unique) == 1, f"{what}: expected one match, got {len(unique)}")
+    return unique.pop()
+
+
+def disassemble(library, symbol):
+    start, size = symbol
+    dump = subprocess.check_output(
+        [
+            "objdump",
+            "-d",
+            "-M",
+            "intel",
+            "--no-show-raw-insn",
+            f"--start-address={start}",
+            f"--stop-address={start + size}",
+            library,
+        ],
+        text=True,
+        timeout=10,
+    )
+    rows = []
+    for line in dump.splitlines():
+        match = re.match(r"^\s*([0-9a-f]+):\s+(.+)", line)
+        if match:
+            rows.append((int(match[1], 16), " ".join(match[2].split())))
+    require(rows and rows[0][0] == start, "missing disassembly at symbol entry")
+    return rows
+
+
+def layout(button, player, start):
+    """Recover release field offsets without DWARF. Reject ambiguous codegen."""
+    # The button method copies the control state before decoding the command.
+    # Identify the mode from all five enum stores, and previous_game_state
+    # from the paired byte loads. Validate the writer in the start method.
+    body = [ins for _, ins in button]
+    prefix = body[: next(i for i, ins in enumerate(body) if ins.startswith("call "))]
+    reads = []
+    for ins in prefix:
+        m = re.match(r"mov(?:zx)? \w+,(BYTE|DWORD|WORD) PTR \[(r\w+)\+(0x\w+)\]", ins)
+        if m and m[2] not in ("rsp", "rip"):
+            reads.append((m[1], int(m[3], 16)))
+    stores = {}
+    for ins in body:
+        m = re.fullmatch(r"mov BYTE PTR \[(?!rsp)\w+\+(0x\w+)\],0x([0-4])", ins)
+        if m:
+            stores.setdefault(int(m[1], 16), set()).add(int(m[2]))
+    mode = only((key for key, values in stores.items() if values == set(range(5))), "app_mode")
+    require(
+        ("BYTE", mode) in reads and ("BYTE", mode + 1) in reads,
+        "expected paired app_mode and previous_game_state byte reads",
+    )
+    prev = mode + 1
+    cmp_re = r"cmp QWORD PTR \[\w+\+(0x\w+)\],(0x[0-9a-f]+)"
+    writer, absent = only(
+        ((int(m[1], 16), m[2]) for ins in prefix if (m := re.fullmatch(cmp_re, ins))),
+        "writer presence check",
+    )
+    require(
+        any(re.match(rf"lea rdi,\[\w+\+{writer:#x}\]", ins) for _, ins in start),
+        "on_start_video does not address the writer slot",
+    )
+    # The control-state snapshot reads one u32 before the mode byte.
+    target = only(
+        (disp for kind, disp in reads[: reads.index(("BYTE", mode))] if kind == "DWORD"), "video_end_tick"
+    )
+    require(
+        any(re.match(rf"mov DWORD PTR \[\w+\+{target:#x}\],\w+", ins) for ins in body),
+        "no matching video_end_tick store",
+    )
+    # Only register stores to the replay receiver qualify. The clock read
+    # happens to use the same displacement as tick in several builds.
+    receiver = only(
+        (m[1] for _, ins in player if (m := re.fullmatch(r"mov (r\w+),rdi", ins))), "replay receiver"
+    )
+
+    def field(size):
+        pat = rf"mov {size} PTR \[{receiver}\+(0x\w+)\],(?!0x)\w+"
+        return only(
+            (int(m[1], 16) for _, ins in player if (m := re.fullmatch(pat, ins))), f"replay {size} store"
+        )
+
+    return dict(
+        mode=mode,
+        prev=prev,
+        writer=writer,
+        absent=absent,
+        target=target,
+        cursor=field("QWORD"),
+        tick=field("DWORD"),
+    )
+
+
+def release(library):
+    names = subprocess.check_output(["nm", "-CS", "--defined-only", library], text=True, timeout=20)
+    funcs = []
+    for line in names.splitlines():
+        cols = line.split(None, 3)
+        if len(cols) == 4 and cols[2] in ("t", "T"):
+            funcs.append((cols[3], (int(cols[0], 16), int(cols[1], 16))))
+
+    def matches(pattern):
+        return {sym for name, sym in funcs if re.search(pattern, name)}
+
+    def find(pattern):
+        return only(matches(pattern), pattern)
+
+    methods = {
+        "frame": r"(?:GraphwarRootNode as .*INode|INode for .*GraphwarRootNode)>::process$",
+        "open": r"::GraphwarBackend>?::start_client_to_replay$",
+        "button": r"::GraphwarRootNode>?::process_button_pressed$",
+        "played": r"::GraphwarReplayPlayer>?::process$",
+        "step": r"::GraphwarReplayPlayer>?::go_to_next_checkpoint$",
+        "create": r"::GraphwarVideoWriter>?::new$",
+        "disable": r"::GraphwarPlayScreenControl>?::disable_replay_buttons$",
+        "enable": r"::GraphwarPlayScreenControl>?::enable_replay_buttons$",
+        "hidden": r"::CommandBusHost>::on_set_hidden_muted$",
+        "add": r"::GraphwarVideoWriter>?::add_frame$",
+        "save": r"^MP4E_open$",
+    }
+    syms = {key: find(pattern) for key, pattern in methods.items()}
+    start = find(r"::CommandBusHost>::on_start_video$")
+    fields = layout(
+        disassemble(library, syms["button"]),
+        disassemble(library, syms["played"]),
+        disassemble(library, start),
+    )
+    sites = {key: sym[0] for key, sym in syms.items()}
+    direct = matches(r"::GraphwarBackend>?::get_next_clip_checkpoint$")
+    returns = None
+    if direct:
+        sites["query"] = only(direct, "clip query")[0]
+    else:
+        clock = find(r"::GraphwarModuleContainer>?::get_module::<.*::GraphwarTickHandler>$")
+        scopes = matches(r"::CommandBusHost>::with_video_target::<.*process_button_pressed.*>$")
+        require(scopes, "clip query inlined without a target scope")
+        returns = []
+        for scope in sorted(scopes):
+            lines = disassemble(library, scope)
+            for (_, ins), (ret, _) in zip(lines, lines[1:]):
+                if re.match(rf"call {clock[0]:x}\b", ins):
+                    returns.append(ret)
+        require(len(returns) == 1, "expected one direct target clock lookup")
+        sites["query"] = clock[0]
+    require(len(set(sites.values())) == len(sites), "aliased trace entry points")
+    return dict(lib=library.name, sites=sites, fields=fields, queryReturns=returns)
+
+
+def source(target):
+    config = {"queryReturns": None, **target}
+    return "const {lib, sites, fields, queryReturns} = " + json.dumps(config) + ";\n" + TRACE
+
+
+def same(actual, expected, where):
+    if actual == expected:
+        return
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        for key in expected:
+            require(key in actual, f"{where}.{key}: missing")
+            same(actual[key], expected[key], where + "." + key)
+        require(
+            actual.keys() == expected.keys(),
+            f"{where}: unexpected fields {actual.keys() - expected.keys()}",
+        )
+    elif isinstance(expected, list) and isinstance(actual, list):
+        for idx, (a, b) in enumerate(zip(actual, expected)):
+            same(a, b, f"{where}[{idx}]")
+        require(len(actual) == len(expected), f"{where}: expected {expected!r}, got {actual!r}")
+    else:
+        raise ValueError(f"{where}: expected {expected!r}, got {actual!r}")
+
+
+READY = dict(play=True, popup=False, save=True, disabled=False, mute=False)
+BUSY = dict(READY, save=False, mute=True)
+LEFT = dict(READY, play=False, save=False)
+
+
+def check_mouse(scene, key):
+    row = scene.get(key, {})
+    for field, value in dict(
+        visible=True,
+        disabled=False,
+        inside=True,
+        center_hit=True,
+        icon=True,
+        input=[True, False],
+        pressed=1,
+    ).items():
+        same(row.get(field), value, f"scene.{key}.{field}")
+
+
+def detached(target, writer=False, prev=None):
+    return dict(mode=4, prev=prev, client=False, player=False, target=target, writer=writer)
+
+
+def review(rows, scene, media, prior, native, reference=None):
+    """Check observed invariants and compare each frame to its live counterpart."""
+    last = 51 if prior else 9
+    old = 83913 if prior else 0
+    dispatch, exit_frame = last + 4, last + 7
+    labels = {
+        0: "open",
+        5: "next",
+        last: "disconnect",
+        dispatch: "clip",
+        dispatch + 1: "clip+1",
+        dispatch + 2: "clip+2",
+        exit_frame: "exit",
+        exit_frame + 1: "exit+1",
+        exit_frame + 2: "exit+2",
+    }
+    if prior:
+        labels[9] = "prior clip"
+    same(scene["viewport"], [768, 464], "viewport")
+    require(rows, "no native frames after replay selection")
+    require(rows[0].get("none") in ((8,) if native else (8, 255)), "unexpected menu state tag")
+    rows = [{k: v for k, v in row.items() if k != "none"} for row in rows]
+
+    def inspect(i, expected):
+        label = f"frame {i} ({labels.get(i, 'playback')})"
+        require(i < len(rows), label + ": missing")
+        row = rows[i]
+        for key, value in expected.items():
+            same(row.get(key), value, label + "." + key)
+        if reference is not None:
+            same(row, reference[i], label)
+
+    for i in range(last + 1):
+        cmd = ["next"] if i in (5, last) else ["clip"] if prior and i == 9 else []
+        exp = dict(commands=cmd)
+        if i in (0, 5, last):
+            point = {0: [83649, 178], 5: [83873, 181], last: [86581, 204]}[i]
+            if i == 5:
+                check_mouse(scene, "first")
+            if i == last:
+                check_mouse(scene, "second")
+            exp.update(
+                played=point,
+                end=detached(old, prev=7)
+                if i == last
+                else dict(mode=4, prev=5, client=True, player=True, target=0, writer=False),
+            )
+        if prior and i == 9:
+            check_mouse(scene, "prior")
+            exp["played"] = [83873, 181]
+        inspect(i, exp)
+        row = rows[i]
+        same(row["calls"].count("step"), int(i in (0, 5, last)), f"frame {i}.step count")
+        same(row["calls"].count("open"), int(i == 0), f"frame {i}.open count")
+        same(row["calls"].count("query"), int(prior and i == 9), f"frame {i}.clip query count")
+        same(row["calls"].count("create"), int(prior and i == 9), f"frame {i}.create count")
+        same(row["calls"].count("add"), int(prior and 10 <= i <= 50), f"frame {i}.capture count")
+        same(row["calls"].count("save"), int(prior and i == 50), f"frame {i}.save count")
+        if prior and 9 <= i <= 50:
+            same(row["end"]["writer"], i < 50, f"frame {i}.prior writer")
+            same(row["end"]["target"], old, f"frame {i}.prior target")
+        if prior and i == 50:
+            same(scene["restored"], READY, "prior clip controls")
+
+    def idle():
+        return dict(commands=[], calls=[], played=None, end=detached(old))
+
+    for i in range(last + 1, dispatch):
+        inspect(i, idle())
+    same(scene["before"], READY, "before disconnected clip")
+    check_mouse(scene, "click")
+    inspect(
+        dispatch,
+        dict(
+            commands=["clip"],
+            before=detached(old),
+            played=None,
+            end=detached(old, True),
+            calls=["create", "disable", "hidden1"],
+        ),
+    )
+    same(len(scene["after"]), 3, "clip UI frames")
+    same(scene["after"][0], BUSY, "clip UI")
+    for dt in (1, 2):
+        calls = ["add"] if prior else ["add", "save", "enable"] if dt == 1 else []
+        inspect(dispatch + dt, dict(commands=[], played=None, calls=calls, end=detached(old, prior)))
+        same(scene["after"][dt], BUSY if prior else READY, f"clip+{dt} UI")
+    check_mouse(scene, "exit")
+    inspect(
+        exit_frame,
+        dict(
+            commands=["exit"],
+            before=detached(old, prior),
+            played=None,
+            calls=["add", "hidden0"] if prior else ["hidden0"],
+            end=detached(old),
+        ),
+    )
+    same(len(scene["recovery"]), 3, "exit UI frames")
+    same(scene["recovery"][0], LEFT, "exit UI")
+    for dt in (1, 2):
+        inspect(exit_frame + dt, idle())
+        same(scene["recovery"][dt], LEFT, f"exit+{dt} UI")
+    same(len(rows), exit_frame + 3, "total processed frames")
+    same(media, [True], "nonempty MP4 outputs")
+    return rows
+
+
+def run(work, env, program, script, target, prior, reference=None):
+    from replay_start_scene import trace_selection
+
+    native = target is NATIVE
+    case = ("original" if native else "rebuilt") + ("-prior" if prior else "-fresh")
+    home = work / case
+    home.mkdir()
+    for name in ("Pictures", "CONFIG", "CACHE", "DATA", "runtime"):
+        (home / name).mkdir(mode=0o700)
+    (home / "CONFIG/user-dirs.dirs").write_text('XDG_PICTURES_DIR="$HOME/Pictures"\n')
+    go = home / "go"
+    env = dict(
+        env,
+        HOME=str(home),
+        GW2_GO=str(go),
+        GW2_PRIOR=str(int(prior)),
+        GW2_REPLAY=str(SAMPLE),
+        XDG_RUNTIME_DIR=str(home / "runtime"),
+        XDG_DATA_HOME=str(home / "DATA"),
+        XDG_CONFIG_HOME=str(home / "CONFIG"),
+        XDG_CACHE_HOME=str(home / "CACHE"),
+        TMPDIR=str(home),
+    )
+    cmd = [
+        *program,
+        "--display-driver",
+        "x11",
+        "--rendering-method",
+        "gl_compatibility",
+        "--audio-driver",
+        "Dummy",
+        "--windowed",
+        "--resolution",
+        "768x464",
+        "--max-fps",
+        "40",
+        "--disable-crash-handler",
+        "--quit-after",
+        "480",
+        "--script",
+        script,
+        "--",
+        "--broker-address=127.0.0.1:9",
+        "--logger-port=0",
+        "--crash-report-address=127.0.0.1:9",
+    ]
+    messages, log, status = trace_selection(home, cmd, env, go, source(target))
+    result = [json.loads(line[11:]) for line in log.splitlines() if line.startswith("CLIP_PROBE ")]
+    require(
+        status == 0 and len(result) == 1 and "SCRIPT ERROR:" not in log and "panicked at" not in log,
+        f"scene failed (status={status}, reports={len(result)}), raw child logs suppressed",
+    )
+    for msg in messages:
+        require(msg["type"] == "send", f"native trace failure on line {msg.get('lineNumber', '?')}")
+    rows = [msg["payload"] for msg in messages]
+    media = [p.stat().st_size > 0 for p in (home / "Pictures").rglob("*.mp4")]
+    tail = [
+        (i, r["commands"], r["calls"], r["end"]["writer"], r["end"]["target"])
+        for i, r in enumerate(rows)
+        if i >= (55 if prior else 13)
+    ]
+    print(
+        case,
+        "frame/commands/calls/writer/target",
+        json.dumps(tail, separators=(",", ":")),
+        "nonempty MP4s",
+        sum(media),
+        flush=True,
+    )
+    checked = review(rows, result[0], media, prior, native, reference)
+    print(case, "PASS", len(rows), "frames including exit+1 and exit+2", flush=True)
+    return checked
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def private_stage():
+    value = os.environ.get("GW2_CLIP_TMPDIR")
+    require(value and Path(value).is_absolute(), "set GW2_CLIP_TMPDIR to an absolute tmpfs mount")
+    stage = Path(value)
+    require(
+        not stage.is_symlink()
+        and stage.is_mount()
+        and subprocess.check_output(["stat", "-f", "-c", "%T", stage], timeout=2).strip() == b"tmpfs",
+        "GW2_CLIP_TMPDIR must be a private tmpfs mount",
+    )
+    require(
+        stage.samefile("/tmp"), "also bind the empty tmpfs to /tmp for Xvfb sockets, or mount it at /tmp"
+    )
+    require(not any(stage.iterdir()), "refusing nonempty GW2_CLIP_TMPDIR")
+    require({n for _, n in socket.if_nameindex()} == {"lo"}, "loopback-only network namespace required")
+    return stage.resolve()
+
+
+def prepared(work, client):
+    engine = Path(shutil.copy(GODOT, work / "Graphwar.x86_64"))
+    for name, expected in FILES.items():
+        copy = Path(shutil.copy(GAME / name, work / name))
+        require(digest(copy) == expected, f"original digest mismatch for {name}")
+    yield NATIVE, [engine, "--main-pack", work / "Graphwar.pck"]
+    if client is not None:
+        require(
+            (client / "project.godot").is_file() and (client / LIB).is_file(),
+            "--client needs a prepared project and release video library",
+        )
+        require(client.resolve() not in work.parents, "cannot snapshot a parent of the staging directory")
+        local = shutil.copytree(client, work / "client")
+        print("snapshot", LIB, digest(local / LIB), flush=True)
+        yield release(local / LIB), [GODOT, "--path", local]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--check", action="store_true", help="launch both fresh and prior scenarios")
+    action.add_argument("--symbols-only", action="store_true", help="offline analysis only")
+    parser.add_argument("--client", type=Path, help="also check the release project in this directory")
+    args = parser.parse_args()
+    require(__debug__, "do not use -O")
+    require(digest(SAMPLE) == DIGEST, "frozen replay hash mismatch")
+    if args.symbols_only:
+        for name, expected in FILES.items():
+            require(digest(GAME / name) == expected, f"original digest mismatch for {name}")
+        print("pinned Linux inputs and replay SHA-256 OK")
+        if args.client:
+            path = args.client / LIB
+            report = release(path)
+            print("release SHA-256", digest(path))
+            print(json.dumps(report, sort_keys=True))
+        return 0
+    stage = private_stage()
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir=stage, prefix="clip-") as directory:
+        work = Path(directory)
+        os.environ.clear()
+        os.environ.update(
+            PATH="/usr/bin:/bin",
+            LANG="C.UTF-8",
+            HOME=directory,
+            TMPDIR=directory,
+            GODOT_SILENCE_ROOT_WARNING="1",
+            GW2_BROKER_ADDR="off",
+            LP_NUM_THREADS="3",
+        )
+        tempfile.tempdir = directory
+        programs = list(prepared(work, args.client))
+        import frame_capture as frames
+
+        script = work / "check.gd"
+        script.write_text(SCENE, encoding="utf-8")
+        server, display, env, out = frames.start_xvfb(find_free_display_num(192, 240), work / "display.log")
+        failed = False
+        try:
+            env["DISPLAY"] = display
+            require(
+                frames.wait_display(display, env, seconds=10) and server.poll() is None,
+                "Xvfb startup failed",
+            )
+            for prior in (False, True):
+                expected = None
+                for target, command in programs:
+                    try:
+                        expected = run(work, env, command, script, target, prior, expected)
+                    except (ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired) as exc:
+                        failed = True
+                        case = "prior" if prior else "fresh"
+                        print(f"FAIL {target['lib']} {case}: {exc}", file=sys.stderr, flush=True)
+                        # Never compare against a failed reference. Still
+                        # exercise the other independently bounded scenario.
+                        break
+        finally:
+            frames.kill_proc(server)
+            out.close()
+    return int(failed)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        sys.exit(f"Probe setup failed: {exc}")

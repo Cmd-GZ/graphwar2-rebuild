@@ -4,6 +4,8 @@
 Populate effects through the client receiver. Hold the clock either on
 entry to the replay operation, or only during EffectManager::tick. Trap
 borrow errors at the panic entry without unwinding. All input is synthetic.
+Use --strict-clock to require the Linux order and values of guest loads
+and borrow stores, including their positions among callbacks and erasures.
 """
 
 import argparse
@@ -32,6 +34,7 @@ ORDERS = {
 FRAME = next(t for t in TESTS if t.name == "frame")
 CATCH = next(t for t in TESTS if t.name == "empty-catch-up")
 LATE = replace(CATCH, name="late", clock=3599, until=3602)
+DRAIN = replace(CATCH, name="drain")
 # Expirations at 1 through 5 after u32 addition, or ordinary 3600..3622 and one wrap.
 WRAPPED = tuple((i - 3599) & U32 for i in range(5))
 NORMAL = (*range(23), U32)
@@ -97,6 +100,7 @@ class Trial(replay.Run):
         self.active = None
         self.reads = []
         self.transitions = []
+        self.accesses = []
         self.tables = []
         for pc, label in {**callbacks, effect: "enter", ret: "leave", clock: "Tw", state: "Sw"}.items():
             m.uc.hook_add(UC_HOOK_CODE, self.entry_hook, user_data=label, begin=pc, end=pc)
@@ -106,6 +110,9 @@ class Trial(replay.Run):
             m.uc.hook_add(
                 UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.observe, user_data=label, begin=p, end=p
             )
+        # retain never moves or adds entries. Track start_tick by the original bucket.
+        for a in LinuxOracle.buckets(m, self.fx + 24, 32):
+            m.uc.hook_add(UC_HOOK_MEM_READ, self.start, user_data=m.u32(a), begin=a + 24, end=a + 24)
         m.uc.ctl_flush_tb()
 
     def make_player(self):
@@ -135,6 +142,7 @@ class Trial(replay.Run):
             self.active = u.reg_read(SP)
             self.transitions.append([])
             self.reads.append([])
+            self.accesses.append([])
             # A controlled extra holder, removed just before the callee returns.
             if self.hold in INSIDE:
                 writeq(m, self.h + 16, INSIDE[self.hold])
@@ -159,13 +167,27 @@ class Trial(replay.Run):
         check(size == 8 and abs(self.m.rq(p) - value) == 1, "Rc transition")
         self.events.append((label, value))
 
+    def write(self, u, kind, loc, width, value, label):
+        super().write(u, kind, loc, width, value, label)
+        if label in ("clock", "tick", "q", "Y", "Z"):
+            self.events.append((label, value))
+
+    def start(self, u, access, p, size, value, eid):
+        if self.active is not None:
+            check(size == 4 and self.m.u32(p) == self.starts[eid - 100], "bucket start_tick")
+            self.accesses[-1].append((len(self.events), "start", eid, self.m.u32(p)))
+
     def observe(self, u, access, p, size, value, label):
         if self.active is None:
             return
+        check(size == (4 if label == "clock" else 8), ("access width", label, size))
         if access == UC_MEM_READ:
             self.reads[-1].append((label, u.reg_read(IP)))
+            field = self.m.u32(p) if size == 4 else self.m.rq(p)
+            self.accesses[-1].append((len(self.events), label, field))
         elif label == "borrow":
             self.transitions[-1].append(value & MASK)
+            self.accesses[-1].append((len(self.events), "store", value & MASK))
         elif label == "len":
             self.events.append(("len", value))
         else:
@@ -205,20 +227,29 @@ class Trial(replay.Run):
                 check(x["result"][:3] == (None, t.until, t.until) and len(self.tables) == 3)
         for j, reads in enumerate(self.reads):
             fields = [f for f, _ in reads]
-            n = len(self.tables[j - 1]) if j else len(self.starts)
+            keys = self.tables[j - 1] if j else tuple(k for k, _ in self.initial_order)
+            n = len(keys)
+            tick = (t.clock + j + 1) & U32
+            io = self.accesses[j]
+            check(io[0][1:] == ("borrow", INSIDE.get(hold, 0)), ("borrow word", io))
+            check(self.events[io[0][0] - 1] == ("T", 3), "missing temporary clock Rc")
             if trigger:
-                check(fields == ["borrow"] and not self.transitions[j], "failed borrow accessed table")
+                check(fields == ["borrow"] and len(io) == 1, "failed borrow accessed table")
             else:
                 check(fields[:2] == ["borrow", "len"], "borrow before effect table")
-                check(("clock" in fields) == bool(n), "clock read on empty map")
+                check([a[2] for a in io if a[1] == "len"] == [n], ("map length", io))
+                ticks = [a[2] for a in io if a[1] == "clock"]
+                check(bool(ticks) == bool(n) and all(v == tick for v in ticks), ("clock", tick, io))
+                check(tuple(a[2] for a in io if a[1] == "start") == keys, ("bucket order", io))
             if not self.player:
                 expected_reads = [("borrow", 0x519DB5)]
                 if not trigger:
                     expected_reads.append(("len", 0x519DC3))
                     if n:
                         expected_reads.append(("clock", 0x519DD4))
+                        check([a[1] for a in io[:3]] == ["borrow", "len", "clock"], "late clock")
                 check(reads == expected_reads and not self.transitions[j], ("original reads", reads))
-        raw = ([sum(k == "clock" for k, _ in r) for r in self.reads], self.transitions)
+        raw = ([sum(k == "clock" for k, _ in r) for r in self.reads], self.transitions, self.accesses)
         if trace:
             print(
                 "player" if self.player else "Linux",
@@ -234,11 +265,12 @@ class Trial(replay.Run):
                 "remaining",
                 list(map(len, self.tables)),
                 "clock",
-                raw,
+                raw[:2],
             )
             print("  named lookups", x["lookups"], "sequence", self.events)
             if self.reads:
                 print("  reads", [(n, hex(pc)) for n, pc in self.reads[0]])
+                print("  accesses (event index, field, values)", self.accesses)
         normalized = (
             self.initial_order,
             self.events,
@@ -255,8 +287,11 @@ class Trial(replay.Run):
         return normalized, raw
 
 
-def cases():
-    for case, starts in ((FRAME, ()), (FRAME, WRAPPED), (CATCH, ()), (CATCH, WRAPPED), (LATE, NORMAL)):
+def cases(drain=False):
+    matrix = [(FRAME, ()), (FRAME, WRAPPED), (CATCH, ()), (CATCH, WRAPPED), (LATE, NORMAL)]
+    if drain:
+        matrix.append((DRAIN, WRAPPED[:1]))
+    for case, starts in matrix:
         for hold in ("free", "tick-r", "tick-w"):
             yield case, starts, hold
         if case != FRAME:
@@ -269,15 +304,22 @@ def main():
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--player", type=Path, help="Unstripped release player")
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--strict-clock", action="store_true", help="Reject clock access differences")
+    parser.add_argument("--drain", action="store_true", help="Also expire the last item on tick one")
     args = parser.parse_args()
+    if args.strict_clock and not args.player:
+        parser.error("--strict-clock requires --player")
     if not __debug__:
         raise SystemExit("Run without -O for upstream machine checks")
     stats = Counter()
     for seed in ORDERS:
-        for case, starts, hold in cases():
+        for case, starts, hold in cases(args.drain):
             ref, raw = Trial(None, seed, case, starts, hold).evaluate(args.trace)
             stats[case.name] += 1
             stats["trapped"] += int(bool(ref[-1]))
+            stats["listeners"] += len(raw[0])
+            stats["Linux tick reads"] += sum(raw[0])
+            stats["bucket reads"] += sum(a[1] == "start" for io in raw[2] for a in io)
             gc.collect()
             if args.player:
                 other, instructions = Trial(args.player, seed, case, starts, hold).evaluate(args.trace)
@@ -285,13 +327,18 @@ def main():
                 stats["matched"] += 1
                 stats["clock read counts differ"] += raw[0] != instructions[0]
                 stats["borrow writes differ"] += raw[1] != instructions[1]
+                stats["player tick reads"] += sum(instructions[0])
+                stats["player borrow writes"] += sum(map(len, instructions[1]))
+                stats["access traces differ"] += raw[2] != instructions[2]
                 gc.collect()
     check(
-        (stats["frame"], stats["empty-catch-up"], stats["late"], stats["trapped"]) == (18, 42, 21, 42),
+        (stats["frame"], stats["empty-catch-up"], stats["late"], stats["drain"], stats["trapped"])
+        == (18, 42, 21, 21 if args.drain else 0, 54 if args.drain else 42),
         "test matrix",
     )
-    check(not args.player or stats["matched"] == 81, "paired checks")
+    check(not args.player or stats["matched"] == (102 if args.drain else 81), "paired checks")
     print(dict(stats))
+    check(not args.strict_clock or not stats["access traces differ"], "clock access traces differ")
 
 
 if __name__ == "__main__":

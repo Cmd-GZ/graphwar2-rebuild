@@ -140,10 +140,9 @@ impl GraphwarEffectManager {
             crate::graphwar_tick_handler::GraphwarTickHandler,
         >(&self.container)
         .unwrap();
-        let clock = clock.borrow();
-        self.effects.retain(|_, state| {
-            state.start_tick.wrapping_add(EFFECT_LIFETIME_TICKS) > clock.current_tick()
-        });
+        let now = clock.borrow().current_tick();
+        self.effects
+            .retain(|_, state| state.start_tick.wrapping_add(EFFECT_LIFETIME_TICKS) > now);
     }
 
     /// Allocate a fresh effect ID, register the effect, and broadcast `EffectInfo`.

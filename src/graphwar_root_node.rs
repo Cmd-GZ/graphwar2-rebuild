@@ -1730,7 +1730,11 @@ impl VideoCaptureHost for RootCaptureProxy<'_> {
     }
 
     fn current_tick(&self) -> u32 {
-        self.root.live_backend_current_tick().unwrap_or(0)
+        let backend = self.root.backend.borrow_mut();
+        let Some(client) = &backend.client else { return 0 };
+        let clock = client.get_module::<GraphwarTickHandler>();
+        let tick = clock.borrow().current_tick();
+        tick
     }
 
     fn next_checkpoint(&mut self) {
@@ -1816,19 +1820,20 @@ impl CommandBusHost for GraphwarRootNode {
     }
 
     fn with_video_target(&mut self, summary: bool, apply: impl FnOnce(&mut Self, Option<u32>)) {
-        // Keep the backend exclusive until any no-target cleanup is complete.
+        // A clip requested after disconnect keeps the writer and the previous target.
         let shared = Rc::clone(&self.backend);
         let backend = shared.borrow_mut();
-        let end = if summary {
-            backend.replay.as_ref().and_then(|replay| replay.clip_checkpoints.last().copied())
-        } else {
-            backend.client.as_ref().and_then(|client| {
-                let clock = client.get_module::<GraphwarTickHandler>();
-                let tick = clock.borrow().current_tick();
-                backend.get_next_clip_checkpoint(tick)
-            })
-        };
-        apply(self, end);
+        if summary {
+            let end = backend
+                .replay
+                .as_ref()
+                .and_then(|replay| replay.clip_checkpoints.last().copied());
+            apply(self, end);
+        } else if let Some(client) = &backend.client {
+            let clock = client.get_module::<GraphwarTickHandler>();
+            let tick = clock.borrow().current_tick();
+            apply(self, backend.get_next_clip_checkpoint(tick));
+        }
     }
 
     fn on_show_screen(&mut self, screen: Screen) {
@@ -2424,12 +2429,6 @@ impl GraphwarRootNode {
         if let Some(plane) = &mut self.play_plane {
             plane.bind_mut().clear_state();
         }
-    }
-
-    fn live_backend_current_tick(&self) -> Option<u32> {
-        let backend = self.backend.borrow();
-        let client = backend.client.as_ref()?;
-        Some(client.get_module::<GraphwarTickHandler>().borrow().current_tick())
     }
 
     fn live_backend_game_state(&self) -> Option<GraphwarGameState> {

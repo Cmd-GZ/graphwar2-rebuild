@@ -27,6 +27,12 @@ use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::player_showcase::NODE_NAME_EDIT;
 
 impl GraphwarRootNode {
+    fn live_backend_current_tick(&self) -> Option<u32> {
+        let backend = self.backend.borrow();
+        let client = backend.client.as_ref()?;
+        Some(client.get_module::<GraphwarTickHandler>().borrow().current_tick())
+    }
+
     fn clear_live_play_visuals(&mut self) {
         self.clear_plane_state();
         if let Some(plane) = &mut self.play_plane {

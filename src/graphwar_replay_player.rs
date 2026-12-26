@@ -130,7 +130,8 @@ impl GraphwarReplayPlayer {
         let clock = client.get_module::<GraphwarTickHandler>();
         let idx = self
             .checkpoints
-            .partition_point(|&c| c < self.tick)
+            .binary_search(&self.tick)
+            .unwrap_or_else(|index| index)
             .saturating_sub(1);
         if let Some(&until) = self.checkpoints.get(idx) {
             clock.borrow_mut().set_tick(self.checkpoints[0]);
