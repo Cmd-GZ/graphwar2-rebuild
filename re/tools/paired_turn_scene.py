@@ -93,8 +93,15 @@ def inspect_room(trace, room, replay):
     start1, start2 = max(arrivals[:2]), max(arrivals[2:])
     draws = [e["seq"] for e in trace["lifecycle"] if e["kind"] == "search_input"
              and e["phase"].startswith(f"m{room}_")]
-    require(len(draws) == 2 and start1 < draws[0] < first_bot[1]["seq"] < human[1]["seq"] <
-            ack_tx["seq"] < start2 < draws[1] < next_bot[1]["seq"], "search outside the expected turn")
+    if not (len(draws) == 2 and start1 < draws[0] < first_bot[1]["seq"] < human[1]["seq"] <
+            ack_tx["seq"] < start2 < draws[1] < next_bot[1]["seq"]):
+        turns = [(v["player_id"], v["soldier_id"], rx["seq"], rx.get("last_tick"))
+                 for k, v, _, rx in sent if k == "TurnInfo"]
+        workers = [(e["kind"], e["seq"], e.get("tid"), e["phase"]) for e in trace["lifecycle"]
+                   if e["kind"] in ("search_enter", "search_input", "search_leave")]
+        fires = [(v["player_id"], tx["seq"]) for k, v, tx, _ in requests if k == "FunctionFireRequest"]
+        raise ValueError(f"room {room}: search outside the expected turn: "
+                         f"turns={turns}, workers={workers}, fires={fires}, ack={ack_tx['seq']}")
     bot, player = first_bot[0]["player_id"], human[0]["player_id"]
     t1, t2 = [dict((v["player_id"], v["soldier_id"]) for v in part)
               for part in (values("TurnInfo")[:2], values("TurnInfo")[2:])]

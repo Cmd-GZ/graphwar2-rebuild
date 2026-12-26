@@ -1788,20 +1788,13 @@ pub mod live_runtime {
                     .is_some_and(|c| c.send_chat_message(message.to_owned()))
         }
 
-        /// Close the active client connection and cancel pending bot worker tasks.
+        /// Close the active connection without ending the session.
         pub fn disconnect(&mut self) {
             if !self.is_replay() {
                 if let Some(client) = self.backend.borrow().client.as_ref() {
                     client.disconnect();
                 }
             }
-            self.cancel_pending();
-        }
-
-        pub fn cancel_pending(&self) {
-            self.module::<ComputerPlayers>()
-                .borrow_mut()
-                .cancel_pending();
         }
 
         pub fn process(&mut self) -> u32 {
@@ -1881,27 +1874,17 @@ pub mod live_runtime {
         }
 
         fn process_pending(&mut self, core: &mut GraphwarGameClient) {
+            #[cfg(not(feature = "player-build"))]
             let is_replay = self.is_replay();
 
             // Spectator probes may suppress automatic NewPlayerRequest emission.
             let request = self.request_player_on_connect;
-            while let Some((entry, _)) = core.event_handler.process_next_event_if(|event| {
+            while let Some((_entry, _)) = core.event_handler.process_next_event_if(|event| {
                 request || !matches!(event, GraphwarEvent::NewPlayerRequest(_))
             }) {
-                if let GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) = &entry
-                {
-                    if !is_replay
-                        && *game_state
-                            == crate::graphwar_game_state_manager::GraphwarGameState::Setup
-                    {
-                        self.module::<ComputerPlayers>()
-                            .borrow_mut()
-                            .cancel_pending();
-                    }
-                }
                 #[cfg(not(feature = "player-build"))]
                 crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                    observe_dispatched_event(core, &entry, is_replay, diag);
+                    observe_dispatched_event(core, &_entry, is_replay, diag);
                 });
             }
             #[cfg(not(feature = "player-build"))]

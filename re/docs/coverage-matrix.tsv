@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: fb1c6677a7396a8603452e6d028ac40796f2db859cbe833afb1c52ba3164fe41
+# src_tree_sha256: c179c94b5bf83a93c4d23c365f9f485b0aa24f2c68cc05c0d5f643cb773dd1c5
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 2430
+# src_fns: 2425
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	14	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -28,7 +28,7 @@ graphwar_button.rs	graphwar	6	0	3	src/graphwar_button.rs	10	观测	Linux 六个�
 graphwar_campaign_control.rs	graphwar	1	0	1	src/graphwar_campaign_control.rs	36	观测	定性完成；get_current_level 返回 Option 给 local_player_manager 的 RankRequest 用（docs/16 §33）	4
 graphwar_client_connection_handler.rs	graphwar	8	0	16	src/graphwar_client_connection_handler.rs	17	观测	连接状态独立于 GameState，建连失败时设置 GameState=7。本机连接 [::1]，远端按 IP 字面量解析，connect_timeout 30s。客户端转发 TickRequest，服务端的收包计时与 broker 的 GameHeartbeat 分开，见 docs/09-network.md §2、§3。	10
 graphwar_color_manager.rs	graphwar	4	0	6	src/graphwar_color_manager.rs	27	观测	7/7（含 GraphwarColor::serialize）：两张 6 色表就是 init_team_colors 里的字面量；分配 = **队号选池** -> rand::random::<u64>()%6 起点 -> +1 线性探测跳过 used -> 6 个全占则 (r%180,g%180,b%180)。**不是进房顺序、不是 player_id 取模**（docs/10 §15）	9
-graphwar_computer_player_manager.rs	graphwar	5	0	27	src/graphwar_computer_player_manager.rs	47	观测	0x47a720 构造、0x478fc0 建档及三订阅。Linux 原版队列和 mpsc 核验 0x4785f0 收件、0x479520 取走士兵种群、0x47a520 移除。0x438780 → 0x47a300 按函数模式分派，搜索整代另验（docs/13 §5）	9
+graphwar_computer_player_manager.rs	graphwar	5	0	27	src/graphwar_computer_player_manager.rs	46	观测	0x47a720 构造、0x478fc0 建档及三订阅。Linux 原版队列和 mpsc 核验 0x4785f0 收件、0x479520 取走士兵种群、0x47a520 移除。0x438780 → 0x47a300 按函数模式分派，搜索整代另验（docs/13 §5）	9
 graphwar_crash_reporter.rs	graphwar	0	0	0	src/graphwar_crash_reporter.rs	26	观测	崩溃日志的**上报端**（与落盘端 backtracer 是两个模块），**不抓栈**。端口 42972（mov w8,#0xa7dc ×2），三级回退：CLI/env --crash_report_address -> 全局地址+42972 -> pending。钩子在 GraphwarRootNode::ready +0x30/+0x44 => 每次进主场景装一次。2024 版 0 符号 0 串 => 后加功能（docs/16 §33）	3
 graphwar_draw_util.rs	graphwar	1	1	4	src/graphwar_draw_util.rs	4	观测	get_team_overview(0x4be6e0) 从本地、电脑、队伍和回合四个模块计算视角。170 组输入的四字节结果逐位核对，见 docs/16 §23.3	1
 graphwar_effect_manager.rs	graphwar	1	0	3	src/graphwar_effect_manager.rs	15	观测	5（含 EffectType::deserialize）：EffectType 4 个取值已穷举（ExplosionEffect/DeathEffect/SparkEffect/AshEffect）（docs/16 §32）	5
@@ -39,7 +39,7 @@ graphwar_event_queue.rs	graphwar	0	0	0	src/graphwar_event_queue.rs	13	观测	0x3
 graphwar_function_evolutionator.rs	graphwar	16	0	25	src/graphwar_function_evolutionator.rs	68	观测	docs/13-ai.md。Linux 0x51eb90 构造，0x51a750 评分。tools/evolution_search_oracle.py 核对 0x51b440 和 0x51d080 完整多代搜索的候选、评分和返回种群，随机熵和时钟受控	4
 graphwar_function_input.rs	graphwar	13	2	33	src/graphwar_function_input.rs	104	观测	0x4f2200 更新回调先传原文，0x4f4250 回车只传 fire。0x4f3210/0x4f3910 光标与 0x4f44c0/0x4f4a60 同向删除共用匹配表。0x4fd4a0 切换本地/只读回合（docs/16 §32.2）	24
 graphwar_function_manager.rs	graphwar	7	0	12	src/graphwar_function_manager.rs	29	观测	0x5236e0 构造，0x456165..0x4561db 写 112 B 值。0x45638f / 0x456ce1 / 0x4569e1 发布 35/36/37。七方法、活跃窗口、淡出及事件泵的机器码对拍见 tools/function_manager_oracle.py	10
-graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	165	观测	0x517690 构造 22 个模块，69 条订阅。0x518400 追赶至首个无需推进的探测。0x516fd0 等连接有玩家，未命中时处理一帧再睡 1 ms。跨构建调用与五组完整 Linux 时序见 docs/06 §73	14
+graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	164	观测	0x517690 构造 22 个模块，69 条订阅。0x518400 追赶至首个无需推进的探测。0x516fd0 等连接有玩家，未命中时处理一帧再睡 1 ms。跨构建调用与五组完整 Linux 时序见 docs/06 §73	14
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	1	观测	九字段 GameInfo 复用同一 serde 类型。0x5060d0 键序，0x5041b0 的 +24 地址、+56 人数与 5 个枚举的位置均已复核，见 docs/06 §29。	1
 graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	22	观测	Linux 0x3d5260 与 Android 0x3d7e3c 注册 32 个订阅。0x3d4fa0 按客户端时钟记录，0x3d5740 写单成员 gzip 后清空，打开失败也清空。见 tools/game_recorder_oracle.py	3
 graphwar_game_server.rs	graphwar	3	1	86	src/graphwar_game_server.rs	23	逐位	0x4500c0 装配 20 个管理器。GameServerData 120 B，管理器订阅 79 条，房间更新订阅 9 条。docs/06-verification.md §24 核验原版回调与帧字节，部署、线程调度与传输时序不在逐位口径内。	7
@@ -72,7 +72,7 @@ graphwar_remote_event_handler.rs	graphwar	3	1	171	src/graphwar_remote_event_hand
 graphwar_replay_control.rs	graphwar	2	0	9	src/graphwar_replay_control.rs	9	观测	0x4c6b40 构造 160 字节控制器，0x4c6cc0 刷新，0x4c6f40 逐帧加载。0x4c69a0 重读后交根节点 0x3a6dd8 逐项启动	4
 graphwar_replay_player.rs	graphwar	5	5	18	src/graphwar_replay_player.rs	13	观测	0x3d6d70 接管 Vec<EventInfo>，0x515dc0 每帧先 0x3d7380 再 0x518400。普通播放 <=，0x3d61a0 跳转用 <。离线时钟与 C ABI 已分离	9
 graphwar_replay_reader.rs	graphwar	0	0	0	src/graphwar_replay_reader.rs	14	观测	Linux 0x3d76f0 保存目录列表，0x3d7950 读取，单成员 gzip，按行解码 80 字节 EventInfo。tools/replay_reader_oracle.py 跑读取与重新保存	2
-graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	280	观测	15 屏，0x3b0830 根节点 38 个固定键和 level_ 子串、0x514a10 后端 2 键。0x3a5760 按帧处理后端、状态迁移与日志，局部控制流见 docs/16 §15、§113。	24
+graphwar_root_node.rs	graphwar	23	3	178	src/graphwar_root_node.rs	277	观测	15 屏，0x3b0830 根节点 38 个固定键和 level_ 子串、0x514a10 后端 2 键。0x3a5760 按帧处理后端、状态迁移与日志，局部控制流见 docs/16 §15、§113。	24
 graphwar_server_broker_handler.rs	graphwar	3	1	5	src/graphwar_server_broker_handler.rs	23	观测	0x4585e0 构造 Arc 与房间表，0x4587f0 启动 0x437ce0，0x4588d0 收包，0x458030 按地址查 104 字节桶，0x4586d0 关流（docs/09 §4.2）	5
 graphwar_server_connection_handler.rs	graphwar	6	0	24	src/graphwar_server_connection_handler.rs	20	逐位	Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。	12
 graphwar_setup_control.rs	graphwar	21	8	70	src/graphwar_setup_control.rs	165	观测	70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），原版初始化与清理见 docs/06 §36，按钮与信号见 §66，房主权限、聊天和房名框见 §74	27

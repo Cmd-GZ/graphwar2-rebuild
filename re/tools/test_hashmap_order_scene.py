@@ -232,6 +232,21 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(diffs[0]["orig"], "regex::GroupInfo")
         self.assertEqual(diffs[0]["reb"], "ShotCalculator::seen")
 
+    def test_debug_state_sync_needs_its_own_default_frame(self):
+        kind = "<std::collections::hash::set::HashSet<u16> as core::default::Default>::default"
+        owner = ("<gw2_rebuild::_scaffold::live_client_diagnostics::LiveClientDiagnostics "
+                 "as core::default::Default>::default")
+        noise = "<godot_ffi::toolbox::manual_init_cell::ManualInitCell<T>>::get_unchecked"
+        game = "<gw2_rebuild::graphwar_game_client::GraphwarGameClient>::new"
+
+        def tag(frames):
+            return canonical_reb(reb_ev(0, simplify_rebuilt_stack(frames)), [])
+
+        self.assertEqual(tag([noise, kind, owner]), "dev_diagnostic")
+        self.assertNotEqual(tag([noise, kind]), "dev_diagnostic")
+        self.assertNotEqual(tag([kind, game, owner]), "dev_diagnostic")
+        self.assertNotEqual(tag([kind.replace("u16", "u32"), noise, owner]), "dev_diagnostic")
+
     def test_path_grid_uses_collection_types_in_the_same_caller(self):
         module = "gw2_rebuild::graphwar_path_calculator::"
         caller = f"<{module}GraphwarPathCalculator>::calculate_paths"

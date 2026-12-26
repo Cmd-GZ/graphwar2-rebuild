@@ -302,13 +302,6 @@ fn drain_root_client_events_diag(
     while let Some((entry, _)) = core.event_handler.process_next_event_if(|event| {
         request || !matches!(event, GraphwarEvent::NewPlayerRequest(_))
     }) {
-        if let GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) = &entry {
-            if !is_replay && *game_state == GraphwarGameState::Setup {
-                core.get_module::<ComputerPlayers>()
-                    .borrow_mut()
-                    .cancel_pending();
-            }
-        }
         ROOT_DIAGNOSTICS.with(|map| {
             let mut guard = map.borrow_mut();
             let diag = &mut guard.entry(key).or_default().session_diag;
@@ -336,6 +329,20 @@ impl Drop for GraphwarRootNode {
 }
 
 impl GraphwarRootNode {
+    fn diag_process_client(&self, core: &mut GraphwarGameClient, replay: bool) -> u32 {
+        let key = self.diag_key();
+        core.process_with(|client| {
+            if !replay {
+                diag_record_client_tick(key);
+            }
+            if let Some(probe) = diag_session_receive_probe(key) {
+                probe.during(|| drain_root_client_events_diag(key, replay, client));
+            } else {
+                drain_root_client_events_diag(key, replay, client);
+            }
+        }).ticks
+    }
+
     fn diag_key(&self) -> usize {
         self.base.obj_sys() as usize
     }

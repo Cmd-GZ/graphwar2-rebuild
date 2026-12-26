@@ -662,13 +662,6 @@ impl GraphwarComputerPlayerManager {
         self.bots.iter().map(|(&id, data)| (id, data))
     }
 
-    /// Drops pending worker receivers when reconnecting or returning to the setup screen.
-    pub(crate) fn cancel_pending(&mut self) {
-        for bot in self.bots.values_mut() {
-            bot.thread = None;
-        }
-    }
-
     fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
         GraphwarModuleContainer::get_module_wk::<M>(&self.container)
             .expect("missing bot dependency")

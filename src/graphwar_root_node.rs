@@ -27,10 +27,7 @@ use crate::{
     graphwar_audio_control::GraphwarAudioControl,
     graphwar_backend::GraphwarBackend,
     graphwar_campaign_control::GraphwarCampaignControl,
-    graphwar_computer_player_manager::ComputerPlayers,
-    graphwar_event::{self as ge, GraphwarEvent},
     graphwar_function_input::GraphwarFunctionInput,
-    graphwar_game_client::GraphwarGameClient,
     graphwar_game_state_manager::GraphwarGameStateManager,
     graphwar_lan_vbox::RoomSnapshot,
     graphwar_level_manager::GraphwarLevelManager,
@@ -52,6 +49,8 @@ use crate::{
     _scaffold::root_wiring::{RootWiring, DEMO_SOLDIERS},
     entity_drawer::EntityDrawer,
     graphwar_audio_control::{ActiveFunctionSnapshot, AudioPlayedRecord},
+    graphwar_event::GraphwarEvent,
+    graphwar_game_client::GraphwarGameClient,
     graphwar_mode_manager::GraphwarModeManager,
     graphwar_module_container::{self, MODULES},
 };
@@ -1327,60 +1326,6 @@ pub const VIEWPORT_SIZE: (f32, f32) = (1600.0, 900.0);
 type ScreenMap = HashMap<String, Gd<CanvasItem>>;
 
 #[cfg(feature = "gdext-bindings")]
-/// Drains queued client events directly on `GraphwarGameClient`, cancelling pending bot workers
-/// on return to `Setup` and forwarding dev-only observations into the diagnostics sidecar.
-fn drain_root_client_events(
-    root_key: usize,
-    is_replay: bool,
-    core: &mut GraphwarGameClient,
-) {
-    #[cfg(feature = "player-build")]
-    {
-        let _ = root_key;
-        while let Some((entry, _)) = core.event_handler.process_next_event_if(|_| true) {
-            if !is_replay
-                && matches!(
-                    entry,
-                    GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-                        game_state: GraphwarGameState::Setup,
-                    })
-                )
-            {
-                core.get_module::<ComputerPlayers>()
-                    .borrow_mut()
-                    .cancel_pending();
-            }
-        }
-    }
-    #[cfg(not(feature = "player-build"))]
-    {
-        let probe = diag_session_receive_probe(root_key);
-        if let Some(probe) = probe {
-            probe.during(|| drain_root_client_events_diag(root_key, is_replay, core));
-        } else {
-            drain_root_client_events_diag(root_key, is_replay, core);
-        }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-/// Runs one 60 Hz catch-up step on `core`, draining events after each tick.
-fn process_root_client_frame(
-    root_key: usize,
-    is_replay: bool,
-    core: &mut GraphwarGameClient,
-) -> u32 {
-    core.process_with(|client| {
-        #[cfg(not(feature = "player-build"))]
-        if !is_replay {
-            diag_record_client_tick(root_key);
-        }
-        drain_root_client_events(root_key, is_replay, client);
-    })
-    .ticks
-}
-
-#[cfg(feature = "gdext-bindings")]
 impl GameStateTransitionHost for GraphwarRootNode {
     fn on_show_screen(&mut self, screen: Screen) {
         self.switch_to(screen.name());
@@ -1395,7 +1340,7 @@ impl GameStateTransitionHost for GraphwarRootNode {
     }
 
     fn on_stop_client(&mut self) {
-        Self::stop_live_client(&mut self.backend.borrow_mut());
+        self.backend.borrow_mut().stop_client();
         #[cfg(not(feature = "player-build"))]
         {
             self.diag_clear_session();
@@ -1701,7 +1646,10 @@ impl GraphwarRootNode {
         self.start_local_server((self.app_mode == AppMode::Campaign).then_some(level_key));
         self.start_local_client();
         self.backend.borrow_mut().setup_level(level_key, |core| {
-            process_root_client_frame(self.base.obj_sys() as usize, false, core);
+            #[cfg(feature = "player-build")]
+            core.process();
+            #[cfg(not(feature = "player-build"))]
+            self.diag_process_client(core, false);
         });
         #[cfg(not(feature = "player-build"))]
         self.diag_action(|| AppBridgeAction::StartLevel(level_key.to_owned()));
@@ -2114,7 +2062,7 @@ impl CommandBusHost for GraphwarRootNode {
             audio.borrow_mut().set_hidden_muted(false);
         }
         self.selected_level = None;
-        Self::stop_live_client(&mut backend);
+        backend.stop_client();
         backend.stop_server();
         #[cfg(feature = "video-codecs")]
         {
@@ -2528,13 +2476,6 @@ impl GraphwarRootNode {
         self.backend.borrow_mut().advance_replay_tick();
     }
 
-    fn stop_live_client(backend: &mut GraphwarBackend) {
-        if let Some(client) = &backend.client {
-            client.get_module::<ComputerPlayers>().borrow_mut().cancel_pending();
-        }
-        backend.stop_client();
-    }
-
     /// Connects to a room selected from the lobby list.
     pub(crate) fn process_join_button_pressed(&mut self, addr: std::net::SocketAddr) {
         self.backend.borrow_mut()
@@ -2569,11 +2510,13 @@ impl GraphwarRootNode {
     }
 
     fn pump_live_backend_frame(&mut self) -> u32 {
-        let root_key = self.base.obj_sys() as usize;
         let mut ticks_stepped = 0;
         self.backend.borrow_mut().process(
-            |player, core| player.process(core),
-            |core, replay| ticks_stepped = process_root_client_frame(root_key, replay, core),
+            crate::graphwar_replay_player::GraphwarReplayPlayer::process,
+            #[cfg(feature = "player-build")]
+            |core, _| ticks_stepped = core.process().ticks,
+            #[cfg(not(feature = "player-build"))]
+            |core, replay| ticks_stepped = self.diag_process_client(core, replay),
         );
         #[cfg(not(feature = "player-build"))]
         self.diag_record_backend_pump(ticks_stepped);

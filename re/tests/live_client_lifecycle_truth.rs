@@ -238,9 +238,7 @@ impl LifecycleHost {
     }
 
     fn stop_client_slot(&mut self) {
-        if let Some(client) = self.live_client.take() {
-            client.cancel_pending();
-        }
+        self.live_client = None;
         self.backend.borrow_mut().stop_client();
     }
 }
@@ -899,7 +897,7 @@ fn reconnect_rejoin_resubscribe_clean() {
         None,
     )
     .expect("peer connection 3 replaces client in-place");
-    // Drop the old wrapper directly, matching `self.live_client = Some(new_client)` in Root.
+    // Drop the old wrapper after the backend replaces its client slot.
     drop(peer2);
     let mut peer3 = peer2_replaced;
 
@@ -987,15 +985,14 @@ fn leave_cleanup_releases_managers_and_bots() {
     let wk_bots = Rc::downgrade(&bots);
     let wk_modules = host.remote_host.modules().clone();
 
-    // Teardown sequence matching `GraphwarRootNode::stop_live_session()`.
-    host.cancel_pending();
-    assert!(
-        bots.borrow().iter().all(|(_, b)| b.can_think()),
-        "cancel_pending must detach all active bot worker threads immediately"
-    );
+    // The caller may still hold the manager and its unconsumed worker result.
+    let held = bots.borrow();
+    backend.borrow_mut().stop_client();
+    assert!(held.iter().any(|(_, bot)| !bot.can_think()));
+    drop(held);
+    assert!(wk_bots.upgrade().is_some());
     drop(bots);
 
-    backend.borrow_mut().stop_client();
     drop(host);
     backend.borrow_mut().stop_server();
 

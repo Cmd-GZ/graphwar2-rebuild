@@ -44,6 +44,16 @@ def extract_map_type(frames: list[str]) -> str:
 
 def simplify_rebuilt_stack(frames: list[str]) -> str:
     mtype = extract_map_type(frames)
+    # Fuzzy backtraces may include stale Godot frames before the derived
+    # Default that built state_sync_seen. Keep the first project owner
+    # before the generic Default filter drops it.
+    if mtype == "HashSet<u16>":
+        owner = next((f for f in frames if "gw2_rebuild::" in f), "")
+        if owner == (
+            "<gw2_rebuild::_scaffold::live_client_diagnostics::LiveClientDiagnostics "
+            "as core::default::Default>::default"
+        ):
+            return f"{mtype} @ {owner}"
     skip_substrings = (
         "RandomState>::new", "RandomState as core::default::Default",
         "LocalKey<", "Storage<", "HashMap<", "HashSet<",

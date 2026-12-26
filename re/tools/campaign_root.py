@@ -134,7 +134,18 @@ class Trial:
             (a for a, n in m.symbols if "GraphwarRootNode as " in n and n.endswith("::INode>::process")),
             "process",
         )
-        gate = m.pick("::GraphwarRootNode>::check_save_level")
+        def has(suffix):
+            return any(n.endswith(suffix) for _, n in m.symbols)
+
+        # The two hosts can share a wrapper around the extracted predicate.
+        if has("::GraphwarRootNode>::check_save_level"):
+            complete = gate = m.pick("::GraphwarRootNode>::check_save_level")
+        else:
+            gate = m.pick("::CommandBusHost>::on_check_save_level")
+            check(gate == m.pick("::GameStateTransitionHost>::on_check_save_level"))
+            complete = m.pick("::GraphwarRootNode>::completed_level")
+            self.after_complete = callsite(m, gate, complete)[1]
+            m.uc.hook_add(UC_HOOK_CODE, self.completed, begin=complete, end=complete)
         save = m.pick("::GraphwarCampaignControl>::save_current_level")
         self.after_save = callsite(m, gate, save)[1]
         self.after_gate = {
@@ -148,12 +159,21 @@ class Trial:
             self.get_state,
         )
         winner = single(
-            (i.address for i in function_insns(m, gate) if field(i, 0x137, X86_REG_RAX)), "winner"
+            (i.address for i in function_insns(m, complete) if field(i, 0x137, X86_REG_RAX)), "winner"
         )
         self.trace(winner, "winner")
         self.hook(save, "progress", self.progress)
         self.hook(m.pick("::GraphwarRootNode>::switch_to"), "show", self.show)
-        self.hook(m.pick("::GraphwarRootNode>::stop_live_client"), "client", self.client)
+        self.inline_stop = not has("::GraphwarRootNode>::stop_live_client")
+        if self.inline_stop:
+            # The inlined path must disconnect before dropping the synthetic client.
+            self.hook(m.pick("::GraphwarGameClient>::disconnect"), "client", self.client)
+            self.replace(
+                m.pick("::drop_glue::<gw2_rebuild::graphwar_game_client::GraphwarGameClient>"),
+                self.drop_client,
+            )
+        else:
+            self.hook(m.pick("::GraphwarRootNode>::stop_live_client"), "client", self.client)
         # stop_server is inlined. Watch its empty slot while holding the actual mutable borrow.
         m.uc.hook_add(
             UC_HOOK_MEM_READ, lambda *_: self.snap("server"), begin=self.be + 0x78, end=self.be + 0x78
@@ -285,8 +305,25 @@ class Trial:
         check(self.m.rq(u.reg_read(SP)) == self.after_gate[self.route])
         check(self.m.rd(self.slot, 24) == self.initial)
 
+    def completed(self, u, *_):
+        check(self.m.rq(u.reg_read(SP)) == self.after_complete)
+        check(u.reg_read(DI) == self.slot)
+        check(u.reg_read(SI) & 255 == self.previous)
+        check(u.reg_read(DX) == self.be + 16)
+
     def client(self, u):
-        check(u.reg_read(DI) == self.be + 24)
+        if not self.inline_stop:
+            check(u.reg_read(DI) == self.be + 24)
+            return
+        check(u.reg_read(DI) == self.be + 0x1F8)
+        check(not self.disconnected and not self.dropped)
+        self.disconnected = True
+
+    def drop_client(self, u):
+        check(u.reg_read(DI) == self.be + 0x1F8)
+        check(self.m.rq(self.be + 16) == MAX)
+        check(self.disconnected and not self.dropped)
+        self.dropped = True
 
     def replay(self, u):
         check(u.reg_read(DI) == self.rec + 24)
@@ -340,6 +377,8 @@ class Trial:
         m.wr(self.slot, self.initial)
         m.wr(self.prev, bytes([previous]))
         if not self.orig:
+            self.disconnected = self.dropped = False
+            m.wr(self.be + 0x1F8, words(1))
             m.wr(self.audio + 0xE9, b"\1")
         m.wr(self.gsm + 0x137, bytes([winner]))
         if route == "exit":
@@ -362,6 +401,10 @@ class Trial:
             m.uc.reg_write(self.root_register, self.root)
             m.uc.emu_start(self.setup, m.RET_SENTINEL, timeout=5_000_000)
             check(m.uc.reg_read(IP) == m.RET_SENTINEL)
+        if not self.orig and self.inline_stop:
+            stopped = route == "exit" or previous == 6
+            check(self.disconnected == self.dropped == stopped)
+            check(m.rq(self.be + 0x1F8) == int(not stopped))
         return self.log
 
 
@@ -459,6 +502,7 @@ def main():
     parser.add_argument("--player", type=Path)
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
+    check(__debug__, "assertions required by imported oracles")
     reference = {}
     for path in [None, args.player] if args.player else [None]:
         vm = Trial(path)
