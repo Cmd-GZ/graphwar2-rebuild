@@ -18,17 +18,51 @@ fn double(bits: &str) -> f64 {
     f64::from_bits(u64::from_str_radix(bits, 16).unwrap())
 }
 
+// The two pinned Mac images tail-call these symbols with unmodified operands.
+// Use the fixture tags verified by macos_token_dispatch.py, independent of the Rust enum.
+#[cfg(target_os = "macos")]
+fn macos_import(case: &Case) -> Option<f64> {
+    use std::hint::black_box;
+    unsafe extern "C" {
+        fn pow(x: f64, y: f64) -> f64;
+        fn log10(x: f64) -> f64;
+        fn log(x: f64) -> f64;
+        fn exp(x: f64) -> f64;
+        fn sin(x: f64) -> f64;
+        fn cos(x: f64) -> f64;
+        fn tan(x: f64) -> f64;
+    }
+
+    // SAFETY: libSystem takes one or two scalar doubles. Keep the reference call indirect.
+    let unary: unsafe extern "C" fn(f64) -> f64 = match case.tag {
+        8 => {
+            let binary: unsafe extern "C" fn(f64, f64) -> f64 = pow;
+            return Some(unsafe { black_box(binary)(double(&case.a), double(&case.b)) });
+        }
+        10 => log10,
+        11 => log,
+        12 => exp,
+        14 => sin,
+        15 => cos,
+        16 => tan,
+        _ => return None,
+    };
+    Some(unsafe { black_box(unary)(double(&case.a)) })
+}
+
 #[test]
 fn token_layout_and_diagnostics_follow_the_supplied_images() {
     assert_eq!(size_of::<FunctionToken>(), 16);
     assert_eq!(align_of::<FunctionToken>(), 8);
     assert_eq!(size_of::<Option<FunctionToken>>(), 16);
-    let mut tags = [false; 20];
+    #[cfg(target_os = "macos")]
+    let mut imports = 0;
+    let mut tags = [0; 20];
     for line in include_str!("../fixtures/function_token_truth.jsonl").lines() {
         let case: Case = serde_json::from_str(line).unwrap();
         let payload = double(&case.payload);
         let token = FunctionToken::from_parts(Function::ALL[case.tag], payload);
-        tags[case.tag] = true;
+        tags[case.tag] += 1;
         // repr(u64) defines the first eight bytes. Never read the unused payload of a unit variant.
         let ptr = std::ptr::addr_of!(token);
         // SAFETY: token is a live, aligned repr(u64) enum with an initialized discriminant.
@@ -56,6 +90,12 @@ fn token_layout_and_diagnostics_follow_the_supplied_images() {
         } else {
             let expected = double(&case.value);
             let actual = result.unwrap();
+            #[cfg(target_os = "macos")]
+            if let Some(reference) = macos_import(&case) {
+                assert_eq!(actual.to_bits(), reference.to_bits(), "{line}");
+                imports += 1;
+                continue;
+            }
             if cfg!(all(
                 target_os = "linux",
                 target_arch = "x86_64",
@@ -68,7 +108,10 @@ fn token_layout_and_diagnostics_follow_the_supplied_images() {
             }
         }
     }
-    assert!(tags.into_iter().all(|seen| seen));
+    #[cfg(target_os = "macos")]
+    assert_eq!(imports, 28);
+    assert_eq!(tags[..17], [4; 17]);
+    assert_eq!(tags[17..], [12, 1, 1]);
 }
 
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]

@@ -347,7 +347,7 @@ GW2_REQUIRE_REPLAY_SNAPSHOT=1 GW2_PARITY_FULL=1 cargo test --release --offline -
 
 ### 5.2 Mac 数学库与回归用例
 
-〔观测〕[原版分派检查](../tools/macos_token_dispatch.py)读入两个有指纹的 2.0.60 切片。`evaluate_token` 在 x86_64 为 `0x8d3f0`，arm64 为 `0xb647c`。每端 82 个输入中，52 个直接求值，2 个括号走到 `panic_fmt`，另外 28 个经尾跳调用 `pow`、`log10`、`log`、`exp`、`sin`、`cos`、`tan`，各 4 次。〔逐位〕核对外部调用的实参与模拟返回值，直接结果中的 NaN 仅核类别。未执行原生 Apple 数学库或异常展开。
+〔观测〕[原版分派检查](../tools/macos_token_dispatch.py)读入两个有指纹的 2.0.60 切片。`evaluate_token` 在 x86_64 为 `0x8d3f0`，arm64 为 `0xb647c`。每端 82 个输入中，52 个直接求值，2 个括号走到 `panic_fmt`，另外 28 个经尾跳调用 `pow`、`log10`、`log`、`exp`、`sin`、`cos`、`tan`，各 4 次。〔逐位〕核对外部调用的实参与模拟返回值，直接结果中的 NaN 仅核类别。这一步未执行原生 Apple 数学库或异常展开。
 
 ```bash
 .reference/venv/bin/python re/tools/macos_token_dispatch.py --check
@@ -356,3 +356,7 @@ python3 re/tools/macos_token_dispatch.py --host-libm
 ```
 
 第二条只在宿主实测这 28 个数学调用，单列相对 Linux 夹具的不同位型。此测量本身不执行游戏代码。公开 CI 的真实用例、未执行的私有对照和本机原版指令检查分别记录。
+
+〔逐位〕`6f5e1a39` 的两台运行器都在公开回归的第 55 行 `tan(-1)` 遇到差异。[Intel](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52023108181/job/160851809847) 与 [Apple Silicon](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52023108181/job/160851809662) 的 `libSystem` 直接调用返回 `bff8eb245cbee3a5`，Linux 夹具为 `bff8eb245cbee3a6`。Intel 另见第 49、50 行 `log10 / log` 返回负 NaN，Linux 为正 NaN。该次两台 Mac 的独立库加载与合成素材启动均通过，公开回归均失败。
+
+[词元测试](../tests/function_token_truth.rs)在 macOS 用经核对的数值标签选择 C ABI 函数指针，传入夹具的原始操作数，对这 28 项逐位比较，包括 NaN 的位型。保留独立的 Python 宿主测量、Linux 原始夹具及其余词元断言。两种测量都不等于在 Mac 上原生运行原版游戏。
