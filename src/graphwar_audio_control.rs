@@ -454,21 +454,21 @@ impl GraphwarAudioControl {
         use crate::weak_caller::WeakCaller;
 
         let caller = weak.clone();
-        backend.subscribe_to_event(SUBSCRIPTIONS[0].name, move |event| {
+        backend.subscribe_to_event(SUBSCRIPTIONS[0].name, Box::new(move |event| {
             WeakCaller::call(caller.clone(), Self::effect_info_event, event);
-        });
+        }));
         let caller = weak.clone();
-        backend.subscribe_to_event(SUBSCRIPTIONS[1].name, move |event| {
+        backend.subscribe_to_event(SUBSCRIPTIONS[1].name, Box::new(move |event| {
             WeakCaller::call(caller.clone(), Self::soldier_info_event, event);
-        });
+        }));
         let caller = weak.clone();
-        backend.subscribe_to_event(SUBSCRIPTIONS[2].name, move |event| {
+        backend.subscribe_to_event(SUBSCRIPTIONS[2].name, Box::new(move |event| {
             WeakCaller::call(caller.clone(), Self::entity_removed_event, event);
-        });
+        }));
         let caller = weak.clone();
-        backend.subscribe_to_event(SUBSCRIPTIONS[3].name, move |event| {
+        backend.subscribe_to_event(SUBSCRIPTIONS[3].name, Box::new(move |event| {
             WeakCaller::call(caller.clone(), Self::game_state_event, event);
-        });
+        }));
     }
 
     pub fn effect_info_event(&mut self, event: &GraphwarEvent) {

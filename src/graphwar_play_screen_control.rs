@@ -500,13 +500,13 @@ impl PlayScreenState {
         );
         Self::update_names_button_texture(buttons, u8::from(control.borrow().show_names));
         let info = control.borrow().weak_self.clone();
-        backend.subscribe_to_event(SUBSCRIBED_SIGNALS[0], move |event| {
+        backend.subscribe_to_event(SUBSCRIBED_SIGNALS[0], Box::new(move |event| {
             WeakCaller::call(info.clone(), |screen, _| screen.on_function_event(), event);
-        });
+        }));
         let fire = control.borrow().weak_self.clone();
-        backend.subscribe_to_event(SUBSCRIBED_SIGNALS[1], move |event| {
+        backend.subscribe_to_event(SUBSCRIBED_SIGNALS[1], Box::new(move |event| {
             WeakCaller::call(fire.clone(), |screen, _| screen.on_function_event(), event);
-        });
+        }));
         control
     }
 
@@ -1870,15 +1870,15 @@ impl GraphwarPlayScreenControl {
         let info = control.borrow().weak_self.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event(SUBSCRIBED_SIGNALS[0], move |event| {
+            .subscribe_to_event(SUBSCRIBED_SIGNALS[0], Box::new(move |event| {
                 WeakCaller::call(info.clone(), |screen, _| screen.on_function_event(), event);
-            });
+            }));
         let fire = control.borrow().weak_self.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event(SUBSCRIBED_SIGNALS[1], move |event| {
+            .subscribe_to_event(SUBSCRIBED_SIGNALS[1], Box::new(move |event| {
                 WeakCaller::call(fire.clone(), |screen, _| screen.on_function_event(), event);
-            });
+            }));
         control
     }
 

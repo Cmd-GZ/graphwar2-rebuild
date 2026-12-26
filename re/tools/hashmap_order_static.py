@@ -9,6 +9,7 @@ import subprocess
 
 import capstone
 
+from gdext_symbols import BACKEND_SUBSCRIBE, nm_functions
 from godot_pair import REPO_ROOT
 from id_lifetime_analysis import require
 
@@ -522,14 +523,10 @@ def resolve_rebuilt_release_hooks(so_path: Path) -> dict[str, int]:
 
 
 def resolve_rebuilt_backend_subs(so_path: Path) -> list[dict]:
-    """Resolve all monomorphized GraphwarBackend::subscribe_to_event entries."""
+    """A single boxed entry or the older per-closure monomorphizations, when present."""
     out = subprocess.check_output(["nm", "-C", "--defined-only", str(so_path)], text=True)
-    entries = []
-    for line in out.splitlines():
-        parts = line.split(None, 2)
-        if len(parts) == 3 and parts[1].lower() == "t" and "GraphwarBackend::subscribe_to_event" in parts[2]:
-            entries.append(dict(addr=int(parts[0], 16), name=parts[2]))
-    return entries
+    return [dict(addr=pc, name=name) for pc, name in nm_functions(out.splitlines())
+            if name == BACKEND_SUBSCRIBE or name.startswith(BACKEND_SUBSCRIBE + "::<")]
 
 
 def static_check() -> None:

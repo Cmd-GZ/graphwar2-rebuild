@@ -1,4 +1,4 @@
-"""Match Linux player init entries to Rust scopes without loading an image."""
+"""Match Linux player init and subscription entries to Rust scopes without loading an image."""
 
 INIT = '::_::__init::__inner_init'
 
@@ -50,3 +50,27 @@ def player_binding(symbols, module, cls, struct, *, allow_nested=False):
     owners = [f'{p}::{cls}' for p, pcs in zip(paths, groups) if struct in pcs]
     _require(len(owners) == 1 and sum(map(len, groups)) == 4, (cls, struct, groups))
     return owners[0], groups[0] | groups[1]
+
+
+BACKEND_SUBSCRIBE = '<gw2_rebuild::graphwar_backend::GraphwarBackend>::subscribe_to_event'
+
+
+def nm_functions(rows):
+    """Read (PC, demangled name) pairs from nm -C without sizes."""
+    for row in rows:
+        parts = row.split(None, 2)
+        if len(parts) == 3 and parts[1].lower() == 't':
+            yield int(parts[0], 16), parts[2]
+
+
+def backend_subscriptions(symbols, owner, count):
+    """Return hook PCs and whether the fourth argument points to a boxed capture."""
+    boxed, generic = set(), set()
+    for pc, name in symbols:
+        if name == BACKEND_SUBSCRIBE:
+            boxed.add(pc)
+        elif name.startswith(BACKEND_SUBSCRIBE + '::<') and owner in name:
+            generic.add(pc)
+    _require((len(boxed), len(generic)) in ((1, 0), (0, count)),
+             ('backend subscriptions', owner, boxed, generic))
+    return sorted(boxed or generic), bool(boxed)

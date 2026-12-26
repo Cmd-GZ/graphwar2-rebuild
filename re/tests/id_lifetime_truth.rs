@@ -70,8 +70,20 @@ fn assemble_test_server() -> GameServerData {
 
 fn register_startup_backend_subs(backend: &mut GraphwarBackend) {
     for name in STARTUP_BACKEND_EVENTS {
-        assert!(!backend.subscribe_to_event(name, |_| {}));
+        backend.subscribe_to_event(name, Box::new(|_| {}));
+        assert!(!backend.has_client());
+        assert_eq!(Rc::strong_count(&backend.subscriptions), 1);
     }
+}
+
+fn attach_startup_events(backend: &mut GraphwarBackend) {
+    let subscribers = |b: &GraphwarBackend| b.client.as_ref().unwrap().event_handler.subscribers();
+    let mut expected: std::collections::BTreeMap<_, _> = subscribers(backend).into_iter().collect();
+    for name in STARTUP_BACKEND_EVENTS {
+        *expected.entry(name).or_default() += 1;
+    }
+    backend.resubscribe_to_events();
+    assert_eq!(subscribers(backend), expected.into_iter().collect::<Vec<_>>());
 }
 
 fn populate_two_players_four_soldiers(
@@ -123,7 +135,7 @@ fn boot_and_room_subscription_accounting() {
     cli1.start_game_recorder();
     assert_eq!(ids.cursor(), 20 + 88 + 69 + 32);
     backend.client = Some(cli1);
-    assert_eq!(backend.resubscribe_to_events(), 19);
+    attach_startup_events(&mut backend);
     assert_eq!(ids.cursor(), 228);
 
     // Stopping client & dropping server preserves the 19 backend subscriptions (0 new IDs).
@@ -167,7 +179,7 @@ fn same_room_rematch_preserves_entities_and_subscriptions() {
     let mut cli = GraphwarGameClient::new(None, None);
     cli.start_game_recorder();
     backend.client = Some(cli);
-    backend.resubscribe_to_events();
+    attach_startup_events(&mut backend);
     let conn_id = GraphwarIdMaker::get_unique_id();
     assert_eq!(conn_id, 228);
 
@@ -266,7 +278,7 @@ fn open_room(backend: &mut GraphwarBackend) -> (GameServerData, Vec<u32>) {
     let mut cli = GraphwarGameClient::new(None, None);
     cli.start_game_recorder();
     backend.client = Some(cli);
-    assert_eq!(backend.resubscribe_to_events(), 19);
+    attach_startup_events(backend);
     let (_, soldiers) =
         populate_two_players_four_soldiers(&mut srv, GraphwarIdMaker::get_unique_id());
     (srv, soldiers)
@@ -450,8 +462,7 @@ fn u32_wraparound_conservation_across_consecutive_rooms() {
     let mut cli1 = GraphwarGameClient::new(None, None); // +69
     cli1.start_game_recorder(); // +32
     backend.client = Some(cli1);
-    let resub1 = backend.resubscribe_to_events() as u32; // +19
-    assert_eq!(resub1, 19);
+    attach_startup_events(&mut backend); // +19
     let expected_after_r1 = start.wrapping_add(19 + 88 + 69 + 32 + 19);
     assert_eq!(ids.cursor(), expected_after_r1);
 
@@ -463,7 +474,7 @@ fn u32_wraparound_conservation_across_consecutive_rooms() {
     let mut cli2 = GraphwarGameClient::new(None, None); // +69
     cli2.start_game_recorder(); // +32
     backend.client = Some(cli2);
-    assert_eq!(backend.resubscribe_to_events(), 19); // +19
+    attach_startup_events(&mut backend); // +19
     let expected_after_r2 = expected_after_r1.wrapping_add(88 + 69 + 32 + 19);
     assert_eq!(ids.cursor(), expected_after_r2);
     backend.stop_client();

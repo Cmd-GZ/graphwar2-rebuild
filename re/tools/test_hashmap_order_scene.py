@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from hashmap_order_static import resolve_rebuilt_rs_sites
 
-from hashmap_order_analysis import expand_canonical, release_site_ordinals
+from hashmap_order_analysis import checked_thread, expand_canonical, release_site_ordinals
 from hashmap_order_scene import (
     LEDGER,
     ORIG_FN_NAMES,
@@ -211,6 +211,24 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertGreaterEqual(len(diffs), 2)
         self.assertEqual(diffs[0]["orig"], "sub:new_connection_event")
         self.assertEqual(diffs[0]["reb"], "GraphwarSoldierManager::new")
+
+    def test_thread_difference_includes_context_and_both_lengths(self):
+        orig = orig_rx_triple(0, phase="start", polling_rx=False)
+        orig += orig_rx_triple(3, phase="start", polling_rx=False)
+        orig.append(orig_ev(6, "0x3c48e1", "GraphwarShotCalculator::calculate_function"))
+        reb = [reb_ev(0, "HashSet<u32> @ GraphwarShotCalculator::calculate_function", phase="exit")]
+        reb[0]["payload"] = "unrelated session text"
+        for role in ("server#1", "search#1"):
+            with self.assertRaises(ValueError) as ctx:
+                checked_thread("test", role, {"ledgers": {role: {"events": orig}}},
+                               {"ledgers": {role: {"events": reb}}})
+            msg = str(ctx.exception)
+            self.assertIn("original count=7 sha=", msg)
+            self.assertIn("rebuilt count=1 sha=", msg)
+            self.assertIn("5 regex::DfaCache phase=start site=0x778605", msg)
+            self.assertIn("6 ShotCalculator::seen", msg)
+            self.assertIn("0 ShotCalculator::seen phase=exit site=0x1000", msg)
+            self.assertNotIn(reb[0]["payload"], msg)
 
     def test_control_b_missing_overlimit_regex_triple_detected(self):
         oe = [

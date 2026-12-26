@@ -43,15 +43,15 @@ fn linux_backend_registration_delivery_and_replacement() {
             name @ ("tick_event" | "effect_info_event") => {
                 let log = seen.clone();
                 tokens.insert(ids.cursor(), arg);
-                let installed = backend.subscribe_to_event(name, move |ev| {
+                backend.subscribe_to_event(name, Box::new(move |ev| {
                     let (tag, value) = match ev {
                         GraphwarEvent::Tick(ge::TickEvent { current_tick }) => (0, *current_tick),
                         GraphwarEvent::EffectInfo(ge::EffectInfoEvent { effect_id, .. }) => (44, *effect_id),
                         other => panic!("unexpected payload {other:?}"),
                     };
                     log.borrow_mut().push((arg, tag, value));
-                });
-                assert_eq!(installed, backend.has_client(), "{ctx}");
+                }));
+                assert_eq!(backend.has_client(), !step.proxies.is_empty(), "{ctx}");
             }
             "seed" => {
                 drop(ids);
@@ -73,12 +73,12 @@ fn linux_backend_registration_delivery_and_replacement() {
             "again" => {
                 backend.resubscribe_to_events();
             }
-            "missing" => assert!(GraphwarBackend::subscribe_to_event_with_id(
+            "missing" => GraphwarBackend::subscribe_to_event_with_id(
                 Rc::clone(&backend.subscriptions),
                 backend.client.as_mut(),
                 "tick_event",
                 arg,
-            )),
+            ),
             "tick" | "effect" => {
                 let client = backend.client.as_mut().unwrap();
                 if step.op == "tick" {
@@ -157,7 +157,7 @@ struct Route {
 fn linux_ctor_guards_replacement_and_network_routes() {
     let ids = IdProbe::install(1);
     let mut backend = GraphwarBackend::default();
-    backend.subscribe_to_event("tick_event", |_| {});
+    backend.subscribe_to_event("tick_event", Box::new(|_| {}));
     for line in include_str!("../fixtures/backend_route_truth.jsonl").lines() {
         let row: Route = serde_json::from_str(line).unwrap();
         let first = ids.cursor();

@@ -6,6 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from gdext_symbols import backend_subscriptions, nm_functions
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair
 from play_endgame_scene import run
 from remote_output_scene import COMMON, ROOM_SETUP
@@ -224,9 +225,7 @@ def source(client=None):
                      display=site("::GString as alloc::string::ToString>::to_string"))
         lookup = {t:site(f"::{t}>","GraphwarNodes>::get_node_by_name::<") for t in lookup}
         signals = dict(connect=[site("::Object>::connect::<&str>")],
-                       subscribe=[int(r.split()[0], 16) for r in rows if "GraphwarSetupControl" in r
-                                  and "GraphwarBackend>::subscribe_to_event::<" in r])
-        assert len(signals["subscribe"]) == 2
+                       subscribe=backend_subscriptions(nm_functions(rows), "::GraphwarSetupControl as ", 2)[0])
     return "const {library,methods,calls,lookup,signals,original} = " + json.dumps(
         dict(library=library, methods=methods, calls=calls, lookup=lookup, signals=signals,
              original=client is None)) + ";\n" + TRACE

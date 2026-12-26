@@ -251,25 +251,25 @@ function attachLibrary(mod) {{
     }});
   }}
 
-  if (MODE === 'original') {{
-    if (H.backend_sub_enter) {{
-      Interceptor.attach(modBase.add(H.backend_sub_enter), {{
-        onEnter(args) {{
-          const tid = Process.getCurrentThreadId();
-          const evName = safeUtf8(args[1], args[2].toUInt32());
-          const retRva = this.returnAddress.sub(modBase).toUInt32();
-          const hit = lookupRange(CFG.backend_callers, retRva);
-          pendingBackendSub[tid] = {{
-            event: evName,
-            caller: hit ? hit.name : ('rva:' + retRva.toString(16)),
-          }};
-        }},
-        onLeave() {{
-          delete pendingBackendSub[Process.getCurrentThreadId()];
-        }},
-      }});
-    }}
+  if (H.backend_sub_enter) {{
+    Interceptor.attach(modBase.add(H.backend_sub_enter), {{
+      onEnter(args) {{
+        const tid = Process.getCurrentThreadId();
+        const evName = safeUtf8(args[1], args[2].toUInt32());
+        const retRva = this.returnAddress.sub(modBase).toUInt32();
+        const hit = lookupRange(CFG.backend_callers, retRva);
+        pendingBackendSub[tid] = {{
+          event: evName,
+          caller: hit ? hit.name : ('rva:' + retRva.toString(16)),
+        }};
+      }},
+      onLeave() {{
+        delete pendingBackendSub[Process.getCurrentThreadId()];
+      }},
+    }});
+  }}
 
+  if (MODE === 'original') {{
     for (let i = 0; i < CFG.alloc_sites.length; i++) {{
       const site = CFG.alloc_sites[i];
       Interceptor.attach(modBase.add(site.after), function () {{
@@ -286,7 +286,7 @@ function attachLibrary(mod) {{
       }});
     }}
   }} else {{
-    // Rebuilt library: hook backend subscribe monomorphizations, add_new_effect, and get_unique_id.
+    // Only older rebuilds have per-closure backend entries.
     for (let i = 0; i < CFG.backend_sub_entries.length; i++) {{
       const ent = CFG.backend_sub_entries[i];
       Interceptor.attach(modBase.add(ent.addr), {{

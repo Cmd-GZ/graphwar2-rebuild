@@ -2062,7 +2062,7 @@ impl IControl for GraphwarSetupControl {
         let ctrl = self.to_gd();
         backend
             .borrow_mut()
-            .subscribe_to_event(GAME_STATE_INFO_EVENT_NAME, move |event| {
+            .subscribe_to_event(GAME_STATE_INFO_EVENT_NAME, Box::new(move |event| {
                 let GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) = event
                 else {
                     panic!()
@@ -2070,7 +2070,7 @@ impl IControl for GraphwarSetupControl {
                 if game_state.index() == GAME_STATE_SETUP_BYTE {
                     ctrl.clone().bind_mut().ip_dirty = true;
                 }
-            });
+            }));
 
         let ctrl = self.to_gd();
         let setup_button = self.chat_button_setup.clone();
@@ -2078,7 +2078,7 @@ impl IControl for GraphwarSetupControl {
         let texture_loader = texture_loader.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event(CHAT_MESSAGE_EVENT_NAME, move |event| {
+            .subscribe_to_event(CHAT_MESSAGE_EVENT_NAME, Box::new(move |event| {
                 let mut ctrl = ctrl.clone();
                 let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event
                 else {
@@ -2104,7 +2104,7 @@ impl IControl for GraphwarSetupControl {
                     }
                     ctrl.bind_mut().chat_icon_state = unread;
                 }
-            });
+            }));
     }
 
     fn process(&mut self, _delta: f64) {

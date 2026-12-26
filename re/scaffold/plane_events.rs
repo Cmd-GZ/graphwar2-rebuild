@@ -16,9 +16,9 @@ impl PlaneEvents {
         let events = Self::default();
         for name in PLANE_READY_EVENTS {
             let pending = events.0.clone();
-            backend.subscribe_to_event(name, move |event| {
+            backend.subscribe_to_event(name, Box::new(move |event| {
                 pending.borrow_mut().push(event.clone());
-            });
+            }));
         }
         events
     }

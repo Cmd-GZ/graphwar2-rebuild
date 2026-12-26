@@ -1,10 +1,23 @@
 """Require original module paths while retaining a reader for historical layouts."""
 import unittest
 
+from gdext_symbols import BACKEND_SUBSCRIBE, backend_subscriptions, nm_functions
 from gdext_symbols import INIT, player_binding, player_free_symbols, player_initializers
 
 
 class PlayerBinding(unittest.TestCase):
+    def test_backend_callback_abi(self):
+        stem = BACKEND_SUBSCRIBE
+        owner = '::GraphwarPlayScreenControl>::new::'
+        generic = [(i + 1, stem + '::<<gw2_rebuild' + owner + '{closure#%d}>' % i) for i in range(2)]
+        noise = [(4, stem + '_with_id'), (5, stem + '::<Other>'), (6, 'drop_glue::<' + stem + '>')]
+        shared = list(nm_functions(['000a t ' + stem, '000b d ' + stem, '    U unrelated']))
+        self.assertEqual(backend_subscriptions(generic + noise, owner, 2), ([1, 2], False))
+        self.assertEqual(backend_subscriptions(shared + noise, owner, 2), ([10], True))
+        for invalid in ([], generic[:1], generic + shared, shared + [(11, stem)]):
+            with self.subTest(invalid=invalid), self.assertRaises(AssertionError):
+                backend_subscriptions(invalid + noise, owner, 2)
+
     def test_shared_free_needs_a_registered_peer_with_the_surviving_name(self):
         rows = {c: {'free': 1} for c in ('AxisDrawer', 'GraphwarAdSwitch', 'PlayerShowcase')}
         rows['Other'] = {'free': 2}

@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import wave
 
+from gdext_symbols import backend_subscriptions, nm_functions
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair
 from play_endgame_scene import run
 from replay_start_scene import ROOT_TYPE, debug_layout
@@ -122,7 +123,7 @@ for (const key of ["mp3", "wav", "button"]) {
 for (const address of sites.subscriptions) {
     watch(address, {onEnter(args) {
         if (!building || tid !== this.threadId) return;
-        const rc = orig ? args[3].readPointer() : keep(args[3]);
+        const rc = sites.boxed ? args[3].readPointer() : keep(args[3]);
         if (!cell("backend").add(24).equals(args[0]) || !rc.equals(rc.add(0x30).readPointer()))
             throw Error("unexpected owner");
         if (audio && !audio.equals(rc)) throw Error("different weak targets");
@@ -154,28 +155,29 @@ def hooks(client=None):
     library = 'libgraphwarrust.so'
     offsets = dict(backend=0x1668, texture_loader=0x16a0, player_config=0x16a8, audio_control=0x16f0)
     sites = dict(ready=0x3a2e10, construct=0x4bf550, mp3=0x4b1da0, wav=0x3eaa00, button=0x3ab390,
-                 subscriptions=[0x514b40], mute=0x4c11d0, icon=0x3ec6f0, bus=0x89d7a0, save=0x417560)
+                 subscriptions=[0x514b40], boxed=True, mute=0x4c11d0, icon=0x3ec6f0, bus=0x89d7a0, save=0x417560)
     if client:
         library = 'libgw2_rebuild.so'
         so = client / library
         offsets = debug_layout(so, {ROOT_TYPE: tuple(offsets)})
         table = subprocess.check_output(['nm', '-C', '--defined-only', so], text=True).splitlines()
 
-        def address(key, end='', count=1):
+        def address(key, end=''):
             hits = {int(row.split()[0], 16) for row in table
-                    if key in row and row.endswith(end) and (count > 1 or '{' not in row)}
-            assert len(hits) == count, (key, end, hits)
-            return hits.pop() if count == 1 else sorted(hits)
+                    if key in row and row.endswith(end) and '{' not in row}
+            assert len(hits) == 1, (key, end, hits)
+            return hits.pop()
 
         owner = ' <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>'
+        subscriptions, boxed = backend_subscriptions(
+            nm_functions(table), '::GraphwarAudioControl>::subscribe_to_events::', 4)
         sites = dict(
             ready=address('GraphwarRootNode as ', '::INode>::ready'),
             construct=address(owner, '::new'),
             mp3=address(' godot_core::tools::save_load::load::<', '::AudioStreamMp3, &alloc::string::String>'),
             wav=address('::FileAccess>::get_file_as_bytes::', '<&alloc::string::String>'),
             button=address('::GraphwarNodes>::get_node_by_name::<', '::Button>'),
-            subscriptions=address('::GraphwarBackend>::subscribe_to_event::<<gw2_rebuild::graphwar_audio_control::',
-                                  count=4),
+            subscriptions=subscriptions, boxed=boxed,
             mute=address(owner, '::set_muted'),
             icon=address('::button::re_export::Button>::set_button_icon::<&godot_core::obj::gd::Gd<', '::Texture2D>>'),
             bus=address('::AudioServer>::set_bus_mute'),

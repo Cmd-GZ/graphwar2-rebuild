@@ -497,34 +497,30 @@ impl GraphwarBackend {
     pub fn subscribe_to_event(
         &mut self,
         name: &str,
-        callback: impl FnMut(&GraphwarEvent) + 'static,
-    ) -> bool {
+        callback: Box<dyn FnMut(&GraphwarEvent)>,
+    ) {
         let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
         self.subscriptions
             .borrow_mut()
-            .insert(id, (name.to_owned(), Box::new(callback)));
+            .insert(id, (name.to_owned(), callback));
         Self::subscribe_to_event_with_id(
             Rc::clone(&self.subscriptions),
             self.client.as_mut(),
             name,
             id,
-        )
+        );
     }
 
-    /// Re-attaches every subscription in `self.subscriptions` to `self.client`, returning how many were installed.
-    pub fn resubscribe_to_events(&mut self) -> usize {
-        let mut installed = 0;
+    /// Re-attaches all persistent subscriptions in table order if a client is active.
+    pub fn resubscribe_to_events(&mut self) {
         for (&id, (name, _)) in self.subscriptions.borrow().iter() {
-            if Self::subscribe_to_event_with_id(
+            Self::subscribe_to_event_with_id(
                 Rc::clone(&self.subscriptions),
                 self.client.as_mut(),
                 name,
                 id,
-            ) {
-                installed += 1;
-            }
+            );
         }
-        installed
     }
 
     /// Installs a forwarding closure on `client` that looks up `id` in `subscriptions` on each event.
@@ -533,9 +529,9 @@ impl GraphwarBackend {
         client: Option<&mut GraphwarGameClient>,
         name: &str,
         id: u32,
-    ) -> bool {
+    ) {
         let Some(client) = client else {
-            return false;
+            return;
         };
         client.subscribe_to_event(
             name,
@@ -545,7 +541,6 @@ impl GraphwarBackend {
                 }
             }),
         );
-        true
     }
 
     #[cfg(feature = "gdext-bindings")]

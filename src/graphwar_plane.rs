@@ -595,21 +595,21 @@ impl IControl for GraphwarPlane {
         let mut add = self.to_gd();
         backend
             .borrow_mut()
-            .subscribe_to_event(gp::PLANE_READY_EVENTS[0], move |event| {
+            .subscribe_to_event(gp::PLANE_READY_EVENTS[0], Box::new(move |event| {
                 add.bind_mut().obstacle_partial_update_event(event);
-            });
+            }));
         let mut destroy = self.to_gd();
         backend
             .borrow_mut()
-            .subscribe_to_event(gp::PLANE_READY_EVENTS[1], move |event| {
+            .subscribe_to_event(gp::PLANE_READY_EVENTS[1], Box::new(move |event| {
                 destroy.bind_mut().obstacle_partial_update_event(event);
-            });
+            }));
         let mut clear = self.to_gd();
         backend
             .borrow_mut()
-            .subscribe_to_event(gp::PLANE_READY_EVENTS[2], move |_| {
+            .subscribe_to_event(gp::PLANE_READY_EVENTS[2], Box::new(move |_| {
                 gp::reset_partial_updates(&mut clear.bind_mut().partial_updates);
-            });
+            }));
     }
 
     /// Requests a canvas redraw every frame and flushes pending obstacle dirty rectangles into `ObstacleDrawer`.

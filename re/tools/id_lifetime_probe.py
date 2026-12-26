@@ -122,6 +122,7 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
     hooks: dict[str, int] = {}
     caller_ranges: list[dict] = []
     backend_sub_entries: list[dict] = []
+    backend_callers: list[dict] = []
 
     def classify_backend_mono(name: str) -> str:
         for tag in (
@@ -160,8 +161,20 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
         if stype != 2 or "drop_glue" in name:
             continue
 
+        # A boxed callback erases the owner's type at the common backend entry.
+        # In debug builds the audio and effect helpers can be distinct stack frames.
+        if (name.endswith(("8IControl5ready", "25GraphwarPlayScreenControl3new",
+                           "20GraphwarAudioControl19subscribe_to_events"))
+                or name.startswith("_RINv") and "12EffectDrawer9subscribe" in name):
+            caller = classify_backend_mono(name)
+            if caller in {row["name"] for row in ORIG_CONFIG["backend_callers"]}:
+                backend_callers.append({"start": st_value, "end": st_value + st_size, "name": caller})
+
         # Direct callers of get_unique_id
-        if "15GraphwarBackend18subscribe_to_event" in name and "NCNv" in name:
+        if name.endswith("15GraphwarBackend18subscribe_to_event"):
+            hooks["backend_sub_enter"] = st_value
+            caller_ranges.append({"cat": "backend_sub", "start": st_value, "end": st_value + st_size})
+        elif "15GraphwarBackend18subscribe_to_event" in name and "NCNv" in name:
             caller_tag = classify_backend_mono(name)
             caller_ranges.append(
                 {"cat": "backend_sub", "start": st_value, "end": st_value + st_size, "tag": caller_tag}
@@ -237,7 +250,11 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
         raise RuntimeError(f"Could not find get_unique_id/CURRENT_ID in {so_path}")
 
     needed = (set(ORIG_CONFIG["hooks"]) - {"backend_sub_enter", "tick"}) | {"add_new_effect"}
-    require(needed <= hooks.keys() and backend_sub_entries,
+    if "backend_sub_enter" in hooks:
+        require(not backend_sub_entries, "Mixed backend subscription ABIs")
+        require({r["name"] for r in backend_callers} == {r["name"] for r in ORIG_CONFIG["backend_callers"]},
+                f"Missing backend callers: {backend_callers}")
+    require(needed <= hooks.keys() and ("backend_sub_enter" in hooks or backend_sub_entries),
             f"Missing required debug hooks {needed - hooks.keys()} or backend subscriptions")
     return {
         "lib_name": so_path.name,
@@ -246,6 +263,7 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
         "hooks": hooks,
         "caller_ranges": caller_ranges,
         "backend_sub_entries": backend_sub_entries,
+        "backend_callers": backend_callers,
     }
 
 

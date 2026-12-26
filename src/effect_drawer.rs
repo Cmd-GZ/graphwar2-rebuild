@@ -285,17 +285,17 @@ impl IControl for EffectDrawer {
             Self::refresh(&mut self.obstacles, &mut self.clock, client);
         }
         let mut info = self.to_gd();
-        backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], move |event| {
+        backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], Box::new(move |event| {
             info.bind_mut().effect_info_event(event);
-        });
+        }));
         let mut tick = self.to_gd();
-        backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], move |_| {
+        backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], Box::new(move |_| {
             let mut drawer = tick.bind_mut();
             if drawer.on_tick().is_some() {
                 #[cfg(not(feature = "player-build"))]
                 drawer.diag_inc_actual_tick_steps();
             }
-        });
+        }));
     }
 
     /// Spawns ready pending effects, prunes expired groups while unpaused, and queues a redraw.
@@ -841,8 +841,8 @@ pub mod runtime {
             if let Some(client) = &backend.client {
                 Self::refresh(obstacles, clock, client);
             }
-            backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], info);
-            backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], tick);
+            backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], Box::new(info));
+            backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], Box::new(tick));
         }
 
         pub(super) fn effect_id(event: &GraphwarEvent) -> u32 {

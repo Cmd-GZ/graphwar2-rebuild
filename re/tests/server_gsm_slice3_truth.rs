@@ -607,7 +607,7 @@ fn backend_keeps_last_room_until_the_next_setup_publication() {
 #[test]
 fn backend_remote_client_and_button_pressed_dispatch_follow_binary_guards() {
     let mut backend = GraphwarBackend::default();
-    backend.subscribe_to_event("game_state_info_event", |_| {});
+    backend.subscribe_to_event("game_state_info_event", Box::new(|_| {}));
 
     // 无 server 或无 port 时均不安装客户端。
     assert!(!backend.connect_local_server());

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 
+from gdext_symbols import backend_subscriptions, nm_functions
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair, isolated_home
 from remote_output_scene import COMMON
 from replay_start_scene import debug_layout, trace_selection
@@ -144,13 +145,11 @@ def debug(library):
     at = dict(mount=find("GraphwarPlayScreenControl>::new"),
               view=find("GraphwarPlayScreenControl>::update_view_function_button_texture"),
               names=find("GraphwarPlayScreenControl>::update_names_button_texture"),
-              subscribe=[int(s.split()[0], 16) for s in rows if "GraphwarBackend>::subscribe_to_event::" in s
-                         and "GraphwarPlayScreenControl>" in s and " t <gw2_rebuild::graphwar_backend" in s],
+              subscribe=backend_subscriptions(nm_functions(rows), "::GraphwarPlayScreenControl>::new::", 2)[0],
               keys={"view": (find("::GraphwarTextureLoader>::get_view_function_texture"), layout["view_functions"]),
                     "names": (find("::GraphwarTextureLoader>::get_names_button_texture"), layout["show_names"])},
               arg=2, clear=find("::RichTextLabel>::clear"),
               set_icon=find("::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>"))
-    assert len(at["subscribe"]) == 2, at
     return at
 
 

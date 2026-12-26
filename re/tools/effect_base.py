@@ -96,9 +96,10 @@ class Scope(Probe):
             self.register_original()
         else:
             self.backend = m.alloc(0x300)
-            self.root = m.alloc(0x240)
+            bias = self.root_bias()
+            self.root = m.alloc(bias + 0x240)
             m.wr(self.backend, q(8, 1, 0) + bytes(0x300 - 24))
-            m.wr(self.root + 0x168, q(self.backend))
+            m.wr(self.root + bias + 0x168, q(self.backend))
             sub = m.alloc(72)
             m.wr(sub, q(1, 1, 0) + table)
             m.wr(self.backend + 0x1F0, q(sub))
@@ -264,6 +265,7 @@ class Scope(Probe):
         m = self.m
         eq(m.rd(u.reg_read(DI), 24), q(*BASE))
         self.event("bind")
+        self.root_clones = {self.backend: m.rq(self.backend) + 1}
         eq(m.rq(self.guard + 16), 0)
         m.wr(self.guard + 16, q(1, 0, 0, 0))
         u.reg_write(DX, self.root)

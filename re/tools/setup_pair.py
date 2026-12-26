@@ -11,6 +11,7 @@ import struct
 from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
+from gdext_symbols import backend_subscriptions
 from linux_oracle import LinuxOracle, _require as check, emu
 from player_machine import Machine, DI, SI, DX, CX, R8, R9, IP
 
@@ -57,6 +58,7 @@ EDITS = {ROOM: (0x1001, 0x1002), CHAT: (0x2001, 0x2002)}
 CONTROL = "godot_core::gen::classes::control::re_export::Control"
 SETUP = "gw2_rebuild::graphwar_setup_control::GraphwarSetupControl"
 NODE = "godot_core::gen::classes::node::re_export::Node"
+WRITER = "<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>::new"
 TOKEN = (0x56415201, 0x56415202, 0x56415203)
 
 
@@ -77,7 +79,7 @@ class Probe:
         self.original = path is None
         self.m = m = LinuxOracle() if path is None else Machine(path)
         # Both release layouts keep Setup at the start of a Godot cell,
-        # with a CellState at +0x200. The RootNode is larger in the original.
+        # with a CellState at +0x200.
         self.scene = m.alloc(0x240)
         self.storage = m.alloc(0x10)
         m.wr(self.storage, q(self.scene))
@@ -86,7 +88,7 @@ class Probe:
         self.root = m.alloc(0x1720)
         self.backend = m.alloc(0x300)
         self.loader = m.alloc(0x300)
-        bias = 0x1500 if self.original else 0
+        bias = self.root_bias()
         m.wr(self.root + bias + 0x168, q(self.backend))
         m.wr(self.root + bias + 0x1A0, q(self.loader))
         drop = m.alloc(16)
@@ -203,12 +205,9 @@ class Probe:
                 )
             ):
                 self.hook(pc, self.lookup)
-            if (
-                "::GraphwarBackend>::subscribe_to_event::<" in s
-                and SETUP + " as " in s
-                and ">::ready::{closure#" in s
-            ):
-                self.hook(pc, self.subscribe)
+        sites, self.boxed = backend_subscriptions(m.symbols, SETUP + " as ", 2)
+        for pc in sites:
+            self.hook(pc, self.subscribe)
 
     def text(self, u, p=SI, n=DX):
         return self.m.rd(u.reg_read(p), u.reg_read(n)).decode()
@@ -309,12 +308,20 @@ class Probe:
             data = bytes(32 if name.endswith("Button") or name.startswith("ChatButton") else 24)
         self.m.wr(u.reg_read(DI), data)
 
+    def root_bias(self):
+        # The original and video-codecs players store the writer inline.
+        return 0x1500 if self.original or any(s == WRITER for _, s in self.m.symbols) else 0
+
     def bind(self, u):
         m = self.m
         eq(m.rd(u.reg_read(DI), 24), q(*BASE))
         self.event("bind")
         if self.method not in ("ready", TITLE):
             raise Boundary("bind")
+        # Row probes reuse the same scene, including previously installed callbacks.
+        # Ready/process get the loader second. Per-row button wiring clones the backend again.
+        slot = self.loader if self.events.count(("unbind", 0)) == 1 else self.backend
+        self.root_clones = {rc: m.rq(rc) + (rc == slot) for rc in (self.backend, self.loader)}
         eq(m.rq(self.guard + 16), 0)
         m.wr(self.guard + 16, q(1, 0, 0, 0))
         u.reg_write(DX, self.root)
@@ -323,6 +330,9 @@ class Probe:
     def unbind(self, u):
         eq(u.reg_read(SI), self.guard + 16)
         eq(self.m.rq(self.guard + 16), 1)
+        # Check the Rc clones before a wrong root layout can trigger a destructor.
+        for rc, count in self.root_clones.items():
+            eq(self.m.rq(rc), count)
         self.event("unbind")
 
     def unwrap(self, u):
@@ -385,6 +395,10 @@ class Probe:
         eq(self.m.rq(self.backend + 16), MUT)
         name = self.text(u)
         capture = u.reg_read(CX)
+        if self.original or self.boxed:
+            vt = u.reg_read(R8)
+            size = 96 if name == "chat_message_event" else 24
+            eq((self.m.rq(vt + 8), self.m.rq(vt + 16)), (size, 8))
         if name == "chat_message_event":
             for i, n in enumerate(BUTTONS[-2:]):
                 x = capture + 32 * i

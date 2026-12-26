@@ -73,26 +73,48 @@
             offset_of!(GraphwarBackend, player_config) + 16
         );
         let mut b = GraphwarBackend::default();
-        assert!(!b.subscribe_to_event("tick_event", |_| {}));
+        b.subscribe_to_event("tick_event", Box::new(|_| {}));
+        assert!(!b.has_client());
+        assert_eq!(b.subscriptions.borrow().len(), 1);
         assert_eq!(Rc::strong_count(&b.subscriptions), 1);
         b.client = Some(GraphwarGameClient::new(
             None,
             Some(b.player_config.clone()),
         ));
-        assert_eq!(b.resubscribe_to_events(), 1);
-        assert!(b.subscribe_to_event("tick_event", |_| {}));
+        let ticks = |b: &GraphwarBackend| {
+            b.client.as_ref().unwrap().event_handler.subscriber_count("tick_event")
+        };
+        let initial = ticks(&b);
+        b.resubscribe_to_events();
+        assert_eq!(ticks(&b), initial + 1);
+        b.subscribe_to_event("tick_event", Box::new(|_| {}));
+        assert_eq!(ticks(&b), initial + 2);
         assert_eq!(Rc::strong_count(&b.subscriptions), 3);
-        assert_eq!(b.resubscribe_to_events(), 2);
+        b.resubscribe_to_events();
+        assert_eq!(ticks(&b), initial + 4);
         assert_eq!(Rc::strong_count(&b.subscriptions), 5);
         b.stop_client();
         assert_eq!(Rc::strong_count(&b.subscriptions), 1);
         assert_eq!(Rc::strong_count(&b.player_config), 1);
         assert_eq!(b.subscriptions.borrow().len(), 2);
-        assert_eq!(b.resubscribe_to_events(), 0);
-        assert!(!GraphwarBackend::subscribe_to_event_with_id(
-            Rc::clone(&b.subscriptions), None, "tick_event", 999,
-        ));
+        let registered = b.subscription_names();
+        b.resubscribe_to_events();
+        assert!(!b.has_client());
         assert_eq!(Rc::strong_count(&b.subscriptions), 1);
+        GraphwarBackend::subscribe_to_event_with_id(
+            Rc::clone(&b.subscriptions), None, "tick_event", 999,
+        );
+        assert_eq!(b.subscription_names(), registered);
+        assert_eq!(Rc::strong_count(&b.subscriptions), 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "already mutably borrowed")]
+    fn resubscribe_borrows_even_without_a_client_or_entries() {
+        let mut b = GraphwarBackend::default();
+        let table = Rc::clone(&b.subscriptions);
+        let _writer = table.borrow_mut();
+        b.resubscribe_to_events();
     }
 
     #[test]
@@ -101,10 +123,17 @@
         let weak = Rc::downgrade(&b.subscriptions);
         let hits = Rc::new(std::cell::Cell::new(0));
         let results = hits.clone();
-        b.subscribe_to_event("tick_event", move |_| {
+        let callback: Box<dyn FnMut(&GraphwarEvent)> = Box::new(move |_| {
             assert!(weak.upgrade().unwrap().try_borrow().is_err());
             results.set(results.get() + 1);
         });
+        let capture = std::ptr::from_ref(callback.as_ref());
+        b.subscribe_to_event("tick_event", callback);
+        {
+            let table = b.subscriptions.borrow();
+            let (_, stored) = table.values().next().unwrap();
+            assert!(std::ptr::eq(capture, stored.as_ref()));
+        }
         b.start_client_to_replay(vec![], |_| ());
         let client = b.client.as_mut().unwrap();
         client.tick();
@@ -114,9 +143,15 @@
     }
 
     #[test]
-    #[should_panic(expected = "explicit panic")]
     fn unknown_name_panics_only_when_attaching_a_client() {
         let mut b = GraphwarBackend::default();
-        assert!(!b.subscribe_to_event("unknown_event", |_| {}));
-        b.start_client_to_replay(vec![], |_| ());
+        b.subscribe_to_event("unknown_event", Box::new(|_| {}));
+        b.resubscribe_to_events();
+        assert!(!b.has_client());
+        assert_eq!(b.subscriptions.borrow().len(), 1);
+        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            b.start_client_to_replay(vec![], |_| ());
+        }))
+        .expect_err("attaching the unknown event should panic");
+        assert_eq!(err.downcast_ref::<&str>(), Some(&"explicit panic"));
     }

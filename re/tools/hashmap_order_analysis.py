@@ -854,6 +854,34 @@ def compare_main_ledger(
     )
 
 
+def checked_thread(name: str, role: str, orig: dict, reb: dict) -> dict:
+    """Compare expanded ordinals strictly, preserving both sides of a short tail."""
+    require(role in orig["ledgers"] and role in reb["ledgers"], f"{name}: missing {role}")
+    left, right = (data["ledgers"][role]["events"] for data in (orig, reb))
+    cmp = compare_thread_ledgers(left, right)
+    if cmp["diffs"]:
+        first = cmp["diffs"][0]["ordinal"]
+        lines = [f"{name} {role} diffs: {cmp['diffs'][:5]}"]
+        for side, events, digest in (
+            ("original", left, cmp["sha_orig"]),
+            ("rebuilt", right, cmp["sha_reb"]),
+        ):
+            expanded = expand_canonical(side, events)
+            lines.append(f"{side} count={len(expanded)} sha={digest}")
+            # A single write can cover several constructors. Locate its site
+            # by expanded ordinal, without including payloads from the session.
+            start, stop = max(0, first - 2), first + 12
+            sites = {
+                i: e["site"]
+                for e in events
+                for i in range(max(e["ordinal"], start), min(e["ordinal"] + e["delta"], stop))
+            }
+            for i, tag, phase, _ in expanded[start:stop]:
+                lines.append(f"  {i} {tag} phase={phase} site={sites[i]}")
+        raise ValueError("\n".join(lines))
+    return dict(count=cmp["orig"], sha=cmp["sha_orig"])
+
+
 def summarize_pair(
     name: str,
     orig: dict,
@@ -868,18 +896,12 @@ def summarize_pair(
     servers = {}
     s_roles = sorted(r for r in set(orig["ledgers"]) | set(reb["ledgers"]) if r.startswith("server#"))
     for role in s_roles:
-        require(role in orig["ledgers"] and role in reb["ledgers"], f"{name}: missing {role}")
-        cmp = compare_thread_ledgers(orig["ledgers"][role]["events"], reb["ledgers"][role]["events"])
-        require(not cmp["diffs"], f"{name} {role} diffs: {cmp['diffs'][:5]}")
-        servers[role] = dict(count=cmp["orig"], sha=cmp["sha_orig"])
+        servers[role] = checked_thread(name, role, orig, reb)
 
     searches = {}
     q_roles = sorted(r for r in set(orig["ledgers"]) | set(reb["ledgers"]) if r.startswith("search#"))
     for role in q_roles:
-        require(role in orig["ledgers"] and role in reb["ledgers"], f"{name}: missing {role}")
-        cmp = compare_thread_ledgers(orig["ledgers"][role]["events"], reb["ledgers"][role]["events"])
-        require(not cmp["diffs"], f"{name} {role} diffs: {cmp['diffs'][:5]}")
-        searches[role] = dict(count=cmp["orig"], sha=cmp["sha_orig"])
+        searches[role] = checked_thread(name, role, orig, reb)
 
     allowed_phases = frozenset(allowed_polling_phases)
     main_cmp = compare_main_ledger(

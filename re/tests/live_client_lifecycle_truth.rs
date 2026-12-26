@@ -504,11 +504,11 @@ fn create_join_and_no_cross_room_queue_leakage() {
         let chats = peer_a_chats.clone();
         peer_a_backend
             .borrow_mut()
-            .subscribe_to_event("chat_message_event", move |ev| {
+            .subscribe_to_event("chat_message_event", Box::new(move |ev| {
                 if let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { message, .. }) = ev {
                     chats.borrow_mut().push(message.clone());
                 }
-            });
+            }));
     }
     let mut peer_a = LiveGameClient::connect_with_backend(
         peer_a_backend.clone(),
@@ -733,19 +733,19 @@ fn reconnect_rejoin_resubscribe_clean() {
         let chats = chat_log.clone();
         peer_backend
             .borrow_mut()
-            .subscribe_to_event("chat_message_event", move |ev| {
+            .subscribe_to_event("chat_message_event", Box::new(move |ev| {
                 if let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { message, .. }) = ev {
                     chats.borrow_mut().push(message.clone());
                 }
-            });
+            }));
         let locks = lock_log.clone();
         peer_backend
             .borrow_mut()
-            .subscribe_to_event("lock_info_event", move |ev| {
+            .subscribe_to_event("lock_info_event", Box::new(move |ev| {
                 if let GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }) = ev {
                     locks.borrow_mut().push(*lock);
                 }
-            });
+            }));
     }
 
     // ---- Connection 1 ----
@@ -1084,27 +1084,27 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
         let obs = obs_hits.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event("add_obstacle_event", move |_| *obs.borrow_mut() += 1);
+            .subscribe_to_event("add_obstacle_event", Box::new(move |_| *obs.borrow_mut() += 1));
         let eff = eff_hits.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event("effect_info_event", move |_| *eff.borrow_mut() += 1);
+            .subscribe_to_event("effect_info_event", Box::new(move |_| *eff.borrow_mut() += 1));
         let funcs = fn_hits.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event("function_info_event", move |_| *funcs.borrow_mut() += 1);
+            .subscribe_to_event("function_info_event", Box::new(move |_| *funcs.borrow_mut() += 1));
         let chats = chat_hits.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event("chat_message_event", move |_| *chats.borrow_mut() += 1);
+            .subscribe_to_event("chat_message_event", Box::new(move |_| *chats.borrow_mut() += 1));
         let ticks = tick_values.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event("tick_event", move |ev| {
+            .subscribe_to_event("tick_event", Box::new(move |ev| {
                 if let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = ev {
                     ticks.borrow_mut().push(*current_tick);
                 }
-            });
+            }));
     }
 
     let events = build_synthetic_campaign_victory_replay();
@@ -1339,24 +1339,35 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         let states = state_events.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event("game_state_info_event", move |ev| {
+            .subscribe_to_event("game_state_info_event", Box::new(move |ev| {
                 if let GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) = ev {
                     states.borrow_mut().push(*game_state);
                 }
-            });
+            }));
         let obs = obs_hits.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event("add_obstacle_event", move |_| *obs.borrow_mut() += 1);
+            .subscribe_to_event("add_obstacle_event", Box::new(move |_| *obs.borrow_mut() += 1));
         let ticks = tick_values.clone();
         backend
             .borrow_mut()
-            .subscribe_to_event("tick_event", move |ev| {
+            .subscribe_to_event("tick_event", Box::new(move |ev| {
                 if let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = ev {
                     ticks.borrow_mut().push(*current_tick);
                 }
-            });
+            }));
     }
+
+    let attach = |b: &mut GraphwarBackend| {
+        let counts = |b: &GraphwarBackend| {
+            let handler = &b.client.as_ref().unwrap().event_handler;
+            ["game_state_info_event", "add_obstacle_event", "tick_event"]
+                .map(|name| handler.subscriber_count(name))
+        };
+        let before = counts(b);
+        b.resubscribe_to_events();
+        assert_eq!(counts(b), before.map(|n| n + 1));
+    };
 
     let pump_backend = |backend: &Rc<RefCell<GraphwarBackend>>,
                         timeout_ms: u64,
@@ -1406,7 +1417,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         client.start_game_recorder();
         client.connect();
         b.client = Some(client);
-        assert!(b.resubscribe_to_events() >= 3);
+        attach(&mut b);
         let deadline = Instant::now() + Duration::from_secs(5);
         b.setup_level("level_0", |core| {
             assert!(Instant::now() < deadline, "level setup stalled");
@@ -1499,7 +1510,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         client.start_game_recorder();
         client.connect();
         b.client = Some(client);
-        assert!(b.resubscribe_to_events() >= 3);
+        attach(&mut b);
     }
     assert!(
         pump_backend(
@@ -1588,7 +1599,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     {
         let mut b = backend.borrow_mut();
         b.client = Some(GraphwarGameClient::new(None, Some(b.player_config.clone())));
-        assert!(b.resubscribe_to_events() >= 3);
+        attach(&mut b);
         let GraphwarBackend { replay, client, .. } = &mut *b;
         let player = replay.as_mut().unwrap();
         let core = client.as_mut().unwrap();
