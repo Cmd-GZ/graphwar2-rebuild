@@ -128,9 +128,11 @@
             [
                 offset_of!(EffectDrawer, pending_effects),
                 offset_of!(EffectDrawer, base),
-                offset_of!(EffectDrawer, runtime),
+                offset_of!(EffectDrawer, groups),
+                offset_of!(EffectDrawer, obstacles),
+                offset_of!(EffectDrawer, clock),
             ],
-            [0, 24, 24 + base],
+            [0, 24, 24 + base, 72 + base, 80 + base],
         );
         assert_eq!(size_of::<EffectDrawer>(), 88 + base);
     }

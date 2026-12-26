@@ -752,7 +752,9 @@ def verify_effect_clear_source(drawer: str, plane: str) -> None:
         require(len(methods) == 1, f"SG-02: expected a single unconditional {owner}::clear_state")
         return methods[0]
 
-    require(clear_body(drawer, "EffectDrawer") == "self.runtime.groups=std::collections::HashMap::new();",
+    require("typeGroups=HashMap<u32,EffectData>;" in "".join(rust_code(drawer).split()),
+            "SG-02: expected a map of particle groups")
+    require(clear_body(drawer, "EffectDrawer") == "self.groups=Groups::new();",
             "SG-02: replace the active groups map and leave pending effects intact")
     before = "self.update_entities();"
     call = "self.effect_drawer.bind_mut().clear_state();"

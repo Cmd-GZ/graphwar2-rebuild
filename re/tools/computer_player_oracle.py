@@ -12,7 +12,10 @@ independently of the time-limited worker search.
 
 import struct
 
-from unicorn.x86_const import UC_X86_REG_RAX, UC_X86_REG_RDI, UC_X86_REG_RDX, UC_X86_REG_RSI, UC_X86_REG_RSP
+from unicorn import UC_HOOK_MEM_WRITE
+from unicorn.x86_const import (
+    UC_X86_REG_RAX, UC_X86_REG_RDI, UC_X86_REG_RDX, UC_X86_REG_RIP, UC_X86_REG_RSI, UC_X86_REG_RSP,
+)
 
 from evolutionator_oracle import Evolutionator, HIGH
 from linux_oracle import ROOT, fixture_mode, jsonl
@@ -276,7 +279,62 @@ class ThreadProbe(ComputerPlayer):
             return [None, None, *struct.unpack('<ddII', self.rd(p + 24, 24))]
         return super().individual(p)
 
-    def probe(self, mode):
+    def worker(self, mode, removed):
+        """Run the real worker after capturing the job, optionally closing its receiver first."""
+        trace, buffers, arcs = [], {}, {}
+        mask = self.rq(self.closure + 24)
+
+        def release(uc, op, addr, width, value, data):
+            off, count = arcs[addr]
+            assert (width, value) == (8, count - 1), (off, count, value)
+            trace.append((off, uc.reg_read(UC_X86_REG_RIP)))
+
+        for off in range(64, 104, 8):
+            addr = self.rq(self.closure + off)
+            arcs[addr] = off, self.rq(addr)
+            self.uc.hook_add(UC_HOOK_MEM_WRITE, release, begin=addr, end=addr+7)
+
+        result = None
+
+        def observe(uc, pc):
+            nonlocal result
+            arg = uc.reg_read(UC_X86_REG_RDI)
+            if pc == 0x3f27d0:
+                result = arg
+                src = uc.reg_read(UC_X86_REG_RDX)
+                cap, vec, n = struct.unpack('<3Q', self.rd(src, 24))
+                assert n == (10, 1)[mode], n
+                for i in range(n):
+                    count, ptr = struct.unpack('<2Q', self.rd(vec + 48*i, 16))
+                    if count:
+                        buffers[ptr] = (i, 16*count)
+                buffers[vec] = ('population', 48*cap)
+            elif pc == 0x47a43b:
+                assert (self.rq(result) == HIGH) == (not removed)
+            elif pc == 0x528070:
+                if arg == mask:
+                    trace.append('mask')
+                if arg in buffers:
+                    label, size = buffers.pop(arg)
+                    assert (uc.reg_read(UC_X86_REG_RSI), uc.reg_read(UC_X86_REG_RDX)) == (size, 8)
+                    trace.append(label)
+                return
+            trace.append(pc)
+
+        for pc in (0x3f27d0, 0x47a43b, 0x47d9f0, 0x402c20, 0x43bbc0, 0x925430, 0x528070):
+            self.trace(pc, observe)
+        self.invoke_sparse(0x438780, self.closure)
+        assert all(self.rq(a) == n-1 for a, (_, n) in arcs.items())
+        expected = [(96, 0x51f527), (88, 0x51f543), (80, 0x51f55f), (72, 0x51f57b),
+                    (64, 0x51f597), 0x3f27d0, 0x47a43b]
+        if removed:
+            expected += [*range((10, 0)[mode]), 'population']
+        expected += [0x47d9f0, 'mask', 0x402c20]
+        assert trace == expected, (mode, removed, trace)
+        assert len(buffers) == (0 if removed else (11, 1)[mode]), buffers
+        return buffers
+
+    def probe(self, mode, removed=False):
         self.prepare()
         calls = []
         for address in (0x438780, 0x47a300, 0x51eb90, 0x51b440, 0x51d080, 0x51a750, 0x3f27d0):
@@ -285,19 +343,30 @@ class ThreadProbe(ComputerPlayer):
         self.trace(0x3f27d0, lambda uc, _: sent.append(self.rq(uc.reg_read(UC_X86_REG_RDX) + 16)))
         self.run('add', 7, 1, 10, 5, 5)
         self.run('turn', 7, 101, mode)
-        self.invoke(0x438780, self.closure, max_steps=100000000)
-        result = self.run('tick', 1)
+        if removed:
+            self.run('remove', 7)
+        buffers = self.worker(mode, removed)
         assert calls[:4] == [0x438780, 0x47a300, 0x51eb90, (0x51b440, 0x51d080)[mode]]
         assert calls[4:-1] == [0x51a750] * (53, 11)[mode] and calls[-1] == 0x3f27d0
-        assert sent == [(10, 1)[mode]] and result['joined'] == [7]
+        assert sent == [(10, 1)[mode]]
+        if removed:
+            print(f"ELF 0x438780 mode={mode} closed receiver, worker released result")
+            return
+        result = self.run('tick', 1)
+        assert result['joined'] == [7]
         assert result['posted'] == [[34, 7, ('0.00', '')[mode]], [32, 7]]
         assert result['bots'][0][4][0][1] == (
             [17, 0., -1.09, 1., 0, 0], [None, None, -1., 1., 0, 0])[mode]
+        self.run('remove', 7)
+        assert not buffers, buffers
         print(f"ELF 0x438780 mode={mode} scores={len(calls)-5} sent={sent[0]} {result['posted']}")
 
 
 if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit("Run without -O to enable the worker and channel assertions.")
     write = fixture_mode(__doc__)
     for mode in (0, 1):
-        ThreadProbe().probe(mode)
+        for removed in (False, True):
+            ThreadProbe().probe(mode, removed)
     jsonl(ROOT / 'fixtures/computer_player_truth.jsonl', list(cases()), write)

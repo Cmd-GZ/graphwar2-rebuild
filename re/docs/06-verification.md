@@ -827,7 +827,7 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 
 〔观测〕`re/tools/effect_drawer_oracle.py` 在 Linux 原版后端接入一个受控 Control。场景查找、Godot 借用与重画为替身，耗时探针返回零。`0x4e25b0` 在 `0x4e281b` 和 `0x4e28ac` 先后注册两个 24 B 捕获。vtable `0x95fb50/0x95fb78` 的 +32 指向 `0x4e2d50/0x4e2a30`。下行路径执行 `0x5041b0 → 0x3e2830 → 第 14 槽 → 0x3d3630 → 0x5153f0`。事件 44 的闭包只取 +24 的 ID，重复也入队。事件 0 的闭包对每组调用一次 `0x4eb450`，使用缓存时钟和 1/60 秒。时钟与障碍管理器在 `ready` 有客户端时取得，之后逐帧刷新。换客户端后，在刷新前发生的 tick 仍按旧缓存处理。
 
-〔观测〕原版节点 +0 为待处理 ID，+24 为 Godot 句柄，+48 为 64 B 桶步长的组表，+96 和 +104 为两个 Rc。复原端 `EffectRuntime` 保留表到两个 Rc 的相对偏移 0/48/56。本机调试绑定 `Base<Control>` 占 32 B，表起点为 +56。后端弱引用与诊断计数放在这些字段之后。〔未知〕整个节点的二进制互换性未建立。
+〔观测〕原版节点 +0 为待处理 ID，+24 为 Godot 句柄，+48 为 64 B 桶步长的组表，+96 和 +104 为两个 Rc。复原端节点直接持有五个字段。发布绑定的组表在 +48，本机调试绑定 `Base<Control>` 占 32 B，表起点为 +56。两个 Rc 在表后 48 和 56 字节处。后端从根节点获取，诊断计数单独存放。`EffectRuntime` 仅供离线复用运算，见 [§239](#239-对象的字段位置和释放次序)。〔未知〕整个节点的二进制互换性未建立。
 
 〔观测〕`0x4e2f80` 的 `0x3cb080` 逐个查第 14 槽。查不到或起点在未来时保留 ID。到期按这次查得的最新数据在 `0x3cb184` 调用 `0x4ea690`，即使刚到起点也调用一次 `0x4eb450`，参数为 `(now - start) / 60.0`。之后才插入或覆盖同 ID 的组。无客户端时清组，保留待处理 ID 和两个缓存。`0x4e346f` 比较时钟 Rc+64 与 10⁹，未暂停才走 `0x444200`。`0x4e35ec` 始终请求重画。另一个比较 `0x4e3667` 用 `0x19fdc0` 的 0.005 秒决定是否打印 `src/effect_drawer.rs:507`。
 
@@ -7173,12 +7173,45 @@ P=.reference/venv/bin/python
 
 〔观测〕成功对照在连接入口核到 60 秒超时，再模拟 TCP 拒连。两端都只向标准输出写出源行 62 的连接错误，线程正常返回，连接强计数回到 1。普通拒连不触发上述线程启动异常。
 
-〔观测〕`b60517f1` 用 `Builder::spawn` 接收错误，将创建失败和已有处理器都返回为 `false`。[回归用例](../tests/lan_broker_live_truth.rs)只限制一次性 Linux 子进程的虚拟地址空间。对照线程返回 `EAGAIN` 时，旧实现返回 `false`，改用 `thread::spawn` 后捕获相同的失败消息前缀，处理器槽仍为空。成功、重复启动和已关闭的回环端口另测。
+〔观测〕`b60517f1` 用 `Builder::spawn` 接收错误，将创建失败和已有处理器都返回为 `false`。[回归用例](../tests/graphwar_server_broker_handler.rs)只限制一次性 Linux 子进程的虚拟地址空间。对照线程返回 `EAGAIN` 时，旧实现返回 `false`，改用 `thread::spawn` 后捕获相同的失败消息前缀，处理器槽仍为空。成功、重复启动和已关闭的回环端口另测。
 
 〔观测〕Linux x86_64 玩家版不再跨线程传递开发用的诊断引用与可调超时。检查优化构建的 `spawn_unchecked` 任务，分配从 104 降至 80 字节，虚表大小 80，入口取连接的偏移为 +72。〔未知〕复原端仍可通过 `BrokerEndpoint::Directory` 持有自定义目录 URL。相同大小和偏移不能证明整个枚举的字节或源码类型一致。实际点击按 §156 的 8 种参数复测，使用本地目录与不转发的代理。
 
+〔观测〕把创建子进程的回归和 UDP 立即重绑放在同一测试程序时，二者并行 150 轮有 2 轮重绑遇到 `EADDRINUSE`。UDP 单测和只搭配另三项 LAN 用例各 150 轮都未复现。已将子进程测试移入目录服务测试程序，保留立即重绑断言。默认和 `gdext-bindings` 两种配置下，分别重复 150 轮全套 LAN 用例和线程创建失败用例，均通过。〔未知〕未跟踪内核描述符的具体交接时刻。
+
 ```bash
 .reference/venv/bin/python -BO re/tools/broker_spawn_oracle.py --check
-cargo test --offline --test lan_broker_live_truth
-cargo test --offline --features gdext-bindings --test lan_broker_live_truth
+cargo test --offline --test graphwar_server_broker_handler --test lan_broker_live_truth
+cargo test --offline --features gdext-bindings --test graphwar_server_broker_handler --test lan_broker_live_truth
+```
+
+## 239. 对象的字段位置和释放次序
+
+〔观测〕[释放探针](../tools/owner_drop_oracle.py)以合成对象执行 Linux 和 Intel Mac 的 2.0.60 原件以及复原端 Linux 优化玩家库。三者各 24 例。用分配器参数、引用计数写入、回调析构和资源归还入口区分各字段。以下偏移单位为字节。表内只列实际观察的先后关系。
+
+| 对象 | Linux / Intel Mac 入口 | 正常释放次序 |
+|---|---|---|
+| `EffectDrawer` | `0x3b9900` / `0x40300` | Base +24，组内粒子和表 +48，待处理 ID +0，障碍 +96，时钟 +104 |
+| `GraphwarButton` | `0x3ba1a0` / `0x40a90` | Base +112，回调和向量 +56，字符串 +136、+144 |
+| 贴图 `RcInner<RefCell<GraphwarTextureLoader>>` | `0x3b8300` / `0x117da0` | 外层 +24 起的前 11 张表，+600 起的六个图标，最后 +552 的聊天表 |
+| AI 未开工的任务 | `0x43bbc0` / `0x27670` | 发送端 +0，掩膜 +16，五个 Arc +64 到 +96，种群 +40 的词元和外层向量 |
+
+〔逐位〕在各自地址空间核对非空容器归还的指针、大小和对齐。16 组特效覆盖 Rc 计数 1 或 2、粒子表空或有值、待处理队列有无容量、两份缓存有无。队列长度为零、容量为 3 时仍归还 12 字节。按钮两例均放入两个回调，逐个析构，未执行点击。贴图四例分别从内层和释放最后引用的入口 `0x526d80` / `0x84890` 开始，区分图标仍有持有者和需要销毁。AI 两例分别使用空和非空种群。
+
+〔观测〕把 `171cb212` 的 Linux 玩家库作为旧版对照，四个类型均因次序不同被拒绝。旧版先清待处理队列再释放 Base，先清按钮回调再释放 Base，先清聊天表再释放图标，先清种群再释放五个 Arc。当前用 Rust 字段声明次序表达上述释放关系，编译时独立核对物理偏移。特效节点不再嵌套三字段的离线测试结构。〔推断〕满足这些约束的源文件声明并不唯一。〔未知〕未验证异常展开、真实引擎销毁回调的内部过程和可见影响。
+
+〔观测〕[原版 AI 线程对照](../tools/computer_player_oracle.py)另测已开始的任务。以固定时钟执行 `0x438780 → 0x47a300`。`0x51eb90` 以相反次序递减五个 Arc，随后进入 `0x51b440` 或 `0x51d080`。两种模式均在 `0x47a436` 调 `0x3f27d0`。若保留任务后、执行前已移除玩家，`0x47a448` 起在工作线程内回收未送达的种群，之后释放计算器、掩膜和发送端。接收端存活时，种群由接收方接管，在测试推进一次 tick 并移除玩家后已释放。这里没有普通按钮回调的发送失败 panic。未模拟真实线程调度。
+
+〔观测〕§34 的场景复测中，原版与开发端对四次构造分别调用 `thread_rng` 160、192、384、192 次，两端各重画 89 次，步进观测分别为 144、147 次。检查逐次借用、时钟值与重画，未要求两进程的总 tick 数相同。另核对绘制 5 个多边形、30 个坐标字及 142 个 SVG 路径和一个别名。
+
+```bash
+P=.reference/venv/bin/python
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+# 可另加 --previous 指向 171cb212 以同一工具链构建的未剥符号 Linux 玩家库
+"$P" -BO re/tools/owner_drop_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/computer_player_oracle.py --check
+# 下列场景使用已导入的 Linux 开发版客户端
+for tool in effect_process_scene effect_scene texture_paths_scene; do
+  "$P" -B "re/tools/$tool.py" --check --client client
+done
 ```

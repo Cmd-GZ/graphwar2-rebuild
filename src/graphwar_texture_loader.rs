@@ -116,10 +116,9 @@ impl<T: Clone> TextureSlot<T> for Option<T> {
     }
 }
 
-/// Holds the 12 texture lookup maps and 6 direct icon slots in field layout order.
+/// Holds twelve texture maps and six direct icons.
 /// Generic over `T` (and direct slot representation `S`) so offline path inspection
 /// and live Godot `Gd<Texture2D>` handles share construction logic.
-#[repr(C)]
 #[derive(Debug)]
 pub struct GraphwarTextureLoader<T = String, S = Option<T>> {
     pub axis: HashMap<AxisMode, T>,
@@ -133,13 +132,13 @@ pub struct GraphwarTextureLoader<T = String, S = Option<T>> {
     pub face: HashMap<String, T>,
     pub hat: HashMap<String, T>,
     pub ranks: HashMap<u32, T>,
-    pub chat: HashMap<ChatTextures, T>,
     pub play: S,
     pub pause: S,
     pub lock: S,
     pub unlock: S,
     pub empty: S,
     pub empty_set: S,
+    pub chat: HashMap<ChatTextures, T>,
 }
 
 #[cfg(feature = "gdext-bindings")]
@@ -229,13 +228,13 @@ impl<T, S: TextureSlot<T>> GraphwarTextureLoader<T, S> {
             face,
             hat,
             ranks,
-            chat,
             play,
             pause,
             lock,
             unlock,
             empty,
             empty_set,
+            chat,
         }
     }
 }

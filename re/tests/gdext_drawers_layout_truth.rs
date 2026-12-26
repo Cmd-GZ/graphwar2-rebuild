@@ -35,7 +35,6 @@ use std::mem::{offset_of, size_of};
 fn non_gdext_drawer_core_and_data_layouts() {
     use gw2_rebuild::axis_drawer::AxisMode;
     use gw2_rebuild::effect_drawer::particles::{EffectData, Particle};
-    use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
     use gw2_rebuild::graphwar_ad_switch::{AdSwitch, DEFAULT_OWNED, OWNED_FIELD_OFFSET};
     use gw2_rebuild::graphwar_plane::{PixelRect, FULL_CANVAS_RECT};
 
@@ -75,17 +74,20 @@ fn non_gdext_drawer_core_and_data_layouts() {
         ],
         [0, 24, 40, 44, 48]
     );
-    assert_eq!(size_of::<EffectRuntime>(), 64);
-    assert_eq!(
-        [
-            offset_of!(EffectRuntime, groups),
-            offset_of!(EffectRuntime, obstacles),
-            offset_of!(EffectRuntime, clock),
-        ],
-        [0, 48, 56]
-    );
     #[cfg(not(feature = "player-build"))]
-    assert!(gw2_rebuild::entity_drawer::EntityDrawerCore::new().dirty);
+    {
+        use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
+        assert_eq!(size_of::<EffectRuntime>(), 64);
+        assert_eq!(
+            [
+                offset_of!(EffectRuntime, groups),
+                offset_of!(EffectRuntime, obstacles),
+                offset_of!(EffectRuntime, clock),
+            ],
+            [0, 48, 56]
+        );
+        assert!(gw2_rebuild::entity_drawer::EntityDrawerCore::new().dirty);
+    }
 }
 
 #[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
@@ -94,15 +96,16 @@ mod gdext_layout {
     use godot::classes::{Button, ColorRect, Control, RichTextLabel, Sprite2D};
     use godot::prelude::{Base, GString, Gd, PhantomVar};
     use gw2_rebuild::axis_drawer::AxisDrawer;
-    use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
-    use gw2_rebuild::effect_drawer::EffectDrawer;
+    use gw2_rebuild::effect_drawer::{EffectData, EffectDrawer};
     use gw2_rebuild::entity_drawer::EntityDrawer;
     use gw2_rebuild::function_drawer::FunctionDrawer;
     use gw2_rebuild::graphwar_ad_switch::GraphwarAdSwitch;
     use gw2_rebuild::graphwar_backend::GraphwarBackend;
     use gw2_rebuild::graphwar_button::GraphwarButton;
     use gw2_rebuild::graphwar_long_press_animation::GraphwarLongPressAnimation;
+    use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
     use gw2_rebuild::graphwar_plane::{GraphwarPlane, PixelRect};
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
     use gw2_rebuild::obstacle_drawer::ObstacleDrawer;
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -191,9 +194,11 @@ mod gdext_layout {
         let weak_backend_size = size_of::<Option<Weak<RefCell<GraphwarBackend>>>>();
         assert_eq!(weak_backend_size, 8);
 
-        // EffectDrawer: Vec<u32> (24) + Base<Control> (24+e) + EffectRuntime (64) = 112+e.
-        let effect_fields =
-            size_of::<Vec<u32>>() + size_of::<Base<Control>>() + size_of::<EffectRuntime>();
+        let effect_fields = size_of::<Base<Control>>()
+            + size_of::<HashMap<u32, EffectData>>()
+            + size_of::<Vec<u32>>()
+            + size_of::<Option<std::rc::Rc<RefCell<GraphwarObstacleManager>>>>()
+            + size_of::<Option<std::rc::Rc<RefCell<GraphwarTickHandler>>>>();
         assert_eq!(effect_fields, size_of::<EffectDrawer>());
         assert_eq!(
             size_of::<EffectDrawer>() + weak_backend_size,

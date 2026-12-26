@@ -241,13 +241,17 @@ class TestV3SourceGapAudit(unittest.TestCase):
     def test_effect_drawer_reset_is_not_clear_or_queue_purge(self) -> None:
         drawer = (REPO_ROOT / "src/effect_drawer.rs").read_text(encoding="utf-8")
         plane = (REPO_ROOT / "src/graphwar_plane.rs").read_text(encoding="utf-8")
-        reset = "self.runtime.groups = std::collections::HashMap::new();"
+        reset = "self.groups = Groups::new();"
+        self.assertEqual(drawer.count(reset), 1)
+        sga.verify_effect_clear_source(drawer, plane)
+        with self.assertRaises(sga.GapAuditError):
+            sga.verify_effect_clear_source(drawer.replace("type Groups =", "type OldMap ="), plane)
         call = "self.effect_drawer.bind_mut().clear_state();"
-        for wrong in ("self.runtime.groups.clear();", reset + " self.pending_effects.clear();",
+        for wrong in ("self.groups.clear();", reset + " self.pending_effects.clear();",
                       "/* " + reset + " */"):
             with self.subTest(reset=wrong), self.assertRaisesRegex(sga.GapAuditError, "SG-02"):
                 sga.verify_effect_clear_source(drawer.replace(reset, wrong), plane)
-        for wrong in ("", call + call, "self.effect_drawer.bind_mut().runtime.groups = std::collections::HashMap::new();"):
+        for wrong in ("", call + call, "self.effect_drawer.bind_mut().groups = Groups::new();"):
             with self.subTest(call=wrong), self.assertRaisesRegex(sga.GapAuditError, "SG-02"):
                 sga.verify_effect_clear_source(drawer, plane.replace(call, wrong))
 

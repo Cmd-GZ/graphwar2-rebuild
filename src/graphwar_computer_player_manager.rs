@@ -449,16 +449,15 @@ pub struct TurnInfo {
 }
 
 /// Captured job payload moved into the background bot search thread.
-#[repr(C)]
 pub struct ComputerFunctionThread {
     pub sender: Sender<Vec<Individual>>,
     pub mask: Vec<u8>,
-    pub population: Vec<Individual>,
     positions: Arc<Mutex<GraphwarPlanePosData>>,
     life: Arc<Mutex<GraphwarLifeData>>,
     turn_data: Arc<Mutex<GraphwarTurnData>>,
     functions: Arc<Mutex<GraphwarFunctionData>>,
     teams: Arc<Mutex<GraphwarTeamData>>,
+    pub population: Vec<Individual>,
     pub turn: TurnInfo,
     pub params: BotParams,
     pub mode: VarMode,
@@ -491,8 +490,16 @@ const _: () = {
     assert!(size_of::<SoldierBotData>() == 80);
     assert!(offset_of!(SoldierBotData, through_obstacles) == 72);
     assert!(size_of::<ComputerFunctionThread>() == 136);
+    assert!(offset_of!(ComputerFunctionThread, sender) == 0x00);
+    assert!(offset_of!(ComputerFunctionThread, mask) == 0x10);
     assert!(offset_of!(ComputerFunctionThread, population) == 0x28);
+    assert!(offset_of!(ComputerFunctionThread, positions) == 0x40);
+    assert!(offset_of!(ComputerFunctionThread, life) == 0x48);
+    assert!(offset_of!(ComputerFunctionThread, turn_data) == 0x50);
+    assert!(offset_of!(ComputerFunctionThread, functions) == 0x58);
+    assert!(offset_of!(ComputerFunctionThread, teams) == 0x60);
     assert!(offset_of!(ComputerFunctionThread, turn) == 0x68);
+    assert!(offset_of!(ComputerFunctionThread, params) == 0x70);
     assert!(offset_of!(ComputerFunctionThread, mode) == 0x80);
     assert!(offset_of!(ComputerFunctionThread, through_obstacles) == 0x81);
 };
@@ -725,12 +732,12 @@ impl GraphwarComputerPlayerManager {
             launch(ComputerFunctionThread {
                 sender,
                 mask,
-                population,
                 positions,
                 life,
                 turn_data,
                 functions,
                 teams,
+                population,
                 turn,
                 params,
                 mode,
@@ -777,12 +784,12 @@ impl GraphwarComputerPlayerManager {
         let ComputerFunctionThread {
             sender,
             mask,
-            population,
             positions,
             life,
             turn_data,
             functions,
             teams,
+            population,
             turn,
             params,
             mode,

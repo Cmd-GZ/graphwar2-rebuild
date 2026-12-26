@@ -178,7 +178,7 @@ impl EffectDrawer {
                 .map_or((false, 0), |d| (d.shared_clock, d.now_tick))
         });
         let now = if self.live_backend().is_some() {
-            self.runtime.now()
+            self.clock.as_ref().map(|t| t.borrow().current_tick())
         } else if shared_clock {
             shared_integer_tick()
         } else {
@@ -212,11 +212,11 @@ impl EffectDrawer {
             .and_then(|bus| bus.borrow().wiring().obstacle_manager());
         if let Some(obstacle) = obstacle {
             let obstacle = obstacle.borrow();
-            for group in self.runtime.groups.values_mut() {
+            for group in self.groups.values_mut() {
                 EffectDrawer::step_effect(group, &obstacle, now, delta_seconds);
             }
         } else {
-            for group in self.runtime.groups.values_mut() {
+            for group in self.groups.values_mut() {
                 group.step_effect(now, delta_seconds, |_| false);
             }
         }
@@ -275,7 +275,7 @@ impl EffectDrawer {
             id
         });
         let tick = self.now_tick() as u32;
-        self.runtime.groups.insert(
+        self.groups.insert(
             id,
             EffectGroup::new(Vec2D::new(x, y), kind, tick, rand::random::<f64>),
         );
@@ -286,7 +286,7 @@ impl EffectDrawer {
     #[func]
     fn group_ids(&self) -> PackedInt64Array {
         let mut ids = PackedInt64Array::new();
-        for &id in self.runtime.groups.keys() {
+        for &id in self.groups.keys() {
             ids.push(i64::from(id));
         }
         ids
@@ -295,7 +295,7 @@ impl EffectDrawer {
     #[func]
     fn group_kind(&self, id: i64) -> i64 {
         let Ok(id) = u32::try_from(id) else { return -1 };
-        let Some(group) = self.runtime.groups.get(&id) else {
+        let Some(group) = self.groups.get(&id) else {
             return -1;
         };
         // 诊断反查。原版 56 B 组不另存 kind，区分同为 64 个粒子的两组时
@@ -315,8 +315,7 @@ impl EffectDrawer {
         u32::try_from(id)
             .ok()
             .and_then(|id| {
-                self.runtime
-                    .groups
+                self.groups
                     .get(&id)
                     .map(|group| group.particles.len() as i64)
             })
@@ -329,8 +328,7 @@ impl EffectDrawer {
         let (Ok(id), Ok(index)) = (u32::try_from(id), usize::try_from(index)) else {
             return out;
         };
-        let runtime = &self.runtime;
-        if let Some(particle) = runtime
+        if let Some(particle) = self
             .groups
             .get(&id)
             .and_then(|group| group.particles.get(index))
@@ -419,7 +417,7 @@ impl EffectDrawer {
                 }
             }
         });
-        for &id in self.runtime.groups.keys() {
+        for &id in self.groups.keys() {
             ids.push(i64::from(id));
         }
         ids
@@ -427,7 +425,7 @@ impl EffectDrawer {
 
     #[func]
     fn active_group_capacity(&self) -> i64 {
-        self.runtime.groups.capacity() as i64
+        self.groups.capacity() as i64
     }
 
     #[func]
@@ -520,7 +518,7 @@ impl EffectDrawer {
                 diag.spawned_counts = [0; 4];
             }
         });
-        self.runtime.groups.clear();
+        self.groups.clear();
         self.pending_effects.clear();
         self.base_mut().queue_redraw();
     }
@@ -559,14 +557,14 @@ impl EffectDrawer {
             }
         });
         if self.live_backend().is_none() {
-            self.runtime.groups.retain(|_, group| group.is_retained_at(now));
+            self.groups.retain(|_, group| group.is_retained_at(now));
         }
         let local_len = EFFECT_DIAG.with(|map| {
             map.borrow()
                 .get(&key)
                 .map_or(0, |d| d.effects.len() + d.scheduled.len())
         });
-        (local_len + self.runtime.groups.len()) as i64
+        (local_len + self.groups.len()) as i64
     }
 
     /// 第 `index` 个元素现在的相位字节（越界返回 `-1`）。

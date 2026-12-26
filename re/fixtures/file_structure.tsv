@@ -235,11 +235,11 @@ src/graphwar_function_input.rs	434	—	—	7	107	同锚组不可定序	90	1	434.
 src/graphwar_function_input.rs	466	—	—	8	32	未匹配	31	1	466..466	1	是	0x4ea080	—	—
 src/graphwar_function_input.rs	508	GraphwarFunctionInput::ready	src/graphwar_function_input.rs:667	9	42	顺序一致	41	1	508..508	1	是	0x4fd1b0	S	—
 src/graphwar_function_input.rs	521	GraphwarFunctionInput::process	src/graphwar_function_input.rs:679	10	13	顺序一致	12	9	521..607	1	是	0x4fd4a0	S	—
-src/graphwar_computer_player_manager.rs	84	GraphwarComputerPlayerManager::new	src/graphwar_computer_player_manager.rs:501	1	0	首个匹配	—	1	84..84	1	是	0x47a720	S	—
-src/graphwar_computer_player_manager.rs	195	GraphwarComputerPlayerManager::add_computer_player	src/graphwar_computer_player_manager.rs:579	2	111	顺序一致	110	5	195..203	1	是	0x478fc0	S	—
-src/graphwar_computer_player_manager.rs	221	GraphwarComputerPlayerManager::handle_tick	src/graphwar_computer_player_manager.rs:620	3	26	顺序一致	17	4	221..248	1	是	0x4785f0	S	—
-src/graphwar_computer_player_manager.rs	276	GraphwarComputerPlayerManager::handle_turn_info_event	src/graphwar_computer_player_manager.rs:671	4	55	顺序一致	27	9	276..321	1	是	0x479520	S	—
-src/graphwar_computer_player_manager.rs	331	GraphwarComputerPlayerManager::handle_entity_removed_event	src/graphwar_computer_player_manager.rs:811	5	55	顺序一致	9	1	331..331	1	是	0x47a520	S	—
+src/graphwar_computer_player_manager.rs	84	GraphwarComputerPlayerManager::new	src/graphwar_computer_player_manager.rs:508	1	0	首个匹配	—	1	84..84	1	是	0x47a720	S	—
+src/graphwar_computer_player_manager.rs	195	GraphwarComputerPlayerManager::add_computer_player	src/graphwar_computer_player_manager.rs:586	2	111	顺序一致	110	5	195..203	1	是	0x478fc0	S	—
+src/graphwar_computer_player_manager.rs	221	GraphwarComputerPlayerManager::handle_tick	src/graphwar_computer_player_manager.rs:627	3	26	顺序一致	17	4	221..248	1	是	0x4785f0	S	—
+src/graphwar_computer_player_manager.rs	276	GraphwarComputerPlayerManager::handle_turn_info_event	src/graphwar_computer_player_manager.rs:678	4	55	顺序一致	27	9	276..321	1	是	0x479520	S	—
+src/graphwar_computer_player_manager.rs	331	GraphwarComputerPlayerManager::handle_entity_removed_event	src/graphwar_computer_player_manager.rs:818	5	55	顺序一致	9	1	331..331	1	是	0x47a520	S	—
 src/graphwar_level_generator.rs	49	GraphwarLevelGenerator::generate_level_custom	src/graphwar_level_generator.rs:44	1	0	首个匹配	—	10	49..197	1	是	0x466d20	S	—
 src/graphwar_level_generator.rs	94	GraphwarLevelGenerator::generate_level	src/graphwar_level_generator.rs:87	2	45	交叠(G2)	0	5	94..111	1	是	0x4661a0	W	—
 src/graphwar_level_generator.rs	179	GraphwarLevelGenerator::generate_terrain	src/graphwar_level_generator.rs:145	3	85	顺序一致	67	2	179..180	1	是	0x466c40	S	—

@@ -29,7 +29,7 @@ SUFFIXES = dict(
     rng="rand::rngs::thread::thread_rng",
     redraw="CanvasItem>::queue_redraw",
     backend="EffectDrawer>::live_backend",
-    tick="EffectRuntime>::on_tick",
+    tick="EffectDrawer>::on_tick",
     step="EffectDrawer>::step_effect",
 )
 
@@ -72,7 +72,7 @@ if (original) {
         if (frame && !frame.backend) frame.backend = ptr(ret.toString());
     }});
     watch("tick", {
-        onEnter(args) { tick = args[0]; },
+        onEnter(args) { tick = args[0].add(at.runtime); },
         onLeave() { tick = undefined; }
     });
 }
