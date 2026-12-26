@@ -4,6 +4,7 @@ from __future__ import annotations
 import bisect
 from collections import Counter
 import hashlib
+from itertools import groupby
 import re
 
 from id_lifetime_analysis import require
@@ -219,6 +220,8 @@ def annotate_and_verify(
                 polling_rx=bool(ev.get("polling_rx")),
                 release=is_rel, site_rank=site_rank,
             ))
+            if "scope" in ev and ledger_key.startswith("server#"):
+                rows[-1]["scope"] = ev["scope"]
 
         ledgers[ledger_key] = dict(
             tid=tid,
@@ -873,14 +876,52 @@ def compare_main_ledger(
     )
 
 
+def _p1_phase(phase: str) -> str:
+    return phase if isinstance(phase, str) and re.fullmatch(
+        r"m[12]_(lan_lobby|create_game_pressed|setup_joined|bot_added|soldiers_adjusted|"
+        r"start_pressed|play_active|before_exit|exited_to_lobby)", phase,
+    ) else "other"
+
+
+def _p1_event(i: int, tag: str, phase: str, event: dict) -> str:
+    # Neither a fallback label nor a subscription name is a safe tag.
+    if tag not in {"EventHandler::new", "ModuleContainer::new",
+                   "regex::GroupInfo", "regex::DfaCache", "ShotCalculator::seen",
+                   "PathCalculator::result", "PathCalculator::occupants", "PathCalculator::seen"}:
+        tag = "other"
+    site = event["site"]
+    if not isinstance(site, str) or not re.fullmatch(r"0x[0-9a-f]{1,8}", site):
+        site = "-"
+    text = f"  {i} {tag} phase={_p1_phase(phase)} site={site}"
+    if "scope" not in event:
+        return text + " scope=unrecorded"
+    scope = event["scope"]
+    if scope is None:
+        return text + " scope=no_match"
+    if isinstance(scope, dict) and scope.get("kind") in ("parse", "shot") and all(
+        type(scope.get(key)) is int and 0 <= scope[key] < 2**32 for key in ("call", "entry", "rva")
+    ) and scope["call"] and scope["entry"]:
+        ret = hex(scope["rva"]) if scope["rva"] else "-"
+        return f"{text} scope={scope['kind']}#{scope['call']} entry={scope['entry']:#x} ret={ret}"
+    return text + " scope=invalid"
+
+
 def checked_thread(name: str, role: str, orig: dict, reb: dict) -> dict:
-    """Compare expanded ordinals strictly, preserving both sides of a short tail."""
+    """Compare tags strictly. Only p1_mid server mismatches expand the full tail."""
     require(role in orig["ledgers"] and role in reb["ledgers"], f"{name}: missing {role}")
     left, right = (data["ledgers"][role]["events"] for data in (orig, reb))
     cmp = compare_thread_ledgers(left, right)
     if cmp["diffs"]:
         first = cmp["diffs"][0]["ordinal"]
-        lines = [f"{name} {role} diffs: {cmp['diffs'][:5]}"]
+        p1_tail = name == "p1_mid" and role.startswith("server#")
+        if p1_tail:
+            thread = role.partition("@")[0]
+            prefix = "neither"
+            if first == min(cmp["orig"], cmp["reb"]):
+                prefix = "original" if first == cmp["orig"] else "rebuilt"
+            lines = [f"p1_mid {thread} first diff={first} strict_prefix={prefix} (module RVAs)"]
+        else:
+            lines = [f"{name} {role} diffs: {cmp['diffs'][:5]}"]
         for side, events, digest in (
             ("original", left, cmp["sha_orig"]),
             ("rebuilt", right, cmp["sha_reb"]),
@@ -889,14 +930,30 @@ def checked_thread(name: str, role: str, orig: dict, reb: dict) -> dict:
             lines.append(f"{side} count={len(expanded)} sha={digest}")
             # A single write can cover several constructors. Locate its site
             # by expanded ordinal, without including payloads from the session.
-            start, stop = max(0, first - 2), first + 12
-            sites = {
-                i: e["site"]
+            start, stop = max(0, first - 2), len(expanded) if p1_tail else first + 12
+            if p1_tail:
+                # Keep the preceding regex run intact, including any phase cuts.
+                while start and expanded[start][1].startswith("regex::"):
+                    start -= 1
+                pos = 0
+                for phase, group in groupby(expanded, key=lambda row: row[2]):
+                    end = pos + sum(1 for _ in group)
+                    lines.append(f"  [{pos},{end}) phase={_p1_phase(phase)}")
+                    pos = end
+            sources = {
+                i: e
                 for e in events
-                for i in range(max(e["ordinal"], start), min(e["ordinal"] + e["delta"], stop))
+                for i in range(e["ordinal"], e["ordinal"] + e["delta"])
+                if p1_tail or start <= i < stop
             }
             for i, tag, phase, _ in expanded[start:stop]:
-                lines.append(f"  {i} {tag} phase={phase} site={sites[i]}")
+                event = sources[i]
+                if p1_tail:
+                    lines.append(_p1_event(i, tag, phase, event))
+                else:
+                    lines.append(f"  {i} {tag} phase={phase} site={event['site']}")
+            if p1_tail:
+                lines.append(f"  end={len(expanded)}")
         raise ValueError("\n".join(lines))
     return dict(count=cmp["orig"], sha=cmp["sha_orig"])
 

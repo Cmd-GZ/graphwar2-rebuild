@@ -120,6 +120,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Run all scenarios (equivalent to --include-tier3 --include-extended)",
     )
     ap.add_argument("--strict-main", action="store_true", help="Require 0 dev diagnostic maps on main (player-build)")
+    ap.add_argument("--p1-tail", action="store_true",
+                    help="Add parser/shot call context to p1_mid server mismatch diagnostics")
     ap.add_argument("--static-check", action="store_true", help="Verify Linux 2.0.60 static sites and TSV ledger only")
     ap.add_argument("--write", action="store_true", help="Atomically write truth summary (mutually exclusive with --check)")
     ap.add_argument("--check", action="store_true", help="Independently verify live runs against a truth file")
@@ -133,6 +135,7 @@ def execute_scenarios(
     client_path: Path,
     *,
     strict_main: bool,
+    p1_tail: bool = False,
 ) -> list[dict]:
     results: list[dict] = []
     with pair(client_path, snapshot_client=True) as (stage, _, client):
@@ -168,12 +171,14 @@ def execute_scenarios(
                 )
                 row = dict(scenario=spec.name, kind="two_process", host=host_row, remote=remote_row)
             else:
+                trace_tail = p1_tail and spec.name == "p1_mid"
                 orig_bot = (0x438780, spec.bot_inputs) if spec.bot_inputs else None
                 reb_bot = (reb_worker, spec.bot_inputs) if spec.bot_inputs else None
                 orig = run_traced(
                     "original", spec.driver_cfg, reb_dir, stage,
                     pin_hash=spec.seed, pin_chacha=spec.chacha,
                     bot_test=orig_bot,
+                    p1_tail=trace_tail,
                     seed_campaign_save=spec.seed_campaign_save,
                     seed_replay=spec.seed_replay,
                     timeout_s=spec.timeout_s,
@@ -182,6 +187,7 @@ def execute_scenarios(
                     "rebuilt", spec.driver_cfg, reb_dir, stage,
                     pin_hash=spec.seed, pin_chacha=spec.chacha,
                     bot_test=reb_bot,
+                    p1_tail=trace_tail,
                     seed_campaign_save=spec.seed_campaign_save,
                     seed_replay=spec.seed_replay,
                     timeout_s=spec.timeout_s,
@@ -201,6 +207,8 @@ def main(argv: list[str] | None = None) -> None:
     ap = build_arg_parser()
     args = ap.parse_args(argv)
 
+    if args.p1_tail and (args.static_check or args.write):
+        ap.error("--p1-tail is a live diagnostic and cannot be combined with --static-check or --write")
     if args.static_check:
         if args.write or args.check or args.only is not None or args.out is not None or args.truth is not None:
             ap.error("--static-check cannot be combined with --write/--check/--only/--out/--truth")
@@ -215,6 +223,8 @@ def main(argv: list[str] | None = None) -> None:
             include_tier3=include_tier3,
             include_extended=include_extended,
         )
+        if args.p1_tail and not any(s.name == "p1_mid" for s in resolved_specs):
+            raise ValueError("--p1-tail requires selecting p1_mid")
         full_suite_names = [s.name for s in scenarios_list(include_tier3=True, include_extended=True)]
         target_write, target_truth = validate_cli_modes(
             write=args.write,
@@ -231,7 +241,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"error: {exc}") from exc
 
     static_check()
-    results = execute_scenarios(resolved_specs, args.client, strict_main=args.strict_main)
+    results = execute_scenarios(resolved_specs, args.client, strict_main=args.strict_main, p1_tail=args.p1_tail)
 
     if target_write is not None:
         atomic_write_truth(target_write, results, requested_specs=resolved_specs, default_out=OUT)

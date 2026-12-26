@@ -10,5 +10,14 @@
   "opening_first_room_prefixes": [
     "1 ((abs(x)+x)-(sin(x)*3.40)) hit [230] next soldier 451 reference accept ids [224, 449] reference allocation digest 11d278d379a5cf74776f3fd64515e0ad00f7bd788c5023b90c63fe475395122c deaths in replay [[(230, 446), (230, 4",
     "ValueError: observations differ from the reference on row 1 at offset 831: expected '\"next_soldier\":451,\"allocations\":{\"sha256\":\"e80aeb01c94c6e69d9b2069da78996ad4b879336cd2721dc69926a60', observed '\"next_soldier\":451,\"a"
-  ]
+  ],
+  "opening_third": [
+    "3 (1.17^x) hit [] next soldier 451 reference accept ids [217, 449] reference allocation digest a5d12d23fe6ac06500d2212f3ab6c77f8c1293d3be87d85ca383b699c079440b deaths in replay [[], []]",
+    "ValueError: observations differ from the reference on row 3 at offset 2690: expected '\"next_soldier\":451,\"allocations\":{\"sha256\":\"2e5fa1bb0dd0c061cee90e99723493f4134f1886306910991f5de322', observed '\"next_soldier\":451,\"allocations\":{\"sha256\":\"a5d12d23fe6ac06500d2212f3ab6c77f8c1293d3be87d85ca383b699'"
+  ],
+  "paired_allocations": {
+    "case": 2,
+    "original": "80d14b0d21d2ec8b390236a436333e9c1377234efb609e9225eac3fbbe133a1f",
+    "rebuilt": "b495070246f11531dcb1d6c2612d7353352519e35c6c2f1ed7b787ad7f012491"
+  }
 }

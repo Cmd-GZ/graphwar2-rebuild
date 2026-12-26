@@ -425,7 +425,7 @@ impl GraphwarPlane {
         }
     }
 
-    fn feed_functions_from(&mut self, client: &GraphwarGameClient, draw_heads: bool) -> usize {
+    fn feed_functions_from(&mut self, client: &GraphwarGameClient, draw_heads: bool) {
         let functions = client.get_module::<GraphwarFunctionManager>();
         let functions = functions.borrow();
         let soldiers = client.get_module::<SoldierTable>();
@@ -438,37 +438,27 @@ impl GraphwarPlane {
         let active = functions.get_active_functions_on_tick(tick);
         self.retain_lines(&active);
 
-        let mut appended = 0;
         for id in active {
             let data = functions.data.lock().expect("function data mutex poisoned");
-            let (Some(points), Some(start)) = (
-                data.get_function_points(id),
-                data.get_function_active_tick(id),
-            ) else {
+            let Some(points) = data.get_function_points(id) else {
                 continue;
             };
+            let start = data.get_function_active_tick(id).unwrap();
             let count = revealed_points(ftick, i64::from(start), points.len());
             let color = crate::function_drawer::function_color(id, &soldiers, &colors);
-            appended += self
-                .function_drawer
+            #[cfg(not(feature = "player-build"))]
+            let before = self.function_drawer.written(id);
+            self.function_drawer
                 .update_function(id, points, count, color);
             let alpha = data.get_function_fade_on_tick(id, tick);
-            let faded = self
-                .function_drawer
-                .update_function_fade(id, alpha)
-                .expect("updated line missing");
+            self.function_drawer.update_function_fade(id, alpha);
             #[cfg(not(feature = "player-build"))]
-            self.diag_record_function_update(faded);
-            #[cfg(feature = "player-build")]
-            let _ = faded;
+            self.diag_record_function_update(id, before);
         }
         if draw_heads {
             let mut canvas = self.base_mut().clone();
             self.function_drawer.draw(&mut canvas);
         }
-        #[cfg(not(feature = "player-build"))]
-        self.diag_add_function_points(appended as i64);
-        appended
     }
 
     /// Handles `resized` by syncing child drawer sizes and resetting obstacle dirty updates to the full canvas.
@@ -738,10 +728,10 @@ impl GraphwarPlane {
             .done();
     }
 
-    fn apply_update_transform(&mut self, (x, y): (f32, f32), s: f32, flip: bool) -> i64 {
+    fn apply_update_transform(&mut self, (x, y): (f32, f32), s: f32, flip: bool) {
         #[cfg(not(feature = "player-build"))]
         self.diag_record_transform((x as f64, y as f64, s as f64, flip));
-        self.function_drawer.update_transform(x, y, s, flip)
+        self.function_drawer.update_transform(x, y, s, flip);
     }
 
     fn sync_live_drawer_sizes(&mut self) {

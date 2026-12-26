@@ -175,8 +175,7 @@ impl GraphwarPlane {
         self.diag_add_rects(i64::from(present) + i64::from(fill));
         if present {
             self.diag_reconcile_lines(None);
-            let added = self.diag_feed_probe_functions();
-            self.diag_add_function_points(added as i64);
+            self.diag_feed_probe_functions();
             self.function_drawer.draw(&mut canvas);
         } else {
             self.function_drawer.clear_functions();
@@ -271,13 +270,13 @@ impl GraphwarPlane {
     fn feed_functions(&mut self) -> i64 {
         let backend = self.live_backend();
         let borrowed = backend.as_ref().map(|b| b.borrow());
+        let before = self.function_point_total();
         if let Some(client) = borrowed.as_ref().and_then(|b| b.client.as_ref()) {
-            self.feed_functions_from(client, false) as i64
+            self.feed_functions_from(client, false);
         } else {
-            let added = self.diag_feed_probe_functions();
-            self.diag_add_function_points(added as i64);
-            added as i64
+            self.diag_feed_probe_functions();
         }
+        self.function_point_total() - before
     }
 
     fn frame_ticks(&self) -> (u32, f64) {
@@ -361,18 +360,23 @@ impl GraphwarPlane {
         });
     }
 
-    fn diag_record_function_update(&self, faded: f64) {
+    fn diag_record_function_update(&self, id: u32, before: Option<usize>) {
         let key = self.diag_key();
+        let appended = self.function_drawer.appended_since(id, before);
+        let alpha = self.function_drawer.alpha(id);
         PLANE_DIAG.with(|map| {
             let mut map = map.borrow_mut();
             let diag = map.entry(key).or_default();
             diag.function_write_total += 1;
-            diag.last_fade_alpha = faded;
-            diag.function_fade_total += 1;
+            diag.function_point_total += appended as i64;
+            if let Some(alpha) = alpha {
+                diag.last_fade_alpha = f64::from(alpha);
+                diag.function_fade_total += 1;
+            }
         });
     }
 
-    fn diag_feed_probe_functions(&mut self) -> usize {
+    fn diag_feed_probe_functions(&mut self) {
         let key = self.diag_key();
         let has_probes = PLANE_DIAG.with(|map| {
             map.borrow()
@@ -380,7 +384,7 @@ impl GraphwarPlane {
                 .is_some_and(|d| d.probe_functions.is_some())
         });
         if !has_probes {
-            return 0;
+            return;
         }
         let (tick, ftick) = self.frame_ticks();
         let active = self.visible_ids(tick);
@@ -395,31 +399,19 @@ impl GraphwarPlane {
                 .filter_map(|id| table.get(id).map(|e| (*id, e.clone())))
                 .collect()
         });
-        let mut appended = 0;
         for (id, entry) in entries {
             let count = revealed_points(ftick, entry.active_tick, entry.points.len());
-            appended +=
-                self.function_drawer
-                    .update_function(id, &entry.points, count, entry.color);
+            let before = self.function_drawer.written(id);
+            self.function_drawer
+                .update_function(id, &entry.points, count, entry.color);
             let alpha = crate::graphwar_function_manager::function_fade_on_tick(
                 tick,
                 entry.active_tick as u32,
                 entry.points.len(),
             );
-            let faded = self
-                .function_drawer
-                .update_function_fade(id, alpha)
-                .expect("updated line missing");
-            self.diag_record_function_update(faded);
+            self.function_drawer.update_function_fade(id, alpha);
+            self.diag_record_function_update(id, before);
         }
-        appended
-    }
-
-    fn diag_add_function_points(&self, appended: i64) {
-        let key = self.diag_key();
-        PLANE_DIAG.with(|map| {
-            map.borrow_mut().entry(key).or_default().function_point_total += appended;
-        });
     }
 
     fn diag_clear_probe_functions(&self) {

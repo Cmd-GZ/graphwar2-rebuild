@@ -333,12 +333,10 @@ impl FunctionDrawerCore {
         let mut appended = 0;
         for id in active {
             let data = func_mgr.data.lock().expect("function data mutex poisoned");
-            let (Some(points), Some(active_tick)) = (
-                data.get_function_points(id),
-                data.get_function_active_tick(id),
-            ) else {
+            let Some(points) = data.get_function_points(id) else {
                 continue;
             };
+            let active_tick = data.get_function_active_tick(id).unwrap();
             let new_len = revealed_point_count(fractional_tick, active_tick, points.len());
             let packed_color = function_color(id, soldiers, colors);
             appended += self.update_function(id, points, new_len, packed_color, host);
@@ -357,6 +355,12 @@ impl FunctionDrawer {
 
     pub(crate) fn written(&self, id: u32) -> Option<usize> {
         self.lines.get(&id).map(|curve| curve.written)
+    }
+
+    pub(crate) fn appended_since(&self, id: u32, before: Option<usize>) -> usize {
+        self.written(id)
+            .unwrap_or(0)
+            .saturating_sub(before.unwrap_or(0))
     }
 
     pub(crate) fn alpha(&self, id: u32) -> Option<f32> {

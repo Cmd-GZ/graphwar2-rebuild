@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 import tempfile
 import threading
 import time
@@ -29,7 +30,48 @@ from hashmap_order_static import (
 )
 
 
+def _p1_entries(target, orig_fdes, rebuilt_syms):
+    entries = {}
+    for kind, rva, symbol in (
+        ("parse", 0x4ED670, "<gw2_rebuild::math_function::MathFunction>::new"),
+        ("shot", 0x3C2BC0, "<gw2_rebuild::graphwar_shot_calculator::GraphwarShotCalculator>::calculate_shot_results"),
+    ):
+        if target == "original":
+            matches = {a for a, _ in orig_fdes if a == rva}
+        else:
+            matches = {a for a, _, name in rebuilt_syms if name == symbol}
+        require(len(matches) == 1, f"{target}: expected one {kind} entry for --p1-tail")
+        entries[kind] = matches.pop()
+    return entries
+
+
+# Separate from the stacks used to assign canonical tags. The return RVA
+# belongs to the enclosing parser/shot entry, not to a RandomState call.
+_P1_HOOKS = """
+  const scope = {}, calls = {};
+  for (const [kind, entry] of Object.entries(CFG.p1_entries)) {
+    Interceptor.attach(modBase.add(entry), {
+      onEnter() {
+        const tid = Process.getCurrentThreadId();
+        if (!roleOf(tid).startsWith('server#')) return;
+        this.owner = tid;
+        this.previous = scope[tid];
+        const ret = this.returnAddress;
+        const rva = ret.compare(modBase) >= 0 && ret.compare(modEnd) < 0
+          ? ret.sub(modBase).toUInt32() : 0;
+        calls[tid] = (calls[tid] || 0) + 1;
+        scope[tid] = { kind, entry, rva, call: calls[tid] };
+      },
+      onLeave() {
+        if (this.owner !== undefined) scope[this.owner] = this.previous;
+      },
+    });
+  }
+"""
+
+
 def build_agent_js(cfg: dict) -> str:
+    p1_scope = "scope: scope[tid] || null, " if cfg.get("p1_entries") else ""
     return f"""
 'use strict';
 const CFG = {json.dumps(cfg)};
@@ -88,6 +130,7 @@ function attachLibrary(mod) {{
   tidRole[Process.getCurrentThreadId()] = 'main';
   modBase = mod.base;
   modEnd = mod.base.add(mod.size);
+  {_P1_HOOKS if p1_scope else ""}
 
   Interceptor.attach(modBase.add(CFG.server_entry), {{
     onEnter() {{
@@ -184,7 +227,7 @@ function attachLibrary(mod) {{
         const ev = pendingEventSub[tid] || pendingBackendSub[tid] || null;
         mapInits.push({{
           seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
-          k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller,
+          {p1_scope}k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller,
           ev: ev, resub: Boolean(inResubscribe[tid]),
           polling_rx: Boolean(inPollingRx[tid]),
         }});
@@ -234,7 +277,7 @@ function attachLibrary(mod) {{
             const ctor = (cs && cs.length) ? cs[cs.length - 1] : null;
             mapInits.push({{
               seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
-              k0: k0, delta: 1, site: addr, frames: frames, ev: ev, ctor: ctor,
+              {p1_scope}k0: k0, delta: 1, site: addr, frames: frames, ev: ev, ctor: ctor,
               resub: Boolean(inResubscribe[tid]),
               polling_rx: Boolean(inPollingRx[tid]),
             }});
@@ -274,7 +317,7 @@ function attachLibrary(mod) {{
           const ev = pendingEventSub[tid] || pendingBackendSub[tid] || null;
           mapInits.push({{
             seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase,
-            k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller, ev: ev,
+            {p1_scope}k0: k0, delta: s.delta, site: s.addr, fn: s.fn, caller: caller, ev: ev,
             resub: Boolean(inResubscribe[tid]),
             polling_rx: Boolean(inPollingRx[tid]),
             release: true,
@@ -496,6 +539,23 @@ rpc.exports = {{
 """
 
 
+# Known markers for the three-match skip test. Never log arbitrary tag text.
+_SKIP_MARKS = {
+    "PHASE_MARK " + tag: tag for tag in (
+        "boot_ready", "lan_lobby", "create_game_pressed", "m1_setup_joined",
+        "m1_bot_added", "m1_start_pressed", "m1_play_active", "m2_skip_vote_sent",
+        "m2_after_skip", "m3_skip_vote_sent", "m3_after_skip", "final_exited_to_lobby",
+        "scenario_abort", "scenario_done",
+    )
+}
+
+
+def _failure_excerpt(text: str) -> str:
+    # Even local driver errors can mention a path. Don't expand the old log window.
+    text = re.sub(r"PHASE_MARK [^\r\n]*", "PHASE_MARK <omitted>", text)
+    return re.sub(r"(?:[A-Za-z]:)?[/\\][^\r\n]*", "<path>", text)[-400:]
+
+
 def run_traced(
     target: str,
     scenario_cfg: dict,
@@ -508,6 +568,7 @@ def run_traced(
     seed_campaign_save: str | None = None,
     seed_replay: Path | None = None,
     timeout_s: float = 150.0,
+    p1_tail: bool = False,
 ) -> dict:
     ensure_loopback_only()
     orig_sites, orig_fdes = extract_orig_k0_sites(ORIG_SO)
@@ -568,6 +629,8 @@ def run_traced(
                 pin_hash=pin_hash,
                 pin_chacha=pin_chacha,
             )
+        if p1_tail:
+            cfg["p1_entries"] = _p1_entries(target, orig_fdes, rebuilt_syms)
         if bot_test:
             cfg["bot_test"] = dict(entry=bot_test[0], inputs=list(bot_test[1]))
 
@@ -592,12 +655,34 @@ def run_traced(
         pushed_trace: list[dict | None] = [None]
         pushed_done = [False]
         script_errors: list[str] = []
-        stdout_chunks: list[str] = []
+        output_tail = partial_line = ""
+        skip = scenario_cfg.get("scenario") == "same_room_skip"
+        last_mark = "unseen"
+        detach_reason = "unseen"
+        crash_reported = timed_out = kill_requested = False
         pid_box: list[int | None] = [None]
 
         def on_output(pid, fd, data):
-            if pid_box[0] == pid:
-                stdout_chunks.append(data.decode("utf-8", "replace"))
+            nonlocal output_tail, partial_line, last_mark
+            if pid_box[0] is None or pid_box[0] != pid or fd not in (1, 2):
+                return
+            text = data.decode("utf-8", "replace")
+            output_tail = (output_tail + text)[-400:]
+            if skip and fd == 1:
+                # Keep split stdout lines intact even if stderr arrives between them.
+                *lines, carry = (partial_line + text).split("\n")
+                partial_line = carry[:64]
+                for line in lines:
+                    last_mark = _SKIP_MARKS.get(line.removesuffix("\r"), last_mark)
+
+        def on_detached(reason, crash=None):
+            nonlocal detach_reason, crash_reported
+            detach_reason = reason if reason in (
+                "application-requested", "process-replaced", "process-terminated",
+                "connection-terminated", "device-lost",
+            ) else "other"
+            crash_reported = crash is not None
+            detached_evt.set()
 
         dev.on("output", on_output)
         session = None
@@ -605,12 +690,13 @@ def run_traced(
             pid = dev.spawn(argv, env=env, cwd=str(work_dir), stdio="pipe")
             pid_box[0] = pid
             session = dev.attach(pid)
-            session.on("detached", lambda *_: detached_evt.set())
+            session.on("detached", on_detached)
             script = session.create_script(build_agent_js(cfg), runtime="v8")
 
             def on_msg(message, _data):
                 if message.get("type") == "error":
-                    script_errors.append(message.get("stack") or message.get("description") or str(message))
+                    error = message.get("stack") or message.get("description")
+                    script_errors.append(_failure_excerpt(error) if isinstance(error, str) else "script error")
                 elif message.get("type") == "send":
                     p = message.get("payload")
                     if isinstance(p, dict) and p.get("kind") == "final_trace":
@@ -628,9 +714,11 @@ def run_traced(
                 trace = pushed_trace[0]
                 detached_evt.wait(timeout=3.0)
             else:
+                timed_out = not detached_evt.is_set()
                 trace = pushed_trace[0] or (script.exports_sync.flush() if not detached_evt.is_set() else None)
         finally:
             if pid_box[0] is not None and not detached_evt.is_set():
+                kill_requested = True
                 try:
                     dev.kill(pid_box[0])
                 except Exception:
@@ -646,9 +734,15 @@ def run_traced(
             except Exception:
                 pass
 
+    # Frida's detached event has no exit status. A marker cannot replace final_trace.
+    stage_info = f"scenario=p4_same_room_skip last_stdout_mark={last_mark} " if skip else ""
     require(
         pushed_done[0] and not script_errors and trace is not None,
-        f"{target} run failed: done={pushed_done[0]} errs={script_errors} stdout={''.join(stdout_chunks)[-400:]}",
+        f"{target} run failed: done={pushed_done[0]} {stage_info}"
+        f"final_trace={done_evt.is_set()} trace_present={trace is not None} "
+        f"timed_out={timed_out} kill_requested={kill_requested} detached={detach_reason} "
+        f"crash_reported={crash_reported} returncode=unknown "
+        f"errs={script_errors} stdout={_failure_excerpt(output_tail)}",
     )
     return annotate_and_verify(
         target, trace, orig_fdes, rebuilt_syms, release_fn_names, release_site_ranks

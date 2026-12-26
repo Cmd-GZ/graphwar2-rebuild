@@ -30,11 +30,11 @@ def check_turn(commands, events):
         print(f"{key}: moving index {count - 3} to {count - 1} reproduces {seen[key]}")
 
 
-def baseline():
+def baseline(run_id="g4c_seedB_1shot_bot3"):
     rows = load_ledger(FIX / "id_lifetime_ledger.jsonl", archived=True)
-    (run,) = (r for r in rows if (r["run_id"], r["target"]) == ("g4c_seedB_1shot_bot3", "original"))
+    (run,) = (r for r in rows if (r["run_id"], r["target"]) == (run_id, "original"))
     # Preserve the independent server event IDs in the ledger. The contiguous
-    # subscription blocks are a hypothesis checked against the case 1 digest.
+    # subscription blocks are a hypothesis checked against each baseline digest.
     order = [("backend_sub", "main")] * run["backend_sub_count"]
     upper = []
     for role in ("server#1", "server#2"):
@@ -61,38 +61,67 @@ def schedule(order, upper, accept):
 def check_opening():
     data = observations()
     check_order(*data["opening"], (0, 3))
+    check_order(*data["opening_third"], (11, 0), case=3)
+    check_paired(data["paired_allocations"])
     # This capture retained only the first 219 characters of each output line.
     check_order(*data["opening_first_room_prefixes"], (4, 0), prefix=219)
 
 
-def check_order(first, error, delta, prefix=None):
+def matching_schedules(order, upper, observed):
+    windows = [range(i - 19, i + 1) for i in upper]
+    return [ids for ids in product(*windows) if digest(schedule(order, upper, ids)) == observed]
+
+
+def check_paired(record):
+    # Only the summaries survived. These positions are model predictions.
+    ref = json.loads((FIX / "paired_turn_truth.jsonl").read_text().splitlines()[1])
+    order, upper = baseline("g4c_paired_1turn")
+    require(ref["case"] == record["case"] == 2 and
+            ref["allocations"]["final"] == len(order) + 1 == 460 and
+            ref["allocations"]["sha256"] == record["original"], "paired baseline mismatch")
+    for side, position in (("original", (228, 450)), ("rebuilt", (209, 450))):
+        matches = matching_schedules(order, upper, record[side])
+        require(matches == [position], f"{side} schedule mismatch")
+        print(f"paired {side}: model match {matches} of 400 {record[side]}")
+
+
+def check_order(first, error, delta, prefix=None, *, case=1):
     if prefix is not None:
         require(len(first) == len(error) == prefix, "incomplete output prefixes")
     a, b, observed = re.fullmatch(
-        r"1 .+ next soldier 451 reference accept ids \[(\d+), (\d+)\] "
+        rf"{case} .+ next soldier 451 reference accept ids \[(\d+), (\d+)\] "
         r"reference allocation digest ([0-9a-f]{64}) deaths in replay .+",
         first,
     ).groups()
     truth = (FIX / "bot_opening_truth.jsonl").read_text()
-    ref = json.loads(truth.splitlines()[0])
+    ref = json.loads(truth.splitlines()[case - 1])
     original = ref["allocations"]["sha256"]
     order, upper = baseline()
+    if case == 3:
+        # No hit effect. Keep both room sizes and use the effects recorded for this shot.
+        role = "server#1"
+        for field, key in (("hit", "hit"), ("explosion", "expl"), ("removal", "rm_death")):
+            for n in ref["allocations"][field]:
+                require(order[n - 1][1] == role and order[n - 1][0].startswith("effect_"),
+                        "expected first-room effect")
+                order[n - 1] = MAPPED[key], role
     require(
-        ref["case"] == 1
+        ref["case"] == case
         and ref["allocations"]["final"] == len(order) + 1 == 461
         and digest(schedule(order, upper, upper)) == original != observed,
         "baseline mismatch",
     )
-    windows = [range(i - 19, i + 1) for i in upper]
-    matches = [ids for ids in product(*windows) if digest(schedule(order, upper, ids)) == observed]
+    matches = matching_schedules(order, upper, observed)
     expected = tuple(end - advance for end, advance in zip(upper, delta, strict=True))
     require(matches == [(int(a), int(b))] == [expected], "unexpected matches")
     # A simulated first difference. No assumptions about the unseen suffix of the capture.
-    model = truth.replace(original, observed, 1)
+    lines = truth.splitlines(keepends=True)
+    lines[case - 1] = lines[case - 1].replace(original, observed, 1)
+    model = "".join(lines)
     pos = next(i for i, (x, y) in enumerate(zip(truth, model)) if x != y)
     win = slice(pos - 44, pos + 56)
     report = (
-        f"ValueError: observations differ from the reference on row 1 at offset {pos}: "
+        f"ValueError: observations differ from the reference on row {case} at offset {pos}: "
         f"expected {truth[win]!r}, observed {model[win]!r}"
     )
     require(error == report[:prefix], "wrong mismatch window")
@@ -102,7 +131,7 @@ def check_order(first, error, delta, prefix=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--check", action="store_true", required=True, help="check both accept positions"
+        "--check", action="store_true", required=True, help="check the observed openings and the paired-turn model"
     )
     parser.parse_args()
     check_opening()

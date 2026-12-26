@@ -48,7 +48,7 @@ def debug(library):
     settings = dict(layout=layout, symbols=symbols, library=library.name)
     keys = {
         "input": ("GraphwarFunctionInput as ", "ILineEdit>::process"),
-        "editable": ("GraphwarFunctionInput as ", "FunctionInputHost>::set_editable"),
+        "editable": ("::line_edit::", "LineEdit>::set_editable"),
         "vector": ("GraphwarTurnManager>", "::get_current_turn_soldiers"),
         "getText": ("GraphwarFunctionManager>", "::get_function_text"),
         **{k: ("GraphwarGameClient>::get_module::<", f"::Graphwar{name}>")

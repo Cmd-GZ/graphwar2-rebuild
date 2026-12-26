@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 from unicorn import UC_HOOK_CODE
 from player_client_machine import PlayerRoom
+from setup_pair import WRITER
 
 from input_delivery_oracle import Delivery, registrations
 from linux_oracle import _require as check
@@ -236,7 +237,8 @@ class Player(PlayerRoom):
 
     def __init__(self, path):
         super().__init__(path, 17)
-        self.root = self.alloc(0x230)
+        self.root_bias = 0x1500 if any(s == WRITER for _, s in self.symbols) else 0
+        self.root = self.alloc(0x230 + self.root_bias)
         self.guard = self.alloc(80)
         self.backend = self.alloc(608 + 24) + 24
         self.editor = self.alloc(128)
@@ -244,7 +246,7 @@ class Player(PlayerRoom):
         self.wr(self.editor + 0x78, b"\2")
         # Embed the live client in a synthetic player backend. No frame
         # may access the original temporary client after this move.
-        self.wr(self.root + 0x168, Q(self.backend - 24))
+        self.wr(self.root + self.root_bias + 0x168, Q(self.backend - 24))
         self.wr(self.backend - 24, Q(19, 1, 0))
         self.wr(self.backend + 0x1E0, self.rd(self.client, 72))
         self.client = self.backend + 0x1E0
@@ -449,7 +451,7 @@ def icons(m):
         h = 0x47E020
     else:
         m.loader = m.alloc(0x2E0)
-        m.wr(m.root + 0x1A0, Q(m.loader))
+        m.wr(m.root + m.root_bias + 0x1A0, Q(m.loader))
         m.wr(m.loader, Q(8, 1, 0))
         for typ in ["texture_2d::re_export::Texture2D", "button::re_export::Button"]:
             for site in m.sites(

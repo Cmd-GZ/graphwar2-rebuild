@@ -171,6 +171,25 @@ def first_field(a, b):
     return []
 
 
+def allocation_diff(a, b):
+    """Use the returned counter, not the order of trace callbacks."""
+    def roles(order):
+        per_role = {}
+        for _, category, role in order:
+            per_role.setdefault(role, []).append(category)
+        return per_role
+
+    bad = [i for i, (x, y) in enumerate(zip(a, b)) if x != y]
+    bad.extend(range(min(len(a), len(b)), max(len(a), len(b))))
+    if not bad:
+        return None
+    index = bad[0]
+    window = slice(max(0, index - 3), index + 5)
+    return dict(index=index, different=len(bad), last=bad[-1],
+                same_categories_by_role=roles(a) == roles(b),
+                original=a[window], rebuilt=b[window])
+
+
 def diagnostic_streams(result, room):
     trace = result["trace"]
     requests = [p for p in messages(trace, room, outgoing=False) if p[0].startswith("Function")]
@@ -184,10 +203,42 @@ def diagnostic_streams(result, room):
                       "notifications": (relative(events, active), sent)}
 
 
-def diagnose(original, rebuilt, room):
+def stamp(frame):
+    return {k: frame.get(k) for k in ("role", "seq", "tid", "phase", "last_tick", "t_ms")}
+
+
+def after_confirmation(result, room, streams):
+    """Retain callback observations only. Each process has its own sequence and clocks."""
+    ack = next((tx["seq"] for k, _, tx, _ in streams["commands"][1] if k == "FunctionsCalculated"), None)
+    if ack is None:
+        return {}
+    window = {"workers": [dict(kind=e["kind"], **stamp(e)) for e in result["trace"]["lifecycle"]
+                          if e["kind"] in ("search_enter", "search_input", "search_leave")
+                          and e["phase"].startswith(f"m{room}_") and e["seq"] > ack]}
+    for name, (_, pairs) in streams.items():
+        window[name] = []
+        for index, (tag, v, tx, rx) in enumerate(pairs):
+            if tx["seq"] <= ack or tag not in ("TurnInfo", "FunctionUpdateRequest", "FunctionFireRequest",
+                                               "FunctionInfo", "FunctionFire"):
+                continue
+            ids = {k: v[k] for k in ("player_id", "soldier_id", "owner_id") if k in v}
+            if "function" in v:
+                ids["empty"] = v["function"] == ""
+            window[name].append(dict(index=index, tag=tag, **ids, tx=stamp(tx), rx=stamp(rx)))
+    return window
+
+
+def diagnose(original, rebuilt, room, reference=None):
     inputs_a, a = diagnostic_streams(original, room)
     inputs_b, b = diagnostic_streams(rebuilt, room)
     diff = dict(room=room, same_driver_pins_and_draws=digest(inputs_a) == digest(inputs_b))
+    if reference is not None:
+        diff["digests"] = {
+            name: dict(reference=reference[key], original=digest(a[name][0]), rebuilt=digest(b[name][0]))
+            for name, key in (("commands", "commands"), ("notifications", "sha256"))
+        }
+    diff["after_confirmation"] = dict(original=after_confirmation(original, room, a),
+                                      rebuilt=after_confirmation(rebuilt, room, b))
 
     def by_player(commands):
         groups = {}
@@ -196,9 +247,9 @@ def diagnose(original, rebuilt, room):
         return groups
 
     def context(events, pairs, index):
-        def stamp(frame):
-            return {k: frame.get(k) for k in ("role", "seq", "tid", "phase", "last_tick", "t_ms")}
-        return [dict(event=events[i], tx=stamp(pairs[i][2]), rx=stamp(pairs[i][3]))
+        def safe(event):
+            return [event[0], {}] if event[0] in ("ChatMessage", "ChatMessageRequest") else event
+        return [dict(event=safe(events[i]), tx=stamp(pairs[i][2]), rx=stamp(pairs[i][3]))
                 for i in range(index, min(index + 3, len(events)))]
 
     for name, (left, lp) in a.items():
@@ -230,6 +281,14 @@ def main():
         ap.error("--explain-order requires --check")
     if args.write and args.wire_only:
         ap.error("use a debug build to verify allocation order before writing")
+    history = {}
+    allocation_history = {}
+    if args.check:
+        for line in OUT.read_text().splitlines():
+            record = json.loads(line)
+            allocation_history[record["case"]] = record["allocations"]
+            for room in record["rooms"]:
+                history[record["case"], room["room"]] = room
     rows = []
     print("Tick observations per room: start S/C, human fire C/S, confirmation C/S, execute S, active")
     with pair(args.client, snapshot_client=True) as (stage, _, client):
@@ -241,21 +300,29 @@ def main():
                 print(case, target, clocks, flush=True)
                 if target == "original":
                     original = result
-                    if args.explain_order and case == 2:
-                        from room_order_cases import check_turn
-                        _, streams = diagnostic_streams(original, 1)
-                        check_turn(streams["commands"][0], streams["notifications"][0])
                     rows.append(row)
                 else:
                     expected = dict(rows[-1])
                     if wire:
                         del expected["allocations"]
-                    if row != expected:
-                        for left, right in zip(expected["rooms"], row["rooms"]):
-                            if left != right:
-                                detail = diagnose(original, result, left["room"])
-                                print(json.dumps(dict(case=case, **detail)), flush=True)
+                    for left, right in zip(expected["rooms"], row["rooms"]):
+                        reference = history.get((case, left["room"]))
+                        if left != right or (reference is not None and left != reference):
+                            detail = diagnose(original, result, left["room"], reference)
+                            print(json.dumps(dict(case=case, **detail)), flush=True)
+                    baseline = allocation_history.get(case)
+                    observed = rows[-1]["allocations"]
+                    if ((not wire and observed != row["allocations"]) or
+                            (baseline is not None and observed != baseline)):
+                        detail = None if wire else allocation_diff(
+                            original["analysis"]["allocation_order"], result["analysis"]["allocation_order"])
+                        print(json.dumps(dict(case=case, allocations=detail, historical=baseline,
+                                              original=observed, rebuilt=row.get("allocations"))), flush=True)
                     require(row == expected, f"case {case}: original {expected}, rebuilt {row}")
+                    if args.explain_order and case == 2:
+                        from room_order_cases import check_turn
+                        _, streams = diagnostic_streams(original, 1)
+                        check_turn(streams["commands"][0], streams["notifications"][0])
     encoded = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
     if args.write:
         OUT.write_text(encoded)

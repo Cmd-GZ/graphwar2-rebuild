@@ -129,6 +129,9 @@ func start():
 	]
 	# A PlayerInfo received before NewConnection must be repeated to become local.
 	setup.insert(0 if probe == "late" else 7, player)
+	if probe == "long":
+		setup.append({"NameInfo":{"entity_id":73,"name":"Bravo"}})
+		setup.append({"NameInfo":{"entity_id":70,"name":"Alpha"}})
 	send(setup)
 	await pause_for(160)
 	if cache_test:
@@ -146,7 +149,7 @@ func start():
 	]
 	if probe != "offset":
 		turn.insert(2, {"TeamInfo": {"entity_id":71,"team":"Team1"}})
-	if probe == "edit":
+	if probe in ["edit", "long"]:
 		turn.append({"TurnInfo": {"player_id":73,"soldier_id":74}})
 	else:
 		var expr := "x" if probe == "offset" else "6"
@@ -160,6 +163,8 @@ func start():
 			await run_probe()
 		"edit":
 			await edit_after_submit()
+		"long":
+			await long_input()
 		"popup":
 			await check_exit_popup()
 		"late":
@@ -177,6 +182,37 @@ func start():
 	net.stop()
 	print("DONE ", probe)
 	quit(0)
+
+func long_input():
+	var view = play.find_child("ViewFunctionsLabel", true, false)
+	var offset = play.find_child("OffsetLabel", true, false)
+	button("toggle_view_functions").emit_signal("pressed")
+	await pause_for(130)
+	packets.clear()
+	for entry in JSON.parse_string(OS.get_environment("GW2_LONG_CASES")):
+		var text: String = entry[1]
+		var echo := {"FunctionInfo":{"owner_id":71, "function":text, "corrected_function":null}}
+		if JSON.stringify(echo).to_utf8_buffer().size() > 4096:
+			return stop_test("unexpected fixture size")
+		edit.text = ""
+		edit.insert_text_at_caret(text)
+		if edit.text != text:
+			return stop_test("unexpected editor text")
+		edit.emit_signal("text_changed", edit.text)
+		await pause_for(90)
+		var changed := packets.duplicate()
+		packets.clear()
+		edit.emit_signal("text_submitted", edit.text)
+		await pause_for(90)
+		var submitted := packets.duplicate()
+		packets.clear()
+		# Echo the raw function only. This room never starts a calculation.
+		send([echo])
+		await pause_for(90)
+		print("OBS ", JSON.stringify([entry[0], edit.max_length, edit.text, edit.caret_column,
+			edit.get_theme_font_size("font_size"), offset.text, changed, submitted, view.get_parsed_text()]))
+		if not packets.is_empty():
+			return stop_test("unexpected request after echo")
 
 func check_exit_popup():
 	var confirm = scene.find_child("ConfirmPlayExitPopUp", true, false)

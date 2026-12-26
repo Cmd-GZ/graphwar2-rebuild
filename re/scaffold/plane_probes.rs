@@ -101,14 +101,14 @@ impl GraphwarPlane {
             .iter()
             .map(|p| (f64::from(p.x), f64::from(p.y)))
             .collect();
-        let created = i64::from(self.function_drawer.line(id).is_none());
-        let count = self
-            .function_drawer
-            .update_function(id, &pts, pts.len(), color as u32) as i64;
+        let before = self.function_drawer.written(id);
+        self.function_drawer
+            .update_function(id, &pts, pts.len(), color as u32);
+        let count = self.function_drawer.appended_since(id, before) as i64;
         PLANE_PROBES.with(|map| {
             let mut map = map.borrow_mut();
             let probes = map.entry(key).or_default();
-            probes.created += created;
+            probes.created += i64::from(before.is_none());
             probes.appended += count;
         });
         count
@@ -133,9 +133,10 @@ impl GraphwarPlane {
 
     #[func]
     fn update_function_fade(&mut self, player_id: i64, alpha: f64) -> f64 {
-        let result = u32::try_from(player_id)
-            .ok()
-            .and_then(|id| self.function_drawer.update_function_fade(id, alpha));
+        let result = u32::try_from(player_id).ok().and_then(|id| {
+            self.function_drawer.update_function_fade(id, alpha);
+            self.function_drawer.alpha(id).map(f64::from)
+        });
         let key = self.diag_key();
         PLANE_PROBES.with(|map| {
             let mut map = map.borrow_mut();
@@ -148,7 +149,8 @@ impl GraphwarPlane {
 
     #[func]
     fn update_transform(&mut self, x: f32, y: f32, scale: f32, flip: bool) -> i64 {
-        let count = self.function_drawer.update_transform(x, y, scale, flip);
+        self.function_drawer.update_transform(x, y, scale, flip);
+        let count = self.line_count();
         let key = self.diag_key();
         PLANE_PROBES.with(|map| {
             map.borrow_mut().entry(key).or_default().transformed += count;

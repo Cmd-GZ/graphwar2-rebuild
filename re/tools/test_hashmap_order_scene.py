@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import hashmap_order_runner as runner
+import hashmap_order_scene as scene
 from hashmap_order_static import resolve_rebuilt_rs_sites
 
 from hashmap_order_analysis import checked_thread, expand_canonical, release_site_ordinals
@@ -121,6 +124,200 @@ def sample_truth_row(name: str, *, polling: bool = False) -> dict:
 
 
 class HashMapOrderTests(unittest.TestCase):
+    def test_mixed_selection_limits_p1_hooks_and_propagates_skip_failure(self):
+        specs = resolve_selected_scenarios("p1_mid,p4_same_room_skip")
+        stage = Path("unused")
+        with (
+            patch.object(scene, "pair", return_value=nullcontext((stage, None, [stage]))),
+            patch.object(scene, "worker_entry", return_value=1),
+            patch.object(scene, "run_traced", side_effect=[{}, {}, {}, ValueError("skip failed")]) as run,
+            patch.object(scene, "summarize_pair", return_value=sample_truth_row("p1_mid")),
+            patch("builtins.print"),
+            self.assertRaisesRegex(ValueError, "skip failed"),
+        ):
+            scene.execute_scenarios(specs, stage, strict_main=False, p1_tail=True)
+        self.assertEqual([(c.args[0], c.kwargs["p1_tail"]) for c in run.call_args_list],
+                         [("original", True), ("rebuilt", True), ("original", False), ("rebuilt", False)])
+
+    def _fake_skip(self, emit, *, flush_error=None):
+        # Feed only synthetic callbacks. No Frida device, process or game files.
+        dev = Mock()
+        dev.spawn.return_value = 27
+        session = dev.attach.return_value
+        script = session.create_script.return_value
+        callbacks = {}
+        for obj in (dev, session, script):
+            obj.on.side_effect = callbacks.__setitem__
+        script.exports_sync.flush.return_value = {"partial": True}
+        script.exports_sync.flush.side_effect = flush_error
+        dev.resume.side_effect = lambda pid: emit(callbacks)
+        dev.kill.side_effect = lambda pid: callbacks["detached"]("process-terminated", None)
+        hooks = dict(server_thread=1, event_sub_enter=2)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(runner.frida, "get_local_device", return_value=dev),
+            patch.multiple(
+                runner, ensure_loopback_only=Mock(), make_isolated_env=Mock(return_value={}),
+                extract_orig_k0_sites=Mock(return_value=([], [])),
+                resolve_rebuilt_rs_sites=Mock(return_value=([1], [], [], 2)),
+                resolve_rebuilt_force_update_cb=Mock(return_value=3),
+                resolve_rebuilt_backend_subs=Mock(return_value=[]),
+                stage_target=Mock(return_value=([], {}, dict(hooks=hooks, lib_name="test"))),
+                annotate_and_verify=Mock(return_value="verified"),
+            ),
+        ):
+            return runner.run_traced("rebuilt", {"scenario": "same_room_skip"}, Path(tmp), Path(tmp),
+                                     timeout_s=0)
+
+    def test_skip_failure_retains_last_complete_local_marker_only(self):
+        def emit(cb):
+            out = cb["output"]
+            out(27, 1, b"PHASE_MARK m2_after_skip\nPHASE_M")
+            out(27, 2, b"stderr\n")
+            out(27, 1, b"ARK m3_skip_vote_sent\r\n")
+            out(27, 1, b"PHASE_MARK m4_after_skip\nPHASE_MARK /home/PRIVATE\n")
+            out(27, 1, b"X" * 600 + b"\nPHASE_MARK m3_after_skip")
+            out(27, 2, b"\nPHASE_MARK scenario_done\nPHASE_MARK PRIVATE\nwith signal 11\n/home/PRIVATE\n")
+            out(28, 1, b"PRIVATE\nPHASE_MARK final_exited_to_lobby\n")
+            out(27, 3, b"PRIVATE")
+            cb["detached"]("process-terminated", "PRIVATE crash report")
+
+        with self.assertRaises(ValueError) as ctx:
+            self._fake_skip(emit)
+        message = str(ctx.exception)
+        for expected in ("rebuilt run failed: done=False", "scenario=p4_same_room_skip",
+                         "last_stdout_mark=m3_skip_vote_sent", "final_trace=False trace_present=False",
+                         "timed_out=False kill_requested=False", "detached=process-terminated",
+                         "crash_reported=True returncode=unknown", "with signal 11"):
+            self.assertIn(expected, message)
+        self.assertNotIn("PRIVATE", message)
+        self.assertLessEqual(len(message.partition(" stdout=")[2]), 400)
+
+    def test_skip_final_trace_and_timeout_still_fail_closed(self):
+        def finish(done, trace, error=False):
+            def emit(cb):
+                if error:
+                    cb["message"]({"type": "error", "description": "bad hook /home/PRIVATE"}, None)
+                payload = dict(kind="final_trace", done=done, trace=trace)
+                cb["message"]({"type": "send", "payload": payload}, None)
+                cb["detached"]("process-terminated", None)
+            return emit
+
+        self.assertEqual(self._fake_skip(finish(True, {})), "verified")
+        for emit, expected in (
+            (finish(False, {}), "final_trace=True trace_present=True"),
+            (finish(True, None), "final_trace=True trace_present=False"),
+            (finish(True, {}, error=True), "bad hook <path>"),
+            (lambda cb: None, "final_trace=False trace_present=True timed_out=True kill_requested=True"),
+        ):
+            with self.subTest(expected=expected), self.assertRaises(ValueError) as ctx:
+                self._fake_skip(emit)
+            self.assertIn(expected, str(ctx.exception))
+            self.assertNotIn("PRIVATE", str(ctx.exception))
+        with self.assertRaisesRegex(RuntimeError, "flush failed"):
+            self._fake_skip(lambda cb: None, flush_error=RuntimeError("flush failed"))
+
+    def test_p1_tail_is_complete_redacted_and_still_strict(self):
+        role = "server#1@913245"
+        def ledger(events):
+            return {"ledgers": {role: {"events": events}}, "wire_frames": [{"raw": "PRIVATE"}]}
+
+        left = orig_rx_triple(0, phase="m1_start_pressed", polling_rx=False)
+        right = reb_rx_triple(0, phase="m1_start_pressed", polling_rx=False)
+        left.append(orig_ev(3, "0x3c48e1", "shot", phase="m1_before_exit"))
+        right.append(reb_ev(3, "HashSet<u32> @ GraphwarShotCalculator::calculate_function"))
+        expected = checked_thread("p1_mid", role, ledger(left), ledger(right))
+        right[-1]["scope"] = None
+        self.assertEqual(expected, checked_thread("p1_mid", role, ledger(left), ledger(right)))
+
+        # Five extra triples put the final shot outside the default window.
+        shot = left.pop()
+        for start in range(3, 18, 3):
+            triple = orig_rx_triple(start, phase="m1_play_active", polling_rx=True)
+            for event in triple:
+                event["scope"] = dict(kind="parse", call=start // 3, entry=0x4ed670, rva=0x401234)
+            left.extend(triple)
+        left.append(dict(shot, ordinal=18, scope=dict(kind="shot", call=6, entry=0x3c2bc0, rva=0)))
+        with self.assertRaisesRegex(ValueError, "first diff=3"):
+            checked_thread("p1_mid", role, ledger(left), ledger(right))
+        right.append(reb_ev(4, "PRIVATE unknown", phase="PRIVATE", ev="PRIVATE"))
+        right.append(dict(reb_ev(5, "PRIVATE unknown"), site="0x7fffffff1234"))
+        with self.assertRaises(ValueError) as exc:
+            checked_thread("p1_mid", role, ledger(left), ledger(right))
+        msg = str(exc.exception)
+        self.assertIn("server#1 first diff=3", msg)
+        self.assertIn("strict_prefix=neither", msg)
+        self.assertIn("0 regex::GroupInfo phase=m1_start_pressed site=0x783dc6 scope=unrecorded", msg)
+        self.assertIn("  1 regex::DfaCache", msg)
+        self.assertIn("17 regex::DfaCache phase=m1_play_active site=0x778605 scope=parse#5 entry=0x4ed670 ret=0x401234", msg)
+        self.assertIn("18 ShotCalculator::seen phase=m1_before_exit site=0x3c48e1 scope=shot#6 entry=0x3c2bc0 ret=-", msg)
+        self.assertIn("rebuilt count=6", msg)
+        self.assertIn("site=0x1000 scope=no_match", msg)
+        self.assertEqual(msg.count(" scope=parse#"), 15)
+        for value in ("PRIVATE", "913245", "0x7fffffff1234"):
+            self.assertNotIn(value, msg)
+
+    def test_p1_tail_prefixes_and_split_phases(self):
+        role = "server#1"
+
+        def ledger(events):
+            return {"ledgers": {role: {"events": events}}}
+
+        left = orig_rx_triple(0, phase="m1_start_pressed", polling_rx=True)
+        right = reb_rx_triple(0, phase="m1_start_pressed", polling_rx=True)
+        # Phase cuts are evidence, never an excuse to drop a partial triple.
+        left[1]["phase"] = "m1_play_active"
+        right[2]["phase"] = "m1_before_exit"
+        self.assertEqual(checked_thread("p1_mid", role, ledger(left), ledger(right))["count"], 3)
+        for short in ("original", "rebuilt"):
+            for n in (0, 1, 2):
+                with self.subTest(short=short, n=n), self.assertRaises(ValueError) as ctx:
+                    checked_thread("p1_mid", role, ledger(left[:n] if short == "original" else left),
+                                   ledger(right[:n] if short == "rebuilt" else right))
+                msg = str(ctx.exception)
+                self.assertIn(f"first diff={n} strict_prefix={short}", msg)
+                self.assertIn(f"{short} count={n}", msg)
+                self.assertIn(f"  end={n}", msg)
+                self.assertIn("  end=3", msg)
+                if short == "rebuilt":
+                    self.assertIn("[0,1) phase=m1_start_pressed", msg)
+                    self.assertIn("[1,2) phase=m1_play_active", msg)
+                    self.assertIn("[2,3) phase=m1_start_pressed", msg)
+                else:
+                    self.assertIn("[2,3) phase=m1_before_exit", msg)
+
+        # A saved suffix has a non-zero source ordinal but a zero-based diff index.
+        with self.assertRaises(ValueError) as ctx:
+            checked_thread("p1_mid", role, ledger(left[1:]), ledger(right[1:2]))
+        self.assertIn("first diff=1 strict_prefix=rebuilt", str(ctx.exception))
+        self.assertIn("2 regex::DfaCache phase=m1_start_pressed site=0x778605", str(ctx.exception))
+
+    def test_p1_scope_annotation_distinguishes_unrecorded_from_no_match(self):
+        role = "server#1"
+        sample = dict(kind="parse", entry=0x4ed670, call=1, rva=0x401234)
+        events = [dict(seq=n, tid=2, role=role, phase="m1_start_pressed", k0=str(n),
+                       delta=1, site=0x783dc6, fn=0x783d10) for n in range(3)]
+        events[1]["scope"] = None
+        events[2]["scope"] = sample
+        trace = dict(map_inits=events, wire_frames=[], lifecycle=[],
+                     entropy=[dict(tid=2, kind="hash16", k0="0", pinned=True)])
+        data = annotate_and_verify("original", trace, [], [])
+        self.assertFalse(data["conservation_gaps"])
+        rows = data["ledgers"][role]["events"]
+        self.assertNotIn("scope", rows[0])
+        self.assertIsNone(rows[1]["scope"])
+        self.assertEqual(rows[2]["scope"], sample)
+
+    def test_p1_tail_probe_is_opt_in_and_read_only(self):
+        with patch("hashmap_order_scene.execute_scenarios") as run, patch("hashmap_order_scene.static_check"):
+            for args in (["--write"], ["--static-check"], ["--only", "p2_team_swap"]):
+                with self.assertRaises(SystemExit), patch("sys.stderr"):
+                    scene_main(["--p1-tail", *args])
+            run.assert_not_called()
+            for flag in ([], ["--p1-tail"]):
+                scene_main(["--only", "p1_mid", *flag])
+                self.assertEqual(run.call_args.kwargs["p1_tail"], bool(flag))
+
     def test_replay_cleanup_uses_first_owner_past_allocator_noise(self):
         frames = [
             "<std::collections::hash::set::HashSet<u16>>::new",

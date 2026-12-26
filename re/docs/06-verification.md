@@ -4962,7 +4962,7 @@ P=.reference/venv/bin/python
 
 〔观测〕修复后两个构建均符合三组观测。376 份棋盘均为只读、显示播放图标。首次独立采样中，两种复原构建与原版分别有 38、44 份输入文本不同。逐份检查发现全部属于多候选。`1782642582`、`1782642880` 分别用原版与开发版各重开 12 次，各端都能看到 2、3 种文本，单候选对照 `1782640836` 均只有 1 种。
 
-〔观测〕Linux 原版 `GraphwarFunctionInput::process` 在 `0x4fd7ff → 0x463460` 取本回合士兵，查到主人时在 `0x4fd974 / 0x4fd97c` 覆写当前选择。旁观回放没有本地真人优先命中，遍历次序会影响最后的选择。〔推断〕候选按第一检查点和同刻开始处理的连续文件前缀计算，按 `TurnModeInfo` 区分顺序和同时行动，按 `TurnInfo`、`SoldierInfo`、`EntityRemoved` 筛选，使用 `FunctionInfo.function` 原文。297 份只有一种可显示文本，其余 79 份各有 2、3、4、5、8 种（分别为 60、11、3、1、4 份）。各端单独检查文本 SHA-256 属于该集合，其余字段逐项比较。〔未知〕不能由集合相同推得两次进程选择同一士兵、各候选等概率或整局重放相同。
+〔观测〕Linux 原版 `GraphwarFunctionInput::process` 在 `0x4fd7ff → 0x463460` 取本回合士兵，查到主人时在 `0x4fd96b / 0x4fd97c` 写入控件的有效位和士兵编号。中间的 `0x4fd974` 写栈上临时值。旁观回放没有本地真人优先命中，遍历次序会影响最后的选择。〔推断〕候选按第一检查点和同刻开始处理的连续文件前缀计算，按 `TurnModeInfo` 区分顺序和同时行动，按 `TurnInfo`、`SoldierInfo`、`EntityRemoved` 筛选，使用 `FunctionInfo.function` 原文。297 份只有一种可显示文本，其余 79 份各有 2、3、4、5、8 种（分别为 60、11、3、1、4 份）。各端单独检查文本 SHA-256 属于该集合，其余字段逐项比较。〔未知〕不能由集合相同推得两次进程选择同一士兵、各候选等概率或整局重放相同。
 
 **复跑**（只有回环的环境，`--case` 可重复传入以缩小范围）
 
@@ -9722,4 +9722,92 @@ done
 .reference/venv/bin/python -B re/tools/end_turn_scans.py --check --player "$PLAYER"
 .reference/venv/bin/python -B re/tools/simultaneous_crater.py --check --player "$PLAYER"
 .reference/venv/bin/python -B re/tools/simultaneous_crater.py --check --player "$PLAYER" --same-coordinate
+```
+
+## 338. 输入框在换人和回拨时读了什么
+
+〔观测〕Linux 2.0.60 的 `ILineEdit::process` 在 `0x4fd4a0`。`0x4fd7cb..0x4fd7ef` 检查等待状态与回合号是否变化，`0x4fd7f3` 清候选，`0x4fd7ff` 取行动集合。活动士兵的判别位和值分别写在 `0x4fd96b` 和 `0x4fd97c`，`0x4fd974` 写的是临时栈槽。旁观路径在 `0x4fdb9c` 查式子。本地持有者先在 `0x4fdc06/16` 记回合，再在 `0x4fdc25` 查式子。
+
+〔观测〕本地先禁用再启用编辑（`0x4fe112/0x4fe14c`），`0x4fe183` 请求焦点，`0x4fe1d2` 延迟刷新。旁观路径禁用编辑、移光标、延迟刷新并请求重绘（`0x4fde93..0x4fdf29`）。真实输入控件直接执行这两条路径，离线宿主和步骤模型留在研究区。视频库的根节点在后台和加载器字段前多 `0x1500` 字节，探针根据视频写入器符号布置两个字段。
+
+〔观测〕`input_turn_transitions.py` 用真实客户端分发事件，复用同一输入框，包含回放前进与后退（`0x3d68b0/0x3d6bb0`）。普通、视频两份玩家库各与原版比较 73 帧，每侧 1,140 个观察点。另有两次候选顺序受随机输入影响的试验和各自的复位帧，单独判据检查，不计入逐帧配对。引擎调用在边界记录，不能证明窗口最终取得键盘焦点。
+
+〔观测〕在 Linux Godot 4.7.2 运行 `function_turn_scene.py --check --multiple --trace-debug`，原版与开发库各记录 6,062 次调用，覆盖 9 个构造场景和 81 份冻结回放。用未剥符号的开发库才能在两边追踪实际调用。普通玩家库不传 `--trace-debug`，只比较可见字段与原版的调用约束。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/input_turn_transitions.py --check --player "$PLAYER"
+"$P" re/tools/input_signal_lifetime.py --check --player "$PLAYER"
+"$P" re/tools/function_turn_scene.py --check --multiple --trace-debug --client "$DEBUG_CLIENT"
+```
+
+## 339. 死键与输入事件的所有权
+
+〔观测〕Linux `gui_input` 在 `0x4fedde` 克隆传入事件，`0x41d283` 经 `0x9bb2f8` 调 `init_ref`，随后在 `0x4fedeb` 转型。非键盘、死键和其他键盘路径分别在 `0x4fee27/0x4feff7/0x4ff2a3` 归还引用。按键标签 94、Unicode 为零、按下且非重复时，`0x4fef7a..0x4fef89` 直接传长 1 的只读 `^` 给 `0x4f4320`。`²` 则产生拥有存储的 `^2`。现在保留原事件到分派结束，用借用文本传递单独的幂符号。
+
+〔观测〕`input_ime_pair.py` 跑原版指令、普通与视频玩家库。471 条夹具和额外 23 条覆盖 426 次忽略、54 次转换、12 次非键盘和 2 次死键。核对引用、分配、插入文本和接受事件的先后。`40b11d62` 两份旧库用 `--previous` 验证旧路径。`keypad_dispatch.py` 另核对屏幕按键的接收者和字符串。这里注入的是事件，操作系统输入法如何生成事件仍属未知。
+
+```bash
+"$P" re/tools/input_ime_pair.py --check --player "$PLAYER"
+"$P" re/tools/input_ime_pair.py --check --previous --player "$OLD"
+"$P" re/tools/keypad_dispatch.py --check --player "$PLAYER"
+```
+
+## 340. 长公式的光标、广播和历史
+
+〔逐位〕Linux Godot 4.7.2 的固定房按脚本插入文本并触发编辑、提交信号。32 组中每组先发更新，提交再发更新和发射，两端 96 条请求逐字节相同。含 216 个表情的 867 字节文本末列是 219，含 220 组汉字及组合符号的 1,103 字节文本末列是 443。最长样本为 4,024 字节。固定房不计算弹道。
+
+〔观测〕两端另各自创建有两名玩家的本机房，逐条检查 35 条等待期记录、历史文本和服务端事件。两条 4,023 字节的文本在该局三位数士兵号与其余字段下各得到 4,096 字节的 `FunctionInfo`。换短式后再准备，在另一人发射前把原文改到 2,007 字节。双方提交后按本局实际偏移分别核对原式、修正式和历史。偏移长度和显示顺序可随局面变化。最长的两个等待样本没有提交计算，不能从这些报文推出通用字符上限或长式结算一定成功。
+
+在仅有回环接口的隔离环境中使用已导入、已部署的项目副本复跑。
+
+```bash
+"$P" re/tools/input_room_live.py --check --client "$CLIENT"
+"$P" re/tools/input_room_long.py --check --client "$CLIENT"
+```
+
+## 341. 曲线点列和激活时间的两次查表
+
+〔观测〕Linux `GraphwarPlane::draw` 先在 `0x4b6339` 取含淡出的活动 ID，再按 ID 加锁。缺点列、缺键或空表走 `0x4b6686` 解锁并继续。取到点列后才读激活时间。第二次查找失败或字段为空时，`0x4b677e/0x4b679a → 0x4b6ba3` 通向 `Option::unwrap`，位置记录为 `src/graphwar_plane.rs:110:95`。旧实现同时查询两个字段，任一缺失都跳过。
+
+〔观测〕`curve_lookup_order.py` 在收集前和再次持锁后分别注入六种状态，核对原版及普通、视频玩家库的活动 ID、查表次数及停止位置。`40b11d62` 的两份旧库各有四项差异，均位于收集后。普通输入在最初收集时已筛掉不完整项。实验停在错误入口前，未运行异常展开。〔未知〕正常帧间是否能产生这样的中途变化。
+
+〔观测〕四个原版构建的绘制调用者均未消费三项更新的返回数据。顺序为变换、追加点、写淡出色。Linux 写入累计长度后寄存器的值随路径而变，未增长时无归零保证。淡出把 `f64` 缩为 `f32`，未见构造可选值。〔推断〕三个真实方法采用单位返回值，诊断从实际表项、写入数量和颜色恢复观测。机器码不能唯一确定作者的 Rust 签名。
+
+| 原版 | 变换调用 | 追加调用 | 淡出调用 |
+|---|---|---|---|
+| Linux x86-64 | `0x4b6147 → 0x499050` | `0x4b69ec → 0x498c70` | `0x4b6a0e → 0x4992b0` |
+| macOS x86-64 | `0x150896 → 0x169500` | `0x15116b → 0x169130` | `0x15118c → 0x169750` |
+| macOS arm64 | `0x12d07c → 0x15efa4` | `0x12d750 → 0x15ec4c` | `0x12d76c → 0x15f1b4` |
+| Android arm64 | `0x4bc808 → 0x390e90` | `0x4bce80 → 0x390b40` | `0x4bce9c → 0x3910a0` |
+
+```bash
+"$P" re/tools/curve_lookup_order.py --check --previous "$OLD"
+"$P" re/tools/curve_lookup_order.py --check --player "$PLAYER"
+"$P" re/tools/function_draw_reveal.py --check --player "$PLAYER"
+```
+
+## 342. 区分接入取号、发射消息与探针中断
+
+〔观测〕在原版 Linux 2.0.60 和本轮输入框构建对照时，出现两次取号顺序摘要不同。原始摘要和保留下来的窗口见 `re/fixtures/room_order_cases.json`。两例仍用此前的严格真值复跑，各自通过。`--wire-only` 仅免去优化玩家库内部的取号观测，原版仍需与历史逐行相符。
+
+| 样本 | 直接记录 | 在既有两个重订阅窗口内复算 |
+|---|---|---|
+| `bot_opening_scene.py` 第 3 例 | 〔观测〕原版接入 217、449。第一房没有命中，下一士兵 451。同场通知相符，原版与历史首差在第 3 行偏移 2690 | 〔逐位〕按该例爆炸与移除记录替换首房效果类别，将接入 228 提前至 217，得到原版该次摘要 `a5d12d23…` 和报错窗口 |
+| `paired_turn_scene.py` 第 2 例 | 〔观测〕两端的规范化房间记录、移除顺序及末值 460 相同，原版取号摘要 `80d14b0d…`，开发库 `b4950702…` | 〔逐位〕以 `g4c_paired_1turn` 为基准，各 459 个条目，取 228、450 与 209、450 分别重现两份摘要。〔推断〕第一房接入跨过 19 次主线程重订阅可以解释该次差异，未留存该次接入号 |
+
+〔观测〕每个窗口允许接入发生在 19 次订阅之前、之间或之后。每例两房的 400 种组合中，每份记录只有一个匹配。此范围来自 `id_lifetime_analysis.py` 的接入与重订阅区间。不能由匹配唯一性排除其他调度和类别变化。`room_opening_scene.py` 对本地连接号归一化。房间记录相符也不能说明原始连接号相同。
+
+〔观测〕C-29 的清空输入和机器人提交涉及命令及通知，和本次仅取号不同分开跟踪。现在两份样本均采集完毕后再诊断与历史的差异。取号按原子返回编号排序，发生差异时报告首尾位置、类别窗口和各角色内部顺序。消息只输出必要的字段、空串标志和探针时间，不回显聊天正文。时间为进程内相对值，无法用来排列两个进程事件的因果。严格同场和历史检查保持不变。
+
+〔观测〕对 C-30 另跑 `--p1-tail`，记录第一房解析和发射相关调用。开发库与玩家库各一次，均匹配服务端 137、140 项和主线程业务 402 项。未重现此前差异。此前 `40b11d62` 开发库的一次运行在四个场景通过后，于下一场 `p4_same_room_skip` 的复原侧输出信号 11，缺少末尾轨迹。相同库重跑七场通过。〔未知〕首次中断的调用点和原因，见 C-31。后续失败时保留阶段、脱离原因和是否收到崩溃通知，Frida 脱离通知不能证明退出码。
+
+在隔离回环中用已部署的两份项目复跑实机场景。首条统计复算可离线独立执行。
+
+```bash
+"$P" re/tools/room_order_cases.py --check
+"$P" re/tools/paired_turn_scene.py --check --explain-order --client "$DEBUG_CLIENT"
+"$P" re/tools/bot_opening_scene.py --check --wire-only --client "$CLIENT"
+"$P" re/tools/hashmap_order_scene.py --only p1_mid --p1-tail --check --client "$DEBUG_CLIENT"
+"$P" re/tools/hashmap_order_scene.py --only p1_mid --p1-tail --strict-main --check --client "$CLIENT"
 ```

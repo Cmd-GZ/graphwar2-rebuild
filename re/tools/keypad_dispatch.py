@@ -473,7 +473,13 @@ class Dispatch:
         self.variant_ptr = None
         self.log("drop-variant")
 
+    def check_receiver(self, ptr):
+        eq((self.bound, self.base), (True, True))
+        eq(ptr, self.guard + 24)
+        eq(self.vm.rd(ptr, 16), q(self.line_handle, 2))
+
     def defer(self, u):
+        self.check_receiver(u.reg_read(SI))
         self.variant_ptr = u.reg_read(DI)
         eq((u.reg_read(R8), u.reg_read(R9)), (8, 0))
         self.log("defer", self.data(u.reg_read(DX), u.reg_read(CX)))
@@ -484,8 +490,10 @@ class Dispatch:
         return TOKEN_INSERT
 
     def entry_insert(self, u):
+        self.check_receiver(u.reg_read(DI))
         if self.api == "str":
             eq((u.reg_read(SI), u.reg_read(DX)), (self.expected, len(self.command)))
+            eq(self.data(u.reg_read(SI), u.reg_read(DX)), self.command)
         else:
             eq(self.vm.rq(u.reg_read(SI)), TOKEN_INSERT)
         self.record_insert()

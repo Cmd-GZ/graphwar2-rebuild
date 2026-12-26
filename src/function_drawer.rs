@@ -141,7 +141,7 @@ impl FunctionDrawer {
         points: &[(f64, f64)],
         new_len: usize,
         color: u32,
-    ) -> usize {
+    ) {
         let curve = self.lines.entry(id).or_insert_with(|| {
             let color = color_from_packed(i64::from(color));
             let mut line = Line2D::new_alloc();
@@ -155,10 +155,9 @@ impl FunctionDrawer {
             }
         });
         let Some(window) = append_window(curve.written, new_len) else {
-            return 0;
+            return;
         };
-        let slice = &points[window];
-        for &(x, y) in slice {
+        for &(x, y) in &points[window] {
             curve
                 .line
                 .add_point_ex(Vector2::new(x as f32, y as f32))
@@ -166,7 +165,6 @@ impl FunctionDrawer {
                 .done();
         }
         curve.written = new_len;
-        slice.len()
     }
 
     /// Queues the cached line for deletion, then removes it from the table.
@@ -178,7 +176,7 @@ impl FunctionDrawer {
     }
 
     /// Updates position, stroke width, scale, and joint mode on all active `Line2D` nodes.
-    pub(crate) fn update_transform(&mut self, x: f32, y: f32, scale: f32, flip: bool) -> i64 {
+    pub(crate) fn update_transform(&mut self, x: f32, y: f32, scale: f32, flip: bool) {
         let position = Vector2::new(x, y);
         let scale = Vector2::new(if flip { -scale } else { scale }, -scale);
         for curve in self.lines.values_mut() {
@@ -187,15 +185,15 @@ impl FunctionDrawer {
             curve.line.set_scale(scale);
             curve.line.set_joint_mode(LINE_JOINT_MODE);
         }
-        self.lines.len() as i64
     }
 
     /// Updates the curve's alpha channel so both the `Line2D` and comet-head circles share the faded color.
-    pub(crate) fn update_function_fade(&mut self, id: u32, alpha: f64) -> Option<f64> {
-        let curve = self.lines.get_mut(&id)?;
+    pub(crate) fn update_function_fade(&mut self, id: u32, alpha: f64) {
+        let Some(curve) = self.lines.get_mut(&id) else {
+            return;
+        };
         curve.color.a = alpha as f32;
         curve.line.set_default_color(curve.color);
-        Some(f64::from(curve.color.a))
     }
 
     /// Draws comet-head circles on `plane` using `plane`'s active `CanvasItem` transform.
