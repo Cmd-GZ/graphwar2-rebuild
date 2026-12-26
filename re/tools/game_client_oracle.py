@@ -13,7 +13,7 @@ from unicorn.x86_const import (
     UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI, UC_X86_REG_RDX as DX,
     UC_X86_REG_R8 as R8, UC_X86_REG_RSP as SP, UC_X86_REG_R14 as R14,
 )
-from linux_oracle import LinuxOracle, ROOT, emu, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, _require, emu, fixture_mode, jsonl
 from module_container_oracle import targets
 
 HIGH = 1 << 63
@@ -91,7 +91,7 @@ class ModuleLayout:
             assert c == self.modules + ALLOCATION and self.rq(rc) == 1
             assert (self.rq(rc + 8), self.rq(rc + 16)) == (2 + len(subs), 0)
             if get:
-                assert self.invoke(get, c) == rc and self.rq(rc) == 2
+                _require(self.invoke(get, c) == rc and self.rq(rc) == 2, 'lookup reference')
                 self.wq(rc, 1)  # drop the returned clone
             pointers = [self.rq(rc + ALLOCATION + i) for i in range(0, size, 8)]
             assert pointers.count(rc) == pointers.count(self.queue) == 1
@@ -176,7 +176,7 @@ class Client(ClientRuntime, ModuleLayout):
             self.wr(event, struct.pack('<Q' + 'I' * len(args), HIGH + tag, *args))
             self.invoke(0x3d3530, self.queue + ALLOCATION, event)
             self.invoke(0x3d3630, self.handler)
-            assert self.actions.pop(0) == [tag, *args]
+            _require(self.actions.pop(0) == [tag, *args], 'first queued event')
         assert self.rq(self.queue + 48) == self.rq(self.queue + 72) == 0
         assert self.rq(self.modules + 16) == self.rq(self.tick - 8) == 0
         assert self.rq(self.tick - 24) == 1
@@ -286,7 +286,7 @@ def requests():
     # writes a single ConnectionRemoved, then closes its stream.
     closed = []
     close = c.rq(0x9ba980)
-    assert c.imports.pop(close) == 'close'
+    _require(c.imports.pop(close) == 'close', 'socket close import')
 
     def close_stream(uc):
         closed.append(uc.reg_read(DI))

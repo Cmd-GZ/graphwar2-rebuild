@@ -5,28 +5,15 @@ function. The player's own table lookups, scoring contacts and sampling run
 unaltered. Provide guest memory, TLS, fixed entropy and the host floor/ceil ABI.
 """
 
-import ctypes
-import hashlib
-from itertools import product
 import struct
-import subprocess
+from itertools import product
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
-from unicorn.x86_const import (
-    UC_X86_REG_RSI as SI,
-    UC_X86_REG_RDI as DI,
-    UC_X86_REG_RDX as DX,
-    UC_X86_REG_RCX as CX,
-    UC_X86_REG_RIP as IP,
-    UC_X86_REG_RSP as SP,
-    UC_X86_REG_XMM0 as XMM0,
-)
+from unicorn.x86_const import UC_X86_REG_XMM0 as XMM0
 from evolutionator_oracle import ScoringCases, Evolutionator, ZERO
-from eval_oracle import linux_math_symbol
 from linux_oracle import LinuxOracle, _require
-from owner_drop_oracle import player_image
+from player_machine import Machine
 from scoring_inputs import HIGH
-from v2_task_d12_calls import MiniEmu
 
 
 def observe_locks(m, arcs, sample):
@@ -53,14 +40,9 @@ def observe_locks(m, arcs, sample):
     return trace, hooks
 
 
-class Solver(ScoringCases, MiniEmu):
-    HEAP_SIZE = 0x1000000
-    FILL = 0xAA
-
+class Solver(ScoringCases, Machine):
     def __init__(self, path):
-        image, symbols = player_image(path)
-        MiniEmu.__init__(self, image)
-        print("Linux player", hashlib.sha256(image.data).hexdigest())
+        super().__init__(path)
         self.hash_source = Evolutionator()
         self.hash_key = self.hash_source.hash_key
         ctrl = self.alloc(32)
@@ -69,15 +51,7 @@ class Solver(ScoringCases, MiniEmu):
         self.ret = self.alloc(24)
         self.obj = self.alloc(96)
 
-        def sites(name):
-            pcs = sorted({pc for pc, n in symbols if n == name})
-            _require(pcs, ("missing symbol", name))
-            return pcs
-
-        def one(name):
-            [pc] = sites(name)
-            return pc
-
+        one, sites = self.one, self.sites
         base = "gw2_rebuild::graphwar_shot_calculator::"
         calc = f"<{base}GraphwarShotCalculator>"
         self.solve = one(calc + "::calculate_shot_results")
@@ -89,94 +63,7 @@ class Solver(ScoringCases, MiniEmu):
         self.drop_state = one(
             "core::ptr::drop_glue::<(u32, gw2_rebuild::graphwar_function_manager::FunctionState)>"
         )
-        self.blocks = {}
-        self.frees = []
         self.iteration = 0
-
-        def new(n, align):
-            ptr = self.alloc(n, max(16, align))
-            self.blocks[ptr] = (n, align)
-            self.wr(ptr, bytes([self.FILL]) * n)
-            return ptr
-
-        def discard(ptr, n, align):
-            _require(
-                self.blocks.get(ptr) == (n, align),
-                (
-                    "deallocation layout",
-                    hex(ptr),
-                    hex(n),
-                    align,
-                    hex(self.rq(self.uc.reg_read(SP))),
-                    self.blocks,
-                ),
-            )
-            del self.blocks[ptr]
-            self.frees.append(ptr)
-            return 0
-
-        def realloc(a, n, align, size):
-            b = new(size, align)
-            self.wr(b, self.rd(a, min(n, size)))
-            discard(a, n, align)
-            return b
-
-        self.hooks[one("__rustc::__rust_alloc")] = lambda u: new(u.reg_read(DI), u.reg_read(SI))
-        self.hooks[one("__rustc::__rust_dealloc")] = lambda u: discard(
-            u.reg_read(DI), u.reg_read(SI), u.reg_read(DX)
-        )
-        self.hooks[one("__rustc::__rust_realloc")] = lambda u: realloc(
-            *(u.reg_read(r) for r in (DI, SI, DX, CX))
-        )
-        self.tls = self.alloc(65536)
-        self.libm = ctypes.CDLL("libm.so.6")
-        self.rounding = {name: linux_math_symbol(self.libm, name) for name in ("floor", "ceil")}
-        for line in subprocess.check_output(["readelf", "-rW", path], text=True).splitlines():
-            cols = line.split()
-            if len(cols) < 5 or cols[2] not in ("R_X86_64_JUMP_SLOT", "R_X86_64_GLOB_DAT"):
-                continue
-            name = cols[4].split("@")[0]
-            addr = self.alloc(16)
-            self.wr(addr, b"\xc3")
-            self.wr(int(cols[0], 16), struct.pack("<Q", addr))
-            self.hooks[addr] = lambda u, name=name: self.host(u, name)
-
-    def host(self, u, name):
-        a, b, n = (u.reg_read(r) for r in (DI, SI, DX))
-        if name in ("memcpy", "memmove"):
-            self.wr(a, self.rd(b, n))
-            return a
-        if name == "memset":
-            self.wr(a, bytes([b & 255]) * n)
-            return a
-        if name in self.rounding:
-            bits = u.reg_read(XMM0) & ((1 << 64) - 1)
-            (value,) = struct.unpack("<d", struct.pack("<Q", bits))
-            result = self.rounding[name](value)
-            u.reg_write(XMM0, struct.unpack("<Q", struct.pack("<d", result))[0])
-            return None
-        if name == "__tls_get_addr":
-            offset = self.rq(a + 8)
-            _require(offset < 65536, ("TLS", offset))
-            return self.tls + offset
-        if name == "getrandom":
-            _require(b <= 256, ("entropy", b))
-            self.wr(a, bytes(range(b)))
-            return b
-        raise ValueError((name, hex(self.rq(u.reg_read(SP)))))
-
-    def wr(self, a, b):
-        if b:
-            self.uc.mem_write(a, b)
-
-    def rd(self, a, n):
-        return bytes(self.uc.mem_read(a, n))
-
-    def rq(self, a):
-        return struct.unpack("<Q", self.rd(a, 8))[0]
-
-    def u32(self, a):
-        return struct.unpack("<I", self.rd(a, 4))[0]
 
     def invoke(self, pc, *args):
         if pc == self.hash_key:
@@ -186,14 +73,7 @@ class Solver(ScoringCases, MiniEmu):
             h.wr(loc, self.rd(table, 16) + self.rd(key, 4))
             return h.invoke(pc, loc, loc + 16)
 
-        # Enter after the SysV call instruction's return address has been pushed.
-        sp = self.STACK_BASE + self.STACK_SIZE - 0x2008
-        self.wr(sp, struct.pack("<Q", self.RET_SENTINEL))
-        self.uc.reg_write(SP, sp)
-        for r, v in zip((DI, SI, DX, CX), args):
-            self.uc.reg_write(r, v)
-        self.uc.emu_start(pc, self.RET_SENTINEL, count=10_000_000)
-        _require(self.uc.reg_read(IP) == self.RET_SENTINEL, ("guest did not return", hex(pc)))
+        return super().invoke(pc, *args)
 
     def score(self, formula, owner, step):
         self.uc.reg_write(XMM0, struct.unpack("<Q", struct.pack("<d", step))[0])

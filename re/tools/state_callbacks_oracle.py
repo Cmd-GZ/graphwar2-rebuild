@@ -12,7 +12,7 @@ import struct
 from game_client_oracle import DX
 from id_maker_oracle import StateOracle
 from level_generator_oracle import Oracle
-from linux_oracle import ROOT, fixture_mode, jsonl
+from linux_oracle import ROOT, _require, fixture_mode, jsonl
 from manager_sync_oracle import HIGH, MASK, words
 
 OUT = ROOT / 'fixtures/state_callbacks_truth.jsonl'
@@ -22,7 +22,7 @@ VECS = dict(players=24, pending=72, sync=96, votes=120, removed=144)
 class Probe(StateOracle):
     def __init__(self, seed=77):
         super().__init__(seed)
-        assert self.step()['stream'] == [{'GameStateInfo': {'game_state': 'Connecting'}}]
+        _require(self.step()['stream'] == [{'GameStateInfo': {'game_state': 'Connecting'}}], 'Connecting event')
 
     def ids(self, addr, items):
         data = self.alloc(len(items) * 4 + 4)
@@ -86,7 +86,7 @@ class Probe(StateOracle):
                 self.step(15, words(sid, 100))
         if trigger:
             self.invoke(0x472470, addr)
-            assert self.step()['stream'] == [{'GameStateInfo': {'game_state': 'ExecutingResults'}}]
+            _require(self.step()['stream'] == [{'GameStateInfo': {'game_state': 'ExecutingResults'}}], 'ExecutingResults event')
         before = self.snapshot(addr)
         if tag == 0:
             payload = words(tick)

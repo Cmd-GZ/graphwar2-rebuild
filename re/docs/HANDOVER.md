@@ -48,7 +48,7 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
      - **开局与回合**。第 13、15 槽在实机路径中恢复共享队列与弱订阅。两种回合的无可用士兵分支不同，开局依赖两种随机来源。第 5 槽自身订阅新连接与移除事件，移除玩家时会为其士兵排入后续移除事件。复核见 [06-verification.md](06-verification.md) §13 和 [161-manager-gaps.md](161-manager-gaps.md)。
      - **公式解析与求值**。`MathFunction::new` 先调 `create_regular_notation_tokens`，分词与相邻改写的归属证据见 [06-verification.md](06-verification.md#82-分词入口与迭代器寿命)。`evaluate_recursive` 的游标、补零与错误分支见 [03-function-language.md](03-function-language.md) §3、§7。
 
-     - **射击结算**。房间和 AI 共用 `GraphwarShotCalculator`。同名的 `FunctionResult` 在射击和进化模块分别为 32 和 48 字节。并列命中按输入的射手和目标顺序比较，见[六个共享句柄、方向字节与锁](06-verification.md#240-射击计算器和路径结果)。
+     - **射击结算**。房间和 AI 共用 `GraphwarShotCalculator`。同名的 `FunctionResult` 在射击和进化模块分别为 32 和 48 字节。并列命中按输入的射手和目标顺序比较，见[六个共享句柄、方向字节与锁](06-verification.md#240-射击计算器和路径结果)。房间等待双方确认期间保存原点列，函数表持有副本。对照[§241](06-verification.md#241-从求解到回合结束的轨迹与引用)时同时检查事件字节、管理器引用及复制时机。
 
      - **电脑玩家**。客户端按玩家派发任务和接收结果，按士兵取出种群。两种搜索的源码、受控时钟与熵、多轮评分和返回值见 [06-verification.md](06-verification.md) §16、§17。首次返回只保存胜者。最低档按钮发送的是 3 代，传入 0 代会触发空种群边界。
 

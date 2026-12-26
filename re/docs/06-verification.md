@@ -4856,7 +4856,7 @@ done
 
 ### 166.3. 复跑
 
-`result_scope_trace.py` 只启动本地未优化 Linux x86-64 测试程序。它记录直接取用与指定的读写点，对每个已取回的 `Rc` 核对借用计数。它合并两种模式的写函数点和两类特效点，不计原版单独记录的清表、状态与补交点。固定时钟 7 行发射、6 行执行及变动时钟 1 行分别比较 168、70、37 个位置。变动时钟只替换测试进程中 `current_tick` 的返回值，未改游戏时钟。
+`result_scope_trace.py` 只启动本地未优化 Linux x86-64 测试程序。它记录直接取用与指定的读写点，对每个已取回的 `Rc` 核对借用计数。它合并两种模式的写函数点和两类特效点，不计原版单独记录的清表、状态与补交点。固定时钟 7 行发射、6 行执行及变动时钟 1 行分别比较 168、70、37 个位置。变动时钟只在本地测试进程的 #1 查表返回时设置 `current_tick` 字段，离开时恢复 120。旧探针替换同名方法的返回值，无法截获直接读字段的路径。对照优化库的引用和轨迹所有权见[§241](#241-从求解到回合结束的轨迹与引用)。
 
 ```bash
 .reference/venv/bin/python re/tools/result_scope_oracle.py --check
@@ -7248,4 +7248,41 @@ cargo build --release --locked --offline -p gw2-rebuild --no-default-features --
 "$P" -B re/tools/evolutionator_oracle.py --check
 for table in tsv tsv2 tsv4; do "$P" -B re/tools/struct_audit.py "$table" --check; done
 cargo test --offline --test evolutionator_truth --test computer_player_truth --test room_cycle_truth
+```
+
+## 241. 从求解到回合结束的轨迹与引用
+
+〔观测〕[结算对照](../tools/result_lifetime_oracle.py)与[§166](#166-发射求解与结算时使用的管理器)使用同一套管理器编号。Linux 原件和[未剥符号玩家库](../tools/player_client_machine.py)各自构造含 22 个管理器的客户端，置 #7 的服务端角色位，经实际查表、请求处理、订阅回调、队列和序列化代码跑到回合结束。时钟、内存服务和熵输入由探针提供，无传输层。与[§240](#240-射击计算器和路径结果)的孤立求解互补。
+
+〔观测〕在原件保留三处 `RandomState` 助手，给 `0x94ecd0` 返回同一线程的 TLS 块和槽偏移。两端逐表比较位置、生命、回合、函数、队伍的密钥对。熵首字 77 和 5 分别使回合表取 `(141,45678)` 和 `(69,45678)`，产生相反的射手次序。旧房间夹具分别控制各表的键，保留为另一组实验。
+
+- 〔观测〕`fire_functions`（`0x470eb0`）逐个校正射手，`0x47136f`、`0x471384`、`0x4713a1` 先后放下函数 #8、队伍 #10、位置 #6 的强引用。队伍借用早已归还。求解后 `0x471976` 分配副本，`0x4719f0..0x471a26` 复制点列，`0x471a30` 才查 #8。发布 `FunctionPoints` 时表内还没有新点列，发布 `FunctionActive` 时激活刻已经写入，两次均持有函数锁。
+- 〔观测〕状态管理器 `+48` 保存求解结果。连接 12 确认两次后仍只等 11，原向量和点列均在。11 确认后按路径顺序释放各点列，再释放结果向量。函数表的副本在命中或挖洞时仍在原地址且内容不变。
+- 〔观测〕`execute_results`（`0x472470`）首先取时钟 #1，`0x47271f` 写入回合结束排期，`0x472728` 才放下引用。每个有效分支另取时钟。路径依次释放 #14、#8、#1（`0x4729f1..0x472a1e`），有死亡特效的命中释放 #14、#17、#6、#11、#1（`0x472e66..0x472ebe`），挖洞释放 #12、#1（`0x472d27..0x472d3f`）。
+
+〔逐位〕起始 120 tick。5 组共处理队列 84 次，按顺序核对 355 条序列化事件、各点列、结算前后的 600,000 字节掩码。〔观测〕从两个函数入口到各自最后一次状态发布，十个管理器的 236 次强引用计数写入及入队时借用均一致。另查触发前一刻和触发当刻。引用计数统计不含结束回调。
+
+| 输入 | 路径或接触 | 写入持久状态 | 结束触发 |
+|---|---|---|---|
+| 无墙，两种射手次序 | 各 3,094 点，每列 49,504 字节，两次命中同为下标 811 | 206 仍存活，207 同时死亡 | 343 进入结算 |
+| 半径 1 的墙 | 下标 315、321 停止，保留 316、322 点 | 189 未变，190 挖洞 | 250 进入下一轮 |
+| 缺射手位置 | 无路径，跳过同步 | 无命中和挖洞 | 121 进入下一轮 |
+| 注入空路径 | 有路径项，零点 | 激活刻 180，无爆炸 | 240 进入下一轮 |
+
+〔观测〕负对照 `0ea169e4` 在第一组仍给出相同的序列化事件，查 #8 时副本尚未就绪，校正、排期及特效入队时少持有强引用。〔未知〕空路径在正常房间是否可达，以及引用时序差异对并发或重入的影响。此实验未比较填充、跨进程地址或墙钟耗时。
+
+`-O` 下 Python 会删去 `assert` 的整个表达式。客户端和状态回调探针中查表、取出事件、移除模拟导入及处理启动队列的操作已移至常规执行路径。用两种模式复跑，防止漏掉首条 `Connecting`。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+# 可另加 --previous，指向相同工具链构建的 0ea169e4 未剥符号玩家库
+for mode in -B -BO; do
+  "$P" "$mode" re/tools/result_lifetime_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+  for name in game_client state_callbacks result_scope room_cycle; do
+    "$P" "$mode" "re/tools/${name}_oracle.py" --check
+  done
+done
+"$P" -B re/tools/result_scope_trace.py --check
 ```

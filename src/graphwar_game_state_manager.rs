@@ -579,7 +579,8 @@ impl GraphwarGameStateManager {
                 let positions = self.get_module::<GraphwarPlanePosManager>();
                 let positions = positions.borrow();
                 let position = positions.get_position(owner);
-                let team = self.get_module::<TeamTable>().borrow().get_team(owner);
+                let teams = self.get_module::<TeamTable>();
+                let team = teams.borrow().get_team(owner);
                 let functions = self.get_module::<GraphwarFunctionManager>();
                 let text = functions
                     .borrow()
@@ -647,9 +648,10 @@ impl GraphwarGameStateManager {
 
         for result in &self.shot_results {
             if let ShotResult::Path { owner, points, .. } = result {
+                let points = points.clone();
                 self.get_module::<GraphwarFunctionManager>()
                     .borrow_mut()
-                    .set_function_points(*owner, Some(points.clone()));
+                    .set_function_points(*owner, Some(points));
             }
         }
         self.sync_waiting = self.players.clone();
@@ -669,25 +671,28 @@ impl GraphwarGameStateManager {
     /// Schedule the end of the turn, then publish each result in solver order.
     pub fn execute_results(&mut self) {
         self.pending_tick_triggers.clear();
-        let now = self.current_tick();
-        let mut end = now.wrapping_add(1);
-        for result in &self.shot_results {
-            if let ShotResult::Path { points, .. } = result {
-                let trigger = now
-                    .wrapping_add(EXECUTION_END_TURN_OFFSET_TICKS)
-                    .wrapping_add(points.len() as u32 / EXECUTION_POINTS_PER_TICK);
-                end = end.max(trigger);
+        {
+            let clock = self.get_module::<GraphwarTickHandler>();
+            let now = clock.borrow().current_tick;
+            let mut end = now.wrapping_add(1);
+            for result in &self.shot_results {
+                if let ShotResult::Path { points, .. } = result {
+                    let trigger = now
+                        .wrapping_add(EXECUTION_END_TURN_OFFSET_TICKS)
+                        .wrapping_add(points.len() as u32 / EXECUTION_POINTS_PER_TICK);
+                    end = end.max(trigger);
+                }
             }
+            self.queue_end_turn_trigger(end);
         }
-        self.queue_end_turn_trigger(end);
 
         for result in std::mem::take(&mut self.shot_results) {
             match result {
                 ShotResult::Path { owner, points, .. } => {
-                    let active = self.current_tick().wrapping_add(EXECUTION_LEAD_IN_TICKS);
-                    self.get_module::<GraphwarFunctionManager>()
-                        .borrow_mut()
-                        .set_function_active_tick(owner, Some(active));
+                    let clock = self.get_module::<GraphwarTickHandler>();
+                    let active = clock.borrow().current_tick.wrapping_add(EXECUTION_LEAD_IN_TICKS);
+                    let functions = self.get_module::<GraphwarFunctionManager>();
+                    functions.borrow_mut().set_function_active_tick(owner, Some(active));
                     if let Some(&point) = points.last() {
                         let tick =
                             active.wrapping_add(points.len() as u32 / EXECUTION_POINTS_PER_TICK);
@@ -697,8 +702,10 @@ impl GraphwarGameStateManager {
                     }
                 }
                 ShotResult::Obstacle { x, y, index, .. } => {
-                    let tick = self
-                        .current_tick()
+                    let clock = self.get_module::<GraphwarTickHandler>();
+                    let tick = clock
+                        .borrow()
+                        .current_tick
                         .wrapping_add(index / EXECUTION_POINTS_PER_TICK)
                         .wrapping_add(EXECUTION_LEAD_IN_TICKS);
                     self.get_module::<GraphwarObstacleManager>()
@@ -706,13 +713,14 @@ impl GraphwarGameStateManager {
                         .queue_destroy_obstacle([x, y], OBSTACLE_HOLE_RADIUS, tick);
                 }
                 ShotResult::Hit { target, index } => {
-                    let tick = self
-                        .current_tick()
+                    let clock = self.get_module::<GraphwarTickHandler>();
+                    let tick = clock
+                        .borrow()
+                        .current_tick
                         .wrapping_add(index / EXECUTION_POINTS_PER_TICK)
                         .wrapping_add(EXECUTION_LEAD_IN_TICKS);
-                    self.get_module::<LifeState>()
-                        .borrow_mut()
-                        .set_queued_death(target, tick);
+                    let life = self.get_module::<LifeState>();
+                    life.borrow_mut().set_queued_death(target, tick);
                     let positions = self.get_module::<GraphwarPlanePosManager>();
                     let positions = positions.borrow();
                     if let Some(pos) = positions.get_position(target) {

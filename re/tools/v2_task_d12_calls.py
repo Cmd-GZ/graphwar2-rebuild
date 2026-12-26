@@ -300,7 +300,7 @@ class MiniEmu:
     HEAP_BASE, HEAP_SIZE = 0x6000_0000, 0x40000
     RET_SENTINEL = 0x5FFF_0000
 
-    def __init__(self, elf: LinuxElf):
+    def __init__(self, elf: LinuxElf, *, dispatch_all=True):
         self.uc = Uc(UC_ARCH_X86, UC_MODE_64)
         mapped: set[int] = set()
         for lo, hi_f, off, msz in elf.segs:
@@ -318,7 +318,8 @@ class MiniEmu:
         self.uc.mem_write(self.RET_SENTINEL, b"\xf4" * 16)
         self.heap_ptr = self.HEAP_BASE + 0x1000
         self.hooks: dict[int, object] = {}
-        self.uc.hook_add(UC_HOOK_CODE, self._dispatch)
+        if dispatch_all:
+            self.uc.hook_add(UC_HOOK_CODE, self._dispatch)
 
     def _dispatch(self, uc, addr, _sz, _ud):
         fn = self.hooks.get(addr)

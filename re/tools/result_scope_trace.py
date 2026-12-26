@@ -2,7 +2,7 @@
 """Observe manager lookups in the local, unoptimized Linux x86-64 Rust test.
 
 Require the original result_scope_oracle.py rows. Only the third test run
-substitutes ticks on return, locally to this process. Never attach to a game.
+sets ticks on #1 lookup, locally to this process. Never attach to a game.
 """
 import argparse
 import json
@@ -17,7 +17,7 @@ SLOTS = {
 }
 SITES = {
     "GameStateManager": {"fire_functions": "fire", "execute_results": "execute",
-                         "current_tick": "tick", "queue_end_turn_trigger": "trigger"},
+                         "queue_end_turn_trigger": "trigger"},
     "ShotCalculator": {"calculate_corrected_function": "correct", "calculate_shot_results": "solve"},
     "TurnManager": {"get_current_turn_soldiers": "turn"},
     "PlanePosManager": {"get_position": "position"},
@@ -57,7 +57,7 @@ const inside = (pc, name) => {
     const [at, n] = sites[name];
     return at <= pc && pc < at + n;
 };
-let depth = 0, visits, refs, reads;
+let depth = 0, visits, refs, reads, clock;
 function record(step) {
     const locks = [];
     for (const [slot, addr] of Object.entries(refs)) {
@@ -74,24 +74,34 @@ for (const [key, [offset]] of Object.entries(sites)) {
     Interceptor.attach(base.add(offset), {
         onEnter() {
             if (step === "fire" || step === "execute") {
-                if (depth++ === 0) { visits = []; refs = {}; reads = 0; }
+                if (depth++ === 0) { visits = []; refs = {}; reads = 0; clock = null; }
                 record(step);
                 return;
             }
             if (!depth) return;
             const pc = this.returnAddress.sub(base).toUInt32();
-            if (!["fire", "execute", "tick"].some(name => inside(pc, name))) return;
+            if (!["fire", "execute"].some(name => inside(pc, name))) return;
             this.direct = true;
-            if (step !== "tick" && typeof step !== "number") record(step);
+            if (typeof step !== "number") record(step);
         },
         onLeave(result) {
             if (step === "fire" || step === "execute") {
-                if (--depth === 0) send({visits, reads});
-            } else if (this.direct && step === "tick") {
-                if (vary) result.replace(200 + reads);
-                ++reads;
+                if (--depth === 0) {
+                    if (vary && clock) clock.writeU32(120);
+                    send({visits, reads});
+                }
             } else if (this.direct && typeof step === "number") {
                 refs[step] = ptr(result.toString());
+                if (step === 1) {
+                    // RcBox header, RefCell flag, then TickHandler.current_tick.
+                    const tick = refs[step].add(24 + 64);
+                    const expected = vary && reads ? 199 + reads : 120;
+                    if ((clock && !clock.equals(tick)) || tick.readU32() !== expected)
+                        throw Error("unexpected clock address or tick at lookup " + reads);
+                    clock = tick;
+                    if (vary) tick.writeU32(200 + reads);
+                    ++reads;
+                }
                 record(step);
             }
         }
@@ -140,7 +150,7 @@ def main():
             assert trace == expected(case), (case["name"], expected(case), trace)
         print(name, "variable" if varying else "fixed", len(cases), "rows,",
               sum(len(r["visits"]) for r in actual), "visits,",
-              sum(r["reads"] for r in actual), "clock reads OK")
+              sum(r["reads"] for r in actual), "clock lookups OK")
 
 
 if __name__ == "__main__":

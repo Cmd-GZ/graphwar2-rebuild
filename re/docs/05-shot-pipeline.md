@@ -70,6 +70,8 @@ FunctionPointsEvent {
   1. 三平台原版 `calculate_shot_results`（Linux `0x3c2bc0` / Windows `0x11d640` / Android `0x3b5770`）完全一致：在批初克隆的临时掩膜上，外层按采样点索引 `I = 0..max_len` 交错推进、内层按 `get_current_turn_soldiers` 顺序遍历各发弹道；任一发遇障碍/越界时立即记录原样 `points[I]` 并在临时掩膜挖洞（半径 `0.5`、`fill = 0xFF`），随后截断路径至 `Istop + 1`，再扫存活实体并按无符号 `u32` `step_index` 稳定排序（无次键，C-11 已闭环）+ 首次出现去重，最后按 **`Hole` → `Death` → `FunctionResult`** 顺序输出。
   2. 执行阶段按三平台精确公式（`A=T+60`、`D=T+60+⌊I/30⌋`、`H=T+60+⌊Istop/30⌋`、`E=T+60+⌊L/30⌋`、`F=max_u32(T+1, max_i(T+120+⌊L_i/30⌋))`）延迟至精确 tick 再写回持久化掩膜与存活表；旧 `S3ArrivalHoles` 仅保留作 `GW2_SETTLE_ORDER=s3` 可选对照策略（[CONFLICTS.md](CONFLICTS.md) C-01 已三平台逐位关闭，当时的三轴回放 `647 / 647 / 647`，现值见[验证 §64](06-verification.md#64-实体移除与死亡排期)）。
 
+〔观测〕[从求解到回合结束](06-verification.md#241-从求解到回合结束的轨迹与引用)的对照还区分了“没有路径项”和“路径项存在但没有点”。前者直接在 `T+1` 结束。后者仍设置激活刻 `T+60`，不产生末点爆炸，单独一条时在 `T+120` 结束。后者用人工注入的空点列验证。
+
 ## 6. 独立装配校验
 
 开火模拟原语（`src/graphwar_shot_calculator::simulate` / C ABI `gw2_simulate`）串联了采点、光栅化与掩膜点测三块逐位验证的积木，经 `re/tools/simulate_check.py` 与原生机器码组合对拍 15 组用例（含 Normal/ODE/flip 与真实障碍命中），命中序号与点总数全部一致（逐位）。
