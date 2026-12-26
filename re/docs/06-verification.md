@@ -8084,3 +8084,39 @@ cargo build --locked --offline --release -p gw2-rebuild --no-default-features --
 "$P" -B re/tools/backend_requests.py --check
 cargo test --offline --test input_delivery_truth
 ```
+
+## 262. 按钮管理器的具体类型
+
+〔观测〕[macOS 两个架构的符号](../fixtures/macos_symbols.tsv)同时保留了 `ButtonManager` 的 `find_buttons`（Intel `0x4be50`、ARM `0x4b8d8`）和 `new`，以及 `FunctionButtonManager` 的 `find_buttons`（`0x63dc0`、`0x4ca70`）和 `new`。这些方法和构造闭包的接收类型都没有显式类型实参。Linux 的递归、按钮借用、订阅和释放顺序见[两个按钮管理器](#2481-两个按钮管理器)。
+
+〔推断〕两种管理器直接持有 `Vec<Gd<GraphwarButton>>`，函数管理器另持有 `Gd<GraphwarFunctionInput>`。两个构造入口和递归入口均接收 `Gd<Node>`。去掉旧库为离线测试引入的泛型和节点遍历接口。替身只在验证区模拟节点接口，编译相同的两份管理器源码。原版是否有未显现的默认类型参数仍未知。
+
+〔观测〕以下反例用 rustc 1.96.0 和 1.100.1 分别编译。三项输出为 `Handler`、`Handler<u64>`、`Required<u32>`（忽略模块路径和顺序）。省略类型实参也会出现在有默认值的泛型上。不能仅凭反解名称统一删除其他模块中的泛型。
+
+```bash
+d=$(mktemp -d)
+cat > "$d/check.rs" <<'RS'
+pub struct Handler<T = u32>(pub T);
+pub struct Required<T>(pub T);
+#[inline(never)]
+pub fn observe<T>(input: T) { std::hint::black_box(input); }
+pub fn drive() { observe(Handler(3u32)); observe(Handler(5u64)); observe(Required(3u32)); }
+RS
+rustc --edition=2021 --crate-name proof --crate-type lib -C symbol-mangling-version=v0 --emit obj "$d/check.rs" -o "$d/check.o"
+nm -C "$d/check.o" | grep -F 'proof::observe::'
+```
+
+〔观测〕发布版检查先找出两个无显式类型实参的递归入口，再核对同一棵七节点树上三组类型匹配产生的 1、6、8 个订阅和已装入的回调。另跑[键盘派发的 2,268 例](#260-键盘派发与光标编辑的临时量)和两组实机场景检查。覆盖 1,238 个按钮用例、774 个物理按键用例、32 个焦点用例和 15 步开火操作。替身测试不用于判定 Godot 句柄的大小。
+
+```bash
+P=.reference/venv/bin/python
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+cargo build --locked --offline --release -p gw2-rebuild --no-default-features --features player-build
+SO="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/button_subscription.py --check --player "$SO"
+"$P" -B re/tools/keypad_dispatch.py --check --player "$SO"
+cargo test --offline --features gdext-bindings --test function_button_truth
+# 将 CLIENT 设为已导入且装有上述库的客户端副本
+"$P" -B re/tools/function_button_live.py --client "$CLIENT"
+"$P" -B re/tools/input_room_live.py --check --client "$CLIENT"
+```

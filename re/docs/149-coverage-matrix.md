@@ -116,7 +116,7 @@
 | `graphwar_event_handler.rs` | 2 | 4 | `src/graphwar_event_handler.rs` | 14 | 观测 |
 | `graphwar_event_queue.rs` | 0 | 0 | `src/graphwar_event_queue.rs` | 13 | 观测 |
 | `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 68 | 观测 |
-| `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 105 | 观测 |
+| `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 104 | 观测 |
 | `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 29 | 观测 |
 | `graphwar_game_client.rs` | 36 | 59 | `src/graphwar_game_client.rs` | 177 | 观测 |
 | `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 1 | 观测 |
@@ -172,10 +172,10 @@
 |---|---|---|---|---|---|
 | `axis_drawer.rs` | 6 | 3 | `src/axis_drawer.rs` | 30 | 观测 |
 | `backtracer.rs` | 0 | 0 | `src/backtracer.rs` | 7 | 观测 |
-| `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 10 | 观测 |
+| `button_manager.rs` | 2 | 3 | `src/button_manager.rs` | 4 | 观测 |
 | `effect_drawer.rs` | 11 | 17 | `src/effect_drawer.rs` | 57 | 观测 |
 | `entity_drawer.rs` | 14 | 36 | `src/entity_drawer.rs` | 61 | 观测 |
-| `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 6 | 观测 |
+| `function_button_manager.rs` | 2 | 3 | `src/function_button_manager.rs` | 5 | 观测 |
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 12 | 观测 |
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 5 | 观测 |
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 4 | 逐位 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、2497 条 `fn`） | `5b5679e2fd89abf9de3e220c758bdfa337b853ba750fd845f900c86237a23a4a` |
+| `src/` 树（83 个文件、2489 条 `fn`） | `eb17dfdf4b5796a8b539607976c7791737b87b6ead1d1e0fd6495f8c500f8271` |
 

@@ -483,34 +483,14 @@ impl GraphwarFunctionInput {
 }
 
 #[cfg(feature = "gdext-bindings")]
-// Borrows the input exclusively across the eight on-screen keyboard editing actions;
-// deferred calls execute after the mutable `Gd` guard drops.
-impl crate::function_button_manager::FunctionButtonInput for Gd<GraphwarFunctionInput> {
-    fn edit(&mut self, operation: crate::function_button_manager::ButtonEdit<'_>) {
-        use crate::function_button_manager::ButtonEdit;
-        let mut input = self.bind_mut();
-        match operation {
-            ButtonEdit::Clear => input.clear(),
-            ButtonEdit::Insert(text) => input.insert_text_at_caret(text),
-            ButtonEdit::DeleteAt => input.delete_token_at_caret(),
-            ButtonEdit::DeleteAfter => input.delete_token_after_caret(),
-            ButtonEdit::Left => input.move_caret_left(),
-            ButtonEdit::Right => input.move_caret_right(),
-            ButtonEdit::Home => input.move_caret_home(),
-            ButtonEdit::End => input.move_caret_end(),
-        }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
 impl GraphwarFunctionInput {
     /// Queues a deferred `clear` call on the base `LineEdit`.
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.base_mut().call_deferred(finput::CLEAR_METHOD, &[]);
     }
 
     /// Inserts `text` at the caret and queues a deferred `force_update_cb`.
-    fn insert_text_at_caret(&mut self, text: &str) {
+    pub(crate) fn insert_text_at_caret(&mut self, text: &str) {
         finput::insert_and_refresh(self, text);
     }
 
@@ -522,7 +502,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Deletes the function token (or character) immediately before the caret.
-    fn delete_token_at_caret(&mut self) {
+    pub(crate) fn delete_token_at_caret(&mut self) {
         let col = usize::try_from(self.base().get_caret_column()).unwrap();
         let text = self.base().get_text().to_string();
         let (n, _token) = token_at_caret(&text, col);
@@ -530,7 +510,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Moves the caret one function token (or character) to the right.
-    fn move_caret_right(&mut self) {
+    pub(crate) fn move_caret_right(&mut self) {
         let col = usize::try_from(self.base().get_caret_column()).unwrap();
         let text = self.base().get_text().to_string();
         let (n, _token) = token_after_caret(&text, col);
@@ -539,7 +519,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Advances the caret past the next token and queues `n` deferred backspace calls.
-    fn delete_token_after_caret(&mut self) {
+    pub(crate) fn delete_token_after_caret(&mut self) {
         let col = usize::try_from(self.base().get_caret_column()).unwrap();
         let text = self.base().get_text().to_string();
         let (n, _token) = token_after_caret(&text, col);
@@ -551,7 +531,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Moves the caret one function token (or character) to the left.
-    fn move_caret_left(&mut self) {
+    pub(crate) fn move_caret_left(&mut self) {
         let col = usize::try_from(self.base().get_caret_column()).unwrap();
         if col != 0 {
             let text = self.base().get_text().to_string();
@@ -562,7 +542,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Moves the caret to column `0`.
-    fn move_caret_home(&mut self) {
+    pub(crate) fn move_caret_home(&mut self) {
         self.base_mut().set_caret_column(0);
     }
 

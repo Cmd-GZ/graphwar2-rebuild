@@ -194,7 +194,7 @@ class Player(Wiring, Machine):
                 pc
                 for pc, sym in self.symbols
                 if sym.startswith("<gw2_rebuild::" + name)
-                and ">::find_buttons::" in sym
+                and (sym.endswith(">::find_buttons") or ">::find_buttons::" in sym)
                 and "closure#" not in sym
             }
             visitor = {
@@ -369,7 +369,13 @@ def main():
     for path, previous in ((args.previous, True), (args.player, False)):
         if path:
             print("previous" if previous else "player", hashlib.sha256(path.read_bytes()).hexdigest())
-            runs.append((Player(path), previous))
+            guest = Player(path)
+            if not previous:
+                for name, ctor in zip(MANAGERS, guest.ctors, strict=True):
+                    owner = "<gw2_rebuild::" + name + ">"
+                    eq(guest.one(owner + "::new"), ctor)
+                    guest.one(owner + "::find_buttons")
+            runs.append((guest, previous))
     for compatible in ({1, 2}, {1, 2, 3, 5, 6, 7}, set(range(1, 8))):
         original = Original(compatible)
         ids = original.owner_check(compatible, False)

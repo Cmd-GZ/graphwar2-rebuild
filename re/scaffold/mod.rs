@@ -57,6 +57,8 @@ pub mod player_config_file;
 #[cfg(not(feature = "player-build"))]
 pub mod graphwar_button_model;
 #[cfg(not(feature = "player-build"))]
+pub mod button_scene;
+#[cfg(not(feature = "player-build"))]
 pub mod graphwar_long_press_animation_model;
 #[cfg(not(feature = "player-build"))]
 pub mod player_showcase_model;

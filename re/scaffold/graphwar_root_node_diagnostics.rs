@@ -3000,6 +3000,7 @@ impl GraphwarRootNode {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
+        use crate::graphwar_button::GraphwarButton;
         use crate::graphwar_lobby_control::{NODE_LAN_VBOX, NODE_SHOW_GLOBAL, NODE_SHOW_LOCAL};
         use crate::graphwar_lan_vbox::GraphwarLanVBox;
         // Diagnostic scenes may only mount a subset of the lobby.

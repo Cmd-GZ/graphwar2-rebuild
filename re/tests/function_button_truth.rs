@@ -1,8 +1,9 @@
 //! Expected call sequences come from the original installed closures and channel.
 //! The Godot API boundary is checked separately by tools/function_button_live.py.
-use gw2_rebuild::button_manager::{ButtonHandle, ButtonManager, ButtonTree, Subscriber};
-use gw2_rebuild::function_button_manager::{
-    ButtonEdit, FunctionButtonInput, FunctionButtonManager,
+use gw2_rebuild::_scaffold::button_scene::{
+    button_manager::{ButtonManager, Subscriber},
+    function_button_manager::FunctionButtonManager,
+    ButtonEdit, Gd, GraphwarFunctionInput, Node,
 };
 use gw2_rebuild::_scaffold::function_probe::{button_requests, ButtonRequest};
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
@@ -11,7 +12,7 @@ use gw2_rebuild::graphwar_button::{ButtonState, Stamp};
 use gw2_rebuild::graphwar_function_input as input;
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
 const TRUTH: &str = include_str!("../fixtures/function_button_truth.jsonl");
 type Log = Rc<RefCell<Vec<Value>>>;
@@ -24,41 +25,25 @@ struct Scene {
     attached: RefCell<Vec<usize>>,
 }
 
-struct Node(usize, Rc<Scene>);
-struct Button(usize, Weak<Scene>);
-
-impl ButtonTree for Node {
-    type Button = Button;
-
-    fn for_each_child(&self, mut visit: impl FnMut(Self)) {
-        self.1.path.borrow_mut().push(self.0);
-        // Synthetic topology from graphwar_nodes_oracle.py.
-        let children: &[usize] = match self.0 {
-            1 => &[2, 3, 6],
-            2 => &[4],
-            3 => &[5],
-            4 => &[7],
-            _ => &[],
-        };
-        for &id in children {
-            visit(Self(id, self.1.clone()));
-        }
-    }
-
-    fn as_button(&self) -> Option<Button> {
-        self.1
-            .compatible
-            .contains(&self.0)
-            .then(|| Button(self.0, Rc::downgrade(&self.1)))
-    }
-}
-
-impl ButtonHandle for Button {
-    fn subscribe(&mut self, callback: impl FnMut(&str) + 'static) {
-        let scene = self.1.upgrade().unwrap();
-        scene.attached.borrow_mut().push(self.0);
-        scene.callbacks[self.0].borrow_mut().push(Box::new(callback));
-    }
+// Synthetic topology from graphwar_nodes_oracle.py. The callbacks keep only
+// a weak reference to the log, including after both managers are dropped.
+fn node(id: usize, scene: &Rc<Scene>) -> Gd<Node> {
+    let descendants: &[usize] = match id {
+        1 => &[2, 3, 6],
+        2 => &[4],
+        3 => &[5],
+        4 => &[7],
+        _ => &[],
+    };
+    let children = descendants.iter().map(|&child| node(child, scene)).collect();
+    let log = Rc::downgrade(scene);
+    let visit = scene.clone();
+    let attach = scene.compatible.contains(&id).then_some(move |callback| {
+        let log = log.upgrade().unwrap();
+        log.attached.borrow_mut().push(id);
+        log.callbacks[id].borrow_mut().push(callback);
+    });
+    Node::tree(children, move || visit.path.borrow_mut().push(id), attach)
 }
 
 struct Recorder {
@@ -69,7 +54,7 @@ struct Recorder {
 
 struct Input(Rc<RefCell<Recorder>>);
 
-impl FunctionButtonInput for Input {
+impl Input {
     fn edit(&mut self, operation: ButtonEdit<'_>) {
         let recording = self.0.borrow();
         let pos = recording.caret;
@@ -166,7 +151,7 @@ fn original_ready_and_installed_button_subscribers() {
             });
             let log = calls.clone();
             let general = ButtonManager::new(
-                Node(1, scene.clone()),
+                node(1, &scene),
                 Box::new(move |s| {
                     log.borrow_mut().push(json!(["channel", s]));
                 }),
@@ -176,8 +161,11 @@ fn original_ready_and_installed_button_subscribers() {
             let log = calls.clone();
             let target = backend.clone();
             let function = FunctionButtonManager::new(
-                Node(2, scene.clone()),
-                Input(recorder.clone()),
+                node(2, &scene),
+                GraphwarFunctionInput::record({
+                    let mut input = Input(recorder.clone());
+                    move |op| input.edit(op)
+                }),
                 Box::new(move |s| fire(&mut target.borrow_mut(), &log, s)),
             );
             assert_eq!(row["paths"][1], json!(scene.path.take()));
@@ -192,11 +180,10 @@ fn original_ready_and_installed_button_subscribers() {
             {
                 use godot::prelude::Gd;
                 use gw2_rebuild::graphwar_button::GraphwarButton;
-                use input::GraphwarFunctionInput;
+                use gw2_rebuild::graphwar_function_input::GraphwarFunctionInput;
+                use gw2_rebuild::button_manager::ButtonManager as General;
+                use gw2_rebuild::function_button_manager::FunctionButtonManager as Function;
                 use std::mem::size_of;
-                type General = ButtonManager<Gd<GraphwarButton>>;
-                type Function =
-                    FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>;
                 let general_bytes = 16 + size_of::<RefCell<General>>();
                 let function_bytes = 16 + size_of::<RefCell<Function>>();
                 // In debug gdext 0.5.5 includes a ClassId in ObjectRtti under

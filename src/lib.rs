@@ -2,6 +2,16 @@
 
 #![allow(dead_code)]
 
+#[cfg(feature = "gdext-bindings")]
+use {
+    godot::{classes::Node, prelude::Gd},
+    graphwar_button::GraphwarButton,
+    graphwar_function_input::GraphwarFunctionInput,
+};
+
+#[cfg(not(feature = "gdext-bindings"))]
+use _scaffold::button_scene::{Gd, GraphwarButton, GraphwarFunctionInput, Node};
+
 pub mod axis_drawer;
 pub mod backtracer;
 pub mod button_manager;

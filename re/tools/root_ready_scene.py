@@ -235,14 +235,13 @@ def hooks(client):
             return one("::GraphwarNodes>::get_node_by_name_rec::<", "::" + target + ">")
 
         ready = one("GraphwarRootNode as ", "::INode>::ready")
-        node = "::<godot_core::obj::gd::Gd<godot_core::gen::classes::node::re_export::Node>>"
         sites = dict(
             base_mut=one("GraphwarRootNode as ", "::WithBaseField>::base_mut"),
             tree=one("::Node>", "::get_tree"), window=one("::SceneTree>", "::get_root"),
             direction=one("::Window>", "::set_layout_direction"),
             field=rec("GraphwarFunctionInput"), plane=rec("GraphwarPlane"),
-            buttons=one("::ButtonManager<", "::find_buttons" + node),
-            keypad=one("::FunctionButtonManager<", "::new" + node),
+            buttons=one(" <gw2_rebuild::button_manager::ButtonManager>", "::find_buttons"),
+            keypad=one(" <gw2_rebuild::function_button_manager::FunctionButtonManager>", "::new"),
             play_node=rec("Node"), control=rec("Control"),
             play=one(" <gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl>", "::new"),
             progress=one("::GraphwarCampaignControl>", "::get_current_level"),

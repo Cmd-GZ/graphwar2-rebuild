@@ -7,8 +7,8 @@
 //! 4. `GraphwarReplayScreenControl`
 //! 5. `GraphwarAudioControl`
 //! 6. `GraphwarTextureLoader`
-//! 7. `ButtonManager<Gd<GraphwarButton>>`
-//! 8. `FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>`
+//! 7. `ButtonManager`
+//! 8. `FunctionButtonManager`
 //! 9. `GraphwarLogger`
 //!
 //! Original Linux x86-64 (`.reference/game/libgraphwarrust.so`) and Android arm64 2.0.60
@@ -188,7 +188,7 @@ fn all_nine_controllers_have_zero_player_build_gated_struct_fields() {
 
 #[test]
 #[cfg(target_pointer_width = "64")]
-fn non_gdext_logger_and_generic_controllers_match_binary_layout() {
+fn logger_and_button_controllers_match_binary_layout() {
     use gw2_rebuild::button_manager::ButtonManager;
     use gw2_rebuild::function_button_manager::FunctionButtonManager;
     use gw2_rebuild::graphwar_logger::GraphwarLogger;
@@ -211,22 +211,29 @@ fn non_gdext_logger_and_generic_controllers_match_binary_layout() {
         ORIG_LOGGER_SIZE + RC_REFCELL_HEADER
     );
 
-    // 7. ButtonManager<B>: independent of B's size (Vec<B> is 24 B + Box<dyn FnMut(&str)> is 16 B).
-    assert_eq!(size_of::<ButtonManager<()>>(), ORIG_BUTTON_MANAGER_SIZE);
-    assert_eq!(align_of::<ButtonManager<()>>(), 8);
+    assert_eq!(size_of::<ButtonManager>(), ORIG_BUTTON_MANAGER_SIZE);
+    assert_eq!(align_of::<ButtonManager>(), 8);
     assert_eq!(
-        ButtonManager::<()>::field_layout(),
+        ButtonManager::field_layout(),
         [("buttons", 0x00, 24), ("send", 0x18, 16)]
     );
 
-    // 8. FunctionButtonManager<B, [u64; 3]> (24 B input handle, matching release Gd<GraphwarFunctionInput>).
+    // The input handle is inline. Account for the offline handle here and
+    // independently require the original release size in the Godot test.
+    #[cfg(feature = "gdext-bindings")]
+    let input = size_of::<godot::prelude::Gd<gw2_rebuild::graphwar_function_input::GraphwarFunctionInput>>();
+    #[cfg(not(feature = "gdext-bindings"))]
+    let input = {
+        use gw2_rebuild::_scaffold::button_scene::{Gd, GraphwarFunctionInput};
+        size_of::<Gd<GraphwarFunctionInput>>()
+    };
     assert_eq!(
-        size_of::<FunctionButtonManager<(), [u64; 3]>>(),
-        ORIG_FUNCTION_BUTTON_MANAGER_SIZE
+        size_of::<FunctionButtonManager>() - input,
+        ORIG_FUNCTION_BUTTON_MANAGER_SIZE - 24
     );
     assert_eq!(
-        FunctionButtonManager::<(), [u64; 3]>::field_layout(),
-        [("buttons", 0x00, 24), ("backend", 0x18, 16), ("input", 0x28, 24)]
+        FunctionButtonManager::field_layout(),
+        [("buttons", 0x00, 24), ("backend", 0x18, 16), ("input", 0x28, input)]
     );
 }
 
@@ -238,9 +245,7 @@ mod gdext_controllers_layout_truth {
     use gw2_rebuild::button_manager::ButtonManager;
     use gw2_rebuild::function_button_manager::FunctionButtonManager;
     use gw2_rebuild::graphwar_audio_control::GraphwarAudioControl;
-    use gw2_rebuild::graphwar_button::GraphwarButton;
     use gw2_rebuild::graphwar_campaign_control::GraphwarCampaignControl;
-    use gw2_rebuild::graphwar_function_input::GraphwarFunctionInput;
     use gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl;
     use gw2_rebuild::graphwar_logger::GraphwarLogger;
     use gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl;
@@ -383,8 +388,8 @@ mod gdext_controllers_layout_truth {
         assert_eq!(tex_fields[12], ("play", 0x240, 16 + extra));
         assert_eq!(tex_fields[17], ("empty_set", 0x290 + 5 * extra, 16 + extra));
 
-        // 7. ButtonManager<Gd<GraphwarButton>>: 40 B release & debug (`RcBox` 64 B = 0x40), 0 inline Gd.
-        type LiveButtonManager = ButtonManager<Gd<GraphwarButton>>;
+        // 7. ButtonManager: 40 B release & debug (`RcBox` 64 B = 0x40), 0 inline Gd.
+        type LiveButtonManager = ButtonManager;
         assert_eq!(size_of::<LiveButtonManager>(), ORIG_BUTTON_MANAGER_SIZE);
         assert_eq!(align_of::<LiveButtonManager>(), 8);
         assert_eq!(
@@ -395,10 +400,9 @@ mod gdext_controllers_layout_truth {
         assert_disjoint_offsets("ButtonManager", ORIG_BUTTON_MANAGER_SIZE, &bm_fields);
         assert_eq!(bm_fields, [("buttons", 0x00, 24), ("send", 0x18, 16)]);
 
-        // 8. FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>:
+        // 8. FunctionButtonManager:
         //    64 B release (`RcBox` 88 B = 0x58), 1 inline Gd<GraphwarFunctionInput>.
-        type LiveFunctionButtonManager =
-            FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>;
+        type LiveFunctionButtonManager = FunctionButtonManager;
         let expected_fbm = ORIG_FUNCTION_BUTTON_MANAGER_SIZE + extra;
         assert_eq!(size_of::<LiveFunctionButtonManager>(), expected_fbm);
         assert_eq!(align_of::<LiveFunctionButtonManager>(), 8);

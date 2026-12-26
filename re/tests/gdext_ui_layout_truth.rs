@@ -99,14 +99,14 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ("ad_switch", "Option<Gd<GraphwarAdSwitch>>", None),
     (
         "button_manager",
-        "Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>",
+        "Option<Rc<RefCell<ButtonManager>>>",
         None,
     ),
     ("button_rx", "Option<Receiver<String>>", None),
     ("replay_events_rx", "Option<Receiver<LoadedGame>>", None),
     (
         "function_button_manager",
-        "Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>",
+        "Option<Rc<RefCell<FunctionButtonManager>>>",
         None,
     ),
     ("screens", "ScreenMap", None),

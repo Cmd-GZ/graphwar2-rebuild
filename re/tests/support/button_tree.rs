@@ -1,8 +1,8 @@
 //! Replace only the node tree and button handles. Both managers must do
 //! their own discovery and leave an observable registration order.
-use gw2_rebuild::button_manager::{ButtonHandle, ButtonManager, ButtonTree};
-use gw2_rebuild::function_button_manager::{
-    ButtonEdit, FunctionButtonInput, FunctionButtonManager,
+use gw2_rebuild::_scaffold::button_scene::{
+    button_manager::ButtonManager, function_button_manager::FunctionButtonManager,
+    Gd, GraphwarFunctionInput, Node as Host,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -32,47 +32,24 @@ impl Node {
 
     pub fn check_both(&self, expected: &[&str]) {
         let order = Rc::new(RefCell::new(Vec::new()));
-        let root = Tree(self, order.clone());
+        let root = self.build(&order);
         let all = ButtonManager::new(root.clone(), Box::new(|_| unreachable!()));
         assert_eq!(all.borrow().wired_button_count(), expected.len());
         assert_eq!(order.take(), expected);
-        let keypad = FunctionButtonManager::new(root, NoInput, Box::new(|_| unreachable!()));
+        let keypad = FunctionButtonManager::new(
+            root,
+            GraphwarFunctionInput::record(|_| unreachable!()),
+            Box::new(|_| unreachable!()),
+        );
         assert_eq!(keypad.borrow().wired_button_count(), expected.len());
         assert_eq!(order.take(), expected);
     }
-}
 
-type Order = Rc<RefCell<Vec<&'static str>>>;
-
-#[derive(Clone)]
-struct Tree<'a>(&'a Node, Order);
-
-struct Button(&'static str, Order);
-
-impl ButtonTree for Tree<'_> {
-    type Button = Button;
-    fn for_each_child(&self, mut visit: impl FnMut(Self)) {
-        for child in &self.0.children {
-            visit(Tree(child, self.1.clone()));
-        }
-    }
-
-    fn as_button(&self) -> Option<Self::Button> {
-        self.0
-            .is_button
-            .then(|| Button(self.0.name, self.1.clone()))
-    }
-}
-
-impl ButtonHandle for Button {
-    fn subscribe(&mut self, _: impl FnMut(&str) + 'static) {
-        self.1.borrow_mut().push(self.0);
-    }
-}
-
-struct NoInput;
-impl FunctionButtonInput for NoInput {
-    fn edit(&mut self, _: ButtonEdit<'_>) {
-        unreachable!()
+    fn build(&self, order: &Rc<RefCell<Vec<&'static str>>>) -> Gd<Host> {
+        let children = self.children.iter().map(|c| c.build(order)).collect();
+        let log = order.clone();
+        let name = self.name;
+        let attach = self.is_button.then_some(move |_| log.borrow_mut().push(name));
+        Host::tree(children, || {}, attach)
     }
 }

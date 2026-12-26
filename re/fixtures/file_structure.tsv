@@ -47,7 +47,7 @@
 #   src/math_function.rs                           槽=15   锚点行=15   同锚组=5   可定序=4   funcstart=7   lines=52..478   S/W/A/X=2/0/1/0 相邻对一致=100%(1/1) 全局一致=100% [扩展口径 100%(1/1)] 缺口G1/G2/G3/G4=0/0/0/1(+G1灵敏度3) hyb未锚定=6
 # S/W 相邻对一致 130/136，排除锚点同起行 6 对、复原同行 13 对（两侧同时并列只计前者）。
 # S/W 全部 1285 对中，31 对逆序，其中 31 对跨度重叠。以下仅列相邻逆序对。
-# 逆序线索 src/graphwar_root_node.rs 0x3a5760 → 0x3afcf0  635..1445 → 656..676（跨度重叠）  GraphwarRootNode::process:3053 → GraphwarRootNode::check_save_level:2768
+# 逆序线索 src/graphwar_root_node.rs 0x3a5760 → 0x3afcf0  635..1445 → 656..676（跨度重叠）  GraphwarRootNode::process:3052 → GraphwarRootNode::check_save_level:2767
 # 逆序线索 src/graphwar_setup_control.rs 0x4d3180 → 0x4c1e40  100..831 → 178..180（跨度重叠）  GraphwarSetupControl::process:2107 → GraphwarSetupControl::update_name:1592
 # 逆序线索 src/entity_drawer.rs 0x4b4b60 → 0x4b9530  60..597 → 192..192（跨度重叠）  EntityDrawer::process:1116 → EntityDrawer::update_sprite:707
 # 逆序线索 src/entity_drawer.rs 0x4b2890 → 0x4bb6b0  244..608 → 323..323（跨度重叠）  EntityDrawer::draw:1182 → EntityDrawer::get_entity_skin_sprite:854
@@ -129,20 +129,20 @@ src/graphwar_game_state_manager.rs	1147	GraphwarGameStateManager::handle_graphic
 src/graphwar_game_state_manager.rs	1187	GraphwarGameStateManager::handle_chat_message	src/graphwar_game_state_manager.rs:1251	33	40	顺序一致	32	1	1187..1187	1	是	0x473d00	S	—
 src/graphwar_root_node.rs	114	—	—	1	0	未匹配	—	1	114..114	1	是	0x3b5ac0	—	—
 src/graphwar_root_node.rs	161	—	—	2	47	同锚组不可定序	46	1	161..161	4	否	0x3aa6a0,0x3aa820,0x3b5910,0x3b5ce0	—	—
-src/graphwar_root_node.rs	225	GraphwarRootNode::process_button_pressed	src/graphwar_root_node.rs:2463	3	64	首个匹配	63	84	225..851	1	是	0x3b0830	S	—
-src/graphwar_root_node.rs	635	GraphwarRootNode::process	src/graphwar_root_node.rs:3053	4	410	交叠(G2)	0	47	635..1445	1	是	0x3a5760	S	—
-src/graphwar_root_node.rs	656	GraphwarRootNode::check_save_level	src/graphwar_root_node.rs:2768	5	21	交叠(G2)	0	3	656..676	1	是	0x3afcf0	S	—
-src/graphwar_root_node.rs	861	GraphwarRootNode::request_permissions_result	src/graphwar_root_node.rs:2783	6	205	顺序一致	184	1	861..861	1	是	0x3b4ec0	S	—
-src/graphwar_root_node.rs	868	GraphwarRootNode::purchase_confirmed	src/graphwar_root_node.rs:2802	7	7	顺序一致	6	2	868..870	1	是	0x3afe90	S	—
+src/graphwar_root_node.rs	225	GraphwarRootNode::process_button_pressed	src/graphwar_root_node.rs:2462	3	64	首个匹配	63	84	225..851	1	是	0x3b0830	S	—
+src/graphwar_root_node.rs	635	GraphwarRootNode::process	src/graphwar_root_node.rs:3052	4	410	交叠(G2)	0	47	635..1445	1	是	0x3a5760	S	—
+src/graphwar_root_node.rs	656	GraphwarRootNode::check_save_level	src/graphwar_root_node.rs:2767	5	21	交叠(G2)	0	3	656..676	1	是	0x3afcf0	S	—
+src/graphwar_root_node.rs	861	GraphwarRootNode::request_permissions_result	src/graphwar_root_node.rs:2782	6	205	顺序一致	184	1	861..861	1	是	0x3b4ec0	S	—
+src/graphwar_root_node.rs	868	GraphwarRootNode::purchase_confirmed	src/graphwar_root_node.rs:2801	7	7	顺序一致	6	2	868..870	1	是	0x3afe90	S	—
 src/graphwar_root_node.rs	884	—	—	8	16	同锚组不可定序	13	2	884..886	2	否	0x426430,0x433c00	—	—
-src/graphwar_root_node.rs	892	GraphwarRootNode::purchase_denied	src/graphwar_root_node.rs:2834	9	8	顺序一致	5	2	892..894	1	是	0x3afb00	S	—
-src/graphwar_root_node.rs	904	GraphwarRootNode::get_media_storage_path	src/graphwar_root_node.rs:2851	10	12	顺序一致	9	1	904..904	1	是	0x3b00d0	S	—
+src/graphwar_root_node.rs	892	GraphwarRootNode::purchase_denied	src/graphwar_root_node.rs:2833	9	8	顺序一致	5	2	892..894	1	是	0x3afb00	S	—
+src/graphwar_root_node.rs	904	GraphwarRootNode::get_media_storage_path	src/graphwar_root_node.rs:2850	10	12	顺序一致	9	1	904..904	1	是	0x3b00d0	S	—
 src/graphwar_root_node.rs	1246	—	—	11	342	未匹配	341	1	1246..1246	1	是	0x3b56c0	—	—
-src/graphwar_root_node.rs	1302	GraphwarRootNode::ready	src/graphwar_root_node.rs:2926	12	56	顺序一致	55	12	1302..1402	1	是	0x3a2e10	S	—
-src/graphwar_root_node.rs	1319	GraphwarRootNode::ready	—	13	17	交叠(G2)	0	1	1319..1319	2	否	0x3a54e0,0x3b6ed0	—	hyb:fp:推断同源:score=0.5867:margin=0.2221 src/graphwar_root_node.rs:2926
-src/graphwar_root_node.rs	1324	GraphwarRootNode::ready	—	14	5	同锚组不可定序	4	1	1324..1324	2	否	0x3a55e0,0x3b7020	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:2926
-src/graphwar_root_node.rs	1338	GraphwarRootNode::ready	src/graphwar_root_node.rs:2926	15	14	复原同行	13	1	1338..1338	1	是	0x3a5660	W	—
-src/graphwar_root_node.rs	1348	GraphwarRootNode::ready	—	16	10	同锚组不可定序	9	1	1348..1348	2	否	0x3a5620,0x3b6e00	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:2926
+src/graphwar_root_node.rs	1302	GraphwarRootNode::ready	src/graphwar_root_node.rs:2925	12	56	顺序一致	55	12	1302..1402	1	是	0x3a2e10	S	—
+src/graphwar_root_node.rs	1319	GraphwarRootNode::ready	—	13	17	交叠(G2)	0	1	1319..1319	2	否	0x3a54e0,0x3b6ed0	—	hyb:fp:推断同源:score=0.5867:margin=0.2221 src/graphwar_root_node.rs:2925
+src/graphwar_root_node.rs	1324	GraphwarRootNode::ready	—	14	5	同锚组不可定序	4	1	1324..1324	2	否	0x3a55e0,0x3b7020	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:2925
+src/graphwar_root_node.rs	1338	GraphwarRootNode::ready	src/graphwar_root_node.rs:2925	15	14	复原同行	13	1	1338..1338	1	是	0x3a5660	W	—
+src/graphwar_root_node.rs	1348	GraphwarRootNode::ready	—	16	10	同锚组不可定序	9	1	1348..1348	2	否	0x3a5620,0x3b6e00	—	hyb:fp:未知:score=0.3133:margin=0.0000 src/graphwar_root_node.rs:2925
 src/graphwar_remote_event_handler.rs	135	GraphwarRemoteEventHandler::is_leader	src/graphwar_remote_event_handler.rs:58	1	0	首个匹配	—	2	135..136	1	是	0x3e5910	S	—
 src/graphwar_remote_event_handler.rs	143	GraphwarRemoteEventHandler::handle_client_remote_event	src/graphwar_remote_event_handler.rs:65	2	8	顺序一致	6	80	143..435	1	是	0x3dee00	S	—
 src/graphwar_remote_event_handler.rs	444	GraphwarRemoteEventHandler::handle_server_remote_event	src/graphwar_remote_event_handler.rs:380	3	301	顺序一致	8	88	444..871	1	是	0x3e2830	S	—
@@ -226,15 +226,15 @@ src/entity_drawer.rs	398	EntityDrawer::get_entity_name_label	src/entity_drawer.r
 src/entity_drawer.rs	513	—	—	10	115	未匹配	110	1	513..513	1	是	0x4bc240	—	—
 src/entity_drawer.rs	532	EntityDrawer::ready	src/entity_drawer.rs:1088	11	19	顺序一致	18	7	532..576	1	是	0x4b4130	S	—
 src/graphwar_function_input.rs	27	—	—	1	0	未匹配	—	1	27..27	1	是	0x4ea480	—	—
-src/graphwar_function_input.rs	97	GraphwarFunctionInput::delete_token_at_caret	src/graphwar_function_input.rs:525	2	70	首个匹配	69	1	97..97	1	是	0x4f44c0	S	—
-src/graphwar_function_input.rs	145	GraphwarFunctionInput::move_caret_right	src/graphwar_function_input.rs:533	3	48	顺序一致	47	6	145..189	1	是	0x4f3910	S	—
-src/graphwar_function_input.rs	198	GraphwarFunctionInput::delete_token_after_caret	src/graphwar_function_input.rs:542	4	53	顺序一致	8	6	198..246	1	是	0x4f4a60	S	—
-src/graphwar_function_input.rs	253	GraphwarFunctionInput::move_caret_left	src/graphwar_function_input.rs:554	5	55	顺序一致	6	1	253..253	1	是	0x4f3210	S	—
-src/graphwar_function_input.rs	327	GraphwarFunctionInput::force_update_cb	src/graphwar_function_input.rs:627	6	74	顺序一致	73	5	327..343	1	是	0x4f2200	S	—
+src/graphwar_function_input.rs	97	GraphwarFunctionInput::delete_token_at_caret	src/graphwar_function_input.rs:505	2	70	首个匹配	69	1	97..97	1	是	0x4f44c0	S	—
+src/graphwar_function_input.rs	145	GraphwarFunctionInput::move_caret_right	src/graphwar_function_input.rs:513	3	48	顺序一致	47	6	145..189	1	是	0x4f3910	S	—
+src/graphwar_function_input.rs	198	GraphwarFunctionInput::delete_token_after_caret	src/graphwar_function_input.rs:522	4	53	顺序一致	8	6	198..246	1	是	0x4f4a60	S	—
+src/graphwar_function_input.rs	253	GraphwarFunctionInput::move_caret_left	src/graphwar_function_input.rs:534	5	55	顺序一致	6	1	253..253	1	是	0x4f3210	S	—
+src/graphwar_function_input.rs	327	GraphwarFunctionInput::force_update_cb	src/graphwar_function_input.rs:607	6	74	顺序一致	73	5	327..343	1	是	0x4f2200	S	—
 src/graphwar_function_input.rs	434	—	—	7	107	同锚组不可定序	90	1	434..434	4	否	0x4e6dc0,0x4e6f40,0x4e9ee0,0x4ea2d0	—	—
 src/graphwar_function_input.rs	466	—	—	8	32	未匹配	31	1	466..466	1	是	0x4ea080	—	—
-src/graphwar_function_input.rs	508	GraphwarFunctionInput::ready	src/graphwar_function_input.rs:697	9	42	顺序一致	41	1	508..508	1	是	0x4fd1b0	S	—
-src/graphwar_function_input.rs	521	GraphwarFunctionInput::process	src/graphwar_function_input.rs:709	10	13	顺序一致	12	9	521..607	1	是	0x4fd4a0	S	—
+src/graphwar_function_input.rs	508	GraphwarFunctionInput::ready	src/graphwar_function_input.rs:677	9	42	顺序一致	41	1	508..508	1	是	0x4fd1b0	S	—
+src/graphwar_function_input.rs	521	GraphwarFunctionInput::process	src/graphwar_function_input.rs:689	10	13	顺序一致	12	9	521..607	1	是	0x4fd4a0	S	—
 src/graphwar_computer_player_manager.rs	84	GraphwarComputerPlayerManager::new	src/graphwar_computer_player_manager.rs:508	1	0	首个匹配	—	1	84..84	1	是	0x47a720	S	—
 src/graphwar_computer_player_manager.rs	195	GraphwarComputerPlayerManager::add_computer_player	src/graphwar_computer_player_manager.rs:586	2	111	顺序一致	110	5	195..203	1	是	0x478fc0	S	—
 src/graphwar_computer_player_manager.rs	221	GraphwarComputerPlayerManager::handle_tick	src/graphwar_computer_player_manager.rs:627	3	26	顺序一致	17	4	221..248	1	是	0x4785f0	S	—

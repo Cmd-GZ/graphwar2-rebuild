@@ -26,7 +26,6 @@ use crate::{
     graphwar_ad_switch::GraphwarAdSwitch,
     graphwar_audio_control::GraphwarAudioControl,
     graphwar_backend::GraphwarBackend,
-    graphwar_button::GraphwarButton,
     graphwar_campaign_control::GraphwarCampaignControl,
     graphwar_computer_player_manager::ComputerPlayers,
     graphwar_event::{self as ge, GraphwarEvent},
@@ -2258,7 +2257,7 @@ pub struct GraphwarRootNode {
     ad_switch: Option<Gd<GraphwarAdSwitch>>,
 
     /// Scene-wide button manager forwarding commands to `button_rx`.
-    button_manager: Option<Rc<RefCell<ButtonManager<Gd<GraphwarButton>>>>>,
+    button_manager: Option<Rc<RefCell<ButtonManager>>>,
 
     /// Receiver drained each frame in `process` and routed through `process_button_pressed`.
     button_rx: Option<Receiver<String>>,
@@ -2267,7 +2266,7 @@ pub struct GraphwarRootNode {
     replay_events_rx: Option<Receiver<LoadedGame>>,
 
     /// Math keypad button manager scoped to `PlayScreen` descendants.
-    function_button_manager: Option<Rc<RefCell<FunctionButtonManager<Gd<GraphwarButton>, Gd<GraphwarFunctionInput>>>>>,
+    function_button_manager: Option<Rc<RefCell<FunctionButtonManager>>>,
 
     /// Screen and popup items collected under `ScreensControl`.
     screens: ScreenMap,
