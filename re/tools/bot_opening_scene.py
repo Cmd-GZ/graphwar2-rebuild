@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import gzip
-import hashlib
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 
+from bot_replay_order import compare_rooms, digest, project, typed_wire
 from godot_pair import REPO_ROOT, pair
 from id_lifetime_analysis import require
 from id_lifetime_cases import CHACHA_PIN, MID, SEED_B
@@ -58,11 +58,19 @@ def play(stage: Path, client: Path, target: str, case: int, wire_only: bool, *, 
                                     stage=stage, wire_only=wire_only,
                                     pin_hash=SEED_B, pin_chacha=CHACHA_PIN, bot_test=(entry, inputs(case)))
         paths = sorted(p for p in Path(tmp).rglob("replays/*") if p.is_file())
+        saves = []
         for path, saved in zip(paths, result["replays"], strict=True):
             require(path.name == saved["file"], "unexpected replay filename")
             with gzip.open(path) as stream:
-                saved["deaths"] = [(life["entity_id"], row["tick"]) for row in map(json.loads, stream)
-                                   if (life := row["event"].get("LifeInfo")) and not life["alive"]]
+                rows = list(map(json.loads, stream))
+            require(len(rows) == saved["num_events"], "unexpected replay length")
+            saved["deaths"] = [(life["entity_id"], row["tick"]) for row in rows
+                               if (life := row["event"].get("LifeInfo")) and not life["alive"]]
+            if case == 4 and rows:
+                wire = typed_wire(result["trace"]["wire_frames"], len(saves) + 1)
+                saves.append(project(rows, wire))
+        if case == 4:
+            result["recordings"] = saves
         return result
 
 
@@ -87,11 +95,6 @@ def check_saves(events, saves, exit_screen=None):
         require(1 <= len(ticks) <= 2 and ticks[0] == due and ticks[-1] >= due,
                 f"{entity}: scheduled at {due}, recorded at {ticks}")
     return rooms
-
-
-def digest(events) -> str:
-    data = json.dumps(events, separators=(",", ":"), sort_keys=True, allow_nan=False).encode()
-    return hashlib.sha256(data).hexdigest()
 
 
 def shot(events: list) -> dict:
@@ -180,21 +183,27 @@ def check_popup(stage, client, target, late, row, wire_only):
     require(result == dict(row, first=shot(events[:-1])), "different shot, ID stream or next room")
     print(target, "setup and popup exit replay sizes (events)",
           [[s["num_events"] for s in r["replays"]] for r in (late, run)], flush=True)
+    return run["recordings"]
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--client", type=Path, default=DEFAULT_CLIENT)
     ap.add_argument("--wire-only", action="store_true", help="Optimized rebuild with inlined allocation sites")
+    ap.add_argument("--ending-only", action="store_true", help="Check just case 4 at both exits")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true", help="Update observations after comparing both builds")
     args = ap.parse_args()
+    if not __debug__:
+        ap.error("the reference reader needs assertions")
+    if args.write and args.ending_only:
+        ap.error("cannot update the fixture with a partial run")
     if args.write and args.wire_only:
         ap.error("use a debug build to update all fields")
     rows = []
     with pair(args.client, snapshot_client=True) as (stage, _, client):
-        for case in CASES:
+        for case in ((4,) if args.ending_only else CASES):
             reference = play(stage, client[-1], "original", case, False)
             ref = summarize(reference, case)
             run = play(stage, client[-1], "rebuilt", case, args.wire_only)
@@ -208,15 +217,20 @@ def main():
                   "next soldier", ref["next_soldier"],
                   "deaths in replay", [r["replays"][0]["deaths"] for r in (reference, run)], flush=True)
             if case == 4:
-                check_popup(stage, client[-1], "original", reference, ref, False)
-                check_popup(stage, client[-1], "rebuilt", run, rebuilt, args.wire_only)
+                original_popup = check_popup(stage, client[-1], "original", reference, ref, False)
+                rebuilt_popup = check_popup(stage, client[-1], "rebuilt", run, rebuilt, args.wire_only)
+                compare_rooms([reference["recordings"], original_popup, run["recordings"], rebuilt_popup])
     encoded = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
     if args.write:
         OUT.write_text(encoded)
     else:
-        require(OUT.read_text() == encoded, "observations differ from the reference")
+        truth = OUT.read_text()
+        if args.ending_only:
+            truth = "".join(r for r in truth.splitlines(keepends=True) if json.loads(r)["case"] == 4)
+        require(truth == encoded, "observations differ from the reference")
     scope = "server notifications" if args.wire_only else "server notifications and allocation order"
-    print(f"{len(rows)} paired searches matched: {scope}")
+    runs = "search" if len(rows) == 1 else "searches"
+    print(f"{len(rows)} paired {runs} matched for {scope}")
 
 
 if __name__ == "__main__":
