@@ -27,7 +27,7 @@ use crate::{
     graphwar_audio_control::godot_host::GodotAudioControl,
     graphwar_backend::GraphwarBackend,
     graphwar_button::GraphwarButton,
-    graphwar_campaign_control::{CampaignLevelNodes, GodotCampaignFileAccess, LiveCampaignControl},
+    graphwar_campaign_control::GraphwarCampaignControl,
     graphwar_computer_player_manager::ComputerPlayers,
     graphwar_event::{self as ge, GraphwarEvent},
     graphwar_function_input::GraphwarFunctionInput,
@@ -54,7 +54,6 @@ use crate::{
     _scaffold::root_wiring::{RootWiring, DEMO_SOLDIERS},
     entity_drawer::EntityDrawer,
     graphwar_audio_control::godot_host::{ActiveFunctionSnapshot, AudioPlayedRecord},
-    graphwar_campaign_control::GraphwarCampaignControl,
     graphwar_mode_manager::GraphwarModeManager,
     graphwar_module_container::{self, MODULES},
 };
@@ -760,7 +759,13 @@ pub trait CommandBusHost {
     fn on_show_screen(&mut self, screen: Screen);
     fn on_show_pop_up(&mut self, popup: Screen);
     fn on_populate_join_level_popup(&mut self, _level_key: &str) {}
-    fn on_open_join_level_popup(&mut self, level_key: &str, _state: &mut RootControlState) {
+    fn app_mode_mut<'a>(&'a mut self, state: &'a mut RootControlState) -> &'a mut AppMode {
+        &mut state.app_mode
+    }
+    fn selected_level_mut<'a>(&'a mut self, state: &'a mut RootControlState) -> &'a mut Option<String> {
+        &mut state.selected_level
+    }
+    fn on_open_join_level_popup(&mut self, level_key: &str) {
         self.on_populate_join_level_popup(level_key);
         self.on_show_pop_up(Screen::JoinLevelPopUp);
     }
@@ -773,8 +778,25 @@ pub trait CommandBusHost {
     fn on_start_client_to_remote_server(&mut self, _addr: std::net::SocketAddr) {}
     fn on_stop_client(&mut self) {}
     fn on_setup_level(&mut self, _level_key: &str) {}
+    fn on_start_level(&mut self, state: &RootControlState) {
+        if let Some(level_key) = state.selected_level.as_deref() {
+            self.on_start_server((state.app_mode == AppMode::Campaign).then_some(level_key));
+            self.on_start_client_to_local_server();
+            self.on_setup_level(level_key);
+        }
+    }
     fn on_check_save_level(&mut self, _state: &RootControlState) {}
     fn on_save_game(&mut self) {}
+    fn on_finish_play(&mut self, state: &mut RootControlState) {
+        if matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
+            self.on_save_game();
+        }
+        self.on_set_hidden_muted(false);
+        *self.selected_level_mut(state) = None;
+        self.on_stop_client();
+        self.on_stop_server();
+        self.on_drop_video_writer();
+    }
     fn on_start_lan_broadcaster(&mut self) {}
     fn on_stop_lan_broadcaster(&mut self) {}
     fn on_start_server_broker_handler(&mut self) {}
@@ -840,20 +862,20 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
     let parsed = classify_button_command(cmd);
     match parsed {
         ButtonCommand::PlayerSettings => {
-            state.app_mode = AppMode::PlayerSettings;
+            *host.app_mode_mut(state) = AppMode::PlayerSettings;
             host.on_show_screen(Screen::PlayerScreen);
         }
         ButtonCommand::ExitPlayerSettings => {
-            state.app_mode = AppMode::MainMenu;
+            *host.app_mode_mut(state) = AppMode::MainMenu;
             host.on_show_screen(Screen::MainMenu);
         }
         ButtonCommand::Campaign => {
-            state.app_mode = AppMode::Campaign;
+            *host.app_mode_mut(state) = AppMode::Campaign;
             host.on_show_screen(Screen::Campaign);
         }
         ButtonCommand::Level(level_key) => {
-            state.selected_level = Some(level_key.to_owned());
-            host.on_open_join_level_popup(level_key, state);
+            *host.selected_level_mut(state) = Some(level_key.to_owned());
+            host.on_open_join_level_popup(level_key);
         }
         ButtonCommand::NextCheckpoint => {
             if state.app_mode == AppMode::Replay {
@@ -864,7 +886,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_replay_update();
             host.on_enable_replay_buttons();
             host.on_enable_play_chat_button(false);
-            state.app_mode = AppMode::Replay;
+            *host.app_mode_mut(state) = AppMode::Replay;
             host.on_show_screen(Screen::ReplayLobby);
         }
         ButtonCommand::PrevCheckpoint => {
@@ -901,14 +923,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
                     host.on_show_screen(Screen::MainMenu);
                 }
             }
-            if matches!(state.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
-                host.on_save_game();
-            }
-            host.on_set_hidden_muted(false);
-            state.selected_level = None;
-            host.on_stop_client();
-            host.on_stop_server();
-            host.on_drop_video_writer();
+            host.on_finish_play(state);
         }
         ButtonCommand::AddBotTier(tier) => {
             let strength = ADD_BOT_STRENGTHS[tier as usize];
@@ -940,19 +955,11 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
                 host.on_update_replay_mute();
             }
         }
-        ButtonCommand::StartLevel => {
-            if let Some(level_key) = state.selected_level.as_deref() {
-                host.on_start_server(
-                    (state.app_mode == AppMode::Campaign).then_some(level_key),
-                );
-                host.on_start_client_to_local_server();
-                host.on_setup_level(level_key);
-            }
-        }
+        ButtonCommand::StartLevel => host.on_start_level(state),
         ButtonCommand::Multiplayer => {
             host.on_start_lan_broadcaster();
             host.on_start_server_broker_handler();
-            state.app_mode = AppMode::Multiplayer;
+            *host.app_mode_mut(state) = AppMode::Multiplayer;
             host.on_show_screen(Screen::LanLobby);
         }
         ButtonCommand::CreateGame => {
@@ -963,7 +970,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_toggle_mute();
         }
         ButtonCommand::CancelLevel => {
-            state.selected_level = None;
+            *host.selected_level_mut(state) = None;
             host.on_show_screen(Screen::Campaign);
         }
         ButtonCommand::JoinJoinIp => {
@@ -1007,8 +1014,8 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_iap_unlock_skins();
         }
         ButtonCommand::ExitCampaign => {
-            state.selected_level = None;
-            state.app_mode = AppMode::MainMenu;
+            *host.selected_level_mut(state) = None;
+            *host.app_mode_mut(state) = AppMode::MainMenu;
             host.on_show_screen(Screen::MainMenu);
         }
         ButtonCommand::AskExitPlay => match state.app_mode {
@@ -1018,7 +1025,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             AppMode::Replay => {
                 host.on_show_screen(Screen::ReplayLobby);
                 host.on_set_hidden_muted(false);
-                state.selected_level = None;
+                *host.selected_level_mut(state) = None;
                 host.on_stop_client();
                 host.on_stop_server();
                 host.on_drop_video_writer();
@@ -1031,7 +1038,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
         ButtonCommand::ExitLanLobby => {
             host.on_stop_lan_broadcaster();
             host.on_stop_server_broker_handler();
-            state.app_mode = AppMode::MainMenu;
+            *host.app_mode_mut(state) = AppMode::MainMenu;
             host.on_show_screen(Screen::MainMenu);
         }
         ButtonCommand::CancelJoinIp => {
@@ -1067,7 +1074,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
         ButtonCommand::ExitReplayLobby => {
             host.on_disable_replay_buttons();
             host.on_enable_play_chat_button(true);
-            state.app_mode = AppMode::MainMenu;
+            *host.app_mode_mut(state) = AppMode::MainMenu;
             host.on_show_screen(Screen::MainMenu);
         }
         ButtonCommand::CancelConnecting => {
@@ -1322,17 +1329,6 @@ pub const VIEWPORT_SIZE: (f32, f32) = (1600.0, 900.0);
 type ScreenMap = HashMap<String, Gd<CanvasItem>>;
 
 #[cfg(feature = "gdext-bindings")]
-/// No-op campaign node sink used when saving progress outside an attached scene tree.
-struct NoopCampaignNodes;
-
-#[cfg(feature = "gdext-bindings")]
-impl CampaignLevelNodes for NoopCampaignNodes {
-    fn set_level_visible(&mut self, _node_name: &str, _visible: bool) -> Option<()> {
-        Some(())
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
 /// Drains queued client events directly on `GraphwarGameClient`, cancelling pending bot workers
 /// on return to `Setup` and forwarding dev-only observations into the diagnostics sidecar.
 fn drain_root_client_events(
@@ -1454,14 +1450,12 @@ impl GameStateTransitionHost for GraphwarRootNode {
         self.open_popup(popup.name());
     }
 
-    fn on_check_save_level(&mut self, state: &RootControlState) {
-        Self::check_save_level(
-            state, &self.backend, self.campaign_control.as_deref(), &mut GodotCampaignFileAccess::new(),
-        );
+    fn on_check_save_level(&mut self, _state: &RootControlState) {
+        self.check_save_level();
     }
 
     fn on_stop_client(&mut self) {
-        Self::stop_live_client(&self.backend);
+        Self::stop_live_client(&mut self.backend.borrow_mut());
         #[cfg(not(feature = "player-build"))]
         {
             self.diag_clear_session();
@@ -1742,7 +1736,38 @@ impl GraphwarRootNode {
         }
     }
 
-    fn take_control_state(&mut self) -> RootControlState {
+    fn start_local_server(&self, _level: Option<&str>) {
+        let mut backend = self.backend.borrow_mut();
+        #[cfg(not(feature = "player-build"))]
+        if let Some(index) = _level.and_then(GraphwarCampaignControl::get_level_as_int) {
+            return GraphwarRootNode::start_campaign_server(
+                &mut backend, self.requested_server_port, index as usize,
+            );
+        }
+        backend.start_server(self.requested_server_port);
+    }
+
+    fn start_local_client(&self) {
+        let _started = self.backend.borrow_mut()
+            .start_client_to_local_server(GraphwarBackend::network_client);
+        #[cfg(not(feature = "player-build"))]
+        if _started {
+            GraphwarRootNode::diag_attach_live_session(self.base.obj_sys() as usize, &self.backend, true);
+        }
+    }
+
+    fn start_selected_level(&self) {
+        let Some(level_key) = self.selected_level.as_deref() else { return };
+        self.start_local_server((self.app_mode == AppMode::Campaign).then_some(level_key));
+        self.start_local_client();
+        self.backend.borrow_mut().setup_level(level_key, |core| {
+            process_root_client_frame(self.base.obj_sys() as usize, false, core);
+        });
+        #[cfg(not(feature = "player-build"))]
+        self.diag_action(|| AppBridgeAction::StartLevel(level_key.to_owned()));
+    }
+
+    fn control_state(&self) -> RootControlState {
         #[cfg(feature = "video-codecs")]
         let video_end_tick = self.video_writer.is_some().then_some(self.video_end_tick);
         #[cfg(not(feature = "video-codecs"))]
@@ -1750,7 +1775,8 @@ impl GraphwarRootNode {
         RootControlState {
             app_mode: self.app_mode,
             previous_game_state: self.previous_game_state,
-            selected_level: self.selected_level.take(),
+            // Live commands write the mode and selected level directly on the root.
+            selected_level: None,
             is_saving_summary: self.is_saving_summary,
             video_end_tick,
             waiting_for_permissions: self.waiting_for_permissions,
@@ -1761,9 +1787,6 @@ impl GraphwarRootNode {
     }
 
     fn restore_control_state(&mut self, state: RootControlState) {
-        self.app_mode = state.app_mode;
-        self.previous_game_state = state.previous_game_state;
-        self.selected_level = state.selected_level;
         self.is_saving_summary = state.is_saving_summary;
         if let Some(end) = state.video_end_tick {
             self.video_end_tick = end;
@@ -1932,11 +1955,12 @@ impl CommandBusHost for GraphwarRootNode {
         self.diag_action(|| AppBridgeAction::ShowPopUp(popup.name()));
     }
 
-    fn on_open_join_level_popup(&mut self, level_key: &str, state: &mut RootControlState) {
-        self.selected_level = state.selected_level.take();
-        self.on_populate_join_level_popup(level_key);
-        CommandBusHost::on_show_pop_up(self, Screen::JoinLevelPopUp);
-        state.selected_level = self.selected_level.take();
+    fn app_mode_mut<'a>(&'a mut self, _state: &'a mut RootControlState) -> &'a mut AppMode {
+        &mut self.app_mode
+    }
+
+    fn selected_level_mut<'a>(&'a mut self, _state: &'a mut RootControlState) -> &'a mut Option<String> {
+        &mut self.selected_level
     }
 
     fn on_populate_join_level_popup(&mut self, level_key: &str) {
@@ -1952,32 +1976,16 @@ impl CommandBusHost for GraphwarRootNode {
             .is_some_and(crate::graphwar_setup_control::GraphwarSetupControl::is_leader_local)
     }
 
-    fn on_start_server(&mut self, _level: Option<&str>) {
-        let mut backend = self.backend.borrow_mut();
-        #[cfg(not(feature = "player-build"))]
-        if let Some(index) = _level.and_then(GraphwarCampaignControl::get_level_as_int) {
-            return GraphwarRootNode::start_campaign_server(
-                &mut backend, self.requested_server_port, index as usize,
-            );
-        }
-        backend.start_server(self.requested_server_port);
+    fn on_start_server(&mut self, level: Option<&str>) {
+        self.start_local_server(level);
     }
 
     fn on_start_client_to_local_server(&mut self) {
-        let _started = self.backend.borrow_mut()
-            .start_client_to_local_server(GraphwarBackend::network_client);
-        #[cfg(not(feature = "player-build"))]
-        if _started {
-            GraphwarRootNode::diag_attach_live_session(self.base.obj_sys() as usize, &self.backend, true);
-        }
+        self.start_local_client();
     }
 
-    fn on_setup_level(&mut self, level_key: &str) {
-        self.backend.borrow_mut().setup_level(level_key, |core| {
-            process_root_client_frame(self.base.obj_sys() as usize, false, core);
-        });
-        #[cfg(not(feature = "player-build"))]
-        self.diag_action(|| AppBridgeAction::StartLevel(level_key.to_owned()));
+    fn on_start_level(&mut self, _state: &RootControlState) {
+        self.start_selected_level();
     }
 
     fn on_read_join_ip_text(&self) -> String {
@@ -2154,14 +2162,34 @@ impl CommandBusHost for GraphwarRootNode {
         }
     }
 
-    fn on_save_game(&mut self) {
-        Self::save_live_game(&self.backend);
+    fn on_finish_play(&mut self, _state: &mut RootControlState) {
+        let mut backend = self.backend.borrow_mut();
+        if let Some(client) = &backend.client {
+            if matches!(self.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
+                let recorder = client.get_module::<crate::graphwar_game_recorder::GraphwarGameRecorder>();
+                recorder.borrow_mut().save_game(&crate::_scaffold::replay_store::GameFiles);
+            }
+        }
+        if let Some(audio) = &self.audio_control {
+            audio.borrow_mut().set_hidden_muted(false);
+        }
+        self.selected_level = None;
+        Self::stop_live_client(&mut backend);
+        backend.stop_server();
+        #[cfg(feature = "video-codecs")]
+        {
+            self.video_writer = None;
+        }
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.diag_clear_session();
+            self.diag_clear_manual_audio_functions();
+            self.diag_action(|| AppBridgeAction::StopMatch);
+        }
     }
 
-    fn on_check_save_level(&mut self, state: &RootControlState) {
-        GraphwarRootNode::check_save_level(
-            state, &self.backend, self.campaign_control.as_deref(), &mut GodotCampaignFileAccess::new(),
-        );
+    fn on_check_save_level(&mut self, _state: &RootControlState) {
+        self.check_save_level();
     }
 
     fn on_enable_play_chat_button(&mut self, enabled: bool) {
@@ -2243,7 +2271,7 @@ pub struct GraphwarRootNode {
     play_screen_control: Option<Rc<RefCell<GraphwarPlayScreenControl>>>,
 
     /// Campaign progress and level-button controller mounted in `ready`.
-    campaign_control: Option<Rc<RefCell<LiveCampaignControl>>>,
+    campaign_control: Option<Rc<RefCell<GraphwarCampaignControl>>>,
 
     /// Multiplayer lobby source toggle controller mounted in `ready`.
     lobby_control: Option<Rc<RefCell<LiveLobbyControl>>>,
@@ -2446,7 +2474,7 @@ impl GraphwarRootNode {
 
     /// Handle one button before receiving the next command.
     pub fn process_button_pressed(&mut self, cmd: &str) {
-        let mut state = self.take_control_state();
+        let mut state = self.control_state();
         let matched = process_button_pressed(&mut state, self, cmd);
         self.restore_control_state(state);
         #[cfg(not(feature = "player-build"))]
@@ -2585,8 +2613,7 @@ impl GraphwarRootNode {
             .advance_replay_tick(|core| RootReplayTarget { root_key, core });
     }
 
-    fn stop_live_client(backend: &RefCell<GraphwarBackend>) {
-        let mut backend = backend.borrow_mut();
+    fn stop_live_client(backend: &mut GraphwarBackend) {
         if let Some(client) = &backend.client {
             client.get_module::<ComputerPlayers>().borrow_mut().cancel_pending();
         }
@@ -2638,9 +2665,10 @@ impl GraphwarRootNode {
         self.process_frame_controls();
         let current = self.live_backend_game_state();
         if current != self.previous_game_state {
-            let mut state = self.take_control_state();
-            process_game_state_transition(&mut state, self, current);
-            self.restore_control_state(state);
+            let mut state = self.control_state();
+            if process_game_state_transition(&mut state, self, current) {
+                self.previous_game_state = state.previous_game_state;
+            }
         }
 
         ticks_stepped
@@ -2654,7 +2682,7 @@ impl GraphwarRootNode {
         {
             return;
         }
-        let state = self.take_control_state();
+        let state = self.control_state();
         let mut proxy = RootCaptureProxy { root: self, state };
         Self::process_capture(&mut proxy);
         #[cfg(feature = "video-codecs")]
@@ -2732,28 +2760,30 @@ include!("../re/scaffold/graphwar_root_node_diagnostics.rs");
 mod live_tests;
 
 impl GraphwarRootNode {
-    /// Saves campaign progress when leaving `EndingGame` if `Team1` won the selected level.
-    pub fn check_save_level<N: crate::graphwar_campaign_control::CampaignLevelNodes>(
-        state: &RootControlState,
+    pub(crate) fn completed_level<'a>(
+        selected: &'a Option<String>,
+        previous: Option<GraphwarGameState>,
         backend: &std::cell::RefCell<crate::graphwar_backend::GraphwarBackend>,
-        campaign: Option<&std::cell::RefCell<crate::graphwar_campaign_control::GraphwarCampaignControl<N>>>,
-        file: &mut impl crate::graphwar_campaign_control::CampaignFileAccess,
-    ) {
+    ) -> Option<&'a String> {
         use crate::graphwar_game_state_manager::{GraphwarGameResult, GraphwarGameStateManager};
-        let Some(level) = state.selected_level.as_deref() else { return };
-        if state.previous_game_state != Some(GraphwarGameState::EndingGame) {
-            return;
+        let level = selected.as_ref()?;
+        if previous != Some(GraphwarGameState::EndingGame) {
+            return None;
         }
-        {
-            let backend = backend.borrow();
-            let Some(client) = backend.client.as_ref() else { return };
-            let manager = client.get_module::<GraphwarGameStateManager>();
-            if manager.borrow().winner != Some(GraphwarGameResult::Team1) {
-                return;
-            }
-        }
-        if let Some(ctrl) = campaign {
-            ctrl.borrow_mut().save_current_level(level, file);
+        let backend = backend.borrow();
+        let client = backend.client.as_ref()?;
+        let manager = client.get_module::<GraphwarGameStateManager>();
+        let winner = manager.borrow().winner;
+        (winner == Some(GraphwarGameResult::Team1)).then_some(level)
+    }
+
+    #[cfg(feature = "gdext-bindings")]
+    fn check_save_level(&self) {
+        let Some(level) = Self::completed_level(
+            &self.selected_level, self.previous_game_state, &self.backend,
+        ) else { return };
+        if let Some(control) = &self.campaign_control {
+            control.borrow_mut().save_current_level(level);
         }
     }
 }
@@ -2984,10 +3014,10 @@ impl INode for GraphwarRootNode {
         ));
         let campaign =
             self.campaign_control
-                .insert(Rc::new(RefCell::new(LiveCampaignControl::new_live(
+                .insert(Rc::new(RefCell::new(GraphwarCampaignControl::new(
                     root.clone(),
                 ))));
-        campaign.borrow_mut().load_current_level_from_disk();
+        campaign.borrow_mut().load_current_level();
         self.lobby_control = LiveLobbyControl::new(root.clone());
 
         let player = self

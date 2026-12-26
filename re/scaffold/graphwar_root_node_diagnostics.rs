@@ -1113,7 +1113,7 @@ impl GraphwarRootNode {
     /// 从 `user://campaign.save` 读取已通关最高关下标（不存在或解析失败返回 `-1`）。
     #[func]
     fn campaign_current_level(&self) -> i64 {
-        LiveCampaignControl::get_current_level_from_disk()
+        GraphwarCampaignControl::get_current_level()
             .map(|n| n as i64)
             .unwrap_or(-1)
     }
@@ -1121,7 +1121,7 @@ impl GraphwarRootNode {
     /// 当前最高可玩关卡下标（无存档返回 `0`，否则 `min(current + 1, 20)`）。
     #[func]
     fn campaign_highest_unlocked_level(&self) -> i64 {
-        match LiveCampaignControl::get_current_level_from_disk() {
+        match GraphwarCampaignControl::get_current_level() {
             Some(n) => n.saturating_add(1).min(CAMPAIGN_LEVEL_COUNT - 1) as i64,
             None => 0,
         }
@@ -1133,7 +1133,7 @@ impl GraphwarRootNode {
         self.ensure_scene_graph();
         self.mount_campaign_control_if_present();
         if let Some(ctrl) = &self.campaign_control {
-            ctrl.borrow_mut().load_current_level_from_disk();
+            ctrl.borrow_mut().load_current_level();
         }
         self.campaign_current_level()
     }
@@ -1145,35 +1145,28 @@ impl GraphwarRootNode {
         self.mount_campaign_control_if_present();
         let name = level_name.to_string();
         if let Some(ctrl) = &self.campaign_control {
-            ctrl.borrow_mut().save_current_level_to_disk(&name);
+            ctrl.borrow_mut().save_current_level(&name);
         } else {
-            let mut fs = GodotCampaignFileAccess::new();
-            let mut noop = GraphwarCampaignControl::new(NoopCampaignNodes);
-            noop.save_current_level(&name, &mut fs);
+            GraphwarCampaignControl::write_level_at(
+                crate::graphwar_campaign_control::CAMPAIGN_SAVE_PATH, &name,
+            );
         }
     }
 
-    /// 隔离路径读取测试口：使用与 `user://campaign.save` 完全相同的原版读路径读取 `path`。
+    /// Read through the same FileAccess path with an isolated test file.
     #[func]
     fn campaign_read_level_at(&self, path: GString) -> i64 {
-        let mut fs = GodotCampaignFileAccess::with_path(path.to_string());
-        GraphwarCampaignControl::get_current_level(&mut fs)
-            .map(|n| n as i64)
-            .unwrap_or(-1)
+        GraphwarCampaignControl::read_level_at(&path.to_string()).map(i64::from).unwrap_or(-1)
     }
 
-    /// 隔离路径写入测试口：使用与 `user://campaign.save` 完全相同的原版单调写路径写入 `path`。
+    /// Exercise the monotonic write and visibility update on an isolated test file.
     #[func]
     fn campaign_save_level_at(&mut self, path: GString, level_name: GString) {
         self.ensure_scene_graph();
         self.mount_campaign_control_if_present();
-        let mut fs = GodotCampaignFileAccess::with_path(path.to_string());
-        let name = level_name.to_string();
-        if let Some(ctrl) = &self.campaign_control {
-            ctrl.borrow_mut().save_current_level(&name, &mut fs);
-        } else {
-            let mut noop = GraphwarCampaignControl::new(NoopCampaignNodes);
-            noop.save_current_level(&name, &mut fs);
+        let limit = GraphwarCampaignControl::write_level_at(&path.to_string(), &level_name.to_string());
+        if let (Some(ctrl), Some(limit)) = (&self.campaign_control, limit) {
+            ctrl.borrow_mut().show_hide_campaign_levels(limit);
         }
     }
 
@@ -2984,7 +2977,7 @@ impl GraphwarRootNode {
         self.mount_audio_control(self_node);
     }
 
-    /// Mounts `LiveCampaignControl` and loads unlocked campaign level visibility from disk.
+    /// Mounts `GraphwarCampaignControl` and loads unlocked campaign level visibility from disk.
     fn mount_campaign_control_if_present(&mut self) {
         if self.campaign_control.is_some() {
             return;
@@ -2994,8 +2987,8 @@ impl GraphwarRootNode {
         {
             return;
         }
-        let ctrl = Rc::new(RefCell::new(LiveCampaignControl::new_live(self_node)));
-        ctrl.borrow_mut().load_current_level_from_disk();
+        let ctrl = Rc::new(RefCell::new(GraphwarCampaignControl::new(self_node)));
+        ctrl.borrow_mut().load_current_level();
         self.campaign_control = Some(ctrl);
     }
 

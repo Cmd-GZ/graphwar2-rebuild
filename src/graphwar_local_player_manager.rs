@@ -217,7 +217,7 @@ impl GraphwarLocalPlayerManager {
         #[cfg(feature = "gdext-bindings")]
         self.player_info(
             event,
-            crate::graphwar_campaign_control::LiveCampaignControl::get_current_level_from_disk,
+            crate::graphwar_campaign_control::GraphwarCampaignControl::get_current_level,
         );
         #[cfg(not(feature = "gdext-bindings"))]
         self.player_info(event, || None);

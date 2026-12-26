@@ -27,7 +27,7 @@ use gw2_rebuild::_scaffold::rng::ChaCha12;
 use gw2_rebuild::graphwar_backend::{GraphwarBackend, GLOBAL_SERVER_URL, MSG_NO_GLOBAL_ADDR};
 use gw2_rebuild::graphwar_campaign_control::{
     CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignSave,
-    GraphwarCampaignControl, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
+    CampaignControlHarness, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
 };
 use gw2_rebuild::graphwar_computer_player_manager::{
     BotParams, ComputerFunctionThread, GraphwarComputerPlayerManager, NewBot,
@@ -741,7 +741,7 @@ fn waved_campaign_unlock_10_rows_match_unicorn() {
     let upper = elf_rows[0]["loop_upper_inclusive"].as_u64().unwrap() as u32;
     assert_eq!(CAMPAIGN_LEVEL_COUNT, upper + 1);
     for limit in [0u32, 1, 20, 21] {
-        let mut ctrl = GraphwarCampaignControl::new(MockCampaignNodes::default());
+        let mut ctrl = CampaignControlHarness::new(MockCampaignNodes::default());
         ctrl.show_hide_campaign_levels(limit);
         let expected: Vec<(String, bool)> = (0..=upper)
             .map(|i| (format!("level_{i}"), i <= limit))
@@ -755,7 +755,7 @@ fn waved_campaign_unlock_10_rows_match_unicorn() {
         load_count += 1;
         let file_text = row["file_text"].as_str().map(str::to_owned);
         let mut fs = MockCampaignFs::new(file_text.clone());
-        let mut ctrl = GraphwarCampaignControl::new(MockCampaignNodes::default());
+        let mut ctrl = CampaignControlHarness::new(MockCampaignNodes::default());
         ctrl.load_current_level(&mut fs);
         assert!(fs.active_mode.is_none());
 
@@ -827,7 +827,7 @@ fn waved_campaign_unlock_10_rows_match_unicorn() {
         let existing = row["existing"].as_str().map(str::to_owned);
         let new_text = row["new_text"].as_str().unwrap();
         let mut fs = MockCampaignFs::new(existing.clone());
-        let mut ctrl = GraphwarCampaignControl::new(MockCampaignNodes::default());
+        let mut ctrl = CampaignControlHarness::new(MockCampaignNodes::default());
         ctrl.save_current_level(new_text, &mut fs);
         assert!(fs.active_mode.is_none());
 

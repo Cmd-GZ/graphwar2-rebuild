@@ -118,7 +118,7 @@ const EXPECTED_ROOT_FIELDS: [(&str, &str, Option<&str>); 35] = [
     ),
     (
         "campaign_control",
-        "Option<Rc<RefCell<LiveCampaignControl>>>",
+        "Option<Rc<RefCell<GraphwarCampaignControl>>>",
         None,
     ),
     (

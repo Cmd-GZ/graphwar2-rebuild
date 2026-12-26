@@ -1,5 +1,13 @@
 //! Campaign progress persistence (`user://campaign.save`), level visibility control, and the 21-level parameter table.
 
+#[cfg(feature = "gdext-bindings")]
+use crate::graphwar_nodes::GraphwarNodes;
+#[cfg(feature = "gdext-bindings")]
+use godot::{
+    classes::{file_access::ModeFlags, Button, FileAccess, Node},
+    prelude::Gd,
+};
+
 /// Total number of campaign levels (`level_0` through `level_20`).
 pub const CAMPAIGN_LEVEL_COUNT: u32 = 21;
 
@@ -417,7 +425,7 @@ pub const CAMPAIGN_SAVE_PATH: &str = "user://campaign.save";
 /// Parses the trailing decimal `u32` after the last `'_'` in `text`.
 /// Trailing whitespace or newlines are rejected by `u32::from_str`.
 pub fn parse_level_key(text: &str) -> Option<u32> {
-    text.rsplit('_').next()?.parse::<u32>().ok()
+    GraphwarCampaignControl::get_level_as_int(text)
 }
 
 /// Extracts the level index from a level identifier string (`GraphwarCampaignControl::get_level_as_int`).
@@ -538,233 +546,83 @@ pub fn save_current_level(existing: Option<&str>, new_text: &str) -> bool {
     save_action(existing, new_text) == SaveAction::Write
 }
 
-/// Godot `FileAccess::ModeFlags` values used by [`GraphwarCampaignControl`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u32)]
-pub enum CampaignFileMode {
-    Read = 1,
-    Write = 2,
-}
-
-/// File I/O seam abstracting Godot `FileAccess` for `user://campaign.save`.
-pub trait CampaignFileAccess {
-    fn open(&mut self, path: &str, mode: CampaignFileMode) -> bool;
-    fn get_as_text(&mut self) -> String;
-    fn store_string(&mut self, text: &str);
-    fn close(&mut self);
-}
-
-/// Scene-tree seam abstracting level button lookup and `CanvasItem::set_visible`.
-pub trait CampaignLevelNodes {
-    /// Locates `node_name` (`"level_0"`..`"level_20"`) and sets its visibility, returning `None` if missing.
-    fn set_level_visible(&mut self, node_name: &str, visible: bool) -> Option<()>;
-}
-
-/// Campaign progress and level-button visibility controller attached to `GraphwarRootNode`.
-#[repr(C)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct GraphwarCampaignControl<N = ()> {
-    pub root_node: N,
+/// Campaign progress and level-button visibility on the root scene.
+pub struct GraphwarCampaignControl {
+    #[cfg(feature = "gdext-bindings")]
+    root_node: Gd<Node>,
 }
 
 impl GraphwarCampaignControl {
-    /// Splits `level_name` on `'_'` and parses the final segment as `u32`.
     pub fn get_level_as_int(level_name: &str) -> Option<u32> {
-        level_name.split('_').next_back()?.parse::<u32>().ok()
-    }
-
-    /// Reads `user://campaign.save` and returns the parsed level index, or `None` on open/parse failure.
-    pub fn get_current_level(fs: &mut impl CampaignFileAccess) -> Option<u32> {
-        if !fs.open(CAMPAIGN_SAVE_PATH, CampaignFileMode::Read) {
-            return None;
-        }
-        let text = fs.get_as_text();
-        let level = Self::get_level_as_int(&text);
-        fs.close();
-        level
+        let parts = level_name.split("_").collect::<Vec<_>>();
+        parts.last()?.parse::<u32>().ok()
     }
 }
 
-impl<N> GraphwarCampaignControl<N> {
-    pub const fn new(root_node: N) -> Self {
+#[cfg(feature = "gdext-bindings")]
+impl GraphwarCampaignControl {
+    pub fn new(root_node: Gd<Node>) -> Self {
         Self { root_node }
     }
-}
 
-impl<N: CampaignLevelNodes> GraphwarCampaignControl<N> {
-    /// Loads saved campaign progress and updates visibility for `level_0..=level_20`.
-    pub fn load_current_level(&mut self, fs: &mut impl CampaignFileAccess) {
-        let max_visible = GraphwarCampaignControl::get_current_level(fs)
-            .map(|n| n.wrapping_add(1))
-            .unwrap_or(0);
-        self.show_hide_campaign_levels(max_visible);
+    pub fn get_current_level() -> Option<u32> {
+        Self::read_level_at(CAMPAIGN_SAVE_PATH)
     }
 
-    /// Monotonically persists `level_name` to `user://campaign.save` (without a trailing newline)
-    /// and updates level button visibility even if opening the file for writing fails.
-    pub fn save_current_level(&mut self, level_name: &str, fs: &mut impl CampaignFileAccess) {
-        let existing = if fs.open(CAMPAIGN_SAVE_PATH, CampaignFileMode::Read) {
-            let text = fs.get_as_text();
-            fs.close();
-            Some(text)
-        } else {
-            None
-        };
+    #[inline]
+    pub(crate) fn read_level_at(path: &str) -> Option<u32> {
+        let mut file = FileAccess::open(path, ModeFlags::READ)?;
+        let level = Self::get_level_as_int(&file.get_as_text().to_string());
+        file.close();
+        level
+    }
 
-        if let Some(existing_text) = existing {
-            let new_level = GraphwarCampaignControl::get_level_as_int(level_name);
-            let old_level = GraphwarCampaignControl::get_level_as_int(&existing_text);
-            let should_skip = match (new_level, old_level) {
-                (Some(n), Some(o)) => n <= o,
-                (None, Some(_)) => true,
-                (_, None) => false,
-            };
-            if should_skip {
-                return;
+    pub fn load_current_level(&mut self) {
+        let limit = Self::get_current_level().map(|n| n.wrapping_add(1)).unwrap_or(0);
+        self.show_hide_campaign_levels(limit);
+    }
+
+    pub fn save_current_level(&mut self, level_name: &String) {
+        if let Some(limit) = Self::write_level_at(CAMPAIGN_SAVE_PATH, level_name) {
+            self.show_hide_campaign_levels(limit);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write_level_at(path: &str, level_name: &str) -> Option<u32> {
+        if let Some(mut file) = FileAccess::open(path, ModeFlags::READ) {
+            let old = file.get_as_text();
+            file.close();
+            drop(file);
+            if save_action(Some(&old.to_string()), level_name) == SaveAction::Skip {
+                return None;
             }
         }
 
-        if fs.open(CAMPAIGN_SAVE_PATH, CampaignFileMode::Write) {
-            fs.store_string(level_name);
-            fs.close();
+        if let Some(mut file) = FileAccess::open(path, ModeFlags::WRITE) {
+            file.store_string(level_name);
+            file.close();
         }
-
-        if let Some(level) = GraphwarCampaignControl::get_level_as_int(level_name) {
-            self.show_hide_campaign_levels(level.wrapping_add(1));
-        }
+        Self::get_level_as_int(level_name).map(|n| n.wrapping_add(1))
     }
 
-    /// Sets `CanvasItem::set_visible(i <= max_visible_level)` on `level_0..=level_20`, panicking if any button is missing.
     pub fn show_hide_campaign_levels(&mut self, max_visible_level: u32) {
         for i in 0..CAMPAIGN_LEVEL_COUNT {
-            let node_name = format!("level_{i}");
-            self.root_node
-                .set_level_visible(&node_name, i <= max_visible_level)
-                .unwrap();
+            let name = String::from("level_") + &i.to_string();
+            let mut button =
+                GraphwarNodes::get_node_by_name::<Button>(self.root_node.clone(), &name).unwrap();
+            button.set_visible(i <= max_visible_level);
         }
+    }
+
+    pub const fn field_layout() -> [(&'static str, usize, usize); 1] {
+        use std::mem::{offset_of, size_of};
+        [("root_node", offset_of!(Self, root_node), size_of::<Gd<Node>>())]
     }
 }
 
-#[cfg(feature = "gdext-bindings")]
-#[allow(dead_code)]
-mod godot_host {
-    use crate::graphwar_nodes::GraphwarNodes;
-    use godot::classes::file_access::ModeFlags;
-    use godot::classes::{Button, FileAccess, Node};
-    use godot::prelude::*;
-
-    use super::{
-        CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, GraphwarCampaignControl,
-    };
-
-    /// Godot `FileAccess` implementation reading and writing `user://campaign.save`.
-    #[derive(Default)]
-    pub struct GodotCampaignFileAccess {
-        file: Option<Gd<FileAccess>>,
-        path_override: Option<String>,
-    }
-
-    impl GodotCampaignFileAccess {
-        pub fn new() -> Self {
-            Self::default()
-        }
-
-        /// Overrides the target save file path for isolated self-tests.
-        pub fn with_path(path: impl Into<String>) -> Self {
-            Self {
-                file: None,
-                path_override: Some(path.into()),
-            }
-        }
-    }
-
-    impl CampaignFileAccess for GodotCampaignFileAccess {
-        fn open(&mut self, path: &str, mode: CampaignFileMode) -> bool {
-            let target = self.path_override.as_deref().unwrap_or(path);
-            let flags = match mode {
-                CampaignFileMode::Read => ModeFlags::READ,
-                CampaignFileMode::Write => ModeFlags::WRITE,
-            };
-            self.file = FileAccess::open(&GString::from(target), flags);
-            self.file.is_some()
-        }
-
-        fn get_as_text(&mut self) -> String {
-            self.file
-                .as_ref()
-                .map(|file| file.get_as_text().to_string())
-                .unwrap_or_default()
-        }
-
-        fn store_string(&mut self, text: &str) {
-            if let Some(file) = self.file.as_mut() {
-                file.store_string(&GString::from(text));
-            }
-        }
-
-        fn close(&mut self) {
-            if let Some(mut file) = self.file.take() {
-                file.close();
-            }
-        }
-    }
-
-    /// Godot scene-tree adapter locating `level_0..=level_20` buttons via `GraphwarNodes::get_node_by_name`.
-    #[repr(transparent)]
-    pub struct GodotCampaignLevelNodes {
-        root_node: Gd<Node>,
-    }
-
-    impl GodotCampaignLevelNodes {
-        pub fn new(root_node: Gd<Node>) -> Self {
-            Self { root_node }
-        }
-    }
-
-    impl CampaignLevelNodes for GodotCampaignLevelNodes {
-        fn set_level_visible(&mut self, node_name: &str, visible: bool) -> Option<()> {
-            let mut item =
-                GraphwarNodes::get_node_by_name::<Button>(self.root_node.clone(), node_name)?;
-            item.set_visible(visible);
-            Some(())
-        }
-    }
-
-    /// Live `GraphwarCampaignControl` bound to the Godot root scene node.
-    pub type LiveCampaignControl = GraphwarCampaignControl<GodotCampaignLevelNodes>;
-
-    impl LiveCampaignControl {
-        /// Returns `(field_name, byte_offset, byte_size)` for layout truth verification.
-        pub const fn field_layout() -> [(&'static str, usize, usize); 1] {
-            use std::mem::{offset_of, size_of};
-            [(
-                "root_node",
-                offset_of!(Self, root_node),
-                size_of::<GodotCampaignLevelNodes>(),
-            )]
-        }
-
-        pub fn new_live(root_node: Gd<Node>) -> Self {
-            Self::new(GodotCampaignLevelNodes::new(root_node))
-        }
-
-        pub fn load_current_level_from_disk(&mut self) {
-            let mut fs = GodotCampaignFileAccess::new();
-            self.load_current_level(&mut fs);
-        }
-
-        pub fn save_current_level_to_disk(&mut self, level_name: &str) {
-            let mut fs = GodotCampaignFileAccess::new();
-            self.save_current_level(level_name, &mut fs);
-        }
-
-        pub fn get_current_level_from_disk() -> Option<u32> {
-            let mut fs = GodotCampaignFileAccess::new();
-            GraphwarCampaignControl::get_current_level(&mut fs)
-        }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-#[allow(unused_imports)]
-pub use godot_host::{GodotCampaignFileAccess, GodotCampaignLevelNodes, LiveCampaignControl};
+#[cfg(not(feature = "player-build"))]
+#[path = "../re/scaffold/campaign_control_harness.rs"]
+mod harness;
+#[cfg(not(feature = "player-build"))]
+pub use harness::{CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes};

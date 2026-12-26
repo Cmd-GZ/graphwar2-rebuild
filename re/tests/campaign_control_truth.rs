@@ -2,12 +2,13 @@
 //! 覆盖原版 `GraphwarCampaignControl` 全部 5 个方法：
 //! `get_level_as_int`、`get_current_level`、`load_current_level`（`RootNode::ready` 内联段）、
 //! `save_current_level`、`show_hide_campaign_levels`（含缺节点 `Option::unwrap` panic 边界）。
-//! 仅验收状态、按钮可见性调用序列与 `FileAccess` 接缝字节；不验证真实 Godot 场景树或磁盘 I/O。
+//! 解析及胜方检查共用运行时代码。模拟文件和节点的测试仅覆盖状态与调用序列。
+//! 实际控制器的文件、字符串和按钮边界另见 `re/tools/campaign_lifetime.py`。
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use gw2_rebuild::graphwar_campaign_control::{
-    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, GraphwarCampaignControl,
+    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignControlHarness, GraphwarCampaignControl,
     JoinLevelTimeDisplay, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH, LEVEL_INFO,
 };
 use serde::Deserialize;
@@ -176,7 +177,7 @@ fn campaign_control_matches_original_machine_code() {
                 closes,
             } => {
                 let mut fs = MockFile::new(file_text, true);
-                let got = GraphwarCampaignControl::get_current_level(&mut fs);
+                let got = CampaignControlHarness::get_current_level(&mut fs);
                 assert_eq!(got, result, "get_current_level result line {}", line + 1);
                 assert_eq!(fs.opens, opens, "get_current_level opens line {}", line + 1);
                 assert_eq!(
@@ -195,7 +196,7 @@ fn campaign_control_matches_original_machine_code() {
                 visibility,
             } => {
                 let mut fs = MockFile::new(file_text, true);
-                let mut ctrl = GraphwarCampaignControl::new(MockNodes::default());
+                let mut ctrl = CampaignControlHarness::new(MockNodes::default());
                 ctrl.load_current_level(&mut fs);
                 assert_eq!(fs.opens, opens, "load_current_level opens line {}", line + 1);
                 assert_eq!(
@@ -221,7 +222,7 @@ fn campaign_control_matches_original_machine_code() {
                 );
             }
             Case::ShowHide { limit, visibility } => {
-                let mut ctrl = GraphwarCampaignControl::new(MockNodes::default());
+                let mut ctrl = CampaignControlHarness::new(MockNodes::default());
                 ctrl.show_hide_campaign_levels(limit);
                 assert_eq!(
                     ctrl.root_node.visibility,
@@ -237,7 +238,7 @@ fn campaign_control_matches_original_machine_code() {
                 visibility_before_panic,
             } => {
                 assert_eq!(panic, "option_unwrap");
-                let mut ctrl = GraphwarCampaignControl::new(MockNodes {
+                let mut ctrl = CampaignControlHarness::new(MockNodes {
                     missing_node: Some(missing_node),
                     visibility: Vec::new(),
                 });
@@ -264,7 +265,7 @@ fn campaign_control_matches_original_machine_code() {
                 visibility,
             } => {
                 let mut fs = MockFile::new(existing, write_ok);
-                let mut ctrl = GraphwarCampaignControl::new(MockNodes::default());
+                let mut ctrl = CampaignControlHarness::new(MockNodes::default());
                 ctrl.save_current_level(&new_text, &mut fs);
                 assert_eq!(fs.opens, opens, "save opens line {}", line + 1);
                 assert_eq!(fs.closes, closes, "save closes line {}", line + 1);
@@ -295,13 +296,13 @@ fn campaign_control_matches_original_machine_code() {
             }
             Case::Sequence { steps } => {
                 let mut fs = MockFile::new(None, true);
-                let mut ctrl = GraphwarCampaignControl::new(MockNodes::default());
+                let mut ctrl = CampaignControlHarness::new(MockNodes::default());
                 for (idx, step) in steps.iter().enumerate() {
                     let prev_opens = fs.opens.len();
                     let prev_writes = fs.writes.len();
                     let prev_vis = ctrl.root_node.visibility.len();
                     let got = match step.kind.as_str() {
-                        "get" => GraphwarCampaignControl::get_current_level(&mut fs),
+                        "get" => CampaignControlHarness::get_current_level(&mut fs),
                         "save" => {
                             let arg = step.arg.as_deref().expect("save step missing arg");
                             ctrl.save_current_level(arg, &mut fs);
@@ -425,12 +426,12 @@ mod check_save_level {
             }
             let refs = Rc::strong_count(&manager);
             let backend = RefCell::new(backend);
-            let ctrl = RefCell::new(GraphwarCampaignControl::new(MockNodes::default()));
+            let ctrl = RefCell::new(CampaignControlHarness::new(MockNodes::default()));
             let mut file = MockFile::new(case.old, case.writable);
             // Block every unvisited borrow. Reading a later field early must fail.
             let _state = case.steps.is_empty().then(|| manager.borrow_mut());
             let _campaign = (!case.steps.iter().any(|s| s == "save")).then(|| ctrl.borrow());
-            GraphwarRootNode::check_save_level(
+            GraphwarRootNode::check_save_level_with(
                 &root, &backend, case.controller.then_some(&ctrl), &mut file,
             );
             assert_eq!(file.opens, case.opens, "{line}");
@@ -447,13 +448,13 @@ mod check_save_level {
         let mut root = RootControlState::new();
         let backend = RefCell::new(GraphwarBackend::default());
         let _lock = backend.borrow_mut();
-        let ctrl = RefCell::new(GraphwarCampaignControl::new(MockNodes::default()));
+        let ctrl = RefCell::new(CampaignControlHarness::new(MockNodes::default()));
         let mut file = MockFile::new(None, true);
         root.previous_game_state = Some(GraphwarGameState::EndingGame);
-        GraphwarRootNode::check_save_level(&root, &backend, Some(&ctrl), &mut file);
+        GraphwarRootNode::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
         root.previous_game_state = Some(GraphwarGameState::Setup);
         root.selected_level = Some("level_0".into());
-        GraphwarRootNode::check_save_level(&root, &backend, Some(&ctrl), &mut file);
+        GraphwarRootNode::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
         assert!(file.opens.is_empty());
     }
 
@@ -480,14 +481,14 @@ mod check_save_level {
             let modules = client.modules.clone();
             backend.client = Some(client);
             let backend = RefCell::new(backend);
-            let ctrl = RefCell::new(GraphwarCampaignControl::new(MockNodes::default()));
+            let ctrl = RefCell::new(CampaignControlHarness::new(MockNodes::default()));
             let mut file = MockFile::new(None, true);
             let _backend = (lock == "backend").then(|| backend.borrow_mut());
             let _modules = (lock == "modules").then(|| modules.borrow_mut());
             let _state = (lock == "state").then(|| manager.borrow_mut());
             let _campaign = (lock == "campaign").then(|| ctrl.borrow_mut());
             let result = catch_unwind(AssertUnwindSafe(|| {
-                GraphwarRootNode::check_save_level(&root, &backend, Some(&ctrl), &mut file);
+                GraphwarRootNode::check_save_level_with(&root, &backend, Some(&ctrl), &mut file);
             }));
             assert!(result.is_err(), "{lock}");
             assert!(file.opens.is_empty(), "{lock}");

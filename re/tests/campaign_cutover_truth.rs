@@ -14,7 +14,7 @@ use std::net::SocketAddr;
 mod button_tree;
 use button_tree::Node as ButtonTreeNode;
 use gw2_rebuild::graphwar_campaign_control::{
-    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, GraphwarCampaignControl,
+    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignControlHarness,
     JoinLevelTimeDisplay, CAMPAIGN_LEVEL_COUNT, LEVEL_INFO,
 };
 use gw2_rebuild::graphwar_root_node::{
@@ -185,7 +185,7 @@ fn level_10_popup_turn_limit_quirk_and_all_21_time_displays() {
 fn campaign_control_visibility_monotonic_save_and_strict_parse() {
     // 1) 无存档：只显示 level_0，其余 level_1..=20 隐藏，且不创建存档
     let mut fs = MemCampaignFs::empty();
-    let mut ctrl = GraphwarCampaignControl::new(MapCampaignNodes::default());
+    let mut ctrl = CampaignControlHarness::new(MapCampaignNodes::default());
     ctrl.load_current_level(&mut fs);
     assert!(fs.writes.is_empty());
     assert_eq!(ctrl.root_node.visible.get("level_0"), Some(&true));

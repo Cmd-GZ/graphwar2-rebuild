@@ -7,7 +7,7 @@ use std::rc::Rc;
 use godot::builtin::{VarArray, VarDictionary};
 
 use crate::graphwar_backend::GraphwarBackend;
-use crate::graphwar_campaign_control::LiveCampaignControl;
+use crate::graphwar_campaign_control::GraphwarCampaignControl;
 use crate::graphwar_color_manager::GraphwarColor;
 use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
@@ -250,7 +250,7 @@ impl GraphwarSetupControl {
         let mut client = GraphwarGameClient::with_transport::<TcpStream>(
             Some(addr),
             Some(player_config.clone()),
-            Some(Box::new(LiveCampaignControl::get_current_level_from_disk)),
+            Some(Box::new(GraphwarCampaignControl::get_current_level)),
         );
         let pid = 1u32;
         client.inject_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {

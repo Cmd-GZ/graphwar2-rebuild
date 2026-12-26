@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use gw2_rebuild::function_history_recorder::FunctionHistoryRecorder;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_campaign_control::{
-    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, GraphwarCampaignControl,
+    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignControlHarness,
     CAMPAIGN_SAVE_PATH,
 };
 use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
@@ -200,7 +200,7 @@ impl CampaignLevelNodes for MockCampaignNodes {
 struct LifecycleHost {
     backend: Rc<RefCell<GraphwarBackend>>,
     live_client: Option<LiveGameClient>,
-    campaign: RefCell<GraphwarCampaignControl<MockCampaignNodes>>,
+    campaign: RefCell<CampaignControlHarness<MockCampaignNodes>>,
     save_file: MockCampaignFile,
     check_save_calls: usize,
     endgame_updates: usize,
@@ -213,7 +213,7 @@ impl LifecycleHost {
         Self {
             backend,
             live_client: None,
-            campaign: RefCell::new(GraphwarCampaignControl::new(MockCampaignNodes::default())),
+            campaign: RefCell::new(CampaignControlHarness::new(MockCampaignNodes::default())),
             save_file,
             check_save_calls: 0,
             endgame_updates: 0,
@@ -245,7 +245,7 @@ impl GameStateTransitionHost for LifecycleHost {
 
     fn on_check_save_level(&mut self, state: &RootControlState) {
         self.check_save_calls += 1;
-        GraphwarRootNode::check_save_level(
+        GraphwarRootNode::check_save_level_with(
             state,
             &self.backend,
             Some(&self.campaign),
@@ -273,7 +273,7 @@ impl CommandBusHost for LifecycleHost {
 
     fn on_check_save_level(&mut self, state: &RootControlState) {
         self.check_save_calls += 1;
-        GraphwarRootNode::check_save_level(
+        GraphwarRootNode::check_save_level_with(
             state,
             &self.backend,
             Some(&self.campaign),
@@ -1296,7 +1296,7 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
     );
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::Setup));
     // Direct check_save_level call also short-circuits cleanly on `selected_level == None`.
-    GraphwarRootNode::check_save_level(
+    GraphwarRootNode::check_save_level_with(
         &state,
         &host.backend,
         Some(&host.campaign),

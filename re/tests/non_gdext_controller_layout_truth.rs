@@ -1,7 +1,7 @@
 //! Struct-layout truth tests for all 9 remaining non-GDExtension controllers owned by
 //! `GraphwarRootNode` (excluding `PlayScreenState` / `GraphwarPlayScreenControl`,
 //! which is pinned in `gdext_ui_layout_truth.rs`):
-//! 1. `GraphwarCampaignControl` / `LiveCampaignControl`
+//! 1. `GraphwarCampaignControl`
 //! 2. `GraphwarLobbyControl` / `LiveLobbyControl`
 //! 3. `GraphwarPlayerScreenControl`
 //! 4. `GraphwarReplayScreenControl` / `LiveReplayScreenControl`
@@ -251,7 +251,7 @@ mod gdext_controllers_layout_truth {
     use gw2_rebuild::function_button_manager::FunctionButtonManager;
     use gw2_rebuild::graphwar_audio_control::godot_host::GodotAudioControl;
     use gw2_rebuild::graphwar_button::GraphwarButton;
-    use gw2_rebuild::graphwar_campaign_control::LiveCampaignControl;
+    use gw2_rebuild::graphwar_campaign_control::GraphwarCampaignControl;
     use gw2_rebuild::graphwar_function_input::GraphwarFunctionInput;
     use gw2_rebuild::graphwar_lobby_control::godot_host::LiveLobbyControl;
     use gw2_rebuild::graphwar_logger::GraphwarLogger;
@@ -271,16 +271,16 @@ mod gdext_controllers_layout_truth {
     fn all_nine_live_controllers_match_original_size_rcbox_and_offsets() {
         let extra = gd_extra();
 
-        // 1. LiveCampaignControl: 16 B release (`RcBox` 40 B = 0x28), 1 direct Gd<Node>.
+        // 1. GraphwarCampaignControl: 16 B release (`RcBox` 40 B = 0x28), 1 direct Gd<Node>.
         let expected_campaign = ORIG_CAMPAIGN_SIZE + extra;
-        assert_eq!(size_of::<LiveCampaignControl>(), expected_campaign);
-        assert_eq!(align_of::<LiveCampaignControl>(), 8);
+        assert_eq!(size_of::<GraphwarCampaignControl>(), expected_campaign);
+        assert_eq!(align_of::<GraphwarCampaignControl>(), 8);
         assert_eq!(
-            16 + size_of::<RefCell<LiveCampaignControl>>(),
+            16 + size_of::<RefCell<GraphwarCampaignControl>>(),
             expected_campaign + RC_REFCELL_HEADER
         );
-        let campaign_fields = LiveCampaignControl::field_layout();
-        assert_disjoint_offsets("LiveCampaignControl", expected_campaign, &campaign_fields);
+        let campaign_fields = GraphwarCampaignControl::field_layout();
+        assert_disjoint_offsets("GraphwarCampaignControl", expected_campaign, &campaign_fields);
         assert_eq!(campaign_fields, [("root_node", 0x00, 16 + extra)]);
 
         // 2. LiveLobbyControl: 96 B release (`RcBox` 120 B = 0x78), 4 direct Gd handles.

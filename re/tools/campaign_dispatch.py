@@ -19,11 +19,11 @@ from campaign_join import (
     values,
     words,
 )
-from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RDI, X86_REG_RIP
+from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from unicorn.x86_const import UC_X86_REG_RAX
 
 
-def callsite(m, caller, callee):
+def callsite(m, caller, callee, *, after=None):
     """Locate a unique call in the player's named method, including calls via GOT."""
     sites = []
     for ins in function_insns(m, caller):
@@ -36,10 +36,28 @@ def callsite(m, caller, callee):
             target = m.relative_slots.get(ins.address + ins.size + operand.mem.disp)
         else:
             continue
-        if target == callee:
+        if target == callee and (after is None or ins.address >= after):
             sites.append((ins.address, ins.address + ins.size))
+            if after is not None:
+                break
     check(len(sites) == 1, (hex(caller), hex(callee), sites))
     return sites[0]
+
+
+def empty_level(m):
+    """Read Option<String>::None from the actual player, not the original's niche."""
+    finish = m.pick("::CommandBusHost>::on_finish_play")
+    empty = {
+        ins.operands[1].imm & ((1 << 64) - 1)
+        for ins in function_insns(m, finish)
+        if ins.mnemonic in ("mov", "movabs")
+        and ins.operands[0].type == X86_OP_MEM
+        and ins.operands[0].size == 8
+        and ins.operands[0].mem.disp == 0xB0
+        and ins.operands[1].type == X86_OP_IMM
+    }
+    check(len(empty) == 1, ("clear selected level", empty))
+    return empty.pop()
 
 
 class Dispatch(Popup):
@@ -68,33 +86,20 @@ class Dispatch(Popup):
 
     def bind_dispatch(self):
         m = self.vm
-        opening = m.pick("::CommandBusHost>::on_open_join_level_popup")
         filling = m.pick("::CommandBusHost>::on_populate_join_level_popup")
         level = m.pick("::GraphwarLevelManager>::get_level_data")
         self.entry = m.pick("::GraphwarRootNode>::process_button_pressed")
-        # The compiler's None representation is not stable between these builds.
-        # Read the store used by selected_level.take() in the actual player.
-        empty = {
-            ins.operands[1].imm & ((1 << 64) - 1)
-            for ins in function_insns(m, self.entry)
-            if ins.mnemonic in ("mov", "movabs")
-            and ins.operands[0].type == X86_OP_MEM
-            and ins.operands[0].size == 8
-            and ins.operands[0].mem.base == X86_REG_RDI
-            and ins.operands[0].mem.disp == 0xB0
-            and ins.operands[1].type == X86_OP_IMM
-        }
-        check(len(empty) == 1, ("selected_level.take", empty))
-        m.wr(self.root + 0xB0, words(empty.pop()))
+        m.wr(self.root + 0xB0, words(empty_level(m)))
+        after = callsite(m, self.entry, filling)[1]
         self.observe(filling, self.start)
         self.observe(callsite(m, filling, self.hasher[0])[0], self.probe)
-        self.observe(callsite(m, opening, self.hasher[0])[0], self.probe)
+        self.observe(callsite(m, self.entry, self.hasher[0], after=after)[0], self.probe)
         self.observe(level, self.level)
         self.observe(
             callsite(m, filling, level)[1],
             lambda u: self.event("level-found", bool(u.reg_read(UC_X86_REG_RAX))),
         )
-        self.observe(callsite(m, opening, filling)[1], self.done)
+        self.observe(after, self.done)
         self.hook(m.pick("::CanvasItem>::set_visible"), self.visible)
         checks = {a for a, n in m.symbols if n.endswith("::CanvasItem>>::check_rtti")}
         check(checks)
