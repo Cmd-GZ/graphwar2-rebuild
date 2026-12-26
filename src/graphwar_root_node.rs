@@ -766,9 +766,7 @@ pub trait CommandBusHost {
         self.on_populate_join_level_popup(level_key);
         self.on_show_pop_up(Screen::JoinLevelPopUp);
     }
-    fn on_is_leader_local(&self) -> bool {
-        false
-    }
+    fn on_open_add_bot_popup(&mut self) {}
     fn on_start_server(&mut self, _level: Option<&str>) {}
     fn on_stop_server(&mut self) {}
     fn on_start_client_to_local_server(&mut self) {}
@@ -799,8 +797,8 @@ pub trait CommandBusHost {
     fn on_start_server_broker_handler(&mut self) {}
     fn on_stop_server_broker_handler(&mut self) {}
     fn on_request_add_bot(&mut self, _strength: u32) {}
-    fn on_read_join_ip_text(&self) -> String {
-        String::new()
+    fn on_join_address(&mut self) -> Option<std::net::SocketAddr> {
+        None
     }
     fn on_toggle_mute(&mut self) {}
     fn on_set_hidden_muted(&mut self, _muted: bool) {}
@@ -821,6 +819,9 @@ pub trait CommandBusHost {
     fn on_plane_queue_redraw(&mut self) {}
     fn on_play_screen_clear_state(&mut self) {}
     fn on_play_screen_queue_redraw(&mut self) {}
+    fn permission_wait_mut<'a>(&'a mut self, state: &'a mut RootControlState) -> &'a mut bool {
+        &mut state.waiting_for_permissions
+    }
     fn on_request_permissions(&mut self, _state: &RootControlState) -> bool {
         true
     }
@@ -895,9 +896,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             }
         }
         ButtonCommand::AddBot => {
-            if host.on_is_leader_local() {
-                host.on_show_pop_up(Screen::AddBotPopUp);
-            }
+            host.on_open_add_bot_popup();
         }
         ButtonCommand::JoinIp => {
             host.on_show_pop_up(Screen::JoinIpPopUp);
@@ -971,8 +970,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_show_screen(Screen::Campaign);
         }
         ButtonCommand::JoinJoinIp => {
-            let text = host.on_read_join_ip_text();
-            if let Ok(addr) = text.parse::<std::net::SocketAddr>() {
+            if let Some(addr) = host.on_join_address() {
                 host.on_start_client_to_remote_server(addr);
             }
         }
@@ -986,7 +984,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             state.is_saving_summary = true;
             if !host.on_request_permissions(state) {
                 host.on_log(532, "Waiting for permissions.");
-                state.waiting_for_permissions = true;
+                *host.permission_wait_mut(state) = true;
             }
             if !host.on_start_video(true, state) {
                 return parsed;
@@ -1043,19 +1041,19 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_stop_client();
             host.on_stop_server();
             host.on_setup_clear_state();
-            show_exit_screen_for_mode(state.app_mode, host);
+            show_exit_screen_for_mode(*host.app_mode_mut(state), host);
         }
         ButtonCommand::OkDisconnected => {
             host.on_stop_client();
             host.on_stop_server();
-            show_exit_screen_for_mode(state.app_mode, host);
+            show_exit_screen_for_mode(*host.app_mode_mut(state), host);
         }
         ButtonCommand::SaveScreenshot => {
             state.capture_active = true;
             state.capture_countdown = 1;
             if !host.on_request_permissions(state) {
                 host.on_log(513, "Waiting for permissions.");
-                state.waiting_for_permissions = true;
+                *host.permission_wait_mut(state) = true;
             }
             host.on_disable_replay_buttons();
             host.on_play_screen_queue_redraw();
@@ -1123,6 +1121,16 @@ pub struct GraphwarRootNode;
 pub trait MediaCaptureHost: MediaPathHost {
     type Image;
     fn capture_state(&mut self) -> &mut RootControlState;
+    fn set_capture_countdown(&mut self, remaining: Option<u32>) {
+        let state = self.capture_state();
+        state.capture_active = remaining.is_some();
+        if let Some(n) = remaining {
+            state.capture_countdown = n;
+        }
+    }
+    fn media_deadline_mut(&mut self) -> &mut Option<std::time::Instant> {
+        &mut self.capture_state().clear_media_message_at
+    }
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str);
     fn viewport_image(&mut self) -> Option<Self::Image>;
     fn make_directory(&mut self, dir: &str);
@@ -1177,7 +1185,8 @@ impl GraphwarRootNode {
         let state = host.capture_state();
         if !state.is_saving_summary && state.capture_active {
             if state.capture_countdown != 0 {
-                state.capture_countdown -= 1;
+                let remaining = state.capture_countdown - 1;
+                host.set_capture_countdown(Some(remaining));
             } else if !state.waiting_for_permissions {
                 if let Some(image) = host.viewport_image() {
                     let dir = Self::get_media_storage_path(host);
@@ -1200,10 +1209,10 @@ impl GraphwarRootNode {
         }
 
         // Clear the status message strictly after the expiration instant has passed.
-        let expires = host.capture_state().clear_media_message_at;
+        let expires = *host.media_deadline_mut();
         if expires.is_some_and(|end| host.now() > end) {
             host.clear_message();
-            host.capture_state().clear_media_message_at = None;
+            *host.media_deadline_mut() = None;
         }
     }
 
@@ -1217,7 +1226,8 @@ impl GraphwarRootNode {
                 return;
             }
             if state.capture_countdown != 0 {
-                state.capture_countdown -= 1;
+                let remaining = state.capture_countdown - 1;
+                host.set_capture_countdown(Some(remaining));
                 return;
             }
             if state.waiting_for_permissions {
@@ -1235,7 +1245,7 @@ impl GraphwarRootNode {
         if host.current_tick() < end {
             if summary {
                 host.next_checkpoint();
-                host.capture_state().capture_countdown = 1;
+                host.set_capture_countdown(Some(1));
             } else {
                 host.next_tick();
             }
@@ -1271,9 +1281,9 @@ impl GraphwarRootNode {
     }
 
     fn finish_capture(host: &mut impl MediaCaptureHost) {
-        host.capture_state().clear_media_message_at = Some(host.now() + std::time::Duration::from_secs(3));
+        *host.media_deadline_mut() = Some(host.now() + std::time::Duration::from_secs(3));
         host.enable_replay_buttons();
-        host.capture_state().capture_active = false;
+        host.set_capture_countdown(None);
     }
 }
 
@@ -1539,6 +1549,16 @@ impl MediaCaptureHost for RootCaptureProxy<'_> {
         &mut self.state
     }
 
+    fn set_capture_countdown(&mut self, remaining: Option<u32>) {
+        self.root.capture_countdown = remaining;
+        self.state.capture_active = remaining.is_some();
+        self.state.capture_countdown = remaining.unwrap_or(0);
+    }
+
+    fn media_deadline_mut(&mut self) -> &mut Option<std::time::Instant> {
+        &mut self.root.clear_media_message_at
+    }
+
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
         let root = self.root.to_gd().upcast::<Node>();
         if let Some(mut node) = GraphwarNodes::get_node_by_name::<Control>(root, holder) {
@@ -1578,6 +1598,7 @@ impl MediaCaptureHost for RootCaptureProxy<'_> {
     fn clear_message(&mut self) {
         if let Some(panel) = self.root.play_screen_control.as_ref() {
             panel.borrow_mut().clear_state();
+            panel.borrow_mut().request_function_refresh();
         }
     }
 
@@ -1592,11 +1613,16 @@ impl GraphwarRootNode {
         if DisplayServer::singleton().get_name() == "headless" {
             return None;
         }
-        self.screens
-            .get(Screen::PlayScreen.name())?
-            .get_viewport()?
-            .get_texture()?
-            .get_image()
+        let screen = self.screens.get(Screen::PlayScreen.name())?;
+        Some(
+            screen
+                .get_viewport()
+                .unwrap()
+                .get_texture()
+                .unwrap()
+                .get_image()
+                .unwrap(),
+        )
     }
 
     fn show_save_result_live(&self, message: String) {
@@ -1659,7 +1685,7 @@ impl GraphwarRootNode {
         RootControlState {
             app_mode: self.app_mode,
             previous_game_state: self.previous_game_state,
-            // Live commands write the mode and selected level directly on the root.
+            // Commands and capture write mode, selection, permission waits and deadlines directly.
             selected_level: None,
             is_saving_summary: self.is_saving_summary,
             video_end_tick,
@@ -1675,9 +1701,7 @@ impl GraphwarRootNode {
         if let Some(end) = state.video_end_tick {
             self.video_end_tick = end;
         }
-        self.waiting_for_permissions = state.waiting_for_permissions;
         self.capture_countdown = state.capture_active.then_some(state.capture_countdown);
-        self.clear_media_message_at = state.clear_media_message_at;
     }
 
     fn finish_capture_live(&mut self) {
@@ -1780,6 +1804,10 @@ impl VideoCaptureHost for RootCaptureProxy<'_> {
 
 #[cfg(feature = "gdext-bindings")]
 impl CommandBusHost for GraphwarRootNode {
+    fn permission_wait_mut<'a>(&'a mut self, _state: &'a mut RootControlState) -> &'a mut bool {
+        &mut self.waiting_for_permissions
+    }
+
     fn on_request_permissions(&mut self, state: &RootControlState) -> bool {
         self.capture_countdown = Some(state.capture_countdown);
         self.is_saving_summary = state.is_saving_summary;
@@ -1800,7 +1828,6 @@ impl CommandBusHost for GraphwarRootNode {
         if let Err(reason) = self.start_video(summary) {
             self.show_save_result_live(reason.to_owned());
             self.finish_capture_live();
-            state.clear_media_message_at = self.clear_media_message_at;
             state.capture_active = false;
             state.is_saving_summary = false;
             return false;
@@ -1860,9 +1887,19 @@ impl CommandBusHost for GraphwarRootNode {
         self.diag_action(|| AppBridgeAction::SelectLevel(level_key.to_owned()));
     }
 
-    fn on_is_leader_local(&self) -> bool {
-        self.backend.borrow().client.as_ref()
+    fn on_open_add_bot_popup(&mut self) {
+        let backend = self.backend.borrow();
+        if backend.client.as_ref()
             .is_some_and(crate::graphwar_setup_control::GraphwarSetupControl::is_leader_local)
+        {
+            let name = Screen::AddBotPopUp.name();
+            let _shown = Self::show_pop_up(&mut self.screens, name);
+            #[cfg(not(feature = "player-build"))]
+            {
+                record_root_visibility_writes(self.base.obj_sys() as usize, i64::from(_shown));
+                self.diag_action(|| AppBridgeAction::ShowPopUp(name));
+            }
+        }
     }
 
     fn on_start_server(&mut self, level: Option<&str>) {
@@ -1877,19 +1914,12 @@ impl CommandBusHost for GraphwarRootNode {
         self.start_selected_level();
     }
 
-    fn on_read_join_ip_text(&self) -> String {
-        let self_node = self.to_gd().upcast::<Node>();
-        let found = if self_node.is_inside_tree() {
-            GraphwarNodes::get_node_by_name::<LineEdit>(self_node, "JoinIpIpLineEdit")
-        } else {
-            GraphwarNodes::get_node_by_name_rec::<LineEdit>(
-                self_node,
-                "JoinIpIpLineEdit",
-            )
-        };
-        found
-            .map(|edit| edit.get_text().to_string())
-            .unwrap_or_default()
+    fn on_join_address(&mut self) -> Option<std::net::SocketAddr> {
+        let edit = GraphwarNodes::get_node_by_name::<LineEdit>(
+            self.base_mut().clone().upcast::<Node>(),
+            "JoinIpIpLineEdit",
+        ).unwrap();
+        edit.get_text().to_string().parse().ok()
     }
 
     fn on_start_client_to_remote_server(&mut self, addr: std::net::SocketAddr) {
@@ -1912,7 +1942,12 @@ impl CommandBusHost for GraphwarRootNode {
     }
 
     fn on_start_lan_broadcaster(&mut self) {
-        let _ = self.backend.borrow_mut().start_lan_broadcaster(self.lan_listen_port);
+        {
+            let mut backend = self.backend.borrow_mut();
+            if backend.lan_broadcaster.is_none() {
+                let _ = backend.start_lan_broadcaster(self.lan_listen_port);
+            }
+        }
         #[cfg(not(feature = "player-build"))]
         self.diag_action(|| AppBridgeAction::StartLanAndBroker);
     }
@@ -2353,7 +2388,7 @@ impl GraphwarRootNode {
     fn show_screen(
         screens: &mut ScreenMap,
         queried: &str,
-        ad_holder: &mut Option<Gd<Control>>,
+        mut ad_holder: Option<Gd<Control>>,
         root_key: usize,
     ) -> i64 {
         #[cfg(feature = "player-build")]
@@ -2385,7 +2420,7 @@ impl GraphwarRootNode {
     fn switch_to(&mut self, name: &str) -> i64 {
         let root_key = self.base.obj_sys() as usize;
         let writes = Self::show_screen(
-            &mut self.screens, name, &mut self.ad_holder, root_key,
+            &mut self.screens, name, self.ad_holder.clone(), root_key,
         );
         #[cfg(not(feature = "player-build"))]
         record_root_show_screen(root_key, writes, name);
@@ -2561,17 +2596,21 @@ fn start_broker(
     if broker_disabled(_root_key) {
         return false;
     }
-    if backend.borrow().live_broker_running() {
+    let mut backend = backend.borrow_mut();
+    if backend.live_broker_running() {
         return true;
     }
+    if let Some(addr) = address {
+        return backend.start_broker_endpoint(&BrokerEndpoint::Direct(addr));
+    }
     let endpoint = broker_endpoint(
-        address,
+        None,
         std::env::var("GW2_BROKER_ADDR").ok().as_deref(),
         std::env::var("GW2_BROKER_URL").ok().as_deref(),
         || DisplayServer::singleton().get_name() == "headless"
             || GraphwarRootNode::user_args().iter().any(|arg| diagnostic_arg(arg)),
     );
-    endpoint.is_some_and(|endpoint| backend.borrow_mut().start_broker_endpoint(&endpoint))
+    endpoint.is_some_and(|endpoint| backend.start_broker_endpoint(&endpoint))
 }
 
 #[cfg(feature = "gdext-bindings")]

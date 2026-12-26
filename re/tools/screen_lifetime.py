@@ -16,7 +16,7 @@ from pathlib import Path
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from linux_oracle import LinuxOracle, emu
 from linux_oracle import _require as check
-from player_machine import DI, DX, IP, SI, SP, Machine
+from player_machine import CX, DI, DX, IP, SI, SP, Machine
 from screen_map_oracle import Screens
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import (
@@ -139,6 +139,7 @@ class Population:
 
 class Original(Population, LinuxOracle):
     map_offset = 0x1638
+    holder_off = 0x58
 
     def watch(self, pc, fn):
         self.trace(pc, fn)
@@ -252,24 +253,25 @@ class Player(PlayerNodes):
             and n.endswith(">>::insert")
             and any(o[2:] == ("call", hex(pc)) for o in ops if self.start <= o[0] < self.end)
         )
-        # The first table-field load in switch_to reads len (+24).
-        # The ad holder pointer addresses the payload of Option<Gd<Control>> (+8).
+        # Resolve the Option field from ready's Ad_holder lookup. switch_to
+        # may keep the clone on the stack and read it before the table length.
+        ad = next(
+            j for j, (_, _, op, arg) in enumerate(ops)
+            if op == "call" and arg == hex(get)
+            and any(ins[2:] == ("mov", "r8d, 9") for ins in ops[j - 8 : j])
+        )
+        addr, size, _, val = next(
+            o for o in reversed(ops[ad - 8 : ad]) if o[2] == "lea" and o[3].startswith("rcx, [rip")
+        )
+        eq(self.rd(addr + size - int(val.split(" - ")[1][:-1], 16), 9), b"Ad_holder")
+        store = ops[match("movups", r"xmmword ptr \[r(?!sp)\w+ \+ 0x\w+\], xmm\d+", ad)]
+        self.holder_off = int(re.search(r"\+ (0x\w+)\]", store[3])[1], 16)
         self.switch = self.pick("::GraphwarRootNode>::switch_to")
         self.popup = self.pick("::CommandBusHost>::on_show_pop_up")
-        ops = list(cs.disasm_lite(self.rd(self.switch, 160), self.switch))
-        self.map_offset = (
-            int(
-                re.search(
-                    r"\[rdi \+ (0x\w+)\]", ops[match("mov", r"r\w+, qword ptr \[rdi \+ 0x\w+\]")][3]
-                )[1],
-                16,
-            )
-            - 24
-        )
-        self.holder_off = (
-            int(re.search(r"\[\w+ \+ (0x\w+)\]", ops[match("lea", r"\w+, \[r\w+ \+ 0x\w+\]")][3])[1], 16)
-            - 8
-        )
+        # Popup lookup starts by checking table.len() at offset 24.
+        ops = list(cs.disasm_lite(self.rd(self.popup, 96), self.popup))
+        length = ops[match("cmp", r"qword ptr \[rdi \+ 0x\w+\], 0")]
+        self.map_offset = int(re.search(r"\+ (0x\w+)\]", length[3])[1], 16) - 24
         print(
             "ready",
             hex(self.start),
@@ -297,15 +299,28 @@ class Player(PlayerNodes):
 
 
 class Registration(Screens):
-    def __init__(self, vm):
+    def __init__(self, vm, old=False):
         super().__init__(vm)
         self.table_ptr = vm.root + vm.map_offset
-        if isinstance(vm, Player):
-            self.holder = vm.root + vm.holder_off
+        self.holder = vm.root + vm.holder_off
+        self.old = old
+
+    def before_show(self, u, *_):
+        # Keep the command tail's real Option clone and replace only the query.
+        eq(u.reg_read(DI), self.table_ptr)
+        eq(self.e.rd(u.reg_read(SI), u.reg_read(DX)), b"MainMenu")
+        copy = u.reg_read(CX)
+        eq(copy, u.reg_read(SP) + 0xF0)
+        size = 24 if self.e.rq(self.holder) else 8
+        eq(self.e.rd(copy, size), self.e.rd(self.holder, size))
+        u.reg_write(SI, self.query[0])
+        u.reg_write(DX, self.query[1])
 
     def install(self, vm):
         if isinstance(vm, Original):
             vm.hook(0x406250, vm.rtti("CanvasItem"))
+            vm.watch(0x3B4257, self.before_show)
+            vm.hook(0x3B425C, ignore)
             for pc, h in [
                 (0x8AB200, self.write),
                 (0x8AAC90, self.read),
@@ -330,6 +345,8 @@ class Registration(Screens):
     def read(self):
         name = self.slots[self.arg(0)]
         self.e.log.append(("get", name))
+        if self.replace_holder:
+            self.e.wr(self.holder, q(1, 9998, 10998))
         return self.play_visible
 
     def write(self):
@@ -343,7 +360,9 @@ class Registration(Screens):
         return self.has_method
 
     def capture(self, holder, p, size, empty, count):
-        eq((holder, empty, count), (self.holder + 8, 8, 0))
+        eq((empty, count), (8, 0))
+        eq(holder == self.holder + 8, self.old)
+        eq(self.e.rd(holder, 16), q(9997, 10997))
         self.variant = self.out()
         self.e.log.append(("defer", self.e.rd(p, size).decode()))
 
@@ -352,20 +371,26 @@ class Registration(Screens):
         self.variant = None
         self.e.log.append(("drop",))
 
-    def switch_to(self, popup, target, visible=0, ads=0, has=1):
+    def switch_to(self, popup, target, visible=0, ads=0, has=1, *, replace_holder=False):
         vm = self.e
         vm.log = []
         self.variant = None
         self.play_visible = visible
         self.has_method = has
+        self.replace_holder = replace_holder
         vm.wr(self.holder, q(ads, 9997, 10997))
-        if isinstance(vm, Original):
-            args = [self.table_ptr, *self.string(target)]
-            if not popup:
-                args.append(self.holder)
+        if isinstance(vm, Original) and not popup:
+            self.query = self.string(target)
+            vm.uc.reg_write(BX, vm.root)
+            vm.invoke(0x3B2E2B)
+        elif isinstance(vm, Original):
+            vm.invoke(self.popup, self.table_ptr, *self.string(target))
+        elif popup:
+            vm.invoke(self.popup, vm.root, SCREENS.index(target))
         else:
-            args = [vm.root, SCREENS.index(target)] if popup else [vm.root, *self.string(target)]
-        vm.invoke(self.popup if popup else self.screen, *args)
+            vm.invoke(self.screen, vm.root, *self.string(target))
+        if replace_holder:
+            eq(vm.rd(self.holder, 24), q(1, 9998, 10998))
         eq(self.variant, None)
         return vm.log
 
@@ -457,6 +482,8 @@ def registration_plan(items, keys, old):
 
 def screen_plan(order, old, popup, target, visible=0, ads=0, has=1):
     events = []
+    if not old and not popup and ads:
+        events.append(("rtti", 9997, "Control", "clone"))
     for name, i in order:
         hit = int(name == target)
         if not hit and (popup or name == "background"):
@@ -505,7 +532,8 @@ def signatures(events):
 
 
 def verify(vm, old=False, trace=False):
-    table = Registration(vm)
+    table = Registration(vm, old)
+    replacements = 0
     samples = {}
     calls = [(True, t) for t in SCREENS] + [
         (False, t, v, ad, has)
@@ -536,6 +564,14 @@ def verify(vm, old=False, trace=False):
                     log = table.switch_to(*args)
                     eq(log, screen_plan(order, old, *args))
                     snapshots[args] = log
+                if case == "scene" and not old:
+                    # Change only the root slot during is_visible. Both create and
+                    # destroy must use the snapshot, including an initial None.
+                    for target, visible in (("MainMenu", 1), ("PlayScreen", 0)):
+                        for ad in (0, 1):
+                            args = (False, target, visible, ad, 1)
+                            eq(table.switch_to(*args, replace_holder=True), snapshots[args])
+                            replacements += 1
                 samples[id_] = order, snapshots
                 if trace:
                     print(id_, "play missing method", snapshots[(False, "PlayScreen", 0, 1, 0)])
@@ -549,6 +585,8 @@ def verify(vm, old=False, trace=False):
         len(SCREENS) * len(samples),
         "switch",
         count - len(SCREENS) * len(samples),
+        "extra holder replacements",
+        replacements,
     )
     return samples
 

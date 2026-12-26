@@ -1,7 +1,7 @@
 """Offline Linux 2.0.60 process_button_pressed -> Setup node and guards.
 
-In the optimized rebuild probe the setup actions themselves. In the original
-run the enclosing commands as well. Both use a seven-node synthetic tree.
+The original runs all enclosing commands. The optimized player runs the full
+replay dispatch and the other two setup actions. Both use a seven-node tree.
 """
 
 import argparse
@@ -14,6 +14,7 @@ from pathlib import Path
 from graphwar_nodes_oracle import RDI, RDX, RSI, Oracle
 from linux_oracle import REF_DIR, SHA256, _require
 from replay_owner import PlayerTree, eq, words
+from setup_pair import WRITER
 from unicorn.x86_const import UC_X86_REG_RCX, UC_X86_REG_RIP, UC_X86_REG_RSP
 
 REPLAY = "replay"
@@ -389,10 +390,19 @@ def check(row):
 
 
 class PlayerSetup(PlayerTree):
-    def __init__(self, path):
+    def __init__(self, path, *, replay=False):
         super().__init__(path)
         self.chat = self.pick("::CommandBusHost>::on_enable_play_chat_button")
         self.clear = self.pick("::CommandBusHost>::on_setup_clear_state")
+        self.controls, self.outer = {}, []
+        self.bias = 0x1500 if any(name == WRITER for _, name in self.symbols) else 0
+        if replay:
+            self.command = self.pick("::GraphwarRootNode>::process_button_pressed")
+            self.hook("::GraphwarReplayScreenControl>::update", lambda u: self.control(u, "replay", "update"))
+            self.hook("::GraphwarPlayScreenControl>::enable_replay_buttons",
+                      lambda u: self.control(u, "play", "enable_replay_buttons"))
+            self.hook("::GraphwarRootNode>::switch_to", self.screen)
+        self.hook("core::cell::panic_already_borrowed", lambda u: self.stop("borrow_failed"))
         drop = self.base_guard_drop(self.chat)
         eq(drop, self.base_guard_drop(self.clear))
         self.watch(drop, lambda u, *_: self.record("release_base"))
@@ -479,7 +489,20 @@ class PlayerSetup(PlayerTree):
         eq(self.rq(u.reg_read(RDI)), 77)
         self.record("enable_play_chat_button", not bool(u.reg_read(RSI)))
 
+    def control(self, u, owner, name):
+        eq(u.reg_read(RDI), self.controls[owner] + 24)
+        eq(self.rq(self.controls[owner] + 16), NEG)
+        self.record(name)
+
+    def screen(self, u):
+        eq(u.reg_read(RDI), self.root)
+        self.record("show", self.rd(u.reg_read(RSI), u.reg_read(RDX)).decode())
+
     def record(self, name, arg=None):
+        if self.controls:
+            flags = {key: self.rq(addr + 16) for key, addr in self.controls.items()}
+            active = {key: -1 if flag == NEG else flag for key, flag in flags.items() if flag}
+            self.outer.append((name, self.rd(self.root + self.bias + 0x204, 1)[0], active, arg))
         depth = self.rq(self.root_cell)
         eq(depth, self.rq(self.root_cell + 32))
         loader = self.rq(self.loader + 16)
@@ -522,20 +545,37 @@ class PlayerSetup(PlayerTree):
             self.wr(p, words(*data).ljust(n, b"\0"))
             return p
 
-        self.root = r = make(n=0x210)
+        self.root = r = make(n=0x210 + self.bias)
+        base = r + self.bias
+        self.wq(r + 0xB0, NEG)
+        if self.bias:
+            self.wq(r + 0xC8, NEG)
         self.root_cell = make(0, r, 0, 1, 0, 0)
         self.root_ptr = make(self.root_cell)
-        self.wr(r + 0x120, words(make(0, 0, 1), 6, 1006))
+        self.wr(base + 0x120, words(make(0, 0, 1), 6, 1006))
         self.setup = make(n=0x260)
         self.setup_ptr = make(self.setup)
         self.wq(self.setup + 0x208, self.setup)
         self.wq(self.setup + 0x210, int(v == "setup_shared"))
         self.wq(self.setup + 0x218, int(v == "setup_busy"))
         self.wr(self.setup + 0xD8, words(1, 77, 1077, 0))
+        self.controls.clear()
+        self.outer.clear()
+        if cmd == REPLAY:
+            self.wr(base + 0x204, bytes([row["mode"]]))
+            for key, offset in (("replay", 0x1E8), ("play", 0x1C8)):
+                self.controls[key] = make(1, 1, NEG if v == key + "_busy" else 0)
+                if not v.startswith("no_controls") and v != "absent_" + key:
+                    self.wq(base + offset, self.controls[key])
+            token = self.alloc(len(REPLAY))
+            self.wr(token, REPLAY.encode())
         self.loader = make(1, 1, {"loader_busy": NEG, "loader_max": MAX, "loader_shared": 2}.get(v, 0))
-        self.wq(r + 0x1A0, self.loader)
+        self.wq(base + 0x1A0, self.loader)
         try:
-            self.invoke(self.clear if cmd == EXIT else self.chat, r, int(cmd == BACK))
+            if cmd == REPLAY:
+                self.invoke(self.command, r, token, len(REPLAY))
+            else:
+                self.invoke(self.clear if cmd == EXIT else self.chat, r, int(cmd == BACK))
         except End:
             pass
         except Exception:
@@ -565,6 +605,17 @@ class PlayerSetup(PlayerTree):
                 "unwrap_failed",
             )
         ]
+        if cmd == REPLAY:
+            outer = {"update", "enable_replay_buttons", "show"}
+            observed = outer | {event[0] for event in reference}
+            expected = [
+                (e["name"], e["mode"], e["rc"], e.get("screen", e.get("node", e.get("enabled"))))
+                for e in row["events"]
+                if e["name"] in observed
+            ]
+            eq(self.outer, expected)
+            eq(self.rd(base + 0x204, 1)[0], row["events"][-1]["mode"])
+            self.seen = [event for event in self.seen if event[0] not in outer]
         eq(self.seen, reference)
         eq((self.visits, self.casts), (row["visits"], row["casts"]))
 
@@ -578,20 +629,24 @@ def main():
     if not __debug__:
         sys.exit("Run with assertions enabled for graphwar_nodes_oracle")
     o = SetupOracle()
-    player = PlayerSetup(args.player) if args.player else None
+    player = PlayerSetup(args.player, replay=True) if args.player else None
     counts = Counter()
-    compared = 0
+    compared = replay_commands = 0
     for key in cases():
         row = o.run_case(*key)
         check(row)
         counts[row["events"][-1]["name"]] += 1
         if args.trace:
             print(json.dumps(row, separators=(",", ":")))
-        if player and any(e["name"] == "base_mut" for e in row["events"]):
+        if player and (key[0] == REPLAY or any(e["name"] == "base_mut" for e in row["events"])):
             player.run_case(row)
             compared += 1
+            replay_commands += int(key[0] == REPLAY)
     eq(counts, Counter(show=24, unwrap_failed=11, bind_failed=6, borrow_failed=6))
-    eq(compared, 43 if player else 0)
+    eq(compared, 45 if player else 0)
+    eq(replay_commands, 17 if player else 0)
+    if player:
+        print("Paired replay lobby commands", replay_commands)
     print(SHA256, sum(counts.values()), counts, "compared", compared)
 
 

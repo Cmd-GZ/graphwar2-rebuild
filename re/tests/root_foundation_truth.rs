@@ -455,8 +455,10 @@ impl CommandBusHost for BusRecorder {
     fn on_populate_join_level_popup(&mut self, level_key: &str) {
         self.ops.push(format!("populate_level:{level_key}"));
     }
-    fn on_is_leader_local(&self) -> bool {
-        self.leader
+    fn on_open_add_bot_popup(&mut self) {
+        if self.leader {
+            self.on_show_pop_up(Screen::AddBotPopUp);
+        }
     }
     fn on_start_server(&mut self, _: Option<&str>) {
         self.ops.push("start_server".into());
@@ -498,8 +500,8 @@ impl CommandBusHost for BusRecorder {
     fn on_request_add_bot(&mut self, strength: u32) {
         self.ops.push(format!("add_bot:{strength}"));
     }
-    fn on_read_join_ip_text(&self) -> String {
-        self.join_ip.clone()
+    fn on_join_address(&mut self) -> Option<std::net::SocketAddr> {
+        self.join_ip.parse().ok()
     }
     fn on_toggle_mute(&mut self) {
         self.ops.push("toggle_mute".into());

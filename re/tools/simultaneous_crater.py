@@ -168,6 +168,8 @@ class Rebuilt(Setup, PlayerRoom):
     def __init__(self, case, path):
         self.case = case
         super().__init__(path, case.seed)
+        self.undecided = self.rd(self.gsm + 287, 1)[0]
+        assert self.undecided in (3, 255)
         self.setup(bool(case.circle), False)
 
 
@@ -185,6 +187,26 @@ def paths(m):
         data[sid] = m.rd(ptr, length * 16)
     assert sorted(data) == list(SOLDIERS)
     return data
+
+
+def player_path_reg(code, cmp_offset):
+    """Verify both edges of the grid comparison before reading guest registers."""
+    # The empty-cell JE goes back to the next 32-byte path. R14 is
+    # checked against its length (+16) before loading the points (+8).
+    review = "review player registers"
+    hit = cmp_offset + 10
+    assert code[cmp_offset + 4 : hit - 4] == bytes.fromhex("0f84"), review
+    loop = hit + struct.unpack_from("<i", code, hit - 4)[0]
+    assert 0 <= loop < cmp_offset, review
+    assert code[loop : loop + 9] == bytes.fromhex("4883c520 4839eb 0f84"), review
+    bounds = code[loop + 13 : loop + 25]
+    # On a hit, MOV reads the owner (+24) from the very same path.
+    if bounds == bytes.fromhex("4d3b742c10 73ec 498b442c08"):
+        assert code[hit : hit + 11] == bytes.fromhex("4c89fb 4d89e5 458b642c18"), review
+        return R12
+    assert bounds == bytes.fromhex("4d3b742d10 73ec 498b442d08"), review
+    assert code[hit : hit + 5] == bytes.fromhex("458b642d18"), review
+    return R13
 
 
 class Trace:
@@ -223,8 +245,7 @@ class Trace:
 
             watch(0x3C2C33, solver_iter)
         elif m.case.exact:
-            # Pilot uses R12 + RBP for the path and R14 for the sample index.
-            assert m.rd(pc + 16, 5) == bytes.fromhex("458b642c18"), "review player registers"
+            self.path_reg = player_path_reg(code, pc - calc)
         watch(calc, self.entry)
         watch(pc, self.compare)
         watch(draw, self.crater)
@@ -253,7 +274,7 @@ class Trace:
             index = m.rq(u.reg_read(SP) + 0x38)
             self.owner_index.append((owner, index))
         elif m.case.exact:
-            owner = m.u32(u.reg_read(R12) + u.reg_read(BP) + 24)
+            owner = m.u32(u.reg_read(self.path_reg) + u.reg_read(BP) + 24)
             self.owner_index.append((owner, u.reg_read(R14)))
 
     def crater(self, u, *_):
@@ -303,7 +324,7 @@ def run(case, player):
     before = mask(m, tables)
     pending = ids(m, 72)
     assert phase(m) == 2 and sorted(pending) == list(SOLDIERS)
-    assert m.rd(m.gsm + 287, 1)[0] == (3 if original else 255)
+    assert m.rd(m.gsm + 287, 1)[0] == (3 if original else m.undecided)
     trace = Trace(m, m.rq(tables["M"] + 32), original)
     opening_events = m.history[-1]
     order = (12, 11) if case.reverse else (11, 12)

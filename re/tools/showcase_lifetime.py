@@ -16,6 +16,7 @@ from player_machine import SP, AX, IP
 from linux_oracle import _require as check
 from player_machine import Machine, DI, SI, DX, CX, R8, R9, XMM0
 from player_showcase_oracle import DEFAULTS, READY, PROCESS, DRAW, Preview, Profile
+from setup_pair import WRITER
 from setup_rows_oracle import Rows
 
 
@@ -281,7 +282,8 @@ class Rebuilt(Recording, Machine):
         for ptr in [self.loader, self.rc_inner]:
             self.wr(ptr, pack(2, 1, 0))
         self.root = self.alloc(0x1720)
-        self.wr(self.root + 0x1A0, pack(self.loader, self.rc_inner))
+        bias = 0x1500 if any(name == WRITER for _, name in self.symbols) else 0
+        self.wr(self.root + bias + 0x1A0, pack(self.loader, self.rc_inner))
         self.borrow = self.alloc(64)
         self.tnames = {}
         for offset, value in enumerate(["player", *DEFAULTS, *DEFAULTS]):
@@ -315,7 +317,9 @@ class Rebuilt(Recording, Machine):
 
         install("::InitTracker>::assert_constructed", returns)
         install("::Control>>::from_obj_sys_weak", self.base_handle)
-        install("::Node>::is_inside_tree", self.inside)
+        # Only the legacy path calls this method. Some players omit it entirely.
+        if any(name.endswith("::Node>::is_inside_tree") for _, name in self.symbols):
+            install("::Node>::is_inside_tree", self.inside)
         for cls in ["Control", "LineEdit", "Texture2D", "Node"]:
             install("::" + cls + ">>::check_rtti", returns)
         node = "::owned_cast::<" + godot + "node::re_export::Node>"

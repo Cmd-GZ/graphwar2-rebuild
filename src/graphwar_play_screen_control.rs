@@ -530,18 +530,20 @@ impl GraphwarPlayScreenControl {
     }
 
     pub fn add_tie_icon(&mut self) {
+        let name = TIE_SLOT_CONTAINER.to_owned();
         let mut container = GraphwarNodes::get_node_by_name_rec::<Control>(
             self.root_node.clone(),
-            TIE_SLOT_CONTAINER,
+            &name,
         )
         .unwrap();
         let mut skin =
             GraphwarNodes::get_node_by_name_rec::<Control>(container.clone().upcast(), "SkinIcon")
                 .unwrap();
         container.set_visible(true);
-        let loader = self.texture_loader.borrow();
-        let texture = loader.get_empty_set_texture();
-        skin.call(ICON_SET_TEXTURE, &[texture.to_variant()]);
+        skin.call(
+            ICON_SET_TEXTURE,
+            &[self.texture_loader.borrow().get_empty_set_texture().to_variant()],
+        );
     }
 
     /// Update the four sections in order. Each one reads its own inputs.
@@ -601,7 +603,7 @@ impl GraphwarPlayScreenControl {
                     let colors = client.get_module::<GraphwarColorManager>();
                     let derivative = mode.borrow().function_mode.as_u8() == DIFF_EQ_FUNCTION_MODE;
                     self.view_functions_label.clear();
-                    let mut append = |player_id, text| {
+                    let mut append = |player_id, text: &String| {
                         if let Some(name) = names.borrow().get_name(player_id) {
                             let rgb = colors
                                 .borrow()
@@ -611,7 +613,7 @@ impl GraphwarPlayScreenControl {
                             Self::append_function_entry(
                                 &mut self.view_functions_label,
                                 name,
-                                text,
+                                text.clone(),
                                 derivative,
                                 Color::from_rgba(r, g, b, a),
                             );
@@ -621,13 +623,13 @@ impl GraphwarPlayScreenControl {
                         for sid in turns.borrow().get_current_turn_soldiers() {
                             if let Some(owner) = soldiers.borrow().get_soldier_owner(sid) {
                                 if let Some(text) = functions.borrow().get_function_text(sid) {
-                                    append(owner, text);
+                                    append(owner, &text);
                                 }
                             }
                         }
                     }
                     for entry in history.borrow().entries().iter().rev() {
-                        append(entry.player_id, entry.text.clone());
+                        append(entry.player_id, &entry.text);
                     }
                 } else {
                     self.view_functions_label.clear();
@@ -884,8 +886,13 @@ impl GraphwarPlayScreenControl {
             ViewFunctionMode::All => ViewFunctionMode::Recent,
         };
         self.update_view_function_button_texture();
-        self.view_functions_toggle_dirty = true;
+        self.request_function_refresh();
         self.view_functions()
+    }
+
+    /// Rebuild the label on the next panel update without changing the display mode.
+    pub(crate) fn request_function_refresh(&mut self) {
+        self.view_functions_toggle_dirty = true;
     }
 
     /// Returns whether soldier name labels are currently enabled.

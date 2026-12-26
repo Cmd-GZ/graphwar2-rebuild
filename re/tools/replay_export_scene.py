@@ -216,16 +216,28 @@ def streams(directory, no_video):
     return results
 
 
-def run(home, program, script, display, trace, no_video=False, *, size=(768, 464)):
-    go = home / "go"
-    env = dict(isolated_home(home), GW2_GO=str(go), GW2_STEPS=",".join(BUTTONS),
-               DISPLAY=display, LP_NUM_THREADS="3", **frames.MESA_ENV)
+def capture_environment(home, display):
+    env = dict(isolated_home(home), DISPLAY=display, LP_NUM_THREADS="3", **frames.MESA_ENV)
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("DBUS_SESSION_BUS_ADDRESS", None)
     config = home / "CONFIG"
     config.mkdir()
     (home / "Pictures").mkdir()
     (config / "user-dirs.dirs").write_text('XDG_PICTURES_DIR="$HOME/Pictures"\n')
+    return env
+
+
+def capture_command(program, script, size):
+    return [*program, "--display-driver", "x11", "--rendering-method", "gl_compatibility",
+           "--audio-driver", "Dummy", "--windowed", "--resolution", "%dx%d" % size, "--max-fps", "40",
+           "--disable-crash-handler", "--script", script, "--", "--broker-address=127.0.0.1:9",
+           "--logger-port=0", "--crash-report-address=127.0.0.1:9"]
+
+
+def run(home, program, script, display, trace, no_video=False, *, size=(768, 464)):
+    go = home / "go"
+    env = capture_environment(home, display)
+    env.update(GW2_GO=str(go), GW2_STEPS=",".join(BUTTONS))
     path = home / "sample.gz"
     env["GW2_REPLAY"] = str(path)
     records = [(10, {"GameNameInfo": {"game_name": "Test"}})]
@@ -233,10 +245,7 @@ def run(home, program, script, display, trace, no_video=False, *, size=(768, 464
     with gzip.open(path, "wt", encoding="utf-8") as out:
         for tick, event in records:
             out.write(json.dumps(dict(event=event, tick=tick), separators=(",", ":")) + "\n")
-    cmd = [*program, "--display-driver", "x11", "--rendering-method", "gl_compatibility",
-           "--audio-driver", "Dummy", "--windowed", "--resolution", "%dx%d" % size, "--max-fps", "40",
-           "--disable-crash-handler", "--script", script, "--", "--broker-address=127.0.0.1:9",
-           "--logger-port=0", "--crash-report-address=127.0.0.1:9"]
+    cmd = capture_command(program, script, size)
     rows, log, status = trace_selection(home, cmd, env, go, trace)
     if status or "ERROR:" in log or "panicked at" in log or "RESULT " not in log:
         raise RuntimeError(f"{home.name}: status={status}, {log[-1200:]}")

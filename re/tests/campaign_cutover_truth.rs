@@ -247,8 +247,10 @@ impl CommandBusHost for RecordingCommandHost {
         self.populated_levels.push(level_key.to_owned());
         self.events.push(format!("populate:{level_key}"));
     }
-    fn on_is_leader_local(&self) -> bool {
-        self.is_leader_local
+    fn on_open_add_bot_popup(&mut self) {
+        if self.is_leader_local {
+            self.on_show_pop_up(Screen::AddBotPopUp);
+        }
     }
     fn on_start_server(&mut self, _: Option<&str>) {
         self.events.push("start_server".to_owned());
@@ -270,8 +272,8 @@ impl CommandBusHost for RecordingCommandHost {
         self.setup_levels.push(level_key.to_owned());
         self.events.push(format!("setup_level:{level_key}"));
     }
-    fn on_read_join_ip_text(&self) -> String {
-        self.join_ip_text.clone()
+    fn on_join_address(&mut self) -> Option<std::net::SocketAddr> {
+        self.join_ip_text.parse().ok()
     }
     fn on_request_add_bot(&mut self, strength: u32) {
         self.bot_strengths.push(strength);

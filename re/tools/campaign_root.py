@@ -117,6 +117,9 @@ class Trial:
         self.cmd = m.alloc(16)
         m.wr(self.cmd, b"exit_play")
         self.old_count = m.rq(self.gsm)
+        # Use the guest constructor's None representation for the undecided case.
+        self.undecided = m.rd(self.gsm + 0x137, 1)[0]
+        check(self.undecided == 3 if orig else self.undecided in (3, 255))
         if orig:
             self.after_gate = {"exit": 0x3B3864, "setup": 0x3A7CD8}
             self.after_save = 0x3AFDE3
@@ -484,7 +487,7 @@ class Trial:
             m.wr(self.be + 0x1F8, words(m.queue))
             check(m.rq(self.be + 0x238) == self.mods)
             m.wr(self.audio + 0xE9, b"\1")
-        m.wr(self.gsm + 0x137, bytes([winner]))
+        m.wr(self.gsm + 0x137, bytes([self.undecided if winner == 3 else winner]))
         if route == "exit":
             args = (self.root, self.cmd, 9)
             if self.orig:
