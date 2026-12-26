@@ -12,7 +12,7 @@ use std::path::Path;
 
 use gw2_rebuild::Token;
 use gw2_rebuild::graphwar_function_evolutionator::{
-    Evaluation, Individual, Params, Phase, VarMode, Words, next_generation_w,
+    Evaluation, FunctionResult, Params, Phase, VarMode, Words, next_generation_w,
 };
 use gw2_rebuild::math_function::MathFunction;
 
@@ -29,7 +29,7 @@ fn over_limit_parent_and_children_reset_consumes_three_regex_maps_each() {
         // `k > 0` (mutated children exceeding limit) exercise the over-limit reset branch.
         let long_fn = MathFunction::from_text("sin(x)+cos(x)+tan(x)");
         assert!(long_fn.len() > 1);
-        let pop = vec![Individual::with_evaluation(
+        let pop = vec![FunctionResult::with_evaluation(
             long_fn.into_tokens(),
             Evaluation { score: 0.0, hits: 0, dist: 10.0, esi: 0 },
         )];

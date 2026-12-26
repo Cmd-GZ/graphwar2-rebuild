@@ -18,7 +18,7 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
-use crate::graphwar_shot_calculator::{GraphwarShotCalculator, ShotConfig};
+use crate::graphwar_shot_calculator::GraphwarShotCalculator;
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
@@ -612,7 +612,7 @@ impl GraphwarGameStateManager {
             .get_module::<GraphwarObstacleManager>()
             .borrow()
             .get_data();
-        let mask = obstacles.lock().unwrap().cells.clone();
+        let mask = obstacles.lock().unwrap().clone();
         let mask = Arc::new(Mutex::new(mask));
         let positions = self
             .get_module::<GraphwarPlanePosManager>()
@@ -626,7 +626,7 @@ impl GraphwarGameStateManager {
             .get_data();
         let teams = self.get_module::<TeamTable>().borrow().get_data();
         let function_mode = self.get_module::<GraphwarModeManager>().borrow().function_mode;
-        let cfg = ShotConfig {
+        let calculator = GraphwarShotCalculator {
             step: SHOT_STEP,
             mask,
             positions,
@@ -639,14 +639,14 @@ impl GraphwarGameStateManager {
             enabled: true,
             count_obstacles: false,
         };
-        self.shot_results = GraphwarShotCalculator::calculate_shot_results(&cfg);
+        self.shot_results = calculator.calculate_shot_results();
         if self.shot_results.is_empty() {
             self.execute_results();
             return;
         }
 
         for result in &self.shot_results {
-            if let ShotResult::Path { owner, points } = result {
+            if let ShotResult::Path { owner, points, .. } = result {
                 self.get_module::<GraphwarFunctionManager>()
                     .borrow_mut()
                     .set_function_points(*owner, Some(points.clone()));
@@ -683,7 +683,7 @@ impl GraphwarGameStateManager {
 
         for result in std::mem::take(&mut self.shot_results) {
             match result {
-                ShotResult::Path { owner, points } => {
+                ShotResult::Path { owner, points, .. } => {
                     let active = self.current_tick().wrapping_add(EXECUTION_LEAD_IN_TICKS);
                     self.get_module::<GraphwarFunctionManager>()
                         .borrow_mut()

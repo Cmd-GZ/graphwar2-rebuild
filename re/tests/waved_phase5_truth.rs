@@ -36,7 +36,7 @@ use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_evolutionator::{
-    Evaluation, GraphwarFunctionEvolutionator, Individual, Phase, VarMode,
+    Evaluation, GraphwarFunctionEvolutionator, FunctionResult, Phase, VarMode,
 };
 use gw2_rebuild::graphwar_function_manager::{GraphwarFunctionData, GraphwarFunctionManager};
 use gw2_rebuild::_scaffold::server_clock::{game_server_thread_with, ServerThreadConfig};
@@ -44,7 +44,7 @@ use gw2_rebuild::graphwar_game_server::GraphwarGameServer;
 use gw2_rebuild::graphwar_life_manager::{GraphwarLifeData, GraphwarLifeManager, LifeState};
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
-use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
+use gw2_rebuild::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
 use gw2_rebuild::graphwar_plane_pos_manager::{
     GraphwarPlanePosData, GraphwarPlanePosManager, PosDef,
 };
@@ -62,7 +62,7 @@ use gw2_rebuild::graphwar_server_broker_handler::{
 };
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 use gw2_rebuild::graphwar_shot_calculator::{
-    GraphwarShotCalculator, GraphwarShotResult, ShotConfig,
+    GraphwarShotCalculator, GraphwarShotResult,
 };
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData, GraphwarTeamManager};
@@ -432,9 +432,9 @@ fn phase5_guide05_settlement_5_rows_match_unicorn_hits_misses_paths() {
             func_data.set_function(shooter_id, parsed.clone());
         }
 
-        let cfg = ShotConfig {
+        let cfg = GraphwarShotCalculator {
             step,
-            mask: Arc::new(Mutex::new(vec![0xff; 600_000])),
+            mask: Arc::new(Mutex::new(GraphwarObstacleData::new())),
             positions: Arc::new(Mutex::new(pos_data)),
             life: Arc::new(Mutex::new(life_data)),
             turn: Arc::new(Mutex::new(turn_data)),
@@ -454,7 +454,9 @@ fn phase5_guide05_settlement_5_rows_match_unicorn_hits_misses_paths() {
         let mut last_hit_idx = 0u32;
         for ev in results {
             match ev {
-                GraphwarShotResult::Path { owner, points } => {
+                GraphwarShotResult::Path { owner, points, flip } => {
+                    let team = cfg.teams.lock().unwrap().get_team(owner).unwrap();
+                    assert_eq!(flip, team == GraphwarTeam::Team2, "{case}: direction of {owner}");
                     got_paths.push((owner, points.len(), fnv64_points(&points)));
                 }
                 GraphwarShotResult::Hit { target, index } => {
@@ -1394,7 +1396,7 @@ fn waved_ai_mode_dispatch_and_manager_writeback_match_unicorn() {
 
     let make_unsorted = || {
         vec![
-            Individual::with_evaluation(
+            FunctionResult::with_evaluation(
                 vec![Token::CONST(1.0)],
                 Evaluation {
                     score: score0,
@@ -1403,7 +1405,7 @@ fn waved_ai_mode_dispatch_and_manager_writeback_match_unicorn() {
                     esi: 0,
                 },
             ),
-            Individual::with_evaluation(
+            FunctionResult::with_evaluation(
                 vec![Token::VAR_X],
                 Evaluation {
                     score: score1,

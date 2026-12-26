@@ -333,10 +333,12 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
     let ids = IdProbe::install(50);
     gsm.shot_results = vec![
             ShotResult::Path {
+                flip: false,
                 owner: 201,
                 points: (0..305).map(|i| (i as f64 * 0.01, 1.25)).collect(),
             },
             ShotResult::Path {
+                flip: false,
                 owner: 202,
                 points: Vec::new(), // 空点列：有 FunctionActive，无 Explosion EffectInfo
             },

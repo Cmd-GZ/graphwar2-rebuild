@@ -24,6 +24,7 @@ pub use crate::_scaffold::obstacle_probe::ObstacleTable;
 
 /// Shared 1000-by-600 obstacle byte grid (`255` = empty, any other byte = solid).
 #[repr(transparent)]
+#[derive(Debug, Clone)]
 pub struct GraphwarObstacleData {
     /// Row-major grid indexed by `y * GRID_COLS + x`.
     pub cells: Vec<u8>,

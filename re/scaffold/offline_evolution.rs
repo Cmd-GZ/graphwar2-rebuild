@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::graphwar_function_evolutionator::{
     evolve_old_with_clock, evolve_with_budget, initial_population, prepare_score_function,
-    Evaluation, GraphwarFunctionEvolutionator, Individual, Params, Phase, VarMode, TEAM_UNKNOWN,
+    Evaluation, GraphwarFunctionEvolutionator, FunctionResult, Params, Phase, VarMode, TEAM_UNKNOWN,
 };
 use crate::graphwar_life_manager::GraphwarLifeData;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosData;
@@ -112,7 +112,7 @@ pub struct SoldierTurn {
     /// Winning formula tokens stored into [`SoldierFunctions`].
     pub tokens: Vec<Token>,
     /// Final sorted survivors returned by the evolutionary loop.
-    pub survivors: Vec<Individual>,
+    pub survivors: Vec<FunctionResult>,
 }
 
 /// Flat single-shooter board snapshot used for standalone fitness evaluation and diagnostics.
@@ -229,7 +229,7 @@ impl<'a> SoldierEvolver<'a> {
     }
 
     /// Generates an explicit initial population for standalone experiments.
-    pub fn seed_population(&self, next: &mut dyn FnMut() -> u64) -> Vec<Individual> {
+    pub fn seed_population(&self, next: &mut dyn FnMut() -> u64) -> Vec<FunctionResult> {
         initial_population(&self.params, self.mode, next)
     }
 
@@ -239,7 +239,7 @@ impl<'a> SoldierEvolver<'a> {
         slots: &mut SoldierFunctions,
         soldier_id: i64,
         turn: u64,
-        pop: Vec<Individual>,
+        pop: Vec<FunctionResult>,
         next: &mut dyn FnMut() -> u64,
     ) -> SoldierTurn {
         let ctx = &self.ctx;

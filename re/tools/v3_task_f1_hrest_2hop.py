@@ -713,7 +713,7 @@ DROP_SPECS: List[Tuple[int, str, str, str, str, bool, str, str, Dict[str, object
     (0x43CDA0, "graphwarrust", "graphwar_computer_player_manager::SoldierBotData", _U,
      _dip(f"{GW}graphwar_computer_player_manager::SoldierBotData"), False, _PD,
      f"{_DG}{GW}graphwar_computer_player_manager::SoldierBotData>", {"callers": [0x43E500], "rcalls": [DEALLOC_FN], "pure_dealloc": True},
-     "called by HashMap<u32,SoldierBotData>::insert(0x43e500); drops winner Vec+population Vec<Individual>(stride 0x30)"),
+     "called by HashMap<u32,SoldierBotData>::insert(0x43e500); drops winner Vec+population Vec<graphwar_function_evolutionator::FunctionResult>(stride 0x30)"),
     (0x43CF50, "std", "std::thread::lifecycle::Packet", _U,
      f"<std::thread::lifecycle::Packet<()> as {DT}>::drop", True, "std_thread_packet_drop",
      f"<std::thread::lifecycle::Packet<()> as {DT}>::drop",

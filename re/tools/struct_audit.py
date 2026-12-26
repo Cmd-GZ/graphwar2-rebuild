@@ -1369,6 +1369,10 @@ def cmd_tsv2(p, args):
             judge, src_tag = "unknown", "推断 E7/E8（旧键）"
             note = ("原关卡窗口的基址与粒子无关。0x4ea690 和 0x4eb450 的写入与步长见 "
                     "struct_audit4.tsv ⑦。历史键指向现行 Particle，只按旧窗口判定。")
+        if name == "ShotCalculator" and anchor == 0x3c2bc0:
+            judge, src_tag = "unknown", "推断 E7/E8（旧窗口）"
+            note = ("rcx 窗口包含连续记录，0x148 是栈工作区的机械界限。"
+                    "计算器由 rsi 传入，见 struct_audit4.tsv ③ 的房间与评分调用点。")
         if name == "FunctionEvolutionator" and anchor == 0x41a9d0:
             judge, src_tag = "unknown", "推断 E7/E8（旧键）"
             note = ("历史窗口来自排序单态化（na_ledger_full.tsv T82:62），不用于判定进化器尺寸。"
@@ -1559,23 +1563,32 @@ def cmd_tsv4(p, args):
 
     # ---- ③ ShotCalculator ----
     w3 = _width_window(p, 0x3C2BC0)
+    shot_cites = [
+        "0x471553|mov edi, 0x30", "0x47155d|call qword ptr [rip + 0x5490cd]",
+        "0x47156c|mov rbx, rax", "0x4717cd|mov qword ptr [rsp + 0x50], rbx",
+        "0x471801|mov qword ptr [rsp + 0x48], rax",
+        "0x471818|lea rdi, [rsp + 0xb8]", "0x471820|lea rsi, [rsp + 0x48]",
+        "0x471825|call qword ptr [rip + 0x549485]",
+        "0x3c2bd1|mov qword ptr [rsp + 0x1b8], rdi",
+        "0x3c2bd9|mov r14, qword ptr [rsi + 0x20]",
+        "0x471ad1|lea rdi, [rsp + 0x48]", "0x471ad6|call 0x47d6a0",
+        "0x51a98a|lea rsi, [rbx + 0x18]", "0x51a9a1|call qword ptr",
+        "0x47da31|add rbx, 0x18", "0x47da3f|jmp 0x47d6a0",
+    ]
+    all_cites.extend(shot_cites)
+    if p.rel.get(0x9bacb0) != 0x3c2bc0:
+        raise ValueError("计算器派发槽 0x9bacb0 失配")
     rows.append([
         "③ `ShotCalculator` 构造点 / 窗口归属",
         struct_of("src/graphwar_shot_calculator.rs", "GraphwarShotCalculator")[1],
-        "锚点 = `GraphwarShotCalculator::calculate_shot_results` **0x3c2bc0**（符号桥 `name_to_addr_v2.tsv`）；"
-        "**符号桥里它只有 `calculate_*` 与 `drop_in_place`，没有 `new`/`init`** ⇒ 无构造点可追（E8b 卡点）；"
-        "派发 = 槽 `0x9bacb0` 2 处（`0x471825` in `0x470eb0`、`0x51a9a1` in `0x51a750`）；"
-        "E7 窗口基址 %s 的 `%s`（含 `0x0/0x8/0x10` = `Vec` 头 + 步长 0x20 的成串偏移：`0x30,0x50,…,0xf0`）"
-        "⇒ **多对象混采**（数组元素基址），不是单个结构体" % (
-            w3[0] if w3 else "?", " ".join(w3[1][:12]) if w3 else "?"),
+        "E7 的 %s 偏移 %s 混入连续记录，E8c 的 0x148 来自栈工作区。"
+        "房间有栈上构造，0x471825 与评分 0x51a9a1 经同一槽 0x9bacb0 调 0x3c2bc0。%s"
+        % (w3[0] if w3 else "?", " ".join(w3[1][:12]) if w3 else "?", "，".join(shot_cites)),
         "unknown",
-        "观测 E7+槽 / 推断 窗口归属",
-        "卡点：该类型**没有 `new`/`init` 符号**（arm64 `.symtab` 实证）⇒ 拿不到它的 E8b；"
-        "E8c `U=0x148` 是**函数自己的栈工作区**（`rcx=[rsp+0xb0]`），不能当结构体上界。"
-        "**线索（未证）**：调用者 `0x470eb0` 里有一处 `__rust_alloc(0x30, 8)` @0x471553"
-        "（初始化 `[0]=1/[8]=1/[0x10]dword/[0x14]byte/[0x18]/[0x20]/[0x28]`），"
-        "但派发点 @0x471825 的 `rdi=[rsp+0xb8]` 是**栈对象**、且该块存进 `[rsp+0x38]` 后未被装进 `rdi` "
-        "⇒ **两者是否同一对象未证**，下一轮从这里查",
+        "观测 调用参数、析构与字段偏移。推断 总长 64 B",
+        "保留预注册的 E8b 分配尺寸判词。0x30 字节分配给障碍共享数据。"
+        "rdi 为返回缓冲，rsi 指向计算器，房间传 rsp+0x48，AI 传进化器+0x18。"
+        "六个句柄和四个开关的独立验证见 docs/06-verification.md §240。",
     ])
 
     # ---- ④ AxisDrawer / GraphicsManager 可达性（正对照）----
@@ -2109,7 +2122,7 @@ def _scoring_layout(definitions):
     score = [('score', 'f64'), ('dist', 'f64'), ('hits', 'u32'), ('esi', 'u32')]
     fields = {name: members for name, (_, members) in definitions.items()}
     evaluation = fields.get('Evaluation') == score
-    individual = (fields.get('Individual') == [('function', 'MathFunction'), *score]
+    individual = (fields.get('FunctionResult') == [('function', 'MathFunction'), *score]
                   and fields.get('MathFunction') == [('tokens', 'Vec<Token>')])
     return evaluation, individual
 
@@ -2159,13 +2172,13 @@ def _layout_rows(p, rows):
         "初审缺第 4 分量，现核对四个字段的顺序和类型。0x51acc8 累加穿障采样点，"
         "双端原版 through / through_miss 分别返回 2 和 51，见 fixtures/evolutionator_truth.jsonl"])
     rows.append([
-        "Individual", *source('Individual'),
+        "graphwar_function_evolutionator::FunctionResult", *source('FunctionResult'),
         "E3 步长 0x51bccf、0x51bcd3 算出 n×48。0x51bcd7..0x51bce0 写前三字，"
         "0x51bcee、0x51bcfc 将评分写入 +0x18 和 +0x28",
         "48 字节：Vec@0(24), f64@0x18, f64@0x20, u32@0x28, u32@0x2c",
         "match" if ind_ok else "mismatch", "观测 E3 偏移与类型宽度，原字段名未知",
         "初审缺 +0x2c。首字段内部另核 " + ' '.join(source('MathFunction')) +
-        "。编译布局由 Individual 与 MathFunction 的 Rust 测试核对"])
+        "。编译布局由 AI 的 FunctionResult 与 MathFunction 的 Rust 测试核对"])
     rows.append([
         "ScoringContext（我方）", *source('ScoringContext'),
         "E3 0x51bc75..0x51bc93 调 0x51a750，rdi=输出、rsi=进化器、rdx=函数、"

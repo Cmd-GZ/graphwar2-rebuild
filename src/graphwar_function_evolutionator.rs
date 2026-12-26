@@ -5,7 +5,8 @@ use crate::graphwar_computer_player_manager::TurnInfo;
 use crate::graphwar_function_manager::GraphwarFunctionData;
 use crate::graphwar_life_manager::GraphwarLifeData;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosData;
-use crate::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult, ShotConfig};
+use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use crate::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult};
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::GraphwarTurnData;
 use std::sync::{Arc, Mutex};
@@ -338,7 +339,7 @@ where
 /// Candidate formula paired with its most recent four-component [`Evaluation`].
 #[derive(Debug, Clone, PartialEq)]
 #[repr(C)]
-pub struct Individual {
+pub struct FunctionResult {
     /// Candidate prefix expression (without shooter-offset adjustment).
     pub function: MathFunction,
     /// Primary sort key from the latest coarse evaluation.
@@ -351,7 +352,7 @@ pub struct Individual {
     pub esi: u32,
 }
 
-impl Individual {
+impl FunctionResult {
     /// Constructs an unscored individual with `score = 0.0` and `dist = DIST_SENTINEL`.
     pub fn new(tokens: Vec<Token>) -> Self {
         Self { function: MathFunction::from_tokens(tokens), score: 0.0, dist: DIST_SENTINEL, hits: 0, esi: 0 }
@@ -470,7 +471,7 @@ pub fn crossover(
 /// Re-evaluates the top [`FINE_RANKS`] survivors at [`FINE_STEP`] and replaces any inconsistent
 /// individual's formula in place with a fresh random function while leaving its coarse score fields intact.
 fn fine_pass<F>(
-    survivors: &mut [Individual],
+    survivors: &mut [FunctionResult],
     mode: VarMode,
     w: &mut Words<'_>,
     score: &mut F,
@@ -499,12 +500,12 @@ pub fn factory_child_w(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> Ve
 
 /// Runs one normal-mode generation and returns the top `population / per_slot` survivors sorted by descending score.
 pub fn next_generation<F>(
-    pop: &[Individual],
+    pop: &[FunctionResult],
     p: &Params,
     mode: VarMode,
     next: &mut dyn FnMut() -> u64,
     mut score: F,
-) -> Vec<Individual>
+) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
@@ -513,12 +514,12 @@ where
 
 /// Word-stream variant of [`next_generation`].
 pub fn next_generation_w<F>(
-    pop: &[Individual],
+    pop: &[FunctionResult],
     p: &Params,
     mode: VarMode,
     w: &mut Words<'_>,
     score: &mut F,
-) -> Vec<Individual>
+) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
@@ -527,13 +528,13 @@ where
 
 /// Runs one normal-mode generation while reporting each candidate's pre-clamping token length.
 pub(crate) fn generation_with_lengths<F>(
-    pop: &[Individual],
+    pop: &[FunctionResult],
     p: &Params,
     mode: VarMode,
     w: &mut Words<'_>,
     score: &mut F,
     mut record_length: impl FnMut(usize),
-) -> Vec<Individual>
+) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
@@ -562,7 +563,7 @@ where
                 tokens = MathFunction::new("0".to_owned()).into_tokens();
             }
             let eval = score(&tokens, Phase::Coarse);
-            out.push(Individual::with_evaluation(tokens, eval));
+            out.push(FunctionResult::with_evaluation(tokens, eval));
         }
     }
 
@@ -575,12 +576,12 @@ where
 
 /// Evolves `pop` for `p.generations` generations without a wall-clock timeout.
 pub fn evolve<F>(
-    pop: Vec<Individual>,
+    pop: Vec<FunctionResult>,
     p: &Params,
     mode: VarMode,
     next: &mut dyn FnMut() -> u64,
     score: F,
-) -> Vec<Individual>
+) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
@@ -609,13 +610,13 @@ pub fn variant_b_converged(
 
 /// Evolves `pop` for up to `p.generations` generations, stopping early if `max_secs` elapses.
 pub fn evolve_with_budget<F>(
-    pop: Vec<Individual>,
+    pop: Vec<FunctionResult>,
     p: &Params,
     mode: VarMode,
     next: &mut dyn FnMut() -> u64,
     score: F,
     max_secs: Option<f64>,
-) -> Vec<Individual>
+) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
@@ -624,14 +625,14 @@ where
 }
 
 fn evolve_with_clock<F>(
-    mut pop: Vec<Individual>,
+    mut pop: Vec<FunctionResult>,
     p: &Params,
     mode: VarMode,
     next: &mut dyn FnMut() -> u64,
     mut score: F,
     max_secs: Option<f64>,
     mut now: impl FnMut() -> std::time::Duration,
-) -> Vec<Individual>
+) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
@@ -649,10 +650,10 @@ where
 }
 
 /// Generates an explicit initial population of `p.population` repaired random individuals for experiments.
-pub fn initial_population(p: &Params, mode: VarMode, next: &mut dyn FnMut() -> u64) -> Vec<Individual> {
+pub fn initial_population(p: &Params, mode: VarMode, next: &mut dyn FnMut() -> u64) -> Vec<FunctionResult> {
     let mut w = Words::new(next);
     (0..p.population)
-        .map(|_| Individual::new(random_individual_w(&mut w, mode)))
+        .map(|_| FunctionResult::new(random_individual_w(&mut w, mode)))
         .collect()
 }
 
@@ -663,14 +664,14 @@ pub struct GraphwarFunctionEvolutionator {
     pub functions: Arc<Mutex<GraphwarFunctionData>>,
     pub teams: Arc<Mutex<GraphwarTeamData>>,
     pub positions: Arc<Mutex<GraphwarPlanePosData>>,
-    pub config: ShotConfig,
+    pub config: GraphwarShotCalculator,
     pub limit: u32,
     pub mode: VarMode,
     pub through_obstacles: bool,
 }
 
 impl GraphwarFunctionEvolutionator {
-    /// Snapshots all shared manager tables into thread-private clones and builds the internal [`ShotConfig`].
+    /// Snapshots all shared manager tables into thread-private clones and builds the internal [`GraphwarShotCalculator`].
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         mask: Vec<u8>,
@@ -683,13 +684,13 @@ impl GraphwarFunctionEvolutionator {
         limit: u32,
         through_obstacles: bool,
     ) -> Self {
-        let mask = Arc::new(Mutex::new(mask));
+        let mask = Arc::new(Mutex::new(GraphwarObstacleData { cells: mask }));
         let functions = Arc::new(Mutex::new(functions.lock().unwrap().clone()));
         let positions = Arc::new(Mutex::new(positions.lock().unwrap().clone()));
         let life = Arc::new(Mutex::new(life.lock().unwrap().clone()));
         let turn = Arc::new(Mutex::new(turn.lock().unwrap().clone()));
         let teams = Arc::new(Mutex::new(teams.lock().unwrap().clone()));
-        let config = ShotConfig {
+        let config = GraphwarShotCalculator {
             step: FINE_STEP,
             mask,
             positions: positions.clone(),
@@ -712,11 +713,11 @@ impl GraphwarFunctionEvolutionator {
     pub fn calculate_functions(
         &mut self,
         turn: TurnInfo,
-        previous: Vec<Individual>,
+        previous: Vec<FunctionResult>,
         p: &Params,
         next: &mut dyn FnMut() -> u64,
         now: &mut dyn FnMut() -> std::time::Duration,
-    ) -> Vec<Individual> {
+    ) -> Vec<FunctionResult> {
         let owner = turn.soldier_id;
         let (origin, flip) = self.shooter_origin(owner);
         Self::calculate_functions_with_score(
@@ -729,15 +730,13 @@ impl GraphwarFunctionEvolutionator {
     pub(crate) fn score_with_contacts(
         &mut self, prepared: &MathFunction, owner: u32, step: f64,
     ) -> (Evaluation, u32, u32) {
-        {
-            let mut functions = self.functions.lock().unwrap();
-            functions.clear_functions();
-            functions.set_function(owner, prepared.clone());
-        }
+        self.functions.lock().unwrap().clear_functions();
+        self.functions.lock().unwrap().set_function(owner, prepared.clone());
         self.config.step = step;
-        let events = GraphwarShotCalculator::calculate_shot_results(&self.config);
-        let teams = self.teams.lock().unwrap();
-        let team = |id: u32| teams.get_team(id).map(|team| team.as_byte()).unwrap_or(TEAM_UNKNOWN);
+        let events = self.config.calculate_shot_results();
+        let team = |id: u32| {
+            self.teams.lock().unwrap().get_team(id).map(|t| t.as_byte()).unwrap_or(TEAM_UNKNOWN)
+        };
         let shooter = team(owner);
         let mut enemies = 0u32;
         let mut allies = 0u32;
@@ -784,11 +783,11 @@ impl GraphwarFunctionEvolutionator {
     pub fn calculate_functions_old(
         &mut self,
         turn: TurnInfo,
-        _previous: Vec<Individual>,
+        _previous: Vec<FunctionResult>,
         p: &Params,
         next: &mut dyn FnMut() -> u64,
         now: &mut dyn FnMut() -> std::time::Duration,
-    ) -> Vec<Individual> {
+    ) -> Vec<FunctionResult> {
         let owner = turn.soldier_id;
         let initial = self.functions.lock().unwrap().get_function(owner);
         let (origin, flip) = self.shooter_origin(owner);
@@ -806,7 +805,7 @@ impl GraphwarFunctionEvolutionator {
     /// Runs normal-mode evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
     #[allow(clippy::too_many_arguments)]
     pub fn calculate_functions_with_score<F>(
-        previous: Vec<Individual>,
+        previous: Vec<FunctionResult>,
         p: &Params,
         mode: VarMode,
         origin: (f64, f64),
@@ -814,7 +813,7 @@ impl GraphwarFunctionEvolutionator {
         next: &mut dyn FnMut() -> u64,
         now: &mut dyn FnMut() -> std::time::Duration,
         mut score: F,
-    ) -> Vec<Individual>
+    ) -> Vec<FunctionResult>
     where
         F: FnMut(&MathFunction, Phase) -> Evaluation,
     {
@@ -833,7 +832,7 @@ impl GraphwarFunctionEvolutionator {
     ///   slots `21..=35` (mutations of the raw incumbent), and slots `36..population` (mutations
     ///   of the simplified incumbent) at [`COARSE_STEP`], sorts stably by descending score, and
     ///   adopts the first candidate whose [`FINE_STEP`] evaluation satisfies [`variant_b_converged`].
-    /// - Simplifies the winning incumbent before returning a single-element `Vec<Individual>`.
+    /// - Simplifies the winning incumbent before returning a single-element `Vec<FunctionResult>`.
     pub fn calculate_functions_old_with_score<F>(
         initial: Option<MathFunction>,
         p: &Params,
@@ -843,7 +842,7 @@ impl GraphwarFunctionEvolutionator {
         next: &mut dyn FnMut() -> u64,
         now: &mut dyn FnMut() -> std::time::Duration,
         mut score: F,
-    ) -> Vec<Individual>
+    ) -> Vec<FunctionResult>
     where
         F: FnMut(&MathFunction, Phase) -> Evaluation,
     {
@@ -863,7 +862,7 @@ pub(crate) fn evolve_old_with_clock<F>(
     mut score: F,
     max_secs: Option<f64>,
     mut now: impl FnMut() -> std::time::Duration,
-) -> Vec<Individual>
+) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
@@ -872,7 +871,7 @@ where
     if mode == VarMode::Normal {
         function.remove_offset();
     }
-    let mut best = Individual { function, score: 0.0, dist: 0.0, hits: 0, esi: 0 };
+    let mut best = FunctionResult { function, score: 0.0, dist: 0.0, hits: 0, esi: 0 };
     let started = now();
     for _ in 0..p.generations {
         if let Some(limit) = max_secs {
@@ -890,12 +889,12 @@ where
 
 /// Runs a single generation of `calculate_functions_old`, returning `None` if every candidate fails fine verification.
 pub(crate) fn old_generation_w<F>(
-    best: &Individual,
+    best: &FunctionResult,
     p: &Params,
     mode: VarMode,
     w: &mut Words<'_>,
     score: &mut F,
-) -> Option<Individual>
+) -> Option<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
@@ -909,7 +908,7 @@ where
             _ => factory_child_w(&simplified, mode, w),
         };
         let evaluation = score(&tokens, Phase::Coarse);
-        candidates.push(Individual::with_evaluation(tokens, evaluation));
+        candidates.push(FunctionResult::with_evaluation(tokens, evaluation));
     }
     candidates.sort_by(|a, b| score_ordering(b.score, a.score));
     candidates.into_iter().find(|candidate| {

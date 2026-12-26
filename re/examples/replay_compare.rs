@@ -2,7 +2,7 @@
 //!
 //! 用法: `cargo run --release --example replay_compare -- <state.txt> <等级>`
 use gw2_rebuild::_scaffold::offline_evolution::{self, ScoringContext};
-use gw2_rebuild::graphwar_function_evolutionator::{self, Individual, VarMode};
+use gw2_rebuild::graphwar_function_evolutionator::{self, FunctionResult, VarMode};
 use gw2_rebuild::math_function::parse;
 use gw2_rebuild::plane::{empty_mask, rasterize};
 use gw2_rebuild::_scaffold::rng::ChaCha12;
@@ -197,7 +197,7 @@ fn main() {
     key[..8].copy_from_slice(&0x5EED_1234_5678_9ABCu64.to_le_bytes());
     let mut rng = ChaCha12::from_seed(&key);
     let mut next = move || rng.next_u64();
-    let pop: Vec<Individual> = graphwar_function_evolutionator::initial_population(&p, mode, &mut next);
+    let pop: Vec<FunctionResult> = graphwar_function_evolutionator::initial_population(&p, mode, &mut next);
     // 两阶段评分（docs/97）：粗评 0.5 全部、精评 0.01 只跑前 3 名
     let mut score = |t: &[gw2_rebuild::Token], phase| ctx.evaluate(t, phase);
     let out = graphwar_function_evolutionator::evolve(pop, &p, mode, &mut next, &mut score);

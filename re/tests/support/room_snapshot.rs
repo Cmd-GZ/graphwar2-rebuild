@@ -13,7 +13,7 @@ pub fn digest(bytes: impl IntoIterator<Item = u8>) -> String {
 
 fn shot(result: &ShotResult) -> Value {
     match result {
-        ShotResult::Path { points, owner } => {
+        ShotResult::Path { points, owner, .. } => {
             let hash = digest(
                 points
                     .iter()

@@ -9,7 +9,7 @@ use gw2_rebuild::graphwar_computer_player_manager::{
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
-use gw2_rebuild::graphwar_function_evolutionator::Individual;
+use gw2_rebuild::graphwar_function_evolutionator::FunctionResult;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
@@ -17,7 +17,7 @@ use gw2_rebuild::Token;
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-fn individual(i: &Individual) -> Value {
+fn individual(i: &FunctionResult) -> Value {
     let [token] = i.function.tokens() else {
         panic!("{i:?}")
     };
@@ -31,7 +31,7 @@ fn individual(i: &Individual) -> Value {
     ])
 }
 
-fn population(p: &[Individual]) -> Vec<Value> {
+fn population(p: &[FunctionResult]) -> Vec<Value> {
     p.iter().map(individual).collect()
 }
 
@@ -210,14 +210,14 @@ fn callbacks_and_channel_match_linux() {
                 .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: arg(1) })),
             "send" => {
                 let tx = pending.borrow_mut().remove(&arg(1)).unwrap();
-                let first = Individual {
+                let first = FunctionResult {
                     function: MathFunction::from_tokens(vec![Token::CONST(action[2].as_f64().unwrap())]),
                     score: 12.5,
                     dist: 10.,
                     hits: action[3].as_i64().unwrap() as u32,
                     esi: arg(4),
                 };
-                let second = Individual {
+                let second = FunctionResult {
                     function: MathFunction::from_tokens(vec![Token::VAR_X]),
                     score: 500.,
                     dist: 3.,

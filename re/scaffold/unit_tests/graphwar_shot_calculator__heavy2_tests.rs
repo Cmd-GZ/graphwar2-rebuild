@@ -44,16 +44,23 @@
     #[test]
     fn shot_layout() {
         use std::mem::{offset_of, size_of};
-        assert_eq!(size_of::<ShotPath>(), 32);
+        assert_eq!(size_of::<FunctionResult>(), 32);
+        assert_eq!(offset_of!(FunctionResult, points), 0);
+        assert_eq!(offset_of!(FunctionResult, owner), 24);
+        assert_eq!(offset_of!(FunctionResult, flip), 28);
         assert_eq!(size_of::<GraphwarShotResult>(), 32);
-        assert_eq!(size_of::<ShotConfig>(), 64);
-        assert_eq!(offset_of!(ShotConfig, step), 0);
-        assert_eq!(offset_of!(ShotConfig, mask), 8);
-        assert_eq!(offset_of!(ShotConfig, positions), 16);
-        assert_eq!(offset_of!(ShotConfig, life), 24);
-        assert_eq!(offset_of!(ShotConfig, turn), 32);
-        assert_eq!(offset_of!(ShotConfig, functions), 40);
-        assert_eq!(offset_of!(ShotConfig, teams), 48);
-        assert_eq!(offset_of!(ShotConfig, rasterize_obstacles), 56);
-        assert_eq!(offset_of!(ShotConfig, count_obstacles), 59);
+        assert_eq!(size_of::<GraphwarShotCalculator>(), 64);
+        assert_eq!(offset_of!(GraphwarShotCalculator, step), 0);
+        assert_eq!(offset_of!(GraphwarShotCalculator, mask), 8);
+        assert_eq!(offset_of!(GraphwarShotCalculator, positions), 16);
+        assert_eq!(offset_of!(GraphwarShotCalculator, life), 24);
+        assert_eq!(offset_of!(GraphwarShotCalculator, turn), 32);
+        assert_eq!(offset_of!(GraphwarShotCalculator, functions), 40);
+        assert_eq!(offset_of!(GraphwarShotCalculator, teams), 48);
+        assert_eq!(offset_of!(GraphwarShotCalculator, rasterize_obstacles), 56);
+        assert_eq!(offset_of!(GraphwarShotCalculator, function_mode), 57);
+        assert_eq!(offset_of!(GraphwarShotCalculator, enabled), 58);
+        assert_eq!(offset_of!(GraphwarShotCalculator, count_obstacles), 59);
+        let cfg = ShotConfig::default();
+        assert!(cfg.mask.lock().unwrap().cells.is_empty());
     }

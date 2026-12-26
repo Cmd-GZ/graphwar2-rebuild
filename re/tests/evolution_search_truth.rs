@@ -11,7 +11,7 @@ use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::_scaffold::offline_evolution::ScoringContext;
 use gw2_rebuild::graphwar_function_evolutionator::{
-    Evaluation, GraphwarFunctionEvolutionator as AI, Individual, Phase, VarMode,
+    Evaluation, GraphwarFunctionEvolutionator as AI, FunctionResult, Phase, VarMode,
 };
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
@@ -89,12 +89,12 @@ fn evaluation(e: Evaluation) -> Value {
 }
 
 impl Case {
-    fn population(&self) -> Vec<Individual> {
+    fn population(&self) -> Vec<FunctionResult> {
         self.previous
             .iter()
             .enumerate()
             .map(|(i, row)| {
-                Individual::with_evaluation(
+                FunctionResult::with_evaluation(
                     input(row),
                     Evaluation {
                         score: i as f64,

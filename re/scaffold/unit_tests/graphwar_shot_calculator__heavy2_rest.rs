@@ -194,7 +194,7 @@
     #[test]
     fn s7_s9_s11_structure() {
         // S7：整段 append 的字节数 = 条数 × 32（`shl rdi,5` / `shl rdx,5`）
-        assert_eq!(std::mem::size_of::<ShotPath>(), 32);
+        assert_eq!(std::mem::size_of::<FunctionResult>(), 32);
         assert_eq!(s7_append_bytes(0), 0);
         assert_eq!(s7_append_bytes(3), 96);
         // S9：旁路判据是 `config+0x3a == 0`

@@ -1859,8 +1859,8 @@ impl RootWiring {
             out.push((
                 "computer.think",
                 if m.start_turn(turn, |sender, _, _, _| {
-                    use crate::graphwar_function_evolutionator::Individual;
-                    sender.send(vec![Individual::new(vec![crate::Token::constant(0.)])]).unwrap();
+                    use crate::graphwar_function_evolutionator::FunctionResult;
+                    sender.send(vec![FunctionResult::new(vec![crate::Token::constant(0.)])]).unwrap();
                     None
                 }) {
                     format!("{},{},{}", turn.player_id, turn.soldier_id, limit)

@@ -246,8 +246,8 @@ cargo test --offline --test gsm_c2s_e2e_truth --test c01_c07_timing_truth
 
 `re/tools/evolutionator_oracle.py` 校验 Linux ELF 哈希和 `0x9bac98 → 0x3c2530` 阳性槽，使用原版 `0x47dec0` 构造固定桶序的管理器表。执行 `0x51eb90` 后检查原表与副本地址、掩膜所有权、配置初值和共享指针。评分从 `0x51a750` 进入，原版游戏函数全部保留。多人用例直接进入 `0x3c2bc0`，避免评分入口清除其他射手的函数。
 
-- **[逐位]** 65 个局面中，59 个穿过完整评分入口，6 个检查同时回合。按实际结果对拍评分四字段、命中编号与下标、未命中距离、受阻坐标和穿障计数。相切与圆内样本的纵坐标只差一位。只有带浮点意义的字段以 f64 位型比较。
-- **[观测]** 路径使用点数和小端 `(x,y)` 字节流的 FNV-1a 64 摘要，挖洞样本还比较处理后掩膜摘要。Rust 随机哈希种子不同，验收时仅将同下标的命中和同射手的连续未命中按原始桶序归一化。未比较堆地址、未初始化填充和分配容量。
+- **[逐位]** 71 个局面中，59 个穿过完整评分入口，12 个检查同时回合。按实际结果对拍评分四字段、命中编号与下标、未命中距离、受阻坐标和穿障计数。相切与圆内样本的纵坐标只差一位。只有带浮点意义的字段以 f64 位型比较。
+- **[观测]** 路径使用点数和小端 `(x,y)` 字节流的 FNV-1a 64 摘要，挖洞样本还比较处理后掩膜摘要。验收时先按原件遍历顺序把实体放进测试用位置表，并在其他表中使用相同的编号映射。求解后只把编号还原，保留事件顺序并核对每条路径的方向。反例见 [§240](#240-射击计算器和路径结果)。未比较堆地址、未初始化填充和分配容量。
 - **[逐位]** `re/tools/score_truth.py` 保留 22 条合成记录，仅在这一组替换 `0x3c2bc0` 来检查聚合公式。另读取历史 TSV 的 17 组局面输入，在原版执行解析、求值以及两次完整评分，分别核对原序列与添加普通模式偏移后的返回值。`S15` 同时交换双方队号以表达指定方向，`S11` 直接省去未分配队伍的条目。
 - **[观测]** 旧 `fixtures/score_truth.tsv` 由 Rust 点列和人工事件驱动，曾把命中又拼成距离项。它和 `score_truth_synth.tsv` 由 Windows 取证记录锁定，保留原字节。新脚本按原采集时的 CRLF 验证两份指纹，完整局面的裁判改用 `fixtures/score_scenarios.tsv`。只在重新取证时使用 `--write`。
 - **[未知]** 以上未验证整个进化线程的随机流、计时中断或跨平台浮点极值。见 [13-ai.md §3](13-ai.md#3-适应度评分公式)。
@@ -1446,9 +1446,9 @@ cargo test --offline --test game_client_truth --test graphwar_name_manager
 
 〔观测〕最后一步只运行 Android `0x4885d8`，把长度 1、容量 8 的函数移入已有条目。缓冲区地址和容量不变，两份文本、点列、两个 tick 全部清空。Linux 评分路径 `0x51a93d` 和管理器 `0x4561db` 都调用 `0x4413b0` 写表，不能把通用插表函数另算作该 setter。〔推断〕首字段的 24 B 与 `Vec<Token>` 同布局。参考解析、修正和评分之间的传递关系，复原端用 `MathFunction` 贯穿函数表、事件和评分。原字段拼写未知。
 
-〔观测〕Linux `0x51eb90` 和 Android `0x415158` 都产生 96 B 进化器。构造器对函数、位置、生命两张表、回合、队伍取样时仅持有对应源锁。掩膜沿用传入的缓冲区。`0x51a750 / 0x411ddc` 评分后表内只有一个函数副本，五个可选项均为空。〔逐位〕复跑 §15 的 59 个评分局面及 6 个直接结算局面，两端结果序列和评分四字段均与原夹具相符。8 个评分局面穿障计数非零，含 `through` 的 2 和 `through_miss` 的 51。无有效命中时仍可返回非零计数。
+〔观测〕Linux `0x51eb90` 和 Android `0x415158` 都产生 96 B 进化器。构造器对函数、位置、生命两张表、回合、队伍取样时仅持有对应源锁。掩膜沿用传入的缓冲区。`0x51a750 / 0x411ddc` 评分后表内只有一个函数副本，五个可选项均为空。〔逐位〕复跑 §15 的 59 个评分局面及 12 个直接结算局面，两端结果序列和评分四字段均与原夹具相符。8 个评分局面穿障计数非零，含 `through` 的 2 和 `through_miss` 的 51。无有效命中时仍可返回非零计数。
 
-〔观测〕结构审计复核 Linux `0x51acc8` 至 `0x51bcfc` 范围的 20 条指令，核对返回值 24 B 和种群元素 48 B 的写入偏移，同时检查 `Individual.function` 及 `MathFunction.tokens` 的类型。`fixtures/struct_audit.tsv` 的 80 项中 79 项匹配。〔未知〕剩余的 `ScoringContext` 是复原端的离线输入，原版评分调用点传进化器指针和分开的参数，无法据此证明有同型辅助结构。
+〔观测〕结构审计复核 Linux `0x51acc8` 至 `0x51bcfc` 范围的 20 条指令，核对返回值 24 B 和种群元素 48 B 的写入偏移，同时检查 `graphwar_function_evolutionator::FunctionResult.function` 及 `MathFunction.tokens` 的类型。`fixtures/struct_audit.tsv` 的 80 项中 79 项匹配。〔未知〕剩余的 `ScoringContext` 是复原端的离线输入，原版评分调用点传进化器指针和分开的参数，无法据此证明有同型辅助结构。
 
 ```bash
 .reference/venv/bin/python re/tools/function_data_oracle.py --check
@@ -4234,7 +4234,7 @@ python3 re/fixtures/guide_debt_recount.py --check
 |---|---|---|
 | 括号保留与错配恢复（`02-函数与弹道.md`，T131 L402/L404） | `MathFunction::new`（`0x4ed670`）→ `PolishNotationConverter::reorder_recursive`（`0x4f5450` @ `0x4edd1f`）→ `evaluate_recursive`（`0x4eb9d0`）；`0x4f550c cmp r11,0x12`（`0x4f5520 inc eax`）与 `0x4f5512 cmp r11d,0x13`（`0x4f5518 dec eax`）仅维护有符号 `i32` 深度（`0x4f5533 cmp eax,r9d ; jge`），绝不将 tag 18/19 选作根或写入输出 | 13 组正常与错配表达式（`(x+1)*2`、`sin(x+1)`、`(x)`、`(x+1)(x-1)`、`x^2)))+24`、`((x+1)`、`)(x)`、`sin((x)))`、`()`、`x+2)3`、`x)))+24`、`x)`、`((x+1)*2`）中缀均含 18/19、最终前缀 **`prefix_has_paren=false`（13/13）**；多余 `)` 使深度降为负而不报错：`x^2)))+24` → `[3,8,0,C(2),C(24)]`（`x=3` 得 `33.0`）、`x+2)3` → `[6,3,0,C(2),C(3)]`（`15.0`）、`)(x)` 补隐式 `*` 于深度 `-1` 且左空 → `[6,0]`（`0.0`）、`((x+1)` → `[3,0,C(1)]`（`4.0`）、`sin((x)))` → `[14,0]`、`()` → `[]`（`0.0`）；直接向 `0x4eb9d0` 注入 tag 18 或 19 均于 `0x4ebbda` 触发 panic〔逐位〕 |
 | 战役解锁按钮属性与 `level_n` 偏移（`03-关卡与战役.md`，T131 L237/L238/L392） | `show_hide_campaign_levels`（`0x418820`）遍历 `0..=0x14`，`0x418a10 cmp ebp,[rsp+0x34] ; setbe sil` 经 GOT `0x9ba978 → 0x8ab200` 调 `CanvasItem::set_visible`（`.rodata 0x29ef2d` `"CanvasItem"`、`0x29ef4c` `"set_visible"`、hash `0x9a2976c2`，不碰 `set_disabled`）；`load_current_level`（`0x3a3ec5..0x3a3edf`）与 `save_current_level`（`0x4186d2`）均以 `inc edx` 传入 `n + 1` | `load_current_level` 实测：`None` 与 `"level_20\n"` 传 `0` 仅显 `level_0`（1 关）；`"level_0"` 传 `1` 显 `level_0..=level_1`（2 关）；`"level_5"` 传 `6` 显 `level_0..=level_6`（7 关）；`"level_19"`（传 `20`）与 `"level_20"`（传 `21`）全显 21 关；`save_current_level` 单调覆写并以 `n + 1` 刷新（纠正旧台账 L392「前 `n+1` 关」差一表述）〔逐位〕 |
-| 模式管理器偏移与 AI 分派/管理器/障碍/初始化（`04-AI与难度.md` L343/345/346/376/451 & `bot-行为说明.md` L241/282/283） | ① `GraphwarModeManager::new`（`0x5186c0`，`RcInner` 56 B、`self` 在 `+0x18`）：`0x51870b` 初写 `rc+0x30..+0x32 = [1,3,0]`（`time_mode`/`axis_mode`/`function_mode`）；`0x518530` 写 `rc+0x30`，`0x5185a0` 依次发 tag `45/46/48`；`next_turn`（`0x463da0` @ `0x464496`）读 `rc+0x30`；② `handle_turn_info_event`（`0x479520` @ `0x479af0`）读 `rc+0x32` → 闭包 `+0x80` → `0x4387bc` → `0x47a393` 分派 `0x51b440` / `0x51d080`；③ `0x479520` 经 `0x46ebe0` 整块克隆 600,000 B 掩膜，`0x51eb90` 写 `ShotConfig[+0x50..+0x53] = [0, mode, !through, through]`；④ `0x47a300` 经 `0x3f27d0`（`mpsc::Sender::send`）送回结果，`handle_tick`（`0x4785f0` @ `0x478701`）无条件取 `&results[0]` 不重排，Vacant 存空种群、Occupied 写回整批种群；⑤ `ComputerPlayerManager` 为双层 `player_id → soldier_id` 表且无游标/`Vec`，`HashMap<player_id,(Vec<soldier_id>,cursor)>` 属 `TurnManager`（`0x4638f0` 游标初值 0、按到达序追加） | ① `send_all_info_events` 发 `[[45,3],[46,0],[48,1]]`，6 档 `time_mode` 在 tick 100 的截止增量逐档为 `1800/3600/7200/10800/18000/None`；② `rc+0x32 = 0/1` 分别实调 `0x51b440`（53 次评分、送 10 个体）与 `0x51d080`（11 次评分、送 1 个体）；③ 人工注入未排序 `[12.5, 500.0]` 实交下标 `0`（`"1.00"`），第 1 轮 `stored_pop_len=0`、第 2 轮 `stored_pop_len=2 / through=true`、第 3 轮取走 `pop_len=2`；④ `air_default` 得 `999999.91`（hits=1）、`wall_default`（`ShotConfig=[0,0,1,0]`）得 `-1.09`（hits=0）、`wall_through`（`[0,0,0,1]`）得 `999899.91`（hits=1, count=2）；⑤ 目标 `(1,0)` vs `(12,-7.5)` 下 `mode=0`（15 候选）与 `mode=1`（10 候选）首代词元流逐位一致，仅评分因目标而异〔逐位〕 |
+| 模式管理器偏移与 AI 分派/管理器/障碍/初始化（`04-AI与难度.md` L343/345/346/376/451 & `bot-行为说明.md` L241/282/283） | ① `GraphwarModeManager::new`（`0x5186c0`，`RcInner` 56 B、`self` 在 `+0x18`）：`0x51870b` 初写 `rc+0x30..+0x32 = [1,3,0]`（`time_mode`/`axis_mode`/`function_mode`）；`0x518530` 写 `rc+0x30`，`0x5185a0` 依次发 tag `45/46/48`；`next_turn`（`0x463da0` @ `0x464496`）读 `rc+0x30`；② `handle_turn_info_event`（`0x479520` @ `0x479af0`）读 `rc+0x32` → 闭包 `+0x80` → `0x4387bc` → `0x47a393` 分派 `0x51b440` / `0x51d080`；③ `0x479520` 经 `0x46ebe0` 整块克隆 600,000 B 掩膜，`0x51eb90` 写 `GraphwarFunctionEvolutionator[+0x50..+0x53] = [0, mode, !through, through]`；④ `0x47a300` 经 `0x3f27d0`（`mpsc::Sender::send`）送回结果，`handle_tick`（`0x4785f0` @ `0x478701`）无条件取 `&results[0]` 不重排，Vacant 存空种群、Occupied 写回整批种群；⑤ `ComputerPlayerManager` 为双层 `player_id → soldier_id` 表且无游标/`Vec`，`HashMap<player_id,(Vec<soldier_id>,cursor)>` 属 `TurnManager`（`0x4638f0` 游标初值 0、按到达序追加） | ① `send_all_info_events` 发 `[[45,3],[46,0],[48,1]]`，6 档 `time_mode` 在 tick 100 的截止增量逐档为 `1800/3600/7200/10800/18000/None`；② `rc+0x32 = 0/1` 分别实调 `0x51b440`（53 次评分、送 10 个体）与 `0x51d080`（11 次评分、送 1 个体）；③ 人工注入未排序 `[12.5, 500.0]` 实交下标 `0`（`"1.00"`），第 1 轮 `stored_pop_len=0`、第 2 轮 `stored_pop_len=2 / through=true`、第 3 轮取走 `pop_len=2`；④ `air_default` 得 `999999.91`（hits=1）、`wall_default`（计算器开关 `[0,0,1,0]`）得 `-1.09`（hits=0）、`wall_through`（`[0,0,0,1]`）得 `999899.91`（hits=1, count=2）；⑤ 目标 `(1,0)` vs `(12,-7.5)` 下 `mode=0`（15 候选）与 `mode=1`（10 候选）首代词元流逐位一致，仅评分因目标而异〔逐位〕 |
 | Broker 端口与服务端绑定路径（`07-联机协议.md`，T131 L44/L282） | 全 `.so` 仅 1 处 `"42970"`（`0x1bdcc5` `BROKER_ADDRESS` 帮助串）及 2 处 `.rodata` u32（`0x2900c4`/`0x294854`）；`0x4581d0` 固定拉取 `.rodata 0x1c0f59` `"https://graphwar.com/graphwar_II_ip.txt"`；`game_server_thread`（`0x4500c0`）仅 2 处单次 `TcpListener::bind`：`None` 走 `0x4505ad → 0x3b69a0` 绑 `.rodata 0x1c14fe` `"[::]:0"`，`Some(p)` 走 `0x4506a4 → 0x3b67c0` 绑 `"[::]:<p>"`，无递增重试循环 | `0x437ce0` 对缺端口 `"127.0.0.1"` 或 HTTP 失败均不建连、无 42970 回退；`0x438830 → 0x4500c0` 在 `port=None/0/9876` 与 `9876+EADDRINUSE` 四种情形下均严格仅调 1 次 `bind`（`"[::]:0"` / `"[::]:9876"`），端口占用时立即上报 `"Address already in use (os error 98)"` 并退出〔逐位〕 |
 
 〔推断〕攻略中其余 C 类战术建议、未观测时序/真帧与负命题条目仍保持原档不动（`re/fixtures/guide_debt.tsv` 保持全部 226 行原始索引，仅更新经本次机器码验证闭合的 `B` 类行处置）。
@@ -4449,7 +4449,7 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; .reference/ven
 2. **`re/docs/guide/` 全量 A 类闭环、C 类二进制收口与微分方程 AI 专节（`425ce761`）**：
    - [guide_debt.tsv](../fixtures/guide_debt.tsv)（226 行）中 **38/38 条 A 类欠账全部核验闭环**（`已核验闭环：就地升级`），同时 **37 条 C 类条目同步更新**（其中 **30 条全量升级**至 `[逐位]`/`[观测]`，**7 条部分闭合** 5/6 态仅保留网络同步耗时为 `[未知]`）；经 `python3 re/fixtures/guide_debt_recount.py --check` 逐章对账全通，[guide/README.md](guide/README.md) §3 的 9 章正文四档合计更新为：**`[逐位] 174`（`+23`）、`[观测] 358`（`+13`）、`[推断] 37`（`±0`）、`[未知] 23`（`-3`）**，共 1,668 行。
    - [guide/bot-行为说明.md](guide/bot-行为说明.md) 新增 **§5 微分方程模式 AI（`0x51d080`，`(1+λ)` 爬山搜索）**，逐项对照普通模式遗传搜索（`0x51b440`）与微分方程模式（`GraphwarModeManager +0x32 == 1`，`0x47a393` 唯一分派，每代 `s` 候选：`0` 号基函数 / `1..=20` 随机 `0x51df0c` / `21..=35` 变异 `0x51df79` / `36..s-1` 简化后变异、`V = source_len`、`0x51dcc6..0x51dd03` 顺序精评与 `25 s` 墙钟 `0x51d398`）。
-   - [guide/04-AI与难度.md](guide/04-AI与难度.md) §4 与 [guide/bot-行为说明.md](guide/bot-行为说明.md) §2 补齐原版反汇编证据：距离项 **`tag 3`（`Miss`）** 经 `0x3c2bc0`（`0x3c3cea..0x3c4650`）遍历 `GraphwarPlanePosData` 全部存活非射手实体，并在 `0x51a750` 跳表 `0x1c63a0` 第 3 臂（`0x51acd1..0x51aee2`）查 `GraphwarTeamData` 仅保留异队或无队实体自 `1,000,000`（`0x51ab2d → 0x19fb30`）取 min；穿障计数 **`tag 4`（`0x8000000000000003`）** 仅在连续重复文本开启 `ShotConfig[+0x3b]`（`0x4789e1..0x478a0b`）时由 `0x3c4c80..0x3c4f86` 统计并经第 4 臂（`0x51acc1..0x51acc8`）累加，在净命中为正且穿障点数非零时于 `0x51b063..0x51b075` 将有效命中封顶为 `1` 并于 `0x51b085..0x51b0a1` 扣除 `点数 × (步长 × 100)`。
+   - [guide/04-AI与难度.md](guide/04-AI与难度.md) §4 与 [guide/bot-行为说明.md](guide/bot-行为说明.md) §2 补齐原版反汇编证据：距离项 **`tag 3`（`Miss`）** 经 `0x3c2bc0`（`0x3c3cea..0x3c4650`）遍历 `GraphwarPlanePosData` 全部存活非射手实体，并在 `0x51a750` 跳表 `0x1c63a0` 第 3 臂（`0x51acd1..0x51aee2`）查 `GraphwarTeamData` 仅保留异队或无队实体自 `1,000,000`（`0x51ab2d → 0x19fb30`）取 min；穿障计数 **`tag 4`（`0x8000000000000003`）** 仅在连续重复文本开启 `GraphwarShotCalculator[+0x3b]`（`0x4789e1..0x478a0b`）时由 `0x3c4c80..0x3c4f86` 统计并经第 4 臂（`0x51acc1..0x51acc8`）累加，在净命中为正且穿障点数非零时于 `0x51b063..0x51b075` 将有效命中封顶为 `1` 并于 `0x51b085..0x51b0a1` 扣除 `点数 × (步长 × 100)`。
 3. **`player-build` 依赖隔离收口（`35 -> 24`）、`EntityDrawer` 定义序对齐与 16 项跨平台助手复审（`d13cfd76`）**：
    - 将 `re/scaffold/mod.rs` 中 11 个纯研究/探针/离线服务端模块（`history_probe`、`id_probe`、`obstacle_probe`、`offline_handshake`、`room_server_room_provider`、`server_broker_http_handler`、`server_broker_provider_connection` 等）及 `src/` 对应研究探针入口加挂 `#[cfg(not(feature = "player-build"))]`，[check_player_build_isolation.py](../tools/check_player_build_isolation.py) 门禁上限同步收紧为 `MAX_LINUX_SCAFFOLD_COUNT = 24`。本轮实测 release `player-build` `.so`（sha256 `58135c2d5465669af45be34c233153e850e743e6caff6754cb94c74b78b6c562`）`dep-info` 降至 **`63 -> 24`**（`-39` 项研究文件隔离，18 项必需运行期保持），精确导出 2 项（`['__cxa_thread_atexit_impl', 'gdext_rust_init']`，0 项 `gw2_*`）；[test_player_build_isolation.py](../tools/test_player_build_isolation.py) **10/10 PASS**。
    - `src/entity_drawer.rs` 调整 `impl INode2D for EntityDrawer` 与 `impl EntityDrawer` 块序，经 [file_structure.py](../tools/file_structure.py) 重建 [file_structure.tsv](../fixtures/file_structure.tsv) 确认 `EntityDrawer::{draw, ready}` 两项由 `顺序错` 转为 `顺序一致`，全仓 `顺序错` 由 **`5 -> 3`**（`顺序一致 137 -> 139`，合池 `相邻对一致 136/142 = 95.8%`，`全局 97.6%`；注：因 Rust 单一 `impl INode2D` 块同时包含 `ready`/`process`/`draw`，将整块后移使 `src/entity_drawer.rs` 单文件全局一致率由 `79%` 调为 `61%`，相邻对一致保持 `71% (5/7)`）。
@@ -7214,4 +7214,38 @@ cargo build --release --locked --offline -p gw2-rebuild --no-default-features --
 for tool in effect_process_scene effect_scene texture_paths_scene; do
   "$P" -B "re/tools/$tool.py" --check --client client
 done
+```
+
+## 240. 射击计算器和路径结果
+
+〔观测〕Linux 2.0.60 的两个调用点都用 `rdi` 接收输出向量，用 `rsi` 传入 `GraphwarShotCalculator`。房间在 `0x47155d` 分配 48 字节保存障碍表的独立副本及共享头。`0x471825` 把栈上 `rsp+0x48` 的计算器传给 `0x3c2bc0`，其 `+8` 指向该分配。`0x471ad6` 销毁同一计算器，结果保存在游戏状态管理器 `+48`。评分在 `0x51a9a1` 传入进化器 `+24` 的内嵌计算器，析构 `0x47da3f` 也转入 `0x47d6a0`。旧 [E7/E8 窗口](../fixtures/struct_audit4.tsv)混入连续记录和栈工作区，按原先要求的独立分配尺寸仍记未知。
+
+| 对象 | 2.0.60 所见字段，偏移用十进制 | 复核依据 |
+|---|---|---|
+| `GraphwarShotCalculator` | `+0` 步长，`+8..48` 六个共享句柄依次指向障碍、位置、生命、回合、函数、队伍。`+56..59` 为挖洞、模式、截断、计数 | macOS 两架构具名释放目标及四份原件的引用计数写入。首项为 `Arc<Mutex<GraphwarObstacleData>>` |
+| `graphwar_shot_calculator::FunctionResult` | 32 字节。点列三个机器字，`+24` 射手，`+28` 左行标志 | Android 与两份 Mach-O 的 `IntoIter` 析构，以及四份原件写入和搬运 |
+| `graphwar_function_evolutionator::FunctionResult` | 48 字节。函数、评分、距离、有效命中数、穿障点数 | [评分写回](../fixtures/struct_audit.tsv)及 [种群析构](../fixtures/v3_task_f1_hrest_2hop.tsv) `0x400a40` |
+
+〔推断〕进化器内相邻字段给计算器留出 64 字节，复原端也按这个尺寸检查。原始字段名、枚举分支名、方法的接收器语法及路径分支有无单独包裹层仍未知。开发端保留 `ShotConfig` 兼容名，构造时首个共享句柄中须提供 `GraphwarObstacleData`。旧 AI 类型名 `Individual` 已改用所在模块的 `FunctionResult`。
+
+〔逐位〕[四端执行](../tools/shot_state_oracle.py)分别调用 Linux `0x3c2bc0`、Android `0x3b5770`、Intel Mac `0xdeea0` 与 ARM Mac `0x9dc00`。四种配置各有两名反向射手。每条路径初始 55 点，阻挡样本在首点截断。逐条比较最终点列原始字节、600,000 字节障碍掩码及事件有效字段。每次执行内，转移前后的前 29 字节相等，点列在结果析构时释放。中间迭代器另测余 0、1、2 条路径的释放次序。跨运行不比较指针或填充。
+
+〔观测〕[优化版对照](../tools/shot_player_oracle.py)使用同一组输入，客体内存预填 `0xaa`。`0dadaa60` 的两个方向字节保留填充值，采样入口未持有三把锁。当前玩家库写入 `0/1`，四组结果与原件一致，六把锁的操作顺序与 Linux 原件一致。查表、采样、碰撞和排序执行库中指令，固定桶序、线程局部存储、内存服务、熵源和宿主 `floor/ceil` 由探针提供。Linux 左右两场原版房间在 `0x471953` 和 `0x472824` 仅读取四字节射手编号，尚未观测到结算读取 `+28`。方向用于前面的目标扫描，详见 [开火流程 §7](05-shot-pipeline.md#7-结算结果与目标扫描)。
+
+〔逐位〕Linux `0x51a750` 和上述玩家库的 `score_function` 另以 101、102 两个射手，普通和微分两种模式，穿障开关及 `0`、`x+0.125` 两个已解析函数交叉测试。步长 `0.25`，共 16 组。每组返回的 24 字节（总分、距离、命中项、穿障点数）及锁操作与采样顺序一致。函数表保留对应射手的独立副本。〔观测〕输入的可选文本与点列使用 `Some` 空缓冲区。原版的 `None` 容量标记为 `1 << 63`，这次用 rustc 1.100.1 构建的玩家库析构时按 `u64::MAX` 判空。直接移植原版内存会让探针误报无效释放。
+
+〔观测〕[任务跟踪](../tools/evolution_snapshot_oracle.py)执行普通和微分模式各两种穿障设置，另测十个局面。`0x479757..0x479e20` 让房间障碍表的临时强引用活到任务写回，复制完掩码即释放锁。`0x51a750` 分开锁定清表和写入，查询射手和各条命中、未命中时逐次锁定队伍表。`0x3c2dc9..0x3c31b0` 依次锁函数、位置、队伍，采样后逆序释放。缺任一条目也先查齐三项。每条轨迹先在位置和生命锁内收集接触，解锁后在 `0x3c472e` 并入总表。未验证并发争用或中毒锁。
+
+〔逐位〕[双端夹具](../fixtures/evolutionator_truth.jsonl)在原 65 组基础上增加 6 组，旧字段保持一致。71 组有 79 条路径，63 条右行、16 条左行。`cross_rl` 两名射手位于 `(−1,0)` 和 `(1,0)`，步长 `0.01`。射手次序和位置表遍历次序均为 102、101，命中却依次为 `(101,166)`、`(102,166)`。旧测试按目标桶序重排同下标命中，会将这两项颠倒。`center_rl` 在原点加靶后先保留一条 `(103,59)`，随后仍是这两项。另两组覆盖排序前 20 和 21 条接触。详见 [§80](#80-命中排序和去重)。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
+# 可另加 --previous，指向相同工具链构建的 0dadaa60 未剥符号玩家库
+"$P" -B re/tools/shot_state_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/evolution_snapshot_oracle.py --check --trace
+"$P" -B re/tools/evolutionator_oracle.py --check
+for table in tsv tsv2 tsv4; do "$P" -B re/tools/struct_audit.py "$table" --check; done
+cargo test --offline --test evolutionator_truth --test computer_player_truth --test room_cycle_truth
 ```

@@ -1,13 +1,21 @@
 //! Trajectory offset formatting, arc-length curve sampling, and multi-shot
 //! obstacle/target collision resolution.
 
+use crate::graphwar_function_manager::GraphwarFunctionData;
+use crate::graphwar_life_manager::GraphwarLifeData;
 use crate::graphwar_mode_manager::FunctionMode;
+use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PosDef};
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
+use crate::graphwar_turn_manager::GraphwarTurnData;
 use crate::math_function::{eval, MathFunction};
 #[cfg(all(test, not(feature = "player-build")))]
 use crate::Function;
 use crate::{
     Token, STEP_DEFAULT, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
 };
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 #[cfg(not(feature = "player-build"))] #[doc(hidden)]
 pub use crate::_scaffold::shot_settle as settle;
@@ -131,8 +139,22 @@ pub fn point_budget(step: f64) -> i32 {
     ((TOTAL_LEN / step) as i32).max(1)
 }
 
-/// Stateless calculator for function offsets, constant-chord curve sampling, and multi-shot resolution.
-pub struct GraphwarShotCalculator;
+/// Shared tables and sampling options for a round or a single AI search.
+#[repr(C)]
+#[derive(Debug, Clone)]
+pub struct GraphwarShotCalculator {
+    pub step: f64,
+    pub mask: Arc<Mutex<GraphwarObstacleData>>,
+    pub positions: Arc<Mutex<GraphwarPlanePosData>>,
+    pub life: Arc<Mutex<GraphwarLifeData>>,
+    pub turn: Arc<Mutex<GraphwarTurnData>>,
+    pub functions: Arc<Mutex<GraphwarFunctionData>>,
+    pub teams: Arc<Mutex<GraphwarTeamData>>,
+    pub rasterize_obstacles: bool,
+    pub function_mode: FunctionMode,
+    pub enabled: bool,
+    pub count_obstacles: bool,
+}
 
 impl GraphwarShotCalculator {
     /// Computes the vertical offset `start[1] - f(+/-start[0], 0, 0)`.
@@ -257,35 +279,10 @@ mod correction_tests;
 #[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__denom_truth_tests.rs"]
 mod denom_truth_tests;
 
-use crate::graphwar_function_manager::GraphwarFunctionData;
-use crate::graphwar_life_manager::GraphwarLifeData;
-use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PosDef};
-use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
-use crate::graphwar_turn_manager::GraphwarTurnData;
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
-
-/// Shared match state and simulation flags passed to [`GraphwarShotCalculator::calculate_shot_results`].
-#[repr(C)]
-#[derive(Debug, Clone, Default)]
-pub struct ShotConfig {
-    pub step: f64,
-    pub mask: Arc<Mutex<Vec<u8>>>,
-    pub positions: Arc<Mutex<GraphwarPlanePosData>>,
-    pub life: Arc<Mutex<GraphwarLifeData>>,
-    pub turn: Arc<Mutex<GraphwarTurnData>>,
-    pub functions: Arc<Mutex<GraphwarFunctionData>>,
-    pub teams: Arc<Mutex<GraphwarTeamData>>,
-    pub rasterize_obstacles: bool,
-    pub function_mode: FunctionMode,
-    pub enabled: bool,
-    pub count_obstacles: bool,
-}
-
 /// Sampled trajectory for an active shooter on the current turn.
 #[derive(Debug)]
 #[repr(C)]
-pub(crate) struct ShotPath {
+pub(crate) struct FunctionResult {
     points: Vec<(f64, f64)>,
     owner: u32,
     flip: bool,
@@ -295,7 +292,7 @@ pub(crate) struct ShotPath {
 #[derive(Debug, Clone, PartialEq)]
 pub enum GraphwarShotResult {
     /// Final (possibly obstacle-truncated) trajectory points for `owner`.
-    Path { points: Vec<(f64, f64)>, owner: u32 },
+    Path { points: Vec<(f64, f64)>, owner: u32, flip: bool },
     /// Point index and coordinates where `owner`'s shot struck the obstacle mask.
     Obstacle { x: f64, y: f64, owner: u32, index: u32 },
     /// Earliest point index along any shot that hit `target`.
@@ -338,7 +335,7 @@ pub fn mask_allows(mask: &[u8], x: f64, y: f64) -> bool {
     }
 }
 
-impl ShotPath {
+impl FunctionResult {
     /// Binary-searches to the target's near horizontal bound and scans through the far bound for a hit.
     fn probe(&self, target: u32, PosDef { pos_x: x, pos_y: y, radius }: PosDef) -> GraphwarShotResult {
         let (near, far) = if self.flip { (x + radius, x - radius) } else { (x - radius, x + radius) };
@@ -394,34 +391,44 @@ impl GraphwarShotCalculator {
     }
 
     /// Samples all active shooters' curves and resolves interleaved obstacle collisions, target hits, and AI scoring counts.
-    pub fn calculate_shot_results(cfg: &ShotConfig) -> Vec<GraphwarShotResult> {
+    pub fn calculate_shot_results(&self) -> Vec<GraphwarShotResult> {
         use GraphwarShotResult::{Count, Hit, Obstacle, Path};
 
-        let active = cfg.turn.lock().unwrap().get_current_turn_soldiers();
-        let mode = cfg.function_mode;
+        let active = self.turn.lock().unwrap().get_current_turn_soldiers();
+        let mode = self.function_mode;
         let mut paths = Vec::new();
         for owner in active {
-            let Some(function) = cfg.functions.lock().unwrap().get_function(owner) else { continue };
-            let Some(PosDef { pos_x: x, pos_y: y, .. }) = cfg.positions.lock().unwrap().get_position(owner) else { continue };
-            let Some(team) = cfg.teams.lock().unwrap().get_team(owner) else { continue };
-            let flip = team == GraphwarTeam::Team2;
-            let points = Self::calculate_function(&function, flip, mode, x, y, cfg.step);
-            paths.push(ShotPath { points, owner, flip });
+            // Keep all three tables locked through sampling, even when checking a missing entry.
+            let path = match (
+                self.functions.lock().unwrap().get_function(owner),
+                self.positions.lock().unwrap().get_position(owner),
+                self.teams.lock().unwrap().get_team(owner),
+            ) {
+                (Some(function), Some(pos), Some(team)) => {
+                    let flip = team == GraphwarTeam::Team2;
+                    let points = Self::calculate_function(
+                        &function, flip, mode, pos.pos_x, pos.pos_y, self.step,
+                    );
+                    FunctionResult { points, owner, flip }
+                }
+                _ => continue,
+            };
+            paths.push(path);
         }
 
         let mut out = Vec::new();
         // Interleave obstacle checks by point index so craters carved by earlier shooters affect subsequent paths.
-        if cfg.enabled {
-            let mut mask = cfg.mask.lock().unwrap();
+        if self.enabled {
+            let mut mask = self.mask.lock().unwrap();
             let max_len = paths.iter().map(|p| p.points.len()).max().unwrap_or(0);
             for i in 0..max_len {
                 for path in &mut paths {
                     let Some(&(x, y)) = path.points.get(i) else { continue };
-                    if !mask_allows(&mask, x, y) {
+                    if !mask_allows(&mask.cells, x, y) {
                         out.push(Obstacle { x, y, owner: path.owner, index: i as u32 });
                         path.points.truncate(i + 1);
-                        if cfg.rasterize_obstacles {
-                            crate::plane::rasterize(&mut mask, x, y, 0.5, 0xff);
+                        if self.rasterize_obstacles {
+                            crate::plane::rasterize(&mut mask.cells, x, y, 0.5, 0xff);
                         }
                     }
                 }
@@ -431,30 +438,36 @@ impl GraphwarShotCalculator {
         // Probe every live non-owner entity in hash-table order for each trajectory.
         let mut contacts = Vec::new();
         for path in &paths {
-            let positions = cfg.positions.lock().unwrap();
-            let life = cfg.life.lock().unwrap();
-            for (&target, &pos) in positions.get_all_positions() {
-                if target != path.owner && life.get_alive(target) == Some(true) {
-                    contacts.push(path.probe(target, pos));
+            let mut local = Vec::new();
+            {
+                let positions = self.positions.lock().unwrap();
+                let life = self.life.lock().unwrap();
+                for (&target, &pos) in positions.get_all_positions() {
+                    if target != path.owner && life.get_alive(target) == Some(true) {
+                        local.push(path.probe(target, pos));
+                    }
                 }
             }
+            contacts.append(&mut local);
         }
         out.extend(Self::remove_duplicate_hits(contacts));
 
         // Count obstacle pixels encountered prior to the earliest global hit index when scoring AI candidates.
-        if cfg.count_obstacles {
+        if self.count_obstacles {
             let end = out.iter().filter_map(|event| match event {
                 Hit { index, .. } => Some(*index),
                 _ => None,
             }).min().unwrap_or(u32::MAX);
-            let mask = cfg.mask.lock().unwrap();
+            let mask = self.mask.lock().unwrap();
             for path in &paths {
                 let count = path.points.iter().take(end as usize)
-                    .filter(|&&(x, y)| !mask_allows(&mask, x, y)).count() as u32;
+                    .filter(|&&(x, y)| !mask_allows(&mask.cells, x, y)).count() as u32;
                 out.push(Count { owner: path.owner, count });
             }
         }
-        out.extend(paths.into_iter().map(|p| Path { owner: p.owner, points: p.points }));
+        out.extend(paths.into_iter().map(|FunctionResult { points, owner, flip }| {
+            Path { points, owner, flip }
+        }));
         out
     }
 }

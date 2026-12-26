@@ -15,7 +15,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_RSP
 
 from crossarch_emu import STACK, STACK_SZ
-from linux_oracle import LinuxOracle, ROOT, emu, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, _require, emu, fixture_mode, jsonl
 from module_container_oracle import AndroidOracle, MAGIC, a64c
 from scoring_inputs import HIGH, ScoringInputs
 
@@ -33,8 +33,9 @@ def fnv64(data):
 class ScoringCases(ScoringInputs):
     def read_results(self, vec):
         ptr, length = self.rq(vec + 8), self.rq(vec + 16)
-        assert length < 1000
+        _require(length < 1000)
         self.events = []
+        self.flips = []
         for i in range(length):
             k, v, a, b, c, d = struct.unpack('<QQIIII', self.rd(ptr + 32 * i, 32))
             if k == HIGH:
@@ -46,7 +47,10 @@ class ScoringCases(ScoringInputs):
             elif k == HIGH + 3:
                 event = ['count', v & 0xffffffff, v >> 32]
             else:
-                assert b == 0 and a <= k < HIGH and a <= 100000
+                _require(b == 0 and a <= k < HIGH and a <= 100000)
+                # The direction occupies one byte at +28. Ignore the padding at +29..31.
+                _require((d & 0xff) in (0, 1), ('path direction', c, d & 0xff))
+                self.flips.append(bool(d & 0xff))
                 event = ['path', c, a, fnv64(self.rd(v, a * 16))]
             self.events.append(event)
 
@@ -73,14 +77,14 @@ class ScoringCases(ScoringInputs):
                    else [self.state(102, ((0, 0.),))])
         self.table(teams + 24, [struct.pack('<II', k, t) for k, x, y, r, t in units if t is not None])
         self.construct(plane, pos, life, turn, functions, teams, mode, limit, through)
-        assert self.locks == [3, 0, 1, 1, 2, 4, None]
-        assert all(self.rq(ptr) == 7 for ptr in (pos, life, turn, functions, teams))
+        _require(self.locks == [3, 0, 1, 1, 2, 4, None])
+        _require(all(self.rq(ptr) == 7 for ptr in (pos, life, turn, functions, teams)))
         f, t, p, initial, m, p2, l, tr, f2, t2 = struct.unpack('<QQQd6Q', self.rd(self.obj, 80))
-        assert initial == .01 and (p, f, t) == (p2, f2, t2)
-        assert not {p, f, t, l, tr}.intersection((pos, functions, teams, life, turn))
-        assert self.rd(self.obj + 80, 4) == bytes([0, mode, not through, through])
-        assert struct.unpack('<IBB', self.rd(self.obj + 88, 6)) == (limit, mode, through)
-        assert self.rq(m + 32) == self.rq(plane + 8)
+        _require(initial == .01 and (p, f, t) == (p2, f2, t2))
+        _require(not {p, f, t, l, tr}.intersection((pos, functions, teams, life, turn)))
+        _require(self.rd(self.obj + 80, 4) == bytes([0, mode, not through, through]))
+        _require(struct.unpack('<IBB', self.rd(self.obj + 88, 6)) == (limit, mode, through))
+        _require(self.rq(m + 32) == self.rq(plane + 8))
         order = [self.u32(b) for b in self.buckets(p + 24, 32)]
         turns = [self.u32(self.rq(b + 16)) for b in self.buckets(tr + 64, 40)]
         row = dict(name=name, units=units, dead=dead, missing=missing, active=turns,
@@ -96,21 +100,22 @@ class ScoringCases(ScoringInputs):
             v = self.alloc(24)
             self.wr(v, self.tokens(tags))
             self.score(v, key, step)
-            assert self.rq(self.obj + 24) == struct.unpack('<Q', struct.pack('<d', step))[0]
+            _require(self.rq(self.obj + 24) == struct.unpack('<Q', struct.pack('<d', step))[0])
             slot, = self.buckets(f + 24, 120)
-            assert self.u32(slot) == key
+            _require(self.u32(slot) == key)
             state = slot + 8
-            assert self.rq(state) == self.rq(state + 16) == len(tags)
+            _require(self.rq(state) == self.rq(state + 16) == len(tags))
             if tags:
-                assert self.rq(state + 8) != self.rq(v + 8)
-                assert (self.rd(self.rq(state + 8), 16 * len(tags))
+                _require(self.rq(state + 8) != self.rq(v + 8))
+                _require(self.rd(self.rq(state + 8), 16 * len(tags))
                         == self.rd(self.rq(v + 8), 16 * len(tags)))
-            assert all(self.rq(state + offset) == HIGH for offset in (24, 48, 72))
-            assert self.u32(state + 96) == self.u32(state + 104) == 0
+            _require(all(self.rq(state + offset) == HIGH for offset in (24, 48, 72)))
+            _require(self.u32(state + 96) == self.u32(state + 104) == 0)
             s, d, hits, count = struct.unpack('<QQII', self.rd(self.ret, 24))
             row['evaluation'] = [f'{s:016x}', f'{d:016x}', hits, count]
-        assert self.events is not None
+        _require(self.events is not None)
         row['events'] = self.events
+        row['flips'] = self.flips
         if dig:
             row['mask'] = fnv64(self.rd(self.rq(m + 32), 600000))
         return row
@@ -136,7 +141,7 @@ class Evolutionator(ScoringCases, LinuxOracle):
     def read_mutexes(self, uc, pc):
         sp = uc.reg_read(UC_X86_REG_RSP)
         words = [self.u32(self.rq(sp + i) + 16) for i in (0x90, 0x98, 0xa0, 0xb0, 0x290)]
-        assert sum(words) <= 1
+        _require(sum(words) <= 1)
         self.locks.append(words.index(1) if any(words) else None)
 
     def construct(self, plane, pos, life, turn, functions, teams, mode, limit, through):
@@ -170,9 +175,9 @@ class AndroidEvolutionator(ScoringCases, AndroidOracle):
     def read_mutexes(self, uc, pc, *_):
         sp = uc.reg_read(a64c.UC_ARM64_REG_SP)
         sources = [self.rq(sp + offset) for offset in range(0x10, 0x38, 8)]
-        assert sources == list(self.sources)
+        _require(sources == list(self.sources))
         words = [self.u32(p + 16) for p in sources]
-        assert sum(words) <= 1
+        _require(sum(words) <= 1)
         self.locks.append(words.index(1) if any(words) else None)
 
     def shot_result(self, uc, pc, *_):
@@ -180,7 +185,7 @@ class AndroidEvolutionator(ScoringCases, AndroidOracle):
 
     def execute(self, pc, args, floats=(), sret=None):
         self.call(pc, args, floats, sret=sret, max_steps=30000000)
-        assert self.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC
+        _require(self.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC)
 
     def construct(self, plane, pos, life, turn, functions, teams, mode, limit, through):
         self.locks.clear()
@@ -271,6 +276,20 @@ def cases():
             ('sim_block', dict(walls=[(300499, 0), (300500, 0)]))]:
         yield name, dict(units=pair, active=[101, 102], simultaneous=True, **params)
 
+    # Both shooters reach the other at the same index. A neutral target adds a duplicate.
+    cross = [(101, -1., 0., .45, 0), (102, 1., 0., .45, 1)]
+    for label, extra in [('cross', []), ('center', [(103, 0., 0., .45, None)])]:
+        for suffix, active in [('lr', [101, 102]), ('rl', [102, 101])]:
+            yield f'{label}_{suffix}', dict(units=cross + extra, active=active, simultaneous=True, step=.01)
+
+    # Each shooter probes all other live units, crossing the 20/21-contact sorting boundary.
+    for total, shooters in [(20, 2), (21, 3)]:
+        crew = [(100+i, -7. if i % 2 == 0 else 7., float(i // 2), .45, i % 2) for i in range(shooters)]
+        targets = [(200+i, float(i - 4), float(i % 3), .45, None)
+                   for i in range(1 + total // shooters - shooters)]
+        yield f'contacts_{total}', dict(units=crew + targets, active=[u[0] for u in reversed(crew)],
+                                        simultaneous=True, mode=1, step=.01)
+
 
 def main():
     write = fixture_mode(__doc__)
@@ -278,9 +297,9 @@ def main():
     for name, args in cases():
         linux = Evolutionator().run(name, **args)
         android = AndroidEvolutionator().run(name, **args)
-        assert linux == android, (name, linux, android)
+        _require(linux == android, (name, linux, android))
         rows.append(linux)
-    assert len({r['name'] for r in rows}) == len(rows)
+    _require(len({r['name'] for r in rows}) == len(rows))
     jsonl(ROOT / 'fixtures/evolutionator_truth.jsonl', rows, write)
 
 

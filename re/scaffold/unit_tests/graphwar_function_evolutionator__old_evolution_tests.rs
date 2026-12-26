@@ -16,7 +16,7 @@
                 &mut || panic!("Some must not initialize randomly"), &mut || Duration::ZERO,
                 |_, _| panic!("zero generations must not score"),
             );
-            assert_eq!(out, [Individual::with_evaluation(expected, zero)]);
+            assert_eq!(out, [FunctionResult::with_evaluation(expected, zero)]);
         }
         let mut rng = ChaCha12::from_seed(&[7; 32]);
         let mut draws = 0;

@@ -28,7 +28,7 @@
 //! 没有上一次出手的历史，故只用普通裁剪。进化过程报告本身仅作回归检查。
 
 use crate::graphwar_function_evolutionator::{
-    self, Evaluation, Individual, Params, Phase, VarMode, Words, COARSE_STEP,
+    self, Evaluation, FunctionResult, Params, Phase, VarMode, Words, COARSE_STEP,
     DIST_SENTINEL, FINE_RANKS, FINE_STEP,
 };
 use crate::math_function::{to_text, MathFunction};
@@ -408,7 +408,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
     let per = p.per_slot.max(1) as usize;
     let gens = settings.max_generations.unwrap_or(p.generations).min(p.generations);
     let mut population = Vec::new();
-    let mut old_best = Individual::with_evaluation(
+    let mut old_best = FunctionResult::with_evaluation(
         Vec::new(), Evaluation { score: 0., dist: 0., hits: 0, esi: 0 },
     );
     let mut winner = Candidate::new(

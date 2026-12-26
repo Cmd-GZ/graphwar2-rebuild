@@ -107,9 +107,14 @@
         use crate::graphwar_team_manager::GraphwarTeam;
         let teams = bots.module::<GraphwarTeamManager>();
         bots.add_with_name_word(NewBot::from_level(7, 3), 0);
+        let obstacles = bots.module::<GraphwarObstacleManager>().borrow().get_data();
+        let mask_ref = Arc::downgrade(&obstacles);
+        let before = mask_ref.strong_count();
         let saved = Rc::new(RefCell::new(None));
         let out = saved.clone();
         let mut launch: Worker = Box::new(move |job| {
+            assert_eq!(mask_ref.strong_count(), before + 1);
+            assert!(mask_ref.upgrade().unwrap().try_lock().is_ok());
             out.replace(Some(job));
             None
         });
@@ -117,6 +122,7 @@
             player_id: 7, soldier_id: 11,
         }), &mut launch);
         let job = saved.take().unwrap();
+        assert_eq!(Arc::strong_count(&obstacles), before);
         assert!(Arc::ptr_eq(&job.life, &life.borrow().data));
         assert!(Arc::ptr_eq(&job.teams, &teams.borrow().data));
         life.borrow_mut().set_alive(11, false, Some(23));
@@ -157,7 +163,7 @@
         assert!(!bots.start_turn(turn, |_, _, _, _| unreachable!()));
         result
             .unwrap()
-            .send(vec![Individual::new(vec![crate::Token::constant(1.)])])
+            .send(vec![FunctionResult::new(vec![crate::Token::constant(1.)])])
             .unwrap();
         bots.handle_tick(&tick);
         assert_eq!(bots.get(232).unwrap().state(), BOT_STATE_READY);

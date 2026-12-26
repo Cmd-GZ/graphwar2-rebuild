@@ -16,7 +16,7 @@ use gw2_rebuild::_scaffold::offline_evolution::{
     SoldierFunctions,
 };
 use gw2_rebuild::graphwar_function_evolutionator::{
-    prepare_score_tokens, score_from_terms, Evaluation, GraphwarFunctionEvolutionator, Individual,
+    prepare_score_tokens, score_from_terms, Evaluation, GraphwarFunctionEvolutionator, FunctionResult,
     Params, Phase, VarMode, COARSE_STEP, DIST_SENTINEL, FINE_STEP,
 };
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
@@ -320,7 +320,7 @@ fn ga_callers_score_shifted_tokens_but_store_uncorrected_source_tokens() {
         seed_counter = seed_counter.wrapping_mul(6364136223846793005).wrapping_add(1);
         seed_counter
     };
-    let pop = vec![Individual::new(long_hit.clone()), Individual::new(short_hit.clone())];
+    let pop = vec![FunctionResult::new(long_hit.clone()), FunctionResult::new(short_hit.clone())];
     let out = evolver.evolve_soldier(&mut slots, 101, 1, pop, &mut next);
     assert_eq!(out.tokens, short_hit, "stored Normal winner must be uncorrected source_len=3");
     assert_eq!(out.survivors.len(), 2);

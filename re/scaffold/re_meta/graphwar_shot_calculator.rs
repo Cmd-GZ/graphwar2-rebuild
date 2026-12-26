@@ -1,5 +1,30 @@
 //! Reverse-engineering audit metadata and basic-block probes for `graphwar_shot_calculator`.
 
+use crate::graphwar_obstacle_manager::GraphwarObstacleData;
+use crate::graphwar_shot_calculator::GraphwarShotCalculator;
+use std::sync::{Arc, Mutex};
+
+/// Compatibility name for callers constructing a diagnostic configuration.
+pub type ShotConfig = GraphwarShotCalculator;
+
+impl Default for GraphwarShotCalculator {
+    fn default() -> Self {
+        Self {
+            step: 0.0,
+            mask: Arc::new(Mutex::new(GraphwarObstacleData { cells: Vec::new() })),
+            positions: Default::default(),
+            life: Default::default(),
+            turn: Default::default(),
+            functions: Default::default(),
+            teams: Default::default(),
+            rasterize_obstacles: false,
+            function_mode: Default::default(),
+            enabled: false,
+            count_obstacles: false,
+        }
+    }
+}
+
 /// Probe outcome for a `u32` hashbrown `RawTable::find` lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
@@ -99,7 +124,7 @@ fn v_le32(v: u32) -> u64 {
         | (u64::from(v.to_le_bytes()[3]) << 24)
 }
 
-/// Byte stride of each `ShotPath` record in the outer target-probe loop.
+/// Byte stride of each `FunctionResult` record in the outer target-probe loop.
 pub const SHOT_RECORD_STRIDE: usize = 32;
 
 /// Returns the exact outer-loop iteration count when `end - start` is a multiple of 32.
@@ -152,10 +177,10 @@ pub fn shot_result_gate(len: usize) -> bool {
     len >= 2
 }
 
-/// Total byte size copied when appending `count` `ShotPath` records into the result vector.
+/// Total byte size copied when appending `count` `FunctionResult` records into the result vector.
 #[must_use]
 pub fn s7_append_bytes(count: usize) -> usize {
-    count * std::mem::size_of::<crate::graphwar_shot_calculator::ShotPath>()
+    count * std::mem::size_of::<crate::graphwar_shot_calculator::FunctionResult>()
 }
 
 /// Returns whether obstacle clipping and cratering are bypassed.

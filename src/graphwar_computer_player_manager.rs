@@ -5,7 +5,7 @@ use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_evolutionator::{
-    GraphwarFunctionEvolutionator, Individual, Params, VarMode,
+    GraphwarFunctionEvolutionator, FunctionResult, Params, VarMode,
 };
 use crate::graphwar_function_manager::{GraphwarFunctionData, GraphwarFunctionManager};
 use crate::graphwar_life_manager::{GraphwarLifeData, LifeState};
@@ -296,14 +296,14 @@ impl From<BotEvent> for GraphwarEvent {
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoldierBotData {
-    pub winner: Individual,
-    pub population: Vec<Individual>,
+    pub winner: FunctionResult,
+    pub population: Vec<FunctionResult>,
     pub through_obstacles: bool,
 }
 
 impl SoldierBotData {
     /// Initializes memory after a soldier's first completed search, storing only the best individual.
-    pub(crate) fn first(winner: Individual) -> Self {
+    pub(crate) fn first(winner: FunctionResult) -> Self {
         Self {
             winner,
             population: Vec::new(),
@@ -311,14 +311,14 @@ impl SoldierBotData {
         }
     }
 
-    pub(crate) fn take_population(&mut self) -> (Vec<Individual>, bool) {
+    pub(crate) fn take_population(&mut self) -> (Vec<FunctionResult>, bool) {
         (std::mem::take(&mut self.population), self.through_obstacles)
     }
 
     /// Updates soldier memory with a newly evolved population and adjusts `through_obstacles`.
     /// Enables obstacle carving if the formatted winning expression repeats, and clears it only
     /// when a distinct winner achieves positive net hits with zero obstacle collisions.
-    pub(crate) fn update(&mut self, population: Vec<Individual>) {
+    pub(crate) fn update(&mut self, population: Vec<FunctionResult>) {
         let winner = &population[0];
         let previous = self.winner.function.to_string();
         let current = winner.function.to_string();
@@ -336,7 +336,7 @@ impl SoldierBotData {
 #[repr(C)]
 #[derive(Debug)]
 pub struct ThreadData {
-    receiver: Receiver<Vec<Individual>>,
+    receiver: Receiver<Vec<FunctionResult>>,
     handle: Option<JoinHandle<()>>,
     pub soldier_id: u32,
 }
@@ -430,7 +430,7 @@ impl BotData {
         }
     }
 
-    fn remember(&mut self, soldier: u32, population: Vec<Individual>) {
+    fn remember(&mut self, soldier: u32, population: Vec<FunctionResult>) {
         use std::collections::hash_map::Entry;
         match self.soldiers.entry(soldier) {
             Entry::Vacant(slot) => {
@@ -450,14 +450,14 @@ pub struct TurnInfo {
 
 /// Captured job payload moved into the background bot search thread.
 pub struct ComputerFunctionThread {
-    pub sender: Sender<Vec<Individual>>,
+    pub sender: Sender<Vec<FunctionResult>>,
     pub mask: Vec<u8>,
     positions: Arc<Mutex<GraphwarPlanePosData>>,
     life: Arc<Mutex<GraphwarLifeData>>,
     turn_data: Arc<Mutex<GraphwarTurnData>>,
     functions: Arc<Mutex<GraphwarFunctionData>>,
     teams: Arc<Mutex<GraphwarTeamData>>,
-    pub population: Vec<Individual>,
+    pub population: Vec<FunctionResult>,
     pub turn: TurnInfo,
     pub params: BotParams,
     pub mode: VarMode,
@@ -703,13 +703,8 @@ impl GraphwarComputerPlayerManager {
             player_id,
             soldier_id,
         };
-        let mask = self
-            .module::<GraphwarObstacleManager>()
-            .borrow()
-            .data
-            .lock()
-            .unwrap()
-            .get_send_data();
+        let obstacles = self.module::<GraphwarObstacleManager>().borrow().get_data();
+        let mask = obstacles.lock().unwrap().get_send_data();
         let positions = self
             .module::<GraphwarPlanePosManager>()
             .borrow()
@@ -751,9 +746,9 @@ impl GraphwarComputerPlayerManager {
         &mut self,
         turn: TurnInfo,
         launch: impl FnOnce(
-            Sender<Vec<Individual>>,
+            Sender<Vec<FunctionResult>>,
             BotParams,
-            Vec<Individual>,
+            Vec<FunctionResult>,
             bool,
         ) -> Option<JoinHandle<()>>,
     ) -> bool {

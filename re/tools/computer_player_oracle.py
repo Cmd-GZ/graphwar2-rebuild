@@ -4,7 +4,7 @@
 The Linux ELF constructs and registers the manager, adds bots, resolves all
 seven dependencies, creates the channel, takes the previous population, polls
 and posts both requests. At std::thread::spawn we retain the real sender and
-supply controlled Vec<Individual> results (including delayed completion).
+supply controlled Vec<FunctionResult> results (including delayed completion).
 Game callbacks, channel send/receive and random name selection run in the ELF.
 OS entropy and thread bookkeeping are emulated below. This tests the manager
 independently of the time-limited worker search.

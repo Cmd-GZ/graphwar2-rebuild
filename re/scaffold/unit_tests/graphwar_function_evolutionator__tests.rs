@@ -749,7 +749,7 @@
         let p = params(1); // 种群 50 → 存活 s = 10，每个槽 1 克隆 + 4 工厂子代
         let mut next = stream(0xFEED);
         let pop: Vec<_> = (0..50)
-            .map(|i| Individual::with_evaluation(
+            .map(|i| FunctionResult::with_evaluation(
                 vec![Token::constant(i as f64)], Evaluation::scalar(i as f64),
             ))
             .collect();
@@ -951,12 +951,12 @@
     #[test]
     fn individual_layout_matches_the_48_byte_stride() {
         // 0x51b440 里 `rcx = n*3*16 = n*48` 是个体步长；评分四元组抄到 +0x18/+0x20/+0x28。
-        assert_eq!(std::mem::size_of::<Individual>(), 48, "个体 sizeof");
-        assert_eq!(std::mem::offset_of!(Individual, function), 0x00);
-        assert_eq!(std::mem::offset_of!(Individual, score), 0x18);
-        assert_eq!(std::mem::offset_of!(Individual, dist), 0x20);
-        assert_eq!(std::mem::offset_of!(Individual, hits), 0x28);
-        assert_eq!(std::mem::offset_of!(Individual, esi), 0x2c);
+        assert_eq!(std::mem::size_of::<FunctionResult>(), 48, "个体 sizeof");
+        assert_eq!(std::mem::offset_of!(FunctionResult, function), 0x00);
+        assert_eq!(std::mem::offset_of!(FunctionResult, score), 0x18);
+        assert_eq!(std::mem::offset_of!(FunctionResult, dist), 0x20);
+        assert_eq!(std::mem::offset_of!(FunctionResult, hits), 0x28);
+        assert_eq!(std::mem::offset_of!(FunctionResult, esi), 0x2c);
     }
 
     #[test]
@@ -1025,7 +1025,7 @@
         // 让这条函数成为第一名，其余个体都是"很差"的函数
         let mut p = Params { generations: 1, population: 5, per_slot: 5, limit: 200 };
         p.population = 5; // s = 1：只有一个槽，正好第 0 名
-        let pop = vec![Individual::with_evaluation(straight.clone(), coarse)];
+        let pop = vec![FunctionResult::with_evaluation(straight.clone(), coarse)];
         let mut next = stream(0x51C3B3);
         let out = next_generation(
             &pop,
@@ -1067,7 +1067,7 @@
         let coarse = ctx.evaluate(&straight, Phase::Coarse);
         assert_eq!(coarse.hits, 1);
         let p = Params { generations: 1, population: 5, per_slot: 5, limit: 200 };
-        let pop = vec![Individual::with_evaluation(straight.clone(), coarse)];
+        let pop = vec![FunctionResult::with_evaluation(straight.clone(), coarse)];
         let mut next = stream(7);
         let out = next_generation(
             &pop,
@@ -1231,10 +1231,10 @@
         // 每槽 1 克隆 + (per_slot-1) 个工厂子代，全部来自同一父代 pop[i] 的简化结果
         let p = Params { generations: 1, population: 10, per_slot: 5, limit: 200 };
         let mut next = stream(0x5A1E_u64);
-        let pop: Vec<Individual> = (0..10)
+        let pop: Vec<FunctionResult> = (0..10)
             .map(|i| {
                 let toks = crate::math_function::parse(&format!("(* {} x)", i as f64 + 0.5));
-                Individual::new(toks)
+                FunctionResult::new(toks)
             })
             .collect();
         let out = next_generation(&pop, &p, VarMode::Normal, &mut next, |_, _| {
@@ -1256,13 +1256,13 @@
     }
 
     /// 只有一条 `Const 0.0`（1 个 token）——空场下不可能被更短的打败。
-    fn const_zero_pop() -> Vec<Individual> {
-        vec![Individual::new(vec![Token::constant(0.0)])]
+    fn const_zero_pop() -> Vec<FunctionResult> {
+        vec![FunctionResult::new(vec![Token::constant(0.0)])]
     }
 
     /// 同上但常数不同：用来证明"两个槽各存各的"。
-    fn const_seven_pop() -> Vec<Individual> {
-        vec![Individual::new(vec![Token::constant(7.0)])]
+    fn const_seven_pop() -> Vec<FunctionResult> {
+        vec![FunctionResult::new(vec![Token::constant(7.0)])]
     }
 
     /// 造一个针对"空场"的进化器（难度参数调小，跑得快）。

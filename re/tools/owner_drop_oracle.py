@@ -51,8 +51,8 @@ MAC = Sites(
 )
 
 
-def player(path):
-    """Locate the actual monomorphizations. No hard-coded rebuild code addresses."""
+def player_image(path):
+    """Map an unstripped Linux player ELF and index its demangled symbols."""
     elf = Elf(path)
     # MiniEmu needs file-backed bytes and zeroed binding storage.
     segments = []
@@ -67,6 +67,12 @@ def player(path):
     symbols = [(int(a, 16), name) for a, _, name in
                (line.split(" ", 2) for line in nm.splitlines())]
 
+    return image, symbols
+
+
+def player(path):
+    """Locate the actual monomorphizations. No hard-coded rebuild code addresses."""
+    image, symbols = player_image(path)
     def find(prefix, suffix=""):
         hits = {pc for pc, name in symbols if name.startswith(prefix) and name.endswith(suffix)}
         expect(len(hits), 1, (prefix, suffix, sorted(hits)))
@@ -80,13 +86,16 @@ def player(path):
     if not maps:
         raise ValueError("Missing texture map drops")
     binding = "<godot_ffi::binding::single_threaded::BindingStorage>::"
+    sender = "<std::sync::mpmc::Sender<alloc::vec::Vec<gw2_rebuild::graphwar_function_evolutionator::"
+    # Older comparison libraries use the provisional name Individual.
+    workers = (sender + "FunctionResult>> ", sender + "Individual>> ")
     sites = Sites(
         find(drop + "gw2_rebuild::effect_drawer::node_class::EffectDrawer>"),
         find(drop + "gw2_rebuild::graphwar_button::GraphwarButton>"),
         find(drop + "alloc::rc::RcInner<" + loader),
         find("<alloc::rc::Rc<" + loader, ">::drop_slow"),
         find(drop + "gw2_rebuild::graphwar_computer_player_manager::ComputerFunctionThread>"),
-        find("<std::sync::mpmc::Sender<alloc::vec::Vec<gw2_rebuild::graphwar_function_evolutionator::Individual>> ", "Drop>::drop"),
+        find(workers, "Drop>::drop"),
         find("<alloc::rc::Rc<core::cell::Cell<godot_core::obj::base_init::InitState>", ">::drop_slow"),
         find(rc + "graphwar_obstacle_manager::GraphwarObstacleManager>", ">::drop_slow"),
         find(rc + "graphwar_tick_handler::GraphwarTickHandler>", ">::drop_slow"),
@@ -94,7 +103,7 @@ def player(path):
         find("<godot_core::gen::classes::ref_counted::re_export::RefCounted>::unreference"),
         tuple(maps), ensure_thread=find(binding + "ensure_main_thread"),
     )
-    print("player", hashlib.sha256(elf.data).hexdigest())
+    print("player", hashlib.sha256(image.data).hexdigest())
     return MiniEmu(image), sites
 
 

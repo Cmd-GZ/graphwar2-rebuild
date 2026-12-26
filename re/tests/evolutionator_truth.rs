@@ -2,7 +2,7 @@
 //! shot calculator run together in the ELF, including the mask and target scan.
 
 use gw2_rebuild::graphwar_function_evolutionator::{
-    Evaluation, GraphwarFunctionEvolutionator, Individual, VarMode,
+    Evaluation, GraphwarFunctionEvolutionator, FunctionResult, VarMode,
 };
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionData;
 use gw2_rebuild::graphwar_life_manager::GraphwarLifeData;
@@ -38,6 +38,7 @@ struct Case {
     order: Vec<u32>,
     evaluation: Option<Value>,
     events: Vec<Value>,
+    flips: Vec<bool>,
     mask: Option<String>,
 }
 
@@ -52,23 +53,23 @@ fn bits(x: f64) -> String {
     format!("{:016x}", x.to_bits())
 }
 
-fn event(result: GraphwarShotResult) -> Value {
+fn event(result: GraphwarShotResult, original: impl Fn(u32) -> u32) -> Value {
     match result {
-        GraphwarShotResult::Path { points, owner } => {
+        GraphwarShotResult::Path { points, owner, .. } => {
             let bytes = points
                 .iter()
                 .flat_map(|&(x, y)| x.to_le_bytes().into_iter().chain(y.to_le_bytes()));
-            json!(["path", owner, points.len(), digest(bytes)])
+            json!(["path", original(owner), points.len(), digest(bytes)])
         }
-        GraphwarShotResult::Hit { target, index } => json!(["hit", target, index]),
+        GraphwarShotResult::Hit { target, index } => json!(["hit", original(target), index]),
         GraphwarShotResult::Miss {
             owner,
             target,
             distance,
-        } => json!(["miss", owner, target, bits(distance)]),
-        GraphwarShotResult::Count { owner, count } => json!(["count", owner, count]),
+        } => json!(["miss", original(owner), original(target), bits(distance)]),
+        GraphwarShotResult::Count { owner, count } => json!(["count", original(owner), count]),
         GraphwarShotResult::Obstacle { x, y, owner, index } => {
-            json!(["obstacle", owner, index, bits(x), bits(y)])
+            json!(["obstacle", original(owner), index, bits(x), bits(y)])
         }
     }
 }
@@ -85,23 +86,38 @@ impl Case {
             .iter()
             .map(|&(tag, value)| Token::from_parts(Function::ALL[tag as usize], value))
             .collect();
-        for &(id, x, y, r, team) in &self.units {
+        // Assign original IDs to the existing buckets before filling in the values.
+        // All tables share that permutation. No event is moved after the solve.
+        for &(id, x, y, r, _) in &self.units {
             pos.positions.insert(id, [x, y, r].into());
+        }
+        let originals: HashMap<_, _> = pos.positions.keys().copied().zip(self.order.iter().copied()).collect();
+        let slots: HashMap<_, _> = originals.iter().map(|(&slot, &id)| (id, slot)).collect();
+        assert_eq!(slots.len(), self.units.len());
+        assert_eq!(self.order.len(), self.units.len());
+        // Some negative cases intentionally request an owner absent from the position table.
+        let slot = |id: u32| slots.get(&id).copied().unwrap_or(id);
+        let original = |id: u32| originals[&id];
+        let active: Vec<_> = self.active.iter().copied().map(slot).collect();
+        let key = slot(self.key);
+        for &(raw, x, y, r, team) in &self.units {
+            let id = slots[&raw];
+            *pos.positions.get_mut(&id).unwrap() = [x, y, r].into();
             if let Some(t) = team {
                 teams.insert(id, GraphwarTeam::from_byte(t).unwrap());
             }
-            if self.dead.contains(&id) {
+            if self.dead.contains(&raw) {
                 life.set(id, false, Some(42));
-            } else if !self.missing.contains(&id) {
+            } else if !self.missing.contains(&raw) {
                 life.set(id, true, None);
             }
         }
         if self.simultaneous {
             turn.mode = TurnMode::SimultaneousTurns;
         } else {
-            functions.set_function(102, MathFunction::from_tokens(vec![Token::op(Function::VarX)]));
+            functions.set_function(slot(102), MathFunction::from_tokens(vec![Token::op(Function::VarX)]));
         }
-        for (n, &unit) in self.active.iter().enumerate() {
+        for (n, &unit) in active.iter().enumerate() {
             let player = n as u32 + 7;
             turn.order.push(player);
             turn.players.insert(
@@ -116,7 +132,7 @@ impl Case {
             }
         }
         // Match the original bucket order without depending on Rust's per-process seeds.
-        for (holder, &unit) in turn.players.values_mut().zip(&self.active) {
+        for (holder, &unit) in turn.players.values_mut().zip(&active) {
             holder.soldiers[0] = unit;
         }
         let mut mask = vec![self.fill; 600_000];
@@ -147,7 +163,7 @@ impl Case {
             self.through,
         );
         let cfg = &ai.config;
-        assert_eq!(cfg.mask.lock().unwrap().as_ptr(), mask_ptr);
+        assert_eq!(cfg.mask.lock().unwrap().cells.as_ptr(), mask_ptr);
         assert!(Arc::ptr_eq(&ai.positions, &cfg.positions));
         assert!(Arc::ptr_eq(&ai.functions, &cfg.functions));
         assert!(Arc::ptr_eq(&ai.teams, &cfg.teams));
@@ -158,8 +174,10 @@ impl Case {
         assert!(!cfg.rasterize_obstacles);
         assert_eq!(
             cfg.turn.lock().unwrap().get_current_turn_soldiers(),
-            self.active
+            active
         );
+        let live_order: Vec<_> = cfg.positions.lock().unwrap().positions.keys().copied().map(original).collect();
+        assert_eq!(live_order, self.order, "input order for {}", self.name);
         pos.lock().unwrap().positions.clear();
         turn.lock().unwrap().players.clear();
         life.lock().unwrap().alive.clear();
@@ -167,13 +185,13 @@ impl Case {
         functions.lock().unwrap().clear_functions();
         if let Some(want) = &self.evaluation {
             let prepared = MathFunction::from_tokens(tokens);
-            let ev = ai.score_function(&prepared, self.key, self.step);
+            let ev = ai.score_function(&prepared, key, self.step);
             let got = json!([bits(ev.score), bits(ev.dist), ev.hits, ev.esi]);
             assert_eq!(&got, want, "score for {}", self.name);
             let f = ai.functions.lock().unwrap();
             assert_eq!(f.functions.len(), 1);
-            assert_eq!(f.get_function(self.key).unwrap(), prepared);
-            let stored = &f.functions[&self.key];
+            assert_eq!(f.get_function(key).unwrap(), prepared);
+            let stored = &f.functions[&key];
             if !prepared.tokens().is_empty() {
                 assert_ne!(stored.function.tokens().as_ptr(), prepared.tokens().as_ptr());
             }
@@ -184,25 +202,17 @@ impl Case {
             ai.config.step = self.step;
         }
         assert_eq!(ai.config.step, self.step);
-        let mut got: Vec<Value> = GraphwarShotCalculator::calculate_shot_results(&ai.config)
-            .into_iter()
-            .map(event)
-            .collect();
-        // Only equal-index hits and misses of the same owner are interchangeable
-        // across different RandomState seeds. Keep every other order constraint.
-        for group in got.chunk_by_mut(|a, b| {
-            (a[0] == "hit" && b[0] == "hit" && a[2] == b[2])
-                || (a[0] == "miss" && b[0] == "miss" && a[1] == b[1])
-        }) {
-            group.sort_by_key(|v| {
-                let id = if v[0] == "hit" { &v[1] } else { &v[2] };
-                self.order.iter().position(|k| id == k)
-            });
-        }
+        let results = ai.config.calculate_shot_results();
+        let flips: Vec<_> = results.iter().filter_map(|entry| match entry {
+            GraphwarShotResult::Path { flip, .. } => Some(*flip),
+            _ => None,
+        }).collect();
+        assert_eq!(flips, self.flips, "directions for {}", self.name);
+        let got: Vec<_> = results.into_iter().map(|entry| event(entry, original)).collect();
         assert_eq!(got, self.events, "results for {}", self.name);
         if let Some(expected) = &self.mask {
             assert_eq!(
-                &digest(ai.config.mask.lock().unwrap().iter().copied()),
+                &digest(ai.config.mask.lock().unwrap().cells.iter().copied()),
                 expected,
                 "mask for {}",
                 self.name
@@ -229,6 +239,12 @@ fn score_and_contacts_from_linux_elf() {
         "mirror",
         "ode_rk4",
         "sim_tie",
+        "cross_lr",
+        "cross_rl",
+        "center_lr",
+        "center_rl",
+        "contacts_20",
+        "contacts_21",
     ] {
         assert!(names.contains(case));
     }
@@ -273,7 +289,7 @@ fn sorted_contacts_keep_the_original_first_hit_and_every_distance() {
             .collect();
         let actual: Vec<_> = GraphwarShotCalculator::remove_duplicate_hits(records)
             .into_iter()
-            .map(event)
+            .map(|entry| event(entry, std::convert::identity))
             .collect();
         let expected: Vec<_> = retained.into_iter().map(|i| input[i].clone()).collect();
         assert_eq!(actual, expected, "{name}");
@@ -286,6 +302,7 @@ fn sorted_contacts_keep_the_original_first_hit_and_every_distance() {
 #[test]
 fn x86_64_layout() {
     assert_eq!(size_of::<GraphwarLifeData>(), 96);
+    assert_eq!(size_of::<GraphwarShotCalculator>(), 64);
     assert_eq!(size_of::<GraphwarFunctionEvolutionator>(), 96);
     assert_eq!(offset_of!(GraphwarFunctionEvolutionator, config), 24);
     assert_eq!(offset_of!(GraphwarFunctionEvolutionator, limit), 88);
@@ -294,6 +311,6 @@ fn x86_64_layout() {
         offset_of!(GraphwarFunctionEvolutionator, through_obstacles),
         93
     );
-    assert_eq!(size_of::<Individual>(), 48);
+    assert_eq!(size_of::<FunctionResult>(), 48);
     assert_eq!(size_of::<Evaluation>(), 24);
 }

@@ -257,6 +257,7 @@ fn check_result_scopes(enter_fire: bool) {
         if !fire {
             pos.borrow().set_position(501, [3., -4., 0.5].into());
             let empty = Path {
+                flip: false,
                 owner: 71,
                 points: vec![],
             };
@@ -293,6 +294,7 @@ fn check_result_scopes(enter_fire: bool) {
                     miss,
                     empty,
                     Path {
+                        flip: false,
                         owner: 99,
                         points: vec![],
                     },
@@ -305,6 +307,7 @@ fn check_result_scopes(enter_fire: bool) {
                     crater,
                     count,
                     Path {
+                        flip: false,
                         owner: 71,
                         points: vec![(1.25, -2.75); 30],
                     },
