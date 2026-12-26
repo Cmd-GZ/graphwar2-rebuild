@@ -7,7 +7,7 @@
 1. **客户端控制器已全面切回原版 Rust，仍需按原版起点与模块逐项核验**：经过 Wave 2–4（含最终 Slice 3B），`client/scenes/main.tscn` 已与 `recovered-src/main.tscn` 逐字节一致，`client/src/` 中 **0 份仿制 GDScript 控制器或外壳脚本**（仅保留 44 份原版视图 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时均由原版同名 Rust 控制器驱动（[CONFLICTS.md](CONFLICTS.md) C-15 已关闭）。但客户端整端切完不等于 13,503 个原版函数全部复原，剩余函数边界与管理器窄缺口仍以 `fixtures/function_coverage.tsv` 与 [161-manager-gaps.md](161-manager-gaps.md) 为准。
 2. **指认与验证分开记**。`cargo test` 与 `client/run.sh selftest` 用于回归保护。表内起点能否找到实现、类型是否对应、源码边界能否独立确认、行为是否与原版一致，需要分别举证。
 3. **本页不写死易变计数**：测试条数随提交变化，不作为固定指标录入文档。
-4. **独立构建是最终验收条件之一。** 干净源码副本完全排除 `re/`，只按现有约定另备资源和构建依赖，以空目标目录从正式入口完成玩家库编译、资源导入和启动。完整仓库保留研究区及其验收流程。两条路径均需核验，独立构建通过也不能替代原有模块、文件、函数边界、数据结构和行为的外部证据。[独立构建检查](18-build.md#试玩构建与验收)已在不含研究区的临时副本跑通 Linux 普通版和视频版，以及 Wine 下的 Windows 普通版。每个提交仍需由归档复验。
+4. **独立构建是最终验收条件之一。** 干净源码副本完全排除 `re/`，只按现有约定另备资源和构建依赖，以空目标目录从正式入口完成玩家库编译、资源导入和启动。完整仓库保留研究区及其验收流程。两条路径均需核验，独立构建通过也不能替代原有模块、文件、函数边界、数据结构和行为的外部证据。[独立构建检查](18-build.md#试玩构建与验收)已按 `02149296` 的干净归档跑通 Linux 普通版和视频版、Windows 11 虚拟机普通版。此前还测过 Wine。后续提交仍需由归档复验。
 
 ## 2. 复原进度
 
@@ -154,7 +154,7 @@ python3 re/tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jso
 |---|---|---|
 | 回合出场顺序 / 开局广播批内序 | 〔观测〕哈希桶序与开局随机流共同影响顺序。固定两路输入的历史对照中，345/370 帧逐字节一致，另 25 帧仍有时钟字段差异。 | [12-rng.md](12-rng.md) |
 | 25 s 墙钟截断 / 多客户端竞态 | **B 类非确定性**：本质受宿主机负载与网络到达时序影响，无法按输入完全复现。 | [06-verification.md](06-verification.md) |
-| 1 ulp 残差来源 | 已暂停追查：四条路线（含 LAN+AI 实测）均未复现，现有打印级观测无判别力。 | [06-verification.md](06-verification.md) |
+| 出生位置和数学库 | 〔观测〕LAN+AI 的三次实测未见传入射手横坐标偏移。原版编解码、重算与录像会丢失部分区分信息。历史筛选后仍有 26 批失配。按锁定的候选，24 批能事后选出相符的起点，另 2 批有数学库组合可解释。〔未知〕实际起点与原局两端配置。 | [验证 §286](06-verification.md#286-用前一窗口的爆炸坐标筛选开局分支)、[§313–315](06-verification.md#313-筛选后仍有多个射手起点的批次) |
 | 527 之外的 12,736 个起点 | 包含独立入口、重复分段和其他库代码。项目行号可能只出现在另一个分段，身份与边界须结合调用和符号逐一确认。 | [02-module-map.md](02-module-map.md) |
 | 官方远程服务端的部署与配置 | 〔观测〕Windows DLL 含目录服务端、房间提供端与[状态页](06-verification.md#134-目录服务的状态页)。〔未知〕线上具体运行的版本和配置。玩家「段位」并非远程服务端算法，已逐位证实由本地 `GraphwarLocalPlayerManager::handle_player_info` `0x51a408..0x51a451` 调 `0x418170` 读 `user://campaign.save` 发出 `RankRequest`(66) = `Some(level.unwrap_or(0))`，服务端 `0x3dee00` 仅校验归属后广播 `RankInfo`(67)，`GraphwarSetupControl::update_rank` `0x4c2140` 渲染 `res://ranks/rank_<n>.svg`。 | [09-network.md](09-network.md)、[10-campaign.md](10-campaign.md) |
 | 美术 `.svg` / `.ttf` 原始工程文件 | `.pck` 内仅含导出产物（167 `.ctex`、7 `.fontdata` 等；Windows 侧可从 `FontFile.data` 提取两份 TTF 字节）。 | [17-resources.md](17-resources.md)、[19-android.md](19-android.md) |

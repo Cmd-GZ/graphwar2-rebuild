@@ -1,0 +1,25 @@
+{
+  "codec": {
+    "EffectInfo": 564,
+    "FunctionPoints": 564,
+    "PosInfo": 564
+  },
+  "prefix": {
+    "ambiguous_axes": 282,
+    "ambiguous_entities": 280,
+    "multiple_ticks": 37,
+    "openings": 287,
+    "other_positions": 73,
+    "prefix_events": 60050
+  },
+  "prior": {
+    "ambiguous_effects": 79,
+    "ambiguous_shots": 141,
+    "closed": 802,
+    "effects": 418,
+    "other_effects": 0,
+    "other_starts": 0,
+    "position": 0,
+    "shots": 916
+  }
+}

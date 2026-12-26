@@ -1,14 +1,17 @@
 """Small, synthetic controls for the C-13 history probe. No private inputs."""
 
 from collections import Counter
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from prefire_corpus import as_u64
+from prefire_corpus import as_u64, grade
+from prefire_residuals import check_owners, completed, score
 from prefire_history_groups import compare, labels, parts
 from prefire_history import Opening, arrivals, controls, cuts, explosion, select, walk
 
@@ -31,6 +34,51 @@ def fixture(rows, forecasts):
         for (_, key, _), pairs in zip(tokens, forecasts, strict=True)
     ]
     return tokens, game
+
+
+class Residuals(unittest.TestCase):
+    def test_only_last_calculation_can_be_incomplete(self):
+        rows = [(None, i, at, SimpleNamespace(shots=1), None) for i, at in enumerate((8, 16))]
+        req = [(8, {"open": []})] + [(at, {"turn": {"shots": [[7, "x"]]}}) for at in (8, 16)]
+        spans = [(8, 11, 16), (16, 23, 27)]
+        full = list(completed(rows, req, spans))
+        self.assertEqual([x[:3] for x in full], [(0, 8, 11), (1, 16, 23)])
+        self.assertEqual(list(completed(rows, req, spans[:1])), full[:1])
+        for bad in ([], spans[1:], spans[::-1], spans + spans):
+            with self.assertRaises(AssertionError):
+                list(completed(rows, req, bad))
+
+    def test_owner_order_and_one_explosion_per_activation(self):
+        shots = [[2, "a"], [9, "b"]]
+        events = [{"FunctionPoints": {"owner_id": owner}} for owner, _ in shots]
+        for owner, _ in shots:
+            events += [
+                {"FunctionActive": {"owner_id": owner}},
+                {"EffectInfo": {"effect_type": "ExplosionEffect"}},
+            ]
+
+        for recorded in (False, True):
+            lines = [json.dumps({"event": e} if recorded else e) for e in events]
+            check_owners(lines, recorded, shots)
+            for order in ((1, 0, 2, 3, 4, 5), (0, 1, 4, 3, 2, 5), (0, 1, 2, 4, 3, 5),
+                          (0, 1, 2, 3, 4), (0, 1, 2, 3, 3, 4, 5)):
+                with self.assertRaises(AssertionError):
+                    check_owners([lines[i] for i in order], recorded, shots)
+
+    @patch("prefire_corpus.invoke")
+    def test_partial_grades_and_invalid_fields(self, call):
+        hit = [True, True, True]
+        for bad in ([], [[hit]], [[hit, hit], [hit, hit]], [[hit, hit[:2]]],
+                    [[hit, [True, 1, True]]], [[hit, [True, None, True]]]):
+            call.return_value = bad
+            with self.assertRaises(AssertionError):
+                grade(None, [{}])
+        last = SimpleNamespace(game="sample", j=0, raw=[], f=SimpleNamespace(trials=[["a"]]))
+        call.return_value = [[hit, hit]]
+        self.assertEqual(score(None, [last]), {("sample", 0): frozenset([0])})
+        call.return_value = [[hit, [True, False, False]]]
+        with self.assertRaises(AssertionError):
+            score(None, [last])
 
 
 class BranchGroups(unittest.TestCase):

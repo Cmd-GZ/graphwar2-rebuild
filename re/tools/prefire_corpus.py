@@ -82,6 +82,18 @@ def invoke(binary, action, requests):
     return [json.loads(line) for line in output.stdout.splitlines()]
 
 
+def grade(binary, requests):
+    """Reject partial or malformed pairs before assigning trials to shots."""
+    scores = invoke(binary, "--grade", requests)
+    assert len(scores) == len(requests) > 0
+    for pair in scores:
+        assert isinstance(pair, list) and len(pair) == 2
+        for row in pair:
+            assert isinstance(row, list) and len(row) == 3
+            assert all(type(flag) is bool for flag in row)
+    return scores
+
+
 def as_u64(value):
     return int.from_bytes(struct.pack("<d", value), "little")
 
@@ -191,7 +203,7 @@ def analyze(binary, old_json, original_jobs=0):
         keys.append((path.name, i, owners, bool(changed.intersection(owners)), unique.issuperset(owners)))
         inputs.append((opening, req["turn"]))
     assert not bounds
-    scores = invoke(binary, "--grade", requests)
+    scores = grade(binary, requests)
     assert len(scores) == len(keys)
     legacy = keyed(old_json, lambda r: (r["file"], r["batch"]))
     digest = hashlib.sha256()

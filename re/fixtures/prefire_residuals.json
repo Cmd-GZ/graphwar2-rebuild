@@ -1,0 +1,264 @@
+{
+  "all_trials_digest": "779630853221db35310855a6da8a10847b91e90982f59733324d44170112e947",
+  "compared_outputs": 182,
+  "consistency": {
+    "counts": {
+      "batches": 132,
+      "contradictions": 0,
+      "games": 24,
+      "hit_all": 23,
+      "hits_on_other_batches": 107,
+      "misses": 25,
+      "multiple_misses": 1,
+      "no_common": 1,
+      "no_local_solution": 1,
+      "repeated_game_shooters": 2,
+      "repeated_game_solutions": 64,
+      "solutions": 99
+    },
+    "openings_per_game": {
+      "0": 1,
+      "1": 15,
+      "2": 4,
+      "4": 3,
+      "64": 1
+    }
+  },
+  "error_layout": {
+    "always_rejected": 0,
+    "ambiguous_entities": 43,
+    "branches": 336,
+    "cell_splits": 0,
+    "center_splits": 0,
+    "games": 24,
+    "pair_splits": 0,
+    "pairs": 449,
+    "placements": 90,
+    "probes": 4320,
+    "radial_splits": 0
+  },
+  "errors": {
+    "batches": 25,
+    "branches": 592,
+    "compatible_branches": 293,
+    "compatible_origins": 31,
+    "compatible_pool": 228,
+    "control": 2,
+    "first": 14,
+    "forced": 0,
+    "forced_outside": 1,
+    "full_pool": 23,
+    "games": 24,
+    "multishot": 10,
+    "no_solution": 1,
+    "one_opening": 13,
+    "one_origin": 21,
+    "one_pool_entry": 14,
+    "pool_rows": 462,
+    "several_openings": 11,
+    "several_origins": 3,
+    "several_pool_entries": 10,
+    "shot_origins": 68,
+    "shots": 42,
+    "variants": 24
+  },
+  "field_differences": {
+    "all_fields": {
+      "EffectInfo/ExplosionEffect.pos_x": 21,
+      "EffectInfo/ExplosionEffect.pos_y": 20,
+      "FunctionPoints.end_x": 14
+    },
+    "different_shots_per_batch": {
+      "1": 25
+    },
+    "first": {
+      "EffectInfo/ExplosionEffect.pos_x": 7,
+      "EffectInfo/ExplosionEffect.pos_y": 4,
+      "FunctionPoints.end_x": 14
+    },
+    "ulps": {
+      "1": 4,
+      "2": 11,
+      "3": 4,
+      "4": 5,
+      "5": 1,
+      "8": 1,
+      "16": 1,
+      "214": 1,
+      "452": 1,
+      "749": 1,
+      "786": 1,
+      "801": 1,
+      "803": 1,
+      "828": 1,
+      "1516": 1,
+      "1576": 1,
+      "2380": 1,
+      "4043": 1,
+      "19996": 1,
+      "9620726743": 1,
+      "13743895348": 1,
+      "27487790694": 1,
+      "109951162778": 1,
+      "879609302220": 1,
+      "1407374883553": 1,
+      "2638827906662": 3,
+      "4222124650660": 1,
+      "4925812092436": 2,
+      "5129345223747": 1,
+      "5239172906359": 1,
+      "8444249301320": 1,
+      "5916445778959850": 1
+    }
+  },
+  "fixture": {
+    "host_matches": 0,
+    "host_origin_checks": 2,
+    "steam_matches": 2,
+    "steam_origin_checks": 2
+  },
+  "forecast_digest": "6df51a8c2a9e5f6f49c9a2e9e6c72a169e72c9fc1d93663cc27b05d47e672077",
+  "groups": {
+    "2 / 1 / 0": {
+      "batches": 1,
+      "control": 0,
+      "selected": 0
+    },
+    "2 / 1 / 2": {
+      "batches": 57,
+      "control": 57,
+      "selected": 57
+    },
+    "2 / 2 / 1": {
+      "batches": 51,
+      "control": 23,
+      "selected": 32
+    },
+    "4 / 1 / 4": {
+      "batches": 4,
+      "control": 4,
+      "selected": 4
+    },
+    "4 / 2 / 2": {
+      "batches": 3,
+      "control": 3,
+      "selected": 2
+    },
+    "4 / 4 / 1": {
+      "batches": 2,
+      "control": 0,
+      "selected": 0
+    },
+    "8 / 2 / 4": {
+      "batches": 2,
+      "control": 0,
+      "selected": 0
+    }
+  },
+  "modes": {
+    "DiffEqFunction": {
+      "batches": 46,
+      "no_match": 1,
+      "selected": 33
+    },
+    "NormalFunction": {
+      "batches": 74,
+      "no_match": 0,
+      "selected": 62
+    }
+  },
+  "opening_support": {
+    "changed_axes": {
+      "x": 22,
+      "xy": 1,
+      "y": 1
+    },
+    "constrained_components": 60,
+    "support": {
+      "x 1/1": {
+        "agrees": 19,
+        "disagrees": 16,
+        "free": 39,
+        "no_match": 1
+      },
+      "x 1/2": {
+        "agrees": 10,
+        "disagrees": 3,
+        "free": 13
+      },
+      "x 2/1": {
+        "agrees": 6,
+        "disagrees": 4,
+        "free": 7
+      },
+      "y 1/1": {
+        "disagrees": 2,
+        "free": 13
+      }
+    }
+  },
+  "overlap": {
+    "control_only": 2,
+    "weighted_only": 10
+  },
+  "prior": {
+    "earlier_but_no_shot": 8,
+    "earlier_shot": 3,
+    "earlier_shots": 3,
+    "no_earlier_turn": 14,
+    "prior_batches": 23,
+    "unchanged_pool": 23
+  },
+  "target": {
+    "batches": 120,
+    "branches": 4408,
+    "compatible_branches": 3725,
+    "compatible_origins": 197,
+    "compatible_pool": 3613,
+    "control": 87,
+    "first": 64,
+    "forced": 95,
+    "forced_outside": 4,
+    "full_pool": 110,
+    "games": 94,
+    "multishot": 44,
+    "no_solution": 1,
+    "one_opening": 31,
+    "one_origin": 53,
+    "one_pool_entry": 33,
+    "pool_rows": 4214,
+    "several_openings": 88,
+    "several_origins": 66,
+    "several_pool_entries": 86,
+    "shot_origins": 270,
+    "shots": 228,
+    "variants": 58
+  },
+  "target_layout": {
+    "always_rejected": 0,
+    "ambiguous_entities": 176,
+    "branches": 2426,
+    "cell_splits": 0,
+    "center_splits": 0,
+    "games": 94,
+    "pair_splits": 0,
+    "pairs": 2130,
+    "placements": 356,
+    "probes": 17088,
+    "radial_splits": 0
+  },
+  "unsolved_fields": {
+    "all_fields": {
+      "EffectInfo/ExplosionEffect.pos_y": 1
+    },
+    "different_shots_per_batch": {
+      "1": 1
+    },
+    "first": {
+      "EffectInfo/ExplosionEffect.pos_y": 1
+    },
+    "ulps": {
+      "1516": 1
+    }
+  }
+}

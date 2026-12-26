@@ -22,6 +22,18 @@ python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-cod
 
 `PACKAGE` 为自备的 2.0.60 PCK、EXE 或原始 ZIP，`GODOT` 为本机 Godot 4.7.2 可执行文件。工具检查导入后的主场景回执、发布库和本次构建库的字节、Cargo 清单和锁文件、实际编译的全部源文件。`re/tools/check_player_build_isolation.py` 还在完整工程比较开发库和玩家库的导出。两项分别保留。
 
+〔观测〕提交 `02149296` 的同一份玩家源码清单在禁用外网的环境下得到以下结果。每次使用新的构建目录，复用工具链和第三方依赖缓存。列数取自本次编译的依赖文件，`src/` 包括 `lib.rs`。
+
+| 环境 | 自备包 | 视频编码 | `src/` | `compat/` | `re/` | 主场景 |
+|---|---|---|---:|---:|---:|---|
+| Linux x86_64 | Linux PCK | 关 | 82 | 4 | 0 | `GW2_CLIENT_READY` |
+| Linux x86_64 | Windows 原始 ZIP | 开 | 83 | 4 | 0 | `GW2_CLIENT_READY` |
+| Windows 11 x64 虚拟机 | Windows 原始 ZIP | 关 | 82 | 3 | 0 | `GW2_CLIENT_READY` |
+
+〔观测〕Windows 这次把 `--export` 的内容打成 520 个普通文件的 ZIP，45 个链接用 Git 中的目标路径文本表示，源码 ZIP 的 SHA-256 为 `f0435518b550d29edb51f94bd64f066cb228500a7ace2dfde54d702d537467fd`。解压后运行 `build.cmd original.zip --portable --offline --build-only`。Python 3.14.11、GNU Rust 1.99.0 和 Godot 4.7.2 从本地缓存准备，构建至验收耗时 179 秒。资源另过 `--check --strict-original`。`Cargo.toml`、`Cargo.lock` 前后未变。安装 DLL 与刚编出的文件相同，SHA-256 为 `47c94e7d308d95631358ec07796d05b877c01dad8071ddaba706af6e37e1a908`。这些指纹只标识受测文件，其他机器重新打包或编译时不要求同一哈希。
+
+〔未知〕这次未覆盖公网首次下载、Windows 视频编码、实体显卡或完整对局。另见[玩家库与数值探针的区别](06-verification.md#311-玩家源码与研究接口的分离)。
+
 
 1. `build_support/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
 2. 按[原始清单与客户端清单](17-resources.md)准备资源。原版 ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。若使用自定义替换素材、局部叠加或零原版占位构建，见[`GW2 Asset Pack v1` 资源包规范](22-asset-packs.md)（`--pack`、`--overlay`、`--fill-missing`）。只有提供原版包时才能用 `--also-dump-rsc` 将原始文件另存到 `rsc/`。
