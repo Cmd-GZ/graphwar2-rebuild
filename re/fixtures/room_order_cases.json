@@ -1,0 +1,10 @@
+{
+  "opening": [
+    "1 ((abs(x)+x)-(sin(x)*3.40)) hit [230] next soldier 451 reference accept ids [228, 446] reference allocation digest ede83f2855ace96427d7f0971d91c5a76af73302d1840261ad82eeb92ef85345 deaths in replay [[(230, 487)], [(230, 479), (230, 480)]]",
+    "ValueError: observations differ from the reference on row 1 at offset 832: expected 'next_soldier\":451,\"allocations\":{\"sha256\":\"e80aeb01c94c6e69d9b2069da78996ad4b879336cd2721dc69926a609', observed 'next_soldier\":451,\"allocations\":{\"sha256\":\"ede83f2855ace96427d7f0971d91c5a76af73302d1840261ad82eeb92'"
+  ],
+  "turn": {
+    "commands": "016afbd8a77c75150846ac8cd6afb0a864dc0439b370df0e6c1c0f0eebacb7be",
+    "sha256": "6cbdbd3ea0cc8b3d8e721f01d57148d05182f8df8b2d1d950db96cbba5908f85"
+  }
+}

@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Reconstruct two noncanonical Linux observations without changing the fixture gates."""
+
+import argparse
+from itertools import product
+import json
+from pathlib import Path
+import re
+from bot_replay_order import digest
+from id_lifetime_analysis import require
+from id_lifetime_evidence import MAPPED, load_ledger
+
+FIX = Path(__file__).resolve().parents[1] / "fixtures"
+
+
+def observations():
+    return json.loads((FIX / "room_order_cases.json").read_bytes())
+
+
+def check_turn(commands, events):
+    """Replay only the final three records in a different cross-player order."""
+    expected = json.loads((FIX / "paired_turn_truth.jsonl").read_text().splitlines()[1])
+    require(expected["case"] == 2, "wrong paired turn")
+    room = expected["rooms"][0]
+    seen = observations()["turn"]
+    for key, records, count in (("commands", commands, 11), ("sha256", events, 170)):
+        require(len(records) == count and digest(records) == room[key], f"unexpected base {key}")
+        candidate = records[:-3] + records[-2:] + [records[-3]]
+        require(digest(candidate) == seen[key] != room[key], f"wrong rotated {key}")
+        print(f"{key}: moving index {count - 3} to {count - 1} reproduces {seen[key]}")
+
+
+def baseline():
+    rows = load_ledger(FIX / "id_lifetime_ledger.jsonl", archived=True)
+    (run,) = (r for r in rows if (r["run_id"], r["target"]) == ("g4c_seedB_1shot_bot3", "original"))
+    # Preserve the independent server event IDs in the ledger. The contiguous
+    # subscription blocks are a hypothesis checked against the case 1 digest.
+    order = [("backend_sub", "main")] * run["backend_sub_count"]
+    upper = []
+    for role in ("server#1", "server#2"):
+        server = run["per_server"][role]
+        order += [("event_sub", role)] * server["event_sub"]
+        order += [("event_sub", "main")] * (69 + 32 + 19)
+        tail = sorted((i, cat) for key, cat in MAPPED.items() for i in server[key])
+        require(tail[0] == (len(order) + 1, "tcp_accept"), "unexpected connection")
+        upper.append(tail[0][0])
+        for i, cat in tail:
+            require(i == len(order) + 1, "unexpected ID gap")
+            order.append((cat, role))
+    return order, upper
+
+
+def schedule(order, upper, accept):
+    moved = order.copy()
+    for end, actual in zip(upper, accept, strict=True):
+        require(end - 19 <= actual <= end, "outside resubscribe interval")
+        moved.insert(actual - 1, moved.pop(end - 1))
+    return [[i, cat, role] for i, (cat, role) in enumerate(moved, 1)]
+
+
+def check_opening():
+    first, error = observations()["opening"]
+    a, b, observed = re.fullmatch(
+        r"1 .+ next soldier 451 reference accept ids \[(\d+), (\d+)\] "
+        r"reference allocation digest ([0-9a-f]{64}) deaths in replay .+",
+        first,
+    ).groups()
+    truth = (FIX / "bot_opening_truth.jsonl").read_text()
+    ref = json.loads(truth.splitlines()[0])
+    original = ref["allocations"]["sha256"]
+    order, upper = baseline()
+    require(
+        ref["case"] == 1
+        and ref["allocations"]["final"] == len(order) + 1 == 461
+        and digest(schedule(order, upper, upper)) == original != observed,
+        "baseline mismatch",
+    )
+    windows = [range(i - 19, i + 1) for i in upper]
+    matches = [ids for ids in product(*windows) if digest(schedule(order, upper, ids)) == observed]
+    require(matches == [(int(a), int(b))] == [(upper[0], upper[1] - 3)], "unexpected matches")
+    # A simulated first difference. No assumptions about the unseen suffix of the capture.
+    model = truth.replace(original, observed, 1)
+    pos = next(i for i, (x, y) in enumerate(zip(truth, model)) if x != y)
+    win = slice(pos - 44, pos + 56)
+    require(
+        error == f"ValueError: observations differ from the reference on row 1 at offset {pos}: "
+        f"expected {truth[win]!r}, observed {model[win]!r}",
+        "wrong mismatch window",
+    )
+    print(f"baseline {upper} {original}\nmodel match {matches} of 400 {observed} offset {pos}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check", action="store_true", required=True, help="check both accept positions"
+    )
+    parser.parse_args()
+    check_opening()

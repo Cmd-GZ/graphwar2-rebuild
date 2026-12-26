@@ -1190,7 +1190,7 @@ impl GraphwarGameStateManager {
         effects.borrow_mut().set_entity_effect(id, EffectType::Spark);
     }
 
-    /// Marks all registered soldiers and targets alive with no pending death tick.
+    /// Revives soldiers and targets and clears recorded death ticks. Queued deaths remain.
     pub fn set_all_alive(&mut self) {
         let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
         let soldiers =

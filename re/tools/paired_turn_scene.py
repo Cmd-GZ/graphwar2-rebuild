@@ -154,6 +154,68 @@ def summarize(result, case, wire_only=False):
     return row, list(clocks)
 
 
+def first_field(a, b):
+    """Use the same JSON distinctions as digest, including 0 versus 0.0."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        for key in sorted(a.keys() | b.keys()):
+            if key not in a or key not in b:
+                return [key]
+            if digest(a[key]) != digest(b[key]):
+                return [key, *first_field(a[key], b[key])]
+    elif isinstance(a, list) and isinstance(b, list):
+        for i, (x, y) in enumerate(zip(a, b)):
+            if digest(x) != digest(y):
+                return [i, *first_field(x, y)]
+        if len(a) != len(b):
+            return [min(len(a), len(b))]
+    return []
+
+
+def diagnostic_streams(result, room):
+    trace = result["trace"]
+    requests = [p for p in messages(trace, room, outgoing=False) if p[0].startswith("Function")]
+    sent = [p for p in messages(trace, room, outgoing=True) if p[0] != "TickReply"]
+    events = notifications(trace["wire_frames"], room)
+    active, = {v["active_tick"] for k, v in events if k == "FunctionActive"}
+    draws = [[e["index"], e["test_input"]] for e in trace["lifecycle"]
+             if e["kind"] == "search_input" and e["phase"].startswith(f"m{room}_")]
+    stimulus = [result["driver_cfg"], result["pin_hash"], result["pin_chacha"], draws]
+    return stimulus, {"commands": ([[k, v] for k, v, _, _ in requests], requests),
+                      "notifications": (relative(events, active), sent)}
+
+
+def diagnose(original, rebuilt, room):
+    inputs_a, a = diagnostic_streams(original, room)
+    inputs_b, b = diagnostic_streams(rebuilt, room)
+    diff = dict(room=room, same_driver_pins_and_draws=digest(inputs_a) == digest(inputs_b))
+
+    def by_player(commands):
+        groups = {}
+        for key, value in commands:
+            groups.setdefault(value.get("player_id"), []).append(digest([key, value]))
+        return groups
+
+    def context(events, pairs, index):
+        def stamp(frame):
+            return {k: frame.get(k) for k in ("role", "seq", "tid", "phase", "last_tick", "t_ms")}
+        return [dict(event=events[i], tx=stamp(pairs[i][2]), rx=stamp(pairs[i][3]))
+                for i in range(index, min(index + 3, len(events)))]
+
+    for name, (left, lp) in a.items():
+        right, rp = b[name]
+        if digest(left) == digest(right):
+            continue
+        index, *field = first_field(left, right)
+        if field:
+            field[0] = ("tag", "payload")[field[0]]
+        diff[name] = dict(index=index, field=field or ["missing_event"],
+                          same_multiset=Counter(map(digest, left)) == Counter(map(digest, right)),
+                          original=context(left, lp, index), rebuilt=context(right, rp, index))
+        if name == "commands":
+            diff[name]["same_order_per_player"] = by_player(left) == by_player(right)
+    return diff
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--client", type=Path, default=DEFAULT_CLIENT)
@@ -161,7 +223,11 @@ def main():
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true")
+    ap.add_argument("--explain-order", action="store_true",
+                    help="also reconstruct the recorded case-2 request and notification digests")
     args = ap.parse_args()
+    if args.explain_order and not args.check:
+        ap.error("--explain-order requires --check")
     if args.write and args.wire_only:
         ap.error("use a debug build to verify allocation order before writing")
     rows = []
@@ -174,11 +240,21 @@ def main():
                 row, clocks = summarize(result, case, wire)
                 print(case, target, clocks, flush=True)
                 if target == "original":
+                    original = result
+                    if args.explain_order and case == 2:
+                        from room_order_cases import check_turn
+                        _, streams = diagnostic_streams(original, 1)
+                        check_turn(streams["commands"][0], streams["notifications"][0])
                     rows.append(row)
                 else:
                     expected = dict(rows[-1])
                     if wire:
                         del expected["allocations"]
+                    if row != expected:
+                        for left, right in zip(expected["rooms"], row["rooms"]):
+                            if left != right:
+                                detail = diagnose(original, result, left["room"])
+                                print(json.dumps(dict(case=case, **detail)), flush=True)
                     require(row == expected, f"case {case}: original {expected}, rebuilt {row}")
     encoded = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
     if args.write:

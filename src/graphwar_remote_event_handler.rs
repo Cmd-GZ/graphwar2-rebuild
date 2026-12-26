@@ -71,9 +71,8 @@ impl GraphwarRemoteEventHandler {
     ) {
         macro_rules! require_owner {
             ($request:ident, $id:expr) => {{
-                let owner = manager!(modules, GraphwarPlayerManager)
-                    .borrow_mut()
-                    .get_player_connection_id($id);
+                let players = manager!(modules, GraphwarPlayerManager);
+                let owner = players.borrow_mut().get_player_connection_id($id);
                 let Some(owner) = owner else { return };
                 if owner != connection_id {
                     ClientRemoteLog::IncorrectPlayerId {
@@ -84,13 +83,13 @@ impl GraphwarRemoteEventHandler {
                     .emit();
                     return;
                 }
+                players
             }};
         }
         match event {
             GraphwarEvent::TickRequest(_) => {
-                let current_tick = manager!(modules, GraphwarTickHandler)
-                    .borrow_mut()
-                    .current_tick();
+                let clock = manager!(modules, GraphwarTickHandler);
+                let current_tick = clock.borrow_mut().current_tick();
                 let reply = GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick });
                 let _ = GraphwarStreamBuffer::write_event(stream, &reply);
             }
@@ -239,13 +238,13 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::FunctionFireRequest(e) => {
-                require_owner!(FunctionFireRequest, e.player_id);
+                let _players = require_owner!(FunctionFireRequest, e.player_id);
                 manager!(modules, GraphwarGameStateManager)
                     .borrow_mut()
                     .request_fire_function(e.player_id);
             }
             GraphwarEvent::FunctionUpdateRequest(e) => {
-                require_owner!(FunctionUpdateRequest, e.player_id);
+                let _players = require_owner!(FunctionUpdateRequest, e.player_id);
                 manager!(modules, GraphwarGameStateManager)
                     .borrow_mut()
                     .request_update_function(e.player_id, &e.function);
@@ -256,7 +255,7 @@ impl GraphwarRemoteEventHandler {
                     .set_function_calculated(connection_id);
             }
             GraphwarEvent::SkinGraphicsRequest(e) => {
-                require_owner!(SkinGraphicsRequest, e.entity_id);
+                let _players = require_owner!(SkinGraphicsRequest, e.entity_id);
                 let graphics = manager!(modules, GraphwarGraphicsManager);
                 graphics
                     .borrow_mut()
@@ -269,7 +268,7 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::FaceGraphicsRequest(e) => {
-                require_owner!(FaceGraphicsRequest, e.entity_id);
+                let _players = require_owner!(FaceGraphicsRequest, e.entity_id);
                 let graphics = manager!(modules, GraphwarGraphicsManager);
                 graphics
                     .borrow_mut()
@@ -282,7 +281,7 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::HatGraphicsRequest(e) => {
-                require_owner!(HatGraphicsRequest, e.entity_id);
+                let _players = require_owner!(HatGraphicsRequest, e.entity_id);
                 let graphics = manager!(modules, GraphwarGraphicsManager);
                 graphics
                     .borrow_mut()
@@ -295,13 +294,13 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::NameRequest(e) => {
-                require_owner!(NameRequest, e.entity_id);
+                let _players = require_owner!(NameRequest, e.entity_id);
                 manager!(modules, GraphwarNameManager)
                     .borrow_mut()
                     .set_name(e.entity_id, e.name);
             }
             GraphwarEvent::RankRequest(e) => {
-                require_owner!(RankRequest, e.entity_id);
+                let _players = require_owner!(RankRequest, e.entity_id);
                 manager!(modules, GraphwarRankManager)
                     .borrow_mut()
                     .set_rank(e.entity_id, e.rank);
@@ -350,9 +349,8 @@ impl GraphwarRemoteEventHandler {
         let functions = manager!(modules, GraphwarFunctionManager);
         let mut functions = functions.borrow_mut();
         let function = functions.get_function(owner_id);
-        let team = manager!(modules, GraphwarTeamManager)
-            .borrow()
-            .get_team(owner_id);
+        let teams = manager!(modules, GraphwarTeamManager);
+        let team = teams.borrow().get_team(owner_id);
         let (Some(function), Some(team)) = (function, team) else {
             return;
         };
@@ -385,9 +383,8 @@ impl GraphwarRemoteEventHandler {
         match event {
             GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick }) => {
                 let clock = manager!(modules, GraphwarTickHandler);
-                let state = manager!(modules, GraphwarGameStateManager)
-                    .borrow()
-                    .game_state();
+                let game = manager!(modules, GraphwarGameStateManager);
+                let state = game.borrow().game_state();
                 if tick_reply_updates_tick(state) {
                     clock.borrow_mut().set_tick(current_tick);
                 }

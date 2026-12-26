@@ -55,7 +55,7 @@ ORIGINAL_HASH = (0x3E6260, 0x47B5B0, 0x45E360)
 PEER_KEYS = {77: 75, 12345: 12343}
 
 
-def unified(vm, second=None):
+def unified(vm, second=None, *, first=4):
     for fn in ORIGINAL_HASH:
         del vm.hook_funcs[fn]
     if second is not None:
@@ -63,7 +63,7 @@ def unified(vm, second=None):
 
         def entropy(u):
             u.reg_write(DX, second)
-            return 4
+            return first
 
         vm.hook_funcs[vm.rq(0x9BA798)] = entropy
     tls = vm.alloc(65536)
@@ -77,12 +77,12 @@ def unified(vm, second=None):
 
 
 class OriginalRoom(Room):
-    def __init__(self, second):
-        self.second = second
+    def __init__(self, second, *, first=4):
+        self.first, self.second = first, second
         super().__init__()
 
     def start_thread(self):
-        unified(self, self.second)
+        unified(self, self.second, first=self.first)
         super().start_thread()
 
 
@@ -247,8 +247,8 @@ class BuiltRoom(Guest):
     is_server = True
     waiting = Room.waiting
 
-    def __init__(self, path, second):
-        self.seed, self.second = 4, second
+    def __init__(self, path, second, *, first=4):
+        self.seed, self.second = first, second
         Machine.__init__(self, path)
         self.io()
         self.delivered = []
