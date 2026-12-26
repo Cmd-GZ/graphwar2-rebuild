@@ -110,10 +110,15 @@ class Pending(Run):
             pack(1, block(struct.pack("<Qd", 17, v)), 1) + struct.pack("<ddII", 12.5, 10.0, 1, 0)
             for v in (3.0001, 4.0)
         )
-        vec = pack(2, block(data), 2)
-        out = m.alloc(24)
-        self.invoke(self.send, out, self.sender, block(vec))
-        assert m.rd(out, 24) == vec and m.rd(m.rq(out + 8), 96) == data
+        payload = block(data)
+        vec = pack(2, payload, 2)
+        if self.player:
+            self.send.inject(m, self.sender, self.channel, block(vec), failed_vec=vec)
+        else:
+            out = m.alloc(24)
+            self.invoke(self.send, out, self.sender, block(vec))
+            assert m.rd(out, 24) == vec
+        assert m.rd(payload, len(data)) == data
 
     def case(self, action, pending):
         m = self.m

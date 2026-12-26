@@ -10016,3 +10016,33 @@ GW2_VIDEO_DUMP="$dump" cargo test --offline -p gw2-re --test graphwar_video_writ
 "$P" re/tools/hashmap_order_scene.py --check --client "$DEBUG_CLIENT"
 "$P" re/tools/audio_frame_scene.py --check --client "$DEBUG_CLIENT"
 ```
+
+## 358. 玩家已经移除，机器人还要不要算
+
+〔观测〕Linux `0x47a520` 收到玩家 7 的移除事件，`0x47a5a9` 进入记录析构，`0x48084a` 经 `0x9bab48` 到 `0x90c7f0` 分离线程，`0x48087a` 再关闭接收端。此时再启动先前取得的工作闭包，`0x438780 → 0x47a300` 仍进入普通 `0x51b440` 或微分 `0x51d080` 搜索。`0x47a448..0x47a4b0` 释放发送失败退回的结果，随后向管理器送 Tick，没有公式更新或发射请求。
+
+固定棋盘、随机输入和每次读钟为零。向机器人管理器单独投递士兵 101 的移除作为对照，此时玩家 7 的接收端仍开着，可以收件并提交更新和发射。表中是一份工作闭包的结果，末列为发送时向量的元素数，发送仍会失败。
+
+| 代数 | 模式 | 评分次数 | 耗用的 u32 | 发送项数 |
+|---:|---|---:|---:|---:|
+| 1 | 普通 | 53 | 794 | 10 |
+| 1 | 微分 | 11 | 190 | 1 |
+| 3 | 普通 | 159 | 1,832 | 10 |
+| 3 | 微分 | 33 | 601 | 1 |
+
+〔观测〕`4316a915` 的线程登记表未启动时已经与上表相符，进入正常运行状态后，退役句柄会让相应线程第二次读钟得到 `Duration::MAX`。两模式都不再评分，普通送出空向量，微分送出一项。当前版本只在卸载阶段设置这一截止条件。普通与视频玩家库各跑 24 组，含原版控制、登记前、运行中和卸载中，运行时与原版的评分记录、耗字、结果及释放检查均通过。旧库另按原先会取消的行为反向检查。
+
+〔观测〕之前的待收件探针有一个失效分支。拒收时直接把发送器描述对象当作函数地址传入模拟器。现与成功分支共用真实发送入口，分别检查 `Sender::send` 和内联的无界通道返回布局，拒收时还要验证向量原样归还及内容未改。两个玩家版本各重跑 8 组，涵盖先发送与先变更两种次序。
+
+〔未知〕实验拦住实际线程创建，提供合成句柄。卸载对照在 `shutdown` 进入 `join` 时暂停，再执行工作闭包，未在主机卸载仍有线程的动态库。复原端保留句柄并在关闭时等待线程退出，与原版分离句柄仍有差异。现有证据不能认定原版也会发生复原端曾遇到的卸载崩溃。运行途中移除的读钟行为另有 Rust 回归，尚缺原版在同一代中间被移除的直接对照。
+
+```bash
+# PLAYER 和 OLD 指同配置的新旧 Linux 优化玩家库，旧版用 4316a915。
+for n in 1 3; do
+  "$P" re/tools/bot_worker_retire.py --check --previous "$OLD" --level "$n"
+  "$P" re/tools/bot_worker_retire.py --check --player "$PLAYER" --level "$n"
+done
+"$P" re/tools/bot_result_pending.py --check --player "$PLAYER"
+"$P" re/tools/bot_worker_entropy.py --check --player "$PLAYER"
+"$P" re/tools/bot_exit_receiver.py --check --player "$PLAYER"
+```

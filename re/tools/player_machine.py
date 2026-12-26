@@ -149,13 +149,13 @@ class BotResultSend:
         if failed_vec is not None:
             _require(image.rd(out, 24) == failed_vec, "SendError did not return the original Vec")
 
-    def inject(self, image, sender, channel, arg):
+    def inject(self, image, sender, channel, arg, *, failed_vec=None):
         """Send a synthetic population using the worker's actual callee and ABI."""
         _require(image.rd(sender, 16) == struct.pack("<QQ", 1, channel), "bot list sender")
         out = image.alloc(32 if self.direct else 24)
         args = (channel, arg, 0, 0xFFFFFFFF) if self.direct else (sender, arg)
         image.invoke(self.entry, out, *args)
-        self.check_result(image, out)
+        self.check_result(image, out, failed_vec)
 
 
 class BotResultPoll:

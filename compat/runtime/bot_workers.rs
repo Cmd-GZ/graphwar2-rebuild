@@ -3,7 +3,7 @@
 //! bot state machine. Successful turns still receive and join in handle_tick.
 
 use std::sync::Mutex;
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -27,8 +27,8 @@ impl Registry {
         }
     }
 
-    /// The receiver has gone away. Do not block the scene or join with a
-    /// manager lock held. Preserve the handles even if the client is replaced.
+    /// Keep unclaimed handles across client changes. While running, only
+    /// wait for workers that have already finished.
     pub(crate) fn retire(&self, handle: JoinHandle<()>) {
         let mut workers = self.0.lock().unwrap();
         match &mut *workers {
@@ -57,23 +57,13 @@ impl Registry {
         }
     }
 
-    fn cancelled(&self, id: ThreadId) -> bool {
-        match &*self.0.lock().unwrap() {
-            Workers::Inactive => false,
-            Workers::Running(pending) => pending.iter().any(|h| h.thread().id() == id),
-            Workers::Closing => true,
-        }
-    }
-
-    /// Both searches read an initial timestamp and then check the budget at
-    /// generation boundaries. Expire only a discarded job or a closing host.
-    /// Keep the initial read real even if the receiver was dropped before the
-    /// new thread started. MAX - MAX would otherwise disable the timeout.
+    /// Retiring a handle leaves its search budget intact. Only unloading
+    /// expires the next generation. Always read a real start time first so
+    /// the elapsed time cannot become MAX - MAX.
     pub(crate) fn clock(&self) -> impl FnMut() -> Duration + '_ {
-        let id = thread::current().id();
         let mut start = None;
         move || {
-            if start.is_some() && self.cancelled(id) {
+            if start.is_some() && matches!(*self.0.lock().unwrap(), Workers::Closing) {
                 return Duration::MAX;
             }
             let now = Instant::now();
