@@ -1,8 +1,27 @@
 // Test rows and metadata for the player screen.
 
-impl<T> ButtonRows<T> for Vec<Vec<T>> {
-    fn row_size(&self, index: usize) -> Option<usize> {
-        self.get(index).map(Vec::len)
+impl GridItems<usize> for std::ops::Range<usize> {
+    fn iter_shared(&self) -> impl Iterator<Item = usize> {
+        self.clone()
+    }
+}
+
+impl GridItems<usize> for Vec<usize> {
+    fn iter_shared(&self) -> impl Iterator<Item = usize> {
+        self.iter().copied()
+    }
+}
+
+impl<T> ButtonRows<T> for &mut Vec<Vec<T>> {
+    type Row = usize;
+    type Rows = std::ops::Range<usize>;
+
+    fn rows(&self) -> Self::Rows {
+        0..self.len()
+    }
+
+    fn row_size(&self, index: &usize) -> usize {
+        self[*index].len()
     }
 
     fn push_to_row(&mut self, index: usize, button: T) {
@@ -26,7 +45,7 @@ pub struct LoadItemsReport {
 /// Locate the row changed by the controller without predicting its packing choice.
 pub fn insert_and_observe_row<T>(rows: &mut Vec<Vec<T>>, button: T) -> usize {
     let before: Vec<_> = rows.iter().map(Vec::len).collect();
-    let () = GraphwarPlayerScreenControl::insert_button_in_vbox(rows, button);
+    let () = GraphwarPlayerScreenControl::insert_button_in_vbox(&mut *rows, button);
     rows.iter()
         .enumerate()
         .position(|(i, row)| before.get(i).copied() != Some(row.len()))

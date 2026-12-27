@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Compare required PlayerScreen lookups in Linux 2.0.60 and an optimized player.
 
-Start at the caller's node-name load, supply only the receiver at the call,
-and stop at panic_fmt or the optional ChatPopUp store. Use the existing
-synthetic seven-node Godot tree. No real engine, unwinder or full callbacks.
+Start at the caller's node-name load or the preceding Node conversion.
+Supply a synthetic receiver and retain the caller's own panic location.
+Stop at panic_fmt or the optional ChatPopUp store. Use a synthetic seven-node
+Godot tree. No real engine, unwinder or full callbacks.
 """
 
 import argparse
@@ -43,6 +44,8 @@ class Site(NamedTuple):
     receiver: tuple[int, int] | None
     after: int
     stop: int | None
+    inline_box: bool = False
+    location_load: tuple[int, int] | None = None
 
 
 class Original(Oracle):
@@ -73,13 +76,23 @@ class Player(PlayerTree):
         self.fmt = self.one("core::panicking::panic_fmt")
         self.hook("::Node>::get_tree", lambda u: Oracle.get_tree(self, u))
         self.hook("::SceneTree>::get_root", lambda u: Oracle.get_root(self, u))
-        self.hook(self.find("::Window>>::owned_cast::<", "::Node>"), self.window)
         for pc, name in self.symbols:
             if name.endswith("::SceneTree>>::check_rtti"):
                 self.hook(pc, self.check_node)
         self.wrappers = {
             ty: self.find("::GraphwarNodes>::get_node_by_name::<", f"::{ty}>") for ty in WRAPPERS
         }
+
+        # Both Gd and RawGd can retain an owned_cast symbol. Intercept the
+        # outer Gd call reached from each of the three lookup wrappers.
+        (window,) = {
+            pc for pc, name in self.symbols
+            if name.startswith("<godot_core::obj::gd::Gd<")
+            and "::Window>>::owned_cast::<" in name and name.endswith("::Node>")
+        }
+        for wrapper in self.wrappers.values():
+            eq(len(list(calls(self, wrapper, window))), 1)
+        self.hook(window, self.window)
 
     def window(self, u):
         eq((u.reg_read(SI), u.reg_read(DX)), (1, 1001))
@@ -137,6 +150,24 @@ def calls(m, owner, target):
             yield ops, j
 
 
+def location_load(ops, j):
+    # Inlined preview lookups can share one unwrap tail. The caller has
+    # already loaded its own Location into a saved register before lookup.
+    eq(ops[j + 1][2], "cmp")
+    eq(ops[j + 2][2], "jne")
+    miss = int(ops[j + 2][3], 0)
+    ((op, src),) = (x[2:] for x in ops if x[0] == miss)
+    if op == "lea" and src.startswith("rdi, [rip "):
+        return None
+    eq((op, src[:5]), ("mov", "rdi, "))
+    reg = src[5:]
+    pc, size, op, arg = next(
+        x for x in reversed(ops[:j]) if x[3].startswith(reg + ", ")
+    )
+    eq((op, arg.startswith(f"{reg}, [rip ")), ("lea", True))
+    return pc, pc + size
+
+
 def sites(m):
     for name, (owner, ty, queries) in METHODS.items():
         target = m.wrappers[ty]
@@ -152,7 +183,9 @@ def sites(m):
                 if any(n.endswith(">::root_loader") for _, n in m.symbols):
                     helper = "root_loader"
                     outer = m.find("::GodotPlayerScreenHost", ">::root_loader")
-            elif ty == "VBoxContainer":
+            elif ty == "VBoxContainer" and any(
+                n.endswith("::PlayerScreenHost>::vbox") for _, n in m.symbols
+            ):
                 helper = "vbox"
                 outer = m.pick("::PlayerScreenHost>::vbox")
             if helper:
@@ -183,7 +216,21 @@ def sites(m):
             stop = None
             if name == "ready":
                 stop = next(a for a, _, op, _ in ops[j + 1:] if op == "call")
-            found.append(Site(ops[k][0], ops[j][0], receiver, inner_return or ops[j + 1][0], stop))
+            inline_box = isinstance(m, Player) and ty == "VBoxContainer" and not helper
+            location = None
+            if inline_box:
+                # Execute the Node conversion and verify its actual output,
+                # rather than overwriting the query's two receiver registers.
+                convert = m.find("::Node> as ", "::GodotType>::from_ffi")
+                eq(ops[k - 1][2:], ("call", hex(convert)))
+                location = location_load(ops, j)
+                k -= 1
+            found.append(
+                Site(
+                    ops[k][0], ops[j][0], receiver, inner_return or ops[j + 1][0], stop,
+                    inline_box, location,
+                )
+            )
         eq(len(found), len(queries))
         for query, site in zip(queries, found):
             yield (name, query, ty), site
@@ -210,6 +257,8 @@ class Lookup:
 
     def receiver(self, u, pc, *_):
         eq(pc, self.site.call)
+        if self.site.inline_box:
+            return
         if self.site.receiver:
             register, offset = self.site.receiver
             self.m.wr(self.host + offset, words(6, 1006))
@@ -267,6 +316,11 @@ class Lookup:
         m.wr(m.stack - 0x1000, b"\xaa" * 0x2000)
         m.wr(self.host, b"\xcc" * 0x200)
         m.uc.reg_write(BX, self.host)
+        if self.site.inline_box:
+            m.uc.reg_write(DI, 6)
+            m.uc.reg_write(SI, 1006)
+            if self.site.location_load:
+                m.uc.emu_start(*self.site.location_load, count=1)
         try:
             m.enter(self.site.start)
         except Done as exc:

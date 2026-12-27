@@ -9,21 +9,31 @@ use std::rc::Rc;
 use crate::graphwar_player_config::{GraphwarPlayerConfig, PlayerConfigFile};
 use crate::weak_caller::WeakCaller;
 
-/// Direct child row container abstraction corresponding to a `VBoxContainer` of `HBoxContainer` rows.
+/// Keep the child array alive while reading its nodes one at a time.
+pub trait GridItems<T> {
+    fn iter_shared(&self) -> impl Iterator<Item = T>;
+}
+
 pub trait ButtonRows<T> {
-    fn row_size(&self, index: usize) -> Option<usize>;
-    fn push_to_row(&mut self, index: usize, button: T);
+    type Row;
+    type Rows: GridItems<Self::Row>;
+
+    fn rows(&self) -> Self::Rows;
+    fn row_size(&self, row: &Self::Row) -> usize;
+    fn push_to_row(&mut self, row: Self::Row, button: T);
     fn append_row(&mut self, button: T);
 }
 
-/// Tree traversal and button icon update seam shared by offline hosts and Godot.
 pub trait ButtonIconSink {
-    type Node;
+    type VBox: Clone;
+    type Node: Clone;
+    type Children: GridItems<Self::Node>;
     type Button;
     type Texture: Clone;
 
-    fn children(&self, node: Self::Node) -> Vec<Self::Node>;
-    fn node_by_name_rec(&self, node: &Self::Node, name: &str) -> Option<Self::Button>;
+    fn rows(&self, parent: &Self::VBox) -> Self::Children;
+    fn children(&self, row: &Self::Node) -> Self::Children;
+    fn node_by_name_rec(&self, node: Self::Node, name: &str) -> Option<Self::Button>;
     fn set_button_icon(&mut self, button: Self::Button, icon: &Self::Texture);
 }
 
@@ -37,23 +47,26 @@ pub trait PlayerScreenHost: ButtonIconSink {
     /// Callback payload forwarded when a cosmetic item button is pressed.
     type Input<'a>;
     type Scene;
+    type Entry;
     const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
     const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
     const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>);
 
     fn set_block_visible(&mut self, ctrl: &GraphwarPlayerScreenControl, block: &str, visible: bool) -> Option<()>;
-    fn vbox(&self, ctrl: &GraphwarPlayerScreenControl, name: &str) -> Option<Self::Node>;
+    fn vbox(&self, ctrl: &GraphwarPlayerScreenControl, name: &str) -> Option<Self::VBox>;
     fn texture(&self, kind: ConfigField, name: &str) -> Option<Self::Texture>;
-    fn new_button(&mut self) -> (Self::Node, Self::Button);
-    fn instantiate(&mut self, scene: &str) -> (Self::Node, Self::Scene);
+    fn new_button(&mut self) -> Self::Button;
+    fn button_entry(button: Self::Button) -> Self::Entry;
+    fn instantiate(&mut self, scene: &str) -> (Self::Entry, Self::Scene);
+    fn entry_node(entry: &Self::Entry) -> Self::Node;
     fn configure(&mut self, button: &mut Self::Button, icon: &Self::Texture, item: &str);
     fn connect(
         &mut self,
-        button: Self::Button,
+        button: &mut Self::Button,
         item: &str,
         handler: impl for<'a> FnMut(Self::Input<'a>) + 'static,
     );
-    fn insert(&mut self, vbox: &Self::Node, entry: Self::Node);
+    fn insert(&mut self, vbox: Self::VBox, entry: Self::Entry);
 }
 
 #[cfg(not(feature = "player-build"))]
@@ -337,27 +350,25 @@ impl GraphwarPlayerScreenControl {
 
     /// Places `button` into the first row with fewer than [`BUTTONS_PER_ROW`] children,
     /// or appends a new row containing `button` when all existing rows are full.
-    pub fn insert_button_in_vbox<T>(rows: &mut impl ButtonRows<T>, button: T) {
-        let mut index = 0;
-        while let Some(size) = rows.row_size(index) {
-            if size < BUTTONS_PER_ROW {
-                rows.push_to_row(index, button);
+    pub fn insert_button_in_vbox<T>(mut vbox: impl ButtonRows<T>, button: T) {
+        for row in vbox.rows().iter_shared() {
+            if vbox.row_size(&row) < BUTTONS_PER_ROW {
+                vbox.push_to_row(row, button);
                 return;
             }
-            index += 1;
         }
-        rows.append_row(button);
+        vbox.append_row(button);
     }
 
     /// Updates `SkinBackgroundButton` icons across every entry in each row of `parent`.
     pub fn update_buttons_background_in_vbox<S: ButtonIconSink + ?Sized>(
         sink: &mut S,
-        parent: S::Node,
+        parent: S::VBox,
         icon: S::Texture,
     ) {
-        for row in sink.children(parent) {
-            for entry in sink.children(row) {
-                if let Some(button) = sink.node_by_name_rec(&entry, SKIN_BACKGROUND_BUTTON) {
+        for row in sink.rows(&parent).iter_shared() {
+            for entry in sink.children(&row).iter_shared() {
+                if let Some(button) = sink.node_by_name_rec(entry.clone(), SKIN_BACKGROUND_BUTTON) {
                     sink.set_button_icon(button, &icon);
                 }
             }
@@ -375,14 +386,14 @@ impl GraphwarPlayerScreenControl {
     fn load_skins<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) {
         let vbox = host.vbox(self, SKINS_VBOX).unwrap();
         for &name in SKIN_ITEMS {
-            let (entry, mut button) = host.new_button();
+            let mut button = host.new_button();
             let icon = host.texture(ConfigField::Skin, name).unwrap();
             host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
-            host.connect(button, name, move |input| {
+            host.connect(&mut button, name, move |input| {
                 WeakCaller::call(weak.clone(), H::SKIN_PRESSED, input);
             });
-            host.insert(&vbox, entry);
+            host.insert(vbox.clone(), H::button_entry(button));
         }
     }
 
@@ -392,13 +403,13 @@ impl GraphwarPlayerScreenControl {
         for &name in FACE_ITEMS {
             let icon = host.texture(ConfigField::Face, name).unwrap();
             let (entry, _scene) = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
-            let mut button = host.node_by_name_rec(&entry, BUTTON_CHILD).unwrap();
+            let mut button = host.node_by_name_rec(H::entry_node(&entry), BUTTON_CHILD).unwrap();
             host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
-            host.connect(button, name, move |input| {
+            host.connect(&mut button, name, move |input| {
                 WeakCaller::call(weak.clone(), H::FACE_PRESSED, input);
             });
-            host.insert(&vbox, entry);
+            host.insert(vbox.clone(), entry);
         }
     }
 
@@ -408,13 +419,13 @@ impl GraphwarPlayerScreenControl {
         for &name in HAT_ITEMS {
             let icon = host.texture(ConfigField::Hat, name).unwrap();
             let (entry, _scene) = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
-            let mut button = host.node_by_name_rec(&entry, BUTTON_CHILD).unwrap();
+            let mut button = host.node_by_name_rec(H::entry_node(&entry), BUTTON_CHILD).unwrap();
             host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
-            host.connect(button, name, move |input| {
+            host.connect(&mut button, name, move |input| {
                 WeakCaller::call(weak.clone(), H::HAT_PRESSED, input);
             });
-            host.insert(&vbox, entry);
+            host.insert(vbox.clone(), entry);
         }
     }
 }
@@ -431,7 +442,7 @@ mod live {
     use crate::graphwar_root_node::GraphwarRootNode;
     use crate::graphwar_texture_loader::GraphwarTextureLoader;
     use godot::classes::control::MouseFilter;
-    use godot::classes::{Button, Control, HBoxContainer, Node, Texture2D, VBoxContainer};
+    use godot::classes::{Control, HBoxContainer, Node, Texture2D, VBoxContainer};
     use godot::prelude::*;
 
     pub(crate) struct GodotPlayerScreenHost<'a> {
@@ -455,48 +466,63 @@ mod live {
         }
     }
 
-    struct Rows {
-        vbox: Gd<Node>,
-        rows: Array<Gd<Node>>,
+    impl GridItems<Gd<Node>> for Array<Gd<Node>> {
+        fn iter_shared(&self) -> impl Iterator<Item = Gd<Node>> {
+            self.iter_shared()
+        }
     }
 
-    impl ButtonRows<Gd<Node>> for Rows {
-        fn row_size(&self, index: usize) -> Option<usize> {
-            self.rows.get(index).map(|row| row.get_children().len())
+    impl ButtonRows<Gd<Control>> for Gd<VBoxContainer> {
+        type Row = Gd<Node>;
+        type Rows = Array<Gd<Node>>;
+
+        fn rows(&self) -> Self::Rows {
+            self.get_children()
         }
 
-        fn push_to_row(&mut self, index: usize, button: Gd<Node>) {
-            self.rows.at(index).add_child(&button);
+        fn row_size(&self, row: &Self::Row) -> usize {
+            row.get_children().len()
         }
 
-        fn append_row(&mut self, button: Gd<Node>) {
+        fn push_to_row(&mut self, mut row: Self::Row, button: Gd<Control>) {
+            row.add_child(&button);
+        }
+
+        fn append_row(&mut self, button: Gd<Control>) {
             let mut row = HBoxContainer::new_alloc();
             row.add_child(&button);
-            self.vbox.add_child(&row.upcast::<Node>());
+            self.add_child(&row);
         }
     }
 
     impl ButtonIconSink for GodotPlayerScreenHost<'_> {
+        type VBox = Gd<VBoxContainer>;
         type Node = Gd<Node>;
+        type Children = Array<Gd<Node>>;
         type Button = Gd<GraphwarButton>;
         type Texture = Gd<Texture2D>;
 
-        fn children(&self, node: Gd<Node>) -> Vec<Gd<Node>> {
-            node.get_children().iter_shared().collect()
+        fn rows(&self, parent: &Self::VBox) -> Self::Children {
+            parent.get_children()
         }
 
-        fn node_by_name_rec(&self, node: &Gd<Node>, name: &str) -> Option<Self::Button> {
-            GraphwarNodes::get_node_by_name_rec::<GraphwarButton>(node.clone(), name)
+        fn children(&self, row: &Self::Node) -> Self::Children {
+            row.get_children()
         }
 
-        fn set_button_icon(&mut self, button: Self::Button, icon: &Self::Texture) {
-            button.upcast::<Button>().set_button_icon(Some(icon));
+        fn node_by_name_rec(&self, node: Self::Node, name: &str) -> Option<Self::Button> {
+            GraphwarNodes::get_node_by_name_rec::<GraphwarButton>(node, name)
+        }
+
+        fn set_button_icon(&mut self, mut button: Self::Button, icon: &Self::Texture) {
+            button.set_button_icon(Some(icon));
         }
     }
 
     impl PlayerScreenHost for GodotPlayerScreenHost<'_> {
         type Input<'a> = &'a str;
         type Scene = Gd<PackedScene>;
+        type Entry = Gd<Control>;
 
         const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
             |target, name| {
@@ -517,9 +543,8 @@ mod live {
             Some(())
         }
 
-        fn vbox(&self, ctrl: &GraphwarPlayerScreenControl, name: &str) -> Option<Gd<Node>> {
+        fn vbox(&self, ctrl: &GraphwarPlayerScreenControl, name: &str) -> Option<Self::VBox> {
             GraphwarNodes::get_node_by_name::<VBoxContainer>(ctrl.node()?, name)
-                .map(|vbox| vbox.upcast::<Node>())
         }
 
         fn texture(&self, kind: ConfigField, name: &str) -> Option<Self::Texture> {
@@ -531,41 +556,42 @@ mod live {
             }
         }
 
-        fn new_button(&mut self) -> (Gd<Node>, Self::Button) {
-            let button = GraphwarButton::new_alloc();
-            (button.clone().upcast::<Node>(), button)
+        fn new_button(&mut self) -> Self::Button {
+            GraphwarButton::new_alloc()
         }
 
-        fn instantiate(&mut self, path: &str) -> (Gd<Node>, Self::Scene) {
+        fn button_entry(button: Self::Button) -> Self::Entry {
+            button.upcast()
+        }
+
+        fn instantiate(&mut self, path: &str) -> (Self::Entry, Self::Scene) {
             let scene = load::<PackedScene>(path);
-            let entry = scene.instantiate_as::<Control>().upcast();
-            (entry, scene)
+            (scene.instantiate_as::<Control>(), scene)
+        }
+
+        fn entry_node(entry: &Self::Entry) -> Self::Node {
+            entry.clone().upcast()
         }
 
         fn configure(&mut self, button: &mut Self::Button, icon: &Self::Texture, item: &str) {
-            let mut base = button.clone().upcast::<Button>();
-            base.set_button_icon(Some(icon));
-            base.set_expand_icon(true);
-            base.set_mouse_filter(MouseFilter::PASS);
-            base.set_force_pass_scroll_events(true);
+            button.set_button_icon(Some(icon));
+            button.set_expand_icon(true);
+            button.set_mouse_filter(MouseFilter::PASS);
+            button.set_force_pass_scroll_events(true);
             button.bind_mut().set_input_text_native(item);
         }
 
         fn connect(
             &mut self,
-            mut button: Self::Button,
+            button: &mut Self::Button,
             _item: &str,
             handler: impl for<'a> FnMut(Self::Input<'a>) + 'static,
         ) {
             button.bind_mut().add_pressed_callback(Box::new(handler));
         }
 
-        fn insert(&mut self, vbox: &Gd<Node>, entry: Gd<Node>) {
-            let mut rows = Rows {
-                vbox: vbox.clone(),
-                rows: vbox.get_children(),
-            };
-            GraphwarPlayerScreenControl::insert_button_in_vbox(&mut rows, entry);
+        fn insert(&mut self, vbox: Self::VBox, entry: Self::Entry) {
+            GraphwarPlayerScreenControl::insert_button_in_vbox(vbox, entry);
         }
     }
 }

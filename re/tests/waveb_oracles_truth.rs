@@ -675,15 +675,20 @@ impl PlayerConfigFile for RecordingPlayerHost {
 }
 
 impl ButtonIconSink for RecordingPlayerHost {
+    type VBox = usize;
     type Node = usize;
+    type Children = Vec<usize>;
     type Button = usize;
     type Texture = String;
 
-    fn children(&self, n: usize) -> Vec<usize> {
-        self.children.get(&n).cloned().unwrap_or_default()
+    fn rows(&self, parent: &usize) -> Vec<usize> {
+        self.children(parent)
     }
-    fn node_by_name_rec(&self, node: &usize, name: &str) -> Option<usize> {
-        get_node_by_name_rec(&PlayerBranch(self, *node), name, |n| {
+    fn children(&self, node: &usize) -> Vec<usize> {
+        self.children.get(node).cloned().unwrap_or_default()
+    }
+    fn node_by_name_rec(&self, node: usize, name: &str) -> Option<usize> {
+        get_node_by_name_rec(&PlayerBranch(self, node), name, |n| {
             self.names[&n.1].1.then_some(n.1)
         })
     }
@@ -699,6 +704,7 @@ impl SkinSelection for RecordingPlayerHost {
 impl PlayerScreenHost for RecordingPlayerHost {
     type Input<'a> = (&'a mut RecordingPlayerHost, &'a str);
     type Scene = ();
+    type Entry = usize;
 
     const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
         |target, (host, name)| target.skin_button_pressed(host, name);
@@ -737,9 +743,15 @@ impl PlayerScreenHost for RecordingPlayerHost {
         items.contains(&name).then(|| name.to_owned())
     }
 
-    fn new_button(&mut self) -> (usize, usize) {
+    fn new_button(&mut self) -> usize {
         self.raw += 1;
-        (100 + self.raw, 100 + self.raw)
+        100 + self.raw
+    }
+    fn button_entry(button: usize) -> usize {
+        button
+    }
+    fn entry_node(entry: &usize) -> usize {
+        *entry
     }
 
     fn instantiate(&mut self, scene: &str) -> (usize, Self::Scene) {
@@ -756,19 +768,19 @@ impl PlayerScreenHost for RecordingPlayerHost {
 
     fn connect(
         &mut self,
-        _: usize,
+        _: &mut usize,
         item: &str,
         handler: impl for<'a> FnMut(Self::Input<'a>) + 'static,
     ) {
         self.handlers.insert(item.to_owned(), Box::new(handler));
     }
 
-    fn insert(&mut self, vbox: &usize, entry: usize) {
-        let rows = &mut self.rows[*vbox - 21];
+    fn insert(&mut self, vbox: usize, entry: usize) {
+        let rows = &mut self.rows[vbox - 21];
         let i = insert_and_observe_row(rows, entry);
         let row = 2000 + vbox * 32 + i;
         if rows[i].len() == 1 {
-            self.children.entry(*vbox).or_default().push(row);
+            self.children.entry(vbox).or_default().push(row);
         }
         self.children.entry(row).or_default().push(entry);
     }

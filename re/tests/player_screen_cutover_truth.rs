@@ -69,15 +69,20 @@ impl PlayerConfigFile for TruthHost {
 }
 
 impl ButtonIconSink for TruthHost {
+    type VBox = usize;
     type Node = usize;
+    type Children = Vec<usize>;
     type Button = usize;
     type Texture = String;
 
-    fn children(&self, n: usize) -> Vec<usize> {
-        self.children.get(&n).cloned().unwrap_or_default()
+    fn rows(&self, parent: &usize) -> Vec<usize> {
+        self.children(parent)
     }
-    fn node_by_name_rec(&self, node: &usize, name: &str) -> Option<usize> {
-        get_node_by_name_rec(&Branch(self, *node), name, |n| {
+    fn children(&self, node: &usize) -> Vec<usize> {
+        self.children.get(node).cloned().unwrap_or_default()
+    }
+    fn node_by_name_rec(&self, node: usize, name: &str) -> Option<usize> {
+        get_node_by_name_rec(&Branch(self, node), name, |n| {
             self.names[&n.1].1.then_some(n.1)
         })
     }
@@ -97,6 +102,7 @@ impl SkinSelection for TruthHost {
 impl PlayerScreenHost for TruthHost {
     type Input<'a> = (&'a mut TruthHost, &'a str);
     type Scene = ();
+    type Entry = usize;
     const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
         |target, (host, name)| target.skin_button_pressed(host, name);
     const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
@@ -129,9 +135,15 @@ impl PlayerScreenHost for TruthHost {
         }
         found.then(|| name.to_owned())
     }
-    fn new_button(&mut self) -> (usize, usize) {
+    fn new_button(&mut self) -> usize {
         self.raw += 1;
-        (100 + self.raw, 100 + self.raw)
+        100 + self.raw
+    }
+    fn button_entry(button: usize) -> usize {
+        button
+    }
+    fn entry_node(entry: &usize) -> usize {
+        *entry
     }
     fn instantiate(&mut self, scene: &str) -> (usize, Self::Scene) {
         assert_eq!(scene, SHOP_BUTTON_ENTRY_SCENE);
@@ -152,20 +164,20 @@ impl PlayerScreenHost for TruthHost {
     }
     fn connect(
         &mut self,
-        button: usize,
+        button: &mut usize,
         item: &str,
         handler: impl for<'a> FnMut(Self::Input<'a>) + 'static,
     ) {
-        assert_eq!(self.items[&button], item);
+        assert_eq!(self.items[&*button], item);
         assert_eq!(std::mem::size_of_val(&handler), std::mem::size_of::<usize>());
         assert!(self.handlers.insert(item.into(), Box::new(handler)).is_none());
     }
-    fn insert(&mut self, vbox: &usize, entry: usize) {
-        let rows = &mut self.rows[*vbox - 21];
+    fn insert(&mut self, vbox: usize, entry: usize) {
+        let rows = &mut self.rows[vbox - 21];
         let i = insert_and_observe_row(rows, entry);
         let row = 2000 + vbox * 32 + i;
         if rows[i].len() == 1 {
-            self.children.entry(*vbox).or_default().push(row);
+            self.children.entry(vbox).or_default().push(row);
         }
         self.children.entry(row).or_default().push(entry);
     }
@@ -505,4 +517,112 @@ fn first_underfilled_row_and_new_row_match_linux() {
         GraphwarPlayerScreenControl::insert_button_in_vbox(&mut rows, i);
     }
     assert_eq!(json!(rows), sample["rows"]);
+}
+
+mod grid_lifetime {
+    use super::*;
+    use gw2_rebuild::graphwar_player_screen_control::{ButtonRows, GridItems};
+
+    type Trace = Rc<RefCell<Vec<(&'static str, usize)>>>;
+
+    // Record array reads and releases, including early returns from the loop.
+    struct Children(usize, &'static [usize], Trace);
+
+    impl GridItems<usize> for Children {
+        fn iter_shared(&self) -> impl Iterator<Item = usize> {
+            self.1.iter().copied().inspect(|&n| self.2.borrow_mut().push(("get", n)))
+        }
+    }
+
+    impl Drop for Children {
+        fn drop(&mut self) {
+            self.2.borrow_mut().push(("drop", self.0));
+        }
+    }
+
+    struct Grid(&'static [usize], Trace);
+
+    impl ButtonRows<usize> for Grid {
+        type Row = usize;
+        type Rows = Children;
+
+        fn rows(&self) -> Children {
+            Children(21, self.0, self.1.clone())
+        }
+
+        fn row_size(&self, row: &usize) -> usize {
+            self.1.borrow_mut().push(("size", *row));
+            if *row == 2 { 3 } else { 1 }
+        }
+
+        fn push_to_row(&mut self, row: usize, button: usize) {
+            assert_eq!(button, 55);
+            self.1.borrow_mut().push(("push", row));
+        }
+
+        fn append_row(&mut self, button: usize) {
+            self.1.borrow_mut().push(("new", button));
+        }
+    }
+
+    #[test]
+    fn reuse_the_measured_row_or_release_the_array_before_appending() {
+        let trace = Trace::default();
+        let insert = |rows| {
+            let grid = Grid(rows, trace.clone());
+            GraphwarPlayerScreenControl::insert_button_in_vbox(grid, 55);
+            trace.take()
+        };
+        assert_eq!(insert(&[2, 3, 4]), [
+            ("get", 2), ("size", 2), ("get", 3), ("size", 3), ("push", 3), ("drop", 21),
+        ]);
+        assert_eq!(insert(&[2]), [("get", 2), ("size", 2), ("drop", 21), ("new", 55)]);
+        assert_eq!(insert(&[]), [("drop", 21), ("new", 55)]);
+    }
+
+    impl ButtonIconSink for Grid {
+        type VBox = usize;
+        type Node = usize;
+        type Children = Children;
+        type Button = usize;
+        type Texture = usize;
+
+        fn rows(&self, parent: &usize) -> Children {
+            Children(*parent, self.0, self.1.clone())
+        }
+
+        fn children(&self, row: &usize) -> Children {
+            let nodes: &'static [usize] = match row {
+                2 => &[11, 12],
+                3 => &[13],
+                _ => &[],
+            };
+            Children(*row, nodes, self.1.clone())
+        }
+
+        fn node_by_name_rec(&self, node: usize, name: &str) -> Option<usize> {
+            assert_eq!(name, SKIN_BACKGROUND_BUTTON);
+            self.1.borrow_mut().push(("search", node));
+            (node != 12).then_some(node)
+        }
+
+        fn set_button_icon(&mut self, button: usize, icon: &usize) {
+            assert_eq!(*icon, 205);
+            self.1.borrow_mut().push(("paint", button));
+        }
+    }
+
+    #[test]
+    fn paint_each_entry_before_reading_its_neighbor() {
+        let mut grid = Grid(&[2, 3, 4], Trace::default());
+        GraphwarPlayerScreenControl::update_buttons_background_in_vbox(&mut grid, 21, 205);
+        assert_eq!(grid.1.take(), [
+            ("get", 2),
+            ("get", 11), ("search", 11), ("paint", 11),
+            ("get", 12), ("search", 12), ("drop", 2),
+            ("get", 3),
+            ("get", 13), ("search", 13), ("paint", 13), ("drop", 3),
+            ("get", 4), ("drop", 4), ("drop", 21),
+        ]);
+    }
 }

@@ -156,12 +156,31 @@ class Loader(Player):
         self.ctrl, self.loader = self.alloc(512) + 24, self.alloc(512)
         self.locate_ready()
         self.watch(self.load, self.enter_load)
-        for name in ("vbox", "instantiate", "configure", "insert"):
+        # The typed helper consumes VBoxContainer and Control by value.
+        # Its caller queries the three containers without a host vbox wrapper.
+        helpers = {pc for pc, name in self.symbols
+                   if "::GraphwarPlayerScreenControl>::insert_button_in_vbox::<" in name}
+        self.typed = bool(helpers)
+        for name in ("instantiate", "configure"):
             self.hook(f"::PlayerScreenHost>::{name}", getattr(self, name))
+        if self.typed:
+            (self.insert_pc,) = helpers
+            self.hook(self.wrappers["VBoxContainer"], self.vbox)
+            for pc, name in self.symbols:
+                if name.endswith("::VBoxContainer>>::check_rtti"):
+                    self.hook(pc, self.clone_box)
+                if name.endswith("::Control>>::check_rtti"):
+                    self.hook(pc, self.clone_entry)
+            self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Control>"), self.cast_button)
+            self.hook(self.find("::Control>>::owned_cast::<", "::Node>"), self.cast_entry)
+        else:
+            self.insert_pc = self.pick("::PlayerScreenHost>::insert")
+            self.hook("::PlayerScreenHost>::vbox", self.vbox)
+            self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Node>"), self.cast_button)
+        self.hook(self.insert_pc, self.insert)
         self.hook("::RefCounted>::unreference", self.unref)
         self.hook("::GraphwarButton>>::default_instance", self.button)
-        self.hook("::GraphwarButton>>::check_rtti", lambda _: 0)
-        self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Node>"), self.cast_button)
+        self.hook("::GraphwarButton>>::check_rtti", self.use_button)
         self.hook(self.find("::GraphwarNodes>::get_node_by_name_rec::<", "::GraphwarButton>"), self.child)
         for i, part in enumerate(("skin", "face", "hat")):
             self.hook(f"::GraphwarTextureLoader>::get_{part}_texture",
@@ -241,12 +260,38 @@ class Loader(Player):
         if not self.direct:
             eq(u.reg_read(SI), self.host_ptr)
         self.group += 1
-        if self.direct:
+        if self.typed:
+            eq((u.reg_read(SI), u.reg_read(DX)), (6, 1006))
+        elif self.direct:
             eq(u.reg_read(DX), self.ctrl)
         name, n = (CX, R8) if self.direct else (DX, CX)
         eq(self.rd(u.reg_read(name), u.reg_read(n)), VBOXES[self.group].encode())
         self.box = words(21 + self.group, 1021 + self.group)
         return self.output(u, words(1) + self.box)
+
+    def clone_box(self, u):
+        eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"clone")
+        eq(self.rd(u.reg_read(DI), 16), self.box)
+        eq(len(self.inserted) + 1, len(self.lookups))
+        self.typed_events.append("box")
+
+    def clone_entry(self, u):
+        eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"clone")
+        eq(self.rd(u.reg_read(DI), 16), words(*self.entry))
+        self.typed_events.append("clone")
+
+    def cast_entry(self, u):
+        eq((u.reg_read(SI), u.reg_read(DX)), self.entry)
+        self.typed_events.append("node")
+        return self.output(u, words(0, *self.entry))
+
+    def use_button(self, u):
+        if self.typed:
+            op = self.rd(u.reg_read(SI), u.reg_read(DX))
+            eq(op in (b"upcast_ref", b"bind_mut"), True)
+            button = self.foreground if self.group else self.entry
+            eq(self.rd(u.reg_read(DI), 16), words(*button))
+            self.typed_events.append("borrow" if op == b"upcast_ref" else "bind")
 
     def button_storage(self):
         # RawGd::bind_mut follows the third word to the instance and cell.
@@ -269,6 +314,8 @@ class Loader(Player):
     def cast_button(self, u):
         self.idle()
         eq(self.rd(u.reg_read(SI), 16), words(*self.entry))
+        if self.typed:
+            self.typed_events.append("control")
         return self.output(u, words(0, *self.entry))
 
     def texture(self, u, group):
@@ -300,6 +347,8 @@ class Loader(Player):
         eq((u.reg_read(SI), u.reg_read(DX)), self.entry)
         eq(self.rd(u.reg_read(CX), u.reg_read(R8)), b"Button")
         self.child_queries += 1
+        if self.typed:
+            eq(self.typed_events, ["clone", "node"])
         hide = self.missing.endswith("_button") and self.group == CASES[self.missing][2]
         self.foreground = (500 + self.scenes, 1500 + self.scenes)
         return self.output(u, words(int(not hide), *self.foreground, self.button_storage()))
@@ -318,13 +367,24 @@ class Loader(Player):
             item, length = R8, R9
         eq(len(self.configured), len(self.inserted))
         key = self.rd(u.reg_read(item), u.reg_read(length)).decode()
+        if self.typed:
+            self.typed_events.append("configure")
         self.configured.append((self.group, key))
 
     def insert(self, u):
         self.idle()
         if not self.direct:
             eq(u.reg_read(DI), self.host_ptr)
-        eq(self.rd(u.reg_read(SI), 16), self.box)
+        if self.typed:
+            eq(words(u.reg_read(DI), u.reg_read(SI)), self.box)
+            plan = ["clone", "node"] if self.group else []
+            plan += self.setter_events() + ["box"]
+            if not self.group:
+                plan.append("control")
+            eq(self.typed_events, plan)
+            self.typed_events.clear()
+        else:
+            eq(self.rd(u.reg_read(SI), 16), self.box)
         eq((u.reg_read(DX), u.reg_read(CX)), self.entry)
         eq(len(self.configured), len(self.inserted) + 1)
         self.inserted.append((self.group, self.key))
@@ -335,6 +395,9 @@ class Loader(Player):
                 self.releases.append(self.scene)
             self.releases.append(self.icon)
 
+    def setter_events(self):
+        return ["configure", "bind"]
+
     def unref(self, u):
         self.borrows()
         eq(bool(self.releases), True)
@@ -343,6 +406,7 @@ class Loader(Player):
 
     def run(self, missing, fixture, keys, expected, label):
         self.missing, self.group = missing, -1
+        self.typed_events = []
         self.configured, self.inserted, self.lookups = [], [], []
         self.releases = []
         self.raw = self.scenes = self.child_queries = 0
@@ -363,6 +427,7 @@ class Loader(Player):
             raise AssertionError((missing, "load_items returned without a panic"))
         self.idle()
         eq(self.lookups, keys)
+        eq(self.typed_events, ["clone", "node"] if self.typed and missing.endswith("_button") else [])
         eq(self.configured, keys[:-1])
         eq(self.inserted, keys[:-1])
         eq((self.raw, self.scenes), (fixture["raw"], fixture["scenes"]))

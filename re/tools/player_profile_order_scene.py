@@ -12,7 +12,7 @@ import subprocess
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from capstone.x86 import (
-    X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RDI, X86_REG_RDX, X86_REG_RIP, X86_REG_RSI,
+    X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RDI, X86_REG_RDX, X86_REG_RIP, X86_REG_RSI, X86_REG_RSP,
     X86_REG_RAX, X86_REG_RBX, X86_REG_RBP, X86_REG_R12, X86_REG_R13, X86_REG_R14, X86_REG_R15,
 )
 
@@ -59,6 +59,8 @@ def player_sites(path):
     option = many("::Button>::set_button_icon::<core::option::Option<&", "::Texture2D>>>")
     icons += option
     require(icons, "no set_button_icon texture overload")
+    vbox = many("::GodotPlayerScreenHost as ", "::PlayerScreenHost>::vbox")
+    require(len(vbox) <= 1, "ambiguous vbox", vbox)
     root_loader = many("::GodotPlayerScreenHost", ">::root_loader")
     require(len(root_loader) <= 1, "ambiguous root_loader", root_loader)
     # Older save methods delegate to wrappers that convert both arguments
@@ -67,10 +69,13 @@ def player_sites(path):
     if wrappers:
         require(len(wrappers) == 1, "ambiguous profile open", wrappers)
         wrappers.append(one("::GodotPlayerConfigFile as ", "::PlayerConfigFile>::store_string"))
+    stores = many("::FileAccess>::store_string" + (string if wrappers else "::<&alloc::string::String>"))
+    require(len(stores) <= 1 and (not wrappers or stores), "unexpected profile store", stores)
     return dict(
         ready=one("::GraphwarRootNode as ", "::INode>::ready"),
         load=one(ctrl + "load_items::<", host),
-        vbox=one("::GodotPlayerScreenHost as ", "::PlayerScreenHost>::vbox"),
+        vbox=vbox[0] if vbox else None,
+        lookup=one("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>") if not vbox else None,
         refresh=one(ctrl + "update_buttons_background::<", host),
         box=one(ctrl + "update_buttons_background_in_vbox::<", host),
         icons=icons,
@@ -89,7 +94,13 @@ def player_sites(path):
         setter=[one(config + f"set_{part}::<", ", &str>") for part in PARTS],
         save=saves, wrappers=wrappers, open_mode=2 if wrappers else 3,
         open=one("::FileAccess>::open" + (string if wrappers else "::<&str>")),
-        store=one("::FileAccess>::store_string" + (string if wrappers else "::<&alloc::string::String>")),
+        store=stores[0] if stores else None,
+        finish=None if stores else dict(
+            write=one("::GodotPlayerConfigFile as ", "::PlayerConfigFile>::finish_write"),
+            close=one("::GodotPlayerConfigFile>::close_file"),
+            named=one("::FileAccess>::store_string::<&str>"),
+            validate=one("::FileAccess>::__validated_obj"),
+            ptrcall=many("::GString>,), bool>>::out_class_ptrcall::", "::{closure#0}, bool>")),
         close=one("::FileAccess>::close"),
         process=one("::PlayerShowcase as ", "::IControl>::process"),
         redraw=one("::CanvasItem>::queue_redraw"),
@@ -97,39 +108,52 @@ def player_sites(path):
     )
 
 
-def load_arguments(before, after):
+def load_arguments(before, after, *, inlined=False):
     """Identify weak_self and the host across the first vbox lookup.
 
     The old aggregate result occupied RDI. With a unit result the controller
     and host move from RSI/RDX to RDI/RSI. The loader-only host moves
-    weak_self after vbox and supplies the controller in RDX to vbox.
+    weak_self after vbox. Once vbox is inlined the caller reads both
+    Node words directly and can spill the host over the first lookup.
     """
     origins = {X86_REG_RDI: 0, X86_REG_RSI: 1, X86_REG_RDX: 2}
-    controllers, loaders = [], []
+    controllers, loaders, node, stack = [], [], [], {}
+    preserved = (X86_REG_RBX, X86_REG_RBP, X86_REG_R12, X86_REG_R13, X86_REG_R14, X86_REG_R15)
     for i, ins in enumerate(before + after):
-        if i == len(before):
+        if i == len(before) and not inlined:
             require(origins.get(X86_REG_RDX) == 0 and origins.get(X86_REG_RSI) == 1,
                     "unexpected controller/host at vbox", origins)
-            preserved = (X86_REG_RBX, X86_REG_RBP, X86_REG_R12, X86_REG_R13, X86_REG_R14, X86_REG_R15)
+        if i == len(before) or (inlined and i < len(before) and ins.mnemonic == "call"):
             origins = {reg: value for reg, value in origins.items() if reg in preserved}
+            if i < len(before):
+                continue
         if ins.mnemonic in ("call", "jmp", "ret"):
             require(i >= len(before), "unexpected transfer before vbox", hex(ins.address))
             break
         ops = ins.operands
         copied = None
+        if (inlined and ins.mnemonic == "mov" and ops[0].type == X86_OP_MEM and
+                ops[0].mem.base == X86_REG_RSP and not ops[0].mem.index):
+            stack[ops[0].mem.disp] = origins.get(ops[1].reg) if ops[1].type == X86_OP_REG else None
         if ins.mnemonic == "mov" and ops[0].type == X86_OP_REG and ops[0].size == 8:
             src = ops[1]
             if src.type == X86_OP_REG:
                 copied = origins.get(src.reg)
+            elif inlined and src.type == X86_OP_MEM and not src.mem.index and src.mem.base == X86_REG_RSP:
+                copied = stack.get(src.mem.disp)
             elif src.type == X86_OP_MEM and not src.mem.index and src.mem.base in origins:
                 if src.mem.disp == 8:
                     controllers.append(origins[src.mem.base])
                 elif src.mem.disp == 0:
                     loaders.append(origins[src.mem.base])
+                elif src.mem.disp in (16, 24):
+                    node.append((origins[src.mem.base], src.mem.disp))
         for reg in ins.regs_access()[1]:
             origins.pop(reg, None)
         if copied is not None:
             origins[ops[0].reg] = copied
+    if inlined:
+        require(after and sorted(node) == [(0, 16), (0, 24)], "unexpected inlined Node reads", node)
     if after:
         require((controllers, loaders) == ([0], [1]), "unexpected controller/loader reads", controllers, loaders)
         return controllers[0], loaders[0]
@@ -211,6 +235,19 @@ def sites(path):
         edges[label] = [hex(body[i].address) for i in hits]
         return body[:hits[0]], target(body[hits[0]])
 
+    def method_slot(label, caller, validators):
+        prefix, _ = edge(label + "->validate", caller, validators)
+        bases = {ins.operands[0].reg for ins in prefix if ins.mnemonic == "mov"
+                 and ins.operands[1].type == X86_OP_MEM and ins.operands[1].mem.base == X86_REG_RIP
+                 and rel.get(ins.address + ins.size + ins.operands[1].mem.disp) == at["binding"]}
+        table, = [ins.operands[1].mem.disp for ins in prefix if ins.mnemonic == "lea"
+                  and ins.operands[1].mem.base in bases and not ins.operands[1].mem.index]
+        ins = prefix[-2]
+        require(ins.mnemonic == "mov" and ins.operands[1].type == X86_OP_MEM
+                and ins.operands[1].mem.base == X86_REG_RAX and not ins.operands[1].mem.index
+                and ins.operands[1].mem.disp > 0, "unexpected method slot", label, ins.op_str)
+        return table, ins.operands[1].mem.disp
+
     for a, b, n in (("ready", "load", 1), ("load", "refresh", 1), ("refresh", "box", 2),
                     ("process", "redraw", 1)):
         edge(f"{a}->{b}", at[a], [at[b]], n)
@@ -224,23 +261,13 @@ def sites(path):
         # and slot from the named overload, then match the grid's dispatch.
         setter, = inline["option"]
         at["binding"], = inline["binding"]
-        named, _ = edge("icon->validate", setter, inline["validate"])
-        grid, _ = edge("box->validate", at["box"], inline["validate"])
-        table = [ins.operands[1].mem.disp for ins in named if ins.mnemonic == "lea"
-                 and ins.operands[1].mem.base == X86_REG_RAX]
-        at["table"], = table
-        for body in (named, grid):
-            ins = body[-2]
-            require(ins.mnemonic == "mov" and ins.operands[1].type == X86_OP_MEM
-                    and ins.operands[1].mem.base == X86_REG_RAX and not ins.operands[1].mem.index,
-                    "unknown button method slot", ins.op_str)
-        at["slot"] = named[-2].operands[1].mem.disp
-        require(at["slot"] > 0 and at["slot"] == grid[-2].operands[1].mem.disp,
+        at["table"], at["slot"] = method_slot("icon", setter, inline["validate"])
+        require(method_slot("box", at["box"], inline["validate"]) == (at["table"], at["slot"]),
                 "inline call is not set_button_icon")
         prefix, at["icon"] = edge("box->icon ptrcall", at["box"], inline["ptrcall"])
         edge("icon ptrcall->dispatch", at["icon"], inline["dispatch"])
         call = ops(at["box"])[len(prefix)]
-        require(len(prefix) > len(grid) and call.mnemonic == "call", "unexpected icon dispatch")
+        require(call.address > int(edges["box->validate"][0], 16) and call.mnemonic == "call", "unexpected icon dispatch")
         at["icon_return"] = call.address + call.size
     edge("name->save", at["subject"][0], at["save"])
     for i, part in enumerate(PARTS):
@@ -261,7 +288,26 @@ def sites(path):
                 "unexpected Linux skin call sites", edges)
     else:
         wrappers = at.pop("wrappers")
-        for i, method in enumerate(("open", "store")):
+        finish = at.pop("finish")
+        if finish:
+            # Video builds may inline store_string into finish_write. Use the
+            # named &str overload to distinguish its shared ptrcall from other writes.
+            at["binding"], = inline["binding"]
+            validators = [finish["validate"]]
+            slot = method_slot("store", finish["named"], validators)
+            require(method_slot("finish", finish["write"], validators) == slot, "wrong inline file method")
+            at["store_binding"] = slot
+            _, at["store"] = edge("store->ptrcall", finish["named"], finish["ptrcall"])
+            prefix, _ = edge("finish->ptrcall", finish["write"], [at["store"]])
+            call = ops(finish["write"])[len(prefix)]
+            require(call.mnemonic == "call", "unexpected store dispatch")
+            at["store_return"] = call.address + call.size
+            edge("store ptrcall->dispatch", at["store"], inline["dispatch"])
+            edge("finish->close_file", finish["write"], [finish["close"]])
+            edge("close_file->close", finish["close"], [at["close"]])
+            for j, save in enumerate(at["save"]):
+                edge(f"save[{j}]->finish", save, [finish["write"]])
+        for i, method in enumerate(("open",) if finish else ("open", "store")):
             caller = method
             pc = at[method]
             if wrappers:
@@ -271,11 +317,28 @@ def sites(path):
             for j, save in enumerate(at["save"]):
                 edge(f"save[{j}]->{caller}", save, [pc])
         direct = at["root_loader"] is None
-        before, _ = edge("load->vbox", at["load"], [at["vbox"]], 3)
+        inlined = at["vbox"] is None
+        lookup = at["lookup"] if inlined else at["vbox"]
+        before, _ = edge("load->vbox", at["load"], [lookup], 3)
         after = ops(at["load"])[len(before)+1:] if direct else []
-        at["load_ctrl"], at["load_host"] = load_arguments(before, after)
-        edge("refresh->vbox", at["refresh"], [at["vbox"]], 2)
-        edge("vbox->node", at["vbox"], at["node"])
+        at["load_ctrl"], at["load_host"] = load_arguments(before, after, inlined=inlined)
+        edge("refresh->vbox", at["refresh"], [lookup], 2)
+        if inlined:
+            # Pair each Node check and typed lookup by the return addresses
+            # in these two functions, excluding recursive grid traversal.
+            require(direct, "unexpected inline vbox on legacy host")
+            at["grid"] = []
+            names = ("SkinsVbox", "FacesVbox", "HatsVbox")
+            for phase, labels in (("load", names), ("refresh", names[1:])):
+                body = ops(at[phase])
+                edge(phase + "->node", at[phase], at["node"], len(labels))
+                calls = [ins for ins in body if target(ins) in (*at["node"], lookup)]
+                for name, check, call in zip(labels, calls[::2], calls[1::2], strict=True):
+                    require(check.mnemonic == call.mnemonic == "call" and target(check) in at["node"]
+                            and target(call) == lookup, "wrong Node/lookup pair", phase, name)
+                    at["grid"].append([check.address + check.size, call.address + call.size, name])
+        else:
+            edge("vbox->node", at["vbox"], at["node"])
         for part, pc in zip(PARTS, at["pressed"], strict=True):
             checks = [hex(ins.address) for ins in ops(pc) if target(ins) in at["node"]]
             require(len(checks) == int(not at["selection"]), "unexpected direct Node checks", part, checks)
@@ -433,9 +496,13 @@ hook(at.load, {
         need(ctrl.add(8).readPointer().add(24).equals(ctrl), "controller weak self");
         config = ctrl.readPointer().add(24);
         loader = original ? a[1] : hostLoader(a[at.load_host]);
+        if (at.grid) gridIndex = 0;
         begin("load", tid);
     },
-    onLeave() { end(); }
+    onLeave() {
+        if (at.grid) need(gridIndex === null, "missing initial grid refresh");
+        end();
+    }
 });
 at.subject.forEach((pc,i) => hook(pc, {
     onEnter(a) {
@@ -471,12 +538,31 @@ hook(at.open, {
     }
 });
 for (const k of ["store","close","box","root"]) hook(at[k], function() {
-    if (this.threadId === tid) state(k);
+    if (this.threadId !== tid) return;
+    if (k === "store" && at.store_return) {
+        if (!this.context.rsp.readPointer().equals(base.add(at.store_return))) return;
+        const [table, slot] = at.store_binding;
+        const expected = base.add(at.binding).add(table).readPointer().add(slot).readPointer();
+        need(!expected.isNull() && this.context.rsi.add(8).readPointer().readPointer().equals(expected),
+             "wrong inline file method");
+    }
+    state(k);
 });
 // A loader-only host passes the controller itself to vbox. Check that each
 // such lookup uses its own Node, separately from the callback event list.
-let gridChecks = null;
-if (!original && at.root_loader === null) hook(at.vbox, {
+let gridChecks = null, gridIndex = null;
+if (at.grid) hook(at.lookup, function() {
+    const pc = this.context.rsp.readPointer();
+    if (!at.grid.some(row => pc.equals(base.add(row[1])))) return;
+    const c = this.context, row = at.grid[gridIndex];
+    need(active && this.threadId === tid && row && pc.equals(base.add(row[1])) &&
+         gridChecks === 1 && c.rsi.equals(ctrl.add(16).readPointer()) &&
+         c.rdx.equals(ctrl.add(24).readPointer()) && c.r8.toInt32() === row[2].length &&
+         c.rcx.readUtf8String(row[2].length) === row[2], "inline vbox lookup");
+    gridChecks = null;
+    ++gridIndex;
+});
+if (!original && !at.grid && at.root_loader === null) hook(at.vbox, {
     onEnter(a) {
         need(active && (active.k === "load" || ui) && this.threadId === tid &&
              gridChecks === null && a[2].equals(ctrl), "vbox receiver");
@@ -490,7 +576,12 @@ if (!original && at.root_loader === null) hook(at.vbox, {
 // Compare checks on the controller's own Node only, excluding grid traversal.
 for (const pc of at.node) hook(pc, function() {
     if (active && this.threadId === tid && this.context.rdi.equals(ctrl.add(16))) {
-        if (gridChecks !== null) ++gridChecks;
+        if (at.grid && gridIndex !== null) {
+            const c = this.context, row = at.grid[gridIndex];
+            need(row && c.rsp.readPointer().equals(base.add(row[0])) && gridChecks === null &&
+                 c.rdx.toInt32() === 5 && c.rsi.readUtf8String(5) === "clone", "inline vbox receiver");
+            gridChecks = 1;
+        } else if (gridChecks !== null) ++gridChecks;
         else if (!ui && active.k !== "load") state("node");
     }
 });
@@ -498,12 +589,21 @@ hook(at.refresh, {
     onEnter(a) {
         if (!original && at.root_loader === null) need(a[0].equals(ctrl), "refresh receiver");
         need((original ? a[3] : hostLoader(a[at.refresh_host])).equals(loader), "different loader on refresh");
+        if (at.grid) {
+            need(gridChecks === null && gridIndex === (active.k === "load" ? 3 : null), "load grid order");
+            gridIndex = 3;
+        }
         textures = 0;
         ui = true;
         state("refresh");
     },
     onLeave() {
         if (!original) need(textures === 1, "missing skin lookup");
+        if (at.grid) {
+            const boxes = active.events.filter(row => row[0] === "box").length;
+            need(gridChecks === null && gridIndex === 3 + boxes, "refresh grid order");
+            gridIndex = null;
+        }
         state("refresh-end");
         ui = false;
     }

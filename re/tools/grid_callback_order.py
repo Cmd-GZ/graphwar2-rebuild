@@ -201,9 +201,10 @@ class LiveLoader(Loader):
     def __init__(self, path, fixture):
         super().__init__(path, "unit", "shared")
         self.guard = self.alloc(32)
-        self.insert_pc = self.pick("::PlayerScreenHost>::insert")
+        self.typed_events = []
         self.audit = Audit(self, fixture)
-        self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Button>"), self.as_button)
+        if not self.typed:
+            self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Button>"), self.as_button)
         for pc, name in self.symbols:
             if name.endswith("::Button>>::check_rtti"):
                 self.hook(pc, lambda u: 0)
@@ -213,6 +214,14 @@ class LiveLoader(Loader):
         stub = self.alloc(16)
         self.wq(self.pick("::BindingStorage>::storage::BINDING") + 0x11e0, stub)
         self.hook(stub, lambda u: None)
+
+    def setter_events(self):
+        return ["borrow"] * 4
+
+    def clone_box(self, u):
+        # The weak callback and its release precede the VBox clone.
+        eq(self.audit.events[-1][0], "release2")
+        super().clone_box(u)
 
     def as_button(self, u):
         button = self.foreground if self.group else self.entry
