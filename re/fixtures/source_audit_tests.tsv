@@ -90,7 +90,7 @@ F088	lan_ai_triple_sample.jsonl	capture	G-binary	frida 真机样本（LAN+AI 三
 F089	levelgen_draws.txt	expect	G-binary	文件头『真实抓包：某次运行的随机流前 120 个 64 位值』；src/graphwar_level_generator.rs:367 读它	1
 F090	levelgen_obstacles.txt	expect	G-binary	同一抓包批次的障碍生成结果（docs/11 §275/332）；src/graphwar_level_generator.rs:376 读它	1
 F091	module_audit.tsv	truth	G-binary	模块审计（输入=ELF 符号/xref）	1
-F092	module_funcs.tsv	expect	G-binary	tools/module_map.py：capstone rip-relative xref + .eh_frame 边界 + src/*.rs 串 ⇒ 函数→文件归堆	1
+F092	module_funcs.tsv	expect	G-binary	tools/module_map.py 以 Ghidra .text 起点分组，按 RIP 相对引用保留同一起点的多个文件名	1
 F093	module_map.tsv	expect	G-binary	tools/module_map.py 输出（同上）	1
 F094	module_map_audit.tsv	truth	G-binary	docs/02 §17 台账审计（真值=coverage-matrix + 归档路径实测）	1
 F095	module_map_propagated.tsv	truth	G-binary	模块归属传播（输入=ELF xref）	1

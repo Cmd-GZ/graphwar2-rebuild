@@ -15,6 +15,10 @@
 - **函数边界基准**：以 Ghidra 识别的 **13,503** 个函数为准，其中 **13,263** 个位于 `.text`。早期基于 `.eh_frame` 导出的 13,430 条记录因 `0x3b` datarel 编码解析错误，与真实指令边界严重错位，已完全废弃。
 - **Location 归属覆盖面**：通过对 `.data.rel.ro` 中 `R_X86_64_RELATIVE` 重定位的 `panic::Location` 结构体做 `(ptr, len, line, col)` 自校验，全库共识别 **2,042** 个锚点，可归属 **527 / 13,263（4.0%）** 个 `.text` 函数。采样器 `0x3c2530` 不含项目行号引用。求值器 `0x4eb9d0` 的引用在 `0x4ebbce`，归入 Ghidra 尾段 `0x4ebb68`，完整 FDE 内确有错误分支。见 [149 §1.4](149-coverage-matrix.md#14-自校验与分段边界)。
 
+〔观测〕[文件名引用表](../fixtures/module_map.tsv)按 Ghidra 起点保留跨文件重叠。Linux 2.0.60 中，2,562 次指令引用指向 2,042 个合格的 Location 首址，另有 6 次直接引用带行号的源码字面量。69 个文件名共 643 组文件与起点的对应关系，去重得到 527 个起点。其中 [graphwar_ 清单](../fixtures/module_funcs.tsv)含 56 个文件、544 组关系、441 个不同起点。按 `.reference/venv/bin/python re/tools/module_map.py --check` 复算。`max_line` 只统计字面量的 `:行号` 后缀。
+
+〔观测〕旧脚本没有找到精确引用时，改查从源码字面量首址起的半开区间 `[addr, addr + 24)`。22 处命中涉及 18 个文件名、29 条 `lea`，目标全在文件名末尾的 NUL 之后。例如 `0x8d0a4e` 取 `0x1a77f0` 的 `print_error_with_message`，与 `0x1a77dc` 的 `src/borrow_state.rs` 相差 20 字节。已移除该回退。上面的模块分母和 Location 归属不受影响。
+
 ## 2. 按功能域划分的模块总览
 
 | 功能域 | 代表模块 | 核心已知入口（ELF vaddr） |

@@ -240,9 +240,11 @@
 
 〔观测〕以下列出根节点的七条主要路径，包含有项目行号与无项目行号两类入口。构造 `0x3a22f0`（`0xb20`，无 panic 锚）/ `_ready` `0x3a2e10`（`0x26d0`）/ 状态机 `0x3a5760`（`0x4f40`，20 288 B / 339 比较 / 64 直接调用，`INode::process`，含内联分支）/ 独占切屏与广告闸门 `show_screen 0x3af850`（`0x2b0`）/ 战役进度保存条件 `check_save_level 0x3afcf0`（`0x1a0`）/ 命令总线 `process_button_pressed 0x3b0830`（`0x4690`，38 个固定键和一处子串匹配，F1）/ 叠加弹窗 **`show_pop_up 0x3af700`**（仅将目标弹窗设可见，不隐藏底层屏）。Linux 中 `0x3a5ea8`/`0x3a6038`/`0x3a60dc` 均非函数入口。Android 中 `0x3a5ea8` 是 `show_screen`，后两处是其中的延后调用点。Linux 广告控制链为命令总线/状态机 → `0x3af850` → `call_deferred("create_ad_view"|"destroy_ad_view")`。（观测；`0x3a5760` 完整源码形状仍为部分观测）
 
-### 15.1 模块函数清单（`fixtures/module_funcs.tsv`，23 条 vaddr）
+### 15.1 引用根节点源码的 24 个起点
 
-`0x3a2e10 0x3a54e0 0x3a55e0 0x3a5620 0x3a5660 0x3a5760 0x3aa6a0 0x3aa820 0x3afb00 0x3afcf0 0x3afe90 0x3b00d0 0x3b0830 0x3b4ec0 0x3b56c0 0x3b5910 0x3b5ac0 0x3b5ce0 0x3b6e00 0x3b6ed0 0x3b7020 0x426430 0x433c00 0x4f90b0`（观测，`python3 re/tools/module_map.py` 可复算）。
+`0x3a2e10 0x3a54e0 0x3a55e0 0x3a5620 0x3a5660 0x3a5760 0x3aa6a0 0x3aa820 0x3afb00 0x3afcf0 0x3afe90 0x3b00d0 0x3b0830 0x3b4ec0 0x3b56c0 0x3b5910 0x3b5ac0 0x3b5ce0 0x3b6e00 0x3b6ed0 0x3b7020 0x426430 0x433c00 0x4f90b0`
+
+〔观测〕[模块清单](../fixtures/module_funcs.tsv)按引用保留重叠，运行 `.reference/venv/bin/python re/tools/module_map.py --check` 可复算。`0x4f90b0` 引用了 `graphwar_root_node.rs` 第 630 行和 `graphwar_lan_vbox.rs` 的 15 个不同行。按不同源码行投票后，此起点归入后者，根节点的单归属记录为 23 条。
 
 ### 15.2 屏名字面量与屏表中的键
 

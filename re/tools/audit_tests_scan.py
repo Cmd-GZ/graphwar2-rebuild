@@ -96,7 +96,7 @@ fx("protocol_death.jsonl", "expect", "G-binary", "真实抓包（死亡链）；
 fx("name_to_addr.tsv", "expect", "G-binary",
    "tools/name_bridge.py：arm64 .symtab 名 + x86 panic::Location(.data.rel.ro+.rela.dyn) 配出的唯一锚；52 处引用")
 fx("module_funcs.tsv", "expect", "G-binary",
-   "tools/module_map.py：capstone rip-relative xref + .eh_frame 边界 + src/*.rs 串 ⇒ 函数→文件归堆")
+   "tools/module_map.py 以 Ghidra .text 起点分组，按 RIP 相对引用保留同一起点的多个文件名")
 fx("module_map.tsv", "expect", "G-binary", "tools/module_map.py 输出（同上）")
 fx("sym_match.tsv", "expect", "G-binary",
    "tools/sym_match.py build：arm64 .symtab 名 × 两份 .so 的字节特征对到 x86（--verify 用 326 条唯一锚交叉）")

@@ -1507,16 +1507,16 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
     A("## 7. 与既有文档的口径差异（别以为是矛盾）\n")
     A("| 旧口径 | 出处 | 本表怎么处理 |")
     A("|---|---|---|")
-    A("| 「544 个函数归属 / 56 个模块」 | `docs/02` §8 | 那张表把引用两个模块的函数在两个模块下**各算一次**。"
+    A("| 「544 组文件与起点 / 56 个文件」 | `docs/02` §1 | 那张表把引用两个模块的函数在两个模块下**各算一次**。"
       "本表压平后不重复计数，并把跨模块数单独列为 `contested` |")
-    A("| 「885/13263，观测 441 + 推断 444」 | `docs/02` §10 | 那是**调用图扩散**，属推断层。本表只收硬证据，"
+    A("| 「885/13263，观测 441 + 推断 444」 | `fixtures/module_map_propagated.tsv` | 那是**调用图扩散**，属推断层。本表只收硬证据，"
       "不把扩散数写进总账 |")
     A("| 「57 个模块」 | 各处 | 旧读数 `57` 已作废（连它自己的两个口径都不对）："
       "按**文件** `src/graphwar_*.rs` 是 **%d** 个；只匹配 `[a-z_]+` 会漏掉"
       "`graphwar_lan_broadcaster_v6.rs` ⇒ **%d**。本表的口径是**模块**："
       "有同名文件的模块 **%d** 个（%d 个文件里有一个不是模块名，见 §17）。计数一律算出来、不写死 |"
       % (_src_graphwar_files(), _src_graphwar_files_alpha(), graphwar_prefixed(), _src_graphwar_files()))
-    A("| 「`fixtures/module_funcs.tsv` 的地址清单」 | `docs/02` §14.2 | 那张表已自我更正为「不能判定函数身份」；"
+    A("| 「`fixtures/module_funcs.tsv` 的地址清单」 | `docs/02` §1 | 引用清单不单独判定函数身份。"
       "本表用 Ghidra 边界 + 冲突压平重算 |")
     A("| 「解析器 `0x4ed670` 在 `graphwar_function_input.rs`」 | `docs/02` §1 | "
       "该函数体内唯一的 Location 锚是 `math_function.rs:75`，按证据归 `math_function.rs`；"
