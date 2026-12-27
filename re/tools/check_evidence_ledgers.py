@@ -1025,6 +1025,8 @@ def validate_three_table_linkage(
         "v2_off_denom_overlap_rows": v2_stats["v2_off_denom_overlap_rows"],
         "v2_src_gaps": v2_stats["v2_src_gaps"],
         "v3_in_denom_rows": v3_stats["v3_in_denom_rows"],
+        "v3_live_rows": v3_stats["v3_live_rows"],
+        "fde_review_rows": v3_stats["fde_review_rows"],
         "v3_off_denom_rows": v3_stats["v3_off_denom_rows"],
     }
 
@@ -1507,6 +1509,8 @@ def validate_ledgers(
         "v2_off_denom_overlap_rows": link_stats["v2_off_denom_overlap_rows"],
         "v2_src_gaps": link_stats["v2_src_gaps"],
         "v3_in_denom_rows": link_stats["v3_in_denom_rows"],
+        "v3_live_rows": link_stats["v3_live_rows"],
+        "fde_review_rows": link_stats["fde_review_rows"],
         "v3_off_denom_rows": link_stats["v3_off_denom_rows"],
         "cph_rows": cph_rows,
     }
@@ -1601,7 +1605,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"audit194={summary['audit194_rows']}, unknown_b={summary['unknown_b_rows']}, "
         f"unknown_c={summary['unknown_c_rows']}, v2_in={summary['v2_in_denom_rows']}, "
         f"v2_off_raw={summary['v2_off_denom_rows']}/uniq={summary['v2_off_denom_unique_rows']}/overlap={summary['v2_off_denom_overlap_rows']}, "
-        f"v2_src_gaps={summary['v2_src_gaps']}, v3_in={summary['v3_in_denom_rows']}, v3_off={summary['v3_off_denom_rows']}), "
+        f"v2_src_gaps={summary['v2_src_gaps']}, v3_in={summary['v3_in_denom_rows']}, "
+        f"v3_live={summary['v3_live_rows']}, fde_review={summary['fde_review_rows']}, v3_off={summary['v3_off_denom_rows']}), "
         f"cross_platform_helpers={summary['cph_rows']}"
     )
     if errors:

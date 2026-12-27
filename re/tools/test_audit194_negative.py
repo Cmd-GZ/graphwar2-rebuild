@@ -466,6 +466,7 @@ class TestAudit194Negative(unittest.TestCase):
         perturbed = []
         hdr = None
         mutated_n = 0
+        v3_n = sites_n = 0
         for line in orig_lines:
             if not line.strip() or line.startswith("#"):
                 perturbed.append(line)
@@ -476,7 +477,9 @@ class TestAudit194Negative(unittest.TestCase):
                 perturbed.append(line)
                 continue
             layer = cells[hdr.index("layer")]
-            if layer.startswith(("L6-unknown-", "L6-v2-", "L6-v3-")):
+            v3_n += layer.startswith("L6-v3-")
+            sites_n += layer.startswith("L6-sites-")
+            if layer.startswith(("L6-unknown-", "L6-v2-", "L6-v3-", "L6-sites-")):
                 mutated_n += 1
                 # Delete half, corrupt half to bogus implemented game rows
                 if mutated_n % 2 == 0:
@@ -489,7 +492,8 @@ class TestAudit194Negative(unittest.TestCase):
                 cells[hdr.index("cls")] = "implemented"
                 cells[hdr.index("module")] = "src/bogus_audit194.rs"
             perturbed.append("\t".join(cells))
-        self.assertEqual(mutated_n, 194 + 379 + 936 + 1666)
+        self.assertEqual((v3_n, sites_n), (1662, 176))
+        self.assertEqual(mutated_n, 194 + 379 + 936 + v3_n + sites_n)
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_gt = Path(tmp) / "global_triage.tsv"

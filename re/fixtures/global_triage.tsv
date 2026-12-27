@@ -39,6 +39,7 @@
 # L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。
 # L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。
 # L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。
+# L6-sites-* 按 FDE 和调用证据复核 176 个起点。其中四个覆盖 v3 旧名，保留原裁决。见 fixtures/fde_review.tsv。
 # L6-review-* 为 M6 的 Godot 余项与 v3 暂留的库入口复核，见 fixtures/entry_review.tsv 与 docs/06-verification.md §237。
 # L6-m6-{b,c,extra} 为 Teamwork 冻结样本复查及关联入口，见 fixtures/teamwork_followup.tsv 与 docs/06-verification.md §234。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
@@ -307,7 +308,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x3b9900	core::ptr::drop_in_place::<graphwarrust::effect_drawer::EffectDrawer>	0x1f0	0x1e3	—	entry	na:other	drop-glue	L6-v3-c2	1	1	0	0	1	1	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x3b9af0	core::ptr::drop_in_place::<graphwarrust::entity_drawer::EntityDrawer>	0x2d0	0x268	—	entry	na:other	drop-glue	L6-audit194-g6	1	1	0	0	2	1	观测 #012 3 fn: 0x3a1db0,0x4218e0,0x427b30; vtable/GOT data slot 0x951188；见 fixtures/audit194_g6_libs.tsv 与 tools/audit194_g6_libs.py
 0x3b9dc0	core::ptr::drop_in_place::<graphwarrust::graphwar_plane::GraphwarPlane>	0x1a0	0x10a	—	entry	na:other	drop-glue	L6-audit194-g6	1	1	0	0	6	1	观测 #013 3 fn: 0x3a1f70,0x429650,0x42d6b0; vtable/GOT data slot 0x9511c8；见 fixtures/audit194_g6_libs.tsv 与 tools/audit194_g6_libs.py
-0x3b9f60		0x240	0x1c8	—	—	na:gdext-glue	prop:gdext	L4-prop	10	1	0	0	11	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x3b9f60	core::ptr::drop_in_place::<godot_core::registry::method::ClassMethodInfo>	0x240	0x1c8	—	entry	na:gdext-glue	godot-core	L6-sites-godot	10	1	0	0	11	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x3ba1a0	core::ptr::drop_in_place<graphwarrust::graphwar_button::GraphwarButton>	0x130	0x121	—	entry	na:other	drop-glue	L6-v3-c134	1	1	0	0	1	1	观测 C4；见 fixtures/v3_task_c134_splits_sort_gu.tsv 与 tools/v3_task_c134_splits_sort_gu.py
 0x3ba2d0	core::ptr::drop_in_place::<graphwarrust::obstacle_drawer::ObstacleDrawer>	0x110	0x107	—	entry	na:other	drop-glue	L6-v3-e-gdext	2	1	0	0	2	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x3ba3e0	core::ptr::drop_in_place::<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>	0xe0	0xdc	—	entry	na:other	drop-glue	L6-m6-b	1	1	0	0	1	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
@@ -349,7 +350,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x3c0a30	<clap_builder::builder::arg::Arg>::value_names::<clap_builder::builder::str::Str, [clap_builder::builder::str::Str; 1: usize]>	0xd0	0xc3	—	entry	na:other	third-party	L6-startup	5	1	0	0	5	0	观测 augment_args 五处传单元素名称数组，写 Arg+0x158。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3c0b00	<clap_builder::builder::arg::Arg>::value_parser::<clap_builder::builder::value_parser::ValueParser>	0xe0	0xd6	—	entry	na:other	third-party	L6-startup	2	1	0	0	2	0	观测 两处地址字段，写 Arg+0x50。Mac 具名 ValueParser。复核 tools/argument_helpers.py。见 tools/startup_sites.py
 0x3c0be0	<clap_builder::builder::arg::Arg>::value_parser::<clap_builder::builder::value_parser::RangedI64ValueParser<u16>>	0x120	0x113	—	entry	na:other	third-party	L6-startup	3	1	0	0	3	0	观测 三处端口字段，装箱 0..=65535 的解析器。Mac 具名 RangedI64ValueParser<u16>。复核 tools/argument_helpers.py。见 tools/startup_sites.py
-0x3c0d00		0x400	0x3f5	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x3c0d00	clap_builder::builder::command::Command::try_get_matches_from::<alloc::vec::Vec<alloc::string::String>, alloc::string::String>	0x400	0x3f5	—	entry	na:other	third-party	L6-sites-clap	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
 0x3c1100	clap_builder::builder::command::Command::new	0x1c0	0x1c0	—	entry	na:other	third-party	L6-startup	2	1	0	0	2	0	观测 0x3aab43、0x3aabfa 构造 Graphwar II，Android 0x3a1884、0x3a192c。见 tools/startup_sites.py
 0x3c12c0	clap_builder::builder::arg_group::ArgGroup::args::<[clap_builder::util::id::Id; 5]>	0x510	0x50f	—	entry	na:other	dep:clap	L6-v3-e-clap	1	1	0	0	1	0	观测 clap_builder；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
 0x3c17d0	graphwar_team_manager.rs::GraphwarTeamManager::add_to_team	0x1b0	0x1a4	src/graphwar_team_manager.rs	hard	implemented	F1	L1-location	35	19	0	0	35	0	Location src/… 硬归属；T38 台账 F1（已实现）
@@ -392,9 +393,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x3c9950	core::ptr::drop_in_place<graphwarrust::graphwar_event::GraphwarEvent>	0xe0	0xd4	—	entry	na:other	drop-glue	L6-unknown-b-std	61	28	0	0	61	0	观测 28 unique FDEs (61 direct calls, incl. 0x3b7920, 0x520620)；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
 0x3c9a30	core::ptr::drop_in_place<regex_automata::meta::wrappers::ReverseHybridCache>	0x50	0x4f	—	entry	na:other	drop-glue	L6-unknown-b-std	1	1	0	0	1	0	观测 0x3ca020 (drop_in_place<regex_automata::meta::regex::Cache>)；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
 0x3c9a80	core::ptr::drop_in_place::<regex_automata::meta::wrappers::PikeVMCache>	0x290	0xe2	—	entry	na:other	third-party	L6-audit194-g6	2	1	0	0	7	0	观测 #033 1 fn: 0x3ca020；见 fixtures/audit194_g6_libs.tsv 与 tools/audit194_g6_libs.py
-0x3c9d10		0xd0	0xc1	—	—	na:gdext-glue	prop:gdext	L4-prop	14	7	0	0	14	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x3c9d10	core::ptr::drop_in_place::<godot_core::registry::method::MethodParamOrReturnInfo>	0xd0	0xc1	—	entry	na:gdext-glue	godot-core	L6-sites-godot	14	7	0	0	14	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x3c9de0		0x40	0x37	—	—	na:gdext-glue	str-godot	L3-str	3	3	0	0	3	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
-0x3c9e20	core::ptr::drop_in_place::<clap_builder::builder::arg::Arg>	0x200	0x1b0	—	entry	na:std-mono	drop-glue	L6-v3-e-clap	5	2	0	0	6	0	观测 std_drop_glue；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
+0x3c9e20	core::ptr::drop_in_place<clap_builder::parser::matches::matched_arg::MatchedArg>	0x200	0x1b0	—	entry	na:other	drop-glue	L6-sites-clap	5	2	0	0	6	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
 0x3ca020	core::ptr::drop_in_place<regex_automata::meta::regex::Cache>	0x2b0	0x1d9	—	entry	na:other	drop-glue	L6-unknown-b-std	8	2	0	0	9	0	观测 0x3c7cb0 (regex-automata pool.rs);0x3cc7c0；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
 0x3ca2d0	core::ptr::drop_in_place::<T>	0x260	0x100	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	6	3	0	0	11	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x3ca530	core::ptr::drop_in_place::<http::header::map::Bucket<http::header::value::HeaderValue>>	0x2a0	0x66	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	6	0	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
@@ -586,8 +587,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x3edb00		0x1e0	0x1e0	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/variant/mod.rs
 0x3edce0		0x1d0	0x1c8	—	—	na:gdext-glue	loc-gdext	L1-location	4	2	0	0	4	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/variant/mod.rs
 0x3edeb0	<godot_core::builtin::variant::Variant>::from::<godot_core::builtin::strings::gstring::GString>	0x80	0x7a	—	entry	na:gdext-glue	godot-core	L6-v2-d12	6	1	0	0	6	0	观测 D1 0x3a5760 (GraphwarRootNode::process, 6 sites)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
-0x3edf30	clap_builder::util::any_value::AnyValue::downcast::<T>	0x100	0xf8	—	entry	na:other	clap-anstream	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_CLAP_ANYVALUE_DOWNCAST；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x3ee030	clap_builder::util::any_value::AnyValue::downcast::<T>	0x160	0x156	—	entry	na:other	clap-anstream	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_CLAP_ANYVALUE_DOWNCAST；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x3edf30	clap_builder::util::any_value::AnyValue::downcast_into::<u16>	0x100	0xf8	—	entry	na:other	clap-anstream	L6-sites-clap	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
+0x3ee030	clap_builder::util::any_value::AnyValue::downcast_into::<alloc::string::String>	0x160	0x156	—	entry	na:other	clap-anstream	L6-sites-clap	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
 0x3ee190	obstacle_drawer.rs::ObstacleDrawer::update	0x1460	0x1452	src/obstacle_drawer.rs	hard	implemented	F1	L1-location	2	1	0	0	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x3ef5f0	graphwar_lobby_control.rs::GraphwarLobbyControl::show_local_button	0x1d0	0x1c8	src/graphwar_lobby_control.rs	entry	implemented	entry:no-loc	L6-entry	1	1	0	0	1	0	观测 FDE 0x3ef5f0..0x3ef7b8，Android 0x4237e0 GraphwarLobbyControl::show_local_button，计于 0x3ef5f0，执行见 tools/lobby_control_oracle.py
 0x3ef7c0	graphwar_lobby_control.rs::GraphwarLobbyControl::show_global_button	0x1d0	0x1c8	src/graphwar_lobby_control.rs	entry	implemented	entry:no-loc	L6-entry	0	0	0	0	0	0	观测 FDE 0x3ef7c0..0x3ef988，Android 0x423ae0 GraphwarLobbyControl::show_global_button，计于 0x3ef7c0，执行见 tools/lobby_control_oracle.py
@@ -882,25 +883,25 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x4183b0	graphwar_campaign_control.rs::GraphwarCampaignControl::save_current_level	0x470	0x466	src/graphwar_campaign_control.rs	entry	implemented	entry:no-loc	L6-entry	1	1	0	0	1	0	观测 FDE 0x4183b0..0x418816，Android 0x393128 GraphwarCampaignControl::save_current_level，计于 0x4183b0，执行见 tools/campaign_control_oracle.py
 0x418820	graphwar_campaign_control.rs::GraphwarCampaignControl::show_hide_campaign_levels	0x2e0	0x2dd	src/graphwar_campaign_control.rs	hard	implemented	F1	L1-location	2	2	0	0	2	0	Location src/… 硬归属；T38 台账 F1（已实现）
 0x418b00	<&godot_core::builtin::GString as core::fmt::Debug>::fmt	0x10	0x9	—	entry	na:gdext-glue	godot-core	L6-v2-e2	0	0	0	0	0	0	观测 E2 uniq；见 fixtures/v2_task_e2_short.tsv 与 tools/v2_task_e2_short.py
-0x418b10		0x70	0x66	—	—	na:gdext-glue	prop:gdext	L4-prop	7	5	0	0	7	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x418b10	<godot_core::obj::raw_gd::RawGd<T> as core::ops::drop::Drop>::drop	0x70	0x66	—	entry	na:gdext-glue	godot-core	L6-sites-godot	7	5	0	0	7	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x418b80		0x70	0x6c	—	—	na:gdext-glue	prop:gdext	L4-prop	12	12	0	0	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x418bf0	core::ptr::drop_in_place<core::option::Option<graphwarrust::graphwar_video_writer::GraphwarVideoWriter>>	0xc0	0xc0	—	entry	na:other	drop-glue	L6-media	2	1	0	0	2	0	观测 0x419fa0 的 +0xc8 析构，Some 依次释放编码器和两个字节缓冲，见 tools/media_drop_sites.py
 0x418cb0	Godot RefCounted drop [argument pair]	0x60	0x5f	—	entry	na:gdext-glue	godot-core	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x418d10		0x70	0x66	—	—	na:gdext-glue	prop:gdext	L4-prop	17	17	0	0	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x418d80		0x6b0	0x65	—	—	na:gdext-glue	prop:gdext	L4-prop	3	1	0	0	28	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x419430		0xc0	0x5c	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x419430	core::ptr::drop_in_place::<alloc::vec::Vec<alloc::boxed::Box<dyn for<'a> core::ops::function::FnMut<(&'a str,), Output = ()>>>>	0xc0	0x5c	—	entry	na:std-mono	drop-glue	L6-sites-godot	1	1	0	0	3	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x4194f0		0x70	0x6c	—	—	na:gdext-glue	prop:gdext	L4-prop	4	4	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x419560	Godot RefCounted drop [fields +8/+16]	0x100	0x72	—	entry	na:gdext-glue	godot-core	L6-m6-b	3	3	0	0	39	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x419660	core::ptr::drop_in_place::<graphwarrust::effect_drawer::EffectDrawer>	0x1f0	0x1e3	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x419850	core::ptr::drop_in_place::<graphwarrust::entity_drawer::EntityDrawer>	0x270	0x268	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
-0x419ac0		0x110	0x10a	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x419bd0		0x130	0x121	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
-0x419d00		0x110	0x107	—	—	na:gdext-glue	prop:gdext	L4-prop	2	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x419ac0	core::ptr::drop_in_place::<graphwarrust::graphwar_plane::GraphwarPlane>	0x110	0x10a	—	entry	na:other	drop-glue	L6-sites-godot	3	3	0	0	3	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
+0x419bd0	core::ptr::drop_in_place::<graphwarrust::graphwar_button::GraphwarButton>	0x130	0x121	—	entry	na:other	drop-glue	L6-sites-godot	3	3	0	0	3	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
+0x419d00	core::ptr::drop_in_place::<graphwarrust::obstacle_drawer::ObstacleDrawer>	0x110	0x107	—	entry	na:other	drop-glue	L6-sites-godot	2	1	0	0	2	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x419e10	core::ptr::drop_in_place::<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>	0xe0	0xdc	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x419ef0	two tagged Godot String field drops	0xb0	0xa8	—	entry	na:gdext-glue	godot-core	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x419fa0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x630	0x568	—	entry	na:other	drop-glue	L6-media	3	3	0	0	4	0	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x41a25b 调用 0x418bf0，见 tools/media_drop_sites.py
 0x41a5d0	core::ptr::drop_in_place::<graphwarrust::graphwar_setup_control::GraphwarSetupControl>	0x2f0	0x2e7	—	entry	na:other	drop-glue	L6-m6-b	3	3	0	0	3	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
-0x41a8c0		0x110	0x101	—	—	na:gdext-glue	prop:gdext	L4-prop	3	3	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x41a8c0	core::ptr::drop_in_place::<graphwarrust::graphwar_function_input::GraphwarFunctionInput>	0x110	0x101	—	entry	na:other	drop-glue	L6-sites-godot	3	3	0	0	3	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x41a9d0	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	1	0	0	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x41ab40	—	0x170	0x164	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	1	0	0	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
 0x41acb0	core::slice::sort::shared::smallsort::sort4_stable	0x1b0	0x1a5	—	entry	na:std-mono	spec-sort	L6-contact	2	1	0	0	2	0	观测 GraphwarShotCalculator::remove_duplicate_hits 排序。26 组输入在 Linux 和 Mac 各切片分别访问 80 次。名称据 Mac 符号和调用路径指认，见 fixtures/contact_sites.tsv
@@ -1093,8 +1094,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x436e60	<clap_builder::error::Error>::print	0x120	0x114	—	entry	na:other	third-party	L6-v2-d12	1	1	0	0	1	0	观测 D1 0x3b5290 (GraphwarRootNode::print_help_and_exit_if_requested)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
 0x436f80	<clap_builder::error::Error>::format	0xe0	0xd7	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	1	0	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x437060		0x210	0x202	—	—	na:other	third-party	L1-location	4	3	0	0	4	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/builder/ext.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
-0x437270		0x540	0x534	—	—	na:std-mono	std:	L1-location	2	1	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x4377b0		0x530	0x524	—	—	na:std-mono	std:	L1-location	3	1	0	0	3	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x437270	clap_builder::parser::matches::arg_matches::ArgMatches::try_remove_one::<alloc::string::String>	0x540	0x534	—	entry	na:other	third-party	L6-sites-clap	2	1	0	0	2	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
+0x4377b0	clap_builder::parser::matches::arg_matches::ArgMatches::try_remove_one::<u16>	0x530	0x524	—	entry	na:other	third-party	L6-sites-clap	3	1	0	0	3	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
 0x437ce0	server_broker_request_connection.rs::ServerBrokerRequestConnectionClient::new	0x540	0x539	src/graphwar_server_broker_handler.rs	hard	implemented	F1	L1-location	0	0	1	1	0	1	Location src/… 硬归属；T38 台账 F1（已实现）
 0x438220	std::sys::backtrace::__rust_begin_short_backtrace::<<graphwarrust::graphwar_crash_reporter::GraphwarCrashReporter>::send_pending_report::{closure#0}, ()>	0x530	0x523	src/graphwar_crash_reporter.rs	closure	implemented	closure:recovered	L6-v2-task-b	0	0	1	1	0	1	观测 B4 (gap-flagged) sole GOT 0x9bb918 <- 0x43ae20 (vt 0x955990 sz=0x78) <- spawn 0x439850 <- 0x4c5fa0 <- 0x3a2e10 (GraphwarRootNode::ready)；见 fixtures/v2_task_b_review.tsv 与 tools/v2_task_b_review.py
 0x438750	std::thread::local::LocalKey::<T>::try_with_wrapper	0x30	0x22	—	entry	na:std-mono	std-tls	L6-v3-e-ruststd	0	0	5	5	0	1	观测 R_STD_LOCAL_KEY；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
@@ -1143,7 +1144,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x43c500	core::ptr::drop_in_place::<clap_builder::error::ErrorInner>	0x240	0x199	—	entry	na:other	third-party	L6-v3-c2	4	4	0	0	9	0	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x43c740	core::ptr::drop_in_place::<std::thread::spawnhook::ChildSpawnHooks>	0xc0	0xbb	—	entry	na:std-mono	spec-drop	L6-v3-c2	12	10	0	0	12	0	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x43c800	core::ptr::drop_in_place::<graphwarrust::graphwar_event::GraphwarEvent>	0x1c0	0xd5	—	entry	na:other	drop-glue	L6-v2-d12	2	1	0	0	7	0	观测 D1 0x437ce0 (GraphwarServerBrokerHandler worker, 2 sites)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
-0x43c9c0		0x2d0	0x1b0	—	—	na:gdext-glue	str-godot	L3-str	4	2	0	0	6	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
+0x43c9c0	core::ptr::drop_in_place<clap_builder::parser::matches::matched_arg::MatchedArg>	0x2d0	0x1b0	—	entry	na:other	drop-glue	L6-sites-clap	4	2	0	0	6	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
 0x43cc90		0xf0	0xc7	—	—	na:gdext-glue	prop:gdext	L4-prop	1	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
 0x43cd80	core::ptr::drop_in_place::<std::io::cursor::Cursor<alloc::vec::Vec<u8>>>	0x3a0	0x18	—	entry	na:std-mono	spec-drop	L6-v3-c2	0	0	0	0	7	1	观测 <0x520000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x43d120	core::ptr::drop_in_place<core::result::Result<std::net::tcp::TcpStream, std::io::error::Error>>	0x20	0x17	—	entry	na:other	drop-glue	L6-audit194-g4	2	2	0	0	2	0	观测 #062 0x437ce0;0x438880；见 fixtures/audit194_g4_dropmutex.tsv 与 tools/audit194_g4_dropmutex.py
@@ -2203,9 +2204,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x4da8c0	byte buffer drop [capacity niche, by-value]	0x30	0x22	—	entry	na:other	drop-glue	L6-m6-b	27	27	0	0	27	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x4da8f0	core::ptr::drop_in_place::<graphwarrust::effect_drawer::EffectDrawer>	0x4d3	0x1e3	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	7	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x4dadc3	mid-insn(0x4dad50..0x4dae5a, +1@0x4dadc2)	0x9d	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x4dad50..0x4dae5a (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x4dae60		0x1d0	0x1c8	—	—	na:gdext-glue	prop:gdext	L4-prop	12	3	0	0	12	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4dae60	core::ptr::drop_in_place::<godot_core::registry::method::ClassMethodInfo>	0x1d0	0x1c8	—	entry	na:gdext-glue	godot-core	L6-sites-godot	12	3	0	0	12	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x4db030	core::ptr::drop_in_place::<graphwarrust::function_drawer::FunctionDrawer>	0x70	0x6e	—	entry	na:other	drop-glue	L6-v2-d12	4	2	0	0	4	0	观测 D2 0x4b7380 (GraphwarPlane::init, 3 sites), 0x4dad50 (GraphwarPlane::drop_glue)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
-0x4db0a0		0x130	0x121	—	—	na:gdext-glue	prop:gdext	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x4db0a0	core::ptr::drop_in_place::<graphwarrust::graphwar_button::GraphwarButton>	0x130	0x121	—	entry	na:other	drop-glue	L6-sites-godot	2	2	0	0	2	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x4db1d0	core::ptr::drop_in_place::<graphwarrust::obstacle_drawer::ObstacleDrawer>	0x110	0x107	—	entry	na:other	drop-glue	L6-v3-e-gdext	2	1	0	0	2	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x4db2e0	core::ptr::drop_in_place::<graphwarrust::graphwar_lan_vbox::GraphwarLanVBox>	0xe0	0xdc	—	entry	na:other	drop-glue	L6-m6-b	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_game_drops.py
 0x4db3c0	core::ptr::drop_in_place<graphwarrust::graphwar_root_node::GraphwarRootNode>	0x18	0x568	—	entry	na:other	drop-glue	L6-media	2	2	0	0	2	0	观测 根节点析构，Rc 顺序一致，+0xc8 经 0x4db67b 调用 0x4d9c90，见 tools/media_drop_sites.py
@@ -2574,11 +2575,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5020c0	core::ptr::drop_in_place::<regex_automata::meta::regex::Cache_or_subcache>	0x135	0xe2	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	2	1	0	0	3	0	观测 R_DROP_REGEX_CACHE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x5021f5	mid-insn(0x5021b0..0x502226, +1@0x5021f4)	0x3b	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x5021b0..0x502226 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x502230	core::ptr::drop_in_place::<godot_core::registry::method::ClassMethodInfo>	0x1d0	0x1cf	—	entry	na:gdext-glue	godot-core	L6-audit194-g6	28	5	0	0	28	0	观测 #221 5 fn: 0x4e4ac0,0x5005b0[graphwar_lan_vbox],0x500810,0x5009f0,0x500b60；见 fixtures/audit194_g6_libs.tsv 与 tools/audit194_g6_libs.py
-0x502400		0xd0	0xc1	—	—	na:gdext-glue	prop:gdext	L4-prop	18	16	0	0	18	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x502400	core::ptr::drop_in_place::<godot_core::registry::info::property_info::PropertyInfo> [family]	0xd0	0xc1	—	entry	na:gdext-glue	godot-core	L6-sites-godot	18	16	0	0	18	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x5024d0	core::ptr::drop_in_place::<regex_automata::meta::regex::Cache_or_subcache>	0x50	0x49	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_REGEX_CACHE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x502520		0xef	0xd1	—	—	na:gdext-glue	prop:gdext	L4-prop	16	15	0	0	17	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x502520	core::ptr::drop_in_place::<alloc::vec::Vec<godot_core::builtin::variant::Variant>>	0xef	0xd1	—	entry	na:std-mono	drop-glue	L6-sites-godot	16	15	0	0	17	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x50260f	mid-insn(0x502600..0x50263e, +3@0x50260c)	0x31	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x502600..0x50263e (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x502640		0xc0	0xbf	—	—	na:gdext-glue	prop:gdext	L4-prop	16	15	0	0	16	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 gdext；**这是推断，不是观测**
+0x502640	core::ptr::drop_in_place::<alloc::vec::Vec<godot_core::registry::method::MethodParamOrReturnInfo>>	0xc0	0xbf	—	entry	na:std-mono	drop-glue	L6-sites-godot	16	15	0	0	16	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/godot_drop_sites.py
 0x502700	core::str::trim_matches	0x2a0	0x297	—	entry	na:std-mono	spec-trim	L6-startup	5	4	0	0	5	0	观测 五处直接调用。比对 Android 0x3eb428 和 Windows 具名入口的 Unicode 空白裁切。见 tools/startup_sites.py
 0x5029a0		0x180	0x180	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rand-0.8.5/src/rng.rs
 0x502b20	<rand::rngs::thread::ThreadRng as rand_core::RngCore>::next_u64	0x170	0x16c	—	entry	na:other	third-party	L6-v2-d12	3	2	0	0	3	0	观测 D2 0x4ee3a0 (FunctionRandomizer::mutate_function), 0x4ee720 (create_random_function) (3 sites)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
@@ -3483,32 +3484,32 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x547b10		0x110	0x10e	—	—	na:other	third-party	L1-location	6	3	0	0	6	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/futures-channel-0.3.30/src/mpsc/queue.rs
 0x547c20		0x176	0x144	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/futures-channel-0.3.30/src/mpsc/queue.rs
 0x547d96		0x69	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x547dff		0x6	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x547e05		0x1b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x547e20		0xe2	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x547f02		0x13	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x547f15		0x13	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x547dff	mid-insn(0x547dc0..0x547f6f, +2@0x547dfd)	0x6	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x547e05	mid-insn(0x547dc0..0x547f6f, +3@0x547e02)	0x1b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x547e20	mid-insn(0x547dc0..0x547f6f, +6@0x547e1a)	0xe2	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x547f02	mid-insn(0x547dc0..0x547f6f, +4@0x547efe)	0x13	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x547f15	mid-insn(0x547dc0..0x547f6f, +5@0x547f10)	0x13	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x547f28		0x28	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x547f50		0x95	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x547f50	mid-insn(0x547dc0..0x547f6f, +3@0x547f4d)	0x95	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x547fe5		0x51	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x548036		0x3f	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x548075		0x78	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5480ed		0x15	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x548102		0x1d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54811f		0x2c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54814b		0x25	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x548170		0x85	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5481f5		0xa4	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x548299		0x36	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5482cf		0x1b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5482ea		0x16	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x548036	mid-insn(0x547fa0..0x5480b5, +5@0x548031)	0x3f	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x548075	mid-insn(0x547fa0..0x5480b5, +5@0x548070)	0x78	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5480ed	mid-insn(0x5480c0..0x5482f3, +3@0x5480ea)	0x15	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x548102	mid-insn(0x5480c0..0x5482f3, +3@0x5480ff)	0x1d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x54811f	mid-insn(0x5480c0..0x5482f3, +6@0x548119)	0x2c	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x54814b	mid-insn(0x5480c0..0x5482f3, +6@0x548145)	0x25	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x548170	mid-insn(0x5480c0..0x5482f3, +6@0x54816a)	0x85	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5481f5	mid-insn(0x5480c0..0x5482f3, +6@0x5481ef)	0xa4	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x548299	mid-insn(0x5480c0..0x5482f3, +4@0x548295)	0x36	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5482cf	mid-insn(0x5480c0..0x5482f3, +1@0x5482ce)	0x1b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5482ea	mid-insn(0x5480c0..0x5482f3, +1@0x5482e9)	0x16	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x548300		0x14	0x33	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x548314		0x2c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x548340		0x66	0x9	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5483a6		0x5c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x548402		0x16	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5483a6	mid-insn(0x548350..0x54848f, +4@0x5483a2)	0x5c	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x548402	mid-insn(0x548350..0x54848f, +6@0x5483fc)	0x16	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x548418		0x10	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x548428		0x68	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x548428	mid-insn(0x548350..0x54848f, +2@0x548426)	0x68	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x548490		0x60	0x9	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5484f0		0x10	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x548500		0x10	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3516,7 +3517,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x548520		0xf0	0xeb	—	—	na:other	region:third	L5-region	0	0	0	0	0	2	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x548610		0x80	0x79	—	—	na:other	third-party	L1-location	0	0	0	0	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/once_cell-1.19.0/src/lib.rs
 0x548690		0x176	0x116	—	—	na:other	region:third	L5-region	3	2	0	0	4	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x548806		0x2a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x548806	mid-insn(0x5487b0..0x548830, +3@0x548803)	0x2a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x548830		0x45	0x1bc	—	—	na:other	region:third	L5-region	4	3	0	0	4	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x548875		0x1db	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x548a50		0x70	0x67	—	—	na:other	region:third	L5-region	3	3	0	0	3	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3527,12 +3528,12 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x548db0		0xd0	0xc2	—	—	na:other	region:third	L5-region	4	3	0	0	4	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x548e80		0x90	0x83	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x548f10		0x3af	0x385	—	—	na:other	region:third	L5-region	3	2	0	0	4	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5492bf		0x13	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5492d2		0x12e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5492bf	mid-insn(0x5492a0..0x5493ff, +4@0x5492bb)	0x13	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
+0x5492d2	mid-insn(0x5492a0..0x5493ff, +2@0x5492d0)	0x12e	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x549400		0xf5	0x1	—	—	na:other	region:third	L5-region	0	0	0	0	2	1	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5494f5		0x145	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54963a		0x38	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x549672		0x7e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5494f5	mid-insn(0x5494a0..0x54965e, +1@0x5494f4)	0x145	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x54963a	mid-insn(0x5494a0..0x54965e, +2@0x549638)	0x38	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	1	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x549672	mid-insn(0x549660..0x5496c1, +1@0x549671)	0x7e	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5496f0		0xc0	0xb9	—	—	na:other	region:third	L5-region	9	4	0	0	9	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5497b0		0xaa	0x208	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54985a		0x12c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3586,14 +3587,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x54acd7		0x486	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54b15d		0x7	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54b164		0x4a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54b1ae		0x89	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54b237		0x36	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54b26d		0x27	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x54b1ae	mid-insn(0x54b1a0..0x54b44f, +4@0x54b1aa)	0x89	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x54b237	mid-insn(0x54b1a0..0x54b44f, +1@0x54b236)	0x36	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x54b26d	mid-insn(0x54b1a0..0x54b44f, +3@0x54b26a)	0x27	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x54b294		0x15	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54b2a9		0x15	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54b2be		0x67	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54b325		0x6b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x54b390		0x1d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x54b2a9	mid-insn(0x54b1a0..0x54b44f, +1@0x54b2a8)	0x15	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x54b2be	mid-insn(0x54b1a0..0x54b44f, +1@0x54b2bd)	0x67	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x54b325	mid-insn(0x54b1a0..0x54b44f, +1@0x54b324)	0x6b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x54b390	mid-insn(0x54b1a0..0x54b44f, +3@0x54b38d)	0x1d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x54b3ad		0x75	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54b422		0x1d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x54b43f		0x11	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3672,7 +3673,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x550098		0x18	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5500b0		0x160	0xe0	—	—	na:other	region:third	L5-region	4	2	0	0	5	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x550210		0x136	0x41	—	—	na:other	region:third	L5-region	12	11	0	0	13	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x550346		0x19a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x550346	mid-insn(0x550260..0x5504d1, +5@0x550341)	0x19a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5504e0		0xa0	0x5f	—	—	na:other	region:third	L5-region	8	5	0	0	8	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x550580		0x90	0x45	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x550610		0x20	0x1d	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3750,7 +3751,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x554bf0		0x10	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x554c00		0x350	0x34d	—	—	na:other	third-party	L1-location	0	0	0	0	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/reqwest-0.12.5/src/proxy.rs
 0x554f50		0x4c	0x13	—	—	na:other	region:third	L5-region	2	2	0	0	3	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x554f9c		0xa4	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x554f9c	mid-insn(0x554f70..0x555040, +2@0x554f9a)	0xa4	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x555040		0x10	0x5	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x555050		0xb0	0xb0	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x555100		0x1a	0x78	—	—	na:other	region:third	L5-region	1	1	0	0	1	1	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3811,7 +3812,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x55a134		0x4c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55a180		0xb0	0xad	—	—	na:other	region:third	L5-region	2	1	0	0	2	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55a230		0x8d	0x5a	—	—	na:other	region:third	L5-region	2	2	0	0	6	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x55a2bd		0xa3	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x55a2bd	mid-insn(0x55a290..0x55a35d, +2@0x55a2bb)	0xa3	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x55a360		0xc0	0xb9	—	—	na:other	region:third	L5-region	5	3	0	0	5	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55a420		0xc0	0xbd	—	—	na:other	region:third	L5-region	4	3	0	0	4	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55a4e0		0x37	0x160	—	—	na:other	region:third	L5-region	7	3	0	0	6	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3852,7 +3853,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x55bca3		0x6d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55bd10		0x70	0x66	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55bd80		0x5a	0x13	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x55bdda		0xc6	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x55bdda	mid-insn(0x55bda0..0x55be99, +6@0x55bdd4)	0xc6	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x55bea0		0x100	0xfe	—	—	na:other	region:third	L5-region	2	1	0	0	2	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55bfa0		0x140	0xca	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x550000 内硬证据 23 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x55c0e0	core::error::Error cause	0x10	0x3	—	entry	na:std-mono	spec-error	L6-diagnostic	0	0	0	0	0	1	观测 Error 表槽 0x9647c8，完整 FDE 与执行结果吻合。角色按槽位推断，可能跨类型共址。见 tools/diagnostic_sites.py
@@ -3889,7 +3890,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5646ed		0x83	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x564770		0x80	0x7a	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5647f0		0xa6	0x67	—	—	na:other	region:third	L5-region	4	3	0	0	6	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x564896		0x5ea	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x564896	mid-insn(0x564860..0x564e7e, +2@0x564894)	0x5ea	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x564e80		0x90	0x90	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x564f10		0x40	0x38	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x564f50		0x50	0x50	—	—	na:other	region:third	L5-region	6	2	0	0	6	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3922,7 +3923,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x566750		0x110	0x105	—	—	na:other	region:third	L5-region	3	2	0	0	3	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x566860		0x110	0x3a	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x566970		0x2e2	0x2a1	—	—	na:other	region:third	L5-region	7	2	0	0	7	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x566c52		0x9e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x566c52	mid-insn(0x566c20..0x566ce9, +2@0x566c50)	0x9e	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x566cf0		0x6	0x5f	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x566cf6		0x11	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x566d07		0x49	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -3934,8 +3935,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x567010		0x130	0x35	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x567140		0x130	0x130	—	—	na:other	region:third	L5-region	3	2	0	0	3	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x567270		0x25e	0x244	—	—	na:other	region:third	L5-region	21	7	0	0	22	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5674ce		0x35	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x567503		0x1d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5674ce	mid-insn(0x5674c0..0x567515, +2@0x5674cc)	0x35	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
+0x567503	mid-insn(0x5674c0..0x567515, +1@0x567502)	0x1d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x567520		0x10	0xa	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x567530		0xd0	0xc5	—	—	na:other	region:third	L5-region	2	2	0	0	2	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x567600		0x10	0x10	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x560000 内硬证据 15 条里 15 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -4176,9 +4177,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5720d0		0x45	0xd0	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x572115		0x84	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x572199		0x3f	—	—	—	na:other	region:third	L5-region	0	0	0	0	2	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5721d8		0x6e	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x572246		0x7e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5722c4		0x4c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5721d8	mid-insn(0x5721a0..0x572217, +1@0x5721d7)	0x6e	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	1	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x572246	mid-insn(0x572220..0x57230a, +2@0x572244)	0x7e	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
+0x5722c4	mid-insn(0x572220..0x57230a, +6@0x5722be)	0x4c	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x572310		0x80	0x7a	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x572390		0x37	0x7f	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5723c7		0x79	—	—	—	na:other	region:third	L5-region	0	0	0	0	2	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -4338,7 +4339,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x57d100		0x440	0x367	—	—	na:other	region:third	L5-region	5	3	0	0	5	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x57d540		0x159	0xeb	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x57d699		0x30	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x57d6c9		0x7	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x57d6c9	mid-insn(0x57d630..0x57d6cd, +2@0x57d6c7)	0x7	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x57d6d0		0x80	0x7e	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x57d750		0x6	0xc0	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x57d756		0xba	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x570000 内硬证据 37 条里 36 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -4891,7 +4892,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5ac6a0		0x39	0x84	—	—	na:other	region:third	L5-region	0	0	4	2	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ac6d9		0x57	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ac730		0xd	0x44	—	—	na:other	region:third	L5-region	0	0	25	20	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ac73d		0x43	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5ac73d	mid-insn(0x5ac730..0x5ac774, +2@0x5ac73b)	0x43	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x5ac780		0x30	0x23	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ac7b0		0x1c0	0x1c0	—	—	na:other	third-party	L1-location	0	0	1	1	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/msgs/codec.rs
 0x5ac970		0x270	0x269	—	—	na:other	third-party	L1-location	0	0	1	1	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/msgs/codec.rs
@@ -4912,7 +4913,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5ad6d0		0x100	0x6f	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ad7d0		0xf0	0xbf	—	—	na:other	region:third	L5-region	2	1	0	0	3	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ad8c0		0x3b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ad8fb		0xd5	—	—	—	na:other	region:third	L5-region	0	0	0	0	2	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5ad8fb	mid-insn(0x5ad890..0x5ad946, +2@0x5ad8f9)	0xd5	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	2	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5ad9d0		0x80	0x7f	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ada50		0x100	0xa9	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5adb50		0x100	0xf5	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x5a0000 内硬证据 35 条里 35 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -4967,17 +4968,17 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5b20c3		0x1d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5b20e0		0x4d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5b212d		0xa0	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5b21cd		0x59	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5b2226		0x1d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5b21cd	mid-insn(0x5b21a0..0x5b25a0, +2@0x5b21cb)	0x59	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5b2226	mid-insn(0x5b21a0..0x5b25a0, +1@0x5b2225)	0x1d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5b2243		0x8d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5b22d0		0xd6	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5b23a6		0x1a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5b22d0	mid-insn(0x5b21a0..0x5b25a0, +5@0x5b22cb)	0xd6	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5b23a6	mid-insn(0x5b21a0..0x5b25a0, +4@0x5b23a2)	0x1a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5b23c0		0x20	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5b23e0		0x70	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5b23e0	mid-insn(0x5b21a0..0x5b25a0, +1@0x5b23df)	0x70	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5b2450		0x7d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5b24cd		0x23	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5b24f0		0x36	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5b2526		0x1a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5b24cd	mid-insn(0x5b21a0..0x5b25a0, +5@0x5b24c8)	0x23	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5b24f0	mid-insn(0x5b21a0..0x5b25a0, +1@0x5b24ef)	0x36	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5b2526	mid-insn(0x5b21a0..0x5b25a0, +4@0x5b2522)	0x1a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5b2540		0x60	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5b25a0		0xb0	0xa1	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5b2650		0x30	0x29	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5b0000 内硬证据 38 条里 38 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5202,8 +5203,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5c5f60		0x21a	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c617a		0x29a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c6414		0x6	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5c641a		0x1f	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5c6439		0xa7	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5c641a	mid-insn(0x5c5f70..0x5c64c2, +1@0x5c6419)	0x1f	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5c6439	mid-insn(0x5c5f70..0x5c64c2, +1@0x5c6438)	0xa7	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5c64e0		0x27	0x7	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c6507		0xe7	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c65ee		0x53	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5226,7 +5227,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5cb990		0x2d0	0x2c3	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cbc60		0x640	0x63f	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cc2a0		0xf5	0x48	—	—	na:other	region:third	L5-region	0	0	0	0	1	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5cc395		0x13b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5cc395	mid-insn(0x5cc370..0x5cc4cf, +2@0x5cc393)	0x13b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5cc4d0		0x2f	0x5c	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cc4ff		0x11	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cc510		0x20	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5259,7 +5260,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5cd7a0		0x1b0	0x1b0	—	—	na:other	region:third	L5-region	42	22	0	0	42	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cd950		0x1a0	0x198	—	—	na:other	region:third	L5-region	4	4	0	0	4	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cdaf0		0xbd	0x6f	—	—	na:other	region:third	L5-region	6	2	0	0	6	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5cdbad		0x113	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5cdbad	mid-insn(0x5cdb60..0x5cdcbf, +7@0x5cdba6)	0x113	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5cdcc0		0x50	0x45	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cdd10		0x60	0x5a	—	—	na:other	region:third	L5-region	6	6	0	0	6	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cdd70		0x14	0x5a	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5331,28 +5332,28 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5d8ae0		0xb0	0x8a	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5d8b90		0x160	0x15a	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5d8cf0		0x9a	0x2f	—	—	na:other	third-party	L1-location	0	0	1	1	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/msgs/deframer.rs
-0x5d8d8a		0x68	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d8df2		0x1b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d8e0d		0x23	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d8e30		0x93	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d8ec3		0xbf	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d8f82		0x27	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d8fa9		0x2d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d8fd6		0x1a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d8ff0		0x50	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d9040		0x6b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d90ab		0x1c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d90c7		0x4a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d9111		0xc	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d911d		0x15	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d9132		0x15	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d9147		0x2c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d9173		0x13	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d9186		0x61	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d91e7		0x70	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d9257		0x19	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d9270		0x65	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5d92d5		0x1b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5d8d8a	mid-insn(0x5d8d20..0x5d9041, +4@0x5d8d86)	0x68	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d8df2	mid-insn(0x5d8d20..0x5d9041, +3@0x5d8def)	0x1b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d8e0d	mid-insn(0x5d8d20..0x5d9041, +3@0x5d8e0a)	0x23	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d8e30	mid-insn(0x5d8d20..0x5d9041, +2@0x5d8e2e)	0x93	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d8ec3	mid-insn(0x5d8d20..0x5d9041, +2@0x5d8ec1)	0xbf	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d8f82	mid-insn(0x5d8d20..0x5d9041, +4@0x5d8f7e)	0x27	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d8fa9	mid-insn(0x5d8d20..0x5d9041, +1@0x5d8fa8)	0x2d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d8fd6	mid-insn(0x5d8d20..0x5d9041, +4@0x5d8fd2)	0x1a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d8ff0	mid-insn(0x5d8d20..0x5d9041, +3@0x5d8fed)	0x50	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d9040	mid-insn(0x5d8d20..0x5d9041, +5@0x5d903b)	0x6b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d90ab	mid-insn(0x5d9050..0x5d90fb, +3@0x5d90a8)	0x1c	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d90c7	mid-insn(0x5d9050..0x5d90fb, +3@0x5d90c4)	0x4a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d9111	mid-insn(0x5d9100..0x5d92e6, +1@0x5d9110)	0xc	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d911d	mid-insn(0x5d9100..0x5d92e6, +4@0x5d9119)	0x15	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d9132	mid-insn(0x5d9100..0x5d92e6, +4@0x5d912e)	0x15	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d9147	mid-insn(0x5d9100..0x5d92e6, +4@0x5d9143)	0x2c	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d9173	mid-insn(0x5d9100..0x5d92e6, +6@0x5d916d)	0x13	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d9186	mid-insn(0x5d9100..0x5d92e6, +4@0x5d9182)	0x61	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d91e7	mid-insn(0x5d9100..0x5d92e6, +2@0x5d91e5)	0x70	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d9257	mid-insn(0x5d9100..0x5d92e6, +4@0x5d9253)	0x19	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d9270	mid-insn(0x5d9100..0x5d92e6, +1@0x5d926f)	0x65	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5d92d5	mid-insn(0x5d9100..0x5d92e6, +4@0x5d92d1)	0x1b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5d92f0		0x160	0x160	—	—	na:other	region:third	L5-region	12	6	0	0	12	1	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5d9450		0x20	0x1b	—	—	na:other	region:third	L5-region	0	0	0	0	0	2	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5d9470		0x110	0x104	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5360,11 +5361,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5d9a60		0x610	0x604	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5da070		0x17b0	0x17b0	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5db820		0x102	0xab	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5db922		0xf5	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5dba17		0xfb	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5dbb12		0x21b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5dbd2d		0x10	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5dbd3d		0x73	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5db922	mid-insn(0x5db8d0..0x5db9f9, +3@0x5db91f)	0xf5	—	—	fragment	na:std-mono	dup:ghidra-split	L6-sites-sort	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
+0x5dba17	mid-insn(0x5dba00..0x5dbb00, +5@0x5dba12)	0xfb	—	—	fragment	na:std-mono	dup:ghidra-split	L6-sites-sort	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
+0x5dbb12	mid-insn(0x5dbb00..0x5dbdaf, +1@0x5dbb11)	0x21b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5dbd2d	mid-insn(0x5dbb00..0x5dbdaf, +4@0x5dbd29)	0x10	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5dbd3d	mid-insn(0x5dbb00..0x5dbdaf, +6@0x5dbd37)	0x73	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5dbdb0		0x2d	0x350	—	—	na:other	region:third	L5-region	4	2	0	0	4	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5dbddd		0x42	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5dbe1f		0x20	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5414,14 +5415,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5df0a9		0x47	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5df0f0		0xed	0x115	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5df1dd		0x4e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df22b		0x67	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df292		0xe6	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df378		0xf5	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df46d		0x2f	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df49c		0x25	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df4c1		0x6f	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df530		0x40	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df570		0x46	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5df22b	mid-insn(0x5df210..0x5df443, +1@0x5df22a)	0x67	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5df292	mid-insn(0x5df210..0x5df443, +3@0x5df28f)	0xe6	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5df378	mid-insn(0x5df210..0x5df443, +1@0x5df377)	0xf5	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5df46d	mid-insn(0x5df450..0x5df47b, +2@0x5df46b)	0x2f	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5df49c	mid-insn(0x5df480..0x5df5bf, +3@0x5df499)	0x25	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5df4c1	mid-insn(0x5df480..0x5df5bf, +4@0x5df4bd)	0x6f	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5df530	mid-insn(0x5df480..0x5df5bf, +4@0x5df52c)	0x40	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5df570	mid-insn(0x5df480..0x5df5bf, +5@0x5df56b)	0x46	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5df5b6		0xa	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5df5c0		0x21	0x33	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5df5e1		0x4f	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5429,8 +5430,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5df680		0xa0	0x9c	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5df720		0x110	0x10c	—	—	na:other	region:third	L5-region	3	1	0	0	3	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5df830		0x106	0xb6	—	—	na:other	region:third	L5-region	7	2	0	0	10	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df936		0x81	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5df9b7		0x19	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5df936	mid-insn(0x5df8f0..0x5df98d, +1@0x5df935)	0x81	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	1	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5df9b7	mid-insn(0x5df990..0x5df9ca, +3@0x5df9b4)	0x19	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5df9d0		0x39	0x385	—	—	na:other	region:third	L5-region	7	3	0	0	7	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5dfa09		0x49	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5dfa52		0xde	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5d0000 内硬证据 14 条里 13 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5460,19 +5461,19 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5e05e0		0x3c	0xbf	—	—	na:other	region:third	L5-region	3	1	0	0	3	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e061c		0x84	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e06a0		0x8a	0x5a	—	—	na:other	region:third	L5-region	6	3	0	0	7	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e072a		0x56	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5e072a	mid-insn(0x5e0700..0x5e077e, +4@0x5e0726)	0x56	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5e0780		0x4a	0x5f	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e07ca		0xdb	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e08a5		0xd4	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e0979		0x53	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e09cc		0xae	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e0a7a		0x4c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e0ac6		0x42	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e0b08		0x7b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e0b83		0x3e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e0bc1		0x2d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e0bee		0x24	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5e0c12		0x83	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5e08a5	mid-insn(0x5e0850..0x5e0e05, +2@0x5e08a3)	0xd4	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e0979	mid-insn(0x5e0850..0x5e0e05, +4@0x5e0975)	0x53	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e09cc	mid-insn(0x5e0850..0x5e0e05, +1@0x5e09cb)	0xae	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e0a7a	mid-insn(0x5e0850..0x5e0e05, +2@0x5e0a78)	0x4c	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e0ac6	mid-insn(0x5e0850..0x5e0e05, +2@0x5e0ac4)	0x42	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e0b08	mid-insn(0x5e0850..0x5e0e05, +4@0x5e0b04)	0x7b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e0b83	mid-insn(0x5e0850..0x5e0e05, +1@0x5e0b82)	0x3e	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e0bc1	mid-insn(0x5e0850..0x5e0e05, +1@0x5e0bc0)	0x2d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e0bee	mid-insn(0x5e0850..0x5e0e05, +4@0x5e0bea)	0x24	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x5e0c12	mid-insn(0x5e0850..0x5e0e05, +5@0x5e0c0d)	0x83	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5e0c95		0x17b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e0e10		0x9b0	0x9af	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/client/ech.rs
 0x5e17c0		0xa80	0xa7c	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5519,7 +5520,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5e5930		0x170	0x9	—	—	na:other	region:third	L5-region	0	0	0	0	4	1	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e5aa0		0x2c0	0x2bb	—	—	na:other	region:third	L5-region	8	7	0	0	8	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e5d60		0x7f3	0x792	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x5e6553		0x2d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5e6553	mid-insn(0x5e6500..0x5e657c, +5@0x5e654e)	0x2d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5e6580		0x80	0x7c	—	—	na:other	region:third	L5-region	0	0	1	1	0	3	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e6600		0xa0	0x93	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e66a0		0xa0	0x93	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5567,7 +5568,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5ef9d0		0x10	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ef9e0		0x6d0	0x6d0	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5f00b0		0xfb	0xbb	—	—	na:other	region:third	L5-region	22	16	0	0	23	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5f01ab		0xc5	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5f01ab	mid-insn(0x5f0170..0x5f0264, +7@0x5f01a4)	0xc5	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5f0270		0x1f0	0x1e5	—	—	na:other	region:third	L5-region	2	1	0	0	2	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5f0460		0xc0	0xb6	—	—	na:other	region:third	L5-region	40	19	0	0	40	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5f0520		0xc0	0xb9	—	—	na:other	region:third	L5-region	5	4	0	0	5	1	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5718,7 +5719,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5fb4a0		0xa	0x18	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5fb4aa		0x16	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5fb4c0		0xe4	0x7a	—	—	na:other	region:third	L5-region	2	1	0	0	3	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5fb5a4		0xbc	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5fb5a4	mid-insn(0x5fb580..0x5fb65d, +4@0x5fb5a0)	0xbc	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5fb660		0x40	0x3f	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5fb6a0		0xf	0x13f	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5fb6af		0x131	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5f0000 内硬证据 42 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5883,7 +5884,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x60abb0		0xd0	0xc2	—	—	na:other	region:third	L5-region	4	2	0	0	4	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x60ac80		0x100	0xf8	—	—	na:other	region:third	L5-region	4	3	0	0	4	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x60ad80		0x24e	0xd6	—	—	na:other	region:third	L5-region	1	1	0	0	4	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x60afce		0xd2	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x60afce	mid-insn(0x60af90..0x60b08e, +1@0x60afcd)	0xd2	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x60b0a0		0x100	0xf7	—	—	na:std-mono	struct:sortmono	L2-struct	1	1	0	0	1	0	std 单态化特征 A：自递归 3/步长 0x38/比较器 0+0/搬运 0/cmov 4/尺寸成对 True（0x100 字节）
 0x60b1a0		0x100	0xf9	—	—	na:std-mono	struct:sortmono	L2-struct	1	1	0	0	1	0	std 单态化特征 A：自递归 3/步长 0x70/比较器 0+0/搬运 0/cmov 4/尺寸成对 True（0x100 字节）
 0x60b2a0		0x25	0x32b	—	—	na:other	region:third	L5-region	0	0	141	67	0	1	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5939,10 +5940,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x60d4d0		0x1b0	0x1b0	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x60d680		0x30	0x24	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x60d6b0		0x90	0x4e	—	—	na:other	region:third	L5-region	6	2	0	0	8	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x60d740		0x170	0x162	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x60d8b0		0x1c0	0x1bb	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x60da70		0x3f0	0x3eb	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x60de60		0x490	0x48f	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x60d740	core::slice::sort::unstable::ipnsort [stride 8]	0x170	0x162	—	entry	na:std-mono	slice-sort	L6-sites-sort	0	0	1	1	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
+0x60d8b0	core::slice::sort::unstable::ipnsort [stride 16]	0x1c0	0x1bb	—	entry	na:std-mono	slice-sort	L6-sites-sort	0	0	1	1	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
+0x60da70	core::slice::sort::unstable::quicksort::quicksort [stride 8]	0x3f0	0x3eb	—	entry	na:std-mono	slice-sort	L6-sites-sort	0	0	0	0	0	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
+0x60de60	core::slice::sort::unstable::quicksort::quicksort [stride 16]	0x490	0x48f	—	entry	na:std-mono	slice-sort	L6-sites-sort	0	0	0	0	0	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
 0x60e2f0		0xa0	0x9b	—	—	na:other	region:third	L5-region	0	0	11	6	0	1	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x60e390		0xa0	0x98	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x60e430		0xa0	0x98	—	—	na:other	region:third	L5-region	0	0	3	3	0	1	布局局部性推断：region 0x600000 内硬证据 22 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -6035,7 +6036,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x618e00		0x180	0x180	—	—	na:other	third-party	L1-location	2	1	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-webpki-0.102.6/src/subject_name/ip_address.rs
 0x618f80		0x270	0x26a	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x610000 内硬证据 22 条里 21 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x6191f0		0x4e9	0x495	—	—	na:other	third-party	L1-location	1	1	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-webpki-0.102.6/src/crl/types.rs
-0x6196d9		0x57	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x610000 内硬证据 22 条里 21 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x6196d9	mid-insn(0x619690..0x61970a, +5@0x6196d4)	0x57	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x619730		0x420	0x415	—	—	na:other	region:third	L5-region	3	3	0	0	3	0	布局局部性推断：region 0x610000 内硬证据 22 条里 21 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x619b50		0x160	0x155	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x610000 内硬证据 22 条里 21 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x619cb0		0x120	0x119	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x610000 内硬证据 22 条里 21 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -6569,7 +6570,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x66d720		0x210	0x20f	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x66d930		0x50	0x47	—	—	na:other	region:third	L5-region	1	1	0	0	1	1	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x66d980		0xd4	0xb9	—	—	na:other	region:third	L5-region	5	4	0	0	7	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x66da54		0x8c	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x66da54	mid-insn(0x66da40..0x66dad1, +1@0x66da53)	0x8c	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x66dae0		0x60	0x5f	—	—	na:other	region:third	L5-region	3	2	0	0	3	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x66db40		0x60	0x51	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x66dba0		0x180	0x178	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x660000 内硬证据 20 条里 19 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -6823,7 +6824,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x680cb0		0x1f0	0x8d	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x680ea0		0x11	0x151	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x680eb1		0x190	—	—	—	na:other	region:third	L5-region	0	0	0	0	2	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x681041		0x4a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x681041	mid-insn(0x681000..0x6810e1, +6@0x68103b)	0x4a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x68108b		0xd5	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x681160		0x20	0x19	—	—	na:other	region:third	L5-region	0	0	5	5	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x681180		0x2b	0xe4	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -6891,8 +6892,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x683040		0x110	0x10e	—	—	na:other	third-party	L1-location	3	2	0	0	3	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/futures-channel-0.3.30/src/mpsc/queue.rs
 0x683150		0x120	0x11a	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/futures-channel-0.3.30/src/mpsc/queue.rs
 0x683270		0x17b	0x121	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x6833eb		0x3b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x683426		0xea	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x6833eb	mid-insn(0x6833a0..0x68348f, +2@0x6833e9)	0x3b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
+0x683426	mid-insn(0x6833a0..0x68348f, +2@0x683424)	0xea	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	1	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x683510		0x120	0xba	—	—	na:other	region:third	L5-region	6	5	0	0	7	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x683630		0x10	0xd	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x683640		0x50	0x42	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -7064,7 +7065,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x68ec10		0xc0	0xbd	—	—	na:other	third-party	L1-location	0	0	1	1	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.39.2/src/runtime/io/driver.rs
 0x68ecd0		0x1a0	0xae	—	—	na:other	third-party	L1-location	0	0	4	4	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.39.2/src/runtime/scheduler/current_thread/mod.rs
 0x68ee70		0x80	0x41	—	—	na:other	region:third	L5-region	4	3	0	0	5	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x68eef0		0xd0	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x68eef0	mid-insn(0x68eec0..0x68efc0, +2@0x68eeee)	0xd0	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x68efc0		0x50	0x41	—	—	na:other	region:third	L5-region	1	1	0	0	1	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x68f010		0xb0	0xaf	—	—	na:other	region:third	L5-region	10	8	0	0	10	1	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x68f0c0		0x30	0x2d	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x680000 内硬证据 50 条里 49 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -7116,14 +7117,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6914f0		0x110	0x10c	—	—	na:std-mono	std:	L1-location	3	2	0	0	3	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x691600		0x1a0	0x199	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x6917a0		0x8f	0x67	—	—	na:other	region:third	L5-region	2	2	0	0	3	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x69182f		0x114	—	—	—	na:other	region:third	L5-region	0	0	0	0	3	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x691943		0x5d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x69182f	mid-insn(0x691810..0x69186f, +2@0x69182d)	0x114	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	3	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x691943	mid-insn(0x691930..0x691997, +1@0x691942)	0x5d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x6919a0		0xc0	0xb1	—	—	na:other	region:third	L5-region	2	1	0	0	2	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x691a60		0x3a	0xaf	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x691a9a		0x106	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x691ba0		0xc0	0xbb	—	—	na:other	region:third	L5-region	3	2	0	0	3	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x691c60		0x4c	0xb	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x691cac		0x94	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x691cac	mid-insn(0x691c70..0x691d37, +1@0x691cab)	0x94	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x691d40		0x120	0x119	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x691e60		0x10	0xf	—	—	na:other	region:third	L5-region	0	0	4	2	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x691e70		0x10	0xb	—	—	na:other	region:third	L5-region	0	0	6	2	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -7137,7 +7138,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6920e0		0xa0	0x9d	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x692180		0x90	0x88	—	—	na:other	region:third	L5-region	7	4	0	0	7	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x692210		0x62	0xa	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x692272		0x21e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x692272	mid-insn(0x692220..0x69248e, +4@0x69226e)	0x21e	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x692490		0x70	0x64	—	—	na:other	region:third	L5-region	0	0	2	2	0	2	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x692500		0x70	0x64	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x692570		0x70	0x64	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -7191,7 +7192,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x696000		0x2	0x293	—	—	na:other	region:third	L5-region	0	0	10	5	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x696002		0x29e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x6962a0		0x28	0x87	—	—	na:other	region:third	L5-region	0	0	17	9	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x6962c8		0x68	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x6962c8	mid-insn(0x6962a0..0x696327, +2@0x6962c6)	0x68	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x696330		0x21	0xd6	—	—	na:other	region:third	L5-region	0	0	18	11	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x696351		0xbf	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x696410		0x80	0x75	—	—	na:other	region:third	L5-region	0	0	15	11	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -7211,7 +7212,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x696fc0		0x50	0x4b	—	—	na:other	third-party	L1-location	0	0	8	8	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.39.2/src/runtime/time/entry.rs
 0x697010		0xa0	0x57	—	—	na:other	region:third	L5-region	1	1	0	0	2	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x6970b0		0x14	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x6970c4		0x1ec	—	—	—	na:other	region:third	L5-region	0	0	0	0	2	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x6970c4	mid-insn(0x697070..0x697170, +3@0x6970c1)	0x1ec	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	2	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x6972b0		0xa0	0x94	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x697350		0x20	0x19	—	—	na:other	region:third	L5-region	0	0	5	5	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x697370		0x10	0xa	—	—	na:other	region:third	L5-region	0	0	23	14	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -9153,8 +9154,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x77082f		0xbb	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7708ea		0x36	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x770920		0x15e	0x8e	—	—	na:other	region:third	L5-region	0	0	0	0	3	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x770a7e		0x18e	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x770c0c		0xc4	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x770a7e	mid-insn(0x770a60..0x770bd4, +3@0x770a7b)	0x18e	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	1	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x770c0c	mid-insn(0x770be0..0x770cc3, +6@0x770c06)	0xc4	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x770cd0		0x30	0x23	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x770d00		0x1a0	0x198	—	—	na:other	third-party	L1-location	6	1	0	0	6	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-automata-0.4.7/src/util/sparse_set.rs
 0x770ea0		0x250	0x244	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-automata-0.4.7/src/dfa/onepass.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-automata-0.4.7/src/util/primitives.rs
@@ -9202,7 +9203,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x779660		0x50	0x46	—	—	na:other	region:third	L5-region	0	0	0	0	0	2	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7796b0		0x3a0	0x1c	—	—	na:other	region:third	L5-region	0	0	0	0	1	1	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x779a50		0x4d	0x20	—	—	na:other	region:third	L5-region	6	2	0	0	7	1	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x779a9d		0x63	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x779a9d	mid-insn(0x779a80..0x779af6, +4@0x779a99)	0x63	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x779b00		0xd	0x100	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x779b0d		0x233	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x779d40		0x1	0x47	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -9289,22 +9290,22 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x77f7f0		0xd0	0xce	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x77f8c0		0x290	0x147	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x77fb50		0xa0	0x10	—	—	na:other	region:third	L5-region	0	0	0	0	2	3	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x77fbf0		0x80	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x77fbf0	mid-insn(0x77fbe0..0x77fc2a, +1@0x77fbef)	0x80	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	1	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x77fc70		0xe0	0x82	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x77fd50		0x50	0x41	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x77fda0		0x10	0xd	—	—	na:other	region:third	L5-region	0	0	0	0	0	3	布局局部性推断：region 0x770000 内硬证据 47 条里 46 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x77fdb0		0x2e7	0x2a9	—	—	na:other	third-party	L1-location	0	0	2	2	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regex-automata-0.4.7/src/util/primitives.rs
-0x780097		0x36	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7800cd		0x93	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x780160		0x47	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7801a7		0xd0	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x780097	mid-insn(0x780060..0x7805d3, +4@0x780093)	0x36	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x7800cd	mid-insn(0x780060..0x7805d3, +2@0x7800cb)	0x93	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x780160	mid-insn(0x780060..0x7805d3, +1@0x78015f)	0x47	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x7801a7	mid-insn(0x780060..0x7805d3, +4@0x7801a3)	0xd0	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x780277		0xa9	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x780320		0x1a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x78033a		0x4b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x780385		0x53	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7803d8		0x18a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x780320	mid-insn(0x780060..0x7805d3, +1@0x78031f)	0x1a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x78033a	mid-insn(0x780060..0x7805d3, +5@0x780335)	0x4b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x780385	mid-insn(0x780060..0x7805d3, +2@0x780383)	0x53	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x7803d8	mid-insn(0x780060..0x7805d3, +4@0x7803d4)	0x18a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x780562		0xde	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x780640		0x120	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x780640	mid-insn(0x7805e0..0x780751, +2@0x78063e)	0x120	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x780760		0xd0	0xcb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x780830		0x30	0x29	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x780860		0x60	0x60	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -9532,7 +9533,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x7a0a80		0x14d	0x412	—	—	na:std-mono	struct:sortmono	L2-struct	4	3	0	0	6	0	std 单态化特征 A：自递归 2/步长 0x38/比较器 0+0/搬运 0/cmov 2/尺寸成对 True（0x412 字节）
 0x7a0bcd		0x343	—	—	—	na:other	region:third	L5-region	0	0	0	0	2	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7a0f10		0x1a5	0x148	—	—	na:other	region:third	L5-region	4	2	0	0	11	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7a10b5		0x36b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x7a10b5	mid-insn(0x7a1060..0x7a128e, +2@0x7a10b3)	0x36b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x7a1420		0x220	0x21e	—	—	na:other	region:third	L5-region	3	1	0	0	3	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7a1640		0x270	0x266	—	—	na:other	region:third	L5-region	4	2	0	0	4	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7a18b0		0x20	0x20	—	—	na:other	region:third	L5-region	2	2	0	0	2	1	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -9551,9 +9552,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x7a27e0		0x170	0x16e	—	—	na:other	region:third	L5-region	3	2	0	0	3	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7a2950		0xb0	0x1f3	—	—	na:other	region:third	L5-region	0	0	28	24	0	1	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7a2a00		0x25	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7a2a25		0x12b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x7a2a25	mid-insn(0x7a2950..0x7a2b43, +1@0x7a2a24)	0x12b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x7a2b50		0x5f	0x84	—	—	na:other	region:third	L5-region	0	0	88	56	0	2	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7a2baf		0x31	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x7a2baf	mid-insn(0x7a2b50..0x7a2bd4, +1@0x7a2bae)	0x31	—	—	fragment	na:other	dup:ghidra-split	L6-sites-interior	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/fde_interiors.py
 0x7a2be0		0x30	0x2d	—	—	na:other	region:third	L5-region	0	0	66	24	0	2	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7a2c10		0x70	0x6a	—	—	na:other	region:third	L5-region	0	0	10	6	0	1	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7a2c80		0xb0	0xa8	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x7a0000 内硬证据 29 条里 28 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -9812,7 +9813,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x7bef30		0x90	0x83	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x7b0000 内硬证据 45 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7befc0		0x1c0	0x1c0	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x7b0000 内硬证据 45 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7bf180		0x103	0x4e	—	—	na:other	region:third	L5-region	0	0	0	0	2	1	布局局部性推断：region 0x7b0000 内硬证据 45 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7bf283		0xfd	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x7b0000 内硬证据 45 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x7bf283	mid-insn(0x7bf260..0x7bf2e6, +6@0x7bf27d)	0xfd	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	1	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x7bf380		0x320	0x317	—	—	na:other	region:third	L5-region	3	3	0	0	3	0	布局局部性推断：region 0x7b0000 内硬证据 45 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7bf6a0		0x320	0x317	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x7b0000 内硬证据 45 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7bf9c0		0x90	0x83	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x7b0000 内硬证据 45 条里 41 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -9886,11 +9887,11 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x7d3ec0		0x790	0x78e	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7d4650		0x7f0	0x7ee	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7d4e40		0x90d	0x8b2	—	—	na:other	region:third	L5-region	0	0	0	0	1	1	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7d574d		0x1d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7d576a		0x1d	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7d5787		0xa3	—	—	—	na:other	region:third	L5-region	0	0	0	0	1	0	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7d582a		0x8	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x7d5832		0x1de	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x7d574d	mid-insn(0x7d5700..0x7d57f5, +1@0x7d574c)	0x1d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x7d576a	mid-insn(0x7d5700..0x7d57f5, +2@0x7d5768)	0x1d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x7d5787	mid-insn(0x7d5700..0x7d57f5, +3@0x7d5784)	0xa3	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	1	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x7d582a	mid-insn(0x7d5800..0x7d5a05, +2@0x7d5828)	0x8	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
+0x7d5832	mid-insn(0x7d5800..0x7d5a05, +2@0x7d5830)	0x1de	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x7d5a10		0x10	0x9	—	—	na:other	region:third	L5-region	0	0	0	0	0	2	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7d5a20		0x10	0x9	—	—	na:other	region:third	L5-region	0	0	0	0	0	2	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x7d5a30		0x10	0x9	—	—	na:other	region:third	L5-region	0	0	0	0	0	2	布局局部性推断：region 0x7d0000 内硬证据 17 条里 17 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -10703,7 +10704,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8588f0	alloc::raw_vec::finish_grow	0xb0	0xaf	—	entry	na:std-mono	spec-vec	L6-v3-e-clap	11	11	0	0	11	0	观测 std_raw_vec；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
 0x8589a0	RawVecInner::try_allocate_in	0xb0	0xa2	—	entry	na:std-mono	spec-vec	L6-m6-b	17	3	0	0	17	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
 0x858a50	RawVecInner::reserve::do_reserve_and_handle	0x90	0x8e	—	entry	na:std-mono	spec-vec	L6-m6-b	191	93	0	0	191	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
-0x858ae0		0xa0	0x58	—	—	na:gdext-glue	str-godot	L3-str	0	0	0	0	2	1	引用 Godot 引擎/gdext 字符串（AnyValueVector3iNodePathERR_SKIPget_dataNotFound）⇒ gdext 侧产物
+0x858ae0	<clap_builder::util::any_value::AnyValue as core::fmt::Debug>::fmt	0xa0	0x58	—	entry	na:other	third-party	L6-sites-clap	0	0	0	0	2	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
 0x858b80	clap_builder::util::any_value tail-jmp thunk	0x10	0x6	—	entry	na:other	dep:clap_builder	L6-v2-e13	0	0	0	0	0	1	观测 E1 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
 0x858b90		0x240	0x23a	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/error.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/parser/matches/arg_matches.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
 0x858dd0	core::slice::sort::shared::smallsort::insert_tail::<T>	0x120	0x115	—	entry	na:std-mono	spec-sort	L6-v3-e-clap	1	1	0	0	1	0	观测 std_slice_sort；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
@@ -10796,7 +10797,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x862170	clap_builder-4.5.11 tail-jump thunk -> 0x528070	0x20	0x1e	—	entry	na:other	dep:clap_builder	L6-v2-e13	1	1	0	0	1	0	观测 E3 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
 0x862190	<std::sync::reentrant_lock::ReentrantLockGuard<'_, _> as core::ops::drop::Drop>::drop	0x160	0x32	—	entry	na:std-mono	spec-drop	L6-v3-c2	2	1	0	0	7	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x8622f0	core::ptr::drop_in_place::<T>	0x100	0xf2	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x8623f0	core::ptr::drop_in_place::<alloc::sync::Arc<dyn core::any::Any+Send+Sync>>	0xd0	0x84	—	entry	na:std-mono	drop-glue	L6-v3-e-clap	0	0	10	9	0	1	观测 std_drop_glue；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
+0x8623f0	<alloc::sync::Arc<dyn core::any::Any + core::marker::Send + core::marker::Sync>>::drop_slow	0xd0	0x84	—	entry	na:std-mono	spec-rc	L6-sites-clap	0	0	10	9	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
 0x8624c0	<clap_builder::_ as core::any::Any>::type_id [@0x19e320]	0x10	0xe	—	entry	na:std-mono	spec-any-type-id	L6-v2-e2	0	0	0	0	0	1	观测 E2 uniq；见 fixtures/v2_task_e2_short.tsv 与 tools/v2_task_e2_short.py
 0x8624d0	<std::io::stdio::Stderr as is_terminal::IsTerminal>::is_terminal	0x20	0x13	—	entry	na:other	dep:is-terminal	L6-v2-e13	0	0	0	0	0	2	观测 E3 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
 0x8624f0	<std::io::stdio::Stdout as is_terminal::IsTerminal>::is_terminal	0x20	0x13	—	entry	na:other	dep:is-terminal	L6-v2-e13	0	0	0	0	0	2	观测 E3 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
@@ -11579,7 +11580,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8a8380	std::sys::thread_local::native::lazy::destroy [family]	0x60	0xc5	—	entry	na:std-mono	spec-tls	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8a83e0	inside 0x8a8380 [instruction fragment]	0xc0	—	—	fragment	na:other	dup:ghidra-split	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8a84a0		0x45	—	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x8a84e5		0xfb	—	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x8a84e5	mid-insn(0x8a8450..0x8a8552, +1@0x8a84e4)	0xfb	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x8a85e0	std::sys::thread_local::native::eager::destroy [family]	0x11	0x4b	—	entry	na:std-mono	spec-tls	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8a85f1	inside 0x8a85e0 [instruction fragment]	0x3f	—	—	fragment	na:other	dup:ghidra-split	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8a8630	<&godot_core::builtin::plane::Plane as core::fmt::Debug>::fmt	0x70	0x63	—	entry	na:gdext-glue	godot-core	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
@@ -12182,12 +12183,12 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8f4670		0x40	0x3c	—	—	na:std-mono	region:std	L5-region	0	0	2	1	0	1	布局局部性推断：region 0x8f0000 内硬证据 38 条里 36 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x8f46b0		0x40	0x3f	—	—	na:std-mono	region:std	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x8f0000 内硬证据 38 条里 36 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x8f46f0		0x20	0x1d	—	—	na:std-mono	region:std	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x8f0000 内硬证据 38 条里 36 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x8f4710		0x40	0x32	—	—	na:gdext-glue	struct:G1	L2-struct	0	0	9	9	0	1	结构证据 G1（体积 0x40 ≤ 上限 0x721；调用点 0、表槽 1）
+0x8f4710	<std::thread::id::ThreadId>::new	0x40	0x32	—	entry	na:std-mono	spec-std	L6-sites-runtime	0	0	9	9	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
 0x8f4750		0x40	0x3b	—	—	na:std-mono	region:std	L5-region	0	0	5	5	0	1	布局局部性推断：region 0x8f0000 内硬证据 38 条里 36 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x8f4790		0x20	0x11	—	—	na:std-mono	region:std	L5-region	0	0	9	9	0	1	布局局部性推断：region 0x8f0000 内硬证据 38 条里 36 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x8f47b0		0x30	0x25	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x8f47e0		0x70	0x67	—	—	na:std-mono	region:std	L5-region	0	0	3	3	0	1	布局局部性推断：region 0x8f0000 内硬证据 38 条里 36 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x8f4850		0x150	0x145	—	—	na:gdext-glue	struct:G1	L2-struct	0	0	47	39	0	1	结构证据 G1（体积 0x150 ≤ 上限 0x721；调用点 0、表槽 1）
+0x8f4850	<std::sync::mpmc::context::Context>::new	0x150	0x145	—	entry	na:std-mono	spec-std	L6-sites-runtime	0	0	47	39	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
 0x8f49a0		0x20	0x1d	—	—	na:std-mono	region:std	L5-region	0	0	5	5	0	1	布局局部性推断：region 0x8f0000 内硬证据 38 条里 36 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x8f49c0		0x20	0x1d	—	—	na:std-mono	region:std	L5-region	0	0	5	5	0	1	布局局部性推断：region 0x8f0000 内硬证据 38 条里 36 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x8f49e0		0x360	0x358	—	—	na:std-mono	std:	L1-location	2	2	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
@@ -12303,7 +12304,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x9059a3		0x16d	0x168	—	—	na:std-mono	region:std	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x905b10		0x20	0x1a	—	—	na:std-mono	region:std	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x905b30		0x10	0x9	—	—	na:std-mono	region:std	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x905b40		0x140	0x13a	—	—	na:gdext-glue	struct:G1	L2-struct	0	0	2	2	0	1	结构证据 G1（体积 0x140 ≤ 上限 0x721；调用点 0、表槽 1）
+0x905b40	std::panic::get_backtrace_style	0x140	0x13a	—	entry	na:std-mono	spec-std	L6-sites-runtime	0	0	2	2	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
 0x905c80		0x9	0x9	—	—	na:std-mono	region:std	L5-region	0	0	37	36	0	1	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x905c89		0x137	0x135	—	—	na:std-mono	region:std	L5-region	0	0	4	4	0	1	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x905dc0		0xc0	0xb1	—	—	na:std-mono	region:std	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
@@ -12321,7 +12322,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x9067f0		0xb0	0xab	—	—	na:std-mono	region:std	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x9068a0		0x150	0x148	—	—	na:std-mono	region:std	L5-region	0	0	5	2	0	1	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x9069f0		0xe0	0xdf	—	—	na:std-mono	region:std	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
-0x906ad0		0x70	0x63	—	—	na:gdext-glue	struct:G1	L2-struct	0	0	2	2	0	1	结构证据 G1（体积 0x70 ≤ 上限 0x721；调用点 0、表槽 1）
+0x906ad0	std::sys::backtrace::lock	0x70	0x63	—	entry	na:std-mono	spec-std	L6-sites-runtime	0	0	2	2	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/std_fde_edges.py
 0x906b40		0x20	0x1d	—	—	na:std-mono	std:	L1-location	0	0	1	1	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x906b60		0x30	0x2f	—	—	na:std-mono	region:std	L5-region	0	0	33	30	0	1	布局局部性推断：region 0x900000 内硬证据 45 条里 43 条是 std（≥85%） ⇒ 该 region 的未定函数判 std；**是推断不是观测**
 0x906b90		0x120	0x111	—	—	na:std-mono	std:	L1-location	3	3	0	0	3	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）

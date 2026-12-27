@@ -1,0 +1,177 @@
+addr	group	fde_start	fde_end	old_layer	old_cls	old_sub	cls	sub	role	probe	evidence
+0x3b9f60	godot	0x3b9f60	0x3ba128	L4-prop	na:gdext-glue	prop:gdext	na:gdext-glue	godot-core	core::ptr::drop_in_place::<godot_core::registry::method::ClassMethodInfo>	godot_drop_sites	观测 10 个调用点，含 0x3b7150@0x3b71cd。
+0x3c0d00	clap	0x3c0d00	0x3c10f5	L1-location	na:std-mono	std:	na:other	third-party	clap_builder::builder::command::Command::try_get_matches_from::<alloc::vec::Vec<alloc::string::String>, alloc::string::String>	clap_argument_sites	推断 Parser 0x3aab8c，双解析槽 0x9bac70，清理 Command。Mac arm64 0x37d78、Android 0x3b4fcc。见 tools/clap_argument_sites.py
+0x3c9d10	godot	0x3c9d10	0x3c9dd1	L4-prop	na:gdext-glue	prop:gdext	na:gdext-glue	godot-core	core::ptr::drop_in_place::<godot_core::registry::method::MethodParamOrReturnInfo>	godot_drop_sites	观测 14 个调用点，含 0x3b9f60@0x3b9fbd。按参数数组及方法上下文定名，和 PropertyInfo 释放同形。
+0x3c9e20	clap	0x3c9e20	0x3c9fd0	L6-v3-e-clap	na:std-mono	drop-glue	na:other	drop-glue	core::ptr::drop_in_place<clap_builder::parser::matches::matched_arg::MatchedArg>	clap_argument_sites	推断 FlatMap 步长 0x68，区别于 Arg 的 0x228。Mac x64 0xdd800、Android 0x3bb664。见 tools/clap_argument_sites.py
+0x3edf30	clap	0x3edf30	0x3ee028	L6-v3-e-ruststd	na:other	clap-anstream	na:other	clap-anstream	clap_builder::util::any_value::AnyValue::downcast_into::<u16>	clap_argument_sites	推断 0x3edf95 读半字，Mac x64 0x217e0、Android 0x42226c。见 tools/clap_argument_sites.py
+0x3ee030	clap	0x3ee030	0x3ee186	L6-v3-e-ruststd	na:other	clap-anstream	na:other	clap-anstream	clap_builder::util::any_value::AnyValue::downcast_into::<alloc::string::String>	clap_argument_sites	推断 0x3ee096 起读三字，Mac x64 0x21690、Android 0x4223c8 调 String::clone。见 tools/clap_argument_sites.py
+0x418b10	godot	0x418b10	0x418b76	L4-prop	na:gdext-glue	prop:gdext	na:gdext-glue	godot-core	<godot_core::obj::raw_gd::RawGd<T> as core::ops::drop::Drop>::drop	godot_drop_sites	观测 7 个调用点，含 0x417560@0x417b81。
+0x419430	godot	0x419430	0x41948c	L4-prop	na:gdext-glue	prop:gdext	na:std-mono	drop-glue	core::ptr::drop_in_place::<alloc::vec::Vec<alloc::boxed::Box<dyn for<'a> core::ops::function::FnMut<(&'a str,), Output = ()>>>>	godot_drop_sites	观测 1 个调用点，含 0x419bd0@0x419c70。
+0x419ac0	godot	0x419ac0	0x419bca	L4-prop	na:gdext-glue	prop:gdext	na:other	drop-glue	core::ptr::drop_in_place::<graphwarrust::graphwar_plane::GraphwarPlane>	godot_drop_sites	观测 3 个调用点，含 0x412510@0x4129fb。
+0x419bd0	godot	0x419bd0	0x419cf1	L4-prop	na:gdext-glue	prop:gdext	na:other	drop-glue	core::ptr::drop_in_place::<graphwarrust::graphwar_button::GraphwarButton>	godot_drop_sites	观测 3 个调用点，含 0x40f820@0x40fd62。
+0x419d00	godot	0x419d00	0x419e07	L4-prop	na:gdext-glue	prop:gdext	na:other	drop-glue	core::ptr::drop_in_place::<graphwarrust::obstacle_drawer::ObstacleDrawer>	godot_drop_sites	观测 2 个调用点，含 0x419ac0@0x419b54。
+0x41a8c0	godot	0x41a8c0	0x41a9c1	L4-prop	na:gdext-glue	prop:gdext	na:other	drop-glue	core::ptr::drop_in_place::<graphwarrust::graphwar_function_input::GraphwarFunctionInput>	godot_drop_sites	观测 3 个调用点，含 0x410920@0x410f23。
+0x437270	clap	0x437270	0x4377a4	L1-location	na:std-mono	std:	na:other	third-party	clap_builder::parser::matches::arg_matches::ArgMatches::try_remove_one::<alloc::string::String>	clap_argument_sites	推断 首末两个地址参数，0x4375b7 调 0x3ee030。Mac x64 0xc6000、Android 0x45b528。见 tools/clap_argument_sites.py
+0x4377b0	clap	0x4377b0	0x437cd4	L1-location	na:std-mono	std:	na:other	third-party	clap_builder::parser::matches::arg_matches::ArgMatches::try_remove_one::<u16>	clap_argument_sites	推断 中间三个端口参数，0x437af9 调 0x3edf30。Mac x64 0xc6550、Android 0x45b8c4。见 tools/clap_argument_sites.py
+0x43c9c0	clap	0x43c9c0	0x43cb70	L3-str	na:gdext-glue	str-godot	na:other	drop-glue	core::ptr::drop_in_place<clap_builder::parser::matches::matched_arg::MatchedArg>	clap_argument_sites	推断 两种 try_remove_one 各调两次，归一与 0x3c9e20 相同。upcast_ref 位于后续 FDE。见 tools/clap_argument_sites.py
+0x4dae60	godot	0x4dae60	0x4db028	L4-prop	na:gdext-glue	prop:gdext	na:gdext-glue	godot-core	core::ptr::drop_in_place::<godot_core::registry::method::ClassMethodInfo>	godot_drop_sites	观测 12 个调用点，含 0x4d9830@0x4d98a7。
+0x4db0a0	godot	0x4db0a0	0x4db1c1	L4-prop	na:gdext-glue	prop:gdext	na:other	drop-glue	core::ptr::drop_in_place::<graphwarrust::graphwar_button::GraphwarButton>	godot_drop_sites	观测 2 个调用点，含 0x40f820@0x40fd32。
+0x502400	godot	0x502400	0x5024c1	L4-prop	na:gdext-glue	prop:gdext	na:gdext-glue	godot-core	core::ptr::drop_in_place::<godot_core::registry::info::property_info::PropertyInfo> [family]	godot_drop_sites	观测 18 个调用点，含 0x4de210@0x4de369。限于 PropertyInfo 族，未唯一确定类型。
+0x502520	godot	0x502520	0x5025f1	L4-prop	na:gdext-glue	prop:gdext	na:std-mono	drop-glue	core::ptr::drop_in_place::<alloc::vec::Vec<godot_core::builtin::variant::Variant>>	godot_drop_sites	观测 16 个调用点，含 0x4de450@0x4de6a0。
+0x502640	godot	0x502640	0x5026ff	L4-prop	na:gdext-glue	prop:gdext	na:std-mono	drop-glue	core::ptr::drop_in_place::<alloc::vec::Vec<godot_core::registry::method::MethodParamOrReturnInfo>>	godot_drop_sites	观测 16 个调用点，含 0x4de450@0x4de679。
+0x547dff	low	0x547dc0	0x547f6f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x547dc0..0x547f6f, +2@0x547dfd)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x547e05	low	0x547dc0	0x547f6f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x547dc0..0x547f6f, +3@0x547e02)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x547e20	low	0x547dc0	0x547f6f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x547dc0..0x547f6f, +6@0x547e1a)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x547f02	low	0x547dc0	0x547f6f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x547dc0..0x547f6f, +4@0x547efe)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x547f15	low	0x547dc0	0x547f6f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x547dc0..0x547f6f, +5@0x547f10)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x547f50	low	0x547dc0	0x547f6f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x547dc0..0x547f6f, +3@0x547f4d)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x548036	low	0x547fa0	0x5480b5	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x547fa0..0x5480b5, +5@0x548031)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x548075	low	0x547fa0	0x5480b5	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x547fa0..0x5480b5, +5@0x548070)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5480ed	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +3@0x5480ea)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x548102	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +3@0x5480ff)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54811f	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +6@0x548119)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54814b	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +6@0x548145)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x548170	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +6@0x54816a)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5481f5	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +6@0x5481ef)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x548299	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +4@0x548295)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5482cf	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +1@0x5482ce)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5482ea	low	0x5480c0	0x5482f3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5480c0..0x5482f3, +1@0x5482e9)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5483a6	low	0x548350	0x54848f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x548350..0x54848f, +4@0x5483a2)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x548402	low	0x548350	0x54848f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x548350..0x54848f, +6@0x5483fc)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x548428	low	0x548350	0x54848f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x548350..0x54848f, +2@0x548426)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x548806	low	0x5487b0	0x548830	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5487b0..0x548830, +3@0x548803)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5492bf	interior	0x5492a0	0x5493ff	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5492a0..0x5493ff, +4@0x5492bb)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5492d2	interior	0x5492a0	0x5493ff	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5492a0..0x5493ff, +2@0x5492d0)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5494f5	low	0x5494a0	0x54965e	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5494a0..0x54965e, +1@0x5494f4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54963a	low	0x5494a0	0x54965e	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5494a0..0x54965e, +2@0x549638)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x549672	low	0x549660	0x5496c1	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x549660..0x5496c1, +1@0x549671)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54b1ae	low	0x54b1a0	0x54b44f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x54b1a0..0x54b44f, +4@0x54b1aa)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54b237	low	0x54b1a0	0x54b44f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x54b1a0..0x54b44f, +1@0x54b236)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54b26d	low	0x54b1a0	0x54b44f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x54b1a0..0x54b44f, +3@0x54b26a)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54b2a9	low	0x54b1a0	0x54b44f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x54b1a0..0x54b44f, +1@0x54b2a8)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54b2be	low	0x54b1a0	0x54b44f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x54b1a0..0x54b44f, +1@0x54b2bd)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54b325	low	0x54b1a0	0x54b44f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x54b1a0..0x54b44f, +1@0x54b324)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x54b390	low	0x54b1a0	0x54b44f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x54b1a0..0x54b44f, +3@0x54b38d)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x550346	low	0x550260	0x5504d1	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x550260..0x5504d1, +5@0x550341)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x554f9c	low	0x554f70	0x555040	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x554f70..0x555040, +2@0x554f9a)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x55a2bd	low	0x55a290	0x55a35d	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x55a290..0x55a35d, +2@0x55a2bb)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x55bdda	low	0x55bda0	0x55be99	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x55bda0..0x55be99, +6@0x55bdd4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x564896	low	0x564860	0x564e7e	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x564860..0x564e7e, +2@0x564894)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x566c52	low	0x566c20	0x566ce9	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x566c20..0x566ce9, +2@0x566c50)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5674ce	interior	0x5674c0	0x567515	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5674c0..0x567515, +2@0x5674cc)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x567503	interior	0x5674c0	0x567515	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5674c0..0x567515, +1@0x567502)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5721d8	low	0x5721a0	0x572217	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5721a0..0x572217, +1@0x5721d7)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x572246	interior	0x572220	0x57230a	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x572220..0x57230a, +2@0x572244)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5722c4	interior	0x572220	0x57230a	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x572220..0x57230a, +6@0x5722be)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x57d6c9	interior	0x57d630	0x57d6cd	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x57d630..0x57d6cd, +2@0x57d6c7)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5ac73d	interior	0x5ac730	0x5ac774	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5ac730..0x5ac774, +2@0x5ac73b)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5ad8fb	low	0x5ad890	0x5ad946	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5ad890..0x5ad946, +2@0x5ad8f9)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5b21cd	low	0x5b21a0	0x5b25a0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5b21a0..0x5b25a0, +2@0x5b21cb)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5b2226	low	0x5b21a0	0x5b25a0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5b21a0..0x5b25a0, +1@0x5b2225)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5b22d0	low	0x5b21a0	0x5b25a0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5b21a0..0x5b25a0, +5@0x5b22cb)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5b23a6	low	0x5b21a0	0x5b25a0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5b21a0..0x5b25a0, +4@0x5b23a2)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5b23e0	low	0x5b21a0	0x5b25a0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5b21a0..0x5b25a0, +1@0x5b23df)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5b24cd	low	0x5b21a0	0x5b25a0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5b21a0..0x5b25a0, +5@0x5b24c8)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5b24f0	low	0x5b21a0	0x5b25a0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5b21a0..0x5b25a0, +1@0x5b24ef)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5b2526	low	0x5b21a0	0x5b25a0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5b21a0..0x5b25a0, +4@0x5b2522)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5c641a	low	0x5c5f70	0x5c64c2	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5c5f70..0x5c64c2, +1@0x5c6419)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5c6439	low	0x5c5f70	0x5c64c2	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5c5f70..0x5c64c2, +1@0x5c6438)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5cc395	low	0x5cc370	0x5cc4cf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5cc370..0x5cc4cf, +2@0x5cc393)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5cdbad	low	0x5cdb60	0x5cdcbf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5cdb60..0x5cdcbf, +7@0x5cdba6)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8d8a	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +4@0x5d8d86)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8df2	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +3@0x5d8def)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8e0d	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +3@0x5d8e0a)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8e30	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +2@0x5d8e2e)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8ec3	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +2@0x5d8ec1)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8f82	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +4@0x5d8f7e)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8fa9	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +1@0x5d8fa8)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8fd6	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +4@0x5d8fd2)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d8ff0	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +3@0x5d8fed)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d9040	low	0x5d8d20	0x5d9041	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d8d20..0x5d9041, +5@0x5d903b)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d90ab	low	0x5d9050	0x5d90fb	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9050..0x5d90fb, +3@0x5d90a8)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d90c7	low	0x5d9050	0x5d90fb	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9050..0x5d90fb, +3@0x5d90c4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d9111	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +1@0x5d9110)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d911d	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +4@0x5d9119)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d9132	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +4@0x5d912e)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d9147	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +4@0x5d9143)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d9173	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +6@0x5d916d)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d9186	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +4@0x5d9182)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d91e7	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +2@0x5d91e5)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d9257	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +4@0x5d9253)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d9270	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +1@0x5d926f)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5d92d5	low	0x5d9100	0x5d92e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5d9100..0x5d92e6, +4@0x5d92d1)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5db922	sort	0x5db8d0	0x5db9f9	L5-region	na:other	region:third	na:std-mono	dup:ghidra-split	mid-insn(0x5db8d0..0x5db9f9, +3@0x5db91f)	std_fde_edges	观测 0x60d8b0@0x60d958 → 0x60de60 → 槽 0x9bd4c8 → 0x5db8d0，步长 16 B。推断父函数为 heapsort。
+0x5dba17	sort	0x5dba00	0x5dbb00	L5-region	na:other	region:third	na:std-mono	dup:ghidra-split	mid-insn(0x5dba00..0x5dbb00, +5@0x5dba12)	std_fde_edges	观测 0x60d740@0x60d7d6 → 0x60da70 → 槽 0x9bd4d0 → 0x5dba00，步长 8 B。推断父函数为 heapsort。
+0x5dbb12	low	0x5dbb00	0x5dbdaf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5dbb00..0x5dbdaf, +1@0x5dbb11)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5dbd2d	low	0x5dbb00	0x5dbdaf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5dbb00..0x5dbdaf, +4@0x5dbd29)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5dbd3d	low	0x5dbb00	0x5dbdaf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5dbb00..0x5dbdaf, +6@0x5dbd37)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df22b	low	0x5df210	0x5df443	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df210..0x5df443, +1@0x5df22a)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df292	low	0x5df210	0x5df443	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df210..0x5df443, +3@0x5df28f)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df378	low	0x5df210	0x5df443	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df210..0x5df443, +1@0x5df377)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df46d	low	0x5df450	0x5df47b	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df450..0x5df47b, +2@0x5df46b)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df49c	low	0x5df480	0x5df5bf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df480..0x5df5bf, +3@0x5df499)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df4c1	low	0x5df480	0x5df5bf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df480..0x5df5bf, +4@0x5df4bd)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df530	low	0x5df480	0x5df5bf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df480..0x5df5bf, +4@0x5df52c)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df570	low	0x5df480	0x5df5bf	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df480..0x5df5bf, +5@0x5df56b)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df936	low	0x5df8f0	0x5df98d	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df8f0..0x5df98d, +1@0x5df935)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5df9b7	low	0x5df990	0x5df9ca	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5df990..0x5df9ca, +3@0x5df9b4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e072a	low	0x5e0700	0x5e077e	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0700..0x5e077e, +4@0x5e0726)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e08a5	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +2@0x5e08a3)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e0979	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +4@0x5e0975)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e09cc	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +1@0x5e09cb)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e0a7a	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +2@0x5e0a78)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e0ac6	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +2@0x5e0ac4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e0b08	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +4@0x5e0b04)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e0b83	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +1@0x5e0b82)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e0bc1	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +1@0x5e0bc0)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e0bee	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +4@0x5e0bea)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e0c12	low	0x5e0850	0x5e0e05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e0850..0x5e0e05, +5@0x5e0c0d)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5e6553	low	0x5e6500	0x5e657c	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5e6500..0x5e657c, +5@0x5e654e)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5f01ab	low	0x5f0170	0x5f0264	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5f0170..0x5f0264, +7@0x5f01a4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x5fb5a4	low	0x5fb580	0x5fb65d	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x5fb580..0x5fb65d, +4@0x5fb5a0)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x60afce	low	0x60af90	0x60b08e	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x60af90..0x60b08e, +1@0x60afcd)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x60d740	sort	0x60d740	0x60d8a2	L5-region	na:other	region:third	na:std-mono	slice-sort	core::slice::sort::unstable::ipnsort [stride 8]	std_fde_edges	观测 0x60d740@0x60d7d6 → 0x60da70 → 槽 0x9bd4d0 → 0x5dba00，步长 8 B。
+0x60d8b0	sort	0x60d8b0	0x60da6b	L5-region	na:other	region:third	na:std-mono	slice-sort	core::slice::sort::unstable::ipnsort [stride 16]	std_fde_edges	观测 0x60d8b0@0x60d958 → 0x60de60 → 槽 0x9bd4c8 → 0x5db8d0，步长 16 B。
+0x60da70	sort	0x60da70	0x60de5b	L5-region	na:other	region:third	na:std-mono	slice-sort	core::slice::sort::unstable::quicksort::quicksort [stride 8]	std_fde_edges	观测 0x60d740@0x60d7d6 → 0x60da70 → 槽 0x9bd4d0 → 0x5dba00，步长 8 B。
+0x60de60	sort	0x60de60	0x60e2ef	L5-region	na:other	region:third	na:std-mono	slice-sort	core::slice::sort::unstable::quicksort::quicksort [stride 16]	std_fde_edges	观测 0x60d8b0@0x60d958 → 0x60de60 → 槽 0x9bd4c8 → 0x5db8d0，步长 16 B。
+0x6196d9	low	0x619690	0x61970a	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x619690..0x61970a, +5@0x6196d4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x66da54	low	0x66da40	0x66dad1	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x66da40..0x66dad1, +1@0x66da53)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x681041	interior	0x681000	0x6810e1	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x681000..0x6810e1, +6@0x68103b)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x6833eb	interior	0x6833a0	0x68348f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x6833a0..0x68348f, +2@0x6833e9)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x683426	interior	0x6833a0	0x68348f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x6833a0..0x68348f, +2@0x683424)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x68eef0	low	0x68eec0	0x68efc0	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x68eec0..0x68efc0, +2@0x68eeee)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x69182f	low	0x691810	0x69186f	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x691810..0x69186f, +2@0x69182d)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x691943	low	0x691930	0x691997	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x691930..0x691997, +1@0x691942)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x691cac	low	0x691c70	0x691d37	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x691c70..0x691d37, +1@0x691cab)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x692272	low	0x692220	0x69248e	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x692220..0x69248e, +4@0x69226e)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x6962c8	interior	0x6962a0	0x696327	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x6962a0..0x696327, +2@0x6962c6)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x6970c4	low	0x697070	0x697170	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x697070..0x697170, +3@0x6970c1)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x770a7e	low	0x770a60	0x770bd4	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x770a60..0x770bd4, +3@0x770a7b)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x770c0c	low	0x770be0	0x770cc3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x770be0..0x770cc3, +6@0x770c06)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x779a9d	low	0x779a80	0x779af6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x779a80..0x779af6, +4@0x779a99)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x77fbf0	low	0x77fbe0	0x77fc2a	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x77fbe0..0x77fc2a, +1@0x77fbef)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x780097	low	0x780060	0x7805d3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x780060..0x7805d3, +4@0x780093)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7800cd	low	0x780060	0x7805d3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x780060..0x7805d3, +2@0x7800cb)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x780160	low	0x780060	0x7805d3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x780060..0x7805d3, +1@0x78015f)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7801a7	low	0x780060	0x7805d3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x780060..0x7805d3, +4@0x7801a3)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x780320	low	0x780060	0x7805d3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x780060..0x7805d3, +1@0x78031f)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x78033a	low	0x780060	0x7805d3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x780060..0x7805d3, +5@0x780335)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x780385	low	0x780060	0x7805d3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x780060..0x7805d3, +2@0x780383)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7803d8	low	0x780060	0x7805d3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x780060..0x7805d3, +4@0x7803d4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x780640	low	0x7805e0	0x780751	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7805e0..0x780751, +2@0x78063e)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7a10b5	low	0x7a1060	0x7a128e	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7a1060..0x7a128e, +2@0x7a10b3)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7a2a25	interior	0x7a2950	0x7a2b43	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7a2950..0x7a2b43, +1@0x7a2a24)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7a2baf	interior	0x7a2b50	0x7a2bd4	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7a2b50..0x7a2bd4, +1@0x7a2bae)	fde_interiors	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7bf283	low	0x7bf260	0x7bf2e6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7bf260..0x7bf2e6, +6@0x7bf27d)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7d574d	low	0x7d5700	0x7d57f5	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7d5700..0x7d57f5, +1@0x7d574c)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7d576a	low	0x7d5700	0x7d57f5	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7d5700..0x7d57f5, +2@0x7d5768)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7d5787	low	0x7d5700	0x7d57f5	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7d5700..0x7d57f5, +3@0x7d5784)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7d582a	low	0x7d5800	0x7d5a05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7d5800..0x7d5a05, +2@0x7d5828)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x7d5832	low	0x7d5800	0x7d5a05	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x7d5800..0x7d5a05, +2@0x7d5830)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x858ae0	clap	0x858ae0	0x858b38	L3-str	na:gdext-glue	str-godot	na:other	third-party	<clap_builder::util::any_value::AnyValue as core::fmt::Debug>::fmt	clap_argument_sites	推断 0x955a58 虚表，AnyValue 与 inner 长 8、5。Mac x64 0x4c8c30、Android 0x7a0618。见 tools/clap_argument_sites.py
+0x8623f0	clap	0x8623f0	0x862474	L6-v3-e-clap	na:std-mono	drop-glue	na:std-mono	spec-rc	<alloc::sync::Arc<dyn core::any::Any + core::marker::Send + core::marker::Sync>>::drop_slow	clap_argument_sites	推断 0x43c733 减强引用后尾跳，0x862418 动态析构，0x862420 减弱引用。Mac x64 0x4d8fd0。见 tools/clap_argument_sites.py
+0x8a84e5	low	0x8a8450	0x8a8552	L5-region	na:gdext-glue	region:gdext	na:other	dup:ghidra-split	mid-insn(0x8a8450..0x8a8552, +1@0x8a84e4)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
+0x8f4710	runtime	0x8f4710	0x8f4742	L2-struct	na:gdext-glue	struct:G1	na:std-mono	spec-std	<std::thread::id::ThreadId>::new	std_fde_edges	观测 槽 0x9bb968 的 9 次调用，8 B 原子操作指向 0x9c39e8。
+0x8f4850	runtime	0x8f4850	0x8f4995	L2-struct	na:gdext-glue	struct:G1	na:std-mono	spec-std	<std::sync::mpmc::context::Context>::new	std_fde_edges	观测 槽 0x9bb2c8 的 47 次调用，8 B 原子操作指向 0x9c39e8。
+0x905b40	runtime	0x905b40	0x905c7a	L2-struct	na:gdext-glue	struct:G1	na:std-mono	spec-std	std::panic::get_backtrace_style	std_fde_edges	观测 槽 0x9bf7d0 的 2 次调用，1 B 原子操作指向 0x9c3958。
+0x906ad0	runtime	0x906ad0	0x906b33	L2-struct	na:gdext-glue	struct:G1	na:std-mono	spec-std	std::sys::backtrace::lock	std_fde_edges	观测 槽 0x9bf650 的 2 次调用，4 B 原子操作指向 0x9c3a10。

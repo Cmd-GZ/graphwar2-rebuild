@@ -71,6 +71,7 @@ LEDGER_FILES = (
     "v3_task_f2_hrest_rest.tsv",
     "teamwork_followup.tsv",
     "entry_review.tsv",
+    "fde_review.tsv",
 )
 
 
@@ -137,6 +138,8 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["v2_off_denom_overlap_rows"], 12)
         self.assertEqual(summary["v2_src_gaps"], 5)
         self.assertEqual(summary["v3_in_denom_rows"], 1666)
+        self.assertEqual(summary["v3_live_rows"], 1662)
+        self.assertEqual(summary["fde_review_rows"], 176)
         self.assertEqual(summary["v3_off_denom_rows"], 1322)
         self.assertEqual(summary["cph_rows"], 24)
 
@@ -749,6 +752,11 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             ("global_triage.tsv", "0x6785a0", "size_fde", "0x1d6", "Review FDE size mismatch"),
             ("global_triage.tsv", "0x6a7bd6", "layer", "L6-review-io", "Review ledger mismatch"),
             ("global_triage.tsv", "0x543460", "cls", "na:other", "Review ledger mismatch"),
+            ("global_triage.tsv", "0x3c9e20", "name", "Arg", "FDE review mismatch"),
+            ("global_triage.tsv", "0x3edf30", "layer", "L6-v3-e-ruststd", "FDE review address mismatch"),
+            ("global_triage.tsv", "0x5db922", "attributed", "entry", "FDE review mismatch"),
+            ("fde_review.tsv", "0x3c9d10", "role", "GString::drop", "FDE review rejected"),
+            ("v3_task_e_clap_regex.tsv", "0x8623f0", "concrete_symbol", "Arc::drop_slow", "entry at 0x8623f0"),
             ("entry_review.tsv", "0x8a8d47", "fde_start", "0x8a8d47", "Review projection rejected"),
         ):
             with self.subTest(file=file, addr=addr), tempfile.TemporaryDirectory() as tmp:

@@ -78,7 +78,6 @@ import io
 import json
 import os
 import pickle
-import random
 import re
 import struct
 import sys
@@ -90,6 +89,7 @@ sys.path.insert(0, HERE)
 
 import addr_probe as ap  # noqa: E402
 import retain_sites  # noqa: E402
+import fde_review  # noqa: E402
 import cyclic_sites  # noqa: E402
 import contact_sites  # noqa: E402
 import turn_sites  # noqa: E402
@@ -112,7 +112,7 @@ import level_shims  # noqa: E402
 import parser_sites  # noqa: E402
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64  # noqa: E402
 from capstone.x86 import (  # noqa: E402
-    X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP,
+    X86_OP_IMM, X86_OP_MEM, X86_REG_RIP,
 )
 
 OUT = os.path.join(ROOT, "fixtures", "global_triage.tsv")
@@ -871,8 +871,6 @@ def classify(ctx, s, f, callers, bnd, cov, cls_index, size_freq, shared_locs,
     `use_ledger=False` ⇒ **不看 527 台账 / T82 台账**，只靠 L1–L3 的独立证据判。
     控制组的「独立」列用这个，这样 A/B 组才是真正的独立复核，而不是把 T82 的结论抄一遍。
     """
-    size = f["size"]
-    size_eff = max(size, f["size_fde"])
     # --- 第一层：Location 硬归属 ---
     fam_files = collections.Counter()
     fam_lines = collections.defaultdict(list)
@@ -1494,6 +1492,7 @@ def observed_entries(ctx, starts, cov):
     out.update(teamwork_followup.entries(ROOT, starts, cov, out, T93_MANUAL_NA))
     import entry_review
     out.update(entry_review.entries(ROOT, starts, cov, out, T93_MANUAL_NA))
+    out.update(fde_review.entries(ROOT, starts, cov, out, T93_MANUAL_NA))
     grid = grid_sites.validate(ctx)
     if out.get(grid_sites.OCCUPANTS, {}).get("name") != grid.pop(grid_sites.OCCUPANTS):
         raise ValueError("路径计算的占位表特化与 G5 冲突")
@@ -2663,7 +2662,7 @@ def build_all(verbose=True, use_manual=True, use_entries=True, cache_path=None):
                 L = any_location(ctx, t)
                 if L:
                     owners["%s:%d:%d" % L].add(s)
-    shared = {l for l, ss in owners.items() if len(ss) >= 2}
+    shared = {loc for loc, ss in owners.items() if len(ss) >= 2}
     if verbose:
         print("体积上限 %#x；有 .rela.dyn 表槽的函数 %d；共享 Location 组 %d"
               % (VOL_CAP, sum(1 for f in funcs.values() if f["slots"]), len(shared)))
@@ -2691,7 +2690,11 @@ def build_all(verbose=True, use_manual=True, use_entries=True, cache_path=None):
     if use_entries:
         checked = observed_entries(ctx, starts, cov)
         for row in rows:
-            row.update(checked.get(int(row["addr"], 16), {}))
+            hit = checked.get(int(row["addr"], 16))
+            if hit:
+                if hit["layer"].startswith(fde_review.PREFIX):
+                    fde_review.check_initial(row, hit)
+                row.update(hit)
         if verbose:
             print("L6 入口及分段（不含 527）", dict(collections.Counter(r["sub"] for r in checked.values())))
     if use_manual:
@@ -2918,6 +2921,7 @@ def write_tsv(rows, path=OUT):
         fh.write("# L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。\n")
         fh.write("# L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。\n")
         fh.write("# L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。\n")
+        fh.write("# L6-sites-* 按 FDE 和调用证据复核 176 个起点。其中四个覆盖 v3 旧名，保留原裁决。见 fixtures/fde_review.tsv。\n")
         fh.write("# L6-review-* 为 M6 的 Godot 余项与 v3 暂留的库入口复核，见 fixtures/entry_review.tsv 与 docs/06-verification.md §237。\n")
         fh.write("# L6-m6-{b,c,extra} 为 Teamwork 冻结样本复查及关联入口，见 fixtures/teamwork_followup.tsv 与 docs/06-verification.md §234。\n")
         fh.write("# layer=L1-t93 的 %d 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；\n"
@@ -3099,7 +3103,8 @@ def _crate_tokens(name, reg3):
         if ("%d%s" % (len(k), k)) in name or (k + "..") in name or (k + "::") in name:
             out.add(k)
     for m in re.finditer(r"Cs[0-9A-Za-z]{16}_(\d+)([A-Za-z0-9_]+)", name):
-        L = int(m.group(1)); t = m.group(2)
+        L = int(m.group(1))
+        t = m.group(2)
         if len(t) == L:
             out.add(t)
     return out
@@ -3433,11 +3438,11 @@ def _denom_linux_selftest(lin):
     """预注册 §5 C5：用同一套 Location 解析对 527 行复算 `(主文件, 主文件行数)` 与台账对照。"""
     import naming_android as NA
     import pickle
-    l = NA.Side(DENOM_BINARY, "linux")
+    linux_side = NA.Side(DENOM_BINARY, "linux")
     with open(NA.find(NA.GHIDRA_REL), "rb") as stream:
         g = pickle.load(stream)
     gs = sorted(int(x, 16) if isinstance(x, str) else int(x) for x in g)
-    fdes = dict(NA.fde_ranges(l.elf))
+    fdes = dict(NA.fde_ranges(linux_side.elf))
     starts = sorted(set(gs) | set(fdes))
     pos = {v: i for i, v in enumerate(starts)}
     ranges = {}
@@ -3448,7 +3453,7 @@ def _denom_linux_selftest(lin):
             i = pos.get(va)
             nxt = starts[i + 1] if (i is not None and i + 1 < len(starts)) else va + 0x40
             ranges[va] = max(0x10, nxt - va)
-    feats = NA.extract(l, ranges, arm64=False)
+    feats = NA.extract(linux_side, ranges, arm64=False)
     same, diff, noloc, detail = 0, 0, 0, []
     for va, rec in sorted(lin.items()):
         per = collections.Counter()
@@ -3796,7 +3801,6 @@ def _denom_resolve_owners(rows, own_idx):
 
 def _denom_control(rows, by_verdict, verbose=True):
     """预注册 §5 的 C0–C5。返回 (ok, 明细行)。"""
-    import naming_android as NA
     out = []
     ok = True
 
@@ -4217,7 +4221,6 @@ def _denom_out(target):
 
 def cmd_denom_outside(argv=None):
     """`--denom-outside`：跑 C0–C5 → 全量判决 → （可选）MANUAL 层 → 写 `fixtures/denom_outside.tsv`。"""
-    import naming_android as NA
     control_only = bool(getattr(argv, "control_only", False))
     use_manual = not bool(getattr(argv, "no_manual", False))
     print("=== T105 分母外量化（预注册 fixtures/denom_outside_plan.txt）")
@@ -4992,6 +4995,8 @@ def cmd_write_diff(old_path, path=None):
             }
             tsv = v2_map.get(n["layer"], "v2_task_*.tsv")
             add(n["sub"], a, n["evid"], f"fixtures/{tsv}")
+        elif n["layer"].startswith(fde_review.PREFIX):
+            add(n["sub"], a, n["evid"], "fixtures/" + fde_review.TSV)
         elif n["layer"].startswith("L6-review-"):
             add(n["sub"], a, n["evid"], "fixtures/entry_review.tsv")
         elif n["layer"].startswith("L6-m6-"):

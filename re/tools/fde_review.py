@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Bind corrected Linux entry identities and instruction interiors to their evidence.
+
+The observations are regenerated from the binaries, never from global_triage.tsv.
+The lightweight projection can be checked without redistributing those binaries.
+"""
+import argparse
+import csv
+import hashlib
+import io
+from collections import Counter
+from pathlib import Path
+
+FIX = Path(__file__).resolve().parents[1] / "fixtures"
+TSV = "fde_review.tsv"
+PREFIX = "L6-sites-"
+SHA = "28f9f16ec1d41e3d7fa3062f46347a28e850fa3b4baf369d84dcc8d1eda444bc"
+SIZES = {"clap": 9, "godot": 13, "sort": 6, "runtime": 4, "interior": 14, "low": 130}
+FIELDS = ("addr group fde_start fde_end old_layer old_cls old_sub cls sub role probe evidence").split()
+PROBES = dict(clap="clap_argument_sites", godot="godot_drop_sites", sort="std_fde_edges",
+              runtime="std_fde_edges", interior="fde_interiors", low="low_fde_sites")
+STD, GODOT, OTHER = "na:std-mono", "na:gdext-glue", "na:other"
+SPLIT = "dup:ghidra-split"
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def v3_row(kind, cls, sub, name, label):
+    key = "v3_task_e_" + ("clap_regex" if kind == "clap" else "ruststd")
+    return dict(cls=cls, sub=sub, name=name, attributed="entry", module="—", layer="L6-v3-e-" + kind,
+                evid=f"观测 {label}；见 fixtures/{key}.tsv 与 tools/{key}.py")
+
+
+# These four corrections supersede exact historical verdicts. Keep checking
+# their original names and evidence against the independent frozen ledgers.
+_DOWNCAST = v3_row("ruststd", OTHER, "clap-anstream",
+                   "clap_builder::util::any_value::AnyValue::downcast::<T>", "R_CLAP_ANYVALUE_DOWNCAST")
+PRIOR = {
+    0x3C9E20: v3_row("clap", STD, "drop-glue", "core::ptr::drop_in_place::<clap_builder::builder::arg::Arg>",
+                    "std_drop_glue"),
+    0x3EDF30: _DOWNCAST,
+    0x3EE030: _DOWNCAST,
+    0x8623F0: v3_row("clap", STD, "drop-glue",
+                    "core::ptr::drop_in_place::<alloc::sync::Arc<dyn core::any::Any+Send+Sync>>", "std_drop_glue"),
+}
+
+
+def before(pc, group):
+    if pc in PRIOR:
+        return tuple(PRIOR[pc][k] for k in ("layer", "cls", "sub"))
+    if group == "clap":
+        if pc in (0x3C0D00, 0x437270, 0x4377B0):
+            return "L1-location", STD, "std:"
+        return "L3-str", GODOT, "str-godot"
+    if group == "godot":
+        return "L4-prop", GODOT, "prop:gdext"
+    if group == "runtime":
+        return "L2-struct", GODOT, "struct:G1"
+    if pc == 0x8A84E5:
+        return "L5-region", GODOT, "region:gdext"
+    return "L5-region", OTHER, "region:third"
+
+
+def generate():
+    from addr_probe import Ctx, SO_DEFAULT, ghidra_starts
+    import clap_argument_sites as clap
+    import fde_interiors
+    import godot_drop_sites as godot
+    import low_fde_sites
+    import std_fde_edges as std
+
+    ctx = Ctx(SO_DEFAULT)
+    starts = set(ghidra_starts() or [])
+    records = {}
+
+    def add(group, pc, cls, sub, role, note):
+        require(pc in starts and pc not in records, f"unexpected or duplicate address {pc:#x}")
+        lo, hi = ctx.fde_extent(pc)
+        records[pc] = (hex(pc), group, hex(lo), hex(hi), *before(pc, group), cls, sub, role, PROBES[group], note)
+
+    for pc, (cls, sub, role, note) in clap.entries(ctx).items():
+        add("clap", pc, cls, sub, role, note)
+    callers = godot.call_sites()
+    for pc, desc in godot.validate(ctx, starts).items():
+        sites = callers[pc]
+        call = min(sites)
+        detail = f"观测 {len(sites)} 个调用点，含 {sites[call]:#x}@{call:#x}。"
+        if pc == 0x3C9D10:
+            detail += "按参数数组及方法上下文定名，和 PropertyInfo 释放同形。"
+        if pc == 0x502400:
+            detail += "限于 PropertyInfo 族，未唯一确定类型。"
+        add("godot", pc, *desc, detail)
+    elf = std.LinuxElf(Path(ctx.so))
+    std.incoming(elf)
+    std.linux_sorts(elf)
+    std.compare(elf, std.LIB)
+    for pc, (role, state, width, _, slot, count, _) in std.G1.items():
+        add("runtime", pc, STD, "spec-std", role,
+            f"观测 槽 {slot:#x} 的 {count} 次调用，{width} B 原子操作指向 {state:#x}。")
+    for q, slot, heap, split, ins, stride, _ in std.SORTS:
+        ipn, jump = std.IPN_CALLS[q]
+        note = f"观测 {ipn:#x}@{jump:#x} → {q:#x} → 槽 {slot:#x} → {heap:#x}，步长 {stride} B。"
+        for pc, role in ((ipn, std.IPN), (q, std.QS)):
+            add("sort", pc, STD, "slice-sort", f"{role} [stride {stride}]", note)
+        require(heap not in starts, f"unexpected heapsort entry {heap:#x}")
+        lo, hi = ctx.fde_extent(split)
+        require(lo == heap, f"wrong sort parent {split:#x}")
+        add("sort", split, STD, SPLIT, f"mid-insn({lo:#x}..{hi:#x}, +{split-ins}@{ins:#x})",
+            note + "推断父函数为 heapsort。")
+    for group, tool in (("interior", fde_interiors), ("low", low_fde_sites)):
+        for pc, desc in tool.validate(ctx, starts).items():
+            add(group, pc, *desc, "观测 从父 FDE 顺序解码，该字节位于指令内部。")
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter="\t", lineterminator="\n")
+    writer.writerow(FIELDS)
+    writer.writerows(records[a] for a in sorted(records))
+    return buf.getvalue().encode()
+
+
+def classify(raw):
+    reader = csv.DictReader(io.StringIO(raw.decode("utf-8")), delimiter="\t")
+    require(reader.fieldnames == FIELDS, "wrong review columns")
+    found, counts = {}, Counter()
+    for row in reader:
+        require(None not in row and all(v and v.strip() == v and not set(v).intersection("\r\t\n")
+                                        for v in row.values()), "malformed observation")
+        pc, lo, hi = [int(row[k], 16) for k in ("addr", "fde_start", "fde_end")]
+        group = row["group"]
+        require(pc not in found and lo <= pc < hi and hex(pc) == row["addr"], f"coverage at {pc:#x}")
+        require(PROBES.get(group) == row["probe"], f"wrong probe at {pc:#x}")
+        require(before(pc, group) == tuple(row[k] for k in ("old_layer", "old_cls", "old_sub")),
+                f"wrong baseline at {pc:#x}")
+        split = row["sub"] == SPLIT
+        require(split == (pc != lo) == row["role"].startswith("mid-insn("), f"fragment at {pc:#x}")
+        require(row["cls"] in (STD, GODOT, OTHER), f"non-library class at {pc:#x}")
+        evidence = "观测 指令内部起点" if split else "观测 指令与调用，Linux 名称推断"
+        found[pc] = dict(cls=row["cls"], sub=row["sub"], layer=PREFIX + group, module="—",
+                         name=row["role"], attributed="fragment" if split else "entry",
+                         evid=f"{evidence}。见 fixtures/{TSV} 与 tools/{row['probe']}.py")
+        counts[group] += 1
+    require(counts == SIZES and list(found) == sorted(found), "unexpected review population or order")
+    require(sum(r["sub"] == SPLIT for r in found.values()) == 146, "fragment count")
+    require(hashlib.sha256(raw).hexdigest() == SHA, "pinned FDE observations changed")
+    return found
+
+
+def entries(root, starts, coverage, previous, manual):
+    result = classify((Path(root) / "fixtures" / TSV).read_bytes())
+    common = result.keys() & previous.keys()
+    require(common == PRIOR.keys(), "unexpected prior L6 coverage")
+    for pc in common:
+        require(previous[pc] == PRIOR[pc], f"changed v3 attribution at {pc:#x}")
+    require(result.keys() <= set(starts), "reviewed site outside Linux denominator")
+    require(result.keys().isdisjoint(coverage) and result.keys().isdisjoint(manual),
+            "review collides with project or manual rows")
+    return result
+
+
+def check_initial(row, hit):
+    # Run after the two heuristic passes, before replacing their results.
+    group = hit["layer"].removeprefix(PREFIX)
+    pc = int(row["addr"], 16)
+    if pc not in PRIOR:
+        require(tuple(row[k] for k in ("layer", "cls", "sub")) == before(pc, group),
+                f"initial classification changed at {pc:#x}")
+
+
+def check_projection(live, wanted):
+    addrs = {pc for pc, row in live.items() if row["layer"].startswith(PREFIX)}
+    require(addrs == wanted.keys(), "FDE review address mismatch")
+    for pc, fields in wanted.items():
+        require(all(live[pc].get(k) == v for k, v in fields.items()), f"FDE review mismatch at {pc:#x}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--check", action="store_true")
+    group.add_argument("--write", action="store_true")
+    parser.add_argument("--check-global", action="store_true")
+    args = parser.parse_args()
+    raw = generate()
+    result = classify(raw)
+    if args.check_global:
+        with (FIX / "global_triage.tsv").open(encoding="utf-8") as f:
+            records = list(csv.DictReader((line for line in f if not line.startswith("#")), delimiter="\t"))
+        live = {int(r["addr"], 16): r for r in records}
+        require(len(live) == len(records) == 13263, "global denominator")
+        check_projection(live, result)
+    if args.write:
+        (FIX / TSV).write_bytes(raw)
+    else:
+        require((FIX / TSV).read_bytes() == raw, "observations differ from the fixture")
+    print(f"Verified {len(result)} starts, including 146 instruction interiors and {len(PRIOR)} v3 revisions")
+
+
+if __name__ == "__main__":
+    main()

@@ -4,7 +4,7 @@
 Verifies:
 1. Exact 1-to-1 binding of all 1,632 new L6-v3-* formal verdicts across the 12
    Campaign v3 in-denominator ledgers + 34 L6-v3-a3-errata overrides against
-   `re/fixtures/global_triage.tsv` (total 1,666 `L6-v3-*` rows).
+   the current ledger (1,662) and four superseded historical identities (1,666 total).
 2. Zero leakage of the 121 `verdict=unknown` rows (`E_net` 118 + `E_clap` 3)
    into `L6-v3-*`. Later reviews require a separate pinned verdict for each promotion.
 3. Strict off-denominator isolation and exact partition of `F1` (`90`) and `F2`
@@ -18,11 +18,12 @@ Zero `assert` statements (`python -O` safe).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Set
 
 import global_triage_v3 as gtv3
 import teamwork_followup as m6
 import entry_review
+import fde_review
 
 EXPECTED_V3_IN_DENOM = gtv3.EXPECTED_V3_NEW_COUNT          # 1632
 EXPECTED_V3_A3_ERRATA = gtv3.EXPECTED_V3_ERRATA_COUNT      # 34
@@ -110,15 +111,32 @@ def validate_v3_ledgers(
             evid=f"观测 A3勘误(取代 {old_layer})；见 fixtures/v3_task_a3_970_audit.tsv 与 tools/v3_task_a_audit.py",
         )
 
-    # 3. Verify exact 1-to-1 match of all L6-v3-* rows in global_triage.tsv
+    # 3. Rebuild the full historical set. Four later corrections have to
+    # match both the superseded seven fields and the new observed projection.
+    try:
+        sites = fde_review.classify((fixtures_dir / fde_review.TSV).read_bytes())
+        if sites.keys() & expected.keys() != fde_review.PRIOR.keys():
+            errors.append("FDE review: incorrect v3 overlap")
+        fde_review.check_projection(gt_by_addr, sites)
+        if idx is not None:
+            _, site_rows = cel.read_tsv_rows(fixtures_dir / fde_review.TSV)
+            for _, r in site_rows:
+                a, lo, hi = (int(r[k], 16) for k in ("addr", "fde_start", "fde_end"))
+                cel._check_text_fde_start(fde_review.TSV, lo, idx, errors, fde_end_str=r["fde_end"])
+                size = hex(hi - lo) if a == lo else "—"
+                if idx.fde_of(a) != lo or gt_by_addr.get(a, {}).get("size_fde") != size:
+                    errors.append(f"FDE review extent mismatch at {a:#x}")
+    except (OSError, ValueError) as exc:
+        errors.append(f"FDE review rejected: {exc}")
+    live_v3 = expected.keys() - fde_review.PRIOR.keys()
     v3_gt_addrs = {a for a, r in gt_by_addr.items() if r["layer"].startswith("L6-v3-")}
-    if v3_gt_addrs != set(expected):
+    if v3_gt_addrs != live_v3:
         errors.append(
             "v3 ledger mismatch: unexpected L6-v3-* starts in global_triage.tsv: "
-            f"{sorted(hex(a) for a in v3_gt_addrs ^ set(expected))[:10]}"
+            f"{sorted(hex(a) for a in v3_gt_addrs ^ live_v3)[:10]}"
         )
     for addr, exp in expected.items():
-        gt_row = gt_by_addr.get(addr, {})
+        gt_row = fde_review.PRIOR.get(addr, gt_by_addr.get(addr, {}))
         if any(gt_row.get(k) != exp[k] for k in ("cls", "sub", "layer", "module", "name", "attributed", "evid")):
             errors.append(
                 f"v3 ledger mismatch: incorrect {exp['layer']} entry at {addr:#x} "
@@ -232,6 +250,8 @@ def validate_v3_ledgers(
 
     return {
         "v3_in_denom_rows": len(expected),
+        "v3_live_rows": len(v3_gt_addrs),
+        "fde_review_rows": sum(r["layer"].startswith(fde_review.PREFIX) for r in gt_by_addr.values()),
         "v3_new_rows": len(expected) - len(gtv3.V3_A3_ERRATA_SPECS),
         "v3_errata_rows": len(gtv3.V3_A3_ERRATA_SPECS),
         "v3_off_denom_rows": len(f1_addrs) + len(f2_addrs),

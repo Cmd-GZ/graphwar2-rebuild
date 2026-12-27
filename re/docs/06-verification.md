@@ -11607,3 +11607,61 @@ done
 "$P" re/tools/bot_opening_scene.py --check --wire-only --client "$PLAYER_DIR"
 "$P" re/tools/bot_opening_scene.py --check --wire-only --client "$VIDEO_DIR"
 ```
+
+## 430. 全表复核与历史裁决
+
+〔观测〕将 `63a1ab81` 与新生成的 [Linux 表](../fixtures/global_triage.tsv)按地址逐项对照。13,263 个起点的集合和顺序未变。变动的 176 个起点全部列于[复核表](../fixtures/fde_review.tsv)，其中 30 个为 FDE 入口，146 个在指令中间。25 个改了大类，其余更改归属依据或名称。`implemented` 仍为 559。未增删冻结的 527 行，也未给游戏功能新增完成标记。
+
+| 复核对象 | 个数 | 本次可判范围 |
+|---|---:|---|
+| clap 命令和参数 | 9 | 取参、装箱值、调试输出和析构 |
+| Godot | 13 | 方法、参数、对象和容器的释放 |
+| 标准库运行时与排序 | 4 + 6 | 排序含两处指令内部起点 |
+| 其余两批指令内部起点 | 14 + 130 | 只能判断分段，父函数仍需独立归属 |
+
+〔观测〕§229 交付的 1,666 条 v3 裁决中，4 条旧名被下节的证据取代。历史表照旧，现行投影保留 1,662 条 `L6-v3-*`，新增 176 条 `L6-sites-*`，净增 172 条。其余 172 条原先分属区域 150、邻接 13、字符串 2、结构 4、行号 3。L6 表示按地址登记过依据，其中仍有推断。整表归类、推定 Rust 类型、证明实际行为是三个独立的问题。
+
+复算需 Linux 原件、上游起点表、归档的 Rust 1.96.0 标准库及对应工具依赖。`fde_review.py` 从原件重新生成 176 行，普通统计命令只在校验列、地址、旧类别和摘要后读取表。四条重叠的 v3 行另逐项核对旧名和证据等七个字段。多一条覆盖、漏一条覆盖或与手工裁决、冻结行冲突均拒绝。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/fde_review.py --check --check-global
+"$P" re/tools/global_triage.py --self-check
+"$P" re/tools/check_evidence_ledgers.py --check --check-docs
+"$P" -O re/tools/test_fde_review.py
+```
+
+## 431. 命令行参数与 Godot 方法的析构
+
+〔观测〕Linux 的 `0x3b88d6`、`0x3c0966` 对元素按 `0x68` 步进，`0x3c94b6` 的参数定义按 `0x228` 步进。两种 Mac 与 Android 的具名函数、容器及调用点可作旁证。〔推断〕前一条链上 `0x3c9e20` 与 `0x43c9c0` 析构的是 `MatchedArg`。v3 把第一处写成了 `Arg`。`0x8623f0` 更具体地对应 `Arc::drop_slow`。按两个调用方取用的值和失败分支，`0x3edf30`、`0x3ee030` 分别对应 `AnyValue::downcast_into::<u16>` 与 `::<String>`，旧记 `downcast::<T>`。
+
+〔观测〕Godot 方法参数数组的清理沿 `0x3ca6a0` 进入 `0x3c9d10`，前者由 `0x3d0585`、`0x3d078d`、`0x3d0914` 调用。〔推断〕结合具名构建的方法签名收集，后者在此处处理 `MethodParamOrReturnInfo`。分母外 `0x3bb550`、`0x3ca6a0`、`0x4dc0a0` 三个数组析构在 v3 F2 中以 `GString::drop` 作为识别线索，应随之修正解释。历史初筛行仍保留。〔未知〕与属性析构的代码存在同形，`0x502400` 只记到 `PropertyInfo` 族。`0x4db0a0` 虽能归到按钮释放，编译器生成的析构也不能用来证明按钮逻辑已完整。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/clap_argument_sites.py --check --check-ledger
+"$P" re/tools/godot_drop_sites.py --check
+```
+
+## 432. 排序、运行时和指令内部起点
+
+〔观测〕两条排序路径分别经槽 `0x9bd6a0`、`0x9bd6a8` 进入。三种排序函数的关系有两种 Mac 具名构建支持。另用 Rust 1.96 的两个本地构建核对屏蔽相对地址后的指令。〔推断〕各段对应 `ipnsort`、`quicksort`、`heapsort`。这里考察的两处堆排序入口都在主表外。
+
+| 步长 | Linux 前两段 | 后备槽与目标 | 主表中的切段 |
+|---|---|---|---|
+| 16 B | `0x60d8b0 → 0x60de60` | `0x9bd4c8 → 0x5db8d0` | `0x5db922` 在 `0x5db91f` 的 `movups` 内 |
+| 8 B | `0x60d740 → 0x60da70` | `0x9bd4d0 → 0x5dba00` | `0x5dba17` 在 `0x5dba12` 的 `nop` 内 |
+
+〔观测〕原 `struct:G1` 的 `0x8f4710`、`0x8f4850`、`0x905b40`、`0x906ad0`，各自 GOT 槽有 9、47、2、2 次调用。〔推断〕按原子操作、状态地址和标准库对照，依次归为 `ThreadId::new`、通道 `Context::new`、`get_backtrace_style` 和 `backtrace::lock`。
+
+〔观测〕另从 17 个 FDE 的头顺序解码，遇到 24 个内部起点。21 个落在指令中间，其中 7 个已有分段记录。保留另外 3 个对齐标签，单凭 FDE 包含关系不判重。低优先级组另复算 130 个指令内切段，两组与上面 2 处排序合计 146 个。
+
+〔观测〕单独取分母外的 `0x6d5090`，在原件上执行表 `0x975998` 的三个槽，18 例区分只清理、执行后释放和执行后保留。迭代器、队列及分配释放出口使用替身。〔推断〕对应 `tiny_http::Server::from_listener` 嵌套闭包的一次性调用。未运行网络调度或异常展开。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/std_fde_edges.py --check --check-global
+# PLAYER96 指向带符号的 Rust 1.96 Linux 玩家库。
+"$P" re/tools/std_fde_edges.py --check --check-global --player96 "$PLAYER96"
+"$P" re/tools/fde_interiors.py --check --check-global
+```
