@@ -526,7 +526,7 @@ fn linux_opening_rounds_with_original_bucket_order_and_random_words() {
 }
 
 #[test]
-fn incomplete_roster_stops_and_does_not_replace_the_enclosing_room_stream() {
+fn nested_turn_draws_do_not_replace_the_enclosing_room_stream() {
     use gw2_rebuild::_scaffold::{rng::ChaCha12, server_scope::ServerScope};
     use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
     use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
@@ -535,6 +535,7 @@ fn incomplete_roster_stops_and_does_not_replace_the_enclosing_room_stream() {
     let pm = Rc::new(RefCell::new(GraphwarPlayerManager::default()));
     pm.borrow_mut().players.extend([(1, 21), (2, 22)]);
     let mut teams = GraphwarTeamManager::default();
+    teams.add_to_team(1, GraphwarTeam::Team1);
     teams.add_to_team(2, GraphwarTeam::Team2);
     rig.container.borrow_mut().add_module(pm.clone());
     rig.container.borrow_mut().add_module(Rc::new(RefCell::new(teams)));
@@ -542,11 +543,10 @@ fn incomplete_roster_stops_and_does_not_replace_the_enclosing_room_stream() {
     let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&[7; 32])));
     let mut expected = ChaCha12::from_seed(&[7; 32]);
     ServerScope::new(&rig.queue, rng.clone()).during(|| {
-        // The native loop repeated without progress in this deliberately incomplete input.
-        // This assertion covers the local guard only.
+        // Missing team assignments are checked by the bounded instruction probe.
         let mut turns = rig.turns.borrow_mut();
         ServerScope::with_turn_words(&rig.queue, || 0).during(|| turns.initialize_players_turns());
-        assert_eq!(turns.data.lock().unwrap().order, [2]);
+        assert_eq!(turns.data.lock().unwrap().order, [1, 2]);
         pm.borrow_mut().players.remove(&1);
         turns.initialize_players_turns();
         expected.next_u64();

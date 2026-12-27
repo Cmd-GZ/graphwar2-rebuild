@@ -4,6 +4,9 @@ import argparse
 from pathlib import Path
 import random
 
+if not __debug__:
+    raise SystemExit("turn_shuffle needs assertions. Run without -O or -OO.")
+
 from unicorn.x86_const import UC_X86_REG_RAX as AX, UC_X86_REG_RIP as IP, UC_X86_REG_RSP as SP
 
 from linux_oracle import ROOT, jsonl
@@ -12,6 +15,58 @@ from turn_manager_oracle import Oracle, DI, SI, DX
 SIZES = (0, 1, 2, 3, 4, 5, 7, 9, 12, 20)
 HANDLES = (0x46fa68, 0x46fa7e, 0x46fa98, 0x46fd8e, 0x46fda3, 0x46fdbb)
 SHUFFLE = '<[u32] as rand::seq::SliceRandom>::shuffle::<rand::rngs::thread::ThreadRng>'
+
+
+def observe_shuffle(m, original, callback):
+    """Read the player slice and the ThreadRng Rc before any shuffle draw."""
+    from unicorn import UC_HOOK_CODE
+
+    def hook(pc, observe):
+        m.uc.hook_add(UC_HOOK_CODE, observe, begin=pc, end=pc)
+
+    if original or any(name == SHUFFLE for _, name in m.symbols):
+        def entry(u, *_):
+            callback(u.reg_read(DI), u.reg_read(SI), m.rq(u.reg_read(DX)))
+
+        hook(0x483290 if original else m.one(SHUFFLE), entry)
+        return
+
+    # The video build can inline the shuffle. Follow the Vec out-pointer
+    # through collection and read the first thread_rng return in this method.
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+
+    method = '::GraphwarTurnManager>::initialize_players_turns'
+    start = m.pick(method)
+    end = min(pc for pc, _ in m.symbols if pc > start)
+    collect = m.pick(method + '::{closure#0}>>>::from_iter')
+    rng = m.one('rand::rngs::thread::thread_rng')
+    outputs = []
+
+    def collecting(u, *_):
+        assert not outputs
+        outputs.append(u.reg_read(DI))
+
+    def ready(u, *_):
+        (vec,) = outputs
+        outputs.clear()
+        assert m.rq(vec) >= m.rq(vec + 16) > 0
+        callback(m.rq(vec + 8), m.rq(vec + 16), u.reg_read(AX))
+
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    draws, collectors = [], []
+    for pc, size, op, arg in cs.disasm_lite(m.rd(start, end - start), start):
+        if op == 'call' and arg == hex(collect):
+            collectors.append(pc)
+        if op == 'call' and m.rd(pc, 2) == b'\xff\x15':
+            slot = pc + size + int.from_bytes(m.rd(pc + 2, 4), 'little', signed=True)
+            if m.rq(slot) == rng:
+                draws.append(pc + size)
+    assert len(draws) == 2, draws
+    # Three Map<Keys> collectors may share a single body.
+    (site,) = collectors
+    assert site < draws[0]
+    hook(site, collecting)
+    hook(draws[0], ready)
 
 
 class Shuffle(Oracle):
@@ -120,7 +175,7 @@ def check_names(library):
         assert [dst for pc, dst in seq] == [collect, shuffle, collect]
         assert seq[1] == {'x86_64': (0x1803d0, 0xddfb0), 'arm64': (0x86e70, 0x145d94)}[arch]
     if library:
-        dev = SHUFFLE.replace('rand::rngs::thread::ThreadRng', 'gw2_rebuild::_scaffold::server_scope::TurnStream')
+        dev = SHUFFLE.replace('rand::rngs::thread::ThreadRng', 'gw2_rebuild::_scaffold::server_scope::RoomStream')
         assert len({SHUFFLE, dev} & rebuilt) == 1
         print(f'{library}: three Map<Keys> collectors, ' + (SHUFFLE if SHUFFLE in rebuilt else dev))
 

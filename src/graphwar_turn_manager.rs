@@ -412,11 +412,11 @@ impl GraphwarTurnManager {
         let thread_rng = crate::_scaffold::server_scope::turn_stream(&self.event_queue);
         players.shuffle(&mut thread_rng());
 
-        // Rebuild turn order by alternating Team1 and Team2 while preserving `data.current`.
+        // Every registered player is expected to have a team. An unassigned
+        // player stays in the list and is looked up again under the same lock.
         let mut data = self.data.lock().unwrap();
         data.order.clear();
         while !players.is_empty() {
-            let prev = players.len();
             for side in [GraphwarTeam::Team1, GraphwarTeam::Team2] {
                 if let Some(i) = players.iter().position(|&pid| {
                     let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container)
@@ -427,10 +427,6 @@ impl GraphwarTurnManager {
                     data.order.push(players[i]);
                     players.remove(i);
                 }
-            }
-            // Avoid spinning on an incomplete roster with no team assignment.
-            if players.len() == prev {
-                break;
             }
         }
 
