@@ -12,6 +12,7 @@ import struct
 import sys
 import zlib
 
+from bit_exact_attrib import require_snapshot
 from game_recorder_oracle import Recorder, DI, DX, SI
 from linux_oracle import LinuxOracle, ROOT, REPO_ROOT, jsonl
 
@@ -185,6 +186,9 @@ def main():
     for flag in ('--write', '--check', '--gzip-bytes'):
         args.add_argument(flag, action='store_true')
     opts = parser.parse_args()
+    if not __debug__:
+        parser.error("Replay verification requires assertions, run without -O")
+    require_snapshot(SNAPSHOT)
     rows = list(Directory().probe())
     driver = Reader()
     if not opts.gzip_bytes:

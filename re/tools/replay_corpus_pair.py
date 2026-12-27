@@ -29,6 +29,7 @@ from replay_storage_pair import (
 )
 from replay_reader_oracle import samples, fixture_data, SNAPSHOT, OUT
 from linux_oracle import SHA256
+from player_machine import CX, R8, SP
 
 FILE = "<godot_core::gen::classes::file_access::re_export::FileAccess>::"
 ARRAY = (
@@ -61,6 +62,40 @@ def signature(vm, dest):
 UNWRITTEN = b"\xaa" * 24
 
 
+def inline_split(vm, parse):
+    """Locate the newline search and the accumulator passed to RawVec growth."""
+    from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
+
+    end = min(pc for pc, _ in vm.symbols if pc > vm.load)
+    code = disasm_x64(vm.rd(vm.load, end - vm.load), vm.load)
+    calls = {}
+    for i, ins in enumerate(code):
+        target = resolve_x64_call(ins, vm.relative_slots)
+        if ins.mnemonic == "call" and target:
+            calls.setdefault(target[0], []).append(i)
+
+    def single(target):
+        sites = calls.get(target, [])
+        check(
+            len(sites) == 1,
+            ("expected one inlined split-loop call", hex(target), len(sites)),
+        )
+        return sites[0]
+
+    split = single(vm.one("<core::str::pattern::StrSearcher>::new"))
+    decode = single(parse)
+    grow = single(
+        vm.one(
+            "<alloc::raw_vec::RawVec<gw2_rebuild::graphwar_game_recorder::EventInfo>>::grow_one"
+        )
+    )
+    check(split < decode < grow, "unexpected inlined line loop")
+    arg = code[grow - 1]
+    match = re.fullmatch(r"rdi, \[rsp \+ (0x[0-9a-f]+|[1-9][0-9]*)\]", arg.op_str)
+    check(arg.mnemonic == "lea" and match, "missing event vector stack slot")
+    return code[split].address, int(match[1], 0)
+
+
 class Reader(Recorder):
     def __init__(self, path):
         super().__init__(path)
@@ -70,6 +105,7 @@ class Reader(Recorder):
         )
         self.reader, self.dest, self.filename = [self.alloc(24) for _ in range(3)]
         self.wr(self.reader, words(0, 8, 0))
+        self.vector_offset = None
         self.appending = False
         if self.ref:
             self.load = 0x3D7950
@@ -79,7 +115,8 @@ class Reader(Recorder):
         elif getattr(self.s, "legacy_196", False):
             self.load, read, index = self.s.load, self.s.read, self.s.read_index
             inflate, lines, parse = self.s.inflate, self.s.lines, self.s.parse
-            self.appending = True
+            self.vector_offset = self.s.vector_offset
+            self.appending = self.vector_offset is None
         else:
             self.load = self.one("<" + MODULE + "GraphwarReplayReader>::load_game")
             read = self.one(FILE + "get_buffer")
@@ -88,16 +125,18 @@ class Reader(Recorder):
                 "::append_to_string::<alloc::io::read::default_read_to_string"
                 "<flate2::gz::read::GzDecoder<&[u8]>>::{closure#0}>"
             )
-            self.appending = any(
-                n == MODULE + "append_event_lines" for _, n in self.symbols
-            )
-            lines = self.one(
-                MODULE
-                + ("append_event_lines" if self.appending else "parse_event_lines")
-            )
             parse = self.pick(
                 "::de::from_trait::<serde_json::read::StrRead, gw2_rebuild::graphwar_game_recorder::EventInfo>"
             )
+            self.appending = any(
+                n == MODULE + "append_event_lines" for _, n in self.symbols
+            )
+            if self.appending:
+                lines = self.one(MODULE + "append_event_lines")
+            elif any(n == MODULE + "parse_event_lines" for _, n in self.symbols):
+                lines = self.one(MODULE + "parse_event_lines")
+            else:
+                lines, self.vector_offset = inline_split(self, parse)
         self.sites_run = dict(
             load=self.load,
             inflate=inflate,
@@ -111,10 +150,11 @@ class Reader(Recorder):
             serialized=self.s.serde_return,
         )
         stubs = {read: self.get_buffer, index: lambda _: self.packed_addr}
-        if getattr(self.s, "legacy_196", False):
-            stubs[self.s.read_open] = self.read_open
-        elif not self.ref:
-            stubs[self.one(FILE + "open::<&alloc::string::String>")] = self.read_open
+        if not self.ref:
+            read_open = self.s.read_open if getattr(self.s, "legacy_196", False) else self.one(FILE + "open::<&alloc::string::String>")
+            check((read_open == self.s.open) == self.s.string_path, "unexpected open ABI")
+            if read_open != self.s.open:
+                stubs[read_open] = self.read_open
         for pc, fn in stubs.items():
             check(pc not in self.hooks, hex(pc))
             self.hooks[pc] = fn
@@ -164,13 +204,21 @@ class Reader(Recorder):
         if label == "lines":
             if self.appending:
                 p, size = u.reg_read(DI), u.reg_read(SI)
-                header = u.reg_read(DX)
+            else:
+                p, size = u.reg_read(SI), u.reg_read(DX)
+            if self.appending or self.vector_offset is not None:
+                if self.appending:
+                    header = u.reg_read(DX)
+                else:
+                    check(
+                        u.reg_read(R8) == 1 and self.rd(u.reg_read(CX), 1) == b"\n",
+                        "expected newline separator",
+                    )
+                    header = u.reg_read(SP) + self.vector_offset
                 check(
                     header != self.dest and self.rd(header, 24) == words(0, 8, 0),
                     "expected a local empty event vector",
                 )
-            else:
-                p, size = u.reg_read(SI), u.reg_read(DX)
             check(
                 p == self.rq(self.text_header + 8)
                 and size == self.rq(self.text_header + 16)
@@ -181,14 +229,15 @@ class Reader(Recorder):
             self.parsed.append(self.rd(self.rq(arg), self.rq(arg + 8)))
 
     def open(self, u):
-        # Original shares FileAccess::open::<&String> between reading and writing.
-        if self.ref and u.reg_read(DX) == 1:
+        # Dispatch the shared &String entry by operation, then check its mode.
+        if self.reading:
+            check(self.s.string_path, "read through the write-only &str entry")
             return self.read_open(u)
         return super().open(u)
 
     def read_open(self, u):
         dst, arg = u.reg_read(DI), u.reg_read(SI)
-        check(u.reg_read(DX) == 1)
+        check(self.reading and u.reg_read(DX) == 1, "replay read mode")
         check(
             self.rd(self.rq(arg + 8), self.rq(arg + 16))
             == b"user://replays/" + self.basename

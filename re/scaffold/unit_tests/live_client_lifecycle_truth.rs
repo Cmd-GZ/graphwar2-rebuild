@@ -31,7 +31,7 @@ use crate::graphwar_event::{self as ge, GraphwarEvent};
 use super::{LiveClientMode, LiveGameClient};
 #[cfg(not(feature = "player-build"))]
 use super::live_client_diag_entry_count;
-use crate::graphwar_game_recorder::EventInfo;
+use crate::graphwar_game_recorder::{test_files::Capture, EventInfo};
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::server_clock::ServerThreadConfig;
 use crate::graphwar_game_server::GraphwarGameServer;
@@ -430,6 +430,7 @@ fn run_campaign_level0_to_ending_game(
     state.selected_level = Some("level_0".to_string());
     state.previous_game_state = None;
 
+    let replay = Capture::start();
     start_local(&mut host.backend.borrow_mut(), "Level 0", seed);
     let mut client = LiveGameClient::connect_with_backend(
         host.backend.clone(),
@@ -496,6 +497,7 @@ fn run_campaign_level0_to_ending_game(
         "direct hit must finish level_0 in EndingGame (state={:?})",
         client.game_state()
     );
+    replay.check_ending();
     assert_eq!(client.winner_byte(), 0, "Team1 victory expected");
     host.live_client = Some(client);
 
@@ -1450,6 +1452,7 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
 
 #[test]
 fn direct_backend_session_lifecycle_without_live_client_wrapper() {
+    let replay = Capture::start();
     use crate::graphwar_game_client::GraphwarGameClient;
     use crate::graphwar_life_manager::GraphwarLifeManager;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
@@ -1607,6 +1610,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         ),
         "direct backend shot must finish level_0 in EndingGame"
     );
+    replay.check_ending();
     process_game_state_transition(&mut state, &mut host, Some(GraphwarGameState::EndingGame));
     assert!(
         host.popups.contains(&Screen::EndGamePopUp),

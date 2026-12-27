@@ -194,28 +194,88 @@ class BindingProbe(unittest.TestCase):
         return data
 
     def test_both_origins_produce_the_same_neutral_player(self):
-        for pinned in (False, True):
-            with TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                manifest = root / "Cargo.toml"
-                manifest.write_text(
-                    "[dependencies]\n"
-                    + (build.PINNED_GODOT if pinned else build.REGISTRY_GODOT)
-                )
-                lock = root / "Cargo.lock"
-                lock.write_text(self.lock("git" if pinned else "registry"))
-                rec = root / "src/graphwar_game_recorder.rs"
-                rec.parent.mkdir()
-                check = "is_initialized" if pinned else "is_godot_initialized"
-                rec.write_text(f"godot::sys::{check}()\n" * 2)
-                build.prepare_registry(root)
-                self.assertEqual(
-                    manifest.read_text(), "[dependencies]\n" + build.REGISTRY_GODOT
-                )
-                self.assertEqual(lock.read_text(), self.lock("registry"))
-                self.assertEqual(
-                    rec.read_text(), "godot::sys::is_godot_initialized()\n" * 2
-                )
+        direct = (
+            "impl GraphwarGameRecorder {\n    pub fn save_game(&mut self) {\n    }\n}\n"
+        )
+        adapter = "if godot::sys::is_initialized() {\n}\nif !godot::sys::is_initialized() {\n}\n"
+        pins = (
+            '[[package]]\nname = "serde"\nversion = "1.0.204"\n'
+            '[[package]]\nname = "serde_json"\nversion = "1.0.121"\n'
+        )
+        for source in (direct, adapter):
+            registry = source.replace("is_initialized", "is_godot_initialized")
+            for pinned in (False, True):
+                with (
+                    self.subTest(source=source, pinned=pinned),
+                    TemporaryDirectory() as tmp,
+                ):
+                    root = Path(tmp) / "player"
+                    rec = root / "src/graphwar_game_recorder.rs"
+                    rec.parent.mkdir(parents=True)
+                    rec.write_text(source if pinned else registry)
+                    manifest = root / "Cargo.toml"
+                    dep = build.PINNED_GODOT if pinned else build.REGISTRY_GODOT
+                    manifest.write_text("[dependencies]\n" + dep)
+                    lock = root / "Cargo.lock"
+                    lock.write_text(self.lock("git" if pinned else "registry") + pins)
+                    build.prepare_registry(root)
+                    self.assertEqual(
+                        manifest.read_text(), "[dependencies]\n" + build.REGISTRY_GODOT
+                    )
+                    self.assertEqual(lock.read_text(), self.lock("registry") + pins)
+                    self.assertEqual(rec.read_text(), registry)
+                    gdext = root.parent / "gdext/Cargo.toml"
+                    gdext.parent.mkdir()
+                    gdext.write_text(
+                        'gdextension-api = { version = "0.5.0", git = "https://github.com/godot-rust/godot4-prebuilt", branch = "release-v0.5" }'
+                    )
+                    build.prepare_old(root)
+                    self.assertEqual(rec.read_text(), source)
+                    build.verify_lock(lock.read_text(), self.lock("path") + pins, True)
+
+    def test_reject_unknown_or_mixed_recorders(self):
+        direct = "pub fn save_game(&mut self) {\n}\n"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rec = root / "src/graphwar_game_recorder.rs"
+            rec.parent.mkdir()
+            for pinned, prepare in (
+                (False, build.prepare_old),
+                (True, build.prepare_registry),
+                (False, build.prepare_registry),
+            ):
+                dep = build.PINNED_GODOT if pinned else build.REGISTRY_GODOT
+                manifest = "[dependencies]\n" + dep
+                lock = self.lock("git" if pinned else "registry")
+                (root / "Cargo.toml").write_text(manifest)
+                (root / "Cargo.lock").write_text(lock)
+                check = (build.PINNED_INIT if pinned else build.REGISTRY_INIT) + "\n"
+                wrong = (build.REGISTRY_INIT if pinned else build.PINNED_INIT) + "\n"
+                for data in (
+                    "",
+                    "// " + direct,
+                    direct * 2,
+                    direct.replace("self", "self, storage: &impl ReplayStorage"),
+                    direct + "pub struct GameFiles;\n",
+                    direct + "pub trait ReplayStorage {}\n",
+                    direct + "godot::sys::new_symbol()\n",
+                    direct + check * 2,
+                    check,
+                    check * 3,
+                    wrong * 2,
+                    check + wrong,
+                    check * 2 + wrong,
+                    check * 2 + "godot::sys::new_symbol()\n",
+                    check * 2 + "sys::new_symbol()\n",
+                    check * 2 + "other" + check,
+                ):
+                    with self.subTest(pinned=pinned, prepare=prepare, data=data):
+                        rec.write_text(data)
+                        with self.assertRaisesRegex(ValueError, "recorder"):
+                            prepare(root)
+                        self.assertEqual(rec.read_text(), data)
+                        self.assertEqual((root / "Cargo.toml").read_text(), manifest)
+                        self.assertEqual((root / "Cargo.lock").read_text(), lock)
 
     def test_reject_mixed_or_drifted_sources(self):
         pinned = "[dependencies]\n" + build.PINNED_GODOT

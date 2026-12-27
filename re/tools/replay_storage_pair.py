@@ -46,6 +46,7 @@ def linux_sites(vm):
         now=slot(0x9BA8C0),
         mkdir=0x3EA170,
         open=0x3EAFF0,
+        string_path=True,
         rtti=0x4076E0,
         unref=slot(0x9BA8B8),
         panic=slot(0x9BA678),
@@ -124,12 +125,20 @@ def player_sites(vm, path=None):
     routes = {owner + "record": owner + "save_game"}
     for backend in backends:
         routes[owner + "record_with_storage" + backend] = owner + "save_game" + backend
-    [(record, save_name)] = [
+    edges = [
         (p, routes[name]) for p, name in vm.symbols if name in routes and p in targets(event)
     ]
-    save = called(record, save_name)
+    if edges:
+        [(record, save_name)] = edges
+    else:
+        # The player now clones and appends inside save_event. Validate both
+        # edges before accepting the absence of the by-value record call.
+        record, save_name = None, owner + "save_game"
+        called(event, f"<{event_type} as core::clone::Clone>::clone")
+        called(event, "<alloc::raw_vec::RawVec<gw2_rebuild::graphwar_game_recorder::EventInfo>>::grow_one")
+    save = called(record or event, save_name)
     drop = f"core::ptr::drop_glue::<{event_type}>"
-    drop_pc = called(record, drop)
+    drop_pc = called(record or event, drop)
     check(drop_pc == called(save, drop), "different recorder event destructors")
 
     text = called(save, owner + "save_game_text")
@@ -171,6 +180,27 @@ def player_sites(vm, path=None):
     )
     elem = "<u8 as godot_core::builtin::collections::packed_array_element::PackedElement>::"
     file = "godot_core::gen::classes::file_access::re_export::FileAccess"
+    # Both opens may be present even when the recorder and reader share one.
+    # Resolve the call edge to select the ABI, independently of gzip ownership.
+    string_open = f"<{file}>::open::<&alloc::string::String>"
+    str_open = f"<{file}>::open::<&str>"
+    [(open_pc, open_name)] = [
+        (pc, name)
+        for pc, name in vm.symbols
+        if name in (string_open, str_open) and pc in targets(save)
+    ]
+    string_path = open_name == string_open
+    gate = "<godot_ffi::binding::single_threaded::BindingStorage>::is_initialized"
+    if string_path:
+        check(save_name == owner + "save_game" and owned, "expected direct recorder")
+        check(not any("::GameFiles" in n for _, n in vm.symbols), "unexpected GameFiles")
+        check(
+            not any(n == gate and p in targets(save) for p, n in vm.symbols),
+            "unexpected save_game initialization check",
+        )
+        initialized = None
+    else:
+        initialized = called(save, gate)
     ref_counted = "godot_core::gen::classes::ref_counted::re_export::RefCounted"
     ref_rtti = f"<godot_core::obj::raw_gd::RawGd<{ref_counted}>>::check_rtti"
     gz = "flate2::gz::write::GzEncoder<alloc::vec::Vec<u8>>"
@@ -236,16 +266,15 @@ def player_sites(vm, path=None):
             "<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>"
             "::get_module_wk::<gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler>",
         ),
-        initialized=called(
-            save, "<godot_ffi::binding::single_threaded::BindingStorage>::is_initialized"
-        ),
+        initialized=initialized,
         now=called(save, "<std::time::SystemTime>::now"),
         mkdir=called(
             save,
             "<godot_core::gen::classes::dir_access::re_export::DirAccess>"
             "::make_dir_recursive_absolute::<&str>",
         ),
-        open=called(save, f"<{file}>::open::<&str>"),
+        open=open_pc,
+        string_path=string_path,
         rtti=called(io, f"<godot_core::obj::raw_gd::RawGd<{file}>>::check_rtti"),
         ref_rtti=(
             called(io, ref_rtti)
@@ -326,7 +355,7 @@ class Recorder(Machine):
         def save(u, *_):
             check(u.reg_read(DI) == self.body, "wrong save_game receiver")
 
-        if not self.ref:
+        if not self.ref and s.record is not None:
             code(s.record, record)
         code(s.save, save)
         stub(s.clock, clock)
@@ -337,7 +366,8 @@ class Recorder(Machine):
         if self.ref:
             stub(0x405D20, lambda _: 0)  # RefCounted RTTI
         else:
-            stub(s.initialized, lambda _: 1)
+            if s.initialized is not None:
+                stub(s.initialized, lambda _: 1)
             if s.ref_rtti is not None:
                 stub(s.ref_rtti, self.check_file_ref)
         stub(s.unref, self.unref)
@@ -414,13 +444,14 @@ class Recorder(Machine):
 
     def open(self, u):
         out, arg = u.reg_read(DI), u.reg_read(SI)
-        if self.ref:
+        if self.s.string_path:
             path = self.rd(self.rq(arg + 8), self.rq(arg + 16))
             mode = u.reg_read(DX)
         else:
             path = self.rd(arg, u.reg_read(DX))
             mode = u.reg_read(CX)
-        check(mode == 2 and path.decode() == PATH)
+        check(mode == 2, ("write mode", mode))
+        check(path.decode() == PATH, "replay write path")
         self.log.append("open")
         self.wr(out, words(int(self.fault != "open"), self.gdfile, 0x123))
         return out

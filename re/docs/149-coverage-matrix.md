@@ -120,7 +120,7 @@
 | `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 29 | 观测 |
 | `graphwar_game_client.rs` | 36 | 59 | `src/graphwar_game_client.rs` | 34 | 观测 |
 | `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 1 | 观测 |
-| `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 30 | 观测 |
+| `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 9 | 观测 |
 | `graphwar_game_server.rs` | 3 | 86 | `src/graphwar_game_server.rs` | 23 | 逐位 |
 | `graphwar_game_state_manager.rs` | 33 | 207 | `src/graphwar_game_state_manager.rs` | 62 | 逐位 |
 | `graphwar_graphics_manager.rs` | 6 | 8 | `src/graphwar_graphics_manager.rs` | 22 | 观测 |
@@ -150,7 +150,7 @@
 | `graphwar_remote_event_handler.rs` | 3 | 171 | `src/graphwar_remote_event_handler.rs` | 12 | 观测 |
 | `graphwar_replay_control.rs` | 2 | 9 | `src/graphwar_replay_control.rs` | 9 | 观测 |
 | `graphwar_replay_player.rs` | 5 | 18 | `src/graphwar_replay_player.rs` | 13 | 观测 |
-| `graphwar_replay_reader.rs` | 0 | 0 | `src/graphwar_replay_reader.rs` | 16 | 观测 |
+| `graphwar_replay_reader.rs` | 0 | 0 | `src/graphwar_replay_reader.rs` | 6 | 观测 |
 | `graphwar_root_node.rs` | 23 | 178 | `src/graphwar_root_node.rs` | 261 | 观测 |
 | `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 23 | 观测 |
 | `graphwar_server_connection_handler.rs` | 6 | 24 | `src/graphwar_server_connection_handler.rs` | 20 | 逐位 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、1892 条 `fn`） | `60c5a864070bf413289553e83101e6c99e39fa4ce0852a1c53011ead41fd62a3` |
+| `src/` 树（83 个文件、1861 条 `fn`） | `fe396b5852bf66ed661080ddcc9cc37d67de063ae3fdb4245be37d58538de374` |
 

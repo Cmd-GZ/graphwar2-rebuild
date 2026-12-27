@@ -1,8 +1,7 @@
 //! `graphwar_replay_reader` 的验收：**文件层**（目录名 + gzip + 逐行 JSON）。
 //!
-//! ⚠️ 用 `#[path]` 把源码编进本测试二进制 ⇒ **不需要** `src/lib.rs` 加 `pub mod`。
-//! 依赖链：本模块 → `_scaffold::protocol` / `_scaffold::replay_inflate` /
-//! `graphwar_game_recorder` →（后者）`events` / `turnstate`。
+//! 玩家通过 Godot 文件接口读取 gzip。离线入口还可解析明文并返回诊断错误。
+//! 二者共用 EventInfo 和逐行解析，空输入的返回类型各自检查。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
@@ -12,7 +11,7 @@
 //! | `load_game_parses_jsonl` | 每行 → `EventInfo{event,tick}` | **观测**（`0x3da714`） |
 //! | `load_game_unzips` | gzip 进、文本出 | **观测**（`0x3da48c` GzDecoder） |
 //! | `bad_line_is_skipped_not_fatal` | 坏行丢、其余保留 | **观测**（`0x3da684` drop 后回循环头） |
-//! | `empty_is_an_error` | 一行都没解出来 ⇒ `Empty` | **推断**（上游对空回放的处理未逐条解） |
+//! | `empty_is_an_error` | 离线接口返回 `Empty` | 仅研究接口 |
 //! | `no_clock_in_this_layer` | 本层不推进 tick ⇒ 分工 (b) | **观测**（被调者里无时间函数） |
 use gw2_rebuild::_scaffold;
 use gw2_rebuild::graphwar_game_recorder;
@@ -107,6 +106,27 @@ fn bad_line_is_skipped_not_fatal() {
     assert_eq!(evs.len(), 2, "坏行丢掉，好行保留");
     assert_eq!(evs[0].tick, 1234);
     assert_eq!(evs[1].tick, 1235);
+}
+
+#[test]
+fn replay_checkpoints_use_the_last_line_even_when_ticks_decrease() {
+    use gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer;
+
+    // replay_player_oracle.py checks these streams on both original constructors.
+    for ticks in [&[50u32, 3][..], &[3, 50], &[50, 0], &[10, 70, 2]] {
+        let lines = ticks
+            .iter()
+            .map(|t| format!(r#"{{"event":{{"GameNameInfo":{{"game_name":"a"}}}},"tick":{t}}}"#))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let events = load_game("1", &gzip_stored(&format!("{lines}\n")));
+        assert!(events.iter().map(|e| e.tick).eq(ticks.iter().copied()));
+        assert_eq!(last_tick(&events), ticks.iter().max().copied());
+        let player = GraphwarReplayPlayer::new(events);
+        let tail = *ticks.last().unwrap();
+        assert_eq!(player.checkpoints, [tail]);
+        assert_eq!(player.clip_checkpoints, [tail]);
+    }
 }
 
 #[test]

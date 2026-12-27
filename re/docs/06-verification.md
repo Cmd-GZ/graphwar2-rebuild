@@ -9299,7 +9299,7 @@ done
 
 ## 311. 玩家源码与研究接口的分离
 
-〔观测〕`player-build` 不再编译 `re/scaffold/mod.rs`。事件编号和载荷取自 `graphwar_event.rs`，配置和录像读写各自归入使用它的模块。实际文件和注入替身共用录像器的事件及保存流程。研究区保留离线表示、脚手架、探针及旧工具名的兼容入口。[平台数学接口](../../compat/math/mod.rs)、[线程退出](../../compat/runtime/bot_workers.rs)和 [Linux 信号暂存](../../compat/runtime/linux_signals.rs) 是复原端兼容代码，不能作为原版新增文件或独立函数计数。
+〔观测〕`player-build` 不再编译 `re/scaffold/mod.rs`。事件编号和载荷取自 `graphwar_event.rs`，配置和录像读写各自归入使用它的模块。实际文件和注入替身共用事件追加、JSONL 和 gzip 编码，文件操作分别由 `save_game` 和 `save_game_with_storage` 负责，见 §414–415。研究区保留离线表示、脚手架、探针及旧工具名的兼容入口。[平台数学接口](../../compat/math/mod.rs)、[线程退出](../../compat/runtime/bot_workers.rs)和 [Linux 信号暂存](../../compat/runtime/linux_signals.rs) 是复原端兼容代码，不能作为原版新增文件或独立函数计数。
 
 〔观测〕在完整仓库，普通 Linux 玩家库的 dep-info 列出 82 个 `src/` 文件和 4 个兼容文件。82 含 `lib.rs`，不含视频写入器。开启视频编解码后写入器也列入。Windows x64 使用另一套数学接口且不需要 Linux 信号文件。按 [Android 原版模块分母](../fixtures/module_denom_audit.tsv) 逐项检查，空清单、开发库、增减条目和错误的平台或视频配置都应失败。开发库仍保留 8 项 `gw2_*` 接口。另由[独立构建检查](18-build.md#试玩构建与验收)在没有研究区和旧目标文件的源码副本执行正式入口。
 
@@ -11271,9 +11271,9 @@ done
 
 〔逐位〕两端各观测到写入 47 字节，读回按 32、15、0 字节更新校验，gzip 同为 56 字节，SHA-256 为 `e1eaaf2d723416bd27fb79d1b4dc0d4059157ac4766c47510fe7dd05648a1ede`。
 
-〔观测〕Windows 更新入口为 VA `0x180488720`。另一路 `combine` 中 `0x18048887e` 引用的源码位置含 `crc32fast 1.4.2`，本例未调用 `combine`。复原端锁定结果为 1.5.6。其余四份原件的精确版本〔未知〕。
+〔观测〕Windows 更新入口为 VA `0x180488720`。另一路 `combine` 中 `0x18048887e` 引用的源码位置含 `crc32fast 1.4.2`，本例未调用 `combine`。`9d8211e3` 锁定的是 1.5.6。改用 1.4.2 的验证见 §417。其余四份原件的精确补丁版本〔未知〕。
 
-〔观测，仅静态〕Android `0x6b9338 → 0x6c13ec`、Intel Mac `0x3c1cb0 → 0x3cbbd0`、Apple Silicon Mac `0x349e7c → 0x3522d4` 均为 `flate2::crc::Crc::update` 到 `crc32fast::Hasher::update`。本项未运行三端的压缩代码。复跑用 §409 的 `replay_codec_lineage.py --check`。
+〔观测，本项仅静态〕Android `0x6b9338 → 0x6c13ec`、Intel Mac `0x3c1cb0 → 0x3cbbd0`、Apple Silicon Mac `0x349e7c → 0x3522d4` 均为 `flate2::crc::Crc::update` 到 `crc32fast::Hasher::update`。这次定位未运行三端的压缩代码，后续执行见 §418。复跑用 §409 的 `replay_codec_lineage.py --check`。
 
 ## 413. 依赖变化后的内联与绘制复核
 
@@ -11295,4 +11295,107 @@ done
 "$P" -B re/tools/android_player_controls.py --player "$ARM"
 "$P" -B re/tools/android_profile_pair.py --check --player "$ARM"
 "$P" -B re/tools/android_wav.py --check --player "$ARM"
+```
+
+## 414. 录像器在追加后读取哪个事件
+
+〔观测〕Linux 2.0.60 的 `GraphwarGameRecorder::save_event` 先在 `0x3d5038` 取时钟，`0x3d5044` 调事件克隆。向量长度写入后，判定是否保存用的是传入事件。各库位置如下，最后一列只在状态事件上执行。
+
+| 原件 | 调克隆 | 写长度 | 读原事件标签 | 读原状态 |
+|---|---|---|---|---|
+| Linux | `0x3d5044` | `0x3d50ea` | `0x3d50f2` | `0x3d50f7` |
+| Android | `0x3d7be8` | `0x3d7c4c` | `0x3d7c60` | `0x3d7c6c` |
+| Intel Mac | `0x4c640` | `0x4c688` | `0x4c690` | `0x4c695` |
+| Apple Silicon Mac | `0xef758` | `0xef7c0` | `0xef7c4` | `0xef7d8` |
+
+〔观测〕后三行为静态检查。Android 在写长度后还有向量元素的写入。Linux [读写跟踪](../tools/replay_record_order.py)依次送入状态 2、字符串事件、状态 6、6、1。原件和复原端都在长度更新后读原标签 5 次、原状态 4 次。首次进入 `EndingGame` 保存并清空，再次收到它时保留，返回 `Setup` 时清空后才写入状态 1。`9d8211e3` 把克隆值交给 `record`，追加后没有这些原事件读取。〔未知〕相同的输入最终存盘相同，尚无仅由这项读取顺序造成的玩家可见差异。
+
+〔观测〕玩家版的 `save_event` 通过事件订阅接收引用。用于注入存储的构造与调用位于[研究区的存储接口](../scaffold/replay_store.rs)，[离线模型](../scaffold/replay_recorder_model.rs)另提供独立构造和缓冲检查。〔未知〕`register`、`append`、`write_game` 是当前实现的共用步骤，原版内部是否有相同的函数边界仍待证。
+
+## 415. 自动保存时的路径和文件生命周期
+
+〔观测〕Linux `0x3d5760` 创建目录，`0x3d5765` 取时。秒数先占一份独立的十进制字符串，再分配 15 字节的 `user://replays/` 前缀并追加。`0x3d58a4 → 0x3eaff0` 传递完整字符串的引用，模式为 2。关闭文件后释放明文和文件引用，清空事件，再释放路径、秒数。[路径检查](../tools/replay_path_pair.py)用五个秒数和五个故障分支对照。旧库省去独立秒数字符串，向文件接口传 `&str`。
+
+〔观测〕目录创建失败仍尝试打开，打开失败不关文件。写入压缩流失败时先关文件再释放压缩工作区，结束压缩失败时次序相反。保存缓冲失败时仍关文件。故障由探针注入。另见[状态和存储对拍](../tools/replay_storage_pair.py)的 72 个状态组合、20 步连续操作、20 份逐字节 gzip 和 3 个错误分支。
+
+〔观测〕撤去目录替身并保持绑定未初始化，Linux 原件从 `0x8b32ec` 调 `0x8cf4b0`，在 `not_live_panic` 入口仍有两条事件。新玩家库到同一类入口。旧库两次检查初始化，跳过文件操作并清空。〔未知〕正常引擎中能否到达此分支、发生异常后如何收尾。纯 Rust 的两个战役生命周期测试只对当前测试线程接收编码结果，解压唯一的自动回放并逐行检查到 `EndingGame`。这部分只作回归检查。
+
+`PLAYER` 为当前 Linux 玩家库，`PREVIOUS` 为 `9d8211e3` 同配置库。下面两个 `--previous` 分别要求旧的读取和路径特征。
+
+```bash
+set -e
+"$P" -B re/tools/replay_record_order.py --check --player "$PLAYER" --previous "$PREVIOUS"
+"$P" -B re/tools/replay_path_pair.py --check --player "$PLAYER" --previous "$PREVIOUS"
+"$P" -B re/tools/replay_storage_pair.py --check --player "$PLAYER"
+"$P" -B re/tools/replay_corpus_pair.py --check --player "$PLAYER" --all
+```
+
+## 416. 检查点取文件末条时刻
+
+〔观测〕[原版检查点实验](../tools/replay_player_oracle.py)只送入 `GameNameInfo`，避免引入其他状态和特效检查点。Linux `0x3d7950` 解压并保持文件顺序，`0x3d6d70` 生成两组检查点。Android `0x3d9878` 接收相同事件的字段投影，这一项未在 Android 读取文件。
+
+| 输入时刻，按行排列 | 普通检查点 | 剪辑检查点 |
+|---|---|---|
+| 50、3 | 3 | 3 |
+| 3、50 | 50 | 50 |
+| 50、0 | 0 | 0 |
+| 10、70、2 | 2 | 2 |
+
+〔观测〕`last_tick` 取最大值的用途限于[离线模型](../scaffold/replay_reader_model.rs)。玩家端保留目录发现和 gzip 读取。另对 401 份原始回放、103,183 条事件核对 2,754 个普通检查点、1,591 个剪辑检查点和 5,568 次查询。复跑用 `"$P" -B re/tools/replay_player_oracle.py --check`。〔未知〕这四组输入没有覆盖混合状态下所有跳转行为。
+
+## 417. Linux 压缩校验的版本对照
+
+〔观测〕保持 §409 的序列化和压缩依赖，仅把锁文件的 `crc32fast` 从 1.5.6 调为 Windows 路径所见的 1.4.2。[Linux 校验探针](../tools/replay_crc_pair.py)对照 2.0.60 和 rustc 1.96.0 的普通玩家库，核对完整函数范围与实际寻址目标。
+
+| Linux 起点 | 用途 | 字节数 | 指令数 | RIP 相对寻址字段数 |
+|---|---|---:|---:|---:|
+| `0x749490` | PCLMUL 计算 | 516 | 102 | 4 |
+| `0x7496a0` | 初始化 | 125 | 40 | 3 |
+| `0x749720` | 更新时分派 | 39 | 15 | 0 |
+| `0x749750` | 标量更新 | 1,061 | 224 | 3 |
+
+〔逐位〕四段共 381 条指令，1,741 字节中 1,713 字节相同，差异均在 10 个已解码的相对位移字段内。保留其余字节后相同。逐项检查三块 SIMD 常量、16 KiB 表、功能检测和 `_xgetbv` 等目标。另以四组检测缓存值核对分派，标量和向量各 30 次更新，所查状态字节及计数与原件一致。调用路径包括长度小于 128 和有标量收尾的情况。
+
+〔观测〕此处 Linux 的状态偏移 0 为分派标签，4 为 CRC，8 为累计长度。1.5.6 样本在偏移 0 存长度、8 存 CRC，分派和标量实现都不同。两个版本可以给出相同的校验值。〔推断〕选择 1.4.2 能同时解释 Windows 源码路径和这四段 Linux 指令。〔未知〕无法排除产生同一代码的其他补丁版本或私有改动。
+
+用 §411 的 rustc 1.96.0 独立构建，令 `PLAYER96` 指向该库，再运行 `"$P" -B re/tools/replay_crc_pair.py --check --player "$PLAYER96"`。改变编译器后需重新核对机器码。
+
+## 418. Android 和两种 Mac 的回放压缩代码
+
+〔观测〕[Android 对拍](../tools/android_crc_pair.py)在 ARM64 原件与玩家库上，从 `load_game` 读入两条房名事件，再把交出的事件向量送入 `save_game`，运行到转换为引擎字节数组的调用处。时间和文件接口为替身。原件 `0x46f05c` 分段更新 32、32、53、0 字节，`0x3d8714` 更新 117 字节。
+
+〔逐位〕原件与新旧库写出的 gzip 同为 93 字节且内容相同。原件 `0x6b9338` 和 `0x6c13ec` 两段合计 1,164 字节，与新库相比 1,152 字节相同。其余差异只涉及尾跳与两组已核实的查表地址。另做 201 次连续更新，核对 CRC、累计长度和前后保护区。〔观测〕内层长度在偏移 0，CRC 在 8，外层长度在 16。`9d8211e3` 另读偏移 12 的分派字节，测的是其标量分支。
+
+〔观测〕[Mac 原件实验](../tools/macos_replay_crc.py)从编码后的 JSONL 到 gzip，解压至读者判断结果的分支。Intel 写入区间为 `0x4d036 → 0x4d4ba`，读取为 `0x9227a → 0x92338`。Apple Silicon 对应 `0xeff98 → 0xf0300` 和 `0xbadbc → 0xbae44`。替代内存接口及 Intel 的功能检测缓存。Intel 的状态字段顺序与 §417 相同，Apple Silicon 与上面的 Android 相同。三条路径以 `0x1ffffffff` 为初值追加 129 字节后，内层计为 `0x200000080`，外层计为 128。
+
+〔逐位〕将 §412 的 47 字节输入重复 1、4、128 次，Intel 标量、Intel PCLMUL、Apple Silicon 查表各产生 56、74、98 字节 gzip，同输入下三路完全相同。〔观测〕单条输入分别翻转尾部 CRC、原始长度的一位，六例都留有完整文本但进入失败分支。只检查是否解出文本会漏判这些错误。
+
+〔未知〕以上为本机离线执行发行库片段，未覆盖设备文件系统、完整引擎、Android 旧库加速分支或正式依赖锁文件。
+
+`ARM` 为当前 Android ARM64 玩家库，`ARM_PREVIOUS` 为 `9d8211e3` 同配置库。只对拍当前库时可省去 `--previous` 参数。
+
+```bash
+set -e
+"$P" -B re/tools/android_crc_pair.py --check --player "$ARM" --previous "$ARM_PREVIOUS"
+"$P" -B re/tools/macos_replay_crc.py --check
+```
+
+## 419. 录制器切换后的场景与检查工具
+
+〔观测〕在临时用户目录中运行[开发版录制检查](../tools/live_replay_check.py)。本次战役结束自动保存 91 条事件，末条为 `EndingGame`。中途退出保存 61 条事件，没有结局。回看未增加录像。事件数随运行而变。目录刷新另外从冻结样本得到 390 个菜单行，逐行检查名称、文字和图标。此项为复原端回归。
+
+〔观测〕[剪辑退出检查](../tools/replay_clip_exit_scene.py)同时跟踪寄存器和栈中暂存的根节点，核实状态、空值、回放模式和写入器来自同一接收者。原版与录像版在首次播放时各跟踪 19 帧、已有进度时各 61 帧，包含退出后两帧。两组都检查主音频总线、调用次序、写入器状态和输出文件。复跑环境和限制见 §408。
+
+〔观测〕[Android 商店检查](../tools/android_grid.py)沿调用者分别选取按钮构造和类型转换的位置。原件在 `0x44e020` 和 `0x44e238` 调两项操作。玩家库 `418e0c2a` 中两层宿主包装已内联，`0x401894` 和 `0x401950` 直接调用 `default_instance` 和 `owned_cast`。按实际入口传参和读取返回值后，14 组所查事件一致，整页载入 1,475 条事件，其中 102 次引用检查。没有实测该库的手机画面。
+
+〔观测〕完整菜单核验要求冻结语料。缺失时 `--require-snapshot` 或 `GW2_REQUIRE_REPLAY_SNAPSHOT=1` 会让命令失败。可选模式明确跳过缺样本的列表检查，仍测录制。只要目录存在，都要先通过登记的文件名、文件数和内容摘要校验。[读取器](../tools/replay_reader_oracle.py)和[检查点](../tools/replay_player_oracle.py)始终要求完整语料。读取器的 `--gzip-bytes` 将校验信息写到标准错误，标准输出只传压缩数据。
+
+```bash
+set -e
+GW2_BROKER_ADDR=off "$P" -B re/tools/live_replay_check.py --client "$DEBUG_CLIENT" --require-snapshot
+"$P" -B re/tools/test_live_replay_check.py
+"$P" -B re/tools/replay_reader_oracle.py --check
+"$P" -B re/tools/replay_player_oracle.py --check
+"$P" -B re/tools/android_grid.py --check --player "$ARM"
+"$P" -B re/tools/android_player_controls.py --player "$ARM"
 ```

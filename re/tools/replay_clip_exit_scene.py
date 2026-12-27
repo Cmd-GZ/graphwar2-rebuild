@@ -409,9 +409,60 @@ def video_receiver(rows):
     return root_register(rows, "rsi")
 
 
+def process_receivers(frame, mode):
+    """Resolve state, empty tag, Replay and writer reads of the same receiver."""
+    body = [ins for _, ins in frame]
+    i = 0
+    while i < len(body) and body[i].startswith("push "):
+        i += 1
+    spill = r"mov QWORD PTR \[rsp\+(0x[0-9a-f]+)\],rdi"
+    size = re.fullmatch(r"sub rsp,(0x[0-9a-f]+)", body[i]) if i < len(body) else None
+    if not size or i + 1 >= len(body) or not (saved := re.fullmatch(spill, body[i + 1])):
+        return (root_register(frame),) * 4
+
+    offset = int(saved[1], 16)
+    require(offset % 8 == 0 and offset + 8 <= int(size[1], 16), "invalid root spill")
+    slot = f"[rsp+{saved[1]}]"
+    first_call = next((j for j, ins in enumerate(body) if ins.startswith("call ")), 0)
+    loads = {}
+    for j, ins in enumerate(body[i + 2:], i + 2):
+        if j < first_call:
+            require(not re.fullmatch(rf"mov r\w+,rdi|{spill}", ins), "ambiguous root save")
+        if slot in ins:
+            m = re.fullmatch(rf"mov (r\w+),QWORD PTR {re.escape(slot)}", ins)
+            require(m and j + 1 < len(body), "unexpected root spill use")
+            loads[j] = m[1]
+
+    # The saved writer base survives calls. The state and Replay arms
+    # reload before reading, and the empty arm rejoins via a register copy.
+    writer = only((reg for j, reg in loads.items() if j < first_call), "process writer receiver")
+    prev = f"{mode + 1:#x}"
+    state = only(
+        (reg for j, reg in loads.items() if re.fullmatch(rf"movzx \w+,BYTE PTR \[{reg}\+{prev}\]", body[j + 1])),
+        "process state receiver",
+    )
+    replay = only(
+        (reg for j, reg in loads.items() if body[j + 1] == f"cmp BYTE PTR [{reg}+{mode:#x}],0x4"),
+        "process Replay receiver",
+    )
+    tag = only(
+        (m[1] for ins, copy in zip(body, body[1:])
+         if (m := re.fullmatch(rf"cmp BYTE PTR \[(r\w+)\+{prev}\],0xff", ins)) and copy == f"mov {state},{m[1]}"),
+        "process empty state receiver",
+    )
+    require(
+        tag in loads.values() and all(f"push {r}" in body[:i] for r in (state, tag, writer)),
+        "unsaved process receiver",
+    )
+    for j, ins in enumerate(body):
+        if re.fullmatch(rf"mov ({state}|{tag}),QWORD PTR \[rsp(?:\+0x\w+)?\]", ins):
+            require(j in loads, "conflicting process state reload")
+    return state, tag, replay, writer
+
+
 def direct_fields(mode, frame, start, scope, capture):
     """The direct host reads state in process and writes the target in on_video_target."""
-    root = root_register(frame)
+    root, empty, replay, owner = process_receivers(frame, mode)
     body = [ins for _, ins in frame]
     # Only previous_game_state is checked against EndingGame in the transition.
     ending = rf"cmp BYTE PTR \[{root}\+(0x\w+)\],0x6"
@@ -422,8 +473,8 @@ def direct_fields(mode, frame, start, scope, capture):
             any(re.fullmatch(rf"movzx \w+,BYTE PTR \[{root}\+{offset:#x}\]", ins) for ins in body)
             for offset in (mode, prev)
         )
-        and f"cmp BYTE PTR [{root}+{mode:#x}],0x4" in body
-        and any(f"cmp BYTE PTR [{root}+{prev:#x}],{tag}" in body for tag in ("0x8", "0xff")),
+        and f"cmp BYTE PTR [{replay}+{mode:#x}],0x4" in body
+        and any(f"cmp BYTE PTR [{empty}+{prev:#x}],{tag}" in body for tag in ("0x8", "0xff")),
         "expected paired Replay and previous_game_state reads in process",
     )
     # The clip and summary arms write the same tick. Capture compares it
@@ -443,7 +494,7 @@ def direct_fields(mode, frame, start, scope, capture):
     )
     require(
         any(
-            (m := re.fullmatch(rf"mov (r\w+),QWORD PTR \[{root}\+{writer:#x}\]", load))
+            (m := re.fullmatch(rf"mov (r\w+),QWORD PTR \[{owner}\+{writer:#x}\]", load))
             and check == f"cmp {m[1]},{absent}"
             for load, check in zip(body, body[1:])
         ),

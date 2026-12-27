@@ -149,7 +149,7 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
                     .add_event(entry(row.input.as_deref().unwrap()));
                 client.event_handler.process_events();
             }
-            "root_a" | "root_b" => rec.borrow_mut().save_game(&fs),
+            "root_a" | "root_b" => rec.borrow_mut().save_game_with_storage(&fs),
             other => panic!("{other}"),
         }
         assert_eq!(clock.borrow().current_tick, row.tick);

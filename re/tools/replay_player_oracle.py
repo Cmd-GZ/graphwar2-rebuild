@@ -12,6 +12,7 @@ import struct
 
 from unicorn.x86_const import UC_X86_REG_RBX as BX, UC_X86_REG_RDX as DX
 
+from bit_exact_attrib import require_snapshot
 from event_codec_oracle import replay
 from game_client_oracle import ClientRuntime, DI, SI, HIGH, START
 from linux_oracle import ROOT, fixture_mode, jsonl
@@ -295,6 +296,27 @@ class AndroidTables(AndroidOracle):
             results.append([current, tick])
         return results
 
+def check_file_order():
+    # With no state or effect events, the only checkpoint is the file tail.
+    elf = Reader()
+    android = AndroidTables()
+    player = elf.alloc(96)
+    elf.base = elf.heap_ptr
+    for ticks in ((50, 3), (3, 50), (50, 0), (10, 70, 2)):
+        lines = (dict(event={'GameNameInfo': {'game_name': 'a'}}, tick=t) for t in ticks)
+        data = ''.join(json.dumps(entry) + '\n' for entry in lines).encode()
+        vec, count = elf.load('1', gzip.compress(data, mtime=0))
+        assert count == len(ticks)
+        pointer = elf.rq(vec + 8)
+        assert tuple(elf.u32(pointer + 80 * i + 72) for i in range(count)) == ticks
+        elf.wr(player, b'\x55' * 96)
+        elf.invoke_sparse(0x3d6d70, player, vec)
+        expected = tables(elf, player)
+        assert expected == {'checkpoints': [ticks[-1]], 'clips': [ticks[-1]]}, (ticks, expected)
+        android.check(elf, vec, count, expected)
+        print('File order', ticks, 'Linux and Android final checkpoint', ticks[-1])
+
+
 def corpus():
     elf = Reader()
     android = AndroidTables()
@@ -323,7 +345,11 @@ def corpus():
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("Replay verification requires assertions, run without -O")
     write = fixture_mode(__doc__)
+    require_snapshot(SNAPSHOT)
+    check_file_order()
     rows = list(scripts())
     steps = [step for row in rows for step in row['steps']]
     calls = ''.join(step['calls'] for step in steps)

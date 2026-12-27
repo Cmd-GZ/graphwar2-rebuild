@@ -49,7 +49,7 @@ All numbers below are reproducible via the verification commands at the bottom o
 
 ## Verification Commands
 
-Public CI runs a subset in a checkout without `.reference/`. It lists ignored tests by name. Set `GW2_REQUIRE_REPLAY_SNAPSHOT=1` to require the local frozen inventory for Cargo tests. The three replay checks below also verify its contents. To run the additional parity comparison, set `GW2_PARITY_FULL=1`. See [native checks and local evidence](docs/18-build.md).
+Public CI runs a subset in a checkout without `.reference/`. It lists ignored tests by name. Set `GW2_REQUIRE_REPLAY_SNAPSHOT=1` to require the frozen inventory for Cargo tests and the live replay menu check. The live check also accepts `--require-snapshot`. It verifies the snapshot hashes whenever files are present and reports a missing optional menu comparison as skipped. The three replay checks below also verify its contents. To run the additional parity comparison, set `GW2_PARITY_FULL=1`. See [native checks and local evidence](docs/18-build.md).
 
 Run from the repository root:
 

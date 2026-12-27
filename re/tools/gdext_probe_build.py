@@ -43,6 +43,8 @@ UPSTREAM = REPO_ROOT / ".reference/upstream"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 REGISTRY_GODOT = 'godot = { version = "0.5", optional = true }'
 PINNED_GODOT = f'godot = {{ git = "https://github.com/godot-rust/gdext", rev = "{GDEXT[0]}", version = "=0.5.4", features = ["lazy-function-tables"], optional = true }}'
+REGISTRY_INIT = "godot::sys::is_godot_initialized()"
+PINNED_INIT = "godot::sys::is_initialized()"
 # Exact checksums for the 0.5.5 comparison, even on a shallow Git-only checkout.
 BINDINGS = {
     "gdextension-api": "3489a9e7463353467db3cfe3eb12de31c9b6200e4f928bde4959bf5db5b31d2f",
@@ -101,7 +103,32 @@ def change(path, before, after, count=1):
     path.write_text(data.replace(before, after))
 
 
+def prepare_recorder(root, before, after):
+    """Only the historical GameFiles adapter needs a binding-specific rename."""
+    path = root / "src/graphwar_game_recorder.rs"
+    data = path.read_text()
+    signatures = re.findall(r"(?m)^[ \t]*(pub fn save_game\b.*)$", data)
+    direct = "pub fn save_game(&mut self) {"
+    binding = r"\b(?:sys|is_(?:godot_)?initialized)\b"
+    if direct in signatures:
+        need(
+            signatures == [direct]
+            and not re.search(r"\b(?:GameFiles|ReplayStorage)\b", data)
+            and not re.search(binding, data),
+            "unexpected direct recorder",
+        )
+        return
+    remaining, count = re.subn(r"\b" + re.escape(before), "", data)
+    need(
+        count == 2 and not re.search(binding, remaining),
+        f"recorder: expected 2 calls to {before} and no other sys references",
+    )
+    if before != after:
+        path.write_text(data.replace(before, after))
+
+
 def prepare_old(root):
+    prepare_recorder(root, REGISTRY_INIT, PINNED_INIT)
     change(
         root.parent / "gdext/Cargo.toml",
         'gdextension-api = { version = "0.5.0", git = "https://github.com/godot-rust/godot4-prebuilt", branch = "release-v0.5" }',
@@ -111,12 +138,6 @@ def prepare_old(root):
         root / "Cargo.toml",
         REGISTRY_GODOT,
         'godot = { path = "../gdext/godot", version = "=0.5.4", optional = true }',
-    )
-    change(
-        root / "src/graphwar_game_recorder.rs",
-        "godot::sys::is_godot_initialized()",
-        "godot::sys::is_initialized()",
-        2,
     )
 
 
@@ -317,14 +338,11 @@ def prepare_registry(root):
     lock = root / "Cargo.lock"
     before = lock.read_text()
     baseline = registry_lock(manifest.read_text(), before)
+    prepare_recorder(
+        root, PINNED_INIT if baseline != before else REGISTRY_INIT, REGISTRY_INIT
+    )
     if baseline != before:
         change(manifest, PINNED_GODOT, REGISTRY_GODOT)
-        change(
-            root / "src/graphwar_game_recorder.rs",
-            "godot::sys::is_initialized()",
-            "godot::sys::is_godot_initialized()",
-            2,
-        )
         lock.write_text(baseline)
 
 

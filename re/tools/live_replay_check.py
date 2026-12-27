@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from bit_exact_attrib import require_snapshot
+
 ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
 GODOT = REPO_ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
@@ -31,11 +33,21 @@ def prepare_menu(home):
     (home / 'rows.json').write_text(json.dumps(records))
 
 
-def check(home, client=REPO_ROOT / 'client'):
+def menu_snapshot(snapshot, required=False):
+    if not snapshot.exists() and not snapshot.is_symlink():
+        if required or os.environ.get('GW2_REQUIRE_REPLAY_SNAPSHOT') == '1':
+            raise FileNotFoundError('Missing required frozen replay snapshot')
+        print('SKIP frozen replay menu rows (snapshot unavailable)')
+        return ''
+    require_snapshot(snapshot)
+    return str(snapshot)
+
+
+def check(home, client=REPO_ROOT / 'client', required=False):
+    snapshot = menu_snapshot(REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays', required)
     prepare_menu(home)
-    snapshot = REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays'
     env = dict(os.environ, HOME=str(home), GW2_TEMP_REPLAY_HOME=str(home),
-               GW2_SCREEN_SNAPSHOT=str(snapshot) if snapshot.is_dir() else "",
+               GW2_SCREEN_SNAPSHOT=snapshot,
                XDG_DATA_HOME=str(home / 'data'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_CACHE_HOME=str(home / 'cache'), LIBGL_ALWAYS_SOFTWARE='1')
     run = subprocess.run([env.get('GODOT') or str(GODOT), '--headless', '--path', str(client),
@@ -48,8 +60,8 @@ def check(home, client=REPO_ROOT / 'client'):
     assert 'REPLAY_EFFECTS_READY' in log
     assert 'REPLAY_SETUP_READY' in log
     assert 'REPLAY_ROUNDTRIP_READY' in log and 'REPLAY_CALLBACKS_READY' in log
-    if snapshot.is_dir():
-        assert 'REPLAY_ROWS 390' in log
+    if snapshot:
+        assert [line for line in log.splitlines() if line.startswith('REPLAY_ROWS ')] == ['REPLAY_ROWS 390']
     # The original scans before the directory exists. See verification §217.
     missing = 'ERROR: Couldn\'t open directory at path "user://replays/".'
     assert log.count('FIRST_SCAN_BEGIN') == log.count('FIRST_SCAN_END') == 1
@@ -96,8 +108,10 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client',
                         help='imported development project to run in a fresh user directory')
+    parser.add_argument('--require-snapshot', action='store_true',
+                        help='require the frozen replay menu comparison in addition to live recording')
     args = parser.parse_args()
     work = REPO_ROOT / '.agent-work'
     work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='recording-', dir=work) as tmp:
-        check(Path(tmp), args.client.resolve(strict=True))
+        check(Path(tmp), args.client.resolve(strict=True), args.require_snapshot)

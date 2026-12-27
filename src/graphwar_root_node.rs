@@ -27,7 +27,7 @@ use crate::{
     graphwar_backend::GraphwarBackend,
     graphwar_campaign_control::GraphwarCampaignControl,
     graphwar_function_input::GraphwarFunctionInput,
-    graphwar_game_recorder::{GameFiles, GraphwarGameRecorder},
+    graphwar_game_recorder::GraphwarGameRecorder,
     graphwar_game_state_manager::GraphwarGameStateManager,
     graphwar_level_manager::GraphwarLevelManager,
     graphwar_lobby_control::GraphwarLobbyControl,
@@ -1063,7 +1063,7 @@ impl GameStateTransitionHost for GraphwarRootNode {
         let reason = backend.client.as_ref().and_then(|client| {
             if matches!(self.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
                 let recorder = client.get_module::<GraphwarGameRecorder>();
-                recorder.borrow_mut().save_game(&GameFiles);
+                recorder.borrow_mut().save_game();
             }
             client
                 .get_module::<GraphwarGameStateManager>()
@@ -1765,7 +1765,7 @@ impl CommandBusHost for GraphwarRootNode {
         if let Some(client) = &backend.client {
             if save_if_playing && matches!(self.app_mode, AppMode::Campaign | AppMode::Multiplayer) {
                 let recorder = client.get_module::<GraphwarGameRecorder>();
-                recorder.borrow_mut().save_game(&GameFiles);
+                recorder.borrow_mut().save_game();
             }
         }
         if let Some(audio) = &self.audio_control {

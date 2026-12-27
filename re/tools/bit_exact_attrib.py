@@ -17,6 +17,7 @@ tools/removal_replays.py 对照各轴真正发出的 queued_deaths 和原版特�
 
 import argparse
 import collections
+import contextlib
 import hashlib
 import json
 import os
@@ -254,20 +255,29 @@ def check_corpus(g, snapshot):
     _row("文件名集 sha256", names_sha, want.get("names_sha256"))
     _row("内容 digest", digest, want.get("digest_sha256"))
 
-    if added or missing or changed:
+    if bad or added or missing or changed:
         for label, names in (("多出", added), ("少了", missing), ("内容变了", changed)):
             if not names:
                 continue
             bad += len(names)
             print(f"  ❗ {label} {len(names)} 个：{ '，'.join(names[:20]) }"
                   + (f" ……（还有 {len(names) - 20} 个）" if len(names) > 20 else ""))
-        print("  ⇒ 语料被动过：三轴数字全部作废（fire/batch/batch_conv 的 647/637 不可比）。")
+        print("  ⇒ 快照与登记不一致，不能和冻结基线比较三轴结果。")
         print("     先把快照恢复原状（快照目录里的 SHA256SUMS 可以逐份校验）；")
         print("     真要换语料：把新样本放进**另一个**目录，"
               "--update-corpus 重登记，并在 docs/06 写明多了/少了哪些文件。")
     else:
         print("  ⇒ 语料一致（冻结）。")
     return bad
+
+
+def require_snapshot(snapshot):
+    """Check the complete frozen inventory without contaminating binary stdout."""
+    with open(GUARDRAILS, encoding="utf-8") as f:
+        guard = json.load(f)
+    with contextlib.redirect_stdout(sys.stderr):
+        if check_corpus(guard, snapshot):
+            raise ValueError("frozen replay inventory mismatch")
 
 
 def main(argv):

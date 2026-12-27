@@ -96,14 +96,19 @@ def reference_sites(vm, text):
             names[dst].endswith("::" + name + " as godot_core::obj::traits::GodotClass>::class_id"),
             True,
         )
+    branch(0x44E020, 0x47F03C)
+    branch(0x47F19C, 0x38AD34)
+    eq(names[0x47F03C].endswith("::Gd<T>::default_instance"), True)
+    eq(names[0x38AD34].endswith("::callbacks::create"), True)
     branch(0x3835F0, 0x7D8BDC)
     eq("::RefCounted as " in names[0x7D8BDC], True)
     eq("::GraphwarButton as " in names[0x8B40A8], True)
-    # adrp x8, class ID page; add x8, x8, #0xa8
-    eq(
-        list(Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(vm.rd(0x382440, 8), 0x382440)),
-        [(0x382440, 4, "adrp", "x8, #0x8b4000"), (0x382444, 4, "add", "x8, x8, #0xa8")],
-    )
+    # Both the constructor and the RTTI check use GraphwarButton's class ID.
+    for pc, reg in ((0x47F054, "x9"), (0x382440, "x8")):
+        eq(
+            list(Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(vm.rd(pc, 8), pc)),
+            [(pc, 4, "adrp", f"{reg}, #0x8b4000"), (pc + 4, 4, "add", f"{reg}, {reg}, #0xa8")],
+        )
     vm.start, vm.end, vm.load, vm.update = 0x39B42C, 0x39B4FC, 0x44DED0, 0x44FE3C
     vm.cfg = 0x16A8
     vm.ranges = [
@@ -209,7 +214,7 @@ def inline_load_sites(vm, code, ready, sizes, one):
 
 
 def lazy_button_sites(vm, code, sizes, one, text):
-    """Validate the two 477501f wrappers regardless of load_items inlining."""
+    """Follow each 477501f call through its host wrapper or directly into Gd."""
     if vm.inline_load:
         code = {pc: code[pc] for pc in range(vm.start, vm.end, 4)}
     else:
@@ -238,17 +243,32 @@ def lazy_button_sites(vm, code, sizes, one, text):
         ]
         return target
 
-    # Both host wrappers consist of one Godot operation. Verify the inlined
-    # targets before using the same hook boundaries as in the reference.
-    new = one("::PlayerScreenHost>::new_button")
-    cast = one("::PlayerScreenHost>::button_entry")
+    # The host shims and load_items can be inlined independently. A shim
+    # and the underlying Gd method have different argument or return ABIs.
+    calls = {int(args[1:], 0) for op, args in code.values() if op == "bl"}
+
+    def operation(wrapper, *direct):
+        (hit,) = [
+            (pc, name.endswith(wrapper))
+            for pc, _, name in text
+            if pc in calls and (name.endswith(wrapper) or all(t in name for t in direct))
+        ]
+        return hit
+
+    new, vm.new_host = operation(
+        "::PlayerScreenHost>::new_button", "::GraphwarButton>>::default_instance"
+    )
+    cast, vm.cast_host = operation(
+        "::PlayerScreenHost>::button_entry", "::GraphwarButton>>::owned_cast::<", "::Control>"
+    )
     eq(vm.load < call(new) < call(cast) < call(vm.update), True)
     branch(
-        new + (0x160 if vm.inline_load else 0x158),
+        new + (0x158 if vm.new_host and not vm.inline_load else 0x160),
         one("::callbacks::create::<", "::GraphwarButton>"),
     )
-    branch(cast + 0x40, class_id("Control"))
-    branch(cast + 0x4C, one("::GraphwarButton>>::is_dynamic_class"))
+    control = cast + (0x40 if vm.cast_host else 0x48)
+    branch(control, class_id("Control"))
+    branch(control + 12, one("::GraphwarButton>>::is_dynamic_class"))
     branch(one("::Control>>::owned_cast::<", "::Node>") + 0x40, class_id("Node"))
     # Other codegen units also define check_rtti. Select the one this loop calls.
     (ref,) = [
@@ -433,6 +453,7 @@ class Grid(A64):
         self.player = path is not None
         self.prev = previous
         self.inline_load = False
+        self.new_host = self.cast_host = False
         if old_lazy is None:
             old_lazy = self.player and not previous and cast_location(self.data)[1] == 449
         self.old_lazy = old_lazy
@@ -631,7 +652,7 @@ class Grid(A64):
                 self.event("vbox_node", x)
                 out(0, x, y)
             elif op == "default":
-                if self.old_lazy:
+                if self.new_host:
                     eq(self.rq(x), self.loader + 24)
                 self.entry = gd(100 + self.count)
                 self.button = self.entry
@@ -704,6 +725,7 @@ class Grid(A64):
                 )
                 if self.old_lazy:
                     eq(self.rq(x + 16), 0x1600 + self.count)
+                if self.cast_host:
                     pairret(self.button)
                 else:
                     out(0, *self.button)
