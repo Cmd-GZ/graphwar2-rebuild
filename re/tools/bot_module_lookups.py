@@ -14,7 +14,7 @@ from manager_sync_oracle import HIGH, words
 from module_container_oracle import targets
 from module_registration import start_recorder
 from player_client_machine import PlayerRoom
-from player_machine import DI, SI, DX, SP, IP, R8
+from player_machine import BotLaunch, DI, SI, DX, SP, IP, R8
 from state_callbacks_oracle import Probe
 
 ALL = HIGH * 2 - 1
@@ -115,10 +115,8 @@ class Case:
         self.turn = sym(
             "::GraphwarComputerPlayerManager>::handle_turn_info_event", 0x479520
         )
-        self.spawn = sym(
-            "::GraphwarComputerPlayerManager>::handle_turn_info_event::{closure#0}",
-            0x438D20,
-        )
+        self.launcher = BotLaunch(m) if path else None
+        self.spawn = self.launcher.entry if path else 0x438D20
         self.qadd = sym("::GraphwarEventQueue>::add_event", 0x3D3530)
         self.allocator = sym("__rustc::__rust_alloc", 0x528060)
         self.add = sym(
@@ -254,7 +252,7 @@ class Case:
 
     def launch(self, u):
         m = self.m
-        job = u.reg_read(DX) if self.player else m.rq(u.reg_read(SP) + 8)
+        job = self.launcher.job(m, u) if self.player else m.rq(u.reg_read(SP) + 8)
         check(m.rq(job) == 1 and m.rq(job + 32) == 600000, "capture")
         self.channel = m.rq(job + 8)
         check(

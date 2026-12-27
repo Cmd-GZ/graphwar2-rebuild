@@ -108,8 +108,13 @@ def player(path, *, previous=False):
     workers = (sender + "FunctionResult>> ", sender + "Individual>> ")
     # An optimized spawn may name the drop after its sole captured job or the closure itself.
     manager = "gw2_rebuild::graphwar_computer_player_manager::"
-    job = f"<{manager}GraphwarComputerPlayerManager>::handle_turn_info_event" + "::{closure#0}::{closure#0}"
-    spawn = find(drop + "std::thread::lifecycle::spawn_unchecked<" + job + ", ()>::{closure#1}>")
+    turn = f"<{manager}GraphwarComputerPlayerManager>::handle_turn_info_event"
+    jobs = (turn + "::{closure#2}", turn + "::{closure#0}::{closure#0}")
+    drops = {drop + "std::thread::lifecycle::spawn_unchecked<" + job + ", ()>::{closure#1}>": job
+             for job in jobs}
+    hits = [(pc, drops[name]) for pc, name in symbols if name in drops]
+    expect(len(hits), 1, ("search worker drop", hits))
+    [(spawn, job)] = hits
     names = {drop + manager + "ComputerFunctionThread>", drop + job + ">"}
     ai = next(direct_calls(spawn, entry=True), None)
     expect(any(addr == ai and name in names for addr, name in symbols), True, "spawn drop -> captured job")

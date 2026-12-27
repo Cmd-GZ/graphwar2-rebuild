@@ -21,6 +21,7 @@ from player_client_machine import PlayerRoom
 from player_machine import Machine, DI, SI, DX, IP, client_process_entry
 from replay_player_oracle import tables
 from replay_reader_oracle import SNAPSHOT
+from screenshot_lifetime import player_shift
 
 FILE = SNAPSHOT / "1793897386"
 SAMPLE_HASH = "0eb70f0886716dc5c64a1f00cb2d5cbd64fe57b1bce9beff0acea48320eab6ef"
@@ -42,7 +43,7 @@ class Player(PlayerRoom):
         return super().host(u, name)
 
 
-def inline_frame(m, watch):
+def inline_frame(m, watch, slot):
     """Bracket the inlined backend using the two frame calls and the root borrow."""
     [start] = {
         pc for pc, name in m.symbols
@@ -63,7 +64,7 @@ def inline_frame(m, watch):
     assert target(code[k + 2]) == watch["C"]
     [begin] = [
         i.address for i in code[k - 16 : k]
-        if i.mnemonic == "mov" and i.op_str == "r13, qword ptr [rbx + 0x168]"
+        if i.mnemonic == "mov" and i.op_str == f"r13, qword ptr [rbx + {slot:#x}]"
     ]
     stop = next(i for i in code[k + 3 :] if i.mnemonic == "inc" and i.op_str == "qword ptr [r13 + 0x10]")
     return begin, stop.address + stop.size
@@ -103,11 +104,13 @@ class Run:
                 )
             }
             watch["C"], self.client_receiver = client_process_entry(m)
+            # Check the permissions callback store and the video writer symbol.
+            shift = player_shift(m, m.pick("::GraphwarRootNode>::request_permissions_result"))
+            mode, slot = 0x204 + shift, 0x168 + shift
             if frames:
                 [self.frame] = frames
             else:
-                self.frame, self.frame_end = inline_frame(m, watch)
-            mode, slot = 0x204, 0x168
+                self.frame, self.frame_end = inline_frame(m, watch, slot)
         else:
             # Let the original RandomState accessors share one ELF TLS block.
             for pc in (0x3E6260, 0x47B5B0, 0x45E360):
@@ -129,7 +132,7 @@ class Run:
             )
             mode, slot = 0x1704, 0x1668
         # Only the mode and backend are live. Optional Godot/audio/plane handles stay absent.
-        self.mode = mode
+        self.mode, self.slot = mode, slot
         self.root = m.alloc(0x1800)
         m.wr(self.root, bytes(0x1800))
         m.wr(self.root + mode, b"\x04")
@@ -154,7 +157,7 @@ class Run:
         else:
             if self.rebuilt and label == "toggle" and u.reg_read(DI) == self.root:
                 # toggle_pause can omit its unused &self. Verify the held backend and client.
-                assert u.reg_read(BX) == m.rq(self.root + 0x168) == b - 24
+                assert u.reg_read(BX) == m.rq(self.root + self.slot) == b - 24
                 assert m.rq(b - 8) == injection.MASK and u.reg_read(SI) == self.client
             else:
                 receiver = self.client_receiver if label == "C" else DI
@@ -361,13 +364,41 @@ def check_search(path):
             gc.collect()
 
 
+def check_mode(path):
+    """With the same backend installed, only replay mode may read it for next."""
+    run = Run(path)
+    run.open()
+    run.step("frame")
+    m, root, reads = run.m, run.root, []
+
+    def observe(u, kind, address, width, *_):
+        reads.append((address - root, width, int.from_bytes(m.rd(address, width), "little")))
+
+    m.uc.hook_add(UC_HOOK_MEM_READ, observe, begin=root, end=root + 0x17ff)
+    m.uc.ctl_flush_tb()
+    cmd = COMMANDS["next"]
+    p = m.alloc(len(cmd))
+    m.wr(p, cmd)
+    m.wr(root + run.mode, b"\0")
+    run.call(run.command, root, p, len(cmd))
+    assert reads == [(run.mode, 1, 0)] and not run.commands and not run.injected
+    assert (m.u32(run.backend + 88), m.rq(run.backend + 8)) == (126, 73)
+    reads.clear()
+    m.wr(root + run.mode, b"\x04")
+    run.step("next")
+    assert reads == [(run.mode, 1, 4), (run.slot, 8, run.backend - 24)]
+    assert run.logs[-1]["calls"] == ["next", "I"]
+    assert (m.u32(run.backend + 88), m.rq(run.backend + 8)) == (263, 74)
+    print(f"next reads mode {run.mode:#x} and backend {run.slot:#x}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument(
         "--trace", action="store_true", help="Include full validated reference observations."
     )
-    parser.add_argument("--player", type=Path, required=True, help="Unstripped player build without video")
+    parser.add_argument("--player", type=Path, required=True, help="Unstripped Linux player with or without video")
     args = parser.parse_args()
     emu.SO = str(REF_DIR / "game/libgraphwarrust.so")
     if not __debug__:
@@ -377,6 +408,9 @@ def main():
     print("Linux reference", SHA256)
     print("Frozen replay", FILE.name, SAMPLE_HASH)
     check_search(args.player)
+    for path in (None, args.player):
+        check_mode(path)
+        gc.collect()
     logs = {}
     for name in CASES:
         ref = trial(None, name)

@@ -47,7 +47,7 @@ class Pending(Run):
 
     def spawn(self, u):
         m = self.m
-        p = u.reg_read(DX) if self.player else m.rq(u.reg_read(SP) + 8)
+        p = self.launcher.job(m, u) if self.player else m.rq(u.reg_read(SP) + 8)
         args = struct.unpack("<6I", m.rd(p + 104, 24))
         self.jobs.append((args, m.rq(p + 56), m.rd(p + 129, 1)[0], m.rq(p + 48)))
         self.sender = m.alloc(16)

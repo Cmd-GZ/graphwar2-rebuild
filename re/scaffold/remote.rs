@@ -153,7 +153,6 @@ fn assemble_dispatch_modules(
         &modules,
         &mut handler,
         &event_queue,
-        true,
         false,
         is_server,
     );

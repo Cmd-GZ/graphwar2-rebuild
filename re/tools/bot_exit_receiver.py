@@ -17,7 +17,7 @@ from game_client_oracle import HIGH
 from linux_oracle import SHA256, _require as check, emu
 from module_registration import start_recorder
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from player_machine import DI, SI, DX, SP, IP, module_getter
+from player_machine import BotLaunch, DI, SI, SP, IP, module_getter
 from state_callbacks_oracle import Probe
 
 OLD = "f9e617527a28ab9c86d7f9bc659fba16d96fbf26fa6a2336176e6b69be8a2b08"
@@ -143,7 +143,7 @@ class Run:
         starts = []
 
         def spawn(u):
-            p = u.reg_read(DX) if self.player else m.rq(u.reg_read(SP) + 8)
+            p = launcher.job(m, u) if self.player else m.rq(u.reg_read(SP) + 8)
             check(struct.unpack("<6I", m.rd(p + 104, 24)) == (7, 101, 55, 40, 5, 15))
             check(m.rq(p + 32) == 600000 and m.rq(p) == 1)
             starts.append(m.rq(p + 8))
@@ -152,9 +152,8 @@ class Run:
 
         if self.player:
             add = m.pick("::GraphwarComputerPlayerManager>::add_computer_player")
-            self.hook(
-                m.pick("::GraphwarComputerPlayerManager>::handle_turn_info_event::{closure#0}"), spawn
-            )
+            launcher = BotLaunch(m)
+            self.hook(launcher.entry, spawn)
             queue, pump = m.qadd, m.pump
         else:
             add, queue, pump = 0x478FC0, 0x3D3530, 0x3D3630

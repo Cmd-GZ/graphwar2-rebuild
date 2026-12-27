@@ -22,8 +22,8 @@ from room_opening_scene import notifications, opening
 OUT = REPO_ROOT / "re/fixtures/bot_opening_truth.jsonl"
 CONFIG = dict(MID, play_wait_frames=972, later_wait_frames=5)
 CASES = (1, 2, 3, 4)
-WORKER = ("<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>"
-          "::handle_turn_info_event::{closure#0}::{closure#0}")
+TURN = "<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::handle_turn_info_event"
+WORKERS = (TURN + "::{closure#2}", TURN + "::{closure#0}::{closure#0}")
 
 
 def inputs(case: int) -> tuple[str, ...]:
@@ -34,14 +34,29 @@ def inputs(case: int) -> tuple[str, ...]:
 def worker_entry(so: Path) -> int:
     """Debug names the search closure. Optimized builds inline it into the worker trampoline."""
     names = subprocess.check_output(["nm", "-C", "--defined-only", str(so)], text=True).splitlines()
-    trampoline = ("<std::thread::lifecycle::spawn_unchecked<" + WORKER +
-                  ", ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}")
-    for symbol in (WORKER, trampoline):
-        found = [int(line.split()[0], 16) for line in names if line.endswith(" t " + symbol)]
-        if found:
-            require(len(found) == 1, "ambiguous search worker")
-            return found[0]
-    raise ValueError("expected a Linux x86-64 client with local symbols")
+    # The older injected launcher nested the worker inside a second closure.
+    trampolines = {
+        "<std::thread::lifecycle::spawn_unchecked<" + worker +
+        ", ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}": worker
+        for worker in WORKERS
+    }
+    entries, shims = [], []
+    for line in names:
+        pc, kind, name = line.split(maxsplit=2)
+        if kind != "t":
+            continue
+        if name in trampolines:
+            shims.append((int(pc, 16), trampolines[name]))
+        if name in WORKERS:
+            entries.append((int(pc, 16), name))
+    require(len(shims) == 1, "missing or ambiguous search trampoline")
+    [(shim, worker)] = shims
+    require(len(entries) <= 1, "ambiguous search worker")
+    if entries:
+        [(entry, name)] = entries
+        require(name == worker, "worker and trampoline disagree")
+        return entry
+    return shim
 
 
 def configuration(case: int, popup: bool) -> dict:

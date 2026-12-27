@@ -453,9 +453,6 @@ pub struct ComputerFunctionThread {
     pub through_obstacles: bool,
 }
 
-/// Pluggable worker launcher allowing deterministic test harnesses to intercept spawned jobs.
-pub type Worker = Box<dyn FnMut(ComputerFunctionThread) -> Option<JoinHandle<()>>>;
-
 #[derive(Debug, Default)]
 #[repr(C)]
 pub struct GraphwarComputerPlayerManager {
@@ -499,54 +496,21 @@ impl GraphwarComputerPlayerManager {
         queue: Rc<RefCell<GraphwarEventQueue>>,
         container: Weak<RefCell<GraphwarModuleContainer>>,
     ) -> Rc<RefCell<Self>> {
-        Self::register(handler, queue, container, |weak, event| {
-            WeakCaller::call(weak, Self::handle_turn_info_event, event);
-        })
-    }
-
-    /// Constructs a manager with a custom worker launcher (or `None` during replay playback).
-    pub fn with_worker(
-        handler: &mut GraphwarEventHandler,
-        event_queue: Rc<RefCell<GraphwarEventQueue>>,
-        container: Weak<RefCell<GraphwarModuleContainer>>,
-        worker: Option<Worker>,
-    ) -> Rc<RefCell<Self>> {
-        let Some(mut launch) = worker else {
-            return Self::register(handler, event_queue, container, |_, _| {});
-        };
-        Self::register(handler, event_queue, container, move |weak, event| {
-            WeakCaller::call(
-                weak,
-                |manager, (event, launch)| manager.turn_with_worker(event, launch),
-                (event, &mut launch),
-            );
-        })
-    }
-
-    fn register(
-        handler: &mut GraphwarEventHandler,
-        event_queue: Rc<RefCell<GraphwarEventQueue>>,
-        container: Weak<RefCell<GraphwarModuleContainer>>,
-        on_turn: impl FnMut(Weak<RefCell<Self>>, &GraphwarEvent) + 'static,
-    ) -> Rc<RefCell<Self>> {
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 self_weak: weak.clone(),
-                event_queue,
+                event_queue: queue,
                 container,
                 bots: HashMap::new(),
             })
         });
-        manager
-            .borrow_mut()
-            .subscribe_to_events_event_handler(handler, on_turn);
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
         manager
     }
 
     fn subscribe_to_events_event_handler(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        mut on_turn: impl FnMut(Weak<RefCell<Self>>, &GraphwarEvent) + 'static,
     ) {
         let tick = self.self_weak.clone();
         handler.subscribe_to_event(
@@ -559,7 +523,7 @@ impl GraphwarComputerPlayerManager {
         handler.subscribe_to_event(
             SUBSCRIBED_EVENTS[1].0,
             Box::new(move |event| {
-                on_turn(turn.clone(), event);
+                WeakCaller::call(turn.clone(), Self::handle_turn_info_event, event);
             }),
         );
         let removed = self.self_weak.clone();
@@ -659,18 +623,6 @@ impl GraphwarComputerPlayerManager {
 
     /// Launches a background search thread when an idle bot receives `TurnInfo`.
     fn handle_turn_info_event(&mut self, event: &GraphwarEvent) {
-        self.turn_with_worker(event, &mut |job| {
-            Some(std::thread::spawn(move || {
-                Self::computer_function_thread(job, Words::thread(), &mut search_clock());
-            }))
-        });
-    }
-
-    fn turn_with_worker(
-        &mut self,
-        event: &GraphwarEvent,
-        launch: &mut dyn FnMut(ComputerFunctionThread) -> Option<JoinHandle<()>>,
-    ) {
         let GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
             player_id,
             soldier_id,
@@ -724,9 +676,9 @@ impl GraphwarComputerPlayerManager {
         let (population, through_obstacles) = bot
             .soldiers
             .get_mut(&soldier_id)
-            .map(SoldierBotData::take_population)
+            .map(|soldier| soldier.take_population())
             .unwrap_or_default();
-        let handle = launch(ComputerFunctionThread {
+        let job = ComputerFunctionThread {
             sender,
             mask,
             positions,
@@ -739,10 +691,22 @@ impl GraphwarComputerPlayerManager {
             params: bot.params,
             mode,
             through_obstacles,
+        };
+        #[cfg(not(feature = "player-build"))]
+        if let Some(worker) = crate::_scaffold::offline_evolution::worker_for(&self.self_weak) {
+            bot.thread = Some(ThreadData {
+                receiver,
+                handle: worker.borrow_mut()(job),
+                soldier_id,
+            });
+            return;
+        }
+        let handle = std::thread::spawn(move || {
+            Self::computer_function_thread(job, Words::thread(), &mut search_clock());
         });
         bot.thread = Some(ThreadData {
             receiver,
-            handle,
+            handle: Some(handle),
             soldier_id,
         });
     }

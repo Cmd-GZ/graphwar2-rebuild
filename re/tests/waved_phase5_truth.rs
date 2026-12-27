@@ -1113,15 +1113,11 @@ fn waved_ai_mode_dispatch_and_manager_writeback_match_unicorn() {
         let captured = Rc::new(RefCell::new(None::<ComputerFunctionThread>));
         let capture_slot = captured.clone();
 
-        let bots = GraphwarComputerPlayerManager::with_worker(
-            &mut handler,
-            queue.clone(),
-            Rc::downgrade(&modules),
-            Some(Box::new(move |job| {
-                assert!(capture_slot.borrow_mut().replace(job).is_none());
-                None
-            })),
-        );
+        let bots = GraphwarComputerPlayerManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
+        let _worker = gw2_rebuild::_scaffold::offline_evolution::WorkerProbe::attach(&bots, move |job| {
+            assert!(capture_slot.borrow_mut().replace(job).is_none());
+            None
+        });
         modules.borrow_mut().add_module(bots.clone());
 
         let posted = Rc::new(RefCell::new(Vec::<Value>::new()));
@@ -1360,19 +1356,15 @@ fn waved_ai_mode_dispatch_and_manager_writeback_match_unicorn() {
     let s_ref = senders.clone();
     let m_ref = spawned_meta.clone();
 
-    let bots = GraphwarComputerPlayerManager::with_worker(
-        &mut handler,
-        queue.clone(),
-        Rc::downgrade(&modules),
-        Some(Box::new(move |job| {
-            *m_ref.borrow_mut() = Some((job.population.len(), job.through_obstacles));
-            assert!(s_ref
-                .borrow_mut()
-                .insert(job.turn.player_id, job.sender)
-                .is_none());
-            None
-        })),
-    );
+    let bots = GraphwarComputerPlayerManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
+    let _worker = gw2_rebuild::_scaffold::offline_evolution::WorkerProbe::attach(&bots, move |job| {
+        *m_ref.borrow_mut() = Some((job.population.len(), job.through_obstacles));
+        assert!(s_ref
+            .borrow_mut()
+            .insert(job.turn.player_id, job.sender)
+            .is_none());
+        None
+    });
     modules.borrow_mut().add_module(bots.clone());
 
     let posted = Rc::new(RefCell::new(Vec::<Value>::new()));
@@ -1547,15 +1539,11 @@ fn waved_ai_obstacles_passthrough_and_target_independence_match_unicorn() {
         let captured = Rc::new(RefCell::new(None::<ComputerFunctionThread>));
         let cap_slot = captured.clone();
 
-        let bots = GraphwarComputerPlayerManager::with_worker(
-            &mut handler,
-            queue.clone(),
-            Rc::downgrade(&modules),
-            Some(Box::new(move |job| {
-                assert!(cap_slot.borrow_mut().replace(job).is_none());
-                None
-            })),
-        );
+        let bots = GraphwarComputerPlayerManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
+        let _worker = gw2_rebuild::_scaffold::offline_evolution::WorkerProbe::attach(&bots, move |job| {
+            assert!(cap_slot.borrow_mut().replace(job).is_none());
+            None
+        });
         modules.borrow_mut().add_module(bots.clone());
 
         let src_mask_ptr: *const u8;

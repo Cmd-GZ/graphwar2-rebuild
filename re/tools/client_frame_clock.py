@@ -12,7 +12,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from game_client_oracle import HIGH, START
 from linux_oracle import SHA256, _require as check
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from player_machine import DI, SI, DX, SP, IP, client_process_entry
+from player_machine import BotLaunch, DI, SI, DX, SP, IP, client_process_entry
 from state_callbacks_oracle import Probe as CorpusClient
 
 TICK = 16_666_666
@@ -222,18 +222,19 @@ class Run:
         self.starts = []
 
         def wake(u):
-            p = u.reg_read(DX) if self.rebuild else m.rq(u.reg_read(SP) + 8)
+            p = launcher.job(m, u) if self.rebuild else m.rq(u.reg_read(SP) + 8)
             check(struct.unpack("<6I", m.rd(p + 104, 24)) == (7, 101, 55, 40, 5, 15))
             check(m.rq(p + 32) == 600000)
             self.starts.append(p)
             out = u.reg_read(DI)
-            m.wr(out, bytes(24) if self.rebuild else pack(7, 0, 0))
+            m.wr(out, bytes(24) if self.rebuild and not launcher.direct else pack(7, 0, 0))
             return out
 
         if self.rebuild:
             invoke = m.invoke
             add = m.pick("::GraphwarComputerPlayerManager>::add_computer_player")
-            spawn = m.pick("::GraphwarComputerPlayerManager>::handle_turn_info_event::{closure#0}")
+            launcher = BotLaunch(m)
+            spawn = launcher.entry
             m.hooks[spawn] = wake
             m.uc.hook_add(UC_HOOK_CODE, m._dispatch, begin=spawn, end=spawn)
             queue, pump = m.qadd, m.pump

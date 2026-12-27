@@ -3,7 +3,12 @@
 //! Extracted from `src/graphwar_function_evolutionator.rs` so the original module holds
 //! only the live `GraphwarFunctionEvolutionator` and its evolution/scoring primitives.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::rc::{Rc, Weak};
+use std::thread::JoinHandle;
+
+use crate::graphwar_computer_player_manager::{ComputerFunctionThread, GraphwarComputerPlayerManager};
 use std::sync::{Arc, Mutex};
 
 use crate::graphwar_function_evolutionator::{
@@ -17,6 +22,47 @@ use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder};
 use crate::math_function::MathFunction;
 use crate::Token;
+
+type Owner = Weak<RefCell<GraphwarComputerPlayerManager>>;
+type Launcher = RefCell<dyn FnMut(ComputerFunctionThread) -> Option<JoinHandle<()>>>;
+
+thread_local! {
+    static PROBES: RefCell<Vec<(Owner, Rc<Launcher>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Intercept only the selected manager on the current thread. Ordinary sessions
+/// keep their own subscriptions, hash stream and thread launcher.
+#[must_use]
+pub struct WorkerProbe(Owner);
+
+impl WorkerProbe {
+    pub fn attach(
+        manager: &Rc<RefCell<GraphwarComputerPlayerManager>>,
+        launch: impl FnMut(ComputerFunctionThread) -> Option<JoinHandle<()>> + 'static,
+    ) -> Self {
+        let owner = Rc::downgrade(manager);
+        PROBES.with_borrow_mut(|probes| {
+            assert!(!probes.iter().any(|(key, _)| key.ptr_eq(&owner)));
+            probes.push((owner.clone(), Rc::new(RefCell::new(launch))));
+        });
+        Self(owner)
+    }
+}
+
+impl Drop for WorkerProbe {
+    fn drop(&mut self) {
+        PROBES.with_borrow_mut(|probes| {
+            let i = probes.iter().position(|(key, _)| key.ptr_eq(&self.0)).unwrap();
+            probes.swap_remove(i)
+        });
+    }
+}
+
+pub(crate) fn worker_for(owner: &Owner) -> Option<Rc<Launcher>> {
+    PROBES.with_borrow(|probes| {
+        probes.iter().find(|(key, _)| key.ptr_eq(owner)).map(|(_, launch)| launch.clone())
+    })
+}
 
 /// Looks up `id`'s team byte in a flat `(entity_id, team_byte)` slice, defaulting to [`TEAM_UNKNOWN`].
 pub fn team_of(teams: &[(i64, u8)], id: i64) -> u8 {

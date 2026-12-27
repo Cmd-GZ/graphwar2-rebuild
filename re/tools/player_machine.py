@@ -95,11 +95,48 @@ def client_process_entry(image):
     raise ValueError(("unrecognized client process() receiver", hex(pc)))
 
 
-BOT_THREAD = (
-    "std::sys::backtrace::__rust_begin_short_backtrace::<<gw2_rebuild::"
-    "graphwar_computer_player_manager::GraphwarComputerPlayerManager>::"
-    "handle_turn_info_event::{closure#0}::{closure#0}, ()>"
-)
+_TURN = "<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::handle_turn_info_event"
+_OLD_LAUNCH = _TURN + "::{closure#0}"
+_WORKERS = (_TURN + "::{closure#2}", _OLD_LAUNCH + "::{closure#0}")
+_THREADS = tuple(f"std::sys::backtrace::__rust_begin_short_backtrace::<{job}, ()>" for job in _WORKERS)
+
+
+def bot_thread(table):
+    sites = [(pc, name) for pc, name in table.symbols if name in _THREADS]
+    _require(len(sites) == 1, ("worker backtrace entry", sites))
+    return sites[0][0]
+
+
+class BotLaunch:
+    """Intercept the typed worker launch before the guest can create a thread.
+
+    The original and the direct launch pass a closure on the stack. The earlier
+    injectable launcher is a separate Rust closure taking a job in RDX.
+    """
+
+    def __init__(self, table):
+        self.thread = bot_thread(table)
+        self.direct = (self.thread, _THREADS[0]) in table.symbols
+        if self.direct:
+            self.turn = table.one(_TURN)
+            self.end = min(pc for pc, _ in table.symbols if pc > self.turn)
+            self.entry = table.one(f"std::thread::lifecycle::spawn_unchecked::<{_WORKERS[0]}, ()>")
+        else:
+            self.entry = table.one(_OLD_LAUNCH)
+            self.turn = table.pick("::GraphwarComputerPlayerManager>::turn_with_worker")
+
+    def job(self, vm, u):
+        if not self.direct:
+            return u.reg_read(DX)
+        sp = u.reg_read(SP)
+        ret = vm.rq(sp)
+        _require(self.turn < ret < self.end, ("unexpected turn return", hex(ret)))
+        op, displacement = struct.unpack("<Bi", vm.rd(ret - 5, 5))
+        _require(op == 0xE8 and ret + displacement == self.entry, "worker call target")
+        _require(u.reg_read(DX) == u.reg_read(R8) == u.reg_read(R9) == 0, "worker builder arguments")
+        return vm.rq(sp + 8)
+
+
 _BOT_BODY = "::GraphwarComputerPlayerManager>::computer_function_thread"
 
 
@@ -109,7 +146,7 @@ def worker_entry(image, suffix):
     matches = {pc for pc, name in image.symbols if name.endswith((suffix, typed))}
     if not matches and suffix == _BOT_BODY:
         # BotResultSend verifies both search calls inside this exact closure.
-        return image.one(BOT_THREAD)
+        return bot_thread(image)
     _require(len(matches) == 1, ("worker entry", suffix, matches))
     return next(iter(matches))
 
@@ -173,7 +210,7 @@ class BotResultSend:
         self.call, self.after, self.entry, self.direct = _bot_mailbox_call(
             image, table.symbols, worker, "Sender", "send"
         )
-        if (worker, BOT_THREAD) in table.symbols:
+        if any((worker, thread) in table.symbols for thread in _THREADS):
             _verify_inline_worker(image, table, worker, self.call)
 
     def check_args(self, image, u, channel):

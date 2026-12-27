@@ -142,12 +142,8 @@ fn callbacks_and_channel_match_linux() {
             .is_none());
         Some(std::thread::spawn(|| {}))
     };
-    let bots = ComputerPlayers::with_worker(
-        &mut handler,
-        queue.clone(),
-        Rc::downgrade(&modules),
-        Some(Box::new(worker)),
-    );
+    let bots = ComputerPlayers::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
+    let _worker = gw2_rebuild::_scaffold::offline_evolution::WorkerProbe::attach(&bots, worker);
     modules.borrow_mut().add_module(bots.clone());
     for (name, _) in SUBSCRIBED_EVENTS {
         assert_eq!(handler.subscriber_count(name), 1);
@@ -326,4 +322,53 @@ fn removal_checks_the_event_before_looking_at_an_empty_table() {
     ComputerPlayers::default().handle_entity_removed_event(&GraphwarEvent::NewConnection(
         ge::NewConnectionEvent { connection_id: 42 },
     ));
+}
+
+// The same four event streams run through the original reader in replay_bot_events.py.
+#[test]
+fn replay_and_live_clients_dispatch_bot_turns_to_their_own_manager() {
+    use gw2_rebuild::_scaffold::offline_evolution::WorkerProbe;
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+
+    for (owner, remove, starts) in [(None, false, 0), (Some(8), false, 0),
+                                    (Some(7), true, 0), (Some(7), false, 1)] {
+        let mut clients = [
+            GraphwarGameClient::new(None, None),
+            GraphwarGameClient::new(Some(([127, 0, 0, 1], 0).into()), None),
+        ];
+        let launches = Rc::new(RefCell::new(Vec::new()));
+        let _probes: Vec<_> = clients.iter().enumerate().map(|(idx, client)| {
+            let log = launches.clone();
+            WorkerProbe::attach(&client.get_module::<ComputerPlayers>(), move |job| {
+                assert_eq!((job.turn.player_id, job.turn.soldier_id), (7, 101));
+                assert_eq!(params(job.params), [55, 40, 5, 15]);
+                log.borrow_mut().push(idx);
+                None
+            })
+        }).collect();
+        for (idx, client) in clients.iter_mut().enumerate() {
+            client.inject_event(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+                player_id: 7, connection_id: 5,
+            }));
+            client.inject_event(GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
+                entity_id: 7, graphics_str: "bot_3".into(),
+            }));
+            if let Some(player_id) = owner {
+                client.inject_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id: 5, player_id, level: 55,
+                }));
+            }
+            if remove {
+                client.inject_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                    entity_id: 7,
+                }));
+            }
+            client.inject_event(GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+                player_id: 7, soldier_id: 101,
+            }));
+            client.process_events();
+            assert_eq!(*launches.borrow(), vec![idx; starts]);
+            launches.borrow_mut().clear();
+        }
+    }
 }

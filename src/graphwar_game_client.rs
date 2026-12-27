@@ -170,7 +170,7 @@ impl GraphwarGameClient {
                 &mut handler, queue.clone(), Rc::downgrade(&modules), config, Some(read),
             ),
         });
-        register_game_modules(&modules, &mut handler, &queue, addr.is_some(), true, false);
+        register_game_modules(&modules, &mut handler, &queue, true, false);
         Self {
             event_queue: queue,
             event_handler: handler,
@@ -273,7 +273,6 @@ pub(crate) fn register_game_modules(
     modules: &Rc<RefCell<GraphwarModuleContainer>>,
     handler: &mut GraphwarEventHandler,
     queue: &Rc<RefCell<GraphwarEventQueue>>,
-    enable_bot_workers: bool,
     record_history: bool,
     is_server: bool,
 ) {
@@ -326,11 +325,7 @@ pub(crate) fn register_game_modules(
     add!(GraphwarModeManager::new(handler, queue.clone(), Rc::downgrade(modules)));
     add!(GraphwarGraphicsManager::new(handler, queue.clone(), Rc::downgrade(modules)));
     add!(GraphwarEntityEffectManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(if enable_bot_workers {
-        GraphwarComputerPlayerManager::new(handler, queue.clone(), Rc::downgrade(modules))
-    } else {
-        GraphwarComputerPlayerManager::with_worker(handler, queue.clone(), Rc::downgrade(modules), None)
-    });
+    add!(GraphwarComputerPlayerManager::new(handler, queue.clone(), Rc::downgrade(modules)));
     if record_history {
         add!(FunctionHistoryRecorder::new(handler, queue.clone(), Rc::downgrade(modules)));
     }

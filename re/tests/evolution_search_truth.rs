@@ -318,15 +318,11 @@ impl Case {
         let mut handler = GraphwarEventHandler::new(queue.clone());
         let capture = Rc::new(RefCell::new(None));
         let retained = capture.clone();
-        let bots = Bots::with_worker(
-            &mut handler,
-            queue.clone(),
-            Rc::downgrade(&modules),
-            Some(Box::new(move |job: ComputerFunctionThread| {
-                assert!(retained.borrow_mut().replace(job).is_none());
-                None
-            })),
-        );
+        let bots = Bots::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
+        let _worker = gw2_rebuild::_scaffold::offline_evolution::WorkerProbe::attach(&bots, move |job: ComputerFunctionThread| {
+            assert!(retained.borrow_mut().replace(job).is_none());
+            None
+        });
         modules.borrow_mut().add_module(bots.clone());
         let mut rng = ChaCha12::from_seed(&self.key);
         assert_eq!(rng.next_u64(), self.first);

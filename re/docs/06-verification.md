@@ -11532,3 +11532,78 @@ done
 "$P" -B re/tools/android_profile_pair.py --check --player "$ARM"
 "$P" -B re/tools/android_player_controls.py --player "$ARM" --eager "$EAGER_ARM" --require-inline-store
 ```
+
+## 427. 电脑玩家管理器的三个订阅和线程闭包
+
+〔观测〕[构造入口检查](../tools/bot_constructor_edges.py)在四份 2.0.60 原件上执行 `GraphwarComputerPlayerManager::new`，保留实际的订阅与写表，替代分配器、线程局部存储和哈希种子。另对两个回调槽传入已失效的弱引用，核对所传方法和事件。表中启动列是从回合方法追到的静态调用，启动实参见 §428。
+
+| 映像 | new | 循环构造调用点 | TurnInfo 回调 → WeakCaller → 方法 | 启动调用点 → 入口 |
+|---|---|---|---|---|
+| Linux x86_64 | 0x47a720 | 0x47a732 | 0x47a6c0 → 0x3d1850 → 0x479520 | 0x479da4 → 0x438d20 |
+| Android ARM64 | 0x4b02a4 | 0x4b02c4 | 0x4b0244 → 0x3d6600 → 0x4af258 | 0x4af978 → 0x48fd60 |
+| macOS x86_64 | 0x192450 | 0x192466 | 0x17c320 → 0x6da10 → 0x1913d0 | 0x191c21 → 0x2b7a0 |
+| macOS ARM64 | 0x967bc | 0x967dc | 0x82d60 → 0x20c3c → 0x958d8 | 0x95ff0 → 0x145354 |
+
+〔观测〕注册顺序为 Tick、TurnInfo、EntityRemoved，事件键为 0、43、14。三个 8 字节捕获均指向同一 RcBox。登记时强计数 1，弱计数依次 3、4、5，借用字为 −1，构造返回时为 0。两份 Mac 的循环构造目标分别有 3 和 2 个同址别名，调用者、订阅表与具名 `new::{closure#0}` 一致。三个事件闭包属于 `subscribe_to_events_event_handler`。回合方法按 Obstacle、PlanePos、Life、Turn、Function、Team、Mode 顺序取模块，线程闭包属于 `handle_turn_info_event::{closure#2}`。
+
+〔观测〕Linux 新旧普通版、录像版和 Rust 1.96 v0 版均检查具名实例。`f1629654` 在额外的 `register` 下有三种循环构造实例，线程入口嵌套于两层闭包。本次由 `new` 直接构造，在回合方法内组装任务并启动，两个位置各剩一种实例。研究端按管理器弱引用附加测试入口，仅在任务已建好后接管启动，玩家版不编译此入口。〔未知〕闭包编号无法唯一恢复前两个闭包的源码写法，工作线程内部的参数边界仍须另查。
+
+下列 `PLAYER`、`VIDEO` 为保留符号的 Linux 优化库，`OLD` 与 `OLD_VIDEO` 为改动前同配置的库。`V0` 使用 Rust 1.96 和 `-C symbol-mangling-version=v0`。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/bot_constructor_edges.py --check --player "$PLAYER" --player "$VIDEO" --player "$V0" --previous "$OLD" --previous "$OLD_VIDEO"
+```
+
+## 428. 回放中的电脑玩家回合
+
+〔观测〕[回放与联机检查](../tools/replay_bot_turn.py)沿用 §288 的 77 条事件。Linux `start_client_to_replay`（`0x514f20`）在首个检查点注入前 70 条，其中各有一次移除和回合通知，没有 `BotAdded`。原版和两种当前玩家库在同一个第 18 槽上依次收到 1 次移除、1 次 TurnInfo、120 次 Tick。另构造带地址的客户端，未连接网络。两种客户端登记的回合入口在各自库内相同。直接给空表派发一次回合，弱计数 5 → 6，强计数 1 → 2，独占借用后读表长 0，再反序归还。`f1629654` 普通版和录像版的回放入口只读一次弱计数，首个检查点两次实测均漏掉回合方法。
+
+〔观测〕[记录及注入检查](../tools/replay_bot_events.py)执行 Linux `0x3d5260` 和 Android `0x3d7e3c` 的记录器构造。32 个订阅含 TurnInfo（43），不含 NewBotRequest（9）和 BotAdded（10）。给 Linux 记录端依次送 PlayerInfo、BotAdded、TurnInfo，含开头 GameStateInfo 的缓冲长度为 2、2、3。核对冻结快照的清单、哈希和行数后统计，401 份含两份空文件，103,183 条覆盖上述 32 种事件。381 份共有 1,494 条回合通知，9 和 10 均未出现。185 份含 1,453 条 `bot_0` 至 `bot_5` 皮肤记录，外观不足以认定本地存在机器人。
+
+〔观测〕另将四组合成流交给 Linux 原版 gzip 读取器（`0x3d7950`），逐条经 `0x504500` 序列化，传至另一模拟进程解码后启动回放，核对 `0x3e2830` 的注入序列。每次均登记玩家 7，设置 `bot_3`，再给该玩家的士兵 101 发回合通知。原版和当前两种玩家库均执行回合方法，各组差别如下。
+
+| 额外事件 | 回合前表长 | 到达线程启动入口 |
+|---|---:|---:|
+| 无 | 0 | 0 |
+| 为玩家 8 加机器人 | 1 | 0 |
+| 为玩家 7 加机器人再移除 | 0 | 0 |
+| 为玩家 7 加机器人 | 1 | 1 |
+
+〔观测〕最后一组在原版 `0x438d20` 截停，返回地址 `0x479da9`，任务偏移 104 的六个字段为 7、101、55、40、5、15。两种旧库的加人和表长一致，四组均未进入回合方法。合成测试没有创建线程，未覆盖真实文件通道、根节点和搜索结果。两端普通录像受上述录制条件约束。
+
+```bash
+for t in replay_bot_turn replay_bot_events; do
+  "$P" "re/tools/$t.py" --check --player "$PLAYER" --player "$VIDEO" --previous "$OLD" --previous "$OLD_VIDEO"
+done
+cargo test --offline --test computer_player_truth replay_and_live_clients
+```
+
+## 429. 回放跳转、文件释放和双房实跑
+
+〔观测〕[回放跳转](../tools/replay_seek_tail.py)曾把普通版的模式与后端偏移（`+0x204 / +0x168`）写入录像版。现按权限回调和写入器符号共同定位。Linux 原版和录像版从 `+0x1704 / +0x1668` 读这两个字段。只把模式置为 0 时，下一检查点命令仅读模式，玩家 Tick 与游标停在 126、73。恢复为 4 后读后端，进入跳转与注入，到 263、74。新旧共四份玩家库与原版分别核对 5 条序列的 73 个边界。〔未知〕本批均有独立后端帧入口，录像版内联帧路径未另测。
+
+〔观测〕[文件释放检查](../tools/replay_reader_unwind.py)在普通优化库 `c3f41aa6` 的 `load_game` 发现两次 `unreference` 调用。正常释放在 `0x3d0ab3`，异常清理表指向 `0x3d0c48`。第二处 `0x3d0c8f` 属于异常清理，若再次展开则转 `0x3d0dad` 调 `panic_in_cleanup`。保留前者实际命中及注入验证，后者单独核对调用目标。原版及三份玩家库的返回槽均尚未写入，模拟展开先后释放路径、名称、事件数组、文件名。没有向真实引擎触发 panic。
+
+〔观测〕[双房实跑](../tools/bot_opening_scene.py)在隔离网络下每种构建分别与原版配对。开发版的 4 组服务端通知和分配顺序相符，普通和录像优化版各 4 组服务端通知相符。第 4 例从准备页退出时，首房回放条数如下。两个士兵均死亡。按实体和预计时刻核对，多出的条目都是第二次 `LifeInfo(alive=false)`。
+
+| 与原版同场配对的库 | 原版条数 | 复原端条数 | 额外死亡确认数（原版、复原端） |
+|---|---:|---:|---|
+| 开发 | 158 | 157 | 2、1 |
+| 普通 | 156 | 158 | 0、2 |
+| 录像 | 158 | 156 | 2、0 |
+
+〔观测〕三轮的第二房均为 142 条。两房都有同 Tick 灰烬事件换序，按[逐条校验与分组规则](../tools/bot_replay_order.py)比较的摘要在各轮相同。〔未知〕没有捕获本次每个网络包抵达与事件泵处理的确切先后，C-28 和 C-29 的历史差异仍按 §290 保留。
+
+```bash
+for lib in "$PLAYER" "$VIDEO"; do
+  "$P" re/tools/replay_seek_tail.py --check --player "$lib"
+  "$P" re/tools/replay_reader_unwind.py --check --player "$lib"
+  "$P" re/tools/bot_result_pending.py --check --player "$lib"
+  "$P" re/tools/bot_setup_delivery_player.py --check --player "$lib" --live-reference --trace
+done
+# 在 §255 的仅回环环境执行，变量指向已导入的独立客户端目录。
+"$P" re/tools/bot_opening_scene.py --check --client "$DEBUG_DIR"
+"$P" re/tools/bot_opening_scene.py --check --wire-only --client "$PLAYER_DIR"
+"$P" re/tools/bot_opening_scene.py --check --wire-only --client "$VIDEO_DIR"
+```

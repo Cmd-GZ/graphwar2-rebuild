@@ -99,10 +99,10 @@
             player_id: 7,
             soldier_id: 11,
         });
-        bots.turn_with_worker(&event, &mut |_| unreachable!());
+        bots.handle_turn_info_event(&event);
         bots.add_with_name_word(NewBot::from_level(7, 3), 0);
         let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            bots.turn_with_worker(&event, &mut |_| unreachable!());
+            bots.handle_turn_info_event(&event);
         }))
         .unwrap_err();
         let text = error
@@ -113,7 +113,7 @@
         assert!(bots.get(7).unwrap().can_think());
         let turn = TurnInfo { player_id: 7, soldier_id: 11 };
         assert!(bots.start_turn(turn, |_, _, _, _| None));
-        bots.turn_with_worker(&event, &mut |_| unreachable!());
+        bots.handle_turn_info_event(&event);
     }
 
     #[test]
@@ -122,11 +122,8 @@
 
         let queue = Rc::default();
         let modules = assemble_remote_modules(Rc::clone(&queue));
-        let mut bots = ComputerPlayers {
-            container: Rc::downgrade(&modules),
-            event_queue: queue,
-            ..Default::default()
-        };
+        let manager = modules.borrow().get_module::<ComputerPlayers>().unwrap();
+        let mut bots = manager.borrow_mut();
         let life = modules.borrow().get_module::<LifeState>().unwrap();
         use crate::graphwar_team_manager::GraphwarTeam;
         let teams = modules.borrow().get_module::<GraphwarTeamManager>().unwrap();
@@ -136,15 +133,15 @@
         let before = mask_ref.strong_count();
         let saved = Rc::new(RefCell::new(None));
         let out = saved.clone();
-        let mut launch: Worker = Box::new(move |job| {
+        let _worker = crate::_scaffold::offline_evolution::WorkerProbe::attach(&manager, move |job| {
             assert_eq!(mask_ref.strong_count(), before + 1);
             assert!(mask_ref.upgrade().unwrap().try_lock().is_ok());
             out.replace(Some(job));
             None
         });
-        bots.turn_with_worker(&GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+        bots.handle_turn_info_event(&GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
             player_id: 7, soldier_id: 11,
-        }), &mut launch);
+        }));
         let job = saved.take().unwrap();
         assert_eq!(Arc::strong_count(&obstacles), before);
         assert!(Arc::ptr_eq(&job.life, &life.borrow().data));

@@ -29,7 +29,7 @@ from computer_player_oracle import ComputerPlayer
 from evolution_search_oracle import RETURNS, Search
 from linux_oracle import LinuxOracle, SHA256, _require as check, emu
 from owner_drop_oracle import player_image
-from player_machine import BOT_THREAD, BotResultSend, TCP_HANDLER, module_getter, worker_entry
+from player_machine import BotLaunch, BotResultSend, TCP_HANDLER, module_getter, worker_entry
 from player_machine import AX, DI, DX, Machine, SI, SP
 from scoring_inputs import HIGH, ScoringInputs
 
@@ -198,7 +198,7 @@ class Trial:
         return n
 
     def spawn(self, uc):
-        p = uc.reg_read(DX) if self.sym else self.rq(uc.reg_read(SP) + 8)
+        p = self.launcher.job(self, uc) if self.sym else self.rq(uc.reg_read(SP) + 8)
         c = self.case
         check(self.job is None and self.rq(p + 32) == len(self.mask))
         check(self.rd(self.rq(p + 24), len(self.mask)) == self.mask)
@@ -601,7 +601,8 @@ class Player(Trial, ScoringInputs, LinuxOracle):
         finally:
             emu.SO = previous
         check(sha256(self.data).hexdigest() == sym.sha)
-        self.worker = sym.one(BOT_THREAD)
+        self.launcher = BotLaunch(sym)
+        self.worker = self.launcher.thread
         self.hash_key = sym.pick("::BuildHasher>::hash_one::<&u32>")
         self.keys = sym.pick(
             "::RandomState>::new::KEYS::{K#0}::{closure#1}::__RUST_STD_INTERNAL_VAL"
@@ -616,7 +617,7 @@ class Player(Trial, ScoringInputs, LinuxOracle):
         self.wr(self.queue + 24, pack("<7Q", 0, 8, 0, 0, 0, 8, 0))
         self.wq(self.manager + 8, self.queue)
         self.wr(self.manager + 24, self.empty + pack("<QQ", 12345, 45678))
-        self.hook(sym.pick(BOT + "handle_turn_info_event::{closure#0}"), self.spawn)
+        self.hook(self.launcher.entry, self.spawn)
         self.arcs = {}
         self.mask = bytes(range(256)) * 2343 + bytes(range(192))
         for key, off in (

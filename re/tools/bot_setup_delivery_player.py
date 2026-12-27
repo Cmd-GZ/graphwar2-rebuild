@@ -26,14 +26,13 @@ from eval_oracle import linux_math_symbol
 from game_client_oracle import HIGH, START
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
-from player_machine import BOT_THREAD, BotResultPoll, BotResultSend, client_process_entry, worker_entry
+from player_machine import BotLaunch, BotResultPoll, BotResultSend, client_process_entry, worker_entry
 from player_machine import AX, CX, DI, DX, IP, R8, R9, SI, SP, XMM0
 from result_authority import FD, LEADER
 from result_authority_player import BuiltPeer, BuiltRoom, TCP, subscriber_maps
 
 PREVIOUS = "f9e617527a28ab9c86d7f9bc659fba16d96fbf26fa6a2336176e6b69be8a2b08"
 U64 = (1 << 64) - 1
-LAUNCH = "::GraphwarComputerPlayerManager>::handle_turn_info_event::{closure#0}"
 ROOT_FRAME = (
     "::GraphwarGameClient>::process_with::<gw2_rebuild::graphwar_root_node::"
     "process_root_client_frame::{closure#0}>"
@@ -172,18 +171,17 @@ class Client(Guest, BuiltPeer):
         self.mailbox = BotResultPoll(self, tick)
         self.trace(self.mailbox.call, self.poll)
         self.trace(self.mailbox.after, self.receive)
-        self.stub(self.pick(LAUNCH), self.launch)
+        self.launcher = BotLaunch(self)
+        self.stub(self.launcher.entry, self.launch)
         self.stub(self.pick("::bot_workers::Registry>::retire"), self.retire)
         for pc in self.sites(JOIN):
             self.stub(pc, self.join)
-        self.trace(
-            self.pick("::GraphwarComputerPlayerManager>::turn_with_worker"), self.turn
-        )
+        self.trace(self.launcher.turn, self.turn)
         self.trace(
             worker_entry(self, "::GraphwarFunctionEvolutionator>::calculate_functions"),
             self.calculate,
         )
-        self.worker, self.send = self.one(BOT_THREAD), BotResultSend(self)
+        self.worker, self.send = self.launcher.thread, BotResultSend(self)
         self.worker_tls = self.alloc(65536)
         if previous:
             # Exercise the previously published root path, with is_replay=false.
@@ -223,7 +221,7 @@ class Client(Guest, BuiltPeer):
             self.turns.append((self.at, tag == U64))
 
     def launch(self, u):
-        p = u.reg_read(DX)
+        p = self.launcher.job(self, u)
         check(struct.unpack("<6I", self.rd(p + 104, 24)) == (93, 95, 1, 10, 5, 5))
         check(self.rq(p) == 1 and self.rq(p + 32) == 600000 and self.rq(p + 56) == 0)
         # Move the real Rust captures out of the launching stack frame.

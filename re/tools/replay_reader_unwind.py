@@ -53,6 +53,22 @@ def cleanup(read, fde, site, resume):
     return pad
 
 
+def normal_sites(sites, rows, calls, panic):
+    normal = []
+    for ins in sites:
+        [(_, hi, pad, action)] = [row for row in rows if row[0] <= ins.address < row[1]]
+        check(ins.address + ins.size <= hi, "truncated unreference call")
+        if action == 0:
+            normal.append(ins)
+        else:
+            check(
+                action == 1 and any(i.address == pad and dest and dest[0] == panic for i, dest in calls),
+                "unrecognized nested unreference landing pad",
+            )
+            print(f"nested unreference {ins.address:#x} panic_in_cleanup {pad:#x}")
+    return normal
+
+
 def linux_sites(vm, path):
     elf = Elf(path or REF)
     eh = elf.sec(".eh_frame")
@@ -81,7 +97,13 @@ def linux_sites(vm, path):
 
     code = disasm_x64(vm.rd(start, end - start), start)
     calls = [(i, resolve_x64_call(i, vm.relative_slots)) for i in code if i.mnemonic == "call"]
-    [unref] = [i for i, dest in calls if dest and dest[0] == vm.s.unref]
+    sites = [i for i, dest in calls if dest and dest[0] == vm.s.unref]
+    if not vm.ref and len(sites) == 2:
+        # An inlined destructor can repeat unreference while unwinding. It
+        # must terminate on a second unwind, unlike the ordinary call.
+        rows = parse_lsda(elf.read(fde[2], 1024), start, fde[2])
+        sites = normal_sites(sites, rows, calls, vm.one("core::panicking::panic_in_cleanup"))
+    [unref] = sites
     [stop] = [i.address for i, dest in calls if dest and dest[0] == resume]
     pad = cleanup(elf.read, fde, unref, stop)
     check(pad in {i.address for i in code}, "pad is not an instruction boundary")

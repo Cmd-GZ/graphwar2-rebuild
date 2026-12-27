@@ -18,7 +18,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from bot_exit_receiver import Client, pack, rows
 from game_client_oracle import HIGH
 from linux_oracle import SHA256, _require as check
-from player_machine import BotResultPoll, BotResultSend, DI, SI, DX, IP, SP, R8
+from player_machine import BotLaunch, BotResultPoll, BotResultSend, DI, SI, DX, IP, SP, R8
 from state_callbacks_oracle import Probe
 
 PREVIOUS = "b81a8fdd6026f10fb3c947fce666b3185b43fd9f4eb9b82ec833cd981e31d619"
@@ -43,7 +43,8 @@ class Run:
             self.invoke, self.queue, self.pump = m.invoke, m.qadd, m.pump
             self.manager = m.manager("computer_player_manager")
             add = m.pick(MANAGER + "add_computer_player")
-            spawn = m.pick(MANAGER + "handle_turn_info_event::{closure#0}")
+            self.launcher = BotLaunch(m)
+            spawn = self.launcher.entry
             self.tick = m.pick(MANAGER + "handle_tick")
             self.send = BotResultSend(m)
             self.mailbox = BotResultPoll(m, self.tick)
@@ -90,7 +91,7 @@ class Run:
 
     def spawn(self, u):
         m = self.m
-        p = u.reg_read(DX) if self.player else m.rq(u.reg_read(SP) + 8)
+        p = self.launcher.job(m, u) if self.player else m.rq(u.reg_read(SP) + 8)
         check(struct.unpack("<6I", m.rd(p + 104, 24)) == (7, self.soldier, 3, 10, 5, 5))
         check(m.rq(p + 32) == 600000 and m.rq(p + 56) == 0)
         check(self.sender is None and m.rq(p) == 1)
