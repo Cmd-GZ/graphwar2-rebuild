@@ -52,6 +52,23 @@ class Overlay(Probe):
         self.start_client()
         self.bind_label()
         self.m.uc.ctl_flush_tb()
+        self.checking_root = not self.original
+        if self.checking_root:
+            # With both receivers absent, verify the live root before resuming
+            # any partial frame at the backend borrow.
+            m = self.m
+            m.wr(self.root + 0x90, words(MASK, 0, MASK, 0))
+            m.uc.reg_write(self.root_reg, 0)
+            m.uc.reg_write(SP, m.STACK_BASE + m.STACK_SIZE - 0x2008)
+            m.uc.reg_write(DI, self.root)
+            m.uc.emu_start(self.frame, self.entry, timeout=2_000_000)
+            equal(m.uc.reg_read(IP), self.entry, "backend entry")
+            equal(m.uc.reg_read(self.root_reg), self.root, "root receiver")
+            self.checking_root = False
+
+    def stop(self, u, *args):
+        if not self.checking_root:
+            super().stop(u, *args)
 
     def site(self, linux, suffix):
         return linux if self.original else self.m.pick(suffix)
@@ -59,6 +76,7 @@ class Overlay(Probe):
     def bind_caller(self):
         """Run the panel call and borrow releases from INode::process."""
         m = self.m
+        self.root_reg = BX
         if self.original:
             self.entry, self.exit = 0x3A6A60, 0x3A6ABC
             pc = 0x3A6AAF
@@ -70,13 +88,17 @@ class Overlay(Probe):
             # Suppress the backend pump itself to keep all manager inputs frozen.
             def root_load(offset, end):
                 field = self.hi - self.root + offset
-                return next(
-                    k for k in reversed(range(end))
-                    if ops[k][2] == "mov" and ops[k][3].endswith(f", qword ptr [rbx + {field:#x}]")
-                )
+                for k in reversed(range(end)):
+                    _, _, op, arg = ops[k]
+                    for base, reg in (("rbx", BX), ("rbp", x86_const.UC_X86_REG_RBP)):
+                        if op == "mov" and arg.endswith(f", qword ptr [{base} + {field:#x}]"):
+                            return k, reg
+                raise AssertionError(("missing root load", hex(field), hex(ops[end][0])))
 
-            panel = root_load(0x1C8, i)
-            start = root_load(0x168, panel)
+            panel, self.root_reg = root_load(0x1C8, i)
+            start, backend_reg = root_load(0x168, panel)
+            equal(backend_reg, self.root_reg, "shared root for backend and panel")
+            assert all(op != "call" for _, _, op, _ in ops[panel:i]), "unexpected panel prelude"
             targets = [arg for _, _, op, arg in ops[start:i] if op == "call"]
             if len(targets) == 1:
                 backend = int(targets[0], 16)
@@ -87,7 +109,6 @@ class Overlay(Probe):
                 self.bind_inline_backend(ops, start, panel, i)
                 check_from = panel
             self.entry = ops[start][0]
-            assert all(op != "call" for _, _, op, _ in ops[panel:i]), "unexpected panel prelude"
             [self.exit] = [int(target, 16) for _, _, op, target in ops[check_from:i] if op == "je"]
             equal(self.exit, ops[i + 3][0], "panel branch join")
         print("root panel call", hex(pc), "target", hex(self.process))
@@ -299,7 +320,7 @@ class Overlay(Probe):
         self.visits = 0
         self.pumps = 0
         m.uc.reg_write(SP, m.STACK_BASE + m.STACK_SIZE - 0x2000)
-        m.uc.reg_write(BX, self.root)
+        m.uc.reg_write(self.root_reg, self.root)
         try:
             m.uc.emu_start(self.entry, self.exit, timeout=5_000_000)
         except Exception:

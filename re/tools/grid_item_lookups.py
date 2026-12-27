@@ -198,16 +198,16 @@ class Loader(Player):
         if not self.unit:
             eq(si, self.ctrl)
             eq(self.stack <= di < self.stack + 0x1000, True)
-        self.host = si if self.unit else dx
-        eq(self.stack <= self.host < self.stack + 0x1000, True)
+        self.host_ptr = si if self.unit else dx
+        eq(self.stack <= self.host_ptr < self.stack + 0x1000, True)
         # A loader-only host has no Node or FileAccess. Rust can leave the
         # unused receiver registers undefined in methods with no host reads.
-        self.direct = self.unit and self.rq(self.host) == self.loader + 24
+        self.direct = self.unit and self.rq(self.host_ptr) == self.loader + 24
         if self.direct:
-            loader = self.rq(self.host)
+            loader = self.rq(self.host_ptr)
         else:
-            eq(self.rd(self.host + 24, 16), words(6, 1006))
-            loader = self.rq(self.host + 40)
+            eq(self.rd(self.host_ptr + 24, 16), words(6, 1006))
+            loader = self.rq(self.host_ptr + 40)
         eq(loader in (self.loader, self.loader + 24), True)
         self.shared = loader == self.loader + 24
         abi = "unit" if self.unit else "report"
@@ -239,7 +239,7 @@ class Loader(Player):
     def vbox(self, u):
         self.idle()
         if not self.direct:
-            eq(u.reg_read(SI), self.host)
+            eq(u.reg_read(SI), self.host_ptr)
         self.group += 1
         if self.direct:
             eq(u.reg_read(DX), self.ctrl)
@@ -248,12 +248,23 @@ class Loader(Player):
         self.box = words(21 + self.group, 1021 + self.group)
         return self.output(u, words(1) + self.box)
 
+    def button_storage(self):
+        # RawGd::bind_mut follows the third word to the instance and cell.
+        # Keep real callback registration live even when storage is inlined.
+        storage = self.alloc(64)
+        cell = self.alloc(32)
+        button = self.alloc(144)
+        self.wq(storage, cell)
+        self.wq(cell + 8, button)
+        self.wr(button + 56, words(0, 8, 0))
+        return storage
+
     def button(self, u):
         self.idle()
         eq(self.group, 0)
         self.raw += 1
         self.entry = (30 + self.raw, 1030 + self.raw)
-        return self.output(u, words(*self.entry, 2002))
+        return self.output(u, words(*self.entry, self.button_storage()))
 
     def cast_button(self, u):
         self.idle()
@@ -274,7 +285,7 @@ class Loader(Player):
         self.idle()
         host, path, length = (SI, DX, CX) if self.shared else (DI, SI, DX)
         if not self.direct:
-            eq(u.reg_read(host), self.host)
+            eq(u.reg_read(host), self.host_ptr)
         eq(self.rd(u.reg_read(path), u.reg_read(length)), SCENE)
         self.scenes += 1
         self.entry = (100 + self.scenes, 1100 + self.scenes)
@@ -291,12 +302,12 @@ class Loader(Player):
         self.child_queries += 1
         hide = self.missing.endswith("_button") and self.group == CASES[self.missing][2]
         self.foreground = (500 + self.scenes, 1500 + self.scenes)
-        return self.output(u, words(int(not hide), *self.foreground, 2002))
+        return self.output(u, words(int(not hide), *self.foreground, self.button_storage()))
 
     def configure(self, u):
         self.idle()
         if not self.direct:
-            eq(u.reg_read(DI), self.host)
+            eq(u.reg_read(DI), self.host_ptr)
         button = self.foreground if self.group else self.entry
         eq(self.rd(u.reg_read(SI), 16), words(*button))
         if self.shared:
@@ -312,7 +323,7 @@ class Loader(Player):
     def insert(self, u):
         self.idle()
         if not self.direct:
-            eq(u.reg_read(DI), self.host)
+            eq(u.reg_read(DI), self.host_ptr)
         eq(self.rd(u.reg_read(SI), 16), self.box)
         eq((u.reg_read(DX), u.reg_read(CX)), self.entry)
         eq(len(self.configured), len(self.inserted) + 1)

@@ -86,10 +86,21 @@ def client_process_entry(image):
     raise ValueError(("unrecognized client process() receiver", hex(pc)))
 
 
+BOT_THREAD = (
+    "std::sys::backtrace::__rust_begin_short_backtrace::<<gw2_rebuild::"
+    "graphwar_computer_player_manager::GraphwarComputerPlayerManager>::"
+    "handle_turn_info_event::{closure#0}::{closure#0}, ()>"
+)
+_BOT_BODY = "::GraphwarComputerPlayerManager>::computer_function_thread"
+
+
 def worker_entry(image, suffix):
-    """Accept the earlier callback or the native-width Words instance, never both."""
+    """Locate a method or its Words instance. The worker may share the thread entry."""
     typed = suffix + "::<gw2_rebuild::graphwar_function_evolutionator::Words>"
     matches = {pc for pc, name in image.symbols if name.endswith((suffix, typed))}
+    if not matches and suffix == _BOT_BODY:
+        # BotResultSend verifies both search calls inside this exact closure.
+        return image.one(BOT_THREAD)
     _require(len(matches) == 1, ("worker entry", suffix, matches))
     return next(iter(matches))
 
@@ -119,15 +130,42 @@ def _bot_mailbox_call(image, symbols, caller, wrapper, method):
     return calls[0]
 
 
+def _verify_inline_worker(image, table, worker, send):
+    """The inlined worker must still call new and both mode implementations before send."""
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+    from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+
+    ai = "::GraphwarFunctionEvolutionator>::"
+    ctor = table.pick(ai + "new")
+    searches = {worker_entry(table, ai + name) for name in ("calculate_functions", "calculate_functions_old")}
+    calls = []
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    for ins in cs.disasm(image.rd(worker, send - worker), worker):
+        if ins.mnemonic != "call":
+            continue
+        arg = ins.operands[0]
+        if arg.type == X86_OP_IMM:
+            calls.append(arg.imm)
+        elif arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP and not arg.mem.index:
+            calls.append(image.rq(ins.address + ins.size + arg.mem.disp))
+        else:
+            raise ValueError(("unexpected worker call", hex(ins.address)))
+    _require(len(calls) == 3 and calls[0] == ctor and len(searches) == 2 and set(calls[1:]) == searches,
+             ("inlined bot worker", hex(worker), calls, ctor, searches))
+
+
 class BotResultSend:
     """Check the Linux worker's Sender::send or its inlined unbounded arm."""
 
     def __init__(self, image, symbols=None):
         table = image if symbols is None else symbols
-        worker = worker_entry(table, "::GraphwarComputerPlayerManager>::computer_function_thread")
+        worker = worker_entry(table, _BOT_BODY)
         self.call, self.after, self.entry, self.direct = _bot_mailbox_call(
             image, table.symbols, worker, "Sender", "send"
         )
+        if (worker, BOT_THREAD) in table.symbols:
+            _verify_inline_worker(image, table, worker, self.call)
 
     def check_args(self, image, u, channel):
         _require(image.rq(u.reg_read(SP)) == self.after, "bot send caller")

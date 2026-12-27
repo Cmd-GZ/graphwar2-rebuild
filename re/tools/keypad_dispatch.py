@@ -156,7 +156,14 @@ class Dispatch:
                 self.dispatch_sites["general" if owner == vm.general else "keypad"] = hex(body)
         eq(len(self.heads), 2)
         collect = "FromIterator<char>>::from_iter::<core::iter::adapters::take::Take<core::iter::adapters::skip::Skip<core::str::iter::Chars>>>"
-        self.trace(0x3E90F0 if self.original else vm.pick(collect), self.substr)
+        # Depending on inlining, the four callers retain either substr or String::from_iter.
+        direct = "<gw2_rebuild::graphwar_function_input::GraphwarFunctionInput>::substr"
+        self.direct_substr = not self.original and any(name == direct for _, name in vm.symbols)
+        if self.direct_substr:
+            check(not any(name.endswith(collect) for _, name in vm.symbols), "two substring ABIs")
+            self.trace(vm.one(direct), self.substr)
+        else:
+            self.trace(0x3E90F0 if self.original else vm.pick(collect), self.substr)
         self.trace(self.back, self.backend_entry)
         self.trace(self.channel_cb, lambda u: self.terminal(u, 0))
         self.trace(self.fire_cb, lambda u: self.terminal(u, 1))
@@ -376,8 +383,12 @@ class Dispatch:
 
     def substr(self, u):
         vm = self.vm
-        start, stop, skip, take = struct.unpack("<4Q", vm.rd(u.reg_read(SI), 32))
-        eq(self.data(start, stop - start), self.raw)
+        if self.direct_substr:
+            start, size, skip, take = (u.reg_read(reg) for reg in (SI, DX, CX, R8))
+        else:
+            start, stop, skip, take = struct.unpack("<4Q", vm.rd(u.reg_read(SI), 32))
+            size = stop - start
+        eq(self.data(start, size), self.raw)
         eq(start, self.text_ptr)
         check(2 <= take <= 5, take)
         edge = (self.command.decode(), take)

@@ -339,15 +339,6 @@ class Player(PlayerRoom):
             lambda u: self.wr(u.reg_read(DI), struct.pack("<4f", 0, 0, self.viewport, 699.0)),
         )
 
-        def font(u):
-            # A single-use monomorphization can bake in the font_size key.
-            value = u.reg_read(SI)
-            if value > 0x10000 and u.reg_read(DX) == 9:
-                check(self.rd(value, 9) == b"font_size")
-                value = u.reg_read(CX)
-            self.log("font", value & 0xFFFFFFFF)
-
-        self._hook("::Control>::add_theme_font_size_override::<&str>", font)
         for pc in self.sites(
             "<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::label::re_export::Label>>::check_rtti"
         ):
@@ -365,6 +356,7 @@ class Player(PlayerRoom):
         self._hook(self.base_guard_drop(self.font_pc), lambda _: 0)
         b = self.pick("::BindingStorage>::storage::BINDING")
         self.wr(b + 0x12E8, b"\1")
+        self.bind_font(b)
         p = self.alloc(16)
         self.wr(b + 0x11E0, Q(p))
         self._hook(p, lambda _: 0)
@@ -374,6 +366,43 @@ class Player(PlayerRoom):
             lambda u: self.log("query", u.reg_read(DX) & 0xFFFFFFFF),
         )
         self._trace(self.font_pc, lambda _: self.log("size"))
+
+    def bind_font(self, binding):
+        # The Control wrapper can be inlined. Keep both forms and the argument
+        # pack in the guest. Bind only Control.add_theme_font_size_override.
+        self.names = {}
+        slot = 10183
+        scene = self.alloc((slot + 1) * 8)
+        method = self.alloc(8)
+        self.wq(binding + 0x12A0, scene)
+        self.wq(scene + slot * 8, method)
+
+        def name(u):
+            token = self.alloc(8)
+            self.names[token] = self.string_at(u, SI, DX)
+            self.wr(u.reg_read(DI), Q(0, token))
+
+        def drop_name(u):
+            self.names.pop(self.rq(u.reg_read(DI)))
+
+        def font(u):
+            check((u.reg_read(DI), u.reg_read(SI)) == (method, 2), "unexpected Control ptrcall")
+            args = u.reg_read(DX)
+            check(self.names[self.rq(self.rq(args))] == "font_size", "font size key")
+            (size,) = struct.unpack("<q", self.rd(self.rq(args + 8), 8))
+            check(-(1 << 31) <= size < 1 << 31, "font size outside i32")
+            self.log("font", size & 0xFFFFFFFF)
+
+        self._hook(
+            "<&str as godot_core::meta::args::as_arg::AsArg<godot_core::builtin::strings::string_name::StringName>>::into_arg",
+            name,
+        )
+        stub = self.alloc(16)
+        self.wq(binding + 0x1228, stub)
+        self._hook(stub, drop_name)
+        self._hook("::BindingStorage>::ensure_main_thread", lambda _: 0)
+        self._hook("::Control>::__validated_obj", lambda u: self.rq(u.reg_read(DI)))
+        self._hook("::signature::dispatch_class_ptrcall", font)
 
     def string(self, *arg):
         if len(arg) == 1:
@@ -437,6 +466,7 @@ class Player(PlayerRoom):
             print(hex(self.uc.reg_read(IP)), self.ops)
             raise
         check(self.grab == 0)
+        check(not self.names, self.names)
         return self.ops
 
 
@@ -801,38 +831,24 @@ def ready_edges(tables, path=None):
                 m._hook(pc, lambda _: 0)
         # rustc sometimes inlines Callable::from_object_method for LineEdit.
         # Intercept the Godot constructor and trace the owned name to its drop.
-        names = {}
         binding = m.pick("::BindingStorage>::storage::BINDING")
-
-        def name(u):
-            token = m.alloc(8)
-            names[token] = m.string(u, SI, DX)
-            m.wr(u.reg_read(DI), Q(0, token))
 
         def construct(u):
             obj, method = u.reg_read(SI), u.reg_read(SI) + 8
             check(m.rq(m.rq(obj)) == 2)
-            create(u, names[m.rq(m.rq(method))])
+            create(u, m.names[m.rq(m.rq(method))])
 
-        def drop_name(u):
-            names.pop(m.rq(u.reg_read(DI)))
-
-        m._hook(
-            "<&str as godot_core::meta::args::as_arg::AsArg<godot_core::builtin::strings::string_name::StringName>>::into_arg",
-            name,
-        )
-        for offset, func in ((0xB08, construct), (0x1228, drop_name), (0xB10, destroy)):
+        for offset, func in ((0xB08, construct), (0xB10, destroy)):
             stub = m.alloc(16)
             m.wq(binding + offset, stub)
             m._hook(stub, func)
         m._hook("::Object>::connect::<&str>", capture)
-        m._hook("::BindingStorage>::ensure_main_thread", lambda _: 0)
 
         def ready():
             try:
                 return m.run(entry)
             finally:
-                check(not names, names)
+                check(not m.names, m.names)
 
     check(
         ready()

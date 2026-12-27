@@ -5,7 +5,7 @@ import json
 import struct
 from pathlib import Path
 
-from screenshot_lifetime import DI, DX, SI, MASK, Probe, words
+from screenshot_lifetime import CX, DI, DX, SI, MASK, Probe, words
 from replay_capture_oracle import Video
 
 
@@ -232,7 +232,18 @@ class FrameProbe(Probe):
 
         hook("::VideoCaptureHost>::current_tick", lambda u: self.tick)
         hook("::VideoCaptureHost>::add_video_frame", self.add)
-        hook("::VideoCaptureHost>::write_video", self.save_video)
+        # When the host wrapper is inlined, stub its writer and keep the
+        # caller's String-to-io::Error conversion in the guest.
+        host = (
+            "<gw2_rebuild::graphwar_root_node::GraphwarRootNode as "
+            "gw2_rebuild::graphwar_root_node::VideoCaptureHost>::write_video"
+        )
+        writer = (
+            "<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>"
+            f"::write_video::<{host}::{{closure#1}}>"
+        )
+        [name] = {n for _, n in m.symbols if n in (host, writer)}
+        self.hook(m.one(name), self.save_video if name == host else self.save_writer)
         hook(
             "::GraphwarReplayPlayer>::go_to_next_checkpoint",
             lambda u: self.note("next"),
@@ -278,6 +289,21 @@ class FrameProbe(Probe):
         # Simple non-boxed ErrorKind for the error-path control comparison only.
         return (40 << 32) | 3 if self.failed else 0
 
+    def save_writer(self, u):
+        # Result<(), String> is returned indirectly. Ok has a reserved capacity.
+        m, out = self.m, u.reg_read(DI)
+        assert u.reg_read(SI) == self.root + 0xC8 and m.rq(self.root + 0xC8) != MASK
+        self.note("save", self.arg(u, DX, CX))
+        if self.failed:
+            message = b"test error"
+            n = len(message)
+            ptr = self.writer_error = m.new(n, 1)
+            m.wr(ptr, message)
+            m.wr(out, words(n, ptr, n))
+        else:
+            m.wr(out, words(MASK))
+        return out
+
     def drop_writer(self, u):
         assert u.reg_read(DI) == self.root + 0xC8
         return self.note("drop")
@@ -308,6 +334,7 @@ class FrameProbe(Probe):
         self.points = []
         self.tick = row["tick"]
         self.failed = row["error"]
+        self.writer_error = None
         delay, summary, writer, target, deadline = row["before"]
         m.wr(self.backend, bytes(0x500))
         m.wr(self.audio, bytes(0x200))
@@ -355,6 +382,9 @@ class FrameProbe(Probe):
         else:
             assert any("Error saving clip Err(" in str(op) for op, _ in step.calls)
             assert any(" = Err(" in log for log in step.logs)
+            if self.writer_error is not None:
+                assert self.writer_error in m.frees and self.writer_error not in m.blocks
+                assert any('kind: Other, error: "test error"' in log for log in step.logs)
         markers = {
             "0x3a648f": "add",
             "0x3a68ad": "add",

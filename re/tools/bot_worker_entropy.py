@@ -11,7 +11,8 @@ coarse score and either a seed request or a worker RNG handle acquisition.
 The injected costs test sensitivity to call order. Real latency is unknown.
 For empty vectors the probe stops after successful send, before Tick unwraps.
 JSON timelines record event, simulated nanoseconds and ELF RVA. For RNG,
-entropy and clock calls the RVA is the return address.
+entropy and clock calls the RVA is the return address. For an inlined worker,
+the worker event denotes entry into the Rust thread closure containing it.
 """
 
 import argparse
@@ -28,7 +29,7 @@ from computer_player_oracle import ComputerPlayer
 from evolution_search_oracle import RETURNS, Search
 from linux_oracle import LinuxOracle, SHA256, _require as check, emu
 from owner_drop_oracle import player_image
-from player_machine import BotResultSend, TCP_HANDLER, module_getter, worker_entry
+from player_machine import BOT_THREAD, BotResultSend, TCP_HANDLER, module_getter, worker_entry
 from player_machine import AX, DI, DX, Machine, SI, SP
 from scoring_inputs import HIGH, ScoringInputs
 
@@ -39,12 +40,6 @@ FOLD = ((3, 0.0), (17, 3.0), (17, 3.0))
 REVERSED = bytes(reversed(range(32)))
 BOT = "::GraphwarComputerPlayerManager>::"
 AI = "::GraphwarFunctionEvolutionator>::"
-WORKER = (
-    "std::sys::backtrace::__rust_begin_short_backtrace::<<gw2_rebuild::"
-    "graphwar_computer_player_manager"
-    + BOT
-    + "handle_turn_info_event::{closure#0}::{closure#0}, ()>"
-)
 JOIN = "<std::thread::lifecycle::JoinInner<()>>::join"
 pack = struct.pack
 
@@ -606,7 +601,7 @@ class Player(Trial, ScoringInputs, LinuxOracle):
         finally:
             emu.SO = previous
         check(sha256(self.data).hexdigest() == sym.sha)
-        self.worker = sym.one(WORKER)
+        self.worker = sym.one(BOT_THREAD)
         self.hash_key = sym.pick("::BuildHasher>::hash_one::<&u32>")
         self.keys = sym.pick(
             "::RandomState>::new::KEYS::{K#0}::{closure#1}::__RUST_STD_INTERNAL_VAL"

@@ -26,7 +26,7 @@ from eval_oracle import linux_math_symbol
 from game_client_oracle import HIGH, START
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
-from player_machine import BotResultPoll, BotResultSend, client_process_entry, worker_entry
+from player_machine import BOT_THREAD, BotResultPoll, BotResultSend, client_process_entry, worker_entry
 from player_machine import AX, CX, DI, DX, IP, R8, R9, SI, SP, XMM0
 from result_authority import FD, LEADER
 from result_authority_player import BuiltPeer, BuiltRoom, TCP, subscriber_maps
@@ -34,11 +34,6 @@ from result_authority_player import BuiltPeer, BuiltRoom, TCP, subscriber_maps
 PREVIOUS = "f9e617527a28ab9c86d7f9bc659fba16d96fbf26fa6a2336176e6b69be8a2b08"
 U64 = (1 << 64) - 1
 LAUNCH = "::GraphwarComputerPlayerManager>::handle_turn_info_event::{closure#0}"
-WORKER = (
-    "std::sys::backtrace::__rust_begin_short_backtrace::<<gw2_rebuild::graphwar_computer_player_manager"
-    + LAUNCH
-    + "::{closure#0}, ()>"
-)
 ROOT_FRAME = (
     "::GraphwarGameClient>::process_with::<gw2_rebuild::graphwar_root_node::"
     "process_root_client_frame::{closure#0}>"
@@ -188,7 +183,7 @@ class Client(Guest, BuiltPeer):
             worker_entry(self, "::GraphwarFunctionEvolutionator>::calculate_functions"),
             self.calculate,
         )
-        self.worker, self.send = self.one(WORKER), BotResultSend(self)
+        self.worker, self.send = self.one(BOT_THREAD), BotResultSend(self)
         self.worker_tls = self.alloc(65536)
         if previous:
             # Exercise the previously published root path, with is_replay=false.

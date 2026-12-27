@@ -179,6 +179,18 @@ class Probe:
             for x in op.operands
             if memory(x, bias + 0x205)
         )
+        self.spill = None
+        for ins in ops:
+            if ins.mnemonic == "call":
+                break
+            if (
+                mov(ins)
+                and ins.operands[1].type == X86_OP_REG
+                and ins.reg_name(ins.operands[1].reg) == "rdi"
+            ):
+                d = ins.operands[0]
+                if d.type == X86_OP_MEM and d.mem.base == X86_REG_RSP:
+                    self.spill = d.mem.disp
         # The next service is the debug logger. The state store just before it can
         # be indirect through a pointer computed in the phase dispatch.
         end = next(
@@ -188,7 +200,16 @@ class Probe:
             and memory(ops[j].operands[1], bias + 0x1B0)
             and ops[j].operands[1].mem.base == root
         )
+        self.logger_base = reg(ops[end], root)
         store = ops[end - 1]
+        # The root can be reloaded from its prologue spill after writing phase.
+        # Verify both ends of that transfer, including the live pointer at entry.
+        if mov(store) and store.operands[0].type == X86_OP_REG:
+            dst, src = store.operands
+            assert dst.reg == root and dst.size == 8
+            assert src.type == X86_OP_MEM and src.mem.base == X86_REG_RSP
+            assert not src.mem.index and self.spill is not None and src.mem.disp == self.spill
+            store = ops[end - 2]
         assert (
             mov(store)
             and store.operands[0].type == X86_OP_MEM
@@ -217,18 +238,6 @@ class Probe:
             reg(cmp, cmp.operands[1].reg): HIGH - 1,
         }
         eq(len(self.regs), 3)
-        self.spill = None
-        for ins in ops:
-            if ins.mnemonic == "call":
-                break
-            if (
-                mov(ins)
-                and ins.operands[1].type == X86_OP_REG
-                and ins.reg_name(ins.operands[1].reg) == "rdi"
-            ):
-                d = ins.operands[0]
-                if d.type == X86_OP_MEM and d.mem.base == X86_REG_RSP:
-                    self.spill = d.mem.disp
         self.hash_pc = m.sites(
             "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>"
         )[0]
@@ -269,7 +278,12 @@ class Probe:
         def pc(orig, suffix):
             return orig if self.orig else m.pick(suffix)
 
-        self.watch(self.end, lambda u: u.reg_write(IP, self.stop_pc))
+        def before_logger(u):
+            if not self.orig:
+                eq(u.reg_read(self.logger_base), self.root, "logger root")
+            u.reg_write(IP, self.stop_pc)
+
+        self.watch(self.end, before_logger)
         if self.orig:
             close = m.rq(0x9BA980)
             eq(m.imports.pop(close).split("@")[0], "close")
