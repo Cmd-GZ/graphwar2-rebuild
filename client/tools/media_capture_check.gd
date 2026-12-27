@@ -10,6 +10,7 @@ class Gallery:
 	var feedback := []
 	func delivered(platform: String, kind: String, path: String) -> void:
 		calls.append([platform, kind, path])
+		print("MEDIA_DELIVERED %s %s" % [platform, kind])
 		feedback.append([grid.visible, label.get_parsed_text().strip_edges()])
 	func publishImageToGallery(path: String) -> void:
 		delivered("Android", "image", path)
@@ -21,6 +22,16 @@ class Gallery:
 		delivered("iOS", "video", path)
 
 
+# A window-wide search reaches this sibling before the actual holder.
+class Sibling extends Control:
+	var calls := []
+	func publish_image_to_album(path: String) -> void:
+		calls.append(["image", path])
+	func publish_video_to_album(path: String) -> void:
+		calls.append(["video", path])
+
+
+var sibling: Sibling
 var album := OS.get_environment("GW2_ALBUM_TEST_OS")
 var gallery := Gallery.new()
 var failures := 0
@@ -40,6 +51,8 @@ func check(ok: bool, message: String) -> bool:
 
 
 func finish() -> void:
+	if is_instance_valid(sibling):
+		sibling.free()
 	print("MEDIA_CAPTURE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -52,6 +65,7 @@ func media_directory(pictures: String) -> String:
 
 func check_album(logs: PackedStringArray, kind: String, path: String) -> PackedStringArray:
 	if album in ["iOS", "Android"]:
+		check(sibling.calls.is_empty(), "wrong album sibling %s" % [sibling.calls])
 		check(gallery.calls == [[album, kind, path]], "holder delivery %s" % [gallery.calls])
 		check(gallery.feedback == [[true, path]], "deferred after controls and feedback %s" % [gallery.feedback])
 		check(not logs.is_empty() and logs[-1].ends_with(" UTC] publishing %s: %s" % [kind, path]),
@@ -85,6 +99,10 @@ func run() -> void:
 		check(false, "Use a diagnostic build here. Test player builds with replay_export_scene.py.")
 		finish()
 		return
+	if album in ["iOS", "Android"]:
+		sibling = Sibling.new()
+		sibling.name = "IOS_album_holder" if album == "iOS" else "Android_mediastore_holder"
+		root.add_child(sibling)
 	root.add_child(main)
 	await process_frame
 	await process_frame

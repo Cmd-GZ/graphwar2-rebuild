@@ -1708,7 +1708,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕`RightReplaysButtonsGrid` 的 `GraphwarButton4` 发 `save_clip`，`GraphwarButton3` 发 `save_summary`。根节点按[原版按钮和逐帧记录](06-verification.md#59-回放视频和剪辑检查点) 控制按钮、取图和时间推进，复用现有播放器。`GraphwarVideoWriter` 接收视口 RGB8 或 RGBA8 像素，生成 H.264，封成单视频轨 MP4，最后用 Godot `FileAccess` 写入。未增加音轨或编码尺寸缩放。
 
-〔观测〕片段和摘要写完后都按 iOS、Android 的顺序判断是否调用[相册脚本](19-android.md#9-移动平台相册桥与版本线索)，再释放写入器和显示结果。即使写入报错仍会查找节点并向存在的节点传路径。`python3 re/tools/album_scene.py` 在 Linux 临时构建中替换媒体路径所见的系统名，使用原脚本和测试用单例对象。〔未知〕真实系统的相册权限和发布结果。
+〔观测〕片段和摘要写完后都按 iOS、Android 的顺序判断是否调用[相册脚本](19-android.md#9-移动平台相册桥与版本线索)，再释放写入器和显示结果。即使写入报错仍会查找节点并向存在的节点传路径。查找仅覆盖当前游戏根节点的后代，入队前已释放对根节点的借用。`python3 re/tools/album_scene.py` 在 Linux 临时构建中替换媒体宿主所见的系统名，使用原脚本、测试单例和同名兄弟验证[发布目标](06-verification.md#367-相册节点的查找范围)。〔未知〕真实系统的相册权限和发布结果。
 
 〔观测〕[开发库窗口测试](../../client/tools/media_capture_check.gd)加载一份合成回放，普通检查点是 23、27、30，剪辑点是 8、26、30。从 tick 22 开始录制，640×480 下片段 22–26 解码出 5 帧，摘要三幅画面共 90 帧，均为 H.264、60 fps。此前一键构建发布库在 Xvfb 下得到 640×480，Windows x64 发布 DLL 经 Wine 得到 640×454。现行脚本固定 Linux 的窗口和显示器尺寸，依赖开发库的 `live_start_replay_text` 等诊断方法。
 

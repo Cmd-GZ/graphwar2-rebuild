@@ -268,12 +268,8 @@ def main():
     linux, player = Tree(), Tree(args.player, source=args.source)
     a, b = [Counter({key: len(v) for key, v in m.queries.items()}) for m in (linux, player)]
     extras = {
-        ("graphwar_root_node::GraphwarRootNode::process", "Control", "IOS_album_holder"),
-        ("graphwar_root_node::GraphwarRootNode::process", "Control", "Android_mediastore_holder"),
-        *(
-            ("graphwar_player_screen_control::GraphwarPlayerScreenControl::new", "Control", name)
-            for name in ("SkinBlock", "PendingBlock")
-        ),
+        ("graphwar_player_screen_control::GraphwarPlayerScreenControl::new", "Control", name)
+        for name in ("SkinBlock", "PendingBlock")
     }
     # The offline host queries the root when it sets the FX icon. The live
     # process already has the root. Require this extra path exactly when the
@@ -287,11 +283,8 @@ def main():
         eq(len(fx), 1)
         extras.add((f"{owner}::{method}", "GraphwarRootNode", "GraphwarRootNode"))
     expected = Counter(extras)
-    if any(name in sites.MEDIA_HELPERS for _, name in player.symbols):
-        # The shared video helper is entered separately for summaries and clips.
-        paths = 2 if any(name == sites.VIDEO_FRAME for _, name in player.symbols) else 1
-        for holder in ("IOS_album_holder", "Android_mediastore_holder"):
-            expected["graphwar_root_node::GraphwarRootNode::process", "Control", holder] += paths
+    if not player.holder_names:
+        raise ValueError("Missing capture paths to the two platform holders")
     eq((a - b, b - a), (Counter(), expected))
     left, right = linux.execute(), player.execute()
     paired = set()

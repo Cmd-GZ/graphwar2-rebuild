@@ -264,6 +264,21 @@ def player(m, path):
         else:
             yield owner_name(names[e.owner]), e
 
+    # Follow the holder name through shared capture and publication helpers.
+    # Its recursive lookup is checked separately from the window wrappers.
+    m.holder_names = []
+    for pc, symbol in m.symbols:
+        if not symbol.endswith("::MediaCaptureHost>::call_album_holder"):
+            continue
+        for site in incoming[pc]:
+            for owner, _ in roots(site):
+                eq(owner, "graphwar_root_node::GraphwarRootNode::process")
+                m.holder_names.extend(literal(m, site, "rsi", "edx"))
+    if m.holder_names:
+        count = 1 + bool(media) + bool(frames)
+        eq(Counter(name for name, _ in m.holder_names),
+           Counter(IOS_album_holder=count, Android_mediastore_holder=count))
+
     queries = defaultdict(list)
     for e in direct:
         ty = entries[e.target]

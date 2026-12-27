@@ -1238,8 +1238,11 @@ impl MediaCaptureHost for GraphwarRootNode {
     }
 
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str) {
-        let root = self.to_gd().upcast::<Node>();
-        if let Some(mut node) = GraphwarNodes::get_node_by_name::<Control>(root, holder) {
+        let target = GraphwarNodes::get_node_by_name_rec::<Control>(
+            self.base_mut().clone().upcast::<Node>(),
+            holder,
+        );
+        if let Some(mut node) = target {
             node.call_deferred(method, &[path.to_variant()]);
         }
     }
