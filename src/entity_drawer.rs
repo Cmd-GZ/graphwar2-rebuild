@@ -205,27 +205,6 @@ pub const READY_EVENTS: [&str; 6] = [
 /// PackedScene path instantiated for soldier name labels.
 pub const NAME_LABEL_SCENE: &str = "res://name_label.tscn";
 
-/// Child `CanvasItem` node kind managed per entity by `EntityDrawer`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EntityChildNode {
-    SkinSprite,
-    FaceSprite,
-    HatSprite,
-    NameLabel,
-}
-
-impl EntityChildNode {
-    /// Zero-based sprite cache table index matching child stacking order (`Skin` -> `Face` -> `Hat`).
-    pub const fn sprite_index(self) -> Option<usize> {
-        match self {
-            EntityChildNode::SkinSprite => Some(0),
-            EntityChildNode::FaceSprite => Some(1),
-            EntityChildNode::HatSprite => Some(2),
-            EntityChildNode::NameLabel => None,
-        }
-    }
-}
-
 /// `Sprite2D::flip_v` value (`true`) applied to all entity `Sprite2D` nodes to compensate for negative Y scale.
 pub const SPRITE_FLIP_V: bool = true;
 
@@ -706,41 +685,46 @@ impl EntityDrawer {
         live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
         death_age: impl FnOnce() -> Option<u32>,
     ) {
-        if alive && !dirty {
+        let client = live.map(|(client, _)| client);
+        if alive {
+            if !dirty {
+                return;
+            }
+            if let Some(mut skin) = self.get_entity_skin_sprite(id, live) {
+                self.update_sprite(&mut skin, board, client);
+            }
+            if let Some(mut face) = self.get_entity_face_sprite(id, live) {
+                self.update_sprite(&mut face, board, client);
+            }
+            if let Some(mut hat) = self.get_entity_hat_sprite(id, live) {
+                self.update_sprite(&mut hat, board, client);
+            }
+            if let Some(mut label) = self.get_entity_name_label(id, client) {
+                if show_names {
+                    self.update_name_label(&mut label, board, 1.0, client);
+                } else {
+                    label.set_visible(false);
+                }
+            }
             return;
         }
-        let client = live.map(|(client, _)| client);
+
         if dirty {
-            // Each layer is ready before the next one enters the tree.
-            let apply = |drawer: &Self, mut sprite: Gd<Sprite2D>| {
-                if alive {
-                    drawer.update_sprite(&mut sprite, board, client);
-                } else {
-                    sprite.set_visible(false);
-                }
-            };
-            if let Some(skin) = self.get_entity_skin_sprite(id, live) {
-                apply(self, skin);
+            if let Some(mut skin) = self.get_entity_skin_sprite(id, live) {
+                skin.set_visible(false);
             }
-            if let Some(face) = self.get_entity_face_sprite(id, live) {
-                apply(self, face);
+            if let Some(mut face) = self.get_entity_face_sprite(id, live) {
+                face.set_visible(false);
             }
-            if let Some(hat) = self.get_entity_hat_sprite(id, live) {
-                apply(self, hat);
+            if let Some(mut hat) = self.get_entity_hat_sprite(id, live) {
+                hat.set_visible(false);
             }
         }
         let Some(mut label) = self.get_entity_name_label(id, client) else {
             return;
         };
-        let alpha = if alive {
-            show_names.then_some(1.0)
-        } else {
-            death_age()
-                .filter(|&age| age < entity_drawer::DEATH_FADE_TICKS)
-                .map(entity_drawer::death_alpha)
-        };
-        if let Some(alpha) = alpha {
-            self.update_name_label(&mut label, board, alpha, client);
+        if let Some(age) = death_age().filter(|&age| age < entity_drawer::DEATH_FADE_TICKS) {
+            self.update_name_label(&mut label, board, entity_drawer::death_alpha(age), client);
         } else if label.is_visible() {
             label.set_visible(false);
         }
@@ -763,7 +747,36 @@ impl EntityDrawer {
         id: i64,
         live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
-        self.entity_sprite(id, EntityChildNode::SkinSprite, live)
+        let key = u32::try_from(id).ok()?;
+        if let Some(sprite) = self.sprites[0].get(&key) {
+            return Some(sprite.clone());
+        }
+        let graphics_handle;
+        let graphics;
+        let texture = if let Some((client, loader)) = live {
+            graphics_handle =
+                client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
+            graphics = graphics_handle.borrow();
+            loader.get_skin_texture(graphics.get_skin_graphics(key)?)?
+        } else {
+            #[cfg(not(feature = "player-build"))]
+            {
+                let kind = EntityChildNode::SkinSprite;
+                let name = self.diag_entity_look_name(id, kind)?;
+                self.texture_for(kind, &name)?
+            }
+            #[cfg(feature = "player-build")]
+            {
+                return None;
+            }
+        };
+        let mut sprite = Sprite2D::new_alloc();
+        sprite.set_texture(&texture);
+        sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
+        sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
+        self.base_mut().add_child(&sprite);
+        self.sprites[0].insert(key, sprite.clone());
+        Some(sprite)
     }
 
     /// Lazily fetches or creates the cached face `Sprite2D` for entity `id`.
@@ -772,7 +785,36 @@ impl EntityDrawer {
         id: i64,
         live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
-        self.entity_sprite(id, EntityChildNode::FaceSprite, live)
+        let key = u32::try_from(id).ok()?;
+        if let Some(sprite) = self.sprites[1].get(&key) {
+            return Some(sprite.clone());
+        }
+        let graphics_handle;
+        let graphics;
+        let texture = if let Some((client, loader)) = live {
+            graphics_handle =
+                client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
+            graphics = graphics_handle.borrow();
+            loader.get_face_texture(graphics.get_face_graphics(key)?)?
+        } else {
+            #[cfg(not(feature = "player-build"))]
+            {
+                let kind = EntityChildNode::FaceSprite;
+                let name = self.diag_entity_look_name(id, kind)?;
+                self.texture_for(kind, &name)?
+            }
+            #[cfg(feature = "player-build")]
+            {
+                return None;
+            }
+        };
+        let mut sprite = Sprite2D::new_alloc();
+        sprite.set_texture(&texture);
+        sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
+        sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
+        self.base_mut().add_child(&sprite);
+        self.sprites[1].insert(key, sprite.clone());
+        Some(sprite)
     }
 
     /// Lazily fetches or creates the cached hat `Sprite2D` for entity `id`.
@@ -781,7 +823,36 @@ impl EntityDrawer {
         id: i64,
         live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
-        self.entity_sprite(id, EntityChildNode::HatSprite, live)
+        let key = u32::try_from(id).ok()?;
+        if let Some(sprite) = self.sprites[2].get(&key) {
+            return Some(sprite.clone());
+        }
+        let graphics_handle;
+        let graphics;
+        let texture = if let Some((client, loader)) = live {
+            graphics_handle =
+                client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
+            graphics = graphics_handle.borrow();
+            loader.get_hat_texture(graphics.get_hat_graphics(key)?)?
+        } else {
+            #[cfg(not(feature = "player-build"))]
+            {
+                let kind = EntityChildNode::HatSprite;
+                let name = self.diag_entity_look_name(id, kind)?;
+                self.texture_for(kind, &name)?
+            }
+            #[cfg(feature = "player-build")]
+            {
+                return None;
+            }
+        };
+        let mut sprite = Sprite2D::new_alloc();
+        sprite.set_texture(&texture);
+        sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
+        sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
+        self.base_mut().add_child(&sprite);
+        self.sprites[2].insert(key, sprite.clone());
+        Some(sprite)
     }
 
     /// Fetches or rebuilds the `RichTextLabel` name label for entity `id` (`res://name_label.tscn`).
@@ -830,55 +901,6 @@ impl EntityDrawer {
         self.base_mut().add_child(&label);
         self.name_labels.insert(key, label.clone());
         Some(label)
-    }
-
-    fn entity_sprite(
-        &mut self,
-        id: i64,
-        kind: EntityChildNode,
-        live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
-    ) -> Option<Gd<Sprite2D>> {
-        let key = u32::try_from(id).ok()?;
-        let index = kind.sprite_index()?;
-        if let Some(sprite) = self.sprites[index].get(&key) {
-            return Some(sprite.clone());
-        }
-        let graphics_handle;
-        let graphics;
-        let texture = if let Some((client, loader)) = live {
-            graphics_handle =
-                client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
-            graphics = graphics_handle.borrow();
-            match kind {
-                EntityChildNode::SkinSprite => {
-                    loader.get_skin_texture(graphics.get_skin_graphics(key)?)
-                }
-                EntityChildNode::FaceSprite => {
-                    loader.get_face_texture(graphics.get_face_graphics(key)?)
-                }
-                EntityChildNode::HatSprite => {
-                    loader.get_hat_texture(graphics.get_hat_graphics(key)?)
-                }
-                EntityChildNode::NameLabel => None,
-            }?
-        } else {
-            #[cfg(not(feature = "player-build"))]
-            {
-                let name = self.diag_entity_look_name(id, kind)?;
-                self.texture_for(kind, &name)?
-            }
-            #[cfg(feature = "player-build")]
-            {
-                return None;
-            }
-        };
-        let mut sprite = Sprite2D::new_alloc();
-        sprite.set_texture(&texture);
-        sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
-        sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
-        self.base_mut().add_child(&sprite);
-        self.sprites[index].insert(key, sprite.clone());
-        Some(sprite)
     }
 
     #[cfg(not(feature = "player-build"))]

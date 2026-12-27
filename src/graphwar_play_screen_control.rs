@@ -568,33 +568,43 @@ impl GraphwarPlayScreenControl {
                     let colors = client.get_module::<GraphwarColorManager>();
                     let derivative = mode.borrow().function_mode.as_u8() == DIFF_EQ_FUNCTION_MODE;
                     self.view_functions_label.clear();
-                    let mut append = |player_id, text: &String| {
-                        if let Some(name) = names.borrow().get_name(player_id) {
-                            let rgb = colors
-                                .borrow()
-                                .get_color(player_id)
-                                .map(|c| [c.r, c.g, c.b]);
-                            let [r, g, b, a] = rgb_to_entry_color(rgb);
-                            Self::append_function_entry(
-                                &mut self.view_functions_label,
-                                name,
-                                text.clone(),
-                                derivative,
-                                Color::from_rgba(r, g, b, a),
-                            );
-                        }
-                    };
                     if state == WAITING_FOR_FUNCTIONS_STATE {
                         for sid in turns.borrow().get_current_turn_soldiers() {
                             if let Some(owner) = soldiers.borrow().get_soldier_owner(sid) {
                                 if let Some(text) = functions.borrow().get_function_text(sid) {
-                                    append(owner, &text);
+                                    if let Some(name) = names.borrow().get_name(owner) {
+                                        let rgb = colors
+                                            .borrow()
+                                            .get_color(owner)
+                                            .map(|c| [c.r, c.g, c.b]);
+                                        let [r, g, b, a] = rgb_to_entry_color(rgb);
+                                        Self::append_function_entry(
+                                            &mut self.view_functions_label,
+                                            name,
+                                            text.clone(),
+                                            derivative,
+                                            Color::from_rgba(r, g, b, a),
+                                        );
+                                    }
                                 }
                             }
                         }
                     }
                     for entry in history.borrow().entries().iter().rev() {
-                        append(entry.player_id, &entry.text);
+                        if let Some(name) = names.borrow().get_name(entry.player_id) {
+                            let rgb = colors
+                                .borrow()
+                                .get_color(entry.player_id)
+                                .map(|c| [c.r, c.g, c.b]);
+                            let [r, g, b, a] = rgb_to_entry_color(rgb);
+                            Self::append_function_entry(
+                                &mut self.view_functions_label,
+                                name,
+                                entry.text.clone(),
+                                derivative,
+                                Color::from_rgba(r, g, b, a),
+                            );
+                        }
                     }
                 } else {
                     self.view_functions_label.clear();

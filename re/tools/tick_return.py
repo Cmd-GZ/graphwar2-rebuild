@@ -139,6 +139,34 @@ CASES = (
 )
 
 
+def replay_frame(ops):
+    """Find the saved handler and the Rc slot reused for the dequeued event."""
+    handlers = []
+    stack = {}
+    stores = []
+    for op, args in ops:
+        if op == "lea":
+            if match := re.fullmatch(r"(\w+), \[rax \+ 8\]", args):
+                handlers.append(match[1])
+            if match := re.fullmatch(r"(\w+), \[rsp \+ (0x[0-9a-f]+)\]", args):
+                stack.setdefault(int(match[2], 16), []).append(match[1])
+        elif op == "mov":
+            if match := re.fullmatch(r"qword ptr \[rsp \+ (0x[0-9a-f]+)\], (\w+)", args):
+                stores.append((int(match[1], 16), match[2]))
+    saved = {reg.lower() for reg in SAVED}
+    frames = [
+        (offset, owner.upper(), handler.upper(), arg.upper(), payload.upper())
+        for offset, owner in stores
+        for handler in handlers
+        for arg in stack.get(offset, ())
+        for payload in stack.get(offset + 8, ())
+        if len({handler, arg, payload, owner} & saved) == 4
+        and 0 <= offset <= 64 * 8 - 72 and offset % 8 == 0
+    ]
+    check(len(frames) == 1, ("replay frame", frames))
+    return frames[0]
+
+
 class Probe:
     def __init__(self, name, path):
         self.name = name
@@ -183,9 +211,7 @@ class Probe:
                 start = ranges["replay"].start
                 code = self.read(start, self.calls["replay"] - start)
                 ops = [(op, args) for _, _, op, args in self.dis.disasm_lite(code, start)]
-                for op in (("lea", "r14, [rax + 8]"), ("lea", "rbp, [rsp + 0x88]"),
-                           ("lea", "r12, [rsp + 0x80]"), ("mov", "qword ptr [rsp + 0x80], r13")):
-                    check(ops.count(op) == 1, ("replay frame", op))
+                self.frame = replay_frame(ops)
         self.events = []
         self.uc.hook_add(UC_HOOK_CODE, self.on_add, begin=self.sites.add, end=self.sites.add)
 
@@ -282,10 +308,14 @@ class Probe:
                     ptr = self.server_event if caller == "server" and reg in self.event_regs else EVENT
                     u.reg_write(getattr(x, "UC_X86_REG_" + reg), BOX if reg == base else ptr)
                 if caller == "replay":
-                    check(base == "R13", "replay tick owner")
+                    offset, owner, handler, arg, payload = self.frame
+                    check(base == owner, "replay tick owner")
+                    u.mem_write(SP, bytes(64 * 8))
+                    u.mem_write(SP + offset, pack("<Q", BOX))
                     u.mem_write(EVENT, pack("<Q", RC))
-                    u.reg_write(x.UC_X86_REG_R12, SP + 0x80)
-                    u.reg_write(x.UC_X86_REG_RBP, SP + 0x88)
+                    live = {owner: BOX, handler: EVENT, arg: SP + offset, payload: SP + offset + 8}
+                    for reg in SAVED:
+                        u.reg_write(getattr(x, "UC_X86_REG_" + reg), live.get(reg, 0))
         elif self.arm:
             u.reg_write(a.UC_ARM64_REG_LR, STOP)
         else:
@@ -362,9 +392,10 @@ class Probe:
             check(ins.mnemonic == "ret", "client return")
             arg = None
         elif inline:
-            check(pc == self.inline_dispatch and arg == EVENT and u.reg_read(self.arg2) == SP + 0x80,
+            event = SP + self.frame[0]
+            check(pc == self.inline_dispatch and arg == EVENT and u.reg_read(self.arg2) == event,
                   "inline replay dispatch")
-            check(self.read(SP + 0x80, 72) == self.read(FIFO, 72) and
+            check(self.read(event, 72) == self.read(FIFO, 72) and
                   self.read(Q + 16, 16) == pack("<QQ", 1, 1) and self.read(RC + 16, 8) == bytes(8),
                   "inline replay dequeue")
         else:

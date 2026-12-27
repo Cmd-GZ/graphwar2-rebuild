@@ -10,6 +10,7 @@ from itertools import product
 from pathlib import Path
 
 from capstone import Cs, CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_ARM, CS_MODE_64
+from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RSP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import (
     UC_X86_REG_RAX as AX,
@@ -39,6 +40,7 @@ from macos_symbols import images
 from player_machine import Machine
 from scoring_inputs import ScoringInputs
 from v2_task_d12_calls import LinuxElf
+from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
 
 
 def vec(m, p, stride=4):
@@ -323,13 +325,88 @@ def calls(m, pc, n):
             yield addr + size, int(arg, 16)
 
 
+def inline_inserts(m):
+    """Distinguish inlined insertions from read-only lookups in calculate_paths."""
+    end = min(pc for pc, _ in m.symbols if pc > m.path)
+    code = disasm_x64(m.rd(m.path, end - m.path), m.path)
+    indices = {i.address: n for n, i in enumerate(code)}
+    hasher = "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one"
+    hashes = {m.one(f"{hasher}::<&{key}>"): key for key in (V32, "u32")}
+    reserves = {}
+    for role, (k, v) in (
+        (OCCUPANTS, (V32, "u32")),
+        (SEEN, (V32, "()")),
+        (RESULT, INSERTIONS[RESULT]),
+    ):
+        # Several value types can share a rehash address. Keep every alias.
+        prefix = f"<hashbrown::raw::RawTable<({k}, {v})>>::reserve_rehash::<"
+        [pc] = {pc for pc, name in m.symbols if name.startswith(prefix)}
+        _require(pc not in reserves)
+        reserves[pc] = role, k
+
+    def offset(ins, dest):
+        _require(ins.mnemonic == "lea" and ins.op_str.startswith(dest + ", "), ins.op_str)
+        mem = ins.operands[1].mem
+        _require(
+            mem.base == X86_REG_RSP and not mem.index and 0 <= mem.disp <= 2048 - 16, ins.op_str
+        )
+        return mem.disp
+
+    sites = {}
+    lookups = 0
+    for n, ins in enumerate(code):
+        if ins.mnemonic != "call":
+            continue
+        target = resolve_x64_call(ins, m.relative_slots)
+        if not target or target[0] not in hashes:
+            continue
+        cmp, branch = code[n + 2 : n + 4]
+        if cmp.mnemonic != "cmp" or branch.mnemonic != "je":
+            _require(
+                hashes[target[0]] == V32 and cmp.mnemonic == "shr" and cmp.operands[1].imm == 57,
+                ins.address,
+            )
+            lookups += 1
+            continue
+        seed, key = offset(code[n - 2], "rdi"), offset(code[n - 1], "rsi")
+        left, right = cmp.operands
+        _require(
+            left.type == X86_OP_MEM
+            and left.size == 8
+            and left.mem.base == X86_REG_RSP
+            and not left.mem.index
+            and left.mem.disp == seed - 16
+            and right.type == X86_OP_IMM
+            and right.imm == 0,
+            cmp.op_str,
+        )
+        # A zero growth budget jumps to reserve_rehash(table, 1, seed, 1).
+        j = indices[branch.operands[0].imm]
+        _require(code[j].op_str == "esi, 1" and code[j + 3].op_str == "ecx, 1", j)
+        _require(offset(code[j + 1], "rdi") == seed - 32 and offset(code[j + 2], "rdx") == seed)
+        reserve = resolve_x64_call(code[j + 4], m.relative_slots)
+        _require(reserve and reserve[0] in reserves, reserve)
+        role, k = reserves[reserve[0]]
+        _require(k == hashes[target[0]])
+        sites[ins.address] = role, code[n - 2].address, seed, key
+    _require(lookups == 4, ("grid lookup count", lookups))
+    _require(
+        sorted(v[0] for v in sites.values()) == sorted([OCCUPANTS, RESULT] + [SEEN] * 4), sites
+    )
+    print("inline inserts", [hex(pc) for pc in sites], "read-only lookups", lookups)
+    return sites
+
+
 def check_keys(m, kind, detail=False):
     orig = isinstance(m, LinuxOracle)
     if orig:
         print("Linux original", SHA256)
         inserts, hash_one = [OCCUPANTS, SEEN], 0x47E750
     else:
-        inserts = [m.one(insert(kind, v)) for v in ("u32", "()")]
+        if m.inline:
+            inserts = [start for role, start, _, _ in m.inline.values() if role != RESULT]
+        else:
+            inserts = [m.one(insert(kind, v)) for v in ("u32", "()")]
         hash_one = m.one(
             f"<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&{kind}>"
         )
@@ -347,6 +424,7 @@ def check_keys(m, kind, detail=False):
             )
         )
     print(kind, "occupants, seen, hash_one, write", *map(hex, [*inserts, hash_one, write]))
+    frames = {} if orig else {start: (seed, key) for _, start, seed, key in m.inline.values()}
     trace = []
 
     def record(uc, *_):
@@ -376,6 +454,14 @@ def check_keys(m, kind, detail=False):
                 (CX, 123),
             ):
                 m.uc.reg_write(reg, val)
+            if pc in frames:
+                # Enter before both argument loads. Use a scratch frame, leaving
+                # the actual hash call, word writes and return path intact.
+                sp = (stack + 2048) & -16
+                seed_offset, key_offset = frames[pc]
+                m.uc.reg_write(SP, sp)
+                m.wr(sp + seed_offset, struct.pack("<2Q", *seed))
+                m.wr(sp + key_offset, b"".join(xy))
             m.uc.emu_start(pc, stop, count=4096)
             _require(m.uc.reg_read(IP) == stop and trace == xy, (kind, hex(pc), trace, xy))
             result = m.uc.reg_read(AX)
@@ -391,7 +477,7 @@ def check_keys(m, kind, detail=False):
             _require(out[seed, x, y] != out[seed, y, x], (seed, x, y))
             controls += 1
     _require(controls == 2 * len(SEEDS), controls)
-    print(len(out), "keys x two insert paths,", controls, "swapped-coordinate controls OK")
+    print(len(out), "keys x", len(inserts), "insert paths,", controls, "swapped-coordinate controls OK")
     return out
 
 
@@ -405,6 +491,21 @@ class Player(ScoringInputs, Machine):
     def __init__(self, path, previous):
         super().__init__(path)
         self.cell = "(i32, i32)" if previous else V32
+        self.path = self.one(
+            "<gw2_rebuild::graphwar_path_calculator::GraphwarPathCalculator>::calculate_paths"
+        )
+        names = {
+            SEEN: insert(self.cell, "()"),
+            OCCUPANTS: insert(self.cell, "u32"),
+            RESULT: insert(*INSERTIONS[RESULT]),
+        }
+        self.inline = {}
+        if not previous and not {n for _, n in self.symbols}.intersection(names.values()):
+            self.inline = inline_inserts(self)
+            self.inserts = {p: v[0] for p, v in self.inline.items()}
+        else:
+            self.inserts = {self.one(n): role for role, n in names.items()}
+            _require(len(self.inserts) == 3)
         # Install write hooks before registry setup executes the shared Hasher::write.
         self.keys = check_keys(self, self.cell)
         one = self.one
@@ -451,23 +552,17 @@ class Player(ScoringInputs, Machine):
         self.obs, self.ot = register(
             "gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager", 80, 24
         )
-        self.path = one(
-            "<gw2_rebuild::graphwar_path_calculator::GraphwarPathCalculator>::calculate_paths"
-        )
         self.obstacle = one(
             "<gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager>::is_obstacle"
         )
         self.lookup = one(
             "<gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager>::get_position"
         )
-        self.seen = one(insert(self.cell, "()"))
-        self.place = one(insert(self.cell, "u32"))
-        self.row = one(insert(*INSERTIONS[RESULT]))
         # RawVec<u32>::grow_one can share a PC with unrelated specializations.
         # Observe only the cell stack and vertical directions in this function.
         self.grow = {one(grow(element)) for element in (self.cell, "(i32, i32)")}
         _require(self.grow.isdisjoint(self.sites(grow("u32"))), "ambiguous cell growth")
-        for pc in self.grow | {self.obstacle, self.lookup, self.seen, self.place, self.row}:
+        for pc in self.grow | {self.obstacle, self.lookup} | self.inserts.keys():
             self.uc.hook_add(UC_HOOK_CODE, self.record, begin=pc, end=pc)
         for rc, label in [(self.pos, "P"), (self.obs, "O")]:
             for a, f in [(rc, label), (rc + 16, label.lower())]:
@@ -525,6 +620,16 @@ class Player(ScoringInputs, Machine):
 
     def record(self, uc, pc, *_):
         d, s, x = (uc.reg_read(r) for r in (DI, SI, DX))
+        role = self.inserts.get(pc)
+        if pc in self.inline:
+            _, _, seed, key = self.inline[pc]
+            sp = uc.reg_read(SP)
+            _require((d, s) == (sp + seed, sp + key))
+            d -= 32
+            if role == RESULT:
+                x = self.u32(s)
+            elif role == SEEN:
+                s, x = struct.unpack("<II", self.rd(s, 8))
         if pc == self.obstacle:
             _require(d == self.obs + 24, "obstacle pointer")
             self.probes.append(self.rd(s, 16))
@@ -534,14 +639,14 @@ class Player(ScoringInputs, Machine):
             if self.missing:
                 _require(x in self.present, ("unknown ID before fault", x))
                 uc.reg_write(DX, 0xFFFFFFFF)
-        elif pc == self.seen:
+        elif role == SEEN:
             self.tables["seen-"] = (d, 8)
             self.cells.append(struct.pack("<II", s & 0xFFFFFFFF, x & 0xFFFFFFFF))
-        elif pc == self.place:
+        elif role == OCCUPANTS:
             self.tables["occupants-"] = (d, 12)
             self.log.append("place")
             self.count += 1
-        elif pc == self.row:
+        elif role == RESULT:
             self.log.append("row")
             self.sequence.append(x)
             self.count = 0

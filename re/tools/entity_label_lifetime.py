@@ -15,7 +15,7 @@ from struct import pack, unpack
 
 from unicorn import UC_HOOK_MEM_WRITE
 
-from entity_sprite_oracle import Sprites, initial
+from entity_sprite_oracle import LAYERS, Sprites, initial
 from gdext_layout import player_layout
 from input_signal_lifetime import Player, Q
 from linux_oracle import LinuxOracle, _require as check
@@ -293,7 +293,16 @@ class Mirror(Watch, PlayerRoom):
         hook(slot, self.instance)
         hook("::BindingStorage>::ensure_main_thread", lambda _: 0)
         hook("::GraphwarRootNode>>::bind", self.bind)
-        hook("::entity_drawer::EntityDrawer>::entity_sprite", lambda u: self.out(u, 0, 0, 0))
+        prefix = "::entity_drawer::EntityDrawer>::"
+        merged = prefix + "entity_sprite"
+        layers = tuple(prefix + f"get_entity_{k.lower()}_sprite" for k in LAYERS)
+        if any(n.endswith(merged) for _, n in self.symbols):
+            check(not any(n.endswith(layers) for _, n in self.symbols))
+            self.sprite_getters = (merged,)
+        else:
+            self.sprite_getters = layers
+        for key in self.sprite_getters:
+            hook(key, lambda u: self.out(u, 0, 0, 0))
         hook("::Node>::queue_free", self.free)
         self.outer_checks = any(name.endswith("::RefCounted>>::check_rtti") for _, name in self.symbols)
         self.alive_handle = None

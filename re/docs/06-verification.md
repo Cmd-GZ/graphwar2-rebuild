@@ -12534,3 +12534,41 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/result_path_tail.py --check --trace --player "$L" --previous "$OLD"
 cargo test --offline --test waved_phase5_truth one_crater
 ```
+
+## 486. 实体的三层贴图与关闭名字时的标签
+
+〔观测〕Linux、Android、两份 Windows 及四版 macOS 的双架构共 12 个映像中，`entity_drawer.rs` 各有 36 个 Location 槽、35 个行号，403..512 均为空白。各自 `process` 都有两组皮肤、脸、帽子、标签的获取点。Linux `0x4b4b60` 中的三个贴图入口依次为 `0x4bb6b0 / 0x4bb0a0 / 0x4b9e70`，借用失败位置分属 323:49、346:49、369:49。标签入口为 `0x4ba4a0`。三次贴图更新与获取交错。调用点计数不代表每帧执行次数。空白行内是否有已完全内联的其他函数仍未知。
+
+〔观测〕`6818bffa` 共用一处 `entity_sprite`，本次按三层分开。Linux 普通、录像、1.96 v0 和 1.96 legacy 四种构建均保留独立入口。实体子节点的诊断枚举与索引移入研究区。
+
+〔观测〕关闭名字后，原件存活且有变动的分支从 `0x4b516c` 到 `0x4b51b1` 直接隐藏。死亡分支 `0x4b52df` 取标签，`0x4b5306` 查死亡时间。缺时间或已满 60 tick，在 `0x4b5394 / 0x4b53b3` 查可见性，仅在需要时走 `0x4b53da` 隐藏。用模拟的 Godot 节点对原件与三种 v0 库分别逐事件、按批次派发，每种 7 帧、65 次调用。创建与移动仅隐藏，无变动时不写，死亡帧仍显示淡出的标签。第 60 tick 查后隐藏，下一帧只查，移除后节点清空。三个旧库在创建和移动时各多查一次。此处只核对调用和句柄寿命，未比渲染像素。
+
+## 487. 当前函数与历史行的名字和颜色借用
+
+〔观测〕`GraphwarPlayScreenControl::process` 在 Linux `0x3dcbb0`、Android `0x3e1ea0`、Windows `0x1801954e0`、macOS Intel `0x995b0` 及 arm64 `0xc1350` 均带 353:65、354:55、363:47、364:53、365:43、527:38 六个位置。Linux 原件分别制造当前与历史行的名字、颜色四处借用冲突，另测第三次读取时钟时的冲突，记录进入失败处理前的行写入和借用归还。
+
+〔观测〕三个旧库中两组名字、颜色共用 572:51 和 574:34，时钟在 606:32。本次去掉共用的取值闭包，仍调用 `append_function_entry`。三种 v0 库分别在 575:63、577:46、594:51、596:34 和 616:32 停住。历史行冲突前已清除旧历史、追加当前行并归还相关借用。复跑 18 帧和调试文本，共 89 条记录（当前 24、历史 65）、358 次写入、244 次释放，原件与新库一致。另拒绝 12 个改动行内容、次序、借用或寿命的反例。〔未知〕独立失败位置无法排除原源码使用其他中间方法。
+
+复跑 §486–487。`L` 依次取三种未剥离的 Linux v0 库，`OLD` 取 `6818bffa` 同配置库。`entity_source_gap.py` 另测一对 legacy 库。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/entity_source_gap.py --check --trace --previous "$OLD" --player "$L"
+"$P" -B re/tools/entity_hidden_label.py --check --previous "$OLD" --player "$L"
+"$P" -B re/tools/entity_label_lifetime.py --check --player "$L"
+"$P" -B re/tools/entity_sprite_lifetime.py --check --player "$L"
+"$P" -B re/tools/panel_platform.py
+"$P" -B re/tools/panel_borrow_sites.py --check --previous "$OLD" --player "$L"
+"$P" -B re/tools/panel_rows.py --check --mac --negative --player "$L"
+```
+
+## 488. 回放派发栈与网格插入内联的探针复核
+
+〔观测〕本次普通库的回放内联现场从旧探针预期的栈偏移 `+0x80`、寄存器 `r13` 变成 `+0x50`、`r15`。按保存槽、相邻八字节和处理器实参重新识别，派发入口对照出队事件的 72 字节及强引用归还。两种栈布局均能识别，另拒绝 12 个合成反例。Linux、Android 原件和三种 Linux v0 库各测 7 条正常路径、2 个失败入口。调用者边界前未见读取返回值，Rust 返回类型仍属推断。
+
+〔观测〕普通库的网格占用表、已访问集合、结果表都将插入操作内联。按哈希参数、剩余容量判零和扩容目标类型识别 1、4、1 个写入点，另有 4 个只读查询点。五个坐标键写入点均从实际装参指令开始执行，比较四种种子、九对坐标，另测八个交换坐标的反例。旧普通库和新三种 v0 库每库复跑 7 个局面、22 个原点、167 次查询和 1254 个作用域事件。与 Linux 原件核对的路径、查询和借用释放顺序相同。部分内联或未识别的指令形态仍会报错。
+
+```bash
+"$P" -B re/tools/tick_return.py --check --player "$L"
+"$P" -B re/tools/path_grid_oracle.py --check --player "$L"
+```

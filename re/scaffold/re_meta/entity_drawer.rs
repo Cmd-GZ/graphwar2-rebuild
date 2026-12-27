@@ -1,6 +1,25 @@
 //! Reverse-engineering audit metadata for `entity_drawer`.
 
-use crate::entity_drawer::EntityChildNode;
+/// Child `CanvasItem` node kind managed per entity by `EntityDrawer`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntityChildNode {
+    SkinSprite,
+    FaceSprite,
+    HatSprite,
+    NameLabel,
+}
+
+impl EntityChildNode {
+    /// Zero-based sprite cache table index matching child stacking order (`Skin` -> `Face` -> `Hat`).
+    pub const fn sprite_index(self) -> Option<usize> {
+        match self {
+            EntityChildNode::SkinSprite => Some(0),
+            EntityChildNode::FaceSprite => Some(1),
+            EntityChildNode::HatSprite => Some(2),
+            EntityChildNode::NameLabel => None,
+        }
+    }
+}
 
 /// Named `EntityDrawer` methods: `(source_name, x86_vaddr, arm64_st_size)`.
 pub const ENTITY_DRAWER_FUNCS: [(&str, u32, u32); 10] = [

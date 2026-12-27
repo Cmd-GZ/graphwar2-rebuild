@@ -251,13 +251,13 @@ class Player(Inspect, Mirror):
         return self.invoke(min(p for p, n in self.symbols if n.endswith("::hash_one::<&str>")), *args)
 
     def _hook(self, key, fn):
-        if key == "::entity_drawer::EntityDrawer>::entity_sprite":
+        if key in getattr(self, "sprite_getters", ()):
             return  # Keep the real getter for all three layers.
         super()._hook(key, fn)
 
     def install(self):
         super().install()
-        check(self.pick("::entity_drawer::EntityDrawer>::entity_sprite") not in self.hooks)
+        check(all(self.pick(key) not in self.hooks for key in self.sprite_getters))
         self.pos, self.gfx = self.managers[6], self.manager("graphics_manager")
         self.init_probe()
         self.classes[707] = "Texture2D"
@@ -463,7 +463,7 @@ def compare(mode, player_path):
         hex(player.remote),
         hex(player.pump),
         "sprite",
-        hex(player.pick("::entity_drawer::EntityDrawer>::entity_sprite")),
+        *(hex(player.pick(key)) for key in player.sprite_getters),
     )
     print(
         mode,
