@@ -85,10 +85,30 @@ jobs:
         if: ${{ !cancelled() && steps.font.outcome == 'success' }}
         run: python re/tools/native_ci.py smoke ${{ matrix.target }}
 
-      - name: Cross-compile the library for iPhoneOS without re/
+      - name: Check Xcode and the iPhoneOS SDK
+        id: iphone_sdk
         if: ${{ !cancelled() && matrix.target == 'x86_64-apple-darwin' && steps.rust.outcome == 'success' }}
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          rustup target add --toolchain stable aarch64-apple-ios
-          python re/tools/native_ci.py player aarch64-apple-ios
+
+      - name: Install the iPhoneOS Rust target
+        id: iphone_rust
+        if: ${{ !cancelled() && steps.iphone_sdk.outcome == 'success' }}
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            if rustup target add --toolchain stable aarch64-apple-ios; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::rustup target add failed on attempt $attempt. Retrying."
+              sleep "$((5 * attempt))"
+            fi
+          done
+          echo "::error::Could not install aarch64-apple-ios after three attempts."
+          exit 1
+
+      - name: Cross-compile the library for iPhoneOS without re/
+        if: ${{ !cancelled() && steps.iphone_rust.outcome == 'success' }}
+        run: python re/tools/native_ci.py player aarch64-apple-ios

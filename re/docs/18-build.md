@@ -206,6 +206,8 @@ tmp_lib="$(mktemp client/.libgw2_rebuild.XXXXXXXX)" &&
 
 ### `selftest` 的运行环境
 
+`@@SELFTEST_COVERAGE` 中的 `checks` 统计实际执行的断言，失败断言也占一条。核对 `SELFTEST … passed, … failed`、缺项和最终退出码。最近一次遇到 24 项脚本通过、自测执行 783 条而进程返回 1，旧报告只留下解析非法 JSON 的栈尾。同库复测 783 条通过时也出现该诊断。〔未知〕首次失败的是哪条断言。验收仍保留失败记录。现在[报告器](../tools/self_audit_live.py)优先保留自测汇总、失败提示与引擎错误首行，超时也保留退出诊断。
+
 先构建 `serve_match`，为 `replay_player` 和 `replay_ode` 准备两份只读样本。自检从 `HOME` 下的原版路径读取样本。启动器每次为复原端 `user://` 分配独立的 `XDG_DATA_HOME`，退出时清理本次目录。即使 GUI 已有回放，也可以直接复跑空列表检查。保留 GUI 的所有文件。自检报告应为 `missing=0`、`silent=0` 且失败数为 0。
 
 ```bash
@@ -372,6 +374,8 @@ python3 re/tools/native_ci.py smoke x86_64-unknown-linux-gnu
 - 公开任务不接收原版包、私有回放或玩家目录，不发布构建产物。仓库内有真值的部分可检验所选字段。合成用例仅用于回归。没有运行的项目不计作通过或原版复原证据。
 
 〔观测〕[`387630b3`](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52032333539) 和 [`d45789c7`](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52036255939) 两次均未分配到 Apple Silicon 运行器，iOS 步骤也未执行。现在将 iPhoneOS 交叉编译放在 Intel Mac 上，Apple Silicon 的桌面任务仍需独立通过。Linux 同时跑四个 Android 校验器的合成测试，不安装 SDK 或导出 APK。
+
+〔观测〕[`6422cce3` 的 Intel Mac 任务](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52120751802/job/161164810803)通过桌面构建和合成资源启动，随后 iPhoneOS 步骤返回 1。〔未知〕原日志摘要不足以区分出错命令。现在把 SDK 查询、Rust 目标安装、编译与产物检查分成三步。仅目标安装最多尝试三次，连续失败时任务报错，后续编译跳过。未执行的编译不计为通过。
 
 按 [Rust iOS 目标文档](https://doc.rust-lang.org/rustc/platform-support/apple-ios.html)准备 Xcode 和 iPhoneOS SDK。在安装原生 Rust 的 Intel 或 Apple Silicon Mac 上，从仓库根执行以下命令。
 

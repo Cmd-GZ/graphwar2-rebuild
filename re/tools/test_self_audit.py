@@ -709,6 +709,23 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             self.assertTrue((stage_root / ".reference").is_symlink())
             self.assertEqual((stage_root / ".reference").resolve(), ref_dir.resolve())
 
+    def test_godot_failure_keeps_assertion_above_unrelated_stack_tail(self) -> None:
+        proc = subprocess.CompletedProcess(
+            ["godot"], 1,
+            "SELFTEST 782 passed, 1 failed\n  FAIL missing event\n@@SELFTEST_DONE code=1\n",
+            "SCRIPT ERROR: missing node\n" + "    [2] _frames\n" * 60,
+        )
+        report = sal._godot_failure(proc)
+        self.assertIn("782 passed, 1 failed", report)
+        self.assertIn("FAIL missing event", report)
+        self.assertIn("SCRIPT ERROR: missing node", report)
+        self.assertNotIn("_frames", report)
+        proc.returncode = 124
+        proc.stderr += "Godot did not exit within 300s"
+        self.assertIn("did not exit", sal._godot_failure(proc))
+        proc.stdout, proc.stderr = "", "unclassified problem"
+        self.assertEqual(sal._godot_failure(proc), "unclassified problem")
+
     def test_godot_timeout_after_success_marker_is_a_failed_run(self) -> None:
         output = (
             b"@@SELFTEST_COVERAGE groups=34 checks=783 expected=783 missing=0(claimed 0)\n"

@@ -471,6 +471,23 @@ def _run_headless(
         return subprocess.CompletedProcess(cmd, 124, text(exc.stdout), f"{text(exc.stderr)}\n{message}")
 
 
+def _godot_failure(proc: subprocess.CompletedProcess[str]) -> str:
+    """Keep assertion failures even when an unrelated engine backtrace ends stderr."""
+    import self_audit as sa
+
+    stdout = proc.stdout.splitlines()
+    stderr = proc.stderr.splitlines()
+    reasons = [s.strip() for s in stdout if s.lstrip().startswith(("FAIL ", "@@SELFTEST_SKIP "))]
+    result = [s for s in stdout if s.startswith(("SELFTEST ", "@@SELFTEST_TIMEOUT"))]
+    errors = [s for s in stderr if s.lstrip().startswith(("ERROR:", "SCRIPT ERROR:", "thread "))]
+    highlights = result[-1:] + reasons[:4] + errors[:2]
+    if not highlights:
+        return sa.summarize_output(proc.stdout, proc.stderr)
+    if proc.returncode == 124 and stderr:
+        highlights.append(stderr[-1])
+    return "\n".join(line[:240] for line in highlights)
+
+
 def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
     """Run all 24 headless `client/tools/*_check.gd` scripts + `selftest` against a fresh staged debug build."""
     import self_audit as sa
@@ -578,7 +595,7 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
                 rc=imp.returncode,
                 duration_s=time.monotonic() - t0,
                 status="fail",
-                summary_tail=sa.summarize_output(imp.stdout, imp.stderr),
+                summary_tail=_godot_failure(imp),
             )
 
         scripts = sorted((staged_client / "tools").glob("*_check.gd"))
@@ -605,7 +622,7 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             else:
                 failures.append(
                     f"{sc.name} (rc={proc.returncode}): "
-                    f"{sa.summarize_output(proc.stdout, proc.stderr, max_lines=3, max_chars=220)}"
+                    f"{_godot_failure(proc)}"
                 )
 
         # Run selftest and enforce strict @@SELFTEST_COVERAGE missing=0 (reject degraded runs even if rc=0)
@@ -632,7 +649,7 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             if st.returncode != 0:
                 failures.append(
                     f"selftest (rc={st.returncode}): "
-                    f"{sa.summarize_output(st.stdout, st.stderr, max_lines=4, max_chars=260)}"
+                    f"{_godot_failure(st)}"
                 )
             elif cov is None:
                 failures.append("selftest returned rc=0 but @@SELFTEST_COVERAGE line was missing")
