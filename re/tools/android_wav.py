@@ -13,9 +13,15 @@ from pathlib import Path
 import struct
 from collections import Counter
 
+from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
 from unicorn import UC_HOOK_CODE, arm64_const as arm
 
-from audio_resource_paths import android_text, android_player_sites, check_android_load
+from audio_resource_paths import (
+    InlineBytes,
+    android_text,
+    android_player_sites,
+    check_android_load,
+)
 from audio_start_oracle import OUT, samples
 from audio_wav_pair import CYCLIC, MAPPED, SAMPLES
 from crossarch_emu import A64, MAGIC
@@ -29,6 +35,41 @@ PACKED = (
 
 class Unwrapped(Exception):
     pass
+
+
+def inline_reader(vm, new, size, destroy, collect):
+    """Find the first four-byte read in a fused constructor, before the RIFF check."""
+    body = {
+        pc: (op, args)
+        for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+            vm.rd(new, size), new
+        )
+    }
+    (end,) = [pc for pc, ins in body.items() if ins == ("bl", f"#{collect:#x}")]
+    (start,) = [
+        pc + 4
+        for pc, ins in body.items()
+        if pc < end and ins == ("bl", f"#{destroy:#x}")
+    ]
+    read = start + 0x38
+    assert read + 0x48 < end
+    for delta, op, args in (
+        (0, "mov", "x19, xzr"),
+        (4, "mov", "w20, #4"),
+        (0xC, "mov", "x27, x25"),
+        (0x10, "mov", "x23, x26"),
+        (0x1C, "b", f"#{read:#x}"),
+        (0x38, "sub", "x8, x20, x19"),
+        (0x3C, "cmp", "x27, x8"),
+        (0x50, "mov", "x1, x23"),
+        (0x54, "mov", "x2, x24"),
+        (0x78, "mov", "w9, #0x4952"),
+        (0x7C, "movk", "w9, #0x4646, lsl #16"),
+        (0x80, "cmp", "w8, w9"),
+    ):
+        assert body[start + delta] == (op, args), "unexpected inline WAV reader"
+    assert body[read + 0x20][0] == "bl"
+    return read
 
 
 class Audio:
@@ -46,7 +87,12 @@ class Audio:
             self.new, mp3, wav = 0x4C4964, 0x4B5BB0, 0x41E8A0
         else:
             self.new, mp3, wav = android_player_sites(vm)
-        self.names = {pc: name for pc, size, name in android_text(vm) if size}
+        self.inline = wav if isinstance(wav, InlineBytes) else None
+        if self.inline:
+            wav = self.inline.dispatch
+        symbols = android_text(vm)
+        self.names = {pc: name for pc, size, name in symbols if size}
+        self.inline_read = None
 
         def one(name):
             (pc,) = [p for p, n in self.names.items() if n == name]
@@ -72,8 +118,15 @@ class Audio:
             ):
                 assert signature in self.names[addr]
         else:
-            read = one("<hound::read::WavReader<&[u8]>>::new")
             collect = one(MAPPED)
+            reader = "<hound::read::WavReader<&[u8]>>::new"
+            if reader in self.names.values():
+                read = one(reader)
+            else:
+                (size,) = [n for pc, n, _ in symbols if pc == self.new and n]
+                self.inline_read = read = inline_reader(
+                    vm, self.new, size, one(PACKED + "ffi_destroy"), collect
+                )
             step = one(f"<{SAMPLES} as core::iter::traits::iterator::Iterator>::next")
             cyclic = one(CYCLIC)
             sub = one(
@@ -103,6 +156,15 @@ class Audio:
 
         def imported(name):
             src, n = self.x(1), self.x(2)
+            if self.pending_header:
+                assert name == "memcpy"
+                assert (
+                    vm.uc.reg_read(arm.UC_ARM64_REG_LR) - 4 == self.inline_read + 0x20
+                )
+                assert src == (self.copy if self.raw else 1) and n == min(
+                    4, len(self.raw)
+                ), "wrong RIFF input"
+                self.pending_header = False
             if (
                 name in ("memcpy", "memmove")
                 and src == self.src
@@ -125,7 +187,9 @@ class Audio:
             if self.reference
             else ("previous" if self.previous else "player"),
             self.sha,
-            "new/read/collect/next/cyclic",
+            "new/inline-read/collect/next/cyclic"
+            if self.inline_read
+            else "new/read/collect/next/cyclic",
             *(hex(n) for n in (self.new, read, collect, step, cyclic)),
         )
 
@@ -136,10 +200,13 @@ class Audio:
         vm = self.vm
         lr = u.reg_read(arm.UC_ARM64_REG_LR)
         name = self.site[pc]
-        self.rets.setdefault(name, set()).add(lr - 4)
+        # The fused reader has no call site. Its LR still points past the drop.
+        self.rets.setdefault(name, set()).add(pc if pc == self.inline_read else lr - 4)
         self.events.append(name)
         x0, x1 = self.x(0), self.x(1)
         if name == "mp3" or name == "wav":
+            if name == "wav" and self.inline:
+                x0, x1 = self.inline.arguments()
             assert x1 < 100
             self.files.append(vm.rd(x0, x1).decode())
             if name == "mp3":
@@ -162,6 +229,17 @@ class Audio:
                 assert name == "ffi_index_const" and x1 == 0 and self.raw
                 u.reg_write(arm.UC_ARM64_REG_X0, self.src)
         elif name == "read":
+            if pc == self.inline_read:
+                assert self.events[-2] == "ffi_destroy" and not self.previous, (
+                    "missing engine buffer drop"
+                )
+                assert lr + 0x38 == pc
+                assert (self.x(19), self.x(20)) == (0, 4)
+                x0, x1 = self.x(23), self.x(27)
+                assert (x0, x1) == (self.x(26), self.x(25)), (
+                    "unexpected inline WAV slice"
+                )
+                self.pending_header = True
             assert len(self.raw) == x1
             if self.raw:
                 assert x0 == (self.src if self.previous else self.copy), (
@@ -219,6 +297,7 @@ class Audio:
         if self.raw:
             vm.wr(self.src, self.raw)
         self.events, self.files, self.subs = [], [], []
+        self.pending_header = False
         self.copy = self.ctrl = self.pcm = self.panic = None
         try:
             answer = vm.call(self.new, (111, 222, 333, 444), max_steps=1000000)
@@ -227,6 +306,7 @@ class Audio:
         else:
             assert vm.uc.reg_read(arm.UC_ARM64_REG_PC) == MAGIC
             assert self.ctrl and answer == self.ctrl and vm.rq(self.ctrl + 0x10) == 0
+        assert not self.pending_header
         prefix = ["mp3"] * 5 + ["wav", "op_is_empty"]
         if self.raw:
             prefix += ["ffi_index_const", "op_size"]
@@ -316,7 +396,9 @@ def main():
         if path is None:
             assert audio.exit_sites == {0: {0x4C4B54}, 1: {0x3B4340}, 5: {0x3B4300}}
         print(
-            "BL/branch locations",
+            "Inline read PC and call sites"
+            if audio.inline_read
+            else "BL/branch locations",
             {
                 n: list(map(hex, sorted(v)))
                 for n, v in audio.rets.items()

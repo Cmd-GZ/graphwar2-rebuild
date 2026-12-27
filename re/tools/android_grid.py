@@ -18,6 +18,7 @@ import subprocess
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 from unicorn import UC_HOOK_CODE, arm64_const as arm
 from crossarch_emu import A64, STACK, STACK_SZ, TRAP, elf_dynsyms
+from gdext_layout import player_layout
 
 ROOT = Path(__file__).resolve().parents[2]
 REF = ROOT / ".reference/steam/android-2.0.60/libgraphwarrust.so"
@@ -151,6 +152,60 @@ def reference_sites(vm, text):
     return vm.rq(0x8AED10), 0x14F0
 
 
+def old_lazy_sites(vm, code, ready, sizes, one, text):
+    """The 477501f player inlines load_items, new_alloc and the button upcast."""
+    eq(sizes[ready], 0x2530)
+    vm.start, vm.load, vm.end = ready + 0xA50, ready + 0xB24, ready + 0x1290
+    eq(code[vm.start], ("ldr", "x22, [sp, #0x60]"))
+    eq(code[ready + 0xA54], ("ldr", "x8, [x22, #0x1a8]"))
+    eq(code[ready + 0xA80], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
+    eq(code[ready + 0xAE8], ("str", "x10, [x9, #0x1e0]"))
+    eq(code[ready + 0xB20], ("str", "x8, [sp, #0x138]"))
+    eq(code[vm.load], ("cbz", f"x19, #{ready + 0x1D98:#x}"))
+    eq(code[ready + 0x1258], ("bl", f"#{vm.update:#x}"))
+    eq(code[vm.end - 4], ("str", "x8, [x9, #0x10]"))
+    # Cold unwrap blocks inside ready. Stop at the normal Option::unwrap_failed hook.
+    vm.ranges = [(vm.start, vm.end), (ready + 0x1D98, ready + 0x1DBC)]
+    failed = ("bl", f"#{one('core::option::unwrap_failed'):#x}")
+    eq(code[ready + 0x1DB8], failed)
+    for pc in (ready + 0x19E8, ready + 0x19F8, ready + 0x1A3C, ready + 0x1A4C, ready + 0x1A90):
+        eq(code[pc + 8], failed)
+        vm.ranges.append((pc, pc + 12))
+    clone = one("::RawGd<", "::Texture2D> as core::clone::Clone>::clone")
+    vm.ranges.append((clone, clone + sizes[clone]))
+
+    def branch(pc, target):
+        eq(vm.rd(pc, 4), struct.pack("<I", 0x94000000 | (((target - pc) // 4) & 0x3FFFFFF)))
+
+    def class_id(cls):
+        (target,) = [
+            pc
+            for pc, _, name in text
+            if name.endswith(f"::{cls} as godot_core::obj::traits::GodotClass>::class_id")
+        ]
+        return target
+
+    # Both host wrappers consist of one Godot operation. Verify the inlined
+    # targets before using the same hook boundaries as in the reference.
+    new = one("::PlayerScreenHost>::new_button")
+    cast = one("::PlayerScreenHost>::button_entry")
+    eq(code[ready + 0xBD0], ("bl", f"#{new:#x}"))
+    eq(code[ready + 0xC84], ("bl", f"#{cast:#x}"))
+    branch(new + 0x160, one("::callbacks::create::<", "::GraphwarButton>"))
+    branch(cast + 0x40, class_id("Control"))
+    branch(cast + 0x4C, one("::GraphwarButton>>::is_dynamic_class"))
+    branch(one("::Control>>::owned_cast::<", "::Node>") + 0x40, class_id("Node"))
+    # Other codegen units also define check_rtti. Select the one this loop calls.
+    (ref,) = [
+        addr
+        for addr, _, name in text
+        if name.endswith("::RefCounted>>::check_rtti")
+        and ("bl", f"#{addr:#x}") in (code[pc] for pc in range(vm.start, vm.end, 4))
+    ]
+    branch(ref + 0x18, class_id("RefCounted"))
+    return new, cast, ref
+
+
 def player_sites(vm, text):
     eq(vm.data[:6], b"\x7fELF\x02\x01")
     eq(struct.unpack_from("<HH", vm.data, 16), (3, 183))
@@ -172,7 +227,6 @@ def player_sites(vm, text):
         return hits.pop()
 
     ctrl = "::GraphwarPlayerScreenControl>::"
-    vm.load = one(ctrl + "load_items::<")
     vm.update = one(ctrl + "update_buttons_background::<")
     (ready,) = [
         pc for pc, _, s in text if "::GraphwarRootNode as " in s and s.endswith("::INode>::ready")
@@ -183,15 +237,21 @@ def player_sites(vm, text):
             vm.rd(ready, sizes[ready]), ready
         )
     }
-    (call,) = [i for i, (op, a) in code.items() if op == "bl" and int(a[1:], 0) == vm.load]
-    # This ABI keeps the root and node pair in x19 and x24/x20. Reject a different ready layout.
-    vm.start, vm.end = call - 0xBC, call + 28
     vm.cfg = 0x1A8
-    eq(code[vm.start], ("ldr", "x8, [x19, #0x1a8]"))
-    eq(code[vm.start + 44], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
-    eq(code[call - 60], ("str", "x22, [x19, #0x1e0]"))
-    eq(code[call + 24], ("str", "x8, [x22, #0x10]"))
-    vm.ranges = [(vm.start, vm.end)]
+    if vm.old_lazy:
+        new, cast, ref = old_lazy_sites(vm, code, ready, sizes, one, text)
+    else:
+        vm.load = one(ctrl + "load_items::<")
+        (call,) = [i for i, (op, a) in code.items() if op == "bl" and int(a[1:], 0) == vm.load]
+        # This ABI keeps the root and node pair in x19 and x24/x20. Reject a different ready layout.
+        vm.start, vm.end = call - 0xBC, call + 28
+        eq(code[vm.start], ("ldr", "x8, [x19, #0x1a8]"))
+        eq(code[vm.start + 44], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
+        eq(code[call - 60], ("str", "x22, [x19, #0x1e0]"))
+        eq(code[call + 24], ("str", "x8, [x22, #0x10]"))
+        vm.ranges = [(vm.start, vm.end)]
+        new = one("::GraphwarButton>>::default_instance")
+        cast = one("::GraphwarButton>>::owned_cast::<", "::Node>" if vm.prev else "::Control>")
     vm.rtti = {}
     for pc, n, s in text:
         if (
@@ -222,14 +282,12 @@ def player_sites(vm, text):
         one("__rustc::__rust_alloc"): "alloc",
         one("__rustc::__rust_dealloc"): "free",
         one("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>"): "vbox",
-        one("::GraphwarButton>>::default_instance"): "default",
+        new: "default",
         scene: "scene",
         one("::PackedScene>::instantiate_as::<", "::Control>"): "instantiate",
         one("::Control>>::owned_cast::<", "::Node>"): "control_node",
         one("::GraphwarNodes>::get_node_by_name_rec::<", "::GraphwarButton>"): "child",
-        one(
-            "::GraphwarButton>>::owned_cast::<", "::Node>" if vm.prev else "::Control>"
-        ): "button_entry_cast",
+        cast: "button_entry_cast",
         one("::Button>::set_button_icon::<core::option::Option<"): "icon",
         one("::Button>::set_expand_icon"): "expand",
         one("::Control>::set_mouse_filter"): "filter",
@@ -251,7 +309,15 @@ def player_sites(vm, text):
     if vm.prev:
         vm.ops[one("::VBoxContainer>>::owned_cast::<", "::Node>")] = "vbox_node"
         vm.ops[one("::GraphwarButton>>::owned_cast::<", "::Button>")] = "button_base"
-    return one("::BindingStorage>::storage::BINDING"), 0x12E8
+    if vm.old_lazy:
+        eq({pc for pc in called if vm.rtti.get(pc) == "RefCounted"}, {ref})
+        # This specialization takes two register arguments, unlike ordinary RTTI.
+        del vm.rtti[ref]
+        vm.ops[ref] = "ref_check"
+    layout = player_layout(vm.data, arch="aarch64", mode="lazy" if vm.old_lazy else "eager")
+    eq(layout.binding, one("::BindingStorage>::storage::BINDING"))
+    eq(vm.rq(layout.got), layout.binding)
+    return layout.binding, layout.live
 
 
 class Stop(Exception):
@@ -259,11 +325,14 @@ class Stop(Exception):
 
 
 class Grid(A64):
-    def __init__(self, path=None, previous=False):
+    def __init__(self, path=None, previous=False, old_lazy=False):
         super().__init__(path or REF)
         self.player = path is not None
         self.prev = previous
+        self.old_lazy = old_lazy
         digest = sha256(self.data).hexdigest()
+        if old_lazy:
+            eq((self.player, previous), (True, False))
         if previous or not self.player:
             eq(digest, PREVIOUS if previous else ORIGINAL)
         text = symbols(self)
@@ -274,7 +343,15 @@ class Grid(A64):
         }
         state, flag = (player_sites if self.player else reference_sites)(self, text)
         print(
-            ("previous" if previous else "player" if self.player else "reference"),
+            (
+                "old-lazy"
+                if old_lazy
+                else "previous"
+                if previous
+                else "player"
+                if self.player
+                else "reference"
+            ),
             digest,
             f"ready={self.start:#x}..{self.end:#x} load={self.load:#x} update={self.update:#x}",
         )
@@ -303,7 +380,8 @@ class Grid(A64):
 
     def event(self, key, *v):
         self.events.append((key, *v))
-        self.sites.setdefault(key, set()).add(self.lr - 4)
+        site = self.load if key == "load" and self.old_lazy else self.lr - 4
+        self.sites.setdefault(key, set()).add(site)
 
     def run(self, fail=None, old=None):
         self.heap_ptr = self.base
@@ -323,9 +401,14 @@ class Grid(A64):
             self.wr(old_ptr, pack(old, 2, 0, self.config, old_ptr, 6, 1006))
             self.wq(self.slot, old_ptr)
         self.uc.reg_write(arm.UC_ARM64_REG_SP, STACK + STACK_SZ - 0x1000)
-        self.put(19 if self.player else 24, self.root)
-        self.put((20, 24)[self.player], 6)
-        self.put((19, 20)[self.player], 1006)
+        if self.old_lazy:
+            self.wq(STACK + STACK_SZ - 0x1000 + 0x60, self.root)
+            self.put(20, 6)
+            self.put(19, 1006)
+        else:
+            self.put(19 if self.player else 24, self.root)
+            self.put((20, 24)[self.player], 6)
+            self.put((19, 20)[self.player], 1006)
         self.fail, self.rc, self.active = fail, None, False
         self.copy = None
         self.events, self.sites, self.trace, self.inserted = [], {}, deque(maxlen=12), []
@@ -380,7 +463,12 @@ class Grid(A64):
             self.put(1, obj[1])
 
         if pc == self.load:
-            eq((x, self.rq(y) if self.player else y), (self.rc + 24, self.loader + 24))
+            if self.old_lazy:
+                sp = u.reg_read(arm.UC_ARM64_REG_SP)
+                eq((self.rq(sp + 0x18), self.rq(sp + 0x138)), (self.rc + 24, self.loader + 24))
+                eq((self.rq(sp + 0x60), g(23), g(19)), (self.root, self.rc + 40, 6))
+            else:
+                eq((x, self.rq(y) if self.player else y), (self.rc + 24, self.loader + 24))
             eq(self.rd(self.rc, 56), pack(1, 2, MASK, self.config, self.rc, 6, 1006))
             eq(
                 (self.rq(self.slot), self.rq(self.config), self.rq(self.loader + 16)),
@@ -436,6 +524,8 @@ class Grid(A64):
                 self.event("vbox_node", x)
                 out(0, x, y)
             elif op == "default":
+                if self.old_lazy:
+                    eq(self.rq(x), self.loader + 24)
                 self.entry = gd(100 + self.count)
                 self.button = self.entry
                 self.event("new", self.count)
@@ -493,7 +583,11 @@ class Grid(A64):
                     self.count,
                     "Button" if op == "button_base" else "Node" if self.prev else "Control",
                 )
-                out(0, *self.button)
+                if self.old_lazy:
+                    eq(self.rq(x + 16), 0x1600 + self.count)
+                    pairret(self.button)
+                else:
+                    out(0, *self.button)
             elif op in ("icon", "expand", "filter", "scroll"):
                 eq(self.pair(x), self.button)
                 if op == "icon":
@@ -614,15 +708,17 @@ def historical(events):
                 yield ("vbox_node", 21 + BOXES.index(e[1]))
 
 
-def compare(events, candidate, previous, case):
+def compare(events, candidate, previous, case, old_lazy=False):
     # The original checks RefCounted before each init_ref and unreference.
     # godot-core 0.5.5 bypasses this RTTI check. Verify the exact difference.
     expected = list(historical(events)) if previous else events
-    observed = []
-    for e in candidate:
-        if e[0] in ("reference", "unref"):
-            observed.append(("ref_check", e[1]))
-        observed.append(e)
+    observed = candidate
+    if not old_lazy:
+        observed = []
+        for e in candidate:
+            if e[0] in ("reference", "unref"):
+                observed.append(("ref_check", e[1]))
+            observed.append(e)
     for i, (a, b) in enumerate(zip(expected, observed, strict=True)):
         if a != b:
             raise AssertionError((case, i, "expected", a, "observed", b))
@@ -675,7 +771,7 @@ def run(vm, expected_locs):
                 "lookup": 58,
                 "reference": 2,
                 "unref": 100,
-                "ref_check": 0 if vm.player else 102,
+                "ref_check": 0 if vm.player and not vm.old_lazy else 102,
             }.items():
                 eq(c[k], n)
             eq([e[1] for e in vm.events if e[0] == "query"], [*BOXES, *BOXES[1:]])
@@ -699,17 +795,22 @@ def main():
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--player", action="append", type=Path, required=True)
     ap.add_argument("--previous", type=Path, help="optional 7e141799 counterexample")
+    ap.add_argument(
+        "--old-lazy", type=Path, help="also verify the 477501f lazy release with inlined load_items"
+    )
     ap.add_argument("--source", type=Path, default=ROOT / "src/graphwar_player_screen_control.rs")
     args = ap.parse_args()
     if not __debug__:
         ap.error("run without -O")
     eq(list(map(len, ITEMS)), [15, 15, 27])
     base = run(Grid(), [v for _, v in CASES.values() if v])
-    jobs = [(p, False) for p in args.player]
+    jobs = [(p, False, False) for p in args.player]
     if args.previous:
-        jobs.append((args.previous, True))
-    for path, previous in jobs:
-        vm = Grid(path, previous)
+        jobs.append((args.previous, True, False))
+    if args.old_lazy:
+        jobs.append((args.old_lazy, False, True))
+    for path, previous, old_lazy in jobs:
+        vm = Grid(path, previous, old_lazy)
         locs = (
             [
                 (376, 48),
@@ -731,7 +832,11 @@ def main():
         diffs = []
         changed = []
         for name, ref, got in zip([*CASES, "replace"], base, actual, strict=True):
-            extra, mismatch = compare(ref, got, previous, name)
+            extra, mismatch = compare(ref, got, previous, name, old_lazy)
+            if old_lazy:
+                eq(got, ref)
+                checks = sum(e[0] == "ref_check" for e in got)
+                print(f"  {name or 'load':18} events={len(got)} ref_check={checks} exact")
             diffs.append(extra)
             if mismatch:
                 changed.append(name)

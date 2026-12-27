@@ -1,0 +1,133 @@
+"""Faults in private ARM64 emulators. Use the matching builds from §379."""
+
+import argparse
+import json
+from pathlib import Path
+import struct
+from unittest import TestCase
+
+from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+
+from android_grid import Grid, compare
+from android_profile_pair import Session
+from android_wav import Audio, OUT, inline_reader, android_text
+
+
+NOP = 0xD503201F
+
+
+def remove_call(vm, pc):
+    (op,) = struct.unpack("<I", vm.rd(pc, 4))
+    if op >> 26 != 0b100101:
+        raise AssertionError(("expected BL", hex(pc)))
+    vm.wr(pc, struct.pack("<I", NOP))
+
+
+def grid(path):
+    tc = TestCase()
+    original = Grid()
+    tc.assertEqual(original.run(None), ("ok",))
+
+    def check(events):
+        tc.assertEqual(compare(original.events, events, False, None, True), (0, False))
+
+    clean = Grid(path, old_lazy=True)
+    tc.assertEqual(clean.run(None), ("ok",))
+    check(clean.events)
+    pc = min(clean.sites["ref_check"])
+    bad = Grid(path, old_lazy=True)
+    remove_call(bad, pc)
+    tc.assertEqual(bad.run(None), ("ok",))
+    with tc.assertRaises(AssertionError) as err:
+        check(bad.events)
+    _, index, _, want, _, got = err.exception.args[0]
+    tc.assertEqual(want[0], "ref_check")
+    tc.assertIn(got, [("unref", want[1]), ("reference", want[1])])
+    tc.assertEqual(bad.events[:index], clean.events[:index])
+    print("rejected missing grid check", hex(pc), "event", index)
+
+
+def profile(path, eager):
+    tc = TestCase()
+    with tc.assertRaisesRegex(ValueError, "expected lazy, found eager"):
+        Session(eager, old_lazy=True)
+    text = "name: Alice\n"
+    with tc.assertRaisesRegex(AssertionError, "unexpected RefCounted check"):
+        Session(path).run("new", file=text)
+
+    clean = Session(path, old_lazy=True)
+    clean.run("new", file=text)
+    [(pc, count)] = clean.ref_calls.items()
+    tc.assertEqual(count, 1)
+    bad = Session(path, old_lazy=True)
+    remove_call(bad.e, pc)
+    with tc.assertRaisesRegex(AssertionError, "missing RefCounted check"):
+        bad.run("new", file=text)
+    print("rejected both wrong modes and missing profile check", hex(pc))
+
+
+def wav(path):
+    row = json.loads(OUT.read_text().splitlines()[0])
+    ctl = json.loads(OUT.with_name("audio_control_truth.jsonl").read_text().splitlines()[0])
+    tc = TestCase()
+    Audio(path).case(row, ctl)
+    zero_arg = 0xAA1F03E1
+    for kind, delta, op, detail in [
+        ("missing release", -0x3C, NOP, "missing engine buffer drop"),
+        ("wrong RIFF source", 0x18, zero_arg, "wrong RIFF input"),
+        ("wrong inline slice", -0x28, NOP, "unexpected inline WAV slice"),
+        ("bad magic", 0x40, NOP, "unexpected inline WAV reader"),
+    ]:
+        session = Audio(path)
+        vm = session.vm
+        pc = session.inline_read + delta
+        (initial,) = struct.unpack("<I", vm.rd(pc, 4))
+        tc.assertNotEqual(initial, op)
+        if kind == "missing release":
+            tc.assertEqual(initial >> 26, 0b100101)
+        vm.wr(pc, struct.pack("<I", op))
+        with tc.assertRaisesRegex(AssertionError, detail):
+            if kind == "bad magic":
+                (size,) = [n for p, n, _ in android_text(vm) if p == session.new and n]
+                site = {name: pc for pc, name in session.site.items()}
+                inline_reader(vm, session.new, size, site["ffi_destroy"], site["collect"])
+            else:
+                session.case(row, ctl)
+        print("rejected", kind, hex(pc))
+
+    session = Audio(path)
+    vm = session.vm
+    (target,) = [p for p, name in session.names.items() if name == "__rustc::__rust_dealloc"]
+    (size,) = [n for p, n, _ in android_text(vm) if p == session.new and n]
+    for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+        vm.rd(session.new, size), session.new
+    ):
+        if op == "ret":
+            raise AssertionError("no successful deallocation before return")
+        if (op, args) == ("bl", f"#{target:#x}"):
+            break
+    else:
+        raise AssertionError("missing deallocation")
+    remove_call(vm, pc)
+    with tc.assertRaises(AssertionError) as got:
+        session.case(row, ctl)
+    actual, expected = got.exception.args[0]
+    tc.assertEqual(actual + ["free"], expected)
+    print("rejected missing deallocation", hex(pc))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--player", type=Path, required=True)
+    parser.add_argument("--old-lazy", type=Path, required=True, action="append")
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without -O")
+    for candidate in args.old_lazy:
+        grid(candidate)
+        profile(candidate, args.player)
+        wav(candidate)
+
+
+if __name__ == "__main__":
+    main()

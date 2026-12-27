@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
+from gdext_layout import player_layout
 from linux_oracle import REF_DIR
 import node_query_sites as sites
 from player_machine import CX, DI, DX, IP, R8, SI, SP, Machine
@@ -55,6 +56,7 @@ class Tree(PlayerNodes):
             source or Path(__file__).resolve().parents[2] / "src/graphwar_nodes.rs"
         )
         self.original = path is None
+        self.cache_calls = []
         if self.original:
             Machine.__init__(self, REF_DIR / "game/libgraphwarrust.so", reference=True)
             self.entries, rec, self.queries = self.lookup_sites(path)
@@ -76,9 +78,14 @@ class Tree(PlayerNodes):
             self.hook(0x8C68E0, self.cache)
             self.hook(self.rq(0x9BA698), self.panic)
             table = self.rq(0x9BA6B0)
+            eq(table, 0x9C18F0)
+            self.scene_cache = table + 0x13B8
             self.wr(table + 0x14F0, b"\1")
         else:
+            layout = player_layout(path, arch="x86_64")
             super().__init__(path)
+            eq(self.rq(layout.got), layout.binding)
+            eq(self.pick("::BindingStorage>::storage::BINDING"), layout.binding)
             self.entries, rec, self.queries = self.lookup_sites(path)
             for pc, name in self.symbols:
                 if name.endswith(("::Node>>::check_rtti", "::SceneTree>>::check_rtti")):
@@ -86,12 +93,9 @@ class Tree(PlayerNodes):
                 if "::Window>>::owned_cast::<" in name and name.endswith("::Node>"):
                     self.hook(pc, self.window)
             self.hook("core::panicking::panic_fmt", self.panic)
-            table = self.pick("::BindingStorage>::storage::BINDING")
-            self.wr(table + 0x12E8, b"\1")
-            cache = self.alloc(0x12700)
-            self.wr(table + 0x1298, words(0, cache))
-            self.wq(cache + 0x12630, 10006)
-            self.wq(cache + 0x10918, 10009)
+            table = layout.binding
+            self.wr(table + layout.live, b"\1")
+            self.setup_methods(layout)
         for off, fn in [
             (0x410, self.ptrcall),
             (0x460, lambda u: u.reg_read(DI) + 1000),
@@ -112,11 +116,42 @@ class Tree(PlayerNodes):
             (body,) = (a for a in rec if rec[a] == ty)
             print(ty, hex(pc), "->", hex(body))
 
+    def setup_methods(self, layout):
+        scene = layout.table("scene")
+        if layout.mode == "eager":
+            self.scene_cache = None
+            cache = self.alloc(0x12700)
+            self.wq(scene, 0)
+            self.wq(layout.eager_ptr_slot("scene"), cache)
+            self.wq(cache + 0x12630, 10006)
+            self.wq(cache + 0x10918, 10009)
+        elif layout.mode == "lazy":
+            self.wr(scene, words(1, 0))
+            self.scene_cache = scene + 0x50
+            entries = {
+                pc for pc, name in self.symbols
+                if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")
+            }
+            if not entries:
+                raise ValueError("missing lazy class method cache")
+            for pc in entries:
+                self.hook(pc, self.cache)
+        else:
+            raise ValueError(("unknown class binding", layout.mode))
+
     def cache(self, u):
+        # Only simulate a hit after checking the exact table and method key.
+        eq(u.reg_read(SI), self.scene_cache)
         key = u.reg_read(DX)
         name = self.rd(self.rq(key + 16), self.rq(key + 24))
+        owner, signature, method = {
+            b"get_tree": (b"Node", 0xB05C0483, 10006),
+            b"get_root": (b"SceneTree", 0x68BC79ED, 10009),
+        }[name]
+        eq((self.rd(self.rq(key), self.rq(key + 8)), self.rq(key + 32)), (owner, signature))
+        self.cache_calls.append(name)
         value = self.alloc(8)
-        self.wq(value, {b"get_tree": 10006, b"get_root": 10009}[name])
+        self.wq(value, method)
         self.wr(u.reg_read(DI), words(0, value + 8))
         return u.reg_read(DI)
 
@@ -201,6 +236,7 @@ class Tree(PlayerNodes):
     def run(self, q, case):
         target = CASES[case]
         self.case, self.log = case, []
+        self.cache_calls.clear()
         name = q.name
         other = name[:-1] + "!"
         self.names = {i: name for i in range(1, 9)}
@@ -227,6 +263,9 @@ class Tree(PlayerNodes):
         start = [("entry", q.ty), ("ptrcall", 6)]
         if case != "detached":
             start.append(("ptrcall", 9))
+        if self.scene_cache is not None:
+            expected = [b"get_tree"] if case == "detached" else [b"get_tree", b"get_root"]
+            eq(self.cache_calls, expected)
         if target is None:
             eq(self.log, start)
         else:
@@ -262,10 +301,19 @@ def main():
     ap.add_argument(
         "--source", type=Path, help="matching graphwar_nodes.rs for a historical player build"
     )
+    ap.add_argument(
+        "--inline-grid", action="store_true",
+        help="verify the nine inlined Rust 1.96.0 shop queries using --source and its sibling",
+    )
     args = ap.parse_args()
     if not __debug__:
         ap.error("run without -O")
     linux, player = Tree(), Tree(args.player, source=args.source)
+    if args.inline_grid:
+        if args.source is None:
+            ap.error("--inline-grid requires --source and its matching graphwar_player_screen_control.rs")
+        from node_query_inlined import inline_grid
+        player.queries = inline_grid(player, args.source)
     a, b = [Counter({key: len(v) for key, v in m.queries.items()}) for m in (linux, player)]
     extras = {
         ("graphwar_player_screen_control::GraphwarPlayerScreenControl::new", "Control", name)

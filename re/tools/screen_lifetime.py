@@ -14,6 +14,7 @@ import struct
 from pathlib import Path
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from gdext_layout import player_layout
 from linux_oracle import LinuxOracle, emu
 from linux_oracle import _require as check
 from player_machine import CX, DI, DX, IP, SI, SP, Machine
@@ -187,14 +188,28 @@ class PlayerNodes(Population, Machine):
     def wq(self, loc, val):
         self.wr(loc, q(val))
 
+    def raw_node(self, u):
+        # ArrayIter::next can inline Gd<Node>::from_variant. Return the same
+        # synthetic node through the successful RawGd result in that case.
+        dest, obj = u.reg_read(DI), u.reg_read(SI)
+        self.wr(dest, q(2, obj, obj + 1000))
+        return dest
+
     def __init__(self, path):
         super().__init__(path)
+        convert = "::Node> as godot_core::meta::godot_convert::FromGodot>::from_variant"
+        if any(name.endswith(convert) for _, name in self.symbols):
+            self.hook(convert, self.to_node)
+        else:
+            self.hook(
+                "::Node> as godot_core::meta::traits::GodotFfiVariant>::ffi_from_variant",
+                self.raw_node,
+            )
         for name, fn in [
             ("::Node>::get_children_full", self.children),
             ("::AnyArray>::len", self.count),
             ("godot_core::builtin::to_i64", lambda u: u.reg_read(DI)),
             ("::BindingStorage>::ensure_main_thread", ignore),
-            ("::Node> as godot_core::meta::godot_convert::FromGodot>::from_variant", self.to_node),
             ("::Node>::get_name", lambda u: self.rq(u.reg_read(DI))),
             ("::StringName as core::fmt::Display>::fmt", self.display),
             ("::ClassId>::__alloc_next_unicode", self.register),
@@ -205,13 +220,16 @@ class PlayerNodes(Population, Machine):
 
 class Player(PlayerNodes):
     def __init__(self, path):
+        layout = player_layout(path, arch="x86_64")
         super().__init__(path)
+        eq(self.rq(layout.got), layout.binding)
+        eq(self.pick("::BindingStorage>::storage::BINDING"), layout.binding)
         for pc, n in self.symbols:
             for ty in ["Node", "Control", "CanvasItem"]:
                 if n.endswith("::" + ty + ">>::check_rtti"):
                     self.hook(pc, self.rtti(ty))
         self.locate()
-        self.setup(self.pick("::BindingStorage>::storage::BINDING"), 0x12E8, self.insert_pc)
+        self.setup(layout.binding, layout.live, self.insert_pc)
 
     def locate(self):
         """Locate the inlined child loop via its preceding lookup and array destructor."""

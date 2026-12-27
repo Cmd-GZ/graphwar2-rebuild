@@ -4,14 +4,16 @@
 The first icon case ends at the successful button's upcast_ref, before the
 setter. The other cases run to return. Godot and recursive lookup endpoints
 are synthetic. The current insertion helper takes a VBox and a Control by
-value. The old host wrapper takes a reference to the VBox instead.
+value. Earlier builds pass a VBox reference to the host wrapper.
 No Godot process or resources are needed.
 """
 
 import argparse
 from pathlib import Path
 
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from player_grid_oracle import INSERT, PAINT
+from gdext_layout import player_layout
 from linux_oracle import REF_DIR
 from player_machine import DI, SI, DX, CX, IP, R8, Machine
 from replay_owner import words, eq
@@ -29,10 +31,16 @@ class BeforeSetter(Exception):
     pass
 
 
+class VBoxArgument(Exception):
+    pass
+
+
 class Rows(PlayerNodes):
     def __init__(self, player=None):
         self.original = player is None
-        self.historical = False
+        self.probing = False
+        self.construct_step = 0
+        self.host_insert = self.host_paint = self.historical = False
         self.classes = {}
         if self.original:
             Machine.__init__(self, REF_DIR / "game/libgraphwarrust.so", reference=True)
@@ -62,7 +70,10 @@ class Rows(PlayerNodes):
         else:
             super().__init__(player)
             table = self.pick("::BindingStorage>::storage::BINDING")
-            self.wr(table + 0x12E8, b"\1")
+            layout = player_layout(player, arch="x86_64")
+            eq(self.rq(layout.got), layout.binding)
+            eq(table, layout.binding)
+            self.wr(table + layout.live, b"\1")
             entries = {
                 pc for pc, name in self.symbols
                 if "::GraphwarPlayerScreenControl>::insert_button_in_vbox::<" in name
@@ -76,7 +87,6 @@ class Rows(PlayerNodes):
                 for pc, n in self.symbols
                 if "::GraphwarPlayerScreenControl>::update_buttons_background_in_vbox::<" in n
             }
-            self.historical = not entries
             for pc, name in self.symbols:
                 if name.endswith(">>::check_rtti") and any(
                     t + ">>::" in name
@@ -110,6 +120,76 @@ class Rows(PlayerNodes):
         self.view, self.box = self.alloc(64), self.alloc(16)
         self.wr(self.box, words(BOX, BOX + 1000))
 
+        if not self.original:
+            arg = self.vbox_arg(self.insert)
+            self.historical = arg == "borrowed"
+            self.host_insert = arg != "rdi"
+            self.host_paint = self.historical or self.vbox_arg(self.paint) == "rsi"
+            eq(self.blocks, {})
+            if self.historical and self.make_row not in self.hooks.values():
+                self.hook_inline_row(table)
+
+    def hook_inline_row(self, table):
+        # The old host may inline construct_engine_object into append_row.
+        # Let from_obj_sys_or_none rebuild the real pair via the instance-ID slot.
+        name = self.alloc(8)
+
+        def step(index, result=None):
+            eq(self.construct_step, index)
+            self.construct_step = (index + 1) % 5
+            return result
+
+        def string_sys(u):
+            eq(self.rd(u.reg_read(DI), 2), b"\x03\0")
+            return step(1, name)
+
+        def construct(u):
+            eq(u.reg_read(DI), name)
+            return step(2, NEW)
+
+        def instance_id(u):
+            eq(u.reg_read(DI), NEW)
+            return step(3, NEW + 1000)
+
+        def notify(u):
+            obj = self.rd(u.reg_read(DI), 16)
+            eq(u.reg_read(SI), 0)
+            eq(obj, words(NEW, NEW + 1000))
+            step(4)
+            self.events.append(("make", NEW))
+
+        cls = "::HBoxContainer as godot_core::obj::traits::GodotClass>::class_id"
+        self.hook(cls, lambda _: step(0, 3))
+        self.hook("::ClassId>::string_sys", string_sys)
+        self.hook("godot_ffi::classdb_construct_object", construct)
+        stub = self.alloc(16)
+        self.wq(table + 0x460, stub)
+        self.hook(stub, instance_id)
+        self.hook("::Object>::notify", notify)
+
+    def vbox_arg(self, pc):
+        # Inlining may move insert into PlayerScreenHost and eliminate the
+        # unused host on refresh. Identify the first actual VBox receiver.
+        self.probing = True
+        try:
+            self.invoke(pc, self.view, self.box, BOX + 10, ITEM, ITEM + 1000)
+        except VBoxArgument as receiver:
+            rtti, pair, op = receiver.args
+            (name,) = {n for addr, n in self.symbols if addr == rtti}
+            if op == b"clone" and pc == self.insert:
+                eq(name.endswith("::Node>>::check_rtti"), True)
+                eq(pair, (BOX, BOX + 1000))
+                return "borrowed"
+            eq(name.endswith("::VBoxContainer>>::check_rtti"), True)
+            eq(op, b"upcast_ref")
+            if pair == (self.view, self.box):
+                return "rdi"
+            eq(pair, (self.box, BOX + 10))
+            return "rsi"
+        finally:
+            self.probing = False
+        raise ValueError(("missing VBox RTTI", hex(pc)))
+
     def raw_node(self, u):
         node = u.reg_read(SI)
         eq(self.events[-1], ("get", node))
@@ -128,6 +208,9 @@ class Rows(PlayerNodes):
 
     def check_rtti(self, u):
         op = self.rd(u.reg_read(SI), u.reg_read(DX))
+        if self.probing:
+            ptr = u.reg_read(DI)
+            raise VBoxArgument(u.reg_read(IP), (self.rq(ptr), self.rq(ptr + 8)), op)
         self.note(op, self.rq(u.reg_read(DI)))
 
     def cast_node(self, u):
@@ -151,6 +234,7 @@ class Rows(PlayerNodes):
 
     def children(self, u):
         obj = self.rq(u.reg_read(SI))
+        eq(self.rq(u.reg_read(SI) + 8), obj + 1000)
         self.events.append(("children", obj))
         self.wq(u.reg_read(DI) + 16, obj)
         eq(u.reg_read(DX), 0)
@@ -171,7 +255,20 @@ class Rows(PlayerNodes):
         self.events.append(("drop", self.rq(u.reg_read(DI))))
 
     def class_name(self, u):
-        self.wq(u.reg_read(DI), 1 << 63 if self.original else MASK)
+        # The borrowed Cow<str> marker changed between the two compilers.
+        # Read the producer's actual return store, independent of the caller.
+        pc = u.reg_read(IP)
+        md = Cs(CS_ARCH_X86, CS_MODE_64)
+        ops = [(op, arg) for _, _, op, arg in md.disasm_lite(self.rd(pc, 0xA0), pc)]
+        eq(("mov", "r14, rdi") in ops, True)
+        (store,) = [arg for op, arg in ops if op == "mov" and arg.startswith("qword ptr [r14], ")]
+        if store == "qword ptr [r14], rbx":
+            eq(("movabs", "rbx, 0x8000000000000000") in ops, True)
+            marker = 1 << 63
+        else:
+            eq(store, "qword ptr [r14], 0xffffffffffffffff")
+            marker = MASK
+        self.wq(u.reg_read(DI), marker)
 
     def alive(self, u):
         ctx = u.reg_read(DX)
@@ -192,7 +289,8 @@ class Rows(PlayerNodes):
         self.has_button = paint == "button"
         self.tree = {BOX: tuple(rows), **rows}
         self.events = []
-        owner = (self.view,) if not self.original and (paint or self.historical) else ()
+        has_host = self.host_paint if paint else self.host_insert
+        owner = (self.view,) if has_host else ()
         parent = (BOX, BOX + 1000) if paint or not self.historical else (self.box,)
         entry = ICON if paint else ITEM
         try:
@@ -204,6 +302,7 @@ class Rows(PlayerNodes):
             print("pc", hex(self.uc.reg_read(IP)), self.events)
             raise
         assert not self.has_button
+        eq(self.construct_step, 0)
         eq(self.blocks, {})
         return self.events
 

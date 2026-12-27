@@ -28,14 +28,25 @@ def trace(label, vm, ctor, mp3, wav, paths, stack, *, arm=False, args=(DI, SI, D
     uc = vm.uc
     pc, sp = (a.UC_ARM64_REG_PC, a.UC_ARM64_REG_SP) if arm else (IP, SP)
     decoder = Cs(CS_ARCH_ARM64, CS_MODE_ARM) if arm else Cs(CS_ARCH_X86, CS_MODE_64)
+    inline = wav if isinstance(wav, InlineBytes) else None
+    if inline:
+        assert arm
+        wav = inline.dispatch
     sites = []
     for loc, size, op, operand in decoder.disasm_lite(vm.rd(ctor, 512), ctor):
         if op not in ("call", "bl", "blr"):
             continue
         assert operand.lstrip("#").startswith("0x"), (label, hex(loc), operand)
         sites.append((loc + size, int(operand.lstrip("#"), 16)))
-        if len(sites) == 6:
+        if len(sites) == (8 if inline else 6):
             break
+    if inline:
+        assert [to for _, to in sites[5:]] == [
+            inline.convert,
+            inline.guard,
+            inline.dispatch,
+        ]
+        sites = sites[:5] + [sites[-1]]
     assert mp3 != wav and [addr for _, addr in sites] == [mp3] * 5 + [wav], (
         label,
         sites,
@@ -48,7 +59,10 @@ def trace(label, vm, ctor, mp3, wav, paths, stack, *, arm=False, args=(DI, SI, D
         assert (ret, target) == sites[len(seen)]
         # PackedByteArray's indirect result occupies the first x86-64 argument.
         idx = int(not arm and target == wav)
-        ptr, n = [u.reg_read(r) for r in args[idx : idx + 2]]
+        if inline and target == wav:
+            ptr, n = inline.arguments()
+        else:
+            ptr, n = [u.reg_read(r) for r in args[idx : idx + 2]]
         assert 0 < n <= 64
         seen.append((ptr, vm.rd(ptr, n)))
         if not arm:
@@ -67,7 +81,8 @@ def trace(label, vm, ctor, mp3, wav, paths, stack, *, arm=False, args=(DI, SI, D
         return [s for _, s in seen]
 
     assert run() == paths, (label, seen)
-    print(label, "new", hex(ctor), "load", hex(mp3), "get_file_as_bytes", hex(wav))
+    api = "get_file_as_bytes (inlined, ptrcall)" if inline else "get_file_as_bytes"
+    print(label, "new", hex(ctor), "load", hex(mp3), api, hex(wav))
     for (ret, _), (ptr, path) in zip(sites, seen):
         print(hex(ret - (4 if arm else 5)), hex(ptr), path.decode())
     # An equal-length exchange in the guest must be visible, then disappear.
@@ -78,6 +93,8 @@ def trace(label, vm, ctor, mp3, wav, paths, stack, *, arm=False, args=(DI, SI, D
     assert run() == [paths[i] for i in (0, 1, 4, 3, 2, 5)]
     vm.wr(first, paths[2])
     vm.wr(second, paths[4])
+    if inline:
+        inline.check_slot(run)
     assert run() == paths
 
 
@@ -139,6 +156,86 @@ def check_android_load(vm):
     edge(0x4C4964, 0x4C4A68, 0x45FB10, "hound::read::WavReader", "::new")
 
 
+class InlineBytes:
+    """Follow the eagerly bound FileAccess wrapper when rustc inlines it.
+
+    Substitute only the string conversion, thread guard and engine call. The
+    path travels through the actual constructor as an opaque two-word marker.
+    """
+
+    INDEX = 11077
+
+    def __init__(self, vm, one):
+        self.vm = vm
+        self.path = None
+        self.guard_ok = False
+        string = "godot_core::builtin::strings::gstring::GString"
+        self.convert = one(
+            f"<&str as godot_core::meta::args::as_arg::AsArg<{string}>>::into_arg"
+        )
+        storage = "<godot_ffi::binding::single_threaded::BindingStorage>"
+        self.guard = one(storage + "::ensure_main_thread")
+        self.dispatch = one(
+            f"<godot_core::meta::signature::Signature<(godot_core::meta::args::cow_arg::CowArg<{string}>,), "
+            "godot_core::builtin::collections::packed_array::PackedArray<u8>>>::out_class_ptrcall"
+        )
+        from gdext_layout import player_layout
+
+        layout = player_layout(vm.data, arch="aarch64", mode="eager")
+        self.table = vm.alloc(8 * (self.INDEX + 1))
+        self.method = vm.alloc(8)
+        vm.wq(self.table + 8 * self.INDEX, self.method)
+        vm.wq(layout.table("scene"), self.INDEX + 1)
+        vm.wq(layout.eager_ptr_slot("scene"), self.table)
+        vm.wr(layout.binding + layout.live, b"\x01")
+        for site in self.convert, self.guard:
+            vm.uc.hook_add(UC_HOOK_CODE, self.enter, begin=site, end=site)
+
+    def x(self, n):
+        return self.vm.uc.reg_read(a.UC_ARM64_REG_X0 + n)
+
+    def enter(self, uc, pc, *_):
+        if pc == self.convert:
+            assert self.path is None and not self.guard_ok and 0 < self.x(1) <= 64
+            self.path = (self.x(0), self.x(1))
+            self.vm.wr(self.x(8), struct.pack("<QQ", *self.path))
+        else:
+            assert pc == self.guard and self.path and not self.guard_ok
+            self.guard_ok = True
+        uc.reg_write(a.UC_ARM64_REG_PC, uc.reg_read(a.UC_ARM64_REG_LR))
+
+    def check_slot(self, run):
+        """Invalidate this one class method in the guest and require a rejection."""
+        slot = self.table + 8 * self.INDEX
+        self.vm.wq(slot, 0)
+        try:
+            run()
+        except AssertionError as exc:
+            if str(exc) != "wrong static method slot":
+                raise
+        else:
+            raise AssertionError("accepted the wrong FileAccess slot")
+        finally:
+            self.vm.wq(slot, self.method)
+            self.path = None
+            self.guard_ok = False
+
+    def arguments(self):
+        assert self.path and self.guard_ok
+        assert self.x(0) == self.method and self.x(5) == 0, "wrong static method slot"
+        for reg, word in [(1, b"FileAccess"), (3, b"get_file_as_bytes")]:
+            assert (
+                self.x(reg + 1) == len(word)
+                and self.vm.rd(self.x(reg), len(word)) == word
+            ), word
+        assert self.vm.rd(self.x(7), 16) == struct.pack("<QQ", *self.path), (
+            "path argument changed"
+        )
+        path, self.path = self.path, None
+        self.guard_ok = False
+        return path
+
+
 def android_player_sites(vm):
     from crossarch_emu import elf_dynsyms
 
@@ -158,15 +255,17 @@ def android_player_sites(vm):
         assert len(found) == 1, (name, found)
         return found.pop()
 
-    return (
-        one("<gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>::new"),
-        one(
-            "godot_core::tools::save_load::load::<godot_core::gen::classes::audio_stream_mp3::re_export::AudioStreamMp3, &str>"
-        ),
-        one(
-            "<godot_core::gen::classes::file_access::re_export::FileAccess>::get_file_as_bytes::<&str>"
-        ),
+    ctor = one("<gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>::new")
+    mp3 = one(
+        "godot_core::tools::save_load::load::<godot_core::gen::classes::audio_stream_mp3::re_export::AudioStreamMp3, &str>"
     )
+    name = "<godot_core::gen::classes::file_access::re_export::FileAccess>::get_file_as_bytes::<&str>"
+    wav = (
+        one(name)
+        if any(symbol == name for _, _, symbol in text)
+        else InlineBytes(vm, one)
+    )
+    return ctor, mp3, wav
 
 
 def android(paths, players):

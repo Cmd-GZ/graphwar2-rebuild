@@ -10571,7 +10571,10 @@ variants=(--eager "$B/eager/$S" --lazy "$B/lazy/$S" --old-eager "$B/old-eager/$S
 把预载的就绪位置写进延迟布局会覆盖 Servers 表头。以下检查还要求错误布局、错误防护分支和错误表位置等反例被拒绝。保留正常玩家依赖，避免旧探针误读内存。
 
 ```bash
-# 沿用 §378，NDK 指向 Linux 主机上的 Android NDK r27c。A 为常规 Android 玩家库。
+# 沿用 §378，NDK 指向 Linux 主机上的 Android NDK r27c。
+# ANDROID_WORK 指向 7d5eee14 按 18-build.md §4.1 生成的 --build 目录。
+# 以下 A 为常规 Android 玩家库，覆盖 §376 的 Git 哈希。
+A="$ANDROID_WORK/target/aarch64-linux-android/release/libgw2_rebuild.so"
 "$P" -B re/tools/gdext_probe_build.py --revision 7d5eee14 --out "$D/android" \
   --android-ndk "$NDK" --variant old-lazy
 AL="$D/android/old-lazy/$S"
@@ -10581,4 +10584,69 @@ do gen+=(--generated "$f"); done
 "$P" -B re/tools/gdext_drop_checks.py "${variants[@]}" --old-lazy "$AL" "${gen[@]}"
 "$P" -B re/tools/gdext_layout_controls.py --eager "$B/eager/$S" --lazy "$B/lazy/$S" --android "$A"
 PYTHONPATH=re/tools "$P" -B -m unittest test_gdext_probe
+```
+
+## 380. Android 商店和档案的引用检查
+
+〔观测〕用 `7d5eee14`、Rust 1.99.1 和 §379 的两份 ARM64 库继续执行原版与复原端机器码。`A` 是常规 0.5.5 玩家，`AL` 是 477501f 延迟表候选。下表的 `ready` 范围始于档案克隆前，止于本段解除借用。候选把载入循环内联到 `ready`，所以载入列给出首次容器分支。各地址仅对应本次构建。
+
+| ELF 的 SHA-256 前缀 | ready 片段 | 载入 | 刷新 |
+| --- | --- | --- | --- |
+| 原版 `8a612e95` | `0x39b42c..0x39b4fc` | `0x44ded0` | `0x44fe3c` |
+| 常规 `caa44560` | `0x39e48c..0x39e564` | `0x4484dc` | `0x448fc4` |
+| 候选 `9bbd82dc` | `0x430cd8..0x431518` | `0x430dac` | `0x41f2e4` |
+
+- 〔观测〕[商店](../tools/android_grid.py)的 14 组先核对容器、入槽、订阅和中途退出，11 组解包失败分别核对两份源码各自的行列。正常载入原版有 1475 个跟踪事件，其中 376 次一般类型检查、57 次订阅，另有 102 次外层 `RefCounted` 检查，紧接着分别建立 2 次和解除 100 次引用。候选在 14 组里均直接比较完整序列。常规库只在明确核对缺少的检查后比较其余事件。历史 `7e141799` 在这之外仍有 13 组不同。
+- 〔观测〕[档案](../tools/android_profile_pair.py)分别运行 28 组新建、10 组保存、49 组修改和 9 组连续切换。原版 `0x391dc4` 和 `0x39274c` 各 21 次调用 `0x3835d8`，候选 `0x3e9698` 共 42 次，常规库为零。检查发生在文件关闭和临时文本释放之后，8 字节后调解引用。三者都记录到 42 次关闭与解引用、21 次写入和 12 次写打开失败。〔逐位〕21 次写入的 2091 个 UTF-8 字节一致。
+- 〔观测〕[反例](../tools/android_player_controls.py)在独立模拟内存跳过候选 `0x41f418` 的分支，商店自零起第 1472 个事件出现首差。去掉档案检查、交换两种布局的声明也会被拒绝。以上调用终点使用模拟文件、句柄和引擎返回值。没有测量 Android 设备上的显示或磁盘。
+
+```bash
+# 沿用 §379 的 A、AL、P。A 来自 7d5eee14 的 android_player.py --build。
+"$P" -B re/tools/android_grid.py --check --player "$A" --old-lazy "$AL"
+"$P" -B re/tools/android_profile_pair.py --check --player "$A" --old-lazy "$AL"
+"$P" -B re/tools/android_player_controls.py --player "$A" --old-lazy "$AL"
+```
+
+## 381. 内联的文件读取和 WAV 解析
+
+〔观测〕[路径追踪](../tools/audio_resource_paths.py)在引擎读取前比对五个流及一份 WAV 的实参。原版 Android 构造器 `0x4c4964` 调 `0x41e8a0`。§380 常规库的 `0x42d9ac` 已内联 `FileAccess::get_file_as_bytes`，`0x42da7c` 转换字符串参数，`0x42daf0 → 0x3e4cc4` 进入静态方法分派。只给 Scene 表索引 11077 设置有效方法，要求先过线程检查，核对类名、方法名、空实例和 `x7` 所指实参。清空该项会失败。候选 `0x3951cc` 中仍调用 `0x4713ac`。
+
+〔观测〕[解码](../tools/android_wav.py)单独在文件返回边界提供 12 组字节。候选对 WAV 读取器做了另一处内联。`0x3964bc` 复制文件，`0x3952dc` 释放引擎数组，`0x395318` 起在保留的副本上解析，`0x395f10` 收集样本。比较执行顺序而非地址大小。4 组在表头失败，3 组在迭代器失败，分别核对失败前的取样次数。〔逐位〕其余 5 组的解码样本相同，包括空数据和 8 位无符号输入。没有调用声卡。
+
+〔观测〕§380 的反例脚本还会单独移除数组释放、改变 RIFF 输入、扰动切片和格式检查、移除成功路径的副本释放。三份独立生成的候选 `9bbd82dc`、`3342957c`、`c05b5f61` 在完整输入通过后均拒绝这五处改动。它们用于检查地址变化，不能当作三种设备。
+
+```bash
+# 沿用 §378–380。需要本地各端发行包及带符号的玩家库。F 在下一节也会用到。
+F="$D/linux-grid"
+"$P" -B re/tools/gdext_probe_build.py --revision 7d5eee14 --out "$F"
+"$P" -B re/tools/audio_resource_paths.py --check --cross --player "$F/old-lazy/$S" \
+    --android-player "$A" --android-player "$AL"
+"$P" -B re/tools/android_wav.py --check --player "$A" --player "$AL"
+```
+
+## 382. 四种绑定下的节点和外观行
+
+〔观测〕§381 的四份 Linux 玩家库使用同一组源码。另在 §378 的 `5b8d4e63` 四个变体和 Rust 1.96.0 旧绑定延迟表变体复核节点查找。身份由 `BINDING` 大小、初始化写入和重定位确认。在延迟表上误写 `+0x12e8` 会让首次读取子节点进入未初始化路径。
+
+- [节点查询](../tools/node_query_pair.py)核对原版 31 个调用者的 51 条分支、15 种名字。按内层分支与名字组合去重，`5b8d4e63` 五库各配对 39 组，`7d5eee14` 四库各配对 41 组。另各有两组 `GraphwarPlayerScreenControl::new` 对 `SkinBlock` 和 `PendingBlock` 的查询，没有配对。每组运行八个输入。〔逐位〕比较返回值已定义部分，成功时为 24 或 32 字节，失败时取 8 字节标签。〔观测〕比较递归遍历、转换、释放和两种失败路径。延迟装载先检查 Scene 表位置、类型、方法和签名再模拟缓存命中。Android 和两个 Mac 架构各 51 项是静态调用证据。
+- [内联归属](../tools/node_query_inlined.py)仅在 `linux96` 开启。六处显示设置按两次调用的次序和布尔实参核对，三个容器查找还核对构造与刷新之间的三次调用。九处均追查 `None` 分支、解包失败入口和该次构建使用的源码行列。误用其他版本的行号会使证据失效。
+- [屏幕表](../tools/screen_lifetime.py)从取得父节点后开始。每种 `7d5eee14` 变体各核对两种种子合计 10 次收集、150 次弹窗、420 次切屏和 8 次中途替换容器。旧绑定预载库 `5c60d2a2` 的 `ArrayIter::next` 在 `0x4c8680` 调 `0x44c7b0`，直接取得 `RawGd` 转换结果。此时在这个边界提供合成的对象指针和 ID，外围判断仍执行实际指令。
+- [外观行](../tools/grid_rows_pair.py)先独立试探插入和刷新的首个类型检查。原版 `0x4f7bb0 / 0x4f8330` 的五组事件在四份库一致。`5c60d2a2` 插入时用 `RSI:RDX` 传容器，刷新用 `RDI:RSI`，另外三份相反。改变满行判据或第二个字的寄存器均会失败。历史 `4a9d30b6` 普通与录制库和 `5b8d4e63` 五个变体仍各有五组预期差异。首个命中背景的用例止于 setter 前的类型转换。子节点、名称和类型由模拟边界提供。
+- 〔观测〕`5b8d4e63` 旧绑定预载库在 `0x4467a0` 内联新行构造，逐步核对类名、构造、实例 ID 和通知。Rust 1.96.0 的 `ClassId::to_cow_str` 在 `0x8bc4e0` 装入借用标记 `1 << 63`，在 `0x42367e` 处匹配。当前工具从返回方读取标记，扰动返回方或使用方都会被拒绝。
+- 〔未知〕以上没有比对整个 `ready` 的根句柄来源，也未覆盖引擎中的实际对象销毁。
+
+```bash
+# 沿用 §378、§381，B 是 Linux 早期四变体，F 是改过外观行的四变体。
+for mode in eager lazy old-eager old-lazy
+do
+    for dir in "$B" "$F"
+    do
+        "$P" -B re/tools/node_query_pair.py --check --player "$dir/$mode/$S" --cross
+    done
+    "$P" -B re/tools/screen_lifetime.py --check --player "$F/$mode/$S"
+    "$P" -B re/tools/grid_rows_pair.py --player "$F/$mode/$S" --previous "$B/$mode/$S"
+done
+"$P" -B re/tools/grid_rows_pair.py --player "$F/old-lazy/$S" --previous "$D/linux96/old-lazy/$S"
+"$P" -B re/tools/node_query_pair.py --check --player "$D/linux96/old-lazy/$S" --cross \
+  --inline-grid --source "$D/linux96/old/src/graphwar_nodes.rs"
 ```

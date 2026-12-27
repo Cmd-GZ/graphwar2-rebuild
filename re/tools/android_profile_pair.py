@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Android profile operations in the original and one ARM64 player library.
+"""Compare Android profile operations in the original and ARM64 players.
 
 Use no OS service, assets, accounts or device. GString conversions, FileAccess,
 OS, RTTI and the retained file's refcount are simulated at Godot boundaries.
@@ -16,6 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from crossarch_emu import A64, MAGIC
+from gdext_layout import player_layout
 from module_container_oracle import AndroidOracle
 from plane_state_oracle import GodotCalls
 from player_config_oracle import DEFAULTS, ROOT
@@ -34,8 +35,11 @@ def words(*args):
 
 
 class Session(AndroidRead):
-    def __init__(self, path=None):
+    def __init__(self, path=None, *, old_lazy=False):
         self.original = path is None
+        self.old_lazy = old_lazy
+        self.ref_return = None
+        self.ref_calls = Counter()
         self.old = False
         self.dealloc = 0x4D93F4
         GodotCalls.__init__(self, AndroidOracle() if self.original else A64(str(path)))
@@ -50,6 +54,7 @@ class Session(AndroidRead):
                 self.e.rq(0x8AED10),
                 0x14F0,
                 {
+                    0x3835D8: self.ref_check,
                     0x41EE98: self.open,
                     0x41E28C: self.store,
                     0x7B2B70: self.read,
@@ -60,7 +65,7 @@ class Session(AndroidRead):
                     0x36B48C: self.has,
                     0x36B180: self.get,
                 },
-                [0x382798, 0x3835D8, 0x382DB4],
+                [0x382798, 0x382DB4],
             )
         else:
             self.player_hooks(path)
@@ -131,9 +136,19 @@ class Session(AndroidRead):
         }
         if self.old:
             hooks[one("::GString as core::str::traits::FromStr>::from_str")] = self.from_str
+        layout = player_layout(self.e.data, arch="aarch64", mode="lazy" if self.old_lazy else None)
+        # There can be multiple codegen units with the same demangled name.
+        sites = many("::RefCounted>>::check_rtti")
+        if self.old_lazy:
+            assert sites and not self.old
+        for pc in sites:
+            assert pc not in hooks
+            hooks[pc] = self.ref_check
+        assert layout.binding == one("::BindingStorage>::storage::BINDING")
+        assert self.e.rq(layout.got) == layout.binding
         self.attach(
-            one("::BindingStorage>::storage::BINDING"),
-            0x12E8,
+            layout.binding,
+            layout.live,
             hooks,
             many(("::FileAccess>>::check_rtti", "::Os>>::check_rtti")),
         )
@@ -213,7 +228,19 @@ class Session(AndroidRead):
         self.events.append(("close", self.opened))
         self.opened = 0
 
+    def ref_check(self):
+        assert self.original or self.old_lazy, "unexpected RefCounted check"
+        assert self.ref_return is None and self.opened == 0 and self.text_ptr is None
+        assert (self.arg(0), self.arg(1)) == (1, 2)
+        self.ref_return = self.uc.reg_read(arm.UC_ARM64_REG_LR)
+        self.ref_calls[self.ref_return - 4] += 1
+
     def unref(self):
+        if self.original or self.old_lazy:
+            # One stack address calculation between check_rtti and unreference.
+            assert self.ref_return is not None, "missing RefCounted check"
+            assert self.uc.reg_read(arm.UC_ARM64_REG_LR) == self.ref_return + 8
+            self.ref_return = None
         assert self.e.rd(self.arg(0), 16) == words(1, 2), ("unref handle", hex(self.arg(0)))
         assert self.opened == 0
         self.events.append(("unref",))
@@ -413,6 +440,12 @@ def check(vm, rows, trace):
     }
     assert len(fields(events, "save")) == 33
     assert events.count(("unref",)) == len(fields(events, "close")) == 42
+    assert vm.ref_return is None and sum(vm.ref_calls.values()) == (
+        42 if vm.original or vm.old_lazy else 0
+    )
+    if vm.original:
+        assert vm.ref_calls == {0x391DC4: 21, 0x39274C: 21}
+    print("RefCounted checks before unreference", {hex(pc): n for pc, n in vm.ref_calls.items()})
     assert len(fields(events, "store")) == stores
     assert sum(len(text.encode()) for text in fields(events, "store")) == 2091
     print(
@@ -439,10 +472,17 @@ def prior(result):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", required=True, action="store_true")
     parser.add_argument("--player", type=Path, required=True, action="append")
     parser.add_argument("--previous", type=Path)
+    parser.add_argument(
+        "--old-lazy",
+        type=Path,
+        action="append",
+        default=[],
+        help="also check a 477501f lazy player, including RefCounted checks",
+    )
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     if not __debug__:
@@ -463,8 +503,9 @@ def main():
             changed += int(old[k] != result)
         assert changed == 41
         print("Previous library state and file calls match,", changed, "traces differ.")
-    for path in args.player:
-        vm = Session(path.resolve(strict=True))
+    jobs = [(path, False) for path in args.player] + [(path, True) for path in args.old_lazy]
+    for path, old_lazy in jobs:
+        vm = Session(path.resolve(strict=True), old_lazy=old_lazy)
         got = check(vm, rows, args.trace)
         assert got.keys() == reference.keys()
         for k, result in reference.items():
