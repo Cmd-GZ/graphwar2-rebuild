@@ -112,6 +112,12 @@ class Image(A64):
                 index = int(m[1])
                 self.wq(SP + int(m[2], 16), NODE[index])
                 parts.append(index)
+            if op == "ldp" and (m := re.fullmatch(r"x0, x1, \[sp, #(0x[0-9a-f]+)\]", arg)):
+                # The paired reload must use the spill of the first cast's two registers.
+                source = f"x20, x19, [sp, #{m[1]}]"
+                eq(("stp", source) in (self.code[q] for q in range(self.ready, begin, 4)), True)
+                self.wr(SP + int(m[1], 16), pack(*NODE))
+                parts.extend((0, 1))
             if op == "add" and arg.startswith("x0, ") and clone:
                 if arg == "x0, x21, #0x18":
                     self.put(21, SP + 0x180)
@@ -257,6 +263,15 @@ class Image(A64):
             and op == "stp"
             and (hit := re.fullmatch(r"q0, q1, \[x(\d+)\]", arg))
         )
+        # The destination of the input store and the two backend users
+        # can reload the root into three registers from one stack slot.
+        op, arg = self.code[start - 4]
+        spill = op == "ldr" and re.fullmatch(rf"x{owner}, \[sp, #(0x[0-9a-f]+)\]", arg)
+        if spill:
+            slot = f"[sp, #{spill[1]}]"
+            eq(("str", f"x19, {slot}") in (self.code[p] for p in range(self.ready, start, 4)), True)
+            eq(self.code[start + 12], ("ldr", f"x19, {slot}"))
+            owner = 19
         (offset,) = {
             int(hit[1], 16)
             for p, (op, arg) in self.code.items()
@@ -291,7 +306,10 @@ class Image(A64):
                 eq(self.names[rtti].endswith("::GraphwarFunctionInput>>::check_rtti"), True)
         self.reset()
         state, obj = self.alloc(64), self.alloc(192)
-        self.put(owner, self.root)
+        if spill:
+            self.wq(SP + int(spill[1], 16), self.root)
+        else:
+            self.put(owner, self.root)
         self.wq(self.root + offset, self.backend)
         self.wq(self.backend, 3)
         start, slot = next(

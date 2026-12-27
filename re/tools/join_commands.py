@@ -17,6 +17,7 @@ from linux_oracle import SHA256
 from plane_state_oracle import GodotCalls
 from player_machine import CX, DI, DX, IP, R8, R9, SI
 from replay_owner import eq, words
+from remote_route import COMMAND, hook_remote
 from replay_setup_nodes import End, EXIT as SETUP, NAMES, NEG, PlayerSetup, SetupOracle
 from room_lookup_oracle import socket
 from setup_pair import WRITER
@@ -122,6 +123,7 @@ class Commands:
             # Replay setup normally stops at these boundaries. Run their bodies here.
             for pc in (0x5147F0, 0x514860, 0x514EA0, 0x515500, 0x3AF850):
                 del m.hook_funcs[pc]
+            m.hook(0x5159A0, self.connect)
             m.hook(0x406840, lambda _: None)
             m.hook(0x406250, lambda _: None)
             m.hook(0x4066C0, self.ad_check)
@@ -145,6 +147,7 @@ class Commands:
             free = m.one("__rustc::__rust_dealloc")
             self.discard = m.hooks[free]
             m.hook(free, self.dealloc)
+            hook_remote(m, COMMAND, b, self.connect)
         destroy = m.alloc(16)
         m.wq(table + 0x11E0, destroy)
         m.hook(destroy, self.destroy)
@@ -159,11 +162,6 @@ class Commands:
                 0x89D700,
                 "<godot_core::builtin::strings::gstring::GString as core::fmt::Display>::fmt",
                 self.display,
-            ),
-            (
-                0x5159A0,
-                "::GraphwarBackend>::start_client_to_remote_server::<<gw2_rebuild::graphwar_backend::GraphwarBackend>::network_client>",
-                self.connect,
             ),
             (0x457480, "::GraphwarLanBroadcasterV6>::new", self.lan_new),
             (0x457600, "::GraphwarLanBroadcasterV6>::start", self.lan_start),
@@ -311,8 +309,8 @@ class Commands:
         eq(self.m.rq(u.reg_read(DI)), 31337)
         self.mark("GString.drop")
 
-    def connect(self, u):
-        eq(u.reg_read(DI), self.be + 24)
+    def connect(self, u, receiver=None):
+        eq(u.reg_read(DI) if receiver is None else receiver, self.be + 24)
         eq(address(self.m.rd(u.reg_read(SI), 32)), INPUT[self.case.text])
         self.mark("connect")
 

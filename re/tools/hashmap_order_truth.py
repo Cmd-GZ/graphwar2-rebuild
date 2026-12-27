@@ -15,6 +15,11 @@ from hashmap_order_scenarios import ScenarioSpec, assert_executed_matches_reques
 
 OUT = REPO_ROOT / "re/fixtures/hashmap_order_truth.jsonl"
 
+# The archived eager releases have a historical allowance. Live runs select
+# exactly one count from the staged ELF before the first process starts.
+PLAYER_PREFIX = {"eager": 27, "old-lazy": 32}
+ARCHIVED_EAGER = (27, 28)
+
 _REQUIRED_SINGLE_KEYS = frozenset({
     "scenario", "servers", "searches",
     "main_orig_biz", "main_reb_biz", "main_non_regex_biz",
@@ -50,9 +55,27 @@ def _validate_row_schema(row: dict) -> None:
         for sub in ("host", "remote"):
             if sub not in row or not isinstance(row[sub], dict):
                 raise ValueError(f"{row['scenario']}: two_process row missing {sub!r}")
+            require(row[sub].get("scenario") == f"{row['scenario']}[{sub}]", f"{row['scenario']}: wrong {sub} name")
             _validate_single_subrow(f"{row['scenario']}/{sub}", row[sub])
     else:
         _validate_single_subrow(row["scenario"], row)
+
+
+def check_player_counts(row: dict, profile: str | None = None) -> None:
+    if profile is not None and profile not in PLAYER_PREFIX:
+        raise ValueError(f"Unsupported live player profile {profile!r}")
+    expected = ARCHIVED_EAGER if profile is None else (PLAYER_PREFIX[profile],)
+    require(
+        row["gdext_orig"] == 32 and row["gdext_reb"] in expected and row["dev_diag_count"] == 0,
+        f"{row['scenario']} strict_main mismatch ({profile or 'archived eager'}): "
+        f"gdext_orig={row['gdext_orig']} gdext_reb={row['gdext_reb']} dev_diag={row['dev_diag_count']}",
+    )
+
+
+def _validate_result(spec: ScenarioSpec, row: dict) -> list[dict]:
+    _validate_row_schema(row)
+    require(row.get("kind", "single") == spec.kind, f"{spec.name}: wrong scenario kind")
+    return [row["host"], row["remote"]] if spec.kind == "two_process" else [row]
 
 
 def load_truth_file(path: Path) -> tuple[list[dict], dict[str, dict]]:
@@ -61,7 +84,7 @@ def load_truth_file(path: Path) -> tuple[list[dict], dict[str, dict]]:
         raise ValueError(f"Truth fixture path is a directory, not a file: {path}")
     if not path.is_file():
         raise FileNotFoundError(f"Truth fixture file does not exist: {path}")
-    raw_lines = [l for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    raw_lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if not raw_lines:
         raise ValueError(f"Truth fixture file is empty: {path}")
     rows: list[dict] = []
@@ -171,6 +194,7 @@ def atomic_write_truth(
     *,
     requested_specs: list[ScenarioSpec],
     default_out: Path = OUT,
+    profile: str | None = None,
     replace_fn: Callable[[str | os.PathLike[str], str | os.PathLike[str]], None] = os.replace,
 ) -> None:
     """Atomically write truth JSONL while preserving the existing file untouched on any failure."""
@@ -178,16 +202,12 @@ def atomic_write_truth(
         raise ValueError(f"Output truth path is a directory, not a file: {path}")
     assert_executed_matches_requested(requested_specs, results)
     is_default_target = path.resolve() == default_out.resolve()
-    for row in results:
-        _validate_row_schema(row)
-        if is_default_target:
-            sub_rows = [row["host"], row["remote"]] if row.get("kind") == "two_process" else [row]
-            for sr in sub_rows:
-                if sr["dev_diag_count"] != 0 or sr["gdext_reb"] not in (27, 28):
-                    raise ValueError(
-                        f"Refusing to pollute canonical truth file {path} with non-player-build row "
-                        f"{sr['scenario']} (dev_diag={sr['dev_diag_count']}, gdext_reb={sr['gdext_reb']})"
-                    )
+    if is_default_target and profile == "old-lazy":
+        raise ValueError("The default truth records eager players. Export the lazy run with a distinct --out path")
+    for spec, row in zip(requested_specs, results, strict=True):
+        for sr in _validate_result(spec, row):
+            if is_default_target or profile is not None:
+                check_player_counts(sr, profile)
 
     requested_set = {s.name for s in requested_specs}
     if path.exists():
@@ -238,7 +258,7 @@ def atomic_write_truth(
                 pass
 
 
-def _verify_single_row(label: str, r: dict, exp: dict, *, strict_main: bool) -> None:
+def _verify_single_row(label: str, r: dict, exp: dict) -> None:
     require(r["servers"] == exp["servers"], f"{label} servers mismatch: {r['servers']} != {exp['servers']}")
     require(r["searches"] == exp["searches"], f"{label} searches mismatch: {r['searches']} != {exp['searches']}")
     require(r["main_diffs"] == 0, f"{label} main_diffs={r['main_diffs']}")
@@ -269,11 +289,6 @@ def _verify_single_row(label: str, r: dict, exp: dict, *, strict_main: bool) -> 
             f"{label} regex triple count mismatch: {r} != {exp}",
         )
     require(r["gdext_orig"] == exp["gdext_orig"], f"{label} orig gdext count changed")
-    if strict_main:
-        require(
-            r["gdext_reb"] in (27, 28) and r["dev_diag_count"] == 0,
-            f"{label} strict_main mismatch: gdext_reb={r['gdext_reb']} dev_diag={r['dev_diag_count']}",
-        )
 
 
 def verify_against_truth(
@@ -282,20 +297,18 @@ def verify_against_truth(
     *,
     requested_specs: list[ScenarioSpec],
     strict_main: bool = False,
+    profile: str | None = None,
 ) -> None:
     """Independently verify executed scenario results against a pre-existing truth file."""
     assert_executed_matches_requested(requested_specs, results)
     _rows, expected = load_truth_file(truth_path)
-    for r in results:
+    archived = truth_path.resolve() == OUT.resolve()
+    for spec, r in zip(requested_specs, results, strict=True):
         name = r["scenario"]
         exp = expected.get(name)
         require(exp is not None, f"Missing fixture row for {name} in {truth_path}")
-        if r.get("kind") == "two_process" or exp.get("kind") == "two_process":
-            require(
-                r.get("kind") == "two_process" and exp.get("kind") == "two_process",
-                f"{name}: kind mismatch between result and fixture",
-            )
-            for sub in ("host", "remote"):
-                _verify_single_row(f"{name}[{sub}]", r[sub], exp[sub], strict_main=strict_main)
-        else:
-            _verify_single_row(name, r, exp, strict_main=strict_main)
+        for actual, reference in zip(_validate_result(spec, r), _validate_result(spec, exp), strict=True):
+            if strict_main or profile is not None:
+                check_player_counts(actual, profile)
+                check_player_counts(reference, None if archived else profile)
+            _verify_single_row(actual["scenario"], actual, reference)

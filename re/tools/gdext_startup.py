@@ -21,9 +21,10 @@ from hashmap_order_analysis import (
 from hashmap_order_runner import run_traced
 from hashmap_order_scenarios import resolve_selected_scenarios
 from hashmap_order_static import static_check
+from hashmap_order_truth import PLAYER_PREFIX
 
 SCENARIO = "p5_client_screens"
-PREFIX = {"eager": 27, "lazy": 33, "old-eager": 26, "old-lazy": 32}
+PREFIX = {**PLAYER_PREFIX, "lazy": 33, "old-eager": 26}
 STRING_CACHE = "<godot_ffi::string_cache::StringCache>::new"
 STARTUP_SET = "<godot_ffi::StartupMessages as core::default::Default>::default"
 
@@ -67,6 +68,18 @@ RELEASE = {
 def need(value, reason):
     if not value:
         raise ValueError(reason)
+
+
+def player_profile(path):
+    """Select the measured release from one image, never from the observed count."""
+    from gdext_layout import cast_location, player_layout
+
+    image = path.read_bytes()
+    layout = player_layout(image, arch="x86_64")
+    _, line = cast_location(image)
+    profile = ("old-" if line == 449 else "") + layout.mode
+    need(profile in PLAYER_PREFIX, f"unsupported strict player {profile} ({layout.sha256})")
+    return profile
 
 
 def binding_order(mode):

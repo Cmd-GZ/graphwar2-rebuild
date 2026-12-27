@@ -3,7 +3,7 @@
 
 Real 2.0.60 Linux client, recorder (both routes), server and Android client.
 Optionally compare a symbolized Linux player. Its recorder can be standalone
-or inlined in the remote backend route. No host process, engine or TCP.
+or inlined in the backend route or its shared FnOnce shim. No host process, engine or TCP.
 """
 
 import argparse
@@ -11,17 +11,11 @@ from collections import Counter
 from pathlib import Path
 import struct
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-from capstone.x86_const import (
-    X86_OP_IMM,
-    X86_OP_MEM,
-    X86_REG_RIP,
-    X86_REG_RSP,
-    X86_REG_RDI,
-)
+from capstone.x86_const import X86_OP_MEM, X86_REG_RSP, X86_REG_RDI
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_HOOK_MEM_READ
 from unicorn.arm64_const import UC_ARM64_REG_X0 as X0, UC_ARM64_REG_PC as APC
 from backend_subscription_oracle import Routes
+from remote_route import decode, recorder
 from linux_oracle import _require as check
 from manager_constructor_oracle import ArmClient, Constructors
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
@@ -66,25 +60,7 @@ def start_recorder(vm):
 
 def inline_recorder(m):
     """Locate the code from the client constructor's return up to the call to connect."""
-    route = m.pick(
-        "::GraphwarBackend>::start_client_to_remote_server::"
-        "<<gw2_rebuild::graphwar_backend::GraphwarBackend>::network_client>"
-    )
-    end = min(pc for pc, _ in m.symbols if pc > route)
-    md = Cs(CS_ARCH_X86, CS_MODE_64)
-    md.detail = True
-    code = list(md.disasm(m.rd(route, end - route), route))
-    calls = {}
-    for i, ins in enumerate(code):
-        if ins.mnemonic != "call":
-            continue
-        arg = ins.operands[0]
-        target = None
-        if arg.type == X86_OP_IMM:
-            target = arg.imm
-        elif arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP:
-            target = m.relative_slots.get(ins.address + ins.size + arg.mem.disp)
-        calls[i] = target
+    code, calls = decode(m, recorder(m))
 
     def site(suffix):
         addr = m.pick(suffix)

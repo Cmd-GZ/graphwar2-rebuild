@@ -199,7 +199,8 @@ class LiveLoader(Loader):
             super().hook(pc, fn)
 
     def __init__(self, path, fixture):
-        super().__init__(path, "unit", "shared")
+        super().__init__(path, expected_host="shared")
+        self.expected_abi = "inline" if self.inline else "unit"
         self.guard = self.alloc(32)
         self.typed_events = []
         self.audit = Audit(self, fixture)
@@ -241,11 +242,7 @@ class LiveLoader(Loader):
         self.scenes = self.raw = self.child_queries = 0
         self.wr(self.ctrl - 24, words(1, 2, 0, 0, self.ctrl - 24, 6, 1006))
         self.wr(self.loader, words(1, 1, 0))
-        self.wr(self.stack, b"\xaa" * 0x1000)
-        self.uc.reg_write(SP, self.stack)
-        self.uc.reg_write(self.ctrl_reg, self.ctrl - 24)
-        self.uc.reg_write(self.root_reg, self.root)
-        self.uc.emu_start(self.start, self.after, timeout=30_000_000)
+        self.execute()
         eq(self.lookups, self.audit.items)
         eq(self.inserted, self.audit.items)
         return self.audit.check(previous)

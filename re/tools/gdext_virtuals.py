@@ -7,14 +7,17 @@ Returned addresses are wrapper entries, not proofs of which body Godot ran.
 """
 import argparse
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
+import tomllib
 
 from unicorn import UC_HOOK_CODE, arm64_const as arm, x86_const as x86
 
 from arm64_sym import Elf, find_so
 import classdb_sites
+from gdext_probe_build import API, git
 from gdext_registration import OUT as REGISTRATIONS, initialize, player, targets
 from linux_oracle import _require, ROOT, REPO_ROOT
 
@@ -24,12 +27,38 @@ FORMAT = {'linux': 0x8aa5c0, 'android': 0x7c65b4, 'windows': 0x18099f040,
 LOOKUP = ('default_get_virtual', 'get_virtual')
 
 
+def api_bytes(cargo, lock):
+    """Use only the locked source. A stale registry cache must not hide a missing Git checkout."""
+    packages = [p for p in tomllib.loads(lock)['package'] if p['name'] == 'gdextension-api']
+    _require(len(packages) == 1 and packages[0]['version'] == '0.5.1', packages)
+    source = packages[0].get('source')
+    registry = 'registry+https://github.com/rust-lang/crates.io-index'
+    pinned = 'git+https://github.com/godot-rust/godot4-prebuilt?branch=release-v0.5#' + API[0]
+    _require(source in (registry, pinned), ('unexpected API source', source))
+    if source == registry:
+        _require(packages[0].get('checksum') == '3489a9e7463353467db3cfe3eb12de31c9b6200e4f928bde4959bf5db5b31d2f',
+                 'unexpected registry API checksum')
+    pattern = ('registry/src/*/gdextension-api-0.5.1' if source == registry
+               else 'git/checkouts/godot4-prebuilt-*/' + API[0][:7] + '*')
+    dirs = list(cargo.glob(pattern))
+    _require(len(dirs) == 1, ('expected one API source', cargo / pattern, dirs))
+    root = dirs[0]
+    if source == pinned:
+        _require((root / '.git').exists() and git(root, 'rev-parse', 'HEAD').decode().strip() == API[0],
+                 ('unexpected API checkout', root))
+    path = root / 'src/4.7/extension_api.json'
+    data = path.read_bytes()
+    _require(hashlib.sha256(data).hexdigest() == '047588df86a0fd7ecf1bdab2d0eb770278247ed6343f35685bf2c83efe71d0c9',
+             ('unexpected 4.7 virtual method input', path))
+    return data
+
+
 def inputs():
     # Query the union on *each* class, including names with the right hash
     # but the wrong spelling or owner. _ready, _draw and _enter_tree share one.
     cargo = Path(os.environ.get('CARGO_HOME', REPO_ROOT / '.reference/cargo-home'))
-    path, = cargo.glob('registry/src/*/gdextension-api-0.5.1/src/4.7/extension_api.json')
-    classes = {c['name']: c for c in json.loads(path.read_text())['classes']}
+    data = api_bytes(cargo, (REPO_ROOT / 'Cargo.lock').read_text())
+    classes = {c['name']: c for c in json.loads(data)['classes']}
     methods = {}
     for row in classdb_sites.api_table().values():
         base = row['base']

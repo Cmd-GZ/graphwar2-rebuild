@@ -11,6 +11,7 @@ import struct
 from pathlib import Path
 from unicorn import UC_HOOK_CODE
 from player_machine import Machine, DI, SI, DX, CX, R8, SP
+from gdext_layout import linux_player_layout
 from linux_oracle import LinuxOracle, ROOT, _require
 from resource_oracle import texture_records
 
@@ -212,6 +213,30 @@ class Original:
         return raw
 
 
+def ref_guard(v):
+    """Check each outer RefCounted::check_rtti against the following release."""
+    pending = []
+    if isinstance(v, Machine):
+        sites = {pc for pc, name in v.symbols if name.endswith("::RefCounted>>::check_rtti")}
+    else:
+        sites = {0x405D20}
+
+    def before(u):
+        eq(pending, [])
+        pending.append((u.reg_read(DI), u.reg_read(SI)))
+
+    def release(u):
+        slot = u.reg_read(DI)
+        pair = (v.rq(slot), v.rq(slot + 8))
+        eq(pending, [pair] if sites else [])
+        pending.clear()
+        return pair[0] - 0x1000
+
+    for pc in sites:
+        hook(v, pc, before)
+    return release, pending
+
+
 def teardown(v, raw, last):
     built = isinstance(v, Machine)
     if built:
@@ -224,15 +249,16 @@ def teardown(v, raw, last):
         unref = v.pick("ref_counted::re_export::RefCounted>::unreference")
         bind = v.pick("single_threaded::BindingStorage>::storage::BINDING")
         tid = v.pick("single_threaded::BindingStorage>::ensure_main_thread")
-        ready = 0x12E8
+        eq(v.layout.binding, bind)
+        ready = v.layout.live
     else:
         slow, unref, bind, tid, ready = 0x526D80, 0x88D750, 0x9C18F0, 0x8CF3E0, 0x14F0
-        hook(v, 0x405D20, lambda u: 0)
+    guard, pending = v.ref_guard if built else ref_guard(v)
     order = []
 
     def release(u):
         addr = u.reg_read(DI)
-        tag = v.rq(addr) - 0x1000
+        tag = guard(u)
         eq(v.rq(addr + 8), 0x2000 + tag)
         order.append(tag)
         return int(last)
@@ -242,7 +268,7 @@ def teardown(v, raw, last):
     hook(v, tid, lambda u: 0)
     destroy = v.alloc(8)
     v.wr(bind + 0x418, pack(destroy))
-    v.wr(bind + ready, pack(1))
+    v.wr(bind + ready, b"\1")
     hook(v, destroy, lambda u: destroys.append(u.reg_read(DI) - 0x1000))
     rc = v.alloc(8)
     v.wr(rc, pack(raw))
@@ -252,6 +278,7 @@ def teardown(v, raw, last):
         eq(v.frees[-1], raw)
     else:
         v.invoke_sparse(slow, rc)
+    eq(pending, [])
     eq(destroys, order if last else [])
     return order
 
@@ -298,8 +325,11 @@ class Player:
                 hook(vm, pc, fn)
 
         bind = vm.pick("single_threaded::BindingStorage>::storage::BINDING")
-        vm.wr(bind + 0x12A0, pack(vm.alloc(0x11410)))
-        vm.wr(bind + 0x12E8, pack(1))
+        vm.layout = linux_player_layout(vm, path, bind)
+        if previous:
+            # Only the historical constructor inlines ResourceLoader.has_cached.
+            vm.wr(vm.layout.eager_ptr_slot("scene"), pack(vm.alloc(0x11410)))
+        vm.wr(bind + vm.layout.live, b"\1")
         string_drop = vm.alloc(8)
         vm.wr(bind + 0x11E0, pack(string_drop))
         hook(vm, string_drop, lambda u: 0)
@@ -457,6 +487,7 @@ class Player:
                 upcast,
             )
         self.unref = vm.pick("ref_counted::re_export::RefCounted>::unreference")
+        vm.ref_guard = ref_guard(vm)
         hook(vm, self.unref, lambda u: 0)
         old = vm.host
         vm.host = lambda u, name: vm.tls if name == "__tls_get_addr" else old(u, name)
@@ -475,10 +506,13 @@ class Player:
         vm = self.vm
 
         def unref(u):
-            self.discarded.append(vm.rq(u.reg_read(DI)) - 0x1000)
+            tag = guard(u)
+            eq(vm.rq(u.reg_read(DI) + 8), 0x2000 + tag)
+            self.discarded.append(tag)
             return 0
 
         vm.hooks[self.unref] = unref
+        guard, pending = vm.ref_guard
         raw = vm.new(0x2B8, 8)
         vm.wr(raw, pack(0, 1, 0))
         obj = raw + 24
@@ -512,6 +546,7 @@ class Player:
         eq(self.loads, expected_loads)
         eq(self.casts, expected_casts)
         eq(self.fallback, expected_fallback)
+        eq(pending, [])
         eq(self.discarded, [skip] if skip and error == "wrong" else [])
         if failed:
             # Execution stops before unwinding. Never use this VM for a drop test.

@@ -175,27 +175,72 @@ class BindingProbe(unittest.TestCase):
                 build.change(f, "is_init()", "init()", 2)
             self.assertEqual(f.read_text(), original)
 
-    def test_lock_overrides_only_the_binding_family(self):
-        def lock(old=False):
-            data = '[[package]]\nname = "other"\nversion = "1.0.0"\n'
-            for name in sorted(build.BINDINGS):
-                version = (
-                    "0.5.1"
-                    if name == "gdextension-api"
-                    else ("0.5.4" if old else "0.5.5")
-                )
-                data += f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
-                if name == "godot":
-                    data += 'dependencies = ["godot-core"]\n'
-                if not old:
-                    data += 'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
-                    data += 'checksum = "' + "a" * 64 + '"\n'
-            return data
+    @staticmethod
+    def lock(source):
+        data = '[[package]]\nname = "other"\nversion = "1.0.0"\n'
+        for name, checksum in build.BINDINGS.items():
+            api = name == "gdextension-api"
+            version = "0.5.1" if api else ("0.5.5" if source == "registry" else "0.5.4")
+            data += f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
+            if source == "registry":
+                data += f'source = "{build.REGISTRY}"\nchecksum = "{checksum}"\n'
+            elif source == "git":
+                if api:
+                    data += f'source = "git+https://github.com/godot-rust/godot4-prebuilt?branch=release-v0.5#{build.API[0]}"\n'
+                else:
+                    data += f'source = "git+https://github.com/godot-rust/gdext?rev={build.GDEXT[0]}#{build.GDEXT[0]}"\n'
+            if name == "godot":
+                data += 'dependencies = ["godot-core"]\n'
+        return data
 
-        current, old = lock(), lock(True)
+    def test_both_origins_produce_the_same_neutral_player(self):
+        for pinned in (False, True):
+            with TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                manifest = root / "Cargo.toml"
+                manifest.write_text(
+                    "[dependencies]\n"
+                    + (build.PINNED_GODOT if pinned else build.REGISTRY_GODOT)
+                )
+                lock = root / "Cargo.lock"
+                lock.write_text(self.lock("git" if pinned else "registry"))
+                rec = root / "src/graphwar_game_recorder.rs"
+                rec.parent.mkdir()
+                check = "is_initialized" if pinned else "is_godot_initialized"
+                rec.write_text(f"godot::sys::{check}()\n" * 2)
+                build.prepare_registry(root)
+                self.assertEqual(
+                    manifest.read_text(), "[dependencies]\n" + build.REGISTRY_GODOT
+                )
+                self.assertEqual(lock.read_text(), self.lock("registry"))
+                self.assertEqual(
+                    rec.read_text(), "godot::sys::is_godot_initialized()\n" * 2
+                )
+
+    def test_reject_mixed_or_drifted_sources(self):
+        pinned = "[dependencies]\n" + build.PINNED_GODOT
+        registry = "[dependencies]\n" + build.REGISTRY_GODOT
+        current, git = self.lock("registry"), self.lock("git")
+        for manifest, lock in (
+            (pinned, current),
+            (registry, git),
+            (pinned.replace("lazy-function-tables", "other"), git),
+            (pinned, git.replace("release-v0.5", "main")),
+            (pinned, git.replace(build.API[0], "0" * 40)),
+            (pinned, git.replace("#" + build.GDEXT[0], "#" + "a" * 40, 1)),
+            (pinned, git.replace("0.5.4", "0.5.3", 1)),
+            (registry, current.replace(build.BINDINGS["godot-core"], "b" * 64)),
+        ):
+            with self.assertRaises(ValueError):
+                build.registry_lock(manifest, lock)
+
+    def test_lock_overrides_only_the_binding_family(self):
+        current, old = self.lock("registry"), self.lock("path")
         base = current + '[[package]]\nname = "gw2-re"\nversion = "0.1.0"\n'
         build.verify_lock(base, current, False)
         build.verify_lock(base, old, True)
+        with self.assertRaisesRegex(ValueError, "lockfile metadata"):
+            build.verify_lock(base, "version = 4\n" + old, True)
         with self.assertRaisesRegex(ValueError, "path package"):
             build.verify_lock(base, current, True)
         with self.assertRaisesRegex(ValueError, "path package"):

@@ -15,7 +15,7 @@ from linux_oracle import REPO_ROOT
 from node_query_pair import Tree, Panic
 from player_machine import SP, IP, DI, SI, DX, CX, R8
 from screen_lifetime import BX, R12, R13, R14, R15
-from ready_copies import cast_location
+from ready_copies import cast_location, ready_root_spill
 from replay_owner import words, eq
 
 
@@ -185,11 +185,17 @@ class Proof(Tree):
             ]
             return k, base
 
-        boundary, root = write(prior, holder, 0x40)
-        eq(write(holder, switch, 0x58)[1], root)
-        eq(write(switch, audio, 0x70)[1], root)
+        self.root_slot = None
+        if ops[prior + 2].op_str.startswith("rcx, qword ptr [rsp + "):
+            boundary = self.stack_receiver(ops, prior, holder, switch)
+            root = "rax"
+            self.live_regs = {}
+        else:
+            boundary, root = write(prior, holder, 0x40)
+            eq(write(holder, switch, 0x58)[1], root)
+            eq(write(switch, audio, 0x70)[1], root)
+            self.live_regs = {saved[root]: self.r}
         self.start = ops[boundary + 1].address
-        self.live_regs = {saved[root]: self.r}
         rtti = {p for p, name in self.symbols if name.endswith("::Node>>::check_rtti")}
 
         def is_clone(k):
@@ -199,6 +205,9 @@ class Proof(Tree):
         eq(is_clone(first - 4), True)
         initial = max(k for k in range(first - 4) if is_clone(k))
         self.cached_handle(ops, initial, first)
+        if self.root_slot is not None:
+            eq(self.root_slot not in (self.local, self.local + 8, self.obj, self.inst), True)
+            eq(self.root_slot <= self.flag < self.root_slot + 8, False)
 
         def argument(k, dest, slot, value):
             # A register use must trace back to the matching spill before
@@ -255,6 +264,34 @@ class Proof(Tree):
             clones[2],
             ops[audio].address,
         )
+
+    def stack_receiver(self, ops, prior, holder, switch):
+        # With the item loop inlined there may be no free saved register for self.
+        # All three stores must use the same untouched slot, including the two
+        # halves of the switch and the root passed on to handoff().
+        self.root_slot = ready_root_spill(self, ops[0].address, ops[switch + 5].address, "rax")
+        for call, offset in ((prior, 0x40), (holder, 0x58)):
+            dest = ops[call - 2]
+            buf = dest.operands[1].mem.disp
+            eq((dest.mnemonic, dest.op_str), ("lea", f"rdi, [rsp + {buf:#x}]"))
+            eq(
+                [(i.mnemonic, i.op_str) for i in ops[call + 1 : call + 6]],
+                [
+                    ("mov", f"rax, qword ptr [rsp + {buf + 16:#x}]"),
+                    ("mov", f"rcx, qword ptr [rsp + {self.root_slot:#x}]"),
+                    ("mov", f"qword ptr [rcx + {offset + 16:#x}], rax"),
+                    ("movups", f"xmm0, xmmword ptr [rsp + {buf:#x}]"),
+                    ("movups", f"xmmword ptr [rcx + {offset:#x}], xmm0"),
+                ],
+            )
+        eq(
+            [(i.mnemonic, i.op_str) for i in ops[switch + 6 : switch + 8]],
+            [
+                ("movdqu", "xmmword ptr [rax + 0x80], xmm1"),
+                ("movdqu", "xmmword ptr [rax + 0x70], xmm0"),
+            ],
+        )
+        return prior + 5
 
     def cached_handle(self, ops, initial, first):
         # The non-null base clone rejoins the null path at the two stores
@@ -432,6 +469,8 @@ class Proof(Tree):
             self.wr(sp + self.local, words(6, 1006))
             self.wq(sp + self.obj, 6)
             self.wq(sp + self.inst, 1006)
+            if self.root_slot is not None:
+                self.wq(sp + self.root_slot, self.r)
             for reg, value in self.live_regs.items():
                 self.uc.reg_write(reg, value)
         else:

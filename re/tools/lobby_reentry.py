@@ -14,6 +14,7 @@ from lobby_control_oracle import words, SCOPE
 from plane_state_oracle import GodotCalls
 from room_list_oracle import Rooms, room, KEY6, LAN, GLOBAL, label
 from vbox_update import Original, Player
+from remote_route import ROW, hook_remote
 from linux_oracle import emu, SHA256, REF_DIR
 from unicorn import UC_HOOK_CODE
 
@@ -214,9 +215,14 @@ def reentry(path, o, kept_on_exit):
             m.sent.append(data)
         events.append(("send", label(data)))
 
-    def connect(u):
-        events.append(("connect", label(m.rd(u.reg_read(SI), 32))))
-        Rooms.connect(m, u)
+    def connect(u, receiver=None):
+        address = m.rd(u.reg_read(SI), 32)
+        events.append(("connect", label(address)))
+        if receiver is None:
+            Rooms.connect(m, u)
+        else:
+            assert receiver == backend + 24 and m.rq(backend + 16) == 2**64 - 1
+            assert m.sent.pop(0) == address
 
     def callback(i):
         button = m.buttons[i]
@@ -305,10 +311,7 @@ def reentry(path, o, kept_on_exit):
         direct_channel = not any(n.endswith(sender) for _, n in m.symbols)
         assert m.rd(box, 16) == words(1, m.channel)
         m.watch(m.pick(channel if direct_channel else sender), sent)
-        m.hook(
-            "::GraphwarBackend>::start_client_to_remote_server::<<gw2_rebuild::graphwar_backend::GraphwarBackend>::network_client>",
-            connect,
-        )
+        hook_remote(m, ROW, backend, connect)
 
     def expect(vals, rows):
         assert events == vals, (glob, kind, events, vals)

@@ -17,6 +17,8 @@ from collections import Counter
 from pathlib import Path
 
 from campaign_guest import BEFORE, CampaignGuest, values, words
+from gdext_layout import linux_player_layout
+from refcounted_checks import RefChecks
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from linux_oracle import ROOT, SHA256
@@ -113,7 +115,8 @@ class Popup(CampaignGuest):
         self.active = Counter()
         self.variants = []
         self.locations = {}
-        init = self.install_original() if self.orig else self.install_player()
+        init = self.install_original() if self.orig else self.install_player(path)
+        self.refs = RefChecks(m, self.hook, path)
         check(m.invoke(init, self.manager) == self.manager)
         check(m.rq(self.manager + 24) == len(TRUTH) == 21)
         self.put(self.screen, self.hasher[0], self.s(POPUP.decode()) + words(123, 456), string_key=True)
@@ -129,7 +132,7 @@ class Popup(CampaignGuest):
         check(m.rd(0x19E830, 16) + m.rd(0x19D3D0, 4) == NAMES[1].encode())
         check(m.rq(0x9BAA78) == 0x8A7CE0 and m.rq(0x9BA720) == 0x8AA2C0)
         check(m.rq(0x9BB2F8) == 0x88DCC0)
-        for a in (0x406250, 0x4061A0, 0x406BB0, 0x407580, 0x407630, 0x405D20):
+        for a in (0x406250, 0x4061A0, 0x406BB0, 0x407580, 0x407630):
             self.hook(a, self.noop)
         self.observe(0x3B34CC, self.done)
         for a, fn in [
@@ -153,7 +156,7 @@ class Popup(CampaignGuest):
             self.hook(a, fn)
         return 0x4AD380
 
-    def install_player(self):
+    def install_player(self, path):
         m = self.vm
         self.entry = m.pick("::CommandBusHost>::on_populate_join_level_popup")
         hash_suffix = "::hash_one::<&gw2_rebuild::graphwar_"
@@ -209,8 +212,9 @@ class Popup(CampaignGuest):
         if self.old:
             self.hook(m.pick("::GString>::new"), lambda _: self.token("arg", ""))
             self.hook(m.pick("::GString as core::convert::From<&str>>::from"), self.new_gstring)
-            self.binding = m.pick("::BindingStorage>::storage::BINDING")
-            m.wr(self.binding + 0x12E8, b"\1")
+            layout = linux_player_layout(m, path)
+            self.binding = layout.binding
+            m.wr(self.binding + layout.live, b"\1")
             self.engine_stub(0x11E0, self.drop_string)
         else:
             self.hook(m.pick("::Button>::set_text::<&str>"), self.empty_text)
@@ -325,12 +329,14 @@ class Popup(CampaignGuest):
         return i
 
     def ref_texture(self, u):
+        self.refs.consume(u)
         i = self.texture(u, DI)
         self.active[i] += 1
         self.event("ref", i, self.vm.rq(self.textures + 16))
         return 1
 
     def unref_texture(self, u):
+        self.refs.consume(u)
         i = self.texture(u, DI)
         self.active[i] -= 1
         check(self.active[i] == 0)
@@ -404,6 +410,7 @@ class Popup(CampaignGuest):
                 self.events[-10:],
             )
             raise
+        self.refs.finish()
         check(not any(self.active.values()) and m.rq(self.textures + 16) == 0, self.active)
         check(not self.gstrings and not self.variants)
         return self.events
@@ -507,6 +514,8 @@ def verify(vm, trace=False, records=None):
         if trace:
             print("player unwrap locations", vm.locations)
     print("missing nodes", "unwrap_failed" if not vm.old else "continue", len(NAMES))
+    vm.refs.finish()
+    print("popup outer RefCounted checks", vm.refs.count)
     return answers
 
 

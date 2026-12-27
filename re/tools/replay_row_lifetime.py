@@ -4,10 +4,12 @@ import argparse
 import re
 from pathlib import Path
 
-from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from capstone import CS_AC_WRITE, CS_ARCH_X86, CS_MODE_64, Cs
+from capstone.x86_const import X86_OP_MEM, X86_REG_RSP
 from player_machine import CX, DI, DX, IP, R8, R9, SI, SP
 from replay_control_oracle import Screen, event, named, packed
 from replay_owner import Player, eq, words
+from setup_pair import WRITER
 from unicorn import x86_const as regs
 
 NAMES = (
@@ -215,6 +217,38 @@ def reg(name):
     return getattr(regs, "UC_X86_REG_" + name.upper())
 
 
+def receiver_save(proc, restore, root_reg):
+    """Match the entry spill of self to the reload after the replay call."""
+    i = next(i for i, ins in enumerate(proc) if ins.mnemonic != "push")
+    alloc, save = proc[i : i + 2]
+    sp, frame = alloc.op_str.split(", ")
+    eq((alloc.mnemonic, sp), ("sub", "rsp"))
+    slot, source = save.op_str.split(", ")
+    eq((save.mnemonic, source), ("mov", "rdi"))
+    dest = save.operands[0]
+    eq((dest.type, dest.size, dest.mem.base, dest.mem.index), (X86_OP_MEM, 8, X86_REG_RSP, 0))
+    offset = dest.mem.disp
+    if not 0 <= offset <= int(frame, 0) - 8 or offset % 8:
+        raise ValueError(("root spill outside aligned frame slots", slot))
+    load = proc[restore]
+    eq((load.mnemonic, load.op_str), ("mov", f"{root_reg}, {slot}"))
+
+    # Reject reuse of this slot, accounting for temporary stack arguments.
+    depth = 0
+    for ins in proc[i + 2 : restore]:
+        if ins.mnemonic == "push":
+            depth += 8
+        elif ins.op_str.startswith("rsp, "):
+            depth += {"sub": 1, "add": -1}[ins.mnemonic] * ins.operands[1].imm
+        for op in ins.operands:
+            if op.type == X86_OP_MEM and op.mem.base == X86_REG_RSP and op.access & CS_AC_WRITE:
+                start = op.mem.disp - depth
+                if op.mem.index or (start < offset + 8 and offset < start + op.size):
+                    raise ValueError(("root spill may be overwritten", hex(ins.address)))
+    eq(depth, 0)
+    return save.address, save.address + save.size
+
+
 class Browser(Player):
     """Read the optimized root's replay branch; execute both RefCell guards."""
 
@@ -226,7 +260,9 @@ class Browser(Player):
         }
         end = min(a for a, n in self.symbols if a > root)
         cs = Cs(CS_ARCH_X86, CS_MODE_64)
-        code = list(cs.disasm_lite(self.rd(root, end - root), root))
+        cs.detail = True
+        proc = list(cs.disasm(self.rd(root, end - root), root))
+        code = [(i.address, i.size, i.mnemonic, i.op_str) for i in proc]
         site = self.pick("::GraphwarReplayScreenControl>::process")
 
         def at(i):
@@ -243,7 +279,8 @@ class Browser(Player):
         ((self.start, root_reg),) = [
             (addr, m[1])
             for addr, _, op, arg in ins
-            if op == "mov" and (m := re.fullmatch(r"\w+, qword ptr \[(\w+) \+ 0x1e8\]", arg))
+            if op == "mov"
+            and (m := re.fullmatch(rf"\w+, qword ptr \[(\w+) \+ {self.replay_slot:#x}\]", arg))
         ]
         self.root_reg = reg(root_reg)
         (self.stop,) = [int(arg, 16) for addr, _, op, arg in ins if self.start < addr and op == "je"]
@@ -252,8 +289,12 @@ class Browser(Player):
             for addr, _, op, arg in ins
             if self.start < addr and op == "cmp" and (m := re.fullmatch(r"\w+, (r\w+)", arg))
         ]
-        if self.stop != code[index + 3][0]:
-            raise ValueError((hex(self.start), code[index : index + 5]))
+        eq([row[2] for row in code[index + 1 : index + 3]], ["dec", "inc"])
+        self.save = None
+        if self.stop == code[index + 4][0]:
+            self.save = receiver_save(proc, index + 3, root_reg)
+        else:
+            eq(self.stop, code[index + 3][0])
         self.watch(site, self.enter)
         self.update = self.pick("::GraphwarReplayScreenControl>::update")
 
@@ -264,11 +305,13 @@ class Browser(Player):
         self.read_entry = self.pick(f"::{owner}>::load_game")
         self.probe_case("valid", verbose=False)
         self.ctrl = self.rq(self.out) + 24
-        self.owner = self.alloc(0x210)
+        extra = 0x1500 if any(name == WRITER for _, name in self.symbols) else 0
+        self.replay_slot = extra + 0x1E8
+        self.owner = self.alloc(extra + 0x210)
         self.texture = self.alloc(0x320)
         self.wr(self.texture, words(1, 1, 0))
-        self.wr(self.owner + 0x1A0, words(self.texture))
-        self.wr(self.owner + 0x1E8, words(self.ctrl - 24))
+        self.wr(self.owner + extra + 0x1A0, words(self.texture))
+        self.wr(self.owner + self.replay_slot, words(self.ctrl - 24))
         self.wr(self.ctrl + 40, words(1, self.block(self.text(b"123"), 8), 0, 1))
         self.button = self.alloc(80)
         self.wr(self.button, bytes(56) + words(0, 8, 0))
@@ -291,8 +334,8 @@ class Browser(Player):
                 self.hook(pc, lambda _: 0)
         for name in ("GraphwarButton", "Label", "Button"):
             self.hook(choose("::GraphwarNodes>::get_node_by_name_rec::<", "::" + name + ">"), self.child)
-        for i, mode in enumerate(("axis", "function", "turn", "time"), 1):
-            self.hook("::get_" + mode + "_mode_texture", lambda u, i=i: self.texture_get(u, i))
+        self.fill_modes()
+        self.hook("::RefCounted>::init_ref", self.texture_ref)
         self.watch(
             choose(
                 "<hashbrown::map::HashMap<alloc::string::String, ",
@@ -323,7 +366,7 @@ class Browser(Player):
             ),
             (
                 "::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>",
-                lambda u: self.record("icon"),
+                self.set_icon,
             ),
             ("::Button>::get_text", lambda _: 9091),
             ("::GString>::is_empty", lambda _: int(not self.preset)),
@@ -463,10 +506,33 @@ class Browser(Player):
             raise ValueError(raw)
         return 9090
 
-    def texture_get(self, u, i):
-        eq(u.reg_read(SI), self.texture + 24)
+    def fill_modes(self):
+        # Execute the guest lookup even when get_*_mode_texture is inlined.
+        # Each synthetic 16-bucket map holds the row's single default key.
+        keys = (("Axis", 3), ("Function", 0), ("Turn", 0), ("Time", 1))
+        for i, (mode, key) in enumerate(keys):
+            entry = self.texture + 24 + i * 48
+            (pc,) = {
+                pc for pc, n in self.symbols if "::hash_one::<&" in n and n.endswith(f"::{mode}Mode>")
+            }
+            control = self.alloc(16 * 24 + 32, 16) + 16 * 24
+            self.wr(entry, words(control, 15, 13, 1, 0x1234, 0x5678))
+            h = self.invoke(pc, entry + 32, self.block(bytes([key]), 1))
+            slot = h & 15
+            tags = bytearray([255]) * 16
+            tags[slot] = h >> 57
+            self.wr(control, bytes(tags) * 2)
+            self.wr(control - 24 * (1 + slot), words(key, i + 1, 1))
+
+    def texture_ref(self, u):
+        eq(self.rd(u.reg_read(DI), 16), words(self.idx - 3, 1))
         self.record("tex")
-        return self.result(u, words(1, i, 1))
+        return 1
+
+    def set_icon(self, u):
+        eq(self.rd(u.reg_read(DI), 16), words(109, 110))
+        eq(self.rd(u.reg_read(SI), 16), words(self.idx - 3, 1))
+        return self.record("icon")
 
     def clear_icon(self, u):
         eq(self.rd(u.reg_read(DX), u.reg_read(CX)), b"set_button_icon")
@@ -478,6 +544,8 @@ class Browser(Player):
         target = self.rq(u.reg_read(DI))
         if target not in (1, 2, 3, 4, 105):
             raise ValueError(target)
+        if target != 105:
+            eq(target, self.idx - 3)
         return self.record("unref-scene" if target == 105 else "unref-tex")
 
     def free(self, u):
@@ -492,10 +560,18 @@ class Browser(Player):
     def pump(self):
         sp = self.STACK_BASE + self.STACK_SIZE - 0x2000
         self.uc.reg_write(SP, sp)
+        if self.save:
+            # Execute the guest's store with the frame already allocated.
+            self.uc.reg_write(DI, self.owner)
+            self.uc.emu_start(*self.save, count=1)
+            eq(self.uc.reg_read(IP), self.save[1])
         self.uc.reg_write(self.root_reg, self.owner)
         self.uc.reg_write(self.limit_reg, 2**63 - 1)
         self.uc.emu_start(self.start, self.stop, timeout=10000000)
         eq(self.uc.reg_read(IP), self.stop)
+        if self.save:
+            eq(self.uc.reg_read(SP), sp)
+            eq(self.uc.reg_read(self.root_reg), self.owner)
         eq(self.rq(self.texture + 16), 0)
         eq(self.rq(self.ctrl - 8), 0)
         eq(self.rq(self.ctrl + 104), 1)

@@ -11,8 +11,10 @@ from pathlib import Path
 import re
 import struct
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+from capstone import Cs, CS_AC_WRITE, CS_ARCH_X86, CS_MODE_64
+from capstone.x86 import X86_OP_MEM, X86_REG_RSP
 from unicorn import UC_HOOK_CODE, x86_const as reg
+from gdext_layout import cast_location as cast_location
 from player_machine import Machine, DI, SI, DX, CX, IP, SP, AX
 
 REF = Path(".reference/game/libgraphwarrust.so")
@@ -51,20 +53,6 @@ def eq(a, b):
         raise ValueError((a, b))
 
 
-def cast_location(player):
-    """Select the dependency site independently of table mode and game revision."""
-    if player is None:
-        return "/477501f/godot-core/src/obj/gd.rs", 449
-    image = player.read_bytes()
-    candidates = (
-        ("/477501f/godot-core/src/obj/gd.rs", 449),
-        ("/gdext/godot-core/src/obj/gd.rs", 449),
-        ("/godot-core-0.5.5/src/obj/gd.rs", 431),
-    )
-    (site,) = [loc for loc in candidates if loc[0].encode() in image]
-    return site
-
-
 def pack(*args):
     return struct.pack(f"<{len(args)}Q", *args)
 
@@ -77,6 +65,69 @@ def target(m, ins):
         mo = re.fullmatch(r"qword ptr \[rip \+ (0x\w+)\]", args)
         if mo:
             return m.rq(pc + size + int(mo[1], 0))
+
+
+def ready_root_spill(m, ready, reload_pc, dest):
+    """Trace a ready receiver reload to the unique save of the incoming root."""
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    # Read at most one full x86 instruction beyond the reload address.
+    raw = m.rd(ready, reload_pc - ready + 15)
+    code = [i for i in cs.disasm(raw, ready) if i.address <= reload_pc]
+    load = code[-1]
+    eq(load.address, reload_pc)
+    eq(load.mnemonic, "mov")
+    eq(load.operands[1].type, X86_OP_MEM)
+    slot = load.operands[1].mem.disp
+    eq((load.mnemonic, load.op_str), ("mov", f"{dest}, qword ptr [rsp + {slot:#x}]"))
+    eq((code[9].mnemonic, code[9].op_str), ("mov", "rbx, rdi"))
+    eq(code[8].mnemonic, "sub")
+    eq(code[8].op_str.startswith("rsp, "), True)
+    eq(0 < slot <= code[8].operands[1].imm - 8 and slot % 8 == 0, True)
+
+    def writes(ins):
+        return {ins.reg_name(reg) for reg in ins.regs_access()[1]}
+
+    for ins in code[:9]:
+        eq(ins.mnemonic != "call", True)
+        eq(writes(ins).isdisjoint({"rdi", "edi", "di", "dil"}), True)
+    stored = False
+    for ins in code[10:-1]:
+        if ins.mnemonic != "call":
+            eq(writes(ins).isdisjoint({"rsp", "esp", "sp", "spl"}), True)
+        if not stored:
+            eq(writes(ins).isdisjoint({"rbx", "ebx", "bx", "bl", "bh"}), True)
+            eq(ins.mnemonic.startswith("j"), False)
+        for op in ins.operands:
+            if op.type != X86_OP_MEM or op.mem.base != X86_REG_RSP:
+                continue
+            if not (op.access & CS_AC_WRITE) and ins.mnemonic != "lea":
+                continue
+            eq(op.mem.index, 0)
+            if op.mem.disp < slot + 8 and op.mem.disp + op.size > slot:
+                eq(stored, False)
+                eq((ins.mnemonic, ins.op_str), ("mov", f"qword ptr [rsp + {slot:#x}], rbx"))
+                stored = True
+    eq(stored, True)
+    return slot
+
+
+def base_return_slot(code, index, original):
+    """Recover the caller's on-stack BaseMut, including its two-word Node."""
+    op, args = code[index][2:]
+    arg = re.fullmatch(r"rdi, \[rsp \+ (0x[0-9a-f]+)\]", args)
+    if op != "lea" or not arg:
+        raise ValueError(("missing base_mut return slot", code[index]))
+    slot = int(arg[1], 16)
+    if original:
+        eq(slot, 0x100)
+    (frame,) = [
+        int(args[5:], 0)
+        for _, _, op, args in code[:16]
+        if op == "sub" and args.startswith("rsp, ")
+    ]
+    eq(slot % 8 == 0 and slot + 40 <= frame, True)
+    return slot
 
 
 def symbols(m):
@@ -100,6 +151,14 @@ def symbols(m):
         if switch_rec in called
         else {"switch": one(QUERY + "::<", "::GraphwarAdSwitch>")}
     )
+    load = {
+        pc for pc, n in m.symbols
+        if pc in called and "::GraphwarPlayerScreenControl>::load_items::<" in n
+        and n.endswith("::GodotPlayerScreenHost>")
+    }
+    if load:
+        (load_pc,) = load
+        lookup["items"] = load_pc
     return (
         ready,
         end,
@@ -114,7 +173,6 @@ def symbols(m):
             "campaign": m.pick("::GraphwarCampaignControl>::show_hide_campaign_levels"),
             "lobby": m.pick("::GraphwarLobbyControl>::new"),
             "player": m.pick("::GraphwarPlayerScreenControl>::new"),
-            "items": one("::GraphwarPlayerScreenControl>::load_items::<", "::GodotPlayerScreenHost>"),
             "replay": m.pick("::GraphwarReplayScreenControl>::new"),
             "drop_replay": m.pick("::GraphwarReplayScreenControl>>>::drop_slow"),
             "drop_receiver": used("::EventInfo>> as core::ops::drop::Drop>::drop"),
@@ -150,7 +208,13 @@ class Ready(Machine):
 
         base = seq.index("base", seq.index("base") + 1)
         self.start = code[base + 1][0]
-        eq(code[base - 2][2:], ("lea", "rdi, [rsp + 0x100]"))
+        self.guard_slot = base_return_slot(code, base - 2, self.orig)
+        self.grid = None
+        if "items" not in labels:
+            from grid_item_lookups import inline_items
+
+            self.grid = inline_items(self, code)
+            eq(code[idx("player")][0] < self.grid.entry < self.grid.after < code[idx("replay")][0], True)
         first = seq.index("rtti", base)
         next_clone = seq.index("rtti", first + 1)
         self.copy = code[next_clone][0]
@@ -207,14 +271,15 @@ class Ready(Machine):
         # Recover the two source registers and their independent spills.
         # They need not be adjacent when the window lookup is inlined.
         regs = []
-        for src in ("0x118", "0x120"):
+        for offset in (24, 32):
+            src = hex(self.guard_slot + offset)
             (r,) = [
                 a.split(", ")[0]
                 for _, _, op, a in code[base + 1 : first]
                 if op == "mov" and a.endswith(f", qword ptr [rsp + {src}]")
             ]
             if r == "rax":
-                r = "r14" if src == "0x118" else "rbx"
+                r = "r14" if offset == 24 else "rbx"
                 eq(sum(ins[2:] == ("mov", f"{r}, rax") for ins in code[base:first]), 1)
             regs.append(r)
         eq(tuple(regs) in (("r14", "rbx"), ("rbx", "r13")), True)
@@ -305,7 +370,7 @@ class Ready(Machine):
         self.wr(self.sroot, bytes(0x2000))
         self.wr(self.sp, bytes(0x1000))
         self.uc.reg_write(SP, self.sp)
-        self.wr(self.sp + 0x118, pack(*NODE))
+        self.wr(self.sp + self.guard_slot + 24, pack(*NODE))
         self.trace = []
         self.panic = None
         self.uc.emu_start(self.start, self.copy, count=100)
@@ -351,6 +416,10 @@ class Ready(Machine):
             eq(self.rq(self.prev["audio"]), count - int(not blocked))
         return self.trace
 
+    def items(self, controller, loader):
+        eq((controller, self.rq(controller - 8)), (self.player + 24, MAX))
+        eq((loader, self.rq(self.loader + 16)), (self.loader + 24, 1))
+
     def switch(self):
         self.trace.append("switch")
         if self.blocked:
@@ -363,6 +432,15 @@ class Ready(Machine):
             self.wr(self.sp + self.result, pack(1, 707, 1707, 2707))
             self.switch()
             u.reg_write(IP, self.resume)
+            return
+        if self.grid and pc == self.grid.entry:
+            # Treat the inlined body like the out-of-line call. Both borrow
+            # and release sequences still run in the guest.
+            eq(u.reg_read(SP), self.sp)
+            eq(u.reg_read(self.grid.loader), self.loader)
+            self.items(u.reg_read(self.grid.ctrl) + 24, self.rq(self.sp + self.grid.host))
+            self.trace.append("items")
+            u.reg_write(IP, self.grid.resume(u))
             return
         if pc not in self.calls:
             return
@@ -382,7 +460,7 @@ class Ready(Machine):
             eq((c, self.rd(b, 5)), (5, b"clone"))
             eq(pair(a), pack(*NODE))
             if pc < self.enter:
-                eq(a, self.sp + 0x118)
+                eq(a, self.sp + self.guard_slot + 24)
                 op = "initial"
             else:
                 eq(a, self.sp + self.local)
@@ -393,7 +471,8 @@ class Ready(Machine):
                     eq(self.rq(self.backend + 16), 0)
                     op = "clone"
         elif op == "guard":
-            eq(a, self.sp + 0x100)
+            eq(a, self.sp + self.guard_slot)
+            eq(pair(a + 24), pack(*NODE))
         elif op == "play":
             root_pair(a, b)
             eq((c, d), (self.backend, self.loader))
@@ -417,9 +496,7 @@ class Ready(Machine):
             self.player = self.rc()
             result(self.player)
         elif op == "items":
-            eq((a, self.rq(a - 8)), (self.player + 24, MAX))
-            eq(b if self.orig else self.rq(b), self.loader + 24)
-            eq(self.rq(self.loader + 16), 1)
+            self.items(a, b if self.orig else self.rq(b))
         elif op == "replay":
             root_pair(b, c)
             eq((self.rq(self.player + 16), self.rq(self.loader + 16)), (0, 0))

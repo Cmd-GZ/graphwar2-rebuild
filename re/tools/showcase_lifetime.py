@@ -13,11 +13,15 @@ from pathlib import Path
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_R14 as R14
 from player_machine import SP, AX, IP
+from gdext_layout import linux_player_layout
 from linux_oracle import _require as check
 from player_machine import Machine, DI, SI, DX, CX, R8, R9, XMM0
 from player_showcase_oracle import DEFAULTS, READY, PROCESS, DRAW, Preview, Profile
 from setup_pair import WRITER
 from setup_rows_oracle import Rows
+
+
+GET_TREE = 10006
 
 
 def pack(*values):
@@ -42,6 +46,8 @@ class Recording:
         self.increment = 0
         self.detached = False
         self.final_unref = None
+        self.pending = []
+        self.cache_hit = False
 
     def record(self, *args):
         self.trace_row.append(args)
@@ -127,11 +133,29 @@ class Recording:
         )
         self.record("save", self.read_string(self.rc_inner + 24), self.counter())
 
-    def clone_texture(self, u):
-        check(self.rq(self.loader + 16) == 1 and self.rq(self.rc_inner + 16) == 0, "clone borrow")
-        handle = self.rq(u.reg_read(DI))
-        self.record("clone", self.tnames[handle])
+    def check_clone(self, u):
+        check(self.rd(u.reg_read(SI), u.reg_read(DX)) == b"clone", "Texture2D clone context")
+        check(not self.pending, "duplicate clone")
+        self.pending.append(("clone", self.rq(u.reg_read(DI)), self.rq(u.reg_read(DI) + 8)))
+
+    def check_ref(self, u):
+        self.pending.append(("upcast", u.reg_read(DI), u.reg_read(SI)))
+
+    def texture(self, u, clone):
+        p = u.reg_read(DI)
+        handle = self.rq(p)
+        check(self.rq(p + 8) == 2 and handle in self.tnames, "unexpected texture handle")
+        want = [("clone", handle, 2)] if clone else []
+        if self.has_upcast:
+            want.append(("upcast", handle, 2))
+        check(self.pending == want, ("texture checks", self.pending, want))
+        self.pending.clear()
         return handle
+
+    def clone(self, u):
+        check(self.rq(self.loader + 16) == 1 and self.rq(self.rc_inner + 16) == 0, "clone borrow")
+        self.record("clone", self.tnames[self.texture(u, True)])
+        return 1
 
     def size(self, u):
         check(self.rq(self.loader + 16) == self.rq(self.rc_inner + 16) == 0, "size borrow")
@@ -147,14 +171,34 @@ class Recording:
         self.record("paint", self.tnames[texture])
 
     def unref(self, u):
-        obj = self.rq(u.reg_read(DI))
+        obj = self.texture(u, False)
         self.record("unref", self.tnames[obj])
         return int(self.final_unref is not None and self.tnames[obj] == self.final_unref)
 
     def destroy(self, u):
         self.record("destroy", self.tnames[u.reg_read(DI)])
 
+    def tree_cache(self, u):
+        check(u.reg_read(SI) == self.scene + 0x50, "wrong Scene cache")
+        check(self.rq(self.scene + 8) == 2**64 - 1 and not self.cache_hit, "Scene borrow")
+        key = u.reg_read(DX)
+        tag = self.rd(self.rq(key), self.rq(key + 8))
+        name = self.rd(self.rq(key + 16), self.rq(key + 24))
+        check((tag, name, self.rq(key + 32)) == (b"Node", b"get_tree", 0xB05C0483), "tree cache key")
+        self.cache_hit = True
+        value = self.alloc(8)
+        self.wr(value, pack(GET_TREE))
+        self.wr(u.reg_read(DI), pack(0, value + 8))
+        return u.reg_read(DI)
+
     def null_tree(self, u):
+        closure = u.reg_read(CX)
+        check(self.rq(self.rq(closure)) == GET_TREE, "get_tree method")
+        check(self.rq(self.rq(closure + 8)) == 0x2222, "get_tree receiver")
+        check(self.cache_hit == self.lazy, "get_tree lookup count")
+        if self.lazy:
+            check(self.rq(self.scene + 8) == 0, "Scene borrow held")
+        self.cache_hit = False
         ctx = u.reg_read(SI)
         check(self.rd(self.rq(ctx + 8), self.rq(ctx + 16)) == b"Node", "class")
         check(self.rd(self.rq(ctx + 24), self.rq(ctx + 32)) == b"raw_get_tree", "method")
@@ -177,6 +221,7 @@ class Recording:
     def run_case(self, entry, *args):
         self.trace_row = []
         self.enter(entry, *args)
+        check(not self.pending, "orphaned texture check")
         for ptr in [self.loader, self.rc_inner]:
             check(self.rd(ptr, 24) == pack(2, 1, 0), ("references", hex(ptr)))
         return self.trace_row
@@ -195,6 +240,13 @@ class Original(Recording, Preview):
         self.hook_funcs[0x3A0FB0] = self.signal
         self.hook_funcs[self.rq(0x9BC168)] = self.shown
         self.hook_funcs[self.rq(0x9BAA60)] = self.queued
+        # Keep the real optional Texture2D clone, including both RTTI calls.
+        self.hook_funcs.pop(0x41CE80)
+        self.has_upcast = True
+        self.hook(0x407580, self.check_clone)
+        self.hook(0x405D20, self.check_ref)
+        check((self.rq(0x9BB2F8), self.rq(0x9BA8B8)) == (0x88DCC0, 0x88D750))
+        self.hook(0x88DCC0, self.clone)
         self.hook_funcs[self.rq(0x9BA8B8)] = self.unref
         check(
             self.rq(0x9BC298) == 0x8BC7A0 and self.rq(0x9BF3B0) == 0x8BC820, "GString conversion targets"
@@ -242,13 +294,9 @@ class Original(Recording, Preview):
         self.hook_funcs.pop(0x3AB590)
         self.hook(0x4068F0, lambda u: 0)
 
-        # Hit the method cache and return None at the typed Godot boundary.
-        def tree_cache(u):
-            key = u.reg_read(DX)
-            check(self.rd(self.rq(key + 16), self.rq(key + 24)) == b"get_tree", "cache name")
-            self.wr(u.reg_read(DI), pack(0, self.fake_showcase + 8))
-
-        self.hook(0x8C68E0, tree_cache)
+        self.lazy = True
+        self.scene = self.rq(0x9BA6B0) + 0x1368
+        self.hook(0x8C68E0, self.tree_cache)
         self.hook(0x889F50, lambda u: 0)
         self.hook(0x887110, self.null_tree)
         self.hook_funcs[self.rq(0x9BA698)] = self.tree_error
@@ -256,10 +304,6 @@ class Original(Recording, Preview):
 
     def set_value(self, u):
         return plain(self, u, SI, DX)
-
-    def clone(self, u):
-        u.reg_write(DX, 2)
-        return self.clone_texture(u)
 
     def enter(self, entry, *args):
         if entry == "edit":
@@ -320,8 +364,14 @@ class Rebuilt(Recording, Machine):
         # Only the legacy path calls this method. Some players omit it entirely.
         if any(name.endswith("::Node>::is_inside_tree") for _, name in self.symbols):
             install("::Node>::is_inside_tree", self.inside)
-        for cls in ["Control", "LineEdit", "Texture2D", "Node"]:
+        for cls in ["Control", "LineEdit", "Node"]:
             install("::" + cls + ">>::check_rtti", returns)
+        install("::Texture2D>>::check_rtti", self.check_clone)
+        # The 477501f bindings check RefCounted on both clone and drop.
+        refs = {pc for pc, n in self.symbols if n.endswith("::RefCounted>>::check_rtti")}
+        self.has_upcast = bool(refs)
+        for pc in refs:
+            hook(pc, self.check_ref)
         node = "::owned_cast::<" + godot + "node::re_export::Node>"
         install("::Control>>" + node, self.node_cast)
         for name, addr in self.ids.items():
@@ -387,8 +437,9 @@ class Rebuilt(Recording, Machine):
             self.wr(u.reg_read(DI), pack(0xEEEE, 0))
 
         install("::AsArg<godot_core::builtin::strings::string_name::StringName>>::into_arg", argument)
-        self.storage = storage
-        self.wr(storage + 0x12E8, b"\x01")
+        self.layout = linux_player_layout(self, path, storage)
+        self.wr(storage + self.layout.live, b"\x01")
+        self.hook = hook
         for offset, f in [
             (0x280, self.utf8),
             (0x11E0, self.released),
@@ -407,7 +458,22 @@ class Rebuilt(Recording, Machine):
             "::GraphwarNodes>::get_node_by_name::<gw2_rebuild::graphwar_root_node::GraphwarRootNode>"
         )
         self.hooks.pop(entry)
-        self.wr(self.storage + 0x12A0, pack(self.alloc(0x14000)))
+        self.scene = self.layout.table("scene")
+        self.lazy = self.layout.mode == "lazy"
+        if self.lazy:
+            self.wr(self.scene, pack(1, 0))
+            sites = {
+                pc
+                for pc, name in self.symbols
+                if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")
+            }
+            check(sites, "missing lazy class method cache")
+            for pc in sites:
+                self.hook(pc, self.tree_cache)
+        else:
+            table = self.alloc(0x14000)
+            self.wr(self.layout.eager_ptr_slot("scene"), pack(table))
+            self.wr(table + 0x12630, pack(GET_TREE))
         self.install(
             "godot_core::meta::signature::finish_ptrcall::<core::option::Option<godot_core::obj::gd::Gd<godot_core::gen::classes::scene_tree::re_export::SceneTree>>>",
             self.null_tree,
@@ -471,10 +537,6 @@ class Rebuilt(Recording, Machine):
     def set_value(self, u):
         check(self.rq(u.reg_read(SI)) == 0xEE, "bad text input")
         return self.buffer
-
-    def clone(self, u):
-        self.clone_texture(u)
-        return 1
 
     def enter(self, entry, *args):
         if entry == "edit":

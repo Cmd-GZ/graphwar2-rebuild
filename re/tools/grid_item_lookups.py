@@ -8,7 +8,8 @@ resource files or fixture writes.
 
 .reference/venv/bin/python re/tools/grid_item_lookups.py --check [--previous OLD] [--player NEW]
 Use --player-host shared to require the borrowed loader and retained scenes.
-Use --player-abi unit to also require a load_items call without a report output.
+Use --player-abi unit to require a standalone call without a report output.
+Use --player-abi inline for ready with no standalone call or observable return ABI.
 """
 
 import argparse
@@ -17,6 +18,7 @@ import json
 import re
 import struct
 from pathlib import Path
+from typing import NamedTuple
 
 from unicorn import x86_const
 
@@ -147,31 +149,124 @@ def reference(missing, items, fixture):
     return attempted, capture.result[:2]
 
 
+class InlineItems(NamedTuple):
+    start: int
+    entry: int
+    after: int
+    ctrl: int
+    loader: int
+    host: int
+    drop_loader: int
+    drop_ctrl: int
+    spill: int | None
+
+    def resume(self, u):
+        # Only ready_copies skips the grid itself. Run both real release instructions.
+        ctrl, loader = u.reg_read(self.ctrl), u.reg_read(self.loader)
+        u.reg_write(self.drop_loader, loader)
+        if self.spill is None:
+            u.reg_write(self.drop_ctrl, ctrl)
+        else:
+            address = u.reg_read(SP) + self.spill
+            eq(bytes(u.mem_read(address, 8)), words(ctrl))
+        return self.after
+
+
+def reg(name):
+    return getattr(x86_const, "UC_X86_REG_" + name.upper())
+
+
+def inline_items(m, ops):
+    """Find both borrows and their releases around the three inlined VBox queries."""
+    def sites(part, suffix):
+        (target,) = {pc for pc, name in m.symbols if part in name and name.endswith(suffix)}
+        return [j for _, j in calls(m, ops[0][0], target)]
+
+    owner = "::GraphwarPlayerScreenControl>::"
+    (ctor,) = sites(owner, "::new")
+    skin, face, hat = sites("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>")
+    (update,) = sites(owner + "update_buttons_background::<", "::GodotPlayerScreenHost>")
+    (replay,) = sites("::GraphwarReplayScreenControl>::", "::new")
+    eq(ctor < skin < face < hat < update < replay, True)
+
+    def matches(first, end, op, pattern):
+        return [(i, match[1]) for i in range(first, end) if ops[i][2] == op
+                and (match := re.fullmatch(pattern, ops[i][3]))]
+
+    (cmp_at, ctrl), = matches(ctor, skin, "cmp", r"qword ptr \[(r\w+) \+ 0x10\], 0")
+    (node, _), = matches(cmp_at, skin, "mov", rf"(r\w+), qword ptr \[{ctrl} \+ 0x28\]")
+    (base, loader), = matches(cmp_at, node, "lea", r"rax, \[(r\w+) \+ 0x18\]")
+    stores = matches(base, node, "mov", r"qword ptr \[rsp \+ (0x\w+)\], rax")
+    eq(len(stores) in (1, 2), True)
+    host = int(stores[-1][1], 16)
+    eq(stores[-1][0], node - 1)
+    eq(ops[base - 1][2:], ("mov", f"qword ptr [{loader} + 0x10], rax"))
+    eq(ops[base - 2][2:], ("inc", "rax"))
+    eq(sum(row[2:] == ("lea", f"rsi, [rsp + {host:#x}]") for row in ops[hat:update]), 1)
+
+    (dec, a), = matches(update, replay, "dec", r"qword ptr \[(r\w+) \+ 0x10\]")
+    (inc, b), = matches(dec, replay, "inc", r"qword ptr \[(r\w+) \+ 0x10\]")
+    spill = None
+    if inc == dec + 2:
+        (_, slot), = matches(dec + 1, inc, "mov", rf"{b}, qword ptr \[rsp \+ (0x\w+)\]")
+        eq(ops[cmp_at - 2][2:], ("mov", f"{ctrl}, qword ptr [rsp + {slot}]"))
+        spill = int(slot, 16)
+    else:
+        eq((inc, a == b), (dec + 1, False))
+    return InlineItems(ops[cmp_at][0], ops[node][0], ops[dec][0], reg(ctrl), reg(loader),
+                       host, reg(a), reg(b), spill)
+
+
 class Loader(Player):
     def __init__(self, path, expected_abi=None, expected_host=None):
         super().__init__(path)
-        self.load = self.find("::GraphwarPlayerScreenControl>::load_items::<", "::GodotPlayerScreenHost>")
+        self.load = self.method("load_items")
         self.capture = Capture(self)
         self.expected_abi, self.expected_host = expected_abi, expected_host
         self.ctrl, self.loader = self.alloc(512) + 24, self.alloc(512)
         self.locate_ready()
-        self.watch(self.load, self.enter_load)
+        self.watch(self.inline.entry if self.inline else self.load, self.enter_load)
         # The typed helper consumes VBoxContainer and Control by value.
         # Its caller queries the three containers without a host vbox wrapper.
         helpers = {pc for pc, name in self.symbols
                    if "::GraphwarPlayerScreenControl>::insert_button_in_vbox::<" in name}
-        self.typed = bool(helpers)
-        for name in ("instantiate", "configure"):
-            self.hook(f"::PlayerScreenHost>::{name}", getattr(self, name))
+        # Some typed builds inline insert_button_in_vbox into the host
+        # method. Its caller still passes two Gd values, one register later.
+        direct = len(list(calls(self, self.load, self.wrappers["VBoxContainer"])))
+        eq(direct in (0, 3), True)
+        self.host_insert = bool(direct and not helpers)
+        self.typed = bool(helpers or self.host_insert)
+        self.hook("::PlayerScreenHost>::configure", self.configure)
+        if any(n.endswith("::PlayerScreenHost>::instantiate") for _, n in self.symbols):
+            self.hook("::PlayerScreenHost>::instantiate", self.instantiate)
+        else:
+            scene = "::load::<godot_core::gen::classes::packed_scene::re_export::PackedScene, &str>"
+            control = "::instantiate_as::<godot_core::gen::classes::control::re_export::Control>"
+            self.hook(self.called(scene, 2), self.load_scene)
+            self.hook(self.called("::PackedScene>>::check_rtti", 2), self.scene_check)
+            self.hook(self.called(control, 2), self.scene_entry)
+        self.cast_in_host = False
+        self.casting = None
         if self.typed:
-            (self.insert_pc,) = helpers
+            if self.host_insert:
+                self.insert_pc = self.called("::PlayerScreenHost>::insert", 3)
+            else:
+                (self.insert_pc,) = helpers
             self.hook(self.wrappers["VBoxContainer"], self.vbox)
             for pc, name in self.symbols:
                 if name.endswith("::VBoxContainer>>::check_rtti"):
                     self.hook(pc, self.clone_box)
                 if name.endswith("::Control>>::check_rtti"):
                     self.hook(pc, self.clone_entry)
-            self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Control>"), self.cast_button)
+            if any("::GraphwarButton>>::owned_cast::<" in n and n.endswith("::Control>") for _, n in self.symbols):
+                self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Control>"), self.cast_button)
+            else:
+                # button_entry can inline owned_cast. Leave the conversion
+                # and its register return live, supplying only engine checks.
+                self.called("::PlayerScreenHost>::button_entry", 1)
+                self.cast_in_host = True
+                self.hook("::Control as godot_core::obj::traits::GodotClass>::class_id", lambda u: 17)
+                self.hook("::GraphwarButton>>::is_dynamic_class", self.dynamic_control)
             self.hook(self.find("::Control>>::owned_cast::<", "::Node>"), self.cast_entry)
         else:
             self.insert_pc = self.pick("::PlayerScreenHost>::insert")
@@ -179,49 +274,190 @@ class Loader(Player):
             self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Node>"), self.cast_button)
         self.hook(self.insert_pc, self.insert)
         self.hook("::RefCounted>::unreference", self.unref)
-        self.hook("::GraphwarButton>>::default_instance", self.button)
+        self.button_host = not any(n.endswith("::GraphwarButton>>::default_instance") for _, n in self.symbols)
+        self.new_button = self.pick("::PlayerScreenHost>::new_button" if self.button_host
+                                    else "::GraphwarButton>>::default_instance")
+        self.hook(self.new_button, self.button)
         self.hook("::GraphwarButton>>::check_rtti", self.use_button)
         self.hook(self.find("::GraphwarNodes>::get_node_by_name_rec::<", "::GraphwarButton>"), self.child)
-        for i, part in enumerate(("skin", "face", "hat")):
-            self.hook(f"::GraphwarTextureLoader>::get_{part}_texture",
-                      lambda u, group=i: self.texture(u, group))
+        checks = {p for p, n in self.symbols if n.endswith("::RefCounted>>::check_rtti")}
+        self.has_ref_check, self.ref_checked = bool(checks), False
+        for pc in checks:
+            self.hook(pc, self.drop_check)
+        self.groups = None
+        if any(n.endswith("::GraphwarTextureLoader>::get_skin_texture") for _, n in self.symbols):
+            for i, part in enumerate(("skin", "face", "hat")):
+                self.hook(f"::GraphwarTextureLoader>::get_{part}_texture",
+                          lambda u, group=i: self.texture(u, group))
+        else:
+            self.inline_maps()
+
+    def called(self, suffix, expected):
+        """Find the actual load_items target even when a generic has several bodies."""
+        hits = {
+            p: len(list(calls(self, self.load, p))) for p, n in self.symbols if n.endswith(suffix)
+        }
+        (target,) = [p for p, count in hits.items() if count]
+        eq(hits[target], expected)
+        return target
+
+    def inline_maps(self):
+        (self.groups,) = [r["items"] for r in map(json.loads, OUT.read_text().splitlines()) if "items" in r]
+        eq(list(map(len, self.groups)), [15, 15, 27])
+        self.hook(self.called("::BuildHasher>::hash_one::<&str>", 3), self.lookup_hash)
+        self.hook(self.called("::Texture2D> as core::clone::Clone>::clone", 3), self.icon_clone)
+
+    def seed_maps(self):
+        # These builds read three independent String -> Texture2D maps.
+        # Recreate only the present keys before the guest starts its scan.
+        self.fields, self.buckets = [], []
+        n = 0
+        for i, names in enumerate(self.groups):
+            end = self.alloc(32 * 40 + 48) + 32 * 40
+            field = self.loader + 24 + 0x150 + 0x30 * i
+            self.fields.append(field)
+            self.buckets.append({})
+            count = len(names) - int(self.missing in names)
+            self.wr(field, words(end, 31, 28 - count, count, 1, 2))
+            tags = bytearray(b"\xff" * 32)
+            for k, name in enumerate(names):
+                n += 1
+                at = end - 40 * (k + 1)
+                icon = (200 + n, 1200 + n)
+                self.buckets[i][name] = (k, at + 24, icon)
+                if name == self.missing:
+                    continue
+                tags[k] = 0
+                key = name.encode()
+                ptr = self.alloc(len(key))
+                self.wr(ptr, key)
+                self.wr(at, words(len(key), ptr, len(key), *icon))
+            self.wr(end, bytes(tags + tags[:16]))
+
+    def lookup_hash(self, u):
+        self.idle()
+        self.borrows(lookup=True)
+        eq(self.direct, True)
+        eq(u.reg_read(DI), self.fields[self.group] + 32)
+        eq(len(self.lookups), len(self.inserted))
+        self.key = self.rd(u.reg_read(SI), u.reg_read(DX)).decode()
+        self.lookups.append((self.group, self.key))
+        k, self.bucket, self.icon = self.buckets[self.group][self.key]
+        # Keep the same hash on missing-key runs. The guest executes
+        # the scan, exact key comparison and Option failure branch.
+        return k
+
+    def icon_clone(self, u):
+        self.idle()
+        eq(self.key == self.missing, False)
+        eq(u.reg_read(DI), self.bucket)
+        eq(self.rd(self.bucket, 16), words(*self.icon))
+        u.reg_write(DX, self.icon[1])
+        return self.icon[0]
+
+    def load_scene(self, u):
+        self.idle()
+        eq((self.direct, self.shared), (True, True))
+        eq(self.rd(u.reg_read(DI), u.reg_read(SI)), SCENE)
+        self.scenes += 1
+        self.scene = (300 + self.scenes, 1300 + self.scenes)
+        self.scene_phase = "load"
+        u.reg_write(DX, self.scene[1])
+        return self.scene[0]
+
+    def scene_check(self, u):
+        eq(self.scene_phase, "load")
+        eq(self.rd(u.reg_read(DI), 16), words(*self.scene))
+        eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"upcast_ref")
+        self.scene_phase = "check"
+
+    def scene_entry(self, u):
+        self.idle()
+        eq(self.scene_phase, "check")
+        eq(self.rd(u.reg_read(DI), 16), words(*self.scene))
+        self.scene_phase = "entry"
+        self.entry = (100 + self.scenes, 1100 + self.scenes)
+        u.reg_write(DX, self.entry[1])
+        return self.entry[0]
+
+    def drop_check(self, u):
+        eq(self.ref_checked, False)
+        eq((u.reg_read(DI), u.reg_read(SI)), self.releases[0])
+        self.ref_checked = True
 
     def locate_ready(self):
         # Enter ready immediately after storing the new controller. Resolve
         # both live registers and the loader field from this build's caller.
         ready = self.find("::GraphwarRootNode as ", "::INode>::ready")
-        ((ops, j),) = calls(self, ready, self.load)
-        self.after = ops[j][0] + ops[j][1]
+        self.inline = self.root_spill = None
+        self.stack_end = self.stack
+        if ready == self.load:
+            ops, j = next(calls(self, ready, self.wrappers["VBoxContainer"]))
+            self.inline = inline_items(self, ops)
+            self.after = self.inline.after
+            frame = next(arg for _, _, op, arg in ops if op == "sub" and arg.startswith("rsp, "))
+            self.stack_end += int(frame.split(", ")[1], 16)
+            eq(self.stack < self.stack_end <= self.stack + 0x1000, True)
+        else:
+            ((ops, j),) = calls(self, ready, self.load)
+            self.after = ops[j][0] + ops[j][1]
         self.start, ctrl = next(
             (pc, match[1]) for pc, _, op, arg in reversed(ops[:j])
             if op == "cmp" and (match := re.fullmatch(r"qword ptr \[(r\w+) \+ 0x10\], 0", arg))
         )
-        root, offset = next(
-            match.groups() for pc, _, op, arg in ops[:j]
+        index, root, offset = next(
+            (i, *match.groups()) for i, (pc, _, op, arg) in enumerate(ops[:j])
             if pc > self.start and op == "mov"
             and (match := re.fullmatch(r"r\w+, qword ptr \[(r\w+) \+ (0x[0-9a-f]+)\]", arg))
             and match[1] not in (ctrl, "rsp")
         )
-        self.ctrl_reg = getattr(x86_const, "UC_X86_REG_" + ctrl.upper())
-        self.root_reg = getattr(x86_const, "UC_X86_REG_" + root.upper())
+        self.ctrl_reg = reg(ctrl)
+        self.root_reg = reg(root)
+        if self.inline:
+            eq((self.start, self.ctrl_reg), (self.inline.start, self.inline.ctrl))
+            if self.inline.spill is not None:
+                eq(ops[index - 1][2], "mov")
+                (slot,) = re.fullmatch(rf"{root}, qword ptr \[rsp \+ (0x\w+)\]", ops[index - 1][3]).groups()
+                self.root_spill = int(slot, 16)
         offset = int(offset, 16)
         self.root = self.alloc(offset + 8)
         self.wq(self.root + offset, self.loader)
 
+    def execute(self):
+        self.wr(self.stack, b"\xaa" * 0x1000)
+        self.uc.reg_write(SP, self.stack)
+        self.uc.reg_write(self.ctrl_reg, self.ctrl - 24)
+        if self.root_spill is None:
+            self.uc.reg_write(self.root_reg, self.root)
+        else:
+            self.wq(self.stack + self.inline.spill, self.ctrl - 24)
+            self.wq(self.stack + self.root_spill, self.root)
+        self.uc.emu_start(self.start, self.after, timeout=30_000_000)
+
     def enter_load(self, u, *_):
         # A report return and a shared loader coexist in transitional builds.
         # Inspect the call arguments and live Rc headers independently.
-        eq(self.rq(u.reg_read(SP)), self.after)
-        di, si, dx = (u.reg_read(r) for r in (DI, SI, DX))
-        self.unit = di == self.ctrl
-        if not self.unit:
-            eq(si, self.ctrl)
-            eq(self.stack <= di < self.stack + 0x1000, True)
-        self.host_ptr = si if self.unit else dx
+        if self.groups is not None:
+            self.seed_maps()
+        if self.inline:
+            eq(u.reg_read(SP), self.stack)
+            eq(u.reg_read(self.inline.ctrl), self.ctrl - 24)
+            eq(u.reg_read(self.inline.loader), self.loader)
+            self.host_ptr = self.stack + self.inline.host
+            eq(self.rq(self.host_ptr), self.loader + 24)
+            abi = "inline"
+        else:
+            eq(self.rq(u.reg_read(SP)), self.after)
+            di, si, dx = (u.reg_read(r) for r in (DI, SI, DX))
+            abi = "unit" if di == self.ctrl else "report"
+            if abi == "report":
+                eq(si, self.ctrl)
+                eq(self.stack <= di < self.stack + 0x1000, True)
+            self.host_ptr = si if abi == "unit" else dx
         eq(self.stack <= self.host_ptr < self.stack + 0x1000, True)
         # A loader-only host has no Node or FileAccess. Rust can leave the
         # unused receiver registers undefined in methods with no host reads.
-        self.direct = self.unit and self.rq(self.host_ptr) == self.loader + 24
+        self.direct = abi != "report" and self.rq(self.host_ptr) == self.loader + 24
         if self.direct:
             loader = self.rq(self.host_ptr)
         else:
@@ -229,21 +465,21 @@ class Loader(Player):
             loader = self.rq(self.host_ptr + 40)
         eq(loader in (self.loader, self.loader + 24), True)
         self.shared = loader == self.loader + 24
-        abi = "unit" if self.unit else "report"
         host = "shared" if self.shared else "owned"
         if self.expected_abi:
             eq(abi, self.expected_abi)
         if self.expected_host:
             eq(host, self.expected_host)
-        if self.unit:
+        if abi != "report":
             eq(host, "shared")
         if self.missing == next(iter(CASES)):
-            print("ready", hex(self.start), "load_items", hex(self.load), abi, host)
+            entry = self.inline.entry if self.inline else self.load
+            print("ready", hex(self.start), "load_items", hex(entry), abi, host)
         self.idle()
 
     def output(self, u, data):
         out = u.reg_read(DI)
-        eq(u.reg_read(SP) < out <= self.stack - len(data), True)
+        eq(u.reg_read(SP) < out <= self.stack_end - len(data), True)
         self.wr(out, data)
         return out
 
@@ -288,6 +524,11 @@ class Loader(Player):
     def use_button(self, u):
         if self.typed:
             op = self.rd(u.reg_read(SI), u.reg_read(DX))
+            if self.cast_in_host and op == b"cast":
+                eq((self.group, self.casting), (0, None))
+                eq(self.rd(u.reg_read(DI), 24), self.button_handle)
+                self.casting = self.button_handle
+                return
             eq(op in (b"upcast_ref", b"bind_mut"), True)
             button = self.foreground if self.group else self.entry
             eq(self.rd(u.reg_read(DI), 16), words(*button))
@@ -307,9 +548,22 @@ class Loader(Player):
     def button(self, u):
         self.idle()
         eq(self.group, 0)
+        if self.button_host:
+            # new_button needs only the output slot. Its unused receiver
+            # may be omitted entirely by the optimizer.
+            eq(u.reg_read(DX), self.new_button)
+            eq(self.rd(self.rq(u.reg_read(SP)) - 2, 2), b"\xff\xd2")
         self.raw += 1
         self.entry = (30 + self.raw, 1030 + self.raw)
-        return self.output(u, words(*self.entry, self.button_storage()))
+        self.button_handle = words(*self.entry, self.button_storage())
+        return self.output(u, self.button_handle)
+
+    def dynamic_control(self, u):
+        self.idle()
+        eq((self.rd(u.reg_read(DI), 24), u.reg_read(SI)), (self.casting, 17))
+        self.casting = None
+        self.typed_events.append("control")
+        return 1
 
     def cast_button(self, u):
         self.idle()
@@ -375,8 +629,12 @@ class Loader(Player):
         self.idle()
         if not self.direct:
             eq(u.reg_read(DI), self.host_ptr)
+        entry = DX, CX
         if self.typed:
-            eq(words(u.reg_read(DI), u.reg_read(SI)), self.box)
+            box = (SI, DX) if self.host_insert else (DI, SI)
+            if self.host_insert:
+                entry = CX, R8
+            eq(words(*(u.reg_read(reg) for reg in box)), self.box)
             plan = ["clone", "node"] if self.group else []
             plan += self.setter_events() + ["box"]
             if not self.group:
@@ -385,7 +643,7 @@ class Loader(Player):
             self.typed_events.clear()
         else:
             eq(self.rd(u.reg_read(SI), 16), self.box)
-        eq((u.reg_read(DX), u.reg_read(CX)), self.entry)
+        eq(tuple(u.reg_read(reg) for reg in entry), self.entry)
         eq(len(self.configured), len(self.inserted) + 1)
         self.inserted.append((self.group, self.key))
         if self.shared:
@@ -399,6 +657,8 @@ class Loader(Player):
         return ["configure", "bind"]
 
     def unref(self, u):
+        eq(self.ref_checked, self.has_ref_check)
+        self.ref_checked = False
         self.borrows()
         eq(bool(self.releases), True)
         eq(self.rd(u.reg_read(DI), 16), words(*self.releases.pop(0)))
@@ -415,12 +675,8 @@ class Loader(Player):
         # no active borrows and an empty Weak in the screen controller.
         self.wr(self.ctrl - 24, words(1, 1, 0, 0, 2**64 - 1, 6, 1006))
         self.wr(self.loader, words(1, 1, 0))
-        self.wr(self.stack, b"\xaa" * 0x1000)
-        self.uc.reg_write(SP, self.stack)
-        self.uc.reg_write(self.ctrl_reg, self.ctrl - 24)
-        self.uc.reg_write(self.root_reg, self.root)
         try:
-            self.uc.emu_start(self.start, self.after, timeout=30_000_000)
+            self.execute()
         except Done:
             pass
         else:
@@ -441,7 +697,7 @@ def main():
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--previous", type=Path, help="unstripped optimized Linux player with named expect errors")
     ap.add_argument("--player", type=Path, help="unstripped optimized Linux player matching the original")
-    ap.add_argument("--player-abi", choices=("report", "unit"), help="require this detected --player ABI")
+    ap.add_argument("--player-abi", choices=("report", "unit", "inline"), help="require this load_items form")
     ap.add_argument("--player-host", choices=("owned", "shared"), help="require this detected loader ABI")
     args = ap.parse_args()
     if (args.player_abi or args.player_host) and not args.player:

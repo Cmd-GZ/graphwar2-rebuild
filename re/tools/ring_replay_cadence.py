@@ -294,7 +294,11 @@ def navigate(run):
     m.uc.ctl_flush_tb()
 
     def play(name):
-        run.call(pc[name], p, m.client)
+        # A seek can reconstruct hundreds of events in a single guest call.
+        if name in ("go_to_next_checkpoint", "go_to_previous_checkpoint"):
+            run.call(pc[name], p, m.client, timeout_us=90_000_000)
+        else:
+            run.call(pc[name], p, m.client)
 
     def frame(label, ticks=0, ns=0):
         m.timer += ticks * TICK + ns

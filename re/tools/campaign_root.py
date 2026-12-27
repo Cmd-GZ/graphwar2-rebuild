@@ -18,6 +18,7 @@ from capstone.x86_const import (
 from check_save_level_oracle import ADDR_SAVE_CURRENT_LEVEL, CHECK, HIGH, Gate
 from linux_oracle import SHA256
 from linux_oracle import _require as check
+from master_bus import bind_master_index
 from module_registration import start_recorder
 from player_client_machine import PlayerRoom
 from player_machine import AX, CX, DI, DX, IP, SI, SP, module_getter
@@ -138,7 +139,7 @@ class Trial:
             self.trace(0x3A8A10, "end", lambda u: u.reg_write(IP, 0xDEADBEEF))
             self.trace(0x3B425C, "end")
         else:
-            self.bind_player()
+            self.bind_player(path)
         for a in (self.slot, self.prev):
             m.uc.hook_add(UC_HOOK_MEM_WRITE, self.writes, begin=a - 15, end=a)
             m.uc.hook_add(UC_HOOK_MEM_READ, self.reads, begin=a - 15, end=a)
@@ -148,7 +149,7 @@ class Trial:
             # Both getters may have run while discovering the registry entries.
             m.uc.ctl_flush_tb()
 
-    def bind_player(self):
+    def bind_player(self, path):
         m = self.m
         self.entry = m.pick("::GraphwarRootNode>::process_button_pressed")
         process = single(
@@ -207,7 +208,7 @@ class Trial:
             "replay",
             self.replay,
         )
-        self.bind_master_bus()
+        self.bind_master_bus(path)
         self.hook(m.one("__rustc::__rust_dealloc"), "free", self.deallocate)
         # Locate the old-state load by the same-state branch over the write.
         # LLVM can hold the previous byte in a caller-saved register and
@@ -279,17 +280,14 @@ class Trial:
             self.root_spill = dest.mem.disp
         self.trace(self.setup_end, "end", lambda u: u.reg_write(IP, m.RET_SENTINEL))
 
-    def bind_master_bus(self):
+    def bind_master_bus(self, path):
         # LLVM may inline get_bus_index into update_muted. Run both forms
         # down to Godot's StringName and object_method_bind_ptrcall interface.
         m = self.m
-        binding = m.pick("::BindingStorage>::storage::BINDING")
-        table = m.alloc(0x2868)
-        method, master = m.alloc(8), m.alloc(8)
+        layout, method = bind_master_index(m, path, self.replace)
+        binding = layout.binding
+        master = m.alloc(8)
         self.audio_server = m.alloc(8)
-        m.wr(binding + 0x1288, words(table))
-        m.wr(binding + 0x12E8, b"\1")
-        m.wr(table + 0x2860, words(method))  # AudioServer.get_bus_index
         self.replace(m.pick("::BindingStorage>::ensure_main_thread"), lambda _: 0)
         singleton = m.pick("::AudioServer as godot_core::obj::traits::Singleton>::singleton")
         self.replace(singleton, lambda _: self.audio_server)
@@ -304,7 +302,9 @@ class Trial:
             m.wr(u.reg_read(DI), words(master))
 
         def get_index(u):
-            check(u.reg_read(DI) == method and u.reg_read(SI) == self.audio_server)
+            if layout.mode == "lazy":
+                check(m.rq(layout.table("server") + 8) == 0, "Server borrow still active")
+            check(u.reg_read(DI) == method and u.reg_read(SI) == self.audio_server, "Master receiver")
             check(m.rq(m.rq(u.reg_read(DX))) == master)
             self.bus_calls.append("index")
             m.wr(u.reg_read(CX), words(MASTER_INDEX))

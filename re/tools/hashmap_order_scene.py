@@ -12,11 +12,11 @@ import argparse
 from pathlib import Path
 import sys
 
-_TOOLS_DIR = Path(__file__).resolve().parent
-if str(_TOOLS_DIR) not in sys.path:
-    sys.path.insert(0, str(_TOOLS_DIR))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from bot_opening_scene import worker_entry
+from gdext_startup import check_raw_prefix, player_profile
 from godot_pair import pair
 from id_lifetime_probe import DEFAULT_CLIENT
 
@@ -75,10 +75,27 @@ from hashmap_order_static import (
 from hashmap_order_truth import (
     OUT,
     atomic_write_truth,
+    check_player_counts,
     load_truth_file,
     validate_cli_modes,
     verify_against_truth,
 )
+
+__all__ = [
+    "STARTUP_PHASES", "annotate_and_verify", "canonical_orig", "canonical_reb", "canonical_reb_release",
+    "compare_main_ledger", "compare_thread_ledgers", "expand_canonical", "extract_map_type", "is_dev_diag_event",
+    "resolve_rebuilt_frame", "simplify_rebuilt_stack", "strip_validated_regex_triples", "summarize_pair",
+    "TraceFailure", "build_agent_js", "run_traced", "run_two_process_traced", "CUSTOM_DRIVER", "EXTRA_CASES_GD",
+    "ScenarioSpec", "assert_executed_matches_requested", "parse_only_selector", "resolve_selected_scenarios",
+    "scenarios_list", "DEV_DIAG_FIRST_FRAME_MARKERS", "DEV_DIAG_MARKERS", "GDEXT_REB_MARKERS", "LEDGER",
+    "ORIG_FN_NAMES", "ORIG_FORCE_UPDATE_CB_FN", "ORIG_GDEXT_SITES", "ORIG_GETIT_FNS", "ORIG_RESUB_FN",
+    "ORIG_SHARED_CALLER_FNS", "ORIG_SO", "ORIG_TLS_GOT", "TEXTURE_LOADER_ORDER", "extract_orig_k0_sites",
+    "extract_rebuilt_release_k0_sites", "find_orig_fde", "parse_elf_sections", "parse_fdes",
+    "resolve_rebuilt_backend_subs", "resolve_rebuilt_force_update_cb", "resolve_rebuilt_release_hooks",
+    "resolve_rebuilt_rs_sites", "static_check", "OUT", "atomic_write_truth", "check_player_counts",
+    "load_truth_file", "validate_cli_modes", "verify_against_truth", "DEFAULT_CLIENT", "build_arg_parser",
+    "execute_scenarios", "main",
+]
 
 
 def _format_summary_line(row: dict) -> str:
@@ -119,7 +136,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         dest="include_all",
         help="Run all scenarios (equivalent to --include-tier3 --include-extended)",
     )
-    ap.add_argument("--strict-main", action="store_true", help="Require 0 dev diagnostic maps on main (player-build)")
+    ap.add_argument("--strict-main", action="store_true", help="Check the staged player's binding prefix and reject diagnostic maps on main")
     ap.add_argument("--p1-tail", action="store_true",
                     help="Add parser/shot call context to p1_mid server mismatch diagnostics")
     ap.add_argument("--static-check", action="store_true", help="Verify Linux 2.0.60 static sites and TSV ledger only")
@@ -136,11 +153,22 @@ def execute_scenarios(
     *,
     strict_main: bool,
     p1_tail: bool = False,
-) -> list[dict]:
+) -> tuple[list[dict], str | None]:
     results: list[dict] = []
     with pair(client_path, snapshot_client=True) as (stage, _, client):
         reb_dir = client[-1]
-        reb_worker = worker_entry(reb_dir / "libgw2_rebuild.so")
+        image = reb_dir / "libgw2_rebuild.so"
+        profile = player_profile(image) if strict_main else None
+        reb_worker = worker_entry(image)
+
+        def summarize(name, orig, reb, phases):
+            row = summarize_pair(name, orig, reb, strict_main=strict_main, allowed_polling_phases=phases)
+            if profile is not None:
+                check_raw_prefix(orig["ledgers"]["main"]["events"], False, "old-lazy")
+                check_raw_prefix(reb["ledgers"]["main"]["events"], True, profile)
+                check_player_counts(row, profile)
+            return row
+
         for spec in specs:
             if spec.kind == "two_process":
                 orig_pair = run_two_process_traced(
@@ -159,15 +187,9 @@ def execute_scenarios(
                     soldiers=int(spec.driver_cfg.get("soldiers", 2)),
                     timeout_s=spec.timeout_s,
                 )
-                host_row = summarize_pair(
-                    f"{spec.name}[host]", orig_pair["host"], reb_pair["host"],
-                    strict_main=strict_main,
-                    allowed_polling_phases=frozenset(),
-                )
-                remote_row = summarize_pair(
-                    f"{spec.name}[remote]", orig_pair["remote"], reb_pair["remote"],
-                    strict_main=strict_main,
-                    allowed_polling_phases=spec.allowed_polling_phases,
+                host_row = summarize(f"{spec.name}[host]", orig_pair["host"], reb_pair["host"], frozenset())
+                remote_row = summarize(
+                    f"{spec.name}[remote]", orig_pair["remote"], reb_pair["remote"], spec.allowed_polling_phases
                 )
                 row = dict(scenario=spec.name, kind="two_process", host=host_row, remote=remote_row)
             else:
@@ -192,15 +214,11 @@ def execute_scenarios(
                     seed_replay=spec.seed_replay,
                     timeout_s=spec.timeout_s,
                 )
-                row = summarize_pair(
-                    spec.name, orig, reb,
-                    strict_main=strict_main,
-                    allowed_polling_phases=spec.allowed_polling_phases,
-                )
+                row = summarize(spec.name, orig, reb, spec.allowed_polling_phases)
             results.append(row)
             print(_format_summary_line(row), flush=True)
     assert_executed_matches_requested(specs, results)
-    return results
+    return results, profile
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -241,10 +259,10 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"error: {exc}") from exc
 
     static_check()
-    results = execute_scenarios(resolved_specs, args.client, strict_main=args.strict_main, p1_tail=args.p1_tail)
+    results, profile = execute_scenarios(resolved_specs, args.client, strict_main=args.strict_main, p1_tail=args.p1_tail)
 
     if target_write is not None:
-        atomic_write_truth(target_write, results, requested_specs=resolved_specs, default_out=OUT)
+        atomic_write_truth(target_write, results, requested_specs=resolved_specs, default_out=OUT, profile=profile)
         print(f"wrote {len(results)} scenarios atomically to {target_write}")
 
     if target_truth is not None:
@@ -253,6 +271,7 @@ def main(argv: list[str] | None = None) -> None:
             target_truth,
             requested_specs=resolved_specs,
             strict_main=args.strict_main,
+            profile=profile,
         )
         print(
             f"{len(results)} scenarios matched {target_truth.name} with "

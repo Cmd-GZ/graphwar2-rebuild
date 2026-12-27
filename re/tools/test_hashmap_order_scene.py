@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import hashmap_order_runner as runner
 import hashmap_order_scene as scene
+import gdext_startup as startup
 from hashmap_order_static import resolve_rebuilt_rs_sites
 
 from hashmap_order_analysis import checked_thread, expand_canonical, release_site_ordinals
@@ -124,6 +125,107 @@ def sample_truth_row(name: str, *, polling: bool = False) -> dict:
 
 
 class HashMapOrderTests(unittest.TestCase):
+    def test_live_profiles_are_independent_of_the_archived_count(self):
+        specs = resolve_selected_scenarios("p5_client_screens")
+        _, truth = load_truth_file(OUT)
+        eager = truth[specs[0].name]
+        lazy = dict(eager, gdext_reb=32)
+        for profile, row, wrong in (("eager", eager, lazy), ("old-lazy", lazy, eager)):
+            with self.subTest(profile=profile):
+                verify_against_truth([row], OUT, requested_specs=specs, strict_main=True, profile=profile)
+                for bad in (wrong, dict(row, gdext_reb=28), dict(row, gdext_orig=0), dict(row, dev_diag_count=1)):
+                    with self.assertRaisesRegex(ValueError, "strict_main mismatch"):
+                        verify_against_truth([bad], OUT, requested_specs=specs, strict_main=True, profile=profile)
+        with self.assertRaisesRegex(ValueError, "Unsupported live"):
+            scene.check_player_counts(lazy, "lazy")
+        # Reading a historical eager summary does not relax a live run.
+        verify_against_truth([dict(eager, gdext_reb=28)], OUT, requested_specs=specs, strict_main=True)
+
+    def test_player_profile_requires_both_the_layout_and_cast_site(self):
+        path = Mock()
+        for marker, layout, expected in (
+            (b"/godot-core-0.5.5", "eager", "eager"),
+            (b"/477501f/godot-core", "lazy", "old-lazy"),
+            (b"/gdext/godot-core", "lazy", "old-lazy"),
+        ):
+            path.read_bytes.return_value = marker + b"/src/obj/gd.rs"
+            with patch("gdext_layout.player_layout", return_value=Mock(mode=layout)) as detect:
+                self.assertEqual(startup.player_profile(path), expected)
+                detect.assert_called_once_with(path.read_bytes.return_value, arch="x86_64")
+                detect.return_value.mode = "lazy" if layout == "eager" else "eager"
+                with self.assertRaisesRegex(ValueError, "unsupported strict player"):
+                    startup.player_profile(path)
+        for data in (b"", b"/477501f/godot-core/src/obj/gd.rs /godot-core-0.5.5/src/obj/gd.rs"):
+            path.read_bytes.return_value = data
+            with patch("gdext_layout.player_layout"), self.assertRaisesRegex(ValueError, "gd.rs path"):
+                startup.player_profile(path)
+
+    def test_two_process_truth_cannot_lose_a_peer_or_mix_profiles(self):
+        specs = resolve_selected_scenarios("p2_two_process_remote", include_extended=True)
+        _, rows = load_truth_file(OUT)
+        row = rows[specs[0].name]
+        for side in ("host", "remote"):
+            row[side]["gdext_reb"] = 32
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d) / "lazy.jsonl"
+            atomic_write_truth(dest, [row], requested_specs=specs, profile="old-lazy")
+            saved = dest.read_bytes()
+            verify_against_truth([row], dest, requested_specs=specs, strict_main=True, profile="old-lazy")
+            with self.assertRaisesRegex(ValueError, "distinct --out"):
+                atomic_write_truth(dest, [row], requested_specs=specs, default_out=dest, profile="old-lazy")
+            for bad in (
+                dict(row["host"], scenario=row["scenario"]),
+                dict(row, host=row["remote"]),
+                dict(row, remote=dict(row["remote"], gdext_orig=0)),
+                dict(row, remote=dict(row["remote"], gdext_reb=27)),
+                dict(row, host=dict(row["host"], dev_diag_count=1)),
+            ):
+                with self.assertRaises(ValueError):
+                    atomic_write_truth(dest, [bad], requested_specs=specs, profile="old-lazy")
+                self.assertEqual(saved, dest.read_bytes())
+            row["remote"]["gdext_reb"] = 999
+            dest.write_text(json.dumps(row) + "\n")
+            with self.assertRaisesRegex(ValueError, "strict_main mismatch"):
+                verify_against_truth([json.loads(saved)], dest, requested_specs=specs, profile="old-lazy")
+
+    def test_strict_prefix_checked_on_the_snapshot_and_both_peers(self):
+        specs = resolve_selected_scenarios("p2_two_process_remote", include_extended=True)
+        stage = Path("staged")
+        orig, reb = ({"host": {}, "remote": {}} for _ in range(2))
+        for side in ("host", "remote"):
+            for run, release in ((orig, False), (reb, True)):
+                sites = {tag: site for site, tag in (startup.RELEASE if release else startup.ORIGINAL).items()}
+                events = []
+                for i, tag in enumerate(startup.binding_order("old-lazy")):
+                    entry = dict(ordinal=i, phase="pre_dlopen", polling_rx=False, release=release, ev=None, resub=False, delta=1)
+                    if release:
+                        entry["label"], entry["site_rank"] = sites[tag]
+                    else:
+                        entry["site"] = sites[tag]
+                    events.append(entry)
+                run[side] = {"ledgers": {"main": {"events": events}}}
+        # The optimized pair advances TLS by two, preserving both ordinals.
+        remote = reb["remote"]["ledgers"]["main"]["events"]
+        remote[3]["delta"] = 2
+        del remote[4]
+        with (
+            patch.object(scene, "pair", side_effect=lambda *a, **kw: nullcontext((stage, None, [stage]))),
+            patch.object(scene, "worker_entry", return_value=1),
+            patch.object(scene, "player_profile", return_value="old-lazy") as identify,
+            patch.object(scene, "run_two_process_traced", side_effect=[orig, reb] * 3),
+            patch.object(scene, "summarize_pair", side_effect=lambda name, *a, **kw: dict(sample_truth_row(name), gdext_reb=32)),
+            patch("builtins.print"),
+        ):
+            scene.execute_scenarios(specs, Path("live"), strict_main=True)
+            identify.assert_called_once_with(stage / "libgw2_rebuild.so")
+            remote[3]["delta"] = 1
+            with self.assertRaisesRegex(ValueError, "binding context"):
+                scene.execute_scenarios(specs, Path("live"), strict_main=True)
+            remote[3]["delta"] = 2
+            orig["host"]["ledgers"]["main"]["events"][0]["site"] = "unknown"
+            with self.assertRaisesRegex(ValueError, "binding site"):
+                scene.execute_scenarios(specs, Path("live"), strict_main=True)
+
     def test_mixed_selection_limits_p1_hooks_and_propagates_skip_failure(self):
         specs = resolve_selected_scenarios("p1_mid,p4_same_room_skip")
         stage = Path("unused")
@@ -309,7 +411,7 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual(rows[2]["scope"], sample)
 
     def test_p1_tail_probe_is_opt_in_and_read_only(self):
-        with patch("hashmap_order_scene.execute_scenarios") as run, patch("hashmap_order_scene.static_check"):
+        with patch("hashmap_order_scene.execute_scenarios", return_value=([], None)) as run, patch("hashmap_order_scene.static_check"):
             for args in (["--write"], ["--static-check"], ["--only", "p2_team_swap"]):
                 with self.assertRaises(SystemExit), patch("sys.stderr"):
                     scene_main(["--p1-tail", *args])
@@ -1520,7 +1622,7 @@ class HashMapOrderTests(unittest.TestCase):
                 self.assertIn(s["fn"], ORIG_FN_NAMES)
 
     def test_fixtures_schema_and_invariants(self):
-        ledger_rows = [l.split("\t") for l in LEDGER.read_text().splitlines() if l and not l.startswith("#")]
+        ledger_rows = [line.split("\t") for line in LEDGER.read_text().splitlines() if line and not line.startswith("#")]
         self.assertEqual(len(ledger_rows) - 1, 177)
         self.assertEqual(ledger_rows[1][4], "EventHandler::new")
         self.assertEqual(ledger_rows[2][4], "ModuleContainer::new")

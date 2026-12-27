@@ -50,6 +50,7 @@ def watch_tag(m):
 
 def finish(m, player):
     n = STEPS.index(m.step)
+    m.drops.finish(([400], [402], [406], [])[n])
     check(state(m) == (0, 1, 0) and m.rq(m.manager) == 2 and not m.rq(m.container + 16))
     check(m.rd(m.cells, 256) == MASK)
     tex, sprite = m.rq(m.scene), m.rq(m.scene + 24)

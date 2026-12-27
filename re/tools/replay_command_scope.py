@@ -11,8 +11,10 @@ from itertools import product
 from pathlib import Path
 from struct import pack, unpack
 
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from linux_oracle import REF_DIR
-from player_machine import Machine, DI, SI, DX, CX, IP
+from master_bus import bind_master_index
+from player_machine import Machine, DI, SI, DX, CX, IP, SP
 from screen_lifetime import q, PlayerNodes
 from setup_pair import WRITER
 from unicorn import UC_HOOK_MEM_WRITE
@@ -64,6 +66,7 @@ class Buttons(PlayerNodes):
             return rva if self.ref else self.pick(name)
 
         self.entry = pc(0x3B0830, "::GraphwarRootNode>::process_button_pressed")
+        self.receivers = {}
         for label, rva, name in [
             ("next", 0x3D68B0, "go_to_next_checkpoint"),
             ("previous", 0x3D6BB0, "go_to_previous_checkpoint"),
@@ -71,8 +74,11 @@ class Buttons(PlayerNodes):
             ("query", 0x3D7630, "is_paused"),
             ("inject", 0x3D61A0, "inject_events"),
         ]:
+            addr = pc(rva, "::GraphwarReplayPlayer>::" + name)
+            if not self.ref and label in ("toggle", "query"):
+                self.receivers[label] = self.pause_receiver(label, addr)
             self.watch(
-                pc(rva, "::GraphwarReplayPlayer>::" + name),
+                addr,
                 lambda u, *_, label=label: self.replay(u, label),
             )
 
@@ -123,7 +129,7 @@ class Buttons(PlayerNodes):
         if self.ref:
             self.hook(0x4DD070, self.bus_index)
         else:
-            self.bind_master_bus()
+            self.bind_master_bus(player)
         self.hidden = self.rc["audio"] + 0xE9
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self.hidden_write, begin=self.hidden, end=self.hidden)
         for name in ("backend", "panel", "audio"):
@@ -151,8 +157,51 @@ class Buttons(PlayerNodes):
         assert self.rq(self.cell + 24) == (name == "plane")
         self.trace.append(name)
 
+    def pause_receiver(self, label, callee):
+        # Neither pause method consumes self. Some builds omit its LEA.
+        # Check the actual caller and require a write before any callee read.
+        toggle = label == "toggle"
+        caller = self.pick("::on_replay_toggle_pause" if toggle else "::on_update_replay_mute")
+        reg = "rbx" if toggle else "r15"
+        cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        before = []
+        for pc, n, op, args in cs.disasm_lite(self.rd(caller, 0x100), caller):
+            if op == "call":
+                if args.startswith("0x"):
+                    assert int(args, 16) == callee
+                else:
+                    assert args.startswith("qword ptr [rip ")
+                    disp = int.from_bytes(self.rd(pc + n - 4, 4), "little", signed=True)
+                    assert self.rq(pc + n + disp) == callee
+                break
+            before.append((op, args))
+        else:
+            raise ValueError("missing pause call")
+        assert before[-1] == ("lea", f"rsi, [{reg} + 0x1f8]")
+        if before[-2] == ("lea", f"rdi, [{reg} + 0x18]"):
+            return pc + n, self.b
+        assert before[-2][0] == "je" and before[-3] == ("cmp", "ecx, 2" if toggle else "eax, 2")
+        assert all(not arg.startswith(("rdi,", "edi,")) for _, arg in before)
+        cs.detail = True
+        for ins in cs.disasm(self.rd(callee, 0x80), callee):
+            reads, writes = ins.regs_access()
+            assert all(ins.reg_name(r) not in ("rdi", "edi", "di", "dil") for r in reads)
+            if ins.mnemonic == "jae":
+                # The RefCell overflow arm passes a new panic location.
+                assert self.rd(int(ins.op_str, 16), 3) == bytes.fromhex("48 8d 3d")
+            else:
+                assert ins.mnemonic not in ("call", "ret") and not ins.mnemonic.startswith("j")
+            if any(ins.reg_name(r) == "rdi" for r in writes):
+                assert ins.mnemonic == "lea"
+                return pc + n, self.root
+        raise ValueError("unverified unused pause receiver")
+
     def replay(self, u, name):
-        assert u.reg_read(DI) == self.b and self.rq(self.b - 8) == (1 if name == "query" else NEG)
+        if name in self.receivers:
+            assert (self.rq(u.reg_read(SP)), u.reg_read(DI)) == self.receivers[name]
+        else:
+            assert u.reg_read(DI) == self.b
+        assert self.rq(self.b - 8) == (1 if name == "query" else NEG)
         if name == "inject":
             assert u.reg_read(CX) == self.c and (u.reg_read(DX) & 0xFFFFFFFF) == 5
             assert u.reg_read(SI) == 0
@@ -176,15 +225,12 @@ class Buttons(PlayerNodes):
         u.reg_write(DX, 1002)
         return 2
 
-    def bind_master_bus(self):
+    def bind_master_bus(self, player):
         # Keep the player's get_bus_index body, including the inlined form.
         # As in campaign_root, provide the StringName and ptrcall endpoints.
-        binding = self.pick("::BindingStorage>::storage::BINDING")
-        table = self.alloc(0x2868)
-        method, master = self.alloc(8), self.alloc(8)
-        self.wq(binding + 0x1288, table)
-        self.wr(binding + 0x12E8, b"\1")
-        self.wq(table + 0x2860, method)
+        layout, method = bind_master_index(self, player, self.hook)
+        binding = layout.binding
+        master = self.alloc(8)
         self.hook("::BindingStorage>::ensure_main_thread", lambda _: 0)
 
         def validate_server(u, *_):
@@ -199,6 +245,8 @@ class Buttons(PlayerNodes):
             self.wq(u.reg_read(DI), master)
 
         def get_index(u):
+            if layout.mode == "lazy":
+                assert self.rq(layout.table("server") + 8) == 0
             assert u.reg_read(DI) == method and u.reg_read(SI) == 2
             assert self.rq(self.rq(u.reg_read(DX))) == master
             self.bus_calls.append("index")

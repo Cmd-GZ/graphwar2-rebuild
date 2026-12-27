@@ -2,7 +2,7 @@
 """Run the last part of Android root.ready on synthetic handles.
 
 The first construction check receives its synthetic receiver at entry. The
-Node weak-copy helper, call sites, Rust version assembly and local teardown
+Node weak-copy helper, Callable constructor, Rust version assembly and local teardown
 run in Unicorn. Replace engine calls and allocators, and replace the setter at entry.
 Failure cases stop at the unwrap boundary. No signal, callback, GString or plugin runs.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import struct
 
-from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
+from capstone import CS_ARCH_ARM64, CS_GRP_JUMP, CS_MODE_ARM, Cs
 from unicorn import arm64_const as arm
 
 from android_ready import Image, SP, ROOT, eq, pack
@@ -100,10 +100,11 @@ class Tail(Image):
         for pc, n in self.imports.items():
             if n in ("memcpy", "memmove"):
                 self.stubs[pc] = self.copy
+        slot(0xB08, self.create)
         slot(0xB10, self.drop)
         if self.old:
             self.weak = None
-            self.call = entry("::GraphwarRootNode, &str>", self.create, 4)
+            self.call = entry("::GraphwarRootNode, &str>", count=4)
             entry("::GraphwarRootNode>", self.root_cast, 4)
             entry("::graphwar_version_get_full_version")
             entry("::GString as core::convert::From<&alloc::string::String>>::from", self.convert)
@@ -122,7 +123,7 @@ class Tail(Image):
                     raise ValueError(operands)
                 self.owner = int(match[1])
             self.call = entry(
-                "::from_object_method" if self.original else "::Node, &str>", self.create, 4
+                "::from_object_method" if self.original else "::Node, &str>", count=4
             )
             self.setter = entry(
                 "::Label::set_text" if self.original else "::Label>::set_text::<&alloc::string::String>",
@@ -188,6 +189,7 @@ class Tail(Image):
                 strict=True,
             ):
                 eq(self.names[pc].endswith(f"::{name}>>::check_rtti"), True)
+        self.root_save = None if self.original or self.old else self.saved_root()
         self.binding_load = None if self.original else self.hoisted_binding(layout.got)
         self.stop_cast = one("core::result::unwrap_failed")
         self.stop_miss = one("core::option::unwrap_failed")
@@ -196,6 +198,45 @@ class Tail(Image):
             *(hex(pc) for pc, a in self.direct.items() if a == self.call),
             f"-> {self.call:#x} setter={self.setter:#x}",
         )
+
+    def saved_root(self):
+        # The compiler can reuse the receiver register for BaseMut, with
+        # later construction checks reloading ready's initial stack spill.
+        op, args = self.code[self.first - 8]
+        if op != "ldr" or not args.startswith(f"x{self.owner}, [sp, "):
+            return None
+        eq(self.code[self.first - 4], ("add", f"x0, x{self.owner}, #0x120"))
+        offset = int(args.split("#")[1][:-1], 0)
+        eq(0 < offset < 0x1000 and offset % 8 == 0, True)
+        (capture,) = [
+            pc for pc in range(self.ready, min(self.bl), 4)
+            if self.code[pc] == ("mov", f"x{self.owner}, x0")
+        ]
+        (save,) = [
+            pc for pc in range(capture + 4, self.first - 8, 4)
+            if self.code[pc] == ("str", args)
+        ]
+        check_preserved(self, capture + 4, save, self.owner)
+        cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+        cs.detail = True
+        for ins in cs.disasm(self.rd(self.ready, self.first - 8 - self.ready), self.ready):
+            writes = {ins.reg_name(r) for r in ins.regs_access()[1]}
+            if ins.address < save:
+                eq(ins.group(CS_GRP_JUMP) and ins.mnemonic != "bl", False)
+            if ins.address < capture:
+                eq(writes.isdisjoint({"w0", "x0"}), True)
+                continue
+            eq("sp" in writes, False)
+            # Exclude direct overlapping stack stores up to the first reload.
+            if ins.address <= save or not ins.mnemonic.startswith("st") or "[sp" not in ins.op_str:
+                continue
+            form = f"{ins.mnemonic} {ins.op_str[0]}"
+            width = {"stp x": 16, "str x": 8, "str w": 4, "strb w": 1}[form]
+            loc = ins.operands[-1].mem
+            eq(loc.index, 0)
+            eq(loc.disp + width <= offset or loc.disp >= offset + 8, True)
+        print(f"saved root x{self.owner} from {capture:#x} at {save:#x}, sp+{offset:#x}")
+        return capture, save
 
     def hoisted_binding(self, got):
         # Some builds keep BINDING in a callee-saved register from before
@@ -228,7 +269,11 @@ class Tail(Image):
         if pc == self.weak:
             eq(self.get(0), NODE[0])
             self.log.append("weak")
+        if pc == self.call:
+            eq(self.token, None)
+            self.constructing = True
         if pc == self.signal:
+            eq(self.token, None)
             self.connect()
         if pc in self.handlers:
             self.called = pc
@@ -258,12 +303,14 @@ class Tail(Image):
 
     def create(self):
         i = len(self.slots)
-        n = self.get(2)
-        eq(n, len(METHODS[i]))
-        eq(self.rd(self.get(1), n), METHODS[i])
+        # Execute from_object_method for either Rust return convention.
+        # The engine always sees a destination and two argument pointers.
+        eq(self.constructing, True)
+        eq(self.token, 700 + i)
+        slot, args = self.get(0), self.get(1)
         expected = pack(*NODE, 0xBAC) if self.old else pack(*NODE)
-        eq(self.rd(self.get(0), len(expected)), expected)
-        slot = self.get(8)
+        eq(self.rd(self.rq(args), len(expected)), expected)
+        eq(self.rq(self.rq(args + 8)), self.token)
         eq(SP <= slot < SP + 0xFF0, True)
         eq(slot in self.slots, False)
         self.slots.append(slot)
@@ -317,7 +364,14 @@ class Tail(Image):
         self.token = 888 + i
 
     def name_arg(self):
-        eq((self.get(0), self.get(1)), self.name)
+        if self.constructing:
+            i = len(self.slots)
+            eq(self.token, None)
+            eq(self.get(1), len(METHODS[i]))
+            eq(self.rd(self.get(0), self.get(1)), METHODS[i])
+            self.token = 700 + i
+        else:
+            eq((self.get(0), self.get(1)), self.name)
         self.wr(self.get(8), pack(0, self.token))
 
     def raw(self):
@@ -340,6 +394,8 @@ class Tail(Image):
 
     def name_drop(self):
         eq(self.rq(self.get(0)), self.token)
+        self.token = None
+        self.constructing = False
         self.log.append("release_name")
 
     def cast(self):
@@ -409,7 +465,8 @@ class Tail(Image):
         self.handlers.update(self.stubs)
         self.slots = []
         self.links = []
-        self.guard_at = None
+        self.guard_at = self.token = None
+        self.constructing = False
         self.failure = failure
         if self.binding_load:
             start, reg = self.binding_load
@@ -424,6 +481,14 @@ class Tail(Image):
             self.put(21, self.root + 0x40)
             self.wq(SP + 0x60, self.root)
             self.put(23, SP + 0x140)
+        elif self.root_save:
+            capture, save = self.root_save
+            self.put(0, self.root)
+            self.execute(capture, capture + 4)
+            self.execute(save, save + 4)
+            self.put(self.owner, 0)
+            self.execute(self.first - 8, self.first)
+            eq(self.get(self.owner), self.root)
         else:
             self.put(self.owner, self.root)
         self.wr(self.root + self.tracker + 8, pack(*NODE))
@@ -442,7 +507,7 @@ class Tail(Image):
             expected.extend(
                 "init clone root_cast".split() if self.old else "init weak thread id".split()
             )
-            expected.append(f"create{i}")
+            expected.extend(["thread", f"create{i}", "release_name"])
             if i == 0:
                 expected.extend(
                     "base upcast_ref get_tree tree_check link0 track release_name release".split()
@@ -508,6 +573,8 @@ def negative():
     # unmodified location. Require a failure at the intended boundary.
     for pc, old, replacement, why in (
         (0x47F6C0, 0xAA0003E1, 0xAA1303E1, "wrong ID"),
+        (0x36DB40, 0xAA0203E1, 0x52800321, "short method"),
+        (0x36DB88, 0xA9015FF5, 0xA90157F5, "wrong method pointer"),
         (0x39B8B0, 0x52800024, 0x52800004, "no deferred flag"),
         (0x36DCF4, 0x2A1503E3, 0x2A1F03E3, "flag dropped by wrapper"),
         (0x39B974, 0x52800242, 0x52800222, "short signal"),
@@ -524,6 +591,10 @@ def negative():
             actual, expected = e.args[0]
             if why == "wrong ID":
                 eq((actual, expected), (pack(NODE[0], NODE[0]), pack(*NODE)))
+            elif why == "short method":
+                eq((actual, expected), (25, 26))
+            elif why == "wrong method pointer":
+                eq((actual, expected), (NODE[0], 700))
             elif why == "short signal":
                 eq((actual, expected), (17, 18))
             elif why == "missing RTTI":

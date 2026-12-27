@@ -23,6 +23,7 @@ from linux_oracle import REF_DIR, emu
 from play_endgame_oracle import FULL, OTHER, player
 from player_client_machine import PlayerRoom
 from player_machine import CX, DI, DX, IP, R8, R9, SI, SP
+from refcounted_checks import RefChecks
 from replay_ash_order import SharedKeys
 from setup_pair import MUT, Probe, q
 from setup_rows_oracle import Rows
@@ -64,7 +65,6 @@ class Popup:
             self.decode, self.remote, self.pump = 0x5041B0, 0x3E2830, 0x3D3630
             self.call(self.pump, m.handler)
             self.state = m.registry[6][3]
-            self.hook(0x405D20, lambda u: 0)
             self.hook(0x447D10, self.cast)
         else:
             self.m = m = PlayerRoom(path, 77)
@@ -95,6 +95,7 @@ class Popup:
         self.refs = Counter()
         self.events = []
         self.install()
+        self.ref_checks = RefChecks(m, self.hook, path)
         m.uc.ctl_flush_tb()
 
     def wr(self, address, data):
@@ -222,6 +223,7 @@ class Popup:
         self.note("show", path, self.fields[path])
 
     def ref(self, u, delta):
+        self.ref_checks.consume(u)
         name = self.tnames[self.m.rq(u.reg_read(DI))]
         self.refs[name] += delta
         assert self.refs[name] >= 0, name
@@ -266,6 +268,7 @@ class Popup:
                 self.events[-5:],
             )
             raise
+        self.ref_checks.finish()
         assert not any(self.refs.values()), self.refs
         assert (
             m.rq(self.loader + 16)
@@ -303,6 +306,7 @@ class Popup:
         try:
             self.call(self.tie, self.screen)
         except BorrowConflict as exc:
+            self.ref_checks.finish()
             if self.original:
                 assert exc.args == (270, 61), exc.args
             assert all(exc.args) and m.rq(self.loader + 16) == MUT
@@ -461,6 +465,8 @@ def check(path=None, reference=None, *, previous=False, trace=False):
             "isolated tie", previous_trace(normal) if previous else normal, isolated
         )
         compare("held loader", fault[:-1] if previous else fault, held)
+    panel.ref_checks.finish()
+    print("panel outer RefCounted checks", panel.ref_checks.count)
     total = sum(len(rows) for rows, _ in observations.values())
     rtti = sum(row[0] == "rtti" for rows, _ in observations.values() for row in rows)
     mode = "original" if reference is None else ("previous" if previous else "player")

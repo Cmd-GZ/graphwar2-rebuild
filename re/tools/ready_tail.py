@@ -16,7 +16,7 @@ from unicorn import UC_HOOK_CODE
 from gdext_layout import player_layout
 from linux_oracle import REPO_ROOT
 from player_machine import Machine, DI, SI, DX, SP, IP, R8, CX
-from ready_copies import REF, ORIG, NODE_NODE, target, eq, pack, cast_location
+from ready_copies import base_return_slot, REF, ORIG, NODE_NODE, target, eq, pack, cast_location
 
 CS = Cs(CS_ARCH_X86, CS_MODE_64)
 NODE, LABEL = (211, 1211), (123, 1123)
@@ -140,7 +140,8 @@ class Tail(Machine):
             ],
         )
         b = max(k for k, a in calls if a == base)
-        eq(code[b - 2][2:], ("lea", "rdi, [rsp + 0x100]"))
+        slot = self.guard_slot = base_return_slot(code, b - 2, self.ref)
+        eq(all(c + 16 <= slot or slot + 40 <= c for c in self.cb), True)
         self.start = code[b + 1][0]
         self.hook(guard, self.guard)
         self.hook(self.one("core::option::unwrap_failed") if path else 0x925410, self.missing)
@@ -201,6 +202,8 @@ class Tail(Machine):
             hex(ctor),
             "slots",
             list(map(hex, cb)),
+            "guard",
+            hex(self.guard_slot),
             "tail",
             hex(self.start),
             "setter",
@@ -303,6 +306,7 @@ class Tail(Machine):
         self.events.append(name)
 
     def clone(self, u):
+        eq(u.reg_read(DI), self.sp + self.guard_slot + 24)
         eq(self.rd(u.reg_read(DI), 16), pack(*NODE))
         eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"clone")
         self.event("clone")
@@ -319,7 +323,8 @@ class Tail(Machine):
         self.event("lookup")
 
     def guard(self, u):
-        eq(u.reg_read(DI), self.sp + 0x100)
+        eq(u.reg_read(DI), self.sp + self.guard_slot)
+        eq(self.rd(u.reg_read(DI) + 24, 16), pack(*NODE))
         self.event("guard")
 
     def check_label(self, u):
@@ -381,7 +386,7 @@ class Tail(Machine):
         self.events = []
         self.fail = fail
         self.uc.reg_write(SP, self.sp)
-        self.wr(self.sp + 0x118, pack(*NODE))
+        self.wr(self.sp + self.guard_slot + 24, pack(*NODE))
         try:
             self.uc.emu_start(self.start, self.end, count=3000)
         except Rejected as e:
@@ -411,6 +416,8 @@ def negatives():
     for pc, old, new in (
         (0x44ADA6, "48 89 c2", "48 89 da"),  # replace the synthetic instance ID
         (0x3A0EEB, "b9 01 00 00 00", "b9 00 00 00 00"),  # lost deferred delivery
+        (0x3A4693, "18", "20"),  # clone from the instance ID, not the Node
+        (0x3A4704, "00", "08"),  # release the wrong guard
         (0x3A471E, "e8 7d 1a 06 00", "90 90 90 90 90"),  # lost receiver check
         (0x3A47D1, "36 30", "36 31"),  # wrong version
         (0x3A48B5, "f0", "c8"),  # drop slot 1 twice instead of slot 0
@@ -423,6 +430,8 @@ def negatives():
                 eq((actual, expected), ((NODE[0], NODE[0]), NODE))
             elif pc == 0x3A0EEB:
                 eq((actual, expected), (0, 1))
+            elif pc in (0x3A4693, 0x3A4704):
+                eq(actual - expected, 8)
             elif pc == 0x3A471E:
                 eq(actual, [e for e in expected if e != "check_label_rtti"])
             elif pc == 0x3A47D1:

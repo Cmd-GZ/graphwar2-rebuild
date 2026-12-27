@@ -14,12 +14,12 @@ import struct
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R14, UC_X86_REG_EFLAGS
+from unicorn.x86_const import UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R14, UC_X86_REG_R15, UC_X86_REG_EFLAGS
 
 from gdext_layout import player_layout
 from linux_oracle import REF_DIR, REPO_ROOT
 from node_query_pair import window_unwrap
-from ready_copies import cast_location
+from ready_copies import base_return_slot, cast_location, ready_root_spill
 from player_machine import Machine, DI, SI, DX, CX, R8, IP, SP
 
 PREVIOUS = "cfd0eab24ea6e2ecfa1cea4021c5bc816c23761409b51579a2228ecd47129fbb"
@@ -113,7 +113,7 @@ def source_locations(path):
 
 
 def player_sites(m, path):
-    """Anchor the first BaseMut call and the two observed root handoff forms."""
+    """Trace the root to the first BaseMut call through a register or a spill."""
     layout = player_layout(path, arch="x86_64")
     eq(m.rq(layout.got), layout.binding)
     eq(m.pick("::BindingStorage>::storage::BINDING"), layout.binding)
@@ -141,26 +141,20 @@ def player_sites(m, path):
     eq(code[9][2:], ("mov", self_reg + ", rdi"))
     m.stack_root = None
     if code[start - 1][2:] == ("mov", "rsi, " + self_reg):
-        m.root_register = {"r12": UC_X86_REG_R12, "r13": UC_X86_REG_R13}[self_reg]
+        m.root_register = {"r12": UC_X86_REG_R12, "r13": UC_X86_REG_R13, "r15": UC_X86_REG_R15}[self_reg]
         for _, _, op, args in code[10 : start - 1]:
             if re.fullmatch(self_reg + "[bdw]?", args.split(", ")[0]):
                 eq(op in {"test", "cmp", "push"}, True)
         first = start - 2
-    else:
-        eq(code[start - 1][2:], ("mov", "rsi, r15"))
-        match = re.fullmatch(r"r15, qword ptr \[rsp \+ (0x[0-9a-f]+)\]", code[start - 2][3])
-        eq(code[start - 2][2], "mov")
-        eq(match is not None, True)
-        m.stack_root = int(match[1], 0)
-        eq(
-            any(
-                c[2:] == ("mov", f"qword ptr [rsp + {m.stack_root:#x}], {self_reg}")
-                for c in code[: start - 2]
-            ),
-            True,
-        )
+    elif code[start - 1][2:] == ("mov", "rsi, r15"):
+        m.stack_root = ready_root_spill(m, ready, code[start - 2][0], "r15")
         first = start - 3
-    eq(code[first][2:], ("lea", "rdi, [rsp + 0x100]"))
+    else:
+        m.stack_root = ready_root_spill(m, ready, code[start - 1][0], "rsi")
+        first = start - 2
+    m.guard_slot = base_return_slot(code, first, False)
+    if m.stack_root is not None:
+        eq(m.stack_root + 8 <= m.guard_slot or m.guard_slot + 40 <= m.stack_root, True)
     m.start = code[first][0]
     (m.backend_off,) = {
         int(v[1], 0)
@@ -186,6 +180,7 @@ class Early(Machine):
         node = "::owned_cast::<godot_core::gen::classes::node::re_export::Node>"
         if self.ref:
             self.start, self.backend_off, self.success = 0x3A2F78, 0x1668, 3
+            self.guard_slot = 0x100
             self.live, self.flag, self.stack_root = 0x9C18F0, 0x14F0, 0x58
             self.casts = [0x3A30EF, 0x3A3489, 0x3A396F, 0x3A3AE4]
             self.root_cast = 0x447D10
@@ -286,6 +281,7 @@ class Early(Machine):
         eq(u.reg_read(SI), self.root)
         eq(self.guard, None)
         self.guard = u.reg_read(DI)
+        eq(self.guard, self.sp + self.guard_slot)
         self.wr(self.guard + 24, words(*gd(ROOT)))
         self.event("base")
         return self.guard

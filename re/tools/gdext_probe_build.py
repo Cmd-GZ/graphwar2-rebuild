@@ -2,7 +2,8 @@
 """Build isolated Linux or Android players with pinned candidate bindings, entirely offline.
 
 Run in the project root. The two Git object stores can be bare. Only tracked
-files at the selected revision are extracted. No install, import or game launch.
+files at the selected revision are extracted. Either locked dependency family
+can be the starting point. No install, import or game launch.
 """
 
 import argparse
@@ -29,6 +30,7 @@ from clean_player import INPUTS, check_tree
 sys.path.insert(0, str(REPO_ROOT))
 from build_support.client_toolchain import player_manifest  # noqa: E402
 
+HISTORICAL = "7d5eee141cd7143dbabb5b518b5e868153677426"
 GDEXT = (
     "477501f5318e9a46535dd5a187a9dd7eb1fc9d36",
     "068179cadefce44ff6dd1a6807de314cfa57362f",
@@ -38,15 +40,19 @@ API = (
     "433ed13215f0edbdea78b51bd2be242ff9a755b5",
 )
 UPSTREAM = REPO_ROOT / ".reference/upstream"
+REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+REGISTRY_GODOT = 'godot = { version = "0.5", optional = true }'
+PINNED_GODOT = f'godot = {{ git = "https://github.com/godot-rust/gdext", rev = "{GDEXT[0]}", version = "=0.5.4", features = ["lazy-function-tables"], optional = true }}'
+# Exact checksums for the 0.5.5 comparison, even on a shallow Git-only checkout.
 BINDINGS = {
-    "godot",
-    "godot-bindings",
-    "godot-cell",
-    "godot-codegen",
-    "godot-core",
-    "godot-ffi",
-    "godot-macros",
-    "gdextension-api",
+    "gdextension-api": "3489a9e7463353467db3cfe3eb12de31c9b6200e4f928bde4959bf5db5b31d2f",
+    "godot": "e21dfe3a0c8c253cb293a4f915f2359fdb4cf45a4d0557cb1841ea99aae4edfb",
+    "godot-bindings": "7ce6fed360f27cc44ee188246880bb842cdb96bf13aec1d0ec31cccfa50b1cf6",
+    "godot-cell": "edc4695597110f27de8f0adbdf3afd01692e3596cc89de2aaa2a42d31b93bfc4",
+    "godot-codegen": "08409103fba47d9cb5b64dcb0b679b06ba3153d9c96d5e918bb97f065d553c60",
+    "godot-core": "40ab630dbc7ce797f09eda29025ebadab1b700778c988ad19c47bddc51874a90",
+    "godot-ffi": "18c296047c042d74828b2cb2e71bbadd22dd4ff98346c696b6c0a4a5decbf57f",
+    "godot-macros": "c9ffca7ec0dfad5885a96b3819b3dafc1014c36d2931464f96d9ab0bee87b52e",
 }
 VARIANTS = ("eager", "lazy", "old-eager", "old-lazy")
 # Sorted paths within the two pinned checkouts, including the 4.6 API inputs.
@@ -103,7 +109,7 @@ def prepare_old(root):
     )
     change(
         root / "Cargo.toml",
-        'godot = { version = "0.5", optional = true }',
+        REGISTRY_GODOT,
         'godot = { path = "../gdext/godot", version = "=0.5.4", optional = true }',
     )
     change(
@@ -116,7 +122,9 @@ def prepare_old(root):
 
 def verify_lock(before, after, old):
     """Only the binding family may change. The research member may disappear."""
-    orig, built = [tomllib.loads(data)["package"] for data in (before, after)]
+    first, last = map(tomllib.loads, (before, after))
+    orig, built = first.pop("package"), last.pop("package")
+    need(first == last, "unexpected lockfile metadata")
     need(not any(p["name"] == "gw2-re" for p in built), "unexpected research member")
     keep = [p for p in orig if p["name"] not in BINDINGS and p["name"] != "gw2-re"]
     need(
@@ -130,9 +138,8 @@ def verify_lock(before, after, old):
         api = name == "gdextension-api"
         need(
             base["version"] == ("0.5.1" if api else "0.5.5")
-            and base.get("source")
-            == "registry+https://github.com/rust-lang/crates.io-index"
-            and re.fullmatch("[0-9a-f]{64}", base.get("checksum", "")),
+            and base.get("source") == REGISTRY
+            and base.get("checksum") == BINDINGS[name],
             f"unexpected baseline for {name}",
         )
         if old:
@@ -262,7 +269,81 @@ def check_candidate(root, artifact, android, pinned, mode=None):
     return len(project)
 
 
+def registry_lock(manifest, lock):
+    """Normalize the eight pinned sources without letting Cargo select versions."""
+    dep = tomllib.loads(manifest)["dependencies"]["godot"]
+    pinned = dep == tomllib.loads(PINNED_GODOT)["godot"]
+    need(
+        pinned or dep == tomllib.loads(REGISTRY_GODOT)["godot"],
+        "unexpected godot dependency",
+    )
+    packages = tomllib.loads(lock)["package"]
+    for name, checksum in BINDINGS.items():
+        (pkg,) = [p for p in packages if p["name"] == name]
+        api = name == "gdextension-api"
+        version = "0.5.1" if api else "0.5.5"
+        if pinned:
+            source = (
+                f"git+https://github.com/godot-rust/godot4-prebuilt?branch=release-v0.5#{API[0]}"
+                if api
+                else f"git+https://github.com/godot-rust/gdext?rev={GDEXT[0]}#{GDEXT[0]}"
+            )
+            pinned_version = "0.5.1" if api else "0.5.4"
+            before = (
+                f'name = "{name}"\nversion = "{pinned_version}"\nsource = "{source}"'
+            )
+            after = f'name = "{name}"\nversion = "{version}"\nsource = "{REGISTRY}"\nchecksum = "{checksum}"'
+            need(
+                pkg["version"] == pinned_version
+                and pkg.get("source") == source
+                and "checksum" not in pkg
+                and lock.count(before) == 1,
+                f"unexpected Git package {name}",
+            )
+            lock = lock.replace(before, after)
+        else:
+            need(
+                pkg["version"] == version
+                and pkg.get("source") == REGISTRY
+                and pkg.get("checksum") == checksum,
+                f"unexpected registry package {name}",
+            )
+    return lock
+
+
+def prepare_registry(root):
+    """Restore the neutral baseline only inside the extracted player tree."""
+    manifest = root / "Cargo.toml"
+    lock = root / "Cargo.lock"
+    before = lock.read_text()
+    baseline = registry_lock(manifest.read_text(), before)
+    if baseline != before:
+        change(manifest, PINNED_GODOT, REGISTRY_GODOT)
+        change(
+            root / "src/graphwar_game_recorder.rs",
+            "godot::sys::is_initialized()",
+            "godot::sys::is_godot_initialized()",
+            2,
+        )
+        lock.write_text(baseline)
+
+
+def baseline_revision(name):
+    rev = (
+        git(REPO_ROOT, "rev-parse", "--verify", "--end-of-options", name + "^{commit}")
+        .decode()
+        .strip()
+    )
+    registry_lock(
+        git(REPO_ROOT, "show", rev + ":Cargo.toml").decode(),
+        git(REPO_ROOT, "show", rev + ":Cargo.lock").decode(),
+    )
+    return rev
+
+
 def assemble(args):
+    if not args.sources_only:
+        rev = baseline_revision(args.revision)
     args.out.mkdir()
     work = args.out.resolve(strict=True)
     variants = args.variant or VARIANTS
@@ -272,17 +353,6 @@ def assemble(args):
         print("Candidate binding and API", GDEXT[0], API[0], flush=True)
     if args.sources_only:
         return
-    rev = (
-        git(
-            REPO_ROOT,
-            "rev-parse",
-            "--verify",
-            "--end-of-options",
-            args.revision + "^{commit}",
-        )
-        .decode()
-        .strip()
-    )
     print("Project", rev, flush=True)
     for old in (False, True):
         group = [k for k in variants if k.startswith("old-") == old]
@@ -292,6 +362,7 @@ def assemble(args):
         extract(REPO_ROOT, rev, root, INPUTS)
         manifest = root / "Cargo.toml"
         manifest.write_text(player_manifest(manifest.read_text()))
+        prepare_registry(root)
         if old:
             prepare_old(root)
             pinned = snapshot(work)
@@ -385,7 +456,11 @@ def main():
     p.add_argument(
         "--out", required=True, type=Path, help="new directory with an existing parent"
     )
-    p.add_argument("--revision", default="HEAD", help="project Git revision")
+    p.add_argument(
+        "--revision",
+        default=HISTORICAL,
+        help="project revision locked to 0.5.5 or 477501f (default %(default)s)",
+    )
     p.add_argument(
         "--sources-only",
         action="store_true",

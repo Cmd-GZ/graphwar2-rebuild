@@ -19,6 +19,7 @@ from unicorn.x86_const import UC_X86_REG_RIP as IP, UC_X86_REG_XMM0 as X0
 from unicorn.x86_const import UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI
 from unicorn.x86_const import UC_X86_REG_RDX as DX, UC_X86_REG_RCX as CX, UC_X86_REG_R8 as R8
 
+from gdext_layout import player_layout
 from gdext_registration import initialize, player, targets
 from gdext_virtuals import FORMAT, lookup
 from linux_oracle import _require as check, emu, ROOT, REF_DIR
@@ -63,13 +64,14 @@ class Axis:
 
         if path is None:
             fmt = FORMAT["linux"]
-            cast, weak, rtti = 0x44b9b0, 0x44ac60, {0x4066c0}
+            dynamic, cache, weak, rtti = 0x409120, 0x9c10b0, 0x44ac60, {0x4066c0}
             calls = [v.rq(p) for p in (0x9bb000, 0x9bc018, 0x9bc028, 0x9bc228)]
             check(calls == [0x8925f0, 0x8ad940, 0x8ac350, 0x8abff0])
             check(v.rq(0x9bb7d0) == 0x4e05b0)
         else:
             fmt = one("::string_name::StringName as core::fmt::Display>::fmt")
-            cast = one("::Control>>::cast::<", "::axis_drawer::AxisDrawer>", "Gd<godot_core::gen")
+            dynamic = one("::Control>>::is_dynamic_class")
+            cache = one("::axis_drawer::AxisDrawer as ", "::class_id::CLASS_ID")
             weak = one("::Control>>::from_obj_sys_weak")
             rtti = addresses("::Control>>::check_rtti")
             calls = [one("::Control>::get_size"), one("::CanvasItem>::draw_set_transform_full"),
@@ -78,6 +80,9 @@ class Axis:
             check(bool(model) == previous, (self.label, "unexpected player model symbols", model))
         rows, _ = initialize(t, t.initializers())
         self.row = rows["AxisDrawer"]
+        self.class_id = v.rq(cache) >> 32
+        entry = v.rq(t.names) + self.class_id * 40
+        check(v.rd(v.rq(entry + 8), v.rq(entry + 16)) == b"AxisDrawer")
         resolver = self.row["get_virtual"]
         resolve = lookup(t, fmt)
         self.ready = resolve(resolver, "_ready", DRAW)
@@ -100,7 +105,9 @@ class Axis:
                 v.rq(p) for p in (0x9ba6a8, 0x9bb698, 0x9bb6a0, 0x9bad68, 0x9ba5a0))
         else:
             binding = one("::BindingStorage>::storage::BINDING")
-            live = 0x12e8
+            layout = player_layout(v.data, arch="x86_64")
+            check(binding == layout.binding == v.rq(layout.got))
+            live = layout.live
             ensure = one("::BindingStorage>::ensure_main_thread")
             naming = one("::ClassId>::string_sys")
             construct = one("godot_ffi::classdb_construct_object")
@@ -147,7 +154,13 @@ class Axis:
         v.hook(dealloc, lambda u: self.frees.append(tuple(u.reg_read(r) for r in (DI, SI, DX))))
         for pc in rtti:
             v.hook(pc, self.check_rtti)
-        v.hook(cast, self.cast)
+        # Run the cast even when it was inlined. Its result initially has
+        # no cached storage, so base_mut must call object_get_instance_binding.
+        v.hook(dynamic, self.cast)
+        get_binding = v.alloc(8)
+        v.wq(binding + 0x1260, 0x713)
+        v.wq(binding + 0x428, get_binding)
+        v.hook(get_binding, self.binding)
         v.hook(weak, self.weak)
         for kind, pc in zip(OPERATIONS, calls):
             v.hook(pc, lambda u, kind=kind: self.canvas(u, kind))
@@ -172,15 +185,29 @@ class Axis:
 
     def check_rtti(self, u):
         name = self.vm.rd(u.reg_read(SI), u.reg_read(DX)).decode()
-        check(name in ("clone", "upcast_ref"))
+        check(name in ("clone", "upcast_ref", "cast"))
         check(self.vm.rd(u.reg_read(DI), 16) == self.pair)
-        self.events.append(name)
+        if name == "cast":
+            check(self.cast_arg is None)
+            self.cast_arg = u.reg_read(DI)
+        else:
+            self.events.append(name)
 
     def cast(self, u):
         self.state(0)
-        check(pack(u.reg_read(SI), u.reg_read(DX)) == self.pair)
-        self.vm.wr(u.reg_read(DI), self.pair + pack(self.storage))
+        check(u.reg_read(DI) == self.cast_arg)
+        check(self.vm.rd(self.cast_arg, 16) == self.pair)
+        check((u.reg_read(SI) & 0xffff) == self.class_id)
+        self.cast_arg = None
         self.events.append("cast")
+        return 1
+
+    def binding(self, u):
+        self.state(0)
+        check(u.reg_read(DI) == self.obj and u.reg_read(SI) == 0x713)
+        check(all(struct.unpack("<3Q", self.vm.rd(u.reg_read(DX), 24))))
+        self.events.append("binding")
+        return self.storage
 
     def weak(self, u):
         check(u.reg_read(DI) == self.obj)
@@ -217,7 +244,7 @@ class Axis:
         v = self.vm
         self.size = struct.unpack("<II", struct.pack("<ff", *size))
         self.events, self.ops, self.reads, self.flip = [], [], [], flip
-        self.size_guard = None
+        self.size_guard = self.cast_arg = None
         if mode is not None:
             v.wr(self.cell + 24, bytes([mode]))
         original = v.rd(self.cell, 80)
@@ -234,8 +261,9 @@ class Axis:
         expected = []
         for name in ["size", *(op[0] for op in self.ops)]:
             if not self.previous or name != "size":
-                expected.extend(["clone", "cast"])
+                expected.extend(["clone", "cast", "binding"])
             expected.extend(["weak", "upcast_ref", name])
+        check(self.cast_arg is None)
         check(expected == self.events, (context, self.events[:16]))
         positions = (0,) if self.previous else READS.get(len(self.ops) - 2)
         check(positions, (context, "unexpected operation count", len(self.ops)))

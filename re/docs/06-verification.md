@@ -10174,6 +10174,7 @@ done
 "$P" re/tools/player_grid_signatures.py --check
 for lib in "$L" "$V"; do
   "$P" re/tools/grid_callback_order.py --check --player "$lib"
+  # 本节样本有独立调用。若 load_items 已内联，按 §400 改用 --player-abi inline。
   "$P" re/tools/grid_item_lookups.py --check --player "$lib" --player-host shared --player-abi unit
   "$P" re/tools/player_node_misses.py --check --player "$lib"
 done
@@ -11005,4 +11006,89 @@ python3 -B re/tools/test_replay_clip_exit_scene.py
 "$P" -B re/tools/replay_export_scene.py --check --client "$VIDEO_CLIENT" --check-sizes
 "$P" -B re/tools/replay_export_scene.py --check --client "$DEBUG_CLIENT" --trace-debug
 "$P" -B re/tools/replay_export_scene.py --check --client "$PLAIN_CLIENT" --no-video
+```
+
+## 400. 分开识别绑定来源与优化后的调用边界
+
+〔观测〕这组 Linux x86-64 实验使用 Rust 1.99.1。以 `a4480e3c` 的录制路径为基准，比较 0.5.5 预载的普通库、录像库（SHA-256 前缀 `6693e36a`、`983b10f9`）与切换绑定及录制器 API 名称的 477501f 延迟组（`910f7f00`、`5711e951`）。这些是复原库的地址。原版调用点见 §362–363、§383–388。对照另包括 `ac0d308f` 这一代的四份库及 `7d5eee14` 的四种加载组合。
+
+- 〔观测〕[绑定布局](../tools/gdext_layout.py)从 ELF 识别类表的大小、GOT 和初始化写入。转换失败的 `gd.rs` 路径另指向 0.5.5 的 431 行或历史绑定的 449 行。路径中仅留下 `/gdext/` 的实验库还需核对构建输入，不能由方法表的大小断定提交。
+- 〔观测〕在 `6693e36a` 的 `ready`（`0x44a410`）中，`0x44b2bb` 附近已经进入内联建表。`5711e951` 相应位置为 `0x48a658`。前者的回放处理另在 `0x44d171` 保存根到 `rsp+0x58`。后者 `ready` 的根从 `0x4897b8` 经 `rbx` 和 `0x4897f6` 的 `rsp+0x50` 交给后续调用。栈槽偏移都只属于该次构建。
+- 〔观测〕[交接检查](../tools/ready_copies.py)先查寄存器、栈上接收者与返回位置，跳过其他控制器内部工作。[加载检查](../tools/grid_item_lookups.py)和[回调检查](../tools/grid_callback_order.py)单独进入内联段，检查三个 VBox、控件缺失、按钮注册与释放。十二份库里三份没有独立 `load_items` 调用。此时不能据调用者反推独立函数的返回约定。
+- 〔观测〕`983b10f9` 把配置构造并入节点初始化。默认值、文件读取和关闭分别见 `0x48284d`、`0x48286c`、`0x482f4d`。`0x483296` 与 `0x4832f2` 复制 176 和 200 字节，随后 `0x483308` 取得启动参数。[档案检查](../tools/player_config_lifetime.py)跟踪这条实际路径。部分类引用检查会内联，[引用检查](../tools/refcounted_checks.py)执行 `check_rtti` 并核对引擎调用的参数，不测引擎内部存活判定。
+
+[分组构建](../tools/gdext_probe_build.py)默认固定在 `7d5eee14`，可显式传 `--revision`。在导出的临时副本内先校验并统一两份绑定锁的格式，再分别选择 registry 或历史路径源。`old-lazy` 等四个名称沿用 §378 实验命名，不随默认依赖变化。此处的路径构建不代替正式入口验收。
+
+```bash
+# P 是项目 venv 中的 Python，L 和 V 为同代未 strip 的普通与录像库。
+"$P" -B re/tools/test_gdext_probe.py
+"$P" -B re/tools/test_gdext_registration.py
+"$P" -B re/tools/gdext_layout.py --arch x86_64 "$L" "$V"
+for probe in ready_first ready_copies ready_holder ready_tail; do
+  "$P" -B "re/tools/$probe.py" --check --negative --player "$L" --player "$V"
+done
+for lib in "$L" "$V"; do
+  "$P" -B re/tools/module_registration.py --player "$lib"
+  "$P" -B re/tools/player_config_lifetime.py --check --player "$lib"
+  "$P" -B re/tools/replay_row_lifetime.py --check --player "$lib"
+done
+```
+
+## 401. 待机环绘制期间的可变借用
+
+〔观测〕§393 检查绘制时对视图的借用。本节单独核实复原端的 `InaccessibleGuard`。旧探针给了三个假值，还假定每次释放都单独调用析构函数。在 `983b10f9` 录像库的箭头路径上，`0x4fc05a` 调用 `0x4f0fa0` 创建借用，释放却被内联。`0x4fc1f7..0x4fc20a` 比较借用深度，旧桩的值会经 `0x4fc8e8` 走向 `unwrap_failed`。没有观察到真实游戏因此触发 panic。
+
+〔观测〕[绘制探针](../tools/ring_draw_lifetime.py)用已持有可变借用的状态进入。访问器由宿主代替时同时提供对应的 guard 和状态，访问器被内联时执行库内构造。释放一律由客体完成。检查深度、指针、计数和不可访问标志，离开时比对全部 48 字节。录像库在 `0x4fc226` 调用 `unset_inaccessible`，`0x4fc245` 还原指针，`0x4fc249` 写回深度。
+
+〔观测〕[回放检查](../tools/ring_replay_cadence.py)的检查点跳转会在一次模拟调用内重放多条事件。并行时一次未返回到哨兵，另两轮重跑同一入口 `0x498240` 分别耗时约 24.8、24.0 秒并正常返回。〔推断〕这与原 30 秒上限有关，首次失败没有保留超时标记。两侧只给前后跳转 90 秒，其余调用时限不变，未返回仍失败。运行时间是探针墙钟时间，与游戏帧数无关。
+
+〔观测〕§400 的两份普通库和两份录像库分别独立复跑。每份都和 Linux 原版核对了 43 次绘制、249 条圆弧、57 个箭头和 544 次回放派发，含初次载入和三次回退。样本使用冻结回放片段和模拟时钟，未测 GPU 呈现时间。
+
+```bash
+for lib in "$L" "$V"; do
+  "$P" -B re/tools/ring_draw_lifetime.py --check --negative --player "$lib"
+  "$P" -B re/tools/ring_join_timing.py --check --negative --player "$lib"
+  "$P" -B re/tools/ring_room_opening.py --check --player "$lib"
+  "$P" -B re/tools/ring_replay_cadence.py --check --player "$lib"
+done
+```
+
+## 402. ARM64 在初始化中成对取回节点和构造 Callable
+
+〔观测〕原版 Android 2.0.60 的 SHA-256 前缀为 `8a612e95`。复原版 `7e7d5588` 用 0.5.5 预载，`f5a910f7` 是按 `ac0d308f` 这一代源码切换到 477501f 延迟的实验库。以下地址按各自映像解释。
+
+- [转换和输入借用](../tools/android_ready.py)在 `f5a910f7` 的 `0x418810` 看到 `stp x20, x19, [sp, #0x90]`，随后六次转换从同一槽成对装入 `x0, x1`，包括 `0x418a7c`。根对象另存于 `sp+0xc0`，输入控件写入和后端访问会分别读取。探针保留对栈写入来源和转换次数的检查。
+- [内联按钮加载](../tools/android_grid.py)在此库从 `0x41914c` 追踪根、句柄与纹理加载器，在 `0x419224` 进入内联部分。三处 VBox 的失败路径共享一个 `unwrap_failed`，另外五处单独检查。四份延迟加载实验库每份 14 例均与原版对齐，另跑 [7 组扰动](../tools/android_player_controls.py)。旧对照 `7e141799` 的 14 例中有 13 例在扣除额外引用检查后仍不同。
+- [末段信号连接](../tools/android_ready_tail.py)进入实际的 `Callable::from_object_method`。原版 `0x39b850 → 0x36db18` 与 `7e7d5588` 的 `0x39aa9c → 0x4114d8` 从 `x8` 收返回槽。`f5a910f7` 在 `0x419cd0 → 0x4072c4` 改用 `x0`，节点、方法名和长度各顺移一位。原先观察到的长度 671598 实为指针 `0xa3f6e`。两种形式都在引擎构造入口查两个参数指针和目标槽。缩短方法名和改坏参数指针的负对照均被拒绝。
+
+〔未知〕这些离线片段没有执行系统商店、账户或权限回调，未测真机。`--source` 应指向构建该库时的根节点文件，错配行号必须报错。
+
+```bash
+# A 为 0.5.5 预载的 ARM64 库，X 为 477501f 实验库，XS 为后者的根节点源码。
+"$P" -B re/tools/android_ready.py --check --negative --player "$A"
+"$P" -B re/tools/android_ready.py --check --player "$X" --source "$XS"
+"$P" -B re/tools/android_ready_tail.py --check --negative --player "$A"
+"$P" -B re/tools/android_ready_tail.py --check --player "$X" --source "$XS"
+"$P" -B re/tools/android_grid.py --check --player "$A" --old-lazy "$X"
+"$P" -B re/tools/android_player_controls.py --player "$A" --old-lazy "$X"
+```
+
+## 403. 主线程建表按实际加载的库核对
+
+〔观测〕[场景探针](../tools/hashmap_order_scene.py)原先在 `--strict-main --check` 下固定接受 27 或 28 次。用 `p5_client_screens` 重现时，原版和两份 Linux 玩家库的业务计数都是 212，去除轮询三元组后都是 140。`6693e36a` 的引擎计数 27 通过，`910f7f00` 的 32 被旧检查拒绝。后者与原版同为 32。仅凭总数无法分辨这 32 次是否出自同一组调用。
+
+〔观测〕严格模式读取场景快照内的玩家 ELF。先以 §400 的路径和布局选组，再校验主线程在 `pre_dlopen` 的每处调用、展开序号、增量和诊断计数。只允许指定方法表入口合并两次增量。原版固定 32，0.5.5 预载固定 27，历史绑定延迟组固定 32。检查完整台账的内部建表总数，以免前缀正确却又多出一次建表。两种交叉组合仍由 §378 的分组实验单独检查。
+
+〔观测〕在 `p5_client_screens` 重跑六组。按 0.5.5 预载、延迟和 477501f 预载、延迟排列，`7d5eee14` 这代库的计数各为 27、33、26、32。`6693e36a` 和 `910f7f00` 分别为 27 和 32。193 次业务操作按序比较，另 19 次重新订阅比较多重集。延迟组 `910f7f00` 虽和原版同为 32 次，这次仍有 17 个重新订阅位置变动。
+
+〔观测〕两个版本各跑 11 场，含第 3 档机器人搜索、战役切换和双进程。每场的业务、服务端和搜索对照都通过。双进程的房主和远端单独检查，各有 174 次非轮询业务建表，诊断计数为零。[归档](../fixtures/hashmap_order_truth.jsonl)仍为 0.5.5 预载时的 11 条。用延迟组导出时须另传 `--out`，不可替换这份历史归档。检验会拒绝漏掉远端、调换两侧标签或把双进程改写成一条同名普通记录。
+
+〔未知〕此处按既定规则比较 19 项重新订阅的多重集与可变轮询次数，不能推出真实墙钟下的线程交错或任意一局的迭代顺序。此次 `p1_mid` 没有再现 C-30，未据此关闭 C-30 或 C-31。
+
+```bash
+# C 与 X 是两份已导入的 Linux 客户端目录。隔离本机网络并启用回环。
+"$P" -B -m unittest discover -s re/tools -p 'test_hashmap*.py'
+for client in "$C" "$X"; do
+  "$P" -B re/tools/hashmap_order_scene.py --client "$client" --strict-main --check --all --p1-tail
+done
 ```

@@ -185,6 +185,21 @@ def _verify(block, pc, layout, table):
             )
 
 
+def cast_location(player):
+    """Identify the RawGd cast site independently of the class table layout."""
+    if player is None:
+        return "/477501f/godot-core/src/obj/gd.rs", 449
+    image = player if isinstance(player, bytes) else Path(player).read_bytes()
+    candidates = (
+        ("/477501f/godot-core/src/obj/gd.rs", 449),
+        ("/gdext/godot-core/src/obj/gd.rs", 449),
+        ("/godot-core-0.5.5/src/obj/gd.rs", 431),
+    )
+    sites = [loc for loc in candidates if loc[0].encode() in image]
+    need(len(sites) == 1, f"expected one gd.rs path, found {sites}")
+    return sites[0]
+
+
 def player_layout(image, *, arch=None, mode=None):
     """Prefer the immutable ELF bytes already used by the probe. All addresses are RVAs."""
     data = image if isinstance(image, bytes) else Path(image).read_bytes()

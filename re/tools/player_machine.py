@@ -21,7 +21,7 @@ from eval_oracle import linux_math_symbol
 from linux_oracle import SHA256, _require
 from owner_drop_oracle import player_image
 from v2_task_d12_calls import LinuxElf, MiniEmu
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_QUERY_TIMEOUT
 
 
 TCP_HANDLER = (
@@ -380,7 +380,7 @@ class Machine(MiniEmu):
     def u32(self, a):
         return struct.unpack("<I", self.rd(a, 4))[0]
 
-    def invoke(self, pc, *args):
+    def invoke(self, pc, *args, timeout_us=30_000_000):
         # Enter after the SysV call instruction's return address has been pushed.
         sp = self.STACK_BASE + self.STACK_SIZE - 0x2008
         self.wr(sp, struct.pack("<Q", self.RET_SENTINEL))
@@ -388,6 +388,9 @@ class Machine(MiniEmu):
         _require(len(args) <= 6, "SysV register arguments only")
         for r, v in zip((DI, SI, DX, CX, R8, R9), args):
             self.uc.reg_write(r, v)
-        self.uc.emu_start(pc, self.RET_SENTINEL, timeout=30_000_000)
-        _require(self.uc.reg_read(IP) == self.RET_SENTINEL, ("guest did not return", hex(pc)))
+        self.uc.emu_start(pc, self.RET_SENTINEL, timeout=timeout_us)
+        ip = self.uc.reg_read(IP)
+        if ip != self.RET_SENTINEL:
+            reason = "guest timed out" if self.uc.query(UC_QUERY_TIMEOUT) else "guest did not return"
+            raise AssertionError((reason, hex(pc), hex(ip), timeout_us))
         return self.uc.reg_read(AX)

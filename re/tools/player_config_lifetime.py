@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check player.config ownership and buffer growth in Linux x86-64 machine code.
 
-Unicorn runs new (including load) and save. FileAccess, GString conversion,
-environment lookup and allocation are synthetic. No user data or Godot needed.
+Unicorn runs new (standalone or inlined into root init), load and save.
+FileAccess, GString conversion, environment lookup and allocation are synthetic.
+No user data or Godot needed.
 Compare the first new/save step in the existing fixture and targeted cases.
 --previous checks the older allocation and file-release order. --before-ffi
 checks the later build that still passed borrowed GStrings to gdext. --player
@@ -16,9 +17,10 @@ from itertools import zip_longest
 from pathlib import Path
 
 from campaign_guest import CampaignGuest, values, words
+from gdext_layout import linux_player_layout
 from linux_oracle import ROOT, SHA256
 from linux_oracle import _require as check
-from player_machine import CX, DI, DX, IP, SI
+from player_machine import CX, DI, DX, IP, R8, R9, SI, SP
 
 PREVIOUS = {
     "2ca0d3b49d44a3bafe6249f04a610d41e2a799663ab8f1de505b8380fdc991aa",
@@ -34,10 +36,105 @@ PATH = "user://player.config"
 FALLBACK = "FALLBACK-12345678"
 
 
+class InlineMethods:
+    """Observe inlined eager methods at the next typed dispatch boundary."""
+
+    def __init__(self, profile, layout, *, os_calls):
+        self.p, self.m, self.os_calls = profile, profile.vm, os_calls
+        self.pending = None
+        self.slots = {}
+        m = self.m
+        self.stage = 0
+        self.instance = m.alloc(8)
+        owner = "Os" if os_calls else "FileAccess"
+        kind = "str" if os_calls else "alloc::string::String"
+        into = f"<&{kind} as godot_core::meta::args::as_arg::AsArg<{GSTRING}>>::into_arg"
+        profile.hook(m.one(into), self.convert)
+        profile.hook(m.pick(f"::{owner}>::__validated_obj"), self.validate)
+        profile.hook(m.pick("::BindingStorage>::ensure_main_thread"), self.guard)
+        table = "core" if os_calls else "scene"
+        rows = {b"has_environment": 0x408, b"get_environment": 0x410} if os_calls else {b"store_string": 0x15B70}
+        size = max(rows.values()) + 8
+        cache = m.alloc(size)
+        m.wr(layout.table(table), words(size // 8))
+        m.wr(layout.eager_ptr_slot(table), words(cache))
+        arg = f"godot_core::meta::args::cow_arg::CowArg<{GSTRING}>"
+        for key, offset in rows.items():
+            self.slots[key] = m.alloc(8)
+            m.wr(cache + offset, words(self.slots[key]))
+            result = GSTRING if key == b"get_environment" else "bool"
+            signature = f"<godot_core::meta::signature::Signature<({arg},), {result}>>::out_class_ptrcall"
+            if os_calls:
+                profile.hook(m.one(signature), lambda u, key=key: self.call_os(u, key))
+            else:
+                # The eager 477501f build also inlines out_class_ptrcall.
+                caller = (
+                    f"<({arg},) as godot_core::meta::param_tuple::OutParamTuple>::with_type_pointers::"
+                    f"<godot_core::meta::signature::pack_ptrcall_args<({arg},), bool, "
+                    + signature + "::{closure#0}>::{closure#0}, bool>"
+                )
+                for site in m.sites(caller):
+                    profile.hook(site, self.call_store)
+
+    def convert(self, u):
+        check(self.stage == 0)
+        self.stage = 1
+        self.pending = self.p.argument(u, "str" if self.os_calls else "alloc::string::String")
+        self.token = words(self.m.alloc(8), self.m.alloc(8))
+        out = u.reg_read(DI)
+        self.m.wr(out, self.token)
+        return out
+
+    def guard(self, _):
+        if self.pending is not None:
+            check(self.stage == 1)
+            self.stage = 2
+
+    def validate(self, u):
+        check(self.stage == 2)
+        self.stage = 3
+        if self.os_calls:
+            check(self.m.rd(u.reg_read(DI), 16) == words(0xBBBB, 0xAAAA))
+        else:
+            self.p.handle(u, 2)
+        return self.instance
+
+    def dispatch(self, key, arg, method, instance):
+        check(self.stage == 3 and self.pending is not None)
+        check(method == self.slots[key] and instance == self.instance, ("inline slot", key))
+        check(self.m.rd(arg, 16) == self.token, "inlined argument changed")
+        value = self.pending
+        self.pending, self.stage = None, 0
+        return value
+
+    def call_os(self, u, method):
+        check((u.reg_read(DX), u.reg_read(R8), u.reg_read(R9)) == (2, len(method), 1))
+        check(self.m.rd(u.reg_read(SI), 2) == b"Os" and self.m.rd(u.reg_read(CX), len(method)) == method)
+        sp = u.reg_read(SP)
+        _, key = self.dispatch(method, self.m.rq(sp + 16), u.reg_read(DI), self.m.rq(sp + 8))
+        if method == b"has_environment":
+            self.p.event("has", key)
+            return int(key in self.p.env)
+        self.p.event("get", key)
+        return self.p.token("env", self.p.env[key])
+
+    def call_store(self, u):
+        m = self.m
+        args = u.reg_read(SI)
+        context, slot, instance = (m.rq(args + i) for i in (0, 8, 16))
+        owner, n, name, size = (m.rq(context + i) for i in (8, 16, 24, 32))
+        check(m.rq(context) == 2**64 - 1 and (n, size) == (10, 12))
+        check(m.rd(owner, n) == b"FileAccess" and m.rd(name, size) == b"store_string")
+        value = self.dispatch(b"store_string", u.reg_read(DI), m.rq(slot), m.rq(instance))
+        return self.p.write_value(value)
+
+
 class Profile(CampaignGuest):
     def __init__(self, path=None, *, borrowed=False):
         super().__init__(path)
         self.borrowed = borrowed
+        self.rtti = self.checked = False
+        self.inline = self.root_init = None
         m = self.vm
         self.config, self.fs, self.env_arg = m.alloc(176), m.alloc(256), m.alloc(8)
         self.mode = self.retained = 0
@@ -59,7 +156,7 @@ class Profile(CampaignGuest):
             self.observe(0x91E260, self.clone)
             self.observe(0x461100, self.reserve)
         else:
-            self.install_player()
+            self.install_player(path)
         self.engine_stub(0x11E0, self.drop_string)
         self.engine_stub(0x418, self.destroy)
         for pc in self.saves:
@@ -69,30 +166,36 @@ class Profile(CampaignGuest):
         check(not self.loading and u.reg_read(DI) == self.config, "unexpected save receiver")
         self.at_save.append(self.state())
 
-    def install_player(self):
+    def install_player(self, path):
         m = self.vm
 
         def entries(method):
             hits = sorted({pc for pc, n in m.symbols if n == CONFIG + method
                            or n.startswith(CONFIG + method + "::<") and "::{closure" not in n})
-            check(hits, ("missing player method", method))
+            check(hits or method == "new", ("missing player method", method))
             return hits
 
-        [self.new] = entries("new")
+        if constructors := entries("new"):
+            [self.new] = constructors
+        else:
+            self.install_inlined_new()
         self.saves = entries("save")
-        self.binding = m.pick("::BindingStorage>::storage::BINDING")
-        m.wr(self.binding + 0x12E8, b"\1")
+        layout = linux_player_layout(m, path)
+        self.binding = layout.binding
+        m.wr(self.binding + layout.live, b"\1")
 
         def bind(suffix, fn, *, optional=False):
             pcs = {p for p, n in m.symbols if n.endswith(suffix)}
             check(pcs or optional, ("missing player seam", suffix))
             for pc in pcs:
                 self.hook(pc, fn)
+            return bool(pcs)
 
         bind("::FileAccess>>::check_rtti", self.noop)
         bind("::FileAccess>::get_as_text", self.read)
         bind("::FileAccess>::close", self.close)
         bind("::RefCounted>::unreference", self.unref)
+        self.rtti = bind("::RefCounted>>::check_rtti", self.ref_check, optional=True)
         bind("::BindingStorage>::ensure_main_thread", self.noop)
         bind("::GString as core::fmt::Display>::fmt", self.display)
         # The player may inline both PlayerConfigEnv methods. Enter at the
@@ -101,10 +204,14 @@ class Profile(CampaignGuest):
         bind("::Os>>::check_rtti", self.noop)
         key = GSTRING if self.borrowed else "str"
         value = GSTRING if self.borrowed else "alloc::string::String"
-        bind(f"::Os>::has_environment::<&{key}>", self.has_env)
-        bind(f"::Os>::get_environment::<&{key}>", self.get_env)
+        has = bind(f"::Os>::has_environment::<&{key}>", self.has_env, optional=not self.borrowed)
+        get = bind(f"::Os>::get_environment::<&{key}>", self.get_env, optional=not self.borrowed)
         bind(f"::FileAccess>::open::<&{key}>", lambda u: self.open(u, key))
-        bind(f"::FileAccess>::store_string::<&{value}>", lambda u: self.store(u, value))
+        store = bind(f"::FileAccess>::store_string::<&{value}>", lambda u: self.store(u, value),
+                     optional=not self.borrowed)
+        check(has == get and (has or store), "unexpected inline methods")
+        if not has or not store:
+            self.inline = InlineMethods(self, layout, os_calls=not has)
         if self.borrowed:
             bind("::GString as core::convert::From<&str>>::from", self.arg)
             bind("::GString as core::convert::From<&alloc::string::String>>::from",
@@ -115,6 +222,43 @@ class Profile(CampaignGuest):
         reserve = "<alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>"
         for pc in m.sites(reserve):
             self.observe(pc, self.reserve)
+
+    def install_inlined_new(self):
+        """Run the real root init prefix through the config's move into its Rc."""
+        m = self.vm
+        self.new = m.pick("::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::init")
+        end = min(pc for pc, _ in m.symbols if pc > self.new)
+        self.root_init = m.alloc(0x2000)
+        self.init_end = end
+        host = m.host
+
+        def capture(u, name):
+            if name == "memcpy" and self.loading and self.new < m.rq(u.reg_read(SP)) < end:
+                dst, src, size = values(u, DI, SI, DX)
+                if src == self.local or self.moves:
+                    check(not (self.mode or self.retained or self.checked or self.text_ptr or self.gstrings),
+                          "config moved before temporary cleanup")
+                    self.moves.append((dst, src, size))
+            return host(u, name)
+
+        def finish(u):
+            check(self.loading and self.local and self.new < m.rq(u.reg_read(SP)) < end)
+            check(len(self.moves) == 2, ("config moves", self.moves))
+            (dst, src, size), (rc, tmp, full) = self.moves
+            lo, hi = u.reg_read(SP), m.STACK_BASE + m.STACK_SIZE
+            check(lo < tmp <= hi - 200 and lo < src <= hi - 176, "config locals")
+            check(src + 176 <= tmp or tmp + 200 <= src, "overlapping locals")
+            check((src, size, dst, full) == (self.local, 176, tmp + 24, 200), self.moves)
+            check(m.rd(rc, 200) == words(1, 1, 0) + m.rd(self.local, 176), "config move")
+            # The caller's Rc envelope is additional to new()'s own allocations.
+            check(self.events[-1:] == [("alloc", 200, 8)], "missing Rc envelope")
+            self.events.pop()
+            check(self.blocks.pop(rc, None) == (200, 8), "missing Rc storage")
+            self.config = rc + 24
+            u.reg_write(IP, m.RET_SENTINEL)
+
+        m.host = capture
+        self.observe(m.pick("::GraphwarRootNode>::user_args"), finish)
 
     def string(self, out, text):
         data = text.encode()
@@ -178,6 +322,8 @@ class Profile(CampaignGuest):
     def local_config(self, u):
         # new() copies this local to the caller only after destroying temporaries.
         check(self.loading and self.local is None)
+        if self.root_init:
+            check(self.new < self.vm.rq(u.reg_read(SP)) < self.init_end, "default outside root init")
         self.local = u.reg_read(DI)
 
     def drop_string(self, u):
@@ -196,7 +342,10 @@ class Profile(CampaignGuest):
 
     def store(self, u, kind="alloc::string::String"):
         self.handle(u, 2)
-        p, text = self.argument(u, kind)
+        return self.write_value(self.argument(u, kind))
+
+    def write_value(self, value):
+        p, text = value
         check(p in self.blocks and self.blocks[p][1] == 1 and not self.text_ptr)
         self.text_ptr = p
         self.event("store", text, self.store_ok)
@@ -207,7 +356,14 @@ class Profile(CampaignGuest):
         self.event("close")
         self.mode = 0
 
+    def ref_check(self, u):
+        check(not self.mode and self.retained and not self.checked)
+        check(values(u, DI, SI) == [0x2220 + self.retained, 0x3333], "file RTTI handle")
+        self.checked = True
+
     def unref(self, u):
+        check(self.checked == self.rtti, "unexpected file release checks")
+        self.checked = False
         check(not self.mode)
         self.handle(u, self.retained)
         self.event("unref")
@@ -297,10 +453,16 @@ class Profile(CampaignGuest):
                 self.string(self.config + i * 24, text)
             m.wr(self.config + 168, struct.pack("<IBB", initial["counter"], initial["unlocked"], initial["muted"]))
         try:
-            m.invoke(entry, self.config, self.fs, self.env_arg)
+            if self.loading and self.root_init:
+                self.moves, self.config = [], None
+                m.invoke(entry, self.root_init, self.fs)
+                check(self.config is not None, "root init did not reach user_args")
+            else:
+                m.invoke(entry, self.config, self.fs, self.env_arg)
         except Exception:
             print("guest interrupted", hex(m.uc.reg_read(IP)), self.events[-8:])
             raise
+        check(not self.checked and (self.inline is None or self.inline.stage == 0))
         check(not self.mode and not self.retained and not self.text_ptr and not self.gstrings,
               (self.mode, self.retained, self.text_ptr, self.gstrings))
         state = self.state()

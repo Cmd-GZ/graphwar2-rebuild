@@ -17,6 +17,7 @@ from pathlib import Path
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import UC_X86_REG_RIP as IP, UC_X86_REG_RAX as AX, UC_X86_REG_XMM2 as X2
 
+from gdext_layout import player_layout
 from linux_oracle import _require as check
 from obstacle_lifetime_oracle import Lifetime
 from plane_oracle import PlaneOracle, DI, SI, DX, CX, R8, R9, SP, X0, X1, f32
@@ -116,7 +117,51 @@ def instrument(m):
     m.trace(0x46BD00, lambda *_: m.ops.append("lookup"))
 
 
+class ImageDrops:
+    """Let the outer RefCounted RTTI run, stopping at synthetic engine state."""
+
+    def __init__(self, m, sites):
+        self.m = m
+        self.checked = sites is not None
+        self.events = []
+        if self.checked:
+            class_id, name, alive = sites
+            hooks = m.hooks if isinstance(m, MiniEmu) else m.hook_funcs
+            hooks[class_id] = lambda _: 0x215
+            hooks[name] = self.name
+            hooks[alive] = self.alive
+
+    def name(self, u):
+        check(self.m.rd(u.reg_read(SI), 2) == struct.pack("<H", 0x215), "RefCounted id")
+        # Borrowed name. The tested 1.96 and 1.99 callers skip release on -1.
+        self.m.wq(u.reg_read(DI), (1 << 64) - 1)
+
+    def alive(self, u):
+        ctx = u.reg_read(DX)
+        check(self.m.rq(ctx + 32) == 10 and self.m.rd(self.m.rq(ctx + 24), 10) == b"upcast_ref")
+        self.events.append(("upcast_ref", u.reg_read(SI), u.reg_read(DI)))
+
+    def release(self, u, *_):
+        obj = u.reg_read(DI)
+        self.events.append(("unreference", self.m.rq(obj), self.m.rq(obj + 8)))
+
+    def finish(self, objs):
+        ops = ["upcast_ref", "unreference"] if self.checked else ["unreference"]
+        expected = [(op, obj, obj + 1) for obj in objs for op in ops]
+        check(self.events == expected, ("Image drops", self.events, expected))
+        self.events.clear()
+
+
+def original_drops(m):
+    check(m.rq(0x9BA8B8) == 0x88D750 and m.rq(0x9BB318) == 0x8A3BF0)
+    m.hook_funcs.pop(0x405D20, None)
+    m.drops = ImageDrops(m, (m.rq(0x9BB340), m.rq(0x9BB310), m.rq(0x9BB318)))
+    m.trace(m.rq(0x9BA8B8), m.drops.release)
+
+
 def observe(m):
+    if not isinstance(m, MiniEmu):
+        original_drops(m)
     m.ops, m.seen, m.images = [], [], []
 
     def write(u, access, ptr, width, value, label):
@@ -205,6 +250,7 @@ def cold():
     control = []
     m.trace(0x4066C0, lambda u, _: control.append(bytes(m.rd(u.reg_read(SI), u.reg_read(DX)))))
     m.full(True, False)
+    m.drops.finish([400])
     check(control == [b"clone", b"upcast_ref"], control)
     expected = "borrow=1 lock=1 lock=0 new=0 replace=0 image=512 child=512 borrow=0".split()
     check(m.ops == expected, m.ops)
@@ -263,6 +309,7 @@ def case(flip, bound):
     m.trace(0x4066C0, control)
     m.xmm_set(0, 0.016)
     m.invoke_sparse(PROCESS, m.scene)
+    m.drops.finish([402] * len(RECTS))
     expected = [(0x4B85C8, 0)] + [(0x4B8626, i) for i in range(len(RECTS))]
     check(clones == (expected if bound else []), clones)
     check(m.rd(m.scene + 80, 16) == vec and not m.rects())
@@ -420,7 +467,28 @@ class Player(MiniEmu):
             check(len(addrs) == 1, ("requires the unstripped x86_64 player build", parts, addrs))
             return addrs.pop()
 
+        self.gdext = player_layout(img.data, arch="x86_64")
+        bind = one("single_threaded::BindingStorage>::storage::BINDING")
+        check(self.rq(self.gdext.got) == bind == self.gdext.binding, "BINDING")
+        self.wr(bind + self.gdext.live, b"\1")
+        sites = None
+        if locate("::RefCounted>>::check_rtti"):
+            (class_id,) = {
+                pc for pc, n in symbols
+                if n.endswith("::RefCounted as godot_core::obj::traits::GodotClass>::class_id")
+            }
+            sites = (class_id, one("::ClassId>::to_cow_str"), one("::class_runtime::ensure_object_alive"))
+        self.drops = ImageDrops(self, sites)
+        print("player:", self.gdext.mode, "outer RefCounted check", self.drops.checked)
+
         def hook(fn, *parts):
+            if parts == ("::RefCounted>::unreference",):
+                def release(u):
+                    self.drops.release(u)
+                    return fn(u)
+
+                self.hooks[one(*parts)] = release
+                return
             if parts == ("::Image>::create_from_data",):
                 def image(u):
                     out = u.reg_read(DI)
@@ -536,7 +604,8 @@ class Player(MiniEmu):
     def scene_method(self, one, cls, method):
         """Run the ELF's scene table loader once, assigning distinct mock method binds."""
         if self.method_binds is None:
-            bind = one("single_threaded::BindingStorage>::storage::BINDING")
+            scene = self.gdext.table("scene")
+            check(self.gdext.mode == "eager", "unsupported inline lazy scene method")
             api, lookup = self.alloc(0x500), self.alloc(8)
             self.wq(api + 0x4C8, lookup)  # classdb_get_method_bind
             names, methods = [None], {}
@@ -566,16 +635,15 @@ class Player(MiniEmu):
             try:
                 sp = self.STACK_BASE + self.STACK_SIZE - 0x2008
                 self.wq(sp, self.RET_SENTINEL)
-                for reg, arg in ((SP, sp), (DI, bind + 0x1298), (SI, api), (DX, 0)):
+                for reg, arg in ((SP, sp), (DI, scene), (SI, api), (DX, 0)):
                     self.uc.reg_write(reg, arg)
                 loader = one("::ClassSceneMethodTable>::load")
                 self.uc.emu_start(loader, self.RET_SENTINEL, count=1_500_000)
                 check(self.uc.reg_read(IP) == self.RET_SENTINEL)
-                check(self.rq(bind + 0x12A8) == len(methods))
+                check(self.rq(scene + 16) == len(methods))
             finally:
                 self.hooks = saved
             self.method_binds = methods
-            self.wr(bind + 0x12E8, b"\1")
             self.hooks[one("single_threaded::BindingStorage>::ensure_main_thread")] = lambda _: 0
         token = self.method_binds[cls, method]
 
@@ -789,6 +857,7 @@ class Player(MiniEmu):
         self.wr(self.pixels, b"\xa5\x5a" * 600000)
         self.wr(self.vec, original.queue_bytes)
         self.process_once()
+        self.drops.finish([402] * len(RECTS))
         check(len(self.overview_calls) == 1, ("overview count", self.overview_calls))
         pc, ret = self.overview_calls[0]
         print(f"player: flip={int(self.flip)} overview entry={pc:#x} return={ret:#x}")
@@ -944,6 +1013,7 @@ class Player(MiniEmu):
         check(
             self.rq(self.manager) == 2 and self.rq(self.arc) == 1 and self.rq(self.container + 16) == 0
         )
+        self.drops.finish([400])
         check(initial == expected_bytes, "first packed byte array")
         print("player: matched first 512 appends, lock, array replacement and attachment")
 

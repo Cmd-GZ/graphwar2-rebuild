@@ -154,23 +154,59 @@ def reference_sites(vm, text):
 
 def old_lazy_sites(vm, code, ready, sizes, one, text):
     """The 477501f player inlines load_items, new_alloc and the button upcast."""
-    eq(sizes[ready], 0x2530)
-    vm.start, vm.load, vm.end = ready + 0xA50, ready + 0xB24, ready + 0x1290
-    eq(code[vm.start], ("ldr", "x22, [sp, #0x60]"))
-    eq(code[ready + 0xA54], ("ldr", "x8, [x22, #0x1a8]"))
-    eq(code[ready + 0xA80], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
-    eq(code[ready + 0xAE8], ("str", "x10, [x9, #0x1e0]"))
-    eq(code[ready + 0xB20], ("str", "x8, [sp, #0x138]"))
-    eq(code[vm.load], ("cbz", f"x19, #{ready + 0x1D98:#x}"))
-    eq(code[ready + 0x1258], ("bl", f"#{vm.update:#x}"))
+
+    # The length of ready and the stack offsets change with unrelated code.
+    # Reconnect the clone, slot store, inlined load and update via their spills.
+    def site(op, args):
+        (pc,) = [p for p, insn in code.items() if insn == (op, args)]
+        return pc
+
+    vm.start = site("ldr", "x8, [x22, #0x1a8]") - 4
+    store = site("str", "x10, [x9, #0x1e0]")
+    vm.load = store + 0x3C
+    update = site("bl", f"#{vm.update:#x}")
+    vm.end = update + 0x38
+    eq(ready < vm.start < store < vm.load < update < vm.end <= ready + sizes[ready], True)
+    alloc = store - 0x68
+    eq(code[alloc], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
+    eq(code[alloc - 4], ("mov", "w1, #8"))
+    eq(code[alloc - 8], ("mov", "w0, #0x38"))
     eq(code[vm.end - 4], ("str", "x8, [x9, #0x10]"))
-    # Cold unwrap blocks inside ready. Stop at the normal Option::unwrap_failed hook.
-    vm.ranges = [(vm.start, vm.end), (ready + 0x1D98, ready + 0x1DBC)]
+
+    def spill(pc, op, reg):
+        insn, args = code[pc]
+        eq(insn, op)
+        m = re.fullmatch(rf"x{reg}, \[sp, #(0x[0-9a-f]+)\]", args)
+        if not m:
+            raise ValueError((hex(pc), args))
+        return int(m[1], 16)
+
+    vm.root_slot = spill(vm.start, "ldr", 22)
+    vm.rc_slot = spill(alloc + 0x18, "str", 8)
+    vm.loader_slot = spill(vm.load - 4, "str", 8)
+    eq(spill(store - 8, "ldr", 9), vm.root_slot)
+    eq(spill(update - 12, "ldr", 0), vm.rc_slot)
+    eq(code[update - 8], ("add", f"x1, sp, #{vm.loader_slot:#x}"))
+
+    # Three VBox exits share one unwrap. Five other missing values have
+    # individual exits. Only admit the cold code reached by these branches.
     failed = ("bl", f"#{one('core::option::unwrap_failed'):#x}")
-    eq(code[ready + 0x1DB8], failed)
-    for pc in (ready + 0x19E8, ready + 0x19F8, ready + 0x1A3C, ready + 0x1A4C, ready + 0x1A90):
-        eq(code[pc + 8], failed)
-        vm.ranges.append((pc, pc + 12))
+    exits = {}
+    for p in range(vm.load, update, 4):
+        op, operand = code[p]
+        if op == "cbz":
+            reg, dst = operand.split(", #")
+            exits.setdefault(int(dst, 16), []).append(reg)
+    (box, face, hat) = [p for p, regs in exits.items() if regs == ["x19", "x20", "x8"]]
+    eq((face, hat), (box + 12, box + 24))
+    eq(code[vm.load], ("cbz", f"x19, #{box:#x}"))
+    for target in (box + 8, face + 8):
+        eq(code[target], ("b", f"#{hat + 8:#x}"))
+    eq(code[hat + 8], failed)
+    vm.ranges = [(vm.start, vm.end), (box, hat + 12)]
+    cold = [p for p in exits if p != hat and code.get(p + 8) == failed]
+    eq([exits[p] for p in cold], [["x0", "x8"], ["x0", "x8"], ["x8"], ["x0", "x8"], ["x8"]])
+    vm.ranges.extend((p, p + 12) for p in cold)
     clone = one("::RawGd<", "::Texture2D> as core::clone::Clone>::clone")
     vm.ranges.append((clone, clone + sizes[clone]))
 
@@ -189,8 +225,7 @@ def old_lazy_sites(vm, code, ready, sizes, one, text):
     # targets before using the same hook boundaries as in the reference.
     new = one("::PlayerScreenHost>::new_button")
     cast = one("::PlayerScreenHost>::button_entry")
-    eq(code[ready + 0xBD0], ("bl", f"#{new:#x}"))
-    eq(code[ready + 0xC84], ("bl", f"#{cast:#x}"))
+    eq(vm.load < site("bl", f"#{new:#x}") < site("bl", f"#{cast:#x}") < update, True)
     branch(new + 0x160, one("::callbacks::create::<", "::GraphwarButton>"))
     branch(cast + 0x40, class_id("Control"))
     branch(cast + 0x4C, one("::GraphwarButton>>::is_dynamic_class"))
@@ -444,7 +479,7 @@ class Grid(A64):
             self.wq(self.slot, old_ptr)
         self.uc.reg_write(arm.UC_ARM64_REG_SP, STACK + STACK_SZ - 0x1000)
         if self.old_lazy:
-            self.wq(STACK + STACK_SZ - 0x1000 + 0x60, self.root)
+            self.wq(STACK + STACK_SZ - 0x1000 + self.root_slot, self.root)
             self.put(20, 6)
             self.put(19, 1006)
         else:
@@ -507,8 +542,9 @@ class Grid(A64):
         if pc == self.load:
             if self.old_lazy:
                 sp = u.reg_read(arm.UC_ARM64_REG_SP)
-                eq((self.rq(sp + 0x18), self.rq(sp + 0x138)), (self.rc + 24, self.loader + 24))
-                eq((self.rq(sp + 0x60), g(23), g(19)), (self.root, self.rc + 40, 6))
+                eq(self.rq(sp + self.rc_slot), self.rc + 24)
+                eq(self.rq(sp + self.loader_slot), self.loader + 24)
+                eq((self.rq(sp + self.root_slot), g(23), g(19)), (self.root, self.rc + 40, 6))
             else:
                 eq((x, self.rq(y) if self.player else y), (self.rc + 24, self.loader + 24))
             eq(self.rd(self.rc, 56), pack(1, 2, MASK, self.config, self.rc, 6, 1006))

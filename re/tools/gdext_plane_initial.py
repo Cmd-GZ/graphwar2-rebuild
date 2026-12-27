@@ -16,6 +16,7 @@ from unicorn.x86_const import UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI
 from unicorn.x86_const import UC_X86_REG_RDX as DX, UC_X86_REG_RCX as CX
 from unicorn.x86_const import UC_X86_REG_R8 as R8, UC_X86_REG_RSP as SP
 
+from gdext_layout import player_layout
 from gdext_registration import initialize, player, targets
 from linux_oracle import REF_DIR, emu, _require as check
 
@@ -81,8 +82,28 @@ def run(t, previous=False):
         return OBJECT
 
     api = slot(0x9ba6b0, "::BindingStorage>::storage::BINDING")
-    v.wr(api + (0x14f0 if linux else 0x12e8), b"\1")
-    for off, fn in ((0x460, lambda u: IID), (0x440, bind), (0x430, attach)):
+    live = 0x14f0
+    if not linux:
+        layout = player_layout(v.data, arch="x86_64")
+        check(api == layout.binding == v.rq(layout.got))
+        live = layout.live
+    v.wr(api + live, b"\1")
+
+    # Let both the standalone and the inlined default_instance obtain the
+    # instance ID. Only the child create callback and Godot are stubbed.
+    ids = {0x1110+i: 0x2220+i for i in range(len(CHILD))}
+    handles = {n: q(obj, ids[obj], 0) for n, obj in zip(CHILD, ids)}
+
+    def object_id(u):
+        obj = u.reg_read(DI)
+        if obj == OBJECT:
+            return IID
+        check(len(read_ids) + 1 == len(created))
+        check(created[-1] == obj)
+        read_ids.append(obj)
+        return ids[obj]
+
+    for off, fn in ((0x460, object_id), (0x440, bind), (0x430, attach)):
         pc = v.alloc(8)
         v.wq(api+off, pc)
         v.hook(pc, fn)
@@ -105,14 +126,17 @@ def run(t, previous=False):
             factories[class_name(v.rq(cache) >> 32)] = pc
         casts = {0x408fc0, 0x409280, 0x4091d0}
         checks = {0x4066c0, 0x406d20, 0x407030, 0x406520}
-        keys = {0x4af7e0}
+        keys_offset = 0x1e0
     else:
-        factories = {n: one(f"::{n}>>::default_instance") for n in CHILD}
+        factories = {n: one(f"::{n}>>::default_instance") for n in CHILD
+                     if any(name.endswith(f"::{n}>>::default_instance") for name in t.symbols)}
         casts = {one(f"::{n}>>::is_dynamic_class") for n in CHILD}
         checks = set().union(*(addresses(f"::{n}>>::check_rtti") for n in (*CHILD, "Control")))
-        keys = addresses("::call_once", "RandomState>::new::KEYS::")
-    check(set(factories) == set(CHILD) and len(set(factories.values())) == len(casts) == 3)
-    handles = {n: q(0x1110+i, 0x2220+i, 0x3330+i) for i, n in enumerate(CHILD)}
+        keys_offset = one("::__RUST_STD_INTERNAL_VAL", "RandomState>::new::KEYS::")
+    if factories:
+        check(set(factories) == set(CHILD) and len(set(factories.values())) == 3)
+    creators = {n: rows[n]["create"] for n in CHILD}
+    check(len(set(creators.values())) == len(casts) == 3)
     identities = {data[:16]: n for n, data in handles.items()}
     identities[q(OBJECT, IID)] = "parent"
 
@@ -120,9 +144,13 @@ def run(t, previous=False):
         return identities[v.rd(p, 16)]
 
     def instance(u, name):
+        check(u.reg_read(DI) == 0 and u.reg_read(SI) & 0xff == 1)
+        check(len(created) == len(read_ids))
+        if factories:
+            check(entered == [*CHILD[:len(created)], name])
         events.append(("new", name))
-        v.wr(u.reg_read(DI), handles[name])
-        return u.reg_read(DI)
+        created.append(0x1110 + CHILD.index(name))
+        return created[-1]
 
     def rtti(u):
         if v.rd(u.reg_read(SI), u.reg_read(DX)) == b"clone":
@@ -151,25 +179,36 @@ def run(t, previous=False):
         v.wr(u.reg_read(DI), q(1, 0x1020, 0x3040))
         return u.reg_read(DI)
 
-    seeds = v.alloc(16)
+    # A build may inline the RandomState closure but still access its TLS
+    # descriptor. Follow the address actually passed to __tls_get_addr.
+    (tls,) = [address for address, info, addend in struct.iter_unpack("<QQq", v.sec_data(".rela.dyn"))
+              if (info, addend) == (16, 0) and v.rq(address + 8) == keys_offset]
+    if linux:
+        check(tls == 0x9ba778)
+    seeds = emu.TLS + 0x4000 * v.rq(tls) + keys_offset
 
-    def tls(u):
-        events.append(("keys",))
-        return seeds
+    def on_tls(u, pc):
+        if u.reg_read(DI) == tls:
+            check(v.rd(seeds, 17) == q(*SEEDS) + b"\1")
+            events.append(("keys",))
+
+    (get_tls,) = [pc for pc, name in v.imports.items() if name.split("@")[0] == "__tls_get_addr"]
+    v.trace(get_tls, on_tls)
 
     def advance(u, access, addr, size, value, data):
         check((addr, size, value) == (seeds, 8, SEEDS[0]+1))
         events.append(("advance",))
 
     v.uc.hook_add(UC_HOOK_MEM_WRITE, advance, begin=seeds, end=seeds+15)
+    v.hook(slot(0x9bbc10, "godot_ffi::is_editor_or_unknown"), lambda _: 0)
     for name, pc in factories.items():
+        v.trace(pc, lambda u, pc, name=name: entered.append(name))
+    for name, pc in creators.items():
         v.hook(pc, lambda u, name=name: instance(u, name))
     for pc in casts:
         v.hook(pc, lambda u: 1)
     for pc in checks:
         v.hook(pc, rtti)
-    for pc in keys:
-        v.hook(pc, tls)
     v.hook(slot(0x9bb260, "::Node>::add_child_full"), add)
     v.hook(slot(0x9bc030, "::Control>::set_clip_contents"),
            lambda u: events.append(("clip", identify(u.reg_read(DI)), u.reg_read(SI))))
@@ -191,9 +230,12 @@ def run(t, previous=False):
         for role in ("create", "recreate"):
             for z in LEVELS if plane else ((),):
                 events, links, levels = [], [], iter(z)
-                v.wr(seeds, q(*SEEDS))
+                entered, created, read_ids = [], [], []
+                v.wr(seeds, q(*SEEDS) + b"\1")
                 v.wr(emu.STACK+emu.STACK_SZ-0x4000, b"\xa5"*0x3000)
                 ret = v.invoke(rows[cls][role], 0, 0 if role == "create" else OBJECT)
+                check(created == read_ids == (list(ids) if plane else []))
+                check(entered == (list(CHILD) if plane and factories else []))
                 box = links[0][1]
                 check(links == [("bind", box), ("attach", box)])
                 check(ret == (OBJECT if role == "create" else box))

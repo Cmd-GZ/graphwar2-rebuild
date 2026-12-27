@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from unicorn import UC_HOOK_MEM_WRITE
 
+from gdext_layout import player_layout
 from loc_xrefs import Elf, SHF_ALLOC, SHT_NOBITS
 from teamwork_io import DI, DX, SI, MAC_SHA, REF, Guest, Mismatch, expect, put, word
 from v2_task_d12_calls import LinuxElf, MiniEmu
@@ -78,6 +80,21 @@ def player(path, *, previous=False):
         expect(len(hits), 1, (prefix, suffix, sorted(hits)))
         return hits.pop()
 
+    h = MiniEmu(image)
+    layout = player_layout(image.data, arch="x86_64")
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+
+    def direct_calls(start, *, entry=False):
+        end = min(addr for addr, _ in symbols if addr > start)
+        for _, _, op, arg in md.disasm_lite(bytes(h.uc.mem_read(start, end - start)), start):
+            if op == "ret" or (entry and op.startswith("j")):
+                break
+            if op == "call":
+                if arg.startswith("0x"):
+                    yield int(arg, 16)
+                if entry:
+                    break
+
     drop = "core::ptr::drop_glue::<"
     loader = "core::cell::RefCell<gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader"
     rc = "<alloc::rc::Rc<core::cell::RefCell<gw2_rebuild::"
@@ -89,22 +106,46 @@ def player(path, *, previous=False):
     sender = "<std::sync::mpmc::Sender<alloc::vec::Vec<gw2_rebuild::graphwar_function_evolutionator::"
     # Older comparison libraries use the provisional name Individual.
     workers = (sender + "FunctionResult>> ", sender + "Individual>> ")
+    # An optimized spawn may name the drop after its sole captured job or the closure itself.
+    manager = "gw2_rebuild::graphwar_computer_player_manager::"
+    job = f"<{manager}GraphwarComputerPlayerManager>::handle_turn_info_event" + "::{closure#0}::{closure#0}"
+    spawn = find(drop + "std::thread::lifecycle::spawn_unchecked<" + job + ", ()>::{closure#1}>")
+    names = {drop + manager + "ComputerFunctionThread>", drop + job + ">"}
+    ai = next(direct_calls(spawn, entry=True), None)
+    expect(any(addr == ai and name in names for addr, name in symbols), True, "spawn drop -> captured job")
+    sender_drop = find(workers, "Drop>::drop")
+    expect(next(direct_calls(ai, entry=True), None), sender_drop, "job drop -> sender")
+
+    # Multiple RawGd<RefCounted> instances can share a name. Use the one
+    # called by the loader for all six icons. 0.5.5 lacks this outer check.
+    inner = find(drop + "alloc::rc::RcInner<" + loader)
+    rtti = {pc for pc, name in symbols if name.endswith("::RefCounted>>::check_rtti")}
+    git_core = b"/godot-core/src/obj/gd.rs" in image.data
+    expect(b"/godot-core-0.5.5/src/obj/gd.rs" in image.data, not git_core, "gdext source")
+    expect(bool(rtti), git_core, "RefCounted RTTI symbols")
+    checks = [pc for pc in direct_calls(inner) if pc in rtti]
+    expect(len(checks), 6 if git_core else 0, "loader RTTI calls")
+    check_id = checks[0] if git_core else None
+    expect(checks, [check_id] * len(checks), "loader RTTI target")
+
+    expect(find(binding + "storage::BINDING"), layout.binding, "BINDING symbol")
+    expect(word(h, layout.got), layout.binding, "BINDING relocation")
     sites = Sites(
         find(drop + "gw2_rebuild::effect_drawer::" + ("node_class::" if previous else "") + "EffectDrawer>"),
         find(drop + "gw2_rebuild::graphwar_button::GraphwarButton>"),
-        find(drop + "alloc::rc::RcInner<" + loader),
+        inner,
         find("<alloc::rc::Rc<" + loader, ">::drop_slow"),
-        find(drop + "gw2_rebuild::graphwar_computer_player_manager::ComputerFunctionThread>"),
-        find(workers, "Drop>::drop"),
+        ai, sender_drop,
         find("<alloc::rc::Rc<core::cell::Cell<godot_core::obj::base_init::InitState>", ">::drop_slow"),
         find(rc + "graphwar_obstacle_manager::GraphwarObstacleManager>", ">::drop_slow"),
         find(rc + "graphwar_tick_handler::GraphwarTickHandler>", ">::drop_slow"),
-        find("__rustc::__rust_dealloc"), find(binding + "storage::BINDING"), 0x12e8,
+        find("__rustc::__rust_dealloc"), layout.binding, layout.live,
         find("<godot_core::gen::classes::ref_counted::re_export::RefCounted>::unreference"),
-        tuple(maps), ensure_thread=find(binding + "ensure_main_thread"),
+        tuple(maps), check_id=check_id, ensure_thread=find(binding + "ensure_main_thread"),
     )
-    print("player", hashlib.sha256(image.data).hexdigest())
-    return MiniEmu(image), sites
+    print("player", layout.sha256, layout.mode, f"live=+{layout.live:#x}", f"job={ai:#x}",
+          f"outer RefCounted check={check_id:#x}" if git_core else "no outer RefCounted check")
+    return h, sites
 
 
 def watch_ref(h, trace, field, count, label, slow=None):
@@ -167,7 +208,7 @@ def effects(h, sites):
 
 
 def setup(h, sites, offset, action):
-    put(h, sites.binding + sites.ready, 1)
+    h.uc.mem_write(sites.binding + sites.ready, b"\x01")
     address = h.alloc(8)
     put(h, sites.binding + offset, address)
     h.hooks[address] = action
@@ -198,14 +239,15 @@ def loaders(h, sites):
     trace = frees(h, sites)
     setup(h, sites, 0x418, lambda u: trace.append(("destroy", u.reg_read(DI))))
     if sites.check_id is not None:
-        h.hooks[sites.check_id] = lambda u: trace.append(("check", u.reg_read(DI)))
+        h.hooks[sites.check_id] = lambda u: trace.append(("check", u.reg_read(DI), u.reg_read(SI)))
     if sites.ensure_thread is not None:
         h.hooks[sites.ensure_thread] = lambda u: 0
     for pc in sites.texture_maps:
         h.hooks[pc] = lambda u: trace.append(("map", u.reg_read(DI)))
     for last in (True, False):
         def unref(u):
-            trace.append(("unref", word(h, u.reg_read(DI))))
+            ptr = u.reg_read(DI)
+            trace.append(("unref", word(h, ptr), word(h, ptr+8)))
             return int(last)
         h.hooks[sites.unref] = unref
         for outer in (False, True):
@@ -216,8 +258,8 @@ def loaders(h, sites):
             for i in range(6):
                 put(h, p+0x258+i*16, 40+i, 80+i)
                 if sites.check_id is not None:
-                    want.append(("check", 40+i))
-                want.append(("unref", 40+i))
+                    want.append(("check", 40+i, 80+i))
+                want.append(("unref", 40+i, 80+i))
                 if last:
                     want.append(("destroy", 40+i))
             want.append(("map", p+0x228))

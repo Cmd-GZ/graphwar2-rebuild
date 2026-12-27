@@ -13,6 +13,8 @@ from collections import Counter
 from pathlib import Path
 
 from campaign_guest import BEFORE, CampaignGuest, values, words
+from gdext_layout import linux_player_layout
+from refcounted_checks import RefChecks
 from linux_oracle import ROOT, SHA256
 from linux_oracle import _require as check
 from player_machine import CX, DI, DX, IP, R8, SI, SP
@@ -52,18 +54,19 @@ class Campaign(CampaignGuest):
                 (0x925410, self.unwrap),
             ):
                 m.hook(pc, fn)
-            for pc in (0x4076E0, 0x407630, 0x4068F0, 0x405D20):
+            for pc in (0x4076E0, 0x407630, 0x4068F0):
                 m.hook(pc, self.noop)
             self.binding = m.rq(0x9BA6B0)
             m.wr(self.binding + 0x14F0, b"\1")
             self.engine_stub(0x11E0, self.drop_string)
             self.engine_stub(0x418, self.destroy)
         else:
-            self.install_player()
+            self.install_player(path)
+        self.refs = RefChecks(m, self.hook, path)
         self.observe(self.parse, self.trace_parse)
         self.observe(self.show, self.trace_show)
 
-    def install_player(self):
+    def install_player(self, path):
         m = self.vm
 
         def locate(owner, method):
@@ -109,8 +112,9 @@ class Campaign(CampaignGuest):
         bind("core::option::unwrap_failed", self.unwrap)
         if self.old:
             bind("::GString as core::convert::From<&str>>::from", self.new_gstring)
-        self.binding = m.pick("::BindingStorage>::storage::BINDING")
-        m.wr(self.binding + 0x12E8, b"\1")
+        layout = linux_player_layout(m, path)
+        self.binding = layout.binding
+        m.wr(self.binding + layout.live, b"\1")
         self.engine_stub(0x11E0, self.drop_string)
         self.engine_stub(0x418, self.destroy)
 
@@ -159,6 +163,7 @@ class Campaign(CampaignGuest):
 
     def unref(self, u):
         check(not self.mode)
+        self.refs.consume(u)
         self.handle(u, self.retained)
         self.event("unref", self.retained)
         if not self.last:
@@ -242,6 +247,7 @@ class Campaign(CampaignGuest):
                 self.events[-8:],
             )
             raise
+        self.refs.finish()
         check(
             not self.mode
             and not self.retained
@@ -378,6 +384,8 @@ def benchmark(current, trace=False):
         print("trap before unwinding", "line", panic.args[0], "button", current.missing)
     else:
         raise AssertionError("missing button did not panic")
+    current.refs.finish()
+    print("FileAccess outer RefCounted checks", current.refs.count)
     print("fixture cases", dict(by_op), "extra cases", len(events) - len(cases))
     return events
 

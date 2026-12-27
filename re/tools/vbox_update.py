@@ -10,6 +10,7 @@ import argparse
 import struct
 from pathlib import Path
 
+from gdext_layout import linux_player_layout
 from player_machine import CX, DI, DX, IP, R8, SI, SP
 from room_list_oracle import KEY6, Rooms, room
 from room_lookup_oracle import Lookup
@@ -157,6 +158,7 @@ class Player(Observe, PlayerNodes):
         super().__init__(path)
         self.verbose = verbose
         self.buttons = {}
+        self.classes = {}
         self.counter = 100
 
         def get(*pieces):
@@ -194,13 +196,15 @@ class Player(Observe, PlayerNodes):
         self.wq(self.root + bias + 0x168, self.backend)
         self.wq(self.root + bias + 0x1A0, self.loader)
         self.install_watches()
-        table = self.pick("::BindingStorage>::storage::BINDING")
+        layout = linux_player_layout(self, path)
+        table = layout.binding
         drop = self.alloc(16)
         self.wq(table + 0x11E0, drop)
         self.hook(drop, lambda _: 0)
-        self.wr(table + 0x12E8, bytes([1]))
-        self.wq(table + 0x1298, 0)
-        self.wq(table + 0x12A0, self.alloc(0x2000))
+        self.wr(table + layout.live, bytes([1]))
+        if layout.mode == "eager":
+            self.wq(layout.table("scene"), 0)
+            self.wq(layout.eager_ptr_slot("scene"), self.alloc(0x2000))
         for pc, n in self.symbols:
             if n.endswith(">>::check_rtti"):
                 row = "re_export::Node" if previous else "re_export::Control"
@@ -230,6 +234,7 @@ class Player(Observe, PlayerNodes):
             ("::InitTracker>::assert_constructed", lambda _: 0),
             ("::VBoxContainer>>::from_obj_sys_weak", lambda _: self.pair(11, 12)),
             ("::CanvasItem>::is_visible_in_tree", lambda _: 1),
+            ("::VBoxContainer>>::is_dynamic_class", self.vbox_cast),
             (
                 "::VBoxContainer>>::owned_cast::<godot_core::gen::classes::node::re_export::Node>",
                 lambda u: self.result(u, 0, 11, 12),
@@ -259,14 +264,14 @@ class Player(Observe, PlayerNodes):
             ),
         ]:
             optional(site, fn)
-        self.hook(
-            get(
-                "<(godot_core::meta::args::cow_arg::CowArg<core::option::Option<godot_core::obj::gd::Gd<",
-                "::Texture2D>>>",
-                "::out_class_ptrcall::{closure#0}>::{closure#0}, ()>",
-            ),
-            lambda u: self.mark("icon"),
-        )
+        # Depending on inlining, either the typed ptrcall or its closure survives.
+        (icon,) = {
+            pc for pc, name in self.symbols
+            if "::meta::args::cow_arg::CowArg<core::option::Option<godot_core::obj::gd::Gd<" in name
+            and "::Texture2D>>>,), ()>>::out_class_ptrcall" in name
+            and name.endswith(("::out_class_ptrcall", "::out_class_ptrcall::{closure#0}>::{closure#0}, ()>"))
+        }
+        self.hook(icon, lambda u: self.mark("icon"))
         self.hook(
             "::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>",
             lambda u: self.mark("icon"),
@@ -304,6 +309,12 @@ class Player(Observe, PlayerNodes):
     def arg(self, u):
         eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"res://game_room_entry.tscn")
         return self.result(u, 0, 703)
+
+    def vbox_cast(self, u):
+        # The Node upcast may inline into GraphwarLanVBox::root_node.
+        eq(self.rd(u.reg_read(DI), 16), words(11, 12))
+        eq(u.reg_read(SI), self.classes["Node"])
+        return 1
 
     def typed_instance(self, u):
         eq(self.rd(u.reg_read(DI), 16), words(31, 32))

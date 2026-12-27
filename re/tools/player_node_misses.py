@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Compare required PlayerScreen lookups in Linux 2.0.60 and an optimized player.
 
-Start at the caller's node-name load or the preceding Node conversion.
+Start at the caller's node-name load, Node conversion or inlined clone.
 Supply a synthetic receiver and retain the caller's own panic location.
 Stop at panic_fmt or the optional ChatPopUp store. Use a synthetic seven-node
 Godot tree. No real engine, unwinder or full callbacks.
 """
 
 import argparse
+import re
 import struct
 from pathlib import Path
 from typing import NamedTuple
@@ -15,8 +16,10 @@ from typing import NamedTuple
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from graphwar_nodes_oracle import Oracle
 from linux_oracle import REF_DIR, SHA256, emu
-from player_machine import CX, DI, DX, R8, SI, SP
+from player_machine import CX, DI, DX, IP, R8, SI, SP
 from replay_owner import PlayerTree, eq, words
+from unicorn.x86_const import UC_X86_REG_R12 as R12
+from unicorn.x86_const import UC_X86_REG_R14 as R14
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 
 # Only the SHA-256-pinned original has fixed code addresses.
@@ -38,6 +41,12 @@ class Done(Exception):
     pass
 
 
+class CloneSite(NamedTuple):
+    check: int
+    after: int
+    steps: int
+
+
 class Site(NamedTuple):
     start: int
     call: int
@@ -46,6 +55,7 @@ class Site(NamedTuple):
     stop: int | None
     inline_box: bool = False
     location_load: tuple[int, int] | None = None
+    clone: CloneSite | None = None
 
 
 class Original(Oracle):
@@ -68,8 +78,17 @@ class Original(Oracle):
 
 
 class Player(PlayerTree):
+    def check_node(self, u):
+        if self.pending_clone is not None:
+            eq((u.reg_read(DI), self.rq(u.reg_read(SP))), self.pending_clone)
+            eq(self.rd(u.reg_read(DI), 16), words(6, 1006))
+            eq(self.rd(u.reg_read(SI), u.reg_read(DX)), b"clone")
+            self.pending_clone = None
+        return super().check_node(u)
+
     def __init__(self, path):
         super().__init__(path)
+        self.pending_clone = None
         self.stack = self.STACK_BASE + self.STACK_SIZE - 0x2000
         self.unwrap = self.one("core::option::unwrap_failed")
         del self.hooks[self.unwrap]
@@ -153,10 +172,20 @@ def calls(m, owner, target):
 def location_load(ops, j):
     # Inlined preview lookups can share one unwrap tail. The caller has
     # already loaded its own Location into a saved register before lookup.
+    # A reloaded stack temporary can precede the tag check in load_items.
+    # Keep this instruction live. It must not change flags or the return slot.
+    if ops[j + 1][2] == "mov":
+        eq(bool(re.fullmatch(r"r(?:ax|cx), qword ptr \[rsp \+ 0x[0-9a-f]+\]", ops[j + 1][3])), True)
+        j += 1
     eq(ops[j + 1][2], "cmp")
+    eq(bool(re.fullmatch(r"dword ptr \[rsp(?: \+ (?:8|0x[0-9a-f]+))?\], 1", ops[j + 1][3])), True)
     eq(ops[j + 2][2], "jne")
     miss = int(ops[j + 2][3], 0)
     ((op, src),) = (x[2:] for x in ops if x[0] == miss)
+    if op == "lea" and src.startswith("rbp, [rip "):
+        mi = next(k for k, o in enumerate(ops) if o[0] == miss)
+        eq(ops[mi + 1][2:], ("mov", "rdi, rbp"))
+        return None
     if op == "lea" and src.startswith("rdi, [rip "):
         return None
     eq((op, src[:5]), ("mov", "rdi, "))
@@ -166,6 +195,27 @@ def location_load(ops, j):
     )
     eq((op, arg.startswith(f"{reg}, [rip ")), ("lea", True))
     return pc, pc + size
+
+
+def conversion(m, ops, k, name, index):
+    """Locate the standalone conversion or the caller's own checked clone."""
+    pc, _, op, arg = ops[k - 1]
+    eq(op, "call")
+    target = int(arg, 16)
+    names = [n for a, n in m.symbols if a == target]
+    if any("::Node> as " in n and n.endswith("::GodotType>::from_ffi") for n in names):
+        eq(target, m.find("::Node> as ", "::GodotType>::from_ffi"))
+        return k - 1, None
+    eq(any("::RawGd<" in n and n.endswith("::Node>>::check_rtti") for n in names), True)
+    # With from_ffi inlined, load_items in ready caches the Node pointer
+    # on the stack. The two preview lookups share the object in rbx.
+    if name == "load_items":
+        load = "rax, qword ptr [rsp + 0x170]" if index else "r14, qword ptr [r12 + 0x28]"
+    else:
+        eq(name, "update_buttons_background")
+        load = "r14, qword ptr [r14 + 0x18]" if index else "rbx, qword ptr [r14 + 0x10]"
+    (start,) = (i for i in range(max(0, k - 18), k - 1) if ops[i][2:] == ("mov", load))
+    return start, CloneSite(pc, ops[k][0], k - 1 - start)
 
 
 def sites(m):
@@ -217,18 +267,20 @@ def sites(m):
             if name == "ready":
                 stop = next(a for a, _, op, _ in ops[j + 1:] if op == "call")
             inline_box = isinstance(m, Player) and ty == "VBoxContainer" and not helper
-            location = None
+            location = clone = None
             if inline_box:
                 # Execute the Node conversion and verify its actual output,
                 # rather than overwriting the query's two receiver registers.
-                convert = m.find("::Node> as ", "::GodotType>::from_ffi")
-                eq(ops[k - 1][2:], ("call", hex(convert)))
+                k, clone = conversion(m, ops, k, name, len(found))
                 location = location_load(ops, j)
-                k -= 1
+                if clone:
+                    # The instruction sequence now includes its own Location.
+                    eq(location is not None and ops[k][0] <= location[0] < clone.check, True)
+                    location = None
             found.append(
                 Site(
                     ops[k][0], ops[j][0], receiver, inner_return or ops[j + 1][0], stop,
-                    inline_box, location,
+                    inline_box, location, clone,
                 )
             )
         eq(len(found), len(queries))
@@ -269,6 +321,8 @@ class Lookup:
 
     def begin(self, u, ty):
         m = self.m
+        if self.site.clone:
+            eq(m.pending_clone, None)
         eq((ty, u.reg_read(SI), u.reg_read(DX)), (self.ty, 6, 1006))
         eq(m.rd(u.reg_read(CX), u.reg_read(R8)), self.query.encode())
         eq(m.rq(u.reg_read(SP)), self.site.after)
@@ -304,6 +358,25 @@ class Lookup:
         s = m.rq(args)
         raise Done("expect", m.rd(m.rq(s), m.rq(s + 8)), position)
 
+    def prepare_clone(self, name):
+        m = self.m
+        base, offset = (R12, 0x28) if name == "load_items" else (R14, 0x10)
+        m.uc.reg_write(base, self.host)
+        m.wr(self.host + offset, words(6, 1006))
+        first = self.sites[name, METHODS[name][2][0], self.ty]
+        if self.site != first:
+            # Replay the first prelude up to check_rtti to populate the
+            # saved Node pointer or the registers retained across queries.
+            m.uc.reg_write(SP, m.stack)
+            if name == "load_items":
+                m.wq(m.stack + 0x70, self.host)
+            m.uc.emu_start(first.start, first.clone.check, count=first.clone.steps)
+            eq(m.uc.reg_read(IP), first.clone.check)
+            if name == "load_items":
+                # The next lookup must restore the controller from the stack.
+                m.uc.reg_write(R12, 0)
+        m.pending_clone = self.host + offset, self.site.clone.after
+
     def run(self, key, wrong_class):
         m = self.m
         _, self.query, self.ty = key
@@ -316,7 +389,9 @@ class Lookup:
         m.wr(m.stack - 0x1000, b"\xaa" * 0x2000)
         m.wr(self.host, b"\xcc" * 0x200)
         m.uc.reg_write(BX, self.host)
-        if self.site.inline_box:
+        if self.site.clone:
+            self.prepare_clone(key[0])
+        elif self.site.inline_box:
             m.uc.reg_write(DI, 6)
             m.uc.reg_write(SI, 1006)
             if self.site.location_load:

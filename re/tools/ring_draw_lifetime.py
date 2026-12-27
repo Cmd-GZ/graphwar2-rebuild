@@ -21,7 +21,7 @@ from plane_oracle import PlaneOracle
 from player_client_machine import PlayerRoom
 from player_machine import CX, DI, DX, R8, R9, SI, XMM0
 from setup_pair import CONTROL, NODE, WRITER
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 MASK = 2**64 - 1
 S = 10**9
@@ -143,7 +143,7 @@ class Packed:
     def release(self, u):
         self.ops.append(("release", self.rq(u.reg_read(DI))))
 
-    def enter_guard(self, u):
+    def enter_guard(self, u, guard=(0, 0, 0)):
         check(self.view_guard is None, ("missing view release", self.pre))
         if not self.views and not self.legacy:
             if self.pre:
@@ -152,11 +152,15 @@ class Packed:
             self.view_guard = u.reg_read(DI)
             self.pre.append("base")
         self.ops.append(("base", 0))
-        self.wr(u.reg_read(DI), Q(0, 0, 0, 1, 2))
+        self.wr(u.reg_read(DI), Q(*guard, 1, 2))
 
     def unguard(self, u):
         if self.view_guard is not None:
             check(self.view_guard == u.reg_read(DI), ("guard", self.pre))
+        self.finish_guard()
+
+    def finish_guard(self):
+        if self.view_guard is not None:
             self.view_guard = None
             self.pre.append("end")
         self.ops.append(("end", 0))
@@ -274,8 +278,15 @@ class Mirror(Packed, PlayerRoom):
         self.client = self.owner + 0x1F8
         self.modules = self.client + 64
         self.handler = self.client + 8
+        # Model the outer mutable borrow while draw runs. The cell holds
+        # depth, current pointer, shared, mutable, inaccessible and poison.
+        self.cell = self.alloc(48)
+        self.storage = self.alloc(16)
+        self.idle_cell = Q(0, self.scene, 0, 1, 0, 0)
+        self.wr(self.cell, self.idle_cell)
+        self.wr(self.storage, Q(self.cell))
         # The 24-byte Base is followed by the empty 48-byte timer map.
-        self.wr(self.scene, Q(1, 2, 3))
+        self.wr(self.scene, Q(1, 2, self.storage))
         empty = self.alloc(16)
         self.wr(empty, b"\xff" * 16)
         self.wr(self.scene + 24, Q(empty, 0, 0, 0, 12345, 67890))
@@ -321,11 +332,11 @@ class Mirror(Packed, PlayerRoom):
         for pc, name in set(self.symbols):
             if name.endswith("::Control>>::check_rtti"):
                 self._hook(pc, self.rtti)
-        # The polygon path can inline base_mut. Stub its checked conversion
-        # before constructing the same simulated guard as the arc path.
+        # When the polygon path inlines base_mut, let the guest construct
+        # the guard from the converted handle's storage.
         cast = "::Control>>::cast::<gw2_rebuild::entity_drawer::EntityDrawer>"
         if any(n.endswith(cast) for _, n in self.symbols):
-            self._hook(cast, lambda u: self.wr(u.reg_read(DI), Q(1, 2, self.scene)))
+            self._hook(cast, lambda u: self.wr(u.reg_read(DI), Q(1, 2, self.storage)))
         else:
             self._hook(
                 "::entity_drawer::EntityDrawer as godot_core::obj::traits::WithBaseField>::to_gd",
@@ -337,12 +348,10 @@ class Mirror(Packed, PlayerRoom):
             ident = self.alloc(16)
             self.wr(layout.binding + 0x460, Q(ident))
             self._hook(ident, self.instance_id)
-        prefix = "::InaccessibleGuard<gw2_rebuild::entity_drawer::EntityDrawer>>::new"
-        if not any(t.endswith(prefix) for _, t in self.symbols):
-            prefix = "::InstanceStorage<gw2_rebuild::entity_drawer::EntityDrawer> as godot_core::storage::instance_storage::Storage>::get_inaccessible"
-            self.wr(self.scene, Q(1, 2, self.alloc(24)))
-        self._hook(prefix, lambda u: self.ops.append(("base", 0)) or self.wr(u.reg_read(DI), Q(1, 2, 3)))
-        self._hook(self.base_guard_drop(self.entry), self.unguard)
+        # The drop can also be inlined. In both forms observe the guest
+        # restoring the cell depth, not just arrival at a named destructor.
+        Player._trace(self, self.base_guard_drop(self.entry), self.guard_drop)
+        self.uc.hook_add(UC_HOOK_MEM_WRITE, self.guard_depth, begin=self.cell, end=self.cell)
         if not self.legacy:
             self.start_arrays()
             return
@@ -371,13 +380,34 @@ class Mirror(Packed, PlayerRoom):
             check(len(pcs) == 1, (name, pcs))
             self._hook(pcs.pop(), lambda u, n=n: self.packed(u, n))
 
+    def enter_guard(self, u):
+        check(self.rd(self.cell, 48) == self.idle_cell, "busy drawer cell")
+        super().enter_guard(u, (self.cell, self.scene, 1))
+        # Host writes bypass the guest memory observer.
+        self.wr(self.cell, Q(1, self.scene, 0, 1, 1, 0))
+
+    def guard_drop(self, u):
+        p = u.reg_read(DI)
+        check(self.rd(p, 24) == Q(self.cell, self.scene, 1), "wrong drawer guard")
+        if self.view_guard is not None:
+            check(self.view_guard == p, ("guard", self.pre))
+
+    def guard_depth(self, u, access, address, size, depth, data):
+        check(address == self.cell and size == 8)
+        check(depth in (0, 1) and self.rq(address) == 1 - depth, ("drawer depth", depth))
+        check(self.rd(address + 8, 40) == Q(self.scene, 0, 1, depth, 0), "wrong drawer borrow")
+        if depth:
+            self.ops.append(("base", 0))
+        else:
+            self.finish_guard()
+
     def instance_id(self, u):
         check(u.reg_read(DI) == 2, ("instance ID", u.reg_read(DI)))
         return 3
 
     def drawer_handle(self, u):
         check(u.reg_read(SI) == self.scene, ("polygon owner", self.pre))
-        self.wr(u.reg_read(DI), Q(1, 2, self.scene))
+        self.wr(u.reg_read(DI), Q(1, 2, self.storage))
 
     def backend(self, u):
         self.pre.append("wrapper")
@@ -451,6 +481,7 @@ class Mirror(Packed, PlayerRoom):
     def render_frame(self, value):
         self.order, self.arcs, self.arrows = [], [], []
         self.invoke(self.entry, self.scene)
+        check(self.rd(self.cell, 48) == self.idle_cell, "drawer cell not restored")
         check(self.rq(self.owner) == 2 and self.rq(self.owner + 16) == 0)
         p, n = unpack("<2Q", self.rd(self.gsm + 80, 16))
         check(n < 50, n)
