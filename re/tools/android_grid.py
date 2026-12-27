@@ -243,8 +243,15 @@ def player_sites(vm, text):
     else:
         vm.load = one(ctrl + "load_items::<")
         (call,) = [i for i, (op, a) in code.items() if op == "bl" and int(a[1:], 0) == vm.load]
-        # This ABI keeps the root and node pair in x19 and x24/x20. Reject a different ready layout.
-        vm.start, vm.end = call - 0xBC, call + 28
+        # The next flag is reloaded either before the slot store or after both guard drops.
+        early = code[call - 64] == ("ldr", "w20, [sp, #0x64]")
+        vm.start, vm.end = call - (0xBC if early else 0xB8), call + 28
+        eq(code[call - (68 if early else 64)], ("ldr", "x8, [x22, #0x10]"))
+        if not early:
+            eq(code[vm.end], ("ldr", "w8, [sp, #0x44]"))
+        # The root and node pair must still be in x19 and x24/x20.
+        eq(code[vm.start - 8], ("mov", "x20, x25"))
+        eq(code[vm.start - 4], ("mov", "x24, x26"))
         eq(code[vm.start], ("ldr", "x8, [x19, #0x1a8]"))
         eq(code[vm.start + 44], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
         eq(code[call - 60], ("str", "x22, [x19, #0x1e0]"))

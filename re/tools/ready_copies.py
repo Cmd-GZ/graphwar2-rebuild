@@ -51,6 +51,20 @@ def eq(a, b):
         raise ValueError((a, b))
 
 
+def cast_location(player):
+    """Select the dependency site independently of table mode and game revision."""
+    if player is None:
+        return "/477501f/godot-core/src/obj/gd.rs", 449
+    image = player.read_bytes()
+    candidates = (
+        ("/477501f/godot-core/src/obj/gd.rs", 449),
+        ("/gdext/godot-core/src/obj/gd.rs", 449),
+        ("/godot-core-0.5.5/src/obj/gd.rs", 431),
+    )
+    (site,) = [loc for loc in candidates if loc[0].encode() in image]
+    return site
+
+
 def pack(*args):
     return struct.pack(f"<{len(args)}Q", *args)
 
@@ -251,6 +265,33 @@ class Ready(Machine):
         if self.orig:
             eq(self.offset, 0x1600)
         self.fields = self.sroot + self.offset
+
+        # The omitted screen walk may restore self to a different register.
+        # Resolve the backend and loader loads, then check the source of that register.
+        self.at_play = None
+        if not self.orig:
+
+            def receiver(dst, off):
+                pattern = rf"{dst}, qword ptr \[(r\w+) \+ {self.offset + off:#x}\]"
+                (base,) = [
+                    match[1]
+                    for _, _, op, a in code[pop + 1 : idx("play")]
+                    if op == "mov" and (match := re.fullmatch(pattern, a))
+                ]
+                return base
+
+            base = receiver("rdx", 0x68)
+            eq(base, receiver("rcx", 0xA0))
+            displacement = hex(saved) if saved >= 10 else str(saved)
+            stack_load = ("mov", f"{base}, qword ptr [rsp + {displacement}]")
+            if base != self.self_reg and not any(i[2:] == stack_load for i in code[pop : idx("play")]):
+                op = next(
+                    i[2:]
+                    for i in reversed(code[:pop])
+                    if i[3].startswith(base + ", ") and i[2] not in ("cmp", "test")
+                )
+                eq(op, stack_load)
+                self.at_play = getattr(reg, "UC_X86_REG_" + base.upper())
         self.heap_start = self.heap_ptr
 
     def rc(self, count=1):
@@ -280,6 +321,8 @@ class Ready(Machine):
             eq(self.rq(self.sp + dest), val)
         self.wr(self.sp + self.saved, pack(self.sroot))
         self.uc.reg_write(getattr(reg, "UC_X86_REG_" + self.self_reg.upper()), self.sroot)
+        if self.at_play is not None:
+            self.uc.reg_write(self.at_play, self.rq(self.sp + self.saved))
         self.backend, self.loader, self.config = (self.rc() for _ in range(3))
         self.wr(self.fields + 0x68, pack(self.backend))
         self.wr(self.fields + 0xA0, pack(self.loader, self.config))

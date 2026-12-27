@@ -14,6 +14,13 @@ extends SceneTree
 
 var actions = []
 
+func connected_flags(emitter, signal_name, target):
+    var result = []
+    for entry in emitter.get_signal_connection_list(signal_name):
+        if entry.callable == target:
+            result.append(entry.flags)
+    return [emitter.is_connected(signal_name, target), result]
+
 func click(control, fraction = Vector2(0.5, 0.5)):
     if not control or not control.is_visible_in_tree():
         actions.append("not visible")
@@ -116,8 +123,8 @@ func run():
     for i in 2: await process_frame
     var bound = []
     for name in ["purchase_confirmed", "purchase_pending", "purchase_denied"]:
-        bound.append(holder.is_connected(name, Callable(main, name)))
-    bound.append(is_connected("on_request_permissions_result", Callable(main, "request_permissions_result")))
+        bound.append(connected_flags(holder, name, Callable(main, name)))
+    bound.append(connected_flags(self, "on_request_permissions_result", Callable(main, "request_permissions_result")))
     var fields = [input.text, extra.text if extra else null]
     var drawers = []
     for child in play.find_child("GraphwarPlane", true, false).get_children():
@@ -162,6 +169,12 @@ func run():
                 if child.get_class() in ["AxisDrawer", "EntityDrawer", "EffectDrawer"]:
                     actions.append([child.get_class(), child.mouse_filter, child.size == board.size])
             actions.append(board.size.x)
+    # Bracket signal emission and the next process frame without asking the OS for a permission.
+    main.call("log", "probe-a")
+    on_request_permissions_result.emit("GW2_TEST", false)
+    main.call("log", "probe-b")
+    await process_frame
+    main.call("log", "probe-c")
     var result = [before, started, root.get_layout_direction(), root.is_layout_rtl(),
                   rows, fields, bound, drawers, menu.find_child("VersionLabel", true, false).text, actions]
     print("RESULT ", JSON.stringify(result))
@@ -174,12 +187,15 @@ func run():
 TRACE = r'''
 const base = Process.getModuleByName(lib).base;
 const watch = (site, cb) => Interceptor.attach(base.add(site), cb);
-let current;
+let current, started;
+watch(marker, { onEnter() { if (this.threadId === started) send("log"); } });
+watch(permission, { onEnter() { if (this.threadId === started) send("permission"); } });
 watch(ready, {
     onEnter() { current = {tid:this.threadId, stack:0, calls:[]}; },
     onLeave() {
         if (current.stack !== 0) throw Error('unbalanced startup calls');
         send(current.calls);
+        started = current.tid;
         current = null;
     }
 });
@@ -214,6 +230,7 @@ for (const [key, site] of Object.entries(sites)) {
 def hooks(client):
     lib = "libgraphwarrust.so"
     ready = 0x3a2e10
+    marker, permission = 0x3b6340, 0x3b4ec0
     sites = dict(base_mut=0x3a0810, tree=0x8b0890, window=0x8aa9b0, direction=0x8b3960,
                  field=0x3ad900, plane=0x3adfe0, buttons=0x3aaca0, keypad=0x3f0270,
                  play_node=0x3abd20, control=0x3acb00, play=0x3dc7f0, progress=0x418170,
@@ -253,10 +270,12 @@ def hooks(client):
             switch=rec("GraphwarAdSwitch"),
             audio=one(" <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>", "::new"),
             mute=one(" <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>", "::set_muted"),
-            callable=one("::GraphwarRootNode>>", "::callable::<&str>"),
-            connect=one("::Object>", "::connect::<&str>"), label=rec("Label"))
-    config = dict(lib=lib, ready=ready, sites=sites)
-    return "const {lib, ready, sites} = " + json.dumps(config) + ";\n" + TRACE
+            callable=one("::Node>>", "::callable::<&str>"),
+            connect=one("::Object>", "::connect_flags::<&str>"), label=rec("Label"))
+        marker = one(" <gw2_rebuild::graphwar_root_node::GraphwarRootNode>", "::log")
+        permission = one(" <gw2_rebuild::graphwar_root_node::GraphwarRootNode>", "::request_permissions_result")
+    config = dict(lib=lib, ready=ready, sites=sites, marker=marker, permission=permission)
+    return "const {lib, ready, sites, marker, permission} = " + json.dumps(config) + ";\n" + TRACE
 
 
 # The monitored outer calls in Linux 2.0.60. Recursive searches and all the work
@@ -289,7 +308,8 @@ def check_ui(case, ui):
     variant = (case.split(",") + [""])[2]
     expected = {"outside": ["", "x"], "nested": ["", "x"], "buttons": ["a", None]}
     assert fields == expected.get(variant, ["x", None]), (case, fields)
-    assert bound == [variant != "no_iap"] * 3 + [True], (case, bound)
+    present = [variant != "no_iap"] * 3 + [True]
+    assert bound == [[True, [1]] if enabled else [False, []] for enabled in present], (case, bound)
     assert version == "2.0.60", (case, version)
     layers = ("AxisDrawer", "EntityDrawer", "EffectDrawer")
     assert drawers == [[name, 0, 0, 0] for name in layers], (case, drawers)
@@ -328,14 +348,21 @@ def main():
                 ui, trace = run(work / f"{label}-{case}", program, script, [], case, js)
                 check_ui(case, ui)
                 if js:
-                    assert trace == [expected], (label, case, trace)
+                    assert trace[:1] == [expected], (label, case, trace)
+                    # View scripts may log while the scene starts. Only the last three calls
+                    # bracket the probe. The callback must run exactly once, after emit returns.
+                    assert trace[1:].count("permission") == 1, (label, case, trace)
+                    assert trace[-4:] == ["log", "log", "permission", "log"], (label, case, trace)
                 results.append(ui)
             assert results[0] == results[1], (case, *results)
             if not args.ui_only:
                 total += len(expected)
             clicks += bool(ui[-1])
             print(f"{case} matched, text={ui[5]}, mouse={bool(ui[-1])}", flush=True)
-        print(f"{len(CASES)} startup pairs, {clicks} mouse sequences, {total} traced calls per build")
+        counts = "tracing disabled" if args.ui_only else (
+            f"{total} traced startup calls, {len(CASES)} permission callbacks per build"
+        )
+        print(f"{len(CASES)} startup pairs, {clicks} mouse sequences, {counts}")
 
 
 if __name__ == "__main__":

@@ -12,8 +12,8 @@ use std::{
 #[cfg(feature = "gdext-bindings")]
 use godot::{
     classes::{
-        window::LayoutDirection, Button, CanvasItem, Control, DirAccess, DisplayServer, INode,
-        Image, Label, LineEdit, Node, Os, ProjectSettings, TextEdit,
+        object::ConnectFlags, window::LayoutDirection, Button, CanvasItem, Control, DirAccess,
+        DisplayServer, INode, Image, Label, LineEdit, Node, Os, ProjectSettings, TextEdit,
     },
     prelude::*,
 };
@@ -2545,17 +2545,19 @@ impl INode for GraphwarRootNode {
         );
         self.mount_audio_control(&root);
 
-        let permissions = self.to_gd().callable("request_permissions_result");
-        self.base_mut()
-            .get_tree()
-            .connect("on_request_permissions_result", &permissions);
-        let confirmed = self.to_gd().callable("purchase_confirmed");
-        let pending = self.to_gd().callable("purchase_pending");
-        let denied = self.to_gd().callable("purchase_denied");
+        let permissions = self.base().callable("request_permissions_result");
+        self.base_mut().get_tree().connect_flags(
+            "on_request_permissions_result",
+            &permissions,
+            ConnectFlags::DEFERRED,
+        );
+        let confirmed = self.base().callable("purchase_confirmed");
+        let pending = self.base().callable("purchase_pending");
+        let denied = self.base().callable("purchase_denied");
         if let Some(holder) = &mut self.iap_holder {
-            holder.connect("purchase_confirmed", &confirmed);
-            holder.connect("purchase_pending", &pending);
-            holder.connect("purchase_denied", &denied);
+            holder.connect_flags("purchase_confirmed", &confirmed, ConnectFlags::DEFERRED);
+            holder.connect_flags("purchase_pending", &pending, ConnectFlags::DEFERRED);
+            holder.connect_flags("purchase_denied", &denied, ConnectFlags::DEFERRED);
         }
 
         let mut label = GraphwarNodes::get_node_by_name_rec::<Label>(
@@ -2563,8 +2565,7 @@ impl INode for GraphwarRootNode {
             "VersionLabel",
         )
         .unwrap();
-        let text = crate::graphwar_version::graphwar_version_get_full_version();
-        label.set_text(&GString::from(&text));
+        label.set_text(&crate::graphwar_version::graphwar_version_get_full_version());
     }
 
     /// Per-frame driver handling media capture, queued UI button commands, replay selection,

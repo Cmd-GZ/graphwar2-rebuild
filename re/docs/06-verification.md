@@ -5859,7 +5859,7 @@ $P re/tools/function_button_live.py --client .gw2-build/client
 
 ### 198.3 双端场景与反例
 
-〔观测〕[根节点场景](../tools/root_ready_scene.py)以同一 Godot 4.7.2 分别加载原版和本地库。五种英文、阿拉伯语和窗口初值组合，加六种树变体。带符号的开发版与玩家版各对齐十组 41 次及一组 38 次外层调用（各 448 次），不展开嵌套工作。缺购买容器的一组只少三次连接。去符号玩家版复核相同的界面字段。以下旧版对照使用 `7fe2bb8a` 的开发库。
+〔观测〕[根节点场景](../tools/root_ready_scene.py)以同一 Godot 4.7.2 分别加载原版和本地库。五种英文、阿拉伯语和窗口初值组合，加六种树变体。带符号的开发版与玩家版各对齐十组 41 次及一组 38 次外层调用（各 448 次），不展开嵌套工作。缺购买容器的一组只少三次连接。此处旧统计只核连接有无，标志和派发时机见 §387。去符号玩家版复核相同的界面字段。以下旧版对照使用 `7fe2bb8a` 的开发库。
 
 - 初始从右向左显示时，原版进入主菜单后恢复从左向右。在 1920 × 1160 的测试窗口，阿拉伯语默认方向下主菜单两列的横坐标为 156 和 962，旧版为 1004 和 198。此项只测布局，不推及文字塑形。
 - 主场景外更早的函数框、错类型同名父节点下的有效函数框都优先接收测试字符。额外的函数框禁用每帧处理。更早的 `PlayScreen` 只有在本根节点内才能接管键盘。在错误类型的 `ScreensControl` 后仍能找到正确容器并进入关卡，旧版在这一组未加载五个音效。
@@ -10672,7 +10672,7 @@ done
 - 〔观测〕[ARM64 对照](../tools/android_ready.py)核实八个名字和转换，原版目标 `0x47d970`。输入框借用操作数在原版为 `sp+0xf8`，本轮为 `sp+0x140`。§380 常规库 `caa44560` 仍取根对象 `+8`。单独去掉原版 `0x39a914`、`0x39a9f0` 或 `0x39b784` 的复制检查均失败。
 - 〔未知〕拒绝同型转换是注入的异常条件。未见正常挂树的有效根节点触发它。原版错误位置为 `477501f` 的 `gd.rs:449:14`，这次用 0.5.5 编译，位置为 `431:14`。这些片段不涵盖整次引擎启动。
 
-`P` 为带 Unicorn、Capstone 和 pyelftools 的 Python。`N`、`V`、`A` 分别指未剥符号的普通 Linux、录制 Linux、Android ARM64 的 release 玩家库。下文实测的 SHA-256 前缀依次为 `d5e33fd0`、`ed665579`、`c2b299bd`。Linux 用 Rust 1.99.1，分别以 `--no-default-features --features player-build` 和 `--features player-build` 构建。Android 用 NDK 的 API 24 目标。
+`P` 为带 Unicorn 和 Capstone 的 Python。`N`、`V`、`A` 分别指未剥符号的普通 Linux、录制 Linux、Android ARM64 的 release 玩家库。下文实测的 SHA-256 前缀依次为 `d5e33fd0`、`ed665579`、`c2b299bd`。Linux 用 Rust 1.99.1，分别以 `--no-default-features --features player-build` 和 `--features player-build` 构建。Android 用 NDK 的 API 24 目标。
 
 ```bash
 "$P" -B re/tools/ready_first.py --check --negative --player "$N" --player "$V"
@@ -10738,4 +10738,43 @@ done
 ```bash
 # 用 §383 的三份新库加两份原版。旧库可以重复追加同平台选项。
 "$P" -B re/tools/ad_switch_pair.py --check --negative --player "$N" --player "$V" --android "$A"
+```
+
+## 387. 根节点四个信号的延迟派发
+
+〔观测〕§198.3 最初只看 `is_connected`。在 Linux 2.0.60 和 `e9e9bbac` 的客户端里，这个查询都返回真。检查同一 Callable 的连接项才看出原版的 `flags` 为 1，后者为 0。复原端改在 `GraphwarRootNode::ready` 使用 `ConnectFlags::DEFERRED`。
+
+| 发出信号的对象 | 信号 | 绑定方法 | Linux 调用点 | Android ARM64 调用点 |
+| --- | --- | --- | --- | --- |
+| SceneTree | `on_request_permissions_result` | `request_permissions_result` | `0x3a44e0` | `0x39b8b4` |
+| IAP_holder | `purchase_confirmed` | 同名 | `0x3a4600` | `0x39b97c` |
+| IAP_holder | `purchase_pending` | 同名 | `0x3a4630` | `0x39b9ac` |
+| IAP_holder | `purchase_denied` | 同名 | `0x3a4660` | `0x39b9dc` |
+
+- 〔观测〕Linux 四处均进入 `0x3a0e20`。`0x3a0eeb` 将 `ecx` 置 1，`0x3a0ef0` 经 GOT `0x9ba730` 调 `0x88f440`。即使为调用者的第五实参寄存器放入 77，内层仍读到 1。复原端普通库在 `0x48cbb6` 等处显式传 1，`0x463700` 的包装器在 `0x4637d1` 调 `0x88b0d0`。
+- 〔观测〕Android 四处的 `w4` 都为 1。`0x36dc34` 的包装器在 `0x36dcf4` 从 `w21` 恢复到 `w3`，`0x36dcf8` 调 `0x7d5bb4`。旧库 `c2b299bd` 的 `0x3d6e04` 从零寄存器取值。仅修改句柄和版本标签、仍用默认连接的中间库，Linux 与 Android 的四个内层实参也都为 0。
+- 〔观测〕[启动场景](../tools/root_ready_scene.py)逐项核对信号目标和连接标志。缺 IAP_holder 时保留权限连接，另三项没有指向该根节点的连接。Godot 4.7.2 下，带符号的复原调试库与原版在 11 对场景内各有 448 次受监测启动调用，另各捕获 11 次权限回调。回调时序独立计数。
+- 〔观测〕在测试场景中手动发出一条虚构的拒绝结果。分别在发出前、发出返回后和等到下一次 `process_frame` 时调用 `log` 作标记。Linux 原版跟踪 `log` 的 varcall `0x3b6340` 与权限方法体 `0x3b4ec0`。原版与修正版均在第二、第三个标记之间收到一次回调。旧调试库在英文默认布局和阿拉伯语缺容器两组中都在第一、第二个标记之间收到回调。该实验没有请求操作系统权限。
+- 〔未知〕购买相关信号只验证连接，没有发起交易。未用此实验判定移动端权限弹窗、商店服务和相册的实际交互。
+
+## 388. 基类句柄与版本标签的求值顺序
+
+〔观测〕Linux 原版 `0x3a442f` 检查构造状态，`0x3a443c` 调用 `0x44ad70`，通过绑定表 `+0x460` 取实例标识。四个 Callable 均把 16 字节的基类句柄交给 `0x4362f0`。Android 在 `0x39b834 / 0x39b8cc / 0x39b8f8 / 0x39b924` 调 `0x47f67c`，相应的构造器为 `0x36db18`。旧实现的 `to_gd()` 多出克隆和向用户类转换。此处改为 `self.base().callable(...)`。§383 的八次节点查询仍保留各自的同型转换。
+
+〔观测〕Linux 在 `0x3a46ba` 转换句柄，查找 `VersionLabel` 后于 `0x3a4708` 释放基类可变借用。`0x3a471e` 先检查 Label 接收者，再分配和格式化版本号。`0x3a47f9` 调 `0x3ec130`，后者在 `0x3ec149` 经 GOT `0x9bb160` 调 `0x8c04e0`，参数类型为 `&String`。Android 对应 `0x39ba8c` 检查、`0x39ba9c` 分配、`0x39bb30` 调 `0x42008c`、`0x4200b8` 调 `0x7ce430`。两端在版本字符串释放后按构造逆序释放四个 Callable。
+
+〔逐位〕所测版本字符串均为 `2.0.60` 的六个 UTF-8 字节，长度 6、容量 8。〔观测〕旧普通库 `d5e33fd0` 在 `0x4e80ce` 分配，`0x4e80e5` 才检查接收者，并在外层构造和释放 GString。复原端现在直接将返回的字符串借给 `set_text`。查找失败时原版的 `unwrap` 指向 `src/graphwar_root_node.rs:1402:132`，与依赖库中转换失败的 `gd.rs:449:14` 分开验证。
+
+- 〔观测〕[Linux 对照](../tools/ready_tail.py)分开运行基类句柄辅助函数、四次信号包装器和版本标签尾段，静态核对调用位置与实参。保留普通库 `4ac7f9b2`、录制库 `a0d828d7`、两份仅修句柄和标签的中间库以及九份旧库的分组结果。旧库包括 `e9e9bbac` 的普通、录制和旧绑定惰性表试构建。实际运行时传入与库相符的源码以复核失败位置。
+- 〔观测〕[Android 对照](../tools/android_ready_tail.py)从首次准备 Callable 运行到退出或指定失败位置。原版、普通库 `5b076d16`、中间库 `92c1af5a` 和旧库 `c2b299bd` 分别核对容器存在、容器缺席、标签缺失、同型转换拒绝。旧库 `9bbd82dc` 未见此转换，只核对前三种，共 19 例。两端当前库使用 0.5.5，转换拒绝指向 `gd.rs:431:14`。
+- 〔观测〕上述模拟使用合成对象、名称、方法和引擎调用边界。Linux 的 5 项和 Android 的 7 项指令破坏均在预期断言处被拒绝，覆盖错误实例标识、标志丢失、接收者检查、版本号和销毁槽。Android 另区分传参和包装器内丢失标志，并缩短信号名。未执行系统回调或验证渲染像素。
+- 〔推断〕两种平台的参数形状和执行顺序均支持现有 Rust 写法。编译器可能内联或合并不同表达式，仍不能唯一确定原文。
+
+```bash
+# P 为安装了依赖的 Python。N、V 是本轮普通和录制 Linux 库，A 为 ARM64 玩家库。
+"$P" -B re/tools/ready_tail.py --check --negative --player "$N" --player "$V"
+"$P" -B re/tools/android_ready_tail.py --check --negative --player "$A"
+# 旧库可追加 --previous。仅修句柄和标签的对照用 --immediate。Android 旧对照按摘要区分。
+# 在仅有环回接口的网络环境中运行，调试版需要符号。两种发布版分别指定 --client 目录和 --ui-only。
+"$P" -B re/tools/root_ready_scene.py --check
 ```

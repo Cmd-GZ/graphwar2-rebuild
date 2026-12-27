@@ -14,11 +14,12 @@ import struct
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_R13, UC_X86_REG_R14, UC_X86_REG_EFLAGS
+from unicorn.x86_const import UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R14, UC_X86_REG_EFLAGS
 
 from gdext_layout import player_layout
 from linux_oracle import REF_DIR, REPO_ROOT
 from node_query_pair import window_unwrap
+from ready_copies import cast_location
 from player_machine import Machine, DI, SI, DX, CX, R8, IP, SP
 
 PREVIOUS = "cfd0eab24ea6e2ecfa1cea4021c5bc816c23761409b51579a2228ecd47129fbb"
@@ -140,7 +141,10 @@ def player_sites(m, path):
     eq(code[9][2:], ("mov", self_reg + ", rdi"))
     m.stack_root = None
     if code[start - 1][2:] == ("mov", "rsi, " + self_reg):
-        eq(self_reg, "r13")
+        m.root_register = {"r12": UC_X86_REG_R12, "r13": UC_X86_REG_R13}[self_reg]
+        for _, _, op, args in code[10 : start - 1]:
+            if re.fullmatch(self_reg + "[bdw]?", args.split(", ")[0]):
+                eq(op in {"test", "cmp", "push"}, True)
         first = start - 2
     else:
         eq(code[start - 1][2:], ("mov", "rsi, r15"))
@@ -175,6 +179,7 @@ class Early(Machine):
     def __init__(self, player=None, *, previous=False, source=None):
         self.ref = player is None
         self.old = previous
+        self.gd_file, self.gd_line = cast_location(player)
         if previous:
             eq(sha256(player.read_bytes()).hexdigest(), PREVIOUS)
         super().__init__(player or REF_DIR / "game/libgraphwarrust.so", reference=self.ref)
@@ -185,7 +190,6 @@ class Early(Machine):
             self.casts = [0x3A30EF, 0x3A3489, 0x3A396F, 0x3A3AE4]
             self.root_cast = 0x447D10
             self.locations, self.window = LOCATIONS[0], (8, 62)
-            self.gd_line = 449
             base, leave, play = 0x3A0810, 0x47FB90, 0x3DC7F0
         else:
             self.root_cast = self.pick(
@@ -195,7 +199,6 @@ class Early(Machine):
             self.locations, self.window = (
                 (LOCATIONS[1], (22, 47)) if self.old else source_locations(source)
             )
-            self.gd_line = 449 if self.old else 431
         self.uc.hook_add(UC_HOOK_CODE, self.before_cast, begin=self.root_cast, end=self.root_cast)
         self.hook(base, self.base_mut)
         self.hook(leave, self.leave)
@@ -415,10 +418,7 @@ class Early(Machine):
     def upcast_error(self, u):
         p = u.reg_read(R8)
         path = self.rd(self.rq(p), self.rq(p + 8))
-        if self.ref or self.old:
-            eq(path.endswith(b"/godot-core/src/obj/gd.rs"), True)
-        else:
-            eq(path.endswith(b"/godot-core-0.5.5/src/obj/gd.rs"), True)
+        eq(path.endswith(self.gd_file.encode()), True)
         eq(self.rd(u.reg_read(DI), u.reg_read(SI)).startswith(b"Upcast failed."), True)
         raise End("upcast", *self.loc(u.reg_read(R8)))
 
@@ -451,7 +451,7 @@ class Early(Machine):
         if self.stack_root is not None:
             self.wr(self.sp + self.stack_root, words(self.root))
         if self.ref or self.stack_root is None:
-            self.uc.reg_write(UC_X86_REG_R13, self.root)
+            self.uc.reg_write(UC_X86_REG_R13 if self.ref else self.root_register, self.root)
         try:
             self.uc.emu_start(self.start, self.RET_SENTINEL, count=8192)
         except End as stop:

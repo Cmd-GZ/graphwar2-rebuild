@@ -15,6 +15,7 @@ from linux_oracle import REPO_ROOT
 from node_query_pair import Tree, Panic
 from player_machine import SP, IP, DI, SI, DX, CX, R8
 from screen_lifetime import BX, R12, R13, R14, R15
+from ready_copies import cast_location
 from replay_owner import words, eq
 
 
@@ -49,6 +50,7 @@ class Proof(Tree):
     def __init__(self, path=None, *, previous=False, source=None):
         super().__init__(path, source=source.with_name("graphwar_nodes.rs") if source else None)
         self.previous = previous
+        self.gd_file, self.gd_line = cast_location(path)
         if self.original:
             self.switch_position = 1375, 111
             self.clones = (0x3A4182, 0x3A4215, 0x3A4386)
@@ -168,59 +170,81 @@ class Proof(Tree):
             if name.endswith("::get_node_by_name::<gw2_rebuild::graphwar_ad_switch::GraphwarAdSwitch>")
         } | {self.switch}
         (switch,) = [k for k in range(holder + 1, audio) if any(hits(ops[k], pc) for pc in anchors)]
-        (boundary,) = [
-            k
-            for k in range(holder - 28, holder)
-            if ops[k].mnemonic == "movups"
-            and ops[k].op_str in ("xmmword ptr [r15 + 0x40], xmm0", "xmmword ptr [r13 + 0x40], xmm0")
-        ]
+        # The IAP holder, Ad_holder and AdSwitch occupy successive fields
+        # of the same root. Recover its register from the preceding store.
+        saved = {"rbx": BX, "r12": R12, "r13": R13, "r14": R14, "r15": R15}
+        prior = max(k for k in range(holder) if hits(ops[k], self.control))
+
+        def write(a, b, offset):
+            ((k, base),) = [
+                (k, base)
+                for k in range(a + 1, b)
+                for base in saved
+                if ops[k].mnemonic == "movups"
+                and ops[k].op_str == f"xmmword ptr [{base} + {offset:#x}], xmm0"
+            ]
+            return k, base
+
+        boundary, root = write(prior, holder, 0x40)
+        eq(write(holder, switch, 0x58)[1], root)
+        eq(write(switch, audio, 0x70)[1], root)
         self.start = ops[boundary + 1].address
-        self.video = "r15" in ops[boundary].op_str
-        # The two checked ABIs hold the cached base pair in stack slots or
-        # in callee-saved registers. Validate the corresponding clone guards.
+        self.live_regs = {saved[root]: self.r}
+        rtti = {p for p, name in self.symbols if name.endswith("::Node>>::check_rtti")}
+
+        def is_clone(k):
+            return ops[k - 1].op_str == "edx, 5" and any(hits(ops[k], pc) for pc in rtti)
+
+        first = next(k for k in range(prior) if hits(ops[k], root_cast))
+        eq(is_clone(first - 4), True)
+        initial = max(k for k in range(first - 4) if is_clone(k))
+        self.cached_handle(ops, initial, first)
+
+        def argument(k, dest, slot, value):
+            # A register use must trace back to the matching spill before
+            # our entry. The final clone can instead reload it directly.
+            ins = ops[k]
+            eq(ins.mnemonic, "mov")
+            target, src = ins.op_str.split(", ")
+            eq(target, dest)
+            addr = f"qword ptr [rsp + {slot:#x}]"
+            if src == addr:
+                return
+            if src not in saved:
+                raise ValueError(("wrong handle source", hex(ins.address), src, addr))
+            reg = saved[src]
+            j = next(
+                j for j in range(k - 1, initial, -1) if ins.operands[1].reg in ops[j].regs_access()[1]
+            )
+            eq(j < boundary, True)
+            eq((ops[j].mnemonic, ops[j].op_str), ("mov", f"{src}, {addr}"))
+            eq(self.live_regs.setdefault(reg, value), value)
+
         casts = []
         clones = []
-        rtti = {p for p, name in self.symbols if name.endswith("::Node>>::check_rtti")}
-        for i, (a, b) in enumerate([(boundary, holder), (holder, switch), (switch, audio)]):
-            (clone,) = [
-                k
-                for k in range(a + 1, b)
-                if any(hits(ops[k], pc) for pc in rtti) and ops[k - 1].op_str == "edx, 5"
-            ]
-            eq(
-                (ops[clone - 5].mnemonic, ops[clone - 2].mnemonic, ops[clone - 1].mnemonic),
-                ("cmp", "lea", "mov"),
-            )
-            eq(ops[clone - 2].op_str, "rdi, [rsp + 0xa8]" if self.video else "rdi, [rsp + 0x90]")
-            eq(
-                ops[clone - 5].op_str,
-                "byte ptr [rsp + 0x37], 0" if self.video else "byte ptr [rsp + 0x1f], 0",
-            )
+        for a, b in [(boundary, holder), (holder, switch), (switch, audio)]:
+            (clone,) = [k for k in range(a + 1, b) if is_clone(k)]
+            guard, branch, label, ptr, size = ops[clone - 5 : clone]
+            eq((guard.mnemonic, guard.op_str), ("cmp", f"byte ptr [rsp + {self.flag:#x}], 0"))
+            eq((branch.mnemonic, branch.operands[0].imm), ("jne", ops[clone + 3].address))
+            eq((label.mnemonic, label.reg_name(label.operands[0].reg)), ("lea", "rsi"))
+            eq(label.operands[1].mem.base, X86_REG_RIP)
+            eq(self.rd(label.address + label.size + label.operands[1].mem.disp, 5), b"clone")
+            eq((ptr.mnemonic, ptr.op_str), ("lea", f"rdi, [rsp + {self.local:#x}]"))
+            eq(size.mnemonic, "mov")
+            argument(clone + 1, "rsi" if b == audio else "rdx", self.inst, 1006)
+            argument(clone + 2, "rdi" if b == audio else "rsi", self.obj, 6)
             clones.append(ops[clone].address)
             group = [k for k in range(a + 1, b) if hits(ops[k], root_cast)]
-            if i == 2:
+            if b == audio:
                 eq(group, [])
+                eq(audio, clone + 5)
             else:
                 (site,) = group
                 eq(site, clone + 4)
                 casts.append(ops[site].address)
         self.clones = clones
-        self.backend, self.loader = (0x1668, 0x16A0) if self.video else (0x168, 0x1A0)
-        (busy,) = [
-            k
-            for k in range(switch, audio)
-            if ops[k].mnemonic == "jne" and ops[k - 1].op_str == "qword ptr [r15 + 0x10], 0"
-        ]
-        self.busy = ops[busy].operands[0].imm
-        eq(
-            ops[busy - 2].op_str,
-            f"r15, qword ptr [{'r15' if self.video else 'r13'} + {self.backend:#x}]",
-        )
-        eq(
-            ops[busy + 2].op_str,
-            f"rbx, qword ptr [{'rax' if self.video else 'r13'} + {self.loader:#x}]",
-        )
-        eq((ops[busy + 3].mnemonic, ops[busy + 3].op_str), ("inc", "qword ptr [rbx]"))
+        self.handoff(ops, root, switch, audio)
         self.calls = (
             clones[0],
             casts[0],
@@ -231,6 +255,85 @@ class Proof(Tree):
             clones[2],
             ops[audio].address,
         )
+
+    def cached_handle(self, ops, initial, first):
+        # The non-null base clone rejoins the null path at the two stores
+        # of Gd<Node>. Its two later spills need not be adjacent.
+        jump = ops[initial + 1]
+        eq(jump.mnemonic, "jmp")
+        pair = next(k for k in range(initial + 2, first) if ops[k].address == jump.operands[0].imm)
+
+        def spill(k):
+            store = ops[k]
+            slot = store.operands[0].mem.disp
+            reg = store.operands[1].reg
+            name = store.reg_name(reg)
+            eq((store.mnemonic, store.op_str), ("mov", f"qword ptr [rsp + {slot:#x}], {name}"))
+            for ins in ops[pair + 2 :]:
+                if reg in ins.regs_access()[1]:
+                    break
+                if ins.mnemonic == "mov" and ins.op_str.endswith(f"], {name}"):
+                    dest = ins.operands[0].mem.disp
+                    eq(ins.op_str, f"qword ptr [rsp + {dest:#x}], {name}")
+                    return slot, dest
+            raise ValueError("no spill of cached handle")
+
+        self.local, self.obj = spill(pair)
+        other, self.inst = spill(pair + 1)
+        eq(other, self.local + 8)
+        (flag_store,) = [
+            ops[k + 1]
+            for k in range(pair, first)
+            if ops[k].mnemonic == "or" and ops[k].op_str == "cl, al"
+        ]
+        self.flag = flag_store.operands[0].mem.disp
+        eq(
+            (flag_store.mnemonic, flag_store.op_str),
+            ("mov", f"byte ptr [rsp + {self.flag:#x}], cl"),
+        )
+        offsets = (self.local, other, self.obj, self.inst)
+        eq(len(set(offsets)), 4)
+        eq(any(off <= self.flag < off + 8 for off in offsets), False)
+        eq(all(0 < off < 0x800 and off % 8 == 0 for off in offsets), True)
+        eq(0 < self.flag < 0x800, True)
+
+    def handoff(self, ops, root, switch, audio):
+        # Trace the actual borrow and Rc arguments back to the root. If
+        # the backend replaces the root register, check the saved alias.
+        ref, rc = ops[audio - 2 : audio]
+        backend = ref.reg_name(ref.operands[1].mem.base)
+        loader = rc.reg_name(rc.operands[1].reg)
+        eq((ref.mnemonic, ref.op_str), ("lea", f"rdx, [{backend} + 0x18]"))
+        eq((rc.mnemonic, rc.op_str), ("mov", f"rcx, {loader}"))
+        borrow = f"qword ptr [{backend} + 0x10]"
+        (busy,) = [
+            k
+            for k in range(switch, audio)
+            if ops[k].mnemonic == "jne"
+            and (ops[k - 1].mnemonic, ops[k - 1].op_str) == ("cmp", f"{borrow}, 0")
+        ]
+        self.busy = ops[busy].operands[0].imm
+        load, take = ops[busy - 2], ops[busy + 2]
+        video = any(
+            name.endswith("::graphwar_video_writer::GraphwarVideoWriter>::new")
+            for _, name in self.symbols
+        )
+        self.backend, self.loader = (0x1668, 0x16A0) if video else (0x168, 0x1A0)
+        eq((ops[busy + 1].mnemonic, ops[busy + 1].op_str), ("mov", f"{borrow}, {MASK:#x}"))
+        eq(
+            (load.mnemonic, load.op_str),
+            ("mov", f"{backend}, qword ptr [{root} + {self.backend:#x}]"),
+        )
+        alias = take.reg_name(take.operands[1].mem.base)
+        if backend == root:
+            eq((ops[busy - 3].mnemonic, ops[busy - 3].op_str), ("mov", f"{alias}, {root}"))
+        else:
+            eq(alias, root)
+        eq(
+            (take.mnemonic, take.op_str),
+            ("mov", f"{loader}, qword ptr [{alias} + {self.loader:#x}]"),
+        )
+        eq((ops[busy + 3].mnemonic, ops[busy + 3].op_str), ("inc", f"qword ptr [{loader}]"))
 
     def count(self, u):
         return len(KIDS.get(self.rq(u.reg_read(DI) + 16), ()))
@@ -284,8 +387,7 @@ class Proof(Tree):
     def loc(self, p):
         fname = self.rd(self.rq(p), self.rq(p + 8)).decode()
         if fname.endswith("/gd.rs"):
-            suffix = "/477501f/godot-core" if self.original else "/godot-core-0.5.5"
-            eq(fname.endswith(suffix + "/src/obj/gd.rs"), True)
+            eq(fname.endswith(self.gd_file), True)
         else:
             eq(fname in ("src/graphwar_nodes.rs", "src/graphwar_root_node.rs"), True)
         return fname.split("/")[-1], self.u32(p + 16), self.u32(p + 20)
@@ -326,17 +428,12 @@ class Proof(Tree):
             self.wr(sp + 0x48, words(6, 1006, self.r))
             self.wr(sp + 0xA8, words(6, 1006))
         elif not self.previous:
-            if self.video:
-                self.wr(sp + 0x37, b"\0")
-                self.wr(sp + 0xA8, words(6, 1006))
-                self.uc.reg_write(R15, self.r)
-                self.uc.reg_write(R13, 6)
-                self.uc.reg_write(R12, 1006)
-            else:
-                self.wr(sp + 0x1F, b"\0")
-                self.wr(sp + 0x90, words(6, 1006))
-                self.wr(sp + 0x40, words(6, 1006))
-                self.uc.reg_write(R13, self.r)
+            self.wr(sp + self.flag, b"\0")
+            self.wr(sp + self.local, words(6, 1006))
+            self.wq(sp + self.obj, 6)
+            self.wq(sp + self.inst, 1006)
+            for reg, value in self.live_regs.items():
+                self.uc.reg_write(reg, value)
         else:
             node = sp + (0x88 if self.other else 0xA0)
             self.wr(node, words(6, 1006))
@@ -367,7 +464,7 @@ class Proof(Tree):
         no_holder = expected in ("no-holder", "no-either", "wrong-names")
         no_switch = expected in ("no-switch", "no-either", "wrong-names")
         if expected.startswith("cast-"):
-            eq(status, ("upcast", "gd.rs", 449 if self.original else 431, 14))
+            eq(status, ("upcast", "gd.rs", self.gd_line, 14))
         elif no_switch:
             eq(status, ("unwrap", "graphwar_root_node.rs", *self.switch_position))
         elif expected == "window":

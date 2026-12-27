@@ -137,6 +137,9 @@ func run() -> void:
 	main.call("log_take")
 	on_request_permissions_result.emit("WRITE", false)
 	var logs: PackedStringArray = main.call("log_take")
+	check(logs.is_empty(), "permission result must not run during signal emission")
+	await process_frame
+	logs = main.call("log_take")
 	check(logs.size() == 1 and logs[0].ends_with("Request permissions returned. WRITE = false."),
 			"MainLoop permission result signal")
 	button.emit_signal("pressed")
