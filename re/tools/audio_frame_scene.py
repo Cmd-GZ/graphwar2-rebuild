@@ -80,6 +80,21 @@ def fixture(home, case):
     return path
 
 
+def traced_scene(ready):
+    """Park the main thread at a frame boundary until trace_selection installs every hook."""
+    wait = '    while not FileAccess.file_exists(go):\n        await process_frame\n'
+    if ready.count(wait) != 1:
+        raise ValueError('missing or ambiguous replay gate')
+    return ready.replace(wait, """    var deadline := Time.get_ticks_msec() + 10000
+    while not FileAccess.file_exists(go):
+        if Time.get_ticks_msec() >= deadline:
+            push_error("Timed out installing audio hooks")
+            quit(6)
+            return
+        OS.delay_msec(5)
+""") + SCENE
+
+
 def run(home, program, script, trace, case):
     from replay_start_scene import trace_selection
 
@@ -190,7 +205,11 @@ watch("frame", {
         frameTid = this.threadId;
         frame = ptr(args[0].toString());
     },
-    onLeave() { ++left; frame = null; }
+    onLeave() {
+        if (current || entered !== pumps) unexpected(this, "incomplete audio frame");
+        ++left;
+        frame = null;
+    }
 });
 if (!original) watch("aw", {
     onEnter() { aw = {tid:this.threadId, caller:this.returnAddress.sub(base).toString()}; },
@@ -199,7 +218,8 @@ if (!original) watch("aw", {
 watch("audio", {
     onEnter(args) {
         ++pumps;
-        if (!frame || current || frameTid !== this.threadId) unexpected(this, "unexpected pump");
+        if (!frame || current || frameTid !== this.threadId || pumps !== entered)
+            unexpected(this, "unexpected pump");
         const a = frame.add(layout.audio_control).readPointer();
         const b = frame.add(layout.backend).readPointer();
         const index = args[0].equals(a.add(24)) ? 0 : 1;
@@ -261,6 +281,7 @@ for (const name of ["no_fade", "play", "playback", "available", "push", "is_play
         }
     }});
 }
+Interceptor.flush();
 '''
 
 
@@ -427,7 +448,7 @@ def check_trace(frames, *, end, **opts):
         if 100 < tick < end and nanos < RUN:
             paused.append((tick, nanos))
         previous = tick
-    assert empty and previous and previous >= 210, (empty, previous)
+    assert empty >= 3 and previous and previous >= 210, (empty, previous)
     assert pushes and len(plays) == 4 and spawns == [plays[1]] and pushes[0] == spawns[0], (spawns, plays, pushes)
     assert len(paused) == 9 and len(set(paused)) == 1, paused
     return spawns[0], (f'{len(frames)} frames, {empty} without client, one-shots at {plays}, '
@@ -486,9 +507,11 @@ def main():
     mode.add_argument('--player', action='store_true', help='Unstripped debug player, no diagnostics')
     mode.add_argument('--ui-only', action='store_true', help='No hooks, also works on optimized players')
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without -O or -OO to retain assertions")
     with pair(args.client, snapshot_client=True) as (work, orig, ours):
         script = work / 'audio_frame.gd'
-        script.write_text(REPLAY_READY + SCENE)
+        script.write_text(REPLAY_READY + SCENE if args.ui_only else traced_scene(REPLAY_READY))
         for case, (_, _, _, end) in PATHS.items():
             states, starts, pcm, offset = [], [], [], None
             for program, name, target in ((orig, 'original', None), (ours, 'rebuilt', ours[-1])):

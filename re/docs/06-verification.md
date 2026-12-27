@@ -10360,3 +10360,19 @@ done
 "$P" -B re/tools/media_frame_paths.py --check --player "$V"
 "$P" -B re/tools/dual_end_pilot.py --check --rebuilt-so "$L"
 ```
+
+## 370. 音频探针首帧和安装时机
+
+〔观测〕[原回放选择场景](../tools/replay_start_scene.py)在根节点挂载后发出就绪标记。若等待安装时仍逐帧让出执行权，安装过程可以和根帧重叠。现在只在[音频逐帧跟踪](../tools/audio_frame_scene.py)中暂停主线程，挂钩刷新后放行。每个根帧必须完整进入、退出一次音频处理。点击前至少有三个无客户端帧。单纯观察 UI 的路径保持原来的逐帧等候。
+
+〔观测〕以 `d45789c7` 的 Linux 开发库和无诊断调试玩家库分别与 2.0.60 比较，每端每条轨迹均先有三个空帧，暂停九帧，四次单发位于 20、101、150、176 tick。另在开发库对照两侧将挂接推迟 550 ms，仍有相同的三个空帧。仅在开发库让测试端一直不发放行标记，十秒后场景以 6 退出，未提交结果。
+
+〔逐位〕两对正常跟踪和一对延迟跟踪中，水平线每对共有 4,991 个立体声帧，斜线每对共有 10,879 个，公共前缀每声道相同。斜线复原侧分别有 11,007、11,007、12,415 帧，混音总长度有别。〔未知〕§357 首次异常发生时的线程和阶段仍无历史记录，C-32 保留。
+
+从独立回环环境运行，两个目录各含已导入的场景与对应调试库。
+
+```bash
+"$P" -B re/tools/test_audio_frame_scene.py
+"$P" -B re/tools/audio_frame_scene.py --check --client "$DEBUG_CLIENT"
+"$P" -B re/tools/audio_frame_scene.py --check --player --client "$PLAYER_DEBUG_CLIENT"
+```

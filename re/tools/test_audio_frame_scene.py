@@ -1,7 +1,10 @@
 """Negative controls for the live audio observer. No engine or recorded audio required."""
 import unittest
+from unittest.mock import patch
 
-from audio_frame_scene import RUN, check_callbacks, check_frame, check_ui, compare_pcm, unpack
+from audio_frame_scene import (
+    RUN, check_callbacks, check_frame, check_trace, check_ui, compare_pcm, traced_scene, unpack,
+)
 
 
 def moving(tick=101, nanos=RUN):
@@ -32,6 +35,28 @@ def moving(tick=101, nanos=RUN):
 
 
 class AudioFrameTests(unittest.TestCase):
+    def test_hook_installation_does_not_advance_frames(self):
+        wait = '    while not FileAccess.file_exists(go):\n        await process_frame\n'
+        ready = 'stage\n' + wait + '    # selected\n'
+        gate = traced_scene(ready).split('# selected')[0]
+        self.assertNotIn('await process_frame', gate)
+        self.assertIn('Time.get_ticks_msec() >= deadline', gate)
+        self.assertIn('quit(6)', gate)
+        for invalid in ('stage\n', ready + ready):
+            with self.assertRaises(ValueError):
+                traced_scene(invalid)
+
+    def test_trace_includes_three_pumps_before_the_replay(self):
+        # Use the results of the per-frame check to test the whole-run requirement.
+        rows = [(20, RUN, False, False, True), (101, RUN, True, True, True)]
+        rows += [(102, 0, False, False, False)] * 9
+        rows += [(t, RUN, False, False, t != 210) for t in (150, 176, 210)]
+        with patch('audio_frame_scene.check_frame', side_effect=lambda frame, *a, **kw: frame):
+            for count in range(3):
+                with self.subTest(count=count), self.assertRaises(AssertionError):
+                    check_trace([None] * count + rows, end=132)
+            self.assertEqual(check_trace([None] * 3 + rows, end=132)[0], 101)
+
     def test_complete_callback_sequence_and_weak_release(self):
         counts = [[1, 6, 0], [1, 7, 0], [2, 7, -1], [1, 6, 0]]
         states, soldiers, hits = [(3, counts)], [(1, counts)], [(0, counts)]
