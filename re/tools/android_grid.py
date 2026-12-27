@@ -225,8 +225,8 @@ def lazy_button_sites(vm, code, sizes, one, text):
             )
         }
 
-    def call(target):
-        (pc,) = [pc for pc, insn in code.items() if insn == ("bl", f"#{target:#x}")]
+    def call(target, instructions=code):
+        (pc,) = [pc for pc, insn in instructions.items() if insn == ("bl", f"#{target:#x}")]
         return pc
 
     clone = one("::RawGd<", "::Texture2D> as core::clone::Clone>::clone")
@@ -292,10 +292,29 @@ def lazy_button_sites(vm, code, sizes, one, text):
         vm.split_buttons = normal, cold, fail + 8
     else:
         eq(vm.load < call(new) < call(cast) < call(vm.update), True)
-    branch(
-        new + (0x158 if vm.new_host and not vm.inline_load else 0x160),
-        one("::callbacks::create::<", "::GraphwarButton>"),
-    )
+    # Loading the global lock argument can add two instructions even with
+    # an out-of-line host. Both editor guards must reach the same create call.
+    create = one("::callbacks::create::<", "::GraphwarButton>")
+    ctor = {
+        p: (op, args)
+        for p, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+            vm.rd(new, sizes[new]), new
+        )
+    }
+    eq(len(ctor) * 4, sizes[new])
+    editor = call(one("godot_ffi::is_editor_or_unknown"), ctor)
+    tool = call(one("godot_core::registry::class::is_class_tool"), ctor)
+    site = call(create, ctor)
+    eq(editor < tool < site - 8, True)
+    eq(ctor[editor + 12], ("b.eq", f"#{site - 8:#x}"))
+    eq(ctor[tool + 8], ("b.ne", f"#{site - 8:#x}"))
+    eq(ctor[site - 8], ("mov", "x0, xzr"))
+    eq(ctor[site - 4], ("mov", "w1, #1"))
+    branch(site, create)
+    (fail,) = [p - 4 for p, insn in ctor.items() if insn == ("sturb", "wzr, [x29, #-0x6e]")]
+    eq(ctor[site + 4], ("cbz", f"x0, #{fail:#x}"))
+    eq(ctor[site + 8], ("mov", "x20, x0"))
+    eq(ctor[fail], ("mov", "w8, #0xa"))
     control = cast + (0x40 if vm.cast_host else 0x48)
     branch(control, class_id("Control"))
     branch(control + 12, one("::GraphwarButton>>::is_dynamic_class"))

@@ -179,10 +179,12 @@ impl GraphwarPlanePosManager {
 
     /// Removes the position entry for an `EntityRemoved` event without emitting new events.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        self.data.lock().unwrap().positions.remove(entity_id);
+        let mut data = self.data.lock().unwrap();
+        let key = entity_id;
+        data.positions.remove(&key);
     }
 }
 

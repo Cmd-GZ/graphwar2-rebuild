@@ -140,9 +140,9 @@ impl GraphwarNameManager {
 
     /// Broadcasts `NameInfo` for every currently registered player in hash-table iteration order.
     pub fn send_all_info_events(&mut self) {
-        for (&entity_id, name) in &self.names {
+        for (entity_id, name) in &self.names {
             self.event_queue.borrow_mut().add_event(GraphwarEvent::NameInfo(ge::NameInfoEvent {
-                entity_id,
+                entity_id: *entity_id,
                 name: name.clone(),
             }));
         }
@@ -150,10 +150,10 @@ impl GraphwarNameManager {
 
     /// Removes a player's name entry upon receiving `EntityRemoved` without emitting any event.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!();
         };
-        self.names.remove(entity_id);
+        self.names.remove(&entity_id);
     }
 
     /// Drains queued event tags from a standalone test instance.

@@ -138,12 +138,12 @@ impl GraphwarSoldierManager {
 
     /// Enqueues a `SoldierInfo` event for every registered soldier.
     pub fn send_all_info_events(&mut self) {
-        for (&soldier_id, &player_id) in &self.owners {
+        for (soldier_id, player_id) in &self.owners {
             self.event_queue
                 .borrow_mut()
                 .add_event(GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
-                    soldier_id,
-                    player_id,
+                    soldier_id: *soldier_id,
+                    player_id: *player_id,
                 }));
         }
     }

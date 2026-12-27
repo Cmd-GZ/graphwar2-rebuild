@@ -765,10 +765,10 @@ impl GraphwarComputerPlayerManager {
 
     /// Removes a bot entry when its player entity is removed.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        self.bots.retain(|id, _| id != entity_id);
+        self.bots.retain(|&id, _| id != entity_id);
     }
 
     pub fn ready_count(&self) -> usize {

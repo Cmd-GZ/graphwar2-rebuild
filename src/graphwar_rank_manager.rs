@@ -150,20 +150,20 @@ impl GraphwarRankManager {
 
     /// Replays `RankInfo` events for all currently stored entries in map iteration order.
     pub fn send_all_info_events(&mut self) {
-        for (&entity_id, &rank) in &self.ranks {
+        for (entity_id, rank) in &self.ranks {
             self.event_queue.borrow_mut().add_event(GraphwarEvent::RankInfo(ge::RankInfoEvent {
-                entity_id,
-                rank: Some(rank),
+                entity_id: *entity_id,
+                rank: Some(*rank),
             }));
         }
     }
 
     /// Removes the rank entry for a despawned entity without emitting a `RankInfo` event.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        self.ranks.remove(entity_id);
+        self.ranks.remove(&entity_id);
     }
 
     /// Drains queued event tags in standalone unit tests.

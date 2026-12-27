@@ -151,25 +151,26 @@ impl GraphwarPlayerManager {
 
     /// Replays `PlayerInfo` for every registered player in map iteration order.
     pub fn send_all_info_events(&mut self) {
-        for (&player_id, &connection_id) in &self.players {
+        for (player_id, connection_id) in &self.players {
             self.event_queue
                 .borrow_mut()
                 .add_event(GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
-                    player_id,
-                    connection_id,
+                    player_id: *player_id,
+                    connection_id: *connection_id,
                 }));
         }
     }
 
     /// Removes `entity_id` from `players`; if its connection has no remaining players, emits `ConnectionRemoved`.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        let Some(connection_id) = self.players.remove(entity_id) else {
+        let Some(connection_id) = self.players.remove(&entity_id) else {
             return;
         };
-        if self.get_players_from_connection(connection_id).is_empty() {
+        let players = self.get_players_from_connection(connection_id);
+        if players.is_empty() {
             self.event_queue
                 .borrow_mut()
                 .add_event(GraphwarEvent::ConnectionRemoved(

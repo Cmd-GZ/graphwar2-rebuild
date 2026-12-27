@@ -86,18 +86,14 @@ impl GraphwarEntityEffectManager {
         }));
     }
 
-    fn emit(&self, entity_id: u32, effect_type: EffectType) {
+    /// Queues an `EntityEffectInfo` event and records `effect_type` for `entity_id`.
+    pub fn set_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
                 entity_id,
                 effect_type,
             }));
-    }
-
-    /// Queues an `EntityEffectInfo` event and records `effect_type` for `entity_id`.
-    pub fn set_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
-        self.emit(entity_id, effect_type);
         self.effects.insert(entity_id, effect_type);
     }
 
@@ -144,16 +140,21 @@ impl GraphwarEntityEffectManager {
 
     /// Removes the effect registration when an `EntityRemoved` event arrives.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        self.effects.remove(entity_id);
+        self.effects.remove(&entity_id);
     }
 
     /// Replays `EntityEffectInfo` events for all currently registered entities in map iteration order.
     pub fn send_all_info_events(&mut self) {
-        for (&entity_id, &effect_type) in &self.effects {
-            self.emit(entity_id, effect_type);
+        for (entity_id, effect_type) in &self.effects {
+            self.event_queue
+                .borrow_mut()
+                .add_event(GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
+                    entity_id: *entity_id,
+                    effect_type: *effect_type,
+                }));
         }
     }
 

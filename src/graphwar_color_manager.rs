@@ -328,10 +328,10 @@ impl GraphwarColorManager {
 
     /// Releases `entity_id`'s assigned color back to the pool upon receiving `EntityRemoved`.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        self.used.remove(entity_id);
+        self.used.remove(&entity_id);
     }
 
     /// Drains queued event tags from a standalone test instance.

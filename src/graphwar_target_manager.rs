@@ -103,19 +103,21 @@ impl GraphwarTargetManager {
 
     /// Rebroadcast `TargetInfo` for every registered target ID on a new connection.
     pub fn send_all_info_events(&mut self) {
-        for &target_id in &self.targets {
+        for target_id in &self.targets {
             self.event_queue
                 .borrow_mut()
-                .add_event(GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id }));
+                .add_event(GraphwarEvent::TargetInfo(ge::TargetInfoEvent {
+                    target_id: *target_id,
+                }));
         }
     }
 
     /// Remove an entity ID from the target set when `EntityRemoved` arrives.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
-        self.targets.remove(entity_id);
+        self.targets.remove(&entity_id);
     }
 
     /// Drain queued event tags when the manager is detached for standalone unit tests.

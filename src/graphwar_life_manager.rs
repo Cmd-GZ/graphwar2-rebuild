@@ -184,16 +184,17 @@ impl GraphwarLifeManager {
 
     /// Removes `entity_id` from both shared data tables and all pending death buckets.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
+        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
             panic!()
         };
         {
             let mut data = self.data.lock().unwrap();
-            data.alive.remove(entity_id);
-            data.actual_death_tick.remove(entity_id);
+            let key = entity_id;
+            data.alive.remove(&key);
+            data.actual_death_tick.remove(&key);
         }
         for ids in self.pending_deaths.values_mut() {
-            ids.retain(|id| id != entity_id);
+            ids.retain(|id| *id != entity_id);
         }
     }
 

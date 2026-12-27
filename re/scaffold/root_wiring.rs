@@ -2115,7 +2115,11 @@ impl KernelBus {
             return false;
         };
         let mut manager = graphics.borrow_mut();
-        manager.set_graphics(kind, id, name.to_owned());
+        match kind {
+            GraphicsKind::Skin => manager.set_skin_graphics(id, name.to_owned()),
+            GraphicsKind::Face => manager.set_face_graphics(id, name.to_owned()),
+            GraphicsKind::Hat => manager.set_hat_graphics(id, name.to_owned()),
+        }
         let outbox = manager.local_outbox().drain_entries();
         drop(manager);
         let mut queue = self.queue.borrow_mut();
