@@ -42,6 +42,18 @@ def player_end(m, start):
     return min(pc for pc, _ in m.symbols if pc > start)
 
 
+def strong_load(body):
+    """Find the one strong count load, zero test and conditional skip."""
+    hits = []
+    for load, test, branch in zip(body, body[1:], body[2:]):
+        for reg in ("rsi", "rdx"):
+            if (load[2:] == ("mov", f"{reg}, qword ptr [rbx]")
+                    and test[2:] == ("test", f"{reg}, {reg}") and branch[2] == "je"):
+                hits.append(load[0])
+    check(len(hits) == 1, ("inline strong count", hits))
+    return hits[0]
+
+
 def inline_sites(m, once, mutable, retain):
     """Resolve the two direct calls and both inlined checks from the installed slots."""
     cs = Cs(CS_ARCH_X86, CS_MODE_64)
@@ -53,7 +65,8 @@ def inline_sites(m, once, mutable, retain):
         return hits[0]
 
     shim = site(once, "call", hex(mutable))
-    strong = site(mutable, "mov", "rsi, qword ptr [rbx]")
+    body = list(cs.disasm_lite(m.rd(mutable, player_end(m, mutable) - mutable), mutable))
+    strong = strong_load(body)
     tag = site(mutable, "cmp", "rcx, rdx")
     call = site(mutable, "call", hex(retain))
     check(strong < tag < call, "upgrade, tag and retain order")
@@ -238,7 +251,7 @@ class Run:
         self.trace.append(("callback", self.m.rq(event + 8) & 0xFFFFFFFF))
 
     def inline_upgrade(self, _, event, *_args):
-        # RSI still holds &event just before the strong count load overwrites it.
+        # RSI still holds &event just before either form of the count load.
         check((self.m.uc.reg_read(BX), event) == (self.rc, self.event), "inline WeakCaller arguments")
         check(self.m.rq(self.rc + 8) == self.initial_weak + 1)
         self.upgrades += 1

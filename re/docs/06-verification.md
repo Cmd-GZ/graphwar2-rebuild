@@ -12396,3 +12396,40 @@ done
 "$P" re/tools/lan_output_scene.py --check --client "$D"
 "$P" re/tools/lobby_reentry_scene.py --check --client "$D"
 ```
+
+## 477. 发射时先借队列还是先读编号
+
+〔观测〕[发射探针](../tools/fire_queue_order.py)从 `fire_functions` 的第一条指令开始，接管 `add_event`，停在待发列表长度清零处。状态先改为 `CalculatingResults`，发布标签 30、状态 3。随后每项先将队列独占借用计数从 0 写成全 1，再读编号，发布标签 33，独立归还借用。见 §299 的事件发布位置。
+
+| 2.0.60 | 入口 | 写独占借用 | 读编号 |
+|---|---|---|---|
+| Linux x86_64 | `0x470eb0` | `0x470f69` | `0x470f71` |
+| Android arm64 | `0x4a7160` | `0x4a71e4` | `0x4a71e8` |
+| Windows x86_64 | `0x1800564e0` | `0x180056589` | `0x180056591` |
+| macOS x86_64 | `0x181790` | `0x181846` | `0x181852` |
+| macOS arm64 | `0x880d8` | `0x88164` | `0x88168` |
+
+〔逐位〕限截获的标签、状态、编号、计数、清空后的长度和原缓冲指针。空列、`[0]`、`[1,7,1,4294967295]` 均按原序发出。第四例用 `[2,0,2,4294967295]`，每次为标签 33 记录独占借用时，探针在客体内存中反转当项 32 位。上述五件与 2.0.53、54、57 的六个 Mac 切片均发送反转后的值。每件四例共 52 步。
+
+〔观测〕`2000e902` 在循环头按值解构，六份复原库都先读旧编号。现改为循环内保留引用，构造事件时取值。Rust 1.99.1 Linux 普通、录像，1.96.0 Linux 普通的 legacy、v0 两种符号构建，以及 Windows GNU 与 Android arm64 两份交叉构建均通过前述对照。互换新旧判据的 12 次均在读序处拒绝。交叉构建也用模拟器运行。〔未知〕原作者的确切写法。人为改内存只用于区分两条指令的次序，普通样本没有观察到发射值改变，清空后的求解另见 §166。
+
+`L` 和 `OLD` 分别指新旧库。`--history` 还需要三个历史 Mac 样本。
+
+```bash
+"$P" -B re/tools/fire_queue_order.py --check --history --trace --player "$L" --previous "$OLD"
+```
+
+## 478. 移除事件的内联路径和断开原因的空值
+
+- 〔观测〕[队伍移除](../tools/position_erase.py)在 Linux 原件 `0x3c1980` 先经 `0x47dec0` 散列，再调 `0x486890` 删除。`2000e902` 和 §477 两批的普通、录像库均保留删除函数符号，队伍路径却已内联。普通版 `0x4c6b97` 读控制组、`0x4c6bc7` 以 `r14d` 比较桶键、`0x4c6c53` 减长度。检查实际散列、控制组读宽、键、行和出口，和发布事件是否内联分开判。原件与四批共 12 份复原库各跑位置 8 例、队伍 11 例。上述四份内联库各拒绝 21 个队伍反例，含在比较前翻转寄存器键的一位。
+- 〔观测〕[士兵移除](../tools/soldier_removal_entry.py)中，录像库的内联订阅回调从 `0x4d5de0` 开始，`0x4d5e08` 将强计数读到 `rdx`。此前另两份普通库读到 `rsi`。三份都要求同寄存器零测试、条件跳转和唯一加载点，动态核对弱引用、事件地址和标签后再验证 `retain`，各 11 例。错寄存器、错分支和双命中均被拒绝。
+- 〔逐位〕[状态探针](../tools/state_scope_player.py)按独立的编译器标识校验 `+168` 断开原因的空值首字。Linux 原件及 1.96 v0 库为 `0x8000000000000000`，1.99.1 两库为 `0xffffffffffffffff`。三库各 13 例含 4 个受控失败入口，把编译器分类颠倒均被拒绝。事件发布另核 §299 的 17 组位置、12 个标签。
+
+本次复算的四批是 `d4b9fdc2`、`6422cce3`、`2000e902` 和 §477，各取 Linux 普通、录像和 1.96 v0 普通版。`PRE` 为 `d4b9fdc2`，`L` 为另外三批之一。士兵和状态检查用 §477 三库。
+
+```bash
+"$P" -B re/tools/position_erase.py --check --negative --player "$L" --previous "$PRE"
+"$P" -B re/tools/soldier_removal_entry.py --check --player "$L"
+"$P" -B re/tools/state_scope_player.py --check --player "$L"
+"$P" -B re/tools/state_emit_locations.py --check --player "$L"
+```

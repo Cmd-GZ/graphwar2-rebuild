@@ -596,11 +596,11 @@ impl GraphwarGameStateManager {
     /// Flush pending submissions and solve all active shots on a copy of the field.
     pub fn fire_functions(&mut self) {
         self.set_state(GameState::CalculatingResults);
-        for &soldier_id in &self.pending_fire {
+        for soldier_id in &self.pending_fire {
             self.event_queue
                 .borrow_mut()
                 .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
-                    soldier_id,
+                    soldier_id: *soldier_id,
                 }));
         }
         self.pending_fire.clear();

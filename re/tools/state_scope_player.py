@@ -23,7 +23,7 @@ from game_client_oracle import HIGH
 from linux_oracle import LinuxOracle, SHA256, _require as check
 from manager_sync_oracle import words
 from player_client_machine import PlayerRoom
-from player_machine import DI, SI, DX, IP
+from player_machine import DI, SI, DX, IP, rustc_196
 from state_callbacks_oracle import Probe
 from state_slot_oracle import GET, TAGS, TRANSITIONS
 
@@ -104,7 +104,10 @@ class Run:
         check(tuple(self.callbacks) == TAGS, self.callbacks)
         check(m.rq(self.g + 216) == self.q and m.rq(self.g + 208) == self.g - 24)
         self.none = m.rq(self.g + 168)
-        check(self.none == (HIGH if self.ref else MAX))
+        # The disconnect reason is Option<String>. Check its discriminant
+        # against the compiler before using it to construct a guest event.
+        want = HIGH if self.ref or rustc_196(path) else MAX
+        check(self.none == want, ("disconnect reason", hex(self.none), hex(want)))
         self.focus = None
         self.active = False
         for kind, data in self.ptr.items():

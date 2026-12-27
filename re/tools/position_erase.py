@@ -1,4 +1,4 @@
-"""Check Linux PlanePos and Team removal, including the key pointer at both calls.
+"""Check Linux PlanePos and Team removal, including inlined Team deletion.
 
 Run the constructors, then seed a private map and call the methods directly.
 Only runtime panics are intercepted. No Rust unwinding or contention is modeled.
@@ -7,10 +7,13 @@ Only runtime panics are intercepted. No Rust unwinding or contention is modeled.
 import argparse
 from pathlib import Path
 from struct import pack, unpack
+from typing import NamedTuple
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
-from campaign_dispatch import callsite
+from unicorn.x86_const import UC_X86_REG_R14 as R14
+
+from campaign_dispatch import calls, callsite, function_insns
 from team_queue_pair import inline_dispatch
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import create_pair, seed_map
@@ -32,7 +35,45 @@ def q(x):
     return pack("<Q", x)
 
 
-def expected(team, case, previous, inline=False):
+class InlineErase(NamedTuple):
+    group: int
+    compare: int
+    decrement: int
+    miss: int
+
+
+def inline_erase(m, body, start):
+    """A remove_entry symbol may survive even when Team stopped calling it."""
+    code = list(function_insns(m, body))
+
+    def one(op, operands):
+        found = [
+            i for i, x in enumerate(code) if (x.mnemonic, x.op_str) == (op, operands)
+        ]
+        check(len(found) == 1, ("inline Team erase", op, operands))
+        return found[0]
+
+    group = one("movdqu", "xmm2, xmmword ptr [rcx + rax]")
+    cmp = one("cmp", "r14d, dword ptr [r10 - 8]")
+    test = one("pmovmskb", "edi, xmm2")
+    dec = one("dec", "qword ptr [r12 + 0x30]")
+    check(start < code[group].address and group < cmp < test < dec, "inline Team order")
+    check(
+        code[cmp + 1].mnemonic == "je" and code[test + 2].mnemonic == "jne",
+        "bucket exits",
+    )
+    miss = code[test + 2].operands[0].imm
+    check(
+        code[test + 2].address
+        < code[cmp + 1].operands[0].imm
+        < code[dec].address
+        < miss,
+        "bucket branches",
+    )
+    return InlineErase(code[group].address, code[cmp].address, code[dec].address, miss)
+
+
+def expected(team, case, previous, inline=False, fused=False):
     direct = case.startswith("direct")
     old = previous and not team
     steps = [] if direct else ["tag"]
@@ -48,11 +89,18 @@ def expected(team, case, previous, inline=False):
     if not team and not old:
         steps.append("save")
     src = "event" if old else "stack"
-    steps += ["hash", src + ".hash", "remove", src + ".remove"]
+    steps += ["hash", src + ".hash"]
     hit = case not in ("miss", "empty", "direct-miss")
+    if fused:
+        steps += ["inline_remove", "group"]
+        if hit:
+            steps.append("register.remove")
+    else:
+        steps += ["remove", src + ".remove"]
     if hit:
         steps += ["length--"]
-    steps += ["removed" if hit else "absent"]
+    if not (fused and hit):  # No returned row on this path.
+        steps += ["removed" if hit else "absent"]
     if team and hit:
         steps.append("available?")
         if case == "busy":
@@ -62,8 +110,8 @@ def expected(team, case, previous, inline=False):
     return steps + ["unlock"]
 
 
-def validate(team, case, old, labels, inline=False):
-    want = expected(team, case, old, inline)
+def validate(team, case, old, labels, inline=False, fused=False):
+    want = expected(team, case, old, inline, fused)
     check(labels == want, ("removal order", OWNERS[team], case, labels, want))
 
 
@@ -88,6 +136,7 @@ class Trial:
         self.name = "Team" if team else "PlanePos"
         self.old = previous and not team
         self.hooks, self.locations = [], {}
+        self.fused = None
         if self.original:
             for slot, target in [
                 (0x9BAC98, 0x3C2530),
@@ -126,7 +175,12 @@ class Trial:
                 f"<hashbrown::map::equivalent_key<u32, u32, {value}>::{{closure#0}}>"
             )
             self.hash_ret = callsite(vm, self.body, hash_one)[1]
-            self.erase_ret = callsite(vm, self.body, erase)[1]
+            if team and not any(t == erase for _, _, t in calls(vm, self.body)):
+                self.fused = inline_erase(vm, self.body, self.hash_ret)
+                erase = self.hash_ret
+                self.erase_ret = self.fused.miss
+            else:
+                self.erase_ret = callsite(vm, self.body, erase)[1]
             push = vm.pick("::GraphwarEventQueue>::add_event")
             tag, poison, borrow = map(
                 vm.one,
@@ -144,8 +198,8 @@ class Trial:
         self.active = False
         for pc, label in [
             (hash_one, "hash"),
-            (erase, "remove"),
-            (self.erase_ret, "result"),
+            (erase, "inline_remove" if self.fused else "remove"),
+            (self.erase_ret, "inline_exit" if self.fused else "result"),
             (push, "add_event"),
             (tag, "tag"),
             (poison, "poison"),
@@ -168,8 +222,9 @@ class Trial:
             vm.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.memory)
         )
         vm.uc.ctl_flush_tb()
+        label = "inline_remove" if self.fused else "remove"
         print(
-            f"{self.name} entry={self.entry:#x} body={self.body:#x} hash={hash_one:#x} remove={erase:#x}"
+            f"{self.name} entry={self.entry:#x} body={self.body:#x} hash={hash_one:#x} {label}={erase:#x}"
         )
 
     def mark(self, name, pc=None):
@@ -208,11 +263,38 @@ class Trial:
         elif p == self.lock + 4:
             check(read and size == 1 and m.u32(self.lock) == 1)
             self.mark("poison?")
+        elif (
+            self.fused
+            and read
+            and self.phase == "remove"
+            and u.reg_read(IP) == self.fused.group
+        ):
+            # Unicorn may split a 16-byte vector load into two 8-byte reads.
+            start = m.rq(self.table) + (self.digest & 31)
+            check(
+                p == start + self.group_bytes and size in (8, 16), "inline Team group"
+            )
+            self.group_bytes += size
+            if self.group_bytes == 16:
+                self.mark("group")
+        elif self.fused and read and u.reg_read(IP) == self.fused.compare:
+            check(self.phase == "remove" and size == 4 and m.u32(self.lock) == 1)
+            check(u.reg_read(R14) & 0xFFFFFFFF == self.key, "inline Team register key")
+            check(
+                p == m.rq(self.table) - (u.reg_read(DI) + 1) * self.width, "Team bucket"
+            )
+            check(m.rd(p, self.width) == self.entries[self.key], "Team row")
+            self.mark("register.remove")
         elif p == self.table + 24 and not read:
             check(
                 self.phase == "remove" and m.u32(self.lock) == 1 and m.rq(p) == val + 1
             )
             self.mark("length--")
+            if self.fused:
+                check(
+                    u.reg_read(IP) == self.fused.decrement and self.key in self.entries
+                )
+                self.phase = None
         elif p == self.queue + 16:
             check(m.u32(self.lock) == 1, "queue outside lock")
             if read:
@@ -277,6 +359,21 @@ class Trial:
             check(m.u32(b) == self.key)
             self.keyptr = b
             self.phase = action
+        elif action == "inline_remove":
+            check(self.phase == "hash" and m.u32(self.lock) == 1)
+            check(u.reg_read(AX) == self.digest, "inline Team digest")
+            self.group_bytes = 0
+            self.phase = "remove"
+        elif action == "inline_exit":
+            if self.phase is None:
+                return
+            check(
+                self.phase == "remove"
+                and self.key not in self.entries
+                and m.u32(self.lock) == 1
+            )
+            self.phase = None
+            action = "absent"
         elif action == "remove":
             check(m.rq(sp) == self.erase_ret and m.u32(self.lock) == 1)
             table, h, ptr = (a, b, c) if self.team else (b, c, d)
@@ -374,7 +471,14 @@ class Trial:
             if isinstance(k, str) or k == slot
         ]
         trace = [name for name, addr in labels]
-        validate(self.team, case, self.previous, trace, self.dispatch is not None)
+        validate(
+            self.team,
+            case,
+            self.previous,
+            trace,
+            self.dispatch is not None,
+            self.fused is not None,
+        )
         if case == "hit":
             self.hit = trace
             print(" ".join(f"{name}@{pc:#x}" for name, pc in labels))
@@ -430,6 +534,7 @@ class Trial:
                             self.previous,
                             bad,
                             self.dispatch is not None,
+                            self.fused is not None,
                         ),
                         "removal order",
                     )
@@ -446,8 +551,21 @@ class Trial:
                     rejected(
                         lambda: validate(False, "hit", False, old), "removal order"
                     )
+                if self.fused:
+
+                    def change_key(uc, *_):
+                        uc.reg_write(R14, uc.reg_read(R14) ^ 1)
+
+                    pc = self.fused.compare
+                    uc = self.vm.uc
+                    self.hooks.append(
+                        uc.hook_add(UC_HOOK_CODE, change_key, begin=pc, end=pc)
+                    )
+                    uc.ctl_flush_tb()
+                    rejected(lambda: self.run_case("hit"), "inline Team register key")
                 print(
-                    len(self.hit) + 1 + int(not self.team), "negative controls rejected"
+                    len(self.hit) + 1 + int(not self.team) + int(bool(self.fused)),
+                    "negative controls rejected",
                 )
             return rows
         finally:
@@ -478,7 +596,10 @@ def main():
             for team in [False, True]:
                 trial = Trial(linux, m, team, old)
                 check(
-                    trial.run(args.negative and trial.dispatch is not None)
+                    trial.run(
+                        args.negative
+                        and (trial.dispatch is not None or trial.fused is not None)
+                    )
                     == ref[team],
                     "guest field mismatch",
                 )
