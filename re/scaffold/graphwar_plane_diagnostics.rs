@@ -3,6 +3,48 @@ use crate::graphwar_color_manager::{GraphwarColor, TEAM1_COLORS, TEAM2_COLORS, T
 use crate::graphwar_tick_handler::{NANOS_PER_SECOND, NANOS_PER_TICK};
 use std::collections::{BTreeMap, HashMap};
 
+/// Board height in world units.
+pub const BOARD_HEIGHT_UNITS: f32 = 30.0;
+
+/// Extra point-equivalent window (`1800` points = `60` ticks) during which a finished curve fades out.
+pub const ACTIVE_TAIL_POINTS: usize = crate::graphwar_function_manager::ACTIVE_TAIL_POINTS as usize;
+
+/// Determines horizontal mirroring from the packed 4-byte `get_team_overview` flags.
+pub fn flip_from_overview_bits(flags: u32) -> bool {
+    crate::entity_drawer::team_mirror(flags)
+}
+
+/// Returns `true` if a trajectory starting at `active_tick` with `total` points is visible on `integer_tick`.
+pub fn is_active_function(integer_tick: i64, active_tick: i64, total: usize) -> bool {
+    let (Ok(tick), Ok(active)) = (u32::try_from(integer_tick), u32::try_from(active_tick)) else {
+        return false;
+    };
+    crate::graphwar_function_manager::is_active_on_tick(tick, active, total)
+}
+
+/// Fixed-step 60 Hz accumulator helper returning `(ticks_to_advance, remaining_nanos)`,
+/// clamped to `max_catchup` ticks per frame.
+pub fn ticks_for_frame(accum_nanos: u64, delta_seconds: f64, max_catchup: u32) -> (u32, u64) {
+    let step = crate::graphwar_tick_handler::NANOS_PER_TICK as u64;
+    let add = if delta_seconds.is_finite() {
+        (delta_seconds.clamp(0.0, 3600.0) * crate::graphwar_tick_handler::NANOS_PER_SECOND as f64)
+            .round()
+            .max(0.0) as u64
+    } else {
+        0
+    };
+    let mut acc = accum_nanos.saturating_add(add);
+    let mut n = 0u32;
+    while acc >= step && n < max_catchup {
+        acc -= step;
+        n += 1;
+    }
+    if n == max_catchup && max_catchup > 0 {
+        acc = 0;
+    }
+    (n, acc)
+}
+
 const DEFAULT_BOARD_SCALE: f64 = gp::PX_PER_UNIT;
 pub const BOARD_FILL_COLOR: (f32, f32, f32, f32) = (1.0, 1.0, 1.0, 1.0);
 pub const BOARD_FILL_WIDTH: f32 = -1.0;
@@ -400,13 +442,16 @@ impl GraphwarPlane {
                 .collect()
         });
         for (id, entry) in entries {
-            let count = revealed_points(ftick, entry.active_tick, entry.points.len());
+            let Ok(start) = u32::try_from(entry.active_tick) else {
+                continue;
+            };
+            let count = revealed_points(ftick, start, entry.points.len());
             let before = self.function_drawer.written(id);
             self.function_drawer
                 .update_function(id, &entry.points, count, entry.color);
             let alpha = crate::graphwar_function_manager::function_fade_on_tick(
                 tick,
-                entry.active_tick as u32,
+                start,
                 entry.points.len(),
             );
             self.function_drawer.update_function_fade(id, alpha);
@@ -457,17 +502,17 @@ impl GraphwarPlane {
 
     fn has_revealing_function(&self) -> bool {
         let (tick, ftick) = self.frame_ticks();
-        let tick = i64::from(tick);
-        let pending = |id: u32, start, len| {
+        let pending = |id: u32, start: u32, len| {
             let written = self.function_drawer.written(id).unwrap_or(0);
-            is_active_function(tick, start, len) && revealed_points(ftick, start, len) > written
+            crate::graphwar_function_manager::is_active_on_tick(tick, start, len)
+                && revealed_points(ftick, start, len) > written
         };
         if let Some(manager) = self.function_manager() {
             let functions = manager.borrow();
             let data = functions.data.lock().expect("function data mutex poisoned");
             return data.functions.iter().any(|(&id, state)| {
                 matches!((state.active_tick, &state.points), (Some(start), Some(points))
-                    if pending(id, i64::from(start), points.len()))
+                    if pending(id, start, points.len()))
             });
         }
         let key = self.diag_key();
@@ -478,7 +523,10 @@ impl GraphwarPlane {
                 .is_some_and(|table| {
                     table
                         .iter()
-                        .any(|(&id, e)| pending(id, e.active_tick, e.points.len()))
+                        .any(|(&id, e)| {
+                            u32::try_from(e.active_tick)
+                                .is_ok_and(|start| pending(id, start, e.points.len()))
+                        })
                 })
         })
     }

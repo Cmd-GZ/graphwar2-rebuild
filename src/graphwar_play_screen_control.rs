@@ -178,20 +178,6 @@ pub const fn end_game_banner_texts(
     }
 }
 
-/// Target icon state for `PlayPauseButton` during replay playback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlayPauseIcon {
-    /// Paused (a frozen instant): display `play_option.svg`.
-    Play,
-    /// Playing: display `pause_option.svg`.
-    Pause,
-}
-
-/// Returns whether `YButton` should be disabled (`true` in `NormalFunction`, `false` in `DiffEqFunction`).
-pub const fn y_button_disabled_for_function_mode(function_mode: u8) -> bool {
-    (function_mode & 1) ^ 1 != 0
-}
-
 /// Converts an optional `[r, g, b]` byte triple from `ColorManager` into normalized RGBA, defaulting to [`DEFAULT_ENTRY_COLOR`].
 pub fn rgb_to_entry_color(rgb: Option<[u8; 3]>) -> [f32; 4] {
     match rgb {
@@ -614,29 +600,26 @@ impl GraphwarPlayScreenControl {
         {
             let clock = client.get_module::<GraphwarTickHandler>();
             let paused = clock.borrow().is_paused();
-            self.sync_play_pause_icon(if paused {
-                PlayPauseIcon::Play
+            if paused {
+                let target = self.texture_loader.borrow().get_play_option_texture();
+                if self.play_pause_button.get_button_icon() != Some(target.clone()) {
+                    self.play_pause_button.set_button_icon(&target);
+                }
             } else {
-                PlayPauseIcon::Pause
-            });
+                let target = self.texture_loader.borrow().get_pause_option_texture();
+                if self.play_pause_button.get_button_icon() != Some(target.clone()) {
+                    self.play_pause_button.set_button_icon(&target);
+                }
+            }
         }
         let mode = client.get_module::<GraphwarModeManager>();
-        let disabled = y_button_disabled_for_function_mode(mode.borrow().function_mode.as_u8());
-        if self.y_button.is_disabled() != disabled {
-            self.y_button.set_disabled(disabled);
-        }
-    }
-
-    fn sync_play_pause_icon(&mut self, icon: PlayPauseIcon) {
-        let target = {
-            let loader = self.texture_loader.borrow();
-            match icon {
-                PlayPauseIcon::Play => loader.get_play_option_texture(),
-                PlayPauseIcon::Pause => loader.get_pause_option_texture(),
+        let derivative = mode.borrow().function_mode.as_u8() == DIFF_EQ_FUNCTION_MODE;
+        if derivative {
+            if self.y_button.is_disabled() {
+                self.y_button.set_disabled(false);
             }
-        };
-        if self.play_pause_button.get_button_icon() != Some(target.clone()) {
-            self.play_pause_button.set_button_icon(&target);
+        } else if !self.y_button.is_disabled() {
+            self.y_button.set_disabled(true);
         }
     }
 

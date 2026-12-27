@@ -96,9 +96,8 @@ pub struct FunctionDrawer {
 }
 
 #[cfg(feature = "gdext-bindings")]
-/// Unpacks the low 24 bits of `packed` (R in low byte, G in mid byte, B in high byte) into an opaque `Color`.
-fn color_from_packed(packed: i64) -> Color {
-    let bits = packed as u64;
+/// Unpacks the low 24 bits of `bits` (R in low byte, G in mid byte, B in high byte) into an opaque `Color`.
+fn color_from_packed(bits: u32) -> Color {
     let r = (bits & 0xff) as f32 / 255.0;
     let g = ((bits >> 8) & 0xff) as f32 / 255.0;
     let b = ((bits >> 16) & 0xff) as f32 / 255.0;
@@ -143,7 +142,7 @@ impl FunctionDrawer {
         color: u32,
     ) {
         let curve = self.lines.entry(id).or_insert_with(|| {
-            let color = color_from_packed(i64::from(color));
+            let color = color_from_packed(color);
             let mut line = Line2D::new_alloc();
             line.set_default_color(color);
             line.set_z_index(self.line_z_index);

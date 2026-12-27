@@ -44,6 +44,19 @@ impl GraphwarPlayScreenControl {
         report
     }
 
+    fn sync_play_pause_icon(&mut self, icon: PlayPauseIcon) {
+        let target = {
+            let loader = self.texture_loader.borrow();
+            match icon {
+                PlayPauseIcon::Play => loader.get_play_option_texture(),
+                PlayPauseIcon::Pause => loader.get_pause_option_texture(),
+            }
+        };
+        if self.play_pause_button.get_button_icon() != Some(target.clone()) {
+            self.play_pause_button.set_button_icon(&target);
+        }
+    }
+
     fn current_play_pause_icon(&self) -> Option<PlayPauseIcon> {
         let (pause_tex, play_tex) = {
             let loader = self.texture_loader.borrow();

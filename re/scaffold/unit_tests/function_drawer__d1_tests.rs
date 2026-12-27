@@ -39,8 +39,8 @@
         let blue = color_from_packed(0xff_00_00);
         assert!((blue.b - 1.0).abs() < 1e-6, "0xff0000 → 纯蓝，b={}", blue.b);
         assert!(blue.r.abs() < 1e-6 && blue.g.abs() < 1e-6);
-        // 只取低 24 位：高位（含 i64 的符号扩展）不进颜色。
-        let high = color_from_packed(0x1234_5678_9abc_deff_u64 as i64);
+        // 只取低 24 位：最高字节不进颜色。
+        let high = color_from_packed(0x9abc_deff);
         assert!((high.r - 1.0).abs() < 1e-6, "r={}", high.r);
         assert!((high.g - 0xde as f32 / 255.0).abs() < 1e-6, "g={}", high.g);
         assert!((high.b - 0xbc as f32 / 255.0).abs() < 1e-6, "b={}", high.b);

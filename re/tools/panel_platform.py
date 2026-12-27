@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Confirm the two row paths and pause anchor in Linux, Android, Windows, and both macOS slices."""
+"""Confirm both row paths, replay icons, and Y mode guard in Linux, Android, Windows, and both macOS slices."""
 
 import re
 import struct
@@ -16,18 +16,26 @@ from win_names import PE, find_locations
 from windows_pe_check import DEFAULT_DLL, ORIGINAL_SHA256
 
 SOURCE = "src/graphwar_play_screen_control.rs"
-METHOD = (
-    "<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::process"
-)
+METHOD = "<graphwarrust::graphwar_play_screen_control::GraphwarPlayScreenControl>::process"
 LEGACY = "_ZN12graphwarrust28graphwar_play_screen_control25GraphwarPlayScreenControl7process17h"
-EXPECTED = [(353, 65), (354, 55), (363, 47), (364, 53), (365, 43), (527, 38)]
+EXPECTED = [
+    (353, 65),
+    (354, 55),
+    (363, 47),
+    (364, 53),
+    (365, 43),
+    (527, 38),
+    (530, 54),
+    (535, 54),
+    (544, 42),
+]
 
 
 def selected(table):
     return {
         pc: (line, col)
         for pc, (path, line, col) in table.items()
-        if path == SOURCE and 353 <= line <= 527
+        if path == SOURCE and 353 <= line <= 544
     }
 
 
@@ -72,8 +80,7 @@ def other_images():
         if sec == text["idx"]
     )
     windows = {
-        (pc, role): pe.read(pc, sizes[pc - base] - (pc - base))
-        for role, pc, _ in legacy(syms)
+        (pc, role): pe.read(pc, sizes[pc - base] - (pc - base)) for role, pc, _ in legacy(syms)
     }
     relocs = {slot for kind, slot in pe.relocs() if kind == 10}
     slots = selected(find_locations(pe, verbose=False))
@@ -90,7 +97,7 @@ def other_images():
             if slot < 0 or slot % 8 or slot + 24 > len(mach.data):
                 continue
             ptr, n, line, col = struct.unpack_from("<QQII", mach.data, slot)
-            if 353 <= line <= 527 and mach.data[ptr : ptr + n] == filename:
+            if 353 <= line <= 544 and mach.data[ptr : ptr + n] == filename:
                 slots[slot] = (line, col)
         yield f"macOS-{mach.arch}", mach.arch == "arm64", slots, mac
 

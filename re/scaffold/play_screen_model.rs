@@ -1,5 +1,19 @@
 // Offline controller, flow helpers and frame snapshots for tests and development tools.
 
+/// Target icon state for `PlayPauseButton` during replay playback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayPauseIcon {
+    /// Paused (a frozen instant): display `play_option.svg`.
+    Play,
+    /// Playing: display `pause_option.svg`.
+    Pause,
+}
+
+/// Returns whether `YButton` should be disabled (`true` in `NormalFunction`, `false` in `DiffEqFunction`).
+pub const fn y_button_disabled_for_function_mode(function_mode: u8) -> bool {
+    (function_mode & 1) ^ 1 != 0
+}
+
 /// Formats `TimerLabel` as `MM:SS` when a turn deadline is active, centered 5-char remaining turns when a turn limit is active, or 5 spaces otherwise.
 pub fn format_timer_label(
     now_tick: u32,

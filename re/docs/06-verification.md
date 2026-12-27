@@ -12720,3 +12720,34 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/audio_mix_scene.py --check --client "$PLAYER"
 "$P" -B re/tools/audio_mix_scene.py --check --client "$DEV" --selftest "$SERVER"
 ```
+
+## 503. 曲线揭示时的起始刻和颜色
+
+〔观测〕Linux `GraphwarPlane::draw` 在 `0x4b67a0` 读 32 位起始刻，`0x4b67a8` 将零扩展值转成双精度。`0x4b69a7..0x4b69d1` 组装 RGB，`0x4b69ec` 用 `r9d` 传入 `0x498c70`。Android 在 `0x4bccd0`、`0x4bccdc` 读刻并无符号转换，`0x4bce64`、`0x4bce80` 装好颜色并调用。两个 Windows 版本和四版双架构 macOS 也核对了这两个字段。`revealed_points` 和 `color_from_packed` 直接接收 `u32`，删去扩至有符号 64 位的中转。〔推断〕两段辅助实现的具体源码边界仍未由独立入口证实。
+
+〔逐位〕原版 Linux 分别与新旧普通、录像、Rust 1.96 v0 库比较。在运行和冻结时钟下各跑 20 帧。四个起始刻为 `101`、`0x7ffffffd`、`0x80000064`、`0xffffffb0`。依次取起点、下一刻、再过 9 ms、第 4 刻和第 67 刻，检查从未出现到 30、46、120 点直至释放。每次 480 次添点、60 次头部绘制和 4 次释放，四种配色的 RGBA 浮点位型和记录摘要一致。另静查 1.96 传统符号版。旧库已优化掉中转，未见视觉变化。
+
+〔观测〕`client_flow_ledger.tsv` 的 P12、P13 保留历史名称。现行玩家路径在 `GraphwarFunctionManager` 按整数刻选出可见轨迹，平面按小数刻决定揭示点数。接收诊断用有符号输入的 `is_active_function`、测试时钟 `ticks_for_frame` 和独立镜像查询移入 `re/scaffold/graphwar_plane_diagnostics.rs`。正式绘制和诊断用同一 `team_mirror` 判断。
+
+## 504. 历史行和第三次取时钟之间
+
+〔观测〕Linux `process`（`0x3dcbb0`）在 `0x3dd7b3` 和 `0x3ddaef` 两次调用 `append_function_entry`（`0x3d9590`）。Android 对应 `0x3e27dc` 和 `0x3e2a70`，目标 `0x3df07c`。Linux、Android 及四版双架构 macOS 共十份映像中，该文件第 275 到 544 行的 18 个位置均能在 `process` 中找到，第 366 到 526 行没有直接定位。〔未知〕这 161 行的原始语句、方法边界和内联情况。不能按空白长度推算遗漏方法数。
+
+〔观测〕原版 Linux 与 §503 新旧各三库，每库 9 帧、233 次观察，8 个交换顺序的负对照均被拒绝。在既显示又刷新历史的路径，先持有时钟、游戏状态、函数、历史、回合、士兵、模式、名字和颜色模块的强引用。每条历史行先归还颜色借用，追加，再归还名字借用。归还历史借用后逆序释放九个强引用。未走这段刷新的路径只取前两个模块。检查止于第三次取时钟之前。
+
+## 505. 播放与暂停按钮分别在何处借用加载器
+
+〔观测〕§487 后续的第三次时钟读取在 `0x3ddcaa`，`0x3ddcdb` 检查冻结值。暂停时在 `0x3ddea8` 借用加载器并取播放图标，运行时在 `0x3ddd03` 借用并取暂停图标。两路都在读取现图标前归还借用，图标不同时才设置。`0x3de29c` 释放时钟强引用。`0x3de329`、`0x3de34c` 分别查询微分和普通模式下的 Y 键，需改变时 `0x3de373` 写入。Linux、Android、Windows 和两种 macOS 架构的 2.0.60 版均在该方法中引用第 527、530、535、544 行。
+
+〔观测〕原版 Linux 和 §503 新旧各三库分别测试五种冻结值、三种现图标、两种模式、两种禁用状态共 60 例。新库分别进入两条图标读取和写入路径、两条 Y 键读取路径。旧库三项各只有一处调用。三种人为独占冲突中，原版暂停、运行、模式读取依次定位到 `530:54`、`535:54`、`544:42`。旧库两条图标路径共用一个位置，冲突时还未读冻结值。分开两处加载器借用后，新库均先读取冻结值，三处冲突可单独定位。`None` 的编码按各版指令识别。图标枚举、手动帧驱动和诊断用禁用位转换只留在研究区。
+
+以下 `P` 指本地虚拟环境解释器，`L` 和 `OLD` 分别为当前与 `82206c94` 的同配置 Linux 库。1.96 传统符号版只跑第一条。静态检查需要相应版本的本地原件。
+
+```bash
+"$P" -B re/tools/curve_fields.py --check --player "$L"
+"$P" -B re/tools/curve_tick_rgb.py --check --player "$L"
+"$P" -BO re/tools/panel_history_sources.py --check --history
+"$P" -BO re/tools/panel_history_release.py --check --player "$L"
+"$P" -B re/tools/panel_platform.py --check
+"$P" -B re/tools/panel_icon_loans.py --check --previous "$OLD" --player "$L" --split-icons --split-y
+```

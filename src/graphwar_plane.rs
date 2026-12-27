@@ -219,20 +219,8 @@ use {
 pub const BOARD_WIDTH_UNITS: f32 = 50.0;
 
 #[cfg(feature = "gdext-bindings")]
-/// Board height in world units.
-pub const BOARD_HEIGHT_UNITS: f32 = 30.0;
-
-#[cfg(feature = "gdext-bindings")]
 /// Half-extent multiplier for computing the board center from control size.
 pub const HALF: f32 = 0.5;
-
-#[cfg(feature = "gdext-bindings")]
-/// Determines horizontal mirroring from the packed 4-byte `get_team_overview` flags.
-pub fn flip_from_overview_bits(flags: u32) -> bool {
-    let a = flags >= 0x0100_0000 && (flags & 0x0001_0000) == 0;
-    let b = (flags & 0x0000_0101) == 0x0000_0100;
-    a || b
-}
 
 #[cfg(feature = "gdext-bindings")]
 /// Computes `((center_x, center_y), scalar_scale)` from the plane control's pixel `size`.
@@ -256,48 +244,11 @@ pub const REVEAL_POINTS_PER_TICK: f64 =
     crate::graphwar_function_manager::REVEAL_POINTS_PER_TICK as f64;
 
 #[cfg(feature = "gdext-bindings")]
-/// Extra point-equivalent window (`1800` points = `60` ticks) during which a finished curve fades out.
-pub const ACTIVE_TAIL_POINTS: usize = crate::graphwar_function_manager::ACTIVE_TAIL_POINTS as usize;
-
-#[cfg(feature = "gdext-bindings")]
 /// Computes how many points of a trajectory of length `total` should be revealed at `fractional_tick`.
-pub fn revealed_points(fractional_tick: f64, active_tick: i64, total: usize) -> usize {
-    let d = (fractional_tick - active_tick as f64) * REVEAL_POINTS_PER_TICK;
+pub fn revealed_points(fractional_tick: f64, active_tick: u32, total: usize) -> usize {
+    let d = (fractional_tick - f64::from(active_tick)) * REVEAL_POINTS_PER_TICK;
     let n = d as u64;
     (n.min(usize::MAX as u64) as usize).min(total)
-}
-
-#[cfg(feature = "gdext-bindings")]
-/// Returns `true` if a trajectory starting at `active_tick` with `total` points is visible on `integer_tick`.
-pub fn is_active_function(integer_tick: i64, active_tick: i64, total: usize) -> bool {
-    let (Ok(tick), Ok(active)) = (u32::try_from(integer_tick), u32::try_from(active_tick)) else {
-        return false;
-    };
-    crate::graphwar_function_manager::is_active_on_tick(tick, active, total)
-}
-
-#[cfg(feature = "gdext-bindings")]
-/// Fixed-step 60 Hz accumulator helper returning `(ticks_to_advance, remaining_nanos)`,
-/// clamped to `max_catchup` ticks per frame.
-pub fn ticks_for_frame(accum_nanos: u64, delta_seconds: f64, max_catchup: u32) -> (u32, u64) {
-    let step = crate::graphwar_tick_handler::NANOS_PER_TICK as u64;
-    let add = if delta_seconds.is_finite() {
-        (delta_seconds.clamp(0.0, 3600.0) * crate::graphwar_tick_handler::NANOS_PER_SECOND as f64)
-            .round()
-            .max(0.0) as u64
-    } else {
-        0
-    };
-    let mut acc = accum_nanos.saturating_add(add);
-    let mut n = 0u32;
-    while acc >= step && n < max_catchup {
-        acc -= step;
-        n += 1;
-    }
-    if n == max_catchup && max_catchup > 0 {
-        acc = 0;
-    }
-    (n, acc)
 }
 
 #[cfg(feature = "gdext-bindings")]
@@ -444,7 +395,7 @@ impl GraphwarPlane {
                 continue;
             };
             let start = data.get_function_active_tick(id).unwrap();
-            let count = revealed_points(ftick, i64::from(start), points.len());
+            let count = revealed_points(ftick, start, points.len());
             let color = crate::function_drawer::function_color(id, &soldiers, &colors);
             #[cfg(not(feature = "player-build"))]
             let before = self.function_drawer.written(id);
