@@ -162,7 +162,7 @@
 
 ## 9. 音频播放层
 
-- 〔观测〕`GraphwarRootNode` 挂载 Rust 的 `GraphwarAudioControl`。客户端从本地 `client/assets/sounds/` 使用五个一次性音效与一条 `humm` 波形。资源不入库。订阅和播放条件见 §88。
+- 〔观测〕`GraphwarRootNode` 挂载 Rust 的 `GraphwarAudioControl`。玩家库从 `res://sounds/` 加载五个一次性音效与一条 `humm` 波形。开发工程的备用目录为 `res://assets/sounds/`，见[构造器验证](06-verification.md#368-音频路径与采样闭包)。资源不入库。订阅和播放条件见 §88。
 - 〔逐位〕`0x80/0x90/0xa0` 三个特效槽设为 −15.0 dB，`0xc0` 移除声为 −5.0 dB，`0xb0` 出现声为 +0.0 dB。五个槽均会显式调用 `set_volume_db`，参见本篇 §27 和 [资源与事件映射](17-resources.md) §3.1。
 - 〔观测〕启动时根节点从 `player.config` 初始化用户静音位。点按钮时翻转控制器中的用户位，再保存到配置。隐式静音参与总线计算，不影响按钮图标与存档。原版和复原端的两种图标、总线读数和写盘对照见[静音按钮、图标与总线](06-verification.md#125-静音按钮图标与总线)。
 

@@ -178,5 +178,6 @@ python3 re/tools/extract_assets.py --validate-pack /path/to/skin-patch --partial
 
 - **路线 A 产物**：保持原有严格 2.0.60 校验（`MANIFEST.tsv` 148 项、`AUDIO_MANIFEST.tsv` 10 项、`original_project_settings.json` 各自锁定原版 SHA-256，不写 `ASSET_PACK.json`）。
 - **路线 B、`--overlay` 和 `--fill-missing`** 另写 `ASSET_PACK.json`（`format = "gw2-asset-pack-staged/v1"`）。复用本地缓存前，`verify_client()` 会核对两份清单和项目设置摘要、槽位名称和计数、各文件的大小、SHA-256 和文件头，以及 `sounds/humm.wav` 的 `16-bit mono 16 kHz PCM` 格式。重复行和额外路径会使校验失败。只有全部通过后才复制清单内的文件和元数据。
+- 两条路线都由构建器把六个必需音频槽位从工程内的 `assets/sounds/` 复制到运行目录 `sounds/`。可选音频仍随缓存校验。`.gdignore` 与 `humm.wav.import` 由构建器生成，制作资源包时只需提供槽位文件。
 
 自定义摘要由本地工具生成，可检测文件损坏，不能证明来源。`--check --strict-original` 按路线 A 的固定摘要核对内容。`--validate-pack` 只检查输入包，实际导入与主场景加载仍须通过构建验证。

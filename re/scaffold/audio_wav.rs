@@ -208,8 +208,14 @@ impl GraphwarAudioControl {
 
 #[cfg(test)]
 mod wav_tests {
-    use super::read_humm;
     use serde_json::Value;
+
+    // Check the decoder independently. audio_wav_pair.py exercises the compiled constructor.
+    #[derive(Debug, PartialEq)]
+    enum Failure {
+        Reader,
+        Sample,
+    }
 
     fn check(names: &[&str]) {
         let mut seen = Vec::new();
@@ -220,14 +226,23 @@ mod wav_tests {
                 continue;
             }
             let wav: Vec<u8> = serde_json::from_value(row["wav"].clone()).unwrap();
-            let got = std::panic::catch_unwind(|| read_humm(&wav));
-            if row["panic"].is_null() {
-                let expected: Vec<i16> = serde_json::from_value(row["pcm"].clone()).unwrap();
-                assert_eq!(got.unwrap(), expected, "{key}");
-            } else {
-                assert!(matches!(row["panic"][0].as_u64(), Some(245 | 247)));
-                assert!(got.is_err(), "{key}");
-            }
+            let got = hound::WavReader::new(wav.as_slice())
+                .map_err(|_| Failure::Reader)
+                .and_then(|mut reader| {
+                    reader
+                        .samples::<i16>()
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|_| Failure::Sample)
+                });
+            let expected = match row["panic"][0].as_u64() {
+                None if row["panic"].is_null() => {
+                    Ok(serde_json::from_value(row["pcm"].clone()).unwrap())
+                }
+                Some(245) => Err(Failure::Reader),
+                Some(247) => Err(Failure::Sample),
+                other => panic!("unexpected failure site for {key}: {other:?}"),
+            };
+            assert_eq!(got, expected, "{key}");
             seen.push(key.to_string());
         }
         assert_eq!(seen, names);

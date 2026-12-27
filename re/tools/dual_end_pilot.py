@@ -51,6 +51,7 @@ RE_ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 
 from build_client import stage_views  # noqa: E402
+from client_assets import stage_sounds, verify_sounds  # noqa: E402
 from extract_assets import prepare_assets  # noqa: E402
 from xvfb_screen import screen_args  # noqa: E402
 
@@ -1579,12 +1580,17 @@ def stage_original(work: Path) -> Path:
     return orig_dir
 
 
-def stage_rebuilt(work: Path, rebuilt_so: Path) -> Path:
-    stage = work / 'rebuilt_client'
+def stage_player_project(stage: Path, pck_path: Path, rebuilt_so: Path) -> None:
     stage.mkdir(parents=True, exist_ok=True)
     stage_views(REPO_ROOT / 'client', stage)
-    prepare_assets(GAME_DIR / 'Graphwar.pck', stage / 'assets')
+    prepare_assets(pck_path, stage / 'assets')
+    stage_sounds(stage)
     shutil.copyfile(rebuilt_so, stage / 'libgw2_rebuild.so')
+
+
+def stage_rebuilt(work: Path, rebuilt_so: Path) -> Path:
+    stage = work / 'rebuilt_client'
+    stage_player_project(stage, GAME_DIR / 'Graphwar.pck', rebuilt_so)
     import_home = work / 'home_rebuilt_import'
     env = os.environ.copy()
     env.pop('WAYLAND_DISPLAY', None)
@@ -1610,6 +1616,7 @@ def stage_rebuilt(work: Path, rebuilt_so: Path) -> Path:
     )
     if proc.returncode != 0:
         raise RuntimeError(f'Godot --import failed (rc={proc.returncode}):\n' + proc.stdout[-2500:])
+    verify_sounds(stage)
     return stage
 
 

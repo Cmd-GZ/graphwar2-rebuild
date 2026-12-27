@@ -87,9 +87,6 @@ function text(p, n) {
     if (!(n > 0 && n < 128)) throw Error("invalid name length " + n);
     return p.readUtf8String(n);
 }
-function path(s) {
-    return text(s.add(8).readPointer(), count(s)).replace("res://assets/", "res://");
-}
 watch(sites.ready, {onEnter(args) { root = keep(args[0]); tid = this.threadId; }});
 watch(sites.construct, {
     onEnter(args) {
@@ -113,10 +110,13 @@ for (const key of ["mp3", "wav", "button"]) {
         if (!building || tid !== this.threadId) return;
         const i = orig ? 3 : 2;
         if (key === "button") note(text(args[i], args[i+1].toInt32()));
-        else if (!orig) note(path(args[1]));
+        else if (!orig && !sites.player) {
+            const s = args[1];
+            note([key, text(s.add(8).readPointer(), count(s))]);
+        }
         else {
-            const k = key === "mp3" ? 0 : 1;
-            note(text(args[k], args[k+1].toInt32()));
+            const k = orig && key === "mp3" ? 0 : 1;
+            note([key, text(args[k], args[k+1].toInt32())]);
         }
     }});
 }
@@ -151,7 +151,7 @@ watch(sites.save, {onEnter(args) {
 '''
 
 
-def hooks(client=None):
+def hooks(client=None, *, player=False):
     library = 'libgraphwarrust.so'
     offsets = dict(backend=0x1668, texture_loader=0x16a0, player_config=0x16a8, audio_control=0x16f0)
     sites = dict(ready=0x3a2e10, construct=0x4bf550, mp3=0x4b1da0, wav=0x3eaa00, button=0x3ab390,
@@ -159,7 +159,11 @@ def hooks(client=None):
     if client:
         library = 'libgw2_rebuild.so'
         so = client / library
-        offsets = debug_layout(so, {ROOT_TYPE: tuple(offsets)})
+        audio = 'gw2_rebuild::graphwar_audio_control::GraphwarAudioControl'
+        offsets = debug_layout(so, {ROOT_TYPE: tuple(offsets), audio: ('parent', 'mute_button')})
+        # The debug Gd return uses a hidden first argument. Release may also inline load().
+        if offsets['mute_button'] - offsets['parent'] != 24:
+            raise ValueError('Full tracing requires 24-byte debug Gd handles. Use --ui-only for release.')
         table = subprocess.check_output(['nm', '-C', '--defined-only', so], text=True).splitlines()
 
         def address(key, end=''):
@@ -168,14 +172,16 @@ def hooks(client=None):
             assert len(hits) == 1, (key, end, hits)
             return hits.pop()
 
-        owner = ' <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>'
+        owner = f' <{audio}>'
+        arg = '&str' if player else '&alloc::string::String'
         subscriptions, boxed = backend_subscriptions(
             nm_functions(table), '::GraphwarAudioControl>::subscribe_to_events::', 4)
         sites = dict(
             ready=address('GraphwarRootNode as ', '::INode>::ready'),
             construct=address(owner, '::new'),
-            mp3=address(' godot_core::tools::save_load::load::<', '::AudioStreamMp3, &alloc::string::String>'),
-            wav=address('::FileAccess>::get_file_as_bytes::', '<&alloc::string::String>'),
+            player=player,
+            mp3=address(' godot_core::tools::save_load::load::<', f'::AudioStreamMp3, {arg}>'),
+            wav=address('::FileAccess>::get_file_as_bytes::', f'<{arg}>'),
             button=address('::GraphwarNodes>::get_node_by_name::<', '::Button>'),
             subscriptions=subscriptions, boxed=boxed,
             mute=address(owner, '::set_muted'),
@@ -194,9 +200,17 @@ def expected_ui(case, muted):
         yield [value, 'unmute.svg' if external else icon, icon if external else None, str(value).lower()]
 
 
-def expected_calls(init, pcm, muted):
+def expected_files(init, *, assets):
+    files = init['files']
+    assert len(files) == 6 and all(p.startswith('res://sounds/') for p in files), files
+    prefix = 'res://assets/' if assets else 'res://'
+    return [['mp3' if i < 5 else 'wav', prefix + path.removeprefix('res://')]
+            for i, path in enumerate(files)]
+
+
+def expected_calls(init, pcm, muted, *, assets):
     # Backend, texture loader, player config and audio RefCell counts.
-    for step in ['new', *init['files'], 'MuteButton']:
+    for step in ['new', *expected_files(init, assets=assets), 'MuteButton']:
         yield [step, -1, 0, 0, None]
     for n, (name, _, _) in enumerate(init['callbacks'], 3):
         yield [[name, n], -1, 0, 0, -1]
@@ -214,8 +228,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', required=True, action='store_true')
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
-    parser.add_argument('--ui-only', action='store_true', help='allow a stripped library, without memory observations')
+    parser.add_argument('--player', action='store_true', help='expect player-build with direct res://sounds/ paths')
+    parser.add_argument('--ui-only', action='store_true', help='skip path, PCM and memory checks for optimized builds')
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without -O to retain the engine and path checks")
     truth = REPO_ROOT / 're/fixtures/audio_control_truth.jsonl'
     init = json.loads(truth.read_text(encoding='utf-8').splitlines()[0])
     assert init['case'] == 'new' and len(init['files']) == 6 and len(init['callbacks']) == 4
@@ -223,25 +240,30 @@ def main():
         client = Path(rebuild[-1])
         script = work / 'audio.gd'
         script.write_text(SCENE, encoding='utf-8')
-        with wave.open(str(client / 'assets/sounds/humm.wav'), 'rb') as wav:
-            assert (wav.getframerate(), wav.getsampwidth(), wav.getnchannels()) == (16000, 2, 1)
-            n = wav.getnframes()
-            pcm = ['pcm', n, sha256(wav.readframes(n)).hexdigest()]
-        sources = (None, None) if args.ui_only else (hooks(), hooks(client))
+        sources = (None, None)
+        if not args.ui_only:
+            sources = (hooks(), hooks(client, player=args.player))
+            wav_path = expected_files(init, assets=not args.player)[-1][1].removeprefix('res://')
+            with wave.open(str(client / wav_path), 'rb') as wav:
+                assert (wav.getframerate(), wav.getsampwidth(), wav.getnchannels()) == (16000, 2, 1)
+                n = wav.getnframes()
+                pcm = ['pcm', n, sha256(wav.readframes(n)).hexdigest()]
         cases = calls = 0
         for case in ('normal', 'wrong', 'nested', 'sibling'):
             for muted in (False, True):
                 arg = f"{case},{str(muted).lower()}"
                 want = list(expected_ui(case, muted))
-                steps = [] if args.ui_only else list(expected_calls(init, pcm, muted))
                 for label, program, js in (('original', original, sources[0]), ('client', rebuild, sources[1])):
+                    assets = label == 'client' and not args.player
+                    steps = [] if args.ui_only else list(expected_calls(init, pcm, muted, assets=assets))
                     ui, trace = run(work / f"{label}-{arg}", program, script, [], arg, js)
                     assert ui == want, (label, arg, ui, want)
                     assert trace == steps, (label, arg, trace, steps)
                 cases += 1
                 calls += len(steps)
                 print(f"{arg}: {len(want)} UI snapshots and {len(steps)} traced steps matched", flush=True)
-        print(f"{cases} pairs, {calls} steps per side" + ('' if args.ui_only else f", PCM {n} samples {pcm[2]}"))
+        print(f"{cases} pairs, {calls} steps per side" + (
+            ", UI only, paths and PCM unchecked" if args.ui_only else f", PCM {n} samples {pcm[2]}"))
 
 
 if __name__ == '__main__':

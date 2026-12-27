@@ -231,39 +231,8 @@ fn humm_sample(
     Some(sample_humm_pcm_i16(samples, *phase))
 }
 
-/// Expands a `res://sounds/<file>` path into `[res_path, "{assets_root}/sounds/<file>"]` fallback candidates.
-pub fn audio_asset_candidates(assets_root: &str, res_path: &str) -> Vec<String> {
-    let rel = res_path.strip_prefix("res://").unwrap_or(res_path);
-    vec![res_path.to_string(), format!("{assets_root}/{rel}")]
-}
-
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/audio_control_host.rs");
-
-#[cfg(feature = "gdext-bindings")]
-const DEFAULT_ASSETS_ROOT: &str = "res://assets";
-
-#[cfg(feature = "gdext-bindings")]
-fn sound_path(path: &str) -> String {
-    // Extracted projects keep the original sound paths under assets/.
-    audio_asset_candidates(DEFAULT_ASSETS_ROOT, path)
-        .into_iter()
-        .find(|candidate| FileAccess::file_exists(candidate))
-        .unwrap_or_else(|| path.to_owned())
-}
-
-#[cfg(feature = "gdext-bindings")]
-fn read_humm(bytes: &[u8]) -> Vec<i16> {
-    let reader = hound::WavReader::new(bytes);
-    if let Err(ref e) = reader {
-        dbg!("{:?}", e);
-    }
-    reader
-        .unwrap()
-        .samples::<i16>()
-        .map(Result::unwrap)
-        .collect()
-}
 
 #[cfg(feature = "gdext-bindings")]
 /// One deferred or playing sound.
@@ -416,10 +385,26 @@ impl GraphwarAudioControl {
         backend: &mut GraphwarBackend,
         loader: Rc<RefCell<GraphwarTextureLoader>>,
     ) -> Rc<RefCell<Self>> {
-        let slot_streams =
-            SoundSlot::ALL.map(|slot| load::<AudioStreamMp3>(&sound_path(slot.path())));
-        let wav = FileAccess::get_file_as_bytes(&sound_path(SFX_HUMM));
-        let humm_pcm = Rc::new(read_humm(wav.as_slice()));
+        #[cfg(feature = "player-build")]
+        let (slot_streams, wav) = (
+            [
+                load::<AudioStreamMp3>(SFX_EXPLOSION),
+                load::<AudioStreamMp3>(SFX_SQUASH),
+                load::<AudioStreamMp3>(SFX_SPARK),
+                load::<AudioStreamMp3>(SFX_POP),
+                load::<AudioStreamMp3>(SFX_UNPOP),
+            ],
+            FileAccess::get_file_as_bytes(SFX_HUMM),
+        );
+        #[cfg(not(feature = "player-build"))]
+        let (slot_streams, wav) = load_development_audio();
+        let reader = hound::WavReader::new(wav.as_slice());
+        if let Err(ref e) = reader {
+            dbg!("{:?}", e);
+        }
+        let mut reader = reader.unwrap();
+        let samples = reader.samples::<i16>().map(|s| s.unwrap()).collect();
+        let humm_pcm = Rc::new(samples);
         let control = Rc::new_cyclic(|this| {
             RefCell::new(Self {
                 weak_self: this.clone(),

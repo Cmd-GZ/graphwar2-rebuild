@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
 """把正版 `Graphwar.pck` 里的**音频**导入产物解到 `client/assets/sounds/`。
 
-为什么需要这个脚本（而不是直接 `load("res://sounds/xxx.mp3")`）
-==============================================================
-原版播放链路（`docs/17-resources.md` §3）分两条：
+本脚本准备可复用的音频缓存。原包内的 `sounds/explosion.mp3.import` 等存根
+指向 `.godot/imported/*.mp3str`，没有对应的源 MP3。`sounds/humm.wav`
+则由 Rust 用 `FileAccess::get_file_as_bytes` 直接读出，再交给 hound 解码。
 
-* 5 个 mp3 走 Godot `load("res://sounds/explosion.mp3")` —— 在**导出的包**里这条路径被
-  `explosion.mp3.remap` 改写到 `res://.godot/imported/explosion.mp3-<md5>.mp3str`；
-* `humm.wav` 走 **Rust `FileAccess::get_file_as_bytes` + hound 解析**，根本不进导入系统。
-
-我们的客户端没有"导出 remap"这一层，包里也没有源 `.mp3`（只有 `.mp3str` 导入产物），
-所以要在**资产准备阶段**把导入产物还原成 Godot 能直接 `load()` 的文件：
+玩家构建另从缓存复制六个必需文件到 `res://sounds/`，导入五个 MP3 并保留
+原始 WAV。开发工程可直接使用以下缓存路径。详见 `re/docs/17-resources.md` §3。
 
     .mp3str  → 抽出内层 mp3 字节 → assets/sounds/<name>.mp3    （AudioStreamMP3，与 load() 等价）
     .sample  → 抽出 PCM + 参数    → assets/sounds/<name>.wav    （AudioStreamWAV，RIFF 16-bit PCM）

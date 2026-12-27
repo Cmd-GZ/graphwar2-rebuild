@@ -6,3 +6,4 @@ shots/
 # ★ 媒体资源目录：**绝不入库**。
 # 来自玩家自己的 EXE、PCK 或 ZIP，含图形、字体和音频，见 docs/17-resources.md。
 assets/
+/sounds/

@@ -18,6 +18,7 @@ import time
 from zipfile import ZipFile
 
 from build_client import check_engine_output
+from client_assets import stage_sounds, verify_client, verify_sounds
 from classdb_scene import OUT, SCRIPT, compare, definitions
 from godot_pair import REPO_ROOT, isolated_home
 from itch_reference import check_archive
@@ -40,6 +41,12 @@ def prepare(work, args):
     player = work / 'player'
     shutil.copytree(args.client, player, ignore=shutil.ignore_patterns(
         '*.so', '*.dylib', '*.dll', '.godot', '.gw2-ready'))
+    # A new DLL may be paired with a client cached before res://sounds/.
+    verify_client(player / 'assets')
+    if not (player / 'sounds').exists() and not (player / 'assets/sounds/.gdignore').exists():
+        stage_sounds(player)
+    verify_sounds(player)
+    shutil.copyfile(REPO_ROOT / 'build_support/client_smoke.gd', player / 'smoke.gd')
     shutil.copyfile(args.dll, player / 'gw2_rebuild.dll')
     if args.runtime:
         for name in ('libc++.dll', 'libunwind.dll'):

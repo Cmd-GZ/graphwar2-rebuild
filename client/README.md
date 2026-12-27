@@ -10,6 +10,8 @@ On Linux, `SIGUSR1` and `SIGUSR2` request a backtrace on stdout. The client prin
 
 Run `./build.sh` or `build.cmd` again whenever you update the repository source code. `./build.sh --play` and `play.cmd` launch the last verified build inside `.gw2-build/client/`.
 
+The player reads audio from `res://sounds/`. The build copies six files from the verified asset cache, imports the five effects and keeps `humm.wav` as a raw file. Rebuild the project when upgrading from a version that loaded audio from `res://assets/sounds/`. Replacing the library alone leaves the old directory layout in place.
+
 ---
 
 ## Linux x86_64

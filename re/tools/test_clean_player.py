@@ -15,6 +15,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import clean_player as clean
 import asset_pack
+import client_assets
 import client_toolchain as tools
 
 
@@ -24,6 +25,48 @@ class CleanPlayer(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.work = self.root / ".gw2-build"
+
+    def make_sounds(self, client):
+        cache = client / "assets/sounds"
+        cache.mkdir(parents=True)
+        imported = client / ".godot/imported"
+        imported.mkdir(parents=True)
+        for stem in asset_pack.REQUIRED_AUDIO_SLOTS:
+            name = asset_pack.AUDIO_SLOTS[stem]["staged"]
+            (cache / name).write_bytes(name.encode())
+        client_assets.stage_sounds(client)
+        for sound in (client / "sounds").glob("*.mp3"):
+            target = f"{sound.name}-1234.mp3str"
+            (imported / target).write_bytes(b"RSRC")
+            sound.with_suffix(".mp3.import").write_text(
+                f'path="res://.godot/imported/{target}"\n'
+                f'source_file="res://sounds/{sound.name}"\n'
+            )
+
+    def test_wrong_cache_path_duplicate_and_invalid_sound_imports(self):
+        client = self.work / "client"
+        self.make_sounds(client)
+        clean.verify_imported_audio(client)
+        cached = client / ".godot/imported/pop.mp3-1234.mp3str"
+        meta = client / "sounds/pop.mp3.import"
+        duplicate = cached.with_name("pop.mp3-4567.mp3str")
+        duplicate.write_bytes(cached.read_bytes())
+        with self.assertRaisesRegex(ValueError, "duplicate audio"):
+            clean.verify_imported_audio(client)
+        duplicate.unlink()
+        for file, damaged in (
+            (cached, b"junk"),
+            (meta, meta.read_bytes().replace(b"res://sounds", b"res://assets/sounds")),
+            (meta, meta.read_bytes().replace(b"-1234", b"-4567")),
+        ):
+            good = file.read_bytes()
+            file.write_bytes(damaged)
+            with self.assertRaisesRegex(ValueError, "audio"):
+                clean.verify_imported_audio(client)
+            file.write_bytes(good)
+        cached.unlink()
+        with self.assertRaisesRegex(ValueError, "audio"):
+            clean.verify_imported_audio(client)
 
     def test_use_real_manifest_for_both_cargo_steps_and_clean_on_exit(self):
         manifest = (tools.ROOT / "Cargo.toml").read_bytes()
@@ -138,6 +181,7 @@ class CleanPlayer(unittest.TestCase):
             ".reference",
             "target",
             "client/assets",
+            "client/sounds",
             "client/libgw2_rebuild.dylib",
             "client/gw2_rebuild.dll",
         ):
@@ -150,7 +194,8 @@ class CleanPlayer(unittest.TestCase):
     def test_installed_library_and_smoke_are_required_even_with_valid_dep_info(self):
         client = self.work / "client"
         client.mkdir(parents=True)
-        (client / ".gw2-ready").write_text("2.0.60\n")
+        (client / ".gw2-ready").write_text("2.0.60\nsounds-v1\n")
+        self.make_sounds(client)
         name = "libgw2_rebuild.so"
         lib = self.work / "target/x86_64-unknown-linux-gnu/release" / name
         lib.parent.mkdir(parents=True)
@@ -246,7 +291,9 @@ class CleanPlayer(unittest.TestCase):
                 json.dumps(marker), encoding="utf-8"
             )
             (assets / "MANIFEST.tsv").write_text(fonts, encoding="utf-8")
-        (client / ".gw2-ready").write_text("asset-pack-v1" if placeholder else "2.0.60")
+        mode = "asset-pack-v1" if placeholder else "2.0.60"
+        (client / ".gw2-ready").write_text(mode + "\nsounds-v1\n")
+        self.make_sounds(client)
         (work / "smoke.log").write_text("GW2_CLIENT_READY\n")
         target, cpu = {
             "arm64": ("aarch64-apple-darwin", 0x0100000C),

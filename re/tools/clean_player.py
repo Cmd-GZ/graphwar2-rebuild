@@ -75,6 +75,7 @@ def check_tree(root: Path):
         ".gw2-build",
         "target",
         "client/assets",
+        "client/sounds",
         "client/.godot",
         "client/libgw2_rebuild.so",
         "client/libgw2_rebuild.dylib",
@@ -164,6 +165,28 @@ def verify_placeholders(assets: Path):
         raise ValueError("expected both fonts to use the generated CI glyphs")
 
 
+def verify_imported_audio(client: Path):
+    """Check the clean project's runtime copies and the actual import outputs."""
+    from client_assets import verify_sounds
+
+    verify_sounds(client)
+    sounds = unlinked(client / "sounds")
+    imported = unlinked(unlinked(client / ".godot") / "imported")
+    effects = {"explosion", "squash", "spark", "pop", "unpop"}
+    if {f.stem for f in sounds.glob("*.mp3")} != effects:
+        raise ValueError("unexpected runtime sound slots")
+    for name in effects:
+        resource = f"{name}.mp3"
+        meta = unlinked(sounds / (resource + ".import")).read_text(encoding="utf-8").splitlines()
+        caches = list(imported.glob(f"{resource}-*.mp3str"))
+        if (len(caches) != 1 or f'path="res://.godot/imported/{caches[0].name}"' not in meta
+                or f'source_file="res://sounds/{resource}"' not in meta):
+            raise ValueError(f"missing or duplicate audio import: {resource}")
+        with unlinked(caches[0]).open("rb") as file:
+            if file.read(4) != b"RSRC":
+                raise ValueError(f"invalid imported audio: {resource}")
+
+
 def verify_build(
     root: Path,
     *,
@@ -179,8 +202,9 @@ def verify_build(
     if os.path.lexists(root / "re") or list(work.glob("player-*")):
         raise ValueError("research member or leftover build staging tree")
     expected = "asset-pack-v1" if placeholder else "2.0.60"
-    if unlinked(client / ".gw2-ready").read_text(encoding="ascii").strip() != expected:
+    if unlinked(client / ".gw2-ready").read_text(encoding="ascii").splitlines() != [expected, "sounds-v1"]:
         raise ValueError(f"expected {expected} resources")
+    verify_imported_audio(client)
     if placeholder:
         verify_placeholders(unlinked(client / "assets"))
     if (

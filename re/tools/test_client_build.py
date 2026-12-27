@@ -38,6 +38,102 @@ class TempCase(unittest.TestCase):
         self.tmp = Path(temp.name)
 
 
+def sound_cache(directory):
+    folder = directory / "sounds"
+    folder.mkdir(parents=True)
+    for name in ("explosion.mp3", "squash.mp3", "spark.mp3", "pop.mp3", "unpop.mp3", "humm.wav"):
+        (folder / name).write_bytes(name.encode())
+    return folder
+
+
+class SoundLayout(TempCase):
+    def setUp(self):
+        super().setUp()
+        self.cache = sound_cache(self.tmp / "assets")
+        self.runtime = self.tmp / "sounds"
+
+    def test_only_required_slots_and_keep_wav(self):
+        expected = {file.name: file.read_bytes() for file in self.cache.iterdir()}
+        for name in ("tear.mp3", "cached.gd", "pop.mp3.import", "humm.wav.import", "AUDIO_MANIFEST.tsv"):
+            (self.cache / name).write_bytes(b"cache only")
+        assets.stage_sounds(self.tmp)
+        assets.verify_sounds(self.tmp)
+        self.assertTrue((self.cache / ".gdignore").is_file())
+        expected["humm.wav.import"] = b'[remap]\n\nimporter="keep"\n'
+        self.assertEqual({p.name: p.read_bytes() for p in self.runtime.iterdir()}, expected)
+        self.assertEqual((self.cache / "humm.wav.import").read_bytes(), b"cache only")
+        for path in (self.runtime / "pop.mp3", self.runtime / "humm.wav", self.runtime / "humm.wav.import",
+                     self.cache / ".gdignore"):
+            data = path.read_bytes()
+            path.unlink()
+            with self.assertRaises(pck.PackError):
+                assets.verify_sounds(self.tmp)
+            if data:
+                path.write_bytes(b"x" * len(data))
+                with self.assertRaises(pck.PackError):
+                    assets.verify_sounds(self.tmp)
+            path.write_bytes(data)
+        assets.verify_sounds(self.tmp)
+
+    def test_runtime_checks_beyond_first_audio_block(self):
+        track = self.cache / "humm.wav"
+        track.write_bytes(bytes(2 << 20) + b"left")
+        assets.stage_sounds(self.tmp)
+        assets.verify_sounds(self.tmp)
+        with (self.runtime / track.name).open("r+b") as edited:
+            edited.seek(-1, 2)
+            edited.write(b"X")
+        with self.assertRaises(pck.PackError):
+            assets.verify_sounds(self.tmp)
+
+    def test_missing_source_or_preexisting_target(self):
+        pop = self.cache / "pop.mp3"
+        pop.unlink()
+        with self.assertRaises(pck.PackError):
+            assets.stage_sounds(self.tmp)
+        self.assertFalse(self.runtime.exists())
+        pop.write_bytes(b"replacement")
+        self.runtime.mkdir()
+        (self.runtime / "pop.mp3").write_bytes(b"mine")
+        with self.assertRaises(FileExistsError):
+            assets.stage_sounds(self.tmp)
+        self.assertEqual((self.runtime / "pop.mp3").read_bytes(), b"mine")
+        self.assertFalse((self.cache / ".gdignore").exists())
+
+    @unittest.skipIf(os.name == "nt", "symlink privilege not assumed")
+    def test_links_cannot_redirect_sound_staging(self):
+        outside = self.tmp / "unrelated"
+        outside.mkdir()
+        self.runtime.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(pck.PackError):
+            assets.stage_sounds(self.tmp)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.runtime.unlink()
+        pop = self.cache / "pop.mp3"
+        pop.unlink()
+        pop.symlink_to(self.cache / "unpop.mp3")
+        with self.assertRaises(pck.PackError):
+            assets.stage_sounds(self.tmp)
+        self.assertFalse(self.runtime.exists())
+
+    def test_play_checks_new_copies_before_launch(self):
+        marker = self.tmp / build.MARKER
+        marker.write_text("2.0.60\nsounds-v1\n")
+        assets.stage_sounds(self.tmp)
+        with patch.object(build, "CLIENT", self.tmp), patch.object(build, "WINDOWS", True), \
+                patch.object(build, "verify_client", return_value=None), \
+                patch.object(build, "godot_path", return_value=("godot", None)), \
+                patch.object(build.subprocess, "Popen") as launch:
+            self.assertEqual(build.main(["--play"]), 0)
+            (self.runtime / "unpop.mp3").unlink()
+            with self.assertRaises(pck.PackError):
+                build.main(["--play"])
+            marker.write_text("2.0.60\n")
+            with self.assertRaises(ValueError):
+                build.main(["--play"])
+            launch.assert_called_once()
+
+
 class Package(TempCase):
     def test_other_exports_cannot_replace_the_tracked_manifest(self):
         input_file = self.tmp / "other.pck"
@@ -507,7 +603,7 @@ class Installation(TempCase):
 
     def test_engine_separator_for_play_and_first_launch(self):
         marker = self.tmp / build.MARKER
-        marker.touch()
+        marker.write_text("asset-pack-v1\n")
         engine = self.tmp / "Godot 4.7.exe"
         extra = ["--server-port=0", "--broker-address", "[::1]:42970", "--broadcast-port", "45000"]
         with patch.object(build, "CLIENT", self.tmp), patch.object(build, "WINDOWS", True), \
@@ -527,10 +623,10 @@ class Installation(TempCase):
             self.assertEqual(launch.call_count, 3)
 
     def test_linux_play_forwards_user_arguments_after_separator(self):
-        (self.tmp / build.MARKER).touch()
+        (self.tmp / build.MARKER).write_text("2.0.60\n")
         extra = ["--server-port", "65535"]
         with patch.object(build, "CLIENT", self.tmp), patch.object(build, "WINDOWS", False), \
-                patch.object(build, "verify_client"), patch.object(build, "godot_path", return_value=("godot", None)), \
+                patch.object(build, "verify_client", return_value=None), patch.object(build, "godot_path", return_value=("godot", None)), \
                 patch.object(build.platform, "machine", return_value="x86_64"), patch.object(build.sys, "platform", "linux"), \
                 patch.object(build.os, "execv") as launch:
             build.main(["--play", "--", *extra])
@@ -680,7 +776,8 @@ class MacPlayer(TempCase):
         ):
             info = f"host: {host}\nrelease: 1.94.0\n"
             with self.subTest(machine=machine), patch.object(build.platform, "machine", return_value=machine), \
-                    patch.object(build, "prepare_assets") as assets, patch.object(build.os, "execv") as launch, \
+                    patch.object(build, "prepare_assets", side_effect=lambda _, out, **kw: sound_cache(out)) as assets, \
+                    patch.object(build.os, "execv") as launch, \
                     patch.object(toolchain.shutil, "which", side_effect=lambda p: p), \
                     patch.object(subprocess, "check_output", side_effect=[b"4.7.2.stable.official", info]) as probe, \
                     patch.object(subprocess, "run", side_effect=run) as commands:

@@ -44,9 +44,8 @@ REPO_ROOT = HERE.parents[1]
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from build_client import stage_views  # noqa: E402
 import dual_end_pilot as pilot  # noqa: E402
-from extract_assets import prepare_assets  # noqa: E402
+from client_assets import verify_sounds  # noqa: E402
 from xvfb_screen import screen_args  # noqa: E402
 
 WORK_BASE = REPO_ROOT / '.agent-work/dual-end-replay-truth'
@@ -642,10 +641,7 @@ def stage_original_at(work: Path, *, orig_so: Path, pck_path: Path, godot_bin: P
 
 def stage_rebuilt_at(work: Path, rebuilt_so: Path, *, pck_path: Path, godot_bin: Path) -> Path:
     stage = work / 'rebuilt_client'
-    stage.mkdir(parents=True, exist_ok=True)
-    stage_views(REPO_ROOT / 'client', stage)
-    prepare_assets(pck_path, stage / 'assets')
-    shutil.copyfile(rebuilt_so, stage / 'libgw2_rebuild.so')
+    pilot.stage_player_project(stage, pck_path, rebuilt_so)
     import_home = work / 'home_rebuilt_import'
     env = os.environ.copy()
     env.pop('WAYLAND_DISPLAY', None)
@@ -671,6 +667,7 @@ def stage_rebuilt_at(work: Path, rebuilt_so: Path, *, pck_path: Path, godot_bin:
     )
     if proc.returncode != 0:
         raise RuntimeError(f'Godot --import failed (rc={proc.returncode}):\n' + proc.stdout[-2500:])
+    verify_sounds(stage)
     return stage
 
 

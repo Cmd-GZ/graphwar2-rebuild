@@ -5882,7 +5882,7 @@ P=.reference/venv/bin/python
 〔观测〕Linux 2.0.60 的音频控制器在后端独占借用期间构造（`0x3a433d..0x3a43a4`）。[原版构造探针](../tools/audio_start_oracle.py)保留读取、分配、订阅和失败分支，给引擎提供合成 WAV 与句柄。原版场景中的真实文件另由下述两端进程读取。
 
 - `0x4bf58b / 0x4bf5b2 / 0x4bf5e3 / 0x4bf624 / 0x4bf655` 依次加载 [五个音效](17-resources.md#31-五条-mp3-音效与事件映射)。`0x4b1da0 → 0x40b8b0 → 0x448540` 的类型查询经 `0x9bb3b8 → 0x8b0c00`，执行注册闭包读到的目标类为 `AudioStreamMP3`。
-- `0x4bf681 → 0x3eaa00` 读 `humm.wav` 的原始字节，`0x4bf6c3 → 0x50a080` 解析 WAV，`0x4bf8d2 → 0x3bfdd0` 收集有符号 16 位样本。Linux 库内有 `hound-3.5.1/src/read.rs`。复原端由同版依赖解码。`read_humm` 是为独立验证提取的内联代码段，`sound_path` 兼容素材目录，均不新增原版方法指认。
+- `0x4bf681 → 0x3eaa00` 读 `humm.wav` 的原始字节，`0x4bf6c3 → 0x50a080` 解析 WAV，`0x4bf8d2 → 0x3bfdd0` 收集有符号 16 位样本。Linux 库内有 `hound-3.5.1/src/read.rs`。复原端由同版依赖解码。当时为测试单独提取了 `read_humm`，另用 `sound_path` 兼容素材目录。§368 已把解码移回构造器，路径兼容仅留在开发侧。
 - `0x4bf9e0 → 0x5238c0` 在构造 `Rc` 时按名查找 `MuteButton`（`0x523a26 → 0x3ab390 → 0x3af0a0`）。从窗口搜索 `Button` 的类型见[节点记录](../fixtures/graphwar_nodes_truth.jsonl)。找不到就到 `0x523b51` 的 `Option::unwrap`。此时四条订阅均未注册。
 - `0x4bfa07` 独占借用控制器，`0x4bfa63 / 0x4bfab9 / 0x4bfb0f / 0x4bfb65` 各经 `0x9bb030 → 0x514b40` 注册一个监听器，`0x4bfb6b` 归还。四次进入时强计数为 1，含内部保留位的弱计数为 3、4、5、6。回调身份见[播放记录](../fixtures/audio_control_truth.jsonl)首行。
 - [静音探针](../tools/audio_mute.py)补测总线索引为 −1。Linux 两个设置入口和 Windows 更新及两个设置入口仍把索引传给 `set_bus_mute`。这是模拟引擎返回值，正常测试场景的 `Master` 索引为 0。
@@ -5895,7 +5895,7 @@ P=.reference/venv/bin/python
 
 **真实场景**
 
-〔观测〕[启动对照](../tools/audio_start_scene.py)在临时配置中分别写入静音和非静音，组合正常场景、先遇到同名标签、标签下另有同名按钮、先遇到主场景外按钮，共八组。在本地按钮触发两次 `pressed` 信号，分别在启动、发信号时及后续帧检查图标、总线和配置。`0eebbc18` 的开发库在普通场景对齐，两种外部按钮样本（分别预置静音、非静音）都误改了场内图标。现在三种构建各通过 40 组界面及存档快照。两份带符号库各核对每端 192 个步骤，包括加载路径、弱计数及后端、纹理、配置、音频四处借用计数。去符号版只比界面和存档。
+〔观测〕[启动对照](../tools/audio_start_scene.py)在临时配置中分别写入静音和非静音，组合正常场景、先遇到同名标签、标签下另有同名按钮、先遇到主场景外按钮，共八组。在本地按钮触发两次 `pressed` 信号，分别在启动、发信号时及后续帧检查图标、总线和配置。`0eebbc18` 的开发库在普通场景对齐，两种外部按钮样本（分别预置静音、非静音）都误改了场内图标。当时三种构建各通过 40 组界面及存档快照。旧验证统一去掉了复原端路径的 `assets/` 前缀，不能据此断定实际参数相同。两份带符号库各核对每端 192 个步骤，包括加载路径、弱计数及后端、纹理、配置、音频四处借用计数。去符号版只比界面和存档。
 
 〔逐位〕两份带符号库与原版构造器返回时的 PCM 均为 130,109 个 `i16`，内存字节的 SHA-256 均为 `4143c0f915bed79a7fdb638750a7b429c7bfc07aac3339802134557a3ac7d9f0`，与本地 WAV 数据区一致。没有记录音频内容。〔未知〕最终设备输出、混音延迟与削波。
 
@@ -5905,7 +5905,7 @@ P=.reference/venv/bin/python
 "$P" re/tools/audio_control_oracle.py --check
 "$P" re/tools/audio_mute.py
 cargo test --offline -p gw2-rebuild --lib --features gdext-bindings wav_tests
-# 以下只开回环。带符号玩家版用 --client 指向独立工程。
+# 以下只开回环。带符号玩家版另加 --player，用 --client 指向 §368 独立工程。
 "$P" re/tools/audio_start_scene.py --check
 "$P" re/tools/audio_start_scene.py --check --client .gw2-build/client --ui-only
 ```
@@ -7718,16 +7718,17 @@ P=.reference/venv/bin/python
 
 〔未知〕原始字段拼写与函数内联前的完整边界仍无法由大小和调用点确定。上述核对只覆盖所列接口。文件、压缩缓冲和解压器的相互存活期见 [§254](#254-读取回放时的名字文件与解压器)。
 
-复跑需要带符号的 Linux 优化玩家库，保留 Python 断言。`replay_names.py` 还需两架构 macOS 参考件。
+复跑需要带符号的 Linux 优化玩家库 `$L`，保留 Python 断言。`replay_names.py` 还需两架构 macOS 参考件。
 
 ```bash
 P=.reference/venv/bin/python
 "$P" -B re/tools/replay_names.py
 for probe in replay_owner replay_row_lifetime replay_selection replay_setup_nodes
 do
-  "$P" -B "re/tools/$probe.py" --check --player client/libgw2_rebuild.so
+  "$P" -B "re/tools/$probe.py" --check --player "$L"
 done
-"$P" -B re/tools/replay_rows_scene.py --check --client client --check-narrow --player --release
+# 以下使用同版构建入口生成的完整工程。
+"$P" -B re/tools/replay_rows_scene.py --check --client .gw2-build/client --check-narrow --player --release
 ```
 
 ## 254. 读取回放时的名字、文件与解压器
@@ -8801,11 +8802,11 @@ cp "$CARGO_TARGET_DIR/release/libgw2_rebuild.so" "$V"
 
 〔观测〕两组各留下一个非空 MP4。第二组文件来自此前已完成的操作。〔未知〕未等待任意长时间，未验证其他平台、选定区间外的录制行为或编码内容等价。攻略见[回放攻略的断线处理](guide/08-回放格式.md#43-断线后保存片段一直没有结束怎么办)。
 
-沿用 §287 的变量，先在 `client/` 完成资源准备与导入。场景脚本要求独立回环网及空的临时内存盘，命令结束时释放该挂载内的文件。
+沿用 §287 的变量，先用 `./build.sh --build-only` 在 `.gw2-build/client/` 完成玩家资源准备与导入。场景脚本要求独立回环网及空的临时内存盘，命令结束时释放该挂载内的文件。
 
 ```bash
 "$P" -B re/tools/replay_clip_disconnect.py --check --player "$L" --video "$V"
-cp -a client "$D/client"
+cp -a .gw2-build/client "$D/client"
 cp "$V" "$D/client/libgw2_rebuild.so"
 unshare --user --map-root-user --mount --net --fork bash -ec '
   mount --make-rprivate /
@@ -10288,4 +10289,74 @@ P=.reference/venv/bin/python
 # L 和 V 为本次普通与视频库，旧版复现使用 da1642ea 的两份保留符号库。
 "$P" -B re/tools/album_lookup.py --check --legacy-window --player "$OLD_L" --player "$OLD_V"
 python3 -B re/tools/album_scene.py
+```
+
+## 368. 音频路径与采样闭包
+
+〔观测〕[构造器入口](../tools/audio_resource_paths.py)执行 2.0.60 的五种机器码，到资源加载函数入口截取地址、长度和实际字节，替代 Godot 返回值。每种都先传 `res://sounds/` 下的 `explosion.mp3`、`squash.mp3`、`spark.mp3`、`pop.mp3`、`unpop.mp3`，再读 `humm.wav`。没有去掉路径前缀。Linux PCK 的 692 项与发布清单一致，前五项有 `.mp3.import` 和五份不同的 `.mp3str`，WAV 有 260,380 字节且无导入存根。
+
+| 原库 | `GraphwarAudioControl::new` | 首次 `load` 调用 → 入口 | `get_file_as_bytes` 调用 → 入口 |
+|---|---|---|---|
+| Linux | `0x4bf550` | `0x4bf58b → 0x4b1da0` | `0x4bf681 → 0x3eaa00` |
+| Android ARM64 | `0x4c4964` | `0x4c49a0 → 0x4b5bb0` | `0x4c4a38 → 0x41e8a0` |
+| Windows | `0x1800ceec0` | `0x1800ceefd → 0x1800b8bd0` | `0x1800ceff3 → 0x1800fce30` |
+| macOS x86_64 | `0x54900` | `0x5493b → 0x41d90` | `0x54a21 → 0x5ab20` |
+| macOS arm64 | `0xf6f60` | `0xf6f9c → 0xe3c3c` | `0xf7028 → 0x10f730` |
+
+〔观测〕Android `0x4b5be8 → 0x3873d4` 内的 `0x387430` 与 Windows `0x1800b8c07 → 0x180150280` 内的 `0x1801502ef` 查询 `AudioStreamMp3` 类型，随后调用 `ResourceLoader::load_full`。两份 Mac 符号直接给出 `AudioStreamMp3, &str`。〔逐位〕普通、视频 Linux 优化玩家库及 Android ARM64 的一份 API 24 链接样本（SHA-256 前缀 `4b1f9908`）传入的六个字符串逐字节一致。逐库在内存等长交换 `spark`、`unpop` 路径后只变这两项，恢复后再比。开发工程可从 `assets/sounds/` 加载，单独核对实际前缀。
+
+〔观测〕[采样验证](../tools/audio_wav_pair.py)在两份 Mac 符号中读到 `Map<WavSamples<&[u8], i16>, GraphwarAudioControl::new::{closure#0}>` 收集进 `Vec<i16>`。x86_64 的 `0x54a6e / 0x54af7 / 0x54be3` 和 arm64 的 `0xf705c / 0xf70a4 / 0xf7110` 依次进入读取器、收集器、使用 `new::{closure#1}` 的 `Rc::new_cyclic_in`。收集器 `0xe4620 / 0xa35f4` 对首样本和后续样本都原样写入 16 位值。两处取样失败均走 `hound::Error` 的 `unwrap_failed`，位置为原版 `247:71`。读取器构造失败落在 `245:41`。
+
+〔推断〕据闭包所属方法、序号和失败调用恢复在 `new` 内按样本 `map(|s| s.unwrap())` 后收集的写法。原源码的局部变量与语句拆分未知。单独提取解码、把第一次闭包留给循环引用的中间构建在闭包身份检查处被拒绝。
+
+〔逐位〕重新执行 Linux 原库的 13 项夹具。两份优化玩家库分别在循环引用构造前截取五例 PCM，含空数据、双声道和 8 位输入，样本全同。〔观测〕另四例读取失败先写标准错误两次，三例取样失败不经过该分支，分别落在复原端 `405:33` 和 `406:57`。第 13 项缺少按钮只重跑原库，玩家侧这项探针停在查找按钮之前。见[§199](#199-音频构造器与静音按钮查找范围)。
+
+〔逐位〕[场景启动](../tools/audio_start_scene.py)对开发库、带符号调试玩家库各跑八组，每端 192 步、40 份界面和配置快照，130,109 个 PCM 样本的 SHA-256 均为 `4143c0f915bed79a7fdb638750a7b429c7bfc07aac3339802134557a3ac7d9f0`。优化玩家库另比 40 份快照。[播放测试](../tools/audio_frame_scene.py)本次调试玩家库与原版的水平轨迹各 4,991 帧，斜线分别 12,415 和 11,007 帧，各自共同前缀的立体声数据逐位一致。〔未知〕缓冲填充受调度影响，这项没有测声卡输出或端到端延迟。
+
+复跑使用 §287 的 `L`、`V` 指向两份保留符号的优化库。场景检查只开放回环，在新建目录中复制由同版 `./build.sh --build-only` 从自备原包生成的工程。
+
+```bash
+P=.reference/venv/bin/python
+# A 指向保留符号的 ARM64 Android 玩家库，缺少它时只去掉 --android-player "$A"，不计 Android 玩家端。
+"$P" -B re/tools/audio_resource_paths.py --check --cross --player "$L" --player "$V" --android-player "$A"
+"$P" -B re/tools/audio_wav_pair.py --check --macos --player "$L" --player "$V"
+D=$(mktemp -d "$PWD/.agent-work/sound.XXXXXXXX")
+cp -a .gw2-build/client "$D/client"
+cargo build --offline --locked -p gw2-rebuild --no-default-features --features player-build --lib --target-dir "$D/target"
+cp "$D/target/debug/libgw2_rebuild.so" "$D/client/"
+for tool in audio_start_scene audio_frame_scene; do
+  "$P" -B "re/tools/$tool.py" --check --player --client "$D/client"
+done
+"$P" -B re/tools/audio_exit_scene.py --check --client "$D/client"
+"$P" -B re/tools/replay_start_scene.py --check --trace-debug --client "$D/client"
+```
+
+## 369. 优化构建中的调用位置和关卡流程
+
+〔观测〕§368 改动后，用同一 rustc 1.99.1 编译的 Linux 普通库 `6cc576bf` 和视频库 `f781b51b` 出现了几处不同的内联与寄存器分配。下表地址均为这两份**复原库**中的位置。旧样本另取 `387630b3` 源码的 `2fb0b7e3` 和 `99229b10`。对照保留实际跨越的调用与参数，不能把探针恢复工作记成新增的原版函数。
+
+| 场景 | 定位与复测范围 |
+|---|---|
+| 机器人取种与结果投递 | 两版都在具名线程闭包中定位构造和两种搜索，发送点分别为 `0x3dfec4`、`0x48680a`。此时只能把闭包入口记作工作开始。普通版通过 22 组固定时钟、7 组模拟延迟，并复核结果交付。 |
+| 字号与按键 | 普通版从 `0x439f79` 取场景方法表的 10183 号槽。检查 `Control` 调用的接收者、`font_size` 键和有符号数值。视频版 `0x44cb70` 直接进入 `substr`，记录 Unicode 起点、上限和原始缓冲。两版均测 73 帧、每侧 1,140 项输入观测和 2,268 组常规按键。〔逐位〕60 组字号的 `i32` 和 Linux、Android 原库相同。 |
+| 商店与历史面板 | 旧探针把模拟按钮存储指针写作固定编号，视频版内联借用后访问失败。改用独立可借用的模拟实例，四份库各重测五组缺项和 57 个按钮的注册顺序。普通库从 `rbp` 取面板，先从帧入口执行到后端借用，确认寄存器确实指向根节点，再比较八段共 48 帧的状态和标签调用。 |
+| 断线 | 普通版 `0x4cbbdb` 写上次阶段，`0x4cbbde` 从 `[rsp+0x10]` 取回入口保存的根指针，`0x4cbbe3` 才读取日志器。核对保存位置和实际指针。四份库各 238 例的事件、借用、槽位、模式和文字一致。 |
+| 保存视频 | 视频版 `0x4b2583 → 0x411d10` 直接调写入器。保留外层的错误转换、日志和释放，只模拟写入器结果。新旧视频库各 19 组、44 项观测相符。无编码器的库不适用。 |
+
+〔观测〕在隔离回环下，`windows_classdb.py` 对照原版 Windows 类表，复原版的 12 类、25 个方法和归档的 27 项场景观测通过，HTTP 客户端先关闭或保持连接时都正常退出。此次两次另加 `--reference-scene`，原版 DLL 都在临时 Wine 环境报告信号 11，这两次未计通过。是否与 §101.2 记录的退出问题同因仍未知。
+
+〔观测〕[关卡流程](../tools/dual_end_pilot.py)先因旧玩家库 `3dbd7035` 的摘要失配而拒绝。用当前普通库和 2.0.60 原库重新采集到独立文件。与 `51632f6a` 的四行逐键比较，只有库标识、复原库摘要和原始观测不同。每组对齐 177 项，均为 `same_policy_divergent_inputs`。实际出生点、时间和提交公式可不同。另起一次双端对照，四组严格检查和本轮复原库摘要均通过。严格摘要检查只适用于同一构建产物，不能据此推断两端输入或物理轨迹一致。
+
+复跑沿用 §287 的两份优化库。最后一项需要独立回环，给相同文件加 `--strict-rebuilt-sha` 可另核对归档的复原库摘要。
+
+```bash
+for lib in "$L" "$V"; do
+  for tool in hud_panel_lifetime grid_item_lookups grid_callback_order input_signal_lifetime input_size_peer input_turn_transitions keypad_dispatch disconnect_phase; do
+    "$P" -B "re/tools/$tool.py" --check --player "$lib" || exit 1
+  done
+done
+"$P" -B re/tools/bot_worker_entropy.py --check --player "$L"
+"$P" -B re/tools/bot_setup_delivery_player.py --check --live-reference --player "$L"
+"$P" -B re/tools/media_frame_paths.py --check --player "$V"
+"$P" -B re/tools/dual_end_pilot.py --check --rebuilt-so "$L"
 ```

@@ -186,8 +186,11 @@ def debug_symbols(library, extra_types=None):
             continue
         for key, (owner, method) in pats.items():
             if owner in match[1] + '>' and match[2] == method:
-                if key == "start" and "::graphwar_root_node::" not in name:
-                    continue
+                if key == "start":
+                    # Only the development entry takes the root's observer closure.
+                    player = "<gw2_rebuild::graphwar_backend::GraphwarBackend>::start_client_to_replay"
+                    if name != player and "::graphwar_root_node::" not in name:
+                        continue
                 assert key not in symbols, (key, name)
                 symbols[key] = int(address, 16)
     assert symbols.keys() == pats.keys(), pats.keys() - symbols.keys()

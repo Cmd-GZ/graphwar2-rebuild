@@ -5,15 +5,29 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
-func audio_ready() -> bool:
+static func audio_ready() -> bool:
 	# Check the cache before loading anything here. A missing Rust load must fail.
 	for sound in ["explosion", "squash", "spark", "pop", "unpop"]:
-		var path := "res://assets/sounds/%s.mp3" % sound
+		var path := "res://sounds/%s.mp3" % sound
 		if not ResourceLoader.has_cached(path) or not load(path) is AudioStream:
 			return false
 	# The continuous track is read as PCM from the WAV file, outside ResourceLoader.
-	var wav := AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes("res://assets/sounds/humm.wav"))
+	var wav := AudioStreamWAV.load_from_buffer(FileAccess.get_file_as_bytes("res://sounds/humm.wav"))
 	return wav != null and wav.get_length() > 0.0
+
+
+static func main_ready(main: Node) -> bool:
+	var plane := main.find_child("GraphwarPlane", true, false) as Control
+	return main.is_class("GraphwarRootNode") \
+		and not main.has_method("audio_loaded_count") \
+		and main.has_method("log") and audio_ready() \
+		and main.find_child("MainMenu", true, false) != null \
+		and plane != null and plane.clip_contents and plane.get_child_count() >= 3 \
+		and plane.get_child(0).is_class("AxisDrawer") \
+		and plane.get_child(1).is_class("EntityDrawer") \
+		and plane.get_child(2).is_class("EffectDrawer") \
+		and load("res://basic_soldier.svg") is Texture2D \
+		and load("res://assets/button_font.res") is Font
 
 
 func run() -> void:
@@ -27,17 +41,7 @@ func run() -> void:
 			root.add_child(main)
 			await process_frame
 			await process_frame
-			var plane := main.find_child("GraphwarPlane", true, false) as Control
-			ok = main.is_class("GraphwarRootNode") \
-				and not main.has_method("audio_loaded_count") \
-				and main.has_method("log") and audio_ready() \
-				and main.find_child("MainMenu", true, false) != null \
-				and plane != null and plane.clip_contents and plane.get_child_count() >= 3 \
-				and plane.get_child(0).is_class("AxisDrawer") \
-				and plane.get_child(1).is_class("EntityDrawer") \
-				and plane.get_child(2).is_class("EffectDrawer") \
-				and load("res://basic_soldier.svg") is Texture2D \
-				and load("res://assets/button_font.res") is Font
+			ok = main_ready(main)
 			main.queue_free()
 			await process_frame
 			await process_frame

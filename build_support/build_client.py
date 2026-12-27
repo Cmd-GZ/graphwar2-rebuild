@@ -15,7 +15,8 @@ from zipfile import BadZipFile
 # Embeddable Python on Windows omits the script directory from sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import asset_pack
-from client_assets import DEFAULT_PCK, dump_raw_rsc, verified_pack, verify_client
+from client_assets import (DEFAULT_PCK, dump_raw_rsc, stage_sounds, verified_pack,
+                           verify_client, verify_sounds)
 from client_toolchain import MAC_HOSTS, ROOT, WINDOWS, WORK, compile_library, godot_path
 from extract_assets import prepare_assets
 
@@ -204,13 +205,16 @@ def build(args):
                 prepare_assets(source, stage / "assets", also_dump_rsc=also_dump_rsc)
             print("[2/4] 准备 Godot 4.7.2")
             engine, console = godot_path(args.godot, args.offline)
+        stage_sounds(stage)
         print("[3/4] 构建 Rust 扩展")
         library = compile_library(args.offline, args.portable, args.video_codecs)
         shutil.copyfile(library, stage / library.name)
         print("[4/4] 首次导入并加载主场景、字体、图形和音频")
         shutil.copyfile(Path(__file__).with_name("client_smoke.gd"), stage / "smoke.gd")
         check_engine(console, stage)
-        (stage / MARKER).write_text("asset-pack-v1\n" if use_custom else "2.0.60\n", encoding="ascii")
+        verify_sounds(stage)
+        kind = "asset-pack-v1" if use_custom else "2.0.60"
+        (stage / MARKER).write_text(f"{kind}\nsounds-v1\n", encoding="ascii")
         publish(stage)
     print(f"构建完成，客户端位于 {CLIENT}")
     return engine
@@ -262,7 +266,15 @@ def main(argv=None):
     if args.play:
         if not (CLIENT / MARKER).is_file():
             raise ValueError("请先运行 build.cmd 或 ./build.sh 完成首次构建")
-        verify_client(CLIENT / "assets")
+        custom = verify_client(CLIENT / "assets") is not None
+        kind = "asset-pack-v1" if custom else "2.0.60"
+        marker = (CLIENT / MARKER).read_text(encoding="ascii").splitlines()
+        # Older verified builds load directly from the cache.
+        if marker == [kind, "sounds-v1"]:
+            verify_sounds(CLIENT)
+        elif (marker != [kind] or os.path.lexists(CLIENT / "sounds")
+              or os.path.lexists(CLIENT / "assets/sounds/.gdignore")):
+            raise ValueError("无法识别本地客户端的资源布局，请重新构建")
         engine, _ = godot_path(args.godot, True)
     else:
         engine = build(args)

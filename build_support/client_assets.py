@@ -108,3 +108,46 @@ def verify_client(directory, copy_to=None, strict_original=False):
     if copy_to is not None:
         output_file(copy_to, SETTINGS).write_bytes(settings.encode("utf-8"))
     return None
+
+
+# Godot imports the five effects. The player reads the flight sound as raw PCM.
+_KEEP_WAV = b'[remap]\n\nimporter="keep"\n'
+
+
+def _sound_paths(client):
+    import asset_pack
+
+    for slot in sorted(asset_pack.REQUIRED_AUDIO_SLOTS):
+        name = asset_pack.AUDIO_SLOTS[slot]["staged"]
+        yield output_file(client, f"assets/sounds/{name}"), output_file(client, f"sounds/{name}")
+
+
+def stage_sounds(client):
+    """Populate res://sounds/ in a fresh project from its verified asset cache."""
+    paths = list(_sound_paths(client))
+    for source, _ in paths:
+        if not source.is_file() or not source.stat().st_size:
+            raise PackError(f"音频缓存缺失或为空 {source}")
+    skip = output_file(client, "assets/sounds/.gdignore")
+    output_file(client, "sounds").mkdir()
+    skip.touch(exist_ok=False)
+    for source, target in paths:
+        with source.open("rb") as src, target.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+    with output_file(client, "sounds/humm.wav.import").open("xb") as f:
+        f.write(_KEEP_WAV)
+
+
+def verify_sounds(client):
+    """Check the playable copies separately from the reusable pack manifests."""
+    skip = output_file(client, "assets/sounds/.gdignore")
+    keep = output_file(client, "sounds/humm.wav.import")
+    if (not skip.is_file() or not keep.is_file()
+            or keep.stat().st_size != len(_KEEP_WAV) or keep.read_bytes() != _KEEP_WAV):
+        raise PackError("音频导入设置已损坏，请重新构建客户端")
+    for source, target in _sound_paths(client):
+        if source.is_file() and target.is_file() and 0 < source.stat().st_size == target.stat().st_size:
+            with source.open("rb") as src, target.open("rb") as dst:
+                if all(dst.read(len(block)) == block for block in iter(lambda: src.read(1 << 20), b"")):
+                    continue
+        raise PackError(f"运行目录的音频与缓存不符，请重新构建客户端 {target}")

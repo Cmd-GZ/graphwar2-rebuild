@@ -105,6 +105,8 @@ PCK 中共有 **11 个音频内容文件**（6 个 `.mp3str`、3 个 `.sample`�
 
 〔逐位〕例如同轮 14 个士兵出现，建立 14 条，实际调用一次 `pop.mp3` 的 `play`，其余 13 条当轮释放。两类不同音效也共享这个限制。即便首个播放器启动失败，本轮也不尝试第二个。见 `fixtures/audio_control_truth.jsonl` 的 `load`、`one-shot`、`failed-start`。
 
+〔观测〕Linux、Android、Windows 与两种 macOS 架构按表中顺序传入五个原始路径，随后读取 `res://sounds/humm.wav`。Linux 原包用五个 `.mp3.import` 存根指向各自的 `.mp3str`，包内没有这五个源 MP3。WAV 则直接保留源文件。桌面玩家构建从校验过的 `assets/sounds/` 缓存复制六项至 `sounds/`，让 Godot 重新导入五个 MP3，并为 WAV 指定 `importer="keep"`。详见[参数与样本对照](06-verification.md#368-音频路径与采样闭包)。
+
 ### 3.2 `humm.wav` 的流式播放路径
 
 - **读取**：`0x4bf681` 通过 `FileAccess::get_file_as_bytes("res://sounds/humm.wav")` 直接读取原始 WAV 字节，不走 Godot 资源导入器，再交由 **`hound-3.5.1`**（`0x50a080`）解码为 16-bit PCM——这就是为何 `humm.wav` 是包内唯一保留的原始 WAV 文件〔观测〕。

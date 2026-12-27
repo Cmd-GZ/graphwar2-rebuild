@@ -1,6 +1,31 @@
 // In-memory controller host and per-frame observations for the offline oracle.
 use crate::graphwar_event as ge;
 
+/// Expands a `res://sounds/<file>` path into `[res_path, "{assets_root}/sounds/<file>"]` fallback candidates.
+pub fn audio_asset_candidates(assets_root: &str, res_path: &str) -> Vec<String> {
+    let rel = res_path.strip_prefix("res://").unwrap_or(res_path);
+    vec![res_path.to_string(), format!("{assets_root}/{rel}")]
+}
+
+#[cfg(feature = "gdext-bindings")]
+const DEFAULT_ASSETS_ROOT: &str = "res://assets";
+
+#[cfg(feature = "gdext-bindings")]
+fn sound_path(path: &str) -> String {
+    // Extracted projects keep the original sound paths under assets/.
+    audio_asset_candidates(DEFAULT_ASSETS_ROOT, path)
+        .into_iter()
+        .find(|candidate| FileAccess::file_exists(candidate))
+        .unwrap_or_else(|| path.to_owned())
+}
+
+#[cfg(feature = "gdext-bindings")]
+fn load_development_audio() -> ([Gd<AudioStreamMp3>; 5], PackedByteArray) {
+    let slot_streams = SoundSlot::ALL.map(|slot| load::<AudioStreamMp3>(&sound_path(slot.path())));
+    let wav = FileAccess::get_file_as_bytes(&sound_path(SFX_HUMM));
+    (slot_streams, wav)
+}
+
 /// Byte offset of the `u8` effect kind field within `effect_info_event`.
 pub const EFFECT_INFO_KIND_OFFSET: usize = 0x20;
 /// Byte offset of the `u32` scheduled tick field within `effect_info_event`.

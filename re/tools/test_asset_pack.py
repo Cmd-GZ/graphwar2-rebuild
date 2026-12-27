@@ -150,7 +150,7 @@ class AssetPackUnitTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [outside / "tear.mp3"])
         self.assertEqual((outside / "tear.mp3").read_bytes(), b"keep")
 
-    def test_cached_custom_build_keeps_its_marker(self):
+    def test_cached_custom_build_keeps_its_mode_and_stages_sounds(self):
         work = self.tmp / "build"
         client = work / "client"
         self._stage(client / "assets")
@@ -166,7 +166,8 @@ class AssetPackUnitTests(unittest.TestCase):
                 patch.object(build_client, "compile_library", return_value=lib), \
                 patch.object(build_client, "check_engine"), redirect_stdout(StringIO()):
             self.assertEqual(build_client.main(["--offline", "--build-only"]), 0)
-        self.assertEqual(marker.read_text(), "asset-pack-v1\n")
+        self.assertEqual(marker.read_text(), "asset-pack-v1\nsounds-v1\n")
+        client_assets.verify_sounds(client)
         self.assertEqual(client_assets.verify_client(client / "assets")["mode"], "placeholder")
 
     def test_humm_rejects_invalid_headers_and_excessive_resample(self):
