@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::events::Event;
+use crate::graphwar_computer_player_manager::{GraphwarComputerPlayerManager, NewBot};
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
@@ -14,6 +15,25 @@ use crate::graphwar_remote_event_handler::{ClientRemoteLog, GraphwarRemoteEventH
 
 type Queue = Rc<RefCell<GraphwarEventQueue>>;
 type Registry = Weak<RefCell<GraphwarModuleContainer>>;
+
+impl GraphwarComputerPlayerManager {
+    /// Keep the real registration and queue writes with a chosen name word.
+    pub fn add_with_name_word(&mut self, bot: NewBot, word: u64) {
+        let trace = server_probe::Trace {
+            name_word: Some(word),
+            ..Default::default()
+        };
+        server_probe::observe(trace, || {
+            self.add_computer_player(
+                bot.player_id,
+                bot.level,
+                bot.elite_count,
+                bot.per_slot_individuals,
+                bot.limit,
+            );
+        });
+    }
+}
 
 /// Observe one synchronous C2S handler, including any emitted diagnostics.
 pub fn observe_requests(run: impl FnOnce()) -> (Vec<&'static str>, Vec<ClientRemoteLog>) {

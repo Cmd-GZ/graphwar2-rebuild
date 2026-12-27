@@ -125,26 +125,6 @@ pub const fn bot_name(index: u64) -> &'static str {
     BOT_NAMES[(index % 10) as usize]
 }
 
-/// Immutable visual identity chosen when a bot is added.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BotProfile {
-    pub name: &'static str,
-    pub skin: &'static str,
-    pub face: &'static str,
-    pub hat: &'static str,
-}
-
-impl BotProfile {
-    pub const fn new(level: u32, name_index: u64) -> Self {
-        Self {
-            name: bot_name(name_index),
-            skin: skin_for_level(level),
-            face: BOT_FACE,
-            hat: BOT_HAT,
-        }
-    }
-}
-
 /// Five-argument parameter bundle passed to `add_computer_player`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewBot {
@@ -186,110 +166,6 @@ impl NewBot {
 
     pub const fn tier(&self) -> u8 {
         tier_for_level(self.level)
-    }
-}
-
-/// Outbound profile request event emitted when registering a bot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BotEvent {
-    NameRequest {
-        player_id: u32,
-        name: &'static str,
-    },
-    SkinGraphicsRequest {
-        player_id: u32,
-        graphics: &'static str,
-    },
-    FaceGraphicsRequest {
-        player_id: u32,
-        graphics: &'static str,
-    },
-    HatGraphicsRequest {
-        player_id: u32,
-        graphics: &'static str,
-    },
-    RankRequest {
-        player_id: u32,
-    },
-}
-
-impl BotEvent {
-    pub const fn tag(&self) -> u64 {
-        0x8000_0000_0000_0000
-            | match self {
-                BotEvent::NameRequest { .. } => 59,
-                BotEvent::SkinGraphicsRequest { .. } => 50,
-                BotEvent::FaceGraphicsRequest { .. } => 52,
-                BotEvent::HatGraphicsRequest { .. } => 54,
-                BotEvent::RankRequest { .. } => 66,
-            }
-    }
-
-    pub const fn discriminant(&self) -> u8 {
-        (self.tag() & 0xff) as u8
-    }
-}
-
-/// Builds the 5 initial profile request events emitted by `add_computer_player` in exact dispatch order.
-pub fn add_computer_player_events(player_id: u32, profile: &BotProfile) -> Vec<BotEvent> {
-    vec![
-        BotEvent::NameRequest {
-            player_id,
-            name: profile.name,
-        },
-        BotEvent::SkinGraphicsRequest {
-            player_id,
-            graphics: profile.skin,
-        },
-        BotEvent::FaceGraphicsRequest {
-            player_id,
-            graphics: profile.face,
-        },
-        BotEvent::HatGraphicsRequest {
-            player_id,
-            graphics: profile.hat,
-        },
-        BotEvent::RankRequest { player_id },
-    ]
-}
-
-impl From<BotEvent> for GraphwarEvent {
-    fn from(ev: BotEvent) -> Self {
-        match ev {
-            BotEvent::NameRequest { player_id, name } => {
-                GraphwarEvent::NameRequest(ge::NameRequestEvent {
-                    entity_id: player_id,
-                    name: name.to_string(),
-                })
-            }
-            BotEvent::SkinGraphicsRequest {
-                player_id,
-                graphics,
-            } => GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
-                entity_id: player_id,
-                graphics_str: graphics.to_string(),
-            }),
-            BotEvent::FaceGraphicsRequest {
-                player_id,
-                graphics,
-            } => GraphwarEvent::FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
-                entity_id: player_id,
-                graphics_str: graphics.to_string(),
-            }),
-            BotEvent::HatGraphicsRequest {
-                player_id,
-                graphics,
-            } => GraphwarEvent::HatGraphicsRequest(ge::HatGraphicsRequestEvent {
-                entity_id: player_id,
-                graphics_str: graphics.to_string(),
-            }),
-            BotEvent::RankRequest { player_id } => {
-                GraphwarEvent::RankRequest(ge::RankRequestEvent {
-                    entity_id: player_id,
-                    rank: None,
-                })
-            }
-        }
     }
 }
 
@@ -512,20 +388,38 @@ impl GraphwarComputerPlayerManager {
         let word = crate::_scaffold::remote::server_probe::name_word().unwrap_or_else(rand::random);
         #[cfg(feature = "player-build")]
         let word = rand::random::<u64>();
-        self.publish_profile(player_id, BotProfile::new(level, word));
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    pub fn add_with_name_word(&mut self, bot: NewBot, word: u64) {
-        self.bots.insert(bot.player_id, BotData::new(bot));
-        self.publish_profile(bot.player_id, BotProfile::new(bot.level, word));
-    }
-
-    fn publish_profile(&self, player: u32, profile: BotProfile) {
-        let mut queue = self.event_queue.borrow_mut();
-        for event in add_computer_player_events(player, &profile) {
-            queue.add_event(GraphwarEvent::from(event));
-        }
+        let name = bot_name(word).to_owned();
+        let skin = skin_for_level(level);
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::NameRequest(ge::NameRequestEvent {
+                entity_id: player_id,
+                name,
+            }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::SkinGraphicsRequest(ge::SkinGraphicsRequestEvent {
+                entity_id: player_id,
+                graphics_str: skin.to_owned(),
+            }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::FaceGraphicsRequest(ge::FaceGraphicsRequestEvent {
+                entity_id: player_id,
+                graphics_str: BOT_FACE.to_owned(),
+            }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::HatGraphicsRequest(ge::HatGraphicsRequestEvent {
+                entity_id: player_id,
+                graphics_str: BOT_HAT.to_owned(),
+            }));
+        self.event_queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::RankRequest(ge::RankRequestEvent {
+                entity_id: player_id,
+                rank: None,
+            }));
     }
 
     pub fn is_computer_player(&self, player_id: u32) -> bool {

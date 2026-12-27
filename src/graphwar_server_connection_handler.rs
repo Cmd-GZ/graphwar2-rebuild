@@ -166,17 +166,17 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             })
         });
         manager
-            .borrow()
+            .borrow_mut()
             .listener
             .set_nonblocking(true)
             .expect(crate::graphwar_game_server::SERVER_NONBLOCKING_ERR_MSG);
 
-        manager.borrow().subscribe_to_events_event_handler(handler);
+        manager.borrow_mut().subscribe_to_events_event_handler(handler);
         Ok((manager, local_addr))
     }
 
     /// Registers all 43 event subscriptions through `WeakCaller` closures.
-    fn subscribe_to_events_event_handler(&self, handler: &mut GraphwarEventHandler) {
+    fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let tick = self.weak_self.clone();
         handler.subscribe_to_event(
             dispatch_name(SUBSCRIPTIONS[0]).unwrap(),
@@ -230,7 +230,11 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) => {
-                    println!("[{}] src/graphwar_server_connection_handler.rs:196 - IO error: {e}", chrono::Utc::now());
+                    println!(
+                        "[{}] src/graphwar_server_connection_handler.rs:196 - {}",
+                        chrono::Utc::now(),
+                        format!("IO error: {e}"),
+                    );
                     break;
                 }
             }
