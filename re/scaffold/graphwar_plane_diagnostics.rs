@@ -10,7 +10,7 @@ pub const BOARD_FILL_WIDTH: f32 = -1.0;
 /// Standalone trajectory entry used by isolated single-node diagnostic probes.
 #[derive(Debug, Clone)]
 struct FunctionEntry {
-    points: Vec<(f64, f64)>,
+    points: Vec<vector2d::Vector2D<f64>>,
     active_tick: i64,
     /// Packed 24-bit BGR curve color.
     color: u32,
@@ -838,10 +838,10 @@ impl GraphwarPlane {
             return -1;
         };
         let flat = points.as_slice();
-        let mut pts: Vec<(f64, f64)> = Vec::with_capacity(flat.len() / 2);
+        let mut pts = Vec::with_capacity(flat.len() / 2);
         let mut i = 0;
         while i + 1 < flat.len() {
-            pts.push((flat[i], flat[i + 1]));
+            pts.push(vector2d::Vector2D::new(flat[i], flat[i + 1]));
             i += 2;
         }
         let len = pts.len() as i64;

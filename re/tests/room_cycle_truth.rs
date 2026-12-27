@@ -333,7 +333,7 @@ fn check_result_scopes(enter_fire: bool) {
                     Path {
                         flip: false,
                         owner: 71,
-                        points: vec![(1.25, -2.75); 30],
+                        points: vec![(1.25, -2.75).into(); 30],
                     },
                 ],
                 _ => panic!("{name}"),

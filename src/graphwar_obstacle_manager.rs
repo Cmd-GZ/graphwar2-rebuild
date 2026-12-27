@@ -128,8 +128,8 @@ pub struct GraphwarObstacleManager {
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
     pub container: Weak<RefCell<GraphwarModuleContainer>>,
     pub data: Arc<Mutex<GraphwarObstacleData>>,
-    /// Scheduled crater destructions keyed by target tick (`[x, y, radius]`).
-    pub pending_destroy: HashMap<u32, Vec<[f64; 3]>>,
+    /// Crater centers and radii grouped by target tick.
+    pub pending_destroy: HashMap<u32, Vec<(vector2d::Vector2D<f64>, f64)>>,
 }
 
 const _: () = assert!(std::mem::size_of::<GraphwarObstacleManager>() == 80);
@@ -191,8 +191,9 @@ impl GraphwarObstacleManager {
     }
 
     /// Rasterizes a new obstacle circle and emits `AddObstacle`.
-    pub fn add_obstacle(&self, [x, y]: [f64; 2], radius: f64) {
-        self.data.lock().unwrap().add_obstacle([x, y], radius);
+    pub fn add_obstacle(&self, position: [f64; 2], radius: f64) {
+        self.data.lock().unwrap().add_obstacle(position, radius);
+        let [x, y] = position;
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
@@ -203,8 +204,9 @@ impl GraphwarObstacleManager {
     }
 
     /// Carves a crater into the obstacle grid and emits `DestroyObstacle`.
-    pub fn destroy_obstacle(&self, [x, y]: [f64; 2], radius: f64) {
-        self.data.lock().unwrap().destroy_obstacle([x, y], radius);
+    pub fn destroy_obstacle(&self, position: [f64; 2], radius: f64) {
+        self.data.lock().unwrap().destroy_obstacle(position, radius);
+        let [x, y] = position;
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::DestroyObstacle(ge::DestroyObstacleEvent {
@@ -246,11 +248,12 @@ impl GraphwarObstacleManager {
     }
 
     /// Schedules an obstacle destruction for `tick` and emits `QueueDestroyObstacle`.
-    pub fn queue_destroy_obstacle(&mut self, [x, y]: [f64; 2], radius: f64, tick: u32) {
+    pub fn queue_destroy_obstacle(&mut self, position: [f64; 2], radius: f64, tick: u32) {
         self.pending_destroy
             .entry(tick)
             .or_default()
-            .push([x, y, radius]);
+            .push((position.into(), radius));
+        let [x, y] = position;
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::QueueDestroyObstacle(
@@ -269,17 +272,18 @@ impl GraphwarObstacleManager {
             panic!();
         };
         if let Some(circles) = self.pending_destroy.remove(current_tick) {
-            for [x, y, radius] in circles {
-                self.destroy_obstacle([x, y], radius);
+            for (position, radius) in circles {
+                self.destroy_obstacle([position.x, position.y], radius);
             }
         }
     }
 
-    /// Checks whether an identical `[x, y, radius]` destruction entry is currently queued.
-    pub fn is_destruction_queued(&self, [x, y]: [f64; 2], radius: f64) -> bool {
+    /// Checks for a queued destruction at the same center and radius.
+    pub fn is_destruction_queued(&self, position: [f64; 2], radius: f64) -> bool {
+        let target = (position.into(), radius);
         self.pending_destroy
             .values()
-            .any(|entries| entries.contains(&[x, y, radius]))
+            .any(|entries| entries.contains(&target))
     }
 }
 

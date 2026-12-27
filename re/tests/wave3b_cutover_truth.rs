@@ -763,7 +763,7 @@ fn audio_control_slots_dual_mute_clear_and_process_match_original() {
     let traj: Vec<(f64, f64)> = (0..64).map(|i| (i as f64 * 0.1, (i as f64 * 0.1).sin())).collect();
     host.trajectories.insert(42, (9, traj));
 
-    let step = humm_phase_step((0.0, 0.0), (1.0, 0.0));
+    let step = humm_phase_step((0.0, 0.0).into(), (1.0, 0.0).into());
     assert!((step - 1.0).abs() < 1e-6);
 
     let rep = ctrl.process(&mut host);

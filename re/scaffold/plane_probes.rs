@@ -99,7 +99,7 @@ impl GraphwarPlane {
         let pts: Vec<_> = points
             .as_slice()
             .iter()
-            .map(|p| (f64::from(p.x), f64::from(p.y)))
+            .map(|p| vector2d::Vector2D::new(f64::from(p.x), f64::from(p.y)))
             .collect();
         let before = self.function_drawer.written(id);
         self.function_drawer

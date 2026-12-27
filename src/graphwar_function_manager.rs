@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
+use vector2d::Vector2D;
 
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -23,7 +24,7 @@ pub struct FunctionState {
     pub function: MathFunction,
     pub function_text: Option<String>,
     pub corrected_function_text: Option<String>,
-    pub points: Option<Vec<(f64, f64)>>,
+    pub points: Option<Vec<Vector2D<f64>>>,
     pub update_tick: Option<u32>,
     pub active_tick: Option<u32>,
 }
@@ -86,7 +87,7 @@ impl GraphwarFunctionData {
     }
 
     /// Returns the cached trajectory points for `owner_id`.
-    pub fn get_function_points(&self, owner_id: u32) -> Option<&[(f64, f64)]> {
+    pub fn get_function_points(&self, owner_id: u32) -> Option<&[Vector2D<f64>]> {
         self.functions
             .get(&owner_id)
             .and_then(|st| st.points.as_deref())
@@ -244,15 +245,6 @@ impl GraphwarFunctionManager {
             .get_corrected_function_text(owner_id)
     }
 
-    /// Returns a cloned vector of cached trajectory points for `owner_id`.
-    pub fn get_function_points(&self, owner_id: u32) -> Option<Vec<(f64, f64)>> {
-        self.data
-            .lock()
-            .expect("function data mutex poisoned")
-            .get_function_points(owner_id)
-            .map(|pts| pts.to_vec())
-    }
-
     /// Returns the launch activation tick for `owner_id`.
     pub fn get_function_active_tick(&self, owner_id: u32) -> Option<u32> {
         self.data
@@ -287,20 +279,20 @@ impl GraphwarFunctionManager {
     }
 
     /// Updates trajectory points for an existing `owner_id`, emitting `FunctionPoints` when `points` is non-empty.
-    pub fn set_function_points(&mut self, owner_id: u32, points: Option<Vec<(f64, f64)>>) {
+    pub fn set_function_points(&mut self, owner_id: u32, points: Option<Vec<Vector2D<f64>>>) {
         let mut data = self.data.lock().expect("function data mutex poisoned");
         let Some(entry) = data.functions.get_mut(&owner_id) else {
             return;
         };
         if let Some(pts) = points.as_deref() {
-            if let (Some(&(start_x, start_y)), Some(&(end_x, _))) = (pts.first(), pts.last()) {
+            if let (Some(start), Some(end)) = (pts.first(), pts.last()) {
                 self.event_queue
                     .borrow_mut()
                     .add_event(GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent {
                         owner_id,
-                        start_x,
-                        start_y,
-                        end_x,
+                        start_x: start.x,
+                        start_y: start.y,
+                        end_x: end.x,
                     }));
             }
         }

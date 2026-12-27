@@ -25,7 +25,7 @@ from level_generator_oracle import Oracle
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from player_machine import Machine, TCP_HANDLER, DI, SI, DX, CX, SP, IP, XMM0
+from player_machine import Machine, TCP_HANDLER, DI, SI, DX, CX, SP, IP, XMM0, rustc_196
 from result_authority import (
     Room,
     check_batch,
@@ -286,6 +286,9 @@ class BuiltRoom(Guest):
         send = self.one(
             "<std::sync::mpmc::Sender<core::result::Result<u16, alloc::string::String>>>::send"
         )
+        # The sender carries Result<u16, String>. Inspect the active payload
+        # against the compiler-specific Ok niche before copying server state.
+        self.port_ok = HIGH if rustc_196(path) else (1 << 64) - 1
         self.port_payload = port_payload_register(self, send)
         self.uc.hook_add(UC_HOOK_CODE, self.ready, begin=send, end=send)
         # Stop before the first port write. Give the mock list sender a unique
@@ -345,7 +348,8 @@ class BuiltRoom(Guest):
         else:
             check((u.reg_read(SI), u.reg_read(DX)) == self.port_sender)
         payload = u.reg_read(self.port_payload)
-        check(struct.unpack("<QH", self.rd(payload, 10)) == ((1 << 64) - 1, PORT))
+        actual = struct.unpack("<QH", self.rd(payload, 10))
+        check(actual == (self.port_ok, PORT), ("port payload", actual, self.port_ok, PORT))
         self.server = self.alloc(120)
         self.wr(self.server, self.rd(self.src, 120))
         raise Park

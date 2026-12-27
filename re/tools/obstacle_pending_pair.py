@@ -23,7 +23,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, x86_const
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_sync_oracle import words
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from player_machine import DI, DX, SI, SP, Machine
+from player_machine import DI, DX, SI, SP, Machine, rustc_196
 
 ORIGINAL = REF_DIR / "game/libgraphwarrust.so"
 OLD_MESSAGE = "GraphwarObstacleManager expected TickEvent"
@@ -73,9 +73,10 @@ class VM(PlayerRoom):
         )
         self.qadd = site(0x3D3530, "::GraphwarEventQueue>::add_event")
         self.pump = site(0x3D3630, "::GraphwarEventHandler>::process_events")
+        drop = "drop_in_place" if not self.ref and rustc_196(path) else "drop_glue"
         self.release = site(
             0x5215A0,
-            "drop_glue::<gw2_rebuild::graphwar_game_client::GraphwarGameClient>",
+            f"core::ptr::{drop}::<gw2_rebuild::graphwar_game_client::GraphwarGameClient>",
         )
         self.slow = site(
             0x525830,

@@ -528,11 +528,7 @@ impl GraphwarSetupControl {
         message: String,
         texture_loader: &RefCell<GraphwarTextureLoader>,
     ) {
-        self.chat_messages.push(setup::ChatMessageEntry {
-            sender_connection_id,
-            cached_sender_name: None,
-            text: message,
-        });
+        self.chat_messages.push((sender_connection_id, (None, message)));
         self.chat_dirty = true;
         if self.chat_icon_state == setup::ChatIconState::ClosedNoUnread {
             let unread = setup::ChatIconState::ClosedUnread;

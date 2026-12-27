@@ -17,7 +17,7 @@ fn shot(result: &ShotResult) -> Value {
             let hash = digest(
                 points
                     .iter()
-                    .flat_map(|&(x, y)| x.to_le_bytes().into_iter().chain(y.to_le_bytes())),
+                    .flat_map(|p| p.x.to_le_bytes().into_iter().chain(p.y.to_le_bytes())),
             );
             json!(["path", owner, points.len(), hash])
         }

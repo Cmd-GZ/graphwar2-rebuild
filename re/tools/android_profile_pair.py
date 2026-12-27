@@ -5,6 +5,8 @@ Use no OS service, assets, accounts or device. GString conversions, FileAccess,
 OS, RTTI and the retained file's refcount are simulated at Godot boundaries.
 Both guests execute the Android load parser, assignments, save serialization and
 all changes to the two appearance triples. The Rust ABIs differ between images.
+If store_string is inlined, retain finish_write and its wrappers and emulate a
+hit for that exact Scene method, the UTF-8 constructor and the engine ptrcall.
 """
 
 import argparse
@@ -47,6 +49,8 @@ class Session(AndroidRead):
         self.obj, self.host, self.env_obj = (self.e.alloc(n) for n in (176, 128, 8))
         self.live, self.token = {}, 0
         self.opened = None
+        self.inline_phase = None
+        self.inline_writes = 0
         if self.original:
             self.entries = dict(zip(NAMES, ANDROID, strict=True))
             self.saves = [self.entries["save"]]
@@ -123,7 +127,6 @@ class Session(AndroidRead):
         string, text = (GSTRING, GSTRING) if self.old else ("&str", "&alloc::string::String")
         hooks = {
             one(f"::FileAccess>::open::<{string}>"): self.open,
-            one(f"::FileAccess>::store_string::<{text}>"): self.store,
             one("::FileAccess>::get_as_text"): self.read,
             one("::FileAccess>::close"): self.close,
             one("::RefCounted>::unreference"): self.unref,
@@ -142,6 +145,16 @@ class Session(AndroidRead):
             assert layout.mode == ("lazy" if self.old_lazy else "eager"), (
                 "unexpected binding layout"
             )
+        store = f"::FileAccess>::store_string::<{text}>"
+        if many(store):
+            hooks[one(store)] = self.store
+        else:
+            # Use the observed table here. Negative controls intentionally set
+            # the opposite expectation for RefCounted at the call site.
+            assert (
+                not self.old and layout.mode == "lazy" and cast_location(self.e.data)[1] == 449
+            ), store
+            self.inline_store(layout, hooks, one, many)
         # There can be multiple codegen units with the same demangled name.
         sites = many("::RefCounted>>::check_rtti")
         if self.old_lazy:
@@ -157,6 +170,74 @@ class Session(AndroidRead):
             hooks,
             many(("::FileAccess>>::check_rtti", "::Os>>::check_rtti")),
         )
+
+    def inline_store(self, layout, hooks, one, many):
+        # Keep the adapter running. Only the actual ptrcall may emit a store.
+        start = one(
+            "::GodotPlayerConfigFile as gw2_rebuild::graphwar_player_config::"
+            "PlayerConfigFile>::finish_write"
+        )
+        scene = layout.table("scene")
+        method, slot = self.e.alloc(8), self.e.alloc(8)
+        self.e.wr(scene, words(1, 0))
+        self.e.wq(slot, method)
+
+        def enter(uc, pc, size, _):
+            assert self.inline_phase is None and self.opened == 2 and self.text_ptr is None
+            assert self.e.rd(self.arg(0), 24) == words(1, 1, 2), "inline store handle"
+            self.inline_cap, self.text_ptr, self.inline_len = self.string_parts()
+            self.inline_phase = "convert"
+
+        def convert():
+            assert self.inline_phase == "convert", "unexpected UTF-8 constructor"
+            assert (self.arg(1), self.arg(2)) == (self.text_ptr, self.inline_len), (
+                "inline text source"
+            )
+            token = self.gstring(self.e.rd(self.text_ptr, self.inline_len).decode())
+            self.e.wq(self.arg(0), token)
+            self.inline_phase = "lookup"
+
+        def hit():
+            assert self.inline_phase == "lookup", "unexpected Scene lookup"
+            assert self.arg(0) == scene + 0x50 and self.e.rq(scene + 8) == (1 << 64) - 1, (
+                "Scene borrow"
+            )
+            cls, nc, name, n, signature = struct.unpack("<5Q", self.e.rd(self.arg(1), 40))
+            assert (nc, n, signature) == (10, 12, 0x8A854628), "store_string key"
+            assert self.e.rd(cls, nc) == b"FileAccess" and self.e.rd(name, n) == b"store_string", (
+                "store_string name"
+            )
+            self.e.wr(self.out(), words(0, slot + 8))
+            self.inline_phase = "dispatch"
+
+        def dispatch():
+            assert self.inline_phase == "dispatch" and self.opened == 2, "unexpected ptrcall"
+            assert self.e.rq(scene + 8) == 0 and (self.arg(0), self.arg(1)) == (method, 1), (
+                "ptrcall target"
+            )
+            token = self.e.rq(self.e.rq(self.arg(2)))
+            assert token == self.token and token in self.live, "ptrcall argument"
+            self.events.append(("store", self.live[token].decode(), self.inline_cap))
+            self.e.wr(self.arg(3), bytes([self.store_ok]))
+            self.inline_writes += 1
+            self.inline_phase = None
+
+        self.uc.hook_add(UC_HOOK_CODE, enter, begin=start, end=start)
+        # Main-thread identity is simulated, as are the occupied cache bucket
+        # and the Godot UTF-8 and object_method_bind_ptrcall function pointers.
+        hooks[one("::BindingStorage>::ensure_main_thread")] = lambda: None
+        sites = many(
+            "::ClassMethodKey, godot_ffi::toolbox::ClassMethodBind, "
+            "std::hash::random::RandomState>>::rustc_entry"
+        )
+        assert sites, "missing ClassMethodKey lookup"
+        for pc in sites:
+            hooks[pc] = hit
+        for offset, callback in ((0x250, convert), (0x410, dispatch)):
+            addr = self.e.alloc(8)
+            self.e.wq(layout.binding + offset, addr)
+            hooks[addr] = callback
+        print("Tracing store_string via ptrcalls from finish_write", hex(start))
 
     def from_str(self):
         self.last_str = self.arg(0), self.arg(1)
@@ -198,12 +279,16 @@ class Session(AndroidRead):
         self.events.append(("read",))
         return self.gstring(self.file)
 
+    def string_parts(self):
+        cap, p, n = struct.unpack("<3Q", self.e.rd(self.arg(1), 24))
+        assert n <= cap < 4096
+        return cap, p, n
+
     def store(self):
         assert self.e.rd(self.arg(0), 16) == words(1, 2), ("store handle", hex(self.arg(0)))
         assert self.opened == 2
         if not self.old:
-            cap, p, n = struct.unpack("<3Q", self.e.rd(self.arg(1), 24))
-            assert n <= cap < 4096
+            cap, p, n = self.string_parts()
             text = self.e.rd(p, n).decode()
         else:
             text = self.text(1)
@@ -230,6 +315,8 @@ class Session(AndroidRead):
     def close(self):
         assert self.e.rd(self.arg(0), 16) == words(1, 2), ("close handle", hex(self.arg(0)))
         assert self.opened in (1, 2)
+        if self.opened == 2:
+            assert self.inline_phase is None and not self.live, "incomplete store at close"
         self.events.append(("close", self.opened))
         self.opened = 0
 

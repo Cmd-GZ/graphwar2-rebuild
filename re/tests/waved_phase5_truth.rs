@@ -156,9 +156,10 @@ fn parse_token_str(s: &str) -> Token {
     }
 }
 
-fn fnv64_points(pts: &[(f64, f64)]) -> String {
+fn fnv64_points(pts: &[impl Copy + Into<(f64, f64)>]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &(x, y) in pts {
+    for &point in pts {
+        let (x, y) = point.into();
         for b in x.to_le_bytes().into_iter().chain(y.to_le_bytes()) {
             h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
         }
@@ -311,7 +312,7 @@ fn phase5_guide05_trajectory_37_rows_match_unicorn_fnv64() {
         let last = *pts.last().unwrap();
         let last_bits = row["last_point_bits"].as_array().unwrap();
         assert_eq!(
-            [f64_bits_hex(last.0), f64_bits_hex(last.1)],
+            [f64_bits_hex(last.x), f64_bits_hex(last.y)],
             [
                 last_bits[0].as_str().unwrap().to_owned(),
                 last_bits[1].as_str().unwrap().to_owned()
@@ -321,32 +322,32 @@ fn phase5_guide05_trajectory_37_rows_match_unicorn_fnv64() {
 
         let exp_first = row["first_point"].as_array().unwrap();
         assert_eq!(
-            round_decimals(first.0, 6),
+            round_decimals(first.x, 6),
             exp_first[0].as_f64().unwrap(),
             "{case}: first_point.x"
         );
         assert_eq!(
-            round_decimals(first.1, 6),
+            round_decimals(first.y, 6),
             exp_first[1].as_f64().unwrap(),
             "{case}: first_point.y"
         );
 
         let exp_last = row["last_point"].as_array().unwrap();
         assert_eq!(
-            round_decimals(last.0, 6),
+            round_decimals(last.x, 6),
             exp_last[0].as_f64().unwrap(),
             "{case}: last_point.x"
         );
         assert_eq!(
-            round_decimals(last.1, 6),
+            round_decimals(last.y, 6),
             exp_last[1].as_f64().unwrap(),
             "{case}: last_point.y"
         );
 
-        let min_x = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
-        let max_x = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-        let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-        let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        let min_x = pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        let max_x = pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+        let min_y = pts.iter().map(|p| p.y).fold(f64::INFINITY, f64::min);
+        let max_y = pts.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
         let exp_xr = row["x_range"].as_array().unwrap();
         let exp_yr = row["y_range"].as_array().unwrap();
         assert_eq!(

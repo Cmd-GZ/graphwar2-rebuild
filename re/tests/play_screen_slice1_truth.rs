@@ -842,11 +842,11 @@ fn audio_constants_and_layout_offsets_match_arm64_and_x86() {
 #[test]
 fn humm_pitch_modulation_and_linear_interpolation_match_disassembly() {
     // 水平直线 y=0：slope=0 ⇒ sigmoid=0 ⇒ phase_step = (0 + 0)*0.2 + 1.0 = 1.0
-    assert!((humm_phase_step((0.0, 0.0), (1.0, 0.0)) - 1.0).abs() < 1e-6);
+    assert!((humm_phase_step((0.0, 0.0).into(), (1.0, 0.0).into()) - 1.0).abs() < 1e-6);
 
     // 高处正斜率提高音高，低处负斜率降低音高
-    let high_up = humm_phase_step((0.0, 10.0), (1.0, 15.0));
-    let low_down = humm_phase_step((0.0, -10.0), (1.0, -15.0));
+    let high_up = humm_phase_step((0.0, 10.0).into(), (1.0, 15.0).into());
+    let low_down = humm_phase_step((0.0, -10.0).into(), (1.0, -15.0).into());
     assert!(high_up > 1.2, "high_up={high_up}");
     assert!(low_down < 0.8, "low_down={low_down}");
 

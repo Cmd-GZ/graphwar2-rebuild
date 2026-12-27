@@ -4,7 +4,7 @@
 pub struct ActiveFunctionSnapshot {
     pub id: u32,
     pub active_tick: u32,
-    pub points: Vec<(f64, f64)>,
+    pub points: Vec<vector2d::Vector2D<f64>>,
 }
 
 /// Diagnostic record emitted when a queued one-shot `AudioStreamPlayer` begins playing.

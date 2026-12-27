@@ -288,7 +288,7 @@ unsafe fn paths(base: *const u8) {
         if (points.len, points.cap) != (candidate.len(), candidate.capacity())
             || !candidate
                 .iter()
-                .map(|(x, y)| [x.to_bits(), y.to_bits()])
+                .map(|p| [p.x.to_bits(), p.y.to_bits()])
                 .eq(original.iter().copied())
         {
             if failures < 8 {

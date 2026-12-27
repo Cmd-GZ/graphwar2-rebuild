@@ -30,6 +30,15 @@ TCP_HANDLER = (
 )
 
 
+def rustc_196(path):
+    """Select the older ABI by producer, independently of the payload under test."""
+    comments = subprocess.check_output(["readelf", "-p", ".comment", path], text=True)
+    versions = {line.split("rustc version ", 1)[1] for line in comments.splitlines()
+                if "rustc version " in line}
+    _require(len(versions) == 1, ("missing or ambiguous rustc producer", versions))
+    return versions == {"1.96.0 (ac68faa20 2026-05-25)"}
+
+
 def module_getter(table, module, registry, client=None):
     """Identify the surviving get_module instance and its actual receiver."""
     suffix = f"::get_module::<{module}>"

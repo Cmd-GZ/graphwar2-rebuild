@@ -10,9 +10,13 @@
         assert_eq!(offset_of!(GraphwarObstacleManager, container), 0x10);
         assert_eq!(offset_of!(GraphwarObstacleManager, data), 0x18);
         assert_eq!(offset_of!(GraphwarObstacleManager, pending_destroy), 0x20);
-        // +0x20 + 48 = 0x50 = 80
-        assert_eq!(size_of::<HashMap<u32, Vec<[f64; 3]>>>(), 48);
-        assert_eq!(0x20 + size_of::<HashMap<u32, Vec<[f64; 3]>>>(), 80);
+        type Crater = (vector2d::Vector2D<f64>, f64);
+        assert_eq!(size_of::<Crater>(), 24);
+        assert_eq!(offset_of!(Crater, 0.x), 0);
+        assert_eq!(offset_of!(Crater, 0.y), 8);
+        assert_eq!(offset_of!(Crater, 1), 16);
+        assert_eq!(size_of::<HashMap<u32, Vec<Crater>>>(), 48);
+        assert_eq!(0x20 + size_of::<HashMap<u32, Vec<Crater>>>(), 80);
     }
 
     /// 内层 24 字节 = 一个 `Vec<u8>`（`观测`）；网格 1000×600 = 600000。

@@ -269,10 +269,11 @@ pub fn synthesize_humm_frames_i16(
     if points.len() < 2 {
         return out;
     }
+    let points: Vec<_> = points.iter().copied().map(Vector2D::from).collect();
     for _ in 0..frames_available {
         state.sample_tick_offset += HUM_TICKS_PER_SAMPLE;
         let t = state.base_tick + state.sample_tick_offset;
-        if let Some(v) = humm_sample(samples, &mut state.phase, t, points, active_tick) {
+        if let Some(v) = humm_sample(samples, &mut state.phase, t, &points, active_tick) {
             out.push((v, v));
         }
     }
@@ -299,7 +300,7 @@ pub fn synthesize_humm_frames_f32(
         if pt_idx < 2 {
             continue;
         }
-        let step = humm_phase_step(points[pt_idx - 2], points[pt_idx - 1]);
+        let step = humm_phase_step(points[pt_idx - 2].into(), points[pt_idx - 1].into());
         state.phase += step;
         let v = sample_humm_pcm_f32(samples, state.phase);
         out.push((v, v));

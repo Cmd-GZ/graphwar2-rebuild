@@ -58,11 +58,11 @@
         h
     }
 
-    fn points_bytes(pts: &[(f64, f64)]) -> Vec<u8> {
+    fn points_bytes(pts: &[Vector2D<f64>]) -> Vec<u8> {
         let mut v = Vec::with_capacity(pts.len() * 16);
-        for (x, y) in pts {
-            v.extend_from_slice(&x.to_le_bytes());
-            v.extend_from_slice(&y.to_le_bytes());
+        for point in pts {
+            v.extend_from_slice(&point.x.to_le_bytes());
+            v.extend_from_slice(&point.y.to_le_bytes());
         }
         v
     }
@@ -173,13 +173,13 @@
                 };
                 let (fx, fy) = pt(get(row, t_first));
                 assert_eq!(
-                    (pts[0].0.to_bits(), pts[0].1.to_bits()),
+                    (pts[0].x.to_bits(), pts[0].y.to_bits()),
                     (fx.to_bits(), fy.to_bits()),
                     "{case}: 首点与真机器码不一致"
                 );
                 let (lx, ly) = pt(get(row, t_last));
                 assert_eq!(
-                    (pts[pts.len() - 1].0.to_bits(), pts[pts.len() - 1].1.to_bits()),
+                    (pts[pts.len() - 1].x.to_bits(), pts[pts.len() - 1].y.to_bits()),
                     (lx.to_bits(), ly.to_bits()),
                     "{case}: 末点与真机器码不一致"
                 );

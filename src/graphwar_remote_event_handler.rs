@@ -368,8 +368,8 @@ impl GraphwarRemoteEventHandler {
         #[cfg(not(feature = "player-build"))]
         server_probe::sampled(&mut points);
         match team {
-            GraphwarTeam::Team1 => points.retain(|&(x, _)| start_x <= x && x <= end_x),
-            GraphwarTeam::Team2 => points.retain(|&(x, _)| end_x <= x && x <= start_x),
+            GraphwarTeam::Team1 => points.retain(|p| start_x <= p.x && p.x <= end_x),
+            GraphwarTeam::Team2 => points.retain(|p| end_x <= p.x && p.x <= start_x),
         }
         functions.set_function_points(owner_id, Some(points));
     }

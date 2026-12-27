@@ -373,17 +373,8 @@ pub fn soldier_slots(team: Option<Team>, soldier_count: usize) -> impl Iterator<
     })
 }
 
-/// Stored chat history record pairing a sender connection ID, lazily cached sender name, and message body.
-#[repr(C)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChatMessageEntry {
-    /// Connection ID of the sender (`ChatMessage` payload).
-    pub sender_connection_id: u32,
-    /// Sender name cached on first render from the lowest `player_id` on `sender_connection_id`.
-    pub cached_sender_name: Option<String>,
-    /// Chat message body text.
-    pub text: String,
-}
+/// Connection ID, lazily cached sender name, and message body.
+pub type ChatMessageEntry = (u32, (Option<String>, String));
 
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/graphwar_setup_control_model.rs");
@@ -923,11 +914,7 @@ impl IControl for GraphwarSetupControl {
                 };
                 {
                     let mut ctrl = ctrl.bind_mut();
-                    ctrl.chat_messages.push(ChatMessageEntry {
-                        sender_connection_id: *entity_id,
-                        cached_sender_name: None,
-                        text: message.clone(),
-                    });
+                    ctrl.chat_messages.push((*entity_id, (None, message.clone())));
                     ctrl.chat_dirty = true;
                 }
                 if ctrl.bind().chat_icon_state == ChatIconState::ClosedNoUnread {
@@ -1112,23 +1099,21 @@ impl IControl for GraphwarSetupControl {
                         CHAT_BODY_COLOR[2],
                         CHAT_BODY_COLOR[3],
                     );
-                    for entry in self.chat_messages.iter_mut().rev() {
+                    for (sender, (cached_name, text)) in self.chat_messages.iter_mut().rev() {
                         let min_pid = players
-                            .get_players_from_connection(entry.sender_connection_id)
+                            .get_players_from_connection(*sender)
                             .into_iter()
                             .min();
                         let sender_rgb = match min_pid {
                             None => Some(CHAT_FALLBACK_SENDER_RGB),
                             Some(pid) => {
-                                if entry.cached_sender_name.is_none() {
-                                    entry.cached_sender_name = names.get_name(pid);
+                                if cached_name.is_none() {
+                                    *cached_name = names.get_name(pid);
                                 }
                                 colors.get_color(pid).map(|c| [c.r, c.g, c.b])
                             }
                         };
-                        if let (Some(rgb), Some(name)) =
-                            (sender_rgb, entry.cached_sender_name.as_deref())
-                        {
+                        if let (Some(rgb), Some(name)) = (sender_rgb, cached_name.as_deref()) {
                             let sender_color = Color::from_rgba(
                                 rgb[0] as f32 / 255.0,
                                 rgb[1] as f32 / 255.0,
@@ -1142,7 +1127,7 @@ impl IControl for GraphwarSetupControl {
                             chat_box.append_text(&GString::from(format!("{name}: ").as_str()));
                             chat_box.pop();
                             chat_box.push_color(body_color);
-                            chat_box.append_text(&GString::from(entry.text.as_str()));
+                            chat_box.append_text(&GString::from(text.as_str()));
                             chat_box.append_text(&GString::from("\n"));
                             chat_box.pop();
                             chat_box.pop();

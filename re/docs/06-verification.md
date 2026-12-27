@@ -6192,7 +6192,7 @@ unshare --user --map-root-user --net bash -ec '
 
 〔观测〕[Android 行号](../fixtures/denom_outside.tsv)与 Linux 同模块的 `panic::Location` 记录在三对方法上给出相同先后。`set_position` 的 111、112 在 `get_position` 的 116 前，`clear_obstacles` 的 252、254 在 `add_obstacle` 的 258、259 前，`set_function_active_tick` 的 181、186 在 `set_function_points` 的 192、199 前。〔推断〕按这些互不交叠的行号排列对应方法。行号没有确定函数首行或中间是否还有别的方法。
 
-〔观测〕Linux 在 `0x456983` 区分无轨迹，在 `0x45698c` 区分空数组。macOS 两种架构上[同名入口](../fixtures/macos_symbols.tsv)均无泛型参数。旧开发库有接收 `Vec` 和 `Option<Vec>` 的两个实例，前者只在离线工具和测试中直接使用。〔推断〕现在仅留 `set_function_points(id, Option<Vec<(f64, f64)>>)`，调用方传轨迹需包成 `Some(points)`。不能由内存表示唯一还原 Rust 类型拼写。
+〔观测〕Linux 在 `0x456983` 区分无轨迹，在 `0x45698c` 区分空数组。macOS 两种架构上[同名入口](../fixtures/macos_symbols.tsv)均无泛型参数。旧开发库有接收 `Vec` 和 `Option<Vec>` 的两个实例，前者只在离线工具和测试中直接使用。〔观测〕本节核验时合并为一个 `set_function_points(id, Option<Vec<(f64, f64)>>)`，调用方传轨迹需包成 `Some(points)`。[后续类型核对](#423-函数轨迹的元素类型与所有权)保留这个可选层，元素改为 `Vector2D<f64>`。
 
 旧接口 `FunctionTable`、独立构造与检查辅助已移到 [function_probe.rs](../scaffold/function_probe.rs)，普通开发构建沿用原导入路径。`player-build` 不再编入该文件。[分发检查](../tools/server_delivery_trace.py)按单一入口跟踪 98 条消息、121 次访问及借用，覆盖 6 次轨迹分派。执行结果的借用对照见 §166 和[取样脚本](../tools/result_scope_trace.py)。
 
@@ -11459,4 +11459,76 @@ set -e
 "$P" -B re/tools/screenshot_access.py --check --player "$VIDEO"
 "$P" -B re/tools/screenshot_lifetime.py --check --player "$VIDEO"
 "$P" -B re/tools/replay_clip_disconnect.py --check --player "$PLAYER" --video "$VIDEO"
+```
+
+## 423. 函数轨迹的元素类型与所有权
+
+〔观测〕[集合字段检查](../tools/collection_fields.py)沿四份 2.0.60 映像核对不同集合。在两份 Mac 原件中，远端函数事件的两处过滤调用落在同一段机器码，两条 `retain` 符号都写明 `Vec<vector2d::Vector2D<f64>>`。Intel 的调用链是 `0xde810 → 0xd9f50 → 0x13f430`，ARM64 是 `0x9d7e4 → 0x99c4c → 0xa0d80`。两者沿同一份向量头追踪到写入器。Intel 写入器的两处异常清理 `0x13f734`、`0x13f76d` 还共同指向具名的 `Option<Vec<Vector2D<f64>>>` 析构 `0x1337a0`。两份 Mac 的状态析构都从 `FunctionState +72` 取向量，包含键和对齐空隙的桶中位置为 `+80`。
+
+〔观测〕Linux 在 `0x3e2d35` 经槽 `0x9bac98` 调 `0x3c2530`，按照方向交换两个边界地址，择一路调 `0x3cae50`，合流后将向量头传给 `0x456810`。桶宽 120，向量位于桶内 `+80`。写入器先区分 `None` 与空列。有点时，`0x4569b8` 按步长 16 取末点的横坐标和首点的两个坐标，`0x4569e1` 经槽 `0x9bac80` 入队，随后 `0x456a23` 起写回向量头。网络事件仍只有 `owner_id, start_x, start_y, end_x` 四个字段。
+
+〔推断〕Linux 的采样、射击结果、缓存、绘制和嗡鸣沿用 Mac 所见的点类型。正式路径保留结算结果送入函数管理器时的复制，绘制和音频从 `GraphwarFunctionData` 借用切片。生成坐标元组快照的辅助放在[研究与测试会话](../scaffold/live_runtime.rs)，字符串试算入口放在[离线采样器](../scaffold/sampler.rs)。〔未知〕原作者是否写过类型别名。只看 Linux 的 16 字节步长无法区分同布局的二元组和向量。
+
+〔逐位〕按[构建步骤](18-build.md#4-跨平台编译windows-x86_64--android-arm64)把 `windows_path_probe.rs` 链到这批 Windows GNU 玩家库。Wine 同一进程的原版与复原端再次对齐 70 组求值、104 组化简有效字段和 224 条点列。`J03/J08/K01` 仍仅在化简结果的未用字节上不同。原版现跑与历史点列的 7 处差异见 §311。〔观测〕Linux 重跑 §206 的 98 次投递、121 次访问、6 次轨迹调用与 9,659 个裁剪前的点，结算借用跟踪覆盖固定 6 行和变时 1 行。借用跟踪只检查复原端。
+
+下列各节沿用 `P=.reference/venv/bin/python`，`PLAYER` 和 `VIDEO` 为保留符号的普通与录像 Linux 玩家库。`P96` 为同一源码用 rustc 1.96.0 旧式符号构建的普通玩家库，`V96` 另设独立构建目录和 `RUSTFLAGS="-C symbol-mangling-version=v0"`。后者保留泛型实参，适用于按单态化名称定位的检查。
+
+```bash
+"$P" -B re/tools/collection_fields.py --check
+"$P" -B re/tools/point_array_chain.py check
+"$P" -B re/tools/sampler_oracle.py --check
+"$P" -B re/tools/server_delivery_trace.py --check
+"$P" -B re/tools/result_scope_trace.py --check
+"$P" -B re/tools/result_authority_player.py --check --extra --player "$PLAYER"
+```
+
+## 424. 障碍销毁队列和坐标读取时机
+
+〔观测〕两份 Mac 原件的 `RefCell<GraphwarObstacleManager>` 析构都将 `+0x28` 交给唯一具名的 `RawTable<(u32, Vec<(Vector2D<f64>, f64)>)>` 析构。Intel 为 `0xaba80`，ARM64 为 `0x7e8e8`。扣除借用字后表在管理器内 `+32`。每次取走一个 tick 的列表，逐项按步长 24 读中心和半径。移除代码各有三个同址名称，扩容各有四个，单个辅助入口不足以判定类型。Linux `0x3f2275` 起按 16、8 字节写入，`0x3f1d80` 调 `0x4863a0` 移除桶内项，`0x3f1dd0` 用坐标地址和半径调用 `0x3f1b30`。〔推断〕Linux 采用上述键和值，换回向量和半径后管理器仍为 80 字节。
+
+〔观测〕[坐标读取探针](../tools/obstacle_argument_order.py)每次从新内存开始。原版排队在读散列种子之后于 `0x3f224b` 取坐标，直接添加和销毁分别在 `0x3f17c3`、`0x3f1b53` 取得锁后于 `0x3f1803`、`0x3f1b93` 读取。旧实现把坐标拆在形参上，三条路径均在入口提前读取。现保留坐标参数，在使用时解构。〔未知〕原版源代码中参数的精确写法。两份 Mac 的销毁调用直接传三个浮点寄存器，Linux 的指针形式也不能据此定为源码借用。
+
+〔逐位〕固定输入和替换输入两种合成条件下，三种操作共六例逐一对齐原版的事件有效字节及队列末项或 600,000 字节掩膜摘要。替换是在模拟器里读种子或取得锁时换一对坐标，独占借用事件队列时再换一次，只用来确定读取次序。旧库 `dec356e8` 的普通、录像和 1.96.0 旧式构建都只反映初值。这个实验不能证明正常游戏里会发生这样的内存改写。`OLD_PLAYER` 取自 `dec356e8`。
+
+〔观测〕[排队与回显](../tools/obstacle_pending_pair.py)在普通、录像和 `V96` 三库各复跑 214 步、4 种异常展开前状态。两种工具链的 `GraphwarGameClient` 析构分别以 `drop_glue`、`drop_in_place` 定位。棋盘内联绘制的矩形迭代指针可驻留寄存器或溢出到栈。两者都要求从同一个指针读取四个坐标，按 16 字节步进，到末尾清长度。普通和录像库的两个方向各核对 7 份像素缓冲及头 512 次追加。内联纹理更新走延迟绑定时，用已占用的缓存槽替身，检查借用、键、签名和最终调用。像素缓冲检查止于提交纹理时。
+
+```bash
+"$P" -B re/tools/obstacle_argument_order.py --check --player "$PLAYER" --player "$VIDEO" --player "$P96" --previous "$OLD_PLAYER"
+for p in "$PLAYER" "$VIDEO" "$V96"; do
+  "$P" -B re/tools/obstacle_pending_pair.py --check --player "$p"
+done
+"$P" -B re/tools/plane_stack.py --check --player "$PLAYER"
+"$P" -B re/tools/obstacle_queue_oracle.py --check --cross --player "$PLAYER"
+```
+
+## 425. 聊天消息中的两层元组
+
+〔观测〕Android 2.0.60 的 `0x3aff54` 在 `0x3b01b8` 把准备页 `+320` 交给 `0x3adf40`，其符号包含 `Vec<(u32, (Option<String>, String))>`。Intel Mac `0x41695` 和 ARM64 Mac `0xe3934` 起对同一偏移调用 `0x3f830`、`0xe1c88`。两份 Mac 的 `ready` 第 7 号闭包还分别在 `0x138c85`、`0x115fe4` 调用同元素的具名扩容代码。Linux `0x4d2719` 经 `0x9bbde8` 调 `0x460de0`，`0x4d2724` 起按 56 字节步长写入，`+336` 为长度。
+
+〔推断〕`ChatMessageEntry` 用嵌套元组别名表达。连接号、可选的缓存名、正文分别在 `+0/+8/+32`。观察到相同宽度的自建结构也能保存这些字段，类型取舍依据另外三份映像的符号。〔未知〕原版是否有同名别名。〔观测〕[聊天记录检查](../tools/setup_chat_payload.py)在普通、录像和 `P96` 三库分别核对原版的 24 帧、17 次入队、15 次重绘和 351 次文字追加。名字迟到时可在后续重绘补入，已缓存的名字保留。空名字、无名字、空正文和同帧两条消息分别比较。普通与录像库由 `ready` 捕获订阅闭包，`P96` 直接构造闭包环境。原版和 `P96` 缺少名字时的 `None` 首字为 `0x8000000000000000`，1.99.1 两库为全 1。每份玩家库分别扰动连接号、缓存名和消息内容，均能检出并恢复。引擎函数和显示控件在此处用替身。
+
+〔观测〕[双端房间](../tools/setup_chat_scene.py)在原版和复原端各运行 10 个聊天阶段，再按 6 种离房重进流程核对共 39 个检查点。仅开发库跟踪回调，普通库比较场景结果。`PLAYER_PROJECT` 与 `DEBUG_PROJECT` 指向各自已完成导入的客户端目录。另对照 [76 条操作轨迹](../tools/setup_pair.py)与[房间选项](../tools/setup_options_pair.py)。后者读取服务端报告端口的 `Result<u16, String>`，用 ELF 的 `.comment` 独立选择工具链布局。1.96.0 的成功首字为最高位单独置 1，1.99.1 为全 1。旧式符号缺泛型身份的检查另用 `V96`，不能计为 `P96` 执行通过。
+
+```bash
+for p in "$PLAYER" "$VIDEO"; do
+  "$P" -B re/tools/setup_chat_payload.py --check --negative --player "$p"
+done
+"$P" -B re/tools/setup_chat_payload.py --check --negative --player "$P96" --legacy
+for p in "$PLAYER" "$VIDEO" "$V96"; do
+  "$P" -B re/tools/setup_pair.py --check --player "$p"
+  "$P" -B re/tools/setup_options_pair.py --check --player "$p"
+done
+"$P" -B re/tools/setup_chat_scene.py --check --ui-only --client "$PLAYER_PROJECT"
+"$P" -B re/tools/setup_chat_scene.py --check --client "$DEBUG_PROJECT"
+```
+
+## 426. Android 档案写入内联后的核验
+
+〔观测〕本轮 Android ARM64 玩家库中，`save` 进入 `finish_write`，后者内联了 `FileAccess::store_string`。[档案检查](../tools/android_profile_pair.py)继续执行到引擎方法调用边界，核对 UTF-8 指针与长度、Scene 表借用及归还、`FileAccess/store_string` 键和签名 `0x8a854628`、对象与文本句柄、最终释放顺序。对独立方法保留原有入口检查。引擎的 UTF-8 构造、方法缓存命中和写入结果用替身。
+
+〔逐位〕以原 Android 库为对照，96 个合成用例中的 21 次实际写入请求共 2,091 个 UTF-8 字节对齐。〔观测〕[故障注入](../tools/android_player_controls.py)覆盖上述内联路径，13 项独立扰动均被拒绝。要求内联时提供仍有独立入口的旧库也会失败。这里使用离线 ARM64 模拟，没有接入实体手机的文件系统。`ARM` 是出现内联的 ARM64 玩家库，`EAGER_ARM` 是保留 0.5.5 预载绑定的对照库。
+
+```bash
+"$P" -B re/tools/android_profile_pair.py --check --player "$ARM"
+"$P" -B re/tools/android_player_controls.py --player "$ARM" --eager "$EAGER_ARM" --require-inline-store
 ```

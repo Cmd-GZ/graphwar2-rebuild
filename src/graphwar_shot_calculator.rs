@@ -12,15 +12,17 @@ use crate::math_function::{eval, MathFunction};
 #[cfg(all(test, not(feature = "player-build")))]
 use crate::Function;
 use crate::{
-    Token, STEP_DEFAULT, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
+    Token, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
 };
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use vector2d::Vector2D;
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 pub use crate::_scaffold::{
     plane::{simulate, Obstacle, ShotOutcome},
+    sampler::{shot_default, shot_points},
     shot_settle as settle,
 };
 
@@ -48,44 +50,6 @@ pub fn shifted_tokens(tokens: &[Token], c: f64) -> Vec<Token> {
     let mut function = MathFunction::from_tokens(tokens.to_vec());
     function.add_offset(c);
     function.into_tokens()
-}
-
-/// Parses `text`, optionally applies vertical offset correction in normal mode, and samples the trajectory.
-pub fn shot_points(
-    text: &str,
-    x0: f64,
-    y0: f64,
-    step: f64,
-    flip: bool,
-    mode: FunctionMode,
-    apply_correction: bool,
-) -> Vec<(f64, f64)> {
-    let mut function = MathFunction::new(text.to_owned());
-    if apply_correction && mode == FunctionMode::NormalFunction {
-        let c = GraphwarShotCalculator::calculate_function_offset(&function, &[x0, y0], flip);
-        function.add_offset(c);
-    }
-    GraphwarShotCalculator::calculate_function(
-        &function,
-        flip,
-        mode,
-        x0,
-        y0,
-        step,
-    )
-}
-
-/// Samples a normal-mode trajectory using [`STEP_DEFAULT`] and automatic offset correction.
-pub fn shot_default(text: &str, x0: f64, y0: f64) -> Vec<(f64, f64)> {
-    shot_points(
-        text,
-        x0,
-        y0,
-        STEP_DEFAULT,
-        false,
-        FunctionMode::NormalFunction,
-        true,
-    )
 }
 
 /// Total byte count of the obstacle pixel mask buffer.
@@ -142,7 +106,7 @@ impl GraphwarShotCalculator {
         x0: f64,
         y0: f64,
         step: f64,
-    ) -> Vec<(f64, f64)> {
+    ) -> Vec<Vector2D<f64>> {
         use crate::math_function::hypot;
         let evaluate = |x, y| {
             #[cfg(all(test, not(feature = "player-build")))]
@@ -150,7 +114,7 @@ impl GraphwarShotCalculator {
             function.evaluate(x, y, 0.0)
         };
         let mut points = Vec::new();
-        points.push((x0, y0));
+        points.push(Vector2D::new(x0, y0));
         let mut x = if flip { -x0 } else { x0 };
         let mut y = y0;
         'next: for _ in 0..point_budget(step) {
@@ -202,7 +166,7 @@ impl GraphwarShotCalculator {
                 {
                     return points;
                 }
-                points.push((if flip { -mid } else { mid }, next_y));
+                points.push(Vector2D::new(if flip { -mid } else { mid }, next_y));
                 x = mid;
                 y = next_y;
                 continue 'next;
@@ -249,7 +213,7 @@ mod denom_truth_tests;
 #[derive(Debug)]
 #[repr(C)]
 pub(crate) struct FunctionResult {
-    points: Vec<(f64, f64)>,
+    points: Vec<Vector2D<f64>>,
     owner: u32,
     flip: bool,
 }
@@ -258,7 +222,7 @@ pub(crate) struct FunctionResult {
 #[derive(Debug, Clone, PartialEq)]
 pub enum GraphwarShotResult {
     /// Final (possibly obstacle-truncated) trajectory points for `owner`.
-    Path { points: Vec<(f64, f64)>, owner: u32, flip: bool },
+    Path { points: Vec<Vector2D<f64>>, owner: u32, flip: bool },
     /// Point index and coordinates where `owner`'s shot struck the obstacle mask.
     Obstacle { x: f64, y: f64, owner: u32, index: u32 },
     /// Earliest point index along any shot that hit `target`.
@@ -310,7 +274,7 @@ impl FunctionResult {
         let mut hi = self.points.len().saturating_sub(1);
         while hi > lo + 1 {
             let mid = (lo + hi) >> 1;
-            let px = self.points[mid].0;
+            let px = self.points[mid].x;
             if before(px, near) {
                 lo = mid;
             } else if px == near {
@@ -321,11 +285,11 @@ impl FunctionResult {
             }
         }
         let mut distance = f64::MAX;
-        for (i, &(px, py)) in self.points.iter().enumerate().skip(lo) {
-            if before(far, px) {
+        for (i, point) in self.points.iter().enumerate().skip(lo) {
+            if before(far, point.x) {
                 break;
             }
-            let d = sqrt_sumsq(px - x, py - y);
+            let d = sqrt_sumsq(point.x - x, point.y - y);
             if radius > d {
                 return GraphwarShotResult::Hit { target, index: i as u32 };
             }
@@ -389,7 +353,7 @@ impl GraphwarShotCalculator {
             let max_len = paths.iter().map(|p| p.points.len()).max().unwrap_or(0);
             for i in 0..max_len {
                 for path in &mut paths {
-                    let Some(&(x, y)) = path.points.get(i) else { continue };
+                    let Some(&Vector2D { x, y }) = path.points.get(i) else { continue };
                     if !mask_allows(&mask.cells, x, y) {
                         out.push(Obstacle { x, y, owner: path.owner, index: i as u32 });
                         path.points.truncate(i + 1);
@@ -427,7 +391,7 @@ impl GraphwarShotCalculator {
             let mask = self.mask.lock().unwrap();
             for path in &paths {
                 let count = path.points.iter().take(end as usize)
-                    .filter(|&&(x, y)| !mask_allows(&mask.cells, x, y)).count() as u32;
+                    .filter(|p| !mask_allows(&mask.cells, p.x, p.y)).count() as u32;
                 out.push(Count { owner: path.owner, count });
             }
         }

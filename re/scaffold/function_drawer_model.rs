@@ -199,7 +199,7 @@ impl FunctionDrawerCore {
     pub fn update_function(
         &mut self,
         entity_id: u32,
-        points: &[(f64, f64)],
+        points: &[impl Copy + Into<(f64, f64)>],
         new_len: usize,
         packed_color: u32,
         host: &mut dyn FunctionDrawerHost,
@@ -224,7 +224,8 @@ impl FunctionDrawerCore {
         };
 
         let slice = &points[window];
-        for &(x, y) in slice {
+        for &point in slice {
+            let (x, y) = point.into();
             let pt = (x as f32, y as f32);
             entry.points.push(pt);
             host.add_line_point(entry.handle, pt, ADD_POINT_INDEX);

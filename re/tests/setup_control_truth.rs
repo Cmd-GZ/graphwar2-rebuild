@@ -954,8 +954,10 @@ fn chat_box_renders_reverse_order_with_exact_richtext_calls_and_disconnected_fal
         ]
     );
     // 名字已缓存
-    assert_eq!(core.chat_messages[0].cached_sender_name.as_deref(), Some("Alice"));
-    assert_eq!(core.chat_messages[1].cached_sender_name.as_deref(), Some("Bob"));
+    let (_, (alice, _)) = &core.chat_messages[0];
+    let (_, (bob, _)) = &core.chat_messages[1];
+    assert_eq!(alice.as_deref(), Some("Alice"));
+    assert_eq!(bob.as_deref(), Some("Bob"));
 
     // Bob (conn 20) 断线，且出现一条来自从未缓存名字的幽灵连接 99 的消息：
     // Bob 保留缓存名字并使用灰字 [128, 128, 128] 渲染；连接 99 被静默跳过！
@@ -1178,15 +1180,9 @@ fn linux_ready_and_chat_callbacks_follow_the_supplied_image() {
     }
 
     assert_eq!(std::mem::size_of::<ChatMessageEntry>(), 56);
-    assert_eq!(
-        std::mem::offset_of!(ChatMessageEntry, sender_connection_id),
-        0
-    );
-    assert_eq!(
-        std::mem::offset_of!(ChatMessageEntry, cached_sender_name),
-        8
-    );
-    assert_eq!(std::mem::offset_of!(ChatMessageEntry, text), 32);
+    assert_eq!(std::mem::offset_of!(ChatMessageEntry, 0), 0);
+    assert_eq!(std::mem::offset_of!(ChatMessageEntry, 1.0), 8);
+    assert_eq!(std::mem::offset_of!(ChatMessageEntry, 1.1), 32);
     let mut total = 0;
     for row in include_str!("../fixtures/setup_control_truth.jsonl").lines() {
         let scenario: Scenario = serde_json::from_str(row).unwrap();
@@ -1255,10 +1251,12 @@ fn linux_ready_and_chat_callbacks_follow_the_supplied_image() {
             assert_eq!(core.ip_dirty as u8, step.ip);
             assert_eq!(core.chat_dirty as u8, step.chat);
             assert_eq!(core.chat_messages.len(), step.messages.len());
-            for (m, (id, text)) in core.chat_messages.iter().zip(step.messages) {
-                assert_eq!(m.sender_connection_id, id);
-                assert_eq!(m.cached_sender_name, None);
-                assert_eq!(m.text, text);
+            for ((sender, (cached_name, body)), (id, text)) in
+                core.chat_messages.iter().zip(step.messages)
+            {
+                assert_eq!(*sender, id);
+                assert!(cached_name.is_none());
+                assert_eq!(body, &text);
             }
         }
     }
@@ -1481,7 +1479,7 @@ fn setup_messages_match_client_tables_cache_and_rich_text_ops() {
         }
         assert_eq!(core.prev_is_leader_local, previous, "{step}");
         assert!(!core.chat_dirty);
-        let cache: Vec<_> = core.chat_messages.iter().map(|m| m.cached_sender_name.clone()).collect();
+        let cache: Vec<_> = core.chat_messages.iter().map(|(_, (name, _))| name.clone()).collect();
         assert_eq!(cache, f.cache, "{step}");
         assert_eq!(host.chat_ops.first() == Some(&ChatOp::Clear), f.dirty, "{step}");
         let ops: Vec<_> = host.chat_ops.iter().skip(usize::from(f.dirty)).map(encode).collect();

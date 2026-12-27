@@ -40,6 +40,17 @@ use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 
+impl GraphwarFunctionManager {
+    /// Returns a snapshot of the cached coordinates for `owner_id`.
+    pub fn get_function_points(&self, owner_id: u32) -> Option<Vec<(f64, f64)>> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_function_points(owner_id)
+            .map(|points| points.iter().map(|p| (p.x, p.y)).collect())
+    }
+}
+
 /// Iteration counters observed during a single [`GraphwarGameClient::process`] call.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct FrameTicks {

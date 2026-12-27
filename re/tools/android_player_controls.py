@@ -9,7 +9,7 @@ from unittest import TestCase
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
 from android_grid import Grid, compare
-from android_profile_pair import Session
+from android_profile_pair import Session, arm
 from android_wav import Audio, OUT, inline_reader, android_text
 
 
@@ -47,7 +47,78 @@ def grid(path):
     print("rejected missing grid check", hex(pc), "event", index)
 
 
-def profile(path, eager):
+def set_arg(vm, i, value):
+    vm.uc.reg_write(arm.UC_ARM64_REG_X0 + i, value)
+
+
+class TamperedWrite(Session):
+    def __init__(self, path, stage, change):
+        self.stage = stage
+        self.change = change
+        self.hits = 0
+        super().__init__(path)
+
+    def hook(self, linux, android, callback):
+        if callback.__name__ != self.stage:
+            return super().hook(linux, android, callback)
+
+        def wrapped():
+            self.hits += 1
+            self.change(self)
+            return callback()
+
+        return super().hook(linux, android, wrapped)
+
+
+def corrupt_utf8(vm):
+    # Preserve length and capacity. Check that the guest string itself is compared.
+    ptr = vm.arg(1)
+    vm.e.wr(ptr, b"N")
+
+
+def skip_drop(vm):
+    vm.text_ptr = None
+
+
+def inline_store_faults(path):
+    original = Session()
+    original.run("new")
+    expected = original.run("save")
+    cases = [
+        ("convert", lambda vm: set_arg(vm, 2, vm.arg(2) - 1), "inline text source", "length"),
+        ("convert", lambda vm: set_arg(vm, 1, vm.arg(1) + 1), "inline text source", "pointer"),
+        ("convert", corrupt_utf8, "payload drift", "byte"),
+        ("hit", lambda vm: set_arg(vm, 0, vm.arg(0) + 8), "Scene borrow", "slot"),
+        ("hit", lambda vm: vm.e.wq(vm.arg(1) + 32, 0), "store_string key", "hash"),
+        ("hit", lambda vm: vm.e.wq(vm.arg(1) + 24, 11), "store_string key", "keylen"),
+        ("hit", lambda vm: vm.e.wr(vm.e.rq(vm.arg(1)), b"f"), "store_string name", "class"),
+        ("hit", lambda vm: vm.e.wr(vm.e.rq(vm.arg(1) + 16), b"S"), "store_string name", "method"),
+        ("dispatch", lambda vm: set_arg(vm, 0, 1), "ptrcall target", "method bind"),
+        ("dispatch", lambda vm: set_arg(vm, 1, 2), "ptrcall target", "object"),
+        ("dispatch", lambda vm: vm.e.wq(vm.e.rq(vm.arg(2)), 0), "ptrcall argument", "token"),
+        (
+            "dispatch",
+            lambda vm: setattr(vm, "inline_phase", None),
+            "unexpected ptrcall",
+            "reordered",
+        ),
+        ("dispatch", skip_drop, "payload drift", "missing release"),
+    ]
+    for stage, change, msg, label in cases:
+        vm = TamperedWrite(path, stage, change)
+        vm.run("new")
+        try:
+            result = vm.run("save")
+            assert result == expected, "payload drift"
+        except AssertionError as err:
+            assert str(err) == msg and vm.hits == 1, (stage, label, err, vm.hits)
+            print(f"Rejected {stage} {label} ({msg})")
+        else:
+            raise AssertionError(("accepted", stage, label, vm.hits))
+    print(f"{len(cases)} inlined store faults rejected")
+
+
+def profile(path, eager, *, require_inline):
     tc = TestCase()
     with tc.assertRaisesRegex(ValueError, "expected lazy, found eager"):
         Session(eager, old_lazy=True)
@@ -58,6 +129,11 @@ def profile(path, eager):
     clean = Session(path, old_lazy=True)
     clean.run("new", file=text)
     [(pc, count)] = clean.ref_calls.items()
+    clean.run("save")
+    if require_inline:
+        tc.assertEqual(clean.inline_writes, 1)
+    if clean.inline_writes:
+        inline_store_faults(path)
     tc.assertEqual(count, 1)
     bad = Session(path, old_lazy=True)
     remove_call(bad.e, pc)
@@ -171,13 +247,18 @@ def main():
     mode.add_argument(
         "--old-lazy", type=Path, action="append", help="477501f player with a 0.5.5 --player"
     )
+    parser.add_argument(
+        "--require-inline-store",
+        action="store_true",
+        help="require an inlined store_string ptrcall in every lazy player",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
     eager, players = (args.eager, [args.player]) if args.eager else (args.player, args.old_lazy)
     for candidate in players:
         grid(candidate)
-        profile(candidate, eager)
+        profile(candidate, eager, require_inline=args.require_inline_store)
         wav(candidate)
 
 

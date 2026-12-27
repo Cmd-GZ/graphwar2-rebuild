@@ -4,6 +4,7 @@
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_game_state_manager::GraphwarGameState;
+use vector2d::Vector2D;
 
 #[cfg(feature = "gdext-bindings")]
 use {
@@ -196,10 +197,10 @@ pub fn normalize_pcm(sample: i16) -> f32 {
 
 /// Computes the pitch-modulated `humm.wav` phase step from two consecutive trajectory points:
 /// `((cur.y / 15.0) + (2.0 / (exp(-0.5 * slope) + 1.0) - 1.0)) * 0.2 + 1.0`.
-pub fn humm_phase_step(prev: (f64, f64), cur: (f64, f64)) -> f32 {
-    let slope = ((cur.1 - prev.1) / (cur.0 - prev.0)) as f32;
+pub fn humm_phase_step(prev: Vector2D<f64>, cur: Vector2D<f64>) -> f32 {
+    let slope = ((cur.y - prev.y) / (cur.x - prev.x)) as f32;
     let sigmoid = 2.0_f32 / ((HUM_SLOPE_SCALE * slope).exp() + 1.0_f32) - 1.0_f32;
-    ((cur.1 as f32 / HUM_HEIGHT_DIVISOR) + sigmoid) * HUM_MOD_DEPTH + 1.0_f32
+    ((cur.y as f32 / HUM_HEIGHT_DIVISOR) + sigmoid) * HUM_MOD_DEPTH + 1.0_f32
 }
 
 /// Linearly interpolates `i16` PCM samples with wrap-around and normalizes by [`PCM_FULL_SCALE`].
@@ -220,7 +221,7 @@ fn humm_sample(
     samples: &[i16],
     phase: &mut f32,
     t: f32,
-    points: &[(f64, f64)],
+    points: &[Vector2D<f64>],
     active_tick: u32,
 ) -> Option<f32> {
     let end = (((t - active_tick as f32) * HUM_POINTS_PER_TICK) as usize).min(points.len());
@@ -302,7 +303,7 @@ impl FunctionAudioData {
     fn push<'a>(
         &mut self,
         playback: &mut Gd<AudioStreamGeneratorPlayback>,
-        trajectory: impl Fn() -> Option<(&'a [(f64, f64)], u32)>,
+        trajectory: impl Fn() -> Option<(&'a [Vector2D<f64>], u32)>,
     ) {
         let mut packed = PackedVector2Array::new();
         let available = usize::try_from(playback.get_frames_available()).unwrap();

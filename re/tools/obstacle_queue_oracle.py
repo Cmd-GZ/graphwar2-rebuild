@@ -354,6 +354,13 @@ IMAGE_TEXTURE = {
 }
 SET_TEXTURE = ("::Sprite2D>::set_texture::<", "::ImageTexture>")
 
+# Godot 4.7 ClassMethodKey hashes in the generated scene table.
+SCENE_KEYS = {
+    (b"ImageTexture", b"update"): 532598488,
+    (b"ImageTexture", b"create_from_image"): 2775144163,
+    (b"Sprite2D", b"set_texture"): 4051416890,
+}
+
 
 def original_sites():
     """Anchor the ordinary drawer independently of the Godot class registry."""
@@ -601,11 +608,44 @@ class Player(MiniEmu):
             hook(fn, "<u8 as ", "::PackedElement>::" + name)
         observe(self)
 
-    def scene_method(self, one, cls, method):
-        """Run the ELF's scene table loader once, assigning distinct mock method binds."""
-        if self.method_binds is None:
+    def lazy_scene(self, one, symbols):
+        """Provide occupied entries only for registered Scene keys under a live mutable borrow."""
+        scene = self.gdext.table("scene")
+        self.wr(scene, struct.pack("<QQ", 1, 0))
+        self.method_binds, self.lazy_slots = {}, {}
+        self.pending_key = None
+
+        def hit(u):
+            check(self.pending_key is None and u.reg_read(SI) == scene + 0x50, "wrong Scene cache")
+            check(self.rq(scene + 8) == 2**64 - 1, "missing Scene borrow")
+            c, nc, m, nm, signature = struct.unpack("<5Q", self.rd(u.reg_read(DX), 40))
+            check(nc <= 32 and nm <= 32, "invalid method key length")
+            key = self.rd(c, nc), self.rd(m, nm)
+            check(key in self.method_binds and signature == SCENE_KEYS[key], ("method key", key, signature))
+            self.pending_key = key
+            self.wr(u.reg_read(DI), struct.pack("<QQ", 0, self.lazy_slots[key] + 8))
+            return u.reg_read(DI)
+
+        sites = {pc for pc, name in symbols
+                 if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")}
+        check(sites, "missing lazy class method cache")
+        for pc in sites:
+            self.hooks[pc] = hit
+        self.hooks[one("single_threaded::BindingStorage>::ensure_main_thread")] = lambda _: 0
+
+    def scene_method(self, one, symbols, cls, method):
+        """Check method identity through the eager scene table or the lazy cache hit."""
+        if self.gdext.mode == "lazy":
+            if self.method_binds is None:
+                self.lazy_scene(one, symbols)
+            key = cls, method
+            check(key in SCENE_KEYS and key not in self.method_binds, ("scene method", key))
+            self.method_binds[key] = len(self.method_binds) + 1
+            self.lazy_slots[key] = self.alloc(8)
+            self.wq(self.lazy_slots[key], self.method_binds[key])
+        elif self.method_binds is None:
             scene = self.gdext.table("scene")
-            check(self.gdext.mode == "eager", "unsupported inline lazy scene method")
+            check(self.gdext.mode == "eager", "unrecognized scene table")
             api, lookup = self.alloc(0x500), self.alloc(8)
             self.wq(api + 0x4C8, lookup)  # classdb_get_method_bind
             names, methods = [None], {}
@@ -648,6 +688,10 @@ class Player(MiniEmu):
         token = self.method_binds[cls, method]
 
         def receiver(ctx):
+            if self.gdext.mode == "lazy":
+                check(self.pending_key == (cls, method), "wrong Scene cache hit")
+                check(self.rq(self.gdext.table("scene") + 8) == 0, "held Scene borrow")
+                self.pending_key = None
             call, slot, obj = struct.unpack("<3Q", self.rd(ctx, 24))
             check(self.rq(slot) == token, ("method bind", cls, method))
             for offset, label in ((8, cls), (24, method)):
@@ -660,7 +704,7 @@ class Player(MiniEmu):
     def inline_image_call(self, fn, method, one, symbols):
         """Observe both ImageTexture ptrcalls, including the static factory's return buffer."""
         create = method == b"create_from_image"
-        validate = self.scene_method(one, b"ImageTexture", method)
+        validate = self.scene_method(one, symbols, b"ImageTexture", method)
 
         def convert(u):
             out, ptr = u.reg_read(DI), u.reg_read(SI)
@@ -715,7 +759,7 @@ class Player(MiniEmu):
 
     def inline_texture(self, fn, one, symbols):
         """Check both Gd arguments and the typed ptrcall when set_texture is inlined."""
-        validate = self.scene_method(one, b"Sprite2D", b"set_texture")
+        validate = self.scene_method(one, symbols, b"Sprite2D", b"set_texture")
 
         def convert(u):
             out = u.reg_read(DI)
@@ -782,7 +826,7 @@ class Player(MiniEmu):
             check(self.rd(sp + parent, 16) == struct.pack("<2Q", 1, 2), "inline Control")
             check(self.rq(self.owner + 16) == 1 and self.rq(self.manager + 16) == 0)
             self.rect_reads = []
-            ptr, flip = self.rq(sp + cursor), self.rd(sp + mirror, 1)[0]
+            ptr, flip = cursor(u, sp), self.rd(sp + mirror, 1)[0]
             check(flip == int(self.flip), "inline mirror")
             if self.cold_mode:
                 check(self.clones == [0, 0] and ptr == self.vec and self.rq(self.scene + 96) == 1)
@@ -845,6 +889,8 @@ class Player(MiniEmu):
         self.uc.reg_write(X0, int.from_bytes(struct.pack("<d", 0.016), "little"))
         self.uc.emu_start(self.process, self.RET_SENTINEL, count=3000000)
         check(self.uc.reg_read(IP) == self.RET_SENTINEL)
+        if self.gdext.mode == "lazy" and self.method_binds is not None:
+            check(self.pending_key is None, "unused Scene cache hit")
 
     def run(self, original, previous):
         self.previous = previous

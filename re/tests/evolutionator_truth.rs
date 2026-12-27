@@ -58,7 +58,7 @@ fn event(result: GraphwarShotResult, original: impl Fn(u32) -> u32) -> Value {
         GraphwarShotResult::Path { points, owner, .. } => {
             let bytes = points
                 .iter()
-                .flat_map(|&(x, y)| x.to_le_bytes().into_iter().chain(y.to_le_bytes()));
+                .flat_map(|p| p.x.to_le_bytes().into_iter().chain(p.y.to_le_bytes()));
             json!(["path", original(owner), points.len(), digest(bytes)])
         }
         GraphwarShotResult::Hit { target, index } => json!(["hit", original(target), index]),

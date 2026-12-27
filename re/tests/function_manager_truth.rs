@@ -154,7 +154,7 @@ fn linux_function_manager_and_history_trace() {
             "points" => {
                 let points: Option<Vec<(f64, f64)>> =
                     serde_json::from_value(args[2].clone()).unwrap();
-                fm.set_function_points(sid, points);
+                fm.set_function_points(sid, points.map(|v| v.into_iter().map(Into::into).collect()));
             }
             "active" => {
                 fm.set_function_active_tick(sid, serde_json::from_value(args[2].clone()).unwrap())
@@ -227,7 +227,7 @@ fn table_copies_and_fade_match_the_two_client_libraries() {
         match row["op"].as_str().unwrap() {
             "set" => fm.set_function(id, "raw", arg.as_str()),
             "points" => {
-                let points = arg.as_u64().map(|n| vec![(0.0, 0.0); n as usize]);
+                let points = arg.as_u64().map(|n| vec![(0.0, 0.0).into(); n as usize]);
                 fm.set_function_points(id, points);
             }
             "active" => fm.set_function_active_tick(id, arg.as_u64().map(|v| v as u32)),
@@ -325,7 +325,7 @@ fn active_ids_follow_live_bucket_order_for_both_native_windows() {
             let mut fm = manager.borrow_mut();
             for &(id, active, length) in &case.entries {
                 fm.set_function(id, "raw", Some("x"));
-                fm.set_function_points(id, length.map(|n| vec![(0.0, 0.0); n]));
+                fm.set_function_points(id, length.map(|n| vec![(0.0, 0.0).into(); n]));
                 fm.set_function_active_tick(id, active);
             }
             // RandomState differs across processes. Use the live map's own bucket order.

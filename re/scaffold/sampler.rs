@@ -3,13 +3,47 @@
 
 use crate::graphwar_mode_manager::FunctionMode;
 use crate::graphwar_shot_calculator::GraphwarShotCalculator;
-use crate::Token;
+use crate::{Token, STEP_DEFAULT};
 use crate::math_function::MathFunction;
 
 #[allow(non_upper_case_globals)]
 impl FunctionMode {
     pub const Normal: Self = Self::NormalFunction;
     pub const Ode: Self = Self::DiffEqFunction;
+}
+
+/// Parses `text`, optionally applies vertical offset correction in normal mode, and samples the trajectory.
+pub fn shot_points(
+    text: &str,
+    x0: f64,
+    y0: f64,
+    step: f64,
+    flip: bool,
+    mode: FunctionMode,
+    apply_correction: bool,
+) -> Vec<(f64, f64)> {
+    let mut function = MathFunction::new(text.to_owned());
+    if apply_correction && mode == FunctionMode::NormalFunction {
+        let c = GraphwarShotCalculator::calculate_function_offset(&function, &[x0, y0], flip);
+        function.add_offset(c);
+    }
+    GraphwarShotCalculator::calculate_function(&function, flip, mode, x0, y0, step)
+        .into_iter()
+        .map(Into::into)
+        .collect()
+}
+
+/// Samples a normal-mode trajectory using [`STEP_DEFAULT`] and automatic offset correction.
+pub fn shot_default(text: &str, x0: f64, y0: f64) -> Vec<(f64, f64)> {
+    shot_points(
+        text,
+        x0,
+        y0,
+        STEP_DEFAULT,
+        false,
+        FunctionMode::NormalFunction,
+        true,
+    )
 }
 
 pub fn calculate(
@@ -22,6 +56,9 @@ pub fn calculate(
 ) -> Vec<(f64, f64)> {
     let function = MathFunction::from_tokens(tokens.to_vec());
     GraphwarShotCalculator::calculate_function(&function, flip, mode, x0, y0, step)
+        .into_iter()
+        .map(Into::into)
+        .collect()
 }
 
 #[cfg(test)]
@@ -138,7 +175,7 @@ pub(crate) mod truth {
             assert_eq!(points.len(), row["size"], "length case {i}");
             let bytes: Vec<u8> = points
                 .iter()
-                .flat_map(|&(a, b)| a.to_le_bytes().into_iter().chain(b.to_le_bytes()))
+                .flat_map(|p| p.x.to_le_bytes().into_iter().chain(p.y.to_le_bytes()))
                 .collect();
             assert_eq!(digest(&bytes), row["points"], "points case {i}");
             if let Some(raw) = raw.as_deref() {

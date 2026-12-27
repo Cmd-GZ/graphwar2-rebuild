@@ -44,6 +44,9 @@
     #[test]
     fn shot_layout() {
         use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<Vector2D<f64>>(), 16);
+        assert_eq!(offset_of!(Vector2D<f64>, x), 0);
+        assert_eq!(offset_of!(Vector2D<f64>, y), 8);
         assert_eq!(size_of::<FunctionResult>(), 32);
         assert_eq!(offset_of!(FunctionResult, points), 0);
         assert_eq!(offset_of!(FunctionResult, owner), 24);

@@ -771,7 +771,7 @@ impl GraphwarGameStateManager {
                         )
                         .unwrap()
                         .borrow_mut()
-                        .add_new_effect(point, EffectType::Explosion, tick);
+                        .add_new_effect((point.x, point.y), EffectType::Explosion, tick);
                     }
                 }
                 ShotResult::Obstacle { x, y, index, .. } => {

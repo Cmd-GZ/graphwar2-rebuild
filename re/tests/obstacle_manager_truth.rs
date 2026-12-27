@@ -153,7 +153,7 @@ fn linux_grid_pending_buckets_and_event_stream() {
                     tick,
                     entries
                         .iter()
-                        .map(|e| e.map(f64::to_bits))
+                        .map(|(p, r)| [p.x.to_bits(), p.y.to_bits(), r.to_bits()])
                         .collect::<Vec<_>>(),
                 )
             })

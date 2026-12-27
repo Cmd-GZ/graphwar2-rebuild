@@ -62,9 +62,9 @@ pub unsafe extern "C" fn probe_path(
     let mode = if ode != 0 { FunctionMode::DiffEqFunction } else { FunctionMode::NormalFunction };
     let points = GraphwarShotCalculator::calculate_function(&function, flip != 0, mode, x, y, step);
     if points.len() > cap || output.is_null() { return -1; }
-    for (i, (x, y)) in points.iter().enumerate() {
-        *output.add(i * 2) = x.to_bits();
-        *output.add(i * 2 + 1) = y.to_bits();
+    for (i, point) in points.iter().enumerate() {
+        *output.add(i * 2) = point.x.to_bits();
+        *output.add(i * 2 + 1) = point.y.to_bits();
     }
     points.len() as i64
 }

@@ -1857,10 +1857,10 @@ impl GraphwarRootNode {
         self.mount_audio_control_if_present();
         let fid = id.max(0) as u32;
         let atick = active_tick.max(0) as u32;
-        let pts: Vec<(f64, f64)> = points
+        let pts = points
             .as_slice()
             .iter()
-            .map(|p| (f64::from(p.x), f64::from(p.y)))
+            .map(|p| vector2d::Vector2D::new(f64::from(p.x), f64::from(p.y)))
             .collect();
         self.with_diag_mut(|d| {
             d.manual_audio = true;

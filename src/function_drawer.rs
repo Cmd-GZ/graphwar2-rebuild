@@ -138,7 +138,7 @@ impl FunctionDrawer {
     pub(crate) fn update_function(
         &mut self,
         id: u32,
-        points: &[(f64, f64)],
+        points: &[vector2d::Vector2D<f64>],
         new_len: usize,
         color: u32,
     ) {
@@ -157,10 +157,10 @@ impl FunctionDrawer {
         let Some(window) = append_window(curve.written, new_len) else {
             return;
         };
-        for &(x, y) in &points[window] {
+        for point in &points[window] {
             curve
                 .line
-                .add_point_ex(Vector2::new(x as f32, y as f32))
+                .add_point_ex(Vector2::new(point.x as f32, point.y as f32))
                 .index(ADD_POINT_INDEX)
                 .done();
         }

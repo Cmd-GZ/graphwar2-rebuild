@@ -335,7 +335,7 @@ fn gsm_execute_results_matches_three_platform_binary_truth() {
             ShotResult::Path {
                 flip: false,
                 owner: 201,
-                points: (0..305).map(|i| (i as f64 * 0.01, 1.25)).collect(),
+                points: (0..305).map(|i| (i as f64 * 0.01, 1.25).into()).collect(),
             },
             ShotResult::Path {
                 flip: false,

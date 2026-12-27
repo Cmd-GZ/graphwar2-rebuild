@@ -169,18 +169,10 @@ def inline_layout(m, process, end):
         check(op.type == X86_OP_MEM and mem.base == X86_REG_RSP and not mem.index, text[i])
         return mem.disp
 
-    # The loop cursor also supplies all four coordinates in the warm path.
-    step = find("mov rax, qword ptr [rsp", "add rax, 0x10", "mov qword ptr [rsp",
-                "cmp rax, qword ptr [rsp", "je ")
-    coords = find("mov rcx, qword ptr [rsp", "mov eax, dword ptr [rcx]",
-                  "mov edi, dword ptr [rcx + 4]")
-    cursor = slot(coords, 1)
-    check(cursor == slot(step, 1) == slot(step + 2, 0))
-
     # The parent stored just before texture/sprite tests feeds get_size.
-    tag = find("cmp byte ptr [r", "je ", "cmp byte ptr [r", "je ", "mov edx, 0xa", "lea rdi, [rsp")
+    tag = find("cmp ", "je ", "cmp byte ptr [r", "je ", "mov edx, 0xa", "lea rdi, [rsp")
     base = code[tag].reg_name(code[tag].operands[0].mem.base)
-    check(text[tag] == f"cmp byte ptr [{base}], 0"
+    check(text[tag] in (f"cmp byte ptr [{base}], 0", f"cmp qword ptr [{base}], 0")
           and text[tag + 2] == f"cmp byte ptr [{base} + 0x18], 0")
     drawer = getattr(x86_const, "UC_X86_REG_" + base.upper())
     parent = slot(tag + 5, 1)
@@ -192,8 +184,60 @@ def inline_layout(m, process, end):
     owners = [i - 1 for i, op in enumerate(text) if op == "mov rbx, qword ptr [rax + 0x238]"]
     check(len(owners) == 2 and all(text[i].startswith("mov rax, qword ptr [rsp") for i in owners))
     warm, cold = owners
-    check(step < tag < flip < warm < coords < cold)
+    check(tag < flip < warm < cold)
     check(code[tag + 3].operands[0].imm == code[warm].address and slot(warm, 1) == slot(cold, 1))
+
+    # Follow Vec::iter from ptr + (len << 4) to the common clear on exhaustion.
+    length = find(f"mov rcx, qword ptr [{base} + 0x60]", "test rcx, rcx", "je ", "mov rax, rcx")
+    clear = find(f"mov qword ptr [{base} + 0x60], 0")
+    check(text[clear] == f"mov qword ptr [{base} + 0x60], 0" and cold < clear)
+    starts = [i for i in range(length + 4, tag)
+              if text[i].endswith(f", qword ptr [{base} + 0x58]") and text[i + 1] == "shl rax, 4"]
+    check(len(starts) == 1, ("rectangle iterator", starts))
+    ptr = starts[0]
+    reg = code[ptr].reg_name(code[ptr].operands[0].reg)
+    check(text[ptr] == f"mov {reg}, qword ptr [{base} + 0x58]")
+    check(code[length + 2].operands[0].imm == code[clear].address)
+
+    # LLVM either spills the cursor across calls or keeps it in a callee-saved register.
+    spilled = text[ptr + 2].startswith("mov qword ptr [rsp")
+    if spilled:
+        offset = slot(ptr + 2, 0)
+        check(text[ptr + 2].endswith(f"], {reg}"))
+        step = find("mov rax, qword ptr [rsp", "add rax, 0x10", "mov qword ptr [rsp",
+                    "cmp rax, qword ptr [rsp", "je ")
+        check(text[step + 1] == "add rax, 0x10")
+        check(text[step + 2].endswith("], rax") and offset == slot(step, 1) == slot(step + 2, 0))
+        compare = step + 3
+
+        def cursor(u, sp):
+            return m.rq(sp + offset)
+    else:
+        step = find(f"add {reg}, 0x10", f"cmp {reg}, qword ptr [rsp", "je ")
+        check(text[step] == f"add {reg}, 0x10" and reg in ("rbx", "rbp", "r12", "r13", "r14", "r15"))
+        compare = step + 1
+        register = getattr(x86_const, "UC_X86_REG_" + reg.upper())
+
+        def cursor(u, sp):
+            return u.reg_read(register)
+
+    add = ptr + 2 + int(spilled)
+    check(text[add] == f"add rax, {reg}" and text[add + 1].endswith("], rax"))
+    check(text[add + 1].startswith("mov qword ptr [rsp") and slot(add + 1, 0) == slot(compare, 1))
+    check(add + 1 < step < compare + 2 < tag)
+    check(code[compare + 1].operands[0].imm == code[clear].address)
+    check(f"jmp {code[compare + 2].address:#x}" in text[add + 2:step])
+    check(f"jmp {code[step].address:#x}" in text[cold:clear])
+
+    # Both layouts must read all four coordinates from this same cursor, in order.
+    fields = [(i, op.mem.disp) for i in range(warm, cold) if code[i].mnemonic == "mov"
+              for op in code[i].operands[1:] if op.type == X86_OP_MEM and op.size == 4
+              and not op.mem.index and code[i].reg_name(op.mem.base) == reg]
+    check([off for _, off in fields] == [0, 4, 8, 12], ("rectangle fields", fields))
+    check(fields[1][0] == fields[0][0] + 1, "rectangle x/y loads")
+    if spilled:
+        reload = fields[0][0] - 1
+        check(text[reload].startswith(f"mov {reg}, qword ptr [rsp") and slot(reload, 1) == offset)
     return code[tag].address, code[step].address, drawer, parent, slot(warm, 1), cursor, slot(flip, 0)
 
 
@@ -209,7 +253,7 @@ def inline_update(t, process, end):
         flip = m.rd(sp + mirror, 1)[0]
         check(flip in (0, 1))
         t.check_rect(u.reg_read(drawer), m.rq(sp + parent), m.rq(sp + parent + 8),
-                     m.rq(sp + backend) + 0x1f8, m.rq(sp + cursor), flip)
+                     m.rq(sp + backend) + 0x1f8, cursor(u, sp), flip)
         u.reg_write(IP, step)
 
     print(f"inline update {entry:#x} -> {step:#x}")

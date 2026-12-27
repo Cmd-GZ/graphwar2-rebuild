@@ -64,9 +64,9 @@ pub(crate) mod server_probe {
         ACTIVE.with_borrow(|slot| slot.as_ref()?.name_word)
     }
 
-    pub(crate) fn sampled(points: &mut Vec<(f64, f64)>) {
+    pub(crate) fn sampled(points: &mut Vec<vector2d::Vector2D<f64>>) {
         if let Some(input) = ACTIVE.with_borrow_mut(|slot| slot.as_mut()?.samples.take()) {
-            *points = input;
+            *points = input.into_iter().map(Into::into).collect();
         }
     }
 
@@ -118,7 +118,7 @@ pub(crate) mod server_probe {
             assert_eq!(name_word(), Some(29));
             let mut points = Vec::new();
             sampled(&mut points);
-            assert_eq!(points, [(1.0, -1.0)]);
+            assert_eq!(points, [vector2d::Vector2D::new(1.0, -1.0)]);
             points.clear();
             sampled(&mut points);
             assert!(points.is_empty());

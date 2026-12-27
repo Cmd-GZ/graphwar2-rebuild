@@ -750,13 +750,13 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
     soldiers.add_soldier(10, 1);
     colors.set_color(1, GraphwarColor::new(0, 200, 100));
 
-    let pts_a: Vec<(f64, f64)> = (0..100).map(|i| (i as f64 * 0.1, (i as f64).sin())).collect();
-    let pts_b: Vec<(f64, f64)> = (0..10).map(|i| (-i as f64 * 0.1, 0.5)).collect();
+    let pts_a = (0..100).map(|i| (i as f64 * 0.1, (i as f64).sin()).into()).collect();
+    let pts_b = (0..10).map(|i| (-i as f64 * 0.1, 0.5).into()).collect();
     func_mgr.set_function(10, "sin(x)", Some("sin(x)"));
-    func_mgr.set_function_points(10, Some(pts_a.clone()));
+    func_mgr.set_function_points(10, Some(pts_a));
     func_mgr.set_function_active_tick(10, Some(100));
     func_mgr.set_function(20, "0.5", Some("0.5"));
-    func_mgr.set_function_points(20, Some(pts_b.clone()));
+    func_mgr.set_function_points(20, Some(pts_b));
     func_mgr.set_function_active_tick(20, Some(100));
 
     // tick = 101 => elapsed = 1.0 => revealed = 30（pts_a 揭 30 点，pts_b 封顶 10 点）
@@ -905,7 +905,7 @@ fn line_reconciliation_frees_the_right_handles_in_bucket_order() {
         }
         for id in run.active {
             manager.set_function(id, "raw", Some("x"));
-            manager.set_function_points(id, Some(vec![(0., 0.); 214]));
+            manager.set_function_points(id, Some(vec![(0., 0.).into(); 214]));
             manager.set_function_active_tick(id, Some(100));
         }
         assert_eq!(run.frames.len(), 3);

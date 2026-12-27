@@ -799,11 +799,7 @@ impl SetupControlCore {
             crate::events::Event::ChatMessage,
             "chat_message_event expects Event::ChatMessage (tag 71)"
         );
-        self.chat_messages.push(ChatMessageEntry {
-            sender_connection_id,
-            cached_sender_name: None,
-            text: message,
-        });
+        self.chat_messages.push((sender_connection_id, (None, message)));
         self.chat_dirty = true;
         if self.chat_icon_state == ChatIconState::ClosedNoUnread {
             let unread_icon = ChatIconState::ClosedUnread.icon_path();
@@ -1019,8 +1015,8 @@ impl SetupControlCore {
                         client.get_module::<GraphwarColorManager>(),
                     ));
                     let colors = modules.as_ref().map(|(_, _, colors)| colors.borrow());
-                    for entry in self.chat_messages.iter_mut().rev() {
-                        let connection = entry.sender_connection_id;
+                    for (sender, (cached_name, text)) in self.chat_messages.iter_mut().rev() {
+                        let connection = *sender;
                         let min_pid = if let Some((players, _, _)) = &modules {
                             let ids = players.borrow().get_players_from_connection(connection);
                             ids.into_iter().min()
@@ -1034,8 +1030,8 @@ impl SetupControlCore {
                         let sender_rgb = match min_pid {
                             None => Some(CHAT_FALLBACK_SENDER_RGB),
                             Some(pid) => {
-                                if entry.cached_sender_name.is_none() {
-                                    entry.cached_sender_name = match &modules {
+                                if cached_name.is_none() {
+                                    *cached_name = match &modules {
                                         Some((_, names, _)) => names.borrow().get_name(pid),
                                         None => host.player_name(pid),
                                     };
@@ -1047,7 +1043,7 @@ impl SetupControlCore {
                             }
                         };
 
-                        if let (Some(rgb), Some(name)) = (sender_rgb, entry.cached_sender_name.as_deref()) {
+                        if let (Some(rgb), Some(name)) = (sender_rgb, cached_name.as_deref()) {
                             let sender_rgba = [
                                 rgb[0] as f32 / 255.0,
                                 rgb[1] as f32 / 255.0,
@@ -1061,7 +1057,7 @@ impl SetupControlCore {
                             host.chat_box_append_text(&format!("{name}: "));
                             host.chat_box_pop();
                             host.chat_box_push_color(CHAT_BODY_COLOR);
-                            host.chat_box_append_text(&entry.text);
+                            host.chat_box_append_text(text);
                             host.chat_box_append_text("\n");
                             host.chat_box_pop();
                             host.chat_box_pop();
