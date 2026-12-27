@@ -9,12 +9,26 @@ use crate::events::Event;
 use crate::graphwar_computer_player_manager::{GraphwarComputerPlayerManager, NewBot};
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_queue::GraphwarEventQueue;
+use crate::graphwar_game_state_manager::{GraphwarGameStateManager, SkipVote};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_remote_event_handler::ServerRemoteLog;
 use crate::graphwar_remote_event_handler::{ClientRemoteLog, GraphwarRemoteEventHandler};
 
 type Queue = Rc<RefCell<GraphwarEventQueue>>;
 type Registry = Weak<RefCell<GraphwarModuleContainer>>;
+
+impl GraphwarGameStateManager {
+    /// Record the vote without starting a new round in the offline driver.
+    pub(crate) fn register_skip_vote(&mut self, entity_id: u32, message: &str) -> SkipVote {
+        if message != "-skip" || !self.is_server {
+            SkipVote::Ignored
+        } else if self.vote_to_skip(entity_id) {
+            SkipVote::AllVoted
+        } else {
+            SkipVote::Recorded
+        }
+    }
+}
 
 impl GraphwarComputerPlayerManager {
     /// Keep the real registration and queue writes with a chosen name word.
@@ -387,12 +401,12 @@ impl ModuleContainerClientRemoteHost {
         &mut self,
         entity_id: u32,
         message: &str,
-    ) -> crate::graphwar_game_state_manager::SkipVote {
+    ) -> SkipVote {
         let vote = self
             .game_state_manager()
             .borrow_mut()
             .register_skip_vote(entity_id, message);
-        if vote == crate::graphwar_game_state_manager::SkipVote::AllVoted && self.live_lifecycle {
+        if vote == SkipVote::AllVoted && self.live_lifecycle {
             let manager = self.game_state_manager();
             let mut manager = manager.borrow_mut();
             self.setup_and_start_results.push(manager.can_start());

@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
+use vector2d::Vector2D;
 
 #[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::level_catalog::{
@@ -73,9 +74,8 @@ impl GraphwarLevelGenerator {
                     }
                 }
                 if accept() {
-                    let mut queue = self.event_queue.borrow_mut();
-                    queue.send_buffer();
-                    queue.set_buffering(false);
+                    self.event_queue.borrow_mut().send_buffer();
+                    self.event_queue.borrow_mut().set_buffering(false);
                     return;
                 }
             }
@@ -192,7 +192,7 @@ impl GraphwarLevelGenerator {
                     &self.container,
                 ).unwrap();
                 let obstacles = obstacles.borrow();
-                if placement_blocked(|xy| obstacles.is_obstacle(&xy.into()), x, y) {
+                if placement_blocked(|xy| obstacles.is_obstacle(xy), x, y) {
                     continue;
                 }
             }
@@ -225,10 +225,11 @@ pub const PLACE_ENTITY_ANGLE_LIMIT: i32 = 32;
 /// Returns `true` if `(x, y)` lies closer than `other.radius + 0.5 + 2.0` to any existing entity.
 fn position_too_close(positions: &RefCell<GraphwarPlanePosManager>, x: f64, y: f64) -> bool {
     for other in positions.borrow().get_all_positions() {
-        let Some(p) = positions.borrow().get_position(other) else { continue };
-        let d = entity_distance(p.pos_x - x, p.pos_y - y);
-        if d < p.radius + PLACE_ENTITY_GAP_HALF + PLACE_ENTITY_GAP_BIG {
-            return true;
+        if let Some(p) = positions.borrow().get_position(other) {
+            let d = Vector2D::new(p.pos_x - x, p.pos_y - y).length();
+            if d < p.radius + PLACE_ENTITY_GAP_HALF + PLACE_ENTITY_GAP_BIG {
+                return true;
+            }
         }
     }
     false
@@ -236,38 +237,27 @@ fn position_too_close(positions: &RefCell<GraphwarPlanePosManager>, x: f64, y: f
 
 /// Probes 16 radial directions around `(x, y)` at distances `0.25`, `0.5`, and `1.0`.
 /// Returns `true` if any probe hits an obstacle (the center point itself is not probed).
-fn placement_blocked(mut occupied: impl FnMut([f64; 2]) -> bool, x: f64, y: f64) -> bool {
+fn placement_blocked(
+    mut occupied: impl FnMut(&Vector2D<f64>) -> bool,
+    x: f64,
+    y: f64,
+) -> bool {
+    let center = Vector2D::new(x, y);
     let mut i: i32 = 0;
     while i != PLACE_ENTITY_ANGLE_LIMIT {
         let ang = (i as f64) * std::f64::consts::PI * PLACE_ENTITY_ANGLE_STEP;
         let (sin, cos) = ang.sin_cos();
-        for k in [0.25_f64, 0.5, 1.0] {
-            let (ox, oy) = probe_offset(cos, sin, k);
-            if occupied([x + ox, y + oy]) {
-                return true;
-            }
+        let direction = Vector2D::new(cos, sin);
+        let half = direction * 0.5;
+        let middle = center + half;
+        let near = center + half * 0.5;
+        let far = center + direction;
+        if occupied(&near) || occupied(&middle) || occupied(&far) {
+            return true;
         }
         i += 2;
     }
     false
-}
-
-/// Computes Euclidean distance as `sqrt(dx * dx + dy * dy)` matching direct squared-sum evaluation.
-pub fn entity_distance(dx: f64, dy: f64) -> f64 {
-    (dx * dx + dy * dy).sqrt()
-}
-
-/// Computes the radial probe offset `k * (cos, sin)` for `k` in `{1.0, 0.5, 0.25}` via successive halving.
-pub fn probe_offset(cos: f64, sin: f64, k: f64) -> (f64, f64) {
-    match k {
-        1.0 => (cos, sin),
-        0.5 => (0.5 * cos, 0.5 * sin),
-        0.25 => {
-            let (hx, hy) = (0.5 * cos, 0.5 * sin);
-            (0.5 * hx, 0.5 * hy)
-        }
-        _ => unreachable!("place_entity only uses probe radii 1.0, 0.5, and 0.25"),
-    }
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

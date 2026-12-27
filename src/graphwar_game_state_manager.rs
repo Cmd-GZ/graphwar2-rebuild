@@ -384,13 +384,16 @@ impl GraphwarGameStateManager {
                     .unwrap();
                     let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&gsm.container)
                         .unwrap();
-                    let any_alive = targets
-                        .borrow()
-                        .get_all_targets()
-                        .any(|&id| life.borrow().get_alive(id) == Some(true));
+                    let mut any_alive = false;
+                    for id in targets.borrow().get_all_targets() {
+                        if life.borrow().get_alive(*id) == Some(true) {
+                            any_alive = true;
+                            break;
+                        }
+                    }
                     if any_alive {
-                        for &id in targets.borrow().get_all_targets() {
-                            life.borrow_mut().set_alive(id, true, None);
+                        for id in targets.borrow().get_all_targets() {
+                            life.borrow_mut().set_alive(*id, true, None);
                         }
                     }
                 }
@@ -576,17 +579,6 @@ pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
     TimeMode::TimerInf,
     TimeMode::Timer30s,
 ];
-
-/// Result of evaluating a chat message for `-skip` voting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SkipVote {
-    /// Message is not `-skip` or was received on a non-server instance.
-    Ignored,
-    /// Vote was recorded, but not all connected players have voted or start conditions are unmet.
-    Recorded,
-    /// Every connected player has voted `-skip` in a non-campaign match during `WaitingForFunctions`.
-    AllVoted,
-}
 
 impl GraphwarGameStateManager {
     pub fn game_state(&self) -> GraphwarGameState {
@@ -1085,21 +1077,16 @@ impl GraphwarGameStateManager {
         }
     }
 
-    pub(crate) fn register_skip_vote(&mut self, entity_id: u32, message: &str) -> SkipVote {
-        if message != "-skip" || !self.is_server {
-            return SkipVote::Ignored;
-        }
-        if !self.skip_votes.contains(&entity_id) {
+    /// Register a vote and check whether everyone is ready to restart.
+    pub(crate) fn vote_to_skip(&mut self, entity_id: u32) -> bool {
+        if !self.skip_votes.iter().any(|&voter| voter == entity_id) {
             self.skip_votes.push(entity_id);
         }
-        if self.players.iter().all(|p| self.skip_votes.contains(p))
+        self.players
+            .iter()
+            .all(|player| self.skip_votes.iter().any(|voter| voter == player))
             && self.state == GameState::WaitingForFunctions
             && !self.game_name.starts_with("Level")
-        {
-            SkipVote::AllVoted
-        } else {
-            SkipVote::Recorded
-        }
     }
 }
 
@@ -1416,7 +1403,7 @@ impl GraphwarGameStateManager {
         let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event else {
             panic!()
         };
-        if self.register_skip_vote(*entity_id, message) == SkipVote::AllVoted {
+        if message == "-skip" && self.is_server && self.vote_to_skip(*entity_id) {
             self.setup_and_start_game();
         }
     }

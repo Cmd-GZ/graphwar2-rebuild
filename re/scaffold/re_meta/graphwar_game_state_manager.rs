@@ -85,3 +85,14 @@ pub const SUBSCRIBED_EVENTS: [Subscription; 7] = [
         landed: true,
     },
 ];
+
+/// Result of evaluating a chat message for `-skip` voting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipVote {
+    /// Message is not `-skip` or was received on a non-server instance.
+    Ignored,
+    /// Vote was recorded, but not all connected players have voted or start conditions are unmet.
+    Recorded,
+    /// Every connected player has voted `-skip` in a non-campaign match during `WaitingForFunctions`.
+    AllVoted,
+}

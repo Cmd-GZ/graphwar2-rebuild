@@ -93,22 +93,29 @@
     // 3. 距离 / 探针缩放（`0x887090` / `0x465e4c..0x465e78`）
     // ------------------------------------------------------------------
     #[test]
-    fn entity_distance_is_the_naive_square_root() {
-        // 3-4-5
-        assert_eq!(entity_distance(3.0, 4.0), 5.0);
-        assert_eq!(entity_distance(-3.0, 4.0), 5.0);
-        // 大值上**不**做 hypot 的溢出保护：1e200 平方溢出成 inf ⇒ sqrt(inf) = inf。
-        // libm `hypot(1e200,1e200)` 会给 ≈1.414e200，两者不同 ⇒ 这条同时是"不是 hypot"的负对照。
-        assert!(entity_distance(1e200, 1e200).is_infinite(), "朴素 sqrt 在 1e200 处必须溢出成 inf");
-        assert!(1e200f64.hypot(1e200).is_finite(), "对照：hypot 不溢出");
+    fn clearance_uses_vector_length_and_a_strict_threshold() {
+        let positions = pos_mgr();
+        for dx in [3.0, -3.0] {
+            positions.borrow().set_position(1, [dx, 4.0, 2.5].into());
+            assert!(!position_too_close(&positions, 0.0, 0.0));
+            assert!(position_too_close(&positions, 0.0, 0.01));
+        }
+        // Squaring overflows before the root. A scaled hypot would reject this point.
+        positions.borrow().set_position(1, [1e200, 1e200, 1.5e200].into());
+        assert!(1e200_f64.hypot(1e200) < 1.5e200);
+        assert!(!position_too_close(&positions, 0.0, 0.0));
     }
 
     #[test]
     fn probe_scales_are_one_half_and_quarter() {
-        assert_eq!(probe_offset(1.0, 0.0, 1.0), (1.0, 0.0));
-        assert_eq!(probe_offset(1.0, 0.0, 0.5), (0.5, 0.0));
-        assert_eq!(probe_offset(1.0, 0.0, 0.25), (0.25, 0.0));
-        assert_eq!(probe_offset(0.0, 1.0, 0.25), (0.0, 0.25));
+        let mut points = Vec::new();
+        assert!(!placement_blocked(|p| {
+            points.push((p.x, p.y));
+            false
+        }, 0.0, 0.0));
+        assert_eq!(points.len(), 48);
+        assert_eq!(&points[..3], &[(0.25, 0.0), (0.5, 0.0), (1.0, 0.0)]);
+        assert_eq!((points[12].1, points[13].1, points[14].1), (0.25, 0.5, 1.0));
     }
 
     // ------------------------------------------------------------------
@@ -272,8 +279,8 @@
                 let mut actual = Vec::new();
                 if !position_too_close(&pos, x, y) {
                     placement_blocked(|xy| {
-                        actual.push(xy.map(f64::to_bits));
-                        probe.manager.borrow().is_obstacle(&xy.into())
+                        actual.push([xy.x.to_bits(), xy.y.to_bits()]);
+                        probe.manager.borrow().is_obstacle(xy)
                     }, x, y);
                 }
                 assert_eq!(&actual, probes, "probe coordinates in {name}");
