@@ -215,10 +215,10 @@ class Client(Guest, BuiltPeer):
             check(self.u32(event + 12) == 95)
             row = self.row()
             tag = self.rq(row + 8)
-            check(tag in (1, U64), (self.at, tag))
+            check(tag in (1, self.send.idle), (self.at, tag))
             if tag == 1:
                 check(self.rq(row + 16) == self.jobs[0].channel)
-            self.turns.append((self.at, tag == U64))
+            self.turns.append((self.at, tag == self.send.idle))
 
     def launch(self, u):
         p = self.launcher.job(self, u)
@@ -252,7 +252,14 @@ class Client(Guest, BuiltPeer):
                     break
             else:
                 raise AssertionError("unverified player argument")
-        check(struct.unpack("<4I", self.rd(u.reg_read(R9), 16)) == (1, 50, 5, 5))
+        if any(name.endswith("::computer_function_thread::<gw2_rebuild::graphwar_function_evolutionator::Words>")
+               for _, name in self.symbols):
+            check(struct.unpack("<4I", self.rd(u.reg_read(R9), 16)) == (1, 50, 5, 5))
+        else:
+            sp = u.reg_read(SP)
+            check((u.reg_read(R8), u.reg_read(R9), self.u32(sp + 8)) == (1, 10, 5),
+                  "generation, elite count and per-slot count")
+            check(self.rq(self.rq(sp + 16) + 16) == 0, "unexpected previous population")
         self.searches.append(self.at)
 
     def score(self, u, *_):
@@ -266,7 +273,7 @@ class Client(Guest, BuiltPeer):
 
     def receive(self, u, *_):
         check(u.reg_read(AX) == self.reply, "bot try_recv result buffer")
-        if self.rq(self.reply) != U64:
+        if self.rq(self.reply) != self.send.vec_niche:
             check(self.rd(self.reply, 24) == self.vector, "received a different Vec")
             self.received.append(self.at)
 
@@ -292,7 +299,7 @@ class Client(Guest, BuiltPeer):
                 and self.u32(row + 48) == 95
             )
         else:
-            check(self.rq(row + 8) == U64 or self.rq(row + 16) != p)
+            check(self.rq(row + 8) == self.send.idle or self.rq(row + 16) != p)
 
     def work(self, *, resume=False, success=True):
         """Stop at the sender's first instruction. Verify the actual Result on return."""

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probe the original replay, host clock, RNG calls and EffectDrawer on one redacted projection."""
+"""Probe one replay projection and cover spark-only RNG calls in a separate constructor."""
 
 import argparse
 import ctypes
@@ -10,13 +10,14 @@ import struct
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from capstone.x86_const import X86_OP_MEM, X86_REG_RIP, X86_REG_XMM0, X86_REG_XMM15
 from effect_draw_oracle import Draw
 from game_client_oracle import DI, SI, SP
 from linux_oracle import REF_DIR
 from linux_oracle import _require as check
 from player_machine import Machine
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
 from unicorn.x86_const import (
     UC_X86_REG_R12 as R12,
 )
@@ -90,9 +91,9 @@ def q(*args):
     return struct.pack(f"<{len(args)}Q", *args)
 
 
-def particle_state(m, x):
+def particle_state(m, x, *, spark=False):
     p, n = struct.unpack("<QQ", m.rd(x + 8, 16))
-    check(n in (64, 80), ("particle count", n))
+    check(n == 96 if spark else n in (64, 80), ("particle count", n))
     # Length, center, source tick, expiry pair and non-padding particle bytes.
     return m.rd(x + 16, 36) + b"".join(m.rd(p + i * 48, 41) for i in range(n))
 
@@ -130,45 +131,83 @@ class Mirror(Machine):
             "<rand::distributions::Standard as rand::distributions::distribution::"
             "Distribution<f64>>::sample::<rand::rngs::thread::ThreadRng>"
         )
+        integer = sample.replace("<f64>", "<u64>")
         wrapper = "<&mut rand::random<f64> as core::ops::function::FnMut<()>>::call_mut"
-        targets = {pc: name for pc, name in self.symbols if name in (sample, wrapper)}
+        block = "rand_core::os::OsRng>> as rand_core::RngCore>::next_u64"
+        targets = {
+            pc: name
+            for pc, name in self.symbols
+            if name in (sample, integer, wrapper) or name.endswith(block)
+        }
         calls = {
             ret: pc for ret, pc in self.call_targets(self.make, direct=True) if pc in targets
         }
         self.samples = set(calls)
+        check(len(self.samples) == 5, ("sample sites", self.samples))
+        [self.rng_entry] = set(calls.values())
+        name = targets[self.rng_entry]
+        check(self.rng_entry == self.one(name))
         rng = self.one("rand::rngs::thread::thread_rng")
-        hooks = [(rng, self.thread)]
         self.wrapper_return = None
-        self.rng_kind = "next_u64"
-        if self.samples:
-            check(len(self.samples) == 5, ("sample sites", self.samples))
-            [self.rng_entry] = set(calls.values())
-            name = targets[self.rng_entry]
-            check(self.rng_entry == self.one(name))
-            self.rng_kind = "Standard::sample"
-            if name == wrapper:
-                self.rng_kind = "rand::random<f64>::call_mut"
-                [self.wrapper_return] = [
-                    ret for ret, pc in self.call_targets(self.rng_entry) if pc == rng
-                ]
-            self.uc.hook_add(UC_HOOK_CODE, self.sample, begin=self.rng_entry, end=self.rng_entry)
-            for ret in self.samples:
-                self.uc.hook_add(UC_HOOK_CODE, self.returned, begin=ret, end=ret)
-        else:
-            self.rng_entry = self.pick("rand_core::os::OsRng>> as rand_core::RngCore>::next_u64")
-            hooks.append((self.rng_entry, self.word))
-        for pc, fn in hooks:
-            check(pc not in self.hooks)
-            self.hooks[pc] = fn
-            self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=pc, end=pc)
+        self.conversions = {}
+        self.pending = None
+        self.loads = 0
+        self.rng_kind = "Standard::sample<f64>"
+        if name == wrapper:
+            self.rng_kind = "rand::random<f64>::call_mut"
+            [self.wrapper_return] = [
+                ret for ret, pc in self.call_targets(self.rng_entry) if pc == rng
+            ]
+        elif name == integer or name.endswith(block):
+            self.receiver = self.rng if name == integer else self.rng + 16
+            self.rng_kind = "Standard::sample<u64>" if name == integer else "next_u64"
+            self.watch_conversions()
+        self.uc.hook_add(UC_HOOK_MEM_READ, self.load, begin=self.rng + 16, end=self.rng + 0x10F)
+        self.uc.hook_add(UC_HOOK_CODE, self.sample, begin=self.rng_entry, end=self.rng_entry)
+        for ret in self.samples:
+            self.uc.hook_add(UC_HOOK_CODE, self.returned, begin=ret, end=ret)
+        check(rng not in self.hooks)
+        self.hooks[rng] = self.thread
+        self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=rng, end=rng)
+
+    def instructions(self, start):
+        end = min(pc for pc, _ in self.symbols if pc > start)
+        return disasm_x64(self.rd(start, end - start), start)
 
     def call_targets(self, start, direct=False):
-        end = min(pc for pc, _ in self.symbols if pc > start)
-        for ins in disasm_x64(self.rd(start, end - start), start):
+        for ins in self.instructions(start):
             if ins.mnemonic != "call" or (direct and ins.size != 5):
                 continue
             if dest := resolve_x64_call(ins, self.relative_slots):
                 yield ins.address + ins.size, dest[0]
+
+    def watch_conversions(self):
+        # The u64 ABI leaves the shift and scale in the constructor. Pair
+        # each call with its own 2^-53 multiply, even across a sincos call.
+        ret = None
+        for ins in self.instructions(self.make):
+            after = ins.address + ins.size
+            if after in self.samples:
+                check(ret is None, ("missing f64 conversion", ret))
+                ret = after
+            if ret is None or ins.mnemonic != "mulsd":
+                continue
+            dst, src = ins.operands
+            if src.type != X86_OP_MEM or src.mem.base != X86_REG_RIP:
+                continue
+            if self.rd(after + src.mem.disp, 8) != struct.pack("<d", 2**-53):
+                continue
+            check(X86_REG_XMM0 <= dst.reg <= X86_REG_XMM15)
+            self.conversions[after] = (ret, X0 + dst.reg - X86_REG_XMM0)
+            self.uc.hook_add(UC_HOOK_CODE, self.converted, begin=after, end=after)
+            ret = None
+        check({pc for pc, _ in self.conversions.values()} == self.samples, "missing f64 conversion")
+
+    def load(self, u, access, address, size, *_):
+        check((address, size) == (self.rng + 16, 8), ("RNG read", address, size))
+        check(self.rq(self.rng) == self.rq(self.rng + 0x110) == 2)
+        check(self.loads == self.words and len(self.calls) == self.acq == self.words + 1)
+        self.loads += 1
 
     def sample(self, u, *_):
         # Seed one complete word in the guest's block. Let the guest advance
@@ -179,7 +218,10 @@ class Mirror(Machine):
             # Here the caller acquires and releases ThreadRng inside call_mut.
             check(self.rq(self.rng) == 1 and self.acq == self.words)
         else:
-            check(self.rq(u.reg_read(SI)) == self.rng)
+            if self.conversions:
+                check(u.reg_read(DI) == self.receiver, "u64 receiver")
+            else:
+                check(self.rq(u.reg_read(SI)) == self.rng)
             check(self.rq(self.rng) == 2 and self.acq == self.words + 1)
         self.calls.append(ret - 5)
         self.wr(self.rng + 16, q(self.stream[self.words]))
@@ -187,10 +229,24 @@ class Mirror(Machine):
 
     def returned(self, u, pc, *_):
         check(self.calls[-1] == pc - 5 and self.rq(self.rng + 0x110) == 2)
+        check(self.loads == self.words + 1 and self.pending is None)
+        if self.conversions:
+            check(u.reg_read(AX) == self.stream[self.words], self.rng_kind)
+            self.pending = pc
+            return
         if self.wrapper_return is not None:
             check(self.rq(self.rng) == 1 and self.acq == self.words + 1)
+        self.check_float(u, X0)
+
+    def converted(self, u, pc, *_):
+        ret, reg = self.conversions[pc]
+        check(self.pending == ret and self.rq(self.rng) == 1, ("inline conversion", pc))
+        self.pending = None
+        self.check_float(u, reg)
+
+    def check_float(self, u, reg):
         expected = (self.stream[self.words] >> 11) * 2**-53
-        check(q(u.reg_read(X0) & MASK) == struct.pack("<d", expected), "Standard::sample")
+        check(q(u.reg_read(reg) & MASK) == struct.pack("<d", expected), "Standard::sample<f64>")
         self.words += 1
 
     def host(self, u, name):
@@ -205,18 +261,11 @@ class Mirror(Machine):
 
     def thread(self, u):
         if self.wrapper_return is not None:
-            check(self.rq(u.reg_read(SP)) == self.wrapper_return and self.acq == self.words)
-        check(self.rq(self.rng) == 1)
+            check(self.rq(u.reg_read(SP)) == self.wrapper_return)
+        check(self.rq(self.rng) == 1 and self.acq == self.words)
         self.wr(self.rng, q(2))
         self.acq += 1
         return self.rng
-
-    def word(self, u):
-        check(self.rq(self.rng) == 2 and u.reg_read(DI) == self.rng + 16)
-        self.calls.append(self.rq(u.reg_read(SP)) - 5)
-        ret = self.stream[self.words]
-        self.words += 1
-        return ret
 
     def sync(self, m, u, x, age, now):
         if self.last_grid != len(m.paints):
@@ -417,7 +466,75 @@ def frame_times(period=0, lag=0, end=TARGET):
     )
 
 
-def trial(mode="normal", period=0, lag=0, player=None):
+def spark_case(player, replay_sites, factory=Mirror):
+    # The projection never creates sparks. Exercise the two extra jitter
+    # sites in fresh guests, keeping every replay counter and word intact.
+    m, v = Draw(), factory(player)
+    sites, acq = [], []
+    v.stream = []
+
+    def word(u):
+        check(m.rq(m.rng) == 9 and u.reg_read(DI) == m.rng + 16)
+        sites.append(m.rq(u.reg_read(SP)) - 5)
+        v.stream.append(m.next_word(u))
+        return v.stream[-1]
+
+    m.trace(0x750180, lambda u, pc: acq.append(m.rq(u.reg_read(SP)) - 2))
+    m.hook_funcs[0x47F700] = word
+    a, b = m.alloc(56), v.alloc(56)
+    for guest in (m, v):
+        for reg, x in ((X0, -2.5), (X1, 4.0)):
+            guest.uc.reg_write(reg, struct.unpack("<Q", struct.pack("<d", x))[0])
+    m.invoke_sparse(0x4EA690, a, 2, SHOT)
+    check(sites == PC[2] and acq == [p - 13 for p in sites] and m.rq(m.rng) == 8)
+    v.invoke(v.make, b, 2, SHOT, 1)
+    check(v.rq(v.rng) == 1 and v.acq == v.words == v.loads == m.draws == 384)
+    check(particle_state(m, a, spark=True) == particle_state(v, b, spark=True), "spark")
+    a0, a1, jx, jy = dict.fromkeys(v.calls)
+    check([a0, a1] == replay_sites[:2] and v.calls == [a0, a1, jx, jy] * 96)
+    check(set(replay_sites + [jx, jy]) == {ret - 5 for ret in v.samples}, "sample coverage")
+    print("separate spark constructor", 96, "particles", v.words, "words, jitter", hex(jx), hex(jy))
+
+
+def perturb_spark(player, sites, mirror):
+    class WrongCursor(Mirror):
+        def sample(self, u, *_):
+            super().sample(u)
+            self.wr(self.rng + 0x110, q(2))
+
+    class LowBit(Mirror):
+        def returned(self, u, pc, *_):
+            # This change disappears when the guest converts the word to f64.
+            u.reg_write(AX, u.reg_read(AX) ^ 1)
+            super().returned(u, pc)
+
+    class LastJitter(Mirror):
+        def check_float(self, u, reg):
+            if self.words == 383:
+                u.reg_write(reg, u.reg_read(reg) ^ 1)
+            super().check_float(u, reg)
+
+    class LastParticle(Mirror):
+        def invoke(self, pc, out, *args, **kwargs):
+            result = super().invoke(pc, out, *args, **kwargs)
+            p = self.rq(out + 8) + 95 * 48 + 40
+            self.wr(p, bytes([self.rd(p, 1)[0] ^ 1]))
+            return result
+
+    cases = [(WrongCursor, "RNG read"), (LastJitter, "Standard::sample<f64>"), (LastParticle, "spark")]
+    if mirror.conversions:
+        cases.append((LowBit, mirror.rng_kind))
+    for kind, expected in cases:
+        try:
+            spark_case(player, sites, kind)
+        except AssertionError as exc:
+            check(expected in str(exc), (expected, str(exc)))
+            print("rejected", kind.__name__)
+        else:
+            raise AssertionError(("false pass", kind.__name__))
+
+
+def trial(mode="normal", period=0, lag=0, player=None, negative=False):
     m = Sim(mode, Mirror(player) if player else None)
     prev = FIRST
     times = frame_times(period, lag, TARGET)
@@ -487,7 +604,10 @@ def trial(mode="normal", period=0, lag=0, player=None):
     if m.mirror:
         v = m.mirror
         check(v.steps == v.checked == sum(map(len, m.by.values())), (v.steps, v.checked))
-        check(v.words == 896 and v.built == 5 and v.last_grid == 21, (v.words, v.built, v.last_grid))
+        check(
+            v.words == v.loads == 896 and v.built == 5 and v.last_grid == 21,
+            (v.words, v.loads, v.built, v.last_grid),
+        )
         # Compare reuse in first-use order, independent of code addresses.
         a0, a1, a2 = dict.fromkeys(v.calls)
         check(
@@ -506,6 +626,10 @@ def trial(mode="normal", period=0, lag=0, player=None):
             "steps",
             v.checked,
         )
+        if not period and not lag and mode == "normal":
+            spark_case(player, [a0, a1, a2])
+            if negative:
+                perturb_spark(player, [a0, a1, a2], v)
     if not period and not lag and mode == "normal":
         print("draw order", m.draworder, "paints", Counter(m.paints))
         print("clock", [(hex(k), len(v), v[0], v[-1]) for k, v in m.times.items()])
@@ -547,13 +671,16 @@ def main():
         help="Test all ten delays and nine additional original-only frame schedules",
     )
     ap.add_argument("--check", action="store_true", required=True)
+    ap.add_argument("--negative", action="store_true", help="Corrupt the isolated spark sample")
     args = ap.parse_args()
+    if args.negative and not args.player:
+        ap.error("--negative requires --player")
     check(
         digest((REF_DIR / "game" / "libgraphwarrust.so").read_bytes())
         == "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187",
         "unexpected original library",
     )
-    base, calls, stream, _ = trial(player=args.player)
+    base, calls, stream, _ = trial(player=args.player, negative=args.negative)
 
     def compare(mode="normal", period=0, lag=0, paired=True):
         g, c, observed, sub = trial(

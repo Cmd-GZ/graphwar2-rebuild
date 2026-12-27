@@ -5,8 +5,10 @@ use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_evolutionator::{
-    GraphwarFunctionEvolutionator, FunctionResult, Params, VarMode, Words,
+    GraphwarFunctionEvolutionator, FunctionResult, VarMode,
 };
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::offline_evolution::{ComputerFunctionThread, SearchInputs};
 use crate::graphwar_function_manager::{GraphwarFunctionData, GraphwarFunctionManager};
 use crate::graphwar_life_manager::{GraphwarLifeData, LifeState};
 use crate::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
@@ -319,9 +321,7 @@ impl SoldierBotData {
     /// when a distinct winner achieves positive net hits with zero obstacle collisions.
     pub(crate) fn update(&mut self, population: Vec<FunctionResult>) {
         let winner = &population[0];
-        let previous = self.winner.function.to_string();
-        let current = winner.function.to_string();
-        if previous == current {
+        if self.winner.function.to_string() == winner.function.to_string() {
             self.through_obstacles = true;
         } else if (winner.hits as i32) > 0 && winner.esi == 0 {
             self.through_obstacles = false;
@@ -370,21 +370,6 @@ pub struct BotParams {
 impl BotParams {
     pub fn tier(&self) -> u8 {
         tier_for_level(self.level)
-    }
-
-    /// Computes evolutionator search parameters for the active function mode.
-    /// `Normal` multiplies `elite_count * per_slot_individuals`, while `DiffEq` uses `elite_count` directly.
-    pub fn search(&self, mode: VarMode) -> Params {
-        let population = match mode {
-            VarMode::Normal => self.elite_count.wrapping_mul(self.per_slot_individuals),
-            VarMode::DiffEq => self.elite_count,
-        };
-        Params {
-            generations: self.level,
-            population,
-            per_slot: self.per_slot_individuals,
-            limit: self.limit,
-        }
     }
 }
 
@@ -437,22 +422,6 @@ pub struct TurnInfo {
     pub soldier_id: u32,
 }
 
-/// Captured job payload moved into the background bot search thread.
-pub struct ComputerFunctionThread {
-    pub sender: Sender<Vec<FunctionResult>>,
-    pub mask: Vec<u8>,
-    positions: Arc<Mutex<GraphwarPlanePosData>>,
-    life: Arc<Mutex<GraphwarLifeData>>,
-    turn_data: Arc<Mutex<GraphwarTurnData>>,
-    functions: Arc<Mutex<GraphwarFunctionData>>,
-    teams: Arc<Mutex<GraphwarTeamData>>,
-    pub population: Vec<FunctionResult>,
-    pub turn: TurnInfo,
-    pub params: BotParams,
-    pub mode: VarMode,
-    pub through_obstacles: bool,
-}
-
 #[derive(Debug, Default)]
 #[repr(C)]
 pub struct GraphwarComputerPlayerManager {
@@ -475,19 +444,6 @@ const _: () = {
     assert!(offset_of!(ThreadData, soldier_id) == 40);
     assert!(size_of::<SoldierBotData>() == 80);
     assert!(offset_of!(SoldierBotData, through_obstacles) == 72);
-    assert!(size_of::<ComputerFunctionThread>() == 136);
-    assert!(offset_of!(ComputerFunctionThread, sender) == 0x00);
-    assert!(offset_of!(ComputerFunctionThread, mask) == 0x10);
-    assert!(offset_of!(ComputerFunctionThread, population) == 0x28);
-    assert!(offset_of!(ComputerFunctionThread, positions) == 0x40);
-    assert!(offset_of!(ComputerFunctionThread, life) == 0x48);
-    assert!(offset_of!(ComputerFunctionThread, turn_data) == 0x50);
-    assert!(offset_of!(ComputerFunctionThread, functions) == 0x58);
-    assert!(offset_of!(ComputerFunctionThread, teams) == 0x60);
-    assert!(offset_of!(ComputerFunctionThread, turn) == 0x68);
-    assert!(offset_of!(ComputerFunctionThread, params) == 0x70);
-    assert!(offset_of!(ComputerFunctionThread, mode) == 0x80);
-    assert!(offset_of!(ComputerFunctionThread, through_obstacles) == 0x81);
 };
 
 impl GraphwarComputerPlayerManager {
@@ -578,8 +534,6 @@ impl GraphwarComputerPlayerManager {
 
     /// Polls active bot workers on each tick, recording finished populations and queueing update and fire requests.
     pub fn handle_tick(&mut self, _event: &GraphwarEvent) {
-        use std::collections::hash_map::Entry;
-
         for (&player_id, bot) in &mut self.bots {
             let Some(thread) = bot.thread.as_mut() else {
                 continue;
@@ -587,11 +541,10 @@ impl GraphwarComputerPlayerManager {
             if let Ok(population) = thread.receiver.try_recv() {
                 let winner = population.first().unwrap();
                 let function = winner.function.to_string();
-                match bot.soldiers.entry(thread.soldier_id) {
-                    Entry::Vacant(slot) => {
-                        slot.insert(SoldierBotData::first(winner.clone()));
-                    }
-                    Entry::Occupied(mut slot) => slot.get_mut().update(population),
+                if let Some(slot) = bot.soldiers.get_mut(&thread.soldier_id) {
+                    slot.update(population);
+                } else {
+                    bot.soldiers.insert(thread.soldier_id, SoldierBotData::first(winner.clone()));
                 }
 
                 self.event_queue.borrow_mut().add_event(
@@ -678,22 +631,23 @@ impl GraphwarComputerPlayerManager {
             .get_mut(&soldier_id)
             .map(|soldier| soldier.take_population())
             .unwrap_or_default();
-        let job = ComputerFunctionThread {
-            sender,
-            mask,
-            positions,
-            life,
-            turn_data,
-            functions,
-            teams,
-            population,
-            turn: TurnInfo { player_id, soldier_id },
-            params: bot.params,
-            mode,
-            through_obstacles,
-        };
+        let params = bot.params;
         #[cfg(not(feature = "player-build"))]
         if let Some(worker) = crate::_scaffold::offline_evolution::worker_for(&self.self_weak) {
+            let job = ComputerFunctionThread {
+                sender,
+                mask,
+                positions,
+                life,
+                turn_data,
+                functions,
+                teams,
+                population,
+                turn: TurnInfo { player_id, soldier_id },
+                params,
+                mode,
+                through_obstacles,
+            };
             bot.thread = Some(ThreadData {
                 receiver,
                 handle: worker.borrow_mut()(job),
@@ -702,7 +656,26 @@ impl GraphwarComputerPlayerManager {
             return;
         }
         let handle = std::thread::spawn(move || {
-            Self::computer_function_thread(job, Words::thread(), &mut search_clock());
+            Self::computer_function_thread(
+                sender,
+                player_id,
+                soldier_id,
+                params.level,
+                params.elite_count,
+                params.per_slot_individuals,
+                params.limit,
+                mask,
+                positions,
+                life,
+                turn_data,
+                functions,
+                teams,
+                mode,
+                through_obstacles,
+                population,
+                #[cfg(not(feature = "player-build"))]
+                None,
+            );
         });
         bot.thread = Some(ThreadData {
             receiver,
@@ -742,25 +715,27 @@ impl GraphwarComputerPlayerManager {
     }
 
     /// Worker thread entry point that runs evolutionary function search and sends back the evolved population.
-    pub fn computer_function_thread<'a>(
-        job: ComputerFunctionThread,
-        next: impl Into<Words<'a>>,
-        now: &mut dyn FnMut() -> std::time::Duration,
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn computer_function_thread(
+        sender: Sender<Vec<FunctionResult>>,
+        player_id: u32,
+        soldier_id: u32,
+        level: u32,
+        elite_count: u32,
+        per_slot_individuals: u32,
+        limit: u32,
+        mask: Vec<u8>,
+        positions: Arc<Mutex<GraphwarPlanePosData>>,
+        life: Arc<Mutex<GraphwarLifeData>>,
+        turn_data: Arc<Mutex<GraphwarTurnData>>,
+        functions: Arc<Mutex<GraphwarFunctionData>>,
+        teams: Arc<Mutex<GraphwarTeamData>>,
+        mode: VarMode,
+        through_obstacles: bool,
+        population: Vec<FunctionResult>,
+        #[cfg(not(feature = "player-build"))]
+        inputs: SearchInputs<'_, '_>,
     ) {
-        let ComputerFunctionThread {
-            sender,
-            mask,
-            positions,
-            life,
-            turn_data,
-            functions,
-            teams,
-            population,
-            turn,
-            params,
-            mode,
-            through_obstacles,
-        } = job;
         let mut ai = GraphwarFunctionEvolutionator::new(
             mask,
             positions,
@@ -769,14 +744,21 @@ impl GraphwarComputerPlayerManager {
             functions,
             teams,
             mode,
-            params.limit,
+            limit,
             through_obstacles,
         );
-        let search = params.search(mode);
-        let next = next.into();
+        let turn = TurnInfo { player_id, soldier_id };
         let result = match mode {
-            VarMode::Normal => ai.calculate_functions(turn, population, &search, next, now),
-            VarMode::DiffEq => ai.calculate_functions_old(turn, population, &search, next, now),
+            VarMode::Normal => ai.calculate_functions(
+                turn, level, elite_count, per_slot_individuals, population,
+                #[cfg(not(feature = "player-build"))]
+                inputs,
+            ),
+            VarMode::DiffEq => ai.calculate_functions_old(
+                turn, level, elite_count, population,
+                #[cfg(not(feature = "player-build"))]
+                inputs,
+            ),
         };
         let _ = sender.send(result);
     }
@@ -800,20 +782,6 @@ impl GraphwarComputerPlayerManager {
     pub fn is_empty(&self) -> bool {
         self.bots.is_empty()
     }
-}
-
-#[cfg(not(feature = "gdext-bindings"))]
-fn search_clock() -> impl FnMut() -> std::time::Duration {
-    let mut start = None;
-    move || {
-        let now = std::time::Instant::now();
-        now.duration_since(*start.get_or_insert(now))
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-fn search_clock() -> impl FnMut() -> std::time::Duration {
-    crate::bot_workers::WORKERS.clock()
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

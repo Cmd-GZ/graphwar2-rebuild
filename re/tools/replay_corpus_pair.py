@@ -83,7 +83,22 @@ def inline_split(vm, parse):
         return sites[0]
 
     split = single(vm.one("<core::str::pattern::StrSearcher>::new"))
-    decode = single(parse)
+    if vm.rustc_196 and parse not in calls:
+        from replay_legacy_sites import register_parser
+
+        wrapper = vm.one(MODULE + "parse_event_line")
+        loaded, invoked = register_parser(vm, code, wrapper)
+        check(code[split].address < loaded.address)
+        decode = code.index(invoked)
+        end = min(pc for pc, _ in vm.symbols if pc > wrapper)
+        wrapper_body = disasm_x64(vm.rd(wrapper, end - wrapper), wrapper)
+        callees = [
+            site[0] for i in wrapper_body
+            if i.mnemonic == "call" and (site := resolve_x64_call(i, vm.relative_slots))
+        ]
+        check(callees.count(parse) == 1, "expected one event decoder in parse_event_line")
+    else:
+        decode = single(parse)
     grow = single(
         vm.one(
             "<alloc::raw_vec::RawVec<gw2_rebuild::graphwar_game_recorder::EventInfo>>::grow_one"
@@ -121,8 +136,9 @@ class Reader(Recorder):
             self.load = self.one("<" + MODULE + "GraphwarReplayReader>::load_game")
             read = self.one(FILE + "get_buffer")
             index = self.one(ARRAY + "ffi_index_const")
+            helper = "std::io" if self.rustc_196 else "alloc::io::read"
             inflate = self.pick(
-                "::append_to_string::<alloc::io::read::default_read_to_string"
+                f"::append_to_string::<{helper}::default_read_to_string"
                 "<flate2::gz::read::GzDecoder<&[u8]>>::{closure#0}>"
             )
             parse = self.pick(
@@ -403,7 +419,7 @@ def fixture_cases(original, player, previous=False):
         )
         layouts = list(zip_longest(original.free_layouts, player.free_layouts))
         diffs = [(i, a, b) for i, (a, b) in enumerate(layouts) if a != b]
-        if getattr(player.s, "legacy_196", False):
+        if player.rustc_196:
             check(not diffs, (name, "1.96 read deallocation layouts", diffs))
         if diffs:
             print("  read dealloc (index, original, player)", diffs)

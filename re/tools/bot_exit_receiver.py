@@ -17,7 +17,7 @@ from game_client_oracle import HIGH
 from linux_oracle import SHA256, _require as check, emu
 from module_registration import start_recorder
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from player_machine import BotLaunch, DI, SI, SP, IP, module_getter
+from player_machine import BotLaunch, DI, SI, SP, IP, module_getter, rustc_196
 from state_callbacks_oracle import Probe
 
 OLD = "f9e617527a28ab9c86d7f9bc659fba16d96fbf26fa6a2336176e6b69be8a2b08"
@@ -101,7 +101,8 @@ class Run:
         self.client = self.rc + 0x1F8
         m.wr(self.rc, bytes(632))
         m.wr(self.rc, pack(1, 1, 0, 2))
-        m.wr(self.rc + 0x78, pack(HIGH * 2 - 2 if path else 4))
+        self.legacy = not path or rustc_196(path)
+        m.wr(self.rc + 0x78, pack(4 if self.legacy else HIGH * 2 - 2))
         m.wr(self.client, m.rd(m.client, 72))
         m.wr(m.client, bytes(72))
         m.wr(self.root, bytes(0x1800))
@@ -223,9 +224,10 @@ class Run:
                 raise End
 
         if self.player:
+            drop = "drop_in_place" if self.legacy else "drop_glue"
             watch = {
                 m.pick("::GraphwarGameClient>::disconnect"): "disconnect",
-                m.pick("::drop_glue::<gw2_rebuild::graphwar_game_client::GraphwarGameClient>"): "drop",
+                m.pick(f"::{drop}::<gw2_rebuild::graphwar_game_client::GraphwarGameClient>"): "drop",
                 m.one("core::cell::panic_already_borrowed"): "panic",
             }
             self.hook(m.pick("::bot_workers::Registry>::retire"), handle)

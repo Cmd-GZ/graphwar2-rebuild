@@ -29,8 +29,9 @@ use gw2_rebuild::graphwar_campaign_control::{
     CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignSave,
     CampaignControlHarness, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
 };
+use gw2_rebuild::_scaffold::offline_evolution::ComputerFunctionThread;
 use gw2_rebuild::graphwar_computer_player_manager::{
-    BotParams, ComputerFunctionThread, GraphwarComputerPlayerManager, NewBot,
+    BotParams, GraphwarComputerPlayerManager, NewBot,
 };
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
@@ -1310,8 +1311,7 @@ fn waved_ai_mode_dispatch_and_manager_writeback_match_unicorn() {
         // Tee the real worker output channel and execute real computer_function_thread
         let (tee_tx, tee_rx) = mpsc::channel();
         let orig_tx = std::mem::replace(&mut job.sender, tee_tx);
-        GraphwarComputerPlayerManager::computer_function_thread(
-            job,
+        job.run_with(
             &mut || rng.next_u64(),
             &mut || Duration::from_nanos(0),
         );

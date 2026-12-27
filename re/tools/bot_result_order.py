@@ -77,8 +77,8 @@ class Run:
         self.invoke(self.pump, m.handler)
         [self.bot] = rows(m, self.manager + 24, 120)
         self.slot = self.bot + 8
-        self.idle = U64 if path else 3
-        check(m.u32(self.bot) == 7 and m.rq(self.slot) == self.idle)
+        self.idle = self.send.idle if path else 3
+        check(m.u32(self.bot) == 7 and m.rq(self.slot) == self.idle, "bot idle receiver")
         self.ev = m.alloc(72)
         observe_sites = [(self.queue, "push"), (recv, "poll"), (panic, "panic")]
         if path:

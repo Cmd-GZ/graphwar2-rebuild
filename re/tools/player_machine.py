@@ -207,6 +207,11 @@ class BotResultSend:
     def __init__(self, image, symbols=None):
         table = image if symbols is None else symbols
         worker = worker_entry(table, _BOT_BODY)
+        # The 1.96.0 and 1.99.1 guests choose different niches for the
+        # returned Vec and the inactive receiver. Pick one ABI per image.
+        old = rustc_196(image.binary_file if symbols is None else symbols.path)
+        self.vec_niche = (1 << 63) if old else (1 << 64) - 1
+        self.idle = 3 if old else (1 << 64) - 1
         self.call, self.after, self.entry, self.direct = _bot_mailbox_call(
             image, table.symbols, worker, "Sender", "send"
         )
@@ -229,7 +234,7 @@ class BotResultSend:
             _require(image.rq(out) == (2 if failed_vec is None else 1), "bot list send result")
             out += 8
         elif failed_vec is None:
-            _require(image.rq(out) == (1 << 64) - 1, "bot sender result")
+            _require(image.rq(out) == self.vec_niche, "bot sender result")
         if failed_vec is not None:
             _require(image.rd(out, 24) == failed_vec, "SendError did not return the original Vec")
 
@@ -272,6 +277,7 @@ class Machine(MiniEmu):
         super().__init__(image, dispatch_all=False)
         print("Linux reference" if reference else "Linux player", hashlib.sha256(image.data).hexdigest())
         self.symbols = symbols
+        self.binary_file = path
         self.relative_slots = image.rel
         one = self.one
         self.blocks = {}

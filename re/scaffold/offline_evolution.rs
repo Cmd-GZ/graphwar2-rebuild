@@ -8,8 +8,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::{Rc, Weak};
 use std::thread::JoinHandle;
 
-use crate::graphwar_computer_player_manager::{ComputerFunctionThread, GraphwarComputerPlayerManager};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc::Sender, Arc, Mutex};
+
+use crate::graphwar_computer_player_manager::{BotParams, GraphwarComputerPlayerManager, TurnInfo};
+use crate::graphwar_function_manager::GraphwarFunctionData;
 
 use crate::graphwar_function_evolutionator::{
     evolve_old_with_clock, evolve_with_budget, initial_population, prepare_score_function,
@@ -22,6 +24,45 @@ use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder};
 use crate::math_function::MathFunction;
 use crate::Token;
+
+/// Offline view of the fields captured by the bot worker.
+pub struct ComputerFunctionThread {
+    pub sender: Sender<Vec<FunctionResult>>,
+    pub mask: Vec<u8>,
+    pub(crate) positions: Arc<Mutex<GraphwarPlanePosData>>,
+    pub(crate) life: Arc<Mutex<GraphwarLifeData>>,
+    pub(crate) turn_data: Arc<Mutex<GraphwarTurnData>>,
+    pub(crate) functions: Arc<Mutex<GraphwarFunctionData>>,
+    pub(crate) teams: Arc<Mutex<GraphwarTeamData>>,
+    pub population: Vec<FunctionResult>,
+    pub turn: TurnInfo,
+    pub params: BotParams,
+    pub mode: VarMode,
+    pub through_obstacles: bool,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<ComputerFunctionThread>() == 136);
+    assert!(offset_of!(ComputerFunctionThread, sender) == 0x00);
+    assert!(offset_of!(ComputerFunctionThread, mask) == 0x10);
+    assert!(offset_of!(ComputerFunctionThread, population) == 0x28);
+    assert!(offset_of!(ComputerFunctionThread, positions) == 0x40);
+    assert!(offset_of!(ComputerFunctionThread, life) == 0x48);
+    assert!(offset_of!(ComputerFunctionThread, turn_data) == 0x50);
+    assert!(offset_of!(ComputerFunctionThread, functions) == 0x58);
+    assert!(offset_of!(ComputerFunctionThread, teams) == 0x60);
+    assert!(offset_of!(ComputerFunctionThread, turn) == 0x68);
+    assert!(offset_of!(ComputerFunctionThread, params) == 0x70);
+    assert!(offset_of!(ComputerFunctionThread, mode) == 0x80);
+    assert!(offset_of!(ComputerFunctionThread, through_obstacles) == 0x81);
+};
+
+pub(crate) type SearchInputs<'a, 'b> = Option<(
+    crate::graphwar_function_evolutionator::Words<'a>,
+    &'b mut dyn FnMut() -> std::time::Duration,
+)>;
 
 type Owner = Weak<RefCell<GraphwarComputerPlayerManager>>;
 type Launcher = RefCell<dyn FnMut(ComputerFunctionThread) -> Option<JoinHandle<()>>>;
@@ -62,6 +103,52 @@ pub(crate) fn worker_for(owner: &Owner) -> Option<Rc<Launcher>> {
     PROBES.with_borrow(|probes| {
         probes.iter().find(|(key, _)| key.ptr_eq(owner)).map(|(_, launch)| launch.clone())
     })
+}
+
+impl BotParams {
+    /// Computes evolutionator search parameters for the active function mode.
+    /// `Normal` multiplies `elite_count * per_slot_individuals`, while `DiffEq` uses `elite_count` directly.
+    pub fn search(&self, mode: VarMode) -> Params {
+        let population = match mode {
+            VarMode::Normal => self.elite_count.wrapping_mul(self.per_slot_individuals),
+            VarMode::DiffEq => self.elite_count,
+        };
+        Params {
+            generations: self.level,
+            population,
+            per_slot: self.per_slot_individuals,
+            limit: self.limit,
+        }
+    }
+}
+
+impl ComputerFunctionThread {
+    /// Run the captured worker with a deterministic stream and clock.
+    pub fn run_with<'a>(
+        self,
+        next: impl Into<crate::graphwar_function_evolutionator::Words<'a>>,
+        now: &mut dyn FnMut() -> std::time::Duration,
+    ) {
+        GraphwarComputerPlayerManager::computer_function_thread(
+            self.sender,
+            self.turn.player_id,
+            self.turn.soldier_id,
+            self.params.level,
+            self.params.elite_count,
+            self.params.per_slot_individuals,
+            self.params.limit,
+            self.mask,
+            self.positions,
+            self.life,
+            self.turn_data,
+            self.functions,
+            self.teams,
+            self.mode,
+            self.through_obstacles,
+            self.population,
+            Some((next.into(), now)),
+        );
+    }
 }
 
 /// Looks up `id`'s team byte in a flat `(entity_id, team_byte)` slice, defaulting to [`TEAM_UNKNOWN`].

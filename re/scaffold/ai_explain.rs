@@ -445,10 +445,12 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
                 );
             }
             VarMode::DiffEq => {
-                if let Some(chosen) = graphwar_function_evolutionator::old_generation_w(
-                    &old_best, &p, mode, &mut words, &mut score,
+                let simplified = old_best.function.simplify();
+                let raw = old_best.function.clone();
+                if graphwar_function_evolutionator::select_candidate(
+                    &mut old_best, &raw, &simplified, p.population, mode, &mut words,
+                    |t, phase| (score(t, phase), ()),
                 ) {
-                    old_best = chosen;
                     accepted = Some(fine.len() - 1);
                 }
             }

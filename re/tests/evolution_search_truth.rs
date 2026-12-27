@@ -3,15 +3,15 @@
 //! passed to mpsc. The downstream manager delivery trace comes from Linux.
 
 use gw2_rebuild::_scaffold::rng::ChaCha12;
+use gw2_rebuild::_scaffold::offline_evolution::{ComputerFunctionThread, ScoringContext};
 use gw2_rebuild::graphwar_computer_player_manager::{
-    BotParams, ComputerFunctionThread, GraphwarComputerPlayerManager as Bots, NewBot,
+    BotParams, GraphwarComputerPlayerManager as Bots, NewBot, TurnInfo,
 };
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
-use gw2_rebuild::_scaffold::offline_evolution::ScoringContext;
 use gw2_rebuild::graphwar_function_evolutionator::{
-    Evaluation, GraphwarFunctionEvolutionator as AI, FunctionResult, Phase, VarMode,
+    Evaluation, GraphwarFunctionEvolutionator as AI, FunctionResult, Phase, VarMode, Words,
 };
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
@@ -30,6 +30,35 @@ use std::{cell::Cell, time::Duration};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::mpsc};
 
 type Input = Vec<(u8, f64)>;
+
+// Exercise the live argument boundaries with the stream used by bot_slot_boundaries.py.
+#[test]
+fn a_zero_per_slot_count_still_draws_missing_sources() {
+    let mask = vec![0; 600000];
+    let mut ai = AI::from_context(&ScoringContext {
+        x0: 0.0, y0: 0.0, flip: false, step: 0.5, mask: &mask, targets: &[],
+        limit: 5, shooter_id: 101, teams: &[(101, 0)],
+    }, VarMode::Normal, false);
+    let turn = TurnInfo { player_id: 7, soldier_id: 101 };
+    for (slots, previous, expected_words) in [(0, 0, 0), (2, 0, 32), (2, 1, 22), (1, 1, 0)] {
+        let old = vec![FunctionResult::new(vec![Token::op(Function::VarX)]); previous];
+        let mut rng = ChaCha12::from_seed(&std::array::from_fn(|i| i as u8));
+        let mut words = 0;
+        let mut draw = || {
+            words += 2;
+            rng.next_u64()
+        };
+        let limit = Duration::from_secs(25);
+        let mut clock = [Duration::ZERO, limit, limit + Duration::from_nanos(1)].into_iter();
+        let result = ai.calculate_functions(
+            turn, 2, slots, 0, old,
+            Some((Words::new(&mut draw), &mut || clock.next().unwrap())),
+        );
+        assert!(result.is_empty());
+        assert_eq!(clock.len(), 0);
+        assert_eq!(words, expected_words, "slots={slots}, prior={previous}");
+    }
+}
 
 #[derive(Deserialize)]
 struct Case {
@@ -437,8 +466,7 @@ impl Case {
         });
         let mut times = self.times.iter();
         let mut pairs = 0;
-        Bots::computer_function_thread(
-            job,
+        job.run_with(
             &mut || {
                 pairs += 1;
                 rng.next_u64()

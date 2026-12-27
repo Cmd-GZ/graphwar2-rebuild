@@ -135,7 +135,10 @@ class After:
                             ret,
                             lambda u, p: self.cancelled.append(u.reg_read(AX) & 255),
                         )
-                if name.endswith(REG + "clock::{closure#0}"):
+                if name.endswith(REG + "clock::{closure#0}") or name == (
+                    "<&mut <gw2_rebuild::bot_workers::Registry>::clock::{closure#0}"
+                    " as core::ops::function::FnMut<()>>::call_mut"
+                ):
                     for ret in self.sym.returns(self, pc):
                         self.trace(
                             ret,

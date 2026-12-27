@@ -14,7 +14,7 @@ from manager_sync_oracle import HIGH, words
 from module_container_oracle import targets
 from module_registration import start_recorder
 from player_client_machine import PlayerRoom
-from player_machine import BotLaunch, DI, SI, DX, SP, IP, R8
+from player_machine import BotLaunch, DI, SI, DX, SP, IP, R8, rustc_196
 from state_callbacks_oracle import Probe
 
 ALL = HIGH * 2 - 1
@@ -184,8 +184,9 @@ class Case:
         self.event = self.ev(43, words(7, 101))
         self.no_bot = self.ev(43, words(88, 102))
         self.info = self.ev(35, m.string("x") + m.string("y") + words(101))
+        none = HIGH if not path or rustc_196(path) else ALL
         self.no_text = self.ev(
-            35, m.string("x") + pack(ALL if self.player else HIGH, 0, 0) + words(101)
+            35, m.string("x") + pack(none, 0, 0) + words(101)
         )
         self.no_soldier = self.ev(35, m.string("x") + m.string("y") + words(999))
         self.arg = m.alloc(1)
@@ -198,7 +199,7 @@ class Case:
         self.idle = m.u32(self.slot + 8)
         print("idle discriminant", hex(self.idle))
         check(
-            m.u32(self.slot) == 7 and self.idle in ((3, 0xFFFFFFFF) if path else (3,)),
+            m.u32(self.slot) == 7 and self.idle == (3 if none == HIGH else 0xFFFFFFFF),
             "idle bot",
         )
 

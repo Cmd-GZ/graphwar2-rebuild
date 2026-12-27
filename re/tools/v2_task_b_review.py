@@ -475,7 +475,6 @@ class CrossPlatformWitnesses:
         pe_off = struct.unpack_from("<I", self.win_data, 0x3C)[0]
         n_secs = struct.unpack_from("<H", self.win_data, pe_off + 6)[0]
         opt_sz = struct.unpack_from("<H", self.win_data, pe_off + 20)[0]
-        img_base = struct.unpack_from("<Q", self.win_data, pe_off + 24 + 24)[0]
         for i in range(n_secs):
             so = pe_off + 24 + opt_sz + i * 40
             name = self.win_data[so : so + 8].rstrip(b"\x00").decode("ascii", "replace")
@@ -667,7 +666,7 @@ def verify_b2(elf: LinuxElf, xp: CrossPlatformWitnesses, expected_type_count: in
         "B2 0x4490a0 missing Button ClassId getter 0x8aa930",
     )
     check(
-        any("minimp4/src/lib.rs" in f and l == 47 for f, l, _ in elf.fn_locations(0x461470)),
+        any("minimp4/src/lib.rs" in f and line == 47 for f, line, _ in elf.fn_locations(0x461470)),
         "B2 0x461470 missing minimp4/src/lib.rs:47",
     )
     check(
@@ -781,11 +780,11 @@ def verify_b3_52da20(elf: LinuxElf, xp: CrossPlatformWitnesses) -> dict[str, str
     check(any(i.mnemonic == "mov" and i.op_str == "edx, 0x248" for i in insns), "B3 0x52da20 missing 0x248B Connection copy")
     check(any(i.mnemonic == "cmp" and i.op_str == "dword ptr [rsp + 0x128], 2" for i in insns), "B3 0x52da20 missing state cmp 2")
     check(any(i.mnemonic == "call" and i.operands and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x57EAC0 for i in insns), "B3 0x52da20 missing bytes.rs:571 callee 0x57eac0")
-    check(any("bytes-1.6.1/src/bytes.rs" in f and l == 571 for f, l, _ in elf.fn_locations(0x57EAC0)), "B3 0x57eac0 missing bytes.rs:571")
+    check(any("bytes-1.6.1/src/bytes.rs" in f and line == 571 for f, line, _ in elf.fn_locations(0x57EAC0)), "B3 0x57eac0 missing bytes.rs:571")
     locs_592 = elf.fn_locations(0x592CB0)
     check(
-        any("hyper-1.4.1/src/client/conn/http1.rs" in f and l == 598 for f, l, _ in locs_592)
-        and any("hyper-1.4.1/src/client/conn/http1.rs" in f and l == 601 for f, l, _ in locs_592),
+        any("hyper-1.4.1/src/client/conn/http1.rs" in f and line == 598 for f, line, _ in locs_592)
+        and any("hyper-1.4.1/src/client/conn/http1.rs" in f and line == 601 for f, line, _ in locs_592),
         f"B3 0x592cb0 missing http1.rs:598/601: {locs_592}",
     )
     check(elf.direct_call_fns(0x592CB0) == [0x571960], "B3 0x592cb0 sole caller != 0x571960")
@@ -849,7 +848,7 @@ def verify_b3_52fb80(elf: LinuxElf, xp: CrossPlatformWitnesses, expected_arc_sz:
     check(elf.direct_call_fns(va) == [0x5805D0], "B3 0x52fb80 sole caller != 0x5805d0")
     check(elf.direct_jmp_fns(va) == [] and elf.lea_fns(va) == [] and elf.rel_by_target.get(va, []) == [], "B3 0x52fb80 extra refs")
     check(
-        any("tokio-1.39.2/src/sync/oneshot.rs" in f and l == 1116 for f, l, _ in elf.fn_locations(va)),
+        any("tokio-1.39.2/src/sync/oneshot.rs" in f and line == 1116 for f, line, _ in elf.fn_locations(va)),
         "B3 0x52fb80 missing oneshot.rs:1116",
     )
     check(
@@ -967,7 +966,7 @@ def verify_b3_537c80(elf: LinuxElf, xp: CrossPlatformWitnesses, expected_vt_sz: 
         check(all_ru == [exp_addr] and mac_obj.demangle_all(exp_addr) == [mac_sym], f"B3 {mac_label} BufRead::read_until mismatch: {[hex(x) for x in all_ru]}")
     and_ru = [a for a, ss in xp.and_syms.items() if any("BufRead::read_until" in s for s in ss)]
     check(and_ru == [0x514F30] and len(xp.and_syms[0x514F30]) == 1, f"B3 Android BufRead::read_until mismatch: {[hex(x) for x in and_ru]}")
-    check(xp.win_vtable_size(0x18023C8F0) == [0x20], f"B3 Windows 0x18023c8f0 vtable size != [0x20]")
+    check(xp.win_vtable_size(0x18023C8F0) == [0x20], "B3 Windows 0x18023c8f0 vtable size != [0x20]")
 
     return {
         "task_id": "B3",
@@ -1071,8 +1070,22 @@ def verify_b4_438780(elf: LinuxElf, xp: CrossPlatformWitnesses) -> dict[str, str
     check(xp.mac_arm.demangle_all(0x143F9C) == [sym], "B4 macOS arm64 0x143f9c mismatch")
 
     cp_src = (REPO_ROOT / "src" / "graphwar_computer_player_manager.rs").read_text(encoding="utf-8")
-    check("size_of::<ComputerFunctionThread>() == 136" in cp_src, "B4 src missing 136B ComputerFunctionThread layout assertion")
-    check("std::thread::spawn(move || {" in cp_src and "Self::computer_function_thread(" in cp_src, "B4 src missing live thread spawn -> computer_function_thread")
+    mirror = (RE_DIR / "scaffold" / "offline_evolution.rs").read_text(encoding="utf-8")
+    check("size_of::<ComputerFunctionThread>() == 136" in mirror,
+          "B4 missing 136B offline capture mirror")
+    check("struct ComputerFunctionThread" not in cp_src, "B4 named mirror belongs in the offline scaffold")
+    # Only check source wiring here. The compiled closure is checked by bot_worker_boundary.py.
+    spawn = re.search(
+        r"std::thread::spawn\(move \|\| \{\s*Self::computer_function_thread\((.*?)\);\s*\}\)",
+        cp_src, re.DOTALL,
+    )
+    check(spawn is not None, "B4 missing live worker handoff")
+    args = re.sub(r'\s+', '', spawn.group(1)).split(',')
+    check(args[:16] == [
+        "sender", "player_id", "soldier_id", "params.level", "params.elite_count",
+        "params.per_slot_individuals", "params.limit", "mask", "positions", "life",
+        "turn_data", "functions", "teams", "mode", "through_obstacles", "population",
+    ], "B4 worker must receive the captured fields directly")
 
     return {
         "task_id": "B4",
@@ -1093,7 +1106,7 @@ def verify_b4_438780(elf: LinuxElf, xp: CrossPlatformWitnesses) -> dict[str, str
         "evidence_detail": (
             "Behavioral parity verified live: 0x438780 (0xa5B) solely unpacks the 136B capture and calls 0x47a300 "
             "(Evolutionator::new 0x51eb90 -> mode 0/1 dispatch 0x51b440/0x51d080 -> mpsc::Sender::send 0x3f27d0 -> ignore Err & drop), "
-            "matching src/graphwar_computer_player_manager.rs:689-805 (only minor defensive gdext Drop::retire difference). "
+            "See handle_turn_info_event and computer_function_thread, plus bot_worker_boundary.py for the compiled handoff. Shutdown timing remains separate. "
             "Accounting concern: both 0x479520 (F1) and 0x47a300 (entry:no-loc) are ALREADY counted as implemented; counting this "
             "std::__rust_begin_short_backtrace forwarder as a 3rd implemented entry double-counts stdlib wrapper glue."
         ),

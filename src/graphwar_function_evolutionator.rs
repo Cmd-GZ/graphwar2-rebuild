@@ -1,6 +1,8 @@
 //! Genetic algorithm engine for computer-controlled players, covering weighted random formula
 //! generation, two-phase trajectory fitness scoring, and normal/differential-equation evolution.
 
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::offline_evolution::SearchInputs;
 use crate::graphwar_computer_player_manager::TurnInfo;
 use crate::graphwar_function_manager::GraphwarFunctionData;
 use crate::graphwar_life_manager::GraphwarLifeData;
@@ -519,17 +521,17 @@ pub fn crossover(
 
 /// Re-evaluates the top [`FINE_RANKS`] survivors at [`FINE_STEP`] and replaces any inconsistent
 /// individual's formula in place with a fresh random function while leaving its coarse score fields intact.
-fn fine_pass<F>(
+fn fine_pass<F, T>(
     survivors: &mut [FunctionResult],
     mode: VarMode,
     w: &mut Words<'_>,
     score: &mut F,
 ) where
-    F: FnMut(&[Token], Phase) -> Evaluation,
+    F: FnMut(&[Token], Phase) -> (Evaluation, T),
 {
     for rank in 0..FINE_RANKS.min(survivors.len()) {
         let coarse = survivors[rank].evaluation();
-        let fine = score(survivors[rank].function.tokens(), Phase::Fine);
+        let (fine, _prepared) = score(survivors[rank].function.tokens(), Phase::Fine);
         if fine.consistent_with(&coarse) {
             continue;
         }
@@ -582,44 +584,57 @@ pub(crate) fn generation_with_lengths<F>(
     mode: VarMode,
     w: &mut Words<'_>,
     score: &mut F,
-    mut record_length: impl FnMut(usize),
+    record_length: impl FnMut(usize),
 ) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    let per_slot = p.per_slot.max(1) as usize;
-    let survivors = p.population as usize / per_slot;
-    let mut out = Vec::with_capacity(survivors * per_slot);
+    let per_slot = p.per_slot.max(1);
+    normal_generation(
+        pop, p.population / per_slot, per_slot, p.limit, mode, w,
+        |tokens, phase| (score(tokens, phase), ()), record_length,
+    )
+}
 
-    for i in 0..survivors {
-        let fresh;
-        let source = if let Some(previous) = pop.get(i) {
-            &previous.function
-        } else {
-            fresh = FunctionRandomizer::from(mode).create_random_function(w);
-            &fresh
+#[allow(clippy::too_many_arguments)]
+fn normal_generation<T>(
+    pop: &[FunctionResult],
+    slots: u32,
+    per_slot: u32,
+    limit: u32,
+    mode: VarMode,
+    w: &mut Words<'_>,
+    mut score: impl FnMut(&[Token], Phase) -> (Evaluation, T),
+    mut record_length: impl FnMut(usize),
+) -> Vec<FunctionResult> {
+    let mut out = Vec::new();
+
+    for i in 0..slots as usize {
+        let source = match pop.get(i) {
+            Some(previous) => previous.function.clone(),
+            None => FunctionRandomizer::from(mode).create_random_function(w),
         };
-        let parent = source.simplify().into_tokens();
         for k in 0..per_slot {
+            let parent = source.simplify().into_tokens();
             let mut tokens = if k == 0 {
-                parent.clone()
+                parent
             } else {
-                factory_child_w(&parent, mode, w)
+                FunctionRandomizer::from(mode).mutate_function(parent, w)
             };
             // Replace over-limit unadjusted candidates with a freshly parsed "0" before scoring.
             record_length(tokens.len());
-            if tokens.len() > p.limit as usize {
+            if tokens.len() > limit as usize {
                 tokens = MathFunction::new("0".to_owned()).into_tokens();
             }
-            let eval = score(&tokens, Phase::Coarse);
+            let (eval, _prepared) = score(&tokens, Phase::Coarse);
             out.push(FunctionResult::with_evaluation(tokens, eval));
         }
     }
 
     out.sort_by(|a, b| score_ordering(b.score, a.score));
-    out.truncate(survivors);
+    out.truncate(slots as usize);
 
-    fine_pass(&mut out, mode, w, score);
+    fine_pass(&mut out, mode, w, &mut score);
     out
 }
 
@@ -635,6 +650,20 @@ where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
     evolve_with_budget(pop, p, mode, next, score, None)
+}
+
+#[cfg(not(feature = "gdext-bindings"))]
+fn search_clock() -> impl FnMut() -> std::time::Duration {
+    let mut start = None;
+    move || {
+        let now = std::time::Instant::now();
+        now.duration_since(*start.get_or_insert(now))
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+fn search_clock() -> impl FnMut() -> std::time::Duration {
+    crate::bot_workers::WORKERS.clock()
 }
 
 /// Per-turn wall-clock time budget in seconds (`elapsed > 25 s` terminates generation loops).
@@ -674,26 +703,38 @@ where
 }
 
 fn evolve_with_clock<'a, F>(
-    mut pop: Vec<FunctionResult>,
+    pop: Vec<FunctionResult>,
     p: &Params,
     mode: VarMode,
     next: impl Into<Words<'a>>,
     mut score: F,
     max_secs: Option<f64>,
-    mut now: impl FnMut() -> std::time::Duration,
+    now: impl FnMut() -> std::time::Duration,
 ) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    let start = now();
     let mut w = next.into();
-    for _ in 0..p.generations {
+    normal_search(pop, p.generations, max_secs, now, |current| {
+        next_generation_w(current, p, mode, &mut w, &mut score)
+    })
+}
+
+fn normal_search(
+    mut pop: Vec<FunctionResult>,
+    generations: u32,
+    max_secs: Option<f64>,
+    mut now: impl FnMut() -> std::time::Duration,
+    mut generate: impl FnMut(&[FunctionResult]) -> Vec<FunctionResult>,
+) -> Vec<FunctionResult> {
+    let start = now();
+    for _ in 0..generations {
         if let Some(limit) = max_secs {
             if now().saturating_sub(start).as_secs_f64() > limit {
                 break;
             }
         }
-        pop = next_generation_w(&pop, p, mode, &mut w, &mut score);
+        pop = generate(&pop);
     }
     pop
 }
@@ -759,23 +800,33 @@ impl GraphwarFunctionEvolutionator {
     }
 
     /// Runs normal-mode multi-slot evolution for `turn.soldier_id` under [`GAME_TIME_BUDGET_SECS`].
-    pub fn calculate_functions<'a>(
+    pub fn calculate_functions(
         &mut self,
         turn: TurnInfo,
+        generations: u32,
+        slots: u32,
+        per_slot: u32,
         previous: Vec<FunctionResult>,
-        p: &Params,
-        next: Words<'a>,
-        now: &mut dyn FnMut() -> std::time::Duration,
+        #[cfg(not(feature = "player-build"))]
+        inputs: SearchInputs<'_, '_>,
     ) -> Vec<FunctionResult> {
         let owner = turn.soldier_id;
         let (origin, flip) = self.shooter_origin(owner);
-        Self::calculate_functions_with_score(
-            previous, p, self.mode, origin, flip, next, now,
-            |tokens, phase| self.score_function(tokens, owner, phase.step()),
-        )
+        let mode = self.mode;
+        let mut clock = search_clock();
+        let (words, now) = (Words::thread(), &mut clock);
+        #[cfg(not(feature = "player-build"))]
+        let (words, now) = inputs.unwrap_or((words, now));
+        let mut w = words;
+        normal_search(previous, generations, Some(GAME_TIME_BUDGET_SECS), now, |current| {
+            normal_generation(current, slots, per_slot, self.limit, mode, &mut w, |tokens, phase| {
+                let prepared = prepare_score_function(tokens, mode, origin, flip);
+                (self.score_function(&prepared, owner, phase.step()), prepared)
+            }, |_| {})
+        })
     }
 
-    /// Scores `prepared` while also returning raw `(enemy_hits, friendly_hits)` counts for diagnostics.
+    /// Scores a prepared function and returns the raw contact counts.
     pub(crate) fn score_with_contacts(
         &mut self, prepared: &MathFunction, owner: u32, step: f64,
     ) -> (Evaluation, u32, u32) {
@@ -829,20 +880,31 @@ impl GraphwarFunctionEvolutionator {
 
     /// Runs single-incumbent evolution (used for differential-equation mode) starting from the
     /// shooter's current formula in the function table.
-    pub fn calculate_functions_old<'a>(
+    pub fn calculate_functions_old(
         &mut self,
         turn: TurnInfo,
+        generations: u32,
+        slots: u32,
         _previous: Vec<FunctionResult>,
-        p: &Params,
-        next: Words<'a>,
-        now: &mut dyn FnMut() -> std::time::Duration,
+        #[cfg(not(feature = "player-build"))]
+        inputs: SearchInputs<'_, '_>,
     ) -> Vec<FunctionResult> {
         let owner = turn.soldier_id;
         let initial = self.functions.lock().unwrap().get_function(owner);
-        let (origin, flip) = self.shooter_origin(owner);
-        Self::calculate_functions_old_with_score(
-            initial, p, self.mode, origin, flip, next, now,
-            |tokens, phase| self.score_function(tokens, owner, phase.step()),
+        let mode = self.mode;
+        let mut clock = search_clock();
+        let (words, now) = (Words::thread(), &mut clock);
+        #[cfg(not(feature = "player-build"))]
+        let (words, now) = inputs.unwrap_or((words, now));
+        single_search(
+            initial, generations, mode, words, Some(GAME_TIME_BUDGET_SECS), now,
+            |best, raw, simplified, w| {
+                let (origin, flip) = self.shooter_origin(owner);
+                select_candidate(best, raw, simplified, slots, mode, w, |tokens, phase| {
+                    let prepared = prepare_score_function(tokens, mode, origin, flip);
+                    (self.score_function(&prepared, owner, phase.step()), prepared)
+                });
+            },
         )
     }
 
@@ -851,6 +913,7 @@ impl GraphwarFunctionEvolutionator {
         self.score_with_contacts(prepared, owner, step).0
     }
 
+    #[cfg(not(feature = "player-build"))]
     /// Runs normal-mode evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
     #[allow(clippy::too_many_arguments)]
     pub fn calculate_functions_with_score<'a, F>(
@@ -873,6 +936,7 @@ impl GraphwarFunctionEvolutionator {
         )
     }
 
+    #[cfg(not(feature = "player-build"))]
     /// Runs single-incumbent evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
     ///
     /// - Starts from `initial` if `Some` (stripping any existing offset in [`VarMode::Normal`]),
@@ -903,6 +967,7 @@ impl GraphwarFunctionEvolutionator {
     }
 }
 
+#[cfg(not(feature = "player-build"))]
 pub(crate) fn evolve_old_with_clock<'a, F>(
     initial: Option<MathFunction>,
     p: &Params,
@@ -910,60 +975,79 @@ pub(crate) fn evolve_old_with_clock<'a, F>(
     next: impl Into<Words<'a>>,
     mut score: F,
     max_secs: Option<f64>,
-    mut now: impl FnMut() -> std::time::Duration,
+    now: impl FnMut() -> std::time::Duration,
 ) -> Vec<FunctionResult>
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    let mut w = next.into();
-    let mut function = initial.unwrap_or_else(|| FunctionRandomizer::from(mode).create_random_function(&mut w));
+    single_search(initial, p.generations, mode, next.into(), max_secs, now, |best, raw, simplified, w| {
+        select_candidate(best, raw, simplified, p.population, mode, w, |t, phase| (score(t, phase), ()));
+    })
+}
+
+fn single_search(
+    initial: Option<MathFunction>,
+    generations: u32,
+    mode: VarMode,
+    mut w: Words<'_>,
+    max_secs: Option<f64>,
+    mut now: impl FnMut() -> std::time::Duration,
+    mut generation: impl FnMut(&mut FunctionResult, &MathFunction, &MathFunction, &mut Words<'_>),
+) -> Vec<FunctionResult> {
+    let mut function = match initial {
+        Some(function) => function.clone(),
+        None => FunctionRandomizer::from(mode).create_random_function(&mut w),
+    };
     if mode == VarMode::Normal {
         function.remove_offset();
     }
     let mut best = FunctionResult { function, score: 0.0, dist: 0.0, hits: 0, esi: 0 };
     let started = now();
-    for _ in 0..p.generations {
+    for _ in 0..generations {
         if let Some(limit) = max_secs {
             if now().saturating_sub(started).as_secs_f64() > limit {
                 break;
             }
         }
-        if let Some(accepted) = old_generation_w(&best, p, mode, &mut w, &mut score) {
-            best = accepted;
-        }
+        let simplified = best.function.simplify();
+        let raw = best.function.clone();
+        generation(&mut best, &raw, &simplified, &mut w);
     }
     best.function = best.function.simplify();
-    vec![best]
+    let mut out = Vec::new();
+    out.push(best);
+    out
 }
 
-/// Runs a single generation of `calculate_functions_old`, returning `None` if every candidate fails fine verification.
-pub(crate) fn old_generation_w<F>(
-    best: &FunctionResult,
-    p: &Params,
+pub(crate) fn select_candidate<T>(
+    best: &mut FunctionResult,
+    raw: &MathFunction,
+    simplified: &MathFunction,
+    slots: u32,
     mode: VarMode,
     w: &mut Words<'_>,
-    score: &mut F,
-) -> Option<FunctionResult>
-where
-    F: FnMut(&[Token], Phase) -> Evaluation,
-{
-    let simplified = best.function.simplify().into_tokens();
-    let mut candidates = Vec::with_capacity(p.population as usize);
-    for slot in 0..p.population {
+    mut score: impl FnMut(&[Token], Phase) -> (Evaluation, T),
+) -> bool {
+    let mut candidates = Vec::new();
+    for slot in 0..slots {
         let tokens = match slot {
-            0 => best.function.tokens.clone(),
+            0 => raw.tokens.clone(),
             1..=20 => FunctionRandomizer::from(mode).create_random_function(w).into_tokens(),
-            21..=35 => factory_child_w(best.function.tokens(), mode, w),
-            _ => factory_child_w(&simplified, mode, w),
+            21..=35 => factory_child_w(raw.tokens(), mode, w),
+            _ => factory_child_w(simplified.tokens(), mode, w),
         };
-        let evaluation = score(&tokens, Phase::Coarse);
+        let (evaluation, _prepared) = score(&tokens, Phase::Coarse);
         candidates.push(FunctionResult::with_evaluation(tokens, evaluation));
     }
     candidates.sort_by(|a, b| score_ordering(b.score, a.score));
-    candidates.into_iter().find(|candidate| {
-        let fine = score(candidate.function.tokens(), Phase::Fine);
-        variant_b_converged(candidate.hits, fine.hits, candidate.dist, fine.dist)
-    })
+    for candidate in candidates {
+        let (fine, _prepared) = score(candidate.function.tokens(), Phase::Fine);
+        if variant_b_converged(candidate.hits, fine.hits, candidate.dist, fine.dist) {
+            *best = candidate.clone();
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

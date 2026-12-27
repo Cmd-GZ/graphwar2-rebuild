@@ -87,19 +87,48 @@ def legacy_196_sites(vm, path, body, target, targets, called):
     [serde_return] = [i.address + i.size for i in body(line) if target(i) == serialize]
     check(vm.rd(serde_return, 5) == bytes.fromhex("4885c00f85"), "expected test rax, rax / jne")
 
-    # Confirm the inlined write loop and the same guest-generated error arm.
+    # The erased Write::write_all name has several specializations. Follow
+    # save_game's actual edge, including its out-of-line status writer, and
+    # inject only at the nonempty run_vec call in either shape.
     create = called(save, "flate2::gz::write::gz_encoder")
     finish = called(save, "flate2::gz::write::GzEncoder<W>::try_finish")
-    run = called(save, "<flate2::mem::Compress as flate2::zio::Ops>::run_vec")
-    error = called(save, "<std::io::error::Error>::new::<&str>")
     code = body(save)
     [created] = [i.address + i.size for i in code if target(i) == create]
-    [index] = [j for j, i in enumerate(code) if target(i) == run]
-    call, cmp_, branch = code[index : index + 3]
-    check(created < call.address and cmp_.mnemonic == "cmp" and cmp_.op_str == "eax, 2")
-    check(branch.mnemonic == "jne" and branch.operands[0].type == X86_OP_IMM)
-    failure = branch.operands[0].imm
-    check(any(target(i) == error and failure <= i.address < failure + 32 for i in code))
+    [finished] = [i.address for i in code if target(i) == finish]
+    run_name = "<flate2::mem::Compress as flate2::zio::Ops>::run_vec"
+    write_name = "std::io::Write::write_all"
+    writer = save
+    if any(n == write_name and pc in targets(save) for pc, n in vm.symbols):
+        check(not targets(save).intersection(vm.sites(run_name)), "ambiguous gzip route")
+        write_all = called(save, write_name)
+        [write] = [i for i in code if target(i) == write_all]
+        check(write.mnemonic == "call" and created < write.address < finished)
+        writer = called(write_all, "flate2::zio::Writer<W,D>::write_with_status")
+    run = called(writer, run_name)
+    error = called(writer, "<std::io::error::Error>::new::<&str>")
+    loop = body(writer)
+    indices = [j for j, i in enumerate(loop) if target(i) == run]
+    if writer == save:
+        [index] = indices
+        check(created < loop[index].address < finished)
+    else:
+        index, zero = indices
+        length = loop[index - 3]
+        check(length.mnemonic == "mov" and length.op_str.startswith("rdx, qword ptr [rsp"))
+        slot = length.op_str.removeprefix("rdx, ")
+        check(any(i.mnemonic == "mov" and i.op_str == f"{slot}, rcx" for i in loop[:index]))
+        empty = loop[zero - 3]
+        check(empty.mnemonic == "xor" and empty.op_str == "edx, edx", "expected zero length")
+    failures = set()
+    for j in indices:
+        attempt, compare, branch = loop[j : j + 3]
+        check(attempt.mnemonic == "call" and compare.mnemonic == "cmp" and compare.op_str == "eax, 2")
+        check(branch.mnemonic == "jne" and branch.operands[0].type == X86_OP_IMM)
+        failures.add(branch.operands[0].imm)
+    [failure] = failures
+    [make_error] = [i for i in loop if target(i) == error and failure <= i.address < failure + 32]
+    check(make_error.mnemonic == "call", "expected guest error constructor")
+    call, cmp_ = loop[index : index + 2]
     pack = called(
         save,
         "<godot_core::builtin::collections::packed_array::PackedArray<T> as "
@@ -139,31 +168,7 @@ def legacy_196_sites(vm, path, body, target, targets, called):
     append = reader + "append_event_lines"
     lines = called(load, append) if any(n == append for _, n in vm.symbols) else load
     parse_line = vm.one(reader + "parse_event_line")
-    # append_event_lines loads the parse_event_line GOT address into a
-    # callee-saved register, then calls through that register for each line.
-    [loaded] = [
-        i
-        for i in body(lines)
-        if i.mnemonic == "mov"
-        and i.operands[1].type == X86_OP_MEM
-        and i.operands[1].mem.base == X86_REG_RIP
-        and vm.relative_slots.get(i.address + i.size + i.operands[1].mem.disp) == parse_line
-    ]
-    [invoked] = [
-        i
-        for i in body(lines)
-        if i.mnemonic == "call" and i.op_str == loaded.reg_name(loaded.operands[0].reg)
-    ]
-    check(loaded.address < invoked.address)
-    reg = loaded.operands[0].reg
-    check(
-        not any(
-            reg in i.regs_access()[1]
-            for i in body(lines)
-            if loaded.address < i.address < invoked.address
-        ),
-        "parser register overwritten",
-    )
+    loaded, invoked = register_parser(vm, body(lines), parse_line)
     vector_offset = None
     if lines == load:
         # load_game still dispatches parse_event_line through the verified
@@ -184,6 +189,7 @@ def legacy_196_sites(vm, path, body, target, targets, called):
     called(parse, drop)
     return SimpleNamespace(
         legacy_196=True,
+        rustc_196=True,
         string_path=direct,
         new=new,
         borrowed=borrowed,
@@ -228,3 +234,31 @@ def legacy_196_sites(vm, path, body, target, targets, called):
         vector_offset=vector_offset,
         parse=parse,
     )
+
+
+def register_parser(vm, code, parse_line):
+    """Locate the parse_event_line GOT load and call inside the line loop."""
+    [loaded] = [
+        i
+        for i in code
+        if i.mnemonic == "mov"
+        and i.operands[1].type == X86_OP_MEM
+        and i.operands[1].mem.base == X86_REG_RIP
+        and vm.relative_slots.get(i.address + i.size + i.operands[1].mem.disp) == parse_line
+    ]
+    [invoked] = [
+        i
+        for i in code
+        if i.mnemonic == "call" and i.op_str == loaded.reg_name(loaded.operands[0].reg)
+    ]
+    check(loaded.address < invoked.address)
+    reg = loaded.operands[0].reg
+    check(
+        not any(
+            reg in i.regs_access()[1]
+            for i in code
+            if loaded.address < i.address < invoked.address
+        ),
+        "parser register overwritten",
+    )
+    return loaded, invoked

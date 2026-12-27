@@ -19,7 +19,7 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 from linux_oracle import REF_DIR, _require as check
-from player_machine import AX, CX, DI, DX, IP, SI, SP, Machine
+from player_machine import AX, CX, DI, DX, IP, SI, SP, Machine, rustc_196
 
 REF = REF_DIR / "game/libgraphwarrust.so"
 TAG = 1 << 63
@@ -137,7 +137,10 @@ def player_sites(vm, path=None):
         called(event, f"<{event_type} as core::clone::Clone>::clone")
         called(event, "<alloc::raw_vec::RawVec<gw2_rebuild::graphwar_game_recorder::EventInfo>>::grow_one")
     save = called(record or event, save_name)
-    drop = f"core::ptr::drop_glue::<{event_type}>"
+    # Symbol mangling and the codegen version are independent.
+    old = rustc_196(vm.binary_file)
+    drop_name = "drop_in_place" if old else "drop_glue"
+    drop = f"core::ptr::{drop_name}::<{event_type}>"
     drop_pc = called(record or event, drop)
     check(drop_pc == called(save, drop), "different recorder event destructors")
 
@@ -204,7 +207,8 @@ def player_sites(vm, path=None):
     ref_counted = "godot_core::gen::classes::ref_counted::re_export::RefCounted"
     ref_rtti = f"<godot_core::obj::raw_gd::RawGd<{ref_counted}>>::check_rtti"
     gz = "flate2::gz::write::GzEncoder<alloc::vec::Vec<u8>>"
-    write_all = f"<{gz} as core::io::write::Write>::write_all"
+    write_trait = "std::io::Write" if old else "core::io::write::Write"
+    write_all = f"<{gz} as {write_trait}>::write_all"
     finish = f"<{gz}>::try_finish"
     inline = None
     if any(p in targets(encoder) and n == write_all for p, n in vm.symbols):
@@ -217,7 +221,8 @@ def player_sites(vm, path=None):
             p in targets(encoder) and n == status for p, n in vm.symbols
         ) else encoder)
         compress_vec = called(writer, "<flate2::mem::Compress as flate2::zio::Ops>::run_vec")
-        error = called(writer, "<core::io::error::Error>::new::<&str>")
+        io_crate = "std" if old else "core"
+        error = called(writer, f"<{io_crate}::io::error::Error>::new::<&str>")
         code = body(writer)
         indices = [k for k, i in enumerate(code) if target(i) == compress_vec]
         check(len(indices) in (1, 2), ("write and retry sites", indices))
@@ -256,6 +261,7 @@ def player_sites(vm, path=None):
         check(created < invoke)
         inline = (text, create, created, cmp_.address)
     return SimpleNamespace(
+        rustc_196=old,
         new=new,
         borrowed=borrowed,
         event=event,
@@ -333,7 +339,8 @@ class Recorder(Machine):
         check(self.blocks[self.me] == (80, 8))
         check(self.rd(self.me, 72) == words(1, 2, MASK, 0, 8, 0, self.me, queue, modules))
         self.initial = self.state()
-        check(self.initial == (8 if self.ref or getattr(s, "legacy_196", False) else 255), ("raw None", self.initial))
+        self.rustc_196 = self.ref or s.rustc_196
+        check(self.initial == (8 if self.rustc_196 else 255), ("raw None", self.initial))
         self.wr(self.me + 16, words(0))
 
         def clock(u):

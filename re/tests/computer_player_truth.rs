@@ -3,8 +3,9 @@
 
 use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::_scaffold::rng::ChaCha12;
+use gw2_rebuild::_scaffold::offline_evolution::ComputerFunctionThread;
 use gw2_rebuild::graphwar_computer_player_manager::{
-    BotParams, ComputerFunctionThread, ComputerPlayers, NewBot, SUBSCRIBED_EVENTS,
+    BotParams, ComputerPlayers, NewBot, SUBSCRIBED_EVENTS,
 };
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
