@@ -143,14 +143,18 @@ impl GraphwarGameClient {
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
     ) -> Self {
-        Self::with_transport::<std::net::TcpStream>(addr, config, None)
+        Self::with_transport::<std::net::TcpStream>(
+            addr, config,
+            #[cfg(any(test, not(feature = "player-build")))]
+            None,
+        )
     }
 
-    /// Construct a game client over a generic [`Transport`] with an optional campaign rank override.
+    /// Construct a game client over a generic [`Transport`].
     pub fn with_transport<S: Transport + Send + 'static>(
         addr: Option<std::net::SocketAddr>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
-        level_override: Option<Box<dyn Fn() -> Option<u32>>>,
+        #[cfg(any(test, not(feature = "player-build")))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) -> Self {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
@@ -162,14 +166,11 @@ impl GraphwarGameClient {
         modules.borrow_mut().add_module(GraphwarClientConnectionHandler::<S>::new(
             &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint,
         ));
-        modules.borrow_mut().add_module(match level_override {
-            None => GraphwarLocalPlayerManager::new(
-                &mut handler, queue.clone(), Rc::downgrade(&modules), config,
-            ),
-            Some(read) => GraphwarLocalPlayerManager::with_level_override(
-                &mut handler, queue.clone(), Rc::downgrade(&modules), config, Some(read),
-            ),
-        });
+        modules.borrow_mut().add_module(GraphwarLocalPlayerManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules), config,
+            #[cfg(any(test, not(feature = "player-build")))]
+            level_override,
+        ));
         register_game_modules(&modules, &mut handler, &queue, true, false);
         Self {
             event_queue: queue,

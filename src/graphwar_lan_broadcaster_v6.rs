@@ -11,7 +11,6 @@ pub use crate::_scaffold::lan_runtime::LanTickSummary;
 type LanTickSummary = ();
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
-use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_turn_manager::TurnMode;
 
@@ -285,18 +284,8 @@ impl GraphwarLanBroadcasterV6 {
         self.rooms.get(from).map(|r| &r.info)
     }
 
-    pub fn get_room_snapshot(&self, from: &SocketAddr) -> Option<RoomSnapshot> {
-        self.get_game_info(from).map(RoomSnapshot::from)
-    }
-
     pub fn get_all_games(&self) -> impl Iterator<Item = (&SocketAddr, &GameInfo)> {
         self.rooms.iter().map(|(addr, room)| (addr, &room.info))
-    }
-
-    pub fn get_games(&self) -> Vec<(SocketAddr, RoomSnapshot)> {
-        self.get_all_games()
-            .map(|(addr, room)| (*addr, RoomSnapshot::from(room)))
-            .collect()
     }
 
     /// Closes the active UDP socket while preserving cached rooms, local room metadata, and timer state.

@@ -166,6 +166,10 @@ def linux(m):
     return entries, rec, queries
 
 
+SKIN_BUTTON = (
+    "<gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl>::"
+    "skin_button_pressed::<gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile>"
+)
 SKIN_REFRESH = (
     "<gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile as "
     "gw2_rebuild::graphwar_player_screen_control::SkinSelection>::refresh"
@@ -258,6 +262,9 @@ def player(m, path):
     }
     refresh = [a for a, n in m.symbols if n == SKIN_REFRESH]
     aux.update(refresh)
+    # The click thunk may keep a distinct skin_button_pressed specialization.
+    if refresh:
+        aux.update(a for a, n in m.symbols if n == SKIN_BUTTON)
     # With video support, image and video saves share one holder lookup.
     media = [a for a, n in m.symbols if n in MEDIA_HELPERS]
     if media:
@@ -282,6 +289,11 @@ def player(m, path):
         (helper,) = refresh
         (caller,) = incoming[helper]
         eq(caller.op, "call")
+        if names[caller.owner] == SKIN_BUTTON:
+            (outer,) = incoming[caller.owner]
+            eq(outer.op, "call")
+            print("skin_button_pressed", hex(outer.site), "->", hex(caller.owner), "refresh", hex(caller.site), "->", hex(helper))
+            caller = outer
         eq("::PlayerScreenHost>::SKIN_PRESSED::" in names[caller.owner], True)
         eq([entries[e.target] for e in direct if e.owner == helper], ["GraphwarRootNode"])
     if media:

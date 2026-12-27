@@ -6,15 +6,6 @@ use std::net::SocketAddr;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::graphwar_game_info::GameInfo;
-use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-use crate::graphwar_turn_manager::TurnMode;
-
-/// Registered Godot class name.
-pub const CLASS: &str = "GraphwarLanVBox";
-
-/// Godot base class name.
-pub const BASE_CLASS: &str = "VBoxContainer";
-
 /// Scene resource path instantiated for each discovered room entry.
 pub const ROW_SCENE: &str = "res://game_room_entry.tscn";
 
@@ -32,89 +23,9 @@ pub const ROW_NODE_NAMES: [(&str, u32); 7] = [
     ("TimeModeButton", 14),
 ];
 
-/// Number of ASCII spaces padded on each side of the formatted player count label.
-pub const PLAYER_COUNT_PAD: usize = 2;
-
-/// Byte offset of `Sender<SocketAddr>` inside `GraphwarLanVBox`.
-pub const SENDER_OFFSET: usize = 0x00;
-
-/// Byte offset of `Receiver<SocketAddr>` inside `GraphwarLanVBox`.
-pub const RECEIVER_OFFSET: usize = 0x10;
-
-/// Byte offset of `Base<VBoxContainer>` inside `GraphwarLanVBox`.
-pub const BASE_OFFSET: usize = 0x20;
-
-/// Byte offset of the cached row `HashMap<SocketAddr, Gd<Control>>` inside `GraphwarLanVBox`.
-pub const ROWS_OFFSET: usize = 0x38;
-
-/// Byte offset of `show_global` inside `GraphwarLanVBox`.
-pub const SHOW_GLOBAL_OFFSET: usize = 0x68;
-
-/// Total size in bytes of `GraphwarLanVBox` on 64-bit release builds.
-pub const INSTANCE_SIZE: usize = 0x70;
-
-/// Initial value of `show_global` (`false` selects the local LAN tab).
-pub const DEFAULT_SHOW_GLOBAL: bool = false;
-
-/// Byte stride of each `(SocketAddr, Gd<Control>)` bucket in the row cache.
-pub const ROW_BUCKET_BYTES: usize = 48;
-
-/// Byte stride of each bucket in the LAN broadcaster room table.
-pub const LAN_BUCKET_BYTES: usize = 0x78;
-
-/// Byte offset of the module/backend container field on `GraphwarRootNode`.
-pub const ROOT_MODULE_CONTAINER_OFFSET: usize = 0x1668;
-
-/// Byte offset of `GraphwarTextureLoader` on `GraphwarRootNode`.
-pub const ROOT_TEXTURE_LOADER_OFFSET: usize = 0x16a0;
-
-/// Byte offset of the LAN broadcaster slot inside the backend container.
-pub const CONTAINER_LAN_SLOT: usize = 0x128;
-
-/// Byte offset of the LAN room table relative to the backend container.
-pub const LAN_TABLE_OFFSET: usize = 0x1a0;
-
-/// Byte offset of the broker handler slot inside the backend container.
-pub const CONTAINER_BROKER_SLOT: usize = 0x240;
-
-/// Byte offset of the broker room table relative to the backend container.
-pub const BROKER_TABLE_OFFSET: usize = 0x248;
-
-/// Number of `GameInfo` fields rendered into a room row (name, player count, locked, and 4 modes).
-pub const CONSUMED_FIELDS: usize = 7;
-
 /// Formats a room player count as `"  {count}  "` with two spaces on each side.
 pub fn format_player_count(count: u32) -> String {
-    let pad = " ".repeat(PLAYER_COUNT_PAD);
-    format!("{pad}{count}{pad}")
-}
-
-/// Owned room data returned by the backend snapshot APIs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoomSnapshot {
-    pub room_name: String,
-    pub current_player_count: u32,
-    pub address: Option<SocketAddr>,
-    pub axis_mode: AxisMode,
-    pub function_mode: FunctionMode,
-    pub turn_mode: TurnMode,
-    pub time_mode: TimeMode,
-    pub locked: bool,
-}
-
-impl From<&GameInfo> for RoomSnapshot {
-    fn from(info: &GameInfo) -> Self {
-        Self {
-            room_name: info.room_name.clone(),
-            current_player_count: info.current_player_count,
-            address: Some(info.address),
-            axis_mode: info.axis_mode,
-            function_mode: info.function_mode,
-            turn_mode: info.turn_mode,
-            time_mode: info.time_mode,
-            locked: info.locked,
-        }
-    }
+    "  ".to_owned() + &count.to_string() + "  "
 }
 
 #[cfg(not(feature = "player-build"))]
@@ -134,7 +45,7 @@ use {
     crate::graphwar_button::GraphwarButton,
     crate::graphwar_nodes::GraphwarNodes,
     crate::graphwar_root_node::GraphwarRootNode,
-    godot::classes::{Button, Control, IVBoxContainer, Label, Node, PackedScene, VBoxContainer},
+    godot::classes::{Button, Control, IVBoxContainer, Label, PackedScene, VBoxContainer},
     godot::prelude::*,
     std::{cell::RefCell, rc::Rc},
 };
@@ -143,15 +54,27 @@ use {
 #[cfg(feature = "gdext-bindings")]
 #[derive(GodotClass)]
 #[class(base = VBoxContainer)]
-#[repr(C)]
 pub struct GraphwarLanVBox {
-    sender: Sender<SocketAddr>,
-    receiver: Receiver<SocketAddr>,
     base: Base<VBoxContainer>,
     rows: HashMap<SocketAddr, Gd<Control>>,
+    sender: Sender<SocketAddr>,
+    receiver: Receiver<SocketAddr>,
     #[cfg_attr(not(feature = "player-build"), var(get = get_show_global, set = set_show_global))]
     show_global: bool,
 }
+
+#[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+
+    let base_size = size_of::<Base<VBoxContainer>>();
+    assert!(offset_of!(GraphwarLanVBox, sender) == 0);
+    assert!(offset_of!(GraphwarLanVBox, receiver) == 16);
+    assert!(offset_of!(GraphwarLanVBox, base) == 32);
+    assert!(offset_of!(GraphwarLanVBox, rows) == 32 + base_size);
+    assert!(offset_of!(GraphwarLanVBox, show_global) == 80 + base_size);
+    assert!(size_of::<GraphwarLanVBox>() == 88 + base_size);
+};
 
 #[cfg(feature = "gdext-bindings")]
 #[godot_api]
@@ -244,7 +167,7 @@ impl GraphwarLanVBox {
             let row = self.rows.entry(addr).or_insert_with(|| {
                 let scene = load::<PackedScene>(ROW_SCENE);
                 let row = scene.instantiate_as::<Control>();
-                owner.add_child(&row.clone().upcast::<Node>());
+                owner.add_child(&row);
                 let mut join = Nodes::get_child_node_by_name::<GraphwarButton>(
                     row.clone().upcast(),
                     ROW_NODE_NAMES[0].0,
@@ -274,12 +197,12 @@ impl GraphwarLanVBox {
             );
             Nodes::get_node_by_name_rec::<Label>(row.clone().upcast(), ROW_NODE_NAMES[1].0)
                 .unwrap()
-                .set_text(&GString::from(info.room_name.as_str()));
-            Nodes::get_node_by_name_rec::<Label>(row.clone().upcast(), ROW_NODE_NAMES[2].0)
-                .unwrap()
-                .set_text(&GString::from(
-                    format_player_count(info.current_player_count).as_str(),
-                ));
+                .set_text(&info.room_name);
+            let mut player_count =
+                Nodes::get_node_by_name_rec::<Label>(row.clone().upcast(), ROW_NODE_NAMES[2].0)
+                    .unwrap();
+            let count = format_player_count(info.current_player_count);
+            player_count.set_text(&count);
             let mut axis =
                 Nodes::get_node_by_name_rec::<Button>(row.clone().upcast(), ROW_NODE_NAMES[3].0)
                     .unwrap();

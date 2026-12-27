@@ -164,10 +164,9 @@ fn replay_entry(
     info
 }
 
-#[repr(C)]
 struct ReplayCapture {
-    replay_tx: Sender<LoadedGame>,
     file_name: String,
+    replay_tx: Sender<LoadedGame>,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -201,14 +200,13 @@ mod diagnostics;
 
 #[cfg(feature = "gdext-bindings")]
 /// Controller driving the replay browser screen (`ReplaysContainer`).
-#[repr(C)]
 #[derive(Debug)]
 pub struct GraphwarReplayScreenControl {
-    replay_tx: Sender<LoadedGame>,
-    replay_reader: GraphwarReplayReader,
-    pending_replays: VecDeque<String>,
     self_weak: Weak<RefCell<Self>>,
+    replay_reader: GraphwarReplayReader,
     entries: HashMap<String, Gd<Control>>,
+    pending_replays: VecDeque<String>,
+    replay_tx: Sender<LoadedGame>,
     root_node: Gd<Node>,
     replays_container: Gd<VBoxContainer>,
 }

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from capstone import CS_AC_WRITE, CS_ARCH_X86, CS_MODE_64, Cs
 from capstone.x86_const import X86_OP_MEM, X86_REG_RSP
-from player_machine import CX, DI, DX, IP, R8, R9, SI, SP
+from player_machine import CX, DI, DX, IP, R8, R9, SI, SP, rustc_196
 from replay_control_oracle import Screen, event, named, packed
 from replay_owner import Player, eq, words
 from setup_pair import WRITER
@@ -301,6 +301,9 @@ class Browser(Player):
     def __init__(self, path, *, previous=False):
         super().__init__(path)
         self.previous = previous
+        # Both load_impl and decrement_mut return a success niche in the low word.
+        self.rustc_196 = rustc_196(path)
+        self.success = 3 if self.rustc_196 else 2**32 - 1
         owner = "Directory" if previous else "GraphwarReplayReader"
         self.read_entry = self.pick(f"::{owner}>::load_game")
         self.probe_case("valid", verbose=False)
@@ -432,7 +435,7 @@ class Browser(Player):
     def scene(self, u):
         self.record("scene")
         self.senders(1)
-        return self.result(u, words(2**32 - 1, 105, 106))
+        return self.result(u, words(self.success, 105, 106))
 
     def instantiate(self, u):
         eq(self.rd(u.reg_read(DI), 16), words(105, 106))
@@ -492,7 +495,7 @@ class Browser(Player):
         eq(self.rd(box, 16), self.rd(self.ctrl, 16))
         eq(self.rd(self.rq(box + 24), self.rq(box + 32)), b"123")
         self.record("release")
-        return self.result(u, words(2**32 - 1, 0, 0))
+        return self.result(u, words(self.success, 0, 0))
 
     def insert(self, u, *_):
         eq(u.reg_read(SI), self.ctrl + 80)

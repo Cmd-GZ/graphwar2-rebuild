@@ -120,8 +120,20 @@ class Probe:
         def site(pc, suffix):
             return pc if self.ref else vm.pick(suffix)
 
-        self.send = site(0x4782F0, OWNER + "send_all_info_events")
-        self.remove = site(0x4783F0, OWNER + "handle_entity_removed_event")
+        # The optimized player can inline both methods. Enter its two
+        # subscribers with a real Weak and verify the owner counts on return.
+        callback = OWNER + "subscribe_to_events_event_handler::"
+        self.send = site(0x4782F0, callback + "{closure#0}")
+        self.remove = site(0x4783F0, callback + "{closure#1}")
+        # In the 1.99 inline subscriber the payload load can precede both
+        # the RefCell borrow and the tag check. Pin the two consecutive loads.
+        self.prefetch = None
+        if not self.ref:
+            entry = vm.rd(self.remove, 112)
+            loads = bytes.fromhex("48 8b 0e 8b 46 08")
+            if loads in entry:
+                check(entry.count(loads) == 1 and not old, "ambiguous removal prefetch")
+                self.prefetch = self.remove + entry.index(loads) + 3
         self.remote = site(
             0x3E2830, "::GraphwarRemoteEventHandler>::handle_server_remote_event"
         )
@@ -143,6 +155,8 @@ class Probe:
         self.rc, self.q, self.e, self.mod, self.qp, self.buf, self.tmp = [
             vm.alloc(sz) for sz in (96, 88, 72, 8, 8, 64 * 72, 64 * 72)
         ]
+        self.env = vm.alloc(8)
+        vm.wr(self.env, words(self.rc))
         self.table = self.rc + 48
         vm.wr(self.rc, words(1, 5, 0, self.rc, self.q, 0))
         vm.wr(self.qp, words(self.q))
@@ -268,10 +282,12 @@ class Probe:
         entries = dict(before[0])
         vm.wr(self.q + 80, bytes([int(staged)]))
         vm.wr(self.q + 16, words(int(failure == "busy")))
-        tag = 5 if failure == "panic" else 56 if op == "set" else 14
+        tag = 5 if failure == "panic" or op == "send" else 56 if op == "set" else 14
         vm.wr(self.e, (words(TAG + tag) + pack("<IB", k, value)).ljust(72, b"\0"))
         if op == "set":
             vm.invoke(self.remote, self.e, self.qp, self.mod)
+        elif not self.ref:
+            vm.invoke(self.send if op == "send" else self.remove, self.env, self.e)
         elif op == "send":
             vm.invoke(self.send, self.rc + 24)
         else:
@@ -289,12 +305,16 @@ class Probe:
         check(vm.rq(self.q + 16) == int(failure == "busy"), "queue borrow leak")
         if failure:
             prefix = ["lookup"] if op == "set" else []
+            if failure == "panic" and self.prefetch is not None:
+                check(self.sites["remove.input"][-1] == hex(self.prefetch), "payload prefetch")
+                print("wrong-tag input read before panic", hex(self.prefetch))
+                prefix.append("input")
             expected = ["panic"] if failure == "panic" else ["blocked", "busy"]
             check(
                 self.log == prefix + expected and not out and after == before,
                 ("failure", self.log),
             )
-            # The setter's owning frame is still live at the artificial stop.
+            # The active call's owning frame is still live at the artificial stop.
             vm.wr(self.rc, words(1, 5, 0))
             vm.wr(self.q + 16, words(0))
             return

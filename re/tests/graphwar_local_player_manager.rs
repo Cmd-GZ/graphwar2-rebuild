@@ -282,7 +282,7 @@ fn all_callbacks_match_wrapped_queues_and_first_player_gates() {
                 level.get()
             }
         };
-        let m = GraphwarLocalPlayerManager::with_level_override(
+        let m = GraphwarLocalPlayerManager::new(
             &mut handler,
             queue.clone(),
             Rc::downgrade(&modules),
@@ -340,7 +340,7 @@ fn normal_callbacks_keep_their_original_borrow_order() {
     let bots = Rc::new(RefCell::new(ComputerPlayers::default()));
     modules.borrow_mut().add_module(bots.clone());
     let m =
-        GraphwarLocalPlayerManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules), None);
+        GraphwarLocalPlayerManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules), None, None);
     m.borrow_mut().player_ids.push(3);
     let hold = queue.borrow_mut();
     assert!(catch_unwind(AssertUnwindSafe(|| {

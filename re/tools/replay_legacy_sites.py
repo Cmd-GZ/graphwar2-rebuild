@@ -88,22 +88,47 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     check(vm.rd(serde_return, 5) == bytes.fromhex("4885c00f85"), "expected test rax, rax / jne")
 
     # The erased Write::write_all name has several specializations. Follow
-    # save_game's actual edge, including its out-of-line status writer, and
-    # inject only at the nonempty run_vec call in either shape.
-    finish_name = "flate2::gz::write::GzEncoder<W>::try_finish"
+    # save_game's actual edge and inject only at the nonempty run_vec call.
+    run_name = "<flate2::mem::Compress as flate2::zio::Ops>::run_vec"
+    gz = "flate2::gz::write::GzEncoder<W>::"
+    zio = "flate2::zio::Writer<W,D>::"
+    [finish_name] = {
+        n for pc, n in vm.symbols if n in {gz + "try_finish", gz + "finish"} and pc in targets(save)
+    }
     finish = called(save, finish_name)
     code = body(save)
-    [finished] = [i.address for i in code if target(i) == finish]
-    run_name = "<flate2::mem::Compress as flate2::zio::Ops>::run_vec"
+    [finished] = [i.address for i in code if i.mnemonic == "call" and target(i) == finish]
+    if finish_name == gz + "finish":
+        # finish returns a Vec indirectly. When try_finish is inlined, inject
+        # the scalar io::Error at the inner Writer::finish call instead.
+        wrapper = body(finish)
+        finish = called(finish, zio + "finish")
+        [j] = [j for j, i in enumerate(wrapper) if target(i) == finish]
+        check(wrapper[j].mnemonic == "call" and j > 0, "writer finish edge")
+        check((wrapper[j - 1].mnemonic, wrapper[j - 1].op_str) == ("mov", "rdi, rbx"))
+        check((wrapper[j + 1].mnemonic, wrapper[j + 1].op_str) == ("test", "rax, rax"))
+        check(wrapper[j + 4].mnemonic == "je" and wrapper[j + 5].op_str == "qword ptr [r14 + 8], rax")
+        flush, inner = body(finish), called(finish, run_name)
+        [j] = [j for j, i in enumerate(flush) if target(i) == inner]
+        check(
+            flush[j].mnemonic == "call" and [(i.mnemonic, i.op_str) for i in flush[j - 3:j]]
+            == [("xor", "edx, edx"), ("mov", "rcx, rbx"), ("mov", "r8d, 4")],
+            "expected empty input and FlushCompress::Finish",
+        )
     write_name = "std::io::Write::write_all"
     writer = save
+    status = zio + "write_with_status"
     if any(n == write_name and pc in targets(save) for pc, n in vm.symbols):
         check(not targets(save).intersection(vm.sites(run_name)), "ambiguous gzip route")
         write_all = called(save, write_name)
         [write] = [i for i in code if target(i) == write_all]
         check(write.mnemonic == "call")
         invoke = write.address
-        writer = called(write_all, "flate2::zio::Writer<W,D>::write_with_status")
+        if any(n == status and pc in targets(write_all) for pc, n in vm.symbols):
+            check(not targets(write_all).intersection(vm.sites(run_name)), "ambiguous write_all")
+            writer = called(write_all, status)
+        else:
+            writer = write_all
     run = called(writer, run_name)
     error = called(writer, "<std::io::error::Error>::new::<&str>")
     loop = body(writer)
@@ -111,6 +136,13 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     if writer == save:
         [index] = indices
         invoke = loop[index].address
+    elif writer == write_all:
+        [index] = indices
+        check(
+            [(i.mnemonic, i.op_str) for i in loop[index - 3:index]]
+            == [("mov", "rdx, r13"), ("mov", "rcx, rbx"), ("xor", "r8d, r8d")],
+            "expected Write::write_all input and FlushCompress::None",
+        )
     else:
         index, zero = indices
         length = loop[index - 3]

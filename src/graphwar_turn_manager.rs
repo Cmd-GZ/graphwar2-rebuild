@@ -315,11 +315,11 @@ impl GraphwarTurnManager {
             GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container).unwrap();
         let mode = modes.borrow().time_mode;
         let mut data = self.data.lock().unwrap();
-        let deadline = data.start_timer(now, mode);
+        data.start_timer(now, mode);
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
-                end_of_turn_tick: deadline.unwrap_or(0),
+                end_of_turn_tick: if data.timer_on as u8 == 0 { 0 } else { data.end_of_turn_tick },
                 time_mode: mode,
             }));
     }
@@ -462,13 +462,12 @@ impl GraphwarTurnManager {
 
 impl GraphwarTurnData {
     /// Compute the turn deadline tick for `mode` at 60 Hz, leaving `end_of_turn_tick` unchanged for `TimerInf`.
-    fn start_timer(&mut self, now: u32, mode: TimeMode) -> Option<u32> {
+    fn start_timer(&mut self, now: u32, mode: TimeMode) {
         let deadline = mode.seconds().map(|seconds| now.wrapping_add(seconds * 60));
         self.timer_on = u32::from(deadline.is_some());
         if let Some(tick) = deadline {
             self.end_of_turn_tick = tick;
         }
-        deadline
     }
 }
 

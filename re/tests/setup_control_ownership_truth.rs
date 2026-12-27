@@ -296,14 +296,32 @@ struct RealClientSceneHost {
 }
 
 impl RealClientSceneHost {
+    fn room_client(
+        addr: Option<SocketAddr>,
+        config: Rc<RefCell<GraphwarPlayerConfig>>,
+    ) -> GraphwarGameClient {
+        #[cfg(not(feature = "player-build"))]
+        {
+            GraphwarGameClient::with_transport::<std::net::TcpStream>(
+                addr,
+                Some(config),
+                Some(Box::new(|| None)),
+            )
+        }
+        #[cfg(feature = "player-build")]
+        {
+            // There is no Godot FileAccess in this layout harness. The player
+            // still records local IDs without a saved profile. The profile
+            // and rank requests are checked separately by local_profile_queue.
+            drop(config);
+            GraphwarGameClient::new(addr, None)
+        }
+    }
+
     fn new_with_client(addr: Option<SocketAddr>) -> Self {
         let config = Rc::new(RefCell::new(GraphwarPlayerConfig::default()));
         let mut backend = GraphwarBackend::new(config.clone());
-        let client = GraphwarGameClient::with_transport::<std::net::TcpStream>(
-            addr,
-            Some(config),
-            Some(Box::new(|| None)),
-        );
+        let client = Self::room_client(addr, config);
         backend.client = Some(client);
         Self {
             backend: Rc::new(RefCell::new(backend)),
@@ -348,11 +366,7 @@ impl RealClientSceneHost {
 
     fn start_fresh_client(&mut self, addr: Option<SocketAddr>) {
         let config = Rc::new(RefCell::new(GraphwarPlayerConfig::default()));
-        let client = GraphwarGameClient::with_transport::<std::net::TcpStream>(
-            addr,
-            Some(config),
-            Some(Box::new(|| None)),
-        );
+        let client = Self::room_client(addr, config);
         let mut backend = self.backend.borrow_mut();
         backend.client = Some(client);
         backend.resubscribe_to_events();

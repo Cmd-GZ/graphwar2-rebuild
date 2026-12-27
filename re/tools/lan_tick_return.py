@@ -22,7 +22,7 @@ from backend_lan_oracle import Publish
 from lan_lifetime_oracle import Lan, NS, PORT, address
 from linux_oracle import LinuxOracle, _require as check, jsonl
 from module_container_oracle import AndroidOracle
-from player_machine import AX, CX, DI, DX, IP, SI, SP, XMM0, Machine
+from player_machine import AX, CX, DI, DX, IP, SI, SP, XMM0, Machine, rustc_196
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
 
 
@@ -142,8 +142,8 @@ class InlineBackend:
         self.root = vm.alloc(0x210)
         # No button/replay receivers or pending capture timer.
         for offset in (0x90, 0xA0):
-            vm.wr(self.root + offset, struct.pack("<q", -1))
-        vm.wr(self.root + 0xD8, struct.pack("<i", -1))
+            vm.wr(self.root + offset, struct.pack("<q", 3 if vm.legacy else -1))
+        vm.wr(self.root + 0xD8, struct.pack("<i", NS if vm.legacy else -1))
         vm.wr(self.root + 0x168, struct.pack("<Q", self.owner))
         observe(vm, release.address, self.before_release)
 
@@ -167,6 +167,23 @@ class InlineBackend:
 
 
 class Player(Machine):
+    def __init__(self, path):
+        super().__init__(path)
+        self.legacy = rustc_196(path)
+
+    @staticmethod
+    def direct_broker_call(code, call):
+        # With codecs the backend can retain its frame but call a unit-returning
+        # broker directly. Identify this by the producer of RDI, not its value.
+        i = code.index(call)
+        guard, skip, add, receiver = code[i - 4:i]
+        if (receiver.mnemonic, receiver.op_str) != ("mov", "rdi, rbx"):
+            return False
+        check(guard.mnemonic == "cmp" and guard.op_str == "qword ptr [rbx + 0x228], 0"
+              and skip.mnemonic == "je" and skip.operands[0].imm == call.address + call.size
+              and add.mnemonic == "add" and add.op_str == "rbx, 0x228", "direct broker guard")
+        return True
+
     def host(self, u, name):
         if name == "clock_gettime":
             self.wr(u.reg_read(SI), struct.pack("<QQ", *divmod(self.now, NS)))
@@ -209,9 +226,9 @@ class Player(Machine):
                   "broker tail call")
         else:
             check(self.rq(sp) == self.broker_edge.address + self.broker_edge.size, "broker caller")
-            if self.inline:
+            if self.inline or self.direct_broker:
                 check(sp < self.stack_top - 8 and u.reg_read(DI) == self.broker_slot,
-                      "inlined backend broker receiver")
+                      "direct broker receiver")
             else:
                 check(u.reg_read(SI) == self.broker_slot and sp < u.reg_read(DI) < self.stack_top,
                       "broker receiver and stack output")
@@ -239,6 +256,8 @@ class Player(Machine):
         call = edge(self, backend_code, lan)
         self.broker_edge = edge(self, backend_code, broker, ("call", "jmp"))
         self.inline = None if frames else InlineBackend(self, backend, backend_code, self.broker_edge)
+        self.direct_broker = (not self.inline and self.broker_edge.mnemonic == "call" and
+                              self.direct_broker_call(backend_code, self.broker_edge))
         if self.inline:
             check(call.address + call.size == self.inline.guard, "LAN return to broker guard")
         edge(self, lan_code, recv)
@@ -274,7 +293,8 @@ class Player(Machine):
                 state = (stamp, fd, self.rq(slot + 0x90))
             trace.append((tuple(self.steps), state))
 
-        self.wr(slot, struct.pack("<q", -2))
+        absent = struct.pack("<Q", (1 << 63) + 1 if self.legacy else (1 << 64) - 2)
+        self.wr(slot, absent)
         frame(0, [], None)
         self.invoke(self.pick("::GraphwarLanBroadcasterV6>::new"), slot, PORT)
         frame(0, [], 0)
@@ -292,7 +312,7 @@ class Player(Machine):
         frame(3 * NS + 2, ["recv"], 2 * NS + 2)
         check(len(seen) == 6, "seven broker-free cases")
         frame(3 * NS + 3, ["recv", "send"], 3 * NS + 3, broker_on=True)
-        self.wr(slot, struct.pack("<q", -2))
+        self.wr(slot, absent)
         frame(4 * NS, [], None, broker_on=True)
         check(len(seen) == 7, "broker controls")
         print(f"{len(trace)} frames, {len(seen)} LAN returns poisoned, 3 datagrams "

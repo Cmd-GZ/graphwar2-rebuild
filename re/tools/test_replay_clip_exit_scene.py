@@ -1,11 +1,88 @@
 """Negative controls for the offline parts of the Linux clip probe."""
 
 import unittest
+from unittest.mock import patch
 
-from replay_clip_exit_scene import check_master, mute_fields, process_receivers, video_receiver
+from replay_clip_exit_scene import (
+    check_master,
+    late_receivers,
+    mute_fields,
+    process_receivers,
+    switch_edges,
+    video_receiver,
+)
 
 
 class ClipTraceTests(unittest.TestCase):
+    def test_late_reload_requires_all_incoming_paths(self):
+        rows = [
+            "mov rbx,QWORD PTR [rsp+0x8]",
+            "mov rdx,rbx",
+            "nop",
+            "mov rax,QWORD PTR [rdx+0xc8]",
+            "cmp rax,0xffffffffffffffff",
+            "movzx eax,BYTE PTR [rbx+0x105]",
+            "cmp BYTE PTR [rbx+0x105],0xff",
+            "jmp rcx",
+            "cmp BYTE PTR [rbx+0x104],0x4",
+            "movzx eax,BYTE PTR [rbx+0x104]",
+            "cmp BYTE PTR [rbx+0x105],0x6",
+        ]
+
+        def inspect(body, targets):
+            return late_receivers(
+                list(enumerate(body)), {0: "rbx"}, {7: targets}, 0x104, 0xC8, "0xffffffffffffffff",
+            )
+
+        self.assertEqual(inspect(rows, [8, 9]), ("rbx", "rbx", "rbx", "rdx"))
+        for j, op in (
+            (1, "mov rdx,rdi"),
+            (2, "call 420000"),
+            (2, "xor edx,edx"),
+            (2, "mov dl,0x0"),
+            (2, "sub rsp,0x8"),
+            (3, "mov rax,QWORD PTR [rdx+0xc0]"),
+            (4, "cmp rax,0x0"),
+            (8, "cmp BYTE PTR [rbx+0x104],0x5"),
+            (9, "movzx eax,BYTE PTR [rcx+0x104]"),
+            (10, "cmp BYTE PTR [rbx+0x105],0x7"),
+        ):
+            with self.subTest(replacement=op), self.assertRaises(ValueError):
+                inspect(rows[:j] + [op] + rows[j + 1 :], [8, 9])
+        for edges in ([], [8, 99], [9], [8, 3]):
+            with self.subTest(edges=edges), self.assertRaises(ValueError):
+                inspect(rows, edges)
+
+    def test_signed_dispatch_needs_two_complete_tables(self):
+        rows = []
+        for base in (0x100, 0x200):
+            rows.extend((
+                f"lea rax,[rip+0x10] # {base:x} <table>",
+                "movsxd rcx,DWORD PTR [rax+rcx*4]",
+                "add rcx,rax",
+                "jmp rcx",
+            ))
+        first = "100 fcffffff 04000000 08000000 0c000000\n110 fcffffff fcffffff fcffffff fcffffff"
+        second = "200 fcffffff 04000000 08000000 0c000000\n210 10000000"
+
+        def inspect(frame, a, b):
+            with patch("replay_clip_exit_scene.subprocess.check_output", side_effect=[a, b]):
+                return switch_edges(list(enumerate(frame)), "fake.so")
+
+        self.assertEqual(inspect(rows, first, second), {
+            3: [252, 260, 264, 268] + [252] * 4,
+            7: [508, 516, 520, 524, 528],
+        })
+        for frame, a, b in (
+            (rows[:-4], first, second),
+            (rows, first, second.splitlines()[0]),
+            (rows, first.replace("110 ", "114 "), second),
+            (rows, first, second[:-1]),
+            (rows[:2] + ["add rcx,rdx"] + rows[3:], first, second),
+        ):
+            with self.subTest(case=(frame, a, b)), self.assertRaises(ValueError):
+                inspect(frame, a, b)
+
     def test_repeated_clear_still_writes_master(self):
         write = [0, 0, 0, 0]
         check_master({"calls": ["add", "hidden0"], "mutes": [write]}, 0, "clip+1")

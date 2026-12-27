@@ -265,7 +265,49 @@ def logs(p, previous):
     )
 
 
-def selection(p, previous):
+def split_level_hooks(p, be, trace_entry, key_output):
+    """Pin the historical inline form before stubbing only the backend work."""
+    m = p.m
+    client = m.pick("::GraphwarRootNode>::start_local_client")
+    seq = m.rd(client, 64)
+    # begin exclusive borrow, test server, jump to release on None
+    sig = bytes.fromhex("48 c7 47 10 ff ff ff ff 83 7f 78 fe 0f 84")
+    equal(seq.count(sig), 1, "inline local server test")
+    at = seq.index(sig) + 8
+    release = client + at + 10 + struct.unpack_from("<i", seq, at + 6)[0]
+    equal(m.rd(release, 4), bytes.fromhex("48 ff 43 10"), "backend release")
+    equal(seq[at+10:at+16], bytes.fromhex("48 8d 7b 78 ff 15"), "port call")
+    slot = client + at + 20 + struct.unpack_from("<i", seq, at + 16)[0]
+    equal(m.rq(slot), m.pick("::GraphwarGameServer>::get_server_port"), "port guard")
+
+    def connect(u, *_):
+        equal(u.reg_read(DI), be, "inline backend")
+        trace_entry(u, "connect")
+        # Emulate a successful connect. wait_for_players is stubbed below.
+        m.wr(be + 0x1F8, words(1))
+        u.reg_write(IP, release)
+
+    def wait(u):
+        equal(u.reg_read(DI), be + 0x1F8, "inline client")
+        trace_entry(u, "wait")
+
+    def setup(u):
+        equal(u.reg_read(DI), be + 0x78, "inline server")
+        trace_entry(u, "setup")
+        key_output(u)
+
+    pc = client + at
+    m.uc.hook_add(UC_HOOK_CODE, connect, begin=pc, end=pc)
+    (wait_for_players,) = {
+        addr for addr, name in m.symbols
+        if "GraphwarGameClient>::wait_for_players::<" in name
+        and "GraphwarRootNode>::start_selected_level::" in name
+    }
+    p.hook(wait_for_players, wait)
+    p.hook(m.pick("::GraphwarGameServer>::setup_level"), setup)
+
+
+def selection(p, previous, split=False):
     """Keep both strings alive while the startup stubs replace the selected level."""
     m = p.m
     be, field, cmd = m.alloc(0x500), p.root + 0xB0, m.alloc(512)
@@ -284,7 +326,7 @@ def selection(p, previous):
 
     def entry(u, name):
         equal(m.rq(be + 16), MASK, name + " borrow")
-        if p.original or name != "server":
+        if p.original or (name != "server" and not split):
             equal(u.reg_read(DI), be + 24, name + " receiver")
         trace.append(name)
         if flip == name:
@@ -301,9 +343,15 @@ def selection(p, previous):
         entry(u, "connect")
         return 1
 
+    def key_output(u):
+        ptr, n = u.reg_read(SI), u.reg_read(DX)
+        buffers = {struct.unpack("<QQQ", header)[1]: text for text, header in strings.items()}
+        equal(ptr in buffers and n <= len(buffers[ptr]), True, "bounded level key")
+        trace.append(m.rd(ptr, n))
+
     def setup(u):
         entry(u, "setup")
-        trace.append(m.rd(u.reg_read(SI), u.reg_read(DX)))
+        key_output(u)
 
     def forward(u):
         entry(u, "forward")
@@ -323,17 +371,20 @@ def selection(p, previous):
     else:
         p.hook(m.pick("::GraphwarGameServer>::new"), server)
         p.hook(m.pick("::GraphwarGameServer>::start"), lambda u: None)
-        p.hook(
-            m.pick(
-                "::GraphwarBackend>::start_client_to_local_server::"
-                "<<gw2_rebuild::graphwar_backend::GraphwarBackend>::network_client>"
-            ),
-            connect,
-        )
-        p.hook(
-            m.pick(f"::GraphwarBackend>::setup_level::<<{ROOT}>::start_selected_level::{{closure#0}}>"),
-            setup,
-        )
+        if split:
+            split_level_hooks(p, be, entry, key_output)
+        else:
+            p.hook(
+                m.pick(
+                    "::GraphwarBackend>::start_client_to_local_server::"
+                    "<<gw2_rebuild::graphwar_backend::GraphwarBackend>::network_client>"
+                ),
+                connect,
+            )
+            p.hook(
+                m.pick(f"::GraphwarBackend>::setup_level::<<{ROOT}>::start_selected_level::{{closure#0}}>"),
+                setup,
+            )
         p.hook(m.pick("::GraphwarBackend>::button_pressed"), forward)
     m.uc.hook_add(UC_HOOK_MEM_READ, access, begin=field, end=field + 23)
     m.uc.hook_add(UC_HOOK_MEM_WRITE, access, begin=be + 16, end=be + 23)
@@ -353,8 +404,12 @@ def selection(p, previous):
         if flip != "absent":
             load = [("key", 8), ("key", 16)]
             start = [take, "server", release, take, "connect", release, take]
-            expected += load + start if previous else start + load
-            expected += ["setup", old if previous or flip == "stable" else new, release]
+            if split:
+                expected += [load[1], *start, load[0], "wait"]
+                expected += ["setup", old if flip == "stable" else new[:len(old)], release]
+            else:
+                expected += load + start if previous else start + load
+                expected += ["setup", old if previous or flip == "stable" else new, release]
         equal(trace, expected, flip)
         equal(m.rq(be + 16), 0, "backend after setup")
     for key in (
@@ -371,6 +426,8 @@ def selection(p, previous):
         m.wr(cmd, key + b"\0")
         m.invoke(p.button, p.root, cmd, len(key))
         equal(trace, [take, "forward", release], "forwarding")
+    if split:
+        print("reproduced separate reads of length and pointer in two synthetic replacements")
     print("4 selection cases and 8 forwarded keys matched")
 
 
@@ -378,17 +435,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--player", type=Path, action="append", required=True)
+    ap.add_argument("--split-level", type=Path, action="append", default=[])
     ap.add_argument("--previous", type=Path, action="append", default=[])
     args = ap.parse_args()
     if not __debug__:
         ap.error("run without -O")
-    if any(a.samefile(b) for a in args.player for b in args.previous):
+    if any(a.samefile(b) for x, y in ((args.player, args.previous + args.split_level),
+                                      (args.previous, args.split_level)) for a in x for b in y):
         ap.error("a player cannot also be a previous build")
-    for paths, previous in (([None, *args.player], False), (args.previous, True)):
+    for paths, previous in (([None, *args.player], False), (args.previous, True), (args.split_level, False)):
         for path in paths:
             p = Buttons(path)
             logs(p, previous)
-            selection(p, previous)
+            selection(p, previous, path in args.split_level)
 
 
 if __name__ == "__main__":

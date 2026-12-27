@@ -118,13 +118,15 @@ def locate(m, s):
         else:
             # 1.96 can spill a copy of the full discriminant after the
             # Sender. Require all three stores and execute them below.
-            check((tx_off, payload, tag) == (0, 8, 16), "sender payload")
+            check(tx_off >= 0 and tx_off % 8 == 0 and tag == tx_off + 16, "sender payload")
             worker = max(p for p, _ in m.symbols if p <= s.call)
             heads = decode(m, worker, s.call - worker)
             ops = [(x.mnemonic, x.op_str) for x in heads]
-            spills = [("mov", "qword ptr [rsp + 0x10], rdi"),
-                      ("mov", "qword ptr [rsp], rdi"),
-                      ("mov", "qword ptr [rsp + 8], rbx")]
+            def saved(offset, source):
+                base = "rsp" if offset == 0 else f"rsp + {offset:#x}" if offset > 9 else f"rsp + {offset}"
+                return "mov", f"qword ptr [{base}], {source}"
+
+            spills = [saved(tag, "rdi"), saved(tx_off, "rdi"), saved(payload, "rbx")]
             sites = [j for j in range(len(ops)) if ops[j:j+3] == spills]
             check(len(sites) == 1, "sender spill stores")
             j = sites[0]
@@ -151,7 +153,7 @@ def locate(m, s):
             else:
                 a, b, c = pre
                 out, arg = stack(a, "rdi"), stack(c, "rdx")
-                if saved_tag is not None:
+                if saved_tag is not None and not tx_off:
                     check(b.mnemonic == "mov" and b.op_str == "rsi, rsp", "sender at rsp")
                     ptr = 0
                 else:
@@ -241,13 +243,18 @@ def run(path, ref):
             m.wr(channel + 0x108, words(0, 8, 0, 0, 8, 0))
             m.wr(channel + 0x180, words(1, int(not closed), int(closed)))
             if saved_tag is not None:
-                check(saved_tag + 8 <= min(out, arg, ev), "overlapping sender spill")
+                # The three words can follow the return buffer or precede it.
+                check(
+                    saved_tag + 8 <= min(arg, ev)
+                    and (out + 24 <= tx or saved_tag + 8 <= out),
+                    "overlapping sender spill",
+                )
                 u.reg_write(SP, sp + frame)
                 u.reg_write(DI, 1)
                 u.reg_write(SI, channel)
                 run_to(*s.prologue)
                 check(u.reg_read(SP) == sp, "worker frame")
-                check(m.rd(sp, 24) == words(1, channel, 1), "sender spill")
+                check(m.rd(sp + tx, 24) == words(1, channel, 1), "sender spill")
             else:
                 m.wr(sp + tx, words(1, channel))
             if s.direct:

@@ -18,7 +18,7 @@ from linux_oracle import _require as check, REF_DIR, LinuxOracle
 from macos_machine import MachMachine, mac_imports
 from macos_symbols import images
 from module_container_oracle import AndroidOracle
-from player_machine import Machine, SP, IP, DI
+from player_machine import Machine, SP, IP, DI, CX
 
 REF = REF_DIR / "game/libgraphwarrust.so"
 MAX = (1 << 64) - 1
@@ -45,6 +45,24 @@ def handlers(m, owner):
         return pairs, {"merged": method("set_graphics")}
     labels = [f"set_{kind}_graphics" for kind in KINDS]
     return pairs, {n: method(n) for n in labels}
+
+
+def replacement_sites(m):
+    """One 1.96 build moves capacity and pointer first on occupied entries."""
+    signature = "HashMap<u32, alloc::string::String, std::hash::random::RandomState>>::insert"
+    # movups [r14] to xmm0 to [r10-24], then [r14+16] to rax to [r10-8].
+    body = bytes.fromhex("410f1006 410f1142e8 498b4610 498942f8")
+    sites = []
+    for pc, name in m.symbols:
+        if not name.endswith(signature):
+            continue
+        end = min(p for p, _ in m.symbols if p > pc)
+        code = m.rd(pc, end - pc)
+        if body in code:
+            check(code.count(body) == 1, "ambiguous string move")
+            sites.append((pc, pc + code.index(body)))
+    check(len(sites) <= 1, "duplicate insert bodies")
+    return sites[0] if sites else None
 
 
 def inline_keys(m):
@@ -412,9 +430,20 @@ def sample(linux, m, arch, image=None, *, previous=False, negative=False, trace=
     for owner, ops in ((GRAPHICS, workload), (COLOR, colors)):
         p = Appearance(linux, m, owner, arch, image)
         p.allocated = allocated
+        split = replacement_sites(m) if arch == "player" and owner == GRAPHICS else None
+        if split:
+            entry, copy = split
+            def insert(u, *_):
+                ptr = u.reg_read(CX)
+                check(m.rd(ptr, 24) == m.rd(p.event, 24), "string header at insert")
+                check(p.forwarded is None, "duplicate insert")
+                p.forwarded = ptr == p.event
+            hook = m.uc.hook_add(UC_HOOK_CODE, insert, begin=entry, end=entry)
         try:
             for op, key, *args in ops:
                 hit = (0, key) in p.graphics
+                p.forwarded = None
+                occupied = op in KINDS and (KINDS.index(op), key) in p.graphics
                 before = set(ptr for _, ptr, _ in p.graphics.values())
                 sent = p.trial(op, key, *args)
                 after = {ptr for _, ptr, _ in p.graphics.values()}
@@ -453,6 +482,16 @@ def sample(linux, m, arch, image=None, *, previous=False, negative=False, trace=
                     p.inline,
                     hit,
                 )
+                if split and op in KINDS:
+                    check(p.forwarded is not None, "missing string insert")
+                if split and occupied and p.forwarded:
+                    print("occupied direct move", op, hex(copy))
+                    mark = "set" + str(KINDS.index(op))
+                    wanted = wanted[:-4] + ["in0/8", "in8/8", mark, "in16/8", mark]
+                    check(
+                        [pc - copy for _, pc in p.trace[-5:]] == [0, 0, 4, 9, 13],
+                        "occupied slot did not follow the two-store branch",
+                    )
                 if trace:
                     print(
                         owner,
@@ -465,6 +504,8 @@ def sample(linux, m, arch, image=None, *, previous=False, negative=False, trace=
                     mutations += negatives(tags)
                 results.append(sent)
         finally:
+            if split:
+                m.uc.hook_del(hook)
             m.uc.hook_del(p.mem_hook)
         if negative:
             copied_key_control(linux, m, arch, owner, image, allocated, previous)

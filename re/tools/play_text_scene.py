@@ -93,12 +93,19 @@ def inline_layout(path, tick, process, clear):
         [i] = [j for j, ins in enumerate(code) if target(ins) == callee]
         j = i - distance
         assert j > 0
-        fetch = code[j]
+        # The clear arm may keep the root alive in RBX across the call,
+        # with a register copy between TEST and the empty-slot branch.
+        split = callee == clear and code[j].mnemonic == "test"
+        fetch = code[j - int(split)]
         assert fetch.mnemonic == "mov" and fetch.operands[1].type == X86_OP_MEM
         slot = fetch.operands[1].mem
         rc = fetch.reg_name(fetch.operands[0].reg)
         assert slot.base and not slot.index and slot.disp in (0x1c8, 0x16c8)
-        assert [(k.mnemonic, k.op_str) for k in code[j+1:j+6:2]] == [
+        if split:
+            assert (code[j+1].mnemonic, code[j+1].op_str) == ("mov", "rbx, rdx")
+            assert fetch.reg_name(slot.base) == "rdx" and rc not in ("rbx", "rdx")
+        guard = [code[j + 1 - int(split)], code[j + 3], code[j + 5]]
+        assert [(k.mnemonic, k.op_str) for k in guard] == [
             ("test", f"{rc}, {rc}"), ("cmp", f"qword ptr [{rc} + 0x10], 0"),
             ("mov", f"qword ptr [{rc} + 0x10], 0xffffffffffffffff")]
         assert (code[j+2].mnemonic, code[j+4].mnemonic) == ("je", "jne")

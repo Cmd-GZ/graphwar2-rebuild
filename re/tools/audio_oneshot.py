@@ -25,6 +25,7 @@ def mirror(a, binary):
     m.audio = {
         name: one("::graphwar_audio_control::GraphwarAudioControl", ">::" + name) for name in SITES
     }
+    m.running = m.running_clock(m.audio["process"])
     m.audio["drop"] = one("::graphwar_audio_control::GraphwarAudioControl", ">::drop_slow")
     m.audio["grow"] = one("::RawVec<gw2_rebuild::graphwar_audio_control::EffectAudioData", ">::grow_one")
     for tail in ("::set_mix_rate", "::set_buffer_length"):
@@ -155,7 +156,7 @@ def notify(m, tag, kind=0, at=0):
 def process(m, tick, paused=False, offline=False, failed=False):
     m.failed = failed
     m.wr(m.tick + 64, struct.pack("<I", tick))
-    none = MASK if isinstance(m, AudioMachine) else RUN
+    none = m.running if isinstance(m, AudioMachine) else RUN
     m.wr(m.tick + 40, struct.pack("<I", 0 if paused else none))
     word(m, m.client, 0 if offline else m.queue)
     m.invoke(m.audio["process"], m.scene, m.owner)

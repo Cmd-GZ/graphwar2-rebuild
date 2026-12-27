@@ -71,14 +71,25 @@ impl EventInfo {
 
 /// Buffers subscribed match events and flushes them to disk on game completion or manual save.
 #[derive(Debug)]
-#[repr(C)]
 pub struct GraphwarGameRecorder {
-    events: Vec<EventInfo>,
     self_weak: Weak<RefCell<GraphwarGameRecorder>>,
     event_queue: Rc<RefCell<GraphwarEventQueue>>,
     module_container: Weak<RefCell<GraphwarModuleContainer>>,
+    events: Vec<EventInfo>,
     last_state: Option<GameState>,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    type M = GraphwarGameRecorder;
+    assert!(size_of::<M>() == 56);
+    assert!(offset_of!(M, events) == 0);
+    assert!(offset_of!(M, self_weak) == 24);
+    assert!(offset_of!(M, event_queue) == 32);
+    assert!(offset_of!(M, module_container) == 40);
+    assert!(offset_of!(M, last_state) == 48);
+};
 
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/replay_recorder_model.rs");
@@ -107,10 +118,10 @@ impl GraphwarGameRecorder {
     ) -> Rc<RefCell<Self>> {
         let this = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
-                events: Vec::new(),
                 self_weak: weak.clone(),
                 event_queue,
                 module_container,
+                events: Vec::new(),
                 last_state: None,
             })
         });
@@ -160,7 +171,8 @@ impl GraphwarGameRecorder {
     pub fn save_game_text(&self) -> String {
         let mut out = String::new();
         for e in &self.events {
-            out.push_str(&e.to_json_line());
+            let line = e.to_json_line();
+            out.push_str(&line);
             out.push('\n');
         }
         out

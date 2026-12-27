@@ -1,5 +1,62 @@
 //! Reverse-engineering audit metadata for `graphwar_lan_vbox`.
 
+/// Registered Godot class name.
+pub const CLASS: &str = "GraphwarLanVBox";
+
+/// Godot base class name.
+pub const BASE_CLASS: &str = "VBoxContainer";
+
+/// Number of ASCII spaces padded on each side of the formatted player count label.
+pub const PLAYER_COUNT_PAD: usize = 2;
+
+/// Byte offset of `Sender<SocketAddr>` inside `GraphwarLanVBox`.
+pub const SENDER_OFFSET: usize = 0x00;
+
+/// Byte offset of `Receiver<SocketAddr>` inside `GraphwarLanVBox`.
+pub const RECEIVER_OFFSET: usize = 0x10;
+
+/// Byte offset of `Base<VBoxContainer>` inside `GraphwarLanVBox`.
+pub const BASE_OFFSET: usize = 0x20;
+
+/// Byte offset of the cached row `HashMap<SocketAddr, Gd<Control>>` inside `GraphwarLanVBox`.
+pub const ROWS_OFFSET: usize = 0x38;
+
+/// Byte offset of `show_global` inside `GraphwarLanVBox`.
+pub const SHOW_GLOBAL_OFFSET: usize = 0x68;
+
+/// Total size in bytes of `GraphwarLanVBox` on 64-bit release builds.
+pub const INSTANCE_SIZE: usize = 0x70;
+
+/// Initial value of `show_global` (`false` selects the local LAN tab).
+pub const DEFAULT_SHOW_GLOBAL: bool = false;
+
+/// Byte stride of each `(SocketAddr, Gd<Control>)` bucket in the row cache.
+pub const ROW_BUCKET_BYTES: usize = 48;
+
+/// Byte stride of each bucket in the LAN broadcaster room table.
+pub const LAN_BUCKET_BYTES: usize = 0x78;
+
+/// Byte offset of the module/backend container field on `GraphwarRootNode`.
+pub const ROOT_MODULE_CONTAINER_OFFSET: usize = 0x1668;
+
+/// Byte offset of `GraphwarTextureLoader` on `GraphwarRootNode`.
+pub const ROOT_TEXTURE_LOADER_OFFSET: usize = 0x16a0;
+
+/// Byte offset of the LAN broadcaster slot inside the backend container.
+pub const CONTAINER_LAN_SLOT: usize = 0x128;
+
+/// Byte offset of the LAN room table relative to the backend container.
+pub const LAN_TABLE_OFFSET: usize = 0x1a0;
+
+/// Byte offset of the broker handler slot inside the backend container.
+pub const CONTAINER_BROKER_SLOT: usize = 0x240;
+
+/// Byte offset of the broker room table relative to the backend container.
+pub const BROKER_TABLE_OFFSET: usize = 0x248;
+
+/// Number of `GameInfo` fields rendered into a room row (name, player count, locked, and 4 modes).
+pub const CONSUMED_FIELDS: usize = 7;
+
 pub const SOURCE_FILE: &str = "src/graphwar_lan_vbox.rs";
 pub const ROW_SCENE_LEN: u32 = 26;
 pub const ROW_SCENE_X86_REFS: [u64; 2] = [0x4f97_ed, 0x4fac_67];

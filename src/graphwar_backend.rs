@@ -477,36 +477,6 @@ impl GraphwarBackend {
         Some(tick)
     }
 
-    /// Returns a snapshot of discovered LAN rooms, or `None` if the LAN broadcaster is not installed.
-    pub fn lan_rooms(
-        &self,
-    ) -> Option<Vec<(std::net::SocketAddr, crate::graphwar_lan_vbox::RoomSnapshot)>> {
-        Some(self.lan_broadcaster.as_ref()?.get_games())
-    }
-
-    /// Returns a snapshot of discovered global broker rooms, or `None` if the broker handler is not installed.
-    pub fn broker_rooms(
-        &self,
-    ) -> Option<Vec<(std::net::SocketAddr, crate::graphwar_lan_vbox::RoomSnapshot)>> {
-        Some(self.broker.as_ref()?.get_games())
-    }
-
-    /// Looks up a discovered LAN room snapshot by `addr`.
-    pub fn get_lan_game_info(
-        &self,
-        addr: &std::net::SocketAddr,
-    ) -> Option<crate::graphwar_lan_vbox::RoomSnapshot> {
-        self.lan_broadcaster.as_ref()?.get_room_snapshot(addr)
-    }
-
-    /// Looks up a discovered broker room snapshot by `addr`.
-    pub fn get_broker_game_info(
-        &self,
-        addr: &std::net::SocketAddr,
-    ) -> Option<crate::graphwar_lan_vbox::RoomSnapshot> {
-        self.broker.as_ref()?.get_room_snapshot(addr)
-    }
-
     /// Allocates a subscription ID, records `(name, callback)` in `self.subscriptions`, and attaches a proxy to `self.client` if active.
     pub fn subscribe_to_event(
         &mut self,

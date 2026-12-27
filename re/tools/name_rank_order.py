@@ -89,13 +89,13 @@ class Trial:
         self.ctrl = vm.rq(self.table)
         kind = "Graphwar" + owner + "Manager"
         if arch == "player":
+            # Start at the subscriber as in the reference. LLVM may fold the
+            # manager method into the closure or a shared WeakCaller instance.
+            callback = f"::{kind}>::subscribe_to_events_event_handler::"
             self.enter = {
-                op: vm.pick(f"::{kind}>::{m}")
-                for op, m in (
-                    ("send", "send_all_info_events"),
-                    ("remove", "handle_entity_removed_event"),
-                    ("set", "set_" + owner.lower()),
-                )
+                "send": vm.pick(callback + "{closure#0}"),
+                "remove": vm.pick(callback + "{closure#1}"),
+                "set": vm.pick(f"::{kind}>::set_{owner.lower()}"),
             }
         else:
             image = vm.image if isinstance(vm, MachMachine) else None
@@ -211,9 +211,9 @@ class Trial:
                 self.event,
                 words(TAG + (14 if op == "remove" else 5)) + pack("<I", k) + bytes(60),
             )
-            args = (self.rc + 24 if self.arch == "player" else self.env, self.event)
+            args = (self.env, self.event)
         vm.invoke(self.enter[op], *args)
-        check(vm.rq(self.queue + 16) == 0 and vm.rq(self.rc + 16) == 0, "borrow leaked")
+        check(vm.rq(self.queue + 16) == 0 and vm.rd(self.rc, 24) == words(1, 5, 0), "borrow or owner leaked")
         after = self.stored()
         self.check_free(after)
         n = vm.rq(self.queue + 48)

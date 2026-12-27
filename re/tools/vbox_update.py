@@ -11,7 +11,7 @@ import struct
 from pathlib import Path
 
 from gdext_layout import linux_player_layout
-from player_machine import CX, DI, DX, IP, R8, SI, SP
+from player_machine import CX, DI, DX, IP, R8, SI, SP, rustc_196
 from room_list_oracle import KEY6, Rooms, room
 from room_lookup_oracle import Lookup
 from screen_lifetime import PlayerNodes
@@ -157,6 +157,11 @@ class Player(Observe, PlayerNodes):
     def __init__(self, path, verbose, previous):
         super().__init__(path)
         self.verbose = verbose
+        legacy = rustc_196(path)
+        # Godot borrow releases and resource loads return different success
+        # discriminants in rustc 1.96 and 1.99.
+        self.ok_tag = 3 if legacy else 2**32 - 1
+        self.lan_absent = 2**63 + 1 if legacy else 2**64 - 2
         self.buttons = {}
         self.classes = {}
         self.counter = 100
@@ -254,6 +259,7 @@ class Player(Observe, PlayerNodes):
                 "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>",
                 lambda u: self.mark("label"),
             ),
+            ("::Label>::set_text::<&alloc::string::String>", lambda u: self.mark("label")),
             ("::GString as core::convert::From<&str>>::from", lambda _: 999),
             ("::RefCounted>::unreference", self.unref),
             ("::BindingStorage>::ensure_main_thread", lambda _: 0),
@@ -296,7 +302,7 @@ class Player(Observe, PlayerNodes):
             self.hook(get("<&str as ", "::GString>>::into_arg"), self.arg)
             self.hook(
                 "::save_load::load_impl::<godot_core::gen::classes::packed_scene::re_export::PackedScene>",
-                lambda u: self.output(u, "load", 2**32 - 1, 31, 32),
+                lambda u: self.output(u, "load", self.ok_tag, 31, 32),
             )
             self.hook(
                 "::PackedScene>::instantiate_as::<godot_core::gen::classes::control::re_export::Control>",
@@ -344,7 +350,7 @@ class Player(Observe, PlayerNodes):
 
     def end(self, u, kind):
         self.mark(kind)
-        return self.result(u, 2**32 - 1, 0, 0)
+        return self.result(u, self.ok_tag, 0, 0)
 
     def bind(self, u):
         key = self.rq(u.reg_read(SI))
@@ -376,10 +382,8 @@ class Player(Observe, PlayerNodes):
         self.before(source, case)
         self.source("lan", row)
         self.source("global", row)
-        # This toolchain's Option<GraphwarLanBroadcasterV6> tests -2 at +0x128.
-        # 2.0.60 Linux uses the different niche set by Rooms.source.
         if row is None:
-            self.wq(self.lookup.lan, 2**64 - 2)
+            self.wq(self.lookup.lan, self.lan_absent)
         self.wr(self.box + 104, bytes([source == "broker"]))
         try:
             self.invoke(self.process, self.box)

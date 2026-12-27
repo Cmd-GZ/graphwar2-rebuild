@@ -8,7 +8,6 @@ use std::time::Duration;
 use crate::graphwar_event::{GraphwarEvent, VersionInfoEvent};
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
-use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::server_broker_request_connection::{
     ServerBrokerRequestConnectionClient, CONNECT_TIMEOUT_SECS, VERSION,
 };
@@ -192,22 +191,9 @@ impl GraphwarServerBrokerHandler {
         self.rooms.get(addr)
     }
 
-    /// Look up a room by address and convert it to a [`RoomSnapshot`].
-    pub fn get_room_snapshot(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
-        self.get_game_info(addr).map(RoomSnapshot::from)
-    }
-
     /// Iterate over all active rooms in hash-map order.
     pub fn get_all_games(&self) -> impl Iterator<Item = (&SocketAddr, &GameInfo)> {
         self.rooms.iter()
-    }
-
-    /// Collect all active rooms as `(SocketAddr, RoomSnapshot)` pairs in hash-map order.
-    pub fn get_games(&self) -> Vec<(SocketAddr, RoomSnapshot)> {
-        self.rooms
-            .iter()
-            .map(|(addr, info)| (*addr, RoomSnapshot::from(info)))
-            .collect()
     }
 
     /// Parse and apply a single JSON event string to the room map.

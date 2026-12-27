@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run the real local-player subscriptions on Linux, then misroute events manually.
 
-The original constructor is inlined. Start with an empty handler, queue and
-module registry and no config. Stop fault injections at panic, before unwind.
+The original constructor is inlined. With newer players use the real client
+constructor and its local subscriptions. No profile is present.
+Stop fault injections at panic, before unwind.
 Only the --baseline option accepts the former custom error strings.
 """
 
@@ -11,8 +12,10 @@ from pathlib import Path
 import struct
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, x86_const as x
-from linux_oracle import REF_DIR, _require as check
+from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import handler_inputs
+from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
+from manager_sync_oracle import words
 from player_machine import Machine, DI, SI, DX, CX, R8, SP, IP
 
 # tag, subscription, handler, former diagnostic, Linux target, panic call, line
@@ -45,9 +48,19 @@ class Stop(Exception):
     pass
 
 
+class ClientGuest(PlayerRoom):
+    def __init__(self, path):
+        self.seed = 77
+        Machine.__init__(self, path)
+
+
 def run(player=None, baseline=False):
-    m = Machine(player or REF_DIR / "game/libgraphwarrust.so", reference=not player)
-    h, q, c = handler_inputs(m)
+    m = (
+        ClientGuest(player)
+        if player
+        else Machine(REF_DIR / "game/libgraphwarrust.so", reference=True)
+    )
+    registered = {}
     subs, calls, faults, writes = [], [], [], []
 
     def watch(pc, fn):
@@ -55,15 +68,46 @@ def run(player=None, baseline=False):
 
     def register(u, pc, *_):
         name, length, env, vt = map(u.reg_read, (SI, DX, CX, R8))
+        if player:
+            registered[env] = (m.rd(name, length).decode(), vt, len(registered))
+            return
         check(u.reg_read(DI) == h and m.rq(vt + 8) == 8, "handler or capture")
         subs.append((m.rd(name, length).decode(), env, m.rq(vt + 32)))
 
-    watch(m.pick("::GraphwarEventHandler>::subscribe_to_event") if player else 0x3D38F0, register)
     if player:
-        rc = m.invoke(
-            m.pick("::GraphwarLocalPlayerManager>::with_level_override"), h, q, c, 0, 0, 0
-        )
+        # Do not depend on the compiler keeping a separate local constructor.
+        watch(m.pick("::GraphwarEventHandler>::subscribe_to_event"), register)
+        client, addr = m.alloc(72), m.alloc(64)
+        m.wr(addr, words(2))
+        m.invoke(m.pick(PLAYER_CLIENT_CTOR), client, addr, 0, 0, 0)
+        h, q = client + 8, m.rq(client)
+        m.invoke(m.pick("::GraphwarEventHandler>::process_events"), h)
+        by_rc = {}
+        for e in LinuxOracle.buckets(m, h + 8, 56):
+            for s in LinuxOracle.buckets(m, e + 8, 24):
+                env, table = struct.unpack("<2Q", m.rd(s + 8, 16))
+                by_rc.setdefault(m.rq(env), {})[m.rq(e)] = (env, table)
+        [rc] = [p for p, group in by_rc.items() if group.keys() == {7, 13, 14}]
+        check(m.rq(rc + 64) == q and m.rq(rc + 80) == 0, "local configuration")
+        last = -1
+        for tag, *_ in CASES:
+            env, table = by_rc[rc][tag]
+            name, original_table, index = registered[env]
+            check(
+                table == original_table and last < index and m.rq(table + 8) == 8,
+                "weak-only callback",
+            )
+            last = index
+            subs.append((name, env, m.rq(table + 32)))
+        # Give the actual client queue enough storage for the wraparound probe.
+        cap, ptr = struct.unpack("<QQ", m.rd(q + 24, 16))
+        check(m.rq(q + 48) == 0, "initial drain")
+        if cap:
+            m.discard(ptr, cap * 72, 8)
+        m.wr(q + 24, struct.pack("<QQQQ", 16, m.new(16 * 72, 8), 0, 0))
     else:
+        h, q, c = handler_inputs(m)
+        watch(0x3D38F0, register)
         # 0x517915..0x517a81 in GameClient::new. Its handler lives at RSP.
         sp = m.STACK_BASE + m.STACK_SIZE - 0x2000
         m.wr(sp, m.rd(h, 56))
@@ -81,7 +125,10 @@ def run(player=None, baseline=False):
         h = m.alloc(56)
         m.wr(h, m.rd(sp, 56))
     check([s[0] for s in subs] == [row[1] for row in CASES], subs)
-    check(m.rq(h + 32) == 3 and all(m.rq(env) == rc for _, env, _ in subs), "subscriptions")
+    check(
+        (player or m.rq(h + 32) == 3) and all(m.rq(env) == rc for _, env, _ in subs),
+        "subscriptions",
+    )
 
     def called(u, pc, *_):
         check(u.reg_read(DI) == rc + 24 and m.rq(rc + 16) == 2**64 - 1, "borrow")

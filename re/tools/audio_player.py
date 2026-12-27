@@ -6,10 +6,12 @@ import hashlib
 import struct
 from pathlib import Path
 
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_XMM1 as X1
 
-from audio_control_oracle import Audio, DI, SI, DX, X0
+from audio_control_oracle import Audio, DI, SI, DX, RUN, X0
+from gdext_layout import linux_player_layout
 from linux_oracle import REF_DIR, _require
 from player_machine import Machine
 
@@ -89,6 +91,27 @@ class AudioMachine(Machine):
         self.on_mp3 = lambda player, stream: None
         self.bind_streams()
 
+    def running_clock(self, process):
+        # At RcInner<RefCell<GraphwarTickHandler>> + 0x40, rustc 1.96 and
+        # 1.99 test different nanosecond sentinels for an unfrozen clock.
+        end = min(pc for pc, _ in self.symbols if pc > process)
+        code = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(self.rd(process, end - process), process)
+        # The old player also compares a stack-local tag at rsp+0x40.
+        # Require the RefCell borrow guard on the same owner as the clock.
+        seq = [(op, arg) for _, _, op, arg in code if op != "mov"]
+        matches = []
+        for (cmp, owner), (branch, _), (op, tag) in zip(seq, seq[1:], seq[2:]):
+            if cmp != "cmp" or branch != "jae" or op != "cmp":
+                continue
+            if not tag.startswith("dword ptr [") or " + 0x40], " not in tag:
+                continue
+            reg = tag.split("[", 1)[1].split(" ", 1)[0]
+            if reg != "rsp" and owner.startswith(f"qword ptr [{reg} + 0x10], "):
+                matches.append(int(tag.rsplit(", ", 1)[1], 0) & 0xFFFFFFFF)
+        (value,) = matches
+        eq(value in (RUN, 0xFFFFFFFF), True)
+        return value
+
     def bind_streams(self):
         """Observe set_stream either at its wrapper or at its typed ptrcall."""
 
@@ -114,14 +137,43 @@ class AudioMachine(Machine):
             return
 
         # Preserve the wrapper's player and stream arguments through CowArg.
-        bind = self.pick("single_threaded::BindingStorage>::storage::BINDING")
-        table = self.alloc(0x11410)
-        word(self, bind + 0x12A0, table)
-        self.wr(bind + 0x12E8, b"\1")
-        word(self, table + 0x8F70, 0x5E75)
+        pending = []
+        layout = linux_player_layout(self, self.binary_file)
+        self.wr(layout.binding + layout.live, b"\1")
+        scene = layout.table("scene")
+        if layout.mode == "lazy":
+            # Serve an occupied cache entry for AudioStreamPlayer.set_stream only.
+            word(self, scene, 1)
+            word(self, scene + 8, 0)
+            method = self.alloc(8)
+            word(self, method, 0)
+
+            def hit(u):
+                out, cache, key = (u.reg_read(reg) for reg in (DI, SI, DX))
+                eq(len(pending), 1)
+                eq(self.rq(method), 0)
+                eq(cache, scene + 0x50)
+                eq(self.rq(scene + 8), (1 << 64) - 1)
+                cls, nc, fn, nf, signature = struct.unpack("<5Q", self.rd(key, 40))
+                eq((nc, nf, signature), (17, 10, 0x83C5A37D))
+                eq((self.rd(cls, nc), self.rd(fn, nf)), (b"AudioStreamPlayer", b"set_stream"))
+                word(self, method, 0x5E75)
+                self.wr(out, struct.pack("<QQ", 0, method + 8))
+                return out
+
+            sites = {
+                pc for pc, name in self.symbols
+                if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")
+            }
+            _require(sites, "scene method lookup")
+            for pc in sites:
+                self.hook(pc, hit)
+        else:
+            table = self.alloc(0x11410)
+            word(self, layout.eager_ptr_slot("scene"), table)
+            word(self, table + 0x8F70, 0x5E75)
         self.hook(self.pick("single_threaded::BindingStorage>::ensure_main_thread"), lambda _: 0)
         self.bind("::AudioStreamPlayer>", "::__validated_obj", lambda u: self.rq(u.reg_read(DI)))
-        pending = []
 
         def convert(u, kind):
             out = u.reg_read(DI)
@@ -134,6 +186,10 @@ class AudioMachine(Machine):
         def send(u):
             arg, ctx = u.reg_read(DI), u.reg_read(SI)
             call, slot, receiver = struct.unpack("<3Q", self.rd(ctx, 24))
+            if layout.mode == "lazy":
+                eq(self.rq(scene + 8), 0)
+                eq(self.rq(method), 0x5E75)
+                word(self, method, 0)
             eq(self.rq(slot), 0x5E75)
             for offset, label in ((8, b"AudioStreamPlayer"), (24, b"set_stream")):
                 address, n = struct.unpack("<2Q", self.rd(call + offset, 16))

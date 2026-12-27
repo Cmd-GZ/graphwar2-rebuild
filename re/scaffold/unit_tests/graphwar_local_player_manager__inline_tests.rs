@@ -4,7 +4,7 @@
     #[test]
     fn new_registers_the_three_subscriptions() {
         let mut handler = GraphwarEventHandler::default();
-        let m = GraphwarLocalPlayerManager::new(&mut handler, Rc::default(), Weak::new(), None);
+        let m = GraphwarLocalPlayerManager::new(&mut handler, Rc::default(), Weak::new(), None, None);
         assert_eq!(Rc::weak_count(&m), 4);
         assert_eq!(std::mem::size_of::<GraphwarLocalPlayerManager>(), 64);
         for name in [

@@ -409,7 +409,111 @@ def video_receiver(rows):
     return root_register(rows, "rsi")
 
 
-def process_receivers(frame, mode):
+def switch_edges(frame, library):
+    """Read the two signed, table-relative dispatches in this optimized process."""
+    edges = {}
+    sizes = [8, 5]  # GraphwarGameState, AppMode
+    for j, (_, ins) in enumerate(frame):
+        if not re.fullmatch(r"jmp r\w+", ins):
+            continue
+        require(j >= 3 and sizes, "unexpected process dispatch")
+        reg = ins.split()[1]
+        setup, index, add = [v for _, v in frame[j-3:j]]
+        base = re.fullmatch(r"lea (r\w+),\[rip\+0x\w+\] # ([0-9a-f]+) .*", setup)
+        require(
+            base and add == f"add {reg},{base[1]}"
+            and index == f"movsxd {reg},DWORD PTR [{base[1]}+{reg}*4]",
+            "unknown process dispatch",
+        )
+        addr, count = int(base[2], 16), sizes.pop(0)
+        data = subprocess.check_output(
+            ["objdump", "-s", "-j", ".rodata", f"--start-address={addr}",
+             f"--stop-address={addr + 4 * count}", library],
+            text=True, timeout=10,
+        )
+        targets = []
+        for line in data.splitlines():
+            cols = line.split()
+            if not cols or not re.fullmatch("[a-f0-9]+", cols[0]):
+                continue
+            require(int(cols[0], 16) == addr + len(targets) * 4, "dispatch table address")
+            for word in cols[1:1 + min(count - len(targets), 4)]:
+                require(re.fullmatch("[a-f0-9]{8}", word), "incomplete dispatch entry")
+                targets.append(addr + int.from_bytes(bytes.fromhex(word), "little", signed=True))
+        require(len(targets) == count, "truncated dispatch table")
+        edges[j] = targets
+    require(not sizes, "missing process dispatch")
+    return edges
+
+
+def late_receivers(frame, loads, edges, mode, writer, absent):
+    """Prove each receiver comes from the original spill on every inbound path."""
+    body = [ins for _, ins in frame]
+    indexes = {pc: j for j, (pc, _) in enumerate(frame)}
+    parents = [[] for _ in frame]
+    for j, ins in enumerate(body):
+        if j + 1 < len(body) and not re.match(r"(?:jmp|ret|ud2)\b", ins):
+            parents[j+1].append(j)
+        if ins.startswith("j"):
+            match = re.match(r"j\w+ ([0-9a-f]+)\b", ins)
+            targets = [int(match[1], 16)] if match else edges.get(j)
+            require(targets, "unknown process branch")
+            for pc in targets:
+                require(pc in indexes, "process branch outside body")
+                parents[indexes[pc]].append(j)
+
+    # This lowering spills once and uses just RBX and RDX as receivers.
+    # A caller-saved register may only cross a call after a fresh reload.
+    names = {"rbx": ("rbx", "ebx", "bx", "bl", "bh"), "rdx": ("rdx", "edx", "dx", "dl", "dh")}
+    proven = set()
+
+    def prove(j, reg, visiting):
+        key = j, reg
+        if key in proven:
+            return
+        require(reg in names and parents[j] and key not in visiting, "unresolved process receiver")
+        for p in parents[j]:
+            op = body[p].split(" ", 1)[0]
+            if loads.get(p) == reg:
+                continue
+            if m := re.fullmatch(rf"mov {reg},(rbx|rdx)", body[p]):
+                prove(p, m[1], visiting | {key})
+                continue
+            require(
+                (reg == "rbx" or op != "call")
+                and op not in ("mul", "div", "idiv", "cdq", "cqo", "leave", "xchg", "push", "pop")
+                and not re.match(r"(?:add|sub|mov|lea) rsp,", body[p])
+                and (op in ("test", "cmp") or not re.match(
+                    rf"\w+ (?:{'|'.join(names[reg])})(?:,|$)", body[p]
+                )),
+                f"clobbered {reg} before field read at {frame[j][0]:#x}",
+            )
+            prove(p, reg, visiting | {key})
+        proven.add(key)
+
+    def field(pattern):
+        pairs = [(j, m[1]) for j, ins in enumerate(body) if (m := re.fullmatch(pattern, ins))]
+        for j, reg in pairs:
+            prove(j, reg, set())
+        return only((reg for _, reg in pairs), "process field base")
+
+    prev = mode + 1
+    state = field(rf"movzx \w+,BYTE PTR \[(r\w+)\+{prev:#x}\]")
+    require(field(rf"cmp BYTE PTR \[(r\w+)\+{prev:#x}\],0x6") == state, "state receiver")
+    require(field(rf"movzx \w+,BYTE PTR \[(r\w+)\+{mode:#x}\]") == state, "mode receiver")
+    empty = field(rf"cmp BYTE PTR \[(r\w+)\+{prev:#x}\],0xff")
+    replay = field(rf"cmp BYTE PTR \[(r\w+)\+{mode:#x}\],0x4")
+    load = rf"mov (r\w+),QWORD PTR \[(r\w+)\+{writer:#x}\]"
+    j, owner = only(
+        ((j, m[2]) for j, ins in enumerate(body[:-1])
+         if (m := re.fullmatch(load, ins)) and body[j+1] == f"cmp {m[1]},{absent}"),
+        "writer presence test",
+    )
+    prove(j, owner, set())
+    return state, empty, replay, owner
+
+
+def process_receivers(frame, mode, library=None, writer=None, absent=None):
     """Resolve state, empty tag, Replay and writer reads of the same receiver."""
     body = [ins for _, ins in frame]
     i = 0
@@ -432,6 +536,9 @@ def process_receivers(frame, mode):
             m = re.fullmatch(rf"mov (r\w+),QWORD PTR {re.escape(slot)}", ins)
             require(m and j + 1 < len(body), "unexpected root spill use")
             loads[j] = m[1]
+
+    if library is not None and loads and min(loads) > first_call > 0:
+        return late_receivers(frame, loads, switch_edges(frame, library), mode, writer, absent)
 
     # The saved writer base survives calls. The state and Replay arms
     # reload before reading, and the empty arm rejoins via a register copy.
@@ -460,23 +567,8 @@ def process_receivers(frame, mode):
     return state, tag, replay, writer
 
 
-def direct_fields(mode, frame, start, scope, capture):
+def direct_fields(mode, frame, start, scope, capture, library=None):
     """The direct host reads state in process and writes the target in on_video_target."""
-    root, empty, replay, owner = process_receivers(frame, mode)
-    body = [ins for _, ins in frame]
-    # Only previous_game_state is checked against EndingGame in the transition.
-    ending = rf"cmp BYTE PTR \[{root}\+(0x\w+)\],0x6"
-    prev = only((int(m[1], 16) for ins in body if (m := re.fullmatch(ending, ins))), "previous_game_state")
-    require(
-        prev == mode + 1
-        and all(
-            any(re.fullmatch(rf"movzx \w+,BYTE PTR \[{root}\+{offset:#x}\]", ins) for ins in body)
-            for offset in (mode, prev)
-        )
-        and f"cmp BYTE PTR [{replay}+{mode:#x}],0x4" in body
-        and any(f"cmp BYTE PTR [{empty}+{prev:#x}],{tag}" in body for tag in ("0x8", "0xff")),
-        "expected paired Replay and previous_game_state reads in process",
-    )
     # The clip and summary arms write the same tick. Capture compares it
     # against the current tick. Failure clears the writer in the same host.
     host = root_register(scope)
@@ -491,6 +583,21 @@ def direct_fields(mode, frame, start, scope, capture):
     reset = rf"mov QWORD PTR \[{host}\+(0x\w+)\],(0x[0-9a-f]+)"
     writer, absent = only(
         ((int(m[1], 16), m[2]) for _, ins in scope if (m := re.fullmatch(reset, ins))), "writer reset"
+    )
+    root, empty, replay, owner = process_receivers(frame, mode, library, writer, absent)
+    body = [ins for _, ins in frame]
+    # Only previous_game_state is checked against EndingGame in the transition.
+    ending = rf"cmp BYTE PTR \[{root}\+(0x\w+)\],0x6"
+    prev = only((int(m[1], 16) for ins in body if (m := re.fullmatch(ending, ins))), "previous_game_state")
+    require(
+        prev == mode + 1
+        and all(
+            any(re.fullmatch(rf"movzx \w+,BYTE PTR \[{root}\+{offset:#x}\]", ins) for ins in body)
+            for offset in (mode, prev)
+        )
+        and f"cmp BYTE PTR [{replay}+{mode:#x}],0x4" in body
+        and any(f"cmp BYTE PTR [{empty}+{prev:#x}],{tag}" in body for tag in ("0x8", "0xff")),
+        "expected paired Replay and previous_game_state reads in process",
     )
     require(
         any(
@@ -599,6 +706,7 @@ def release(library):
         scope = only(current, "on_video_target")
         capture = find(r"::GraphwarRootNode>?::capture_video_frame::<.*::GraphwarRootNode>$")
         live = dict(
+            library=library,
             frame=disassemble(library, syms["frame"]),
             scope=disassemble(library, scope),
             capture=disassemble(library, capture),

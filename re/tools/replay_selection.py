@@ -161,7 +161,8 @@ class PlayerClick(Browser):
             ),
             self.sending,
         )
-        for pc in self.sites("core::ptr::drop_glue::<gw2_rebuild::graphwar_event::GraphwarEvent>"):
+        drop = "drop_in_place" if self.rustc_196 else "drop_glue"
+        for pc in self.sites(f"core::ptr::{drop}::<gw2_rebuild::graphwar_event::GraphwarEvent>"):
             self.watch(pc, self.drop_event)
         array = "<u8 as godot_core::builtin::collections::packed_array_element::PackedElement>::"
         if previous:

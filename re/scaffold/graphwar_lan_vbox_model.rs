@@ -1,6 +1,89 @@
 // Offline room list models for tests and loopback fixtures.
 use std::collections::VecDeque;
 
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+use crate::graphwar_turn_manager::TurnMode;
+
+/// Owned room data returned by the backend snapshot APIs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomSnapshot {
+    pub room_name: String,
+    pub current_player_count: u32,
+    pub address: Option<SocketAddr>,
+    pub axis_mode: AxisMode,
+    pub function_mode: FunctionMode,
+    pub turn_mode: TurnMode,
+    pub time_mode: TimeMode,
+    pub locked: bool,
+}
+
+impl From<&GameInfo> for RoomSnapshot {
+    fn from(info: &GameInfo) -> Self {
+        Self {
+            room_name: info.room_name.clone(),
+            current_player_count: info.current_player_count,
+            address: Some(info.address),
+            axis_mode: info.axis_mode,
+            function_mode: info.function_mode,
+            turn_mode: info.turn_mode,
+            time_mode: info.time_mode,
+            locked: info.locked,
+        }
+    }
+}
+
+impl crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6 {
+    pub fn get_room_snapshot(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
+        self.get_game_info(addr).map(RoomSnapshot::from)
+    }
+
+    pub fn get_games(&self) -> Vec<(SocketAddr, RoomSnapshot)> {
+        self.get_all_games()
+            .map(|(addr, room)| (*addr, RoomSnapshot::from(room)))
+            .collect()
+    }
+}
+
+impl crate::graphwar_server_broker_handler::GraphwarServerBrokerHandler {
+    pub fn get_room_snapshot(&self, addr: &SocketAddr) -> Option<RoomSnapshot> {
+        self.get_game_info(addr).map(RoomSnapshot::from)
+    }
+
+    pub fn get_games(&self) -> Vec<(SocketAddr, RoomSnapshot)> {
+        self.get_all_games()
+            .map(|(addr, room)| (*addr, RoomSnapshot::from(room)))
+            .collect()
+    }
+}
+
+impl crate::graphwar_backend::GraphwarBackend {
+    /// Returns a snapshot of discovered LAN rooms, or `None` if the LAN broadcaster is not installed.
+    pub fn lan_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>> {
+        Some(self.lan_broadcaster.as_ref()?.get_games())
+    }
+
+    /// Returns a snapshot of discovered global broker rooms, or `None` if the broker handler is not installed.
+    pub fn broker_rooms(&self) -> Option<Vec<(SocketAddr, RoomSnapshot)>> {
+        Some(self.broker.as_ref()?.get_games())
+    }
+
+    /// Looks up a discovered LAN room snapshot by `addr`.
+    pub fn get_lan_game_info(
+        &self,
+        addr: &SocketAddr,
+    ) -> Option<RoomSnapshot> {
+        self.lan_broadcaster.as_ref()?.get_room_snapshot(addr)
+    }
+
+    /// Looks up a discovered broker room snapshot by `addr`.
+    pub fn get_broker_game_info(
+        &self,
+        addr: &SocketAddr,
+    ) -> Option<RoomSnapshot> {
+        self.broker.as_ref()?.get_room_snapshot(addr)
+    }
+}
+
 /// Projection of the 7 wire `GameInfo` fields displayed by a lobby room row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomEntry {

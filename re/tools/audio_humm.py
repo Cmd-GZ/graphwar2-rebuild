@@ -56,7 +56,20 @@ def executable(a, binary):
     )
     bind("::AudioStreamPlayer>", "::play_full", b.play)
     bind("::AudioStreamPlayer>", "::get_stream_playback", b.playback)
-    bind("::AudioStreamPlayback>>::cast::<", "::AudioStreamGeneratorPlayback>", b.cast)
+    cast = "::AudioStreamPlayback>>::cast::<"
+    target = "::AudioStreamGeneratorPlayback>"
+    if any(cast in name and name.endswith(target) for _, name in m.symbols):
+        bind(cast, target, b.cast)
+    else:
+        # When Gd::cast is inlined, RawGd::owned_cast returns a tagged handle.
+        def owned_cast(uc):
+            out = uc.reg_read(DI)
+            handle = (uc.reg_read(SI), uc.reg_read(DX))
+            eq(handle, (405, 495))
+            m.wr(out, struct.pack("<3Q", 0, *handle))
+            return out
+
+        bind("::AudioStreamPlayback>>::owned_cast::<", target, owned_cast)
     bind("::AudioStreamGeneratorPlayback>", "::get_frames_available", lambda _: b.avail)
     bind("::AudioStreamGeneratorPlayback>", "::push_buffer", b.flush)
     for method in ("ffi_default", "ffi_destroy", "op_push_back"):
@@ -65,6 +78,7 @@ def executable(a, binary):
     bind("::InstanceId>", "::lookup_validity", lambda _: 1)
     bind("::Node>", "::queue_free", b.free)
     b.pc = lookup("::graphwar_audio_control::GraphwarAudioControl", ">::process")
+    b.running = m.running_clock(b.pc)
     b.machine = m
     b.node = [pc for pc, name in m.symbols if name.endswith("::Node>>::check_rtti")]
     b.unref = lookup("::RefCounted>", "::unreference")
@@ -89,8 +103,7 @@ def run(b, tick, avail=1, frozen=RUN):
     b.actions.clear()
     b.avail = avail
     b.wr(b.tick + 64, struct.pack("<I", tick))
-    # This rustc uses 0xffffffff for Option<Instant>::None, see verification §203.
-    b.wr(b.tick + 40, struct.pack("<I", 0xFFFFFFFF if frozen == RUN else frozen))
+    b.wr(b.tick + 40, struct.pack("<I", b.running if frozen == RUN else frozen))
     try:
         b.machine.invoke(b.pc, b.scene, b.owner)
     except Panic:

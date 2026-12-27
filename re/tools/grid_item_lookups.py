@@ -200,12 +200,18 @@ def inline_items(m, ops):
     eq(len(stores) in (1, 2), True)
     host = int(stores[-1][1], 16)
     eq(stores[-1][0], node - 1)
-    eq(ops[base - 1][2:], ("mov", f"qword ptr [{loader} + 0x10], rax"))
-    eq(ops[base - 2][2:], ("inc", "rax"))
+    # Some builds save the loader between incrementing the borrow count and
+    # forming the host reference. Require the same spill at the final drop.
+    stored = matches(base - 1, base, "mov", rf"qword ptr \[rsp \+ (0x\w+)\], {loader}")
+    write = base - 1 - len(stored)
+    eq(ops[write][2:], ("mov", f"qword ptr [{loader} + 0x10], rax"))
+    eq(ops[write - 1][2:], ("inc", "rax"))
     eq(sum(row[2:] == ("lea", f"rsi, [rsp + {host:#x}]") for row in ops[hat:update]), 1)
 
     (dec, a), = matches(update, replay, "dec", r"qword ptr \[(r\w+) \+ 0x10\]")
     (inc, b), = matches(dec, replay, "inc", r"qword ptr \[(r\w+) \+ 0x10\]")
+    if stored:
+        eq(ops[dec - 1][2:], ("mov", f"{a}, qword ptr [rsp + {stored[0][1]}]"))
     spill = None
     if inc == dec + 2:
         (_, slot), = matches(dec + 1, inc, "mov", rf"{b}, qword ptr \[rsp \+ (0x\w+)\]")

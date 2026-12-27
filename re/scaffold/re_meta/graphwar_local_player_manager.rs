@@ -32,3 +32,30 @@ pub const RANK_REQUEST_FLAG_OFFSET: usize = 0x08;
 pub const RANK_REQUEST_LEVEL_OFFSET: usize = 0x0c;
 pub const RANK_REQUEST_PLAYER_OFFSET: usize = 0x10;
 pub const RANK_REQUEST_FLAG: u32 = 1;
+
+/// Event subscription descriptor for `GraphwarLocalPlayerManager`.
+#[derive(Debug, Clone, Copy)]
+pub struct Subscription {
+    pub name: &'static str,
+    pub tag: u16,
+    pub handler: &'static str,
+}
+
+/// Subscriptions registered by `GraphwarLocalPlayerManager::new`.
+pub const SUBSCRIPTIONS: [Subscription; 3] = [
+    Subscription {
+        name: "connected_to_server_event",
+        tag: 7,
+        handler: "handle_connected_to_server",
+    },
+    Subscription {
+        name: "player_info_event",
+        tag: 13,
+        handler: "handle_player_info",
+    },
+    Subscription {
+        name: "entity_removed_event",
+        tag: 14,
+        handler: "handle_entity_removed_event",
+    },
+];

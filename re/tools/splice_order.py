@@ -37,16 +37,18 @@ class VM(Machine):
         self.extra = ()
         if path:
             collect, drop = names("gw2_rebuild")
-            # The 1.99 players call Splice::drop directly in the collector,
-            # even though they also retain an independent drop_glue symbol.
+            # The collector can enter Drop directly or through drop glue.
+            # The drain cursor and splice contents are checked at entry.
             if rustc_196(path):
                 drop = drop.replace("drop_glue", "drop_in_place")
             else:
-                drop = (
+                direct = (
                     "<"
                     + drop.removeprefix("core::ptr::drop_glue::<")[:-1]
                     + " as core::ops::drop::Drop>::drop"
                 )
+                if any(n == direct for _, n in self.symbols):
+                    drop = direct
             collect, drop = self.one(collect), self.one(drop)
             thread = self.one("rand::rngs::thread::thread_rng")
             suffix = (
