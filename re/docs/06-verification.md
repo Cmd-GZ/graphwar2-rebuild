@@ -161,7 +161,7 @@ python3 re/tools/test_batch4_accounting.py
 ### 10.2 泛型实例与引擎边界
 
 - 〔观测〕`0x3d10e0..0x3d3410` 内有 39 个独立 FDE，分别执行 `WeakCaller::call`（23）与 `call_0`（16）。用空句柄、已失效对象、末个弱引用、共享借用、独占借用及有效对象复验转发与回收。`0x3d22a0` 直接写相对对象偏移 139。两条大厅闭包另外执行到按钮与清表的引擎边界。入口与注册者的对应及复原端边界见[§70](#70-弱引用回调的类型与生命周期)。
-- 〔观测〕`graphwar_nodes_oracle.py` 用真实注册名、场景树查找和模拟引擎接口验证 11 个入口与 18 个递归实例。`--library` 比较 29 对方法名和目标类型。单态化的数目与 Rust 源函数数目分开统计。既有 `na:other` 冲突见 [CONFLICTS.md](CONFLICTS.md) C-20。
+- 〔观测〕`graphwar_nodes_oracle.py` 用真实注册名、场景树查找和模拟引擎接口验证 11 个入口与 18 个递归实例。`--library` 比较 29 对方法名和目标类型。单态化的数目与 Rust 源函数数目分开统计。七个 `na:other` 历史排除项的裁决见[验证 §364](#364-节点查询的七个历史排除项)。
 - 〔观测〕按钮的 6 个入口实际运行，时钟、信号、借用及重绘为桩。`long_press_oracle.py` 另执行 `0x4d8100` 的空闲、四个解包失败与 21 个绘制样本。两次弧线调用的非 NaN 参数逐位比较，零高度产生的 NaN 仅核验类别。场景检查见 `client/tools/signal_classes_check.gd` 和 `client/tools/draw_classes_check.gd`。详见 [客户端文档](16-client.md) 的按钮与场景树查找两节。
 
 ## 11. 容器、障碍、采样和整轮关卡生成
@@ -10178,4 +10178,36 @@ for lib in "$L" "$V"; do
 done
 # C 是相应玩家库所在的完整客户端工程。每个版本各跑一次。
 "$P" re/tools/player_profile_order_scene.py --check --client "$C"
+```
+
+## 364. 节点查询的七个历史排除项
+
+〔观测〕C-20 关闭，沿用冻结分母。Linux 的 11 个按名入口由同一个 `GraphwarNodes::get_node_by_name<T>` 承担。[§294](#294-四种节点查询与玩家页缺失分支) 的四项已经在 F1，共 51 处调用。下面七项共 29 处调用。T82 只对当时的 F3 作排除，T172 原样继承这七行。它们恰好占据 527 行中全部的弱排除。另四行原先已在 F1，未走这道分类。
+
+| 查询类型 | Linux 入口 | 递归入口 | 调用处 |
+|---|---|---|---:|
+| `GraphwarButton` | `0x3aaea0` | `0x3ad570` | 9 |
+| `Label` | `0x3ab290` | `0x3ac770` | 4 |
+| `Button` | `0x3ab390` | `0x3af0a0` | 7 |
+| `LineEdit` | `0x3ab490` | `0x3ac3e0` | 5 |
+| `GraphwarLanVBox` | `0x3ab690` | `0x3ace90` | 1 |
+| `RichTextLabel` | `0x3ab790` | `0x3ac050` | 2 |
+| `HBoxContainer` | `0x3ab890` | `0x3adc50` | 1 |
+
+〔逐位〕以上七段长 `0xf9`。后六段各与首段相差 26 字节。〔观测〕[历史记录](../fixtures/f3_triage.tsv)把 13 处位移统称为类型槽，按指令拆开应为 9 处 RIP 相对寻址和 4 次直接调用。11 个入口中，前者和前三次直调的目标均相同，末次调用才指向各自的递归体。缺根窗口的位置都在原版 `src/graphwar_nodes.rs:8:62`。
+
+〔观测〕[静态复核](../tools/node_query_units.py)先核对 Linux 的 `0x9bac98` 阳性槽和完整的 37 个调用者，再按调用者、查询类型与次数比对 Android 和 Mac 双架构，四份原版各有 80 个调用点。其中六处在对局屏和音频的循环引用构造器中。Android 的 11 个同名符号合为一个 `denom:in` 组。三个启动时的内联候选和 Windows 按子节点查找的实例另计。按[现行口径](00-status.md#21-函数级进度)，A 为 426/527，B 为 426/426，B′ 为 426/433。四项已共用一个落点，增列这七个类型不会增加 R6 的 310 个文件行号。
+
+〔逐位〕[调用点配对](../tools/node_query_extra.py)从各自机器码读出 28 处固定名，保留两处同名的 `PlayerNameLineEdit`。另一处在原版 `0x4189df`，三份 Linux 库分别运行 `show_hide_campaign_levels(0)`，取到有序的 `level_0` 至 `level_20`。生成名字时截取查询参数，随后执行真实查询。每份玩家库与原版独立比较 49 组调用点和名字，每组八种合成树输入，共 392 例。命中核对引擎类 24 字节或项目类 32 字节，未命中核对 8 字节标签，另检查剩余输出区未改写。缺树、缺根各核对失败消息和相应源码位置。
+
+〔观测〕常规玩家库有七个独立包装器。本次视频库把 `PlayerListContainer` 查询内联进 `GraphwarSetupControl::process`，从接收者类型检查前执行到递归返回，核对实际名字和输出缓冲区。两种配置另跑 §294 的四个类型，覆盖原版全部 51 条路径。本次向外展开为 55 和 59 条，差额来自遮罩与相册桥的调用路径。〔未知〕外层回调没有全部执行，静态调用处数不能推算每帧的查询次数。
+
+```bash
+P=.reference/venv/bin/python
+# GD 为开发库，L、V 分别为保留符号的 Linux 普通、视频玩家库。
+"$P" -B re/tools/node_query_units.py --check --library "$GD"
+for lib in "$L" "$V"; do
+  "$P" -B re/tools/node_query_pair.py --check --cross --player "$lib"
+done
+"$P" -B re/tools/node_query_extra.py --check --player "$L" --player "$V"
 ```

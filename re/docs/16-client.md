@@ -570,6 +570,8 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕80 个直接调用点中 76 处可读出字面量，另 3 处经 `0x3ab0a0 → 0x3ad220` 在递归体内比较固定的 `GraphwarSetupControl`（16 + 4 字节）。合计 42 个不同的固定名字，包括 `Team1Container`、`Team2Container`。余下 `0x4189df` 使用动态关卡名。
 
+11 种类型的调用次数已按 Linux、Android 和 Mac 双架构核对。历史计数、动态关卡名的采样范围与合成树的逐位比较见[七个历史排除项的复核](06-verification.md#364-节点查询的七个历史排除项)。
+
 ### 25.4 调用方
 
 〔观测〕`0x3ab590` 的目标为 `GraphwarRootNode`，有 24 个直接调用点。`0x3aafa0` 与 `0x3ab190` 分别取 `VBoxContainer` 和 `Control`。大厅 `new 0x3ef990` 取两个按钮和 LAN 列表，注册 `0x3f0090` 与 `0x3f0070`，随后在 `0x3efd4b` 调本地按钮方法。两闭包经 `WeakCaller::call_0 0x3d2b50` 进入独立的 `0x3ef5f0` 与 `0x3ef7c0`，切换互斥状态并清除旧列表。见 `re/tools/weak_caller_oracle.py`。

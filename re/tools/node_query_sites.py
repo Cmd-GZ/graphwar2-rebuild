@@ -1,4 +1,4 @@
-"""Static branch witnesses for the four F1 GraphwarNodes specializations.
+"""Static GraphwarNodes branches. The default scope is the four F1 types.
 
 Only immediate calls / tail jumps and Linux RIP-relative relocated slots.
 Outer helper paths are call-graph observations, not executions of callbacks.
@@ -17,6 +17,15 @@ from linux_oracle import REF_DIR, ROOT
 from replay_owner import eq
 
 COUNTS = dict(VBoxContainer=7, GraphwarSetupControl=3, Control=17, GraphwarRootNode=24)
+N1_COUNTS = dict(
+    RichTextLabel=2,
+    LineEdit=5,
+    Label=4,
+    GraphwarLanVBox=1,
+    GraphwarButton=9,
+    HBoxContainer=1,
+    Button=7,
+)
 X86 = Cs(CS_ARCH_X86, CS_MODE_64)
 ARM = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
 
@@ -37,15 +46,15 @@ class Query(NamedTuple):
     ptr: int
 
 
-def typed(symbols, method):
+def typed(symbols, method, counts=COUNTS):
     rows = [
         (pc, n.rsplit("::", 1)[1][:-1])
         for pc, n in symbols
         if f"::GraphwarNodes>::{method}::<" in n and n.endswith(">")
     ]
-    found = [(a, t) for a, t in rows if t in COUNTS]
-    eq(Counter(t for _, t in found), Counter(COUNTS.keys()))
-    eq(len(dict(found)), 4)
+    found = [(a, t) for a, t in rows if t in counts]
+    eq(Counter(t for _, t in found), Counter(counts.keys()))
+    eq(len(dict(found)), len(counts))
     return dict(found)
 
 
@@ -289,7 +298,7 @@ def player(m, path):
     return entries, rec, queries
 
 
-def android():
+def android_calls(counts, roots=None):
     """Resolve the hash-only Android wrappers through the actual CLASS_ID loads."""
     from hashlib import sha256
     from module_container_oracle import ANDROID
@@ -303,9 +312,9 @@ def android():
     classes = {}
     for item, n in zip(ids, demangle_all([s["name"] for s in ids])):
         ty = n.split(" as ")[0].split("::")[-1]
-        if " as godot_core::obj::traits::GodotClass>::class_id::CLASS_ID" in n and ty in COUNTS:
+        if " as godot_core::obj::traits::GodotClass>::class_id::CLASS_ID" in n and ty in counts:
             classes[item["value"]] = ty
-    eq(Counter(classes.values()), Counter(COUNTS.keys()))
+    eq(Counter(classes.values()), Counter(counts.keys()))
 
     def ops(pc):
         return list(ARM.disasm_lite(so.read(pc, sizes[pc]), pc))
@@ -317,7 +326,14 @@ def android():
         ]
 
     entries = {}
-    for pc in (0x3A2014, 0x3A21DC, 0x3A22C0, 0x3A238C):
+    if roots is None:
+        roots = sorted(
+            pc for pc, rows in symbols.items()
+            if any((n["module"], n["method"]) == ("graphwar_nodes", "get_node_by_name")
+                   for n in rows)
+        )
+    eq(len(roots), len(counts))
+    for pc in roots:
         eq(
             (symbols[pc][0]["module"], symbols[pc][0]["method"]),
             ("graphwar_nodes", "get_node_by_name"),
@@ -354,14 +370,22 @@ def android():
             "CLASS_ID",
             hex(slot),
         )
-    eq(set(entries.values()), set(COUNTS))
+    eq(Counter(entries.values()), Counter(counts.keys()))
     text = so.sec(".text")
-    seen = Counter()
+    sites = []
     for e in edges(
         so.read(text["addr"], text["size"]), text["addr"], sorted(sizes), entries, arm=True
     ):
         assert e.site < e.owner + sizes[e.owner]
-        (n,) = [s for s in symbols[e.owner] if s["game"]]
+        sites.append((e, symbols[e.owner]))
+    return entries, sites
+
+
+def android():
+    entries, calls = android_calls(COUNTS, (0x3A2014, 0x3A21DC, 0x3A22C0, 0x3A238C))
+    seen = Counter()
+    for e, names in calls:
+        (n,) = [s for s in names if s["game"]]
         seen["::".join(n[k] for k in ("module", "type", "method")), entries[e.target]] += 1
     return seen
 

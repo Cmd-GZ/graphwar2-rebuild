@@ -62,7 +62,7 @@ Linux 全局表的 `implemented = 559` 由 426 条 F1、130 个 `entry:no-loc`�
 - **准备页**。原版 `0x4cf670` 安装的 `0x4d1f10`、`0x4d2600`、`0x4d2f70` 各自落到 `GraphwarSetupControl` 上的独立方法。聊天和状态由后端事件直接驱动，见 [验证 §36](06-verification.md)。
 - **粒子组**。`0x4e2d50` 的真实 vtable 与 44 号事件投递确认它是 `EffectDrawer::ready` 中的 ID 入队闭包。实机的闭包直接捕获绘制节点，和父方法共用落点。粒子生成、推进、绘制参数见 [验证 §34–35](06-verification.md)。
 
-- **泛型的计数**。Linux 39 个 `WeakCaller` 函数共用两个泛型方法。11 个 `GraphwarNodes` 按名实例共用一个泛型方法，历史排除仍保留 7 个实例，见 [C-20](CONFLICTS.md)。另外 `0x3f0e40` 已落到函数历史的实际处理器。与切换前相比，增加 44 个 F1 地址、4 个不同的源码落点。相关的原版执行记录、测试替身和复跑命令见 [06-verification.md](06-verification.md) §10。
+- **泛型的计数**。Linux 39 个 `WeakCaller` 函数共用两个泛型方法。11 个 `GraphwarNodes` 按名实例共用一个泛型方法，四个实例已在 F1，七个沿用历史排除。C-20 的[类型与调用复核](06-verification.md#364-节点查询的七个历史排除项)未增加源码落点。另外 `0x3f0e40` 已落到函数历史的实际处理器。与切换前相比，增加 44 个 F1 地址、4 个不同的源码落点。相关的原版执行记录、测试替身和复跑命令见 [06-verification.md](06-verification.md) §10。
 
 - **障碍与关卡**。新增 `GraphwarObstacleData::draw_circle` 的源码落点（`0x3f11e0`）。容器弱查找、管理器的订阅、取锁与发布，以及关卡重试均有独立的原版执行记录，见 [06-verification.md](06-verification.md) §11。多出的 8 个同类型落点含已在 F1 的方法。
 

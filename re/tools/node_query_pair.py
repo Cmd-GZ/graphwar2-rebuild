@@ -45,6 +45,11 @@ def window_unwrap(path):
 
 
 class Tree(PlayerNodes):
+    counts = sites.COUNTS
+
+    def lookup_sites(self, path):
+        return sites.linux(self) if self.original else sites.player(self, path)
+
     def __init__(self, path=None, *, source=None):
         self.window_location = (8, 62) if path is None else window_unwrap(
             source or Path(__file__).resolve().parents[2] / "src/graphwar_nodes.rs"
@@ -52,7 +57,7 @@ class Tree(PlayerNodes):
         self.original = path is None
         if self.original:
             Machine.__init__(self, REF_DIR / "game/libgraphwarrust.so", reference=True)
-            self.entries, rec, self.queries = sites.linux(self)
+            self.entries, rec, self.queries = self.lookup_sites(path)
             for slot, fn in [
                 (0x9BA808, self.children),
                 (0x9BA810, self.count),
@@ -74,7 +79,7 @@ class Tree(PlayerNodes):
             self.wr(table + 0x14F0, b"\1")
         else:
             super().__init__(path)
-            self.entries, rec, self.queries = sites.player(self, path)
+            self.entries, rec, self.queries = self.lookup_sites(path)
             for pc, name in self.symbols:
                 if name.endswith(("::Node>>::check_rtti", "::SceneTree>>::check_rtti")):
                     self.hook(pc, self.rtti_check)
@@ -177,6 +182,22 @@ class Tree(PlayerNodes):
         self.log.append(("cast", obj, ty))
         return int(obj in self.compatible)
 
+    def invoke_query(self, q):
+        u = self.uc
+        sp = self.STACK_BASE + self.STACK_SIZE - 0x2000
+        self.wr(self.out, b"\xaa" * 40)
+        self.wr(sp - 0x2000, b"\xcc" * 0x2000)
+        self.wq(sp - 8, self.RET_SENTINEL)
+        eq(self.rd(q.site, 1), b"\xe9" if q.tail else b"\xe8")
+        stop = self.RET_SENTINEL if q.tail else q.site + 5
+        # Linux specializes Setup to the fixed string. Supply invalid name arguments.
+        args = (sp - 8 if q.tail else sp, self.out, 6, 1006, q.ptr, len(q.name) if q.ptr else 0x1234)
+        for reg, val in zip((SP, DI, SI, DX, CX, R8), args):
+            u.reg_write(reg, val)
+        u.emu_start(q.site, stop, count=50000)
+        eq((u.reg_read(IP), u.reg_read(SP)), (stop, sp))
+        return self.rd(self.out, 40), b"\xaa" * 40
+
     def run(self, q, case):
         target = CASES[case]
         self.case, self.log = case, []
@@ -189,28 +210,16 @@ class Tree(PlayerNodes):
         self.compatible = {1, 2, 3, 6, 7} if case == "wrong-name" else {1, target}
         if case in ("early", "deep"):
             self.compatible.add(3)
-        u = self.uc
-        sp = self.STACK_BASE + self.STACK_SIZE - 0x2000
-        self.wr(self.out, b"\xaa" * 40)
-        self.wr(sp - 0x2000, b"\xcc" * 0x2000)
-        self.wq(sp - 8, self.RET_SENTINEL)
-        eq(self.rd(q.site, 1), b"\xe9" if q.tail else b"\xe8")
-        stop = self.RET_SENTINEL if q.tail else q.site + 5
-        # Linux specializes Setup to the fixed string. Supply invalid name arguments.
-        args = (sp - 8 if q.tail else sp, self.out, 6, 1006, q.ptr, len(name) if q.ptr else 0x1234)
-        for reg, val in zip((SP, DI, SI, DX, CX, R8), args):
-            u.reg_write(reg, val)
         try:
-            u.emu_start(q.site, stop, count=50000)
-            eq((u.reg_read(IP), u.reg_read(SP)), (stop, sp))
+            after, before = self.invoke_query(q)
             assert target is not None
             result = words(0)
             if target:
                 result = words(1, target, target + 1000) + (
                     words(0) if q.ty.startswith("Graphwar") else b""
                 )
-            eq(self.rd(self.out, 40), result.ljust(40, b"\xaa"))
-            raw = self.rd(self.out, len(result))
+            eq(after, result + before[len(result) :])
+            raw = after[: len(result)]
         except Panic as exc:
             eq(target, None)
             raw = exc.args
@@ -234,7 +243,7 @@ class Tree(PlayerNodes):
     def execute(self):
         unique = sorted({q for group in self.queries.values() for q in group})
         results = {q: [self.run(q, c) for c in CASES] for q in unique}
-        eq(set(self.classes), set(sites.COUNTS))
+        eq(set(self.classes), set(self.counts))
         print(len(unique), "distinct inner branch/name samples x", len(CASES), "cases")
         return results
 
