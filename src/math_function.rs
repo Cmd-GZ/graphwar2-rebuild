@@ -20,32 +20,14 @@ use regex::Regex;
 mod windows_kernels;
 
 #[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::token::{is_printable, to_text, try_to_text, InvalidToken};
+pub use crate::_scaffold::token::{
+    const_text, eval, is_printable, parse, to_text, try_to_text, InvalidToken, CONST_DECIMALS,
+};
 
-pub const CONST_DECIMALS: usize = 2;
-
-pub fn const_text(value: f64) -> String {
-    format!("{value:.CONST_DECIMALS$}")
-}
-
-fn normalize(mut text: String) -> String {
+fn normalize(text: &mut String) {
     text.make_ascii_lowercase();
-    text.replace("pi", "n").replace("π", "n")
-}
-
-/// Tokenize normalized input without unary-minus rewriting or implicit multiplication.
-pub fn lex(text: &str) -> Vec<Token> {
-    let text = normalize(text.to_owned());
-    Regex::new(TOKEN_PATTERN)
-        .expect("original token regex")
-        .find_iter(&text)
-        .filter_map(|m| FunctionToken::new(m.as_str()))
-        .collect()
-}
-
-/// Parse an expression string into a Polish-notation prefix token vector.
-pub fn parse(text: &str) -> Vec<Token> {
-    MathFunction::new(text.to_owned()).into_tokens()
+    *text = text.replace("pi", "n");
+    *text = text.replace("π", "n");
 }
 
 /// IEEE-754 hardware square root (preserving negative NaN on negative inputs).
@@ -76,11 +58,6 @@ pub(crate) fn m_log10(v: f64) -> f64 {
 /// Natural logarithm via the platform math backend.
 pub(crate) fn m_ln(v: f64) -> f64 {
     function_math::ln(v)
-}
-
-/// Evaluate a prefix token slice at `(x, y, dy)`.
-pub fn eval(tokens: &[Token], x: f64, y: f64, dy: f64) -> f64 {
-    MathFunction::evaluate_recursive(tokens, &mut 0, x, y, dy)
 }
 
 /// Per-tag arity delta (`+1` for binary operators, `0` for unary operators, `-1` for leaves and brackets).
@@ -140,8 +117,8 @@ impl MathFunction {
     }
 
     /// Tokenize `text` and apply unary-minus disambiguation and implicit `*` insertion.
-    fn create_regular_notation_tokens(text: String) -> Vec<Token> {
-        let text = normalize(text);
+    fn create_regular_notation_tokens(mut text: String) -> Vec<Token> {
+        normalize(&mut text);
         let regex = Regex::new(TOKEN_PATTERN).unwrap();
         let fragments: Vec<_> = regex.find_iter(&text).map(|m| m.as_str()).collect();
         let tokens: Vec<_> = fragments.into_iter().map(FunctionToken::new).collect();
@@ -192,7 +169,7 @@ impl MathFunction {
 
     /// Evaluate the root prefix tree at `(x, y, dy)`.
     pub fn evaluate(&self, x: f64, y: f64, dy: f64) -> f64 {
-        Self::evaluate_recursive(&self.tokens, &mut 0, x, y, dy)
+        self.evaluate_recursive(x, y, dy, &mut 0)
     }
 
     /// Fold constant subtrees in the root prefix expression without mutating `self`.
@@ -207,25 +184,20 @@ impl MathFunction {
     }
 
     /// Recursively evaluate one prefix subtree starting at `*i`, returning `0.0` past the end.
-    pub fn evaluate_recursive(tokens: &[Token], i: &mut usize, x: f64, y: f64, dy: f64) -> f64 {
-        let Some(token) = tokens.get(*i) else { return 0.0 };
+    pub fn evaluate_recursive(&self, x: f64, y: f64, dy: f64, i: &mut usize) -> f64 {
+        let Some(token) = self.tokens.get(*i) else { return 0.0 };
         *i += 1;
         let (left, right) = if is_unary_tag(*token) {
-            (Self::evaluate_recursive(tokens, i, x, y, dy), 0.0)
+            (self.evaluate_recursive(x, y, dy, i), 0.0)
         } else if is_leaf_tag(*token) {
             (0.0, 0.0)
         } else {
-            let left = Self::evaluate_recursive(tokens, i, x, y, dy);
-            let right = Self::evaluate_recursive(tokens, i, x, y, dy);
+            let left = self.evaluate_recursive(x, y, dy, i);
+            let right = self.evaluate_recursive(x, y, dy, i);
             (left, right)
         };
 
-        match *token {
-            VAR_X => x,
-            VAR_Y => y,
-            VAR_DY => dy,
-            _ => Self::evaluate_token(token, left, right),
-        }
+        Self::evaluate_token(token, x, y, dy, left, right)
     }
 
     /// Repeatedly strip outer `(+ <expr> <const>)` and `(- <expr> <const>)` vertical offsets.
@@ -237,7 +209,7 @@ impl MathFunction {
                 return;
             }
             let mut n = 1usize;
-            Self::evaluate_recursive(&self.tokens, &mut n, 0.0, 0.0, 0.0);
+            self.evaluate_recursive(0.0, 0.0, 0.0, &mut n);
             if n != len - 1 {
                 return;
             }
@@ -250,10 +222,13 @@ impl MathFunction {
         }
     }
 
-    /// Evaluate a single operator or constant token given pre-evaluated operands `a` and `b`.
-    pub fn evaluate_token(t: &Token, a: f64, b: f64) -> f64 {
+    /// Evaluate one token at the given coordinates with its operands already evaluated.
+    #[inline]
+    pub fn evaluate_token(t: &Token, x: f64, y: f64, dy: f64, a: f64, b: f64) -> f64 {
         match *t {
-            VAR_X | VAR_Y | VAR_DY => 0.0,
+            VAR_X => x,
+            VAR_Y => y,
+            VAR_DY => dy,
             ADD => a + b,
             SUBTRACT => a - b,
             UNARY_MINUS => -a,
@@ -285,7 +260,7 @@ impl MathFunction {
         if is_unary_tag(t) {
             let sub = Self::simplify_recursive(tokens, i);
             if let [CONST(value)] = sub.as_slice() {
-                out.push(CONST(Self::evaluate_token(&t, *value, 0.0)));
+                out.push(CONST(Self::evaluate_token(&t, 0.0, 0.0, 0.0, *value, 0.0)));
                 return out;
             }
             out.push(t);
@@ -301,7 +276,7 @@ impl MathFunction {
         let left = Self::simplify_recursive(tokens, i);
         let right = Self::simplify_recursive(tokens, i);
         if let ([CONST(a)], [CONST(b)]) = (left.as_slice(), right.as_slice()) {
-            out.push(CONST(Self::evaluate_token(&t, *a, *b)));
+            out.push(CONST(Self::evaluate_token(&t, 0.0, 0.0, 0.0, *a, *b)));
             return out;
         }
         out.push(t);
@@ -509,7 +484,7 @@ impl MathFunction {
                 VAR_X => "x".to_owned(),
                 VAR_Y => "y".to_owned(),
                 VAR_DY => "y'".to_owned(),
-                CONST(value) => const_text(*value),
+                CONST(value) => format!("{value:.2}"),
                 UNARY_MINUS => "-".to_owned() + &self.to_string_recursive(pos),
                 LEFT_BRACKET | RIGHT_BRACKET => panic!("Invalid token {token:?}"),
                 ADD => binary(self, "+", pos),

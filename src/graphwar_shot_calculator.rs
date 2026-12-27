@@ -8,12 +8,10 @@ use crate::graphwar_obstacle_manager::{GraphwarObstacleData, CELL_EMPTY, GRID_CO
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PosDef};
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::GraphwarTurnData;
-use crate::math_function::{eval, MathFunction};
+use crate::math_function::MathFunction;
 #[cfg(all(test, not(feature = "player-build")))]
-use crate::Function;
-use crate::{
-    Token, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN,
-};
+use crate::{Function, Token};
+use crate::{LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use vector2d::Vector2D;
@@ -22,21 +20,11 @@ use vector2d::Vector2D;
 #[doc(hidden)]
 pub use crate::_scaffold::{
     plane::{simulate, Obstacle, ShotOutcome},
-    sampler::{shot_default, shot_points},
+    sampler::{correction, correction_text, corrected_text, shifted_tokens, shot_default, shot_points},
     shot_settle as settle,
 };
 
-/// Computes the vertical offset `c = y0 - f(+/-x0)` so that `f(x) + c` passes through `(x0, y0)`.
-pub fn correction(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> f64 {
-    y0 - eval(tokens, if flip { -x0 } else { x0 }, 0.0, 0.0)
-}
-
-/// Formats the vertical offset suffix displayed next to the function input (e.g. `" + 0.591"`).
-pub fn correction_text(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> String {
-    format_offset(correction(tokens, x0, y0, flip))
-}
-
-fn format_offset(c: f64) -> String {
+pub(crate) fn format_offset(c: f64) -> String {
     // Non-negative values, -0.0, and NaN all format with the `" + "` prefix.
     let (prefix, value) = if c < 0.0 { (" - ", -c) } else { (" + ", c) };
     let digits = format!("{value:.3}");
@@ -45,24 +33,12 @@ fn format_offset(c: f64) -> String {
     out
 }
 
-/// Appends an additive constant offset `c` to a prefix token list.
-pub fn shifted_tokens(tokens: &[Token], c: f64) -> Vec<Token> {
-    let mut function = MathFunction::from_tokens(tokens.to_vec());
-    function.add_offset(c);
-    function.into_tokens()
-}
-
 /// Total byte count of the obstacle pixel mask buffer.
 pub const MASK_BYTES: usize = GRID_COLS * GRID_ROWS;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__tests.rs"]
 mod tests;
-
-/// Formats `text` with auto-closed parentheses and a signed 3-decimal offset suffix.
-pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool) -> String {
-    GraphwarShotCalculator::calculate_corrected_function(text, &PosDef::from([x0, y0, 0.0]), flip)
-}
 
 /// Computes the maximum number of sampled segments after the initial point for a given chord `step`.
 pub fn point_budget(step: f64) -> i32 {

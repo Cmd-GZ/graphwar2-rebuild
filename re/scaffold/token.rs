@@ -2,6 +2,18 @@
 //! a payload. A zero in other slots is a fixture convention.
 
 use crate::function_token::FunctionToken;
+use crate::math_function::MathFunction;
+
+/// Parse an expression string into a Polish-notation prefix token vector.
+pub fn parse(text: &str) -> Vec<FunctionToken> {
+    MathFunction::new(text.to_owned()).into_tokens()
+}
+
+/// Evaluate a prefix token slice at `(x, y, dy)`.
+pub fn eval(tokens: &[FunctionToken], x: f64, y: f64, dy: f64) -> f64 {
+    // The legacy slice interface requires an owned copy. Never call it in the sampler.
+    MathFunction::from_tokens(tokens.to_vec()).evaluate(x, y, dy)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u64)]
@@ -130,6 +142,13 @@ pub fn try_to_text(tokens: &[FunctionToken]) -> Option<String> {
 
 pub fn to_text(tokens: &[FunctionToken]) -> String {
     try_to_text(tokens).unwrap_or_default()
+}
+
+pub const CONST_DECIMALS: usize = 2;
+
+/// Exercise the normal printer with one constant token.
+pub fn const_text(value: f64) -> String {
+    to_text(&[FunctionToken::CONST(value)])
 }
 
 pub fn is_printable(tag: Function) -> bool {

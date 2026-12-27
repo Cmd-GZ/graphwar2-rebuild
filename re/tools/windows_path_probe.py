@@ -84,6 +84,35 @@ def exported_tokens(result):
     return end, [(tag, bits if tag == 17 else 0) for tag, bits in tokens]
 
 
+# Hash only the input columns, without comments, using UTF-8 and LF.
+# Archived output bits can differ by machine. Preserve that distinction.
+INPUTS = {
+    "eval": (5, 70, "51438ddcc3cb2832aa892535d4c62147f8d6040fdb764b544e8dbbf8758487cc"),
+    "simplify_truth": (5, 104, "55f94be020b686478cb7dd10aee117123324439ed9053bfe57fef17339923f61"),
+    "path": (7, 224, "e9bb284bad0a4f4b49ddbdf85aa54dc60513d3ba60553d08baa77380ac38d983"),
+}
+
+
+def fixture_lines(name):
+    lines = (ROOT / "fixtures" / (name + ".tsv")).read_text(encoding="utf-8").splitlines()
+    columns, count, expected = INPUTS[name]
+    data = [line for line in lines if line and not line.startswith("#")]
+    digest = hashlib.sha256()
+    for line in data:
+        digest.update(("\t".join(line.split("\t", columns)[:columns]) + "\n").encode("utf-8"))
+    if len(data) != count or digest.hexdigest() != expected:
+        raise ValueError(f"{name} input corpus changed or incomplete")
+    return lines
+
+
+def check_cursor(oracle, candidate):
+    # All 70 archived expressions consume the entire buffer. Leave Y unread.
+    tokens = [(5, 0), (2, 0), (1, 0)]
+    for label, image in (("original", oracle), ("candidate", candidate)):
+        if image.eval(tokens, -0.0, 7.5, -3.0) != (bits(3.0), 2):
+            raise RuntimeError(f"{label} trailing-token cursor control failed")
+
+
 def archived_differences(name, rows, columns):
     """Keep native Windows output drift separate from a same-process replay (C-12)."""
     archived = (ROOT / "fixtures" / name).read_text(encoding="utf-8").splitlines()
@@ -203,6 +232,9 @@ class Candidate:
         self.evaluate = self.library.probe_eval
         self.evaluate.argtypes = [C.POINTER(Token), C.c_size_t, C.c_double, C.c_double, C.c_double]
         self.evaluate.restype = C.c_uint64
+        self.recursive = self.library.probe_eval_cursor
+        self.recursive.argtypes = [*self.evaluate.argtypes, C.POINTER(C.c_size_t)]
+        self.recursive.restype = C.c_uint64
 
     def path(self, tokens, x, y, step, flip, ode):
         storage, output = token_array(tokens), (C.c_uint64 * 40002)()
@@ -220,7 +252,13 @@ class Candidate:
         return cursor.value, [(output[i].tag, output[i].bits) for i in range(count)]
 
     def eval(self, tokens, x, y, dy):
-        return self.evaluate(token_array(tokens), len(tokens), x, y, dy)
+        storage = token_array(tokens)
+        cursor = C.c_size_t()
+        recursive = self.recursive(storage, len(tokens), x, y, dy, C.byref(cursor))
+        wrapper = self.evaluate(storage, len(tokens), x, y, dy)
+        if recursive != wrapper:
+            raise RuntimeError("candidate evaluate wrapper and recursive result disagree")
+        return recursive, cursor.value
 
 
 def cargo_search_paths(rlib):
@@ -287,6 +325,8 @@ def main():
     if args.build_from:
         build_adapter(args.build_from, args.candidate, args.rustc, args.linker)
     candidate = Candidate(args.candidate) if args.candidate else None
+    if candidate:
+        check_cursor(oracle, candidate)
     rows, output_eval, output_path, output_simplify = [], [], [], []
     counts = {kind: {"rows": 0, "linux_differences": 0, "candidate_differences": 0}
               for kind in ("eval", "simplify", "path")}
@@ -294,14 +334,17 @@ def main():
     field_differences = []
     inactive_differences = []
 
-    def record(kind, identity, inputs, original, linux, actual):
+    def record(kind, identity, inputs, original, linux, actual, *, cursors=None):
         stat = counts[kind]
         stat["rows"] += 1
         stat["linux_differences"] += original != linux
-        stat["candidate_differences"] += candidate is not None and original != actual
+        mismatch = candidate is not None and (original != actual or (cursors is not None and cursors[0] != cursors[1]))
+        stat["candidate_differences"] += mismatch
         rows.append(dict(kind=kind, id=identity, inputs=inputs, original=original,
                          linux=linux, candidate=actual))
-        if candidate is not None and original != actual and stat["candidate_differences"] <= 3:
+        if cursors is not None:
+            rows[-1].update(original_cursor=cursors[0], candidate_cursor=cursors[1])
+        if mismatch and stat["candidate_differences"] <= 3:
             if kind == "path":
                 first = next(((i, axis, "%016x" % left, "%016x" % right)
                     for i, (p, q) in enumerate(zip(original, actual))
@@ -310,20 +353,21 @@ def main():
                       "first coordinate (point,axis,original,candidate)", first, flush=True)
             else:
                 print("DIFF", kind, identity, "original", str(original)[:180],
-                      "candidate", str(actual)[:180], flush=True)
+                      "candidate", str(actual)[:180], "cursors", cursors, flush=True)
 
-    for line in (ROOT / "fixtures/eval.tsv").read_text(encoding="utf-8").splitlines():
+    for line in fixture_lines("eval"):
         if not line or line.startswith("#"):
             continue
         parts = line.split("\t")
         tokens = parse_tokens(parts[1])
         arguments = [number(int(v, 16)) for v in parts[2:5]]
         original, consumed = oracle.eval(tokens, *arguments)
-        actual = candidate.eval(tokens, *arguments) if candidate else None
-        record("eval", parts[0], parts[:5] + [consumed], original, int(parts[5], 16), actual)
+        actual, end = candidate.eval(tokens, *arguments) if candidate else (None, None)
+        record("eval", parts[0], parts[:5] + [consumed], original, int(parts[5], 16), actual,
+               cursors=(consumed, end))
         output_eval.append("\t".join(parts[:5] + ["%016x" % original]))
 
-    for line in (ROOT / "fixtures/simplify_truth.tsv").read_text(encoding="utf-8").splitlines():
+    for line in fixture_lines("simplify_truth"):
         if not line or line.startswith("#"):
             continue
         parts = line.split("\t")
@@ -343,7 +387,7 @@ def main():
         parts[6] = ",".join("%d:0x%016x" % tuple(token) for token in original[1])
         output_simplify.append("\t".join(parts))
 
-    for row, line in enumerate((ROOT / "fixtures/path.tsv").read_text(encoding="utf-8").splitlines(), 1):
+    for row, line in enumerate(fixture_lines("path"), 1):
         if not line or line.startswith("#"):
             continue
         parts = line.split("\t")

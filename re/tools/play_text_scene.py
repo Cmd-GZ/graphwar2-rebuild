@@ -71,7 +71,7 @@ for (const [name, pc] of Object.entries(writes)) {
 def inline_layout(path, tick, process, clear, outlined=None):
     """Locate the same Rc<RefCell<panel>> at both calls in the optimized root."""
     from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-    from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+    from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RDI, X86_REG_RIP
     from player_machine import Machine
 
     vm = Machine(path)
@@ -91,6 +91,9 @@ def inline_layout(path, tick, process, clear, outlined=None):
 
     def borrowed(callee, distance):
         [i] = [j for j, ins in enumerate(code) if target(ins) == callee]
+        # clear_state can receive the same panel through a temporary register.
+        if callee == outlined and code[i - 1].mnemonic == "mov":
+            distance += 1
         j = i - distance
         assert j > 0
         # The clear arm may keep the root alive in RBX across the call,
@@ -127,7 +130,15 @@ def inline_layout(path, tick, process, clear, outlined=None):
         # The feedback and deadline branches need not inline the same method.
         h, receiver, second_slot = borrowed(outlined, 7)
         assert h < i and second_slot == slot
-        assert (code[h-1].mnemonic, code[h-1].op_str) == ("lea", f"rdi, [{receiver} + 0x18]")
+        arg, reg = code[h - 1], "rdi"
+        if arg.mnemonic == "mov":
+            dst, src = arg.operands
+            assert dst.type == X86_OP_REG and dst.reg == X86_REG_RDI
+            assert src.type == X86_OP_REG and src.size == 8
+            reg = arg.reg_name(src.reg)
+            assert reg not in (receiver, "rdi", "rsp")
+            arg = code[h - 2]
+        assert (arg.mnemonic, arg.op_str) == ("lea", f"{reg}, [{receiver} + 0x18]")
         assert (code[h+1].mnemonic, code[h+1].op_str) == ("inc", f"qword ptr [{receiver} + 0x10]")
         block = list(cs.disasm(vm.rd(outlined, 38), outlined))
         assert [ins.mnemonic for ins in block] == [

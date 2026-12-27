@@ -48,9 +48,9 @@ use gw2_rebuild::graphwar_path_calculator::{point_budget, Mode};
 use gw2_rebuild::graphwar_shot_calculator::settle::{
     explosion_point, resolve_points_owned, ShotOutcome, Target,
 };
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::plane::{empty_mask, rasterize};
-use gw2_rebuild::{Token, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, SERVER_STEP};
+use gw2_rebuild::{LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, SERVER_STEP};
 use std::io::Write;
 
 // ---------------------------------------------------------------------------
@@ -268,7 +268,7 @@ struct Sampled {
 /// * `Normal` 分支的半步复检 `chord > chord2` 不成立时 **lo 与 hi 都改**；
 /// * 入列前 `cand_y.is_nan() || px.is_nan()` ⇒ 结束；`|mid| > MAX_ABS_X || |cand_y| > MAX_ABS_Y` ⇒ 结束。
 fn sample(
-    tokens: &[Token],
+    function: &MathFunction,
     x0: f64,
     y0: f64,
     step: f64,
@@ -293,15 +293,15 @@ fn sample(
             let (cand_y, chord_len) = match mode {
                 Mode::Ode => {
                     let h = mid - x;
-                    let k1 = eval(tokens, x, y, 0.0);
-                    let k2 = eval(tokens, x + h * 0.5, y + k1 * h * 0.5, 0.0);
-                    let k3 = eval(tokens, x + h * 0.5, y + k2 * h * 0.5, 0.0);
-                    let k4 = eval(tokens, x + h, y + k3 * h, 0.0);
+                    let k1 = function.evaluate(x, y, 0.0);
+                    let k2 = function.evaluate(x + h * 0.5, y + k1 * h * 0.5, 0.0);
+                    let k3 = function.evaluate(x + h * 0.5, y + k2 * h * 0.5, 0.0);
+                    let k4 = function.evaluate(x + h, y + k3 * h, 0.0);
                     let yn = y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
                     (yn, chord(h, yn - y))
                 }
                 Mode::Normal => {
-                    let fm = eval(tokens, mid, 0.0, 0.0);
+                    let fm = function.evaluate(mid, 0.0, 0.0);
                     (fm, chord(mid - x, fm - y))
                 }
             };
@@ -317,7 +317,7 @@ fn sample(
 
             if mode == Mode::Normal {
                 let mid2 = (x + mid) * 0.5;
-                let fm2 = eval(tokens, mid2, 0.0, 0.0);
+                let fm2 = function.evaluate(mid2, 0.0, 0.0);
                 let chord2 = chord(mid2 - x, fm2 - y);
                 if !(chord_len > chord2) {
                     lo = x;
@@ -410,14 +410,8 @@ fn sampled_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode, prec: CPre
         return text.to_string();
     }
     let (_, samplable) = balanced_texts(text);
-    let toks = parse(&samplable);
-    let c = y0
-        - eval(
-            &toks,
-            if flip { -x0 } else { x0 },
-            0.0,
-            0.0,
-        );
+    let function = MathFunction::from_text(&samplable);
+    let c = y0 - function.evaluate(if flip { -x0 } else { x0 }, 0.0, 0.0);
     format!("{samplable}{}", suffix(c, prec))
 }
 
@@ -427,8 +421,8 @@ fn emitted_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> String 
         return text.to_string();
     }
     let (closed, samplable) = balanced_texts(text);
-    let toks = parse(&samplable);
-    let c = y0 - eval(&toks, if flip { -x0 } else { x0 }, 0.0, 0.0);
+    let function = MathFunction::new(samplable);
+    let c = y0 - function.evaluate(if flip { -x0 } else { x0 }, 0.0, 0.0);
     format!("{closed}{}", suffix(c, CPrec::Three))
 }
 
@@ -437,7 +431,7 @@ fn emitted_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> String 
 /// `Adaptive` 是一条**具体的**规则：`h = 0.01 / (1 + |f(x0,y0)|)`，夹在 `[1e-3, 1e-2]`。
 /// ⚠ 它只是"自适应"这一类里**一个**可复跑的实例，不是自适应方案的全集 ——
 /// 所以 H5b 的数字只能否掉这条规则，不能否掉"所有自适应"。
-fn step_for(step: StepSel, tokens: &[Token], x0: f64, y0: f64, mode: Mode) -> f64 {
+fn step_for(step: StepSel, function: &MathFunction, x0: f64, y0: f64, mode: Mode) -> f64 {
     if mode != Mode::Ode {
         // `Normal` 的步长是"弦长目标"，不是积分步长：动它就不是 H5 了
         // （`HalfAll` 是刻意的对照档，用来证明 H5a 的效果不是被 Normal 那半边带偏的）
@@ -450,7 +444,7 @@ fn step_for(step: StepSel, tokens: &[Token], x0: f64, y0: f64, mode: Mode) -> f6
         StepSel::Server => SERVER_STEP,
         StepSel::Half | StepSel::HalfAll => SERVER_STEP * 0.5,
         StepSel::Adaptive => {
-            let dydx = eval(tokens, x0, y0, 0.0).abs();
+            let dydx = function.evaluate(x0, y0, 0.0).abs();
             let h = SERVER_STEP / (1.0 + dydx);
             if h.is_finite() {
                 h.clamp(1e-3, SERVER_STEP)
@@ -716,9 +710,9 @@ fn run_pass(replay: &Replay, batches: &[Batch], cfgs: &[Named], verify: bool) ->
         let mut sampled: Vec<Sampled> = Vec::with_capacity(b.shots.len());
         for s in &b.shots {
             let text = sampled_text(&s.text, s.x0, s.y0, s.flip, mode, base_hyp.cprec);
-            let toks = parse(&text);
-            let step = step_for(base_hyp.step, &toks, s.x0, s.y0, mode);
-            sampled.push(sample(&toks, s.x0, s.y0, step, s.flip, mode, base_hyp.term));
+            let function = MathFunction::new(text);
+            let step = step_for(base_hyp.step, &function, s.x0, s.y0, mode);
+            sampled.push(sample(&function, s.x0, s.y0, step, s.flip, mode, base_hyp.term));
         }
 
         // ---- 正对照之一：内核走一遍 `fire_functions`，逐位比点序列 ----

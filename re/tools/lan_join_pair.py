@@ -291,6 +291,16 @@ class Probe(Machine):
             p for p, n in self.symbols
             if "godot_cell::cell::GdCellInner<" in n and n.endswith(">>::borrow_mut")
         }
+        # If only bind_mut was inlined, Storage::get_mut takes the cached
+        # InstanceStorage pointer and loads the cell itself.
+        storage = {
+            p for p, n in self.symbols
+            if n == (
+                "<godot_core::storage::single_threaded::InstanceStorage<"
+                "gw2_rebuild::graphwar_root_node::GraphwarRootNode> as "
+                "godot_core::storage::instance_storage::Storage>::get_mut"
+            )
+        }
         end = {
             p for p, n in self.symbols
             if n.endswith("::GraphwarRootNode>::process_join_button_pressed")
@@ -303,16 +313,19 @@ class Probe(Machine):
             callee = target(self, ins)
             if callee in end:
                 break
-            if callee in borrows:
+            if callee in borrows or callee in storage:
                 seen.append(callee)
         else:
             raise ValueError("join handoff not found")
         (site,) = seen
         cached = self.alloc(8)
         self.wq(cached, self.guard)
+
         def borrow(u):
-            eq(u.reg_read(SI), self.guard)
+            eq(u.reg_read(SI), cached if site in storage else self.guard)
+            eq(self.rq(cached), self.guard)
             self.bind(u, self.root)
+
         self.hook(site, borrow)
         return cached
 

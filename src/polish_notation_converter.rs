@@ -40,77 +40,70 @@ impl PolishNotationConverter {
     }
 
     /// Recursively reorders the closed index range `[start, end]` into prefix order.
-    fn reorder_recursive(&mut self, mut start: usize, end: usize) {
+    fn reorder_recursive(&mut self, start: usize, end: usize) {
         if start > end {
             return;
         }
-        loop {
-            if start >= self.input.len() {
-                return;
-            }
+        if start >= self.input.len() {
+            return;
+        }
+        let Some(root) = self.root_index(start, end) else { return };
+        let selected = &mut self.input[root];
+        let token = *selected;
+        self.output.push(token);
 
-            // Scan `[start, end]` for the weakest-binding token at the minimum bracket depth.
-            let mut best: Option<usize> = None;
-            let mut best_depth: i32 = i32::MAX;
-            let mut depth: i32 = 0;
-            let mut i = start;
-            while i <= end {
-                let token = self.input[i];
-                match token {
-                    Token::LEFT_BRACKET => depth += 1,
-                    Token::RIGHT_BRACKET => depth -= 1,
-                    _ => {
-                        if depth < best_depth {
-                            best = Some(i);
-                            best_depth = depth;
-                        } else if depth == best_depth {
-                            if let Some(b) = best {
-                                if take_new(&self.input[b], &token) {
-                                    best = Some(i);
-                                }
-                            }
-                        }
-                    }
-                }
-                i += 1;
-            }
-
-            // Nothing selectable in this span (for example, empty parentheses).
-            let Some(root) = best else { return };
-
-            let token = self.input[root];
-            self.output.push(token);
-
-            // Unary operators/functions only consume the right subrange iteratively.
-            if is_unary_function(token) || token == Token::UNARY_MINUS {
-                if root >= end {
-                    return;
-                }
-                start = root + 1;
-                continue;
-            }
-
-            // Leaf tokens have no children.
-            if MASK_LEAF & (1u64 << token.index()) != 0 {
-                return;
-            }
-
-            // Binary operators recurse on left and right subranges; `+` and `-` pad empty branches with 0.
-            let fills_with_zero = matches!(token, Token::ADD | Token::SUBTRACT);
-            let len_before_left = self.output.len();
-            if root > 0 {
-                self.reorder_recursive(start, root - 1);
-            }
-            if fills_with_zero && self.output.len() == len_before_left {
-                self.output.push(Token::CONST(0.0));
-            }
-            let len_before_right = self.output.len();
-            self.reorder_recursive(root + 1, end);
-            if fills_with_zero && self.output.len() == len_before_right {
-                self.output.push(Token::CONST(0.0));
+        if is_unary_function(*selected) || *selected == Token::UNARY_MINUS {
+            if root < end {
+                self.reorder_recursive(root + 1, end);
             }
             return;
         }
+
+        // Leaf tokens have no children.
+        if MASK_LEAF & (1u64 << selected.index()) != 0 {
+            return;
+        }
+
+        // Binary operators recurse on left and right subranges; `+` and `-` pad empty branches with 0.
+        let fills_with_zero = matches!(token, Token::ADD | Token::SUBTRACT);
+        let len_before_left = self.output.len();
+        if root > 0 {
+            self.reorder_recursive(start, root - 1);
+        }
+        if self.output.len() == len_before_left && fills_with_zero {
+            self.output.push(Token::CONST(0.0));
+        }
+        let len_before_right = self.output.len();
+        self.reorder_recursive(root + 1, end);
+        if self.output.len() == len_before_right && fills_with_zero {
+            self.output.push(Token::CONST(0.0));
+        }
+    }
+
+    fn root_index(&self, start: usize, end: usize) -> Option<usize> {
+        // Scan `[start, end]` for the weakest-binding token at the minimum bracket depth.
+        let mut best = None;
+        let mut best_token: Option<&Token> = None;
+        let mut best_depth = i32::MAX;
+        let mut depth = 0;
+        for i in start..=end {
+            let token = &self.input[i];
+            match token {
+                Token::LEFT_BRACKET => depth += 1,
+                Token::RIGHT_BRACKET => depth -= 1,
+                _ => {
+                    if depth < best_depth
+                        || (depth == best_depth
+                            && matches!(best_token, Some(current) if take_new(current, token)))
+                    {
+                        best = Some(i);
+                        best_token = Some(token);
+                        best_depth = depth;
+                    }
+                }
+            }
+        }
+        best
     }
 }
 

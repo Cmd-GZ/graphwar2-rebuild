@@ -64,18 +64,24 @@ def branches(elf, start, end):
 
 
 def player_entry(elf, frames):
-    # The Rust ABI is private. Require the observed slice/cursor prologue,
-    # unary and leaf masks, and a recursive GOT call to the same FDE. This
-    # also distinguishes simplify_recursive in stripped rustc 1.96 builds.
+    # Identify the private ABI before calling it. Both layouts have the same
+    # unary and leaf masks and a recursive GOT call to the same FDE.
     matches = []
     for start, end in frames.items():
         code = elf.read(start, end - start)
         if not code or not all(struct.pack("<I", v) in code for v in (0x1FE20, 0xE0007)):
             continue
-        if not re.search(rb"\x48\x8b\x02\x66?\x0f\x57\xc0\x48\x39\xf0", code[:48]):
-            continue  # mov rax,[rdx] / xorps or xorpd xmm0,xmm0 / cmp rax,rsi
+        # Slice: cursor in RDX, length in RSI, data in RDI.
+        # Vec: cursor in RSI, length at RDI+16, data at RDI+8.
+        old = re.search(rb"\x48\x8b\x02\x66?\x0f\x57\xc0\x48\x39\xf0", code[:48])
+        vec = re.search(
+            rb"\x48\x8b\x06(?:\x66?\x0f\x57\xc0)?\x48\x3b\x47\x10"
+            rb"(?:\x73.|\x0f\x83.{4})\x48\x8b\x4f\x08", code[:48], re.S
+        )
+        if bool(old) == bool(vec):
+            continue
         if any(elf.deref(slot) == start for slot in branches(elf, start, end)):
-            matches.append(start)
+            matches.append((start, "vec" if vec else "slice"))
     if len(matches) != 1:
         raise ValueError(f"unsupported player evaluator ABI or ambiguous entry: {matches}")
     return matches[0]
@@ -87,7 +93,7 @@ def inspect_image(path, original=False):
     if original and digest != SHA256:
         raise ValueError(f"unrecognized Linux original: {digest}")
     frames = dict(elf.fde_table())
-    entry = 0x4EB9D0 if original else player_entry(elf, frames)
+    entry, abi = (0x4EB9D0, "vec") if original else player_entry(elf, frames)
     rel = subprocess.check_output(["readelf", "-Wr", path], text=True)
     imports = {}
     for addr, symbol in re.findall(
@@ -104,12 +110,12 @@ def inspect_image(path, original=False):
         if target in frames and target != entry:
             slots.update(branches(elf, target, frames[target]))
     used = {s: imports[s] for s in sorted(slots) if s in imports}
-    print(f"Evaluator {entry:#x}", *(f"{s:#x}={name}" for s, name in used.items()))
+    print(f"Evaluator {entry:#x} abi={abi}", *(f"{s:#x}={name}" for s, name in used.items()))
     if len(used) != 7 or {v.split("@")[0] for v in used.values()} != SCALARS:
         raise ValueError("expected seven scalar libm slots on the evaluator path")
     if original and set(used.values()) != {f"{v}@GLIBC_2.2.5" for v in SCALARS}:
         raise ValueError("original import control failed")
-    return entry, used
+    return entry, used, abi
 
 
 def dl_info(address):
@@ -127,19 +133,24 @@ def check_binding(base, slots, expected):
 
 
 class Player:
-    def __init__(self, path, entry, libm231):
+    def __init__(self, path, entry, abi, libm231):
         self.lib = ct.CDLL(str(path)) if libm231 is None else isolated_image(path, libm231)
         image, self.base = dl_info(ct.cast(self.lib.gdext_rust_init, ct.c_void_p).value)
         if image != path:
             raise ValueError("wrong player loaded")
         p, u, d = ct.c_void_p, ct.c_size_t, ct.c_double
-        # Unlike the original's &Vec, the player receives a &[Token] fat pointer.
-        self.evaluate = ct.CFUNCTYPE(d, p, u, p, d, d, d)(self.base + entry)
+        self.abi = abi
+        prefix = {"slice": (p, u, p), "vec": (p, p)}[abi]
+        self.evaluate = ct.CFUNCTYPE(d, *prefix, d, d, d)(self.base + entry)
 
     def evaluate_tokens(self, tokens, x, y=0.0, dy=0.0):
         buf = (ct.c_uint64 * (2 * len(tokens)))(*(v for pair in tokens for v in pair))
         pos = ct.c_size_t()
-        result = self.evaluate(buf, len(tokens), ct.byref(pos), x, y, dy)
+        if self.abi == "vec":
+            vec = (ct.c_size_t * 3)(len(tokens), ct.addressof(buf), len(tokens))
+            result = self.evaluate(vec, ct.byref(pos), x, y, dy)
+        else:
+            result = self.evaluate(buf, len(tokens), ct.byref(pos), x, y, dy)
         if pos.value != len(tokens):
             raise ValueError(f"player consumed {pos.value}/{len(tokens)} tokens")
         return result
@@ -177,14 +188,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--expect-abi", choices=("vec", "slice"), help="reject an unexpected player ABI")
     parser.add_argument("--libm231", type=Path, help="also require the isolated sniper libm run")
     args = parser.parse_args()
     if not __debug__:
         parser.error("use Python without -O to keep the native oracle's cursor check")
     candidate = args.candidate.resolve(strict=True)
     rows = inputs()
-    _, original_slots = inspect_image(ORIGINAL, original=True)
-    entry, player_slots = inspect_image(candidate)
+    _, original_slots, _ = inspect_image(ORIGINAL, original=True)
+    entry, player_slots, abi = inspect_image(candidate)
+    if args.expect_abi and abi != args.expect_abi:
+        parser.error(f"expected {args.expect_abi}, found {abi}")
     host, _ = dl_info(ct.cast(ct.CDLL("libm.so.6").sin, ct.c_void_p).value)
     failures = 0
     runtimes = [("host", None)]
@@ -202,7 +216,7 @@ def main():
         else:
             compare(rows, host_truth, truth, "original host vs sniper-libm")
         try:
-            player = Player(candidate, entry, libm)
+            player = Player(candidate, entry, abi, libm)
         except (OSError, RuntimeError) as exc:
             parser.error(f"{label} player load failed: {exc}")
         check_binding(player.base, player_slots, path)

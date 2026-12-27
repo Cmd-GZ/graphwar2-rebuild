@@ -22,7 +22,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::math_function::{parse, MathFunction};
 use gw2_rebuild::graphwar_shot_calculator::{correction, shifted_tokens};
 use gw2_rebuild::{Function, Token, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, SERVER_STEP, TOTAL_LEN};
 
@@ -121,12 +121,12 @@ impl Stats {
 /// 一次 RK4 步进：从 `(x, y)` 积分到 `mid`，返回 `(y(mid), 弦长)`。
 ///
 /// 与 `src/path.rs` 的 Ode 分支同式（`h = mid - x`，第三变量恒 `0.0`）。
-pub fn ode_step(tokens: &[Token], x: f64, y: f64, mid: f64) -> (f64, f64) {
+pub fn ode_step(function: &MathFunction, x: f64, y: f64, mid: f64) -> (f64, f64) {
     let h = mid - x;
-    let k1 = eval(tokens, x, y, 0.0);
-    let k2 = eval(tokens, x + h * HALF, y + k1 * h * HALF, 0.0);
-    let k3 = eval(tokens, x + h * HALF, y + k2 * h * HALF, 0.0);
-    let k4 = eval(tokens, x + h, y + k3 * h, 0.0);
+    let k1 = function.evaluate(x, y, 0.0);
+    let k2 = function.evaluate(x + h * HALF, y + k1 * h * HALF, 0.0);
+    let k3 = function.evaluate(x + h * HALF, y + k2 * h * HALF, 0.0);
+    let k4 = function.evaluate(x + h, y + k3 * h, 0.0);
     let yn = y + (h / SIXTH) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
     (yn, chord_of(h, yn - y))
 }
@@ -147,6 +147,7 @@ pub fn sample(
     let mut count: i32 = 0;
     let mut st = Stats::default();
     let mode = v.mode();
+    let function = MathFunction::from_tokens(tokens.to_vec());
 
     loop {
         let mut lo = x;
@@ -158,9 +159,9 @@ pub fn sample(
             let mid = (lo + hi) * HALF;
 
             let (cand_y, chord) = match mode {
-                Mode::Ode => ode_step(tokens, x, y, mid),
+                Mode::Ode => ode_step(&function, x, y, mid),
                 Mode::Normal => {
-                    let fm = eval(tokens, mid, 0.0, 0.0);
+                    let fm = function.evaluate(mid, 0.0, 0.0);
                     (fm, chord_of(mid - x, fm - y))
                 }
             };
@@ -180,9 +181,9 @@ pub fn sample(
                 let mid2 = (x + mid) * HALF;
                 let chord2 = match mode {
                     // Ode 的复检：往 mid2 再积分一次（反事实变体）
-                    Mode::Ode => ode_step(tokens, x, y, mid2).1,
+                    Mode::Ode => ode_step(&function, x, y, mid2).1,
                     Mode::Normal => {
-                        let fm2 = eval(tokens, mid2, 0.0, 0.0);
+                        let fm2 = function.evaluate(mid2, 0.0, 0.0);
                         chord_of(mid2 - x, fm2 - y)
                     }
                 };

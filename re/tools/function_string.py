@@ -75,7 +75,10 @@ class Printer:
                 watch(m.uc, pc, intercept)
         else:
             m = self.m = Machine(player)
-            self.entry = m.pick("math_function::MathFunction>::to_string_recursive")
+            self.entry = m.pick((
+                "math_function::MathFunction>::to_string_recursive",
+                "math_function::MathFunction::to_string_recursive",
+            ))
             self.panic = m.one("core::panicking::panic_fmt")
             self.sp = m.STACK_BASE + m.STACK_SIZE - 0x2008
             self.stop = m.RET_SENTINEL

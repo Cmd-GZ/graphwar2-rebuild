@@ -44,14 +44,13 @@ CASES = (
 def trial(path, previous, trace, owner, n, change):
     if path is None:
         m = Original(77, False, False)
-        execute, setter, publish = EXECUTE, 0x456B80, 0x3D3530
+        execute, setter = EXECUTE, 0x456B80
         alloc = m.alloc
     else:
         m = PlayerRoom(path, 77)
         m.setup(False, False)
         execute = m.pick("::GraphwarGameStateManager>::execute_results")
         setter = m.pick("::GraphwarFunctionManager>::set_function_active_tick")
-        publish = m.qadd
 
         def alloc(size):
             return m.new(size, 8)
@@ -122,8 +121,7 @@ def trial(path, previous, trace, owner, n, change):
         if change == "activate":
             m.wr(tail, OTHER)
 
-    def event(u, *_):
-        p = u.reg_read(SI)
+    def event(p):
         tag = m.rq(p) - HIGH
         if tag == 36:
             check(m.rd(p + 8, 8) == words(owner, activation))
@@ -145,9 +143,10 @@ def trial(path, previous, trace, owner, n, change):
     uc.hook_add(UC_HOOK_MEM_READ, clock, begin=m.tick + 64, end=m.tick + 67)
     uc.hook_add(UC_HOOK_MEM_READ, coordinate, begin=data, end=data + 16 * cap - 1)
     uc.hook_add(UC_HOOK_CODE, activate, begin=setter, end=setter)
-    uc.hook_add(UC_HOOK_CODE, event, begin=publish, end=publish)
+    monitor.on_event = event
     uc.ctl_flush_tb()
     m.invoke(execute, m.gsm)
+    check(monitor.pending_event is None, "unfinished activation borrow")
     check(m.rq(m.gsm - 8) == 2 * HIGH - 1)
     m.wr(m.gsm - 8, bytes(8))
     want = ["deadline"]

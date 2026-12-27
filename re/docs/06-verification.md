@@ -12863,3 +12863,114 @@ unshare --user --map-root-user --net --mount --fork bash -ec '
 "$P" -B re/tools/file_structure.py check --ours-so "$L"
 "$P" -B re/tools/method_boundaries.py --check
 ```
+
+## 513. 分词替换和前缀选根
+
+〔观测〕[分词探针](../tools/lexer_replace.py)在正则构造前截断。Linux `0x4ed670` 的两次替换调用点为 `0x4ed7ed`、`0x4ed850`，Android 从 `0x446c4c` 进入。两份原件与四份新 Linux 库各 13 例均先替换 `pi`、释放原输入，再替换 `π`、释放中间串。两次都能在输入的原槽见到新缓冲。旧库先完成两次替换，随后按相反顺序释放，两次均未写回原槽。现将两步赋值分开。[分词内容](03-function-language.md#2-预处理与分词0x4ed670)不变。
+
+〔观测〕下文的 12 份原件包括 Linux、Android、Windows 2.0.60、早期 Windows 和 Mac 2.0.53、54、57、60 的双架构切片。旧库均取 `6b40282b` 对应的源码，六个常规构建为 Linux 普通及录像版、Rust 1.96.0 的 legacy 与 v0、Android ARM64 和 Windows GNU x64。除两份 1.96 外均用 Rust 1.99.1。原件跨版本相同的部分仅覆盖所列路径。
+
+〔观测〕[选根探针](../tools/polish_spans.py)检查 Linux `0x4f5450` 的下标边。扫描处 `0x4f54fa` 对应原文件 `116:55`，取根处 `0x4f5621` 对应 `36:52`。同层比较保留候选引用和索引，写出长度 `0x4f54ac` 后在 `0x4f54b0` 重读根标签。13 式每份写出 50 项，原件和六份新库均有 39 次递归入口、50 次重读。旧库 29 次入口、0 次重读。旧库将乘除及幂的十个右支做成循环，计算仍执行。
+
+〔观测〕另在首项写出时改模拟器输入，只改变根标签。`x+y` 的根换成变量时仅留下已写的 `+`，换成负号或平方根时留下 `+ y`。在缺左操作数的 `+ x` 与 `* x` 之间交换根标签，加法仍补零，乘法仍不补。五个干预说明一元和叶子判断用重读值，二元补零用写出前的值。无真实游戏并发修改输入的证据。
+
+〔逐位〕[扩大样本](../tools/polish_extra.py)从 Linux 与 Android 原版解析 174 式，共 1,990 个中缀词元。每份原件、新旧库各自产生 1,429 个前缀词元，标签与常量位型相同。〔观测〕每份原件与新库均为 1,167 次入口、1,424 次重读，另 5 项是补零。各式的入口区间、写入长度、深度和重读下标也相符。旧库各 870 次入口、0 次重读。预留输出容量，未检扩容。〔推断〕按行号先后拆出后置的 `root_index`，用独占借用保留选中项，另存入栈副本。仅改为共享借用的试编未复现全部重读。原方法名、借用写法和优化前的拆分仍未知。
+
+## 514. 递归求值器和单词元调用
+
+〔观测〕[入口与游标](../tools/parser_boundaries.py)复核 §512 的共享位置。Linux `0x4eb9d0` 读 `RDI+16` 的长度及 `RDI+8` 的数据指针，`RSI` 指向游标。Windows 2.0.60 `0x18002cbd0` 读 `RCX` 指向的三字向量，坐标在 `XMM1..3`，游标地址在入口 `RSP+40`。每次递归都复用游标。〔逐位〕每库九例含越界、负零、只消费一棵树和右操作数不足，12 原件与六新库的结果位型、最终游标均同。旧库传切片和单独长度，结果仍同。〔推断〕改成 `&self` 和末尾 `&mut usize`。单凭三字布局不能区分接收者和 `&Vec<FunctionToken>`。
+
+〔逐位〕[算子独立对照](../tools/token_dispatch.py)依次调用 `X Y DY ADD SUBTRACT`。给五个数 `9, 3, 4, 1, 2`，早期 Windows `0x1800944e0` 返回 `9, 3, 4, 3, -1`。其余 11 份原件只用头两个操作数，返回 `0, 0, 0, 12, 6`。〔观测〕下表数的是**进入独立算子**的次数。递归样本为 `(x-y)+dy`，折叠样本为负号、平方根、绝对值各一式和加减乘除各一式。
+
+| 构建 | 递归求值 | 一元折叠 | 二元折叠 |
+|---|---:|---:|---:|
+| 早期 Windows | 5 | 0 | 4 |
+| 其余 11 份原件 | 0 | 0 | 4 |
+| 旧 Linux 四库、旧 Windows GNU | 2 | 3 | 4 |
+| 旧 Android | 0 | 0 | 4 |
+| 新 Linux 四库、新 Android | 0 | 0 | 4 |
+| 新 Windows GNU | 5 | 3 | 4 |
+
+〔推断〕早期调用方、共享报错位置和折叠时的零坐标支持在源码统一传入词元、三个坐标与两个操作数。普通 `#[inline]` 提示在 Linux 四库和 Android 上重现折叠专用入口。去掉提示的同批试编在 Linux 为 5/3/4，Android 虽为 0/0/4 仍保留五个浮点形参。属性本身未知。Windows GNU 新库仍为全参入口，按 `--full` 单列，强行按目标检查会失败，见 [C-36](CONFLICTS.md)。
+
+研究侧的切片包装、偏移接口和词法测试移至 `re/`。兼容切片入口会复制词元。采样、Godot 数学诊断和三个轨迹工具直接复用持有向量的函数对象。玩家库不引入这些研究接口。
+
+## 515. 常量折叠的输出槽与打印时借用的值
+
+〔观测〕[直调点](../tools/fold_callers.py)检查上列 12 份原件。每份可见三个自递归点，Linux `0x4ebbe0`、Android `0x44552c` 和八个 Mac 切片各四个外部直接调用点。Windows 各多一个 `simplify` 包装，目标版 `0x18002f520`、早期 `0x180094640` 均沿用 `RCX` 输出、`RDX` 输入，`R8` 指向置零的栈游标，返回 `RAX=RCX`。这里只数直接调用，未据此排除间接调用。
+
+〔逐位〕[返回槽探针](../tools/fold_output.py)先以两组越界游标和不同哨兵判别写入位置，再跑九例，包含非零起点、剩余尾项、右支缺失和负零。12 份原件、四份新 Linux 库、新 Windows GNU 和两份新 Android 库各九例的终游标、向量头字段、词元标签和常量位型相同。指针按对应缓冲区比较。〔观测〕都不读原槽的旧向量头，完整写入 24 字节，递归子树另用输出槽。各有 19 次从空扩容、12 次释放和七份非空输出。早期 Windows 在缺右支时还调用一次零字节复制。分配、复制、释放处使用替身，未测系统分配器。
+
+〔观测〕Android 和四份 ARM64 Mac 原件的四个外调均以 `X0/X1/X2` 传输出、输入、游标。NDK r27c API 24、Rust 1.99.1 编译同一份源码时，结果如下。两个 Android 输出约定反向指定均被探针拒绝。
+
+| Android | 折叠入口 | 打印入口 | 输出、输入、游标 |
+|---|---|---|---|
+| 原版 | `0x44552c` | `0x445a38` | X0、X1、X2 |
+| 同时产出 cdylib 和 rlib | `0x427fe8` | `0x42b530` | X8、X0、X1 |
+| 只产出 cdylib | `0x3b1564` | `0x3b52b4` | X0、X1、X2 |
+
+〔推断〕代码生成边界足以改变这里的寄存器。保留 `-> Vec<FunctionToken>` 和 `-> String`，不能仅凭第一个实参断定原版写了显式输出指针。也未由这两处推定所有原版编译选项。
+
+〔逐位〕[常量引用](../tools/constant_arguments.py)与[跨平台打印](../tools/math_print_calls.py)核对 2.0.60 的 Linux `0x4ec160`、Android、Windows `0x18002d420`、Mac Intel `0x8dc60`、Mac ARM `0xb6c34`。每库 1,082 例，含旧表 1,049 例和 33 个边界例。每次正常返回的起止游标、容量和文本与原 Linux 相符。〔观测〕每库 5,164 次进入、4,552 次前进、5,158 次正常返回，另六次遇非法括号。共 19 个递归返回点，4,548 次新分配、4,596 次增长、3,471 次释放。新 Linux 四库、Android 与 Windows 各两种构建复核相同字段。打印、格式化与浮点 Display 执行实际机器码，分配器和普通内存操作在边界接管。
+
+〔观测〕581 个常量的格式化参数都指向原词元的 `+8`。模拟器中仅在格式化前把 `x+2` 的常量改成 `42.25`，原件和新库均输出 `(x+42.25)`，游标 0 到 3，容量 16。四份旧 Linux 库传的是副本，仍输出 `(x+2.00)`，容量 8。现直接借用常量。这个干预仅区分引用与副本，未声称真实游玩会改输入。
+
+在已配置 Android 交叉链接的环境中，先以常规命令保存产物为 `A`，再以以下命令单独产出 `AC`。`W`、`WC` 为 Windows GNU 的两种产物，`L`、`OLD` 为相应的新旧 Linux 库，`P` 指仓库虚拟环境 Python。
+
+```bash
+cargo rustc --locked --offline --release -p gw2-rebuild --no-default-features --features player-build --lib --crate-type cdylib --target aarch64-linux-android
+"$P" re/tools/fold_output.py --check --player "$L" --player "$AC" --player "$W" --sret "$A"
+"$P" re/tools/fold_callers.py --check --arm-x8 "$A" --arm-x0 "$AC"
+"$P" re/tools/constant_arguments.py --check --player "$L" --previous "$OLD"
+"$P" re/tools/math_print_calls.py --check --arm-x8 "$A" --arm-x0 "$AC" --win "$W" --win "$WC"
+```
+
+## 516. 求值接口切换后的原生数值复核
+
+〔逐位〕[Linux 同进程](../tools/linux_math_probe.py)按各自游标及向量约定调用原库与四对新旧发布库。宿主每对 30,106/30,106 项结果位型相同。〔观测〕另传 `--libm231` 时，八份普通玩家库均因 libm 缺 `GLIBC_2.38` 装载失败，不能算旧运行库通过。仅对原库比较宿主和 sniper 2.31 有 10 项差异，cos 2、tan 4、exp 2、pow 2。旧目标的单独链接方法见 §361。
+
+〔逐位〕[Windows 玩家 DLL](../tools/windows_player_math.py)以异常表长度和序言特征共同检查入口，旧切片版长 370 字节，新向量版 RVA `0x108650` 长 263 字节。Wine 中分两次装入原版与相应玩家 DLL。x87 控制字 `0x027f`、`0x037f` 下每次均为 30,106/30,106 位型相同。〔观测〕归档与本次原版的输出仍有差异，如 `0x027f` 时 tan 72、ln 1、log10 66。此处未启动原生 Windows，未改变 [C-12](CONFLICTS.md) 的证据范围。
+
+〔观测〕[Windows 轨迹适配器](../tools/windows_path_probe.rs)先前只回传结果，70 个历史表达式恰好都会吃满词元。现在另取实际游标并固定三张输入表的行数和输入列摘要。追加标签 `[5,2,1]`，以 `x=-0.0,y=7.5,dy=-3.0` 求值，原版和新适配器都给 `+3.0`，游标停在 2，最后的 `y` 未读。
+
+〔逐位〕同一 Wine 进程对拍的 70 项求值与游标、104 项化简有效字段、224 条轨迹相符。`J03/J08/K01` 的无载荷变体残留字节不同，不能称整块内存相同。原 DLL 与既有 Windows 轨迹表不同的零基行号为 208、209、210、211、215、219、223。仅记录偏差，未回写表。
+
+〔观测〕同样只生成 cdylib 时，Windows GNU 新玩家库的 `0x1800f49c0` 只保留两个坐标，`R9` 传游标。九例按 `dy=+0` 的特殊对照成立，按常规三坐标接口会失败。`parser_boundaries.py --windows-xy` 将其分列，原生玩家探针拒绝此入口。〔推断〕玩家侧实际递归树的外部调用传零，优化可能消去第三坐标，不能凭此删除源码中的 `dy`。
+
+延续 §515 的路径变量。原生 Windows 命令在相应系统或 Wine 内运行，`game.dll` 为原件，`x87_control.dll` 由 `re/tests/support/windows_x87.rs` 构建。
+
+```bash
+"$P" re/tools/parser_boundaries.py --check --player "$L" --previous "$OLD" --windows-xy "$WC"
+"$P" re/tools/linux_math_probe.py --check --candidate "$L" --expect-abi vec
+"$P" re/tools/linux_math_probe.py --check --candidate "$OLD" --expect-abi slice
+python re/tools/windows_player_math.py --check --original game.dll --player vec.dll --x87 x87_control.dll --expect-abi vec
+python re/tools/windows_path_probe.py --original game.dll --candidate windows_path_probe.dll --check-fields --report report.json
+```
+
+## 517. 队列内联和客户端借用检查的漏报
+
+〔观测〕[队列探针](../tools/result_lifetime_oracle.py)原先直接观察原版 `0x3d3530` 对应的调用，遇到内联时漏记一条。Linux 1.96.0 以 `-C symbol-mangling-version=v0` 构建本批玩家库时，下列三处先改长度再写事件内容。激活样本中提前读槽会读到上一次的 61，实际写入的是 36。
+
+| 函数管理器事件 | 长度写入 | 归还独占借用 |
+|---|---|---|
+| 35 函数 | `0x4bc7e9` | `0x4bc83c` |
+| 37 轨迹点 | `0x4bcf31` | `0x4bcf89` |
+| 36 激活 | `0x4bd35d` | `0x4bd3ad` |
+
+〔观测〕保留直接入口。仅在玩家库的三个指定方法内允许额外一次入队，归还时核对方法范围、借用字、队列头、缓冲开关和事件号，再按原有路径记录字段与借用状态。普通、录像、1.96 v0 三库重跑[尾部](../tools/result_path_tail.py)的七例 46 步、结算和[回合](../tools/turn_lifetime_oracle.py)的 20 份名单 120 轮。[内联专测](../tools/result_queue_controls.py)须见三种各两次，七个破坏样本均在指定条件被拒绝，未内联的普通库不能充当内联正例。
+
+〔观测〕[游玩面板](../tools/play_text_scene.py)的录像版在 `0x43c7f9` 取面板，`0x43c810` 写入独占状态，`0x43c818` 先计算到 R14，`0x43c81c` 才送入 RDI，`0x43c81f` 调用。兼容直接计算和经寄存器传递，核对同一对象的取得、交接、归还。实跑八个面板状态，91 次标签调用含六次公式，另 38 次录制标签调用含两次录像和一次截图。静态抽查的旧写法与新写法共拒绝 21 个变异。
+
+〔观测〕[LAN 轮询](../tools/lan_tick_return.py)的直接调用会把接收者放在 RBX、R14 或 R15。原探针只认 RBX，旧 Linux 库也能复现误判。现核对同一基址、字段偏移和精确跳过调用的条件分支。[进房](../tools/lan_join_pair.py)在旧 1.96 v0 库 `0x4ca775` 先解引用缓存，而新库 `0x3b0abc` 直接传缓存地址，由专属 `Storage::get_mut` 在 `0x4c2923` 解引用。两种都须找到唯一交接点，核对缓存和所指对象。三种构建各复核 23 个帧和回调，另有轮询 22 个、进房原件四个及玩家五个变异被拒。Godot 绑定与网络交接为替身，未连接公网房间。
+
+使用带符号的上述 v0 玩家库 `V`，装有录像库的已导入客户端目录 `VIDEO` 和 §482 调整前的 `7723dcb2` 同档库 `LATE`。
+
+```bash
+for t in result_lifetime_oracle turn_lifetime_oracle result_queue_controls; do
+    "$P" re/tools/$t.py --check --player "$V"
+done
+"$P" re/tools/result_path_tail.py --check --trace --previous "$LATE" --player "$V"
+"$P" re/tools/lan_tick_return.py --check --player "$V"
+"$P" re/tools/lan_join_pair.py --check --negative --player "$V"
+"$P" re/tools/play_text_scene.py --check --client "$VIDEO"
+```

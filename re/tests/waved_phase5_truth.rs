@@ -228,7 +228,7 @@ fn phase5_guide05_eval_22_rows_match_unicorn_bits() {
         );
 
         let mut cursor = 0usize;
-        let val = MathFunction::evaluate_recursive(func.tokens(), &mut cursor, x, y, dy);
+        let val = func.evaluate_recursive(x, y, dy, &mut cursor);
         assert_eq!(
             cursor,
             row["end_cursor"].as_u64().unwrap() as usize,
@@ -685,7 +685,7 @@ fn waved_parse_parens_13_rows_and_2_direct_eval_panics_match_unicorn() {
         // Verify MathFunction::evaluate_recursive exact bit parity & cursor
         let eval_x = row["eval_x"].as_f64().unwrap();
         let mut cursor = 0usize;
-        let val = MathFunction::evaluate_recursive(func.tokens(), &mut cursor, eval_x, 0.0, 0.0);
+        let val = func.evaluate_recursive(eval_x, 0.0, 0.0, &mut cursor);
         assert_eq!(
             cursor,
             row["eval_cursor"].as_u64().unwrap() as usize,
@@ -721,15 +721,17 @@ fn waved_parse_parens_13_rows_and_2_direct_eval_panics_match_unicorn() {
             .iter()
             .map(|v| parse_token_str(&v.as_u64().unwrap().to_string()))
             .collect();
+        let function = MathFunction::from_tokens(tags);
+        let tags = function.tokens();
         let eval_res = catch_unwind(AssertUnwindSafe(|| {
-            MathFunction::evaluate_recursive(&tags, &mut 0, 3.0, 0.0, 0.0)
+            function.evaluate_recursive(3.0, 0.0, 0.0, &mut 0)
         }));
         assert!(
             eval_res.is_err(),
             "direct evaluation of injected paren tokens {tags:?} must panic"
         );
         let text_res = catch_unwind(AssertUnwindSafe(|| {
-            MathFunction::from_tokens(tags.clone()).to_string()
+            function.to_string()
         }));
         assert!(
             text_res.is_err(),

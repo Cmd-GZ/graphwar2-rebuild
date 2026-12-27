@@ -168,7 +168,9 @@
     /// 其余（libm 臂）由主测试的 `.tsv` 覆盖。
     #[test]
     fn evaluate_token_arms_match_the_rodata_jump_table() {
-        let bin = |t: Function, a: f64, b: f64| MathFunction::evaluate_token(&Token::op(t), a, b);
+        let bin = |t: Function, a: f64, b: f64| {
+            MathFunction::evaluate_token(&Token::op(t), 0.0, 0.0, 0.0, a, b)
+        };
         assert_eq!(bin(Add, 2.0, 3.0), 5.0);
         assert_eq!(bin(Sub, 2.0, 3.0), -1.0);
         assert_eq!(bin(Mul, 2.0, 3.0), 6.0);
@@ -178,7 +180,7 @@
         assert_eq!(bin(Abs, -3.5, 0.0), 3.5);
         assert_eq!(bin(Sqrt, 4.0, 0.0), 2.0);
         // `Const` 臂读**该 token 自己的** value（`0x4eb96f movsd xmm0,[rdi+8]`）
-        assert_eq!(MathFunction::evaluate_token(&Token::constant(7.5), 1.0, 2.0), 7.5);
+        assert_eq!(MathFunction::evaluate_token(&Token::constant(7.5), 0.0, 0.0, 0.0, 1.0, 2.0), 7.5);
         // `VAR_*` 臂返回 0.0（`0x4eb939 xorps xmm0,xmm0`）
         for t in [VarX, VarY, VarDy] {
             assert_eq!(bin(t, 1.0, 2.0), 0.0);

@@ -155,7 +155,7 @@
 | `graphwar_server_broker_handler.rs` | 3 | 5 | `src/graphwar_server_broker_handler.rs` | 21 | 观测 |
 | `graphwar_server_connection_handler.rs` | 6 | 24 | `src/graphwar_server_connection_handler.rs` | 20 | 逐位 |
 | `graphwar_setup_control.rs` | 21 | 70 | `src/graphwar_setup_control.rs` | 54 | 观测 |
-| `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs` | 17 | 逐位 |
+| `graphwar_shot_calculator.rs` | 1 | 12 | `src/graphwar_shot_calculator.rs` | 13 | 逐位 |
 | `graphwar_soldier_manager.rs` | 4 | 5 | `src/graphwar_soldier_manager.rs` | 17 | 观测 |
 | `graphwar_stream_buffer.rs` | 0 | 0 | `src/graphwar_stream_buffer.rs` | 12 | 观测 |
 | `graphwar_target_manager.rs` | 3 | 4 | `src/graphwar_target_manager.rs` | 13 | 观测 |
@@ -179,10 +179,10 @@
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 12 | 观测 |
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 5 | 观测 |
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 5 | 逐位 |
-| `math_function.rs` | 7 | 15 | `src/math_function.rs` | 41 | 逐位 |
+| `math_function.rs` | 7 | 15 | `src/math_function.rs` | 37 | 逐位 |
 | `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 9 | 观测 |
 | `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 8 | 观测 |
-| `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 4 | 逐位 |
+| `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 5 | 逐位 |
 | `server_broker_request_connection.rs` | 0 | 1 | `src/server_broker_request_connection.rs` | 6 | 观测 |
 | `time_probe.rs` | 0 | 0 | `src/time_probe.rs` | 4 | 观测 |
 | `weak_caller.rs` | 39 | 2 | `src/weak_caller.rs` | 2 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、1743 条 `fn`） | `e8e59e90275525e5de2f2e69c5e3fc11adab7f29ecb82e656e56fd84ededd4a9` |
+| `src/` 树（83 个文件、1736 条 `fn`） | `0edfab49183082bbd7a95206596a683c5359060cbea9a6f414bf407897867d72` |
 

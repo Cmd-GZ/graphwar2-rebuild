@@ -16,7 +16,7 @@
 use gw2_rebuild::_scaffold::diffconv::{corrected_function, mode_of};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};
 use gw2_rebuild::graphwar_path_calculator::{calculate, point_budget, Mode};
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::{LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, TOTAL_LEN};
 
 /// 弦长：`sqrt(a*a + b*b)`（与 `math_function::m_hypot` 逐位同式；那边是 `pub(crate)`）
@@ -51,7 +51,7 @@ struct Acc {
 }
 
 fn trace(
-    tokens: &[gw2_rebuild::Token],
+    function: &MathFunction,
     x0: f64,
     y0: f64,
     step: f64,
@@ -74,15 +74,15 @@ fn trace(
             let (cand_y, chord) = match mode {
                 Mode::Ode => {
                     let h = mid - x;
-                    let k1 = eval(tokens, x, y, 0.0);
-                    let k2 = eval(tokens, x + h * HALF, y + k1 * h * HALF, 0.0);
-                    let k3 = eval(tokens, x + h * HALF, y + k2 * h * HALF, 0.0);
-                    let k4 = eval(tokens, x + h, y + k3 * h, 0.0);
+                    let k1 = function.evaluate(x, y, 0.0);
+                    let k2 = function.evaluate(x + h * HALF, y + k1 * h * HALF, 0.0);
+                    let k3 = function.evaluate(x + h * HALF, y + k2 * h * HALF, 0.0);
+                    let k4 = function.evaluate(x + h, y + k3 * h, 0.0);
                     let yn = y + (h / SIXTH) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
                     (yn, hypot(h, yn - y))
                 }
                 Mode::Normal => {
-                    let fm = eval(tokens, mid, 0.0, 0.0);
+                    let fm = function.evaluate(mid, 0.0, 0.0);
                     (fm, hypot(mid - x, fm - y))
                 }
             };
@@ -97,7 +97,7 @@ fn trace(
             }
             if mode == Mode::Normal {
                 let mid2 = (x + mid) * HALF;
-                let fm2 = eval(tokens, mid2, 0.0, 0.0);
+                let fm2 = function.evaluate(mid2, 0.0, 0.0);
                 let chord2 = hypot(mid2 - x, fm2 - y);
                 if !(chord > chord2) {
                     lo = x;
@@ -192,9 +192,9 @@ fn main() {
         }
     }
     for (t, sx, sy, sf, m) in cases {
-        let tokens = parse(&t);
-        let pts = calculate(&tokens, sx, sy, gw2_rebuild::SERVER_STEP, sf, m);
-        let (tpts, accs, why) = trace(&tokens, sx, sy, gw2_rebuild::SERVER_STEP, sf, m);
+        let function = MathFunction::new(t);
+        let pts = calculate(function.tokens(), sx, sy, gw2_rebuild::SERVER_STEP, sf, m);
+        let (tpts, accs, why) = trace(&function, sx, sy, gw2_rebuild::SERVER_STEP, sf, m);
         assert_eq!(
             pts.len(),
             tpts.len(),

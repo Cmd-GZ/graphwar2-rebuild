@@ -1,5 +1,16 @@
     use super::*;
 
+    /// Tokenize normalized input without unary-minus rewriting or implicit multiplication.
+    fn lex(text: &str) -> Vec<Token> {
+        let mut text = text.to_owned();
+        normalize(&mut text);
+        Regex::new(TOKEN_PATTERN)
+            .expect("original token regex")
+            .find_iter(&text)
+            .filter_map(|m| FunctionToken::new(m.as_str()))
+            .collect()
+    }
+
     #[derive(serde::Deserialize)]
     #[serde(untagged)]
     enum Truth {
@@ -38,7 +49,8 @@
                     assert_eq!(got, token, "{fragment:?}");
                 }
                 Truth::Expression { text, matched, raw, infix: expected, prefix } => {
-                    let normalized = normalize(text.clone());
+                    let mut normalized = text.clone();
+                    normalize(&mut normalized);
                     let regex = Regex::new(TOKEN_PATTERN).unwrap();
                     let parts: Vec<_> = regex.find_iter(&normalized).map(|m| m.as_str()).collect();
                     assert_eq!(parts, matched, "{text:?}");
@@ -62,14 +74,15 @@
                         Const => Token::constant(2.0),
                         tag => Token::op(tag),
                     }).collect();
+                    let function = MathFunction::from_tokens(tokens);
                     let mut pos = start;
                     let value = catch_unwind(AssertUnwindSafe(|| {
-                        MathFunction::evaluate_recursive(&tokens, &mut pos, 3.0, -2.0, 0.5)
+                        function.evaluate_recursive(3.0, -2.0, 0.5, &mut pos)
                     }));
                     let output = match value {
                         Ok(y) => format!("{:016x}", y.to_bits()),
                         Err(payload) => {
-                            let expected = format!("Invalid token {:?}", tokens[pos - 1]);
+                            let expected = format!("Invalid token {:?}", function.tokens()[pos - 1]);
                             assert_eq!(payload.downcast_ref::<String>(), Some(&expected));
                             "panic".to_owned()
                         }

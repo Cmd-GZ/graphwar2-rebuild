@@ -73,14 +73,15 @@ fn token_layout_and_diagnostics_follow_the_supplied_images() {
             assert_eq!(value.to_bits(), payload.to_bits());
         }
         assert_eq!(format!("Invalid token {token:?}"), case.formatted);
-        let result =
-            catch_unwind(|| MathFunction::evaluate_token(&token, double(&case.a), double(&case.b)));
+        let result = catch_unwind(|| {
+            MathFunction::evaluate_token(&token, 0.0, 0.0, 0.0, double(&case.a), double(&case.b))
+        });
         if case.value == "panic" {
             let error = result.unwrap_err();
             assert_eq!(error.downcast_ref::<String>(), Some(&case.formatted));
             let mut pos = 0;
             let recursive = catch_unwind(std::panic::AssertUnwindSafe(|| {
-                MathFunction::evaluate_recursive(&[token], &mut pos, 1., 2., 3.)
+                MathFunction::from_tokens(vec![token]).evaluate_recursive(1., 2., 3., &mut pos)
             }));
             assert_eq!(
                 recursive.unwrap_err().downcast_ref::<String>(),

@@ -236,7 +236,7 @@ unsafe fn check_numeric(base: *const u8) {
         };
         let a = bits(f[1]);
         let expected = eval(&op, a, b);
-        let got = MathFunction::evaluate_token(&op, a, b);
+        let got = MathFunction::evaluate_token(&op, 0.0, 0.0, 0.0, a, b);
         if expected.to_bits() != bits(f[2]).to_bits() {
             *recorded.entry(f[0].to_owned()).or_insert(0) += 1;
         }

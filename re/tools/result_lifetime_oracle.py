@@ -14,6 +14,7 @@ import struct
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import (
     UC_X86_REG_RDI as DI,
+    UC_X86_REG_RIP as IP,
     UC_X86_REG_RSI as SI,
     UC_X86_REG_RSP as SP,
     UC_X86_REG_R14 as R14,
@@ -86,6 +87,9 @@ def phase(m):
     return m.rd(m.gsm + 288, 1)[0]
 
 
+SETTER_EVENTS = {"set_function": 35, "set_function_active_tick": 36, "set_function_points": 37}
+
+
 class Monitor:
     def __init__(self, m):
         self.m = m
@@ -98,6 +102,8 @@ class Monitor:
         self.copy_at_lookup = {}
         self.queue = []
         self.publications = []
+        self.on_event = None
+        self.pending_event = None
         self.first_release = None
         self.freed = [] if self.original else m.frees
         if self.original:
@@ -113,6 +119,9 @@ class Monitor:
         c = 0x3D3530 if self.original else m.qadd
         m.uc.hook_add(UC_HOOK_CODE, self.enqueue, begin=c, end=c)
         m.uc.hook_add(UC_HOOK_MEM_WRITE, self.qwrite, begin=m.queue + 48, end=m.queue + 48)
+        if not self.original:
+            word = m.queue + 16
+            m.uc.hook_add(UC_HOOK_MEM_WRITE, self.queue_release, begin=word, end=word)
         m.uc.ctl_flush_tb()
 
     def enter(self, u, pc, size, name):
@@ -194,7 +203,10 @@ class Monitor:
         m = self.m
         _require(u.reg_read(DI) == m.queue + 24 and m.rd(m.queue + 80, 1) == b"\0", "staged event")
         _require(len(self.queue) == m.rq(m.queue + 48), "unseen enqueue")
-        addr = u.reg_read(SI)
+        self.record_event(u.reg_read(SI))
+
+    def record_event(self, addr):
+        m = self.m
         tag = m.rq(addr) - HIGH
         self.queue.append(tag)
         target = m.rd(addr + 8, 1)[0] if tag == 30 else None
@@ -214,9 +226,44 @@ class Monitor:
             if target in (4, 5):
                 self.scope = None
 
+        if self.on_event is not None:
+            self.on_event(addr)
+
+    def queue_release(self, u, access, p, n, v, _):
+        if self.pending_event is None:
+            return
+        m = self.m
+        start, end, tag, snapshot = self.pending_event
+        _require(start <= u.reg_read(IP) < end, "event borrow escaped the setter")
+        _require(n == 8 and v == 0 and m.rq(p) == 2 * HIGH - 1, "event queue borrow")
+        cap, base, head, count = snapshot
+        _require(m.rd(m.queue + 24, 32) == struct.pack("<4Q", *snapshot), "changed queue")
+        _require(m.rd(m.queue + 80, 1) == b"\0" and count == len(self.queue) + 1, "setter FIFO")
+        addr = base + 72 * ((head + count - 1) % cap)
+        _require(m.rq(addr) == HIGH + tag, ("inlined setter event", tag, m.rq(addr) - HIGH))
+        self.pending_event = None
+        self.record_event(addr)
+
     def qwrite(self, u, access, p, n, v, _):
         m = self.m
+        _require(self.pending_event is None, "queue changed before setter committed")
         cap, base, head, count = struct.unpack("<4Q", m.rd(m.queue + 24, 32))
+        if not self.original and v == count + 1 and len(self.queue) == count:
+            # Some builds inline add_event here. The length write precedes
+            # the payload copy, so read the slot at the end of this borrow.
+            pc = u.reg_read(IP)
+            start = max(addr for addr, _ in m.symbols if addr <= pc)
+            end = min(addr for addr, _ in m.symbols if addr > pc)
+            tags = [
+                tag for method, tag in SETTER_EVENTS.items()
+                if any(addr == start and name.endswith("::GraphwarFunctionManager>::" + method)
+                       for addr, name in m.symbols)
+            ]
+            _require(len(tags) == 1, ("unexpected inlined queue writer", hex(pc)))
+            _require(n == 8 and head < cap and v <= cap and base != 0, "invalid setter append")
+            _require(m.rq(m.queue + 16) == 2 * HIGH - 1, "missing event queue borrow")
+            self.pending_event = start, end, tags[0], (cap, base, head, v)
+            return
         if v == count - 1:
             addr = base + 72 * ((head - 1) % cap)
             _require(self.queue.pop(0) == m.rq(addr) - HIGH, "FIFO event mismatch")
@@ -322,6 +369,7 @@ def play(m, scenario):
         phase(m) == 5 and vec(m, m.gsm + 48) == (0, 8, 0) and triggers(m) == [(end, 1)],
         "end trigger or results",
     )
+    _require(a.pending_event is None, "unfinished event borrow")
     _require(not a.scope and not a.live() and not a.queue and not a.borrowed(), "unbalanced room")
     marker = [a.copy_at_lookup[k] == p for k, (p, _) in copies.items()]
     _require(a.first_release is not None, "clock not observed")
@@ -347,6 +395,7 @@ def play(m, scenario):
                 ("rotation publication", step),
             )
     _require(phase(m) == (6 if scenario == "hits" else 2), "next phase")
+    _require(a.pending_event is None, "unfinished event borrow")
     _require(not triggers(m) and not a.live() and not a.borrowed() and not a.queue, "end of turn")
     return dict(
         history=m.history,

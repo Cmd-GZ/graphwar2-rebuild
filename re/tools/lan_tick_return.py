@@ -173,15 +173,16 @@ class Player(Machine):
 
     @staticmethod
     def direct_broker_call(code, call):
-        # With codecs the backend can retain its frame but call a unit-returning
+        # The backend can retain its frame but call a unit-returning
         # broker directly. Identify this by the producer of RDI, not its value.
         i = code.index(call)
         guard, skip, add, receiver = code[i - 4:i]
-        if (receiver.mnemonic, receiver.op_str) != ("mov", "rdi, rbx"):
+        base = {"rdi, rbx": "rbx", "rdi, r14": "r14", "rdi, r15": "r15"}.get(receiver.op_str)
+        if receiver.mnemonic != "mov" or base is None:
             return False
-        check(guard.mnemonic == "cmp" and guard.op_str == "qword ptr [rbx + 0x228], 0"
+        check(guard.mnemonic == "cmp" and guard.op_str == f"qword ptr [{base} + 0x228], 0"
               and skip.mnemonic == "je" and skip.operands[0].imm == call.address + call.size
-              and add.mnemonic == "add" and add.op_str == "rbx, 0x228", "direct broker guard")
+              and add.mnemonic == "add" and add.op_str == f"{base}, 0x228", "direct broker guard")
         return True
 
     def host(self, u, name):

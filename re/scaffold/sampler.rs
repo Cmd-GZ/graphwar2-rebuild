@@ -2,9 +2,33 @@
 //! The game calls GraphwarShotCalculator directly with its FunctionMode.
 
 use crate::graphwar_mode_manager::FunctionMode;
-use crate::graphwar_shot_calculator::GraphwarShotCalculator;
+use crate::graphwar_plane_pos_manager::PosDef;
+use crate::graphwar_shot_calculator::{format_offset, GraphwarShotCalculator};
 use crate::{Token, STEP_DEFAULT};
 use crate::math_function::MathFunction;
+
+/// Computes the vertical offset `c = y0 - f(+/-x0)` so that `f(x) + c` passes through `(x0, y0)`.
+pub fn correction(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> f64 {
+    let function = MathFunction::from_tokens(tokens.to_vec());
+    GraphwarShotCalculator::calculate_function_offset(&function, &[x0, y0], flip)
+}
+
+/// Formats the vertical offset suffix displayed next to the function input (e.g. `" + 0.591"`).
+pub fn correction_text(tokens: &[Token], x0: f64, y0: f64, flip: bool) -> String {
+    format_offset(correction(tokens, x0, y0, flip))
+}
+
+/// Appends an additive constant offset `c` to a prefix token list.
+pub fn shifted_tokens(tokens: &[Token], c: f64) -> Vec<Token> {
+    let mut function = MathFunction::from_tokens(tokens.to_vec());
+    function.add_offset(c);
+    function.into_tokens()
+}
+
+/// Formats `text` with auto-closed parentheses and a signed 3-decimal offset suffix.
+pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool) -> String {
+    GraphwarShotCalculator::calculate_corrected_function(text, &PosDef::from([x0, y0, 0.0]), flip)
+}
 
 #[allow(non_upper_case_globals)]
 impl FunctionMode {
@@ -97,7 +121,7 @@ pub(crate) mod truth {
         for line in include_str!("../fixtures/correction_string_truth.jsonl").lines() {
             let row: Value = serde_json::from_str(line).unwrap();
             let text = row["text"].as_str().unwrap();
-            let start = crate::graphwar_plane_pos_manager::PosDef::from([
+            let start = PosDef::from([
                 number(&row["start"][0]), number(&row["start"][1]), 0.0,
             ]);
             let flag = row["flag"].as_u64().unwrap();

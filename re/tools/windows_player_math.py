@@ -19,15 +19,18 @@ if sys.flags.isolated:
 
 from compare_windows_math import archive, WORDS
 from win_names import PE
-from windows_path_probe import Oracle, Token, bits, number, token_array
+from windows_path_probe import Oracle, Token, Vec, bits, number, token_array
 
 TAGS = {"sin": 14, "cos": 15, "tan": 16, "exp": 12, "ln": 11, "log10": 10, "pow": 8}
-# (pdata length, SHA-256 of first 112 bytes). Both frames check index@r8
-# against rdx, read [rcx+16*i] and load y/dy from stack slots 5 and 6.
+# (pdata length, SHA-256 of first 112 bytes). The slice ABI passes the
+# cursor in R8 and y/dy in slots 5/6. The Vec ABI takes x/y/dy in XMM1..3
+# and the cursor in slot 5, reading length and data at RCX+16 and RCX+8.
 # Re-inspect the private ABI on a new compiler or a changed signature.
 FRAMES = {
-    (370, "d5cb77e4be4376211adf682bff9667019eb1be23e4565bbfd63664eb0b6b7579"),
-    (562, "56011348316a80208a396027d0332bd2c1a12dc35acda4a640d753cedeeac408"),
+    (370, "d5cb77e4be4376211adf682bff9667019eb1be23e4565bbfd63664eb0b6b7579"): "slice",
+    (562, "56011348316a80208a396027d0332bd2c1a12dc35acda4a640d753cedeeac408"): "slice",
+    (263, "e5666b788fe6f4e79c27ee91f761b546b23a68ba565c5e3f4c5ae11ef53fc04e"): "vec",
+    (508, "6804012e1e0430a80a597c67efb924853a8be9fa7ec387d391422fa5d10a27e7"): "vec",
 }
 
 
@@ -42,22 +45,30 @@ def entry(path):
     prefix = image.read(image.image_base + addr, 112)
     frame = dict(image.pdata_funcs())[addr] - addr, hashlib.sha256(prefix).hexdigest()
     print(f"PLAYER {path.name} SHA256={hashlib.sha256(image.data).hexdigest()} "
-          f"evaluate_recursive={addr:#x} length={frame[0]} prefix={frame[1]}", flush=True)
+          f"evaluate_recursive={addr:#x} length={frame[0]} prefix={frame[1]} "
+          f"abi={FRAMES.get(frame, 'unknown')}", flush=True)
     if frame not in FRAMES:
         raise ValueError("unknown player evaluator frame")
-    return addr
+    return addr, FRAMES[frame]
 
 
 class Player:
-    def __init__(self, path, addr):
+    def __init__(self, path, addr, abi):
         self.library = C.CDLL(str(path.resolve()), winmode=0x1100)
-        signature = C.CFUNCTYPE(C.c_double, C.POINTER(Token), C.c_size_t,
-                                C.POINTER(C.c_size_t), C.c_double, C.c_double, C.c_double)
-        self.function = signature(self.library._handle + addr)
+        self.abi = abi
+        d, cursor = C.c_double, C.POINTER(C.c_size_t)
+        args = {"slice": (C.POINTER(Token), C.c_size_t, cursor, d, d, d),
+                "vec": (C.POINTER(Vec), d, d, d, cursor)}[abi]
+        self.function = C.CFUNCTYPE(d, *args)(self.library._handle + addr)
 
     def eval(self, tokens, x, y, dy):
         cursor = C.c_size_t()
-        v = self.function(token_array(tokens), len(tokens), C.byref(cursor), x, y, dy)
+        buf = token_array(tokens)
+        if self.abi == "vec":
+            vec = Vec(len(tokens), C.addressof(buf), len(tokens))
+            v = self.function(C.byref(vec), x, y, dy, C.byref(cursor))
+        else:
+            v = self.function(buf, len(tokens), C.byref(cursor), x, y, dy)
         return bits(v), cursor.value
 
 
@@ -102,8 +113,11 @@ def main():
     cli.add_argument("--original", type=Path, default=Path(".reference/windows/graphwarrust-2.0.60.dll"))
     cli.add_argument("--x87", type=Path)
     cli.add_argument("--negative", action="store_true")
+    cli.add_argument("--expect-abi", choices=("vec", "slice"), help="reject an unexpected player ABI")
     args = cli.parse_args()
-    addr = entry(args.player)
+    addr, abi = entry(args.player)
+    if args.expect_abi and abi != args.expect_abi:
+        cli.error(f"expected {args.expect_abi}, found {abi}")
     if args.inspect:
         return
     if not args.x87 or sys.platform != "win32" or C.sizeof(C.c_void_p) != 8:
@@ -118,7 +132,7 @@ def main():
         raise ValueError(f"unexpected incoming x87 word {incoming:04x}")
     try:
         reference = Oracle(args.original)
-        player = Player(args.player, addr)
+        player = Player(args.player, addr, abi)
         counts = [compare(reference, player, adapter, int(w, 16), data) for w in WORDS]
     finally:
         if adapter.x87_select(incoming) != incoming:

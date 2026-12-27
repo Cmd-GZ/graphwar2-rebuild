@@ -6,7 +6,7 @@ extern crate gw2_rebuild;
 
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
 use gw2_rebuild::graphwar_shot_calculator::GraphwarShotCalculator;
-use gw2_rebuild::math_function::{eval, MathFunction};
+use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::Token;
 
 #[repr(C)]
@@ -89,5 +89,15 @@ pub unsafe extern "C" fn probe_eval(
     input: *const WireToken, len: usize, x: f64, y: f64, dy: f64,
 ) -> u64 {
     let Some(tokens) = tokens(input, len) else { return f64::NAN.to_bits(); };
-    eval(&tokens, x, y, dy).to_bits()
+    MathFunction::from_tokens(tokens).evaluate(x, y, dy).to_bits()
+}
+
+// Keep the old wrapper independent. A stale DLL must fail symbol lookup.
+#[no_mangle]
+pub unsafe extern "C" fn probe_eval_cursor(
+    input: *const WireToken, len: usize, x: f64, y: f64, dy: f64, index: *mut usize,
+) -> u64 {
+    let Some(tokens) = tokens(input, len) else { return f64::NAN.to_bits(); };
+    if index.is_null() { return f64::NAN.to_bits(); }
+    MathFunction::from_tokens(tokens).evaluate_recursive(x, y, dy, &mut *index).to_bits()
 }
