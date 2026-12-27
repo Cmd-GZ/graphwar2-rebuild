@@ -466,7 +466,7 @@ impl GraphwarFunctionInput {
         let mut label =
             crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function_offset_str(
                 &text,
-                &[pos.pos_x, pos.pos_y],
+                &pos,
                 flip,
             );
         let cleaned = strip_spaces(&label);

@@ -17,7 +17,7 @@ pub fn format_offset_label(
     let mut offset =
         crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function_offset_str(
             text,
-            &[pos.pos_x, pos.pos_y],
+            &pos,
             flip,
         );
     let cleaned = strip_spaces(&offset);

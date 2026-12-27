@@ -220,8 +220,9 @@
             // 见 V2-14/V2-15）—— 不是 mode。
             let flip = (get(row, t_flag).parse::<u32>().expect("flag") & 0xff) != 0;
 
-            let corr = GraphwarShotCalculator::calculate_corrected_function(&text, &[x0, y0], flip);
-            let off = GraphwarShotCalculator::calculate_function_offset_str(&text, &[x0, y0], flip);
+            let start = PosDef::from([x0, y0, 0.0]);
+            let corr = GraphwarShotCalculator::calculate_corrected_function(&text, &start, flip);
+            let off = GraphwarShotCalculator::calculate_function_offset_str(&text, &start, flip);
 
             assert_eq!(
                 corr.as_bytes().len(),
@@ -258,69 +259,70 @@
     /// 可读版：真二进制给的三条关键行为（值取自 `fixtures/denom_drawers_math_truth.tsv`）。
     #[test]
     fn corrected_function_quirks_from_real_binary() {
+        let start = |x, y| PosDef::from([x, y, 0.0]);
         // ① 原文**逐字**保留（大写/空格都不规范化）：`X^3`, `x ^ 3`, `x^3   `（V2-08/07/09）
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("X^3", &[1.0, 0.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("X^3", &start(1.0, 0.0), false),
             "X^3 - 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("x ^ 3", &[1.0, 0.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("x ^ 3", &start(1.0, 0.0), false),
             "x ^ 3 - 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("x^3   ", &[1.0, 0.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("x^3   ", &start(1.0, 0.0), false),
             "x^3    - 1.000"
         );
         // ② 未闭合的 `(` 会被补 `)`，多余的 `)` 原样留着（V3-01/02/03/05/06/07）
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("(x", &[1.0, 2.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("(x", &start(1.0, 2.0), false),
             "(x) + 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("((x", &[1.0, 2.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("((x", &start(1.0, 2.0), false),
             "((x)) + 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("x)", &[1.0, 2.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("x)", &start(1.0, 2.0), false),
             "x) + 1.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("(()", &[1.0, 2.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("(()", &start(1.0, 2.0), false),
             "(()) + 2.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("x(", &[1.0, 2.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("x(", &start(1.0, 2.0), false),
             "x() + 2.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_corrected_function("))x((", &[1.0, 2.0], false),
+            GraphwarShotCalculator::calculate_corrected_function("))x((", &start(1.0, 2.0), false),
             "))x(()) + 2.000"
         );
         // ③ 边界：`c = -0.0` 走 `+` 分支但把 `-0.0` 原样格式化（V3-08）；
         //    `±inf` 打印 `inf`（V3-09/10）；NaN 走 `+`（V2-21）
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("0", &[1.0, -0.0], false),
+            GraphwarShotCalculator::calculate_function_offset_str("0", &start(1.0, -0.0), false),
             " + -0.000"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("x", &[1e308, -1e308], false),
+            GraphwarShotCalculator::calculate_function_offset_str("x", &start(1e308, -1e308), false),
             " - inf"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("x", &[-1e308, 1e308], false),
+            GraphwarShotCalculator::calculate_function_offset_str("x", &start(-1e308, 1e308), false),
             " + inf"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("sqrt(-1)", &[1.0, 0.0], false),
+            GraphwarShotCalculator::calculate_function_offset_str("sqrt(-1)", &start(1.0, 0.0), false),
             " + NaN"
         );
         // ④ 第 4 参是 **bool**，不是 mode：低字节 0 的 0x100 ⇒ 不反向（V2-14 真值是 `+ 2.402`）
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("sin(x)", &[2.5, 3.0], false),
+            GraphwarShotCalculator::calculate_function_offset_str("sin(x)", &start(2.5, 3.0), false),
             " + 2.402"
         );
         assert_eq!(
-            GraphwarShotCalculator::calculate_function_offset_str("sin(x)", &[2.5, 3.0], true),
+            GraphwarShotCalculator::calculate_function_offset_str("sin(x)", &start(2.5, 3.0), true),
             " + 3.598"
         );
         // ⑤ 旧 API 也跟着修好了（之前只 `format!("{}{}")`，不补括号）

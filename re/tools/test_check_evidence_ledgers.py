@@ -157,6 +157,19 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             self.assertTrue(any("stale definition for get_player_config" in e for e in errors))
             self.assertTrue(any("rebuild_status=kept-wired" in e for e in errors))
 
+    def test_get_data_calls_must_match_the_manager(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = copy_ledgers(Path(tmp)) / "cross_platform_helpers.tsv"
+            _, rows = cel.read_tsv_rows(path)
+            sites = {r["owner"]: r["rebuild_call_sites"] for _, r in rows if r["method"] == "get_data"}
+            self.assertEqual(len(set(sites.values())), 6)
+            for left, right in [("Function", "Team"), ("PlanePos", "Turn"), ("Obstacle", "Life")]:
+                mutate_tsv_row(path, "owner", f"Graphwar{left}Manager", "rebuild_call_sites",
+                               sites[f"Graphwar{right}Manager"])
+            errors = []
+            cel.validate_cross_platform_helpers(path, errors, root=REPO_ROOT)
+            self.assertEqual(sum("wrong get_data receiver" in e for e in errors), 3, errors)
+
     def test_negative_c08_fde_end_off_by_one_byte(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             fx = copy_ledgers(Path(tmp))

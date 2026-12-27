@@ -18,7 +18,6 @@ domain-error distortion) across three stages:
    behavior, multi-target penetration, and simultaneous mutual kills.
 """
 import ctypes
-import hashlib
 import math
 import struct
 import sys
@@ -136,8 +135,8 @@ class BoundaryOracle(LinuxOracle):
         tbuf = self.alloc(max(len(raw), 1))
         if raw:
             self.wr(tbuf, raw)
-        pt = self.alloc(16)
-        self.wr(pt, struct.pack('<dd', x0, y0))
+        pt = self.alloc(24)
+        self.wr(pt, struct.pack('<3d', x0, y0, 0.0))
         out = self.alloc(24)
         self.wr(out, bytes(24))
         self.invoke(ADDR_CORRECT, out, tbuf, len(raw), pt, flip, max_steps=30_000_000)

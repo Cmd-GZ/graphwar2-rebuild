@@ -61,7 +61,7 @@ mod tests;
 
 /// Formats `text` with auto-closed parentheses and a signed 3-decimal offset suffix.
 pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool) -> String {
-    GraphwarShotCalculator::calculate_corrected_function(text, &[x0, y0], flip)
+    GraphwarShotCalculator::calculate_corrected_function(text, &PosDef::from([x0, y0, 0.0]), flip)
 }
 
 /// Computes the maximum number of sampled segments after the initial point for a given chord `step`.
@@ -177,13 +177,14 @@ impl GraphwarShotCalculator {
     }
 
     /// Parses `text` and formats its signed 3-decimal vertical offset (`" + 0.591"`, `" - 1.000"`, `" + NaN"`).
-    pub fn calculate_function_offset_str(text: &str, start: &[f64; 2], flip: bool) -> String {
+    pub fn calculate_function_offset_str(text: &str, start: &PosDef, flip: bool) -> String {
         let function = MathFunction::new(text.to_owned());
-        format_offset(Self::calculate_function_offset(&function, start, flip))
+        let xy = [start.pos_x, start.pos_y];
+        format_offset(Self::calculate_function_offset(&function, &xy, flip))
     }
 
     /// Appends closing `')'` characters for any unmatched `'('` in `text`, followed by the formatted offset suffix.
-    pub fn calculate_corrected_function(text: &str, start: &[f64; 2], flip: bool) -> String {
+    pub fn calculate_corrected_function(text: &str, start: &PosDef, flip: bool) -> String {
         let mut depth = 0i32;
         for ch in text.chars() {
             match ch {

@@ -37,7 +37,7 @@ def tokens(g, ptr):
     ]
 
 
-def standalone(g, text, mode, args):
+def standalone(g, text, mode, args, radius):
     """Invoke Linux routines in a separate emulator with no level or server."""
     value, raw = g.alloc(24), text.encode()
     buf = g.alloc(len(raw) + 1)
@@ -45,8 +45,8 @@ def standalone(g, text, mode, args):
     if mode:
         g.wr(value, struct.pack("<3Q", len(raw), buf, len(raw)))
     else:
-        start = g.alloc(16)
-        g.wr(start, struct.pack("<2d", *args[:2]))
+        start = g.alloc(24)
+        g.wr(start, struct.pack("<3d", *args[:2], radius))
         g.invoke_sparse(0x3C5C50, value, buf, len(raw), start, 0)
     corrected = vec(g, value).decode()
     tree, out = g.alloc(24), g.alloc(24)
@@ -70,7 +70,7 @@ class Player(Machine):
         self.rounding["sin"] = linux_math_symbol(self.libm, "sin")
         self.base = self.heap_ptr
 
-    def evaluate(self, text, mode, args):
+    def evaluate(self, text, mode, args, radius):
         check(not self.blocks, self.blocks)
         self.frees.clear()
         self.heap_ptr = self.base
@@ -81,9 +81,9 @@ class Player(Machine):
             self.wr(buf, raw)
             self.wr(string, struct.pack("<3Q", len(raw), buf, len(raw)))
         else:
-            buf, start = self.alloc(len(raw) + 1), self.alloc(16)
+            buf, start = self.alloc(len(raw) + 1), self.alloc(24)
             self.wr(buf, raw)
-            self.wr(start, struct.pack("<2d", *args[:2]))
+            self.wr(start, struct.pack("<3d", *args[:2], radius))
             self.invoke(self.adjust, string, buf, len(raw), start, 0)
         corrected = vec(self, string).decode()
         self.invoke(self.parse, tree, string)
@@ -136,12 +136,16 @@ class Trial(FirstTurn):
             (level, seen, turns),
         )
         # Earlier candidate positions can occur before the accepted layout.
-        pos = {p["entity_id"]: (p["pos_x"], p["pos_y"]) for e in stream if (p := e.get("PosInfo"))}
-        return turns, mode, pos[turns[HUMAN]]
+        pos = {p["entity_id"]: p for e in stream if (p := e.get("PosInfo"))}
+        return turns, mode, pos
 
     def launch(self, level, text, direct, player):
-        turns, mode, start = self.begin(level)
+        turns, mode, pos = self.begin(level)
         sid = turns[HUMAN]
+        start = (pos[sid]["pos_x"], pos[sid]["pos_y"])
+        radius = pos[sid]["radius"]
+        positions = []
+        self.trace(0x3C5C50, lambda u, _: positions.append(self.rd(u.reg_read(CX), 24)))
         parsed, sampled, returned, flags, seen = [], [], [], [], []
 
         def capture(u, pc):
@@ -202,14 +206,20 @@ class Trial(FirstTurn):
             (a, t, p) for (flip, _, a, t, _), p in zip(sampled, returned, strict=True) if not flip
         ]
         check(args[:2] == start, (args, start))
-        reference = standalone(direct, text, mode, args)
+        expected_positions = [
+            struct.pack("<3d", pos[s]["pos_x"], pos[s]["pos_y"], pos[s]["radius"])
+            for s in turns.values() if not mode
+        ]
+        check(sorted(positions) == sorted(expected_positions), (level, text, positions, expected_positions))
+        # Fetch the radius separately. The third sampler argument is the step.
+        reference = standalone(direct, text, mode, args, radius)
         check(
             (corrected, tree, points) == reference,
             (level, text, corrected, tree, len(points), reference[:2], len(reference[-1])),
         )
 
         if player is not None:
-            rebuilt = player.evaluate(text, mode, args)
+            rebuilt = player.evaluate(text, mode, args, radius)
             check(
                 rebuilt == reference,
                 (

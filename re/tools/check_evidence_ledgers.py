@@ -1406,6 +1406,7 @@ def validate_cross_platform_helpers(path: Path, errors: List[str], *, root: Path
         "target_2060_counter_evidence",
         "rebuild_status",
         "module",
+        "owner",
         "method",
         "rebuild_call_sites",
         "notes",
@@ -1456,6 +1457,22 @@ def validate_cross_platform_helpers(path: Path, errors: List[str], *, root: Path
             for site in row["rebuild_call_sites"].split(","):
                 if not re.search(rf"(?:\.|::){name}\s*\(", source_line(site.strip())):
                     errors.append(f"{key}: stale call to {row['method']} at {site.strip()}")
+                elif name == "get_data":
+                    # All six workers share a method name. Check the manager
+                    # requested in this statement, including local type aliases.
+                    filename, n = site.strip().split(":")
+                    code = "\n".join(s.split("//", 1)[0] for s in files[filename][:int(n)])
+                    statement = code.rstrip().removesuffix(";").rsplit(";", 1)[-1]
+                    lookup = re.search(
+                        r"\bget_module_wk\s*::\s*<\s*(\w+)\s*>\s*\([^;]*?\)"
+                        r"\s*\.unwrap\(\)\s*\.borrow\(\)\s*\.get_data\(\)\s*$",
+                        statement,
+                    )
+                    module = "\n".join(files.get(f"src/{row['module']}.rs", []))
+                    owner = re.escape(row["owner"])
+                    aliases = re.findall(rf"^\s*pub type (\w+)\s*=\s*{owner};", module, re.M)
+                    if not lookup or lookup[1] not in (row["owner"], *aliases):
+                        errors.append(f"{key}: wrong get_data receiver for {row['owner']} at {site.strip()}")
 
     if dict(counts) != EXPECTED_CPH_COUNTS:
         errors.append(

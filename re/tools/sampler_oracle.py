@@ -147,8 +147,8 @@ def collect():
             # signs. Keep the two raw fingerprints; don't erase either sign.
             assert case[1] == 1 and case[-1] == float('inf')
             assert len(x.trace) == len(a.trace)
-            sign_pairs = Counter((l[0], r[0]) for l, r in zip(
-                struct.iter_unpack('<Q', x.trace), struct.iter_unpack('<Q', a.trace)) if l != r)
+            sign_pairs = Counter((a_bits[0], b_bits[0]) for a_bits, b_bits in zip(
+                struct.iter_unpack('<Q', x.trace), struct.iter_unpack('<Q', a.trace)) if a_bits != b_bits)
             assert sign_pairs == {(0xfff8000000000000, 0x7ff8000000000000): 300}
             left['android_trace'] = right['trace']
             right['android_trace'], right['trace'] = right['trace'], left['trace']
@@ -170,7 +170,7 @@ def correction_rows():
     assert x.rq(0x9bacf0) == 0x3c5f70
 
     def call(e, raw, point, flip):
-        text, start = e.alloc(1 + len(raw)), e.alloc(16)
+        text, start = e.alloc(1 + len(raw)), e.alloc(24)
         e.wr(text, raw)
         e.wr(start, point)
         android = e is arm
@@ -186,7 +186,7 @@ def correction_rows():
             cap, p, n = struct.unpack('<3Q', e.rd(result, 24))
             assert 0 <= n <= cap < 4096
             output.append([cap, e.rd(p, n).decode()])
-        assert e.rd(text, len(raw)) == raw and e.rd(start, 16) == point
+        assert e.rd(text, len(raw)) == raw and e.rd(start, 24) == point
         return output
 
     for case, text, px, py, flag in v2_cases() + v3_cases() + [
@@ -197,7 +197,7 @@ def correction_rows():
         ('mixed', '))(((x + 7)(', -1.0, -12.345, 0),
         ('round', '(((x', 1.25, 1.3125, 0),
     ]:
-        args = (text.encode(), struct.pack('<dd', px, py), flag)
+        args = (text.encode(), struct.pack('<3d', px, py, 0.0), flag)
         left, right = call(x, *args), call(arm, *args)
         # V2-14 and V2-15 pass raw register contents outside the bool ABI.
         # Never construct an invalid Rust bool. Keep the ELF observations.

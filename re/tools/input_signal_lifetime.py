@@ -728,9 +728,9 @@ def turn_refs(old):
     return data
 
 
-def refresh(m, old, trace):
+def refresh(m, old, trace, *, radius=0.5):
     m.remote_event("TeamInfo", entity_id=107, team="Team2")
-    m.remote_event("PosInfo", entity_id=107, pos_x=2.0, pos_y=5.0, radius=0.5)
+    m.remote_event("PosInfo", entity_id=107, pos_x=2.0, pos_y=5.0, radius=radius)
     m.text = "x"
     get = [("get", m.text)]
     size = [("size",), *get, ("font", 33)]

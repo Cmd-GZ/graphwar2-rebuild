@@ -26,7 +26,7 @@ import os
 import struct
 import sys
 
-from unicorn import Uc, UcError, UC_ARCH_ARM64, UC_ARCH_X86, UC_HOOK_CODE, UC_MODE_64, UC_MODE_ARM, UC_PROT_ALL
+from unicorn import Uc, UcError, UC_ARCH_ARM64, UC_HOOK_CODE, UC_MODE_ARM, UC_PROT_ALL
 import unicorn.arm64_const as a64c
 from unicorn.x86_const import UC_X86_REG_XMM0
 
@@ -223,12 +223,11 @@ class X86:
 
     def textpt(self, text, x, y, flag, addr=0x3C5C50, addr2=0x3C5F70):
         """`calculate_corrected_function`(0x3c5c50) 与 `calculate_function_offset_str`(0x3c5f70)
-        的**best-effort** 调用。ABI 是从两条函数序言读出来的（两路同形）：
-            x86 : rdi=sret, rsi=text_ptr, rdx=text_len, rcx=&Point, r8d=flag
-            a64 : x8 =sret, x0 =text_ptr, x1 =text_len, x2 =&Point, w3 =flag
-        sret 是 64 B 缓冲。返回 16 个 8 字节字（堆指针归一化）。**结构体字段语义未知**，
-        所以调用方还要用 `plausible()` 判"读出来的东西像不像一个 String"，
-        不像就记 blocked —— 不许拿"两边都读出同样的垃圾"冒充逐位相同。
+        的位置入参为 x、y、半径三个 f64。仅提供坐标的样本用 0 补半径。
+            x86 : rdi=sret, rsi=text_ptr, rdx=text_len, rcx=&PosDef, r8d=flag
+            a64 : x8 =sret, x0 =text_ptr, x1 =text_len, x2 =&PosDef, w3 =flag
+        每次返回的 String 占 24 B。本表沿用每项预留 64 B、按字归一化的历史格式。
+        _norm_sret 的可读性检查只作筛查。容量和实际文本另用 sampler_oracle 核对。
         """
         self.libm_calls = []
         b = text.encode()
@@ -236,9 +235,10 @@ class X86:
         for a in (addr, addr2):
             mem = self.g.alloc(len(b) + 1)
             self.g.wr(mem, b)
-            pt = self.g.alloc(16)
+            pt = self.g.alloc(24)
             self.g.wr_f64(pt, x)
             self.g.wr_f64(pt + 8, y)
+            self.g.wr_f64(pt + 16, 0.0)
             out = self.g.alloc(64)
             self.g.wr(out, b'\x00' * 64)
             self.g.call(a, [out, mem, len(b), pt, flag])
@@ -576,9 +576,10 @@ class A64:
         for a in (addr, addr2):
             mem = self.alloc(len(b) + 1)
             self.wr(mem, b)
-            pt = self.alloc(16)
+            pt = self.alloc(24)
             self.wr_f64(pt, x)
             self.wr_f64(pt + 8, y)
+            self.wr_f64(pt + 16, 0.0)
             out = self.alloc(64)
             self.wr(out, b'\x00' * 64)
             self.call(a, [mem, len(b), pt, flag], sret=out)
@@ -625,7 +626,7 @@ def norm_words(buf, nbytes=64):
 
 
 def _norm_sret(emu, raw, nbytes=64):
-    """把 sret 的 16 个 8 字节字**按内容**归一化：落在模拟堆区间的字换成
+    """把预留区的每个 8 字节字**按内容**归一化：落在模拟堆区间的字换成
     `HEAPPTR[它指向的那串]`（用同结构里其它字当长度试读），其余按位给十六进制。
 
     这样比的是「结构体里那些数字 + 指针**指向的字节**」，而不是"两个模拟器各自的堆地址"

@@ -629,7 +629,8 @@ impl GraphwarGameStateManager {
                 let text = functions
                     .borrow()
                     .get_function_text(owner)
-                    .unwrap_or_default();
+                    .unwrap_or_default()
+                    .clone();
 
                 match modes.borrow().function_mode {
                     FunctionMode::DiffEqFunction => {
@@ -641,7 +642,7 @@ impl GraphwarGameStateManager {
                         if let (Some(pos), Some(team)) = (position, team) {
                             let corrected = GraphwarShotCalculator::calculate_corrected_function(
                                 &text,
-                                &[pos.pos_x, pos.pos_y],
+                                &pos,
                                 team == GraphwarTeam::Team2,
                             );
                             functions

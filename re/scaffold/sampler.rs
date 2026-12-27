@@ -97,7 +97,9 @@ pub(crate) mod truth {
         for line in include_str!("../fixtures/correction_string_truth.jsonl").lines() {
             let row: Value = serde_json::from_str(line).unwrap();
             let text = row["text"].as_str().unwrap();
-            let start = std::array::from_fn(|i| number(&row["start"][i]));
+            let start = crate::graphwar_plane_pos_manager::PosDef::from([
+                number(&row["start"][0]), number(&row["start"][1]), 0.0,
+            ]);
             let flag = row["flag"].as_u64().unwrap();
             // Non-bool register probes are tested through their observed boolean equivalents.
             let outputs = |flip| {

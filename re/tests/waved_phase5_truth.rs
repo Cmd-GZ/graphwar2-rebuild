@@ -286,7 +286,8 @@ fn phase5_guide05_trajectory_37_rows_match_unicorn_fnv64() {
         let step = row["step"].as_f64().unwrap();
 
         let corrected = if mode == FunctionMode::NormalFunction {
-            GraphwarShotCalculator::calculate_corrected_function(expr, &[x0, y0], flip)
+            let start = PosDef::from([x0, y0, 0.0]);
+            GraphwarShotCalculator::calculate_corrected_function(expr, &start, flip)
         } else {
             expr.to_owned()
         };
