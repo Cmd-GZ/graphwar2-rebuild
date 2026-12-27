@@ -19,8 +19,8 @@ clap = { version = "=4.5.11", features = ["derive"] }
 libc = "0.2"
 chrono = "0.4.45"
 tiny_http = { version = "=0.12.0", default-features = false }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["arbitrary_precision"] }
+serde = { version = "=1.0.204", features = ["derive"] }
+serde_json = { version = "=1.0.121", features = ["arbitrary_precision"] }
 flate2 = "=1.0.30"
 godot = { git = "https://github.com/godot-rust/gdext", rev = "477501f5318e9a46535dd5a187a9dd7eb1fc9d36", version = "=0.5.4", features = ["lazy-function-tables"], optional = true }
 rand = "=0.8.5"

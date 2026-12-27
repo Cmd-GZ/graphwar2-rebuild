@@ -10,12 +10,12 @@ import struct
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from effect_draw_oracle import Draw
 from game_client_oracle import DI, SI, SP
 from linux_oracle import REF_DIR
 from linux_oracle import _require as check
 from player_machine import Machine
+from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import (
     UC_X86_REG_R12 as R12,
@@ -124,23 +124,33 @@ class Mirror(Machine):
             and ("::particles::integrate::" in n or n.endswith("::EffectDrawer>::step_effect"))
         ]
         self.old = any(p == self.step and "::particles::integrate::" in n for p, n in self.symbols)
-        # Some builds inline BlockRng::next_u64 into Standard::sample. A
-        # surviving next_u64 symbol may belong only to a different caller.
+        # Identify the constructor's five calls. A surviving next_u64 or
+        # Standard::sample symbol can belong to another consumer.
         sample = (
             "<rand::distributions::Standard as rand::distributions::distribution::"
             "Distribution<f64>>::sample::<rand::rngs::thread::ThreadRng>"
         )
-        sites = {hex(pc) for pc, name in self.symbols if name == sample}
-        end = min(pc for pc, _ in self.symbols if pc > self.make)
-        cs = Cs(CS_ARCH_X86, CS_MODE_64)
-        code = cs.disasm_lite(self.rd(self.make, end - self.make), self.make)
-        self.samples = {
-            pc + size for pc, size, op, arg in code if op == "call" and size == 5 and arg in sites
+        wrapper = "<&mut rand::random<f64> as core::ops::function::FnMut<()>>::call_mut"
+        targets = {pc: name for pc, name in self.symbols if name in (sample, wrapper)}
+        calls = {
+            ret: pc for ret, pc in self.call_targets(self.make, direct=True) if pc in targets
         }
-        hooks = [(self.one("rand::rngs::thread::thread_rng"), self.thread)]
+        self.samples = set(calls)
+        rng = self.one("rand::rngs::thread::thread_rng")
+        hooks = [(rng, self.thread)]
+        self.wrapper_return = None
+        self.rng_kind = "next_u64"
         if self.samples:
             check(len(self.samples) == 5, ("sample sites", self.samples))
-            self.rng_entry = self.one(sample)
+            [self.rng_entry] = set(calls.values())
+            name = targets[self.rng_entry]
+            check(self.rng_entry == self.one(name))
+            self.rng_kind = "Standard::sample"
+            if name == wrapper:
+                self.rng_kind = "rand::random<f64>::call_mut"
+                [self.wrapper_return] = [
+                    ret for ret, pc in self.call_targets(self.rng_entry) if pc == rng
+                ]
             self.uc.hook_add(UC_HOOK_CODE, self.sample, begin=self.rng_entry, end=self.rng_entry)
             for ret in self.samples:
                 self.uc.hook_add(UC_HOOK_CODE, self.returned, begin=ret, end=ret)
@@ -152,18 +162,33 @@ class Mirror(Machine):
             self.hooks[pc] = fn
             self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=pc, end=pc)
 
+    def call_targets(self, start, direct=False):
+        end = min(pc for pc, _ in self.symbols if pc > start)
+        for ins in disasm_x64(self.rd(start, end - start), start):
+            if ins.mnemonic != "call" or (direct and ins.size != 5):
+                continue
+            if dest := resolve_x64_call(ins, self.relative_slots):
+                yield ins.address + ins.size, dest[0]
+
     def sample(self, u, *_):
         # Seed one complete word in the guest's block. Let the guest advance
         # its index and execute the original shift and f64 conversion.
         ret = self.rq(u.reg_read(SP))
-        check(ret in self.samples and self.rq(u.reg_read(SI)) == self.rng)
-        check(self.rq(self.rng) == 2 and self.acq == self.words + 1)
+        check(ret in self.samples, ("sample return", ret))
+        if self.wrapper_return is not None:
+            # Here the caller acquires and releases ThreadRng inside call_mut.
+            check(self.rq(self.rng) == 1 and self.acq == self.words)
+        else:
+            check(self.rq(u.reg_read(SI)) == self.rng)
+            check(self.rq(self.rng) == 2 and self.acq == self.words + 1)
         self.calls.append(ret - 5)
         self.wr(self.rng + 16, q(self.stream[self.words]))
         self.wr(self.rng + 0x110, q(0))
 
     def returned(self, u, pc, *_):
         check(self.calls[-1] == pc - 5 and self.rq(self.rng + 0x110) == 2)
+        if self.wrapper_return is not None:
+            check(self.rq(self.rng) == 1 and self.acq == self.words + 1)
         expected = (self.stream[self.words] >> 11) * 2**-53
         check(q(u.reg_read(X0) & MASK) == struct.pack("<d", expected), "Standard::sample")
         self.words += 1
@@ -179,6 +204,8 @@ class Mirror(Machine):
         return super().host(u, name)
 
     def thread(self, u):
+        if self.wrapper_return is not None:
+            check(self.rq(u.reg_read(SP)) == self.wrapper_return and self.acq == self.words)
         check(self.rq(self.rng) == 1)
         self.wr(self.rng, q(2))
         self.acq += 1
@@ -471,7 +498,7 @@ def trial(mode="normal", period=0, lag=0, player=None):
             "player",
             hex(v.make),
             hex(v.step),
-            "Standard::sample" if v.samples else "next_u64",
+            v.rng_kind,
             hex(v.rng_entry),
             [(hex(pc), n) for pc, n in Counter(v.calls).items()],
             "builds",

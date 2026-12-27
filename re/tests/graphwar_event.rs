@@ -310,14 +310,32 @@ fn transcripts() -> impl Iterator<Item = Transcript> {
         .map(|s| serde_json::from_str(s).unwrap())
 }
 
+// The Linux and Android codecs preserve the sign of a bare -0. Feed the
+// receiver the original bytes so an intermediate JSON Value cannot erase it.
+#[test]
+fn receiver_preserves_negative_zero_and_normalizes_exponents() {
+    let frame = br#"{"PosInfo":{"entity_id":17,"pos_x":-0,"pos_y":1.0E+016,"radius":-3e-324}}"#;
+    let event = GraphwarEvent::deserialize(frame).unwrap();
+    let GraphwarEvent::PosInfo(p) = &event else {
+        panic!("expected PosInfo");
+    };
+    assert_eq!(p.pos_x.to_bits(), 0x8000_0000_0000_0000);
+    assert_eq!(p.pos_y.to_bits(), 0x4341_c379_37e0_8000);
+    assert_eq!(p.radius.to_bits(), 0x8000_0000_0000_0001);
+    assert_eq!(
+        event.serialize().unwrap(),
+        br#"{"PosInfo":{"entity_id":17,"pos_x":-0.0,"pos_y":1e16,"radius":-5e-324}}"#
+    );
+}
+
 impl Transcript {
     fn check(&self, frames: impl Iterator<Item = impl AsRef<[u8]>>) {
         let mut changes = self.changed.iter().peekable();
         let mut count = 0;
         for (i, frame) in frames.enumerate() {
             let bytes = frame.as_ref();
-            // Sender-side control. Preserve the captured decimal literals
-            // until Number::deserialize_f64, bypassing the receiver's rounding.
+            // Sender control for this capture only. The Value path can
+            // lose the sign of a bare -0 in serde_json 1.0.121.
             let literal: serde_json::Value = serde_json::from_slice(bytes).unwrap();
             let sent: GraphwarEvent = serde_json::from_value(literal).unwrap();
             let archived = sent.serialize().unwrap();

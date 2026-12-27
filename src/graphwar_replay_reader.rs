@@ -71,15 +71,28 @@ impl GraphwarReplayReader {
     }
 
     pub fn load_game(&self, name: String) -> Vec<EventInfo> {
-        Self::read_path(replay_file(&name))
+        let mut events = Vec::new();
+        let path = replay_file(&name);
+        Self::read_into(&path, &mut events);
+        events
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn read_path(path: String) -> Vec<EventInfo> {
-        let Some(mut file) = FileAccess::open(&path, ModeFlags::READ) else {
-            return Vec::new();
-        };
-        let data = file.get_buffer(i64::from(FILE_READ_CAP)).to_vec();
-        decode_gzip(&data).unwrap_or_default()
+        let mut events = Vec::new();
+        Self::read_into(&path, &mut events);
+        events
+    }
+
+    fn read_into(path: &String, events: &mut Vec<EventInfo>) {
+        if let Some(mut file) = FileAccess::open(path, ModeFlags::READ) {
+            let data = file.get_buffer(i64::from(FILE_READ_CAP)).to_vec();
+            let mut reader = GzDecoder::new(data.as_slice());
+            let mut text = String::new();
+            if reader.read_to_string(&mut text).is_ok() {
+                append_event_lines(&text, events);
+            }
+        }
     }
 }
 
@@ -136,12 +149,16 @@ pub fn load_game_at(_path: &str, bytes: &[u8]) -> Result<Vec<EventInfo>, ReplayR
 
 pub fn parse_event_lines(text: &str) -> Vec<EventInfo> {
     let mut out = Vec::new();
+    append_event_lines(text, &mut out);
+    out
+}
+
+fn append_event_lines(text: &str, events: &mut Vec<EventInfo>) {
     for line in text.split(LINE_SEP) {
         if let Some(info) = parse_event_line(line) {
-            out.push(info);
+            events.push(info);
         }
     }
-    out
 }
 
 pub fn parse_event_line(line: &str) -> Option<EventInfo> {

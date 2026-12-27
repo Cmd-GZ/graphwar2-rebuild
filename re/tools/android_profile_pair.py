@@ -16,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 from crossarch_emu import A64, MAGIC
-from gdext_layout import player_layout
+from gdext_layout import cast_location, player_layout
 from module_container_oracle import AndroidOracle
 from plane_state_oracle import GodotCalls
 from player_config_oracle import DEFAULTS, ROOT
@@ -35,9 +35,9 @@ def words(*args):
 
 
 class Session(AndroidRead):
-    def __init__(self, path=None, *, old_lazy=False):
+    def __init__(self, path=None, *, old_lazy=None):
         self.original = path is None
-        self.old_lazy = old_lazy
+        self.old_lazy = False if self.original else old_lazy
         self.ref_return = None
         self.ref_calls = Counter()
         self.old = False
@@ -137,6 +137,11 @@ class Session(AndroidRead):
         if self.old:
             hooks[one("::GString as core::str::traits::FromStr>::from_str")] = self.from_str
         layout = player_layout(self.e.data, arch="aarch64", mode="lazy" if self.old_lazy else None)
+        if self.old_lazy is None:
+            self.old_lazy = cast_location(self.e.data)[1] == 449
+            assert layout.mode == ("lazy" if self.old_lazy else "eager"), (
+                "unexpected binding layout"
+            )
         # There can be multiple codegen units with the same demangled name.
         sites = many("::RefCounted>>::check_rtti")
         if self.old_lazy:
@@ -474,14 +479,20 @@ def prior(result):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", required=True, action="store_true")
-    parser.add_argument("--player", type=Path, required=True, action="append")
+    parser.add_argument(
+        "--player",
+        type=Path,
+        required=True,
+        action="append",
+        help="Android player, detect 477501f lazy or 0.5.5 eager from the library",
+    )
     parser.add_argument("--previous", type=Path)
     parser.add_argument(
         "--old-lazy",
         type=Path,
         action="append",
         default=[],
-        help="also check a 477501f lazy player, including RefCounted checks",
+        help="compare 477501f lazy with a 0.5.5 eager --player",
     )
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
@@ -503,7 +514,8 @@ def main():
             changed += int(old[k] != result)
         assert changed == 41
         print("Previous library state and file calls match,", changed, "traces differ.")
-    jobs = [(path, False) for path in args.player] + [(path, True) for path in args.old_lazy]
+    mode = False if args.old_lazy else None
+    jobs = [(path, mode) for path in args.player] + [(path, True) for path in args.old_lazy]
     for path, old_lazy in jobs:
         vm = Session(path.resolve(strict=True), old_lazy=old_lazy)
         got = check(vm, rows, args.trace)

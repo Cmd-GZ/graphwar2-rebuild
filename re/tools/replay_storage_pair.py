@@ -66,7 +66,7 @@ def linux_sites(vm):
     )
 
 
-def player_sites(vm):
+def player_sites(vm, path=None):
     """Resolve each build independently, including duplicated drop and RTTI symbols."""
     cs = Cs(CS_ARCH_X86, CS_MODE_64)
     cs.detail = True
@@ -100,6 +100,12 @@ def player_sites(vm):
         return site.address
 
     owner = "<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>::"
+    if any(name == "gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder::new"
+           for _, name in vm.symbols):
+        check(path is not None, "require a player path for legacy compiler verification")
+        from replay_legacy_sites import legacy_196_sites
+
+        return legacy_196_sites(vm, path, body, target, targets, called)
     backends = (
         "::<gw2_rebuild::graphwar_game_recorder::GameFiles>",
         "::<gw2_rebuild::_scaffold::replay_store::GameFiles>",
@@ -130,11 +136,16 @@ def player_sites(vm):
     line = called(text, "<gw2_rebuild::graphwar_game_recorder::EventInfo>::to_json_line")
     # Depending on inlining, the error reaches to_json_line either through
     # GraphwarEvent::serialize or through the encompassing map entry.
+    # The traits lived in serde before the serde_core split.
     event_serializers = {
-        f"<{event_type} as serde_core::ser::Serialize>::serialize::"
-        "<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>",
-        "<serde_json::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter>"
-        f" as serde_core::ser::SerializeMap>::serialize_entry::<str, {event_type}>",
+        name
+        for crate in ("serde", "serde_core")
+        for name in (
+            f"<{event_type} as {crate}::ser::Serialize>::serialize::"
+            "<&mut serde_json::ser::Serializer<&mut alloc::vec::Vec<u8>>>",
+            "<serde_json::ser::Compound<&mut alloc::vec::Vec<u8>, serde_json::ser::CompactFormatter>"
+            f" as {crate}::ser::SerializeMap>::serialize_entry::<str, {event_type}>",
+        )
     }
     [serialize] = {p for p, name in vm.symbols if name in event_serializers and p in targets(line)}
     [serde_return] = [i.address + i.size for i in body(line) if target(i) == serialize]
@@ -269,7 +280,7 @@ class Recorder(Machine):
     def __init__(self, path):
         self.ref = path is None
         super().__init__(REF if self.ref else path, reference=self.ref)
-        self.s = s = linux_sites(self) if self.ref else player_sites(self)
+        self.s = s = linux_sites(self) if self.ref else player_sites(self, path)
         self.tick, self.event, self.name, self.gdfile = [self.alloc(n) for n in (128, 72, 32, 32)]
         self.wr(self.tick, words(3, 1, 0))
         self.tracked = {}
@@ -293,7 +304,7 @@ class Recorder(Machine):
         check(self.blocks[self.me] == (80, 8))
         check(self.rd(self.me, 72) == words(1, 2, MASK, 0, 8, 0, self.me, queue, modules))
         self.initial = self.state()
-        check(self.initial == (8 if self.ref else 255), ("raw None", self.initial))
+        check(self.initial == (8 if self.ref or getattr(s, "legacy_196", False) else 255), ("raw None", self.initial))
         self.wr(self.me + 16, words(0))
 
         def clock(u):

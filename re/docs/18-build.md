@@ -128,7 +128,7 @@ python3 re/tools/test_feature_isolation.py -v
 
 两份清单共用同一个 `gdext` 提交和 `lazy-function-tables`。首次从 0.5.5 预载版升级时，原有注册表缓存并不包含新的 Git 仓库。选择依据见[绑定路径](06-verification.md#376-原版绑定的方法表与选项)、[接口失败位置](06-verification.md#377-用接口失败位置区分两份-api-包)和[主线程建表](06-verification.md#403-主线程建表按实际加载的库核对)。原版完整锁文件仍〔未知〕。
 
-离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。回放压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)。
+离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。报文与回放固定 `serde 1.0.204`、`serde_json 1.0.121`，压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。从旧版更新后也需要补齐这些包。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)及[跨平台报文和回放检查](06-verification.md#409-事件中的正指数与带符号零)。
 
 〔观测〕Windows 2.0.60 原版 DLL 的路径串包含 `clap_builder 4.5.11`、`clap_lex 0.7.2`、`anstream 0.6.15`、`anstyle 1.0.8` 和 `anstyle-parse 0.2.5`。复原端按同版选择 `clap` 与派生宏。Windows 目标上，`anstream 0.6.15` 与 `anstyle-wincon 3.0.12` 会重复实现 `WinconStream`，报 E0119。锁文件采用 `clap 4.5.11` 随包锁定的 `anstyle-wincon 3.0.3`，已在 x86_64 GNU 交叉构建通过。〔未知〕原版外层宏和控制台适配库的确切补丁版本。更新锁文件时需同时验证 Windows 目标和[命令行样本](06-verification.md#60-启动参数与崩溃报告)。
 

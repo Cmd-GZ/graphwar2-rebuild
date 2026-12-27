@@ -602,7 +602,7 @@ GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --release --offli
 | 回放摘录 | 4,646 | 15 | FunctionPoints |
 | 冻结的 401 份回放 | 103,183 | 101 | 分布在 80 份文件中，均为 FunctionPoints.end_x |
 
-〔观测〕回放摘录和全量回放有重合。复原端用 `serde_json` 的默认浮点读取路径处理报文。测试依赖的 `arbitrary_precision` 只用于保存夹具数值原文，不能让 `from_value` 代替实际收包调用。原版编译时的依赖版本或特性组合仍〔未知〕。
+〔观测〕回放摘录和全量回放有重合。复原端用 `serde_json` 的默认浮点读取路径处理报文。测试依赖的 `arbitrary_precision` 只用于保存夹具数值原文，不能让 `from_value` 代替实际收包调用。原件中的 serde 与 serde_json 版本见 §409，完整特性组合仍〔未知〕。
 
 〔逐位〕`fixtures/client_function_truth.jsonl` 从原版离线连接送入 76 个完整帧，按 36 步观察 105 次队列出队、26 次点列写入与 257 组可见时间查询。沿 `0x3e2830 → 0x3c2530 → 0x3cae50 → 0x456810` 和队列泵 `0x3d3630` 保留实际函数执行。开启 `GW2_ORACLE_PYTHON` 后从原版另取 14,962 对坐标，逐字节核对。普通模式 Team1 从 `(-1,0)` 到 `end_x=1`，修正式 `0`，得 214 点，末点横坐标 `0.9968750000000041`。只把起点纵坐标改为 0.5 就只保留起点。终点改为 `-0.9906250000000001` 或 `-0.9906250000000002` 分别得到 2 点和 1 点。
 
@@ -9046,7 +9046,7 @@ done
 
 〔逐位〕输入压缩包合计 1,025,984 字节。321 份重写结果等于输入，其余 80 份共 101 行差异，逐行限定在 `FunctionPoints.end_x`。这里比较的是读入类型再重写，直接压回原始明文见 §30.2。
 
-〔观测〕17 例中 11 例的临时分配尺寸序列不同。16 次打开成功时，原版在 `0x3d8342` 调用 `unreference` 后才于 `0x3d837e / 0x3d838a` 写返回槽，本机玩家库调用时已写。文件、输入副本、解码文本与两块解码器缓冲的释放顺序相符。探针的 `unreference` 返回假，没覆盖最后一个引用的引擎析构。
+〔观测，历史构建〕17 例中 11 例的临时分配尺寸序列不同。交接次序修订及工具链复测见 §410、§411。16 次打开成功时，原版在 `0x3d8342` 调用 `unreference` 后才于 `0x3d837e / 0x3d838a` 写返回槽，本机玩家库调用时已写。文件、输入副本、解码文本与两块解码器缓冲的释放顺序相符。探针的 `unreference` 返回假，没覆盖最后一个引用的引擎析构。
 
 〔观测〕另用 Godot 4.7.2 调试构建和临时用户目录实跑。首次扫描缺失目录时只接受 §217 所见的那一条 `get_files_at` 错误。第 7 关结束自动保存，第 0 关中途退出保存，播放后仍只有这两份录像。扫描冻结语料得到 390 行。录制事件数量和文件长度随实机时序变化。
 
@@ -9054,7 +9054,8 @@ done
 
 ```bash
 "$P" -B re/tools/replay_storage_pair.py --check --player "$L"
-"$P" -B re/tools/replay_corpus_pair.py --check --player "$L" --all
+# --previous 只验当时的提前交接。复核现版用 §411
+"$P" -B re/tools/replay_corpus_pair.py --check --player "$L" --all --previous
 "$P" -B re/tools/option_layouts.py --check --reference "$R96/bin/rustc" --player "$TC/bin/rustc"
 GW2_ORACLE_PYTHON="$P" cargo test --release --offline --test game_recorder_truth --test replay_reader_truth
 GW2_BROKER_ADDR=off "$P" -B re/tools/live_replay_check.py --client "$D"
@@ -11131,7 +11132,7 @@ for lib in "$A" "$B"; do
   done
   run_pair node_query_pair "${grid[@]}"
   run_pair replay_injection_scope --video "$video"
-  run_pair replay_corpus_pair --all
+  run_pair replay_corpus_pair --all --previous
 done
 ```
 
@@ -11182,4 +11183,116 @@ done
 # --old-lazy 对应此处使用的 477501f 延迟组，EAGER 为 0.5.5 预载对照
 "$P" -B re/tools/android_grid.py --check --player "$EAGER" --old-lazy "$ARM"
 "$P" -B re/tools/android_player_controls.py --player "$EAGER" --old-lazy "$ARM"
+```
+
+## 409. 事件中的正指数与带符号零
+
+〔观测〕[依赖路径与压缩调用](../tools/replay_codec_lineage.py)核对 Linux、Android、Windows 和两种 macOS 架构的 2.0.60 原件，均有 `serde 1.0.204`、`serde_json 1.0.121`、`flate2 1.0.30` 和 `miniz_oxide 0.7.4` 的注册表路径。Linux 与 Android 还含 `/rust/deps/` 下的 `miniz_oxide 0.8.9`，不能因此把它归给回放。复原端两个清单均固定前两项，保留玩家版的默认浮点解析。〔未知〕原始锁文件、`serde_derive` 和 `ryu` 的精确版本及全部特性组合。复原端分别用 1.0.204 和 1.0.23。
+
+〔逐位，限样本〕[边界值对照](../tools/serde_wire_pair.py)在五份原件中各执行 40 个 `PosInfo` 帧，同时检查解码后字段、传入格式化函数的三次浮点位型和整帧重编码。Linux `0x3cb81e` 为格式化返回点，槽 `0x9bada0` 指向 `0x74eaa0`。Android 入口为 `0x6c69a8`，Windows VA 为 `0x1804acc30`，macOS Intel 和 ARM 分别为 `0x3d0bf0`、`0x356d64`。位型 `0x4341c37937e08000` 在原版写成 `1e16`，此前玩家版写成 `1e+16`。位型相同，额外的加号改变了报文长度和回放压缩结果。
+
+| Linux 独立构建（SHA-256 前八位） | serde_json | serde | 有差异的帧 / 40 | 有差异的单条回放 / 40 |
+| --- | --- | --- | ---: | ---: |
+| `b3fe540f`，仅先改 §410 的交接顺序 | 1.0.154 | 1.0.229 | 16 | 16 |
+| `c390c27d`，切换 JSON 库及其格式化依赖 | 1.0.121 | 1.0.229 | 0 | 0 |
+| `4c0705df`，同步 serde 与派生宏 | 1.0.121 | 1.0.204 | 0 | 0 |
+
+〔逐位〕上述 `1e16` 的单行回放在刻 7，原版保存后 98 字节，附加加号的版本为 99 字节。把外层刻数写成 `18446744073709551616` 时两端均丢弃该行。原版拒绝时的临时错误文本含 `1.8446744073709552e19`，旧版在指数前另有加号。该文本取自释放前的缓冲区，未验证界面可见性。
+
+〔逐位〕[六类报文](../tools/serde_float_slots.py)的 17 个浮点位置各测 12 个数字。Linux 和 Android 原件与新版 Linux 玩家版的 204 帧均一致，旧版另有加号的为 51 帧。〔观测〕研究构建开启 `arbitrary_precision` 后，如先读到 `Value` 再用 `from_value`，1.0.121 在 17 个裸 `-0` 样本丢失符号。实际收包直接读出 `GraphwarEvent`，这些值均为 `0x8000000000000000`。[混合帧回归](../tests/graphwar_event.rs)还同时检查大正指数和最小负次正规数。
+
+```bash
+set -e
+"$P" -B re/tools/replay_codec_lineage.py --check
+"$P" -B re/tools/serde_wire_pair.py --check --player "$PLAYER"
+"$P" -B re/tools/serde_float_slots.py --check --player "$PLAYER"
+# 可选的旧格式对照。OLD_JSON 已含 §410 的读取调整，仍用 1.0.154
+"$P" -B re/tools/serde_wire_pair.py --check --player "$OLD_JSON" --previous
+"$P" -B re/tools/serde_float_slots.py --check --player "$PLAYER" --previous "$OLD_JSON"
+```
+
+## 410. 读取完成后何时交出事件向量
+
+〔观测〕Linux 原版 `load_game` 从 `0x3d7950` 开始，`0x3d8342` 调用文件的 `unreference`，`0x3d837e / 0x3d838a` 才写调用方的返回槽。异常表 `0x98bd0` 中的 `[0x3d8335, 0x3d8352)` 指向 `0x3d8626`。此处先清理路径，再经 `0x3d8671 → 0x3e6c00` 释放已收集的事件，最后清理文件名。Android ARM64 原版 `0x3da370` 的异常表 `0x876a4` 也把 `0x3da548` 的调用导向仍持有事件向量的清理分支 `0x3da8a0`，正常返回的首次写入在 `0x3da580`。
+
+〔推断〕与两端顺序相容的写法是先声明事件向量，再生成路径，按 `&String` 打开文件，在文件、输入、解码器和明文仍存活时逐行追加。玩家版由 `get_buffer(10_000_000)` 限制输入，离线字节入口自行截断。原始局部变量名和循环写法未定。
+
+〔观测〕[Linux](../tools/replay_reader_unwind.py) 与 [Android](../tools/android_reader_unwind.py) 各运行正常返回和故障注入。后者在释放文件时转至该调用点登记的清理入口，停在调用 `_Unwind_Resume` 前。表中只列仍存活的事件相关分配，单位为字节。旧库来自 `c6ecb172`，哈希均取 SHA-256 前八位。
+
+| 目标和样本 | 原版 | 旧库 | 此次玩家库 |
+| --- | --- | --- | --- |
+| Linux，名称 `hello` | `9a538115` 未写，空 | `5ccef522` 已写，5、320 | `2c4d7f78` 未写，空 |
+| Android，名称 `hello` 和 `second` | `8a612e95` 未写，空 | `08792af1` 已写，5、6、320 | `7d2c64ed` 未写，空 |
+
+〔未知〕正常引擎中该处能否展开异常、是否会留下长期泄漏。正常探针让 `unreference` 返回假，最后一次引用的引擎析构未覆盖。
+
+〔观测〕Godot 调试库用独立存档跑到第 7 关结算并自动写出 85 条事件（1,373 字节），在第 0 关中途退出写出 61 条（769 字节）。回看后没有新增文件。冻结目录显示 390 行。长度与条数是本次实测值，随时序变化。
+
+```bash
+set -e
+"$P" -B re/tools/replay_reader_unwind.py --check --previous "$OLD_LINUX" --player "$PLAYER"
+"$P" -B re/tools/android_reader_unwind.py --check --previous "$OLD_ARM" --player "$ARM"
+GW2_BROKER_ADDR=off "$P" -B re/tools/live_replay_check.py --client "$DEBUG_CLIENT"
+```
+
+## 411. 同一份回放代码在两套 Linux 工具链上的表现
+
+〔观测〕在 §409、§410 同一份候选源码上，用 Cargo 1.99.1、相同锁文件、两个独立目标目录编译普通玩家库。依赖信息列出的 86 个源输入同名同内容。159 个库的构建指纹逐项核过名称、配置、特性、编译种类、编译选项和直接依赖名。1.96.0 的旧式符号由[专用解析器](../tools/replay_legacy_sites.py)结合调用点定位。下表列出该次构建的 SHA-256 前八位。
+
+| Linux 库 | rustc | LLD | 录制器末状态为空时的字节 | 17 例中释放尺寸或对齐有差异 |
+| --- | --- | --- | ---: | ---: |
+| 原版 `9a538115` | 1.96.0 `ac68faa20` | 21.1.0 | 8 | 基准 |
+| `30dd223c` | 1.96.0 `ac68faa20` | 22.1.2 | 8 | 0 |
+| `4c0705df` | 1.99.1 `58cf8f9c3` | 23.1.1 | 255 | 10 |
+
+〔逐位〕三份库在 17 例中各打开成功 16 次，检查 111 行，保留 74 类共 92 条事件。保存明文共 7,033 字节，gzip 共 2,138 字节，各例与原版相同。两份新库均未在释放文件前写返回槽。1.96.0 的 148 次释放按序比较尺寸与对齐均相同。
+
+〔观测〕1.99.1 的 9 例文本缓冲容量翻倍，另有 `plain` 和 `crc` 的错误外层对象从 24 字节变为 40 字节，对齐均为 8。两类在 `crc` 重叠一次。Linux 原版经 `0x3d802b → 0x3e6430` 释放 I/O 错误，1.96.0 走 `std::io::error::Error` 析构，1.99.1 走 `core::io::error::CustomOwner::drop`。〔推断〕这些样本的剩余差异与整套工具链有关。标准库、LLVM 和链接器也随编译器变化，无法单独归因于某一项。原版完整编译参数仍〔未知〕。
+
+〔逐位〕两份玩家库各与原版重写 401 份冻结语料的 103,183 条事件，32 类。两端明文合计 10,608,222 字节，压缩后 1,025,938 字节，逐文件相同。原始输入共 1,025,984 字节，其中 321 份原样写回，其余 80 份共 101 行只改变 `FunctionPoints.end_x` 文本。§410 的 `2c4d7f78` 也复核了全库。
+
+```bash
+set -e
+# R96 和 TC 指向两套工具链。使用相同的 Cargo，OUT 选空目录
+for tc in "$R96" "$TC"; do
+  out="$OUT/$(basename "$tc")"
+  RUSTC="$tc/bin/rustc" RUSTDOC="$tc/bin/rustdoc" CARGO_TARGET_DIR="$out" \
+    cargo build --offline --locked -p gw2-rebuild --release --lib --no-default-features --features player-build
+  lib="$out/release/libgw2_rebuild.so"
+  "$P" -B re/tools/replay_corpus_pair.py --check --player "$lib" --all
+  "$P" -B re/tools/replay_storage_pair.py --check --player "$lib"
+  "$P" -B re/tools/replay_reader_unwind.py --check --player "$lib"
+done
+```
+
+## 412. 回放压缩调用点与校验值
+
+〔观测〕[压缩调用对照](../tools/replay_codec_lineage.py)在 Linux 与 Windows 2.0.60 保存并读回同一条合成事件。Linux `0x73f6e3` 经槽 `0x9be270` 尾跳 `0x749720`。接收者偏移 4 的值随数据分段更新为相应 CRC，偏移 8 和 16 的计数随之增长。结合 Android 与 macOS 具名调用，`0x749720` 对应 `crc32fast::Hasher::update`，`0x749750` 是它下游的标量路径。`seq_align.tsv` 与 `seq_align_conv93.tsv` 仅按顺序与大小给出的 `Adler32::write` 和 `Hasher::update` 候选均不适用于这两个地址。保留两张自动生成的候选表供复算。
+
+〔逐位〕两端各观测到写入 47 字节，读回按 32、15、0 字节更新校验，gzip 同为 56 字节，SHA-256 为 `e1eaaf2d723416bd27fb79d1b4dc0d4059157ac4766c47510fe7dd05648a1ede`。
+
+〔观测〕Windows 更新入口为 VA `0x180488720`。另一路 `combine` 中 `0x18048887e` 引用的源码位置含 `crc32fast 1.4.2`，本例未调用 `combine`。复原端锁定结果为 1.5.6。其余四份原件的精确版本〔未知〕。
+
+〔观测，仅静态〕Android `0x6b9338 → 0x6c13ec`、Intel Mac `0x3c1cb0 → 0x3cbbd0`、Apple Silicon Mac `0x349e7c → 0x3522d4` 均为 `flate2::crc::Crc::update` 到 `crc32fast::Hasher::update`。本项未运行三端的压缩代码。复跑用 §409 的 `replay_codec_lineage.py --check`。
+
+## 413. 依赖变化后的内联与绘制复核
+
+〔观测〕§410 的 Linux 玩家库把参数转换并入 `ExAddChild::new`。其他样本还把 `Line2D` 构造和类型检查并入绘制。[曲线检查](../tools/function_draw_reveal.py)沿当前调用者识别这些路径。在推进与冻结两种时钟下，分别对照 497 帧、4,207 次追加、2,088 次头部更新、7 次排队删除，轨迹摘要与原版一致。
+
+〔观测〕[粒子检查](../tools/particle_clock.py)增加对内联取样点的识别，通过实际的线程句柄返回点供给同一输入。`--full` 中 15 组原版与玩家库对照的粒子和圆心位型一致，另 9 组帧调度只在原版执行。五个可识别的取样位置只实际执行了三个。未比较真实随机源或屏幕像素。
+
+〔观测〕[截图生命周期](../tools/screenshot_lifetime.py)在 `save_png` 被内联时仍检查图片的持有、保存和释放。21 例共 122 步，22 次 PNG 调用，19 次到期刷新。[访问顺序](../tools/screenshot_access.py)另测 9 帧，写入和调用均匹配，读取序列 9 帧都不同。`--exact-reads` 应拒绝该库。
+
+〔观测〕Android ARM64 的 `--player` 现在可直接使用 §407 的延迟绑定库。§410 的 Android 库通过了商店 14 例、档案 96 例、控件及 WAV 检查。实测基于原件和玩家库机器码，Godot 接口按探针替代。§408 的旧命令仍可用于预载对照。
+
+```bash
+set -e
+for tool in function_draw_reveal screenshot_lifetime screenshot_access; do
+  "$P" -B "re/tools/$tool.py" --check --player "$PLAYER"
+done
+"$P" -B re/tools/particle_clock.py --check --player "$PLAYER" --full
+"$P" -B re/tools/android_grid.py --check --player "$ARM"
+"$P" -B re/tools/android_player_controls.py --player "$ARM"
+"$P" -B re/tools/android_profile_pair.py --check --player "$ARM"
+"$P" -B re/tools/android_wav.py --check --player "$ARM"
 ```

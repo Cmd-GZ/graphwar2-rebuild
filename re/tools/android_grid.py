@@ -18,7 +18,7 @@ import subprocess
 from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 from unicorn import UC_HOOK_CODE, arm64_const as arm
 from crossarch_emu import A64, STACK, STACK_SZ, TRAP, elf_dynsyms
-from gdext_layout import player_layout
+from gdext_layout import cast_location, player_layout
 
 ROOT = Path(__file__).resolve().parents[2]
 REF = ROOT / ".reference/steam/android-2.0.60/libgraphwarrust.so"
@@ -152,11 +152,10 @@ def reference_sites(vm, text):
     return vm.rq(0x8AED10), 0x14F0
 
 
-def old_lazy_sites(vm, code, ready, sizes, one, text):
-    """The 477501f player inlines load_items, new_alloc and the button upcast."""
+def inline_load_sites(vm, code, ready, sizes, one):
+    """Reconnect the 477501f inlined load_items fragment to ready."""
 
     # The length of ready and the stack offsets change with unrelated code.
-    # Reconnect the clone, slot store, inlined load and update via their spills.
     def site(op, args):
         (pc,) = [p for p, insn in code.items() if insn == (op, args)]
         return pc
@@ -207,6 +206,24 @@ def old_lazy_sites(vm, code, ready, sizes, one, text):
     cold = [p for p in exits if p != hat and code.get(p + 8) == failed]
     eq([exits[p] for p in cold], [["x0", "x8"], ["x0", "x8"], ["x8"], ["x0", "x8"], ["x8"]])
     vm.ranges.extend((p, p + 12) for p in cold)
+
+
+def lazy_button_sites(vm, code, sizes, one, text):
+    """Validate the two 477501f wrappers regardless of load_items inlining."""
+    if vm.inline_load:
+        code = {pc: code[pc] for pc in range(vm.start, vm.end, 4)}
+    else:
+        code = {
+            pc: (op, args)
+            for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+                vm.rd(vm.load, sizes[vm.load]), vm.load
+            )
+        }
+
+    def call(target):
+        (pc,) = [pc for pc, insn in code.items() if insn == ("bl", f"#{target:#x}")]
+        return pc
+
     clone = one("::RawGd<", "::Texture2D> as core::clone::Clone>::clone")
     vm.ranges.append((clone, clone + sizes[clone]))
 
@@ -225,8 +242,11 @@ def old_lazy_sites(vm, code, ready, sizes, one, text):
     # targets before using the same hook boundaries as in the reference.
     new = one("::PlayerScreenHost>::new_button")
     cast = one("::PlayerScreenHost>::button_entry")
-    eq(vm.load < site("bl", f"#{new:#x}") < site("bl", f"#{cast:#x}") < update, True)
-    branch(new + 0x160, one("::callbacks::create::<", "::GraphwarButton>"))
+    eq(vm.load < call(new) < call(cast) < call(vm.update), True)
+    branch(
+        new + (0x160 if vm.inline_load else 0x158),
+        one("::callbacks::create::<", "::GraphwarButton>"),
+    )
     branch(cast + 0x40, class_id("Control"))
     branch(cast + 0x4C, one("::GraphwarButton>>::is_dynamic_class"))
     branch(one("::Control>>::owned_cast::<", "::Node>") + 0x40, class_id("Node"))
@@ -234,8 +254,7 @@ def old_lazy_sites(vm, code, ready, sizes, one, text):
     (ref,) = [
         addr
         for addr, _, name in text
-        if name.endswith("::RefCounted>>::check_rtti")
-        and ("bl", f"#{addr:#x}") in (code[pc] for pc in range(vm.start, vm.end, 4))
+        if name.endswith("::RefCounted>>::check_rtti") and ("bl", f"#{addr:#x}") in code.values()
     ]
     branch(ref + 0x18, class_id("RefCounted"))
     return new, cast, ref
@@ -287,8 +306,12 @@ def player_sites(vm, text):
         )
     }
     vm.cfg = 0x1A8
-    if vm.old_lazy:
-        new, cast, ref = old_lazy_sites(vm, code, ready, sizes, one, text)
+    vm.inline_load = vm.old_lazy and not any(
+        ctrl + "load_items::<" in name and ("bl", f"#{pc:#x}") in code.values()
+        for pc, _, name in text
+    )
+    if vm.inline_load:
+        inline_load_sites(vm, code, ready, sizes, one)
     else:
         vm.load = one(ctrl + "load_items::<")
         (call,) = [i for i, (op, a) in code.items() if op == "bl" and int(a[1:], 0) == vm.load]
@@ -317,6 +340,9 @@ def player_sites(vm, text):
         eq(code[call - 60], ("str", "x22, [x19, #0x1e0]"))
         eq(code[call + 24], ("str", "x8, [x22, #0x10]"))
         vm.ranges = [(vm.start, vm.end)]
+    if vm.old_lazy:
+        new, cast, ref = lazy_button_sites(vm, code, sizes, one, text)
+    else:
         new = one("::GraphwarButton>>::default_instance")
         cast = one("::GraphwarButton>>::owned_cast::<", "::Node>" if vm.prev else "::Control>")
     vm.rtti = {}
@@ -402,10 +428,13 @@ class Stop(Exception):
 
 
 class Grid(A64):
-    def __init__(self, path=None, previous=False, old_lazy=False):
+    def __init__(self, path=None, previous=False, old_lazy=None):
         super().__init__(path or REF)
         self.player = path is not None
         self.prev = previous
+        self.inline_load = False
+        if old_lazy is None:
+            old_lazy = self.player and not previous and cast_location(self.data)[1] == 449
         self.old_lazy = old_lazy
         digest = sha256(self.data).hexdigest()
         if old_lazy:
@@ -457,7 +486,7 @@ class Grid(A64):
 
     def event(self, key, *v):
         self.events.append((key, *v))
-        site = self.load if key == "load" and self.old_lazy else self.lr - 4
+        site = self.load if key == "load" and self.inline_load else self.lr - 4
         self.sites.setdefault(key, set()).add(site)
 
     def run(self, fail=None, old=None):
@@ -478,7 +507,7 @@ class Grid(A64):
             self.wr(old_ptr, pack(old, 2, 0, self.config, old_ptr, 6, 1006))
             self.wq(self.slot, old_ptr)
         self.uc.reg_write(arm.UC_ARM64_REG_SP, STACK + STACK_SZ - 0x1000)
-        if self.old_lazy:
+        if self.inline_load:
             self.wq(STACK + STACK_SZ - 0x1000 + self.root_slot, self.root)
             self.put(20, 6)
             self.put(19, 1006)
@@ -540,7 +569,7 @@ class Grid(A64):
             self.put(1, obj[1])
 
         if pc == self.load:
-            if self.old_lazy:
+            if self.inline_load:
                 sp = u.reg_read(arm.UC_ARM64_REG_SP)
                 eq(self.rq(sp + self.rc_slot), self.rc + 24)
                 eq(self.rq(sp + self.loader_slot), self.loader + 24)
@@ -887,10 +916,16 @@ def run(vm, expected_locs):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--check", action="store_true", required=True)
-    ap.add_argument("--player", action="append", type=Path, required=True)
+    ap.add_argument(
+        "--player",
+        action="append",
+        type=Path,
+        required=True,
+        help="Android player, detect 477501f lazy or 0.5.5 eager from the library",
+    )
     ap.add_argument("--previous", type=Path, help="optional 7e141799 counterexample")
     ap.add_argument(
-        "--old-lazy", type=Path, help="also verify the 477501f lazy release with inlined load_items"
+        "--old-lazy", type=Path, help="compare 477501f lazy with a 0.5.5 eager --player"
     )
     ap.add_argument("--source", type=Path, default=ROOT / "src/graphwar_player_screen_control.rs")
     args = ap.parse_args()
@@ -898,13 +933,16 @@ def main():
         ap.error("run without -O")
     eq(list(map(len, ITEMS)), [15, 15, 27])
     base = run(Grid(), [v for _, v in CASES.values() if v])
-    jobs = [(p, False, False) for p in args.player]
+    # --old-lazy retains the historical pairing with an eager --player.
+    mode = False if args.old_lazy else None
+    jobs = [(p, False, mode) for p in args.player]
     if args.previous:
         jobs.append((args.previous, True, False))
     if args.old_lazy:
         jobs.append((args.old_lazy, False, True))
     for path, previous, old_lazy in jobs:
         vm = Grid(path, previous, old_lazy)
+        old_lazy = vm.old_lazy
         locs = (
             [
                 (376, 48),

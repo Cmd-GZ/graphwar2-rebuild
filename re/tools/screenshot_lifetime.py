@@ -406,15 +406,45 @@ class Probe:
         m = self.m
         start = m.pick("::MediaCaptureHost>::save_png")
         end = min(pc for pc, _ in m.symbols if pc > start)
-        table = m.alloc(0x16968)
-        m.wr(self.layout.eager_ptr_slot("scene"), words(table))
-        m.wr(table + 0x16960, words(71))
+        scene = self.layout.table("scene")
+        lazy = self.layout.mode == "lazy"
+        if lazy:
+            m.wr(scene, words(1, 0))
+            value = m.alloc(8)
+            m.wr(value, words(71))
+
+            def hit(u):
+                equal(u.reg_read(SI), scene + 0x50, "Scene cache")
+                equal(m.rq(scene + 8), MASK, "exclusive cache borrow")
+                key = u.reg_read(DX)
+                equal((m.rq(key + 8), m.rq(key + 24)), (5, 8), "PNG key lengths")
+                equal(m.rd(m.rq(key), 5), b"Image", "PNG class")
+                equal(m.rd(m.rq(key + 16), 8), b"save_png", "PNG method")
+                equal(m.rq(key + 32), 0x7DF6C027, "PNG method hash")
+                out = u.reg_read(DI)
+                m.wr(out, words(0, value + 8))
+                return out
+
+            sites = {
+                pc
+                for pc, name in m.symbols
+                if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")
+            }
+            equal(bool(sites), True, "lazy method cache lookup")
+            for pc in sites:
+                self.hook(pc, hit)
+        else:
+            table = m.alloc(0x16968)
+            m.wr(self.layout.eager_ptr_slot("scene"), words(table))
+            m.wr(table + 0x16960, words(71))
 
         def argument(u):
             assert start <= m.rq(u.reg_read(SP)) < end
             m.wr(u.reg_read(DI), words(0, self.token(self.arg(u, SI, DX))))
 
         def image(u):
+            if lazy:
+                equal(m.rq(scene + 8), 0, "released Scene cache borrow")
             equal(m.rq(u.reg_read(DI)), 3, "synthetic image")
             return 3
 

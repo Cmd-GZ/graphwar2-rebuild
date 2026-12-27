@@ -95,12 +95,6 @@ class Rebuilt(PlayerRoom):
         for pc, name in set(self.symbols):
             if name.endswith(("::Control>>::check_rtti", "::Line2D>>::check_rtti")):
                 self._hook(pc, lambda u: 0)
-        [cast] = {
-            pc
-            for pc, name in self.symbols
-            if "::Line2D> as godot_core::meta::args::" in name and name.endswith("::into_arg")
-        }
-        self._hook(cast, lambda u: self.wr(u.reg_read(DI), self.rd(u.reg_read(SI), 16)))
         self._hook(
             "::AxisDrawer>>::bind_mut", lambda u: self.wr(u.reg_read(DI), Q(self.guard, self.axis, 0))
         )
@@ -137,6 +131,8 @@ class Renderer:
         self.original = isinstance(m, Original)
         self.previous = previous
         self.releases = []
+        self.construct_step = None
+        self.pending_child = None
         # Observe the exact instruction that decrements RawTableInner::items.
         m.uc.hook_add(UC_HOOK_MEM_WRITE, self.items, begin=m.scene + 152, end=m.scene + 152)
         # Resolve original Godot boundaries from relocations, player from symbols.
@@ -163,14 +159,38 @@ class Renderer:
                 m._hook(suffix, hook)
         if self.original:
             m.hook(0x420740, self.allocate)
+            m.hook_funcs.pop(0x45C1A0)  # run into_arg after the dummy draw
+            self.cast_return = 0x45C1ED
+            m.hook(0x408D40, self.upcast)
             m.trace(0x4B631F, lambda u, pc: self.read_clock(u))
             m.trace(0x498C70, lambda u, pc: self.update(u))
             m.trace(0x4992B0, lambda u, pc: self.fade(u))
         else:
-            m._hook(
-                "::construct_engine_object::<godot_core::gen::classes::line_2d::re_export::Line2D>",
-                self.allocate,
+            line = "godot_core::gen::classes::line_2d::re_export::Line2D"
+            ctor = f"::construct_engine_object::<{line}>"
+            if any(name.endswith(ctor) for _, name in m.symbols):
+                m._hook(ctor, self.allocate)
+            else:
+                self.inline_line(line)
+            # into_arg can be folded into ExAddChild::new. Run both down to the
+            # Line2D to Node cast and check the owned argument at add_child_full.
+            node = "godot_core::gen::classes::node::re_export::Node"
+            gd = "godot_core::obj::gd::Gd"
+            wrappers = {
+                f"<&{gd}<{line}> as godot_core::meta::args::as_arg::AsArg<{gd}<{node}>>>::into_arg",
+                f"<godot_core::gen::classes::node::ExAddChild>::new::<&{gd}<{line}>>",
+            }
+            [start] = {pc for pc, name in m.symbols if name in wrappers}
+            end = min(pc for pc, _ in m.symbols if pc > start)
+            cast = m.one(f"<godot_core::obj::raw_gd::RawGd<{line}>>::owned_cast::<{node}>")
+            (self.cast_return,) = (
+                pc + size
+                for pc, size, op, arg in Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(
+                    m.rd(start, end - start), start
+                )
+                if (op, arg) == ("call", hex(cast))
             )
+            m._hook(cast, self.upcast)
             m.clock_entry = m.pick("::GraphwarTickHandler>::get_fractional_tick")
             observe_clock(m)
             if not any(n.endswith("::FunctionDrawer>::update_function") for _, n in m.symbols):
@@ -192,6 +212,64 @@ class Renderer:
                     ]
                 ),
             )
+
+    def line_alive(self, u):
+        m = self.m
+        iid, obj, ctx = (u.reg_read(r) for r in (DI, SI, DX))
+        check(obj in self.lines and iid == obj + 100, ("line handle", obj, iid))
+        check(m.rq(ctx + 16) == 6 and m.rd(m.rq(ctx + 8), 6) == b"Line2D", "line class")
+        check(m.rq(ctx + 32) == 10 and m.rd(m.rq(ctx + 24), 10) == b"upcast_ref", "line operation")
+
+    def inline_line(self, line):
+        # Run the inlined constructor including from_obj_sys_or_none and notification.
+        m = self.m
+        name, stub = m.alloc(8), m.alloc(16)
+        table = m.pick("::BindingStorage>::storage::BINDING")
+        m.wr(table + 0x14F0, b"\1")
+        m.wr(table + 0x460, Q(stub))
+        m._hook("::BindingStorage>::ensure_main_thread", lambda _: 0)
+
+        def step(current, following, valid=True, result=None):
+            check(self.construct_step == current and valid, ("line constructor", current))
+            self.construct_step = following
+            return result
+
+        def construct(u):
+            step("new", "id", u.reg_read(DI) == name)
+            return self.allocate(u)
+
+        def instance_id(u):
+            ret = m.rq(u.reg_read(SP))
+            caller = max(pc for pc, _ in m.symbols if pc < ret)
+            check(caller in constructors, "instance ID caller")
+            return step("id", "notify", u.reg_read(DI) == self.next_id, self.next_id + 100)
+
+        def notify(u):
+            obj = m.rd(u.reg_read(DI), 16)
+            step("notify", None, obj == Q(self.next_id, self.next_id + 100) and u.reg_read(SI) == 0)
+
+        # FunctionDrawer::draw also uses the class ID for an inlined RTTI check.
+        def to_cow(u):
+            step("class", "alive", m.rd(u.reg_read(SI), 2) == b"\3\0")
+            m.wr(u.reg_read(DI), Q(MASK, name, 6))
+
+        def alive(u):
+            step("alive", None)
+            self.line_alive(u)
+
+        m.wr(name, b"Line2D")
+        m._hook("::ClassId>::to_cow_str", to_cow)
+        m._hook("::class_runtime::ensure_object_alive", alive)
+        cls = f"<{line} as godot_core::obj::traits::GodotClass>::class_id"
+        constructors = m.sites(f"<godot_core::obj::gd::Gd<{line}>>::from_obj_sys_or_none")
+        m._hook(cls, lambda _: step(None, "class", result=3))
+        m._hook(
+            "::ClassId>::string_sys",
+            lambda u: step("class", "new", m.rd(u.reg_read(DI), 2) == b"\3\0", name),
+        )
+        m._hook("godot_ffi::classdb_construct_object", construct)
+        m._hook(stub, instance_id)
+        m._hook("::Object>::notify", notify)
 
     def inline_drawer(self):
         """Observe the optimized drawer directly in GraphwarPlane::draw."""
@@ -239,14 +317,7 @@ class Renderer:
             "fade arguments",
         )
 
-        # The release player inlines the Line2D RTTI check at add_point.
-        def alive(u):
-            iid, obj, ctx = (u.reg_read(r) for r in (DI, SI, DX))
-            check(obj in self.lines and iid == obj + 100, ("line handle", obj, iid))
-            check(m.rq(ctx + 16) == 6 and m.rd(m.rq(ctx + 8), 6) == b"Line2D", "line class")
-            check(m.rq(ctx + 32) == 10 and m.rd(m.rq(ctx + 24), 10) == b"upcast_ref", "line operation")
-
-        m._hook("::class_runtime::ensure_object_alive", alive)
+        m._hook("::class_runtime::ensure_object_alive", self.line_alive)
         pending = []
 
         def snapshot(u, *_):
@@ -292,8 +363,22 @@ class Renderer:
         u.reg_write(DX, line + 100)
         return line
 
+    def upcast(self, u):
+        check(self.m.rq(u.reg_read(SP)) == self.cast_return, "Line2D cast caller")
+        ptr, line, iid = (u.reg_read(r) for r in (DI, SI, DX))
+        check(self.pending_child is None and line in self.lines, "unexpected Line2D cast")
+        check(line == self.next_id and iid == line + 100, ("line handle", line, iid))
+        self.pending_child = Q(0, line, iid)
+        self.m.wr(ptr, self.pending_child)
+        return ptr
+
     def attach(self, u):
-        self.ops.append(("child", self.m.rq(u.reg_read(SI))))
+        child = self.m.rd(u.reg_read(SI), 24)
+        check(child == self.pending_child, "Line2D node argument")
+        check(self.m.rd(u.reg_read(DI), 16) == Q(10, 11), "line parent")
+        check((u.reg_read(DX) & 255, u.reg_read(CX) & 0xFFFFFFFF) == (0, 0), "line flags")
+        self.pending_child = None
+        self.ops.append(("child", self.m.rq(u.reg_read(SI) + 8)))
 
     def color(self, u):
         self.ops.append(("rgba", self.key(u), *unpack("<4I", self.m.rd(u.reg_read(SI), 16))))
@@ -394,6 +479,8 @@ class Renderer:
         m.tracking = True
         m.invoke(m.entry, m.scene)
         m.tracking = False
+        check(self.construct_step is None, "unfinished line construction")
+        check(self.pending_child is None, "missing line attachment")
         check(m.rq(m.owner + 16) == 0 and m.u32(m.functions + 16) == 0, "leaked borrow")
         check(
             len(m.fractional) == 1 and m.time_reads == int(not frozen),

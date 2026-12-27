@@ -15,7 +15,6 @@ import zlib
 
 from unicorn import UC_HOOK_CODE
 from itertools import zip_longest
-from replay_reader_oracle import samples, fixture_data, SNAPSHOT, OUT
 from replay_storage_pair import (
     Recorder,
     DI,
@@ -28,6 +27,7 @@ from replay_storage_pair import (
     ENCODER,
     scope,
 )
+from replay_reader_oracle import samples, fixture_data, SNAPSHOT, OUT
 from linux_oracle import SHA256
 
 FILE = "<godot_core::gen::classes::file_access::re_export::FileAccess>::"
@@ -70,11 +70,16 @@ class Reader(Recorder):
         )
         self.reader, self.dest, self.filename = [self.alloc(24) for _ in range(3)]
         self.wr(self.reader, words(0, 8, 0))
+        self.appending = False
         if self.ref:
             self.load = 0x3D7950
             read = self.relative_slots[0x9BAF78]
             index = self.relative_slots[0x9BA960]
             inflate, lines, parse = 0x507F90, 0x3D805A, 0x37BC10
+        elif getattr(self.s, "legacy_196", False):
+            self.load, read, index = self.s.load, self.s.read, self.s.read_index
+            inflate, lines, parse = self.s.inflate, self.s.lines, self.s.parse
+            self.appending = True
         else:
             self.load = self.one("<" + MODULE + "GraphwarReplayReader>::load_game")
             read = self.one(FILE + "get_buffer")
@@ -83,7 +88,13 @@ class Reader(Recorder):
                 "::append_to_string::<alloc::io::read::default_read_to_string"
                 "<flate2::gz::read::GzDecoder<&[u8]>>::{closure#0}>"
             )
-            lines = self.one(MODULE + "parse_event_lines")
+            self.appending = any(
+                n == MODULE + "append_event_lines" for _, n in self.symbols
+            )
+            lines = self.one(
+                MODULE
+                + ("append_event_lines" if self.appending else "parse_event_lines")
+            )
             parse = self.pick(
                 "::de::from_trait::<serde_json::read::StrRead, gw2_rebuild::graphwar_game_recorder::EventInfo>"
             )
@@ -100,7 +111,9 @@ class Reader(Recorder):
             serialized=self.s.serde_return,
         )
         stubs = {read: self.get_buffer, index: lambda _: self.packed_addr}
-        if not self.ref:
+        if getattr(self.s, "legacy_196", False):
+            stubs[self.s.read_open] = self.read_open
+        elif not self.ref:
             stubs[self.one(FILE + "open::<&alloc::string::String>")] = self.read_open
         for pc, fn in stubs.items():
             check(pc not in self.hooks, hex(pc))
@@ -149,7 +162,15 @@ class Reader(Recorder):
                 [p] = [p for p, shape in self.blocks.items() if shape == (n, align)]
                 self.tracked[p] = f"decoder_{n}"
         if label == "lines":
-            p, size = u.reg_read(SI), u.reg_read(DX)
+            if self.appending:
+                p, size = u.reg_read(DI), u.reg_read(SI)
+                header = u.reg_read(DX)
+                check(
+                    header != self.dest and self.rd(header, 24) == words(0, 8, 0),
+                    "expected a local empty event vector",
+                )
+            else:
+                p, size = u.reg_read(SI), u.reg_read(DX)
             check(
                 p == self.rq(self.text_header + 8)
                 and size == self.rq(self.text_header + 16)
@@ -288,16 +309,21 @@ def read_scope(mode, data, text):
     return [*expected, "drop_path", "drop_filename"]
 
 
-def fixture_cases(original, player):
+def fixture_cases(original, player, previous=False):
     rows = [r for r in map(json.loads, OUT.read_text().splitlines()) if "case" in r]
     check(len(rows) == 17)
     totals = Counter()
+    kinds = set()
     for row, (name, text, mode) in zip(rows, samples(), strict=True):
         check((row["case"], row["text"], row["mode"]) == (name, text, mode))
         data = fixture_data(text, mode)
         ok = mode != "missing"
         ref = original.run(name, data, ok)
         got = player.run(name, data, ok)
+        check(
+            not original.published and player.published == (previous and ok),
+            (name, "return slot at unreference", original.published, player.published),
+        )
         check(ref == got, (name, [k for k in ref if ref[k] != got[k]], got["log"]))
         check(ref["log"] == read_scope(mode, data, text), (name, ref["log"]))
         check(ref["plain"] == row["plain"].encode(), name)
@@ -328,10 +354,15 @@ def fixture_cases(original, player):
         )
         layouts = list(zip_longest(original.free_layouts, player.free_layouts))
         diffs = [(i, a, b) for i, (a, b) in enumerate(layouts) if a != b]
+        if getattr(player.s, "legacy_196", False):
+            check(not diffs, (name, "1.96 read deallocation layouts", diffs))
         if diffs:
             print("  read dealloc (index, original, player)", diffs)
+        kinds.update(tag for tag, _ in ref["tags"])
         totals.update(
             cases=1,
+            read_frees=len(original.free_layouts),
+            jsonl_bytes=len(ref["plain"]),
             reads=int(ok),
             decoded=int(success),
             lines=len(ref["parsed"]),
@@ -341,6 +372,8 @@ def fixture_cases(original, player):
             original_return_before_unref=int(original.published),
             player_return_before_unref=int(player.published),
         )
+    totals["variants"] = len(kinds)
+    check((totals["read_frees"], totals["jsonl_bytes"], len(kinds)) == (148, 7033, 74), totals)
     print("PASS", dict(totals))
 
 
@@ -371,6 +404,11 @@ def select(all_files):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player", type=Path, required=True)
+    parser.add_argument(
+        "--previous",
+        action="store_true",
+        help="Require the historical early handoff at unreference.",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--all",
@@ -388,7 +426,7 @@ def main():
     ref, vm = Reader(None), Reader(args.player)
     print("Linux reference", SHA256)
     print("player sites", {k: hex(v) for k, v in vm.sites_run.items()})
-    fixture_cases(ref, vm)
+    fixture_cases(ref, vm, args.previous)
     if args.cases_only:
         return
     total = Counter()
@@ -397,6 +435,10 @@ def main():
         n = r["count"]
         original = ref.run(r["replay"], data, True)
         built = vm.run(r["replay"], data, True)
+        check(
+            not ref.published and vm.published == args.previous,
+            (i, "return slot at unreference", ref.published, vm.published),
+        )
         check(original == built, (i, [k for k in original if original[k] != built[k]]))
         vector = original["tags"]
         raw = gzip.decompress(data)

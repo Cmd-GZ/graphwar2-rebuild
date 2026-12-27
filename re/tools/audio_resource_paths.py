@@ -176,7 +176,7 @@ class InlineBytes:
 
     INDEX = 11077
 
-    def __init__(self, vm, one, *, linux_path=None):
+    def __init__(self, vm, one, *, linux_path=None, text=None):
         self.arm = linux_path is None
         self.vm = vm
         self.path = None
@@ -190,10 +190,12 @@ class InlineBytes:
         args = f"(godot_core::meta::args::cow_arg::CowArg<{string}>,)"
         result = "godot_core::builtin::collections::packed_array::PackedArray<u8>"
         signature = f"<godot_core::meta::signature::Signature<{args}, {result}>>::out_class_ptrcall"
-        from gdext_layout import player_layout
+        from gdext_layout import cast_location, player_layout
 
         if self.arm:
-            layout = player_layout(vm.data, arch="aarch64", mode="eager")
+            mode = "lazy" if cast_location(vm.data)[1] == 449 else "eager"
+            layout = player_layout(vm.data, arch="aarch64", mode=mode)
+            assert vm.rq(layout.got) == layout.binding
         else:
             layout = player_layout(linux_path, arch="x86_64")
             assert vm.rq(layout.got) == layout.binding
@@ -211,16 +213,27 @@ class InlineBytes:
             self.hit = False
             self.slot = vm.alloc(8)
             ctor = one("<gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>::new")
-            end = min(pc for pc, _ in vm.symbols if pc > ctor)
-            calls = [
-                (pc + n, int(op, 16))
-                for pc, n, ins, op in Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(vm.rd(ctor, end - ctor), ctor)
-                if ins == "call" and op.startswith("0x")
-            ]
-            caches = vm.sites(
+            cache = (
                 "<hashbrown::map::HashMap<godot_ffi::extras::lazy_keys::ClassMethodKey, "
                 "godot_ffi::toolbox::ClassMethodBind, std::hash::random::RandomState>>::rustc_entry"
             )
+            if self.arm:
+                (size,) = [n for pc, n, _ in text if pc == ctor and n]
+                decoder = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+                calls = [
+                    (pc + n, int(op[1:], 16))
+                    for pc, n, ins, op in decoder.disasm_lite(vm.rd(ctor, size), ctor)
+                    if ins == "bl" and op.startswith("#0x")
+                ]
+                caches = {pc for pc, n, name in text if n and name == cache}
+            else:
+                end = min(pc for pc, _ in vm.symbols if pc > ctor)
+                calls = [
+                    (pc + n, int(op, 16))
+                    for pc, n, ins, op in Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(vm.rd(ctor, end - ctor), ctor)
+                    if ins == "call" and op.startswith("0x")
+                ]
+                caches = vm.sites(cache)
             (self.return_pc,) = [pc for pc, to in calls if to == self.dispatch]
             (self.lookup,) = [(pc, to) for pc, to in calls if to in caches and pc < self.return_pc]
             addr = self.lookup[1]
@@ -253,13 +266,19 @@ class InlineBytes:
             self.vm.wr(dest, struct.pack("<QQ", *self.path))
         elif self.lazy and pc == self.lookup[1]:
             # Simulate only a hit in the Scene cache for this exact method.
-            assert self.guard_ok and not self.hit and self.vm.rq(get(SP)) == self.lookup[0]
-            assert get(SI) == self.scene + 0x50 and self.vm.rq(self.scene + 8) == 2**64 - 1
-            cls, nc, fn, nf, signature = struct.unpack("<5Q", self.vm.rd(get(DX), 40))
+            if self.arm:
+                ret = get(a.UC_ARM64_REG_LR)
+                dest, table, key = get(a.UC_ARM64_REG_X8), get(a.UC_ARM64_REG_X0), get(a.UC_ARM64_REG_X1)
+            else:
+                ret, dest, table, key = self.vm.rq(get(SP)), get(DI), get(SI), get(DX)
+            assert self.guard_ok and not self.hit and ret == self.lookup[0]
+            assert table == self.scene + 0x50 and self.vm.rq(self.scene + 8) == 2**64 - 1
+            cls, nc, fn, nf, signature = struct.unpack("<5Q", self.vm.rd(key, 40))
             assert (nc, nf, signature) == (10, 17, 0x27481657)
             assert self.vm.rd(cls, nc) == b"FileAccess" and self.vm.rd(fn, nf) == b"get_file_as_bytes"
-            self.vm.wr(get(DI), struct.pack("<QQ", 0, self.slot + 8))
-            uc.reg_write(AX, get(DI))
+            self.vm.wr(dest, struct.pack("<QQ", 0, self.slot + 8))
+            if not self.arm:
+                uc.reg_write(AX, dest)
             self.hit = True
         else:
             assert pc == self.guard and self.path and not self.guard_ok
@@ -289,18 +308,22 @@ class InlineBytes:
     def arguments(self):
         assert self.path and self.guard_ok
         get = self.vm.uc.reg_read
-        if self.arm:
+        if self.lazy:
+            assert self.hit and self.vm.rq(self.scene + 8) == 0
+            if self.arm:
+                ret, arg, closure = get(a.UC_ARM64_REG_LR), get(a.UC_ARM64_REG_X0), get(a.UC_ARM64_REG_X1)
+            else:
+                ret, arg, closure = self.vm.rq(get(SP)), get(SI), get(DX)
+            assert ret == self.return_pc
+            self.hit = False
+            ctx, slot, obj = struct.unpack("<3Q", self.vm.rd(closure, 24))
+            assert self.vm.rq(ctx) == 2**64 - 1
+            cls, nc, fn, nf = struct.unpack("<4Q", self.vm.rd(ctx + 8, 32))
+            method, instance = self.vm.rq(slot), self.vm.rq(obj)
+        elif self.arm:
             method, cls, nc, fn, nf, instance, _, arg = (
                 get(a.UC_ARM64_REG_X0 + n) for n in range(8)
             )
-        elif self.lazy:
-            assert self.hit and self.vm.rq(self.scene + 8) == 0
-            assert self.vm.rq(get(SP)) == self.return_pc
-            self.hit = False
-            ctx, slot, obj = struct.unpack("<3Q", self.vm.rd(get(DX), 24))
-            assert self.vm.rq(ctx) == 2**64 - 1
-            cls, nc, fn, nf = struct.unpack("<4Q", self.vm.rd(ctx + 8, 32))
-            method, instance, arg = self.vm.rq(slot), self.vm.rq(obj), get(SI)
         else:
             # SysV: RDI returns the array indirectly. Option<instance> and
             # the converted path follow the return address on the stack.
@@ -353,7 +376,7 @@ def android_player_sites(vm):
     wav = (
         one(name)
         if any(symbol == name for _, _, symbol in text)
-        else InlineBytes(vm, one)
+        else InlineBytes(vm, one, text=text)
     )
     return ctor, mp3, wav
 

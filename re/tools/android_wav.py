@@ -179,6 +179,7 @@ class Audio:
                 )
             if name == "free" and self.copy and self.x(0) == self.copy:
                 self.events.append("free")
+                self.rets.setdefault("free", set()).add(vm.uc.reg_read(arm.UC_ARM64_REG_LR) - 4)
             return original(name)
 
         vm._do_import = imported
@@ -229,10 +230,10 @@ class Audio:
                 assert name == "ffi_index_const" and x1 == 0 and self.raw
                 u.reg_write(arm.UC_ARM64_REG_X0, self.src)
         elif name == "read":
+            if not self.previous:
+                assert self.events[-2] == "ffi_destroy", "missing engine buffer drop"
             if pc == self.inline_read:
-                assert self.events[-2] == "ffi_destroy" and not self.previous, (
-                    "missing engine buffer drop"
-                )
+                assert not self.previous
                 assert lr + 0x38 == pc
                 assert (self.x(19), self.x(20)) == (0, 4)
                 x0, x1 = self.x(23), self.x(27)
@@ -240,7 +241,7 @@ class Audio:
                     "unexpected inline WAV slice"
                 )
                 self.pending_header = True
-            assert len(self.raw) == x1
+            assert len(self.raw) == x1, "unexpected WAV byte count"
             if self.raw:
                 assert x0 == (self.src if self.previous else self.copy), (
                     "WAV input buffer lifetime",

@@ -1,4 +1,4 @@
-"""Faults in private ARM64 emulators. Use the matching builds from §379."""
+"""Inject private ARM64 faults using a 477501f lazy player and a 0.5.5 eager control."""
 
 import argparse
 import json
@@ -53,7 +53,7 @@ def profile(path, eager):
         Session(eager, old_lazy=True)
     text = "name: Alice\n"
     with tc.assertRaisesRegex(AssertionError, "unexpected RefCounted check"):
-        Session(path).run("new", file=text)
+        Session(path, old_lazy=False).run("new", file=text)
 
     clean = Session(path, old_lazy=True)
     clean.run("new", file=text)
@@ -66,11 +66,44 @@ def profile(path, eager):
     print("rejected both wrong modes and missing profile check", hex(pc))
 
 
-def wav(path):
-    row = json.loads(OUT.read_text().splitlines()[0])
-    ctl = json.loads(OUT.with_name("audio_control_truth.jsonl").read_text().splitlines()[0])
+def reader_faults(path, row, ctl, clean):
+    """The standalone decoder takes the copied slice directly in x0 and x1."""
     tc = TestCase()
-    Audio(path).case(row, ctl)
+    (release,) = clean.rets["ffi_destroy"]
+    (read,) = clean.rets["read"]
+    (reader,) = [pc for pc, name in clean.site.items() if name == "read"]
+    (destroy,) = [pc for pc, name in clean.site.items() if name == "ffi_destroy"]
+    decoder = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    for kind, pc, expected, replacement, detail in [
+        ("missing release", release, ("bl", f"#{destroy:#x}"), NOP, "missing engine buffer drop"),
+        (
+            "wrong RIFF source",
+            read - 8,
+            ("mov", "x0, x21"),
+            0xAA1F03E0,
+            "WAV input buffer lifetime",
+        ),
+        ("wrong WAV length", read - 4, ("mov", "x1, x20"), 0xAA1F03E1, "unexpected WAV byte count"),
+        ("bad magic", reader + 0x9C, ("mov", "w9, #0x4952"), 0x52800009, None),
+    ]:
+        session = Audio(path)
+        vm = session.vm
+        ((_, _, op, args),) = decoder.disasm_lite(vm.rd(pc, 4), pc)
+        tc.assertEqual((op, args), expected)
+        vm.wr(pc, struct.pack("<I", replacement))
+        with tc.assertRaises(AssertionError) as got:
+            session.case(row, ctl)
+        if detail:
+            tc.assertIn(detail, str(got.exception))
+        else:
+            actual, baseline = got.exception.args[0]
+            tc.assertEqual(actual[-4:], ["read", "stderr", "stderr", "unwrap"])
+            tc.assertEqual(baseline, clean.events)
+        print("rejected", kind, hex(pc))
+
+
+def inline_faults(path, row, ctl):
+    tc = TestCase()
     zero_arg = 0xAA1F03E1
     for kind, delta, op, detail in [
         ("missing release", -0x3C, NOP, "missing engine buffer drop"),
@@ -95,16 +128,30 @@ def wav(path):
                 session.case(row, ctl)
         print("rejected", kind, hex(pc))
 
+
+def wav(path):
+    row = json.loads(OUT.read_text().splitlines()[0])
+    ctl = json.loads(OUT.with_name("audio_control_truth.jsonl").read_text().splitlines()[0])
+    tc = TestCase()
+    clean = Audio(path)
+    clean.case(row, ctl)
+    if clean.inline_read:
+        inline_faults(path, row, ctl)
+    else:
+        reader_faults(path, row, ctl, clean)
+
     session = Audio(path)
     vm = session.vm
     (target,) = [p for p, name in session.names.items() if name == "__rustc::__rust_dealloc"]
     (size,) = [n for p, n, _ in android_text(vm) if p == session.new and n]
+    (released,) = clean.rets["free"]
     for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
         vm.rd(session.new, size), session.new
     ):
         if op == "ret":
             raise AssertionError("no successful deallocation before return")
-        if (op, args) == ("bl", f"#{target:#x}"):
+        # A temporary argument may also be dropped on a different branch.
+        if (op, args) == ("bl", f"#{target:#x}") and pc == released:
             break
     else:
         raise AssertionError("missing deallocation")
@@ -119,13 +166,18 @@ def wav(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--player", type=Path, required=True)
-    parser.add_argument("--old-lazy", type=Path, required=True, action="append")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--eager", type=Path, help="0.5.5 eager control for a 477501f --player")
+    mode.add_argument(
+        "--old-lazy", type=Path, action="append", help="477501f player with a 0.5.5 --player"
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
-    for candidate in args.old_lazy:
+    eager, players = (args.eager, [args.player]) if args.eager else (args.player, args.old_lazy)
+    for candidate in players:
         grid(candidate)
-        profile(candidate, args.player)
+        profile(candidate, eager)
         wav(candidate)
 
 
