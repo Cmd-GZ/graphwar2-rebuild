@@ -127,9 +127,9 @@ mod gdext_layout {
     fn gd_debug_extra() -> usize {
         let extra = size_of::<Gd<Control>>() - 16;
         if cfg!(debug_assertions) {
-            assert_eq!(extra, 8, "gdext 0.5.5 debug RawGd adds 8 B");
+            assert_eq!(extra, 8, "strict safeguards add 8 B to RawGd");
         } else {
-            assert_eq!(extra, 0, "gdext 0.5.5 release RawGd matches original 16 B");
+            assert_eq!(extra, 0, "release RawGd matches the original 16 B");
         }
         assert_eq!(size_of::<Base<Control>>(), 24 + extra);
         assert_eq!(size_of::<Base<Button>>(), 24 + extra);

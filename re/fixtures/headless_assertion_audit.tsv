@@ -1482,7 +1482,7 @@ signal_classes_check	548	C	C1-shape		接口形状/存在性/接线（`\.is_empty
 signal_classes_check	552	C	C1-shape		接口形状/存在性/接线（`\.is_empty\(\)`），不含数值语义	input_probe_args.is_empty()	GraphwarFunctionInput.subscribe_native_probe() 同样没有参数		""
 signal_classes_check	556	C	C1-shape		接口形状/存在性/接线（`_has_property\(`），不含数值语义	"not _has_property(btn, ""subscribers"")"	Vec<Box<dyn FnMut(&str)>> **不在**属性表里（不是 #[export]，Godot 侧不可见）		""
 signal_classes_check	558	C	C1-shape		接口形状/存在性/接线（`_has_property\(`），不含数值语义	"_has_property(btn, ""input_text"") and _has_property(btn, ""long_press_input_text"")"	两个 #[export] GString 字段在属性表里（对照）		""
-signal_classes_check	568	C	C4-agg-bool		聚合布尔变量/布尔观测（多处观测的与运算结果）	not has_callable_prop	本类没有一个 Callable 类型的属性（gdext 不给 Callable 生成 Export）		""
+signal_classes_check	568	C	C4-agg-bool		聚合布尔变量/布尔观测（多处观测的与运算结果）	not has_callable_prop	GraphwarButton 的属性表中没有 Callable 类型的属性		""
 spike_class_check	48	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	ClassDB.class_exists(CLASS_NAME)	"ClassDB.class_exists(\""%s\"")"		""
 spike_class_check	49	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""GW2Rebuild"")"	对照组：单例 GW2Rebuild 仍在（没有被这次改动弄坏）		""
 spike_class_check	53	C	C1-shape		接口形状/存在性/接线（`!=\s*null\b`），不含数值语义	inst != null	"ClassDB.instantiate(\""%s\"") 非空"		""

@@ -11134,3 +11134,52 @@ for lib in "$A" "$B"; do
   run_pair replay_corpus_pair --all
 done
 ```
+
+## 407. 玩家库和开发库固定绑定版本
+
+〔观测〕§376 的 Android 路径含 `477501f`。在根包与研究包的清单中都固定 [gdext 的提交](https://github.com/godot-rust/gdext/commit/477501f5318e9a46535dd5a187a9dd7eb1fc9d36)，开启 `lazy-function-tables`。锁文件中七个绑定包版本为 0.5.4。录像器沿用这版 `godot::sys::is_initialized` 的名称。〔推断〕§377 的接口名、空值位置与消息支持 [0.5.1 生成输入](https://github.com/godot-rust/godot4-prebuilt/commit/3a0f8c3db2157974b18e14acb1d082ea4b6dcf5c)，本项目锁定到该提交。仅凭生成物无法确定原作者选用的完整提交或锁文件。
+
+〔观测〕两份清单各对 Linux x86-64、Windows MSVC x86-64、Android ARM64 运行 `cargo tree`。六组从 `godot` 到 `godot-core` 和 `godot-ffi` 都启用了延迟方法表，后两个包的特性名是 `codegen-lazy-fptrs`。另查 Rust 1.99.1 的 Linux 玩家 ELF。普通库 `5ccef522` 与录像库 `b4937fe8` 的绑定块均为 `0x14f8` 字节，就绪位在 `+0x14f0`，方法表间隔为 `0x80`。依赖图与成品检查分开进行。
+
+〔观测〕[构建脚本](../../build_support/client_toolchain.py)按仓库单独选择 Git 来源。本地三份裸仓模拟直连和代理，八种缓存组合都能按锁文件离线解析。另用中文带空格目录下的最小本地库验证三种稀疏镜像、每种五个别名。重复定义时 Cargo 均返回 101。识别离线错误中的同源别名后，15 组均可编译，配置文件逐字节不变。这里未测试代理带宽。网络错误、锁文件校验失败和编译失败的不同处理见[构建步骤](18-build.md)。
+
+〔逐位，限样本〕在普通玩家库上重跑 [§334 的同步期补交](../tools/campaign_late_input.py)。21 关、94 回合、98 发共 39,731 个坐标对和 213,246 字节下行数据相符。11 关到上限结算，10 关到玩家第二次发射结算。机器人按脚本发射，未测搜索。
+
+```bash
+set -e
+for pkg in gw2-rebuild gw2-re; do
+  for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-linux-android; do
+    cargo tree --offline --locked -p "$pkg" --target "$target" -i godot-ffi \
+      --no-default-features --features player-build --edges features
+  done
+done
+"$P" -B re/tools/test_client_build.py -k test_cargo
+"$P" -B re/tools/gdext_layout.py --mode lazy --arch x86_64 "$PLAYER" "$VIDEO"
+"$P" -B re/tools/campaign_late_input.py --check --player "$PLAYER"
+```
+
+## 408. 固定方法表后的成品复核
+
+〔观测〕§407 的 Linux 普通版、录像版与开发版（`4fc07e11`）分别使用独立场景副本。每份检查了 11 组启动和 6 组鼠标操作。仅开发版记录启动调用和权限回调，每侧各为 448 和 11。另跑 [录像退出](../tools/replay_clip_exit_scene.py)，从头进入与已有进度两组各比较 19 和 61 帧，包含退出后两帧。开发版用本地自备资源通过 24 个场景检查和 `selftest` 的 783 项断言，这两项属于回归。
+
+〔观测〕沿用 §403 的 11 场与原归档。每个进程的绑定建表次数均为原版 32、普通玩家版 32，主线程未见诊断建表。房主和远端各有 174 次非轮询业务建表。允许轮询次数变化的两场中，`p3_bot_case1` 的主线程业务总数分别为 2,193 和 2,436，去掉轮询三元组后同为 321。`p3_bot4_rematch` 为 2,630 和 2,651，去掉轮询后同为 176。此处不把总次数相近当作按序相等，重新订阅和线程交错的限制仍见 §403。
+
+〔观测〕在 Linux 的独立目标目录交叉链接 Windows GNU x86-64 库（`f08c6a3f`）和 Android ARM64 库（`08792af1`）。检查了两份文件的架构与入口。Android 的 [格子加载](../tools/android_grid.py)内联到初始化函数中，`0x436440` 处进入加载逻辑，`0x425140` 更新选择。14 组事件轨迹与原版相同，包括完整替换时的 102 次引用检查。对照的 0.5.5 预载版（`7e7d5588`）在替换时缺少这 102 次。此次使用 ARM64 机器码模拟，见 §396 的边界，未测这两份文件在设备上的启动。
+
+〔观测〕首次同时构建录像和普通配置时，隔离检查读到含录像模块的依赖文件，报 83 个 `src/` 文件。两个构建会写入同一路径。指定保存的普通版库与对应的依赖文件复核通过。随后把交叉构建和隔离检查放在独立的 `CARGO_TARGET_DIR`，同一目录的两种录像配置依次运行。普通版 82、录像版 83，均另有 4 份 `compat/`，均无 `re/` 路径。这里验证编译输入。从完全移除研究目录的归档运行构建脚本仍须另验。
+
+```bash
+set -e
+# 使用三个完整的临时客户端目录，每个只放本次指定的库
+"$P" -B re/tools/root_ready_scene.py --check --client "$DEBUG_CLIENT"
+for c in "$PLAYER_CLIENT" "$VIDEO_CLIENT"; do
+  "$P" -B re/tools/root_ready_scene.py --check --ui-only --client "$c"
+done
+"$P" -B re/tools/hashmap_order_scene.py --client "$PLAYER_CLIENT" --strict-main --check --all --p1-tail
+"$P" -B re/tools/replay_clip_exit_scene.py --check --client "$VIDEO_CLIENT"
+"$P" -B re/tools/check_player_build_isolation.py --check --target-dir "$ISOLATED_TARGET"
+"$P" -B re/tools/check_player_build_isolation.py --check --target-dir "$ISOLATED_TARGET" --video-codecs
+# --old-lazy 对应此处使用的 477501f 延迟组，EAGER 为 0.5.5 预载对照
+"$P" -B re/tools/android_grid.py --check --player "$EAGER" --old-lazy "$ARM"
+"$P" -B re/tools/android_player_controls.py --player "$EAGER" --old-lazy "$ARM"
+```

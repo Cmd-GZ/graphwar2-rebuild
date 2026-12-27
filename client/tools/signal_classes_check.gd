@@ -558,15 +558,15 @@ func _check_mechanism3_limits() -> void:
 	ok(_has_property(btn, "input_text") and _has_property(btn, "long_press_input_text"),
 		"两个 #[export] GString 字段在属性表里（对照）")
 
-	# `Callable` 这个**类型**在本仓库没被当属性用过 —— 这一条只是把"没验过"说清楚：
-	# gdext 对 `Callable`/`Signal`/`Rid` 只生成 `SimpleVar`，不生成 `Export`
-	# （godot-core-0.5.5/src/registry/property/mod.rs 的 `no_export` 分支）。
+	# godot-core/src/registry/property/mod.rs 的 no_export 分支为 Callable、
+	# Signal 和 Rid 实现 SimpleVar，允许用 #[var] 注册，未实现 #[export] 所需的 Export。
+	# 这里只检查 GraphwarButton 实例的属性表。
 	var has_callable_prop := false
 	for p in btn.get_property_list():
 		if int(p.type) == TYPE_CALLABLE:
 			has_callable_prop = true
 	ok(not has_callable_prop,
-		"本类没有一个 Callable 类型的属性（gdext 不给 Callable 生成 Export）")
+		"GraphwarButton 的属性表中没有 Callable 类型的属性")
 
 	btn.free()
 	inp.free()

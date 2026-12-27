@@ -56,6 +56,9 @@ jobs:
         run: rustup toolchain install stable --profile minimal --no-self-update
       - name: Check test accounting and binary validation
         run: python re/tools/test_native_ci.py
+      - name: Check the pinned Godot bindings and Cargo source selection
+        if: runner.os == 'Linux'
+        run: python re/tools/test_client_build.py -k test_cargo
       - name: Check synthetic Android package and library inputs
         if: runner.os == 'Linux'
         run: |

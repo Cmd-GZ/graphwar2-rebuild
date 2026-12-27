@@ -58,12 +58,13 @@ python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-cod
 **GitHub 回退范围**　`build_support/client_toolchain.py` 支持 `GW2_GITHUB=auto`（默认）、`direct` 和 `proxy`，用法见[玩家指南](../../client/README.md#mirror--proxy-fallbacks)。仅 Godot Release ZIP 和锁定的公开 Git 仓库使用 [gh-proxy.org](https://gh-proxy.org/)。
 
 - ZIP 两个来源共享文件名和固定 SHA-512。联网时套接字超时设为 15 秒，读取过程中检查单站 10 分钟的总时长。网络错误或摘要不符会触发自动回退。
-- 在自动模式下，联网更新锁定的 Git 仓库失败时才切换代理。`build_support/cargo-github-proxy.toml` 由单次 Cargo 命令通过 `--config` 加载，两个源指定相同的完整提交号。升级该依赖时同步修改代理配置并复跑构建测试。
+- 自动模式只切换 Cargo 明确报告无法更新的仓库。`gdext`、`godot4-prebuilt`、`minimp4.rs` 三者独立，可复用混合缓存。`--offline` 只找已有缓存。三个仓库都走代理时，单次 Cargo 命令通过 `--config` 加载 [代理配置](../../build_support/cargo-github-proxy.toml)。部分走代理时只传对应的替换项。`godot4-prebuilt` 的原始选择器保留 `release-v0.5` 分支，代理端固定到锁文件的完整提交。更新依赖时同步修改配置、检测逻辑和测试。
 
 **Rust 下载与缓存**　`GW2_RUST=auto` 允许在默认源失败后依次使用 [RsProxy](https://rsproxy.cn/)、[中科大](https://mirrors.ustc.edu.cn/help/rust-static.html)和[上海交大](https://mirrors.sjtug.sjtu.edu.cn/)。`mirror` 跳过默认源，`direct` 不启用脚本的替换源，`rsproxy`、`ustc`、`sjtu` 分别限定单站。它与 `GW2_GITHUB` 独立。两项均不写用户配置。
 
 - Windows 的便携安装器直接取 `dist/2026-10-01/` 下的五个 GNU 组件。连接和单次读取超时为 15 秒，每次读取后检查单站累计时间是否达到 10 分钟。来源共享文件名和仓库预先记录的 SHA-256。临时文件校验成功后才替换缓存，下一组件优先尝试同一站点。Linux 仍需自备 Rust。脚本不安装或重新配置 rustup。
 - Cargo 通过[单次命令配置](https://doc.rust-lang.org/cargo/reference/config.html)替换 `crates-io` 的稀疏索引，包地址由各索引的 `config.json` 提供。保留 `--locked` 和调用者的 `--offline`。自动模式用 `cargo tree --offline` 检查允许的索引和 Git 缓存组合，缺依赖时再按需切换失败的一方。网络回退时默认使用 `CARGO_HTTP_TIMEOUT=15`、`CARGO_NET_RETRY=1`，已有环境变量优先。编译失败和 Cargo 校验和错误不触发重试。
+- 用户已配置同一稀疏镜像时，另取源名会导致 Cargo 报重复定义。仅在离线探测指出本次镜像名与另一名称冲突时，用已有名称重试 `replace-with`，省去重复的 `registry`。保留用户的配置和 Git 选择。诊断格式不符时不推测别名。
 
 〔逐位〕2026-12-16 分别用三个空的 registry 缓存运行 `cargo tree --locked --target x86_64-pc-windows-gnu --no-default-features --features player-build --depth 0`，每次只替换对应的 crates.io 索引。三组均取得相同的 188 份包，每份 SHA-256 都与 `Cargo.lock` 一致。Git 依赖另计。Windows GNU 1.99.0 的五个组件也全部在 RsProxy 通过仓库预设的 SHA-256 校验。
 
@@ -120,10 +121,12 @@ python3 re/tools/test_feature_isolation.py -v
 | 构建模式 | 命令 | 特点与用途 |
 |---|---|---|
 | 默认（手写 FFI） | `cargo build --release --offline -p gw2-rebuild` | `re/scaffold/gdext.rs` 实现 `gdext_rust_init`。协议、数学解析、时间与回放使用 `serde`、`serde_json`、`regex`、`chrono` 和 `flate2`。游戏参数使用 `clap`，退出路径使用 `libc` |
-| 官方 gdext 绑定 | `cargo build --release --offline -p gw2-rebuild --features gdext-bindings` | `src/lib.rs` 通过 `godot` crate 0.5.x 注册扩展，启用客户端和 Godot 文件接口。`re/scaffold/gdext_mod.rs` 提供开发诊断接口 |
+| 官方 gdext 绑定 | `cargo build --release --offline -p gw2-rebuild --features gdext-bindings` | `src/lib.rs` 通过 `godot` 0.5.4 的 Git 提交 `477501f` 和延迟方法表注册扩展，启用客户端和 Godot 文件接口。`re/scaffold/gdext_mod.rs` 提供开发诊断接口 |
 | 官方绑定的玩家构建 | `cargo build --release --offline -p gw2-rebuild --lib --no-default-features --features player-build` | 一键构建采用此配置。开发自测仍使用上一行。两者的可见成员差异见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表) |
 
 工作区默认成员同时包含库包 `-p gw2-rebuild` 与逆向验证包 `-p gw2-re`（`Cargo.toml` 与 `re/Cargo.toml`）。构建玩家库或核对生产依赖时应显式指定 `-p gw2-rebuild`。运行集成真值测试或 CLI 工具时指定 `-p gw2-re`。`re/Cargo.toml` 通过 `gw2-rebuild = { path = "..", default-features = false }` 保持编解码器特性隔离。关闭默认特性且只启用 `player-build` 时，研究包也不会带入 `minimp4`、`openh264` 或 `openh264-sys2`。研究包仍为 `serde_json` 启用 `arbitrary_precision`，因此工作区构建与独立 `-p gw2-rebuild` 的依赖特性图不同。不能由此推出游戏行为差异。依赖图正负核验见 `re/tools/test_feature_isolation.py`。
+
+两份清单共用同一个 `gdext` 提交和 `lazy-function-tables`。首次从 0.5.5 预载版升级时，原有注册表缓存并不包含新的 Git 仓库。选择依据见[绑定路径](06-verification.md#376-原版绑定的方法表与选项)、[接口失败位置](06-verification.md#377-用接口失败位置区分两份-api-包)和[主线程建表](06-verification.md#403-主线程建表按实际加载的库核对)。原版完整锁文件仍〔未知〕。
 
 离线构建需先备齐 `Cargo.lock` 中的依赖。若本地缓存缺包，在下方导出变量后联网执行 `cargo fetch --locked`。回放压缩使用 `flate2 1.0.30` 与锁文件中的 `miniz_oxide 0.7.4`。调整版本时复跑[录制和读取对拍](06-verification.md#30-回放录制与读取)。
 

@@ -288,14 +288,14 @@ impl ReplayStorage for GameFiles {
     type File = godot::obj::Gd<godot::classes::FileAccess>;
 
     fn make_directory(&self, path: &str) {
-        if godot::sys::is_godot_initialized() {
+        if godot::sys::is_initialized() {
             godot::classes::DirAccess::make_dir_recursive_absolute(path);
         }
     }
 
     fn open_write(&self, path: &str) -> Option<Self::File> {
         use godot::classes::{file_access::ModeFlags, FileAccess};
-        if !godot::sys::is_godot_initialized() {
+        if !godot::sys::is_initialized() {
             return None;
         }
         FileAccess::open(path, ModeFlags::WRITE)

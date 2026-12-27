@@ -57,12 +57,16 @@ play.cmd
 
 ### Mirror & Proxy Fallbacks
 
-Downloads automatically fall back to mirrors on timeout or checksum mismatch. You can also control mirror selection explicitly via environment variables:
+Use these settings to choose download sources for a build. The scripts leave your global Rust, Cargo and Git settings unchanged.
 
 | Variable | Default (`auto`) | Force Mirror / Proxy | Disable Fallback |
 |---|---|---|---|
 | `GW2_RUST` | Tries official Rust / crates.io first, then RsProxy, USTC, SJTU | `mirror` (or `rsproxy`, `ustc`, `sjtu`) | `direct` |
-| `GW2_GITHUB` | Tries GitHub first, then `gh-proxy.org` (SHA-512 / commit-pinned) | `proxy` | `direct` |
+| `GW2_GITHUB` | Tries GitHub first, then `gh-proxy.org` for the affected download | `proxy` | `direct` |
+
+The first build needs the Git revisions of `gdext`, `godot4-prebuilt` and `minimp4.rs` in `Cargo.lock`. If you built an older revision offline, run one build online to refresh the cache. Automatic mode can reuse a mix of direct and proxied checkouts. If Cargo already knows the selected registry under a local name, the script reuses that name for this build.
+
+The launcher checks downloaded archives against pinned hashes. Cargo keeps the versions and checksums in `Cargo.lock`. A Cargo checksum error or a compiler error stops the build. Check the first error before retrying.
 
 ---
 

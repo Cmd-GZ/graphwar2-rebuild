@@ -1,4 +1,4 @@
-# Only for the player build. Keep both revisions in sync with Cargo.lock.
+# Only for the player build. Match each source selector and pin each proxy to its lockfile commit.
 [source.minimp4-direct]
 git = "https://github.com/darkskygit/minimp4.rs"
 rev = "f528d5dba523f926b575c1f1f60274233890d0c7"
@@ -7,3 +7,21 @@ replace-with = "minimp4-cn"
 [source.minimp4-cn]
 git = "https://gh-proxy.org/https://github.com/darkskygit/minimp4.rs"
 rev = "f528d5dba523f926b575c1f1f60274233890d0c7"
+
+[source.gdext-direct]
+git = "https://github.com/godot-rust/gdext"
+rev = "477501f5318e9a46535dd5a187a9dd7eb1fc9d36"
+replace-with = "gdext-cn"
+
+[source.gdext-cn]
+git = "https://gh-proxy.org/https://github.com/godot-rust/gdext"
+rev = "477501f5318e9a46535dd5a187a9dd7eb1fc9d36"
+
+[source.prebuilt-direct]
+git = "https://github.com/godot-rust/godot4-prebuilt"
+branch = "release-v0.5"
+replace-with = "prebuilt-cn"
+
+[source.prebuilt-cn]
+git = "https://gh-proxy.org/https://github.com/godot-rust/godot4-prebuilt"
+rev = "3a0f8c3db2157974b18e14acb1d082ea4b6dcf5c"

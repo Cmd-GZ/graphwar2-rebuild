@@ -388,38 +388,227 @@ class Installation(TempCase):
         self.assertIs(build.asset_pack.PackError, pck.PackError)
         self.assertIs(build.prepare_assets, extract_assets.prepare_assets)
 
-    def test_cargo_proxy_pins_only_the_locked_repository(self):
-        config = toolchain.CARGO_PROXY.read_text(encoding="utf-8")
-        lock = (toolchain.ROOT / "Cargo.lock").read_text(encoding="utf-8")
-        source, = {line for line in lock.splitlines() if line.startswith('source = "git+')}
-        url, locked = source.removeprefix('source = "git+').rstrip('"').split("?rev=")
-        rev, resolved = locked.split("#")
-        self.assertEqual(url, toolchain.GIT_DEPENDENCY)
-        self.assertEqual(rev, resolved)
-        self.assertEqual(config.count(f'rev = "{rev}"'), 2)
-        self.assertIn(f'git = "{url}"', config)
-        self.assertIn(f'git = "{toolchain.GITHUB_PROXY}{url}"', config)
-        self.assertNotIn("crates-io", config)
+    def test_cargo_player_manifests_and_locked_family(self):
+        import tomllib
+        gd = "477501f5318e9a46535dd5a187a9dd7eb1fc9d36"
+        api = "3a0f8c3db2157974b18e14acb1d082ea4b6dcf5c"
+        codec = "f528d5dba523f926b575c1f1f60274233890d0c7"
+        url = "https://github.com/godot-rust/gdext"
+        root = (toolchain.ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        standalone = tomllib.loads(toolchain.player_manifest(root))
+        self.assertEqual(standalone, {**tomllib.loads(root), "workspace": {}})
+        for name in ("Cargo.toml", "re/Cargo.toml"):
+            with self.subTest(manifest=name):
+                manifest = tomllib.loads((toolchain.ROOT / name).read_text(encoding="utf-8"))
+                self.assertEqual(manifest["dependencies"]["godot"], {
+                    "git": url, "rev": gd, "version": "=0.5.4", "optional": True,
+                    "features": ["lazy-function-tables"],
+                })
+                self.assertIn("dep:godot", manifest["features"]["gdext-bindings"])
+                self.assertIn("gdext-bindings", manifest["features"]["player-build"])
+
+        family = ("godot", "godot-bindings", "godot-cell", "godot-codegen",
+                  "godot-core", "godot-ffi", "godot-macros")
+        expected = {name: ("0.5.4", f"git+{url}?rev={gd}#{gd}") for name in family}
+        expected["gdextension-api"] = (
+            "0.5.1", f"git+https://github.com/godot-rust/godot4-prebuilt?branch=release-v0.5#{api}")
+        for name, version in (("minimp4", "0.1.2"), ("minimp4-sys", "0.1.1")):
+            expected[name] = version, f"git+https://github.com/darkskygit/minimp4.rs?rev={codec}#{codec}"
+        packages = tomllib.loads((toolchain.ROOT / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+        for name, pin in expected.items():
+            with self.subTest(package=name):
+                entries = [p for p in packages if p["name"] == name]
+                self.assertEqual(len(entries), 1)
+                entry = entries[0]
+                self.assertNotIn("checksum", entry)
+                self.assertEqual((entry["version"], entry["source"]), pin)
+        for name, dependency in (("gw2-re", "godot"), ("gw2-rebuild", "godot"),
+                                 ("godot-bindings", "gdextension-api")):
+            entry, = (p for p in packages if p["name"] == name)
+            self.assertIn(dependency, entry["dependencies"])
+
+    def test_cargo_offline_blocks_rustup_before_the_host_probe(self):
+        for windows, host in ((True, "x86_64-pc-windows-msvc"), (False, "x86_64-unknown-linux-gnu")):
+            library = "gw2_rebuild.dll" if windows else "libgw2_rebuild.so"
+            output = self.tmp / "target" / host / "release" / library
+            output.parent.mkdir(parents=True)
+            output.touch()
+            info = f"host: {host}\nrelease: 1.99.0"
+            for offline in (False, True):
+                expected = "0" if offline else "1"
+
+                def probe(command, *, env, **kwargs):
+                    self.assertEqual(command, ["rustc", "-vV"])
+                    self.assertEqual(env["RUSTUP_AUTO_INSTALL"], expected)
+                    return info
+
+                with self.subTest(host=host, offline=offline), \
+                        patch.dict(os.environ, clear=True, RUSTUP_AUTO_INSTALL="1",
+                                   GW2_RUST="direct", GW2_GITHUB="direct"), \
+                        patch.multiple(toolchain, WINDOWS=windows, WORK=self.tmp), \
+                        patch.object(sys, "platform", "win32" if windows else "linux"), \
+                        patch.object(toolchain.shutil, "which", return_value="rustup"), \
+                        patch.object(subprocess, "check_output", side_effect=probe) as rustc, \
+                        patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
+                    self.assertEqual(toolchain.compile_library(offline, portable=False), output)
+                    rustc.assert_called_once()
+                    self.assertEqual(run.call_args.args[0][:2], ["cargo", "build"])
+                    self.assertEqual("--offline" in run.call_args.args[0], offline)
+                    self.assertEqual(run.call_args.kwargs["env"]["RUSTUP_AUTO_INSTALL"], expected)
+                    self.assertEqual(os.environ["RUSTUP_AUTO_INSTALL"], "1")
+
+    def test_cargo_portable_modes_keep_user_configuration(self):
+        root, home = self.tmp / "player", self.tmp / "home"
+        work, cargo = root / ".gw2-build", home / ".cargo"
+        dll = work / "target" / toolchain.TRIPLE / "release" / "gw2_rebuild.dll"
+        dll.parent.mkdir(parents=True)
+        dll.touch()
+        cargo.mkdir(parents=True)
+        original = {home / ".gitconfig": b"[core]\n", cargo / "config.toml": b"[net]\nretry = 2\n"}
+        for path, content in original.items():
+            path.write_bytes(content)
+        for name in ("Cargo.toml", "Cargo.lock"):
+            (root / name).write_bytes((toolchain.ROOT / name).read_bytes())
+
+        env = {"PATH": "", "HOME": str(home), "USERPROFILE": str(home), "CARGO_HOME": str(cargo),
+               "GW2_RUST": "direct"}
+        for mode in ("direct", "proxy"):
+            for offline in (False, True):
+                with self.subTest(mode=mode, offline=offline), \
+                        patch.dict(os.environ, env, GW2_GITHUB=mode, clear=True), \
+                        patch.multiple(toolchain, ROOT=root, WORK=work, WINDOWS=True), \
+                        patch.object(toolchain, "install_rust", return_value=work / "bin"), \
+                        patch.object(subprocess, "run") as run, patch.object(subprocess, "Popen") as popen:
+                    run.return_value.returncode = 0
+                    self.assertEqual(toolchain.compile_library(offline, portable=True), dll)
+                    popen.assert_not_called()
+                    run.assert_called_once()
+                    command, = run.call_args.args
+                    self.assertEqual(command[:2], [work / "bin/cargo.exe", "build"])
+                    self.assertEqual(command.count("--config"), int(mode == "proxy"))
+                    self.assertEqual(toolchain.CARGO_PROXY in command, mode == "proxy")
+                    self.assertEqual("--offline" in command, offline)
+                    self.assertIn("--locked", command)
+                    self.assertIn("--manifest-path", command)
+                    self.assertFalse(list(work.glob("player-*")))
+                    child = run.call_args.kwargs["env"]
+                    self.assertEqual(child["CARGO_HOME"], str(cargo))
+                    self.assertNotIn("CARGO_NET_GIT_FETCH_WITH_CLI", child)
+                    self.assertEqual(dict(os.environ), {**env, "GW2_GITHUB": mode})
+                    self.assertEqual({p: p.read_bytes() for p in home.rglob("*") if p.is_file()}, original)
+                    self.assertFalse((root / ".cargo").exists())
+
+    def git_replacements(self, command):
+        """Read the actual Git source declarations passed to Cargo."""
+        import tomllib
+        configs = {}
+        for i, flag in enumerate(command):
+            if flag != "--config":
+                continue
+            setting = command[i + 1]
+            text = setting.read_text(encoding="utf-8") if setting == toolchain.CARGO_PROXY else setting
+            for name, values in tomllib.loads(text)["source"].items():
+                configs.setdefault(name, {}).update(values)
+        git = {name: values for name, values in configs.items() if "git" in values}
+        seen, replacements = set(), {}
+        for name, direct in git.items():
+            if "replace-with" not in direct:
+                continue
+            proxy = direct["replace-with"]
+            kind, = set(direct) - {"git", "replace-with"}
+            self.assertIn(kind, ("rev", "branch"))
+            source = direct["git"] + "?" + kind + "=" + direct[kind]
+            rev = git[proxy]["rev"]
+            if kind == "rev":
+                self.assertEqual(rev, direct[kind])
+            self.assertEqual(git[proxy], {"git": toolchain.GITHUB_PROXY + direct["git"], "rev": rev})
+            self.assertNotIn(source, replacements)
+            replacements[source] = rev
+            seen.update((name, proxy))
+        self.assertEqual(seen, git.keys())
+        return replacements
+
+    def test_cargo_proxy_matches_all_locked_repositories(self):
+        import tomllib
+        lock = tomllib.loads((toolchain.ROOT / "Cargo.lock").read_text(encoding="utf-8"))
+        sources = {}
+        for package in lock["package"]:
+            source = package.get("source", "")
+            if source.startswith("git+"):
+                key, commit = source[4:].split("#")
+                self.assertRegex(commit, "^[0-9a-f]{40}$")
+                self.assertEqual(sources.setdefault(key, commit), commit)
+        self.assertCountEqual(sources.keys(), toolchain.GIT_SOURCES)
+        for mask in range(1 << len(sources)):
+            expected = {s: v for i, (s, v) in enumerate(sources.items()) if mask & (1 << i)}
+            with self.subTest(mask=mask):
+                flags = toolchain.cargo_sources("direct", set(expected))
+                self.assertEqual(self.git_replacements(flags), expected)
+
+    def test_cargo_mixed_git_caches_are_usable_offline(self):
+        sources = toolchain.GIT_SOURCES
+        for mask in range(1 << len(sources)):
+            cached = {s for i, s in enumerate(sources) if mask & (1 << i)}
+            probes = []
+
+            def invoke(command, **kwargs):
+                self.assertIn("--offline", command)
+                self.assertIn("--locked", command)
+                selected = self.git_replacements(command).keys()
+                if command[1] == "build":
+                    self.assertEqual(selected, cached)
+                    return subprocess.CompletedProcess(command, 0)
+                self.assertEqual(command[1], "tree")
+                self.assertNotIn(selected, probes)
+                probes.append(selected)
+                for source in sources:
+                    if (source in cached) != (source in selected):
+                        message = f"  unable to update {source}"
+                        return subprocess.CompletedProcess(command, 101, stderr=message)
+                return subprocess.CompletedProcess(command, 0)
+
+            with self.subTest(mask=mask), patch.dict(os.environ, GW2_GITHUB="auto", GW2_RUST="direct"), \
+                    patch.object(subprocess, "run", side_effect=invoke) as run, patch.object(subprocess, "Popen") as popen:
+                self.assertEqual(toolchain.run_cargo("cargo", "host", {}, True), 0)
+                self.assertEqual(run.call_args.args[0][1], "build")
+                self.assertLessEqual(len(probes), len(sources) + 1)
+                popen.assert_not_called()
 
     def test_cargo_retries_only_the_pinned_git_failure(self):
-        git_error = f"  unable to update {toolchain.GIT_DEPENDENCY}?rev=test"
-        for message in (git_error, "failed to download reqwest", "could not compile gw2-rebuild"):
+        locked = self.git_replacements(["--config", toolchain.CARGO_PROXY])
+        errors = [f"  unable to update {s}#{locked[s][:8]}" for s in toolchain.GIT_SOURCES]
+        for message in (*errors, f"unable to update {toolchain.GIT_SOURCES[-1]}#ffffffff",
+                        "unable to update https://github.com/godot-rust/gdext?rev=other",
+                        "unable to update https://github.com/godot-rust/godot4-prebuilt?branch=other",
+                        "failed to download reqwest", "could not compile gw2-rebuild"):
             with self.subTest(message=message), patch.dict(os.environ, GW2_GITHUB="auto", GW2_RUST="direct"), \
                     patch.object(toolchain.subprocess, "run") as run, \
                     patch.object(toolchain.subprocess, "Popen") as popen, redirect_stderr(StringIO()):
-                run.return_value.returncode = 1  # Neither Git URL has a complete offline cache.
+                run.return_value.returncode = 1  # No complete offline cache.
                 proc = popen.return_value.__enter__.return_value
                 proc.stderr = [message]
                 proc.returncode = 101
                 result = toolchain.run_cargo("cargo", "host", {}, False)
-                self.assertNotIn("--config", popen.call_args.args[0])
-                if message == git_error:
-                    self.assertEqual(result, 1)
-                    self.assertEqual([c.args[0][1] for c in run.call_args_list], ["tree", "tree", "build"])
-                    self.assertEqual(run.call_args.args[0][-2:], ["--config", toolchain.CARGO_PROXY])
-                else:
-                    self.assertEqual(result, 101)
-                    self.assertEqual([c.args[0][1] for c in run.call_args_list], ["tree", "tree"])
+                self.assertEqual(result, 101)
+                self.assertEqual([c.args[0][1] for c in run.call_args_list], ["tree", "tree"])
+                expected = [set()]
+                if message in errors:
+                    expected.append({toolchain.GIT_SOURCES[errors.index(message)]})
+                self.assertEqual([set(self.git_replacements(c.args[0])) for c in popen.call_args_list], expected)
+
+    def test_cargo_accumulates_missing_git_repositories(self):
+        sources = toolchain.GIT_SOURCES
+        with patch.dict(os.environ, GW2_GITHUB="auto", GW2_RUST="direct"), \
+                patch.object(subprocess, "run") as run, patch.object(subprocess, "Popen") as popen, \
+                redirect_stderr(StringIO()):
+            run.side_effect = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0 if cmd[1] == "build" else 101)
+            popen.return_value.__enter__.side_effect = [
+                MagicMock(stderr=[f"  unable to update {s}"], returncode=101) for s in sources]
+            self.assertEqual(toolchain.run_cargo("cargo", "host", {}, False), 0)
+            steps = [c.args[0] for c in popen.call_args_list] + [run.call_args.args[0]]
+            self.assertEqual([set(self.git_replacements(cmd)) for cmd in steps],
+                             [set(sources[:n]) for n in range(len(sources) + 1)])
+            self.assertIn(toolchain.CARGO_PROXY, steps[-1])
 
     def test_cargo_cached_proxy_and_explicit_modes(self):
         for mode in ("auto", "direct", "proxy"):
@@ -435,7 +624,7 @@ class Installation(TempCase):
                     self.assertEqual(toolchain.CARGO_PROXY in cmd, mode != "direct")
 
     def test_cargo_switches_only_the_failed_source_in_either_order(self):
-        git = "unable to update " + toolchain.GIT_DEPENDENCY + "?rev=test"
+        git = "unable to update " + toolchain.GIT_SOURCES[-1]
         index = "unable to update registry `crates-io`"
         crate = "failed to download from `https://static.crates.io/crates/foo/1/download`"
         for first, second in ((git, index), (crate, git)):
@@ -454,9 +643,9 @@ class Installation(TempCase):
                 steps = [call.args[0] for call in popen.call_args_list]
                 self.assertEqual(len(steps), 3)
                 self.assertNotIn("--config", steps[0])
-                self.assertEqual(toolchain.CARGO_PROXY in steps[1], first == git)
+                self.assertEqual(bool(self.git_replacements(steps[1])), first == git)
                 self.assertEqual(any("sparse+" in str(v) for v in steps[1]), first != git)
-                self.assertIn(toolchain.CARGO_PROXY, steps[2])
+                self.assertEqual(set(self.git_replacements(steps[2])), {toolchain.GIT_SOURCES[-1]})
                 self.assertIn('source.crates-io.replace-with="gw2-rsproxy"', steps[2])
                 self.assertIn('source.gw2-rsproxy.registry="sparse+https://rsproxy.cn/index/"',
                               steps[2])
@@ -465,6 +654,59 @@ class Installation(TempCase):
                     self.assertEqual(call.kwargs["env"]["CARGO_HTTP_TIMEOUT"], "15")
                     self.assertIn("--locked", call.args[0])
                     self.assertIn("player-build,video-codecs", call.args[0])
+
+    def test_cargo_reuses_existing_mirror_alias_offline(self):
+        for key, first, second, user in (
+            ("rsproxy", "gw2-rsproxy", "rsproxy", "rsproxy"),
+            ("sjtu", "mirror", "gw2-sjtu", "mirror"),
+        ):
+            message = (f"error: source `{first}` defines source registry `{second}`, "
+                       f"but that source is already defined by `{second}`\n")
+            with self.subTest(key=key), patch.dict(os.environ, GW2_GITHUB="direct", GW2_RUST=key), \
+                    patch.object(toolchain.subprocess, "run") as run:
+                run.side_effect = [MagicMock(returncode=101, stderr=message),
+                                   MagicMock(returncode=0), MagicMock(returncode=0)]
+                self.assertEqual(toolchain.run_cargo("cargo", "host", {}, True), 0)
+                checks = [c.args[0] for c in run.call_args_list]
+                self.assertEqual([cmd[1] for cmd in checks], ["tree", "tree", "build"])
+                for cmd in checks[1:]:
+                    self.assertIn("--offline", cmd)
+                    self.assertIn("--locked", cmd)
+                    self.assertIn(f'source.crates-io.replace-with="{user}"', cmd)
+                    self.assertFalse(any(".registry=" in str(item) for item in cmd))
+            self.assertIsNone(toolchain.configured_registry(message, "direct"))
+            self.assertIsNone(toolchain.configured_registry(message, "ustc"))
+            self.assertIsNone(toolchain.configured_registry(message.replace(user, 'a"b'), key))
+
+    def test_cargo_reuses_alias_after_other_sources_fail(self):
+        conflict = ("error: source `gw2-rsproxy` defines source registry `rsproxy`, "
+                    "but that source is already defined by `rsproxy`")
+
+        def probe(cmd, **kwargs):
+            self.assertEqual(cmd[1], "tree")
+            self.assertIn("--offline", cmd)
+            duplicated = any("source.gw2-rsproxy.registry=" in str(v) for v in cmd)
+            return MagicMock(returncode=101, stderr=conflict if duplicated else "")
+
+        with patch.dict(os.environ, GW2_RUST="auto", GW2_GITHUB="auto"), \
+                patch.object(toolchain.subprocess, "run", side_effect=probe), \
+                patch.object(toolchain.subprocess, "Popen") as popen, redirect_stderr(StringIO()):
+            git = toolchain.GIT_SOURCES[0]
+            popen.return_value.__enter__.side_effect = [
+                MagicMock(stderr=["unable to update " + git], returncode=101),
+                MagicMock(stderr=["download of config.json failed"], returncode=101),
+                MagicMock(stderr=["failed to query replaced source registry `crates-io`"], returncode=101),
+                MagicMock(stderr=[], returncode=0),
+            ]
+            self.assertEqual(toolchain.run_cargo("cargo", "host", {}, False), 0)
+            builds = [c.args[0] for c in popen.call_args_list]
+            self.assertEqual(len(builds), 4)
+            self.assertIn('source.crates-io.replace-with="rsproxy"', builds[2])
+            self.assertIn('source.crates-io.replace-with="gw2-ustc"', builds[3])
+            for command in builds[1:]:
+                self.assertEqual(set(self.git_replacements(command)), {git})
+                self.assertIn("--locked", command)
+                self.assertFalse(any("source.gw2-rsproxy.registry=" in str(v) for v in command))
 
     def test_cargo_uses_cached_mirror_and_git_proxy_offline(self):
         def cached(command, **kwargs):

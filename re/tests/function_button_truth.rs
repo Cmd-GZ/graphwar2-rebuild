@@ -186,7 +186,7 @@ fn original_ready_and_installed_button_subscribers() {
                 use std::mem::size_of;
                 let general_bytes = 16 + size_of::<RefCell<General>>();
                 let function_bytes = 16 + size_of::<RefCell<Function>>();
-                // In debug gdext 0.5.5 includes a ClassId in ObjectRtti under
+                // Debug builds include a ClassId in ObjectRtti under
                 // safeguards_strict. The supplied ELF uses balanced safeguards.
                 let strict_rtti = if cfg!(debug_assertions) { 8 } else { 0 };
                 assert_eq!(size_of::<Gd<GraphwarButton>>(), 24 + strict_rtti);

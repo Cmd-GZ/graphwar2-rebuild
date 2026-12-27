@@ -43,7 +43,12 @@ RUST_COMPONENTS = {
 # https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt
 GODOT = "4.7.2"
 GITHUB_PROXY = "https://gh-proxy.org/"
-GIT_DEPENDENCY = "https://github.com/darkskygit/minimp4.rs"
+GIT_SOURCES = (
+    "https://github.com/darkskygit/minimp4.rs?rev=f528d5dba523f926b575c1f1f60274233890d0c7",
+    "https://github.com/godot-rust/gdext?rev=477501f5318e9a46535dd5a187a9dd7eb1fc9d36",
+    "https://github.com/godot-rust/godot4-prebuilt?branch=release-v0.5",
+)
+PREBUILT_COMMIT = "3a0f8c3db2157974b18e14acb1d082ea4b6dcf5c"
 CARGO_PROXY = SUPPORT / "cargo-github-proxy.toml"
 GODOT_BUILDS = {
     "win32": ("win64.exe",
@@ -252,14 +257,64 @@ def local_rust(env=None):
     return None
 
 
-def cargo_sources(registry, proxy):
+def git_pin(selector):
+    url, query = selector.split("?")
+    kind, value = query.split("=")
+    return url, kind, value, value if kind == "rev" else PREBUILT_COMMIT
+
+
+def cargo_sources(registry, proxies, alias=None):
     """Limit source replacement to the current Cargo invocation."""
-    flags = ["--config", CARGO_PROXY] if proxy else []
+    flags = []
+    if len(proxies) == len(GIT_SOURCES):
+        flags = ["--config", CARGO_PROXY]
+    elif proxies:
+        # Cargo has separate checkouts per Git URL. Keep working sources
+        # and replace only the missing repositories, using the same pins.
+        for i, selector in enumerate(GIT_SOURCES):
+            if selector not in proxies:
+                continue
+            url, kind, value, rev = git_pin(selector)
+            name = f"gw2-git-{i}"
+            for key, setting in ((f"{name}.git", url), (f"{name}.{kind}", value),
+                                 (f"{name}.replace-with", name + "-cn"),
+                                 (f"{name}-cn.git", GITHUB_PROXY + url), (f"{name}-cn.rev", rev)):
+                flags += ["--config", f'source.{key}="{setting}"']
     index = RUST_SOURCES[registry][1]
-    if index:
+    if alias:
+        flags += ["--config", f'source.crates-io.replace-with="{alias}"']
+    elif index:
         flags += ["--config", f'source.crates-io.replace-with="gw2-{registry}"',
                   "--config", f'source.gw2-{registry}.registry="sparse+{index}"']
     return flags
+
+
+def configured_registry(stderr, registry):
+    """Reuse a mirror name only if offline Cargo identifies the same source twice."""
+    if registry == "direct":
+        return None
+    own = f"gw2-{registry}"
+    for line in stderr.splitlines():
+        message = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+        match = re.fullmatch(
+            r"error: source `([\w.-]+)` defines source registry `[^`]+`, "
+            r"but that source is already defined by `([\w.-]+)`", message)
+        if match and own in match.groups():
+            other = match[2] if match[1] == own else match[1]
+            if other not in (own, "crates-io"):
+                return other
+    return None
+
+
+def failed_git_source(stderr):
+    for line in stderr.splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*m", "", line).strip()
+        if line.startswith("unable to update "):
+            selector, marker, suffix = line.removeprefix("unable to update ").partition("#")
+            if selector in GIT_SOURCES:
+                if not marker or (len(suffix) >= 7 and git_pin(selector)[-1].startswith(suffix)):
+                    return selector
+    return None
 
 
 def cargo_attempt(command, env, registry):
@@ -276,8 +331,10 @@ def cargo_attempt(command, env, registry):
             if ("checksum" in message or "could not compile" in message
                     or "failed to run custom build command" in message):
                 blocked = True
-            if "unable to update " + GIT_DEPENDENCY + "?" in message:
-                failure = "git"
+            if selector := failed_git_source(message):
+                failure = selector
+            elif failure in GIT_SOURCES:
+                continue
             elif ("unable to update registry `crates-io`" in message
                   or "failed to query replaced source registry `crates-io`" in message
                   or "download of config.json failed" in message
@@ -344,37 +401,57 @@ def _run_cargo(cargo, host, env, offline, video_codecs, manifest):
         command.append("--offline")
     mode = github_mode()
     registries = rust_sources()
-    proxy = mode == "proxy"
-    if len(registries) == 1 and mode != "auto":
-        flags = cargo_sources(registries[0], proxy)
+    proxies = set(GIT_SOURCES) if mode == "proxy" else set()
+    if registries == ["direct"] and mode != "auto":
+        flags = cargo_sources(registries[0], proxies)
         return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
 
     # Cargo uses distinct caches for each registry and Git URL. An offline
     # mirror build must work again even if the player unsets both variables.
+    aliases = {}
     for registry in registries:
-        for cached_proxy in ((True, False) if mode == "auto" else (proxy,)):
-            flags = cargo_sources(registry, cached_proxy)
+        cached = set(GIT_SOURCES) if mode == "auto" else proxies
+        while True:
+            flags = cargo_sources(registry, cached, aliases.get(registry))
             probe = [cargo, "tree", "--offline", "--depth", "0", *common, *flags]
-            if subprocess.run(probe, cwd=ROOT, env=env, capture_output=True).returncode == 0:
+            result = subprocess.run(probe, cwd=ROOT, env=env, capture_output=True,
+                                    encoding="utf-8", errors="replace")
+            if not result.returncode:
                 return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
+            if registry not in aliases:
+                alias = configured_registry(result.stderr or "", registry)
+                if alias:
+                    aliases[registry] = alias
+                    continue
+            if mode != "auto":
+                break
+            # Probe all mirrors first, then direct. Each missing Git checkout
+            # adds one replacement, without trying every possible subset.
+            if len(cached) == len(GIT_SOURCES):
+                cached = set()
+                continue
+            missing = failed_git_source(result.stderr or "")
+            if not missing or missing in cached or len(cached) + 1 == len(GIT_SOURCES):
+                break
+            cached.add(missing)
 
     env = env.copy()
     env.setdefault("CARGO_HTTP_TIMEOUT", env.get("HTTP_TIMEOUT", "15"))
     env.setdefault("CARGO_NET_RETRY", "1")
     while True:
         registry = registries[0]
-        flags = cargo_sources(registry, proxy)
+        flags = cargo_sources(registry, proxies, aliases.get(registry))
         if registry != "direct":
             print(f"使用 Cargo 镜像 {RUST_SOURCES[registry][1]}，按 Cargo.lock 校验依赖。", flush=True)
-        can_proxy = mode == "auto" and not proxy
+        can_proxy = mode == "auto" and len(proxies) < len(GIT_SOURCES)
         if offline or (not can_proxy and len(registries) == 1):
             return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
         code, failure = cargo_attempt([*command, *flags], env, registry)
         if not code:
             return 0
-        if failure == "git" and can_proxy:
-            print("切换至 gh-proxy.org 获取 Cargo.lock 锁定的 minimp4.rs。", flush=True)
-            proxy = True
+        if can_proxy and failure in GIT_SOURCES and failure not in proxies:
+            print(f"切换至 gh-proxy.org 获取 Cargo.lock 锁定的 {failure}。", flush=True)
+            proxies.add(failure)
         elif failure == "registry" and len(registries) > 1:
             print("Cargo 索引或依赖包下载失败，尝试下一个站点。", flush=True)
             registries.pop(0)
@@ -384,7 +461,7 @@ def _run_cargo(cargo, host, env, offline, video_codecs, manifest):
 
 def compile_library(offline, portable, video_codecs=False):
     env = os.environ.copy()
-    if offline and sys.platform == "darwin":
+    if offline:
         # Rustup proxies run before Cargo can apply --offline.
         env["RUSTUP_AUTO_INSTALL"] = "0"
     host = None if portable else local_rust(env)
