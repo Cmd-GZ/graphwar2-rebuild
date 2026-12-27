@@ -156,7 +156,7 @@ fn all_21_level_keys_and_campaign_settings() {
 #[test]
 fn gsm_handle_graphics_info_emits_tag56_ash_only_for_bot_prefix_and_owned_soldiers() {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let state = client.get_module::<GraphwarGameStateManager>();
     let soldiers = client.get_module::<SoldierTable>();
     for (id, owner) in [(101, 10), (102, 10), (201, 20)] {
@@ -193,7 +193,7 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let state = client.get_module::<GraphwarGameStateManager>();
     let mut gsm = state.borrow_mut();
     gsm.state = GameState::WaitingForFunctions;
@@ -239,7 +239,7 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let modules = client.modules.borrow();
     let state = modules.get_module::<GraphwarGameStateManager>().unwrap();
     let turns = modules.get_module::<TurnManager>().unwrap();
@@ -462,7 +462,7 @@ fn embedded_game_server_and_client_connection_handler_complete_loopback_tcp_hand
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 
     let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
-    let mut client = GraphwarGameClient::new(Some(addr), None);
+    let mut client = GraphwarGameClient::new(addr, None);
     let client_rc = client
         .modules
         .borrow()

@@ -1300,10 +1300,13 @@ impl GraphwarRootNode {
         }
     }
 
-    fn start_local_server(&self, _level: Option<&str>) {
+    fn start_local_server(
+        &self,
+        #[cfg(not(feature = "player-build"))] level: Option<&str>,
+    ) {
         let mut backend = self.backend.borrow_mut();
         #[cfg(not(feature = "player-build"))]
-        if let Some(index) = _level.and_then(GraphwarCampaignControl::get_level_as_int) {
+        if let Some(index) = level.and_then(GraphwarCampaignControl::get_level_as_int) {
             return GraphwarRootNode::start_campaign_server(
                 &mut backend, self.requested_server_port, index as usize,
             );
@@ -1312,8 +1315,11 @@ impl GraphwarRootNode {
     }
 
     fn start_local_client(&self) {
+        #[cfg(all(not(test), feature = "player-build"))]
+        self.backend.borrow_mut().start_client_to_local_server();
+        #[cfg(any(test, not(feature = "player-build")))]
         let _started = self.backend.borrow_mut()
-            .start_client_to_local_server(GraphwarBackend::network_client);
+            .try_local_client(GraphwarBackend::network_client);
         #[cfg(not(feature = "player-build"))]
         if _started {
             GraphwarRootNode::diag_attach_live_session(self.base.obj_sys() as usize, &self.backend, true);
@@ -1321,17 +1327,26 @@ impl GraphwarRootNode {
     }
 
     fn start_selected_level(&self) {
-        let Some(level_key) = self.selected_level.as_ref() else { return };
-        self.start_local_server((self.app_mode == AppMode::Campaign).then_some(level_key.as_str()));
-        self.start_local_client();
-        self.backend.borrow_mut().setup_level(level_key.as_str(), |core| {
-            #[cfg(feature = "player-build")]
-            core.process();
+        if self.selected_level.is_none() {
+            return;
+        }
+        self.start_local_server(
             #[cfg(not(feature = "player-build"))]
-            self.diag_process_client(core, false);
-        });
+            self.selected_level.as_deref().filter(|_| self.app_mode == AppMode::Campaign),
+        );
+        self.start_local_client();
+        self.backend.borrow_mut().setup_level(
+            self.selected_level.as_deref().unwrap(),
+            #[cfg(any(test, not(feature = "player-build")))]
+            |core| {
+                #[cfg(feature = "player-build")]
+                core.process();
+                #[cfg(not(feature = "player-build"))]
+                self.diag_process_client(core, false);
+            },
+        );
         #[cfg(not(feature = "player-build"))]
-        self.diag_action(|| AppBridgeAction::StartLevel(level_key.to_owned()));
+        self.diag_action(|| AppBridgeAction::StartLevel(self.selected_level.clone().unwrap()));
     }
 
     #[cfg(not(all(feature = "video-codecs", feature = "player-build")))]
@@ -1579,8 +1594,11 @@ impl CommandBusHost for GraphwarRootNode {
         }
     }
 
-    fn on_start_server(&mut self, level: Option<&str>) {
-        self.start_local_server(level);
+    fn on_start_server(&mut self, _level: Option<&str>) {
+        self.start_local_server(
+            #[cfg(not(feature = "player-build"))]
+            _level,
+        );
     }
 
     fn on_start_client_to_local_server(&mut self) {
@@ -1601,7 +1619,11 @@ impl CommandBusHost for GraphwarRootNode {
 
     fn on_start_client_to_remote_server(&mut self, addr: std::net::SocketAddr) {
         self.backend.borrow_mut()
-            .start_client_to_remote_server(&addr, GraphwarBackend::network_client);
+            .start_client_to_remote_server(
+                addr,
+                #[cfg(any(test, not(feature = "player-build")))]
+                GraphwarBackend::network_client,
+            );
         #[cfg(not(feature = "player-build"))]
         GraphwarRootNode::diag_attach_live_session(self.base.obj_sys() as usize, &self.backend, true);
         #[cfg(not(feature = "player-build"))]
@@ -2111,7 +2133,11 @@ impl GraphwarRootNode {
     /// Connects to a room selected from the lobby list.
     pub(crate) fn process_join_button_pressed(&mut self, addr: std::net::SocketAddr) {
         self.backend.borrow_mut()
-            .start_client_to_remote_server(&addr, GraphwarBackend::network_client);
+            .start_client_to_remote_server(
+                addr,
+                #[cfg(any(test, not(feature = "player-build")))]
+                GraphwarBackend::network_client,
+            );
         #[cfg(not(feature = "player-build"))]
         Self::diag_attach_live_session(self.diag_key(), &self.backend, true);
     }

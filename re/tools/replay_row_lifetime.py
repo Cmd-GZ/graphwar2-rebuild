@@ -249,6 +249,32 @@ def receiver_save(proc, restore, root_reg):
     return save.address, save.address + save.size
 
 
+def restored_limit(proc, index, root_reg, limit_reg, texture_slot):
+    """Recognize reuse of the borrow limit register for the texture Rc."""
+    # The guest moves the limit to RCX before loading the Rc into RBX.
+    # After both guards are released it restores the limit, not the root.
+    eq((root_reg, limit_reg), ("rbp", reg("rcx")))
+    eq(
+        [(ins.mnemonic, ins.op_str) for ins in proc[index - 9 : index - 5]],
+        [
+            ("mov", "rcx, rbx"),
+            ("mov", f"rbx, qword ptr [rbp + {texture_slot:#x}]"),
+            ("mov", "rax, qword ptr [rbx + 0x10]"),
+            ("cmp", "rax, rcx"),
+        ],
+    )
+    eq(proc[index - 5].mnemonic, "jae")
+    eq(
+        [(ins.mnemonic, ins.op_str) for ins in proc[index + 1 : index + 4]],
+        [
+            ("dec", "qword ptr [rbx + 0x10]"),
+            ("inc", "qword ptr [r15 + 0x10]"),
+            ("movabs", "rbx, 0x7fffffffffffffff"),
+        ],
+    )
+    return reg("rbx")
+
+
 class Browser(Player):
     """Read the optimized root's replay branch; execute both RefCell guards."""
 
@@ -291,8 +317,15 @@ class Browser(Player):
         ]
         eq([row[2] for row in code[index + 1 : index + 3]], ["dec", "inc"])
         self.save = None
+        self.reload_limit = False
         if self.stop == code[index + 4][0]:
-            self.save = receiver_save(proc, index + 3, root_reg)
+            if proc[index + 3].mnemonic == "movabs":
+                self.limit_reg = restored_limit(
+                    proc, index, root_reg, self.limit_reg, self.texture_slot
+                )
+                self.reload_limit = True
+            else:
+                self.save = receiver_save(proc, index + 3, root_reg)
         else:
             eq(self.stop, code[index + 3][0])
         self.watch(site, self.enter)
@@ -311,9 +344,10 @@ class Browser(Player):
         extra = 0x1500 if any(name == WRITER for _, name in self.symbols) else 0
         self.replay_slot = extra + 0x1E8
         self.owner = self.alloc(extra + 0x210)
+        self.texture_slot = extra + 0x1A0
         self.texture = self.alloc(0x320)
         self.wr(self.texture, words(1, 1, 0))
-        self.wr(self.owner + extra + 0x1A0, words(self.texture))
+        self.wr(self.owner + self.texture_slot, words(self.texture))
         self.wr(self.owner + self.replay_slot, words(self.ctrl - 24))
         self.wr(self.ctrl + 40, words(1, self.block(self.text(b"123"), 8), 0, 1))
         self.button = self.alloc(80)
@@ -572,9 +606,11 @@ class Browser(Player):
         self.uc.reg_write(self.limit_reg, 2**63 - 1)
         self.uc.emu_start(self.start, self.stop, timeout=10000000)
         eq(self.uc.reg_read(IP), self.stop)
-        if self.save:
+        if self.save or self.reload_limit:
             eq(self.uc.reg_read(SP), sp)
             eq(self.uc.reg_read(self.root_reg), self.owner)
+        if self.reload_limit:
+            eq(self.uc.reg_read(self.limit_reg), 2**63 - 1)
         eq(self.rq(self.texture + 16), 0)
         eq(self.rq(self.ctrl - 8), 0)
         eq(self.rq(self.ctrl + 104), 1)

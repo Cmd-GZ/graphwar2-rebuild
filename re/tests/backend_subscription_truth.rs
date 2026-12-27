@@ -240,7 +240,7 @@ fn replay_commands_require_both_slots_but_clip_queries_can_run_without_client() 
 
     let mut b = GraphwarBackend::default();
     for slots in 0..=3 {
-        b.client = (slots & 1 != 0).then(|| GraphwarGameClient::new(None, None));
+        b.client = (slots & 1 != 0).then(|| GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None));
         b.replay = (slots & 2 != 0).then(Default::default);
         if let Some(player) = &mut b.replay {
             player.clip_checkpoints = vec![0, 1, 1, u32::MAX];
@@ -295,7 +295,7 @@ fn client_injects_before_it_pumps_the_event_handler() {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 
-    let mut client = GraphwarGameClient::new(None, None);
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let seen = Rc::new(RefCell::new(Vec::new()));
     let cb = seen.clone();
     client.subscribe_to_event("team_info_event", Box::new(move |e| {
@@ -320,7 +320,7 @@ fn client_injects_before_it_pumps_the_event_handler() {
 #[test]
 fn starting_a_second_recorder_leaves_only_weak_callbacks_on_the_first() {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-    let mut client = GraphwarGameClient::new(None, None);
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let count = |c: &GraphwarGameClient| c.event_handler.subscribers().iter().map(|(_, n)| n).sum::<usize>();
     assert_eq!(count(&client), 69);
     client.start_game_recorder();
@@ -410,7 +410,7 @@ fn setup_requests_use_the_attached_client_and_respect_buffering() {
 fn client_reads_the_connection_handler_under_a_shared_borrow() {
     use gw2_rebuild::graphwar_client_connection_handler::ConnectionState::*;
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let handler = client.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
     let guard = handler.borrow();
     for state in [Disconnected, Connecting, Connected, Failed] {

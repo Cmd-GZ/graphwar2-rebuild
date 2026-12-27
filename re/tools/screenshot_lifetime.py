@@ -22,7 +22,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_RE
 from gdext_layout import linux_player_layout
 from linux_oracle import REF_DIR, emu
 from play_screen_process_oracle import Panel, events
-from player_machine import CX, DI, DX, IP, R8, R9, SI, SP, Machine
+from player_machine import CX, DI, DX, IP, R8, R9, SI, SP, Machine, rustc_196
 
 
 REFERENCE = REF_DIR / "game/libgraphwarrust.so"
@@ -217,14 +217,16 @@ class Probe:
             self.frame_end = min(pc for pc, _ in m.symbols if pc > self.frame)
             self.callback = m.pick(root + "request_permissions_result")
             self.hi = self.root + player_shift(m, self.callback)
+            # The producer determines niches independently of Rust symbol mangling.
+            old = rustc_196(path)
+            self.rx_none = 3 if old else -1
+            self.ns_none = 1_000_000_000 if old else 0xFFFFFFFF
             if self.legacy:
                 equal(self.hi, self.root, "legacy probe only covers non-video players")
-                self.ns_none = 1_000_000_000
                 hash_one = legacy_hash(m, path)
                 static = m.pick("::BindingStorage::storage::BINDING")
                 self.layout = linux_player_layout(m, path, static)
             else:
-                self.ns_none = 0xFFFFFFFF
                 hash_one = m.sites(HASH)[0]
                 self.layout = linux_player_layout(m, path)
             binding, initialized = self.layout.binding, self.layout.live
@@ -252,7 +254,7 @@ class Probe:
         if not self.original:
             kind, addr, width, *_ = args
             equal((kind, addr), (UC_MEM_READ, self.root + 0x90), "button_rx read")
-            present, absent = button_edges(self.m, pc, width, 3 if self.legacy else -1)
+            present, absent = button_edges(self.m, pc, width, self.rx_none)
             assert all(self.frame <= p < self.frame_end for p in (pc, present, absent))
             boundary = (width, present, absent)
         if self.boundary is None:

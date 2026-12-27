@@ -108,8 +108,8 @@ fn empty_and_disconnected_frames_use_current_client_even_before_cache_refresh() 
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
     let mut rt = EffectRuntime::default();
     let size = (712.25, 427.75);
-    let old = GraphwarGameClient::new(None, None);
-    let new = GraphwarGameClient::new(None, None);
+    let old = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    let new = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     rt.process(&mut vec![], Some(&old), || unreachable!());
     let initial = rt.now();
     let modules = new.modules.borrow();
@@ -155,7 +155,7 @@ fn transform_precedes_clock_borrow_and_particles_hold_it_until_return() {
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 
     let mut rt = EffectRuntime::default();
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let clock = client.get_module::<GraphwarTickHandler>();
     clock.borrow_mut().set_tick(5);
     rt.groups.insert(

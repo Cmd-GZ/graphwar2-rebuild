@@ -384,7 +384,7 @@ fn c11_death_sort_is_stable_strictly_on_u32_sample_index_with_first_occurrence_d
 /// 6. GSM `fire_functions` retains `Obstacle`, `Hit`, `Miss` and `Path` matching binary.
 #[test]
 fn gsm_fire_functions_appends_hole_then_death_then_function_result() {
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let manager = client.get_module::<GraphwarGameStateManager>();
     let mut gsm = manager.borrow_mut();
     gsm.is_server = true;

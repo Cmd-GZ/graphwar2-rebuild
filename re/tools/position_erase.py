@@ -11,6 +11,7 @@ from struct import pack, unpack
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
 from campaign_dispatch import callsite
+from team_queue_pair import inline_dispatch
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import create_pair, seed_map
 from player_machine import Machine, AX, CX, DI, DX, IP, R8, SI, SP
@@ -31,7 +32,7 @@ def q(x):
     return pack("<Q", x)
 
 
-def expected(team, case, previous):
+def expected(team, case, previous, inline=False):
     direct = case.startswith("direct")
     old = previous and not team
     steps = [] if direct else ["tag"]
@@ -56,12 +57,13 @@ def expected(team, case, previous):
         steps.append("available?")
         if case == "busy":
             return steps + ["panic.borrow"]
-        steps += ["take", "add_event", "publish", "give"]
+        push = "inline_add_event" if inline else "add_event"
+        steps += ["take", push, "buffering", "publish", "give"]
     return steps + ["unlock"]
 
 
-def validate(team, case, old, labels):
-    want = expected(team, case, old)
+def validate(team, case, old, labels, inline=False):
+    want = expected(team, case, old, inline)
     check(labels == want, ("removal order", OWNERS[team], case, labels, want))
 
 
@@ -134,6 +136,11 @@ class Trial:
                     "core::cell::panic_already_borrowed",
                 ),
             )
+        self.dispatch = (
+            inline_dispatch(vm, self.body, push, "remove_from_team")
+            if team and not self.original
+            else None
+        )
         self.active = False
         for pc, label in [
             (hash_one, "hash"),
@@ -214,6 +221,36 @@ class Trial:
             else:
                 check(size == 8 and (val & BUSY) in (BUSY, 0))
                 self.mark("take" if val else "give")
+        elif p == self.queue + 80:
+            check(
+                read and size == 1 and m.rd(p, 1) == bytes([self.staged]),
+                "buffering flag",
+            )
+            check(
+                m.u32(self.lock) == 1 and m.rq(self.queue + 16) == BUSY,
+                "queue dispatch",
+            )
+            if self.dispatch is not None:
+                check(u.reg_read(IP) == self.dispatch.selector, "inline selector")
+                check(u.reg_read(self.dispatch.reg) == self.queue, "inline queue")
+                check(
+                    m.rd(u.reg_read(SP) + self.dispatch.slot, 12) == self.out,
+                    "inline RemoveTeam payload",
+                )
+                self.mark("inline_add_event")
+            else:
+                self.mark("buffering")
+        elif self.dispatch and read and p in (self.queue + 24, self.queue + 72):
+            # Observe the first load on the selected arm, even if the event
+            # ultimately ends up in the right buffer.
+            check(
+                p == self.queue + (72 if self.staged else 24)
+                and size == 8
+                and u.reg_read(IP)
+                == (self.dispatch.staged if self.staged else self.dispatch.deque),
+                "inline queue branch",
+            )
+            self.mark("buffering")
         elif p in (self.queue + 48, self.queue + 72) and not read:
             check(p == self.queue + (72 if self.staged else 48) and val == 1)
             check(m.u32(self.lock) == 1 and m.rq(self.queue + 16) == BUSY)
@@ -337,7 +374,7 @@ class Trial:
             if isinstance(k, str) or k == slot
         ]
         trace = [name for name, addr in labels]
-        validate(self.team, case, self.previous, trace)
+        validate(self.team, case, self.previous, trace, self.dispatch is not None)
         if case == "hit":
             self.hit = trace
             print(" ".join(f"{name}@{pc:#x}" for name, pc in labels))
@@ -361,7 +398,7 @@ class Trial:
                 else m.rq(self.queue + 32) + 15 * 72
             )
             payload = m.rd(dest, 12)
-            check(payload == self.out)
+            check(payload == self.out, "queued RemoveTeam payload")
         check(m.rq(self.queue + 16) == int(busy))
         check(
             m.u32(self.lock) == int(case == "poison" or (self.team and case == "busy"))
@@ -387,7 +424,14 @@ class Trial:
                 for i in range(len(self.hit)):
                     bad = self.hit[:i] + self.hit[i + 1 :]
                     rejected(
-                        lambda: validate(self.team, "hit", False, bad), "removal order"
+                        lambda: validate(
+                            self.team,
+                            "hit",
+                            self.previous,
+                            bad,
+                            self.dispatch is not None,
+                        ),
+                        "removal order",
                     )
                 stack = range(
                     self.vm.STACK_BASE, self.vm.STACK_BASE + self.vm.STACK_SIZE
@@ -432,8 +476,10 @@ def main():
             print("previous" if old else "player", path)
             m = Machine(path)
             for team in [False, True]:
+                trial = Trial(linux, m, team, old)
                 check(
-                    Trial(linux, m, team, old).run(False) == ref[team],
+                    trial.run(args.negative and trial.dispatch is not None)
+                    == ref[team],
                     "guest field mismatch",
                 )
     print(

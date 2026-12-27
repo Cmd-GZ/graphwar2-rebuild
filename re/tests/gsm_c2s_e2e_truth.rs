@@ -112,7 +112,7 @@ fn c2s_connection_events_keep_payloads_in_fifo_order() {
 
 #[test]
 fn gsm_request_new_player_matches_three_platform_binary_truth() {
-    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let manager = client.get_module::<GraphwarGameStateManager>();
     let mut gsm = manager.borrow_mut();
     gsm.is_server = true;
@@ -159,7 +159,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
 
 #[test]
 fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
-    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let manager = client.get_module::<GraphwarGameStateManager>();
     let mut gsm = manager.borrow_mut();
     gsm.state = GameState::WaitingForFunctions;
@@ -231,7 +231,7 @@ fn gsm_add_soldier_to_player_matches_three_platform_binary_truth() {
 
 #[test]
 fn gsm_request_update_function_matches_three_platform_binary_truth() {
-    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let queue = client.event_queue.clone();
     let modules = client.modules.borrow();
     let clock = modules.get_module::<GraphwarTickHandler>().unwrap();
@@ -307,7 +307,7 @@ fn gsm_request_update_function_matches_three_platform_binary_truth() {
 
 #[test]
 fn gsm_execute_results_matches_three_platform_binary_truth() {
-    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let queue = client.event_queue.clone();
     let manager = client.get_module::<GraphwarGameStateManager>();
     let clock = client.get_module::<GraphwarTickHandler>();

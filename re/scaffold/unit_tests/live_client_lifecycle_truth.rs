@@ -76,7 +76,7 @@ fn request_receipts_only_count_new_events_on_the_attached_client() {
 
     for staged in [false, true] {
         let backend = new_backend("requests");
-        let core = GraphwarGameClient::new(None, None);
+        let core = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let mut live = LiveGameClient::attach(
             backend.clone(),
             #[cfg(not(feature = "player-build"))]
@@ -455,13 +455,12 @@ fn run_campaign_level0_to_ending_game(
             .connection_id,
         Some(conn_id)
     );
-    assert!(host
-        .backend
+    host.backend
         .borrow()
         .server
         .as_ref()
         .expect("embedded server active")
-        .setup_level("level_0"));
+        .setup_level("level_0");
 
     assert!(
         pump_until(&mut [&mut client], 3000, |cs| {
@@ -1534,7 +1533,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         let addr: SocketAddr = (std::net::Ipv6Addr::LOCALHOST, port).into();
         let expected_config = b.player_config.clone();
         let mut before = None;
-        assert!(b.start_client_to_local_server(|endpoint, config| {
+        assert!(b.try_local_client(|endpoint, config| {
             assert_eq!(endpoint, addr);
             assert!(Rc::ptr_eq(&config, &expected_config));
             let client = super::connect_with_level(endpoint, config, Some(Box::new(|| Some(0))));
@@ -1633,7 +1632,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         let mut b = backend.borrow_mut();
         let expected_config = b.player_config.clone();
         let mut before = None;
-        b.start_client_to_remote_server(&remote_addr, |endpoint, config| {
+        b.start_client_to_remote_server(remote_addr, |endpoint, config| {
             assert_eq!(endpoint, remote_addr);
             assert!(Rc::ptr_eq(&config, &expected_config));
             let client = super::connect_with_level(endpoint, config, Some(Box::new(|| Some(0))));
@@ -1732,7 +1731,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     tick_values.borrow_mut().clear();
     {
         let mut b = backend.borrow_mut();
-        b.client = Some(GraphwarGameClient::new(None, Some(b.player_config.clone())));
+        b.client = Some(GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), Some(b.player_config.clone())));
         let before = subscriber_counts(b.client.as_ref().unwrap());
         b.resubscribe_to_events();
         assert_eq!(

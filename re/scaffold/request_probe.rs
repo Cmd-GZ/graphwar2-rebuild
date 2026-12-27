@@ -67,7 +67,7 @@ mod tests {
     fn update_only_does_not_confirm_fire_even_with_a_pending_fire() {
         for staged in [false, true] {
             let mut backend = GraphwarBackend::default();
-            let client = backend.client.insert(GraphwarGameClient::new(None, None));
+            let client = backend.client.insert(GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None));
             client
                 .get_module::<GraphwarLocalPlayerManager>()
                 .borrow_mut()

@@ -22,7 +22,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, x86_const
 
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_sync_oracle import words
-from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
+from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT, PlayerRoom
 from player_machine import DI, DX, SI, SP, Machine, rustc_196
 
 ORIGINAL = REF_DIR / "game/libgraphwarrust.so"
@@ -91,8 +91,7 @@ class VM(PlayerRoom):
         self.client = self.alloc(72)
         self.handler, self.modules = self.client + 8, self.client + 64
         addr = self.alloc(64)
-        if not self.ref:
-            self.wr(addr, words(2))  # optional address None
+        self.wr(addr, REPLAY_ENDPOINT)
         self.invoke(self.constructor, self.client, addr, 0, 0, 0)
         self.queue = self.rq(self.client)
         self.invoke(self.pump, self.handler)

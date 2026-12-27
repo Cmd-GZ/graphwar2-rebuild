@@ -194,12 +194,28 @@ def inline_items(m, ops):
                 and (match := re.fullmatch(pattern, ops[i][3]))]
 
     (cmp_at, ctrl), = matches(ctor, skin, "cmp", r"qword ptr \[(r\w+) \+ 0x10\], 0")
-    (node, _), = matches(cmp_at, skin, "mov", rf"(r\w+), qword ptr \[{ctrl} \+ 0x28\]")
+    (node, dst), = matches(cmp_at, skin, "mov", rf"(r\w+), qword ptr \[{ctrl} \+ 0x28\]")
     (base, loader), = matches(cmp_at, node, "lea", r"rax, \[(r\w+) \+ 0x18\]")
     stores = matches(base, node, "mov", r"qword ptr \[rsp \+ (0x\w+)\], rax")
     eq(len(stores) in (1, 2), True)
     host = int(stores[-1][1], 16)
-    eq(stores[-1][0], node - 1)
+    reuse = stores[-1][0] == node - 2
+    if reuse:
+        # With both handles spilled, ready can reuse the controller register
+        # for the first node word. Its saved copy supplies the rest of the Gd.
+        eq((dst, ctrl), ("r14", "r14"))
+        eq(ops[node - 1][2:], ("mov", f"rax, {ctrl}"))
+        eq(ops[node + 1][2], "lea")
+        eq(ops[node + 1][3].startswith("rbx, [rip "), True)
+        eq(ops[node + 2][2:], ("test", f"{ctrl}, {ctrl}"))
+        eq(ops[node + 3][2], "je")
+        eq(ops[node + 4][2:], ("mov", "r15, qword ptr [rax + 0x30]"))
+        eq(ops[node + 5][2:], ("test", "r15, r15"))
+        eq(ops[node + 6][2:], ops[node + 3][2:])
+        eq(ops[skin + 2][2:], ("jne", ops[node + 3][3]))
+        eq(ops[node + 7][2:], ("lea", "rdi, [rax + 0x28]"))
+    else:
+        eq(stores[-1][0], node - 1)
     # Some builds save the loader between incrementing the borrow count and
     # forming the host reference. Require the same spill at the final drop.
     stored = matches(base - 1, base, "mov", rf"qword ptr \[rsp \+ (0x\w+)\], {loader}")
@@ -219,6 +235,8 @@ def inline_items(m, ops):
         spill = int(slot, 16)
     else:
         eq((inc, a == b), (dec + 1, False))
+    if reuse:
+        eq((len(stored), spill is not None, a, b), (1, True, "rax", "rax"))
     return InlineItems(ops[cmp_at][0], ops[node][0], ops[dec][0], reg(ctrl), reg(loader),
                        host, reg(a), reg(b), spill)
 

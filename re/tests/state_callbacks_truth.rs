@@ -107,7 +107,7 @@ fn seven_callbacks_match_the_linux_state_and_queue() {
             continue;
         };
         tags.insert(tag);
-        let mut c = GraphwarGameClient::new(None, None);
+        let mut c = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         c.event_handler.process_events();
         let modules = c.modules.borrow();
         let state = modules.get_module::<GraphwarGameStateManager>().unwrap();
@@ -186,7 +186,7 @@ fn setters_use_live_turn_and_team_tables_for_all_eight_states() {
 
     let mut count = 0;
     for row in rows().filter(|r| r.get("alive").is_some()) {
-        let mut client = GraphwarGameClient::new(None, None);
+        let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let modules = client.modules.borrow();
         let turns = modules.get_module::<TurnManager>().unwrap();
         let life = modules.get_module::<LifeState>().unwrap();
@@ -236,7 +236,7 @@ fn soldier_count_runs_the_original_add_and_deferred_remove_loops() {
 
     let mut count = 0;
     for row in rows().filter(|r| r.get("soldiers").is_some()) {
-        let mut c = GraphwarGameClient::new(None, None);
+        let mut c = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let modules = c.modules.borrow();
         let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();
         let soldiers = modules.get_module::<SoldierTable>().unwrap();
@@ -334,7 +334,7 @@ fn spectator_vote_generates_the_native_terrain_and_first_turn_only_when_eligible
 
     let mut count = 0;
     for row in rows().filter(|r| r.get("votes").is_some()) {
-        let mut c = GraphwarGameClient::new(None, None);
+        let mut c = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let mut host =
             ModuleContainerClientRemoteHost::new(c.event_queue.clone(), Rc::downgrade(&c.modules))
                 .with_live_lifecycle(true);
@@ -452,7 +452,7 @@ fn installed_slots_match_the_ten_image_trace() {
         let row: Value = serde_json::from_str(line).unwrap();
         let args = &row["args"];
         let value = args["value"].as_u64().unwrap_or(7) as u32;
-        let c = GraphwarGameClient::new(None, None);
+        let c = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let state = c.get_module::<GraphwarGameStateManager>();
         let mut g = state.borrow_mut();
         g.game_name = args["name"].as_str().unwrap_or("Test").to_owned();
@@ -596,7 +596,7 @@ fn entity_registration_queues_first_but_death_effects_are_stored_first() {
     use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
     use std::panic::{catch_unwind, AssertUnwindSafe};
 
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let entity = client.get_module::<GraphwarEntityEffectManager>();
     let effect = client.get_module::<GraphwarEffectManager>();
     entity.borrow_mut().set_entity_effect(7, EffectType::Death);
@@ -764,7 +764,7 @@ fn setup_requests_keep_the_owners_id_and_defer_removal() {
 fn mode_requests_read_live_state_and_forward_only_in_setup() {
     use gw2_rebuild::graphwar_mode_manager::GraphwarModeManager;
 
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let gsm = client.get_module::<GraphwarGameStateManager>();
     let modes = client.get_module::<GraphwarModeManager>();
     let turns = client.get_module::<TurnManager>();
@@ -892,7 +892,7 @@ fn entity_setup_compares_immediate_events_and_per_table_iteration_order() {
     let mut steps = 0;
     for line in include_str!("../fixtures/entity_setup_truth.jsonl").lines() {
         let row: Value = serde_json::from_str(line).unwrap();
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let manager = client.get_module::<GraphwarGameStateManager>();
         let soldiers = client.get_module::<SoldierTable>();
         let targets = client.get_module::<GraphwarTargetManager>();
@@ -989,7 +989,7 @@ fn room_properties_publish_every_assignment_including_repeated_values() {
             .unwrap(),
     )
     .unwrap();
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let manager = client.get_module::<GraphwarGameStateManager>();
     let mut gsm = manager.borrow_mut();
     client.event_queue.borrow_mut().clear();

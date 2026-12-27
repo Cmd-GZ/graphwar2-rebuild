@@ -20,6 +20,7 @@ from linux_oracle import _require as check
 from manager_constructor_oracle import ArmClient, Constructors
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
 from player_machine import Machine, DI, SI, DX, IP, SP
+from room_lookup_oracle import socket
 from server_connection_oracle import Server, PORT, LISTENER
 
 MASK = 2**64 - 1
@@ -264,7 +265,9 @@ class Player(PlayerRoom):
         else:
             self.client = client = self.alloc(72)
             addr = self.alloc(32)
-            self.wr(addr, struct.pack("<Q", 2))
+            # Match the reference remote route. A concrete SocketAddr is
+            # also a valid Some(addr) on the older player.
+            self.wr(addr, socket("::1", 12000))
             self.invoke(
                 self.pick(PLAYER_CLIENT_CTOR),
                 client,

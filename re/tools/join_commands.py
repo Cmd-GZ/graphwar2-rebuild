@@ -15,7 +15,7 @@ from exit_play_oracle import SCREENS
 from lan_lifetime_oracle import EMPTY, address
 from linux_oracle import SHA256
 from plane_state_oracle import GodotCalls
-from player_machine import CX, DI, DX, IP, R8, R9, SI
+from player_machine import CX, DI, DX, IP, R8, R9, SI, rustc_196
 from replay_owner import eq, words
 from remote_route import COMMAND, hook_remote
 from replay_setup_nodes import End, EXIT as SETUP, NAMES, NEG, PlayerSetup, SetupOracle
@@ -95,10 +95,12 @@ class Commands:
         m.rcs = {"loader": m.loader, "backend": b}
         base = m.root + (0x1500 if video else 0)
         self.mode, self.table, self.holder = base + 0x204, base + 0x138, m.root + 0x58
-        self.empty_lan, self.empty_server = (EMPTY, 4) if orig else (NEG - 1, NEG - 1)
-        m.wq(m.root + 0xB0, 1 << 63 if orig else NEG)
+        legacy = orig or rustc_196(path)
+        self.none = 1 << 63 if legacy else NEG
+        self.empty_lan, self.empty_server = (EMPTY, 4) if legacy else (NEG - 1, NEG - 1)
+        m.wq(m.root + 0xB0, self.none)
         if video:
-            m.wq(m.root + 0xC8, 1 << 63 if orig else NEG)
+            m.wq(m.root + 0xC8, self.none)
         m.wr(base + 0x120, words(alive, 6, 1006))
         m.wq(base + 0x168, b)
         m.wq(base + 0x1A0, m.loader)
@@ -136,12 +138,11 @@ class Commands:
             # Only the earlier Join-IP path queries tree membership.
             if any(name.endswith("::Node>::is_inside_tree") for _, name in m.symbols):
                 m.hook("::Node>::is_inside_tree", self.inside_tree)
-            m.hook(
-                "::GraphwarRootNode>>::owned_cast::<godot_core::gen::classes::node::re_export::Node>",
-                lambda u: m.wr(u.reg_read(DI), words(0, 6, 1006)),
-            )
+            cast = "::GraphwarRootNode>>::owned_cast::<godot_core::gen::classes::node::re_export::Node>"
+            if any(name.endswith(cast) for _, name in m.symbols):
+                m.hook(cast, lambda u: m.wr(u.reg_read(DI), words(0, 6, 1006)))
             m.hook("::UdpSocket>::local_addr", self.local_addr)
-            m.hook("::env::var::inner", self.env)
+            m.hook("::env::_var" if legacy else "::env::var::inner", self.env)
             m.hook("core::cell::panic_already_borrowed", lambda _: m.stop("borrow_failed"))
             table = m.pick("::BindingStorage>::storage::BINDING")
             free = m.one("__rustc::__rust_dealloc")
@@ -174,22 +175,23 @@ class Commands:
             (0x8AA2C0, "::Variant as core::ops::drop::Drop>::drop", self.drop_variant),
         ):
             m.hook(pc if orig else suffix, fn)
+        drop = "drop_in_place" if legacy else "drop_glue"
         for pc, suffix, event in (
             (0x516370, "::GraphwarGameClient>::disconnect", "client.disconnect"),
             (
                 0x5215A0,
-                "::drop_glue::<gw2_rebuild::graphwar_game_client::GraphwarGameClient>",
+                f"::{drop}::<gw2_rebuild::graphwar_game_client::GraphwarGameClient>",
                 "client.drop",
             ),
             (
                 0x521930,
-                "::drop_glue::<gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer>",
+                f"::{drop}::<gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer>",
                 "replay.drop",
             ),
             (0x44F750, "::GraphwarGameServer>::stop", "server.stop"),
             (
                 0x521700,
-                "::drop_glue::<gw2_rebuild::graphwar_game_server::GraphwarGameServer>",
+                f"::{drop}::<gw2_rebuild::graphwar_game_server::GraphwarGameServer>",
                 "server.drop",
             ),
         ):
@@ -336,7 +338,7 @@ class Commands:
 
     def env(self, u):
         self.mark(self.m.rd(u.reg_read(SI), u.reg_read(DX)).decode())
-        self.m.wr(u.reg_read(DI), words(1, NEG, 0, 0))
+        self.m.wr(u.reg_read(DI), words(1, self.none, 0, 0))
         return u.reg_read(DI)
 
     def broker_new(self, u):

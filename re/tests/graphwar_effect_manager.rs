@@ -76,7 +76,7 @@ fn add_effect_registers_and_broadcasts() {
 fn lifetime_is_3600_ticks() {
     assert_eq!(EFFECT_LIFETIME_TICKS, 3600);
 
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let clock = client.get_module::<GraphwarTickHandler>();
     let manager = client.get_module::<GraphwarEffectManager>();
     let mut m = manager.borrow_mut();
@@ -95,7 +95,7 @@ fn lifetime_is_3600_ticks() {
 
 #[test]
 fn tick_emits_nothing() {
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let clock = client.get_module::<GraphwarTickHandler>();
     let manager = client.get_module::<GraphwarEffectManager>();
     let mut m = manager.borrow_mut();
@@ -111,7 +111,7 @@ fn tick_emits_nothing() {
 
 #[test]
 fn tick_removes_every_expired_entry() {
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let clock = client.get_module::<GraphwarTickHandler>();
     let manager = client.get_module::<GraphwarEffectManager>();
     let mut m = manager.borrow_mut();

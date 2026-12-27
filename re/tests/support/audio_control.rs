@@ -248,7 +248,7 @@ fn linux_callbacks_start_only_one_effect_and_stop_humm_before_visual_fade() {
     }
     for case in cases {
         let mut backend = GraphwarBackend::default();
-        backend.client = Some(GraphwarGameClient::new(None, None));
+        backend.client = Some(GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None));
         let client = backend.client.as_ref().unwrap();
         let mut remote = ModuleContainerRemoteHost::new(
             client.event_queue.clone(),

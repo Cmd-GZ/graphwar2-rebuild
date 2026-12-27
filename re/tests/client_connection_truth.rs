@@ -178,7 +178,7 @@ fn run(case: &Value) {
     let watch = slot.clone();
     let output = socket.clone();
     let mut client =
-        GraphwarGameClient::with_transport::<Stream>(Some(ADDR.parse().unwrap()), None, None);
+        GraphwarGameClient::with_transport::<Stream>(ADDR.parse().unwrap(), None, None);
     let probe = ReceiveProbe::new(&client.event_queue, move |event| {
         assert!(matches!(
             watch.get().unwrap().try_lock(),
@@ -350,7 +350,9 @@ fn linux_function_packets_to_history_samples_and_windows() {
     let mut compared = 0;
     let socket = Arc::new(Mutex::new(Socket::default()));
     let trace = socket.clone();
-    let mut client = GraphwarGameClient::with_transport::<Stream>(None, None, None);
+    let mut client = GraphwarGameClient::with_transport::<Stream>(
+        (std::net::Ipv6Addr::LOCALHOST, 0).into(), None, None,
+    );
     let probe = ReceiveProbe::new(&client.event_queue, move |ev| {
         trace.lock().unwrap().remote.push(as_value(ev));
     });
@@ -469,7 +471,7 @@ fn wait_uses_the_current_connection_and_checks_its_players_before_each_frame() {
     let mut count = 0;
     for row in waits().filter(|r| r["states"].is_array()) {
         count += 1;
-        let mut core = GraphwarGameClient::new(None, None);
+        let mut core = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let handler = module::<GraphwarClientConnectionHandler<TcpStream>>(&core);
         let players = module::<GraphwarPlayerManager>(&core);
         let states = row["states"].as_array().unwrap();
@@ -527,7 +529,7 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
         count += 1;
         let socket = Arc::new(Mutex::new(Socket::default()));
         let mut core =
-            GraphwarGameClient::with_transport::<Stream>(Some(ADDR.parse().unwrap()), None, None);
+            GraphwarGameClient::with_transport::<Stream>(ADDR.parse().unwrap(), None, None);
         let handler = module::<GraphwarClientConnectionHandler<Stream>>(&core);
         let clock = module::<GraphwarTickHandler>(&core);
         let players = module::<GraphwarPlayerManager>(&core);
@@ -659,7 +661,7 @@ fn disconnects_do_not_decide_the_local_player_wait() {
         let row: Value = serde_json::from_str(line).unwrap();
         let socket = Arc::new(Mutex::new(Socket::default()));
         let mut core =
-            GraphwarGameClient::with_transport::<Stream>(Some(ADDR.parse().unwrap()), None, None);
+            GraphwarGameClient::with_transport::<Stream>(ADDR.parse().unwrap(), None, None);
         let handler = module::<GraphwarClientConnectionHandler<Stream>>(&core);
         let clock = module::<GraphwarTickHandler>(&core);
         let players = module::<GraphwarPlayerManager>(&core);

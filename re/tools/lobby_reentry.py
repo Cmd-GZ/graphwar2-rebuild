@@ -9,12 +9,12 @@ import argparse
 from hashlib import sha256
 from pathlib import Path
 
-from player_machine import Machine, DI, SI, DX, R8, SP, IP
+from player_machine import Machine, DI, SI, DX, R8, SP, IP, rustc_196
 from lobby_control_oracle import words, SCOPE
 from plane_state_oracle import GodotCalls
 from room_list_oracle import Rooms, room, KEY6, LAN, GLOBAL, label
 from vbox_update import Original, Player
-from remote_route import ROW, hook_remote
+from remote_route import ROW, hook_remote, inline_root_borrow
 from linux_oracle import emu, SHA256, REF_DIR
 from unicorn import UC_HOOK_CODE
 
@@ -97,7 +97,7 @@ def exit_tab(path, original, retained):
         m.rq(0x9BBD60) if original else m.pick("::GraphwarServerBrokerHandler>::stop"),
         lambda _: 0,
     )
-    empty_lan = (1 << 63) + 1 if original else (1 << 64) - 2
+    empty_lan = (1 << 63) + 1 if original or rustc_196(path) else (1 << 64) - 2
     for glob in [0, 1]:
         for handlers in [0, 1]:
             events.clear()
@@ -190,12 +190,14 @@ def reentry(path, o, kept_on_exit):
         strings[i] = m.rd(u.reg_read(DI), u.reg_read(SI)).decode()
         return i
 
-    def text(u):
+    def text(u, rust_string=o):
         p = u.reg_read(SI)
         events.append(
             (
                 "text",
-                m.rd(m.rq(p + 8), m.rq(p + 16)).decode() if o else strings[m.rq(p)],
+                m.rd(m.rq(p + 8), m.rq(p + 16)).decode()
+                if rust_string
+                else strings[m.rq(p)],
             )
         )
 
@@ -209,7 +211,7 @@ def reentry(path, o, kept_on_exit):
             # Rooms already queues its own copy on the reference trace.
             if direct_channel:
                 assert u.reg_read(SI) == m.channel
-                assert u.reg_read(R8) & 0xFFFFFFFF == 0xFFFFFFFF
+                assert u.reg_read(R8) & 0xFFFFFFFF == no_deadline
             else:
                 assert m.rd(u.reg_read(SI), 16) == words(1, m.channel)
             m.sent.append(data)
@@ -281,15 +283,34 @@ def reentry(path, o, kept_on_exit):
             "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>",
             text,
         )
+        rust_label = "::Label>::set_text::<&alloc::string::String>"
+        if any(n.endswith(rust_label) for _, n in m.symbols):
+            m.hook(rust_label, lambda u: text(u, True))
         m.hook("::BaseButton>::set_disabled", disabled)
-        m.hook(
-            "::GraphwarRootNode>>::bind_mut", lambda u: m.result(u, m.guard, root, 0)
-        )
+        bind = "::GraphwarRootNode>>::bind_mut"
+        if any(n.endswith(bind) for _, n in m.symbols):
+            m.hook(bind, lambda u: m.result(u, m.guard, root, 0))
+        else:
+            # A merged GdCellInner::borrow_mut can survive an inlined bind_mut.
+            site = inline_root_borrow(m, process)
+            cached = m.alloc(8)
+            m.wq(cached, m.guard)
+            m.hook(
+                "::GraphwarNodes>::get_node_by_name::<gw2_rebuild::graphwar_root_node::GraphwarRootNode>",
+                lambda u: m.result(u, 1, 21, 22, cached),
+            )
+
+            def borrow(u):
+                assert u.reg_read(SI) == m.guard
+                return m.result(u, m.guard, root, 0)
+
+            m.hook(site, borrow)
+
         m.hook("::GraphwarLanVBox>>::bind_mut", lambda u: m.result(u, m.guard, box, 0))
         # Only the previous exit handler read the active tab on departure.
         if not kept_on_exit:
             m.hook("::GraphwarLanVBox>>::bind", lambda _: m.pair(m.guard, box))
-        m.hook("::BorrowState>::decrement_mut", lambda u: m.result(u, 2**32 - 1, 0, 0))
+        m.hook("::BorrowState>::decrement_mut", lambda u: m.result(u, m.ok_tag, 0, 0))
         m.hook("::GraphwarServerBrokerHandler>::stop", lambda _: 0)
         m.hook(
             "::CommandBusHost>::on_start_server_broker_handler",
@@ -308,6 +329,7 @@ def reentry(path, o, kept_on_exit):
         # The unbounded channel call survives when rustc inlines Sender::send.
         sender = "::mpmc::Sender<core::net::socket_addr::SocketAddr>>::send"
         channel = "::mpmc::list::Channel<core::net::socket_addr::SocketAddr>>::send"
+        no_deadline = 1_000_000_000 if rustc_196(path) else 0xFFFFFFFF
         direct_channel = not any(n.endswith(sender) for _, n in m.symbols)
         assert m.rd(box, 16) == words(1, m.channel)
         m.watch(m.pick(channel if direct_channel else sender), sent)
@@ -321,7 +343,7 @@ def reentry(path, o, kept_on_exit):
     def source(lan, broker):
         m.source("lan", lan)
         if not o and lan is None:
-            m.wq(m.lookup.lan, 2**64 - 2)
+            m.wq(m.lookup.lan, m.lan_absent)
         m.source("global", broker)
 
     def frame():

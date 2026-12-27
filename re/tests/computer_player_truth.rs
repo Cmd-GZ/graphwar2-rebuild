@@ -334,8 +334,8 @@ fn replay_and_live_clients_dispatch_bot_turns_to_their_own_manager() {
     for (owner, remove, starts) in [(None, false, 0), (Some(8), false, 0),
                                     (Some(7), true, 0), (Some(7), false, 1)] {
         let mut clients = [
-            GraphwarGameClient::new(None, None),
-            GraphwarGameClient::new(Some(([127, 0, 0, 1], 0).into()), None),
+            GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None),
+            GraphwarGameClient::new(([127, 0, 0, 1], 0).into(), None),
         ];
         let launches = Rc::new(RefCell::new(Vec::new()));
         let _probes: Vec<_> = clients.iter().enumerate().map(|(idx, client)| {

@@ -752,7 +752,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
     {
         use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
         use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let modules = client.modules.borrow();
         let turns = modules.get_module::<TurnManager>().unwrap();
         let gsm = modules.get_module::<GraphwarGameStateManager>().unwrap();

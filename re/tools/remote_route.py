@@ -1,7 +1,7 @@
 """Locate the optimized Linux player's remote join and recorder boundaries.
 
-In some builds the backend route is inlined twice, but both wrappers call the
-same network_client FnOnce shim. The shim is shared with local joins.
+Older builds use a generic backend method. When both copies are inlined,
+the wrappers still call the same network_client FnOnce shim as local joins.
 """
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -11,10 +11,9 @@ from unicorn.x86_const import UC_X86_REG_R14 as R14
 from linux_oracle import _require as check
 from player_machine import DI, IP
 
-REMOTE = (
-    "::GraphwarBackend>::start_client_to_remote_server::"
-    "<<gw2_rebuild::graphwar_backend::GraphwarBackend>::network_client>"
-)
+BACKEND = "<gw2_rebuild::graphwar_backend::GraphwarBackend>"
+REMOTE = f"{BACKEND}::start_client_to_remote_server"
+INJECTED = f"{REMOTE}::<{BACKEND}::network_client>"
 CALL_ONCE = (
     "<<gw2_rebuild::graphwar_backend::GraphwarBackend>::network_client as core::ops::function::"
     "FnOnce<(core::net::socket_addr::SocketAddr, alloc::rc::Rc<core::cell::RefCell<"
@@ -48,9 +47,32 @@ def decode(m, route):
 
 
 def standalone(m):
-    if any(n.endswith(REMOTE) for _, n in m.symbols):
-        return m.pick(REMOTE)
-    return None
+    hits = {(pc, n) for pc, n in m.symbols if n in (REMOTE, INJECTED)}
+    check(len(hits) <= 1, ("ambiguous remote route", hits))
+    return hits.pop()[0] if hits else None
+
+
+def inline_root_borrow(m, process):
+    """Find the sole mutable borrow before the room row hands off a join."""
+    _, calls = decode(m, process)
+    routes = {pc for pc, name in m.symbols if name.endswith(ROW)}
+    if (backend := standalone(m)) is not None:
+        routes.add(backend)
+    borrows = {
+        pc
+        for pc, name in m.symbols
+        if "godot_cell::cell::GdCellInner<" in name and name.endswith(">>::borrow_mut")
+    }
+    sites = []
+    for target in calls.values():
+        if target in routes:
+            break
+        if target in borrows:
+            sites.append(target)
+    else:
+        raise ValueError("missing join call")
+    check(len(sites) == 1, ("root mutable borrow", sites))
+    return sites[0]
 
 
 def inline(m, wrapper):

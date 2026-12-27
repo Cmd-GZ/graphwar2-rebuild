@@ -213,7 +213,7 @@ fn table_copies_and_fade_match_the_two_client_libraries() {
     use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::math_function::MathFunction;
     use gw2_rebuild::Token;
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let manager = client
         .modules
         .borrow()
@@ -316,7 +316,7 @@ fn active_ids_follow_live_bucket_order_for_both_native_windows() {
     for line in include_str!("../fixtures/function_collectors.jsonl").lines() {
         let run: Run = serde_json::from_str(line).unwrap();
         for case in run.cases {
-            let client = GraphwarGameClient::new(None, None);
+            let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             let manager = client
                 .modules
                 .borrow()

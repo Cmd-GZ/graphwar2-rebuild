@@ -14,8 +14,7 @@ import struct
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, x86_const as x
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import handler_inputs
-from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from manager_sync_oracle import words
+from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT, PlayerRoom
 from player_machine import Machine, DI, SI, DX, CX, R8, SP, IP
 
 # tag, subscription, handler, former diagnostic, Linux target, panic call, line
@@ -78,7 +77,7 @@ def run(player=None, baseline=False):
         # Do not depend on the compiler keeping a separate local constructor.
         watch(m.pick("::GraphwarEventHandler>::subscribe_to_event"), register)
         client, addr = m.alloc(72), m.alloc(64)
-        m.wr(addr, words(2))
+        m.wr(addr, REPLAY_ENDPOINT)
         m.invoke(m.pick(PLAYER_CLIENT_CTOR), client, addr, 0, 0, 0)
         h, q = client + 8, m.rq(client)
         m.invoke(m.pick("::GraphwarEventHandler>::process_events"), h)

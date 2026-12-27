@@ -294,6 +294,7 @@ class Probe(Machine):
         end = {
             p for p, n in self.symbols
             if n.endswith("::GraphwarRootNode>::process_join_button_pressed")
+            or n.endswith("::GraphwarBackend>::start_client_to_remote_server")
             or ("::GraphwarBackend>::start_client_to_remote_server::" in n and n.endswith("::network_client>"))
         }
         seen = []
@@ -354,7 +355,10 @@ class Probe(Machine):
                 self.hook(pc, self.make_text)
             if n.endswith("::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>"):
                 self.hook(pc, self.set_text)
-            if n.endswith("::GraphwarRootNode>::process_join_button_pressed") or (
+            if n.endswith((
+                "::GraphwarRootNode>::process_join_button_pressed",
+                "::GraphwarBackend>::start_client_to_remote_server",
+            )) or (
                 "::GraphwarBackend>::start_client_to_remote_server::" in n
                 and n.endswith("::network_client>")
             ):

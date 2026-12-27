@@ -1267,7 +1267,7 @@ impl FakeSetupHost {
     fn set_client(&mut self, present: bool) {
         self.has_game_client = present;
         self.backend.borrow_mut().client = present.then(|| {
-            let client = GraphwarGameClient::new(None, None);
+            let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             let initial = client.event_queue.borrow_mut().get_event().unwrap();
             assert_eq!(initial.wire_tag(), 30);
             client

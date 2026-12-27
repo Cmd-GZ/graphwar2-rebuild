@@ -23,7 +23,7 @@ fn disconnected_process_clears_in_place_without_resetting_the_drawer() {
     // The disconnect branch in v3_gap_b2_effect_drawer.tsv keeps the table allocation.
     let mut drawer = EffectRuntime::default();
     let mut pending = Vec::new();
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     drawer.process(&mut pending, Some(&client), || unreachable!());
     let clock = drawer.clock.clone().unwrap();
     let obstacles = drawer.obstacles.clone().unwrap();
@@ -45,7 +45,7 @@ fn disconnected_process_clears_in_place_without_resetting_the_drawer() {
 
 #[test]
 fn missing_cached_clock_skips_the_obstacle_borrow() {
-    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new(None, None);
+    let client = gw2_rebuild::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let obstacles = client.get_module::<GraphwarObstacleManager>();
     let mut drawer = EffectRuntime {
         obstacles: Some(obstacles.clone()),

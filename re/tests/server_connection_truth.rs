@@ -834,7 +834,7 @@ fn linux_socket_reads_writes_and_table_lifetimes() {
         let name = case["case"].as_str().unwrap();
         let mut client = (name == "joining").then(|| {
             let _client_ids = IdProbe::install(1);
-            let mut client = GraphwarGameClient::new(None, None);
+            let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             client.event_handler.process_events();
             client
         });

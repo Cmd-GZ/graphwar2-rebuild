@@ -164,8 +164,10 @@ impl GraphwarGameServer {
     }
 
     /// Forward a campaign level key (such as `"level_0"`) over the server control channel.
-    pub fn setup_level(&self, name: &str) -> bool {
-        self.to_server.as_ref().is_some_and(|tx| tx.send(name.into()).is_ok())
+    pub fn setup_level(&self, name: &str) {
+        if let Some(tx) = &self.to_server {
+            let _ = tx.send(name.into());
+        }
     }
 
     /// Return the bound server port, blocking once on `port_rx` if not yet cached.

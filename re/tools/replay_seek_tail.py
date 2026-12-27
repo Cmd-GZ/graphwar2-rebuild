@@ -10,15 +10,16 @@ from struct import pack, unpack
 import struct
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-from capstone.x86_const import X86_OP_MEM, X86_REG_RIP
+from capstone.x86_const import X86_OP_MEM, X86_REG_R12, X86_REG_RIP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
+from unicorn.x86_const import UC_X86_REG_R12 as R12, UC_X86_REG_RBP as BP
 from unicorn.x86_const import UC_X86_REG_RBX as BX, UC_X86_REG_RSP as SP
 import replay_injection_scope as injection
 from event_codec_oracle import replay
 from game_client_oracle import ClientRuntime, PROFILE, START, HIGH
 from linux_oracle import REF_DIR, SHA256, emu
 from player_client_machine import PlayerRoom
-from player_machine import Machine, DI, SI, DX, IP, client_process_entry
+from player_machine import Machine, DI, SI, DX, IP, client_process_entry, rustc_196
 from replay_player_oracle import tables
 from replay_reader_oracle import SNAPSHOT
 from screenshot_lifetime import player_shift
@@ -62,17 +63,47 @@ def inline_frame(m, watch, slot):
 
     [k] = [k for k, i in enumerate(code) if target(i) == watch["P"]]
     assert target(code[k + 2]) == watch["C"]
-    [begin] = [
-        i.address for i in code[k - 16 : k]
-        if i.mnemonic == "mov" and i.op_str == f"r13, qword ptr [rbx + {slot:#x}]"
+    ops = [(i.mnemonic, i.op_str) for i in code]
+    [(j, reg)] = [
+        (j, reg)
+        for j in range(k - 16, k)
+        for reg in ("rbx", "r12", "rbp")
+        if ops[j] == ("mov", f"r13, qword ptr [{reg} + {slot:#x}]")
     ]
-    stop = next(i for i in code[k + 3 :] if i.mnemonic == "inc" and i.op_str == "qword ptr [r13 + 0x10]")
-    return begin, stop.address + stop.size
+    # The root is either kept in rbx or spilled from r12 and reloaded at this arm.
+    if reg == "rbx":
+        assert ("mov", "rbx, rdi") in ops[:10]
+    else:
+        assert ("mov", "r12, rdi") in ops[:10]
+        reload_at = j - 1
+        if reg == "rbp":
+            assert ops[j - 2] == ("cmp", "dword ptr [rbp + 0xa0], 3") and code[j - 1].mnemonic == "jne"
+            reload_at = j - 3
+        spill = "qword ptr [rsp + 0x28]" if reg == "rbp" else "qword ptr [rsp + 0x30]"
+        assert ops[reload_at] == ("mov", f"{reg}, {spill}")
+        [save] = [i for i in range(reload_at) if ops[i] == ("mov", f"{spill}, r12")]
+        entry = ops.index(("mov", "r12, rdi"))
+        assert entry < save and not any(X86_REG_R12 in i.regs_access()[1] for i in code[entry + 1 : save])
+    assert ops[j + 1] == ("cmp", "qword ptr [r13 + 0x10], 0") and code[j + 2].mnemonic == "jne"
+    assert ("mov", "qword ptr [r13 + 0x10], 0xffffffffffffffff") in ops[j + 3 : k]
+
+    # A different root arm may release its own r13 borrow before the backend does.
+    broker = m.pick("::GraphwarServerBrokerHandler>::process")
+    [tail] = [n for n in range(k + 3, len(code)) if target(code[n]) == broker]
+    stop = code[tail + 1]
+    assert ops[tail - 3 : tail] == [
+        ("cmp", "qword ptr [r13 + 0x240], 0"),
+        ("je", f"{stop.address:#x}"),
+        ("lea", "rdi, [r13 + 0x240]"),
+    ]
+    assert ops[tail + 1] == ("inc", "qword ptr [r13 + 0x10]")
+    return code[j].address, stop.address + stop.size, {"rbx": BX, "r12": R12, "rbp": BP}[reg]
 
 
 class Run:
     def __init__(self, rebuilt):
         self.rebuilt = rebuilt
+        self.ns_none = 1_000_000_000 if not rebuilt or rustc_196(rebuilt) else 0xFFFFFFFF
         self.m = m = Player(rebuilt) if rebuilt else ClientRuntime(12345, None, True)
         self.commands = []
         self.injected = []
@@ -110,7 +141,7 @@ class Run:
             if frames:
                 [self.frame] = frames
             else:
-                self.frame, self.frame_end = inline_frame(m, watch, slot)
+                self.frame, self.frame_end, self.frame_root = inline_frame(m, watch, slot)
         else:
             # Let the original RandomState accessors share one ELF TLS block.
             for pc in (0x3E6260, 0x47B5B0, 0x45E360):
@@ -151,6 +182,8 @@ class Run:
     def record(self, u, pc, *args):
         label = args[-1]
         m, b = self.m, self.backend
+        if self.frame_end is not None and label in ("P", "C"):
+            assert m.rq(b - 8) == injection.MASK
         if label == "E":
             assert u.reg_read(SI) == self.client
             self.injected.append((m.rq(b + 8), m.rq(u.reg_read(DI)) - HIGH, m.u32(b + 88)))
@@ -201,7 +234,7 @@ class Run:
             if self.frame_end is None:
                 self.call(self.frame, *self.frame_args)
             else:
-                m.uc.reg_write(BX, self.root)
+                m.uc.reg_write(self.frame_root, self.root)
                 m.uc.reg_write(SP, m.STACK_BASE + m.STACK_SIZE - 0x2010)
                 m.uc.emu_start(self.frame, self.frame_end, timeout=30_000_000)
                 assert m.uc.reg_read(IP) == self.frame_end and m.rq(self.backend - 8) == 0
@@ -219,7 +252,7 @@ class Run:
 
         def time_at(addr):
             sec, ns = unpack("<QI", m.rd(addr, 12))
-            if ns == (0xFFFFFFFF if self.rebuilt else 1_000_000_000):
+            if ns == self.ns_none:
                 return None
             assert ns < 1_000_000_000, (hex(addr), ns)
             return 10**9 * sec + ns

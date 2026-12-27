@@ -28,7 +28,7 @@ fn rows() -> impl Iterator<Item = Ending> {
 
 fn compare(row: &Ending, replay: &Replay) {
     let file = &row.file;
-    let mut client = GraphwarGameClient::new(None, None);
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     client.process_events();
     let stop = replay
         .msgs

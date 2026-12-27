@@ -14,6 +14,7 @@ from game_client_oracle import HIGH, START
 from linux_oracle import _require
 from manager_sync_oracle import words
 from player_machine import Machine
+from room_lookup_oracle import socket
 
 # Slots in client registration order. These are the ones used during settlement.
 MANAGERS = {
@@ -31,8 +32,10 @@ MANAGERS = {
 }
 
 
+# The replay endpoint is also Some(addr) on older Option<SocketAddr> builds.
+REPLAY_ENDPOINT = socket("::1", 0)
+
 # Optimized clients inline either the TCP wrapper or its generic body.
-# Both use (result, optional address, config); the generic adds a null override.
 # Machine.pick requires a single distinct address across the two spellings.
 PLAYER_CLIENT_CTOR = (
     "::GraphwarGameClient>::new",
@@ -48,7 +51,7 @@ class PlayerRoom(Machine):
         self.history = []
         self.client = self.alloc(72)
         addr = self.alloc(32)
-        self.wr(addr, words(2))  # None for the optional SocketAddr.
+        self.wr(addr, REPLAY_ENDPOINT)
         self.ident = self.pick("::GraphwarIdMaker>::get_unique_id::CURRENT_ID")
         self.invoke(
             self.pick(PLAYER_CLIENT_CTOR),

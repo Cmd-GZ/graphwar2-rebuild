@@ -90,7 +90,7 @@
 
     impl Recorder {
         fn new(state_byte: u8) -> Self {
-            let client = GraphwarGameClient::new(None, None);
+            let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             let clock = client.get_module::<GraphwarTickHandler>();
             client.get_module::<GraphwarGameStateManager>().borrow_mut().state =
                 GraphwarGameState::from_u8(state_byte).unwrap();
@@ -605,7 +605,7 @@
     #[test]
     fn frozen_seeks_read_the_clock_before_requesting_an_exclusive_borrow() {
         let mut player = GraphwarReplayPlayer::default();
-        let mut client = GraphwarGameClient::new(None, None);
+        let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let clock = client.get_module::<GraphwarTickHandler>();
         player.pause(&client);
         let reader = clock.borrow();
@@ -620,7 +620,7 @@
     #[test]
     fn an_empty_range_does_not_borrow_the_state() {
         let mut player = GraphwarReplayPlayer::default();
-        let mut client = GraphwarGameClient::new(None, None);
+        let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let state = client.get_module::<GraphwarGameStateManager>();
         let _writer = state.borrow_mut();
         let clock = client.get_module::<GraphwarTickHandler>();
@@ -634,7 +634,7 @@
     fn callbacks_see_the_expected_owners_but_no_outstanding_borrows() {
         use crate::graphwar_event::{GraphwarEvent, GameStateInfoEvent};
         for (jump, depth) in [("inject", 2), ("first", 3), ("previous", 3), ("next", 2)] {
-            let mut client = GraphwarGameClient::new(None, None);
+            let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             client.process_events();
             let clock = Rc::downgrade(&client.get_module::<GraphwarTickHandler>());
             let state = Rc::downgrade(&client.get_module::<GraphwarGameStateManager>());

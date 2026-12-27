@@ -18,7 +18,7 @@
         for (_, target, _) in CONN_FACADE_TARGETS {
             assert!(*target == 0x45_a340 || *target == 0x45_92d0);
         }
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let handler = client
             .modules
             .borrow()
@@ -46,14 +46,14 @@
     #[test]
     #[should_panic(expected = "None")]
     fn missing_module_panics_like_the_original_unwrap() {
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         *client.modules.borrow_mut() = GraphwarModuleContainer::new();
         client.connect();
     }
 
     #[test]
     fn handler_borrow_conflicts_come_from_refcell_in_both_directions() {
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let handler = client
             .modules
             .borrow()

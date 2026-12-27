@@ -54,7 +54,7 @@ fn cases() -> Vec<(OracleCase, Value)> {
 }
 
 fn prepare(case: &OracleCase, formula: Option<&str>) -> GraphwarGameClient {
-    let mut client = GraphwarGameClient::new(None, None);
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     client.event_handler.process_events();
     let setup = &case.setup;
     let get = |key: &str, d: u64| setup[key].as_u64().unwrap_or(d) as u8;
@@ -597,7 +597,7 @@ fn clip(
     end_x: f64,
     samples: Option<Vec<(f64, f64)>>,
 ) -> Vec<(f64, f64)> {
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let functions = client.get_module::<GraphwarFunctionManager>();
     functions.borrow_mut().set_function(owner, "0", Some("0"));
     client

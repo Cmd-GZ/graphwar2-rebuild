@@ -22,7 +22,7 @@
         use std::net::TcpStream;
 
         let mut b = GraphwarBackend::default();
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let modules = Rc::downgrade(&client.modules);
         let conn = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
         *conn.borrow().state.lock().unwrap() = ConnectionState::Connected;
@@ -78,7 +78,7 @@
         assert_eq!(b.subscriptions.borrow().len(), 1);
         assert_eq!(Rc::strong_count(&b.subscriptions), 1);
         b.client = Some(GraphwarGameClient::new(
-            None,
+            (std::net::Ipv6Addr::LOCALHOST, 0).into(),
             Some(b.player_config.clone()),
         ));
         let ticks = |b: &GraphwarBackend| {

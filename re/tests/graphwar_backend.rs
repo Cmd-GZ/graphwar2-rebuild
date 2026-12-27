@@ -94,7 +94,7 @@ fn backend_frame_matches_all_native_slot_combinations() {
         let row: FrameCase = serde_json::from_str(line).unwrap();
         let mut backend = be::GraphwarBackend::default();
         if row.client {
-            let client = GraphwarGameClient::new(None, None);
+            let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             {
                 let state = client.get_module::<GraphwarGameStateManager>();
                 let mut state = state.borrow_mut();
@@ -181,7 +181,8 @@ fn local_server_address_is_ipv6_loopback() {
 /// 真值：`GraphwarRootNode::process_button_pressed`（arm64 `0x3a6d48`）在
 /// `0x3a9400` 调 `SocketAddr::from_str`（该符号只有一份，`0x83f174`）→
 /// `0x3a9470` 调 `start_client_to_remote_server`；后者把**已经解析好的**
-/// `&SocketAddr` 直接交给 `GraphwarGameClient::new`（`0x407bd8`）。
+/// `SocketAddr` 在 `0x407bd8` 交给 `GraphwarGameClient::new`，沿用调用方的地址。
+/// 传同一指针无法单独证明原源码按引用传参。
 /// LAN 大厅点行也是这条路（`IVBoxContainer::process`，`0x450c20` → `0x450d68`）。
 ///
 /// ⇒ `[::1]:35245` 能解析（IPv6 要带方括号），`example.com:1234` **不能**
@@ -190,6 +191,7 @@ fn local_server_address_is_ipv6_loopback() {
 fn remote_address_is_parsed_not_resolved() {
     assert!(be::ClientTarget::Remote.opens_socket());
     assert!(!be::ClientTarget::Replay.opens_socket());
+    assert!(be::ClientTarget::Replay.address_source().starts_with("[::1]:0"));
     assert!(be::ClientTarget::Remote.address_source().contains("SocketAddr::from_str"));
     assert!(be::ClientTarget::Local { server_port: 1 }.address_source().contains("get_server_port"));
     assert_eq!(be::GLOBAL_SERVER_URL, "https://graphwar.com/graphwar_II_ip.txt");

@@ -138,9 +138,9 @@ pub struct GraphwarGameClient {
 }
 
 impl GraphwarGameClient {
-    /// Construct a game client wired with all 22 client modules; pass `addr: None` for offline replay sessions.
+    /// Create the client and its modules for a live or replay endpoint.
     pub fn new(
-        addr: Option<std::net::SocketAddr>,
+        addr: std::net::SocketAddr,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
     ) -> Self {
         Self::with_transport::<std::net::TcpStream>(
@@ -152,7 +152,7 @@ impl GraphwarGameClient {
 
     /// Construct a game client over a generic [`Transport`].
     pub fn with_transport<S: Transport + Send + 'static>(
-        addr: Option<std::net::SocketAddr>,
+        addr: std::net::SocketAddr,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
         #[cfg(any(test, not(feature = "player-build")))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) -> Self {
@@ -162,9 +162,8 @@ impl GraphwarGameClient {
         modules
             .borrow_mut()
             .add_module(GraphwarTickHandler::new(&mut handler, queue.clone()));
-        let endpoint = addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into());
         modules.borrow_mut().add_module(GraphwarClientConnectionHandler::<S>::new(
-            &mut handler, queue.clone(), Rc::downgrade(&modules), endpoint,
+            &mut handler, queue.clone(), Rc::downgrade(&modules), addr,
         ));
         modules.borrow_mut().add_module(GraphwarLocalPlayerManager::new(
             &mut handler, queue.clone(), Rc::downgrade(&modules), config,
@@ -229,12 +228,19 @@ impl GraphwarGameClient {
 
     /// Pump frames until a player belongs to this connection, even if the
     /// game state changes before the player's entry arrives.
-    pub fn wait_for_players<S: Transport + Send + 'static>(
+    pub fn wait_for_players<
+        #[cfg(any(test, not(feature = "player-build")))]
+        S: Transport + Send + 'static,
+    >(
         &mut self,
+        #[cfg(any(test, not(feature = "player-build")))]
         mut process: impl FnMut(&mut Self),
+        #[cfg(any(test, not(feature = "player-build")))]
         mut sleep: impl FnMut(std::time::Duration),
     ) {
         use crate::graphwar_player_manager::GraphwarPlayerManager;
+        #[cfg(all(not(test), feature = "player-build"))]
+        use std::{net::TcpStream as S, thread::sleep};
 
         loop {
             let connection = self.get_module::<GraphwarClientConnectionHandler<S>>();
@@ -251,6 +257,9 @@ impl GraphwarGameClient {
                     }
                 }
             }
+            #[cfg(all(not(test), feature = "player-build"))]
+            self.process();
+            #[cfg(any(test, not(feature = "player-build")))]
             process(self);
             sleep(std::time::Duration::from_millis(1));
         }

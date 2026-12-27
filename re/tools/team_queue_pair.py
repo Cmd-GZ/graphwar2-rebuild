@@ -5,7 +5,12 @@ import hashlib
 import json
 import struct
 from pathlib import Path
-from player_machine import Machine, DI, SI, R8, IP
+from typing import NamedTuple
+
+from campaign_dispatch import calls, function_insns
+from linux_oracle import _require as check
+from player_machine import Machine, DI, SI, R8, IP, SP
+from unicorn.x86_const import UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R15
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_HOOK_MEM_READ
 
 REF = Path(".reference/game/libgraphwarrust.so")
@@ -14,6 +19,82 @@ HIGH, MAX, U64 = 1 << 63, (1 << 32) - 1, (1 << 64) - 1
 
 def words(*v):
     return struct.pack("<" + "Q" * len(v), *v)
+
+
+class InlinePush(NamedTuple):
+    selector: int
+    deque: int
+    staged: int
+    reg: int
+    slot: int
+
+
+def inline_dispatch(m, body, push, method):
+    """Resolve a single call or identify the borrow, payload and both queue arms."""
+    sites = [pc for pc, _, target in calls(m, body) if target == push]
+    if sites:
+        check(len(sites) == 1, "multiple Team pushes")
+        return None
+    # In optimized 1.96 builds the three callers may each inline add_event.
+    reg, slot, deque, staged, payload = {
+        "remove_from_team": (
+            "r15",
+            16,
+            "rcx",
+            "r14",
+            [
+                ("mov", "dword ptr [rsp + 0x18], r14d"),
+                ("lea", "rax, [r12 + 0x1a]"),
+                ("mov", "qword ptr [rsp + 0x10], rax"),
+            ],
+        ),
+        "add_to_team": (
+            "r12",
+            0,
+            "rcx",
+            "r14",
+            [
+                ("mov", "dword ptr [rsp + 8], r15d"),
+                ("mov", "r15, rax"),
+                ("mov", "byte ptr [rsp + 0xc], r14b"),
+                ("add", "rax, 0x19"),
+                ("mov", "qword ptr [rsp], rax"),
+            ],
+        ),
+        "send_all_info_events": (
+            "r13",
+            24,
+            "rax",
+            "r15",
+            [
+                ("mov", "eax, dword ptr [rcx - 8]"),
+                ("movzx", "ecx, byte ptr [rcx - 4]"),
+                ("mov", "dword ptr [rsp + 0x20], eax"),
+                ("mov", "byte ptr [rsp + 0x24], cl"),
+                ("mov", "qword ptr [rsp + 0x18], r15"),
+            ],
+        ),
+    }[method]
+    code = list(function_insns(m, body))
+    ops = [(x.mnemonic, x.op_str) for x in code]
+    block = [
+        ("mov", f"qword ptr [{reg} + 0x10], 0xffffffffffffffff"),
+        *payload,
+        ("cmp", f"byte ptr [{reg} + 0x50], 0"),
+    ]
+    hits = [i for i in range(len(ops)) if ops[i : i + len(block)] == block]
+    check(len(hits) == 1, ("inline Team dispatch", method))
+    i = hits[0] + len(block)
+    check(i + 1 < len(code) and code[i].mnemonic == "je", "inline buffering branch")
+    check(ops[i + 1] == ("mov", f"{staged}, qword ptr [{reg} + 0x48]"), "staged length")
+    target = code[i].operands[0].imm
+    check(
+        [op for ins, op in zip(code, ops) if ins.address == target]
+        == [("mov", f"{deque}, qword ptr [{reg} + 0x18]")],
+        "deque capacity",
+    )
+    base = {"r12": UC_X86_REG_R12, "r13": UC_X86_REG_R13, "r15": UC_X86_REG_R15}[reg]
+    return InlinePush(code[i - 1].address, target, code[i + 1].address, base, slot)
 
 
 class Test(Machine):
@@ -38,9 +119,17 @@ class Test(Machine):
             ),
             (0x3C1FC0, 0x3C17D0, 0x3C1980, 0x3C2120, 0x3C1B40, 0x3C1CF0, 0x3C1F40),
         ):
-            self.entry[name] = pc if reference else self.pick("::GraphwarTeamManager>::" + name)
-        self.push = 0x3D3530 if reference else self.pick("::GraphwarEventQueue>::add_event")
-        self.pump = 0x3D3630 if reference else self.pick("::GraphwarEventHandler>::process_events")
+            self.entry[name] = (
+                pc if reference else self.pick("::GraphwarTeamManager>::" + name)
+            )
+        self.push = (
+            0x3D3530 if reference else self.pick("::GraphwarEventQueue>::add_event")
+        )
+        self.pump = (
+            0x3D3630
+            if reference
+            else self.pick("::GraphwarEventHandler>::process_events")
+        )
         self.queue = self.alloc(88)
         self.handler = self.alloc(56)
         self.container = self.alloc(72)
@@ -50,9 +139,13 @@ class Test(Machine):
         self.wr(self.queue, words(2, 1, 0, 0, 8, 0, 0, 0, 8, 0, 0))
         self.wr(self.handler, words(self.queue) + empty)
         self.wr(self.container, words(1, 2, 0) + empty)
-        self.rc = self.invoke(self.entry["new"], self.handler, self.queue, self.container)
+        self.rc = self.invoke(
+            self.entry["new"], self.handler, self.queue, self.container
+        )
         self.obj = self.rc + 24
-        assert self.rd(self.rc, 48) == words(1, 4, 0, self.rc, self.queue, self.container)
+        assert self.rd(self.rc, 48) == words(
+            1, 4, 0, self.rc, self.queue, self.container
+        )
         self.table = self.rq(self.obj + 24) + 24
         print("team seeds", self.rd(self.table + 32, 16).hex())
         self.cb = {}
@@ -88,8 +181,21 @@ class Test(Machine):
         for p in self.names:
             self.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=p, end=p)
         self.uc.hook_add(UC_HOOK_CODE, self.publish, begin=self.push, end=self.push)
-        busy = self.rq(0x9BA6D0) if self.ref else self.one("core::cell::panic_already_borrowed")
-        poison = self.rq(0x9BA678) if self.ref else self.one("core::result::unwrap_failed")
+        if not self.ref:
+            for method in ("add_to_team", "remove_from_team", "send_all_info_events"):
+                site = inline_dispatch(self, self.entry[method], self.push, method)
+                if site:
+                    pc = site.selector
+                    print("inline", method, hex(pc))
+                    self.uc.hook_add(UC_HOOK_CODE, self.publish, site, begin=pc, end=pc)
+        busy = (
+            self.rq(0x9BA6D0)
+            if self.ref
+            else self.one("core::cell::panic_already_borrowed")
+        )
+        poison = (
+            self.rq(0x9BA678) if self.ref else self.one("core::result::unwrap_failed")
+        )
         for pc, reg in ((busy, DI), (poison, R8)):
             self.uc.hook_add(UC_HOOK_CODE, self.trap, reg, begin=pc, end=pc)
 
@@ -100,18 +206,26 @@ class Test(Machine):
             self.reads.append("Q+" if val else "Q-")
 
     def scan(self):
-        rows = [(self.u32(p), self.rd(p + 4, 1)[0]) for p in self.buckets(self.table, 8)]
+        rows = [
+            (self.u32(p), self.rd(p + 4, 1)[0]) for p in self.buckets(self.table, 8)
+        ]
         assert len(rows) == self.rq(self.table + 24) == len(dict(rows))
         assert all(t in (0, 1) for _, t in rows)
         return rows
 
-    def publish(self, u, pc, _, __):
-        event = u.reg_read(SI)
+    def publish(self, u, pc, _, site):
+        if site:
+            assert u.reg_read(site.reg) == self.queue
+            event = u.reg_read(SP) + site.slot
+        else:
+            assert pc == self.push and u.reg_read(DI) == self.queue + 24
+            event = u.reg_read(SI)
         tag = self.rq(event) - HIGH
         if tag in (5, 14):
+            assert site is None
             return
         assert tag in (24, 25)
-        assert u.reg_read(DI) == self.queue + 24 and self.rq(self.queue + 16) == U64
+        assert self.rq(self.queue + 16) == U64
         assert self.u32(self.table - 8) == 1, "must publish while holding mutex"
         key = self.u32(event + 8)
         rows = dict(self.scan())
@@ -284,7 +398,11 @@ class Test(Machine):
                 self.invoke(self.entry["get_team"], self.obj, key)
             else:
                 raise ValueError(which)
-            assert len(self.panic) == int(fatal) and not self.events, (which, busy, self.panic)
+            assert len(self.panic) == int(fatal) and not self.events, (
+                which,
+                busy,
+                self.panic,
+            )
             assert self.u32(self.table - 8) == int(fatal and busy != "owner")
             cases.append(
                 dict(
@@ -304,7 +422,14 @@ class Test(Machine):
         boundary("add")
         boundary("cb")
         boundary("cb", 14)
-        assert [x["state"] for x in cases] == [[], [], [(23, 1)], [(23, 1)], [(23, 1)], []]
+        assert [x["state"] for x in cases] == [
+            [],
+            [],
+            [(23, 1)],
+            [(23, 1)],
+            [(23, 1)],
+            [],
+        ]
         for tag in (5, 14):
             boundary("cb", tag, "owner")
         for op, tag in (("cb", 5), ("cb", 14), ("pick", 0), ("get", 0), ("add", 0)):
@@ -343,7 +468,9 @@ def main():
     compare = parser.add_mutually_exclusive_group(required=True)
     compare.add_argument("--player", type=Path)
     compare.add_argument(
-        "--previous", type=Path, help="Expect the former shared queue borrow and early field reads"
+        "--previous",
+        type=Path,
+        help="Expect the former shared queue borrow and early field reads",
     )
     args = parser.parse_args()
     if not __debug__:
@@ -365,18 +492,27 @@ def main():
             else ("team", "key", "Q+", "E", "Q-")
         )
         assert set(t.resend) == {expected}, set(t.resend)
-        print("read sites", sorted(t.read_sites), "resend per row", sorted(set(t.resend)))
+        print(
+            "read sites", sorted(t.read_sites), "resend per row", sorted(set(t.resend))
+        )
         print("queue conflict add/add-same/resend/remove", cases)
-        assert all(x["panic"][0][0].endswith("graphwar_team_manager.rs") for x in failures[2:6])
+        assert all(
+            x["panic"][0][0].endswith("graphwar_team_manager.rs") for x in failures[2:6]
+        )
         assert all(x["panic"][0][0].endswith("weak_caller.rs") for x in failures[6:8])
-        print("poison resend/remove/pick/get/add", [x["panic"][0][1:] for x in failures[8:]])
+        print(
+            "poison resend/remove/pick/get/add",
+            [x["panic"][0][1:] for x in failures[8:]],
+        )
         for row in failures:
             row["panic"] = [p[0] for p in row["panic"]]
         records.append((out, failures, t.expired()))
     assert records[0] == records[1]
     print(
         "exact common fields SHA256",
-        hashlib.sha256(json.dumps(records[0], separators=(",", ":")).encode()).hexdigest(),
+        hashlib.sha256(
+            json.dumps(records[0], separators=(",", ":")).encode()
+        ).hexdigest(),
     )
     print(
         "operations",

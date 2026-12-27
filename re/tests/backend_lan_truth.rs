@@ -78,7 +78,7 @@ fn backend_publishes_post_process_modules_before_lan_send() {
         let frame: Frame = serde_json::from_str(line).unwrap();
         backend.client = frame
             .client
-            .then(|| GraphwarGameClient::new(None, None));
+            .then(|| GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None));
         backend.server = frame.server.then(|| {
             let mut server = GraphwarGameServer::new(None, false);
             let (tx, rx) = std::sync::mpsc::channel();

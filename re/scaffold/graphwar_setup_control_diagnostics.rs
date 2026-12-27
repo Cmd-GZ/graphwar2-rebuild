@@ -248,7 +248,7 @@ impl GraphwarSetupControl {
         };
         let addr = SocketAddr::new(IpAddr::V6(Ipv6Addr::LOCALHOST), server_port);
         let mut client = GraphwarGameClient::with_transport::<TcpStream>(
-            Some(addr),
+            addr,
             Some(player_config.clone()),
             Some(Box::new(GraphwarCampaignControl::get_current_level)),
         );

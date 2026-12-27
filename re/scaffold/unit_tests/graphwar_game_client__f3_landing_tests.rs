@@ -116,7 +116,7 @@
     }
 
     fn after_initial_state() -> GraphwarGameClient {
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let initial = client.event_queue.borrow_mut().get_event().unwrap();
         assert_eq!(initial.wire_tag(), 30);
         assert!(client.event_queue.borrow().is_empty());
@@ -202,7 +202,7 @@
     fn wait_for_players_releases_borrows_and_sleeps_after_the_last_frame() {
         use std::net::TcpStream;
         use crate::graphwar_player_manager::GraphwarPlayerManager;
-        let mut core = GraphwarGameClient::new(None, None);
+        let mut core = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let handler = core.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
         let players = core.get_module::<GraphwarPlayerManager>();
         let entry_count = Rc::strong_count(&handler);
@@ -224,8 +224,8 @@
     fn wait_for_players_gets_the_current_connection_every_round() {
         use std::net::TcpStream;
         use crate::graphwar_player_manager::GraphwarPlayerManager;
-        let mut first = GraphwarGameClient::new(None, None);
-        let second = GraphwarGameClient::new(None, None);
+        let mut first = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+        let second = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let old = first.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
         let new = second.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
         new.borrow_mut().connection_id = Some(7);

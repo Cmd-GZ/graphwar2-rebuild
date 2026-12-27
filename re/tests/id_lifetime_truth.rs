@@ -130,7 +130,7 @@ fn boot_and_room_subscription_accounting() {
     // Room 1: 88 server + 69 client + 32 recorder + 19 resubscribe = 208 event_sub -> next 228.
     let srv1 = assemble_test_server();
     assert_eq!(ids.cursor(), 20 + 88);
-    let mut cli1 = GraphwarGameClient::new(None, None);
+    let mut cli1 = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     assert_eq!(ids.cursor(), 20 + 88 + 69);
     cli1.start_game_recorder();
     assert_eq!(ids.cursor(), 20 + 88 + 69 + 32);
@@ -176,7 +176,7 @@ fn same_room_rematch_preserves_entities_and_subscriptions() {
     register_startup_backend_subs(&mut backend);
 
     let mut srv = assemble_test_server();
-    let mut cli = GraphwarGameClient::new(None, None);
+    let mut cli = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     cli.start_game_recorder();
     backend.client = Some(cli);
     attach_startup_events(&mut backend);
@@ -275,7 +275,7 @@ impl Dispatch {
 
 fn open_room(backend: &mut GraphwarBackend) -> (GameServerData, Vec<u32>) {
     let mut srv = assemble_test_server();
-    let mut cli = GraphwarGameClient::new(None, None);
+    let mut cli = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     cli.start_game_recorder();
     backend.client = Some(cli);
     attach_startup_events(backend);
@@ -412,7 +412,7 @@ fn queued_deaths_are_still_alive_at_exit() {
 fn client_side_entity_removed_also_allocates_death_effects() {
     let ids = IdProbe::install(1);
     for order in ORDERS {
-        let mut cli = GraphwarGameClient::new(None, None);
+        let mut cli = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         // Client GSM has is_server == false.
         let gsm = cli.get_module::<GraphwarGameStateManager>();
         assert!(!gsm.borrow().is_server);
@@ -459,7 +459,7 @@ fn u32_wraparound_conservation_across_consecutive_rooms() {
     let mut backend = GraphwarBackend::default();
     register_startup_backend_subs(&mut backend); // +19
     let srv1 = assemble_test_server(); // +88 (wraps across u32::MAX -> 0!)
-    let mut cli1 = GraphwarGameClient::new(None, None); // +69
+    let mut cli1 = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None); // +69
     cli1.start_game_recorder(); // +32
     backend.client = Some(cli1);
     attach_startup_events(&mut backend); // +19
@@ -471,7 +471,7 @@ fn u32_wraparound_conservation_across_consecutive_rooms() {
 
     // Room 2 wraps cleanly with exact conservation.
     let srv2 = assemble_test_server(); // +88
-    let mut cli2 = GraphwarGameClient::new(None, None); // +69
+    let mut cli2 = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None); // +69
     cli2.start_game_recorder(); // +32
     backend.client = Some(cli2);
     attach_startup_events(&mut backend); // +19

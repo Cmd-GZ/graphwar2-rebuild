@@ -12,7 +12,7 @@ use crate::_scaffold::{
     broker_runtime::{BrokerDiagnostics, BrokerTickSummary},
     lan_runtime::{LanDiagnostics, LanTickSummary},
 };
-use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_game_server::GraphwarGameServer;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
@@ -214,6 +214,7 @@ impl GraphwarBackend {
     pub fn setup_level(
         &mut self,
         level: &str,
+        #[cfg(any(test, not(feature = "player-build")))]
         process: impl FnMut(&mut GraphwarGameClient),
     ) {
         let Some(server) = self.server.as_ref() else {
@@ -222,6 +223,9 @@ impl GraphwarBackend {
         let Some(client) = self.client.as_mut() else {
             return;
         };
+        #[cfg(all(not(test), feature = "player-build"))]
+        client.wait_for_players();
+        #[cfg(any(test, not(feature = "player-build")))]
         client.wait_for_players::<std::net::TcpStream>(process, std::thread::sleep);
         server.setup_level(level);
     }
@@ -261,14 +265,19 @@ impl GraphwarBackend {
         events: Vec<crate::graphwar_game_recorder::EventInfo>,
         #[cfg(not(feature = "player-build"))] observe: impl FnOnce(&GraphwarGameClient),
     ) {
-        let client = GraphwarGameClient::new(None, Some(self.player_config.clone()));
+        let client = GraphwarGameClient::new(
+            (std::net::Ipv6Addr::LOCALHOST, 0).into(), Some(self.player_config.clone()),
+        );
         let replay = crate::graphwar_replay_player::GraphwarReplayPlayer::new(events);
         self.client = Some(client);
         self.replay = Some(replay);
         self.resubscribe_to_events();
         #[cfg(not(feature = "player-build"))]
         observe(self.client.as_ref().unwrap());
-        self.go_to_next_replay_checkpoint();
+        self.replay
+            .as_mut()
+            .unwrap()
+            .go_to_next_checkpoint(self.client.as_mut().unwrap());
     }
 
     /// Returns the first clip checkpoint strictly greater than `current`, or `None` if no replay player is active.
@@ -527,63 +536,62 @@ impl GraphwarBackend {
         );
     }
 
-    #[cfg(feature = "gdext-bindings")]
-    pub(crate) fn network_client(
-        addr: std::net::SocketAddr,
-        config: Rc<RefCell<GraphwarPlayerConfig>>,
-    ) -> GraphwarGameClient {
-        let mut client = GraphwarGameClient::new(Some(addr), Some(config));
-        client.start_game_recorder();
-        client.connect();
-        client
-    }
-
     /// Connects a new client to the local embedded server, installs its game recorder, re-subscribes events, and queues `GameNameRequest`.
     pub(crate) fn start_client_to_local_server(
         &mut self,
-        connect: impl FnOnce(
-            std::net::SocketAddr,
-            Rc<RefCell<GraphwarPlayerConfig>>,
-        ) -> GraphwarGameClient,
-    ) -> bool {
-        let Some(server) = self.server.as_mut() else {
-            return false;
-        };
-        let Some(port) = server.get_server_port() else {
-            println!(
-                "[{}] src/graphwar_backend.rs:142 - Server failed to start, cannot connect client.",
-                chrono::Utc::now()
-            );
-            return false;
-        };
-
-        self.client = Some(connect(
-            (std::net::Ipv6Addr::LOCALHOST, port).into(),
-            self.player_config.clone(),
-        ));
-        self.resubscribe_to_events();
-        self.room_name = DEFAULT_ROOM_NAME.to_owned();
-        self.client
-            .as_ref()
-            .unwrap()
-            .event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent {
-                game_name: self.room_name.clone(),
-            }));
-        true
-    }
-
-    /// Connects a new client to `addr`, installs its game recorder, replaces any previous client, and re-subscribes events.
-    pub(crate) fn start_client_to_remote_server(
-        &mut self,
-        addr: &std::net::SocketAddr,
+        #[cfg(any(test, not(feature = "player-build")))]
         connect: impl FnOnce(
             std::net::SocketAddr,
             Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> GraphwarGameClient,
     ) {
-        self.client = Some(connect(*addr, self.player_config.clone()));
+        let Some(server) = self.server.as_mut() else {
+            return;
+        };
+        let Some(port) = server.get_server_port() else {
+            println!(
+                "[{}] src/graphwar_backend.rs:142 - {}",
+                chrono::Utc::now(),
+                "Server failed to start, cannot connect client.".to_owned()
+            );
+            return;
+        };
+
+        let addr = (std::net::Ipv6Addr::LOCALHOST, port).into();
+        #[cfg(all(not(test), feature = "player-build"))]
+        let client = {
+            let mut client = GraphwarGameClient::new(addr, Some(self.player_config.clone()));
+            client.start_game_recorder();
+            client.connect();
+            client
+        };
+        #[cfg(any(test, not(feature = "player-build")))]
+        let client = connect(addr, self.player_config.clone());
+        self.client = Some(client);
+        self.resubscribe_to_events();
+        self.set_game_name(DEFAULT_ROOM_NAME.to_owned());
+    }
+
+    /// Connects a new client to `addr`, installs its game recorder, replaces any previous client, and re-subscribes events.
+    pub(crate) fn start_client_to_remote_server(
+        &mut self,
+        addr: std::net::SocketAddr,
+        #[cfg(any(test, not(feature = "player-build")))]
+        connect: impl FnOnce(
+            std::net::SocketAddr,
+            Rc<RefCell<GraphwarPlayerConfig>>,
+        ) -> GraphwarGameClient,
+    ) {
+        #[cfg(all(not(test), feature = "player-build"))]
+        let client = {
+            let mut client = GraphwarGameClient::new(addr, Some(self.player_config.clone()));
+            client.start_game_recorder();
+            client.connect();
+            client
+        };
+        #[cfg(any(test, not(feature = "player-build")))]
+        let client = connect(addr, self.player_config.clone());
+        self.client = Some(client);
         self.resubscribe_to_events();
     }
 
@@ -754,27 +762,11 @@ impl Drop for GraphwarBackend {
     }
 }
 
+#[cfg(any(test, not(feature = "player-build")))]
+include!("../re/scaffold/backend_connection_model.rs");
+
 #[cfg(not(feature = "player-build"))]
 impl GraphwarBackend {
-    fn offline_client(
-        addr: std::net::SocketAddr,
-        config: Rc<RefCell<GraphwarPlayerConfig>>,
-    ) -> GraphwarGameClient {
-        let mut client = GraphwarGameClient::new(Some(addr), Some(config));
-        client.start_game_recorder();
-        client
-    }
-
-    /// Exercise local installation without starting a TCP thread.
-    pub fn connect_local_server(&mut self) -> bool {
-        self.start_client_to_local_server(Self::offline_client)
-    }
-
-    /// Exercise remote installation without starting a TCP thread.
-    pub fn connect_remote_server(&mut self, addr: &std::net::SocketAddr) {
-        self.start_client_to_remote_server(addr, Self::offline_client)
-    }
-
     fn diagnostics_key(&self) -> usize {
         Rc::as_ptr(&self.subscriptions) as usize
     }

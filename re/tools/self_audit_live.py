@@ -453,6 +453,24 @@ def build_negative_steps(ctx: AuditContext, add: Callable[..., None]) -> None:
         )
 
 
+def _run_headless(
+    cmd: list[str], cwd: Path, env: dict[str, str], timeout: int
+) -> subprocess.CompletedProcess[str]:
+    """Require a clean engine exit, even after the script reports success."""
+    try:
+        return subprocess.run(
+            cmd, cwd=cwd, env=env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", check=False, timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        # Captured pipes on TimeoutExpired can still be bytes in text mode.
+        def text(value: str | bytes | None) -> str:
+            return value.decode("utf-8", "replace") if isinstance(value, bytes) else value or ""
+
+        message = f"Godot did not exit within {timeout}s"
+        return subprocess.CompletedProcess(cmd, 124, text(exc.stdout), f"{text(exc.stderr)}\n{message}")
+
+
 def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
     """Run all 24 headless `client/tools/*_check.gd` scripts + `selftest` against a fresh staged debug build."""
     import self_audit as sa
@@ -548,13 +566,9 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             })
             return env
 
-        imp = subprocess.run(
+        imp = _run_headless(
             [str(godot), "--headless", "--path", str(staged_client), "--import"],
-            cwd=ctx.repo_root,
-            env=_mk_env("import"),
-            capture_output=True,
-            text=True,
-            check=False,
+            ctx.repo_root, _mk_env("import"), timeout=300,
         )
         if imp.returncode != 0:
             return sa.StepResult(
@@ -585,16 +599,7 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
                 f"res://tools/{sc.name}",
                 *extra_args,
             ]
-            proc = subprocess.run(
-                cmd,
-                cwd=ctx.repo_root,
-                env=_mk_env(sc.stem),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
+            proc = _run_headless(cmd, ctx.repo_root, _mk_env(sc.stem), timeout=120)
             if proc.returncode == 0:
                 passed += 1
             else:
@@ -614,16 +619,7 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             "--",
             "--selftest",
         ]
-        st = subprocess.run(
-            st_cmd,
-            cwd=ctx.repo_root,
-            env=_mk_env("selftest"),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        st = _run_headless(st_cmd, ctx.repo_root, _mk_env("selftest"), timeout=300)
         cov = parse_selftest_coverage(f"{st.stdout}\n{st.stderr}")
         selftest_ok = (
             st.returncode == 0

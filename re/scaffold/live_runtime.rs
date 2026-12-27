@@ -562,7 +562,7 @@ fn connect_with_level(
     level_override: Option<Box<dyn Fn() -> Option<u32>>>,
 ) -> GraphwarGameClient {
     let mut client = GraphwarGameClient::with_transport::<TcpStream>(
-        Some(addr), Some(config), level_override,
+        addr, Some(config), level_override,
     );
     client.start_game_recorder();
     client.connect();
@@ -702,8 +702,8 @@ impl LiveGameClient {
         let connect = |addr, config| connect_with_level(addr, config, level_override);
         let mut b = backend.borrow_mut();
         if let Some(addr) = remote {
-            b.start_client_to_remote_server(&addr, connect);
-        } else if !b.start_client_to_local_server(connect) {
+            b.start_client_to_remote_server(addr, connect);
+        } else if !b.try_local_client(connect) {
             return None;
         }
         let mut live = Self::attach(
@@ -1429,7 +1429,7 @@ impl LiveGameClient {
     fn reset_managers_for_replay_rewind(&mut self) {
         let mut backend = self.backend.borrow_mut();
         backend.client = Some(GraphwarGameClient::new(
-            None,
+            (std::net::Ipv6Addr::LOCALHOST, 0).into(),
             Some(backend.player_config.clone()),
         ));
         backend.resubscribe_to_events();

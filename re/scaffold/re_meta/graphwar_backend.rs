@@ -85,8 +85,8 @@ impl ClientTarget {
             ClientTarget::Local { .. } => {
                 "SocketAddr::V6(::1, GraphwarGameServer::get_server_port())"
             }
-            ClientTarget::Remote => "调用方传入的 &SocketAddr（SocketAddr::from_str 的结果）",
-            ClientTarget::Replay => "无（读本地录像）",
+            ClientTarget::Remote => "调用方传入已解析的 SocketAddr（SocketAddr::from_str 的结果）",
+            ClientTarget::Replay => "[::1]:0（读取本地录像，不调用 connect）",
         }
     }
 }

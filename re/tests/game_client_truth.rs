@@ -27,7 +27,7 @@ fn constructor_slots_match_the_original_add_monomorphizations() {
     assert_eq!(offset_of!(C, event_queue), 0);
     assert_eq!(offset_of!(C, event_handler), 8);
     assert_eq!(offset_of!(C, modules), 64);
-    let c = C::new(None, None);
+    let c = C::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let modules = c.modules.borrow();
     assert_eq!(modules.len(), WIRED_MANAGERS.len());
     let mut previous = 0;
@@ -199,7 +199,7 @@ fn client_clock_and_local_player_events_match_the_linux_queue() {
             });
             let level = row["level"].as_u64().map(|x| x as u32);
             let mut c = GraphwarGameClient::with_transport::<std::net::TcpStream>(
-                None, config, Some(Box::new(move || level)),
+                (std::net::Ipv6Addr::LOCALHOST, 0).into(), config, Some(Box::new(move || level)),
             );
             for (name, event) in gw2_rebuild::graphwar_event_handler::DISPATCH_NAME_TAGS {
                 if matches!(event.wire_tag(), 0 | 1 | 8 | 50 | 52 | 54 | 59 | 66) {

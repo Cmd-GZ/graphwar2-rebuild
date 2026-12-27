@@ -29,6 +29,14 @@ WRITER_RETURN = {"save_clip": 0x3B1B25, "save_summary": 0x3B3C0D}
 
 
 class Start(Buttons):
+    def inline_png(self):
+        # Only the Image getters below use the simulated Scene bindings.
+        # Reject a stray PNG save instead of installing a second ptrcall map.
+        def unexpected(_):
+            raise AssertionError("PNG capture during video startup")
+
+        self.hook(self.m.pick("::MediaCaptureHost>::save_png"), unexpected)
+
     def __init__(self, path=None, verbose=False):
         super().__init__(path, verbose)
         m = self.m

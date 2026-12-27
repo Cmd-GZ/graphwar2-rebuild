@@ -18,7 +18,7 @@ fn process_counter_and_linux_creation_sequence() {
     assert!(!backend.has_client());
     assert_eq!(Rc::strong_count(&backend.subscriptions), 1);
     assert_eq!(backend.subscription_names(), [(1, String::from("tick_event"))]);
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let subs: usize = client
         .event_handler
         .subscribers()

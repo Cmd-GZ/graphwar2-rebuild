@@ -34,7 +34,7 @@ fn effect(e: &EffectState) -> Vec<u8> {
 
 #[test]
 fn table_values_and_expiry_match_original_calls() {
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let clock = client.get_module::<GraphwarTickHandler>();
     let life = client.get_module::<GraphwarLifeManager>();
     let teams = client.get_module::<GraphwarTeamManager>();

@@ -432,7 +432,7 @@ mod check_save_level {
             root.previous_game_state = GraphwarGameState::from_u8(case.previous);
             root.selected_level = case.key;
             let mut backend = GraphwarBackend::default();
-            let client = GraphwarGameClient::new(None, None);
+            let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             let manager = client.get_module::<GraphwarGameStateManager>();
             manager.borrow_mut().winner = GraphwarGameResult::from_u8(case.winner);
             if case.client {
@@ -481,7 +481,7 @@ mod check_save_level {
         root.selected_level = Some("level_1".into());
         for lock in ["backend", "modules", "missing", "state", "campaign"] {
             let mut backend = GraphwarBackend::default();
-            let client = GraphwarGameClient::new(None, None);
+            let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             let manager = client.get_module::<GraphwarGameStateManager>();
             manager.borrow_mut().winner = Some(GraphwarGameResult::Team1);
             if lock == "missing" {

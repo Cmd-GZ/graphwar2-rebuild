@@ -1922,7 +1922,7 @@ impl RootWiring {
 
             // 用独立客户端的队列观察七个回调中的五个，不修改演示房间。
             use crate::turnstate::GameState;
-            let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
+            let client = crate::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             let gsm = client.get_module::<GraphwarGameStateManager>();
             let mut g = gsm.borrow_mut();
             let tags = |evs: &[Event]| {

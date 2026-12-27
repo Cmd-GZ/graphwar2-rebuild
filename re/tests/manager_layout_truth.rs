@@ -163,7 +163,7 @@ fn all_22_client_managers_match_original_size_and_refcell_size() {
     }
 
     // Verify every measured concrete type is actually the type registered in `GraphwarGameClient::new`.
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let modules = client.modules.borrow();
     assert_eq!(modules.len(), 22);
     macro_rules! assert_registered {

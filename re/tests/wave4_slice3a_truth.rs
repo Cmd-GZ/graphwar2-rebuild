@@ -105,7 +105,7 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
         Some(0),
     );
     assert!(client.wait_for_players());
-    assert!(srv.setup_level("level_0"));
+    srv.setup_level("level_0");
 
     assert!(
         pump_until(&mut [&mut client], 3000, |cs| {
@@ -190,7 +190,7 @@ fn live_campaign_level0_miss_then_hit_and_level6_partial_reset() {
         Some(5),
     );
     assert!(client6.wait_for_players());
-    assert!(srv6.setup_level("level_6"));
+    srv6.setup_level("level_6");
     assert!(
         pump_until(&mut [&mut client6], 3000, |cs| {
             cs[0].game_state() == GameState::WaitingForFunctions

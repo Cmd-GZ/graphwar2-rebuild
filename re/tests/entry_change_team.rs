@@ -4,7 +4,7 @@ use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 
 #[test]
 fn change_team_preserves_all_player_id_bits_through_wire_encoding() {
-    let mut client = GraphwarGameClient::new(None, None);
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     assert_eq!(client.event_queue.borrow_mut().get_event().unwrap().wire_tag(), 30);
     let mut checked = 0;
     for line in include_str!("../fixtures/entry_change_team_truth.tsv").lines() {

@@ -135,10 +135,18 @@ def run(m, row):
     a = Watch(m)
     seq = []
     out = m.alloc(24)
+    has_setter = isinstance(m, Original) or any(
+        name.endswith("::GraphwarModeManager>::set_time_mode") for _, name in m.symbols
+    )
     for j, step in enumerate(row["steps"]):
         m.wr(m.tick + 64, words(step["tick"]))
-        m.invoke(fn(m, 0x518530, "ModeManager", "set_time_mode"), m.managers[15], step["time"])
-        m.step()
+        if has_setter:
+            m.invoke(fn(m, 0x518530, "ModeManager", "set_time_mode"), m.managers[15], step["time"])
+            m.step()
+        else:
+            # Inlined players still dispatch TimeModeInfo through the real manager.
+            m.step(48, words(step["time"]))
+        _require(m.rd(m.managers[15] + 24, 1) == bytes([step["time"]]), "time mode")
         i = len(a.timeline)
         a.checks = []
         before = read_roster(m, arc)

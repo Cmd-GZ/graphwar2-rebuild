@@ -90,7 +90,7 @@ fn enter_room(client: &mut GraphwarGameClient) {
 fn backend_guards_and_unstarted_server() {
     let row = rows("constructor").next().unwrap();
     let mut backend = GraphwarBackend::default();
-    backend.client = Some(GraphwarGameClient::new(None, None));
+    backend.client = Some(GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None));
     backend.setup_level("no server", |_| unreachable!());
     backend.stop_server();
     let server = Server::new(Some(4242), true);
@@ -149,7 +149,7 @@ fn actual_threads_match_port_cache_commands_and_stop() {
         );
         backend.server = Some(server);
         backend.setup_level("no client", |_| unreachable!());
-        backend.client = Some(GraphwarGameClient::new(None, None));
+        backend.client = Some(GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None));
         let mut calls = 0;
         for cmd in ["level_1", "raw_中文", ""] {
             backend
@@ -223,7 +223,7 @@ fn linux_worker_binding_log_and_final_room_snapshot() {
         );
         server.set_name("局域网");
         assert_eq!(server.name, "局域网");
-        assert!(server.setup_level("stop"));
+        server.setup_level("stop");
         ready.send(()).unwrap();
         let (binds, result) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(json!(binds), row["binds"]);
@@ -394,7 +394,7 @@ fn room_commands_and_stored_name_follow_the_original_channel_lifetime() {
                         assert_eq!(server.name, arg);
                     }
                     "reset_modes" => server.reset_modes(),
-                    "setup_level" => assert_eq!(server.setup_level(arg), stage == "live"),
+                    "setup_level" => server.setup_level(arg),
                     _ => panic!("unexpected command"),
                 }
             }
@@ -421,7 +421,7 @@ fn backend_queues_the_level_once_the_player_arrives_after_removal() {
     server.to_server = Some(tx);
     let mut backend = GraphwarBackend::default();
     backend.server = Some(server);
-    backend.client = Some(GraphwarGameClient::new(None, None));
+    backend.client = Some(GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None));
     let mut round = 0;
     backend.setup_level("level_1", |core| {
         assert!(rx.try_recv().is_err());
@@ -476,7 +476,7 @@ fn backend_final_owner_disconnects_before_join_without_early_field_release() {
         let (mut peer, _) = listener.accept().unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
 
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let state = {
             let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
             let mut h = handler.borrow_mut();
@@ -532,7 +532,7 @@ fn backend_final_owner_disconnects_before_join_without_early_field_release() {
 fn backend_drop_handles_either_slot_alone() {
     use gw2_rebuild::graphwar_client_connection_handler::ConnectionState;
 
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
     *handler.borrow().state.lock().unwrap() = ConnectionState::Failed;
     let mut backend = GraphwarBackend::default();
@@ -557,7 +557,7 @@ fn backend_drop_handles_either_slot_alone() {
 
 #[test]
 fn backend_drop_unwinds_without_sending_stop_on_client_borrow_failure() {
-    let client = GraphwarGameClient::new(None, None);
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
     let (tx, rx) = mpsc::channel();
     let mut server = Server::new(None, false);

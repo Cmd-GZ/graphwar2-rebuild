@@ -709,6 +709,44 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             self.assertTrue((stage_root / ".reference").is_symlink())
             self.assertEqual((stage_root / ".reference").resolve(), ref_dir.resolve())
 
+    def test_godot_timeout_after_success_marker_is_a_failed_run(self) -> None:
+        output = (
+            b"@@SELFTEST_COVERAGE groups=34 checks=783 expected=783 missing=0(claimed 0)\n"
+            b"@@SELFTEST_DONE code=0\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ctx = mock.Mock(repo_root=root, ref_dir=root / "ref", target_dir=root / "target")
+            ctx.cargo_env.return_value = {}
+            ctx.godot_bin_path.return_value = Path(sys.executable)
+            ctx.dev_so_path.return_value = root / "dev.so"
+            ctx.replays_dir_path.return_value = root / "replays"
+            ctx.dev_so_path.return_value.touch()
+            server = ctx.target_dir / "debug" / "examples" / "serve_match"
+            server.parent.mkdir(parents=True)
+            server.touch()
+            (root / "client" / "assets").mkdir(parents=True)
+            scripts = root / "client" / "tools"
+            scripts.mkdir()
+            (scripts / "one_check.gd").touch()
+            spec = mock.Mock(group="godot")
+            spec.name = "headless"
+
+            def engine(cmd, **kw):
+                self.assertGreater(kw["timeout"], 0)
+                if "--selftest" in cmd:
+                    raise subprocess.TimeoutExpired(cmd, kw["timeout"], output=output, stderr=b"late\xff")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(sal.subprocess, "run", side_effect=engine):
+                result = sal.run_godot_suite(ctx, spec)
+            self.assertEqual(result.status, "fail")
+            self.assertNotEqual(result.rc, 0)
+            self.assertEqual(result.details["check_scripts_passed"], 1)
+            self.assertEqual(result.details["selftest_coverage"]["checks"], 783)
+            self.assertFalse(result.details["selftest_ok"])
+            self.assertIn("did not exit", result.summary_tail)
+
     def test_selftest_coverage_parser_detects_full_and_degraded_runs(self) -> None:
         full_out = (
             "SELFTEST ok\n"

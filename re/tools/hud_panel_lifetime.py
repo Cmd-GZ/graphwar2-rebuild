@@ -10,6 +10,7 @@ layout. Reject unfamiliar root call blocks instead of copying dirty flags.
 """
 
 import argparse
+from collections import Counter
 from itertools import repeat
 import json
 from pathlib import Path
@@ -20,7 +21,7 @@ from unittest.mock import patch
 from unicorn import UC_HOOK_CODE, x86_const
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 from player_node_misses import calls
-from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
+from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT, PlayerRoom
 from player_machine import Machine, DI, SI, DX, SP, IP, XMM0
 import screenshot_lifetime as media
 from screenshot_lifetime import Probe, equal, words, MASK
@@ -49,6 +50,7 @@ class Overlay(Probe):
         self.process = self.site(0x3DCBB0, "::GraphwarPlayScreenControl>::process")
         self.bind_caller()
         self.stores = set()
+        self.timer_forms = Counter()
         self.start_client()
         self.bind_label()
         self.m.uc.ctl_flush_tb()
@@ -57,7 +59,7 @@ class Overlay(Probe):
             # With both receivers absent, verify the live root before resuming
             # any partial frame at the backend borrow.
             m = self.m
-            m.wr(self.root + 0x90, words(MASK, 0, MASK, 0))
+            m.wr(self.root + 0x90, words(self.rx_none & MASK, 0, self.rx_none & MASK, 0))
             m.uc.reg_write(self.root_reg, 0)
             m.uc.reg_write(SP, m.STACK_BASE + m.STACK_SIZE - 0x2008)
             m.uc.reg_write(DI, self.root)
@@ -90,13 +92,23 @@ class Overlay(Probe):
                 field = self.hi - self.root + offset
                 for k in reversed(range(end)):
                     _, _, op, arg = ops[k]
-                    for base, reg in (("rbx", BX), ("rbp", x86_const.UC_X86_REG_RBP)):
+                    for base, reg in (
+                        ("rbx", BX),
+                        ("rbp", x86_const.UC_X86_REG_RBP),
+                        ("r12", x86_const.UC_X86_REG_R12),
+                    ):
                         if op == "mov" and arg.endswith(f", qword ptr [{base} + {field:#x}]"):
                             return k, reg
                 raise AssertionError(("missing root load", hex(field), hex(ops[end][0])))
 
             panel, self.root_reg = root_load(0x1C8, i)
-            start, backend_reg = root_load(0x168, panel)
+            # With the pump inlined, unrelated callback blocks can lie
+            # between the pump entry and the final panel call.
+            before = panel
+            if ops[panel - 1][2] == "inc":
+                target = m.pick("::GraphwarReplayPlayer>::process")
+                [before] = [j for _, j in calls(m, self.frame, target) if j < panel]
+            start, backend_reg = root_load(0x168, before)
             equal(backend_reg, self.root_reg, "shared root for backend and panel")
             assert all(op != "call" for _, _, op, _ in ops[panel:i]), "unexpected panel prelude"
             targets = [arg for _, _, op, arg in ops[start:i] if op == "call"]
@@ -132,15 +144,33 @@ class Overlay(Probe):
         borrow = f"qword ptr [{cell} + 0x10]"
         equal(ops[start + 1][2:], ("cmp", borrow + ", 0"), "backend borrow check")
         equal(ops[start + 2][2], "jne", "backend borrow failure")
-        limit = ops[start + 3][3].split(",")[0]
-        equal(ops[start + 3][2:], ("movabs", f"{limit}, {MASK >> 1:#x}"), "borrow limit")
-        equal(ops[start + 4][2:], ("mov", borrow + f", {MASK:#x}"), "backend RefMut")
-        receiver = ops[start + 5][3].split(",")[0]
-        equal(ops[start + 5][2:], ("lea", f"{receiver}, [{cell} + 0x18]"), "backend receiver")
+        delayed = ops[start + 3][2] != "movabs"
+        take = start + (3 if delayed else 4)
+        equal(ops[take][2:], ("mov", borrow + f", {MASK:#x}"), "backend RefMut")
+        receiver = ops[take + 1][3].split(",")[0]
+        equal(ops[take + 1][2:], ("lea", f"{receiver}, [{cell} + 0x18]"), "backend receiver")
         equal(ops[call - 1][2:], ("mov", f"rsi, {receiver}"), "panel backend argument")
         register = getattr(x86_const, f"UC_X86_REG_{receiver.upper()}")
-        first = start + 6
+        first = take + 2
         equal(ops[first][2:], ("cmp", f"qword ptr [{cell} + 0x1f8], 0"), "backend client")
+        limits = [start + 3]
+        stops = [first]
+        if delayed:
+            # rustc 1.96 loads the borrow limit separately in both arms.
+            # Execute the original load on each path before freezing it.
+            equal(ops[first + 1][2], "je", "missing client branch")
+            absent = int(ops[first + 1][3], 16)
+            [arm] = [j for j in range(first + 2, panel) if ops[j][0] == absent]
+            limits = [first + 4, arm + 2]
+            stops = [j + 1 for j in limits]
+            equal(ops[first + 2][2:], ("lea", f"r15, [{cell} + 0x1f8]"), "client receiver")
+            equal(ops[first + 3][2:], ("cmp", f"dword ptr [{receiver}], 2"), "replay test")
+            equal(ops[arm][2:], ("lea", f"r15, [{cell} + 0x128]"), "directory receiver")
+            equal(ops[arm + 1][2:], ("mov", f"rax, qword ptr [{cell} + 0x128]"), "directory tag")
+        limit = ops[limits[0]][3].split(",")[0]
+        for j in limits:
+            equal(ops[j][2:], ("movabs", f"{limit}, {MASK >> 1:#x}"), "borrow limit")
+        equal(ops[call - 6][2:], ("cmp", f"rax, {limit}"), "panel borrow limit")
         release = panel - 1
         equal(ops[release][2:], ("inc", borrow), "backend release")
         steps = []
@@ -160,16 +190,16 @@ class Overlay(Probe):
             self.freeze(u.reg_read(register))
             u.reg_write(IP, ops[release][0])
 
-        pc = ops[first][0]
-        m.uc.hook_add(UC_HOOK_CODE, skip, begin=pc, end=pc)
+        for j in stops:
+            pc = ops[j][0]
+            m.uc.hook_add(UC_HOOK_CODE, skip, begin=pc, end=pc)
 
     def start_client(self):
         m = self.m
         if self.original:
             self.hook(0x418170, lambda u: u.reg_write(DX, 0xFFFFFFFF) or 0)
         addr = m.alloc(64)
-        if not self.original:
-            m.wr(addr, words(2))
+        m.wr(addr, REPLAY_ENDPOINT)
         m.invoke(self.site(0x517690, PLAYER_CLIENT_CTOR), self.client, addr, 0, 0, 0)
         self.queue = m.rq(self.client)
         self.modules = m.rq(self.client + 64)
@@ -240,12 +270,23 @@ class Overlay(Probe):
             self.hook(self.site(m.rq(slot) if self.original else 0, name), callback)
         btn = "::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>"
         self.hook(self.site(0x3EC6F0, btn), lambda u: icon(u, "set", SI) or 0)
+
+        def timer(u, form, value):
+            equal(u.reg_read(DI), self.play + 0x28, "timer label handle")
+            equal(m.rq(self.panel + 16), MASK, "timer borrow")
+            self.timer_forms[form] += 1
+            self.timer.append(value)
+
         self.hook(
             self.site(0x3EC410, "::Label>::set_text::<&str>"),
-            lambda u: self.timer.append(self.arg(u, SI, DX)),
+            lambda u: timer(u, "&str", self.arg(u, SI, DX)),
         )
-        if self.original:
-            self.hook(0x3EC130, lambda u: self.timer.append(self.rust(u.reg_read(SI))))
+        string = "::Label>::set_text::<&alloc::string::String>"
+        if self.original or any(n.endswith(string) for _, n in m.symbols):
+            self.hook(
+                self.site(0x3EC130, string),
+                lambda u: timer(u, "&String", self.rust(u.reg_read(SI))),
+            )
         rt = "::RichTextLabel>::"
         clear = self.site(0x8B2F10, rt + "clear")
         assert clear in m.hooks
@@ -261,8 +302,12 @@ class Overlay(Probe):
         ):
             self.hook(self.site(pc, rt + name), lambda u: 0)
         self.hook(self.site(0x8925F0, "::Control>::get_size"), lambda u: u.reg_write(XMM0, 0x43F00000))
-        if self.original:
-            self.hook(0x3EB2F0, lambda u: self.label(u, "append", self.rust(u.reg_read(SI))))
+        string = rt + "append_text::<&alloc::string::String>"
+        if self.original or any(n.endswith(string) for _, n in m.symbols):
+            self.hook(
+                self.site(0x3EB2F0, string),
+                lambda u: self.label(u, "append", self.rust(u.reg_read(SI))),
+            )
         self.hook(
             self.site(0x3EB5D0, rt + "append_text::<&str>"),
             lambda u: self.label(u, "append", self.arg(u, SI, DX)),
@@ -415,6 +460,7 @@ class Overlay(Probe):
                 mid=row.flags,
                 message=after_media,
                 panel=panel_ops,
+                timer=tuple(self.timer),
                 after=after,
                 text=self.text,
             )
@@ -450,10 +496,11 @@ CASES = (
 )
 
 
-def run(path, trace, *, previous=False):
+def run(path, trace, *, previous=False, require_timer_string=False):
     probe = Overlay(path)
     if path is None:
         probe.direct_clear()
+    probe.timer_forms.clear()
     rows = []
     for case in CASES:
         series = list(probe.exercise(case, previous))
@@ -471,6 +518,10 @@ def run(path, trace, *, previous=False):
             for row in series:
                 print(json.dumps(row, ensure_ascii=False).replace("\u200b", r"\u200b"))
     print(len(CASES), "sequences,", len(rows), "paired frames, stores", sorted(probe.stores))
+    # Include the eight history seeds as well as the paired frames.
+    print("timer calls including seeds", dict(probe.timer_forms))
+    if path is None or require_timer_string:
+        equal(dict(probe.timer_forms), {"&String": 50}, "timer argument form")
     return rows
 
 
@@ -480,7 +531,12 @@ def main():
     parser.add_argument("--player", type=Path, help="unstripped Linux release player")
     parser.add_argument("--previous", type=Path, help="negative control without expiry refresh")
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument(
+        "--require-timer-string", action="store_true", help="require the reference &String overload"
+    )
     args = parser.parse_args()
+    if args.require_timer_string and not args.player:
+        parser.error("--require-timer-string needs --player")
     if not __debug__:
         parser.error("asserts required")
     reference = run(None, args.trace)
@@ -494,9 +550,10 @@ def main():
         )
         print("previous player:", len(different), "different post-panel text snapshots")
     if args.player:
-        for r, p in zip(reference, run(args.player, args.trace), strict=True):
+        player = run(args.player, args.trace, require_timer_string=args.require_timer_string)
+        for r, p in zip(reference, player, strict=True):
             equal(p, r, (r["case"], r["time"]))
-        print("player matches reference for control flags, label calls and panel text")
+        print("player matches reference for control flags, timer text, panel actions and text")
 
 
 if __name__ == "__main__":

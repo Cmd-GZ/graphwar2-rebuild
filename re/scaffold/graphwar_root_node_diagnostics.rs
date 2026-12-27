@@ -1587,7 +1587,7 @@ impl GraphwarRootNode {
         let Some(panel) = &self.play_screen_control else {
             return;
         };
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let state = client.get_module::<GraphwarGameStateManager>();
         state.borrow_mut().winner = GraphwarGameResult::from_u8(
             Self::dict_i64(&payload, "winner_byte", 2).clamp(0, 3) as u8,
@@ -2566,7 +2566,7 @@ impl GraphwarRootNode {
         self.app_mode = AppMode::Multiplayer;
         self.selected_level = None;
         self.backend.borrow_mut()
-            .start_client_to_remote_server(&parsed, GraphwarBackend::network_client);
+            .start_client_to_remote_server(parsed, GraphwarBackend::network_client);
         Self::diag_attach_live_session(self.diag_key(), &self.backend, request_player);
         true
     }
@@ -2647,7 +2647,7 @@ impl GraphwarRootNode {
                 {
                     let mut backend = self.backend.borrow_mut();
                     backend.client = Some(GraphwarGameClient::new(
-                        None,
+                        (std::net::Ipv6Addr::LOCALHOST, 0).into(),
                         Some(backend.player_config.clone()),
                     ));
                     backend.resubscribe_to_events();

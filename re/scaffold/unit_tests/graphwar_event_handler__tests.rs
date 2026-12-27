@@ -28,7 +28,10 @@
             }
         }
         assert_eq!(expected.len(), 69);
-        for endpoint in [None, Some((std::net::Ipv6Addr::LOCALHOST, 0).into())] {
+        for endpoint in [
+            (std::net::Ipv6Addr::LOCALHOST, 0).into(),
+            (std::net::Ipv4Addr::LOCALHOST, 35245).into(),
+        ] {
             let client = crate::graphwar_game_client::GraphwarGameClient::new(endpoint, None);
             let mut actual: Vec<_> = client.event_handler.subscribers.iter()
                 .flat_map(|(&tag, bucket)| bucket.iter().map(move |(&id, cb)| {

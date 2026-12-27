@@ -163,7 +163,7 @@
     #[test]
     fn request_fire_function_drops_the_players_soldiers_and_fires_only_when_armed() {
         assert_eq!(Event::FunctionFire.wire_tag(), 33);
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
+        let client = crate::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let gsm = client
             .modules
             .borrow()
@@ -235,7 +235,7 @@
     #[test]
     fn set_state_replaces_pending_fire_only_in_the_two_gated_states() {
         use crate::graphwar_game_client::GraphwarGameClient;
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let turns = client.get_module::<TurnManager>();
         let manager = client.get_module::<GraphwarGameStateManager>();
         let mut m = manager.borrow_mut();
@@ -359,7 +359,7 @@
     /// * `0x473fb6` 收的 key 是 `&player_id`（`[rsp+0x2c] = r14d`）⇒ 只有**该玩家名下**的士兵。
     #[test]
     fn request_change_team_flips_the_player_colors_him_and_flips_his_soldiers() {
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
+        let client = crate::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let gsm = client.get_module::<GraphwarGameStateManager>();
         let teams = client.get_module::<TeamTable>();
         let soldiers = client.get_module::<SoldierTable>();

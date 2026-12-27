@@ -69,7 +69,7 @@
     #[test]
     fn remove_soldier_from_player_emits_only_the_last_owned_soldier() {
         use crate::graphwar_game_client::GraphwarGameClient;
-        let client = GraphwarGameClient::new(None, None);
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let mods = client.modules.borrow();
         let gsm = mods.get_module::<GraphwarGameStateManager>().unwrap();
         let soldiers = mods.get_module::<SoldierTable>().unwrap();
@@ -102,7 +102,7 @@
     #[test]
     fn set_player_num_soldiers_is_setup_gated_and_counts_both_directions() {
         use crate::graphwar_game_client::GraphwarGameClient;
-        let mut client = GraphwarGameClient::new(None, None);
+        let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         client.event_handler.process_events();
         let mods = client.modules.borrow();
         let gsm = mods.get_module::<GraphwarGameStateManager>().unwrap();
@@ -188,7 +188,7 @@
     /// * `0x4771a6 add r15,6` ⇒ tag `6` = `ConnectionRemoved`；
     /// * `0x477253 cmp rcx,0xa / jae` ⇒ **`>= 10` 才跳过**，所以 9 人必须要发。
     fn room_with_players(n: u32) -> crate::graphwar_game_client::GraphwarGameClient {
-        let client = crate::graphwar_game_client::GraphwarGameClient::new(None, None);
+        let client = crate::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let pm = client.get_module::<GraphwarPlayerManager>();
         for i in 0..n {
             pm.borrow_mut().add_player(i, i);
@@ -324,7 +324,7 @@
             if row.get("setters").is_some() {
                 continue;
             }
-            let client = GraphwarGameClient::new(None, None);
+            let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             let teams = client.get_module::<TeamTable>();
             let soldiers = client.get_module::<SoldierTable>();
             let targets = client.get_module::<GraphwarTargetManager>();

@@ -265,8 +265,8 @@ def logs(p, previous):
     )
 
 
-def split_level_hooks(p, be, trace_entry, key_output):
-    """Pin the historical inline form before stubbing only the backend work."""
+def inline_level_hooks(p, be, trace_entry, key_output, split):
+    """Pin the optimized call sites before stubbing only the backend work."""
     m = p.m
     client = m.pick("::GraphwarRootNode>::start_local_client")
     seq = m.rd(client, 64)
@@ -298,11 +298,14 @@ def split_level_hooks(p, be, trace_entry, key_output):
 
     pc = client + at
     m.uc.hook_add(UC_HOOK_CODE, connect, begin=pc, end=pc)
-    (wait_for_players,) = {
-        addr for addr, name in m.symbols
-        if "GraphwarGameClient>::wait_for_players::<" in name
-        and "GraphwarRootNode>::start_selected_level::" in name
-    }
+    if split:
+        (wait_for_players,) = {
+            addr for addr, name in m.symbols
+            if "GraphwarGameClient>::wait_for_players::<" in name
+            and "GraphwarRootNode>::start_selected_level::" in name
+        }
+    else:
+        wait_for_players = m.pick("::GraphwarGameClient>::wait_for_players")
     p.hook(wait_for_players, wait)
     p.hook(m.pick("::GraphwarGameServer>::setup_level"), setup)
 
@@ -326,7 +329,7 @@ def selection(p, previous, split=False):
 
     def entry(u, name):
         equal(m.rq(be + 16), MASK, name + " borrow")
-        if p.original or (name != "server" and not split):
+        if direct or name == "forward" or (name != "server" and not inline):
             equal(u.reg_read(DI), be + 24, name + " receiver")
         trace.append(name)
         if flip == name:
@@ -335,7 +338,7 @@ def selection(p, previous, split=False):
     def server(u):
         entry(u, "server")
         equal((u.reg_read(SI) & 0xFFFF, u.reg_read(DX) & 0xFFFF), (1, 35245), "port")
-        if not p.original:
+        if not direct:
             m.wr(u.reg_read(DI), bytes(128))
         return u.reg_read(DI)
 
@@ -359,6 +362,10 @@ def selection(p, previous, split=False):
             (u.reg_read(SI), u.reg_read(DX), m.rd(cmd, len(key))), (cmd, len(key), key), "backend argument"
         )
 
+    direct = p.original or any(n.endswith("::GraphwarBackend>::setup_level") for _, n in m.symbols)
+    inline = split or (not direct and any(
+        n.endswith("::GraphwarGameClient>::wait_for_players") for _, n in m.symbols
+    ))
     if p.original:
         for slot, target, fn in (
             (0x9BAA88, 0x5148A0, server),
@@ -369,11 +376,16 @@ def selection(p, previous, split=False):
             equal(m.rq(slot), target, "backend slot")
             p.hook(target, fn)
     else:
-        p.hook(m.pick("::GraphwarGameServer>::new"), server)
-        p.hook(m.pick("::GraphwarGameServer>::start"), lambda u: None)
-        if split:
-            split_level_hooks(p, be, entry, key_output)
+        if direct:
+            p.hook(m.pick("::GraphwarBackend>::start_server"), server)
+            p.hook(m.pick("::GraphwarBackend>::start_client_to_local_server"), connect)
+            p.hook(m.pick("::GraphwarBackend>::setup_level"), setup)
         else:
+            p.hook(m.pick("::GraphwarGameServer>::new"), server)
+            p.hook(m.pick("::GraphwarGameServer>::start"), lambda u: None)
+        if inline:
+            inline_level_hooks(p, be, entry, key_output, split)
+        elif not direct:
             p.hook(
                 m.pick(
                     "::GraphwarBackend>::start_client_to_local_server::"
@@ -409,6 +421,8 @@ def selection(p, previous, split=False):
                 expected += ["setup", old if flip == "stable" else new[:len(old)], release]
             else:
                 expected += load + start if previous else start + load
+                if inline:
+                    expected.append("wait")
                 expected += ["setup", old if previous or flip == "stable" else new, release]
         equal(trace, expected, flip)
         equal(m.rq(be + 16), 0, "backend after setup")

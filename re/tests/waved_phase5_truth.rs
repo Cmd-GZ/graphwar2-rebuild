@@ -2315,7 +2315,7 @@ fn waved_network_broker_port_and_server_bind_match_unicorn() {
             });
             tx.send((binds, result)).unwrap();
         });
-        assert!(server.setup_level("stop"));
+        server.setup_level("stop");
         ready.send(()).unwrap();
 
         let (binds, result) = rx.recv_timeout(Duration::from_secs(5)).unwrap();

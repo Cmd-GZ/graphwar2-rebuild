@@ -20,7 +20,7 @@ from gdext_layout import linux_player_layout
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import handler_inputs
 from manager_sync_oracle import words
-from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
+from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT, PlayerRoom
 from player_machine import Machine, DI, SI, DX, SP
 from refcounted_checks import RefChecks
 
@@ -127,8 +127,7 @@ class Probe(PlayerRoom):
         self.client = self.alloc(72)
         self.handler, self.modules = self.client + 8, self.client + 64
         addr = self.alloc(64)
-        if not self.original:
-            self.wr(addr, words(2))
+        self.wr(addr, REPLAY_ENDPOINT)
         self.invoke(
             self.site(0x517690, PLAYER_CLIENT_CTOR), self.client, addr, self.cfg, 0, 0
         )

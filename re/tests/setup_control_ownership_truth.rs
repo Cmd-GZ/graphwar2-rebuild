@@ -300,6 +300,7 @@ impl RealClientSceneHost {
         addr: Option<SocketAddr>,
         config: Rc<RefCell<GraphwarPlayerConfig>>,
     ) -> GraphwarGameClient {
+        let addr = addr.unwrap_or_else(|| (std::net::Ipv6Addr::LOCALHOST, 0).into());
         #[cfg(not(feature = "player-build"))]
         {
             GraphwarGameClient::with_transport::<std::net::TcpStream>(

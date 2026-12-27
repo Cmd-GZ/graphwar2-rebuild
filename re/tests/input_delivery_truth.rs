@@ -22,7 +22,7 @@ fn id(x: &Value) -> u32 {
 fn prepare(backend: &mut GraphwarBackend, state: &Value) -> Vec<u32> {
     let client = backend
         .client
-        .insert(GraphwarGameClient::new(None, None));
+        .insert(GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None));
     let mut feed = |e| {
         client.inject_event(e);
         client.process_events();
@@ -193,7 +193,7 @@ fn turn_borrow_precedes_local_lookup() {
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::rc::Rc;
 
-    let mut client = GraphwarGameClient::new(None, None);
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let turns = client.get_module::<GraphwarTurnManager>();
     let queued = client.event_queue.borrow().len();
     let mut partial = GraphwarModuleContainer::new();
