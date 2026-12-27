@@ -12,7 +12,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import UC_X86_REG_XMM0 as XMM0
 from evolutionator_oracle import ScoringCases, Evolutionator, ZERO
 from linux_oracle import LinuxOracle, _require
-from player_machine import Machine
+from player_machine import Machine, rustc_196
 from scoring_inputs import HIGH
 
 
@@ -59,9 +59,10 @@ class Solver(ScoringCases, Machine):
         self.evaluate = one(
             "<gw2_rebuild::graphwar_function_evolutionator::GraphwarFunctionEvolutionator>::score_function"
         )
-        self.drop_result = sites(f"core::ptr::drop_glue::<alloc::vec::Vec<{base}GraphwarShotResult>>")
+        drop = "drop_in_place" if rustc_196(path) else "drop_glue"
+        self.drop_result = sites(f"core::ptr::{drop}::<alloc::vec::Vec<{base}GraphwarShotResult>>")
         self.drop_state = one(
-            "core::ptr::drop_glue::<(u32, gw2_rebuild::graphwar_function_manager::FunctionState)>"
+            f"core::ptr::{drop}::<(u32, gw2_rebuild::graphwar_function_manager::FunctionState)>"
         )
         self.iteration = 0
 

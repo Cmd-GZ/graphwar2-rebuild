@@ -17,7 +17,7 @@ from linux_oracle import REF_DIR
 from linux_oracle import _require as check
 from player_machine import Machine
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import (
     UC_X86_REG_R12 as R12,
 )
@@ -112,6 +112,8 @@ class Mirror(Machine):
         self.last_grid = -1
         self.rng = self.alloc(384)
         self.wr(self.rng, q(1, 1))
+        self.drops = 0
+        self.conversion_counts = Counter()
         self.acq = self.words = self.built = self.steps = self.checked = 0
         self.calls = []
         self.groups = {}
@@ -162,6 +164,7 @@ class Mirror(Machine):
             self.receiver = self.rng if name == integer else self.rng + 16
             self.rng_kind = "Standard::sample<u64>" if name == integer else "next_u64"
             self.watch_conversions()
+        self.uc.hook_add(UC_HOOK_MEM_WRITE, self.release, begin=self.rng, end=self.rng + 7)
         self.uc.hook_add(UC_HOOK_MEM_READ, self.load, begin=self.rng + 16, end=self.rng + 0x10F)
         self.uc.hook_add(UC_HOOK_CODE, self.sample, begin=self.rng_entry, end=self.rng_entry)
         for ret in self.samples:
@@ -240,7 +243,13 @@ class Mirror(Machine):
 
     def converted(self, u, pc, *_):
         ret, reg = self.conversions[pc]
-        check(self.pending == ret and self.rq(self.rng) == 1, ("inline conversion", pc))
+        # LLVM can schedule the multiply on either side of the Rc decrement.
+        # Check the decrement itself, and the count at this instruction.
+        refs = self.rq(self.rng)
+        check(self.pending == ret and self.acq == self.words + 1, ("inline conversion", pc))
+        check(self.drops in (self.words, self.acq) and refs == 1 + self.acq - self.drops,
+              ("conversion references", pc, refs, self.drops))
+        self.conversion_counts[refs] += 1
         self.pending = None
         self.check_float(u, reg)
 
@@ -259,7 +268,14 @@ class Mirror(Machine):
             return
         return super().host(u, name)
 
+    def release(self, u, access, addr, width, value, *_):
+        check((addr, width, self.rq(self.rng), value) == (self.rng, 8, 2, 1),
+              ("ThreadRng release", addr, width, value))
+        check(self.drops + 1 == self.acq == self.loads, "ThreadRng release order")
+        self.drops += 1
+
     def thread(self, u):
+        check(self.drops == self.words, "ThreadRng reacquired before release")
         if self.wrapper_return is not None:
             check(self.rq(u.reg_read(SP)) == self.wrapper_return)
         check(self.rq(self.rng) == 1 and self.acq == self.words)
@@ -283,7 +299,7 @@ class Mirror(Machine):
             self.invoke(self.make, rec, PAIRS[age][1], age, 1)
             self.built += 1
             check(self.rq(self.rng) == 1)
-            check(self.acq == self.words == len(m.supply), (self.acq, self.words, len(m.supply)))
+            check(self.acq == self.drops == self.words == len(m.supply), (self.acq, self.words, len(m.supply)))
             check(particle_state(m, x) == particle_state(self, rec), ("constructor", age, now))
         rec = self.groups[age]
         self.uc.reg_write(X0, u.reg_read(X0) & MASK)
@@ -488,7 +504,7 @@ def spark_case(player, replay_sites, factory=Mirror):
     m.invoke_sparse(0x4EA690, a, 2, SHOT)
     check(sites == PC[2] and acq == [p - 13 for p in sites] and m.rq(m.rng) == 8)
     v.invoke(v.make, b, 2, SHOT, 1)
-    check(v.rq(v.rng) == 1 and v.acq == v.words == v.loads == m.draws == 384)
+    check(v.rq(v.rng) == 1 and v.acq == v.drops == v.words == v.loads == m.draws == 384)
     check(particle_state(m, a, spark=True) == particle_state(v, b, spark=True), "spark")
     a0, a1, jx, jy = dict.fromkeys(v.calls)
     check([a0, a1] == replay_sites[:2] and v.calls == [a0, a1, jx, jy] * 96)
@@ -501,6 +517,10 @@ def perturb_spark(player, sites, mirror):
         def sample(self, u, *_):
             super().sample(u)
             self.wr(self.rng + 0x110, q(2))
+
+    class WrongRef(Mirror):
+        def release(self, u, access, addr, width, value, *_):
+            super().release(u, access, addr, width, value + 1)
 
     class LowBit(Mirror):
         def returned(self, u, pc, *_):
@@ -521,7 +541,7 @@ def perturb_spark(player, sites, mirror):
             self.wr(p, bytes([self.rd(p, 1)[0] ^ 1]))
             return result
 
-    cases = [(WrongCursor, "RNG read"), (LastJitter, "Standard::sample<f64>"), (LastParticle, "spark")]
+    cases = [(WrongRef, "ThreadRng release"), (WrongCursor, "RNG read"), (LastJitter, "Standard::sample<f64>"), (LastParticle, "spark")]
     if mirror.conversions:
         cases.append((LowBit, mirror.rng_kind))
     for kind, expected in cases:
@@ -620,6 +640,8 @@ def trial(mode="normal", period=0, lag=0, player=None, negative=False):
             hex(v.step),
             v.rng_kind,
             hex(v.rng_entry),
+            "refs at conversion",
+            dict(v.conversion_counts),
             [(hex(pc), n) for pc, n in Counter(v.calls).items()],
             "builds",
             v.built,

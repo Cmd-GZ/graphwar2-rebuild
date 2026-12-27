@@ -292,7 +292,7 @@ impl FunctionResult {
             }
             let d = sqrt_sumsq(point.x - x, point.y - y);
             if radius > d {
-                return GraphwarShotResult::Hit { target, index: i as u32 };
+                return GraphwarShotResult::Hit { target, index: u32::try_from(i).unwrap() };
             }
             distance = distance.min(d);
         }
@@ -326,7 +326,6 @@ impl GraphwarShotCalculator {
         use GraphwarShotResult::{Count, Hit, Obstacle, Path};
 
         let active = self.turn.lock().unwrap().get_current_turn_soldiers();
-        let mode = self.function_mode;
         let mut paths = Vec::new();
         for owner in active {
             // Keep all three tables locked through sampling, even when checking a missing entry.
@@ -338,7 +337,7 @@ impl GraphwarShotCalculator {
                 (Some(function), Some(pos), Some(team)) => {
                     let flip = team == GraphwarTeam::Team2;
                     let points = Self::calculate_function(
-                        &function, flip, mode, pos.pos_x, pos.pos_y, self.step,
+                        &function, flip, self.function_mode, pos.pos_x, pos.pos_y, self.step,
                     );
                     FunctionResult { points, owner, flip }
                 }
@@ -350,17 +349,39 @@ impl GraphwarShotCalculator {
         let mut out = Vec::new();
         // Interleave obstacle checks by point index so craters carved by earlier shooters affect subsequent paths.
         if self.enabled {
-            let mut mask = self.mask.lock().unwrap();
-            let max_len = paths.iter().map(|p| p.points.len()).max().unwrap_or(0);
-            for i in 0..max_len {
-                for path in &mut paths {
-                    let Some(&Vector2D { x, y }) = path.points.get(i) else { continue };
-                    if !mask_allows(&mask.cells, x, y) {
-                        out.push(Obstacle { x, y, owner: path.owner, index: i as u32 });
-                        path.points.truncate(i + 1);
-                        if self.rasterize_obstacles {
-                            GraphwarObstacleData::draw_circle(&mut mask.cells, x, y, 0.5, CELL_EMPTY);
+            let mask = &self.mask;
+            let rasterize = self.rasterize_obstacles;
+            let mut obstacles = Vec::new();
+            {
+                let max_len = paths.iter().map(|p| p.points.len()).max().unwrap_or(0);
+                let mut stopped = vec![false; paths.len()];
+                let mut mask = mask.lock().unwrap();
+                for i in 0..max_len {
+                    for (j, path) in paths.iter().enumerate() {
+                        if stopped[j] { continue; }
+                        let Some(&Vector2D { x, y }) = path.points.get(i) else {
+                            stopped[j] = true;
+                            continue;
+                        };
+                        if !mask_allows(&mask.cells, x, y) {
+                            obstacles.push(Obstacle {
+                                x, y, owner: path.owner, index: u32::try_from(i).unwrap(),
+                            });
+                            if rasterize {
+                                GraphwarObstacleData::draw_circle(&mut mask.cells, x, y, 0.5, CELL_EMPTY);
+                            }
+                            stopped[j] = true;
                         }
+                    }
+                }
+            }
+            out.extend(obstacles);
+            // Apply each stop to all paths belonging to the shooter after releasing the mask.
+            for event in &out {
+                let Obstacle { owner, index, .. } = *event else { continue };
+                for path in &mut paths {
+                    if path.owner == owner {
+                        path.points.truncate(index.wrapping_add(1) as usize);
                     }
                 }
             }

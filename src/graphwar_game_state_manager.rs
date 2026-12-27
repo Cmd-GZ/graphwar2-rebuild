@@ -757,6 +757,7 @@ impl GraphwarGameStateManager {
                         &self.container,
                     )
                     .unwrap();
+                    let last = points.last().copied();
                     let active = clock.borrow().current_tick.wrapping_add(EXECUTION_LEAD_IN_TICKS);
                     let functions =
                         GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(
@@ -764,7 +765,7 @@ impl GraphwarGameStateManager {
                         )
                         .unwrap();
                     functions.borrow_mut().set_function_active_tick(owner, Some(active));
-                    if let Some(&point) = points.last() {
+                    if let Some(point) = last {
                         let tick =
                             active.wrapping_add(points.len() as u32 / EXECUTION_POINTS_PER_TICK);
                         GraphwarModuleContainer::get_module_wk::<GraphwarEffectManager>(

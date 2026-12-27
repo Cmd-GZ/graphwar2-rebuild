@@ -366,6 +366,73 @@ fn phase5_guide05_trajectory_37_rows_match_unicorn_fnv64() {
     assert_eq!(count, 37, "expected 37 trajectory rows");
 }
 
+// Synthetic alias in shot_obstacle_order.py. No claim that a lobby can assign it.
+#[test]
+fn one_crater_truncates_both_paths_for_the_same_shooter() {
+    let mut mask = GraphwarObstacleData { cells: vec![255; 600_000] };
+    for pixel in (400..=600).step_by(10) {
+        mask.cells[300_000 + pixel] = 0;
+    }
+    let mut turn = GraphwarTurnData {
+        mode: TurnMode::SimultaneousTurns,
+        timer_on: 1,
+        end_of_turn_tick: 240,
+        ..Default::default()
+    };
+    for player in [7, 8] {
+        turn.order.push(player);
+        turn.players.insert(player, TurnHolder { soldiers: vec![101], current: 0 });
+    }
+    let cfg = GraphwarShotCalculator {
+        step: 0.5,
+        mask: Arc::new(Mutex::new(mask)),
+        turn: Arc::new(Mutex::new(turn)),
+        rasterize_obstacles: true,
+        function_mode: FunctionMode::NormalFunction,
+        enabled: true,
+        ..Default::default()
+    };
+    for (id, pos_x, pos_y, radius, team) in [
+        (101, -2.0, 0.0, 0.45, GraphwarTeam::Team1),
+        (102, 2.0, 0.0, 0.45, GraphwarTeam::Team2),
+        (103, 1.0, 0.02, 0.45, GraphwarTeam::Team1),
+        (104, 0.0, 2.0, 0.4, GraphwarTeam::Team2),
+    ] {
+        cfg.positions.lock().unwrap().positions.insert(id, PosDef { pos_x, pos_y, radius });
+        cfg.teams.lock().unwrap().teams.insert(id, team);
+        cfg.life.lock().unwrap().set(id, true, None);
+    }
+    for owner in [101, 102] {
+        cfg.functions.lock().unwrap().set_function(owner, MathFunction::from_text("0"));
+    }
+    let results = GraphwarShotCalculator::calculate_shot_results(&cfg);
+    use GraphwarShotResult::{Miss, Obstacle, Path};
+    let [
+        Obstacle { owner: 101, index: 0, x: -2.0, y: 0.0 },
+        misses @ ..,
+        Path { owner: 101, points: a, flip: false },
+        Path { owner: 101, points: b, flip: false },
+    ] = results.as_slice() else {
+        panic!("unexpected events: {results:?}");
+    };
+    assert_eq!((a.len(), b.len()), (1, 1));
+    assert_eq!(a, b);
+    assert_eq!((a[0].x, a[0].y), (-2.0, 0.0));
+    assert_eq!(misses.len(), 6);
+    for group in misses.chunks_exact(3) {
+        let mut targets: Vec<_> = group.iter().map(|e| match e {
+            Miss { owner: 101, target, distance } => (*target, distance.to_bits()),
+            _ => panic!("unexpected contact: {e:?}"),
+        }).collect();
+        targets.sort_unstable();
+        assert_eq!(targets, [
+            (102, 0x4010000000000000),
+            (103, 0x40080022f3bfc601),
+            (104, 0x4006a09e667f3bcd),
+        ]);
+    }
+}
+
 #[test]
 fn phase5_guide05_settlement_5_rows_match_unicorn_hits_misses_paths() {
     let rows = parse_jsonl(PHASE5_FIXTURE);
