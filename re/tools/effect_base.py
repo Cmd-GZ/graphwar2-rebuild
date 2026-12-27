@@ -15,6 +15,7 @@ from pathlib import Path
 from unicorn import UC_HOOK_MEM_WRITE
 
 from backend_subscription_oracle import Subscriptions
+from gdext_layout import player_layout
 from linux_oracle import SHA256, LinuxOracle, _require as check, emu
 from plane_oracle import PlaneOracle
 from player_client_machine import PlayerRoom
@@ -94,6 +95,7 @@ class Scope(Probe):
             self.root = m.root
             self.entries = METHODS
             self.register_original()
+            self.cast_hooks(0x409120, 0x9C10B8, m.rq(0x9BA6B0), 0x14F0)
         else:
             self.backend = m.alloc(0x300)
             bias = self.root_bias()
@@ -106,6 +108,14 @@ class Scope(Probe):
             if connected:
                 m.wr(self.backend + 0x1F8, m.rd(m.client, 72))
             self.register_player()
+            layout = player_layout(path, arch="x86_64")
+            eq(m.rq(layout.got), layout.binding)
+            eq(m.pick("::BindingStorage>::storage::BINDING"), layout.binding)
+            self.cast_hooks(
+                m.pick("::RawGd<" + CONTROL + ">>::is_dynamic_class"),
+                m.pick(TYPE + " as godot_core::obj::traits::GodotClass>::class_id::CLASS_ID"),
+                layout.binding, layout.live,
+            )
         # Pending vector, Base<Control>, group map, two optional Rc values,
         # then the cell with the virtual call holding one mutable borrow.
         m.wr(self.scene, q(0, 4, 0, 0, *OBJ) + table + q(0, 0) + self.initial)
@@ -123,7 +133,6 @@ class Scope(Probe):
         h(0x4068F0, lambda _: 0)
         h(0x405A60, lambda _: 0)
         h(0x44AC60, self.weak)
-        h(0x44C0B0, self.cast)
         h(0x447E20, self.owned)
         h(0x448170, self.window_cast)
         h(rq(0x9BA7D0), self.tree)
@@ -167,7 +176,6 @@ class Scope(Probe):
         for ty in ("Node", "SceneTree", "CanvasItem"):
             install("::" + ty + ">>::check_rtti", lambda _: 0, required=ty != "CanvasItem")
         install("::Gd<" + CONTROL + ">>::from_obj_sys_weak", self.weak)
-        install("::Gd<" + CONTROL + ">>::cast::<" + TYPE + ">", self.cast)
         install("::Gd<" + CONTROL + ">>::owned_cast::<" + NODE + ">", self.owned)
         install(
             "::Gd<" + TYPE + ">>::owned_cast::<" + NODE + ">", self.owned_drawer, required=False
@@ -230,22 +238,50 @@ class Scope(Probe):
         eq(u.reg_read(DI), self.scene + 24)
         self.event("init")
 
+    def cast_hooks(self, dynamic, cache, binding, live):
+        # Execute the actual cast, which may be inlined into to_gd. Supply
+        # the class ID, type test and Godot's object_get_instance_binding.
+        m = self.m
+        m.wr(cache, q(0x357 << 32))
+        m.wr(binding + live, b"\1")
+        m.wr(binding + 0x1260, q(0x713))
+        site = m.alloc(16)
+        m.wr(binding + 0x428, q(site))
+        self.hook(dynamic, self.cast)
+        self.hook(site, self.binding)
+
+    def rtti(self, u):
+        if self.text(u) != "cast":
+            return super().rtti(u)
+        eq(self.cast_arg, None)
+        self.cast_arg = u.reg_read(DI)
+        eq(self.m.rd(self.cast_arg, 16), q(*OBJ))
+
+    def binding(self, u):
+        eq((u.reg_read(DI), u.reg_read(SI)), (OBJ[0], 0x713))
+        check(all(struct.unpack("<3Q", self.m.rd(u.reg_read(DX), 24))))
+        self.event("binding")
+        return self.storage
+
     def cast(self, u):
-        eq((u.reg_read(SI), u.reg_read(DX)), OBJ)
+        eq(u.reg_read(DI), self.cast_arg)
+        eq(self.m.rd(self.cast_arg, 16), q(*OBJ))
+        eq(u.reg_read(SI) & 0xFFFF, 0x357)
+        self.cast_arg = None
         # Record whether the backend was already borrowed at each cast.
         borrow = self.m.rq(self.backend + 16)
         if self.method == "ready" and borrow == MUT:
             self.check_cache()
         self.event("cast", borrow)
-        self.m.wr(u.reg_read(DI), q(*OBJ, self.storage))
+        return 1
 
     def owned_drawer(self, u):
-        eq(self.m.rd(u.reg_read(SI), 24), q(*OBJ, self.storage))
+        eq(self.m.rd(u.reg_read(SI), 24), q(*OBJ, 0))
         self.event("as_node")
         self.m.wr(u.reg_read(DI), q(0, *OBJ))
 
     def owned_control(self, u):
-        eq(self.m.rd(u.reg_read(SI), 24), q(*OBJ, self.storage))
+        eq(self.m.rd(u.reg_read(SI), 24), q(*OBJ, 0))
         self.event("as_control")
         self.m.wr(u.reg_read(DI), q(0, *OBJ))
 
@@ -298,7 +334,7 @@ class Scope(Probe):
         # The reference also exposes both calls at the shared subscription entry.
         eq(u.reg_read(DI), self.backend + 24)
         eq(self.m.rq(self.backend + 16), MUT)
-        eq(self.m.rd(u.reg_read(CX), 24), q(*OBJ, self.storage))
+        eq(self.m.rd(u.reg_read(CX), 24), q(*OBJ, 0))
         eq(self.text(u), EVENTS[self.m.rq(self.table + 48)])
 
     def registration(self, uc, access, address, size, value, data):
@@ -339,6 +375,9 @@ class Scope(Probe):
             eq(u.reg_read(DI), self.size_arg)
         self.event("transform")
 
+    def captured_storage(self, name):
+        return 0
+
     def check_rows(self, count):
         m = self.m
         eq(m.rq(self.backend + 0x1F0), self.table)
@@ -348,7 +387,7 @@ class Scope(Probe):
             n = m.rq(row + 24)
             check(n in (10, 17), n)
             name = m.rd(m.rq(row + 16), n).decode()
-            eq(m.rd(m.rq(row + 32), 24), q(*OBJ, self.storage))
+            eq(m.rd(m.rq(row + 32), 24), q(*OBJ, self.captured_storage(name)))
             vtable = m.rq(row + 40)
             eq(m.rd(vtable + 8, 16), q(24, 8))
             i = EVENTS.index(name)
@@ -377,6 +416,7 @@ class Scope(Probe):
 
     def run(self, method, case):
         self.events, self.actions = [], []
+        self.cast_arg = None
         self.missing = case == "missing"
         self.location = None
         self.method, self.case = method, case
@@ -410,6 +450,7 @@ class Scope(Probe):
             eq(m.rd(self.table, 24), q(3 if self.connected else 1, 1, 0))
             self.check_rows(2)
             self.check_cache()
+        eq(self.cast_arg, None)
         eq(m.rq(self.guard + 16), 0)
         if self.original:
             actions = []
@@ -431,6 +472,7 @@ def expected(method, case, old):
     def casts(seq, borrow):
         return [(*ev, borrow) if ev[0] == "cast" else ev for ev in seq]
 
+    base_mut = [*BASE_MUT[:4], ("binding", 0), *BASE_MUT[4:]]
     depth = int(method == "process" and not old)
     if old:
         events = [*TO_GD, ("as_node", 0)]
@@ -439,9 +481,9 @@ def expected(method, case, old):
     elif method == "ready":
         events = [INIT, ("weak", 0), CLONE, ("node", 0)]
     elif method == "process":
-        events = [*BASE_MUT, KEY_CLONE, ("node", 1)]
+        events = [*base_mut, KEY_CLONE, ("node", 1)]
     else:
-        events = [*BASE_MUT, KEY_CLONE, LEAVE, CLONE, ("node", 0)]
+        events = [*base_mut, KEY_CLONE, LEAVE, CLONE, ("node", 0)]
     events = casts(events, initial)
     events.extend((name, depth) for name in ("tree", "window", "lookup"))
     if case == "missing":
@@ -466,7 +508,7 @@ def expected(method, case, old):
     if method == "process":
         if client:
             events.extend([*cached, ("effects", 0), *cached, ("clock", 0)])
-        events.extend([*casts(BASE_MUT, 1), UPCAST, ("redraw", 1, 1), LEAVE])
+        events.extend([*casts(base_mut, 1), UPCAST, ("redraw", 1, 1), LEAVE])
     if method == "draw" and client:
         events.extend([INIT, ("weak", 0)] if old else [CLONE])
         up = ("rtti", 0, "upcast_ref")

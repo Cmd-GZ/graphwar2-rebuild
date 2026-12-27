@@ -1041,9 +1041,9 @@ impl IControl for EntityDrawer {
         };
         let mut backend = backend.borrow_mut();
         for event in entity_drawer::READY_EVENTS {
-            let mut drawer = self.to_gd();
+            let drawer = self.to_gd();
             backend.subscribe_to_event(event, Box::new(move |_| {
-                drawer.bind_mut().kernel_dirty = true;
+                drawer.clone().bind_mut().kernel_dirty = true;
             }));
             #[cfg(not(feature = "player-build"))]
             self.diag_inc_kernel_subscriptions();

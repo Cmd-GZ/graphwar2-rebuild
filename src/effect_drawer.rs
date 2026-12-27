@@ -233,13 +233,14 @@ impl IControl for EffectDrawer {
         if let Some(client) = &backend.client {
             Self::refresh(&mut self.obstacles, &mut self.clock, client);
         }
-        let mut info = self.to_gd();
+        let info = self.to_gd();
         backend.subscribe_to_event(SUBSCRIBED_EVENTS[0], Box::new(move |event| {
-            info.bind_mut().effect_info_event(event);
+            info.clone().bind_mut().effect_info_event(event);
         }));
-        let mut tick = self.to_gd();
+        let tick = self.to_gd();
         backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], Box::new(move |_| {
-            let mut drawer = tick.bind_mut();
+            let mut handle = tick.clone();
+            let mut drawer = handle.bind_mut();
             if drawer.on_tick().is_some() {
                 #[cfg(not(feature = "player-build"))]
                 drawer.diag_inc_actual_tick_steps();

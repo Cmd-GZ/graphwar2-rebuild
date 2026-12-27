@@ -12,14 +12,14 @@ from hashlib import sha256
 from pathlib import Path
 from struct import pack, unpack
 
-from unicorn import UC_HOOK_MEM_READ
+from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 
-from effect_base import CALLBACK, TYPE, Scope
+from effect_base import CALLBACK, EVENTS, OBJ, TYPE, Scope
 from effect_drawer_oracle import Drawer, MASK, SEED
 from game_client_oracle import HIGH
 from level_generator_oracle import SINCOS
 from linux_oracle import LinuxOracle, SHA256, REF_DIR, emu
-from player_machine import CX, DI, DX, IP, SI, XMM0
+from player_machine import CX, DI, DX, IP, SI, SP, XMM0
 from setup_pair import eq, q
 
 REFERENCE = REF_DIR / "game/libgraphwarrust.so"
@@ -30,7 +30,10 @@ def uint(n):
 
 
 class Session(Scope):
-    def __init__(self, path):
+    def __init__(self, path, previous=False):
+        self.previous = previous
+        self.cached = set()
+        self.deliveries = []
         super().__init__(path, True)
         m = self.m
         # Scope installs the live client in the backend before ready(). Use
@@ -46,7 +49,8 @@ class Session(Scope):
         self.entries = self.entries.copy()
         if self.original:
             eq(m.client, self.client)
-            self.hook(0x406520, lambda _: 0)  # RawGd<EffectDrawer> RTTI
+            self.hook(0x406520, self.drawer_check)
+            self.hook(0x40A0D0, self.drawer_borrow, True)
             self.hook(m.rq(0x9BB290), self.thread)
             self.watch_receiver(0x47F700, 16)
             slot = m.rq(0x9BBED0)
@@ -57,7 +61,8 @@ class Session(Scope):
             info, tick, build, step = 0x4E2D50, 0x4E2A30, 0x4EA690, 0x4EB450
             prune = 0x444200
         else:
-            self.hook(m.pick("::RawGd<" + TYPE + ">>::check_rtti"), lambda _: 0)
+            self.hook(m.pick("::RawGd<" + TYPE + ">>::check_rtti"), self.drawer_check)
+            self.hook(m.pick("::RawGd<" + TYPE + ">>::bind_mut"), self.drawer_borrow, True)
             self.hook(m.one("rand::rngs::thread::thread_rng"), self.thread)
             # A symbol may survive even when this constructor inlines its call.
             # Check each actual wrapper's receiver and let the guest read the word.
@@ -90,6 +95,16 @@ class Session(Scope):
         self.hook(line, lambda u: self.prim(u, "line"))
         m.uc.ctl_flush_tb()
         self.run("ready", "client")
+        self.captures = {
+            m.rd(m.rq(row + 16), m.rq(row + 24)).decode(): m.rq(row + 32)
+            for row in LinuxOracle.buckets(m, self.table + 24, 48)
+        }
+        eq(set(self.captures), set(EVENTS))
+        eq(len(set(self.captures.values())), 2)
+        for pc, name in zip((info, tick), EVENTS, strict=True):
+            self.hook(pc, lambda u, key=name: self.closure(u, key), True)
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.cache_write)
+        m.uc.ctl_flush_tb()
         self.clock = m.rq(self.scene + 104) + 24
         eq(self.clock, m.tick)
         self.cache = m.rd(self.scene + 96, 16)
@@ -100,6 +115,53 @@ class Session(Scope):
             m.invoke_sparse(0x3D6080, m.backend, m.client)
         self.running = m.u32(self.clock + 40)
         eq(self.running, 10**9 if self.original else 0xFFFFFFFF)
+
+    def captured_storage(self, name):
+        return self.storage if name in self.cached else 0
+
+    def closure(self, u, name):
+        eq(self.method, "deliver")
+        eq(name, self.delivery)
+        eq(self.callbacks, [])
+        eq(u.reg_read(DI), self.captures[name])
+        self.frame_top = u.reg_read(SP)
+        self.callbacks.append("closure")
+
+    def drawer_check(self, u):
+        if self.method == "deliver":
+            verb = self.text(u)
+            arg = self.captures[self.delivery] if verb == "clone" else self.receiver
+            eq(u.reg_read(DI), arg)
+            eq(self.m.rd(arg, 24), q(*OBJ, self.captured_storage(self.delivery)))
+            self.callbacks.append(verb)
+        return 0
+
+    def drawer_borrow(self, u):
+        if self.method != "deliver":
+            return
+        self.receiver = u.reg_read(SI)
+        if self.previous:
+            eq(self.receiver, self.captures[self.delivery])
+        else:
+            eq(u.reg_read(SP) + 8 <= self.receiver <= self.frame_top - 24, True)
+        self.callbacks.append("borrow")
+
+    def binding(self, u):
+        if self.method == "deliver":
+            self.callbacks.append("lookup")
+        return super().binding(u)
+
+    def cache_write(self, u, access, address, size, value, data):
+        if self.method != "deliver":
+            return
+        for name, capture in self.captures.items():
+            if address < capture + 24 and capture < address + size:
+                eq((self.previous, name, address), (True, self.delivery, capture + 16))
+        if self.receiver and address == self.receiver + 16 and value == self.storage:
+            eq(size, 8)
+            if self.original:
+                eq(u.reg_read(IP), 0x40A17F)
+            self.callbacks.append("fill")
 
     def event(self, key, *items):
         # The module reads inside remote dispatch don't hold the drawer's guard.
@@ -209,6 +271,9 @@ class Session(Scope):
     def deliver(self, tag, body):
         m = self.m
         self.method = "deliver"
+        self.delivery = EVENTS[0 if tag == 44 else 1]
+        self.receiver = 0
+        self.callbacks = []
         event = m.alloc(72)
         m.wr(event, (q(HIGH + tag) + body).ljust(72, b"\0"))
         # No virtual callback owns the outer godot-cell guard during queue delivery.
@@ -221,6 +286,16 @@ class Session(Scope):
             eq(tag, 0)
             self.enter_guest("add", m.rq(self.client) + 24, event)
         self.enter_guest("pump", self.client + 8)
+        expected = ["closure"] if self.previous else ["closure", "clone"]
+        expected += ["borrow", "bind_mut"]
+        if self.delivery not in self.cached:
+            expected += ["lookup", "fill"]
+        eq(self.callbacks, expected)
+        self.deliveries.append((self.delivery, tuple(self.callbacks)))
+        if self.previous:
+            self.cached.add(self.delivery)
+        self.check_rows(2)
+        self.method = "delivered"
         eq(m.rd(self.state, 48), idle)
         m.wr(self.state, self.initial)
         eq(m.rq(m.rq(self.client) + 48), 0)
@@ -266,18 +341,48 @@ class Session(Scope):
         )
 
 
+def negatives():
+    # Remove one operation from a fresh guest after subscription. Insist on
+    # the expected missing step, not just a failed comparison elsewhere.
+    full = ["closure", "clone", "borrow", "bind_mut", "lookup", "fill"]
+    for pc, old, tag, skip in (
+        (0x4E2D82, "e8 99 37 f2 ff", 44, "clone"),
+        (0x4E2A61, "e8 ba 3a f2 ff", 0, "clone"),
+        (0x40A17F, "49 89 46 10", 44, "fill"),
+    ):
+        session = Session(None)
+        session.calls = []
+        body = pack("<ddIIB", -2.5, 4.0, 31, 100, 3) if tag else uint(108)
+        m = session.m
+        code = bytes.fromhex(old)
+        eq(m.rd(pc, len(code)), code)
+        m.wr(pc, b"\x90" * len(code))
+        m.uc.ctl_flush_tb()
+        try:
+            session.deliver(tag, body)
+        except AssertionError as exc:
+            eq(exc.args[0], ("got", [key for key in full if key != skip], "expected", full))
+            print(f"rejected {pc:#x} missing {skip}")
+        else:
+            raise AssertionError(f"accepted {pc:#x}")
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--player", type=Path, required=True)
+    ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    ap.add_argument("--negative", action="store_true")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--player", type=Path)
+    mode.add_argument("--previous", type=Path, help="expect the historical direct borrow of each capture")
     ap.add_argument("--check", action="store_true", required=True)
     args = ap.parse_args()
     if not __debug__:
         ap.error("run with Python assertions enabled")
     emu.SO = str(REFERENCE.resolve())
     eq(sha256(REFERENCE.read_bytes()).hexdigest(), SHA256)
-    print("Linux player", sha256(args.player.read_bytes()).hexdigest())
+    player = args.player or args.previous
+    print("Linux player", sha256(player.read_bytes()).hexdigest())
     print("Linux reference", SHA256)
-    a, b = Session(None), Session(args.player)
+    a, b = Session(None), Session(player, previous=args.previous is not None)
     cases = [
         # Tick 108 is sampled with and without the matching queue event.
         (99, dict(info=(31, 100)), (31,), None, None),
@@ -345,11 +450,22 @@ def main():
             for start, now, age in [(100, 107, 7), (100, 108, 1), (120, 129, 9)]
         ],
     )
+    for session in (a, b):
+        eq([e for e, _ in session.deliveries], [EVENTS[0], EVENTS[1], EVENTS[0]])
+    if args.previous:
+        eq(b.cached, set(EVENTS))
+        eq(sum("lookup" in seq for _, seq in b.deliveries), 2)
+    else:
+        eq(b.deliveries, a.deliveries)
+    print("callback paths", b.deliveries)
     eq(a.draws, 384)
     eq(sum(a.receivers.values()), a.draws)
     for label, session in (("reference", a), ("player", b)):
         print(label, "RNG loads", dict(session.loads), "observed u64 entries", dict(session.receivers))
-    print("PASS", len(trace), "paired draws,", len(trace) - 1, "paired processes, 1 clear")
+    if args.negative:
+        negatives()
+    label = "Historical" if args.previous else "PASS"
+    print(label, len(trace), "paired draws,", len(trace) - 1, "paired processes, 1 clear")
     print("Per image:", dict(counts), "compared bytes:", dict(sizes))
 
 
