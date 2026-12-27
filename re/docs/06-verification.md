@@ -12363,3 +12363,36 @@ done
 "$P" re/tools/effect_process_scene.py --check --client "$D"
 "$P" re/tools/live_replay_check.py --client "$D" --require-snapshot
 ```
+
+## 475. 房间行何时读取人数
+
+〔观测〕Linux 2.0.60 的 `GraphwarLanVBox::process`（`0x4f90b0`）有两条目录更新路径。两处 `Label::set_text` 都传 `&String`。房名直接借用目录项开头的字符串。人数标签两侧各有两个空格。下表给调用或读写指令地址，[探针](../tools/vbox_text.py)的 `--trace` 在调用处记录返回地址，在读写处记录指令地址。
+
+| 来源 | 设房名 | 分配 2 字节 / 写 `0x2020` / 读人数 | 释放数字串 | 设人数 | 释放带空格串 |
+|---|---|---|---|---|---|
+| LAN | `0x4fb2a4` | `0x4fb33e / 0x4fb350 / 0x4fb36c` | `0x4fb4a4` | `0x4fb4d3` | `0x4fbcf1` |
+| Global | `0x4f9e16` | `0x4f9eb0 / 0x4f9ec2 / 0x4f9ede` | `0x4fa016` | `0x4fa045` | `0x4fa84b` |
+
+〔逐位〕Linux 原件和普通、录像、1.96 v0 三库各跑 28 帧，比较 240 个事件并另查每帧一次前缀写入。24 个常规样例覆盖 0、十进制位数边界和 `u32::MAX`。名字包括空串、Unicode、嵌入 NUL、带空格及长串。房名与人数字节、人数缓冲区容量相同。〔观测〕数字串在设置前释放。含空格的结果到四个纹理解除引用后才释放，此时加载器仍有一份共享借用。
+
+〔观测〕原版先向分配器申请两字节，写好空格才读 `GameInfo +56` 的四字节人数。旧版 `6422cce3` 先读人数再传给单独的格式化函数。两种来源各加两帧，在首次分配时把模拟输入从 0 改成最大值或反向改写。原版和新三库四次都显示改写后的值，旧三库仍显示改写前的值。现在让调用处直接拼接，独立格式化函数只供离线模型使用。〔未知〕实际玩家进程能否在该点观察到同步改写。此实验只检验取值时点。
+
+〔观测〕另外三库各通过 12 帧 464 项房间更新观察、23 组加入按钮和行回调。每库在 Godot 4.7.2 用本地公告另比 18 份快照，均连接到更新后的端口。直接返回或重新收到同来源公告时复用原行，切换来源后不复用。开发版可见测试元数据，两份玩家版均没有。没有接触公共目录服务器。
+
+## 476. 大厅借用与内联绘制检查
+
+〔观测〕[大厅探针](../tools/lobby_owner.py)保留引擎绑定替身，开始时设置一次可变借用，释放时执行双方真实的 `BorrowState::decrement_mut`（Linux 原件 `0x9ba7e8 → 0x8ca920`）。每次再绑定、按钮按下和调用结束时检查状态归零。先前的替身为 1.96 v0 写入了 1.99 的成功编码，误走错误处理。原件和 §475 三库各 24 次构造与销毁、112 次有效点击、32 次所有者失效后的点击。去掉前缀写入记录的 8 个反例和残留借用的 4 个反例均被拒绝。
+
+〔观测〕本次 1.96 v0 还保留 `Line2D` 构造和 `FunctionDrawer::draw` 入口，绘制内却有独立内联的 `upcast_ref` 类型检查。从 `0x4853f5` 经重定位槽 `0x997220` 到 `ensure_object_alive`（`0x89fd60`），再进入线程检查。原探针把是否拦截该引擎调用与另外两个入口是否内联绑在一起，导致模拟进到 `Thread::new`。现在三种形态都核对所到达的引擎边界。改实例编号、类名长度、操作名长度分别被拒绝。§473 两种时钟与绘制计数在 §475 新旧各三库复算一致。
+
+复跑用 §470 的环境。`L` 可换成三份库各自的路径，`OLD` 是对应旧库。实景用三个工程分别跑，`lan_output_scene.py` 对两份玩家版另加 `--player`。
+
+```bash
+"$P" re/tools/vbox_text.py --check --trace --player "$L" --previous "$OLD"
+"$P" re/tools/lan_join_pair.py --check --negative --player "$L"
+for name in vbox_update lobby_owner lobby_tabs lobby_reentry lan_tick_return function_draw_reveal; do
+    "$P" "re/tools/$name.py" --check --player "$L"
+done
+"$P" re/tools/lan_output_scene.py --check --client "$D"
+"$P" re/tools/lobby_reentry_scene.py --check --client "$D"
+```

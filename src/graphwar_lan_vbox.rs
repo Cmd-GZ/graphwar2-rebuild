@@ -23,11 +23,6 @@ pub const ROW_NODE_NAMES: [(&str, u32); 7] = [
     ("TimeModeButton", 14),
 ];
 
-/// Formats a room player count as `"  {count}  "` with two spaces on each side.
-pub fn format_player_count(count: u32) -> String {
-    "  ".to_owned() + &count.to_string() + "  "
-}
-
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/graphwar_lan_vbox_model.rs");
 
@@ -201,7 +196,7 @@ impl GraphwarLanVBox {
             let mut player_count =
                 Nodes::get_node_by_name_rec::<Label>(row.clone().upcast(), ROW_NODE_NAMES[2].0)
                     .unwrap();
-            let count = format_player_count(info.current_player_count);
+            let count = "  ".to_owned() + &info.current_player_count.to_string() + "  ";
             player_count.set_text(&count);
             let mut axis =
                 Nodes::get_node_by_name_rec::<Button>(row.clone().upcast(), ROW_NODE_NAMES[3].0)

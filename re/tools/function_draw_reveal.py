@@ -182,6 +182,9 @@ class Renderer:
             ctor = f"::construct_engine_object::<{line}>"
             if any(name.endswith(ctor) for _, name in m.symbols):
                 m._hook(ctor, self.allocate)
+                # Line2D's upcast check can be inlined independently of the
+                # constructor and FunctionDrawer::draw.
+                m._hook("::class_runtime::ensure_object_alive", self.line_alive)
             else:
                 self.inline_line(line)
             # into_arg can be folded into ExAddChild::new. Run both down to the
@@ -329,7 +332,6 @@ class Renderer:
             "fade arguments",
         )
 
-        m._hook("::class_runtime::ensure_object_alive", self.line_alive)
         pending = []
 
         def snapshot(u, *_):

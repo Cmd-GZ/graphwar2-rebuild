@@ -35,8 +35,8 @@ class Probe:
     def __init__(self, path=None):
         self.original = path is None
         self.vm = m = LinuxOracle() if self.original else Machine(path)
-        self.guard = m.alloc(32)
-        m.wr(self.guard + 24, words(7))
+        self.guard = m.alloc(48)
+        m.wr(self.guard, bytes(48))
         self.obj = [m.alloc(168) for _ in NAMES]
         self.handles = [words(0x101 + i, 0x201 + i, 0x301 + i) for i in range(3)]
         self.arg = m.alloc(8)
@@ -56,7 +56,6 @@ class Probe:
             for site in [0x4098F0, 0x409E90]:
                 m.hook(site, self.bind)
             for site, fn in [
-                (m.rq(0x9BA7E8), self.release),
                 (0x89A570, self.pressed),
                 (0x925410, self.unwrap),
                 (0x528060, self.allocate),
@@ -93,7 +92,6 @@ class Probe:
                 hook(m.pick("::GraphwarNodes>::get_node_by_name::<gw2_rebuild::" + ty + ">"), self.find)
                 hook(m.pick("::" + ty + ">>::bind_mut"), self.bind)
             for suffix, fn in [
-                ("::BorrowState>::decrement_mut", self.release),
                 ("::BaseButton>::set_pressed", self.pressed),
                 ("core::option::unwrap_failed", self.unwrap),
                 ("__rustc::__rust_alloc", self.allocate),
@@ -101,6 +99,14 @@ class Probe:
                 ("__rustc::__rust_realloc", self.realloc),
             ]:
                 hook(m.pick(suffix), fn)
+
+        # Run the library's guard release, including its own Result encoding.
+        site = 0x8CA920 if self.original else m.pick("::BorrowState>::decrement_mut")
+        m.uc.hook_add(UC_HOOK_CODE, self.release, begin=site, end=site)
+
+    def idle(self):
+        eq(self.bound, None)
+        eq(self.vm.rd(self.guard + 16, 32), bytes(32))
 
     def refs(self):
         return struct.unpack("<QQQ", self.vm.rd(self.rc, 24))
@@ -134,26 +140,27 @@ class Probe:
     def bind(self, u):
         dest, handle = args(u, DI, SI)
         i = self.handles.index(self.vm.rd(handle, 24))
-        eq(self.bound, None)
+        self.idle()
+        self.vm.wr(self.guard + 24, words(1))
         self.bound = i
         if i == 2:
             eq(handle, self.rc + 24 + 72)
         self.events.append(("bind", i, self.refs()))
-        self.vm.wr(dest, words(self.guard, self.obj[i], 7))
+        self.vm.wr(dest, words(self.guard, self.obj[i], 1))
 
-    def release(self, u):
-        dest, guard = args(u, DI, SI)
+    def release(self, u, *_):
+        guard = u.reg_read(SI)
         eq(guard, self.guard + 16)
         check(self.bound is not None)
         self.events.append(("release", self.bound, self.refs()))
         self.bound = None
-        self.vm.wr(dest, words(3 if self.original else MASK))
+        eq(self.vm.rd(guard, 32), words(0, 1, 0, 0))
 
     def pressed(self, u):
         ptr, flag = args(u, DI, SI)
         i = self.handles.index(self.vm.rd(ptr, 24))
         eq(ptr, self.rc + 24 + (i + 1) * 24)
-        eq(self.bound, None)
+        self.idle()
         self.events.append(("press", i, flag, self.refs()))
 
     def allocate(self, u):
@@ -231,7 +238,7 @@ class Probe:
         eq(m.invoke(self.entry, *SCOPE), self.rc)
         eq(self.refs(), (1, 4, 0))
         eq(m.rd(self.rc + 24, 96), words(self.rc, *SCOPE) + b"".join(self.handles))
-        eq(self.bound, None)
+        self.idle()
         eq(m.rd(self.obj[2] + 104, 1), b"\0")
         eq(self.lookups, 3)
         self.callbacks = {}
@@ -255,7 +262,7 @@ class Probe:
         old = self.vm.rd(self.obj[2] + 104, 1)
         self.vm.invoke(call, slot, self.arg, 0)
         eq(self.refs(), start)
-        eq(self.bound, None)
+        self.idle()
         eq(self.vm.rd(self.obj[2] + 104, 1), bytes([i]) if live else old)
         return self.events
 

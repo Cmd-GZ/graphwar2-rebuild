@@ -4,6 +4,11 @@ use std::collections::VecDeque;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_turn_manager::TurnMode;
 
+/// Formats a room player count as `"  {count}  "` with two spaces on each side.
+pub fn format_player_count(count: u32) -> String {
+    "  ".to_owned() + &count.to_string() + "  "
+}
+
 /// Owned room data returned by the backend snapshot APIs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoomSnapshot {
