@@ -238,6 +238,41 @@ class View:
                 trace[target] = trace.get(target, seen) & seen
         eq([hex(p) for p in pcs[:-1] if p not in trace[pcs[-1]]], [])
 
+    def lookup_copy(self, lookup, drop, bind, guard):
+        # The 24-byte payload begins after the discriminant. Verify both
+        # halves reach the receiver of bind before releasing the guard.
+        src = lookup - 8
+        base = imm(self.code[src][1])
+        dst = imm(self.code[bind - 4][1])
+        self.match(bind - 4, "add", f"x0, sp, #{dst:#x}")
+        pair = ("str", f"q0, [sp, #{dst:#x}]")
+        tail = ("str", f"x8, [sp, #{dst + 16:#x}]")
+        if self.code[src][0] == "add":
+            eq(self.original, False)
+            self.match(src, "add", f"x8, sp, #{base:#x}")
+            self.match(lookup + 4, "ldr", f"x8, [sp, #{base:#x}]")
+            addr = ("add", f"x8, sp, #{base + 8 - 255:#x}")
+            lo = ("ldur", "q0, [x8, #0xff]")
+            hi = ("ldr", f"x8, [sp, #{base + 24:#x}]")
+            seq = (addr, guard, lo, hi, pair, tail)
+        else:
+            self.match(src, "sub", f"x8, x29, #{base:#x}")
+            self.match(lookup + 4, "ldur", f"x8, [x29, #{-base:#x}]")
+            hi = ("ldur", f"x8, [x29, #{24 - base:#x}]")
+            if self.original:
+                lo = ("ldur", f"q0, [x29, #{8 - base:#x}]")
+                seq = (lo, hi, guard, pair, tail)
+            elif self.code[drop - 16] == guard:
+                addr = ("sub", f"x19, x29, #{base:#x}")
+                seq = (addr, hi, guard, ("ldur", "q0, [x19, #8]"), tail, pair)
+            else:
+                addr = ("sub", f"x8, x29, #{base:#x}")
+                seq = (addr, guard, ("ldur", "q0, [x8, #8]"), hi, pair, tail)
+        start = drop - 4 * len(seq)
+        eq(start, lookup + (16 if self.original else 12))
+        eq(bind, drop + 8)
+        eq(tuple(self.code[p] for p in range(start, drop, 4)), seq)
+
     def current(self, pcs):
         (
             base,
@@ -279,16 +314,10 @@ class View:
                 eq((op, test.split(",")[0]), ("cbz", reg))
             self.rtti(check, b"clone", ("add", "x0, x21, #0x18"))
             self.match(check + 4, "b", f"#{(cast - 12 if b == base else self.copy_start(up)):#x}")
-            arg = free - (12 if self.original else 20) if free == drop else free - 4
-            eq(self.code[arg], guard)
-            # Only copies of the lookup result may intervene before the release.
-            for pc in range(arg + 4, free, 4):
-                op, operands = self.code[pc]
-                eq(
-                    (op, operands.split(",")[0])
-                    in {("ldur", "q0"), ("ldur", "x8"), ("str", "q0"), ("str", "x8")},
-                    True,
-                )
+            if free == drop:
+                self.lookup_copy(lookup, drop, bind, guard)
+            else:
+                eq(self.code[free - 4], guard)
         self.match(cast - 8, "mov", "x0, x20")
         self.match(cast - 4, "mov", "x1, x19")
         self.label(lookup - 16, "x2", b"GraphwarRootNode")
@@ -399,6 +428,22 @@ def negative(view, pcs):
             (0x4B9658, ("sub", "x0, x29, #0x68")),  # drop the copy
         )
     )
+    mutate(view, cases)
+
+
+def negative_copy(view, pcs):
+    lookup, drop, bind = pcs[3:6]
+    start = lookup + (16 if view.original else 12)
+    cases = [(pc, ("nop", "")) for pc in range(start, drop, 4)]
+    cases.extend([
+        (lookup - 8, ("sub", "x8, x29, #0x48")),
+        (bind - 4, ("add", "x0, sp, #0x78")),
+        (drop - 4, view.code[drop - 8]),
+    ])
+    mutate(view, cases)
+
+
+def mutate(view, cases):
     for pc, replacement in cases:
         old = view.code[pc]
         eq(old == replacement, False)
@@ -426,8 +471,10 @@ def main():
             pcs = v.check(mode == "previous")
             print(mode, v.digest, hex(v.entry))
             print(" ".join(hex(x) for x in pcs))
-            if not path and args.negative:
-                negative(v, pcs)
+            if args.negative and mode != "previous":
+                if not path:
+                    negative(v, pcs)
+                negative_copy(v, pcs)
 
 
 if __name__ == "__main__":

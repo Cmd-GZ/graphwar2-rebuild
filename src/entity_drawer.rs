@@ -573,9 +573,10 @@ impl EntityDrawer {
     fn draw_arrows(&mut self, input: entity_drawer::EntityRingInput) {
         // Arrow radius is scaled before narrowing to f32.
         let radius = input.pos_radius * entity_drawer::RADIUS_SCALE;
-        for angle in entity_drawer::segment_angles(input.v) {
-            self.draw_offset_triangle(input.center, radius, angle, input.color);
-        }
+        let [a, b, c] = entity_drawer::segment_angles(input.v);
+        self.draw_offset_triangle(input.center, radius, a, input.color);
+        self.draw_offset_triangle(input.center, radius, b, input.color);
+        self.draw_offset_triangle(input.center, radius, c, input.color);
     }
 
     fn layout_team_overview(&self, client: Option<&GraphwarGameClient>) -> u32 {
@@ -677,7 +678,7 @@ impl EntityDrawer {
 impl EntityDrawer {
     fn layout_entity(
         &mut self,
-        id: i64,
+        id: u32,
         board: BoardVec2,
         dirty: bool,
         alive: bool,
@@ -744,11 +745,10 @@ impl EntityDrawer {
     /// Lazily fetches or creates the cached skin `Sprite2D` for entity `id`.
     fn get_entity_skin_sprite(
         &mut self,
-        id: i64,
+        id: u32,
         live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
-        let key = u32::try_from(id).ok()?;
-        if let Some(sprite) = self.sprites[0].get(&key) {
+        if let Some(sprite) = self.sprites[0].get(&id) {
             return Some(sprite.clone());
         }
         let graphics_handle;
@@ -757,12 +757,12 @@ impl EntityDrawer {
             graphics_handle =
                 client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
             graphics = graphics_handle.borrow();
-            loader.get_skin_texture(graphics.get_skin_graphics(key)?)?
+            loader.get_skin_texture(graphics.get_skin_graphics(id)?)?
         } else {
             #[cfg(not(feature = "player-build"))]
             {
                 let kind = EntityChildNode::SkinSprite;
-                let name = self.diag_entity_look_name(id, kind)?;
+                let name = self.diag_entity_look_name(i64::from(id), kind)?;
                 self.texture_for(kind, &name)?
             }
             #[cfg(feature = "player-build")]
@@ -775,18 +775,17 @@ impl EntityDrawer {
         sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
         sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
         self.base_mut().add_child(&sprite);
-        self.sprites[0].insert(key, sprite.clone());
+        self.sprites[0].insert(id, sprite.clone());
         Some(sprite)
     }
 
     /// Lazily fetches or creates the cached face `Sprite2D` for entity `id`.
     fn get_entity_face_sprite(
         &mut self,
-        id: i64,
+        id: u32,
         live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
-        let key = u32::try_from(id).ok()?;
-        if let Some(sprite) = self.sprites[1].get(&key) {
+        if let Some(sprite) = self.sprites[1].get(&id) {
             return Some(sprite.clone());
         }
         let graphics_handle;
@@ -795,12 +794,12 @@ impl EntityDrawer {
             graphics_handle =
                 client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
             graphics = graphics_handle.borrow();
-            loader.get_face_texture(graphics.get_face_graphics(key)?)?
+            loader.get_face_texture(graphics.get_face_graphics(id)?)?
         } else {
             #[cfg(not(feature = "player-build"))]
             {
                 let kind = EntityChildNode::FaceSprite;
-                let name = self.diag_entity_look_name(id, kind)?;
+                let name = self.diag_entity_look_name(i64::from(id), kind)?;
                 self.texture_for(kind, &name)?
             }
             #[cfg(feature = "player-build")]
@@ -813,18 +812,17 @@ impl EntityDrawer {
         sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
         sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
         self.base_mut().add_child(&sprite);
-        self.sprites[1].insert(key, sprite.clone());
+        self.sprites[1].insert(id, sprite.clone());
         Some(sprite)
     }
 
     /// Lazily fetches or creates the cached hat `Sprite2D` for entity `id`.
     fn get_entity_hat_sprite(
         &mut self,
-        id: i64,
+        id: u32,
         live: Option<(&GraphwarGameClient, &GraphwarTextureLoader)>,
     ) -> Option<Gd<Sprite2D>> {
-        let key = u32::try_from(id).ok()?;
-        if let Some(sprite) = self.sprites[2].get(&key) {
+        if let Some(sprite) = self.sprites[2].get(&id) {
             return Some(sprite.clone());
         }
         let graphics_handle;
@@ -833,12 +831,12 @@ impl EntityDrawer {
             graphics_handle =
                 client.get_module::<crate::graphwar_graphics_manager::GraphwarGraphicsManager>();
             graphics = graphics_handle.borrow();
-            loader.get_hat_texture(graphics.get_hat_graphics(key)?)?
+            loader.get_hat_texture(graphics.get_hat_graphics(id)?)?
         } else {
             #[cfg(not(feature = "player-build"))]
             {
                 let kind = EntityChildNode::HatSprite;
-                let name = self.diag_entity_look_name(id, kind)?;
+                let name = self.diag_entity_look_name(i64::from(id), kind)?;
                 self.texture_for(kind, &name)?
             }
             #[cfg(feature = "player-build")]
@@ -851,7 +849,7 @@ impl EntityDrawer {
         sprite.set_texture_filter(TextureFilter::LINEAR_WITH_MIPMAPS);
         sprite.set_flip_v(entity_drawer::SPRITE_FLIP_V);
         self.base_mut().add_child(&sprite);
-        self.sprites[2].insert(key, sprite.clone());
+        self.sprites[2].insert(id, sprite.clone());
         Some(sprite)
     }
 
@@ -859,21 +857,20 @@ impl EntityDrawer {
     /// Rebuilds the node on dirty live frames so text, color, and font size stay synchronized.
     fn get_entity_name_label(
         &mut self,
-        id: i64,
+        id: u32,
         live_client: Option<&GraphwarGameClient>,
     ) -> Option<Gd<RichTextLabel>> {
-        let key = u32::try_from(id).ok()?;
-        if let Some(label) = self.name_labels.get_mut(&key) {
+        if let Some(label) = self.name_labels.get_mut(&id) {
             if live_client.is_none() || !self.kernel_dirty {
                 return Some(label.clone());
             }
             label.queue_free();
-            self.name_labels.remove(&key);
+            self.name_labels.remove(&id);
         }
 
         let Some(client) = live_client else {
             #[cfg(not(feature = "player-build"))]
-            return self.diag_create_name_label(key);
+            return self.diag_create_name_label(id);
             #[cfg(feature = "player-build")]
             return None;
         };
@@ -883,7 +880,7 @@ impl EntityDrawer {
         let names = names.borrow();
         let colors = client.get_module::<crate::graphwar_color_manager::GraphwarColorManager>();
         let colors = colors.borrow();
-        let owner = soldiers.get_soldier_owner(key)?;
+        let owner = soldiers.get_soldier_owner(id)?;
         let name = names.get_name(owner)?;
         let rgb = colors.get_color(owner).map_or(0, |color| color.to_u32());
         let scene = load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE);
@@ -899,7 +896,7 @@ impl EntityDrawer {
         label.pop();
         label.pop();
         self.base_mut().add_child(&label);
-        self.name_labels.insert(key, label.clone());
+        self.name_labels.insert(id, label.clone());
         Some(label)
     }
 
@@ -1127,7 +1124,7 @@ impl IControl for EntityDrawer {
                     continue;
                 };
                 self.layout_entity(
-                    i64::from(id),
+                    id,
                     BoardVec2::new(pos.pos_x, pos.pos_y),
                     self.kernel_dirty,
                     life.get_alive(id) != Some(false),

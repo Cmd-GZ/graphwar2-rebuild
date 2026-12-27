@@ -551,9 +551,10 @@ impl EntityDrawer {
             Vec::new()
         };
         for (id, entity_board, dead_ticks) in snapshot {
+            let Ok(id) = u32::try_from(id) else { continue };
             let board = table
                 .iter()
-                .find(|(key, _)| i64::from(*key) == id)
+                .find(|(key, _)| *key == id)
                 .map(|(_, pos)| BoardVec2::new(pos[0], pos[1]))
                 .unwrap_or(entity_board);
             self.layout_entity(id, board, dirty, dead_ticks.is_none(), show_names, None, || dead_ticks);
@@ -1040,7 +1041,10 @@ impl EntityDrawer {
         if !found {
             return;
         }
-        if let Some(mut label) = self.get_entity_name_label(id, None) {
+        if let Some(mut label) = u32::try_from(id)
+            .ok()
+            .and_then(|id| self.get_entity_name_label(id, None))
+        {
             label.set_text(&name);
         }
         self.relayout();
@@ -1061,7 +1065,10 @@ impl EntityDrawer {
         if !found {
             return;
         }
-        if let Some(mut label) = self.get_entity_name_label(id, None) {
+        if let Some(mut label) = u32::try_from(id)
+            .ok()
+            .and_then(|id| self.get_entity_name_label(id, None))
+        {
             label.add_theme_color_override(&StringName::from("default_color"), color);
         }
     }

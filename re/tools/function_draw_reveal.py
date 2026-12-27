@@ -298,23 +298,64 @@ class Renderer:
         ops = [f"{i.mnemonic} {i.op_str}" for i in code]
 
         def locate(*seq):
-            [i] = [k for k, op in enumerate(ops) if op == seq[0] and ops[k : k + len(seq)] == list(seq)]
-            return i
+            hits = [k for k, op in enumerate(ops) if op == seq[0] and ops[k : k + len(seq)] == list(seq)]
+            check(len(hits) == 1, ("inline drawer", seq, hits))
+            return hits[0]
 
-        ptr = locate(
-            "mov rax, qword ptr [rsi - 0x20]", "mov qword ptr [rsp], rax",
-            "mov r13, qword ptr [rsi - 0x18]",
+        def slot(offset):
+            return f"[rsp + {offset:#x}]" if offset else "[rsp]"
+
+        # Keep path, length, count and shooter ID tied to one allocation of
+        # the inline frame. In the 1.96 layout r15 holds length, then RGB.
+        ptr = locate("mov rax, qword ptr [rsi - 0x20]")
+        path_slot = code[ptr + 1].disp
+        layouts = {
+            0: (R13, 0x18, 0x148),
+            0x160: (R13, 0x10, 0xE0),
+            0x158: (R15, 0, 0x138),
+        }
+        check(path_slot in layouts, ("unrecognized path slot", hex(path_slot)))
+        length, sid_slot, count_slot = layouts[path_slot]
+        reg = "r13" if length == R13 else "r15"
+        owner = slot(sid_slot)
+        check(
+            ops[ptr + 1 : ptr + 4] == [
+                f"mov qword ptr {slot(path_slot)}, rax",
+                f"mov {reg}, qword ptr [rsi - 0x18]",
+                f"mov eax, dword ptr {owner}",
+            ],
+            "path, length and owner",
         )
         prefix = locate(
-            "cmp r13, rcx", "cmovb rcx, r13", "mov qword ptr [rsp + 0x148], rcx",
-            "mov r14d, dword ptr [rsp + 0x18]",
+            f"cmp {reg}, rcx", f"cmovb rcx, {reg}", f"mov qword ptr {slot(count_slot)}, rcx",
+            f"mov r14d, dword ptr {owner}",
         ) + 2
-        update = locate(
-            "mov r15d, 0xff", "mov dword ptr [rsp + 0x50], r14d",
-            "mov rdi, qword ptr [rsp + 0x120]", "lea rsi, [rsp + 0x50]",
-        ) + 1
+        rgb = locate(
+            "movzx eax, word ptr [rcx + r8*8 - 4]", "movzx r15d, byte ptr [rcx + r8*8 - 2]",
+            "shl r15d, 0x10", "or r15, rax",
+        )
+        if length == R13:
+            update = locate(
+                "mov r15d, 0xff", "mov dword ptr [rsp + 0x50], r14d",
+                "mov rdi, qword ptr [rsp + 0x120]", "lea rsi, [rsp + 0x50]",
+            ) + 1
+            check(ops[rgb + 4] == f"jmp {code[update].address:#x}", "packed RGB")
+            fade = locate("mov dword ptr [rsp + 0x20], ebp", "cmp qword ptr [r13 + 0x98], 0")
+            tick_slot = 0x12C
+        else:
+            update = locate(
+                f"mov r14d, dword ptr {owner}", "mov dword ptr [rsp + 0x30], r14d",
+                "mov rdi, qword ptr [rsp + 0x118]", "lea rsi, [rsp + 0x30]",
+            ) + 1
+            check(rgb + 5 == update, "packed RGB")
+            for target in (update - 1, update):
+                locate("mov r15d, 0xff", f"jmp {code[target].address:#x}")
+            fade = locate(
+                "mov dword ptr [rsp + 0x70], ebp", "mov rax, qword ptr [rsp + 0x10]",
+                "cmp qword ptr [rax + 0x98], 0",
+            )
+            tick_slot = 0x124
         check(ops[update + 3] == f"call {m.pick('::hash_one::<&u32>'):#x}", "line key hash")
-        fade = locate("mov dword ptr [rsp + 0x20], ebp", "cmp qword ptr [r13 + 0x98], 0")
         call = code[fade - 1]
         check(
             ptr < prefix < update < fade and ops[fade - 1].startswith("call qword ptr [rip "),
@@ -327,7 +368,7 @@ class Renderer:
         )
         check(
             ops[fade - 4 : fade - 1] == [
-                "mov ebp, dword ptr [rsp + 0x18]", "mov esi, ebp", "mov edx, dword ptr [rsp + 0x12c]",
+                f"mov ebp, dword ptr {owner}", "mov esi, ebp", f"mov edx, dword ptr {slot(tick_slot)}",
             ],
             "fade arguments",
         )
@@ -337,12 +378,15 @@ class Renderer:
         def snapshot(u, *_):
             sp = u.reg_read(SP)
             check(not pending, "unfinished line update")
-            pending.append((m.u32(sp + 0x18), m.rq(sp), u.reg_read(R13), u.reg_read(CX)))
+            pending.append((m.u32(sp + sid_slot), m.rq(sp + path_slot), u.reg_read(length), u.reg_read(CX)))
 
         def line(u, *_):
             sp = u.reg_read(SP)
             sid, path, n, count = pending.pop()
-            check((sid, path, count) == (u.reg_read(R14), m.rq(sp), m.rq(sp + 0x148)), "line arguments")
+            check(
+                (sid, path, count) == (u.reg_read(R14), m.rq(sp + path_slot), m.rq(sp + count_slot)),
+                "line arguments",
+            )
             self.record_update(sid, path, n, count, u.reg_read(R15))
 
         for index, hook in [(prefix, snapshot), (update, line), (fade, lambda u, *_: self.fade(u, BP))]:
