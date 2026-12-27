@@ -493,6 +493,8 @@ pub fn classify_button_command(cmd: &str) -> ButtonCommand<'_> {
 
 /// Host callbacks invoked while dispatching UI button commands.
 pub trait CommandBusHost {
+    type VideoFrame;
+
     fn on_show_screen(&mut self, screen: Screen);
     fn on_show_pop_up(&mut self, popup: Screen);
     fn on_populate_join_level_popup(&mut self, _level_key: &str) {}
@@ -545,9 +547,7 @@ pub trait CommandBusHost {
         true
     }
     fn on_replay_pause(&mut self) {}
-    fn on_start_video(&mut self, _summary: bool) -> bool {
-        true
-    }
+    fn on_start_video(&mut self, summary: bool) -> Option<Self::VideoFrame>;
     fn on_video_target(&mut self, summary: bool);
     fn on_log(&mut self, _line: u32, _message: &str) {}
     fn on_iap_unlock_skins(&mut self) {}
@@ -642,11 +642,9 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_show_screen(Screen::GameSetup);
         }
         ButtonCommand::SaveClip => {
-            if !host.on_start_video(false) {
+            let Some(_image) = host.on_start_video(false) else {
                 return parsed;
-            }
-            host.on_disable_replay_buttons();
-            host.on_play_screen_queue_redraw();
+            };
             host.on_plane_queue_redraw();
             // Mute and pause playback first, then resolve the next clip checkpoint strictly after the current tick.
             host.on_set_hidden_muted(true);
@@ -693,9 +691,9 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
                 host.on_log(532, "Waiting for permissions.");
                 *host.permission_wait_mut() = true;
             }
-            if !host.on_start_video(true) {
+            let Some(_image) = host.on_start_video(true) else {
                 return parsed;
-            }
+            };
             host.on_replay_first_checkpoint();
             host.on_plane_clear_state();
             host.on_disable_replay_buttons();
@@ -1354,21 +1352,6 @@ impl GraphwarRootNode {
         }
         self.capture_countdown = None;
     }
-
-    #[cfg(feature = "video-codecs")]
-    fn start_video(&mut self, summary: bool) -> Result<bool, &'static str> {
-        let Some(image) = self.viewport_image_live()? else {
-            return Ok(false);
-        };
-        let writer = GraphwarVideoWriter::new(image.get_width(), image.get_height(), summary);
-        self.video_writer = Some(writer);
-        Ok(true)
-    }
-
-    #[cfg(not(feature = "video-codecs"))]
-    fn start_video(&mut self, _summary: bool) -> Result<bool, &'static str> {
-        Err("Video export requires a build with video-codecs")
-    }
 }
 
 #[cfg(all(feature = "gdext-bindings", feature = "video-codecs"))]
@@ -1462,6 +1445,8 @@ impl VideoCaptureHost for GraphwarRootNode {
 
 #[cfg(feature = "gdext-bindings")]
 impl CommandBusHost for GraphwarRootNode {
+    type VideoFrame = Gd<Image>;
+
     fn permission_wait_mut(&mut self) -> &mut bool {
         &mut self.waiting_for_permissions
     }
@@ -1488,16 +1473,37 @@ impl CommandBusHost for GraphwarRootNode {
         self.backend.borrow_mut().pause_replay();
     }
 
-    fn on_start_video(&mut self, summary: bool) -> bool {
-        match self.start_video(summary) {
-            Ok(started) => started,
-            Err(reason) => {
-                self.show_save_result_live(reason.to_owned());
-                self.finish_capture_live();
-                self.is_saving_summary = false;
-                false
+    fn on_start_video(&mut self, summary: bool) -> Option<Self::VideoFrame> {
+        #[cfg(feature = "video-codecs")]
+        let reason = if DisplayServer::singleton().get_name() == "headless" {
+            "No viewport image"
+        } else {
+            let screen = self.screens.get_mut(Screen::PlayScreen.name())?;
+            if summary {
+                let viewport_image = screen.get_viewport().unwrap().get_texture().unwrap().get_image().unwrap();
+                let size = viewport_image.get_size();
+                self.video_writer = Some(GraphwarVideoWriter::new(size.x, size.y, true));
+                return Some(viewport_image);
+            } else {
+                let viewport_image = screen.get_viewport().unwrap().get_texture().unwrap().get_image().unwrap();
+                let size = viewport_image.get_size();
+                self.video_writer = Some(GraphwarVideoWriter::new(size.x, size.y, false));
+                if let Some(panel) = &self.play_screen_control {
+                    panel.borrow_mut().disable_replay_buttons();
+                }
+                screen.queue_redraw();
+                return Some(viewport_image);
             }
-        }
+        };
+        #[cfg(not(feature = "video-codecs"))]
+        let reason = {
+            let _ = summary;
+            "Video export requires a build with video-codecs"
+        };
+        self.show_save_result_live(reason.to_owned());
+        self.finish_capture_live();
+        self.is_saving_summary = false;
+        None
     }
 
     fn on_video_target(&mut self, summary: bool) {

@@ -5,7 +5,9 @@ Run the guest backend, root dispatch and state transition. Intercept the Godot
 screen and label, viewport, writer and media calls. No sockets or output media.
 A prior clip is completed on the reference only. The optional player comparison
 checks the navigation and teardown. The video comparison supplies the same prior
-target at the next button press, and inspects writer presence and control state.
+target at the next button press and follows the Image through backend cleanup.
+--early-video expects the old split size query and early Image release.
+--previous-video checks the earlier writer and clock differences with startup stubbed.
 """
 
 import argparse
@@ -15,13 +17,16 @@ import json
 import struct
 from pathlib import Path
 
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import (
     UC_X86_REG_RBX as BX,
     UC_X86_REG_RIP as IP,
 )
 
 from unicorn.x86_const import UC_X86_REG_RBP as BP
+from video_target_order import Startup
+from gdext_layout import linux_player_layout
+from screenshot_lifetime import HASH, player_shift
 from player_machine import DI, SP, client_process_entry
 from replay_injection_scope import Case, Run, Stopped, writeq
 from eval_oracle import linux_math_symbol
@@ -36,6 +41,7 @@ TABLES = dict(checkpoints=[83649, 83873, 86581], clips=[83354, 83913, 86581])
 END = (86581, 86581, 204, 6)
 FRAMES = [(83649, 83649, 178, 5), (83873, 83873, 181, 5), (86581, 86581, 204, 7)]
 MASK = (1 << 64) - 1
+DROP = "::drop_glue::<core::option::Option<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>>"
 
 
 class Original(Video, Backend):
@@ -73,6 +79,47 @@ class Original(Video, Backend):
         self.actions = []
         for pc, tag in [(0x516370, "disconnect"), (0x5215A0, "client"), (0x521930, "player")]:
             self.trace(pc, lambda u, pc, label=tag: self.actions.append(label))
+
+    def button(self, name):
+        assert name == "save_clip"
+        # The same engine calls run during frame capture. Observe only the button.
+        events = []
+        target = self.u32(self.root + 0x16FC)
+        size, release = self.rq(0x9BAA58), self.rq(0x9BA8B8)
+        assert size == 0x8B6FB0
+        size_impl, release_impl = self.hook_funcs[size], self.hook_funcs[release]
+        slot = self.back + 16
+
+        def observe(u, event, callback):
+            assert self.rq(slot) == 0
+            handle = self.rq(u.reg_read(DI))
+            events.append((event, handle, len(self.ops), self.u32(self.root + 0x16FC)))
+            return callback(u)
+
+        def borrow(u, access, addr, width, value, _):
+            assert width == 8
+            events.append(("backend", value & MASK))
+
+        self.hook_funcs[size] = lambda u: observe(u, "size", size_impl)
+        self.hook_funcs[release] = lambda u: observe(u, "release", release_impl)
+        watch = self.uc.hook_add(UC_HOOK_MEM_WRITE, borrow, begin=slot, end=slot + 7)
+        try:
+            state = super().button(name)
+        finally:
+            self.uc.hook_del(watch)
+            self.hook_funcs[size], self.hook_funcs[release] = size_impl, release_impl
+        # First pause the replay, then resolve the target in a second borrow.
+        assert events == [
+            ("release", 2, 3, target),
+            ("size", 3, 3, target),
+            ("backend", MASK),
+            ("backend", 0),
+            ("backend", MASK),
+            ("backend", 0),
+            ("release", 3, len(self.ops), state["target"]),
+        ], events
+        assert self.ops[:4] == [["viewport"], ["texture"], ["image"], ["new", 33, 31, 0]]
+        return state
 
     def advance(self):
         d = self.step("frame", 0)
@@ -162,7 +209,74 @@ def words(*items):
     return struct.pack(f"<{len(items)}Q", *items)
 
 
-def player(path, data, *, video=False, previous=False, ended=False):
+class Clip(Startup):
+    """Attach the engine and writer boundaries to the already advanced player."""
+
+    def __init__(self, m, path, root, backend, panel, ops, cleanup):
+        self.m, self.root, self.backend, self.panel = m, root, backend, panel
+        self.original = self.summary = False
+        self.w, self.h, self.none = 33, 31, MASK
+        self.hi = root + player_shift(m, m.pick("::GraphwarRootNode>::request_permissions_result"))
+        assert self.hi == root + 0x1500
+        self.ops, self.cleanup = ops, cleanup
+        self.trace, self.strings = self, []
+        self.layout = linux_player_layout(m, path)
+        m.wr(self.layout.binding + self.layout.live, b"\x01")
+        drop = m.alloc(8)
+        m.wr(self.layout.binding + 0x11E0, words(drop))
+        self.hook(drop, lambda u: 0)
+        for pc in {pc for pc, n in m.symbols if n.endswith(">>::check_rtti")}:
+            self.hook(pc, lambda u: 0)
+        self.screen_map(m.sites(HASH)[0])
+        m.wr(self.hi + 0x138, words(self.ctrl, 7, 6, 1))
+        self.endpoints()
+        for name, callback in (
+            ("get_size", self.size),
+            ("get_width", self.width),
+            ("get_height", self.height),
+        ):
+            for pc in {p for p, n in m.symbols if n.endswith("::Image>::" + name)}:
+                self.hook(pc, callback)
+        self.hook(m.pick("::GraphwarVideoWriter>::new"), self.new)
+        self.borrows = []
+        slot = backend + 16
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.borrow, begin=slot, end=slot + 7)
+
+    def borrow(self, u, access, addr, width, value, _):
+        assert width == 8
+        self.borrows.append((value & MASK, len(self.ops)))
+
+    def add(self, name, *args):
+        if name in ("drop", "enable"):
+            self.cleanup(name)
+        elif name == "release":
+            (handle,) = args
+            self.ops.append({2: "release-texture", 3: "release-image"}[handle])
+        else:
+            assert args == ((0,) if name == "new" else ()), (name, args)
+            self.ops.append(name)
+
+    def check(self, ended, early):
+        expected = ["viewport", "texture", "image", "release-texture"]
+        expected += ["get_width", "get_height"] if early else ["get_size"]
+        expected.append("new")
+        if early:
+            expected.append("release-image")
+        expected += ["disable", "redraw", "mute"]
+        pause = len(expected)
+        if ended:
+            expected += ["drop", "enable"]
+        target_done = len(expected)
+        if not early:
+            expected.append("release-image")
+        assert self.ops == expected, ("clip lifetime", self.ops, expected)
+        assert self.borrows == [
+            (MASK, pause), (0, pause), (MASK, pause), (0, target_done)
+        ], ("clip borrows", self.borrows)
+        assert self.m.rq(self.panel + 16) == 0
+
+
+def player(path, data, *, video=False, previous=False, early=False, ended=False):
     m = PlayerRoom(path, 12345)
     for name in ("sin", "cos", "log", "exp", "tan", "log10"):
         m.rounding[name] = linux_math_symbol(m.libm, name)
@@ -236,7 +350,6 @@ def player(path, data, *, video=False, previous=False, ended=False):
     m.wr(panel, words(2, 1, 0))
     m.wr(root + 0x16C8, words(panel))
     # No audio controller in this paired path. The reference observes mute.
-    hook("::CommandBusHost>::on_start_video", start)
     hook("::CommandBusHost>::on_disable_replay_buttons", lambda u: ops.append("disable"))
     hook("::CommandBusHost>::on_play_screen_queue_redraw", lambda u: ops.append("redraw"))
     hook("::CommandBusHost>::on_set_hidden_muted", lambda u: ops.append("mute"))
@@ -248,14 +361,20 @@ def player(path, data, *, video=False, previous=False, ended=False):
         if ended:
             reads.append((m.rq(m.tick - 24) - clock, m.rq(m.tick - 8), m.rq(backend + 16)))
 
-    hook("::GraphwarPlayScreenControl>::enable_replay_buttons", lambda u: cleanup("enable"))
-    hook(
-        "::drop_glue::<core::option::Option<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>>",
-        lambda u: cleanup("drop"),
-    )
+    if previous:
+        # Historical cleanup and shared-clock variant. Its old video stub provides
+        # no evidence on the frame scope.
+        hook("::CommandBusHost>::on_start_video", start)
+        hook("::GraphwarPlayScreenControl>::enable_replay_buttons", lambda u: cleanup("enable"))
+        hook(DROP, lambda u: cleanup("drop"))
+    else:
+        clip = Clip(m, path, root, backend, panel, ops, cleanup)
+        hook(DROP, clip.drop)
     m.uc.ctl_flush_tb()
     for old in [83913] if ended else [0, 83913]:
         ops.clear()
+        if not previous:
+            clip.borrows.clear()
         m.wr(root + 0xC8, words(MASK))
         m.wr(root + 0x16FC, struct.pack("<I", old))
         press("save_clip")
@@ -263,13 +382,14 @@ def player(path, data, *, video=False, previous=False, ended=False):
         assert m.u32(root + 0x16FC) == old
         assert (m.rq(root + 0xC8) == MASK) == (previous or ended)
         assert m.rq(backend + 16) == 0
-        if ended:
+        if previous:
             assert ops == ["new", "disable", "redraw", "mute", "drop", "enable"], ops
+        else:
+            clip.check(ended, early)
+        if ended:
             assert reads == [(0 if previous else 1, 0, MASK)] * 2, reads
             assert m.rq(m.tick - 24) == clock
             print("Player EndingGame", END, "guards at drop/enable", reads)
-        else:
-            assert ops == ["new", "disable", "redraw", "mute"] + (["drop", "enable"] if previous else [])
 
 
 def frame_clock(path, summary, held, present, previous=False):
@@ -320,12 +440,12 @@ def frame_clock(path, summary, held, present, previous=False):
     return got, tuple(c.trace)
 
 
-def clocks(video, old):
+def clocks(videos, old):
     for held in (0, 1, MASK):
         for present in (True, False):
             expected = frame_clock(None, False, held, present)
             assert expected == frame_clock(None, True, held, present)
-            if video:
+            for video in videos:
                 observed = frame_clock(video, False, held, present)
                 assert observed == expected, (held, present, expected, observed)
             if old:
@@ -338,13 +458,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--player", type=Path)
-    parser.add_argument("--video", type=Path)
-    parser.add_argument("--previous-video", type=Path)
+    parser.add_argument("--video", type=Path, help="current video player, one size query and late release")
+    parser.add_argument(
+        "--early-video", type=Path, action="append", default=[],
+        help="unstripped player with separate width and height and early Image release",
+    )
+    parser.add_argument(
+        "--previous-video", type=Path, help="older writer cleanup and shared frame clock",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("Run without -O")
     emu.SO = str(REF_DIR / "game/libgraphwarrust.so")
-    clocks(args.video, args.previous_video)
+    videos = [*args.early_video, *([args.video] if args.video else [])]
+    clocks(videos, args.previous_video)
     files, _ = verify_corpus(SNAPSHOT)
     assert CASE in files
     path = SNAPSHOT / CASE
@@ -358,6 +485,9 @@ def main():
     Original().check(control, True, ended=True)
     if args.player:
         player(args.player, data)
+    for lib in args.early_video:
+        player(lib, data, video=True, early=True)
+        player(lib, control, video=True, early=True, ended=True)
     for lib, previous in [(args.previous_video, True), (args.video, False)]:
         if lib:
             player(lib, data, video=True, previous=previous)

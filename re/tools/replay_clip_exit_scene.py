@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
 import shutil
 import socket
 import subprocess
@@ -44,10 +43,11 @@ NATIVE = {
         query=0x515140,
         add=0x4F0E20,
         save=0x4F0610,
-        hidden=0x4BF000,
+        mute=0x89D7A0,
     ),
     "fields": dict(
-        mode=0x1704, prev=0x1705, writer=0xC8, target=0x16FC, tick=88, cursor=8, absent="0x8000000000000000"
+        mode=0x1704, prev=0x1705, writer=0xC8, target=0x16FC, tick=88, cursor=8,
+        audio=0x16F0, hidden=0xE9, absent="0x8000000000000000",
     ),
 }
 
@@ -239,7 +239,7 @@ function state() {
 hook("frame", {
     onEnter(args) {
         root = ptr(args[0].toString());
-        f = {calls:[], commands:[], played:null};
+        f = {calls:[], commands:[], played:null, muteSites:[], mutes:[]};
     },
     onLeave() {
         if (active && ++n <= 96) {
@@ -281,8 +281,19 @@ hook("button", {onEnter(args) {
 for (const k of ["create", "disable", "enable", "add", "save"]) {
     hook(k, {onEnter() { if (root && active) f.calls.push(k); }});
 }
-hook("hidden", {onEnter(args) {
-    if (root && active) f.calls.push("hidden"+(args[1].toUInt32() & 1));
+// The exit path can inline the hidden flag assignment without calling
+// the button host wrapper. Observe the common engine call after the store.
+hook("mute", {onEnter(args) {
+    if (!root || !active) return;
+    const rc = root.add(fields.audio).readPointer();
+    if (rc.isNull()) throw new Error("missing audio controller");
+    const user = rc.add(fields.hidden-1).readU8();
+    const hidden = rc.add(fields.hidden).readU8();
+    const bus = args[1].toInt32();
+    const effective = args[2].toUInt32() & 255;
+    f.muteSites.push(this.returnAddress.sub(base).toString());
+    f.mutes.push([user, hidden, bus, effective]);
+    f.calls.push("hidden"+hidden);
 }});
 hook("query", {onEnter() {
     if (!root || !active) return;
@@ -363,15 +374,39 @@ def snapshot_fields(body, start, mode):
     return dict(mode=mode, prev=prev, writer=writer, absent=absent, target=target)
 
 
-def root_register(rows):
+def root_register(rows, arg="rdi"):
     """Find the saved root receiver before the first call."""
     copies = []
     for _, ins in rows:
         if ins.startswith("call "):
             break
-        if m := re.fullmatch(r"mov (r\w+),rdi", ins):
+        if m := re.fullmatch(rf"mov (r\w+),{arg}", ins):
             copies.append(m[1])
     return only(copies, "root receiver")
+
+
+def video_receiver(rows):
+    """A returned image occupies a tag and two words, before self in the ABI."""
+    out = root_register(rows)
+    body = [ins for _, ins in rows]
+    present = f"mov QWORD PTR [{out}],0x1"
+    if present not in body:
+        return out  # Older bool-returning helper.
+    i = only((j for j, ins in enumerate(body) if ins == present), "image tag")
+    parts = body[max(0, i - 3):i]
+    words = all(
+        any(re.fullmatch(rf"mov QWORD PTR \[{out}\+{offset:#x}\],r\w+", ins) for ins in parts)
+        for offset in (8, 16)
+    )
+    # Other builds copy the two words from the stack with one vector move.
+    packed = i >= 2 and re.fullmatch(r"movups (xmm\d+),XMMWORD PTR \[rsp\+0x\w+\]", body[i - 2])
+    require(
+        f"mov QWORD PTR [{out}],0x0" in body
+        and body[i + 1:i + 2] == [f"mov rax,{out}"]
+        and (words or (packed and body[i - 1] == f"movups XMMWORD PTR [{out}+0x8],{packed[1]}")),
+        "incomplete viewport image return",
+    )
+    return root_register(rows, "rsi")
 
 
 def direct_fields(mode, frame, start, scope, capture):
@@ -414,7 +449,7 @@ def direct_fields(mode, frame, start, scope, capture):
         ),
         "missing matching writer presence check in process",
     )
-    maker = root_register(start)
+    maker = video_receiver(start)
     require(
         any(
             ins == f"lea rdi,[{maker}+{writer:#x}]"
@@ -455,6 +490,27 @@ def layout(button, player, start, live=None):
     return dict(fields, cursor=field("QWORD"), tick=field("DWORD"))
 
 
+def mute_fields(rows):
+    """Locate the audio Rc and the two adjacent booleans before Master is updated."""
+    body = [ins for _, ins in rows]
+    rc, offset = only(
+        ((m[1], int(m[2], 16)) for ins in body
+         if (m := re.fullmatch(r"mov (r\w+),QWORD PTR \[rdi\+(0x\w+)\]", ins))),
+        "audio receiver",
+    )
+    stores = rf"mov BYTE PTR \[{rc}\+(0x\w+)\],(\w+)"
+    hidden, bit = only(
+        ((int(m[1], 16), m[2]) for ins in body if (m := re.fullmatch(stores, ins))),
+        "hidden mute assignment",
+    )
+    require(
+        f"or {bit},BYTE PTR [{rc}+{hidden - 1:#x}]" in body
+        and f"mov QWORD PTR [{rc}+0x10],0xffffffffffffffff" in body,
+        "expected a borrowed pair of audio flags",
+    )
+    return dict(audio=offset, hidden=hidden)
+
+
 def release(library):
     names = subprocess.check_output(["nm", "-CS", "--defined-only", library], text=True, timeout=20)
     funcs = []
@@ -478,7 +534,7 @@ def release(library):
         "create": r"::GraphwarVideoWriter>?::new$",
         "disable": r"::GraphwarPlayScreenControl>?::disable_replay_buttons$",
         "enable": r"::GraphwarPlayScreenControl>?::enable_replay_buttons$",
-        "hidden": r"::CommandBusHost>::on_set_hidden_muted$",
+        "mute": r"::AudioServer>::set_bus_mute$",
         "add": r"::GraphwarVideoWriter>?::add_frame$",
         "save": r"^MP4E_open$",
     }
@@ -502,6 +558,7 @@ def release(library):
         disassemble(library, start),
         live,
     )
+    fields.update(mute_fields(disassemble(library, find(r"::CommandBusHost>::on_set_hidden_muted$"))))
     sites = {key: sym[0] for key, sym in syms.items()}
     direct = matches(r"::GraphwarBackend>?::get_next_clip_checkpoint$")
     returns = None
@@ -569,6 +626,14 @@ def detached(target, writer=False, prev=None):
     return dict(mode=4, prev=prev, client=False, player=False, target=target, writer=writer)
 
 
+def check_master(row, bit, label):
+    """With a clean profile, manual mute stays off during the whole export."""
+    expected = [] if bit is None else [[0, bit, 0, bit]]
+    same(row["mutes"], expected, label + ".Master")
+    calls = [call for call in row["calls"] if call.startswith("hidden")]
+    same(calls, [] if bit is None else [f"hidden{bit}"], label + ".hidden")
+
+
 def review(rows, scene, media, prior, native, reference=None):
     """Check observed invariants and compare each frame to its live counterpart."""
     last = 51 if prior else 9
@@ -592,12 +657,21 @@ def review(rows, scene, media, prior, native, reference=None):
     require(rows[0].get("none") in ((8,) if native else (8, 255)), "unexpected menu state tag")
     rows = [{k: v for k, v in row.items() if k != "none"} for row in rows]
 
+    # The fresh user profile starts unmuted and no command toggles user mute.
+    # Completion and exit each write Master even when it is already unmuted.
+    writes = {dispatch: 1, exit_frame: 0}
+    if prior:
+        writes.update({9: 1, 50: 0})
+    else:
+        writes[dispatch + 1] = 0
+
     def inspect(i, expected):
         label = f"frame {i} ({labels.get(i, 'playback')})"
         require(i < len(rows), label + ": missing")
         row = rows[i]
         for key, value in expected.items():
             same(row.get(key), value, label + "." + key)
+        check_master(row, writes.get(i), label)
         if reference is not None:
             same(row, reference[i], label)
 
@@ -653,7 +727,7 @@ def review(rows, scene, media, prior, native, reference=None):
     same(len(scene["after"]), 3, "clip UI frames")
     same(scene["after"][0], BUSY, "clip UI")
     for dt in (1, 2):
-        calls = ["add"] if prior else ["add", "save", "enable"] if dt == 1 else []
+        calls = ["add"] if prior else ["add", "save", "enable", "hidden0"] if dt == 1 else []
         inspect(dispatch + dt, dict(commands=[], played=None, calls=calls, end=detached(old, prior)))
         same(scene["after"][dt], BUSY if prior else READY, f"clip+{dt} UI")
     check_mouse(scene, "exit")
@@ -732,6 +806,13 @@ def run(work, env, program, script, target, prior, reference=None):
     for msg in messages:
         require(msg["type"] == "send", f"native trace failure on line {msg.get('lineNumber', '?')}")
     rows = [msg["payload"] for msg in messages]
+    muted = []
+    for i, row in enumerate(rows):
+        sites = row.pop("muteSites")
+        require(len(sites) == len(row["mutes"]), "missing mute sites")
+        if sites:
+            muted.append((i, sites, row["mutes"]))
+    print(case, "Master bus writes", muted, flush=True)
     media = [p.stat().st_size > 0 for p in (home / "Pictures").rglob("*.mp4")]
     tail = [
         (i, r["commands"], r["calls"], r["end"]["writer"], r["end"]["target"])
@@ -810,6 +891,8 @@ def main():
             print(json.dumps(report, sort_keys=True))
         return 0
     stage = private_stage()
+    import resource
+
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     os.umask(0o077)
     with tempfile.TemporaryDirectory(dir=stage, prefix="clip-") as directory:

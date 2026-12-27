@@ -184,6 +184,13 @@ mod button_model;
 use button_model::{process_button_pressed, ModelHooks};
 
 impl ModelHooks for button_model::Model<'_, Host<'_>> {
+    fn start_video(&mut self, summary: bool) -> Option<()> {
+        assert_eq!(self.state.capture_active, summary);
+        assert_eq!(self.state.is_saving_summary, summary);
+        self.viewport_image().unwrap();
+        self.ops.push(json!(["new", 33, 31, u8::from(summary)]));
+        Some(())
+    }
     fn on_drop_video_writer(&mut self) {
         self.drop_writer();
     }
@@ -212,13 +219,6 @@ impl CommandBusHost for button_model::Model<'_, Host<'_>> {
     }
     fn on_request_permissions(&mut self) -> bool {
         self.ops.push(json!(["permit"]));
-        true
-    }
-    fn on_start_video(&mut self, summary: bool) -> bool {
-        assert_eq!(self.state.capture_active, summary);
-        assert_eq!(self.state.is_saving_summary, summary);
-        self.viewport_image().unwrap();
-        self.ops.push(json!(["new", 33, 31, u8::from(summary)]));
         true
     }
     fn on_play_screen_queue_redraw(&mut self) {

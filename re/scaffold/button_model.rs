@@ -32,6 +32,9 @@ impl<H> std::ops::DerefMut for Model<'_, H> {
 }
 
 pub(super) trait ModelHooks {
+    fn start_video(&mut self, _summary: bool) -> Option<()> {
+        Some(())
+    }
     fn on_setup_level(&mut self, _level_key: &str) {}
     fn on_save_game(&mut self) {}
     fn has_play_screen_control(&self) -> bool {
@@ -45,6 +48,16 @@ pub(super) trait ModelHooks {
 
 macro_rules! model_fields {
     () => {
+        type VideoFrame = ();
+
+        fn on_start_video(&mut self, summary: bool) -> Option<Self::VideoFrame> {
+            self.start_video(summary)?;
+            if !summary {
+                self.on_disable_replay_buttons();
+                self.on_play_screen_queue_redraw();
+            }
+            Some(())
+        }
         fn app_mode_mut(&mut self) -> &mut buttons::AppMode {
             &mut self.state.app_mode
         }

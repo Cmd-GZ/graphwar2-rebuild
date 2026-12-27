@@ -5,6 +5,8 @@ Run each ELF's root button dispatcher and PlayScreen lookup under Unicorn.
 The synthetic panel and display are independent of the map key. Substitute
 Godot's three getters and stop at Option::unwrap_failed without unwinding.
 The game ELFs run only in guest memory. No media output or display.
+Supply the matching Rust source with --source when testing a player built
+from a different tree. Use --shared for the older common getter function.
 """
 
 import argparse
@@ -14,6 +16,7 @@ from typing import NamedTuple
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
+from linux_oracle import REPO_ROOT
 from player_machine import AX, DI, DX, IP, SI, SP
 from screenshot_lifetime import Control, Probe, equal, words
 
@@ -24,6 +27,8 @@ VIEWS = (
     ("image", 0x9BA8B0, "::Texture2D>::get_image", 104),
 )
 LINES = {"save_clip": 573, "save_summary": 537}
+SOURCE = REPO_ROOT / "src/graphwar_root_node.rs"
+CHAIN = ".get_viewport().unwrap().get_texture().unwrap().get_image().unwrap()"
 PRIOR = 57
 
 
@@ -147,6 +152,7 @@ class Buttons(Probe):
         if self.verbose:
             print(f"  Location {location:#x} src/graphwar_root_node.rs:{line}:{column}")
         self.location = (line, column)
+        self.location_ptr = location
         self.add("unwrap")
         u.reg_write(IP, m.RET_SENTINEL)
         u.emu_stop()
@@ -277,7 +283,70 @@ def negative_control(case, reference):
     )
 
 
-def run(role, probe, reference=None):
+def check_sites(locations, source=None):
+    """Check the two unwrap chains, allowing line shifts and indentation."""
+    equal(
+        locations["save_summary", "viewport"][0]
+        < locations["save_clip", "viewport"][0],
+        True,
+        "separate summary before clip",
+    )
+    lines = source.read_text(encoding="utf-8").splitlines() if source else None
+    for command in LINES:
+        line, first = locations[command, "viewport"]
+        for name, _, _, column in VIEWS:
+            row, col = locations[command, name]
+            equal(row, line, (command, name, "single expression line"))
+            equal(col - first, column - VIEWS[0][3], (command, name, "unwrap spacing"))
+        if lines is not None:
+            start = first - 1 - CHAIN.index("unwrap")
+            equal(
+                0 < line <= len(lines) and start >= 0, True, (command, "source range")
+            )
+            equal(
+                lines[line - 1][start : start + len(CHAIN)],
+                CHAIN,
+                (command, "source chain"),
+            )
+
+
+def negative_sites(probe, samples, locations):
+    # Change only the Location payloads of the original in guest memory.
+    line, column = locations["save_clip", "texture"]
+    for reason, replacements in (
+        (
+            "separate summary before clip",
+            {n: locations["save_summary", n] for n, *_ in VIEWS},
+        ),
+        (
+            ("save_clip", "texture", "single expression line"),
+            {"texture": (line + 1, column)},
+        ),
+        (("save_clip", "texture", "unwrap spacing"), {"texture": (line, column + 1)}),
+    ):
+        changed = locations.copy()
+        for name, point in replacements.items():
+            case = Case("save_clip", name)
+            equal(probe.run(case), samples[case], case)
+            address = probe.location_ptr + 16
+            payload = probe.m.rd(address, 8)
+            try:
+                probe.m.wr(address, struct.pack("<II", *point))
+                equal(probe.run(case), samples[case], case)
+                equal(probe.location, point, case)
+                changed[case.command, name] = probe.location
+            finally:
+                probe.m.wr(address, payload)
+        try:
+            check_sites(changed)
+        except AssertionError as exc:
+            equal(exc.args[0][0], reason, "negative control")
+            print("rejected", reason)
+        else:
+            raise AssertionError(("accepted altered locations", reason))
+
+
+def run(role, probe, reference=None, *, source=SOURCE, negative=False):
     samples, locations = {}, {}
     differences = 0
     for case in cases():
@@ -294,40 +363,64 @@ def run(role, probe, reference=None):
         if sample.option_failure:
             key = case.command, case.failure
             equal(locations.setdefault(key, probe.location), probe.location, key)
+    groups = {}
     for command in LINES:
-        sites = [locations[command, name] for name, *_ in VIEWS]
+        sites = groups[command] = [locations[command, name] for name, *_ in VIEWS]
         equal(len(set(sites)), 3, (role, command, "distinct Option failure sites"))
-        print(role, command, "viewport/texture/image locations", sites)
+        exact = [col for _, col in sites] == [v[3] for v in VIEWS]
+        print(
+            role,
+            command,
+            "viewport/texture/image locations",
+            sites,
+            f"exact_columns={exact}",
+        )
     missing = sum(c.failure == "screen" for c in samples)
+    equal((missing, len(samples) - missing), (24, 9), (role, "case counts"))
     print(
         role, missing, "missing keys,", len(samples) - missing, "Option stops verified"
     )
     if reference is not None:
         equal(differences, missing if role == "previous" else 0, role)
-        print(role, differences, "differences from Linux reference")
+        print(role, differences, "event/state/log differences from Linux reference")
+    if role == "shared":
+        clip = groups["save_clip"]
+        equal(groups["save_summary"], clip, (role, "shared unwrap sites"))
+        first, column = clip[0]
+        equal(clip, [(first + i, column) for i in (0, 2, 4)], "shared lines")
+    elif role != "previous":
+        check_sites(locations, source if role == "player" else None)
+        print(role, "separate save_summary and save_clip locations verified")
+    if negative:
+        negative_sites(probe, samples, locations)
     return samples
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument(
-        "--previous", type=Path, help="unstripped old release player with video-codecs"
+        "--negative", action="store_true", help="alter reference locations in memory"
     )
-    parser.add_argument(
-        "--player", type=Path, help="strict unstripped release player with video-codecs"
-    )
+    parser.add_argument("--source", type=Path, default=SOURCE)
+    for role, help_text in (
+        ("previous", "old video build with changed missing-key behavior"),
+        ("shared", "historical video build with shared unwrap sites"),
+        ("player", "strict unstripped video build with matching source"),
+    ):
+        parser.add_argument(
+            "--" + role, type=Path, action="append", default=[], help=help_text
+        )
     parser.add_argument(
         "--trace", action="store_true", help="print PCs, locations and root state"
     )
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
-    reference = run("reference", Buttons(verbose=args.trace))
-    for role in ("previous", "player"):
-        path = getattr(args, role)
-        if path:
-            run(role, Buttons(path, args.trace), reference)
+    reference = run("reference", Buttons(verbose=args.trace), negative=args.negative)
+    for role in ("previous", "shared", "player"):
+        for path in getattr(args, role):
+            run(role, Buttons(path, args.trace), reference, source=args.source)
 
 
 if __name__ == "__main__":

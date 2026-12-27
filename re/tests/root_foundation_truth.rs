@@ -482,6 +482,10 @@ mod transition_model;
 use transition_model::process_game_state_transition;
 
 impl ModelHooks for button_model::Model<'_, BusRecorder> {
+    fn start_video(&mut self, summary: bool) -> Option<()> {
+        self.ops.push(if summary { "start_summary" } else { "start_clip" }.into());
+        Some(())
+    }
     fn on_setup_level(&mut self, level_key: &str) {
         self.ops.push(format!("setup_level:{level_key}"));
     }
@@ -612,10 +616,6 @@ impl CommandBusHost for button_model::Model<'_, BusRecorder> {
     fn on_request_permissions(&mut self) -> bool {
         self.ops.push("req_perms".into());
         self.perms_granted
-    }
-    fn on_start_video(&mut self, summary: bool) -> bool {
-        self.ops.push(if summary { "start_summary" } else { "start_clip" }.into());
-        true
     }
     fn on_iap_unlock_skins(&mut self) {
         self.ops.push("iap_unlock_skins".into());
