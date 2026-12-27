@@ -815,14 +815,15 @@ impl EntityDrawer {
         let owner = soldiers.get_soldier_owner(key)?;
         let name = names.get_name(owner)?;
         let rgb = colors.get_color(owner).map_or(0, |color| color.to_u32());
-        let mut label =
-            load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE).instantiate_as::<RichTextLabel>();
+        let scene = load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE);
+        let mut label = scene.instantiate_as::<RichTextLabel>();
         label.push_color(color_of(entity_drawer::Color::from_packed_rgb(rgb)));
         let width = self.base().get_size().x;
         label.push_font_size((width / entity_drawer::PIXELS_PER_UNIT_DIVISOR) as i32);
         label.push_outline_size(2);
         label.push_outline_color(godot::builtin::Color::BLACK);
-        label.append_text(&GString::from(format!(" {name} ").as_str()));
+        let text = " ".to_owned() + &name + " ";
+        label.append_text(&text);
         label.pop();
         label.pop();
         label.pop();

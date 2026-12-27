@@ -458,8 +458,26 @@ impl GraphwarFunctionInput {
             .get_module::<GraphwarModeManager>()
             .borrow()
             .function_mode;
-        let label = finput::format_offset_label(&text, pos, team, mode);
-        offset.set_text(&GString::from(label.as_str()));
+        let (FunctionMode::NormalFunction, Some(pos), Some(team)) = (mode, pos, team) else {
+            offset.set_text(OFFSET_EMPTY_TEXT);
+            return;
+        };
+        let flip = matches!(team, crate::graphwar_team_manager::GraphwarTeam::Team2);
+        let mut label =
+            crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function_offset_str(
+                &text,
+                &[pos.pos_x, pos.pos_y],
+                flip,
+            );
+        let cleaned = strip_spaces(&label);
+        if let Ok(v) = cleaned.parse::<f64>() {
+            if v.abs() > OFFSET_SCIENTIFIC_THRESHOLD {
+                let prefix = if v < 0.0 { " - " } else { " + " };
+                label = format!("{prefix}{:.1e}", v.abs());
+            }
+        }
+        label.push(' ');
+        offset.set_text(&label);
     }
 
     /// Computes and applies the `font_size` theme override on this `LineEdit`.
@@ -546,9 +564,9 @@ impl ILineEdit for GraphwarFunctionInput {
         );
         if let Some(text) = text {
             match text {
-                None => self.base_mut().set_text(&GString::from("")),
+                None => self.base_mut().set_text(""),
                 Some(text) if self.base().get_text().to_string() != text => {
-                    self.base_mut().set_text(&GString::from(text.as_str()));
+                    self.base_mut().set_text(text.as_str());
                     self.base_mut().queue_redraw();
                 }
                 Some(_) => {}
@@ -725,37 +743,6 @@ fn read_key(
     }
     let ch = char::from_u32(unicode())?;
     fold_circumflex_or_superscript(ch).map(|ascii| Cow::Owned(format!("^{ascii}")))
-}
-
-/// Formats the vertical offset string displayed in `OffsetLabel` for the active soldier.
-pub fn format_offset_label(
-    text: &str,
-    pos: Option<crate::graphwar_plane_pos_manager::PosDef>,
-    team: Option<crate::graphwar_team_manager::GraphwarTeam>,
-    function_mode: crate::graphwar_mode_manager::FunctionMode,
-) -> String {
-    if function_mode == crate::graphwar_mode_manager::FunctionMode::DiffEqFunction {
-        return OFFSET_EMPTY_TEXT.to_owned();
-    }
-    let (Some(pos), Some(team)) = (pos, team) else {
-        return OFFSET_EMPTY_TEXT.to_owned();
-    };
-    let flip = matches!(team, crate::graphwar_team_manager::GraphwarTeam::Team2);
-    let mut offset =
-        crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function_offset_str(
-            text,
-            &[pos.pos_x, pos.pos_y],
-            flip,
-        );
-    let cleaned = strip_spaces(&offset);
-    if let Ok(v) = cleaned.parse::<f64>() {
-        if v.abs() > OFFSET_SCIENTIFIC_THRESHOLD {
-            let prefix = if v < 0.0 { " - " } else { " + " };
-            offset = format!("{prefix}{:.1e}", v.abs());
-        }
-    }
-    offset.push(' ');
-    offset
 }
 
 /// Pick the first local human or, for spectators, the last soldier with an owner.

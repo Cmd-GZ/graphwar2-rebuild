@@ -422,7 +422,7 @@ class Probe:
         if self.original or any(name.endswith(png) for _, name in m.symbols):
             choose(0x3EBE50, png, save)
         else:
-            self.inline_png()
+            self.inline_png(method)
         if self.original:
             for pc in (0x3A0810, 0x41D110, 0x447D10, 0x3BB810, 0x47FB90, m.rq(0x9BA720)):
                 self.hook(pc, lambda u: 1)
@@ -460,7 +460,7 @@ class Probe:
             self.hook(m.pick("::GString as core::cmp::PartialEq<&str>>::eq"), headless)
             self.hook(m.pick("::MediaCaptureHost>::call_album_holder"), holder)
 
-    def inline_png(self):
+    def inline_png(self, method):
         """Supply the Godot ptrcall when Image::save_png is inlined.
 
         Leave the actual path, Error conversion, as_str and log formatting in
@@ -477,6 +477,7 @@ class Probe:
             m.wr(value, words(71))
 
             def hit(u):
+                equal(m.rq(u.reg_read(SP)), after, "PNG cache caller")
                 equal(u.reg_read(SI), scene + 0x50, "Scene cache")
                 equal(m.rq(scene + 8), MASK, "exclusive cache borrow")
                 key = u.reg_read(DX)
@@ -488,14 +489,37 @@ class Probe:
                 m.wr(out, words(0, value + 8))
                 return out
 
-            sites = {
-                pc
-                for pc, name in m.symbols
-                if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")
-            }
-            equal(bool(sites), True, "lazy method cache lookup")
-            for pc in sites:
-                self.hook(pc, hit)
+            # Legacy names erase the key type. Resolve only the call inside
+            # save_png, then verify its receiver and complete key at runtime.
+            if self.legacy:
+                entries = m.sites(
+                    "hashbrown::rustc_entry::<impl hashbrown::map::HashMap<K,V,S,A>>::rustc_entry"
+                )
+            else:
+                entries = {
+                    pc
+                    for pc, name in m.symbols
+                    if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")
+                }
+            md = Cs(CS_ARCH_X86, CS_MODE_64)
+            md.detail = True
+            calls = []
+            for ins in md.disasm(m.rd(start, end - start), start):
+                if ins.mnemonic != "call":
+                    continue
+                arg = ins.operands[0]
+                ret = ins.address + ins.size
+                if arg.type == X86_OP_IMM:
+                    target = arg.imm
+                elif arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP:
+                    target = m.relative_slots.get(ret + arg.mem.disp)
+                else:
+                    continue
+                if target in entries:
+                    calls.append((ret, target))
+            equal(len(calls), 1, "lazy method cache lookup")
+            [(after, entry)] = calls
+            self.hook(entry, hit)
         else:
             table = m.alloc(0x16968)
             m.wr(self.layout.eager_ptr_slot("scene"), words(table))
@@ -518,8 +542,8 @@ class Probe:
             self.record("png", self.strings[token - 1])
             m.wr(u.reg_read(CX), words(self.error))
 
-        self.hook(m.pick("::BindingStorage>::ensure_main_thread"), lambda u: 0)
-        self.hook(m.pick("::Image>::__validated_obj"), image)
+        self.hook(m.pick(method("::BindingStorage>::ensure_main_thread")), lambda u: 0)
+        self.hook(m.pick(method("::Image>::__validated_obj")), image)
         into_arg = (
             "<&str as godot_core::meta::args::as_arg::AsArg<"
             "godot_core::builtin::strings::gstring::GString>>::into_arg"

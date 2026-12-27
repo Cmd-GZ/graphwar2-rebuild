@@ -1,5 +1,36 @@
 // Engine-free input state for tests and the development keypad.
 
+/// Formats the vertical offset string displayed in `OffsetLabel` for the active soldier.
+pub fn format_offset_label(
+    text: &str,
+    pos: Option<crate::graphwar_plane_pos_manager::PosDef>,
+    team: Option<crate::graphwar_team_manager::GraphwarTeam>,
+    function_mode: crate::graphwar_mode_manager::FunctionMode,
+) -> String {
+    if function_mode == crate::graphwar_mode_manager::FunctionMode::DiffEqFunction {
+        return OFFSET_EMPTY_TEXT.to_owned();
+    }
+    let (Some(pos), Some(team)) = (pos, team) else {
+        return OFFSET_EMPTY_TEXT.to_owned();
+    };
+    let flip = matches!(team, crate::graphwar_team_manager::GraphwarTeam::Team2);
+    let mut offset =
+        crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function_offset_str(
+            text,
+            &[pos.pos_x, pos.pos_y],
+            flip,
+        );
+    let cleaned = strip_spaces(&offset);
+    if let Ok(v) = cleaned.parse::<f64>() {
+        if v.abs() > OFFSET_SCIENTIFIC_THRESHOLD {
+            let prefix = if v < 0.0 { " - " } else { " + " };
+            offset = format!("{prefix}{:.1e}", v.abs());
+        }
+    }
+    offset.push(' ');
+    offset
+}
+
 #[cfg(not(feature = "gdext-bindings"))]
 use FunctionInputCore as GraphwarFunctionInput;
 

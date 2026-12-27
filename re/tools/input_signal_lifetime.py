@@ -77,6 +77,7 @@ class Input(Delivery):
         self.ops = []
         self.text = "stay"
         self.grab = 0
+        self.forms = []
         self.width = 120.0
         self.viewport = 996.0
         self.held = []
@@ -124,7 +125,7 @@ class Input(Delivery):
         self.hook(0x43DA20, self.method)
         self.hook(0x8913C0, lambda _: 3)
         self.hook(0x40AF80, self.font)
-        self.hook(0x3EC410, lambda u: self.log("label", self.string(u, SI, DX)))
+        self.hook(0x3EC410, self.label_slice)
         self.hook(0x3EC130, self.label)
         self.trace(0x4565F0, lambda u, _: self.log("query", u.reg_read(DX) & 0xFFFFFFFF))
         self.trace(0x4F1A50, lambda u, _: self.log("size"))
@@ -186,7 +187,12 @@ class Input(Delivery):
         self.wr(self.rq(u.reg_read(SI)), Q(len(data), p, len(data)))
         return 0
 
+    def label_slice(self, u):
+        self.forms.append(("label", "&str"))
+        self.log("label", self.string(u, SI, DX))
+
     def write(self, u):
+        self.forms.append(("set", "&str"))
         self.text = self.string(u, SI, DX)
         self.log("set", self.text)
 
@@ -207,6 +213,7 @@ class Input(Delivery):
         self.log("font", self.u32(data + 16))
 
     def label(self, u):
+        self.forms.append(("label", "&String"))
         p = u.reg_read(SI)
         self.log("label", self.rd(self.rq(p + 8), self.rq(p + 16)).decode())
 
@@ -279,6 +286,7 @@ class Player(PlayerRoom):
         self.ops = []
         self.held = []
         self.grab = 0
+        self.forms = []
         self.missing = []
         self.width = 120.0
         self.viewport = 996.0
@@ -319,9 +327,18 @@ class Player(PlayerRoom):
             self.display_txt,
         )
         self._hook("::GString as core::convert::From<&str>>::from", self.to_gstring)
-        self._hook(
-            "::LineEdit>::set_text::<&godot_core::builtin::strings::gstring::GString>", self.write
-        )
+        # Keep both ABIs observable. Older builds supplied a temporary GString.
+        gstring = "&godot_core::builtin::strings::gstring::GString"
+        for kind, ty, fn in (
+            ("LineEdit", "&str", Input.write),
+            ("Label", "&str", Input.label_slice),
+            ("Label", "&alloc::string::String", Input.label),
+            ("LineEdit", gstring, Player.write),
+            ("Label", gstring, Player.label),
+        ):
+            suffix = f"::{kind}>::set_text::<{ty}>"
+            if any(name.endswith(suffix) for _, name in self.symbols):
+                self._hook(suffix, fn.__get__(self))
         self._hook("::CanvasItem>::queue_redraw", lambda _: self.log("redraw"))
         self._hook(
             "::LineEdit>::set_editable", lambda u: self.log("editable", bool(u.reg_read(SI) & 255))
@@ -344,10 +361,6 @@ class Player(PlayerRoom):
             "<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::label::re_export::Label>>::check_rtti"
         ):
             self._hook(pc, lambda _: 0)
-        self._hook(
-            "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>",
-            lambda u: self.log("label", self.variants[self.rq(u.reg_read(SI))]),
-        )
         # Render-layer guards are mocked here. Root binding remains
         # observable through real BorrowState::decrement_shared.
         self._hook(
@@ -467,7 +480,12 @@ class Player(PlayerRoom):
         self.variants[p] = self.string_at(u, DI, SI)
         return p
 
+    def label(self, u):
+        self.forms.append(("label", "&GString"))
+        self.log("label", self.variants[self.rq(u.reg_read(SI))])
+
     def write(self, u):
+        self.forms.append(("set", "&GString"))
         self.text = self.variants[self.rq(u.reg_read(SI))]
         self.log("set", self.text)
 
@@ -816,17 +834,24 @@ def no_root(tables, path, old, entry):
         )
 
 
-def verify(tables, path, old=False, trace=False):
+def verify(tables, path, old=False, trace=False, previous_gstrings=False):
+    gstrings = old or previous_gstrings
+    edit = "&GString" if gstrings else "&str"
+    label = "&GString" if gstrings else "&String"
     cases = [(None, ""), (None, "stay"), ("", ""), ("", "stay"), ("y", "y"), ("π", "è"), ("πx", "")]
     for local in (True, False):
         for value, initial in cases:
             m = turn(tables, path, local, value, initial, old, trace)
+            wrote = (value is None and not old) or initial != (value or "")
+            check(m.forms == [("set", edit)] * int(wrote), ("turn setter", m.forms))
             if value is None and not initial and local:
+                m.forms.clear()
                 refresh(m, old, trace)
+                check(m.forms == [("label", label), ("label", edit)], ("offset setter", m.forms))
                 button(m, old, trace)
             del m
             gc.collect()
-    cache_edges(tables, path, old)
+    cache_edges(tables, path, old, edit)
     for entry in (FORCE, PROCESS):
         no_root(tables, path, old, entry)
     print(
@@ -934,7 +959,7 @@ def ready_edges(tables, path=None):
     print("ready retained all three callables on failed connections. Missing window unwrap OK")
 
 
-def cache_edges(tables, path, old):
+def cache_edges(tables, path, old, blank):
     # Without an active soldier a refresh still re-reads the text but does
     # not bind the root or touch a module. A missing label retries both lookups.
     m = world(tables, path, True)
@@ -952,10 +977,12 @@ def cache_edges(tables, path, old):
     # A label without either position or team maps to one space.
     m.text = ""
     observed(m, PROCESS)
+    m.forms.clear()
     for event in (None, "team"):
         if event:
             m.remote_event("TeamInfo", entity_id=107, team="Team2")
         check([item for item in observed(m, FORCE) if item[0] == "label"] == [("label", " ")])
+    check(m.forms == [("label", blank)] * 2, ("blank setter", m.forms))
 
 
 def main():
@@ -963,8 +990,13 @@ def main():
     parser.add_argument("--player", type=Path)
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--trace", action="store_true")
+    parser.add_argument(
+        "--previous-gstrings", action="store_true", help="require temporary GString setters for --player"
+    )
     parser.add_argument("--check", action="store_true", required=True)
     args = parser.parse_args()
+    if args.previous_gstrings and not args.player:
+        parser.error("--previous-gstrings requires --player")
     tables = registrations()
     commands(tables)
     ready_edges(tables)
@@ -973,7 +1005,7 @@ def main():
     verify(tables, None, False, args.trace)
     for path, old in ((args.previous, True), (args.player, False)):
         if path:
-            verify(tables, path, old, args.trace)
+            verify(tables, path, old, args.trace, args.previous_gstrings)
 
 
 if __name__ == "__main__":

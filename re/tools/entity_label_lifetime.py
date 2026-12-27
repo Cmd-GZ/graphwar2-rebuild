@@ -4,13 +4,14 @@
 Enter both process callbacks with synthetic server events. Run the real manager
 lookups, label creation, hash table operations and retain passes. Use inert
 Godot handles, stub the player's sprite getter and omit all graphics events.
-This checks the queue_free request. Engine-side destruction is out of scope.
+Check queue_free, the append argument, and when the label text and PackedScene
+are released. Engine-side destruction is out of scope.
 The release player must have symbols and the 24-byte Base<Control> layout.
 """
 
 import argparse
 from pathlib import Path
-from struct import pack
+from struct import pack, unpack
 
 from unicorn import UC_HOOK_MEM_WRITE
 
@@ -20,8 +21,13 @@ from input_signal_lifetime import Player, Q
 from linux_oracle import LinuxOracle, _require as check
 from plane_oracle import PlaneOracle, f32
 from player_client_machine import PlayerRoom
-from player_machine import CX, DI, DX, IP, R8, SI, SP, XMM0
+from player_machine import CX, DI, DX, IP, R8, SI, SP, XMM0, rustc_196
 from setup_pair import BASE, CONTROL, OBJ, TARGET, WRITER
+
+APPEND = "::RichTextLabel>::append_text::<&"
+RUST = APPEND + "alloc::string::String>"
+GODOT = APPEND + "godot_core::builtin::strings::gstring::GString>"
+NAMES = ("", "123456", "1234567", "雪☃☁", "a\0b", " n " * 12)
 
 
 def frames():
@@ -33,6 +39,8 @@ def frames():
     ]
     yield "backwards-repaint", 70, True, []
     yield "life-true", 90, True, [("LifeInfo", dict(entity_id=107, alive=True))]
+    for tick, name in enumerate(NAMES, 91):
+        yield f"name-{tick}", tick, True, [("NameInfo", dict(entity_id=7, name=name))]
 
 
 class Watch:
@@ -103,6 +111,7 @@ class Mirror(Watch, PlayerRoom):
     remote_event = Player.remote_event
 
     def __init__(self, path):
+        self.load_tag = 3 if rustc_196(path) else 2**32 - 1
         self.tables = player_layout(path, arch="x86_64")
         super().__init__(path, 77)
         check(self.rq(self.tables.got) == self.tables.binding)
@@ -228,7 +237,13 @@ class Mirror(Watch, PlayerRoom):
         return 704
 
     def append(self, u):
-        check(self.rq(u.reg_read(DI)) == self.handle and self.rq(u.reg_read(SI)) == 704)
+        check(self.rq(u.reg_read(DI)) == self.handle)
+        if self.overloads[u.reg_read(IP)]:
+            cap, p, n = unpack("<QQQ", self.rd(u.reg_read(SI), 24))
+            check(cap >= n >= 2, "invalid label")
+            self.text = self.rd(p, n).decode()
+        else:
+            check(self.rq(u.reg_read(SI)) == 704)
         self.ops.append(("append_text", self.text))
 
     def minimum_size(self, u):
@@ -291,12 +306,17 @@ class Mirror(Watch, PlayerRoom):
         )
         hook(
             "::save_load::load_impl::<godot_core::gen::classes::packed_scene::re_export::PackedScene>",
-            lambda u: self.out(u, 2**32 - 1, 31, 32),
+            lambda u: self.out(u, self.load_tag, 31, 32),
         )
         # Run instantiate_as itself, whether outlined or inlined into process.
         hook("::PackedScene>::instantiate_full", self.instantiate_full)
         hook("::GString as core::convert::From<&str>>::from", self.gstring)
-        hook("::RichTextLabel>::append_text::<&godot_core::builtin::strings::gstring::GString>", self.append)
+        self.overloads = {
+            pc: name.endswith(RUST) for pc, name in self.symbols if name.endswith((RUST, GODOT))
+        }
+        check(self.overloads, "missing append_text")
+        for pc in self.overloads:
+            hook(pc, self.append)
         hook("::Control>>::from_obj_sys_weak", self.weak)
         hook("::Control>::get_size", lambda u: PlaneOracle.get_size(self, u))
         hook("::Control>::get_minimum_size", self.minimum_size)
@@ -351,12 +371,92 @@ class Mirror(Watch, PlayerRoom):
         check(self.creation == expected, ("label creation", tick, self.creation, expected))
 
 
+class TextLife:
+    """Trace the argument at the append boundary and both owning drops."""
+
+    def __init__(self, vm):
+        self.vm = vm
+        self.addr = self.cap = None
+        self.steps = []
+        if isinstance(vm, Mirror):
+
+            def wrap(pc, event):
+                before = vm.hooks[pc]
+
+                def call(u):
+                    self.observe(u, event)
+                    return before(u)
+
+                vm.hooks[pc] = call
+
+            for pc, rust in vm.overloads.items():
+                wrap(pc, "&String" if rust else "&GString")
+            wrap(vm.pick("::GString as core::convert::From<&str>>::from"), "convert")
+            wrap(vm.one("__rustc::__rust_dealloc"), "drop text")
+            wrap(vm.pick("::RichTextLabel>::pop"), "pop")
+            wrap(vm.pick("::Node>::add_child_full"), "add")
+            wrap(vm.pick("::RefCounted>::unreference"), "drop scene")
+        else:
+            for pc, event in (
+                (0x3EB2F0, "&String"),
+                (vm.rq(0x9BA5A0), "drop text"),
+                (vm.rq(0x9BB020), "pop"),
+                (vm.rq(0x9BB260), "add"),
+                (vm.rq(0x9BA8B8), "drop scene"),
+            ):
+                vm.trace(pc, lambda u, _, evt=event: self.observe(u, evt))
+
+    def observe(self, u, event):
+        m = self.vm
+        p, n = u.reg_read(DI), u.reg_read(SI)
+        if event == "convert":
+            self.addr = p
+            self.payload = m.rd(p, n)
+        elif event == "&String":
+            self.cap, self.addr, length = unpack("<QQQ", m.rd(n, 24))
+            check(self.cap >= length >= 2 and self.addr, "label allocation")
+            self.payload = m.rd(self.addr, length)
+        elif event == "drop text":
+            if self.addr != p:
+                return
+            if self.cap is not None:
+                check((n, u.reg_read(DX)) == (self.cap, 1), "text deallocation layout")
+            check(m.rd(p, len(self.payload)) == self.payload, "text at drop")
+            self.addr = None
+        self.steps.append((event, m.rq(m.table + 24)))
+
+    def verify(self, legacy, dirty, capacity):
+        if not dirty:
+            check(not self.steps, ("clean label touched", self.steps))
+            return
+        before = ["pop"] * 3 + ["add"]
+        after = ["drop text", "drop scene"]
+        if legacy:
+            before = ["drop scene", "convert", "&GString", "drop text", *before]
+            after = []
+        else:
+            before = ["&String", *before]
+        expected = [(event, 0) for event in before] + [(event, 1) for event in after]
+        check(
+            self.steps == expected, ("name label text lifetime", self.steps, expected)
+        )
+        check(self.addr is None, "text not dropped")
+        if not legacy:
+            check(self.cap == capacity, ("label capacity", self.cap, capacity))
+
+
 def collect(machine, role):
+    text = TextLife(machine)
     print(role, "process", hex(machine.entry))
     result = {}
+    capacities = iter([8] * 5 + [8, 8, 16, 20, 8, 74])
     for case, tick, dirty, events in frames():
+        text.steps.clear()
+        text.cap = None
         result[case] = machine.run(tick, dirty, events)
+        text.verify(role in ("previous", "gstring"), dirty, next(capacities) if dirty else None)
         print(case, tick, result[case])
+    check(next(capacities, None) is None)
     print("queue_free returned to", sorted(map(hex, machine.returns)))
     if isinstance(machine, Mirror):
         print(machine.tables.mode, "outer RefCounted checks", machine.outer_checks, machine.ref_calls)
@@ -368,8 +468,12 @@ def main():
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--player", type=Path, help="unstripped candidate release player")
     parser.add_argument("--previous", type=Path, help="negative control that removed the label first")
+    parser.add_argument("--previous-gstring", type=Path, help="require early scene and text release")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without -O")
     observed = collect(Original(), "original")
+    names = {f"name-{i}": value for i, value in enumerate(NAMES, 91)}
     old = {}
     for case, ops in observed.items():
         if case == "late-name-clean":
@@ -377,13 +481,19 @@ def main():
             old[case] = ops
             continue
         text = " A " if case in ("start", "life-false") else " B "
+        if case.startswith("name-"):
+            text = " " + names[case] + " "
         add = [("append_text", text), ("length", 1), ("layout", "new")]
         hit = case != "start"
         eviction = [("queue_free", 1, True), ("length", 0)] if hit else []
         check(ops == eviction + add, (case, ops))
         old[case] = ([("length", 0), ("queue_free", 0, False)] if hit else []) + add
 
-    for path, role, expected in ((args.previous, "previous", old), (args.player, "player", observed)):
+    for path, role, expected in (
+        (args.previous, "previous", old),
+        (args.previous_gstring, "gstring", observed),
+        (args.player, "player", observed),
+    ):
         if path:
             actual = collect(Mirror(path), role)
             for case, ops in expected.items():

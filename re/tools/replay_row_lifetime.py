@@ -30,6 +30,90 @@ class Stopped(Exception):
     pass
 
 
+class TextArguments:
+    """Track the caller's real Rust buffers separately from mocked Godot methods."""
+
+    RAW = {2: b"1970-01-01 00:02:03", 3: b"game", 8: b"5"}
+
+    def __init__(self, m, previous=False):
+        self.m = m
+        self.previous = previous
+        self.events = []
+        self.buffers = {}
+
+    def check_rtti(self, u, *_):
+        if self.m.idx in self.RAW:
+            self.receiver = u.reg_read(DI)
+            self.events.append(("rtti", self.m.idx))
+        return 0
+
+    def remember(self, p):
+        m = self.m
+        if not self.buffers:
+            eq(m.idx, 2)
+            self.buffers[m.entry_name] = (1, b"123")
+        ptr = m.rq(p + 8)
+        raw = self.RAW[m.idx]
+        eq(m.rq(p), len(raw))
+        eq(m.rq(p + 16), len(raw))
+        eq(m.rd(ptr, len(raw)), raw)
+        eq(ptr in self.buffers, False)
+        self.buffers[ptr] = (m.idx, raw)
+
+    def convert(self, u):
+        if not self.previous:
+            raise ValueError("unexpected GString::from(&String) in replay row")
+        self.remember(u.reg_read(DI))
+        self.events.append(("convert", self.m.idx))
+        return 9090
+
+    def setter(self, u, *_):
+        eq(u.reg_read(DI), self.receiver)
+        if self.previous:
+            self.temp = u.reg_read(SI)
+            eq(self.m.rq(self.temp), 9090)
+        else:
+            self.remember(u.reg_read(SI))
+        self.events.append(("set", self.m.idx))
+
+    def destroy(self, u):
+        if self.m.rq(u.reg_read(DI)) == 9090:
+            eq(self.previous, True)
+            eq(u.reg_read(DI), self.temp)
+            self.events.append(("destroy", self.m.idx))
+        return 0
+
+    def free(self, u, *_):
+        p = u.reg_read(DI)
+        if p in self.buffers:
+            i, raw = self.buffers.pop(p)
+            eq((u.reg_read(SI), u.reg_read(DX)), (len(raw), 1))
+            eq(self.m.rd(p, len(raw)), raw)
+            self.events.append(("free", i))
+
+    def verify(self, fail, limited):
+        expected = []
+        for i in (2, 3, 8):
+            if (fail is not None and fail < i) or (i == 8 and not limited):
+                continue
+            if i == 8:
+                expected += [("rtti", 8), "clear-icon"]
+            expected.append(("rtti", i))
+            if self.previous:
+                expected.append(("convert", i))
+            expected.append(("set", i))
+            if self.previous:
+                expected.append(("destroy", i))
+        if fail is None:
+            if limited:
+                expected.append(("free", 8))
+            strings = [("free", 1), ("free", 2), ("free", 3)]
+            scene = ["unref-scene"]
+            expected += scene + strings if self.previous else strings + scene
+            eq(self.buffers, {})
+        eq(self.events, expected)
+
+
 class Row(Screen):
     def __init__(self):
         super().__init__()
@@ -37,6 +121,12 @@ class Row(Screen):
         self.storage = {"123": packed([named("game")])}
         self.ordered = []
         self.fail = None
+        self.args = TextArguments(self)
+        self.trace(0x4061A0, self.args.check_rtti)
+        self.trace(0x407630, self.args.check_rtti)
+        self.trace(0x3EC130, self.args.setter)
+        self.trace(0x3ECCA0, self.args.setter)
+        self.trace(self.rq(0x9BA5A0), self.args.free)
         self.trace(0x4C6F40, self.observe)
         for a in (
             0x3D7950,
@@ -93,6 +183,8 @@ class Row(Screen):
         eq(self.rq(self.ctrl - 8), MUT)
         eq(self.rq(self.textures - 8), 1)
         self.ordered.append(event)
+        if event in ("unref-scene", "clear-icon"):
+            self.args.events.append(event)
 
     def observe(self, u, pc):
         if pc == 0x3D7950:
@@ -201,6 +293,7 @@ class Row(Screen):
         if fail is None:
             expected += ["unref-scene", "enter", "queue-free", "rescan"]
         eq(self.ordered, expected)
+        self.args.verify(fail, limited)
         print(
             "original",
             fail,
@@ -331,7 +424,7 @@ class Browser(Player):
         self.watch(site, self.enter)
         self.update = self.pick("::GraphwarReplayScreenControl>::update")
 
-    def __init__(self, path, *, previous=False):
+    def __init__(self, path, *, previous=False, previous_gstrings=False):
         super().__init__(path)
         self.previous = previous
         # Both load_impl and decrement_mut return a success niche in the low word.
@@ -358,7 +451,16 @@ class Browser(Player):
         table = self.pick("::BindingStorage>::storage::BINDING")
         drop = self.alloc(16)
         self.wq(table + 0x11E0, drop)
-        self.hook(drop, lambda _: 0)
+        self.args = TextArguments(self, previous or previous_gstrings)
+        self.hook(drop, self.args.destroy)
+        free = self.one("__rustc::__rust_dealloc")
+        dealloc = self.hooks[free]
+
+        def release(u):
+            self.args.free(u)
+            return dealloc(u)
+
+        self.hook(free, release)
 
         def choose(*parts):
             (addr,) = set(
@@ -367,7 +469,9 @@ class Browser(Player):
             return addr
 
         for pc, name in self.symbols:
-            if name.endswith(">>::check_rtti"):
+            if name.endswith(("::Label>>::check_rtti", "::Button>>::check_rtti")):
+                self.hook(pc, self.args.check_rtti)
+            elif name.endswith(">>::check_rtti"):
                 self.hook(pc, lambda _: 0)
         for name in ("GraphwarButton", "Label", "Button"):
             self.hook(choose("::GraphwarNodes>::get_node_by_name_rec::<", "::" + name + ">"), self.child)
@@ -381,6 +485,12 @@ class Browser(Player):
             self.insert,
         )
         self.watch(self.pick("<alloc::string::String as core::clone::Clone>::clone"), self.copy)
+        text = "alloc::string::String"
+        convert = "::GString as core::convert::From<&alloc::string::String>>::from"
+        if self.args.previous or any(name.endswith(convert) for _, name in self.symbols):
+            self.hook(convert, self.args.convert)
+        if self.args.previous:
+            text = "godot_core::builtin::strings::gstring::GString"
         for method, fn in [
             (self.read_entry, self.load_game),
             (choose("<&str as ", "::GString>>::into_arg"), self.as_arg),
@@ -396,11 +506,7 @@ class Browser(Player):
             ("::Node>::add_child_full", lambda u: self.record("add")),
             ("::GraphwarButton>>::bind_mut", self.bind),
             ("::BorrowState>::decrement_mut", self.release),
-            ("::GString as core::convert::From<&alloc::string::String>>::from", self.gstr),
-            (
-                "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>",
-                lambda u: self.record("label"),
-            ),
+            (f"::Label>::set_text::<&{text}>", lambda u: self.set_text(u, "label")),
             (
                 "::Button>::set_button_icon::<&godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>>",
                 self.set_icon,
@@ -411,10 +517,7 @@ class Browser(Player):
             ("::Variant>::nil", lambda u: self.result(u, bytes(24))),
             ("::Object>::call::<&str>", self.clear_icon),
             ("::Variant as core::ops::drop::Drop>::drop", lambda _: 0),
-            (
-                "::Button>::set_text::<&godot_core::builtin::strings::gstring::GString>",
-                lambda u: self.record("set-limit"),
-            ),
+            (f"::Button>::set_text::<&{text}>", lambda u: self.set_text(u, "set-limit")),
             ("::Node>::queue_free", self.free),
             ("::GraphwarReplayReader>::load_games", self.list),
             ("core::option::unwrap_failed", self.missing),
@@ -437,6 +540,8 @@ class Browser(Player):
         eq(self.rq(self.ctrl - 8), MUT)
         eq(self.rq(self.texture + 16), 1)
         self.ordered.append(event)
+        if event in ("unref-scene", "clear-icon"):
+            self.args.events.append(event)
         return 0
 
     def enter(self, u, *_):
@@ -536,12 +641,9 @@ class Browser(Player):
         eq((u.reg_read(CX), u.reg_read(R8)), (107, 108))
         self.record("insert")
 
-    def gstr(self, u):
-        p = u.reg_read(DI)
-        raw = self.rd(self.rq(p + 8), self.rq(p + 16))
-        if raw not in [b"game", b"1970-01-01 00:02:03", b"5"]:
-            raise ValueError(raw)
-        return 9090
+    def set_text(self, u, kind):
+        self.args.setter(u)
+        return self.record(kind)
 
     def fill_modes(self):
         # Execute the guest lookup even when get_*_mode_texture is inlined.
@@ -628,13 +730,16 @@ class Browser(Player):
             eq(self.idx, 8)
             self.pump()
             self.invoke(self.update, self.ctrl)
+        self.args.verify(fail, limited)
         return self.ordered
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", required=True)
-    ap.add_argument("--player", type=Path)
+    builds = ap.add_mutually_exclusive_group()
+    builds.add_argument("--player", type=Path)
+    builds.add_argument("--previous-gstrings", type=Path, help="require earlier conversions and release order")
     args = ap.parse_args()
     if not __debug__:
         raise SystemExit("Run without -O to retain the imported oracle checks")
@@ -645,8 +750,8 @@ def main():
     for flags in cases:
         expected = Row().case(*flags)
         count += len(expected)
-        if args.player:
-            m = Browser(args.player)
+        if args.player or args.previous_gstrings:
+            m = Browser(args.player or args.previous_gstrings, previous_gstrings=bool(args.previous_gstrings))
             try:
                 eq(m.observe_case(*flags), expected)
             except Exception:
@@ -654,6 +759,8 @@ def main():
                 raise
     eq((len(cases), count), (12, 406))
     print(len(cases), "cases", count, "observations")
+    if args.player or args.previous_gstrings:
+        print("row text and buffer lifetimes", "previous &GString" if args.previous_gstrings else "&String")
 
 
 if __name__ == "__main__":

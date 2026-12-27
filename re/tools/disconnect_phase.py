@@ -15,7 +15,7 @@ from itertools import product
 from pathlib import Path
 from typing import NamedTuple
 
-from capstone.x86_const import X86_OP_MEM, X86_OP_REG, X86_REG_RSP
+from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RSP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE
 from unicorn import x86_const as regs
 
@@ -24,7 +24,7 @@ from check_save_level_oracle import Gate, HIGH
 from linux_oracle import SHA256
 from module_registration import start_recorder
 from player_client_machine import PlayerRoom
-from player_machine import CX, DI, DX, IP, SI, SP, R8
+from player_machine import CX, DI, DX, IP, SI, SP, R8, rustc_196
 from setup_pair import WRITER
 
 MASK = 2 * HIGH - 1
@@ -66,8 +66,11 @@ class Reference(Gate):
 
 
 class Probe:
-    def __init__(self, path=None):
+    def __init__(self, path=None, *, previous=False):
+        self.previous = previous
         self.orig = path is None
+        self.rust196 = self.orig or rustc_196(path)
+        self.none_phase = 8 if self.rust196 else 255
         self.active = False
         if self.orig:
             m = self.m = Reference()
@@ -97,7 +100,7 @@ class Probe:
             self.none_reason = m.rq(self.gsm + 0xC0)
             eq(
                 (m.rq(self.be + 24), m.rq(self.be + 0x1F8), self.none_reason),
-                (2, 0, MASK),
+                (2, 0, HIGH if self.rust196 else MASK),
             )
             self.stop_pc = m.RET_SENTINEL
             bias = 0x1500 if any(n == WRITER for _, n in m.symbols) else 0
@@ -180,13 +183,14 @@ class Probe:
                 for y in ops[j + 1 : j + 14]
             )
         )
-        root = next(
-            x.mem.base
-            for op in ops[i + 1 :]
+        phase_use, root = next(
+            (j, x.mem.base)
+            for j, op in enumerate(ops[i + 1 :], i + 1)
             for x in op.operands
             if memory(x, bias + 0x205)
         )
         self.spill = None
+        saved = None
         for ins in ops:
             if ins.mnemonic == "call":
                 break
@@ -198,6 +202,24 @@ class Probe:
                 d = ins.operands[0]
                 if d.type == X86_OP_MEM and d.mem.base == X86_REG_RSP:
                     self.spill = d.mem.disp
+                if d.type == X86_OP_REG and ins.reg_name(d.reg) in (
+                    "rbx", "rbp", "r12", "r13", "r14", "r15"
+                ):
+                    saved = d.reg
+        # The root can survive an early call in a callee-saved register before
+        # the first flag check and stack spill.
+        if self.rust196 and self.spill is None and saved is not None:
+            for check, op in zip(ops, ops[1:i]):
+                if check.mnemonic != "cmp" or not memory(check.operands[0], bias + 0x202):
+                    continue
+                if check.operands[0].mem.base != saved or not mov(op):
+                    continue
+                dst, val = op.operands
+                assert val.type == X86_OP_REG and val.reg == saved and val.size == 8
+                assert dst.type == X86_OP_MEM and dst.mem.base == X86_REG_RSP
+                assert not dst.mem.index
+                self.spill = dst.mem.disp
+                break
         # The next service is the debug logger. The state store just before it can
         # be indirect through a pointer computed in the phase dispatch.
         end = next(
@@ -238,9 +260,29 @@ class Probe:
         )
         cmp = next(op for op in ops[a:c] if op.mnemonic == "cmp")
         assert cmp.operands[1].type == X86_OP_REG
+        # In 1.96 the post-query root register may still hold the borrow
+        # limit at entry. The empty-client edge identifies the live root.
+        live = root
+        if self.rust196:
+            (j,) = (
+                j for j in range(i, end)
+                if ops[j].mnemonic == "cmp" and memory(ops[j].operands[0], bias + 0x205)
+            )
+            cell, empty = ops[j].operands
+            assert empty.type == X86_OP_IMM and empty.imm == self.none_phase
+            live = cell.mem.base
+            if live != root:
+                assert mov(ops[j + 1])
+                dst, src = ops[j + 1].operands
+                assert dst.type == src.type == X86_OP_REG and dst.reg == root and src.reg == live
+                reload = ops[phase_use - 1]
+                assert mov(reload) and reload.operands[0].reg == root
+                mem = reload.operands[1]
+                assert mem.type == X86_OP_MEM and mem.mem.base == X86_REG_RSP
+                assert not mem.mem.index and mem.mem.disp == self.spill
         self.start = ops[a].address
         self.regs = {
-            reg(ops[a], root): self.root,
+            reg(ops[a], live): self.root,
             reg(ops[a], be): self.be,
             reg(cmp, cmp.operands[1].reg): HIGH - 1,
         }
@@ -362,6 +404,8 @@ class Probe:
                 self.add(event)
                 return 0
 
+            if self.rust196:
+                suffix = suffix.replace("::drop_glue::", "::drop_in_place::")
             self.hook(pc(a, suffix), operation)
         self.hook(
             pc(
@@ -408,15 +452,16 @@ class Probe:
                 "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&str>"
             ):
                 self.watch(a, self.hash)
-            self.hook(
-                m.pick("::GString as core::convert::From<&str>>::from"), self.gstring
-            )
-            self.hook(
-                m.pick(
-                    "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>"
-                ),
-                self.glabel,
-            )
+            if self.previous:
+                self.hook(
+                    m.pick("::GString as core::convert::From<&str>>::from"), self.gstring
+                )
+                self.hook(
+                    m.pick(
+                        "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>"
+                    ),
+                    self.glabel,
+                )
             table = m.pick("::BindingStorage>::storage::BINDING")
             m.wr(table + 0x12E8, b"\1")
             stub = m.alloc(16)
@@ -598,7 +643,7 @@ class Probe:
         m = self.m
         m.wr(
             self.mode,
-            bytes([case.mode, case.old if self.orig or case.old != 8 else 255]),
+            bytes([case.mode, case.old if case.old != 8 else self.none_phase]),
         )
         m.wr(self.table, self.tables[case.popup])
         m.wr(self.slot, self.client)
@@ -645,11 +690,12 @@ class Probe:
         eq(tuple(m.rq(k) for k in (self.gsm, self.rec, self.mods)), self.saved_counts)
         eq(m.rq(self.arc), 8 - int(case.services and case.old != 7), "broker Arc")
         old = m.rd(self.mode + 1, 1)[0]
+        assert old <= 7 or old == self.none_phase
         return (
             tuple(self.events),
             self.slots(),
             m.rd(self.mode, 1)[0],
-            8 if old == 255 else old,
+            8 if old == self.none_phase else old,
         )
 
 
@@ -849,7 +895,7 @@ def main():
     for role in ("previous", "before_scope", "player"):
         for path in getattr(args, role):
             print(path)
-            verify(role, Probe(path), ref, args.trace)
+            verify(role, Probe(path, previous=role == "previous"), ref, args.trace)
 
 
 if __name__ == "__main__":

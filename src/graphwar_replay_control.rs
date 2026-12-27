@@ -379,13 +379,13 @@ impl GraphwarReplayScreenControl {
             ENTRY_NAME_LABEL,
         )
         .unwrap()
-        .set_text(&GString::from(&info.replay_name));
+        .set_text(&info.replay_name);
         GraphwarNodes::get_node_by_name_rec::<Label>(
             row.clone().upcast::<Node>(),
             ENTRY_GAME_NAME_LABEL,
         )
         .unwrap()
-        .set_text(&GString::from(&info.game_name));
+        .set_text(&info.game_name);
 
         let button = |name: &str| {
             GraphwarNodes::get_node_by_name_rec::<Button>(row.clone().upcast::<Node>(), name)
@@ -415,7 +415,8 @@ impl GraphwarReplayScreenControl {
         let mut timer = button(MODE_BUTTONS[3]);
         if let Some(limit) = info.turn_limit {
             timer.call(SET_BUTTON_ICON, &[Variant::nil()]);
-            timer.set_text(&GString::from(&limit.to_string()));
+            timer.set_text(&limit.to_string());
         }
+        drop(info);
     }
 }

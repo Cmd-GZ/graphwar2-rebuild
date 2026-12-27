@@ -278,13 +278,14 @@ def reentry(path, o, kept_on_exit):
         m.hook("::Node>::queue_free", free)
         m.hook("::CanvasItem>::is_visible_in_tree", shown)
         m.hook("::BaseButton>::set_pressed", lambda _: 0)
-        m.hook("::GString as core::convert::From<&str>>::from", make_str)
-        m.hook(
-            "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>",
-            text,
-        )
+        if not kept_on_exit:
+            m.hook("::GString as core::convert::From<&str>>::from", make_str)
+            m.hook(
+                "::Label>::set_text::<&godot_core::builtin::strings::gstring::GString>",
+                text,
+            )
         rust_label = "::Label>::set_text::<&alloc::string::String>"
-        if any(n.endswith(rust_label) for _, n in m.symbols):
+        if kept_on_exit or any(n.endswith(rust_label) for _, n in m.symbols):
             m.hook(rust_label, lambda u: text(u, True))
         m.hook("::BaseButton>::set_disabled", disabled)
         bind = "::GraphwarRootNode>>::bind_mut"

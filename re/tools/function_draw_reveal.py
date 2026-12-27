@@ -30,19 +30,27 @@ from linux_oracle import LinuxOracle, REF_DIR, _require as check, emu
 from plane_draw_oracle import Shot
 from plane_oracle import f32
 from player_client_machine import PlayerRoom
-from player_machine import DI, SI, DX, CX, R8, R9, XMM0, SP, IP
+from player_machine import DI, SI, DX, CX, R8, R9, XMM0, SP, IP, rustc_196
 from ring_draw_lifetime import MASK, Q, S, TICK, fl, observe_clock, x32
 
 
 class Original(Shot):
     def __init__(self):
         super().__init__()
+        self.hook_funcs.pop(self.rq(0x9BA7E8))  # Execute the native axis guard release.
+        self.binds = 0
         self.draw_frame(100, 3, 0, remove=True)  # consume the dummy line in Init
         self.hook_funcs.pop(0x519530)  # run the actual interpolation routine
         self.entry = 0x4B5DF0
         self.niche = S
         self.mode = self.managers[-1] + 24
         self.tracking = False
+
+    def axis_borrow(self, u):
+        super().axis_borrow(u)
+        self.wr(u.reg_read(DI) + 16, Q(1))  # One outstanding mutable borrow.
+        self.wr(self.guard + 24, Q(1))
+        self.binds += 1
 
     def now(self, u):
         if getattr(self, "tracking", False):
@@ -69,7 +77,8 @@ class Rebuilt(PlayerRoom):
         self.entry = self.pick(
             "::graphwar_plane::GraphwarPlane as godot_core::gen::classes::control::re_export::IControl>::draw"
         )
-        self.niche = 2**32 - 1
+        self.niche = S if rustc_196(path) else 2**32 - 1
+        check(self.u32(self.tick + 40) == self.niche, "initial Option<Instant>")
         self.functions = self.rq(self.managers[8] + 24)
         self.mode = self.managers[15]
         self.owner = self.alloc(0x300)
@@ -95,10 +104,13 @@ class Rebuilt(PlayerRoom):
         for pc, name in set(self.symbols):
             if name.endswith(("::Control>>::check_rtti", "::Line2D>>::check_rtti")):
                 self._hook(pc, lambda u: 0)
-        self._hook(
-            "::AxisDrawer>>::bind_mut", lambda u: self.wr(u.reg_read(DI), Q(self.guard, self.axis, 0))
-        )
-        self._hook("::BorrowState>::decrement_mut", lambda u: self.wr(u.reg_read(DI), Q(0xFFFFFFFF)))
+        self._hook("::AxisDrawer>>::bind_mut", self.axis_borrow)
+
+    def axis_borrow(self, u):
+        check(u.reg_read(SI) == self.scene + 0xC8, "axis receiver")
+        self.wr(u.reg_read(DI), Q(self.guard, self.axis, 1))
+        self.wr(self.guard + 24, Q(1))
+        self.binds += 1
 
     def backend(self, u):
         self.wr(self.owner, Q(self.rq(self.owner) + 1))
@@ -477,7 +489,9 @@ class Renderer:
         before = self.table()
         m.actions, m.fractional, m.time_reads = [], [], 0
         m.tracking = True
+        m.binds = 0
         m.invoke(m.entry, m.scene)
+        check(m.binds == 1 and m.rd(m.guard + 16, 32) == Q(0, 0, 0, 0), "axis guard release")
         m.tracking = False
         check(self.construct_step is None, "unfinished line construction")
         check(self.pending_child is None, "missing line attachment")

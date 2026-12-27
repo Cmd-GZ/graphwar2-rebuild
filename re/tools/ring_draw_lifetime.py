@@ -19,7 +19,7 @@ from linux_oracle import LinuxOracle
 from linux_oracle import _require as check
 from plane_oracle import PlaneOracle
 from player_client_machine import PlayerRoom
-from player_machine import CX, DI, DX, R8, R9, SI, XMM0
+from player_machine import CX, DI, DX, R8, R9, SI, XMM0, rustc_196
 from setup_pair import CONTROL, NODE, WRITER
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
@@ -268,7 +268,8 @@ class Mirror(Packed, PlayerRoom):
             )
             for pc, name in self.symbols
         )
-        self.niche = 2**32 - 1
+        self.niche = S if rustc_196(path) else 2**32 - 1
+        check(self.u32(self.tick + 40) == self.niche, "initial Option<Instant>")
         self.clock_calls = []
         self.clock_entry = self.pick("::GraphwarTickHandler>::get_fractional_tick")
         self.scene = self.alloc(0x180)

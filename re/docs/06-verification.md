@@ -12262,3 +12262,104 @@ done
 "$P" -B re/tools/setup_chat_scene.py --check --client "$DEBUG_CLIENT"
 "$P" -B re/tools/setup_entry_scene.py --check --ui-only --client "$PLAYER_CLIENT"
 ```
+
+## 470. 函数输入和偏移标签的文字实参
+
+〔观测〕[调用点](../tools/input_text_sites.py)核对 2.0.60 的 Linux、Windows、Android arm64 及两个 macOS 切片。下面列 Linux 的调用指令和落点。两份 Mac 的符号保留实参类型，另外三份对照 setter 内的转换调用。这里只讨论 Rust 调用者传入什么，绑定内部仍可转换为引擎字符串。
+
+| 调用者 | 调用点 | 目标 | 实参 |
+|---|---|---|---|
+| `GraphwarFunctionInput::process` | `0x4fdbe6 / 0x4fdc6f / 0x4fde06 / 0x4fe085` | `0x3ed260` | `&str`，清空时长度为零 |
+| `force_update_cb`，微分模式或缺位置、队伍 | `0x4f2a40` | `0x3ec410` | `&str`，单个空格 |
+| `force_update_cb`，正常偏移 | `0x4f2bee` | `0x3ec130` | `&String` |
+
+〔观测〕[设置顺序](../tools/input_setter_order.py)在 Linux 原件、优化普通版、录像版和 Rust 1.96 v0 普通版各跑 4 个回合输入和 2 个偏移样例。查询新函数为 `y+π`、旧文字为 `stay` 时，先释放用于比较的 Rust 字符串和读取到的引擎字符串，把查询所得缓冲区直接传给控件，排队重绘，释放查询结果，再禁用编辑。查不到函数时直接清空，中间不读现有文字。
+
+〔观测〕第二队位于 `(2, 5)`，输入 `x`，偏移标签收到 `" + 7.000 "`。Linux `0x4f28dc` 生成的去空格串 `+7.000` 在设置后才释放（`0x4f2c08`），随后释放标签串（`0x4f2c26`）。动态识别去空格串用这份样本的内容前缀，指针来源另核对原件指令。旧版 `a9dc5dea` 三库在设置之前已释放去空格串，且额外创建、销毁临时 `GString`。现在让格式化结果在设置处保持有效，独立返回字符串的帮助函数仅供研究模型使用。
+
+〔观测〕[信号与缓存](../tools/input_signal_lifetime.py)每库另核对 14 次初始回合、7 次同回合编辑、4 次标签更新、3 帧缓存、6 帧模式及 2 次缺根节点。把旧三库作为现版输入，两项检查分别拒绝。以上测试用控件替身。Godot 4.7.2 开发版在独立回环另跑房间输入和长文本对照。
+
+复跑 §470–472 时，`P` 指向有 Capstone、Unicorn 的 Python，`L` 指向带符号的 Linux 优化库，`D` 是导入过开发库的 Godot 工程，`B` 是导入过 `L` 的玩家工程。旧库可选，用 `OLD` 指向对应构建。场景脚本需要本地原版、自备素材和独立回环。
+
+```bash
+"$P" re/tools/input_text_sites.py --check
+"$P" re/tools/input_setter_order.py --check --player "$L" --trace
+"$P" re/tools/input_signal_lifetime.py --check --player "$L"
+"$P" re/tools/input_room_live.py --check --client "$D"
+"$P" re/tools/input_room_long.py --check --client "$D"
+```
+
+## 471. 实体名标签从实例化到插表
+
+〔观测〕[五份原件](../tools/entity_label_sites.py)的 `get_entity_name_label` 在 `push_outline_color` 后构造带首尾空格的 `String`，以 `&String` 传给 `append_text`。Linux `0x4bab77` 申请 1 字节，先写 `0x20`，拼入名字，再添一个空格，`0x4bac3b → 0x3eb2f0` 进入追加。后续依次为三次 `pop`、挂到场景树（`0x4bacee`）、插表（`0x4bad42`）、释放文字（`0x4bad78`）、解除场景引用（`0x4bada6`）。另四份只核静态站点。
+
+〔逐位〕[标签探针](../tools/entity_label_lifetime.py)在 Linux 原件及 §470 三库各跑 12 帧，命中已有标签 1 次，新建或重建 11 次。核对追加的 UTF-8 字节、长度、容量和在原地址释放的布局。五个单字母名字的容量均为 8。空名、6 字节、7 字节、`雪☃☁`、含零字节的 3 字节名字、带空格的 36 字节名字，容量依次为 8、8、16、20、8、74。
+
+〔观测〕替身收到文字后跟踪表长。释放文字和解除场景引用时表里已有 1 项。旧三库的显示字节相同，但场景在追加之前已解除引用，文字在第一次 `pop` 前已释放，且多一次显式引擎字符串转换。把旧库传给 `--player` 会报错，传给 `--previous-gstring` 可查这组旧次序。删步骤、改表长、改实参类型及容量，在原件和新三库的记录中各有 176 个反例被拒绝。这里只能确定所见次序和布局，不能从中确定原始局部变量名。
+
+〔观测〕另用[精灵探针](../tools/entity_sprite_lifetime.py)分别按事件和批次送入 30 次 `process`，各有 294、274 项观测，分别挂入并排队释放 27、26 个节点。开发版引擎场景另对 4 次 `process` 的 6 个位置比对 384 项，交叉与轮流模式各绘 3 次，每次取 5 个位置，分别对上 174、159 项。排队释放不能确定引擎实际销毁时刻。
+
+```bash
+"$P" re/tools/entity_label_sites.py --check
+"$P" re/tools/entity_label_lifetime.py --check --player "$L"
+"$P" re/tools/entity_sprite_lifetime.py --check --player "$L"
+"$P" re/tools/entity_process_scene.py --check --client "$D"
+"$P" re/tools/entity_ring_scene.py --check --client "$D"
+```
+
+## 472. 回放行的三个字符串和场景引用
+
+〔观测〕[调用点](../tools/replay_text_sites.py)覆盖 §470 五份原件。Linux `0x4c6f40` 内回放名、房名依次在 `0x4c7e97`、`0x4c7f45` 写入标签，回合上限存在时 `0x4c8936` 写入按钮，均传 `&String`。Windows 的对应指令为 `0x1801770d8 / 0x18017718a / 0x180177b7e`，两种控件均调用 `0x180cc8180` 转换。Windows 的输入与回放检查各拒绝 11 个改调用的反例，分别拒绝 8、7 个错名。Windows 只核指令、符号和条件释放点，没有运行这些分支。
+
+〔逐位〕[行生命周期](../tools/replay_row_lifetime.py)使用合成文件名 `123`、回放名 `1970-01-01 00:02:03`、房名 `game`，有上限时写 `5`。Linux 原件与 §470 三库各 12 例、406 项观测。对正常写入的文字核对字节、长度、容量，在同一次执行中另核对应指针和释放布局。Godot 的查询与写入由替身接收。
+
+〔观测〕Linux 在 `0x4c894b` 释放回合数的临时串，在 `0x4c8970 / 0x4c8990 / 0x4c89b0` 依次释放文件名、回放名和房名，最后才在 `0x4c89f5` 解除场景引用。旧三库的三处设置各多一次显式 `GString` 转换，场景先于三个字段释放。现由 `drop(info)` 固定字段释放位置，原作者的具体写法未知。把旧三库传作 `--player` 均遭拒绝。另在原件和新三库删改事件共 56 次，改原件的三个文字样本各一次，均被拒绝。
+
+〔观测〕引擎实跑开发版、普通版和录像版，替换与不替换文件两条路径每版各 21 份快照。两个优化版分别在 64×64 观察到 14 次尺寸和可见性信号，恢复 1600×900 后继续播放。
+
+```bash
+"$P" re/tools/replay_text_sites.py --check
+"$P" re/tools/replay_row_lifetime.py --check --player "$L"
+"$P" re/tools/replay_rows_scene.py --check --client "$D"
+"$P" re/tools/replay_rows_scene.py --check --client "$B" --player --release --check-narrow
+```
+
+检查 `a9dc5dea` 的旧次序，给 `input_setter_order.py` 加 `--previous "$OLD"`，给 `entity_label_lifetime.py` 加 `--previous-gstring "$OLD"`。`input_signal_lifetime.py` 单独用 `--previous-gstrings --player "$OLD"`，`replay_row_lifetime.py` 单独用 `--previous-gstrings "$OLD"`。
+
+## 473. 绘制探针的时钟和可变借用
+
+〔观测〕Linux 原件 `0x519537` 判断 `Option<Instant>` 的空值，比较偏移 40 处的 32 位数与十亿。Rust 1.96.0 的两种符号格式都如此，1.99.1 两份库比较 `0xffffffff`。原探针对所有复原库都填后一个值，在 1.96 v0 误入另一条路径，最终停在 `getenv`。现在按库内编译器标记选择编码，再核实客户端真实构造值。不能把这次停机归因于游戏读取环境变量。
+
+〔观测〕曲线另有一次旧替身把释放成功编码写错。原件 `0x9ba7e8 → 0x8ca920` 的成功路径 `0x8caa3b / 0x8caa43` 清除计数，写入 3。1.96 v0 同样写 3，1.99.1 写全 1。[曲线探针](../tools/function_draw_reveal.py)现在只替代取得轴节点的绑定，双方都执行真实的 `decrement_mut`。每帧只借用一次，结束时检查 32 字节借用状态全零。
+
+〔观测〕§470 三库每库[待机环](../tools/ring_draw_lifetime.py)两模式共 104 帧，456 段弧、306 枚箭头。曲线每种时钟各 497 帧，追加 4,207 次、曲线头 2,088 次、排队释放 7 次。另对两工具三库各倒置一次时钟编码，四次跳过释放，10 次均被拒绝。1.96 旧符号格式缺少这里按 v0 名字查找的取号符号，两项绘制只做静态检查。
+
+```bash
+"$P" re/tools/ring_draw_lifetime.py --check --negative --player "$L"
+"$P" re/tools/function_draw_reveal.py --check --player "$L"
+```
+
+同批另核对两个编译差异。
+
+- 〔观测〕[断线](../tools/disconnect_phase.py)在 1.96 v0 用被调用者保存的寄存器跨过一次调用，再把根句柄写到栈上。空客户端路径用 8 表示空阶段，1.99.1 用 255。按实际比较、重载和栈槽定位，§470 三库各 238 例均对上原件。`0a085bd9` 普通与录像两库各有 35 个转换未写回两个空服务槽。旧版和新版各自核对设置标签时的实际实参，不再要求现版一定保留 `Label::set_text::<&GString>` 符号。
+- 〔观测〕[截图](../tools/screenshot_lifetime.py)在本次 1.96 旧符号格式库中内联了 `Image::save_png`，方法表入口有七个同名实例。现在只取保存路径中唯一的调用目标，核对返回地址、场景缓存的独占借用、类名、方法名和方法哈希。两种 1.96 构建都通过 21 例、122 步、22 次 PNG 保存调用和 19 次到期刷新。另用 `screenshot_access.py` 复查旧符号库的 9 帧，写入和调用次序相同，读取序列 9 帧仍有差异。这里没有执行 PNG 编码。
+
+```bash
+"$P" re/tools/disconnect_phase.py --check --player "$L"
+"$P" re/tools/screenshot_lifetime.py --check --player "$L"
+"$P" re/tools/screenshot_access.py --check --player "$L"
+```
+
+## 474. 实录报错与爆炸三角形的独立重现
+
+〔观测〕本次 `live_replay_check.py --require-snapshot` 首轮录制出现两次 `Invalid polygon data, triangulation failed`，即使输出了就绪标记也判失败。同条件另跑两次通过，均加载 390 行。〔未知〕首次错误的顶点没有保留，无法确认是哪次绘制。严格检查仍只准许首次扫描缺少回放目录的预期错误。
+
+〔观测〕取另一次运行中第八关（`level_7`）的十个爆炸中心，各重复十二次，制成 120 组的合成回放。复原端不替换随机源和粒子，在 tick 3 的 7,680 个三角形中看到一次引擎拒绝，位于 `EffectDrawer::draw` 内，第 7,546 次提交、组 521、粒子下标 57。以下复跑固定这一例的中心与粒子偏移，不能据此估算随机出错率。
+
+〔逐位〕在[§176 的引擎探针](../tools/effect_scene.py)另设一帧，出错粒子前后各放一个对照。Linux 原件与开发版三角形共 18 个单精度坐标位型一致。两端都只拒绝第二个。Godot 4.7.2 下，按引擎单精度次序复算有向面积为 0，减去尖端坐标后为 `2.382288221269846e-5`。〔观测〕引擎返回的三角形索引数相应从 0 变为 3。§176 的五个三角形、30 个坐标、两条诊断也再次对上。平移只用于实验，不改玩家绘制。
+
+```bash
+"$P" re/tools/effect_scene.py --check --client "$D"
+"$P" re/tools/effect_process_scene.py --check --client "$D"
+"$P" re/tools/live_replay_check.py --client "$D" --require-snapshot
+```
