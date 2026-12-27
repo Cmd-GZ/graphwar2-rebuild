@@ -226,6 +226,11 @@ class Setup(Control):
                     f"::hash_one::<&gw2_rebuild::graphwar_{module}_manager::{name}Mode>"
                 )
             Options.populate(self, i, pc, range(len(variants)))
+            # Register the synthetic handles populated by Options for Run.texture_ref.
+            for k, variant in enumerate(variants):
+                token = 101 + 10 * i + k
+                assert token not in self.tnames
+                self.tnames[token] = variant
 
         def packed(u):
             u.reg_write(DX, 0x2001)

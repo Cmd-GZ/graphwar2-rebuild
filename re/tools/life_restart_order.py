@@ -105,8 +105,7 @@ class QueueWrites:
                 start = max(pc for pc, _ in m.symbols if pc <= release)
                 end = min(pc for pc, _ in m.symbols if pc > release)
                 self.owners[release] = range(start, end), {
-                    name.split(">::")[-1] for pc, name in m.symbols
-                    if pc == start and "::GraphwarGameStateManager>::" in name
+                    name for pc, name in m.symbols if pc == start
                 }
             body, names = self.owners[release]
             allowed = {
@@ -117,7 +116,13 @@ class QueueWrites:
                 30: {"send_game_state_info"},
                 58: {"set_turn_count"},
             }
-            assert names & allowed.get(tag, set()) and all(pc in body for pc in self.sites), (
+            owner = "<gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager>::"
+            methods = allowed.get(tag, set())
+            if tag == 15:
+                owner = "<gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager>::"
+                methods = {"add_soldier", "send_all_info_events"}
+            expected = {owner + method for method in methods}
+            assert names & expected and all(pc in body for pc in self.sites), (
                 "inline owner", hex(release), tag, names,
             )
             self.inline += 1

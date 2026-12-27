@@ -10,6 +10,7 @@ import struct
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from effect_draw_oracle import Draw
 from game_client_oracle import DI, SI, SP
 from linux_oracle import REF_DIR
@@ -123,11 +124,49 @@ class Mirror(Machine):
             and ("::particles::integrate::" in n or n.endswith("::EffectDrawer>::step_effect"))
         ]
         self.old = any(p == self.step and "::particles::integrate::" in n for p, n in self.symbols)
-        self.u64 = self.pick("rand_core::os::OsRng>> as rand_core::RngCore>::next_u64")
-        for pc, fn in ((self.one("rand::rngs::thread::thread_rng"), self.thread), (self.u64, self.word)):
+        # Some builds inline BlockRng::next_u64 into Standard::sample. A
+        # surviving next_u64 symbol may belong only to a different caller.
+        sample = (
+            "<rand::distributions::Standard as rand::distributions::distribution::"
+            "Distribution<f64>>::sample::<rand::rngs::thread::ThreadRng>"
+        )
+        sites = {hex(pc) for pc, name in self.symbols if name == sample}
+        end = min(pc for pc, _ in self.symbols if pc > self.make)
+        cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        code = cs.disasm_lite(self.rd(self.make, end - self.make), self.make)
+        self.samples = {
+            pc + size for pc, size, op, arg in code if op == "call" and size == 5 and arg in sites
+        }
+        hooks = [(self.one("rand::rngs::thread::thread_rng"), self.thread)]
+        if self.samples:
+            check(len(self.samples) == 5, ("sample sites", self.samples))
+            self.rng_entry = self.one(sample)
+            self.uc.hook_add(UC_HOOK_CODE, self.sample, begin=self.rng_entry, end=self.rng_entry)
+            for ret in self.samples:
+                self.uc.hook_add(UC_HOOK_CODE, self.returned, begin=ret, end=ret)
+        else:
+            self.rng_entry = self.pick("rand_core::os::OsRng>> as rand_core::RngCore>::next_u64")
+            hooks.append((self.rng_entry, self.word))
+        for pc, fn in hooks:
             check(pc not in self.hooks)
             self.hooks[pc] = fn
             self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=pc, end=pc)
+
+    def sample(self, u, *_):
+        # Seed one complete word in the guest's block. Let the guest advance
+        # its index and execute the original shift and f64 conversion.
+        ret = self.rq(u.reg_read(SP))
+        check(ret in self.samples and self.rq(u.reg_read(SI)) == self.rng)
+        check(self.rq(self.rng) == 2 and self.acq == self.words + 1)
+        self.calls.append(ret - 5)
+        self.wr(self.rng + 16, q(self.stream[self.words]))
+        self.wr(self.rng + 0x110, q(0))
+
+    def returned(self, u, pc, *_):
+        check(self.calls[-1] == pc - 5 and self.rq(self.rng + 0x110) == 2)
+        expected = (self.stream[self.words] >> 11) * 2**-53
+        check(q(u.reg_read(X0) & MASK) == struct.pack("<d", expected), "Standard::sample")
+        self.words += 1
 
     def host(self, u, name):
         if name == "sincos":
@@ -432,7 +471,8 @@ def trial(mode="normal", period=0, lag=0, player=None):
             "player",
             hex(v.make),
             hex(v.step),
-            hex(v.u64),
+            "Standard::sample" if v.samples else "next_u64",
+            hex(v.rng_entry),
             [(hex(pc), n) for pc, n in Counter(v.calls).items()],
             "builds",
             v.built,

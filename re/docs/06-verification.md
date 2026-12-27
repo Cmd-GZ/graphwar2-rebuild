@@ -11092,3 +11092,45 @@ for client in "$C" "$X"; do
   "$P" -B re/tools/hashmap_order_scene.py --client "$client" --strict-main --check --all --p1-tail
 done
 ```
+
+## 404. 事件队列写入和回放调用者
+
+〔观测〕沿用 §400 的两份 Linux 普通玩家库。原版在 `0x3d34ae` 克隆整条事件。`910f7f00` 在 `0x48e5f0` 已内联枚举分派，只对名字字段调用 `String::clone`。[暂存转移](../tools/event_pump_pair.py)跟踪实际执行的克隆点，核对名字之前的标签 60、暂存位置、释放和最终队列顺序。
+
+- 〔观测〕原版 Linux 的两个 `tick` 调用点为 `0x451bd3` 和 `0x518297`，Android 另有回放 `0x3d8fb4`。`910f7f00` 也有三个，回放的 `0x4d80f7` 随后内联出队。在 `dispatch` 入口核对整条 72 字节事件、队首、长度和已释放的独占借用。[调用者检查](../tools/tick_return.py)在每份映像覆盖七条正常路径和两处异常入口。〔推断〕未看到这些调用者使用返回值，不能确定 Rust 签名。
+- 〔观测〕键 4 的投票后离房样本，第五个 tick 原版在 `0x3d35b5` 三次写队长。`910f7f00` 后两次在士兵移除处理器内的 `0x497944` 写长度，到 `0x49799e` 才归还借用。只监听独立入队入口会漏掉两条移除通知。[移除](../tools/soldier_removal_entry.py)分清主队和暂存槽，[队伍暂缺](../tools/turn_missing_team.py)在归还时核对标签和队伍缺口。
+- 〔逐位〕每份映像各 12 个投票房间，比较 64 tick 的 1,802 条事件、197,439 字节。缺口内标签 13、25、14 分别记录 24、10、10 次。[选项](../tools/setup_options_pair.py)另以两个加入次序比较每次九个 tick 的下行载荷。选项中的模拟纹理令牌必须在查名表登记。
+
+## 405. 控件失败位置与绘制入口
+
+〔观测〕[节点查询](../tools/node_query_inlined.py)从第一处列表查询前的纹理加载器保存指令，核对失败分支取回的寄存器和栈位置。`5711e951` 从 `rsp+0x58` 恢复 `r12`，`6693e36a` 从 `rsp+0x78` 恢复 `r13`。前者三处失败均到 `0x48c0d8`，后者均到 `0x44caaf`。分别追踪皮肤、脸和帽子三处的源码行列。另在这两份及 `ac0d308f` 的普通库中，仅在探针读取指令时将恢复偏移的掩码 `0x08` 所在位翻转，九次均被拒绝。文件不变。
+
+〔观测〕[音频输入](../tools/audio_resource_paths.py)在延迟加载库中模拟 `Scene` 表命中，逐次核对 `FileAccess.get_file_as_bytes` 的键、签名 `0x27481657`、借用归还和实际传入路径。未测首次查找耗时。配色和位置通知在写表后核对入队现场，重开时的士兵通知另追踪到 `GraphwarSoldierManager`。
+
+〔逐位〕[曲线显示](../tools/function_draw_reveal.py)在行进和冻结两个时钟下分别比较 497 帧、4,207 次追加、2,088 次曲线头部更新与 7 次排队删除。[粒子时钟](../tools/particle_clock.py)的常规对照每份玩家库核对了 9,723 个子步。遇到 `next_u64` 被内联时向随机数缓冲写一个完整字，由客体推进索引并完成 `f64` 转换。〔未知〕替代引擎方法的调用记录不能证明最终像素或扬声器输出。
+
+## 406. 两份绑定的回放与画面检查
+
+〔观测〕[进度跳转](../tools/replay_seek_tail.py)用暂停、客户端帧与根借用界定内联区间，五条轨迹比较 73 个边界。[事件注入](../tools/replay_injection_scope.py)按绑定配对普通库与录像库，各 68 例。存储路径如出现额外的 `RefCounted` 类型检查，核对文件句柄和实例号。
+
+〔逐位〕[读取再保存](../tools/replay_corpus_pair.py)在这两份普通库上分别跑了全部 401 份冻结语料。与原版同样重写 103,183 条事件，覆盖 32 种事件。相对输入文件，80 份共 101 行只改变 `FunctionPoints.end_x` 的数值文本，其余 321 份压缩结果与输入逐字节相同。两端重写结果之间没有差异。17 个内存样本另有 16 次提前写返回槽和 11 例释放尺寸差异，见 §298。
+
+以下复跑 §404–406。`A`、`B` 分别是 §400 的 0.5.5 预载、477501f 延迟普通库，`AV`、`BV` 为各自录像库。`P` 为已安装对照依赖的 Python。`--inline-grid` 仅适用于对应构建。
+
+```bash
+set -e
+for lib in "$A" "$B"; do
+  video="$AV"
+  grid=(--inline-grid --source src/graphwar_nodes.rs)
+  if [[ "$lib" == "$B" ]]; then video="$BV"; grid=(); fi
+  run_pair() { "$P" -B "re/tools/$1.py" --check --player "$lib" "${@:2}"; }
+  for tool in event_pump_pair tick_return setup_options_pair audio_resource_paths audio_wav_pair \
+      color_position_scope replay_seek_tail replay_storage_pair curve_lookup_order function_draw_reveal \
+      life_restart_order particle_clock path_grid_oracle plane_stack soldier_removal_entry turn_missing_team; do
+    run_pair "$tool"
+  done
+  run_pair node_query_pair "${grid[@]}"
+  run_pair replay_injection_scope --video "$video"
+  run_pair replay_corpus_pair --all
+done
+```

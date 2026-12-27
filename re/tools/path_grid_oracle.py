@@ -463,13 +463,10 @@ class Player(ScoringInputs, Machine):
         self.seen = one(insert(self.cell, "()"))
         self.place = one(insert(self.cell, "u32"))
         self.row = one(insert(*INSERTIONS[RESULT]))
-        self.grow = {
-            pc
-            for pc, n in self.symbols
-            if n.startswith("<alloc::raw_vec::RawVec<")
-            and n.endswith(">>::grow_one")
-            and n != "<alloc::raw_vec::RawVec<u32>>::grow_one"
-        }
+        # RawVec<u32>::grow_one can share a PC with unrelated specializations.
+        # Observe only the cell stack and vertical directions in this function.
+        self.grow = {one(grow(element)) for element in (self.cell, "(i32, i32)")}
+        _require(self.grow.isdisjoint(self.sites(grow("u32"))), "ambiguous cell growth")
         for pc in self.grow | {self.obstacle, self.lookup, self.seen, self.place, self.row}:
             self.uc.hook_add(UC_HOOK_CODE, self.record, begin=pc, end=pc)
         for rc, label in [(self.pos, "P"), (self.obs, "O")]:

@@ -15,7 +15,7 @@ from struct import pack, unpack
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_RSP
 from unicorn import UC_HOOK_CODE
-from unicorn.x86_const import UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_RBX
+from unicorn.x86_const import UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R15, UC_X86_REG_RBX
 
 from linux_oracle import REF_DIR, _require as check
 from player_machine import Machine, DI, SI, DX, SP, IP
@@ -93,28 +93,34 @@ class Sites:
         check(tick.mnemonic == "mov" and tick.op_str == "edx, ebx", "tick register")
         self.entry, self.call, self.returned = a.address, code[c].address, code[c + 1].address
         self.vector = stack_slot(v, v.operands[1])
-        if ref:
+        inline = not ref and a.op_str == "rsi, r13"
+        if ref or inline:
             check(a.op_str == "rsi, r13")
             self.manager_slot = None
         else:
             self.manager_slot = stack_slot(a, a.operands[1])
 
-        # The player may keep self in r12 or reload it from a stack slot.
+        # The inlined drawer keeps the manager in r13 and the scene in r15.
+        self.scene_reg = UC_X86_REG_R15 if inline else UC_X86_REG_R12
         cache = code[c + 1 : min(i for i in calls if i > c)]
         [k] = [i for i, ins in enumerate(cache) if ins.mnemonic == "mov" and ins.disp == 0x80]
         base = cache[k].operands[1].mem.base
         check(cache[k + 1].disp == 0x88 and cache[k + 1].operands[1].mem.base == base)
         load = cache[k - 1]
-        if load.mnemonic == "mov" and load.operands[0].reg == base:
+        if inline:
+            check(cache[k].reg_name(base) == "r15", "unexpected inlined line cache receiver")
+            self.scene_slot = None
+        elif load.mnemonic == "mov" and load.operands[0].reg == base:
             self.scene_slot = stack_slot(load, load.operands[1])
         else:
             check(cache[k].reg_name(base) == "r12", "unrecognized line cache receiver")
             self.scene_slot = None
 
-        # Two further reference hashes serve color resolution, beyond the stop.
+        # Inlining adds two line-retention hashes before the two record lookups.
+        # Later color and line lookups are outside the probed interval.
         hashes = [i for i in calls if i > c and calls[i] == self.hash]
-        check(len(hashes) == (4 if ref else 2), "unexpected number of hash calls")
-        h1, h2 = hashes[:2]
+        check(len(hashes) == (8 if inline else 4 if ref else 2), "unexpected number of hash calls")
+        h1, h2 = hashes[2:4] if inline else hashes[:2]
         self.hash_sites = (code[h1].address, code[h2].address)
         [empty] = [
             i
@@ -263,7 +269,7 @@ def run(path, ref=False):
             u.reg_write(UC_X86_REG_RBX, 107)
             for slot, reg, ptr in [
                 (s.manager_slot, UC_X86_REG_R13, manager),
-                (s.scene_slot, UC_X86_REG_R12, scene),
+                (s.scene_slot, s.scene_reg, scene),
             ]:
                 if slot is None:
                     u.reg_write(reg, ptr)

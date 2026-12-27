@@ -9,7 +9,10 @@ from pathlib import Path
 from struct import pack, unpack
 import struct
 
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from capstone.x86_const import X86_OP_MEM, X86_REG_RIP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
+from unicorn.x86_const import UC_X86_REG_RBX as BX, UC_X86_REG_RSP as SP
 import replay_injection_scope as injection
 from event_codec_oracle import replay
 from game_client_oracle import ClientRuntime, PROFILE, START, HIGH
@@ -39,6 +42,33 @@ class Player(PlayerRoom):
         return super().host(u, name)
 
 
+def inline_frame(m, watch):
+    """Bracket the inlined backend using the two frame calls and the root borrow."""
+    [start] = {
+        pc for pc, name in m.symbols
+        if "::GraphwarRootNode as " in name and name.endswith("::INode>::process")
+    }
+    end = min(pc for pc, _ in m.symbols if pc > start)
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    code = list(cs.disasm(m.rd(start, end - start), start))
+
+    def target(i):
+        if i.mnemonic == "call":
+            [op] = i.operands
+            if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP:
+                return m.relative_slots.get(i.address + i.size + op.mem.disp)
+
+    [k] = [k for k, i in enumerate(code) if target(i) == watch["P"]]
+    assert target(code[k + 2]) == watch["C"]
+    [begin] = [
+        i.address for i in code[k - 16 : k]
+        if i.mnemonic == "mov" and i.op_str == "r13, qword ptr [rbx + 0x168]"
+    ]
+    stop = next(i for i in code[k + 3 :] if i.mnemonic == "inc" and i.op_str == "qword ptr [r13 + 0x10]")
+    return begin, stop.address + stop.size
+
+
 class Run:
     def __init__(self, rebuilt):
         self.rebuilt = rebuilt
@@ -49,12 +79,13 @@ class Run:
         self.logs = []
         self.call = m.invoke if rebuilt else m.invoke_sparse
         self.client_receiver = DI
+        self.frame_end = None
         if rebuilt:
             backend_new = m.pick("::GraphwarBackend>::new")
             self.start = m.pick("::GraphwarBackend>::start_client_to_replay")
             self.decode = m.pick("::GraphwarEvent>::deserialize")
             self.command = m.pick("::GraphwarRootNode>::process_button_pressed")
-            [self.frame] = [
+            frames = [
                 p
                 for p, n in m.symbols
                 if n.endswith("::GraphwarBackend>::process")
@@ -72,6 +103,10 @@ class Run:
                 )
             }
             watch["C"], self.client_receiver = client_process_entry(m)
+            if frames:
+                [self.frame] = frames
+            else:
+                self.frame, self.frame_end = inline_frame(m, watch)
             mode, slot = 0x204, 0x168
         else:
             # Let the original RandomState accessors share one ELF TLS block.
@@ -117,8 +152,13 @@ class Run:
             assert u.reg_read(SI) == self.client
             self.injected.append((m.rq(b + 8), m.rq(u.reg_read(DI)) - HIGH, m.u32(b + 88)))
         else:
-            receiver = self.client_receiver if label == "C" else DI
-            assert u.reg_read(receiver) == (self.client if label == "C" else b)
+            if self.rebuilt and label == "toggle" and u.reg_read(DI) == self.root:
+                # toggle_pause can omit its unused &self. Verify the held backend and client.
+                assert u.reg_read(BX) == m.rq(self.root + 0x168) == b - 24
+                assert m.rq(b - 8) == injection.MASK and u.reg_read(SI) == self.client
+            else:
+                receiver = self.client_receiver if label == "C" else DI
+                assert u.reg_read(receiver) == (self.client if label == "C" else b)
             self.commands.append(label)
             if label == "I":
                 assert u.reg_read(DX) & 0xFFFFFFFF in (126, 263, 314)
@@ -155,7 +195,13 @@ class Run:
         m = self.m
         m.timer += dt
         if op == "frame":
-            self.call(self.frame, *self.frame_args)
+            if self.frame_end is None:
+                self.call(self.frame, *self.frame_args)
+            else:
+                m.uc.reg_write(BX, self.root)
+                m.uc.reg_write(SP, m.STACK_BASE + m.STACK_SIZE - 0x2010)
+                m.uc.emu_start(self.frame, self.frame_end, timeout=30_000_000)
+                assert m.uc.reg_read(IP) == self.frame_end and m.rq(self.backend - 8) == 0
             assert self.commands == ["P", "C"], self.commands
         else:
             cmd = COMMANDS[op]

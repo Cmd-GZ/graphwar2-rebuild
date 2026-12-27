@@ -49,6 +49,9 @@ def trace(label, vm, ctor, mp3, wav, paths, stack, *, arm=False, args=(DI, SI, D
         if len(sites) == (8 if inline else 6):
             break
     if inline:
+        if inline.lazy:
+            assert sites[-1] == inline.lookup
+            sites[-1] = (inline.return_pc, inline.dispatch)
         assert [to for _, to in sites[5:]] == [
             inline.convert,
             inline.guard,
@@ -165,10 +168,10 @@ def check_android_load(vm):
 
 
 class InlineBytes:
-    """Follow the eagerly bound FileAccess wrapper when rustc inlines it.
+    """Follow the FileAccess wrapper when rustc inlines it.
 
-    Substitute only the string conversion, thread guard and engine call. The
-    path travels through the actual constructor as an opaque two-word marker.
+    Simulate the string conversion, thread guard, lazy cache hit and engine
+    call. The constructor passes the path as an opaque two-word marker.
     """
 
     INDEX = 11077
@@ -184,24 +187,52 @@ class InlineBytes:
         )
         storage = "<godot_ffi::binding::single_threaded::BindingStorage>"
         self.guard = one(storage + "::ensure_main_thread")
-        self.dispatch = one(
-            f"<godot_core::meta::signature::Signature<(godot_core::meta::args::cow_arg::CowArg<{string}>,), "
-            "godot_core::builtin::collections::packed_array::PackedArray<u8>>>::out_class_ptrcall"
-        )
+        args = f"(godot_core::meta::args::cow_arg::CowArg<{string}>,)"
+        result = "godot_core::builtin::collections::packed_array::PackedArray<u8>"
+        signature = f"<godot_core::meta::signature::Signature<{args}, {result}>>::out_class_ptrcall"
         from gdext_layout import player_layout
 
         if self.arm:
             layout = player_layout(vm.data, arch="aarch64", mode="eager")
         else:
-            layout = player_layout(linux_path, arch="x86_64", mode="eager")
+            layout = player_layout(linux_path, arch="x86_64")
             assert vm.rq(layout.got) == layout.binding
             assert vm.pick("::BindingStorage>::storage::BINDING") == layout.binding
-        self.table = vm.alloc(8 * (self.INDEX + 1))
+        self.lazy = layout.mode == "lazy"
+        if self.lazy:
+            self.dispatch = one(
+                f"<{args} as godot_core::meta::param_tuple::OutParamTuple>::with_type_pointers::"
+                f"<godot_core::meta::signature::pack_ptrcall_args<{args}, {result}, "
+                + signature + "::{closure#0}>::{closure#0}, " + result + ">"
+            )
+            self.scene = layout.table("scene")
+            self.wq(self.scene, 1)
+            self.wq(self.scene + 8, 0)
+            self.hit = False
+            self.slot = vm.alloc(8)
+            ctor = one("<gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>::new")
+            end = min(pc for pc, _ in vm.symbols if pc > ctor)
+            calls = [
+                (pc + n, int(op, 16))
+                for pc, n, ins, op in Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(vm.rd(ctor, end - ctor), ctor)
+                if ins == "call" and op.startswith("0x")
+            ]
+            caches = vm.sites(
+                "<hashbrown::map::HashMap<godot_ffi::extras::lazy_keys::ClassMethodKey, "
+                "godot_ffi::toolbox::ClassMethodBind, std::hash::random::RandomState>>::rustc_entry"
+            )
+            (self.return_pc,) = [pc for pc, to in calls if to == self.dispatch]
+            (self.lookup,) = [(pc, to) for pc, to in calls if to in caches and pc < self.return_pc]
+            addr = self.lookup[1]
+            vm.uc.hook_add(UC_HOOK_CODE, self.enter, begin=addr, end=addr)
+        else:
+            self.dispatch = one(signature)
+            self.table = vm.alloc(8 * (self.INDEX + 1))
+            self.slot = self.table + 8 * self.INDEX
+            self.wq(layout.table("scene"), self.INDEX + 1)
+            self.wq(layout.eager_ptr_slot("scene"), self.table)
         self.method = vm.alloc(8)
-        self.slot = self.table + 8 * self.INDEX
         self.wq(self.slot, self.method)
-        self.wq(layout.table("scene"), self.INDEX + 1)
-        self.wq(layout.eager_ptr_slot("scene"), self.table)
         vm.wr(layout.binding + layout.live, b"\x01")
         for site in self.convert, self.guard:
             vm.uc.hook_add(UC_HOOK_CODE, self.enter, begin=site, end=site)
@@ -220,6 +251,16 @@ class InlineBytes:
             assert self.path is None and not self.guard_ok and 0 < n <= 64
             self.path = (ptr, n)
             self.vm.wr(dest, struct.pack("<QQ", *self.path))
+        elif self.lazy and pc == self.lookup[1]:
+            # Simulate only a hit in the Scene cache for this exact method.
+            assert self.guard_ok and not self.hit and self.vm.rq(get(SP)) == self.lookup[0]
+            assert get(SI) == self.scene + 0x50 and self.vm.rq(self.scene + 8) == 2**64 - 1
+            cls, nc, fn, nf, signature = struct.unpack("<5Q", self.vm.rd(get(DX), 40))
+            assert (nc, nf, signature) == (10, 17, 0x27481657)
+            assert self.vm.rd(cls, nc) == b"FileAccess" and self.vm.rd(fn, nf) == b"get_file_as_bytes"
+            self.vm.wr(get(DI), struct.pack("<QQ", 0, self.slot + 8))
+            uc.reg_write(AX, get(DI))
+            self.hit = True
         else:
             assert pc == self.guard and self.path and not self.guard_ok
             self.guard_ok = True
@@ -252,6 +293,14 @@ class InlineBytes:
             method, cls, nc, fn, nf, instance, _, arg = (
                 get(a.UC_ARM64_REG_X0 + n) for n in range(8)
             )
+        elif self.lazy:
+            assert self.hit and self.vm.rq(self.scene + 8) == 0
+            assert self.vm.rq(get(SP)) == self.return_pc
+            self.hit = False
+            ctx, slot, obj = struct.unpack("<3Q", self.vm.rd(get(DX), 24))
+            assert self.vm.rq(ctx) == 2**64 - 1
+            cls, nc, fn, nf = struct.unpack("<4Q", self.vm.rd(ctx + 8, 32))
+            method, instance, arg = self.vm.rq(slot), self.vm.rq(obj), get(SI)
         else:
             # SysV: RDI returns the array indirectly. Option<instance> and
             # the converted path follow the return address on the stack.
@@ -270,7 +319,7 @@ class InlineBytes:
 
 
 def linux_bytes(vm, path):
-    """Resolve the standalone wrapper or trace the eager call through its ptrcall."""
+    """Resolve the standalone wrapper or trace its inlined ptrcall."""
     name = "::FileAccess>::get_file_as_bytes::<&str>"
     if any(symbol.endswith(name) for _, symbol in vm.symbols):
         return vm.pick(name)

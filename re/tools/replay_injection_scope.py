@@ -351,20 +351,22 @@ class Run:
             for pc, name in m.symbols
             if "::GraphwarRootNode as " in name and name.endswith("::INode>::process")
         }
-        end = min(p for p, _ in m.symbols if p > start)
         cs = Cs(CS_ARCH_X86, CS_MODE_64)
         cs.detail = True
-        code = list(cs.disasm(m.rd(start, end - start), start))
 
-        def is_injection(i):
+        def body(pc):
+            end = min(p for p, _ in m.symbols if p > pc)
+            return list(cs.disasm(m.rd(pc, end - pc), pc))
+
+        def callee(i):
             if i.mnemonic != "call":
-                return False
+                return None
             [op] = i.operands
             if op.type == X86_OP_IMM:
-                return op.imm == target
+                return op.imm
             if op.type == X86_OP_MEM and i.reg_name(op.mem.base) == "rip":
-                return m.relative_slots.get(i.address + i.size + op.mem.disp) == target
-            return False
+                return m.relative_slots.get(i.address + i.size + op.mem.disp)
+            return None
 
         def store(i):
             if i.mnemonic != "mov":
@@ -373,7 +375,17 @@ class Run:
             if dst.type == X86_OP_MEM and dst.size == 8 and dst.mem.disp == 16 and not dst.mem.index:
                 return i.reg_name(dst.mem.base), src
 
-        [call] = [j for j, i in enumerate(code) if is_injection(i)]
+        # process may leave the root's video capture helper out of line.
+        root = "gw2_rebuild::graphwar_root_node::GraphwarRootNode"
+        frame = f"<{root}>::capture_video_frame::<{root}>"
+        process = body(start)
+        helpers = {p for p, name in m.symbols if name == frame} & {callee(i) for i in process}
+        [(code, call)] = [
+            (block, j)
+            for block in [process, *(body(p) for p in helpers)]
+            for j, i in enumerate(block)
+            if callee(i) == target
+        ]
         [(begin, base)] = [
             (i.address, w[0])
             for i in code[max(0, call - 24) : call]

@@ -216,6 +216,71 @@ def inline_update(t, process, end):
     m.uc.hook_add(UC_HOOK_CODE, enter, begin=entry, end=entry)
 
 
+def inline_lines(t, one, locate, symbols):
+    """Probe the inlined transforms and comet loop through one empty Line2D."""
+    m = t.vm
+    # Keep a single cached line. Its synthetic active ID loses the points
+    # lookup before draw, so the guest retains the line without updating it.
+    ctrl = m.alloc(4 * 48 + 32) + 4 * 48
+    m.wr(ctrl, (b"\0" + b"\xff" * 15) * 2)
+    m.wr(ctrl - 48, words(210, 17, 117, 0, 0, 0))
+    m.wr(m.scene + 128, words(ctrl, 3, 2, 1))
+    m.wr(m.managers[0] + 48, words(m.alloc(80)))
+    allocated, ops = set(), []
+
+    def alloc():
+        ptr = m.alloc(16)
+        allocated.add(ptr)
+        return ptr
+
+    def new(u):
+        check((u.reg_read(DI), u.reg_read(SI)) == (16, 4), "line ID allocation")
+        return alloc()
+
+    def free(u):
+        check((u.reg_read(SI), u.reg_read(DX)) == (16, 4), "line ID release")
+        allocated.remove(u.reg_read(DI))
+
+    def active(u):
+        check(u.reg_read(SI) == m.managers[0] + 24)
+        ptr = alloc()
+        m.wr(ptr, struct.pack("<I", 210))
+        m.wr(u.reg_read(DI), words(4, ptr, 1))
+
+    def observe(u, step):
+        check(step == len(ops) and u.reg_read(DI) == ctrl - 40, ("line call", step, ops))
+        x, y = (u.reg_read(r) & 0xffffffff for r in (X0, X1))
+        if step == 0:
+            t.event("lines")
+            ops.append((x, y))
+        elif step == 1:
+            check(x == f32(0.125))
+            ops.append(x)
+        elif step == 2:
+            check(y == (x | 0x80000000), "line scale")
+            t.outputs.append((*ops[0], x & 0x7fffffff, x >> 31))
+            ops.append(y)
+        elif step == 3:
+            check(u.reg_read(SI) == 2)
+            ops.append(2)
+        else:
+            check(not allocated)
+            t.comets(u)
+            ops.clear()
+            return 0
+
+    [alloc_pc] = {a for a, n in symbols if n == "__rustc::__rust_alloc"}
+    m.hooks[alloc_pc] = new
+    m.hooks[one("__rustc::__rust_dealloc")] = free
+    m.hooks[one("::GraphwarFunctionManager>::get_active_functions_on_tick")] = active
+    for pc in locate("::Line2D>>::check_rtti"):
+        m.hooks[pc] = lambda u: check(u.reg_read(DI) == ctrl - 40)
+    for step, key in enumerate(("::Node2D>::set_position", "::Line2D>::set_width",
+                                "::Node2D>::set_scale", "::Line2D>::set_joint_mode",
+                                "::Line2D>::get_point_count")):
+        m.hooks[one(key)] = lambda u, step=step: observe(u, step)
+
+
 def player(path):
     image, symbols = player_image(path)
     print("player", sha256(image.data).hexdigest())
@@ -275,8 +340,6 @@ def player(path):
         (("::CanvasItem>::draw_set_transform_full",), t.canvas),
         (("::CanvasItem>::draw_rect_full",), lambda u: t.event("border")),
         (("::CanvasItem>::queue_redraw",), lambda u: t.event("redraw", 0)),
-        (("::FunctionDrawer>::update_transform",), t.lines),
-        (("::FunctionDrawer>::draw",), t.comets),
         (("::GraphwarTickHandler>::get_fractional_tick",), lambda u: 0),
         (("::GraphwarFunctionManager>::get_active_functions_on_tick",),
          lambda u: m.wr(u.reg_read(DI), words(0, 4, 0))),
@@ -284,6 +347,11 @@ def player(path):
         (("::BorrowState>::decrement_mut",), lambda u: m.wr(u.reg_read(DI), b"\xff" * 4)),
     ]:
         m.hooks[one(*parts)] = f
+    if locate("::FunctionDrawer>::update_transform") or locate("::FunctionDrawer>::draw"):
+        m.hooks[one("::FunctionDrawer>::update_transform")] = t.lines
+        m.hooks[one("::FunctionDrawer>::draw")] = t.comets
+    else:
+        inline_lines(t, one, locate, symbols)
     update = "::ObstacleDrawer>::update"
     if locate(update):
         m.hooks[one(update)] = t.rect

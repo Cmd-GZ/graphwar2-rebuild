@@ -160,6 +160,8 @@ def player_sites(vm):
     )
     elem = "<u8 as godot_core::builtin::collections::packed_array_element::PackedElement>::"
     file = "godot_core::gen::classes::file_access::re_export::FileAccess"
+    ref_counted = "godot_core::gen::classes::ref_counted::re_export::RefCounted"
+    ref_rtti = f"<godot_core::obj::raw_gd::RawGd<{ref_counted}>>::check_rtti"
     gz = "flate2::gz::write::GzEncoder<alloc::vec::Vec<u8>>"
     write_all = f"<{gz} as core::io::write::Write>::write_all"
     finish = f"<{gz}>::try_finish"
@@ -234,9 +236,12 @@ def player_sites(vm):
         ),
         open=called(save, f"<{file}>::open::<&str>"),
         rtti=called(io, f"<godot_core::obj::raw_gd::RawGd<{file}>>::check_rtti"),
-        unref=called(
-            io, "<godot_core::gen::classes::ref_counted::re_export::RefCounted>::unreference"
+        ref_rtti=(
+            called(io, ref_rtti)
+            if any(n == ref_rtti and p in targets(io) for p, n in vm.symbols)
+            else None
         ),
+        unref=called(io, f"<{ref_counted}>::unreference"),
         panic=called(line, "core::result::unwrap_failed"),
         pack=pack,
         owned=owned,
@@ -322,6 +327,8 @@ class Recorder(Machine):
             stub(0x405D20, lambda _: 0)  # RefCounted RTTI
         else:
             stub(s.initialized, lambda _: 1)
+            if s.ref_rtti is not None:
+                stub(s.ref_rtti, self.check_file_ref)
         stub(s.unref, self.unref)
         code(s.pack, self.pack)
         stub(s.default, self.empty_pack)
@@ -406,6 +413,10 @@ class Recorder(Machine):
         self.log.append("open")
         self.wr(out, words(int(self.fault != "open"), self.gdfile, 0x123))
         return out
+
+    def check_file_ref(self, u):
+        # Some bindings check the upcast handle before calling unreference.
+        check((u.reg_read(DI), u.reg_read(SI)) == (self.gdfile, 0x123), "file RTTI handle")
 
     def unref(self, u):
         check(self.rq(u.reg_read(DI)) == self.gdfile)

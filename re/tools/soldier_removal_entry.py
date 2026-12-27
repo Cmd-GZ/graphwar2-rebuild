@@ -14,10 +14,10 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.arm64_const import UC_ARM64_REG_X0 as X0, UC_ARM64_REG_LR as LR
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 
-from campaign_dispatch import callsite
+from campaign_dispatch import calls, callsite
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import handler_inputs, seed_map
-from player_machine import Machine, AX, DI, SI, DX, CX, R8, SP
+from player_machine import Machine, AX, DI, SI, DX, CX, R8, SP, IP
 
 HI = 1 << 63
 MUT = 2**64 - 1
@@ -120,10 +120,17 @@ class Run:
             self.pump = one("::GraphwarEventHandler>::process_events")
             add = one("::GraphwarEventQueue>::add_event")
 
+        self.inline_owner = range(0)
+        self.pending = None
         if platform == "player":
             owner = retain or self.method
-            _, self.emit_return = callsite(m, owner, add)
-            check(owner < self.emit_return < player_end(m, owner), "queue call outside handler")
+            ends = [end for _, end, target in calls(m, owner) if target == add]
+            check(len(ends) <= 1, ("ambiguous queue calls", ends))
+            self.emit_return = ends[0] if ends else None
+            if ends:
+                check(owner < ends[0] < player_end(m, owner), "queue call outside handler")
+            else:
+                self.inline_owner = range(owner, player_end(m, owner))
         self.hooks = []
 
         def at(pc, fn):
@@ -190,7 +197,26 @@ class Run:
 
     def write(self, u, op, p, width, value, _):
         check(width == 8)
+        if p == self.q + 16 and u.reg_read(IP) in self.inline_owner:
+            self.inline_push(value & MUT)
         self.trace.append((self.watch[p], value))
+
+    def inline_push(self, value):
+        # Observe the actual FIFO or staging slot before the queue guard drops.
+        m, q = self.m, self.q
+        cap, base, head, count, limit, buf, n = struct.unpack("<7Q", m.rd(q + 24, 56))
+        staged = m.rd(q + 80, 1)[0]
+        if value == MUT:
+            check(self.pending is None and m.rq(q + 16) == 0 and staged in (0, 1))
+            check(head < cap and count < cap and n < limit)
+            slot = buf + 72 * n if staged else base + 72 * ((head + count) % cap)
+            self.pending = slot, (cap, base, head, count + 1 - staged, limit, buf, n + staged, staged)
+        else:
+            check(value == 0 and self.pending is not None)
+            slot, expected = self.pending
+            check((cap, base, head, count, limit, buf, n, staged) == expected)
+            self.record_emit(slot)
+            self.pending = None
 
     def callback(self, once, env, event, *_):
         check(self.m.rq(env) == self.rc)
@@ -262,10 +288,15 @@ class Run:
 
     def emit(self, q, event, *_):
         m = self.m
-        check(q == self.q + 24 and m.rq(event) == REMOVED)
+        check(q == self.q + 24)
         if self.platform == "player":
             resume = m.rq(m.uc.reg_read(SP))
-            check(resume == self.emit_return, ("expected retain caller", hex(resume), hex(self.emit_return)))
+            check(resume == self.emit_return, ("expected retain caller", hex(resume), self.emit_return))
+        self.record_emit(event)
+
+    def record_emit(self, event):
+        m = self.m
+        check(m.rq(event) == REMOVED)
         check(m.rd(self.rc, 24) == pack(2, 5, MUT))
         check(m.rd(self.q, 24) == pack(2, 1, MUT))
         soldier = struct.unpack("<I", m.rd(event + 8, 4))[0]
@@ -317,6 +348,7 @@ class Run:
                 m.invoke(self.pump, self.handler)
         except Halt as exc:
             failure = exc.args
+        check(self.pending is None, "unfinished inline push")
         calls = [x[1] for x in self.trace if x[0] == "callback"]
         emits = [x[1] for x in self.trace if x[0] == "emit"]
         expected = {

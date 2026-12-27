@@ -121,7 +121,29 @@ class Probe(Machine):
                 self.note("check", pc)
                 self.queue_seen = True
             elif op != UC_MEM_READ:
+                if not value and self.inline_push:
+                    dest = self.rq(self.q + 32) + self.rq(self.q + 40) * 72
+                    assert self.rq(self.q + 48) == 1
+                    assert self.rd(dest, len(self.expected)) == self.expected
                 self.note("borrow" if value else "release", pc)
+        elif p == self.q + 80 and op == UC_MEM_READ and self.kind == "new":
+            # Inlined add_event tests the queue mode after constructing the event.
+            if not any(label == "push" for label, _ in self.events):
+                owner, offset = {
+                    "remote": ("GraphwarColorManager>::set_color", 8),
+                    "colors": ("GraphwarColorManager>::send_all_info_events", 0),
+                    "set": ("GraphwarPlanePosManager>::set_position", 0),
+                    "positions": ("GraphwarPlanePosManager>::send_all_info_events", 16),
+                }[self.case]
+                start = self.pick(owner)
+                assert start <= pc < min(a for a, _ in self.symbols if a > start)
+                assert size == 1 and self.rd(p, 1) == b"\0" and self.rq(self.q + 48) == 0
+                assert self.rq(self.q + 16) == (1 << 64) - 1
+                assert not self.lock or self.u32(self.lock) == 0
+                assert self.table() == self.at_push
+                assert self.rd(u.reg_read(SP) + offset, len(self.expected)) == self.expected
+                self.inline_push = True
+                self.note("push", pc)
         elif self.arg <= p < self.arg + self.width and op == UC_MEM_READ:
             self.reads.append((len(self.events), p - self.arg, size))
             self.note(f"read[{p - self.arg}+{size}]", pc)
@@ -176,6 +198,7 @@ class Probe(Machine):
         self.events = []
         self.reads = []
         self.queue_seen = False
+        self.inline_push = False
         self.wq(self.q + 16, int(busy))
         self.expected = None
 

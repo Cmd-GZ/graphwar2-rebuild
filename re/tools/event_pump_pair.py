@@ -24,7 +24,7 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RAX, X86_REG_RIP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 from linux_oracle import REF_DIR, REPO_ROOT, LinuxOracle, _require as check
-from player_machine import AX, DI, DX, SI, SP, Machine
+from player_machine import AX, DI, DX, IP, SI, SP, Machine
 
 REFERENCE = REF_DIR / "game/libgraphwarrust.so"
 HANDLER = "src/graphwar_event_handler.rs"
@@ -58,7 +58,8 @@ def linux_sites(vm):
         drop=0x3D3893,
         callback=0x3D372D,
         drop_staged=0x3D34F3,
-        clone_staged=0x3D34AE,
+        clone_staged=(0x3D34AE,),
+        clone_offset=0,
         clone_name=0x518FAB,
     )
 
@@ -111,6 +112,17 @@ def player_sites(vm):
     pump_calls = calls(pump, before_return=True)
     flush_calls = calls(flush, before_return=True)
     emit_calls = calls(emit, before_return=True)
+    clone_event = vm.one(f"<{event} as core::clone::Clone>::clone")
+    clone_string = vm.one("<alloc::string::String as core::clone::Clone>::clone")
+    if any(dest == clone_event for _, dest in flush_calls):
+        staged = (site(flush_calls, clone_event).address,)
+        offset = 0
+    else:
+        # The inlined enum clone calls String::clone on NameInfo's field.
+        # Watch every string arm and require a single executed site below.
+        staged = tuple(i.address for i, dest in flush_calls if dest == clone_string)
+        check(staged, "missing staged clone")
+        offset = 8
     site(pump_calls, dispatch)
     site(emit_calls, add)
     trap = site(pump_calls, panic)
@@ -143,10 +155,9 @@ def player_sites(vm):
         drop=site(pump_calls, *drops).address,
         callback=site(calls(dispatch), "callback").address,
         drop_staged=site(flush_calls, *drops).address,
-        clone_staged=site(flush_calls, vm.one(f"<{event} as core::clone::Clone>::clone")).address,
-        clone_name=site(
-            emit_calls, vm.one("<alloc::string::String as core::clone::Clone>::clone")
-        ).address,
+        clone_staged=staged,
+        clone_offset=offset,
+        clone_name=site(emit_calls, clone_string).address,
     )
 
 
@@ -277,7 +288,9 @@ class Bus(Machine):
         self.at(self.s.add, self.append)
         self.at(self.s.panic, self.conflict)
         self.at(self.s.drop_staged, self.discard_staged)
-        self.at(self.s.clone_staged, self.clone_staged)
+        self.clone_pc = None
+        for pc in self.s.clone_staged:
+            self.at(pc, self.clone_staged)
         self.at(self.s.clone_name, self.clone_name)
         self.at(self.s.emit, self.emit_scope)
         self.copied = 0
@@ -377,8 +390,12 @@ class Bus(Machine):
 
     def clone_staged(self, u):
         check(self.rq(self.queue + 72) == len(self.emits) and self.dropped == 0)
-        slot = u.reg_read(SI)
+        pc = u.reg_read(IP)
+        check(self.clone_pc in (None, pc) and self.copied < len(self.emits))
+        self.clone_pc = pc
+        slot = u.reg_read(SI) - self.s.clone_offset
         check(slot == self.rq(self.queue + 64) + self.copied * 72)
+        check(self.rq(slot) == HIGH + 60, "expected staged NameInfo")
         event, ptr = self.emits[self.copied]
         check(self.describe(slot) == event and self.rq(slot + 16) == ptr)
         self.copied += 1

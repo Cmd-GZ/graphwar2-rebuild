@@ -14,7 +14,14 @@ from hashlib import sha256
 from pathlib import Path
 from struct import pack, unpack
 
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from unicorn.x86_const import (
+    UC_X86_REG_R13 as R13,
+    UC_X86_REG_R14 as R14,
+    UC_X86_REG_R15 as R15,
+    UC_X86_REG_RBP as BP,
+)
 
 from client_function_oracle import frame
 from game_client_oracle import HIGH
@@ -166,6 +173,9 @@ class Renderer:
             )
             m.clock_entry = m.pick("::GraphwarTickHandler>::get_fractional_tick")
             observe_clock(m)
+            if not any(n.endswith("::FunctionDrawer>::update_function") for _, n in m.symbols):
+                self.inline_drawer()
+                return
             for suffix, hook in [("update_function", self.update), ("update_function_fade", self.fade)]:
                 pc = m.pick("::FunctionDrawer>::" + suffix)
                 m.uc.hook_add(UC_HOOK_CODE, lambda u, *_, hook=hook: hook(u), begin=pc, end=pc)
@@ -182,6 +192,78 @@ class Renderer:
                     ]
                 ),
             )
+
+    def inline_drawer(self):
+        """Observe the optimized drawer directly in GraphwarPlane::draw."""
+        m = self.m
+        names = ("::FunctionDrawer>::draw", "::FunctionDrawer>::update_function_fade")
+        check(not any(n.endswith(names) for _, n in m.symbols), "partially inlined drawer")
+        end = min(pc for pc, _ in m.symbols if pc > m.entry)
+        cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        cs.detail = True
+        code = list(cs.disasm(m.rd(m.entry, end - m.entry), m.entry))
+        ops = [f"{i.mnemonic} {i.op_str}" for i in code]
+
+        def locate(*seq):
+            [i] = [k for k, op in enumerate(ops) if op == seq[0] and ops[k : k + len(seq)] == list(seq)]
+            return i
+
+        ptr = locate(
+            "mov rax, qword ptr [rsi - 0x20]", "mov qword ptr [rsp], rax",
+            "mov r13, qword ptr [rsi - 0x18]",
+        )
+        prefix = locate(
+            "cmp r13, rcx", "cmovb rcx, r13", "mov qword ptr [rsp + 0x148], rcx",
+            "mov r14d, dword ptr [rsp + 0x18]",
+        ) + 2
+        update = locate(
+            "mov r15d, 0xff", "mov dword ptr [rsp + 0x50], r14d",
+            "mov rdi, qword ptr [rsp + 0x120]", "lea rsi, [rsp + 0x50]",
+        ) + 1
+        check(ops[update + 3] == f"call {m.pick('::hash_one::<&u32>'):#x}", "line key hash")
+        fade = locate("mov dword ptr [rsp + 0x20], ebp", "cmp qword ptr [r13 + 0x98], 0")
+        call = code[fade - 1]
+        check(
+            ptr < prefix < update < fade and ops[fade - 1].startswith("call qword ptr [rip "),
+            "draw order",
+        )
+        check(
+            m.rq(call.address + call.size + call.disp)
+            == m.pick("::GraphwarFunctionData>::get_function_fade_on_tick"),
+            "alpha source",
+        )
+        check(
+            ops[fade - 4 : fade - 1] == [
+                "mov ebp, dword ptr [rsp + 0x18]", "mov esi, ebp", "mov edx, dword ptr [rsp + 0x12c]",
+            ],
+            "fade arguments",
+        )
+
+        # The release player inlines the Line2D RTTI check at add_point.
+        def alive(u):
+            iid, obj, ctx = (u.reg_read(r) for r in (DI, SI, DX))
+            check(obj in self.lines and iid == obj + 100, ("line handle", obj, iid))
+            check(m.rq(ctx + 16) == 6 and m.rd(m.rq(ctx + 8), 6) == b"Line2D", "line class")
+            check(m.rq(ctx + 32) == 10 and m.rd(m.rq(ctx + 24), 10) == b"upcast_ref", "line operation")
+
+        m._hook("::class_runtime::ensure_object_alive", alive)
+        pending = []
+
+        def snapshot(u, *_):
+            sp = u.reg_read(SP)
+            check(not pending, "unfinished line update")
+            pending.append((m.u32(sp + 0x18), m.rq(sp), u.reg_read(R13), u.reg_read(CX)))
+
+        def line(u, *_):
+            sp = u.reg_read(SP)
+            sid, path, n, count = pending.pop()
+            check((sid, path, count) == (u.reg_read(R14), m.rq(sp), m.rq(sp + 0x148)), "line arguments")
+            self.record_update(sid, path, n, count, u.reg_read(R15))
+
+        for index, hook in [(prefix, snapshot), (update, line), (fade, lambda u, *_: self.fade(u, BP))]:
+            pc = code[index].address
+            m.uc.hook_add(UC_HOOK_CODE, hook, begin=pc, end=pc)
+        print("inline drawer prefix, update, fade", *(hex(code[i].address) for i in (prefix, update, fade)))
 
     def read_clock(self, u):
         self.m.fractional.append(u.reg_read(XMM0) & MASK)
@@ -217,15 +299,17 @@ class Renderer:
         self.ops.append(("rgba", self.key(u), *unpack("<4I", self.m.rd(u.reg_read(SI), 16))))
 
     def update(self, u):
-        sid, ptr, n, count, rgb = [u.reg_read(r) for r in (SI, DX, CX, R8, R9)]
+        self.record_update(*(u.reg_read(r) for r in (SI, DX, CX, R8, R9)))
+
+    def record_update(self, sid, ptr, n, count, rgb):
         check(n <= 5000 and count <= n, (sid, n, count))
         check(self.m.u32(self.m.functions + 16) == 1, "function data mutex not held")
         self.ops.append(("update", sid & 0xFFFFFFFF, n, count, rgb & 0xFFFFFFFF))
         self.vectors.append(self.m.rd(ptr, 16 * n))
 
-    def fade(self, u):
+    def fade(self, u, sid_reg=SI):
         check(self.m.u32(self.m.functions + 16) == 1, "function data mutex not held")
-        self.ops.append(("fade", u.reg_read(SI) & 0xFFFFFFFF, u.reg_read(XMM0) & MASK))
+        self.ops.append(("fade", u.reg_read(sid_reg) & 0xFFFFFFFF, u.reg_read(XMM0) & MASK))
 
     def append(self, u):
         check(u.reg_read(SI) & 0xFFFFFFFF == 0xFFFFFFFF, "non-append index")

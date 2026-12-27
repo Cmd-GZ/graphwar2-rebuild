@@ -20,7 +20,7 @@ from unicorn.x86_const import UC_X86_REG_RAX as AX, UC_X86_REG_RSP as SP
 
 from id_maker_oracle import LINUX
 from linux_oracle import LinuxOracle, REF_DIR, SHA256, emu
-from player_machine import DI, SI
+from player_machine import DI, SI, IP
 from result_authority_player import BuiltRoom, OriginalRoom, TCP, subscriber_maps
 from server_connection_oracle import HIGH, V4, V6, frame
 from turn_lifetime_oracle import read_roster
@@ -93,6 +93,7 @@ class Room:
         self.turn = m.rq(m.managers[13] + 24)
         self.ident = LINUX if self.ref else m.ident
         self.omitted = None
+        self.pending = None
         self.clear()
         self.hook(0x3C2120, "::GraphwarTeamManager>::get_team", self.query)
         self.hook(
@@ -121,12 +122,16 @@ class Room:
             self.hook(0x474797, None, self.gate)
             self.hook(0x473E22, None, self.vote_start)
         else:
+            method = "::GraphwarSoldierManager>::handle_entity_removed_event"
+            removal = [pc for pc, name in m.symbols if name.endswith((method, method + "::{closure#0}>"))]
+            self.owners = [range(start, min(pc for pc, _ in m.symbols if pc > start)) for start in removal]
+            m.uc.hook_add(UC_HOOK_MEM_WRITE, self.commit, begin=m.queue + 16, end=m.queue + 16)
             self.hook(
                 0,
                 f"::GraphwarRemoteEventHandler>::handle_client_remote_event::<{TCP}>",
                 self.dispatch,
             )
-        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.pop, begin=m.queue + 48, end=m.queue + 48)
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.resize, begin=m.queue + 48, end=m.queue + 48)
         m.uc.ctl_flush_tb()
 
     def clear(self):
@@ -260,10 +265,31 @@ class Room:
         if gap:
             self.holes.append((self.m.rq(u.reg_read(SI)) - HIGH, gap))
 
-    def pop(self, u, access, p, size, new, _):
-        if new + 1 == self.m.rq(p):
+    def resize(self, u, access, p, size, new, _):
+        m, q = self.m, self.m.queue
+        assert size == 8 and self.pending is None
+        if new + 1 == m.rq(p):
             self.popped += 1
             self.verify()
+        elif not self.ref and new == m.rq(p) + 1 and any(u.reg_read(IP) in r for r in self.owners):
+            # Soldier removal can inline add_event and write the length first.
+            assert m.rq(q + 16) == (1 << 64) - 1 and m.rd(q + 80, 1) == b"\0"
+            self.pending = new, self.missing()
+
+    def commit(self, u, access, p, size, new, _):
+        if self.pending is None:
+            return
+        m = self.m
+        assert size == 8 and new == 0 and m.rq(p) == (1 << 64) - 1
+        n, gap = self.pending
+        cap, base, head, count = unpack("<4Q", m.rd(m.queue + 24, 32))
+        assert 0 < count == n <= cap and head < cap and gap == self.missing()
+        assert any(u.reg_read(IP) in r for r in self.owners)
+        tag = m.rq(base + 72 * ((head + n - 1) % cap)) - HIGH
+        assert tag == 14
+        if gap:
+            self.holes.append((tag, gap))
+        self.pending = None
 
     def dispatch(self, u, *_):
         self.m.calls.append([u.reg_read(DI), self.m.rq(u.reg_read(SI)) - HIGH])
@@ -277,6 +303,7 @@ class Room:
         else:
             events = m.step_wire(now, accept, up)
         self.verify()
+        assert self.pending is None
         assert self.popped == len(events) > 0
         assert m.closed == m.shutdowns and not any(m.bufs.values())
         return (

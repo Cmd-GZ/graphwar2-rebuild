@@ -303,7 +303,7 @@ def main():
     )
     ap.add_argument(
         "--inline-grid", action="store_true",
-        help="verify the nine inlined Rust 1.96.0 shop queries using --source and its sibling",
+        help="verify the nine inlined shop queries using --source and its sibling",
     )
     args = ap.parse_args()
     if not __debug__:

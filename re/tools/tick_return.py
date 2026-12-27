@@ -16,7 +16,7 @@ from struct import iter_unpack, pack, unpack
 import subprocess
 
 import capstone as cs
-from unicorn import UC_HOOK_CODE, arm64_const as a, x86_const as x
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, arm64_const as a, x86_const as x
 
 from crossarch_emu import A64, elf_sections
 from linux_oracle import REF_DIR, _require as check
@@ -55,6 +55,7 @@ def player_sites(symbols):
     )
     ranges = {}
     for name, start in (("client", pick("::GraphwarGameClient>::tick")),
+                        ("replay", pick("::GraphwarReplayPlayer>::inject_events")),
                         ("server", pick("::graphwar_game_server::game_server_thread"))):
         ranges[name] = range(start, min(pc for pc, _ in symbols if pc > start))
     return sites, ranges, pick("::GameServerData>::new"), pick("::GraphwarTickHandler>::new")
@@ -111,7 +112,8 @@ def callers(path, data, sites, ranges):
             expected = {"server": 0x451BD3, "client": 0x518297}
         else:
             expected = {name: pc for name, span in ranges.items() for pc in found if pc in span}
-            check(expected.keys() == ranges.keys(), ("missing player caller", expected))
+            # inject_events can inline the client tick and the following event pump.
+            check(expected.keys() - {"replay"} == {"client", "server"}, ("missing player caller", expected))
     check(found == sorted(expected.values()), ("unexpected tick calls", found))
     print(" tick", hex(sites.tick), "slots", list(map(hex, slots)),
           "calls", {name: hex(pc) for name, pc in expected.items()})
@@ -167,8 +169,23 @@ class Probe:
         self.uc.mem_map(BOX, 0xA000)
         self.initial = self.uc.context_save()
         self.server_event, self.event_regs = EVENT, set()
+        self.inline_dispatch = None
+        self.stores = {}
         if ranges:
             self.player_receiver(ranges["server"].start, make_data, make_tick)
+            tick = self.sites.tick
+            self.tick_body = range(tick, min(pc for pc, _ in symbols if pc > tick))
+            self.uc.hook_add(UC_HOOK_MEM_WRITE, self.on_store, begin=RC + 16, end=STAGE + 4 * 72 - 1)
+            if "replay" in self.calls:
+                [self.inline_dispatch] = {
+                    pc for pc, n in symbols if n.endswith("::GraphwarEventHandler>::dispatch")
+                }
+                start = ranges["replay"].start
+                code = self.read(start, self.calls["replay"] - start)
+                ops = [(op, args) for _, _, op, args in self.dis.disasm_lite(code, start)]
+                for op in (("lea", "r14, [rax + 8]"), ("lea", "rbp, [rsp + 0x88]"),
+                           ("lea", "r12, [rsp + 0x80]"), ("mov", "qword ptr [rsp + 0x80], r13")):
+                    check(ops.count(op) == 1, ("replay frame", op))
         self.events = []
         self.uc.hook_add(UC_HOOK_CODE, self.on_add, begin=self.sites.add, end=self.sites.add)
 
@@ -207,6 +224,28 @@ class Probe:
         ptr = u.reg_read(self.arg2)
         self.events.append(self.read(ptr, 8 if self.events else 12))
 
+    def on_store(self, u, _, addr, size, value, __):
+        # An inlined add_event must write a whole slot and increment exactly
+        # one queue length under the same exclusive borrow. Check at release.
+        if u.reg_read(self.pc) not in self.tick_body:
+            return
+        if addr == RC + 16 and not self.stores:
+            return
+        check(size == 8 and self.read(RC + 16, 8) == pack("<Q", MAX), "inline queue borrow")
+        if addr != RC + 16:
+            check(addr not in self.stores, "repeated inline store")
+            self.stores[addr] = value & MAX
+            return
+        n = len(self.events)
+        head, = unpack("<Q", self.read(Q + 16, 8))
+        staged = self.read(Q + 56, 1) == b"\1"
+        slot = STAGE + n * 72 if staged else FIFO + (head + n) % 4 * 72
+        expected = {p: unpack("<Q", self.read(p, 8))[0] for p in range(slot, slot + 72, 8)}
+        expected[Q + (48 if staged else 24)] = n + 1
+        check(value == 0 and self.stores == expected, ("incomplete inline enqueue", self.stores))
+        self.events.append(self.read(slot, 8 if n else 12))
+        self.stores.clear()
+
     def run(self, case, caller=None, owners=2):
         old, sec, ns, buffered, head, error = case
         u = self.uc
@@ -242,6 +281,11 @@ class Probe:
                 for reg in SAVED:
                     ptr = self.server_event if caller == "server" and reg in self.event_regs else EVENT
                     u.reg_write(getattr(x, "UC_X86_REG_" + reg), BOX if reg == base else ptr)
+                if caller == "replay":
+                    check(base == "R13", "replay tick owner")
+                    u.mem_write(EVENT, pack("<Q", RC))
+                    u.reg_write(x.UC_X86_REG_R12, SP + 0x80)
+                    u.reg_write(x.UC_X86_REG_RBP, SP + 0x88)
         elif self.arm:
             u.reg_write(a.UC_ARM64_REG_LR, STOP)
         else:
@@ -272,7 +316,7 @@ class Probe:
         events = [] if error else [pack("<QI", 1 << 63, old)]
         if not error and old % 60 == 0:
             events.append(pack("<Q", (1 << 63) + 1))
-        check(self.events == events, ("add_event order", case, self.events))
+        check(not self.stores and self.events == events, ("add_event order", case, self.events))
         lengths = (0, len(events)) if buffered else (len(events), 0)
         fields = (self.read(H + 16, 12) + self.read(H + 64, 4) + self.read(RC + 16, 8)
                   + self.read(Q + 24, 8) + self.read(Q + 48, 8))
@@ -294,11 +338,12 @@ class Probe:
             check(replacement != residue, "ineffective perturbation")
             u.reg_write(self.result, replacement)
         live, trace = True, []
-        for _ in range(24):
+        inline = caller == "replay" and self.inline_dispatch is not None
+        for _ in range(64 if inline else 24):
             pc = u.reg_read(self.pc)
             trace.append(pc)
             ins = self.instruction(pc)
-            if pc in (self.sites.process, self.sites.drop) or ins.mnemonic == "ret":
+            if pc in (self.sites.process, self.sites.drop, self.inline_dispatch) or ins.mnemonic == "ret":
                 break
             if live:
                 reads, writes = ins.regs_access()
@@ -316,6 +361,12 @@ class Probe:
         elif caller == "client":
             check(ins.mnemonic == "ret", "client return")
             arg = None
+        elif inline:
+            check(pc == self.inline_dispatch and arg == EVENT and u.reg_read(self.arg2) == SP + 0x80,
+                  "inline replay dispatch")
+            check(self.read(SP + 0x80, 72) == self.read(FIFO, 72) and
+                  self.read(Q + 16, 16) == pack("<QQ", 1, 1) and self.read(RC + 16, 8) == bytes(8),
+                  "inline replay dequeue")
         else:
             expected = self.server_event if caller == "server" else EVENT
             check(pc == self.sites.process and arg == expected, "event dispatch")
