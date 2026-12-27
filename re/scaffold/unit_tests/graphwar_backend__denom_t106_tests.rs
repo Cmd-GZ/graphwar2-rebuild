@@ -120,7 +120,9 @@
     #[test]
     fn broker_start_and_stop_act_on_the_same_slot() {
         let mut b = GraphwarBackend::default();
-        assert!(!b.stop_server_broker_handler());
+        assert!(!b.live_broker_running());
+        b.stop_server_broker_handler();
+        assert!(!b.live_broker_running());
         let mut handler = GraphwarServerBrokerHandler::new();
         let info = crate::graphwar_game_info::GameInfo::default();
         let key = info.address;
@@ -131,12 +133,15 @@
         assert_eq!(b.broker_rooms().unwrap().len(), 1);
         assert!(b.get_broker_game_info(&key).is_some());
         assert!(b.process_live_network().broker.is_some());
-        assert!(b.stop_server_broker_handler());
+        assert!(b.live_broker_running());
+        b.stop_server_broker_handler();
         assert!(!b.live_broker_running());
         assert!(b.broker_rooms().is_none());
         assert!(b.get_broker_game_info(&key).is_none());
         assert!(b.process_live_network().broker.is_none());
-        assert!(!b.stop_server_broker_handler());
+        assert!(!b.live_broker_running());
+        b.stop_server_broker_handler();
+        assert!(!b.live_broker_running());
     }
 
     /// 差分对拍：我方这段循环与 `partition_point(|&c| c <= current)`（upper_bound 的另一种写法）

@@ -1710,6 +1710,8 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕`save_screenshot` 让回放控件退出画面并请求重绘，经过一帧等待后读取 `PlayScreen` 的整个视口。等待权限时延后取图。`SceneTree.on_request_permissions_result` 连接到 `GraphwarRootNode::request_permissions_result`，使用延迟连接。Linux 实测在信号发出返回之后执行回调，允许和拒绝都会结束等待。三条购买信号也使用相同的连接标志，实测范围见[根节点四个信号的延迟派发](06-verification.md#387-根节点四个信号的延迟派发)。成功与错误信息都使用 `ViewFunctionsLabel`。截图目录、到期比较和原版调用见[验证 §58](06-verification.md#58-函数面板和回放截图)。移动系统名命中时还会尝试发布图片。写文件的返回值和相册是否接收是两件独立的事。
 
+〔观测〕[显示名与取图](06-verification.md#422-截图和录像是否查询显示名)核对截图、摘要和片段。正式玩家路径直接查屏幕，研究配置保留无头保护。合成的 `headless` 名称只用于识别查询，真实无头运行能否取图未知。
+
 〔逐位〕当前回合与历史列表均通过 `GraphwarPlayScreenControl::append_function_entry` 写入。`+ - * / ^ ( )` 各自前后都有 U+200B。这个差异会改变可换行的位置。未改函数解析、发送内容或回放存档。
 
 ## 97. 回放视频导出

@@ -16,7 +16,7 @@ from campaign_root import HIGH, MAX, Trial, check, field, function_insns, single
 from capstone.x86_const import X86_OP_IMM, X86_REG_RAX
 from linux_oracle import SHA256
 from player_machine import DI, DX, IP, SI, SP
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as regs
 
 
@@ -59,7 +59,51 @@ class Transition(Trial):
             self.player_sites()
             m.wr(self.be + 0x128, words(MAX - 1))
         self.screen_map()
+        self.polling = False
+        for addr, label in (
+            (self.be + 16, "backend"),
+            (self.mods + 16, "modules"),
+            (self.gsm + 16, "guard"),
+            (self.gsm, "rc"),
+            (self.gsm + 0x138, "state"),
+        ):
+            read = label == "state"
+            m.uc.hook_add(
+                UC_HOOK_MEM_READ if read else UC_HOOK_MEM_WRITE,
+                self.poll_access,
+                label,
+                begin=addr,
+                end=addr if read else addr + 7,
+            )
         m.uc.ctl_flush_tb()
+
+    def poll_access(self, u, kind, addr, n, value, label):
+        if not self.polling:
+            return
+        if label == "state":
+            check(n == 1)
+            value = self.m.rq(self.gsm + 16)
+        else:
+            check(n == 8)
+            if label == "rc":
+                value -= self.old_count
+        self.poll_events.append((label, value))
+
+    def check_poll(self, cur, before=False):
+        # End the scope on the first previous-state read. A later disconnect
+        # can acquire the same manager again to collect the reason.
+        check(not self.polling)
+        expected = [("backend", 1)]
+        if cur != 8:
+            expected += [("modules", 1), ("rc", 1), ("modules", 0)]
+            if before:
+                expected += [("guard", 1), ("state", 1), ("backend", 0), ("guard", 0)]
+            else:
+                expected.append(("state", 0))
+            expected.append(("rc", 0))
+        if cur == 8 or not before:
+            expected.append(("backend", 0))
+        check(self.poll_events == expected, ("poll", self.poll_events, expected))
 
     def screen_map(self):
         # A single unrelated entry forces each guest to hash its actual
@@ -155,7 +199,7 @@ class Transition(Trial):
         calls = [
             i
             for i in proc
-            if self.after_gate["setup"] <= i.address < self.setup_store
+            if self.after_gate["setup"] <= i.address < self.setup_tail
             and i.mnemonic == "call"
         ]
         drop = calls[-1]
@@ -236,6 +280,7 @@ class Transition(Trial):
 
     def reads(self, u, kind, addr, n, value, *_):
         if addr <= self.prev < addr + n:
+            self.polling = False
             self.snap("read")
         if addr <= self.prev - 1 < addr + n:
             self.snap("mode." + str(self.m.rd(self.prev - 1, 1)[0]))
@@ -255,6 +300,7 @@ class Transition(Trial):
             m.wr(self.frame + self.root_spill, words(self.root))
         for reg, v in self.registers.items():
             m.uc.reg_write(reg, v)
+        self.polling, self.poll_events = True, []
         if self.orig:
             m.invoke_sparse(self.poll, stack=self.frame)
         else:
@@ -309,12 +355,20 @@ class Transition(Trial):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player", type=Path, required=True)
+    parser.add_argument(
+        "--before-scope",
+        action="append",
+        type=Path,
+        default=[],
+        help="negative control: the backend is released before the manager",
+    )
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     check(__debug__, "assertions required by imported oracles")
     print("Linux original", SHA256)
     orig, player = Transition(None), Transition(args.player)
+    before = [Transition(path) for path in args.before_scope]
     cases = list(product(range(5), range(9), range(9)))
     cases += [(mode, old, 1, False) for mode, old in product(range(5), range(9))]
     cases += [
@@ -324,10 +378,15 @@ def main():
         (4, 5, 7, True, None, 2),
     ]
     mismatch = Counter()
-    counts = Counter()
+    counts, polls = Counter(), Counter()
     for case in cases:
         try:
             a, b = orig.sample(*case), player.sample(*case)
+            orig.check_poll(case[2])
+            player.check_poll(case[2])
+            for vm in before:
+                check(vm.sample(*case) == a, ("prior dispatch", case))
+                vm.check_poll(case[2], before=True)
         except Exception:
             print("case", case, "original", orig.log, "player", player.log)
             raise
@@ -335,7 +394,8 @@ def main():
             len(case) > 4 or case in ((1, 6, 1), (1, 8, 8), (2, 5, 6), (1, 7, 8))
         ):
             print("case", case)
-            for vm in (orig, player):
+            for vm in (orig, player, *before):
+                print("poll", vm.poll_events)
                 print(
                     " ".join(
                         f"{p} {e}({v})" for p, (e, _, v, _) in zip(vm.where, vm.log)
@@ -343,12 +403,15 @@ def main():
                 )
         if len(case) == 3:
             counts.update(e for e, _ in a)
+            polls["manager" if ("state", 0) in player.poll_events else "absent"] += 1
         if a != b:
             key = "normal" if len(case) < 5 else "injected"
             if mismatch[key] < 4:
                 print("difference", case, "original", a, "player", b)
             mismatch[key] += 1
     print("original 405", dict(counts))
+    check(polls == {"manager": 360, "absent": 45}, polls)
+    print("poll 405", dict(polls), "negative controls", len(before))
     print(
         "405 transitions, 45 detached Setup, 2 previous + 2 mode injections",
         dict(mismatch),

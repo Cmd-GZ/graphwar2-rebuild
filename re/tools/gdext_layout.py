@@ -88,6 +88,8 @@ def _symbols(data, sections, sm):
     for name, (_, info, sh, va, size) in zip(
         pretty.decode().splitlines(), rows, strict=True
     ):
+        if name == "godot_ffi::binding::single_threaded::BindingStorage::storage::BINDING":
+            name = BINDING  # Legacy rustc name, with no brackets around the type.
         if name not in (BINDING, *INIT.values()):
             continue
         need(name not in found, f"duplicate symbol {name}")

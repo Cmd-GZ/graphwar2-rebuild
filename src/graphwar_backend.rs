@@ -373,10 +373,15 @@ impl GraphwarBackend {
 
     /// Closes the LAN socket and clears the LAN broadcaster slot.
     pub fn stop_lan_broadcaster(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        let was_running = self.lan_broadcaster.is_some();
         if let Some(lan) = &mut self.lan_broadcaster {
             lan.stop();
-            self.lan_broadcaster = None;
-            #[cfg(not(feature = "player-build"))] self.reset_lan_diagnostics();
+        }
+        self.lan_broadcaster = None;
+        #[cfg(not(feature = "player-build"))]
+        if was_running {
+            self.reset_lan_diagnostics();
         }
     }
 
@@ -414,14 +419,17 @@ impl GraphwarBackend {
     }
 
     /// Stops the active broker connection and clears the broker slot.
-    pub fn stop_server_broker_handler(&mut self) -> bool {
-        let Some(handler) = self.broker.as_mut() else {
-            return false;
-        };
-        handler.stop();
+    pub fn stop_server_broker_handler(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        let was_running = self.broker.is_some();
+        if let Some(handler) = self.broker.as_mut() {
+            handler.stop();
+        }
         self.broker = None;
-        #[cfg(not(feature = "player-build"))] let _ = self.reset_broker_diagnostics();
-        true
+        #[cfg(not(feature = "player-build"))]
+        if was_running {
+            let _ = self.reset_broker_diagnostics();
+        }
     }
 
     /// Starts the global broker handler toward an explicit `SocketAddr` when provided.

@@ -21,20 +21,25 @@ struct Host<'a> {
     now: Instant,
 }
 
+impl Host<'_> {
+    fn utc_now_text(&mut self) -> String {
+        chrono::DateTime::from_timestamp(self.row["second"].as_i64().unwrap(), 456_000_000)
+            .unwrap()
+            .to_string()
+    }
+}
+
 impl MediaPathHost for Host<'_> {
-    fn media_log(&mut self, line: String) {
-        self.log.push(line);
+    type Directory = String;
+
+    fn media_log(&mut self, line: u32, message: std::fmt::Arguments<'_>) {
+        let stamp = self.utc_now_text();
+        self.log.push(format!("[{stamp}] src/graphwar_root_node.rs:{line} - {message}"));
     }
 
     fn system_dir(&mut self, dir: i32, shared: bool) -> String {
         self.ops.push(json!(["system_dir", dir, u8::from(shared)]));
         self.row["pictures"].as_str().unwrap().into()
-    }
-
-    fn utc_now_text(&mut self) -> String {
-        chrono::DateTime::from_timestamp(self.row["second"].as_i64().unwrap(), 456_000_000)
-            .unwrap()
-            .to_string()
     }
 
     fn os_name(&mut self) -> String {

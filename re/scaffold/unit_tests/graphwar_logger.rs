@@ -10,17 +10,17 @@
         clear_global_logger();
         assert!(weak.upgrade().is_none());
         clear_global_logger();
-        log_global("after shutdown");
+        log_global("after shutdown".to_owned());
     }
 
     #[test]
     fn thread_slot_conflicts_and_replacement() {
         // The Linux trace supplies both borrow flags. An instance-only test
         // would miss the outer slot and the thread-local strong reference.
-        log_global("before init");
+        log_global("before init".to_owned());
         let old = Rc::new(RefCell::new(GraphwarLogger::new(0)));
         set_global_logger(Rc::clone(&old));
-        std::thread::spawn(|| log_global("other thread"))
+        std::thread::spawn(|| log_global("other thread".to_owned()))
             .join()
             .unwrap();
         let actual = |logger: &RefCell<GraphwarLogger>| {
@@ -44,14 +44,14 @@
                         let _write = (row["outer"] == -1).then(|| slot.borrow_mut());
                         let _inner_read = (row["inner"] == 1).then(|| old.borrow());
                         let _inner_write = (row["inner"] == -1).then(|| old.borrow_mut());
-                        log_global("中文\nA");
+                        log_global("中文\nA".to_owned());
                     });
                     assert_eq!(row["kept"], serde_json::json!(actual(&old)));
                 }
                 "replace" => {
                     let new = Rc::new(RefCell::new(GraphwarLogger::new(0)));
                     set_global_logger(Rc::clone(&new));
-                    log_global("中文\nA");
+                    log_global("中文\nA".to_owned());
                     assert_eq!(
                         row["references"],
                         serde_json::json!([Rc::strong_count(&old), Rc::strong_count(&new)])

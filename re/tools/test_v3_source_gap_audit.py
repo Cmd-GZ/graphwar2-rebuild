@@ -499,6 +499,7 @@ class TestV3SourceGapAudit(unittest.TestCase):
             ("SG-03", "compat/runtime/linux_signals.rs", "[SIGUSR1, SIGUSR2]", "[SIGUSR2, SIGUSR1]"),
             ("SG-03", "compat/runtime/linux_signals.rs", "let bit = match signal", 'println!("signal"); let bit = match signal'),
             ("SG-04", "src/graphwar_root_node.rs", "self.crash_report_address,", "self.broker_address,"),
+            ("SG-04", "src/graphwar_root_node.rs", 'prefix + "Root node ready"', '"Root node ready".to_owned()'),
             ("SG-04", "src/backtracer.rs", "pub fn install_panic_log_hook()", "pub fn install_panic_log_hook(x: u32)"),
             ("SG-04", "src/graphwar_crash_reporter.rs", "impl ReportHost for", "/* impl ReportHost for */ impl Other for"),
             ("SG-04", "src/graphwar_crash_reporter.rs", 'Ok("direct") if address.is_some()', 'Ok("direct")'),

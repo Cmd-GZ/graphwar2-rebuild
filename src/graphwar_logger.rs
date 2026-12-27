@@ -28,7 +28,7 @@ pub(crate) fn clear_global_logger() {
 }
 
 /// Appends a UTC-timestamped line to the global logger, dropping the message on borrow conflict.
-pub fn log_global(message: &str) {
+pub fn log_global(message: String) {
     GLOBAL_LOGGER.with(|slot| {
         let Ok(borrow) = slot.try_borrow() else {
             return;

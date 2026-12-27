@@ -1008,7 +1008,7 @@ impl GraphwarRootNode {
 
     #[func]
     fn stop_broker(&mut self) {
-        let _ = self.backend.borrow_mut().stop_server_broker_handler();
+        self.backend.borrow_mut().stop_server_broker_handler();
         if let Some(lobby) = &self.lobby_control {
             if lobby.borrow().show_global() {
                 lobby.borrow().lan_vbox().bind_mut().clear_live_rows();

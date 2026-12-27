@@ -89,7 +89,9 @@ fn broker_spawn_failure_panics_before_install() {
 #[test]
 fn start_stop_and_first_frame() {
     let mut backend = GraphwarBackend::default();
-    assert!(!backend.stop_server_broker_handler());
+    assert!(!backend.live_broker_running());
+    backend.stop_server_broker_handler();
+    assert!(!backend.live_broker_running());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let addr = listener.local_addr().unwrap();
@@ -118,7 +120,9 @@ fn start_stop_and_first_frame() {
         std::env::consts::OS
     );
     assert_eq!(data, expected.as_bytes());
-    assert!(backend.stop_server_broker_handler());
+    assert!(backend.live_broker_running());
+    backend.stop_server_broker_handler();
+    assert!(!backend.live_broker_running());
     assert_eq!(
         stream.read(&mut hdr).unwrap(),
         0,

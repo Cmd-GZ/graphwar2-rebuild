@@ -11399,3 +11399,64 @@ GW2_BROKER_ADDR=off "$P" -B re/tools/live_replay_check.py --client "$DEBUG_CLIEN
 "$P" -B re/tools/android_grid.py --check --player "$ARM"
 "$P" -B re/tools/android_player_controls.py --player "$ARM"
 ```
+
+## 420. 轮询后端与写回断线状态
+
+〔观测〕[状态切换](../tools/root_transitions.py)从借用后端跟踪到第一次读旧状态。Linux 2.0.60 在 360 个有客户端的常规样本中先共享借用后端和模块表，取得状态管理器强引用，归还表，读状态（`0x3a6bf0`），释放强引用（`0x3a6bf8`），再归还后端（`0x3a6c08`）。读状态时管理器借用槽为 0，仍有冲突检查。其余 45 个缺客户端的样本只借用和归还后端。旧玩家库 `832c1764` 读取时该槽为 1，先还后端才还管理器。现在用局部变量保存状态值，令临时句柄先析构。此处没有去掉 `RefCell::borrow`。
+
+〔观测〕[断开](../tools/disconnect_phase.py)的 238 组中，5 组前态已断开，其余 233 组在持有独占借用时按服务器、LAN、目录连接顺序写回空值。原件写点为 `0x3a7376 / 0x3a73c1 / 0x5152d9`。198 组先停已有服务，另 35 组服务原已为空。旧库在后 35 组只写服务器。现在停止动作仍取决于服务存在，写回移至条件外。研究端单独维护诊断计数，调用者检查槽状态。空值按各库构造器判定。缺标签的 90 组停在失败入口，未执行异常展开。
+
+〔观测〕两条[战役路径](../tools/campaign_root.py)各 96 组。主动退出检查进度 96 次，切到准备页检查 84 次。两条路径各调用保存两次。检查器允许编译器把控制流拆到借用检查的另一侧，仍核对指针来源和最终写入。
+
+```bash
+set -e
+"$P" -B re/tools/root_transitions.py --check --player "$PLAYER" --before-scope "$OLD"
+"$P" -B re/tools/disconnect_phase.py --check --player "$PLAYER" --before-scope "$OLD"
+"$P" -B re/tools/campaign_root.py --check --player "$PLAYER"
+```
+
+## 421. 根命令读取缓存和写日志的先后
+
+〔观测〕[按钮检查](../tools/root_command_scope.py)从 Linux `0x3b0830` 进入。四组 `unlock_skins` 都只检查根节点已有的接收者。命中时由 `0x3b1e7c..0x3b1ec9` 沿原句柄延后调用 `purchase_graphwar_support`，释放返回值。缺缓存时即使递归查询的替身能命中也不补查。原件没有旧库额外的克隆、找节点或 `has_method` 调用。此处用替身记录，未发起购买。未证缓存缺失时按钮在真实商店可见。
+
+〔观测〕四组选关样本中，原件 `0x3b2b24` 先判断是否已选，依次借用后端启服、连接、建关。第三次独占（`0x3b2ba0`）内才在 `0x3b2bac / 0x3b2bb3` 读键地址和长度。保留两份合法缓冲区，在连接期间把 `level_2` 换为 `level_19`，建关拿到新键，旧库拿到旧键。另八个未命中的命令按传入的指针和长度转发。注入只定位读取时机，实际换键的可达性未知。
+
+〔观测〕两个权限等待分支（原行 513、532）和解锁（613）先读时钟、格式化前缀并复制正文，再独占日志，拼接写入，归还借用，释放正文。对前缀和正文分别注入标记，入列文本能同时看到两者。原件三处均调 `0x44dcf0`，在 `0x44dd28` 写向量长度。普通玩家库 `24c42adf` 的前两处在 `0x4d1128` 写长度，第三处内联到 `0x418b37`。三处写入时都仍持有独占借用。独立调用边界和借用失败的源码行列有差异。强制内联是复原端的代码生成选择，原作者属性未知。
+
+〔观测〕[日志探针](../tools/root_log_order.py)另外运行四种正常情形、四种已有借用的情形、六种线程本地槽状态及两种录像结尾。实例路径包含下表六个写点。根节点就绪先生成时间前缀。权限回调还要把权限名转成独立字符串，写日志并释放正文后才清除等待位。图片目录保留引擎字符串到正文格式化。旧库在部分入口拿到独占后才取时，常规最终文本仍相同。全局路径 `0x3b6b20` 先成功借到外层槽和内层日志才取时，单次格式化。长度写入、内层归还、外层归还分别为 `0x3b6bfa / 0x3b6bff / 0x3b6c0a`。
+
+|原版行与场景|写向量长度|归还借用|
+|---|---|---|
+|1302 就绪|`0x3a2f70`|`0x3a2f74`|
+|861 权限|`0x3b50a8`|`0x3b50ad`|
+|904 目录|`0x3b0251`|`0x3b0255`|
+|939 截图|`0x3a5d1f`|`0x3a5d23`|
+|1022 摘要|`0x3a8681`|`0x3a8685`|
+|1096 片段|`0x3a78c9`|`0x3a78cd`|
+
+```bash
+set -e
+"$P" -B re/tools/root_command_scope.py --check --player "$PLAYER" --previous "$OLD"
+"$P" -B re/tools/root_log_order.py --check --player "$PLAYER" --video "$VIDEO" --previous "$OLD"
+```
+
+## 422. 截图和录像是否查询显示名
+
+〔观测〕Linux 原件在 `0x3a57ad` 确认无需等待后，`0x3a57ba` 检查屏幕表长度。普通片段在 `0x3b1a0c`，摘要在申请权限后的 `0x3b3af1` 查 `PlayScreen`。摘要导航后在 `0x3b3d17` 再查。三条路径均未向显示服务问名称。旧玩家库会先问名称，得到 `headless` 时跳过取图。现在这层保护仅保留在研究配置。未编入录像编码器时仍提示缺少录像支持。
+
+〔观测〕[截图](../tools/screenshot_lookup.py)覆盖两种模拟显示名、屏幕有无与五种帧，共 20 例。[录像](../tools/video_display.py)对两种显示名分别运行 9 个启动和 33 个失败场景，并把两处查表临时换为询问显示，均被拒绝。外部图像、时钟、权限和引擎均用替身。真实无头设备能否进入保存路径、是否会提供有效纹理，仍属未知。
+
+〔观测〕[截图访问](../tools/screenshot_access.py)还区分读取宽度与写入效果。原件在 `0x3a5789` 按字节判断倒计时标签，两版工具链的普通库读四字节。普通库省去后续录像检查，录像库存在合并读取。九帧所见调用与写入序列相同，读取序列仍有差异。1.96.0 的旧式符号按视口方法内的 `PlayScreen`、长度 10、根对象 `+0x158` 和实际哈希目标识别，区分是否先保存接收者。对应普通库另过 21 例、122 步生命周期。
+
+〔观测〕[断线片段](../tools/replay_clip_disconnect.py)在置入后端前交叉检查权限回调的清位偏移和写入器符号。无编码器的后端偏移为 `+0x168`，录像版为 `+0x1668`。两代库各自反置参数均被拒绝。正确配置下，205 条事件在 tick 86581 以 `Disconnected` 收尾，客户端和播放器均已释放。改末条为 `EndingGame` 的合成对照保留时钟句柄，录像清理期间仍独占后端。
+
+§420–422 中 `P` 是含 Unicorn 和 Capstone 的 Python，`PLAYER / VIDEO` 为本轮 Linux 未剥符号的优化普通库和录像库，`OLD / OLD_VIDEO` 为 `0a085bd9` 对应的 `832c1764 / 251c6520` 负对照。没有旧库时去掉旧档选项，不能计入历史对照。断线片段需要冻结回放目录。
+
+```bash
+set -e
+"$P" -B re/tools/screenshot_lookup.py --check --player "$PLAYER" --player "$VIDEO" --previous "$OLD" --previous "$OLD_VIDEO"
+"$P" -B re/tools/video_display.py --check --player "$VIDEO" --previous "$OLD_VIDEO" --negative
+"$P" -B re/tools/screenshot_access.py --check --player "$VIDEO"
+"$P" -B re/tools/screenshot_lifetime.py --check --player "$VIDEO"
+"$P" -B re/tools/replay_clip_disconnect.py --check --player "$PLAYER" --video "$VIDEO"
+```

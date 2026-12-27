@@ -110,7 +110,8 @@
             assert!(!b.start_server_broker_handler_live(Some(addr("127.0.0.1:1"))));
             assert_eq!(cases[2]["installed"], b.live_broker_running());
             let worker = pending.then_some(worker);
-            assert!(b.stop_server_broker_handler());
+            assert!(b.live_broker_running());
+            b.stop_server_broker_handler();
             assert!(!b.live_broker_running());
             assert_eq!(observer.strong_count(), usize::from(pending));
             if pending {

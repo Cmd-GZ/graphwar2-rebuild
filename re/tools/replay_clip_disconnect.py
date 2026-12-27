@@ -276,6 +276,14 @@ class Clip(Startup):
         assert self.m.rq(self.panel + 16) == 0
 
 
+def root_offset(machine, video):
+    """Check the root layout before placing or reading the backend handle."""
+    shift = player_shift(machine, machine.pick("::GraphwarRootNode>::request_permissions_result"))
+    if shift != (0x1500 if video else 0):
+        raise ValueError("wrong player layout: --player requires no video codecs, --video requires codecs")
+    return 0x168 + shift
+
+
 def player(path, data, *, video=False, previous=False, early=False, ended=False):
     m = PlayerRoom(path, 12345)
     for name in ("sin", "cos", "log", "exp", "tan", "log10"):
@@ -287,7 +295,7 @@ def player(path, data, *, video=False, previous=False, early=False, ended=False)
     m.wr(core, m.rd(m.client, 72))
     m.wr(m.client, bytes(72))
     m.client, m.handler, m.modules = core, core + 8, core + 64
-    offset = 0x1668 if video else 0x168
+    offset = root_offset(m, video)
     m.wr(root + offset, words(backend))
     m.wr(root + offset + 0x9C, b"\x04\xff")
     if video:
@@ -319,7 +327,8 @@ def player(path, data, *, video=False, previous=False, early=False, ended=False)
             press("⏭")
         m.invoke(m.pick("::GraphwarReplayPlayer>::process"), p, core)
         m.invoke(process, *args)
-        assert (m.u32(p + 88), m.u32(m.tick + 64), m.rq(p + 8), m.rd(m.gsm + 288, 1)[0]) == expected
+        actual = m.u32(p + 88), m.u32(m.tick + 64), m.rq(p + 8), m.rd(m.gsm + 288, 1)[0]
+        assert actual == expected, (i, actual, expected)
     if ended:
         assert m.rq(core) and m.rq(p) == 1
     else:
@@ -399,7 +408,8 @@ def frame_clock(path, summary, held, present, previous=False):
     m = c.m
     root = m.alloc(0x1800)
     m.wr(root, bytes(0x1800))
-    writeq(m, root + 0x1668, c.obj - 24)
+    offset = root_offset(m, True) if path else 0x1668
+    writeq(m, root + offset, c.obj - 24)
     writeq(m, c.obj - 8, held)
     got = None
     try:
@@ -457,7 +467,7 @@ def clocks(videos, old):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
-    parser.add_argument("--player", type=Path)
+    parser.add_argument("--player", type=Path, help="ordinary player without video codecs")
     parser.add_argument("--video", type=Path, help="current video player, one size query and late release")
     parser.add_argument(
         "--early-video", type=Path, action="append", default=[],

@@ -386,7 +386,9 @@ fn backend_sidecar_diagnostics_isolate_instances_and_clean_up_on_drop() {
 
     // Stopping without starting keeps sidecar clean.
     a.stop_lan_broadcaster();
-    assert!(!a.stop_server_broker_handler());
+    assert!(!a.live_broker_running());
+    a.stop_server_broker_handler();
+    assert!(!a.live_broker_running());
 
     // Starting a LAN broadcaster on loopback records diagnostics only on `a`, not `b`.
     let _addr = a

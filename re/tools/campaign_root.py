@@ -9,6 +9,7 @@ from pathlib import Path
 
 from campaign_dispatch import callsite, empty_level, function_insns, words
 from capstone.x86_const import (
+    X86_OP_IMM,
     X86_OP_MEM,
     X86_OP_REG,
     X86_REG_RAX,
@@ -222,7 +223,8 @@ class Trial:
             and ins.operands[1].size == 1 and not ins.operands[1].mem.index
             and proc[j + 1].mnemonic == "cmp"
             and proc[j + 2].mnemonic == "je"
-            and ins.address < self.after_gate["setup"] < proc[j + 2].operands[0].imm
+            and proc[j + 2].operands[0].type == X86_OP_IMM
+            and ins.address < min(self.after_gate["setup"], proc[j + 2].operands[0].imm)
         ), "old state")
         load, cmp, branch = proc[setup:setup + 3]
         base = load.operands[1].mem.base
@@ -237,8 +239,28 @@ class Trial:
         self.root_register = getattr(regs, "UC_X86_REG_" + root.upper())
         self.state_register = getattr(regs, "UC_X86_REG_" + state.upper())
         self.setup, self.setup_end = load.address, branch.operands[0].imm
+        start = pointer_limit = self.after_gate["setup"]
+        # The common store and logger can precede the Setup block. Follow
+        # its back edge, and exclude the absent client's second field lea.
+        if self.setup_end < start:
+            j = single((k for k, op in enumerate(proc) if op.address == self.setup_end), "logger")
+            logger = proc[j]
+            check(logger.mnemonic == "mov" and logger.operands[0].type == X86_OP_REG
+                  and logger.operands[1].size == 8 and field(logger, self.mode - 0x54, base),
+                  "logger load")
+            pointer_limit = single((
+                i.address for i in proc[setup + 3:j] if i.mnemonic == "jmp"
+                and i.operands[0].type == X86_OP_REG
+            ), "phase dispatch")
+            self.setup_tail = single((
+                i.address for i in proc if i.address >= start and i.mnemonic == "jmp"
+                and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == proc[j - 1].address
+            ), "setup return")
+            start = proc[j - 1].address
+        else:
+            self.setup_tail = self.setup_end
         store = single((
-            ins for ins in proc if self.after_gate["setup"] <= ins.address < self.setup_end
+            ins for ins in proc if start <= ins.address < self.setup_end
             and ins.mnemonic == "mov" and ins.operands[0].type == X86_OP_MEM
             and ins.operands[0].size == 1 and ins.operands[1].type == X86_OP_REG
             and ins.reg_name(ins.operands[1].reg) == state
@@ -248,7 +270,7 @@ class Trial:
         if dst.disp == 0:
             addr = store.reg_name(dst.base)
             single((
-                i for i in proc[setup:] if i.address < self.after_gate["setup"]
+                i for i in proc[setup:] if i.address < pointer_limit
                 and ((i.mnemonic == "lea" and i.operands[0].reg == dst.base and field(i, disp, base))
                      or (i.mnemonic == "add" and dst.base == base and i.op_str == f"{addr}, {disp:#x}"))
             ), "previous state pointer")

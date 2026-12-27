@@ -802,9 +802,9 @@ const PERMISSIONS_RESULT_PREFIX: &str = "Request permissions returned. ";
 
 /// Host interface for resolving platform media storage directories and logging.
 pub trait MediaPathHost {
-    fn media_log(&mut self, line: String);
-    fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String;
-    fn utc_now_text(&mut self) -> String;
+    type Directory: std::fmt::Display;
+    fn media_log(&mut self, line: u32, message: std::fmt::Arguments<'_>);
+    fn system_dir(&mut self, dir: i32, shared_storage: bool) -> Self::Directory;
     fn os_name(&mut self) -> String;
     fn globalize_media_dir(&mut self, path: &str) -> String;
 }
@@ -878,10 +878,7 @@ impl GraphwarRootNode {
                 host.make_directory(&dir);
                 let path = format!("{dir}/graphwar_{}.png", host.unix_seconds());
                 let result = host.save_png(&image, &path);
-                let stamp = host.utc_now_text();
-                host.media_log(format!(
-                    "[{stamp}] src/graphwar_root_node.rs:939 - saving {path} = {result}."
-                ));
+                host.media_log(939, format_args!("saving {path} = {result}."));
                 Self::publish_media(host, "publish_image_to_album", &path);
                 host.show_save_result(if result == "OK" {
                     path
@@ -934,10 +931,7 @@ impl GraphwarRootNode {
         let path = format!("{dir}/graphwar_{}.mp4", host.unix_seconds());
         let result = host.write_video(&path);
         let line = if summary { 1022 } else { 1096 };
-        let stamp = host.utc_now_text();
-        host.media_log(format!(
-            "[{stamp}] src/graphwar_root_node.rs:{line} - saving {path} = {result:?}."
-        ));
+        host.media_log(line, format_args!("saving {path} = {result:?}."));
         Self::publish_media(host, "publish_video_to_album", &path);
         Self::finish_video(host, summary, if result.is_ok() {
             path
@@ -1185,21 +1179,20 @@ use crate::graphwar_video_writer::{FrameFormat, GraphwarVideoWriter};
 
 #[cfg(feature = "gdext-bindings")]
 impl MediaPathHost for GraphwarRootNode {
-    fn media_log(&mut self, line: String) {
-        self.logger.borrow_mut().log(line);
+    type Directory = GString;
+
+    fn media_log(&mut self, line: u32, message: std::fmt::Arguments<'_>) {
+        let prefix = format!("[{}] src/graphwar_root_node.rs:{line} - ", chrono::Utc::now());
+        let message = message.to_string();
+        self.logger.borrow_mut().log(prefix + &message);
     }
 
-    fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
+    fn system_dir(&mut self, dir: i32, shared_storage: bool) -> GString {
         let pictures = godot::classes::os::SystemDir::PICTURES;
         debug_assert_eq!(pictures.ord(), dir);
         Os::singleton().get_system_dir_ex(pictures)
             .shared_storage(shared_storage)
             .done()
-            .to_string()
-    }
-
-    fn utc_now_text(&mut self) -> String {
-        chrono::Utc::now().to_string()
     }
 
     fn os_name(&mut self) -> String {
@@ -1246,7 +1239,19 @@ impl MediaCaptureHost for GraphwarRootNode {
     }
 
     fn viewport_image(&mut self) -> Option<Self::Image> {
-        self.viewport_image_live().ok().flatten()
+        #[cfg(not(feature = "player-build"))]
+        if DisplayServer::singleton().get_name() == "headless" {
+            return None;
+        }
+        self.screens.get(Screen::PlayScreen.name()).map(|screen| {
+            screen
+                .get_viewport()
+                .unwrap()
+                .get_texture()
+                .unwrap()
+                .get_image()
+                .unwrap()
+        })
     }
 
     fn make_directory(&mut self, dir: &str) {
@@ -1288,21 +1293,6 @@ impl MediaCaptureHost for GraphwarRootNode {
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarRootNode {
-    fn viewport_image_live(&self) -> Result<Option<Gd<Image>>, &'static str> {
-        if DisplayServer::singleton().get_name() == "headless" {
-            return Err("No viewport image");
-        }
-        Ok(self.screens.get(Screen::PlayScreen.name()).map(|screen| {
-            screen
-                .get_viewport()
-                .unwrap()
-                .get_texture()
-                .unwrap()
-                .get_image()
-                .unwrap()
-        }))
-    }
-
     fn show_save_result_live(&self, message: String) {
         if let Some(panel) = self.play_screen_control.as_ref() {
             panel.borrow_mut().clear_state();
@@ -1331,10 +1321,10 @@ impl GraphwarRootNode {
     }
 
     fn start_selected_level(&self) {
-        let Some(level_key) = self.selected_level.as_deref() else { return };
-        self.start_local_server((self.app_mode == AppMode::Campaign).then_some(level_key));
+        let Some(level_key) = self.selected_level.as_ref() else { return };
+        self.start_local_server((self.app_mode == AppMode::Campaign).then_some(level_key.as_str()));
         self.start_local_client();
-        self.backend.borrow_mut().setup_level(level_key, |core| {
+        self.backend.borrow_mut().setup_level(level_key.as_str(), |core| {
             #[cfg(feature = "player-build")]
             core.process();
             #[cfg(not(feature = "player-build"))]
@@ -1344,13 +1334,16 @@ impl GraphwarRootNode {
         self.diag_action(|| AppBridgeAction::StartLevel(level_key.to_owned()));
     }
 
-    fn finish_capture_live(&mut self) {
+    #[cfg(not(all(feature = "video-codecs", feature = "player-build")))]
+    fn finish_capture_live(&mut self, reason: &str) {
+        self.show_save_result_live(reason.to_owned());
         self.clear_media_message_at =
             Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
         if let Some(panel) = self.play_screen_control.as_ref() {
             panel.borrow_mut().enable_replay_buttons();
         }
         self.capture_countdown = None;
+        self.is_saving_summary = false;
     }
 }
 
@@ -1475,15 +1468,18 @@ impl CommandBusHost for GraphwarRootNode {
 
     fn on_start_video(&mut self, summary: bool) -> Option<Self::VideoFrame> {
         #[cfg(feature = "video-codecs")]
-        let reason = if DisplayServer::singleton().get_name() == "headless" {
-            "No viewport image"
-        } else {
+        {
+            #[cfg(not(feature = "player-build"))]
+            if DisplayServer::singleton().get_name() == "headless" {
+                self.finish_capture_live("No viewport image");
+                return None;
+            }
             let screen = self.screens.get_mut(Screen::PlayScreen.name())?;
             if summary {
                 let viewport_image = screen.get_viewport().unwrap().get_texture().unwrap().get_image().unwrap();
                 let size = viewport_image.get_size();
                 self.video_writer = Some(GraphwarVideoWriter::new(size.x, size.y, true));
-                return Some(viewport_image);
+                Some(viewport_image)
             } else {
                 let viewport_image = screen.get_viewport().unwrap().get_texture().unwrap().get_image().unwrap();
                 let size = viewport_image.get_size();
@@ -1492,18 +1488,15 @@ impl CommandBusHost for GraphwarRootNode {
                     panel.borrow_mut().disable_replay_buttons();
                 }
                 screen.queue_redraw();
-                return Some(viewport_image);
+                Some(viewport_image)
             }
-        };
+        }
         #[cfg(not(feature = "video-codecs"))]
-        let reason = {
+        {
             let _ = summary;
-            "Video export requires a build with video-codecs"
-        };
-        self.show_save_result_live(reason.to_owned());
-        self.finish_capture_live();
-        self.is_saving_summary = false;
-        None
+            self.finish_capture_live("Video export requires a build with video-codecs");
+            None
+        }
     }
 
     fn on_video_target(&mut self, summary: bool) {
@@ -1647,7 +1640,7 @@ impl CommandBusHost for GraphwarRootNode {
     }
 
     fn on_stop_server_broker_handler(&mut self) {
-        let _ = self.backend.borrow_mut().stop_server_broker_handler();
+        self.backend.borrow_mut().stop_server_broker_handler();
     }
 
     fn on_request_add_bot(&mut self, strength: u32) {
@@ -1810,20 +1803,16 @@ impl CommandBusHost for GraphwarRootNode {
         setup.bind_mut().clear_state(&self.texture_loader.borrow());
     }
 
+    #[inline(always)]
     fn on_log(&mut self, line: u32, message: &str) {
-        self.logger.borrow_mut().log(format!(
-            "[{}] src/graphwar_root_node.rs:{line} - {message}", chrono::Utc::now()
-        ));
+        let prefix = format!("[{}] src/graphwar_root_node.rs:{line} - ", chrono::Utc::now());
+        let message = format!("{message}");
+        self.logger.borrow_mut().log(prefix + &message);
     }
 
     fn on_iap_unlock_skins(&mut self) {
-        let holder = self.iap_holder.clone().map(Gd::upcast::<Node>).or_else(|| {
-            GraphwarNodes::get_node_by_name_rec::<Node>(self.to_gd().upcast(), HOLDER_NAMES[1])
-        });
-        if let Some(mut iap) = holder {
-            if iap.has_method("purchase_graphwar_support") {
-                iap.call_deferred("purchase_graphwar_support", &[]);
-            }
+        if let Some(holder) = &mut self.iap_holder {
+            holder.call_deferred("purchase_graphwar_support", &[]);
         }
     }
 
@@ -2098,12 +2087,8 @@ impl GraphwarRootNode {
     fn live_backend_game_state(&self) -> Option<GraphwarGameState> {
         let backend = self.backend.borrow();
         let client = backend.client.as_ref()?;
-        Some(
-            client
-                .get_module::<GraphwarGameStateManager>()
-                .borrow()
-                .game_state(),
-        )
+        let state = client.get_module::<GraphwarGameStateManager>().borrow().game_state();
+        Some(state)
     }
 
     fn replay_first_checkpoint_live(&self) {
@@ -2289,20 +2274,18 @@ impl GraphwarRootNode {
     /// Callback invoked by `MainLoop.on_request_permissions_result`.
     #[func]
     pub fn request_permissions_result(&mut self, permission: GString, granted: bool) {
-        self.logger.borrow_mut().log(format!(
-            "[{}] src/graphwar_root_node.rs:861 - {}{} = {}.",
-            chrono::Utc::now(),
-            PERMISSIONS_RESULT_PREFIX,
-            permission,
-            granted
-        ));
+        {
+            let prefix = format!("[{}] src/graphwar_root_node.rs:861 - ", chrono::Utc::now());
+            let message = format!("{PERMISSIONS_RESULT_PREFIX}{} = {granted}.", permission.to_string());
+            self.logger.borrow_mut().log(prefix + &message);
+        }
         self.waiting_for_permissions = false;
     }
 
     /// Appends `message` to the global debug logger without re-borrowing `GraphwarRootNode`.
     #[func(gd_self)]
     fn log(_this: Gd<Self>, message: String) {
-        crate::graphwar_logger::log_global(&message);
+        crate::graphwar_logger::log_global(message);
     }
 
     /// Unlocks cosmetic items, persists unlock state, updates `GraphwarAdSwitch`, and destroys active ad views.
@@ -2357,16 +2340,12 @@ impl GraphwarRootNode {
 impl GraphwarRootNode {
     /// Resolves and logs the output directory used for saving screenshots and video clips.
     pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
-        let mut dir = host.system_dir(PICTURES_SYSTEM_DIR, false);
-        let stamp = host.utc_now_text();
-        host.media_log(format!(
-            "[{stamp}] src/graphwar_root_node.rs:904 - save_path = {dir}."
-        ));
+        let dir = host.system_dir(PICTURES_SYSTEM_DIR, false);
+        host.media_log(904, format_args!("save_path = {dir}."));
         if host.os_name() == IOS_OS_NAME {
             host.globalize_media_dir(IOS_MEDIA_DIR)
         } else {
-            dir.push_str(MEDIA_DIR_SUFFIX);
-            dir
+            format!("{dir}{MEDIA_DIR_SUFFIX}")
         }
     }
 }
@@ -2438,10 +2417,8 @@ impl INode for GraphwarRootNode {
         crate::graphwar_crash_reporter::GraphwarCrashReporter::send_pending_report(
             self.crash_report_address,
         );
-        self.logger.borrow_mut().log(format!(
-            "[{}] src/graphwar_root_node.rs:1302 - Root node ready",
-            chrono::Utc::now()
-        ));
+        let prefix = format!("[{}] src/graphwar_root_node.rs:1302 - ", chrono::Utc::now());
+        self.logger.borrow_mut().log(prefix + "Root node ready");
         if let Some(mut window) = self.base_mut().get_tree().get_root() {
             window.set_layout_direction(LayoutDirection::LTR);
         }

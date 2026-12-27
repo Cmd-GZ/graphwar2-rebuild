@@ -10,12 +10,13 @@ Feed both sets of flags to the same original play panel to isolate their effect.
 
 import argparse
 import struct
+import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
+from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
 from gdext_layout import linux_player_layout
@@ -78,7 +79,46 @@ def player_shift(machine, callback):
     return stores[0] - 0x203
 
 
-def button_edges(machine, pc, width):
+def legacy_hash(machine, path):
+    """Locate the string hash by its input in the 1.96 viewport getter."""
+    comment = subprocess.check_output(["readelf", "-p", ".comment", path], text=True)
+    assert "rustc version 1.96.0 (ac68faa20 2026-05-25)" in comment, comment
+    pc = machine.pick("::MediaCaptureHost>::viewport_image")
+    end = min(p for p, _ in machine.symbols if p > pc)
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    code = list(cs.disasm(machine.rd(pc, end - pc), pc))
+    hashes = machine.sites("core::hash::BuildHasher::hash_one")
+    [i] = [
+        n for n, ins in enumerate(code)
+        if ins.mnemonic == "call"
+        and ins.operands[0].type == X86_OP_IMM
+        and ins.operands[0].imm in hashes
+    ]
+    assert i >= 3
+    # Without a display query the getter still holds the root in rsi.
+    # LLVM stages the key in rax until it has preserved the receiver.
+    if code[i - 1].mnemonic == "mov" and code[i - 1].op_str == "rsi, rax":
+        assert i >= 5
+        seed, key, size, save, _ = code[i - 5 : i]
+        equal((save.mnemonic, save.op_str), ("mov", "r14, rsi"), "saved root")
+        base, key_reg = "rsi", "rax"
+    else:
+        seed, key, size = code[i - 3 : i]
+        base, key_reg = "r14", "rsi"
+    equal((seed.mnemonic, seed.op_str.split(",")[0]), ("lea", "rdi"), "hash receiver")
+    equal(seed.operands[1].type, X86_OP_MEM, "hash seed operand")
+    equal(seed.reg_name(seed.operands[1].mem.base), base, "screen map receiver")
+    equal((seed.operands[1].mem.disp, seed.operands[1].mem.index), (0x158, 0), "screen seed")
+    equal((key.mnemonic, key.op_str.split(",")[0]), ("lea", key_reg), "hash input")
+    equal(key.operands[1].type, X86_OP_MEM, "hash key operand")
+    equal(key.operands[1].mem.base, X86_REG_RIP, "RIP-relative string")
+    equal(machine.rd(key.address + key.size + key.operands[1].mem.disp, 10), b"PlayScreen", "key")
+    equal((size.mnemonic, size.op_str), ("mov", "edx, 0xa"), "key length")
+    return code[i].operands[0].imm
+
+
+def button_edges(machine, pc, width, none=-1):
     """Validate the receiver tag test and return its Some/None successors.
 
     LLVM can duplicate this test before and after clearing a stale deadline.
@@ -102,7 +142,7 @@ def button_edges(machine, pc, width):
     equal((mem.type, mem.size), (X86_OP_MEM, width), "button_rx operand")
     equal((mem.mem.disp, mem.mem.index), (0x90, 0), "button_rx field")
     rhs = test.operands[1]
-    equal((test.mnemonic, rhs.type, rhs.imm), ("cmp", X86_OP_IMM, -1), "button_rx None")
+    equal((test.mnemonic, rhs.type, rhs.imm), ("cmp", X86_OP_IMM, none), "button_rx None")
     branch = next(code)
     # Some inlined receivers copy the root to a callee-saved register here.
     if branch.mnemonic == "mov":
@@ -123,6 +163,9 @@ def button_edges(machine, pc, width):
 
 
 class Probe:
+    # Clip reuses hooks on an already initialized v0 player.
+    legacy = False
+
     def __init__(self, path=None):
         self.original = path is None
         m = self.m = Machine(path or REFERENCE, reference=self.original)
@@ -163,18 +206,31 @@ class Probe:
             # The original reaches the summary/video gate after the expiry test.
             m.uc.hook_add(UC_HOOK_CODE, self.stop, begin=0x3A619C, end=0x3A619C)
         else:
-            self.button = m.pick("::GraphwarRootNode>::process_button_pressed")
+            self.legacy = any(
+                n.endswith("::GraphwarRootNode::process_button_pressed") for _, n in m.symbols
+            )
+            root = "::GraphwarRootNode::" if self.legacy else "::GraphwarRootNode>::"
+            self.button = m.pick(root + "process_button_pressed")
             self.frame = m.pick(
                 "::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::process"
             )
             self.frame_end = min(pc for pc, _ in m.symbols if pc > self.frame)
-            self.callback = m.pick("::GraphwarRootNode>::request_permissions_result")
+            self.callback = m.pick(root + "request_permissions_result")
             self.hi = self.root + player_shift(m, self.callback)
-            self.ns_none = 0xFFFFFFFF
-            self.layout = linux_player_layout(m, path)
+            if self.legacy:
+                equal(self.hi, self.root, "legacy probe only covers non-video players")
+                self.ns_none = 1_000_000_000
+                hash_one = legacy_hash(m, path)
+                static = m.pick("::BindingStorage::storage::BINDING")
+                self.layout = linux_player_layout(m, path, static)
+            else:
+                self.ns_none = 0xFFFFFFFF
+                hash_one = m.sites(HASH)[0]
+                self.layout = linux_player_layout(m, path)
             binding, initialized = self.layout.binding, self.layout.live
-            hash_one = m.sites(HASH)[0]
-            rtti = {pc for pc, name in m.symbols if name.endswith(">>::check_rtti")}
+            suffix = "::RawGd<T>::check_rtti" if self.legacy else ">>::check_rtti"
+            rtti = {pc for pc, name in m.symbols if name.endswith(suffix)}
+            assert rtti, "no RTTI checks"
             # Stop on the first actual button_rx read, regardless of register allocation.
             rx = self.root + 0x90
             m.uc.hook_add(UC_HOOK_MEM_READ, self.stop, begin=rx, end=rx + 15)
@@ -196,7 +252,7 @@ class Probe:
         if not self.original:
             kind, addr, width, *_ = args
             equal((kind, addr), (UC_MEM_READ, self.root + 0x90), "button_rx read")
-            present, absent = button_edges(self.m, pc, width)
+            present, absent = button_edges(self.m, pc, width, 3 if self.legacy else -1)
             assert all(self.frame <= p < self.frame_end for p in (pc, present, absent))
             boundary = (width, present, absent)
         if self.boundary is None:
@@ -247,8 +303,13 @@ class Probe:
     def endpoints(self):
         m = self.m
 
+        def method(name):
+            if self.legacy and name.startswith("::") and " as " not in name:
+                return name.removesuffix("::<&str>").replace(">::", "::", 1)
+            return name
+
         def choose(ref, name, fn):
-            self.hook(ref if self.original else m.pick(name), fn)
+            self.hook(ref if self.original else m.pick(method(name)), fn)
 
         def slot(addr, name, fn):
             choose(m.rq(addr) if self.original else None, name, fn)
@@ -355,7 +416,7 @@ class Probe:
             "::DirAccess>::make_dir_recursive_absolute::<&str>",
             lambda u: self.record("mkdir", self.arg(u, DI, SI)) or 0,
         )
-        png = "::Image>::save_png::<&str>"
+        png = method("::Image>::save_png::<&str>")
         if self.original or any(name.endswith(png) for _, name in m.symbols):
             choose(0x3EBE50, png, save)
         else:
@@ -393,7 +454,7 @@ class Probe:
             self.hook(
                 m.pick("::DisplayServer as godot_core::obj::traits::Singleton>::singleton"), singleton
             )
-            self.hook(m.pick("::DisplayServer>::get_name"), lambda u: self.token("X11"))
+            self.hook(m.pick(method("::DisplayServer>::get_name")), lambda u: self.token("X11"))
             self.hook(m.pick("::GString as core::cmp::PartialEq<&str>>::eq"), headless)
             self.hook(m.pick("::MediaCaptureHost>::call_album_holder"), holder)
 

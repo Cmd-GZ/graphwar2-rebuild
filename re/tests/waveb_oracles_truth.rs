@@ -1090,5 +1090,7 @@ fn broker_address_truth_matches_public_contract_and_direct_override() {
         std::env::consts::OS
     );
     assert_eq!(payload, expected.as_bytes());
-    assert!(backend.stop_server_broker_handler());
+    assert!(backend.live_broker_running());
+    backend.stop_server_broker_handler();
+    assert!(!backend.live_broker_running());
 }

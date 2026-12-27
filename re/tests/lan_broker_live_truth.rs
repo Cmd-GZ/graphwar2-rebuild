@@ -726,7 +726,9 @@ fn broker_live_tcp_mock_gameinfo_heartbeat_removed_and_lan_vbox_integration() {
     }
 
     // 5. 干净停机与线程退出
-    assert!(backend.stop_server_broker_handler());
+    assert!(backend.live_broker_running());
+    backend.stop_server_broker_handler();
+    assert!(!backend.live_broker_running());
     assert!(!backend.is_live_broker_connected());
     let _ = cmd_tx.send(Vec::new());
     server_thread.join().expect("mock broker thread clean exit");
@@ -797,7 +799,9 @@ fn broker_live_disconnect_clears_rooms_and_reconnects() {
     assert_eq!(backend.live_broker_disconnects(), 1);
 
     // 重连并收到新房间
-    assert!(backend.stop_server_broker_handler());
+    assert!(backend.live_broker_running());
+    backend.stop_server_broker_handler();
+    assert!(!backend.live_broker_running());
     assert!(backend.start_server_broker_handler_live(Some(broker_addr)));
     let room2: SocketAddr = "127.0.0.1:36202".parse().unwrap();
     assert!(poll_until(Duration::from_secs(2), || {
@@ -942,8 +946,11 @@ fn backend_process_live_lan_and_broker_lifecycle_feeding_lan_vbox() {
     // 6. 干净停机：步骤、空槽状态与端口释放全验
     client_backend.stop_lan_broadcaster();
     assert!(client_backend.lan_broadcaster.is_none());
-    assert!(client_backend.stop_server_broker_handler());
-    assert!(!client_backend.stop_server_broker_handler());
+    assert!(client_backend.live_broker_running());
+    client_backend.stop_server_broker_handler();
+    assert!(!client_backend.live_broker_running());
+    client_backend.stop_server_broker_handler();
+    assert!(!client_backend.live_broker_running());
     assert!(client_backend.broker_rooms().is_none());
     host_backend.stop_lan_broadcaster();
     assert!(host_backend.lan_broadcaster.is_none());
@@ -987,6 +994,8 @@ fn lan_default_start_live_on_ephemeral_port_and_broker_refused_port_are_graceful
         "连向已关闭端口应在后台记录失败错误且不 panic"
     );
     assert!(!backend.is_live_broker_connected());
-    assert!(backend.stop_server_broker_handler());
+    assert!(backend.live_broker_running());
+    backend.stop_server_broker_handler();
+    assert!(!backend.live_broker_running());
 }
 

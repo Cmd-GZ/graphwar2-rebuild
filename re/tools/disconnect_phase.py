@@ -118,6 +118,13 @@ class Probe:
         }
         self.locations = set()
         self.bind()
+        self.services = {
+            self.be + 0x78: ("server-slot", self.none_server),
+            self.be + 0x128: ("lan-slot", self.none_lan),
+            self.be + 0x240: ("broker-slot", 0),
+        }
+        for addr in self.services:
+            m.uc.hook_add(UC_HOOK_MEM_WRITE, self.observe, begin=addr, end=addr + 7)
         for a, n, flags in (
             (self.be + 16, 8, UC_HOOK_MEM_WRITE),
             (self.mode, 2, UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE),
@@ -467,6 +474,10 @@ class Probe:
         elif addr in (self.slot, self.be + 24):
             assert w and n == 8
             self.add("client-slot" if addr == self.slot else "replay-slot", value)
+        elif w and addr in self.services:
+            name, empty = self.services[addr]
+            eq((n, value & MASK), (8, empty), name)
+            self.add(name)
         elif addr == self.be + 0x240:
             if not self.broker_read:
                 self.broker_read = True
@@ -740,6 +751,7 @@ def verify(role, probe, reference, trace):
         events = result[0]
         if trace and case in (
             Case(),
+            Case(old=6, services=False),
             Case(label=False),
             Case(vanish=True),
             Case(mode=4, late=2),
@@ -759,8 +771,23 @@ def verify(role, probe, reference, trace):
                         e for e in other if e[0] == name
                     ]:
                         differences[name] += 1
-            elif reference is not None:
-                eq(result, reference[case], "player vs Linux")
+            else:
+                # A final None snapshot cannot distinguish a skipped store.
+                names = ("server-slot", "lan-slot", "broker-slot")
+                clear = names if case.old != 7 else ()
+                early = role == "before_scope" and not case.services
+                eq(
+                    [(e[0], e[1]) for e in events if e[0] in names],
+                    [(name, -1) for name in (clear[:1] if early else clear)],
+                    "service clears",
+                )
+                if reference is not None:
+                    expected = reference[case]
+                    if early:
+                        # This revision omits only the two already empty slots.
+                        rows = tuple(ev for ev in expected[0] if ev[0] not in clear[1:])
+                        expected = (rows, *expected[1:])
+                    eq(result, expected, "player vs Linux")
         except AssertionError:
             print(role, case, result)
             raise
@@ -778,6 +805,9 @@ def verify(role, probe, reference, trace):
             "negative control, cases differing by event (including guard)",
             dict(differences),
         )
+    elif role == "before_scope":
+        eq(sum(out[c] != reference[c] for c in out), 35)
+        print("negative control, 35 transitions omit both empty LAN and broker stores")
     elif reference is not None:
         eq(out, reference)
         print(
@@ -797,6 +827,13 @@ def main():
         help="old Linux player with separate borrows and popup-only label search",
     )
     parser.add_argument(
+        "--before-scope",
+        type=Path,
+        action="append",
+        default=[],
+        help="negative control: no LAN or broker store for empty slots",
+    )
+    parser.add_argument(
         "--player",
         action="append",
         default=[],
@@ -809,7 +846,7 @@ def main():
         parser.error("run with assertions enabled")
     print("Linux reference", SHA256)
     ref = verify("reference", Probe(), None, args.trace)
-    for role in ("previous", "player"):
+    for role in ("previous", "before_scope", "player"):
         for path in getattr(args, role):
             print(path)
             verify(role, Probe(path), ref, args.trace)

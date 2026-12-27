@@ -36,7 +36,8 @@ def verify(root, alter=None):
             crate::graphwar_crash_reporter::GraphwarCrashReporter::send_pending_report(
                 self.crash_report_address,
             );
-            self.logger.borrow_mut().log(
+            let prefix = format!("[{}] src/graphwar_root_node.rs:1302 - ", chrono::Utc::now());
+            self.logger.borrow_mut().log(prefix + "Root node ready");
     """, "ready order or address")
     require(node.count("send_pending_report") == 1, "duplicate startup report")
     sequence(bt, """

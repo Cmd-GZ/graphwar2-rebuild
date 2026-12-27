@@ -11,15 +11,13 @@
     }
 
     impl MediaPathHost for FakeHost {
-        fn media_log(&mut self, line: String) {
-            self.log.push(line);
+        type Directory = String;
+        fn media_log(&mut self, line: u32, message: std::fmt::Arguments<'_>) {
+            self.log.push(format!("[{}] src/graphwar_root_node.rs:{line} - {message}", self.stamp));
         }
         fn system_dir(&mut self, dir: i32, shared_storage: bool) -> String {
             self.dirs.push((dir, shared_storage));
             self.dir_text.clone()
-        }
-        fn utc_now_text(&mut self) -> String {
-            self.stamp.clone()
         }
         fn os_name(&mut self) -> String {
             self.os.clone()
