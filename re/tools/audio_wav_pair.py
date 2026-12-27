@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Compare the compiled Linux player's in-constructor WAV read to the original.
 
-Use synthetic handles and stop at new_cyclic_in or before unwinding.
+Use synthetic Godot objects and RIFF bytes. Poison the Godot buffer at release.
+Observe the player's captured PCM at new_cyclic_in. Supply a control to that
+call and stop backend subscriptions at their entry. Errors stop before unwinding.
 The 13th fixture checks a later missing Button on the original only.
 """
 
@@ -12,8 +14,8 @@ from pathlib import Path
 import struct
 
 from unicorn import UC_HOOK_CODE
-from audio_start_oracle import rows, OUT
-from player_machine import Machine, DI, SI, DX, R8
+from audio_start_oracle import Startup, rows, OUT
+from player_machine import Machine, DI, SI, DX, CX, R8
 
 OWNER = "gw2_rebuild::graphwar_audio_control::GraphwarAudioControl"
 NEW = f"<{OWNER}>::new"
@@ -29,10 +31,52 @@ class Stop(Exception):
     pass
 
 
+class Transfer(Startup):
+    """Observe copying, PackedByteArray destruction, decoding and deallocation on 2.0.60."""
+
+    def constructor(self):
+        self.packed = self.src = None
+        self.copy = 1
+        self.steps = []
+        for a in (0x4BFC4A, 0x4BF6AD, 0x4BF6C3, 0x4BFB7F):
+            self.trace(a, self.lifetime)
+        out = super().constructor()
+        expected = (["copy"] if self.wav else []) + ["destroy", "read"]
+        if out:
+            expected.append("free")
+        assert self.steps == expected, (self.case, self.steps)
+        return out
+
+    def read_wav(self, u):
+        self.packed = u.reg_read(DI)
+        return super().read_wav(u)
+
+    def lifetime(self, u, pc):
+        a, b, c = (u.reg_read(r) for r in (DI, SI, DX))
+        if pc == 0x4BFC4A:
+            assert c == len(self.wav) and self.sizes[a] == c and a != b
+            assert self.rd(b, c) == self.wav
+            self.src, self.copy = b, a
+            self.steps.append("copy")
+        elif pc == 0x4BF6AD:
+            assert a == self.packed and bool(self.src) == bool(self.wav)
+            if self.wav:
+                self.wr(self.src, bytes(len(self.wav)))
+            self.steps.append("destroy")
+        elif pc == 0x4BF6C3:
+            assert (b, c) == (self.copy, len(self.wav))
+            assert not c or self.rd(b, c) == self.wav
+            self.steps.append("read")
+        else:
+            assert (a, b, c) == (self.copy, len(self.wav), 1)
+            assert self.weak == [3, 4, 5, 6]
+            self.steps.append("free")
+
+
 class Player(Machine):
     def __init__(self, path):
         super().__init__(path)
-        self.new = self.one(NEW)
+        self.entry = self.one(NEW)
         self.results = []
         self.events = []
         self.bind(
@@ -50,7 +94,18 @@ class Player(Machine):
             self.one("std::io::stdio::_eprint"), lambda _: self.events.append("stderr")
         )
         self.bind(self.one("core::result::unwrap_failed"), self.panic)
-        self.bind(self.one(CYCLIC), self.done)
+        self.bind(self.one(element + "ffi_destroy"), self.destroy)
+        self.bind(self.one(CYCLIC), self.capture)
+        self.bind(self.pick("::GraphwarBackend>::subscribe_to_event"), self.subscribe)
+        free = self.one("__rustc::__rust_dealloc")
+        dealloc = self.hooks[free]
+
+        def release(u):
+            if u.reg_read(DI) == self.copy:
+                self.events.append("free")
+            return dealloc(u)
+
+        self.hooks[free] = release
         for name, tag in [
             ("<hound::read::WavReader<&[u8]>>::new", "read"),
             (MAPPED, "map"),
@@ -58,7 +113,7 @@ class Player(Machine):
             site = self.one(name)
             self.uc.hook_add(
                 UC_HOOK_CODE,
-                lambda *_, t=tag: self.events.append(t),
+                lambda u, *_, t=tag: self.observe(u, t),
                 begin=site,
                 end=site,
             )
@@ -75,8 +130,33 @@ class Player(Machine):
 
     def wav(self, u):
         self.events.append("wav")
-        self.wr(u.reg_read(DI), bytes(16))
+        self.packed = u.reg_read(DI)
+        self.wr(self.packed, bytes(16))
         return u.reg_read(DI)
+
+    def host(self, u, name):
+        if name in ("memcpy", "memmove") and u.reg_read(SI) == self.buf:
+            assert self.data and u.reg_read(DX) == len(self.data)
+            self.copy = u.reg_read(DI)
+            assert self.copy != self.buf and self.blocks[self.copy] == (
+                len(self.data),
+                1,
+            )
+            self.events.append("copy")
+        return super().host(u, name)
+
+    def observe(self, u, tag):
+        if tag == "read":
+            assert self.events[-1:] == ["destroy"], ("WAV input buffer lifetime", self.events)
+            assert u.reg_read(SI) == self.copy and u.reg_read(DX) == len(self.data)
+            assert not self.data or self.rd(self.copy, len(self.data)) == self.data
+        self.events.append(tag)
+
+    def destroy(self, u):
+        assert u.reg_read(DI) == self.packed
+        if self.data:
+            self.wr(self.buf, bytes(len(self.data)))
+        self.events.append("destroy")
 
     def base_ptr(self, u):
         assert u.reg_read(SI) == 0
@@ -93,7 +173,7 @@ class Player(Machine):
         )
         raise Stop("unwrap", self.u32(loc + 16), self.u32(loc + 20))
 
-    def done(self, u):
+    def capture(self, u):
         # Read the captured Rc<Vec<i16>> before the closure starts looking for the button.
         capture = u.reg_read(DI)
         pcm = self.rq(capture + 16)
@@ -101,26 +181,46 @@ class Player(Machine):
         n = self.rq(pcm + 32)
         assert n <= 4
         data = self.rd(self.rq(pcm + 24), 2 * n) if n else b""
-        raise Stop("samples", list(struct.unpack(f"<{n}h", data)))
+        self.samples = list(struct.unpack(f"<{n}h", data))
+        self.events.append("cyclic")
+        self.control = self.alloc(0x120)
+        self.wr(self.control, struct.pack("<7Q", 1, 2, 0, 0, 0, 0, self.control))
+        return self.control
 
-    def run(self, r):
+    def subscribe(self, u):
+        # The weak pointer stored in the box must refer to the captured control.
+        assert self.rq(u.reg_read(CX)) == self.control
+        assert self.rq(self.control + 16) == (1 << 64) - 1
+        self.weak.append(self.rq(self.control + 8))
+        self.names.append(self.rd(u.reg_read(SI), u.reg_read(DX)).decode())
+        self.events.append("subscribe")
+
+    def run(self, r, names):
         self.data = bytes(r["wav"])
         self.buf = self.alloc(max(1, len(self.data)))
         if self.data:
             self.wr(self.buf, self.data)
         self.events.clear()
+        self.copy, self.weak, self.names = 1, [], []
         try:
-            self.invoke(self.new, 0, 0, 0, 0)
+            ctrl = self.invoke(self.entry, 0, 0, 0, 0)
         except Stop as result:
             got = result.args
         else:
-            raise AssertionError("constructor ran past the Rc boundary")
-        early = ["mp3"] * 5 + ["wav", "read"]
+            assert ctrl == self.control and self.rq(ctrl + 16) == 0
+            got = ("samples", self.samples)
+        early = (
+            ["mp3"] * 5
+            + ["wav"]
+            + (["copy"] if self.data else [])
+            + ["destroy", "read"]
+        )
         line = r["panic"][0] if r["panic"] else None
-        if line == 245:
-            assert self.events == early + ["stderr", "stderr"], self.events
-        else:
-            assert self.events == early + ["map"], self.events
+        expected = early + (["stderr", "stderr"] if line == 245 else ["map"])
+        if line is None:
+            expected += ["cyclic"] + ["subscribe"] * 4 + ["free"]
+        assert self.events == expected, self.events
+        assert self.weak == r["weak"] and self.names == names, self.names
         if line in (245, 247):
             assert got[0] == "unwrap", got
             self.results.append((line, got[1:]))
@@ -259,10 +359,15 @@ def main():
         and truth[-1]["case"] == "missing-button"
         and truth[-1]["panic"] == [255, 90]
     )
+    subscriptions = {}
+    for row in truth:
+        ref = Transfer(row["case"], bytes(row["wav"]))
+        assert (ref.samples, ref.panic_at) == (row["pcm"], row["panic"])
+        subscriptions[row["case"]] = [name for name, _, _ in ref.callbacks]
     for path in args.player:
         vm = Player(path)
         for row in truth[:-1]:
-            vm.run(row)
+            vm.run(row, subscriptions[row["case"]])
         assert Counter(n for n, _ in vm.results) == {245: 4, 247: 3}
         sites = {n: loc for n, loc in vm.results}
         assert (

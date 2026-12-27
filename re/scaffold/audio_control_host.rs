@@ -20,9 +20,9 @@ fn sound_path(path: &str) -> String {
 }
 
 #[cfg(feature = "gdext-bindings")]
-fn load_development_audio() -> ([Gd<AudioStreamMp3>; 5], PackedByteArray) {
+fn load_development_audio() -> ([Gd<AudioStreamMp3>; 5], Vec<u8>) {
     let slot_streams = SoundSlot::ALL.map(|slot| load::<AudioStreamMp3>(&sound_path(slot.path())));
-    let wav = FileAccess::get_file_as_bytes(&sound_path(SFX_HUMM));
+    let wav = FileAccess::get_file_as_bytes(&sound_path(SFX_HUMM)).to_vec();
     (slot_streams, wav)
 }
 

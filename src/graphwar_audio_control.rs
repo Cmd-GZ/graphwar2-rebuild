@@ -394,7 +394,7 @@ impl GraphwarAudioControl {
                 load::<AudioStreamMp3>(SFX_POP),
                 load::<AudioStreamMp3>(SFX_UNPOP),
             ],
-            FileAccess::get_file_as_bytes(SFX_HUMM),
+            FileAccess::get_file_as_bytes(SFX_HUMM).to_vec(),
         );
         #[cfg(not(feature = "player-build"))]
         let (slot_streams, wav) = load_development_audio();
