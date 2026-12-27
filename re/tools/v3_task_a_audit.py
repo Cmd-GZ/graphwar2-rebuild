@@ -712,9 +712,11 @@ def build_a3_970_audit_rows(
             src_by_addr[a] = (fn, r)
     require(set(src_by_addr) == set(gt_v2), "A3: source TSV set != 970 global_triage L6-v2-* set")
 
-    # Revisit the three D1/D2 rows whose names survived a ledger-only comparison.
+    # Revisit D1/D2 names that survived a ledger-only comparison.
     import v2_task_d12_calls as d12
-    d12.verify_ai_callers({a: src_by_addr[a][1] for a in d12.AI_BINDINGS}, d12.LinuxElf(idx.so_path))
+    elf = d12.LinuxElf(idx.so_path)
+    d12.verify_ai_callers({a: src_by_addr[a][1] for a in d12.AI_BINDINGS}, elf)
+    d12.verify_rng_callers({a: src_by_addr[a][1] for a in d12.RNG_BINDINGS}, elf)
 
     # Count actual C++ vtable slots & live binary witnesses for A3 deep checks
     raw = idx.so_path.read_bytes()
@@ -1087,6 +1089,14 @@ def build_a3_970_audit_rows(
             flags.append("caller_rechecked")
             method, _, pc, _, _ = d12.AI_BINDINGS[a]
             notes.append(f"corrected D1/D2 binding after b3ac5997: {method} at {pc:#x}")
+        elif a in d12.RNG_BINDINGS:
+            require(bind_ok and layer == "L6-v2-d12" and sr["owner_or_caller"] in gr["evid"],
+                    f"A3: RNG caller mismatch for {a:#x}")
+            risk = "info"
+            flags.append("caller_rechecked")
+            old = "ThreadRng::next_u64" if a == 0x502B20 else "ThreadRngReseeder"
+            notes.append(f"clean at e0636cf1 despite {old} and create_random_function; "
+                         f"rechecked mutate_fine_tune and Mac x86_64 {d12.RNG_BINDINGS[a][0]:#x}")
         # 9. Doc drift on 0x52da20 in CONFLICTS.md
         elif a == 0x52DA20:
             risk = "medium" if "Dispatcher<Client<Body>" in conflicts_txt else "clean"

@@ -7,7 +7,7 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from linux_oracle import _require as check
 
 
-def legacy_196_sites(vm, path, body, target, targets, called):
+def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     """Resolve legacy names by their callers, including erased generic arguments."""
     import subprocess
 
@@ -90,10 +90,9 @@ def legacy_196_sites(vm, path, body, target, targets, called):
     # The erased Write::write_all name has several specializations. Follow
     # save_game's actual edge, including its out-of-line status writer, and
     # inject only at the nonempty run_vec call in either shape.
-    create = called(save, "flate2::gz::write::gz_encoder")
-    finish = called(save, "flate2::gz::write::GzEncoder<W>::try_finish")
+    finish_name = "flate2::gz::write::GzEncoder<W>::try_finish"
+    finish = called(save, finish_name)
     code = body(save)
-    [created] = [i.address + i.size for i in code if target(i) == create]
     [finished] = [i.address for i in code if target(i) == finish]
     run_name = "<flate2::mem::Compress as flate2::zio::Ops>::run_vec"
     write_name = "std::io::Write::write_all"
@@ -102,7 +101,8 @@ def legacy_196_sites(vm, path, body, target, targets, called):
         check(not targets(save).intersection(vm.sites(run_name)), "ambiguous gzip route")
         write_all = called(save, write_name)
         [write] = [i for i in code if target(i) == write_all]
-        check(write.mnemonic == "call" and created < write.address < finished)
+        check(write.mnemonic == "call")
+        invoke = write.address
         writer = called(write_all, "flate2::zio::Writer<W,D>::write_with_status")
     run = called(writer, run_name)
     error = called(writer, "<std::io::error::Error>::new::<&str>")
@@ -110,7 +110,7 @@ def legacy_196_sites(vm, path, body, target, targets, called):
     indices = [j for j, i in enumerate(loop) if target(i) == run]
     if writer == save:
         [index] = indices
-        check(created < loop[index].address < finished)
+        invoke = loop[index].address
     else:
         index, zero = indices
         length = loop[index - 3]
@@ -119,6 +119,8 @@ def legacy_196_sites(vm, path, body, target, targets, called):
         check(any(i.mnemonic == "mov" and i.op_str == f"{slot}, rcx" for i in loop[:index]))
         empty = loop[zero - 3]
         check(empty.mnemonic == "xor" and empty.op_str == "edx, edx", "expected zero length")
+    check(invoke < finished)
+    create, created = encoder_init(save, invoke, finish_name, legacy=True)
     failures = set()
     for j in indices:
         attempt, compare, branch = loop[j : j + 3]

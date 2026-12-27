@@ -261,7 +261,37 @@ def lazy_button_sites(vm, code, sizes, one, text):
     cast, vm.cast_host = operation(
         "::PlayerScreenHost>::button_entry", "::GraphwarButton>>::owned_cast::<", "::Control>"
     )
-    eq(vm.load < call(new) < call(cast) < call(vm.update), True)
+    constructors = [p for p, insn in code.items() if insn == ("bl", f"#{new:#x}")]
+    if len(constructors) == 2:
+        # The optional loader is tested outside the loop. Its absent arm
+        # still constructs the button before the shared texture unwrap.
+        eq((vm.inline_load, vm.new_host), (False, True))
+        skin = call(one("::GraphwarTextureLoader>::get_skin_texture"))
+        normal = skin - 20
+        eq(code[normal + 4], ("ldr", "x0, [sp, #0x78]"))
+        eq(code[normal + 8], ("sub", "x8, x29, #0x70"))
+        eq(code[normal + 12], ("mov", "x1, x22"))
+        eq(code[normal + 16], ("mov", "x2, x23"))
+        eq(code[skin + 4], ("ldur", "x8, [x29, #-0x70]"))
+        missing = code[skin + 8]
+        eq(missing[0], "cbz")
+        fail = int(missing[1].split("#")[-1], 16)
+        eq(missing[1], f"x8, #{fail:#x}")
+        cold = fail - 4
+        eq(set(constructors), {normal, cold})
+        (guard,) = [p for p, insn in code.items() if insn == ("cbz", f"x8, #{cold - 4:#x}")]
+        eq(code[guard - 12], ("ldr", "x8, [x20]"))
+        eq(code[guard - 8], ("str", "x8, [sp, #0x78]"))
+        eq(code[vm.load + 0x3C], ("mov", "x20, x1"))
+        check_preserved(vm, vm.load + 0x40, guard, 20)
+        eq(code[guard + 0x30], ("str", "x20, [sp, #0x10]"))
+        eq(vm.load < guard < normal < skin < call(cast) < call(vm.update) < cold, True)
+        for p in constructors:
+            eq(code[p - 4], ("add", "x8, sp, #0xb0"))
+        eq(code[fail + 8], ("bl", f"#{one('core::option::unwrap_failed'):#x}"))
+        vm.split_buttons = normal, cold, fail + 8
+    else:
+        eq(vm.load < call(new) < call(cast) < call(vm.update), True)
     branch(
         new + (0x158 if vm.new_host and not vm.inline_load else 0x160),
         one("::callbacks::create::<", "::GraphwarButton>"),
@@ -277,6 +307,23 @@ def lazy_button_sites(vm, code, sizes, one, text):
         if name.endswith("::RefCounted>>::check_rtti") and ("bl", f"#{addr:#x}") in code.values()
     ]
     branch(ref + 0x18, class_id("RefCounted"))
+    paint = one("::GraphwarPlayerScreenControl>::update_buttons_background_in_vbox::<")
+    update = {
+        p: (op, args)
+        for p, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+            vm.rd(vm.update, sizes[vm.update]), vm.update
+        )
+    }
+    first, second = [p for p, insn in update.items() if insn == ("bl", f"#{paint:#x}")]
+    # The host argument may be removed here independently of insert.
+    vm.paint_direct = update[first - 16] == ("mov", "x2, x0")
+    if vm.paint_direct:
+        for pc, reg in ((first, 24), (second, 21)):
+            eq(update[pc - 20], ("bl", f"#{clone:#x}"))
+            eq(update[pc - 16], ("mov", "x2, x0"))
+            eq(update[pc - 12], ("mov", "x3, x1"))
+            eq(update[pc - 8], ("mov", f"x0, x{reg}"))
+            eq(update[pc - 4], ("mov", f"x1, x{reg + 1}"))
     return new, cast, ref
 
 
@@ -396,6 +443,16 @@ def player_sites(vm, text):
         if "::save_load::load_impl::<" in name and name.endswith("::PackedScene>"):
             scenes.add((pc, "scene_impl"))
     ((scene, load_kind),) = scenes
+    # With an out-of-line host, x0 is reserved for self. The earlier
+    # counterexample also has a host shim but passes its box by address.
+    ((insert, vm.insert_host),) = [
+        (p, n.endswith("::PlayerScreenHost>::insert"))
+        for p, _, n in text if p in called and (
+            n.endswith("::PlayerScreenHost>::insert") or ctrl + "insert_button_in_vbox::<" in n
+        )
+    ]
+    if vm.prev:
+        eq(vm.insert_host, True)
     vm.ops = {
         one("__rustc::__rust_no_alloc_shim_is_unstable_v2"): "shim",
         one("__rustc::__rust_alloc"): "alloc",
@@ -414,9 +471,7 @@ def player_sites(vm, text):
         one("::GraphwarButton>>::bind_mut"): "bind",
         one("::GString as core::convert::From<&str>>::from"): "string",
         one("::BorrowState>::decrement_mut"): "release",
-        one(
-            "::PlayerScreenHost>::insert" if vm.prev else ctrl + "insert_button_in_vbox::<"
-        ): "insert",
+        insert: "insert",
         one("::RefCounted>::unreference"): "unref",
         one(ctrl + "update_buttons_background_in_vbox::<"): "paint",
         one("core::option::unwrap_failed"): "unwrap",
@@ -453,6 +508,9 @@ class Grid(A64):
         self.player = path is not None
         self.prev = previous
         self.inline_load = False
+        self.split_buttons = None
+        self.paint_direct = not self.player
+        self.insert_host = False
         self.new_host = self.cast_host = False
         if old_lazy is None:
             old_lazy = self.player and not previous and cast_location(self.data)[1] == 449
@@ -602,6 +660,10 @@ class Grid(A64):
                 (self.rq(self.slot), self.rq(self.config), self.rq(self.loader + 16)),
                 (self.rc, 2, 1),
             )
+            if self.split_buttons:
+                self.host = y
+                if self.fail == "no_loader":
+                    self.wq(self.host, 0)
             self.event("load")
         elif pc == self.update:
             eq(x, self.rc + 24)
@@ -652,7 +714,17 @@ class Grid(A64):
                 self.event("vbox_node", x)
                 out(0, x, y)
             elif op == "default":
-                if self.new_host:
+                if self.split_buttons:
+                    # x0 is unused by this constructor. Trace the host saved
+                    # from load_items and the actual indirect return slot.
+                    no_loader = self.fail == "no_loader"
+                    eq(self.lr - 4, self.split_buttons[int(no_loader)])
+                    sp = u.reg_read(arm.UC_ARM64_REG_SP)
+                    eq(d, sp + 0xB0)
+                    eq(g(20) if no_loader else self.rq(sp + 0x10), self.host)
+                    eq(self.rq(sp + 0x78), self.rq(self.host))
+                    eq(self.rq(self.host), 0 if no_loader else self.loader + 24)
+                elif self.new_host:
                     eq(self.rq(x), self.loader + 24)
                 self.entry = gd(100 + self.count)
                 self.button = self.entry
@@ -776,8 +848,12 @@ class Grid(A64):
                     self.event("configured", self.count)
                 out(MASK if self.player else 3, 0, 0)
             elif op == "insert":
-                eq(self.pair(y) if self.prev else (x, y), self.box)
-                eq((z, w), self.entry)
+                if self.insert_host and not self.prev:
+                    eq((y, z), self.box)
+                    eq((w, g(4)), self.entry)
+                else:
+                    eq(self.pair(y) if self.prev else (x, y), self.box)
+                    eq((z, w), self.entry)
                 self.event("insert", self.count)
                 eq(
                     (self.rq(self.obj + 72), self.rq(self.rc + 16), self.rq(self.loader + 16)),
@@ -814,8 +890,8 @@ class Grid(A64):
                 self.event("reference", self.icon[0])
                 self.put(0, 1)
             elif op == "paint":
-                eq((y, z) if self.player else (x, y), self.box)
-                eq((w, g(4)) if self.player else (z, w), self.icon)
+                eq((x, y) if self.paint_direct else (y, z), self.box)
+                eq((z, w) if self.paint_direct else (w, g(4)), self.icon)
                 self.event("paint", self.group)
             elif op == "unwrap":
                 loc = self.rd(self.rq(x), self.rq(x + 8)).decode()
@@ -932,6 +1008,14 @@ def run(vm, expected_locs):
                 if k in vm.sites:
                     print(" ", k, *map(hex, sorted(vm.sites[k])))
         traces.append(vm.events)
+    if vm.split_buttons:
+        result = vm.run("no_loader")
+        eq(result, ("unwrap", vm.split_buttons[2], *expected_locs[1]))
+        eq(vm.sites["new"], {vm.split_buttons[1]})
+        eq([e for e in vm.events if e[0] in ("new", "query")], [("query", BOXES[0]), ("new", 0)])
+        eq("lookup" in vm.sites, False)
+        eq(vm.count, 0)
+        print("  missing loader (synthetic)", *(hex(p) for p in vm.split_buttons))
     return traces
 
 

@@ -83,7 +83,9 @@ class View:
         pcs = [pc for pc, (op, _) in body.items() if op == "bl"][: len(roles)]
         for pc, role in zip(pcs, roles, strict=True):
             target = imm(body[pc][1])
-            if not self.named(target, role):
+            if role == "drop":
+                self.guard_drop(target)
+            elif not self.named(target, role):
                 raise AssertionError((hex(pc), role, self.names.get(target, ())))
         return pcs
 
@@ -118,14 +120,73 @@ class View:
         )
         eq(self.code[pc - 8], recv)
 
-    def guards(self, pair):
-        # Identical generic drops can share a different class name. Check the
-        # called borrow primitives as well as the symbols and receivers.
-        base, drop = map(self.site, pair)
+    def drop_shape(self, entry):
+        # Keep absolute BL / ADRP targets. Only local branches move with the body.
+        code = self.body(entry)
+        eq(4 * len(code), self.sizes[entry])
+        shape = []
+        for op, arg in code.values():
+            if op.startswith("b.") or op in {"b", "cbz", "cbnz", "tbz", "tbnz"}:
+                target = imm(arg)
+                eq(target in code, True)
+                arg = (arg.rsplit("#", 1)[0], target - entry)
+            shape.append((op, arg))
+        return shape
+
+    def guard_drop(self, target):
+        # Some players fold the guard release into a different class's drop glue.
+        # Require an independent, named Drop in this ELF with the same full body.
+        direct = re.compile(
+            r"<godot_cell::guards::InaccessibleGuard<[^<>]+> as core::ops::drop::Drop>::drop"
+        )
+        glue = re.compile(r"core::ptr::drop_glue::<godot_cell::guards::InaccessibleGuard<[^<>]+>>")
+        names = self.names.get(target, ())
+        if not any(direct.fullmatch(n) for n in names):
+            eq(any(glue.fullmatch(n) for n in names), True)
+            shape = self.drop_shape(target)
+            eq(
+                any(
+                    pc != target
+                    and self.sizes[pc] == self.sizes[target]
+                    and any(direct.fullmatch(n) for n in aliases)
+                    and self.drop_shape(pc) == shape
+                    for pc, aliases in self.names.items()
+                ),
+                True,
+            )
+        # Check the cell, saved pointer and depth. Restore both fields on success.
+        unset = self.inside(target, "unset_inaccessible", "BorrowState")
+        code = self.body(target)
+        eq(
+            list(code.values())[4:19],
+            [
+                ("ldr", "x19, [x0]"),
+                ("ldr", "x8, [x0, #0x10]"),
+                ("ldr", "x9, [x19]"),
+                ("cmp", "x9, x8"),
+                ("b.ne", f"#{target + 0x8C:#x}"),
+                ("ldr", "x20, [x0, #8]"),
+                ("add", "x8, sp, #0x10"),
+                ("add", "x0, x19, #0x10"),
+                ("bl", f"#{unset:#x}"),
+                ("ldr", "x8, [sp, #0x10]"),
+                ("cmp", "x8, #3") if self.original else ("cmn", "x8, #1"),
+                ("b.ne", f"#{target + 0x5C:#x}"),
+                ("ldr", "x8, [x19]"),
+                ("sub", "x8, x8, #1"),
+                ("stp", "x8, x20, [x19]"),
+            ],
+        )
+
+    def guard_source(self, site):
+        base = self.site(site)
         eq(self.named(base, "base_mut", "WithBaseField"), True)
-        (new,) = [
-            imm(arg)
-            for op, arg in self.body(base).values()
+        if not self.original:
+            eq(self.named(base, "base_mut", "::entity_drawer::EntityDrawer as "), True)
+        body = self.body(base)
+        ((p, new),) = [
+            (pc, imm(arg))
+            for pc, (op, arg) in body.items()
             if op == "bl"
             and (
                 self.named(imm(arg), "new", "InaccessibleGuard")
@@ -133,8 +194,29 @@ class View:
             )
         ]
         self.inside(new, "set_inaccessible", "BorrowState")
-        eq(self.named(drop, "drop", "InaccessibleGuard"), True)
-        self.inside(drop, "unset_inaccessible", "BorrowState")
+        # The first 24 bytes of base_mut's result are the guard, before the Gd.
+        legacy = self.named(new, "get_inaccessible", "InstanceStorage")
+        owner = "x20" if legacy else "x21"
+        eq(body[base + 24], ("mov", "x19, x0"))
+        eq(body[base + 32], ("mov", f"{owner}, x1"))
+        eq(body[p - 4], ("mov", f"x1, {owner}"))
+        if legacy:
+            eq(body[p - 8], ("add", "x8, sp, #0x18"))
+            eq(body[p + 12], ("ldur", "q0, [sp, #0x18]"))
+            eq(body[p + 16], ("ldr", "x8, [sp, #0x28]"))
+        else:
+            eq(body[p - 8], ("sub", "x8, x29, #0x18"))
+            eq(body[p + 12], ("ldur", "q0, [x29, #-0x18]"))
+            eq(body[p + 16], ("ldur", "x8, [x29, #-8]"))
+            eq(body[p + 20], ("str", "q0, [sp, #0x20]"))
+            eq(body[p + 24], ("str", "x8, [sp, #0x30]"))
+            eq(body[p + 36], ("ldr", "q0, [sp, #0x20]"))
+            eq(body[p + 40], ("ldr", "x8, [sp, #0x30]"))
+        weak = p + (8 if legacy else 32)
+        eq(body[weak], ("bl", f"#{self.inside(base, 'from_obj_sys_weak', 'gd::Gd'):#x}"))
+        eq(body[weak + 12], ("str", "q0, [x19]"))
+        eq(body[weak + 16], ("stp", "x8, x0, [x19, #0x10]"))
+        eq(body[weak + 20], ("str", "x1, [x19, #0x20]"))
 
     def dominate(self, pcs, valid):
         # Assume non-null object/instance pairs for the two clone checks.
@@ -181,7 +263,7 @@ class View:
         eq(self.named(self.site(release), "decrement_shared", "BorrowState"), True)
         eq(len({self.site(p) for p in (first, second, up, again)}), 1)
         eq((self.site(base), self.site(drop)), (self.site(view), self.site(end)))
-        self.guards((base, drop))
+        self.guard_source(base)
         owner = self.code[base - 4][1].split(", ")[1]
         offset = imm(self.code[base - 12][1])
         guard = ("sub", f"x0, x29, #{offset:#x}")
@@ -197,7 +279,16 @@ class View:
                 eq((op, test.split(",")[0]), ("cbz", reg))
             self.rtti(check, b"clone", ("add", "x0, x21, #0x18"))
             self.match(check + 4, "b", f"#{(cast - 12 if b == base else self.copy_start(up)):#x}")
-            eq(self.code[free - (12 if self.original else 20) if free == drop else free - 4], guard)
+            arg = free - (12 if self.original else 20) if free == drop else free - 4
+            eq(self.code[arg], guard)
+            # Only copies of the lookup result may intervene before the release.
+            for pc in range(arg + 4, free, 4):
+                op, operands = self.code[pc]
+                eq(
+                    (op, operands.split(",")[0])
+                    in {("ldur", "q0"), ("ldur", "x8"), ("str", "q0"), ("str", "x8")},
+                    True,
+                )
         self.match(cast - 8, "mov", "x0, x20")
         self.match(cast - 4, "mov", "x1, x19")
         self.label(lookup - 16, "x2", b"GraphwarRootNode")
@@ -267,7 +358,10 @@ class View:
         self.rtti(up, b"upcast_ref", ("sub", "x0, x29, #0xd0"))
         self.match(size - 4, "sub", "x0, x29, #0xd0")
         self.match(size + 4, "add", "x0, x20, #0x1f8")
-        self.guards((base, end))
+        self.guard_source(base)
+        owner = self.code[live - 4][1].split(",")[0]
+        self.match(live - 4, "mov", f"{owner}, x0")
+        self.match(base - 8, "mov", f"x1, {owner}")
         self.match(base - 12, "sub", "x0, x29, #0xd0")
         self.match(base - 4, "sub", "x19, x29, #0xd0")
         self.rtti(again, b"upcast_ref", ("add", "x0, x19, #0x18"))

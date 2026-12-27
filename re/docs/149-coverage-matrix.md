@@ -115,7 +115,7 @@
 | `graphwar_event.rs` | 0 | 0 | `src/graphwar_event.rs` | 5 | 观测 |
 | `graphwar_event_handler.rs` | 2 | 4 | `src/graphwar_event_handler.rs` | 14 | 观测 |
 | `graphwar_event_queue.rs` | 0 | 0 | `src/graphwar_event_queue.rs` | 13 | 观测 |
-| `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 80 | 观测 |
+| `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 33 | 观测 |
 | `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 46 | 观测 |
 | `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 28 | 观测 |
 | `graphwar_game_client.rs` | 36 | 59 | `src/graphwar_game_client.rs` | 34 | 观测 |
@@ -179,7 +179,7 @@
 | `function_drawer.rs` | 1 | 1 | `src/function_drawer.rs` | 12 | 观测 |
 | `function_history_recorder.rs` | 1 | 3 | `src/function_history_recorder.rs` | 5 | 观测 |
 | `function_token.rs` | 0 | 0 | `src/function_token.rs` | 5 | 逐位 |
-| `math_function.rs` | 7 | 15 | `src/math_function.rs` | 47 | 逐位 |
+| `math_function.rs` | 7 | 15 | `src/math_function.rs` | 41 | 逐位 |
 | `obstacle_drawer.rs` | 2 | 7 | `src/obstacle_drawer.rs` | 9 | 观测 |
 | `player_showcase.rs` | 10 | 18 | `src/player_showcase.rs` | 8 | 观测 |
 | `polish_notation_converter.rs` | 1 | 2 | `src/polish_notation_converter.rs` | 4 | 逐位 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、1854 条 `fn`） | `a0fbe88feb0976771274df21ce00a488567ae8be7201d865bb682b2b678a6a03` |
+| `src/` 树（83 个文件、1801 条 `fn`） | `2bf95fa6acf78fc456d575683ab322352b46080d73b98a6b9858c08234460d50` |
 

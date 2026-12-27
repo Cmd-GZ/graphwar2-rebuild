@@ -385,7 +385,7 @@ def run_unicorn_proofs(elf: LinuxElf) -> dict[int, str]:
     hl, _ = emu.call(0x3BB690, (env_l, 0, 1 << 3, 0))
     ml, _ = emu.call(0x3BB690, (env_l, 0, 1 << 5, 0))
     el, _ = emu.call(0x3BB690, (env_l, 0, 1 << 3, 1))
-    check((hl & 1) == 1 and (ml & 1) == 0 and (el & 1) == 0, f"0x3bb690 long needle failed")
+    check((hl & 1) == 1 and (ml & 1) == 0 and (el & 1) == 0, "0x3bb690 long needle failed")
     ndl_s, env_s = emu.alloc(16), emu.alloc(32)
     emu.uc.mem_write(ndl_s, b"lp")
     emu.uc.mem_write(env_s, struct.pack("<QQQQ", hay, 0, ndl_s, 2))
@@ -520,6 +520,14 @@ def load_macos_syms(ref: Path) -> dict[str, list[int]]:
             check(owner + "::" in mac.demangle(target), f"macOS comparator at {target:#x}")
         else:
             check(mac.demangle(target) == OTHER_SPECS[0x3CD180]["sym"], "macOS IntoIter drop")
+    for target, (mac_target, callers) in RNG_BINDINGS.items():
+        check(mac.demangle_all(mac_target) == [OTHER_SPECS[target]["sym"]], f"macOS RNG at {mac_target:#x}")
+        for method, _, _, caller, pcs in callers:
+            owner = f"<graphwarrust::math_function::FunctionRandomizer>::{method}"
+            check(mac.demangle_all(caller) == [owner], f"macOS RNG caller at {caller:#x}")
+            end = mac.addrs[bisect.bisect_right(mac.addrs, caller)]
+            check(direct_calls(mac.insns(caller, end - caller), mac_target) == pcs,
+                  f"macOS {method} calls to {mac_target:#x}")
     for kind, address in (("Sender", 0xC3420), ("Receiver", 0xC4F60)):
         aliases = {f"<{MPMC}{kind}<{ty}> as {DRP}>::drop" for ty in (RXTX, STR)}
         check(set(mac.demangle_all(address)) == aliases, f"macOS {kind} aliases at {address:#x}")
@@ -532,7 +540,7 @@ def load_macos_syms(ref: Path) -> dict[str, list[int]]:
         "spawn_unchecked", "GraphwarEvent", "drop_slow", "reqwest", "tiny_http",
         "JoinHandle", "driftsort_main", "RawVec", "try_allocate_in", "ReseedingCore",
         "RawTable", "openh264", "save_load", "FunctionDrawer", "ReplayEntryInfo",
-        "Mp4Muxer", "ThreadRng", "default_read_exact", "VecDeque",
+        "Mp4Muxer", "ThreadRng", "4rand6random", "default_read_exact", "VecDeque",
     )
     mac_by_name: dict[str, list[int]] = collections.defaultdict(list)
     for addr, raw in mac.syms.items():
@@ -790,10 +798,10 @@ OTHER_SPECS: dict[int, dict] = {
     "checked mul overflow vs isize::MAX-align, dispatches __rust_alloc_zeroed(0x528090) vs __rust_alloc(0x528060)",
     mac=True, cal=[0x5280A0, 0x528090, 0x528060], clr=[0x3DEE00]),
 0x462550: _sp(OT, TP, TP, UQ, OB,
-    "<rand::rngs::adapter::reseeding::ReseedingCore<rand_chacha::chacha::ChaCha12Core, rand::rngs::thread::ThreadRngReseeder> as rand_core::block::BlockRngCore>::generate",
-    "0x4ee720 (FunctionRandomizer::create_random_function, 3 sites)",
-    "checks fork_count(0x750700) & bytes_until_reseed([r14+0x38]-=0x100), jumps ChaCha12Core(0x751610) or reseed(0x750270); Android 0x480eec",
-    cal=[0x750700, 0x751610, 0x750270], clr=[0x4EE720], imm=[0x38, 0x40]),
+    "<rand::rngs::adapter::reseeding::ReseedingCore<rand_chacha::chacha::ChaCha12Core, rand_core::os::OsRng> as rand_core::block::BlockRngCore>::generate",
+    "0x4ee720 (FunctionRandomizer::mutate_fine_tune) (3 sites)",
+    "checks fork_count(0x750700) & bytes_until_reseed([r14+0x38]-=0x100), jumps ChaCha12Core(0x751610) or reseed(0x750270); Android 0x480eec; Linux type inferred from rand-0.8.5 thread.rs and named Mac calls",
+    mac=True, cal=[0x750700, 0x751610, 0x750270], clr=[0x4EE720], imm=[0x38, 0x40]),
 0x483420: _sp(SM, "spec-hash", GM, UQ, OB,
     f"<{RT}<(u32, {POS_DEF})> as core::clone::Clone>::clone",
     "0x51eb90 (GraphwarFunctionEvolutionator::new)",
@@ -939,10 +947,10 @@ OTHER_SPECS: dict[int, dict] = {
     "calls Encoder::drop(0x6e0ec0) then tail-jumps EncoderRawAPI::drop(0x6e0ed0) at +0x18; sole caller 0x4f0bb0; Android 0x45839c",
     mac="dg", cal=[0x6E0EC0, 0x6E0ED0], clr=[0x4F0BB0], imm=[0x18]),
 0x502B20: _sp(OT, TP, TP, UQ, OB,
-    "<rand::rngs::thread::ThreadRng as rand_core::RngCore>::next_u64",
-    "0x4ee3a0 (FunctionRandomizer::mutate_function), 0x4ee720 (create_random_function) (3 sites)",
-    "acquires ThreadRng TLS Rc(0x750180), draws u64 from 64x u32 ChaCha12 buffer(+0x10..+0x110), refills via 0x751610/0x750270, drops Rc(0x750710)",
-    cal=[0x750180, 0x750700, 0x751610, 0x750270, 0x750710], clr=[0x4EE3A0, 0x4EE720], imm=[0x3F, 0x110]),
+    "rand::random::<usize>",
+    "0x4ee3a0 (FunctionRandomizer::mutate_function), 0x4ee720 (FunctionRandomizer::mutate_fine_tune) (3 sites)",
+    "acquires ThreadRng TLS Rc(0x750180), draws u64 from 64x u32 ChaCha12 buffer(+0x10..+0x110), refills via 0x751610/0x750270, drops Rc(0x750710); Linux type inferred from named Mac calls",
+    mac=True, cal=[0x750180, 0x750700, 0x751610, 0x750270, 0x750710], clr=[0x4EE3A0, 0x4EE720], imm=[0x3F, 0x110]),
 0x5084A0: _sp(SM, "spec-io", GM, UQ, OB,
     "std::io::default_read_exact::<std::net::tcp::TcpStream>",
     "0x3d86a0 (GraphwarStreamBuffer::read_event)",
@@ -1042,6 +1050,41 @@ AI_BINDINGS = {
 }
 
 
+# Each Linux edge is paired with the named Intel Mac call, including both cuts.
+RNG_BINDINGS = {
+    0x502B20: (0x86BB0, (
+        ("mutate_function", 0x4EE3A0, (0x4EE4EE, 0x4EE4F6), 0x9B900, (0x9BA77, 0x9BA7F)),
+        ("mutate_fine_tune", 0x4EE720, (0x4EE7E3,), 0x9BC80, (0x9BD53,)),
+    )),
+    0x462550: (0x195DA0, (
+        ("mutate_fine_tune", 0x4EE720, (0x4EEB53, 0x4EECBB, 0x4EEDB3), 0x9BC80, (0x9C09E, 0x9C1FB, 0x9C2EB)),
+    )),
+}
+
+
+def direct_calls(insns, target):
+    return tuple(i.address for i in insns if i.mnemonic == "call" and i.op_str == hex(target))
+
+
+def verify_rng_callers(rows: dict[int, dict[str, str]], elf: LinuxElf) -> None:
+    check(b"rand-0.8.5/src/rngs/thread.rs" in elf.data, "Linux rand version")
+    first = next((i for i in elf.disasm_fde(0x502B20) if i.mnemonic == "call"), None)
+    check(first is not None and first.address == 0x502B28 and elf.rip_target(first) == 0x9BB290
+          and elf.rel.get(0x9BB290) == 0x750180,
+          "Linux index draw must acquire its own ThreadRng")
+    for target, (mac_target, callers) in RNG_BINDINGS.items():
+        row = rows[target]
+        check(row["concrete_symbol"] == OTHER_SPECS[target]["sym"], f"{target:#x}: RNG symbol")
+        check(row["evidence_detail"].endswith(f"macOS {mac_target:#x}"), f"{target:#x}: RNG Mac witness")
+        check(elf.caller_fns(target) == sorted(c[1] for c in callers), f"{target:#x}: Linux RNG callers")
+        owners = []
+        for method, caller, pcs, _, _ in callers:
+            check(direct_calls(elf.disasm_fde(caller), target) == pcs, f"Linux {method} calls to {target:#x}")
+            owners.append(f"{caller:#x} (FunctionRandomizer::{method})")
+        count = sum(len(c[2]) for c in callers)
+        check(row["owner_or_caller"] == ", ".join(owners) + f" ({count} sites)", f"{target:#x}: RNG caller")
+
+
 def verify_ai_callers(rows: dict[int, dict[str, str]], elf: LinuxElf) -> None:
     path = "src/graphwar_function_evolutionator.rs"
     anchors = {
@@ -1079,7 +1122,9 @@ def verify_rows(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict[str, l
     """Independently verify schema, parity, AND every row's binary/symbol bindings."""
     check(len(rows) == len(ASSIGNED_ADDRS) == 95, f"expected 95 rows, got {len(rows)}")
     check([int(r["addr"], 16) for r in rows] == ASSIGNED_ADDRS, "address parity/order mismatch")
-    verify_ai_callers({int(r["addr"], 16): r for r in rows}, elf)
+    by_addr = {int(r["addr"], 16): r for r in rows}
+    verify_ai_callers(by_addr, elf)
+    verify_rng_callers(by_addr, elf)
 
     for r in rows:
         for col in HEADER:
@@ -1188,6 +1233,18 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, mac_syms: dict
         row = bad[ASSIGNED_ADDRS.index(va)]
         row["owner_or_caller"] = row["owner_or_caller"].replace("calculate_functions", "wrong_owner")
         expect_fail(f"bad AI caller {va:#x}", lambda: verify_rows(bad, elf, mac_syms))
+
+    for va in RNG_BINDINGS:
+        for field, old, new in (
+            ("owner_or_caller", "mutate_fine_tune", "create_random_function"),
+            ("concrete_symbol", "rand::random::<usize>" if va == 0x502B20 else "rand_core::os::OsRng",
+             "ThreadRng::next_u64" if va == 0x502B20 else "ThreadRngReseeder"),
+            ("evidence_detail", "macOS", "unverified"),
+        ):
+            bad = [dict(r) for r in rows]
+            row = bad[ASSIGNED_ADDRS.index(va)]
+            row[field] = row[field].replace(old, new)
+            expect_fail(f"bad RNG {field} {va:#x}", lambda: verify_rows(bad, elf, mac_syms))
 
     for field, value in (("inner_certainty", UQ),
                          *(("concrete_symbol", grid_sites.grow(t)) for t in grid_sites.GROW_TYPES)):

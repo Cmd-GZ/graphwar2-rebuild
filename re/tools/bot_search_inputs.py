@@ -16,6 +16,7 @@ from pathlib import Path
 import struct
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+from capstone.x86 import X86_OP_MEM, X86_OP_REG, X86_REG_RDI
 from unicorn import UC_HOOK_MEM_WRITE
 
 from bot_worker_entropy import Case, FOLD, LIMIT, Original, Player, Symbols, X, check
@@ -74,6 +75,46 @@ class AtSend(Exception):
     pass
 
 
+def indirect_clock(raw, pc):
+    """Follow the argument to start.nanos and to the worker lock."""
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    depth = {X86_REG_RDI: 0}
+    receiver = None
+    for ins in cs.disasm(raw, pc):
+        if ins.mnemonic == "lock cmpxchg":
+            lock = ins.operands[0]
+            check(
+                receiver in (0, 1) and lock.type == X86_OP_MEM and lock.size == 4
+                and not lock.mem.index and not lock.mem.disp
+                and depth.get(lock.mem.base) == receiver + 1,
+                ("clock lock", hex(ins.address), receiver),
+            )
+            return bool(receiver)
+        check(ins.mnemonic in ("push", "sub", "mov", "cmp", "je", "xor"),
+              ("clock prefix", hex(ins.address), ins.mnemonic))
+        copied = None
+        for op in ins.operands:
+            if op.type != X86_OP_MEM or op.mem.base not in depth:
+                continue
+            if op.size == 4 and op.mem.disp == 16:
+                check(receiver is None and not op.mem.index, "clock start field")
+                receiver = depth[op.mem.base]
+        if ins.mnemonic == "mov":
+            dst, src = ins.operands
+            if dst.type == X86_OP_REG and dst.size == 8:
+                if src.type == X86_OP_REG:
+                    copied = depth.get(src.reg)
+                elif src.type == X86_OP_MEM and src.mem.base in depth:
+                    check(not src.mem.index and not src.mem.disp, "clock pointer")
+                    copied = depth[src.mem.base] + 1
+        for reg in ins.regs_access()[1]:
+            depth.pop(reg, None)
+        if copied is not None:
+            depth[dst.reg] = copied
+    raise AssertionError("missing clock lock")
+
+
 class Observe:
     def observe(self):
         super().observe()
@@ -87,10 +128,7 @@ class Observe:
             pc = self.sym.one(REF_CLOCK)
             # The borrowed clock shim can forward its receiver directly
             # or dereference it first. Determine the shape before execution.
-            code = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(self.rd(pc, 64), pc)
-            args = [dst for _, _, op, dst in code if op == "mov" and dst.startswith("r14, ")]
-            check(args in (["r14, rdi"], ["r14, qword ptr [rdi]"]), ("clock ABI", args))
-            self.indirect = args[0].endswith("[rdi]")
+            self.indirect = indirect_clock(self.rd(pc, 64), pc)
             self.trace(pc, self.timer)
 
     def search(self, uc, pc):

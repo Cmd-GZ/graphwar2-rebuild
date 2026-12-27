@@ -100,13 +100,42 @@ def player_sites(vm, path=None):
         [site] = [i for i in body(pc) if i.mnemonic == "call" and target(i) == callee]
         return site.address
 
+    def encoder_init(encoder, invoke, finish, *, legacy=False):
+        ctor = "flate2::gz::write::gz_encoder"
+        if not legacy:
+            ctor += "::<alloc::vec::Vec<u8>>"
+        if any(p in targets(encoder) and n == ctor for p, n in vm.symbols):
+            create = called(encoder, ctor)
+            [created] = [i.address + i.size for i in body(encoder) if target(i) == create]
+        else:
+            # Inlined gz_encoder has no sret argument. The first branch after
+            # CRC initialization skips the write loop for an empty String.
+            create = None
+
+            def method(owner, name):
+                return call_site(encoder, (owner if legacy else f"<{owner}>") + "::" + name)
+
+            header = method("flate2::gz::GzBuilder", "into_header")
+            compressor = method("flate2::mem::Compress", "new")
+            crc = method("flate2::crc::Crc", "new")
+            check(header < compressor < crc)
+            gate = next(
+                i for i in body(encoder)
+                if i.address > crc and i.mnemonic.startswith(("j", "call", "ret"))
+            )
+            check(gate.mnemonic == "je" and gate.operands[0].type == X86_OP_IMM)
+            check(invoke < gate.operands[0].imm < call_site(encoder, finish))
+            created = gate.address
+        check(created < invoke)
+        return create, created
+
     owner = "<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>::"
     if any(name == "gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder::new"
            for _, name in vm.symbols):
         check(path is not None, "require a player path for legacy compiler verification")
         from replay_legacy_sites import legacy_196_sites
 
-        return legacy_196_sites(vm, path, body, target, targets, called)
+        return legacy_196_sites(vm, path, body, target, targets, called, encoder_init)
     backends = (
         "::<gw2_rebuild::graphwar_game_recorder::GameFiles>",
         "::<gw2_rebuild::_scaffold::replay_store::GameFiles>",
@@ -239,26 +268,7 @@ def player_sites(vm, path=None):
         call, cmp_ = code[indices[0] : indices[0] + 2]
         write = call.address
         invoke = call_site(encoder, status) if writer != encoder else write
-        ctor = "flate2::gz::write::gz_encoder::<alloc::vec::Vec<u8>>"
-        if any(p in targets(encoder) and n == ctor for p, n in vm.symbols):
-            create = called(encoder, ctor)
-            [created] = [i.address + i.size for i in body(encoder) if target(i) == create]
-        else:
-            # Inlined gz_encoder has no sret argument. The first branch after
-            # CRC initialization skips the write loop for an empty String.
-            create = None
-            header = call_site(encoder, "<flate2::gz::GzBuilder>::into_header")
-            compressor = call_site(encoder, "<flate2::mem::Compress>::new")
-            crc = call_site(encoder, "<flate2::crc::Crc>::new")
-            check(header < compressor < crc)
-            gate = next(
-                i for i in body(encoder)
-                if i.address > crc and i.mnemonic.startswith(("j", "call", "ret"))
-            )
-            check(gate.mnemonic == "je" and gate.operands[0].type == X86_OP_IMM)
-            check(invoke < gate.operands[0].imm < call_site(encoder, finish))
-            created = gate.address
-        check(created < invoke)
+        create, created = encoder_init(encoder, invoke, finish)
         inline = (text, create, created, cmp_.address)
     return SimpleNamespace(
         rustc_196=old,

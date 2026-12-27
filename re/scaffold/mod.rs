@@ -34,6 +34,8 @@ pub(crate) mod live_client_diagnostics;
 #[cfg(not(feature = "player-build"))]
 pub mod offline_evolution;
 #[cfg(not(feature = "player-build"))]
+pub mod evolution_trials;
+#[cfg(not(feature = "player-build"))]
 pub mod offline_game_rules;
 #[cfg(not(feature = "player-build"))]
 pub mod offline_match;

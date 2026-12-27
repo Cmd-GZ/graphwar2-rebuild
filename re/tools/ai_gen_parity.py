@@ -6,7 +6,7 @@
 * 真二进制的 RNG 状态 `+0x120` 是 ChaCha 的 key，写进去就能把随机流**钉死**；
 * 注入后二进制生成的输出块与我方 `ChaCha12`（`rand_chacha` 布局、12 轮）**逐位相同**；
 * 二进制**按 u32 字**取数（`mov 0x10(%r13,%rcx,4),%r12d`，游标 +1），
-  而 `next_u64`（`0x502b20`）一次吃 **2 个字**。
+  而下标抽取 `rand::random::<usize>`（Linux `0x502b20`，对应的 Mac 实例具名）一次吃 **2 个字**。
 
 T23 卡在 C3：我方抽样接口只有 `FnMut() -> u64`（2 字/次）⇒ 同 key 下从第 2 个 token 起分叉。
 T28 把内部改成“字流”（1 字/次）后，这条就能闭合了。本脚本产出**真值夹具**
@@ -45,8 +45,6 @@ sys.path.insert(0, HERE)
 
 from ai_rng_inject import (  # noqa: E402  复用 T23 的注入链
     GOT_RNG_STATE,
-    STATE_BLOCK,
-    STATE_KEY,
     chacha12_words,
     load_emu,
     make_state,
@@ -122,7 +120,6 @@ def run_binary(Gw, which, key, mode, tokens=()):
     else:
         raise SystemExit("unknown case %r" % which)
     toks, cap, ln = _read_vec(em, out)
-    idx = em.rq(em.rq(GOT_RNG_STATE)) if False else None  # 游标在 state 里，见下
     return toks, cap, ln
 
 
@@ -155,7 +152,7 @@ def main(argv=None):
 
     # 夹具用的输入 token 串（tag 编号 = `src/lib.rs` 的 `Function` 判别值）
     X = 0
-    ADD, SUB, MUL, DIV = 3, 4, 6, 7
+    ADD, MUL = 3, 6
     CONST = 17
 
     keys = {}

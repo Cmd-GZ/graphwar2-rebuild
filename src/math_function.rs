@@ -7,6 +7,12 @@ use crate::polish_notation_converter::PolishNotationConverter;
 #[cfg(all(test, not(feature = "player-build")))]
 use crate::Function::{self, *};
 use crate::Token;
+#[cfg(feature = "player-build")]
+use rand::random;
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::evolution_trials::{normal, random};
+#[cfg(not(feature = "player-build"))]
+pub use crate::_scaffold::evolution_trials::FunctionRng;
 use regex::Regex;
 
 #[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
@@ -84,11 +90,12 @@ pub const TOKEN_ARITY: [i32; 20] =
 /// Standard deviation used when drawing random constant tokens.
 pub const ADJUST_CONST_RANGE: f64 = 10.2;
 
-/// Random draw interface used by [`FunctionRandomizer`].
-pub trait FunctionRng {
-    fn word(&mut self) -> u32;
-    fn index(&mut self) -> usize;
-    fn normal(&mut self, mean: f64, sigma: f64) -> f64;
+#[cfg(feature = "player-build")]
+fn normal(mean: f64, sigma: f64) -> f64 {
+    use rand::distributions::Distribution;
+    let sample: f64 = rand_distr::StandardNormal.sample(&mut rand::thread_rng());
+    let scaled = sample * sigma;
+    if mean == 0.0 { scaled } else { scaled + mean }
 }
 
 /// Random expression generator and mutator used by the AI function evolutionator.
@@ -307,7 +314,11 @@ impl MathFunction {
 impl FunctionRandomizer {
     /// Repair a token sequence into a single complete prefix tree by truncating trailing tokens
     /// or appending random leaf operands.
-    pub fn adjust_tokens(self, mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
+    pub fn adjust_tokens(
+        self,
+        mut tokens: Vec<Token>,
+        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
+    ) -> Vec<Token> {
         let mut missing = 1i32;
         for (i, t) in tokens.iter().enumerate() {
             missing += TOKEN_ARITY[t.index()];
@@ -317,8 +328,8 @@ impl FunctionRandomizer {
             }
         }
         for _ in 0..missing {
-            tokens.push(match rng.word() % 50 {
-                0..=24 => CONST(rng.normal(0.0, ADJUST_CONST_RANGE)),
+            tokens.push(match random::<u32>(#[cfg(not(feature = "player-build"))] rng) % 50 {
+                0..=24 => CONST(normal(0.0, ADJUST_CONST_RANGE, #[cfg(not(feature = "player-build"))] rng)),
                 42..=49 if self.diff_eq => VAR_Y,
                 _ => VAR_X,
             });
@@ -327,25 +338,36 @@ impl FunctionRandomizer {
     }
 
     /// Generate a raw unadjusted slice of random tokens with length drawn from `Normal(10.0, 5.0)`.
-    pub fn create_random_region(self, rng: &mut impl FunctionRng) -> Vec<Token> {
-        let len = rng.normal(10.0, 5.0) as i32;
+    pub fn create_random_region(
+        self,
+        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
+    ) -> Vec<Token> {
+        let len = normal(10.0, 5.0, #[cfg(not(feature = "player-build"))] rng) as i32;
         let mut tokens = Vec::new();
         for _ in 0..len {
-            tokens.push(self.draw_token(rng));
+            tokens.push(self.draw_token(#[cfg(not(feature = "player-build"))] rng));
         }
         tokens
     }
 
     /// Generate a complete random [`MathFunction`] by creating a random region, repairing arity,
     /// and applying one fine-tune mutation pass.
-    pub fn create_random_function(&self, rng: &mut impl FunctionRng) -> MathFunction {
-        let region = self.create_random_region(rng);
-        let tokens = self.adjust_tokens(region, rng);
-        MathFunction { tokens: Self::mutate_fine_tune(tokens, rng) }
+    pub fn create_random_function(
+        &self,
+        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
+    ) -> MathFunction {
+        let region = self.create_random_region(#[cfg(not(feature = "player-build"))] rng);
+        let tokens = self.adjust_tokens(region, #[cfg(not(feature = "player-build"))] rng);
+        let tokens = Self::mutate_fine_tune(tokens, #[cfg(not(feature = "player-build"))] rng);
+        MathFunction { tokens }
     }
 
-    pub(crate) fn draw_token(self, rng: &mut impl FunctionRng) -> Token {
-        self.token_for_word(rng.word(), || rng.normal(0.0, ADJUST_CONST_RANGE))
+    pub(crate) fn draw_token(
+        self,
+        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
+    ) -> Token {
+        let word = random::<u32>(#[cfg(not(feature = "player-build"))] rng);
+        self.token_for_word(word, || normal(0.0, ADJUST_CONST_RANGE, #[cfg(not(feature = "player-build"))] rng))
     }
 
     pub(crate) fn token_for_word(self, word: u32, constant: impl FnOnce() -> f64) -> Token {
@@ -371,25 +393,29 @@ impl FunctionRandomizer {
     }
 
     /// Perturb one randomly chosen leaf (`CONST`, `VAR_X`, or `VAR_Y`) in `tokens`.
-    pub fn mutate_fine_tune(mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
-        let leaves = tokens.iter().enumerate()
+    pub fn mutate_fine_tune(
+        mut tokens: Vec<Token>,
+        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
+    ) -> Vec<Token> {
+        let mut leaves = tokens.iter().enumerate()
             .filter(|(_, t)| matches!(t, VAR_X | VAR_Y | CONST(_)));
         let count = leaves.clone().count();
         if count == 0 {
             return tokens;
         }
-        let (i, leaf) = leaves.into_iter().nth(rng.index() % count).unwrap();
+        let index = random::<usize>(#[cfg(not(feature = "player-build"))] rng) % count;
+        let (i, leaf) = leaves.nth(index).unwrap();
         if let CONST(value) = *leaf {
-            tokens[i] = CONST(if (rng.word() as i32) < 0 {
-                rng.normal(0.0, ADJUST_CONST_RANGE)
+            tokens[i] = CONST(if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+                normal(0.0, ADJUST_CONST_RANGE, #[cfg(not(feature = "player-build"))] rng)
             } else {
-                value * (1.0 + rng.normal(0.0, 1.0))
+                value * (1.0 + normal(0.0, 1.0, #[cfg(not(feature = "player-build"))] rng))
             });
         } else {
-            tokens.insert(i, CONST(rng.normal(0.0, ADJUST_CONST_RANGE)));
-            let op = if (rng.word() as i32) >= 0 {
+            tokens.insert(i, CONST(normal(0.0, ADJUST_CONST_RANGE, #[cfg(not(feature = "player-build"))] rng)));
+            let op = if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) >= 0 {
                 ADD
-            } else if (rng.word() as i32) >= 0 {
+            } else if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) >= 0 {
                 DIVIDE
             } else {
                 MULTIPLY
@@ -400,30 +426,38 @@ impl FunctionRandomizer {
     }
 
     /// Mutate `tokens` either by fine-tuning a leaf or by replacing a random token subrange.
-    pub fn mutate_function(&self, tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
-        if (rng.word() as i32) < 0 {
-            Self::mutate_fine_tune(tokens, rng)
+    pub fn mutate_function(
+        &self,
+        tokens: Vec<Token>,
+        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
+    ) -> Vec<Token> {
+        if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+            Self::mutate_fine_tune(tokens, #[cfg(not(feature = "player-build"))] rng)
         } else {
-            self.replace_region(tokens, rng)
+            self.replace_region(tokens, #[cfg(not(feature = "player-build"))] rng)
         }
     }
 
     /// Splice a random token region (or an empty slice when `tokens.len() >= 20`) into `tokens`
     /// and repair prefix arity.
-    pub(crate) fn replace_region(self, mut tokens: Vec<Token>, rng: &mut impl FunctionRng) -> Vec<Token> {
+    pub(crate) fn replace_region(
+        self,
+        mut tokens: Vec<Token>,
+        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
+    ) -> Vec<Token> {
         let replacement = if tokens.len() < 20 {
-            self.create_random_region(rng)
+            self.create_random_region(#[cfg(not(feature = "player-build"))] rng)
         } else {
             Vec::new()
         };
         if tokens.is_empty() {
             tokens = replacement;
         } else {
-            let first = rng.index() % tokens.len();
-            let end = first + rng.index() % (tokens.len() - first);
+            let first = random::<usize>(#[cfg(not(feature = "player-build"))] rng) % tokens.len();
+            let end = first + random::<usize>(#[cfg(not(feature = "player-build"))] rng) % (tokens.len() - first);
             drop(tokens.splice(first..end, replacement).collect::<Vec<_>>());
         }
-        self.adjust_tokens(tokens, rng)
+        self.adjust_tokens(tokens, #[cfg(not(feature = "player-build"))] rng)
     }
 }
 
@@ -431,36 +465,8 @@ impl FunctionRandomizer {
 #[path = "../re/scaffold/unit_tests/math_function__parser_tests.rs"]
 mod parser_tests;
 
-#[cfg(test)]
-#[derive(Default)]
-struct Draws {
-    words: std::vec::IntoIter<u32>,
-    indices: std::vec::IntoIter<usize>,
-    samples: std::vec::IntoIter<f64>,
-    requested: Vec<(f64, f64)>,
-}
-
-#[cfg(test)]
-impl Draws {
-    fn new(words: &[u32], indices: &[usize], samples: &[f64]) -> Self {
-        Self {
-            words: words.to_vec().into_iter(),
-            indices: indices.to_vec().into_iter(),
-            samples: samples.to_vec().into_iter(),
-            requested: Vec::new(),
-        }
-    }
-}
-
-#[cfg(test)]
-impl FunctionRng for Draws {
-    fn word(&mut self) -> u32 { self.words.next().expect("unexpected u32") }
-    fn index(&mut self) -> usize { self.indices.next().expect("unexpected index") }
-    fn normal(&mut self, mean: f64, sigma: f64) -> f64 {
-        self.requested.push((mean, sigma));
-        self.samples.next().expect("unexpected normal draw")
-    }
-}
+#[cfg(all(test, not(feature = "player-build")))]
+use crate::_scaffold::evolution_trials::Draws;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/math_function__denom_randomizer_tests.rs"]
