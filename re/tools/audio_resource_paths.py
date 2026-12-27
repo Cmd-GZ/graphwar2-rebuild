@@ -20,7 +20,7 @@ from unicorn import UC_HOOK_CODE, arm64_const as a
 from client_assets import verified_pack
 from linux_oracle import REF_DIR, ROOT
 from pck_extract import read_entry
-from player_machine import Machine, DI, SI, DX, SP, IP
+from player_machine import Machine, AX, CX, DI, SI, DX, SP, IP, R8, R9
 
 
 def trace(label, vm, ctor, mp3, wav, paths, stack, *, arm=False, args=(DI, SI, DX)):
@@ -30,14 +30,22 @@ def trace(label, vm, ctor, mp3, wav, paths, stack, *, arm=False, args=(DI, SI, D
     decoder = Cs(CS_ARCH_ARM64, CS_MODE_ARM) if arm else Cs(CS_ARCH_X86, CS_MODE_64)
     inline = wav if isinstance(wav, InlineBytes) else None
     if inline:
-        assert arm
+        assert inline.arm == arm
         wav = inline.dispatch
     sites = []
     for loc, size, op, operand in decoder.disasm_lite(vm.rd(ctor, 512), ctor):
         if op not in ("call", "bl", "blr"):
             continue
-        assert operand.lstrip("#").startswith("0x"), (label, hex(loc), operand)
-        sites.append((loc + size, int(operand.lstrip("#"), 16)))
+        if not arm and inline and size == 6 and len(sites) in (5, 6):
+            # The inlined constructor calls into_arg and ensure_main_thread via GOT.
+            assert vm.rd(loc, 2) == b"\xff\x15"
+            slot = loc + size + struct.unpack("<i", vm.rd(loc + 2, 4))[0]
+            dest = vm.rq(slot)
+            assert vm.relative_slots.get(slot) == dest, ("wrong GOT target", hex(slot))
+        else:
+            assert operand.lstrip("#").startswith("0x"), (label, hex(loc), operand)
+            dest = int(operand.lstrip("#"), 16)
+        sites.append((loc + size, dest))
         if len(sites) == (8 if inline else 6):
             break
     if inline:
@@ -110,7 +118,7 @@ def linux(paths, player=None):
         mp3 = vm.pick(
             "save_load::load::<godot_core::gen::classes::audio_stream_mp3::re_export::AudioStreamMp3, &str>"
         )
-        wav = vm.pick("::FileAccess>::get_file_as_bytes::<&str>")
+        wav = linux_bytes(vm, player)
     trace(
         "Linux player" if player else "Linux original",
         vm,
@@ -165,7 +173,8 @@ class InlineBytes:
 
     INDEX = 11077
 
-    def __init__(self, vm, one):
+    def __init__(self, vm, one, *, linux_path=None):
+        self.arm = linux_path is None
         self.vm = vm
         self.path = None
         self.guard_ok = False
@@ -181,33 +190,49 @@ class InlineBytes:
         )
         from gdext_layout import player_layout
 
-        layout = player_layout(vm.data, arch="aarch64", mode="eager")
+        if self.arm:
+            layout = player_layout(vm.data, arch="aarch64", mode="eager")
+        else:
+            layout = player_layout(linux_path, arch="x86_64", mode="eager")
+            assert vm.rq(layout.got) == layout.binding
+            assert vm.pick("::BindingStorage>::storage::BINDING") == layout.binding
         self.table = vm.alloc(8 * (self.INDEX + 1))
         self.method = vm.alloc(8)
-        vm.wq(self.table + 8 * self.INDEX, self.method)
-        vm.wq(layout.table("scene"), self.INDEX + 1)
-        vm.wq(layout.eager_ptr_slot("scene"), self.table)
+        self.slot = self.table + 8 * self.INDEX
+        self.wq(self.slot, self.method)
+        self.wq(layout.table("scene"), self.INDEX + 1)
+        self.wq(layout.eager_ptr_slot("scene"), self.table)
         vm.wr(layout.binding + layout.live, b"\x01")
         for site in self.convert, self.guard:
             vm.uc.hook_add(UC_HOOK_CODE, self.enter, begin=site, end=site)
 
-    def x(self, n):
-        return self.vm.uc.reg_read(a.UC_ARM64_REG_X0 + n)
+    def wq(self, address, value):
+        self.vm.wr(address, struct.pack("<Q", value))
 
     def enter(self, uc, pc, *_):
+        get = uc.reg_read
         if pc == self.convert:
-            assert self.path is None and not self.guard_ok and 0 < self.x(1) <= 64
-            self.path = (self.x(0), self.x(1))
-            self.vm.wr(self.x(8), struct.pack("<QQ", *self.path))
+            if self.arm:
+                dest, ptr, n = get(a.UC_ARM64_REG_X8), get(a.UC_ARM64_REG_X0), get(a.UC_ARM64_REG_X1)
+            else:
+                dest, ptr, n = get(DI), get(SI), get(DX)
+                uc.reg_write(AX, dest)
+            assert self.path is None and not self.guard_ok and 0 < n <= 64
+            self.path = (ptr, n)
+            self.vm.wr(dest, struct.pack("<QQ", *self.path))
         else:
             assert pc == self.guard and self.path and not self.guard_ok
             self.guard_ok = True
-        uc.reg_write(a.UC_ARM64_REG_PC, uc.reg_read(a.UC_ARM64_REG_LR))
+        if self.arm:
+            uc.reg_write(a.UC_ARM64_REG_PC, get(a.UC_ARM64_REG_LR))
+        else:
+            sp = get(SP)
+            uc.reg_write(SP, sp + 8)
+            uc.reg_write(IP, self.vm.rq(sp))
 
     def check_slot(self, run):
         """Invalidate this one class method in the guest and require a rejection."""
-        slot = self.table + 8 * self.INDEX
-        self.vm.wq(slot, 0)
+        self.wq(self.slot, 0)
         try:
             run()
         except AssertionError as exc:
@@ -216,24 +241,40 @@ class InlineBytes:
         else:
             raise AssertionError("accepted the wrong FileAccess slot")
         finally:
-            self.vm.wq(slot, self.method)
+            self.wq(self.slot, self.method)
             self.path = None
             self.guard_ok = False
 
     def arguments(self):
         assert self.path and self.guard_ok
-        assert self.x(0) == self.method and self.x(5) == 0, "wrong static method slot"
-        for reg, word in [(1, b"FileAccess"), (3, b"get_file_as_bytes")]:
-            assert (
-                self.x(reg + 1) == len(word)
-                and self.vm.rd(self.x(reg), len(word)) == word
-            ), word
-        assert self.vm.rd(self.x(7), 16) == struct.pack("<QQ", *self.path), (
+        get = self.vm.uc.reg_read
+        if self.arm:
+            method, cls, nc, fn, nf, instance, _, arg = (
+                get(a.UC_ARM64_REG_X0 + n) for n in range(8)
+            )
+        else:
+            # SysV: RDI returns the array indirectly. Option<instance> and
+            # the converted path follow the return address on the stack.
+            method, cls, nc, fn, nf = map(get, (SI, DX, CX, R8, R9))
+            sp = get(SP)
+            instance, arg = self.vm.rq(sp + 8), self.vm.rq(sp + 24)
+        assert method == self.method and instance == 0, "wrong static method slot"
+        for ptr, n, word in [(cls, nc, b"FileAccess"), (fn, nf, b"get_file_as_bytes")]:
+            assert n == len(word) and self.vm.rd(ptr, n) == word, word
+        assert self.vm.rd(arg, 16) == struct.pack("<QQ", *self.path), (
             "path argument changed"
         )
         path, self.path = self.path, None
         self.guard_ok = False
         return path
+
+
+def linux_bytes(vm, path):
+    """Resolve the standalone wrapper or trace the eager call through its ptrcall."""
+    name = "::FileAccess>::get_file_as_bytes::<&str>"
+    if any(symbol.endswith(name) for _, symbol in vm.symbols):
+        return vm.pick(name)
+    return InlineBytes(vm, vm.one, linux_path=path)
 
 
 def android_player_sites(vm):

@@ -423,18 +423,24 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔逐位〕`0x4d8485`、`0x4d84ed` 经 `0x9bc020 → 0x8abca0` 调用 `draw_arc`。黑白两弧均用 30 个点、关闭抗锯齿。白弧宽度为 `h/3`，半径为 `h/2 - (h/3)/2`，黑弧角度两端各加宽 `(0.2 × 白弧宽度) / 半径`。保留运算顺序和单精度舍入。角度由经过秒数乘 `4π` 得出，用双精度与 `2π` 比较。恰好 500 ms 仍绘制，严格超过时先画后停。`re/tools/long_press_oracle.py` 捕获每个实参，零高度的 NaN 仅比较类别。引擎光栅化结果不在此对拍范围。另以[同一引擎捕获实参](06-verification.md#1972-按压与动画各有时钟)核对两个方向、500 ms 及其前后 1 ns。
 
-## 20. `graphwar_ad_switch.rs` 规格（2 个 getter / 1 个字段 / 6 个函数）
+## 20. `graphwar_ad_switch.rs` 的方法、字段与注册
 
-- **结论**：`GraphwarAdSwitch` **不是联机层**，是广告开关门面：两个导出方法 `are_ads_enabled() -> bool`（名长 15，`0x1c4425`）/ `get_ad_unit_id() -> GString`（名长 14，`0x1c4434`），实例 `0x4f02b0`/`0x4f0520`、ptrcall `0x422ab0`/`0x42b7e0`（arm64 `0x377cf4` 等）。
-- **结论**：唯一字段 `owned` 偏移 **`+0x18`**，初值 `true`；AdMob 单元 id 字面量 `.rodata 0x1c43ff` 长 **38**，全 `.text` 只有 `0x42e500`/`0x42e920` 引用它。
+〔观测〕[Linux 类表](../fixtures/classdb_bindings.tsv)记录两种调用方式。每格按包装入口 → 类型派发体列出，地址属于 Linux 2.0.60。两行分别返回 `bool` 和 `GString`。
+
+| 方法 | ptrcall | varcall |
+| --- | --- | --- |
+| `are_ads_enabled` | `0x4f02b0 → 0x422ab0` | `0x4f0520 → 0x42b7e0` |
+| `get_ad_unit_id` | `0x4f0370 → 0x42e920` | `0x4f0430 → 0x42e500` |
+
+- 〔观测〕基类之后有一个初值为 1 的字节，64 位发行库内偏移 `+0x18`。复原端称其为 `owned`。字符串派发体引用 `0x1c43ff` 的 38 字节常量。
 - 〔观测〕`GraphwarRootNode::purchase_confirmed` 和 `purchase_denied` 写入开关字段。Android 分别在 `0x3a658c` 写 1、`0x3a61b0` 写 0，Linux 在 `0x3aff26`、`0x3afb8e`。原版 Linux 类表没有 `owned` 或 `ads_slot` 属性。
-- **证据**：6 个函数全是 gdext 惰性注册驱动（once 锁 `lock cmpxchg` + 遍历静态函数指针表），四个闭包都引用类名字面量 `0x19e6a0`（len `0x10`=`"GraphwarAdSwitch"`）；`0x9ba978` 的语义已结案为 `CanvasItem::set_visible`（§86）。
-- **档位**：观测。
 - 〔逐位〕Android 从字段取反。Linux、Windows、Mac 双架构的成功返回值均为 false。五份原版指令执行见[§96](06-verification.md#96-公开方法与平台回调)。〔未知〕iOS 取值。
 
-### 20.5 六个函数（全部是 gdext 惰性注册驱动）
+### 20.5 六个有源码行号的注册入口
 
-- `0x4e5100` / `0x4e5280` / `0x4e9730` / `0x4e98e0` / `0x4e9af0` / `0x4e9c90`（各 `0x180`–`0x250`，形状：once 锁 + 函数指针表遍历）；它们**不是业务函数**，是注册/惰性初始化胶水。
+〔观测〕[注册表](../fixtures/gdext_registration.tsv)将 `0x4e98e0`、`0x4e9af0`、`0x4e9c90`、`0x4e9730` 分别指认为类、固有实现、接口实现和写入器的初始化入口。另两条 `0x4e5100`、`0x4e5280` 是 `__register_methods` 和 `__register_constants`，方法与常量回调分别落在 `0x500b60` 和 `0x500570`。六条的计数只适用于[有行号起点](../fixtures/function_coverage.tsv)。§35.4 另列 Android 符号，其中包括两个数据符号。
+
+〔观测〕Linux 和 Android 上的两种调用都独占借用，详见[开关调用对照](06-verification.md#386-广告开关的两种方法调用与可变借用)。复原端的挂树类保留 `Base<Control>` 和这一个字节。64 位 release 的实例为 32 字节。调试构建按实际基类大小检查字段偏移。[纯状态模型](../scaffold/graphwar_ad_switch_model.rs)只在研究构建提供。[无头检查](../../client/tools/base_classes_check.gd)在默认状态和拒绝回调后分别比较两个 getter 的返回值。该比较只作回归保护。
 
 ## 21. `entity_drawer.rs` 全量规格（10 个函数；士兵到底在哪画）
 

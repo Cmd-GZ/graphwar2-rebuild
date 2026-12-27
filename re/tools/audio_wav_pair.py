@@ -14,6 +14,7 @@ from pathlib import Path
 import struct
 
 from unicorn import UC_HOOK_CODE
+from audio_resource_paths import InlineBytes, linux_bytes
 from audio_start_oracle import Startup, rows, OUT
 from player_machine import Machine, DI, SI, DX, CX, R8
 
@@ -85,7 +86,9 @@ class Player(Machine):
             ),
             self.mp3,
         )
-        self.bind(self.pick("::FileAccess>::get_file_as_bytes::<&str>"), self.wav)
+        reader = linux_bytes(self, path)
+        self.inline = reader if isinstance(reader, InlineBytes) else None
+        self.bind(self.inline.dispatch if self.inline else reader, self.wav)
         element = "<u8 as godot_core::builtin::collections::packed_array_element::PackedElement>::"
         self.bind(self.one(element + "op_is_empty"), lambda _: int(not self.data))
         self.bind(self.one(element + "ffi_index_const"), self.base_ptr)
@@ -129,6 +132,11 @@ class Player(Machine):
         return 101
 
     def wav(self, u):
+        if self.inline:
+            ptr, length = self.inline.arguments()
+        else:
+            ptr, length = u.reg_read(SI), u.reg_read(DX)
+        assert length == len(b"res://sounds/humm.wav") and self.rd(ptr, length) == b"res://sounds/humm.wav"
         self.events.append("wav")
         self.packed = u.reg_read(DI)
         self.wr(self.packed, bytes(16))

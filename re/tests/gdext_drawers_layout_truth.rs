@@ -35,12 +35,11 @@ use std::mem::{offset_of, size_of};
 fn non_gdext_drawer_core_and_data_layouts() {
     use gw2_rebuild::axis_drawer::AxisMode;
     use gw2_rebuild::effect_drawer::{EffectData, EffectParticle};
-    use gw2_rebuild::graphwar_ad_switch::{AdSwitch, DEFAULT_OWNED, OWNED_FIELD_OFFSET};
+    use gw2_rebuild::graphwar_ad_switch::{DEFAULT_OWNED, OWNED_FIELD_OFFSET};
     use gw2_rebuild::graphwar_plane::FULL_CANVAS_RECT;
     use gw2_rebuild::obstacle_drawer::ObstacleUpdateData;
 
     assert_eq!(size_of::<AxisMode>(), 1);
-    assert_eq!(size_of::<AdSwitch>(), 1);
     assert!(DEFAULT_OWNED);
     assert_eq!(OWNED_FIELD_OFFSET, 0x18);
     assert_eq!(size_of::<ObstacleUpdateData>(), 16);
@@ -79,6 +78,8 @@ fn non_gdext_drawer_core_and_data_layouts() {
     #[cfg(not(feature = "player-build"))]
     {
         use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
+        use gw2_rebuild::graphwar_ad_switch::AdSwitch;
+        assert_eq!(size_of::<AdSwitch>(), 1);
         assert_eq!(size_of::<EffectRuntime>(), 64);
         assert_eq!(
             [

@@ -1,0 +1,490 @@
+#!/usr/bin/env python3
+"""Run independent fragments of Android GraphwarRootNode::ready.
+
+Only the successful field stores and handoffs are connected within a fragment.
+Godot RTTI/binding endpoints, allocations and the audio constructor are synthetic.
+Use unstripped ARM64 ELFs. No device, network or project data files are used.
+"""
+
+import argparse
+from hashlib import sha256
+from pathlib import Path
+import re
+import struct
+
+from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, arm64_const as arm
+
+from android_grid import REF, ROOT, ORIGINAL, eq, pack, symbols
+from crossarch_emu import A64, STACK, STACK_SZ, elf_dynsyms
+
+
+CASTS = [0x39A924, 0x39ABC8, 0x39AF0C, 0x39B038, 0x39B5B4, 0x39B624, 0x39B694, 0x39BA30]
+PREVIOUS = "caa44560a5d22f9829196edf9d96804dced982bfd16a0584058452b4972efa2f"
+SP = STACK + STACK_SZ - 0x1000
+NODE = (0x1234, 0x5678)
+INPUT = (0x1111, 0x2222, 0x3333)
+
+
+def reg(n):
+    return arm.UC_ARM64_REG_X0 + n
+
+
+class Image(A64):
+    def __init__(self, path=None, previous=False):
+        super().__init__(path or REF)
+        self.original = path is None
+        self.previous = previous
+        self.digest = sha256(self.data).hexdigest()
+        if self.original or previous:
+            eq(self.digest, ORIGINAL if self.original else PREVIOUS)
+        if path:
+            eq(struct.unpack_from("<HH", self.data, 16), (3, 183))
+            eq(".note.android.ident" in self.secmap, True)
+            exports = [s for s, _, sh, _, _ in elf_dynsyms(self.data, self.secmap) if sh]
+            eq("gdext_rust_init" in exports, True)
+        text = symbols(self)
+        self.names = {p: name for p, _, name in text}
+        ((self.ready, size),) = [
+            (pc, n)
+            for pc, n, name in text
+            if "::GraphwarRootNode as " in name and name.endswith("::INode>::ready")
+        ]
+        ops = Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(self.rd(self.ready, size), self.ready)
+        self.code = {pc: (op, arg) for pc, _, op, arg in ops}
+        eq(len(self.code) * 4, size)
+        self.bl = {pc: int(arg[1:], 16) for pc, (op, arg) in self.code.items() if op == "bl"}
+        self.uc.hook_add(UC_HOOK_CODE, self.step)
+        self.root, self.backend, self.loader = self.alloc(0x1800), self.alloc(96), self.alloc(32)
+        self.handlers = {}
+        self.source = ROOT / "src/graphwar_root_node.rs"
+        print(self.digest, f"ready={self.ready:#x}")
+
+    def calls(self, suffix):
+        return [pc for pc, dst in self.bl.items() if self.names.get(dst, "").endswith(suffix)]
+
+    def reset(self):
+        self.wr(SP, bytes(0x1000))
+        self.wr(self.root, bytes(0x1800))
+        self.uc.reg_write(arm.UC_ARM64_REG_SP, SP)
+        for n in range(29):
+            self.put(n, 0)
+        self.handlers.clear()
+        self.log = []
+
+    def get(self, n):
+        return self.uc.reg_read(reg(n))
+
+    def put(self, n, value):
+        self.uc.reg_write(reg(n), value)
+
+    def arg(self):
+        n = self.get(2)
+        eq(n in (4, 5), True)
+        return self.rd(self.get(1), n)
+
+    def step(self, uc, pc, *_):
+        if pc in self.handlers:
+            self.handlers[pc]()
+            uc.reg_write(arm.UC_ARM64_REG_PC, uc.reg_read(arm.UC_ARM64_REG_X30))
+
+    def execute(self, begin, end):
+        self.uc.emu_start(begin, end, count=400)
+        eq(self.uc.reg_read(arm.UC_ARM64_REG_PC), end)
+        eq(self.uc.reg_read(arm.UC_ARM64_REG_SP), SP)
+
+    def location(self, p):
+        n = self.rq(p + 8)
+        eq(0 < n < 512, True)
+        return self.rd(self.rq(p), n).decode(), *struct.unpack("<II", self.rd(p + 16, 8))
+
+    def handles(self, begin, end, clone=True):
+        # Supply one synthetic live pair to the clone check and to the
+        # register or spill sources from which ready passes an owned value.
+        parts = []
+        for p in range(begin, end, 4):
+            op, arg = self.code[p]
+            if op == "mov" and (m := re.fullmatch(r"x([01]), x(\d+)", arg)):
+                index = int(m[1])
+                self.put(int(m[2]), NODE[index])
+                parts.append(index)
+            if op == "ldr" and (m := re.fullmatch(r"x([01]), \[sp, #(0x[0-9a-f]+)\]", arg)):
+                index = int(m[1])
+                self.wq(SP + int(m[2], 16), NODE[index])
+                parts.append(index)
+            if op == "add" and arg.startswith("x0, ") and clone:
+                if arg == "x0, x21, #0x18":
+                    self.put(21, SP + 0x180)
+                    ptr = SP + 0x198
+                else:
+                    eq(arg.startswith("x0, sp, #"), True)
+                    ptr = SP + int(arg.split("#")[1], 16)
+                self.wr(ptr, pack(*NODE))
+        eq(sorted(parts), [0, 1])
+
+    def query(self, site, resume, name):
+        # In the reference four recursive instances fold the name into their
+        # comparison. Verify the inlined predicate separately from the caller.
+        query = next(
+            p
+            for p, dst in self.bl.items()
+            if p > site
+            and "GraphwarNodes" in self.names.get(dst, "")
+            and "::get_node_by_name" in self.names[dst]
+        )
+        eq(site < query <= site + 0x80, True)
+        literals = {
+            0x3A2C6C: (0x3A2D74, 0x3A2E08, 0x3A2DC4),
+            0x3A35E0: (0x3A36E8, 0x3A3768, 0x3A3724),
+            0x3A38FC: (0x3A3A04, 0x3A3A78, 0x3A3A34),
+            0x3A4E90: (0x3A4F98, 0x3A5014, 0x3A4FD0),
+        }
+        target = self.bl[query]
+        if self.original and target in literals:
+            begin, match, miss = literals[target]
+            text = self.alloc(len(name))
+            for i in range(-2, len(name)):
+                b = bytearray(name)
+                if i >= 0:
+                    b[i] ^= 1
+                self.wr(text, b)
+                self.put(0, text)
+                self.put(8, len(b) + int(i == -2))
+                self.execute(begin, match if i == -1 else miss)
+        else:
+            self.execute(resume, query)
+            eq((self.get(0), self.get(1)), NODE)
+            eq(self.get(3), len(name))
+            eq(self.rd(self.get(2), len(name)), name)
+        return query
+
+    def casts(self):
+        # The original Rust symbol does not encode the generic parameters.
+        if self.original:
+            cast = 0x47D970
+            eq(self.names[cast].endswith("::Gd<T>::owned_cast"), True)
+        else:
+            (cast,) = [
+                pc
+                for pc, n in self.names.items()
+                if n.endswith("::Node>>::owned_cast::<godot_core::gen::classes::node::re_export::Node>")
+            ]
+        pc = cast + 0x3C
+
+        def branch(at, suffix):
+            (op,) = struct.unpack("<I", self.rd(at, 4))
+            eq(op >> 26, 0b100101)
+            dst = at + ((op & 0x3FFFFFF) - ((op & 0x2000000) << 1)) * 4
+            eq(self.names[dst].endswith(suffix), True)
+            return dst
+
+        rtti = branch(pc, "::check_rtti")
+        class_id = branch(pc + 4, "::Node as godot_core::obj::traits::GodotClass>::class_id")
+        dynamic = branch(pc + 16, "::is_dynamic_class")
+        eq(
+            branch(rtti + 0x20, "::Node as godot_core::obj::traits::GodotClass>::class_id"),
+            class_id,
+        )
+        self.node_rtti = rtti
+        print(
+            f"Node -> Node {cast:#x}, RTTI {rtti:#x}, class id {class_id:#x}, is_dynamic_class {dynamic:#x}"
+        )
+        sites = [at for at, dst in self.bl.items() if dst == cast]
+        if self.original:
+            eq(sites, CASTS)
+        eq(len(sites), 0 if self.previous else 8)
+        (panic,) = [p for p, n in self.names.items() if n == "core::result::unwrap_failed"]
+
+        def check():
+            eq(self.rd(self.get(0), 16), pack(*NODE))
+            self.log.append(self.arg().decode())
+
+        def isa():
+            eq(self.rd(self.get(0), 16), pack(*NODE))
+            eq(self.get(1), 107)
+            self.log.append("class")
+            self.put(0, ok)
+
+        labels = b"GraphwarFunctionInput GraphwarPlane PlayScreen ScreensControl IAP_holder Ad_holder GraphwarAdSwitch VersionLabel".split()
+        for site, label in zip(sites, [] if self.previous else labels, strict=True):
+            (check_at,) = [p for p, dst in self.bl.items() if site - 36 <= p < site and dst == rtti]
+            clone = max(
+                a
+                for a, (op, arg) in self.code.items()
+                if check_at - 24 <= a < check_at and op == "adrp" and arg.startswith("x1, ")
+            )
+
+            ret = next(
+                arg
+                for p, (op, arg) in reversed(self.code.items())
+                if site - 20 <= p < site and op == "add" and arg.startswith("x8, sp, #")
+            )
+            dest = SP + int(ret.split("#")[1], 0)
+            branch_pc = next(
+                p for p in range(site + 4, site + 16, 4) if self.code[p][0] in ("b.eq", "tbnz", "cbnz")
+            )
+            for ok in (0, 1):
+                self.reset()
+                self.handles(clone, site)
+                self.handlers.update({rtti: check, class_id: lambda: self.put(0, 107), dynamic: isa})
+                self.execute(clone, branch_pc + 4 if ok else panic)
+                eq(self.log, ["clone", "cast", "class"])
+                if ok:
+                    eq(self.rd(dest, 24), pack(0, *NODE))
+                    query = self.query(site, branch_pc + 4, label)
+                else:
+                    eq(self.get(1), 47)
+                    eq(self.rd(self.get(0), 47), b"Upcast failed. This is a bug; please report it.")
+                    eq(self.rd(self.get(2), 16), pack(*NODE))
+                    name, line, col = self.location(self.get(4))
+                    if self.original or name.endswith("godot-core/src/obj/gd.rs"):
+                        eq(name.endswith("godot-core/src/obj/gd.rs"), True)
+                        eq((line, col), (449, 14))
+                    else:
+                        eq(name.endswith("godot-core-0.5.5/src/obj/gd.rs"), True)
+                        eq((line, col), (431, 14))
+            print(
+                f"{label.decode()} check={check_at:#x} cast={site:#x}->{cast:#x} query={query:#x} failed={line}:{col}"
+            )
+
+    def input(self):
+        first, second = self.calls("::bind_mut")[:2]
+        eq(self.bl[first], self.bl[second])
+        start, owner = next(
+            (p, int(hit[1]))
+            for p, (op, arg) in self.code.items()
+            if first - 160 <= p < first
+            and op == "stp"
+            and (hit := re.fullmatch(r"q0, q1, \[x(\d+)\]", arg))
+        )
+        (offset,) = {
+            int(hit[1], 16)
+            for p, (op, arg) in self.code.items()
+            if start <= p < first
+            and op == "ldr"
+            and (hit := re.fullmatch(rf"x\d+, \[x{owner}, #(0x1668|0x168)\]", arg))
+        }
+        (rtti,) = (
+            {self.bl[p] for p in self.calls("::check_rtti") if first - 128 <= p < first}
+            if not self.previous
+            else (None,)
+        )
+        bind = self.bl[first]
+        if self.original:
+            eq((first, second, bind, rtti), (0x39AA38, 0x39AAF8, 0x3865E8, 0x383F20))
+            eq(
+                self.rd(bind + 0x28, 4),
+                struct.pack("<I", 0x94000000 | (((rtti - bind - 0x28) // 4) & 0x3FFFFFF)),
+            )
+            eq(
+                self.names[0x8B40C8].endswith(
+                    "::GraphwarFunctionInput as godot_core::obj::traits::GodotClass>::class_id::CLASS_ID"
+                ),
+                True,
+            )
+            self.reset()
+            self.execute(rtti + 20, rtti + 28)
+            eq(self.get(8), 0x8B40C8)
+        else:
+            eq(self.names[bind].endswith("::GraphwarFunctionInput>>::bind_mut"), True)
+            if rtti:
+                eq(self.names[rtti].endswith("::GraphwarFunctionInput>>::check_rtti"), True)
+        self.reset()
+        state, obj = self.alloc(64), self.alloc(192)
+        self.put(owner, self.root)
+        self.wq(self.root + offset, self.backend)
+        self.wq(self.backend, 3)
+        start, slot = next(
+            (p, int(hit[1], 16))
+            for p, (op, arg) in self.code.items()
+            if start - 24 <= p < start
+            and op in ("ldp", "ldur", "ldr")
+            and (hit := re.fullmatch(r"q0, (?:q1, )?\[sp, #(0x[0-9a-f]+)\]", arg))
+        )
+        self.wr(SP + slot, pack(1, *INPUT))
+
+        def clone():
+            eq(self.get(0), self.root + 8)
+            eq(self.arg(), b"clone")
+            self.log.append("clone")
+
+        slots = []
+
+        def borrow():
+            address = self.get(0)
+            eq(self.rd(address, 24), pack(*INPUT))
+            eq(self.rq(self.backend), 4 + len(slots))
+            slots.append(address)
+            self.wr(self.get(8), pack(state, obj, 0))
+            self.log.append("bind")
+
+        def allocate():
+            eq((self.get(0), self.get(1)), (8, 8))
+            self.put(0, self.alloc(8))
+
+        def release():
+            eq(self.get(0), state + 16)
+            self.wq(self.get(8), 3 if self.original else -1)
+            self.log.append("release")
+
+        def one(suffix):
+            (target,) = {self.bl[p] for p in self.calls(suffix) if start < p < second}
+            return target
+
+        if rtti:
+            self.handlers[rtti] = clone
+        self.handlers.update(
+            {
+                bind: borrow,
+                one("::decrement_mut"): release,
+                one("::__rust_alloc"): allocate,
+                one("::__rust_no_alloc_shim_is_unstable_v2"): lambda: None,
+            }
+        )
+        self.execute(start, second + 4)
+        eq(self.log, ([] if self.previous else ["clone"]) + ["bind", "release", "bind"])
+        eq(self.rd(self.root, 32), pack(1, *INPUT))
+        eq(self.rq(self.rq(obj + 0x58)), self.backend)
+        eq(slots[0], slots[1])
+        if self.previous:
+            eq(slots[0], self.root + 8)
+        else:
+            eq(SP <= slots[0] < SP + 4096 - 24, True)
+        print(
+            f"bind={first:#x}/{second:#x}->{bind:#x}",
+            self.log,
+            f"offset={slots[0] - (self.root if self.previous else SP):#x}",
+        )
+
+    def audio(self):
+        (site,) = [
+            pc
+            for pc, dst in self.bl.items()
+            if self.names.get(dst, "").endswith(
+                ("::GraphwarAudioControl::new", "::GraphwarAudioControl>::new")
+            )
+        ]
+        ((begin, owner, off),) = [
+            (p, int(match[1]), int(match[2], 16))
+            for p, (op, arg) in self.code.items()
+            if site - 160 <= p < site
+            and op == "ldr"
+            and (match := re.fullmatch(r"x\d+, \[x(\d+), #(0x1668|0x168)\]", arg))
+        ]
+        (panic,) = [p for p, n in self.names.items() if n == "core::cell::panic_already_borrowed"]
+        (last,) = [
+            p
+            for p, (op, arg) in self.code.items()
+            if site < p <= site + 24 and op == "str" and arg.endswith(", #0x10]")
+        ]
+        if self.original:
+            eq((begin, site, self.bl[site], last), (0x39B728, 0x39B798, 0x4C4964, 0x39B7A8))
+
+        def observe(uc, _access, addr, n, value, _):
+            if addr in (self.backend + 16, self.loader):
+                eq(n, 8)
+                writes.append(uc.reg_read(arm.UC_ARM64_REG_PC))
+                self.log.append(
+                    ("borrow" if addr == self.backend + 16 else "loader", value & (2**64 - 1))
+                )
+
+        def clone():
+            eq(self.arg(), b"clone")
+            eq(self.rd(self.get(0), 16), pack(*NODE))
+            self.log.append("clone")
+
+        def ctor():
+            eq(tuple(map(self.get, range(4))), (*NODE, self.backend + 24, self.loader))
+            self.log.append("audio")
+            self.put(0, self.alloc(128))
+
+        hook = self.uc.hook_add(UC_HOOK_MEM_WRITE, observe)
+        try:
+            for busy in (1, 0):
+                self.reset()
+                self.put(8, SP + 0x120)
+                self.put(owner, self.root)
+                self.handles(begin, site, not self.previous)
+                self.wq(self.root + off, self.backend)
+                self.wq(self.root + off + 56, self.loader)
+                self.wq(self.backend + 16, busy)
+                self.wq(self.loader, 4)
+                self.handlers.update({self.node_rtti: clone, self.bl[site]: ctor})
+                writes = []
+                self.execute(begin, panic if busy else last + 4)
+                if busy:
+                    eq(self.log, [])
+                    file, line, col = self.location(self.get(0))
+                    eq(file, "src/graphwar_root_node.rs")
+                    if self.original:
+                        eq((line, col), (1378, 44))
+                    elif self.previous:
+                        eq((line, col), (1997, 31))
+                    else:
+                        src = self.source.read_text().splitlines()[line - 1]
+                        eq(src.strip(), "let mut backend = self.backend.borrow_mut();")
+                        eq(col, src.index("borrow_mut") + 1)
+                else:
+                    eq(
+                        self.log,
+                        [("borrow", 2**64 - 1), ("loader", 5)]
+                        + ([] if self.previous else ["clone"])
+                        + ["audio", ("borrow", 0)],
+                    )
+                    print(
+                        f"audio={site:#x}->{self.bl[site]:#x} busy={line}:{col}",
+                        "writes",
+                        *(hex(p) for p in writes),
+                        self.log,
+                    )
+        finally:
+            self.uc.hook_del(hook)
+
+
+def negative():
+    # Patch guest memory only, in a fresh emulator per case.
+    for pc, action in [
+        (0x39A914, Image.casts),
+        (0x39A9F0, Image.input),
+        (0x39B784, Image.audio),
+    ]:
+        image = Image()
+        image.node_rtti = 0x382E58
+        eq(image.bl[pc], 0x383F20 if action == Image.input else image.node_rtti)
+        image.wr(pc, struct.pack("<I", 0xD503201F))
+        try:
+            action(image)
+        except AssertionError as e:
+            actual, expected = e.args[0]
+            eq(
+                ["clone"] + actual if action != Image.audio else actual[:2] + ["clone"] + actual[2:],
+                expected,
+            )
+            print(f"rejected missing clone at {pc:#x}")
+        else:
+            raise AssertionError(("accepted missing clone", hex(pc)))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    p.add_argument("--check", action="store_true", required=True)
+    p.add_argument("--player", type=Path, action="append", default=[])
+    p.add_argument("--source", type=Path, default=ROOT / "src/graphwar_root_node.rs")
+    p.add_argument("--previous", type=Path, help="optional 7d5eee14 caa44560 counterexample")
+    p.add_argument("--negative", action="store_true")
+    args = p.parse_args()
+    items = [(None, False)] + [(f, False) for f in args.player]
+    if args.previous:
+        items.append((args.previous, True))
+    for path, previous in items:
+        image = Image(path, previous)
+        image.source = args.source
+        image.casts()
+        image.input()
+        image.audio()
+    if args.negative:
+        negative()
+
+
+if __name__ == "__main__":
+    main()

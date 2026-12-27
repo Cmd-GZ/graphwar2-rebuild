@@ -10650,3 +10650,92 @@ done
 "$P" -B re/tools/node_query_pair.py --check --player "$D/linux96/old-lazy/$S" --cross \
   --inline-grid --source "$D/linux96/old/src/graphwar_nodes.rs"
 ```
+
+## 383. 启动时的同型转换与输入框借用
+
+〔观测〕§198 验证了节点从哪里找。这里追踪传入查询的句柄。Linux 2.0.60 的 `GraphwarRootNode::ready` 在下列八次查询前复制 `Gd<Node>`，随后还对它做一次 `Node → Node` 转换。两步各自做 RTTI 检查。前四次执行到 `0x447d10`，在合成类型表下既能走动态类型相符分支，也能走拒绝分支。只写 `root.clone()` 会漏掉后一次检查和 `Upcast failed` 出口。复原端在这八处显式调用 `upcast::<Node>()`。
+
+| 按出现顺序 | Linux 调用点 | Android ARM64 调用点 |
+| --- | --- | --- |
+| GraphwarFunctionInput | `0x3a30ef` | `0x39a924` |
+| GraphwarPlane | `0x3a3489` | `0x39abc8` |
+| PlayScreen | `0x3a396f` | `0x39af0c` |
+| ScreensControl | `0x3a3ae4` | `0x39b038` |
+| IAP_holder | `0x3a4106` | `0x39b5b4` |
+| Ad_holder | `0x3a4199` | `0x39b624` |
+| GraphwarAdSwitch | `0x3a422c` | `0x39b694` |
+| VersionLabel | `0x3a46ba` | `0x39ba30` |
+
+〔观测〕Linux 在 `0x3a3215` 另复制一份输入框。`0x3a3277` 和 `0x3a337b` 两次可变借用都取这份栈上副本，第一次已释放才做第二次。[前半段对照](../tools/ready_first.py)从 `0x3a2f78` 运行至 `0x3dc7f0` 的入口。原版和本轮普通、录制玩家库的正常路径均得到相同的 50 个事件，后端与纹理表强计数从各 1 到 5、2。旧库 `7d5eee14` 配 §381 的旧绑定延迟表（SHA-256 前缀 `cfd0eab2`）只有 41 个事件，缺四对转换事件及一次输入框复制，两个借用直接来自对象字段。
+
+- 〔观测〕三份库各 14 例。首次窗口为空只跳过方向设置。另两处窗口缺失均停于 `graphwar_nodes.rs:8:62`。再核两处窗口类型拒绝、四处查询缺失和四处同型转换拒绝。旧库仅有前十种可执行情形。对三份库各去掉两处复制指令中的一处，六个反例均被检出。
+- 〔观测〕[ARM64 对照](../tools/android_ready.py)核实八个名字和转换，原版目标 `0x47d970`。输入框借用操作数在原版为 `sp+0xf8`，本轮为 `sp+0x140`。§380 常规库 `caa44560` 仍取根对象 `+8`。单独去掉原版 `0x39a914`、`0x39a9f0` 或 `0x39b784` 的复制检查均失败。
+- 〔未知〕拒绝同型转换是注入的异常条件。未见正常挂树的有效根节点触发它。原版错误位置为 `477501f` 的 `gd.rs:449:14`，这次用 0.5.5 编译，位置为 `431:14`。这些片段不涵盖整次引擎启动。
+
+`P` 为带 Unicorn、Capstone 和 pyelftools 的 Python。`N`、`V`、`A` 分别指未剥符号的普通 Linux、录制 Linux、Android ARM64 的 release 玩家库。下文实测的 SHA-256 前缀依次为 `d5e33fd0`、`ed665579`、`c2b299bd`。Linux 用 Rust 1.99.1，分别以 `--no-default-features --features player-build` 和 `--features player-build` 构建。Android 用 NDK 的 API 24 目标。
+
+```bash
+"$P" -B re/tools/ready_first.py --check --negative --player "$N" --player "$V"
+"$P" -B re/tools/android_ready.py --check --negative --player "$A"
+```
+
+## 384. 控制器、容器与音频的交接顺序
+
+〔观测〕[控制器片段](../tools/ready_copies.py)检查传给对局、战役、大厅、玩家、回放和音频控制器的根句柄。构造器和释放器在入口接管，故障注入只改 Unicorn 内存。Linux 2.0.60 进入音频构造前的顺序如下。
+
+| Linux | Android ARM64 | 动作 |
+| --- | --- | --- |
+| `0x3a433d` | `0x39b740` | 取得后端可变借用 |
+| `0x3a434c` | `0x39b750` | 增持纹理表 |
+| `0x3a4386` | `0x39b784` | 复制根节点 |
+| `0x3a439c` | `0x39b798` | 进入音频构造器 |
+| `0x3a43a4` | `0x39b7a8` | 释放借用 |
+
+〔观测〕复原端现在将根节点按引用交给 `mount_audio_control`，借用后端后再复制。Linux 交叉回放控制器槽为空、强计数 1、强计数 2 三种情况，静音开关两态，后端借用正常或冲突，两份本轮玩家库及原版各 12 例。冲突时停在借用，纹理表未增持、未复制音频父节点。强计数 1 的旧对象才进入最终释放。六处独立扰动分别覆盖复制、释放、计数及句柄参数，均被拒绝。Android 也验证了成功和借用冲突，未运行上述完整的回放槽组合。
+
+〔观测〕[容器片段](../tools/ready_holder.py)从原版 `0x3a4160` 启动。`0x3a41d1` 从根节点递归找 `Ad_holder`，`0x3a42f8` 从窗口递归找 `GraphwarAdSwitch`。普通玩家库的 `0x4e7b95` 调外层，录制库在 `0x4824d4`、`0x482504` 内联取树和窗口，再从 `0x48255b` 调递归入口。三库各测 11 例。缺容器仍可找到开关。开关查找失败时容器已写，开关槽未写，原版止于 `graphwar_root_node.rs:1375:111`。分别注入两处转换拒绝时，首处两个槽均未写，次处只写容器。三库各去掉三次根复制中的一次，九个反例均被拒绝。
+
+〔逐位〕仅比较合成树上的有效字段。根 6 找到容器 8，`+0x58` 是三字 `1,8,1008`。窗口 1 找到开关 3，`+0x70` 是四字 `1,3,1003,0`。空值只检查标签。没有发起交易、请求广告或播放音频。
+
+〔观测〕旧版 `7d5eee14` 普通、录制及 §381 四种绑定的六份对照库均缺音频父节点复制和八处同型转换。对照模式分别核对 12 组交接、9 组容器事件以及两组拒绝条件失效的现象。复跑时用 `--previous` 逐份追加旧库。§383 的前半段工具只接受 `cfd0eab2` 作为旧样本，ARM64 只接受 `caa44560`。
+
+```bash
+"$P" -B re/tools/ready_copies.py --check --negative --player "$N" --player "$V"
+"$P" -B re/tools/ready_holder.py --check --negative --player "$N" --player "$V"
+```
+
+## 385. 录制库的固定节点名与普通库的文件读取
+
+〔观测〕§383 两种玩家构建改变了内联决策。以下地址只属于这两份库。复用 §382 的[节点检查](../tools/node_query_sites.py)和 §381 的[音频路径检查](../tools/audio_resource_paths.py)，均保留独立函数与内联两种判据。
+
+- 录制库 `GraphwarSetupControl` 查找从 `0x489d9c` 到 `0x46e290`，`0x46e327` 转至 `0x46fa90`。递归体先判 20 字节，再于 `0x46fbbc/0x46fbc9` 比较 `0x997e0` 与 `0x9b4c0` 两块常量。第二块有效 4 字节，末 12 字节为零。逐项改前段、尾段、补零、长度或相等跳转，五次均未被接受。两种玩家库各配上 41 组，仍有 §382 所列的两组额外查询。
+- 普通库从 `0x4878b0` 进入音频构造。`0x4879fd` 处理参数，`0x487a03` 做线程检查，`0x487a3a` 取 Scene 索引 11077，`0x487a81` 调 `0x4b1970`。核对两个重定位槽、类名、方法名、静态方法索引、空实例和传入的路径。内存中分别改动这七项，均被检出。录制库仍有独立的 `FileAccess::get_file_as_bytes`。
+- 〔逐位〕Linux 原版与本轮及 `7d5eee14` 的两种玩家各两份、Android 原版与三份玩家的六个路径逐字节相同。Linux 四份玩家的 WAV 对照均包含五组 PCM 相同、四组表头失败和三组迭代失败。〔观测〕媒体读取在引擎边界替代。文件内容、音量及设备输出不在这组检查范围。
+
+```bash
+"$P" -B re/tools/node_query_pair.py --check --cross --player "$V"
+"$P" -B re/tools/audio_resource_paths.py --check --cross --player "$N" --player "$V" --android-player "$A"
+"$P" -B re/tools/audio_wav_pair.py --check --macos --player "$N" --player "$V"
+```
+
+## 386. 广告开关的两种方法调用与可变借用
+
+〔观测〕[开关调用对照](../tools/ad_switch_pair.py)从每份 ELF 的 48 个项目初始化器出发，追踪方法和常量注册。运行方法回调，以合成名称句柄和属性元数据截取 `ClassMethodInfo`。`+0x78` 是 varcall，`+0x80` 是 ptrcall。下表列 2.0.60 原版的包装入口 → 类型派发体。Linux 另用 §96 类表核对。
+
+| 方法与调用方式 | Linux `0x500b60` 注册 | Android `0x4576c4` 注册 |
+| --- | --- | --- |
+| `are_ads_enabled` ptrcall | `0x4f02b0 → 0x422ab0` | `0x4492c8 → 0x377cf4` |
+| `are_ads_enabled` varcall | `0x4f0520 → 0x42b7e0` | `0x449364 → 0x3788d8` |
+| `get_ad_unit_id` ptrcall | `0x4f0370 → 0x42e920` | `0x44922c → 0x36f3d0` |
+| `get_ad_unit_id` varcall | `0x4f0430 → 0x42e500` | `0x449424 → 0x378c6c` |
+
+〔观测〕每个包装入口各送字段 0、1。沿真实指令检查调用上下文、零参数 varcall、成功借用和释放。可变借用计数都是 0 → 1 → 0，未改对象字段。仅 Android 的布尔方法读 `+0x18`。字符串转换时仍持有借用，返回合成令牌后先解除借用，再把令牌交给返回值转换。
+
+〔逐位〕布尔 ptrcall 的结果字节和 varcall 转成 Variant 前的输入，在 Linux 都为 0、0，在 Android 都为 1、0。ptrcall 另查输出区两侧哨兵。两种字符串路径都核对转换前的 38 字节，各自与同平台原版相同，两平台之间不同。没有对比封装后的 Variant 或引擎分配的字符串。
+
+〔观测〕本轮两份原版、§383 三份玩家库、`d45789c7` 两端、`7d5eee14` 的四份 Linux 绑定试构建和一份 ARM64 旧绑定延迟表试构建，合计 12 份，每份 8 条正常路径。逐一对调调用上下文方法名的预期，再单独改变一字节字符串输入，48 加 12 个反例都被拒绝。未覆盖借用冲突、非零参数、插件、真实账号或 iOS。客户端文档的[方法表](16-client.md#20-graphwar_ad_switchrs-的方法字段与注册)已按两种 ABI 分列。
+
+```bash
+# 用 §383 的三份新库加两份原版。旧库可以重复追加同平台选项。
+"$P" -B re/tools/ad_switch_pair.py --check --negative --player "$N" --player "$V" --android "$A"
+```

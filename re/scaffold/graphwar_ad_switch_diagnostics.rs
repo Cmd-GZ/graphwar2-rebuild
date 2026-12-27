@@ -1,5 +1,11 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
 
+/// The compiled node's field offset, including any debug RTTI overhead.
+#[doc(hidden)]
+pub const fn live_owned_field_offset() -> usize {
+    std::mem::offset_of!(GraphwarAdSwitch, owned)
+}
+
 #[godot_api(secondary)]
 impl GraphwarAdSwitch {
     /// 字段当前值（观测点）：绕开 `!` 直接读 `owned`。
@@ -10,20 +16,21 @@ impl GraphwarAdSwitch {
         self.owned
     }
 
-    /// `owned` 字段的偏移（`+0x18`），让 GDScript 侧也能对一遍文档里的数。
     #[func]
     fn owned_field_offset(&self) -> i64 {
-        graphwar_ad_switch::OWNED_FIELD_OFFSET as i64
+        live_owned_field_offset() as i64
     }
 
-    /// 纯逻辑模型（`AdSwitch`）与实例字段是否同源。
-    ///
-    /// 两个 getter 都只经 [`AdSwitch`]：本方法把同一份 `owned` 灌进模型再比一次，
-    /// 校验绑定与纯模型的判据一致。
     #[func]
-    fn model_matches(&self) -> bool {
-        AdSwitch::with_owned(self.owned).are_ads_enabled()
-            == graphwar_ad_switch::ads_enabled_from_owned(self.owned)
-            && AdSwitch::with_owned(self.owned).owned() == self.owned
+    fn base_control_size(&self) -> i64 {
+        std::mem::size_of::<Base<Control>>() as i64
+    }
+
+    /// Compare the bound Rust getters with the offline model.
+    #[func]
+    fn model_matches(&mut self) -> bool {
+        let model = AdSwitch::with_owned(self.owned);
+        self.are_ads_enabled() == model.are_ads_enabled()
+            && self.get_ad_unit_id() == model.get_ad_unit_id()
     }
 }

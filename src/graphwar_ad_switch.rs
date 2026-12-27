@@ -10,7 +10,7 @@ pub const AD_UNIT_ID: &str = "ca-app-pub-3940256099942544/6300978111";
 /// AdMob banner unit ID returned on Android builds.
 pub const ANDROID_AD_UNIT_ID: &str = "ca-app-pub-2005941169362714/5433871375";
 
-const fn unit_id() -> &'static str {
+pub(crate) const fn unit_id() -> &'static str {
     if cfg!(target_os = "android") {
         ANDROID_AD_UNIT_ID
     } else {
@@ -18,7 +18,7 @@ const fn unit_id() -> &'static str {
     }
 }
 
-/// Byte offset of the `owned` field inside the GDExtension instance layout.
+/// Observed ownership byte offset in the original 64-bit release builds.
 pub const OWNED_FIELD_OFFSET: usize = 0x18;
 
 /// Initial ownership flag on construction (`true` keeps ads disabled until a purchase denial).
@@ -32,55 +32,6 @@ pub const fn ads_enabled_from_owned(owned: bool) -> bool {
         false
     } else {
         !owned
-    }
-}
-
-/// Pure Rust state model of `GraphwarAdSwitch`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AdSwitch {
-    owned: bool,
-}
-
-impl AdSwitch {
-    /// Creates an `AdSwitch` initialized to `DEFAULT_OWNED`.
-    pub const fn new() -> Self {
-        Self { owned: DEFAULT_OWNED }
-    }
-
-    /// Creates an `AdSwitch` with an explicit `owned` flag.
-    pub const fn with_owned(owned: bool) -> Self {
-        Self { owned }
-    }
-
-    /// Returns whether ads are enabled on the current target platform.
-    pub const fn are_ads_enabled(&self) -> bool {
-        ads_enabled_from_owned(self.owned)
-    }
-
-    /// Returns the platform's 38-byte AdMob unit ID literal.
-    pub const fn get_ad_unit_id(&self) -> &'static str {
-        unit_id()
-    }
-
-    /// Returns the current `owned` flag.
-    pub const fn owned(&self) -> bool {
-        self.owned
-    }
-
-    /// Marks the game as owned (`GraphwarRootNode::purchase_confirmed`).
-    pub fn purchase_confirmed(&mut self) {
-        self.owned = true;
-    }
-
-    /// Marks the game as unowned (`GraphwarRootNode::purchase_denied`).
-    pub fn purchase_denied(&mut self) {
-        self.owned = false;
-    }
-}
-
-impl Default for AdSwitch {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -99,6 +50,18 @@ pub struct GraphwarAdSwitch {
     base: Base<Control>,
     owned: bool,
 }
+
+#[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    let extra = size_of::<Gd<Control>>() - 16;
+    assert!(offset_of!(GraphwarAdSwitch, base) == 0);
+    assert!(offset_of!(GraphwarAdSwitch, owned) == OWNED_FIELD_OFFSET + extra);
+    assert!(size_of::<GraphwarAdSwitch>() == 0x20 + extra);
+    if !cfg!(debug_assertions) {
+        assert!(extra == 0);
+    }
+};
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarAdSwitch {
@@ -145,7 +108,7 @@ mod d1_tests {
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_ad_switch::*;
+pub use crate::_scaffold::{graphwar_ad_switch_model::AdSwitch, re_meta::graphwar_ad_switch::*};
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_ad_switch__tests.rs"]

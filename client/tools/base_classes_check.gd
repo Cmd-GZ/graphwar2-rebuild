@@ -152,11 +152,12 @@ func _initialize() -> void:
 		ok(vbox_methods.has(wanted), "GraphwarLanVBox.%s() 存在" % wanted)
 
 	var ad_methods := method_names(ad)
-	for wanted in ["are_ads_enabled", "get_ad_unit_id", "owned_raw", "owned_field_offset"]:
+	for wanted in ["are_ads_enabled", "get_ad_unit_id", "owned_raw", "owned_field_offset",
+			"base_control_size", "model_matches"]:
 		ok(ad_methods.has(wanted), "GraphwarAdSwitch.%s() 存在" % wanted)
-	# 原版只有 2 个导出方法，而且**一个虚方法都不覆写**（这正是它的基类定不出来的原因）
+	# 检查脚本可调用的方法名。引擎虚方法另由注册表核验。
 	ok(not ad_methods.has("ready") and not ad_methods.has("process"),
-		"GraphwarAdSwitch **不**实现 ready/process（原版 6 个函数全是注册驱动）")
+		"GraphwarAdSwitch 方法表没有 ready 和 process")
 	ok(not ad_methods.has("set_owned") and not ad_methods.has("get_owned"),
 		"原版类表中没有 owned 的访问方法")
 
@@ -182,7 +183,10 @@ func _initialize() -> void:
 	print("      ad_unit_id = \"%s\"（%d 字节）" % [ad_id, ad_id.length()])
 	ok(ad_id == AD_UNIT_ID, "get_ad_unit_id() 返回 38 字节的 AdMob 测试单元 id")
 	ok(ad_id.length() == 38, "单元 id 长度 == 38")
-	ok(int(ad.call("owned_field_offset")) == 0x18, "owned 的字段偏移 == 0x18（arm64 逐位）")
+	var base_bytes := int(ad.call("base_control_size"))
+	ok(base_bytes in [0x18, 0x20] and int(ad.call("owned_field_offset")) == base_bytes,
+		"owned 紧随 Base<Control>（原版 64 位偏移 0x18，gdext 调试库多 8 字节）")
+	ok(bool(ad.call("model_matches")), "默认状态的两个 getter 与离线模型一致")
 
 	# ------------------------------------------------------------------
 	# 5) `GraphwarLanVBox`：3 个子项、顺序 = 插入顺序（**无排序**）
@@ -258,6 +262,7 @@ func _initialize() -> void:
 	ok(not bool(ad_switch.call("are_ads_enabled")), "初始广告开关关闭")
 	ok(root_node.call("purchase_denied") == null, "purchase_denied 无返回值")
 	ok(not bool(ad_switch.call("owned_raw")), "拒绝回调写入 false")
+	ok(bool(ad_switch.call("model_matches")), "拒绝回调后的两个 getter 与离线模型一致")
 	ok(not bool(ad_switch.call("are_ads_enabled")) and not bool(root_node.call("ads_enabled")),
 		"桌面构建拒绝回调后仍不显示广告")
 	ok(root_node.call("purchase_pending") == null and not bool(ad_switch.call("owned_raw")),

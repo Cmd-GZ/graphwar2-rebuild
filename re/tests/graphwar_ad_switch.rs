@@ -17,14 +17,17 @@ fn unowned_on_the_three_desktop_targets_still_returns_false() {
     assert!(ads::ads_enabled_from_owned(false));
     assert!(!ads::ads_enabled_from_owned(true));
 
-    let s = ads::AdSwitch::new();
-    assert_eq!(s.owned(), true);
-    assert_eq!(s.are_ads_enabled(), false, "首次启动：广告关闭");
-    assert_eq!(ads::AdSwitch::default(), s);
-    assert_eq!(
-        ads::AdSwitch::with_owned(false).are_ads_enabled(),
-        ads::ads_enabled_from_owned(false)
-    );
+    #[cfg(not(feature = "player-build"))]
+    {
+        let s = ads::AdSwitch::new();
+        assert_eq!(s.owned(), true);
+        assert_eq!(s.are_ads_enabled(), false, "首次启动：广告关闭");
+        assert_eq!(ads::AdSwitch::default(), s);
+        assert_eq!(
+            ads::AdSwitch::with_owned(false).are_ads_enabled(),
+            ads::ads_enabled_from_owned(false)
+        );
+    }
 }
 
 /// 判据 2：`owned` 在实例结构里的偏移是 `+0x18`。
@@ -32,8 +35,19 @@ fn unowned_on_the_three_desktop_targets_still_returns_false() {
 /// 真值：`docs/19` §2.10① —— gdext 的实例结构偏移定标 + 跨类判别器
 /// （另一个 Control 派生类在同槽写 `3`）。
 #[test]
-fn owned_field_offset_is_0x18() {
+fn original_release_owned_field_offset_is_0x18() {
     assert_eq!(ads::OWNED_FIELD_OFFSET, 0x18);
+}
+
+#[cfg(all(
+    feature = "gdext-bindings",
+    not(feature = "player-build"),
+    target_pointer_width = "64"
+))]
+#[test]
+fn compiled_owned_field_offset_includes_debug_rtti() {
+    let extra = if cfg!(debug_assertions) { 8 } else { 0 };
+    assert_eq!(ads::live_owned_field_offset(), 0x18 + extra);
 }
 
 /// 判据 3：`get_ad_unit_id()` 返回 38 字节字面量，且**唯一**引用它的是
@@ -42,6 +56,7 @@ fn owned_field_offset_is_0x18() {
 /// 真值：`.rodata` `0x1c43ff`，长度 38（`docs/19` §3.0.3 的 arm64 地址是
 /// `0x19dd6c`，长度同为 38）；`0x42e500` / `0x42e920` 两处 `lea` 指向它，
 /// 而这两个函数正是 `0x4f0430` / `0x4f0370` 两个注册闭包调用的 trampoline。
+#[cfg(not(feature = "player-build"))]
 #[test]
 fn ad_unit_id_is_38_bytes_and_points_at_the_test_unit() {
     assert_eq!(ads::AD_UNIT_ID.len(), 38);
@@ -49,7 +64,7 @@ fn ad_unit_id_is_38_bytes_and_points_at_the_test_unit() {
     assert_eq!(
         ads::AD_UNIT_ID,
         "ca-app-pub-3940256099942544/6300978111",
-        "Google 官方测试单元，原版没有换正式 id"
+        "桌面原版使用测试单元，Android 使用另一字面量"
     );
     let unit_id = if cfg!(target_os = "android") {
         ads::ANDROID_AD_UNIT_ID
@@ -65,12 +80,11 @@ fn ad_unit_id_is_38_bytes_and_points_at_the_test_unit() {
     );
 }
 
-/// 判据 4：全二进制只有 **6 条** `FUNC` 属于本模块，且形状都是 gdext 惰性注册驱动。
-///
-/// 真值：`docs/19` §3.0.3 明写「`graphwar_ad_switch` 在全二进制里只有 6 条 `FUNC`
-/// 符号」；x86 侧用 `panic::Location` 归属也正好 6 个（`14:1` ×4、`7:10`、`45:1`）。
+/// Linux 六个带本文件行号的注册入口含四个初始化入口和两个注册驱动。
+/// 两个 getter 各自另有 ptrcall 与 varcall 包装入口。
+#[cfg(not(feature = "player-build"))]
 #[test]
-fn six_functions_all_gdext_registration_drivers() {
+fn six_source_anchored_registration_entries() {
     assert_eq!(ads::FUNCTIONS.len(), 6);
     let mut addrs: Vec<u64> = ads::FUNCTIONS.iter().map(|f| f.vaddr).collect();
     addrs.sort_unstable();
@@ -92,6 +106,7 @@ fn six_functions_all_gdext_registration_drivers() {
 /// 真值：注册闭包只注册了 `are_ads_enabled` / `get_ad_unit_id`
 /// （`.rodata` `0x1c4425` 长度 15 / `0x1c4434` 长度 14）；
 /// 4 个闭包的 trampoline 各两个，成对出现（ptrcall + varcall）。
+#[cfg(not(feature = "player-build"))]
 #[test]
 fn two_exports_only_getters() {
     let names: Vec<&str> = ads::EXPORTS.iter().map(|e| e.name).collect();
@@ -111,6 +126,7 @@ fn two_exports_only_getters() {
 /// 真值：`docs/19` §2.10③ —— 穷举全 `.text` 落在 `[reg,#0x18]` 的 167 处字节写，
 /// 只有 `purchase_confirmed`（arm64 `0x3a658c`，写 1）与 `purchase_denied`
 /// （arm64 `0x3a61b0`，写 0）属于本类；本模块**没有**任何写点。
+#[cfg(not(feature = "player-build"))]
 #[test]
 fn owned_is_written_only_by_the_root_node() {
     assert!(ads::MODULE_HAS_NO_OWNED_WRITER);
@@ -137,6 +153,7 @@ fn owned_is_written_only_by_the_root_node() {
 /// 真值：`docs/16-client.md` §15 —— 命令 → `0x3af850` →
 /// `call_deferred("create_ad_view")` / `("destroy_ad_view")`；
 /// `graphwar_backend.rs` 与广告无关（`docs/19` 更正了 `docs/02` §14.4 的旧归类）。
+#[cfg(not(feature = "player-build"))]
 #[test]
 fn ad_view_chain_is_outside_this_module() {
     assert_eq!(ads::AD_VIEW_CHAIN.0, "create_ad_view");
@@ -148,6 +165,7 @@ fn ad_view_chain_is_outside_this_module() {
 }
 
 /// 判据 8：类名/源文件名/未知项都写清楚了。
+#[cfg(not(feature = "player-build"))]
 #[test]
 fn class_identity_and_unknowns() {
     assert_eq!(ads::CLASS, "GraphwarAdSwitch");
@@ -182,9 +200,13 @@ fn getter_matches_original_dispatches() {
         if platform == std::env::consts::OS
             || (cfg!(target_os = "macos") && platform.starts_with("mac-"))
         {
-            let switch = ads::AdSwitch::with_owned(owned);
-            assert_eq!(switch.are_ads_enabled(), enabled);
-            assert_eq!(switch.get_ad_unit_id(), literal);
+            assert_eq!(ads::ads_enabled_from_owned(owned), enabled);
+            #[cfg(not(feature = "player-build"))]
+            {
+                let switch = ads::AdSwitch::with_owned(owned);
+                assert_eq!(switch.are_ads_enabled(), enabled);
+                assert_eq!(switch.get_ad_unit_id(), literal);
+            }
         }
     }
     assert_eq!(platforms.len(), 10);

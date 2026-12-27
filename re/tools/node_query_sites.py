@@ -197,6 +197,45 @@ VIDEO_FRAME = (
 )
 
 
+def setup_name(m, entries, rec):
+    """The video player can specialize all three setup calls to a fixed name."""
+    (wrapper,) = [p for p, ty in entries.items() if ty == "GraphwarSetupControl"]
+    (body,) = [p for p, ty in rec.items() if ty == "GraphwarSetupControl"]
+    end = min(pc for pc, _ in m.symbols if pc > body)
+    ops = list(X86.disasm_lite(m.rd(body, end - body), body))
+    match = [i for i, (_, _, op, _) in enumerate(ops) if op == "pcmpeqb"]
+    if not match:
+        return None
+    # Require the wrapper to call this specialization, and the full 16+4
+    # comparison, including the padding in the second PCMPEQB operand.
+    stop = min(pc for pc, _ in m.symbols if pc > wrapper)
+    (forward,) = edges(m.rd(wrapper, stop - wrapper), wrapper, [wrapper, stop], {body}, m.relative_slots)
+    eq(forward.op, "call")
+    i, j = match
+    eq(j, i + 2)
+    seq = [(op, arg) for _, _, op, arg in ops]
+    eq(seq[i - 3], ("cmp", "qword ptr [rsp + 0x20], 0x14"))
+    eq(seq[i - 2][0], "jne")
+    eq(seq[i - 1], ("movdqu", "xmm0, xmmword ptr [rdi]"))
+    eq(seq[i + 1], ("movd", "xmm1, dword ptr [rdi + 0x10]"))
+    eq(seq[j + 1 : j + 4], [
+        ("pand", "xmm1, xmm0"), ("pmovmskb", "eax, xmm1"), ("cmp", "eax, 0xffff")
+    ])
+    eq(seq[j + 4][0], "je")
+    eq(int(seq[i - 2][1], 0), ops[j + 5][0])
+
+    def constant(k, xmm):
+        pc, size, _, arg = ops[k]
+        eq(arg.startswith(xmm + ", xmmword ptr [rip "), True)
+        disp = struct.unpack("<i", m.rd(pc + size - 4, 4))[0]
+        return m.rd(pc + size + disp, 16)
+
+    fixed = constant(i, "xmm0") + constant(j, "xmm1")
+    eq(fixed, b"GraphwarSetupControl" + bytes(12))
+    print("setup name folded in recursive query", hex(body), hex(ops[i][0]), hex(ops[j][0]))
+    return fixed[:20].decode()
+
+
 def player(m, path):
     from loc_xrefs import Elf
 
@@ -280,11 +319,14 @@ def player(m, path):
            Counter(IOS_album_holder=count, Android_mediastore_holder=count))
 
     queries = defaultdict(list)
+    folded_setup = setup_name(m, entries, rec)
     for e in direct:
         ty = entries[e.target]
         method = owner_name(names[e.owner]).split("::")[-1]
         for owner, outer in roots(e):
-            if method in ("root_loader", "call_album_holder"):
+            if ty == "GraphwarSetupControl" and folded_setup:
+                values = [(folded_setup, 0)]
+            elif method in ("root_loader", "call_album_holder"):
                 values = literal(m, outer, "rsi", "edx")
             elif method == "vbox":
                 # The controller is now passed before the name. Earlier hosts owned the Node.

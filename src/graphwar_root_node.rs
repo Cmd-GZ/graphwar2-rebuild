@@ -1991,12 +1991,12 @@ impl GraphwarRootNode {
         self.audio_control.clone()
     }
 
-    fn mount_audio_control(&mut self, self_node: Gd<Node>) {
-        let audio = GraphwarAudioControl::new(
-            self_node,
-            &mut self.backend.borrow_mut(),
-            self.texture_loader.clone(),
-        );
+    fn mount_audio_control(&mut self, root: &Gd<Node>) {
+        let audio = {
+            let mut backend = self.backend.borrow_mut();
+            let textures = self.texture_loader.clone();
+            GraphwarAudioControl::new(root.clone(), &mut backend, textures)
+        };
         let audio = self.audio_control.insert(audio);
         audio
             .borrow_mut()
@@ -2452,12 +2452,12 @@ impl INode for GraphwarRootNode {
 
         self.function_input = Some(
             GraphwarNodes::get_node_by_name::<GraphwarFunctionInput>(
-                root.clone(),
+                root.clone().upcast::<Node>(),
                 "GraphwarFunctionInput",
             )
             .unwrap(),
         );
-        if let Some(input) = &mut self.function_input {
+        if let Some(mut input) = self.function_input.clone() {
             let backend = self.backend.clone();
             input.bind_mut().set_update_callback(Box::new(move |text| {
                 backend.borrow_mut().function_text_update(text);
@@ -2470,8 +2470,11 @@ impl INode for GraphwarRootNode {
                 }));
         }
         self.play_plane = Some(
-            GraphwarNodes::get_node_by_name::<GraphwarPlane>(root.clone(), PLANE_NODE_NAME)
-                .unwrap(),
+            GraphwarNodes::get_node_by_name::<GraphwarPlane>(
+                root.clone().upcast::<Node>(),
+                PLANE_NODE_NAME,
+            )
+            .unwrap(),
         );
 
         let (tx, rx) = mpsc::channel();
@@ -2482,8 +2485,11 @@ impl INode for GraphwarRootNode {
                 tx.send(command.to_owned()).unwrap();
             }),
         ));
-        let play =
-            GraphwarNodes::get_node_by_name_rec::<Node>(root.clone(), GAME_SCREEN_NAME).unwrap();
+        let play = GraphwarNodes::get_node_by_name_rec::<Node>(
+            root.clone().upcast::<Node>(),
+            GAME_SCREEN_NAME,
+        )
+        .unwrap();
         let backend = self.backend.clone();
         self.function_button_manager = Some(FunctionButtonManager::new(
             play,
@@ -2493,8 +2499,11 @@ impl INode for GraphwarRootNode {
             }),
         ));
 
-        let screens =
-            GraphwarNodes::get_node_by_name_rec::<Control>(root.clone(), HOLDER_NAMES[0]).unwrap();
+        let screens = GraphwarNodes::get_node_by_name_rec::<Control>(
+            root.clone().upcast::<Node>(),
+            HOLDER_NAMES[0],
+        )
+        .unwrap();
         self.collect_screens(screens);
         self.play_screen_control = Some(GraphwarPlayScreenControl::new(
             root.clone(),
@@ -2523,13 +2532,18 @@ impl INode for GraphwarRootNode {
         }
         self.mount_replay_screen(&root);
 
-        self.iap_holder = GraphwarNodes::get_node_by_name_rec(root.clone(), HOLDER_NAMES[1]);
-        self.ad_holder = GraphwarNodes::get_node_by_name_rec(root.clone(), HOLDER_NAMES[2]);
+        self.iap_holder =
+            GraphwarNodes::get_node_by_name_rec(root.clone().upcast::<Node>(), HOLDER_NAMES[1]);
+        self.ad_holder =
+            GraphwarNodes::get_node_by_name_rec(root.clone().upcast::<Node>(), HOLDER_NAMES[2]);
         self.ad_switch = Some(
-            GraphwarNodes::get_node_by_name::<GraphwarAdSwitch>(root.clone(), AD_HOLDER_CLASS)
-                .unwrap(),
+            GraphwarNodes::get_node_by_name::<GraphwarAdSwitch>(
+                root.clone().upcast::<Node>(),
+                AD_HOLDER_CLASS,
+            )
+            .unwrap(),
         );
-        self.mount_audio_control(root);
+        self.mount_audio_control(&root);
 
         let permissions = self.to_gd().callable("request_permissions_result");
         self.base_mut()
@@ -2544,9 +2558,11 @@ impl INode for GraphwarRootNode {
             holder.connect("purchase_denied", &denied);
         }
 
-        let mut label =
-            GraphwarNodes::get_node_by_name_rec::<Label>(self.base_mut().clone(), "VersionLabel")
-                .unwrap();
+        let mut label = GraphwarNodes::get_node_by_name_rec::<Label>(
+            self.base_mut().clone().upcast::<Node>(),
+            "VersionLabel",
+        )
+        .unwrap();
         let text = crate::graphwar_version::graphwar_version_get_full_version();
         label.set_text(&GString::from(&text));
     }

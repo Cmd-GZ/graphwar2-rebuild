@@ -9,9 +9,9 @@
         assert!(!graphwar_ad_switch::ads_enabled_from_owned(DEFAULT_OWNED));
     }
 
-    /// 类里那个 getter 与纯逻辑是同一条式子（拿模型对一遍）。
+    /// 这里只检查离线模型和模块函数的接线。
     #[test]
-    fn getter_is_the_module_formula() {
+    fn offline_model_uses_the_module_formula() {
         for owned in [true, false] {
             let model = AdSwitch::with_owned(owned);
             assert_eq!(
@@ -22,10 +22,13 @@
         }
     }
 
-    /// 字段偏移与 arm64 逐位证据一致；单元 id 是 38 字节。
+    /// 开发构建的 Base 可能包含额外的调试信息。
     #[test]
     fn field_offset_and_id_length_match_the_evidence() {
-        assert_eq!(graphwar_ad_switch::OWNED_FIELD_OFFSET, 0x18);
+        assert_eq!(
+            std::mem::offset_of!(GraphwarAdSwitch, owned),
+            std::mem::size_of::<Base<Control>>()
+        );
         assert_eq!(graphwar_ad_switch::AD_UNIT_ID.len(), 38);
         assert_eq!(
             graphwar_ad_switch::AD_UNIT_ID.len() as u32,

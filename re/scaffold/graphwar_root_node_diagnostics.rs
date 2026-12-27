@@ -3033,7 +3033,7 @@ impl GraphwarRootNode {
             return;
         }
         let self_node = self.to_gd().upcast::<Node>();
-        self.mount_audio_control(self_node);
+        self.mount_audio_control(&self_node);
     }
 
     /// Mounts `GraphwarCampaignControl` and loads unlocked campaign level visibility from disk.

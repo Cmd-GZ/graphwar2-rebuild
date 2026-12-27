@@ -56,6 +56,8 @@ pub mod obstacle_probe;
 #[cfg(not(feature = "player-build"))]
 pub mod player_config_file;
 #[cfg(not(feature = "player-build"))]
+pub mod graphwar_ad_switch_model;
+#[cfg(not(feature = "player-build"))]
 pub mod graphwar_button_model;
 #[cfg(not(feature = "player-build"))]
 pub mod button_scene;
