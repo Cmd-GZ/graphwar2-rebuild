@@ -12974,3 +12974,83 @@ done
 "$P" re/tools/lan_join_pair.py --check --negative --player "$V"
 "$P" re/tools/play_text_scene.py --check --client "$VIDEO"
 ```
+
+## 518. Linux 数学调用的链接目标
+
+〔观测〕在 `61cbb1f7` 的无 `re/` 玩家归档内，只将 `compat/math/elf_math.rs` 换为文件末尾已有的 `ln/exp/powf` 路径。保留锁文件（SHA-256 `5ab6ca5e9b0ed743dca91f0559c00e5c93edf50ae3fd1955d70e933aaf251761`）和 Rust 1.96.0 `ac68faa20`。普通版用本机链接器做对照。四组 Zig 0.13.0 目标各有独立的编译目录，分别构建普通版和录像版。每份都核对了依赖文件。Linux 2.0.60 原库的 `.comment` 有 clang 和 LLD 21.1.0，本次 Zig 产物为 18.1.6。
+
+| 链接目标 | 整库最高 GLIBC 导入 | log、exp、pow | expf、logf | 宿主 / sniper 每份求值差数 |
+| --- | --- | --- | --- | --- |
+| 原库 | 2.17 | 2.2.5 | 2.2.5 | 两边各自的基准 |
+| 2.17 | 2.17 | 2.2.5 | 2.2.5 | 0 / 0 |
+| 2.28 | 2.28 | 2.2.5 | 2.27 | 0 / 0 |
+| 2.29 | 2.29 | 2.29 | 2.27 | 1,432 / 1,432 |
+| 2.31 | 2.30 | 2.29 | 2.27 | 1,432 / 1,432 |
+| 宿主默认 | 2.34 | 2.29 | 2.27 | 1,432 / 未测 |
+
+〔观测〕普通版共 9 个数学导入，录像版和原库多 `logf` 一项。四组 Zig 的 `DT_NEEDED` 集合与原库相同，顺序不同。2.28 的求值结果相同，但单精度导入已经变化。
+
+〔逐位〕分别在同一进程内装入原库和候选，按实际绑定地址复查 `libm`。宿主用 glibc 2.44，另一组在独立装载命名空间内用 Steam Runtime sniper 的 `libm-2.31.so`。每次对拍 30,106 项，包括 NaN 位型。所有负控差异都在 `ln`，原库 `7ff8000000000000`，候选 `fff8000000000000`。换运行库后原库自身有 10 项不同，分布为 cos 2、tan 4、exp 2、pow 2。只替换了数学库，未启动完整 Steam 环境。
+
+〔推断〕指定较早的 glibc 链接目标可在这个环境省去求值器显式选版本的代码。仅换 Rust 版本不足以固定目标，现有玩家构建仍保留适配。〔未知〕原版的 sysroot 和完整链接参数。
+
+复算时 `D` 指向不存在的构建目录，`GW2_RUST_BIN`、`ZIG`、`CARGO_HOME` 与 `LIBM231` 分别指向上述 Rust 的 bin、Zig 可执行文件、已缓存依赖的 Cargo 目录和 sniper 数学库。历史对照用该提交的玩家源文件与本节的工具。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/linux_abi_repro.py --build "$D" --matrix --jobs 8
+"$P" -B re/tools/linux_abi_repro.py --check "$D" --matrix
+for target in 217 228 229 231; do
+  mode=(--check)
+  if [[ $target = 229 || $target = 231 ]]; then mode=(--expect-ln-sign 1432); fi
+  for kind in plain full; do
+    "$P" -B re/tools/linux_math_probe.py --candidate "$D/$kind-glibc$target.so" \
+      --expect-abi vec --libm231 "$LIBM231" "${mode[@]}"
+  done
+done
+"$P" -B re/tools/linux_math_probe.py --candidate "$D/plain-native.so" --expect-abi vec --expect-ln-sign 1432
+```
+
+〔观测〕负控模式只验指定方向、类型和数量的差异。把数量少报一项、拿 2.17 冒充负控、拿宿主默认库做等值检查均失败。缺库或不匹配的绑定也不能计为通过。
+
+## 519. 求值与采样分别绑定的数学符号
+
+〔观测〕[调用点检查](../tools/linux_libm_sites.py)按重定位索引核对库名，再追踪 RIP 引用、PLT 跳转、寄存器装载和间接调用。原库阳性槽 `0x9bac98` 有两处引用。采样入口 `0x4625b0` 在 `0x4625dc` 取 `0x9bbeb8` 到 R13，在 `0x4626ca` 取 `0x9bbec0` 到 R15。实际调用在 `0x46268e`（exp）和 `0x46272c/0x46274a`（log）。仅找直接通过槽调用的指令会漏掉三处。
+
+〔观测〕用两个 257 项表的全部字节识别采样角色，用递归边和化简调用单词元函数的关系区分 `0x4eb920/0x4eb9d0/0x4ebbe0`。原库有 9 处调用同一采样入口，障碍 2、补叶 1、微调 4、随机区域 2。`61cbb1f7` 本机 Rust 1.99.1 和 1.96.0 的普通玩家库各有两个采样入口，分别有 2 和 6 处调用。这里数静态调用点，采样的具体泛型归属需要额外证据。
+
+| 产物 | 求值和化简的 log、exp、pow | 采样的 log、exp |
+| --- | --- | --- |
+| 原库和 §518 的 2.17、2.28 | 2.2.5 | 2.2.5 |
+| 保留适配的两个玩家库 | 2.2.5 | 2.29 |
+| §518 的宿主默认、2.29、2.31 | 2.29 | 2.29 |
+
+复算时 `P99` 和 `P96` 为上述保留适配的两份普通玩家库。首份原库由脚本加载。替换符号提供者、重定位、槽覆盖、寄存器调用、表和预期版本组合的六个反例均被拒绝。
+
+```bash
+"$P" -B re/tools/linux_libm_sites.py --negative \
+  --expect mixed,mixed,modern,legacy,legacy,legacy,legacy,modern,modern,modern,modern \
+  "$P99" "$P96" "$D/plain-native.so" "$D"/{plain,full}-glibc217.so "$D"/{plain,full}-glibc228.so \
+  "$D"/{plain,full}-glibc229.so "$D"/{plain,full}-glibc231.so
+```
+
+## 520. 更换数学库怎样改变正态采样的耗字数
+
+〔逐位〕[正态探针](../tools/normal_libm.py)在原版 Linux `0x4625b0` 执行机器码，只向取字边界供给指定字流，并分别把 exp、log 接到两份固定哈希的数学库。每份库都核对 `GLIBC_2.2.5` 与 `GLIBC_2.29` 两个版本。在同一库内，这两版对本节样本的调用参数、返回值、比较数、耗字路径及最终值均相同。
+
+〔逐位〕`normal_truth.jsonl` 的 1,035 个样本合计调用 exp 769 次、log 40 次。换库后零基第 655–657、928–930 项各有一次 exp 返回位型改变。所有样本耗字路径和最终位型仍相同。另构造了三个会改变输出的边界输入。下表为十六进制 u64 随机字，`H` 为 `8000000000000000`。每次 x 抽桶，f 检查楔区，a、b 是尾部抽样，每个字母消耗一字。
+
+| 输入顺序 | 宿主 glibc 2.44 | sniper 2.31 |
+| --- | --- | --- |
+| `ff6f272461063002 e6d0e640d2ef8000 H` | xf，`400b78e5554c3724` | xfx，正零 |
+| `ffffffffffffff00 0447070100000000 0` | xab，`4013187febdb4231` | xab，`4013187febdb4230` |
+| `ffffffffffffff00 0447070100000000 88c2b81c39db2000 H H` | xabab，`400ec02f6557a0a0` | xab，`4013187febdb4230` |
+
+〔逐位〕第一例在 `0x4626ab` 比较。宿主 exp 为 `3f66866a1b63b04d`，高于另一个操作数 `3f66866a1b63b04c`。旧库刚好相等，转入重抽。后两例首次 log 输入 `3f911c1c04000020`，宿主返回 `c0105e0621732642`，旧库末位为 1。第三例在 `0x462762` 的一边是相等，另一边重抽尾部。探针还检查了两个分支门限两侧的输入。额外输出的乘 10.2 仅为数值换算。
+
+〔未知〕未在真局中观察到这些合成字流，也未将其对应到某个种子。不能据此认定回放分歧的成因或估计发生率。
+
+```bash
+"$P" -B re/tools/normal_oracle.py --check
+"$P" -B re/tools/normal_libm.py --check --libm231 "$LIBM231"
+```

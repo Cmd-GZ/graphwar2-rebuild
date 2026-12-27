@@ -184,9 +184,27 @@ def compare(rows, expected, actual, label):
     return differences.total()
 
 
+def ln_sign_control(rows, expected, actual, count):
+    """Classify the deliberately unpinned negative control on this runtime."""
+    if not 1 <= count <= len(rows):
+        raise ValueError("expected a positive number of log differences")
+    changed = 0
+    for (line, name, raw, _, _), a, b in zip(rows, expected, actual, strict=True):
+        if a == b:
+            continue
+        if (name != "ln" or a.hex() != "7ff8000000000000" or b.hex() != "fff8000000000000"):
+            raise ValueError(f"unexpected control difference at {line}: {name} {raw} {a.hex()} {b.hex()}")
+        changed += 1
+    if changed != count:
+        raise ValueError(f"expected {count} log sign differences, got {changed}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="require exact equality")
+    mode.add_argument("--expect-ln-sign", type=int, metavar="N",
+                      help="negative control: require N log NaN sign changes and no other differences per runtime")
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--expect-abi", choices=("vec", "slice"), help="reject an unexpected player ABI")
     parser.add_argument("--libm231", type=Path, help="also require the isolated sniper libm run")
@@ -220,7 +238,13 @@ def main():
         except (OSError, RuntimeError) as exc:
             parser.error(f"{label} player load failed: {exc}")
         check_binding(player.base, player_slots, path)
-        failures += compare(rows, truth, outputs(player, rows), label + " original vs player")
+        actual = outputs(player, rows)
+        differences = compare(rows, truth, actual, label + " original vs player")
+        if args.expect_ln_sign is None:
+            failures += differences
+        else:
+            ln_sign_control(rows, truth, actual, args.expect_ln_sign)
+            print(label, "negative control confirmed, candidate differs")
     return int(bool(failures))
 
 

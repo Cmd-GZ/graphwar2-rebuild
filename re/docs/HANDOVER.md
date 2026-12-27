@@ -113,6 +113,8 @@ P1 为已完成的迁移记录，行数与截图数据仅对应各批次。接�
 
 ## 2. 环境与常用复算命令
 
+〔观测〕复查 Linux 数学适配时要分开核对[链接目标](06-verification.md#518-linux-数学调用的链接目标)、[实际调用点](06-verification.md#519-求值与采样分别绑定的数学符号)和[运行时库](06-verification.md#520-更换数学库怎样改变正态采样的耗字数)。2.17 目标在控制实验中可直接用普通数学调用。宿主默认构建仍有差异。`--expect-ln-sign` 验证的是预期失败，不能当作原版等值。
+
 本机外部依赖统一位于 `$PWD/.reference/`（已 gitignore），包含 `cargo-home`、`venv`、`godot`、`game`、`replays/gw2-replays-snapshot`、`steam`（含未 strip 的 Android 2.0.60 `.so`）、`windows`（Windows 2.0.60 `.dll`）、`macos`（[itch.io 双架构库](19-android.md#6-itchio-发行包与-macos-符号)）与 `upstream`。
 
 ```bash

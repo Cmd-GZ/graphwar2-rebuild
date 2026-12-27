@@ -3,7 +3,9 @@
 
 --build NEW_DIR requires a local Rust 1.96.0 bin directory (GW2_RUST_BIN),
 Zig 0.13.0 executable (ZIG), cached Cargo sources and a modern GNU host.
---check DIR needs only GNU readelf and the four ELFs. No game is launched.
+--check DIR needs GNU readelf, the reference and the saved ELFs. No game is launched.
+--matrix also builds/checks the plain and video variants targeting glibc
+2.28, 2.29 and 2.31. The controls deliberately have different imports.
 Only the dynamic imports are tested. A local fmodf body is outside this check.
 """
 
@@ -24,8 +26,16 @@ TARGET = "x86_64-unknown-linux-gnu"
 ORIGINAL_SHA = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
 PINNED_SHA = "26e1469481534d41700ca99b44a7ef02d2956608bce08f4eb2d3b4601b10bd3c"
 PLAIN_SHA = "f5aea6368a69f7fb147c5b7fe4e32c8798ecb9a6751abb4fe10de1e42c6183b9"
-LIBS = ("plain-native.so", "plain-glibc217.so", "full-glibc217.so")
 MATH = "cos exp expf log log10 pow sin sincos tan logf".split()
+# Highest imported glibc version in this build, not the installed runtime.
+CEILINGS = {"2.17": "2.17", "2.28": "2.28", "2.29": "2.29", "2.31": "2.30"}
+
+
+def variants(matrix):
+    yield "plain-native.so", None, False
+    for target in CEILINGS if matrix else ("2.17",):
+        for name in ("plain", "full"):
+            yield f"{name}-glibc{target.replace('.', '')}.so", target, name == "full"
 
 
 def sha(path):
@@ -65,19 +75,21 @@ def inspect(path):
     return maths, needed, maximum
 
 
-def check(path, original, *, host=False, video=False):
+def check(path, original, target, video):
     maths, needed, maximum = inspect(path)
-    expected = [x for x in original[0] if video or not x.startswith("logf@")]
-    if host:
-        # The negative control assumes a host with the post-2.29 libm defaults.
-        versions = dict(exp="2.29", log="2.29", pow="2.29", expf="2.27")
-        expected = [name + "@GLIBC_" + versions.get(name, "2.2.5")
-                    for name in MATH if name != "logf"]
+    # The native negative control assumes post-2.29 libm defaults.
+    versions = {}
+    if target in (None, "2.29", "2.31"):
+        versions.update(exp="2.29", log="2.29", pow="2.29")
+    if target != "2.17":
+        versions.update(expf="2.27", logf="2.27")
+    expected = [name + "@GLIBC_" + versions.get(name, "2.2.5")
+                for name in MATH if video or name != "logf"]
     print(f"  same_needed_set={set(needed) == set(original[1])} "
           f"same_needed_order={needed == original[1]} same_max={maximum == original[2]}")
     if maths != sorted(expected):
         raise ValueError(f"{path}: expected {sorted(expected)}")
-    if not host and (set(needed) != set(original[1]) or maximum != original[2]):
+    if target and (set(needed) != set(original[1]) or maximum != CEILINGS[target]):
         raise ValueError(f"{path}: glibc ceiling or DT_NEEDED set differs")
 
 
@@ -102,7 +114,9 @@ def prepare(player):
     module.write_bytes(plain)
 
 
-def zig_env(work, zig):
+def zig_env(work, zig, target):
+    if target not in CEILINGS:
+        raise ValueError(f"unexpected target {target}")
     env = dict(ZIG=str(zig), ZIG_GLOBAL_CACHE_DIR=str(work / "zig-cache"),
                ZIG_LOCAL_CACHE_DIR=str(work / "zig-local"))
     # cc-rs adds a Rust target spelling that Zig 0.13 cannot parse.
@@ -112,7 +126,7 @@ def zig_env(work, zig):
 for arg in "$@"; do
     if [[ "$arg" != --target={TARGET} ]]; then args+=("$arg"); fi
 done
-exec "$ZIG" {mode} -target x86_64-linux-gnu.2.17 "${{args[@]}}"'''
+exec "$ZIG" {mode} -target x86_64-linux-gnu.{target} "${{args[@]}}"'''
         wrapper.write_text("#!/usr/bin/env bash\n" + command + "\n", encoding="ascii")
         wrapper.chmod(0o700)
         env[name + "_x86_64_unknown_linux_gnu"] = str(wrapper)
@@ -126,7 +140,7 @@ def build(args, work, out):
     home = work / "cargo-home"
     env = dict(HOME=str(work), TMPDIR=str(work), PATH=str(rust) + ":" + os.environ["PATH"],
                LC_ALL="C", CARGO_HOME=str(home), RUSTC=str(rust / "rustc"),
-               CARGO_NET_OFFLINE="true", RUSTUP_AUTO_INSTALL="0", CARGO_BUILD_JOBS="2")
+               CARGO_NET_OFFLINE="true", RUSTUP_AUTO_INSTALL="0", CARGO_BUILD_JOBS=str(args.jobs))
     for key in ("LIBCLANG_PATH", "LLVM_CONFIG_PATH"):
         if key in os.environ:
             env[key] = os.environ[key]
@@ -141,26 +155,33 @@ def build(args, work, out):
     # Keep Cargo's cache accounting and locks out of the supplied source cache.
     for name in ("registry", "git"):
         shutil.copytree(args.cargo_home / name, home / name, symlinks=True)
-    wrappers = zig_env(work, zig)
-    for filename in LIBS:
-        host, video = filename == LIBS[0], filename == LIBS[2]
-        target = work / ("native-target" if host else "zig-target")
+    for filename, version, video in variants(args.matrix):
+        # Never reuse C objects between Zig targets. Cargo cannot see changes to
+        # the target baked into our compiler and linker wrappers.
+        dest = work / (version or "native")
+        dest.mkdir(exist_ok=True)
+        target = dest / "target"
         features = "player-build,video-codecs" if video else "player-build"
         command = [rust / "cargo", "build", "--lib", "--release", "--locked", "--offline",
                    "--target", TARGET, "--no-default-features", "--features", features]
         print(f"{filename}: {' '.join(map(str, command))}", flush=True)
         build_env = dict(env, CARGO_TARGET_DIR=str(target))
-        if not host:
-            build_env.update(wrappers)
+        if version:
+            build_env.update(zig_env(dest, zig, version))
         subprocess.run(command, cwd=player, env=build_env, check=True)
-        shutil.copy2(target / TARGET / "release/libgw2_rebuild.so", out / filename)
+        lib = target / TARGET / "release/libgw2_rebuild.so"
+        if (player / "re").exists() or str(player / "re") + "/" in lib.with_suffix(".d").read_text():
+            raise ValueError("unexpected research dependency")
+        shutil.copy2(lib, out / filename)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--build", type=Path, metavar="NEW_DIR")
-    action.add_argument("--check", type=Path, metavar="DIR", help=", ".join(LIBS))
+    action.add_argument("--check", type=Path, metavar="DIR", help="verify saved libraries from --build")
+    parser.add_argument("--matrix", action="store_true", help="include glibc 2.28, 2.29 and 2.31 controls")
+    parser.add_argument("--jobs", type=int, default=2, help="maximum local build jobs (default: 2)")
     parser.add_argument("--original", type=Path, default=ROOT / ".reference/game/libgraphwarrust.so")
     parser.add_argument("--rust-bin", type=Path, default=os.getenv("GW2_RUST_BIN"))
     parser.add_argument("--zig", type=Path, default=os.getenv("ZIG"))
@@ -178,13 +199,15 @@ def main():
     if args.build:
         if out.is_relative_to(ROOT) and not out.is_relative_to(ROOT / ".agent-work"):
             parser.error("use a new directory outside the source tree or under .agent-work")
-        os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:2])
+        if args.jobs < 1:
+            parser.error("job count must be positive")
+        os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:args.jobs])
         out.mkdir()
         with tempfile.TemporaryDirectory(prefix="scratch-", dir=out) as scratch:
             build(args, Path(scratch), out)
-    for name in LIBS:
-        check(out / name, original, host=name == LIBS[0], video=name == LIBS[2])
-    print("PASS: host negative control, glibc 2.17 plain and video import profiles")
+    for name, version, video in variants(args.matrix):
+        check(out / name, original, version, video)
+    print("PASS: host negative control, glibc import profiles", list(CEILINGS) if args.matrix else ["2.17"])
 
 
 if __name__ == "__main__":
