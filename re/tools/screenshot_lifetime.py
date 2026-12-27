@@ -18,6 +18,7 @@ from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
+from gdext_layout import linux_player_layout
 from linux_oracle import REF_DIR, emu
 from play_screen_process_oracle import Panel, events
 from player_machine import CX, DI, DX, IP, R8, R9, SI, SP, Machine
@@ -170,7 +171,8 @@ class Probe:
             self.callback = m.pick("::GraphwarRootNode>::request_permissions_result")
             self.hi = self.root + player_shift(m, self.callback)
             self.ns_none = 0xFFFFFFFF
-            binding, initialized = m.pick("::BindingStorage>::storage::BINDING"), 0x12E8
+            self.layout = linux_player_layout(m, path)
+            binding, initialized = self.layout.binding, self.layout.live
             hash_one = m.sites(HASH)[0]
             rtti = {pc for pc, name in m.symbols if name.endswith(">>::check_rtti")}
             # Stop on the first actual button_rx read, regardless of register allocation.
@@ -404,9 +406,8 @@ class Probe:
         m = self.m
         start = m.pick("::MediaCaptureHost>::save_png")
         end = min(pc for pc, _ in m.symbols if pc > start)
-        binding = m.pick("::BindingStorage>::storage::BINDING")
         table = m.alloc(0x16968)
-        m.wr(binding + 0x12A0, words(table))
+        m.wr(self.layout.eager_ptr_slot("scene"), words(table))
         m.wr(table + 0x16960, words(71))
 
         def argument(u):

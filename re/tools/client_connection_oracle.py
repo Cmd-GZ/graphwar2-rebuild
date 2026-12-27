@@ -12,12 +12,19 @@ from unicorn.x86_const import UC_X86_REG_RCX as CX
 
 from game_client_oracle import ALLOCATION, Client, DI, DX, MASK, SI, SP
 from linux_oracle import _require, ROOT, fixture_mode, jsonl
-from manager_sync_oracle import Sync, words
+from manager_sync_oracle import Sync
 from server_connection_oracle import AGAIN, Server, frame
 
 OUT = ROOT / 'fixtures/client_connection_truth.jsonl'
 FD = 42
 JOIN = struct.pack('<QQQ', 1, 2, 3)
+
+
+def assigned_id(m):
+    # Linux 2.0.60 disconnect checks the tag at 0x4592eb before reading the ID.
+    tag = m.u32(m.conn)
+    _require(tag in (0, 1), ("connection id tag", tag))
+    return tag, m.u32(m.conn + 4) if tag else None
 
 
 class Connection(Client):
@@ -161,6 +168,7 @@ class Connection(Client):
         reason = None
         if self.rq(self.gsm + 168) != 1 << 63:
             reason = self.rd(self.rq(self.gsm + 176), self.rq(self.gsm + 184)).decode()
+        connected, ident = assigned_id(self)
         return dict(op=op, data=None if data is None else data.hex(), fail=fail, busy=busy, local=local,
                     elapsed=self.rq(self.tick + 16) * 10**9 + self.u32(self.tick + 24),
                     results=self.results.copy(),
@@ -168,7 +176,7 @@ class Connection(Client):
                     events=[self.wire(d) for d in self.delivered],
                     writes=self.writes.get(FD, b'').hex(), closed=self.closed.copy(),
                     pending=len(self.bufs[FD] or b''), socket=self.u32(self.stream + 24) == FD,
-                    connected=self.u32(self.conn), id=self.u32(self.conn + 4),
+                    connected=connected, id=ident,
                     state=self.rd(self.state + 21, 1)[0], latch=bool(self.rd(self.conn + 104, 1)[0]),
                     handle=bool(self.rq(self.conn + 80)), game=self.rd(self.gsm + 288, 1)[0],
                     reason=reason, tick=self.u32(self.tick + 64), functions=self.rq(self.functions + 48))
@@ -177,8 +185,10 @@ def cases():
     hello = frame('NewConnection', connection_id=92)
     setup = frame('GameStateInfo', game_state='Setup')
     removed = frame('ConnectionRemoved', connection_id=92, reason='请离开')
-    reply = lambda n: frame('TickReply', current_tick=n)
     request = {'TickRequest': {}}
+
+    def reply(n):
+        return frame('TickReply', current_tick=n)
 
     def trace(seed, script):
         gc.collect()
@@ -191,6 +201,10 @@ def cases():
                 rows.append(c.step(data=item))
             else:
                 rows.append(c.step(item))
+        # The archived integer pair encodes None as (0, 0).
+        for row in rows:
+            if not row['connected']:
+                row['id'] = 0
         return rows
 
     def run(case, *script):

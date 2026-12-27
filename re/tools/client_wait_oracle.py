@@ -11,7 +11,7 @@ import struct
 from capstone import Cs, CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_ARM, CS_MODE_64
 from unicorn import UC_HOOK_CODE, x86_const as x, arm64_const as a
 
-from client_connection_oracle import Connection, FD, frame
+from client_connection_oracle import Connection, FD, assigned_id, frame
 from game_client_oracle import DI, SI, DX
 from linux_oracle import LinuxOracle, ROOT, jsonl
 from macos_history import TARGET, load
@@ -247,7 +247,8 @@ def network(name, chunks, start_ns, observe=None, *, failure=False, limit=None):
         assert c.rq(c.modules + 16) == c.rq(player + 16) == 0
         assert c.rq(c.queue + 48) == c.rq(c.queue + 72) == 0 or not c.u32(c.tick + 64)
         order.append('sleep')
-        rounds.append([c.u32(c.tick + 64), c.u32(c.conn), c.u32(c.conn + 4), c.rq(player + 72)])
+        connected, ident = assigned_id(c)
+        rounds.append([c.u32(c.tick + 64), connected, ident if connected else 0, c.rq(player + 72)])
         i = len(rounds)
         if limit:
             reason = None

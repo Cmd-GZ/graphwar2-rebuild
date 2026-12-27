@@ -3,7 +3,8 @@
 
 Feed synthetic events to the 22-manager clients. Keep the actual tick getters
 and draw calls. Substitute either the host time or the frozen instant, plus
-scene lookup, packed array and engine APIs. No wall time or rendering needed.
+scene lookup, packed array and engine APIs. Trace BaseMut entry and release
+at the mock boundaries. No wall time or rendering needed.
 """
 
 import argparse
@@ -11,6 +12,7 @@ from pathlib import Path
 from struct import pack, unpack
 
 from entity_ring_oracle import Ring, frames
+from gdext_layout import linux_player_layout
 from input_signal_lifetime import Player
 from level_generator_oracle import Oracle as Generator
 from linux_oracle import LinuxOracle
@@ -18,6 +20,7 @@ from linux_oracle import _require as check
 from plane_oracle import PlaneOracle
 from player_client_machine import PlayerRoom
 from player_machine import CX, DI, DX, R8, R9, SI, XMM0
+from setup_pair import CONTROL, NODE, WRITER
 from unicorn import UC_HOOK_CODE
 
 MASK = 2**64 - 1
@@ -42,12 +45,35 @@ def timers(m):
 
 
 def transform(m, u):
-    # Ignore the root lookup before entering the numerical draw path.
+    if not m.legacy:
+        m.receiver(u, "transform")
+        prefix = ["wrapper"] if m.wrapped else ["base", "clone", "cast", "root", "end", "bind"]
+        if m.before_view:
+            expected = ["upcast_ref", "size", "team", "base", "upcast_ref", "transform"]
+        else:
+            expected = ["base", "clone", "upcast_ref", "size", "team", "upcast_ref", "transform"]
+        check(m.pre == prefix + expected, ("view", m.pre, prefix + expected))
+        check(m.view_guard is not None, "transform outside BaseMut")
+        check((u.reg_read(DI) == m.size_arg) != m.before_view, ("receiver", m.pre))
+    # Require the guard drop as the first post-transform operation in draw().
     m.ops.clear()
     m.views.append(tuple(x32(u, 5)))
 
 
 class Packed:
+    def render(self, value):
+        # Replay and live-room probes can enter with their own clock state.
+        self.pre = []
+        self.view_guard = self.upcast = self.size_arg = None
+        count = self.rq(self.owner)
+        state = self.render_frame(value)
+        check(self.rq(self.owner) == count and self.rq(self.owner + 16) == 0, "backend not restored")
+        if not self.wrapped:
+            check(self.rq(self.guard + 16) == 0, "root still borrowed")
+        if not self.legacy:
+            check(self.view_guard is None and self.pre[-1:] == ["end"], ("view release", self.pre))
+        return state
+
     def sincos(self, u):
         self.trig.append(u.reg_read(XMM0) & MASK)
         return Generator.sincos(self, u)
@@ -117,15 +143,80 @@ class Packed:
     def release(self, u):
         self.ops.append(("release", self.rq(u.reg_read(DI))))
 
-    def guard(self, u):
+    def enter_guard(self, u):
+        check(self.view_guard is None, ("missing view release", self.pre))
+        if not self.views and not self.legacy:
+            if self.pre:
+                self.borrowed()
+            check(u.reg_read(SI) == self.scene, self.pre)
+            self.view_guard = u.reg_read(DI)
+            self.pre.append("base")
         self.ops.append(("base", 0))
-        self.wr(u.reg_read(DI), Q(1, 2, 3, 4, 5))
+        self.wr(u.reg_read(DI), Q(0, 0, 0, 1, 2))
 
     def unguard(self, u):
+        if self.view_guard is not None:
+            check(self.view_guard == u.reg_read(DI), ("guard", self.pre))
+            self.view_guard = None
+            self.pre.append("end")
         self.ops.append(("end", 0))
+
+    def rtti(self, u):
+        if not self.views and not self.legacy:
+            verb = self.rd(u.reg_read(SI), u.reg_read(DX)).decode()
+            p = u.reg_read(DI)
+            if verb == "clone":
+                check(self.view_guard is not None and p == self.view_guard + 24, self.pre)
+            if verb == "upcast_ref":
+                self.upcast = p
+            self.pre.append(verb)
+
+    def borrowed(self):
+        check(self.rq(self.owner + 16) == 1, ("backend borrow", self.pre))
+        if not self.wrapped:
+            check(self.rq(self.guard + 16) == 0, ("root borrow", self.pre))
+
+    def receiver(self, u, call):
+        self.borrowed()
+        p = u.reg_read(DI)
+        check(p == self.upcast, (call, self.pre))
+        if not self.before_view:
+            check(self.view_guard is not None and p != self.view_guard + 24, (call, self.pre))
+            check(self.rd(p, 16) == Q(1, 2), self.pre)
+        self.pre.append(call)
+
+    def size(self, u):
+        if not self.legacy:
+            self.receiver(u, "size")
+            self.size_arg = u.reg_read(DI)
+        PlaneOracle.get_size(self, u)
+
+    def team(self, u):
+        self.borrowed()
+        check(u.reg_read(DI) == self.owner + 0x1F8, ("team receiver", self.pre))
+        self.pre.append("team")
+
+    def cast_node(self, u):
+        check((u.reg_read(SI), u.reg_read(DX)) == (1, 2))
+        self.pre.append("cast")
+        PlaneOracle.tree(self, u)
+
+    def lookup(self, u):
+        check((u.reg_read(SI), u.reg_read(DX)) == (1, 2))
+        self.pre.append("root")
+        PlaneOracle.node(self, u)
+
+    def bind(self, u):
+        check(self.rd(u.reg_read(DI), 24) == Q(1, 2, 3))
+        check(self.rq(self.guard + 16) == self.rq(self.owner + 16) == 0)
+        self.pre.append("bind")
+        self.wr(self.guard + 16, Q(1, 0, 0, 0))
+        return PlaneOracle.root_node(self, u)
 
 
 class Original(Packed, Ring):
+    render_frame = Ring.render
+
     def __init__(self):
         self.clock_calls = []
         super().__init__()
@@ -135,7 +226,15 @@ class Original(Packed, Ring):
         self.start_arrays(
             iter((0x9BC098, 0x9BC0A0, 0x9BB200, 0x9BB208, 0x9BC0A8, 0x9BC0B0, 0x9BB1F0, 0x9BB1F8))
         )
-        self.hook(0x4B1800, lambda u: self.ops.append(("base", 0)) or PlaneOracle.plane_base(self, u))
+        self.wrapped = self.before_view = False
+        self.hook(0x4B1800, self.enter_guard)
+        self.hook(0x4066C0, self.rtti)
+        self.hook(0x447E20, self.cast_node)
+        self.hook(0x3AB590, self.lookup)
+        self.hook(0x4095A0, self.bind)
+        self.hook_funcs.pop(self.rq(0x9BB7C0))  # Execute the real root release.
+        self.hook(self.rq(0x9BB000), self.size)
+        self.trace(0x4BE6E0, lambda u, pc: self.team(u))
         self.hook(0x47FB90, self.unguard)
         self.hook(self.rq(0x9BBED0), self.sincos)
         self.entry = 0x4B2890
@@ -157,7 +256,7 @@ class Mirror(Packed, PlayerRoom):
     _hook = Player._hook
     remote_event = Player.remote_event
 
-    def __init__(self, path):
+    def __init__(self, path, before_view=False):
         super().__init__(path, 77)
         self.legacy = not any(
             name.endswith(
@@ -193,23 +292,51 @@ class Mirror(Packed, PlayerRoom):
         self.entry = self.pick(
             "::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::draw"
         )
-        self._hook("::entity_drawer::EntityDrawer>::live_backend", self.backend)
-        self._hook("::Control>::get_size", lambda u: PlaneOracle.get_size(self, u))
+        self.before_view = before_view
+        wrapper = "::entity_drawer::EntityDrawer>::live_backend"
+        self.wrapped = any(s.endswith(wrapper) for _, s in self.symbols)
+        if self.wrapped:
+            self._hook(wrapper, self.backend)
+        else:
+            self.root = self.alloc(0x1700)
+            self.guard = self.alloc(0x50)
+            bias = 0x1668 if any(s == WRITER for _, s in self.symbols) else 0x168
+            self.wr(self.root + bias, Q(self.owner))
+            self._hook("::Gd<" + CONTROL + ">>::owned_cast::<" + NODE + ">", self.cast_node)
+            self._hook(
+                "::get_node_by_name::<gw2_rebuild::graphwar_root_node::GraphwarRootNode>", self.lookup
+            )
+            self._hook("::GraphwarRootNode>>::bind", self.bind)
+        self._hook("::Control>::get_size", self.size)
+        if not self.legacy:
+            Player._trace(self, "::GraphwarDrawUtil>::get_team_overview", self.team)
         self._hook("::CanvasItem>::draw_arc_full", self.arc)
         self._hook("::CanvasItem>::draw_set_transform_full", lambda u: transform(self, u))
         self._hook("::InitTracker>::assert_constructed", lambda u: 0)
         self._hook(
             "::entity_drawer::EntityDrawer as godot_core::obj::traits::WithBaseField>::base_mut",
-            self.guard,
+            self.enter_guard,
         )
         self._hook("::Control>>::from_obj_sys_weak", lambda u: u.reg_write(DX, 3) or 2)
         for pc, name in set(self.symbols):
             if name.endswith("::Control>>::check_rtti"):
-                self._hook(pc, lambda u: 0)
-        self._hook(
-            "::Control>>::cast::<gw2_rebuild::entity_drawer::EntityDrawer>",
-            lambda u: self.wr(u.reg_read(DI), Q(1, 2, self.scene)),
-        )
+                self._hook(pc, self.rtti)
+        # The polygon path can inline base_mut. Stub its checked conversion
+        # before constructing the same simulated guard as the arc path.
+        cast = "::Control>>::cast::<gw2_rebuild::entity_drawer::EntityDrawer>"
+        if any(n.endswith(cast) for _, n in self.symbols):
+            self._hook(cast, lambda u: self.wr(u.reg_read(DI), Q(1, 2, self.scene)))
+        else:
+            self._hook(
+                "::entity_drawer::EntityDrawer as godot_core::obj::traits::WithBaseField>::to_gd",
+                self.drawer_handle,
+            )
+            layout = linux_player_layout(self, path)
+            self.wr(layout.binding + layout.live, b"\1")
+            self._hook("::BindingStorage>::ensure_main_thread", lambda u: None)
+            ident = self.alloc(16)
+            self.wr(layout.binding + 0x460, Q(ident))
+            self._hook(ident, self.instance_id)
         prefix = "::InaccessibleGuard<gw2_rebuild::entity_drawer::EntityDrawer>>::new"
         if not any(t.endswith(prefix) for _, t in self.symbols):
             prefix = "::InstanceStorage<gw2_rebuild::entity_drawer::EntityDrawer> as godot_core::storage::instance_storage::Storage>::get_inaccessible"
@@ -244,7 +371,16 @@ class Mirror(Packed, PlayerRoom):
             check(len(pcs) == 1, (name, pcs))
             self._hook(pcs.pop(), lambda u, n=n: self.packed(u, n))
 
+    def instance_id(self, u):
+        check(u.reg_read(DI) == 2, ("instance ID", u.reg_read(DI)))
+        return 3
+
+    def drawer_handle(self, u):
+        check(u.reg_read(SI) == self.scene, ("polygon owner", self.pre))
+        self.wr(u.reg_read(DI), Q(1, 2, self.scene))
+
     def backend(self, u):
+        self.pre.append("wrapper")
         self.wr(self.owner, Q(self.rq(self.owner) + 1))
         return self.owner
 
@@ -312,7 +448,7 @@ class Mirror(Packed, PlayerRoom):
         # Match Ring.feed: dispatch a whole batch before running subscribers.
         self.invoke(self.pump, self.handler)
 
-    def render(self, value):
+    def render_frame(self, value):
         self.order, self.arcs, self.arrows = [], [], []
         self.invoke(self.entry, self.scene)
         check(self.rq(self.owner) == 2 and self.rq(self.owner + 16) == 0)
@@ -479,6 +615,8 @@ def run(m, mode):
         check(free == frozen, (mode, label, "running vs frozen"))
         result[label] = free
     check(len(result) == 26)
+    if not m.legacy:
+        print("draw prelude", " ".join(m.pre))
     counts = [
         2 * sum(len(group[index]) for row in result.values() for group in row[4]) for index in (0, 1)
     ]
@@ -530,16 +668,47 @@ def compare(mode, orig, data, previous):
     print("previous" if previous else "matched", changes)
 
 
+def negatives():
+    for pc, opcode, tag in (
+        (0x4B2A09, "e8b23cf5ff", "view"),
+        (0x4B2A5A, "e881bc0000", "view"),
+        (0x4B2B03, "e888d0fcff", "missing view release"),
+    ):
+        guest = Original()
+        check(guest.rd(pc, 5) == bytes.fromhex(opcode), hex(pc))
+        guest.wr(pc, b"\x90" * 5)
+        guest.uc.ctl_flush_tb()
+        try:
+            run(guest, "SimultaneousTurns")
+        except AssertionError as error:
+            check(error.args[0][0] == tag, (hex(pc), str(error)))
+            print("rejected", hex(pc), tag)
+        else:
+            raise AssertionError(("missing view check", hex(pc)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument("--negative", action="store_true")
     parser.add_argument(
         "--previous", type=Path, help="negative control with slice arrays and the old third arc"
     )
     parser.add_argument(
-        "--player", type=Path, help="unstripped candidate player with the dynamic two-array call"
+        "--player",
+        type=Path,
+        help="unstripped player with a shared view guard and dynamic two-array call",
+    )
+    parser.add_argument(
+        "--before-view",
+        type=Path,
+        action="append",
+        default=[],
+        help="negative control with a separate size read before the transform guard",
     )
     args = parser.parse_args()
+    if args.negative:
+        negatives()
     for mode in ("SimultaneousTurns", "SequentialTurns"):
         orig = run(Original(), mode)
         for label, (tick, angle, end, _) in WITNESSES.items():
@@ -550,9 +719,12 @@ def main():
             check(any(arcs[2][4] == end for arcs, _ in rings), (label, mode))
             arrows = [triangles[2][2][1] for _, triangles in rings if triangles]
             check(arrows and all(actual == angle for actual in arrows), (label, mode, arrows))
-        for path, previous in [(args.previous, True), (args.player, False)]:
+        cases = [(args.previous, True, False), (args.player, False, False)]
+        cases.extend((p, False, True) for p in args.before_view)
+        for path, previous, before_view in cases:
             if path:
-                m = Mirror(path)
+                m = Mirror(path, before_view)
+                check(previous or before_view or not m.wrapped, "unexpected backend wrapper")
                 compare(mode, orig, run(m, mode), previous)
                 check(previous == m.legacy, "unexpected polygon API")
     print("ring comparison passed")

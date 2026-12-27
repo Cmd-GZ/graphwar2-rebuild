@@ -12,6 +12,7 @@ from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
 from gdext_symbols import backend_subscriptions
+from gdext_layout import linux_player_layout
 from linux_oracle import LinuxOracle, _require as check, emu
 from player_machine import Machine, DI, SI, DX, CX, R8, R9, IP
 
@@ -103,8 +104,9 @@ class Probe:
             for k in METHODS:
                 (pc,) = {p for p, s in m.symbols if s.startswith("<" + SETUP) and s.endswith(">::" + k)}
                 self.entries[k] = pc
-            table = m.pick("::BindingStorage>::storage::BINDING")
-            m.wr(table + 0x12E8, b"\1")
+            layout = linux_player_layout(m, path)
+            table = layout.binding
+            m.wr(table + layout.live, b"\1")
             self.register_player()
         m.wr(table + 0xB10, q(drop))
 

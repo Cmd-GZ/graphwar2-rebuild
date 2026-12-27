@@ -206,6 +206,20 @@ def old_lazy_sites(vm, code, ready, sizes, one, text):
     return new, cast, ref
 
 
+def check_preserved(vm, start, end, reg):
+    """A clipped entry can reuse a callee-saved input only if its producer still reaches it."""
+    eq(19 <= reg <= 28, True)
+    cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    cs.detail = True
+    cursor = start
+    for insn in cs.disasm(vm.rd(start, end - start), start):
+        eq(insn.address, cursor)
+        cursor += insn.size
+        written = {insn.reg_name(r) for r in insn.regs_access()[1]}
+        eq(written & {f"x{reg}", f"w{reg}"}, set())
+    eq(cursor, end)
+
+
 def player_sites(vm, text):
     eq(vm.data[:6], b"\x7fELF\x02\x01")
     eq(struct.unpack_from("<HH", vm.data, 16), (3, 183))
@@ -243,12 +257,23 @@ def player_sites(vm, text):
     else:
         vm.load = one(ctrl + "load_items::<")
         (call,) = [i for i, (op, a) in code.items() if op == "bl" and int(a[1:], 0) == vm.load]
-        # The next flag is reloaded either before the slot store or after both guard drops.
+        # The flag may be reloaded before the slot store or after both guard drops,
+        # or kept in callee-saved w27 across load_items.
         early = code[call - 64] == ("ldr", "w20, [sp, #0x64]")
         vm.start, vm.end = call - (0xBC if early else 0xB8), call + 28
         eq(code[call - (68 if early else 64)], ("ldr", "x8, [x22, #0x10]"))
-        if not early:
+        test = vm.end
+        if early:
+            flag = "w20"
+        elif code[call - 0x29C] == ("ldr", "w27, [sp, #0x14]"):
+            eq(code[call - 0xE4], ("tbz", f"w27, #0, #{call - 0xD4:#x}"))
+            check_preserved(vm, call - 0x298, test, 27)
+            flag = "w27"
+        else:
             eq(code[vm.end], ("ldr", "w8, [sp, #0x44]"))
+            test += 4
+            flag = "w8"
+        eq(code[test], ("tbz", f"{flag}, #0, #{test + 16:#x}"))
         # The root and node pair must still be in x19 and x24/x20.
         eq(code[vm.start - 8], ("mov", "x20, x25"))
         eq(code[vm.start - 4], ("mov", "x24, x26"))
@@ -279,18 +304,24 @@ def player_sites(vm, text):
         for _, _, op, a in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(vm.rd(pc, end - pc), pc)
         if op == "bl"
     }
-    (scene,) = {
-        pc
-        for pc, _, s in text
-        if pc in called and "::save_load::load::<" in s and s.endswith("::PackedScene, &str>")
-    }
+    # Some builds inline load::<PackedScene> inside PlayerScreenHost::instantiate.
+    # Follow the called specialization, even if another codegen unit still has load.
+    scenes = set()
+    for pc, _, name in text:
+        if pc not in called:
+            continue
+        if "::save_load::load::<" in name and name.endswith("::PackedScene, &str>"):
+            scenes.add((pc, "scene"))
+        if "::save_load::load_impl::<" in name and name.endswith("::PackedScene>"):
+            scenes.add((pc, "scene_impl"))
+    ((scene, load_kind),) = scenes
     vm.ops = {
         one("__rustc::__rust_no_alloc_shim_is_unstable_v2"): "shim",
         one("__rustc::__rust_alloc"): "alloc",
         one("__rustc::__rust_dealloc"): "free",
         one("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>"): "vbox",
         new: "default",
-        scene: "scene",
+        scene: load_kind,
         one("::PackedScene>::instantiate_as::<", "::Control>"): "instantiate",
         one("::Control>>::owned_cast::<", "::Node>"): "control_node",
         one("::GraphwarNodes>::get_node_by_name_rec::<", "::GraphwarButton>"): "child",
@@ -311,6 +342,10 @@ def player_sites(vm, text):
         one("::RefCounted>::init_ref"): "reference",
         one("<alloc::string::String as core::clone::Clone>::clone"): "clone_str",
     }
+    if load_kind == "scene_impl":
+        path_arg = one("<&str as ", "::AsArg<", "::GString>>::into_arg")
+        eq(path_arg in called, True)
+        vm.ops[path_arg] = "scene_path"
     for k in ("skin", "face", "hat"):
         vm.ops[one(f"::GraphwarTextureLoader>::get_{k}_texture")] = k
     if vm.prev:
@@ -421,7 +456,7 @@ class Grid(A64):
         self.events, self.sites, self.trace, self.inserted = [], {}, deque(maxlen=12), []
         self.callbacks = {}
         self.index, self.group = -1, -1
-        self.scene = None
+        self.scene = self.path_arg = None
         self.count = 0
         try:
             self.uc.emu_start(self.start, self.end, count=120000)
@@ -559,12 +594,24 @@ class Grid(A64):
                     ),
                     *self.icon,
                 )
-            elif op == "scene":
+            elif op == "scene_path":
+                # Trace an owned GString through load_impl and its matching drop.
                 eq(self.word(0), SCENE)
+                eq(self.path_arg, None)
+                self.path_arg = d + 8
+                out(0, 0x7000 + self.count)
+            elif op in ("scene", "scene_impl"):
                 self.event("scene", self.count)
                 self.scene = gd(500 + self.count)
-                pairret(self.scene)
+                if op == "scene":
+                    eq(self.word(0), SCENE)
+                    pairret(self.scene)
+                else:
+                    eq(x, self.path_arg)
+                    eq(self.rq(x), 0x7000 + self.count)
+                    out(MASK, *self.scene)
             elif op == "instantiate":
+                eq(self.path_arg, None)
                 eq(self.pair(x), self.scene)
                 self.entry = gd(100 + self.count)
                 self.event("instance", self.count)
@@ -617,6 +664,10 @@ class Grid(A64):
                 self.event("text", self.count, self.name)
                 self.string = self.alloc(8)
                 self.put(0, self.string)
+            elif op == "text_drop" and self.path_arg is not None:
+                eq(x, self.path_arg)
+                eq(self.rq(x), 0x7000 + self.count)
+                self.path_arg = None
             elif op == "text_drop":
                 eq(x, self.obj + 136)
                 self.event("text_drop", self.count)

@@ -355,6 +355,7 @@ use {
     crate::entity_drawer::{self, Vec2 as BoardVec2},
     crate::graphwar_game_client::GraphwarGameClient,
     crate::graphwar_life_manager::LifeState,
+    crate::graphwar_nodes::GraphwarNodes,
     crate::graphwar_plane_pos_manager::GraphwarPlanePosManager,
     crate::graphwar_root_node::GraphwarRootNode,
     crate::graphwar_texture_loader::GraphwarTextureLoader,
@@ -362,9 +363,7 @@ use {
         canvas_item::TextureFilter, Control, IControl, PackedScene, RichTextLabel, Sprite2D,
     },
     godot::prelude::*,
-    std::cell::RefCell,
     std::collections::HashMap,
-    std::rc::Rc,
 };
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
@@ -376,7 +375,9 @@ use {
     godot::classes::image::Format,
     godot::classes::{FileAccess, Image, ImageTexture, ResourceLoader, Texture2D},
     godot::obj::Singleton,
+    std::cell::RefCell,
     std::collections::BTreeMap,
+    std::rc::Rc,
 };
 
 #[cfg(feature = "gdext-bindings")]
@@ -463,26 +464,6 @@ const _: () = {
 
 #[cfg(feature = "gdext-bindings")]
 impl EntityDrawer {
-    fn scene_root(&self) -> Option<Gd<GraphwarRootNode>> {
-        use crate::graphwar_nodes::GraphwarNodes;
-
-        let node = self.to_gd().upcast::<godot::classes::Node>();
-        #[cfg(not(feature = "player-build"))]
-        if !node.is_inside_tree() {
-            return None;
-        }
-        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
-        #[cfg(feature = "player-build")]
-        let root = Some(root.unwrap());
-        root
-    }
-
-    fn live_backend(&self) -> Option<Rc<RefCell<crate::graphwar_backend::GraphwarBackend>>> {
-        let root = self.scene_root()?;
-        let backend = root.bind().get_graphwar_backend();
-        Some(backend)
-    }
-
     fn remove_sprites_from_hashmap(
         sprites: &mut HashMap<u32, Gd<Sprite2D>>,
         positions: &GraphwarPlanePosManager,
@@ -573,17 +554,6 @@ impl EntityDrawer {
                 }
             }
         }
-    }
-
-    fn begin_rings(&mut self, size: Vector2, packed: u32) {
-        let (tx, ty, sx, sy) = ring_transform(size, packed);
-        #[cfg(not(feature = "player-build"))]
-        self.diag_begin_draw_record([tx as f64, ty as f64, sx as f64, sy as f64]);
-        self.base_mut()
-            .draw_set_transform_ex(Vector2::new(tx, ty))
-            .rotation(0.0)
-            .scale(Vector2::new(sx, sy))
-            .done();
     }
 
     fn draw_arcs(&mut self, _id: i64, input: entity_drawer::EntityRingInput) {
@@ -1027,27 +997,65 @@ impl IControl for EntityDrawer {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_ready_calls();
 
-        let myself = self.to_gd();
-        let callable = myself.callable(entity_drawer::RESIZED_HANDLER);
-        let err = self
-            .base_mut()
+        let callable = self.base().callable(entity_drawer::RESIZED_HANDLER);
+        self.base_mut()
             .connect(entity_drawer::RESIZED_SIGNAL, &callable);
-        if err != godot::global::Error::OK {
-            godot_warn!("EntityDrawer::ready: failed to connect resized signal: {err:?}");
-        }
         self.kernel_dirty = true;
-        let Some(backend) = self.live_backend() else {
+        #[cfg(feature = "player-build")]
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.base().clone().upcast(), "GraphwarRootNode").unwrap();
+        #[cfg(not(feature = "player-build"))]
+        let Some(root) = self.scene_root() else {
             return;
         };
-        let mut backend = backend.borrow_mut();
-        for event in entity_drawer::READY_EVENTS {
-            let drawer = self.to_gd();
-            backend.subscribe_to_event(event, Box::new(move |_| {
-                drawer.clone().bind_mut().kernel_dirty = true;
-            }));
-            #[cfg(not(feature = "player-build"))]
-            self.diag_inc_kernel_subscriptions();
-        }
+        let graphwar_backend = root.bind().get_graphwar_backend();
+
+        let drawer = self.to_gd();
+        graphwar_backend.borrow_mut().subscribe_to_event(
+            entity_drawer::READY_EVENTS[0],
+            Box::new(move |_| drawer.clone().bind_mut().kernel_dirty = true),
+        );
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_kernel_subscriptions();
+
+        let drawer = self.to_gd();
+        graphwar_backend.borrow_mut().subscribe_to_event(
+            entity_drawer::READY_EVENTS[1],
+            Box::new(move |_| drawer.clone().bind_mut().kernel_dirty = true),
+        );
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_kernel_subscriptions();
+
+        let drawer = self.to_gd();
+        graphwar_backend.borrow_mut().subscribe_to_event(
+            entity_drawer::READY_EVENTS[2],
+            Box::new(move |_| drawer.clone().bind_mut().kernel_dirty = true),
+        );
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_kernel_subscriptions();
+
+        let drawer = self.to_gd();
+        graphwar_backend.borrow_mut().subscribe_to_event(
+            entity_drawer::READY_EVENTS[3],
+            Box::new(move |_| drawer.clone().bind_mut().kernel_dirty = true),
+        );
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_kernel_subscriptions();
+
+        let drawer = self.to_gd();
+        graphwar_backend.borrow_mut().subscribe_to_event(
+            entity_drawer::READY_EVENTS[4],
+            Box::new(move |_| drawer.clone().bind_mut().kernel_dirty = true),
+        );
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_kernel_subscriptions();
+
+        let drawer = self.to_gd();
+        graphwar_backend.borrow_mut().subscribe_to_event(
+            entity_drawer::READY_EVENTS[5],
+            Box::new(move |_| drawer.clone().bind_mut().kernel_dirty = true),
+        );
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_kernel_subscriptions();
     }
 
     /// Updates sprite layers on dirty frames, fades dead name labels every frame, frees removed entities, and queues a redraw.
@@ -1055,6 +1063,9 @@ impl IControl for EntityDrawer {
         let _probe = crate::time_probe::TimeProbe::new("src/entity_drawer.rs:585", false);
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_process_calls();
+        #[cfg(feature = "player-build")]
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.base_mut().clone().upcast(), "GraphwarRootNode").unwrap();
+        #[cfg(not(feature = "player-build"))]
         let Some(root) = self.scene_root() else {
             #[cfg(not(feature = "player-build"))]
             {
@@ -1064,8 +1075,8 @@ impl IControl for EntityDrawer {
             }
             return;
         };
-        let backend = root.bind().get_graphwar_backend();
-        let backend = backend.borrow();
+        let graphwar_backend = root.bind().get_graphwar_backend();
+        let backend = graphwar_backend.borrow();
         let loader = root.bind().get_texture_loader();
         let play = root.bind().play_screen_control();
         let (Some(client), Some(play)) = (backend.client.as_ref(), play) else {
@@ -1120,29 +1131,44 @@ impl IControl for EntityDrawer {
     fn draw(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_draw_calls();
-        if let Some(backend) = self.live_backend() {
-            let backend = backend.borrow();
-            let Some(client) = backend.client.as_ref() else {
-                #[cfg(not(feature = "player-build"))]
-                self.diag_clear_last_draw();
-                return;
-            };
-            let size = self.base().get_size();
-            self.begin_rings(size, self.layout_team_overview(Some(client)));
-            self.draw_rings(client);
-        } else {
+        #[cfg(feature = "player-build")]
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.base_mut().clone().upcast(), "GraphwarRootNode").unwrap();
+        #[cfg(not(feature = "player-build"))]
+        let Some(root) = self.scene_root() else {
+            self.diag_draw_standalone();
+            self.diag_finish_draw_record();
+            return;
+        };
+        let graphwar_backend = root.bind().get_graphwar_backend();
+        let backend = graphwar_backend.borrow();
+        let Some(client) = backend.client.as_ref() else {
+            #[cfg(not(feature = "player-build"))]
+            self.diag_clear_last_draw();
+            return;
+        };
+        #[cfg(not(feature = "player-build"))]
+        let record;
+        {
+            let base = self.base_mut();
+            let mut view = base.clone();
+            let size = view.get_size();
+            let team = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(Some(client)).packed();
+            let (tx, ty, sx, sy) = ring_transform(size, team);
+            view.draw_set_transform_ex(Vector2::new(tx, ty))
+                .rotation(0.0)
+                .scale(Vector2::new(sx, sy))
+                .done();
             #[cfg(not(feature = "player-build"))]
             {
-                let (packed, rings) = self.diag_standalone_rings();
-                self.begin_rings(self.base().get_size(), packed);
-                for (id, input, arrows) in rings {
-                    self.draw_arcs(id, input);
-                    if arrows {
-                        self.draw_arrows(input);
-                    }
-                }
+                record = (team, [tx as f64, ty as f64, sx as f64, sy as f64]);
             }
         }
+        #[cfg(not(feature = "player-build"))]
+        {
+            self.diag_write_team_overview(i64::from(record.0));
+            self.diag_begin_draw_record(record.1);
+        }
+        self.draw_rings(client);
         #[cfg(not(feature = "player-build"))]
         self.diag_finish_draw_record();
     }

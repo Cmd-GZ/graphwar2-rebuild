@@ -82,11 +82,13 @@ class Run(Probe):
             ctrl = m.alloc(16 * 24 + 32) + 16 * 24
             m.wr(ctrl, b"\xff" * 32)
             m.wr(self.scene + off, q(ctrl, 15, 14, 0, 12345, 67890))
-        self.slot = 0
+        self.slot = None
         self.row = 0
         self.slots = 5
+        self.variant = m.alloc(24)
+        self.converting = False
         table = m.rq(0x9BA6B0) if original else m.pick("::BindingStorage>::storage::BINDING")
-        for off, fn in [(0x3D8, lambda u: 0), (0xC10, lambda u: self.log("drop.children"))]:
+        for off, fn in [(0x3D8, self.element), (0xC10, lambda u: self.log("drop.children"))]:
             pc = m.alloc(8)
             m.wr(table + off, q(pc))
             self.hook(pc, fn)
@@ -132,7 +134,14 @@ class Run(Probe):
         h(0x8AEFF0, "::Node>::add_child_full", lambda u: self.log("add_child"))
         h(0x8BC750, "::AnyArray>::len", lambda u: self.slots)
         h(0x89B5B0, "godot_core::builtin::to_i64", self.at)
-        h(0x44CCC0, "::Node> as |::FromGodot>::from_variant", lambda u: u.reg_write(DX, 2) or 3456)
+        if original or any(
+            "::Node> as " in n and n.endswith("::FromGodot>::from_variant") for _, n in m.symbols
+        ):
+            h(0x44CCC0, "::Node> as |::FromGodot>::from_variant", self.from_variant)
+        else:
+            # When ArrayIter::next inlines from_variant, it receives a tagged
+            # RawGd through the caller-provided return slot instead.
+            h(0, "::Node> as |::GodotFfiVariant>::ffi_from_variant", self.raw_variant)
         self.nodes[3456] = "slot"
         h(0x4068F0, "::Node>>::check_rtti", self.rtti)
         h(0x8AA900, "::Node as godot_core::obj::traits::GodotClass>::class_id", lambda u: 1)
@@ -157,10 +166,14 @@ class Run(Probe):
             "::Object>::call::<&str>",
             lambda u: self.log("texture", self.nodes[m.rq(u.reg_read(SI))], self.tex),
         )
-        h(0x88D750, "::RefCounted>::unreference", lambda u: self.log("texture.unref") or 0)
-        h(0x88DCC0, "::RefCounted>::init_ref", lambda u: self.log("texture.ref") or 1)
-        if original:
-            self.hook(0x405D20, lambda u: 0)
+        h(0x88D750, "::RefCounted>::unreference", lambda u: self.texture_ref(u, False))
+        h(0x88DCC0, "::RefCounted>::init_ref", lambda u: self.texture_ref(u, True))
+        # The older binding checks both Texture2D and RefCounted. Keep
+        # the second check separate from the controller's trace.
+        self.check_refs = original or any(n.endswith("::RefCounted>>::check_rtti") for _, n in m.symbols)
+        self.pending_ref = None
+        if self.check_refs:
+            h(0x405D20, "::RefCounted>>::check_rtti", self.ref_check)
         for pc, key in [(0x4C2EF0, "soldiers"), (0x4C1E40, "name"), (0x4C2140, "rank")]:
             h(pc, "::GraphwarSetupControl>::update_" + key, lambda u, key=key: self.log(key), True)
         for pc, key in [(0x46BA20, "name"), (0x46BFE0, "rank"), (0x46A770, "soldiers")]:
@@ -207,7 +220,39 @@ class Run(Probe):
         self.log("cast", self.nodes[u.reg_read(SI)])
         self.m.wr(u.reg_read(DI), q(0, u.reg_read(SI), u.reg_read(DX)))
 
+    def ref_check(self, u):
+        check(self.pending_ref is None)
+        self.pending_ref = (u.reg_read(DI), u.reg_read(SI))
+
+    def texture_ref(self, u, add):
+        p = u.reg_read(DI)
+        handle = self.m.rq(p), self.m.rq(p + 8)
+        check(handle[0] in self.tnames and handle[1] == 2, handle)
+        if self.check_refs:
+            check(self.pending_ref == handle, (self.pending_ref, handle))
+            self.pending_ref = None
+        self.log("texture.ref" if add else "texture.unref")
+        return int(add)
+
+    def element(self, u):
+        check(u.reg_read(SI) == self.slot < self.slots and not self.converting)
+        self.slot = None
+        self.converting = True
+        return self.variant
+
+    def from_variant(self, u):
+        check(self.converting and u.reg_read(DI) == self.variant)
+        self.converting = False
+        u.reg_write(DX, 2)
+        return 3456
+
+    def raw_variant(self, u):
+        check(self.converting and u.reg_read(SI) == self.variant)
+        self.converting = False
+        self.m.wr(u.reg_read(DI), q(2, 3456, 2))
+
     def at(self, u):
+        check(self.slot is None and not self.converting)
         self.slot = u.reg_read(DI)
         self.log("slot", self.slot)
         return self.slot
@@ -263,6 +308,7 @@ class Run(Probe):
             raise
         else:
             raise RuntimeError("no leader")
+        check(self.slot is self.pending_ref is None and not self.converting)
         check(m.rd(self.state, 48) == self.initial)
         check([m.rq(x + 16) for x in self.refs] == [1] + [0] * 8)
         for p in [self.backend, self.backend + 16, self.loader]:

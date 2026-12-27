@@ -10821,3 +10821,107 @@ for shift in -1 0 1; do
     "$P" -B re/tools/effect_process_scene.py --check --clock "$shift"
 done
 ```
+
+## 391. 普通按钮与长按动画的基类句柄
+
+〔观测〕[按钮初始化](../tools/button_ready.py)从 Linux 2.0.60 `0x4e3f20` 开始执行。`0x4e3f40/0x4e3fb9/0x4e4032/0x4e40ab` 四次调 `0x44b0b0`。每次都在 `0x44b0db` 通过绑定表 `+0x460` 取实例 ID，返回两个字的基类弱句柄。依次给四个不同 ID，前三个到达 `pressed`、`button_up`、`button_down` 的 Callable 构造，第四个传给 `get_parent`。有父节点才查 `AnimationRect`，正常退出逆序释放三个 Callable。
+
+〔观测〕三个信号各自取可变基类借用。`0x4e3f9f/0x4e4018/0x4e4091` 调 `0x3a0fb0`，在 `0x3a107e` 经 GOT `0x9ba730` 到 `0x88f440` 时标志均为 0。让连接返回 31，仍走跟踪、释放与后续连接。这里沿用普通连接。§387 的权限与商店信号走另一包装器。
+
+〔观测〕[长按绘制](../tools/long_press_handles.py)从 `0x4d8100` 执行，三次调 `0x44ac60` 取 Control 弱句柄。前两次在 `0x4d8168/0x4d820c` 分别取父节点并转 Control，各读位置、尺寸。读完窗口尺寸后第三次取自身全局位置。两次父查询各有缺父和转型失败出口，位置分别为 `52:55/52:86` 与 `53:56/53:87`。
+
+〔逐位〕长按的 26 组输入逐条核对停止状态、失败位置和弧参数。〔观测〕两处控制器改用 `base()` 后，普通与录像库两种绑定配置的句柄、调用和清理顺序均与原版相符。四份修改前的库也有相同的长按失败位置，但两控制器都额外克隆并转换到用户类。按钮和长按分别拒绝 8 和 4 个客体内存反例。引擎调用、屏幕查询和时钟有模拟边界，未执行异常展开。
+
+以下各节 `P` 为具备仓库分析依赖的 Python，`N` 与 `V` 为保留符号的普通和录像玩家库。`OLD` 取本轮修改前的 `c2173edc` 普通库。
+
+```bash
+for t in button_ready long_press_handles; do
+    "$P" -B "re/tools/$t.py" --check --negative --player "$N" --player "$V" --previous "$OLD"
+done
+```
+
+## 392. 实体绘制的根节点查询和订阅边界
+
+〔观测〕[实体入口](../tools/entity_root.py)执行 Linux 原版与两种绑定下共四份新玩家库。用合成根节点和无客户端的后端，分别核查正常、查找失败、后端借用冲突，订阅时还在第二到第六个捕获点分别注入冲突。下表调用点和行列均取原版。
+
+| 入口 | 取基类 | 查找根节点 | 释放可变借用 | 绑定根节点 | 缺根出口 |
+|---|---|---|---|---|---|
+| `ready` | `0x4b41d5` 取弱句柄 | `0x4b424c` | 无 | `0x4b427e` | `532:129` |
+| `process` | `0x4b4bf5` 可变 | `0x4b4c63` | `0x4b4c94` | `0x4b4ca1` | `587:133` |
+| `draw` | `0x4b28ac` 可变 | `0x4b291f` | `0x4b2954` | `0x4b2961` | `606:133` |
+
+〔观测〕`ready` 为六个事件分别取得抽屉句柄，然后各自独占后端、订阅、归还。冲突位置依次为第 536、544、552、560、568、576 行的第 26 列。四份旧库只有一次独占，构造六个捕获时借用值均为 −1，三个入口缺根时共用一个失败点。修正后六次构造都在独占之前，冲突点间距和列号吻合。三处找根各有独立的失败位置，绝对行列与原版仍有差异。开发库保留离树诊断，运行时缺根出口以玩家库为准。
+
+〔观测〕普通库 `48a9826f` 的 `to_gd` 在 `0x4aa3ba` 内联转换检查，`0x4aa3d4` 查动态类型，成功时清空第三字。探针让指令实际写入空缓存，后续从模拟的绑定表 `+0x428` 查存储。只有创建借用时需要该查询。引擎类型服务、节点查询、订阅终端为替身，冲突路径停在 panic 入口。
+
+```bash
+"$P" -B re/tools/entity_root.py --check --negative --player "$N" --player "$V" --previous "$OLD"
+"$P" -B re/tools/entity_ready_callbacks.py --check --negative --player "$N" --player "$V"
+```
+
+## 393. 实体重绘在同一借用内读取视图并计算变换
+
+〔观测〕Linux 原版 `draw` 在 §392 的第一次可变借用结束后，取出客户端与该帧数据。`0x4b29df` 再次借用基类，`0x4b2a09` 从借用中的 `+24` 取得视图句柄，`0x4b2a3d` 读尺寸，`0x4b2a5a` 查队伍，`0x4b2af8` 算变换，`0x4b2b03` 归还。原复原端在取得第二次借用前就读了尺寸。现在按原顺序取值，离树场景的辅助入口放在研究区。
+
+〔逐位〕[待机环实参](../tools/ring_draw_lifetime.py)按模式各取 26 个场景，各走两种时钟。同步回合 52 次绘制含 306 段弧、216 个箭头，顺序回合 52 次含 150 段弧、90 个箭头。四份新 Linux 库与原版按实体核对绘制参数一致。〔观测〕原版三个角的 `sincos` 传参顺序为 `(1,2,0)`，候选出现 `(0,2,1)` 和 `(2,1,0)`。只核对这些入参位型与送绘结果，未要求不同实体遍历次序或编译器指令调度一致。六份此前的库能区分出先读尺寸的路径。
+
+〔观测〕用 Godot 4.7.2 重跑 §390 的四组场景。实体处理有 384 个观测值，实体环两组分别 174、159 个，特效覆盖五个多边形的 30 个坐标。特效自然时钟下两端各重绘 89 次，处理步数分别为 147 和 146。固定相对时钟为 −1、0、1 后各有 89 对重绘帧一致。以上不外推到整局像素或任意帧率。
+
+```bash
+"$P" -B re/tools/ring_draw_lifetime.py --check --negative --player "$N" --before-view "$OLD"
+for t in ring_room_opening ring_replay_cadence; do
+    "$P" -B "re/tools/$t.py" --check --player "$N"
+done
+```
+
+## 394. Android 实体绘制的订阅点和基类借用
+
+〔观测〕[ARM64 静态核查](../tools/android_entity_sites.py)从 2.0.60 的 `ready/process/draw` 出发。`0x4bac48/0x4bb5f4/0x4b94d8` 都调 `0x3a238c`。三个缺根、六个订阅借用冲突和两个逐帧借用冲突的原版位置，均与 Linux 对应位置相同。首个订阅调用在 `0x4bad40`，其后每隔 `0xb0` 还有一次，共六次到 `0x406e80`。虚表从 `0x85a9f0` 起，间距 `0x28`，共享析构 `0x4d6860`、大小 24、对齐 8、一次回调 `0x4d5948` 和可重复回调 `0x4bb378`。六张表不能据此合并为一个事件。
+
+〔观测〕[绘制视图](../tools/android_entity_view.py)第一段借用 `0x4b9470..0x4b94fc` 包住根查询，随后 `0x4b9504` 绑定、`0x4b952c` 归还根节点。第二段 `0x4b956c..0x4b965c` 包住 `0x4b9590` 的句柄复制、`0x4b95d8` 的尺寸、`0x4b95ec` 的队伍与 `0x4b9654` 的变换。两份 ARM64 玩家库均见同样顺序。
+
+| 玩家库 SHA-256 前缀 | API | 首段借用 | 次段借用 |
+|---|---:|---|---|
+| `ea41b534` | 24 | `0x3ef74c..0x3ef7d8` | `0x3ef844..0x3ef938` |
+| `f5a910f7` | 29 | `0x4a5488..0x4a5510` | `0x4a557c..0x4a566c` |
+
+〔观测〕两工具在普通和优化 Python 下输出相同，另核三份旧库 `703a6b17/2b80b634/9bbd82dc`。互换新旧参数都被拒绝。静态检查覆盖调用、重定位和寄存器关系，不计作手机渲染帧。`A` 为带符号的 ARM64 玩家库，`O` 为修改前的 ARM64 库。
+
+```bash
+"$P" -B re/tools/android_entity_sites.py --check --negative --trace --player "$A" --previous "$O"
+"$P" -B re/tools/android_entity_view.py --check --negative --player "$A" --previous "$O"
+```
+
+## 395. 连接号在分配前没有有效载荷
+
+〔观测〕Linux 原版收到 `ConnectedToServer` 时在 `0x45995f` 读编号，`0x459962/0x459968` 写入连接处理器的标签和编号。断开时在 `0x4592eb` 检查标签为 1，只有匹配才在 `0x4592f4` 读取 `+4`。构造后暂时不送首包，原版、默认绑定玩家库与 `477501f` 懒加载玩家库的标签均为 0，后四字节分别读到 0、0、1。在首帧前给这四个字节填两种不同的值，空帧处理后仍保留。没有证据表明发生了额外取号。
+
+〔观测〕[进房对照](../tools/ring_join_timing.py)与[结算对照](../tools/result_authority_player.py)现在共用 [连接号读取](../tools/client_connection_oracle.py)。标签为 0 时只比较缺省状态，为 1 时比较完整编号，其他标签报错。原版处理器实收编号 0 后与未分配不同，候选改为 1 时比较失败，标签 2 也被拒绝。旧版归档在标签 0 时把载荷统一记作整数 0，保留这一输出约定。四份 Linux 库各跑十个房间。另在回放重绘路径各核 544 次派发、43 次绘制、249 段弧和 57 个箭头。
+
+〔观测〕[添加机器人](../tools/add_bot_oracle.py)的两个接收者不能共用偏移。连接处理器在 `0x5169d7/0x5169db` 查 `Rc+24`，`0x5169eb` 读 `Rc+28`。本地玩家管理器在 `0x51a58c/0x51a593` 写本体 `+24/+28`，`0x519f68/0x519f71` 按同一布局读。计入引用计数与借用头后，后者的标签应写 `Rc+48`，原测试误写在数组头。修正后 Linux 32 个要求有本地连接的用例全部确实设上了标签。〔逐位〕Linux、Android、四版双架构 Mac 各 64 组请求结果仍与归档公共字段一致。此处只改了测试输入和比较逻辑。
+
+〔观测〕顺带复核 §327 的握手与[玩家行](../tools/setup_row_handles.py)。部分绑定将 `from_variant` 内联进数组迭代，探针现在同时识别返回区的 `RawGd` 与独立转换，核对取元素、接收者和引用计数。原来在 `RankIcon` 处中断的访问发生在模拟器里。四份本轮库及四种绑定样本各核对了 19 帧收包顺序和 72 组行操作，未出现调用序列差异。网络和引擎接口均由探针提供。
+
+```bash
+for t in connection_option local_player_oracle add_bot_oracle setup_request_oracle client_connection_oracle client_wait_oracle; do
+    "$P" -B "re/tools/$t.py" --check
+done
+"$P" -B re/tools/ring_join_timing.py --check --negative --player "$N"
+"$P" -B re/tools/result_authority_player.py --check --player "$N"
+for t in setup_receive_order setup_row_handles; do
+    "$P" -B "re/tools/$t.py" --check --player "$N"
+done
+```
+
+## 396. ARM64 的跨片段寄存器与内联场景加载
+
+〔观测〕[外观界面](../tools/android_grid.py)在 `ea41b534` 的 `0x39a250` 就从栈上取布尔值到 `w27`。`0x39a4ec` 调用 `load_items`，恢复两处借用后 `0x39a508` 仍测试该值。另一路在 `0x435e14` 内联加载场景，`0x435e3c` 构造参数，`0x435e5c` 调加载实现，`0x435e98` 释放，`0x435eb8` 实例化。原探针只认调用后重读栈的形式和独立加载包装器。
+
+〔观测〕[根节点尾段](../tools/android_ready_tail.py)从 `0x39a79c` 附近开始执行会遗漏保存在 `x28` 中的绑定表地址。补查 `0x39a228..0x39a230` 的取址，校验 `0xa375f0 → 0xa3a070` 的重定位，并检查片段之间没有覆盖该寄存器，再恢复入口状态。两个脚本的改动都没有改变客户程序。
+
+〔观测〕商店 14 组输入中，八份预加载库除 §379–380 的引用检查次数外均吻合，旧负例 `7e141799` 有 13 组其他差异。`477501f` 懒加载库 `9bbd82dc` 的 14 组调用记录连同引用检查次数均相同。原版与七份候选的根节点尾段另经普通及优化 Python 复跑，含立即派发和错误槽位的反例。`G` 为 `9bbd82dc` 对应的带符号库。
+
+```bash
+"$P" -B re/tools/android_grid.py --check --player "$A" --old-lazy "$G"
+"$P" -B re/tools/android_ready_tail.py --check --negative --player "$A"
+```

@@ -25,7 +25,7 @@ if not __debug__:
 from unicorn import UC_HOOK_CODE
 
 import result_authority_player as transport
-from client_connection_oracle import Connection, FD
+from client_connection_oracle import Connection, FD, assigned_id
 from game_client_oracle import HIGH, START
 from id_maker_oracle import LINUX
 from linux_oracle import LinuxOracle, REF_DIR, SHA256, emu
@@ -300,8 +300,7 @@ def advance(m, packet, ticks):
         [wire(e) for e in m.delivered],
         state(m),
         mode(m),
-        m.u32(m.conn),
-        m.u32(m.conn + 4),
+        *assigned_id(m),
         locals_of(m),
         m.writes.get(FD, b""),
     )
@@ -395,7 +394,7 @@ class Visitor:
             "mode",
             self.mode,
             "id",
-            self.cid if self.has_id else None,
+            self.cid,
             "local",
             self.local,
             "sent",
@@ -705,9 +704,44 @@ def run(path, seed):
     return counts
 
 
+def check_absent_id(path):
+    v = Visitor(path, Counter())
+    a, b = v.ref, v.player
+    assert assigned_id(a) == assigned_id(b) == (0, None)
+    print("unassigned words", a.u32(a.conn + 4), b.u32(b.conn + 4))
+    for guest, unused in ((a, 0x9BAD1234), (b, 0xEEF87654)):
+        guest.wr(guest.conn + 4, pack("<I", unused))
+    assert not v.frame() and not v.has_id and v.cid is None
+
+    # The original ConnectedToServer handler sets the tag even for id zero.
+    event = a.alloc(72)
+    a.wr(event, pack("<QI", (1 << 63) | 7, 0))
+    a.invoke(0x459950, a.conn, event)
+    assert assigned_id(a) == (1, 0)
+    assert assigned_id(a) != assigned_id(b)
+    b.wr(b.conn, pack("<II", 1, 0))
+    assert not v.frame() and v.has_id and v.cid == 0
+    b.wr(b.conn + 4, pack("<I", 1))
+    try:
+        v.frame()
+    except AssertionError as exc:
+        assert exc.args == ([(6, 0, 1)],), exc
+    else:
+        raise AssertionError("ignored a changed assigned ID")
+    b.wr(b.conn, pack("<I", 2))
+    try:
+        assigned_id(b)
+    except AssertionError as exc:
+        assert exc.args == (("connection id tag", 2),), exc
+    else:
+        raise AssertionError("accepted an invalid ID discriminant")
+    print("unassigned payload ignored, assigned change and invalid tag rejected")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument("--negative", action="store_true")
     parser.add_argument(
         "--player",
         type=Path,
@@ -724,6 +758,8 @@ def main():
     player_sha = sha256(path.read_bytes()).hexdigest()
     emu.SO = str(REF_DIR / "game/libgraphwarrust.so")
     print("Linux reference", SHA256, "player", player_sha)
+    if args.negative:
+        check_absent_id(path)
     total = Counter()
     for seed in OPENINGS if args.seed is None else [args.seed]:
         total.update(run(path, seed))

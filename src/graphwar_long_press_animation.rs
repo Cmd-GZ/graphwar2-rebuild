@@ -49,18 +49,18 @@ impl IControl for GraphwarLongPressAnimation {
         self.diag_inc_draw_calls();
 
         if let Some(started) = self.started {
-            let local_pos = self.to_gd().get_parent().unwrap().try_cast::<Control>().unwrap().get_position();
-            let local_size = self.to_gd().get_parent().unwrap().try_cast::<Control>().unwrap().get_size();
+            let parent_pos = self.base().get_parent().unwrap().try_cast::<Control>().unwrap().get_position();
+            let parent_size = self.base().get_parent().unwrap().try_cast::<Control>().unwrap().get_size();
             let window = DisplayServer::singleton().window_get_size();
-            let stroke = local_size.y / 3.0;
-            let margin = local_size.x / 10.0;
-            let radius = local_size.y * 0.5 - stroke * 0.5;
-            let x = if self.to_gd().get_global_position().x < (window.x / 2) as f32 {
-                local_pos.x + (margin + (stroke * 0.5 + (local_size.x + radius)))
+            let stroke = parent_size.y / 3.0;
+            let margin = parent_size.x / 10.0;
+            let radius = parent_size.y * 0.5 - stroke * 0.5;
+            let x = if self.base().get_global_position().x < (window.x / 2) as f32 {
+                parent_pos.x + (margin + (stroke * 0.5 + (parent_size.x + radius)))
             } else {
-                local_pos.x - (margin + (stroke * 0.5 + radius))
+                parent_pos.x - (margin + (stroke * 0.5 + radius))
             };
-            let center = Vector2::new(x, local_pos.y + local_size.y * 0.5);
+            let center = Vector2::new(x, parent_pos.y + parent_size.y * 0.5);
             #[cfg(feature = "player-build")]
             let elapsed = started.elapsed();
             #[cfg(not(feature = "player-build"))]

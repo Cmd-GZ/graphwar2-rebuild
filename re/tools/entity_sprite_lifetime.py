@@ -261,9 +261,8 @@ class Player(Inspect, Mirror):
         self.pos, self.gfx = self.managers[6], self.manager("graphics_manager")
         self.init_probe()
         self.classes[707] = "Texture2D"
-        self._hook("::BindingStorage>::ensure_main_thread", lambda _: 0)
         self._hook("::Texture2D as godot_core::obj::traits::GodotClass>::class_id", lambda _: 707)
-        self._hook("::RefCounted>::init_ref", lambda _: 1)
+        self._hook("::RefCounted>::init_ref", lambda u: self.ref_call(u, init=True))
         for pc in {
             p
             for p, n in self.symbols
@@ -292,15 +291,48 @@ class Player(Inspect, Mirror):
             if "::construct_engine_object::<" in n and n.endswith("::Sprite2D>")
         ]
         self._hook(ctor, self.sprite)
-        binding = self.pick("::BindingStorage>::storage::BINDING")
-        table = self.alloc(0x4000)
-        self.wr(binding + 0x1298, Q(0, table))
-        self.wr(table + 0x30B0, Q(0x728))
+        self.cache_hit = False
+        scene = self.tables.table("scene")
+        if self.tables.mode == "eager":
+            table = self.alloc(0x4000)
+            self.wr(scene, Q(0))
+            self.wr(self.tables.eager_ptr_slot("scene"), Q(table))
+            self.wr(table + 8 * 1558, Q(0x728))  # Sprite2D.set_texture
+        else:
+            check(self.tables.mode == "lazy")
+            self.wr(scene, Q(1, 0))
+            sites = {
+                pc for pc, name in self.symbols
+                if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")
+            }
+            check(sites, "missing lazy method table")
+            for pc in sites:
+                self._hook(pc, self.scene_hit)
         self._hook("::signature::dispatch_class_ptrcall", self.texture_dispatch)
         self.uc.ctl_flush_tb()
 
+    def check_ref(self, obj, iid):
+        if obj in self.tnames:
+            check(iid == 2, ("unexpected Texture2D", obj, iid))
+        else:
+            super().check_ref(obj, iid)
+
+    def scene_hit(self, u):
+        check(u.reg_read(SI) == self.tables.table("scene") + 0x50, "wrong method cache")
+        check(not self.cache_hit, "unconsumed texture lookup")
+        p = u.reg_read(DX)
+        check(self.rq(p + 8) == 8 and self.rd(self.rq(p), 8) == b"Sprite2D", "texture class")
+        check(self.rq(p + 24) == 11 and self.rd(self.rq(p + 16), 11) == b"set_texture", "texture method")
+        check(self.rq(p + 32) == 0xF17BB73A, "texture signature")
+        self.cache_hit = True
+        value = self.alloc(8)
+        self.wr(value, Q(0x728))
+        return self.out(u, 0, value + 8)
+
     def texture_dispatch(self, u):
         check(u.reg_read(DI) == 0x728, ("unexpected dispatch", hex(u.reg_read(DI))))
+        check(self.cache_hit == (self.tables.mode == "lazy"), "unpaired texture dispatch")
+        self.cache_hit = False
         self.texture_set(u.reg_read(SI), self.rq(self.rq(u.reg_read(DX))))
 
     def coords(self, u, label):
@@ -346,7 +378,7 @@ class Player(Inspect, Mirror):
         self.wr(self.scene + 0x108, bytes([dirty]))
         self.uc.reg_write(XMM0, int.from_bytes(pack("<d", 1 / 60), "little"))
         try:
-            self.invoke(self.entry, self.scene)
+            self.process()
         except Exception:
             print(
                 "IP",
@@ -359,8 +391,9 @@ class Player(Inspect, Mirror):
                 self.creation,
             )
             raise
+        check(self.alive_handle is None)
+        check(not self.cache_hit, "unconsumed texture lookup")
         check(self.rd(self.scene + 0x108, 1) == b"\0")
-        check(all(self.rq(p + 16) == 0 for p in (self.owner, self.loader, self.play)))
 
 
 def verify(mode, records):
@@ -422,6 +455,7 @@ def compare(mode, player_path):
         records[case] = left
     verify(mode, records)
     check(ref.added == ref.queued == player.added == player.queued)
+    print(player.tables.mode, "outer RefCounted checks", player.outer_checks, player.ref_calls)
     print("queue_free refs", ref.free_sites, player.free_sites)
     print(
         "Dispatch",

@@ -250,6 +250,16 @@ def player_layout(image, *, arch=None, mode=None):
     return layout
 
 
+def linux_player_layout(vm, image, binding=None):
+    """Verify the relocated Linux binding in the VM against the ELF and its initializers."""
+    layout = player_layout(image, arch="x86_64")
+    if binding is None:
+        binding = vm.pick("::BindingStorage>::storage::BINDING")
+    need(binding == layout.binding, "wrong Linux BINDING symbol")
+    need(vm.rq(layout.got) == layout.binding, "wrong Linux BINDING relocation")
+    return layout
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("images", nargs="+", type=Path)

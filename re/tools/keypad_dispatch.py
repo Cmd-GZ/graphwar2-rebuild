@@ -210,7 +210,7 @@ class Dispatch:
         # Generated LineEdit::insert_text_at_caret uses scene method 372 (hash 83702148).
         scene = vm.alloc(0x11410)
         method = vm.alloc(8)
-        vm.wq(table + 0x12A0, scene)
+        vm.wq(vm.layout.eager_ptr_slot("scene"), scene)
         vm.wq(scene + 372 * 8, method)
 
         def check_text(u):

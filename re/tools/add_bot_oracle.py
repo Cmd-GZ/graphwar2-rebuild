@@ -44,7 +44,8 @@ def run(e, adds, entry, values, *, serialize=False):
     ):
         level = values[index]
         e.wr(handlers[0] + 24, struct.pack("<II", connected, connection_id))
-        e.wr(handlers[1] + 24, struct.pack("<II", local, 42))
+        # The local manager's ID follows Vec<u32> inside the Rc<RefCell<_>>.
+        e.wr(handlers[1] + 24 + 24, struct.pack("<II", local, 42))
         # Exercise an occupied queue whose first record is the last slot.
         prefix = struct.pack("<Q", 2**63 + 31) + bytes(64)
         e.wr(data + 7 * 72, prefix)

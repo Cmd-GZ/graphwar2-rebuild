@@ -317,6 +317,41 @@ impl Drop for EntityDrawer {
 }
 
 impl EntityDrawer {
+    fn scene_root(&self) -> Option<Gd<GraphwarRootNode>> {
+        let node = self.to_gd().upcast::<godot::classes::Node>();
+        if !node.is_inside_tree() {
+            return None;
+        }
+        GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode")
+    }
+
+    fn live_backend(&self) -> Option<Rc<RefCell<crate::graphwar_backend::GraphwarBackend>>> {
+        let root = self.scene_root()?;
+        let backend = root.bind().get_graphwar_backend();
+        Some(backend)
+    }
+
+    fn begin_rings(&mut self, size: Vector2, packed: u32) {
+        let (tx, ty, sx, sy) = ring_transform(size, packed);
+        self.diag_begin_draw_record([tx as f64, ty as f64, sx as f64, sy as f64]);
+        self.base_mut()
+            .draw_set_transform_ex(Vector2::new(tx, ty))
+            .rotation(0.0)
+            .scale(Vector2::new(sx, sy))
+            .done();
+    }
+
+    fn diag_draw_standalone(&mut self) {
+        let (packed, rings) = self.diag_standalone_rings();
+        self.begin_rings(self.base().get_size(), packed);
+        for (id, input, arrows) in rings {
+            self.draw_arcs(id, input);
+            if arrows {
+                self.draw_arrows(input);
+            }
+        }
+    }
+
     fn diag_key(&self) -> usize {
         self as *const Self as usize
     }

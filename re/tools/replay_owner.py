@@ -10,6 +10,7 @@ import argparse
 import struct
 from pathlib import Path
 
+from gdext_layout import linux_player_layout
 from graphwar_nodes_oracle import CHILDREN, Oracle
 from player_machine import DI, DX, SI, SP
 from screen_lifetime import PlayerNodes, ignore
@@ -116,8 +117,9 @@ class PlayerTree(PlayerNodes):
         for pc, n in self.symbols:
             if n.endswith("::Node>>::check_rtti"):
                 self.hook(pc, self.check_node)
-        table = self.pick("::BindingStorage>::storage::BINDING")
-        self.wr(table + 0x12E8, b"\1")
+        layout = linux_player_layout(self, path)
+        table = layout.binding
+        self.wr(table + layout.live, b"\1")
         for offset, hook in [(0x3D8, self.element), (0x1228, ignore), (0xC10, ignore)]:
             stub = self.alloc(16)
             self.wq(table + offset, stub)

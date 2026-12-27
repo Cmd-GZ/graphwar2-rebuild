@@ -15,6 +15,7 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from unicorn.x86_const import UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI, UC_X86_REG_RDX as DX
 
 import gdext_registration as gd
+from gdext_layout import linux_player_layout
 from linux_oracle import REF_DIR, _require as check, emu
 
 BUTTON, ANIMATION, LAN = 'GraphwarButton', 'GraphwarLongPressAnimation', 'GraphwarLanVBox'
@@ -78,7 +79,8 @@ def run(path=None, previous=False):
             check(len(found) == 1, (parts, found))
             return found.pop()
 
-        binding, live = one('::BindingStorage>::storage::BINDING'), 0x12e8
+        layout = linux_player_layout(v, path, one('::BindingStorage>::storage::BINDING'))
+        binding, live = layout.binding, layout.live
         ensure = one('::BindingStorage>::ensure_main_thread')
         naming = one('::ClassId>::string_sys')
         construct = one('godot_ffi::classdb_construct_object')

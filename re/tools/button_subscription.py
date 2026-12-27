@@ -13,6 +13,7 @@ from capstone import Cs, CS_ARCH_X86, CS_ARCH_ARM64, CS_MODE_64
 from unicorn import UC_HOOK_CODE
 
 from function_button_oracle import Buttons
+from gdext_layout import linux_player_layout
 from graphwar_nodes_oracle import CHILDREN
 from linux_oracle import REF_DIR, _require as check
 from player_machine import Machine, DI, SI, DX
@@ -175,8 +176,9 @@ class Player(Wiring, Machine):
         self.hook("::Node>>::owned_cast::<gw2_rebuild::graphwar_button::GraphwarButton>", self.cast)
         self.hook("::GraphwarButton>>::bind_mut", self.engine_bind)
         self.hook("::BorrowState>::decrement_mut", self.release)
-        table = self.pick("::BindingStorage>::storage::BINDING")
-        self.wr(table + 0x12E8, b"\x01")
+        self.layout = linux_player_layout(self, path)
+        table = self.layout.binding
+        self.wr(table + self.layout.live, b"\x01")
         for offset, f in [(0x3D8, self.element), (0xC10, lambda _: None)]:
             ptr = self.alloc(8)
             self.wq(table + offset, ptr)

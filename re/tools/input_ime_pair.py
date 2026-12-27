@@ -14,6 +14,7 @@ from pathlib import Path
 from unicorn import UC_HOOK_CODE
 
 from loc_xrefs import Elf
+from gdext_layout import linux_player_layout
 from linux_oracle import ROOT, REF_DIR, _require as check
 from player_machine import Machine, DI, SI, DX, CX, R8, R9, SP
 
@@ -63,12 +64,13 @@ class Editor(Machine):
                 check(self.rd(pc, len(literal)) == literal, hex(pc))
             for pc in (0x407350, 0x406460, 0x405D20, 0x406840):
                 hook(pc, lambda u: 0)
-            table = self.rq(0x9BA6B0)
+            table, live = self.rq(0x9BA6B0), 0x14F0
             class_id = self.rq(0x9BB3C8)
             variant = self.rq(0x9BA720)
             drop = 0x47FB90
         else:
-            table = self.pick("::BindingStorage>::storage::BINDING")
+            layout = linux_player_layout(self, path)
+            table, live = layout.binding, layout.live
             class_id = self.pick(
                 "::InputEventKey as godot_core::obj::traits::GodotClass>::class_id"
             )
@@ -83,7 +85,7 @@ class Editor(Machine):
         self.gui = addr(0x4FEDC0, "::ILineEdit>::gui_input")
         self.event, self.editor, self.line = self.alloc(16), self.alloc(128), self.alloc(16)
         self.event_pair = q(self.event, 71)
-        self.wr(table + (0x14F0 if self.orig else 0x12E8), b"\x01")
+        self.wr(table + live, b"\x01")
         destroy = self.alloc(8)
         self.wr(destroy, b"\xc3")
         self.wr(table + 0x11E0, q(destroy))

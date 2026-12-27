@@ -15,12 +15,13 @@ from struct import pack
 from unicorn import UC_HOOK_MEM_WRITE
 
 from entity_sprite_oracle import Sprites, initial
+from gdext_layout import player_layout
 from input_signal_lifetime import Player, Q
 from linux_oracle import LinuxOracle, _require as check
 from plane_oracle import PlaneOracle, f32
 from player_client_machine import PlayerRoom
-from player_machine import DI, DX, IP, SI, SP, XMM0
-from setup_pair import WRITER
+from player_machine import CX, DI, DX, IP, R8, SI, SP, XMM0
+from setup_pair import BASE, CONTROL, OBJ, TARGET, WRITER
 
 
 def frames():
@@ -102,13 +103,21 @@ class Mirror(Watch, PlayerRoom):
     remote_event = Player.remote_event
 
     def __init__(self, path):
+        self.tables = player_layout(path, arch="x86_64")
         super().__init__(path, 77)
+        check(self.rq(self.tables.got) == self.tables.binding)
+        check(self.pick("::BindingStorage>::storage::BINDING") == self.tables.binding)
         self.entry = self.pick(
             "::entity_drawer::EntityDrawer as godot_core::gen::classes::control::re_export::IControl>::process"
         )
         self.decode = self.pick("::GraphwarEvent>::deserialize")
         self.scene = self.alloc(0x110)
-        self.wr(self.scene, Q(1, 2, 3))
+        self.wr(self.scene, Q(0, *OBJ))
+        self.cell = self.alloc(48)
+        self.initial = Q(0, self.scene, 0, 1, 0, 0)
+        self.wr(self.cell, self.initial)
+        self.storage = self.alloc(8)
+        self.wr(self.storage, Q(self.cell))
         empty = self.alloc(16)
         self.wr(empty, b"\xff" * 16)
         for offset in (0x18, 0x48, 0x78, 0xA8, 0xD8):
@@ -132,7 +141,63 @@ class Mirror(Watch, PlayerRoom):
         self.wr(u.reg_read(DI), Q(*values))
         return u.reg_read(DI)
 
+    def drawer_rtti(self, u):
+        if not self.binds:
+            check(self.rd(u.reg_read(DI), 16) == Q(*OBJ), "drawer handle")
+            self.path.append(self.rd(u.reg_read(SI), u.reg_read(DX)).decode())
+        return 0
+
+    def drawer_class(self, u):
+        check(self.rd(u.reg_read(DI), 16) == Q(*OBJ))
+        cls = u.reg_read(SI) & 0xFFFF
+        check(cls in (706, 708), ("control cast", cls))
+        if not self.binds:
+            self.path.append("node" if cls == 706 else "entity")
+        return 1
+
+    def weak(self, u):
+        if not self.binds:
+            self.path.append("weak")
+        check(u.reg_read(DI) == OBJ[0])
+        u.reg_write(DX, OBJ[1])
+        return OBJ[0]
+
+    def instance(self, u):
+        check((u.reg_read(DI), u.reg_read(SI)) == (OBJ[0], 0x713))
+        check(self.rd(self.cell, 48) == self.initial)
+        if not self.binds:
+            self.path.append("storage")
+        return self.storage
+
+    def lookup(self, u):
+        check((u.reg_read(SI), u.reg_read(DX)) == OBJ)
+        check(self.rd(u.reg_read(CX), u.reg_read(R8)) == TARGET.encode())
+        depth = int(not self.legacy)
+        check(self.rd(self.cell, 48) == Q(depth, self.scene, 0, 1, depth, 0), "lookup guard")
+        self.path.append("lookup")
+        return self.out(u, 1, *BASE)
+
+    def process(self):
+        self.binds = 0
+        self.path = []
+        self.invoke(self.entry, self.scene)
+        check(self.binds == 3, ("root binds", self.binds))
+        check(self.rq(self.guard + 16) == 0)
+        check(self.rd(self.cell, 48) == self.initial)
+        expected = ["clone", "cast", "entity"]
+        if not self.legacy:
+            expected += ["storage", "weak", "clone"]
+        expected += ["cast", "node", "lookup"]
+        check(self.path == expected, ("lookup path", self.path, expected))
+        for rc in (self.owner, self.loader, self.play):
+            check(self.rd(rc, 24) == Q(2, 1, 0), ("root field", hex(rc)))
+
     def bind(self, u):
+        check(self.rd(u.reg_read(DI), 24) == Q(*BASE))
+        check(self.rd(self.cell, 48) == self.initial, "guard active at root bind")
+        check(self.rq(self.guard + 16) == 0)
+        check(self.rq(self.owner + 16) == int(self.binds != 0), "backend borrow")
+        self.binds += 1
         self.wr(self.guard + 16, Q(1, 0, 0, 0))
         u.reg_write(DX, self.root)
         return self.guard
@@ -171,12 +236,55 @@ class Mirror(Watch, PlayerRoom):
         u.reg_write(XMM0, f32(60.0))
         u.reg_write(XMM0 + 1, f32(18.0))
 
+    def alive(self, u):
+        # 477501f checks the RefCounted upcast before init_ref and unreference.
+        # Keep the RTTI code, replacing only the final engine liveness check.
+        iid, obj, ctx = (u.reg_read(reg) for reg in (DI, SI, DX))
+        check(self.outer_checks and self.alive_handle is None, "unexpected liveness check")
+        check(self.rq(ctx + 16) == 10 and self.rd(self.rq(ctx + 8), 10) == b"RefCounted", "class")
+        check(self.rq(ctx + 32) == 10 and self.rd(self.rq(ctx + 24), 10) == b"upcast_ref", "operation")
+        self.check_ref(obj, iid)
+        self.alive_handle = (obj, iid)
+
+    def check_ref(self, obj, iid):
+        check((obj, iid) == (31, 32), ("unexpected PackedScene", obj, iid))
+
+    def ref_call(self, u, *, init=False):
+        p = u.reg_read(DI)
+        handle = self.rq(p), self.rq(p + 8)
+        self.check_ref(*handle)
+        check(self.alive_handle == (handle if self.outer_checks else None), "unpaired liveness check")
+        self.alive_handle = None
+        self.ref_calls["init_ref" if init else "unreference"] += 1
+        return int(init)
+
     def install(self):
         hook = self._hook
-        hook("::entity_drawer::EntityDrawer>::scene_root", lambda u: self.out(u, 1, 1, 2, 3))
+        # Run both the former scene_root helper and the direct lookup. Only
+        # the latter holds a BaseMut while it looks up the root. Let the guest
+        # perform both casts, fetch storage and acquire and drop its own guard.
+        entity = "gw2_rebuild::entity_drawer::EntityDrawer"
+        self.legacy = any(n.endswith(entity + ">::scene_root") for _, n in self.symbols)
+        hook("::get_node_by_name::<gw2_rebuild::graphwar_root_node::GraphwarRootNode>", self.lookup)
+        hook("::RawGd<" + CONTROL + ">>::is_dynamic_class", self.drawer_class)
+        if self.legacy:
+            hook("::RawGd<" + entity + ">>::is_dynamic_class", self.drawer_class)
+            hook("::RawGd<" + entity + ">>::check_rtti", self.drawer_rtti)
+        cls = self.pick(entity + " as godot_core::obj::traits::GodotClass>::class_id::CLASS_ID")
+        self.wr(cls, Q(708 << 32))
+        slot = self.alloc(16)
+        self.wr(self.tables.binding + 0x1260, Q(0x713))
+        self.wr(self.tables.binding + 0x428, Q(slot))
+        hook(slot, self.instance)
+        hook("::BindingStorage>::ensure_main_thread", lambda _: 0)
         hook("::GraphwarRootNode>>::bind", self.bind)
         hook("::entity_drawer::EntityDrawer>::entity_sprite", lambda u: self.out(u, 0, 0, 0))
         hook("::Node>::queue_free", self.free)
+        self.outer_checks = any(name.endswith("::RefCounted>>::check_rtti") for _, name in self.symbols)
+        self.alive_handle = None
+        self.ref_calls = {"init_ref": 0, "unreference": 0}
+        hook("::class_runtime::ensure_object_alive", self.alive)
+        hook("::RefCounted>::unreference", self.ref_call)
         hook(
             "<&str as godot_core::meta::args::as_arg::AsArg<godot_core::builtin::strings::gstring::GString>>::into_arg",
             self.scene_path,
@@ -189,12 +297,7 @@ class Mirror(Watch, PlayerRoom):
         hook("::PackedScene>::instantiate_full", self.instantiate_full)
         hook("::GString as core::convert::From<&str>>::from", self.gstring)
         hook("::RichTextLabel>::append_text::<&godot_core::builtin::strings::gstring::GString>", self.append)
-        hook(
-            "::entity_drawer::EntityDrawer as godot_core::obj::traits::WithBaseField>::base_mut",
-            lambda u: self.out(u, 1, 2, 3, 4, 5),
-        )
-        hook(self.base_guard_drop(self.entry), lambda u: 0)
-        hook("::Control>>::from_obj_sys_weak", lambda u: u.reg_write(DX, 3) or 2)
+        hook("::Control>>::from_obj_sys_weak", self.weak)
         hook("::Control>::get_size", lambda u: PlaneOracle.get_size(self, u))
         hook("::Control>::get_minimum_size", self.minimum_size)
         # Keep both real casts, including into_arg inlined into ExAddChild::new.
@@ -209,11 +312,13 @@ class Mirror(Watch, PlayerRoom):
         ):
             hook(pc, self.is_class)
         hook("::Node>::add_child_full", self.add_child)
-        rtti = tuple(f"::{cls}>>::check_rtti" for cls in ("Control", "RichTextLabel", "PackedScene", "Node"))
+        for pc in {p for p, n in self.symbols if n.endswith("::RawGd<" + CONTROL + ">>::check_rtti")}:
+            hook(pc, self.drawer_rtti)
+        rtti = tuple(f"::{cls}>>::check_rtti" for cls in ("RichTextLabel", "PackedScene", "Node"))
         for pc in {pc for pc, name in self.symbols if name.endswith(rtti)}:
             hook(pc, lambda u: 0)
         for name in (
-            "::InitTracker>::assert_constructed", "::RefCounted>::unreference",
+            "::InitTracker>::assert_constructed",
             "::CanvasItem>::set_modulate", "::Control>::set_position_full",
             "::CanvasItem>::set_visible", "::CanvasItem>::queue_redraw",
             "::RichTextLabel>::push_color",
@@ -221,11 +326,12 @@ class Mirror(Watch, PlayerRoom):
             "::RichTextLabel>::push_outline_color", "::RichTextLabel>::pop",
         ):
             hook(name, lambda u: 0)
-        binding = self.pick("::BindingStorage>::storage::BINDING")
+        binding = self.tables.binding
         destructor = self.alloc(16)
-        self.wr(binding + 0x12E8, b"\1")
+        self.wr(binding + self.tables.live, b"\1")
         self.wr(binding + 0x11E0, Q(destructor))
         hook(destructor, lambda u: 0)
+        self.uc.ctl_flush_tb()
 
     def frame(self, tick, dirty, events):
         self.creation = []
@@ -235,14 +341,14 @@ class Mirror(Watch, PlayerRoom):
         self.wr(self.scene + 0x108, bytes([dirty]))
         try:
             self.uc.reg_write(XMM0, int.from_bytes(pack("<d", 1 / 60), "little"))
-            self.invoke(self.entry, self.scene)
+            self.process()
         except Exception:
             print("IP", hex(self.uc.reg_read(IP)), "return", hex(self.rq(self.uc.reg_read(SP))))
             raise
+        check(self.alive_handle is None)
         check(self.rd(self.scene + 0x108, 1) == b"\0")
         expected = ["path", "instantiate", "RichTextLabel", "Node", "add_child"] if dirty else []
         check(self.creation == expected, ("label creation", tick, self.creation, expected))
-        check(all(self.rq(p + 16) == 0 for p in (self.owner, self.loader, self.play)))
 
 
 def collect(machine, role):
@@ -252,6 +358,8 @@ def collect(machine, role):
         result[case] = machine.run(tick, dirty, events)
         print(case, tick, result[case])
     print("queue_free returned to", sorted(map(hex, machine.returns)))
+    if isinstance(machine, Mirror):
+        print(machine.tables.mode, "outer RefCounted checks", machine.outer_checks, machine.ref_calls)
     return result
 
 

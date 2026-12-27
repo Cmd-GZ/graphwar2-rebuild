@@ -123,14 +123,15 @@ impl IButton for GraphwarButton {
     fn ready(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_ready();
-        let pressed = self.to_gd().callable("pressed");
+        let pressed = self.base().callable("pressed");
         self.base_mut().connect("pressed", &pressed);
-        let up = self.to_gd().callable("button_up");
+        let up = self.base().callable("button_up");
         self.base_mut().connect("button_up", &up);
-        let down = self.to_gd().callable("button_down");
+        let down = self.base().callable("button_down");
         self.base_mut().connect("button_down", &down);
 
-        if let Some(parent) = self.to_gd().get_parent() {
+        let parent = self.base().get_parent();
+        if let Some(parent) = parent {
             let parent = parent.upcast::<Node>();
             self.animation_rect =
                 GraphwarNodes::get_node_by_name_rec::<ColorRect>(parent, NODE_ANIMATION_RECT);

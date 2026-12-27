@@ -69,7 +69,7 @@ class Burst(Run):
         check(sorted(subs) == list(range(1, 70)), subs)
         self.turn(b"")
         self.turn(frame("NewConnection", connection_id=92) + frame("GameStateInfo", game_state="Setup"))
-        check(m.u32(self.conn + 4) == 92)
+        check(m.u32(self.conn) == 1 and m.u32(self.conn + 4) == 92)
 
     def io(self, u, kind):
         if kind == "__errno_location":
@@ -159,6 +159,8 @@ def main():
     ap.add_argument("--player", type=Path, required=True)
     ap.add_argument("--trace", action="store_true")
     args = ap.parse_args()
+    if not __debug__:
+        ap.error("run without -O")
     with patch.object(emu, "SO", str(REF_DIR / "game/libgraphwarrust.so")):
         x = exercise(None)
     y = exercise(args.player)

@@ -18,6 +18,7 @@ import struct
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from client_connection_oracle import assigned_id
 from eval_oracle import linux_math_symbol
 from game_client_oracle import ALLOCATION, HIGH
 from level_generator_oracle import Oracle
@@ -218,11 +219,13 @@ class BuiltPeer(Guest):
             == self.rq(self.gsm - 8)
             == 0
         )
+        connected, ident = assigned_id(self)
         return dict(
             events=events,
             remote=[json.loads(self.serialize(e)) for e in self.incoming],
             tick=self.u32(self.tick + 64),
-            id=self.u32(self.conn + 4),
+            connected=connected,
+            id=ident,
             game=self.rd(self.gsm + 288, 1)[0],
             writes=self.writes.get(FD, b"").hex(),
         )

@@ -112,7 +112,8 @@ class Requests(Setup):
             if connection is not None:
                 self.remote_event("NewConnection", connection_id=connection)
             handler = self.registry[-21][-1]  # slot 2
-            assert self.rd(handler + 24, 8) == struct.pack("<2I", int(connection is not None), connection or 0)
+            assert self.u32(handler + 24) == int(connection is not None)
+            assert connection is None or self.u32(handler + 28) == connection
         before = self.wires()
         assert not before
         refs = self.rq(self.backend - 24)

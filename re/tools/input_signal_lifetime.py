@@ -18,6 +18,7 @@ from player_client_machine import PlayerRoom
 from setup_pair import WRITER
 
 from input_delivery_oracle import Delivery, registrations
+from gdext_layout import linux_player_layout
 from linux_oracle import _require as check
 from game_client_oracle import DI, SI, DX, SP, HIGH
 from plane_oracle import CX, R8, X0, f32
@@ -354,8 +355,9 @@ class Player(PlayerRoom):
             lambda u: self.wr(u.reg_read(DI), Q(0, 0, 0, 2, 3)),
         )
         self._hook(self.base_guard_drop(self.font_pc), lambda _: 0)
-        b = self.pick("::BindingStorage>::storage::BINDING")
-        self.wr(b + 0x12E8, b"\1")
+        self.layout = linux_player_layout(self, path)
+        b = self.layout.binding
+        self.wr(b + self.layout.live, b"\1")
         self.bind_font(b)
         p = self.alloc(16)
         self.wr(b + 0x11E0, Q(p))
@@ -367,15 +369,46 @@ class Player(PlayerRoom):
         )
         self._trace(self.font_pc, lambda _: self.log("size"))
 
+    def bind_lazy_font(self, method):
+        """Supply a method cache hit only for the exact Control font-size key."""
+        scene = self.layout.table("scene")
+        self.wr(scene, Q(1, 0))
+        value = self.alloc(8)
+        self.wq(value, method)
+
+        def hit(u):
+            check(u.reg_read(SI) == scene + 0x50, "wrong Scene method cache")
+            check(self.rq(scene + 8) == 2**64 - 1, "missing Scene borrow")
+            key = u.reg_read(DX)
+            owner = self.rd(self.rq(key), self.rq(key + 8))
+            name = self.rd(self.rq(key + 16), self.rq(key + 24))
+            check(
+                (owner, name, self.rq(key + 32)) == (b"Control", b"add_theme_font_size_override", 0x8FFCB1A3),
+                "unexpected font key",
+            )
+            self.wr(u.reg_read(DI), Q(0, value + 8))
+            return u.reg_read(DI)
+
+        sites = {
+            pc for pc, name in self.symbols
+            if "::lazy_keys::ClassMethodKey," in name and name.endswith(">::rustc_entry")
+        }
+        check(sites, "missing lazy class method cache")
+        for pc in sites:
+            self._hook(pc, hit)
+
     def bind_font(self, binding):
         # The Control wrapper can be inlined. Keep both forms and the argument
         # pack in the guest. Bind only Control.add_theme_font_size_override.
         self.names = {}
-        slot = 10183
-        scene = self.alloc((slot + 1) * 8)
         method = self.alloc(8)
-        self.wq(binding + 0x12A0, scene)
-        self.wq(scene + slot * 8, method)
+        if self.layout.mode == "lazy":
+            self.bind_lazy_font(method)
+        else:
+            slot = 10183
+            scene = self.alloc((slot + 1) * 8)
+            self.wq(self.layout.eager_ptr_slot("scene"), scene)
+            self.wq(scene + slot * 8, method)
 
         def name(u):
             token = self.alloc(8)
@@ -386,6 +419,8 @@ class Player(PlayerRoom):
             self.names.pop(self.rq(u.reg_read(DI)))
 
         def font(u):
+            if self.layout.mode == "lazy":
+                check(self.rq(self.layout.table("scene") + 8) == 0, "Scene borrow still held")
             check((u.reg_read(DI), u.reg_read(SI)) == (method, 2), "unexpected Control ptrcall")
             args = u.reg_read(DX)
             check(self.names[self.rq(self.rq(args))] == "font_size", "font size key")
@@ -488,6 +523,21 @@ def icons(m):
                 "<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::" + typ + ">>::check_rtti"
             ):
                 m._hook(site, lambda _: 0)
+        # The earlier binding passes the synthetic texture pair by value
+        # through a RefCounted check before init_ref and unreference.
+        def ref_handle(u):
+            pair = (u.reg_read(DI), u.reg_read(SI))
+            check(pair in ((201, 2), (202, 2)), ("unexpected icon handle", pair))
+            return 0
+
+        ref_check = (
+            "<godot_core::obj::raw_gd::RawGd<godot_core::gen::classes::"
+            "ref_counted::re_export::RefCounted>>::check_rtti"
+        )
+        for site, name in m.symbols:
+            if name == ref_check:
+                m._hook(site, ref_handle)
+
         m._hook("::RefCounted>::init_ref", lambda u: sink("retain", u) or 1)
         m._hook("::RefCounted>::unreference", lambda u: sink("release", u) or 0)
         m._hook(

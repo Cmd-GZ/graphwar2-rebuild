@@ -16,7 +16,7 @@ from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
 from unicorn import arm64_const as arm
 
 from android_ready import Image, SP, ROOT, eq, pack
-from android_grid import symbols
+from android_grid import check_preserved, symbols
 from crossarch_emu import TRAP
 from gdext_layout import player_layout
 
@@ -188,6 +188,7 @@ class Tail(Image):
                 strict=True,
             ):
                 eq(self.names[pc].endswith(f"::{name}>>::check_rtti"), True)
+        self.binding_load = None if self.original else self.hoisted_binding(layout.got)
         self.stop_cast = one("core::result::unwrap_failed")
         self.stop_miss = one("core::option::unwrap_failed")
         print(
@@ -195,6 +196,33 @@ class Tail(Image):
             *(hex(pc) for pc, a in self.direct.items() if a == self.call),
             f"-> {self.call:#x} setter={self.setter:#x}",
         )
+
+    def hoisted_binding(self, got):
+        # Some builds keep BINDING in a callee-saved register from before
+        # this fragment, instead of reloading it for each Callable drop.
+        bases = [
+            int(m[1])
+            for pc, (op, args) in self.code.items()
+            if self.first <= pc < self.end and op == "ldr"
+            if (m := re.fullmatch(r"x8, \[x(\d+), #0xb10\]", args))
+        ]
+        if len(set(bases)) != 1:
+            return None
+        reg = bases[0]
+        eq((len(bases), 19 <= reg <= 28, reg != self.owner), (4, True, True))
+        prefix = [
+            ("adrp", f"x{reg}, #{got & ~0xFFF:#x}"),
+            ("mov", f"w8, #{self.live:#x}"),
+            ("ldr", f"x{reg}, [x{reg}, #{got & 0xFFF:#x}]"),
+        ]
+        (start,) = [
+            p
+            for p in range(self.ready, self.first - 8, 4)
+            if [self.code[p + n] for n in (0, 4, 8)] == prefix
+        ]
+        check_preserved(self, start + 12, self.end, reg)
+        print(f"hoisted BINDING at {start:#x} via {got:#x} in x{reg}")
+        return start, reg
 
     def step(self, uc, pc, *_):
         if pc == self.weak:
@@ -383,6 +411,10 @@ class Tail(Image):
         self.links = []
         self.guard_at = None
         self.failure = failure
+        if self.binding_load:
+            start, reg = self.binding_load
+            self.execute(start, start + 12)
+            eq((self.get(reg), self.get(8)), (self.binding, self.live))
         self.put(0, self.root + self.tracker)
         if self.original:
             self.put(24, self.root)
