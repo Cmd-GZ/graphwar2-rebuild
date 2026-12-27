@@ -1,0 +1,99 @@
+"""Integrity controls for C-34 counters and selftest completion, without a debugger."""
+
+import json
+import unittest
+
+from audio_mix_scene import read_counts, read_selftest, replay_text
+
+
+def sample(**changes):
+    stats = dict(matched=4, pending=0, stops=19, set=1)
+    stats.update(changes)
+    return "MIX " + json.dumps(stats) + "\n"
+
+
+REPORT = """@@SELFTEST_GROUP one checks=1 fails=0 skips=0 total=1
+@@SELFTEST_GROUP two checks=2 fails=0 skips=0 total=3
+@@SELFTEST_COVERAGE groups=2 checks=3 expected=3 missing=0(claimed 0 / degraded 0 / silent 0)
+SELFTEST 3 passed, 0 failed
+@@SELFTEST_DONE code=0
+"""
+
+
+class MixCounts(unittest.TestCase):
+    def test_unretained_counts_and_hold_control(self):
+        for options in ({"zero_other": 1}, {"output_other": 1}, {}):
+            log = sample(other=1, **options)
+            self.assertEqual(read_counts(log, False)["other"], 1)
+            with self.assertRaises(ValueError):
+                read_counts(log, True)
+        self.assertEqual(read_counts(sample(), True)["matched"], 4)
+
+    def test_zero_steps_preserve_both_tag_and_zero_rate_observations(self):
+        log = sample(other=1, zero_other=1, zero_matched=2, zero_rate_matched=1)
+        stats = read_counts(log, False)
+        self.assertEqual((stats["zero_matched"], stats["zero_rate_matched"]), (2, 1))
+        self.assertEqual(stats["zero_other"], 1)
+        self.assertNotIn("zero_rate_other", stats)
+        for extra in ({"zero_matched": 1}, {"output_matched": 1}):
+            self.assertTrue(read_counts(sample(**extra), False))
+            with self.assertRaises(ValueError):
+                read_counts(sample(**extra), True)
+
+    def test_missing_or_incomplete_capture_fails(self):
+        for log in (
+            "",
+            sample() * 2,
+            sample(stops=12),
+            sample(matched=0),
+            sample(pending=1),
+            sample(set=0),
+            sample(other=-1),
+            sample(other=True),
+            sample(unknown=1),
+            sample(zero_other=1),
+            sample(zero_rate_matched=1),
+            sample(zero_rate_other=1, other=1),
+            sample(zero_matched=3, output_matched=2),
+            sample(other=1, output_other=1, zero_other=1),
+            sample() + "MIX stopped before an oversized step",
+            "Python Exception\n" + sample(),
+        ):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                read_counts(log, False)
+
+    def test_coverage_requires_all_groups_and_successful_exit(self):
+        log = REPORT + sample()
+        self.assertEqual(read_selftest(log, False)[0]["checks"], 3)
+        self.assertEqual(read_selftest(log + "RETAINED 1\n", True)[-1], 1)
+        for old, new in (
+            ("code=0", "code=1"),
+            ("code=0", "code="),
+            ("passed, 0", "passed, 1"),
+            ("missing=0", "missing=1"),
+            ("groups=2", "groups=3"),
+            ("expected=3", "expected=4"),
+            ("checks=2", "checks=1"),
+            ("skips=0", "skips=1"),
+            ("fails=0", "fails=1"),
+            ("total=1", "total=2"),
+            ("GROUP two", "GROUP one"),
+            ("SELFTEST_COVERAGE", "ABSENT"),
+            ("@@SELFTEST_DONE", "  SKIP failed\n@@SELFTEST_DONE"),
+            ("@@SELFTEST_DONE", "ERROR: unexpected\n@@SELFTEST_DONE"),
+        ):
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                read_selftest(log.replace(old, new), False)
+        for held, marker in ((True, ""), (False, "RETAINED 1\n"), (True, "RETAINED 0\n")):
+            with self.assertRaises(ValueError):
+                read_selftest(log + marker, held)
+
+    def test_retention_is_confined_to_control_script(self):
+        normal = replay_text(False)
+        self.assertIn("held_streams.append(n.stream)", replay_text(True))
+        self.assertNotIn("held_streams", normal)
+        self.assertEqual(replay_text(False), normal)
+
+
+if __name__ == "__main__":
+    unittest.main()
