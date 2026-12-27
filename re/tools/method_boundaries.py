@@ -21,6 +21,7 @@ from capstone.arm64 import ARM64_OP_IMM
 from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 
 from addr_probe import Ctx
+from file_structure import order_min_slots
 from linux_oracle import REPO_ROOT, ROOT, SHA256, fixture_mode
 from loc_xrefs import LocXrefs
 from macos_grid_check import references
@@ -45,11 +46,31 @@ class Entry:
     tier: str
 
 
+def full_order_rows(lines):
+    """The pinned 176-group check only applies to the full §5.2 sample."""
+    lines = list(lines)
+    controls = [line for line in lines if line.startswith('# 自对照 control-b 结果')]
+    if len(controls) != 1:
+        raise ValueError('Missing or ambiguous file_structure calibration')
+    counts = re.search(r'相邻对一致率 ([0-9]+[.][0-9]{2})%（([0-9]+)/([0-9]+)）', controls[0])
+    if not counts:
+        raise ValueError('Invalid file_structure calibration')
+    adj, tot = int(counts[2]), int(counts[3])
+    if order_min_slots(adj, tot) or counts[1] != f'{100.0 * adj / tot:.2f}':
+        raise ValueError('method_boundaries requires full file_structure calibration (>=95%)')
+    records = list(csv.reader((line for line in lines if line.startswith('src/')), delimiter='\t'))
+    if not records or any(len(r) < 14 for r in records):
+        raise ValueError('Missing or short file_structure rows')
+    for r in records:
+        if r[11] != ('是' if int(r[10]) == 1 else '否') or '证据强度中' in r[6]:
+            raise ValueError('Unexpected order eligibility in full file_structure sample')
+    return records
+
+
 def pairs(ix):
     """Reproduce the S/W sequence and verify each source-line range at the instruction level."""
     assert any(f == 'src/math_function.rs' for f, _, _ in ix.locs_of_func(0x4ed670))
-    with (FIX / 'file_structure.tsv').open() as f:
-        records = list(csv.reader((line for line in f if line.startswith('src/')), delimiter='\t'))
+    records = full_order_rows((FIX / 'file_structure.tsv').read_text(encoding='utf-8').splitlines())
     stats = Counter()
     out = []
     for path, group in groupby(records, key=lambda r: r[0]):
@@ -292,8 +313,13 @@ def render(rows):
             read, pointer = image.rd, image.rq
         else:
             data = apple[machine[4:]].data
-            read = lambda p, n: data[p:p + n]
-            pointer = lambda p: unpack_from('<Q', data, p)[0]
+
+            def read(p, n):
+                return data[p:p + n]
+
+            def pointer(p):
+                return unpack_from('<Q', data, p)[0]
+
         callbacks(machine, read, pointer, refs[machine], by_va, PARTIAL[machine])
         counts = []
         for a, b, adj in rows:

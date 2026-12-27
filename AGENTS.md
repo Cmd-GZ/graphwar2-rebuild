@@ -66,7 +66,7 @@ HOME=$PWD/.agent-work/fakehome bash client/run.sh selftest
 
 - **地址空间**：仓库文档、`analysis/funcstarts_ghidra_va.pkl` 与 `re/tools/` 输出中的地址统一为 **ELF vaddr（= RVA）**，frida 下断为 `base + RVA`。Ghidra/REA 反编译文本中的 `FUN_` / `_DAT_` 地址等于 `vaddr + 0x100000`，换回本仓库地址时减去 `0x100000`。
 - **函数指针派发**：Rust 大量通过 GOT 槽（`call *0x…(%rip)`，`R_X86_64_RELATIVE`）间接调用，仅查 `call rel32` 为零不代表未调用。凡给出负结论，须先用已知阳性槽（如 `0x9bac98`）验证扫描器有效。
-- **`panic::Location` 归属**：位于 `.data.rel.ro`，必须解析 `.rela.dyn` 重定位还原文件名与行号（自校验：解析器 `0x4ed670` 应落 `src/math_function.rs`；纯计算函数如求值器 `0x4eb9d0` 无 panic 点则无锚）。保持 `Cargo.toml` 与 `src/` 位于仓库根，确保 `rustc` 编译出的 `Location` 路径与原版 `src/<module>.rs` 完全一致。
+- **`panic::Location` 归属**：位于 `.data.rel.ro`，必须解析 `.rela.dyn` 重定位还原文件名与行号（自校验：解析器 `0x4ed670` 应落 `src/math_function.rs`；求值器 `0x4eb9d0` 与 `0x4eb920`、`0x4ebbe0` 共享 `184:24` 的定位槽，详见 `re/docs/06-verification.md` §512）。保持 `Cargo.toml` 与 `src/` 位于仓库根，确保 `rustc` 编译出的 `Location` 路径与原版 `src/<module>.rs` 完全一致。
 - **三处静默不生效陷阱**：
   1. 增删 `.gd` / `.gdextension` 后未运行 `godot --headless --path client --import`；
   2. `cargo build` 后未将新的 `libgw2_rebuild.so` 复制覆盖 `client/libgw2_rebuild.so`；

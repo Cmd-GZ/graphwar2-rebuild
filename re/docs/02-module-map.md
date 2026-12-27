@@ -86,7 +86,7 @@ pub struct GraphwarModuleContainer {
 | `src/graphwar_game_state_manager.rs` | 早期 `ShotLifecycle` / `LevelRules` 模型 → `re/scaffold/offline_game_rules.rs` | 仅保留 296 B 实时 `GraphwarGameStateManager` 本体。 |
 | `src/player_showcase.rs` | 离线展示模型辅助 → `re/scaffold/player_showcase_model.rs` | 仅保留原版玩家展示控制器本体。 |
 
-> 〔观测〕[文件内顺序表](../fixtures/file_structure.tsv) 以 `panic::Location` 的最早锚点排序。按 S/W 主口径，21 个模块中可比较的 136 个相邻对有 130 对一致。其余 6 对的行号跨度均重叠，能否据此确定源码先后仍未知。并列处理和旧数字的差别见[验证 §157](06-verification.md#157-文件内顺序检查的并列与交叠)。
+> 〔观测〕[文件内顺序表](../fixtures/file_structure.tsv) 以 `panic::Location` 的最早锚点排序。按 S/W 主口径，21 个模块中可比较的 136 个相邻对有 130 对一致。其余 6 对的行号跨度均重叠，能否据此确定源码先后仍未知。[验证 §511–512](06-verification.md#511-相邻位置组之间可能还有其他函数的定位行)将相邻组跨度按文件内的全部定位行另行切分。并列处理和旧数字的差别见[验证 §157](06-verification.md#157-文件内顺序检查的并列与交叠)。
 
 > 〔观测〕[具名方法的跨平台检查](06-verification.md#208-同一类型内的独立行号区间)按同一类型取全部方法对。268 个方法提供 847 对互不重叠的本文件区间，另有 212 对起始行相同或区间重叠。样本和上表取法不同，勿相加。
 
