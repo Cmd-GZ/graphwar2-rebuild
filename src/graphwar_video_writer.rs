@@ -145,7 +145,7 @@ impl GraphwarVideoWriter {
     /// Muxes the accumulated H.264 stream into an in-memory MP4 container and flushes it via `store`.
     pub fn write_video(
         &self,
-        path: &str,
+        path: String,
         store: impl FnOnce(&str, &[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut cursor = Cursor::new(Vec::new());
@@ -156,7 +156,7 @@ impl GraphwarVideoWriter {
             muxer.write_video_with_fps(&self.stream, FPS);
             muxer.close();
         }
-        store(path, cursor.get_ref())
+        store(&path, cursor.get_ref())
     }
 }
 

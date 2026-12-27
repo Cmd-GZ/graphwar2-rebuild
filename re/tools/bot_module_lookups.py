@@ -221,6 +221,21 @@ class Case:
             self.timeline.append(("mpsc", 1, hex(ret - 6)))
 
     def watch(self, u, op, p, n, v, _):
+        if self.active and self.saving:
+            # Length is committed before all 72 bytes are initialized. Inspect
+            # the actual event as the exclusive queue borrow is released.
+            m = self.m
+            if p == m.queue + 48:
+                check(n == 8 and v == 1 and m.rq(m.queue + 16) == ALL, "queue length write")
+                self.note("queue.len", v)
+            if p == m.queue + 16 and v == 0:
+                capacity, items, head, length = struct.unpack("<4Q", m.rd(m.queue + 24, 32))
+                check(length == 1 and head < capacity, "single queued function")
+                row = items + 72 * head
+                self.note("queued", m.rq(row) - HIGH)
+                check(m.u32(row + 56) == 101, "queued owner")
+                for field in (row + 8, row + 32):
+                    check(m.rq(field + 16) == 1 and m.rd(m.rq(field + 8), 1) == b"x", "queued text")
         if self.active and p in self.counts:
             self.note(self.counts[p], v if v < 2**63 else v - 2**64)
 
@@ -282,6 +297,9 @@ class Case:
         self.trap = self.channel = None
         self.calls.clear()
         self.timeline.clear()
+        self.saving = case == "set" and not failed
+        if self.saving:
+            check(not self.m.rq(self.m.queue + 48), "empty queue before saving")
         self.active = True
         try:
             if case in ("game", "dead_rec"):
@@ -483,6 +501,9 @@ class Case:
                     "saved tick",
                 )
             elif case == "set":
+                publish = [("publish", 35)]
+                if self.player and not any(k == "publish" for k, v in steps):
+                    publish = []  # Inlined add_event. Require the same FIFO contents below.
                 check(
                     steps
                     == [
@@ -490,7 +511,9 @@ class Case:
                         ("Tick.rc", 2),
                         ("data.lock", 1),
                         ("queue.ref", -1),
-                        ("publish", 35),
+                        *publish,
+                        ("queue.len", 1),
+                        ("queued", 35),
                         ("queue.ref", 0),
                         ("data.lock", 0),
                         ("Tick.rc", 1),

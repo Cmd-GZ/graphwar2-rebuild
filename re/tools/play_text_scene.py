@@ -68,7 +68,7 @@ for (const [name, pc] of Object.entries(writes)) {
 '''
 
 
-def inline_layout(path, tick, process, clear):
+def inline_layout(path, tick, process, clear, outlined=None):
     """Locate the same Rc<RefCell<panel>> at both calls in the optimized root."""
     from capstone import CS_ARCH_X86, CS_MODE_64, Cs
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
@@ -81,7 +81,7 @@ def inline_layout(path, tick, process, clear):
     code = list(cs.disasm(vm.rd(tick, end - tick), tick))
 
     def target(ins):
-        if ins.mnemonic == "call":
+        if ins.mnemonic in ("call", "jmp"):
             op = ins.operands[0]
             if op.type == X86_OP_IMM:
                 return op.imm
@@ -123,6 +123,18 @@ def inline_layout(path, tick, process, clear):
     rtti = target(code[i-2])
     assert any(pc == rtti and name.endswith("::RichTextLabel>>::check_rtti") for pc, name in vm.symbols)
     assert (code[i+1].mnemonic, code[i+1].op_str) == ("inc", f"qword ptr [{panel} + 0x10]")
+    if outlined is not None:
+        # The feedback and deadline branches need not inline the same method.
+        h, receiver, second_slot = borrowed(outlined, 7)
+        assert h < i and second_slot == slot
+        assert (code[h-1].mnemonic, code[h-1].op_str) == ("lea", f"rdi, [{receiver} + 0x18]")
+        assert (code[h+1].mnemonic, code[h+1].op_str) == ("inc", f"qword ptr [{receiver} + 0x10]")
+        block = list(cs.disasm(vm.rd(outlined, 38), outlined))
+        assert [ins.mnemonic for ins in block] == [
+            "push", "mov", "add", "lea", "mov", "mov", "call", "mov", "pop", "jmp"]
+        assert [block[n].op_str for n in (0, 1, 2, 5, 7, 8)] == [
+            "rbx", "rbx, rdi", "rbx, 0x38", "rdi, rbx", "rdi, rbx", "rbx"]
+        assert target(block[6]) == rtti and target(block[9]) == clear
     return 0x50 - 0x18, slot
 
 
@@ -158,13 +170,15 @@ def source(client=None):
                       pop=find(rt+"pop"), clear=find(rt+"clear"))
         if any(line.endswith(ctrl+"clear_state") for line in rows):
             methods["clear"] = find(ctrl+"clear_state")
+        sections = subprocess.check_output(["readelf", "-SW", path], text=True)
+        if "clear" in methods and ".debug_info " in sections:
             layout = debug_layout(path, {
                 "gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl":
                     ("view_functions_label",),
             })
             offset, panel_offset = layout["view_functions_label"], layout["play_screen_control"]
         else:
-            offset, panel_offset = inline_layout(path, tick, methods["process"], writes["clear"])
+            offset, panel_offset = inline_layout(path, tick, methods["process"], writes["clear"], methods.get("clear"))
         string = rt + "append_text::<&alloc::string::String>"
         if any(line.endswith(string) for line in rows):
             writes["string"] = find(string)

@@ -101,6 +101,9 @@ _WORKERS = (_TURN + "::{closure#2}", _OLD_LAUNCH + "::{closure#0}")
 _THREADS = tuple(f"std::sys::backtrace::__rust_begin_short_backtrace::<{job}, ()>" for job in _WORKERS)
 
 
+BOT_SPAWNS = ("std::thread::lifecycle::spawn_unchecked::", "<std::thread::builder::Builder>::spawn_unchecked::")
+
+
 def bot_thread(table):
     sites = [(pc, name) for pc, name in table.symbols if name in _THREADS]
     _require(len(sites) == 1, ("worker backtrace entry", sites))
@@ -110,8 +113,8 @@ def bot_thread(table):
 class BotLaunch:
     """Intercept the typed worker launch before the guest can create a thread.
 
-    The original and the direct launch pass a closure on the stack. The earlier
-    injectable launcher is a separate Rust closure taking a job in RDX.
+    The lifecycle boundary passes a job on the stack. A non-inlined Builder
+    and the earlier injectable launcher take the job in RDX.
     """
 
     def __init__(self, table):
@@ -120,7 +123,11 @@ class BotLaunch:
         if self.direct:
             self.turn = table.one(_TURN)
             self.end = min(pc for pc, _ in table.symbols if pc > self.turn)
-            self.entry = table.one(f"std::thread::lifecycle::spawn_unchecked::<{_WORKERS[0]}, ()>")
+            names = [f"{prefix}<{_WORKERS[0]}, ()>" for prefix in BOT_SPAWNS]
+            launches = {(pc, name) for pc, name in table.symbols if name in names}
+            _require(len(launches) == 1, ("typed worker launch", launches))
+            self.entry, symbol = launches.pop()
+            self.builder = symbol == names[1]
         else:
             self.entry = table.one(_OLD_LAUNCH)
             self.turn = table.pick("::GraphwarComputerPlayerManager>::turn_with_worker")
@@ -133,6 +140,13 @@ class BotLaunch:
         _require(self.turn < ret < self.end, ("unexpected turn return", hex(ret)))
         op, displacement = struct.unpack("<Bi", vm.rd(ret - 5, 5))
         _require(op == 0xE8 and ret + displacement == self.entry, "worker call target")
+        if self.builder:
+            base, job = u.reg_read(SI), u.reg_read(DX)
+            _require(base and job and not (base & 7 or job & 7) and
+                     (job + 128 <= base or base + 48 <= job), "worker builder pointers")
+            _require(vm.rq(base) == 0 and vm.rq(base + 16) == (1 << 64) - 1 and
+                     vm.rd(base + 40, 1) == b"\0", "worker builder defaults")
+            return job
         _require(u.reg_read(DX) == u.reg_read(R8) == u.reg_read(R9) == 0, "worker builder arguments")
         return vm.rq(sp + 8)
 

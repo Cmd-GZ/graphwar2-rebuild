@@ -268,24 +268,36 @@ def logs(p, previous):
 def inline_level_hooks(p, be, trace_entry, key_output, split):
     """Pin the optimized call sites before stubbing only the backend work."""
     m = p.m
-    client = m.pick("::GraphwarRootNode>::start_local_client")
-    seq = m.rd(client, 64)
-    # begin exclusive borrow, test server, jump to release on None
-    sig = bytes.fromhex("48 c7 47 10 ff ff ff ff 83 7f 78 fe 0f 84")
-    equal(seq.count(sig), 1, "inline local server test")
-    at = seq.index(sig) + 8
-    release = client + at + 10 + struct.unpack_from("<i", seq, at + 6)[0]
-    equal(m.rd(release, 4), bytes.fromhex("48 ff 43 10"), "backend release")
-    equal(seq[at+10:at+16], bytes.fromhex("48 8d 7b 78 ff 15"), "port call")
-    slot = client + at + 20 + struct.unpack_from("<i", seq, at + 16)[0]
-    equal(m.rq(slot), m.pick("::GraphwarGameServer>::get_server_port"), "port guard")
+    backend = "::GraphwarBackend>::start_client_to_local_server"
+    if any(name.endswith(backend) for _, name in m.symbols):
+        def connect_backend(u):
+            equal(u.reg_read(DI), be + 24, "local backend")
+            trace_entry(u, "connect")
+            m.wr(be + 0x1F8, words(1))
 
-    def connect(u, *_):
-        equal(u.reg_read(DI), be, "inline backend")
-        trace_entry(u, "connect")
-        # Emulate a successful connect. wait_for_players is stubbed below.
-        m.wr(be + 0x1F8, words(1))
-        u.reg_write(IP, release)
+        p.hook(m.pick(backend), connect_backend)
+    else:
+        client = m.pick("::GraphwarRootNode>::start_local_client")
+        seq = m.rd(client, 64)
+        # begin exclusive borrow, test server, jump to release on None
+        sig = bytes.fromhex("48 c7 47 10 ff ff ff ff 83 7f 78 fe 0f 84")
+        equal(seq.count(sig), 1, "inline local server test")
+        at = seq.index(sig) + 8
+        release = client + at + 10 + struct.unpack_from("<i", seq, at + 6)[0]
+        equal(m.rd(release, 4), bytes.fromhex("48 ff 43 10"), "backend release")
+        equal(seq[at+10:at+16], bytes.fromhex("48 8d 7b 78 ff 15"), "port call")
+        slot = client + at + 20 + struct.unpack_from("<i", seq, at + 16)[0]
+        equal(m.rq(slot), m.pick("::GraphwarGameServer>::get_server_port"), "port guard")
+
+        def connect(u, *_):
+            equal(u.reg_read(DI), be, "inline backend")
+            trace_entry(u, "connect")
+            # Emulate a successful connect. wait_for_players is stubbed below.
+            m.wr(be + 0x1F8, words(1))
+            u.reg_write(IP, release)
+
+        pc = client + at
+        m.uc.hook_add(UC_HOOK_CODE, connect, begin=pc, end=pc)
 
     def wait(u):
         equal(u.reg_read(DI), be + 0x1F8, "inline client")
@@ -296,8 +308,6 @@ def inline_level_hooks(p, be, trace_entry, key_output, split):
         trace_entry(u, "setup")
         key_output(u)
 
-    pc = client + at
-    m.uc.hook_add(UC_HOOK_CODE, connect, begin=pc, end=pc)
     if split:
         (wait_for_players,) = {
             addr for addr, name in m.symbols

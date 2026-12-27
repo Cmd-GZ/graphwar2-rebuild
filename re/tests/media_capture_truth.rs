@@ -107,9 +107,9 @@ impl MediaCaptureHost for Host<'_> {
             other => panic!("unexpected test error {other}"),
         }
     }
-    fn show_save_result(&mut self, message: String) {
+    fn show_save_result(&mut self, message: impl FnOnce() -> String) {
         self.ops.push(json!(["clear"]));
-        self.ops.push(json!(["debug", message]));
+        self.ops.push(json!(["debug", message()]));
     }
     fn enable_replay_buttons(&mut self) {
         self.ops.push(json!(["enable"]));
@@ -275,7 +275,7 @@ impl VideoCaptureHost for Host<'_> {
         let tick = self.row["frames"][self.index]["player"].as_u64().unwrap();
         self.ops.push(json!(["inject", 14, tick + 1]));
     }
-    fn write_video(&mut self, path: &str) -> std::io::Result<()> {
+    fn write_video(&mut self, path: String) -> std::io::Result<()> {
         self.ops.push(json!(["save", path]));
         if self.row["error"] == true || self.row["error"] == 13 {
             return Err(std::io::Error::other("ERR_FILE_CANT_WRITE"));

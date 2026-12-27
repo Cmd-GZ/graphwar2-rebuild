@@ -827,7 +827,7 @@ pub trait MediaCaptureHost: MediaPathHost {
     fn make_directory(&mut self, dir: &str);
     fn unix_seconds(&mut self) -> u64;
     fn save_png(&mut self, image: &Self::Image, path: &str) -> &'static str;
-    fn show_save_result(&mut self, message: String);
+    fn show_save_result(&mut self, message: impl FnOnce() -> String);
     fn enable_replay_buttons(&mut self);
     fn clear_message(&mut self);
     fn now(&self) -> std::time::Instant;
@@ -843,7 +843,7 @@ pub trait VideoCaptureHost: MediaCaptureHost {
     fn current_tick(&self) -> u32;
     fn advance_summary(&mut self);
     fn next_tick(&mut self);
-    fn write_video(&mut self, path: &str) -> std::io::Result<()>;
+    fn write_video(&mut self, path: String) -> std::io::Result<()>;
     fn drop_writer(&mut self);
     fn set_hidden_muted(&mut self, hidden: bool);
 }
@@ -880,13 +880,16 @@ impl GraphwarRootNode {
                 let result = host.save_png(&image, &path);
                 host.media_log(939, format_args!("saving {path} = {result}."));
                 Self::publish_media(host, "publish_image_to_album", &path);
-                host.show_save_result(if result == "OK" {
-                    path
-                } else {
-                    format!("Error saving image {result}")
+                host.show_save_result(|| {
+                    if result == "OK" {
+                        path.clone()
+                    } else {
+                        format!("Error saving image {result}")
+                    }
                 });
             }
-            Self::restore_replay_buttons(host);
+            *host.media_deadline_mut() = Some(host.now() + std::time::Duration::from_secs(3));
+            host.enable_replay_buttons();
             host.clear_capture_countdown();
         }
 
@@ -913,7 +916,7 @@ impl GraphwarRootNode {
         if let Some(image) = host.viewport_image() {
             if let Err(err) = host.add_video_frame(&image) {
                 // Abort cleanly if the viewport was resized mid-recording.
-                Self::finish_video(host, summary, format!("Error saving clip {err}."));
+                Self::finish_video(host, summary, || format!("Error saving clip {err}."));
                 return;
             }
         }
@@ -929,34 +932,44 @@ impl GraphwarRootNode {
         let dir = Self::get_media_storage_path(host);
         host.make_directory(&dir);
         let path = format!("{dir}/graphwar_{}.mp4", host.unix_seconds());
-        let result = host.write_video(&path);
-        let line = if summary { 1022 } else { 1096 };
-        host.media_log(line, format_args!("saving {path} = {result:?}."));
-        Self::publish_media(host, "publish_video_to_album", &path);
-        Self::finish_video(host, summary, if result.is_ok() {
-            path
+        let result = host.write_video(path.clone());
+        if summary {
+            host.media_log(1022, format_args!("saving {path} = {result:?}."));
         } else {
-            format!("Error saving clip {result:?}.")
+            host.media_log(1096, format_args!("saving {path} = {result:?}."));
+        }
+        Self::publish_media(host, "publish_video_to_album", &path);
+        Self::finish_video(host, summary, || {
+            if result.is_ok() {
+                path
+            } else {
+                format!("Error saving clip {result:?}.")
+            }
         });
     }
 
-    fn finish_video(host: &mut impl VideoCaptureHost, summary: bool, message: String) {
+    fn finish_video(
+        host: &mut impl VideoCaptureHost,
+        summary: bool,
+        message: impl FnOnce() -> String,
+    ) {
         host.drop_writer();
-        if host.has_capture_panel() {
-            host.show_save_result(message);
-            Self::restore_replay_buttons(host);
-        }
         if summary {
+            if host.has_capture_panel() {
+                host.show_save_result(message);
+                *host.media_deadline_mut() = Some(host.now() + std::time::Duration::from_secs(3));
+                host.enable_replay_buttons();
+            }
             host.clear_capture_countdown();
             host.clear_summary();
         } else {
+            if host.has_capture_panel() {
+                host.show_save_result(message);
+                *host.media_deadline_mut() = Some(host.now() + std::time::Duration::from_secs(3));
+                host.enable_replay_buttons();
+            }
             host.set_hidden_muted(false);
         }
-    }
-
-    fn restore_replay_buttons(host: &mut impl MediaCaptureHost) {
-        *host.media_deadline_mut() = Some(host.now() + std::time::Duration::from_secs(3));
-        host.enable_replay_buttons();
     }
 }
 
@@ -1269,8 +1282,11 @@ impl MediaCaptureHost for GraphwarRootNode {
         image.save_png(path).as_str()
     }
 
-    fn show_save_result(&mut self, message: String) {
-        self.show_save_result_live(message);
+    fn show_save_result(&mut self, message: impl FnOnce() -> String) {
+        if let Some(panel) = self.play_screen_control.as_ref() {
+            panel.borrow_mut().clear_state();
+            panel.borrow_mut().append_debug_text(message());
+        }
     }
 
     fn enable_replay_buttons(&mut self) {
@@ -1293,13 +1309,6 @@ impl MediaCaptureHost for GraphwarRootNode {
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarRootNode {
-    fn show_save_result_live(&self, message: String) {
-        if let Some(panel) = self.play_screen_control.as_ref() {
-            panel.borrow_mut().clear_state();
-            panel.borrow_mut().append_debug_text(message);
-        }
-    }
-
     fn start_local_server(
         &self,
         #[cfg(not(feature = "player-build"))] level: Option<&str>,
@@ -1351,7 +1360,7 @@ impl GraphwarRootNode {
 
     #[cfg(not(all(feature = "video-codecs", feature = "player-build")))]
     fn finish_capture_live(&mut self, reason: &str) {
-        self.show_save_result_live(reason.to_owned());
+        self.show_save_result(|| reason.to_owned());
         self.clear_media_message_at =
             Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
         if let Some(panel) = self.play_screen_control.as_ref() {
@@ -1415,7 +1424,7 @@ impl VideoCaptureHost for GraphwarRootNode {
         self.replay_next_tick_live();
     }
 
-    fn write_video(&mut self, path: &str) -> std::io::Result<()> {
+    fn write_video(&mut self, path: String) -> std::io::Result<()> {
         use godot::classes::{file_access::ModeFlags, FileAccess};
         let writer = self
             .video_writer

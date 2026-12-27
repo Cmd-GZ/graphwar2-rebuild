@@ -9,6 +9,10 @@ from screenshot_lifetime import CX, DI, DX, SI, MASK, Probe, words
 from replay_capture_oracle import Video
 
 
+# Synthetic Result<(), io::Error> on the checked Linux builds. ErrorKind::Other
+# changed discriminant between 1.96 and 1.99. The inline NotFound value stayed 3.
+NOT_FOUND = 3
+
 # Use the real root media prefix. Stubs in replay_capture_oracle.Video implement
 # the Godot, encoder, clock, writer, controller and playback boundaries.
 def sample(
@@ -242,8 +246,12 @@ class FrameProbe(Probe):
             "<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>"
             f"::write_video::<{host}::{{closure#1}}>"
         )
-        [name] = {n for _, n in m.symbols if n in (host, writer)}
-        self.hook(m.one(name), self.save_video if name == host else self.save_writer)
+        # Both boundaries may survive optimization. Intercept the outermost
+        # call and leave the inner boundary armed for any inlined callers.
+        names = {n for _, n in m.symbols if n in (host, writer)}
+        assert names, "missing video writer boundary"
+        for name in sorted(names):
+            self.hook(m.one(name), self.save_video if name == host else self.save_writer)
         hook(
             "::GraphwarReplayPlayer>::go_to_next_checkpoint",
             lambda u: self.note("next"),
@@ -283,17 +291,30 @@ class FrameProbe(Probe):
         assert u.reg_read(DI) == self.root and self.m.rq(u.reg_read(SI)) == 3
         return self.note("add")
 
+    def take_path(self, u, arg, length):
+        # Earlier builds passed a str slice from the caller's allocation.
+        # Newer builds pass an owned String, dropped by the stubbed writer.
+        m = self.m
+        slot = u.reg_read(arg)
+        if slot in m.blocks:
+            assert 0 < u.reg_read(length) <= m.blocks[slot][0]
+            return self.arg(u, arg, length)
+        cap, ptr, size = struct.unpack("<3Q", m.rd(slot, 24))
+        assert 0 < size <= cap and m.blocks.get(ptr) == (cap, 1)
+        text = self.rust(slot)
+        m.discard(ptr, cap, 1)
+        return text
+
     def save_video(self, u):
         assert u.reg_read(DI) == self.root
-        self.note("save", self.arg(u, SI, DX))
-        # Simple non-boxed ErrorKind for the error-path control comparison only.
-        return (40 << 32) | 3 if self.failed else 0
+        self.note("save", self.take_path(u, SI, DX))
+        return NOT_FOUND if self.failed else 0
 
     def save_writer(self, u):
         # Result<(), String> is returned indirectly. Ok has a reserved capacity.
         m, out = self.m, u.reg_read(DI)
         assert u.reg_read(SI) == self.root + 0xC8 and m.rq(self.root + 0xC8) != MASK
-        self.note("save", self.arg(u, DX, CX))
+        self.note("save", self.take_path(u, DX, CX))
         if self.failed:
             message = b"test error"
             n = len(message)
@@ -385,6 +406,8 @@ class FrameProbe(Probe):
             if self.writer_error is not None:
                 assert self.writer_error in m.frees and self.writer_error not in m.blocks
                 assert any('kind: Other, error: "test error"' in log for log in step.logs)
+            else:
+                assert any(" = Err(Kind(NotFound))." in log for log in step.logs)
         markers = {
             "0x3a648f": "add",
             "0x3a68ad": "add",

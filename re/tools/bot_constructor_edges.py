@@ -24,6 +24,7 @@ from macos_symbols import Mach, slices
 from manager_callbacks import handler_inputs
 from manager_constructor_oracle import ArmClient
 from module_container_oracle import targets
+from player_machine import BOT_SPAWNS
 from weak_callbacks import observe_weak
 
 OWNER = "GraphwarComputerPlayerManager"
@@ -34,7 +35,7 @@ LABELS = ("tick_event", "turn_info_event", "entity_removed_event")
 TAGS = (0, 43, 14)
 MODULES = ("Obstacle", "PlanePos", "Life", "Turn", "Function", "Team", "Mode")
 CYCLIC = f"<alloc::rc::Rc<core::cell::RefCell<{BOT}>>>::new_cyclic_in::"
-SPAWN = "std::thread::lifecycle::spawn_unchecked::"
+SPAWN = BOT_SPAWNS[0]
 THREAD = f"<{BOT}>::handle_turn_info_event::{{closure#2}}, ()"
 # new, new_cyclic_in, subscribe_to_event, WeakCaller::call, spawn_unchecked, ordered callers.
 EDGES = {
@@ -222,7 +223,9 @@ def player(path, previous):
     prefix = BOT.replace("graphwarrust::", "gw2_rebuild::")
     names = {k.replace(prefix, BOT) for k in nm(path) if prefix in k}
     cyclic = {s.removeprefix(CYCLIC) for s in names if s.startswith(CYCLIC)}
-    spawn = {s.removeprefix(SPAWN) for s in names if s.startswith(SPAWN)}
+    launches = [s.removeprefix(prefix) for prefix in BOT_SPAWNS for s in names if s.startswith(prefix)]
+    check(len(launches) == 1, ("typed worker launch", launches))
+    spawn = set(launches)
     ctor = f"<{BOT}>::new"
     turn = f"<{BOT}>::handle_turn_info_event"
     if previous:

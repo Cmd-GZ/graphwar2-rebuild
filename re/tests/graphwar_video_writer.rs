@@ -91,7 +91,7 @@ fn native_encoder_against_linux_machine_code() {
         }
         compare(name, "h264", writer.bitstream(), &row["h264"]);
         let mut opened = false;
-        let result = writer.write_video("user://test.mp4", |path, bytes| {
+        let result = writer.write_video("user://test.mp4".into(), |path, bytes| {
             assert_eq!(path, "user://test.mp4");
             opened = true;
             if name == "open_error" {
