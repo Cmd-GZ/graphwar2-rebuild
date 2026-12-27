@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -45,6 +46,73 @@ class NativeCI(unittest.TestCase):
                         path.write_bytes(bad)
                         with self.assertRaises(ValueError):
                             ci.check_binary(path, target)
+
+    def test_iphoneos_device_and_export(self):
+        header = struct.pack("<4I", 0xFEEDFACF, 0x0100000C, 0, 6)
+        ios = "cmd LC_BUILD_VERSION\n  platform 2\n  minos 15.0\n"
+        symbol = "0000000000004000 T _gdext_rust_init\n"
+        export = "0x00004000  _gdext_rust_init\n"
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work, "libgw2_rebuild.dylib")
+
+            def check(head=header, commands=ios, nm=symbol, trie=export, fallback=False):
+                path.write_bytes(head)
+                results = [commands, nm]
+                if fallback:
+                    results.append(subprocess.CalledProcessError(1, ["objdump"]))
+                with patch.object(
+                    ci.subprocess, "check_output", side_effect=[*results, trie]
+                ) as run:
+                    ci.check_ios_library(path)
+                    tool = "llvm-objdump" if fallback else "objdump"
+                    run.assert_called_with(
+                        ["xcrun", "--sdk", "iphoneos", tool, "--macho", "--exports-trie", str(path)],
+                        text=True,
+                    )
+
+            check()
+            check(commands=ios.replace("2", "iOS"))
+            check(commands=ios.replace("15.0", "15.0.0"), fallback=True)
+            for wrong in ("1", "6", "7", "iossimulator", "macos"):
+                with self.subTest(platform=wrong), self.assertRaises(ValueError):
+                    check(commands=ios.replace("2", wrong))
+            for case in (
+                {"head": header[:8]},
+                {"head": header[:12] + b"\0" * 4},
+                {"commands": ios * 2},
+                {"commands": ios + "cmd LC_VERSION_MIN_MACOSX\n"},
+                {"commands": ios.replace("minos 15.0", "sdk 15.0")},
+                {"commands": ios.replace("15.0", "13.1")},
+                {"commands": ios.replace("15.0", "17.1")},
+                {"commands": ios + "minos 15.0\n"},
+                {"nm": symbol.replace(" T ", " D ")},
+                {"nm": symbol.replace(" T ", " U ")},
+                {"trie": ""},
+                {"trie": "", "fallback": True},
+                {"trie": export.replace("4000", "4004")},
+                {"trie": export.replace("_init", "_init_stub")},
+                {"trie": export * 2},
+            ):
+                with self.subTest(case=case), self.assertRaises(ValueError):
+                    check(**case)
+
+    def test_iphoneos_is_compile_only(self):
+        with (
+            patch.object(ci, "native_host") as host,
+            patch.object(ci, "build_player") as build,
+            patch.object(sys, "argv", ["native_ci.py", "player", ci.IOS]),
+        ):
+            ci.main()
+            host.assert_called_once_with("aarch64-apple-darwin")
+            build.assert_called_once_with("aarch64-apple-ios")
+        for stage in ("tests", "smoke"):
+            with (
+                patch.object(sys, "argv", ["native_ci.py", stage, ci.IOS]),
+                patch.object(sys, "stderr"),
+                self.assertRaises(SystemExit) as err,
+            ):
+                ci.main()
+            self.assertEqual(err.exception.code, 2)
 
     def test_mac_dep_info_excludes_linux_signal_code(self):
         sources = {"src/" + f.name for f in (ci.ROOT / "src").glob("*.rs")}

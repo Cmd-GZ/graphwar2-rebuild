@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,9 @@ from check_player_build_isolation import (
 from clean_player import check_player, check_tree, export_player
 
 ROOT = Path(__file__).resolve().parents[2]
+IOS = "aarch64-apple-ios"
+IOS_HOST = "aarch64-apple-darwin"
+IOS_MINIMUM = "15.0"
 SUITES = (
     "enum_codec_truth",
     "event_layout_truth",
@@ -133,6 +137,47 @@ def native_host(target):
     require(f"host: {target}" in version.splitlines(), f"wrong Rust host for {target}")
 
 
+def check_ios_library(library):
+    """Check a device dylib without loading it into a macOS process."""
+    with library.open("rb") as f:
+        require(
+            f.read(16) == struct.pack("<4I", 0xFEEDFACF, 0x0100000C, 0, 6),
+            "expected a thin arm64 MH_DYLIB",
+        )
+
+    def xcode(*args):
+        return subprocess.check_output(
+            ["xcrun", "--sdk", "iphoneos", *args, str(library)], text=True
+        )
+
+    # macOS, Catalyst and the iOS simulator also produce arm64 dylibs.
+    commands = xcode("otool", "-l")
+    platforms = re.findall(r"^\s*platform\s+(\S+)\s*$", commands.lower(), re.M)
+    versions = re.findall(r"^\s*minos\s+(\S+)\s*$", commands.lower(), re.M)
+    require(
+        len(re.findall(r"^\s*cmd\s+LC_BUILD_VERSION\s*$", commands, re.M)) == 1
+        and "LC_VERSION_MIN_" not in commands
+        and platforms in (["ios"], ["2"]),
+        "expected one iPhoneOS device build record",
+    )
+    require(
+        versions in ([IOS_MINIMUM], [IOS_MINIMUM + ".0"]),
+        f"expected iOS {IOS_MINIMUM} minimum, got {versions}",
+    )
+    # A public symbol alone cannot establish that dyld exports it.
+    symbols = xcode("nm", "-gU")
+    try:
+        exports = xcode("objdump", "--macho", "--exports-trie")
+    except subprocess.CalledProcessError:
+        exports = xcode("llvm-objdump", "--macho", "--exports-trie")
+    text = re.findall(r"^\s*([\da-fA-F]+)\s+T\s+_gdext_rust_init\s*$", symbols, re.M)
+    trie = re.findall(r"^\s*0x([\da-fA-F]+)\s+_gdext_rust_init\s*$", exports, re.M)
+    require(
+        len(text) == len(trie) == 1 and int(text[0], 16) == int(trie[0], 16) > 0,
+        "expected a defined and exported gdext_rust_init function at one address",
+    )
+
+
 def build_player(target):
     sys.path.insert(0, str(ROOT))
     from build_support.client_toolchain import player_manifest
@@ -158,12 +203,21 @@ def build_player(target):
             "--features",
             "player-build",
         ]
-        cargo_run(
-            cmd, cwd=root, env=dict(os.environ, CARGO_TARGET_DIR=str(dest))
-        ).check_returncode()
-        system, _, name = TARGETS[target]
+        ios = target == IOS
+        env = dict(os.environ, CARGO_TARGET_DIR=str(dest))
+        if ios:
+            # Let host build scripts and the target select their respective SDKs.
+            env.pop("SDKROOT", None)
+            env["IPHONEOS_DEPLOYMENT_TARGET"] = IOS_MINIMUM
+        cargo_run(cmd, cwd=root, env=env).check_returncode()
+        # The filename and required source set match the Apple desktop profile.
+        system, _, name = TARGETS[IOS_HOST if ios else target]
         library = dest / target / "release" / name
-        check_binary(library, target)
+        if ios:
+            check_tree(root)
+            check_ios_library(library)
+        else:
+            check_binary(library, target)
         files = parse_dep_info_files(
             library.with_suffix(".d").read_text(encoding="utf-8"), root
         )
@@ -171,6 +225,13 @@ def build_player(target):
             files, windows=system == "Windows", macos=system == "Darwin"
         )
         require(not errors, "\n".join(errors))
+        if ios:
+            summary(
+                f"**iPhoneOS library built** · `{target}` · `{commit[:12]}` · {len(files)} inputs, "
+                f"no research tree. Checked iOS {IOS_MINIMUM} minimum, device platform and exported entry. "
+                "No app packaging, signing, device run or original comparison."
+            )
+            return
         subprocess.run(
             [
                 sys.executable,
@@ -291,10 +352,12 @@ def regressions():
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("stage", choices=("player", "tests", "smoke"))
-    cli.add_argument("target", choices=TARGETS)
+    cli.add_argument("target", choices=(*TARGETS, IOS))
     args = cli.parse_args()
+    if args.target == IOS and args.stage != "player":
+        cli.error("iPhoneOS is a compile-only target")
     try:
-        native_host(args.target)
+        native_host(IOS_HOST if args.target == IOS else args.target)
         if args.stage == "player":
             build_player(args.target)
         elif args.stage == "smoke":

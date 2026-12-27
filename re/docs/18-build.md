@@ -318,6 +318,8 @@ if ($LASTEXITCODE) { throw "Player layout tests failed" }
 
 〔观测〕[首轮运行](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52020500361)中，Linux 与 Windows 的公开回归和干净库加载均成功。Intel Mac 通过库加载，但回归失败。原 `macos-15` 的 arm64 任务未获分配，计为未执行。改用上表标准运行器后，两种 Mac 的系统版本也不同，不能把数值差异单独归因于 CPU。
 
+〔观测〕[`7ee15f36` 的四个桌面任务](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52029116501)均实际完成公开回归、无研究区的库构建及加载、合成素材重建和无窗口主场景启动。两种 Mac 也完成了系统数学调用测量。依赖本地回放的忽略项不计为通过。该次运行尚无 iPhoneOS 步骤。
+
 在没有 `.reference/`、未设置回放覆盖变量的全新检出中，使用 Python 3.12 和 stable Rust。以下以 Linux 为例，其他平台替换为表中目标。
 
 ```bash
@@ -333,6 +335,20 @@ python3 re/tools/native_ci.py smoke x86_64-unknown-linux-gnu
 - `player` 按当前提交导出白名单文件，用独立 Cargo 目录和 `player-build` 编译无视频库。检查依赖清单、目标格式和架构，在新进程加载动态库并查找 `gdext_rust_init`。这一步只到符号查找，仍需另验 Godot 初始化、资源导入、显示、视频和原版对照。Windows 这一步走 MSVC，原版数值环境见[验证 §360](06-verification.md#360-windows-玩家库的数学调用)。
 - `smoke` 重新导出另一份干净源码，用公开的 `build.cmd` 或 `build.sh` 离线构建，资源全部生成，字体只画方框。检查占位来源、Godot 导入、主场景、装入的库与本次构建输出、同目标 `.d` 依赖。先前的 `player` 步骤提供 Cargo 下载缓存，两个构建目录互不共用。CI 下载的 [fontTools](https://pypi.org/project/fonttools/4.69.1/) 纯 Python wheel 固定 SHA-256。已备齐依赖时也可运行 `python3 re/tools/clean_player.py --check-placeholder --godot "$GODOT"`。
 - 公开任务不接收原版包、私有回放或玩家目录，不发布构建产物。仓库内有真值的部分可检验所选字段。合成用例仅用于回归。没有运行的项目不计作通过或原版复原证据。
+
+在同一台 Apple Silicon 运行器上另行交叉编译 iPhoneOS 库。重跑时用装有 Xcode 和 iPhoneOS SDK 的 arm64 Mac，在仓库根执行以下命令。
+
+```bash
+export RUSTUP_TOOLCHAIN=stable
+xcodebuild -version
+xcrun --sdk iphoneos --show-sdk-version
+rustup target add --toolchain stable aarch64-apple-ios
+python3 re/tools/native_ci.py player aarch64-apple-ios
+```
+
+脚本重新导出不含 `re/` 的源码，交给 Cargo 的临时环境不继承桌面 `SDKROOT`。本项选择 iOS 15.0 作为编译下限。核对依赖清单、单架构 arm64 动态库、唯一的设备平台与最低版本记录，再核对 `_gdext_rust_init` 的全局代码符号和导出表地址。不会在 Mac 进程加载该库，`tests` 和 `smoke` 也拒绝这个目标。
+
+〔观测〕本机用最小 C 函数和 LLVM 合成目标文件，另用 [验收脚本测试](../tools/test_native_ci.py) 覆盖缺失和重复记录。对照包括同架构模拟器、Catalyst、桌面库、不同最低版本、仅符号表正确的库和同名数据。〔未知〕原版 iOS 编译下限。本项没有导出应用、签名、运行 XCTest、访问真机或进行原版对照。
 
 ### 5.1 本地语料的选择和失败条件
 

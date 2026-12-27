@@ -28,7 +28,7 @@ jobs:
   native:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ matrix.target == 'aarch64-apple-darwin' && 60 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -74,3 +74,11 @@ jobs:
       - name: Build and launch the clean project with synthetic assets
         if: ${{ !cancelled() && steps.font.outcome == 'success' }}
         run: python re/tools/native_ci.py smoke ${{ matrix.target }}
+
+      - name: Cross-compile the library for iPhoneOS without re/
+        if: ${{ !cancelled() && matrix.target == 'aarch64-apple-darwin' && steps.rust.outcome == 'success' }}
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          rustup target add --toolchain stable aarch64-apple-ios
+          python re/tools/native_ci.py player aarch64-apple-ios
