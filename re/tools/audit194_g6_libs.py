@@ -562,7 +562,6 @@ def x_str(c, a, b, cl):
 
 
 def x_f64(c, a, b, cl):
-    e = c.e
     require(has_imm(b, ("movabs",), 0x7FFFFFFFFFFFFFFF) and has_imm(b, ("movabs",), 0x7FF0000000000000))
     require(has_imm(b, ("mov",), 0x6C6C756E) and "g:74eaa0" in cl)
     return ["value f64: |x|<inf test (0x7fff.., 0x7ff0..) else 'null'(0x6c6c756e), finite path via 0x74eaa0 = ryu::pretty::format64 "
@@ -670,7 +669,7 @@ def chk_expected(c, a, mac_va=0x195D80):
 def chk_derive_clone(c, a):
     e = c.e
     b = e.body(a)
-    jt = next(i for i in b if i.mnemonic == "movsxd" and "rax*4" in i.op_str)
+    require(any(i.mnemonic == "movsxd" and "rax*4" in i.op_str for i in b), "missing jump-table index")
     lea = [i for i in b if i.mnemonic == "lea" and e.slot_of(i) == 0x1BF2A0]
     require(lea, "no jump table 0x1bf2a0")
     arms = {0x1BF2A0 + struct.unpack("<i", e.rd(0x1BF2A0 + 4 * k, 4))[0] for k in range(63)}
@@ -1137,7 +1136,10 @@ def chk_normal(c, a):
     e = c.e
     cl = e.calls(a)
     require(cl.count("d:47f700") == 4)
-    f = lambda va, k: struct.unpack("<d", e.rd(va + 8 * k, 8))[0]
+
+    def f(va, k):
+        return struct.unpack("<d", e.rd(va + 8 * k, 8))[0]
+
     b = e.body(a)
     ptrs = [e.rela[e.slot_of(i)][2] for i in b if i.mnemonic == "mov" and e.slot_of(i) in e.rela and e.rela[e.slot_of(i)][0] == 8][:2]
     require(abs(ptrs[0] - ptrs[1]) == 257 * 8, ptrs)
@@ -1147,8 +1149,33 @@ def chk_normal(c, a):
     require(abs(X[0] - 3.910757959537090045) < 1e-15 and abs(X[1] - 3.654152885361008796) < 1e-15, X[:2])
     require(X[256] == 0.0 and all(X[k] > X[k + 1] for k in range(256)))
     require(F[256] == 1.0 and all(F[k] < F[k + 1] for k in range(256)))
-    return ["Ziggurat 257-entry f64 tables 0x%x (X[0]=%.15f, X[1]=%.15f, X[256]=0) & 0x%x (F[256]=1.0) match rand_distr ZIG_NORMAL_X/F; 4x BlockRng 0x47f700" % (xt, X[0], X[1], ft),
-            "mac unpairable (r=0.34), table-pinned rand_distr Normal<f64>::sample", "callers: " + c.callers_txt(a)]
+    # SHA-256 of ZIG_NORM_X || ZIG_NORM_F, 257 little-endian doubles each
+    # from the locked rand_distr 0.4.3 crate (normal_oracle.crate_tables).
+    digest = hashlib.sha256(e.rd(xt, 257 * 8) + e.rd(ft, 257 * 8)).hexdigest()
+    require(digest == "b685935eee7f0ec680b2aabe47f857dc837c5d5d520f09b2e580d2a5c3b96ebd", "normal tables")
+    # Linux returns a z-score. Its two terrain callers apply different scales
+    # and offsets outside this FDE. Mac names are controls, not ELF symbols.
+    direct, got, _, _ = e.scan()
+    require(e.rela[0x9BAC98] == (8, "", 0x3C2530) and got[0x9BAC98], "GOT control")
+    sites = (0x3F1E7D, 0x3F1F66, 0x4EE269, 0x4EE87C, 0x4EEB97, 0x4EEBFA, 0x4EED3B, 0x4EF063, 0x4EF1D7)
+    require(direct.get(a) == [(pc, "call") for pc in sites], "normal sampler callers")
+    code = {i.address: i for i in e.fde_body(0x3F1E50)}
+    for site, scale, mean in ((sites[0], 7.0, 15.0), (sites[1], 1.6, 2.6)):
+        call = code[site]
+        require(call.mnemonic == "call" and call.operands[0].imm == a, hex(site))
+        pc = site + call.size
+        for op, value in (("mulsd", scale), ("addsd", mean)):
+            i = code[pc]
+            require(i.mnemonic == op and i.op_str.startswith("xmm0, qword ptr [rip") and
+                    e.rd(e.slot_of(i), 8) == struct.pack("<d", value), f"caller transform {pc:#x}")
+            pc += i.size
+    suffix = " as rand::distributions::distribution::Distribution<f64>>::sample::<rand::rngs::thread::ThreadRng>"
+    require(c.m.demangle_all(0x8C2D0) == ["<rand_distr::normal::Normal<f64>" + suffix], "Mac Intel normal")
+    arm = ms.Mach("arm64", MACP_ARM.read_bytes(), extra_crates=(b"rand_distr",))
+    require(arm.names.get("<rand_distr::normal::StandardNormal" + suffix) == {0x8172C}, "Mac ARM normal")
+    return ["Ziggurat 257-entry f64 tables 0x%x (X[0]=%.15f, X[1]=%.15f, X[256]=0) & 0x%x (F[256]=1.0) match rand_distr ZIG_NORM_X/F; 4x BlockRng 0x47f700" % (xt, X[0], X[1], ft),
+            "9 direct calls; 0x3f1e7d and 0x3f1f66 apply z*7+15 and z*1.6+2.6 in caller; Linux generic symbol unknown",
+            "macOS x86_64 0x8c2d0 Normal<f64>, arm64 0x8172c StandardNormal", "callers: " + c.callers_txt(a)]
 
 
 def chk_reqwest(c, a):
@@ -1254,7 +1281,7 @@ ROWS = [
     ("061", 0x4362F0, GD, "godot-core", "<godot_core::builtin::Callable>::from_object_method::<Control / Button / Node / LineEdit, &str> (4-way ICF)", chk_gd_call_method),
     ("087", 0x460FA0, STD, "spec-std", "alloc::raw_vec::RawVecInner::finish_grow", chk_finish_grow),
     ("088", 0x461100, STD, "spec-std", "alloc::raw_vec::RawVecInner::reserve::do_reserve_and_handle::<Global>", chk_reserve),
-    ("089", 0x4625B0, OTH, "third-party", "<rand_distr::Normal<f64> as rand_distr::Distribution<f64>>::sample (Ziggurat)", chk_normal),
+    ("089", 0x4625B0, OTH, "third-party", "rand_distr Ziggurat standard normal sampler (f64, role only)", chk_normal),
     ("115", 0x47AC70, GD, "godot-core", "<&godot_core::meta::ClassId as core::fmt::Debug>::fmt", chk_classid_debug),
     ("116", 0x47AC90, GD, "godot-core", "<&godot_core::storage::borrow_info_noop::DebugBorrowTracker as core::fmt::Display>::fmt", chk_bindmut_noop),
     ("120", 0x47B5B0, STD, "spec-tls", TLSN % 2, chk_tls),
@@ -1520,8 +1547,9 @@ def verify_g6_row_symbol(ctx, idx, addr, cls, sub, sym, facts):
         want = "<String as FromIterator<char>>::from_iter::<Take<Skip<Chars>>>"
         require(sym == want and "UTF-8 encoder loop" in joined, f"#{idx}: String::from_iter mismatch {sym!r}")
     elif idx == "089":
-        want = "<rand_distr::Normal<f64> as rand_distr::Distribution<f64>>::sample (Ziggurat)"
-        require(sym == want and "ZIG_NORMAL_X/F" in joined, f"#{idx}: Normal<f64>::sample mismatch {sym!r}")
+        want = "rand_distr Ziggurat standard normal sampler (f64, role only)"
+        require(addr == 0x4625B0 and sym == want and "ZIG_NORM_X/F" in joined and
+                "Linux generic symbol unknown" in joined, f"#{idx}: normal sampler mismatch {sym!r}")
     elif idx == "116":
         want = "<&godot_core::storage::borrow_info_noop::DebugBorrowTracker as core::fmt::Display>::fmt"
         require(sym == want and "DebugBorrowTracker as core::fmt::Display>::fmt" in joined, f"#{idx}: DebugBorrowTracker::fmt mismatch {sym!r}")

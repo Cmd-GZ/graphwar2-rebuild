@@ -101,6 +101,25 @@ class TestAudit194Negative(unittest.TestCase):
         out = c.pin_icf(0x4362F0, 0xE9560, ["Control, &str", "Button, &str", "Node, &str", "LineEdit, &str"], 0.9)
         self.assertIn("4-way-ICF", out)
 
+    # G6 #089: the Linux role does not settle the generic type.
+    def test_g6_089_rejects_symbol_claim_and_wrong_scale(self):
+        c = self.g6_ctx
+        _, a, cls, sub, sym, check = next(row for row in g6.ROWS if row[0] == "089")
+        c._pins_for_row = []
+        facts = check(c, a)
+        g6.verify_g6_row_symbol(c, "089", a, cls, sub, sym, facts)
+        for name in ("Normal<f64>", "StandardNormal"):
+            claim = f"<rand_distr::{name} as rand_distr::Distribution<f64>>::sample (Ziggurat)"
+            with self.assertRaisesRegex(AssertionError, "normal sampler mismatch"):
+                g6.verify_g6_row_symbol(c, "089", a, cls, sub, claim, facts)
+        rd = c.e.rd
+        with mock.patch.object(c.e, "rd", side_effect=lambda pc, n: bytes(n) if n == 257 * 8 else rd(pc, n)):
+            with self.assertRaisesRegex(AssertionError, "normal tables"):
+                check(c, a)
+        with mock.patch.object(c.e, "rd", side_effect=lambda pc, n: rd(0x19FCD8 if pc == 0x19F7E8 else pc, n)):
+            with self.assertRaisesRegex(AssertionError, "caller transform 0x3f1e82"):
+                check(c, a)
+
     # ------------------------------------------------------------------ G6 #034 write_all ABI
     def test_g6_034_rejects_write_all_abi(self):
         """#034 (0x3ca9b0): <Vec<u8> as io::Write>::write_all (mac 0x564230, xor eax,eax) MUST be rejected."""

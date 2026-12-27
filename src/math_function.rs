@@ -8,9 +8,11 @@ use crate::polish_notation_converter::PolishNotationConverter;
 use crate::Function::{self, *};
 use crate::Token;
 #[cfg(feature = "player-build")]
-use rand::random;
+use rand::{random, thread_rng};
+#[cfg(feature = "player-build")]
+use rand_distr::{Distribution, Normal};
 #[cfg(not(feature = "player-build"))]
-use crate::_scaffold::evolution_trials::{normal, random};
+use crate::_scaffold::evolution_trials::random;
 #[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::evolution_trials::FunctionRng;
 use regex::Regex;
@@ -67,12 +69,19 @@ pub const TOKEN_ARITY: [i32; 20] =
 /// Standard deviation used when drawing random constant tokens.
 pub const ADJUST_CONST_RANGE: f64 = 10.2;
 
+// Keep the temporary RNG alive through the caller's statement.
 #[cfg(feature = "player-build")]
-fn normal(mean: f64, sigma: f64) -> f64 {
-    use rand::distributions::Distribution;
-    let sample: f64 = rand_distr::StandardNormal.sample(&mut rand::thread_rng());
-    let scaled = sample * sigma;
-    if mean == 0.0 { scaled } else { scaled + mean }
+macro_rules! normal {
+    ($mean:expr, $sigma:expr, $rng:ident) => {
+        Normal::new($mean, $sigma).unwrap().sample(&mut thread_rng())
+    };
+}
+
+#[cfg(not(feature = "player-build"))]
+macro_rules! normal {
+    ($mean:expr, $sigma:expr, $rng:ident) => {
+        $rng.normal($mean, $sigma)
+    };
 }
 
 /// Random expression generator and mutator used by the AI function evolutionator.
@@ -303,11 +312,12 @@ impl FunctionRandomizer {
             }
         }
         for _ in 0..missing {
-            tokens.push(match random::<u32>(#[cfg(not(feature = "player-build"))] rng) % 50 {
-                0..=24 => CONST(normal(0.0, ADJUST_CONST_RANGE, #[cfg(not(feature = "player-build"))] rng)),
+            let token = match random::<u32>(#[cfg(not(feature = "player-build"))] rng) % 50 {
+                0..=24 => CONST(normal!(0.0, ADJUST_CONST_RANGE, rng)),
                 42..=49 if self.diff_eq => VAR_Y,
                 _ => VAR_X,
-            });
+            };
+            tokens.push(token);
         }
         tokens
     }
@@ -317,7 +327,7 @@ impl FunctionRandomizer {
         self,
         #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
     ) -> Vec<Token> {
-        let len = normal(10.0, 5.0, #[cfg(not(feature = "player-build"))] rng) as i32;
+        let len = normal!(10.0, 5.0, rng) as i32;
         let mut tokens = Vec::new();
         for _ in 0..len {
             tokens.push(self.draw_token(#[cfg(not(feature = "player-build"))] rng));
@@ -342,7 +352,7 @@ impl FunctionRandomizer {
         #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
     ) -> Token {
         let word = random::<u32>(#[cfg(not(feature = "player-build"))] rng);
-        self.token_for_word(word, || normal(0.0, ADJUST_CONST_RANGE, #[cfg(not(feature = "player-build"))] rng))
+        self.token_for_word(word, || normal!(0.0, ADJUST_CONST_RANGE, rng))
     }
 
     pub(crate) fn token_for_word(self, word: u32, constant: impl FnOnce() -> f64) -> Token {
@@ -379,23 +389,40 @@ impl FunctionRandomizer {
             return tokens;
         }
         let index = random::<usize>(#[cfg(not(feature = "player-build"))] rng) % count;
-        let (i, leaf) = leaves.nth(index).unwrap();
-        if let CONST(value) = *leaf {
-            tokens[i] = CONST(if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
-                normal(0.0, ADJUST_CONST_RANGE, #[cfg(not(feature = "player-build"))] rng)
-            } else {
-                value * (1.0 + normal(0.0, 1.0, #[cfg(not(feature = "player-build"))] rng))
-            });
-        } else {
-            tokens.insert(i, CONST(normal(0.0, ADJUST_CONST_RANGE, #[cfg(not(feature = "player-build"))] rng)));
-            let op = if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) >= 0 {
-                ADD
-            } else if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) >= 0 {
-                DIVIDE
-            } else {
-                MULTIPLY
-            };
-            tokens.insert(i, op);
+        let (i, leaf) = leaves.nth(index).unwrap_or((0, &VAR_X));
+        match *leaf {
+            CONST(value) => {
+                if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+                    tokens[i] = CONST(normal!(0.0, ADJUST_CONST_RANGE, rng));
+                } else {
+                    tokens[i] = CONST(value * (1.0 + normal!(0.0, 1.0, rng)));
+                }
+            }
+            VAR_X => {
+                tokens.insert(i, CONST(normal!(0.0, ADJUST_CONST_RANGE, rng)));
+                if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+                    if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+                        tokens.insert(i, MULTIPLY);
+                    } else {
+                        tokens.insert(i, DIVIDE);
+                    }
+                } else {
+                    tokens.insert(i, ADD);
+                }
+            }
+            VAR_Y => {
+                tokens.insert(i, CONST(normal!(0.0, ADJUST_CONST_RANGE, rng)));
+                if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+                    if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+                        tokens.insert(i, MULTIPLY);
+                    } else {
+                        tokens.insert(i, DIVIDE);
+                    }
+                } else {
+                    tokens.insert(i, ADD);
+                }
+            }
+            _ => {}
         }
         tokens
     }

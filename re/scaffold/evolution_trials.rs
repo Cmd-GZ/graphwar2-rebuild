@@ -33,10 +33,6 @@ pub(crate) fn random<T: RandomDraw>(source: &mut impl FunctionRng) -> T {
     T::draw(source)
 }
 
-pub(crate) fn normal(mean: f64, sigma: f64, source: &mut impl FunctionRng) -> f64 {
-    source.normal(mean, sigma)
-}
-
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct Draws {
@@ -232,12 +228,7 @@ impl FunctionRng for Words<'_> {
         }
     }
     fn normal(&mut self, mean: f64, sigma: f64) -> f64 {
-        let value = Words::normal(self) * sigma;
-        if mean == 0.0 {
-            value
-        } else {
-            value + mean
-        }
+        rand_distr::Normal::new(mean, sigma).unwrap().from_zscore(Words::normal(self))
     }
 }
 

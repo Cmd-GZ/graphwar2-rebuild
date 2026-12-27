@@ -64,10 +64,12 @@
     fn fine_tune_variable_inserts_op_then_const_before_it() {
         let sign = 1 << 31;
         for (op, words) in [(Add, vec![0]), (Divide, vec![sign, 0]), (Mul, vec![sign, sign])] {
-            let out = FunctionRandomizer::mutate_fine_tune(
-                vec![Token::op(VarX)], &mut Draws::new(&words, &[0], &[3.5]),
-            );
-            assert_eq!(out, [Token::op(op), Token::constant(3.5), Token::op(VarX)]);
+            for variable in [VarX, VarY] {
+                let mut rng = Draws::new(&words, &[0], &[3.5]);
+                let out = FunctionRandomizer::mutate_fine_tune(vec![Token::op(variable)], &mut rng);
+                assert_eq!(out, [Token::op(op), Token::constant(3.5), Token::op(variable)]);
+                assert_eq!(rng.requested, [(0., 10.2)]);
+            }
         }
     }
 
