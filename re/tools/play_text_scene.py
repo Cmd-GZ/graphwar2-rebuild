@@ -68,6 +68,57 @@ for (const [name, pc] of Object.entries(writes)) {
 '''
 
 
+def inline_layout(path, tick, process, clear):
+    """Locate the same Rc<RefCell<panel>> at both calls in the optimized root."""
+    from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+    from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+    from player_machine import Machine
+
+    vm = Machine(path)
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+    end = min(pc for pc, _ in vm.symbols if pc > tick)
+    code = list(cs.disasm(vm.rd(tick, end - tick), tick))
+
+    def target(ins):
+        if ins.mnemonic == "call":
+            op = ins.operands[0]
+            if op.type == X86_OP_IMM:
+                return op.imm
+            if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP:
+                return vm.relative_slots.get(ins.address + ins.size + op.mem.disp)
+        return None
+
+    def borrowed(callee, distance):
+        [i] = [j for j, ins in enumerate(code) if target(ins) == callee]
+        j = i - distance
+        assert j > 0
+        fetch = code[j]
+        assert fetch.mnemonic == "mov" and fetch.operands[1].type == X86_OP_MEM
+        slot = fetch.operands[1].mem
+        rc = fetch.reg_name(fetch.operands[0].reg)
+        assert slot.base and not slot.index and slot.disp in (0x1c8, 0x16c8)
+        assert [(k.mnemonic, k.op_str) for k in code[j+1:j+6:2]] == [
+            ("test", f"{rc}, {rc}"), ("cmp", f"qword ptr [{rc} + 0x10], 0"),
+            ("mov", f"qword ptr [{rc} + 0x10], 0xffffffffffffffff")]
+        assert (code[j+2].mnemonic, code[j+4].mnemonic) == ("je", "jne")
+        return i, rc, slot.disp
+
+    i, panel, slot = borrowed(clear, 12)
+    j, other, again = borrowed(process, 13)
+    assert i < j and slot == again
+    assert code[j-4].mnemonic == "lea" and code[j-4].op_str == f"rdi, [{other} + 0x18]"
+    field, recv = code[i-6], code[i-1]
+    assert recv.mnemonic == "mov" and recv.op_str.startswith("rdi, ")
+    label = recv.op_str.split(", ")[1]
+    assert field.mnemonic == "lea" and field.op_str == f"{label}, [{panel} + 0x50]"
+    assert code[i-3].op_str == recv.op_str and code[i-3].mnemonic == "mov"
+    rtti = target(code[i-2])
+    assert any(pc == rtti and name.endswith("::RichTextLabel>>::check_rtti") for pc, name in vm.symbols)
+    assert (code[i+1].mnemonic, code[i+1].op_str) == ("inc", f"qword ptr [{panel} + 0x10]")
+    return 0x50 - 0x18, slot
+
+
 def source(client=None):
     library = "libgraphwarrust.so"
     offset, panel_offset, tick = 0x38, 0x16c8, 0x3a5760
@@ -78,11 +129,6 @@ def source(client=None):
     if client:
         library = "libgw2_rebuild.so"
         path = client / library
-        layout = debug_layout(path, {
-            "gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl":
-                ("view_functions_label",),
-        })
-        offset, panel_offset = layout["view_functions_label"], layout["play_screen_control"]
         rows = subprocess.check_output(["nm", "-C", "--defined-only", path], text=True).splitlines()
 
         def find(suffix):
@@ -95,7 +141,7 @@ def source(client=None):
         assert len(frame) == 1, frame
         tick, = frame
         ctrl = "GraphwarPlayScreenControl>::"
-        methods = dict(process=find(ctrl+"process"), clear=find(ctrl+"clear_state"),
+        methods = dict(process=find(ctrl+"process"),
                        debug=find(ctrl+"append_debug_text"))
         rt = "::RichTextLabel>::"
         writes = dict(entry=find(ctrl+"append_function_entry"),
@@ -103,6 +149,18 @@ def source(client=None):
                       font=find(rt+"push_font_size"), outline_size=find(rt+"push_outline_size"),
                       outline=find(rt+"push_outline_color"), str=find(rt+"append_text::<&str>"),
                       pop=find(rt+"pop"), clear=find(rt+"clear"))
+        if any(line.endswith(ctrl+"clear_state") for line in rows):
+            methods["clear"] = find(ctrl+"clear_state")
+            layout = debug_layout(path, {
+                "gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl":
+                    ("view_functions_label",),
+            })
+            offset, panel_offset = layout["view_functions_label"], layout["play_screen_control"]
+        else:
+            offset, panel_offset = inline_layout(path, tick, methods["process"], writes["clear"])
+        string = rt + "append_text::<&alloc::string::String>"
+        if any(line.endswith(string) for line in rows):
+            writes["string"] = find(string)
     return "const {library,offset,methods,writes,tick,panelOffset} = " + json.dumps(
         dict(library=library, offset=offset, methods=methods, writes=writes, tick=tick,
              panelOffset=panel_offset)) + ";\n" + JS

@@ -35,10 +35,8 @@ pub fn signal_for_handler(handler: &str) -> Option<&'static str> {
         .map(|(s, _)| *s)
 }
 
-/// Computes the adaptive font size from the UTF-8 byte length of `text`, the input
-/// control width, and the viewport width.
-pub fn update_sizes(text: &str, input_width: f32, viewport_width: f32) -> i32 {
-    let byte_len = text.len();
+/// Scale the font by the UTF-8 byte length and available width.
+fn font_size_for_len(byte_len: usize, input_width: f32, viewport_width: f32) -> i32 {
     let mut font_size = (viewport_width as i32) / FONT_SIZE_VIEWPORT_DIVISOR;
     let estimated_width =
         (byte_len as i32).wrapping_mul(font_size) as f32 * FONT_SIZE_CHAR_WIDTH_FACTOR;
@@ -466,10 +464,10 @@ impl GraphwarFunctionInput {
 
     /// Computes and applies the `font_size` theme override on this `LineEdit`.
     fn update_sizes(&mut self) {
-        let text = self.base().get_text().to_string();
+        let byte_len = self.base().get_text().to_string().len();
         let input_width = self.base().get_size().x;
         let viewport_width = self.base().get_viewport_rect().size.x;
-        let font_size = finput::update_sizes(&text, input_width, viewport_width);
+        let font_size = finput::font_size_for_len(byte_len, input_width, viewport_width);
         self.base_mut()
             .add_theme_font_size_override("font_size", font_size);
     }
@@ -627,10 +625,10 @@ pub const OFFSET_LABEL_NODE_NAME: &str = "OffsetLabel";
 /// Scene node name of the function mode icon button.
 pub const FX_BUTTON_NODE_NAME: &str = "FxTextureButton";
 
-/// Viewport width divisor used to derive the base font size in [`update_sizes`].
+/// Viewport width divisor for the base font size.
 pub const FONT_SIZE_VIEWPORT_DIVISOR: i32 = 30;
 
-/// Estimated character width factor used to shrink overflowing text in [`update_sizes`].
+/// Estimated character width factor for overflowing text.
 pub const FONT_SIZE_CHAR_WIDTH_FACTOR: f32 = 0.55;
 
 /// Key label code point for the dead-key caret (`'^'`).

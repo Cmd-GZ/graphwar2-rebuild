@@ -14,7 +14,7 @@ from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from capstone.x86_const import X86_OP_MEM, X86_REG_RSP, X86_OP_IMM
 from unicorn import UC_HOOK_MEM_WRITE
 from linux_oracle import _require as check, emu
-from player_machine import AX, DI, DX, IP, SP, Machine, BotResultSend, rustc_196
+from player_machine import AX, DI, DX, IP, SI, SP, Machine, BotResultSend, rustc_196
 
 HIGH = 1 << 63
 U64 = 2**64 - 1
@@ -83,6 +83,7 @@ def locate(m, s):
     end = tail[ret].address
     drops = [i for i, x in enumerate(tail[:ret]) if x.mnemonic == "call"]
     ev, tx = drops[-2:]
+    saved_tag = None
     if s.direct:
         dest = tail[0].operands[0].imm
         test = next(i for i, x in enumerate(tail) if x.address == dest)
@@ -109,9 +110,30 @@ def locate(m, s):
         expected = ["lea", "call", "mov", "test", "je", "lea", "cmp", "jne", "call"]
         check([x.mnemonic for x in tail[i:i+len(expected)]] == expected, "sender cleanup")
         ev_off = stack(tail[i], "rdi")
-        tx_off = stack(tail[i + 2], "rax", "mov")
-        check(stack(tail[i + 5], "rdi") == tx_off + 8, "sender payload")
-        check(tail[i + 6].op_str == "eax, 1" and tail[i + 7].operands[0].imm == tail[tx].address,
+        tag = stack(tail[i + 2], "rax", "mov")
+        payload = stack(tail[i + 5], "rdi")
+        tx_off = payload - 8
+        if tag == tx_off:
+            width = "eax, 1"
+        else:
+            # 1.96 can spill a copy of the full discriminant after the
+            # Sender. Require all three stores and execute them below.
+            check((tx_off, payload, tag) == (0, 8, 16), "sender payload")
+            worker = max(p for p, _ in m.symbols if p <= s.call)
+            heads = decode(m, worker, s.call - worker)
+            ops = [(x.mnemonic, x.op_str) for x in heads]
+            spills = [("mov", "qword ptr [rsp + 0x10], rdi"),
+                      ("mov", "qword ptr [rsp], rdi"),
+                      ("mov", "qword ptr [rsp + 8], rbx")]
+            sites = [j for j in range(len(ops)) if ops[j:j+3] == spills]
+            check(len(sites) == 1, "sender spill stores")
+            j = sites[0]
+            check(("mov", "rbx, rsi") in ops[:j], "sender pointer")
+            check(not any(x.mnemonic == "call" for x in heads[:j]), "sender prologue")
+            saved_tag = tag
+            s.prologue = (worker, heads[j + 3].address)
+            width = "rax, 1"
+        check(tail[i + 6].op_str == width and tail[i + 7].operands[0].imm == tail[tx].address,
               "unexpected sender tag or target")
     else:
         ev_off = stack(tail[ev - 1], "rdi")
@@ -128,7 +150,12 @@ def locate(m, s):
                 out, arg, ptr = stack(a, "rdi"), stack(b, "rdx"), stack(c, "rsi", "mov")
             else:
                 a, b, c = pre
-                out, arg, ptr = stack(a, "rdi"), stack(c, "rdx"), stack(b, "rsi")
+                out, arg = stack(a, "rdi"), stack(c, "rdx")
+                if saved_tag is not None:
+                    check(b.mnemonic == "mov" and b.op_str == "rsi, rsp", "sender at rsp")
+                    ptr = 0
+                else:
+                    ptr = stack(b, "rsi")
                 check(ptr == tx_off, "wrong sender")
             setups.append((s.call - n, out, arg, ptr))
         except (AssertionError, ValueError):
@@ -143,7 +170,7 @@ def locate(m, s):
     check(all(i.mnemonic == "pop" for i in pops), "worker epilogue")
     frame = restore.operands[1].imm + 8 * len(pops)
     check(0 < frame < 0x200 and frame % 16 == 8, "worker stack layout")
-    return start, end, out, arg, ptr, ev_off, tx_off, frame
+    return start, end, out, arg, ptr, ev_off, tx_off, frame, saved_tag
 
 
 def reject(send, m, out, closed, vec):
@@ -188,7 +215,7 @@ def run(path, ref):
     m = Machine(path, reference=ref)
     u = m.uc
     s = site(m, ref)
-    start, end, out, arg, ptr, ev, tx, frame = locate(m, s)
+    start, end, out, arg, ptr, ev, tx, frame, saved_tag = locate(m, s)
     sp = m.STACK_BASE + m.STACK_SIZE - 0x2000
 
     def run_to(pc, stop):
@@ -213,7 +240,16 @@ def run(path, ref):
             m.wr(channel + 0x80, words(int(closed)))
             m.wr(channel + 0x108, words(0, 8, 0, 0, 8, 0))
             m.wr(channel + 0x180, words(1, int(not closed), int(closed)))
-            m.wr(sp + tx, words(1, channel))
+            if saved_tag is not None:
+                check(saved_tag + 8 <= min(out, arg, ev), "overlapping sender spill")
+                u.reg_write(SP, sp + frame)
+                u.reg_write(DI, 1)
+                u.reg_write(SI, channel)
+                run_to(*s.prologue)
+                check(u.reg_read(SP) == sp, "worker frame")
+                check(m.rd(sp, 24) == words(1, channel, 1), "sender spill")
+            else:
+                m.wr(sp + tx, words(1, channel))
             if s.direct:
                 m.wr(sp + ptr, words(channel))
             # Preserve one extra reference to each of the five shared tables.

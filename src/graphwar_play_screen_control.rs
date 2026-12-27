@@ -134,33 +134,9 @@ pub const FUNCTION_PREFIX: &str = "f(x) = ";
 /// Prefix displayed before differential-equation function expressions.
 pub const DERIVATIVE_PREFIX: &str = "dy/dx = ";
 
-/// Operator and parenthesis characters wrapped with [`ZERO_WIDTH_SPACE`] for line-wrapping in `ViewFunctionsLabel`.
-pub const ZERO_WIDTH_OPERATORS: [char; 7] = ['+', '-', '*', '/', '^', '(', ')'];
-
-/// Zero-width space (`U+200B`) inserted around each operator in [`ZERO_WIDTH_OPERATORS`].
-pub const ZERO_WIDTH_SPACE: char = '\u{200b}';
-
 /// Computes the rich-text font size for a label of `width` pixels: `(width / 25.0) as i32`.
 pub fn font_size_for_width(width: f32) -> i32 {
     (width / FONT_SIZE_DIVISOR) as i32
-}
-
-/// Surrounds every occurrence of [`ZERO_WIDTH_OPERATORS`] in `text` with [`ZERO_WIDTH_SPACE`].
-pub fn wrap_operators_with_zero_width_space(text: &str) -> String {
-    let mut out = text.to_string();
-    const REPLACEMENTS: [&str; 7] = [
-        "\u{200b}+\u{200b}",
-        "\u{200b}-\u{200b}",
-        "\u{200b}*\u{200b}",
-        "\u{200b}/\u{200b}",
-        "\u{200b}^\u{200b}",
-        "\u{200b}(\u{200b}",
-        "\u{200b})\u{200b}",
-    ];
-    for (op, replacement) in ZERO_WIDTH_OPERATORS.into_iter().zip(REPLACEMENTS) {
-        out = out.replace(op, replacement);
-    }
-    out
 }
 
 #[cfg(all(test, not(feature = "player-build")))]
@@ -687,7 +663,7 @@ impl GraphwarPlayScreenControl {
         label.push_font_size(font_size_for_width(width));
         label.push_outline_size(OUTLINE_SIZE);
         label.push_outline_color(Color::BLACK);
-        label.append_text(text.as_str());
+        label.append_text(&text);
         label.append_text(NEWLINE);
         for _ in 0..DEBUG_TEXT_POPS {
             label.pop();
@@ -697,7 +673,7 @@ impl GraphwarPlayScreenControl {
     /// Append a formula without leaving style tags on the label.
     pub fn append_function_entry(
         label: &mut Gd<RichTextLabel>,
-        mut name: String,
+        name: String,
         text: String,
         derivative: bool,
         color: Color,
@@ -707,15 +683,24 @@ impl GraphwarPlayScreenControl {
         label.push_font_size(font_size_for_width(width));
         label.push_outline_size(OUTLINE_SIZE);
         label.push_outline_color(Color::BLACK);
-        name.push_str(ENTRY_LABEL_SUFFIX);
-        label.append_text(name.as_str());
+        label.append_text(&(name + ENTRY_LABEL_SUFFIX));
         label.append_text(if derivative {
             DERIVATIVE_PREFIX
         } else {
             FUNCTION_PREFIX
         });
-        let wrapped = wrap_operators_with_zero_width_space(&text);
-        label.append_text(wrapped.as_str());
+        label.append_text(&{
+            let mut wrapped = text.clone();
+            wrapped = wrapped.replace("+", "\u{200b}+\u{200b}");
+            wrapped = wrapped.replace("-", "\u{200b}-\u{200b}");
+            wrapped = wrapped.replace("*", "\u{200b}*\u{200b}");
+            wrapped = wrapped.replace("/", "\u{200b}/\u{200b}");
+            wrapped = wrapped.replace("^", "\u{200b}^\u{200b}");
+            wrapped = wrapped.replace("(", "\u{200b}(\u{200b}");
+            wrapped = wrapped.replace(")", "\u{200b})\u{200b}");
+            drop(text);
+            wrapped
+        });
         label.append_text(NEWLINE);
         for _ in 0..FUNCTION_ENTRY_POPS {
             label.pop();

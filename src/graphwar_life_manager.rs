@@ -164,7 +164,7 @@ impl GraphwarLifeManager {
     }
 
     pub fn get_all_entities(&self) -> Vec<u32> {
-        self.data.lock().unwrap().get_all_entities().copied().collect()
+        self.data.lock().unwrap().get_all_entities().map(|&id| id).collect()
     }
 
     /// Broadcasts `LifeInfo` for all currently tracked entities without replaying queued deaths.

@@ -768,6 +768,8 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕Linux `new 0x3f10a0` 创建 48 B 对象，空 Vec 后依次是自身弱引用、事件队列与容器弱引用。`0x3f115a` 订阅 `function_info_event`（35），闭包 `0x3f1080` 经 `WeakCaller::call 0x3d2520` 调用 `handle_function_fire_event 0x3f0e40`。方法名由 arm64 `0x49d71c` 确认。判别值 33 是单独的 `FunctionFire` 事件。
 
+〔观测〕向量在内存中排第一，在释放时排在三个引用之后。原版在查士兵表以前已复制士兵编号。接收时的借用、释放顺序和面板行的四次追加见[历史写入和释放](06-verification.md#443-函数历史从事件取出士兵编号的时点)。
+
 〔观测〕`0x3f0e6e` 遇到 `corrected_function = None` 直接返回。否则用 `owner_id` 查士兵表，未命中跳过。`0x3f0f69` 克隆事件 `+0x20` 的修正字符串，`0x3f0f83..0x3f0fc2` 追加 32 B 记录。`+0x18` 为玩家 ID，`+0x1c` 为士兵 ID，重复项和空字符串均保留。未见手动容量上限或预留容量。
 
 〔观测〕`GraphwarPlayScreenControl::process 0x3dcbb0` 在等待发射阶段先列当轮士兵的原始输入，再逆序读取历史，其他阶段只读历史。每条按玩家 ID 取名字和颜色，详见[面板刷新](06-verification.md#184-对局面板四段刷新与回放按钮)。Windows 消费点 RVA `0x1954e0`、格式化 RVA `0x191ee0` 见 `fixtures/windows_function_history_evidence.json`。回放后退时重建记录器，前进时按顺序重放。可复算实例见 [回放手册](guide/08-回放格式.md) §2 和 [验证方法](06-verification.md) §10。

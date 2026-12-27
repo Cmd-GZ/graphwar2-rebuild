@@ -591,7 +591,7 @@ MGR_SPECS: List[Tuple[int, str, str, List[int], int, List[int], bool, str, str, 
      f"Any vt 0x958678+0x0(sz=0x50); drops Weak(0x60)+Rc<EventQueue>+Weak<Mod>+HashSet<u32>(0x484d10){_ND}"),
     (0x47C310, "function_history_recorder", "FunctionHistoryRecorder", [0x9584F8], 0x38, [0x47ABE0], False, _PD,
      f"FunctionHistoryRecorder{_WD}", {"dcalls": [MOD_WEAK_DROP, 0x47D970], "rcalls": [EVQ_DROP_SLOW, DEALLOC_FN]},
-     f"Any vt 0x9584f8+0x0(sz=0x38); drops Weak(0x48)+Rc<EventQueue>+Weak<Mod>+Vec<String>(0x47d970){_ND}"),
+     f"Any vt 0x9584f8+0x0(sz=0x38); drops Weak(0x48)+Rc<EventQueue>+Weak<Mod>+Vec<function_history_recorder::FunctionData>(0x47d970){_ND}"),
     (0x47C410, "graphwar_function_manager", "GraphwarFunctionManager", [0x958558], 0x28, [0x47AC60], False, _PD,
      "GraphwarFunctionManager", {"dcalls": [MOD_WEAK_DROP], "rcalls": [EVQ_DROP_SLOW, 0x43D1F0, DEALLOC_FN]},
      f"Any vt 0x958558+0x0(sz=0x28); drops Weak(0x38)+Rc<EventQueue>+Weak<Mod>+Arc<Mutex<FunctionData>>(0x43d1f0){_ND}"),
@@ -714,11 +714,11 @@ DROP_SPECS: List[Tuple[int, str, str, str, str, bool, str, str, Dict[str, object
      _dip(f"{GW}graphwar_computer_player_manager::SoldierBotData"), False, _PD,
      f"{_DG}{GW}graphwar_computer_player_manager::SoldierBotData>", {"callers": [0x43E500], "rcalls": [DEALLOC_FN], "pure_dealloc": True},
      "called by HashMap<u32,SoldierBotData>::insert(0x43e500); drops winner Vec+population Vec<graphwar_function_evolutionator::FunctionResult>(stride 0x30)"),
-    (0x43CF50, "std", "std::thread::lifecycle::Packet", _U,
-     f"<std::thread::lifecycle::Packet<()> as {DT}>::drop", True, "std_thread_packet_drop",
-     f"<std::thread::lifecycle::Packet<()> as {DT}>::drop",
+    (0x43CF50, "alloc", "alloc::sync::ArcInner<std::thread::lifecycle::Packet<()>>", _U,
+     _dip("alloc::sync::ArcInner<std::thread::lifecycle::Packet<()>>"), True, "std_thread_packet_drop",
+     f"{_DG}alloc::sync::ArcInner<std::thread::lifecycle::Packet<()>>>",
      {"callers": [0x438D20, 0x439260, 0x439850, 0x439E80, 0x43A460], "dcalls": [0x508CE0, 0x43C3C0, 0x43B9F0, 0x43BFA0], "rcalls": [0x8F4750, 0x696410, 0x90B601, 0x905C80, DEALLOC_FN], "vcall": True},
-     "std::thread spawn Packet<()>::drop: zeroes [rbx]=0, futex wake(0x8f4750->syscall), double-panic stderr+abort"),
+     "5 spawn allocation pads: ArcInner strong/weak at +0/+8, Packet scope +16, result +24; inlined Packet::drop, abort on payload drop panic"),
     (0x45E400, "graphwarrust", "graphwar_shot_calculator::GraphwarShotResult", _U,
      _dip(f"{_VEC}<{GW}graphwar_shot_calculator::GraphwarShotResult>"), False, _PD,
      f"{_DG}{_VEC}<{GW}graphwar_shot_calculator::GraphwarShotResult>>",
@@ -966,8 +966,8 @@ def verify_checks(
 ) -> None:
     for c in chk.get("callers", []):
         require(c in callers, f"0x{addr:x}: expected caller 0x{c:x} missing (got {[hex(x) for x in callers]})")
-    for l in chk.get("leas", []):
-        require(l in leas, f"0x{addr:x}: expected lea taker 0x{l:x} missing")
+    for slot in chk.get("leas", []):
+        require(slot in leas, f"0x{addr:x}: expected lea taker 0x{slot:x} missing")
     for d in chk.get("dcalls", []):
         require(d in info["dcalls"], f"0x{addr:x}: expected direct call 0x{d:x} missing")
     for r in chk.get("rcalls", []):

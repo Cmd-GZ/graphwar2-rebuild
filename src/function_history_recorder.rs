@@ -37,12 +37,11 @@ pub struct FunctionData {
 }
 
 /// Client module recording all corrected function submissions in arrival order without deduplication or capacity cap.
-#[repr(C)]
 pub struct FunctionHistoryRecorder {
-    pub(crate) entries: Vec<FunctionData>,
     self_weak: Weak<RefCell<Self>>,
     event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub(crate) entries: Vec<FunctionData>,
 }
 
 impl FunctionHistoryRecorder {
@@ -54,10 +53,10 @@ impl FunctionHistoryRecorder {
     ) -> Rc<RefCell<Self>> {
         let recorder = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
-                entries: Vec::new(),
                 self_weak: weak.clone(),
                 event_queue,
                 container,
+                entries: Vec::new(),
             })
         });
         recorder.borrow_mut().subscribe_to_events_event_handler(handler);
@@ -87,14 +86,14 @@ impl FunctionHistoryRecorder {
         let Some(text) = corrected_function else {
             return;
         };
+        let soldier_id = *owner_id;
         let soldiers =
             GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
         let soldiers = soldiers.borrow();
-        let Some(player_id) = soldiers.get_soldier_owner(*owner_id) else {
+        let Some(player_id) = soldiers.get_soldier_owner(soldier_id) else {
             return;
         };
-        self.entries
-            .push(FunctionData::new(text, player_id, *owner_id));
+        self.entries.push(FunctionData::new(text, player_id, soldier_id));
     }
 
     /// Returns recorded entries in chronological arrival order.

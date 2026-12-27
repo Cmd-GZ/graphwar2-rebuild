@@ -5,6 +5,10 @@ use FunctionInputCore as GraphwarFunctionInput;
 
 include!("graphwar_function_input_buffer.rs");
 
+pub fn update_sizes(text: &str, input_width: f32, viewport_width: f32) -> i32 {
+    font_size_for_len(text.len(), input_width, viewport_width)
+}
+
 /// Operations exposed to engine-free tests and development tools.
 pub trait FunctionInputHost {
     fn connect_root_size_changed(&mut self, handler: &'static str);
@@ -170,8 +174,8 @@ impl FunctionInputCore {
         viewport_width: f32,
         host: &mut dyn FunctionInputHost,
     ) -> i32 {
-        let text = host.get_text();
-        let font_size = update_sizes(&text, input_width, viewport_width);
+        let byte_len = host.get_text().len();
+        let font_size = font_size_for_len(byte_len, input_width, viewport_width);
         self.last_font_size = font_size;
         host.set_font_size_override(font_size);
         font_size

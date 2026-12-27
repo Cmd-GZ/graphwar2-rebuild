@@ -1,5 +1,29 @@
 // Offline controller, flow helpers and frame snapshots for tests and development tools.
 
+/// Operator and parenthesis characters wrapped with [`ZERO_WIDTH_SPACE`] for line-wrapping in `ViewFunctionsLabel`.
+pub const ZERO_WIDTH_OPERATORS: [char; 7] = ['+', '-', '*', '/', '^', '(', ')'];
+
+/// Zero-width space (`U+200B`) inserted around each operator in [`ZERO_WIDTH_OPERATORS`].
+pub const ZERO_WIDTH_SPACE: char = '\u{200b}';
+
+/// Surrounds every occurrence of [`ZERO_WIDTH_OPERATORS`] in `text` with [`ZERO_WIDTH_SPACE`].
+pub fn wrap_operators_with_zero_width_space(text: &str) -> String {
+    let mut out = text.to_string();
+    const REPLACEMENTS: [&str; 7] = [
+        "\u{200b}+\u{200b}",
+        "\u{200b}-\u{200b}",
+        "\u{200b}*\u{200b}",
+        "\u{200b}/\u{200b}",
+        "\u{200b}^\u{200b}",
+        "\u{200b}(\u{200b}",
+        "\u{200b})\u{200b}",
+    ];
+    for (op, replacement) in ZERO_WIDTH_OPERATORS.into_iter().zip(REPLACEMENTS) {
+        out = out.replace(op, replacement);
+    }
+    out
+}
+
 /// Active play-screen widget visibility layout (`Play` vs. `Replay`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiMode {
@@ -671,7 +695,7 @@ impl PlayScreenState {
     /// Appends a player's colored, outlined function entry (`"{name}: f(x) = ..."` or `"dy/dx = ..."`) to `ViewFunctionsLabel`.
     pub fn append_function_entry<S>(
         sink: &mut S,
-        mut entry_label: String,
+        entry_label: String,
         function_text: String,
         is_derivative: bool,
         color: [f32; 4],
@@ -684,8 +708,7 @@ impl PlayScreenState {
         sink.push_font_size(label, font_size_for_width(width));
         sink.push_outline_size(label, OUTLINE_SIZE);
         sink.push_outline_color(label, DEBUG_OUTLINE_COLOR);
-        entry_label.push_str(ENTRY_LABEL_SUFFIX);
-        sink.append_text(label, &entry_label);
+        sink.append_text(label, &(entry_label + ENTRY_LABEL_SUFFIX));
         sink.append_text(
             label,
             if is_derivative {
@@ -695,7 +718,9 @@ impl PlayScreenState {
             },
         );
         let wrapped = wrap_operators_with_zero_width_space(&function_text);
+        drop(function_text);
         sink.append_text(label, &wrapped);
+        drop(wrapped);
         sink.append_text(label, NEWLINE);
         for _ in 0..FUNCTION_ENTRY_POPS {
             sink.pop(label);

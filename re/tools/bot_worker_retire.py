@@ -115,6 +115,17 @@ class After:
             == (1, int(alive), int(not alive))
         )
 
+    def registry_stage(self, start):
+        name = REG + ("start" if start else "shutdown")
+        if any(n.endswith(name) for _, n in self.sym.symbols):
+            self.invoke_sparse(self.sym.pick(name), self.registry)
+        else:
+            # In optimized players the lifecycle callbacks can contain
+            # the entire operation. Use Scene, which skips Core setup.
+            method = "init" if start else "deinit"
+            callback = self.sym.pick("::ExtensionLibrary>::on_stage_" + method)
+            self.invoke_sparse(callback, 2)
+
     def run_probe(self, phase, remove, mode, level):
         self.phase = phase
         self.removed = remove == 7
@@ -124,8 +135,8 @@ class After:
             self.registry = r = self.sym.pick("::bot_workers::WORKERS")
             check(self.rq(r + 8) == HIGH)
             if phase != "Inactive":
-                self.invoke_sparse(self.sym.pick(REG + "start"), r)
-                check(self.rq(r + 8) == 0 and self.rq(r + 24) == 0)
+                self.registry_stage(True)
+                check(self.rq(r) == 0 and self.rq(r + 8) == 0 and self.rq(r + 24) == 0)
             self.hook(self.sym.one("std::thread::current::current"), self.current)
             self.trace(self.sym.pick(REG + "retire"), self.retire)
             for pc, name in self.sym.symbols:
@@ -177,7 +188,7 @@ class After:
                 check(self.rd(self.rq(r + 16), 24) == self.handle)
         if phase == "Closing":
             try:
-                self.invoke_sparse(self.sym.pick(REG + "shutdown"), r)
+                self.registry_stage(False)
                 raise AssertionError("did not reach join")
             except AtJoin:
                 self.channel_state(False)
