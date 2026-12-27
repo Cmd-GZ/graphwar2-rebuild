@@ -5,7 +5,8 @@ Run the original Messages path with its backend proxies and the setup screen hid
 On v0 players ready supplies the boxed subscriber. --legacy selects the non-video
 legacy-mangled build, reads the vtable from ready and supplies a synthetic capture.
 Both call the boxed subscriber directly. Other events go through the client.
-Run process to return with synthetic Godot objects and GStrings.
+Run process to return with synthetic Godot objects. Observe each append overload.
+The earlier GString route requires --previous-gstrings.
 """
 
 import argparse
@@ -18,6 +19,7 @@ from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_R8, X86_REG_RIP, X86_REG_RSI
 from unicorn.x86_const import UC_X86_REG_XMM0
 
+from campaign_dispatch import calls
 from gdext_layout import linux_player_layout
 from linux_oracle import REF_DIR, emu
 from play_text_oracle import Panel
@@ -48,7 +50,56 @@ def pushed(before, msg):
     return before + [(msg["entity_id"], None, msg["message"])]
 
 
+RUST_TEXT = ("string", "str", "str")
+GODOT_TEXT = ("gstring",) * 3
+
+
+def check_argument(m, scene, forms, kind, u):
+    """A sender prefix is a String. The next slice borrows a row, then comes LF."""
+    if kind == "str":
+        p, n = u.reg_read(SI), u.reg_read(DX)
+        if len(forms) % 3 == 1:
+            base = m.rq(scene + 0x148)
+            count = m.rq(scene + 0x150)
+            assert count <= 1024
+            assert q(p, n) in (m.rd(base + i * 56 + 40, 16) for i in range(count))
+        else:
+            eq((n, m.rd(p, 1)), (1, b"\n"))
+    forms.append(kind)
+
+
+def append_sites(m, entry, legacy):
+    """Legacy symbols omit generic arguments. Inspect calls to AsArg::into_arg."""
+    forms = {"str": "&str", "string": "&alloc::string::String"}
+    rich = "::RichTextLabel>::append_text::<"
+    gst = "&godot_core::builtin::strings::gstring::GString"
+    targets = {}
+    if legacy:
+        conversions = {
+            m.pick(f"<{ty} as godot_core::meta::args::as_arg::AsArg<{gst[1:]}>>::into_arg"): kind
+            for kind, ty in forms.items()
+        }
+        conversions[m.pick("::BindingStorage::ensure_main_thread")] = "gstring"
+        for pc, name in m.symbols:
+            if name.endswith("::RichTextLabel::append_text"):
+                first = next(calls(m, pc))[2]
+                targets[pc] = conversions[first]
+    else:
+        for kind, ty in {**forms, "gstring": gst}.items():
+            for pc, name in m.symbols:
+                if name.endswith(f"{rich}{ty}>"):
+                    targets[pc] = kind
+    sites = [(pc, dst, targets[dst]) for pc, _, dst in calls(m, entry) if dst in targets]
+    return sites
+
+
 class Reference(Messages):
+    def __init__(self):
+        super().__init__()
+        self.forms = []
+        for pc, kind in ((0x3EB2F0, "string"), (0x3EB5D0, "str")):
+            self.trace(pc, lambda u, _, k=kind: check_argument(self, self.scene, self.forms, k, u))
+
     def remote_event(self, kind, **fields):
         before = rows(self, self.scene, HIGH)
         super().remote_event(kind, **fields)
@@ -153,7 +204,6 @@ class Chat(Run):
             ("::BindingStorage::ensure_main_thread", lambda _: 0),
             ("::Gd<T>::owned_cast", lambda u: Probe.owned(self, u)),
             ("::GraphwarNodes::get_node_by_name", self.lookup),
-            ("::RichTextLabel::append_text", self.append),
         ):
             hits = {pc for pc, n in m.symbols if n.endswith(suffix)}
             assert hits, suffix
@@ -180,7 +230,7 @@ class Chat(Run):
         if u.reg_read(SI) != self.state + 16:
             super().unbind(u)
 
-    def __init__(self, path, legacy=False):
+    def __init__(self, path, legacy=False, previous=False):
         if legacy:
             self.legacy_init(path)
         else:
@@ -211,12 +261,15 @@ class Chat(Run):
             ("pop", "pop"),
         ):
             hook("::RichTextLabel>::" + op, lambda u, code=code: Panel.record(self, u, code))
-        hook("::GString as core::convert::From<&str>>::from", self.gstring)
-        if not legacy:
-            hook(
-                "::RichTextLabel>::append_text::<&godot_core::builtin::strings::gstring::GString>",
-                self.append,
-            )
+        self.forms = []
+        sites = append_sites(m, self.entries["process"], legacy)
+        self.pattern = GODOT_TEXT if previous else RUST_TEXT
+        eq(tuple(k for _, _, k in sites), self.pattern)
+        print("append sites", [(hex(p), hex(dst), k) for p, dst, k in sites])
+        if previous:
+            hook("::GString as core::convert::From<&str>>::from", self.gstring)
+        for dst, kind in {(dst, k) for _, dst, k in sites}:
+            self.hook(dst, lambda u, k=kind: self.append(u, k))
         drop = m.alloc(8)
         binding = m.pick(("::BindingStorage::storage::BINDING", "::BindingStorage>::storage::BINDING"))
         m.wr(binding + 0x11E0, q(drop))
@@ -235,7 +288,10 @@ class Chat(Run):
         self.strings.append(self.text(u, DI, SI))
         return len(self.strings)
 
-    def append(self, u):
+    def append(self, u, kind):
+        check_argument(self.m, self.scene, self.forms, kind, u)
+        if kind != "gstring":
+            return Panel.record(self, u, kind)
         eq(u.reg_read(DI), self.label)
         token = self.m.rq(u.reg_read(SI))
         assert 0 < token <= len(self.strings)
@@ -244,7 +300,7 @@ class Chat(Run):
     def frame(self, events, width):
         self.width = struct.unpack("<I", struct.pack("<f", width))[0]
         m = self.m
-        self.events, self.ops, self.strings = [], [], []
+        self.events, self.ops, self.strings, self.forms = [], [], [], []
         for event in events:
             raw = json.dumps(event, ensure_ascii=False).encode()
             p, ev = m.alloc(len(raw)), m.alloc(72)
@@ -270,6 +326,7 @@ class Chat(Run):
         self.call(self.entries["process"], self.scene)
         eq(self.ops.count(["size"]), dirty)
         eq(self.ops.count(["clear"]), dirty)
+        eq(tuple(self.forms), self.pattern * (len(self.forms) // 3))
         eq(m.rd(self.state, 48), self.initial)
         eq(m.rd(self.scene + 0x1F3, 1), b"\0")
         return rows(m, self.scene, self.none), self.ops
@@ -326,6 +383,7 @@ def main():
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--player", type=Path, required=True)
     ap.add_argument("--trace", action="store_true")
+    ap.add_argument("--previous-gstrings", action="store_true", help="expect three &GString calls")
     ap.add_argument("--legacy", action="store_true", help="non-video rustc 1.96 legacy symbols")
     ap.add_argument("--negative", action="store_true", help="mutate the guest records after comparison")
     args = ap.parse_args()
@@ -333,11 +391,12 @@ def main():
         ap.error("run without -O")
     with patch.object(emu, "SO", str(REF_DIR / "game/libgraphwarrust.so")):
         original = Reference()
-    player = Chat(args.player, args.legacy)
+    player = Chat(args.player, args.legacy, args.previous_gstrings)
     print(f"player subscriber {player.subscriber[0]:#x}, process {player.entries['process']:#x}")
     messages = redraws = labels = 0
     for i, case in enumerate(inputs(), 1):
         name, events, width = case["name"], case["events"], case["width"]
+        original.forms.clear()
         ref = original.frame(name, *events, visible=False, width=width)
         expected = rows(original, original.scene, HIGH)
         eq([r[1] for r in expected], ref["cache"])
@@ -351,6 +410,11 @@ def main():
         got, ops = player.frame(events, width)
         eq(got, expected)
         eq(ops, [["size"], ["clear"]] * ref["dirty"] + ref["ops"])
+        eq(tuple(original.forms), RUST_TEXT * (len(original.forms) // 3))
+        eq(len(original.forms), sum(op[0] == "append" for op in ref["ops"]))
+        eq(len(player.forms), len(original.forms))
+        if not args.previous_gstrings:
+            eq(player.forms, original.forms)
         if args.trace:
             print(name, len(got), ref["dirty"], got[-3:])
     eq(got[-3:], [(303, "", ""), (303, "", "[b]雪人☃️[/b]\n🌙"), (303, "Δ猫", "")])

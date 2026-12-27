@@ -187,26 +187,6 @@ pub enum PlayPauseIcon {
     Pause,
 }
 
-/// Formats `TimerLabel` as `MM:SS` when a turn deadline is active, centered 5-char remaining turns when a turn limit is active, or 5 spaces otherwise.
-pub fn format_timer_label(
-    now_tick: u32,
-    end_of_turn_tick: Option<u32>,
-    turn_limit: Option<u32>,
-    turn_count: u32,
-) -> String {
-    if let Some(end) = end_of_turn_tick {
-        let rem = end.saturating_sub(now_tick);
-        let mins = rem / 3600;
-        let secs = (rem / 60) % 60;
-        format!("{:02}:{:02}", mins, secs)
-    } else if let Some(limit) = turn_limit {
-        let rem_turns = limit.saturating_sub(turn_count);
-        format!("{:^5}", rem_turns)
-    } else {
-        TIMER_BLANK_TEXT.to_string()
-    }
-}
-
 /// Returns whether `YButton` should be disabled (`true` in `NormalFunction`, `false` in `DiffEqFunction`).
 pub const fn y_button_disabled_for_function_mode(function_mode: u8) -> bool {
     (function_mode & 1) ^ 1 != 0
@@ -544,17 +524,26 @@ impl GraphwarPlayScreenControl {
             let now = clock.borrow().current_tick;
             let turns = client.get_module::<GraphwarTurnManager>();
             let end = turns.borrow().get_end_of_turn_tick();
-            let game = end
-                .is_none()
-                .then(|| client.get_module::<GraphwarGameStateManager>());
-            let (limit, count) = if let Some(game) = &game {
-                let game = game.borrow();
-                (game.turn_limit, game.turn_count)
+            if let Some(end) = end {
+                let remaining = end.saturating_sub(now);
+                let minutes = remaining / 3600;
+                let seconds = (remaining / 60) % 60;
+                let timer = format!("{minutes:02}") + ":" + &format!("{seconds:02}");
+                self.timer_label.set_text(&timer);
             } else {
-                (None, 0)
-            };
-            let timer = format_timer_label(now, end, limit, count);
-            self.timer_label.set_text(timer.as_str());
+                let game = client.get_module::<GraphwarGameStateManager>();
+                let (limit, count) = {
+                    let game = game.borrow();
+                    (game.turn_limit, game.turn_count)
+                };
+                if let Some(limit) = limit {
+                    let left = limit.saturating_sub(count);
+                    let timer = format!("{left:^5}");
+                    self.timer_label.set_text(&timer);
+                } else {
+                    self.timer_label.set_text(TIMER_BLANK_TEXT);
+                }
+            }
         }
         {
             let clock = client.get_module::<GraphwarTickHandler>();

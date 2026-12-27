@@ -342,7 +342,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ### 16.4 时间档：时长 / 显示 / 循环
 
 - 判别值 0–5 → `Timer30s`(1800 tick) / `Timer1m`(3600) / `Timer2m`(7200) / `Timer3m`(10800) / `Timer5m`(18000) / `TimerInf`（无截止，`end_of_turn_tick` 发 0）；时长来源见真实抓包（`docs/14-turn.md`，已落 `src/graphwar_tick_handler.rs`）。
-- 显示（`GraphwarPlayScreenControl::process` `0x3dcbb0`，`format_timer_label`）：存在截止时刻 `end_of_turn_tick = Some(end)` 时，按 `rem = end.saturating_sub(now_tick)` 向下取整格式化为 `"{:02}:{:02}"`（无前导空格；真帧 `02:59`（3 m）、`01:59`（2 m）、过程 `00:04`/`00:00` ⇒ 起始帧显示 `时长 − 1 s`，30 s / 5 m 未另采真帧、由同一 `0x3dcbb0` 模板推出〔观测〕）；`TimerInf`（`end_of_turn_tick == 0` → `None`）且存在 `turn_limit = Some(limit)`（11 个有上限战役关）时，按 `"{:^5}"` 居中宽 5 显示剩余回合数；两者皆 `None` 时写入 5 个 ASCII 空格 `"     "`（`.rodata 0x1bf8bb` @`0x3dcfea`，**不**编 `inf`）〔逐位〕/〔观测〕。`TimeMode` 切换循环顺序已由跨平台对拍验证为 `+1 mod 6` 正序（`0x4765f0`，见[准备页请求的状态检查与模式切换](06-verification.md#124-准备页请求的状态检查与模式切换)〔逐位〕）。
+- 〔观测〕对局界面按计时开关决定是否读取截止时刻。有限时先算 `rem = end.saturating_sub(now_tick)`，再向下取整到整秒，按 `MM:SS` 显示。还剩 59 tick 就显示 `00:00`。3 分钟、2 分钟档的实帧中见过 `02:59`、`01:59`，也见过 `00:04`、`00:00`。30 秒和 5 分钟档共用同一计算路径，未另采首帧。
+- 〔逐位〕无截止时刻且有回合上限时（含 11 个战役关），显示 `limit.saturating_sub(turn_count)`，宽度至少 5，居中。两者皆无时写五个 ASCII 空格（Linux `0x1bf8bb`）。正式客户端在 `GraphwarPlayScreenControl::process` 内分别生成文字。`format_timer_label` 只用于离线模型，详见[三条路径](06-verification.md#467-计时标签的三条路径)。
+- `TimeMode` 切换循环顺序已由跨平台对拍验证为 `+1 mod 6` 正序（`0x4765f0`，见[准备页请求的状态检查与模式切换](06-verification.md#124-准备页请求的状态检查与模式切换)〔逐位〕）。
 
 ### 16.5 初值：新建房间（观测）vs 战役关（逐位）
 

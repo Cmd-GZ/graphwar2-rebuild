@@ -1,5 +1,25 @@
 // Offline controller, flow helpers and frame snapshots for tests and development tools.
 
+/// Formats `TimerLabel` as `MM:SS` when a turn deadline is active, centered 5-char remaining turns when a turn limit is active, or 5 spaces otherwise.
+pub fn format_timer_label(
+    now_tick: u32,
+    end_of_turn_tick: Option<u32>,
+    turn_limit: Option<u32>,
+    turn_count: u32,
+) -> String {
+    if let Some(end) = end_of_turn_tick {
+        let rem = end.saturating_sub(now_tick);
+        let mins = rem / 3600;
+        let secs = (rem / 60) % 60;
+        format!("{:02}:{:02}", mins, secs)
+    } else if let Some(limit) = turn_limit {
+        let rem_turns = limit.saturating_sub(turn_count);
+        format!("{:^5}", rem_turns)
+    } else {
+        TIMER_BLANK_TEXT.to_string()
+    }
+}
+
 /// Operator and parenthesis characters wrapped with [`ZERO_WIDTH_SPACE`] for line-wrapping in `ViewFunctionsLabel`.
 pub const ZERO_WIDTH_OPERATORS: [char; 7] = ['+', '-', '*', '/', '^', '(', ')'];
 

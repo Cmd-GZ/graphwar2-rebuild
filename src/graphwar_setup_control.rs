@@ -1124,11 +1124,11 @@ impl IControl for GraphwarSetupControl {
                             chat_box.push_outline_size(CHAT_OUTLINE_SIZE);
                             chat_box.push_outline_color(outline_color);
                             chat_box.push_color(sender_color);
-                            chat_box.append_text(&GString::from(format!("{name}: ").as_str()));
+                            chat_box.append_text(&format!("{name}: "));
                             chat_box.pop();
                             chat_box.push_color(body_color);
-                            chat_box.append_text(&GString::from(text.as_str()));
-                            chat_box.append_text(&GString::from("\n"));
+                            chat_box.append_text(text.as_str());
+                            chat_box.append_text("\n");
                             chat_box.pop();
                             chat_box.pop();
                             chat_box.pop();

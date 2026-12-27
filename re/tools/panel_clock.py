@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Compare the Linux play panel clock against an unstripped x86-64 player.
 
-Run with --check --player PATH. Both guests deserialize selected events and
+Run with --check --player PATH or --check --previous PATH for the old
+single-string timer. Both guests deserialize selected events and
 execute their client callbacks. The replay supplies event ticks, not rendered
 frames. We compare the timer text, current tick, cached phase, relevant manager
 lookups and history clears with the history hidden. Godot calls are intercepted.
-The player stops before the pause-icon lookup. No transport or wall clock runs.
+The first two Tick lookups bracket the setter, manager references and String
+lifetimes. The player stops before the pause-icon lookup. No transport or wall clock runs.
 """
 
 import argparse
+from collections import Counter
+from copy import copy
 import gzip
 import hashlib
 import json
@@ -17,7 +21,7 @@ import struct
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
 from game_client_oracle import HIGH
 from linux_oracle import REF_DIR, SHA256, _require as check
@@ -38,10 +42,10 @@ def panel_sites(m):
         "Turn": "::get_module::<gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager>",
         "GameState": "::get_module::<gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager>",
         "deadline": "::GraphwarTurnManager>::get_end_of_turn_tick",
-        "format": "::graphwar_play_screen_control::format_timer_label",
         "label_rtti": "::Label>>::check_rtti",
         "rich_rtti": "::RichTextLabel>>::check_rtti",
-        "timer": "::Label>::set_text::<&str>",
+        "&str": "::Label>::set_text::<&str>",
+        "&String": "::Label>::set_text::<&alloc::string::String>",
         "clear": "::RichTextLabel>::clear",
         "release": "::GraphwarTickHandler>>>::drop_slow",
     }
@@ -68,6 +72,8 @@ def panel_sites(m):
     sites = {}
     for key, suffix in suffixes.items():
         hits = {pc for pc, name in m.symbols if pc in called and name.endswith(suffix)}
+        if key == "&String" and not hits:
+            continue
         check(len(hits) == 1, ("missing or ambiguous panel callee", key, hits))
         sites[key] = hits.pop()
     keys = {pc: key for key, pc in sites.items()}
@@ -75,7 +81,13 @@ def panel_sites(m):
     ticks = [i for i, (_, t) in enumerate(calls) if t == sites["Tick"]]
     check(len(ticks) == 3, ("Tick call sites", ticks))
     third = ticks[2]
-    order = [keys[t] for _, t in calls[:third] if t in keys]
+    # The compiler may duplicate the RTTI/setter pair for the different arms.
+    # Check the branch actually taken in TimerSpan.
+    order = [
+        keys[t]
+        for _, t in calls[:third]
+        if t in keys and keys[t] not in ("label_rtti", "&String", "&str")
+    ]
     check(
         order
         == [
@@ -83,9 +95,6 @@ def panel_sites(m):
             "Turn",
             "deadline",
             "GameState",
-            "format",
-            "label_rtti",
-            "timer",
             "release",
             "Tick",
             "GameState",
@@ -105,6 +114,133 @@ def panel_sites(m):
     return proc, stop, sites
 
 
+class TimerSpan:
+    """Observe from the first Tick lookup to the second, excluding TimeProbe."""
+
+    def __init__(self, vm, sites=None):
+        self.vm = vm
+        self.original = sites is None
+        self.n = None
+        if sites is None:
+            cells = {k: vm.cells[k] for k in ("Tick", "Turn", "GameState")}
+            check(vm.rq(0x9BA5A0) == 0x528070 and vm.rq(0x9BA718) == 0x91DED0, "reference GOT")
+            hooks = {
+                0x46AA50: "tick",
+                0x91DED0: "format",
+                0x528070: "free",
+                0x4061A0: "rtti",
+                0x3EC130: "&String",
+                0x3EC410: "&str",
+            }
+            for pc, op in hooks.items():
+                vm.trace(pc, lambda u, _, op=op: self.observe(u, op))
+        else:
+            cells = {
+                name: vm.managers[i] - 24
+                for name, i in (("Tick", 1), ("Turn", 13), ("GameState", 7))
+            }
+            for pc, op in (
+                (sites["Tick"], "tick"),
+                (vm.pick("alloc::fmt::format::format_inner"), "format"),
+            ):
+                vm.uc.hook_add(
+                    UC_HOOK_CODE, lambda u, _, __, key: self.observe(u, key), op, begin=pc, end=pc
+                )
+            pc = vm.one("__rustc::__rust_dealloc")
+            discard = vm.hooks[pc]
+            vm.hooks[pc] = lambda u: self.observe(u, "free") or discard(u)
+        self.cells = cells
+        for name, base in cells.items():
+            vm.uc.hook_add(UC_HOOK_MEM_WRITE, self.rc, name, begin=base, end=base)
+        gs = cells["GameState"]
+        vm.uc.hook_add(
+            UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.borrow, begin=gs + 16, end=gs + 16
+        )
+        for a, b in ((0xE0, 0xE7), (0x130, 0x133)):
+            vm.uc.hook_add(UC_HOOK_MEM_READ, self.read, gs, begin=gs + a, end=gs + b)
+
+    def begin(self):
+        self.n = 0
+        self.ops = []
+        self.label = None
+        self.seconds = None
+
+    def rc(self, u, access, addr, size, value, name):
+        if self.n == 1:
+            check(size == 8 and value in (1, 2), ("Rc", name, value))
+            self.ops.append(("+" if value == 2 else "-") + name)
+
+    def borrow(self, u, access, addr, size, value, _):
+        if self.n == 1:
+            check(access == UC_MEM_READ and size == 8, "unexpected GameState borrow update")
+            self.ops.append("borrow?")
+
+    def read(self, u, access, addr, size, value, gs):
+        if self.n == 1:
+            check(size == 4, ("game state load width", addr - gs, size))
+            self.ops.append({0xE0: "limit?", 0xE4: "limit", 0x130: "count"}[addr - gs])
+
+    def observe(self, u, op):
+        if self.n is None:
+            return
+        if op == "tick":
+            self.n += 1
+            return
+        if self.n != 1:
+            return
+        m = self.vm
+        a, b, n = (u.reg_read(r) for r in (DI, SI, DX))
+        if op in ("&String", "&str", "rtti"):
+            check(a == m.ctrl + 40 and all(m.rq(p + 16) == 0 for p in self.cells.values()), op)
+        if op in ("&String", "&str"):
+            check(self.label is None, "timer set twice")
+            if op == "&String":
+                cap, b, n = struct.unpack("<3Q", m.rd(b, 24))
+                check(n <= cap < 1024, ("timer capacity", cap, n))
+            else:
+                cap = None
+            check(0 < n < 1024, ("timer size", n))
+            self.label = b, cap, m.rd(b, n).decode("ascii")
+        if op == "free":
+            check(n == 1 and 2 <= b < 1024, ("String dealloc", b, n))
+            if self.label is None:
+                self.seconds = a, m.rd(a, 2).decode("ascii")
+                op = "drop seconds"
+            else:
+                addr, cap, text = self.label
+                check(a == addr and (cap is None or b == cap), "timer String allocation")
+                check(m.rd(a, len(text)) == text.encode("ascii"), "timer bytes at drop")
+                op = "drop timer"
+        self.ops.append(op)
+
+    def end(self, text, previous):
+        check(self.n >= 2 and self.label and self.label[2] == text, "timer lookup bracket")
+        self.n = None
+        blank, clock = text == "     ", ":" in text
+        want = ["+Tick", "+Turn"]
+        if not clock:
+            want += ["+GameState", "borrow?", "limit?"]
+            if previous or not blank:
+                want += ["limit", "count"]
+        if not blank:
+            want += ["format"]
+        if clock and not previous:
+            want += ["format", "drop seconds"]
+            check(self.seconds and self.seconds[1] == text[-2:], ("seconds", self.seconds, text))
+            check(self.seconds[0] != self.label[0], "aliased seconds buffer")
+        want += ["rtti", "&str" if blank or previous else "&String"]
+        if previous or not blank:
+            want += ["drop timer"]
+        else:
+            addr = self.label[0]
+            check(addr == 0x1BF8BB if self.original else addr < self.vm.HEAP_BASE, "blank literal")
+        if not clock:
+            want += ["-GameState"]
+        want += ["-Turn", "-Tick"]
+        check(self.ops == want, ("timer lifetime", text, self.ops, want))
+        return " ".join(self.ops)
+
+
 class PlayerPanel(PlayerRoom):
     def __init__(self, path):
         super().__init__(path, 77)
@@ -114,17 +250,21 @@ class PlayerPanel(PlayerRoom):
         self.decode = self.pick("::GraphwarEvent>::deserialize")
         self.tick_once = self.pick("::GraphwarGameClient>::tick")
         self.proc, self.stop, sites = panel_sites(self)
+        self.span = TimerSpan(self, sites)
         self.trace = []
         self.rendering = False
         for key in ("Tick", "Turn", "GameState"):
             pc = sites[key]
             self.uc.hook_add(UC_HOOK_CODE, self.lookup, key, begin=pc, end=pc)
         for key, fn in (
-            ("label_rtti", lambda _: 0),
+            ("label_rtti", lambda u: self.span.observe(u, "rtti")),
             ("rich_rtti", lambda _: 0),
             ("clear", self.clear),
-            ("timer", self.timer),
+            ("&str", lambda u: self.timer(u, "&str")),
+            ("&String", lambda u: self.timer(u, "&String")),
         ):
+            if key not in sites:
+                continue
             pc = sites[key]
             check(pc not in self.hooks, ("existing hook", key))
             self.hooks[pc] = fn
@@ -148,11 +288,10 @@ class PlayerPanel(PlayerRoom):
         check(self.rendering and u.reg_read(DI) == self.ctrl + 56, "history label")
         self.trace.append(("clear", ()))
 
-    def timer(self, u):
-        check(self.rendering and u.reg_read(DI) == self.ctrl + 40, "timer label")
-        n = u.reg_read(DX)
-        check(0 < n < 1024, ("timer size", n))
-        self.trace.append(("timer", (self.rd(u.reg_read(SI), n).decode("ascii"),)))
+    def timer(self, u, form):
+        check(self.rendering and self.span.n == 1, "timer outside first Tick pass")
+        self.span.observe(u, form)
+        self.trace.append(("timer", (self.span.label[2],)))
 
     def feed(self, events):
         for name, fields in events:
@@ -240,15 +379,47 @@ def stress():
     yield step("stale correction reversed", reply(1))
 
 
-def compare(path, cases):
+def check_mutations(span, text, rejected):
+    """Perturb a copy of the captured trace, leaving both guests intact."""
+    def reject(kind, **updates):
+        trial = copy(span)
+        vars(trial).update(updates)
+        try:
+            trial.end(text, False)
+        except AssertionError:
+            rejected[kind] += 1
+            return
+        raise AssertionError(("missed timer change", text, kind))
+
+    ops = span.ops
+    for i in range(len(ops)):
+        reject("omit", ops=ops[:i] + ops[i + 1 :])
+    swap = {"&String": "&str", "&str": "&String"}
+    reject("argument", ops=[swap.get(op, op) for op in ops])
+    if ":" in text:
+        reject("seconds", seconds=(span.seconds[0], "xx"))
+    if text == "     ":
+        reject("blank", label=(span.cells["GameState"], None, text))
+    else:
+        order = ops.copy()
+        i = order.index("drop timer")
+        order[i - 1], order[i] = order[i], order[i - 1]
+        reject("early drop", ops=order)
+
+
+def compare(path, cases, previous, rejected=None):
     ref, player = Panel(), PlayerPanel(path)
+    span = TimerSpan(ref)
     ref.wq(ref.owner + 0x1F8, 0)
     check(not ref.run(view=False, dirty=0, last=0), "reference accessed UI without a client")
     ref.wr(ref.owner + 0x1F8, ref.rd(ref.client, 72))
     rows = []
     last = 0
     for note, events, ticks, recorded in cases:
-        for m, advance, pump in ((ref, 0x518240, 0x3D3630), (player, player.tick_once, player.pump)):
+        for m, advance, pump in (
+            (ref, 0x518240, 0x3D3630),
+            (player, player.tick_once, player.pump),
+        ):
             if recorded is not None:
                 m.wr(m.tick + 64, struct.pack("<I", recorded))
             if events:
@@ -256,6 +427,8 @@ def compare(path, cases):
             for _ in range(ticks):
                 m.invoke(advance, m.client)
                 m.invoke(pump, m.handler)
+        span.begin()
+        player.span.begin()
         log = ref.run(view=False, dirty=0, last=last)
         end = next(i for i, (key, _, _) in enumerate(log) if key == "clone") - 1
         check(end > 0 and log[end][0] == "get:Tick", ("reference pause-icon boundary", note))
@@ -267,6 +440,11 @@ def compare(path, cases):
         observed = player.u32(player.tick + 64), player.rd(player.ctrl + 0x8C, 1)[0]
         check(observed == (now, last), (note, "tick and phase", (now, last), observed))
         [text] = [v[0] for k, v in expected if k == "timer"]
+        if rejected is not None:
+            check_mutations(span, text, rejected)
+        before = span.end(text, False)
+        after = player.span.end(text, previous)
+        check((before != after) == previous, (note, before, after))
         rows.append((now, last, text))
         print(f"{note:34} {now:10} {last} {text!r:14}", " ".join(k for k, _ in actual))
     return rows
@@ -275,21 +453,41 @@ def compare(path, cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
-    parser.add_argument("--player", type=Path, required=True)
+    parser.add_argument("--negative", action="store_true", help="perturb the original timer trace")
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--player", type=Path)
+    inputs.add_argument("--previous", type=Path, help="require the old &str and eager limit reads")
     args = parser.parse_args()
     if not __debug__:
         raise SystemExit("Enable assertion checks")
     print("Linux reference", SHA256)
-    path = args.player.resolve()
-    recorded = compare(path, replay())
+    path = (args.player or args.previous).resolve()
+    previous = args.previous is not None
+    rejected = Counter() if args.negative else None
+    recorded = compare(path, replay(), previous, rejected)
     check(len(recorded) == 16, ("replay sample count", len(recorded)))
     check(
         recorded[8:11] == [(48324, 5, "00:39"), (48324, 5, "00:59"), (48324, 2, "00:59")],
         "same-tick event order",
     )
     check(recorded[-1] == (51384, 6, "00:08"), "ending phase")
-    synthetic = compare(path, stress())
+    synthetic = compare(path, stress(), previous, rejected)
+    if rejected is not None:
+        print("rejected timer mutations", dict(rejected))
     check(len(synthetic) == 28, ("synthetic sample count", len(synthetic)))
+    clocks = [text for _, _, text in recorded + synthetic]
+    blank = clocks.count("     ")
+    timed = sum(":" in value for value in clocks)
+    print(
+        "timer lifetime",
+        "expected prior differences" if previous else "matched",
+        "timed",
+        timed,
+        "blank",
+        blank,
+        "limited",
+        len(clocks) - timed - blank,
+    )
     print("OK: 16 replay arrivals + 28 synthetic steps = 44 clock samples, no-client guard passed")
 
 

@@ -114,7 +114,7 @@ impl IControl for PlayerShowcase {
                 ps::NODE_NAME_EDIT,
             )
             .unwrap();
-            edit.set_text(&GString::from(config.borrow().name.as_str()));
+            edit.set_text(config.borrow().name.as_str());
         }
         let mut edit = GraphwarNodes::get_node_by_name::<LineEdit>(
             self.base().clone().upcast::<Node>(),
@@ -122,7 +122,8 @@ impl IControl for PlayerShowcase {
         )
         .unwrap();
         let (signal, handler) = ps::TEXT_CHANGED_LINK;
-        let _ = edit.connect(signal, &self.base().callable(handler));
+        let callback = self.base().callable(handler);
+        let _ = edit.connect(signal, &callback);
     }
 
     /// Polls the player config change counter while visible and queues a redraw on change.

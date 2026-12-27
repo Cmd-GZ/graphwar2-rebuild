@@ -2,7 +2,9 @@
 """Compare Linux PlayerShowcase machine code at a synthetic scene boundary.
 
 Invoke with --player for the fixed player and/or --previous for the library
-with the standalone tree guard and reused Node. Synthetic labels only. No Godot process or profile file is used.
+with the standalone tree guard and reused Node. Use --previous-gstrings for
+the intermediate player that passed a GString to the name setter. Synthetic
+labels only. No Godot process or profile file is used.
 """
 
 import argparse
@@ -12,7 +14,7 @@ from pathlib import Path
 
 from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_R14 as R14
-from player_machine import SP, AX, IP
+from player_machine import SP, AX, IP, rustc_196
 from gdext_layout import linux_player_layout
 from linux_oracle import _require as check
 from player_machine import Machine, DI, SI, DX, CX, R8, R9, XMM0
@@ -315,8 +317,9 @@ class Original(Recording, Preview):
 class Rebuilt(Recording, Machine):
     read_string = Profile.read_string
 
-    def __init__(self, path):
+    def __init__(self, path, gstrings=False):
         super().__init__(path)
+        self.gstrings = gstrings
         self.reset()
 
         self.show = self.alloc(32)
@@ -392,11 +395,13 @@ class Rebuilt(Recording, Machine):
             self.edit_search,
         )
         install("::GraphwarRootNode>>::bind", self.bind)
-        install("::BorrowState>::decrement_shared", lambda u: self.wr(u.reg_read(DI), pack(0xFFFFFFFF)))
-        install("::GString as core::convert::From<&str>>::from", self.gstring)
-        install(
-            "::LineEdit>::set_text::<&godot_core::builtin::strings::gstring::GString>", self.set_edit
-        )
+        success = 3 if rustc_196(path) else 0xFFFFFFFF
+        install("::BorrowState>::decrement_shared", lambda u: self.wr(u.reg_read(DI), pack(success)))
+        if gstrings:
+            install("::GString as core::convert::From<&str>>::from", self.gstring)
+            install("::LineEdit>::set_text::<&godot_core::builtin::strings::gstring::GString>", self.set_edit)
+        else:
+            install("::LineEdit>::set_text::<&str>", self.set_edit)
         install("::Object>::connect::<&str>", self.signal)
         install("::CanvasItem>::is_visible_in_tree", self.shown)
         install("::CanvasItem>::queue_redraw", self.queued)
@@ -535,6 +540,8 @@ class Rebuilt(Recording, Machine):
         return 0xEE
 
     def set_value(self, u):
+        if not self.gstrings:
+            return plain(self, u, SI, DX)
         check(self.rq(u.reg_read(SI)) == 0xEE, "bad text input")
         return self.buffer
 
@@ -681,15 +688,22 @@ def main():
     p.add_argument("--trace", action="store_true")
     p.add_argument("--player", type=Path)
     p.add_argument("--previous", type=Path)
+    p.add_argument("--previous-gstrings", type=Path)
     args = p.parse_args()
+    if not __debug__:
+        p.error("run without -O")
     m = Original()
     m.constructors()
     validate(m, verbose=args.trace)
     del m
     gc.collect()
-    for path, previous in [(args.previous, True), (args.player, False)]:
+    for path, previous, gstrings in (
+        (args.previous, True, True),
+        (args.previous_gstrings, False, True),
+        (args.player, False, False),
+    ):
         if path:
-            validate(Rebuilt(path), previous, args.trace)
+            validate(Rebuilt(path, gstrings), previous, args.trace)
 
 
 if __name__ == "__main__":

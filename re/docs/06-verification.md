@@ -12207,3 +12207,58 @@ done
 "$P" -B re/tools/position_erase.py --check --negative --player "$PLAYER"
 "$P" -B re/tools/replay_seek_tail.py --check --player "$PLAYER"
 ```
+
+## 467. 计时标签的三条路径
+
+〔观测〕[计时探针](../tools/panel_clock.py)从 Linux `GraphwarPlayScreenControl::process`（`0x3dcbb0`）进入，截取第一、二次 Tick 查询之间的操作。Android arm64 `0x3e1ea0` 的三个调用点顺序相同。两份原件为 2.0.60。Godot 接口由替身接收，下面是传入标签的文字和实参。
+
+| 条件 | Linux | Android | 文字与寿命 |
+|---|---|---|---|
+| 有截止时刻 | `0x3dcead → 0x3ec130` | `0x3e20f0 → 0x42008c` | 分钟和秒分两次格式化，分钟后加冒号，再拼秒。Linux 在 `0x3dce7a` 释放秒串，然后检查控件类型，传 `&String`。 |
+| 无截止，有回合上限 | `0x3dcfb1 → 0x3ec130` | `0x3e21c0 → 0x42008c` | 剩余回合数做饱和减法，宽度至少 5，居中。先格式化再检查控件类型，传 `&String`。 |
+| 两者都无 | `0x3dcff9 → 0x3ec410` | `0x3e2200 → 0x420388` | 直接传含五个空格的 `&str`，Linux 地址 `0x1bf8bb`。不分配临时字符串。 |
+
+〔观测〕Linux 无截止时才取 GameState。`0x3dcf1c` 检查借用，`0x3dcf26` 读 `+0xe0` 的 4 字节标记，有上限时再读 `+0xe4` 和 `+0x130` 两个 4 字节值。调用标签时没有借用未还，所取管理器仍有强引用。设完后依次释放文字（如有）、GameState（如有）、Turn、Tick。
+
+〔逐位〕Linux 原件与三份新库各用 16 条回放输入与 28 个受控边界，逐次比较文字字节、时钟和阶段标记。35 次倒计时、4 次剩余回合、5 次空白。截止 220、当前 161 时显示 `00:00`，到 220 和 221 仍显示相同文字。有限时即使截止值是 0 也显示 `00:00`，无限时即使保留旧非零值仍可显示剩余回合。最大 tick 跨度显示 `1193046:28`。此处未测输入指令能否赶在截止前送达。
+
+〔观测〕前版 `7a9090be` 普通、录像和 1.96 v0 普通三库的 44 条文字也相同，但统一走 `&str`，另有提前读字段和少一次格式化的差异。五个中间构建仍能被借用写入或标记宽度检查拒绝。最终把读上限和已走回合放进一次借用，把格式化放在检查控件前。两种工具链下这三份优化库均符合原件的访问顺序。离线 `format_timer_label` 留在研究区，不能用其测试代替正式路径。〔未知〕源码表达式的唯一写法与其他优化选项下的指令选择。
+
+以下 `P` 指研究环境的 Python，`PLAYER`、`OLD` 分别为同一构建方式的新旧 Linux 库。每份新库各拒绝 456 个记录删项、44 个参数类型对调、35 个秒串改写、5 次空白地址替换、39 次提前释放。[面板探针](../tools/hud_panel_lifetime.py)另在 8 组共 48 个配对帧检查面板文字和操作，含预置共 50 次计时标签调用，均为 `&String`。这组没覆盖空白路径。
+
+```bash
+"$P" -B re/tools/panel_clock.py --check --negative --player "$PLAYER"
+"$P" -B re/tools/panel_clock.py --check --previous "$OLD"
+"$P" -B re/tools/hud_panel_lifetime.py --check --require-timer-string --player "$PLAYER"
+```
+
+## 468. 玩家名输入框与商店按钮
+
+〔观测〕[名字初始化](../tools/showcase_ready.py)从 Linux `PlayerShowcase::ready`（`0x4e6480`）执行。第一次找到输入框后，保持配置借用，`0x4e6649` 将名字的地址和字节长度直接交给 `0x3ed260`。释放借用和这份强引用后，`0x4e66e3` 再查一次。先在 `0x4e672b` 创建回调，再在 `0x4e6741` 检查输入框类型，最后在 `0x4e675c` 连接信号。Android `0x440a6c` 传地址和长度，Mac Intel `0x129d81` 与 Apple Silicon `0x16bd14` 均调用具名 `LineEdit::set_text::<&str>`。
+
+〔观测〕Linux 原件和前后三种库各跑 5 种名字、2 个连接返回值。两次查找分别交给不同的模拟控件。旧库先转成 `GString`，又在创建回调前检查第二个控件。新库两处均与原件同序，30 项记录删改和对调被检出。[展示页生命周期](../tools/showcase_lifetime.py)另在每份上跑 2 次初始化、14 次刷新、3 次名字修改、38 次绘制，核对保存调用、重绘及 4 个脱离场景树的失败路径。此处没有写真实档案。1.96 的借用归还替身成功标记为 3，新工具链为 `0xffffffff`。
+
+〔观测〕[商店输入](../tools/shop_text.py)另有明确的字符串转换。Linux `0x4f57d0` 内三组按钮分别在 `0x4f5b5c / 0x4f61d6 / 0x4f689f` 经 `0x9ba9b0` 调 `0x896310`，原件 15、15、27 条共 57 个选择项。Android 和双架构 Mac 均能定位三个转换点。新三份库逐项检查图标设置、展开、鼠标、滚动、绑定、转换、旧值销毁和借用归还，保留该处转成 `GString` 的实现。
+
+```bash
+"$P" -B re/tools/showcase_ready.py --check --negative --player "$PLAYER" --previous "$OLD"
+"$P" -B re/tools/showcase_lifetime.py --check --player "$PLAYER" --previous-gstrings "$OLD"
+"$P" -B re/tools/shop_text.py --check --player "$PLAYER"
+```
+
+## 469. 房间聊天的三个文字实参
+
+〔观测〕[房间文字调用点](../tools/setup_text_sites.py)核对 Linux、Android 和两种 Mac 的名字、房名、聊天与地址标签。Linux `0x4d5704 → 0x3eb2f0` 按 `&String` 添加名字前缀。`0x4d5783 / 0x4d57ab → 0x3eb5d0` 分别按 `&str` 添加正文和换行。Android 对应 `0x4d1f80 / 0x4d1fe8 / 0x4d200c`，两种 Mac 均保留具名实参类型。前版三次都先转为 `GString`，当前分别传格式化结果、正文切片和换行字面量。
+
+〔逐位〕[聊天载荷](../tools/setup_chat_payload.py)对前后各四份 Linux 库（含另一个 1.96 旧式符号构建）分别重放 24 帧，17 条入队、15 次重绘，逐次核对 351 次追加的文字和类型。旧库文字相同，须以旧参数形态单列。每份各拒绝连接号、缓存名和正文改写。1.96 旧式符号路径使用模拟闭包捕获，不能证明该版真实注册。另在新三份常规库对照[队伍行](../tools/setup_row_handles.py)的 60 + 12 帧，分别为 11,260 和 1,738 条观察记录。
+
+〔观测〕在隔离回环中用[聊天场景](../tools/setup_chat_scene.py)和[行操作场景](../tools/setup_entry_scene.py)对照 Linux 原版、开发版、普通版和录像版。三组各 10 个聊天阶段，6 种重入序列共 39 阶段，另有 9 个房间状态、4 个不同行、17 帧操作与握手和一条完整时钟请求。开发版有内部记录，聊天 9 次回调或更新共 50 次调用，行操作 14 次状态变化共 548 次调用。另两种只核对界面和报文。
+
+```bash
+"$P" -B re/tools/setup_text_sites.py --check --player "$PLAYER" --previous "$OLD"
+"$P" -B re/tools/setup_chat_payload.py --check --negative --player "$PLAYER"
+"$P" -B re/tools/setup_chat_payload.py --check --negative --previous-gstrings --player "$OLD"
+"$P" -B re/tools/setup_row_handles.py --check --player "$PLAYER"
+"$P" -B re/tools/setup_chat_scene.py --check --client "$DEBUG_CLIENT"
+"$P" -B re/tools/setup_entry_scene.py --check --ui-only --client "$PLAYER_CLIENT"
+```
