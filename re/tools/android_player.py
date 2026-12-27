@@ -270,7 +270,8 @@ def verify(root: Path, target_dir: Path):
     return count
 
 
-def verify_inputs(root, lib, *, is_android):
+def cargo_inputs(root, lib):
+    """Require one rule for this library and the exact absolute input paths."""
     dep = lib.with_suffix(".d")
     for item in (lib, dep):
         require(
@@ -298,6 +299,11 @@ def verify_inputs(root, lib, *, is_android):
         actual == expected,
         "expected unique absolute inputs under the exported source root",
     )
+    return files
+
+
+def verify_inputs(root, lib, *, is_android):
+    files = cargo_inputs(root, lib)
     # Android uses the same source inputs as macOS, without Linux signals.
     errors = check_player_dep_info(files, macos=is_android)
     require(not errors, "\n".join(errors))
@@ -310,24 +316,12 @@ def verify_inputs(root, lib, *, is_android):
     return len(files)
 
 
-def build(work, ndk):
-    """Export a fresh source tree. Build the extension and the host copy used by Godot."""
-    sys.path.insert(0, str(REPO_ROOT))
-    from build_support.client_toolchain import player_manifest
-
+def android_env(target_dir, ndk):
+    """Use the same linker, API level and page size for isolated comparisons."""
     tools = ndk.resolve(strict=True) / "toolchains/llvm/prebuilt/linux-x86_64/bin"
     clang = tools / f"aarch64-linux-android{ANDROID_API}-clang"
     ar = tools / "llvm-ar"
     require(clang.is_file() and ar.is_file(), "expected a Linux x86_64 Android NDK")
-    work.mkdir(mode=0o700)
-    root, target_dir = work / "src", work / "target"
-    commit = export_player(root)
-    print(f"Clean player inputs from {commit}", flush=True)
-    manifest = root / "Cargo.toml"
-    manifest.write_text(
-        player_manifest(manifest.read_text(encoding="utf-8")), encoding="utf-8"
-    )
-    check_tree(root)
     env = cargo_env(target_dir)
     env.update(
         CC_aarch64_linux_android=str(clang),
@@ -337,6 +331,24 @@ def build(work, ndk):
     )
     for key in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"):
         env.pop(key, None)
+    return env
+
+
+def build(work, ndk):
+    """Export a fresh source tree. Build the extension and the host copy used by Godot."""
+    sys.path.insert(0, str(REPO_ROOT))
+    from build_support.client_toolchain import player_manifest
+
+    work.mkdir(mode=0o700)
+    root, target_dir = work / "src", work / "target"
+    commit = export_player(root)
+    print(f"Clean player inputs from {commit}", flush=True)
+    manifest = root / "Cargo.toml"
+    manifest.write_text(
+        player_manifest(manifest.read_text(encoding="utf-8")), encoding="utf-8"
+    )
+    check_tree(root)
+    env = android_env(target_dir, ndk)
     for triple in (ANDROID, "x86_64-unknown-linux-gnu"):
         subprocess.run(
             [

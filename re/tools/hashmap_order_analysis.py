@@ -335,6 +335,16 @@ def is_dev_diag_event(e: dict) -> bool:
     return any(m in lbl for m in DEV_DIAG_MARKERS)
 
 
+# Identical registration and load functions can share a symbol after folding.
+# These names identify the binding family, not a specific class table.
+FOLDED_METHOD_LOAD = "<godot_ffi::gen::table_servers_classes::ClassServersMethodTable>::load"
+FOLDED_DYN_TRAIT = (
+    "<std::collections::hash::map::HashMap<core::any::TypeId, "
+    "alloc::vec::Vec<godot_core::registry::shard::DynTraitImpl>> "
+    "as core::default::Default>::default"
+)
+
+
 def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
     """Canonicalize an event extracted from an optimized release libgw2_rebuild.so."""
     lbl = e["label"]
@@ -344,6 +354,8 @@ def canonical_reb_release(e: dict, sub: int, prev_tags: list[str]) -> str:
         return f"resub:{ev}" if e.get("resub") else f"sub:{ev}"
     if is_dev_diag_event(e):
         return "dev_diagnostic"
+    if lbl in (FOLDED_METHOD_LOAD, FOLDED_DYN_TRAIT):
+        return "gdext_internal"
     if any(k in lbl for k in GDEXT_REB_MARKERS):
         return "gdext_internal"
     parts = lbl.split(" <- ", 1)

@@ -700,7 +700,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 31. 技术验证（spike）：`AxisDrawer` 真的注册成了 Godot 节点类
 
 - 〔观测〕早期手写绑定实验仅使用 `gdextension_interface.h` 中 9 个函数，检查了类注册、属性、方法和三条实例化路径。当时的零依赖条件只适用于那次实验，现行引擎构建已使用 gdext。
-- **结论**：原版就是 gdext 构建的：`.rodata` 含 `/home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/class.rs` 等 Location 串（`477501f` 为 checkout 提交前缀，具体 tag 未知），配合 `Initialize godot-rust (API v4.6.stable.official, runtime v4.7.2…)`（见 `docs/18-build.md`），说明 `IControl`/`GodotClass`/`ImplementsGodotVirtual` 均为 gdext 宏产物。
+- 〔观测〕发行库的源码位置含 `gdext-067f4b88e7bd088f/477501f/godot-core/src/registry/class.rs`，初始化报告编译 API 4.6。已核对该前缀的完整 Git 提交、类方法与内置方法的按需装载，以及五份映像的接口失败位置。见[绑定证据与构建对照](06-verification.md#376-原版绑定的方法表与选项)。原版的完整依赖锁文件仍未知。
 - 〔观测〕早期实验给初始属性填了 0。后续实跑原版注册回调确认 `self+0x18` 的初值为 3，手写实验与正式构建均已修正。场景检查专门写 1，防止加载器漏读属性仍通过。父节点另有赋值时机，见[首次赋值与显示](06-verification.md#321-父节点的首次赋值和可见帧)。
 
 ## 32. 最后 8 个可归属函数：5 个非 `graphwar_` 前缀的小模块

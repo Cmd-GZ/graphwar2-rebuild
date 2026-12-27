@@ -476,10 +476,30 @@ def fold_sym(elem: str, map_fn: str, out_t: str) -> str:
     )
 
 
+def check_grow_caller(elf: LinuxElf, xp: CrossPlatformSymbols) -> str:
+    # Keep the caller of RawVecInner::grow_amortized distinct from the interface loader.
+    ops = {i.address: i for i in elf.disasm_at(0x8D63F0)}
+    check(elf.reloc(0x9BBC90) == 0x8D63F0 and elf.callers_of(0x8D63F0) == [
+        0x44C830, 0x44CA10, 0x44D410, 0x44D540], "strip_module_paths callers")
+    for pointer, length in ((0x8D6564, 0x8D654F), (0x8D6AC9, 0x8D6AD8)):
+        check(ops[pointer].mnemonic == "lea" and ops[pointer].op_str.startswith("rcx, ")
+              and elf.rip_target(ops[pointer]) == 0x2A2AF1 and elf.rd(0x2A2AF1, 2) == b"::"
+              and (ops[length].mnemonic, ops[length].op_str) == ("mov", "r8d, 2"), "module path separator")
+    calls = [pc for pc, i in ops.items() if i.mnemonic == "call"
+             and i.operands[0].type == X86_OP_IMM and i.operands[0].imm == 0x8DC1C0]
+    check(calls == [0x8D6943, 0x8D6968, 0x8D698F, 0x8D6A50, 0x8D6A77, 0x8D6AA3, 0x8D6C0E],
+          "strip_module_paths growth sites")
+    check(elf.callers_of(0x8D0950) == [0x8D3B90] and elf.call_sites_of(0x8D0950) == 1
+          and elf.fn_locs(0x8D0950).count("out/gdextension_interface.rs:") == 177,
+          "GDExtensionInterface::load caller and generated locations")
+    name = f"{GF}::toolbox::strip_module_paths"
+    return xp.witness(mac_exact=name, arm_exact=name, and_sub=name, win_sub=name)
+
+
 def build_verified_rows(elf: LinuxElf, xp: CrossPlatformSymbols) -> list[dict[str, str]]:
     """Independently prove all 70 E_gdext FDEs directly from the 5 original binaries."""
     elf.scan_refs(
-        frozenset(ASSIGNED_ADDRS) | frozenset((0x3B9DC0, 0x4DAD50, 0x3A2130, 0x4E4AC0)),
+        frozenset(ASSIGNED_ADDRS) | frozenset((0x3B9DC0, 0x4DAD50, 0x3A2130, 0x4E4AC0, 0x8D63F0, 0x8D0950)),
         frozenset((0x9C1820, 0x9C1860, 0x9C18A0, 0x951208)),
     )
     for fn_va, needle in (
@@ -871,9 +891,11 @@ def build_verified_rows(elf: LinuxElf, xp: CrossPlatformSymbols) -> list[dict[st
 
         elif addr == 0x8DC1C0:
             check(clrs == [0x8D63F0] and elf.call_sites_of(addr) == 7 and {0x8DC110, 0x91DD8C}.issubset(f["callees"]) and 0x401 in f["imms"], f"{addr:#x}: grow_amortized")
+            caller_witness = check_grow_caller(elf, xp)
             sym = "<alloc::raw_vec::RawVecInner>::grow_amortized"
-            emit(addr, "na:std-mono", "spec-vec", "generic-monomorphization", sym, "unique", True, "0x8d63f0 (GDExtensionInterface::load, 7 sites)",
-                 f"OVERTURNED(gdext_glue->alloc RawVecInner); {pfx}; checked add + min-cap threshold 0x401 + finish_grow(0x8dc110)+handle_error(0x91dd8c); 7 sites; {xp.witness(mac_exact=sym, and_sub='RawVecInner<A>::grow_amortized')}")
+            emit(addr, "na:std-mono", "spec-vec", "generic-monomorphization", sym, "unique", True, "0x8d63f0 (godot_ffi::toolbox::strip_module_paths, 7 sites)",
+                 f"OVERTURNED(gdext_glue->alloc RawVecInner); {pfx}; checked add + min-cap threshold 0x401 + finish_grow(0x8dc110)+handle_error(0x91dd8c); {xp.witness(mac_exact=sym, and_sub='RawVecInner<A>::grow_amortized')}; "
+                 f"caller via GOT 0x9bbc90, two 2-byte :: separators, 7 direct calls; caller symbols: {caller_witness}")
 
         else:
             raise VerificationError(f"unhandled target: {addr:#x}")
@@ -947,6 +969,11 @@ def run_negative_tests(expected: list[dict[str, str]]) -> int:
     c = clone()
     c[idx["0x4802c0"]]["proposed_cls"] = "na:gdext-glue"
     cases.append(("false_gdext_cls_tamper", c))
+
+    # 8. A correct target symbol with an unrelated caller name
+    c = clone()
+    c[idx["0x8dc1c0"]]["owner_or_caller"] = "0x8d63f0 (GDExtensionInterface::load, 7 sites)"
+    cases.append(("wrong_growth_caller", c))
 
     for name, mutated in cases:
         caught = False

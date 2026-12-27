@@ -10448,3 +10448,137 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/windows_grid.py
 "$P" -B re/tools/macos_grid_types.py --history --negative
 ```
+
+## 376. 原版绑定的方法表与选项
+
+〔观测〕Android 2.0.60 的 45 个 gdext 路径引用中有 39 种不同路径，包含 `gdext-067f4b88e7bd088f/477501f`。[固定提交](https://github.com/godot-rust/gdext/commit/477501f5318e9a46535dd5a187a9dd7eb1fc9d36)的七个绑定包写作 0.5.4。API 来自 `godot4-prebuilt` 的 `release-v0.5` 分支，版本约束从 0.5.0 起。仅凭这些路径还原不了原始 Cargo.lock，也不能把 Git 代码等同于注册表同版本的包。
+
+〔观测〕[ARM64 静态核对](../tools/android_method_tables.py)在 `0x7eb3b0`、`0x7ee508` 取 `v4.6.stable.official`，`0x7ee518` 取 `balanced`。提交中的默认值和显式 `api-4-6` 均可产生 4.6。`0x7f2b3c` 有五个 `load` 符号别名，分别属于内置类型方法和 Core、Servers、Scene、Editor 四张类方法表。各自存储位置由调用者区分。两个线程局部计数写回在 `0x7f2bac` 和 `0x7f2be0`。
+
+- `Control::accept_event` 在 `0x7d6280` 查类方法，命中转 `0x7d6370`，未命中在 `0x7d62e4` 调装载器。`Array::size` 在 `0x7c2820` 查内置类型方法，未命中在 `0x7c2888` 调另一个装载器。
+- 同一份库的接口表、内置生命周期表和工具函数表有 176、277、113 个间接调用点。方法按需取得不意味着全部表都按需装载。这里统计的是静态位置，动态测量见 §378。
+
+〔观测〕[PE 与 Mach-O](../tools/desktop_method_tables.py)独立核对方法键、查找、命中、缺项加载和 API 版本。以 `AudioStreamPlayer::is_playing` 为例，地址为 Windows RVA 或单个 Mach-O 切片的虚拟地址。
+
+| 2.0.60 | 入口 | 查找 | 命中目的地 | 缺项装载器 |
+| --- | --- | --- | --- | --- |
+| Windows x64 | `0xcf9c30` | `0xcf9cca` | `0xcf9dfb` | `0x12cd0c0` |
+| macOS x64 | `0x524bf0` | `0x524c92` | `0x524dba` | `0x52e630` |
+| macOS arm64 | `0x462288` | `0x46230c` | `0x4623fc` | `0x471f88` |
+
+〔推断〕这些行为与 `lazy-function-tables` 一致。另复查 2.0.53、54、57 双架构和早期 Windows 样本，历史版本只作比较。〔未知〕发行工程显式指定的特性列表与构建参数。
+
+复跑使用本地原版、项目 Python 环境、GNU c++filt、LLVM 和两个本地 Git 库。首次准备可在空目录按下列提交取对象。工具离线校验提交树和对象，后面各节沿用这些变量。所有输出均放在新目录。
+
+```bash
+P="$PWD/.reference/venv/bin/python"
+U="$PWD/.reference/upstream"
+D=$(mktemp -d "$PWD/.reference/gdext-check-XXXXXXXX")
+G=477501f5318e9a46535dd5a187a9dd7eb1fc9d36
+A=3a0f8c3db2157974b18e14acb1d082ea4b6dcf5c
+mkdir -p "$U"
+# 仅在本地没有对象库时执行以下四条
+git init --bare "$U/gdext-477501f.git"
+git -C "$U/gdext-477501f.git" fetch --no-tags --depth=1 https://github.com/godot-rust/gdext "$G:refs/heads/base"
+git init --bare "$U/godot4-prebuilt-3a0f8c3.git"
+git -C "$U/godot4-prebuilt-3a0f8c3.git" fetch --no-tags --depth=1 https://github.com/godot-rust/godot4-prebuilt "$A:refs/heads/base"
+"$P" -B re/tools/gdext_probe_build.py --sources-only --out "$D/pinned"
+"$P" -B re/tools/android_method_tables.py --sources "$D/pinned"
+"$P" -B re/tools/desktop_method_tables.py --sources "$D/pinned" --early
+```
+
+## 377. 用接口失败位置区分两份 API 包
+
+〔逐位，限字段〕用相同的 `477501f` 生成器分别运行两个隔离的 `cargo check --offline --release`。输入一份是 [0.5.0 源码包](https://static.crates.io/crates/gdextension-api/gdextension-api-0.5.0.crate)（`e5748cc`），另一份是 [0.5.1 候选](https://github.com/godot-rust/godot4-prebuilt/commit/3a0f8c3db2157974b18e14acb1d082ea4b6dcf5c)。两者 `4.6/extension_api.json` 的 SHA-256 相同，实际要取的 176 个接口同名同序。区别在单独的 `gdextension_interface.json`。后者声明 179 项，三项带 `since_api = "4.7"`，生成了 Rust 源码，编译目标为 4.6 时不发起请求。
+
+| 被排除的声明 | 0.5.0 相邻两项的失败行 | 0.5.1 相邻两项的失败行 | 0.5.1 被排除行 |
+| --- | --- | --- | --- |
+| `variant_get_type_by_name` | 1110 → 1116 | 1128 → 1141 | 1135 |
+| `classdb_construct_object3` | 1778 → 1784 | 1803 → 1816 | 1810 |
+| `classdb_register_extension_class6` | 1823 → 1829 | 1855 → 1868 | 1862 |
+
+〔逐位，限受测值〕[原版 ELF 对照](../tools/gdext_interface.py)在 Unicorn 执行 Linux `0x8d0950` 和 Android `0x7eb5e0`。成功时为每个请求返回不同的非空标记，检查 176 个输出槽和尾部哨兵。另一次传空回调，再对 176 项分别只让一项返回空，止于 panic 入口。两库各 177 处实传文件行列与重定位还原的全集相同。0.5.1 全部吻合，0.5.0 的列相同，行分别早 18、25、32、39 行，各占 45、109、7、16 项。空回调失败位置在 `862:49`，0.5.0 是 `844:49`。
+
+〔观测〕[桌面静态对照](../tools/desktop_interface.py)另查 Windows `0x12d7ee0`、macOS x64 `0x526440`、arm64 `0x46a650`。沿查找和空分支核对 176 个名字及 177 组消息、行列和重定位引用，均与 0.5.1 对应。各自拒绝调序、错间隔、错列和漏空回调四个反例。未在这三份映像上实测返回槽。
+
+〔推断〕在两种输入和当前生成方式中选 0.5.1。生成相同接口的其他提交、私有改动和正式发行锁文件仍未知。该对照没有改玩家依赖。
+
+〔观测〕[调用者勘误](../fixtures/v3_task_e_gdext.tsv)只影响 `0x8dc1c0` 的两项说明。Linux `0x8d3ce9` 调 `0x8d0950` 装载接口。`0x8d63f0` 经 `0x9bbc90` 到达，属于 `godot_ffi::toolbox::strip_module_paths`，七处直接调用 `RawVecInner::grow_amortized`。核对两处 `::` 分隔符、调用点和跨平台具名符号后，70 条全局分类均未改变。
+
+```bash
+# 另备源码包到 $U/gdextension-api-0.5.0.crate，脚本校验 Cargo 索引记载的 SHA-256。
+# 需要本地有 7d5eee14 的 Cargo.lock 及离线依赖，沿用 §376 的对象库。
+"$P" -B re/tools/gdext_interface.py --build "$D/ffi" --desktop
+"$P" -OB re/tools/gdext_interface.py --check "$D/ffi" --desktop
+"$P" -B re/tools/v3_task_e_gdext.py --check
+```
+
+## 378. 主线程启动时的随机状态
+
+〔观测〕在 `5b8d4e63` 的同一份玩家源码上只改变 gdext 版本和 `lazy-function-tables`，再对同一组依赖更换 Rust 工具链。每次运行 [P5](../tools/gdext_startup.py) 都重新建立客户端副本，用固定输入、种子和回放对照 Linux 2.0.60。表中数值是首个业务事件之前主线程 `RandomState` 的 `k0` 总增量，序号从零起。原版每轮均为 32。
+
+| 绑定 | 方法表 | rustc | 增量 | 其中表装载 | 其中 `StartupMessages` |
+| --- | --- | --- | ---: | ---: | ---: |
+| 0.5.5 | 预载 | 1.99.1 | 27 | 4 | 1 |
+| 0.5.5 | 延迟 | 1.99.1 | 33 | 10 | 1 |
+| 477501f | 预载 | 1.99.1 | 26 | 4 | 0 |
+| 477501f | 延迟 | 1.99.1 | 32 | 10 | 0 |
+| 477501f | 延迟 | 1.96.0，符号格式 v0 | 32 | 10 | 0 |
+
+- 〔观测〕原版 `0x8bbfc2`、`0x8bc07b` 和 `0x8d3d16` 占前 3 项。`0x8cc8e7 / 0x8cc943` 在序号 3、5、11、14、29 各开始一对。延迟表有五个相同的装载实现，重建库的合并符号只显示其中一个名字。每次可能实写两次 +1，也可能合并写一次 +2。两次同一序位的 +1 不能通过校验。
+- 〔观测〕预载改在 3、8、10、24 创建临时 `StringCache`。0.5.5 在最后多一次 `StartupMessages::default`，其 `once_emitted` 集合解释了这一个增量。两因素合计解释本次 32 与 27 的差。四个模式都逐位置核对调用点或符号及序位，保留链接器折叠的等价名称。
+- 〔观测〕此后各有 212 个业务事件，含 140 个非正则事件。193 个按标签、阶段和轮询标记逐项相同。业务相对序号 `[120,139)` 的 19 次重新订阅只保证多重集相同。其中一轮对照的两份 32 对 32 样本中，这 19 项各有 17 个位置不同。这里没有证明自然种子、桶序、所有线程或整局结果一致。
+
+[隔离构建](../tools/gdext_probe_build.py)从 Git 提交导出无 `re/` 源码。旧依赖组仅将七个 gdext 包及 API 包改为固定路径源，并将录制器两处 `is_godot_initialized()` 改用旧名 `is_initialized()`，两者均直接读 `BindingStorage::is_initialized()`。校验锁文件其余解析、rustc 直接输入、Cargo 的额外输入和生成文件内容。旧版 Linux 含 86 项项目输入、267 项固定绑定输入和 1038 项生成输入。Android 分别为 85、266、1038。后两类单独核对，不能算作复原源码文件。
+
+```bash
+# 沿用 §376。C 为已导入且自备资源的客户端目录，需有冻结回放、Frida 和本机 Godot。
+export CARGO_HOME="$PWD/.reference/cargo-home"
+B="$D/linux"
+"$P" -B re/tools/gdext_probe_build.py --revision 5b8d4e63 --out "$B"
+# TC96 指向已装 Rust 1.96.0 工具链。在子 shell 中指定 rustc 和 cargo。
+(
+  export PATH="$TC96/bin:$PATH" RUSTC="$TC96/bin/rustc" RUSTDOC="$TC96/bin/rustdoc"
+  export RUSTFLAGS="-C symbol-mangling-version=v0"
+  "$P" -B re/tools/gdext_probe_build.py --revision 5b8d4e63 --out "$D/linux96" --variant old-lazy
+)
+S=libgw2_rebuild.so
+variants=(--eager "$B/eager/$S" --lazy "$B/lazy/$S" --old-eager "$B/old-eager/$S"
+          --old-lazy "$B/old-lazy/$S" --old-lazy "$D/linux96/old-lazy/$S")
+"$P" -B re/tools/gdext_startup.py --client "$C" "${variants[@]}"
+```
+
+## 379. 方法表布局和引用对象的两次检查
+
+〔观测〕[Linux 与 Android](../tools/gdext_drop_checks.py)的原版外观建表在正常插入路径上各有五个静态解除引用位置。以下取第一处。指令内联或复制会改变静态位置数，不能以此推算动态调用次数。
+
+| 步骤 | Linux x64 | Android ARM64 |
+| --- | --- | --- |
+| `upcast_ref` 的类型检查 | `0x4f5d55 → 0x405d20` | `0x44e270 → 0x3835d8` |
+| 调 `RefCounted::unreference` | `0x4f5d5f → 0x88d750` | `0x44e278 → 0x7d3aa4` |
+| 方法键查询 | `0x88d7e4 → 0x8c68e0` | `0x7d3b28 → 0x7e29ec` |
+| 包装函数内 `validated_object` 检查 | `0x88d91c → 0x889180` | `0x7d3c38 → 0x7ae49c` |
+
+〔逐位，限方法键〕两边均用 `RefCounted`、`unreference` 和 `2240911060`。〔观测〕§378 四组合把原因分开。477501f 在调用前与包装函数内各做一次检查，0.5.5 的这两次检查都没有。方法查找则随延迟特性切换，预载直接读索引 223。检查次数与查表方式不能互相替代。§375 的模拟在包装函数入口接管，只比较了外层检查。
+
+〔观测〕[布局校验](../tools/gdext_layout.py)先核对玩家库导出、BINDING 符号大小和唯一 GOT 重定位，再在独立 Unicorn 内存里分别走未初始化和就绪两条分支，检查四张类表的实际写入。受测重建 ELF 的预载与延迟模式分别为下表所示。不要外推至其他文件或编译配置。
+
+| 模式 | BINDING 大小 | 就绪字节 | 类表步长 | Scene 起点 |
+| --- | ---: | ---: | ---: | ---: |
+| 预载 | `0x12f0` | `+0x12e8` | `0x18` | `+0x1298` |
+| 延迟 | `0x14f8` | `+0x14f0` | `0x80` | `+0x1368` |
+
+把预载的就绪位置写进延迟布局会覆盖 Servers 表头。以下检查还要求错误布局、错误防护分支和错误表位置等反例被拒绝。保留正常玩家依赖，避免旧探针误读内存。
+
+```bash
+# 沿用 §378，NDK 指向 Linux 主机上的 Android NDK r27c。A 为常规 Android 玩家库。
+"$P" -B re/tools/gdext_probe_build.py --revision 7d5eee14 --out "$D/android" \
+  --android-ndk "$NDK" --variant old-lazy
+AL="$D/android/old-lazy/$S"
+gen=()
+for f in "$B"/{old-target,current-target}/release/build/godot-core-*/out/classes/ref_counted.rs
+do gen+=(--generated "$f"); done
+"$P" -B re/tools/gdext_drop_checks.py "${variants[@]}" --old-lazy "$AL" "${gen[@]}"
+"$P" -B re/tools/gdext_layout_controls.py --eager "$B/eager/$S" --lazy "$B/lazy/$S" --android "$A"
+PYTHONPATH=re/tools "$P" -B -m unittest test_gdext_probe
+```
