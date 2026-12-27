@@ -28,7 +28,7 @@ jobs:
   native:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.target == 'aarch64-apple-darwin' && 60 || 40 }}
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos-') && 60 || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +56,13 @@ jobs:
         run: rustup toolchain install stable --profile minimal --no-self-update
       - name: Check test accounting and binary validation
         run: python re/tools/test_native_ci.py
+      - name: Check synthetic Android package and library inputs
+        if: runner.os == 'Linux'
+        run: |
+          python re/tools/test_android_player.py
+          python re/tools/test_android_resources.py
+          python re/tools/test_check_android_apk.py
+          python re/tools/test_android_smoke.py
       - name: Measure the system math calls used by the two Mac libraries
         if: runner.os == 'macOS'
         run: python re/tools/macos_token_dispatch.py --host-libm
@@ -76,7 +83,7 @@ jobs:
         run: python re/tools/native_ci.py smoke ${{ matrix.target }}
 
       - name: Cross-compile the library for iPhoneOS without re/
-        if: ${{ !cancelled() && matrix.target == 'aarch64-apple-darwin' && steps.rust.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.target == 'x86_64-apple-darwin' && steps.rust.outcome == 'success' }}
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version

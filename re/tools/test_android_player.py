@@ -1,0 +1,306 @@
+"""Synthetic controls only. No host SDK, device, Cargo, or private references."""
+
+from pathlib import Path
+from struct import pack_into
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_player as m
+from clean_player import INPUTS, REPO_ROOT
+
+# A small NDK-style image with a non-page-aligned executable segment.
+# Its virtual and file addresses nevertheless differ by one 16 KiB page.
+PH = 64
+TEXT = PH + 56
+NOTE = 0x180
+SYM = 0x220
+STR = 0x280
+DYN = 0x300
+CODE = 0x580
+SH = 0x600
+
+
+def ndk():
+    image = bytearray(SH + 6 * 64)
+    pack_into(
+        "<16sHHIQQQI6H",
+        image,
+        0,
+        b"\x7fELF\2\1\1",
+        3,
+        183,
+        1,
+        0,
+        PH,
+        SH,
+        0,
+        64,
+        56,
+        4,
+        64,
+        6,
+        5,
+    )
+    names = b"\0.note.android.ident\0.dynsym\0.dynstr\0.text\0.shstrtab\0"
+    strings = b"\0libc.so\0gdext_rust_init\0gw2_parse_len\0"
+    for i, (kind, flags, off, addr, size, align) in enumerate(
+        [
+            (1, 4, 0, 0, 0x500, 0x4000),
+            (1, 5, CODE, 0x4000 + CODE, 32, 0x4000),
+            (4, 4, NOTE, NOTE, 152, 4),
+            (2, 4, DYN, DYN, 112, 8),
+        ]
+    ):
+        pack_into(
+            "<II6Q", image, PH + i * 56, kind, flags, off, addr, addr, size, size, align
+        )
+    for i, (name, kind, flags, addr, off, size, link, stride) in enumerate(
+        [
+            (b".note.android.ident", 7, 2, NOTE, NOTE, 152, 0, 0),
+            (b".dynsym", 11, 2, SYM, SYM, 72, 3, 24),
+            (b".dynstr", 3, 2, STR, STR, len(strings), 0, 0),
+            (b".text", 1, 6, 0x4000 + CODE, CODE, 32, 0, 0),
+            (b".shstrtab", 3, 0, 0, 0x500, len(names), 0, 0),
+        ],
+        1,
+    ):
+        pack_into(
+            "<II4QII2Q",
+            image,
+            SH + i * 64,
+            names.index(name),
+            kind,
+            flags,
+            addr,
+            off,
+            size,
+            link,
+            0,
+            1,
+            stride,
+        )
+    pack_into(
+        "<III8sI64s64s", image, NOTE, 8, 132, 1, b"Android", 29, b"r27c", b"12479018"
+    )
+    for i, (tag, value) in enumerate(
+        [
+            (1, 1),
+            (5, STR),
+            (6, SYM),
+            (10, len(strings)),
+            (11, 24),
+            (0x6FFFFFFB, 1),
+            (0, 0),
+        ]
+    ):
+        pack_into("<QQ", image, DYN + i * 16, tag, value)
+    pack_into("<IBBHQQ", image, SYM + 24, 9, 0x12, 0, 4, CODE + 0x4000, 24)
+    pack_into("<IBBHQQ", image, SYM + 48, 1, 0x12, 0, 0, 0, 0)
+    image[STR : STR + len(strings)] = strings
+    image[0x500 : 0x500 + len(names)] = names
+    return bytes(image)
+
+
+class AndroidLibrary(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="clean source ")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name).resolve()
+        self.lib = self.tmp / "library"
+
+    def test_ndk_shared_object(self):
+        image = ndk()
+        self.lib.write_bytes(image)
+        self.assertEqual(
+            m.android(self.lib), (29, "r27c", (0x4000, 0x4000), CODE + 0x4000)
+        )
+        self.assertEqual(m.android_alignments(image), (0x4000, 0x4000))
+        # Larger powers of two work if congruence is preserved.
+        self.assertEqual(
+            m.android_alignments(self.changed(PH + 48, "Q", 0x10000)), (0x10000, 0x4000)
+        )
+        for size in (0, 63, 64, SH - 1, len(image) - 1):
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                m.android_image(image[:size])
+
+    @staticmethod
+    def changed(offset, fmt, value):
+        data = bytearray(ndk())
+        pack_into("<" + fmt, data, offset, value)
+        return bytes(data)
+
+    def test_all_loads_and_table_bounds(self):
+        for off, fmt, value in [
+            (5, "B", 2),
+            (16, "H", 2),
+            (18, "H", 62),
+            (20, "I", 0),
+            (24, "Q", CODE),
+            (32, "Q", 0),
+            (40, "Q", 1 << 63),
+            (52, "H", 0),
+            (54, "H", 48),
+            (56, "H", 0),
+            (58, "H", 0),
+            (60, "H", 0xFFFF),
+            (62, "H", 6),
+            (PH, "I", 3),
+            (PH + 48, "Q", 4096),
+            (PH + 48, "Q", 0x6000),
+            (TEXT, "I", 0),
+            (TEXT + 48, "Q", 0),
+            (TEXT + 48, "Q", 8192),
+            (TEXT + 48, "Q", 0x8000),
+            (TEXT + 8, "Q", CODE + 1),
+            (TEXT + 16, "Q", CODE + 0x5000),
+            (TEXT + 16, "Q", CODE),
+            (TEXT + 8, "Q", 1 << 63),
+            (TEXT + 40, "Q", 8),
+            (TEXT + 40, "Q", (1 << 64) - 1),
+            (TEXT + 32, "Q", SH),
+        ]:
+            with self.subTest(offset=off, value=value), self.assertRaises(ValueError):
+                m.android_alignments(self.changed(off, fmt, value))
+
+    def test_note_boundaries(self):
+        data = bytearray(ndk())
+        first = NOTE - 80
+        pack_into("<III4s64s", data, first, 4, 64, 3, b"GNU", b"example")
+        pack_into("<II6Q", data, PH + 2 * 56, 4, 4, first, first, first, 232, 232, 4)
+        self.assertEqual(m.android_image(bytes(data)).api, 29)
+        # A copy of the Android bytes inside another record's body is not a note.
+        pack_into("<I", data, first + 4, 216)
+        with self.assertRaisesRegex(ValueError, "Android note"):
+            m.android_image(bytes(data))
+        # Reject competing Android identities, even if one is genuine.
+        data = bytearray(ndk())
+        pack_into("<H", data, 56, 5)
+        pack_into("<II6Q", data, PH + 4 * 56, 4, 4, 0x380, 0x380, 0x380, 152, 152, 4)
+        data[0x380 : 0x380 + 152] = data[NOTE : NOTE + 152]
+        with self.assertRaises(ValueError):
+            m.android_image(bytes(data))
+
+    def test_ndk_identity_and_entry_are_structural(self):
+        for off, fmt, value in [
+            (NOTE, "I", 7),
+            (NOTE + 4, "I", 4),
+            (NOTE + 8, "I", 2),
+            (NOTE + 12, "8s", b"Linux"),
+            (NOTE + 20, "I", 24),
+            (NOTE + 20, "I", 30),
+            (NOTE + 24, "64s", b""),
+            (PH + 2 * 56, "I", 0),
+            (PH + 2 * 56 + 32, "Q", 151),
+            (PH + 2 * 56 + 40, "Q", 0),
+            (PH + 2 * 56 + 32, "Q", 156),
+            (PH + 3 * 56 + 40, "Q", 0),
+            (SH + 64 + 4, "I", 1),
+            (SH + 64 + 24, "Q", 0x500),
+            (SH + 64 + 32, "Q", 144),
+            (SH + 64, "I", 0xFFFE),
+            (DYN, "Q", 0),
+            (DYN + 8, "Q", 9),
+            (DYN + 24, "Q", STR + 1),
+            (DYN + 88, "Q", 0x08000000),
+            (DYN + 96, "Q", 2),
+            (STR + 1, "8s", b"not-lib"),
+            (STR, "B", 1),
+            (SYM, "I", 1),
+            (SYM + 24, "I", 1),
+            (SYM + 28, "B", 0x11),
+            (SYM + 29, "B", 2),
+            (SYM + 30, "H", 0),
+            (SYM + 30, "H", 6),
+            (SYM + 32, "Q", 0),
+            (SYM + 32, "Q", 0x4000 + CODE + 16),
+            (SYM + 40, "Q", 0),
+            (TEXT + 4, "I", 4),
+            (SH + 4 * 64 + 8, "Q", 2),
+            (SH + 2 * 64 + 40, "I", 5),
+            (SH + 2 * 64 + 56, "Q", 16),
+        ]:
+            with self.subTest(offset=off, value=value), self.assertRaises(ValueError):
+                m.android_image(
+                    self.changed(off, fmt, value)
+                    + ndk()[NOTE : NOTE + 152]
+                    + b"gdext_rust_init"
+                )
+        leak = bytearray(ndk())
+        pack_into("<IBBHQQ", leak, SYM + 48, 25, 0x12, 0, 4, 0x4000 + CODE, 24)
+        with self.assertRaisesRegex(ValueError, "research export"):
+            m.android_image(bytes(leak))
+
+    def test_same_release_and_clean_inputs(self):
+        root = self.tmp / "source"
+        target = self.tmp / "out"
+        release = target / m.ANDROID / "release"
+        release.mkdir(parents=True)
+        for name in INPUTS:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if name in {"src", "compat", "build_support", "client"}:
+                path.mkdir()
+            else:
+                path.touch()
+        lib = release / "libgw2_rebuild.so"
+        lib.write_bytes(ndk())
+        paths = [
+            root / "src" / x.name
+            for x in (REPO_ROOT / "src").glob("*.rs")
+            if x.name != "graphwar_video_writer.rs"
+        ]
+        paths += [
+            root / "compat" / x
+            for x in ("math/mod.rs", "math/elf_math.rs", "runtime/bot_workers.rs")
+        ]
+        for path in paths:
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.touch()
+        dep = lib.with_suffix(".d")
+
+        def verify():
+            return m.verify(root, target)
+
+        with self.assertRaises(ValueError):
+            verify()
+        for artifact in (lib, lib.with_suffix(".rlib")):
+            artifact.touch()
+            text = (
+                str(artifact).replace(" ", r"\ ")
+                + ": "
+                + " ".join(str(p).replace(" ", r"\ ") for p in paths)
+            )
+            dep.write_text(text, encoding="utf-8")
+            self.assertEqual(verify(), 85)
+        text = dep.read_text()
+        first = str(paths[0]).replace(" ", r"\ ")
+        for bad in [
+            text.replace(first, str(paths[0].relative_to(root))),
+            text.replace(first, first + "\nother.rlib:"),
+            text + " " + first,
+            text + " re/scaffold/mod.rs",
+            text + " compat/runtime/linux_signals.rs",
+            text.replace("release", "debug"),
+            text.replace("source", "different_source"),
+            text.replace("mod.rs", "windows_math.rs"),
+            text.replace("lib.rs", "other.rs"),
+        ]:
+            dep.write_text(bad, encoding="utf-8")
+            with self.assertRaises(ValueError):
+                verify()
+        dep.write_text(text, encoding="utf-8")
+        paths[0].unlink()
+        paths[0].symlink_to(paths[1])
+        with self.assertRaisesRegex(ValueError, "aliased input"):
+            verify()
+        paths[0].unlink()
+        paths[0].touch()
+        (root / "re").mkdir()
+        with self.assertRaises(ValueError):
+            verify()
+
+
+if __name__ == "__main__":
+    unittest.main()

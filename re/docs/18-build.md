@@ -305,7 +305,37 @@ if ($LASTEXITCODE) { throw "Player layout tests failed" }
 
 〔观测〕研究工具的 `re/scaffold/rng.rs` 用 `rand` 的线程随机源或固定种子驱动离线测试，`seed_from_os` 用 `OsRng` 取种子。`re/scaffold/replaydiff.rs` 在 Windows 下默认从 `%APPDATA%\Godot\app_userdata\Graphwar\replays` 读取玩家回放。同进程对照则使用仓库中的冻结样本。
 
-〔未知〕Windows 物理机上的全场交互、Android APK 真机运行和 macOS 实体显示仍需另验。Android 已有 JDK 和 NDK，APK 导出还需核对 SDK、模板和导出预设。四个桌面目标的编译、加载和主场景启动分开记录。
+〔未知〕Windows 物理机上的全场交互、Android 手机真机运行和 macOS 实体显示仍需另验。四个桌面目标的编译、加载和主场景启动分开记录。
+
+### 4.1 Android ARM64 纯玩家库与本地调试包
+
+这一项使用 `player-build`，从当前提交的独立源码归档开始。先在 Linux x86-64 上准备 Rust 的 `aarch64-linux-android` 目标、NDK r27c、已缓存的 Cargo 依赖与宿主 C/C++ 工具。若需要 APK，再准备带 fontTools 的 Python 3.11+、Godot 4.7.2 官方 Linux 编辑器和同版完整导出模板、JDK 21 与 Android SDK Build Tools 36.1.0。示例中 `P` 是含 Unicorn 的研究环境 Python，`python3` 是含 fontTools 的宿主 Python。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home"
+P="$PWD/.reference/venv/bin/python"
+T="$PWD/.reference/toolkits"
+G="$PWD/.reference/godot"
+D=$(mktemp -d)
+python3 -B re/tools/android_player.py --build "$D/build" --ndk "$T/android-ndk-r27c"
+A="$D/build/target/aarch64-linux-android/release/libgw2_rebuild.so"
+"$P" -B re/tools/android_profile_pair.py --check --player "$A"
+"$P" -B re/tools/android_logger_init.py --check
+```
+
+[库检查](../tools/android_player.py)在新目录分别构建 Android 扩展和编辑器所用的 Linux 宿主库。以 `--source "$D/build/src" --target-dir "$D/build/target"` 可重查 Android ELF 与依赖清单。重查不能单独证明事后放入的文件来自同一次编译。保留第一次导出的提交号与产物摘要。
+
+[合成素材检查](../tools/android_smoke.py)只接受仅有回环接口的环境。以下示例需要用户命名空间。SDK 与模板来自本机，导出不访问设备。`--with-control` 同时生成无网络权限的失败对照，两个 APK 和新生成的调试密钥仅用于本地验证。目录中有临时私钥，不要发布或整目录上传。默认房间发现和崩溃上报已关闭，日志监听仍会启动。使用隔离的测试环境，不要导入真实账号或个人存档。
+
+```bash
+unshare --user --map-root-user --net bash -ec 'ip link set lo up; exec "$@"' -- \
+  python3 -B re/tools/android_smoke.py --build-dir "$D/build" --out "$D/apk" \
+  --templates "$G/4.7.2.stable-templates/Godot_v4.7.2-stable_export_templates.tpz" \
+  --godot "$G/Godot_v4.7.2-stable_linux.x86_64" --sdk "$T/android-sdk-validation" \
+  --java-home /usr/lib/jvm/java-21-openjdk --with-control
+```
+
+查看 `$D/apk/report.json`。两个包都检查清单、签名、资源、ARM64 库身份和对齐。`host` 是 Linux 宿主上的主场景，`launch` 和 `original_comparison` 保留未执行。Android 的启动与原版逻辑另验，见[验证记录](06-verification.md#371-android-纯玩家构建和启动)。导出模板的最低 SDK 为 24，扩展以 API 29 链接，本轮只在 API 33 的 Waydroid 验证，不能据清单承诺 API 24 至 28 可用。
 
 ## 5. 公开构建与本地物证
 
@@ -338,7 +368,9 @@ python3 re/tools/native_ci.py smoke x86_64-unknown-linux-gnu
 - `smoke` 重新导出另一份干净源码，用公开的 `build.cmd` 或 `build.sh` 离线构建，资源全部生成，字体只画方框。检查占位来源、Godot 导入、主场景、装入的库与本次构建输出、同目标 `.d` 依赖。先前的 `player` 步骤提供 Cargo 下载缓存，两个构建目录互不共用。CI 下载的 [fontTools](https://pypi.org/project/fonttools/4.69.1/) 纯 Python wheel 固定 SHA-256。已备齐依赖时也可运行 `python3 re/tools/clean_player.py --check-placeholder --godot "$GODOT"`。
 - 公开任务不接收原版包、私有回放或玩家目录，不发布构建产物。仓库内有真值的部分可检验所选字段。合成用例仅用于回归。没有运行的项目不计作通过或原版复原证据。
 
-在同一台 Apple Silicon 运行器上另行交叉编译 iPhoneOS 库。重跑时用装有 Xcode 和 iPhoneOS SDK 的 arm64 Mac，在仓库根执行以下命令。
+〔观测〕[`387630b3`](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52032333539) 和 [`d45789c7`](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52036255939) 两次均未分配到 Apple Silicon 运行器，iOS 步骤也未执行。现在将 iPhoneOS 交叉编译放在 Intel Mac 上，Apple Silicon 的桌面任务仍需独立通过。Linux 同时跑四个 Android 校验器的合成测试，不安装 SDK 或导出 APK。
+
+按 [Rust iOS 目标文档](https://doc.rust-lang.org/rustc/platform-support/apple-ios.html)准备 Xcode 和 iPhoneOS SDK。在安装原生 Rust 的 Intel 或 Apple Silicon Mac 上，从仓库根执行以下命令。
 
 ```bash
 export RUSTUP_TOOLCHAIN=stable

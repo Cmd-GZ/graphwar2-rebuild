@@ -24,7 +24,7 @@ from clean_player import check_player, check_tree, export_player
 
 ROOT = Path(__file__).resolve().parents[2]
 IOS = "aarch64-apple-ios"
-IOS_HOST = "aarch64-apple-darwin"
+IOS_HOST = "x86_64-apple-darwin"
 IOS_MINIMUM = "15.0"
 SUITES = (
     "enum_codec_truth",
@@ -129,8 +129,12 @@ def smoke(target):
 
 
 def native_host(target):
-    system, arch, _ = TARGETS[target]
     machine = platform.machine().lower().replace("amd64", "x86_64")
+    if target == IOS:
+        # Both Mac architectures can build for iPhoneOS. Check the host rustc
+        # against the machine running Cargo, not the architecture of the dylib.
+        target = "aarch64-apple-darwin" if machine == "arm64" else IOS_HOST
+    system, arch, _ = TARGETS[target]
     require((platform.system(), machine) == (system, arch), f"wrong host for {target}")
     version = subprocess.check_output(["rustc", "-vV"], text=True)
     print(version, flush=True)
@@ -357,7 +361,7 @@ def main():
     if args.target == IOS and args.stage != "player":
         cli.error("iPhoneOS is a compile-only target")
     try:
-        native_host(IOS_HOST if args.target == IOS else args.target)
+        native_host(args.target)
         if args.stage == "player":
             build_player(args.target)
         elif args.stage == "smoke":

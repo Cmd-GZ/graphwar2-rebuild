@@ -55,7 +55,9 @@ class NativeCI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work, "libgw2_rebuild.dylib")
 
-            def check(head=header, commands=ios, nm=symbol, trie=export, fallback=False):
+            def check(
+                head=header, commands=ios, nm=symbol, trie=export, fallback=False
+            ):
                 path.write_bytes(head)
                 results = [commands, nm]
                 if fallback:
@@ -66,7 +68,15 @@ class NativeCI(unittest.TestCase):
                     ci.check_ios_library(path)
                     tool = "llvm-objdump" if fallback else "objdump"
                     run.assert_called_with(
-                        ["xcrun", "--sdk", "iphoneos", tool, "--macho", "--exports-trie", str(path)],
+                        [
+                            "xcrun",
+                            "--sdk",
+                            "iphoneos",
+                            tool,
+                            "--macho",
+                            "--exports-trie",
+                            str(path),
+                        ],
                         text=True,
                     )
 
@@ -96,6 +106,28 @@ class NativeCI(unittest.TestCase):
                 with self.subTest(case=case), self.assertRaises(ValueError):
                     check(**case)
 
+    def test_iphoneos_build_still_checks_the_native_mac_compiler(self):
+        for arch, host in (
+            ("x86_64", "x86_64-apple-darwin"),
+            ("arm64", "aarch64-apple-darwin"),
+        ):
+            with (
+                self.subTest(arch=arch),
+                patch.object(ci.platform, "system", return_value="Darwin") as system,
+                patch.object(ci.platform, "machine", return_value=arch),
+                patch.object(
+                    ci.subprocess, "check_output", return_value=f"host: {host}\n"
+                ) as rustc,
+            ):
+                ci.native_host(ci.IOS)
+                rustc.return_value = "host: aarch64-apple-ios\n"
+                with self.assertRaisesRegex(ValueError, "Rust host"):
+                    ci.native_host(ci.IOS)
+                rustc.return_value = f"host: {host}\n"
+                system.return_value = "Linux"
+                with self.assertRaisesRegex(ValueError, "wrong host"):
+                    ci.native_host(ci.IOS)
+
     def test_iphoneos_is_compile_only(self):
         with (
             patch.object(ci, "native_host") as host,
@@ -103,7 +135,7 @@ class NativeCI(unittest.TestCase):
             patch.object(sys, "argv", ["native_ci.py", "player", ci.IOS]),
         ):
             ci.main()
-            host.assert_called_once_with("aarch64-apple-darwin")
+            host.assert_called_once_with(ci.IOS)
             build.assert_called_once_with("aarch64-apple-ios")
         for stage in ("tests", "smoke"):
             with (

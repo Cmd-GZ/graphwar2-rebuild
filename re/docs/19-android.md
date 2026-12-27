@@ -92,6 +92,8 @@
 
 ## 4. 跨架构逐位验证（Linux x86-64 vs Android arm64）
 
+Android 纯玩家库、占位 APK 的[构建方式](18-build.md#41-android-arm64-纯玩家库与本地调试包)、[Waydroid 启动](06-verification.md#371-android-纯玩家构建和启动)与[日志和配置的原库对照](06-verification.md#372-android-日志启动与玩家配置)分开记录。以下同输入的数值实验独立于容器结果。
+
 通过 `re/tools/crossarch_tables.py` 与 `re/tools/crossarch_funcs.py`（Unicorn 双架构执行真实机器码，控制组共用宿主 glibc 的一元函数，`pow` 共用 gwemu 的幂运算约定）对预注册清单（`fixtures/crossarch_plan.txt`）完成对拍〔逐位〕：
 
 ### 4.1 数据表对比（`fixtures/crossarch_tables.tsv`）

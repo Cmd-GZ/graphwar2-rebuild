@@ -10376,3 +10376,21 @@ done
 "$P" -B re/tools/audio_frame_scene.py --check --client "$DEBUG_CLIENT"
 "$P" -B re/tools/audio_frame_scene.py --check --player --client "$PLAYER_DEBUG_CLIENT"
 ```
+
+## 371. Android 纯玩家构建和启动
+
+〔观测〕[复算步骤](18-build.md#41-android-arm64-纯玩家库与本地调试包)。从 `d45789c7` 新导出无 `re/` 的源码及独立构建目录。NDK r27c、扩展 API 29、无视频编解码，ARM64 `.d` 仅含 82 个 `src/` 输入（含 `lib.rs`）和 3 个 `compat/` 输入，导入用的 Linux x86-64 宿主库多一个信号适配。扩展 SHA-256 为 `7e14179952811c240a50d29bf247b61d4715e3dd3c5fcda22e973634452d7c5e`。这是单次构建标识，不作不同路径构建的固定摘要。
+
+〔逐位〕两份本地调试包内的扩展均与导出前逐字节相同。[资源检查](../tools/android_resources.py)与生成目录逐条比对 144 个贴图和字体入口及目标、五个 MP3 导入缓存和一份原始 WAV。MP3 的五份映射按导出格式比较，移除 `[deps]` 及其后内容，末尾为换行与 NUL。全部是合成素材。两包条目名相同，只有清单和三份签名文件内容有别。[二进制清单与 aapt2](../tools/check_android_apk.py) 的节点、属性和引用 ID 均经核对，两份清单解析后只差 `INTERNET` 请求。
+
+〔观测〕标准 Android 调试模板的最低与目标 SDK 是 24 和 36。两个包均通过 `apksigner verify` 和 `zipalign -c -P 16 4`。扩展、引擎和 C++ 运行库的 ELF 加载段满足 16 KiB 对齐。`aapt2` 仍警告资源表列出的 `themed_icon.xml` 不存在。清单的图标引用为 `0x7f0a0000`，对应导出的 `icon.xml`，其内容与模板的 `themed_icon.xml` 相同。
+
+〔观测〕将 `org.gw2rebuild.smoke` 装入本机 Waydroid，API 33、4 KiB 页、x86-64 宿主与 `libndk_translation.so`，每次安装后核对 APK 摘要。按有权限、无权限、有权限顺序，三次均为冷启动，均在进场景前关闭目录发现和崩溃上报。两次有权限均在第 4 帧输出 `GW2_SMOKE_READY Android arm64`。[临时检查](../tools/android_smoke.gd)复用[主场景断言](../../build_support/client_smoke.gd)，检查实际的根类、菜单、绘制器、字体、贴图、五种已缓存音效及可读的 WAV。无权限时在 `graphwar_logger.rs:65` 观察到 `PermissionDenied` 和占位节点，未达到就绪条件。每次均卸载临时包。〔未知〕未覆盖 ARM 手机、16 KiB 设备、完整对局、合成素材之外的视觉保真或原版 APK 启动。容器的 GLES3 后端仍提示不支持 2D MSAA。
+
+## 372. Android 日志启动与玩家配置
+
+〔观测〕[日志探针](../tools/android_logger_init.py)从 2.0.60 ARM64 原库 `INode::init` 的 `0x399dd0` 执行到日志器 `0x45bce0`。保留实际参数解析、地址转换、`tiny_http` 和 `TcpListener` 的进入顺序，替代系统调用与线程创建。默认、显式端口 0、54321 和非法字符串各测六条路径。默认及解析失败首选 46868，首次监听失败后改用 0。首选为 0 时若失败仍会重试一次。成功可见线程本地槽写入并到达后端构造 `0x407d08`。两次均失败时先到 `0x836d90` 的 `unwrap_failed`，定位为 `graphwar_logger.rs:44:64`。这 24 条轨迹均未打开真实监听。§371 的容器异常仅见于复原包，原发行包权限和 Android 系统调用失败点不能由此反推。
+
+〔逐位〕[配置探针](../tools/android_profile_pair.py)执行 Android 原库 `GraphwarPlayerConfig::new`（`0x3914f4`）、`load`（`0x3917d4`）和 `save`（`0x392388`）等入口和 §371 的玩家库。28 项构造、10 项保存、49 步变更、9 步连续操作的字段、保存入口状态、调用顺序和提交的 UTF-8 字节相同。每侧进入保存 33 次，写打开失败 12 次，提交 21 次共 2,091 字节。42 次关闭并减引用，其中 41 次在两者之间释放非空文本。Android 构造中有 10 项保存外观与 Linux 用例的预期不同，按 Android 原库单独比对。
+
+〔观测〕此处模拟 Godot 文件、环境、字符串转换和引用计数接口。没有实际写入设备存档，未测全部后继操作。可另传 `--previous` 指向指定的旧版库作为反例，41 条轨迹在文本释放等观测上有差异，状态与文件调用仍匹配。
