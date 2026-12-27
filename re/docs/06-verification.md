@@ -13025,6 +13025,8 @@ done
 | 保留适配的两个玩家库 | 2.2.5 | 2.29 |
 | §518 的宿主默认、2.29、2.31 | 2.29 | 2.29 |
 
+〔观测〕Capstone 5.0.7 将部分 RIP 相对寻址的四字节位移报成两字节。上述 12 份 ELF 中，71 个参与指纹比较的函数共有 2,739 处 RIP 引用，误报 72 处（47 条 andpd、24 条 xorpd、1 条 movd）。原库占 5 处。现在按 ModR/M 与指令字节核实有符号 disp32，只清这四个字节，保留尾部立即数与非 RIP 偏移。48 个内部指纹改变，重算的符号、调用点及归属输出与修改前逐字节相同。
+
 复算时 `P99` 和 `P96` 为上述保留适配的两份普通玩家库。首份原库由脚本加载。替换符号提供者、重定位、槽覆盖、寄存器调用、表和预期版本组合的六个反例均被拒绝。
 
 ```bash
@@ -13133,4 +13135,105 @@ libs=(--player "$P99" --player "$V99" --player "$P96" --player "$Z96")
 "$P" -B re/tools/randomizer_rng.py --check --negative --player "$P99" --player "$V99" --player "$Z96"
 "$P" -B re/tools/function_mutation.py --check --library "$DEBUG_SO"
 "$P" -B re/tools/function_creation.py --check --history
+```
+
+## 525. Windows 发行库的编译器与代码分组
+
+〔观测〕[静态复核](../tools/windows_codegen.py)先检查两个私有 DLL 的 SHA-256。2.0.60 的 `.rdata` 中有 333 处 Rust 库路径，分别来自 core、std、alloc、std_detect 的 108、131、93、1 处，均含 `ac68faa20c58cbccd01ee7208bf3b6e93a7d7f96`。首处 RVA `0x14c88fc`。本机 Rust 1.96.0 发行清单对应 `ac68faa20`。另有 28 处生成文件路径含 `target/x86_64-pc-windows-gnu/release/build/`，其中 godot-ffi 24 处、godot-core 4 处。PE 链接器版本字段为 2.41。
+
+〔观测〕按 COFF 的 `.text` 节定义及辅助记录的尺寸划分相邻输入。开头两块有 CRT 入口，随后 16 块在 `[0x1390,0x1e314a)` 内，下一块仅 5 个分配相关入口。含 `graphwarrust` 的 1,760 条函数符号记录全在中间这 16 块内，包括泛型实例，未去重。每块均有一组互异的 `.llvm.` 数字后缀。`evaluate_token / evaluate_recursive / simplify_recursive / mutate_fine_tune` 分别在 `0x2cab0 / 0x2cbd0 / 0x2ce80 / 0x2fba0`，同属 `[0x24d50,0x49223)`。首项是局部符号，其余三项为外部符号。
+
+〔观测〕旧对照 `early2026` 的 249 处库路径含另一提交 `129f3b9964af4d4a709d1383930ade12dfe7c081`。同口径的 16 块中仅 15 块有上述后缀，1,932 条项目相关记录中，四个入口都是外部符号。该样本名沿用归档名，不据此推断构建日期。
+
+〔推断〕2.0.60 适合用 16 个编译单元与本地 ThinLTO 做对照。节分块、后缀及数学库中的同形片段仍不足以唯一确定 Cargo 配置、MinGW 发行包或链接命令。
+
+```bash
+"$P" -B re/tools/windows_codegen.py --check --rust-manifest "$R96/lib/rustlib/multirust-channel-manifest.toml"
+```
+
+## 526. 单词元调用在编译的哪一步消失
+
+〔观测〕在 `f71874f8` 的独立玩家源码副本中，对 Windows GNU x64 使用 rustc 1.96.0、LLVM-MinGW 20240917 UCRT、release、默认双产物、无录像。同一棵树只替换数学包装。普通调用依次用 f64 的 `sin/cos/tan/log10/ln/exp/powf`，每个包装保留 `#[inline]`。双导入用 `raw-dylib` 从 MSVCRT 直接调用 `tan/log10`，另外五项仍用原适配实现。
+
+| 16 个编译单元 | 递归处拒绝内联的成本 / 阈值 | 化简处的拒绝记录 | 递归、一元、二元实调 |
+| --- | --- | --- | --- |
+| 保留适配 | 790 / 325 | 775 / 325、780 / 45 | 5、3、4 |
+| 双导入 | 700 / 325 | 685 / 325、690 / 45 | 5、3、4 |
+| 双导入且其余五项禁止内联 | 390 / 325 | 375 / 325、380 / 45 | 5、3、4 |
+| 普通调用 | 首轮后该调用消失 | 195 / 45 | 0、0、4 |
+
+〔观测〕在这四份玩家库中，未优化 LLVM 位码的递归函数有 1 处调用，化简有 2 处。普通调用的首轮 `InlinerPass` 后仅剩二元化简的 1 处，递归和化简各新增一处 `llvm.sin.f64` 与 `llvm.cos.f64`。195 / 45 对应留下的调用。成本是 LLVM 估计值。〔逐位〕保留适配与普通调用两份诊断产物各自仅屏蔽 PE 时间戳四字节，即与各自未开启诊断的 DLL 全部字节相同。
+
+〔观测〕在普通调用版分别指定 `-Ccodegen-units=1`、`-Clto=off` 时，实调保持 0、0、4，独立算子却仍读六个实参。默认构建与显式 `-Ccodegen-units=16` 均缩为词元与两个操作数。仅加 `--emit=mir` 时本机也变成单个编译单元，不能将该产物用作默认配置。`--full-fold-only` 专门验收保留六参但仅二元折叠调用的反例，关闭 LTO 后按符号、异常表和单条 ret 识别两种向量释放入口，执行库内原指令。上述两份均被 `--player` 拒绝。
+
+可在每个隔离副本上执行以下命令。普通调用和保留适配在此配置下的两个符号名相同。将 `DLL` 指向本次输出，从 `deps` 中仅取本次项目的 16 份 `*.no-opt.bc`，用 `llvm-dis` 核对。IR 记录中另有跨单元导入的副本，勿将其重复计数。
+
+```bash
+set -o pipefail
+build=(cargo rustc --locked --offline --release --lib --target x86_64-pc-windows-gnu --no-default-features --features player-build)
+"${build[@]}"
+names=$(nm --defined-only "$DLL" | awk '$3 ~ /math_function12MathFunction18(evaluate|simplify)_recursive17h/ {print $3}' | paste -sd,)
+"${build[@]}" -- -Csave-temps=yes -Cllvm-args=-pass-remarks=inline -Cllvm-args=-pass-remarks-missed=inline \
+  -Cllvm-args=-print-before=inline -Cllvm-args=-print-after=inline -Cllvm-args=-filter-print-funcs="$names" 2> inline.log
+```
+
+从研究仓库根目录对各次单独留存的产物复核，三个参数按上表及两个反例选择。
+
+```bash
+"$P" -B re/tools/token_dispatch.py --check --full "$ADAPTED" --player "$PLAIN" \
+  --full-fold-only "$ONE_CGU" --full-fold-only "$NO_LTO"
+```
+
+## 527. Windows 数学提供者与同机结果
+
+〔逐位〕每份玩家 DLL 用 [windows_player_math.py](../tools/windows_player_math.py) 先核对寄存器、栈和游标，再在同一进程执行 2.0.60 与候选的七个算子。每格给出 x87 控制字 `0x027f / 0x037f` 下与同机原件不同的条数，每档 30,106 条。Windows 11 客体版本 10.0.26300.0，msvcrt.dll 7.0.26100.10248，ucrtbase.dll 10.0.26100.10248。Wine 独立执行同一对文件。表中 1.99.1 用 `61cbb1f7` 一批，1.96.0 用 `f71874f8`，均为 Linux 交叉构建的无录像玩家库。
+
+| Windows GNU x64 构建 | Windows 11 | Wine |
+| --- | --- | --- |
+| 两版本各自保留适配 | 0 / 0 | 0 / 0 |
+| 两版本各自普通调用，LLVM-MinGW UCRT | 7,633 / 5,243 | 7,550 / 5,156 |
+| 两版本各自普通调用，rust-lld 与便携 MinGW 归档 | 0 / 0 | 0 / 0 |
+| 1.99.1 普通调用，`plain-os_ex` 与 `plain-slice` 各自 | 0 / 0 | 0 / 0 |
+| 1.99.1 仅恢复普通 `log10` 调用，UCRT | 19 / 19 | 0 / 0 |
+| 上一行额外传入单个 MSVCRT 导入库 | 0 / 0 | 0 / 0 |
+| 1.99.1 双导入，另有禁止五项内联的独立副本 | 各 0 / 0 | 各 0 / 0 |
+
+〔观测〕单独更换 `log10` 的两库均有 274 项导入，仅该函数的提供者不同。两边均保留其余六项适配。Windows 11 首轮按相同预期检查失败，按负对照重跑确认差异。真值表第 19,944 行的输入 `3fec50d34f9bc062` 在原件为 `bfab32d8af6fe2b1`，该机 UCRT 为 `bfab32d8af6fe2b2`。Wine 单独不能揭示这里的 19 项差异。`archive` 字段单列原件与历史机器的漂移，不能从两库的同机比较中扣除。
+
+〔观测〕两套便携归档分别取 1.99.0 和 1.96.0 的 Windows GNU `rust-mingw`。按 1.96.0 链接映射核实 12 个数学成员，其中 `exp/log/pow/ldexp/__powi` 与 1.99.0 的成员描述不同。2.0.60 另有本地数学实现，不能只数 IAT。`tan/log10` 对应跳板为 `0x1374bd0/0x1374b78`。普通调用的 1.96.0 便携与 UCRT 对照虽然都达到 §526 的缩参和 0、0、4，数值结果仍分开。
+
+〔逐位〕另查到 Godot 双精度投影 `create_fovy` 也用 `tan`。原件 RVA `0x990130`，先后在 `+0x24 / +0x2d` 调 `tan / atan`。1.99.1 双导入把该处 `tan` 也换到 MSVCRT，`atan` 仍到 UCRT。按角度 `i/16`（i 为 0、1、−17、−1440 及 2 至 2879），每个角度分别配宽高比 `1、16/9、9/16、4/3、3/4、0、−1`，以两个 f32 传入。原件和九份 1.99.1 对照每份每档 20,174 个 f32 返回值，在 Windows 11 和 Wine 上均相同。〔未知〕这组输入没有覆盖全部浮点值、编解码调用和其他 CRT 版本。
+
+```bash
+"$P" -B re/tools/windows_math_link.py --out "$NEW_DIR" --players "$MINGW_1990"
+"$P" -B re/tools/windows_math_link.py --check --out "$NEW_DIR" --players "$MINGW_1990"
+# 单项对照在只改 log10 函数体为 value.log10() 的临时源码内执行
+printf 'LIBRARY msvcrt.dll\nEXPORTS\nlog10\n' > log10.def
+llvm-dlltool -m i386:x86-64 -d log10.def -l liblog10_imports.a
+"${build[@]}" -- -Lnative="$PWD" -lstatic=log10_imports
+```
+
+在可信的 Windows x64 本地测试目录，先准备 §516 的 x87 适配器和原版依赖。仅对两档都应有差异的负对照加 `--negative`。
+
+```powershell
+python -BI re\tools\windows_player_math.py --check --x87 x87_control.dll --player $DLL --expect-abi vec
+```
+
+## 528. Windows 便携工具链的三个无研究目录构建
+
+〔观测〕从 `f71874f8` 独立导出玩家文件，45 个符号链接在客体中按普通文本签出。每次在 Windows 11 x64 的新目录解包同一份 520 文件源码与离线缓存，无 `re/`、历史客户端、构建目标或正版资源。七个下载包及 241 个 crates.io 归档核对哈希，三份 Git 裸缓存仅携带锁定提交的引用、对象与合成的空仓配置。另缺 10 个非本次依赖路径的归档。禁用客体网卡，使用便携 Rust 1.99.0、Godot 4.7.2、Python 3.14.11 和合成字体、图片、音频。验证脚本与原件放在源码外。
+
+〔逐位〕每份构建都通过 `GW2_CLIENT_READY`。比较安装件、Cargo 产物、带回宿主的 DLL 三者 SHA-256，再对同一份库做 §527 的 Windows 11 实测和 §526 的调用检查。正式构建和双导入另核了 198 个工具链文件及常规构建的导入资源、精确依赖集合。普通数学对照省去 Windows 数学模块，按单独预期复核，不把它算作当时的正式构建。
+
+| 变体 | DLL SHA-256 | src / compat / re | 同机差数 | 独立算子 |
+| --- | --- | --- | --- | --- |
+| 原样导出 | `c42ea6cfa26c83a8e4be6064b2adf4f8272d988f090d28433b825156919680c1` | 82 / 3 / 0 | 0 / 0 | 六参，5、3、4 |
+| 只改为七项普通调用 | `5b38ef2be7a9ef4d94e73dc40f0e1e1878b555d4407044f2d04e33a62f8553b0` | 82 / 2 / 0 | 0 / 0 | 缩参，0、0、4 |
+| 只换双导入 | `c2eb822236e8988b10ace95cea17797fe207b4bb2ad04869e1ad7afb0f398fab` | 82 / 3 / 0 | 0 / 0 | 六参，5、3、4 |
+
+首次 PowerShell 启动脚本未取到子进程退出码，排除该轮。改用 `Start-Process -PassThru -Wait`，缺失退出码直接报错，重新从空目录构建。以下命令用现成的离线下载缓存和 Cargo 源。该项仅验证无录像构建与合成资源启动。原版数值对照另需私有 DLL 和 x87 适配器。
+
+```powershell
+.\build.cmd --portable --offline --build-only --fill-missing --fallback-font $Font
+if ($LASTEXITCODE -ne 0) { throw "build failed" }
 ```

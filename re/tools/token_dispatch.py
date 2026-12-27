@@ -17,7 +17,35 @@ def num(bits):
     return struct.unpack("<d", q(bits))[0]
 
 
-def execute(tag, u, pcs, *, win=False, a64=False, previous=False, control=False, x0_out=False):
+def windows_token_drops(path):
+    """Let the control DLL run its own Vec<FunctionToken> drop glue without LTO."""
+    pe = pb.PE(path)
+    text = pe.sec(".text")
+    ranges = dict(pe.pdata_funcs())
+    code = set()
+    token_vec = (
+        "_ZN4core3ptr86drop_in_place$LT$alloc..vec..Vec$LT$"
+        "gw2_rebuild..function_token..FunctionToken$GT$$GT$17h"
+    )
+    drop_vec = (
+        "_ZN70_$LT$alloc..vec..Vec$LT$T$C$A$GT$$u20$as$u20$core..ops..drop..Drop$GT$4drop17h"
+    )
+    for name, off, section, *_ in pe.symbols():
+        if section != text["idx"]:
+            continue
+        rva = text["vaddr"] + off
+        if name.startswith(token_vec):
+            check(rva in ranges and 0 < ranges[rva] - rva <= 512, (path, name))
+            code.update(range(pe.image_base + rva, pe.image_base + ranges[rva]))
+        elif name.startswith(drop_vec):
+            if pe.data[text["rawptr"] + off] == 0xC3:
+                code.add(pe.image_base + rva)
+    return code
+
+
+def execute(
+    tag, u, pcs, *, win=False, a64=False, previous=False, control=False, x0_out=False, fold_full=False
+):
     tok, ev, fold = pcs["evaluate_token"], pcs["evaluate_recursive"], pcs["simplify_recursive"]
     vec, data, cur, out, end = (0x10000000 + n for n in (0, 128, 32, 48, 0x2000))
     u.mem_map(vec, 0x20000)
@@ -67,6 +95,7 @@ def execute(tag, u, pcs, *, win=False, a64=False, previous=False, control=False,
 
     old = tag == "early2026"
     player = str(tag).endswith((".so", ".dll"))
+    check(not fold_full or (player and win and not (control or previous or a64 or x0_out)), tag)
     check(not control or (player and not previous), tag)
     check(not x0_out or (player and a64 and not previous and not control), tag)
     direct = []
@@ -79,6 +108,10 @@ def execute(tag, u, pcs, *, win=False, a64=False, previous=False, control=False,
     check(direct in (full, small), (tag, list(map(num, direct))))
     if not player:
         check((direct == full) == old, (tag, direct))
+    elif control or fold_full:
+        check(direct == full, (tag, "expected full arguments", direct))
+    else:
+        check(direct == small, (tag, "expected reduced arguments", direct))
     calls = []
 
     def intercept(uc, addr, size, user):
@@ -108,13 +141,14 @@ def execute(tag, u, pcs, *, win=False, a64=False, previous=False, control=False,
     calls.clear()
     # Model only the first 0 -> 4 capacity change and corresponding release.
     # All math, recursion and construction execute in the supplied image.
+    drop_code = windows_token_drops(Path(tag)) if fold_full else ()
     allocated = []
     allocs = set()
     frees = set()
     freed = set()
 
     def stub(uc, addr, size, user):
-        if fold <= addr < fold + 0x900 or tok <= addr < tok + 0x480:
+        if fold <= addr < fold + 0x900 or tok <= addr < tok + 0x480 or addr in drop_code:
             return
         a, b, c = map(rr, args)
         if sp - 0x1000 <= a < sp and rq(a) == 0 and rq(a + 8) == 8:
@@ -156,6 +190,8 @@ def execute(tag, u, pcs, *, win=False, a64=False, previous=False, control=False,
         calls.clear()
 
     mode = "historical-full" if old else ("control-full" if control else "target-small")
+    if fold_full:
+        mode = "control-full-fold-only"
     if x0_out:
         mode = "target-small-x0"
     if previous:
@@ -173,10 +209,6 @@ def execute(tag, u, pcs, *, win=False, a64=False, previous=False, control=False,
             and {where for _, _, where in bi} == {"0x180094899"},
             tag,
         )
-    if player and control:
-        check(direct == full, tag)
-    elif player:
-        check(direct == small, tag)
     if previous and not a64:
         check([n for n, _, _ in un] == [5, 9, 13] and all(ds == (9, 0) for _, ds, _ in un), (tag, un))
     elif control and not a64:
@@ -223,18 +255,28 @@ def main():
         default=[],
         help="Separate control: expect a full six-argument Vec implementation, not a target match",
     )
+    p.add_argument(
+        "--full-fold-only",
+        type=Path,
+        action="append",
+        default=[],
+        help="Windows control with all six arguments but calls only from binary folding",
+    )
     p.add_argument("--slice", type=Path, action="append", default=[],
                    help="Separate control using the earlier slice and cursor interface")
     p.add_argument("--arm-x0", type=Path, action="append", default=[],
                    help="ARM64 cdylib-only player, with the output pointer in X0")
     opts = p.parse_args()
-    paths = opts.player + opts.full + opts.slice + opts.arm_x0
+    paths = opts.player + opts.full + opts.full_fold_only + opts.slice + opts.arm_x0
     check(len(paths) == len({path.resolve(strict=True) for path in paths}), "duplicate player")
     pb.elf(REF / "game/libgraphwarrust.so", "linux", token_probe=execute)
     pb.elf(REF / "steam/android-2.0.60/libgraphwarrust.so", "android", token_probe=execute)
     for version in pb.WIN:
         pb.windows(REF / f"windows/graphwarrust-{version}.dll", version, token_probe=execute)
     pb.mac(token_probe=execute)
+    for path in opts.full_fold_only:
+        check(path.suffix == ".dll", path)
+        pb.windows(path, str(path), token_probe=partial(execute, fold_full=True))
     for path in opts.arm_x0:
         pb.elf(path, str(path), token_probe=partial(execute, x0_out=True))
     for paths, prev, control in ((opts.player, False, False), (opts.full, False, True),

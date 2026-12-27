@@ -216,7 +216,17 @@ def normalized(code):
     for ins in code.values():
         data = ins.bytes[:]
         if rip_slots(ins):
-            data[ins.disp_offset : ins.disp_offset + ins.disp_size] = bytes(ins.disp_size)
+            # RIP-relative addresses always use disp32, even if Capstone 5
+            # reports a 2-byte displacement after an operand-size prefix.
+            off = ins.disp_offset
+            require(
+                0 < off <= len(data) - 4
+                and off == ins.modrm_offset + 1
+                and data[off - 1] & 0xC7 == 5
+                and struct.unpack_from("<i", data, off)[0] == ins.disp,
+                ("RIP displacement", hex(ins.address)),
+            )
+            data[off : off + 4] = bytes(4)
         if ins.mnemonic in {"call", "jmp"} and ins.operands[0].type == X86_OP_IMM:
             if ins.operands[0].imm not in code:
                 data[ins.imm_offset : ins.imm_offset + ins.imm_size] = bytes(ins.imm_size)
@@ -424,6 +434,18 @@ def negative():
     rejected("relocation", imports, dyn, rel.replace("0000000a00000006", "0000000b00000006"))
     rejected("slot coverage", imports, dyn, "\n".join(row for row in rel.splitlines() if " exp@GLIBC_" not in row))
     orig = Elf(REFERENCE)
+
+    def shape(raw):
+        data = bytes.fromhex(raw)
+        ins, = orig.md.disasm(data, 0)
+        require(ins.size == len(data), "control instruction length")
+        return normalized({0: ins})
+
+    # cmp word ptr [rip+disp32], imm16. Retain the immediate and non-RIP offsets.
+    rip = shape("66 81 3d 78 56 34 12 ab cd")
+    require(rip == shape("66 81 3d 78 56 cc ff ab cd"), "RIP high bytes")
+    require(rip != shape("66 81 3d 78 56 34 12 aa cd"), "RIP immediate")
+    require(shape("66 81 7b 11 ab cd") != shape("66 81 7b 12 ab cd"), "base displacement")
     base = 0x4625B0
     f = {i.address: i for i in orig.dis(base, dict(orig.fde_table())[base] - base)}
     require(register_calls(f, f[0x4625DC]) == [0x46268E], "exp control")
