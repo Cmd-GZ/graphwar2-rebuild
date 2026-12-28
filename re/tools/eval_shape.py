@@ -4,6 +4,8 @@ Run --check --player A.dll [B.dll ...] or --linux --check --player A.so.
 For Android arm64 pass --android --check --player A.so. Windows uses GNU
 DLLs and Linux uses cdylib-only builds. The original is pinned
 by SHA-256. A nonmatching player returns 1, unavailable evidence returns 2.
+Pass --windows-paths only for players built with the native Windows path
+separator. This does not change the check on the original.
 Only compare the callers and identify their targets. Math providers, results,
 simplification, and the rest of the image need independent checks.
 """
@@ -39,6 +41,24 @@ MD.detail = True
 def check(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def method_pattern(crate, method):
+    name = f"{len(method)}{method}"
+    pattern = f"_ZN{crate}13math_function12MathFunction{name}" + SUFFIX
+    if crate == "11gw2_rebuild":
+        pattern += rf"|_RNvMNtC[0-9a-zA-Z]+_{crate}13math_functionNtB2_12MathFunction{name}(?:\.llvm\.\d+)?"
+    return pattern
+
+
+def formatter_pattern(crate):
+    debug_pattern = DEBUG + SUFFIX
+    if crate == "11gw2_rebuild":
+        debug_pattern += (
+            r"|_RNvX[0-9a-zA-Z]+_NtC[0-9a-zA-Z]+_4core3fmtRNtNtC[0-9a-zA-Z]+_11gw2_rebuild"
+            r"14function_token13FunctionTokenNtB[0-9a-zA-Z]+_5Debug3fmtB[0-9a-zA-Z]+_(?:\.llvm\.\d+)?"
+        )
+    return debug_pattern
 
 
 class Image:
@@ -124,7 +144,7 @@ def rip_target(i):
 def check_debug(image, rva):
     # The same generic &T Debug name matches hundreds of other wrappers.
     check(
-        any(rva in rows and re.fullmatch(DEBUG + SUFFIX, name) for name, rows in image.names.items()),
+        any(rva in rows and re.fullmatch(formatter_pattern(image.crate), name) for name, rows in image.names.items()),
         "expected &T Debug formatter",
     )
     code, positions = image.body(rva)
@@ -154,9 +174,9 @@ def check_debug(image, rva):
         )
 
 
-def inspect_body(image, method, original):
+def inspect_body(image, method, original, *, windows_paths=False):
     rva, size = METHODS[method]
-    start = image.unique(f"_ZN{image.crate}13math_function12MathFunction{len(method)}{method}" + SUFFIX)
+    start = image.unique(method_pattern(image.crate, method))
     check(not original or start == rva, f"wrong original entry {start:#x}")
     code, positions = image.body(start, size)
     normalized = bytearray()
@@ -245,17 +265,19 @@ def inspect_body(image, method, original):
     )
     check(image.read(template, len(TEMPLATE)) == TEMPLATE, "Invalid token template")
     src, n, line, col = struct.unpack("<QQII", image.read(location, 24))
-    check(n == 20 and image.read(src - image.pe.image_base, n) == b"src/math_function.rs", "panic file")
+    filename = rb"src\math_function.rs" if windows_paths and not original else b"src/math_function.rs"
+    check(n == len(filename) and image.read(src - image.pe.image_base, n) == filename, "panic file")
     check(0 < line < LINE_MAX and col == 24 and (not original or line == 184), f"panic at {line}:{col}")
     offsets = tuple(pc - start for pc in table)
     print(
         f"  {method} {start:#x}+{size} normalized={sha256(normalized).hexdigest()} "
-        f"disp32={len(displacements)} table=18 tails=7 self={len(recursive)} panic={line}:{col}"
+        f"disp32={len(displacements)} table=18 tails=7 self={len(recursive)} panic={line}:{col} "
+        f"source={filename.decode()}"
     )
     return (bytes(normalized), offsets, tuple(displacements)), (debug, template, location)
 
 
-def inspect_pe(path, expected=None):
+def inspect_pe(path, expected=None, *, windows_paths=False):
     original = expected is None
     image = Image(path, original)
     print(f"{'ORIGINAL' if original else 'PLAYER'} {path.name} sha256={image.sha}")
@@ -263,7 +285,7 @@ def inspect_pe(path, expected=None):
     shared = set()
     for method in METHODS:
         try:
-            shape, panic = inspect_body(image, method, original)
+            shape, panic = inspect_body(image, method, original, windows_paths=windows_paths)
             if expected is not None:
                 check(shape[2] == expected[method][2], "displacement mask sites differ")
                 check(shape[0] == expected[method][0], "normalized instruction mismatch")
@@ -333,9 +355,7 @@ def inspect_elf(path, expected=None):
         ("evaluate_recursive", (0x4EB9D0, 528)),
     ):
         if not original:
-            start, actual = symbol(
-                f"_ZN11gw2_rebuild13math_function12MathFunction{len(method)}{method}" + SUFFIX
-            )
+            start, actual = symbol(method_pattern("11gw2_rebuild", method))
             check(actual == size, f"{method} size {actual}, expected {size}")
         data = bytearray(read(start, size, ".text"))
         code = list(MD.disasm(bytes(data), start))
@@ -381,7 +401,8 @@ def inspect_elf(path, expected=None):
     if not original:
         check(
             any(
-                s["value"] == debug and s["size"] == 466 and re.fullmatch(DEBUG + SUFFIX, s["name"])
+                s["value"] == debug and s["size"] == 466
+                and re.fullmatch(formatter_pattern("11gw2_rebuild"), s["name"])
                 for s in symbols
             ),
             "expected &T Debug formatter",
@@ -469,11 +490,7 @@ def inspect_android(path, expected=None):
     panic, panic_size = symbol(PANIC)
     check(panic_size == 40, "Android panic_fmt size")
     for method, addr, size in (("evaluate_token", 0x44520C, 200), ("evaluate_recursive", 0x4452D4, 600)):
-        name = f"{len(method)}{method}"
-        pattern = f"_ZN{crate}13math_function12MathFunction{name}" + SUFFIX
-        if not original:
-            pattern += rf"|_RNvMNtC[0-9a-zA-Z]+_{crate}13math_functionNtB2_12MathFunction{name}(?:\.llvm\.\d+)?"
-        start, actual = symbol(pattern)
+        start, actual = symbol(method_pattern(crate, method))
         check(not original or start == addr, f"unexpected original {method} address")
         check(size == actual, f"{method} size {actual}, expected {size}")
         code = arm_code(read, start, size)
@@ -527,12 +544,7 @@ def inspect_android(path, expected=None):
 
     check(len(shared) == 1, "Android panic references differ between evaluators")
     debug, template, location = shared.pop()
-    debug_pattern = DEBUG + SUFFIX
-    if not original:
-        debug_pattern += (
-            r"|_RNvX[0-9a-zA-Z]+_NtC[0-9a-zA-Z]+_4core3fmtRNtNtC[0-9a-zA-Z]+_11gw2_rebuild"
-            r"14function_token13FunctionTokenNtB[0-9a-zA-Z]+_5Debug3fmtB[0-9a-zA-Z]+_(?:\.llvm\.\d+)?"
-        )
+    debug_pattern = formatter_pattern(crate)
     check(
         any(s["value"] == debug and s["size"] == 396 and re.fullmatch(debug_pattern, s["name"])
             for s in symbols), "expected Android &T Debug formatter",
@@ -550,6 +562,7 @@ def main():
     cli.add_argument("--check", action="store_true", required=True)
     cli.add_argument("--original", type=Path)
     platform = cli.add_mutually_exclusive_group()
+    platform.add_argument("--windows-paths", action="store_true", help="require backslash in the player source path")
     platform.add_argument("--android", action="store_true", help="compare Android arm64 ELF files")
     platform.add_argument("--linux", action="store_true", help="compare Linux ELF files instead of Windows DLLs")
     cli.add_argument("--player", type=Path, nargs="+", action="extend", required=True)
@@ -578,7 +591,10 @@ def main():
     status = 0
     for index, path in enumerate(args.player, 1):
         try:
-            inspect(path, expected)
+            if args.windows_paths:
+                inspect_pe(path, expected, windows_paths=True)
+            else:
+                inspect(path, expected)
         except OSError as exc:
             print(f"PLAYER {index} UNAVAILABLE {path.name} {exc.strerror}")
             status = 2

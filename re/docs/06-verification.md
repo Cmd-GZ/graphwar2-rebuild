@@ -13680,3 +13680,89 @@ done
 ```
 
 〔观测〕本批五个新探针与 §537 两个探针共用 [ELF 输入检查](../tools/player_machine.py)。七个工具各自拒绝同一份映像的异名副本、两份原件冒充玩家库及关闭断言的 Python，共 28 项。未传新库时明确输出跳过，不能计作玩家库通过。
+
+## 543. Windows 数学函数的取参和错误码
+
+### 543.1. 先确定操作数位置
+
+〔观测〕[路径探针](../tools/windows_math_routes.py)在每份 x64 GNU DLL 内分别执行递归求值和独立算子。先测五个标签，让 XMM1 至 XMM3 为 9、3、4，栈上第五、第六参数为 1、2。保留全部参数时五项得 `9,3,4,3,−1`，缩参时得 `0,0,0,12,6`。据此只在生效位置放操作数，另一组保留不同值。递归调用次数另以 [§514 的分派探针](../tools/token_dispatch.py)核对。
+
+〔观测〕若把两处都填成同样的数，取错位置也能算出同样的值。以 `pow(1.5,1.25)` 为例，另一位置放 1.125。模拟交换指数来源，原件在进入 `pow` 时拒绝错误参数。内联适配没有这一入口，需比较同库独立算子和递归入口的返回位型才能发现这项差异。这里只模拟取参错误，未见未修改的库取错指数。
+
+### 543.2. 共同返回值以外的状态
+
+〔观测〕原件 `0x2cab0 / 0x2cbd0` 都通向本地 `sin / cos / log / exp / pow`。`tan / log10` 经 `0x1374bd0 / 0x1374b78` 跳到 MSVCRT 导入槽 `0x19c21b0 / 0x19c2128`。异常路径经 `0x137c768 → 0x19c2038` 获取本线程 `_errno` 地址。写入后调用 `0x137ba30`，检查 `__mingw_raise_matherr` 的类别、函数名、两个入参与结果。下表为观测到的三个样本，地址均为 RVA。
+
+| 输入 | 返回 f64 位型 | errno | matherr 类别 |
+|---|---|---|---|
+| `ln(0)` | `fff0000000000000` | 34 | 3 |
+| `pow(−1.5,1.25)` | `fff8000000000000` | 33 | 1 |
+| `exp(720)` | `7ff0000000000000` | 34 | 3 |
+
+〔观测〕路径探针从 DLL 实际入口执行，记录本地运算、x87 指令、幂的整数和平方根分支、导入目标、异常实参。动态加载、取地址、`trunc` 和 `_errno` 用替身。`tan` 与 `log10` 观察到达目标时的参数即止。不能据此认定原生数值或实际加载版本。
+
+〔观测〕便携普通调用走上述五项本地和两项直接导入。原样适配会在需要时动态查询 MSVCRT，已解析的指针可复用。另有本地适配配合直接导入、适配配合 UCRT `trunc` 以及七项均用 UCRT 的对照。三项异常在本地适配中保留原错误码，未进入上述报告调用。
+
+〔观测〕[Windows 进程内检查](../tools/windows_player_math.py)在全表之后另测这三项和三个正常输入。每档控制字、每个输入用两个初值，先以 0 按原件、玩家的次序调用，再以 `0x4531` 交换先后。每次独立设置并立即读取 MSVCRT 的实际线程单元，随后恢复原值。每份库共 24 对。只调用递归入口一次，独立算子和错误回调的路径由前述模拟实验另验。
+
+### 543.3. 对照与反例
+
+〔观测〕原件和 13 份不同摘要的玩家 DLL 各执行 15 个输入的两个入口。普通与 `python -O` 结果相同。负例各拒绝 8 次目标或实参篡改和 7 次错误配置。把玩家映像重复提供、改名重复提供或混入原件均不能增加样本数。仅原件时报告未提供玩家，缺对照组的检查单列跳过。下列变量分别指向五类本地映像，同一参数可重复。
+
+```bash
+.reference/venv/bin/python re/tools/windows_math_routes.py --check --negative \
+  --portable "$F64" --adapter "$ADAPTER" --dual "$DUAL" \
+  --adapter-ucrt "$ADAPTER_UCRT" --ucrt "$UCRT"
+```
+
+## 544. Windows 便携构建省去数学适配的对照
+
+### 544.1. 独立导出与编译
+
+〔观测〕以 `8c11ce76` 导出无 `re/` 的两份源码。按 Git 对象独立核对 479 个文件和 45 个链接，打包时按 Windows 普通检出把链接存为目标文本。再次对照归档，两份各 524 项。[对照脚本](../tools/windows_math_trial.py)仅在 `f64` 副本将 `lib.rs` 的数学模块引用改为 `std::primitive::f64`，并将 `math_function.rs` 的 `pow` 改为 `powf`。两份工程均保留所有兼容层源码。
+
+〔观测〕在离线 Windows 11 x64（10.0.26300）各用空目标目录跑 §528 的便携构建和合成素材启动。两次均得到 `GW2_CLIENT_READY`。两套 `x86_64-pc-windows-gnu` 工具链均为 Rust 1.99.0（`b940084d7`），按 §527 核对 198 个文件，其中 `self-contained` 49 个。编译前记录源码与锁文件，编译后检查不变。独立比对 Cargo、rustc 两份 DLL 规则和部署后的 DLL。下表为实际引用的项目 Rust 文件数。普通构建不含录像写入模块，`f64` 的唯一兼容文件是 `bot_workers.rs`。
+
+| 变体 | DLL SHA-256 | src / compat / re | 独立算子三组次数 | 两档返回值差数 | errno 差数 |
+| --- | --- | --- | --- | --- | --- |
+| 原样适配 | `f4e66a208456da6e1f9bab654c4e66ffb0fca5c748834ea4f0b7a3b4994db10d` | 82 / 3 / 0 | 5、3、4 | 0 / 0 | 12 / 24 |
+| 直接 f64 | `f244e0c39ac111ad96646eb09b38e6a6003c5caa6f12caa1e3422fe6408d8081` | 82 / 1 / 0 | 0、0、4 | 0 / 0 | 0 / 24 |
+
+〔逐位〕在这台机器上，每档 `027f / 037f` 分别比较同进程原件和玩家的 30,106 个返回值。原件对历史表在 `027f` 仍有一个 `ln` 不同，`037f` 的 `sin / cos / exp / ln / pow` 各有 1,216 / 1,216 / 472 / 1 / 1,948 个不同。另测 §527 的七项 UCRT 负对照，与同机原件相差 7,633 / 5,243 个。保留 C-12。
+
+〔观测〕两份 DLL 带回 Wine 重测，同进程差数与表中相同，UCRT 负对照相差 7,550 / 5,156 个。错置两种错误码预期均在 `ln(0)` 被拒。两档错误码比较的分母是 §543.2 的 24 对，12 个差异均在三类异常。未测游戏其他代码是否消费错误码。
+
+### 544.2. 求值代码与边界
+
+〔逐位〕按 §529 核对 `f64` 的 `0x156ac0 / 0x156be0`。两段指令各扣除 14 处已解析的 32 位位移，余下字节及各 18 项分派表内的相对落点与原件相同（函数长 288 和 683 字节）。〔观测〕两段各七条数学尾跳，递归三处自调，错误分支共用 `0x1681b0` 的词元格式化入口。原样适配缺同名 `pow` 目标，按此判据未通过。
+
+〔观测〕[指令检查](../tools/eval_shape.py)同时识别玩家的旧式与 v0 符号。原件报错位置为 `src/math_function.rs:184:24`，本机构建为 `src\math_function.rs:258:24`。仅给后者显式指定 `--windows-paths`，交换分隔符预期时两边均拒绝。另对 v0 映像模拟 17 个错误，包括同名入口重复、错误类型、调换分派表项与改写未掩码常量，全部拒绝。
+
+〔未知〕以上只证明该无录像副本与所测工具链的组合。调用点吻合不能证明原件的源文件写法或完整链接参数。没有把其余 Windows 工具链改为普通调用，C-36 保持开放。
+
+### 544.3. 复跑次序
+
+在完整研究仓库用 `prepare` 生成两份 ZIP。Windows 各自解到空目录，只预放 §528 的离线下载缓存和依赖源。将检查器和 `build_support/player_checks.py` 放在两个工程以外的同一目录。分别令 `$Mode` 为 `adapter` 或 `f64`，`$Tree` 为对应工程绝对路径，`$Stamp` 为各自工程外的新文件绝对路径。各步要求正常退出。`cargo` 只查第一份规则，完整验收用 `both`。
+
+```bash
+python3 re/tools/windows_math_trial.py prepare "$(git rev-parse 8c11ce76)" "$NEW_DIR"
+```
+
+```powershell
+python -BI $Checker before $Mode $Tree $Stamp
+Set-Location $Tree
+.\build.cmd --portable --offline --build-only --fill-missing --fallback-font $Font
+python -BI $Checker both $Mode $Tree $Stamp
+```
+
+回到含本地物证的研究目录，按 §527 准备 x87 适配器和测值输入。对照命令如下。
+
+```powershell
+python -BI re\tools\windows_player_math.py --check --x87 x87_control.dll --player $Adapter --expect-abi vec --errno unchanged
+python -BI re\tools\windows_player_math.py --check --x87 x87_control.dll --player $F64 --expect-abi vec --errno match
+```
+
+```bash
+.reference/venv/bin/python re/tools/token_dispatch.py --check --full "$ADAPTER" --player "$F64"
+.reference/venv/bin/python re/tools/eval_shape.py --check --windows-paths --player "$F64"
+```

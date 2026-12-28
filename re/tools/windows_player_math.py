@@ -5,7 +5,8 @@ Use only locally built trusted DLLs. Each invocation tests one DLL against
 the same pinned original at two x87 precisions. --inspect only reads COFF
 and the prologue. --check additionally requires Windows x64 and a control
 adapter built from re/tests/support/windows_x87.rs. --negative is for the
-plain UCRT control, which must differ at both precisions.
+plain UCRT control, which must differ at both precisions. --errno checks
+the MSVCRT thread-local cell on the Vec ABI only, after the value tests.
 """
 import argparse
 from collections import Counter
@@ -106,6 +107,50 @@ def compare(reference, player, adapter, word, data):
     return diff.total()
 
 
+def errno_cases(reference, player, adapter, word, mode, cell):
+    """Use one recursive call per observation. Oracle.eval calls two entries."""
+    if adapter.x87_select(word) != word:
+        raise ValueError("cannot set x87 precision")
+    calls = (reference.recursive, player.function)
+    cases = (
+        ("ln", 1.5, 0.0, None, None),
+        ("ln", 0.0, 0.0, 34, 0xfff0000000000000),
+        ("pow", 1.5, 1.25, None, None),
+        ("pow", -1.5, 1.25, 33, 0xfff8000000000000),
+        ("exp", 1.5, 0.0, None, None),
+        ("exp", 720.0, 0.0, 34, 0x7ff0000000000000),
+    )
+    incoming = cell[0]
+    try:
+        for op, x, y, error, fault_bits in cases:
+            tokens = [(TAGS[op], 0), (0, 0)] + ([(1, 0)] if op == "pow" else [])
+            for seed, order in ((0, (0, 1)), (0x4531, (1, 0))):
+                rows = {}
+                for index in order:
+                    buf = token_array(tokens)
+                    vec = Vec(len(tokens), C.addressof(buf), len(tokens))
+                    cursor = C.c_size_t()
+                    args = (C.byref(vec), x, y, 0.0, C.byref(cursor))
+                    fn = calls[index]
+                    cell[0] = seed
+                    value = fn(*args)
+                    observed = cell[0]
+                    cell[0] = incoming
+                    if cursor.value != len(tokens) or adapter.x87_control_word() != word:
+                        raise ValueError(f"errno ABI {index} {op}")
+                    rows[index] = bits(value), observed
+                (a, left), (b, right) = rows[0], rows[1]
+                print(f"SELF errno cw={word:04x} op={op} x={x} y={y} seed={seed} "
+                      f"original={a:016x}/{left} player={b:016x}/{right} expect={mode}", flush=True)
+                expected = seed if error is None else error
+                if a != b or (fault_bits is not None and a != fault_bits) or left != expected:
+                    raise ValueError(f"unexpected result or reference errno for {op}")
+                if right != (expected if mode == "match" else seed):
+                    raise ValueError(f"unexpected player errno for {op}")
+    finally:
+        cell[0] = incoming
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     action = cli.add_mutually_exclusive_group(required=True)
@@ -115,9 +160,15 @@ def main():
     cli.add_argument("--original", type=Path, default=Path(".reference/windows/graphwarrust-2.0.60.dll"))
     cli.add_argument("--x87", type=Path)
     cli.add_argument("--negative", action="store_true")
+    cli.add_argument("--errno", choices=("match", "unchanged"),
+                     help="also require matching MSVCRT errno or the adapter's unchanged cell")
     cli.add_argument("--expect-abi", choices=("vec", "slice"), help="reject an unexpected player ABI")
     args = cli.parse_args()
+    if args.errno and (not args.check or args.negative):
+        cli.error("--errno requires --check and is incompatible with --negative")
     addr, abi = entry(args.player)
+    if args.errno and abi != "vec":
+        cli.error("--errno requires a verified Vec player frame")
     if args.expect_abi and abi != args.expect_abi:
         cli.error(f"expected {args.expect_abi}, found {abi}")
     if args.inspect:
@@ -136,6 +187,16 @@ def main():
         reference = Oracle(args.original)
         player = Player(args.player, addr, abi)
         counts = [compare(reference, player, adapter, int(w, 16), data) for w in WORDS]
+        if args.errno:
+            # Read the imported CRT's own cell. ctypes.get_errno uses a private copy.
+            crt = C.CDLL("msvcrt.dll", winmode=0x800)
+            crt._errno.argtypes = ()
+            crt._errno.restype = C.POINTER(C.c_int)
+            cell = crt._errno()
+            if not cell:
+                raise RuntimeError("MSVCRT returned no errno cell")
+            for word in WORDS:
+                errno_cases(reference, player, adapter, int(word, 16), args.errno, cell)
     finally:
         if adapter.x87_select(incoming) != incoming:
             raise RuntimeError("x87 restore failed")
