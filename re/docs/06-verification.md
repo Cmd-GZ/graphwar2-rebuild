@@ -14173,3 +14173,52 @@ python3 -m unittest discover -s re/tools -p 'test_batch4_accounting.py'
 .reference/venv/bin/python -B re/tools/coverage_matrix.py --check
 python3 -m unittest discover -s re/tools -p 'test_player_export.py'
 ```
+
+## 561. 回放报错时怎样写出期望类型
+
+〔观测〕沿用[§546](#546-回放记录与裸事件的清理入口)的 `EventInfo` 解析入口和销毁路径。[错误分派](../tools/replay_expected.py)在 Linux 2.0.60 从 `0x37bc10` 解析合成单行，核对格式化的引用、格式器、虚表槽和输出。下表两个适配入口均为 19 字节，读出数据与虚表后经 `0x9bc3c0` 尾跳至 `0x74fac0`。后者的 9 字节只取虚表 `+24` 并移交参数。
+
+| 错误 | Linux 取入口地址的指令 | Linux 入口 | macOS Intel 入口 | macOS ARM 入口 |
+|---|---|---|---|---|
+| 类型错误 | `0x74c55c` | `0x74e8f0` | `0x3d0bd0` | `0x354224` |
+| 值越界 | `0x74c5bc` | `0x74e8f0` | `0x3d0bd0` | `0x354224` |
+| 序列太短 | `0x3e72e0` | `0x4ffdb0` | `0x195d80` | `0xb1f90` |
+
+〔观测〕`{"tick":false}` 与 `{"tick":-1}` 首先分别经过 `0x74c520` 和 `0x74c580`，随后都由 `0x74e8f0` 转到 `0x74fac0`，取 `0x950118` 指向的 `0x4ffd40` 写 `u32`。`[]` 和 `["TickRequest",-1]` 一个是长度错误，一个是变体类型错误，最后却同到 `0x74f660`。排查时需记录首段错误分支。两份 Mac 样本按具名调用者分开核实，末跳分别到 `0x3d1a30` 和 `0x357b34`。交换其中两个调用者或把 Linux 两个样本改报别的分支，四项均拒绝。
+
+〔推断〕Linux 的 `0x74e8f0` 与 `0x74fac0` 对应 `&dyn serde::de::Expected` 与 `dyn serde::de::Expected` 的显示方法。两条从区域归因改为[独立入口](../fixtures/fde_review.tsv)，仍归第三方。13,263 个起点及各类总数不变，`L5-region` 从 4,508 降至 4,506。60 个写出 `struct …` 的 21 字节函数在分母外，沿用[历史 F2 表](../fixtures/v3_task_f2_hrest_rest.tsv)的裁决，不计入游戏入口。
+
+### 561.1. 期望值与错误内容分别对拍
+
+〔逐位〕Linux 2.0.60 与 Rust 1.96.0 v0 普通玩家库直接解析后均走相应结果析构。对照范围如下。
+
+- `EventInfo`、`GraphwarColor`、`GameInfo`、`FunctionFireEvent`、`FunctionInfoEvent` 的 19 条输入中，16 条错误的全文与行列相同，3 条成功的选定字段相同。后者是 `FunctionInfo` 的三项序列及省略或显式写空修正函数的对象。两项序列触发长度错误。
+- [其余 55 个入口](../tools/replay_visitor_matrix.py)用 404 条输入核对。55 条类型错误、87 条短序列、83 条缺字段的 225 份正文相同。55 条长序列比较内部错误码 22。全部 280 个错误的行列相同。124 条成功记录比较事件首字和 tick，`FunctionPoints` 另比所属编号与三个坐标的位型。两组同长度入口互换均可检出，每组双向检查。
+- 〔观测〕另在 Linux 原件中用单独的 gzip 输入实走 `load_game`，从实参及虚表复核全部 60 个类型诊断入口。后 55 类另用上面 404 条混排，保留 124 条，回写的 9,790 字节与预期逐字节相同。整份回写未用来推断玩家库全部字段的内存布局。
+
+```bash
+P=.reference/venv/bin/python
+# PLAYER96 指向按 §555 生成、保留 v0 符号的 Linux 普通玩家库
+"$P" -B re/tools/replay_expected.py --check --negative --player96 "$PLAYER96"
+"$P" -B re/tools/replay_visitor_matrix.py --check --negative --player96 "$PLAYER96"
+"$P" -B re/tools/fde_review.py --check
+```
+
+## 562. 回放数组与嵌套枚举如何影响批次比较
+
+〔逐位〕[原件输入与回写](../tools/replay_payloads.py)逐组调用 Linux 2.0.60 回放读写方法。使用 [74 种事件](../fixtures/event_layout_truth.jsonl)的字段次序。外层对象配数组载荷、外层 `[event,tick]` 配对象或数组载荷，三组各 74 条均回写相同的 6,171 字节。单独测 24 条外层边界，保留 5 条，包括 `0` 和 `4294967295`。作为 tick 的 `-0`、浮点数、越界或重复键均在相应样本中丢弃。
+
+〔逐位〕9 个字段的 76 条 `{"变体":null}` 写回字符串，168 条错误值被丢弃，同批阳性样本保留。另 12 条嵌套颜色或房间信息按预期回写。对 `FunctionPoints` 的正负零各用三种写法及两种载荷，12 条记录的 36 个坐标均保留符号位，含整数拼写 `-0`。
+
+〔观测〕[消息比较器](../scaffold/replaydiff.rs)旧版把所有非对象载荷投影成空字段。把 `FunctionPoints` 数组的末点从 2 改为 3，现能指到 `end_x`。七条合成记录以嵌套的 `CalculatingResults` 与 `ExecutingResults` 作边界，能切出一批，`Team2` 的发射方向正确，漏掉 `ExplosionEffect` 会报告内容不一致。核对规则见[回归样本](../tests/replay_diff.rs)。
+
+- 按已知字段顺序对应等长数组。保留对象顺序、缺字段与显式 `null` 的区别、数值拼写和载荷原文。字段相同的数组及对象可以命中相同内容。
+- 只给分批、方向和效果等读取方识别指定字段的合法单位枚举。逐字段比对仍区分枚举字符串和对象。嵌套颜色与房间信息保留原始结构。
+- 比较工具仍对未知外层键报错，原件在 `extra:true` 样本中忽略该键。这里只修研究工具，正式读档持续由 `EventInfo` 解码。四份 Linux 玩家库与 `3df8e28f` 的对应库逐字节一致。
+
+〔观测〕冻结的 401 份文件中 103,183 行均用对象外层和对象载荷。上述枚举字段共 25,840 处，都是字符串。全语料没有整数拼写 `-0`。未把合成反例计作追回的历史批次。
+
+```bash
+.reference/venv/bin/python -B re/tools/replay_payloads.py --check --frozen
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --test replay_diff
+```

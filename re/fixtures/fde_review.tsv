@@ -178,6 +178,8 @@ addr	group	fde_start	fde_end	old_layer	old_cls	old_sub	cls	sub	role	probe	eviden
 0x6970c4	low	0x697070	0x697170	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x697070..0x697170, +3@0x6970c1)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
 0x697380	high	0x697380	0x6973ad	L5-region	na:other	region:third	na:other	tokio-sync	<tokio::sync::oneshot::State>::set_complete	f2_high_edges	观测 0x564b9c 经槽 0x9bc4c8 回传旧状态，未关闭时置位 2。旧值与 5 按位与为 1 时经 +16 借用唤醒。
 0x69bb00	high	0x69bb00	0x69bb44	L5-region	na:other	region:third	na:other	third-party	<futures_core::task::__internal::atomic_waker::AtomicWaker>::wake	f2_high_edges	观测 0x529403 经槽 0x9bc4e8 消费已注册的 Waker 并经 +8 唤醒。具体 crate 按 macOS 具名调用与 1.96 发送端对照推断，原版清位指令不同。
+0x74e8f0	expected	0x74e8f0	0x74e903	L5-region	na:other	region:third	na:other	third-party	<&dyn serde::de::Expected as core::fmt::Display>::fmt	replay_expected	观测 0x74c55c、0x74c5bc 用本入口读出双字指针，分别对应类型与值错误。长度错误另走 0x4ffdb0。对照两份 macOS 具名调用者推断。
+0x74fac0	expected	0x74fac0	0x74fac9	L5-region	na:other	region:third	na:other	third-party	<dyn serde::de::Expected as core::fmt::Display>::fmt	replay_expected	观测 0x74e8f0 和 0x4ffdb0 经 GOT 0x9bc3c0 尾跳，在此读虚表 +24。目标由期望值决定，不唯一标识错误种类。对照 macOS 推断。
 0x770a7e	low	0x770a60	0x770bd4	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x770a60..0x770bd4, +3@0x770a7b)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
 0x770c0c	low	0x770be0	0x770cc3	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x770be0..0x770cc3, +6@0x770c06)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。
 0x779a9d	low	0x779a80	0x779af6	L5-region	na:other	region:third	na:other	dup:ghidra-split	mid-insn(0x779a80..0x779af6, +4@0x779a99)	low_fde_sites	观测 从父 FDE 顺序解码，该字节位于指令内部。

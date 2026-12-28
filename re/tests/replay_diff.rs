@@ -1,11 +1,11 @@
-//! 回放消息级对拍的验收（`docs/136-replay-diff.md`）。
+//! 回放消息级对拍的验收（`re/docs/06-verification.md` §4、§562）。
 //!
 //! 四条硬要求（任务给的三条 + 一条自证）：
 //!
 //! 1. **一条完整回放**能从头跑到尾、不报错，并且逐批判定为一致；
 //! 2. **人为构造一处字段差异** ⇒ 比对器必须**指名道姓**报出来（负样本）；
 //! 3. **批内顺序**按声明口径处理：内容相同、顺序打乱 ⇒ 仍算内容命中，
-//!    但顺序判定失败（A 类，`docs/113`）；跨批的顺序改动则必须算失败；
+//!    但顺序判定失败；跨批的顺序改动则必须算失败；
 //! 4. 口径里声明排除的东西（tick / `effect_id` 绝对值 / 我方不产的消息）
 //!    确实被排除 —— 否则"全绿"是假的。
 //!
@@ -74,7 +74,7 @@ fn fire_batch(owner: i64, text: &str, x0: f64, y0: f64, flip: bool, tick: i64) -
         r#"{{"event":{{"FunctionFire":{{"soldier_id":{owner}}}}},"tick":{tick}}}"#
     )];
     for w in m.fire(owner, text, x0, y0, flip, 0) {
-        // 回放的记录域里没有这两条（`docs/136` §1.2 的 `unobserved_kinds`），
+        // 回放的记录域里没有这两条（见 `Policy::unobserved_kinds`），
         // 合成回放也不该有 —— 否则"合成语料"与"真语料"不是同一个形状。
         if w.contains("\"LifeQueuedDeath\"") || w.contains("\"QueueDestroyObstacle\"") {
             continue;
@@ -112,6 +112,20 @@ fn baseline_window() -> Vec<String> {
 // ---------------------------------------------------------------------------
 
 #[test]
+fn positional_and_named_coordinates_keep_negative_zero() {
+    for wire in [
+        r#"{"FunctionPoints":[519,-0,0,-0.0]}"#,
+        r#"{"FunctionPoints":{"owner_id":519,"start_x":-0,"start_y":0,"end_x":-0.0}}"#,
+    ] {
+        let msg = Msg::parse_wire(wire).unwrap();
+        assert_eq!(msg.get_f64("start_x").unwrap().to_bits(), (-0.0f64).to_bits());
+        assert_eq!(msg.get_f64("start_y").unwrap().to_bits(), 0.0f64.to_bits());
+        assert_eq!(msg.get_f64("end_x").unwrap().to_bits(), (-0.0f64).to_bits());
+        assert_eq!(msg.canonical(), wire);
+    }
+}
+
+#[test]
 fn complete_replay_runs_and_matches() {
     let p = write_replay("clean", &replay_text(&baseline_window()));
     let rep = run_file(&p, &Policy::default(), 8);
@@ -125,7 +139,6 @@ fn complete_replay_runs_and_matches() {
     assert!(rep.first.is_none(), "不该有分歧: {:?}", rep.first);
 }
 
-/// 未压缩的 JSONL 也要能读（`docs/78` 说回放可能是裸 JSONL）。
 #[test]
 fn replay_rows_require_one_event_and_one_integer_tick() {
     let good = r#"{"tick":0,"event":{"Example":{}}}"#;
@@ -141,6 +154,179 @@ fn replay_rows_require_one_event_and_one_integer_tick() {
         let raw = format!("{good}\n{bad}\n");
         assert!(Replay::from_bytes(raw.as_bytes()).is_err(), "{bad}");
     }
+}
+
+#[test]
+fn sequence_payloads_cannot_conceal_a_different_endpoint() {
+    let policy = Policy::default();
+    let before = Msg::parse_wire(r#"{"FunctionPoints":[519,0.0,1.0,2.0]}"#).unwrap();
+    let after = Msg::parse_line(r#"{"event":{"FunctionPoints":[519,0.0,1.0,3.0]},"tick":12}"#).unwrap();
+    let mapping = Msg::parse_line(
+        r#"{"tick":12,"event":{"FunctionPoints":{"owner_id":519,"start_x":0.0,"start_y":1.0,"end_x":3.0}}}"#,
+    ).unwrap();
+    let diffs = compare_msg(&before, &after, &policy);
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].path, "FunctionPoints.end_x");
+    let verdict = compare_batch(&[before], std::slice::from_ref(&after), &policy, 5);
+    assert!(!verdict.content_ok && !verdict.order_ok);
+    assert_eq!((verdict.unproduced, verdict.unobserved), (0, 0));
+    assert_eq!(after.body_raw, "[519,0.0,1.0,3.0]");
+    assert!(compare_msg(&mapping, &after, &policy).is_empty());
+    assert!(compare_batch(&[mapping], &[after], &policy, 5).content_ok);
+}
+
+#[test]
+fn payload_shapes_preserve_spelling_and_optional_field_presence() {
+    let policy = Policy::default();
+    let text = r#"{"FunctionPoints":[519,0.0,1.0,3e0]}"#;
+    let m = Msg::parse_wire(text).unwrap();
+    assert_eq!(m.canonical(), text);
+    assert_eq!(m.get("end_x").unwrap().raw, "3e0");
+    let object = Msg::parse_wire(r#"{"TurnLimitInfo":{"extra":1,"turn_limit":null}}"#).unwrap();
+    assert_eq!(object.body[0].name, "extra");
+    let missing = Msg::parse_wire(r#"{"TurnLimitInfo":{}}"#).unwrap();
+    let null = Msg::parse_wire(r#"{"TurnLimitInfo":[null]}"#).unwrap();
+    assert!(!compare_msg(&missing, &null, &policy).is_empty());
+    assert!(Msg::parse_wire(r#"{"ClearObstacles":[]}"#).is_ok());
+    for bad in [
+        r#"{"TurnLimitInfo":[]}"#, r#"{"TurnLimitInfo":[1,2]}"#, r#"{"Unknown":[]}"#,
+        r#"{"ClearObstacles":null}"#, r#"{"FunctionPoints":false}"#,
+    ] {
+        assert!(Msg::parse_wire(bad).is_err(), "{bad}");
+        let wrapped = format!(r#"{{"event":{bad},"tick":12}}"#);
+        assert!(Msg::parse_line(&wrapped).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn typed_unit_enums_cover_nested_alternates_in_all_nine_fields() {
+    use gw2_rebuild::graphwar_replay_reader::parse_event_line;
+
+    let events: Vec<_> = include_str!("../fixtures/event_layout_truth.jsonl").lines().map(|line| {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        Msg::parse_wire(row["event"].as_str().unwrap()).unwrap()
+    }).collect();
+    let enums: Vec<serde_json::Value> = include_str!("../fixtures/enum_codecs.jsonl")
+        .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let mut checked = 0;
+    for (tag, key, ty) in [
+        ("TeamInfo", "team", "GraphwarTeam"),
+        ("GameStateInfo", "game_state", "GraphwarGameState"),
+        ("EffectInfo", "effect_type", "EffectType"),
+        ("EntityEffectInfo", "effect_type", "EffectType"),
+        ("AxisModeInfo", "axis_mode", "AxisMode"),
+        ("FunctionModeInfo", "function_mode", "FunctionMode"),
+        ("TurnModeInfo", "turn_mode", "TurnMode"),
+        ("TimeModeInfo", "time_mode", "TimeMode"),
+        ("EndOfTurnInfo", "time_mode", "TimeMode"),
+    ] {
+        let schema = events.iter().find(|m| m.kind == tag).unwrap();
+        let row = enums.iter().find(|r| r["kind"] == "enum" && r["name"] == ty).unwrap();
+        for variant in row["variants"].as_array().unwrap() {
+            let object = format!("{{{variant}:null}}");
+            let mut fields = Vec::new();
+            let mut values = Vec::new();
+            for f in &schema.body {
+                let raw = if f.name == key { &object } else { &f.val.raw };
+                fields.push(format!(r#""{}":{}"#, f.name, raw));
+                values.push(raw.as_str());
+            }
+            for body in [format!("{{{}}}", fields.join(",")), format!("[{}]", values.join(","))] {
+                let line = format!(r#"{{"event":{{"{tag}":{body}}},"tick":1}}"#);
+                let projected = Msg::parse_line(&line).unwrap();
+                assert_eq!(projected.get_str(key).as_deref(), variant.as_str(), "{line}");
+                assert_eq!(projected.get(key).unwrap().raw, object);
+                let normalized = parse_event_line(&line).unwrap().to_json_line();
+                assert_eq!(Msg::parse_line(&normalized).unwrap().get(key).unwrap().raw, variant.to_string());
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(checked, 76);
+}
+
+#[test]
+fn unit_enum_objects_keep_shot_direction_and_observed_effects() {
+    use gw2_rebuild::_scaffold::replaydiff::split_batches;
+
+    let replay = Replay::from_bytes(br#"{"event":{"TeamInfo":[519,{"Team2":null}]},"tick":100}
+{"event":{"GameStateInfo":[{"CalculatingResults":null}]},"tick":101}
+{"event":{"FunctionInfo":[519,"x",null]},"tick":102}
+{"event":{"FunctionPoints":[519,1.0,2.0,3.0]},"tick":103}
+{"event":{"FunctionActive":[519,169]},"tick":104}
+{"event":{"EffectInfo":[7,3.0,4.0,{"ExplosionEffect":null},169]},"tick":105}
+{"event":{"GameStateInfo":{"game_state":{"ExecutingResults":null}}},"tick":106}"#).unwrap();
+    let batches = split_batches(&replay);
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].shots.len(), 1);
+    assert!(batches[0].shots[0].flip);
+    let effect = &replay.msgs[5];
+    let policy = Policy::default();
+    let verdict = compare_batch(&[], std::slice::from_ref(effect), &policy, 5);
+    assert_eq!(verdict.unproduced, 0);
+    assert!(!verdict.content_ok);
+    let flat = Msg::parse_wire(r#"{"EffectInfo":[7,3.0,4.0,"ExplosionEffect",169]}"#).unwrap();
+    assert_eq!(effect.get_str("effect_type"), flat.get_str("effect_type"));
+    let diffs = compare_msg(&flat, effect, &policy);
+    assert_eq!(diffs.len(), 1);
+    assert_eq!(diffs[0].path, "EffectInfo.effect_type");
+}
+
+#[test]
+fn enum_object_recognition_stays_scoped_to_its_field_and_type() {
+    for bad in [
+        r#"{"TeamInfo":[519,{"DeathEffect":null}]}"#,
+        r#"{"TeamInfo":[519,{"Team1":null,"Team2":null}]}"#,
+        r#"{"TeamInfo":[519,{"Team2":false}]}"#,
+        r#"{"Unknown":{"team":{"Team2":null}}}"#,
+    ] {
+        assert!(Msg::parse_wire(bad).unwrap().get_str("team").is_none(), "{bad}");
+    }
+    let msg = Msg::parse_wire(r#"{"FunctionInfo":[519,{"Team2":null},null]}"#).unwrap();
+    assert!(msg.get_str("function").is_none());
+}
+#[test]
+fn positional_replay_rows_follow_the_recorded_field_order() {
+    use gw2_rebuild::graphwar_game_recorder::EventInfo;
+
+    let mut seen = std::collections::BTreeSet::new();
+    for row in include_str!("../fixtures/event_layout_truth.jsonl").lines() {
+        let sample: serde_json::Value = serde_json::from_str(row).unwrap();
+        let object = sample["event"].as_str().unwrap();
+        let mapped = Msg::parse_wire(object).unwrap();
+        assert!(seen.insert(mapped.kind.clone()));
+        let fields = mapped.body.iter().map(|f| f.val.raw.as_str()).collect::<Vec<_>>().join(",");
+        let wire = format!(r#"{{"{}":[{}]}}"#, mapped.kind, fields);
+        let line = format!("[{wire},4294967295]");
+        let event = Msg::parse_line(&line).unwrap();
+        assert_eq!(event.tick, i64::from(u32::MAX));
+        assert_eq!(event.kind, mapped.kind);
+        assert_eq!(event.body, mapped.body, "{wire}");
+        assert_eq!(event.canonical(), wire);
+        let original = format!(r#"{{"event":{object},"tick":4294967295}}"#);
+        let expected: EventInfo = serde_json::from_str(&original).unwrap();
+        assert_eq!(serde_json::from_str::<EventInfo>(&line).unwrap(), expected, "{wire}");
+    }
+    assert_eq!(seen.len(), 74);
+}
+
+#[test]
+fn replay_tick_is_unsigned_even_when_coordinates_are_floats() {
+    use gw2_rebuild::graphwar_game_recorder::EventInfo;
+
+    let event = r#"{"TeamInfo":[519,"Team2"]}"#;
+    for tick in ["-1", "-0", "4294967296", "1.0", "0e0", "null", "true"] {
+        for text in [format!("[{event},{tick}]"), format!(r#"{{"event":{event},"tick":{tick}}}"#)] {
+            assert!(serde_json::from_str::<EventInfo>(&text).is_err(), "{text}");
+            assert!(Msg::parse_line(&text).is_err(), "{text}");
+        }
+    }
+    for text in ["[]".to_owned(), format!("[{event}]"), format!("[{event},1,2]"), format!("[1,{event}]")] {
+        assert!(Msg::parse_line(&text).is_err(), "{text}");
+    }
+    let extra = format!(r#"{{"event":{event},"tick":0,"other":true}}"#);
+    assert!(serde_json::from_str::<EventInfo>(&extra).is_ok());
+    assert!(Msg::parse_line(&extra).is_err());
 }
 
 #[test]
@@ -202,7 +388,7 @@ fn numeric_format_difference_is_classified_separately() {
     assert!(d2.iter().all(|f| !matches!(f.class, gw2_rebuild::_scaffold::replaydiff::DiffClass::NumericFormat)));
 }
 
-/// 字段顺序也要算差异（`docs/06-verification.md` (6-17.1) 的第三条）。
+/// 字段顺序也要算差异。
 #[test]
 fn field_order_difference_is_reported() {
     let policy = Policy::default();
@@ -229,7 +415,7 @@ fn order_inside_batch_is_multiset_by_declared_policy() {
     let observed = vec![a.clone(), b.clone()];
     let ours_swapped = vec![b, a];
     let v = compare_batch(&ours_swapped, &observed, &policy, 8);
-    assert!(v.content_ok, "内容（多重集）必须判命中 —— 这是 docs/113 的 A 类口径");
+    assert!(v.content_ok, "批内顺序变动应保留多重集");
     assert!(!v.order_ok, "顺序不同必须如实报出来（只是不算内容失败）");
     assert!(v
         .diffs
@@ -313,7 +499,7 @@ fn declared_exclusions_are_really_excluded() {
     // (c) 「我方不产」的消息被排除并计数，而不是算成失败
     //
     // ⚠️ 2026-11-07：默认 `Policy` 的 `produced_effects` 已从 2 类放宽到 **4 类**
-    // （`AshEffect` / `SparkEffect` 现在**是**我方产的，见 `docs/16` §37）。
+    // （`AshEffect` / `SparkEffect` 也属于我方产生的效果）。
     // 这一小段要测的是"排除机制"本身，所以**局部**收窄到只产 `ExplosionEffect`，
     // 不能再用全局默认值——否则测的是"我们现在产不产 Ash"，不是排除机制。
     let policy = Policy {
@@ -344,7 +530,7 @@ fn declared_exclusions_are_really_excluded() {
     assert!(v2.content_ok, "LifeQueuedDeath 回放里从来不存在，不能算分歧");
 }
 
-/// 回放里同一 tick 的连续完全重复报文要折叠（`docs/136` §2.4 的观测）。
+/// 回放里同一 tick 的连续完全重复报文要折叠。
 #[test]
 fn consecutive_duplicate_messages_are_collapsed() {
     let policy = Policy::default();

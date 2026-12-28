@@ -459,6 +459,7 @@ pub mod wire {
         }
         pub fn as_f64(&self) -> Option<f64> {
             match self.kind {
+                Kind::Int(0) if self.raw == "-0" => Some(-0.0),
                 Kind::Int(v) => Some(v as f64),
                 Kind::Num(v) => Some(v),
                 _ => None,
@@ -782,72 +783,73 @@ pub mod wire {
         pub tick: i64,
         pub kind: String,
         pub body: Vec<Field>,
-        /// 内层对象的**原始文本**。
+        /// 内层对象或数组的**原始文本**。
         pub body_raw: String,
     }
 
     impl Msg {
-        /// `{"Kind":{...}}` —— 我方 emitter 产出的形状。
-        pub fn parse_wire(wire: &str) -> Result<Msg, JsonError> {
-            let wire = wire.trim();
-            let v = P::new(wire).document()?;
-            let Kind::Obj(fields) = v.kind else {
-                return Err(JsonError("顶层不是对象".into()));
+        // Keep the original spelling and field order. A positional payload
+        // must supply every slot, even when the field accepts null.
+        fn from_event(tick: i64, event: Val) -> Result<Msg, JsonError> {
+            let Kind::Obj(fields) = event.kind else {
+                return Err(JsonError("event must be a single-key object".into()));
             };
-            if fields.len() != 1 {
-                return Err(JsonError(format!("顶层对象有 {} 个键，应为 1", fields.len())));
-            }
-            let f = &fields[0];
-            let body_raw = match &f.val.kind {
-                Kind::Obj(_) => f.val.raw.clone(),
-                _ => f.val.raw.clone(),
-            };
-            let body = match &f.val.kind {
-                Kind::Obj(inner) => inner.clone(),
-                _ => Vec::new(),
-            };
-            Ok(Msg { tick: -1, kind: f.name.clone(), body, body_raw })
-        }
-
-        /// 回放的一行：`{"event":{"Kind":{...}},"tick":N}`。
-        ///
-        /// 键序不假设：`event` / `tick` 谁先都行（实测都是 `event` 先）。
-        pub fn parse_line(line: &str) -> Result<Msg, JsonError> {
-            let v = P::new(line.trim()).document()?;
-            let Kind::Obj(fields) = v.kind else {
-                return Err(JsonError("行顶层不是对象".into()));
-            };
-            let mut event: Option<Val> = None;
-            let mut tick = None;
-            for f in fields {
-                match f.name.as_str() {
-                    "event" if event.is_none() => event = Some(f.val),
-                    "tick" if tick.is_none() => {
-                        let Kind::Int(t) = f.val.kind else {
-                            return Err(JsonError("expected an integer tick".into()));
-                        };
-                        tick = Some(t);
+            let [f]: [Field; 1] = fields.try_into()
+                .map_err(|_| JsonError("expected one event variant".into()))?;
+            let body = match f.val.kind {
+                Kind::Obj(inner) => inner,
+                Kind::Arr(items) => {
+                    let spec = crate::_scaffold::protocol::wire_spec(&f.name)
+                        .ok_or_else(|| JsonError(format!("未知事件 {} 的数组载荷", f.name)))?;
+                    if items.len() != spec.fields.len() {
+                        return Err(JsonError(format!(
+                            "{} 数组有 {} 项，应为 {} 项", f.name, items.len(), spec.fields.len()
+                        )));
                     }
-                    "event" | "tick" => return Err(JsonError(format!("duplicate {}", f.name))),
-                    other => {
-                        return Err(JsonError(format!("行里出现未知键 `{other}`")));
-                    }
+                    spec.fields.iter().zip(items)
+                        .map(|(&(name, _), val)| Field { name: name.into(), val })
+                        .collect()
                 }
-            }
-            let tick = tick.ok_or_else(|| JsonError("missing tick".into()))?;
-            let event = event.ok_or_else(|| JsonError("行里没有 `event`".into()))?;
-            let Kind::Obj(mut evs) = event.kind else {
-                return Err(JsonError("`event` 不是对象".into()));
-            };
-            if evs.len() != 1 {
-                return Err(JsonError(format!("`event` 有 {} 个变体，应为 1", evs.len())));
-            }
-            let f = evs.remove(0);
-            let body = match &f.val.kind {
-                Kind::Obj(inner) => inner.clone(),
-                _ => Vec::new(),
+                _ => return Err(JsonError(format!("{} 载荷应为对象或数组", f.name))),
             };
             Ok(Msg { tick, kind: f.name, body, body_raw: f.val.raw })
+        }
+
+        /// An event without a replay timestamp.
+        pub fn parse_wire(wire: &str) -> Result<Msg, JsonError> {
+            Self::from_event(-1, P::new(wire.trim()).document()?)
+        }
+
+        /// EventInfo can be a map or the sequence [event, tick]. Keep the
+        /// comparison tool strict about extra envelope fields.
+        pub fn parse_line(line: &str) -> Result<Msg, JsonError> {
+            let [event, tick] = match P::new(line.trim()).document()?.kind {
+                Kind::Arr(items) => items.try_into()
+                    .map_err(|_| JsonError("expected [event,tick]".into()))?,
+                Kind::Obj(fields) => {
+                    let (mut event, mut tick) = (None, None);
+                    for f in fields {
+                        match f.name.as_str() {
+                            "event" if event.is_none() => event = Some(f.val),
+                            "tick" if tick.is_none() => tick = Some(f.val),
+                            "event" | "tick" => return Err(JsonError(format!("duplicate {}", f.name))),
+                            other => return Err(JsonError(format!("unexpected replay key `{other}`"))),
+                        }
+                    }
+                    [
+                        event.ok_or_else(|| JsonError("missing event".into()))?,
+                        tick.ok_or_else(|| JsonError("missing tick".into()))?,
+                    ]
+                }
+                _ => return Err(JsonError("expected a replay map or sequence".into())),
+            };
+            let Kind::Int(t) = tick.kind else {
+                return Err(JsonError("expected an integer tick".into()));
+            };
+            if u32::try_from(t).is_err() || tick.raw == "-0" {
+                return Err(JsonError("expected an unsigned 32-bit tick".into()));
+            }
+            Self::from_event(t, event)
         }
 
         /// 规范化文本：`{"Kind":<body_raw>}`。两侧用同一条路径生成，
@@ -869,7 +871,30 @@ pub mod wire {
         }
 
         pub fn get_str(&self, name: &str) -> Option<String> {
-            self.get(name).and_then(|v| v.as_str().map(|s| s.to_string()))
+            let value = self.get(name)?;
+            if let Some(text) = value.as_str() {
+                return Some(text.to_owned());
+            }
+            // A unit enum may also arrive as {"Variant":null}. Decode only
+            // for consumers such as batch splitting. Keep the wire value intact.
+            let Kind::Obj(fields) = &value.kind else { return None };
+            let [tag] = fields.as_slice() else { return None };
+            if !matches!(tag.val.kind, Kind::Null) {
+                return None;
+            }
+            let ty = match (self.kind.as_str(), name) {
+                ("TeamInfo", "team") => "GraphwarTeam",
+                ("GameStateInfo", "game_state") => "GameState",
+                ("EffectInfo" | "EntityEffectInfo", "effect_type") => "EffectType",
+                ("AxisModeInfo", "axis_mode") => "AxisMode",
+                ("TurnModeInfo", "turn_mode") => "TurnMode",
+                ("FunctionModeInfo", "function_mode") => "FunctionMode",
+                ("TimeModeInfo" | "EndOfTurnInfo", "time_mode") => "TimeMode",
+                _ => return None,
+            };
+            crate::_scaffold::protocol::WIRE_VALUE_ENUMS.iter()
+                .any(|&(kind, names)| kind == ty && names.contains(&tag.name.as_str()))
+                .then(|| tag.name.clone())
         }
 
         /// 归一化后的"块签名"：同 kind 的消息按内容排序后比较，

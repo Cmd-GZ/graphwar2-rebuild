@@ -15,15 +15,16 @@ from pathlib import Path
 FIX = Path(__file__).resolve().parents[1] / "fixtures"
 TSV = "fde_review.tsv"
 PREFIX = "L6-sites-"
-SHA = "67fedd35fee6a5eb459722ee853534252575f7f183aa22e5958fe0f19dbcea1d"
+SHA = "2030a9b6653363fea90a6779940ace5d00557452b3d27de15600f130cd6703cf"
 SIZES = {"clap": 9, "godot": 13, "sort": 6, "runtime": 4, "interior": 14, "low": 130,
-         "tls": 2, "state": 12, "drops": 5, "audio": 2, "fmt": 7, "high": 2, "channels": 6, "medium": 2, "replay": 3}
+         "tls": 2, "state": 12, "drops": 5, "audio": 2, "fmt": 7, "high": 2, "channels": 6, "medium": 2, "replay": 3,
+         "expected": 2}
 FIELDS = ("addr group fde_start fde_end old_layer old_cls old_sub cls sub role probe evidence").split()
 PROBES = dict(clap="clap_argument_sites", godot="godot_drop_sites", sort="std_fde_edges",
               runtime="std_fde_edges", interior="fde_interiors", low="low_fde_sites",
               tls="f2_tls", state="f2_state_tables", drops="f2_drop_names", audio="audio_drop_sites",
               fmt="f2_fmt", high="f2_high_edges", channels="f2_high_edges", medium="f2_medium",
-              replay="replay_result_drop")
+              replay="replay_result_drop", expected="replay_expected")
 # The values are the enclosing FDE bounds and one observed direct predecessor.
 BLOCKS = {
     0x5E0C95: (0x5E0850, 0x5E0E05, 0x5E0BFD),
@@ -151,7 +152,7 @@ def generate():
     for group, tool in (("interior", fde_interiors), ("low", low_fde_sites)):
         for pc, desc in tool.validate(ctx, starts).items():
             add(group, pc, *desc, "观测 从父 FDE 顺序解码，该字节位于指令内部。")
-    for group in ("tls", "state", "drops", "audio", "fmt", "high", "medium", "replay"):
+    for group in ("tls", "state", "drops", "audio", "fmt", "high", "medium", "replay", "expected"):
         tool = import_module(PROBES[group])
         for pc, desc in tool.validate(starts.copy()).items():
             # The channel drops and state helpers share one emulation run.

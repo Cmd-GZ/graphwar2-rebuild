@@ -76,6 +76,19 @@ class ReviewTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "FDE review"):
                         review.check_projection(changed, self.entries)
 
+    def test_expected_formatters_are_entries_but_the_visitors_are_outside_the_denominator(self):
+        names = {pc: row["name"] for pc, row in self.entries.items() if row["layer"] == "L6-sites-expected"}
+        self.assertEqual(names, {
+            0x74E8F0: "<&dyn serde::de::Expected as core::fmt::Display>::fmt",
+            0x74FAC0: "<dyn serde::de::Expected as core::fmt::Display>::fmt",
+        })
+        self.assertTrue(all(self.entries[pc]["cls"] == "na:other" for pc in names))
+        self.assertTrue({0x3E5DB0, 0x47A910, 0x506AE0, 0x506B20, 0x506B40}.isdisjoint(self.entries))
+        wrong = self.raw.replace(b"<&dyn serde::de::Expected", b"<dyn serde::de::Expected")
+        self.assertNotEqual(wrong, self.raw)
+        with self.assertRaisesRegex(ValueError, "pinned FDE"):
+            review.classify(wrong)
+
     def test_replay_cleanup_instances_are_distinct_from_main_entries(self):
         names = {pc: row["name"] for pc, row in self.entries.items() if row["layer"] == "L6-sites-replay"}
         self.assertEqual(set(names), {0x37BC10, 0x396DE0, 0x37D0F0})
@@ -90,8 +103,8 @@ class ReviewTests(unittest.TestCase):
             review.classify(wrong)
 
     def test_block_edges_and_instruction_offsets_are_checked_before_the_digest(self):
-        self.assertEqual(len(self.entries), 217)
-        self.assertEqual(sum(r["attributed"] == "entry" for r in self.entries.values()), 65)
+        self.assertEqual(len(self.entries), 219)
+        self.assertEqual(sum(r["attributed"] == "entry" for r in self.entries.values()), 67)
         self.assertEqual(sum(r["name"].startswith("block(") for r in self.entries.values()), 4)
         self.assertEqual(sum(r["name"].startswith("mid-insn(") for r in self.entries.values()), 148)
         for pc, role, reason in (

@@ -39,7 +39,7 @@
 # L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。
 # L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。
 # L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。
-# L6-sites-* 按 FDE 和调用证据复核 217 个起点。其中 12 个覆盖 v3 旧名，保留原裁决。见 fixtures/fde_review.tsv。
+# L6-sites-* 按 FDE 和调用证据复核 219 个起点。其中 12 个覆盖 v3 旧名，保留原裁决。见 fixtures/fde_review.tsv。
 # L6-review-* 为 M6 的 Godot 余项与 v3 暂留的库入口复核，见 fixtures/entry_review.tsv 与 docs/06-verification.md §237。
 # L6-m6-{b,c,extra} 为 Teamwork 冻结样本复查及关联入口，见 fixtures/teamwork_followup.tsv 与 docs/06-verification.md §234。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
@@ -8854,14 +8854,14 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x74e640		0x130	0x12b	—	—	na:other	third-party	L1-location	0	0	3	2	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.121/src/read.rs
 0x74e770		0x110	0x10e	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x74e880		0x70	0x6c	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x74e8f0		0x80	0x13	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x74e8f0	<&dyn serde::de::Expected as core::fmt::Display>::fmt	0x80	0x13	—	entry	na:other	third-party	L6-sites-expected	0	0	0	0	0	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/replay_expected.py
 0x74e970		0xb0	0xaf	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x74ea20		0x80	0x7f	—	—	na:other	region:third	L5-region	8	7	0	0	8	0	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x74eaa0		0x910	0x90c	—	—	na:other	region:third	L5-region	0	0	2	2	0	1	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x74f3b0		0x2f0	0x159	—	—	na:other	region:third	L5-region	4	1	0	0	4	0	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x74f6a0		0x1a0	0x198	—	—	na:other	third-party	L1-location	0	0	0	0	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.204/src/de/mod.rs
 0x74f840		0x280	0x27f	—	—	na:other	derive:serde	L3-str	0	0	1	1	0	1	`#[derive(Serialize/Deserialize)]` 宏产物特征串（struct variant.0a boolean）⇒ 源码层只需写 struct + derive
-0x74fac0		0x10	0x9	—	—	na:other	region:third	L5-region	0	0	2	2	0	1	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x74fac0	<dyn serde::de::Expected as core::fmt::Display>::fmt	0x10	0x9	—	entry	na:other	third-party	L6-sites-expected	0	0	2	2	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/replay_expected.py
 0x74fad0		0x120	0xbb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x74fbf0		0x30	0x25	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x740000 内硬证据 31 条里 29 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x74fc20		0x280	0x278	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rand-0.8.5/src/rngs/adapter/reseeding.rs
