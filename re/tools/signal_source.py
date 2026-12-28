@@ -80,10 +80,65 @@ def verify(root):
             });
         }
     ''')
-    code = "".join("".join(clean(bridge)[0]).split()).partition("#[cfg(test)]")[0]
-    for key in ("constSIGNALS:[c_int;2]=[SIGUSR1,SIGUSR2];",
-                "fninstall(){lethandler=recordas*const()aslibc::sighandler_t;",
-                "inSIGNALS.into_iter().zip(saved.iter_mut())",
-                "libc::signal(signal,handler)", "fnrestore()", "sigaction(signal,&old,",
-                "fndispatch(handler:", "PENDING.swap(1,Relaxed)", "handler(SIGNALS["):
-        check(key in code, f"adapter missing {key}")
+
+    # These are checks on the local adapter, not on the original signal policy.
+    # Bind ownership checks and the final pending reset to their actual methods.
+    check_method(bridge, "action", '''
+        fn action(signal: c_int) -> Option<sigaction> {
+            let mut current = MaybeUninit::uninit();
+            unsafe {
+                if sigaction(signal, std::ptr::null(), current.as_mut_ptr()) != 0 {
+                    return None;
+                }
+                Some(current.assume_init())
+            }
+        }
+    ''')
+    check_method(bridge, "install", '''
+        pub(crate) fn install() {
+            let handler = record as *const () as libc::sighandler_t;
+            let mut saved = SAVED.lock().unwrap();
+            for (signal, slot) in SIGNALS.into_iter().zip(saved.iter_mut()) {
+                let Some(old) = action(signal) else { continue };
+                if old.sa_sigaction != handler {
+                    if unsafe { libc::signal(signal, handler) } != libc::SIG_ERR {
+                        *slot = Some(old);
+                    }
+                }
+            }
+        }
+    ''')
+    check_method(bridge, "dispatch", '''
+        pub(crate) fn dispatch(handler: extern "C" fn(c_int)) {
+            if PENDING.load(Relaxed) == 1 {
+                return;
+            }
+            let queue = PENDING.swap(1, Relaxed);
+            let len = usize::BITS - queue.leading_zeros() - 1;
+            for shift in (0..len).rev() {
+                handler(SIGNALS[(queue >> shift) & 1]);
+            }
+        }
+    ''')
+    check_method(bridge, "restore", '''
+        pub(crate) fn restore() {
+            let handler = record as *const () as libc::sighandler_t;
+            let mut saved = SAVED.lock().unwrap();
+            for (signal, slot) in SIGNALS.into_iter().zip(saved.iter_mut()) {
+                let Some(old) = slot.take() else { continue };
+                if action(signal).is_some_and(|a| a.sa_sigaction == handler) {
+                    unsafe { sigaction(signal, &old, std::ptr::null_mut()) };
+                }
+            }
+            PENDING.store(1, Relaxed);
+        }
+    ''')
+    declarations = tokens(clean(bridge)[1])
+    for decl in (
+        "const SIGNALS: [c_int; 2] = [SIGUSR1, SIGUSR2];",
+        "static SAVED: Mutex<[Option<sigaction>; 2]> = Mutex::new([None, None]);",
+        "static PENDING: AtomicUsize = AtomicUsize::new(1);",
+    ):
+        target = tokens([decl])
+        count = sum(declarations[i:i+len(target)] == target for i in range(len(declarations)))
+        check(count == 1, f"missing or ambiguous {decl}")

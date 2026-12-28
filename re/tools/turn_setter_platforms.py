@@ -4,11 +4,15 @@
 Execute the real add_event into a preallocated empty deque. Only the weak
 module lookup is simulated on the typed inbound path. Direct non-boolean
 flags and --negative word substitutions are machine-level source checks,
-not events a player is known to be able to generate.
+not events a player is known to be able to generate. The optional player
+arguments require release builds with named functions. They also check
+the two callers of the common deadline getter and the return guard.
 """
 
 import argparse
+from hashlib import sha256
 from itertools import product
+from pathlib import Path
 import struct
 import subprocess
 
@@ -17,7 +21,11 @@ from module_container_oracle import AndroidOracle
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE
 from unicorn import arm64_const as arm
 from unicorn import x86_const as x86
+from player_machine import player_elf_machines
+from turn_deadline_sites import KEYS, call_target, direct, instructions, read_sites, setup
+from turn_membership import Arm
 from windows_machine import WindowsMachine
+from windows_pe_check import ORIGINAL_SHA256, load_dll
 
 WORD = (1 << 32) - 1
 EXCLUSIVE = (1 << 64) - 1
@@ -37,7 +45,7 @@ def fields(flag, tick):
 
 class Subject:
     def __init__(self, android):
-        self.android = android
+        self.low_bit = android
         if android:
             m = self.m = AndroidOracle()
             nm = subprocess.check_output(["nm", "-S", "-C", "--defined-only", m.so], text=True)
@@ -65,6 +73,10 @@ class Subject:
             self.read_flag, self.read_tick = 0x18004ADF3, 0x18004ADF9
             m.hook(0x180052AA0, self.lookup)
 
+        self.allocate()
+
+    def allocate(self):
+        m = self.m
         self.turn, self.arc, self.queue = (m.alloc(n) for n in (56, 144, 88))
         for obj in (self.turn, self.arc, self.queue):
             m.wr(obj, struct.pack("<3Q", 8, 1, 0))
@@ -137,7 +149,7 @@ class Subject:
             check(m.rq(self.turn + 16) == EXCLUSIVE, "caller borrow")
             m.wq(self.turn + 16, 0)
         current = replace or self.args
-        active = current[0] & (1 if self.android else 255)
+        active = current[0] & (1 if self.low_bit else 255)
         result = info(current[1] if active else 0, 1 if flag & 1 else 5)
         expected.extend(
             [
@@ -145,7 +157,7 @@ class Subject:
                 ("write", 56, 4, flag),
                 ("write", 60, 4, tick),
                 ("queue", EXCLUSIVE),
-                ("read", self.read_flag, 56, 4 if self.android else 1),
+                ("read", self.read_flag, 56, 4 if self.low_bit else 1),
             ]
         )
         if active:
@@ -163,8 +175,7 @@ class Subject:
         return result
 
 
-def exercise(android, negative):
-    vm = Subject(android)
+def exercise(vm, negative):
     ticks = (0, 1, WORD)
     flags = (0, 1, 2, 3, 255, 256, WORD)
     received = [vm.run(int(mode != 5), tick, mode=mode) for tick, mode in product(ticks, range(6))]
@@ -178,26 +189,163 @@ def exercise(android, negative):
         hex(vm.read_flag),
         hex(vm.read_tick),
     )
+    substitutions = {}
     if negative:
         for before, after in ((1, 0), (0, 1), (1, 2), (1, 256), (1, 1)):
-            vm.run(before, 100, replace=(after, 200))
-    return received, direct
+            substitutions[before, after] = vm.run(before, 100, replace=(after, 200))
+    check(
+        len(received) == 18 and len(direct) == 21 and len(substitutions) == (5 if negative else 0),
+        "incomplete setter coverage",
+    )
+    return received, direct, substitutions
+
+
+class Rebuilt(Subject):
+    """Resolve the player symbols and verify the borrow and publication sites."""
+
+    def __init__(self, m, symbol, android):
+        self.m = m
+        self.low_bit = False
+        lookup = symbol(
+            "::GraphwarModuleContainer>::get_module_wk::<gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager>"
+        )[0]
+        self.remote = symbol("::GraphwarRemoteEventHandler>::handle_server_remote_event")[0]
+        self.add = symbol("::GraphwarEventQueue>::add_event")[0]
+        setter = symbol("::GraphwarTurnManager>::set_end_of_turn_tick")
+        self.setter = setter[0]
+        ops = instructions(m, android, setter)
+        [publish] = [op.address for op in ops if call_target(m, op, android) == self.add]
+        if android:
+            self.ip = arm.UC_ARM64_REG_PC
+            self.reg = (arm.UC_ARM64_REG_X0, arm.UC_ARM64_REG_X1, arm.UC_ARM64_REG_X2)
+            m.uc.hook_add(UC_HOOK_CODE, self.arm_lookup, begin=lookup, end=lookup)
+            [self.lock_pc] = [
+                op.address
+                for op in ops
+                if op.address < publish
+                and op.mnemonic == "str"
+                and op.op_str.startswith("x")
+                and op.op_str.endswith(", #0x10]")
+            ]
+            [self.read_flag] = [
+                op.address for op in ops if op.mnemonic == "ldrb" and op.op_str.endswith(", #0x38]")
+            ]
+            [self.read_tick] = [
+                op.address
+                for op in ops
+                if op.mnemonic == "ldr"
+                and op.op_str.startswith("w")
+                and op.op_str.endswith(", #0x3c]")
+            ]
+        else:
+            self.ip, self.reg = x86.UC_X86_REG_RIP, m.ARGS[:3]
+            m.hook(lookup, self.lookup)
+            [self.lock_pc] = [
+                op.address
+                for op in ops
+                if op.mnemonic == "mov"
+                and op.op_str.startswith("qword ptr [")
+                and op.op_str.endswith(" + 0x10], 0xffffffffffffffff")
+            ]
+            [self.read_flag] = [
+                op.address
+                for op in ops
+                if op.mnemonic == "cmp"
+                and op.op_str.startswith("byte ptr [")
+                and op.op_str.endswith(" + 0x38], 0")
+            ]
+            [self.read_tick] = [
+                op.address
+                for op in ops
+                if op.mnemonic == "mov"
+                and ", dword ptr [" in op.op_str
+                and op.op_str.endswith(" + 0x3c]")
+            ]
+        check(self.lock_pc < self.read_flag < self.read_tick < publish, "publication order")
+        self.allocate()
+        m.uc.ctl_flush_tb()
+
+
+def player(path, android, negative):
+    if android:
+        check(player_elf_machines([path]) == {path: 183}, "expected Android AArch64 player")
+        m = Arm(path)
+        data = m.data
+        flags = "-SC"
+    else:
+
+        class WindowsPlayer(WindowsMachine):
+            def specimen(self):
+                pe = load_dll(path, expect_sha=False)
+                check(pe.sha256 != ORIGINAL_SHA256, "reference passed as Windows player")
+                return pe
+
+        m = WindowsPlayer()
+        data = m.pe.data
+        flags = "-C"
+
+    lines = subprocess.check_output(["nm", flags, "--defined-only", path], text=True).splitlines()
+    check(data == path.read_bytes(), "player changed during inspection")
+    print(path.name, sha256(data).hexdigest())
+
+    def symbol(end):
+        matches = [line.split() for line in lines if line.endswith(end)]
+        check(len(matches) == 1, ("missing or ambiguous player method", end, len(matches)))
+        [row] = matches
+        start = int(row[0], 16)
+        if android:
+            size = int(row[1], 16)
+        else:
+            check(row[1] in ("T", "t") and start in m.text, ("missing COFF", end))
+            size = min(pc for pc in m.text if pc > start) - start
+        check(size > 0, end)
+        return start, size
+
+    sites = [symbol("::GraphwarTurnManager>::deadline_words")]
+    sites.extend(symbol(f"::{owner}>::{name}") for _, owner, name in KEYS[1:])
+    # Finish the separate setup-queue experiment before attaching setter hooks.
+    for test in (read_sites, direct, setup):
+        test(path.name, m, android, sites, False)
+    return exercise(Rebuilt(m, symbol, android), negative)
+
+
+def compare(reference, other, mismatches, negative):
+    rr, rd, rs = reference
+    pr, pd, ps = other
+    check(rr == pr, "18 inbound headers")
+    check(rd.keys() == pd.keys() and rs.keys() == ps.keys(), "coverage")
+    diff = [key for key in rd if rd[key] != pd[key]]
+    subs = [key for key in rs if rs[key] != ps[key]]
+    check(diff == ([(2, 1), (2, WORD)] if mismatches else []), ("direct", diff))
+    check(subs == ([(1, 2)] if mismatches and negative else []), ("substitutions", subs))
+    print("18 inbound headers matched, direct differences", diff, "substitution differences", subs)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("--check", required=True, action="store_true")
     p.add_argument("--negative", action="store_true")
+    p.add_argument("--windows-player", type=Path)
+    p.add_argument("--android-player", type=Path)
     args = p.parse_args()
     if not __debug__:
         p.error("run without -O")
-    wr, wd = exercise(False, args.negative)
-    ar, ad = exercise(True, args.negative)
-    check(len(wr) == len(ar) == 18 and wr == ar, "cross-platform remote")
-    check(len(wd) == len(ad) == 21 and wd.keys() == ad.keys(), "direct coverage")
-    differences = [key for key in wd if wd[key] != ad[key]]
-    check(differences == [(2, 1), (2, WORD)], differences)
-    print("18 paired inbound headers match; direct header differences:", differences)
+    win = exercise(Subject(False), args.negative)
+    arm64 = exercise(Subject(True), args.negative)
+    compare(win, arm64, True, args.negative)
+    for android, path, baseline in [
+        (False, args.windows_player, win),
+        (True, args.android_player, arm64),
+    ]:
+        if path:
+            compare(
+                baseline,
+                player(path.resolve(strict=True), android, args.negative),
+                android,
+                args.negative,
+            )
+        else:
+            print("SKIP player", "Android" if android else "Windows")
 
 
 if __name__ == "__main__":
