@@ -1,8 +1,8 @@
 //! The original loader feeds each file into Linux 0x3d6d70.
 //! The live replay tests use the same fixture's operation traces.
+use gw2_rebuild::_scaffold::replay_reader_model::load_game;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer;
-use gw2_rebuild::graphwar_replay_reader::load_game;
 
 #[derive(serde::Deserialize)]
 struct Tables {

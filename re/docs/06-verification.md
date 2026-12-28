@@ -16213,3 +16213,51 @@ rc=0
 test "$rc" = 101
 python3 re/tools/player_test_inventory.py --target "$t" --root "$tmp/source" "$tmp/log.jsonl"
 ```
+
+## 654. 回放首个压缩成员的读取上限
+
+〔观测〕[文件调用](#254-读取回放时的名字文件与解压器)中 Linux 原版 `0x3d7950` 请求 10,000,000 字节。为核对实际读到边界时的行为，[按钮对照](../tools/replay_click_pair.py)在列表稳定后替换文件，核对落盘文件与样本的 SHA-256，再给旧行发一次 `pressed`。仍从[启动实参](#651-同一回放行在一帧内被多次点击)看读取结果，同时检查标题和连续九帧的页面。
+
+| 压缩文件中的内容 | 启动时收到的事件 |
+|---|---|
+| 合法首个 GZIP 成员，分别为 9,999,999 或 10,000,000 字节 | 均为两条 |
+| 合法首个成员为 10,000,001 字节，或只保留它的前 10,000,000 字节 | 均为空 |
+| 完整 10,000,000 字节的成员后加一字节垃圾 | 两条 |
+| 9,999,999 字节的成员后接结束态成员，读取范围只含后者首字节 | 两条 |
+| 执行态与结束态两个完整小成员，或空成员后接执行态 | 前者两条，后者为空 |
+| 体积很小，解压后前 10,000,000 字节是含换行的无效行，随后才是两条事件 | 两条 |
+| 改动校验和，或两条有效行后追加非法 UTF-8 再压缩 | 均为空 |
+| 两条有效行之间插入一行 `!` 再压缩 | 两条 |
+
+〔观测〕七组两条的情形均为第 20 刻的房名 `play` 和第 21 刻的 `ExecutingResults`，进入对局。五组空向量均留在列表并有连接弹窗。十二组行标题始终是 `test`。由此能区分首个成员尾部缺一字节、成员外多一字节和解压后超长这三种情形。未测解压时耗尽内存的情形。
+
+〔观测〕Linux 原件、`ae42a87f` 和本次各五个不同映像对照。每版包括 rustc 1.99.1 开发、普通、录像库和 rustc 1.96.0 的 v0 与旧符号普通库。读取边界的 120 项变造记录被拒绝。另在本次五库重跑 §651 的 12 组，拒绝 176 项变造记录。
+
+```bash
+# 每组按 §651 准备好独立的客户端目录。--client 可重复传入。
+unshare --user --map-root-user --net bash -ec '
+  ip link set lo up
+  .reference/venv/bin/python -B re/tools/replay_click_pair.py --check --negative --read-limits \
+    --client "$1" --client "$2" --client "$3" --client "$4" --client "$5"
+' check "$DEBUG_CLIENT" "$PLAYER_CLIENT" "$VIDEO_CLIENT" "$PLAYER96_V0" "$PLAYER96"
+```
+
+## 655. 回放读取器与离线模型分离
+
+〔观测〕[读取器](../../src/graphwar_replay_reader.rs)保留目录枚举、文件读取、解压和逐行解析。[内存与目录模型](../scaffold/replay_reader_model.rs)由研究模块引入。测试直接调用离线模型，目录替换诊断仍走实际文件读取函数。两者共用行解析。开发配置不再通过读取器导出这些离线接口，玩家配置没有新增入口。
+
+〔观测〕与 `ae42a87f` 对照，§654 中每版四份优化库各跑 17 组合成样本，含 92 条事件、74 种标签。用[读取器生命周期](../tools/replay_reader_lifetime.py)与[异常清理](../tools/replay_reader_unwind.py)核对普通、录像和 1.96.0 v0 库，未将旧符号库计入这两项。[结果析构](../tools/replay_result_drop.py)另查 1.96.0 v0 库。文件接口由模拟器提供，真实 Godot 文件系统的检查见 §654。
+
+〔逐位〕在本次四份优化库上分别与 Linux 原件执行[完整语料对照](../tools/replay_corpus_pair.py)。每份库都读 401 个冻结文件、103,183 条事件、32 种标签。核对解压内容、行切分、事件标签与时刻、重新编码的明文和 GZIP 字节。此处对比原件与复原端的输出。若改为对比输入文件和重新编码的文件，则 321 份字节相同，明文有 101 行变化，差异限于 `FunctionPoints.end_x` 的数字写法。未比较内存填充字节。
+
+```bash
+P=.reference/venv/bin/python
+for lib in "$PLAYER" "$VIDEO" "$PLAYER96_V0_LIB" "$PLAYER96_LIB"; do
+  "$P" -B re/tools/replay_corpus_pair.py --check --player "$lib" --all || exit 1
+done
+for lib in "$PLAYER" "$VIDEO" "$PLAYER96_V0_LIB"; do
+  "$P" -B re/tools/replay_reader_lifetime.py --check --player "$lib" || exit 1
+  "$P" -B re/tools/replay_reader_unwind.py --check --player "$lib" || exit 1
+done
+"$P" -B re/tools/replay_result_drop.py --check --negative --player96 "$PLAYER96_V0_LIB"
+```

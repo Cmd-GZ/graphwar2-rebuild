@@ -1,7 +1,11 @@
-// Filesystem overrides and in-memory decoding for research builds.
+//! Directory models and in-memory decoding for research builds.
 use crate::_scaffold::replay_inflate::{is_gzip, InflateError};
+use crate::graphwar_game_recorder::EventInfo;
+use crate::graphwar_replay_reader::{append_event_lines, replay_file, FILE_READ_CAP};
+use flate2::read::GzDecoder;
+use std::io::Read;
 
-/// Byte length of [`REPLAY_DIR`].
+/// Byte length of [`REPLAY_DIR`](crate::graphwar_replay_reader::REPLAY_DIR).
 pub const REPLAY_DIR_LEN: usize = 15;
 
 /// Godot `FileAccess::ModeFlags::READ` constant.
@@ -29,15 +33,6 @@ impl ReplayReadError {
             ReplayReadError::NotUtf8 => "not-utf8",
             ReplayReadError::Empty => "empty",
         }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl GraphwarReplayReader {
-    pub(crate) fn read_path(path: String) -> Vec<EventInfo> {
-        let mut events = Vec::new();
-        Self::read_into(&path, &mut events);
-        events
     }
 }
 

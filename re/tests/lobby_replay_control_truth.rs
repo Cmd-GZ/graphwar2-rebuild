@@ -18,6 +18,7 @@ use replay::{
 };
 use serde_json::json;
 
+use gw2_rebuild::_scaffold::replay_reader_model::parse_event_lines;
 use gw2_rebuild::events::GameInfo;
 use gw2_rebuild::graphwar_game_recorder::{EventInfo, GraphwarEvent};
 use gw2_rebuild::graphwar_lan_vbox::{
@@ -30,7 +31,7 @@ use gw2_rebuild::graphwar_replay_control::{
     DEFAULT_AXIS_MODE, DEFAULT_FUNCTION_MODE, DEFAULT_TIME_MODE, DEFAULT_TURN_MODE, ENTRY_INFO_SIZE,
     RC_INNER_SIZE, STRUCT_SIZE,
 };
-use gw2_rebuild::graphwar_replay_reader::{parse_event_lines, GraphwarReplayReader};
+use gw2_rebuild::graphwar_replay_reader::GraphwarReplayReader;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
 // ===========================================================================
@@ -1109,7 +1110,7 @@ fn replay_control_time_mode_button_and_turn_limit_override_and_play_callback() {
 }
 
 /// 证据（观测）：使用从冻结真实回放语料抽样的原样 JSONL 行，端到端验证
-/// `graphwar_replay_reader::parse_event_lines` -> `ReplayScreenHarness::process`。
+/// `replay_reader_model::parse_event_lines` -> `ReplayScreenHarness::process`。
 #[test]
 fn replay_control_parses_real_replay_jsonl_end_to_end() {
     let raw_1782640359 = "\
@@ -1181,7 +1182,7 @@ fn replay_list_and_clicks_on_frozen_snapshot() {
 }
 
 fn check_replay_list(frozen: bool) {
-    use gw2_rebuild::graphwar_replay_reader::load_game;
+    use gw2_rebuild::_scaffold::replay_reader_model::load_game;
     use serde::Deserialize;
     use std::rc::Rc;
 

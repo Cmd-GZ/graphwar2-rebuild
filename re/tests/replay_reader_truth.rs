@@ -1,11 +1,9 @@
-//! Run the inputs observed by tools/replay_reader_oracle.py through the
-//! typed reader. GW2_ORACLE_PYTHON adds a direct comparison with all
-//! original load_game -> save_game compressed output bytes.
+//! Compare the offline reader model with the captured inputs. Setting
+//! GW2_ORACLE_PYTHON also replays the original load and save routines.
+use gw2_rebuild::_scaffold::replay_reader_model::{load_game, load_games};
 use gw2_rebuild::_scaffold::replaydiff::gz::crc32;
 use gw2_rebuild::graphwar_game_recorder::{compress_replay, EventInfo};
-use gw2_rebuild::graphwar_replay_reader::{
-    load_game, load_games, replay_file, GraphwarReplayReader, FILE_READ_CAP,
-};
+use gw2_rebuild::graphwar_replay_reader::{replay_file, GraphwarReplayReader, FILE_READ_CAP};
 use std::io::Read;
 
 #[derive(serde::Deserialize)]

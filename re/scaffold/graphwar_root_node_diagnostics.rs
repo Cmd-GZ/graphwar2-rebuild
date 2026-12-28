@@ -2,6 +2,7 @@
 use crate::_scaffold::live_client_diagnostics::LiveClientDiagnostics;
 use crate::_scaffold::protocol::Broadcast;
 use crate::_scaffold::receive_probe::ReceiveProbe;
+use crate::_scaffold::replay_reader_model::{load_game_at, parse_event_lines};
 use crate::_scaffold::root_wiring::{self, Wired};
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_campaign_control::CAMPAIGN_LEVEL_COUNT;
@@ -21,7 +22,6 @@ use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_play_screen_control::{
     PendingFunctionEntry, PlayPauseIcon, PlayScreenFrameSnapshot,
 };
-use crate::graphwar_replay_reader::{load_game_at, parse_event_lines};
 use crate::graphwar_setup_control::ChatButtonSlot;
 use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};

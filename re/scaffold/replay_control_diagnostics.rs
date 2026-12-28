@@ -37,7 +37,9 @@ impl Directory {
         if self.root() == REPLAY_DIR {
             reader.load_game(name.to_owned())
         } else {
-            GraphwarReplayReader::read_path(self.path(name))
+            let mut events = Vec::new();
+            GraphwarReplayReader::read_into(&self.path(name), &mut events);
+            events
         }
     }
 }

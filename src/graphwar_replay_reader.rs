@@ -1,10 +1,9 @@
 //! Replay file discovery and gzipped JSONL event decoding from `user://replays/`.
 
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/replay_reader_model.rs");
-
+#[cfg(feature = "gdext-bindings")]
 use std::io::Read;
 
+#[cfg(feature = "gdext-bindings")]
 use flate2::read::GzDecoder;
 #[cfg(feature = "gdext-bindings")]
 use godot::classes::{file_access::ModeFlags, DirAccess, FileAccess};
@@ -45,7 +44,7 @@ impl GraphwarReplayReader {
         events
     }
 
-    fn read_into(path: &String, events: &mut Vec<EventInfo>) {
+    pub(crate) fn read_into(path: &String, events: &mut Vec<EventInfo>) {
         if let Some(mut file) = FileAccess::open(path, ModeFlags::READ) {
             let data = file.get_buffer(i64::from(FILE_READ_CAP)).to_vec();
             let mut reader = GzDecoder::new(data.as_slice());
@@ -60,7 +59,7 @@ impl GraphwarReplayReader {
 pub const FILE_READ_CAP: u32 = 10_000_000;
 pub const LINE_SEP: &str = "\n";
 
-fn append_event_lines(text: &str, events: &mut Vec<EventInfo>) {
+pub(crate) fn append_event_lines(text: &str, events: &mut Vec<EventInfo>) {
     for line in text.split(LINE_SEP) {
         if let Some(info) = parse_event_line(line) {
             events.push(info);

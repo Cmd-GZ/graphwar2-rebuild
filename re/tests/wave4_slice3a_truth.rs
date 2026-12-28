@@ -17,12 +17,12 @@ use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::live_runtime::{
     LiveClientMode, LiveEntityRecord, LiveGameClient,
 };
+use gw2_rebuild::_scaffold::replay_reader_model::{load_game_at, ReplayReadError};
 use gw2_rebuild::_scaffold::server_clock::ServerThreadConfig;
 use gw2_rebuild::graphwar_game_server::{GraphwarGameServer, SERVER_DEFAULT_BIND_ADDR};
 use gw2_rebuild::graphwar_local_player_manager::LocalPlayerProfile;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
 use gw2_rebuild::graphwar_game_recorder::EventInfo;
-use gw2_rebuild::graphwar_replay_reader::{load_game_at, ReplayReadError};
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::turnstate::GameState;
 

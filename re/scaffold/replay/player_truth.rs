@@ -1,5 +1,6 @@
 //! Only the monotonic clock is substituted. Run the actual live client,
 //! including the backend-owned player, queue, and managers.
+use crate::_scaffold::replay_reader_model::load_game;
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
 use crate::graphwar_game_client::live_runtime::LiveGameClient;
@@ -7,7 +8,6 @@ use crate::graphwar_game_recorder::EventInfo;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_name_manager::GraphwarNameManager;
 use crate::graphwar_replay_player::GraphwarReplayPlayer;
-use crate::graphwar_replay_reader::load_game;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};

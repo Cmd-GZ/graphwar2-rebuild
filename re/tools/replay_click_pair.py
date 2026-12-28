@@ -2,9 +2,12 @@
 """Read one synthetic replay row repeatedly before Godot advances to the next frame."""
 
 import argparse
+import gzip
 import json
 import re
+import struct
 import subprocess
+import zlib
 from copy import deepcopy
 from pathlib import Path
 
@@ -28,8 +31,13 @@ SCENE = REPLAY_READY + r'''
                 quit(6)
                 return
         elif name != "base":
-            if DirAccess.copy_absolute(OS.get_environment("GW2_SRC")+"/"+name, path) != OK:
+            var source = OS.get_environment("GW2_SRC")+"/"+name
+            if DirAccess.copy_absolute(source, path) != OK:
                 quit(7)
+                return
+            var digest = FileAccess.get_sha256(path)
+            if digest.is_empty() or digest != FileAccess.get_sha256(source):
+                quit(8)
                 return
         button.emit_signal("pressed")
         labels.append(label.text)
@@ -114,6 +122,64 @@ def assets(work):
         (work / name).write_bytes(packed(records))
 
 
+READ_CAP = 10_000_000
+
+
+def stored_member(size, tail):
+    """Place the last trailer byte exactly at size, with both events in the last block."""
+    # A stored deflate block consumes five bytes in addition to its data.
+    capacity = 65535
+    blocks = (size - 18 + capacity + 4) // (capacity + 5)
+    n = size - 18 - blocks * 5
+    assert len(tail) + 2 <= n and n - (blocks - 1) * capacity >= len(tail)
+    plain = b"!" + b"x" * (n - len(tail) - 2) + b"\n" + tail
+    out = bytearray.fromhex("1f8b 0800 00000000 00ff")
+    for pos in range(0, n, capacity):
+        chunk = plain[pos:pos + capacity]
+        out.extend(struct.pack("<BHH", pos + len(chunk) == n, len(chunk), 65535 - len(chunk)))
+        out.extend(chunk)
+    out.extend(struct.pack("<II", zlib.crc32(plain), n))
+    assert len(out) == size and gzip.decompress(out) == plain
+    return bytes(out)
+
+
+def read_limits(work):
+    """Vary the source bytes independently from the expected backend vectors."""
+    play = (work / "play").read_bytes()
+    ending = (work / "end").read_bytes()
+    plain = gzip.decompress(play)
+    short = stored_member(READ_CAP - 1, plain)
+    exact = stored_member(READ_CAP, plain)
+    long = stored_member(READ_CAP + 1, plain)
+    expanded = b"!" + b"x" * (READ_CAP - 2) + b"\n" + plain
+    small = gzip.compress(expanded, mtime=0)
+    assert len(small) < READ_CAP and gzip.decompress(small)[READ_CAP:] == plain
+    # The decoder may have received both event lines before the damaged trailer.
+    corrupt = exact[:-8] + bytes([exact[-8] ^ 1]) + exact[-7:]
+    cases = []
+    events = {}
+
+    def add(name, data, valid):
+        path = work / name
+        path.write_bytes(data)
+        assert path.stat().st_size == len(data) and name not in events
+        cases.append((name, 5 if valid else 0))
+        events[name] = EVENTS["play"] if valid else []
+
+    add("short", short, True)
+    add("exact", exact, True)
+    add("long", long, False)
+    add("incomplete", long[:READ_CAP], False)
+    add("extra", exact + b"!", True)
+    add("second", short + ending, True)
+    add("concat", play + ending, True)
+    add("first_empty", (work / "empty").read_bytes() + play, False)
+    add("expanded", small, True)
+    add("crc", corrupt, False)
+    add("invalid_text", gzip.compress(plain + b"\xff\n", mtime=0), False)
+    add("bad_line", gzip.compress(plain.replace(b"\n", b"\n!\n", 1), mtime=0), True)
+    return cases, events
+
 def target(client):
     path = client / "libgw2_rebuild.so"
     with path.open("rb") as stream:
@@ -153,25 +219,25 @@ def observe(home, program, script, source, actions):
     return data, message["payload"]
 
 
-def checked(sample, actions, opening):
+def checked(sample, actions, opening, events):
     (labels, *pages), calls = sample
     steps = actions.split(",")
     assert labels == ["test"] * (len(steps) + 1), (actions, labels)
     expected = []
     for step in steps:
-        expected.extend([["start", EVENTS[step]], "step", "enable"])
+        expected.extend([["start", events[step]], "step", "enable"])
     expected.append("play")
     assert calls == expected, (actions, calls)
     return labels, calls, screens(pages, opening)
 
 
-def rejected_mutations(sample, actions, opening):
+def rejected_mutations(sample, actions, opening, events):
     """Each check changes a fresh copy of the original recording."""
     def reject(edit):
         changed = deepcopy(sample)
         edit(*changed)
         try:
-            checked(changed, actions, opening)
+            checked(changed, actions, opening, events)
         except AssertionError:
             return 1
         raise AssertionError(f"accepted a changed selection for {actions}")
@@ -201,17 +267,17 @@ def rejected_mutations(sample, actions, opening):
     return count
 
 
-def run(work, program, source, role, negative=False):
+def run(work, program, source, role, cases, events, negative=False):
     script = work / "click.gd"
     script.write_text(SCENE)
     trace = "const {library,symbols} = " + json.dumps(source) + ";\n" + TRACE
     result = {}
     rejected = 0
-    for actions, opening in CASES:
+    for actions, opening in cases:
         sample = observe(work / f"{role}-{actions}", program, script, trace, actions)
-        result[actions] = checked(sample, actions, opening)
+        result[actions] = checked(sample, actions, opening, events)
         if negative:
-            rejected += rejected_mutations(sample, actions, opening)
+            rejected += rejected_mutations(sample, actions, opening, events)
         print(role, actions, len(sample[1]), "calls, opening state", opening, flush=True)
     if negative:
         print("rejected", rejected, "changed recordings")
@@ -223,6 +289,7 @@ def main():
     parser.add_argument("--client", required=True, type=Path, action="append")
     parser.add_argument("--check", required=True, action="store_true")
     parser.add_argument("--negative", action="store_true", help="also reject mutations of the original trace")
+    parser.add_argument("--read-limits", action="store_true", help="check the file size and gzip boundaries")
     args = parser.parse_args()
     if not __debug__:
         parser.error("enable assertions")
@@ -234,9 +301,10 @@ def main():
     for client, spec in zip(clients, targets, strict=True):
         with pair(client) as (work, original, rebuilt):
             assets(work)
+            cases, events = read_limits(work) if args.read_limits else (CASES, EVENTS)
             if expected is None:
-                expected = run(work, original, LINUX, "original", args.negative)
-            actual = run(work, rebuilt, spec, "rebuilt")
+                expected = run(work, original, LINUX, "original", cases, events, args.negative)
+            actual = run(work, rebuilt, spec, "rebuilt", cases, events)
             assert actual == expected, client
             print(client, len(actual), "replay selections matched")
     print("matched", len(clients), "clients")

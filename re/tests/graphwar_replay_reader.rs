@@ -14,6 +14,7 @@
 //! | `empty_is_an_error` | 离线接口返回 `Empty` | 仅研究接口 |
 //! | `no_clock_in_this_layer` | 本层不推进 tick ⇒ 分工 (b) | **观测**（被调者里无时间函数） |
 use gw2_rebuild::_scaffold;
+use gw2_rebuild::_scaffold::replay_reader_model::*;
 use gw2_rebuild::graphwar_game_recorder;
 use gw2_rebuild::graphwar_replay_reader;
 
@@ -47,7 +48,7 @@ fn replay_file_does_not_double_the_slash() {
 fn load_games_keeps_order() {
     let names = load_games(vec!["1782640919", "1782642754"]);
     assert_eq!(names, vec!["1782640919", "1782642754"]);
-    // 空名跳过（目录里不该有，但迭代器模板会产出）
+    // 离线模型保留上游传入的空名。
     assert_eq!(load_games(vec!["", "a"]), vec!["", "a"]);
     assert!(load_games(Vec::<String>::new()).is_empty());
 }
@@ -75,24 +76,13 @@ fn load_game_parses_jsonl() {
 
 #[test]
 fn load_game_unzips() {
-    // _scaffold 里有一个只用 std 的 gunzip；这里用它的压缩方向不存在，
-    // 所以直接验证"非 gzip 也照样能读"+"gzip 魔数分流"。
+    // 明文只走离线诊断入口。
     let text = format!("{LINE_A}\n");
     assert!(!_scaffold::replay_inflate::is_gzip(text.as_bytes()));
     let evs = load_game_at("p", text.as_bytes()).unwrap();
     assert_eq!(evs.len(), 1);
 
-    // 造一条最小 gzip：deflate 存储块（stored block），CRC32 用 0
-    let mut gz = vec![
-        0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, // 头
-    ];
-    let body = text.as_bytes();
-    gz.push(0x01); // BFINAL=1, BTYPE=00 (stored)
-    gz.extend_from_slice(&(body.len() as u16).to_le_bytes());
-    gz.extend_from_slice(&(!(body.len() as u16)).to_le_bytes());
-    gz.extend_from_slice(body);
-    gz.extend_from_slice(&_scaffold::replaydiff::gz::crc32(body).to_le_bytes());
-    gz.extend_from_slice(&(body.len() as u32).to_le_bytes()); // ISIZE
+    let gz = gzip_stored(&text);
     assert!(_scaffold::replay_inflate::is_gzip(&gz));
     let evs = load_game_at("p", &gz).unwrap();
     assert_eq!(evs.len(), 1);
@@ -159,34 +149,38 @@ fn event_info_is_the_recorder_type() {
     assert_eq!(evs[0].to_json_line().contains("\"tick\":1234"), true);
 }
 
-// ══════════════════════════════════════════════════════════════════════════════════════════
-// T109（2026-11-28）：`load_game` 这个**原版入口本身**落码后的验收。
-// 判据全部来自 arm64 `0x3da370`（1612 B）的指令 —— 不是来自我方输出。
-// ══════════════════════════════════════════════════════════════════════════════════════════
-
-/// 造一条最小 gzip（deflate stored block）—— 与上面 `load_game_unzips` 同一份构造，抽出来复用。
+// 每个未压缩块最多 65535 字节。保留空正文的一块。
 fn gzip_stored(text: &str) -> Vec<u8> {
     let mut gz = vec![0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03];
     let body = text.as_bytes();
-    gz.push(0x01); // BFINAL=1, BTYPE=00 (stored)
-    gz.extend_from_slice(&(body.len() as u16).to_le_bytes());
-    gz.extend_from_slice(&(!(body.len() as u16)).to_le_bytes());
-    gz.extend_from_slice(body);
+    let mut tail = body;
+    loop {
+        let (block, next) = tail.split_at(tail.len().min(u16::MAX as usize));
+        let len = block.len() as u16;
+        gz.push(u8::from(next.is_empty()));
+        gz.extend_from_slice(&len.to_le_bytes());
+        gz.extend_from_slice(&(!len).to_le_bytes());
+        gz.extend_from_slice(block);
+        if next.is_empty() {
+            break;
+        }
+        tail = next;
+    }
     gz.extend_from_slice(&_scaffold::replaydiff::gz::crc32(body).to_le_bytes());
     gz.extend_from_slice(&(body.len() as u32).to_le_bytes()); // ISIZE
     gz
 }
 
 #[test]
-fn load_game_is_the_real_entry() {
-    // `0x3da370` 的语义：入参是**名字**（自己拼 `user://replays/`），返回 `Vec<EventInfo>`（**没有 Result**）。
+fn gzip_model_returns_typed_events_in_file_order() {
+    // 这里不打开实际文件。场景与回调另由 replay_click_pair.py 验收。
     let text = format!("{LINE_A}\n{LINE_B}\n");
     let evs: Vec<EventInfo> = load_game("1782642754", &gzip_stored(&text));
     assert_eq!(evs.len(), 2);
     assert!(matches!(&evs[0].event, GraphwarEvent::FunctionInfo(e) if e.owner_id == 635));
     assert_eq!(evs[0].tick, 1234);
     assert_eq!(evs[1].tick, 1235);
-    // 同一个名字走两条入口（超集 `load_game_at` vs 原版 `load_game`）结果一致
+    // 离线的两条入口对这份有效 gzip 读到相同事件。
     assert_eq!(
         event_names(&evs),
         event_names(&load_game_bytes("1782642754", &gzip_stored(&text)).unwrap())
@@ -255,4 +249,50 @@ fn invalid_crc_and_unknown_event_are_rejected() {
     gz[trailer..trailer + 4].fill(0);
     assert!(load_game("bad-crc", &gz).is_empty());
     assert!(parse_event_line(r#"{"event":{"TickInfo":{"current_tick":5}},"tick":1235}"#).is_none());
+}
+
+#[test]
+fn first_gzip_member_must_fit_the_read_window() {
+    // Compare equal file lengths with the last trailer byte inside or outside the cap.
+    use std::io::Read;
+    let cap = 10_000_000_usize;
+    let blocks = (cap - 18).div_ceil(u16::MAX as usize + 5);
+    let make = |size: usize| {
+        let mut raw = "!".repeat(size - 18 - 5 * blocks - LINE_A.len() - 2);
+        raw.push('\n');
+        raw.push_str(LINE_A);
+        raw.push('\n');
+        let bytes = gzip_stored(&raw);
+        assert_eq!(bytes.len(), size);
+        let mut decoded = String::new();
+        flate2::read::GzDecoder::new(bytes.as_slice())
+            .read_to_string(&mut decoded)
+            .unwrap();
+        assert_eq!(decoded, raw);
+        bytes
+    };
+    let mut exact = make(cap);
+    assert_eq!(load_game("exact", &exact)[0].tick, 1234);
+    exact.push(b'!');
+    let too_long = make(cap + 1);
+    assert_eq!(exact.len(), too_long.len());
+    assert_eq!(load_game("extra", &exact)[0].tick, 1234);
+    assert!(load_game("long", &too_long).is_empty());
+    assert!(load_game("incomplete", &too_long[..cap]).is_empty());
+}
+
+#[test]
+fn compressed_input_and_inflated_text_have_different_limits() {
+    let mut text = "!".repeat(9_999_999);
+    text.push('\n');
+    text.push_str(LINE_B);
+    let mut bytes = graphwar_game_recorder::compress_replay(text.as_bytes());
+    bytes.extend(gzip_stored(LINE_A));
+    assert!(bytes.len() < FILE_READ_CAP as usize);
+    let events = load_game("first", &bytes);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].tick, 1235);
+    let mut empty = gzip_stored("");
+    empty.extend(bytes);
+    assert!(load_game("empty", &empty).is_empty());
 }
