@@ -39,6 +39,14 @@ cargo build --locked --release --lib -p gw2-rebuild --no-default-features --feat
 
 A standalone export also supports `cargo build --locked --release --lib` with the same defaults. Add `--features video-codecs` to that shorter command for replay video export. The launchers above prepare assets, install the compiled extension and verify startup in Godot.
 
+For a **fresh standalone export**, the following optional checks use the native Rust toolchain. The first command builds and loads the library. The second builds a separate copy and starts Godot with generated assets. It needs the Cargo downloads from the first step and fontTools 4.69.1. Set `GODOT` to use a local Godot 4.7.2 executable.
+
+```sh
+# Linux example. Replace the target with your native Rust host triple.
+python3 -E -s -B -X utf8 build_support/player_ci.py player x86_64-unknown-linux-gnu
+python3 -E -s -B -X utf8 build_support/player_ci.py smoke x86_64-unknown-linux-gnu
+```
+
 ---
 
 ## Repository Layout

@@ -41,6 +41,22 @@ def _public(name: str) -> None:
 
 def _expected(name: str, raw: bytes) -> bytes:
     """Independently derive the allowed deltas from committed blobs."""
+    if name == WORKFLOW:
+        # Validate the range by the original command sites, independently of titles.
+        start = raw.index(b"\n      - name: Check test accounting and binary validation\n")
+        stop = raw.index(b"\n      - name: Build and load a clean player library without re/\n")
+        if start >= stop or raw[start:stop].count(b"\n      - ") != 5:
+            raise ValueError("review the research jobs in the native workflow")
+        data = raw[:start] + raw[stop:]
+        commands = b"run: python re/tools/native_ci.py "
+        if data.count(commands) != 3:
+            raise ValueError("review the standalone player commands")
+        data = data.replace(commands, b"run: python -E -s -B -X utf8 build_support/player_ci.py ")
+        return data.replace(
+            b"a clean player library without re/\n", b"the standalone player library\n", 1
+        ).replace(
+            b"the library for iPhoneOS without re/\n", b"the standalone library for iPhoneOS\n", 1
+        )
     if name in {"build.cmd", "play.cmd"}:
         return raw.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
     if name == "Cargo.toml":
@@ -92,8 +108,6 @@ def _manifest(repo: Path, commit: str):
         name = path.decode("utf-8")
         if name.startswith("re/") or name == "AGENTS.md":
             continue
-        if name == WORKFLOW:
-            continue
         _public(name)
         if kind != b"blob" or mode not in (b"100644", b"100755", b"120000"):
             raise ValueError(f"unsupported Git mode: {name}")
@@ -104,6 +118,10 @@ def _manifest(repo: Path, commit: str):
         "build.sh", "build.cmd", "play.cmd", "build_support/build_client.py",
         "README.md", "client/README.md", ".gitignore", ".gitattributes",
     }
+    if "build_support/player_ci.py" in objects:
+        anchors.update({WORKFLOW, "build_support/player_checks.py", "build_support/player_smoke.py"})
+    else:
+        objects.pop(WORKFLOW, None)
     if anchors - objects.keys():
         raise ValueError("incomplete source commit")
     query = b"".join(oid + b"\n" for _, oid in objects.values())

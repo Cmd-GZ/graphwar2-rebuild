@@ -85,10 +85,11 @@ def rust_sources():
     raise ValueError("GW2_RUST 仅支持 auto、mirror、direct、rsproxy、ustc 或 sjtu")
 
 
-def download(url, digest, offline, *, github_release=False, rust_servers=None):
+def download(url, digest, offline, *, github_release=False, rust_servers=None, cache=None):
     """Only publish a complete archive whose digest matches a pinned release."""
-    dest = CACHE / url.rsplit("/", 1)[-1]
-    CACHE.mkdir(parents=True, exist_ok=True)
+    cache = CACHE if cache is None else cache
+    dest = cache / url.rsplit("/", 1)[-1]
+    cache.mkdir(parents=True, exist_ok=True)
 
     def valid(path):
         h = hashlib.sha256() if len(digest) == 64 else hashlib.sha512()
@@ -109,7 +110,7 @@ def download(url, digest, offline, *, github_release=False, rust_servers=None):
         if mode != "direct":
             sources = ([url] if mode == "auto" else []) + [GITHUB_PROXY + url]
     errors = []
-    with TemporaryDirectory(dir=CACHE) as tmp:
+    with TemporaryDirectory(dir=cache) as tmp:
         partial = Path(tmp) / dest.name
         for index, source in enumerate(sources):
             print(f"下载并校验 {source}", flush=True)
@@ -140,11 +141,12 @@ def download(url, digest, offline, *, github_release=False, rust_servers=None):
     raise ValueError("\n".join(errors) + f"\n也可手动将 {sources[0]} 保存到 {dest} 再重试。")
 
 
-def godot_path(explicit, offline):
+def godot_path(explicit, offline, *, work=None):
     supplied = explicit or os.environ.get("GODOT")
     macos = sys.platform == "darwin" and not WINDOWS
     relative = Path("Godot.app") / MAC_EXECUTABLE if macos else Path(ENGINE)
-    install = TOOLS / ENGINE
+    tools = TOOLS if work is None else work / "tools"
+    install = tools / ENGINE
     engine = install / relative
     if supplied:
         engine = Path(shutil.which(str(supplied)) or supplied).expanduser().resolve()
@@ -156,9 +158,10 @@ def godot_path(explicit, offline):
             engine = existing
         else:
             url = f"https://github.com/godotengine/godot-builds/releases/download/{GODOT}-stable/{ENGINE}.zip"
-            package = download(url, ENGINE_SHA, offline, github_release=True)
-            TOOLS.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=TOOLS) as tmp:
+            cache = CACHE if work is None else work / "downloads"
+            package = download(url, ENGINE_SHA, offline, github_release=True, cache=cache)
+            tools.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=tools) as tmp:
                 root = Path(tmp) / "godot"
                 if macos:
                     # Keep the signed bundle, including resources and framework links.

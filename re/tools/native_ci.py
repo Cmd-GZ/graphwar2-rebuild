@@ -6,26 +6,23 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
-import platform
 import re
-import struct
 import subprocess
 import sys
 import tempfile
 
 from check_player_build_isolation import (
-    DESKTOP_TARGETS as TARGETS,
-    check_binary,
-    check_player_dep_info,
-    direct_player_inputs,
+    check_binary as check_binary, check_player_dep_info as check_player_dep_info,
     require,
 )
-from clean_player import check_player, check_tree, export_player
+from clean_player import export_player
+from check_player_export import check_export
+from player_ci import (
+    IOS, TARGETS, annotate, cargo_run, check_ios_library as check_ios_library,
+    failed_checks as failed_checks, native_host, summary,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
-IOS = "aarch64-apple-ios"
-IOS_HOST = "x86_64-apple-darwin"
-IOS_MINIMUM = "15.0"
 SUITES = (
     "enum_codec_truth",
     "event_layout_truth",
@@ -61,189 +58,30 @@ PRIVATE = {
 }
 
 
-def summary(message):
-    print(message, flush=True)
-    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(path, "a", encoding="utf-8") as out:
-            print(message + "\n", file=out)
-
-
-def annotate(level, message):
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        data = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-        print(f"::{level} title=Native player::{data}", flush=True)
-
-
-def failed_checks(output):
-    """Keep annotations limited to public test names, source locations and error codes."""
-    names = re.findall(r"^test ([a-zA-Z0-9_:]{1,150}) \.\.\. FAILED$", output, re.M)
-    sites = re.findall(
-        r"(?:panicked at |--> )((?:re/)?(?:tests|src)/[A-Za-z0-9_/]+\.rs:\d+:\d+)",
-        output.replace("\\", "/"),
-    )
-    codes = re.findall(r"^error\[(E\d{4})\]", output, re.M)
-    kinds = [
-        label
-        for text, label in (
-            ("error: linking with", "linker error"),
-            ("could not compile", "compilation failed"),
-            ("failed to get", "dependency unavailable"),
-            ("failed to download", "download failed"),
-            ("failed to run custom build command", "build script failed"),
-            ("process didn't exit successfully", "subprocess failed"),
+def player_stage(stage, target):
+    """Run only the player scripts from the selected commit in a fresh process."""
+    with tempfile.TemporaryDirectory(prefix="gw2-native-") as work:
+        root = Path(work).resolve() / "source"
+        commit = export_player(root)
+        print(f"Player {stage} from {commit}", flush=True)
+        subprocess.run(
+            [sys.executable, "-E", "-s", "-B", "-X", "utf8",
+             "build_support/player_ci.py", stage, target],
+            cwd=root, check=True,
         )
-        if text in output
-    ]
-    return list(dict.fromkeys(names + sites + codes + kinds))[:10]
-
-
-def cargo_run(cmd, **kwargs):
-    process = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        **kwargs,
-    )
-    print(process.stdout, flush=True)
-    if process.returncode:
-        items = failed_checks(process.stdout)
-        annotate(
-            "error", f"Cargo {cmd[1]} exited {process.returncode}. " + ", ".join(items)
-        )
-    return process
-
-
-def smoke(target):
-    sys.path.insert(0, str(ROOT))
-    from build_support.client_toolchain import godot_path
-
-    engine, _ = godot_path(None, False)
-    check_player(None, engine, False)
-    summary(
-        f"**Headless scene passed** · `{target}` · offline build from a second clean export. "
-        "Synthetic images, fonts and sounds only. No comparison to the original."
-    )
-
-
-def native_host(target):
-    machine = platform.machine().lower().replace("amd64", "x86_64")
-    if target == IOS:
-        # Both Mac architectures can build for iPhoneOS. Check the host rustc
-        # against the machine running Cargo, not the architecture of the dylib.
-        target = "aarch64-apple-darwin" if machine == "arm64" else IOS_HOST
-    system, arch, _ = TARGETS[target]
-    require((platform.system(), machine) == (system, arch), f"wrong host for {target}")
-    version = subprocess.check_output(["rustc", "-vV"], text=True)
-    print(version, flush=True)
-    require(f"host: {target}" in version.splitlines(), f"wrong Rust host for {target}")
-
-
-def check_ios_library(library):
-    """Check a device dylib without loading it into a macOS process."""
-    with library.open("rb") as f:
-        require(
-            f.read(16) == struct.pack("<4I", 0xFEEDFACF, 0x0100000C, 0, 6),
-            "expected a thin arm64 MH_DYLIB",
-        )
-
-    def xcode(*args):
-        return subprocess.check_output(
-            ["xcrun", "--sdk", "iphoneos", *args, str(library)], text=True
-        )
-
-    # macOS, Catalyst and the iOS simulator also produce arm64 dylibs.
-    commands = xcode("otool", "-l")
-    platforms = re.findall(r"^\s*platform\s+(\S+)\s*$", commands.lower(), re.M)
-    versions = re.findall(r"^\s*minos\s+(\S+)\s*$", commands.lower(), re.M)
-    require(
-        len(re.findall(r"^\s*cmd\s+LC_BUILD_VERSION\s*$", commands, re.M)) == 1
-        and "LC_VERSION_MIN_" not in commands
-        and platforms in (["ios"], ["2"]),
-        "expected one iPhoneOS device build record",
-    )
-    require(
-        versions in ([IOS_MINIMUM], [IOS_MINIMUM + ".0"]),
-        f"expected iOS {IOS_MINIMUM} minimum, got {versions}",
-    )
-    # A public symbol alone cannot establish that dyld exports it.
-    symbols = xcode("nm", "-gU")
-    try:
-        exports = xcode("objdump", "--macho", "--exports-trie")
-    except subprocess.CalledProcessError:
-        exports = xcode("llvm-objdump", "--macho", "--exports-trie")
-    text = re.findall(r"^\s*([\da-fA-F]+)\s+T\s+_gdext_rust_init\s*$", symbols, re.M)
-    trie = re.findall(r"^\s*0x([\da-fA-F]+)\s+_gdext_rust_init\s*$", exports, re.M)
-    require(
-        len(text) == len(trie) == 1 and int(text[0], 16) == int(trie[0], 16) > 0,
-        "expected a defined and exported gdext_rust_init function at one address",
-    )
+        check_export(ROOT, commit, root)
+        summary(f"Verified clean {stage} source at `{commit[:12]}` before and after the check.")
 
 
 def build_player(target):
-    with tempfile.TemporaryDirectory(prefix="gw2-native-") as work:
-        root = Path(work).resolve() / "source"
-        dest = root.parent / "build"
-        commit = export_player(root)
-        check_tree(root)
-        cmd = [
-            "cargo",
-            "build",
-            "--release",
-            "--locked",
-            "--lib",
-            "--target",
-            target,
-        ]
-        ios = target == IOS
-        env = dict(os.environ, CARGO_TARGET_DIR=str(dest))
-        if ios:
-            # Let host build scripts and the target select their respective SDKs.
-            env.pop("SDKROOT", None)
-            env["IPHONEOS_DEPLOYMENT_TARGET"] = IOS_MINIMUM
-        cargo_run(cmd, cwd=root, env=env).check_returncode()
-        # The filename and required source set match the Apple desktop profile.
-        system, _, name = TARGETS[IOS_HOST if ios else target]
-        library = dest / target / "release" / name
-        check_tree(root)
-        require(library.resolve(strict=True) == library, "unexpected library path")
-        if ios:
-            check_ios_library(library)
-        else:
-            check_binary(library, target)
-        files = direct_player_inputs(root, library)
-        errors = check_player_dep_info(
-            files, windows=system == "Windows", macos=system == "Darwin"
-        )
-        require(not errors, "\n".join(errors))
-        if ios:
-            summary(
-                f"**iPhoneOS library built** · `{target}` · `{commit[:12]}` · {len(files)} inputs, "
-                f"no research tree. Checked iOS {IOS_MINIMUM} minimum, device platform and exported entry. "
-                "No app packaging, signing, device run or original comparison."
-            )
-            return
-        subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-c",
-                "import ctypes,sys; ctypes.CDLL(sys.argv[1]).gdext_rust_init",
-                str(library),
-            ],
-            cwd=root,
-            check=True,
-        )
-        summary(
-            f"**Player library passed** · `{target}` · `{commit[:12]}` · {len(files)} inputs, "
-            "no research tree. Checked the binary header, loader and entry symbol. "
-            "No engine initialization or game assets."
-        )
+    player_stage("player", target)
 
 
-def results(output):
+def smoke(target):
+    player_stage("smoke", target)
+
+
+def _test_lines(output):
     counts = re.findall(
         r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;"
         r" (\d+) measured; (\d+) filtered out;",
@@ -259,11 +97,98 @@ def totals(counts):
     return tuple(sum(int(row[i]) for row in counts) for i in (1, 2, 3))
 
 
-def validate(counts, ignored, passed, *, windows=False):
-    private = (
-        PRIVATE | {"windows_function::original_windows_function_entries"}
-        if windows
-        else PRIVATE
+WINDOWS_ORACLE = "windows_function::original_windows_function_entries"
+
+
+def declared_cases(suite, windows):
+    """These integration suites use top-level tests plus one Windows-only module."""
+    source = (ROOT / "re/tests" / f"{suite}.rs").read_text(encoding="utf-8")
+    names = re.findall(
+        r"^#\[test\]\s*\n(?:#\[(?:cfg_attr|ignore|should_panic)\b[^\]]*\]\s*\n)*"
+        r"fn (\w+)\(",
+        source,
+        re.M,
+    )
+    require(
+        len(set(names)) == source.count("#[test]") > 0,
+        f"review test declarations for {suite}",
+    )
+    cases = set(names)
+    if windows and suite == "function_token_truth":
+        cases.add(WINDOWS_ORACLE)
+    return cases
+
+
+def results(output):
+    output = output.replace("\r\n", "\n")
+    counts, ignored, passed = _test_lines(output)
+    blocks = re.split(r"^[ \t]*Running (.+)$", output, flags=re.M)
+    return counts, ignored, passed, list(zip(blocks[1::2], blocks[2::2]))
+
+
+def suite_rows(blocks, windows):
+    """Account for each selected binary, including missing or aborted runs."""
+    suffix = r"\.exe" if windows else ""
+    private = PRIVATE | ({WINDOWS_ORACLE} if windows else set())
+    rows = {}
+    for label, text in blocks:
+        header = re.fullmatch(
+            r"(?:re/)?tests/(\w+)\.rs \((?:.*/)?\1-[0-9a-f]+" + suffix + r"\)",
+            label.replace("\\", "/"),
+        )
+        if not header or header[1] not in SUITES:
+            continue  # validate also requires exactly one block per selected suite
+        suite = header[1]
+        if suite in rows:
+            rows[suite] = ("duplicate", None)
+            continue
+        counts, ignored, passed = _test_lines(text)
+        if len(counts) != 1:
+            rows[suite] = ("incomplete", None)
+            continue
+        row = counts[0]
+        n, failed, skipped = totals(counts)
+        expected = declared_cases(suite, windows)
+        failures = re.findall(r"^test (\S+)(?: - should panic)? \.\.\. FAILED$", text, re.M)
+        if not (
+            re.findall(r"^running (\d+) tests?$", text, re.M) == [str(len(expected))]
+            and row[4:] == ("0", "0")
+            and n == len(passed)
+            and failed == len(failures)
+            and skipped == len(ignored)
+            and n + failed + skipped == len(expected)
+            and set(passed + failures + ignored) == expected
+            and set(ignored) == expected & private
+        ):
+            rows[suite] = ("inconsistent", None)
+            continue
+        state = "ran" if n else "ignored only"
+        if failed or row[0] != "ok":
+            state = "failed"
+        rows[suite] = (state, (n, failed, skipped))
+    return {name: rows.get(name, ("not reported", None)) for name in SUITES}
+
+
+def suite_table(rows):
+    lines = [
+        "| Regression suite | Passed | Failed | Ignored | Status |",
+        "| --- | ---: | ---: | ---: | --- |",
+    ]
+    for name, (state, counts) in rows.items():
+        values = " | ".join(map(str, counts)) if counts is not None else "— | — | —"
+        lines.append(f"| `{name}` | {values} | {state} |")
+    return "\n".join(lines)
+
+
+def validate(counts, ignored, passed, blocks, *, windows=False, report=False):
+    private = PRIVATE | ({WINDOWS_ORACLE} if windows else set())
+    rows = suite_rows(blocks, windows)
+    if report:
+        summary(suite_table(rows))
+    require(
+        len(rows) == len(blocks) == len(SUITES)
+        and all(state in {"ran", "ignored only"} for state, _ in rows.values()),
+        "missing, duplicate, failed or inconsistent suite results",
     )
     n, failed, skipped = totals(counts)
     require(
@@ -300,9 +225,10 @@ def regressions():
                 "GW2_PARITY_FULL",
                 "GW2_REQUIRE_REPLAY_SNAPSHOT",
                 "GW2_ORACLE_PYTHON",
+                "GW2_T126_PRINT_CHILD",
             )
         ),
-        "public checks cannot use local replay overrides",
+        "public checks cannot use local replay or child-process overrides",
     )
     cmd = [
         "cargo",
@@ -317,20 +243,28 @@ def regressions():
         cmd += ["--test", name]
     cmd += ["--", "--test-threads=1", "--format", "pretty"]
     process = cargo_run(cmd, cwd=ROOT)
-    counts, ignored, passed = results(process.stdout)
+    counts, ignored, passed, blocks = results(process.stdout)
+    windows = sys.platform == "win32"
     n, failed, skipped = totals(counts)
     if process.returncode != 0:
+        summary(suite_table(suite_rows(blocks, windows)))
         summary(
             f"**Regression command failed** · {failed} reported failures · {skipped} ignored "
             f"· {len(counts)}/{len(SUITES)} suites reported. No overall pass."
         )
-    if ignored:
+    not_run = set(ignored) & (PRIVATE | {WINDOWS_ORACLE})
+    if not_run:
         summary(
             "**Not run** · private replays, Windows DLL or explicit opt-in required\n\n"
-            + "\n".join(f"- `{name}`" for name in sorted(ignored))
+            + "\n".join(f"- `{name}`" for name in sorted(not_run))
         )
+    summary(
+        "**Scope** · Public regression tests use checked-in fixtures. "
+        "The optional recorder and replay machine-code "
+        "comparisons are outside the test counts."
+    )
     process.check_returncode()
-    validate(counts, ignored, passed, windows=sys.platform == "win32")
+    validate(counts, ignored, passed, blocks, windows=windows, report=True)
     ran = sum(int(row[1]) > 0 for row in counts)
     annotate(
         "notice",

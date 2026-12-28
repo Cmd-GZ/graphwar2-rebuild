@@ -22,12 +22,13 @@ python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT"
 python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-codecs
 ```
 
-先检查导出，再在副本里构建。导出器从指定提交归档玩家路径，另一个检查器从同一提交的完整 Git 树排除 `re/`、`AGENTS.md` 和研究工作流，直接读对象核对字节。两边不共用选取清单。检查器拒绝未审核路径、漏件、多件、硬链接替换和错误的链接目标。POSIX 逐个比对普通文件权限与符号链接。Windows 逐个比对链接的文本表示，不报告 POSIX 权限通过。构建产生的 `.gw2-build/` 或 `target/` 会让干净树复查失败。
+先检查导出，再在副本里构建。导出器从指定提交归档玩家路径，另一个检查器从同一提交的完整 Git 树排除 `re/` 和 `AGENTS.md`，直接读对象核对字节。两边不共用选取清单。检查器拒绝未审核路径、漏件、多件、硬链接替换和错误的链接目标。POSIX 逐个比对普通文件权限与符号链接。Windows 逐个比对链接的文本表示，不报告 POSIX 权限通过。构建产生的 `.gw2-build/` 或 `target/` 会让干净树复查失败。
 
 允许的内容变化限于下列范围。
 
 - `Cargo.toml` 和 `Cargo.lock` 只做下述单包转换。
 - 根说明去掉 `Repository Layout` 和 `Development & Verification`，客户端说明去掉 `Developer Workflow`。保留玩家命令、版权与许可声明，核对三个相对链接和资源包章节标题。
+- 只有包含 `build_support/player_ci.py` 的版本才导出 `.github/workflows/native.yml`。删去五个研究步骤，调整两处步骤标题，将玩家构建、启动、iPhoneOS 编译三条命令指向独立入口。平台矩阵、条件、工具安装和最小权限与来源提交相同。研究检出仍执行原有测试。
 - `build.cmd` 和 `play.cmd` 按 `.gitattributes` 输出 CRLF。其余共享文件逐字节保留，含源码、场景、资源清单、`compat/`、`build_support/` 和 `build.sh`。
 
 〔观测〕用本批工具在 Linux 核对 `ba5204af` 的独立副本，475 个普通文件、45 个符号链接。`python3 -m unittest discover -s re/tools -p 'test_player_export.py'` 覆盖漏改文件、执行位变化、越界链接和锁文件偏差。另以空索引核对忽略规则，旧规则会漏三个 UID，其中 `client/gw2rebuild.gdextension.uid` 是 `stage_views` 的必需输入。已在完整仓库为这三项保留例外。此处 Windows 文本链接的负例使用合成副本。
@@ -389,6 +390,9 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; exec "$@"' -- 
 
 ```bash
 python3 re/tools/test_native_ci.py
+python3 re/tools/test_player_ci.py
+python3 re/tools/test_player_export.py
+python3 re/tools/test_player_readmes.py
 python3 re/tools/native_ci.py tests x86_64-unknown-linux-gnu
 python3 re/tools/native_ci.py player x86_64-unknown-linux-gnu
 # 在隔离 Python 环境中安装生成测试字体所需的工具
@@ -396,9 +400,18 @@ python3 -m pip install fonttools==4.69.1
 python3 re/tools/native_ci.py smoke x86_64-unknown-linux-gnu
 ```
 
-- `tests` 对 `gw2-re` 关闭默认功能，运行[脚本](../tools/native_ci.py)所列的公开测试与仓库夹具。事件布局检查按字段位置和线上字节比较，各平台内存里的空值首字另见[验证 §111](06-verification.md#111-各端事件解码与空值)。摘要区分执行通过、失败、忽略和整组未执行。核对每条执行结果、忽略名单和完整套件数。私有测试意外通过、重复、漏报、被过滤、进程失败都会使检查失败。Windows x64 多编入 `windows_function::original_windows_function_entries`，需要自备 DLL 和快照。
-- `player` 按当前提交导出白名单文件，用独立 Cargo 目录和 `player-build` 编译无视频库。检查依赖清单、目标格式和架构，在新进程加载动态库并查找 `gdext_rust_init`。这一步只到符号查找，仍需另验 Godot 初始化、资源导入、显示、视频和原版对照。Windows 这一步走 MSVC，原版数值环境见[验证 §360](06-verification.md#360-windows-玩家库的数学调用)。
+- `tests` 对 `gw2-re` 关闭默认功能，运行[脚本](../tools/native_ci.py)所列的公开测试与仓库夹具。事件布局检查按字段位置和线上字节比较，各平台内存里的空值首字另见[验证 §111](06-verification.md#111-各端事件解码与空值)。摘要区分执行通过、失败、忽略和整组未执行。按 Cargo 输出的测试源路径与可执行文件名配对，逐组核对测试声明、开始和结束数量、每条结果及忽略名单。私有测试意外通过、重复、漏报、被过滤、进程失败都会使检查失败。Windows x64 多编入 `windows_function::original_windows_function_entries`，需要自备 DLL 和快照。
+- `player` 按当前提交导出玩家文件，由副本自己的脚本用独立 Cargo 目录和默认特性编译无视频库。检查依赖清单、目标格式和架构，在新进程加载动态库并查找 `gdext_rust_init`。这一步只到符号查找，仍需另验 Godot 初始化、资源导入、显示、视频和原版对照。Windows 这一步走 MSVC，原版数值环境见[验证 §360](06-verification.md#360-windows-玩家库的数学调用)。
 - `smoke` 重新导出另一份干净源码，用公开的 `build.cmd` 或 `build.sh` 离线构建，资源全部生成，字体只画方框。检查占位来源、Godot 导入、主场景、装入的库与本次构建输出、同目标 `.d` 依赖。先前的 `player` 步骤提供 Cargo 下载缓存，两个构建目录互不共用。CI 下载的 [fontTools](https://pypi.org/project/fonttools/4.69.1/) 纯 Python wheel 固定 SHA-256。已备齐依赖时也可运行 `python3 re/tools/clean_player.py --check-placeholder --godot "$GODOT"`。
+
+独立源码副本直接使用以下入口。`player` 在副本根目录调用 Cargo，将产物放到新临时目录。`smoke` 另建临时副本，Godot 下载、资源导入及用户目录互相隔离。引擎可由 `GODOT` 指定，离线构建前需备齐 Cargo 依赖与字体工具。两条命令均拒绝含研究目录、旧产物或素材缓存的检出。完整工程的研究入口会在新的 Python 进程中调用相同脚本，在执行前后都对照导出提交。模块集合从副本 `src/` 读取，完整工程再与 Android 原件模块表独立比较。
+
+```bash
+python3 -E -s -B -X utf8 build_support/player_ci.py player x86_64-unknown-linux-gnu
+python3 -E -s -B -X utf8 build_support/player_ci.py smoke x86_64-unknown-linux-gnu
+```
+
+〔观测〕本机 Linux x86-64 的隔离预演中，公开回归 19 个套件有 16 个实际执行，123 项通过，0 项失败，10 项忽略。`replay_player_truth`、`replay_function_truth`、`diffconv_parity` 三组全为忽略项。复制同一套件补数量、跨组调换通过项或私有项、套件与执行文件错配、篡改开始数量或公开测试名都会被拒绝。玩家库与合成资源启动另行实跑。该次没有在公开环境执行原版二进制、私人回放、签名或设备测试。
 - 公开任务不接收原版包、私有回放或玩家目录，不发布构建产物。仓库内有真值的部分可检验所选字段。合成用例仅用于回归。没有运行的项目不计作通过或原版复原证据。
 
 〔观测〕[`387630b3`](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52032333539) 和 [`d45789c7`](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52036255939) 两次均未分配到 Apple Silicon 运行器，iOS 步骤也未执行。现在将 iPhoneOS 交叉编译放在 Intel Mac 上，Apple Silicon 的桌面任务仍需独立通过。Linux 同时跑四个 Android 校验器的合成测试，不安装 SDK 或导出 APK。

@@ -895,7 +895,8 @@ class Installation(TempCase):
         stage = self.tmp / "client"
         stage.mkdir()
         with patch.object(build, "WORK", self.tmp), patch.object(build.subprocess, "run", run):
-            for result in (b"", b"ERROR: missing texture\nGW2_CLIENT_READY\n",
+            for result in (b"", b"NOT_GW2_CLIENT_READY\n", b"GW2_CLIENT_READY_BUT_FAILED\n",
+                           b"ERROR: missing texture\nGW2_CLIENT_READY\n",
                            b"GW2_CLIENT_READY\nCrashHandlerException: Program crashed with signal 11\n"):
                 with self.assertRaisesRegex(ValueError, "smoke"):
                     build.check_engine("godot", stage)

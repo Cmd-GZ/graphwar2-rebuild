@@ -379,7 +379,7 @@ class CleanPlayer(unittest.TestCase):
             "compat/runtime/bot_workers.rs",
         ]
         stage = root.resolve()
-        for name in files:
+        for name in set(files) | {"src/graphwar_video_writer.rs"}:
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             (stage / name).touch()
         paths = [str(stage / p).replace(" ", "\\ ") for p in files]
@@ -465,10 +465,10 @@ class CleanPlayer(unittest.TestCase):
                 with (
                     self.subTest(arch=arch, placeholder=placeholder),
                     patch.dict(os.environ, overrides),
-                    patch.object(clean.sys, "platform", "darwin"),
-                    patch.object(clean.platform, "machine", return_value=arch),
+                    patch.object(clean.player_smoke.sys, "platform", "darwin"),
+                    patch.object(clean.player_smoke.platform, "machine", return_value=arch),
                     patch.object(clean, "export_player", side_effect=export),
-                    patch.object(clean, "make_test_font") as font,
+                    patch.object(clean.player_smoke, "make_test_font") as font,
                     patch.object(clean.subprocess, "run", side_effect=run) as runner,
                     redirect_stdout(StringIO()) as output,
                 ):
@@ -487,10 +487,10 @@ class CleanPlayer(unittest.TestCase):
         def verify():
             clean.verify_build(self.root, windows=False, macos=True, video=False)
 
-        with patch.object(clean.platform, "machine", return_value="x86_64"):
+        with patch.object(clean.player_smoke.platform, "machine", return_value="x86_64"):
             with self.assertRaisesRegex(ValueError, "native macOS"):
                 verify()
-        with patch.object(clean.platform, "machine", return_value="arm64"):
+        with patch.object(clean.player_smoke.platform, "machine", return_value="arm64"):
             binary = lib.read_bytes()
             for bad in (
                 binary[:8],
@@ -527,7 +527,7 @@ class CleanPlayer(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "requires POSIX symlinks")
     def test_mac_does_not_follow_build_links(self):
         lib = self.mac_build(self.root)
-        with patch.object(clean.platform, "machine", return_value="arm64"):
+        with patch.object(clean.player_smoke.platform, "machine", return_value="arm64"):
             for path in (
                 lib,
                 lib.with_suffix(".d"),

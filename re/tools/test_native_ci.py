@@ -1,6 +1,7 @@
 """Negative controls for the public native build and test report."""
 
 from pathlib import Path
+import platform
 import struct
 import subprocess
 import sys
@@ -113,8 +114,8 @@ class NativeCI(unittest.TestCase):
         ):
             with (
                 self.subTest(arch=arch),
-                patch.object(ci.platform, "system", return_value="Darwin") as system,
-                patch.object(ci.platform, "machine", return_value=arch),
+                patch.object(platform, "system", return_value="Darwin") as system,
+                patch.object(platform, "machine", return_value=arch),
                 patch.object(
                     ci.subprocess, "check_output", return_value=f"host: {host}\n"
                 ) as rustc,
@@ -202,13 +203,24 @@ class NativeCI(unittest.TestCase):
 
     def test_report_rejects_missing_suites_and_false_passes(self):
         report = (
+            "     Running tests/a.rs (target/debug/deps/a-a12b3)\n"
+            "\nrunning 2 tests\n"
             "test fixture ... ok\n"
             "test negative - should panic ... ok\n"
             "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
+            "     Running tests/b.rs (target/debug/deps/b-a12b3)\n"
+            "\nrunning 1 test\n"
             "test private ... ignored, requires local data\n"
             "test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
         )
+
+        def cases(suite, windows):
+            if suite == "a":
+                return {"fixture", "negative"}
+            return {"private", ci.WINDOWS_ORACLE} if windows else {"private"}
+
         with (
+            patch.object(ci, "declared_cases", side_effect=cases),
             patch.object(ci, "SUITES", ("a", "b")),
             patch.object(ci, "PRIVATE", {"private"}),
         ):
@@ -217,7 +229,13 @@ class NativeCI(unittest.TestCase):
             ci.validate(*parsed)
             with self.assertRaises(ValueError):
                 ci.validate(*parsed, windows=True)
-            windows = report.replace("1 ignored;", "2 ignored;").replace(
+            self.assertEqual(
+                ci.suite_rows(parsed[3], windows=False),
+                {"a": ("ran", (2, 0, 0)), "b": ("ignored only", (0, 0, 1))},
+            )
+            windows = report.replace("/", "\\").replace("a12b3)", "a12b3.exe)")
+            windows = windows.replace("running 1 test", "running 2 tests")
+            windows = windows.replace("1 ignored;", "2 ignored;").replace(
                 "test private",
                 "test windows_function::original_windows_function_entries ... ignored\ntest private",
             )
@@ -226,6 +244,19 @@ class NativeCI(unittest.TestCase):
                 ci.validate(*ci.results(windows))
             for bad in (
                 report.split("test private")[0],
+                report.replace("tests/b.rs", "tests/a.rs").replace("deps/b-", "deps/a-"),
+                report.replace("deps/b-", "deps/a-"),
+                report.replace("tests/b.rs", "tests/unknown.rs"),
+                report.replace("running 1 test", "running 2 tests"),
+                report.replace("test fixture", "test negative"),
+                report.replace("test fixture", "test unrelated"),
+                report.replace("2 passed", "1 passed").replace("0 passed", "1 passed"),
+                report.replace("test fixture ... ok\n", "").replace(
+                    "test private ...", "test fixture ... ok\ntest private ..."
+                ),
+                report.replace("test negative - should panic ... ok\n", "").replace(
+                    "running 2 tests", "running 1 test"
+                ).replace("2 passed", "1 passed"),
                 report.replace("test fixture", "test private"),
                 report.replace("test private", "test unrelated"),
                 report.replace("ignored, requires local data", "ok"),
@@ -236,6 +267,57 @@ class NativeCI(unittest.TestCase):
             ):
                 with self.subTest(bad), self.assertRaises(ValueError):
                     ci.validate(*ci.results(bad))
+
+    def test_report_stale_declared_inputs_and_aborted_suites(self):
+        valid = "     Running tests/events.rs (target/debug/deps/events-801b70a)\n"
+        failed = valid + (
+            "running 1 test\n"
+            "test one ... FAILED\n"
+            "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+        )
+        with (
+            patch.object(ci, "SUITES", ("events", "diff_conv")),
+            patch.object(ci, "declared_cases", return_value={"one"}),
+        ):
+            rows = ci.suite_rows(ci.results(failed)[3], False)
+            self.assertEqual(rows["events"], ("failed", (0, 1, 0)))
+            self.assertEqual(rows["diff_conv"], ("not reported", None))
+            rows = ci.suite_rows(ci.results(valid)[3], False)
+            self.assertEqual(rows["events"], ("incomplete", None))
+            self.assertIn("| — | — | — | incomplete |", ci.suite_table(rows))
+            rows = ci.suite_rows(ci.results(failed * 2)[3], False)
+            self.assertEqual(rows["events"], ("duplicate", None))
+
+    def test_ignored_cases_are_reviewed_by_suite(self):
+        for windows in (False, True):
+            with self.subTest(windows=windows):
+                cases = {name: ci.declared_cases(name, windows) for name in ci.SUITES}
+                private = ci.PRIVATE | ({ci.WINDOWS_ORACLE} if windows else set())
+                for case in private:
+                    self.assertEqual(sum(case in names for names in cases.values()), 1)
+                self.assertEqual(
+                    {name for name, names in cases.items() if names <= private},
+                    {"replay_player_truth", "replay_function_truth", "diffconv_parity"},
+                )
+
+    def test_public_command_does_not_fall_back_to_local_evidence(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(ci, "ROOT", Path(tmp)),
+            patch.object(ci, "cargo_run") as run,
+            patch.dict(ci.os.environ, clear=True),
+        ):
+            for name in (
+                "GW2_REPLAY_DIR", "GW2_PARITY_FULL", "GW2_REQUIRE_REPLAY_SNAPSHOT",
+                "GW2_ORACLE_PYTHON", "GW2_T126_PRINT_CHILD",
+            ):
+                with self.subTest(name=name), patch.dict(ci.os.environ, {name: "1"}):
+                    with self.assertRaisesRegex(ValueError, "local replay or child-process overrides"):
+                        ci.regressions()
+            (Path(tmp) / ".reference").mkdir()
+            with self.assertRaisesRegex(ValueError, "clean checkout"):
+                ci.regressions()
+            run.assert_not_called()
 
 
 if __name__ == "__main__":

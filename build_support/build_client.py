@@ -135,7 +135,7 @@ def check_engine_output(name, log, rc, text):
     # Wine can report exit code zero even after Godot logs a crash at shutdown.
     errors = ("ERROR:", "CrashHandlerException:", "Program crashed with signal")
     lines = [line for line in text.splitlines() if any(reason in line for reason in errors)]
-    if rc or lines or (name == "smoke" and "GW2_CLIENT_READY" not in text):
+    if rc or lines or (name == "smoke" and "GW2_CLIENT_READY" not in text.splitlines()):
         lines = lines or text.splitlines()[-4:]
         raise ValueError(f"Godot {name} 失败，详见 {log}\n" + "\n".join(lines[:4]))
 
