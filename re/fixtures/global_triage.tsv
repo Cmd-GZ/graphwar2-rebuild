@@ -39,7 +39,7 @@
 # L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。
 # L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。
 # L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。
-# L6-sites-* 按 FDE 和调用证据复核 208 个起点。其中六个覆盖 v3 旧名，保留原裁决。见 fixtures/fde_review.tsv。
+# L6-sites-* 按 FDE 和调用证据复核 214 个起点。其中 12 个覆盖 v3 旧名，保留原裁决。见 fixtures/fde_review.tsv。
 # L6-review-* 为 M6 的 Godot 余项与 v3 暂留的库入口复核，见 fixtures/entry_review.tsv 与 docs/06-verification.md §237。
 # L6-m6-{b,c,extra} 为 Teamwork 冻结样本复查及关联入口，见 fixtures/teamwork_followup.tsv 与 docs/06-verification.md §234。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
@@ -3098,7 +3098,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5291d0	core::ptr::drop_in_place::<core::option::Option<core::pin::Pin<alloc::boxed::Box<tokio::time::sleep::Sleep>>>>	0xc0	0xb8	—	entry	na:other	drop-glue	L6-review-runtime	3	1	0	0	3	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/runtime_calls.py
 0x529290	core::ptr::drop_in_place::<T>	0x80	0x7f	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x529310	core::ptr::drop_in_place::<alloc::boxed::Box<dyn_T>_or_container>	0xc0	0xb2	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	3	1	0	0	3	0	观测 R_DROP_BOX_DYN_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x5293d0	<tokio::sync::oneshot::Sender<T> as core::ops::drop::Drop>::drop	0xb0	0xb0	—	entry	na:other	tokio-sync	L6-v3-e-ruststd	2	1	0	0	2	0	观测 R_TOKIO_ONESHOT_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x5293d0	core::ptr::drop_in_place::<futures_channel::mpsc::Sender<T>>	0xb0	0xb0	—	entry	na:other	drop-glue	L6-sites-channels	2	1	0	0	2	0	观测 指令与调用，Linux 名称推断，内部类型未定（partial）。见 fixtures/fde_review.tsv 与 tools/f2_high_edges.py
 0x529480	core::ptr::drop_in_place<futures_channel::mpsc::Receiver<_>> [hyper/reqwest]	0x5	0x5a	—	entry	na:other	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C2 0x52add0<-hyper/dispatch.rs;calls 0x5516e0(futures-channel/mpsc/mod.rs)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x529485	mid-insn(0x529480..0x5294da, +1@0x529484)	0x5b	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x529480..0x5294da (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x5294e0	core::ptr::drop_in_place::<core::result::Result<http::response::Response<hyper::body::incoming::Incoming>, hyper::error::Error>>	0xb0	0xa7	—	entry	na:other	drop-glue	L6-review-runtime	2	1	0	0	2	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/runtime_calls.py
@@ -3117,7 +3117,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x529d30	core::ptr::drop_in_place<tokio/hyper/reqwest channel item> [calls 0x52b120,0x697380,0x598790]	0x16	0x15d	—	entry	na:other	drop-glue	L6-v2-c23	4	1	0	0	4	0	观测 C2 0x52f0c0(tokio/runtime/context/current.rs:41:53)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x529d46	mid-insn(0x529d30..0x529e8d, +1@0x529d45)	0x27	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x529d30..0x529e8d (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x529d6d	mid-insn(0x529d30..0x529e8d, +5@0x529d68)	0x123	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x529d30..0x529e8d (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
-0x529e90	<tokio::sync::oneshot::Receiver<T> as core::ops::drop::Drop>::drop	0x80	0x7a	—	entry	na:other	tokio-sync	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_TOKIO_ONESHOT_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x529e90	core::ptr::drop_in_place::<core::option::Option<tokio::sync::oneshot::Sender<T>>>	0x80	0x7a	—	entry	na:other	tokio-sync	L6-sites-channels	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断，内部类型未定（partial）。见 fixtures/fde_review.tsv 与 tools/f2_high_edges.py
 0x529f10		0xf0	0xee	—	—	na:other	prop:third	L4-prop	10	8	0	0	10	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x52a000	core::ptr::drop_in_place<alloc::boxed::Box<dyn _>> [tokio/reqwest]	0x6	0x5a	—	entry	na:std-mono	drop-glue	L6-v2-c23	2	1	0	0	2	0	观测 C2 0x52eec0(tokio/runtime/context/current.rs:41:53)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x52a006	mid-insn(0x52a000..0x52a05a, +1@0x52a005)	0xaa	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	1	0	观测 parent=0x52a000..0x52a05a (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
@@ -3125,7 +3125,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x52a120	core::ptr::drop_in_place<tokio::sync::oneshot::Sender<core::result::Result<_, _>>> [tokio/reqwest]	0x35	0x67	—	entry	na:other	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C2 0x52ea30(tokio/oneshot.rs:596)；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x52a155	mid-insn(0x52a120..0x52a187, +2@0x52a153)	0x3b	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x52a120..0x52a187 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x52a190		0x70	0x6f	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x52a200	<tokio::sync::oneshot::Receiver<T> as core::ops::drop::Drop>::drop	0x80	0x71	—	entry	na:other	tokio-sync	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_TOKIO_ONESHOT_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x52a200	core::ptr::drop_in_place::<core::option::Option<tokio::sync::oneshot::Sender<T>>>	0x80	0x71	—	entry	na:other	tokio-sync	L6-sites-channels	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断，内部类型未定（partial）。见 fixtures/fde_review.tsv 与 tools/f2_high_edges.py
 0x52a280		0x50	0x49	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x52a2d0		0xe0	0xda	—	—	na:other	prop:third	L4-prop	1	1	0	0	1	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x52a3b0		0x160	0xc8	—	—	na:other	prop:third	L4-prop	1	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
@@ -3152,7 +3152,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x52b400	core::ptr::drop_in_place<core::option::Option<http::method::Method>>	0x17	0x24	—	entry	na:other	drop-glue	L6-v2-c23	1	1	0	0	1	0	观测 C2 0x52ab30<-hyper/http1.rs；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
 0x52b417	mid-insn(0x52b400..0x52b424, +3@0x52b414)	0x19	—	—	fragment	na:other	dup:ghidra-split	L6-unknown-c-mid	0	0	0	0	0	0	观测 parent=0x52b400..0x52b424 (-)；见 fixtures/unknown_c_mid.tsv 与 tools/unknown_c_mid.py
 0x52b430	http-body-util-0.1.2 tail-jump thunk	0x20	0x1f	—	entry	na:other	dep:http-body-util	L6-v2-e13	1	1	0	0	1	0	观测 E3 unique；见 fixtures/v2_task_e13_short.tsv 与 tools/v2_task_e13_short.py
-0x52b450	<tokio::sync::oneshot::Receiver<T> as core::ops::drop::Drop>::drop	0x80	0x71	—	entry	na:other	tokio-sync	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_TOKIO_ONESHOT_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x52b450	core::ptr::drop_in_place::<core::option::Option<tokio::sync::oneshot::Sender<T>>>	0x80	0x71	—	entry	na:other	tokio-sync	L6-sites-channels	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断，内部类型未定（partial）。见 fixtures/fde_review.tsv 与 tools/f2_high_edges.py
 0x52b4d0		0x6a	0xc6	—	—	na:other	prop:third	L4-prop	2	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x52b53a	mid-FDE(0x52b4d0..0x52b596, mid_insn)	0x66	—	—	fragment	na:other	dup:ghidra-split	L6-v3-c134	0	0	0	0	0	0	观测 C1；见 fixtures/v3_task_c134_splits_sort_gu.tsv 与 tools/v3_task_c134_splits_sort_gu.py
 0x52b5a0	core::ptr::drop_in_place<core::option::Option<reqwest::async_impl::body::Body>>	0x39	0x84	—	entry	na:other	drop-glue	L6-v2-c23	2	2	0	0	2	0	观测 C3 0x529bc0,0x52d8f0<-tokio/chan.rs；见 fixtures/v2_task_c23_parents.tsv 与 tools/v2_task_c23_parents.py
@@ -4530,12 +4530,12 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x592fa0	core::ptr::drop_in_place::<alloc::sync::Weak<dyn _, &alloc::alloc::Global>>	0x110	0x3b	—	entry	na:std-mono	spec-drop	L6-review-net	1	1	0	0	2	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/net_helpers.py
 0x5930b0	core::ptr::drop_in_place::<core::option::Option<futures_channel::oneshot::Sender<core::convert::Infallible>>>	0x350	0xbf	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	5	0	观测 0x580000..0x67ffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x593400	core::ptr::drop_in_place::<alloc::boxed::Box<dyn_T>_or_container>	0xc0	0xb2	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_DROP_BOX_DYN_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x5934c0	<tokio::sync::oneshot::Sender<T> as core::ops::drop::Drop>::drop	0xb0	0xb0	—	entry	na:other	tokio-sync	L6-v3-e-ruststd	2	1	0	0	2	0	观测 R_TOKIO_ONESHOT_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x5934c0	core::ptr::drop_in_place::<futures_channel::mpsc::Sender<T>>	0xb0	0xb0	—	entry	na:other	drop-glue	L6-sites-channels	2	1	0	0	2	0	观测 指令与调用，Linux 名称推断，内部类型未定（partial）。见 fixtures/fde_review.tsv 与 tools/f2_high_edges.py
 0x593570		0xb0	0x45	—	—	na:std-mono	std:	L1-location	1	1	0	0	2	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x593620	core::ptr::drop_in_place::<hyper_util::client::legacy::client::Client<reqwest::connect::Connector, reqwest::async_impl::body::Body>>	0x110	0xad	—	entry	na:other	third-party	L6-v3-c2	2	1	0	0	4	0	观测 0x580000..0x67ffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x593730	core::ptr::drop_in_place::<core::option::Option<hyper_util::client::legacy::client::PoolClient<reqwest::async_impl::body::Body>>>	0xa0	0x94	—	entry	na:other	third-party	L6-v3-c2	3	2	0	0	3	0	观测 0x580000..0x67ffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x5937d0		0xb0	0xa7	—	—	na:other	prop:third	L4-prop	4	3	0	0	4	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x593880	<tokio::sync::oneshot::Sender<T> as core::ops::drop::Drop>::drop	0xb0	0xb0	—	entry	na:other	tokio-sync	L6-v3-e-ruststd	1	1	0	0	1	0	观测 R_TOKIO_ONESHOT_DROP；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x593880	core::ptr::drop_in_place::<futures_channel::mpsc::Sender<T>>	0xb0	0xb0	—	entry	na:other	drop-glue	L6-sites-channels	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断，内部类型未定（partial）。见 fixtures/fde_review.tsv 与 tools/f2_high_edges.py
 0x593930	core::ptr::drop_in_place::<tokio::sync::oneshot::Sender<core::result::Result<reqwest::async_impl::response::Response, reqwest::error::Error>>>	0x70	0x67	—	entry	na:other	third-party	L6-v3-c2	2	2	0	0	2	0	观测 0x580000..0x67ffff；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x5939a0		0x130	0xc3	—	—	na:other	prop:third	L4-prop	1	1	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x593ad0		0x70	0x70	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**

@@ -28,6 +28,27 @@ class ReviewTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "v3 attribution"):
                         self.project(previous)
 
+    def test_channel_drops_are_partial_sender_identities(self):
+        bounded = {0x5293D0, 0x5934C0, 0x593880}
+        optional = {0x529E90, 0x52A200, 0x52B450}
+        self.assertEqual({pc for pc, r in self.entries.items() if r["layer"] == "L6-sites-channels"},
+                         bounded | optional)
+        for pc in bounded | optional:
+            with self.subTest(pc=hex(pc)):
+                hit = self.entries[pc]
+                self.assertEqual(hit["cls"], "na:other")
+                self.assertIn("partial", hit["evid"])
+                self.assertEqual(hit["sub"], "drop-glue" if pc in bounded else "tokio-sync")
+                inner = ("futures_channel::mpsc::Sender<T>" if pc in bounded else
+                         "core::option::Option<tokio::sync::oneshot::Sender<T>>")
+                self.assertEqual(hit["name"], f"core::ptr::drop_in_place::<{inner}>")
+                wrong = {**hit, "name": review.PRIOR[pc]["name"]}
+                with self.assertRaisesRegex(ValueError, "FDE review mismatch"):
+                    review.check_projection({**self.entries, pc: wrong}, self.entries)
+                prefix = (hex(pc) + "\t").encode()
+                with self.assertRaisesRegex(ValueError, "channel coverage"):
+                    review.classify(self.raw.replace(prefix + b"channels\t", prefix + b"high\t"))
+
     def test_only_observed_overlaps_are_allowed(self):
         pc = min(self.entries.keys() - review.PRIOR.keys())
         with self.assertRaisesRegex(ValueError, "prior L6"):
@@ -56,8 +77,8 @@ class ReviewTests(unittest.TestCase):
                         review.check_projection(changed, self.entries)
 
     def test_block_edges_and_instruction_offsets_are_checked_before_the_digest(self):
-        self.assertEqual(len(self.entries), 208)
-        self.assertEqual(sum(r["attributed"] == "entry" for r in self.entries.values()), 56)
+        self.assertEqual(len(self.entries), 214)
+        self.assertEqual(sum(r["attributed"] == "entry" for r in self.entries.values()), 62)
         self.assertEqual(sum(r["name"].startswith("block(") for r in self.entries.values()), 4)
         self.assertEqual(sum(r["name"].startswith("mid-insn(") for r in self.entries.values()), 148)
         for pc, role, reason in (

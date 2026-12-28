@@ -439,8 +439,10 @@ def channels(m, senders, oneshots, waker, state):
             )
             n += 1
     for pc, offset in oneshots.items():
+        # Exercise the TX flag (mask 8). A registered TX task with no RX task
+        # distinguishes completing a send from closing the receiver.
         for tag, present, before in [(0, True, 1), (1, False, 1)] + [
-            (1, True, i) for i in range(8)
+            (1, True, i) for i in range(16)
         ]:
             head = m.alloc(16)
             arc = m.alloc(224)
@@ -620,7 +622,7 @@ def reference():
 
 
 def validate(starts):
-    """Check the original Linux code and return just its two state helpers."""
+    """Check the two state helpers and the six drops that call them on Linux."""
     rows = {
         COMPLETE: (
             "na:other",
@@ -635,10 +637,26 @@ def validate(starts):
             "观测 0x529403 经槽 0x9bc4e8 消费已注册的 Waker 并经 +8 唤醒。具体 crate 按 macOS 具名调用与 1.96 发送端对照推断，原版清位指令不同。",
         ),
     }
+    for pc in MPSC:
+        rows[pc] = (
+            "na:other",
+            "drop-glue",
+            f"core::ptr::drop_in_place::<{BOUNDED}T>>",
+            f"观测 最后一个发送端使 +0x40 归零，清 +0x38 最高位并调 {WAKE:#x}。"
+            "空闲时经 +8 消费唤醒，两个 Arc 各减一。推断为有界发送端，T 未定。",
+        )
+    for pc, offset in OPTION.items():
+        rows[pc] = (
+            "na:other",
+            "tokio-sync",
+            f"core::ptr::drop_in_place::<{ONESHOT}T>>>",
+            f"观测 外层标记和内部指针非空时，对 +{offset:#x} 调 {COMPLETE:#x}。"
+            "旧值与 5 按位与为 1 时经 +16 借用唤醒，一个 Arc 减一。推断为可选发送端，T 未定。",
+        )
     check(
         len(starts) == 13263
+        and len(rows) == 8
         and rows.keys() <= set(starts)
-        and (MPSC | OPTION.keys()) <= set(starts)
         and {TASK, MAP}.isdisjoint(starts),
         "start sets",
     )
@@ -701,6 +719,8 @@ def negatives():
     for pc, old, new, msg in (
         (0x69739E, 2, 1, "completion bits"),
         (0x69BB43, 8, 16, "wake slot"),
+        # Adding the TX flag to the RX mask suppresses wakes for 9 and 11.
+        (0x52A226, 5, 13, "by_ref slot"),
         (0x52A236, 16, 8, "by_ref slot"),
         (0x5293D7, 2, 1, "not AtomicWaker"),
     ):

@@ -15,14 +15,14 @@ from pathlib import Path
 FIX = Path(__file__).resolve().parents[1] / "fixtures"
 TSV = "fde_review.tsv"
 PREFIX = "L6-sites-"
-SHA = "3e4c166716777d5e015694521a6a559ae48aa981c5cf1d95cada9ee35c8511ef"
+SHA = "094c808947adb3afa39be6b80ae5579a6ab3c64e7b2f3a0ba738157e976ab519"
 SIZES = {"clap": 9, "godot": 13, "sort": 6, "runtime": 4, "interior": 14, "low": 130,
-         "tls": 2, "state": 12, "drops": 5, "audio": 2, "fmt": 7, "high": 2, "medium": 2}
+         "tls": 2, "state": 12, "drops": 5, "audio": 2, "fmt": 7, "high": 2, "channels": 6, "medium": 2}
 FIELDS = ("addr group fde_start fde_end old_layer old_cls old_sub cls sub role probe evidence").split()
 PROBES = dict(clap="clap_argument_sites", godot="godot_drop_sites", sort="std_fde_edges",
               runtime="std_fde_edges", interior="fde_interiors", low="low_fde_sites",
               tls="f2_tls", state="f2_state_tables", drops="f2_drop_names", audio="audio_drop_sites",
-              fmt="f2_fmt", high="f2_high_edges", medium="f2_medium")
+              fmt="f2_fmt", high="f2_high_edges", channels="f2_high_edges", medium="f2_medium")
 # The values are the enclosing FDE bounds and one observed direct predecessor.
 BLOCKS = {
     0x5E0C95: (0x5E0850, 0x5E0E05, 0x5E0BFD),
@@ -49,7 +49,15 @@ def v3_row(kind, cls, sub, name, label):
 # their original names and evidence against the independent frozen ledgers.
 _DOWNCAST = v3_row("ruststd", OTHER, "clap-anstream",
                    "clap_builder::util::any_value::AnyValue::downcast::<T>", "R_CLAP_ANYVALUE_DOWNCAST")
+# These are the superseded v3 roles, not the inferred channel types.
+CHANNELS = {
+    **dict.fromkeys((0x5293D0, 0x5934C0, 0x593880), "Sender"),
+    **dict.fromkeys((0x529E90, 0x52A200, 0x52B450), "Receiver"),
+}
 PRIOR = {
+    **{pc: v3_row("ruststd", OTHER, "tokio-sync",
+                  f"<tokio::sync::oneshot::{role}<T> as core::ops::drop::Drop>::drop",
+                  "R_TOKIO_ONESHOT_DROP") for pc, role in CHANNELS.items()},
     0x8340B0: dict(cls=OTHER, sub="third-party", attributed="entry", module="—", layer="L6-v3-c2",
                    name="<clap_builder::builder::command::Command>::_propagate / recursive subcommand clone helper",
                    evid="观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py"),
@@ -143,7 +151,8 @@ def generate():
     for group in ("tls", "state", "drops", "audio", "fmt", "high", "medium"):
         tool = import_module(PROBES[group])
         for pc, desc in tool.validate(starts.copy()).items():
-            add(group, pc, *desc)
+            # The channel drops and state helpers share one emulation run.
+            add("channels" if group == "high" and pc in CHANNELS else group, pc, *desc)
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter="\t", lineterminator="\n")
     writer.writerow(FIELDS)
@@ -162,6 +171,7 @@ def classify(raw):
         group = row["group"]
         require(pc not in found and lo <= pc < hi and hex(pc) == row["addr"], f"coverage at {pc:#x}")
         require(PROBES.get(group) == row["probe"], f"wrong probe at {pc:#x}")
+        require((pc in CHANNELS) == (group == "channels"), f"channel coverage at {pc:#x}")
         require(before(pc, group) == tuple(row[k] for k in ("old_layer", "old_cls", "old_sub")),
                 f"wrong baseline at {pc:#x}")
         split = row["sub"] == SPLIT
@@ -181,6 +191,8 @@ def classify(raw):
             evidence = "观测 指令内部起点"
         else:
             evidence = "观测 指令与调用，Linux 名称推断"
+            if group == "channels":
+                evidence += "，内部类型未定（partial）"
         require(row["cls"] in (STD, GODOT, OTHER), f"non-library class at {pc:#x}")
         found[pc] = dict(cls=row["cls"], sub=row["sub"], layer=PREFIX + group, module="—",
                          name=row["role"], attributed="fragment" if split else "entry",

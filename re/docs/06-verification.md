@@ -13564,3 +13564,26 @@ cargo test --offline --locked --test replay_diff --test function_token_truth --t
 ```
 
 [本地输入检查](../tools/replay_parity_inputs.py)要求冻结快照与创建符号链接的能力。实跑三组正例和十二组反例，断言执行的测试名、结果与拒绝原因。探索用 CLI 可以略过无法解码的文件并报告，不能用于宣称已对全量逐份验收。无快照的 Linux 归档另跑公开入口，19 套中 16 套实际执行，124 项通过，10 项忽略。`GW2_REQUIRE_REPLAY_SNAPSHOT=1` 在缺快照时构建失败，`GW2_PARITY_FULL=1` 指定的全量测试缺语料时运行失败。
+
+## 539. 六个通道发送端的析构入口
+
+〔观测〕沿用 [§535](#535-用异常展开范围区分入口与内部片段) 的起点口径。[旧表](../fixtures/v3_task_e_ruststd.tsv) 规则 `R_TOKIO_ONESHOT_DROP` 下六个 `partial` 起点都在各自 FDE 开头。独立用 `readelf -Wwf`、`readelf -Wr` 和 `objdump -d -Mintel` 核对，先确认阳性槽 `0x9bac98 → 0x3c2530`。前两处状态辅助函数 `0x69bb00` 和 `0x697380` 已另行指认，这次核对调用者。
+
+| Linux 2.0.60 入口 | FDE 字节数 | 调用处 | 槽及目标 | 结构线索 |
+|---|---:|---|---|---|
+| 0x5293d0 / 0x5934c0 / 0x593880 | 各 176 | 0x529403 / 0x5934f3 / 0x5938b3 | 0x9bc4e8 → 0x69bb00 | 两个 Arc，消费唤醒 |
+| 0x529e90 | 122 | 0x529eb1 | 0x9bc4c8 → 0x697380 | 一个 Arc，状态 +0xc0 |
+| 0x52a200 / 0x52b450 | 各 113 | 0x52a21e / 0x52b46e | 0x9bc4c8 → 0x697380 | 一个 Arc，状态 +0x30 |
+
+〔观测〕第一组在偏移 0x10 的标记为 2 时跳过。偏移 0x40 计数减至零才清 0x38 处最高位。空闲且已有登记时取出 Waker，清槽，经表偏移 8 消费唤醒。后两行要先通过外层标记及内层指针检查，未关闭时置完成位，旧状态 `s & 5 == 1` 才经偏移 16 借用唤醒。覆盖全部 16 种低四位组合可区分登记接收与登记发送的条件。
+
+〔推断〕结合 macOS 具名调用和 Linux 1.96 复编，前三处改为 `futures_channel::mpsc::Sender<T>` 析构，后三处改为 `Option<tokio::sync::oneshot::Sender<T>>` 析构。具体 `T` 未知。六处仍为 `na:other`。历史裁决保持 1666 条，现行 [复核表](../fixtures/fde_review.tsv) 的 214 条含 12 条覆盖旧名，主表直接采用的 v3 记录 1654 条。Linux 起点 13263、指认为实现的 559 均不变。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/f2_high_edges.py --check --negative --player "$LIB96"
+"$P" re/tools/fde_review.py --check --check-global
+"$P" re/tools/check_evidence_ledgers.py --check --check-docs
+```
+
+〔观测〕`LIB96` 使用 Linux 1.96 v0 玩家库。Linux 原件 72 个析构用例，macOS 两架构各 150 个，复编库 48 个。15 项错误预期均被拒绝，包含原有相邻函数与对象表检查。唤醒目标由探针替代，结果限于选用的槽和调用参数。

@@ -138,8 +138,8 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["v2_off_denom_overlap_rows"], 12)
         self.assertEqual(summary["v2_src_gaps"], 5)
         self.assertEqual(summary["v3_in_denom_rows"], 1666)
-        self.assertEqual(summary["v3_live_rows"], 1660)
-        self.assertEqual(summary["fde_review_rows"], 208)
+        self.assertEqual(summary["v3_live_rows"], 1654)
+        self.assertEqual(summary["fde_review_rows"], 214)
         self.assertEqual(summary["v3_off_denom_rows"], 1322)
         self.assertEqual(summary["cph_rows"], 24)
 
@@ -769,6 +769,9 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             ("global_triage.tsv", "0x3edf30", "layer", "L6-v3-e-ruststd", "FDE review address mismatch"),
             ("global_triage.tsv", "0x5db922", "attributed", "entry", "FDE review mismatch"),
             ("fde_review.tsv", "0x3c9d10", "role", "GString::drop", "FDE review rejected"),
+            ("global_triage.tsv", "0x5293d0", "sub", "tokio-sync", "FDE review mismatch"),
+            ("v3_task_e_ruststd.tsv", "0x529e90", "concrete_symbol", "Sender::drop", "entry at 0x529e90"),
+            ("v3_task_e_ruststd.tsv", "0x52a200", "inner_certainty", "exact", "channel certainty mismatch"),
             ("v3_task_e_clap_regex.tsv", "0x8623f0", "concrete_symbol", "Arc::drop_slow", "entry at 0x8623f0"),
             ("entry_review.tsv", "0x8a8d47", "fde_start", "0x8a8d47", "Review projection rejected"),
         ):

@@ -4,7 +4,7 @@
 Verifies:
 1. Exact 1-to-1 binding of all 1,632 new L6-v3-* formal verdicts across the 12
    Campaign v3 in-denominator ledgers + 34 L6-v3-a3-errata overrides against
-   the current ledger (1,660) and six superseded historical identities (1,666 total).
+   the current ledger (1,654) and twelve superseded historical identities (1,666 total).
 2. Zero leakage of the 121 `verdict=unknown` rows (`E_net` 118 + `E_clap` 3)
    into `L6-v3-*`. Later reviews require a separate pinned verdict for each promotion.
 3. Strict off-denominator isolation and exact partition of `F1` (`90`) and `F2`
@@ -56,6 +56,8 @@ def validate_v3_ledgers(
         for lineno, r in rows:
             key = f"{tsv_name}:{lineno}"
             addr = cel.parse_hex(r["addr"], f"{key} addr")
+            if addr in fde_review.CHANNELS and r.get("inner_certainty") != "partial":
+                errors.append(f"v3 channel certainty mismatch at {addr:#x}")
             gap_v = r.get("src_gap", "").strip()
             verdict = r.get("verdict", "").strip()
             if gap_v.lower() not in BENIGN_GAP and not (
@@ -111,7 +113,7 @@ def validate_v3_ledgers(
             evid=f"观测 A3勘误(取代 {old_layer})；见 fixtures/v3_task_a3_970_audit.tsv 与 tools/v3_task_a_audit.py",
         )
 
-    # 3. Rebuild the full historical set. Four later corrections have to
+    # 3. Rebuild the full historical set. Later corrections have to
     # match both the superseded seven fields and the new observed projection.
     try:
         sites = fde_review.classify((fixtures_dir / fde_review.TSV).read_bytes())
