@@ -14517,3 +14517,38 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/history_registration.py --check --negative --previous "$OLD" --player "$NEW"
 cargo test --offline --test game_client_truth
 ```
+
+## 577. 穿障点数从哪张表交给评分器
+
+〔观测〕[Linux 与 Android](../tools/shot_count_transfer.py)、[Windows](../tools/windows_shot_counts.py)和[macOS](../tools/macos_shot_count.py)直接执行 2.0.60 的 `GraphwarShotCalculator::calculate_shot_results`。计数开启时在障碍锁内向独立的临时表写 `Count`。解锁后才把它复制到命中、未命中等结果之后，再释放临时表。之后追加各射手的路径。
+
+| 原件 | 入口 | 计数加锁 | 写条目 | 解锁 | 复制 | 释放 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Linux x86_64 | `0x3c2bc0` | `0x3c4daa` | `0x3c4e38` | `0x3c4ffa` | `0x3c5040` | `0x3c5069` |
+| Android ARM64 | `0x3b5770` | `0x3b6e20` | `0x3b6ea4` | `0x3b6fa8` | `0x3b6fe4` | `0x3b7008` |
+| Windows x86_64（RVA） | `0x11d640` | `0x11f50b` | `0x11f5c3` | `0x11f775` | `0x11f7c3` | `0x11f7f2` |
+| macOS x86_64（Mach-O VA） | `0xdeea0` | `0xe0ed2` | `0xe0f56` | `0xe111d` | `0xe1161` | `0xe118c` |
+| macOS ARM64（Mach-O VA） | `0x9dc00` | `0x9f1fc` | `0x9f278` | `0x9f384` | `0x9f3b4` | `0x9f3d8` |
+
+〔观测〕13 张合成棋盘共用固定的输入散列表。空射手集合仍加锁、解锁，没有复制。单射手计 1，命中下标为 0 时仍发一条计数 0。另测双向射击、关闭计数，同时开启截断和计数。后者是单独组合求解器开关的测试。常规 AI 穿障估分关闭截断。
+
+〔逐位〕另三例中，射手 101 和 102 从 `(−2,0)` 与 `(2,0)` 相向发射水平线，步长参数 0.5。掩膜第 300 行只封住第 499、500 列。每条轨迹的 55 个点与方向位在三例间完全相同。只有零基下标 4 落在这两个格子。双方相互命中都在下标 8。只调整目标 103 的存活状态或横坐标，结果如下。共同截止点确实排除命中点本身。
+
+| 目标 103 | 全场最早命中下标 | 101 的计数 | 102 的计数 |
+| --- | --- | --- | --- |
+| `(1,0.02)` 存活 | 2 | 0 | 0 |
+| `(0,0.02)` 存活 | 4 | 0 | 0 |
+| `(1,0.02)` 死亡 | 8 | 1 | 1 |
+
+〔观测〕另四例使用 4、5、8、9 条平行路径。每条计数占 32 字节。实测合并时分别复制 128、160、256、288 字节，释放的容量分别为 128、256、256、512 字节，对齐 8。第 5、9 条写入若更换地址，就在新地址校验已搬移的标签、射手和计数。Windows 还直接核对扩容调用和临时表地址。
+
+〔逐位〕上述 13 例的有效事件字段、路径方向和原始点列在五份原件与八份玩家库之间分别一致。玩家库选改前 `550d29be` 与改后各四份，涵盖 Linux 1.99.1 普通与录像、1.96.0 普通和 Android ARM64。〔观测〕四份旧库都持锁直接写入结果。四份新库先写独立表，全部解锁后再合并。普通 Linux 和 Android 新旧对调的四例被拒。Windows 改动四份记录副本、两种 macOS 各改动五份，均被拒绝。
+
+〔未知〕原源码是否抽取了单独的方法。模拟器提供分配、系统函数与部分互斥操作，不覆盖实际锁竞争或分配失败。Windows 和 macOS 的本次检查仅执行原件。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/shot_count_transfer.py --check --previous "$OLD" --player "$NEW"
+"$P" -B re/tools/windows_shot_counts.py --check --negative
+"$P" -B re/tools/macos_shot_count.py --check --negative
+```

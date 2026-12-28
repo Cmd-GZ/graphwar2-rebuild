@@ -379,16 +379,21 @@ impl GraphwarShotCalculator {
 
         // Count obstacle pixels encountered prior to the earliest global hit index when scoring AI candidates.
         if self.count_obstacles {
+            let mask = &self.mask;
+            let mut counts = Vec::new();
             let end = out.iter().filter_map(|event| match event {
                 Hit { index, .. } => Some(*index),
                 _ => None,
             }).min().unwrap_or(u32::MAX);
-            let mask = self.mask.lock().unwrap();
-            for path in &paths {
-                let count = path.points.iter().take(end as usize)
-                    .filter(|p| !mask_allows(&mask.cells, p.x, p.y)).count() as u32;
-                out.push(Count { owner: path.owner, count });
+            {
+                let mask = mask.lock().unwrap();
+                for path in &paths {
+                    let count = path.points.iter().take(end as usize)
+                        .filter(|p| !mask_allows(&mask.cells, p.x, p.y)).count() as u32;
+                    counts.push(Count { owner: path.owner, count });
+                }
             }
+            out.extend(counts);
         }
         out.extend(paths.into_iter().map(|FunctionResult { points, owner, flip }| {
             Path { points, owner, flip }
