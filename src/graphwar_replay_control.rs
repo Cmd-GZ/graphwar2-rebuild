@@ -374,18 +374,19 @@ impl GraphwarReplayScreenControl {
             }
         }));
         self.entries.insert(info.file_name.clone(), row.clone());
+        let row_info = info;
         GraphwarNodes::get_node_by_name_rec::<Label>(
             row.clone().upcast::<Node>(),
             ENTRY_NAME_LABEL,
         )
         .unwrap()
-        .set_text(&info.replay_name);
+        .set_text(&row_info.replay_name);
         GraphwarNodes::get_node_by_name_rec::<Label>(
             row.clone().upcast::<Node>(),
             ENTRY_GAME_NAME_LABEL,
         )
         .unwrap()
-        .set_text(&info.game_name);
+        .set_text(&row_info.game_name);
 
         let button = |name: &str| {
             GraphwarNodes::get_node_by_name_rec::<Button>(row.clone().upcast::<Node>(), name)
@@ -398,25 +399,24 @@ impl GraphwarReplayScreenControl {
         };
         set_icon(
             button(MODE_BUTTONS[0]),
-            textures.get_axis_mode_texture(&info.axis_mode),
+            textures.get_axis_mode_texture(&row_info.axis_mode),
         );
         set_icon(
             button(MODE_BUTTONS[1]),
-            textures.get_function_mode_texture(&info.function_mode),
+            textures.get_function_mode_texture(&row_info.function_mode),
         );
         set_icon(
             button(MODE_BUTTONS[2]),
-            textures.get_turn_mode_texture(&info.turn_mode),
+            textures.get_turn_mode_texture(&row_info.turn_mode),
         );
         let timer = button(MODE_BUTTONS[3]);
         if timer.get_text().is_empty() {
-            set_icon(timer, textures.get_time_mode_texture(&info.time_mode));
+            set_icon(timer, textures.get_time_mode_texture(&row_info.time_mode));
         }
         let mut timer = button(MODE_BUTTONS[3]);
-        if let Some(limit) = info.turn_limit {
+        if let Some(limit) = row_info.turn_limit {
             timer.call(SET_BUTTON_ICON, &[Variant::nil()]);
             timer.set_text(&limit.to_string());
         }
-        drop(info);
     }
 }
