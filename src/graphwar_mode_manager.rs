@@ -63,80 +63,13 @@ impl TimeMode {
             TimeMode::TimerInf => "res://turn_inf.svg",
         }
     }
-
-    /// Returns the wire variant name used in serialized protocol events.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            TimeMode::Timer30s => "Timer30s",
-            TimeMode::Timer1m => "Timer1m",
-            TimeMode::Timer2m => "Timer2m",
-            TimeMode::Timer3m => "Timer3m",
-            TimeMode::Timer5m => "Timer5m",
-            TimeMode::TimerInf => "TimerInf",
-        }
-    }
-
-    /// Parses a time mode from its serialized variant name.
-    pub fn from_str(s: &str) -> Option<Self> {
-        Some(match s {
-            "Timer30s" => TimeMode::Timer30s,
-            "Timer1m" => TimeMode::Timer1m,
-            "Timer2m" => TimeMode::Timer2m,
-            "Timer3m" => TimeMode::Timer3m,
-            "Timer5m" => TimeMode::Timer5m,
-            "TimerInf" => TimeMode::TimerInf,
-            _ => return None,
-        })
-    }
-}
-
-impl AxisMode {
-    /// Returns the wire variant name used in serialized protocol events.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AxisMode::NoAxis => "NoAxis",
-            AxisMode::OnlyMain => "OnlyMain",
-            AxisMode::EveryFive => "EveryFive",
-            AxisMode::EveryUnit => "EveryUnit",
-        }
-    }
-
-    /// Parses an axis mode from its serialized variant name.
-    pub fn from_str(s: &str) -> Option<Self> {
-        Some(match s {
-            "NoAxis" => AxisMode::NoAxis,
-            "OnlyMain" => AxisMode::OnlyMain,
-            "EveryFive" => AxisMode::EveryFive,
-            "EveryUnit" => AxisMode::EveryUnit,
-            _ => return None,
-        })
-    }
-}
-
-impl FunctionMode {
-    /// Returns the wire variant name used in serialized protocol events.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            FunctionMode::NormalFunction => "NormalFunction",
-            FunctionMode::DiffEqFunction => "DiffEqFunction",
-        }
-    }
-
-    /// Parses a function mode from its serialized variant name.
-    pub fn from_str(s: &str) -> Option<Self> {
-        Some(match s {
-            "NormalFunction" => FunctionMode::NormalFunction,
-            "DiffEqFunction" => FunctionMode::DiffEqFunction,
-            _ => return None,
-        })
-    }
 }
 
 /// Module holding the current time, axis, and function modes for a match.
 ///
 /// Turn ordering (`TurnMode`) is owned separately by `GraphwarTurnManager`.
 #[repr(C)]
-#[derive(Default)]
+#[cfg_attr(not(feature = "player-build"), derive(Default))]
 pub struct GraphwarModeManager {
     pub self_weak: Weak<RefCell<Self>>,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -183,20 +116,6 @@ impl GraphwarModeManager {
         handler.subscribe_to_event(SUBSCRIBED_EVENTS[0], Box::new(move |_| {
             WeakCaller::call_0(caller.clone(), Self::send_all_info_events);
         }));
-    }
-
-    /// Creates a standalone mode snapshot with an isolated event queue.
-    pub fn with_modes(
-        axis_mode: AxisMode,
-        function_mode: FunctionMode,
-        time_mode: TimeMode,
-    ) -> Self {
-        Self {
-            axis_mode,
-            function_mode,
-            time_mode,
-            ..Self::default()
-        }
     }
 
     /// Updates `axis_mode` and enqueues an `AxisModeInfo` event.

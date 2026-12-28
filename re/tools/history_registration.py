@@ -16,7 +16,7 @@ from struct import pack, unpack
 
 from unicorn import UC_HOOK_CODE
 from crossarch_emu import MAGIC, a64c
-from history_recording_pair import ArmRoom, LinuxRoom
+from history_recording_pair import REGISTRY, ArmRoom, LinuxRoom, arm_owner
 from linux_oracle import _require as check
 from client_subscriptions import ClientSubscriptions, ROWS, RECORD, ORDER
 from player_client_machine import REPLAY_ENDPOINT
@@ -41,8 +41,91 @@ def limits(path, pc):
     return range(pc, pc + size)
 
 
+def check_legacy_names(g):
+    from unittest.mock import patch
+
+    new = "::GraphwarGameClient>::new"
+    owner = arm_owner("GraphwarGameClient")
+    ctor = owner + "::new"
+    check((g.ctor, ctor) in g.names, "legacy constructor")
+    shuffled = list(reversed(g.names))
+    with patch.object(g, "names", shuffled):
+        check(g.pick(new) == g.ctor, "symbol order")
+        types = g.legacy_module_types()
+    check(types == g.legacy_module_types(), "module identity depends on symbol order")
+
+    def reject(symbols, probe, why):
+        with patch.object(g, "names", symbols):
+            try:
+                probe()
+            except AssertionError as error:
+                check(error.args[0][0] == why, (why, error))
+                return
+        raise AssertionError(("accepted wrong legacy mapping", why))
+
+    for spelling in (
+        "other::" + ctor,
+        ctor.replace("::graphwar_game_client::", "::bad::"),
+    ):
+        reject(
+            [(g.ctor, spelling)], lambda: g.pick(new), "missing or mixed ARM64 names"
+        )
+    reject(shuffled + [(g.pump, ctor)], lambda: g.pick(new), "ambiguous ARM64 method")
+    reject(
+        shuffled + [(g.pump, f"<{owner}>::new")],
+        lambda: g.pick(new),
+        "missing or mixed ARM64 names",
+    )
+
+    rank, player = (arm_owner(f"Graphwar{x}Manager") for x in ("Rank", "Player"))
+    reject(
+        [(pc, name.replace(rank, player)) for pc, name in shuffled],
+        g.legacy_module_types,
+        "client registry",
+    )
+    # Keep the drop targets and change only the name of the callback on
+    # the very same Rc. Even a shared destructor must not mask that change.
+    callback = rank + "::subscribe_to_events_event_handler::{{closure}}"
+    reject(
+        [
+            (
+                pc,
+                name.replace(rank, arm_owner("GraphwarModeManager"))
+                if name == callback
+                else name,
+            )
+            for pc, name in shuffled
+        ],
+        g.legacy_module_types,
+        "registry owner",
+    )
+    print("rejected 6 legacy ARM64 name controls")
+
+
+def legacy_adds(path, negative):
+    # Resolve the additions on a separate instance before checking the entire
+    # constructor, including its independently recorded order and subscriptions.
+    g = ArmRoom(path)
+    additions = {}
+
+    def add(uc, pc, *_):
+        rc = uc.reg_read(a64c.UC_ARM64_REG_X1)
+        check(rc not in additions, "duplicate module handle")
+        additions[rc] = pc
+
+    for pc, name in g.names:
+        if name == REGISTRY + "::add_module":
+            g.uc.hook_add(UC_HOOK_CODE, add, begin=pc, end=pc)
+    g.open_client()
+    types = g.legacy_module_types()
+    if negative:
+        check_legacy_names(g)
+    check(additions.keys() == types.keys(), "unbound registration")
+    return {pc: types[rc] for rc, pc in additions.items()}
+
+
 class Installation:
-    def __init__(self, arm=False, path=None, old=False):
+    def __init__(self, arm=False, path=None, old=False, negative=False):
         self.arm, self.old, self.reference = arm, old, path is None
         self.g = g = ArmRoom(path) if arm else LinuxRoom(path)
         self.ctor = g.ctor if arm else g.constructor
@@ -62,6 +145,9 @@ class Installation:
                 match = re.search(r"::add_module::<gw2_rebuild::\w+::(\w+)", name)
                 if match and match[1] in ORDER:
                     adds[pc] = match[1]
+            if arm and any(name == REGISTRY + "::add_module" for _, name in names):
+                check(not adds, "mixed registration names")
+                adds = legacy_adds(path, negative)
             self.state = g.pick("::GraphwarGameStateManager>::new")
             self.history = g.pick("::FunctionHistoryRecorder>::new")
             self.sub = g.pick("::GraphwarEventHandler>::subscribe_to_event")
@@ -221,7 +307,7 @@ def main():
     for path in args.previous + args.player:
         print(path)
         old = path in args.previous
-        probe = Installation(targets[path] == 183, path, old)
+        probe = Installation(targets[path] == 183, path, old, args.negative)
         probe.run(negative=args.negative)
         if old:
             probe.run(0, 0)

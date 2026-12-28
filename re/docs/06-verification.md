@@ -14623,3 +14623,87 @@ P=.reference/venv/bin/python
 〔逐位〕在 `1bfc1be7` 复算[Linux 链接矩阵](#518-linux-数学调用的链接目标)。Rust 1.96.0 与 Zig 0.13.0 走普通数学调用，分别在本机数学库与 Steam sniper 2.31 上和该环境中的原件比较。目标 2.17、2.28 的普通及录像版每库每轮 30,106 项一致。目标 2.29、2.31 每库每轮均有 1,432 个 `ln` 结果仅 NaN 符号不同。宿主默认链接的普通版在本机同样差 1,432 项。换到原版 rustc 版本本身不足以移除适配。
 
 〔逐位〕Windows GNU 1.99.1 在 Wine 下沿用[§527](#527-windows-数学提供者与同机结果)和[§544](#544-windows-便携构建省去数学适配的对照)的构建与控制字。两次树内构建各取一份，另用 `1bfc1be7` 的独立源码重建五份 DLL。改前与改后树内库、独立适配库、`plain-portable`、`plain-os_ex` 和 `plain-slice` 在 `027f`、`037f` 每档各 30,106 项均与同机原件一致。`plain-ucrt` 分别差 7,550 和 5,156 项。三份适配库各有 12/24 个调用后的 `errno` 与原件不同，均保留调用前的值。`plain-portable` 的 24 项全同。另三份未测错误码。这一轮未在 Windows 11 重跑，保留 C-12 和 C-36。
+
+## 580. 房间模式请求和下行通知
+
+### 580.1 玩家入口与研究接口
+
+〔观测〕Linux 2.0.60 的 `GraphwarModeManager::new`（`0x5186c0`）创建带队列和订阅的管理器。Linux 和 Android 的实客户端构造完成后，模式依次为一分钟、每格坐标轴、普通函数。控制器发请求，收到对应事件后才走下面的写入路径。用 [mode_requests.py](../tools/mode_requests.py) 重算 [14 个初值](../fixtures/mode_requests_truth.jsonl)，每个初值各查 8 种状态。Linux 实跑注册表和队列。Windows、Android 及 macOS 四版双架构替换查表和入队边界。夹具 SHA-256 为 `a72e5071aac29314371b1ad1ea14951d24524d213ebb0782200cde4dc511a1b8`。
+
+〔观测〕完整研究构建通过[房间模型](../scaffold/graphwar_setup_control_model.rs)保留离线构造、名称和前后切换操作。与 `1aed9d25` 对照，三种模式和管理器的公开固有方法签名仍有 37 条。玩家配置去掉其中 22 条，另去掉管理器的 `Default` 和 `MODE_NAME_TABLE`。枚举的序列化、图标、实际计秒、构造和事件路径仍由玩家代码提供。[回归](../scaffold/unit_tests/graphwar_mode_manager.rs)用夹具核对 4 种坐标轴的 `prev`、2 种函数和 6 种时间的 `next`，同时校验名称与序号。另两行属回合模式。
+
+〔观测〕在 Linux、Windows GNU x86-64 和 Android arm64 上将这 24 个名字作为外部调用编译，旧玩家库全部可见，新库分别报 23 个 `E0599` 和一个 `E0425`。同一批 163 个研究测试文件只做玩家配置元数据编译，前后可编译集合分别是 30、31、31 个。余下 133、132、132 个在这项检查中未编译成功。Linux 另用 Cargo 实跑 `misc_modules` 及 `setup_control_ownership_truth`，分别 39、6 项。两个原本借用离线构造的测试改从房间构造路径取得管理器，保持原输入及事件断言。
+
+### 580.2 三种下行和新连接
+
+〔观测〕[mode_delivery.py](../tools/mode_delivery.py) 创建客户端，按正常派发入口送入 45、46、48，每个有效值连送两次。每份映像共 24 次写入和通知，包含 12 个相邻重复值。原件的下行入口为 Linux `0x3e2830`、Android `0x3e6df0`。下表列出写管理器独占标志、写字段和借用队列的位置，普通写路径最终释放两层借用和临时强引用。
+
+| 事件 | Linux | Android | Android 调用和落点 |
+| --- | --- | --- | --- |
+| 45 坐标轴 | `3e30cb / 3e30d3 / 3e30e6` | `3e74c0 / 497ddc / 497df8` | `3e74cc → 497dc8` |
+| 46 函数 | `3e2b43 / 3e2b4b / 3e2b5e` | `3e70d0 / 497ed4 / 497ef0` | `3e70dc → 497ec0` |
+| 48 时间 | `3e3396 / 3e339e / 3e33b1` | `3e7740 / 497e58 / 497e74` | `3e774c → 497e44` |
+
+〔观测〕两端各在管理器与队列借用冲突处停止三次。管理器已被借用时，字段和队列都未改变，原件定位在 `graphwar_remote_event_handler.rs` 的 750、757、771 行。队列已被借用时，字段已写入，队列仍为空，定位在 `graphwar_mode_manager.rs` 的 79、97、113 行。只到失败入口，未验证展开。
+
+〔观测〕用实际订阅环境调用事件 5 的回调（Linux `0x5186a0`，Android `0x498064`），依次补发 45、46、48。Linux 每次先借队列再读对应字段，Android 先读再借。第一轮取值 `3/1/5`。第二轮在第一次入队时合成改写余下两项，实收 `3/0/2`。由此可排除回调一开始便完成三项取值。改写只用于判明读取时点。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/mode_requests.py --check
+"$P" -B re/tools/mode_delivery.py --check --player "$LINUX_V0" --inlined "$ANDROID"
+cargo test --offline --locked --no-default-features --features player-build -p gw2-re --test misc_modules --test setup_control_ownership_truth
+```
+
+## 581. ARM64 模式字段与借用标志的顺序
+
+〔观测〕固定 `6549380a`、NDK r27c 及普通玩家配置，分别用 rustc 1.96.0 / LLVM 22.1.2 / API 29 和 rustc 1.99.1 / LLVM 23.1.1 / API 24 构建。对每个工具链，[mode_postra.py](../tools/mode_postra.py) 先要求仅打印调度过程的整库与基准逐字节相同，再按完整派发器符号定位打印内容。两个构建各自的三条路径都先检查管理器能否独占。下面只记检查成功后两次存储的次序。
+
+| 产物或阶段 | 45、46、48 是否调用独立 setter | 先写入 |
+| --- | --- | --- |
+| Android 原件 | 是 | 独占标志 |
+| 两版默认构建的 `postmisched` 之前 | 内联 | 独占标志 |
+| 两版 `postmisched` 之后与各自实际产物 | 内联 | 模式字节 |
+| 两版仅关这轮调度 | 内联 | 独占标志 |
+| 两版仅给三个 setter 加 `inline(never)` | 是 | 独占标志 |
+| 1.96.0 仅本 crate 关 LTO | 有独立符号，三条路径都未调用 | 模式字节 |
+
+〔逐位〕只在两份保留调用的实验库比较三个独立函数，各 124 字节。1.96.0 各相同 113 字节，1.99.1 各相同 109 字节。差异均限于偏移 64、96、100、104、120 处的指令，另查目标为入队、构造错误定位地址、借用失败和展开。错误定位均指向 `src/graphwar_mode_manager.rs`，原件行号见[§580.2](#5802-三种下行和新连接)。这些字节数只适用于测得的构建路径。
+
+〔观测〕§580.2 在两份原件及 18 份不同 SHA-256 的玩家库上复核。包含两代编译器的六份基准、关调度或保留调用的构建，另含仅关 LTO 的一份。两套调度检查分别拒绝同名错配、重复阶段、未交换及错写等 10 个反例。把 1.96.0 三份构建交给另两种顺序的检查，共 6 项全被拒绝。没有改玩家构建的优化参数或内联属性。
+
+〔未知〕发行库的内联选择依据、编译参数和精确源码写法。原件的 NDK 记录为 r27-beta2，本次使用 r27c。这里的执行环境是本地指令模拟，未核对 Android 真机时序。
+
+在同一源码和产物目录依次构建。只给主 crate 的 rustc 追加参数，用 `nm` 取未经解码的 `handle_server_remote_event` 完整链接符号作为 `SYM`，把第二次构建的标准错误保存为 `TRACE`。各次保留独立产物，确认该 crate 实际重编。`OUTLINED` 仅在临时副本对三个 `set_*_mode` 增加上述属性。
+
+```bash
+# BASE, TRACED, UNSCHEDULED, OUTLINED 使用相同的 Cargo 参数
+cargo build --release --locked --offline --no-default-features --features player-build --target aarch64-linux-android -p gw2-rebuild --lib
+# TRACED 追加 "-Cllvm-args=--filter-print-funcs=$SYM --print-before=postmisched --print-after=postmisched"
+# UNSCHEDULED 仅追加 -Cllvm-args=--enable-post-misched=false
+P=.reference/venv/bin/python
+"$P" -B re/tools/mode_postra.py --check --negative --base "$BASE" --traced "$TRACED" --dump "$TRACE" --unscheduled "$UNSCHEDULED" --outlined "$OUTLINED"
+"$P" -B re/tools/mode_delivery.py --check --inlined "$BASE" --inline-lock-first "$UNSCHEDULED" --player "$OUTLINED"
+```
+
+## 582. 从构造结果核对模块和节点名
+
+### 582.1 Android 旧式符号没有列出泛型实参
+
+〔观测〕[§576](#576-客户端在哪里安装函数历史记录器) 的安装顺序检查增加 rustc 1.96.0 Android 玩家库。用旧式符号时，单看 `add_module` 的名字无法分辨模块。[检查器](../tools/history_registration.py)用独立客户端实例跟踪实参，将添加入口与注册表中同一份 `Rc` 对上。从虚表的析构函数取具体类型。遇到共享析构，还需对上持有该对象的事件 5 回调。这样先取得类型映射，再用另一实例检查顺序，不从预期顺序倒填类型。
+
+〔观测〕以 API 24、29 的两份旧式 Android 库，各倒置一次符号列表仍得到原结果。每库拒绝 6 个符号或类型反例。[总览](../tools/draw_overview_ids.py)另从 4 个查询的实际返回对象核对类型，逐对交换相邻查询均被拒绝。用两份原件和 11 份玩家库再查 22 个模块、69 个订阅及[七份回放的函数历史投影](../tools/history_recording_pair.py)。投影只覆盖所选事件，详见脚本的筛选条件。
+
+### 582.2 Android 节点名缓冲区
+
+〔观测〕[android_ready.py](../tools/android_ready.py) 对原件继续按 `0x3a2c6c`、`0x3a35e0`、`0x3a38fc`、`0x3a4e90` 四个目标定位比较。玩家代码内联方式变化后，`GraphwarFunctionInput`、`GraphwarPlane` 和 `GraphwarAdSwitch` 的字符串首字从帧指针下 32 字节移到 40 字节，`PlayScreen` 保持 56 字节。首字为容量，指针和长度紧随其后。
+
+〔观测〕在 `cefe5992` 与本次玩家构建上，先核对 `Node::get_name` 和 `StringName` 的格式化调用。只执行建立帧指针及所需局部值的指令，合成名称句柄，在两次调用间执行实际代码，检查格式化参数指向的空字符串为 `(0,1,0)`。随后写入容量、地址、长度，执行格式化成功后到比较入口的读回路径。输出位置前后偏移 8 字节均不能读回原三元组。另保留长度错误及逐字节名称反例。该检查没有执行整个 Godot 迭代器或格式化器。
+
+```bash
+P=.reference/venv/bin/python
+for test in history_registration draw_overview_ids history_recording_pair; do
+  "$P" -B "re/tools/$test.py" --check --negative --player "$ANDROID_96" --player "$ANDROID" --player "$LINUX_V0"
+done
+"$P" -B re/tools/android_ready.py --check --negative --player "$BEFORE" --player "$ANDROID"
+```

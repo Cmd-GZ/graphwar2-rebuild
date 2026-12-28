@@ -11,8 +11,9 @@ import argparse
 import gc
 import gzip
 import json
+import re
 import subprocess
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from struct import pack, unpack
 
@@ -29,18 +30,55 @@ from replay_reader_oracle import SNAPSHOT, require_snapshot
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 
+REGISTRY = "gw2_rebuild::graphwar_module_container::GraphwarModuleContainer"
+
+
+def arm_owner(owner):
+    module = re.sub(r"(?<!^)(?=[A-Z])", "_", owner).lower()
+    return f"gw2_rebuild::{module}::{owner}"
+
+
+def arm_targets(symbols, suffix):
+    """Resolve an inherent method, retaining both legacy closures for a later tag check."""
+    if suffix == "::time::Instant>::now":
+        forms = {"<std::time::Instant>::now"}
+    elif suffix == "core::cell::panic_already_borrowed":
+        forms = {suffix}
+    else:
+        shape = re.fullmatch(
+            r"::(Graphwar[A-Za-z]+|FunctionHistoryRecorder)>::(.+)", suffix
+        )
+        check(shape is not None, ("unexpected method key", suffix))
+        owner, method = shape.groups()
+        receiver = arm_owner(owner)
+        older = method.replace("::{closure#0}", "::{{closure}}")
+        if (
+            owner == "GraphwarRemoteEventHandler"
+            and method == "handle_client_remote_event::<std::net::tcp::TcpStream>"
+        ):
+            older = "handle_client_remote_event"
+        forms = {f"<{receiver}>::{method}", f"{receiver}::{older}"}
+    hits = [(pc, name) for pc, name in symbols if name in forms]
+    check(
+        len({name for _, name in hits}) == 1,
+        ("missing or mixed ARM64 names", suffix, hits),
+    )
+    return {pc for pc, _ in hits}
+
+
 class ArmRoom(AndroidOracle):
     def __init__(self, path):
         if path:
             A64.__init__(self, str(path))
             self.names = [
                 (int(a, 16), n)
-                for a, _, n in (
+                for a, kind, n in (
                     s.split(None, 2)
                     for s in subprocess.check_output(
                         ["nm", "-C", "--defined-only", path], text=True
                     ).splitlines()
                 )
+                if kind in ("t", "T")
             ]
             now = self.pick("::time::Instant>::now")
             self.ctor = self.pick("::GraphwarGameClient>::new")
@@ -74,9 +112,54 @@ class ArmRoom(AndroidOracle):
         self.invoke(self.pump, self.handler)
         check(self.rq(self.queue + 48) == 0)
 
+    def legacy_module_types(self):
+        """Identify concrete registry values without using the expected install order."""
+        # Legacy symbols omit the generic argument of add_module and get_module.
+        # Destructor aliases use the closure registered on the same allocation.
+        drops, callbacks = defaultdict(set), defaultdict(set)
+        for pc, name in self.names:
+            match = re.fullmatch(
+                r"core::ptr::drop_in_place<core::cell::RefCell<(gw2_rebuild::\w+::(\w+))"
+                r"(?:<std::net::tcp::TcpStream>)?>>",
+                name,
+            )
+            if match and match[1] == arm_owner(match[2]):
+                drops[pc].add(match[2])
+            match = re.fullmatch(
+                r"(gw2_rebuild::\w+::(\w+))::subscribe_to_events_event_handler::\{\{closure\}\}",
+                name,
+            )
+            if match and match[1] == arm_owner(match[2]):
+                callbacks[pc].add(match[2])
+        connected = defaultdict(set)
+        for b in LinuxOracle.buckets(self, self.handler + 8, 56):
+            if self.rq(b) != 5:
+                continue
+            for v in LinuxOracle.buckets(self, b + 8, 24):
+                pc = self.rq(self.rq(v + 16) + 32)
+                if pc in callbacks:
+                    connected[self.rq(self.rq(v + 8))].update(callbacks[pc])
+        types = {}
+        for h in LinuxOracle.buckets(self, self.rq(self.modules) + 24, 32):
+            rc, vtable = unpack("<2Q", self.rd(h + 16, 16))
+            owners = drops[self.rq(vtable)]
+            if len(owners) > 1 or rc in connected:
+                owners = owners & connected[rc]
+            check(
+                rc not in types and len(owners) == 1,
+                ("registry owner", hex(rc), owners),
+            )
+            types[rc] = next(iter(owners))
+        check(
+            len(types) == len(set(types.values())) == 22,
+            ("client registry", sorted(types.values())),
+        )
+        return types
+
     def pick(self, s):
-        (p,) = {p for p, name in self.names if name.endswith(s)}
-        return p
+        pcs = arm_targets(self.names, s)
+        check(len(pcs) == 1, ("ambiguous ARM64 method", s, pcs))
+        return pcs.pop()
 
     now = ArmClient.now
     u32 = LinuxOracle.u32

@@ -1,6 +1,170 @@
 use crate::graphwar_campaign_control::LEVEL_INFO;
 use crate::graphwar_root_node::Screen;
 
+// The player-facing integration tests also include the view model below.
+// Only the crate defining the enums can provide their research methods.
+#[cfg(not(feature = "player-build"))]
+impl crate::graphwar_mode_manager::GraphwarModeManager {
+    /// Creates a standalone mode snapshot with an isolated event queue.
+    pub fn with_modes(
+        axis_mode: AxisMode,
+        function_mode: FunctionMode,
+        time_mode: TimeMode,
+    ) -> Self {
+        Self {
+            axis_mode,
+            function_mode,
+            time_mode,
+            ..Self::default()
+        }
+    }
+}
+
+/// Contiguous wire-name table covering `FunctionMode` (2), `AxisMode` (4), and `TimeMode` (6).
+pub const MODE_NAME_TABLE: [&str; 12] = [
+    "NormalFunction",
+    "DiffEqFunction",
+    "NoAxis",
+    "OnlyMain",
+    "EveryFive",
+    "EveryUnit",
+    "Timer30s",
+    "Timer1m",
+    "Timer2m",
+    "Timer3m",
+    "Timer5m",
+    "TimerInf",
+];
+
+const fn time_from_byte(v: u8) -> Option<TimeMode> {
+    if (v as usize) < ALL_TIME_MODES.len() {
+        Some(ALL_TIME_MODES[v as usize])
+    } else {
+        None
+    }
+}
+
+const fn initial_seconds(time: TimeMode) -> Option<u32> {
+    match time.seconds() {
+        Some(seconds) => Some(seconds - 1),
+        None => None,
+    }
+}
+
+fn countdown_label(time: TimeMode) -> Option<String> {
+    initial_seconds(time).map(|s| format!("{:02}:{:02}", s / 60, s % 60))
+}
+
+#[cfg(not(feature = "player-build"))]
+impl TimeMode {
+    /// Converts a raw discriminant byte into a `TimeMode`, returning `None` if out of range.
+    pub const fn from_u8(v: u8) -> Option<TimeMode> {
+        time_from_byte(v)
+    }
+
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// Returns the wire identifier string (`"Timer30s"`..=`"TimerInf"`).
+    pub const fn name(self) -> &'static str {
+        self.as_str()
+    }
+
+    /// Returns the turn duration in seconds, or `None` for `TimerInf`.
+    pub const fn duration_secs(self) -> Option<u32> {
+        self.seconds()
+    }
+
+    /// Returns the initial countdown value shown at turn start (`duration - 1`), or `None` for `TimerInf`.
+    pub const fn initial_timer_secs(self) -> Option<u32> {
+        initial_seconds(self)
+    }
+
+    /// Formats the initial turn countdown as `mm:ss`, returning `None` for `TimerInf`.
+    pub fn timer_label(self) -> Option<String> {
+        countdown_label(self)
+    }
+
+    /// Advances to the next timer option in discriminant cycle order.
+    pub const fn next(self) -> TimeMode {
+        ALL_TIME_MODES[(self as usize + 1) % ALL_TIME_MODES.len()]
+    }
+
+    /// Steps back to the previous timer option in discriminant cycle order.
+    pub const fn prev(self) -> TimeMode {
+        ALL_TIME_MODES[(self as usize + ALL_TIME_MODES.len() - 1) % ALL_TIME_MODES.len()]
+    }
+
+    /// Decodes a campaign `LevelModes::time_byte` into a `TimeMode`.
+    pub const fn from_level_byte(byte: u8) -> Option<TimeMode> {
+        TimeMode::from_u8(byte)
+    }
+
+    /// Returns the wire variant name used in serialized protocol events.
+    pub const fn as_str(self) -> &'static str {
+        MODE_NAME_TABLE[6 + self as usize]
+    }
+
+    /// Parses a time mode from its serialized variant name.
+    pub fn from_str(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == s)
+    }
+}
+
+#[cfg(not(feature = "player-build"))]
+impl AxisMode {
+    /// Returns the wire identifier string (`"NoAxis"`..=`"EveryUnit"`).
+    pub const fn name(self) -> &'static str {
+        MODE_NAME_TABLE[2 + self as usize]
+    }
+
+    /// Advances to the next axis mode in discriminant cycle order.
+    pub const fn next(self) -> AxisMode {
+        AxisMode::ALL[(self as usize + 1) % AxisMode::ALL.len()]
+    }
+
+    pub const fn prev(self) -> AxisMode {
+        AxisMode::ALL[(self as usize + AxisMode::ALL.len() - 1) % AxisMode::ALL.len()]
+    }
+
+    /// Returns the wire variant name used in serialized protocol events.
+    pub fn as_str(self) -> &'static str {
+        self.name()
+    }
+
+    /// Parses an axis mode from its serialized variant name.
+    pub fn from_str(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == s)
+    }
+}
+
+#[cfg(not(feature = "player-build"))]
+impl FunctionMode {
+    pub const fn name(self) -> &'static str {
+        MODE_NAME_TABLE[self as usize]
+    }
+
+    /// Toggles to the alternate function mode.
+    pub const fn next(self) -> FunctionMode {
+        FunctionMode::ALL[(self as usize + 1) % FunctionMode::ALL.len()]
+    }
+
+    pub const fn prev(self) -> FunctionMode {
+        FunctionMode::ALL[(self as usize + FunctionMode::ALL.len() - 1) % FunctionMode::ALL.len()]
+    }
+
+    /// Returns the wire variant name used in serialized protocol events.
+    pub fn as_str(self) -> &'static str {
+        self.name()
+    }
+
+    /// Parses a function mode from its serialized variant name.
+    pub fn from_str(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.as_str() == s)
+    }
+}
+
 /// Four-mode room configuration displayed by the setup mode buttons and advertised in `GameInfo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SetupOptions {
@@ -49,7 +213,7 @@ impl SetupOptions {
             axis,
             function,
             turns,
-            time: TimeMode::from_level_byte(m.time())?,
+            time: time_from_byte(m.time())?,
         })
     }
 
@@ -69,18 +233,18 @@ impl SetupOptions {
             MODE_NAME_TABLE[2 + self.axis as usize],
             MODE_NAME_TABLE[self.function as usize],
             TURN_MODE_NAMES[self.turns as usize],
-            self.time.name(),
+            MODE_NAME_TABLE[6 + self.time as usize],
         ]
     }
 
     /// Returns the initial `mm:ss` countdown label, or `None` when unlimited.
     pub fn timer_label(&self) -> Option<String> {
-        self.time.timer_label()
+        countdown_label(self.time)
     }
 
     /// Returns `true` when the selected time mode has a finite per-turn countdown.
     pub fn has_turn_clock(&self) -> bool {
-        self.time.duration_secs().is_some()
+        self.time.seconds().is_some()
     }
 }
 

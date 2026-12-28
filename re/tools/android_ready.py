@@ -209,14 +209,68 @@ class Image(A64):
         eq(sequence, ["rtti", "tree", "rtti", "window", "root"])
         eq((self.get(1), self.get(2)), root)
 
+    def check_name_slot(self, code, start, name):
+        # Execute the frame setup and the local stores between get_name and
+        # Display::fmt. The second argument of fmt points at the output String.
+        calls = [
+            (pc, self.names.get(int(arg[1:], 0), ""))
+            for pc, (op, arg) in code.items() if pc < start and op == "bl"
+        ]
+        (getter, first), (fmt, second) = calls[-2:]
+        eq(first.endswith("::Node>::get_name"), True)
+        eq(second.endswith("::StringName as core::fmt::Display>::fmt"), True)
+        eq((start - fmt, code[fmt + 4][0]), (16, "cbnz"))
+        eq((code[start - 8][0], code[start - 4][0]), ("ldp", "ldur"))
+        saved, stack = self.uc.context_save(), self.rd(SP, 0x1000)
+        try:
+            self.wr(SP, b"\xcc" * 0x1000)
+            for n in range(29):
+                self.put(n, 0)
+            self.uc.reg_write(arm.UC_ARM64_REG_SP, SP)
+            # Only materialize the frame pointer and the preserved local
+            # address / empty string sentinel. Do not enter Godot's iterator.
+            for pc, (op, arg) in code.items():
+                if pc >= getter:
+                    break
+                if ((op == "add" and arg.startswith("x29, sp, "))
+                    or (op == "sub" and ", x29, " in arg)
+                    or (op == "mov" and arg.endswith(", #1"))):
+                    self.execute(pc, pc + 4)
+            fp = self.uc.reg_read(arm.UC_ARM64_REG_FP)
+            eq(SP < fp < SP + 0x1000, True)
+            self.put(0, 0x55112233)
+            self.execute(getter + 4, fmt)
+            eq(self.rq(self.get(0)), 0x55112233)
+            slot = self.rq(self.get(1))
+            eq(SP + 8 <= slot <= fp - 24 and slot % 8 == 0, True)
+            eq(self.rd(slot, 24), pack(0, 1, 0))
+
+            text = self.alloc(len(name) + 9)
+            self.wr(text, name)
+            data = len(name) + 9, text, len(name)
+
+            def readback(offset):
+                self.wr(slot - 8, b"\xcc" * 40)
+                self.wr(slot + offset, pack(*data))
+                self.put(0, 0)
+                self.execute(fmt + 4, start)
+                return self.get(1), self.get(0), self.get(8)
+
+            eq(readback(0), data)
+            for shift in (-8, 8):
+                eq(readback(shift) == data, False)
+            print(f"  {name.decode()} fmt string fp-{fp - slot:#x}, rejected both slot shifts")
+        finally:
+            self.wr(SP, stack)
+            self.uc.context_restore(saved)
+
     def folded_name(self, target, name):
         # The formatted name is loaded as (data, len). The length mismatch
         # and byte mismatch must both fall through to the recursive search.
         ops = Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(self.rd(target, 404), target)
         code = {pc: (op, arg) for pc, _, op, arg in ops}
         (start,) = [pc for pc, ins in code.items() if ins == ("cmp", f"x8, #{len(name):#x}")]
-        slot = 0x30 if name == b"PlayScreen" else 0x18
-        eq(code[start - 8], ("ldp", f"x0, x8, [x29, #-{slot:#x}]"))
+        self.check_name_slot(code, start, name)
         eq(code[start + 4][0], "b.ne")
         miss = int(code[start + 4][1][1:], 0)
         eq(code[miss - 4][0], "b.eq")

@@ -411,7 +411,29 @@ mod polish_tests {
 // §33.4 mode_manager
 // ===========================================================================
 mod mode_manager_tests {
+    use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+    use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
     use gw2_rebuild::graphwar_mode_manager::*;
+    use std::cell::RefCell;
+    use std::rc::{Rc, Weak};
+
+    fn room_modes(
+        axis_mode: AxisMode,
+        function_mode: FunctionMode,
+        time_mode: TimeMode,
+    ) -> Rc<RefCell<GraphwarModeManager>> {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::new(queue.clone());
+        let manager = GraphwarModeManager::new(&mut handler, queue, Weak::new());
+        {
+            let mut modes = manager.borrow_mut();
+            modes.axis_mode = axis_mode;
+            modes.function_mode = function_mode;
+            modes.time_mode = time_mode;
+            assert!(modes.event_queue.borrow().is_empty());
+        }
+        manager
+    }
 
     #[test]
     fn discriminants_are_the_wire_values() {
@@ -437,7 +459,8 @@ mod mode_manager_tests {
     #[test]
     fn setters_update_then_publish() {
         use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-        let mut m = GraphwarModeManager::default();
+        let manager = room_modes(AxisMode::NoAxis, FunctionMode::NormalFunction, TimeMode::Timer30s);
+        let mut m = manager.borrow_mut();
         m.set_axis_mode(AxisMode::EveryUnit);
         m.set_function_mode(FunctionMode::DiffEqFunction);
         m.set_time_mode(TimeMode::Timer3m);
@@ -463,11 +486,12 @@ mod mode_manager_tests {
     #[test]
     fn send_all_info_events_is_three_and_in_order() {
         use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-        let mut m = GraphwarModeManager::with_modes(
+        let manager = room_modes(
             AxisMode::OnlyMain,
             FunctionMode::NormalFunction,
             TimeMode::Timer2m,
         );
+        let mut m = manager.borrow_mut();
         m.send_all_info_events();
         assert_eq!(
             m.event_queue.borrow_mut().drain_entries(),

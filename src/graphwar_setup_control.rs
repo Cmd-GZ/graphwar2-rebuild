@@ -68,22 +68,6 @@ pub const TIME_MODE_ICONS: [&str; 6] = [
     "res://turn_inf.svg",
 ];
 
-/// Contiguous wire-name table covering `FunctionMode` (2), `AxisMode` (4), and `TimeMode` (6).
-pub const MODE_NAME_TABLE: [&str; 12] = [
-    "NormalFunction",
-    "DiffEqFunction",
-    "NoAxis",
-    "OnlyMain",
-    "EveryFive",
-    "EveryUnit",
-    "Timer30s",
-    "Timer1m",
-    "Timer2m",
-    "Timer3m",
-    "Timer5m",
-    "TimerInf",
-];
-
 /// Wire-name table for `TurnMode` variants (`0..=1`).
 pub const TURN_MODE_NAMES: [&str; 2] = ["SequentialTurns", "SimultaneousTurns"];
 
@@ -103,65 +87,9 @@ impl TimeMode {
     /// All six turn-timer options ordered by discriminant.
     pub const ALL: [TimeMode; 6] = ALL_TIME_MODES;
 
-    /// Converts a raw discriminant byte into a `TimeMode`, returning `None` if out of range.
-    pub const fn from_u8(v: u8) -> Option<TimeMode> {
-        Some(match v {
-            0 => TimeMode::Timer30s,
-            1 => TimeMode::Timer1m,
-            2 => TimeMode::Timer2m,
-            3 => TimeMode::Timer3m,
-            4 => TimeMode::Timer5m,
-            5 => TimeMode::TimerInf,
-            _ => return None,
-        })
-    }
-
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
-
-    /// Returns the wire identifier string (`"Timer30s"`..=`"TimerInf"`).
-    pub const fn name(self) -> &'static str {
-        self.as_str()
-    }
-
     /// Returns the button icon resource path for this timer mode.
     pub const fn icon_path(self) -> &'static str {
         self.icon()
-    }
-
-    /// Returns the turn duration in seconds, or `None` for `TimerInf`.
-    pub const fn duration_secs(self) -> Option<u32> {
-        self.seconds()
-    }
-
-    /// Returns the initial countdown value shown at turn start (`duration - 1`), or `None` for `TimerInf`.
-    pub const fn initial_timer_secs(self) -> Option<u32> {
-        match self.duration_secs() {
-            Some(d) => Some(d - 1),
-            None => None,
-        }
-    }
-
-    /// Formats the initial turn countdown as `mm:ss`, returning `None` for `TimerInf`.
-    pub fn timer_label(self) -> Option<String> {
-        self.initial_timer_secs()
-            .map(|s| format!("{:02}:{:02}", s / 60, s % 60))
-    }
-
-    /// Advances to the next timer option in discriminant cycle order.
-    pub const fn next(self) -> TimeMode {
-        ALL_TIME_MODES[(self as usize + 1) % ALL_TIME_MODES.len()]
-    }
-
-    /// Steps back to the previous timer option in discriminant cycle order.
-    pub const fn prev(self) -> TimeMode {
-        ALL_TIME_MODES[(self as usize + ALL_TIME_MODES.len() - 1) % ALL_TIME_MODES.len()]
-    }
-
-    /// Decodes a campaign `LevelModes::time_byte` into a `TimeMode`.
-    pub const fn from_level_byte(byte: u8) -> Option<TimeMode> {
-        TimeMode::from_u8(byte)
     }
 }
 
@@ -173,20 +101,6 @@ impl AxisMode {
     /// Returns the button icon resource path for this axis mode.
     pub const fn icon_path(self) -> &'static str {
         AXIS_ICONS[self as usize]
-    }
-
-    /// Returns the wire identifier string (`"NoAxis"`..=`"EveryUnit"`).
-    pub const fn name(self) -> &'static str {
-        MODE_NAME_TABLE[2 + self as usize]
-    }
-
-    /// Advances to the next axis mode in discriminant cycle order.
-    pub const fn next(self) -> AxisMode {
-        AxisMode::ALL[(self as usize + 1) % AxisMode::ALL.len()]
-    }
-
-    pub const fn prev(self) -> AxisMode {
-        AxisMode::ALL[(self as usize + AxisMode::ALL.len() - 1) % AxisMode::ALL.len()]
     }
 }
 
@@ -200,19 +114,6 @@ impl FunctionMode {
     /// Returns the button icon resource path for this function mode.
     pub const fn icon_path(self) -> &'static str {
         FUNCTION_MODE_ICONS[self as usize]
-    }
-
-    pub const fn name(self) -> &'static str {
-        MODE_NAME_TABLE[self as usize]
-    }
-
-    /// Toggles to the alternate function mode.
-    pub const fn next(self) -> FunctionMode {
-        FunctionMode::ALL[(self as usize + 1) % FunctionMode::ALL.len()]
-    }
-
-    pub const fn prev(self) -> FunctionMode {
-        FunctionMode::ALL[(self as usize + FunctionMode::ALL.len() - 1) % FunctionMode::ALL.len()]
     }
 }
 

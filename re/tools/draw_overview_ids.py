@@ -16,7 +16,7 @@ import struct
 import capstone as cs
 from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, arm64_const as arm
-from history_recording_pair import ArmRoom, LinuxRoom
+from history_recording_pair import REGISTRY, ArmRoom, LinuxRoom
 from linux_oracle import ROOT, _require as check
 from player_machine import player_elf_machines
 from player_machine import DI, IP, SI
@@ -25,7 +25,14 @@ NAMES = ("LocalPlayer", "ComputerPlayer", "Team", "Turn")
 U32 = 2**32 - 1
 
 
-def locate(g, entry, is_arm, player):
+def check_handles(types, handles):
+    check(
+        [types[h] for h in handles] == [f"Graphwar{owner}Manager" for owner in NAMES],
+        "legacy getter order",
+    )
+
+
+def locate(g, entry, is_arm, player, legacy):
     md = cs.Cs(cs.CS_ARCH_ARM64, cs.CS_MODE_ARM) if is_arm else cs.Cs(cs.CS_ARCH_X86, cs.CS_MODE_64)
     md.detail = True
     calls = []
@@ -45,6 +52,11 @@ def locate(g, entry, is_arm, player):
     if player:
         names = g.names if is_arm else g.symbols
         for pc, owner in zip(calls[:4], NAMES):
+            if legacy:
+                check(
+                    (pc, REGISTRY + "::get_module") in names, ("legacy getter", hex(pc))
+                )
+                continue
             check(
                 any(
                     p == pc and "::get_module::<" in n and n.endswith(f"::Graphwar{owner}Manager>")
@@ -82,7 +94,12 @@ class Overview:
             self.entry, self.add, self.turn, self.mode = 0x4C3B38, 0x498F8C, 0x49AF84, 0x49A1F4
         else:
             self.entry, self.add, self.turn, self.mode = 0x4BE6E0, 0x3C17D0, 0x4638F0, 0x462D20
-        self.calls = locate(g, self.entry, is_arm, path is not None)
+        self.legacy = (
+            is_arm
+            and path is not None
+            and any(name == REGISTRY + "::get_module" for _, name in g.names)
+        )
+        self.calls = locate(g, self.entry, is_arm, path is not None, self.legacy)
         check(g.invoke(self.entry, 0) & U32 == 0)
         self.current = None
         self.trace = None
@@ -140,6 +157,8 @@ class Overview:
             check(rc and g.rq(rc) >= 2)
             g.wr(rc, struct.pack("<Q", g.rq(rc) - 1))
             handles.append(rc)
+        if self.legacy:
+            check_handles(g.legacy_module_types(), handles)
         self.registered = (self.table, *handles)
         self.local, self.bots, self.teams, self.turns = handles
         check(g.rq(self.local + 56) == self.local and g.rq(self.bots + 24) == self.bots)
@@ -209,6 +228,18 @@ def exercise(path, is_arm, previous, negative):
     check(sum(len(d["local"]) for d in rows) == 191)
     print("170 packed flags, 191 local IDs in 22-module clients")
     if negative:
+        if vm.legacy:
+            types = vm.g.legacy_module_types()
+            for i in range(3):
+                bad = list(vm.registered[1:])
+                bad[i], bad[i + 1] = bad[i + 1], bad[i]
+                try:
+                    check_handles(types, bad)
+                except AssertionError as error:
+                    check(error.args == ("legacy getter order",), error)
+                else:
+                    raise AssertionError(("accepted swapped getters", i))
+            print("rejected 3 legacy getter swaps")
         for turn, selected in [([7], previous), ([8], not previous)]:
             d = dict(teams=[[7, 0], [8, 1]], turn=turn, local=[7], bots=[8], mode=1)
             flags, trace = vm.run(d, swap=True)
