@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 pub mod graphwar_root_node;
 
 use gw2_rebuild::_scaffold::player_config_file::{
-    PlayerConfigEnv, PlayerConfigFile, PlayerConfigReadFile,
+    read_profile, PlayerConfigEnv, PlayerConfigFile, PlayerConfigReadFile,
 };
 use gw2_rebuild::graphwar_player_config::{GraphwarPlayerConfig, PLAYER_CONFIG_PATH};
 use serde::Deserialize;
@@ -152,37 +152,51 @@ fn state_load_and_save_bytes_match_original_machine_code() {
             vars: case.env.clone(),
             calls: Vec::new(),
         };
+        let mut saves = Vec::new();
         for (index, step) in case.steps.iter().enumerate() {
+            let mut save = |profile: &GraphwarPlayerConfig| {
+                saves.push(profile.clone());
+                profile.write_to(&mut file);
+            };
             match step.method.as_str() {
-                "new" => cfg = Some(GraphwarPlayerConfig::new(&mut file, &mut env)),
+                "new" => cfg = Some(read_profile(&mut file, &mut env)),
                 "load" => cfg
                     .as_mut()
                     .expect("load requires initial state")
-                    .load(&mut file, &mut env),
-                "on_text_change" => cfg
-                    .as_mut()
-                    .expect("state initialized")
-                    .set_name(&step.value, &mut file),
+                    .read_from(&mut file, &mut env),
+                "on_text_change" => {
+                    let cfg = cfg.as_mut().expect("state initialized");
+                    let mut name = String::with_capacity(step.value.len() + 13);
+                    name.push_str(&step.value);
+                    let buffer = (name.as_ptr(), name.capacity(), name.len());
+                    cfg.change_name(name, save);
+                    assert_eq!(
+                        (cfg.name.as_ptr(), cfg.name.capacity(), cfg.name.len()),
+                        buffer,
+                        "moved name buffer at fixture line {}, step {index}",
+                        line + 1
+                    );
+                }
                 "toggle_mute" => {
                     let c = cfg.as_mut().expect("state initialized");
                     let next = !c.muted;
-                    c.set_muted(next, &mut file);
+                    c.change_muted(next, save);
                 }
                 "hat" => cfg
                     .as_mut()
                     .expect("state initialized")
-                    .set_hat(step.value.clone(), &mut file),
+                    .change_hat(step.value.clone(), save),
                 "face" => cfg
                     .as_mut()
                     .expect("state initialized")
-                    .set_face(step.value.clone(), &mut file),
+                    .change_face(step.value.clone(), save),
                 "skin" => cfg
                     .as_mut()
                     .expect("state initialized")
-                    .set_skin(step.value.clone(), &mut file),
+                    .change_skin(step.value.clone(), save),
                 "lock" => cfg.as_mut().expect("state initialized").lock(),
                 "unlock" => cfg.as_mut().expect("state initialized").unlock(),
-                "save" => cfg.as_ref().expect("state initialized").save(&mut file),
+                "save" => save(cfg.as_ref().expect("state initialized")),
                 other => panic!("unknown original operation: {other}"),
             }
             assert_eq!(
@@ -227,6 +241,12 @@ fn state_load_and_save_bytes_match_original_machine_code() {
                 "os env calls, line {}, step {index}",
                 line + 1
             );
+            assert_eq!(
+                saves,
+                step.at_save.iter().map(State::config).collect::<Vec<_>>(),
+                "state at save entry, line {}, step {index}",
+                line + 1
+            );
             assert!(!file.active_write && !file.active_read);
         }
     }
@@ -269,7 +289,7 @@ fn root_init_and_backend_keep_the_same_profile() {
             vars: serde_json::from_value(row["env"].clone()).unwrap(),
             calls: Vec::new(),
         };
-        let cfg = Rc::new(RefCell::new(GraphwarPlayerConfig::new(&mut file, &mut env)));
+        let cfg = Rc::new(RefCell::new(read_profile(&mut file, &mut env)));
         let argv: Vec<String> = serde_json::from_value(row["argv"].clone()).unwrap();
         let opts = Args::startup_from(user_args_from(argv), |_, _| {});
         assert_eq!(json!({

@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::graphwar_player_config::{GraphwarPlayerConfig, PlayerConfigFile};
+use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::weak_caller::WeakCaller;
 
 /// Keep the child array alive while reading its nodes one at a time.
@@ -37,8 +37,14 @@ pub trait ButtonIconSink {
     fn set_button_icon(&mut self, button: Self::Button, icon: &Self::Texture);
 }
 
+pub trait CosmeticSelection {
+    fn choose_skin(&mut self, config: &mut GraphwarPlayerConfig, value: String);
+    fn choose_face(&mut self, config: &mut GraphwarPlayerConfig, value: String);
+    fn choose_hat(&mut self, config: &mut GraphwarPlayerConfig, value: String);
+}
+
 /// Resolves the skin preview after the profile write has completed.
-pub trait SkinSelection: PlayerConfigFile {
+pub trait SkinSelection: CosmeticSelection {
     fn refresh(&mut self, target: &mut GraphwarPlayerScreenControl, value: &str);
 }
 
@@ -304,19 +310,37 @@ impl GraphwarPlayerScreenControl {
     }
 
     /// Writes the selection before looking up the scene and refreshing its previews.
-    pub fn skin_button_pressed<S: SkinSelection + ?Sized>(&mut self, source: &mut S, value: &str) {
-        self.config.borrow_mut().set_skin(value.to_owned(), source);
+    #[cfg(feature = "gdext-bindings")]
+    pub fn skin_button_pressed(&mut self, value: &str) {
+        self.select_skin(&mut GodotPlayerScreenHost::new(None), value);
+    }
+
+    #[inline]
+    pub fn select_skin<S: SkinSelection + ?Sized>(&mut self, source: &mut S, value: &str) {
+        source.choose_skin(&mut self.config.borrow_mut(), value.to_owned());
         source.refresh(self, value);
     }
 
     /// Updates the player's selected face in `GraphwarPlayerConfig`.
-    pub fn face_button_pressed<F: PlayerConfigFile + ?Sized>(&mut self, file: &mut F, value: &str) {
-        self.config.borrow_mut().set_face(value.to_owned(), file);
+    #[cfg(feature = "gdext-bindings")]
+    pub fn face_button_pressed(&mut self, value: &str) {
+        self.select_face(&mut GodotPlayerScreenHost::new(None), value);
+    }
+
+    #[inline]
+    pub fn select_face<S: CosmeticSelection + ?Sized>(&mut self, source: &mut S, value: &str) {
+        source.choose_face(&mut self.config.borrow_mut(), value.to_owned());
     }
 
     /// Updates the player's selected hat in `GraphwarPlayerConfig`.
-    pub fn hat_button_pressed<F: PlayerConfigFile + ?Sized>(&mut self, file: &mut F, value: &str) {
-        self.config.borrow_mut().set_hat(value.to_owned(), file);
+    #[cfg(feature = "gdext-bindings")]
+    pub fn hat_button_pressed(&mut self, value: &str) {
+        self.select_hat(&mut GodotPlayerScreenHost::new(None), value);
+    }
+
+    #[inline]
+    pub fn select_hat<S: CosmeticSelection + ?Sized>(&mut self, source: &mut S, value: &str) {
+        source.choose_hat(&mut self.config.borrow_mut(), value.to_owned());
     }
 
     /// Applies the texture for `skin` to every `SkinBackgroundButton` in `FacesVbox` and `HatsVbox`.
@@ -438,7 +462,6 @@ mod live {
     use super::*;
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_nodes::GraphwarNodes;
-    use crate::graphwar_player_config::GodotPlayerConfigFile;
     use crate::graphwar_root_node::GraphwarRootNode;
     use crate::graphwar_texture_loader::GraphwarTextureLoader;
     use godot::classes::control::MouseFilter;
@@ -455,7 +478,21 @@ mod live {
         }
     }
 
-    impl SkinSelection for GodotPlayerConfigFile {
+    impl CosmeticSelection for GodotPlayerScreenHost<'_> {
+        fn choose_skin(&mut self, config: &mut GraphwarPlayerConfig, value: String) {
+            config.set_skin(value);
+        }
+
+        fn choose_face(&mut self, config: &mut GraphwarPlayerConfig, value: String) {
+            config.set_face(value);
+        }
+
+        fn choose_hat(&mut self, config: &mut GraphwarPlayerConfig, value: String) {
+            config.set_hat(value);
+        }
+    }
+
+    impl SkinSelection for GodotPlayerScreenHost<'_> {
         fn refresh(&mut self, target: &mut GraphwarPlayerScreenControl, value: &str) {
             let node = target.node().expect("mounted player screen");
             let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, ROOT_NODE).unwrap();
@@ -525,17 +562,11 @@ mod live {
         type Entry = Gd<Control>;
 
         const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-            |target, name| {
-                target.skin_button_pressed(&mut GodotPlayerConfigFile::default(), name);
-            };
+            GraphwarPlayerScreenControl::skin_button_pressed;
         const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-            |target, name| {
-                target.face_button_pressed(&mut GodotPlayerConfigFile::default(), name);
-            };
+            GraphwarPlayerScreenControl::face_button_pressed;
         const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-            |target, name| {
-                target.hat_button_pressed(&mut GodotPlayerConfigFile::default(), name);
-            };
+            GraphwarPlayerScreenControl::hat_button_pressed;
 
         fn set_block_visible(&mut self, ctrl: &GraphwarPlayerScreenControl, block: &str, visible: bool) -> Option<()> {
             GraphwarNodes::get_node_by_name::<Control>(ctrl.node()?, block)?

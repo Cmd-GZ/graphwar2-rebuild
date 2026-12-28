@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 import struct
 
+from gdext_symbols import profile_buttons, profile_saves, profile_setters
 from android_grid import ORIGINAL, REF, symbols
 from crossarch_emu import A64, STACK, STACK_SZ
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
@@ -41,9 +42,17 @@ def check(path=None, borrowed=False):
     assert memcpy
     alloc = find("__rustc::__rust_alloc", "::__rust_alloc")
     free = find("__rustc::__rust_dealloc", "::__rust_dealloc")
-    config = "::GraphwarPlayerConfig" + ("::" if original else ">::")
-    save = find(config + "save", "::save" if original else "::GodotPlayerConfigFile>")
-    setters = [find(config + "set_" + k) for k in KINDS]
+    if original:
+        config = "::GraphwarPlayerConfig::"
+        save = find(config + "save", "::save")
+        setters = [find(config + "set_" + k) for k in KINDS]
+        buttons = {k: find("::GraphwarPlayerScreenControl::" + k + "_button_pressed") for k in KINDS}
+    else:
+        names = [(pc, n) for pc, _, n in syms]
+        save, _, _ = profile_saves(names)
+        actions, signature = profile_setters(names)
+        setters = [actions[k] for k in KINDS]
+        buttons = profile_buttons(names, signature)
     ctrl, rc = vm.alloc(32), vm.alloc(24 + 176)
     cfg = rc + 24
     vm.wr(ctrl, struct.pack("<4Q", rc, 0, 6, 1006))
@@ -120,11 +129,7 @@ def check(path=None, borrowed=False):
     vm.uc.hook_add(UC_HOOK_CODE, hook)
     count = 0
     for i, kind in enumerate(KINDS):
-        pressed = (
-            find("::GraphwarPlayerScreenControl::" + kind + "_button_pressed")
-            if original
-            else find(f"::PlayerScreenHost>::{kind.upper()}_PRESSED::", ">::call_once")
-        )
+        pressed = buttons[kind]
         saved, active = cfg + 24 * (1 + i), cfg + 24 * (4 + i)
         borrow_at, alloc_at, copy_at, setter_at, save_at, release_at = (set() for _ in range(6))
         for value in (VALUES[i], "", "蓝🙂"):

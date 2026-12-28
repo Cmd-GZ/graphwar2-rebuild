@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import wave
 
-from gdext_symbols import backend_subscriptions, nm_functions
+from gdext_symbols import backend_subscriptions, nm_functions, profile_saves
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair
 from play_endgame_scene import run
 from replay_start_scene import ROOT_TYPE, debug_layout
@@ -187,7 +187,7 @@ def hooks(client=None, *, player=False):
             mute=address(owner, '::set_muted'),
             icon=address('::button::re_export::Button>::set_button_icon::<&godot_core::obj::gd::Gd<', '::Texture2D>>'),
             bus=address('::AudioServer>::set_bus_mute'),
-            save=address('::GraphwarPlayerConfig>::save::', '::GodotPlayerConfigFile>'))
+            save=profile_saves(nm_functions(table))[0])
     info = dict(lib=library, offsets=offsets, sites=sites)
     return 'const {lib, offsets, sites} = ' + json.dumps(info) + ';\n' + TRACE
 

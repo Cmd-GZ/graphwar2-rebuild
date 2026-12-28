@@ -104,11 +104,11 @@ impl PlayerScreenHost for TruthHost {
     type Scene = ();
     type Entry = usize;
     const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-        |target, (host, name)| target.skin_button_pressed(host, name);
+        |target, (host, name)| target.select_skin(host, name);
     const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-        |target, (host, name)| target.face_button_pressed(host, name);
+        |target, (host, name)| target.select_face(host, name);
     const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-        |target, (host, name)| target.hat_button_pressed(host, name);
+        |target, (host, name)| target.select_hat(host, name);
 
     fn set_block_visible(&mut self, _: &GraphwarPlayerScreenControl, block: &str, visible: bool) -> Option<()> {
         if self.missing == block {
@@ -233,9 +233,9 @@ fn unlocked_clicks_persist_five_line_player_config() {
     let ctrl = GraphwarPlayerScreenControl::without_node(Rc::new(RefCell::new(cfg)));
     let mut host = TruthHost::default();
 
-    ctrl.borrow_mut().skin_button_pressed(&mut host, "red");
-    ctrl.borrow_mut().face_button_pressed(&mut host, "cat_eyes");
-    ctrl.borrow_mut().hat_button_pressed(&mut host, "crown");
+    ctrl.borrow_mut().select_skin(&mut host, "red");
+    ctrl.borrow_mut().select_face(&mut host, "cat_eyes");
+    ctrl.borrow_mut().select_hat(&mut host, "crown");
 
     assert_eq!(host.writes.len(), 3);
     assert_eq!(

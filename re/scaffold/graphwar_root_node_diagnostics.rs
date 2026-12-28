@@ -1368,8 +1368,7 @@ impl GraphwarRootNode {
     /// 更新共享玩家档案的静音状态，写盘 `user://player.config`，并同步总线与 `MuteButton`。
     #[func]
     fn set_player_config_muted(&mut self, muted: bool) -> bool {
-        let mut file = GodotPlayerConfigFile::default();
-        self.player_config.borrow_mut().set_muted(muted, &mut file);
+        self.player_config.borrow_mut().set_muted(muted);
         self.apply_mute_state(muted);
         muted
     }
@@ -1377,9 +1376,7 @@ impl GraphwarRootNode {
     /// 重新从 `user://player.config` 加载共享玩家档案，并同步 `PlayerNameLineEdit`、网格底图与静音态。
     #[func]
     fn reload_player_config(&mut self) {
-        let mut cfg_file = GodotPlayerConfigFile::default();
-        let mut cfg_env = GodotPlayerConfigEnv;
-        let fresh = GraphwarPlayerConfig::new(&mut cfg_file, &mut cfg_env);
+        let fresh = GraphwarPlayerConfig::new();
         let (name, saved_skin, muted) = {
             let mut cfg = self.player_config.borrow_mut();
             let next_counter = cfg.change_counter.wrapping_add(1);

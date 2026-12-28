@@ -23,7 +23,6 @@ pub const TEXT_CHANGED_LINK: (&str, &str) = (SIGNAL_TEXT_CHANGED, METHOD_ON_TEXT
 #[cfg(feature = "gdext-bindings")]
 use {
     crate::graphwar_nodes::GraphwarNodes,
-    crate::graphwar_player_config::GodotPlayerConfigFile,
     crate::graphwar_root_node::GraphwarRootNode,
     crate::player_showcase as ps,
     godot::classes::{Control, IControl, LineEdit, Node},
@@ -78,9 +77,7 @@ impl PlayerShowcase {
             return self.diag_on_text_change(text.to_string());
         }
         let config = root.unwrap().bind().player_config();
-        config
-            .borrow_mut()
-            .set_name(text, &mut GodotPlayerConfigFile::default());
+        config.borrow_mut().set_name(text.into());
     }
 }
 

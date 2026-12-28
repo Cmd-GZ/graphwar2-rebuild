@@ -13474,7 +13474,7 @@ P=.reference/venv/bin/python
 
 〔逐位〕[Linux](../tools/profile_selection_pair.py) 和 [Android](../tools/android_selection_pair.py) 各自比较原件与新旧库。Linux 每版含 1.99.1 普通和录像、1.96.0 v0 普通，Android 每版一份 ARM64 库。每份 18 例，三类各测商品名、空串和多字节串，分锁定与解锁。逐例核对原文字节、预览和保存值、容量与长度、计数 13→14，另在每次执行内核对输入输出的指针归属。每份九次进入保存替身、九次只预览。分配和引擎接口使用替身，Linux 到归还借用的写入点，Android 再确认借用字已恢复。没有在模拟器内实写档案。
 
-〔观测〕改名另走 `PlayerShowcase::on_text_change`。Linux `0x4efe72` 独占后，`0x4efe80` 经 `0x9bc298` 调 `0x8bc7a0` 转换，`0x4efeb5` 保存。Android `0x448e00` 独占，`0x448e0c` 调 `0x7cd284` 按值转换 `GString`，`0x448e3c` 保存。〔未知〕这两处不能确定是否另写了独立 `set_name` 及其源签名，保留现有调用。
+〔观测〕改名另走 `PlayerShowcase::on_text_change`。Linux `0x4efe72` 独占后，`0x4efe80` 经 `0x9bc298` 调 `0x8bc7a0` 转换，`0x4efeb5` 保存。Android `0x448e00` 独占，`0x448e0c` 调 `0x7cd284` 按值转换 `GString`，`0x448e3c` 保存。当时仅由这两处无法确定独立 `set_name` 及其源签名。[§552](#552-改名移交缓冲区点选外观区分预览与保存) 补入 Windows 独立入口和两端的缓冲区归属。
 
 ### 536.2. 实际场景与模拟边界
 
@@ -13913,4 +13913,57 @@ cargo build --release --locked --offline --example prefire
 M=.reference/steam/sniper-3.0.20261110.268881/x86_64-linux-gnu/libm-2.31.so
 .reference/venv/bin/python -B re/tools/sampler_residuals.py --check --negative \
   --binary "$CARGO_TARGET_DIR/release/examples/prefire" --libm231 "$M" --player "$LIB"
+```
+
+## 551. 玩家档案从哪里取得文件
+
+### 551.1. 构造、读取与关闭
+
+〔观测〕Linux 2.0.60 的 `new 0x416350` 调 `load 0x4166b0`，Android ARM64 对应 `0x3914f4 → 0x3917d4`。沿实际构造路径执行，两处读取和关闭使用同一栈地址。Linux 的返回地址为 `0x41671e / 0x416e38`，Android 为 `0x391840 / 0x391d9c`。关闭后先释放非空文本，再归还文件引用，随后按需查环境变量。与[先前的释放顺序](#362-档案字符串和文件的生存期)相符。Godot、文件和环境接口用替身，未读取本地玩家的档案。
+
+〔观测〕[读取检查](../tools/profile_read_host.py)把入口处可能传入的文件地址换成两组不同的零填充区。每份库各跑 28 个输入两轮，每轮 20 次打开成功、8 次失败。两原件和四份新库都没有访问这些区域。`8c11ce76` 的四份旧库从外部文件槽首字开始读，写满 24 字节，成功时从槽内 `+8` 读取文件，换到栈上关闭。旧库没有独立 `load` 符号，只测构造路径，未另计独立入口通过。新旧两组各含 Linux 1.99.1 普通和录像、1.96.0 v0 普通、Android ARM64 1.99.1 普通。各组按平台核对档案值，Android 默认锁定，28 例中有 10 例的保存三元组与 Linux 不同。
+
+〔观测〕[写入检查](../tools/name_save_host.py)从 Linux `0x417560` 和 Android `0x392388` 进入。打开失败、写入成功、写入返回假各换两次地址。原件与新库未碰候选外部文件槽，旧库三种路径都先读首字并覆盖整槽。文件事件和档案值相符。〔推断〕这些路径支持让 `new/load/save` 自行取得文件。复原端仅在引擎适配层构造临时文件，读取时不再先移出句柄。可注入的 `read_from/write_to` 和 `change_*` 保留给同一实现的失败路径测试。〔未知〕原作者的泛型、内联属性及全部源签名。编译时要求默认值初始化内联，只用于复现本批观察到的构造边界。
+
+### 551.2. 核对方法
+
+`OLD` 和 `NEW` 为按上述四种构建顺序列出的 Bash 路径数组，文件名均为 `libgw2_rebuild.so`。旧库用上一段指定的提交构建。原件路径和工具环境见[交接说明](HANDOVER.md)。
+
+```bash
+P=.reference/venv/bin/python
+for t in player_config_oracle profile_platforms; do
+  "$P" -B "re/tools/$t.py" --check
+done
+for t in profile_read_host name_save_host; do
+  "$P" -B "re/tools/$t.py" --check --previous "${OLD[@]}" --player "${NEW[@]}"
+done
+"$P" -B re/tools/profile_name_pair.py --check --player "${NEW[@]}" "${OLD[@]}"
+```
+
+## 552. 改名移交缓冲区，点选外观区分预览与保存
+
+### 552.1. 编辑文本的三个机器字
+
+〔观测〕[改名对照](../tools/profile_name_pair.py)在 Windows 2.0.60 找到独立的 `set_name 0x180175550`。20 例含空串、重复输入、多字节文本和有余量的分配。旧名字有分配时先释放，`save 0x180174c10` 入口已经能看到输入的容量、地址和长度，计数仍为旧值，返回后才以 32 位环绕加一。Windows 保存调用用替身。Linux `0x4efd70` 与 Android `0x448d10` 走[编辑回调](#536-外观按钮在进入设置方法前复制字符串)，在持有独占借用时转换文本，将该次转换的 UTF-8 缓冲区移入档案。Linux 每库 20 例，在保存入口截取状态。Android 每库 40 例，其中 20 次保存后用原构造路径重读模拟文件。旧库也能给出相同名字，不能仅凭结果串判定函数参数。
+
+〔逐位〕Android 样例 `a:b` 写出的第一行是 `name: a:b\n`，重读为 `a`。只含空白的名字在本测试的 `USERNAME=fallback` 下重读为 `fallback`。比较范围是模拟写出的 UTF-8 字节与重读字段，不说明输入框能键入所有合成字符。〔推断〕Windows 的三字移交与两端内联路径支持 `set_name(String)`，复原端在取得借用后才转换文本。〔未知〕各平台是否共享相同的内联决策。
+
+### 552.2. 谁借用控制器，何时写档
+
+〔观测〕Linux 皮肤、脸、帽子三个闭包 `0x4f7770 / 0x4f57a0 / 0x4f8c10` 经弱引用分别交给 `0x4f7940 / 0x4f7870 / 0x4f77a0`。原件与三种新 Linux 库各检查 18 次弱回调，12 次进入按钮，6 次因控制器已释放而不派发。逐次核对目标、借用、强弱计数和字符串地址与长度。另从按钮进入，各库 18 例，9 次保存、9 次只预览。Android 只核按钮，未将弱回调计入。复原端让三个正式按钮接收文本，文件由档案取得。锁定时更换预览不会改写保存值。解锁时先存新选择，此时预览还是旧值。
+
+〔观测〕[原件夹具](../fixtures/player_config_truth.jsonl)的 `at_save` 是各样本内累计记录。110 个样本共 119 步，按每例末步共 52 次保存入口，含直接保存 12、改名 12、静音 8、脸 7、皮肤 7、帽子 6。回归现在对每一步的完整保存记录逐字段比较，含打开失败。三份优化库各跑一次[实际回调](../tools/player_profile_order_scene.py)，每份 15 次操作中成功写 10 次、打开失败 4 次、只预览 1 次。[玩家页](../tools/player_profile_scene.py)每份核对 44 个状态和三组各 42 个图标。静音开局另用开发版与原件跑 8 对、每侧 192 步，共用的 WAV 样本比较 130,109 个采样点。三份优化库只测该场景的界面，不计音频或内存对照。
+
+`LINUX_PROJECTS` 为上述两种编译器导入完成的三个优化版项目目录。`DEBUG_PROJECT` 为开发版项目。复跑按钮时只给新库；若要复跑[§536](#536-外观按钮在进入设置方法前复制字符串)的旧切片反例，用 `a06087f5` 作为 `--previous`，不能拿已经传自有串的 `8c11ce76` 替代。
+
+```bash
+for i in 0 1 2; do
+  "$P" -B re/tools/profile_selection_pair.py --check --player "${NEW[i]}"
+  for t in player_profile_order_scene player_profile_scene; do
+    "$P" -B "re/tools/$t.py" --check --client "${LINUX_PROJECTS[i]}"
+  done
+  "$P" -B re/tools/audio_start_scene.py --check --player --ui-only --client "${LINUX_PROJECTS[i]}"
+done
+"$P" -B re/tools/android_selection_pair.py --check --player "${NEW[3]}"
+"$P" -B re/tools/audio_start_scene.py --check --client "$DEBUG_PROJECT"
 ```

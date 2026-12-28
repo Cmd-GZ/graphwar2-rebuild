@@ -27,6 +27,7 @@ pub struct GraphwarPlayerConfig {
 }
 
 impl Default for GraphwarPlayerConfig {
+    #[inline(always)]
     fn default() -> Self {
         Self::before_load(cfg!(target_os = "android"))
     }
@@ -35,6 +36,7 @@ impl Default for GraphwarPlayerConfig {
 impl GraphwarPlayerConfig {
     /// Returns platform defaults prior to loading `user://player.config` (unlocked on desktop,
     /// locked by default on Android).
+    #[inline(always)]
     fn before_load(android: bool) -> Self {
         Self {
             name: String::new(),
@@ -51,19 +53,23 @@ impl GraphwarPlayerConfig {
     }
 
     /// Initializes platform defaults and loads existing settings from `user://player.config`.
-    pub fn new<F: PlayerConfigReadFile + ?Sized, E: PlayerConfigEnv + ?Sized>(
-        file: &mut F,
-        env: &mut E,
-    ) -> Self {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn new() -> Self {
         let mut config = Self::default();
-        config.load(file, env);
+        config.load();
         config
     }
 
     /// Loads `user://player.config` key-value lines (`key: value`), copies active cosmetics into
     /// `saved_*` when `selection_unlocked` is set, and falls back to `USERNAME`, `USER`, or
     /// `"player"` when `name` remains empty.
-    pub fn load<F: PlayerConfigReadFile + ?Sized, E: PlayerConfigEnv + ?Sized>(
+    #[cfg(feature = "gdext-bindings")]
+    pub fn load(&mut self) {
+        self.read_from(&mut GodotPlayerConfigFile::default(), &mut GodotPlayerConfigEnv);
+    }
+
+    #[inline]
+    pub fn read_from<F: PlayerConfigReadFile + ?Sized, E: PlayerConfigEnv + ?Sized>(
         &mut self,
         file: &mut F,
         env: &mut E,
@@ -105,48 +111,74 @@ impl GraphwarPlayerConfig {
     }
 
     /// Updates `name`, saves the profile immediately, and increments `change_counter`.
-    pub fn set_name<F: PlayerConfigFile + ?Sized>(
-        &mut self,
-        name: impl Into<String>,
-        file: &mut F,
-    ) {
-        self.name = name.into();
-        self.save(file);
+    #[cfg(feature = "gdext-bindings")]
+    pub fn set_name(&mut self, name: String) {
+        self.change_name(name, Self::save);
+    }
+
+    #[inline]
+    pub fn change_name(&mut self, name: String, save: impl FnOnce(&Self)) {
+        self.name = name;
+        save(self);
         self.change_counter = self.change_counter.wrapping_add(1);
     }
 
     /// Updates `muted`, saves the profile immediately, and increments `change_counter`.
-    pub fn set_muted<F: PlayerConfigFile + ?Sized>(&mut self, muted: bool, file: &mut F) {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn set_muted(&mut self, muted: bool) {
+        self.change_muted(muted, Self::save);
+    }
+
+    #[inline]
+    pub fn change_muted(&mut self, muted: bool, save: impl FnOnce(&Self)) {
         self.muted = muted;
-        self.save(file);
+        save(self);
         self.change_counter = self.change_counter.wrapping_add(1);
     }
 
     /// Updates the active skin (and `saved_skin` + disk file if unlocked) and increments `change_counter`.
-    pub fn set_skin<F: PlayerConfigFile + ?Sized>(&mut self, skin: String, file: &mut F) {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn set_skin(&mut self, skin: String) {
+        self.change_skin(skin, Self::save);
+    }
+
+    #[inline]
+    pub fn change_skin(&mut self, skin: String, save: impl FnOnce(&Self)) {
         if self.selection_unlocked {
             self.saved_skin = skin.clone();
-            self.save(file);
+            save(self);
         }
         self.skin = skin;
         self.change_counter = self.change_counter.wrapping_add(1);
     }
 
     /// Updates the active face (and `saved_face` + disk file if unlocked) and increments `change_counter`.
-    pub fn set_face<F: PlayerConfigFile + ?Sized>(&mut self, face: String, file: &mut F) {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn set_face(&mut self, face: String) {
+        self.change_face(face, Self::save);
+    }
+
+    #[inline]
+    pub fn change_face(&mut self, face: String, save: impl FnOnce(&Self)) {
         if self.selection_unlocked {
             self.saved_face = face.clone();
-            self.save(file);
+            save(self);
         }
         self.face = face;
         self.change_counter = self.change_counter.wrapping_add(1);
     }
 
     /// Updates the active hat (and `saved_hat` + disk file if unlocked) and increments `change_counter`.
-    pub fn set_hat<F: PlayerConfigFile + ?Sized>(&mut self, hat: String, file: &mut F) {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn set_hat(&mut self, hat: String) {
+        self.change_hat(hat, Self::save);
+    }
+
+    #[inline]
+    pub fn change_hat(&mut self, hat: String, save: impl FnOnce(&Self)) {
         if self.selection_unlocked {
             self.saved_hat = hat.clone();
-            self.save(file);
+            save(self);
         }
         self.hat = hat;
         self.change_counter = self.change_counter.wrapping_add(1);
@@ -173,7 +205,13 @@ impl GraphwarPlayerConfig {
     }
 
     /// Writes `name`, `saved_skin`, `saved_face`, `saved_hat`, and `muted` to `user://player.config`.
-    pub fn save<F: PlayerConfigFile + ?Sized>(&self, file: &mut F) {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn save(&self) {
+        self.write_to(&mut GodotPlayerConfigFile::default());
+    }
+
+    #[inline]
+    pub fn write_to<F: PlayerConfigFile + ?Sized>(&self, file: &mut F) {
         if !file.open_write(PLAYER_CONFIG_PATH) {
             return;
         }
@@ -295,7 +333,12 @@ mod godot_host {
         }
 
         fn finish_read(&mut self, text: String) {
-            self.close_file(text);
+            // Keep the handle in place until close, then release the text first.
+            if let Some(file) = self.0.as_mut() {
+                file.close();
+            }
+            drop(text);
+            self.0 = None;
         }
     }
 

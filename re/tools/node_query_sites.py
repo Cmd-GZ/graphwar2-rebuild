@@ -166,14 +166,44 @@ def linux(m):
     return entries, rec, queries
 
 
-SKIN_BUTTON = (
-    "<gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl>::"
-    "skin_button_pressed::<gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile>"
-)
-SKIN_REFRESH = (
-    "<gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile as "
-    "gw2_rebuild::graphwar_player_screen_control::SkinSelection>::refresh"
-)
+SCREEN = "gw2_rebuild::graphwar_player_screen_control"
+FILE_HOST = "gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile"
+SCREEN_HOST = SCREEN + "::live::GodotPlayerScreenHost"
+CONTROL = f"<{SCREEN}::GraphwarPlayerScreenControl>"
+SKIN_REFRESH = f"<{FILE_HOST} as {SCREEN}::SkinSelection>::refresh"
+SCREEN_REFRESH = f"<{SCREEN_HOST} as {SCREEN}::SkinSelection>::refresh"
+
+
+def skin_route(symbols):
+    """Identify both entries for the same click when the thunk is inlined."""
+    method = CONTROL + "::skin_button_pressed"
+    helpers = [(pc, n) for pc, n in symbols if n.endswith("::SkinSelection>::refresh")]
+    if not helpers:
+        eq(any(n == method for _, n in symbols), False)
+        return (), None, None
+    (refresh, name), = helpers
+    buttons = [(pc, n) for pc, n in symbols if n == method or n.startswith(method + "::<")]
+    if name == SKIN_REFRESH:
+        # Earlier file hosts can inline the button into the click thunk.
+        (entry,) = [pc for pc, n in symbols if "::PlayerScreenHost>::SKIN_PRESSED::" in n
+                    and n.endswith(">::call_once")]
+        if not buttons:
+            return (entry,), None, refresh
+        (button, spec), = buttons
+        eq(spec, f"{method}::<{FILE_HOST}>")
+        return (entry,), button, refresh
+
+    eq(name, SCREEN_REFRESH)
+    (button, spec), = buttons
+    eq(spec, method)
+    outer = CONTROL + "::load_skins"
+    closure = f"{outer}::<{SCREEN_HOST}>::{{closure#0}}"
+    shim = (f"<{outer}<{SCREEN_HOST}>::{{closure#0}} as core::ops::function::FnOnce<(&str,)>>"
+            "::call_once::{shim:vtable#0}")
+    (a,) = [pc for pc, n in symbols if n == closure]
+    (b,) = [pc for pc, n in symbols if n == shim]
+    eq(a != b, True)
+    return (a, b), button, refresh
 
 
 def owner_name(name):
@@ -260,11 +290,11 @@ def player(m, path):
     aux = {
         a for a, n in m.symbols if n.startswith("<gw2_rebuild::") and n.split(">::")[-1] in helpers
     }
-    refresh = [a for a, n in m.symbols if n == SKIN_REFRESH]
-    aux.update(refresh)
-    # The click thunk may keep a distinct skin_button_pressed specialization.
+    click, button, refresh = skin_route(m.symbols)
     if refresh:
-        aux.update(a for a, n in m.symbols if n == SKIN_BUTTON)
+        aux.add(refresh)
+    # Validate both physical callbacks but count the shared button lookup once.
+    buttons = {button} if button else set()
     # With video support, image and video saves share one holder lookup.
     media = [a for a, n in m.symbols if n in MEDIA_HELPERS]
     if media:
@@ -278,7 +308,7 @@ def player(m, path):
     base = sec["addr"]
     incoming, direct = defaultdict(list), []
     for e in edges(
-        m.rd(base, sec["size"]), base, sorted(names), entries.keys() | aux, m.relative_slots
+        m.rd(base, sec["size"]), base, sorted(names), entries.keys() | aux | buttons, m.relative_slots
     ):
         if e.target in entries:
             direct.append(e)
@@ -286,16 +316,26 @@ def player(m, path):
             incoming[e.target].append(e)
 
     if refresh:
-        (helper,) = refresh
-        (caller,) = incoming[helper]
-        eq(caller.op, "call")
-        if names[caller.owner] == SKIN_BUTTON:
-            (outer,) = incoming[caller.owner]
-            eq(outer.op, "call")
-            print("skin_button_pressed", hex(outer.site), "->", hex(caller.owner), "refresh", hex(caller.site), "->", hex(helper))
-            caller = outer
-        eq("::PlayerScreenHost>::SKIN_PRESSED::" in names[caller.owner], True)
-        eq([entries[e.target] for e in direct if e.owner == helper], ["GraphwarRootNode"])
+        if button:
+            (edge,) = incoming[refresh]
+            eq((edge.owner, edge.op), (button, "call"))
+        callers = incoming[button or refresh]
+        eq(sorted((e.owner, e.op) for e in callers), sorted((pc, "call") for pc in click))
+        if names[refresh] == SCREEN_REFRESH:
+            for e in callers:
+                eq(e.prior[-4][2:], ("cmp", "qword ptr [rbx + 0x10], 0"))
+                eq(e.prior[-3][2], "jne")
+                eq(e.prior[-2][2:], ("mov", "qword ptr [rbx + 0x10], 0xffffffffffffffff"))
+                eq(e.prior[-1][2:], ("lea", "rdi, [rbx + 0x18]"))
+            # Release the config borrow before passing the controller to refresh.
+            (edge,) = incoming[refresh]
+            eq(
+                [op[2:] for op in edge.prior[-5:]],
+                [("inc", "qword ptr [r12 + 0x10]"), ("lea", "rdi, [rsp + 8]"),
+                 ("mov", "rsi, r15"), ("mov", "rdx, r14"), ("mov", "rcx, rbx")],
+            )
+        print("skin click", [hex(e.site) for e in callers], "refresh", hex(refresh))
+        eq([entries[e.target] for e in direct if e.owner == refresh], ["GraphwarRootNode"])
     if media:
         root = "graphwar_root_node::GraphwarRootNode::"
         process = root + "process"

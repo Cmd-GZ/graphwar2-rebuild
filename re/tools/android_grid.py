@@ -268,7 +268,6 @@ def lazy_button_sites(vm, code, sizes, one, text):
         eq((vm.inline_load, vm.new_host), (False, True))
         skin = call(one("::GraphwarTextureLoader>::get_skin_texture"))
         normal = skin - 20
-        eq(code[normal + 4], ("ldr", "x0, [sp, #0x78]"))
         eq(code[normal + 8], ("sub", "x8, x29, #0x70"))
         eq(code[normal + 12], ("mov", "x1, x22"))
         eq(code[normal + 16], ("mov", "x2, x23"))
@@ -280,11 +279,24 @@ def lazy_button_sites(vm, code, sizes, one, text):
         cold = fail - 4
         eq(set(constructors), {normal, cold})
         (guard,) = [p for p, insn in code.items() if insn == ("cbz", f"x8, #{cold - 4:#x}")]
-        eq(code[guard - 12], ("ldr", "x8, [x20]"))
-        eq(code[guard - 8], ("str", "x8, [sp, #0x78]"))
-        eq(code[vm.load + 0x3C], ("mov", "x20, x1"))
-        check_preserved(vm, vm.load + 0x40, guard, 20)
-        eq(code[guard + 0x30], ("str", "x20, [sp, #0x10]"))
+        # x1 holds the host. Follow both the early spill and the build
+        # that keeps it in x20 until after the missing-loader branch.
+        vm.host_spilled = code[vm.load + 0x2C] == ("str", "x1, [sp, #0x10]")
+        if vm.host_spilled:
+            eq(code[guard - 20], ("ldr", "x8, [sp, #0x10]"))
+            eq(code[guard - 16], ("ldp", "x9, x10, [x29, #-0x68]"))
+            eq(code[guard - 12], ("ldr", "x8, [x8]"))
+            eq(code[guard - 8], ("stp", "x9, x10, [sp, #0xa0]"))
+            eq(code[guard - 4], ("str", "x8, [sp, #0x70]"))
+            vm.button_loader_slot = 0x70
+        else:
+            eq(code[vm.load + 0x3C], ("mov", "x20, x1"))
+            check_preserved(vm, vm.load + 0x40, guard, 20)
+            eq(code[guard - 12], ("ldr", "x8, [x20]"))
+            eq(code[guard - 8], ("str", "x8, [sp, #0x78]"))
+            eq(code[guard + 0x30], ("str", "x20, [sp, #0x10]"))
+            vm.button_loader_slot = 0x78
+        eq(code[normal + 4], ("ldr", f"x0, [sp, #{vm.button_loader_slot:#x}]"))
         eq(vm.load < guard < normal < skin < call(cast) < call(vm.update) < cold, True)
         for p in constructors:
             eq(code[p - 4], ("add", "x8, sp, #0xb0"))
@@ -843,8 +855,9 @@ class Grid(A64):
                     eq(self.lr - 4, self.split_buttons[int(no_loader)])
                     sp = u.reg_read(arm.UC_ARM64_REG_SP)
                     eq(d, sp + 0xB0)
-                    eq(g(20) if no_loader else self.rq(sp + 0x10), self.host)
-                    eq(self.rq(sp + 0x78), self.rq(self.host))
+                    in_register = no_loader and not self.host_spilled
+                    eq(g(20) if in_register else self.rq(sp + 0x10), self.host)
+                    eq(self.rq(sp + self.button_loader_slot), self.rq(self.host))
                     eq(self.rq(self.host), 0 if no_loader else self.loader + 24)
                 elif self.new_host:
                     eq(self.rq(x), self.loader + 24)

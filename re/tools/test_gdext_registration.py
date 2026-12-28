@@ -2,10 +2,58 @@
 import unittest
 
 from gdext_symbols import BACKEND_SUBSCRIBE, backend_subscriptions, nm_functions
+from gdext_symbols import profile_buttons, profile_saves, profile_setters
 from gdext_symbols import INIT, player_binding, player_free_symbols, player_initializers
 
 
 class PlayerBinding(unittest.TestCase):
+    def test_profile_buttons(self):
+        owner = '<gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl>::'
+        pcs = dict(skin=7, face=9, hat=11)
+        methods = [(pc, f'{owner}{key}_button_pressed') for key, pc in pcs.items()]
+        thunks = [(pc, f'<x::PlayerScreenHost>::{key.upper()}_PRESSED::closure>::call_once')
+                  for key, pc in pcs.items()]
+        for family, valid, wrong in (('local', methods, thunks), ('file', thunks, methods),
+                                     ('slice', thunks, methods)):
+            self.assertEqual(profile_buttons(valid, family), pcs)
+            for bad in (valid[1:], valid + valid[:1], valid + wrong[:1], wrong,
+                        [(pcs['face'], valid[0][1]), *valid[1:]]):
+                with self.subTest(bad=bad, family=family), self.assertRaises(AssertionError):
+                    profile_buttons(bad, family)
+        with self.assertRaises(AssertionError):
+            profile_buttons(thunks, 'unknown')
+
+    def test_profile_setters(self):
+        base = '<gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig>::set_'
+        host = 'gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile'
+        pcs = dict(skin=7, face=9, hat=11)
+        for suffix, family in (('', 'local'), (f'::<{host}>', 'file'), (f'::<{host}, &str>', 'slice')):
+            rows = [(pc, base + part + suffix) for part, pc in pcs.items()]
+            self.assertEqual(profile_setters(rows), (pcs, family))
+            for bad in (rows[1:], rows + rows[:1], rows + [(17, base + 'skin::<Other>')],
+                        [(9, rows[0][1]), *rows[1:]], [(7, base + 'skin::<Other>'), *rows[1:]]):
+                with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                    profile_setters(bad)
+        rows = [(pc, f'{base}{part}::<{host}, &str>') for part, pc in pcs.items()]
+        for mixed in ([(7, base + 'skin'), *rows[1:]],
+                      [(7, base + f'skin::<{host}>'), *rows[1:]]):
+            with self.subTest(mixed=mixed), self.assertRaises(AssertionError):
+                profile_setters(mixed)
+
+    def test_profile_saves(self):
+        save = '<gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig>::save'
+        file = save + '::<gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile>'
+        old = file.replace('::graphwar_player_config::godot_host', '::_scaffold::player_config_file::godot_host')
+        screen = save + '::<gw2_rebuild::graphwar_player_screen_control::live::GodotPlayerScreenHost>'
+        self.assertEqual(profile_saves([(5, save)]), (5, [5], True))
+        self.assertEqual(profile_saves([(5, file)]), (5, [5], False))
+        self.assertEqual(profile_saves([(5, old), (3, screen)]), (5, [3, 5], False))
+        for bad in ([], [(5, save + '_to')], [(5, screen)], [(5, save), (6, screen)], [(5, save), (6, save)],
+                    [(5, save), (5, file)], [(5, old), (5, screen)], [(5, old), (6, file)], [(5, file), (6, screen)],
+                    [(5, file), (7, save + '::<Fake>')], [(5, file.replace('godot_host', 'unrelated'))]):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                profile_saves(bad)
+
     def test_backend_callback_abi(self):
         stem = BACKEND_SUBSCRIBE
         owner = '::GraphwarPlayScreenControl>::new::'

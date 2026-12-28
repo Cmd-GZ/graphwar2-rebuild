@@ -707,11 +707,11 @@ impl PlayerScreenHost for RecordingPlayerHost {
     type Entry = usize;
 
     const SKIN_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-        |target, (host, name)| target.skin_button_pressed(host, name);
+        |target, (host, name)| target.select_skin(host, name);
     const FACE_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-        |target, (host, name)| target.face_button_pressed(host, name);
+        |target, (host, name)| target.select_face(host, name);
     const HAT_PRESSED: fn(&mut GraphwarPlayerScreenControl, Self::Input<'_>) =
-        |target, (host, name)| target.hat_button_pressed(host, name);
+        |target, (host, name)| target.select_hat(host, name);
 
     fn set_block_visible(&mut self, _: &GraphwarPlayerScreenControl, block: &str, visible: bool) -> Option<()> {
         if let Some(observer) = &self.ctrl_observer {

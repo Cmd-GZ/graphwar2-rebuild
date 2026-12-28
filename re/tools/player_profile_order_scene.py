@@ -18,6 +18,7 @@ from capstone.x86 import (
 
 import godot_pair as gp
 from axis_assignment_scene import ENGINE, ORIGINAL, PLAYER, digest, require, trace
+from gdext_symbols import profile_buttons, profile_saves, profile_setters
 from player_profile_order import ACTIONS, validate
 from loc_xrefs import Elf, parse_eh_frame
 from player_profile_scene import SCENE
@@ -50,21 +51,20 @@ def player_sites(path):
         return found[0]
 
     ctrl = "::GraphwarPlayerScreenControl>::"
-    config = "::GraphwarPlayerConfig>::"
     string = "::<&godot_core::builtin::strings::gstring::GString>"
     host = "::GodotPlayerScreenHost>"
-    # Earlier players passed a slice into all three setters. The scene checks
-    # the order of the calls. profile_selection_pair checks their arguments.
-    suffixes = ("::GodotPlayerConfigFile>", ", &str>")
-    signatures = [suffix for suffix in suffixes
-                  if all(many(config + f"set_{part}::<", suffix) for part in PARTS)]
-    require(len(signatures) == 1, "expected one complete setter family", signatures)
-    saves = sorted(set(many(config + "save::<", host) + many(config + "save::<", "::GodotPlayerConfigFile>")))
-    require(1 <= len(saves) <= 2, "expected live config saves", saves)
+    setters, signature = profile_setters(symbols)
+    buttons = profile_buttons(symbols, signature)
+    weak = many("::WeakCaller>::call::<", "::GraphwarPlayerScreenControl, &str>")
+    require(len(weak) == 1 or (not weak and signature == "local"), "ambiguous weak callback", weak)
+    selection = "::GodotPlayerScreenHost" if signature == "local" else "::GodotPlayerConfigFile"
+    _, saves, _ = profile_saves(symbols)
     icons = many("::Button>::set_button_icon::<&", "::Texture2D>>")
     option = many("::Button>::set_button_icon::<core::option::Option<&", "::Texture2D>>>")
     icons += option
     require(icons, "no set_button_icon texture overload")
+    load = many(ctrl + "load_items::<", host)
+    require(len(load) <= 1, "ambiguous load_items", load)
     vbox = many("::GodotPlayerScreenHost as ", "::PlayerScreenHost>::vbox")
     require(len(vbox) <= 1, "ambiguous vbox", vbox)
     root_loader = many("::GodotPlayerScreenHost", ">::root_loader")
@@ -79,7 +79,9 @@ def player_sites(path):
     require(len(stores) <= 1 and (not wrappers or stores), "unexpected profile store", stores)
     return dict(
         ready=one("::GraphwarRootNode as ", "::INode>::ready"),
-        load=one(ctrl + "load_items::<", host),
+        load=load[0] if load else None,
+        constructor=one(ctrl + "new") if not load else None,
+        conversions=many("::node::re_export::Node> as ", "::GodotType>::from_ffi") if not load else [],
         vbox=vbox[0] if vbox else None,
         lookup=one("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>") if not vbox else None,
         refresh=one(ctrl + "update_buttons_background::<", host),
@@ -89,16 +91,16 @@ def player_sites(path):
                     binding=many("::BindingStorage>::storage::BINDING"),
                     ptrcall=many("::Texture2D>>>,), ()>>::out_class_ptrcall::", "::{closure#0}::{closure#0}"),
                     dispatch=many("::signature::dispatch_class_ptrcall")),
-        selection=many("::GodotPlayerConfigFile as ", "::SkinSelection>::refresh"),
+        selection=many(selection + " as ", "::SkinSelection>::refresh"),
         root_loader=root_loader[0] if root_loader else None,
         root=one("::GraphwarNodes>::get_node_by_name::<", "::GraphwarRootNode>"),
         node=many("::RawGd<", "::node::re_export::Node>>::check_rtti"),
-        weak=one("::WeakCaller>::call::<", "::GraphwarPlayerScreenControl, &str>"),
+        weak=weak[0] if weak else None,
         subject=[one("::PlayerShowcase>::on_text_change")] +
                 [one(ctrl + f"load_{part}s::<", host + "::{closure#0}") for part in PARTS],
-        pressed=[one(f"::PlayerScreenHost>::{part.upper()}_PRESSED::", ">::call_once") for part in PARTS],
-        handlers=[many(ctrl + f"{part}_button_pressed::<", "::GodotPlayerConfigFile>") for part in PARTS],
-        setter=[one(config + f"set_{part}::<", signatures[0]) for part in PARTS],
+        pressed=[buttons[part] for part in PARTS],
+        handlers=[many(ctrl + f"{part}_button_pressed::<", selection + ">") for part in PARTS],
+        setter=[setters[part] for part in PARTS],
         save=saves, wrappers=wrappers, open_mode=2 if wrappers else 3,
         open=one("::FileAccess>::open" + (string if wrappers else "::<&str>")),
         store=stores[0] if stores else None,
@@ -227,6 +229,62 @@ def skin_lookup(prefix):
     return loader_field(prefix[:-3], reg)
 
 
+def ready_grid(body, target, at):
+    """Locate the inlined grid between the two RefCell borrows and their release."""
+    require(at["vbox"] is None and at["root_loader"] is None, "unexpected ready grid host")
+    (ctor,) = [i for i, ins in enumerate(body) if target(ins) == at["constructor"]]
+    first, second, third = [i for i, ins in enumerate(body) if target(ins) == at["lookup"]]
+    (refresh,) = [i for i, ins in enumerate(body) if target(ins) == at["refresh"]]
+    begin, end = ctor + 25, refresh + 7
+    require(ctor + 16 < begin < first < second < third < refresh and end + 3 < len(body),
+            "unexpected grid order in ready")
+
+    def match(index, text):
+        ins = body[index]
+        require(f"{ins.mnemonic} {ins.op_str}" == text, "unexpected inlined grid",
+                hex(ins.address), ins.mnemonic, ins.op_str, text)
+
+    # R14 is the controller allocation. The loader is already borrowed,
+    # and RAX points to its payload before the controller's Node is read.
+    require(target(body[begin+12]) in at["node"], "missing controller Node check")
+    if first == begin + 20:
+        slot = 0x68
+        match(begin+13, "mov rdi, r14")
+        match(begin+14, "mov rsi, r15")
+        require(target(body[begin+15]) in at["conversions"], "missing Node conversion")
+        match(first-1, "mov rsi, rax")
+    else:
+        require(first == begin + 18, "unexpected Node conversion")
+        slot = 0x60
+        match(first-2, "mov rsi, r14")
+        match(first-1, "mov rdx, r15")
+    match(ctor+1, f"mov qword ptr [rsp + {slot:#x}], rax")
+    match(begin-16, f"mov r14, qword ptr [rsp + {slot:#x}]")
+    match(begin-14, "cmp qword ptr [r14 + 0x10], 0")
+    match(begin-11, "mov qword ptr [r14 + 0x10], 0xffffffffffffffff")
+    match(begin-9, "mov rcx, qword ptr [rax + 0x1a0]")
+    match(begin-5, "inc rax")
+    match(begin-4, "mov qword ptr [rcx + 0x10], rax")
+    match(begin-3, "mov qword ptr [rsp + 0xa8], rcx")
+    match(begin-2, "lea rax, [rcx + 0x18]")
+    match(begin-1, "mov qword ptr [rsp + 0xc8], rax")
+    match(begin, "mov rax, r14")
+    match(begin+1, "mov r14, qword ptr [r14 + 0x28]")
+    match(begin+5, "mov r15, qword ptr [rax + 0x30]")
+    match(first+3, f"mov rax, qword ptr [rsp + {slot:#x}]")
+    match(first+4, "mov rcx, rax")
+    match(first+5, "add rcx, 0x18")
+    match(first+6, "mov qword ptr [rsp + 0x3b0], rcx")
+    match(refresh-3, "lea rsi, [rsp + 0xc8]")
+    match(refresh-2, "mov rdi, qword ptr [rsp + 0x3b0]")
+    match(refresh+3, f"je {body[end].address:#x}")
+    match(end, "mov rax, qword ptr [rsp + 0xa8]")
+    match(end+1, "dec qword ptr [rax + 0x10]")
+    match(end+2, f"mov rax, qword ptr [rsp + {slot:#x}]")
+    match(end+3, "inc qword ptr [rax + 0x10]")
+    return body[begin].address, body[end].address, slot
+
+
 def sites(path):
     original = path.name == ORIGINAL
     if original:
@@ -280,7 +338,14 @@ def sites(path):
 
     for a, b, n in (("ready", "load", 1), ("load", "refresh", 1), ("refresh", "box", 2),
                     ("process", "redraw", 1)):
-        edge(f"{a}->{b}", at[a], [at[b]], n)
+        if b == "load" and at["load"] is None:
+            start, end, at["ctrl_slot"] = ready_grid(ops(at["ready"]), target, at)
+            require(start not in sizes, "grid starts at standalone FDE", hex(start))
+            sizes[start] = end - start
+            at["load"], at["load_end"] = start, end
+            edges["ready:inlined-load"] = [hex(start), hex(end)]
+        else:
+            edge(f"{a}->{b}", at[a], [at[b]], n)
     # Both Button overloads can coexist. Hook only the unique call from the grid.
     icons = [at["icon"]] if original else at.pop("icons")
     inline = at.pop("inline", None)
@@ -304,12 +369,27 @@ def sites(path):
     candidates = at.pop("handlers", [() for _ in PARTS])
     for i, part in enumerate(PARTS):
         closure = at["subject"][i+1]
-        # The closure hands the concrete callback to WeakCaller in RSI.
-        body, _ = edge(f"{part}->weak", closure, [at["weak"]])
-        require(any(ins.mnemonic == "lea" and ins.operands[0].reg == X86_REG_RSI and
-                    ins.operands[1].mem.base == X86_REG_RIP and
-                    ins.address + ins.size + ins.operands[1].mem.disp == at["pressed"][i]
-                    for ins in body), "unexpected pressed callback", part)
+        if at["weak"] is None:
+            # When WeakCaller has been inlined, prove the same RefCell
+            # borrow and release around the exact button's direct call.
+            body, _ = edge(f"{part}->pressed", closure, [handlers[i]])
+            k = len(body)
+            code = ops(closure)
+            require(k >= 4 and len(code) > k+2 and code[k].mnemonic == "call"
+                    and code[k-4].mnemonic == "cmp" and code[k-4].op_str == "qword ptr [rbx + 0x10], 0"
+                    and code[k-3].mnemonic == "jne" and code[k-3].operands[0].imm > code[k+2].address
+                    and code[k-2].mnemonic == "mov" and code[k-2].op_str == "qword ptr [rbx + 0x10], 0xffffffffffffffff"
+                    and code[k-1].mnemonic == "lea" and code[k-1].op_str == "rdi, [rbx + 0x18]"
+                    and code[k+1].mnemonic == "inc" and code[k+1].op_str == "qword ptr [rbx + 0x10]"
+                    and code[k+2].mnemonic == "dec" and code[k+2].op_str == "qword ptr [rbx]",
+                    "unexpected inline weak borrow", part)
+        else:
+            # The closure hands the concrete callback to WeakCaller in RSI.
+            body, _ = edge(f"{part}->weak", closure, [at["weak"]])
+            require(any(ins.mnemonic == "lea" and ins.operands[0].reg == X86_REG_RSI and
+                        ins.operands[1].mem.base == X86_REG_RIP and
+                        ins.address + ins.size + ins.operands[1].mem.disp == at["pressed"][i]
+                        for ins in body), "unexpected pressed callback", part)
         # The callback can either contain the handler or call its concrete specialization.
         if candidates[i] and any(target(ins) in candidates[i] for ins in ops(handlers[i])):
             require(not any(target(ins) == at["setter"][i] for ins in ops(handlers[i])),
@@ -368,7 +448,8 @@ def sites(path):
         lookup = at["lookup"] if inlined else at["vbox"]
         before, _ = edge("load->vbox", at["load"], [lookup], 3)
         after = ops(at["load"])[len(before)+1:] if direct else []
-        at["load_ctrl"], at["load_host"] = load_arguments(before, after, inlined=inlined)
+        if "load_end" not in at:
+            at["load_ctrl"], at["load_host"] = load_arguments(before, after, inlined=inlined)
         edge("refresh->vbox", at["refresh"], [lookup], 2)
         if inlined:
             # Pair each Node check and typed lookup by the return addresses
@@ -423,12 +504,23 @@ def sites(path):
             body = ops(at["load"])
             rows = [i for i, ins in enumerate(body) if target(ins) == lookup]
             maps = [i for i, ins in enumerate(body) if target(ins) in lookups]
-            for i, j, stop, offset in zip(rows, maps, rows[1:] + [len(body)], (0x168, 0x198, 0x1c8),
+            # An inlined load keeps the Rc allocation in the stack slot.
+            # Other loads address the texture loader payload directly.
+            shift = 24 if "load_end" in at else 0
+            offsets = [n + shift for n in (0x168, 0x198, 0x1c8)]
+            for i, j, stop, offset in zip(rows, maps, rows[1:] + [len(body)], offsets,
                                           strict=True):
                 require(i < j < stop and target(body[j]) == at["texture"], "wrong grid lookup order")
                 (guard,) = [ins for ins in body[i+1:j] if ins.mnemonic == "cmp"
                             and ins.operands[0].type == X86_OP_MEM and ins.operands[0].mem.base != X86_REG_RSP
-                            and ins.operands[0].mem.disp in (0x168, 0x198, 0x1c8)]
+                            and ins.operands[0].mem.disp in offsets]
+                if shift:
+                    index = body.index(guard)
+                    reg, gap = ("r15", 1) if i == rows[0] else ("rbx", 2)
+                    src = body[index-gap]
+                    require(guard.reg_name(guard.operands[0].mem.base) == reg and src.mnemonic == "mov"
+                            and src.op_str == f"{reg}, qword ptr [rsp + 0xa8]"
+                            and (gap == 1 or body[index-1].mnemonic == "je"), "wrong grid loader slot")
                 require(guard.operands[0].mem.disp == offset and guard.operands[1].type == X86_OP_IMM
                         and guard.operands[1].imm == 0, "wrong grid map", guard.op_str)
         if direct:
@@ -559,20 +651,38 @@ function end() {
     last = active;
     active = null;
 }
-hook(at.load, {
+function loadStart(thread, controller, textures) {
+    tid = thread;
+    ctrl = controller;
+    need(ctrl.add(8).readPointer().add(24).equals(ctrl), "controller weak self");
+    config = ctrl.readPointer().add(24);
+    loader = textures;
+    if (at.grid) gridIndex = 0;
+    begin("load", tid);
+}
+function loadDone() {
+    need(active && active.k === "load", "missing grid entry");
+    if (at.grid) need(gridIndex === null, "missing initial grid refresh");
+    end();
+}
+if (at.load_end) {
+    hook(at.load, function() {
+        const c = this.context;
+        need(c.rsp.add(at.ctrl_slot).readPointer().equals(c.r14) &&
+             c.rsp.add(0xc8).readPointer().equals(c.rax), "inline grid entry");
+        loadStart(this.threadId, c.r14.add(24), c.rax);
+    });
+    hook(at.load_end, function() {
+        const sp = this.context.rsp;
+        need(this.threadId === tid && sp.add(at.ctrl_slot).readPointer().add(24).equals(ctrl) &&
+             sp.add(0xa8).readPointer().add(24).equals(loader), "inline grid exit");
+        loadDone();
+    });
+} else hook(at.load, {
     onEnter(a) {
-        tid = this.threadId;
-        ctrl = a[original ? 0 : at.load_ctrl];
-        need(ctrl.add(8).readPointer().add(24).equals(ctrl), "controller weak self");
-        config = ctrl.readPointer().add(24);
-        loader = original ? a[1] : hostLoader(a[at.load_host]);
-        if (at.grid) gridIndex = 0;
-        begin("load", tid);
+        loadStart(this.threadId, a[original ? 0 : at.load_ctrl], original ? a[1] : hostLoader(a[at.load_host]));
     },
-    onLeave() {
-        if (at.grid) need(gridIndex === null, "missing initial grid refresh");
-        end();
-    }
+    onLeave: loadDone
 });
 at.subject.forEach((pc,i) => hook(pc, {
     onEnter(a) {

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from campaign_guest import CampaignGuest, values, words
 from gdext_layout import linux_player_layout
+from gdext_symbols import profile_saves
 from linux_oracle import ROOT, SHA256
 from linux_oracle import _require as check
 from player_machine import CX, DI, DX, IP, R8, R9, SI, SP
@@ -179,7 +180,7 @@ class Profile(CampaignGuest):
             [self.new] = constructors
         else:
             self.install_inlined_new()
-        self.saves = entries("save")
+        _, self.saves, self.local_save = profile_saves(m.symbols)
         layout = linux_player_layout(m, path)
         self.binding = layout.binding
         m.wr(self.binding + layout.live, b"\1")
@@ -216,8 +217,14 @@ class Profile(CampaignGuest):
             bind("::GString as core::convert::From<&str>>::from", self.arg)
             bind("::GString as core::convert::From<&alloc::string::String>>::from",
                  lambda u: self.arg(u, True), optional=True)
-        self.observe(m.pick("::GraphwarPlayerConfig as core::default::Default>::default"),
-                     self.local_config)
+        # The local constructor inlines Default. Its load receiver identifies
+        # the same stack profile that the older constructor passed to Default.
+        self.local_new = (self.new, CONFIG + "new") in m.symbols
+        if self.local_new:
+            self.observe(m.one(CONFIG + "load"), self.local_config)
+        else:
+            self.observe(m.pick("::GraphwarPlayerConfig as core::default::Default>::default"),
+                         self.local_config)
         self.observe(m.one("<alloc::string::String as core::clone::Clone>::clone"), self.clone)
         reserve = "<alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global>"
         for pc in m.sites(reserve):
@@ -457,8 +464,12 @@ class Profile(CampaignGuest):
                 self.moves, self.config = [], None
                 m.invoke(entry, self.root_init, self.fs)
                 check(self.config is not None, "root init did not reach user_args")
-            else:
+            elif self.orig or (self.local_new if self.loading else self.local_save):
+                m.invoke(entry, self.config)
+            elif self.loading:
                 m.invoke(entry, self.config, self.fs, self.env_arg)
+            else:
+                m.invoke(entry, self.config, self.fs)
         except Exception:
             print("guest interrupted", hex(m.uc.reg_read(IP)), self.events[-8:])
             raise

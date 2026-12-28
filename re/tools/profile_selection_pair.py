@@ -5,14 +5,13 @@ import argparse
 from pathlib import Path
 import struct
 
+from gdext_symbols import profile_buttons, profile_saves, profile_setters
 from linux_oracle import REF_DIR, _require as check
-from player_machine import Machine, DI, SI, DX
+from player_machine import Machine, DI, SI, DX, player_elf_machines
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 KINDS = ("skin", "face", "hat")
 VALUES = ("pink", "cat_eyes", "crown")
-OWNED = "::GodotPlayerConfigFile>"
-BORROW = ", &str>"
 MASK = (1 << 64) - 1
 
 
@@ -20,30 +19,62 @@ class ReturnedBorrow(Exception):
     pass
 
 
+def weak_calls(m, pressed, player):
+    """Stop at the real handler to observe the controller borrow, even after inlining."""
+    if player:
+        closures = []
+        for kind in KINDS:
+            (pc,) = [pc for pc, name in m.symbols
+                     if f"::GraphwarPlayerScreenControl>::load_{kind}s::<" in name
+                     and name.endswith("::GodotPlayerScreenHost>::{closure#0}")]
+            closures.append(pc)
+    else:
+        closures = (0x4F7770, 0x4F57A0, 0x4F8C10)
+    # The controller contains its own Weak. No nested field is read by the stub.
+    weak, block = m.alloc(8), m.alloc(56)
+    calls = []
+
+    def hit(u, pc):
+        args = (u.reg_read(DI), u.reg_read(SI), u.reg_read(DX))
+        check(args == (block + 24, ptr, len(text)), ("button arguments", args))
+        check(m.rd(block, 24) == struct.pack("<3Q", strong + 1, count + 1, MASK),
+              "controller not exclusively borrowed")
+        calls.append(pc)
+
+    for pc in pressed:
+        check(pc not in m.hooks, "already hooked")
+        m.hooks[pc] = lambda u, pc=pc: hit(u, pc)
+        m.uc.hook_add(UC_HOOK_CODE, m._dispatch, begin=pc, end=pc)
+        # The first pass ran this handler before the stub was installed.
+        m.uc.ctl_remove_cache(pc, pc + 1)
+    for closure, handler in zip(closures, pressed, strict=True):
+        for text in (b"", "蓝🙂".encode()):
+            ptr = m.alloc(len(text) + 1)
+            m.wr(ptr, text + b"\0")
+            for strong in (0, 1, 2):
+                calls.clear()
+                count = 3 if strong else 1
+                state = struct.pack("<3Q", strong, count, 0)
+                m.wr(weak, struct.pack("<Q", block))
+                m.wr(block, state)
+                m.wr(block + 32, struct.pack("<Q", block))
+                m.invoke(closure, weak, ptr, len(text))
+                check(calls == ([handler] if strong else []), ("wrong handler", calls))
+                check(m.rd(block, 24) == state and m.rq(weak) == block, "weak cleanup")
+    print("18 weak callbacks: 12 dispatches, 6 expired")
+
+
 def exercise(path=None, borrowed=False):
     m = Machine(
         path or REF_DIR / "game/libgraphwarrust.so", reference=not path
     )
     if path:
-
-        def one(part, suffix):
-            matches = {
-                pc for pc, name in m.symbols if part in name and name.endswith(suffix)
-            }
-            check(len(matches) == 1, (part, suffix, matches))
-            return matches.pop()
-
-        pressed = [
-            one(f"::PlayerScreenHost>::{kind.upper()}_PRESSED::", ">::call_once")
-            for kind in KINDS
-        ]
-        setters = [
-            one(
-                f"::GraphwarPlayerConfig>::set_{kind}::<", BORROW if borrowed else OWNED
-            )
-            for kind in KINDS
-        ]
-        save = one("::GraphwarPlayerConfig>::save::<", OWNED)
+        selection, signature = profile_setters(m.symbols)
+        check((signature == "slice") == borrowed, ("selection argument", signature, borrowed))
+        entries = profile_buttons(m.symbols, signature)
+        pressed = [entries[kind] for kind in KINDS]
+        setters = [selection[kind] for kind in KINDS]
+        save, _, _ = profile_saves(m.symbols)
     else:
         pressed = (0x4F7940, 0x4F7870, 0x4F77A0)
         setters = (0x417E20, 0x417D50, 0x417C70)
@@ -161,6 +192,7 @@ def exercise(path=None, borrowed=False):
         )
     check(n == 18)
     print(n, "callbacks, 9 saves, 9 previews")
+    weak_calls(m, pressed, path is not None)
 
 
 if __name__ == "__main__":
@@ -171,6 +203,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
+    images = player_elf_machines(args.previous, args.player)
+    check(all(cpu == 62 for cpu in images.values()), "expected Linux x86-64")
     exercise()
     for path in args.previous:
         exercise(path, True)

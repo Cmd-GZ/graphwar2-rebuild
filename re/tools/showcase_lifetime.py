@@ -16,6 +16,7 @@ from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_R14 as R14
 from player_machine import SP, AX, IP, rustc_196
 from gdext_layout import linux_player_layout
+from gdext_symbols import profile_saves
 from linux_oracle import _require as check
 from player_machine import Machine, DI, SI, DX, CX, R8, R9, XMM0
 from player_showcase_oracle import DEFAULTS, READY, PROCESS, DRAW, Preview, Profile
@@ -416,13 +417,7 @@ class Rebuilt(Recording, Machine):
         for method in ("draw", "process"):
             hook(self.base_guard_drop(self.entries[method]), returns)
         install("::GString as core::fmt::Display>::fmt", self.convert)
-        install(
-            (
-                "::GraphwarPlayerConfig>::save::<gw2_rebuild::graphwar_player_config::godot_host::GodotPlayerConfigFile>",
-                "::GraphwarPlayerConfig>::save::<gw2_rebuild::_scaffold::player_config_file::godot_host::GodotPlayerConfigFile>",
-            ),
-            self.save_name,
-        )
+        hook(profile_saves(self.symbols)[0], self.save_name)
         install("::BindingStorage>::ensure_main_thread", returns)
         self.install = install
         self.hash = self.sites(

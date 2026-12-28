@@ -16,6 +16,7 @@ from typing import NamedTuple
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from graphwar_nodes_oracle import Oracle
 from linux_oracle import REF_DIR, SHA256, emu
+from node_query_sites import SCREEN_REFRESH, skin_route
 from player_machine import CX, DI, DX, IP, R8, SI, SP
 from replay_owner import PlayerTree, eq, words
 from unicorn.x86_const import UC_X86_REG_R12 as R12
@@ -45,6 +46,7 @@ class CloneSite(NamedTuple):
     check: int
     after: int
     steps: int
+    source: tuple[int, int, int | None]  # controller register, Node offset, optional Rc spill
 
 
 class Site(NamedTuple):
@@ -129,6 +131,13 @@ class Player(PlayerTree):
         if name == "ready":
             return self.find("::GraphwarSetupControl as ", "::IControl>::ready")
         if name == "skin_button_pressed":
+            click, button, refresh = skin_route(self.symbols)
+            if refresh:
+                for pc in click:
+                    eq(len(list(calls(self, pc, button or refresh))), 1)
+                if button:
+                    eq(len(list(calls(self, button, refresh))), 1)
+                return refresh
             return self.find("::PlayerScreenHost>::SKIN_PRESSED::", ">::call_once")
         # Optimized builds can inline these lookups into the root callbacks.
         # Keep each search scoped to its caller and verify all query literals at runtime.
@@ -197,7 +206,22 @@ def location_load(ops, j):
     return pc, pc + size
 
 
-def conversion(m, ops, k, name, index):
+# Each pair starts the first and subsequent checked clones. A standalone
+# load_items saves its own references. The inlined variants use ready's Rc.
+CLONE_LOADS = {
+    "load_items": {
+        (R12, 0x28, 0x70): ("r14, qword ptr [r12 + 0x28]", "rax, qword ptr [rsp + 0x170]"),
+        (R14, 0x28, 0x60): ("rax, r14", "rax, qword ptr [rsp + 0x170]"),
+        (DI, 0x10, None): ("rax, qword ptr [rdi + 0x10]", "rax, qword ptr [rsp + 0x88]"),
+    },
+    "update_buttons_background": {
+        (R14, 0x10, None): ("rbx, qword ptr [r14 + 0x10]", "r14, qword ptr [r14 + 0x18]"),
+        (BX, 0x10, None): ("r12, qword ptr [rbx + 0x10]", "rbx, qword ptr [rbx + 0x18]"),
+    },
+}
+
+
+def conversion(m, ops, k, name, found):
     """Locate the standalone conversion or the caller's own checked clone."""
     pc, _, op, arg = ops[k - 1]
     eq(op, "call")
@@ -207,15 +231,19 @@ def conversion(m, ops, k, name, index):
         eq(target, m.find("::Node> as ", "::GodotType>::from_ffi"))
         return k - 1, None
     eq(any("::RawGd<" in n and n.endswith("::Node>>::check_rtti") for n in names), True)
-    # With from_ffi inlined, load_items in ready caches the Node pointer
-    # on the stack. The two preview lookups share the object in rbx.
-    if name == "load_items":
-        load = "rax, qword ptr [rsp + 0x170]" if index else "r14, qword ptr [r12 + 0x28]"
-    else:
-        eq(name, "update_buttons_background")
-        load = "r14, qword ptr [r14 + 0x18]" if index else "rbx, qword ptr [r14 + 0x10]"
-    (start,) = (i for i in range(max(0, k - 18), k - 1) if ops[i][2:] == ("mov", load))
-    return start, CloneSite(pc, ops[k][0], k - 1 - start)
+    (start, source), = [
+        (i, layout)
+        for layout, loads in CLONE_LOADS[name].items()
+        if not found or found[0].clone.source == layout
+        for i in range(max(0, k - 18), k - 1)
+        if ops[i][2:] == ("mov", loads[bool(found)])
+    ]
+    base, _, spill = source
+    if name == "load_items" and not found:
+        eq(ops[0][0] == m.find("::GraphwarRootNode as ", "::INode>::ready"), spill is not None)
+        if base == R14:
+            eq(ops[start + 1][2:], ("mov", "r14, qword ptr [r14 + 0x28]"))
+    return start, CloneSite(pc, ops[k][0], k - 1 - start, source)
 
 
 def sites(m):
@@ -225,11 +253,6 @@ def sites(m):
         if isinstance(m, Player):
             owner = m.method(name)
             if ty == "GraphwarRootNode":
-                # The newer config writer refreshes from the controller, not a cached root.
-                if any(n.endswith("::SkinSelection>::refresh") for _, n in m.symbols):
-                    refresh = m.find("::GodotPlayerConfigFile as ", "::SkinSelection>::refresh")
-                    eq(len(list(calls(m, owner, refresh))), 1)
-                    owner = refresh
                 if any(n.endswith(">::root_loader") for _, n in m.symbols):
                     helper = "root_loader"
                     outer = m.find("::GodotPlayerScreenHost", ">::root_loader")
@@ -271,12 +294,25 @@ def sites(m):
             if inline_box:
                 # Execute the Node conversion and verify its actual output,
                 # rather than overwriting the query's two receiver registers.
-                k, clone = conversion(m, ops, k, name, len(found))
+                k, clone = conversion(m, ops, k, name, found)
                 location = location_load(ops, j)
                 if clone:
-                    # The instruction sequence now includes its own Location.
-                    eq(location is not None and ops[k][0] <= location[0] < clone.check, True)
-                    location = None
+                    # Only standalone load_items loads its Location on the failure edge.
+                    if clone.source[0] == DI:
+                        eq(location, None)
+                    else:
+                        eq(location is not None and ops[k][0] <= location[0] < clone.check, True)
+                        location = None
+            elif isinstance(m, Player) and (owner, SCREEN_REFRESH) in m.symbols:
+                # Start at the real refresh entry with a controller in rsi.
+                # Its cloned pair must reach the query without intervention.
+                eq((name, ty, helper), ("skin_button_pressed", "GraphwarRootNode", None))
+                (i,) = [
+                    at for pc, sym in m.symbols if sym.endswith("::Node>>::check_rtti")
+                    for _, at in calls(m, owner, pc) if at < k
+                ]
+                k = 0
+                clone = CloneSite(ops[i][0], ops[i + 1][0], i, (SI, 0x10, None))
             found.append(
                 Site(
                     ops[k][0], ops[j][0], receiver, inner_return or ops[j + 1][0], stop,
@@ -309,7 +345,7 @@ class Lookup:
 
     def receiver(self, u, pc, *_):
         eq(pc, self.site.call)
-        if self.site.inline_box:
+        if self.site.inline_box or self.site.clone:
             return
         if self.site.receiver:
             register, offset = self.site.receiver
@@ -360,7 +396,10 @@ class Lookup:
 
     def prepare_clone(self, name):
         m = self.m
-        base, offset = (R12, 0x28) if name == "load_items" else (R14, 0x10)
+        base, offset, spill = self.site.clone.source
+        if base == SI:
+            m.uc.reg_write(DI, self.host + 0x80)
+            m.wq(self.host + 0x80, 0)
         m.uc.reg_write(base, self.host)
         m.wr(self.host + offset, words(6, 1006))
         first = self.sites[name, METHODS[name][2][0], self.ty]
@@ -368,13 +407,14 @@ class Lookup:
             # Replay the first prelude up to check_rtti to populate the
             # saved Node pointer or the registers retained across queries.
             m.uc.reg_write(SP, m.stack)
-            if name == "load_items":
-                m.wq(m.stack + 0x70, self.host)
+            eq(first.clone.source, self.site.clone.source)
+            if spill:
+                m.wq(m.stack + spill, self.host)
             m.uc.emu_start(first.start, first.clone.check, count=first.clone.steps)
             eq(m.uc.reg_read(IP), first.clone.check)
             if name == "load_items":
                 # The next lookup must restore the controller from the stack.
-                m.uc.reg_write(R12, 0)
+                m.uc.reg_write(base, 0)
         m.pending_clone = self.host + offset, self.site.clone.after
 
     def run(self, key, wrong_class):

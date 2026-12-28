@@ -18,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 from crossarch_emu import A64, MAGIC
+from gdext_symbols import profile_saves, profile_setters
 from gdext_layout import cast_location, player_layout
 from module_container_oracle import AndroidOracle
 from plane_state_oracle import GodotCalls
@@ -114,22 +115,15 @@ class Session(AndroidRead):
 
         assert hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(self.e.data).digest()
         self.entries = {key: one(OWNER + key) for key in ("lock", "unlock")}
-        (self.entries["new"],) = {a for a, n in names if n.startswith(OWNER + "new::<")}
-        # The original and newer players take a String by address. Earlier
-        # players take a slice. Only the players have a trailing file host.
-        signatures = set()
-        for action in ("hat", "face", "skin"):
-            (pc, name), = [(a, n) for a, n in names if n.startswith(OWNER + "set_" + action + "::<")]
-            self.entries[action] = pc
-            signatures.add(name.rsplit("::GodotPlayerConfigFile", 1)[-1])
-        (suffix,) = signatures
-        assert suffix in (">", ", &str>"), suffix
-        self.owned_selection = suffix == ">"
-        self.saves = sorted({a for a, n in names if n.startswith(OWNER + "save::<")})
-        (self.entries["save"],) = {
-            a for a, n in names if n.startswith(OWNER + "save::<") and "GodotPlayerConfigFile>" in n
-        }
-        assert self.saves
+        (self.entries["new"], ctor), = [
+            (a, n) for a, n in names if n == OWNER + "new" or n.startswith(OWNER + "new::<")
+        ]
+        self.local_new = ctor == OWNER + "new"
+        setters, signature = profile_setters(names)
+        self.entries.update(setters)
+        self.owned_selection = signature != "slice"
+        self.local_selection = signature == "local"
+        self.entries["save"], self.saves, self.local_save = profile_saves(names)
         self.dealloc = one("__rustc::__rust_dealloc")
         self.old = hashlib.sha256(self.e.data).hexdigest() == PREVIOUS
         string, text = (GSTRING, GSTRING) if self.old else ("&str", "&alloc::string::String")
@@ -353,12 +347,12 @@ class Session(AndroidRead):
         self.file, self.env = file, env or {}
         self.write_ok, self.store_ok = write_ok, store_ok
         self.e.wr(self.host, bytes(128))
-        # AArch64 returns a new profile indirectly in x8. The image takes an
-        # owned String for a cosmetic change. The player takes a slice and host.
+        # AArch64 returns a new profile indirectly in x8. Older constructors
+        # also take a caller-owned file and an environment argument.
         params, output = [self.obj], None
         if op == "new":
             self.e.wr(self.obj, b"\xa5" * 176)
-            params = [] if self.original else [self.host, self.env_obj]
+            params = [] if self.original or self.local_new else [self.host, self.env_obj]
             output = self.obj
         elif op in ("skin", "face", "hat"):
             raw = value.encode()
@@ -372,10 +366,10 @@ class Session(AndroidRead):
                 params.append(string)
             else:
                 params += [buf, n]
-            if not self.original:
+            if not self.original and not self.local_selection:
                 params.append(self.host)
         elif op == "save":
-            if not self.original:
+            if not self.original and not self.local_save:
                 params.append(self.host)
         else:
             assert op in ("lock", "unlock")

@@ -35,7 +35,7 @@ use crate::{
     graphwar_nodes::GraphwarNodes,
     graphwar_plane::GraphwarPlane,
     graphwar_play_screen_control::GraphwarPlayScreenControl,
-    graphwar_player_config::{GodotPlayerConfigEnv, GodotPlayerConfigFile, GraphwarPlayerConfig},
+    graphwar_player_config::GraphwarPlayerConfig,
     graphwar_player_screen_control::{GodotPlayerScreenHost, GraphwarPlayerScreenControl},
     graphwar_replay_control::{GraphwarReplayScreenControl, LoadedGame},
     graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL},
@@ -1688,8 +1688,7 @@ impl CommandBusHost for GraphwarRootNode {
         };
         let next = !audio.borrow().muted;
         audio.borrow_mut().set_muted(next);
-        let mut file = GodotPlayerConfigFile::default();
-        self.player_config.borrow_mut().set_muted(next, &mut file);
+        self.player_config.borrow_mut().set_muted(next);
         #[cfg(not(feature = "player-build"))]
         self.diag_action(|| AppBridgeAction::ToggleMute(next));
     }
@@ -2389,12 +2388,7 @@ impl GraphwarRootNode {
 #[godot_api]
 impl INode for GraphwarRootNode {
     fn init(base: Base<Node>) -> Self {
-        let mut cfg_file = GodotPlayerConfigFile::default();
-        let mut cfg_env = GodotPlayerConfigEnv;
-        let player_config = Rc::new(RefCell::new(GraphwarPlayerConfig::new(
-            &mut cfg_file,
-            &mut cfg_env,
-        )));
+        let player_config = Rc::new(RefCell::new(GraphwarPlayerConfig::new()));
         let options = initial_options(Self::user_args());
         let logger = Rc::new(RefCell::new(GraphwarLogger::new(options.logger_port)));
         crate::graphwar_logger::set_global_logger(Rc::clone(&logger));
