@@ -1,41 +1,26 @@
-//! 收敛层与内核**逐位一致**的验收（`docs/06-verification.md` (6-30.5)，任务 16 的核心验收）。
+//! 对同一组输入比较内核和预测器的中间结果。两者共用几何与结算代码。
+//! 固定样本另读一发真实的终点与爆炸位置，消息对照见独立的回放驱动。
 //!
-//! 比的不是"报文对上回放"（那是 `tests/diff_conv.rs` 的事），而是**两条路径对同一批回放
-//! 算出的中间结果是否逐位相同**：
-//!
-//! | 路径 | 是什么 |
-//! |---|---|
-//! | K | `game::Match::fire_functions` + `Match::fire_batch` —— 真实实现（内核） |
-//! | C | `diffconv::ConvPredictor::fire_batch` —— 收敛层 |
-//!
-//! 五项逐位比：**点序列**（逐坐标 `to_bits`）/ **stop** / **blocked** / **killed**（含顺序）/
-//! **修正文本**；外加命中弧长、挖洞点。
-//!
-//! ⚠️ **DiffEq 批 2026-11-08 起也在分母里**（`docs/06-verification.md` (6-33)）：内核开火路径现在按
-//! `Match::sampling_mode()` 选采样器，Ode 局两条路径走同一套坐标。此前它们被 `continue`
-//! 掉、只计数——那正是 515 批 / 550 发"不可比"的那一段。断言因此**变严了**（不多比一条，
-//! 只是把原来跳过的 550 发也要求逐位相同）。
-//!
-//! 全语料（1080 批 / 1290 发）用同一条代码路径跑：
+//! 默认核对冻结快照或 `GW2_REPLAY_DIR` 的五份样本，缺语料时标为 ignored。
+//! 全量检查可运行以下命令。没有语料时须失败。
 //!
 //! ```text
-//! cargo run --release --offline --example diffconv_parity -- --dir <快照>
+//! GW2_PARITY_FULL=1 cargo test --release --offline --test diffconv_parity -- --nocapture
 //! ```
-//!
-//! 默认对冻结快照或 `GW2_REPLAY_DIR` 跑固定样本，缺语料时标为 ignored。
-//! `GW2_PARITY_FULL=1` 另启全量对照，缺语料即失败。
 
-use gw2_rebuild::_scaffold::diffconv::{parity_dir, parity_file, Parity};
+use gw2_rebuild::_scaffold::diffconv::{parity_replay, Parity};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Msg, Replay};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
-/// 固定样本：覆盖 Normal 单发自由飞行 / Normal 单发撞障碍 / Normal 多发批（11 批）/
+/// 固定样本：覆盖 Normal 单发自由飞行 / Normal 逐批单发撞障碍 / Normal 多发批（11 批）/
 /// Normal 撞障碍但零死亡 / DiffEq（**现在也要求逐位相同**，见 `docs/06-verification.md` (6-33)）。
 ///
 /// 名字与内容都来自只读语料；挑选依据见 `docs/06-verification.md` (6-30.5)（按 `batch_conv --json` 的
 /// `shots` / `obs_destroy` / `obs_deaths` 三个字段筛的）。
 const SAMPLE: &[&str] = &[
     "1782640359", // Normal 单发，打到靶子（SparkEffect）
-    "1782640836", // Normal 单发，撞障碍 + 有死亡
+    "1782640836", // Normal 两批各一发，撞障碍 + 有死亡
     "1782674519", // Normal 单发，撞障碍、零死亡
     "1793899173", // Normal 多发批 11 批（同时回合制）
     "1782760054", // DiffEq（Ode 轴：内核与收敛层都必须走 RK4）
@@ -44,7 +29,7 @@ const SAMPLE: &[&str] = &[
 fn report(tag: &str, p: &Parity) {
     println!("[{tag}] {}", p.summary());
     println!(
-        "[{tag}] 挖洞点逐位相同 {} / {}；爆炸点相同 {} / {}（差的是内核 ④ 仍用 stop，§30.5）",
+        "[{tag}] 挖洞点逐位相同 {} / {}；爆炸点相同 {} / {}",
         p.destroy_equal, p.destroy_compared, p.explosion_equal, p.explosion_compared
     );
     println!(
@@ -59,16 +44,36 @@ fn report(tag: &str, p: &Parity) {
     }
 }
 
-/// **核心断言**：固定样本上，Normal 轴的每一发都逐位相同。
+fn compare(path: &Path, p: &mut Parity, frozen: Option<&BTreeMap<PathBuf, usize>>) -> usize {
+    let replay = Replay::load(path)
+        .unwrap_or_else(|e| panic!("cannot read or decode replay {}: {e}", path.display()));
+    let n = replay.msgs.len();
+    parity_replay(&replay, path, p, 8).unwrap_or_else(|e| panic!("{e}"));
+    if let Some(counts) = frozen {
+        assert_eq!(counts.get(path), Some(&n), "event count in {}", path.display());
+    }
+    n
+}
+
+/// **核心断言**：固定样本的 Normal 与 DiffEq 两轴都逐发对照。
 #[test]
 #[cfg_attr(not(gw2_corpus), ignore = "requires GW2_REPLAY_DIR or the frozen replay snapshot")]
 fn conv_layer_matches_the_kernel_bit_for_bit_on_the_fixed_sample() {
     let dir = gw2_re::replay_corpus();
     let mut p = Parity::default();
+    let frozen = gw2_re::frozen_replay_counts(&dir);
     for name in SAMPLE {
         let path = dir.join(name);
         assert!(path.is_file(), "missing replay {name}");
-        parity_file(&path, &mut p, 8);
+        let (files, shots) = (p.files, p.shots);
+        compare(&path, &mut p, frozen.as_ref());
+        assert_eq!(p.files, files + 1, "no complete settlement in {name}");
+        assert!(p.shots > shots, "no shots compared in {name}");
+    }
+    if frozen.is_some() {
+        assert_eq!((p.files, p.batches, p.shots), (5, 18, 32));
+        assert_eq!((p.diff_eq_batches, p.diff_eq_shots), (3, 6));
+        assert_eq!((p.destroy_compared, p.explosion_compared), (18, 32));
     }
     report("样本", &p);
     assert!(p.shots > 0, "样本里应当有 Normal 结算批（实际 0 发）");
@@ -142,13 +147,38 @@ fn conv_layer_matches_the_kernel_bit_for_bit_on_the_fixed_sample() {
 #[cfg_attr(not(gw2_full_parity), ignore = "full replay parity requires GW2_PARITY_FULL=1")]
 fn full_corpus_parity_matches_the_documented_command() {
     let dir = gw2_re::replay_corpus();
-    let p: Parity = parity_dir(&dir, 8);
-    report("全语料", &p);
+    let frozen = gw2_re::frozen_replay_counts(&dir);
+    let paths = gw2_re::checked_replay_files(&dir, frozen.as_ref());
+    let mut p = Parity::default();
+    let (mut empty, mut no_window, mut no_shots, mut fired) = (0, 0, 0, 0);
+    for path in &paths {
+        let (files, shots) = (p.files, p.shots);
+        let events = compare(path, &mut p, frozen.as_ref());
+        if events == 0 {
+            empty += 1;
+        } else if p.files == files {
+            no_window += 1;
+        } else if p.shots == shots {
+            no_shots += 1;
+        } else {
+            fired += 1;
+        }
+    }
+    let label = if frozen.is_some() { "全语料" } else { "自备语料" };
+    println!(
+        "[{label}] 读入 {} 份，零事件 {empty}，非空无完整结算窗 {no_window}，有窗无发射 {no_shots}，有发射 {fired}",
+        paths.len()
+    );
+    report(label, &p);
     assert!(p.shots > 0, "no replay shots compared");
-    if std::env::var_os("GW2_REPLAY_DIR").is_none() {
+    if frozen.is_some() {
+        assert_eq!((empty, no_window, no_shots, fired), (2, 113, 4, 282));
         assert_eq!((p.files, p.batches, p.shots), (286, 1080, 1290));
+        assert_eq!((p.diff_eq_batches, p.diff_eq_shots), (515, 550));
+        assert_eq!((p.destroy_compared, p.explosion_compared), (349, 1290));
     }
     assert!(p.mismatches_total == 0, "全语料必须逐位相同");
     assert_eq!(p.shots_identical, p.shots);
     assert_eq!(p.destroy_equal, p.destroy_compared);
+    assert_eq!(p.explosion_equal, p.explosion_compared);
 }

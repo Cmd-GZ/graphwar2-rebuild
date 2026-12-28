@@ -558,6 +558,12 @@ pub mod wire {
             self.i += 1;
             Ok(())
         }
+        fn document(mut self) -> Result<Val, JsonError> {
+            // Verify one complete JSON value before retaining raw field order and number spelling.
+            serde_json::from_str::<serde::de::IgnoredAny>(self.src)
+                .map_err(|e| JsonError(e.to_string()))?;
+            self.value()
+        }
         fn value(&mut self) -> Result<Val, JsonError> {
             self.skip_ws();
             let start = self.i;
@@ -784,7 +790,7 @@ pub mod wire {
         /// `{"Kind":{...}}` —— 我方 emitter 产出的形状。
         pub fn parse_wire(wire: &str) -> Result<Msg, JsonError> {
             let wire = wire.trim();
-            let v = P::new(wire).value()?;
+            let v = P::new(wire).document()?;
             let Kind::Obj(fields) = v.kind else {
                 return Err(JsonError("顶层不是对象".into()));
             };
@@ -807,21 +813,28 @@ pub mod wire {
         ///
         /// 键序不假设：`event` / `tick` 谁先都行（实测都是 `event` 先）。
         pub fn parse_line(line: &str) -> Result<Msg, JsonError> {
-            let v = P::new(line.trim()).value()?;
+            let v = P::new(line.trim()).document()?;
             let Kind::Obj(fields) = v.kind else {
                 return Err(JsonError("行顶层不是对象".into()));
             };
             let mut event: Option<Val> = None;
-            let mut tick: i64 = 0;
+            let mut tick = None;
             for f in fields {
                 match f.name.as_str() {
-                    "event" => event = Some(f.val),
-                    "tick" => tick = f.val.as_i64().unwrap_or(0),
+                    "event" if event.is_none() => event = Some(f.val),
+                    "tick" if tick.is_none() => {
+                        let Kind::Int(t) = f.val.kind else {
+                            return Err(JsonError("expected an integer tick".into()));
+                        };
+                        tick = Some(t);
+                    }
+                    "event" | "tick" => return Err(JsonError(format!("duplicate {}", f.name))),
                     other => {
                         return Err(JsonError(format!("行里出现未知键 `{other}`")));
                     }
                 }
             }
+            let tick = tick.ok_or_else(|| JsonError("missing tick".into()))?;
             let event = event.ok_or_else(|| JsonError("行里没有 `event`".into()))?;
             let Kind::Obj(mut evs) = event.kind else {
                 return Err(JsonError("`event` 不是对象".into()));

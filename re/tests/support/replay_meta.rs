@@ -1,37 +1,7 @@
 //! Compare the list preview with a full scan of each replay in the selected corpus.
 use gw2_rebuild::_scaffold::replay_meta::{parse_with_cap, HEAD_CAP};
 use gw2_rebuild::graphwar_replay_player::{gunzip, is_gzip};
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-
-fn files(dir: &Path) -> BTreeSet<PathBuf> {
-    let mut files = BTreeSet::new();
-    for entry in dir.read_dir().expect("cannot list replay corpus") {
-        let entry = entry.expect("unreadable replay directory entry");
-        let name = entry.file_name();
-        if name == "MANIFEST.tsv" || name == "SHA256SUMS" {
-            continue;
-        }
-        if entry.file_type().unwrap().is_file() {
-            files.insert(entry.path());
-        }
-    }
-    assert!(!files.is_empty(), "empty replay corpus");
-    let frozen = crate::repo_root().join(".reference/replays/gw2-replays-snapshot/replays");
-    if frozen.is_dir() && dir.canonicalize().unwrap() == frozen.canonicalize().unwrap() {
-        let expected: BTreeSet<_> = include_str!("../../fixtures/replay_player_truth.jsonl")
-            .lines()
-            .filter(|s| s.starts_with("{\"replay\""))
-            .map(|s| {
-                let row: serde_json::Value = serde_json::from_str(s).unwrap();
-                dir.join(row["replay"].as_str().unwrap())
-            })
-            .collect();
-        assert_eq!(expected.len(), 401);
-        assert_eq!(files, expected, "unexpected frozen replay set");
-    }
-    files
-}
+use std::path::PathBuf;
 
 #[test]
 #[cfg_attr(not(gw2_meta_corpus), ignore = "requires a replay corpus")]
@@ -39,7 +9,8 @@ fn corpus_head_cap_equals_full_parse() {
     let dir = std::env::var_os("GW2_REPLAYS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(crate::replay_corpus);
-    let files = files(&dir);
+    let counts = crate::frozen_replay_counts(&dir);
+    let files = crate::checked_replay_files(&dir, counts.as_ref());
     let mut last = 0;
     let (mut bytes, mut plain, mut scanned, mut with_meta) = (0, 0, 0, 0);
     for path in &files {
@@ -52,6 +23,10 @@ fn corpus_head_cap_equals_full_parse() {
         };
         plain += data.len();
         let text = std::str::from_utf8(&data).expect("invalid replay text");
+        if let Some(counts) = &counts {
+            let events = text.lines().filter(|s| !s.trim().is_empty()).count();
+            assert_eq!(counts[path], events, "event lines in {}", path.display());
+        }
         let head = parse_with_cap(text, HEAD_CAP);
         let full = parse_with_cap(text, usize::MAX);
         scanned += head.scanned;

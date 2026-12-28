@@ -158,6 +158,7 @@ fn removing_offsets_follows_both_images_in_place() {
         panic: bool,
     }
 
+    let mut outcomes = [0; 2];
     for line in include_str!("../fixtures/function_offset_truth.jsonl").lines() {
         let case: Offset = serde_json::from_str(line).unwrap();
         let mut tokens = Vec::with_capacity(case.before.len() + 3);
@@ -178,5 +179,7 @@ fn removing_offsets_follows_both_images_in_place() {
                 assert_eq!(v.to_bits(), double(&payload).to_bits(), "{line}");
             }
         }
+        outcomes[usize::from(result.is_err())] += 1;
     }
+    assert_eq!(outcomes, [106, 3], "normal returns and panics");
 }

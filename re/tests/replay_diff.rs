@@ -127,6 +127,23 @@ fn complete_replay_runs_and_matches() {
 
 /// 未压缩的 JSONL 也要能读（`docs/78` 说回放可能是裸 JSONL）。
 #[test]
+fn replay_rows_require_one_event_and_one_integer_tick() {
+    let good = r#"{"tick":0,"event":{"Example":{}}}"#;
+    assert_eq!(Msg::parse_line(good).unwrap().tick, 0);
+    for bad in [
+        r#"{"event":{"Example":{}}}"#,
+        r#"{"event":{"Example":{}},"tick":"0"}"#,
+        r#"{"event":{"Example":{}},"tick":1,"tick":2}"#,
+        r#"{"event":{"Example":{}},"event":{"Other":{}},"tick":0}"#,
+        r#"{"event":{"Example":{}},"tick":01}"#,
+        r#"{"event":{"Example":{}},"tick":0}{}"#,
+    ] {
+        let raw = format!("{good}\n{bad}\n");
+        assert!(Replay::from_bytes(raw.as_bytes()).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn plain_jsonl_and_gzip_both_load() {
     let text = replay_text(&baseline_window());
     let plain = Replay::from_bytes(text.as_bytes()).expect("裸 JSONL");

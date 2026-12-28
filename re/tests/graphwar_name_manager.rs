@@ -61,6 +61,7 @@ fn name_changes_and_callbacks_match_both_clients() {
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let mut handler = GraphwarEventHandler::new(queue.clone());
     let manager = GraphwarNameManager::new(&mut handler, queue.clone(), Default::default());
+    let mut steps = std::collections::BTreeMap::new();
     for (i, line) in include_str!("../fixtures/name_manager_truth.jsonl")
         .lines()
         .enumerate()
@@ -68,7 +69,8 @@ fn name_changes_and_callbacks_match_both_clients() {
         let row: Value = serde_json::from_str(line).unwrap();
         let id = || u32::try_from(row["player"].as_u64().unwrap()).unwrap();
         let mut moved = None;
-        match row["op"].as_str().unwrap() {
+        let op = row["op"].as_str().unwrap();
+        match op {
             "set" => {
                 let data = row["name"].as_str().unwrap();
                 let mut value = String::with_capacity(data.len() + 17);
@@ -115,7 +117,9 @@ fn name_changes_and_callbacks_match_both_clients() {
         assert_eq!(row["moved"], moved.is_some());
         assert_eq!(json!(stored), row["table"], "step {i}");
         assert_eq!(json!(queued), row["queued"], "step {i}");
+        *steps.entry(op.to_owned()).or_insert(0) += 1;
     }
+    assert_eq!(json!(steps), json!({"set": 5, "remove": 5, "replay": 5}));
 }
 
 #[test]

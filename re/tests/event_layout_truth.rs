@@ -156,23 +156,28 @@ fn typed_payload_locations_and_serialized_order() {
 
 #[test]
 fn original_bounds_options_enums_addresses_and_container_forms() {
+    let (mut rejected, mut unchanged, mut reencoded) = (0, 0, 0);
     for p in probes() {
+        assert!(!p.checks.is_empty(), "missing checks for tag {}", p.tag);
         for (input, expected) in p.checks {
             let decoded = GraphwarEvent::deserialize(input.as_bytes());
             let Some(output) = expected else {
                 assert!(decoded.is_none(), "native decoder rejected {input}");
+                rejected += 1;
                 continue;
             };
-            let want = match output {
-                Expected::Unchanged(true) => input.as_bytes(),
+            let (want, count) = match output {
+                Expected::Unchanged(true) => (input.as_bytes(), &mut unchanged),
                 Expected::Unchanged(false) => panic!("bad fixture marker"),
-                Expected::Reencoded(ref json) => json.as_bytes(),
+                Expected::Reencoded(ref json) => (json.as_bytes(), &mut reencoded),
             };
             let event = decoded.unwrap_or_else(|| panic!("native decoder accepted {input}"));
             assert_eq!(event.wire_tag(), p.tag);
             assert_eq!(event.serialize().unwrap(), want, "{input}");
+            *count += 1;
         }
     }
+    assert_eq!((rejected, unchanged, reencoded), (838, 333, 209));
 }
 
 

@@ -7,6 +7,7 @@ use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_recorder::{GraphwarGameRecorder, SUBSCRIPTIONS};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+use serde_json::json;
 use std::cell::RefCell;
 use std::io::Read;
 use std::rc::Rc;
@@ -129,6 +130,8 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
         assert_eq!(*callback, 0x3d4fa0);
     }
     let mut output = Vec::new();
+    let mut steps = std::collections::BTreeMap::new();
+    let (mut writes, mut failed_opens) = (0, 0);
     for (index, line) in lines.enumerate() {
         let row: Step = serde_json::from_str(line).unwrap();
         fs.0.replace(Io {
@@ -183,8 +186,17 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
                 .unwrap();
             assert_eq!(text, row.plain.unwrap());
             output.extend_from_slice(data);
+            writes += 1;
+        } else if io.path.is_some() {
+            failed_opens += 1;
         }
+        *steps.entry(row.op).or_insert(0) += 1;
     }
+    assert_eq!(
+        json!(steps),
+        json!({"event": 49, "tick": 1, "root_a": 2, "root_b": 2})
+    );
+    assert_eq!((writes, failed_opens, output.len()), (5, 2, 1_141));
     if let Some(python) = std::env::var_os("GW2_ORACLE_PYTHON") {
         let run = std::process::Command::new(python)
             .args(["tools/game_recorder_oracle.py", "--gzip-bytes"])

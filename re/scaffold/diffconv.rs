@@ -1,46 +1,12 @@
-//! 回放消息级对拍的**收敛**层（`docs/142-diff-converge.md`）。
+//! Compare the offline match kernel with the replay predictor on the same inputs.
 //!
-//! `docs/136` 建的 `replaydiff` 是**口径 + 测量**：它把回放切成结算批、用
-//! `game::Match::fire` 产报文、逐字节比。它量出了旧基线（完全一致 0/400），
-//! 但 `fire` 有两条写死的假设让对拍**永远**过不去：
+//! Both paths use the active Normal or Ode mode and share the sampling and
+//! settlement routines. The default path uses the last retained point for holes
+//! and explosions. The older strategies keep their printed-text probes.
 //!
-//! | 写死的地方 | 真值 | 后果 |
-//! |---|---|---|
-//! | `fire` 恒用 `graphwar_path_calculator::Mode::Normal` | `FunctionModeInfo = DiffEqFunction` 的批必须走 `Mode::Ode` | 550 发的几何整条错 |
-//! | `graphwar_shot_calculator::corrected_text` 恒加后缀 | **Normal** 加 `" ± c.ddd"`，**DiffEq 不加**（`corrected_function == function`，550/550 零例外） | 550 发全错 |
-//!
-//! 本模块**不改内核**（`game.rs` / `graphwar_shot_calculator/settle.rs` / `_scaffold/protocol.rs` 一字未动）：它自己按
-//! `fire` 的顺序拼报文，只是把上面两条换成回放给的真值。**报文顺序、字段名、
-//! 浮点写法全部复用 `protocol::emit_*`**，所以"逐字节"这条口径没有变松。
-//!
-//! ## 坐标一律走内核（2026-11-07，`docs/06-verification.md` (6-30)）
-//!
-//! 本模块**曾经**自己算过一遍坐标（修正文本 / 采样串 / 点序列 / 停点 / 致死 / 爆炸点 /
-//! 挖洞点 / 目标排除），于是同一条规则有两份实现，`dispatch/reports/CG-round2` §5 点名
-//! 的"两条路径给出不同结论"就是这么来的。现在这七处**全部改成调内核同一个函数**：
-//!
-//! | 规则 | 内核入口（`pub(crate)`，本模块直接调） |
-//! |---|---|
-//! | 修正文本（补括号 + `± c.ddd`） | [`crate::game::corrected_function_text`] |
-//! | 采样串（多删少补括号 + 后缀） | [`crate::game::sampling_function_text`] |
-//! | 点序列 | [`crate::graphwar_shot_calculator::shot_points`]（`apply_correction=false`） |
-//! | 停点 / 阻断 / 致死 / 命中弧长 | [`resolve_points_owned`]（射手排除在内核里，只比 id） |
-//! | 爆炸点 / 挖洞点 | [`crate::game::hole_point`] |
-//!
-//! 本模块只剩三样**没有内核对应物**的东西，都写明理由：
-//! * [`mode_of`]：回放字符串 → 采样模式。`game::fire_functions` 把 `Mode::Normal` **写死**
-//!   （`docs/06-verification.md` (6-30.4)），所以 DiffEq 局在**内核开火路径里根本不存在**，这条映射只能在这；
-//! * [`Mode`] 的分派（`Ode` 时采样原文、修正文本 = 原文）：同上，内核没有 Ode 开火路径；
-//! * [`explosion_point`]：**旧签名助手**（吃"已印出的文本"），只被测试/探针用；
-//!   `tests/diff_conv.rs` 有一条机械等价性断言钉住它与 `game::hole_point` 逐位相同。
-//!
-//! 为什么另起一份而不是给 `Match::fire` 加参数：`fire` 的报文序列已经被
-//! `tests/replay_diff.rs` 与端到端测试钉住，而同一时刻有别人在改 `game.rs` 的
-//! 同时回合制事务化（`docs/136` §6 第 3 条）。把它做成**新增的、可丢弃的实验层**，
-//! 结论成立之后再合并回 `fire`，主线不会被实验污染。
-//!
-//! 证据档位与仓库约定一致：结论标 **观测**（能指到回放里那一条报文）/
-//! **逐位验证**（`tests/diff_conv.rs` 覆盖）/ **推断** / **未知**。
+//! [`parity_replay`] checks intermediate results and selected emitted fields.
+//! Agreement is an internal regression check. The separate replay drivers
+//! compare against recorded messages (see `re/docs/06-verification.md`).
 
 use crate::graphwar_path_calculator::Mode;
 use crate::plane::empty_mask;
@@ -1032,7 +998,7 @@ pub fn run_dir(dir: &std::path::Path, policy: &Policy, max_diffs: usize) -> Vec<
 //
 // 比的是**中间结果**，不是报文是否对上回放：点序列（逐坐标 `to_bits`）/ `stop` /
 // `blocked` / `killed`（含顺序）/ 命中弧长 / 修正文本；另外单列挖洞点与爆炸点
-// （内核 ④ 仍写 `stop`，见 §30.5 的说明）。
+// 的原始坐标位型。
 //
 // **DiffEq 批 2026-11-08 起参与对拍**（`docs/06-verification.md` (6-33)）：内核开火路径补上了
 // `Mode`（`game::Match::fire_functions` 现在读 `self.sampling_mode()`），
@@ -1120,9 +1086,9 @@ impl Parity {
         )
     }
 
-    /// 是否**没有**任何不一致（现在涵盖两条轴）。
+    /// True when at least one shot was checked and no mismatch was recorded.
     pub fn ok(&self) -> bool {
-        self.mismatches_total == 0 && self.shots_identical == self.shots
+        self.shots > 0 && self.mismatches_total == 0 && self.shots_identical == self.shots
     }
 
     /// `Normal` 轴上的发数（= 分母减 DiffEq 发数）。
@@ -1137,23 +1103,37 @@ fn bits_pair(v: (f64, f64)) -> (u64, u64) {
 
 /// 对拍一份回放（把结果累加进 `p`；`max_samples` 限制明细条数）。
 pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
-    let Ok(replay) = Replay::load(path) else {
+    // Exploratory scans can include unrelated files. Broken generated output is always an error.
+    if matches!(path.file_name().and_then(|s| s.to_str()), Some("SHA256SUMS" | "MANIFEST.tsv")) {
         return;
-    };
+    }
+    match Replay::load(path) {
+        Ok(replay) => parity_replay(&replay, path, p, max_samples).unwrap_or_else(|e| panic!("{e}")),
+        Err(e) => eprintln!("skipped {}: {e}", path.display()),
+    }
+}
+
+/// Check an already decoded recording. Discard the accumulator on error.
+pub fn parity_replay(
+    replay: &Replay,
+    path: &std::path::Path,
+    p: &mut Parity,
+    max_samples: usize,
+) -> Result<(), String> {
     let name = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let batches = split_batches(&replay);
+    let batches = split_batches(replay);
     if batches.is_empty() {
-        return;
+        return Ok(());
     }
-    let inputs = Inputs::scan(&replay, batches[0].start);
+    let inputs = Inputs::scan(replay, batches[0].start);
     let mut kernel = inputs.offline_match(replay.msgs[batches[0].start].tick);
     let mut conv = ConvPredictor::from_inputs(&inputs);
     p.files += 1;
 
-    let mut updates = inputs.into_updates(&replay);
+    let mut updates = inputs.into_updates(replay);
     for (idx, b) in batches.iter().enumerate() {
         for change in updates.before(b.start) {
             conv.apply_input(&change);
@@ -1202,18 +1182,17 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
             }
         }
 
-        let to_msgs = |wire: &[String]| -> Vec<Msg> {
-            wire.iter().filter_map(|w| Msg::parse_wire(w).ok()).collect()
-        };
-        let kmsgs = to_msgs(&wire_k);
-        let cmsgs = to_msgs(&wire_c);
-
-        // 内核**发出去**的修正文本（按 `FunctionInfo` 出现顺序 = 发序号）
-        let k_corrected: Vec<String> = kmsgs
-            .iter()
-            .filter(|m| m.kind == "FunctionInfo")
-            .map(|m| m.get_str("corrected_function").unwrap_or_default())
-            .collect();
+        let n = b.shots.len();
+        if ko.len() != n || co.len() != n {
+            return Err(format!(
+                "{name} batch {idx}: expected {n} outcomes, got K={} C={}",
+                ko.len(), co.len()
+            ));
+        }
+        let k = ParityWire::parse(&wire_k, &b.shots)
+            .map_err(|e| format!("{name} batch {idx} kernel: {e}"))?;
+        let c = ParityWire::parse(&wire_c, &b.shots)
+            .map_err(|e| format!("{name} batch {idx} predictor: {e}"))?;
 
         // 逐发比**中间结果**
         for (i, _s) in b.shots.iter().enumerate() {
@@ -1275,15 +1254,15 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
                     format!("{:?}", ck.hits.iter().map(|h| (h.id, h.index, h.arc)).collect::<Vec<_>>()),
                 ));
             }
-            // 修正文本：内核的这一条是它**发出去**的 `FunctionInfo.corrected_function`
-            if let Some(kc) = k_corrected.get(i) {
-                if *kc != cc.corrected {
-                    diffs.push((
-                        "corrected",
-                        format!("{:?}", cc.corrected),
-                        format!("{:?}", kc),
-                    ));
-                }
+            if c.corrected[i] != cc.corrected {
+                return Err(format!("{name} batch {idx} shot {i}: predictor emitted a different correction"));
+            }
+            if k.corrected[i] != cc.corrected {
+                diffs.push((
+                    "corrected",
+                    format!("{:?}", cc.corrected),
+                    format!("{:?}", k.corrected[i]),
+                ));
             }
             if diffs.is_empty() {
                 p.shots_identical += 1;
@@ -1307,8 +1286,8 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
         }
 
         for (field, k, c) in [
-            ("destroy", destroy_points(&kmsgs), destroy_points(&cmsgs)),
-            ("explosion", explosion_points(&kmsgs), explosion_points(&cmsgs)),
+            ("destroy", k.destroy, c.destroy),
+            ("explosion", k.explosion, c.explosion),
         ] {
             let count = k.len().max(c.len());
             let equal = k.iter().zip(&c).filter(|(a, b)| a == b).count();
@@ -1334,33 +1313,49 @@ pub fn parity_file(path: &std::path::Path, p: &mut Parity, max_samples: usize) {
             }
         }
     }
+    Ok(())
 }
 
-fn destroy_points(msgs: &[Msg]) -> Vec<(u64, u64)> {
-    msgs.iter()
-        .filter(|m| m.kind == "QueueDestroyObstacle")
-        .map(|m| {
-            bits_pair((
-                m.get_f64("pos_x").unwrap_or(f64::NAN),
-                m.get_f64("pos_y").unwrap_or(f64::NAN),
-            ))
-        })
-        .collect()
+#[derive(Default)]
+struct ParityWire {
+    corrected: Vec<String>,
+    destroy: Vec<(u64, u64)>,
+    explosion: Vec<(u64, u64)>,
 }
 
-fn explosion_points(msgs: &[Msg]) -> Vec<(u64, u64)> {
-    msgs.iter()
-        .filter(|m| {
-            m.kind == "EffectInfo"
-                && m.get_str("effect_type").as_deref() == Some("ExplosionEffect")
-        })
-        .map(|m| {
-            bits_pair((
-                m.get_f64("pos_x").unwrap_or(f64::NAN),
-                m.get_f64("pos_y").unwrap_or(f64::NAN),
-            ))
-        })
-        .collect()
+impl ParityWire {
+    fn parse(wire: &[String], shots: &[ShotInput]) -> Result<Self, String> {
+        let mut result = Self::default();
+        for (i, raw) in wire.iter().enumerate() {
+            let m = Msg::parse_wire(raw).map_err(|e| format!("message {i}: {e}"))?;
+            let missing = |key: &str| format!("message {i} {}: missing or invalid {key}", m.kind);
+            let text = |key: &str| m.get_str(key).ok_or_else(|| missing(key));
+            let point = || -> Result<_, String> {
+                let pos = |key: &str| m.get_f64(key).ok_or_else(|| missing(key));
+                Ok(bits_pair((pos("pos_x")?, pos("pos_y")?)))
+            };
+            match m.kind.as_str() {
+                "FunctionInfo" => {
+                    let j = result.corrected.len();
+                    let shot = shots.get(j).ok_or_else(|| format!("extra FunctionInfo at message {i}"))?;
+                    if m.get_i64("owner_id") != Some(shot.owner) || text("function")? != shot.text {
+                        return Err(format!("message {i}: FunctionInfo does not match shot {j}"));
+                    }
+                    result.corrected.push(text("corrected_function")?);
+                }
+                "QueueDestroyObstacle" => result.destroy.push(point()?),
+                "EffectInfo" if text("effect_type")? == "ExplosionEffect" => result.explosion.push(point()?),
+                _ => {}
+            }
+        }
+        if result.corrected.len() != shots.len() {
+            return Err(format!(
+                "expected {} FunctionInfo, got {}",
+                shots.len(), result.corrected.len()
+            ));
+        }
+        Ok(result)
+    }
 }
 
 /// 对整个语料跑一遍一致性对拍。
@@ -1385,8 +1380,37 @@ pub fn parity_dir(dir: &std::path::Path, max_samples: usize) -> Parity {
 mod tests {
     use super::*;
 
+    #[test]
+    fn parity_wire_requires_one_complete_correction_per_shot() {
+        assert!(!Parity::default().ok());
+        let shots = [ShotInput { owner: 2, x0: 0., y0: 0., flip: false, text: "x".into() }];
+        let info = crate::_scaffold::protocol::emit_function_info(2, "x", Some(""));
+        let parse = |wire: &[String]| ParityWire::parse(wire, &shots);
+        let valid = parse(std::slice::from_ref(&info)).unwrap();
+        assert_eq!(valid.corrected, [""]);
+        assert!(parse(&[]).is_err());
+        assert!(parse(&[info.clone(), info.clone()]).is_err());
+        for bad in [
+            info.replace("corrected_function", "other"),
+            crate::_scaffold::protocol::emit_function_info(2, "x", None),
+            crate::_scaffold::protocol::emit_function_info(3, "x", Some("")),
+            crate::_scaffold::protocol::emit_function_info(2, "y", Some("")),
+            info[..info.len() - 1].to_string(),
+            format!("{info} trailing data"),
+        ] {
+            assert!(parse(&[bad]).is_err());
+        }
+        for missing in [
+            r#"{"QueueDestroyObstacle":{"pos_y":1}}"#,
+            r#"{"EffectInfo":{"effect_type":"ExplosionEffect","pos_x":0}}"#,
+            r#"{"EffectInfo":{"pos_x":0,"pos_y":0}}"#,
+        ] {
+            assert!(parse(&[info.clone(), missing.to_string()]).is_err());
+        }
+    }
+
     // ===================================================================
-    // T59 真值（**冻结语料 403 份快照**的实测值）—— 观测档
+    // T59 真值（**冻结语料 401 份回放和两份清单**的实测值）—— 观测档
     // ===================================================================
     // 复算：`.reference/venv/bin/python tools/gen_test_expectations2.py`
     //        → `fixtures/test_expectation_truth2.tsv` 的 `D/*`、`G02` 段（`--check` 只比对）。
@@ -2025,7 +2049,7 @@ mod tests {
         // ③ 报文里的 `end_x` 是**第二遍**的停点
         let ends: Vec<f64> = w3
             .iter()
-            .filter_map(|w| Msg::parse_wire(w).ok())
+            .map(|w| Msg::parse_wire(w).expect("invalid predictor output"))
             .filter(|m| m.kind == "FunctionPoints")
             .filter_map(|m| m.get_f64("end_x"))
             .collect();
