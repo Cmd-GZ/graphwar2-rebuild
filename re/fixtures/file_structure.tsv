@@ -221,9 +221,9 @@ src/graphwar_turn_manager.rs	336	GraphwarTurnManager::get_current_turn_players	s
 src/graphwar_turn_manager.rs	340	GraphwarTurnManager::get_current_turn_soldiers	src/graphwar_turn_manager.rs:331	9	4	顺序一致	3	1	340..340	1	是	0x463460	S	—	0	3	337..339
 src/graphwar_turn_manager.rs	366	GraphwarTurnManager::set_end_of_turn_tick	src/graphwar_turn_manager.rs:336	10	26	顺序一致	25	2	366..374	1	是	0x463170	S	—	6	10	341..343,346..346,348..349,352..361,363..365
 src/graphwar_turn_manager.rs	379	GraphwarTurnManager::set_turn	src/graphwar_turn_manager.rs:354	11	13	顺序一致	4	2	379..402	1	是	0x4638f0	S	—	0	4	375..378
-src/graphwar_turn_manager.rs	406	GraphwarTurnManager::get_end_of_turn_tick	src/graphwar_turn_manager.rs:388	12	27	顺序一致	3	1	406..406	1	是	0x462ec0	S	—	0	3	403..405
-src/graphwar_turn_manager.rs	410	GraphwarTurnManager::send_all_info_events	src/graphwar_turn_manager.rs:394	13	4	顺序一致	3	2	410..411	1	是	0x462fe0	S	—	0	3	407..409
-src/graphwar_turn_manager.rs	423	GraphwarTurnManager::handle_entity_removed_event	src/graphwar_turn_manager.rs:467	14	13	顺序一致	11	2	423..428	1	是	0x463580	S	—	0	11	412..422
+src/graphwar_turn_manager.rs	406	GraphwarTurnManager::get_end_of_turn_tick	src/graphwar_turn_manager.rs:382	12	27	顺序一致	3	1	406..406	1	是	0x462ec0	S	—	0	3	403..405
+src/graphwar_turn_manager.rs	410	GraphwarTurnManager::send_all_info_events	src/graphwar_turn_manager.rs:388	13	4	顺序一致	3	2	410..411	1	是	0x462fe0	S	—	0	3	407..409
+src/graphwar_turn_manager.rs	423	GraphwarTurnManager::handle_entity_removed_event	src/graphwar_turn_manager.rs:450	14	13	顺序一致	11	2	423..428	1	是	0x463580	S	—	0	11	412..422
 src/entity_drawer.rs	38	—	—	1	0	未匹配	—	1	38..38	1	是	0x4bbcc0	—	—	—	—	—
 src/entity_drawer.rs	56	—	—	2	18	同锚组不可定序	17	1	56..56	4	否	0x4b1f60,0x4b20e0,0x4bbee0,0x4bc090	—	—	0	17	39..55
 src/entity_drawer.rs	60	EntityDrawer::process	src/entity_drawer.rs:1082	3	4	首个匹配	3	7	60..597	1	是	0x4b4b60	S	—	0	3	57..59

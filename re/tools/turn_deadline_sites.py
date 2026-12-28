@@ -75,7 +75,10 @@ def deadline_entry(m):
         )
     }
     check(len(targets) == 1, ("player deadline getter", targets))
-    return targets.pop()
+    [entry] = targets
+    names = {name.rsplit("::", 1)[-1] for pc, name in m.symbols if pc == entry}
+    print("shared getter", sorted(names), hex(entry))
+    return entry
 
 
 def player(path):
@@ -137,13 +140,17 @@ def read_sites(label, m, a, sites, previous):
             if a:
                 if server:
                     return ins.mnemonic == "cmp" and ins.op_str == "w0, #1"
-                return ins.mnemonic == "tbz" and ins.op_str.startswith("w0, #0, ")
+                branches = ("tbz",) if isinstance(m, Modules) else ("tbz", "tbnz")
+                return ins.mnemonic in branches and ins.op_str.startswith("w0, #0, ")
             return (ins.mnemonic, ins.op_str) == (
                 ("cmp", "eax, 1") if server else ("test", "al, 1")
             )
 
         tests = [ins for ins in ops[j + 1 : j + 6] if branch(ins)]
         check(len(tests) == 1, (label, role, "flag check", tests))
+        if a and role == "panel" and not isinstance(m, Modules):
+            from turn_panel_arm import validate_arm_panel
+            validate_arm_panel(m, ops, j, tests[0])
         callers.append(f"{role}={ops[j].address:#x}->{target:#x},test={tests[0].address:#x}")
     print(label, *callers)
 

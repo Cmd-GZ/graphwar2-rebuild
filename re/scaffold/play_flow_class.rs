@@ -1320,7 +1320,7 @@ impl GwTurnDriver {
         self.round.is_some()
     }
 
-    /// 这一轮的截止 tick；`-1` = 不计时（`TimerInf` 那档，原版 `get_end_of_turn_tick` 给 `None`）。
+    /// 这一轮的截止 tick；`-1` = 不计时（`TimerInf` 那档，面板按计时标志最低位决定是否显示倒计时）。
     #[func]
     fn round_deadline(&self) -> i64 {
         match self.round.as_ref() {

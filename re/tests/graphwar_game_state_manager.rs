@@ -146,9 +146,9 @@ fn auto_fire_needs_the_deadline_the_state_and_the_armed_flag() {
         }
         assert!(!should_auto_fire(s, 1 << 40, end, true), "{s:?} 不该自动开火");
     }
-    // 没有截止 tick（`get_end_of_turn_tick` 返回空）
+    // 离线模型用 None 表示未启用计时
     assert!(!should_auto_fire(GameState::WaitingForFunctions, 1 << 40, None, true));
-    // `[self+0x11c] == 0`：没人在等
+    // 此处为离线等待标志。原件 +0x11c 是服务端角色。
     assert!(!should_auto_fire(GameState::WaitingForFunctions, 1 << 40, end, false));
 }
 

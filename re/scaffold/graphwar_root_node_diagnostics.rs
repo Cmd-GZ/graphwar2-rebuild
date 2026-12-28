@@ -2337,7 +2337,7 @@ impl GraphwarRootNode {
         );
         d.set(
             "end_of_turn_tick",
-            turns.get_end_of_turn_tick().map(i64::from).unwrap_or(-1),
+            turns.panel_deadline().map(i64::from).unwrap_or(-1),
         );
         d.set("room_name", &GString::from(gsm.game_name.as_str()));
         d.set("locked", gsm.lock);

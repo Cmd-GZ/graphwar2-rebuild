@@ -94,6 +94,7 @@ PLAYER_MANAGER_CASES = (
     ("misc_modules", "event_queue_tests::add_then_drain_is_fifo"),
     ("appearance_sync_truth", "setters_and_two_weak_subscriptions_per_manager"),
     ("obstacle_manager_truth", "linux_grid_pending_buckets_and_received_terrain"),
+    ("turn_clock_truth", "rotation_clears_only_the_flag_and_wraps_finite_deadlines"),
     ("owner_sync_truth", "owner_snapshots_and_notifications"),
     ("value_tables_truth", "table_values_and_expiry_match_original_calls"),
 )

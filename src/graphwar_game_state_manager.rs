@@ -853,8 +853,8 @@ impl GraphwarGameStateManager {
         if self.state == GameState::WaitingForFunctions {
             let turns =
                 GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
-            let end = turns.borrow().server_deadline();
-            if end.is_some_and(|end| current_tick >= end) && self.is_server {
+            let (timer_on, end) = turns.borrow().get_end_of_turn_tick();
+            if timer_on == 1 && current_tick >= end && self.is_server {
                 self.fire_functions();
             }
         }

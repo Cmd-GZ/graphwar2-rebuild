@@ -1112,9 +1112,8 @@ impl LiveGameClient {
     }
 
     pub fn end_of_turn_tick(&self) -> Option<u32> {
-        self.module::<TurnManager>()
-            .borrow()
-            .get_end_of_turn_tick()
+        let (flag, tick) = self.module::<TurnManager>().borrow().get_end_of_turn_tick();
+        (flag & 1 != 0).then_some(tick)
     }
 
     /// Return the match outcome stored on `GraphwarGameStateManager` when `EndingGame` entered.

@@ -720,7 +720,7 @@ impl<T> RoundCollection<T> {
     /// 判据出处（**逐位**，`docs/06-verification.md` (6-148) P1-1/P1-2）：`Match::handle_tick`（x86 **`0x470840`**）
     /// 的 ②段 `0x4709dc cmp ebp,edx` + `0x4709de jb`（**无符号**"<"⇒ 跳过）⇒
     /// 触发条件是 **`now_tick >= end_of_turn_tick`**，不是 `>`。
-    /// `timer_inf` 那档（原版 `get_end_of_turn_tick` 返回 `None`，线上 `end_of_turn_tick = 0`）
+    /// `timer_inf` 那档（原件返回的计时标志为 0，线上 `end_of_turn_tick = 0`）
     /// 在这里就是 `deadline = None` ⇒ 恒 `false`。
     pub fn expired(&self, now_tick: i64) -> bool {
         matches!(self.deadline, Some(d) if now_tick >= d)
@@ -774,12 +774,12 @@ mod tests {
     // ===================================================================
     // `RoundCollection` 的**超时兜底**（`docs/06-verification.md` (6-150)，P1-1…P1-6）
     //
-    // 判据出处（逐位）：`Match::handle_tick`（x86 **0x470840**）第二段
-    //   0x4709ce  call 0x462ec0              ; GraphwarTurnManager::get_end_of_turn_tick → Option<u32>
-    //   0x4709d7  cmp  eax, 1 / jne          ; None（TimerInf）⇒ 不结算
+    // 判据出处（观测）：`GraphwarGameStateManager::handle_tick`（x86 **0x470840**）第二段
+    //   0x4709ce  call 0x462ec0              ; GraphwarTurnManager::get_end_of_turn_tick → eax 标志、edx 截止值
+    //   0x4709d7  cmp  eax, 1 / jne          ; 标志不等于 1 ⇒ 跳过此路径
     //   0x4709dc  cmp  ebp, edx              ; now_tick vs end_of_turn_tick
     //   0x4709de  jb   0x4709f1              ; now < end ⇒ 跳过 ⇒ **continue ⇔ now >= end**
-    //   0x4709e0  cmp  byte [rbx+0x11c], 0 / je   ; "有人在等"
+    //   0x4709e0  cmp  byte [rbx+0x11c], 0 / je   ; 服务端标志
     //   0x4709ec  call 0x470eb0              ; fire_functions ⇒ 按**已提交的**结算
     // ⇒ `expired` 的边界必须是 `now_tick >= deadline`（**不是** `>`）；
     //   `None`（TimerInf 档）恒不超时 —— 这也是原版"无限时档没有倒计时"的另一面。
@@ -795,7 +795,7 @@ mod tests {
         assert_eq!(rc.deadline(), Some(100));
     }
 
-    /// `P4-2`/`P1-1` 的 `None` 支：`TimerInf` 档（原版 `get_end_of_turn_tick` 给 `None`）
+    /// `P4-2`/`P1-1` 的 `None` 支：`TimerInf` 档（离线模型把未启用的时限记为 `None`）
     /// ⇒ 永远不超时（`0x4709d7 cmp eax,1 / jne` 跳过）。
     #[test]
     fn no_deadline_never_expires() {
@@ -856,7 +856,7 @@ mod tests {
         );
     }
 
-    /// `P1-1` ④（`0x4709e0 cmp byte [rbx+0x11c],0 / je`）在收集阶段的对偶：
+    /// 旧离线收集器用开关控制结算。原件 0x4709e0 检查的是服务端身份。
     /// 关掉（结算过 / 换局）的轮次**不再要求结算**，即使 now 早已过点。
     #[test]
     fn a_closed_round_never_asks_to_resolve() {

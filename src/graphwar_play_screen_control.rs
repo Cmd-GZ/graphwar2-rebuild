@@ -509,8 +509,8 @@ impl GraphwarPlayScreenControl {
             let clock = client.get_module::<GraphwarTickHandler>();
             let now = clock.borrow().current_tick;
             let turns = client.get_module::<GraphwarTurnManager>();
-            let end = turns.borrow().get_end_of_turn_tick();
-            if let Some(end) = end {
+            let (timer_on, end) = turns.borrow().get_end_of_turn_tick();
+            if timer_on & 1 != 0 {
                 let remaining = end.saturating_sub(now);
                 let minutes = remaining / 3600;
                 let seconds = (remaining / 60) % 60;

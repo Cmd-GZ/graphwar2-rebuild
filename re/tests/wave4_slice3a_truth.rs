@@ -521,7 +521,7 @@ fn live_multiplayer_host_and_remote_peer_full_roundtrip() {
     );
     assert!(
         host.end_of_turn_tick().is_some(),
-        "Timer1m match must report Some(end_of_turn_tick) via GraphwarTurnManager::get_end_of_turn_tick"
+        "Timer1m must expose an active deadline via the client projection"
     );
 
     // Whichever client holds the active human turn fires -> both receive FunctionPoints

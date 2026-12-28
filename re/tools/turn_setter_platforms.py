@@ -301,7 +301,13 @@ def player(path, android, negative):
         check(size > 0, end)
         return start, size
 
-    sites = [symbol("::GraphwarTurnManager>::deadline_words")]
+    # Older Windows players also export get_end_of_turn_tick as a projection.
+    # Both direct caller edges and all raw return words must select the reader.
+    old = "::GraphwarTurnManager>::deadline_words"
+    name = old if any(row.endswith(old) for row in lines) else "::GraphwarTurnManager>::get_end_of_turn_tick"
+    deadline = symbol(name)
+    print("shared getter", name.rsplit("::", 1)[-1], hex(deadline[0]))
+    sites = [deadline]
     sites.extend(symbol(f"::{owner}>::{name}") for _, owner, name in KEYS[1:])
     # Finish the separate setup-queue experiment before attaching setter hooks.
     for test in (read_sites, direct, setup):

@@ -377,17 +377,11 @@ impl GraphwarTurnManager {
         false
     }
 
-    /// Take a single snapshot for both deadline checks.
-    #[doc(hidden)]
-    pub fn deadline_words(&self) -> (u32, u32) {
+    /// Return the timer flag and tick from one locked snapshot.
+    /// The tick may be stale when the flag is zero.
+    pub fn get_end_of_turn_tick(&self) -> (u32, u32) {
         let data = self.data.lock().unwrap();
         (data.timer_on, data.end_of_turn_tick)
-    }
-
-    /// The panel checks the low bit. The server requires the full flag to be one.
-    pub fn get_end_of_turn_tick(&self) -> Option<u32> {
-        let (flag, tick) = self.deadline_words();
-        (flag & 1 != 0).then_some(tick)
     }
 
     /// Rebroadcast `TurnModeInfo` on a new connection.
@@ -398,17 +392,6 @@ impl GraphwarTurnManager {
             .add_event(GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent {
                 turn_mode: data.mode,
             }));
-    }
-
-    pub(crate) fn server_deadline(&self) -> Option<u32> {
-        let (flag, tick) = self.deadline_words();
-        (flag == 1).then_some(tick)
-    }
-
-    pub fn end_of_turn_payload(&self) -> (u32, u8) {
-        let (flag, tick) = self.deadline_words();
-        let tick = if flag as u8 == 0 { 0 } else { tick };
-        (tick, if flag & 1 == 0 { 5 } else { 1 })
     }
 
     /// Shuffle registered players, interleave teams, and rotate the starting offset.

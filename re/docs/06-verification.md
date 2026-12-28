@@ -15887,3 +15887,53 @@ cargo test --offline --locked -p gw2-re --no-default-features --features player-
 cargo test --offline --locked --release -p gw2-re --no-default-features --features player-build --test appearance_sync_truth --test graphwar_color_manager --test graphwar_effect_manager --test graphwar_entity_effect_manager --test graphwar_target_manager
 "$P" -B re/tools/self_audit.py --only rust
 ```
+
+## 639. 回合时限的共享读取入口
+
+〔观测〕五份 2.0.60 原件都由房间与面板调用同一入口。Linux 从 `0x4709ce`、`0x3dcd2c` 调 `0x462ec0`，前者在 `0x4709d7` 比较整个标志字是否为 1，后者在 `0x3dcd35` 只看最低位。每份原件、三份 Linux 新旧玩家库各自的同一读取入口都通过九种标志乘三种截止值的 27 次返回值和原位内存检查。非规范字仅用于区分机器读法。[§563](#563-面板和房间读哪一次计时) 的分离入口是更早的对照组。
+
+〔观测〕`5e170170` 的共享入口名为 `deadline_words`。Windows GNU 还保留了单独的 `get_end_of_turn_tick` 投影，但两个实际调用点都指向前者。复原端现在由 `GraphwarTurnManager::get_end_of_turn_tick` 持锁一次返回两个 `u32`，调用方归还回合借用后各自检查标志。旧的两个可选值投影和载荷辅助方法留在研究区。外部 Rust 调用方要一并更新，关闭计时后不能把第二个字当成有效时刻。
+
+〔逐位〕[链接后对照](../tools/turn_getter_image.py)取 Linux 普通、录像、1.96 v0 及 1.96 旧符号格式各一对新旧库。八份入口均长 273 B。逐条解码确认 12 个四字节相对位移，另查目标槽、错误字符串、析构与位置记录。只去掉这 48 B，余下 225 B 均与原件相同。逐库对比较副本改动一个指令字节、错配锁与唤醒目标、错移错误串地址，三者均被拒绝。
+
+〔观测〕原件取锁后 `unwrap` 失败路径使用的源码位置为 `src/graphwar_turn_manager.rs:406:26`，此次玩家库为 `383:37`。原件展开路径直接调用 `0x94b340`，玩家库经 PLT 转到 `_Unwind_Resume`。比较不含被调函数体。〔未知〕机器字不能反推唯一的 Rust 声明。[§565](#565-初次构造时的截止字与类型推断) 所述构造差异仍在，五份原件保留了事先填入的四种未启用截止字，复原端显式初始化。
+
+`P` 为装有项目依赖的 Python。`L`、`V`、`R96`、`OLD96` 分别为上述四个未剥离的 Linux 发布库，`BASE` 为 `5e170170` 的同配置库。旧库可重复传 `--previous`。调用点检查的 `--player` 接受新旧共享入口。
+
+```bash
+"$P" -B re/tools/turn_getter_image.py --check --negative --player "$L" --player "$V" --player "$R96" --player "$OLD96" --previous "$BASE"
+"$P" -B re/tools/turn_deadline_sites.py --check --player "$L" --player "$V" --player "$R96" --player "$BASE"
+"$P" -B re/tools/turn_timer_init.py --check
+```
+
+## 640. Android 计时面板的两个分支
+
+〔观测〕原件从 `0x3e1fb0` 调 `0x49a3d4`，`0x3e1fc0` 的 `tbz` 在位 0 为零时跳到 `0x3e210c` 查回合限制。此次 ARM64 玩家库从 `0x4b48bc` 调 `0x3c69c8`，`0x4b48d0` 的 `tbnz` 在位 0 为一时跳到 `0x4b4a14` 算剩余时间。只按跳转助记符验收会把代码块换序误判为条件反转。
+
+〔观测〕[两路执行](../tools/turn_panel_arm.py)从真实调用指令起跑。原件、`5e170170` 及此次玩家库各跑 162 组，九种标志、六组截止与当前 tick、三组回合上限和计数。先检查借用归还和返回字，再检查下一条实际指令与后续读取。各有 108 组按剩余 tick 饱和减法取分、秒，36 组取剩余回合数且不低于零，18 组传入五个空格。反向解释同一跳转的三份对照均被拒绝。
+
+〔观测〕测试使用合成引用、模块查找返回值及空白标签的 `upcast_ref` 替身。第一次格式化返回两字节占位串，随后观察实际写入的冒号和第二次格式化的秒数实参。未执行 Godot 绘制。另按 [§570](#570-windows-和-android-玩家库如何发布截止时间) 核对 Windows GNU 与 Android 的收包和发布，合法输入各 18 组事件头一致。Android 直接传标志 2 时的两项差异和借用时替换 1 为 2 的一项差异仍可复现。
+
+`A`、`W64` 为带符号的 Android ARM64 与 Windows GNU x86_64 发布库。两代玩家库分别运行。
+
+```bash
+"$P" -B re/tools/turn_deadline_sites.py --check --original-only
+"$P" -B re/tools/turn_setter_platforms.py --check --negative --android-player "$A" --windows-player "$W64"
+```
+
+## 641. 玩家计时队列与回合切换
+
+〔观测〕对 Linux 原件及普通、录像、1.96 v0 三库，在两种回合制下各核对 36 种相邻档位组合、133 次轮转和 18 条入站事件，每种模式 286 条序列化记录。轮到下一人且不限时时只清标志，接收不限时公告时仍保存入站截止字。两者对外发布的截止值均为零。有限时入站的再发布档位是 `Timer1m`，轮转公告用房间实际档位。
+
+〔观测〕[计时帧](../tools/turn_deadline_frame.py)在原件和三对新旧 Linux 库各核对 31 组、257 事件。面板另查 44 个时钟样本和 24 个刷新帧。到期自动开火用 `>=`，结束后回房用 `>`。房间偏移 `+284` 取自服务端角色，见[构造与借用](#282-状态机的初始事件与查询时点)。三份 Linux 新库各复跑 13 组状态用例，含四次受控失败。早期离线收集器的等待开关不能解释该字节。
+
+〔观测〕[玩家队列测试](../tests/turn_clock_truth.rs)先消费 `Connecting`，再经序列化、反序列化和真实客户端事件入口核对读数与队列。关闭计时的旧字由已知事件预置。以 `5e170170` 为基线，Linux 可编译玩家测试套件由 40 增至 41，Windows GNU 和 Android ARM64 各由 41 增至 42。新增均为这一套。Linux 调试玩家实跑 41 套 268 项，原有 266 项保留。发布版管理器 16 套 125 项。跨目标编译与这些回归不增加原件证据数。
+
+```bash
+"$P" -B re/tools/turn_timer_edges.py --check --player "$L" "$V" "$R96"
+"$P" -B re/tools/turn_deadline_frame.py --check --player "$L" --player "$V" --player "$R96" --player "$BASE"
+"$P" -B re/tools/panel_clock.py --check --negative --player "$L" --player "$V" --player "$R96"
+"$P" -B re/tools/panel_refresh_clock.py --check --player "$L" "$V" "$R96"
+"$P" -B re/tools/state_scope_player.py --check --player "$L" --trace
+cargo test --offline --locked -p gw2-re --no-default-features --features player-build --test turn_clock_truth
+```

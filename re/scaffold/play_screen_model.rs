@@ -1182,7 +1182,10 @@ fn read_backend_frame_header(
         })
         .unwrap_or((0, RUNNING_TICK_NANOS));
 
-    let end_of_turn_tick = turn_mod.and_then(|m| m.borrow().get_end_of_turn_tick());
+    let end_of_turn_tick = turn_mod.and_then(|m| {
+        let (flag, end) = m.borrow().get_end_of_turn_tick();
+        (flag & 1 != 0).then_some(end)
+    });
     let (turn_limit, turn_count, game_state) = state_mod
         .map(|m| {
             let g = m.borrow();
