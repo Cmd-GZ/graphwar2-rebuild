@@ -980,7 +980,7 @@ pub struct Policy {
     pub produced_effects: &'static [&'static str],
     /// 我方产出但**回放里永远不记**的消息（回放的记录域，不是我们的缺口）。
     pub unobserved_kinds: &'static [&'static str],
-    /// 同一个 tick 里连续的完全重复报文折叠成一个（回放记录器会重复记，见 `docs/136` §2.4）。
+    /// 投影后仅折叠连续、同一信封 tick、同种类且载荷原文相同的记录。
     pub collapse_duplicates: bool,
 }
 
@@ -1691,7 +1691,7 @@ pub struct BatchVerdict {
     pub unproduced: usize,
     /// 我方产出、回放不记 ⇒ 排除并计数
     pub unobserved: usize,
-    /// 回放里连续完全重复而被折叠的条数
+    /// 投影后同一 tick 连续重复而被折叠的条数
     pub collapsed: usize,
     /// 字段级差异（最多 `max_diffs` 条）
     pub diffs: Vec<FieldDiff>,
@@ -1805,20 +1805,37 @@ fn brief(m: &Msg) -> String {
     format!("{}({})", m.kind, body.join(","))
 }
 
+// Compare the recorded tick before excluding timing values from the score.
+// Both command-line reports use this same projection for their diagnostics.
+fn observed_rows<'a>(observed: &'a [Msg], policy: &Policy) -> (Vec<&'a Msg>, usize, usize) {
+    let mut rows: Vec<_> = observed.iter().filter(|m| !policy.is_unproduced(m)).collect();
+    let before = rows.len();
+    if policy.collapse_duplicates {
+        rows.dedup_by(|a, b| a.tick == b.tick && a.kind == b.kind && a.body_raw == b.body_raw);
+    }
+    let collapsed = before - rows.len();
+    (rows, observed.len() - before, collapsed)
+}
+
+/// Apply the same exclusions and same-tick folding as `compare_batch`.
+pub fn project_observed(observed: &[Msg], policy: &Policy) -> Vec<Msg> {
+    observed_rows(observed, policy).0.into_iter().cloned().collect()
+}
+
 /// 一批的完整比对。`ours` 是我方预测，`observed` 是回放里的那一批。
 pub fn compare_batch(ours: &[Msg], observed: &[Msg], policy: &Policy, max_diffs: usize) -> BatchVerdict {
-    let mut v = BatchVerdict { content_ok: true, order_ok: true, kind_seq_ok: true, counter_ok: true, ..Default::default() };
+    let (obs, unproduced, collapsed) = observed_rows(observed, policy);
+    let mut v = BatchVerdict {
+        content_ok: true,
+        order_ok: true,
+        kind_seq_ok: true,
+        counter_ok: true,
+        unproduced,
+        collapsed,
+        ..Default::default()
+    };
 
-    // ---- 投影 1：回放里有、我方不产 ⇒ 排除 ----
-    let mut obs: Vec<&Msg> = Vec::new();
-    for m in observed {
-        if policy.is_unproduced(m) {
-            v.unproduced += 1;
-        } else {
-            obs.push(m);
-        }
-    }
-    // ---- 投影 2：我方产出、回放不记 ⇒ 排除 ----
+    // Exclude predictions that the recorder does not store.
     let mut own: Vec<&Msg> = Vec::new();
     for m in ours {
         if policy.is_unobserved(m) {
@@ -1826,20 +1843,6 @@ pub fn compare_batch(ours: &[Msg], observed: &[Msg], policy: &Policy, max_diffs:
         } else {
             own.push(m);
         }
-    }
-    // ---- 折叠同一 tick 里连续完全相同的报文 ----
-    if policy.collapse_duplicates {
-        let mut deduped: Vec<&Msg> = Vec::new();
-        for m in obs {
-            if let Some(prev) = deduped.last() {
-                if prev.canonical() == m.canonical() {
-                    v.collapsed += 1;
-                    continue;
-                }
-            }
-            deduped.push(m);
-        }
-        obs = deduped;
     }
 
     // ---- 计数器结构不变量 ----

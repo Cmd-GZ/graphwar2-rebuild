@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 import gzip
 from hashlib import sha256
+from itertools import product
 import json
 from pathlib import Path
 import struct
@@ -106,6 +107,31 @@ def shapes():
     observed("nested", nested, (12, 12))
 
 
+def repeated_rows():
+    """Keep both records through load and writeback, including equal timestamps."""
+    body = {"owner_id": 519, "function": "x", "corrected_function": None}
+    function = {"FunctionInfo": body}
+    active = {"FunctionActive": {"owner_id": 519, "active_tick": 169}}
+    start = {"GameStateInfo": {"game_state": "CalculatingResults"}}
+    point = {"FunctionPoints": {"owner_id": 519, "start_x": 1.0, "start_y": 2.0, "end_x": 3.0}}
+    end = {"GameStateInfo": {"game_state": "ExecutingResults"}}
+    rows = []
+    for a, b, seq in product((False, True), repeat=3):
+        wire = {"FunctionInfo": list(body.values())} if seq else function
+        for left, right in [(102, 102), (102, 103), (103, 102), (0, 4294967295), (4294967295, 0)]:
+            for event, expected, tick, array in [
+                (start, start, 101, False),
+                (wire, function, left, a),
+                (wire, function, right, b),
+                (point, point, 104, False),
+                ({"FunctionActive": [519, 169]}, active, 105, False),
+                (end, end, 106, False),
+            ]:
+                incoming = [event, tick] if array else {"event": event, "tick": tick}
+                rows.append((packed(incoming), packed({"event": expected, "tick": tick})))
+    compare("repeated rows", rows, (240, 240))
+
+
 def envelopes():
     event = '{"TeamInfo":[519,"Team1"]}'
     keep = '{"event":{"TeamInfo":{"entity_id":519,"team":"Team1"}},"tick":%s}'
@@ -157,20 +183,32 @@ def frozen():
         if not path.name.isdigit():
             continue
         seen["files"] += 1
+        previous = None
         for line in gzip.decompress(path.read_bytes()).splitlines():
             row = json.loads(line, parse_int=integer)
+            # Compare the exact recorded bytes, including key order and signed zero.
+            # Only this frozen corpus is known to use this envelope spelling.
+            event, stamp = line.rsplit(b',"tick":', 1)
+            check(event.startswith(b'{"event":{') and stamp == f"{row['tick']}}}".encode())
+            if previous is not None and event == previous[0]:
+                seen["same tick" if stamp == previous[1] else "different tick"] += 1
+            previous = event, stamp
             ((tag, body),) = row["event"].items()
             check(isinstance(body, dict))
             seen["records"] += 1
             if tag in ENUMS:
                 check(isinstance(body[ENUMS[tag][0]], str), tag)
                 seen["unit strings"] += 1
-    check(seen == {"files": 401, "records": 103183, "unit strings": 25840}, seen)
+    check(
+        seen == {"files": 401, "records": 103183, "unit strings": 25840,
+                 "same tick": 1774, "different tick": 1497},
+        seen,
+    )
     print("frozen", dict(seen), "no integer -0")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", required=True, action="store_true")
     parser.add_argument("--frozen", action="store_true")
     args = parser.parse_args()
@@ -178,6 +216,7 @@ if __name__ == "__main__":
         parser.error("run without -O for the original reader")
     shapes()
     envelopes()
+    repeated_rows()
     zeros()
     if args.frozen:
         frozen()

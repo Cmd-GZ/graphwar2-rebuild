@@ -11,10 +11,8 @@
 //!   --drive both   两种都跑，逐批对照（默认）
 //! ```
 //!
-//! 为什么单开一个例子而不是改 `examples/replay_attrib.rs`：那个文件本轮**只许加不许改**
-//! （任务书的允许清单），而"before/after 必须来自同一套口径"又不能靠两套代码各自记账。
-//! 所以这里的投影 / 折叠 / 分块 / 归一化 / leave-one-out 是 `replay_attrib` 的**逐行副本**，
-//! 并用一条**机械校验**兜住"抄错了"这件事：
+//! 回放投影和同 tick 重复记录的折叠与 `replay_attrib` 共用 `replaydiff` 的实现。
+//! 输出中的分块与归一化仍由两个例子分别计算，复核时可按下列方式比较。
 //!
 //! > `--drive fire` 吐的 JSONL 与
 //! > `replay_attrib --drive conv --policy strict` 的产物**逐字节相同**（`diff` 为空）。
@@ -25,8 +23,8 @@
 //! 可以直接对**接线后**的产物做归因分桶（桶名含义见那个脚本头部表）。
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
-    captured_execution_tick, class_name, compare_batch, queued_deaths, split_batches, DiffClass, Inputs, Msg,
-    Policy, Replay,
+    captured_execution_tick, class_name, compare_batch, project_observed, queued_deaths, split_batches,
+    DiffClass, Inputs, Msg, Policy, Replay,
 };
 use std::io::Write;
 
@@ -39,25 +37,6 @@ fn kind_of(m: &Msg) -> String {
     } else {
         m.kind.clone()
     }
-}
-
-/// `compare_batch` 的投影 1/2 + 折叠，与 `replay_attrib` 一模一样。
-fn project_observed(observed: &[Msg], policy: &Policy) -> Vec<Msg> {
-    let mut out: Vec<Msg> = Vec::new();
-    for m in observed {
-        if policy.is_unproduced(m) {
-            continue;
-        }
-        if policy.collapse_duplicates {
-            if let Some(prev) = out.last() {
-                if prev.canonical() == m.canonical() {
-                    continue;
-                }
-            }
-        }
-        out.push(m.clone());
-    }
-    out
 }
 
 fn project_ours(ours: &[Msg], policy: &Policy) -> Vec<Msg> {

@@ -22,7 +22,8 @@
 //! ```
 //!
 //! 与两个既有入口的**关系**（不是替代）：
-//! * 口径、投影、分块、折叠全部**调同一个** `replaydiff::compare_batch`，一行没抄；
+//! * 用 `replaydiff::compare_batch` 判分，导出回放投影时复用同一条过滤与折叠路径。
+//!   另行计算供归因展示的分块和归一化结果。
 //! * `content_ok` / `order_ok` / `kind_seq_ok` 的统计结果与 `replay_diff` **逐数相等**
 //!   （`tools/bit_exact_attrib.py --check-baseline` 会核对）；
 //! * 额外只多导三样**比较器内部已经算过、但没写进 JSON 的东西**：投影后的种类序列、
@@ -30,8 +31,8 @@
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
 use gw2_rebuild::_scaffold::recording::{recording_views, PlacementPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
-    captured_execution_tick, class_name, compare_batch, queued_deaths, split_batches, DiffClass, Inputs, Msg,
-    Policy, Predictor, Replay,
+    captured_execution_tick, class_name, compare_batch, project_observed, queued_deaths, split_batches,
+    DiffClass, Inputs, Msg, Policy, Predictor, Replay,
 };
 use gw2_rebuild::game::Submission;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
@@ -46,25 +47,6 @@ fn kind_of(m: &Msg) -> String {
     } else {
         m.kind.clone()
     }
-}
-
-/// `compare_batch` 的投影 1/2 + 折叠，一模一样（用来导出**投影后**的种类序列）。
-fn project_observed(observed: &[Msg], policy: &Policy) -> Vec<Msg> {
-    let mut out: Vec<Msg> = Vec::new();
-    for m in observed {
-        if policy.is_unproduced(m) {
-            continue;
-        }
-        if policy.collapse_duplicates {
-            if let Some(prev) = out.last() {
-                if prev.canonical() == m.canonical() {
-                    continue;
-                }
-            }
-        }
-        out.push(m.clone());
-    }
-    out
 }
 
 fn project_ours(ours: &[Msg], policy: &Policy) -> Vec<Msg> {

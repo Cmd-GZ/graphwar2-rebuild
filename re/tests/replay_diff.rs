@@ -530,6 +530,70 @@ fn declared_exclusions_are_really_excluded() {
     assert!(v2.content_ok, "LifeQueuedDeath 回放里从来不存在，不能算分歧");
 }
 
+#[test]
+fn identical_events_at_different_ticks_keep_their_multiplicity() {
+    use gw2_rebuild::_scaffold::replaydiff::project_observed;
+
+    let row = |event: &str, tick: u32, array: bool| {
+        let line = if array {
+            format!("[{event},{tick}]")
+        } else {
+            format!(r#"{{"event":{event},"tick":{tick}}}"#)
+        };
+        Msg::parse_line(&line).unwrap()
+    };
+    for event in [
+        r#"{"FunctionInfo":{"owner_id":519,"function":"x","corrected_function":null}}"#,
+        r#"{"FunctionInfo":[519,"x",null]}"#,
+    ] {
+        let ours = Msg::parse_wire(event).unwrap();
+        for (left, right) in [(102, 102), (102, 103), (103, 102), (0, u32::MAX), (u32::MAX, 0)] {
+            for shapes in 0..4 {
+                let observed = [row(event, left, shapes & 1 != 0), row(event, right, shapes & 2 != 0)];
+                for collapse_duplicates in [false, true] {
+                    let policy = Policy { collapse_duplicates, ..Policy::default() };
+                    let fold = collapse_duplicates && left == right;
+                    assert_eq!(project_observed(&observed, &policy), observed[..2 - usize::from(fold)]);
+                    for budget in [0, 8] {
+                        let single = compare_batch(std::slice::from_ref(&ours), &observed, &policy, budget);
+                        let both = compare_batch(&[ours.clone(), ours.clone()], &observed, &policy, budget);
+                        assert_eq!((single.content_ok, single.order_ok), (fold, fold));
+                        assert_eq!((both.content_ok, both.order_ok), (!fold, !fold));
+                        assert_eq!(single.collapsed, usize::from(fold));
+                        assert_eq!(both.collapsed, single.collapsed);
+                        assert!(single.kind_seq_ok && both.kind_seq_ok);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn duplicate_runs_are_local_to_the_projected_sequence() {
+    use gw2_rebuild::_scaffold::replaydiff::project_observed;
+
+    let policy = Policy::default();
+    let first = Msg::parse_line(r#"[{"FunctionInfo":[519,"x",null]},7]"#).unwrap();
+    let excluded = Msg::parse_line(r#"[{"TeamInfo":[519,"Team1"]},7]"#).unwrap();
+    assert!(policy.is_unproduced(&excluded));
+    let named = Msg::parse_line(
+        r#"[{"FunctionInfo":{"owner_id":519,"function":"x","corrected_function":null}},7]"#,
+    ).unwrap();
+    let later = Msg { tick: 8, ..first.clone() };
+    // The excluded row disappears first. A different spelling, a new tick or
+    // a later return to a previous tick all start a new run.
+    let rows = [
+        first.clone(), first.clone(), excluded, first.clone(), named.clone(),
+        first.clone(), later.clone(), later.clone(), first.clone(),
+    ];
+    let expected = [first.clone(), named, first.clone(), later, first];
+    assert_eq!(project_observed(&rows, &policy), expected);
+    let v = compare_batch(&expected, &rows, &policy, 0);
+    assert_eq!((v.unproduced, v.collapsed), (1, 3));
+    assert!(v.content_ok && v.order_ok && v.kind_seq_ok);
+}
+
 /// 回放里同一 tick 的连续完全重复报文要折叠。
 #[test]
 fn consecutive_duplicate_messages_are_collapsed() {

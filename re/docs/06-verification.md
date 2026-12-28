@@ -14285,3 +14285,18 @@ for t in x86_64-unknown-linux-gnu x86_64-pc-windows-gnu aarch64-linux-android; d
   "$P" -B re/tools/turn_timer_model.py --check --cc "$RUSTC99" --target "$t"
 done
 ```
+
+## 566. 不同刻收到的相同回放事件
+
+〔逐位〕[原件读写检查](../tools/replay_payloads.py)在两条阶段消息之间放入两条相同的 `FunctionInfo`、一条轨迹和一条激活。两个外层各取对象或数组，函数载荷取具名或位置格式，时间取 `(102,102)`、`(102,103)`、`(103,102)`、`(0,4294967295)`、`(4294967295,0)`。Linux 2.0.60 对 40 组共 240 条输入全部保留，规范化后的 20,560 字节符合预期。同刻的两条也都写回。原件读写能证明记录的顺序与条数，无法决定研究工具怎样计分。
+
+〔观测〕`03ee1881` 及此前的[批次比较](../scaffold/replaydiff.rs)按内部事件文本折叠重复项，遗漏了外层 tick。两条相同事件分属不同 tick 时，预测少一条会被接受，预测齐全反而算错。现在两份命令行报告和比较器先排除模型不产生的事件，只在剩余序列中折叠相邻、同刻、同种类、载荷原文相同的项。仍可关闭折叠。预测事件没有外层时钟，比较内容时照旧忽略绝对时间。用[回归用例](../tests/replay_diff.rs)检查两个方向，包含诊断输出上限为零的情形。
+
+〔观测〕401 份冻结回放共 103,183 条记录，逐文件检查相邻事件原文，1,774 对同刻相同、1,497 对异刻相同。两组数据包括结算窗之外的事件。分别复算 `fire/default`、`batch/default`、`batch/strict`，每轴 1,080 个计分批次的 `collapsed` 都是 0。不能把全量相邻计数当作分数改变量。
+
+```bash
+.reference/venv/bin/python -B re/tools/replay_payloads.py --check --frozen
+cargo test --offline --test replay_diff
+```
+
+三轴复跑命令见[交接清单](HANDOVER.md#2-环境与常用复算命令)。对每条命令生成的 JSONL，只取带 `collapsed` 字段的行，分别核对行数与该字段之和。
