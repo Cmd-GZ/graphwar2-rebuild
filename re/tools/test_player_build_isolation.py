@@ -153,6 +153,35 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
                 source.unlink()
                 lib.unlink()
 
+    @unittest.skipIf(os.name == "nt", "POSIX symlink traversal")
+    def test_direct_dep_info_resolves_parents_before_deduplication(self):
+        with tempfile.TemporaryDirectory(prefix="player paths ") as directory:
+            root = Path(directory).resolve()
+            for base in (root, root / "other"):
+                (base / "src").mkdir(parents=True)
+                (base / "src/lib.rs").touch()
+                (base / "lib.so").touch()
+            (root / "alias").symlink_to("other/src", target_is_directory=True)
+            lib = root / "lib.so"
+            src = root / "src/lib.rs"
+            dep = lib.with_suffix(".d")
+
+            def verify(output, *inputs):
+                paths = [str(p).replace(" ", r"\ ") for p in (output, *inputs)]
+                dep.write_text(paths[0] + ": " + " ".join(paths[1:]), encoding="utf-8")
+                return iso.direct_player_inputs(root, lib)
+
+            self.assertEqual(verify(lib, root / "src/../src/lib.rs"), ["src/lib.rs"])
+            for parent in ("alias", "absent"):
+                via = root / parent / ".."
+                other = via / "src/lib.rs"
+                for inputs in ((other,), (src, other), (other, src)):
+                    with self.subTest(inputs=inputs):
+                        with self.assertRaisesRegex(ValueError, "missing or linked input"):
+                            verify(lib, *inputs)
+                with self.subTest(parent=parent), self.assertRaisesRegex(ValueError, "dep-info output"):
+                    verify(via / "lib.so", src)
+
     def test_staged_checkout_under_re_and_mixed_roots(self):
         root = (Path("scratch").resolve() / "re" / "Graphwar II" / ".gw2-build" / "player-xyz")
         escaped = root.as_posix().replace(" ", "\\ ")

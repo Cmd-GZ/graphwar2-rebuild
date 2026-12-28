@@ -121,6 +121,12 @@ def _dep_path(value: str) -> PurePosixPath:
     return PurePosixPath(path)
 
 
+def _check_live_file(value: str, expected: PurePosixPath, error: str) -> None:
+    # The original spelling may traverse a symlink or a missing directory before "..".
+    path = Path(value)
+    require(path.is_file() and path.resolve() == Path(expected), f"{error}: {value}")
+
+
 def direct_player_inputs(root: Path, library: Path) -> list[str]:
     """Bind one Cargo rule to this cdylib or its co-produced rlib."""
     dep = library.with_suffix(".d")
@@ -131,7 +137,8 @@ def direct_player_inputs(root: Path, library: Path) -> list[str]:
     rules = text.splitlines()
     require(len(rules) == 1, "expected a single Cargo dep-info rule")
     lhs, sep, _ = rules[0].partition(": ")
-    output = _dep_path(re.sub(r"\\([ \t:])", r"\1", lhs))
+    raw_output = re.sub(r"\\([ \t:])", r"\1", lhs)
+    output = _dep_path(raw_output)
     require(
         sep and any(
             output == _dep_path(str(candidate))
@@ -141,19 +148,21 @@ def direct_player_inputs(root: Path, library: Path) -> list[str]:
         ),
         "unexpected dep-info output",
     )
-    inputs = parse_dep_info_files(text, root, require_direct=True)
-    for name in inputs:
-        path = root / name
-        require(path.is_file() and path.resolve() == path, f"missing or linked input: {name}")
-    return inputs
+    _check_live_file(raw_output, output, "unexpected dep-info output")
+    return parse_dep_info_files(text, root, require_direct=True, live_inputs=True)
 
 
 def parse_dep_info_files(
     dep_info_text: str, repo_root: Path = ROOT, *,
     require_staging: bool = False, require_direct: bool = False,
+    live_inputs: bool = False,
 ) -> list[str]:
-    """Parse all Cargo/rustc prerequisites, including non-Rust files and escaped spaces."""
-    paths: set[PurePosixPath] = set()
+    """Read every Cargo prerequisite, including non-Rust files and escaped spaces.
+
+    Direct builds can check file identity. Archived rules and deleted staging
+    workspaces can only be checked lexically.
+    """
+    inputs: dict[str, PurePosixPath] = {}
     for line in re.sub(r"\\\r?\n", " ", dep_info_text).splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -163,7 +172,9 @@ def parse_dep_info_files(
             raise ValueError(f"invalid dep-info rule: {line!r}")
         rhs = line[rule.end():]
         for token in re.findall(r"(?:\\[ \t]|[^\s])+", rhs):
-            paths.add(_dep_path(re.sub(r"\\([ \t:])", r"\1", token)))
+            raw = re.sub(r"\\([ \t:])", r"\1", token)
+            inputs[raw] = _dep_path(raw)
+    paths = inputs.values()
 
     # Cargo emits absolute paths. A separate clean copy can be outside this
     # checkout, even below a parent named "re". Never strip arbitrary suffixes
@@ -180,6 +191,9 @@ def parse_dep_info_files(
         or any(base.parent != root / ".gw2-build" or not base.name.startswith("player-") for base in bases)
     ):
         raise ValueError("expected Cargo prerequisites from the fresh player workspace")
+    if live_inputs:
+        for raw, path in inputs.items():
+            _check_live_file(raw, path, "missing or linked input")
     if len(bases) == 1:
         base = next(iter(bases))
         absolute = base.is_absolute() or re.match(r"^[a-z]:/", str(base))
