@@ -527,7 +527,11 @@ class TestDynamicRustStructParser(unittest.TestCase):
     def test_player_lifecycle_includes_both_request_receipt_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             steps = {step.name: step for step in sa.build_step_plan(_make_ctx(Path(tmp)), ["rust"])}
-        self.assertNotIn("live_client_lifecycle_truth", steps["cargo_test_release_player_suites"].cmd)
+        shared = steps["cargo_test_release_player_suites"]
+        self.assertNotIn("live_client_lifecycle_truth", shared.cmd)
+        self.assertIn("remote_output_truth", shared.cmd)
+        self.assertIn("test remote_prints_preserve_tag_niches_and_optional_reason ... ok",
+                      shared.expected_output_substrings)
         step = steps["cargo_test_release_player_lifecycle"]
         self.assertIn("--lib", step.cmd)
         self.assertIn("gw2-rebuild", step.cmd)

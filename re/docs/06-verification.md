@@ -15477,3 +15477,89 @@ cargo test --offline -p gw2-re --release --no-default-features --features player
 ```bash
 .reference/venv/bin/python -B re/tools/function_replay_batches.py --check --player "$PLAYER" --player "$VIDEO"
 ```
+
+## 619. 房主提交房名时的复制
+
+〔观测〕Linux 原件的上行 22 先取状态管理器的强引用（`0x46c8df`），再复制完整字符串（分配返回 `0x4610e3`）。超长时先按 12 个 Unicode 标量截断，`0x3e19f6` 保存字节长度。`0x3e1a00` 检查借用字，`0x3e1a0b` 写独占标记，`0x3e1a1c` 经 `0x9bb0b0` 进入 `0x478010`。此前复原端先借用才复制。现将强引用、准备名字和写入分开。
+
+〔观测〕旧名非空时先释放（返回 `0x478034`），`0x478038` 起写新值。三字段全部就位后才借用队列，`0x478051..0x478099` 期间为 29 另作副本，`0x3d35b5` 增加长度。随后依次归还管理器、减强计数、释放非空请求文本（`0x3e1a22 / 0x3e1a2b / 0x3e1a55`）。[两条内存流](../tools/game_name_pair.py)跑十次房主请求，八次非空可区分两种顺序，两次空串没有分配。重复同名仍通知。另三次访客请求不改名也不通知。
+
+〔逐位〕输入 `éüñαβγ中文字🚀🎯✨XY` 为 34 字节。管理器里容量 34，存储仍有末尾 `XY`，有效长度 32。独立通知的长度和容量均为 32。另用客户端直接下发十条 29，`0x3e2fe2..0x3e307b` 期间接收原来的容量、地址和全长内容，另复制一份入队。下行未再截断。指针比较限于同一次执行，模拟分配器不重用刚释放的地址。
+
+〔观测〕[跨平台请求](../tools/room_text_requests.py)另取各端真实回放客户端的 22 个模块，登记两名玩家后执行上行处理器。五份 2.0.60 原件在表中两处均已能读到非空输入的完整副本。这里能定位复制，不单凭缓冲内容判断其他平台修改逻辑长度的指令。
+
+| 原件 | 管理器借用检查 | 写独占标记 |
+|---|---|---|
+| Linux x86-64 | `0x3e1a00` | `0x3e1a0b` |
+| Android arm64 | `0x3e6118` | `0x3e6124` |
+| Windows x86-64（RVA） | `0x19a447` | `0x19a44e` |
+| macOS x86-64 | `0x18b7dc` | `0x18b7e7` |
+| macOS arm64 | `0x90de8` | `0x90df4` |
+
+〔观测〕四种 Linux 玩家库（Rust 1.99.1 普通及录像、1.96.0 v0 及旧式符号）、Android arm64 普通库、两种 Windows GNU 普通库（1.99.1、1.96.0）均复现先复制。相应 `6bd6ed9b` 构建均相反。这里及 §621 的 `--previous` 指该提交，可重复传入。两套 Linux 实验均经[房间入口](../tools/legacy_room.py)校验真实模块和订阅，旧式符号版亦从服务端线程的实际调用解析构造器。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/game_name_pair.py --check --previous "$OLD" --player "$PLAYER"
+"$P" -B re/tools/room_text_requests.py --check --previous "$OLD_ARM" --player "$ARM"
+"$P" -B re/tools/windows_room_text.py --check --previous "$OLD_DLL" --player "$DLL"
+```
+
+## 620. 房名草稿何时刷新
+
+〔观测〕[准备页输入实验](../tools/setup_title_scene.py)从 Godot 视口投递按键的按下与松开。Linux 原件 `0x4c27f0` 处理文字变化，`0x4d4d56` 更新编辑权，`0x4d4de4` 刷新访客标题，`0x4c49f1` 强制写入。模拟房间只回显一次前 12 个标量的名字，紧随另一条姓名通知，检查回显确实已经处理。界面与房间分别验收，服务端截断另见[§619](#619-房主提交房名时的复制)。
+
+- 房主输入框的 `max_length` 为 0。先直接赋值 `12345678901`，再键入 `Ω` 和 `z`。第 13 个字符已经发出，收到短回显、按回车、移焦后三次检查仍有 `z`。追加 `a` 并直接移焦也保留 `za`。
+- 隐藏控制器当下仍有 `za`，延迟读取时已经恢复 12 字符。隐藏中直接写 `held`，重新显示当下还能读到 `held`，延迟后又恢复 12 字符。
+- 重新输入 `b` 后失去房主权限，仍有焦点但不能编辑。按 `c` 不再发送。访客看到 `guest` 后，同一批次恢复房主并收到 `new`，控件仍保留 `guest`。调用 `force_title_update` 才显示 `new`。
+
+〔逐位〕原件与开发、普通和录像库发出的四条 22 整帧字节相同。〔观测〕20 个控件状态、19 次信号相同。459 个单项变异均被拒绝。本次没有改动输入框控制器。复跑时 `CLIENT` 指含相应扩展的已导入工程，使用隔离的本机回环。
+
+```bash
+unshare --user --map-root-user --net bash -ec 'ip link set lo up
+  .reference/venv/bin/python -B re/tools/setup_title_scene.py --check --negative --client "$1"' _ "$CLIENT"
+```
+
+## 621. 聊天文本在借用队列前后怎么读
+
+〔观测〕Linux 上行 70 在 `0x3dfa08..0x3dfa14` 取容量、地址、长度和编号，`0x3dfa30` 检查队列，`0x3dfa3b` 取得独占借用。转成 71 后 `0x50978a` 增加待发数，`0x3e0c41` 归还。订阅 57、44 依次看到同一块文本，非空文本在 `0x3d3898` 释放。下行 71 在 `0x3e322d / 0x3e3231` 取容量和地址，`0x3e3243` 取得独占借用，`0x3e3255` 才取长度和编号，经订阅 43 后释放。见[下行字段](#591-收到玩家移除和聊天通知时读哪些字段)。
+
+〔逐位〕[两端消息流](../tools/chat_delivery_pair.py)每方向 12 条消息，非空释放各十次。前四批十条常规消息含空串、换行、零字节和同名文本。每个接收方依次收到 101、149、113、150 字节，每批与原件一致。第五批用合法的 ASCII 文本 `ABCDEF`，只在取得独占借用时将输入长度改成 3，再跟一条不变文本。原件上行发布 `ABCDEF`，下行是 `ABC`。四份旧 Linux 库两边都是 `ABC`。改为先构造 71 再借用后，四份新库两边都与原件相同。
+
+〔观测〕§619 的五种原件另各跑 12 条未干预消息和两批各两条的控制。两批分别在队列借用检查、写独占标记时改变长度。这些步骤只辨认机器何时读字段，正常收发没有这种并发改写。
+
+| 上行原件 | 借用检查 / 写独占标记 | 两处分别改写时发布的文本 |
+|---|---|---|
+| Linux | `0x3dfa30 / 0x3dfa3b` | 两次都是 `ABCDEF` |
+| Android | `0x3e449c / 0x3e44a8` | 两次都是 `ABCDEF` |
+| Windows（RVA） | `0x1981c2 / 0x1981d1` | 两次都是 `ABC` |
+| Mac Intel | `0x189a57 / 0x189a62` | 两次都是 `ABCDEF` |
+| Mac arm64 | `0x8f6b8 / 0x8f6c4` | 两次都是 `ABCDEF` |
+
+〔观测〕旧 Android 库在两处之间重读，分别发布短串、长串。新库两次都发长串，借用前比原件多读一次容量。Windows 原件在 `0x1981d9` 才读长度，`0x1981e2` 再读前两字段，`0x199402` 直接调用 `0x1b1990`。先增加计数，再写槽位，最后解除借用。本批没有扩容。
+
+〔观测〕[Windows GNU 对照](../tools/windows_room_text.py)按每份 DLL 的真实函数入口执行。Rust 1.99.1 和 1.96.0 常规旧库均在借用后重读长度，新库均在借用前取值，分别发布短串、长串。**新库在此项与 Windows 原件仍有差异**。两个版本的常规库均经过 `GraphwarEventQueue::add_event`，常规消息与原件一致。
+
+〔观测〕只改 1.96.0 主 crate 的编译选项。`-C codegen-units=1` 使 R9 与原件一样携带队列的分配地址，常规构建传入队列句柄的引用。两代长度结果仍是短、长。`-C lto=off` 后两代都发长串，均在解锁后再读一次事件判别字。四份变体的房名复制顺序仍分别符合新旧基线。〔未知〕读取时点不能唯一反推原始语句、编译配置或推导真实玩家会遇到截断，未加入平台特判。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/chat_delivery_pair.py --check --previous "$OLD" --player "$PLAYER"
+# 常规 Windows、Android 见 §619。以下四份 DLL 用相同目标和锁文件，仅主 crate 分别追加上述参数。
+"$P" -B re/tools/windows_room_text.py --check --variant one-cgu --previous "$OLD_ONE" --player "$ONE"
+"$P" -B re/tools/windows_room_text.py --check --variant no-lto --previous "$OLD_OFF" --player "$OFF"
+```
+
+## 622. 玩家分派的输出与断开状态
+
+〔逐位〕重算 [Linux 原件输出](../fixtures/remote_output_truth.jsonl) 95 行。上行 49 与下行 33 个默认分支各另有 3 个 62 的存储表示，另有 7 个带不同原因的断开样本。[玩家测试](../tests/remote_output_truth.rs)在子进程中调用两侧真实分派函数，检查原始输出顺序、行数、UTC 时间格式与去掉时间后的全部文本。Rust 构造有效的 `GameInfo`，多种原始首字的解释只由机器码探针验证。没有在 Rust 中伪造无效值。
+
+〔观测〕默认分支没有应答或遗留队列项。七次断开分别检查 `Disconnected`、可选原因以及队列中唯一的状态通知。两张显式事件编号表移至研究接口，保留原诊断回调对照。三种玩家目标分别拒绝两张表的导入，两种 Linux 研究配置仍接受。这里模拟本地分派，没有实际断网。
+
+〔观测〕沿用[§615](#615-函数管理器的玩家测试与旧式符号)的 163 个入口。Linux 可编译套件从 37 增至 38，Windows GNU 与 Android arm64 从 38 增至 39。三者只新增 `remote_output_truth`。Linux 玩家调试配置实跑 38 套 255 项，发布配置另验 13 套管理器 113 项、8 项生命周期及上述输出测试。跨目标的编译不计作运行。
+
+```bash
+.reference/venv/bin/python -B re/tools/remote_output_oracle.py --check
+cargo test --offline --locked -p gw2-re --test remote_output_truth
+cargo test --offline --locked -p gw2-re --release --no-default-features --features player-build --test remote_output_truth
+```

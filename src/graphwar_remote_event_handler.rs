@@ -277,9 +277,9 @@ impl GraphwarRemoteEventHandler {
             }
             GraphwarEvent::GameNameRequest(e) => {
                 if Self::is_leader(modules, connection_id) {
-                    manager!(modules, GraphwarGameStateManager)
-                        .borrow_mut()
-                        .set_name(truncate_game_name(&e.game_name));
+                    let state = manager!(modules, GraphwarGameStateManager);
+                    let name = truncate_game_name(&e.game_name);
+                    state.borrow_mut().set_name(name);
                 }
             }
             GraphwarEvent::GameStartRequest(_) => {
@@ -364,28 +364,30 @@ impl GraphwarRemoteEventHandler {
                         .set_lock(e.lock);
                 }
             }
-            GraphwarEvent::ChatMessageRequest(e) => {
-                if e.entity_id != connection_id {
+            GraphwarEvent::ChatMessageRequest(ge::ChatMessageRequestEvent {
+                entity_id,
+                message,
+            }) => {
+                if entity_id != connection_id {
                     remote_log!(
                         capture_client,
                         ClientRemoteLog::IncorrectId {
                             event: Event::ChatMessageRequest,
                             connection_id,
-                            requested_id: e.entity_id,
+                            requested_id: entity_id,
                         },
                         437,
                         format!(
                             r#"Client "{}" sent request with incorrect id "{}"."#,
-                            connection_id, e.entity_id
+                            connection_id, entity_id
                         ),
                     );
                 } else {
-                    event_queue
-                        .borrow_mut()
-                        .add_event(GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
-                            entity_id: connection_id,
-                            message: e.message,
-                        }));
+                    let chat = GraphwarEvent::ChatMessage(ge::ChatMessageEvent {
+                        entity_id,
+                        message,
+                    });
+                    event_queue.borrow_mut().add_event(chat);
                 }
             }
             _ => remote_log!(
@@ -687,11 +689,6 @@ impl GraphwarRemoteEventHandler {
     }
 }
 
-/// Ascending wire discriminants of the 25 explicit client-to-server request arms.
-pub const EXPLICIT_CLIENT_TAGS: [u16; 25] = [
-    1, 4, 6, 8, 9, 11, 12, 16, 17, 18, 19, 20, 21, 22, 31, 32, 34, 38, 50, 52, 54, 59, 66, 68, 70,
-];
-
 /// Required `major_version` string checked on `NewConnectionRequest`.
 pub const REQUIRED_MAJOR_VERSION: &str = "2.0";
 
@@ -715,12 +712,6 @@ pub fn truncate_game_name(name: &str) -> String {
     }
     out
 }
-
-/// Ascending wire discriminants of the 41 explicit server-to-client broadcast arms.
-pub const EXPLICIT_SERVER_TAGS: [u16; 41] = [
-    2, 5, 6, 10, 13, 14, 15, 23, 24, 25, 26, 27, 28, 29, 30, 33, 35, 36, 37, 39, 40, 41, 42, 43,
-    44, 45, 46, 47, 48, 49, 51, 53, 55, 56, 57, 58, 60, 61, 67, 69, 71,
-];
 
 /// Trajectory sampling step passed to `GraphwarShotCalculator::calculate_function` on `FunctionPoints`.
 pub const FUNCTION_POINTS_STEP: f64 = crate::SERVER_STEP;

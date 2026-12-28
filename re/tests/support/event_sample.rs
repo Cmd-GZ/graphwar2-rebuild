@@ -10,6 +10,8 @@ pub fn event_sample(tag: u16) -> GraphwarEvent {
     let input: serde_json::Value = serde_json::from_str(row).unwrap();
     let event = GraphwarEvent::deserialize(input["event"].as_str().unwrap().as_bytes()).unwrap();
     assert_eq!(input["tag"], tag);
+    assert_eq!(event.event().wire_tag(), tag);
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(event.wire_tag(), tag);
     event
 }

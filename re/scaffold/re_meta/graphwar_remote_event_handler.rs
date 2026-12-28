@@ -41,3 +41,14 @@ pub const FUNCTIONS: &[Func] = &[
         link: Link::Unique,
     },
 ];
+
+/// Ascending wire discriminants of the 25 explicit client-to-server request arms.
+pub const EXPLICIT_CLIENT_TAGS: [u16; 25] = [
+    1, 4, 6, 8, 9, 11, 12, 16, 17, 18, 19, 20, 21, 22, 31, 32, 34, 38, 50, 52, 54, 59, 66, 68, 70,
+];
+
+/// Ascending wire discriminants of the 41 explicit server-to-client broadcast arms.
+pub const EXPLICIT_SERVER_TAGS: [u16; 41] = [
+    2, 5, 6, 10, 13, 14, 15, 23, 24, 25, 26, 27, 28, 29, 30, 33, 35, 36, 37, 39, 40, 41, 42, 43,
+    44, 45, 46, 47, 48, 49, 51, 53, 55, 56, 57, 58, 60, 61, 67, 69, 71,
+];

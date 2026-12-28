@@ -1521,7 +1521,8 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
             "cargo", "test", "--release", "--offline", "-p", "gw2-re", "--no-default-features", "--features", "player-build",
             "--test", "gdext_ui_layout_truth", "--test", "gdext_drawers_layout_truth", "--test", "setup_control_ownership_truth",
             "--test", "play_screen_ownership_truth", "--test", "manager_layout_truth", "--test", "non_gdext_controller_layout_truth",
-        ))
+            "--test", "remote_output_truth", "--", "--color", "never", "--format", "pretty",
+        ), expected_output_substrings=("test remote_prints_preserve_tag_niches_and_optional_reason ... ok",))
         add("cargo_test_release_player_managers", "rust", (
             "cargo", "test", "--release", "--frozen", "-p", "gw2-re",
             "--no-default-features", "--features", "player-build", *manager_args,

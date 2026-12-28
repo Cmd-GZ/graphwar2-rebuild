@@ -82,7 +82,7 @@ def arm_targets(symbols, suffix):
 
 
 class RoomSymbols:
-    def legacy_module_types(self):
+    def legacy_module_types(self, count=22):
         """Identify concrete registry values without using the expected install order."""
         # Legacy symbols omit the generic argument of add_module and get_module.
         # Destructor aliases use the closure registered on the same allocation.
@@ -121,8 +121,8 @@ class RoomSymbols:
             )
             types[rc] = next(iter(owners))
         check(
-            len(types) == len(set(types.values())) == 22,
-            ("client registry", sorted(types.values())),
+            len(types) == len(set(types.values())) == count,
+            ("registry", count, sorted(types.values())),
         )
         return types
 
