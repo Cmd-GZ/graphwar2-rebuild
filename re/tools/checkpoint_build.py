@@ -18,7 +18,7 @@ import unicorn.arm64_const as a64
 
 from crossarch_emu import A64
 from linux_oracle import REF_DIR
-from player_machine import Machine, DI, SI, IP
+from player_machine import Machine, player_elf_machines, DI, SI, IP
 
 ELF = REF_DIR / "game/libgraphwarrust.so"
 ARM = REF_DIR / "steam/android-2.0.60/libgraphwarrust.so"
@@ -281,9 +281,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
-    for image in args.player + args.reload:
-        if image.resolve(strict=True) in (ELF.resolve(), ARM.resolve()):
-            parser.error("player argument points to a reference")
+    player_elf_machines(args.player, args.reload)
     baseline = exercise(ELF, 1)
     got = exercise(ARM, 1)
     assert got == baseline

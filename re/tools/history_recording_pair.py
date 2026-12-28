@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""Match the client history publication path across seven frozen event projections.
+
+For each file use a new real 22-module client, its own deserializer, remote
+handler and queue. Send just SoldierInfo, EntityRemoved, GameStateInfo,
+FunctionFire, and FunctionInfo in file order. No gameplay time advances and
+the other tags are omitted. No private text or original bytes are written.
+"""
+
+import argparse
+import gc
+import gzip
+import json
+import subprocess
+from collections import Counter
+from pathlib import Path
+from struct import pack, unpack
+
+from crossarch_emu import A64, MAGIC, a64c
+from game_client_oracle import HIGH
+from linux_oracle import REF_DIR, LinuxOracle
+from linux_oracle import _require as check
+from manager_constructor_oracle import ArmClient
+from module_container_oracle import AndroidOracle
+from plane_state_oracle import GodotCalls
+from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT, PlayerRoom
+from player_machine import DX, IP, SI, Machine, player_elf_machines, rustc_196
+from replay_reader_oracle import SNAPSHOT, require_snapshot
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+
+
+class ArmRoom(AndroidOracle):
+    def __init__(self, path):
+        if path:
+            A64.__init__(self, str(path))
+            self.names = [
+                (int(a, 16), n)
+                for a, _, n in (
+                    s.split(None, 2)
+                    for s in subprocess.check_output(
+                        ["nm", "-C", "--defined-only", path], text=True
+                    ).splitlines()
+                )
+            ]
+            now = self.pick("::time::Instant>::now")
+            self.ctor = self.pick("::GraphwarGameClient>::new")
+            self.pump = self.pick("::GraphwarEventHandler>::process_events")
+            self.remote = self.pick(
+                "::GraphwarRemoteEventHandler>::handle_server_remote_event"
+            )
+        else:
+            super().__init__()
+            now, self.ctor = 0x80B0E0, 0x409C70
+            self.pump, self.remote = 0x486970, 0x3E6DF0
+        calls = GodotCalls(self)
+        calls.hook(None, now, self.now)
+        self.decoder = self.pick("::GraphwarEvent>::deserialize") if path else 0x4691A4
+
+    def open_client(self):
+        self.client = self.alloc(72)
+        addr = self.alloc(64)
+        self.wr(addr, REPLAY_ENDPOINT)
+        self.call(self.ctor, (addr, 0, 0, 0), sret=self.client, max_steps=4_000_000)
+        check(self.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC)
+        self.handler, self.queue, self.modules = (
+            self.client + 8,
+            self.rq(self.client),
+            self.client + 64,
+        )
+        check(self.rq(self.handler) == self.queue and self.rq(self.queue) == 24)
+        check(
+            self.rq(self.rq(self.modules) + 48) == 22 and self.rq(self.queue + 48) == 1
+        )
+        self.invoke(self.pump, self.handler)
+        check(self.rq(self.queue + 48) == 0)
+
+    def pick(self, s):
+        (p,) = {p for p, name in self.names if name.endswith(s)}
+        return p
+
+    now = ArmClient.now
+    u32 = LinuxOracle.u32
+
+
+class LinuxRoom(PlayerRoom):
+    HEAP_SIZE = 128 << 20
+
+    def __init__(self, path):
+        self.seed = 77
+        Machine.__init__(
+            self, path or REF_DIR / "game/libgraphwarrust.so", reference=path is None
+        )
+        if path is None:
+            self.hooks[0x418170] = lambda u: u.reg_write(DX, 0xFFFFFFFF) or 0
+            self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=0x418170, end=0x418170)
+            self.constructor, self.remote, self.pump, self.decoder = (
+                0x517690,
+                0x3E2830,
+                0x3D3630,
+                0x5041B0,
+            )
+        else:
+            self.constructor = self.pick(PLAYER_CLIENT_CTOR)
+            self.pump = self.pick("::GraphwarEventHandler>::process_events")
+            self.remote = self.pick(
+                "::GraphwarRemoteEventHandler>::handle_server_remote_event"
+            )
+            self.decoder = self.pick("::GraphwarEvent>::deserialize")
+
+    def open_client(self):
+        self.client = self.alloc(72)
+        addr = self.alloc(64)
+        self.wr(addr, REPLAY_ENDPOINT)
+        self.invoke(self.constructor, self.client, addr, 0, 0, 0)
+        self.handler, self.queue, self.modules = (
+            self.client + 8,
+            self.rq(self.client),
+            self.client + 64,
+        )
+        check(self.rq(self.handler) == self.queue and self.rq(self.queue) == 24)
+        check(
+            self.rq(self.rq(self.modules) + 48) == 22 and self.rq(self.queue + 48) == 1
+        )
+        self.invoke(self.pump, self.handler)
+        check(self.rq(self.queue + 48) == 0)
+
+
+class History:
+    def __init__(self, arm, path):
+        self.arm = arm
+        self.none = HIGH if not path or rustc_196(path) else HIGH * 2 - 1
+        self.g = ArmRoom(path) if arm else LinuxRoom(path)
+        self.controlled = set()
+        self.listener = None
+        self.callback = None
+        self.arg = a64c.UC_ARM64_REG_X1 if arm else SI
+        self.pc = a64c.UC_ARM64_REG_PC if arm else IP
+
+    def begin(self):
+        g = self.g
+        if self.listener is not None:
+            g.uc.hook_del(self.listener)
+        g.open_client()
+        found = []
+        count = 0
+        for b in LinuxOracle.buckets(g, g.handler + 8, 56):
+            for v in LinuxOracle.buckets(g, b + 8, 24):
+                count += 1
+                if g.rq(b) == 35:
+                    found.append((g.rq(g.rq(v + 8)) + 24, g.rq(g.rq(v + 16) + 32)))
+        [(self.h, address)] = found
+        h = self.h
+        check(
+            count == 69
+            and g.rq(h + 24) == h - 24
+            and g.rq(h + 32) == g.queue
+            and g.rq(h + 40) == g.rq(g.client + 64)
+        )
+        check(g.rd(h, 24) == pack("<3Q", 0, 8, 0))
+        self.sent = []
+        self.pub = []
+        if self.callback is None:
+            self.callback = address
+            g.uc.hook_add(UC_HOOK_CODE, self.delivered, begin=address, end=address)
+        self.listener = g.uc.hook_add(
+            UC_HOOK_MEM_WRITE, self.commit, begin=self.h + 16, end=self.h + 16
+        )
+        g.uc.ctl_flush_tb()
+        check(self.callback == address)
+
+    def delivered(self, uc, pc, n, _):
+        g = self.g
+        ptr = uc.reg_read(self.arg)
+        check(g.rq(ptr) == HIGH + 35)
+        raw = self.text(ptr + 8)
+        corrected = None if g.rq(ptr + 32) == self.none else self.text(ptr + 32)
+        self.sent.append((g.u32(ptr + 56), raw, corrected))
+
+    def commit(self, uc, op, addr, n, val, _):
+        g = self.g
+        if addr != self.h + 16:
+            return
+        check(
+            n == 8 and g.rq(self.h + 16) == val - 1 and g.rq(self.h - 8) == HIGH * 2 - 1
+        )
+        self.pub.append(
+            (uc.reg_read(self.pc), self.entry(g.rq(self.h + 8) + (val - 1) * 32))
+        )
+
+    def text(self, p):
+        cap, buf, n = unpack("<3Q", self.g.rd(p, 24))
+        check(n <= cap < 65536)
+        return self.g.rd(buf, n).decode() if n else ""
+
+    def entry(self, p):
+        return self.text(p), self.g.u32(p + 24), self.g.u32(p + 28)
+
+    def step(self, tag, evt):
+        g = self.g
+        body = json.dumps(evt, ensure_ascii=False, separators=(",", ":")).encode()
+        buf = g.alloc(72)
+        wire = g.alloc(len(body))
+        g.wr(wire, body)
+        if self.arm:
+            g.call(g.decoder, (wire, len(body)), sret=buf, max_steps=1_000_000)
+        else:
+            g.invoke(g.decoder, buf, wire, len(body))
+        check(g.rq(buf) == HIGH + tag, ("decode", tag))
+        g.invoke(g.remote, buf, g.client, g.client + 64)
+        g.invoke(g.pump, g.handler)
+        check(g.rq(g.queue + 48) == g.rq(g.queue + 72) == 0)
+        check(g.rq(self.h - 8) == 0 and g.rq(self.h - 24) == 1)
+
+    def run(self, file, negative):
+        self.begin()
+        g = self.g
+        owners = {}
+        seen = []
+        sent = []
+        count = Counter()
+        prefix = b""
+        before_removal = 0
+        raw_only = []
+        with gzip.open(SNAPSHOT / file, "rt") as lines:
+            for ix, line in enumerate(lines):
+                evt = json.loads(line)
+                if not isinstance(evt.get("event"), dict):
+                    continue
+                name, data = next(iter(evt["event"].items()))
+                if name == "SoldierInfo":
+                    k, v = data["soldier_id"], data["player_id"]
+                    owners[k] = v
+                    self.step(15, evt["event"])
+                elif name == "EntityRemoved":
+                    k = data["entity_id"]
+                    before_removal += len(
+                        {sid for _, pid, sid in seen if pid == k and sid in owners}
+                    )
+                    owners = {s: p for s, p in owners.items() if k not in (s, p)}
+                    self.step(14, evt["event"])
+                elif name == "FunctionFire":
+                    self.step(33, evt["event"])
+                elif name == "GameStateInfo":
+                    self.step(30, evt["event"])
+                elif name == "FunctionInfo":
+                    k, raw, corrected = (
+                        data["owner_id"],
+                        data["function"],
+                        data["corrected_function"],
+                    )
+                    self.step(35, evt["event"])
+                    sent.append((k, raw, corrected))
+                    if corrected is not None and k in owners:
+                        item = (corrected, owners[k], k)
+                        raw_only.append((raw, owners[k], k))
+                        if raw != corrected:
+                            count["changed"] += 1
+                        if not corrected:
+                            count["empty"] += 1
+                        if item in seen:
+                            count["repeat"] += 1
+                        seen.append(item)
+                    elif corrected is None and k not in owners:
+                        count["unknown"] += 1
+                    elif corrected is None and any(s == k for t, p, s in seen):
+                        count["draft_after"] += 1
+                else:
+                    continue
+                count[name] += 1
+                check(
+                    len(self.sent) == len(sent)
+                    and (not sent or self.sent[-1] == sent[-1]),
+                    (ix, name, "delivered"),
+                )
+                check(
+                    g.rq(self.h + 16) == len(self.pub) == len(seen),
+                    (ix, name, "count", len(self.pub), len(seen)),
+                )
+                check(not seen or seen[-1] == self.pub[-1][1], (ix, name, "last"))
+                if seen:
+                    buf = g.rq(self.h + 8)
+                    check(g.rd(buf, len(prefix)) == prefix, (ix, name, "prior"))
+                    if len(prefix) < len(seen) * 32:
+                        prefix = g.rd(buf, len(seen) * 32)
+        final = [self.entry(g.rq(self.h + 8) + i * 32) for i in range(len(seen))]
+        check_history(final, seen)
+        check(self.sent == sent and [data for pc, data in self.pub] == seen)
+        count["appended"] = len(seen)
+        count["orphaned"] = before_removal
+        if negative:
+            mutations = {
+                "raw": raw_only,
+                "dedup": list(dict.fromkeys(seen)),
+                "skip_empty": [item for item in seen if item[0]],
+                "prune_removed": [(t, p, s) for t, p, s in seen if owners.get(s) == p],
+            }
+            if file == "1782762445":
+                mutations["skip_sync"] = []
+            if file == "1784121825":
+                mutations["clear_on_disconnect"] = []
+            if file == "1782714918":
+                mutations["fire_without_info"] = [("", 0, 0)]
+            for key, expected in mutations.items():
+                if expected == seen:
+                    continue
+                try:
+                    check_history(final, expected)
+                except AssertionError:
+                    self.controlled.add(key)
+                else:
+                    raise AssertionError(key)
+        return count
+
+
+def check_history(actual, expected):
+    check(actual == expected, "history rows")
+
+
+# FI, Fire, history rows. One replay stops immediately after Fire, and
+# another has a correction but never enters ExecutingResults.
+FILES = {
+    "1782714918": (6, 1, 0),
+    "1782762445": (12, 1, 1),
+    "1782764906": (167, 12, 12),
+    "1784121825": (27, 1, 1),
+    "1782642102": (54, 2, 2),
+    "1793031021": (22, 4, 4),
+    "1782642131": (5, 0, 0),
+}
+
+
+def scan():
+    count = Counter()
+    files = sorted(SNAPSHOT.glob("[0-9]*"))
+    check(len(files) == 401)
+    for file in files:
+        corrections = fires = 0
+        with gzip.open(file, "rt") as rows:
+            for row in rows:
+                event = json.loads(row).get("event")
+                if not isinstance(event, dict):
+                    continue
+                if "FunctionInfo" in event:
+                    count["info"] += 1
+                    txt = event["FunctionInfo"]["corrected_function"]
+                    if txt is not None:
+                        corrections += 1
+                        count["empty"] += int(txt == "")
+                if "FunctionFire" in event:
+                    fires += 1
+        check(fires - corrections in (0, 1))
+        count.update(
+            fires=fires,
+            corrections=corrections,
+            extra=int(fires != corrections),
+            with_rows=int(corrections > 0),
+        )
+    check(
+        count
+        == Counter(
+            info=29091, fires=1302, corrections=1291, extra=11, with_rows=283, empty=2
+        ),
+        count,
+    )
+    print("Frozen inventory only, 401 files:", dict(count))
+
+
+def run(arm, path, negative):
+    m = History(arm, path)
+    total = Counter()
+    sites = set()
+    for key, want in FILES.items():
+        rows = m.run(key, negative)
+        total.update(rows)
+        check(
+            tuple(rows[k] for k in ("FunctionInfo", "FunctionFire", "appended"))
+            == want,
+            key,
+        )
+        sites.update(pc for pc, _ in m.pub)
+    check(len(sites) == 1)
+    (site,) = sites
+    if path is None:
+        check(
+            (m.callback, site)
+            == ((0x49D970, 0x49D8B8) if arm else (0x3F1080, 0x3F0FC2))
+        )
+    check(
+        (total["GameStateInfo"], total["SoldierInfo"], total["EntityRemoved"])
+        == (101, 89, 39)
+    )
+    check(
+        (total["empty"], total["repeat"], total["changed"], total["orphaned"])
+        == (2, 3, 7, 1)
+    )
+    check((total["draft_after"], total["unknown"]) == (137, 4))
+    check(len(m.controlled) == (7 if negative else 0), sorted(m.controlled))
+    print(
+        "Android" if arm else "Linux",
+        path or "reference",
+        "callback",
+        hex(m.callback),
+        "publish",
+        hex(site),
+    )
+    print(
+        "Seven projections", dict(total), "rejected bad expectations", len(m.controlled)
+    )
+    return total
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--check", action="store_true", required=True)
+    p.add_argument("--negative", action="store_true")
+    p.add_argument("--player", action="append", type=Path, default=[])
+    args = p.parse_args()
+    if not __debug__:
+        p.error("run without -O")
+    machines = player_elf_machines(args.player)
+    require_snapshot(SNAPSHOT)
+    scan()
+    guests = [(False, None), (True, None)]
+    guests.extend((machine == 183, path) for path, machine in machines.items())
+    expected = None
+    for arm, path in guests:
+        counts = run(arm, path, args.negative)
+        if expected is None:
+            expected = counts
+        else:
+            check(expected == counts, "projection counts")
+        gc.collect()
+    if not args.player:
+        print("SKIP player comparison, no --player specified")
+
+
+if __name__ == "__main__":
+    main()

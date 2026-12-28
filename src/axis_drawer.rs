@@ -196,31 +196,20 @@ fn emit_primitives<T: ?Sized>(
 
     // Minor 1-unit grid lines across [-25, 25] and [-15, 15].
     if mode(target).draws_minor_grid() {
-        let mut x = X_MIN as i32;
-        while x <= X_MAX as i32 {
+        for x in X_MIN as i32..=X_MAX as i32 {
             emit(target, vline(x as f32, MINOR_COLOR, GRID_WIDTH));
-            x += MINOR_STEP;
         }
-        let mut y = Y_MIN as i32;
-        while y <= Y_MAX as i32 {
+        for y in Y_MIN as i32..=Y_MAX as i32 {
             emit(target, hline(y as f32, MINOR_COLOR, GRID_WIDTH));
-            y += MINOR_STEP;
         }
     }
 
-    // Major 5-unit grid lines: left/bottom border lines emitted explicitly before stepping by 5.
     if mode(target).draws_major_grid() {
-        emit(target, vline(X_MIN, MAJOR_COLOR, GRID_WIDTH));
-        let mut x = X_MIN as i32 + MAJOR_STEP;
-        while x <= X_MAX as i32 {
+        for x in (X_MIN as i32..=X_MAX as i32).step_by(MAJOR_STEP as usize) {
             emit(target, vline(x as f32, MAJOR_COLOR, GRID_WIDTH));
-            x += MAJOR_STEP;
         }
-        emit(target, hline(Y_MIN, MAJOR_COLOR, GRID_WIDTH));
-        let mut y = Y_MIN as i32 + MAJOR_STEP;
-        while y <= Y_MAX as i32 {
+        for y in (Y_MIN as i32..=Y_MAX as i32).step_by(MAJOR_STEP as usize) {
             emit(target, hline(y as f32, MAJOR_COLOR, GRID_WIDTH));
-            y += MAJOR_STEP;
         }
     }
 
@@ -324,6 +313,7 @@ impl IControl for AxisDrawer {
             self,
             Vec2::new(size.x, size.y),
             |axis| AxisMode::from_raw(axis.axis_mode),
+            #[inline(always)]
             |axis, primitive| match primitive {
                 Primitive::SetTransform {
                     position,

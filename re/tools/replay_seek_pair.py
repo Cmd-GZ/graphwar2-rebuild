@@ -19,7 +19,7 @@ from unicorn import arm64_const as arm, x86_const as x86
 
 from crossarch_emu import A64
 from module_container_oracle import AndroidOracle
-from player_machine import Machine, rustc_196
+from player_machine import Machine, player_elf_machines, rustc_196
 from screenshot_lifetime import player_shift
 from replay_empty_scope import Replay, guests, MASK, METHODS
 
@@ -335,6 +335,7 @@ if __name__ == "__main__":
     args = p.parse_args()
     if not __debug__:
         p.error("run without -O")
+    player_elf_machines(args.player, args.previous)
     reference = None
     count = 0
     for guest in guests():

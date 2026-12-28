@@ -142,12 +142,13 @@ impl GraphwarLocalPlayerManager {
         else {
             panic!();
         };
-        if self.connection_id != Some(connection_id) {
-            return None;
+        if self.connection_id == Some(connection_id) {
+            let first = self.player_ids.is_empty();
+            self.player_ids.push(player_id);
+            first.then_some(player_id)
+        } else {
+            None
         }
-        let first = self.player_ids.is_empty();
-        self.player_ids.push(player_id);
-        first.then_some(player_id)
     }
 
     fn request_profile(&self, entity_id: u32, read: impl FnOnce() -> Option<u32>) {

@@ -59,9 +59,13 @@ impl GraphwarDrawUtil {
         let teams = modules.borrow().get_module::<GraphwarTeamManager>().unwrap();
         let turns = modules.borrow().get_module::<GraphwarTurnManager>().unwrap();
         let current = turns.borrow().get_current_turn_players();
-        for &id in &local.borrow().player_ids {
-            let team = teams.borrow().get_team(id);
-            let on_turn = current.contains(&id);
+        for player in &local.borrow().player_ids {
+            let (id, team) = {
+                let teams = teams.borrow();
+                let id = *player;
+                (id, teams.get_team(id))
+            };
+            let on_turn = current.contains(player);
             // Computer-controlled players do not contribute to local human orientation flags.
             if !bots.borrow().is_computer_player(id) {
                 overview.include_local(team, on_turn);

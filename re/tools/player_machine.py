@@ -30,6 +30,31 @@ TCP_HANDLER = (
 )
 
 
+def player_elf_machines(*groups):
+    """Check each rebuilt Linux/Android library once, across all comparison roles."""
+    from module_container_oracle import ANDROID
+
+    seen = {SHA256, ANDROID}
+    machines = {}
+    for group in groups:
+        for path in group:
+            with path.open("rb") as src:
+                header = src.read(20)
+                _require(
+                    header[:7] == b"\x7fELF\x02\x01\x01"
+                    and header[16:20] in (b"\x03\0\x3e\0", b"\x03\0\xb7\0"),
+                    f"expected an x86-64 or ARM64 ELF shared object: {path}",
+                )
+                digest = hashlib.sha256(header)
+                for block in iter(lambda: src.read(1024 * 1024), b""):
+                    digest.update(block)
+            key = digest.hexdigest()
+            _require(key not in seen, f"duplicate or original image in player arguments: {path}")
+            seen.add(key)
+            machines[path] = int.from_bytes(header[18:20], "little")
+    return machines
+
+
 def rustc_196(path):
     """Select the older ABI by producer, independently of the payload under test."""
     comments = subprocess.check_output(["readelf", "-p", ".comment", path], text=True)
