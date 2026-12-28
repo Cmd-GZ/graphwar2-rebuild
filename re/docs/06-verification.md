@@ -6330,7 +6330,7 @@ unshare -Urn bash -ec 'ip link set lo up
 
 〔观测〕两组各 21 个快照。目录含 `bad`、`9`、`1767225600`、`1234`、`10`、`-1`，本次按这个顺序每帧取一个。非数字名字对应空时间标签，空事件文件 `1234` 占一帧但不建行，局名取最后一次更新，回合上限零替换时间图标。前两行出现后返回菜单，隐藏列表仍继续读完。删除 `1767225600` 再进入，旧行全部替换。按钮按下时重读 `9`，未换文件时下一帧进入对局，原位替换成 `Connecting` 后旧标签保留，下一帧显示回放列表和连接弹窗。实例号仅在各进程内按首次出现排序。
 
-〔观测〕无窗口默认 64×64 下，`PlaneContainer` 高 72，宽在 23 与 56 之间反复变化。[ExtraOptionsHBox](../recovered-src/ExtraOptionsHBox.gd) 的显示条件为 `高 − 宽 / 1.66667 ≥ 40`，分别满足和不满足。两端的前 14 次尺寸与可见性信号相同，随后主动恢复到 1600×900，均能进入播放。常规两组用 1600×900 与 1920×1160。〔未知〕不恢复尺寸时曾见原版异常退出和复原端超时，原因与适用范围见 C-26。
+〔观测〕无窗口默认 64×64 下，`PlaneContainer` 高 72，宽在 23 与 56 之间反复变化。[ExtraOptionsHBox](../recovered-src/ExtraOptionsHBox.gd) 的显示条件为 `高 − 宽 / 1.66667 ≥ 40`，分别满足和不满足。两端的前 14 次尺寸与可见性信号相同，随后主动恢复到 1600×900，均能进入播放。常规两组用 1600×900 与 1920×1160。〔未知〕不恢复尺寸时曾见原版异常退出和复原端超时，原因与适用范围见 C-26。补齐两次访问的窄屏对照见 §569。
 
 ```bash
 P=.reference/venv/bin/python
@@ -9026,13 +9026,15 @@ done
 
 ### 298.1 初始空值的表示
 
-〔观测〕原版 `0x3d52d4` 把录制器 `+48` 初始化为 8，本机 rustc 1.99.1 构建写 255。[编译对照](../tools/option_layouts.py)用工程的枚举定义，在 Linux x86-64 上检查向 `MaybeUninit` 写 `None` 的 LLVM IR，只比较实际写入的字段。
+〔观测〕Linux 原版 `0x3d52d4` 把录制器 `+48` 初始化为 8，本机 rustc 1.99.1 构建写 255。[编译对照](../tools/option_layouts.py)用工程的枚举定义，在 Linux x86-64 上检查向 `MaybeUninit` 写 `None` 的 LLVM IR，只比较实际写入的字段。
 
 | 类型 | 偏移与位宽 | rustc 1.96.0 | 1.99.1 和 1.101.0 |
 | --- | --- | --- | --- |
 | `Option<GraphwarGameState>` | +0，8 | 8 | 255 |
 | `Option<Instant>` | +8，32 | 1,000,000,000 | `0xffffffff` |
 | `Option<String>` | +0，64 | `0x8000000000000000` | `0xffffffffffffffff` |
+
+〔观测〕§568 补核的两份 macOS 原件都写 255，Android 和 Windows 原件与 Linux 一样写 8。
 
 〔推断〕工具链变化能解释初值差异。保留 `Option<GraphwarGameState>`，分别核对初值和后续状态，不把空值编码写成线协议常量。原始字段声明仍未知。
 
@@ -14326,3 +14328,43 @@ P=.reference/venv/bin/python
 ```
 
 `OLD` 与 `NEW` 对应同配置的前后库。两个新工具的库参数可重复传入不同文件。将旧库列为新库或把新库列为旧库，均在第二个缺失节点处检出次序差异。
+
+## 568. 录制器何时读取上一状态
+
+〔观测〕§414 跟踪的是收到的事件。[上次状态探针](../tools/recorder_previous.py)另跟踪录制器自身偏移 48 的一个字节。五份原件先向事件向量追加新项。只有当前为 `Setup` 或 `EndingGame` 时才读取上一状态。由 `EndingGame` 回到 `Setup` 先清空整个向量，再写新状态。首次进入 `EndingGame` 先写状态，随后调用保存。其他六种状态只写。对照事件 `ClearObstacles` 只追加。
+
+| 原件 | 回调或方法 | 当前为 Setup 时读 | 当前为 EndingGame 时读 | 构造时写入的空值 |
+|---|---|---|---|---|
+| Linux | `0x3d4fa0` | `0x3d510a` | `0x3d519f` | `0x3d52d4` 写 8 |
+| Android | `0x3d7b54` | `0x3d7c80` | `0x3d7d5c` | `0x3d7e74 → 0x3d7fd0` 写 8 |
+| Windows | `0x18018cb80` | `0x18018ccee` | `0x18018cd7d` | `0x18018cea1` 写 8 |
+| macOS x86_64 | `0x4c5f0` | `0x4c6a6` | `0x4c6f7` | `0x4c7d8` 写 255 |
+| macOS arm64 | `0xef710` | `0xef7ec` | `0xef84c` | `0xef918 → 0xef91c` 写 255 |
+
+〔观测〕八种上一状态与初始空值，分别接八种状态和一项对照。每库 81 例。模拟时钟查找与保存入口，实际执行事件克隆、状态判断和向量清空。五份原件各读旧值 18 次。`d39dda96` 的三种 Linux 构建（同 §567）各读 72 次。将上一状态的比较放入相应分支后，三个新库各读 18 次。各库均写状态 72 次、调用保存 8 次、清空 1 次。按各自空值编码解释的最终状态、向量长度和是否保存均相同。未由此推断原作者使用了哪种 Rust 语法。
+
+〔逐位〕另按 §298 执行三库各自的保存路径，每库 20 份压缩内容与 Linux 原件相同。〔观测〕另用开发库在 Godot 临时存档中读回自动结算和中途退出各一份，前者最后一项为 `EndingGame`，后者未进入结算。该轮的文件事件数不作为固定真值。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/recorder_previous.py --check --previous "$OLD" --player "$NEW"
+"$P" -B re/tools/replay_record_order.py --check --player "$NEW"
+"$P" -B re/tools/replay_storage_pair.py --check --player "$NEW"
+"$P" -B re/tools/live_replay_check.py --client "$DEBUG_CLIENT" --require-snapshot
+```
+
+## 569. 窄屏下第二次进入回放列表
+
+〔观测〕§211 的窄屏检查只进列表一次。现在[回放场景检查](../tools/replay_rows_scene.py)保留该对照，再走完整的两次访问。第一次出现两行就退出，删除 `1767225600`，第二次点下标 1 的文件 `9`。在 64×64 下，前 14 次尺寸与显隐信号依次成对出现，容器宽度为 5、56、23、56、23、56、23，高为 72。按 `72 − 宽 / 1.66667 ≥ 40` 计算，宽 56 时额外按钮可用、占位控件隐藏。宽 5 或 23 时按钮禁用、占位控件显示。
+
+〔观测〕在第 14 个信号处做两个独立对照。延迟恢复到 1600×900 后共观察到 22 个信号。保留 64×64 并由脚本调用 `set_show_extra_buttons(true)` 后共 15 个，最后三帧均显示选项栏，容器宽 56。第二项是脚本干预，当时按钮禁用。开发库、普通玩家库和带编码器的玩家库各跑普通文件与模式信息晚于 64 KiB 的文件，每组均对上 Linux 原件的 21 次列表快照、播放页状态、信号序列和后续三帧。
+
+〔未知〕两条路径均有干预。C-26 初测时的信号 11 与超时仍无直接归因。未改原版视图，未推断桌面窗口也会出现相同现象。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/replay_rows_scene.py --check --client "$CLIENT" --player --release --check-narrow
+"$P" -B re/tools/replay_rows_scene.py --check --client "$CLIENT" --player --release --check-narrow --late-modes
+```
+
+开发库去掉 `--player --release`。

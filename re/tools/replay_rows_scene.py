@@ -12,7 +12,7 @@ from replay_control_oracle import event, named, packed
 from replay_start_scene import REPLAY_READY, debug_layout, trace_selection, write_replay
 
 
-SCENE = COMMON + r'''
+ROW_VISITS = COMMON + r'''
 var box
 var seen := {}
 var frames := []
@@ -70,7 +70,8 @@ func run():
         quit(7)
         return
     snapshot()
-    box.get_child(1).find_child("PlayReplayButton", true, false).emit_signal("pressed")
+'''
+SCENE = ROW_VISITS + r'''    box.get_child(1).find_child("PlayReplayButton", true, false).emit_signal("pressed")
     await process_frame
     var pages = []
     for key in ["PlayScreen", "ReplayLobby", "ConnectingPopUp"]:
@@ -168,9 +169,71 @@ func record(label):
 '''
 
 
+# Repeat the original two visits and file removal under the same bounded interventions.
+ROW_SIZE = 'root.size = Vector2i(1600, 900) if replace.is_empty() else Vector2i(1920, 1160)'
+assert ROW_VISITS.count(ROW_SIZE) == 1
+NARROW_VISITS = ROW_VISITS.replace(ROW_SIZE, 'root.size = Vector2i(64, 64)') + r'''
+    var play = main.find_child("PlayMainHBox", true, false)
+    outer = play.get_node("PlaneContainer")
+    extra = outer.get_node("ExtraOptionsVBox/ExtraOptionsHBox")
+    top = play.get_node("LeftControls/LeftTopButtonsContainer")
+    toggle = top.get_node("MarginContainer/ShowExtraButtons")
+    pad = outer.get_node("GamePlane/ExtraOptionPad")
+    view_pad = outer.get_node("GamePlane/PlaneContainer/VBoxContainer/ViewFunctionPad")
+    outer.resized.connect(observe.bind("size"))
+    extra.visibility_changed.connect(observe.bind("visibility"))
+    box.get_child(1).find_child("PlayReplayButton", true, false).emit_signal("pressed")
+    var pages = []
+    var resumed = []
+    for i in 3:
+        await process_frame
+        resumed.append(layout("frame"))
+        if i == 0:
+            for key in ["PlayScreen", "ReplayLobby", "ConnectingPopUp"]:
+                pages.append(main.find_child(key, true, false).is_visible_in_tree())
+    print("NARROW ", JSON.stringify([[frames, pages], signals_seen, resumed]))
+    quit()
+
+var outer
+var extra
+var top
+var toggle
+var pad
+var view_pad
+var signals_seen = []
+
+func layout(tag):
+    return [tag, outer.size.x, outer.size.y, extra.visible, extra.custom_minimum_size.y,
+            root.size.x, root.size.y, top.size.y, toggle.disabled, pad.visible,
+            view_pad.visible, extra.force_show]
+
+func observe(tag):
+    if signals_seen.size() >= 48:
+        quit(8)
+        return
+    signals_seen.append(layout(tag))
+    if signals_seen.size() == 14:
+        if OS.get_environment("GW2_NARROW_METHOD") == "pin":
+            # A scripted intervention, not a player's click on the disabled button.
+            extra.set_show_extra_buttons(true)
+        else:
+            root.set_deferred("size", Vector2i(1600, 900))
+    if signals_seen.size() == 48:
+        root.set_deferred("size", Vector2i(1600, 900))
+'''
+
+
 def command(program, script):
     return [*program, '--headless', '--disable-crash-handler', '--script', script, '--max-fps', '60',
             '--', '--broker-address=127.0.0.1:9', '--logger-port=0', '--crash-report-address=127.0.0.1:9']
+
+
+def initial_signals():
+    expected = []
+    for w in [5, 56, 23, 56, 23, 56, 23]:
+        expected.append(['size', w, 72, w == 56, 40])
+        expected.append(['visibility', w, 72, w != 56, 40])
+    return expected
 
 
 def narrow(home, program, script):
@@ -185,12 +248,33 @@ def narrow(home, program, script):
     result, = [json.loads(s[7:]) for s in proc.stdout.splitlines() if s.startswith('BOUNDS ')]
     records, width, height, pages = result
     assert (width, height) == (1600, 900) and pages['PlayScreen'], result
-    expected = []
-    for w in [5, 56, 23, 56, 23, 56, 23]:
-        expected.append(['size', w, 72, w == 56, 40])
-        expected.append(['visibility', w, 72, w != 56, 40])
-    assert records == expected, records
+    assert records == initial_signals(), records
     return result
+
+
+def narrow_visits(home, program, script, method, *, dev=False, late=False):
+    go = home / 'go'
+    env = dict(isolated_home(home), GW2_GO=str(go), GW2_CASES=str(home.parent / 'cases'),
+               GW2_REPLACE='', GW2_NARROW_METHOD=method)
+    go.touch()
+    proc = subprocess.run(command(program, script), cwd=home, env=env, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+    if proc.returncode or 'ERROR:' in proc.stdout or 'panicked at' in proc.stdout:
+        raise RuntimeError(f'{home.name}: {proc.stdout[-1200:]}')
+    (rows, signals, frames), = [json.loads(s[7:]) for s in proc.stdout.splitlines()
+                                if s.startswith('NARROW ')]
+    visits = check(rows, [], False, dev=dev, ui_only=True, late=late)
+    assert 14 <= len(signals) < 48 and len(frames) == 3, (len(signals), frames)
+    assert [s[:5] for s in signals[:14]] == initial_signals(), signals[:14]
+    for s in signals[:14]:
+        fits = s[2] - s[1] / 1.66667 >= s[7]
+        assert s[5:] == [64, 64, 40, fits, fits, False, False], s
+    if method == 'pin':
+        assert all(s[0] != 'visibility' for s in signals[14:]), signals[14:]
+        assert frames == [['frame', 56, 72, True, 40, 64, 64, 40, False, False, True, True]] * 3, frames
+    else:
+        assert method == 'restore' and all(f[5:7] == [1600, 900] and not f[-1] for f in frames), frames
+    return visits, signals, frames
 
 
 def run(home, program, script, replace, source):
@@ -278,6 +362,15 @@ def main():
             expected = narrow(work / 'small-original', original, script)
             assert narrow(work / 'small-rebuilt', rebuilt, script) == expected
             print('14 size/visibility signals at 64x64, playback resumed after restoring 1600x900')
+            script.write_text(NARROW_VISITS)
+            for method in ('restore', 'pin'):
+                ref = narrow_visits(work / f'{method}-original', original, script, method,
+                                    late=args.late_modes)
+                got = narrow_visits(work / f'{method}-rebuilt', rebuilt, script, method,
+                                    dev=not args.player, late=args.late_modes)
+                assert ref == got, (method, ref[1:], got[1:])
+                print(f'{method} after two visits: {len(ref[0])} row snapshots, '
+                      f'{len(ref[1])} signals and {len(ref[2])} frames matched')
 
 
 if __name__ == '__main__':

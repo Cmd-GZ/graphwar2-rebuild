@@ -158,12 +158,16 @@ impl GraphwarGameRecorder {
         });
         if let GraphwarEvent::GameStateInfo(info) = event {
             let state = info.game_state;
-            let was_ending = self.last_state == Some(GameState::EndingGame);
-            if was_ending && state == GameState::Setup {
-                self.events.clear();
-            }
+            let save = match state {
+                GameState::EndingGame => self.last_state != Some(GameState::EndingGame),
+                GameState::Setup if self.last_state == Some(GameState::EndingGame) => {
+                    self.events.clear();
+                    false
+                }
+                _ => false,
+            };
             self.last_state = Some(state);
-            return !was_ending && state == GameState::EndingGame;
+            return save;
         }
         false
     }
