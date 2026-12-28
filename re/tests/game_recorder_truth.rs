@@ -242,3 +242,98 @@ fn storage_scope_tracks_one_recorder_and_unwinds() {
     with_storage(&second, fs.clone(), || second.borrow_mut().save_game());
     assert_eq!(fs.0.borrow().ops, ops.repeat(2));
 }
+
+// The complete wire stream and each partial receive are checked against
+// both native clients by re/tools/replay_tick_stream.py.
+#[test]
+fn queued_functions_use_the_tick_at_dispatch() {
+    use gw2_rebuild::graphwar_event::{FunctionInfoEvent, GameStateInfoEvent, TickReplyEvent};
+    use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameState as State;
+
+    let reply = |current_tick| GraphwarEvent::TickReply(TickReplyEvent { current_tick });
+    let update = |text: &str| {
+        GraphwarEvent::FunctionInfo(FunctionInfoEvent {
+            owner_id: 92,
+            function: text.into(),
+            corrected_function: None,
+        })
+    };
+    for (cut, ticks) in [(0, [61, 61]), (1, [80, 61]), (2, [61, 62]), (3, [61, 61])] {
+        let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+        client.inject_event(GraphwarEvent::GameStateInfo(GameStateInfoEvent {
+            game_state: State::WaitingForFunctions,
+        }));
+        client.inject_event(reply(79));
+        client.process_events();
+        client.start_game_recorder();
+        let recorder = client.get_module::<GraphwarGameRecorder>();
+        let manager = client.get_module::<GraphwarFunctionManager>();
+        let data = manager.borrow().get_data();
+        let stream = [update("x"), reply(61), update("2*x")];
+        for batch in [&stream[..cut], &stream[cut..]] {
+            client.tick();
+            let n = recorder.borrow().events().len();
+            for event in batch {
+                client.inject_event(event.clone());
+                if event == &stream[0] {
+                    // The manager has already handled the first function.
+                    let tick = data.lock().unwrap().functions[&92].update_tick;
+                    assert_eq!(tick, Some(if cut == 0 { 81 } else { 80 }));
+                }
+            }
+            assert_eq!(recorder.borrow().events().len(), n);
+            client.process_events();
+        }
+        let recorder = recorder.borrow();
+        let rows = recorder.events();
+        assert_eq!(rows.len(), 2);
+        assert_eq!([rows[0].tick, rows[1].tick], ticks, "cut {cut}");
+        assert_eq!(rows[0].event, stream[0]);
+        assert_eq!(rows[1].event, stream[2]);
+    }
+}
+
+#[test]
+fn tick_reply_sees_state_changes_before_the_queue_drains() {
+    use gw2_rebuild::graphwar_event::{GameStateInfoEvent, TickReplyEvent};
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameState as State;
+
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    client.start_game_recorder();
+    let recorder = client.get_module::<GraphwarGameRecorder>();
+    let clock = client.get_module::<GraphwarTickHandler>();
+    for (game_state, sent, expected) in [
+        (State::WaitingForFunctions, 80, 80),
+        (State::SynchronizingResults, 70, 80),
+        (State::ExecutingResults, 65, 80),
+        (State::WaitingForFunctions, 61, 61),
+    ] {
+        client.inject_event(GraphwarEvent::GameStateInfo(GameStateInfoEvent {
+            game_state,
+        }));
+        client.inject_event(GraphwarEvent::TickReply(TickReplyEvent {
+            current_tick: sent,
+        }));
+        assert_eq!(clock.borrow().current_tick, expected);
+    }
+    assert!(recorder.borrow().events().is_empty());
+    client.process_events();
+    let recorder = recorder.borrow();
+    // Construction queued Connecting before the recorder subscribed.
+    let states = [
+        State::Connecting,
+        State::WaitingForFunctions,
+        State::SynchronizingResults,
+        State::ExecutingResults,
+        State::WaitingForFunctions,
+    ];
+    assert_eq!(recorder.events().len(), states.len());
+    for (row, game_state) in recorder.events().iter().zip(states) {
+        assert_eq!(
+            row.event,
+            GraphwarEvent::GameStateInfo(GameStateInfoEvent { game_state })
+        );
+        assert_eq!(row.tick, 61);
+    }
+}

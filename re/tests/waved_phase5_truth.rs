@@ -50,7 +50,7 @@ use gw2_rebuild::graphwar_plane_pos_manager::{
     GraphwarPlanePosData, GraphwarPlanePosManager, PosDef,
 };
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
-use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
+use gw2_rebuild::_scaffold::remote::assemble_remote_modules;
 use gw2_rebuild::graphwar_root_node::Args;
 #[cfg(feature = "gdext-bindings")]
 use gw2_rebuild::graphwar_server_broker_handler::{

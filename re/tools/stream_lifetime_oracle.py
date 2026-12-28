@@ -13,7 +13,7 @@ import struct
 from pathlib import Path
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import UC_X86_REG_RIP as IP
-from player_machine import SP, DI, SI, DX, CX
+from player_machine import SP, DI, SI, DX, CX, rustc_196
 from player_client_machine import PlayerRoom
 from result_lifetime_oracle import Original
 from state_callbacks_oracle import Probe as Initial
@@ -24,7 +24,7 @@ CLIENT = "graphwar_client_connection_handler::GraphwarClientConnectionHandler"
 BUFFER = "graphwar_stream_buffer::GraphwarStreamBuffer"
 TCP = "std::net::tcp::TcpStream"
 RAW_DROP = "<alloc::sync::Arc<std::sync::poison::mutex::Mutex<core::option::Option<{}>>>>::drop_slow"
-DROP = "core::ptr::drop_glue::<core::cell::RefCell<{}>>"
+DROP = "core::ptr::{}::<core::cell::RefCell<{}>>"
 
 HIGH = 1 << 63
 NONE = 0xFFFFFFFF
@@ -128,12 +128,10 @@ class Probe:
             self.hook(m.one(stream + "connect_timeout"), self.connect)
             self.hook(m.one(stream + "set_nonblocking"), self.nonblocking)
             self.trace(m.one(stream + "peek"), self.stream_arg)
-            self.trace(
-                m.one("<std::net::tcp::TcpStream as alloc::io::read::Read>::read"), self.stream_arg
-            )
-            self.trace(
-                m.one("<std::net::tcp::TcpStream as core::io::write::Write>::write"), self.stream_arg
-            )
+            self.rust_196 = rustc_196(m.binary_file)
+            read, write = ("std::io", "std::io") if self.rust_196 else ("alloc::io::read", "core::io::write")
+            self.trace(m.one(f"<{TCP} as {read}::Read>::read"), self.stream_arg)
+            self.trace(m.one(f"<{TCP} as {write}::Write>::write"), self.stream_arg)
             self.trace(m.one("<" + handler + ">::forward_event"), self.forward)
             buffer = f"gw2_rebuild::{BUFFER}"
             self.stream_type = f"{buffer}<{TCP}>" if previous else TCP
@@ -154,7 +152,8 @@ class Probe:
         self.stream = m.rq(self.conn + 48)
         self.state = m.rq(self.conn + 72)
         if not self.original:
-            check(self.drop == m.one(DROP.format(handler)), "handler drop")
+            drop = "drop_in_place" if self.rust_196 else "drop_glue"
+            check(self.drop == m.one(DROP.format(drop, handler)), "handler drop")
             self.final_slots = []
 
             def release(u):
@@ -219,8 +218,11 @@ class Probe:
         thread, closure, vt = struct.unpack("<3Q", m.rd(start, 24))
         check(u.reg_read(DI) == 2**21 and thread == self.thread and m.rq(thread) == 2, "thread start")
         check(m.rq(vt + 8) == 88 and m.rq(vt + 16) == 8, "closure layout")
-        self.capture(closure + 32)
-        packet = m.rq(closure + 80)
+        # The same 88-byte closure has the result packet before the
+        # 48-byte worker environment in 1.96 and after it in 1.99.
+        worker_offset, packet_offset = (40, 32) if self.rust_196 else (32, 80)
+        self.capture(closure + worker_offset)
+        packet = m.rq(closure + packet_offset)
         check(m.rq(packet) == 2, "thread result packet")
         self.joined = struct.pack("<QQQ", thread, packet, 77)
         self.op(u, "spawn")

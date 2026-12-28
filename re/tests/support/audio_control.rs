@@ -9,7 +9,7 @@ use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
+use gw2_rebuild::_scaffold::remote::ModuleContainerRemoteHost;
 use serde_json::{json, Value};
 
 struct Host {

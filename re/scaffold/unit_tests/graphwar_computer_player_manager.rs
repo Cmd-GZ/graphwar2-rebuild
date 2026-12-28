@@ -118,7 +118,7 @@
 
     #[test]
     fn turn_captures_handles_and_worker_copies_current_state() {
-        use crate::graphwar_remote_event_handler::assemble_remote_modules;
+        use crate::_scaffold::remote::assemble_remote_modules;
 
         let queue = Rc::default();
         let modules = assemble_remote_modules(Rc::clone(&queue));

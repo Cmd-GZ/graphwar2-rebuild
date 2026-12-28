@@ -58,28 +58,39 @@ def functions(events):
 
 
 def fired_functions(events):
-    """每回合真正**开火时**用的那个函数。
+    """按文件顺序，给每条 FunctionFire 配对同回合、同士兵的最近一条 FunctionInfo。
 
-    replay 里 `FunctionInfo` 会在玩家修改函数时不断广播（打字过程也会发），
-    所以取"每个 FunctionFire 之前最后一条 FunctionInfo"才是实际发出的式子。
+    tick 是通知的记录时标，info_tick 是此前更新的记录时标。function 取原文，
+    空串按原样保留，未找到更新时为 None。通知可能在计算开始后才发出，
+    也可能在通知后继续编辑。不能据此确定按键时刻或最终弹道。
     """
-    last = None
+    latest = {}
     out = []
     for e in events:
         ev = e.get("event") or {}
-        if "FunctionInfo" in ev:
+        # TurnInfo 可以同回合逐人发布。进入计算时还会补发 FunctionFire。
+        if "TurnCountInfo" in ev:
+            latest.clear()
+        elif "GameStateInfo" in ev:
+            state = ev["GameStateInfo"].get("game_state")
+            if state not in ("CalculatingResults", "SynchronizingResults", "ExecutingResults"):
+                latest.clear()
+        elif "EntityRemoved" in ev:
+            latest.pop(ev["EntityRemoved"].get("entity_id"), None)
+        elif "FunctionInfo" in ev:
             fi = ev["FunctionInfo"]
-            text = fi.get("function") or ""
-            if text:
-                last = (e.get("tick"), text, fi.get("owner_id"))
-        elif "FunctionFire" in ev and last:
+            if fi.get("owner_id") is not None and isinstance(fi.get("function"), str):
+                latest[fi["owner_id"]] = (e.get("tick"), fi)
+        elif "FunctionFire" in ev:
+            soldier = ev["FunctionFire"].get("soldier_id")
+            info_tick, info = latest.get(soldier, (None, {}))
             out.append({
-                "tick": last[0],
-                "owner_id": last[2],
-                "function": last[1],
-                "soldier_id": ev["FunctionFire"].get("soldier_id"),
+                "tick": e.get("tick"),
+                "soldier_id": soldier,
+                "info_tick": info_tick,
+                "owner_id": info.get("owner_id"),
+                "function": info.get("function"),
             })
-            last = None
     return out
 
 
@@ -90,8 +101,8 @@ if __name__ == "__main__":
 
     ap = argparse.ArgumentParser()
     ap.add_argument("paths", nargs="+", help="replay 文件或目录")
-    ap.add_argument("--functions", action="store_true", help="打印实际开火用的函数")
-    ap.add_argument("--corpus", metavar="OUT", help="把各 replay 的函数汇总写成 JSON")
+    ap.add_argument("--functions", action="store_true", help="列出 FunctionFire 通知及该士兵本回合此前的最后一条更新")
+    ap.add_argument("--corpus", metavar="OUT", help="按文件汇总通知与此前原文，写成 JSON。缺少更新时原文为 null")
     args = ap.parse_args()
 
     files = []
@@ -109,14 +120,17 @@ if __name__ == "__main__":
             continue
         shots = fired_functions(evs)
         corpus[os.path.basename(f)] = shots
-        print(f"\n=== {os.path.basename(f)}：{len(evs)} 个事件、{len(shots)} 次开火 ===")
+        print(f"\n=== {os.path.basename(f)}：{len(evs)} 个事件、{len(shots)} 条 FunctionFire 通知 ===")
         if args.functions:
             summarize(evs)
             for s in shots:
-                print(f"  tick {s['tick']:6d} owner={s['owner_id']}  {s['function'][:80]}")
+                text = json.dumps(s["function"], ensure_ascii=False)
+                info_tick = s["info_tick"] if s["info_tick"] is not None else "未知"
+                print(f"  FunctionFire tick={s['tick']} soldier_id={s['soldier_id']}  "
+                      f"FunctionInfo tick={info_tick} function={text}")
 
     if args.corpus:
         with open(args.corpus, "w", encoding="utf-8") as f:
             json.dump(corpus, f, ensure_ascii=False, indent=1)
         n = sum(len(v) for v in corpus.values())
-        print(f"\n汇总 {len(corpus)} 局、{n} 个开火函数 → {args.corpus}")
+        print(f"\n汇总 {len(corpus)} 份文件、{n} 条 FunctionFire 通知 → {args.corpus}")

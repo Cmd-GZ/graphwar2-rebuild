@@ -9,7 +9,7 @@ use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_recorder::GraphwarGameRecorder;
 use crate::graphwar_level_generator::{place_entity_x_abs, place_entity_y};
 use crate::graphwar_mode_manager::FunctionMode;
-use crate::graphwar_remote_event_handler::ModuleContainerRemoteHost;
+use crate::_scaffold::remote::ModuleContainerRemoteHost;
 use crate::graphwar_team_manager::GraphwarTeam;
 use std::collections::BTreeMap;
 use std::rc::Rc;

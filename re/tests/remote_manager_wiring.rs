@@ -30,9 +30,9 @@ use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
-use gw2_rebuild::graphwar_remote_event_handler::{
-    EXPLICIT_SERVER_TAGS, GraphwarRemoteEventHandler, ModuleContainerRemoteHost,
-};
+use gw2_rebuild::_scaffold::re_meta::graphwar_remote_event_handler::EXPLICIT_SERVER_TAGS;
+use gw2_rebuild::_scaffold::remote::ModuleContainerRemoteHost;
+use gw2_rebuild::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};

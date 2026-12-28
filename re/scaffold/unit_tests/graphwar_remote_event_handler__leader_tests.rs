@@ -1,4 +1,6 @@
     use super::*;
+    use crate::_scaffold::remote::ModuleContainerClientRemoteHost;
+
     fn table() -> (Rc<RefCell<GraphwarModuleContainer>>, Rc<RefCell<GraphwarPlayerManager>>) {
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let players = Rc::new(RefCell::new(GraphwarPlayerManager::default()));

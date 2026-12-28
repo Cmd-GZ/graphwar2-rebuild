@@ -328,7 +328,7 @@ fn observe(c: &mut GraphwarGameClient) -> Rc<RefCell<Vec<Value>>> {
 #[test]
 fn spectator_vote_generates_the_native_terrain_and_first_turn_only_when_eligible() {
     use gw2_rebuild::_scaffold::id_probe::IdProbe;
-    use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerClientRemoteHost;
+    use gw2_rebuild::_scaffold::remote::ModuleContainerClientRemoteHost;
     use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
     use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
 
@@ -733,7 +733,7 @@ fn setup_requests_check_state_before_accessing_any_other_manager() {
 #[test]
 fn setup_requests_keep_the_owners_id_and_defer_removal() {
     use gw2_rebuild::_scaffold::id_probe::IdProbe;
-    use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerClientRemoteHost;
+    use gw2_rebuild::_scaffold::remote::ModuleContainerClientRemoteHost;
 
     for player in [0, 35, u32::MAX] {
         let (modules, host) = ModuleContainerClientRemoteHost::with_live_server_modules();
@@ -822,7 +822,7 @@ fn mode_requests_read_live_state_and_forward_only_in_setup() {
 #[test]
 fn roster_requests_preserve_ids_colors_and_the_pending_removal_list() {
     use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::ServerScope};
-    use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerClientRemoteHost;
+    use gw2_rebuild::_scaffold::remote::ModuleContainerClientRemoteHost;
     use gw2_rebuild::graphwar_team_manager::TeamTable;
 
     let mut count = 0;

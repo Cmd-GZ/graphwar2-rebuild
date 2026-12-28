@@ -92,6 +92,28 @@ def scan(snapshot):
     return text + ''.join('\t'.join(map(str, row)) + '\n' for row in changes)
 
 
+def check_notifications(snapshot):
+    """Compare the CLI's chronological records with the separate per-turn audit."""
+    from parse_replay import fired_functions, load
+
+    stats = Counter()
+    for path in sorted(snapshot.iterdir()):
+        if not path.name.isdecimal():
+            continue
+        expected = sorted(turns(path), key=lambda row: row['fire'])
+        report = fired_functions(load(path))
+        for row, record in zip(expected, report, strict=True):
+            _, info_tick, text = row['before']
+            if record != dict(tick=row['tick'], info_tick=info_tick, soldier_id=row['soldier'],
+                              owner_id=row['soldier'], function=text):
+                raise ValueError(f'{path.name}:{row["fire"]}: notification or input mismatch')
+            stats['notifications'] += 1
+            stats['empty'] += text == ''
+            stats['different_ticks'] += info_tick != row['tick']
+            stats['during_calculation'] += row['state'] == CALC
+    return stats
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--snapshot', required=True, type=Path)
@@ -108,6 +130,8 @@ def main():
         OUT.write_text(text)
     elif OUT.read_text() != text:
         raise SystemExit(f'{OUT.name}: unexpected change in post-submit edits')
+    else:
+        print('FunctionFire', dict(check_notifications(args.snapshot)))
 
 
 if __name__ == '__main__':

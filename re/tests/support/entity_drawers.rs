@@ -5,7 +5,7 @@ use super::*;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
+use gw2_rebuild::_scaffold::remote::ModuleContainerRemoteHost;
 use serde_json::{json, Value};
 use std::time::Duration;
 

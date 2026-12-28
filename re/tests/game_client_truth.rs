@@ -26,9 +26,7 @@ fn offline_dispatchers_keep_their_own_module_sets() {
     use gw2_rebuild::graphwar_ban_list::GraphwarBanList;
     use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
     use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
-    use gw2_rebuild::graphwar_remote_event_handler::{
-        assemble_remote_modules, assemble_server_remote_modules,
-    };
+    use gw2_rebuild::_scaffold::remote::{assemble_remote_modules, assemble_server_remote_modules};
 
     for server in [false, true] {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));

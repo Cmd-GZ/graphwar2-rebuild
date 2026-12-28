@@ -11,9 +11,7 @@ use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-use gw2_rebuild::graphwar_remote_event_handler::{
-    ModuleContainerClientRemoteHost, ModuleContainerRemoteHost,
-};
+use gw2_rebuild::_scaffold::remote::{ModuleContainerClientRemoteHost, ModuleContainerRemoteHost};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
 use gw2_rebuild::turnstate::GameState;

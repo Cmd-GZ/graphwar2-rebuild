@@ -11,7 +11,7 @@ use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 #[cfg(not(feature = "player-build"))]
-use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
+use gw2_rebuild::_scaffold::remote::assemble_remote_modules;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::Token;

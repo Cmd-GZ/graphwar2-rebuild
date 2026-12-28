@@ -3,7 +3,7 @@ use gw2_rebuild::graphwar_effect_manager::GraphwarEffectManager;
 use gw2_rebuild::graphwar_event_handler::DISPATCH_NAME_TAGS;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
+use gw2_rebuild::_scaffold::remote::ModuleContainerRemoteHost;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::Value;
 use std::cell::RefCell;

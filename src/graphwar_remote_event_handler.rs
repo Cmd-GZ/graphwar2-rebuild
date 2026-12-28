@@ -4,12 +4,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 #[cfg(not(feature = "player-build"))]
-use crate::_scaffold::remote::server_probe;
-#[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::remote::{
-    assemble_remote_modules, assemble_server_remote_modules, ClientRemoteLog,
-    ModuleContainerClientRemoteHost, ModuleContainerRemoteHost, ServerRemoteLog,
-};
+use crate::_scaffold::remote::{server_probe, ClientRemoteLog, ServerRemoteLog};
 use crate::graphwar_ban_list::GraphwarBanList;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
@@ -37,10 +32,6 @@ use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::graphwar_turn_manager::GraphwarTurnManager;
-
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_remote_event_handler::*;
 
 macro_rules! manager {
     ($modules:expr, $kind:ident) => {{
@@ -447,12 +438,15 @@ impl GraphwarRemoteEventHandler {
         modules: &Weak<RefCell<GraphwarModuleContainer>>,
     ) {
         match event {
-            GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick }) => {
+            GraphwarEvent::TickReply(reply) => {
                 let clock = manager!(modules, GraphwarTickHandler);
                 let game = manager!(modules, GraphwarGameStateManager);
                 let state = game.borrow().game_state();
-                if tick_reply_updates_tick(state) {
-                    clock.borrow_mut().set_tick(current_tick);
+                if !matches!(
+                    state,
+                    GameState::SynchronizingResults | GameState::ExecutingResults
+                ) {
+                    clock.borrow_mut().set_tick(reply.current_tick);
                 }
             }
             GraphwarEvent::NewConnection(e) => {
@@ -724,22 +718,6 @@ pub fn truncate_game_name(name: &str) -> String {
 
 /// Trajectory sampling step passed to `GraphwarShotCalculator::calculate_function` on `FunctionPoints`.
 pub const FUNCTION_POINTS_STEP: f64 = crate::SERVER_STEP;
-
-/// Guard determining whether `TickReply` updates `GraphwarTickHandler::current_tick`:
-/// suppressed during `SynchronizingResults` and `ExecutingResults`.
-pub const fn tick_reply_updates_tick(state: GameState) -> bool {
-    let disc = match state {
-        GameState::Connecting => 0u8,
-        GameState::Setup => 1,
-        GameState::WaitingForFunctions => 2,
-        GameState::CalculatingResults => 3,
-        GameState::SynchronizingResults => 4,
-        GameState::ExecutingResults => 5,
-        GameState::EndingGame => 6,
-        GameState::Disconnected => 7,
-    };
-    (disc & 6) != 4
-}
 
 /// Map `BotAdded.level` into `(elite_count, per_slot_individuals, limit)`.
 pub const fn bot_difficulty_params(level: u32) -> (u32, u32, u32) {

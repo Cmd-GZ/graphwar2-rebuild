@@ -1357,7 +1357,7 @@ fn setup_messages_match_client_tables_cache_and_rich_text_ops() {
         graphwar_event::GraphwarEvent,
         graphwar_local_player_manager::GraphwarLocalPlayerManager,
         graphwar_player_manager::GraphwarPlayerManager,
-        graphwar_remote_event_handler::ModuleContainerRemoteHost,
+        _scaffold::remote::ModuleContainerRemoteHost,
         graphwar_setup_control::GraphwarSetupControl,
     };
     use serde::Deserialize;

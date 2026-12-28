@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::remote::ModuleContainerRemoteHost;
     use crate::events::Event;
     use std::rc::Rc;
 

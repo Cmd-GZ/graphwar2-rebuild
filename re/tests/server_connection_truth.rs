@@ -11,7 +11,7 @@ use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_server::{GameServerData, SERVER_MANAGER_NAMES, ROOM_INFO_UPDATE_EVENTS};
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
+use gw2_rebuild::_scaffold::remote::ModuleContainerRemoteHost;
 use gw2_rebuild::graphwar_server_connection_handler::{ConnectionInfo, GraphwarServerConnectionHandler, SUBSCRIPTIONS};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::{Value, json};
@@ -978,7 +978,7 @@ fn connection_time_is_sampled_before_peek_but_direct_replies_read_the_fresh_cloc
 
 #[test]
 fn uplink_diagnostics_match_the_formatted_linux_bytes_after_the_timestamp() {
-    use gw2_rebuild::graphwar_remote_event_handler::ClientRemoteLog::*;
+    use gw2_rebuild::_scaffold::remote::ClientRemoteLog::*;
     let row: Value = serde_json::from_str(
         include_str!("../fixtures/server_tick.jsonl").lines().last().unwrap()
     ).unwrap();

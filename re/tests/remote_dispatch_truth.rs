@@ -18,9 +18,8 @@ use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_color_manager::GraphwarColor;
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-use gw2_rebuild::graphwar_remote_event_handler::{
-    GraphwarRemoteEventHandler, EXPLICIT_SERVER_TAGS, FUNCTION_POINTS_STEP,
-};
+use gw2_rebuild::_scaffold::re_meta::graphwar_remote_event_handler::EXPLICIT_SERVER_TAGS;
+use gw2_rebuild::graphwar_remote_event_handler::{GraphwarRemoteEventHandler, FUNCTION_POINTS_STEP};
 use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 use gw2_rebuild::turnstate::GameState;

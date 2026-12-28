@@ -732,7 +732,7 @@ fn plane_draw_live_functions_comet_fade_axis_mode_and_disconnect_clear() {
     let mut plane = GraphwarPlaneCore::init(5, &mut host);
 
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
+    let modules = gw2_rebuild::_scaffold::remote::assemble_remote_modules(queue);
     let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
     let mut func_mgr = functions.borrow_mut();
     let mut soldiers = SoldierTable::default();
@@ -895,7 +895,7 @@ fn line_reconciliation_frees_the_right_handles_in_bucket_order() {
     for line in corpus.lines() {
         let run: Run = serde_json::from_str(line).unwrap();
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
+        let modules = gw2_rebuild::_scaffold::remote::assemble_remote_modules(queue);
         let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
         let mut manager = functions.borrow_mut();
         let mut drawer = FunctionDrawerCore::new();
@@ -1572,7 +1572,7 @@ fn function_input_missing_formula_clears_without_comparing_or_redrawing_first() 
         TimeMode::Timer1m,
     );
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
+    let modules = gw2_rebuild::_scaffold::remote::assemble_remote_modules(queue);
     let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
     for stored in [false, true] {
         if stored {
@@ -1654,7 +1654,7 @@ fn function_input_ready_submit_process_editable_gating_and_fx_button_sync() {
         TimeMode::Timer1m,
     );
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let modules = gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules(queue);
+    let modules = gw2_rebuild::_scaffold::remote::assemble_remote_modules(queue);
     let functions = modules.borrow().get_module::<GraphwarFunctionManager>().unwrap();
     let mut func_mgr = functions.borrow_mut();
     func_mgr.set_function(10, "x+1", None);

@@ -13,7 +13,7 @@ use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_evolutionator::FunctionResult;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
-use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
+use gw2_rebuild::_scaffold::remote::assemble_remote_modules;
 use gw2_rebuild::Token;
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};

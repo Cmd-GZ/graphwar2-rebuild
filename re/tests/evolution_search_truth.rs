@@ -18,7 +18,7 @@ use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
+use gw2_rebuild::_scaffold::remote::assemble_remote_modules;
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnHolder};

@@ -557,7 +557,7 @@ fn nested_turn_draws_do_not_replace_the_enclosing_room_stream() {
 #[test]
 fn server_start_publishes_native_prefix_once_without_flushing_the_callers_buffer() {
     use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
-    use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerClientRemoteHost;
+    use gw2_rebuild::_scaffold::remote::ModuleContainerClientRemoteHost;
     use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
     use gw2_rebuild::graphwar_team_manager::GraphwarTeamManager;
 

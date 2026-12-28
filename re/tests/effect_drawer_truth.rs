@@ -11,7 +11,7 @@ use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_event::{EffectInfoEvent, GraphwarEvent};
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
-use gw2_rebuild::graphwar_remote_event_handler::ModuleContainerRemoteHost;
+use gw2_rebuild::_scaffold::remote::ModuleContainerRemoteHost;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde::Deserialize;
 

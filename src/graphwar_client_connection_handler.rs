@@ -16,8 +16,6 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::graphwar_remote_event_handler::ModuleContainerRemoteHost;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::weak_caller::WeakCaller;
 

@@ -142,7 +142,8 @@ class Clock(Run):
             self.call(self.decode, buf + 80 * i, wire, len(payload))
             check(HIGH <= m.rq(buf + 80 * i) < HIGH + 74)
             m.wr(buf + 80 * i + 72, pack("<Q", t))
-        self.call(self.start, b, incoming)
+        # This call builds every checkpoint for 903 records before it returns.
+        self.call(self.start, b, incoming, timeout_us=120_000_000)
         check(m.rq(b + 24) == buf and m.rq(b + 32) == n)
         check(tables(m, b)["checkpoints"][0] == 10_808)
         self.queue = m.rq(self.client)

@@ -233,7 +233,7 @@ SECOND = {"end": [title("next"), state("WaitingForFunctions"), state("EndingGame
           "exit": [], "lost": [state("Disconnected")]}
 
 
-def contents(blob):
+def records(blob):
     decoder = zlib.decompressobj(31)
     data = decoder.decompress(blob) + decoder.flush()
     assert decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail
@@ -241,7 +241,11 @@ def contents(blob):
     rows = [json.loads(line) for line in data.decode("utf-8").splitlines()]
     for row in rows:
         assert row.keys() == {"tick", "event"} and type(row["tick"]) is int and 0 <= row["tick"] < 2**32
-    return [r["event"] for r in rows]
+    return rows
+
+
+def contents(blob):
+    return [r["event"] for r in records(blob)]
 
 
 def check(mode, frames, saved, lobby):

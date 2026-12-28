@@ -29,10 +29,11 @@ use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
+use gw2_rebuild::_scaffold::re_meta::graphwar_remote_event_handler::EXPLICIT_CLIENT_TAGS;
+use gw2_rebuild::_scaffold::remote::{ClientRemoteLog, ModuleContainerClientRemoteHost};
 use gw2_rebuild::graphwar_remote_event_handler::{
-    truncate_game_name, ClientRemoteLog, GraphwarRemoteEventHandler,
-    ModuleContainerClientRemoteHost, EXPLICIT_CLIENT_TAGS, REASON_INCOMPATIBLE_VERSION,
-    REASON_KICKED, REQUIRED_MAJOR_VERSION,
+    truncate_game_name, GraphwarRemoteEventHandler, REASON_INCOMPATIBLE_VERSION, REASON_KICKED,
+    REQUIRED_MAJOR_VERSION,
 };
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};

@@ -152,7 +152,7 @@ class Trial(Probe):
             "reply",
             frame("NewConnection", connection_id=92) + frame("GameStateInfo", game_state="Setup"),
         )
-        self.absent = HIGH if not path else MASK
+        self.absent = HIGH if self.original or self.rust_196 else MASK
 
         def owner(row):
             return m.rq(m.rq(row + 8))

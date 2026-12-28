@@ -24,7 +24,7 @@ struct Row {
 #[cfg(not(feature = "player-build"))]
 fn check_probe() {
     use gw2_rebuild::events::ALL_VARIANTS;
-    use gw2_rebuild::graphwar_remote_event_handler::{
+    use gw2_rebuild::_scaffold::remote::{
         ClientRemoteLog, ModuleContainerClientRemoteHost, ModuleContainerRemoteHost,
         ServerRemoteLog,
     };
