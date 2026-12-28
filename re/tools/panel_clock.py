@@ -41,7 +41,10 @@ def panel_sites(m):
         "Tick": "::get_module::<gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler>",
         "Turn": "::get_module::<gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager>",
         "GameState": "::get_module::<gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager>",
-        "deadline": "::GraphwarTurnManager>::get_end_of_turn_tick",
+        "deadline": (
+            "::GraphwarTurnManager>::get_end_of_turn_tick",
+            "::GraphwarTurnManager>::deadline_words",
+        ),
         "label_rtti": "::Label>>::check_rtti",
         "rich_rtti": "::RichTextLabel>>::check_rtti",
         "&str": "::Label>::set_text::<&str>",

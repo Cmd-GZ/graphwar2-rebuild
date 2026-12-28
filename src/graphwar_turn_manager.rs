@@ -345,7 +345,7 @@ impl GraphwarTurnManager {
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
-                end_of_turn_tick: if timer_on as u8 == 0 { 0 } else { tick },
+                end_of_turn_tick: if data.timer_on as u8 == 0 { 0 } else { data.end_of_turn_tick },
                 time_mode: time,
             }));
     }
@@ -377,10 +377,17 @@ impl GraphwarTurnManager {
         false
     }
 
-    /// Return `Some(end_of_turn_tick)` when the low bit of `timer_on` is set.
-    pub fn get_end_of_turn_tick(&self) -> Option<u32> {
+    /// Take a single snapshot for both deadline checks.
+    #[doc(hidden)]
+    pub fn deadline_words(&self) -> (u32, u32) {
         let data = self.data.lock().unwrap();
-        (data.timer_on & 1 != 0).then_some(data.end_of_turn_tick)
+        (data.timer_on, data.end_of_turn_tick)
+    }
+
+    /// The panel checks the low bit. The server requires the full flag to be one.
+    pub fn get_end_of_turn_tick(&self) -> Option<u32> {
+        let (flag, tick) = self.deadline_words();
+        (flag & 1 != 0).then_some(tick)
     }
 
     /// Rebroadcast `TurnModeInfo` on a new connection.
@@ -394,18 +401,14 @@ impl GraphwarTurnManager {
     }
 
     pub(crate) fn server_deadline(&self) -> Option<u32> {
-        let data = self.data.lock().unwrap();
-        (data.timer_on == 1).then_some(data.end_of_turn_tick)
+        let (flag, tick) = self.deadline_words();
+        (flag == 1).then_some(tick)
     }
 
     pub fn end_of_turn_payload(&self) -> (u32, u8) {
-        let data = self.data.lock().unwrap();
-        let tick = if data.timer_on as u8 == 0 {
-            0
-        } else {
-            data.end_of_turn_tick
-        };
-        (tick, if data.timer_on & 1 == 0 { 5 } else { 1 })
+        let (flag, tick) = self.deadline_words();
+        let tick = if flag as u8 == 0 { 0 } else { tick };
+        (tick, if flag & 1 == 0 { 5 } else { 1 })
     }
 
     /// Shuffle registered players, interleave teams, and rotate the starting offset.

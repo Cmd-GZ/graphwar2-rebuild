@@ -14222,3 +14222,66 @@ P=.reference/venv/bin/python
 .reference/venv/bin/python -B re/tools/replay_payloads.py --check --frozen
 GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --test replay_diff
 ```
+
+## 563. 面板和房间读哪一次计时
+
+〔观测〕[调用点与关房测试](../tools/turn_deadline_sites.py)从两个不同调用者解析实际目标。五份 2.0.60 原件中，每一份都让两个调用者共用同一带锁读取。房间检查标志字等于 1，面板只检查最低位。地址按各工具的映像地址列出，Windows 为 VA。
+
+| 原件 | 房间调用 | 面板调用 | 共同入口 |
+|---|---|---|---|
+| Linux | `0x4709ce` | `0x3dcd2c` | `0x462ec0` |
+| Android | `0x4a6c0c` | `0x3e1fb0` | `0x49a3d4` |
+| Windows | `0x180056000` | `0x180195683` | `0x18004aad0` |
+| macOS x86_64 | `0x1812cb` | `0x99735` | `0x193b10` |
+| macOS arm64 | `0x87b8c` | `0xc1460` | `0x97660` |
+
+〔逐位〕每份原件及本次三份 Linux 玩家库各 27 组输入，标志和截止值两字原样返回。用 2、3 等机器字区分调用者，仅在离线模拟器里测试。`0dee7b73` 三份库中，面板读取已经做过投影，房间另取或内联。现由 `deadline_words` 承接共同读取，保留 `get_end_of_turn_tick() -> Option<u32>` 给已有调用者用。名字与原件的对应关系和类型推断见 §565。
+
+〔观测〕到期发射用 `>=`，结束后回房用 `>`。Linux 回房先在 `0x4709fb` 查标志，再在 `0x470a04` 比较截止值，超出时才在 `0x470a0c` 查服务端身份。旧库先读身份。每个映像 18 组返回条件，3 组清标志、转 `Setup` 并入队。验收逐次检查读取顺序、阶段和事件头。
+
+〔逐位〕[完整帧测试](../tools/turn_deadline_frame.py)从无坐标的士兵进入换回合，比较发出的完整序列。Linux 原件、前后三对库各 31 帧，257 个事件，17 帧当帧发射。15 帧是有限时截止值回绕到小数值，另 2 帧来自刻意分离时钟的 3 项对照。后者固定事件刻 121，模块时钟产生的截止值分别为 120、121、122。前两项立即触发，最后一项继续等待。这里使用受控时钟，未测真人房间出现这些条件的频率。
+
+`NEW` 与 `OLD` 分别代表当前和 `0dee7b73` 的 Linux 玩家库。普通、录像和 rustc 1.96.0 v0 普通库各一份，路径参数可以重复。只有原件时可显式运行 `turn_deadline_sites.py --check --original-only`，不计入玩家库验收。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/turn_deadline_sites.py --check --previous "$OLD" --player "$NEW"
+"$P" -B re/tools/turn_deadline_frame.py --check --previous "$OLD" --player "$NEW"
+"$P" -B re/tools/panel_clock.py --check --negative --player "$NEW"
+"$P" -B re/tools/panel_refresh_clock.py --check --player "$NEW"
+```
+
+## 564. 收到计时事件后再发布什么
+
+〔观测〕本机换人使用房间设置的实际模式。切为无限时只清标志，保留先前截止值，广播零。收到 `EndOfTurnInfo` 时则保存报文中的截止值，包括无限时的非零输入。五个有限时档再次发布时都变成 `Timer1m`，无限时仍为 `TimerInf` 且发零。两种入口不能互换。[连续换人](../tools/turn_timer_edges.py)在空阵容中显式预填旧字，依次覆盖 36 种相邻设置、回绕至零及其两侧。两种回合模式各 133 次轮换、18 次接收，共各 286 条序列化记录，Linux 原件与三份新库逐位一致。
+
+〔观测〕Linux `0x463170` 写入两字后，先独占队列，`0x4631fe` 重读低字节，非零才在 `0x463205` 取截止值。模式沿用入参的最低位。旧库直接使用入参生成两项。[发布测试](../tools/deadline_projection.py)逐次核对锁、字段和入队顺序，每库 18 项入站、21 项直接调用、41 条序列化记录。另在独占队列时替换 5 组字段。传入 `(1,100)` 后换成 `(0,200)`，原件和新库发布零且仍为 `Timer1m`，旧库发 100。仅为区分数据来源的替换实验，未证明正常并发可以发生这种改写。
+
+〔逐位〕[Linux 与两种 macOS](../tools/turn_timer_inbound.py)执行真实模块查找，[Windows 和 Android](../tools/turn_setter_platforms.py)替代弱引用查找。从已解码的 6 档 × 3 个截止值出发，五份原件各 18 项均符合上述结果。Windows `0x18004ad70` 与 Android `0x49a708` 的 21 项直接调用仅标志 2 且截止非零的两项有差异。macOS 两架构各 5 项队列内替换也仅在改成 2 时有差异。x86_64 留下非零值，arm64 发零。真实入站路径只生成 0 和 1，异常字试验不能作为联机平台差异。
+
+〔观测〕离线模型从 `TimeMode::seconds` 计算名义 60 Hz 预算，字符串与编号沿用现有解码。保留有符号时间轴、未知档位的无截止结果及诊断回拨时的饱和减法。正式时钟仍用每步 16,666,666 ns，回合截止仍为 `u32` 回绕加法。旧研究入口由条件导出保留。干净构建的验收另见[构建说明](18-build.md)。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/deadline_projection.py --check --negative --previous "$OLD" --player "$NEW"
+"$P" -B re/tools/turn_timer_edges.py --check --player "$NEW"
+"$P" -B re/tools/turn_timer_inbound.py --check --negative
+"$P" -B re/tools/turn_setter_platforms.py --check --negative
+```
+
+## 565. 初次构造时的截止字与类型推断
+
+〔逐位〕[构造探针](../tools/turn_timer_init.py)在五份原件的循环分配助手中分别预填 4 个不同的栈字，初始标志恒为零，截止字跟随初始内容。两个相邻位置的负对照都不改变截止字。Windows 独立的 `GraphwarTurnData::new`（`0x18004a6f0`）只写返回区的 `[0,36)` 与 `[40,89)`，跳过截止字及末尾填充。此处只报告内存写入，不能把未写入的字节当作有效的 Rust 值。
+
+〔观测〕[编译模型](../tools/turn_timer_model.py)分别使用 Linux rustc 1.96.0 和 1.99.1，另用 1.99.1 交叉生成 Windows GNU 及 Android arm64 的汇编。每组穷举八种模型共 1,272 个顶层声明顺序。向量与游标放在同一子结构时，`Option<u32>` 和同形自定义枚举各有 24 个顺序命中大小 96、偏移 0/24/32/40/88。其余 1,224 个模型未命中。两种命中的类型都能生成服务端比较全字、面板测试低位的指令。把服务端写成 `if let` 后只测试最低位。显式指定 C 布局的数对也能生成这两种判断，但默认初始化会写满两字。
+
+〔推断〕带载荷的枚举和嵌套容器更符合这些自然布局样本，原始字段类型仍未知。复原端保留显式初始化的两字，避免读取未初始化载荷，也保留现有研究接口对任意标志字的描述能力。共同读取的符号名、初建时多写的四字节和源码类型均列入 [C-38](CONFLICTS.md)。本节没有据此上调函数或结构的复原率。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/turn_timer_init.py --check
+"$P" -B re/tools/turn_timer_model.py --check --cc "$RUSTC96"
+for t in x86_64-unknown-linux-gnu x86_64-pc-windows-gnu aarch64-linux-android; do
+  "$P" -B re/tools/turn_timer_model.py --check --cc "$RUSTC99" --target "$t"
+done
+```

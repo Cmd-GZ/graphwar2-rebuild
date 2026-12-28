@@ -122,7 +122,7 @@
 | `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 1 | 观测 |
 | `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 9 | 观测 |
 | `graphwar_game_server.rs` | 3 | 86 | `src/graphwar_game_server.rs` | 23 | 逐位 |
-| `graphwar_game_state_manager.rs` | 33 | 207 | `src/graphwar_game_state_manager.rs` | 62 | 逐位 |
+| `graphwar_game_state_manager.rs` | 33 | 207 | `src/graphwar_game_state_manager.rs` | 61 | 逐位 |
 | `graphwar_graphics_manager.rs` | 6 | 8 | `src/graphwar_graphics_manager.rs` | 10 | 观测 |
 | `graphwar_id_maker.rs` | 0 | 0 | `src/graphwar_id_maker.rs` | 1 | 逐位 |
 | `graphwar_lan_broadcaster_v6.rs` | 4 | 4 | `src/graphwar_lan_broadcaster_v6.rs` | 21 | 观测 |
@@ -161,8 +161,8 @@
 | `graphwar_target_manager.rs` | 3 | 4 | `src/graphwar_target_manager.rs` | 13 | 观测 |
 | `graphwar_team_manager.rs` | 7 | 10 | `src/graphwar_team_manager.rs` | 20 | 观测 |
 | `graphwar_texture_loader.rs` | 1 | 1 | `src/graphwar_texture_loader.rs` | 34 | 观测 |
-| `graphwar_tick_handler.rs` | 2 | 3 | `src/graphwar_tick_handler.rs` | 26 | 逐位 |
-| `graphwar_turn_manager.rs` | 14 | 45 | `src/graphwar_turn_manager.rs` | 30 | 逐位 |
+| `graphwar_tick_handler.rs` | 2 | 3 | `src/graphwar_tick_handler.rs` | 23 | 逐位 |
+| `graphwar_turn_manager.rs` | 14 | 45 | `src/graphwar_turn_manager.rs` | 31 | 逐位 |
 | `graphwar_version.rs` | 0 | 0 | `src/graphwar_version.rs` | 1 | 观测 |
 | `graphwar_video_writer.rs` | 3 | 4 | `src/graphwar_video_writer.rs` | 9 | 观测 |
 
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、1730 条 `fn`） | `07a15a8645a6e50f5bc468b099ca7453d3e60bc7da98813b736a875b98b88f16` |
+| `src/` 树（83 个文件、1727 条 `fn`） | `fc244b737bd79ba7b761694989107d9db4f699a0e3e4a005e8fd4de6d91eeb87` |
 

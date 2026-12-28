@@ -60,9 +60,24 @@
     /// 非标准输入 2 在 0x4631fe 的低字节检查中保留 tick，
     /// 在 0x4631e0 的最低位检查中产生 TimerInf。3 也保留 tick，产生 Timer1m。
     #[test]
+    fn untimed_turn_retains_the_previous_tick_but_publishes_zero() {
+        let tm = GraphwarTurnManager::default();
+        {
+            let mut data = tm.data.lock().unwrap();
+            data.start_timer(85, crate::graphwar_mode_manager::TimeMode::Timer1m);
+            data.start_timer(90, crate::graphwar_mode_manager::TimeMode::TimerInf);
+        }
+        assert_eq!(tm.deadline_words(), (0, 3685));
+        assert_eq!(tm.get_end_of_turn_tick(), None);
+        assert_eq!(tm.server_deadline(), None);
+        assert_eq!(tm.end_of_turn_payload(), (0, 5));
+    }
+
+    #[test]
     fn set_end_of_turn_tick_uses_the_low_bit_for_the_mode_but_byte_zero_for_the_tick() {
         let mut tm = GraphwarTurnManager::default();
         tm.set_end_of_turn_tick(2, 100);
+        assert_eq!(tm.deadline_words(), (2, 100));
         assert_eq!(
             tm.end_of_turn_payload(),
             (100, 5),
@@ -70,6 +85,7 @@
         );
         assert_eq!(tm.server_deadline(), None);
         tm.set_end_of_turn_tick(3, 200);
+        assert_eq!(tm.deadline_words(), (3, 200));
         assert_eq!(tm.get_end_of_turn_tick(), Some(200));
         assert_eq!(tm.server_deadline(), None);
         assert_eq!(tm.end_of_turn_payload(), (200, 1), "奇 ⇒ 判别值 1");

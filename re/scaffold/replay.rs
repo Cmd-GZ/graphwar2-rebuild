@@ -657,9 +657,9 @@ pub fn parse_line(line: &str) -> Option<ReplayEvent> {
 // 播放器：按 tick 推进
 // ---------------------------------------------------------------------------
 
-/// tick 时钟（`docs/35` §2：**精确 60 ticks/秒**）。
+/// Nominal rate for the offline replay driver.
 #[cfg(not(feature = "player-build"))]
-pub const TICKS_PER_SECOND: i64 = 60;
+pub use crate::server::TICKS_PER_SECOND;
 
 /// 按 tick 推进的播放器：游标 + 累加局面。
 ///

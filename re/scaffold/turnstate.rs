@@ -24,6 +24,8 @@
 
 pub use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_game_state_manager::GraphwarGameResult;
+use crate::graphwar_mode_manager::TimeMode;
+use crate::server::TICKS_PER_SECOND;
 
 /// 驱动状态机的事件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +83,28 @@ pub fn winner_byte(team1_alive: bool, team2_alive: bool, turn_limit_set: bool) -
     GraphwarGameResult::from_alive(team1_alive, team2_alive, turn_limit_set) as u8
 }
 
+/// Turn budget for the offline model and its event checks.
+pub const fn time_mode_turn_ticks(mode: TimeMode) -> Option<u32> {
+    match mode.seconds() {
+        Some(seconds) => Some(seconds * TICKS_PER_SECOND as u32),
+        None => None,
+    }
+}
+
+/// Unknown names and untimed turns have no deadline in the offline model.
+pub fn turn_duration_ticks(time_mode: &str) -> Option<i64> {
+    time_mode_turn_ticks(TimeMode::from_str(time_mode)?).map(i64::from)
+}
+
+/// Preserve the signed offline timeline. The live turn manager wraps at u32.
+pub fn end_of_turn_tick(turn_start_tick: i64, time_mode: &str) -> Option<i64> {
+    turn_duration_ticks(time_mode).map(|duration| turn_start_tick + duration)
+}
+
+pub fn end_of_turn_tick_wire(turn_start_tick: i64, time_mode: &str) -> i64 {
+    end_of_turn_tick(turn_start_tick, time_mode).unwrap_or(0)
+}
+
 /// Outcome of a single turn-clock check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnAction {
@@ -93,7 +117,7 @@ pub enum TurnAction {
 /// 60 Hz turn countdown and timeout auto-fire tracker for offline/flow harnesses.
 #[derive(Debug, Clone)]
 pub struct TurnClock {
-    time_mode: crate::graphwar_mode_manager::TimeMode,
+    time_mode: TimeMode,
     elapsed_ticks: i64,
     tick_remainder: f64,
     auto_fired: bool,
@@ -133,9 +157,7 @@ impl TurnClock {
 
     /// Returns the turn duration in 60 Hz ticks, or `None` for `TimerInf`.
     pub fn turn_duration_ticks(&self) -> Option<i64> {
-        self.time_mode
-            .seconds()
-            .map(|s| s as i64 * crate::graphwar_tick_handler::TICKS_PER_SECOND)
+        time_mode_turn_ticks(self.time_mode).map(i64::from)
     }
 
     /// Returns the deadline tick relative to the start of the turn.
@@ -146,7 +168,7 @@ impl TurnClock {
     /// Advances the clock by `seconds` (accumulating fractional 60 Hz ticks) and returns total elapsed ticks.
     pub fn advance(&mut self, seconds: f64) -> i64 {
         if seconds > 0.0 {
-            self.tick_remainder += seconds * crate::graphwar_tick_handler::TICKS_PER_SECOND as f64;
+            self.tick_remainder += seconds * TICKS_PER_SECOND as f64;
             let whole = self.tick_remainder.floor();
             self.tick_remainder -= whole;
             self.elapsed_ticks += whole as i64;
@@ -159,7 +181,7 @@ impl TurnClock {
         let total = self.turn_duration_ticks()? as f64;
         Some(
             ((total - self.elapsed_ticks as f64)
-                / crate::graphwar_tick_handler::TICKS_PER_SECOND as f64)
+                / TICKS_PER_SECOND as f64)
                 .max(0.0),
         )
     }
@@ -220,21 +242,40 @@ pub struct ClockSnapshot {
     pub auto_fired_total: i64,
 }
 
-fn time_mode_at(index: u8) -> crate::graphwar_mode_manager::TimeMode {
-    use crate::graphwar_mode_manager::TimeMode;
-    match index {
-        0 => TimeMode::Timer30s,
-        1 => TimeMode::Timer1m,
-        2 => TimeMode::Timer2m,
-        3 => TimeMode::Timer3m,
-        4 => TimeMode::Timer5m,
-        _ => TimeMode::TimerInf,
-    }
+fn time_mode_at(index: u8) -> TimeMode {
+    TimeMode::from_u8(index).unwrap_or(TimeMode::TimerInf)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deadline_keeps_offline_width_and_fallbacks() {
+        let mut clock = TurnClock::new(5);
+        let start = i64::from(u32::MAX);
+        for (index, name, duration) in [
+            (0, "Timer30s", 1800),
+            (1, "Timer1m", 3600),
+            (2, "Timer2m", 7200),
+            (3, "Timer3m", 10800),
+            (4, "Timer5m", 18000),
+        ] {
+            clock.set_time_mode(index);
+            assert_eq!(clock.turn_duration_ticks(), Some(duration));
+            assert_eq!(end_of_turn_tick_wire(start, name), start + duration);
+            assert_eq!(end_of_turn_tick(-duration, name), Some(0));
+        }
+        for name in ["TimerInf", "timer1m", "Timer1m ", "", "Timer4m"] {
+            assert_eq!(end_of_turn_tick(start, name), None);
+            assert_eq!(end_of_turn_tick_wire(start, name), 0);
+        }
+        for index in [5, 6, 255] {
+            clock.set_time_mode(index);
+            assert_eq!(clock.snapshot().time_mode, 5);
+            assert_eq!(clock.end_of_turn_tick(), None);
+        }
+    }
 
     /// 真实对局里观察到的状态序列（相邻重复已去掉）。
     const CAPTURED: [GameState; 14] = [

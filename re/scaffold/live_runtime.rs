@@ -309,8 +309,11 @@ pub(crate) fn state_sync_progress_from_diag(
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub(crate) fn fractional_tick_from(core: &GraphwarGameClient) -> f64 {
-    let th = core.get_module::<GraphwarTickHandler>();
-    let guard = th.borrow();
+    saturated_tick(&core.get_module::<GraphwarTickHandler>().borrow())
+}
+
+// Probes can rewind before the accumulated time. The live getter uses strict subtraction.
+fn saturated_tick(guard: &GraphwarTickHandler) -> f64 {
     let elapsed = guard.now().saturating_duration_since(guard.base);
     let rem = elapsed.saturating_sub(guard.elapsed);
     f64::from(guard.current_tick)
@@ -996,12 +999,7 @@ impl LiveGameClient {
     }
 
     pub fn fractional_tick(&self) -> f64 {
-        let th = self.module::<GraphwarTickHandler>();
-        let guard = th.borrow();
-        let elapsed = guard.now().saturating_duration_since(guard.base);
-        let rem = elapsed.saturating_sub(guard.elapsed);
-        f64::from(guard.current_tick)
-            + rem.as_secs_f64() / crate::graphwar_tick_handler::tick_seconds()
+        saturated_tick(&self.module::<GraphwarTickHandler>().borrow())
     }
 
     /// Subsecond elapsed time at the frozen instant, or `NANOS_PER_SECOND` while running.

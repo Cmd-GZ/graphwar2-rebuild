@@ -34,7 +34,10 @@ use self::GraphwarGameState as GameState;
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_game_state_manager::*;
+pub use crate::_scaffold::{
+    re_meta::graphwar_game_state_manager::*,
+    turnstate::time_mode_turn_ticks,
+};
 
 /// Eight-phase room and match lifecycle shared across server, client, and protocol events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -168,18 +171,6 @@ pub const OBSTACLE_HOLE_RADIUS: f64 = 0.5;
 
 /// Path sampling step in board units used by `GraphwarShotCalculator`.
 pub const SHOT_STEP: f64 = 0.01;
-
-/// Maps a `TimeMode` setting to its per-turn tick budget at 60 Hz (`None` for unlimited).
-pub const fn time_mode_turn_ticks(mode: TimeMode) -> Option<u32> {
-    match mode {
-        TimeMode::Timer30s => Some(1800),
-        TimeMode::Timer1m => Some(3600),
-        TimeMode::Timer2m => Some(7200),
-        TimeMode::Timer3m => Some(10800),
-        TimeMode::Timer5m => Some(18000),
-        TimeMode::TimerInf => None,
-    }
-}
 
 /// Alias for [`crate::graphwar_shot_calculator::GraphwarShotResult`].
 pub use crate::graphwar_shot_calculator::GraphwarShotResult as ShotResult;
@@ -865,10 +856,10 @@ impl GraphwarGameStateManager {
                 self.fire_functions();
             }
         }
-        if self.is_server
-            && self
-                .return_to_setup_tick
-                .is_some_and(|end| current_tick > end)
+        if self
+            .return_to_setup_tick
+            .is_some_and(|end| current_tick > end)
+            && self.is_server
         {
             self.return_to_setup_tick = None;
             self.set_state(GameState::Setup);

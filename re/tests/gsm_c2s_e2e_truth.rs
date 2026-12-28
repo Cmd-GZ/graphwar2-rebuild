@@ -822,6 +822,7 @@ fn full_e2e_c2s_to_gsm_to_s2c_lifecycle_converges_server_and_client() {
         })
     )));
     let expected_deadline = 500 + time_mode_turn_ticks(TimeMode::Timer2m).unwrap();
+    assert_eq!(expected_deadline, 7700);
     assert!(start_events.iter().any(|e| matches!(
         e,
         GraphwarEvent::EndOfTurnInfo(EndOfTurnInfoEvent { end_of_turn_tick, time_mode })

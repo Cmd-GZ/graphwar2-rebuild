@@ -1,5 +1,5 @@
 //! Fixed-step 60 Hz simulation clock (`GraphwarTickHandler`), monotonic sub-tick
-//! interpolation, periodic `TickRequest` scheduling, and per-turn duration helpers.
+//! interpolation and periodic `TickRequest` scheduling.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -13,36 +13,15 @@ use crate::weak_caller::WeakCaller;
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
-pub use crate::_scaffold::{re_meta::graphwar_tick_handler::*, server::tick_at};
-
-/// Nominal simulation tick rate in ticks per second.
-pub const TICKS_PER_SECOND: i64 = 60;
+pub use crate::_scaffold::{
+    re_meta::graphwar_tick_handler::*,
+    server::{tick_at, TICKS_PER_SECOND},
+    turnstate::{end_of_turn_tick, end_of_turn_tick_wire, turn_duration_ticks},
+};
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_tick_handler__tests.rs"]
 mod tests;
-
-/// Returns the turn duration in ticks for `time_mode`, or `None` for `TimerInf` / unknown modes.
-pub fn turn_duration_ticks(time_mode: &str) -> Option<i64> {
-    Some(match time_mode {
-        "Timer30s" => 30 * TICKS_PER_SECOND,
-        "Timer1m" => 60 * TICKS_PER_SECOND,
-        "Timer2m" => 120 * TICKS_PER_SECOND,
-        "Timer3m" => 180 * TICKS_PER_SECOND,
-        "Timer5m" => 300 * TICKS_PER_SECOND,
-        _ => return None,
-    })
-}
-
-/// Computes the deadline tick for a turn starting at `turn_start_tick` under `time_mode`.
-pub fn end_of_turn_tick(turn_start_tick: i64, time_mode: &str) -> Option<i64> {
-    turn_duration_ticks(time_mode).map(|d| turn_start_tick + d)
-}
-
-/// Returns the wire representation of the turn deadline tick (`0` for untimed `TimerInf`).
-pub fn end_of_turn_tick_wire(turn_start_tick: i64, time_mode: &str) -> i64 {
-    end_of_turn_tick(turn_start_tick, time_mode).unwrap_or(0)
-}
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_tick_handler__end_of_turn_tests.rs"]
@@ -60,6 +39,7 @@ pub const NANOS_PER_SECOND: u32 = 1_000_000_000;
 /// Interval in ticks between periodic `TickRequest` sync messages.
 pub const TICKS_PER_REQUEST: u32 = 60;
 
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 /// Returns the duration of one simulation tick in seconds (`16_666_666 / 1e9`).
 pub fn tick_seconds() -> f64 {
     TICK.as_secs_f64()

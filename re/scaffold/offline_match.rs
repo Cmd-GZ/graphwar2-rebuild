@@ -78,6 +78,7 @@ use crate::plane::{empty_mask, rasterize};
 use crate::_scaffold::protocol::{emit_effect_info, emit_function_points, emit_life_queued_death};
 use crate::_scaffold::rng::ChaCha12;
 use crate::server::{tick_at, RoomState};
+use crate::turnstate::end_of_turn_tick_wire;
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, ShotOutcome, Target};
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::graphwar_turn_manager::{self, TurnDecision};
@@ -1157,13 +1158,8 @@ impl OfflineMatch {
                 msgs.push(crate::_scaffold::protocol::emit_turn_info(p, s));
             }
         }
-        // `EndOfTurnInfo` 与 `GameStateInfo` 各**一条**。
-        //
-        // ⚠️ `end_of_turn_tick` 在真回放里恒为 **0**（`1793884702` 三回合全是
-        // `{"end_of_turn_tick":0,"time_mode":"TimerInf"}`），而 `graphwar_tick_handler::end_of_turn_tick_wire`
-        // 给的是 `start + 时长`。这两个数在 `docs/41` 就没对上过，是**已知分歧**；
-        // 本函数沿用逐玩家路径的发法（不在这里另造一个数）。
-        let end = crate::graphwar_tick_handler::end_of_turn_tick_wire(start_tick, time_mode);
+        // One shared deadline per turn. Untimed turns publish zero.
+        let end = end_of_turn_tick_wire(start_tick, time_mode);
         msgs.push(crate::_scaffold::protocol::emit_end_of_turn(end, time_mode));
         msgs.push(crate::_scaffold::protocol::emit_game_state("WaitingForFunctions"));
         (msgs, starts)
@@ -1556,7 +1552,7 @@ impl OfflineMatch {
         let start_tick = self.tick_now(now_ms);
         self.turn_start_tick = start_tick;
         self.time_mode = time_mode.to_string();
-        let end = crate::graphwar_tick_handler::end_of_turn_tick_wire(start_tick, time_mode);
+        let end = end_of_turn_tick_wire(start_tick, time_mode);
         vec![
             crate::_scaffold::protocol::emit_turn_info(player_id, soldier_id),
             crate::_scaffold::protocol::emit_end_of_turn(end, time_mode),

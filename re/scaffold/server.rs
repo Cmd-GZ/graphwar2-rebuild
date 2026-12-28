@@ -3,11 +3,14 @@
 
 pub use crate::_scaffold::offline_handshake::{on_new_connection, to_wire, RoomState};
 
+/// Nominal rate for offline scenarios. Live steps have integer nanosecond length.
+pub const TICKS_PER_SECOND: i64 = 60;
+
 /// Estimate the tick nearest to a packet timestamp for offline scenarios.
 /// Live clocks advance only after a complete step has elapsed.
 pub fn tick_at(base_tick: i64, base_ms: i64, now_ms: i64) -> i64 {
     let dt = now_ms - base_ms;
-    let ticks = (dt as f64) * (crate::graphwar_tick_handler::TICKS_PER_SECOND as f64) / 1000.0;
+    let ticks = (dt as f64) * (TICKS_PER_SECOND as f64) / 1000.0;
     base_tick + ticks.round() as i64
 }
 
