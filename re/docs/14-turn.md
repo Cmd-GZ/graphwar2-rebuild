@@ -104,7 +104,7 @@ Setup
 
 ### 3.2 三段流程与广播分组（130/130 多发批验证）
 
-同时回合制的一批结算是一个整体事务，分组规则为**「前缀按类型分组，死亡块按飞行时间升序，后缀按发交替」**〔观测〕：
+〔观测〕回放可见的 130 批中，激活与爆炸按射手交替。有死亡特效的 106 批中，特效按起始刻非降序连续出现。回放缺少的预告另用 Linux 原版房间检查，详见[验证 §648](06-verification.md#648-同时回合先预告什么哪一刻执行)。下图分开表示发出预告和到期执行。
 
 ```text
 [收集阶段]
@@ -121,19 +121,21 @@ Setup
   GameStateInfo(SynchronizingResults)
 
 [广播阶段]
-  [EffectInfo(DeathEffect / AshEffect)] × D   ← 混排为连续块，按 start_tick 升序（106/106）
-  [QueueDestroyObstacle] × B                  ← 回放不记录；真帧成对出现
+  QueueDestroyObstacle × B                    ← 先按碰撞点下标排程
+  (LifeQueuedDeath
+   + EffectInfo(DeathEffect / AshEffect)) × D ← 每名死者一对
   (FunctionActive(owner, active_tick)
    + EffectInfo(ExplosionEffect)) × N         ← 每发一对（130/130）
   GameStateInfo(ExecutingResults)
 
-[延迟段]
+[到期时按各自队列执行，两行之间无固定先后]
   LifeInfo{entity_id, alive: false} × D
   DestroyObstacle × B
 ```
 
+- **到期次序**。〔观测〕两人同时命中、两处挖洞也在同一刻到期时，生命与障碍两组回调谁先运行，哪组消息就先到。四条预告的排列不能用来预测该刻两组消息的先后。
 - **批内射手顺序**：130/130 严格等于本回合 **`TurnInfo` 的公告顺序 ∩ 实际提交者**（不是 id 序、提交到达序或爆炸时刻序）。`TurnInfo` 本身的玩家排列来自 HashMap 随机迭代序〔观测〕。
-- **死亡特效**。〔观测〕结算读取实体效果表。`0x474a10` 在建兵时检查继承的皮肤，`0x4741a0` 在收到外观消息时检查皮肤。以 `bot_` 开头会将所属士兵设为 `Ash`。后者收到其他前缀时直接返回，不能据此认定会切回 `Death`。
+- **死亡特效**。〔观测〕结算读取实体效果表。`0x474a10` 在建兵时检查继承的皮肤，`0x4741a0` 在收到外观消息时检查皮肤。以 `bot_` 开头会将所属士兵设为 `Ash`。后者收到其他前缀时直接返回，实测依次收到 `bot_0`、`red` 后仍登记 `Ash`。若变更恰好与最后的计算确认同刻被处理，即使先广播新外观，这次命中也可能仍取旧特效，见[验证 §647](06-verification.md#647-皮肤到达和命中特效)。
 - **实现落点**。联机房间在 `src/graphwar_game_state_manager.rs` 的 `fire_functions` 与 `execute_results` 中计算和排程。`re/scaffold/offline_match.rs::Match::fire_batch` 用于离线模拟。
 
 ---
@@ -231,7 +233,7 @@ Setup
 
 ## 6. 对局界面控制器（`graphwar_play_screen_control`）
 
-`graphwar_play_screen_control` 有 10 个已定位函数，位于 `0x3d9000`..`0x3dcbb0` 与 `0x522070`（实现骨架见 `src/graphwar_play_screen_control.rs`）〔观测〕：
+`graphwar_play_screen_control` 有 10 个已定位函数，位于 `0x3d9000`..`0x3dcbb0` 与 `0x522070`（见 `src/graphwar_play_screen_control.rs`）〔观测〕：
 
 | # | x86 vaddr | 大小 | 职责 | 证据等级 |
 |---:|---|---:|---|---|
@@ -242,18 +244,19 @@ Setup
 | 5 | `0x3db3e0` | `0x1090` | 往胜利横幅展示位填入 `SkinIcon` / `FaceIcon` / `HatIcon` 贴图（被 `0x3da130` 调 3 次） | 观测 |
 | 6–7 | `0x3dc470` / `0x3dc630` | `0x1c0`×2 | 小整数键哈希表查找节点句柄 | 推断 |
 | 8 | `0x3dc7f0` | `0x3c0` | 通过 `*0x9bb030`（`0x514b40`）订阅 `function_info_event` 与 `function_fire_event` | 观测 |
-| 9 | `0x3dcbb0` | `0x2250` | **界面聚合刷新**：更新 `f(x) = ` / `dy/dx = ` 文本、5 控件组与颜色调制（无状态机分支） | 观测 |
+| 9 | `0x3dcbb0` | `0x2250` | **界面聚合刷新**：更新 `f(x) = ` / `dy/dx = ` 文本、5 控件组与颜色调制 | 观测 |
 | 10 | `0x522070` | `0x480` | 捕获 `TimerLabel` / `ViewFunctionButton` / `ShowNames` / `PlayPauseButton` / `YButton` 的闭包 | 观测 |
 
 **关键边界事实**：
 - **视图切换 5 控件**：`LeftButtonGrid`、`RightButtonGrid`、`FireContainer`（对局视图开启）与 `LeftReplaysButtonsGrid`、`RightReplaysButtonsGrid`（回放视图开启），通过 `*0x9ba978`（addend `0x8ab200`，强推断 `CanvasItem::set_visible`）设置布尔值〔观测〕。
 - **不负责弹道清除**：本模块 10 个函数均不引用 `function_active_event` 或 `function_points_event`。事件到达时的部分 UI 反应被内联进了 `graphwar_remote_event_handler`（`0x3dee00` 含 11 条本模块行号锚点），结算弹窗由 `graphwar_root_node` 的 `0x3a5760` 触发。`0x3afcf0` 则在战役退出或返回 `Setup` 时检查上一帧是否处于结算状态，详见[验证 §103](06-verification.md#103-战役胜利后的存档时机)〔观测〕。
 
+〔观测〕[结算弹窗](06-verification.md#188-结算时的客户端与头像槽)在胜方确定时显示 `Team 1 Victory!` 或 `Team 2 Victory!`。本地真人仅代表一队时，副标题按输赢写 `YOU lOST`（小写 l）或 `YOU WON`。两队都有或都没有本地真人时，副标题为空。平局写 `Tie!` 和 `YOU DID NOT WIN`。结果字节为 3 时保留旧显示。
+
+〔观测〕[面板刷新](06-verification.md#650-对局面板怎样取得客户端和时钟)以 `GraphwarBackend` 为第二实参。`+0x1e0` 是内嵌客户端首字，检查事件队列引用是否为空。`+0x220` 是这个客户端的模块容器引用。这里只能确定字段位置与用途。
+
 ---
 
 ## 7. 仍未确定项
 
-1. **`DeathEffect` 与 `AshEffect`** 的选择条件〔未知〕。
-2. **时限的源码类型**〔未知〕。服务端身份和回房时间的写入已有[构造和回合结束记录](06-verification.md#282-状态机的初始事件与查询时点)。计时器两个字的原始声明仍见 [C-38](CONFLICTS.md)。
-3. **`0x3da130` 胜负横幅选择逻辑**（6 条文案分别对应何种输入分支）以及 **`0x3dcbb0` 入参 `[T_b+0x1e0]/[+0x220]`** 的具体类型〔未知〕。
-4. **`QueueDestroyObstacle` 在同时回合批内的精确排序位置**〔未知〕。
+**时限的源码类型**〔未知〕。服务端身份和回房时间的写入已有[构造和回合结束记录](06-verification.md#282-状态机的初始事件与查询时点)。计时器两个字的原始声明仍见 [C-38](CONFLICTS.md)。

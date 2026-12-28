@@ -398,6 +398,8 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 18.1 粒子组在场景中的时序
 
+〔观测〕登记表、待启动编号和活跃组各有自己的寿命。受控时钟回绕时，登记过期的编号能留在待处理表中。同号再登记后，两次构组只留下一个结果，却都会消耗随机数。见[06-verification.md §649](06-verification.md#649-特效登记过期后绘制器还在等谁)。
+
 〔观测〕`EffectDrawer` 每次通过场景树寻找 `GraphwarRootNode`，从根节点取得后端。绘制器在 `ready` 注册两个捕获自身的回调。第一个只把事件 44 的 ID 放入待处理表。第二个在事件 0 到达时用缓存的时钟和障碍管理器推进活跃组，无需重借后端。`process` 每帧查当前客户端，按最新记录建组，已过起点的组执行一次快进。没有客户端则只清空活跃组。`GraphwarPlane::clear_state` 替换活跃组表，待处理 ID 和缓存的管理器都保留。动态棋盘查找、清场、借用与随机源的对照见[验证记录](06-verification.md#177-动态棋盘的根节点与粒子步进)。
 
 〔逐位〕已知粒子字段的受控数据见 [06-verification.md](06-verification.md) §34。〔观测〕实机 `re/tools/replay_roundtrip.gd` 验证停在第 1 刻时无组，单步至第 3 刻后下一帧才创建 7301，连画两帧仍保持同一粒子状态。第 11 刻转相，第 12 刻创建 7302。切换回放和断开连接均经过原场景。〔未知〕原版现场随机流、组间遍历顺序和最终像素不在这项检查内。
@@ -774,7 +776,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕`GraphwarPlayScreenControl::process 0x3dcbb0` 在等待发射阶段先列当轮士兵的原始输入，再逆序读取历史，其他阶段只读历史。每条按玩家 ID 取名字和颜色，详见[面板刷新](06-verification.md#184-对局面板四段刷新与回放按钮)。Windows 消费点 RVA `0x1954e0`、格式化 RVA `0x191ee0` 见 `fixtures/windows_function_history_evidence.json`。回放后退时重建记录器，前进时按顺序重放。可复算实例见 [回放手册](guide/08-回放格式.md) §2 和 [验证方法](06-verification.md) §10。
 
-## 33. 实体特效登记表：`AshEffect` / `DeathEffect` / `SparkEffect` 在出生时定死
+## 33. 实体特效登记表与迟到的皮肤
+
+〔观测〕命中时读当时的登记值。原版 Linux 同一刻先广播 `bot_0`、再处理最后的计算确认时，两名士兵的登记要到结算后才变。这一发仍是 `DeathEffect`。把换肤提前一刻，结果变为 `AshEffect`。时点与对照见[06-verification.md §647](06-verification.md#647-皮肤到达和命中特效)。
 
 - **结论**：**特效在出生时登记，之后再改只有一条路（迟到的皮肤）**：士兵出生（`add_soldier_to_player` arm64 `0x4aaab4`）登记 `DeathEffect`(1)，**但**皮肤的 `graphics_str` 以 **`bot_`** 开头时登记 `AshEffect`(3)；靶子出生（`add_target 0x4a5704`）恒登记 `SparkEffect`(2) 并把皮肤写成 `"target"`；与**队伍无关**（判定里没有 `get_team` 的结果参与，`0x4aac40` 那次只用来写 `flip`/颜色）。
 - **结论**：6 个写入点（`0x4ab0d0`=1 `DeathEffect`（皮肤名空/取不到）、`0x4ab154`=1（不以 `bot_` 开头或长度 ≤3）、`0x4ab2a4`=3 `AshEffect`、`0x4a58d4`=2 `SparkEffect`，另两处是"迟到的皮肤"改写路径）。

@@ -292,3 +292,72 @@ fn resident_windows_dll_and_player_paint_the_same_full_masks() {
     paint(&mut actual, 0.0, 0.0, 0.25, 255);
     assert_eq!(actual[302505], 194);
 }
+
+/// Seeds 38 and 54 in shot_settlement_order.py produce both orders at the same deadline.
+#[test]
+fn same_tick_life_and_holes_keep_each_subscriber_together() {
+    use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
+    use GraphwarEvent::{DestroyObstacle, LifeInfo, LifeQueuedDeath, QueueDestroyObstacle, Tick};
+
+    let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(q.clone());
+    let life = GraphwarLifeManager::new(&mut handler, q.clone());
+    let field = GraphwarObstacleManager::new(&mut handler, q.clone(), Weak::new());
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    for name in ["life_info_event", "destroy_obstacle_event"] {
+        let seen = seen.clone();
+        handler.subscribe_to_event(name, Box::new(move |e| seen.borrow_mut().push(e.clone())));
+    }
+    let hits = [91, 95];
+    let holes = [
+        [-16.00155641360044, 0.21496887172799123],
+        [11.854305849052803, 0.8410861169810561],
+    ];
+    for id in hits {
+        life.borrow_mut().set_alive(id, true, None);
+    }
+    handler.process_events();
+    seen.borrow_mut().clear();
+
+    for pos in holes {
+        field.borrow_mut().queue_destroy_obstacle(pos, 0.5, 169);
+    }
+    for id in hits {
+        life.borrow_mut().set_queued_death(id, 169);
+    }
+    for [x, y] in holes {
+        let Some(QueueDestroyObstacle(ev)) = q.borrow_mut().get_event() else {
+            panic!()
+        };
+        assert_eq!((ev.pos_x, ev.pos_y, ev.radius, ev.tick), (x, y, 0.5, 169));
+    }
+    for id in hits {
+        let Some(LifeQueuedDeath(ev)) = q.borrow_mut().get_event() else {
+            panic!()
+        };
+        assert_eq!((ev.entity_id, ev.tick), (id, 169));
+    }
+    assert!(q.borrow().is_empty());
+    for current_tick in [168, 169, 169, 170] {
+        q.borrow_mut()
+            .add_event(Tick(ge::TickEvent { current_tick }));
+        handler.process_events();
+        for id in hits {
+            assert_eq!(life.borrow().get_alive(id), Some(current_tick < 169));
+        }
+        assert_eq!(seen.borrow().len(), if current_tick < 169 { 0 } else { 4 });
+    }
+    let seen = seen.borrow();
+    let (deaths, digs) = match &seen[..] {
+        [LifeInfo(a), LifeInfo(b), DestroyObstacle(c), DestroyObstacle(d)]
+        | [DestroyObstacle(c), DestroyObstacle(d), LifeInfo(a), LifeInfo(b)] => ([a, b], [c, d]),
+        _ => panic!("interleaved death and obstacle callbacks"),
+    };
+    for (id, e) in hits.into_iter().zip(deaths) {
+        assert_eq!((e.entity_id, e.alive), (id, false));
+        assert_eq!(life.borrow().get_death_tick(id), Some(169));
+    }
+    for ([x, y], e) in holes.into_iter().zip(digs) {
+        assert_eq!((e.pos_x, e.pos_y, e.radius), (x, y, 0.5));
+    }
+}

@@ -13,7 +13,7 @@ import struct
 from unicorn import UC_HOOK_MEM_READ
 
 from linux_oracle import SHA256, _require as require
-from panel_clock import Panel, PlayerPanel, TimerSpan
+from panel_clock import LegacyPanel, Panel, PlayerPanel, TimerSpan
 from player_machine import IP, player_elf_machines
 
 
@@ -30,13 +30,13 @@ CLOCK_STEPS = (
 )
 
 
-def capture(path=None):
+def capture(path=None, panel=PlayerPanel):
     if path is None:
         m = Panel()
         span = TimerSpan(m)
         print("reference", SHA256)
     else:
-        m = PlayerPanel(path)
+        m = panel(path)
         span = m.span
 
     field = m.tick + 64
@@ -115,16 +115,20 @@ def capture(path=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", required=True)
-    parser.add_argument("--player", type=Path, nargs="+", required=True)
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--player", type=Path, nargs="+", action="extend")
+    inputs.add_argument("--legacy-player", type=Path, nargs="+", action="extend")
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
-    images = player_elf_machines(args.player)
+    paths = args.player or args.legacy_player
+    panel = LegacyPanel if args.legacy_player else PlayerPanel
+    images = player_elf_machines(paths)
     require(all(cpu == 62 for cpu in images.values()), "expected x86-64")
     reference = capture()
-    for path in args.player:
-        require(capture(path) == reference, ("player panel differed", path))
-    print("matched", len(args.player), "players")
+    for path in paths:
+        require(capture(path, panel) == reference, ("player panel differed", path))
+    print("matched", len(paths), "players")
 
 
 if __name__ == "__main__":
