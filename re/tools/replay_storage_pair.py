@@ -207,10 +207,13 @@ def player_sites(vm, path=None):
         if owned
         else "core::convert::From<&[u8]>>::from"
     )
-    pack = called(
-        io, "<godot_core::builtin::collections::packed_array::PackedArray<u8> as " + conversion
-    )
+    packing = "<godot_core::builtin::collections::packed_array::PackedArray<u8> as " + conversion
     elem = "<u8 as godot_core::builtin::collections::packed_array_element::PackedElement>::"
+    # The iterator can be inlined into save_game. Require its actual FFI
+    # edges there and observe entry just before constructing the array.
+    inline_pack = owned and not any(n == packing and p in targets(io) for p, n in vm.symbols)
+    pack = call_site(io, elem + "ffi_default") if inline_pack else called(io, packing)
+    array_ops = io if inline_pack else pack
     file = "godot_core::gen::classes::file_access::re_export::FileAccess"
     # Both opens may be present even when the recorder and reader share one.
     # Resolve the call edge to select the ABI, independently of gzip ownership.
@@ -300,12 +303,13 @@ def player_sites(vm, path=None):
         unref=called(io, f"<{ref_counted}>::unreference"),
         panic=called(line, "core::result::unwrap_failed"),
         pack=pack,
+        inline_pack=inline_pack,
         owned=owned,
-        default=called(pack, elem + "ffi_default"),
-        resize=called(pack, elem + "op_resize"),
-        index=called(pack, elem + "ffi_index_mut"),
-        size=called(pack, elem + "op_size") if owned else None,
-        empty=called(pack, elem + "op_is_empty") if owned else None,
+        default=called(array_ops, elem + "ffi_default"),
+        resize=called(array_ops, elem + "op_resize"),
+        index=called(array_ops, elem + "ffi_index_mut"),
+        size=called(array_ops, elem + "op_size") if owned else None,
+        empty=called(array_ops, elem + "op_is_empty") if owned else None,
         destroy=called(io, elem + "ffi_destroy"),
         store=called(io, f"<{file}>::store_buffer"),
         close=called(io, f"<{file}>::close"),
@@ -402,8 +406,19 @@ class Recorder(Machine):
         dealloc = self.one("__rustc::__rust_dealloc")
         release = self.hooks[dealloc]
 
+        self.await_gzip = False
+
         def free(u):
             ptr = u.reg_read(DI)
+            if self.await_gzip:
+                # A moved Vec is released before store_buffer. Check its
+                # address, allocation and bytes against the new packed array.
+                self.await_gzip = False
+                check(ptr not in self.tracked and ptr != self.packed_addr)
+                check(0 < self.packed_size <= self.blocks[ptr][0])
+                self.compressed = self.rd(ptr, self.packed_size)
+                check(self.compressed == self.rd(self.packed_addr, self.packed_size))
+                self.tracked[ptr] = "gzip"
             if ptr in self.tracked:
                 self.log.append("drop_" + self.tracked.pop(ptr))
             return release(u)
@@ -484,6 +499,9 @@ class Recorder(Machine):
 
     def pack(self, u, *_):
         self.array, ptr = u.reg_read(DI), u.reg_read(SI)
+        if getattr(self.s, "inline_pack", False):
+            self.log.append("pack")
+            return
         if self.s.owned:
             addr = self.rq(ptr)
             size = self.rq(ptr + 24) - addr
@@ -502,7 +520,11 @@ class Recorder(Machine):
 
     def resize_pack(self, u):
         self.packed_size = u.reg_read(SI)
-        check(self.packed_size == len(self.compressed))
+        if getattr(self.s, "inline_pack", False):
+            check(self.packed_size > 0 and not self.await_gzip and self.compressed is None)
+            self.await_gzip = True
+        else:
+            check(self.packed_size == len(self.compressed))
         self.packed_addr = self.alloc(self.packed_size)
         return 0
 

@@ -21,9 +21,9 @@ from unicorn import UC_HOOK_CODE
 from unicorn.x86_const import UC_X86_REG_RSI
 
 
-def record(data, path, cuts):
+def record(data, path, cuts, *, observe=None):
     with contextlib.redirect_stdout(io.StringIO()):
-        rows, raw = f.run(data, path, cuts, False)
+        rows, raw = f.run(data, path, cuts, False, observe=observe)
     n = len(raw)
     values = [item for row in rows for item in row[4]]
     assert n == len(values) == 105
@@ -35,26 +35,36 @@ def record(data, path, cuts):
     return rows, values, raw
 
 
-def player(path, values, raw):
+def player(path, values, raw, *, load=None, observe=None, expected_tables=None):
     # name=None avoids every file-backed source in ring_replay_cadence.
     with contextlib.redirect_stdout(io.StringIO()):
         r = c.Run(path, None)
     m = r.m
     n = len(values)
-    vec, data = m.alloc(24), m.alloc(n * 80)
-    m.wr(vec, c.Q(n, data, n))
-    for i, ((tick, event), blob) in enumerate(zip(values, raw, strict=True)):
+    if load is None:
+        vec, data = m.alloc(24), m.alloc(n * 80)
+        m.wr(vec, c.Q(n, data, n))
+        assert len(raw) == n
+    else:
+        assert raw is None
+        vec = load(r)
+        data = m.rq(vec + 8)
+        assert m.rq(vec + 16) == n
+        incoming = m.rd(data, 80 * n)
+    for i, (tick, event) in enumerate(values):
         ((key, body),) = event.items()
         dst = data + 80 * i
-        assert tick == unpack("<I", blob[72:76])[0]
-        m.wr(dst, blob)
+        if load is None:
+            m.wr(dst, raw[i])
+        assert tick == m.u32(dst + 72)
         r.rows.append(
             (tick, json.dumps(event, separators=(",", ":")).encode(), key, body)
         )
-        # Only these two variants contain owned strings here. Recreate those
-        # with the guest decoder. Copy all float-bearing rows without recoding.
+        # Recreate owned text only when moving between guests. A loader
+        # already produced a valid Vec with all of its original allocations.
         if key in ("GameNameInfo", "FunctionInfo"):
-            r.message(i, dst)
+            if load is None:
+                r.message(i, dst)
         else:
             assert key in (
                 "TurnModeInfo",
@@ -76,6 +86,9 @@ def player(path, values, raw):
                 "EndOfTurnInfo",
                 "FunctionFire",
                 "FunctionPoints",
+                "FunctionActive",
+                "EffectInfo",
+                "DestroyObstacle",
             ), key
         guest = m.rd(dst, 72)
         assert (
@@ -94,9 +107,15 @@ def player(path, values, raw):
         args = (m.client,) if reg == c.DI else (m.alloc(12), m.client)
     else:
         pc, process, args = c.REPLAY, 0x518400, (m.client,)
+    if load is not None:
+        assert m.rd(data, 80 * n) == incoming
+    before = m.rd(vec, 24)
     r.call(pc["new"], p, vec)
+    assert m.rd(p + 16, 24) == before
     last = values[-1][0]
-    assert c.tables(m, p) == dict(checkpoints=[last], clips=[4, last])
+    assert c.tables(m, p) == (
+        expected_tables or dict(checkpoints=[last], clips=[4, last])
+    ), c.tables(m, p)
 
     def remote(u, *_):
         i = m.rq(p + 8)
@@ -120,6 +139,8 @@ def player(path, values, raw):
 
     m.uc.hook_add(UC_HOOK_CODE, remote, begin=r.remote, end=r.remote)
     m.uc.hook_add(UC_HOOK_CODE, points, begin=consume, end=consume)
+    if observe is not None:
+        observe(r, consume)
     m.uc.ctl_flush_tb()
 
     def play(delta, label=None):
@@ -136,11 +157,11 @@ def arcs(frame):
     return {s: v[0] for s, v in frame.rings.items()}
 
 
-def probe(path, captured, mode):
+def probe(path, captured, mode, *, load=None, observe=None):
     gc.collect()
     rows, values, raw = captured
     last = values[-1][0]
-    r, play, command = player(path, values, raw)
+    r, play, command = player(path, values, raw, load=load, observe=observe)
     pre = ()
     if mode == "seek":
         command("go_to_next_checkpoint")

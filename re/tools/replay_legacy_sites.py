@@ -93,7 +93,8 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     gz = "flate2::gz::write::GzEncoder<W>::"
     zio = "flate2::zio::Writer<W,D>::"
     [finish_name] = {
-        n for pc, n in vm.symbols if n in {gz + "try_finish", gz + "finish"} and pc in targets(save)
+        n for pc, n in vm.symbols
+        if n in {gz + "try_finish", gz + "finish", zio + "finish"} and pc in targets(save)
     }
     finish = called(save, finish_name)
     code = body(save)
@@ -108,6 +109,18 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
         check((wrapper[j - 1].mnemonic, wrapper[j - 1].op_str) == ("mov", "rdi, rbx"))
         check((wrapper[j + 1].mnemonic, wrapper[j + 1].op_str) == ("test", "rax, rax"))
         check(wrapper[j + 4].mnemonic == "je" and wrapper[j + 5].op_str == "qword ptr [r14 + 8], rax")
+    elif finish_name == zio + "finish":
+        # GzEncoder::finish and try_finish were both inlined into save_game.
+        # The direct Writer::finish still returns a scalar error in RAX.
+        [j] = [j for j, i in enumerate(code) if i.address == finished]
+        arg, _, test, tag, branch, spill = code[j - 1 : j + 5]
+        check(arg.mnemonic == "lea" and arg.op_str.startswith("rdi, [rsp + "))
+        check((test.mnemonic, test.op_str) == ("test", "rax, rax"))
+        check(tag.mnemonic == "movabs" and tag.op_str.endswith(", 0x8000000000000000"))
+        check(branch.mnemonic == "je" and branch.operands[0].imm > spill.address)
+        check(spill.mnemonic == "mov" and spill.op_str.startswith("qword ptr [rsp + ")
+              and spill.op_str.endswith("], rax"), "writer error not saved")
+    if finish_name in {gz + "finish", zio + "finish"}:
         flush, inner = body(finish), called(finish, run_name)
         [j] = [j for j, i in enumerate(flush) if target(i) == inner]
         check(
@@ -202,19 +215,24 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     append = reader + "append_event_lines"
     lines = called(load, append) if any(n == append for _, n in vm.symbols) else load
     parse_line = vm.one(reader + "parse_event_line")
-    loaded, invoked = register_parser(vm, body(lines), parse_line)
+    # Resolve direct and RIP-relative calls before the register-held form.
+    loop = body(lines)
+    if parse_line in targets(lines):
+        [invoked] = [i for i in loop if target(i) == parse_line]
+        check(invoked.mnemonic == "call", "expected parser call")
+        first = invoked
+    else:
+        first, invoked = register_parser(vm, loop, parse_line)
     vector_offset = None
     if lines == load:
-        # load_game still dispatches parse_event_line through the verified
-        # register. Share the otherwise erased EventInfo growth site with the recorder.
+        # Share the otherwise erased EventInfo growth site with the recorder.
         search = called(load, "<core::str::pattern::StrSearcher>::new")
         grow_name = "alloc::raw_vec::RawVec<T,A>::grow_one"
         grow = called(load, grow_name)
         check(grow == called(producer, grow_name), "different event vector growth")
-        loop = body(load)
         [split] = [i for i in loop if i.mnemonic == "call" and target(i) == search]
         [j] = [j for j, i in enumerate(loop) if i.mnemonic == "call" and target(i) == grow]
-        check(split.address < loaded.address < invoked.address < loop[j].address)
+        check(split.address < first.address <= invoked.address < loop[j].address)
         arg = loop[j - 1]
         slot = re.fullmatch(r"rdi, \[rsp \+ (0x[0-9a-f]+|[1-9][0-9]*)\]", arg.op_str)
         check(arg.mnemonic == "lea" and slot, "missing event vector stack slot")

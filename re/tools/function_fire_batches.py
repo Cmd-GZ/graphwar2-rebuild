@@ -167,12 +167,14 @@ def install(m, player):
     return rc + 24, callback, ack
 
 
-def run(data, path, cuts, control):
+def run(data, path, cuts, control, *, observe=None):
     prefix, final, lengths, duplicate, ask = data
     m = PlayerVisitor(path) if path else OriginalVisitor()
     assert m.writes == {FD: HELLO}
     observe_clock(m)
     rec, save, ack = install(m, path)
+    if observe is not None:
+        observe(m, rec)
     sent = []
     print("38 callback", hex(ack))
     positions = {}

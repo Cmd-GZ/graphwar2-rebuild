@@ -30,7 +30,7 @@ from linux_oracle import LinuxOracle, REF_DIR, _require as check, emu
 from plane_draw_oracle import Shot
 from plane_oracle import f32
 from player_client_machine import PlayerRoom
-from player_machine import DI, SI, DX, CX, R8, R9, XMM0, SP, IP, rustc_196
+from player_machine import AX, DI, SI, DX, CX, R8, R9, XMM0, SP, IP, rustc_196
 from ring_draw_lifetime import MASK, Q, S, TICK, fl, observe_clock, x32
 
 
@@ -138,6 +138,7 @@ class Rebuilt(PlayerRoom):
 class Renderer:
     def __init__(self, machine, previous=False):
         self.m = m = machine
+        self.include_border = False
         self.lines = {}
         self.next_id = 0
         self.original = isinstance(m, Original)
@@ -305,34 +306,39 @@ class Renderer:
         def slot(offset):
             return f"[rsp + {offset:#x}]" if offset else "[rsp]"
 
-        # Keep path, length, count and shooter ID tied to one allocation of
-        # the inline frame. In the 1.96 layout r15 holds length, then RGB.
+        # The length can survive in a register or spill to the same slot
+        # later reused for the count. Match its reload before installing hooks.
         ptr = locate("mov rax, qword ptr [rsi - 0x20]")
         path_slot = code[ptr + 1].disp
         layouts = {
-            0: (R13, 0x18, 0x148),
-            0x160: (R13, 0x10, 0xE0),
-            0x158: (R15, 0, 0x138),
+            (0, "r13"): (R13, 0x18, 0x148),
+            (0x160, "r13"): (R13, 0x10, 0xE0),
+            (0x158, "r15"): (R15, 0, 0x138),
+            (0x158, "rax"): (AX, 0, 0x90),
         }
-        check(path_slot in layouts, ("unrecognized path slot", hex(path_slot)))
-        length, sid_slot, count_slot = layouts[path_slot]
-        reg = "r13" if length == R13 else "r15"
-        owner = slot(sid_slot)
-        check(
-            ops[ptr + 1 : ptr + 4] == [
-                f"mov qword ptr {slot(path_slot)}, rax",
-                f"mov {reg}, qword ptr [rsi - 0x18]",
-                f"mov eax, dword ptr {owner}",
-            ],
-            "path, length and owner",
-        )
+        reg = code[ptr + 2].op_str.split(",")[0]
+        check((path_slot, reg) in layouts, ("unknown length layout", hex(path_slot), reg))
+        length, sid_slot, count_slot = layouts[path_slot, reg]
+        owner, count = slot(sid_slot), slot(count_slot)
+        spill = length == AX
+        path_ops = [
+            f"mov qword ptr {slot(path_slot)}, rax",
+            f"mov {reg}, qword ptr [rsi - 0x18]",
+        ]
+        if spill:
+            path_ops.append(f"mov qword ptr {count}, rax")
+        path_ops.append(f"mov eax, dword ptr {owner}")
+        check(ops[ptr + 1 : ptr + 1 + len(path_ops)] == path_ops, "path, length and owner")
         prefix = locate(
-            f"cmp {reg}, rcx", f"cmovb rcx, {reg}", f"mov qword ptr {slot(count_slot)}, rcx",
-            f"mov r14d, dword ptr {owner}",
+            f"cmp {reg}, rcx", f"cmovb rcx, {reg}", f"mov qword ptr {count}, rcx",
+            "mov dword ptr [rsp + 0x30], ebp" if spill else f"mov r14d, dword ptr {owner}",
         ) + 2
+        if spill:
+            check(ops[prefix - 3] == f"mov rax, qword ptr {count}", "length reload")
+        high = "ecx" if spill else "r15d"
         rgb = locate(
-            "movzx eax, word ptr [rcx + r8*8 - 4]", "movzx r15d, byte ptr [rcx + r8*8 - 2]",
-            "shl r15d, 0x10", "or r15, rax",
+            "movzx eax, word ptr [rcx + r8*8 - 4]", f"movzx {high}, byte ptr [rcx + r8*8 - 2]",
+            f"shl {high}, 0x10", "or ecx, eax" if spill else "or r15, rax",
         )
         if length == R13:
             update = locate(
@@ -343,18 +349,23 @@ class Renderer:
             fade = locate("mov dword ptr [rsp + 0x20], ebp", "cmp qword ptr [r13 + 0x98], 0")
             tick_slot = 0x12C
         else:
+            sid = "ebp" if spill else "r14d"
+            key = slot(0x110 if spill else 0x118)
             update = locate(
-                f"mov r14d, dword ptr {owner}", "mov dword ptr [rsp + 0x30], r14d",
-                "mov rdi, qword ptr [rsp + 0x118]", "lea rsi, [rsp + 0x30]",
+                f"mov {sid}, dword ptr {owner}", f"mov dword ptr [rsp + 0x30], {sid}",
+                f"mov rdi, qword ptr {key}", "lea rsi, [rsp + 0x30]",
             ) + 1
-            check(rgb + 5 == update, "packed RGB")
+            if spill:
+                check(ops[rgb + 4] == "mov dword ptr [rsp + 0x100], ecx", "saved RGB")
+            check(rgb + 5 + int(spill) == update, "packed RGB")
+            default = "dword ptr [rsp + 0x100]" if spill else "r15d"
             for target in (update - 1, update):
-                locate("mov r15d, 0xff", f"jmp {code[target].address:#x}")
+                locate(f"mov {default}, 0xff", f"jmp {code[target].address:#x}")
             fade = locate(
                 "mov dword ptr [rsp + 0x70], ebp", "mov rax, qword ptr [rsp + 0x10]",
                 "cmp qword ptr [rax + 0x98], 0",
             )
-            tick_slot = 0x124
+            tick_slot = 0x11C if spill else 0x124
         check(ops[update + 3] == f"call {m.pick('::hash_one::<&u32>'):#x}", "line key hash")
         call = code[fade - 1]
         check(
@@ -366,28 +377,31 @@ class Renderer:
             == m.pick("::GraphwarFunctionData>::get_function_fade_on_tick"),
             "alpha source",
         )
-        check(
-            ops[fade - 4 : fade - 1] == [
-                f"mov ebp, dword ptr {owner}", "mov esi, ebp", f"mov edx, dword ptr {slot(tick_slot)}",
-            ],
-            "fade arguments",
-        )
+        args = [f"mov ebp, dword ptr {owner}"]
+        if spill:
+            args.append("lea rdi, [r12 + 0x18]")
+        args.extend(["mov esi, ebp", f"mov edx, dword ptr {slot(tick_slot)}"])
+        check(ops[fade - 1 - len(args) : fade - 1] == args, "fade arguments")
 
         pending = []
 
         def snapshot(u, *_):
             sp = u.reg_read(SP)
             check(not pending, "unfinished line update")
-            pending.append((m.u32(sp + sid_slot), m.rq(sp + path_slot), u.reg_read(length), u.reg_read(CX)))
+            n = u.reg_read(length)
+            if spill:
+                check(n == m.rq(sp + count_slot), "length before count")
+            pending.append((m.u32(sp + sid_slot), m.rq(sp + path_slot), n, u.reg_read(CX)))
 
         def line(u, *_):
             sp = u.reg_read(SP)
             sid, path, n, count = pending.pop()
             check(
-                (sid, path, count) == (u.reg_read(R14), m.rq(sp + path_slot), m.rq(sp + count_slot)),
+                (sid, path, count) == (u.reg_read(BP if spill else R14), m.rq(sp + path_slot), m.rq(sp + count_slot)),
                 "line arguments",
             )
-            self.record_update(sid, path, n, count, u.reg_read(R15))
+            color = m.u32(sp + 0x100) if spill else u.reg_read(R15)
+            self.record_update(sid, path, n, count, color)
 
         for index, hook in [(prefix, snapshot), (update, line), (fade, lambda u, *_: self.fade(u, BP))]:
             pc = code[index].address
@@ -407,6 +421,10 @@ class Renderer:
     def data(self, label, n):
         def capture(u):
             value = x32(u, n) if n else [u.reg_read(SI) & 0xFFFFFFFF]
+            if label == "border" and self.include_border:
+                rect = tuple(unpack("<4I", self.m.rd(u.reg_read(reg), 16)) for reg in (SI, DX))
+                self.ops.append(("rect", *rect[0], *rect[1], u.reg_read(CX) & 255, *value, u.reg_read(R8) & 255))
+                return
             if label not in ["canvas", "border"]:
                 value.insert(0, self.key(u))
             self.ops.append((label, *value))

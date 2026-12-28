@@ -23,6 +23,7 @@ if not __debug__:
 
 from unicorn import UC_HOOK_CODE
 
+from bot_setup_delivery import unified_tls
 from entity_ring_oracle import initial
 from eval_oracle import linux_math_symbol
 from event_codec_oracle import replay
@@ -65,6 +66,15 @@ def source(name):
     return rows, positions
 
 
+class ReplayReference(Original):
+    def invoke(self, pc, *args, **kwargs):
+        if pc == 0x517690:
+            # Handler, registry and position table share one guest thread.
+            unified_tls(self)
+            return self.invoke_sparse(pc, *args)
+        return super().invoke(pc, *args, **kwargs)
+
+
 class Player(Mirror):
     def __init__(self, path):
         super().__init__(path)
@@ -95,7 +105,7 @@ class Run:
         self.rows, self.positions = source(name) if name else ([], {})
         self.cursor = 0
         self.frames, self.dispatch = {}, []
-        m = self.m = Player(path) if path else Original()
+        m = self.m = Player(path) if path else ReplayReference()
         if path:
             self.call = m.invoke
             self.decode, self.remote, self.pump = m.decode, m.remote, m.pump

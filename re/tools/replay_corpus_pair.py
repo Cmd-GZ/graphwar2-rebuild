@@ -87,9 +87,14 @@ def inline_split(vm, parse):
         from replay_legacy_sites import register_parser
 
         wrapper = vm.one(MODULE + "parse_event_line")
-        loaded, invoked = register_parser(vm, code, wrapper)
-        check(code[split].address < loaded.address)
-        decode = code.index(invoked)
+        if wrapper in calls:
+            # The loop may call its wrapper through a slot on each iteration
+            # instead of first loading that slot into a callee-saved register.
+            decode = single(wrapper)
+        else:
+            loaded, invoked = register_parser(vm, code, wrapper)
+            check(code[split].address < loaded.address)
+            decode = code.index(invoked)
         end = min(pc for pc, _ in vm.symbols if pc > wrapper)
         wrapper_body = disasm_x64(vm.rd(wrapper, end - wrapper), wrapper)
         callees = [
@@ -111,6 +116,25 @@ def inline_split(vm, parse):
     return code[split].address, int(match[1], 0)
 
 
+def inflation_entry(m, helper):
+    """Return a single entry and its String register, including inlined read_to_string."""
+    from campaign_dispatch import calls
+
+    suffix = (
+        f"::append_to_string::<{helper}::default_read_to_string"
+        "<flate2::gz::read::GzDecoder<&[u8]>>::{closure#0}>"
+    )
+    if any(name.endswith(suffix) for _, name in m.symbols):
+        return m.pick(suffix), DI
+    probe = m.one(
+        f"{helper}::default_read_to_end::small_probe_read::<flate2::gz::read::GzDecoder<&[u8]>>"
+    )
+    # The first call passes the fresh String. A later call may see a grown buffer.
+    sites = [pc for pc, _, target in calls(m, m.load) if target == probe]
+    check(len(sites) == 2 and sites[0] < sites[1], "unexpected decoder probes")
+    return sites[0], SI
+
+
 class Reader(Recorder):
     def __init__(self, path):
         super().__init__(path)
@@ -120,6 +144,7 @@ class Reader(Recorder):
         )
         self.reader, self.dest, self.filename = [self.alloc(24) for _ in range(3)]
         self.wr(self.reader, words(0, 8, 0))
+        self.text_register = DI
         self.vector_offset = None
         self.appending = False
         if self.ref:
@@ -137,10 +162,7 @@ class Reader(Recorder):
             read = self.one(FILE + "get_buffer")
             index = self.one(ARRAY + "ffi_index_const")
             helper = "std::io" if self.rustc_196 else "alloc::io::read"
-            inflate = self.pick(
-                f"::append_to_string::<{helper}::default_read_to_string"
-                "<flate2::gz::read::GzDecoder<&[u8]>>::{closure#0}>"
-            )
+            inflate, self.text_register = inflation_entry(self, helper)
             parse = self.pick(
                 "::de::from_trait::<serde_json::read::StrRead, gw2_rebuild::graphwar_game_recorder::EventInfo>"
             )
@@ -213,7 +235,9 @@ class Reader(Recorder):
         self.visits[label] += 1
         if label == "inflate":
             self.log.append("inflate")
-            self.text_header = u.reg_read(DI)
+            self.text_header = u.reg_read(self.text_register)
+            if self.text_register == SI:
+                check(self.rd(self.text_header, 24) == words(0, 1, 0), "fresh String")
             for n, align in [(32768, 1), (43784, 8)]:
                 [p] = [p for p, shape in self.blocks.items() if shape == (n, align)]
                 self.tracked[p] = f"decoder_{n}"
