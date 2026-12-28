@@ -562,7 +562,7 @@ impl GraphwarRemoteEventHandler {
             GraphwarEvent::FunctionPoints(event) => {
                 Self::handle_function_points_event(event, modules);
             }
-            GraphwarEvent::ClearObstacles(_) => {
+            GraphwarEvent::ClearObstacles(_event) => {
                 manager!(modules, GraphwarObstacleManager)
                     .borrow_mut()
                     .clear_obstacles();

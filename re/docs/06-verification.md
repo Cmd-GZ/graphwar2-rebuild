@@ -15697,3 +15697,74 @@ VK_DRIVER_FILES="$LVP_ICD" "$P" -B re/tools/function_replay_pixels.py --check --
 〔逐位〕仅最后一行在 `(359,24)`、`(361,27)`、`(363,27)` 有差异，坐标以视口左上角为原点。这里比较的是一发在实况和读档两种输入下的效果。差异来自原件本身也会产生的点列变化。
 
 〔未知〕此处未合成其他实体、地形和同刻爆炸特效。窗口缩放、GPU、显示刷新与遮挡均可能改变玩家实际看到的结果。
+
+## 630. 障碍圆的实心段按列写入
+
+〔观测〕Linux 2.0.60 的 `GraphwarObstacleData::draw_circle` 在 `0x3f11e0`。`0x3f1420..0x3f1449` 每列检查下标，`0x3f143a` 写一个字节。实心段在 `0x3f1581` 处可停到原件的 `src/graphwar_obstacle_manager.rs:100:32`，外圈读取的定位是 `89:28`。Windows 首选虚址 `0x180103320`、Android ARM64 `0x4251e0`、macOS Intel `0x17f8b0` 和 arm64 `0x864dc` 也逐个执行并核对定位。
+
+〔逐位〕用[16 个圆](../fixtures/obstacle_raster_inputs.tsv)各绘制在白底、黑底和已填图案上，再连续画圆、挖洞。五份原件每步的 600,000 字节相同，共 50 张。最后两步下标 302505 的值先为 98，再为 194。白底画黑圆，半径 0.25、圆心 `(±30, 0)` 仍会在第 0 或 999 列的 295 至 305 行留下 11 个黑点。相同半径移到 `(0, ±20)` 则保持全白。左右端点各自裁到边界，上下越界的行直接跳过。
+
+〔逐位〕另用不完整缓冲区在越界展开前停止。`(-24.5, -15, 0.25)` 首行应涂第 5 到 15 列，只给 10 字节会写完第 5 到 9 列再停在 10。改为 `y = -14.85` 并给 15 字节，先涂第 6 到 14 列，混合第 5 列，再停在右外圈的第 15 列。两行各取五种长度、两种填充值。原先一次切出整段再填，20 例中 12 例停下时的字节不符。改回逐列赋值后，Linux 四种构建、Windows GNU 和 Android ARM64 各自的 50 张全图与 20 个中断现场都吻合。新旧库的完整图一直相同。
+
+〔观测〕这是区分写入顺序的人工输入。正常对局分配整张图。复原端仍预先缩短可见行范围，原件在 `0x3f12d0..0x3f12f6` 逐行判断。极端半径的执行时间和所有整数溢出路径尚未核齐。
+
+`B` 取保留符号的 Linux x86-64 玩家库。`A`、`W` 为 Android ARM64 与 Windows x64 GNU 玩家库。`OLD` 各变量用 `50fc4110` 对应构建，省去 `--previous` 可只验当前库。这里的模拟执行未运行完整系统。Windows GNU 的模拟还替代了若干导入函数，另见 §632 的同进程复验。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/obstacle_raster_pair.py --check --player "$B" --previous "$OLD"
+"$P" -B re/tools/obstacle_raster_platforms.py --check --player "$A" --player "$W" --previous "$OLD_A" --previous "$OLD_W"
+```
+
+## 631. 清图分派归还后是否还读事件
+
+〔观测〕[四个下行入口](../tools/obstacle_ingress.py)都先在 Linux `0x3e284e` 读判别值。39 没有载荷，`0x3e37f0 → 0x46ebe0` 查询管理器，`0x3e3811` 取得独占借用，`0x3e3820` 清图。`0x3e3825` 释放借用，`0x3e382e` 减强引用，经 `0x3e4483` 返回。`50fc4110` 普通玩家库在减引用后还于 `0x48dc1d` 调用整个事件的析构，在 `0x487be1` 重读原地址的 8 字节。录像及 Rust 1.96.0 v0 构建也有这次重读。
+
+〔观测〕`ClearObstaclesEvent` 为空且没有实现 `Copy`。将 `ClearObstacles(_)` 改成按值绑定后，三份新库都只读一次。清图和发布内容未变。〔未知〕原来的局部变量名与具体匹配语法。
+
+〔观测〕40、41、42 的载荷分别在 `0x3e40e4..0x3e40f0`、`0x3e2e6b..0x3e2e77`、`0x3e364d..0x3e3667` 读取。到查询时才调换来件中的圆或刻，仍按最初的值处理。每库核对 28 个状态，其中 14 个停在展开前。找不到管理器或无法独占借用时未改图。若发布队列已有读者，39 已清图且仍持锁，40 与未命中的 41 已改图并解锁，42 已写入待办桶。
+
+〔逐位〕逐次核对整图、待办三项浮点位型与已发布事件。`(-1, 1, 0.375)` 同时排在第 8 和 9 刻时，41 在第 8 刻前后均被抑制，队列已有读者也能返回。两刻各消费一次后，再发 41 才重新发布。独立的[待办对照](../tools/obstacle_pending_pair.py)另核 214 步和 4 个展开前现场。
+
+```bash
+"$P" -B re/tools/obstacle_ingress.py --check --player "$B" --previous "$OLD"
+"$P" -B re/tools/obstacle_pending_pair.py --check --player "$B"
+```
+
+## 632. 障碍管理器的玩家测试
+
+〔观测〕[42 步检查](../tests/obstacle_manager_truth.rs)保留研究配置的随机字注入和事件流断言。玩家配置走实际订阅和 `process_events`，前 40 步同样执行直接操作和分派，最后两步从已有记录接收清图和加圆事件。后两步只核下游行为，不能证明玩家端生成了相同的随机序列。
+
+〔逐位〕两种配置各用下列命令与 Linux 原件逐步核对 25,200,000 字节。未设 `GW2_ORACLE_PYTHON` 的常规检查只用仓内夹具核对掩膜摘要、占用数、事件和待办，不计作重新执行原件。
+
+```bash
+export GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python"
+cargo test --offline --locked -p gw2-re --release --test obstacle_manager_truth
+cargo test --offline --locked -p gw2-re --release --no-default-features --features player-build --test obstacle_manager_truth
+```
+
+〔观测〕沿用 [§609](#609-玩家队列与管理器测试) 的 163 个测试入口，对照 `6f742c95`，Linux 玩家目标可编译套件从 38 增至 39，Windows GNU 和 Android ARM64 各从 39 增至 40。三端只新增 `obstacle_manager_truth`。Linux 调试玩家配置实跑 39 套 257 项，发布配置的 `cargo_test_release_player_managers` 实跑 14 套 115 项。这是回归统计。
+
+〔逐位〕另用 MinGW x64 交叉编译下列 Windows 专项，在隔离网络的 Wine x64 下执行。测试核对 `.reference/windows/graphwarrust-2.0.60.dll` 的 SHA-256 后，在同一进程调用原件与玩家实现，50 张全图逐字节一致。无本地原件时保留忽略标记。未在 Windows 11 客体复跑这项，也没有让 DLL 对短切片触发异常。
+
+```bash
+cargo test --offline --locked -p gw2-re --release --no-default-features --features player-build --test obstacle_manager_truth -- --ignored --exact resident_windows_dll_and_player_paint_the_same_full_masks
+```
+
+## 633. 从同一格追到纹理刷新
+
+〔观测〕[查格探针](../tools/simultaneous_crater.py)继续在 Linux 原件 `0x3c388e` 记录当前格、路径所属士兵和点下标。玩家库逐条解码查格指令，排除 `[r8+rdi]` 与 `[rax+rdi]` 共享末四字节的误判。根据空格跳转、32 字节步长、长度比较、点数组和碰撞后的归属字段定位同一条路径，在读取点数组指针时记录士兵与下标。只有格号相同仍会检查这两项。
+
+〔观测〕使用 Rust 1.99.1 普通与录像、1.96.0 v0 三份 Linux 优化库。每份的常规 13 组核对 45,395 次查格，另两组同坐标对照核对 4,936 次。旧符号格式的 1.96.0 在本节只检查了查格指令定位，尚未接入完整房间及界面探针。该限制不影响 §630 的独立画圆调用。
+
+〔观测〕[平面](../tools/plane_stack.py)中，1.96.0 v0 把矩形迭代指针从 RCX 存到栈上，随后用 RAX 取回。现按相同栈槽定位指针并检查四个坐标的读取。三份库各核对 3 次绘制、3 次双矩形刷新和 1 次空刷新。[矩形队列](../tools/obstacle_queue_oracle.py)逐项核对两种镜像设置下的七份像素缓冲和首次 512 次追加。[纹理重试](../tools/obstacle_texture_retry.py)另查纹理复用和缺失。这里没有驱动实际 GPU。
+
+〔观测〕同步修正上述队列探针对 `ClassId::to_cow_str` 的代入。Linux 原件 `0x405d31` 装入 `1 << 63`，`0x405d82` 比较该值，匹配时跳过 `0x405d96` 的释放调用。旧探针给所有库填了全一位型，原件会误入模拟释放。现在从每份库的[返回方](../tools/refcounted_checks.py)读取借用标记，传入 `RefCounted` 的完整名称和长度，再检查 `upcast_ref`。故意给原件填回全一时，新检查在 `0x405d96` 拒绝。这里发现的是模拟环境的额外调用。
+
+```bash
+for test in simultaneous_crater plane_stack obstacle_queue_oracle obstacle_texture_retry
+do
+    "$P" -B "re/tools/$test.py" --check --player "$B" || exit 1
+done
+"$P" -B re/tools/simultaneous_crater.py --check --player "$B" --same-coordinate
+```

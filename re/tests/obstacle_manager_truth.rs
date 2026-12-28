@@ -1,5 +1,7 @@
 //! Play the same operations as tools/obstacle_manager_oracle.py through a
 //! single live manager, including its subscribed weak tick callback.
+//! The last two rows use injected RNG words in research builds. Players receive
+//! the original terrain broadcasts instead, without changing the game RNG.
 
 use std::cell::RefCell;
 use std::process::Command;
@@ -8,8 +10,6 @@ use std::rc::{Rc, Weak};
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
-use gw2_rebuild::_scaffold::server_scope::ServerScope;
-use gw2_rebuild::graphwar_level_generator::GraphwarLevelGenerator;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
 use serde_json::{json, Value};
@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 const ROWS: &str = include_str!("../fixtures/obstacle_manager_truth.jsonl");
 
 fn payload(event: &GraphwarEvent) -> Value {
-    let tag = event.wire_tag();
+    let tag = event.event().wire_tag();
     match event {
         GraphwarEvent::Tick(ge::TickEvent { current_tick }) => json!([tag, current_tick]),
         GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}) => json!([tag]),
@@ -51,8 +51,20 @@ fn payload(event: &GraphwarEvent) -> Value {
     }
 }
 
+#[cfg(not(feature = "player-build"))]
 #[test]
 fn linux_grid_pending_buckets_and_event_stream() {
+    check_grid();
+}
+
+#[cfg(feature = "player-build")]
+#[test]
+fn linux_grid_pending_buckets_and_received_terrain() {
+    check_grid();
+}
+
+fn check_grid() {
+    assert_eq!(ROWS.lines().count(), 42);
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
     let mut handler = GraphwarEventHandler::new(queue.clone());
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
@@ -90,6 +102,7 @@ fn linux_grid_pending_buckets_and_event_stream() {
     for (index, line) in ROWS.lines().enumerate() {
         let row: Value = serde_json::from_str(line).unwrap();
         let op = &row["do"];
+        assert_eq!(op[0] == "generate", index >= 40, "{op}");
         let pos = || [op[1].as_f64().unwrap(), op[2].as_f64().unwrap()];
         let radius = || op[3].as_f64().unwrap();
         match op[0].as_str().unwrap() {
@@ -119,7 +132,11 @@ fn linux_grid_pending_buckets_and_event_stream() {
                 current_tick: op[1].as_u64().unwrap() as u32,
             })),
             "query" => assert_eq!(m.borrow().is_obstacle(&pos().into()), row["hit"], "{op}"),
+            #[cfg(not(feature = "player-build"))]
             "generate" => {
+                use gw2_rebuild::_scaffold::server_scope::ServerScope;
+                use gw2_rebuild::graphwar_level_generator::GraphwarLevelGenerator;
+
                 let mut words = op[2]
                     .as_array()
                     .unwrap()
@@ -137,10 +154,40 @@ fn linux_grid_pending_buckets_and_event_stream() {
                 ));
                 assert_eq!(scope.level_draws().iter().sum::<usize>(), n, "{op}");
             }
+            #[cfg(feature = "player-build")]
+            "generate" => {
+                use gw2_rebuild::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
+
+                // These are inputs to the client. Only the research path above
+                // tests the generator's choice of count, position and radius.
+                let events = row["events"].as_array().unwrap();
+                assert_eq!(events.first(), Some(&json!([39])));
+                for item in events {
+                    let value = |i: usize| f64::from_bits(item[i].as_u64().unwrap());
+                    let event = match item[0].as_u64().unwrap() {
+                        39 => GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {}),
+                        40 => GraphwarEvent::AddObstacle(ge::AddObstacleEvent {
+                            pos_x: value(1),
+                            pos_y: value(2),
+                            radius: value(3),
+                        }),
+                        _ => panic!("unexpected terrain event {item}"),
+                    };
+                    GraphwarRemoteEventHandler::handle_server_remote_event(
+                        event,
+                        &queue,
+                        &Rc::downgrade(&modules),
+                    );
+                }
+            }
             _ => panic!("unknown case {op}"),
         }
+        #[cfg(feature = "player-build")]
+        handler.process_events();
+        #[cfg(not(feature = "player-build"))]
         let delivered = handler.process_observed();
         let events = observed.take();
+        #[cfg(not(feature = "player-build"))]
         assert_eq!(delivered.len(), events.len());
         assert_eq!(json!(events), row["events"], "{op}");
         assert!(queue.borrow().is_empty());
@@ -201,4 +248,47 @@ fn queued_match_checks_all_three_floats_with_ordered_equality() {
     assert!(!m.is_destruction_queued([0.0, 0.25], 0.5));
     assert!(!m.is_destruction_queued([0.0, 0.5], 0.5 + f64::EPSILON));
     assert!(!m.is_destruction_queued([0.0, 0.5], f64::NAN));
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[path = "support/windows_image.rs"]
+mod windows_image;
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[test]
+#[ignore = "requires the pinned Windows 2.0.60 DLL"]
+fn resident_windows_dll_and_player_paint_the_same_full_masks() {
+    type Draw = unsafe extern "system" fn(*mut u8, usize, f64, f64, f64, u8);
+    // SAFETY: the image loader checks the exact DLL before applying its x64 RVA.
+    let original: Draw = unsafe { std::mem::transmute(windows_image::image().add(0x103320)) };
+    let mut expected = vec![0u8; 600_000];
+    let mut actual = expected.clone();
+    let mut paint = |mask: &mut [u8], x, y, radius, fill| {
+        expected.copy_from_slice(mask);
+        // SAFETY: the DLL writes only to this full-size slice and retains no pointer.
+        unsafe { original(expected.as_mut_ptr(), expected.len(), x, y, radius, fill) };
+        GraphwarObstacleData::draw_circle(mask, x, y, radius, fill);
+        if let Some(i) = expected.iter().zip(&*mask).position(|(a, b)| a != b) {
+            panic!("circle ({x}, {y}, {radius}) fill={fill} byte {i}: {} != {}", mask[i], expected[i]);
+        }
+    };
+    let rows = include_str!("../fixtures/obstacle_raster_inputs.tsv");
+    assert_eq!(rows.lines().count(), 17);
+    for row in rows.lines().skip(1) {
+        let mut values = row.split('\t').map(|v| v.parse::<f64>().unwrap());
+        let [x, y, radius] = std::array::from_fn(|_| values.next().unwrap());
+        assert_eq!(values.next(), None);
+        actual.fill(255);
+        paint(&mut actual, x, y, radius, 0);
+        actual.fill(0);
+        paint(&mut actual, x, y, radius, 255);
+        for (i, pixel) in actual.iter_mut().enumerate() {
+            *pixel = i as u8;
+        }
+        paint(&mut actual, x, y, radius, 55);
+    }
+    actual.fill(255);
+    paint(&mut actual, 0.0, 0.0, 0.25, 0);
+    paint(&mut actual, 0.0, 0.0, 0.25, 255);
+    assert_eq!(actual[302505], 194);
 }

@@ -21,6 +21,7 @@ from gdext_layout import player_layout
 from linux_oracle import _require as check
 from obstacle_lifetime_oracle import Lifetime
 from plane_oracle import PlaneOracle, DI, SI, DX, CX, R8, R9, SP, X0, X1, f32
+from refcounted_checks import cow_tag
 from v2_task_d12_calls import MiniEmu
 
 EDITS = (
@@ -126,6 +127,9 @@ class ImageDrops:
         self.events = []
         if self.checked:
             class_id, name, alive = sites
+            p = m.alloc(10)
+            m.wr(p, b"RefCounted")
+            self.borrowed = struct.pack("<3Q", cow_tag(m, name), p, 10)
             hooks = m.hooks if isinstance(m, MiniEmu) else m.hook_funcs
             hooks[class_id] = lambda _: 0x215
             hooks[name] = self.name
@@ -133,11 +137,11 @@ class ImageDrops:
 
     def name(self, u):
         check(self.m.rd(u.reg_read(SI), 2) == struct.pack("<H", 0x215), "RefCounted id")
-        # Borrowed name. The tested 1.96 and 1.99 callers skip release on -1.
-        self.m.wq(u.reg_read(DI), (1 << 64) - 1)
+        self.m.wr(u.reg_read(DI), self.borrowed)
 
     def alive(self, u):
         ctx = u.reg_read(DX)
+        check(self.m.rd(ctx, 24) == self.borrowed, "borrowed RefCounted name")
         check(self.m.rq(ctx + 32) == 10 and self.m.rd(self.m.rq(ctx + 24), 10) == b"upcast_ref")
         self.events.append(("upcast_ref", u.reg_read(SI), u.reg_read(DI)))
 
@@ -156,6 +160,8 @@ def original_drops(m):
     check(m.rq(0x9BA8B8) == 0x88D750 and m.rq(0x9BB318) == 0x8A3BF0)
     m.hook_funcs.pop(0x405D20, None)
     m.drops = ImageDrops(m, (m.rq(0x9BB340), m.rq(0x9BB310), m.rq(0x9BB318)))
+    # A synthetic deallocator would otherwise hide a wrong Cow tag.
+    m.trace(0x405D96, lambda *_: check(False, "attempted to free the borrowed RefCounted name"))
     m.trace(m.rq(0x9BA8B8), m.drops.release)
 
 
@@ -440,6 +446,7 @@ class Player(MiniEmu):
 
     def __init__(self, path, previous):
         from owner_drop_oracle import player_image
+        from player_machine import rustc_196
 
         img, symbols = player_image(path)
         print("player", sha256(img.data).hexdigest())
@@ -547,7 +554,8 @@ class Player(MiniEmu):
             self.update_fn = None
             self.uc.hook_add(UC_HOOK_MEM_READ, self.rect_read, begin=self.vec, end=self.vec + 127)
             print(f"player: inline update={self.inline_update:#x} step={step:#x}")
-        one(f"core::ptr::drop_glue::<{drawer_type}>")
+        drop = "drop_in_place" if rustc_196(path) else "drop_glue"
+        one(f"core::ptr::{drop}::<{drawer_type}>")
         update = self.update_fn or self.inline_update
         self.install = hook
         self.method_binds = None

@@ -17,14 +17,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from unicorn import UC_HOOK_CODE
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+from capstone.x86_const import X86_OP_MEM, X86_OP_REG
+from unicorn import UC_HOOK_CODE, x86_const
 from unicorn.x86_const import (
     UC_X86_REG_RAX as AX,
     UC_X86_REG_RDI as DI,
     UC_X86_REG_RSI as SI,
     UC_X86_REG_RDX as DX,
-    UC_X86_REG_R12 as R12,
-    UC_X86_REG_RBP as BP,
     UC_X86_REG_R13 as R13,
     UC_X86_REG_R14 as R14,
     UC_X86_REG_RSP as SP,
@@ -189,35 +189,82 @@ def paths(m):
     return data
 
 
-def player_path_reg(code, cmp_offset):
-    """Verify both edges of the grid comparison before reading guest registers."""
-    # The empty-cell JE goes back to the next 32-byte path. R14 is
-    # checked against its length (+16) before loading the points (+8).
+def player_grid(code):
+    """Locate the point load that drives the unique grid comparison."""
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    md.detail = True
+    ops = list(md.disasm(code, 0))
+    at = {ins.address: i for i, ins in enumerate(ops)}
+    # R8+RDI has the same four-byte suffix. Only accept a whole RAX+RDI instruction.
+    hits = [i for i, ins in enumerate(ops) if ins.bytes == bytes.fromhex("803c38ff")]
+    assert len(hits) == 1, ("review the optimized grid comparison", hits)
+    cmp = hits[0]
     review = "review player registers"
-    hit = cmp_offset + 10
-    assert code[cmp_offset + 4 : hit - 4] == bytes.fromhex("0f84"), review
-    loop = hit + struct.unpack_from("<i", code, hit - 4)[0]
-    assert 0 <= loop < cmp_offset, review
-    assert code[loop : loop + 7] == bytes.fromhex("4883c520 4839eb"), review
-    # The end-of-paths JE can be near or short. In both layouts the
-    # out-of-bounds JAE must return to the same ADD RBP, 32.
-    branch = code[loop + 7 : loop + 9]
-    if branch == bytes.fromhex("0f84"):
-        bounds = loop + 13
+
+    def jump(i, name):
+        ins = ops[i]
+        assert ins.mnemonic == name and ins.operands[0].imm in at, review
+        return at[ins.operands[0].imm]
+
+    def mem(i, name, width, disp):
+        ins = ops[i]
+        if ins.mnemonic != name or len(ins.operands) != 2:
+            return None
+        dst, src = ins.operands
+        if (dst.type != X86_OP_REG or src.type != X86_OP_MEM or src.size != width
+                or not src.mem.base or src.mem.scale != 1 or src.mem.disp != disp):
+            return None
+        return src.mem.base, src.mem.index
+
+    # An empty cell continues at the increment or at the end check of a
+    # pre-incremented cursor. An occupied cell loads this same path's owner.
+    loop = jump(cmp + 1, "je")
+    pre = loop > cmp
+    disp = -32 if pre else 0
+    owners = [i for i in range(cmp + 2, cmp + 5) if mem(i, "mov", 4, disp + 24)]
+    assert len(owners) == 1, review
+    owner = owners[0]
+    base, index = path = mem(owner, "mov", 4, disp + 24)
+    cursor = md.reg_name(index or base)
+    if pre:
+        assert not index and ops[loop].mnemonic == "cmp" and ops[loop].op_str.startswith(cursor + ", "), review
+        loop = jump(loop + 1, "jne")
+    assert loop < cmp, review
+    lengths = [i for i in range(loop, cmp) if mem(i, "cmp", 8, disp + 16) == path]
+    assert len(lengths) == 1, review
+    length = lengths[0]
+    assert any(op.mnemonic == "add" and op.op_str == cursor + ", 0x20" for op in ops[loop:length]), review
+    if pre:
+        point = jump(length + 1, "jb")
     else:
-        assert branch == bytes.fromhex("74c7"), review
-        bounds = loop + 9
-    assert code[bounds + 5 : bounds + 7] == struct.pack("<Bb", 0x73, loop - bounds - 7), review
-    length = code[bounds : bounds + 5]
-    points = code[bounds + 7 : bounds + 12]
-    # On a hit, MOV reads the owner (+24) from the very same path.
-    if length == bytes.fromhex("4d3b742c10"):
-        assert points == bytes.fromhex("498b442c08"), review
-        assert code[hit : hit + 11] == bytes.fromhex("4c89fb 4d89e5 458b642c18"), review
-        return R12
-    assert length == bytes.fromhex("4d3b742d10") and points == bytes.fromhex("498b442d08"), review
-    assert code[hit : hit + 5] == bytes.fromhex("458b642d18"), review
-    return R13
+        # A finished path either steps directly or sets its done byte first.
+        done = jump(length + 1, "jae")
+        if done != loop:
+            assert 0 < loop - done <= 2 and ops[loop - 1].mnemonic == "mov", review
+            assert ops[loop - 1].op_str.startswith("byte ptr [") and ops[loop - 1].op_str.endswith("], 1"), review
+        point = length + 2
+        if md.reg_name(base) == "rax":
+            # RAX also receives the point array. All three uses of the path
+            # base must reload the same stack slot before dereferencing it.
+            reload = ops[point]
+            assert reload.mnemonic == "mov" and reload.op_str.startswith("rax, qword ptr [rsp"), review
+            assert reload.bytes == ops[length - 1].bytes == ops[owner - 1].bytes, review
+            point += 1
+
+    assert length < point < cmp and mem(point, "mov", 8, disp + 8) == path, review
+    sample = ops[length].operands[0].reg
+    assert ops[point].op_str.startswith("rax, "), review
+    for ins, (name, args) in zip(ops[point + 1:point + 4], (
+        ("mov", "rcx, " + md.reg_name(sample)),
+        ("shl", "rcx, 4"),
+        ("movupd", "xmm0, xmmword ptr [rax + rcx]"),
+    )):
+        assert (ins.mnemonic, ins.op_str) == (name, args), review
+
+    def reg(r):
+        return getattr(x86_const, "UC_X86_REG_" + md.reg_name(r).upper())
+
+    return ops[cmp].address, ops[point].address, (reg(base), reg(index) if index else None, disp, reg(sample))
 
 
 class Trace:
@@ -236,15 +283,15 @@ class Trace:
         draw = 0x3F11E0 if original else m.pick("::GraphwarObstacleData>::draw_circle")
         # Both builds compare the cell at RAX+RDI with 255. Reject other
         # register allocations instead of silently recording unrelated bytes.
-        signature = bytes.fromhex("803c38ff")
         if original:
             pc = 0x3C388E
-            assert m.rd(pc, 4) == signature
+            assert m.rd(pc, 4) == bytes.fromhex("803c38ff")
         else:
             end = min(p for p, _ in m.symbols if p > calc)
             code = m.rd(calc, end - calc)
-            assert code.count(signature) == 1, "review the optimized grid comparison"
-            pc = calc + code.index(signature)
+            offset, point, self.path = player_grid(code)
+            watch(calc + point, self.point)
+            pc = calc + offset
         self.sites = [hex(a) for a in (calc, pc, draw)]
         self.start_turn = turn_layout(m)
         if original:
@@ -255,8 +302,6 @@ class Trace:
                 self.solver_iter = list(struct.unpack("<2I", m.rd(ptr, 8)))
 
             watch(0x3C2C33, solver_iter)
-        elif m.case.exact:
-            self.path_reg = player_path_reg(code, pc - calc)
         watch(calc, self.entry)
         watch(pc, self.compare)
         watch(draw, self.crater)
@@ -284,9 +329,15 @@ class Trace:
             owner = m.u32(u.reg_read(R14) + u.reg_read(R13) + 24)
             index = m.rq(u.reg_read(SP) + 0x38)
             self.owner_index.append((owner, index))
-        elif m.case.exact:
-            owner = m.u32(u.reg_read(self.path_reg) + u.reg_read(BP) + 24)
-            self.owner_index.append((owner, u.reg_read(R14)))
+        else:
+            self.owner_index.append(self.current)
+
+    def point(self, u, *_):
+        base, offset, disp, sample = self.path
+        ptr = u.reg_read(base) + (u.reg_read(offset) if offset is not None else 0) + disp
+        index = u.reg_read(sample)
+        assert index < self.m.rq(ptr + 16)
+        self.current = self.m.u32(ptr + 24), index
 
     def crater(self, u, *_):
         if u.reg_read(DI) == self.ptr:
@@ -306,8 +357,7 @@ class Trace:
                 sequence.append((index, rank, owner, cell))
         sequence.sort()
         assert [x[-1] for x in sequence] == [x[0] for x in self.reads]
-        if self.original or self.m.case.exact:
-            assert [(s, i) for i, _, s, _ in sequence] == self.owner_index
+        assert [(s, i) for i, _, s, _ in sequence] == self.owner_index
         first, stopped = {}, []
         for count, ((i, _, s, cell), (_, now)) in enumerate(zip(sequence, self.reads), 1):
             initial = self.before[cell]

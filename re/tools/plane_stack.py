@@ -229,15 +229,37 @@ def inline_layout(m, process, end):
     check(f"jmp {code[compare + 2].address:#x}" in text[add + 2:step])
     check(f"jmp {code[step].address:#x}" in text[cold:clear])
 
-    # Both layouts must read all four coordinates from this same cursor, in order.
-    fields = [(i, op.mem.disp) for i in range(warm, cold) if code[i].mnemonic == "mov"
-              for op in code[i].operands[1:] if op.type == X86_OP_MEM and op.size == 4
-              and not op.mem.index and code[i].reg_name(op.mem.base) == reg]
+    # A spilled pointer need not come back in its original register.
+    start = warm
+    if spilled:
+        reloads = [i for i in range(warm, cold)
+                   if text[i].startswith("mov r") and ", qword ptr [rsp" in text[i]
+                   and slot(i, 1) == offset]
+        check(len(reloads) == 1, ("rectangle reload", reloads))
+        reload = reloads[0]
+        reg = code[reload].reg_name(code[reload].operands[0].reg)
+        check(text[reload].startswith(f"mov {reg}, qword ptr [rsp"))
+        start = reload + 1
+
+    # Only count loads while the cursor is live. A 32-bit write (e.g. to
+    # EAX) also kills the pointer held in the corresponding 64-bit register.
+    fields = []
+    short = "e" + reg[1:] if reg[1].isalpha() else reg + "d"
+    for i in range(start, cold):
+        ins = code[i]
+        if ins.mnemonic == "mov":
+            for op in ins.operands[1:]:
+                if (op.type == X86_OP_MEM and op.size == 4 and not op.mem.index
+                        and ins.reg_name(op.mem.base) == reg):
+                    fields.append((i, op.mem.disp))
+        if len(fields) == 4:
+            break
+        changed = {ins.reg_name(r) for r in ins.regs_access()[1]}
+        check(not {reg, short} & changed, ("rectangle cursor overwritten", text[i]))
     check([off for _, off in fields] == [0, 4, 8, 12], ("rectangle fields", fields))
     check(fields[1][0] == fields[0][0] + 1, "rectangle x/y loads")
     if spilled:
-        reload = fields[0][0] - 1
-        check(text[reload].startswith(f"mov {reg}, qword ptr [rsp") and slot(reload, 1) == offset)
+        check(fields[0][0] == start, "rectangle load after reload")
     return code[tag].address, code[step].address, drawer, parent, slot(warm, 1), cursor, slot(flip, 0)
 
 

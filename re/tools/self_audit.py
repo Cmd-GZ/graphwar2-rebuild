@@ -92,6 +92,7 @@ PLAYER_MANAGER_CASES = (
     ("graphwar_target_manager", "register_then_rebroadcast"),
     ("graphwar_team_manager", "new_connection_replays_but_does_not_reassign"),
     ("misc_modules", "event_queue_tests::add_then_drain_is_fifo"),
+    ("obstacle_manager_truth", "linux_grid_pending_buckets_and_received_terrain"),
     ("owner_sync_truth", "owner_snapshots_and_notifications"),
     ("value_tables_truth", "table_values_and_expiry_match_original_calls"),
 )

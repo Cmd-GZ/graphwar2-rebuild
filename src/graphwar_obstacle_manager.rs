@@ -80,7 +80,9 @@ impl GraphwarObstacleData {
             let edge = f64::from(outer_sq.wrapping_sub(dy_sq)).sqrt().ceil() as i32;
             let left = px.saturating_sub(half).clamp(0, max_x) as usize;
             let right = px.saturating_add(half).clamp(0, max_x) as usize;
-            mask[base + left..=base + right].fill(fill);
+            for col in left..=right {
+                mask[base + col] = fill;
+            }
 
             // Blend the 1-pixel antialiased ring outside the solid span.
             for dx in (-edge..-half).chain(half + 1..=edge) {

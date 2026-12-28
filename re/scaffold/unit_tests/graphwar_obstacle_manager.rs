@@ -39,6 +39,26 @@
     }
 
     #[test]
+    fn a_short_row_keeps_the_pixels_written_before_the_missing_column() {
+        for fill in [0_u8, 255] {
+            for (y, len) in [(-15.0, 10), (-14.85, 15)] {
+                let mut row = vec![255 - fill; len];
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    GraphwarObstacleData::draw_circle(&mut row, -24.5, y, 0.25, fill);
+                }));
+                assert!(result.is_err());
+                assert_eq!(row[..5], [255 - fill; 5]);
+                if len == 10 {
+                    assert_eq!(row[5..], [fill; 5]);
+                } else {
+                    assert_eq!(row[5], if fill == 0 { 211 } else { 43 });
+                    assert_eq!(row[6..], [fill; 9]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn get_image_copies_only_live_cells_and_releases_the_lock() {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::new(queue.clone());
