@@ -139,7 +139,7 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["v2_src_gaps"], 5)
         self.assertEqual(summary["v3_in_denom_rows"], 1666)
         self.assertEqual(summary["v3_live_rows"], 1654)
-        self.assertEqual(summary["fde_review_rows"], 214)
+        self.assertEqual(summary["fde_review_rows"], 217)
         self.assertEqual(summary["v3_off_denom_rows"], 1322)
         self.assertEqual(summary["cph_rows"], 24)
 

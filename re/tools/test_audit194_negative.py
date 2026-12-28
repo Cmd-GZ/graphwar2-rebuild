@@ -511,7 +511,7 @@ class TestAudit194Negative(unittest.TestCase):
                 cells[hdr.index("cls")] = "implemented"
                 cells[hdr.index("module")] = "src/bogus_audit194.rs"
             perturbed.append("\t".join(cells))
-        self.assertEqual((v3_n, sites_n), (1654, 214))
+        self.assertEqual((v3_n, sites_n), (1654, 217))
         self.assertEqual(mutated_n, 194 + 379 + 936 + v3_n + sites_n)
 
         with tempfile.TemporaryDirectory() as tmp:

@@ -15,14 +15,15 @@ from pathlib import Path
 FIX = Path(__file__).resolve().parents[1] / "fixtures"
 TSV = "fde_review.tsv"
 PREFIX = "L6-sites-"
-SHA = "094c808947adb3afa39be6b80ae5579a6ab3c64e7b2f3a0ba738157e976ab519"
+SHA = "67fedd35fee6a5eb459722ee853534252575f7f183aa22e5958fe0f19dbcea1d"
 SIZES = {"clap": 9, "godot": 13, "sort": 6, "runtime": 4, "interior": 14, "low": 130,
-         "tls": 2, "state": 12, "drops": 5, "audio": 2, "fmt": 7, "high": 2, "channels": 6, "medium": 2}
+         "tls": 2, "state": 12, "drops": 5, "audio": 2, "fmt": 7, "high": 2, "channels": 6, "medium": 2, "replay": 3}
 FIELDS = ("addr group fde_start fde_end old_layer old_cls old_sub cls sub role probe evidence").split()
 PROBES = dict(clap="clap_argument_sites", godot="godot_drop_sites", sort="std_fde_edges",
               runtime="std_fde_edges", interior="fde_interiors", low="low_fde_sites",
               tls="f2_tls", state="f2_state_tables", drops="f2_drop_names", audio="audio_drop_sites",
-              fmt="f2_fmt", high="f2_high_edges", channels="f2_high_edges", medium="f2_medium")
+              fmt="f2_fmt", high="f2_high_edges", channels="f2_high_edges", medium="f2_medium",
+              replay="replay_result_drop")
 # The values are the enclosing FDE bounds and one observed direct predecessor.
 BLOCKS = {
     0x5E0C95: (0x5E0850, 0x5E0E05, 0x5E0BFD),
@@ -91,7 +92,9 @@ def before(pc, group):
         return "L2-struct", STD, "struct:sortmono"
     if pc == 0x480790:
         return "L3-str", GODOT, "str-godot"
-    if pc in (0x830430, 0x837DD0):
+    if pc == 0x396DE0:
+        return "L3-str", OTHER, "derive:serde"
+    if pc in (0x37BC10, 0x37D0F0, 0x830430, 0x837DD0):
         return "L4-prop", OTHER, "prop:third"
     if pc in (0x443780, 0x8A84A0, 0x8A84E5):
         return "L5-region", GODOT, "region:gdext"
@@ -148,7 +151,7 @@ def generate():
     for group, tool in (("interior", fde_interiors), ("low", low_fde_sites)):
         for pc, desc in tool.validate(ctx, starts).items():
             add(group, pc, *desc, "观测 从父 FDE 顺序解码，该字节位于指令内部。")
-    for group in ("tls", "state", "drops", "audio", "fmt", "high", "medium"):
+    for group in ("tls", "state", "drops", "audio", "fmt", "high", "medium", "replay"):
         tool = import_module(PROBES[group])
         for pc, desc in tool.validate(starts.copy()).items():
             # The channel drops and state helpers share one emulation run.

@@ -76,9 +76,22 @@ class ReviewTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "FDE review"):
                         review.check_projection(changed, self.entries)
 
+    def test_replay_cleanup_instances_are_distinct_from_main_entries(self):
+        names = {pc: row["name"] for pc, row in self.entries.items() if row["layer"] == "L6-sites-replay"}
+        self.assertEqual(set(names), {0x37BC10, 0x396DE0, 0x37D0F0})
+        self.assertNotIn(0x37CFF0, self.entries)
+        self.assertNotIn(0x3E62A0, self.entries)
+        self.assertIn("graphwar_game_recorder::EventInfo>", names[0x37BC10])
+        self.assertIn("graphwar_game_recorder::EventInfo as serde::de::Deserialize", names[0x396DE0])
+        self.assertEqual(names[0x37D0F0], "core::ptr::drop_in_place::<serde_json::error::ErrorCode>")
+        wrong = self.raw.replace(b"error::ErrorCode>", b"error::ErrorImpl>")
+        self.assertNotEqual(wrong, self.raw)
+        with self.assertRaisesRegex(ValueError, "pinned FDE"):
+            review.classify(wrong)
+
     def test_block_edges_and_instruction_offsets_are_checked_before_the_digest(self):
-        self.assertEqual(len(self.entries), 214)
-        self.assertEqual(sum(r["attributed"] == "entry" for r in self.entries.values()), 62)
+        self.assertEqual(len(self.entries), 217)
+        self.assertEqual(sum(r["attributed"] == "entry" for r in self.entries.values()), 65)
         self.assertEqual(sum(r["name"].startswith("block(") for r in self.entries.values()), 4)
         self.assertEqual(sum(r["name"].startswith("mid-insn(") for r in self.entries.values()), 148)
         for pc, role, reason in (

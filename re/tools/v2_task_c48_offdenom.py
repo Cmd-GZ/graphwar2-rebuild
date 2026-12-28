@@ -65,7 +65,8 @@ POS_LOC_EXPECTED = ("src/math_function.rs", 75, 10)
 
 DEALLOC_FN = 0x528070
 UNWIND_RESUME_FN = 0x94B340
-SERDE_ERRIMPL_DROP = 0x37D0F0
+# The caller frees the enclosing 40-byte ErrorImpl allocation.
+SERDE_ERRCODE_DROP = 0x37D0F0
 
 ALLOWED_SUBTASKS = frozenset({"C4", "C5", "C6", "C7", "C8"})
 ALLOWED_SCOPES = frozenset({"unique", "closed-icf", "partial", "unknown", "n/a"})
@@ -285,11 +286,14 @@ class LinuxBinary:
                     _, p = _uleb(data, p)
                     for ch in aug[1:]:
                         if ch == "R":
-                            r_enc = data[p]; p += 1
+                            r_enc = data[p]
+                            p += 1
                         elif ch == "L":
-                            l_enc = data[p]; p += 1
+                            l_enc = data[p]
+                            p += 1
                         elif ch == "P":
-                            penc = data[p]; p += 1
+                            penc = data[p]
+                            p += 1
                             _, p = _pe_decode(data, p, penc, base_va + p, base_va)
                 cies[rec] = (aug, r_enc, l_enc)
             else:
@@ -913,8 +917,8 @@ def build_and_verify_rows(elf: LinuxBinary, xplat: CrossPlatformIndex, ghidra_st
             require(c in callers, f"C4 0x{addr:x}: caller 0x{c:x} missing")
         if "min_callers" in chk:
             require(len(callers) >= chk["min_callers"], f"C4 0x{addr:x}: callers {len(callers)} < {chk['min_callers']}")
-        for l in chk.get("leas", []):
-            require(l in leas, f"C4 0x{addr:x}: lea taker 0x{l:x} missing")
+        for source in chk.get("leas", []):
+            require(source in leas, f"C4 0x{addr:x}: lea taker 0x{source:x} missing")
         for d in chk.get("dcalls", []):
             require(d in info["dcalls"], f"C4 0x{addr:x}: direct call 0x{d:x} missing")
         for r in chk.get("rcalls", []):
@@ -1037,8 +1041,8 @@ def build_and_verify_rows(elf: LinuxBinary, xplat: CrossPlatformIndex, ghidra_st
         require(len(callers) == exp_callers, f"C8 0x{addr:x}: callers {len(callers)} != {exp_callers}")
         require(scope == ("closed-icf" if exp_callers > 1 else "unique"), f"C8 0x{addr:x}: scope mismatch")
         if cat == "serde_deserialize_helper":
-            require(SERDE_ERRIMPL_DROP in info["dcalls"] and 0x28 in info["imm_esi"] and DEALLOC_FN in info["rcalls"], f"C8 0x{addr:x}: serde check failed")
-            out_sig = f"dcall=0x{SERDE_ERRIMPL_DROP:x};dealloc=0x28;callers={exp_callers}"
+            require(SERDE_ERRCODE_DROP in info["dcalls"] and 0x28 in info["imm_esi"] and DEALLOC_FN in info["rcalls"], f"C8 0x{addr:x}: serde check failed")
+            out_sig = f"dcall=0x{SERDE_ERRCODE_DROP:x};dealloc=0x28;callers={exp_callers}"
         else:
             require(0x3D7950 in callers and any("borrowed_buf.rs" in f and ln == 278 for f, ln, _ in info["locs"]), f"C8 0x{addr:x}: std_io_mono check failed")
             out_sig = "loc=library/core/src/io/borrowed_buf.rs:278:9;caller=0x3d7950"

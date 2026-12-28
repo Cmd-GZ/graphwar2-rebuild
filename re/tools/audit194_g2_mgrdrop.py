@@ -145,7 +145,7 @@ LAN_CLOS_MAP = (
 
 VERIFIED_HELPER_LABELS = {
     0x3b7dd0: "drop_in_place<RcInner<RefCell<GraphwarBackend>>>",
-    0x3e62a0: "drop_in_place<Result<GraphwarEvent, serde_json::Error>>",
+    0x3e62a0: "drop_in_place<Result<EventInfo, serde_json::Error>>",
     0x45ec70: "drop_in_place<RcInner<RefCell<GraphwarEventQueue>>>",
     0x47cfc0: "drop_in_place<RefCell<GraphwarComputerPlayerManager>> (vt 0x958578)",
     0x47d9f0: "drop_in_place<GraphwarFunctionEvolutionator>",

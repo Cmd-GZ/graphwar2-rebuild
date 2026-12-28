@@ -13790,3 +13790,46 @@ P=.reference/venv/bin/python
 "$P" re/tools/dual_end_physics_room.py --client "$PLAYER_DIR"
 "$P" re/tools/dual_end_physics_room.py --client "$VIDEO_DIR"
 ```
+
+## 546. 回放记录与裸事件的清理入口
+
+### 546.1. 两种记录与两个调用位置
+
+〔观测〕回放的 `EventInfo` 同时携带事件和 tick。Linux 2.0.60 的 `load_game` 在 `0x3d8229` 调用 `0x37bc10`，后者在 `0x37bc50` 调用结构访问器 `0x396de0`。若输入有误，`0x3d823b` 调外层清理。访问器内的序列和映射收尾各有一条异常清理路径，共用内层入口。
+
+| 2.0.60 映像 | 结构访问器 | 内层清理 | 外层清理 |
+| --- | --- | --- | --- |
+| Linux x86-64 | `0x396de0` | `0x37cff0` | `0x3e62a0` |
+| Android arm64 | `0x34f688` | `0x34aea0` | `0x3ea8c0` |
+| Windows x64，RVA | `0x1c5c0` | `0x2ba0` | `0x1a2230` |
+| macOS x86-64 | `0x1e560` | `0xe70` | `0x8a380` |
+| macOS arm64 | `0x1d0c8` | `0xe84` | `0xb3960` |
+
+〔观测〕四份带符号的映像都能分辨 `Result<EventInfo, serde_json::Error>` 的内外两处实例。Android `0x3500b8 / 0x3500c8` 调内层，`0x3da684` 调外层。Windows 另有 `GraphwarEvent::deserialize` 在 `0x1a7a9a / 0x1a7b0a` 调用只含裸事件的结果清理 `0x1aedb0`。〔逐位〕该函数与回放外层的 `0x1a2230` 都长 142 字节。核对四处调用与两处跳转的目标后，去掉六个相对位移字段，余下字节完全相同。只用这个比对条件无法区分类型。
+
+〔推断〕结合调用者、上述具名实例及 Linux 1.96.0 的对照，Linux 内外两处均清理回放解析结果。外层 `0x3e62e6` 尾跳到 `0x3e6830` 释放其中的事件。更正[管理器与容器析构表](../fixtures/audit194_g2_mgrdrop.tsv)第 049 项的调用者名称，保留被调方法的事件类型。内层错误分支 `0x37d00a` 调 `0x37d0f0`，后者推断为 `ErrorCode` 析构。包住它的 `ErrorImpl` 由调用者另外释放 40 字节，不能按这次释放的大小给前一个函数定名。
+
+### 546.2. 普通坏行与异常展开
+
+〔观测〕[Linux 读取实验](../tools/replay_result_drop.py)用 74 种[事件](../fixtures/event_layout_truth.jsonl)各构造序列和映射两行，再加入四条坏行供原件读入。152 次解析保留 148 项，核对了顺序、首字和 tick。四次外层错误清理，内层零次。文件和引擎边界由替身提供。
+
+〔观测〕依据异常表，将 `0x3972d3 / 0x3973df` 的执行分别转入 `0x397981 / 0x397972`，随后从 `0x397989 / 0x39797a` 调内层。成功与错误各两次，释放的（大小，字节对齐）依次是 `(3,1), (4,1)` 和 `(52,1), (40,8)`，随后进入展开恢复入口。只在模拟器中改道。二次异常目标 `0x397996` 仅核对表项。
+
+〔逐位〕Linux Rust 1.96.0 v0 玩家库中，具名解析方法、访问器、内层结果、错误码和事件析构分别长 352、3,004、99、209 和 213 字节。把每段里的外部位移替换为按首次出现编号的目标后，指令、清理区间、事件表 69 个相对偏移与原件相同。148 例和四次改道的释放参数序列也相同。〔观测〕另在 Linux、Android 和两种 Mac 架构上各给选中的清理入口构造 74 个标签和 3 个错误载荷，检查释放参数。错误标签在两份 Mac 上是 64 位全一，Linux 和 Android 为 `0x800000000000004a`。
+
+〔观测〕[Windows 离线实验](../tools/windows_replay_result_drop.py)执行 `0x18fc00` 到 `0x18fb28` 的单行读取片段，148 次追加并逐字节核对 80 字节复制，4 条坏行均保持原数组。按 `.xdata` 内的异常表强制进入四次访问器清理，释放顺序同 Linux。另对裸事件运行 74 次成功、2 次普通错误和 2 次日志路径强制展开。三个替换清理目标的反例均被拒。这里没有运行 Windows 解压、系统异常处理或 Godot。
+
+### 546.3. 分母与复跑
+
+〔观测〕Linux 的 `0x37cff0` 在历史 F2 高风险预分类中，`0x3e62a0` 在 C4 中，均在 13,263 个起点之外。保留历史 F2 的 358 条裁决和 874 条预分类。[现行表](../fixtures/fde_review.tsv)只给分母内的 `0x37bc10 / 0x396de0 / 0x37d0f0` 增补依据，复核表共 217 行。全局分类数量不变，仍有 559 个 `implemented`。这次没有据此新增手写游戏函数。
+
+使用 §539 同配置的 Linux 1.96.0 v0 库。第一个命令另含有断言的原件读档检查，不带 `-O`。省略 `--player96` 时只核原件，另报跳过。第二个命令另需本地 Windows DLL。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/replay_result_drop.py --check --negative --player96 "$PLAYER96"
+"$P" -B re/tools/windows_replay_result_drop.py --check --negative
+"$P" -B re/tools/audit194_g2_mgrdrop.py --check
+"$P" -BO re/tools/v2_task_c48_offdenom.py --check
+"$P" -B re/tools/fde_review.py --check --check-global
+```
