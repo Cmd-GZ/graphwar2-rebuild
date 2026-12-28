@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_event::Event;
 
     #[test]
     fn name_info_is_string_then_u32() {
@@ -6,6 +7,28 @@
         assert_eq!(NameInfo::STRING_SIZE, 24);
         assert_eq!((NAME_INFO_STRING_OFFSET, NAME_INFO_PLAYER_OFFSET), (0, 0x18));
         assert_eq!(NameInfo::tag_word(), 0x8000_0000_0000_003c);
+    }
+
+    #[test]
+    fn reference_descriptors() {
+        assert_eq!(SUBSCRIPTIONS.len(), 2);
+        assert_eq!(SUBSCRIPTIONS[0].name, "new_connection_event");
+        assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
+        assert_eq!(SUBSCRIPTIONS[1].name, "entity_removed_event");
+        assert_eq!(SUBSCRIPTIONS[1].handler, "handle_entity_removed_event");
+        // 两个名字都是 20 字节（`mov w2, #0x14`，arm64 0x40b03c / 0x40b088）。
+        assert_eq!(SUBSCRIPTIONS[0].name.len(), 0x14);
+        assert_eq!(SUBSCRIPTIONS[1].name.len(), 0x14);
+        assert_eq!(EVENT_NAME_INFO, Event::NameInfo as u16);
+        assert_eq!(EVENT_NAME_REQUEST, Event::NameRequest as u16);
+        assert_eq!(SUBSCRIPTIONS[0].tag, Event::NewConnection as u16);
+        assert_eq!(SUBSCRIPTIONS[1].tag, Event::EntityRemoved as u16);
+        assert_eq!(NameInfo::TAG, 60);
+        let e = NameInfo {
+            name: "abc".to_string(),
+            player_id: 9,
+        };
+        assert_eq!((e.name.as_str(), e.player_id), ("abc", 9));
     }
 
     #[test]

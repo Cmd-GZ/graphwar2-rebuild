@@ -1,135 +1,181 @@
-//! `graphwar_rank_manager` 的验收：**段位从哪来 / `RankInfo` 的载荷形状**。
-//!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
-//!
-//! | 测试 | 钉住的东西 | 证据等级 |
-//! |---|---|---|
-//! | `two_subscriptions` | `new_connection_event`/`entity_removed_event` → 两个方法 | **逐位**（两个闭包的 `adr` 目标） |
-//! | `tags_match_the_event_table` | 67/66/5/14 与 `events.rs` 一致 | **逐位**（两侧独立） |
-//! | `rank_info_is_flag_value_player` | 载荷 `+8/+0xc/+0x10` 三个 dword | **逐位**（arm64 `stp`+`str` 与 x86 三处 `mov` 互校） |
-//! | `set_rank_writes_or_removes` | `Some` 写入、`None` 撤销，两条路都发一条 | **逐位**（`cmp w2,#1`） |
-//! | `send_all_sets_flag_to_one` | 广播时 `+8` 恒为 1 | **逐位**（x86 `mov dword [rsp+8], 1`） |
-//! | `one_map_not_two` | 只有一张表（`self+0x18`，hasher `+0x38`） | **逐位**（`hash(self+0x38)`，docs/112 §5.3 修正） |
-//! | `module_emits_67_not_66` | 本模块只发 67 | **观测**（4 个函数里没有 tag 66 的构造） |
-#![allow(dead_code)]
+//! 段位写入、撤销和重播。直接检查运行时队列，原版载荷对照见 appearance_sync_truth。
 
-use gw2_rebuild::graphwar_event as events;
+use gw2_rebuild::graphwar_event::{self as ge, Event, GraphwarEvent};
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
 
-use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-use gw2_rebuild::graphwar_rank_manager;
+use std::cell::RefCell;
+use std::rc::Rc;
 
-use graphwar_rank_manager::*;
+type Queue = Rc<RefCell<GraphwarEventQueue>>;
 
-/// 两条订阅，处理方法分别是"全量重播"与"删实体"。
+fn bound() -> (
+    Rc<RefCell<GraphwarRankManager>>,
+    GraphwarEventHandler,
+    Queue,
+) {
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    let manager = GraphwarRankManager::new(&mut handler, queue.clone(), Default::default());
+    (manager, handler, queue)
+}
+
 #[test]
 fn two_subscriptions() {
-    assert_eq!(SUBSCRIPTIONS.len(), 2);
-    assert_eq!(SUBSCRIPTIONS[0].name, "new_connection_event");
-    assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
-    assert_eq!(SUBSCRIPTIONS[1].name, "entity_removed_event");
-    assert_eq!(SUBSCRIPTIONS[1].handler, "handle_entity_removed_event");
-    // 两条名字都是 20 字节（`mov w2, #0x14`）。
-    assert_eq!(SUBSCRIPTIONS[0].name.len(), 0x14);
-    assert_eq!(SUBSCRIPTIONS[1].name.len(), 0x14);
+    let (manager, mut handler, queue) = bound();
+    assert_eq!(
+        handler.subscribers(),
+        [("entity_removed_event", 1), ("new_connection_event", 1)]
+    );
+    manager.borrow_mut().set_rank(7, Some(0));
+    let info = queue.borrow_mut().get_event().unwrap();
+    assert_eq!(info.event(), Event::RankInfo);
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let seen = delivered.clone();
+    handler.subscribe_to_event(
+        "rank_info_event",
+        Box::new(move |event| {
+            seen.borrow_mut().push(event.clone());
+        }),
+    );
+    for (event, expected) in [
+        (
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 88 }),
+            Some(info),
+        ),
+        (
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 }),
+            None,
+        ),
+        (
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 89 }),
+            None,
+        ),
+    ] {
+        queue.borrow_mut().add_event(event);
+        handler.process_events();
+        assert_eq!(&*delivered.take(), expected.as_slice());
+        assert!(queue.borrow().is_empty());
+    }
+    assert_eq!(manager.borrow().get_rank(7), None);
 }
 
-/// 判别值与项目事件表逐条一致。
 #[test]
 fn tags_match_the_event_table() {
-    assert_eq!(EVENT_RANK_INFO, events::Event::RankInfo as u16);
-    assert_eq!(EVENT_RANK_REQUEST, events::Event::RankRequest as u16);
-    assert_eq!(SUBSCRIPTIONS[0].tag, events::Event::NewConnection as u16);
-    assert_eq!(SUBSCRIPTIONS[1].tag, events::Event::EntityRemoved as u16);
-    assert_eq!(RankInfo::TAG, 67);
-    assert_eq!(RankInfo::tag_word(), 0x8000_0000_0000_0043);
+    for (name, event, tag) in [
+        ("new_connection_event", Event::NewConnection, 5),
+        ("entity_removed_event", Event::EntityRemoved, 14),
+        ("rank_request_event", Event::RankRequest, 66),
+        ("rank_info_event", Event::RankInfo, 67),
+    ] {
+        assert_eq!(Event::from_dispatch_name(name), Some(event));
+        assert_eq!(event as u16, tag);
+    }
 }
 
-/// `RankInfo` 的载荷是 **三个 dword**：`+0x08` 标志、`+0x0c` 段位、`+0x10` 玩家 id。
-///
-/// arm64 `set_rank`：`stp w21,w19,[sp,#0x10]` + `str w20,[sp,#0x18]`（载荷基址 `sp+8`）；
-/// x86 同一函数：`[rsp+0x18]=edx` / `[rsp+0x1c]=ecx` / `[rsp+0x20]=esi`（载荷基址 `rsp+0x10`）。
-/// 两条编码给出的相对偏移完全相同。
 #[test]
 fn rank_info_is_flag_value_player() {
-    assert_eq!(
-        (RANK_INFO_FLAG_OFFSET, RANK_INFO_VALUE_OFFSET, RANK_INFO_PLAYER_OFFSET),
-        (0x08, 0x0c, 0x10)
-    );
-    assert_eq!(RankInfo::PAYLOAD_SIZE, 12);
-
-    let e = RankInfo { flag: 1, rank: 17, player_id: 42 };
-    assert_eq!(e.triple(), (1, 17, 42));
+    let (manager, _, queue) = bound();
+    manager.borrow_mut().set_rank(42, Some(17));
+    let event = queue.borrow_mut().get_event().unwrap();
+    let GraphwarEvent::RankInfo(payload) = &event else {
+        panic!("{event:?}")
+    };
+    let Some(value) = &payload.rank else {
+        panic!("missing rank")
+    };
+    assert_eq!((*value, payload.entity_id), (17, 42));
+    assert_eq!(size_of::<ge::RankInfoEvent>(), 12);
+    let base = std::ptr::from_ref(&event).addr();
+    assert_eq!(std::ptr::from_ref(&payload.rank).addr() - base, 8);
+    assert_eq!(std::ptr::from_ref(value).addr() - base, 12);
+    assert_eq!(std::ptr::from_ref(&payload.entity_id).addr() - base, 16);
 }
 
-/// 写入与撤销都在队列中生成 67，含撤销不存在的键。
+fn ranks(queue: &Queue) -> Vec<(u32, Option<u32>)> {
+    let mut events = vec![];
+    while let Some(event) = queue.borrow_mut().get_event() {
+        assert_eq!(event.event(), Event::RankInfo);
+        let GraphwarEvent::RankInfo(payload) = event else {
+            unreachable!()
+        };
+        events.push((payload.entity_id, payload.rank));
+    }
+    events
+}
+
 #[test]
 fn set_rank_writes_or_removes() {
-    let mut m = GraphwarRankManager::default();
+    let (manager, _, queue) = bound();
+    let mut m = manager.borrow_mut();
     m.set_rank(42, Some(17));
     assert_eq!(m.get_rank(42), Some(17));
     m.set_rank(42, Some(18));
     assert_eq!(m.get_rank(42), Some(18));
-    assert_eq!(m.len(), 1);
+    assert_eq!(m.ranks.len(), 1);
     m.set_rank(42, None);
     assert_eq!(m.get_rank(42), None);
     m.set_rank(99, None);
-    assert!(m.is_empty());
-    assert_eq!(m.take_outbox(), vec![events::Event::RankInfo; 4]);
+    assert!(m.ranks.is_empty());
+    assert_eq!(
+        ranks(&queue),
+        [(42, Some(17)), (42, Some(18)), (42, None), (99, None)]
+    );
 }
 
-/// 重播只包含当前仍在表中的 Some 值，定义域字段由 appearance_sync_truth 逐条核对。
 #[test]
 fn send_all_sets_flag_to_one() {
-    let mut m = GraphwarRankManager::default();
+    let (manager, _, queue) = bound();
+    let mut m = manager.borrow_mut();
     m.send_all_info_events();
-    assert_eq!(m.outbox_len(), 0);
+    assert!(queue.borrow().is_empty());
     m.set_rank(1, Some(5));
     m.set_rank(2, Some(9));
-    m.take_outbox();
+    assert_eq!(ranks(&queue), [(1, Some(5)), (2, Some(9))]);
     m.send_all_info_events();
-    assert_eq!(m.take_outbox(), vec![events::Event::RankInfo; 2]);
+    let mut replayed = ranks(&queue);
+    replayed.sort_unstable();
+    assert_eq!(replayed, [(1, Some(5)), (2, Some(9))]);
 }
 
-/// 只有**一张**表：`self + 0x18`，hasher 在表基 + 0x20（= `self + 0x38`）。
-///
-/// `docs/112` §5.3 读成"两张 map"，是因为把 `find(self+0x38, &key)` 里的
-/// **hasher 指针**当成了第二张表；arm64 `add x0, x22, #0x38 ; bl <hash>` 直接否掉那种读法。
 #[test]
 fn one_map_not_two() {
-    assert_eq!(RANK_MAP_OFFSET, 0x18);
-    assert_eq!(RANK_MAP_HASHER_OFFSET, 0x20);
-    assert_eq!(RANK_MAP_OFFSET + RANK_MAP_HASHER_OFFSET, 0x38);
+    let (manager, _, _) = bound();
+    let manager = manager.borrow();
+    let base = std::ptr::from_ref(&*manager).addr();
+    let map = std::ptr::from_ref(&manager.ranks).addr();
+    let hasher = std::ptr::from_ref(manager.ranks.hasher()).addr();
+    assert_eq!(map - base, 0x18);
+    assert_eq!(hasher - map, 0x20);
+    assert_eq!(hasher - base, 0x38);
 }
 
-/// 重复删除不产生新的段位事件。
 #[test]
 fn entity_removed_drops_one() {
-    let mut m = GraphwarRankManager::default();
+    let (manager, _, queue) = bound();
+    let mut m = manager.borrow_mut();
     m.set_rank(7, Some(3));
     for _ in 0..2 {
         m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
             entity_id: 7,
         }));
-        assert_eq!(m.outbox_len(), 1);
+        assert_eq!(queue.borrow().len(), 1);
     }
-    assert!(m.is_empty());
+    assert!(m.ranks.is_empty());
+    assert_eq!(ranks(&queue), [(7, Some(3))]);
 }
 
-/// 本模块**只发 67**，不发起 66；而且里面没有任何"算段位"的算术。
 #[test]
 fn module_emits_67_not_66() {
-    assert_ne!(EVENT_RANK_INFO, EVENT_RANK_REQUEST);
-    assert_eq!(EVENT_RANK_INFO, 67);
-    assert_eq!(EVENT_RANK_REQUEST, 66);
-
-    // 结构性的负结果：唯一的"分支"是 op 与 1 的比较，表里存的是外部给的值，
-    // 不做任何换算（`set_rank(.., Some(rank))` 原样入表）。
-    let mut m = GraphwarRankManager::default();
-    for (id, rank) in [(1u32, 0u32), (2, 21), (3, 1000)] {
+    let (manager, _, queue) = bound();
+    let mut m = manager.borrow_mut();
+    for (id, rank) in [(1, 0), (2, 21), (3, 1000)] {
         m.set_rank(id, Some(rank));
+        assert_eq!(m.get_rank(id), Some(rank));
     }
-    assert_eq!(m.get_rank(1), Some(0));
-    assert_eq!(m.get_rank(2), Some(21));
-    assert_eq!(m.get_rank(3), Some(1000), "值不被截断/换算 ⇒ 换算不在本模块");
+    assert_eq!(
+        ranks(&queue),
+        [(1, Some(0)), (2, Some(21)), (3, Some(1000))]
+    );
 }

@@ -55,7 +55,9 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕从 `52c853dc` 及以前的玩家配置迁移 Rust 调用者时，将 `gw2_rebuild::events::{Event, GraphwarEvent}` 换成 `gw2_rebuild::graphwar_event::{Event, GraphwarEvent}`，将 `gw2_rebuild::game::GraphwarGameStateManager` 换成 `gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager`。这两个隐藏别名、`CommandAction` 和 `on_command` 仍可在研究配置下使用。玩家用[实际按钮入口](06-verification.md#583-后端实际接收的按钮命令)，两种按钮管理器的 `wired_button_count` 只保留给研究和测试。已按三目标编译核对全部 74 个事件编号，Linux 玩家配置另实跑 30 套 212 项，未对其他平台作相同运行声明。
 
-〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 76 份共 249 行命中，其中 `_scaffold` 98 行、`../re/` 151 行。`check_status.py` 按行复核，包含注释和未启用的条件分支。同一行即使两项都出现，合计也只算一次。实际库的编译输入按每次构建的依赖文件另数，两者都不衡量函数复原率。
+〔观测〕从 `39a5d2f6` 迁移姓名和段位管理器时，请用 `GraphwarNameManager::new`、`GraphwarRankManager::new` 接入处理器、共享队列和模块表的弱引用，在实际队列读取 `GraphwarEvent::{NameInfo, RankInfo}`。研究库仍可用旧布局投影和独立测试队列。用 rustc 1.99.1 分别检查了 41 处旧用法，含 29 个模块项、8 个方法和 4 个 trait 实现。Linux 开发库两种配置仍可编译，Linux x86_64、Windows x64 GNU 和 Android arm64 玩家库均拒绝这些用法。对 163 套测试逐套生成玩家版元数据，能编译的由 30、31、31 套各增一套（姓名）。本次 Linux 实跑其中 31 套共 218 项。跨目标元数据不代表运行结果。
+
+〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 76 份共 251 行命中，其中 `_scaffold` 100 行、`../re/` 151 行。新增两条引用保留了姓名和段位管理器仅在研究库中使用的兼容接口。`check_status.py` 按行复核，包含注释和未启用的条件分支。同一行即使两项都出现，合计也只算一次。实际库的编译输入按每次构建的依赖文件另数，两者都不衡量函数复原率。
 
 〔观测〕提交 `02149296` 的同一份玩家源码清单在禁用外网的环境下得到以下结果。每次使用新的构建目录，复用工具链和第三方依赖缓存。列数取自本次编译的依赖文件，`src/` 包括 `lib.rs`。
 

@@ -10,7 +10,7 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 
 from android_grid import Grid, compare
 from android_profile_pair import Session, arm
-from android_wav import Audio, OUT, inline_reader, android_text
+from android_wav import Audio, OUT, inline_reader, inline_steps, android_text
 
 
 NOP = 0xD503201F
@@ -205,12 +205,50 @@ def inline_faults(path, row, ctl):
         print("rejected", kind, hex(pc))
 
 
+def iterator_faults(path, row, ctl, clean):
+    """Verify each inlined bound and both increments in private emulator memory."""
+    tc = TestCase()
+    head, allocated, back = clean.inline_steps
+    vm = clean.vm
+    (collect,) = [pc for pc, name in clean.site.items() if name == "collect"]
+    (size,) = [n for p, n, _ in android_text(vm) if p == collect and n]
+    (sample,) = [
+        pc for pc, name in clean.names.items() if name == "<i16 as hound::Sample>::read::<&[u8]>"
+    ]
+    for pc, message in (
+        (head, "ambiguous WAV sample bounds"),
+        (allocated, "ambiguous WAV sample bounds"),
+        (back, "ambiguous WAV sample bounds"),
+        (head + 4, "wrong empty WAV branch"),
+        (allocated + 8, "missing WAV exit branch"),
+        (back + 4, "missing WAV exit branch"),
+    ):
+        saved = vm.rd(pc, 4)
+        try:
+            vm.wr(pc, struct.pack("<I", NOP))
+            with tc.assertRaisesRegex(AssertionError, message):
+                inline_steps(vm, collect, size, sample)
+        finally:
+            vm.wr(pc, saved)
+        print("rejected missing inline bound or branch", hex(pc))
+    tc.assertEqual(inline_steps(vm, collect, size, sample), clean.inline_steps)
+    for pc, expected in ((head + 24, 0xB9001408), (back + 24, 0xB9001688)):
+        session = Audio(path)
+        tc.assertEqual(session.vm.rd(pc, 4), struct.pack("<I", expected))
+        session.vm.wr(pc, struct.pack("<I", NOP))
+        with tc.assertRaisesRegex(AssertionError, "unexpected WAV sample index"):
+            session.case(row, ctl)
+        print("rejected missing inline increment", hex(pc))
+
+
 def wav(path):
     row = json.loads(OUT.read_text().splitlines()[0])
     ctl = json.loads(OUT.with_name("audio_control_truth.jsonl").read_text().splitlines()[0])
     tc = TestCase()
     clean = Audio(path)
     clean.case(row, ctl)
+    if clean.inline_steps:
+        iterator_faults(path, row, ctl, clean)
     if clean.inline_read:
         inline_faults(path, row, ctl)
     else:

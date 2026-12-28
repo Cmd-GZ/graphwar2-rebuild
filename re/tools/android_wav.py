@@ -72,6 +72,41 @@ def inline_reader(vm, new, size, destroy, collect):
     return read
 
 
+def inline_steps(vm, collect, size, sample):
+    """Locate the three inlined next() tests, including the final None."""
+    body = {
+        pc: (op, args)
+        for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+            vm.rd(collect, size), collect
+        )
+    }
+    first, loop = [pc for pc, ins in body.items() if ins == ("bl", f"#{sample:#x}")]
+    comparisons = [
+        pc for pc, ins in body.items() if ins in (("cmp", "w9, w10"), ("cmp", "w8, w9"))
+    ]
+    assert len(comparisons) == 3, "missing or ambiguous WAV sample bounds"
+    head, allocated, back = comparisons
+    assert head < first < allocated < back < loop
+    assert body[head - 8] == ("ldp", "w10, w9, [x0, #0x10]")
+    assert body[head] == ("cmp", "w9, w10")
+    assert body[head + 4] == ("b.hs", f"#{first + 16:#x}"), "wrong empty WAV branch"
+    assert body[head + 8] == ("add", "w8, w9, #1")
+    assert body[first - 4] == ("mov", "x20, x0")
+    assert body[allocated + 16] == ("b", f"#{back + 8:#x}")
+    for pc, load, branch in ((allocated, 20, 8), (back, 8, 4)):
+        assert body[pc - load] == ("ldp", "w9, w8, [x20, #0x10]")
+        assert body[pc] == ("cmp", "w8, w9")
+        assert body[pc + branch][0] == "b.hs", "missing WAV exit branch"
+        assert body[pc + branch][1] == body[loop + 12][1]
+    assert body[loop + 12][0] == "b.eq"
+    finish = int(body[loop + 12][1].removeprefix("#"), 16)
+    assert body[finish] == ("ldur", "q0, [sp, #8]")
+    assert body[back + 12] == ("add", "w8, w8, #1")
+    for call, reg in ((first, "x0"), (loop, "x20")):
+        assert body[call - 12] == ("str", f"w8, [{reg}, #0x14]")
+    return head, allocated, back
+
+
 class Audio:
     def __init__(self, path, *, previous=False):
         self.reference = path is None
@@ -93,6 +128,7 @@ class Audio:
         symbols = android_text(vm)
         self.names = {pc: name for pc, size, name in symbols if size}
         self.inline_read = None
+        self.inline_steps = ()
 
         def one(name):
             (pc,) = [p for p, n in self.names.items() if n == name]
@@ -117,6 +153,7 @@ class Audio:
                 ),
             ):
                 assert signature in self.names[addr]
+            steps = (step,)
         else:
             collect = one(MAPPED)
             reader = "<hound::read::WavReader<&[u8]>>::new"
@@ -127,7 +164,14 @@ class Audio:
                 self.inline_read = read = inline_reader(
                     vm, self.new, size, one(PACKED + "ffi_destroy"), collect
                 )
-            step = one(f"<{SAMPLES} as core::iter::traits::iterator::Iterator>::next")
+            iterator = f"<{SAMPLES} as core::iter::traits::iterator::Iterator>::next"
+            if iterator in self.names.values():
+                steps = (one(iterator),)
+            else:
+                (size,) = [n for pc, n, _ in symbols if pc == collect and n]
+                steps = self.inline_steps = inline_steps(
+                    vm, collect, size, one("<i16 as hound::Sample>::read::<&[u8]>")
+                )
             cyclic = one(CYCLIC)
             sub = one(
                 "<gw2_rebuild::graphwar_backend::GraphwarBackend>::subscribe_to_event"
@@ -137,7 +181,7 @@ class Audio:
             wav: "wav",
             read: "read",
             collect: "collect",
-            step: "step",
+            **dict.fromkeys(steps, "step"),
             cyclic: "cyclic",
             sub: "sub",
             one("std::io::stdio::_eprint"): "stderr",
@@ -191,7 +235,7 @@ class Audio:
             "new/inline-read/collect/next/cyclic"
             if self.inline_read
             else "new/read/collect/next/cyclic",
-            *(hex(n) for n in (self.new, read, collect, step, cyclic)),
+            *(hex(n) for n in (self.new, read, collect, *steps, cyclic)),
         )
 
     def x(self, n):
@@ -201,8 +245,9 @@ class Audio:
         vm = self.vm
         lr = u.reg_read(arm.UC_ARM64_REG_LR)
         name = self.site[pc]
-        # The fused reader has no call site. Its LR still points past the drop.
-        self.rets.setdefault(name, set()).add(pc if pc == self.inline_read else lr - 4)
+        # For inlined code, LR belongs to a different call.
+        inline = pc == self.inline_read or pc in self.inline_steps
+        self.rets.setdefault(name, set()).add(pc if inline else lr - 4)
         self.events.append(name)
         x0, x1 = self.x(0), self.x(1)
         if name == "mp3" or name == "wav":
@@ -250,6 +295,15 @@ class Audio:
                 assert vm.rd(x0, x1) == self.raw
             else:
                 assert x0 == 1
+            return
+        elif name == "step" and self.inline_steps:
+            index = self.events.count("step") - 1
+            assert pc == self.inline_steps[min(index, 2)], "unexpected inline next site"
+            reader = self.x(20) if index else x0
+            total, cursor = struct.unpack("<II", vm.rd(reader + 16, 8))
+            reg = 8 if index else 9
+            assert (self.x(reg), self.x(reg + 1)) == (cursor, total)
+            assert cursor == index <= total, "unexpected WAV sample index"
             return
         elif name in ("step", "collect"):
             return
@@ -397,8 +451,8 @@ def main():
         if path is None:
             assert audio.exit_sites == {0: {0x4C4B54}, 1: {0x3B4340}, 5: {0x3B4300}}
         print(
-            "Inline read PC and call sites"
-            if audio.inline_read
+            "Inline PCs and call sites"
+            if audio.inline_read or audio.inline_steps
             else "BL/branch locations",
             {
                 n: list(map(hex, sorted(v)))

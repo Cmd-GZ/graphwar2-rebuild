@@ -14784,3 +14784,76 @@ for t in history_registration draw_overview_ids history_recording_pair; do
 done
 "$P" -B re/tools/mode_delivery.py --check --player "$LINUX_LEGACY" --inlined "$ANDROID_96"
 ```
+
+## 587. 姓名和段位从远端事件到本地队列
+
+〔观测〕[Linux 与 Android](../tools/name_rank_dispatch.py)和 [Windows](../tools/windows_name_rank.py)都构造 22 个模块，用同一份模块表调用上行和下行分派器。各自的主序列有 50 次分派和 48 条通知。还没登记玩家时，59、66 不发布，60、67 各发布一次。随后用两条 13 把同一个玩家从连接 A 改到 B，前后两次都用当时的连接提交。即使前面的通知还没消费，后一次已按 B 的身份通过。这里直接传入构造好的事件，未经过 TCP 和解码。
+
+〔观测〕上行先独占玩家表。查完归属即归还借用，强引用则留到姓名或段位管理器归还借用并减引用后。下行直接取目标管理器。姓名表保存独立副本，通知接手输入的容量、地址和有效字节。重复姓名、空串预留容量、带 NUL 和多字节文字的样本也如此。段位 0 和 `u32::MAX` 都能保留，撤销一个不存在的键也会发布 67。每份库另查 10 次独占失败、4 次独占时改写和 24 个反例。
+
+〔观测〕[两种 macOS 切片](../tools/macos_name_dispatch.py)只查姓名，各核 10 条通知、1 次缺玩家、5 个借用失败位置和 25 个反例。下表是五份 2.0.60 原件的下行 60，按 ELF 地址或相对映像基址记录。首读不含标签，偏移按字节数。+32 是玩家号，+8、+16、+24 是容量、指针、长度。
+
+| 原件 | 上行与下行入口 | 先读 +32、+8、+16 | 独占姓名表 | 读取 +24 | `set_name` |
+|---|---|---|---|---|---|
+| Linux x86_64 | `3dee00 / 3e2830` | `3e2a96 / 3e2a99 / 3e2a9d` | `3e2acb` | `3e2ada` | `519350` |
+| Android arm64 | `3e3ad0 / 3e6df0` | `3e7034 / 3e7038 / 3e7038` | `3e705c` | `3e7064` | `40b190` |
+| Windows x64 | `197680 / 19b180` | `19b3f0 / 19b3f3 / 19b3f7` | `19b425` | `19b434` | `1739a0` |
+| macOS x86_64 | `188e20 / 18c970` | `18cc22 / 18cc26 / 18cc2e` | `18cc5f` | `18cc6f` | `7bee0` |
+| macOS arm64 | `8eb50 / 91bbc` | `91e28 / 91e30 / 91e30` | `91e54` | `91e60` | `31da8` |
+
+〔观测〕五份原件在独占后都回读 +8、+16。若在取得独占时将字符串长度从 6 改为 3，上行得到 `ABCDEF`，下行得到 `ABC`，同一时点改写的编号没有传给设置方法。这里的人为修改仅用于识别取值时点，未见正常对局因此截名。
+
+〔观测〕姓名和段位管理器的游戏代码现在用真实订阅名和 `GraphwarEvent` 载荷。旧布局投影、独立测试队列和空弱引用构造留给研究库。两套[姓名](../tests/graphwar_name_manager.rs)和[段位](../tests/graphwar_rank_manager.rs)测试从实际订阅驱动重发和移除，检查发出的通知。姓名夹具另将输入队列分开，以便逐个检查发出的原始分配。测试本身仅用于回归。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/name_rank_dispatch.py --check --negative --early "$LINUX" --early "$ANDROID"
+"$P" -B re/tools/windows_name_rank.py --check --negative
+"$P" -B re/tools/macos_name_dispatch.py --check --negative
+cargo test --offline -p gw2-re --no-default-features --features player-build --test graphwar_name_manager --test graphwar_rank_manager
+```
+
+## 588. 姓名长度与优化阶段
+
+〔观测〕本轮 Linux 普通、录像、1.96.0 旧式与 v0 及 Android arm64 普通玩家库都在取得管理器前读完姓名。上行与下行的独占时点改写均得到 `ABCDEF`。传 `--early` 表示要求此轨迹，`--player` 则要求原件的分次读取。两类结果分别核验，不因普通样本一致就把两种指令顺序合并。
+
+〔逐位〕Linux 用 rustc 1.96.0、LLVM 22.1.2、v0，无录像。仅将根 crate 的优化级别从 3 调为 2，上行和下行都改为 `ABC`。两个级别下输出过滤后的 IR 和未输出 IR 的同档库分别经 `cmp` 全文件相同。〔观测〕[检查器](../tools/name_rank_ir.py)按取模块、独占与设置方法定位同一处拷贝。两份初始形式均从事件 +8 复制 32 字节，独占后从局部对象复制 24 字节给设置方法。
+
+- O3 的 `SROAPass` 把长度拆成取管理器前的标量读取，锁后直接写入实参。
+- O2 的 `MemCpyOptPass` 把锁后 24 字节拷贝的来源改回事件。最后一轮 `InstCombinePass` 后仍从事件复制。它只预读编号，与原件还预读容量和指针的顺序有别。
+
+〔观测〕[ARM64 检查](../tools/android_name_unwind.py)另在取得强引用和写入独占标志两个时点分别只改长度。`39a5d2f6` 的 rustc 1.96.0、API 29、r27c、仅根 crate O2 产物在上行先读四项，取得强引用后、独占前又读三项。两个时点分别得到 `ABC` 和 `ABCDEF`。下行只预读编号，两次都是 `ABC`。同样的 O3 构建四次均为 `ABCDEF`。
+
+〔观测〕Android 原件在 `0x3e8ac8` 遇到已有借用，按异常表从 `0x3e96b0` 进入清理。先归还姓名表强引用，再用预读的容量、指针释放字符串。原件和五个玩家构建各验长度/容量为 6/13、0/13、0/0 的三项。前两项各释放一次，末项不释放，表和队列未写入。ARM64 O2 在异常后才取释放所需的字。这里直接提供模拟异常，截停在 `_Unwind_Resume`，未运行系统展开器。
+
+〔未知〕完整的原版字段绑定和优化设置仍待确定，见 [C-39](CONFLICTS.md)。本次未改正式构建选项。复算时 `LINUX_V0` 须与待查源码、工具链及特性相同，`D` 用独立输出目录，`ARM_O2` 也只在 `cargo rustc` 的 `--` 后追加 `-Copt-level=2`。
+
+```bash
+export RUSTFLAGS="-C symbol-mangling-version=v0" CARGO_TARGET_DIR="$D/target"
+func=$(nm "$LINUX_V0" | awk '/26handle_server_remote_event$/{print $NF}')
+test -n "$func"
+passes='-print-before=sroa,memcpyopt,inline -print-after=sroa,memcpyopt,instcombine,inline,x86-isel'
+set -o pipefail
+for opt in 3 2; do
+  cargo rustc --offline --locked --release --no-default-features --features player-build -p gw2-rebuild --lib -- -Copt-level="$opt" -Cllvm-args="-filter-print-funcs=$func $passes" 2>&1 | gzip -1 > "$D/$opt.gz"
+  cp "$CARGO_TARGET_DIR/release/libgw2_rebuild.so" "$D/$opt.so"
+done
+P=.reference/venv/bin/python
+"$P" -B re/tools/name_rank_ir.py --check --negative --early "$D/3.gz" --deferred "$D/2.gz"
+"$P" -B re/tools/name_rank_dispatch.py --check --negative --early "$D/3.so" --deferred "$D/2.so"
+"$P" -B re/tools/android_name_unwind.py --check --negative --early "$ANDROID" --before-lock "$ARM_O2"
+```
+
+## 589. ARM64 上的 WAV 迭代器
+
+〔观测〕Android 原件从 `0x3b417c` 收集样本，逐次进入 `0x461878`。本轮普通玩家库（SHA-256 前缀 `7e92ed0de642bdd7`）在 `0x4c9bbc` 内联了 `WavSamples::next`。此前的[探针](../tools/android_wav.py)只在有独立入口时才能计数。新版在独立入口缺席时，先核对收集函数内两处 `i16` 样本读取、三处边界比较、退出分支和循环，再逐步核对寄存器与读头的当前位置和总数。不能识别的形态中止。
+
+〔观测〕这份内联产物的三个检查点为 `0x4c9bdc`、`0x4c9c84`、`0x4c9ca8`。四个样本共检查五次，空数据段只查一次，均包括最后的 `None`。原件与三个玩家构建各跑相同的 12 份内存输入，对照样本值、步数及失败分组。原件另核对源码行列，玩家库只要求各自的错误位置和分组一一对应。三份构建各跑五个原有反例。新内联形态另外分别去掉三处比较、三处分支及两处递增，八次都被[检查器](../tools/android_player_controls.py)拒绝。这里只比较 WAV 读取，未测设备混音和扬声器。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/android_wav.py --check --player "$ANDROID" --player "$OLDER" --player "$OLDEST"
+for lib in "$ANDROID" "$OLDER" "$OLDEST"; do
+  PYTHONPATH=re/tools "$P" -B -c 'from android_player_controls import wav; from pathlib import Path; import sys; wav(Path(sys.argv[1]))' "$lib"
+done
+```

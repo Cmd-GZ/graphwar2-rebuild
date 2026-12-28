@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_event::Event;
 
     #[test]
     fn rank_info_is_three_dwords() {
@@ -8,6 +9,32 @@
             (8, 0xc, 0x10)
         );
         assert_eq!(RankInfo::tag_word(), 0x8000_0000_0000_0043);
+    }
+
+    #[test]
+    fn reference_descriptors() {
+        assert_eq!(SUBSCRIPTIONS.len(), 2);
+        assert_eq!(SUBSCRIPTIONS[0].name, "new_connection_event");
+        assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
+        assert_eq!(SUBSCRIPTIONS[1].name, "entity_removed_event");
+        assert_eq!(SUBSCRIPTIONS[1].handler, "handle_entity_removed_event");
+        // 两条名字都是 20 字节（`mov w2, #0x14`）。
+        assert_eq!(SUBSCRIPTIONS[0].name.len(), 0x14);
+        assert_eq!(SUBSCRIPTIONS[1].name.len(), 0x14);
+        assert_eq!(EVENT_RANK_INFO, Event::RankInfo as u16);
+        assert_eq!(EVENT_RANK_REQUEST, Event::RankRequest as u16);
+        assert_eq!(SUBSCRIPTIONS[0].tag, Event::NewConnection as u16);
+        assert_eq!(SUBSCRIPTIONS[1].tag, Event::EntityRemoved as u16);
+        assert_eq!(RankInfo::TAG, 67);
+        let e = RankInfo {
+            flag: 1,
+            rank: 17,
+            player_id: 42,
+        };
+        assert_eq!(e.triple(), (1, 17, 42));
+        assert_eq!(RANK_MAP_OFFSET, 0x18);
+        assert_eq!(RANK_MAP_HASHER_OFFSET, 0x20);
+        assert_eq!(RANK_MAP_OFFSET + RANK_MAP_HASHER_OFFSET, 0x38);
     }
 
     #[test]
