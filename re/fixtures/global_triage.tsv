@@ -39,7 +39,7 @@
 # L6-unknown-c-{mid,edge} 为 264 条边界/切段/无 FDE 未知地址审计，见 fixtures/unknown_c_*.tsv 与 docs/06-verification.md §227。
 # L6-v2-{task-b,c23,d12,d34,e13,e2,g13,g46} 为 Campaign v2 八组在分母实证定型层（仅 verdict=resolved；preclass 与分母外 FDE 不入表），见 fixtures/v2_task_*.tsv 与 docs/06-verification.md §228。
 # L6-v3-{b1,c134,c2,d,e-*,a3-errata} 为 Campaign v3 在分母实证定型与 A3 勘误层（仅 verdict=resolved/reclassify 与 34 条 A3 二进制实证勘误；121 条 unknown 与分母外 F1/F2 不入表），见 fixtures/v3_task_*.tsv 与 docs/06-verification.md §229。
-# L6-sites-* 按 FDE 和调用证据复核 176 个起点。其中四个覆盖 v3 旧名，保留原裁决。见 fixtures/fde_review.tsv。
+# L6-sites-* 按 FDE 和调用证据复核 208 个起点。其中六个覆盖 v3 旧名，保留原裁决。见 fixtures/fde_review.tsv。
 # L6-review-* 为 M6 的 Godot 余项与 v3 暂留的库入口复核，见 fixtures/entry_review.tsv 与 docs/06-verification.md §237。
 # L6-m6-{b,c,extra} 为 Teamwork 冻结样本复查及关联入口，见 fixtures/teamwork_followup.tsv 与 docs/06-verification.md §234。
 # layer=L1-t93 的 49 行 = **T93 人工裁决**（本 crate 泛型单态化副本 / drop glue，源码层无独立 fn）；
@@ -583,9 +583,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x3ed260		0x2e0	0x2d7	—	—	na:gdext-glue	loc-gdext	L1-location	7	4	0	0	7	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /mnt/m2/godot/projects/Graphwar/rust/target/x86_64-unknown-linux-gnu/release/build/godot-ffi-f36ae4379ea843e6/out/table_scene_classes.rs
 0x3ed540		0x2d0	0x2cb	—	—	na:gdext-glue	loc-gdext	L1-location	3	3	0	0	3	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /mnt/m2/godot/projects/Graphwar/rust/target/x86_64-unknown-linux-gnu/release/build/godot-ffi-f36ae4379ea843e6/out/table_scene_classes.rs
 0x3ed810	<godot_core::gen::classes::button::re_export::Button as godot_core::obj::traits::GodotClass>::inherits::<godot_core::gen::classes::node::re_export::Node>	0x80	0x75	—	entry	na:gdext-glue	godot-core	L6-unknown-b-std	1	1	0	0	1	0	观测 0x4de210 (<GraphwarButton as GodotClass>::inherits::<Node>)；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
-0x3ed890		0x270	0x270	—	—	na:gdext-glue	loc-gdext	L1-location	2	1	0	0	2	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/variant/mod.rs
-0x3edb00		0x1e0	0x1e0	—	—	na:gdext-glue	loc-gdext	L1-location	1	1	0	0	1	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/variant/mod.rs
-0x3edce0		0x1d0	0x1c8	—	—	na:gdext-glue	loc-gdext	L1-location	4	2	0	0	4	0	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/variant/mod.rs
+0x3ed890	godot_core::builtin::variant::try_from_variant_relaxed::<alloc::string::String>	0x270	0x270	—	entry	na:gdext-glue	godot-core	L6-sites-fmt	2	1	0	0	2	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_fmt.py
+0x3edb00	godot_core::builtin::variant::try_from_variant_relaxed::<bool>	0x1e0	0x1e0	—	entry	na:gdext-glue	godot-core	L6-sites-fmt	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_fmt.py
+0x3edce0	godot_core::builtin::variant::try_from_variant_relaxed::<godot_core::builtin::strings::gstring::GString>	0x1d0	0x1c8	—	entry	na:gdext-glue	godot-core	L6-sites-fmt	4	2	0	0	4	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_fmt.py
 0x3edeb0	<godot_core::builtin::variant::Variant>::from::<godot_core::builtin::strings::gstring::GString>	0x80	0x7a	—	entry	na:gdext-glue	godot-core	L6-v2-d12	6	1	0	0	6	0	观测 D1 0x3a5760 (GraphwarRootNode::process, 6 sites)；见 fixtures/v2_task_d12_calls.tsv 与 tools/v2_task_d12_calls.py
 0x3edf30	clap_builder::util::any_value::AnyValue::downcast_into::<u16>	0x100	0xf8	—	entry	na:other	clap-anstream	L6-sites-clap	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
 0x3ee030	clap_builder::util::any_value::AnyValue::downcast_into::<alloc::string::String>	0x160	0x156	—	entry	na:other	clap-anstream	L6-sites-clap	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/clap_argument_sites.py
@@ -1211,7 +1211,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x4431f0		0x1b0	0x1af	—	—	na:gdext-glue	region:gdext	L5-region	3	3	0	0	3	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x4433a0	HashMap<u32, TurnHolder>::insert	0x210	0x20a	—	entry	na:std-mono	spec-hash	L6-turn	1	1	0	0	1	0	观测 initialize_soldiers_turns。Linux 直接调用或 GOT 调用共 36 次，Mac 具名实例与两份 ELF 的返回值检查见 tools/turn_initialization_oracle.py
 0x4435b0	<hashbrown::map::HashMap<u32, graphwarrust::graphwar_plane_pos_manager::PosDef, std::hash::random::RandomState>>::insert	0x1d0	0x1d0	—	entry	na:std-mono	spec-hash	L6-value	1	1	0	0	1	0	观测 Linux 调用点 0x3c6536。八份 Mac 特化名及两份 ELF 的写入和查询见 tools/value_tables_oracle.py
-0x443780		0x220	0x217	—	—	na:gdext-glue	region:gdext	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x443780	<hashbrown::map::HashMap<u32, graphwarrust::graphwar_audio_control::FunctionAudioData, std::hash::random::RandomState>>::insert	0x220	0x217	—	entry	na:std-mono	spec-hash	L6-sites-audio	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/audio_drop_sites.py
 0x4439a0		0x220	0x21d	—	—	na:gdext-glue	region:gdext	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x443bc0		0x220	0x21a	—	—	na:gdext-glue	region:gdext	L5-region	25	25	0	0	25	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
 0x443de0		0x250	0x247	—	—	na:gdext-glue	region:gdext	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
@@ -1782,7 +1782,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x480630	core::ptr::drop_in_place::<hashbrown::scopeguard::ScopeGuard<(usize, &mut hashbrown::raw::RawTable<(u32, graphwarrust::graphwar_turn_manager::TurnHolder)>), <hashbrown::raw::RawTable<(u32, graphwarrust::graphwar_turn_manager::TurnHolder)>>::clone_from_impl::{closure#0}>>	0x70	0x67	—	entry	na:std-mono	spec-hash	L6-v3-e-gdext	1	1	0	0	1	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x4806a0	hashbrown_swisstable (sig:RawTableInner::drop_elements(ctrl<0_js))	0x50	0x49	—	entry	na:std-mono	spec-hash	L6-v2-g13	1	1	0	0	1	0	观测 G2 hashbrown_swisstable；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
 0x4806f0	core::ptr::drop_in_place::<T>	0xa0	0x97	—	entry	na:std-mono	drop-glue	L6-v3-e-ruststd	5	5	0	0	5	0	观测 R_DROP_GENERIC_GLUE；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
-0x480790		0x90	0x81	—	—	na:gdext-glue	str-godot	L3-str	2	2	0	0	2	0	引用 Godot 引擎/gdext 字符串（upcast_refresizedpos_info_eventlife_info_evententity_rem）⇒ gdext 侧产物
+0x480790	core::ptr::drop_in_place::<(u32, graphwarrust::graphwar_audio_control::FunctionAudioData)>	0x90	0x81	—	entry	na:std-mono	drop-glue	L6-sites-audio	2	2	0	0	2	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/audio_drop_sites.py
 0x480820	core::ptr::drop_in_place<(u32, graphwarrust::graphwar_computer_player_manager::BotData)>	0x250	0x249	—	entry	na:other	drop-glue	L6-audit194-g2	4	4	0	0	4	0	观测 #163 0x47a520 graphwar_computer_player_manager.rs::GraphwarComputerPlayerManager::handle_entity_removed_event [0x47a5a9]; 0x47cfc0 drop_in_place<RefCell<GraphwarComputerPlayerManager>> (vt 0x958578) [0x47d068]; 0x484d40 <RawTable<(u32, BotData)> as Drop>::drop [0x484d98]; 0x525a30 <Rc<RefCell<GraphwarComputerPlayerManager>>>::drop_slow [0x525b00]；见 fixtures/audit194_g2_mgrdrop.tsv 与 tools/audit194_g2_mgrdrop.py
 0x480a70	core::slice::sort::stable::drift::sort	0x6d0	0x6cf	—	entry	na:std-mono	spec-sort	L6-contact	2	2	0	0	2	0	观测 GraphwarShotCalculator::remove_duplicate_hits 排序。26 组输入在 Linux 和 Mac 各切片分别访问 15 次。名称据 Mac 符号和调用路径指认，见 fixtures/contact_sites.tsv
 0x481140	—	0x730	0x721	src/graphwar_function_evolutionator.rs	hard	na:std-mono	F3	L1-ledger	2	2	0	0	2	0	F3，na_ledger_full.tsv 核准 na:std-mono
@@ -3629,7 +3629,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x54be40		0x1570	0x1567	—	—	na:other	third-party	L1-location	2	2	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.6/src/client/legacy/pool.rs
 0x54d3b0		0x660	0x653	—	—	na:other	third-party	L1-location	0	0	0	0	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.6/src/client/legacy/pool.rs
 0x54da10		0x640	0x63c	—	—	na:other	third-party	L1-location	2	2	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.6/src/client/legacy/pool.rs
-0x54e050		0x370	0x370	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x54e050	<hyper_util::client::legacy::pool::Pool<hyper_util::client::legacy::client::PoolClient<reqwest::async_impl::body::Body>, (http::uri::scheme::Scheme, http::uri::authority::Authority)>>::new::<hyper_util::common::exec::Exec, hyper_util::common::timer::Timer>	0x370	0x370	—	entry	na:other	third-party	L6-sites-drops	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_drop_names.py
 0x54e3c0		0x340	0x33a	—	—	na:other	third-party	L1-location	2	1	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.6/src/client/legacy/pool.rs
 0x54e700		0x260	0x259	—	—	na:std-mono	std:	L1-location	1	1	0	0	1	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x54e960		0xb0	0xa8	—	—	na:other	region:third	L5-region	0	0	0	0	0	2	布局局部性推断：region 0x540000 内硬证据 32 条里 31 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5180,7 +5180,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5c4e30		0xc0	0xbf	—	—	na:other	third-party	L1-location	0	0	0	0	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/crypto/ring/tls12.rs
 0x5c4ef0		0x1e0	0x1d8	—	—	na:other	third-party	L1-location	0	0	0	0	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/crypto/cipher.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/crypto/ring/tls12.rs
 0x5c50d0		0x2db	0x1d8	—	—	na:other	third-party	L1-location	0	0	0	0	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/crypto/cipher.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/crypto/ring/tls12.rs
-0x5c53ab		0x29	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5c53ab	mid-insn(0x5c52b0..0x5c547b, +2@0x5c53a9)	0x29	—	—	fragment	na:other	dup:ghidra-split	L6-sites-medium	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/f2_medium.py
 0x5c53d4		0xac	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c5480		0x37	0x5	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c54b7		0x106	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5200,18 +5200,18 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5c5d2e		0xf	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c5d3d		0x79	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c5db6		0x1aa	—	—	—	na:other	third-party	L1-location	0	0	0	0	0	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/msgs/message/outbound.rs
-0x5c5f60		0x21a	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5c5f60	<rustls::client::tls12::ExpectCcs as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::into_owned	0x21a	0xb	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
 0x5c617a		0x29a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c6414		0x6	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c641a	mid-insn(0x5c5f70..0x5c64c2, +1@0x5c6419)	0x1f	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5c6439	mid-insn(0x5c5f70..0x5c64c2, +1@0x5c6438)	0xa7	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
-0x5c64e0		0x27	0x7	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5c6507		0xe7	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5c64e0	<rustls::client::tls12::ExpectTraffic as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::extract_secrets	0x27	0x7	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
+0x5c6507	mid-insn(0x5c64f0..0x5c6529, +2@0x5c6505)	0xe7	—	—	fragment	na:other	dup:ghidra-split	L6-sites-medium	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/f2_medium.py
 0x5c65ee		0x53	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c6641		0xdf	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5c6720		0x10	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5c6730		0x50	0x42	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5c6780		0xcb0	0xcad	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5c6720	<rustls::client::tls12::ExpectFinished as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::into_owned	0x10	0xb	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
+0x5c6730	<rustls::client::tls12::ExpectFinished as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::handle_decrypt_error	0x50	0x42	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
+0x5c6780	<rustls::client::tls12::ExpectFinished as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::handle	0xcb0	0xcad	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
 0x5c7430		0x340	0x33c	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c7770		0x730	0x729	—	—	na:other	region:third	L5-region	0	0	1	1	0	2	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5c7ea0		0x10	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5234,9 +5234,9 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5cc530		0x35	0x160	—	—	na:other	region:third	L5-region	7	5	0	0	7	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cc565		0x12b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cc690		0xb0	0xae	—	—	na:other	region:third	L5-region	39	22	0	0	39	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5cc740		0x120	0x11e	—	—	na:other	region:third	L5-region	4	4	0	0	4	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5cc860		0x10	0x6	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5cc870		0x120	0x112	—	—	na:other	region:third	L5-region	2	2	0	0	2	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5cc740	core::ptr::drop_glue::<rustls::client::tls12::ExpectCcs>	0x120	0x11e	—	entry	na:other	drop-glue	L6-sites-state	4	4	0	0	4	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
+0x5cc860	core::ptr::drop_glue::<rustls::client::tls12::ExpectTraffic>	0x10	0x6	—	entry	na:other	drop-glue	L6-sites-state	0	0	0	0	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
+0x5cc870	core::ptr::drop_glue::<rustls::client::tls12::ExpectFinished>	0x120	0x112	—	entry	na:other	drop-glue	L6-sites-state	2	2	0	0	2	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
 0x5cc990		0x160	0x15c	—	—	na:other	region:third	L5-region	5	5	0	0	5	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ccaf0		0xa0	0x9d	—	—	na:other	region:third	L5-region	21	15	0	0	21	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ccb90		0xe0	0xd6	—	—	na:other	region:third	L5-region	3	3	0	0	3	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5269,10 +5269,10 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5cde16		0x1a	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cde30		0x100	0x100	—	—	na:other	region:third	L5-region	5	3	0	0	5	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5cdf30		0xc0	0x9c	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5cdff0		0x10	0xb	—	—	na:other	region:third	L5-region	0	0	0	0	0	8	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ce000		0x10	0x1	—	—	na:other	region:third	L5-region	0	0	0	0	0	8	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ce010		0x10	0x7	—	—	na:other	region:third	L5-region	0	0	0	0	0	8	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x5ce020		0x10	0x7	—	—	na:other	region:third	L5-region	0	0	0	0	0	9	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5cdff0	<_ as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::extract_secrets [shared]	0x10	0xb	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	8	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
+0x5ce000	<_ as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::handle_decrypt_error [shared]	0x10	0x1	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	8	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
+0x5ce010	<_ as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::export_keying_material [shared]	0x10	0x7	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	8	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
+0x5ce020	<_ as rustls::common_state::State<rustls::client::client_conn::ClientConnectionData>>::send_key_update_request [shared]	0x10	0x7	—	entry	na:other	dep:rustls	L6-sites-state	0	0	0	0	0	9	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_state_tables.py
 0x5ce030		0xd	0x8dc3	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ce03d		0x145	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5ce182		0xc4e	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5c0000 内硬证据 22 条里 22 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -5474,7 +5474,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x5e0bc1	mid-insn(0x5e0850..0x5e0e05, +1@0x5e0bc0)	0x2d	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5e0bee	mid-insn(0x5e0850..0x5e0e05, +4@0x5e0bea)	0x24	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x5e0c12	mid-insn(0x5e0850..0x5e0e05, +5@0x5e0c0d)	0x83	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
-0x5e0c95		0x17b	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x5e0c95	block(0x5e0850..0x5e0e05, 0x5e0bfd→0x5e0c95)	0x17b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-fmt	0	0	0	0	0	0	观测 父 FDE 内的基本块首。见 fixtures/fde_review.tsv 与 tools/f2_fmt.py
 0x5e0e10		0x9b0	0x9af	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-0.23.12/src/client/ech.rs
 0x5e17c0		0xa80	0xa7c	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x5e2240		0xa9	0x1056	—	—	na:other	region:third	L5-region	2	2	0	0	2	0	布局局部性推断：region 0x5e0000 内硬证据 14 条里 12 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -7216,7 +7216,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x6972b0		0xa0	0x94	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x697350		0x20	0x19	—	—	na:other	region:third	L5-region	0	0	5	5	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x697370		0x10	0xa	—	—	na:other	region:third	L5-region	0	0	23	14	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
-0x697380		0x30	0x2d	—	—	na:other	region:third	L5-region	0	0	69	56	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x697380	<tokio::sync::oneshot::State>::set_complete	0x30	0x2d	—	entry	na:other	tokio-sync	L6-sites-high	0	0	69	56	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_high_edges.py
 0x6973b0		0x50	0x4c	—	—	na:std-mono	std:	L1-location	0	0	5	5	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x697400		0x80	0x74	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x697480		0x190	0x189	—	—	na:other	region:third	L5-region	1	1	0	0	1	0	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -7316,7 +7316,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x69ba20		0x40	0x32	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x69ba60		0x70	0x6e	—	—	na:other	region:third	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x69bad0		0x30	0x22	—	—	na:std-mono	std:	L1-location	0	0	3	3	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
-0x69bb00		0x50	0x44	—	—	na:other	region:third	L5-region	0	0	12	12	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x69bb00	<futures_core::task::__internal::atomic_waker::AtomicWaker>::wake	0x50	0x44	—	entry	na:other	third-party	L6-sites-high	0	0	12	12	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_high_edges.py
 0x69bb50		0xd0	0xcc	—	—	na:other	third-party	L1-location	0	0	3	3	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/futures-core-0.3.30/src/task/__internal/atomic_waker.rs
 0x69bc20		0xb0	0xae	—	—	na:other	region:third	L5-region	0	0	5	4	0	1	布局局部性推断：region 0x690000 内硬证据 87 条里 80 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x69bcd0		0x1b0	0x1b0	—	—	na:other	third-party	L1-location	0	0	1	1	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/url-2.5.2/src/lib.rs
@@ -9299,12 +9299,12 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x7800cd	mid-insn(0x780060..0x7805d3, +2@0x7800cb)	0x93	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x780160	mid-insn(0x780060..0x7805d3, +1@0x78015f)	0x47	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x7801a7	mid-insn(0x780060..0x7805d3, +4@0x7801a3)	0xd0	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
-0x780277		0xa9	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x780277	block(0x780060..0x7805d3, 0x7800b0→0x780277)	0xa9	—	—	fragment	na:other	dup:ghidra-split	L6-sites-fmt	0	0	0	0	0	0	观测 父 FDE 内的基本块首。见 fixtures/fde_review.tsv 与 tools/f2_fmt.py
 0x780320	mid-insn(0x780060..0x7805d3, +1@0x78031f)	0x1a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x78033a	mid-insn(0x780060..0x7805d3, +5@0x780335)	0x4b	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x780385	mid-insn(0x780060..0x7805d3, +2@0x780383)	0x53	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x7803d8	mid-insn(0x780060..0x7805d3, +4@0x7803d4)	0x18a	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
-0x780562		0xde	—	—	—	na:other	region:third	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
+0x780562	block(0x780060..0x7805d3, 0x78044f→0x780562)	0xde	—	—	fragment	na:other	dup:ghidra-split	L6-sites-fmt	0	0	0	0	0	0	观测 父 FDE 内的基本块首。见 fixtures/fde_review.tsv 与 tools/f2_fmt.py
 0x780640	mid-insn(0x7805e0..0x780751, +2@0x78063e)	0x120	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x780760		0xd0	0xcb	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
 0x780830		0x30	0x29	—	—	na:other	region:third	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x780000 内硬证据 34 条里 33 条是 third（≥85%） ⇒ 该 region 的未定函数判 third；**是推断不是观测**
@@ -10539,8 +10539,8 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8301f0	<alloc::string::String as core::fmt::Write>::write_char	0x110	0x10e	—	entry	na:std-mono	spec-fmt	L6-v2-g46	0	0	0	0	0	1	观测 G4 std_fmt_write_char；见 fixtures/v2_task_g46_preclass.tsv 与 tools/v2_task_g46_preclass.py
 0x830300	std_fmt_write_string (sig:String::write_str_108B)	0x90	0x6c	—	entry	na:std-mono	spec-fmt	L6-v2-g13	0	0	0	0	0	1	观测 G2 std_fmt_write_string；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
 0x830390	clap_cli (rodata_clap:Fatal internal error. Please consider fi)	0xa0	0x93	—	entry	na:other	dep:clap	L6-v2-g13	0	0	2	1	0	1	观测 G3 clap_cli；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
-0x830430		0x3c80	0x3c73	—	—	na:other	prop:third	L4-prop	0	0	9	7	0	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
-0x8340b0	<clap_builder::builder::command::Command>::_propagate / recursive subcommand clone helper	0x4d0	0x4c9	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	1	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
+0x830430	<clap_builder::builder::command::Command>::_build_self	0x3c80	0x3c73	—	entry	na:other	third-party	L6-sites-drops	0	0	9	7	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_drop_names.py
+0x8340b0	<clap_builder::builder::command::Command>::subcommands::<clap_builder::builder::command::Command, core::iter::adapters::map::Map<core::slice::iter::Iter<clap_builder::builder::command::Command>, <clap_builder::builder::command::Command>::_copy_subtree_for_help>>	0x4d0	0x4c9	—	entry	na:other	third-party	L6-sites-drops	1	1	0	0	1	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_drop_names.py
 0x834580	clap_builder::internal_helper	0xf0	0xee	—	entry	na:other	clap-anstream	L6-v3-e-ruststd	0	0	5	1	0	1	观测 R_CLAP_CORE_HELPER；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x834670		0x2b0	0x2a8	—	—	na:other	prop:third	L4-prop	2	2	0	0	2	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x834920		0x110	0x108	—	—	na:other	third-party	L1-location	0	0	1	1	0	1	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/builder/ext.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
@@ -10556,7 +10556,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x836d10		0x490	0x481	—	—	na:other	third-party	L1-location	5	5	0	0	5	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/builder/command.rs
 0x8371a0		0xbb0	0xba8	—	—	na:other	third-party	L1-location	2	2	0	0	2	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/builder/command.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/builder/ext.rs, /home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/clap_builder-4.5.11/src/util/flat_map.rs
 0x837d50	clap_builder::<internal_helper>	0x80	0x7e	—	entry	na:other	dep:clap	L6-v3-e-clap	1	1	0	0	1	0	观测 clap_builder；见 fixtures/v3_task_e_clap_regex.tsv 与 tools/v3_task_e_clap_regex.py
-0x837dd0		0x140	0x132	—	—	na:other	prop:third	L4-prop	3	1	0	0	3	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
+0x837dd0	<clap_builder::builder::command::Command>::about::<&str>	0x140	0x132	—	entry	na:other	third-party	L6-sites-drops	3	1	0	0	3	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_drop_names.py
 0x837f10		0x680	0x507	—	—	na:other	prop:third	L4-prop	0	0	2	1	4	1	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x838590	core::ptr::drop_in_place::<clap_builder::error::Error>	0x1a0	0x19c	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	1	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x838730	core::ptr::drop_in_place::<clap_builder::mkeymap::MKeyMap>	0xd90	0x112	—	entry	na:other	third-party	L6-v3-c2	1	1	0	0	22	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
@@ -10595,7 +10595,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x83de60		0x290	0xe5	—	—	na:other	prop:third	L4-prop	2	1	0	0	8	0	调用图 3 轮扩散（规则同 docs/02 §10：≥2 条已标注邻居边且同一族占 ≥67%） ⇒ 推断为 third；**这是推断，不是观测**
 0x83e0f0	core::ptr::drop_in_place::<clap_builder::mkeymap::MKeyMap>	0x120	0x112	—	entry	na:other	third-party	L6-v3-c2	2	2	0	0	2	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x83e210	core::ptr::drop_in_place::<clap_builder::builder::arg::Arg>	0x630	0x5af	—	entry	na:other	third-party	L6-v3-c2	20	10	0	0	21	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
-0x83e840		0x500	0x495	—	—	na:std-mono	struct:sortmono	L2-struct	22	11	0	0	23	0	std 单态化特征 A：自递归 2/步长 0x2c8,0x2c8/比较器 0+0/搬运 0/cmov 0/尺寸成对 True（0x500 字节）
+0x83e840	core::ptr::drop_in_place::<clap_builder::builder::command::Command>	0x500	0x495	—	entry	na:other	third-party	L6-sites-drops	22	11	0	0	23	0	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_drop_names.py
 0x83ed40	core::ptr::drop_in_place::<clap_builder::error::context::ContextValue>	0x3d0	0xf3	—	entry	na:other	third-party	L6-v3-c2	6	3	0	0	26	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x83f110	core::ptr::drop_in_place::<clap_builder::parser::matches::matched_arg::MatchedArg>	0x300	0x1b0	—	entry	na:other	third-party	L6-v3-c2	6	3	0	0	12	0	观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py
 0x83f410	Vec element drop [stride 32, Arc at +0]	0x100	0x100	—	entry	na:other	drop-glue	L6-m6-b	10	5	0	0	10	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_storage.py
@@ -11579,7 +11579,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8a8180		0x200	0x1f8	—	—	na:std-mono	std:	L1-location	0	0	0	0	0	0	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
 0x8a8380	std::sys::thread_local::native::lazy::destroy [family]	0x60	0xc5	—	entry	na:std-mono	spec-tls	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8a83e0	inside 0x8a8380 [instruction fragment]	0xc0	—	—	fragment	na:other	dup:ghidra-split	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
-0x8a84a0		0x45	—	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	0	布局局部性推断：region 0x8a0000 内硬证据 75 条里 72 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x8a84a0	block(0x8a8450..0x8a8552, 0x8a84f0→0x8a84a0)	0x45	—	—	fragment	na:other	dup:ghidra-split	L6-sites-tls	0	0	0	0	0	0	观测 父 FDE 内的基本块首。见 fixtures/fde_review.tsv 与 tools/f2_tls.py
 0x8a84e5	mid-insn(0x8a8450..0x8a8552, +1@0x8a84e4)	0xfb	—	—	fragment	na:other	dup:ghidra-split	L6-sites-low	0	0	0	0	0	0	观测 指令内部起点。见 fixtures/fde_review.tsv 与 tools/low_fde_sites.py
 0x8a85e0	std::sys::thread_local::native::eager::destroy [family]	0x11	0x4b	—	entry	na:std-mono	spec-tls	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8a85f1	inside 0x8a85e0 [instruction fragment]	0x3f	—	—	fragment	na:other	dup:ghidra-split	L6-review-gdext	0	0	0	0	0	0	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
@@ -11792,7 +11792,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8bc750		0x50	0x47	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	24	23	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/mod.rs
 0x8bc7a0	godot_core GString to String conversion [family]	0x80	0x7a	—	entry	na:gdext-glue	godot-core	L6-review-gdext	0	0	1	1	0	1	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8bc820		0x180	0x179	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	1	1	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-core/src/builtin/strings/gstring.rs
-0x8bc9a0		0x120	0x116	—	—	na:std-mono	std:	L1-location	0	0	3	2	0	1	/rustc/…/library/ 或 /rust/deps/ 的 Location ⇒ 标准库代码（）
+0x8bc9a0	<alloc::string::String as godot_core::meta::godot_convert::FromGodot>::try_from_godot	0x120	0x116	—	entry	na:gdext-glue	godot-core	L6-sites-fmt	0	0	3	2	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_fmt.py
 0x8bcac0	<godot_core::builtin::rect2::Rect2 as godot_core::meta::traits::GodotFfiVariant>::ffi_from_variant	0x1f0	0x1e5	—	entry	na:gdext-glue	godot-core	L6-review-gdext	0	0	1	1	0	1	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8bccb0	<godot_core::builtin::vectors::vector2i::Vector2i as godot_core::meta::traits::GodotFfiVariant>::ffi_from_variant	0x1e0	0x1e0	—	entry	na:gdext-glue	godot-core	L6-review-gdext	0	0	1	1	0	1	观测 入口归属或指令片段，Linux 完整符号名推断。见 fixtures/entry_review.tsv 与 tools/teamwork_gdext_catalog.py
 0x8bce90		0x200	0x1f6	—	—	na:gdext-glue	region:gdext	L5-region	0	0	1	1	0	1	布局局部性推断：region 0x8b0000 内硬证据 75 条里 71 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
@@ -11990,7 +11990,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x8db940	<str>::trim_matches::<<char>::is_whitespace>	0x2a0	0x297	—	entry	na:std-mono	spec-str	L6-v3-e-gdext	1	1	0	0	1	0	观测 unique；见 fixtures/v3_task_e_gdext.tsv 与 tools/v3_task_e_gdext.py
 0x8dbbe0		0x50	0x41	—	—	na:gdext-glue	loc-gdext	L1-location	0	0	12	6	0	1	gdext/godot 的 Location（git checkout 或 build 产物）⇒ /home/lucas/.cargo/git/checkouts/gdext-067f4b88e7bd088f/477501f/godot-ffi/src/init_level.rs
 0x8dbc30	gdext_glue (rodata_gdext:&WARNING: unknown initialization level)	0x50	0x43	—	entry	na:gdext-glue	godot-core	L6-v2-g13	0	0	2	2	0	1	观测 G2 gdext_glue；见 fixtures/v2_task_g13_preclass.tsv 与 tools/v2_task_g13_preclass.py
-0x8dbc80	godot_ffi::OnceLock::call_once_wrapper	0x70	0x63	—	entry	na:gdext-glue	gdext-init	L6-v3-e-ruststd	0	0	1	1	0	1	观测 R_GDEXT_FFI_ONCELOCK；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
+0x8dbc80	godot_ffi::linux_reload_workaround::thread_atexit	0x70	0x63	—	entry	na:gdext-glue	godot-ffi	L6-sites-tls	0	0	1	1	0	1	观测 指令与调用，Linux 名称推断。见 fixtures/fde_review.tsv 与 tools/f2_tls.py
 0x8dbcf0	godot_ffi::OnceLock::call_once_wrapper	0x30	0x25	—	entry	na:gdext-glue	gdext-init	L6-v3-e-ruststd	0	0	1	1	0	1	观测 R_GDEXT_FFI_ONCELOCK；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py
 0x8dbd20	std::sys::thread_local::fast_local::Key<core::cell::Cell<(u64, u64)>>::try_initialize [godot_core CGU]	0x40	0x3f	—	entry	na:std-mono	spec-tls	L6-unknown-b-std	1	1	0	0	1	0	观测 0x8d6e70 (RandomState::KEYS::__getit in godot_core CGU)；见 fixtures/unknown_b_std.tsv 与 tools/unknown_b_std.py
 0x8dbd60	<&u8 as core::fmt::Debug>::fmt	0x70	0x26	—	entry	na:std-mono	std-fmt	L6-v3-e-ruststd	0	0	0	0	0	2	观测 R_STD_FMT_INT_DEBUG；见 fixtures/v3_task_e_ruststd.tsv 与 tools/v3_task_e_ruststd.py

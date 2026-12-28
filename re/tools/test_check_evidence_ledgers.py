@@ -138,8 +138,8 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
         self.assertEqual(summary["v2_off_denom_overlap_rows"], 12)
         self.assertEqual(summary["v2_src_gaps"], 5)
         self.assertEqual(summary["v3_in_denom_rows"], 1666)
-        self.assertEqual(summary["v3_live_rows"], 1662)
-        self.assertEqual(summary["fde_review_rows"], 176)
+        self.assertEqual(summary["v3_live_rows"], 1660)
+        self.assertEqual(summary["fde_review_rows"], 208)
         self.assertEqual(summary["v3_off_denom_rows"], 1322)
         self.assertEqual(summary["cph_rows"], 24)
 

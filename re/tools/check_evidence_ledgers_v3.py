@@ -4,7 +4,7 @@
 Verifies:
 1. Exact 1-to-1 binding of all 1,632 new L6-v3-* formal verdicts across the 12
    Campaign v3 in-denominator ledgers + 34 L6-v3-a3-errata overrides against
-   the current ledger (1,662) and four superseded historical identities (1,666 total).
+   the current ledger (1,660) and six superseded historical identities (1,666 total).
 2. Zero leakage of the 121 `verdict=unknown` rows (`E_net` 118 + `E_clap` 3)
    into `L6-v3-*`. Later reviews require a separate pinned verdict for each promotion.
 3. Strict off-denominator isolation and exact partition of `F1` (`90`) and `F2`

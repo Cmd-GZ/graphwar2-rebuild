@@ -55,6 +55,23 @@ class ReviewTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "FDE review"):
                         review.check_projection(changed, self.entries)
 
+    def test_block_edges_and_instruction_offsets_are_checked_before_the_digest(self):
+        self.assertEqual(len(self.entries), 208)
+        self.assertEqual(sum(r["attributed"] == "entry" for r in self.entries.values()), 56)
+        self.assertEqual(sum(r["name"].startswith("block(") for r in self.entries.values()), 4)
+        self.assertEqual(sum(r["name"].startswith("mid-insn(") for r in self.entries.values()), 148)
+        for pc, role, reason in (
+            (0x8A84A0, "block(0x8a8450..0x8a8552, 0x8a849f→0x8a84a0)", "block edge"),
+            (0x780562, "block(0x780060..0x7805d3, 0x78044f→0x780277)", "block edge"),
+            (0x8A84A0, "mid-insn(0x8a8450..0x8a8552, +1@0x8a849f)", "block edge"),
+            (0x8A84E5, "block(0x8a8450..0x8a8552, 0x8a84f0→0x8a84e5)", "instruction"),
+            (0x5C6507, "mid-insn(0x5c64f0..0x5c6529, +3@0x5c6505)", "instruction offset"),
+        ):
+            old = self.entries[pc]["name"].encode()
+            self.assertEqual(self.raw.count(old), 1)
+            with self.subTest(pc=hex(pc), role=role), self.assertRaisesRegex(ValueError, reason):
+                review.classify(self.raw.replace(old, role.encode()))
+
     def test_ledger_must_match_the_pinned_source(self):
         header, first, second, *rest = self.raw.splitlines(keepends=True)
         for raw in (self.raw + first, self.raw[:-1], header + second + first + b"".join(rest),

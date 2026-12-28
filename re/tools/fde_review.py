@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind corrected Linux entry identities and instruction interiors to their evidence.
+"""Bind corrected Linux entry identities, instruction interiors and basic blocks to their evidence.
 
 The observations are regenerated from the binaries, never from global_triage.tsv.
 The lightweight projection can be checked without redistributing those binaries.
@@ -8,17 +8,28 @@ import argparse
 import csv
 import hashlib
 import io
+import re
 from collections import Counter
 from pathlib import Path
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures"
 TSV = "fde_review.tsv"
 PREFIX = "L6-sites-"
-SHA = "28f9f16ec1d41e3d7fa3062f46347a28e850fa3b4baf369d84dcc8d1eda444bc"
-SIZES = {"clap": 9, "godot": 13, "sort": 6, "runtime": 4, "interior": 14, "low": 130}
+SHA = "3e4c166716777d5e015694521a6a559ae48aa981c5cf1d95cada9ee35c8511ef"
+SIZES = {"clap": 9, "godot": 13, "sort": 6, "runtime": 4, "interior": 14, "low": 130,
+         "tls": 2, "state": 12, "drops": 5, "audio": 2, "fmt": 7, "high": 2, "medium": 2}
 FIELDS = ("addr group fde_start fde_end old_layer old_cls old_sub cls sub role probe evidence").split()
 PROBES = dict(clap="clap_argument_sites", godot="godot_drop_sites", sort="std_fde_edges",
-              runtime="std_fde_edges", interior="fde_interiors", low="low_fde_sites")
+              runtime="std_fde_edges", interior="fde_interiors", low="low_fde_sites",
+              tls="f2_tls", state="f2_state_tables", drops="f2_drop_names", audio="audio_drop_sites",
+              fmt="f2_fmt", high="f2_high_edges", medium="f2_medium")
+# The values are the enclosing FDE bounds and one observed direct predecessor.
+BLOCKS = {
+    0x5E0C95: (0x5E0850, 0x5E0E05, 0x5E0BFD),
+    0x780277: (0x780060, 0x7805D3, 0x7800B0),
+    0x780562: (0x780060, 0x7805D3, 0x78044F),
+    0x8A84A0: (0x8A8450, 0x8A8552, 0x8A84F0),
+}
 STD, GODOT, OTHER = "na:std-mono", "na:gdext-glue", "na:other"
 SPLIT = "dup:ghidra-split"
 
@@ -34,11 +45,16 @@ def v3_row(kind, cls, sub, name, label):
                 evid=f"观测 {label}；见 fixtures/{key}.tsv 与 tools/{key}.py")
 
 
-# These four corrections supersede exact historical verdicts. Keep checking
+# These corrections supersede exact historical verdicts. Keep checking
 # their original names and evidence against the independent frozen ledgers.
 _DOWNCAST = v3_row("ruststd", OTHER, "clap-anstream",
                    "clap_builder::util::any_value::AnyValue::downcast::<T>", "R_CLAP_ANYVALUE_DOWNCAST")
 PRIOR = {
+    0x8340B0: dict(cls=OTHER, sub="third-party", attributed="entry", module="—", layer="L6-v3-c2",
+                   name="<clap_builder::builder::command::Command>::_propagate / recursive subcommand clone helper",
+                   evid="观测 >=0x800000；见 fixtures/v3_task_c2_reexposed.tsv 与 tools/v3_task_c2_reexposed.py"),
+    0x8DBC80: v3_row("ruststd", GODOT, "gdext-init",
+                     "godot_ffi::OnceLock::call_once_wrapper", "R_GDEXT_FFI_ONCELOCK"),
     0x3C9E20: v3_row("clap", STD, "drop-glue", "core::ptr::drop_in_place::<clap_builder::builder::arg::Arg>",
                     "std_drop_glue"),
     0x3EDF30: _DOWNCAST,
@@ -59,12 +75,23 @@ def before(pc, group):
         return "L4-prop", GODOT, "prop:gdext"
     if group == "runtime":
         return "L2-struct", GODOT, "struct:G1"
-    if pc == 0x8A84E5:
+    if pc in (0x3ED890, 0x3EDB00, 0x3EDCE0):
+        return "L1-location", GODOT, "loc-gdext"
+    if pc == 0x8BC9A0:
+        return "L1-location", STD, "std:"
+    if pc == 0x83E840:
+        return "L2-struct", STD, "struct:sortmono"
+    if pc == 0x480790:
+        return "L3-str", GODOT, "str-godot"
+    if pc in (0x830430, 0x837DD0):
+        return "L4-prop", OTHER, "prop:third"
+    if pc in (0x443780, 0x8A84A0, 0x8A84E5):
         return "L5-region", GODOT, "region:gdext"
     return "L5-region", OTHER, "region:third"
 
 
 def generate():
+    from importlib import import_module
     from addr_probe import Ctx, SO_DEFAULT, ghidra_starts
     import clap_argument_sites as clap
     import fde_interiors
@@ -113,6 +140,10 @@ def generate():
     for group, tool in (("interior", fde_interiors), ("low", low_fde_sites)):
         for pc, desc in tool.validate(ctx, starts).items():
             add(group, pc, *desc, "观测 从父 FDE 顺序解码，该字节位于指令内部。")
+    for group in ("tls", "state", "drops", "audio", "fmt", "high", "medium"):
+        tool = import_module(PROBES[group])
+        for pc, desc in tool.validate(starts.copy()).items():
+            add(group, pc, *desc)
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter="\t", lineterminator="\n")
     writer.writerow(FIELDS)
@@ -134,15 +165,30 @@ def classify(raw):
         require(before(pc, group) == tuple(row[k] for k in ("old_layer", "old_cls", "old_sub")),
                 f"wrong baseline at {pc:#x}")
         split = row["sub"] == SPLIT
-        require(split == (pc != lo) == row["role"].startswith("mid-insn("), f"fragment at {pc:#x}")
+        role = row["role"]
+        require(split == (pc != lo) == role.startswith(("mid-insn(", "block(")), f"fragment at {pc:#x}")
+        if pc in BLOCKS:
+            parent, end, src = BLOCKS[pc]
+            require((lo, hi) == (parent, end) and role == f"block({lo:#x}..{hi:#x}, {src:#x}→{pc:#x})",
+                    f"block edge at {pc:#x}")
+            evidence = "观测 父 FDE 内的基本块首"
+        elif split:
+            match = re.fullmatch(r"mid-insn\((0x[0-9a-f]+)\.\.(0x[0-9a-f]+), \+([1-9][0-9]?)@(0x[0-9a-f]+)\)", role)
+            require(match is not None, f"instruction at {pc:#x}")
+            parent, end, delta, ins = (int(part, 0) for part in match.groups())
+            require((lo, hi) == (parent, end) and lo <= ins and ins + delta == pc and delta < 15,
+                    f"instruction offset at {pc:#x}")
+            evidence = "观测 指令内部起点"
+        else:
+            evidence = "观测 指令与调用，Linux 名称推断"
         require(row["cls"] in (STD, GODOT, OTHER), f"non-library class at {pc:#x}")
-        evidence = "观测 指令内部起点" if split else "观测 指令与调用，Linux 名称推断"
         found[pc] = dict(cls=row["cls"], sub=row["sub"], layer=PREFIX + group, module="—",
                          name=row["role"], attributed="fragment" if split else "entry",
                          evid=f"{evidence}。见 fixtures/{TSV} 与 tools/{row['probe']}.py")
         counts[group] += 1
     require(counts == SIZES and list(found) == sorted(found), "unexpected review population or order")
-    require(sum(r["sub"] == SPLIT for r in found.values()) == 146, "fragment count")
+    require(BLOCKS.keys() <= found.keys() and sum(r["name"].startswith("mid-insn(") for r in found.values()) == 148,
+            "fragment count")
     require(hashlib.sha256(raw).hexdigest() == SHA, "pinned FDE observations changed")
     return found
 
@@ -194,7 +240,8 @@ def main():
         (FIX / TSV).write_bytes(raw)
     else:
         require((FIX / TSV).read_bytes() == raw, "observations differ from the fixture")
-    print(f"Verified {len(result)} starts, including 146 instruction interiors and {len(PRIOR)} v3 revisions")
+    print(f"Verified {len(result)} starts, including 148 instruction interiors, "
+          f"{len(BLOCKS)} block starts and {len(PRIOR)} v3 revisions")
 
 
 if __name__ == "__main__":
