@@ -117,7 +117,7 @@
 | `graphwar_event_queue.rs` | 0 | 0 | `src/graphwar_event_queue.rs` | 11 | 观测 |
 | `graphwar_function_evolutionator.rs` | 16 | 25 | `src/graphwar_function_evolutionator.rs` | 33 | 观测 |
 | `graphwar_function_input.rs` | 13 | 33 | `src/graphwar_function_input.rs` | 45 | 观测 |
-| `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 28 | 观测 |
+| `graphwar_function_manager.rs` | 7 | 12 | `src/graphwar_function_manager.rs` | 20 | 观测 |
 | `graphwar_game_client.rs` | 36 | 59 | `src/graphwar_game_client.rs` | 30 | 观测 |
 | `graphwar_game_info.rs` | 0 | 0 | `src/graphwar_game_info.rs` | 1 | 观测 |
 | `graphwar_game_recorder.rs` | 2 | 4 | `src/graphwar_game_recorder.rs` | 9 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、1669 条 `fn`） | `337c309bef4872998f3f774419480800f626783f25d7bde045b58a5e94bbb6b7` |
+| `src/` 树（83 个文件、1661 条 `fn`） | `8f623d2bd56daa708b798649cac392ada96140330e62e6e04465a75c90959697` |
 

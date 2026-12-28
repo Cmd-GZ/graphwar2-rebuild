@@ -81,6 +81,7 @@ LOOPBACK_GROUPS: frozenset[str] = frozenset({"dual_end_live", "negatives"})
 
 # A named assertion in each suite keeps an empty or filtered test run from passing.
 PLAYER_MANAGER_CASES = (
+    ("function_manager_truth", "primary_and_staged_payloads_match_each_recorded_queue"),
     ("graphwar_color_manager", "set_color_overrides_and_broadcasts"),
     ("graphwar_effect_manager", "add_effect_registers_and_broadcasts"),
     ("graphwar_entity_effect_manager", "rebroadcast_one_per_entity"),

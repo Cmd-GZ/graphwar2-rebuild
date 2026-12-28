@@ -29,11 +29,6 @@ pub struct FunctionState {
     pub active_tick: Option<u32>,
 }
 
-impl FunctionState {
-    /// Size of [`FunctionState`] in bytes (`112`).
-    pub const SIZE: usize = std::mem::size_of::<FunctionState>();
-}
-
 /// Shared mutex-protected map from soldier entity ID to [`FunctionState`].
 #[derive(Debug, Default, Clone)]
 pub struct GraphwarFunctionData {
@@ -79,13 +74,6 @@ impl GraphwarFunctionData {
             .and_then(|st| st.function_text.clone())
     }
 
-    /// Returns a clone of the corrected function text for `owner_id`.
-    pub fn get_corrected_function_text(&self, owner_id: u32) -> Option<String> {
-        self.functions
-            .get(&owner_id)
-            .and_then(|st| st.corrected_function_text.clone())
-    }
-
     /// Returns the cached trajectory points for `owner_id`.
     pub fn get_function_points(&self, owner_id: u32) -> Option<&[Vector2D<f64>]> {
         self.functions
@@ -96,11 +84,6 @@ impl GraphwarFunctionData {
     /// Returns the launch activation tick for `owner_id`.
     pub fn get_function_active_tick(&self, owner_id: u32) -> Option<u32> {
         self.functions.get(&owner_id).and_then(|st| st.active_tick)
-    }
-
-    /// Returns the tick at which `owner_id`'s function was last updated.
-    pub fn get_function_update_tick(&self, owner_id: u32) -> Option<u32> {
-        self.functions.get(&owner_id).and_then(|st| st.update_tick)
     }
 
     /// Returns the curve opacity (`0.0..=1.0`) for `owner_id` at `tick`, defaulting to `1.0` when inactive.
@@ -168,9 +151,6 @@ pub fn function_fade_on_tick(tick: u32, active_tick: u32, points_len: usize) -> 
 }
 
 impl GraphwarFunctionManager {
-    /// Size of [`GraphwarFunctionManager`] in bytes (`32`).
-    pub const SIZE: usize = std::mem::size_of::<GraphwarFunctionManager>();
-
     /// Constructs a new [`GraphwarFunctionManager`] wrapped in `Rc<RefCell<Self>>`.
     pub fn new(
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -235,30 +215,6 @@ impl GraphwarFunctionManager {
             .lock()
             .expect("function data mutex poisoned")
             .get_function_text(owner_id)
-    }
-
-    /// Returns a clone of the corrected function text for `owner_id`.
-    pub fn get_corrected_function_text(&self, owner_id: u32) -> Option<String> {
-        self.data
-            .lock()
-            .expect("function data mutex poisoned")
-            .get_corrected_function_text(owner_id)
-    }
-
-    /// Returns the launch activation tick for `owner_id`.
-    pub fn get_function_active_tick(&self, owner_id: u32) -> Option<u32> {
-        self.data
-            .lock()
-            .expect("function data mutex poisoned")
-            .get_function_active_tick(owner_id)
-    }
-
-    /// Returns the tick at which `owner_id`'s function was last updated.
-    pub fn get_function_update_tick(&self, owner_id: u32) -> Option<u32> {
-        self.data
-            .lock()
-            .expect("function data mutex poisoned")
-            .get_function_update_tick(owner_id)
     }
 
     /// Updates `active_tick` for an existing `owner_id`, emitting `FunctionActive` when `active_tick` is `Some`.
@@ -331,36 +287,6 @@ impl GraphwarFunctionManager {
             })
             .map(|(&id, _)| id)
             .collect()
-    }
-
-    /// Returns the curve opacity (`0.0..=1.0`) for `owner_id` at `tick`.
-    pub fn get_function_fade_on_tick(&self, owner_id: u32, tick: u32) -> f64 {
-        self.data
-            .lock()
-            .expect("function data mutex poisoned")
-            .get_function_fade_on_tick(owner_id, tick)
-    }
-
-    /// Clears all stored function records.
-    pub fn clear_functions(&mut self) {
-        self.data
-            .lock()
-            .expect("function data mutex poisoned")
-            .clear_functions();
-    }
-
-    /// Returns all currently registered entity IDs in ascending order.
-    pub fn all_owner_ids(&self) -> Vec<u32> {
-        let mut ids: Vec<u32> = self
-            .data
-            .lock()
-            .expect("function data mutex poisoned")
-            .functions
-            .keys()
-            .copied()
-            .collect();
-        ids.sort_unstable();
-        ids
     }
 }
 

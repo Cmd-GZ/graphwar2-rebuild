@@ -39,6 +39,28 @@ use crate::graphwar_tick_handler::{GraphwarTickHandler, NANOS_PER_SECOND};
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 
 impl GraphwarFunctionManager {
+    /// Returns all currently registered entity IDs in ascending order.
+    pub fn all_owner_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
+            .data
+            .lock()
+            .expect("function data mutex poisoned")
+            .functions
+            .keys()
+            .copied()
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Returns the launch activation tick for `owner_id`.
+    pub fn get_function_active_tick(&self, owner_id: u32) -> Option<u32> {
+        self.data
+            .lock()
+            .expect("function data mutex poisoned")
+            .get_function_active_tick(owner_id)
+    }
+
     /// Returns a snapshot of the cached coordinates for `owner_id`.
     pub fn get_function_points(&self, owner_id: u32) -> Option<Vec<(f64, f64)>> {
         self.data

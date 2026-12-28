@@ -14,7 +14,10 @@ from struct import pack, unpack
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
-from player_machine import Machine, DI, SI, DX, SP, IP
+from campaign_dispatch import calls
+from history_recording_pair import LinuxRoom, REGISTRY, arm_targets
+from legacy_manager_sites import legacy_manager
+from player_machine import Machine, AX, DI, SI, DX, SP, IP, rustc_196
 
 
 ORIGINAL = REF_DIR / "game/libgraphwarrust.so"
@@ -46,15 +49,53 @@ class Stop(Exception):
     pass
 
 
+def legacy_entries(path):
+    """Bind generic calls to typed registry entries in a real client."""
+    room = LinuxRoom(path)
+    adds = set(room.sites(REGISTRY + "::add_module"))
+    ctors = set(room.sites("alloc::rc::Rc<T,A>::new_cyclic_in"))
+    arguments, results = [], []
+
+    def before(u, _, size, target):
+        arguments.append((target, u.reg_read(DI), u.reg_read(SI)))
+
+    def after(u, _, size, target):
+        results.append((target, u.reg_read(AX)))
+
+    for begin, end, target in calls(room, room.constructor):
+        if target in adds or target in ctors:
+            room.uc.hook_add(UC_HOOK_CODE, before, target, begin=begin, end=begin)
+        if target in ctors:
+            room.uc.hook_add(UC_HOOK_CODE, after, target, begin=end, end=end)
+    room.open_client()
+    modules = room.rq(room.modules)
+    types = room.legacy_module_types()
+    registrations = [(pc, slot, rc) for pc, slot, rc in arguments if pc in adds]
+    check(len(registrations) == 22)
+    check({(slot, rc) for _, slot, rc in registrations} == {(modules + 24, rc) for rc in types})
+    [add] = [pc for pc, _, rc in registrations if types[rc] == "GraphwarTickHandler"]
+    [new] = [pc for pc, rc in results if types.get(rc) == "GraphwarFunctionManager"]
+    check([(q, m) for pc, q, m in arguments if pc == new] == [(room.queue, modules)])
+    return {"new": new, "add": add}
+
+
 class Records(Machine):
     def __init__(self, player):
         self.reference = ref = player is None
         super().__init__(player or ORIGINAL, reference=ref)
-        self.absent = HIGH if ref else MUT
-        self.pc = {}
+        self.absent = HIGH if ref or rustc_196(player) else MUT
+        legacy = not ref and legacy_manager(
+            self, "graphwar_game_client::GraphwarGameClient"
+        )
+        self.pc = legacy_entries(player) if legacy else {}
 
         def entry(key, orig, suffix):
-            self.pc[key] = orig if ref else self.pick(suffix)
+            if key in self.pc:
+                return
+            if legacy and suffix.startswith("::Graphwar"):
+                [self.pc[key]] = arm_targets(self.symbols, suffix)
+            else:
+                self.pc[key] = orig if ref else self.pick(suffix)
 
         entry(
             "new",

@@ -498,7 +498,7 @@ class TestDynamicRustStructParser(unittest.TestCase):
             *(f"graphwar_{m}_manager" for m in (
                 "color", "effect", "entity_effect", "name", "player", "rank", "soldier", "target", "team",
             )),
-            "misc_modules", "owner_sync_truth", "value_tables_truth",
+            "function_manager_truth", "misc_modules", "owner_sync_truth", "value_tables_truth",
         ])
         required = step.expected_output_substrings
         self.assertEqual(len(set(required)), len(suites))
@@ -512,11 +512,17 @@ class TestDynamicRustStructParser(unittest.TestCase):
             steps = {s.name: s for s in sa.build_step_plan(ctx, ["rust"])}
             step = steps["cargo_test_release_player_managers"]
             lines = step.expected_output_substrings
-            for suffix, status in (("ok", "pass"), ("ignored", "fail"), ("", "fail")):
-                output = "\n".join(lines[:-1] + (lines[-1].removesuffix("ok") + suffix,))
-                result = subprocess.CompletedProcess(step.cmd, 0, stdout=output, stderr="")
-                with self.subTest(suffix=suffix), mock.patch.object(sa.subprocess, "run", return_value=result):
+            def check(output, status):
+                result = subprocess.CompletedProcess(step.cmd, 0, stdout="\n".join(output), stderr="")
+                with mock.patch.object(sa.subprocess, "run", return_value=result):
                     self.assertEqual(sa.execute_step(ctx, step).status, status)
+
+            check(lines, "pass")
+            for index, line in enumerate(lines):
+                others = lines[:index] + lines[index + 1:]
+                with self.subTest(case=line):
+                    check(others, "fail")
+                    check((*others, line.removesuffix("ok") + "ignored"), "fail")
 
     def test_player_lifecycle_includes_both_request_receipt_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

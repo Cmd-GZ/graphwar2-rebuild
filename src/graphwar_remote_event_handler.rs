@@ -543,10 +543,14 @@ impl GraphwarRemoteEventHandler {
                     .borrow_mut()
                     .report_fired_function(e.soldier_id);
             }
-            GraphwarEvent::FunctionInfo(e) => {
+            GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
+                owner_id,
+                function,
+                corrected_function,
+            }) => {
                 manager!(modules, GraphwarFunctionManager)
                     .borrow_mut()
-                    .set_function(e.owner_id, &e.function, e.corrected_function.as_deref());
+                    .set_function(owner_id, &function, corrected_function.as_deref());
             }
             GraphwarEvent::FunctionActive(e) => {
                 manager!(modules, GraphwarFunctionManager)

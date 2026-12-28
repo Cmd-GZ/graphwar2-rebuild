@@ -9,10 +9,12 @@ use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+#[cfg(not(feature = "player-build"))]
 use gw2_rebuild::graphwar_remote_event_handler::assemble_remote_modules;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
-use gw2_rebuild::Function;
+use gw2_rebuild::Token;
 use serde_json::{json, Value};
 
 const TRACE: &str = include_str!("../fixtures/function_manager_truth.jsonl");
@@ -39,40 +41,96 @@ fn event_fields(event: &GraphwarEvent) -> Value {
     }
 }
 
+fn token_words(token: &Token) -> [u64; 2] {
+    // SAFETY: Token is repr(u64). Read only the initialized discriminant.
+    let tag = unsafe { std::ptr::from_ref(token).cast::<u64>().read() };
+    let bits = match token {
+        Token::CONST(value) => value.to_bits(),
+        _ => 0,
+    };
+    #[cfg(not(feature = "player-build"))]
+    {
+        assert_eq!(tag, token.tag() as u64);
+        if token.tag() == gw2_rebuild::Function::Const {
+            assert_eq!(bits, token.value().to_bits());
+        }
+    }
+    [tag, bits]
+}
+
+fn fade(fm: &GraphwarFunctionManager, id: u32, tick: u32) -> f64 {
+    let result = fm.data.lock().unwrap().get_function_fade_on_tick(id, tick);
+    #[cfg(not(feature = "player-build"))]
+    assert_eq!(
+        result.to_bits(),
+        fm.get_function_fade_on_tick(id, tick).to_bits()
+    );
+    result
+}
+
 fn slot(fm: &GraphwarFunctionManager, sid: u32) -> Value {
     let Some(function) = fm.get_function(sid) else {
         assert_eq!(fm.get_function_text(sid), None);
         return Value::Null;
     };
-    // Only Const carries a defined floating-point value.
-    let tokens: Vec<_> = function
-        .tokens()
-        .iter()
-        .map(|t| {
-            [
-                t.tag() as u64,
-                if t.tag() == Function::Const {
-                    t.value().to_bits()
-                } else {
-                    0
-                },
-            ]
+    let text = fm.get_function_text(sid);
+    let tokens: Vec<_> = function.tokens().iter().map(token_words).collect();
+    let result = {
+        let data = fm.data.lock().unwrap();
+        let state = &data.functions[&sid];
+        let points = data
+            .get_function_points(sid)
+            .map(|points| points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>());
+        json!({
+            "text": text,
+            "corrected": state.corrected_function_text,
+            "tokens": tokens,
+            "points": points,
+            "updated": state.update_tick,
+            "active": data.get_function_active_tick(sid),
         })
-        .collect();
-    json!({
-        "text": fm.get_function_text(sid),
-        "corrected": fm.get_corrected_function_text(sid),
-        "tokens": tokens,
-        "points": fm.get_function_points(sid),
-        "updated": fm.get_function_update_tick(sid),
-        "active": fm.get_function_active_tick(sid),
-    })
+    };
+    #[cfg(not(feature = "player-build"))]
+    {
+        assert_eq!(
+            result["corrected"],
+            json!(fm.get_corrected_function_text(sid))
+        );
+        assert_eq!(
+            result["points"].to_string(),
+            json!(fm.get_function_points(sid)).to_string()
+        );
+        assert_eq!(result["updated"], json!(fm.get_function_update_tick(sid)));
+        assert_eq!(result["active"], json!(fm.get_function_active_tick(sid)));
+    }
+    result
 }
 
-#[test]
-fn linux_function_manager_and_history_trace() {
-    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let modules = assemble_remote_modules(Rc::clone(&queue));
+fn trace() -> Vec<Value> {
+    let rows: Vec<_> = TRACE
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 81);
+    rows
+}
+
+fn run_trace(rows: &[Value]) -> Rc<RefCell<GraphwarEventQueue>> {
+    #[cfg(not(feature = "player-build"))]
+    let (queue, modules) = {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let modules = assemble_remote_modules(Rc::clone(&queue));
+        (queue, modules)
+    };
+    #[cfg(feature = "player-build")]
+    let (queue, modules) = {
+        // Consume the initial GameStateInfo with the normal client pump.
+        let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+        assert_eq!(client.event_queue.borrow().len(), 1);
+        client.event_handler.process_events();
+        assert!(client.event_queue.borrow().is_empty());
+        (client.event_queue, client.modules)
+    };
     let ticks = modules
         .borrow()
         .get_module::<GraphwarTickHandler>()
@@ -102,17 +160,20 @@ fn linux_function_manager_and_history_trace() {
     }
     let mut pending = json!([]);
 
-    for (index, line) in TRACE.lines().enumerate() {
-        let row: Value = serde_json::from_str(line).unwrap();
+    for (index, row) in rows.iter().enumerate() {
         let args = &row["do"];
         let op = args[0].as_str().unwrap();
         let u32_arg = |i: usize| u32::try_from(args[i].as_u64().unwrap()).unwrap();
         let context = format!("oracle row {}: {args}", index + 1);
         if op == "pump" {
             let before = history.borrow().entries().len();
-            let delivered = handler.process_observed();
+            let queued = queue.borrow().len();
+            #[cfg(not(feature = "player-build"))]
+            assert_eq!(handler.process_observed().len(), queued, "{context}");
+            #[cfg(feature = "player-build")]
+            handler.process_events();
             let records = received.take();
-            assert_eq!(delivered.len(), records.len(), "{context}");
+            assert_eq!(queued, records.len(), "{context}");
             // String rendering also distinguishes the sign bit of -0.0 from +0.0.
             assert_eq!(json!(records).to_string(), pending.to_string(), "{context}");
             pending = json!([]);
@@ -135,12 +196,15 @@ fn linux_function_manager_and_history_trace() {
             pending = row["queue"].clone();
             let queue = queue.borrow();
             assert_eq!(queue.len(), pending.as_array().unwrap().len(), "{context}");
-            assert_eq!(
-                queue.staged_len(),
-                row["staged"].as_array().unwrap().len(),
-                "{context}"
-            );
-            assert_eq!(queue.is_buffering(), row["buffering"], "{context}");
+            #[cfg(not(feature = "player-build"))]
+            {
+                assert_eq!(
+                    queue.staged_len(),
+                    row["staged"].as_array().unwrap().len(),
+                    "{context}"
+                );
+                assert_eq!(queue.is_buffering(), row["buffering"], "{context}");
+            }
             continue;
         }
         let sid = u32_arg(1);
@@ -172,7 +236,7 @@ fn linux_function_manager_and_history_trace() {
                 assert_eq!(json!(visible), row["visible"], "{context}");
                 assert_eq!(json!(revealing), row["revealing"], "{context}");
                 assert_eq!(
-                    fm.get_function_fade_on_tick(sid, tick).to_bits(),
+                    fade(&fm, sid, tick).to_bits(),
                     row["fade_bits"].as_u64().unwrap(),
                     "{context}"
                 );
@@ -189,30 +253,75 @@ fn linux_function_manager_and_history_trace() {
             }
         }
         pending = row["queue"].clone();
-        let staged = &row["staged"];
         assert_eq!(
             queue.borrow().len(),
             pending.as_array().unwrap().len(),
             "{context}"
         );
+        #[cfg(not(feature = "player-build"))]
         assert_eq!(
             queue.borrow().staged_len(),
-            staged.as_array().unwrap().len(),
+            row["staged"].as_array().unwrap().len(),
             "{context}"
         );
     }
+    queue
+}
+
+#[test]
+fn linux_function_manager_and_history_trace() {
+    let queue = run_trace(&trace());
     assert!(queue.borrow().is_empty());
-    assert_eq!(queue.borrow().staged_len(), 0);
-    assert!(!queue.borrow().is_buffering());
+    #[cfg(not(feature = "player-build"))]
+    {
+        assert_eq!(queue.borrow().staged_len(), 0);
+        assert!(!queue.borrow().is_buffering());
+    }
+    let mut q = queue.borrow_mut();
+    q.send_buffer();
+    assert!(q.is_empty());
+    q.add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+        soldier_id: 0,
+    }));
+    assert_eq!(q.len(), 1);
+}
+
+#[test]
+fn primary_and_staged_payloads_match_each_recorded_queue() {
+    fn drain(q: &mut GraphwarEventQueue) -> String {
+        let values = std::iter::from_fn(|| q.get_event())
+            .map(|event| event_fields(&event))
+            .collect::<Vec<_>>();
+        json!(values).to_string()
+    }
+    // Destructive reads happen only on disposable prefixes of the same trace.
+    let rows = trace();
+    let mut checked = 0;
+    for (i, row) in rows.iter().enumerate() {
+        if !row["staged"].is_array() {
+            continue;
+        }
+        let queue = run_trace(&rows[..=i]);
+        let mut q = queue.borrow_mut();
+        assert_eq!(drain(&mut q), row["queue"].to_string(), "primary {}", i + 1);
+        q.send_buffer();
+        assert_eq!(drain(&mut q), row["staged"].to_string(), "staged {}", i + 1);
+        if let Some(buffering) = row["buffering"].as_bool() {
+            q.add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
+                soldier_id: 0,
+            }));
+            assert_eq!(q.is_empty(), buffering, "buffering {}", i + 1);
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 38);
 }
 
 /// Both clients execute these mutations on a single real manager. The final
 /// replacement is the independent Android GraphwarFunctionData setter.
 #[test]
 fn table_copies_and_fade_match_the_two_client_libraries() {
-    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
     use gw2_rebuild::math_function::MathFunction;
-    use gw2_rebuild::Token;
     let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let manager = client
         .modules
@@ -220,7 +329,10 @@ fn table_copies_and_fade_match_the_two_client_libraries() {
         .get_module::<GraphwarFunctionManager>()
         .unwrap();
     let mut fm = manager.borrow_mut();
-    for line in include_str!("../fixtures/function_data_truth.jsonl").lines() {
+    let data = include_str!("../fixtures/function_data_truth.jsonl");
+    assert_eq!(data.lines().count(), 29);
+    let mut checked = 0;
+    for line in data.lines() {
         let row: Value = serde_json::from_str(line).unwrap();
         let id = u32::try_from(row["key"].as_u64().unwrap()).unwrap();
         let arg = &row["arg"];
@@ -234,7 +346,7 @@ fn table_copies_and_fade_match_the_two_client_libraries() {
             "read" => {}
             "replace" => {
                 let mut tokens = Vec::with_capacity(8);
-                tokens.push(Token::constant(arg.as_f64().unwrap()));
+                tokens.push(Token::CONST(arg.as_f64().unwrap()));
                 let buffer = tokens.as_ptr();
                 let mut table = fm.data.lock().unwrap();
                 let old = &table.functions[&id];
@@ -268,14 +380,7 @@ fn table_copies_and_fade_match_the_two_client_libraries() {
                 function
                     .tokens()
                     .iter()
-                    .map(|token| {
-                        let bits = if token.tag() == Function::Const {
-                            token.value().to_bits()
-                        } else {
-                            0
-                        };
-                        [token.tag() as u64, bits]
-                    })
+                    .map(token_words)
                     .collect::<Vec<_>>()
             });
             assert_eq!(json!(actual), row["tokens"], "{line}");
@@ -286,20 +391,20 @@ fn table_copies_and_fade_match_the_two_client_libraries() {
             let mut revealing = fm.get_active_functions_on_tick_no_fade(tick);
             visible.sort_unstable();
             revealing.sort_unstable();
-            let fade = fm.get_function_fade_on_tick(id, tick);
+            let fade = fade(&fm, id, tick);
             assert_eq!(
                 json!([tick, fade.to_bits(), visible, revealing]),
                 *sample,
                 "{line}"
             );
+            checked += 1;
         }
     }
+    assert_eq!(checked, 149);
 }
 
 #[test]
 fn active_ids_follow_live_bucket_order_for_both_native_windows() {
-    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-
     type Output = (usize, Vec<u32>);
     #[derive(serde::Deserialize)]
     struct Run {
