@@ -19,5 +19,10 @@
     "case": 2,
     "original": "80d14b0d21d2ec8b390236a436333e9c1377234efb609e9225eac3fbbe133a1f",
     "rebuilt": "b495070246f11531dcb1d6c2612d7353352519e35c6c2f1ed7b787ad7f012491"
+  },
+  "opening_allocation_pair": {
+    "case": 1,
+    "original": "e80aeb01c94c6e69d9b2069da78996ad4b879336cd2721dc69926a6093687043",
+    "rebuilt": "382fc594dc545f296dca6e98106d3d62faa9a3c32f2241c8d47a4e4ce4f36053"
   }
 }

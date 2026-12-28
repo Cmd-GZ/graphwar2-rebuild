@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import gzip
+from itertools import zip_longest
 import json
 from pathlib import Path
 import subprocess
@@ -201,6 +202,20 @@ def check_popup(stage, client, target, late, row, wire_only):
     return run["recordings"]
 
 
+def check_pair(expected, observed, original, rebuilt):
+    """Report the actual interleaving before the temporary traces disappear."""
+    if expected == observed:
+        return
+    detail = ""
+    if "allocations" in expected and expected["allocations"] != observed.get("allocations"):
+        analyses = original["analysis"], rebuilt["analysis"]
+        accepts = [[row["actual_accept_id"] for row in a["accept_resub_intervals"]] for a in analyses]
+        orders = (a["allocation_order"] for a in analyses)
+        first = next((pair for pair in zip_longest(*orders) if pair[0] != pair[1]), None)
+        detail = f"accept ids {accepts}, first allocation difference {first}, "
+    raise ValueError(f"case {expected['case']}: {detail}original {expected}, rebuilt {observed}")
+
+
 def check_observations(truth: str, encoded: str) -> None:
     """Retain exact fixture matching and show the first differing field."""
     if truth == encoded:
@@ -238,7 +253,7 @@ def main():
             expected = dict(ref)
             if args.wire_only:
                 del expected["allocations"]
-            require(expected == rebuilt, f"case {case}: original {expected}, rebuilt {rebuilt}")
+            check_pair(expected, rebuilt, reference, run)
             rows.append(ref)
             print(case, ref["first"]["function"], "hit", ref["first"]["deaths"],
                   "next soldier", ref["next_soldier"],

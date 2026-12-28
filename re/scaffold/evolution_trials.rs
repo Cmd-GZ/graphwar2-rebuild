@@ -415,7 +415,28 @@ pub fn cross_from(parent: &[Token], mode: VarMode, next: &mut dyn FnMut() -> u64
 
 /// Word-stream variant of [`cross_from`].
 pub fn cross_from_w(parent: &[Token], mode: VarMode, w: &mut Words<'_>) -> Vec<Token> {
-    FunctionRandomizer::from(mode).replace_region(parent.to_vec(), w)
+    // Inject the replacement selector without consuming a word from the experiment.
+    struct Region<'a> {
+        source: &'a mut dyn FunctionRng,
+        select: bool,
+    }
+
+    impl FunctionRng for Region<'_> {
+        fn word(&mut self) -> u32 {
+            if std::mem::take(&mut self.select) { 0 } else { self.source.word() }
+        }
+        fn index(&mut self) -> usize {
+            self.source.index()
+        }
+        fn normal(&mut self, mean: f64, sigma: f64) -> f64 {
+            self.source.normal(mean, sigma)
+        }
+    }
+
+    FunctionRandomizer::from(mode).mutate_function(
+        parent.to_vec(),
+        &mut Region { source: w, select: true },
+    )
 }
 
 /// Legacy two-parent prefix/suffix splice retained for historical comparison tests.

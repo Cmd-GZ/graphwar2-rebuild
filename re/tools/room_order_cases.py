@@ -62,7 +62,8 @@ def check_opening():
     data = observations()
     check_order(*data["opening"], (0, 3))
     check_order(*data["opening_third"], (11, 0), case=3)
-    check_paired(data["paired_allocations"])
+    check_allocation_pair(data["paired_allocations"], opening=False)
+    check_allocation_pair(data["opening_allocation_pair"], opening=True)
     # This capture retained only the first 219 characters of each output line.
     check_order(*data["opening_first_room_prefixes"], (4, 0), prefix=219)
 
@@ -72,17 +73,24 @@ def matching_schedules(order, upper, observed):
     return [ids for ids in product(*windows) if digest(schedule(order, upper, ids)) == observed]
 
 
-def check_paired(record):
+def check_allocation_pair(record, *, opening):
     # Only the summaries survived. These positions are model predictions.
-    ref = json.loads((FIX / "paired_turn_truth.jsonl").read_text().splitlines()[1])
-    order, upper = baseline("g4c_paired_1turn")
-    require(ref["case"] == record["case"] == 2 and
-            ref["allocations"]["final"] == len(order) + 1 == 460 and
+    if opening:
+        fixture, case, final = "bot_opening_truth.jsonl", 1, 461
+        order, upper = baseline()
+        original, rebuilt = (228, 449), (228, 444)
+    else:
+        fixture, case, final = "paired_turn_truth.jsonl", 2, 460
+        order, upper = baseline("g4c_paired_1turn")
+        original, rebuilt = (228, 450), (209, 450)
+    ref = json.loads((FIX / fixture).read_text().splitlines()[case - 1])
+    require(tuple(upper) == original and ref["case"] == record["case"] == case and
+            ref["allocations"]["final"] == len(order) + 1 == final and
             ref["allocations"]["sha256"] == record["original"], "paired baseline mismatch")
-    for side, position in (("original", (228, 450)), ("rebuilt", (209, 450))):
+    for side, position in (("original", original), ("rebuilt", rebuilt)):
         matches = matching_schedules(order, upper, record[side])
         require(matches == [position], f"{side} schedule mismatch")
-        print(f"paired {side}: model match {matches} of 400 {record[side]}")
+        print(f"{fixture} {side}: model match {matches} of 400 {record[side]}")
 
 
 def check_order(first, error, delta, prefix=None, *, case=1):

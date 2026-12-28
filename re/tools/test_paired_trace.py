@@ -180,7 +180,7 @@ class RecordedOpening(unittest.TestCase):
         check_opening()
 
     def test_accept_scenarios_are_not_interchangeable(self):
-        from room_order_cases import check_order, check_paired, observations
+        from room_order_cases import check_allocation_pair, check_order, observations
 
         obs = observations()
         first, error = obs["opening_third"]
@@ -188,7 +188,10 @@ class RecordedOpening(unittest.TestCase):
             check_order(first.replace("217, 449", "218, 449"), error, (11, 0), case=3)
         paired = obs["paired_allocations"]
         with self.assertRaisesRegex(ValueError, "rebuilt schedule mismatch"):
-            check_paired(dict(paired, rebuilt=paired["original"]))
+            check_allocation_pair(dict(paired, rebuilt=paired["original"]), opening=False)
+        opening = obs["opening_allocation_pair"]
+        with self.assertRaisesRegex(ValueError, "rebuilt schedule mismatch"):
+            check_allocation_pair(dict(opening, rebuilt=paired["rebuilt"]), opening=True)
 
     def test_first_room_variant_keeps_both_order_and_log_window(self):
         from room_order_cases import check_order, observations

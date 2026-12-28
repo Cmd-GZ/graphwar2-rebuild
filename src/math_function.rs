@@ -436,32 +436,27 @@ impl FunctionRandomizer {
         #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
     ) -> Vec<Token> {
         if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
-            Self::mutate_fine_tune(tokens, #[cfg(not(feature = "player-build"))] rng)
-        } else {
-            self.replace_region(tokens, #[cfg(not(feature = "player-build"))] rng)
+            return Self::mutate_fine_tune(tokens, #[cfg(not(feature = "player-build"))] rng);
         }
-    }
 
-    /// Splice a random token region (or an empty slice when `tokens.len() >= 20`) into `tokens`
-    /// and repair prefix arity.
-    pub(crate) fn replace_region(
-        self,
-        mut tokens: Vec<Token>,
-        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
-    ) -> Vec<Token> {
+        let mut tokens = tokens;
+        let randomizer = *self;
         let replacement = if tokens.len() < 20 {
-            self.create_random_region(#[cfg(not(feature = "player-build"))] rng)
+            randomizer.create_random_region(#[cfg(not(feature = "player-build"))] rng)
         } else {
             Vec::new()
         };
         if tokens.is_empty() {
             tokens = replacement;
         } else {
-            let first = random::<usize>(#[cfg(not(feature = "player-build"))] rng) % tokens.len();
-            let end = first + random::<usize>(#[cfg(not(feature = "player-build"))] rng) % (tokens.len() - first);
+            let start_word = random::<usize>(#[cfg(not(feature = "player-build"))] rng);
+            let length_word = random::<usize>(#[cfg(not(feature = "player-build"))] rng);
+            let first = start_word % tokens.len();
+            let end = first + length_word % (tokens.len() - first);
             drop(tokens.splice(first..end, replacement).collect::<Vec<_>>());
         }
-        self.adjust_tokens(tokens, #[cfg(not(feature = "player-build"))] rng)
+        tokens = randomizer.adjust_tokens(tokens, #[cfg(not(feature = "player-build"))] rng);
+        tokens
     }
 }
 

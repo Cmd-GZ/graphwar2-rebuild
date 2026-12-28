@@ -4,7 +4,7 @@ import json
 import unittest
 
 from bot_opening_scene import (
-    CASES, OUT, check_handoff, check_observations, check_saves, configuration, inputs, shot,
+    CASES, OUT, check_handoff, check_observations, check_pair, check_saves, configuration, inputs, shot,
 )
 from id_lifetime_evidence import validate_capture
 from life_confirmation_scene import check, check_calls, expected
@@ -59,6 +59,21 @@ def replay():
 
 
 class BotOpeningTests(unittest.TestCase):
+    def test_pair_reports_ids_and_first_difference_without_accepting_a_reorder(self):
+        def run(accept, *order):
+            return dict(analysis=dict(accept_resub_intervals=[dict(actual_accept_id=accept)],
+                                      allocation_order=order))
+
+        summary = dict(case=1, allocations=dict(sha256="a"))
+        wrong = dict(summary, allocations=dict(sha256="b"))
+        a = run(3, "same", "subscribe", "accept")
+        with self.assertRaisesRegex(ValueError, r"accept ids \[\[3\], \[2\]\].*'subscribe', 'accept'"):
+            check_pair(summary, wrong, a, run(2, "same", "accept", "subscribe"))
+        with self.assertRaisesRegex(ValueError, "'accept', None"):
+            check_pair(summary, wrong, a, run(3, "same", "subscribe"))
+        with self.assertRaisesRegex(ValueError, "case 1"):
+            check_pair(dict(case=1), dict(case=2), {}, {})
+
     def test_fixture_failure_locates_the_differing_observation(self):
         sample = '{"case":1}\n{"case":2}\n'
         check_observations(sample, sample)

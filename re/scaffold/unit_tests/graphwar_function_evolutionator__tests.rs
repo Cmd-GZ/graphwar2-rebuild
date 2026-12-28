@@ -23,6 +23,7 @@
             words: usize,
             region: Option<String>,
             region_cap: Option<usize>,
+            branch: String,
         }
         let seed = std::array::from_fn(|i| i as u8);
         let mut rng = ChaCha12::from_seed(&seed);
@@ -35,6 +36,7 @@
         let rows = include_str!("../../fixtures/function_mutation_truth.jsonl");
         assert_eq!(rows.lines().count(), 128);
         let mut consumed = 0;
+        let mut forced = 0;
         for (i, line) in rows.lines().enumerate() {
             let case: Case = serde_json::from_str(line).unwrap();
             let randomizer = FunctionRandomizer { diff_eq: case.mode == 1 };
@@ -47,6 +49,28 @@
                 ));
             }
             assert_eq!(parent.capacity(), case.capacity);
+            // Replay only the region branch, with the first real word after the selector.
+            if matches!(case.branch.as_str(), "empty_parent" | "empty_range" | "delete") {
+                let mut copy = ChaCha12::from_seed(&seed);
+                let pairs: Vec<_> = (0..case.words.div_ceil(2)).map(|_| copy.next_u64()).collect();
+                let mut source = pairs.iter().copied();
+                let mut draw = || source.next().expect("read past mutation");
+                let mut after = Words::new(&mut draw);
+                for _ in 0..=consumed {
+                    after.word();
+                }
+                let mode = if randomizer.diff_eq { VarMode::DiffEq } else { VarMode::Normal };
+                let child = cross_from_w(&parent, mode, &mut after);
+                assert_eq!(formatted_tokens(&child), case.tokens, "forced mutation {i}");
+                // The slice adapter copies the parent without its spare capacity.
+                if parent.len() == parent.capacity() {
+                    assert_eq!(child.capacity(), case.result_cap, "forced capacity {i}");
+                }
+                let spare = (case.words % 2 == 1).then(|| (pairs[case.words / 2] >> 32) as u32);
+                assert_eq!(after.spare, spare, "forced spare word {i}");
+                assert_eq!(source.len(), 0, "forced cursor {i}");
+                forced += 1;
+            }
             // Recreate this one intermediate after the branch draw, off the main stream.
             if let Some(expected) = case.region {
                 let mut copy = ChaCha12::from_seed(&seed);
@@ -63,6 +87,7 @@
             consumed = fetched.get() - usize::from(stream.spare.is_some());
             assert_eq!(consumed, case.words, "word cursor after mutation {i}");
         }
+        assert_eq!(forced, 56);
     }
 
     /// Windows RVA 0x307e0 与 ELF / Mach-O 各阶段逐次对照。
@@ -1213,6 +1238,25 @@
         let mut r2 = ChaCha12::from_seed(&key);
         let got2: Vec<u32> = (0..17).map(|_| r2.next_u32()).collect();
         assert_eq!(got, got2);
+    }
+
+    #[test]
+    fn forcing_a_region_preserves_word_alignment() {
+        let mut parent = vec![Token::EXP; 19];
+        parent[0] = Token::TAN;
+        parent[2] = Token::ABS;
+        parent[4] = Token::SIN;
+        parent.push(Token::VAR_X);
+        // First draw consumes the high half of the first pair and the low half
+        // of the second. The next pair of words cuts 3 tokens starting at 2.
+        let mut pairs = [2_u64 << 32 | 99, 3_u64 << 32, 77_u64 << 32].into_iter();
+        let mut next = || pairs.next().unwrap();
+        let mut words = Words::new(&mut next);
+        assert_eq!(words.word(), 99);
+        let child = cross_from_w(&parent, VarMode::Normal, &mut words);
+        parent.drain(2..5);
+        assert_eq!(child, parent);
+        assert_eq!(words.word(), 77);
     }
 
     #[test]
