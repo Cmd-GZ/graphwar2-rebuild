@@ -13766,3 +13766,27 @@ python -BI re\tools\windows_player_math.py --check --x87 x87_control.dll --playe
 .reference/venv/bin/python re/tools/token_dispatch.py --check --full "$ADAPTER" --player "$F64"
 .reference/venv/bin/python re/tools/eval_shape.py --check --windows-paths --player "$F64"
 ```
+
+## 545. 双端对局记录的跨方向顺序
+
+〔观测〕§151 的[本机记录器](../tools/dual_end_physics_wire.py)复跑时出现一次 `NewConnection` 先于 `NewConnectionRequest`。旧记录器在 `sendall` 返回后才排号。用[同步回包反例](../tools/test_dual_end_physics_room.py)在请求最后一段发出后、发送调用返回前记录两条响应，旧实现稳定先公布响应。不能据旧日志的跨方向序号反推引擎先后。
+
+记录器现按读到数据块后取得锁的顺序登记，转发原始字节，完整发送和解析后按登记顺序公布。执行网络收发时不持有记录锁。跨段的帧按末段登记。发送失败不计为完整交付，解析失败唤醒等待者并报告错误。两向相互独立的消息没有据此建立真实的发送时间顺序。
+
+〔观测〕本地回环请求与响应连续 110 轮通过。另在只启用回环网络的隔离环境中使用 `8c11ce76` 的 Linux 玩家库。普通和录像两种构建各与 Linux 2.0.60 交换一次房主。下表每格为帧数与字节数，C 是加入者，S 是房主。四局均有两次发射、一次死亡，双方检查相符并进入 `EndingGame`。每局一个连接，未修改或注入字节，无解析错误。各局地形和输入不同，只比较同一局的两端。
+
+| 玩家库 SHA-256 前缀 | 房主 | C → S | S → C |
+| --- | --- | --- | --- |
+| 普通 `ebe31a95aa9bd4ae` | 原版 | 23 / 955 | 151 / 9,409 |
+| 普通 `ebe31a95aa9bd4ae` | 复原端 | 24 / 977 | 152 / 9,495 |
+| 录像 `504e497c7088c2e2` | 原版 | 23 / 957 | 151 / 9,435 |
+| 录像 `504e497c7088c2e2` | 复原端 | 23 / 943 | 149 / 9,184 |
+
+〔观测〕开发库因 8 个研究导出被入口拒绝，未开局。复跑前准备已导入的两份玩家工程和本地参考件，在上述网络环境执行。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/test_dual_end_physics_room.py -v
+"$P" re/tools/dual_end_physics_room.py --client "$PLAYER_DIR"
+"$P" re/tools/dual_end_physics_room.py --client "$VIDEO_DIR"
+```

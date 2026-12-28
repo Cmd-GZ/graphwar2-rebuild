@@ -8,6 +8,8 @@ Host-vs-Peer parity comparison.
 """
 from __future__ import annotations
 
+from collections import deque
+from dataclasses import dataclass
 import json
 import math
 import re
@@ -118,6 +120,13 @@ def _connect_loopback_upstream(port: int, timeout: float = 5.0) -> socket.socket
     raise OSError(f'failed to connect to loopback upstream port {port}: {last_exc}')
 
 
+@dataclass
+class _Forward:
+    direction: str
+    size: int = 0
+    frames: list[tuple[str, object, dict]] | None = None
+
+
 class LoopbackWireTap:
     """Passive transparent loopback TCP proxy that records every JSON frame verbatim.
 
@@ -137,6 +146,7 @@ class LoopbackWireTap:
         self._cond = threading.Condition()
         self._events: list[dict] = []
         self._seq = 0
+        self._pending: deque[_Forward] = deque()
         self._threads: list[threading.Thread] = []
         self._active_sockets: list[socket.socket] = []
         self._errors: list[str] = []
@@ -212,37 +222,51 @@ class LoopbackWireTap:
                 chunk = src.recv(65536)
                 if not chunk:
                     break
-                # Strictly transparent pass-through: forward exact bytes unmodified.
-                dst.sendall(chunk)
-                frames = parser.feed(chunk)
+                # A peer can reply before sendall returns. Order observations at
+                # receipt but publish only completed chunks. Never lock across I/O.
+                item = _Forward(direction)
                 with self._cond:
-                    if direction == 'c2s':
-                        self.forwarded_c2s_bytes += len(chunk)
-                        self.c2s_frame_count += len(frames)
-                    else:
-                        self.forwarded_s2c_bytes += len(chunk)
-                        self.s2c_frame_count += len(frames)
-                    for kind, body, msg in frames:
-                        self._seq += 1
-                        self._events.append({
-                            'seq': self._seq,
-                            'direction': direction,
-                            'kind': kind,
-                            'body': body,
-                            'msg': msg,
-                        })
-                    self._cond.notify_all()
+                    self._pending.append(item)
+                frames = []
+                try:
+                    dst.sendall(chunk)
+                    item.size = len(chunk)
+                    frames = parser.feed(chunk)
+                except WireTapProtocolError as exc:
+                    with self._cond:
+                        self._errors.append(f'{direction} parse error: {exc}')
+                    break
+                finally:
+                    self._complete(item, frames)
         except OSError:
             pass
-        except WireTapProtocolError as exc:
-            with self._cond:
-                self._errors.append(f'{direction} parse error: {exc}')
-                self._cond.notify_all()
         finally:
             try:
                 dst.shutdown(socket.SHUT_WR)
             except OSError:
                 pass
+
+    def _complete(self, item: _Forward, frames: list[tuple[str, object, dict]]) -> None:
+        with self._cond:
+            item.frames = frames
+            while self._pending and self._pending[0].frames is not None:
+                sent = self._pending.popleft()
+                if sent.direction == 'c2s':
+                    self.forwarded_c2s_bytes += sent.size
+                    self.c2s_frame_count += len(sent.frames)
+                else:
+                    self.forwarded_s2c_bytes += sent.size
+                    self.s2c_frame_count += len(sent.frames)
+                for kind, body, msg in sent.frames:
+                    self._seq += 1
+                    self._events.append({
+                        'seq': self._seq,
+                        'direction': sent.direction,
+                        'kind': kind,
+                        'body': body,
+                        'msg': msg,
+                    })
+            self._cond.notify_all()
 
     def snapshot_events(self) -> list[dict]:
         with self._cond:
@@ -886,7 +910,10 @@ def _evaluate_hit_candidate(
     expr, params = format_polynomial_wave_expr(
         c3=c3, c2=c2, c1=c1, amp=amp, freq=freq, u0=u0,
     )
-    fn = lambda u, p=params: _eval_poly_wave(u, p)
+
+    def fn(u, p=params):
+        return _eval_poly_wave(u, p)
+
     coarse = simulate_curve(
         fn,
         x0=x0,

@@ -267,6 +267,54 @@ class LoopbackWireTapTest(unittest.TestCase):
             upstream.close()
             srv_thread.join(timeout=2.0)
 
+    def test_response_forwarded_while_request_send_is_still_returning(self):
+        tap = phys.LoopbackWireTap(1)
+        request = phys.encode_wire_frame({'Request': 1})
+        replies = phys.encode_wire_frame({'First': 2}) + phys.encode_wire_frame({'Second': 3})
+        src, dst, peer, client = (mock.Mock() for _ in range(4))
+        src.recv.side_effect = [request[:1], request[1:], b'']
+        peer.recv.side_effect = [replies, b'']
+
+        def reply_on_last_fragment(chunk):
+            if chunk == request[1:]:
+                # A peer can already reply while the sender is still inside sendall.
+                tap._pump(peer, client, 's2c')
+                client.sendall.assert_called_once_with(replies)
+                self.assertEqual(tap.snapshot_events(), [])
+
+        dst.sendall.side_effect = reply_on_last_fragment
+        tap._pump(src, dst, 'c2s')
+        self.assertEqual(dst.sendall.call_args_list, [mock.call(request[:1]), mock.call(request[1:])])
+        self.assertEqual([(e['seq'], e['kind']) for e in tap.snapshot_events()],
+                         [(1, 'Request'), (2, 'First'), (3, 'Second')])
+        self.assertEqual((tap.forwarded_c2s_bytes, tap.forwarded_s2c_bytes), (len(request), len(replies)))
+        self.assertEqual((tap.c2s_frame_count, tap.s2c_frame_count), (1, 2))
+
+    def test_incomplete_send_releases_slot_without_claiming_delivery(self):
+        tap = phys.LoopbackWireTap(1)
+        frame = phys.encode_wire_frame({'Ping': {}})
+        src, dst = mock.Mock(), mock.Mock()
+        src.recv.side_effect = [frame, b'']
+        dst.sendall.side_effect = BrokenPipeError()
+        tap._pump(src, dst, 'c2s')
+        self.assertEqual((tap.forwarded_c2s_bytes, tap.c2s_frame_count), (0, 0))
+        self.assertEqual(tap.snapshot_events(), [])
+        src.recv.side_effect = [frame, b'']
+        dst.sendall.side_effect = None
+        tap._pump(src, dst, 's2c')
+        self.assertEqual([e['seq'] for e in tap.snapshot_events()], [1])
+
+    def test_parse_failure_still_forwards_exact_bytes_and_fails_waiter(self):
+        tap = phys.LoopbackWireTap(1)
+        bad = b'\x00\x01{'
+        src, dst = mock.Mock(), mock.Mock()
+        src.recv.side_effect = [bad, b'']
+        tap._pump(src, dst, 'c2s')
+        dst.sendall.assert_called_once_with(bad)
+        self.assertEqual(tap.snapshot_events(), [])
+        with self.assertRaisesRegex(RuntimeError, 'c2s parse error'):
+            tap.wait_for(lambda events: True, timeout=0)
+
     def test_rejects_non_loopback_listen_host(self):
         with self.assertRaises(ValueError):
             phys.LoopbackWireTap(12345, listen_host='0.0.0.0')
