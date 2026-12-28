@@ -79,6 +79,22 @@ FULL_GROUPS: tuple[str, ...] = ALL_GROUPS
 
 LOOPBACK_GROUPS: frozenset[str] = frozenset({"dual_end_live", "negatives"})
 
+# A named assertion in each suite keeps an empty or filtered test run from passing.
+PLAYER_MANAGER_CASES = (
+    ("graphwar_color_manager", "set_color_overrides_and_broadcasts"),
+    ("graphwar_effect_manager", "add_effect_registers_and_broadcasts"),
+    ("graphwar_entity_effect_manager", "rebroadcast_one_per_entity"),
+    ("graphwar_name_manager", "name_changes_and_callbacks_match_both_clients"),
+    ("graphwar_player_manager", "cascade_only_when_connection_is_empty"),
+    ("graphwar_rank_manager", "set_rank_writes_or_removes"),
+    ("graphwar_soldier_manager", "soldier_table_matches_both_original_libraries"),
+    ("graphwar_target_manager", "register_then_rebroadcast"),
+    ("graphwar_team_manager", "new_connection_replays_but_does_not_reassign"),
+    ("misc_modules", "event_queue_tests::add_then_drain_is_fifo"),
+    ("owner_sync_truth", "owner_snapshots_and_notifications"),
+    ("value_tables_truth", "table_values_and_expiry_match_original_calls"),
+)
+
 LAYOUT_MARKER = "@@GW2_LAYOUT "
 
 # (relative_src_path, struct_name, feature_gated_optional, orig_release_size_or_none, orig_note)
@@ -1470,6 +1486,7 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
     if "negatives" in group_set:
         self_audit_live.build_negative_steps(ctx, add)
 
+    manager_args = tuple(arg for suite, _ in PLAYER_MANAGER_CASES for arg in ("--test", suite))
     if "cross_target" in group_set:
         for name, target in (
             ("cross_linux_player_build", "x86_64-unknown-linux-gnu"),
@@ -1478,6 +1495,10 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
         ):
             add(name, "cross_target", ("cargo", "check", "--frozen", "--release", "--target", target,
                 "--no-default-features", "--features", "player-build", "-p", "gw2-rebuild", "--lib", "--tests"))
+            add(name + "_managers", "cross_target", (
+                "cargo", "check", "--frozen", "--release", "--target", target,
+                "--no-default-features", "--features", "player-build", "-p", "gw2-re", *manager_args,
+            ))
         # Separate Cargo invocations keep player-build out of the probe suites.
         windows_check = (
             "cargo", "check", "--frozen", "--release", "--target", "x86_64-pc-windows-gnu",
@@ -1500,6 +1521,11 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
             "--test", "gdext_ui_layout_truth", "--test", "gdext_drawers_layout_truth", "--test", "setup_control_ownership_truth",
             "--test", "play_screen_ownership_truth", "--test", "manager_layout_truth", "--test", "non_gdext_controller_layout_truth",
         ))
+        add("cargo_test_release_player_managers", "rust", (
+            "cargo", "test", "--release", "--frozen", "-p", "gw2-re",
+            "--no-default-features", "--features", "player-build", *manager_args,
+            "--", "--color", "never", "--format", "pretty",
+        ), expected_output_substrings=tuple(f"test {case} ... ok" for _, case in PLAYER_MANAGER_CASES))
         add("cargo_test_release_player_lifecycle", "rust", (
             "cargo", "test", "--release", "--offline", "-p", "gw2-rebuild", "--lib",
             "--no-default-features", "--features", "player-build",

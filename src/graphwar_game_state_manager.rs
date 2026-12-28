@@ -6,7 +6,9 @@ use crate::game::Match;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use crate::graphwar_entity_effect_manager::{GraphwarEntityEffectManager, BOT_SKIN_PREFIX};
-use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_event::Event;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
@@ -546,6 +548,7 @@ impl GraphwarGameStateManager {
             }));
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn take_outbox(&mut self) -> Vec<Event> {
         assert_eq!(self.self_weak.strong_count(), 0);
         self.event_queue.borrow_mut().drain_tags()

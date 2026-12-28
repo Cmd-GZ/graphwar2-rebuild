@@ -304,7 +304,10 @@ fn team_color_grid_and_random_stream_position() {
 #[test]
 fn present_but_empty_pool_reaches_remainder_by_zero_after_start_draw() {
     use gw2_rebuild::graphwar_color_manager::TEAM1_KEY;
-    let mut mgr = GraphwarColorManager::default();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    let owner = GraphwarColorManager::new(&mut handler, queue.clone(), Default::default());
+    let mut mgr = owner.borrow_mut();
     mgr.pools.get_mut(&TEAM1_KEY).unwrap().clear();
     let mut rng = Words {
         data: [1; 5],
@@ -316,6 +319,8 @@ fn present_but_empty_pool_reaches_remainder_by_zero_after_start_draw() {
     assert!(outcome.is_err());
     assert_eq!(rng.pos, 2);
     assert!(mgr.used.is_empty());
+    assert!(queue.borrow().is_empty());
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(mgr.outbox_len(), 0);
 }
 

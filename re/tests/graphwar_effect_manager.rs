@@ -12,7 +12,11 @@
 //! | `payload_layout_matches_the_event_offsets` | +0x18 id / +0x1c tick / +0x20 type | **逐位**（与 `audio_control` 的 `+0x20` 分支互校） |
 #![allow(dead_code)]
 
-use gw2_rebuild::graphwar_event as events;
+use gw2_rebuild::graphwar_event::{self as events, GraphwarEvent};
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
@@ -52,15 +56,41 @@ fn subscription_is_tick_event() {
     assert_eq!(GraphwarEffectManager::SUBSCRIPTION.len(), 10);
 }
 
+type Queue = Rc<RefCell<GraphwarEventQueue>>;
+
+fn bound() -> (Rc<RefCell<GraphwarEffectManager>>, GraphwarEventHandler, Queue) {
+    let queue = Queue::default();
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    let owner = GraphwarEffectManager::new(&mut handler, queue.clone(), Default::default());
+    (owner, handler, queue)
+}
+
 #[test]
 fn add_effect_registers_and_broadcasts() {
-    let mut m = GraphwarEffectManager::default();
+    let (owner, _handler, queue) = bound();
+    let mut m = owner.borrow_mut();
     assert!(m.is_empty());
 
     m.add_effect(237, (-10.452779035793856, -2.651563472451839), EffectType::Death, 514);
 
     assert_eq!(m.len(), 1);
-    assert_eq!(m.take_outbox(), vec![Event::EffectInfo]);
+    assert_eq!(
+        queue.borrow_mut().get_event(),
+        Some(GraphwarEvent::EffectInfo(events::EffectInfoEvent {
+            effect_id: 237,
+            pos_x: -10.452779035793856,
+            pos_y: -2.651563472451839,
+            effect_type: EffectType::Death,
+            start_tick: 514,
+        }))
+    );
+    assert!(queue.borrow().is_empty());
+    #[cfg(not(feature = "player-build"))]
+    {
+        let mut detached = GraphwarEffectManager::default();
+        detached.add_effect(237, (-10.452779035793856, -2.651563472451839), EffectType::Death, 514);
+        assert_eq!(detached.take_outbox(), vec![Event::EffectInfo]);
+    }
     assert_eq!(EffectInfo::TAG, 44);
     assert_eq!(Event::EffectInfo.wire_tag(), 44);
 
@@ -99,13 +129,19 @@ fn tick_emits_nothing() {
     let clock = client.get_module::<GraphwarTickHandler>();
     let manager = client.get_module::<GraphwarEffectManager>();
     let mut m = manager.borrow_mut();
-    let initial = m.outbox_len();
+    let initial = client.event_queue.borrow().len();
+    #[cfg(not(feature = "player-build"))]
+    assert_eq!(m.outbox_len(), initial);
     m.add_effect(1, (0.0, 0.0), EffectType::Explosion, 0);
-    let before = m.outbox_len();
+    let before = client.event_queue.borrow().len();
+    #[cfg(not(feature = "player-build"))]
+    assert_eq!(m.outbox_len(), before);
     assert_eq!(before, initial + 1);
     clock.borrow_mut().current_tick = 99999;
     m.tick();
-    assert_eq!(m.outbox_len(), before, "回收不该广播事件");
+    assert_eq!(client.event_queue.borrow().len(), before, "回收不该广播事件");
+    #[cfg(not(feature = "player-build"))]
+    assert_eq!(m.outbox_len(), before);
     assert!(m.get_effect(1).is_none());
 }
 
@@ -133,16 +169,24 @@ fn tick_removes_every_expired_entry() {
 fn payload_layout_matches_the_event_offsets() {
     // 事件里：+0x18 effect_id、+0x1c start_tick、+0x20 effect_type（u8）。
     // 客户端 `audio_control::effect_info_event` 就是按 `+0x20` 的 u8 选音效。
-    let mut m = GraphwarEffectManager::default();
+    let (owner, _handler, queue) = bound();
+    let mut m = owner.borrow_mut();
     for (i, t) in [EffectType::Explosion, EffectType::Death, EffectType::Spark, EffectType::Ash]
         .into_iter()
         .enumerate()
     {
         m.add_effect(100 + i as u32, (0.0, 0.0), t, 7);
     }
+    assert_eq!(queue.borrow().len(), 4);
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(m.outbox_len(), 4);
     for i in 0..4u32 {
+        let Some(GraphwarEvent::EffectInfo(info)) = queue.borrow_mut().get_event() else {
+            panic!("expected an EffectInfo at {i}");
+        };
+        assert_eq!((info.effect_id, info.start_tick, info.effect_type.code()), (100 + i, 7, i as u8));
         assert_eq!(m.get_effect(100 + i).unwrap().effect_type.code(), i as u8);
         assert_eq!(m.get_effect(100 + i).unwrap().start_tick, 7);
     }
+    assert!(queue.borrow().is_empty());
 }

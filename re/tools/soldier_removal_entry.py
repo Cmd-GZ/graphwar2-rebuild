@@ -15,6 +15,7 @@ from unicorn.arm64_const import UC_ARM64_REG_X0 as X0, UC_ARM64_REG_LR as LR
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 
 from campaign_dispatch import calls, callsite
+from legacy_manager_sites import legacy_manager, soldier_callback
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import handler_inputs, seed_map
 from player_machine import Machine, AX, DI, SI, DX, CX, R8, SP, IP
@@ -81,6 +82,7 @@ class Run:
         self.trace, self.installed, self.panics = [], [], []
         self.body_calls = self.upgrades = self.handled = self.filtered = 0
         self.retain_call = None
+        legacy = platform == "player" and legacy_manager(m, NAME)
         if platform == "linux":
             new, sub, self.pump, add = 0x455760, 0x3D38F0, 0x3D3630, 0x3D3530
             weak, self.method, retain = 0x3D1EE0, 0x4556D0, 0x444FD0
@@ -90,21 +92,34 @@ class Run:
             weak, self.method, retain = 0x3D5A78, 0x49D4D4, 0x468224
         else:
             if self.x86_elf:
-                one = m.pick
-                weak_name = (
-                    "::call::<gw2_rebuild::"
-                    + NAME
-                    + ", &gw2_rebuild::graphwar_event::GraphwarEvent>"
-                )
-                method_name = NAME + ">::handle_entity_removed_event"
-                # The handler and its retain loop can be outlined independently.
-                retain_name = "::retain::<<gw2_rebuild::" + method_name + "::{closure#0}>"
-                if any(n.endswith((weak_name, method_name)) for _, n in m.symbols):
-                    weak, self.method = one(weak_name), one(method_name)
+                if legacy:
+
+                    def one(name):
+                        return m.pick(name.replace(">::", "::"))
+
+                    self.method = one(NAME + ">::handle_entity_removed_event")
+                    weak = None
+                    retains = set(m.sites("hashbrown::map::HashMap<K,V,S,A>::retain"))
+                    hits = [t for _, _, t in calls(m, self.method) if t in retains]
+                    check(len(hits) <= 1, ("ambiguous soldier retain", hits))
+                    retain = hits[0] if hits else None
                 else:
-                    weak = self.method = None
-                retain = one(retain_name) if any(n.endswith(retain_name) for _, n in m.symbols) else None
-                check(self.method or retain, "missing soldier removal handler and retain")
+                    one = m.pick
+                    weak_name = (
+                        "::call::<gw2_rebuild::"
+                        + NAME
+                        + ", &gw2_rebuild::graphwar_event::GraphwarEvent>"
+                    )
+                    method_name = NAME + ">::handle_entity_removed_event"
+                    # The handler and its retain loop can be outlined independently.
+                    retain_name = "::retain::<<gw2_rebuild::" + method_name + "::{closure#0}>"
+                    if any(n.endswith((weak_name, method_name)) for _, n in m.symbols):
+                        weak, self.method = one(weak_name), one(method_name)
+                    else:
+                        weak = self.method = None
+                    retain = one(retain_name) if any(n.endswith(retain_name) for _, n in m.symbols) else None
+                    check(self.method or retain, "missing soldier removal handler and retain")
+                    self.slow = one(NAME + ">>>::drop_slow")
                 if self.method and retain:
                     self.retain_call, after = callsite(m, self.method, retain)
                     check(after == self.retain_call + 5, "expected direct retain call")
@@ -112,7 +127,6 @@ class Run:
                     one("core::cell::panic_already_borrowed"),
                     one("core::panicking::panic"),
                 )
-                self.slow = one(NAME + ">>>::drop_slow")
             else:
 
                 def one(name):
@@ -181,6 +195,10 @@ class Run:
         self.once, self.mutable = m.rq(table + 24), m.rq(table + 32)
         if platform == "linux":
             check((table, self.once, self.mutable) == (0x9569A8, 0x45DE10, 0x455720))
+        if legacy:
+            weak, self.slow = soldier_callback(m, self.mutable, self.method, new)
+            at(weak, self.upgrade)
+            at(self.method, self.handle)
         self.inline = platform == "player" and weak is None
         if self.inline:
             inline = inline_sites(m, self.once, self.mutable, retain)

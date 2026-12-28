@@ -76,12 +76,20 @@ fn ash_in_death_out() {
 /// 任何 `unwrap_or(DeathEffect)` 都是错的。
 #[test]
 fn unregistered_entity_emits_nothing() {
-    let mut m = GraphwarEntityEffectManager::default();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
+    let owner = GraphwarEntityEffectManager::new(&mut handler, queue.clone(), Default::default());
+    let mut m = owner.borrow_mut();
     m.set_entity_effect(1, EffectType::Death);
     assert_eq!(m.death_effect_of(2), None);
-    let before = m.outbox_len();
+    let before = queue.borrow().len();
+    assert_eq!(before, 1);
+    #[cfg(not(feature = "player-build"))]
+    assert_eq!(m.outbox_len(), before);
     // 死亡结算只查表、不写表 ⇒ 不会产生任何事件。
     let _ = m.death_effect_of(2);
+    assert_eq!(queue.borrow().len(), before);
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(m.outbox_len(), before);
 }
 
@@ -108,21 +116,20 @@ fn removal_clears_the_registration() {
 
 #[test]
 fn rebroadcast_one_per_entity() {
-    let mut handler = graphwar_event_handler::GraphwarEventHandler::default();
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
     let owner = GraphwarEntityEffectManager::new(&mut handler, queue.clone(), Default::default());
     let mut m = owner.borrow_mut();
     m.set_entity_effect(11, EffectType::Spark);
     m.set_entity_effect(12, EffectType::Ash);
     assert_eq!(
-        queue.borrow_mut().drain_tags(),
+        std::iter::from_fn(|| queue.borrow_mut().get_event())
+            .map(|entry| entry.event())
+            .collect::<Vec<_>>(),
         [Event::EntityEffectInfo; 2]
     );
     m.send_all_info_events();
-    let sent: Vec<_> = queue
-        .borrow_mut()
-        .drain_entries()
-        .into_iter()
+    let sent: Vec<_> = std::iter::from_fn(|| queue.borrow_mut().get_event())
         .map(|entry| {
             let GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
                 entity_id,

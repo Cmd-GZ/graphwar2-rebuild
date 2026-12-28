@@ -335,16 +335,19 @@ impl GraphwarColorManager {
     }
 
     /// Drains queued event tags from a standalone test instance.
+    #[cfg(not(feature = "player-build"))]
     pub fn take_outbox(&mut self) -> Vec<crate::graphwar_event::Event> {
         self.local_outbox().drain_tags()
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
         assert_eq!(self.self_weak.strong_count(), 0);
         self.event_queue.borrow_mut()
     }
 
     /// Returns the number of events currently queued in the associated event queue.
+    #[cfg(not(feature = "player-build"))]
     pub fn outbox_len(&self) -> usize {
         self.event_queue.borrow().len()
     }

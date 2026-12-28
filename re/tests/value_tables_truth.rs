@@ -49,7 +49,9 @@ fn table_values_and_expiry_match_original_calls() {
         if kind == "tick" {
             clock.borrow_mut().current_tick = r["clock"].as_u64().unwrap() as u32;
             let mut m = effects.borrow_mut();
-            let before = m.outbox_len();
+            let before = client.event_queue.borrow().len();
+            #[cfg(not(feature = "player-build"))]
+            assert_eq!(m.outbox_len(), before);
             m.tick();
             let live: Vec<_> = ids
                 .iter()
@@ -58,6 +60,8 @@ fn table_values_and_expiry_match_original_calls() {
                 .collect();
             assert_eq!(m.len(), live.len());
             assert_eq!(serde_json::json!(live), r["live"], "{line}");
+            assert_eq!(client.event_queue.borrow().len(), before);
+            #[cfg(not(feature = "player-build"))]
             assert_eq!(m.outbox_len(), before);
             continue;
         }

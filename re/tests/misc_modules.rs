@@ -468,7 +468,7 @@ mod mode_manager_tests {
         assert_eq!(m.function_mode, FunctionMode::DiffEqFunction);
         assert_eq!(m.time_mode, TimeMode::Timer3m);
         assert_eq!(
-            m.event_queue.borrow_mut().drain_entries(),
+            std::iter::from_fn(|| m.event_queue.borrow_mut().get_event()).collect::<Vec<_>>(),
             [
                 GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
                     axis_mode: m.axis_mode
@@ -494,7 +494,7 @@ mod mode_manager_tests {
         let mut m = manager.borrow_mut();
         m.send_all_info_events();
         assert_eq!(
-            m.event_queue.borrow_mut().drain_entries(),
+            std::iter::from_fn(|| m.event_queue.borrow_mut().get_event()).collect::<Vec<_>>(),
             [
                 GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
                     axis_mode: AxisMode::OnlyMain
@@ -526,7 +526,7 @@ mod event_queue_tests {
         q.add_event(GraphwarEvent::Tick(TickEvent { current_tick: 1 }));
         q.add_event(GraphwarEvent::TickRequest(TickRequestEvent {}));
         assert_eq!(q.len(), 2);
-        let batch = q.drain_tags();
+        let batch: Vec<_> = std::iter::from_fn(|| q.get_event()).map(|event| event.event()).collect();
         assert_eq!(batch, vec![Event::TickEvent, Event::TickRequest]);
         assert!(q.is_empty());
     }
@@ -535,7 +535,7 @@ mod event_queue_tests {
     fn send_buffer_on_empty_queue_is_a_noop() {
         let mut q = GraphwarEventQueue::new();
         q.send_buffer();
-        assert!(q.drain_tags().is_empty());
+        assert!(q.get_event().is_none());
     }
 }
 

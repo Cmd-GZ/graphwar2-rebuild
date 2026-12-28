@@ -70,7 +70,8 @@ impl GraphwarLocalPlayerManager {
 
     pub fn take_requests(&mut self) -> Vec<GraphwarEvent> {
         assert!(self.weak_self.ptr_eq(&Weak::new()), "shared player queue");
-        self.queue.borrow_mut().drain_entries()
+        let mut queue = self.queue.borrow_mut();
+        std::iter::from_fn(|| queue.get_event()).collect()
     }
 
     pub fn outbox_len(&self) -> usize {

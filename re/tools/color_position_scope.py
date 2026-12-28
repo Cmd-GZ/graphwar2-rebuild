@@ -8,6 +8,7 @@ from struct import pack, unpack
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
 from color_selection import rng
+from legacy_manager_sites import color_lookup, legacy_manager
 from linux_oracle import LinuxOracle
 from manager_callbacks import create_pair, seed_map
 from player_machine import DI, IP, R8, SI, SP, Machine
@@ -45,19 +46,23 @@ class Probe(Machine):
             assert sha256(path.read_bytes()).hexdigest() == OLD_SHA
         super().__init__(path, reference=ref)
         self.kind = kind
+        self.legacy = kind == "new" and legacy_manager(
+            self, "graphwar_color_manager::GraphwarColorManager"
+        )
+        self.legacy_returns = None
         self.results = {}
         self.read_order = {}
         self.reads = []
         self.run_trace = False
 
         def color(pc, fn):
-            return pc if ref else self.pick("graphwar_color_manager::GraphwarColorManager>::" + fn)
+            return pc if ref else self.method("graphwar_color_manager::GraphwarColorManager>::" + fn)
 
         def plane(pc, fn):
             return (
                 pc
                 if ref
-                else self.pick("graphwar_plane_pos_manager::GraphwarPlanePosManager>::" + fn)
+                else self.method("graphwar_plane_pos_manager::GraphwarPlanePosManager>::" + fn)
             )
 
         self.color = color(0x465620, "new")
@@ -72,15 +77,21 @@ class Probe(Machine):
         self.remote = (
             0x3E2830
             if ref
-            else self.pick("GraphwarRemoteEventHandler>::handle_server_remote_event")
+            else self.method("GraphwarRemoteEventHandler>::handle_server_remote_event")
         )
-        lookup = (
-            0x46DD00
-            if ref
-            else self.pick(
-                "get_module_wk::<gw2_rebuild::graphwar_color_manager::GraphwarColorManager>"
+        if not ref:
+            self.push = self.method("GraphwarEventQueue>::add_event")
+        if self.legacy:
+            lookup, getter_end, push_end = color_lookup(self, self.remote, self.color, self.push)
+            self.legacy_returns = (getter_end, push_end)
+        else:
+            lookup = (
+                0x46DD00
+                if ref
+                else self.pick(
+                    "get_module_wk::<gw2_rebuild::graphwar_color_manager::GraphwarColorManager>"
+                )
             )
-        )
         tls = 0x750180 if ref else self.one("rand::rngs::thread::thread_rng")
         self.state = rng(self, tls, False)
         if ref:
@@ -92,7 +103,6 @@ class Probe(Machine):
         else:
             self.busy = self.one("core::cell::panic_already_borrowed")
             self.poison = self.one("core::result::unwrap_failed")
-            self.push = self.pick("GraphwarEventQueue>::add_event")
         self.hooks[lookup] = self.lookup
         self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=lookup, end=lookup)
         for pc in (self.busy, self.poison, self.push, self.getter, self.snapshot):
@@ -105,8 +115,15 @@ class Probe(Machine):
         )
         self.uc.ctl_flush_tb()
 
+    def method(self, suffix):
+        if self.legacy:
+            suffix = suffix.replace(">::", "::")
+        return self.pick(suffix)
+
     def lookup(self, u):
         assert self.case == "remote"
+        if self.legacy_returns:
+            assert self.rq(u.reg_read(SP)) == self.legacy_returns[0]
         self.wq(self.m - 24, self.rq(self.m - 24) + 1)
         return self.m - 24
 
@@ -135,7 +152,7 @@ class Probe(Machine):
                     "set": ("GraphwarPlanePosManager>::set_position", 0),
                     "positions": ("GraphwarPlanePosManager>::send_all_info_events", 16),
                 }[self.case]
-                start = self.pick(owner)
+                start = self.method(owner)
                 assert start <= pc < min(a for a, _ in self.symbols if a > start)
                 assert size == 1 and self.rd(p, 1) == b"\0" and self.rq(self.q + 48) == 0
                 assert self.rq(self.q + 16) == (1 << 64) - 1
@@ -162,6 +179,8 @@ class Probe(Machine):
                 self.wr(self.lock + 4, b"\x01")
             return
         if pc == self.push:
+            if self.legacy_returns and self.case == "remote":
+                assert ret == self.legacy_returns[1]
             assert u.reg_read(DI) == self.q + 24 and self.rq(self.q + 16) == (1 << 64) - 1
             assert not self.lock or self.u32(self.lock) == 0
             assert self.table() == self.at_push

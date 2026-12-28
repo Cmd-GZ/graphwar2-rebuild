@@ -187,6 +187,11 @@ class TestDryRunRegistries(unittest.TestCase):
             (*check, target, *features, "player-build", "-p", "gw2-rebuild", "--lib", "--tests")
             for target in ("x86_64-unknown-linux-gnu", windows, "aarch64-linux-android")
         ]
+        manager_tests = [arg for suite, _ in sa.PLAYER_MANAGER_CASES for arg in ("--test", suite)]
+        expected.extend(
+            (*check, target, *features, "player-build", "-p", "gw2-re", *manager_tests)
+            for target in ("x86_64-unknown-linux-gnu", windows, "aarch64-linux-android")
+        )
         suites = {
             "gdext-bindings": ("function_token_truth", "replay_function_truth", "windows_broker_truth"),
             "player-build": ("gdext_ui_layout_truth", "manager_layout_truth", "gdext_drawers_layout_truth"),
@@ -480,6 +485,38 @@ class TestDynamicRustStructParser(unittest.TestCase):
         errs = sa.find_parasitic_player_build_fields("LiveGameClient", parasitic)
         self.assertEqual(len(errs), 1)
         self.assertIn("LiveGameClient.diag_buf", errs[0])
+
+    def test_player_managers_require_a_passing_test_from_each_suite(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            steps = {step.name: step for step in sa.build_step_plan(_make_ctx(Path(tmp)), ["rust"])}
+        step = steps["cargo_test_release_player_managers"]
+        self.assertIn("--release", step.cmd)
+        self.assertIn("--no-default-features", step.cmd)
+        self.assertIn("player-build", step.cmd)
+        suites = [step.cmd[i+1] for i, arg in enumerate(step.cmd) if arg == "--test"]
+        self.assertCountEqual(suites, [
+            *(f"graphwar_{m}_manager" for m in (
+                "color", "effect", "entity_effect", "name", "player", "rank", "soldier", "target", "team",
+            )),
+            "misc_modules", "owner_sync_truth", "value_tables_truth",
+        ])
+        required = step.expected_output_substrings
+        self.assertEqual(len(set(required)), len(suites))
+        for suite, case in sa.PLAYER_MANAGER_CASES:
+            self.assertIn(suite, suites)
+            self.assertIn(f"test {case} ... ok", required)
+
+    def test_missing_manager_case_is_not_a_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _make_ctx(Path(tmp))
+            steps = {s.name: s for s in sa.build_step_plan(ctx, ["rust"])}
+            step = steps["cargo_test_release_player_managers"]
+            lines = step.expected_output_substrings
+            for suffix, status in (("ok", "pass"), ("ignored", "fail"), ("", "fail")):
+                output = "\n".join(lines[:-1] + (lines[-1].removesuffix("ok") + suffix,))
+                result = subprocess.CompletedProcess(step.cmd, 0, stdout=output, stderr="")
+                with self.subTest(suffix=suffix), mock.patch.object(sa.subprocess, "run", return_value=result):
+                    self.assertEqual(sa.execute_step(ctx, step).status, status)
 
     def test_player_lifecycle_includes_both_request_receipt_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -125,7 +125,7 @@ fn request_receipts_only_count_new_events_on_the_attached_client() {
             );
             q.send_buffer();
             assert_eq!(
-                q.drain_entries(),
+                std::iter::from_fn(|| q.get_event()).collect::<Vec<_>>(),
                 [
                     GraphwarEvent::NewBotRequest(ge::NewBotRequestEvent {
                         connection_id: 0,

@@ -150,7 +150,7 @@ fn name_changes_and_callbacks_match_both_clients() {
             .map(|(&id, s)| (id, s, s.capacity()))
             .collect();
         let mut queued = Vec::new();
-        for event in queue.borrow_mut().drain_entries() {
+        while let Some(event) = queue.borrow_mut().get_event() {
             let GraphwarEvent::NameInfo(ge::NameInfoEvent { entity_id, name }) = event else {
                 panic!("step {i} emitted an unexpected event");
             };

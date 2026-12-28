@@ -15288,3 +15288,51 @@ P=.reference/venv/bin/python
 〔观测〕OpenH264 等代码的 814 个函数在两种配置下均仅 6 个函数体原始字节全同。C++ API 21 的 5,381 个差异指令字均可由重定位解释。API 29 的 5,388 个差异中有 7 个位于该范围之外。合成素材的 Linux 宿主在第 4 帧就绪，ARM64 常规与无网络权限两个测试包均完成导出和静态检查。
 
 〔未知〕本轮本机 Waydroid 两次会话都停留在 Android 开机动画，未取得容器地址，未安装测试包。未执行设备冷启动和设备上的片段导出。§600 的七次历史启动只覆盖当时的无录像包。
+
+## 609. 玩家队列与管理器测试
+
+〔观测〕Linux 2.0.60 的 `0x3d3530`、`0x3d3410` 和 `0x3d3630` 分别负责入队、发送暂存事件和处理事件。[暂存与刷新](#606-暂存事件追加到非空环形队列)的环形队列复算仍同时覆盖普通、录像和 Rust 1.96.0 的两种符号格式。整队列收集与标签投影属于复原工程的检查手段。现在 [研究侧](../scaffold/re_meta/graphwar_event_queue.rs)也按 `get_event` 逐项收集，不触碰尚未发送的暂存区。
+
+〔观测〕颜色、特效、实体特效、士兵、靶子、时钟和游戏状态的 13 个 `take_outbox` 或 `outbox_len` 方法只供研究。另有 `SoldierEvent`、`drain_entries`、`drain_tags`。相对 `183375c6`，相同的外部调用在 Linux、Windows GNU、Android ARM64 三个普通玩家目标各得到 15 个 E0599 和一个 E0425，两种 Linux 研究配置仍可用。该计数只含公开接口，未计算私有借用辅助方法。
+
+〔观测〕按相同的 163 个集成测试入口试编，Linux 可编译数由 34 增到 36，另两端由 35 增到 37，新增[颜色](../tests/graphwar_color_manager.rs)和[士兵](../tests/graphwar_soldier_manager.rs)。Linux 调试玩家配置的 36 套合计实跑 250 项。单独的发布配置选 12 套、109 项，包含队伍和位置归属，以及特效、姓名和段位的完整字段检查。[常规验收](../tools/self_audit.py)要求每套都有一条具名测试实际通过，空筛选和忽略该项均会失败。跨目标 `cargo check` 只验证编译。
+
+〔观测〕[双房记录](../tools/bot_replay_order.py)在开发、普通玩家、录像三种配置各核四次搜索的服务端通知，开发配置另核取号顺序。开发配置第一间房的原版准备页退出、原版弹窗退出、复原准备页退出、复原弹窗退出分别有 0、2、2、2 条额外死亡确认。按首次死亡的刻和第二次确认的条件逐条检查后，三种配置仍都观察到局部灰烬对的先后差异。只合并已验证的灰烬对再比才一致，不能据此宣称保存顺序逐条相同。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/manager_sync_oracle.py --check
+"$P" -B re/tools/appearance_sync.py --check
+"$P" -B re/tools/color_selection.py --check
+"$P" -B re/tools/self_audit.py --only cross_target,isolation
+"$P" -B re/tools/self_audit.py --only rust
+```
+
+## 610. 同名回调的实参与清理对象
+
+〔观测〕[士兵移除订阅](../tools/soldier_removal_entry.py)通过 Linux 原版 `0x9569a8` 的两个回调槽核对调用路径。Rust 1.96.0 的旧式符号没有泛型实参。本轮该玩家库有 20 个 `WeakCaller::call` 和 20 个 `get_module_wk` 落点。[定位方法](../tools/legacy_manager_sites.py)从已安装的移除闭包读取传给弱回调的方法，并核对闭包尾跳目标与构造函数所用的 `Rc` 清理函数。若 `retain` 单独存在，再核对调用点和收到的键。颜色的远端入口则要求取得管理器、入队、插表、释放对应引用的次序，并实测取得管理器和入队两处返回地址。
+
+〔观测〕当前四种 Linux 玩家库分别对照原版 11 例，含暂存、级联、独占冲突、失效弱引用。Android 和两种 macOS 原件只跑其中五例。另查当前与历史共七份旧式符号玩家库，三份单独调用 `retain`，四份内联。均同时复核[颜色和位置](../tools/color_position_scope.py)的读取顺序与借用位置。旧库 `55aa922cf96490af` 的合并读取反例仍可区分。Linux 借用冲突只记录到运行库入口，未执行后续异常展开。
+
+```bash
+"$P" -B re/tools/soldier_removal_entry.py --check --player "$LINUX" --cross
+"$P" -B re/tools/color_position_scope.py --check --player "$LINUX" --previous "$OLD"
+"$P" -B re/tools/test_legacy_manager_sites.py
+```
+
+## 611. 录像版在 Waydroid 上冷启动
+
+〔观测〕在 [§608](#608-独立-android-录像库与合成素材导出) 后重新启动会话，`sys.boot_completed` 返回 1。API 33、4 KiB 页、x86-64 上的 `libndk_translation.so` 运行 ARM64。使用同一份 `c2d3d4ce` 录像库 `ff11e5e02cebe092` 与 Godot 4.7.2 合成素材包。关闭目录发现和崩溃上报，逐次核对设备上的安装摘要、冷启动活动、同进程日志和卸载记录。
+
+| 安装顺序 | APK SHA-256 前缀 | INTERNET | 第 4 帧 |
+|---|---|---|---|
+| 1、3 | `d7a7ab7595ce31cc` | 有 | 根节点就绪 |
+| 2 | `39fdabb75629a379` | 无 | 根节点占位，启动失败 |
+
+〔观测〕第 2 次日志中没有旧例的 panic 文本，符合 [§600](#600-waydroid-冷启动与错误消息去向) 所见。此处只记录一个失败对照。两次成功启动都提示 GLES3 未支持 2D MSAA。〔未知〕之前卡在开机动画的原因。以上三次没有触发编码，也未在物理手机或原版 APK 上运行。
+
+```bash
+"$P" -B re/tools/android_cold_start.py --check --video-codecs \
+  --extension "$ARM_VIDEO" --apk-dir "$APK_DIR" \
+  --ready "$RUN" 1 --control "$RUN" 2 --ready "$RUN" 3
+```

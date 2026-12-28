@@ -1,5 +1,5 @@
     use super::*;
-    use crate::graphwar_event as ge;
+    use crate::graphwar_event::{self as ge, Event};
 
     impl GraphwarEventQueue {
         pub(crate) fn staged_positions(&self) -> usize {

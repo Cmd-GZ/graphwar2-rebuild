@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use crate::graphwar_event::{Event, GraphwarEvent};
+use crate::graphwar_event::GraphwarEvent;
 
 /// Outbound and internal event queue holding a primary FIFO `VecDeque` and an optional
 /// staging `Vec` used while `buffering` is enabled.
@@ -69,16 +69,6 @@ impl GraphwarEventQueue {
     /// Pops the next event from the head of the primary FIFO queue.
     pub fn get_event(&mut self) -> Option<GraphwarEvent> {
         self.queue.pop_front()
-    }
-
-    /// Drains all events from the primary FIFO queue in order.
-    pub fn drain_entries(&mut self) -> Vec<GraphwarEvent> {
-        self.queue.drain(..).collect()
-    }
-
-    /// Drains all events from the primary FIFO queue and projects them to their discriminants.
-    pub fn drain_tags(&mut self) -> Vec<Event> {
-        self.queue.drain(..).map(|entry| entry.event()).collect()
     }
 
     #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]

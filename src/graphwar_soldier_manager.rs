@@ -15,33 +15,6 @@ use crate::weak_caller::WeakCaller;
 pub const SUBSCRIBED_EVENTS: [(&str, usize); 2] =
     [("new_connection_event", 20), ("entity_removed_event", 20)];
 
-/// Standalone snapshot of an event emitted by [`GraphwarSoldierManager`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SoldierEvent {
-    /// Ownership record `(soldier_id, player_id)`.
-    SoldierInfo { first: u32, second: u32 },
-    /// Cascaded soldier entity removal.
-    EntityRemoved { entity_id: u32 },
-}
-
-impl SoldierEvent {
-    /// Returns the internal event discriminant tag.
-    pub const fn tag(&self) -> u64 {
-        match self {
-            SoldierEvent::SoldierInfo { .. } => 0x8000_0000_0000_000f,
-            SoldierEvent::EntityRemoved { .. } => 0x8000_0000_0000_000e,
-        }
-    }
-
-    /// Returns the payload size in bytes (excluding discriminant).
-    pub const fn payload_len(&self) -> usize {
-        4 * match self {
-            SoldierEvent::SoldierInfo { .. } => 2,
-            SoldierEvent::EntityRemoved { .. } => 1,
-        }
-    }
-}
-
 /// Manages `soldier_id -> player_id` ownership mappings and cascaded removals.
 #[repr(C)]
 #[derive(Debug, Clone, Default)]
@@ -165,6 +138,7 @@ impl GraphwarSoldierManager {
         });
     }
 
+    #[cfg(not(feature = "player-build"))]
     /// Drains pending events from an isolated event queue for standalone testing.
     pub fn take_outbox(&mut self) -> Vec<SoldierEvent> {
         assert_eq!(self.self_weak.strong_count(), 0);
@@ -188,6 +162,7 @@ impl GraphwarSoldierManager {
             .collect()
     }
 
+    #[cfg(not(feature = "player-build"))]
     /// Returns the number of queued events in the attached event queue.
     pub fn outbox_len(&self) -> usize {
         self.event_queue.borrow().len()

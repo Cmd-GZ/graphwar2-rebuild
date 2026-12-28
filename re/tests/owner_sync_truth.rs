@@ -114,7 +114,7 @@ fn owner_snapshots_and_notifications() {
         for row in &case.initial {
             update(row[0].try_into().unwrap(), &row[1..]);
         }
-        q.borrow_mut().drain_entries();
+        while q.borrow_mut().get_event().is_some() {}
         for step in case.steps {
             let Step {
                 op,
@@ -146,10 +146,7 @@ fn owner_snapshots_and_notifications() {
                 _ => panic!("{label}"),
             }
             // Check the next queue state before any resulting event is dispatched.
-            let mut actual: Vec<_> = q
-                .borrow_mut()
-                .drain_entries()
-                .into_iter()
+            let mut actual: Vec<_> = std::iter::from_fn(|| q.borrow_mut().get_event())
                 .map(fields)
                 .collect();
             actual.sort_unstable();

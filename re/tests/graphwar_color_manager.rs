@@ -1,7 +1,6 @@
 //! `graphwar_color_manager` 的验收：**两张 6 色表 / 分配规则 / `ColorInfo` 的载荷 / 谁设颜色**。
 //!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
+//! 两种编译配置都从 gw2_rebuild 读取颜色管理器，直接核对发到共享队列的完整载荷。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
@@ -15,12 +14,38 @@
 //! | `color_info_payload_offsets` | 载荷 `+0x00` id、`+0x04..6` 颜色 | **逐位**（`str w1` / `strh w2` / `strb w9`） |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use gw2_rebuild::graphwar_event as events;
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_color_manager;
 
 use graphwar_color_manager::*;
+
+// The player library excludes the research RNG. Keep deterministic draws here.
+#[cfg(feature = "player-build")]
+struct SeqRng(std::vec::IntoIter<u64>, std::vec::IntoIter<u8>);
+
+#[cfg(feature = "player-build")]
+impl SeqRng {
+    fn new(words: Vec<u64>, bytes: Vec<u8>) -> Self {
+        Self(words.into_iter(), bytes.into_iter())
+    }
+}
+
+#[cfg(feature = "player-build")]
+impl ColorRng for SeqRng {
+    fn next_usize(&mut self) -> usize {
+        self.0.next().expect("unexpected palette draw") as usize
+    }
+
+    fn next_u8(&mut self) -> u8 {
+        self.1.next().expect("unexpected fallback draw")
+    }
+}
 
 /// `docs/10` §10 的两张表 —— 逐元素对拍（顺序就是内存里的顺序）。
 #[test]
@@ -147,21 +172,39 @@ fn team_key_selects_the_pool() {
 /// 服务端 (61) 到了就采纳（`set_color` 不查池子、不判重），并且可以覆盖同一个实体。
 #[test]
 fn set_color_overrides_and_broadcasts() {
-    let mut m = GraphwarColorManager::default();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    let owner = GraphwarColorManager::new(&mut handler, queue.clone(), Default::default());
+    let mut m = owner.borrow_mut();
+    let info = |color| Some(GraphwarEvent::ColorInfo(ge::ColorInfoEvent { entity_id: 5, color }));
     m.set_color(5, GraphwarColor::new(1, 2, 3));
     assert_eq!(m.get_color(5).copied(), Some(GraphwarColor::new(1, 2, 3)));
     let replacement = GraphwarColor::new(9, 9, 9);
     m.set_color(5, replacement);
     assert_eq!(m.get_color(5).copied(), Some(replacement));
     assert_eq!(m.len(), 1);
-    assert_eq!(m.take_outbox(), vec![events::Event::ColorInfo; 2]);
+    assert_eq!(queue.borrow_mut().get_event(), info(GraphwarColor::new(1, 2, 3)));
+    assert_eq!(queue.borrow_mut().get_event(), info(replacement));
+    assert!(queue.borrow().is_empty());
     m.send_all_info_events();
-    assert_eq!(m.take_outbox(), [events::Event::ColorInfo]);
+    assert_eq!(queue.borrow_mut().get_event(), info(replacement));
+    assert!(queue.borrow().is_empty());
+    #[cfg(not(feature = "player-build"))]
+    {
+        let mut detached = GraphwarColorManager::default();
+        detached.set_color(5, GraphwarColor::new(1, 2, 3));
+        detached.set_color(5, replacement);
+        assert_eq!(detached.take_outbox(), vec![events::Event::ColorInfo; 2]);
+        detached.send_all_info_events();
+        assert_eq!(detached.take_outbox(), [events::Event::ColorInfo]);
+    }
     for _ in 0..2 {
         m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
             entity_id: 5,
         }));
     }
+    assert!(queue.borrow().is_empty());
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(m.outbox_len(), 0);
     assert!(m.is_empty());
 }

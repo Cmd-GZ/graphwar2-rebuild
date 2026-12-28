@@ -5,7 +5,9 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
-use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_event::Event;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::weak_caller::WeakCaller;
@@ -214,12 +216,14 @@ impl GraphwarTickHandler {
             .add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
     }
 
+    #[cfg(not(feature = "player-build"))]
     /// Drains outbound event discriminants from a standalone (unshared) tick handler queue.
     pub fn take_outbox(&mut self) -> Vec<Event> {
         assert_eq!(self.weak_self.strong_count(), 0, "shared tick queue");
         self.queue.borrow_mut().drain_tags()
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn outbox_len(&self) -> usize {
         self.queue.borrow().len()
     }

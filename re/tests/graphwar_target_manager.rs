@@ -71,14 +71,23 @@ fn register_then_rebroadcast() {
         mgr.add_target(id);
     }
     assert_eq!(mgr.len(), 3);
-    assert_eq!(queue.borrow_mut().drain_tags(), [Event::TargetInfo; 3]);
+    for id in [1099, 1100, 1101] {
+        assert_eq!(
+            queue.borrow_mut().get_event(),
+            Some(GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id: id }))
+        );
+    }
+    assert!(queue.borrow().is_empty());
 
     mgr.send_all_info_events();
-    assert_eq!(mgr.outbox_len(), 3);
-    let mut got: Vec<_> = queue
-        .borrow_mut()
-        .drain_entries()
-        .into_iter()
+    assert_eq!(queue.borrow().len(), 3);
+    #[cfg(not(feature = "player-build"))]
+    {
+        assert_eq!(mgr.outbox_len(), 3);
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| mgr.take_outbox())).is_err());
+        assert_eq!(mgr.outbox_len(), 3);
+    }
+    let mut got: Vec<_> = std::iter::from_fn(|| queue.borrow_mut().get_event())
         .map(|entry| {
             let GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id }) = entry else {
                 panic!()
@@ -114,16 +123,33 @@ fn removal_needs_tag_14() {
 
 #[test]
 fn removed_target_is_not_rebroadcast() {
-    let mut mgr = GraphwarTargetManager::default();
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
+    let owner = GraphwarTargetManager::new(&mut handler, queue.clone(), Default::default());
+    let mut mgr = owner.borrow_mut();
+    let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 1 });
+    let info = |target_id| GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id });
     mgr.add_target(1);
     mgr.add_target(2);
-    mgr.take_outbox();
-    mgr.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-        entity_id: 1,
-    }));
+    assert_eq!(queue.borrow_mut().get_event(), Some(info(1)));
+    assert_eq!(queue.borrow_mut().get_event(), Some(info(2)));
+    assert!(queue.borrow().is_empty());
+    mgr.handle_entity_removed_event(&removed);
     mgr.send_all_info_events();
     assert_eq!(mgr.get_all_targets().copied().collect::<Vec<_>>(), vec![2]);
-    assert_eq!(mgr.take_outbox(), vec![Event::TargetInfo]);
+    assert_eq!(queue.borrow_mut().get_event(), Some(info(2)));
+    assert!(queue.borrow().is_empty());
+    #[cfg(not(feature = "player-build"))]
+    {
+        let mut detached = GraphwarTargetManager::default();
+        detached.add_target(1);
+        detached.add_target(2);
+        assert_eq!(detached.take_outbox(), [Event::TargetInfo; 2]);
+        detached.handle_entity_removed_event(&removed);
+        detached.send_all_info_events();
+        assert_eq!(detached.get_all_targets().copied().collect::<Vec<_>>(), [2]);
+        assert_eq!(detached.take_outbox(), vec![Event::TargetInfo]);
+    }
 }
 
 /// 本模块**没有** alive 概念：`add_target` 只写 id，`send_all_info_events` 只读 id。

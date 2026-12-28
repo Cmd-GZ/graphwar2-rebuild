@@ -361,8 +361,8 @@ impl RealClientSceneHost {
     fn drain_outbound_events(&self) -> Vec<GraphwarEvent> {
         let backend = self.backend.borrow();
         let client = backend.client.as_ref().expect("active client");
-        let out = client.event_queue.borrow_mut().drain_entries();
-        out
+        let mut queue = client.event_queue.borrow_mut();
+        std::iter::from_fn(|| queue.get_event()).collect()
     }
 
     fn start_fresh_client(&mut self, addr: Option<SocketAddr>) {
