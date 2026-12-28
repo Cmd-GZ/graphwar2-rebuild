@@ -96,6 +96,7 @@ class WindowsTrace(Room):
         add = g.method(
             ("graphwar_event_queue", "GraphwarEventQueue"), "add_event", 0x18C9C0
         )
+        self.add = add
         for p, fn in ((add, self.publish), (panic, self.stop)):
             g.uc.hook_add(UC_HOOK_CODE, fn, begin=p, end=p)
 

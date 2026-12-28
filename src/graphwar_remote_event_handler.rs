@@ -388,11 +388,11 @@ impl GraphwarRemoteEventHandler {
                     clock.borrow_mut().set_tick(current_tick);
                 }
             }
-            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }) => {
+            GraphwarEvent::NewConnection(e) => {
                 event_queue
                     .borrow_mut()
                     .add_event(GraphwarEvent::ConnectedToServer(
-                        ge::ConnectedToServerEvent { connection_id },
+                        ge::ConnectedToServerEvent { connection_id: e.connection_id },
                     ));
             }
             GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { reason, .. }) => {
@@ -414,8 +414,10 @@ impl GraphwarRemoteEventHandler {
                     .borrow_mut()
                     .add_player(e.player_id, e.connection_id);
             }
-            e @ (GraphwarEvent::EntityRemoved(_) | GraphwarEvent::ChatMessage(_)) => {
-                event_queue.borrow_mut().add_event(e);
+            GraphwarEvent::EntityRemoved(e) => {
+                event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::EntityRemoved(e));
             }
             GraphwarEvent::SoldierInfo(e) => {
                 manager!(modules, GraphwarSoldierManager)
@@ -592,6 +594,11 @@ impl GraphwarRemoteEventHandler {
                 manager!(modules, GraphwarGameStateManager)
                     .borrow_mut()
                     .set_lock(e.lock);
+            }
+            GraphwarEvent::ChatMessage(e) => {
+                event_queue
+                    .borrow_mut()
+                    .add_event(GraphwarEvent::ChatMessage(e));
             }
             other => ServerRemoteLog::UnhandledEvent(other.event()).emit(),
         }

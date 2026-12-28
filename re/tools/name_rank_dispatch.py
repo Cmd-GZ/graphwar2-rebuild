@@ -174,6 +174,7 @@ class Room:
             self.up, add, panic = 0x3E3AD0, 0x3D7A40, 0x836C70
         else:
             self.up, add, panic = 0x3DEE00, 0x3D3530, 0x9252F0
+        self.add = add
         for p, fn in ((add, self.publish), (panic, self.stop)):
             g.uc.hook_add(UC_HOOK_CODE, fn, begin=p, end=p)
         self.inline = set()
