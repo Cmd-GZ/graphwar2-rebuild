@@ -10,11 +10,14 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
 
+from check_player_export import check_export
+from player_readmes import export_readmes
 from check_player_build_isolation import (
     DESKTOP_TARGETS,
     REPO_ROOT,
@@ -46,7 +49,7 @@ def project_cargo(root: Path) -> None:
     """Select the player package without running Cargo or resolving dependencies."""
     from client_toolchain import player_manifest
 
-    path = root / "Cargo.toml"
+    path = unlinked(root / "Cargo.toml")
     manifest = player_manifest(path.read_bytes().decode("utf-8"))
     for old, new in (
         ('default = ["video-codecs"]', 'default = ["player-build"]'),
@@ -58,7 +61,7 @@ def project_cargo(root: Path) -> None:
 
     # The sole removed workspace member has no private dependencies. Keep
     # every third-party entry byte-for-byte, including source and checksum.
-    lock = root / "Cargo.lock"
+    lock = unlinked(root / "Cargo.lock")
     header, *entries = lock.read_bytes().split(b"[[package]]\n")
     retained = [p for p in entries if not p.startswith(b'name = "gw2-re"\n')]
     if len(entries) != len(retained) + 1 or not any(p.startswith(b'name = "gw2-rebuild"\n') for p in retained):
@@ -67,13 +70,17 @@ def project_cargo(root: Path) -> None:
     lock.write_bytes(b"[[package]]\n".join([header, *retained]))
 
 
-def export_player(destination: Path) -> str:
+def export_player(destination: Path, *, commit: str | None = None) -> str:
     """Use the committed files, even when the checkout contains local builds."""
 
     def git(*args):
-        return subprocess.check_output(["git", *args], cwd=REPO_ROOT)
+        return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=REPO_ROOT)
 
-    commit = git("rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+    if commit is None:
+        commit = git("rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
+    elif (not re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", commit)
+          or git("cat-file", "-t", commit).strip() != b"commit"):
+        raise ValueError("a full commit ID is required")
     archive = git(
         "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "tar.umask=0002",
         "archive", "--format=tar", commit, "--", *INPUTS,
@@ -89,7 +96,10 @@ def export_player(destination: Path) -> str:
             else:
                 tar.extract(member, destination, filter="data")
     project_cargo(destination)
+    export_readmes(destination)
     check_tree(destination)
+    counts = check_export(REPO_ROOT, commit, destination)
+    print(f"Checked {commit} against Git objects: {counts}", flush=True)
     return commit
 
 
@@ -413,12 +423,15 @@ def main():
     parser.add_argument(
         "--godot", type=Path, help="local Godot executable for either check"
     )
+    parser.add_argument("--commit", help="full source commit ID for --export (default HEAD)")
     parser.add_argument("--video-codecs", action="store_true")
     args = parser.parse_args()
+    if args.commit is not None and not args.export:
+        parser.error("--commit requires --export")
     if args.export:
         if args.video_codecs or args.godot:
             parser.error("--godot and --video-codecs cannot be used with --export")
-        print(f"Exported {export_player(args.export)} to {args.export}")
+        print(f"Exported {export_player(args.export, commit=args.commit)} to {args.export}")
     else:
         if args.godot is None:
             parser.error("the selected check requires --godot")

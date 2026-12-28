@@ -19,10 +19,13 @@ client/android/
 __pycache__/
 *.pyc
 
-# Godot 4.4+ 为每个脚本生成的 uid 存根（可重生成，不参与构建语义）
+# Keep the extension UID copied by stage_views and both tracked tool UIDs.
 client/*.uid
 client/src/**/*.uid
 client/tools/*.uid
+!client/gw2rebuild.gdextension.uid
+!client/tools/screenshots.gd.uid
+!client/tools/selftest.gd.uid
 
 # 参考用原版二进制（Windows/Android 包等）：绝不入库
 .reference/

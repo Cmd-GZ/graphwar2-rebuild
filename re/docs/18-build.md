@@ -12,13 +12,25 @@
 
 **独立构建验收**　另取一份不含 `re/`、旧构建产物和导入缓存的干净源码副本，保留根目录启动脚本、`Cargo.toml`、`Cargo.lock`、`src/`、`compat/`、`build_support/`、`client/` 和 `rsc/MANIFEST.tsv`。原仓库的研究资料保留原位。资源仍由玩家自备，清单仅用于校验。在副本根目录运行 `./build.sh "/path/to/Graphwar.pck" --build-only` 或 `build.cmd "D:\Games\Graphwar II\Graphwar.exe" --build-only`。检查本次生成的扩展库、`.gw2-build/import.log` 和 `.gw2-build/smoke.log`，再用 `./build.sh --play` 或 `play.cmd` 启动。独立构建是最终验收条件之一，只验证构建与加载链路。源码边界、数据结构和行为仍需按原版物证分别复核。
 
-完整仓库的验收工具从 `HEAD` 导出白名单文件。`--export` 的目标目录必须尚不存在。`--check` 自建临时目录，向构建脚本传 `--offline --build-only`，可复用本地工具链和 Cargo 依赖缓存，必须重新生成本项目的目标文件。运行归档工具需要支持 `tarfile` 数据过滤器的 Python（例如 3.12）。实际玩家构建仍支持 Python 3.9 及以上版本。
+完整仓库的验收工具默认取 `HEAD`，也可用 `--commit` 指定完整提交号。`--export` 的目标目录必须尚不存在。`--check` 自建临时目录，向构建脚本传 `--offline --build-only`，可复用本地工具链和 Cargo 依赖缓存，必须重新生成本项目的目标文件。运行归档工具需要支持 `tarfile` 数据过滤器的 Python（例如 3.12）。实际玩家构建仍支持 Python 3.9 及以上版本。
 
 ```bash
-python3 re/tools/clean_player.py --export ../gw2-player
+rev=$(git rev-parse --verify 'HEAD^{commit}')
+python3 re/tools/clean_player.py --export ../gw2-player --commit "$rev"
+python3 re/tools/check_player_export.py "$rev" ../gw2-player
 python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT"
 python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-codecs
 ```
+
+先检查导出，再在副本里构建。导出器从指定提交归档玩家路径，另一个检查器从同一提交的完整 Git 树排除 `re/`、`AGENTS.md` 和研究工作流，直接读对象核对字节。两边不共用选取清单。检查器拒绝未审核路径、漏件、多件、硬链接替换和错误的链接目标。POSIX 逐个比对普通文件权限与符号链接。Windows 逐个比对链接的文本表示，不报告 POSIX 权限通过。构建产生的 `.gw2-build/` 或 `target/` 会让干净树复查失败。
+
+允许的内容变化限于下列范围。
+
+- `Cargo.toml` 和 `Cargo.lock` 只做下述单包转换。
+- 根说明去掉 `Repository Layout` 和 `Development & Verification`，客户端说明去掉 `Developer Workflow`。保留玩家命令、版权与许可声明，核对三个相对链接和资源包章节标题。
+- `build.cmd` 和 `play.cmd` 按 `.gitattributes` 输出 CRLF。其余共享文件逐字节保留，含源码、场景、资源清单、`compat/`、`build_support/` 和 `build.sh`。
+
+〔观测〕用本批工具在 Linux 核对 `ba5204af` 的独立副本，475 个普通文件、45 个符号链接。`python3 -m unittest discover -s re/tools -p 'test_player_export.py'` 覆盖漏改文件、执行位变化、越界链接和锁文件偏差。另以空索引核对忽略规则，旧规则会漏三个 UID，其中 `client/gw2rebuild.gdextension.uid` 是 `stage_views` 的必需输入。已在完整仓库为这三项保留例外。此处 Windows 文本链接的负例使用合成副本。
 
 `PACKAGE` 为自备的 2.0.60 PCK、EXE 或原始 ZIP，`GODOT` 为本机 Godot 4.7.2 可执行文件。工具检查导入后的主场景回执、发布库和本次构建库的字节、Cargo 清单和锁文件、实际编译的全部源文件。`re/tools/check_player_build_isolation.py` 还在完整工程比较开发库和玩家库的导出。两项分别保留。
 
