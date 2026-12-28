@@ -361,6 +361,8 @@ A="$D/build/target/aarch64-linux-android/release/libgw2_rebuild.so"
 
 [库检查](../tools/android_player.py)在新目录分别构建 Android 扩展和编辑器所用的 Linux 宿主库。以 `--source "$D/build/src" --target-dir "$D/build/target"` 可重查 Android ELF 与依赖清单。重查不能单独证明事后放入的文件来自同一次编译。保留第一次导出的提交号与产物摘要。当前无录像 ARM64 库要求 82 份 `src/` 输入（含 `lib.rs`，不含视频编码器）和 `compat/runtime/bot_workers.rs`。四个历史版本使用旧的 85 项清单，校验器同时核对对应的数学源码指纹。
 
+[Android 数学入口的同目录复算和跨目录差异](06-verification.md#579-android-数学入口随构建目录变化的地址)使用独立构建目录。逐字节比较源码变更时，先另存旧产物，在相同路径重新构建。改动输出目录名就可能影响只读数据的地址。
+
 [合成素材检查](../tools/android_smoke.py)只接受仅有回环接口的环境。以下示例需要用户命名空间。SDK 与模板来自本机，导出不访问设备。`--with-control` 同时生成无网络权限的失败对照，两个 APK 和新生成的调试密钥仅用于本地验证。目录中有临时私钥，不要发布或整目录上传。默认房间发现和崩溃上报已关闭，日志监听仍会启动。使用隔离的测试环境，不要导入真实账号或个人存档。
 
 ```bash

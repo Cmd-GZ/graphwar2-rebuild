@@ -14585,3 +14585,41 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/region_buckets.py --check --negative --previous "$OLD" --player "$NEW"
 "$P" -B re/tools/region_edges.py --check --negative --previous "$OLD" --player "$NEW"
 ```
+
+## 579. Android 数学入口随构建目录变化的地址
+
+### 579.1 同目录换源码
+
+〔逐位〕把[§575](#575-哪些平台需要数学转发)扩展到正式构建入口。固定 Rust 1.99.1、NDK r27c、arm64 普通玩家特性，分别编译 `cc9f768a` 和 `1bfc1be7`。除了原有 API 24 样本，新增四组 API 29 构建，每组内两次使用同一源码路径和同一输出路径。四组新库都按[玩家库检查](../tools/android_player.py)核实 83 个输入和 16 KiB 段对齐。五组各自的 23 个装载节匹配，四组 API 29 文件中不同的节只有 `.strtab`。API 24 另有 `.symtab` 和节头表偏移差异。
+
+〔逐位〕[双数学库检查](../tools/android_math_pair.py)在五对库和原件上分别执行。每份映像在同一数学库下比较 103 个标量、36 条轨迹、56,224 个点和 127,444 次数学调用，均与原件对应样本一致。更换宿主与 Waydroid ARM64 数学库时，原件自身也有 5 个结果变化，分别为 `ln_neg1`、`sinx_s001`、`tanx_s025`、`sinx_s0001` 和 `sinx_times_y`。拒绝 20 个反例。这里执行的是离线指令和数学库样本，不涉及设备安装或启动。
+
+### 579.2 同源码换目录
+
+〔观测〕取 `1bfc1be7` 的四份 API 29 产物，以第一份为基准。后三份分别只改输出目录末级名为等长、将末级名缩短 3 字节，以及将源码与输出目录的共同父目录名缩短 3 字节。用 `--other-target` 严格比较三段代码，三次都在 `evaluate_token` 失败。保留该结果。下表来自另一项[地址解码](../tools/android_math_addresses.py)，地址只适用于该组构建。
+
+| 改动 | 单词元跳转表 | 递归跳转表 | 两入口共用的报错格式 |
+| --- | --- | --- | --- |
+| 基准 | `0x1a510d` | `0x1a511f` | `0x18c5fe` |
+| 输出目录等长 | `0x1a510d` | `0x1a511f` | `0x18c74e` |
+| 输出目录缩短 | `0x1a50f5` | `0x1a5107` | `0x18c6ab` |
+| 共同父目录缩短 | `0x1a50f5` | `0x1a5107` | `0x18c5fe` |
+
+〔逐位〕单词元 `0x476d68` 的 200 字节和递归 `0x476e30` 的 592 字节中，差异均限于 `ADRP` 后 `ADD` 的 12 位立即数。两处分派在 `0x476d78 / 0x476f0c` 计算表地址，编号 0 到 17 取一个无符号字节，乘 4 加到 `0x476d90 / 0x476f24`。两张表各自的 18 字节及目标地址逐项相同。`0x476e18 / 0x477064` 指向的 17 字节格式串逐字节一致。轨迹计算 `0x4b7fb0` 的 1,084 字节原样一致。
+
+〔观测〕每对各拒绝 11 个反例，覆盖跳转指令、寄存器、越界目标、表内容、格式串、映射与文件不符以及未参与地址计算的指令。〔未知〕路径变化如何影响链接排序和三段代码外的差异。诊断仅解释这四个地址操作数，不能替代全文件或同目录对照。
+
+复算时在相同路径先后构建，两次产物分别另存为 `OLD` 和 `BASE`。`SAME`、`SHORT`、`PARENT` 依次指表中后三份。第一条可重复 `--pair` 追加其他同目录配对。最后一条是保留的失败对照。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/android_math_pair.py --check --negative --pair "$OLD" "$BASE"
+"$P" -B re/tools/android_math_addresses.py --check --negative "$BASE" "$SAME" "$SHORT" "$PARENT"
+"$P" -B re/tools/android_math_pair.py --check --pair "$OLD" "$BASE" --other-target "$SAME"
+```
+
+### 579.3 Linux 和 Windows 的保留条件
+
+〔逐位〕在 `1bfc1be7` 复算[Linux 链接矩阵](#518-linux-数学调用的链接目标)。Rust 1.96.0 与 Zig 0.13.0 走普通数学调用，分别在本机数学库与 Steam sniper 2.31 上和该环境中的原件比较。目标 2.17、2.28 的普通及录像版每库每轮 30,106 项一致。目标 2.29、2.31 每库每轮均有 1,432 个 `ln` 结果仅 NaN 符号不同。宿主默认链接的普通版在本机同样差 1,432 项。换到原版 rustc 版本本身不足以移除适配。
+
+〔逐位〕Windows GNU 1.99.1 在 Wine 下沿用[§527](#527-windows-数学提供者与同机结果)和[§544](#544-windows-便携构建省去数学适配的对照)的构建与控制字。两次树内构建各取一份，另用 `1bfc1be7` 的独立源码重建五份 DLL。改前与改后树内库、独立适配库、`plain-portable`、`plain-os_ex` 和 `plain-slice` 在 `027f`、`037f` 每档各 30,106 项均与同机原件一致。`plain-ucrt` 分别差 7,550 和 5,156 项。三份适配库各有 12/24 个调用后的 `errno` 与原件不同，均保留调用前的值。`plain-portable` 的 24 项全同。另三份未测错误码。这一轮未在 Windows 11 重跑，保留 C-12 和 C-36。
