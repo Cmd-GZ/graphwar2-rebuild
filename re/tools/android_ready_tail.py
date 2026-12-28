@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import struct
 
-from capstone import CS_ARCH_ARM64, CS_GRP_JUMP, CS_MODE_ARM, Cs
+from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
 from unicorn import arm64_const as arm
 
 from android_ready import Image, SP, ROOT, eq, pack
@@ -207,36 +207,7 @@ class Tail(Image):
             return None
         eq(self.code[self.first - 4], ("add", f"x0, x{self.owner}, #0x120"))
         offset = int(args.split("#")[1][:-1], 0)
-        eq(0 < offset < 0x1000 and offset % 8 == 0, True)
-        (capture,) = [
-            pc for pc in range(self.ready, min(self.bl), 4)
-            if self.code[pc] == ("mov", f"x{self.owner}, x0")
-        ]
-        (save,) = [
-            pc for pc in range(capture + 4, self.first - 8, 4)
-            if self.code[pc] == ("str", args)
-        ]
-        check_preserved(self, capture + 4, save, self.owner)
-        cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
-        cs.detail = True
-        for ins in cs.disasm(self.rd(self.ready, self.first - 8 - self.ready), self.ready):
-            writes = {ins.reg_name(r) for r in ins.regs_access()[1]}
-            if ins.address < save:
-                eq(ins.group(CS_GRP_JUMP) and ins.mnemonic != "bl", False)
-            if ins.address < capture:
-                eq(writes.isdisjoint({"w0", "x0"}), True)
-                continue
-            eq("sp" in writes, False)
-            # Exclude direct overlapping stack stores up to the first reload.
-            if ins.address <= save or not ins.mnemonic.startswith("st") or "[sp" not in ins.op_str:
-                continue
-            form = f"{ins.mnemonic} {ins.op_str[0]}"
-            width = {"stp x": 16, "str x": 8, "str w": 4, "strb w": 1}[form]
-            loc = ins.operands[-1].mem
-            eq(loc.index, 0)
-            eq(loc.disp + width <= offset or loc.disp >= offset + 8, True)
-        print(f"saved root x{self.owner} from {capture:#x} at {save:#x}, sp+{offset:#x}")
-        return capture, save
+        return self.root_spill(self.first - 8, offset)
 
     def hoisted_binding(self, got):
         # Some builds keep BINDING in a callee-saved register from before
@@ -259,8 +230,20 @@ class Tail(Image):
         (start,) = [
             p
             for p in range(self.ready, self.first - 8, 4)
-            if [self.code[p + n] for n in (0, 4, 8)] == prefix
+            if self.code[p] == prefix[0] and self.code[p + 8] == prefix[2]
         ]
+        self.loads_live = self.code[start + 4] == prefix[1]
+        if not self.loads_live:
+            # ready may fetch BINDING after updating the player buttons.
+            # Check the offset at each Callable drop in the executed tail.
+            op, args = self.code[start + 4]
+            eq(op, "add")
+            eq(re.fullmatch(r"x20, sp, #0x[0-9a-f]+", args) is not None, True)
+            eq(reg != 20, True)
+            for pc in range(self.first, self.end, 4):
+                if self.code[pc] == ("ldr", f"x8, [x{reg}, #0xb10]"):
+                    eq(self.code[pc - 16], prefix[1])
+                    eq(self.code[pc - 12], ("add", f"x8, x{reg}, x8"))
         check_preserved(self, start + 12, self.end, reg)
         print(f"hoisted BINDING at {start:#x} via {got:#x} in x{reg}")
         return start, reg
@@ -471,7 +454,9 @@ class Tail(Image):
         if self.binding_load:
             start, reg = self.binding_load
             self.execute(start, start + 12)
-            eq((self.get(reg), self.get(8)), (self.binding, self.live))
+            eq(self.get(reg), self.binding)
+            if self.loads_live:
+                eq(self.get(8), self.live)
         self.put(0, self.root + self.tracker)
         if self.original:
             self.put(24, self.root)

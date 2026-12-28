@@ -45,6 +45,19 @@ def grid(path):
     tc.assertIn(got, [("unref", want[1]), ("reference", want[1])])
     tc.assertEqual(bad.events[:index], clean.events[:index])
     print("rejected missing grid check", hex(pc), "event", index)
+    if clean.inline_load:
+        # Both stores follow the reachable update call. Dropping just one
+        # should leave exactly its corresponding borrow outstanding.
+        for offset, leaked in ((20, (1, 0, 0)), (4, (0, 2**64 - 1, 0))):
+            bad = Grid(path, old_lazy=True)
+            pc = bad.end - offset
+            tc.assertEqual(bad.rd(pc, 4), struct.pack("<I", 0xF9000928))
+            bad.wr(pc, struct.pack("<I", NOP))
+            with tc.assertRaises(AssertionError) as failure:
+                bad.run(None)
+            tc.assertEqual(failure.exception.args[0], (leaked, (0, 0, 0)))
+            print("rejected missing grid release", hex(pc), leaked)
+
 
 
 def set_arg(vm, i, value):
@@ -220,7 +233,7 @@ def iterator_faults(path, row, ctl, clean):
         (allocated, "ambiguous WAV sample bounds"),
         (back, "ambiguous WAV sample bounds"),
         (head + 4, "wrong empty WAV branch"),
-        (allocated + 8, "missing WAV exit branch"),
+        (allocated + clean.step_bounds[allocated][2], "missing WAV exit branch"),
         (back + 4, "missing WAV exit branch"),
     ):
         saved = vm.rd(pc, 4)
@@ -231,7 +244,7 @@ def iterator_faults(path, row, ctl, clean):
         finally:
             vm.wr(pc, saved)
         print("rejected missing inline bound or branch", hex(pc))
-    tc.assertEqual(inline_steps(vm, collect, size, sample), clean.inline_steps)
+    tc.assertEqual(inline_steps(vm, collect, size, sample), clean.step_bounds)
     for pc, expected in ((head + 24, 0xB9001408), (back + 24, 0xB9001688)):
         session = Audio(path)
         tc.assertEqual(session.vm.rd(pc, 4), struct.pack("<I", expected))

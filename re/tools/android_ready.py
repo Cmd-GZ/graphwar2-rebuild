@@ -12,10 +12,10 @@ from pathlib import Path
 import re
 import struct
 
-from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+from capstone import Cs, CS_ARCH_ARM64, CS_GRP_JUMP, CS_MODE_ARM
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, arm64_const as arm
 
-from android_grid import REF, ROOT, ORIGINAL, eq, pack, symbols
+from android_grid import REF, ROOT, ORIGINAL, check_preserved, eq, pack, symbols
 from crossarch_emu import A64, STACK, STACK_SZ, elf_dynsyms
 
 
@@ -289,7 +289,19 @@ class Image(A64):
             and "GraphwarNodes" in self.names.get(dst, "")
             and "::get_node_by_name" in self.names[dst]
         )
-        eq(site < query <= site + 0x80, True)
+        if not self.original and query == site + 0x84:
+            # Large frames use two LDRs for the node pair beyond LDP's reach.
+            eq(name in (b"GraphwarFunctionInput", b"GraphwarPlane", b"GraphwarAdSwitch"), True)
+            reg, args = self.code[query - 12]
+            eq(reg, "ldr")
+            match = re.fullmatch(r"x1, \[sp, #(0x[0-9a-f]+)\]", args)
+            eq(match is not None, True)
+            offset = int(match[1], 16)
+            eq(offset > 0x1F8 and offset % 8 == 0, True)
+            eq(self.code[query - 8], ("ldr", f"x2, [sp, #{offset + 8:#x}]"))
+            eq(self.code[query - 4][1].startswith("x0, sp, #"), True)
+        else:
+            eq(site < query <= site + 0x80, True)
         literals = {
             0x3A2C6C: (0x3A2D74, 0x3A2E08, 0x3A2DC4),
             0x3A35E0: (0x3A36E8, 0x3A3768, 0x3A3724),
@@ -416,6 +428,42 @@ class Image(A64):
                 f"{label.decode()} check={check_at:#x} cast={site:#x}->{cast:#x} query={query:#x} failed={line}:{col}"
             )
 
+    def root_spill(self, reload_at, offset):
+        """Track ready's self argument from entry to a later reload."""
+        eq(0 < offset < 0x1000 and offset % 8 == 0, True)
+        # ready may save self through a different register than the later reload.
+        (capture, source), = [
+            (pc, reg)
+            for pc in range(self.ready, min(self.bl), 4)
+            for reg in range(19, 29)
+            if self.code[pc] == ("mov", f"x{reg}, x0")
+        ]
+        (save,) = [
+            pc for pc in range(capture + 4, reload_at, 4)
+            if self.code[pc] == ("str", f"x{source}, [sp, #{offset:#x}]")
+        ]
+        check_preserved(self, capture + 4, save, source)
+        cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+        cs.detail = True
+        for ins in cs.disasm(self.rd(self.ready, reload_at - self.ready), self.ready):
+            writes = {ins.reg_name(r) for r in ins.regs_access()[1]}
+            if ins.address < save:
+                eq(ins.group(CS_GRP_JUMP) and ins.mnemonic != "bl", False)
+            if ins.address < capture:
+                eq(writes.isdisjoint({"w0", "x0"}), True)
+                continue
+            eq("sp" in writes, False)
+            # Exclude direct overlapping stack stores up to the first reload.
+            if ins.address <= save or not ins.mnemonic.startswith("st") or "[sp" not in ins.op_str:
+                continue
+            form = f"{ins.mnemonic} {ins.op_str[0]}"
+            width = {"stp x": 16, "str x": 8, "str w": 4, "strb w": 1}[form]
+            loc = ins.operands[-1].mem
+            eq(loc.index, 0)
+            eq(loc.disp + width <= offset or loc.disp >= offset + 8, True)
+        print(f"saved root x{source} from {capture:#x} at {save:#x}, sp+{offset:#x} reload={reload_at:#x}")
+        return capture, save
+
     def input(self):
         first, second = self.calls("::bind_mut")[:2]
         eq(self.bl[first], self.bl[second])
@@ -432,7 +480,7 @@ class Image(A64):
         spill = op == "ldr" and re.fullmatch(rf"x{owner}, \[sp, #(0x[0-9a-f]+)\]", arg)
         if spill:
             slot = f"[sp, #{spill[1]}]"
-            eq(("str", f"x19, {slot}") in (self.code[p] for p in range(self.ready, start, 4)), True)
+            capture, save = self.root_spill(start - 4, int(spill[1], 16))
             eq(self.code[start + 12], ("ldr", f"x19, {slot}"))
             owner = 19
         (offset,) = {
@@ -470,7 +518,10 @@ class Image(A64):
         self.reset()
         state, obj = self.alloc(64), self.alloc(192)
         if spill:
-            self.wq(SP + int(spill[1], 16), self.root)
+            self.put(0, self.root)
+            self.execute(capture, capture + 4)
+            self.execute(save, save + 4)
+            eq(self.rq(SP + int(spill[1], 16)), self.root)
         else:
             self.put(owner, self.root)
         self.wq(self.root + offset, self.backend)

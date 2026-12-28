@@ -82,7 +82,9 @@ def inline_steps(vm, collect, size, sample):
     }
     first, loop = [pc for pc, ins in body.items() if ins == ("bl", f"#{sample:#x}")]
     comparisons = [
-        pc for pc, ins in body.items() if ins in (("cmp", "w9, w10"), ("cmp", "w8, w9"))
+        pc
+        for pc, (op, operands) in body.items()
+        if op == "cmp" and operands in {"w9, w10", "w8, w9", "w25, w23", "w23, w8"}
     ]
     assert len(comparisons) == 3, "missing or ambiguous WAV sample bounds"
     head, allocated, back = comparisons
@@ -92,19 +94,36 @@ def inline_steps(vm, collect, size, sample):
     assert body[head + 4] == ("b.hs", f"#{first + 16:#x}"), "wrong empty WAV branch"
     assert body[head + 8] == ("add", "w8, w9, #1")
     assert body[first - 4] == ("mov", "x20, x0")
-    assert body[allocated + 16] == ("b", f"#{back + 8:#x}")
-    for pc, load, branch in ((allocated, 20, 8), (back, 8, 4)):
-        assert body[pc - load] == ("ldp", "w9, w8, [x20, #0x10]")
-        assert body[pc] == ("cmp", "w8, w9")
-        assert body[pc + branch][0] == "b.hs", "missing WAV exit branch"
+    # (cursor, total, byte offset to exit). Some builds keep the bounds in
+    # callee-saved registers across allocation and compare total <= cursor.
+    checks = {head: (9, 10, 4)}
+    if body[allocated] == ("cmp", "w25, w23"):
+        assert body[allocated - 56] == ("ldp", "w25, w23, [x20, #0x10]")
+        assert body[allocated - 48] == ("sub", "w8, w25, w23")
+        assert body[allocated + 24] == ("b", f"#{back + 8:#x}")
+        assert body[back - 8] == ("ldp", "w8, w23, [x20, #0x10]")
+        assert body[back] == ("cmp", "w23, w8")
+        checks[allocated] = (23, 25, 16)
+        checks[back] = (23, 8, 4)
+        first_exit = "b.ls"
+    else:
+        assert body[allocated + 16] == ("b", f"#{back + 8:#x}")
+        for pc, load, branch in ((allocated, 20, 8), (back, 8, 4)):
+            assert body[pc - load] == ("ldp", "w9, w8, [x20, #0x10]")
+            assert body[pc] == ("cmp", "w8, w9")
+            checks[pc] = (8, 9, branch)
+        first_exit = "b.hs"
+    for pc, op in ((allocated, first_exit), (back, "b.hs")):
+        branch = checks[pc][2]
+        assert body[pc + branch][0] == op, "missing WAV exit branch"
         assert body[pc + branch][1] == body[loop + 12][1]
     assert body[loop + 12][0] == "b.eq"
     finish = int(body[loop + 12][1].removeprefix("#"), 16)
     assert body[finish] == ("ldur", "q0, [sp, #8]")
-    assert body[back + 12] == ("add", "w8, w8, #1")
+    assert body[back + 12] == ("add", f"w8, w{checks[back][0]}, #1")
     for call, reg in ((first, "x0"), (loop, "x20")):
         assert body[call - 12] == ("str", f"w8, [{reg}, #0x14]")
-    return head, allocated, back
+    return checks
 
 
 class Audio:
@@ -169,9 +188,10 @@ class Audio:
                 steps = (one(iterator),)
             else:
                 (size,) = [n for pc, n, _ in symbols if pc == collect and n]
-                steps = self.inline_steps = inline_steps(
+                self.step_bounds = inline_steps(
                     vm, collect, size, one("<i16 as hound::Sample>::read::<&[u8]>")
                 )
+                steps = self.inline_steps = tuple(self.step_bounds)
             cyclic = one(CYCLIC)
             sub = one(
                 "<gw2_rebuild::graphwar_backend::GraphwarBackend>::subscribe_to_event"
@@ -301,8 +321,8 @@ class Audio:
             assert pc == self.inline_steps[min(index, 2)], "unexpected inline next site"
             reader = self.x(20) if index else x0
             total, cursor = struct.unpack("<II", vm.rd(reader + 16, 8))
-            reg = 8 if index else 9
-            assert (self.x(reg), self.x(reg + 1)) == (cursor, total)
+            pos, limit, _ = self.step_bounds[pc]
+            assert (self.x(pos), self.x(limit)) == (cursor, total)
             assert cursor == index <= total, "unexpected WAV sample index"
             return
         elif name in ("step", "collect"):

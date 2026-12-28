@@ -157,6 +157,46 @@ def reference_sites(vm, text):
     return vm.rq(0x8AED10), 0x14F0
 
 
+def inline_release_end(code, update, free, loader, owner):
+    """Stop after both borrows are released, before ready consumes its flag."""
+
+    def spill(pc, reg):
+        op, args = code[pc]
+        eq(op, "ldr")
+        hit = re.fullmatch(rf"{reg}, \[sp, #(0x[0-9a-f]+)\]", args)
+        if not hit:
+            raise ValueError((hex(pc), args))
+        return int(hit[1], 16)
+
+    pc = update + 4
+    if code[pc][0] == "adrp":
+        # Some layouts schedule a page lookup and stack address before the drop.
+        for off, op, operands in (
+            (0, "adrp", r"x23, #0x[0-9a-f]+"),
+            (4, "add", r"x20, sp, #0x[0-9a-f]+"),
+            (8, "ldr", r"x23, \[x23, #0x[0-9a-f]+\]"),
+        ):
+            insn, args = code[pc + off]
+            eq(insn, op)
+            eq(re.fullmatch(operands, args) is not None, True)
+        pc += 12
+    size = spill(pc, "x1")
+    eq(code[pc + 4], ("cbz", f"x1, #{pc + 20:#x}"))
+    eq(code[pc + 8], ("mov", "x0, x19"))
+    eq(code[pc + 12], ("mov", "w2, #1"))
+    eq(code[pc + 16], ("bl", f"#{free:#x}"))
+    pc += 20
+    for slot, op in ((loader, "sub"), (owner, "add")):
+        eq(spill(pc, "x9"), slot)
+        eq(code[pc + 4], ("ldr", "x8, [x9, #0x10]"))
+        eq(code[pc + 8], (op, "x8, x8, #1"))
+        eq(code[pc + 12], ("str", "x8, [x9, #0x10]"))
+        pc += 16
+    flag = spill(pc, "w8")
+    eq(len({size, loader, owner, flag}), 4)
+    return pc
+
+
 def inline_load_sites(vm, code, ready, sizes, one):
     """Reconnect the 477501f inlined load_items fragment to ready."""
 
@@ -169,13 +209,10 @@ def inline_load_sites(vm, code, ready, sizes, one):
     store = site("str", "x10, [x9, #0x1e0]")
     vm.load = store + 0x3C
     update = site("bl", f"#{vm.update:#x}")
-    vm.end = update + 0x38
-    eq(ready < vm.start < store < vm.load < update < vm.end <= ready + sizes[ready], True)
     alloc = store - 0x68
     eq(code[alloc], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
     eq(code[alloc - 4], ("mov", "w1, #8"))
     eq(code[alloc - 8], ("mov", "w0, #0x38"))
-    eq(code[vm.end - 4], ("str", "x8, [x9, #0x10]"))
 
     def spill(pc, op, reg):
         insn, args = code[pc]
@@ -191,6 +228,11 @@ def inline_load_sites(vm, code, ready, sizes, one):
     eq(spill(store - 8, "ldr", 9), vm.root_slot)
     eq(spill(update - 12, "ldr", 0), vm.rc_slot)
     eq(code[update - 8], ("add", f"x1, sp, #{vm.loader_slot:#x}"))
+    vm.end = inline_release_end(
+        code, update, one("__rustc::__rust_dealloc"),
+        spill(vm.load - 0x14, "str", 11), spill(alloc + 0x34, "str", 0),
+    )
+    eq(ready < vm.start < store < vm.load < update < vm.end <= ready + sizes[ready], True)
 
     # Three VBox exits share one unwrap. Five other missing values have
     # individual exits. Only admit the cold code reached by these branches.

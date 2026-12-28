@@ -7,15 +7,17 @@ use std::rc::{Rc, Weak};
 use crate::_scaffold::remote::server_probe;
 #[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::remote::{
-    assemble_remote_modules, assemble_server_remote_modules, ModuleContainerClientRemoteHost,
-    ModuleContainerRemoteHost, ServerRemoteLog,
+    assemble_remote_modules, assemble_server_remote_modules, ClientRemoteLog,
+    ModuleContainerClientRemoteHost, ModuleContainerRemoteHost, ServerRemoteLog,
 };
 use crate::graphwar_ban_list::GraphwarBanList;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_event::Event;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_game_state_manager::{GraphwarGameState as GameState, GraphwarGameStateManager};
@@ -48,20 +50,29 @@ macro_rules! manager {
     }};
 }
 
-macro_rules! server_log {
-    ($line:literal, $message:expr, $record:expr $(,)?) => {{
+macro_rules! remote_log {
+    ($probe:ident, $record:expr, $line:literal $(, $message:expr)? $(,)?) => {{
         #[cfg(not(feature = "player-build"))]
-        let captured = server_probe::capture(&$record);
+        let captured = server_probe::$probe(&$record);
         #[cfg(feature = "player-build")]
         let captured = false;
         if !captured {
-            println!(
-                concat!("[{}] src/graphwar_remote_event_handler.rs:", $line, " - {}"),
-                chrono::Utc::now(),
-                $message
-            );
+            remote_log!(@print $line $(, $message)?);
         }
     }};
+    (@print $line:literal) => {
+        println!(
+            concat!("[{}] src/graphwar_remote_event_handler.rs:", $line),
+            chrono::Utc::now()
+        )
+    };
+    (@print $line:literal, $message:expr) => {
+        println!(
+            concat!("[{}] src/graphwar_remote_event_handler.rs:", $line, " - {}"),
+            chrono::Utc::now(),
+            $message
+        )
+    };
 }
 
 /// Stateless dispatcher for inbound client requests and server state broadcasts.
@@ -85,17 +96,24 @@ impl GraphwarRemoteEventHandler {
         modules: &Weak<RefCell<GraphwarModuleContainer>>,
     ) {
         macro_rules! require_owner {
-            ($request:ident, $id:expr) => {{
+            ($request:ident, $id:expr, $line:literal) => {{
                 let players = manager!(modules, GraphwarPlayerManager);
                 let owner = players.borrow_mut().get_player_connection_id($id);
                 let Some(owner) = owner else { return };
                 if owner != connection_id {
-                    ClientRemoteLog::IncorrectPlayerId {
-                        event: Event::$request,
-                        connection_id,
-                        player_id: $id,
-                    }
-                    .emit();
+                    remote_log!(
+                        capture_client,
+                        ClientRemoteLog::IncorrectPlayerId {
+                            event: Event::$request,
+                            connection_id,
+                            player_id: $id,
+                        },
+                        $line,
+                        format!(
+                            r#"Client "{}" sent request with incorrect player id "{}"."#,
+                            connection_id, $id
+                        ),
+                    );
                     return;
                 }
                 players
@@ -110,21 +128,26 @@ impl GraphwarRemoteEventHandler {
             }
             GraphwarEvent::NewConnectionRequest(e) => {
                 let bans = manager!(modules, GraphwarBanList);
-                let reply = if e.major_version != REQUIRED_MAJOR_VERSION {
-                    ClientRemoteLog::IncompatibleVersion.emit();
-                    GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
-                        connection_id,
-                        reason: Some(REASON_INCOMPATIBLE_VERSION.to_owned()),
-                    })
+                if e.major_version != REQUIRED_MAJOR_VERSION {
+                    remote_log!(capture_client, ClientRemoteLog::IncompatibleVersion, 155);
+                    event_queue.borrow_mut().add_event(GraphwarEvent::ConnectionRemoved(
+                        ge::ConnectionRemovedEvent {
+                            connection_id,
+                            reason: Some(REASON_INCOMPATIBLE_VERSION.to_owned()),
+                        },
+                    ));
                 } else if bans.borrow().is_connection_banned(connection_id) {
-                    GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
-                        connection_id,
-                        reason: Some(REASON_KICKED.to_owned()),
-                    })
+                    event_queue.borrow_mut().add_event(GraphwarEvent::ConnectionRemoved(
+                        ge::ConnectionRemovedEvent {
+                            connection_id,
+                            reason: Some(REASON_KICKED.to_owned()),
+                        },
+                    ));
                 } else {
-                    GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id })
-                };
-                event_queue.borrow_mut().add_event(reply);
+                    event_queue.borrow_mut().add_event(GraphwarEvent::NewConnection(
+                        ge::NewConnectionEvent { connection_id },
+                    ));
+                }
             }
             GraphwarEvent::ConnectionRemoved(_event) => {
                 event_queue
@@ -138,12 +161,19 @@ impl GraphwarRemoteEventHandler {
             }
             GraphwarEvent::NewPlayerRequest(e) => {
                 if e.connection_id != connection_id {
-                    ClientRemoteLog::IncorrectId {
-                        event: Event::NewPlayerRequest,
-                        connection_id,
-                        requested_id: e.connection_id,
-                    }
-                    .emit();
+                    remote_log!(
+                        capture_client,
+                        ClientRemoteLog::IncorrectId {
+                            event: Event::NewPlayerRequest,
+                            connection_id,
+                            requested_id: e.connection_id,
+                        },
+                        175,
+                        format!(
+                            r#"Client "{}" sent request with incorrect id "{}"."#,
+                            connection_id, e.connection_id
+                        ),
+                    );
                     return;
                 }
                 let state = manager!(modules, GraphwarGameStateManager);
@@ -159,12 +189,19 @@ impl GraphwarRemoteEventHandler {
                     return;
                 }
                 if e.connection_id != connection_id {
-                    ClientRemoteLog::IncorrectId {
-                        event: Event::NewBotRequest,
-                        connection_id,
-                        requested_id: e.connection_id,
-                    }
-                    .emit();
+                    remote_log!(
+                        capture_client,
+                        ClientRemoteLog::IncorrectId {
+                            event: Event::NewBotRequest,
+                            connection_id,
+                            requested_id: e.connection_id,
+                        },
+                        193,
+                        format!(
+                            r#"Client "{}" sent request with incorrect id "{}"."#,
+                            connection_id, e.connection_id
+                        ),
+                    );
                     return;
                 }
                 let state = manager!(modules, GraphwarGameStateManager);
@@ -253,13 +290,13 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::FunctionFireRequest(e) => {
-                let _players = require_owner!(FunctionFireRequest, e.player_id);
+                let _players = require_owner!(FunctionFireRequest, e.player_id, 216);
                 manager!(modules, GraphwarGameStateManager)
                     .borrow_mut()
                     .request_fire_function(e.player_id);
             }
             GraphwarEvent::FunctionUpdateRequest(e) => {
-                let _players = require_owner!(FunctionUpdateRequest, e.player_id);
+                let _players = require_owner!(FunctionUpdateRequest, e.player_id, 233);
                 manager!(modules, GraphwarGameStateManager)
                     .borrow_mut()
                     .request_update_function(e.player_id, &e.function);
@@ -270,7 +307,7 @@ impl GraphwarRemoteEventHandler {
                     .set_function_calculated(connection_id);
             }
             GraphwarEvent::SkinGraphicsRequest(e) => {
-                let _players = require_owner!(SkinGraphicsRequest, e.entity_id);
+                let _players = require_owner!(SkinGraphicsRequest, e.entity_id, 349);
                 let graphics = manager!(modules, GraphwarGraphicsManager);
                 graphics
                     .borrow_mut()
@@ -283,7 +320,7 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::FaceGraphicsRequest(e) => {
-                let _players = require_owner!(FaceGraphicsRequest, e.entity_id);
+                let _players = require_owner!(FaceGraphicsRequest, e.entity_id, 372);
                 let graphics = manager!(modules, GraphwarGraphicsManager);
                 graphics
                     .borrow_mut()
@@ -296,7 +333,7 @@ impl GraphwarRemoteEventHandler {
                 }
             }
             GraphwarEvent::HatGraphicsRequest(e) => {
-                let _players = require_owner!(HatGraphicsRequest, e.entity_id);
+                let _players = require_owner!(HatGraphicsRequest, e.entity_id, 395);
                 let graphics = manager!(modules, GraphwarGraphicsManager);
                 graphics
                     .borrow_mut()
@@ -308,14 +345,14 @@ impl GraphwarRemoteEventHandler {
                         .set_hat_graphics(soldier_id, e.graphics_str.clone());
                 }
             }
-            GraphwarEvent::NameRequest(e) => {
-                let _players = require_owner!(NameRequest, e.entity_id);
+            GraphwarEvent::NameRequest(ge::NameRequestEvent { entity_id, name }) => {
+                let _players = require_owner!(NameRequest, entity_id, 326);
                 manager!(modules, GraphwarNameManager)
                     .borrow_mut()
-                    .set_name(e.entity_id, e.name);
+                    .set_name(entity_id, name);
             }
             GraphwarEvent::RankRequest(e) => {
-                let _players = require_owner!(RankRequest, e.entity_id);
+                let _players = require_owner!(RankRequest, e.entity_id, 417);
                 manager!(modules, GraphwarRankManager)
                     .borrow_mut()
                     .set_rank(e.entity_id, e.rank);
@@ -329,12 +366,19 @@ impl GraphwarRemoteEventHandler {
             }
             GraphwarEvent::ChatMessageRequest(e) => {
                 if e.entity_id != connection_id {
-                    ClientRemoteLog::IncorrectId {
-                        event: Event::ChatMessageRequest,
-                        connection_id,
-                        requested_id: e.entity_id,
-                    }
-                    .emit();
+                    remote_log!(
+                        capture_client,
+                        ClientRemoteLog::IncorrectId {
+                            event: Event::ChatMessageRequest,
+                            connection_id,
+                            requested_id: e.entity_id,
+                        },
+                        437,
+                        format!(
+                            r#"Client "{}" sent request with incorrect id "{}"."#,
+                            connection_id, e.entity_id
+                        ),
+                    );
                 } else {
                     event_queue
                         .borrow_mut()
@@ -344,10 +388,15 @@ impl GraphwarRemoteEventHandler {
                         }));
                 }
             }
-            other => ClientRemoteLog::UnhandledEvent {
-                event: other.event(),
-            }
-            .emit(),
+            _ => remote_log!(
+                capture_client,
+                ClientRemoteLog::UnhandledEvent { event: event.event() },
+                77,
+                format!(
+                    r#"Client event handler can't handle event "{:?}"."#,
+                    std::mem::discriminant(&event)
+                ),
+            ),
         }
     }
 
@@ -414,10 +463,11 @@ impl GraphwarRemoteEventHandler {
             GraphwarEvent::ConnectionRemoved(e) => {
                 let game = manager!(modules, GraphwarGameStateManager);
                 game.borrow_mut().set_state(GameState::Disconnected);
-                server_log!(
+                remote_log!(
+                    capture,
+                    ServerRemoteLog::ConnectionRemoved(e.reason.as_deref()),
                     465,
                     format!("{:?}", e.reason),
-                    ServerRemoteLog::ConnectionRemoved(e.reason.as_deref()),
                 );
                 game.borrow_mut().set_disconnect_reason(e.reason);
             }
@@ -620,13 +670,14 @@ impl GraphwarRemoteEventHandler {
                     .borrow_mut()
                     .add_event(GraphwarEvent::ChatMessage(e));
             }
-            _ => server_log!(
+            _ => remote_log!(
+                capture,
+                ServerRemoteLog::UnhandledEvent(event.event()),
                 129,
                 format!(
                     r#"Server event handler can't handle event "{:?}"."#,
                     std::mem::discriminant(&event)
                 ),
-                ServerRemoteLog::UnhandledEvent(event.event()),
             ),
         }
     }
@@ -693,79 +744,6 @@ pub const fn bot_difficulty_params(level: u32) -> (u32, u32, u32) {
         crate::graphwar_computer_player_manager::PER_SLOT_INDIVIDUALS,
         crate::graphwar_computer_player_manager::limit_for_level(level),
     )
-}
-
-/// Diagnostic log kinds emitted by `handle_client_remote_event`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ClientRemoteLog {
-    /// Unhandled inbound event discriminant (line 77).
-    UnhandledEvent { event: Event },
-    /// Client `NewConnectionRequest` major version mismatch (line 155).
-    IncompatibleVersion,
-    /// Mismatched connection ID in `NewPlayerRequest`, `NewBotRequest`, or `ChatMessageRequest`.
-    IncorrectId {
-        event: Event,
-        connection_id: u32,
-        requested_id: u32,
-    },
-    /// Request targeting a player not owned by `connection_id`.
-    IncorrectPlayerId {
-        event: Event,
-        connection_id: u32,
-        player_id: u32,
-    },
-}
-
-impl ClientRemoteLog {
-    fn emit(self) {
-        #[cfg(not(feature = "player-build"))]
-        if server_probe::capture_client(&self) {
-            return;
-        }
-        println!("{}", self.format_line(&chrono::Utc::now().to_string()));
-    }
-
-    /// Format a diagnostic line matching the original stdout log template.
-    pub fn format_line(&self, utc: &str) -> String {
-        let prefix = format!("[{utc}] src/graphwar_remote_event_handler.rs:{}", self.source_line());
-        match self {
-            Self::IncompatibleVersion => prefix,
-            Self::UnhandledEvent { event } => format!(
-                r#"{prefix} - Client event handler can't handle event "Discriminant({})"."#,
-                event.wire_tag(),
-            ),
-            Self::IncorrectId { connection_id, requested_id, .. } => format!(
-                r#"{prefix} - Client "{connection_id}" sent request with incorrect id "{requested_id}"."#,
-            ),
-            Self::IncorrectPlayerId { connection_id, player_id, .. } => format!(
-                r#"{prefix} - Client "{connection_id}" sent request with incorrect player id "{player_id}"."#,
-            ),
-        }
-    }
-
-    /// Original source line number in `src/graphwar_remote_event_handler.rs` for each log site.
-    pub const fn source_line(&self) -> u32 {
-        match self {
-            ClientRemoteLog::UnhandledEvent { .. } => 77,
-            ClientRemoteLog::IncompatibleVersion => 155,
-            ClientRemoteLog::IncorrectId { event, .. } => match event {
-                Event::NewPlayerRequest => 175,
-                Event::NewBotRequest => 193,
-                Event::ChatMessageRequest => 437,
-                _ => 0,
-            },
-            ClientRemoteLog::IncorrectPlayerId { event, .. } => match event {
-                Event::FunctionFireRequest => 216,
-                Event::FunctionUpdateRequest => 233,
-                Event::NameRequest => 326,
-                Event::SkinGraphicsRequest => 349,
-                Event::FaceGraphicsRequest => 372,
-                Event::HatGraphicsRequest => 395,
-                Event::RankRequest => 417,
-                _ => 0,
-            },
-        }
-    }
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

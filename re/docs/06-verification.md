@@ -15017,3 +15017,51 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/string_info_unwind.py --check --negative --early "$REGULAR" --deferred "$O2"
 "$P" -B re/tools/name_rank_dispatch.py --check --negative --early "$REGULAR" --deferred "$O2"
 ```
+
+## 596. 上行握手与日志的实参
+
+〔观测〕`client_request_diagnostics.py` 各用 Linux、Android、Windows 和 macOS 两种架构的 2.0.60 原件反序列化请求，再执行分派。入口依次为 `0x3dee00`、`0x3e3ad0`、`0x197680`（RVA）、`0x188e20`、`0x8eb50`。用真实模块登记两名玩家，另装入名单模块，表取自 Linux 原版模拟房间的封禁样本。连接 41 不在名单，42 命中。对照为 `148014ee` 和本次改后各五库，包括 Linux 普通、录像、1.96.0 两种符号和 Android 普通玩家库。
+
+### 596.1. 三个独占点
+
+〔观测〕4 先取名单强引用。主版本不符时不借用名单，先打印 `[{}] src/graphwar_remote_event_handler.rs:155` 加换行，唯一参数是 UTC。兼容时共享借用名单查地址，归还借用后才尝试独占队列，两种结果都不打印。正常返回时先归还队列，再还名单强引用，最后释放主、次版本字符串。
+
+| 条件 | Linux 队列独占 | 五份原件行列 | 本次五库行列 | 入队标签与原因 |
+|---|---|---|---|---|
+| 版本不符 | `0x3df92f` | `156:25` | `133:33` | 6，`Incompatible version.` |
+| 兼容且命中 | `0x3e128b` | `158:25` | `140:33` | 6，`You have been kicked.` |
+| 兼容且未命中 | `0x3e13bc` | `160:25` | `147:33` | 5 |
+
+〔观测〕原件及新库取得独占之后才分配各自的 21 字节原因。以 Linux 第一行为例，`0x3df924` 检查借用，`0x3df947` 经 `0x9ba630` 调 `0x528060`。旧库先构造回复再借用，三处冲突都落到 `127:29`。三个强制冲突只跑到借用失败入口，没有执行异常清理。表中行列用来区分三个调用点，不能证明源码行号相同。
+
+### 596.2. 相同行文下的不同对象
+
+〔逐位〕每库 78 次上行，固定 UTC 并用同库格式化器渲染打印实参，66 行与期望逐字节一致。49 行用 `remote_output_truth.jsonl`，其余 17 行按版本、编号与 `client_remote_dispatch_truth.jsonl` 的位置和类别构造。正常返回的 75 例共检查 38 份输入串释放。原件及新库在分派窗口内调用 `format_inner` 各 59 次，旧库 125 次，不计回放实参的调用。每库分别拒绝 1,090 或 1,490 个删步、交换顺序及角色反例。
+
+〔观测〕Linux `0x74b510` 取 UTC，`0x91ded0` 组内串，`0x906630` 打印，`0x528070` 释放。默认分支读事件头，传判别值给 `0x47f4d0` 的 Debug，释放消息后再读头析构。事件 62 的首字为 17，打印用 62。8、9、70 检查的编号不符时，内串两个 `u32` 按连接号、请求所带编号传给 `0x92e150`。9 先查最小连接号，非房主不输出。32、34、59、50、52、54、66 查不到玩家也不输出，归属不符时先归还玩家表借用，再取 UTC，释放内串后才归还玩家强引用。外层直接接收 UTC 和内串，旧库还会分配前缀及整行。结构化日志留在研究端。
+
+〔观测〕第一次试改在 59 整体绑定请求，Linux 与 Android 的替换样本都在后续读取中见到新值。保持其他源码，单改默认分支绑定仍可重现。改为在分支入口拆出 `entity_id` 和 `name` 后，两端恢复[§595](#595-姓名与外观的正常移交和借用失败清理)的常规库结果。60、51、53、55 依旧早读，C-39 保留。未测试真实联网、断线或界面，宏写法未知。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/client_request_diagnostics.py --check --negative --previous "$BEFORE" --player "$AFTER"
+"$P" -B re/tools/string_info_unwind.py --check --negative --early "$AFTER"
+"$P" -B re/tools/name_rank_dispatch.py --check --negative --early "$AFTER"
+```
+
+## 597. 分派改动后复核 Android 玩家库的布局
+
+〔观测〕只改远端分派也改变了部分 ARM64 寄存器分配和栈帧。下列地址来自新玩家库（SHA-256 前缀 `bf542c38`），没有改动 Android 的控件、WAV 或根节点源码。
+
+- 网格加载后，释放指令间可穿插其他地址的准备。`android_grid.py` 跟踪保存加载器和返回对象的栈槽及计数操作。分别略过 `0x39fa5c`、`0x39fa6c`，两次都检出遗漏的释放，余量分别为 `(1,0,0)` 和 `(0,2^64−1,0)`。
+- WAV 分配后的 `0x40ffa4` 比较 `w25,w23`，用 `b.ls` 检查总数不大于游标，循环回边在 `0x40ffd0` 比较 `w23,w8`。仍对照读取器实际的游标和总数、三处退出条件与两处递增。移除比较、分支或递增均被拒绝。
+- 根节点在 `0x39e624` 取 `x20`，`0x39e674` 存到 `sp+0xc0`，`0x39e8d0` 和 `0x39fda0` 从同槽重取。检查从入口到保存的寄存器及此后栈槽，读回寄存器可以不同。`GraphwarFunctionInput`、`GraphwarPlane` 和 `GraphwarAdSwitch` 的查询与转换相隔 `0x84`，只在成对栈参数超出 `ldp` 范围且由两次相邻 `ldr` 读取时接受这个间距。尾段 `0x39fa30` 经 `0x8977e8` 提前取 BINDING，仍核对各次使用。
+
+〔观测〕用旧布局与本批库分别重跑。下列检查在离线片段中替代了部分引擎调用，不计为 Android 设备启动或实际渲染。
+
+```bash
+"$P" -B re/tools/android_grid.py --check --player "$ARM"
+"$P" -B re/tools/android_player_controls.py --player "$ARM" --eager "$EAGER"
+"$P" -B re/tools/android_ready.py --check --negative --player "$ARM"
+"$P" -B re/tools/android_ready_tail.py --check --negative --player "$ARM"
+```

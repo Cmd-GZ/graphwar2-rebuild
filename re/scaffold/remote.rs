@@ -11,7 +11,7 @@ use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::{GraphwarGameStateManager, SkipVote};
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_remote_event_handler::{ClientRemoteLog, GraphwarRemoteEventHandler};
+use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
 
 /// Diagnostic log kinds emitted by `handle_server_remote_event`.
 pub enum ServerRemoteLog<'a> {
@@ -28,6 +28,71 @@ impl ServerRemoteLog<'_> {
                 r#"{prefix}:129 - Server event handler can't handle event "Discriminant({})"."#,
                 event.wire_tag(),
             ),
+        }
+    }
+}
+
+/// Diagnostic log kinds emitted by `handle_client_remote_event`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientRemoteLog {
+    /// Unhandled inbound event discriminant (line 77).
+    UnhandledEvent { event: Event },
+    /// Client `NewConnectionRequest` major version mismatch (line 155).
+    IncompatibleVersion,
+    /// Mismatched connection ID in `NewPlayerRequest`, `NewBotRequest`, or `ChatMessageRequest`.
+    IncorrectId {
+        event: Event,
+        connection_id: u32,
+        requested_id: u32,
+    },
+    /// Request targeting a player not owned by `connection_id`.
+    IncorrectPlayerId {
+        event: Event,
+        connection_id: u32,
+        player_id: u32,
+    },
+}
+
+impl ClientRemoteLog {
+    /// Format a diagnostic line matching the original stdout log template.
+    pub fn format_line(&self, utc: &str) -> String {
+        let prefix = format!("[{utc}] src/graphwar_remote_event_handler.rs:{}", self.source_line());
+        match self {
+            Self::IncompatibleVersion => prefix,
+            Self::UnhandledEvent { event } => format!(
+                r#"{prefix} - Client event handler can't handle event "Discriminant({})"."#,
+                event.wire_tag(),
+            ),
+            Self::IncorrectId { connection_id, requested_id, .. } => format!(
+                r#"{prefix} - Client "{connection_id}" sent request with incorrect id "{requested_id}"."#,
+            ),
+            Self::IncorrectPlayerId { connection_id, player_id, .. } => format!(
+                r#"{prefix} - Client "{connection_id}" sent request with incorrect player id "{player_id}"."#,
+            ),
+        }
+    }
+
+    /// Original source line number in `src/graphwar_remote_event_handler.rs` for each log site.
+    pub const fn source_line(&self) -> u32 {
+        match self {
+            ClientRemoteLog::UnhandledEvent { .. } => 77,
+            ClientRemoteLog::IncompatibleVersion => 155,
+            ClientRemoteLog::IncorrectId { event, .. } => match event {
+                Event::NewPlayerRequest => 175,
+                Event::NewBotRequest => 193,
+                Event::ChatMessageRequest => 437,
+                _ => 0,
+            },
+            ClientRemoteLog::IncorrectPlayerId { event, .. } => match event {
+                Event::FunctionFireRequest => 216,
+                Event::FunctionUpdateRequest => 233,
+                Event::NameRequest => 326,
+                Event::SkinGraphicsRequest => 349,
+                Event::FaceGraphicsRequest => 372,
+                Event::HatGraphicsRequest => 395,
+                Event::RankRequest => 417,
+                _ => 0,
+            },
         }
     }
 }
