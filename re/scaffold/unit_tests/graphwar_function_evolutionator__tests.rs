@@ -12,6 +12,64 @@
     }
 
     #[test]
+    fn single_token_trials_skip_only_the_requested_draws() {
+        // The length pair yields one token. The constant pair uses the next
+        // two words after the selector, crossing a u64 boundary.
+        const LENGTH: u64 = 0x4400_0000_0000_0001;
+        const SENTINEL: u32 = 0xa5a5_1234;
+        for mode in [VarMode::Normal, VarMode::DiffEq] {
+            for bucket in 0..85_u32 {
+                let selector = 0xffff_ffaa + bucket;
+                let first = (1_u64 << 32) | u64::from(selector);
+                let second = (u64::from(SENTINEL) << 32) | 0x6000_0000;
+                let mut region = [LENGTH, first, second].into_iter();
+                let mut src = || region.next().unwrap();
+                let mut raw = Words::new(&mut src);
+                let tokens = FunctionRandomizer::from(mode).create_random_region(&mut raw);
+                assert_eq!(tokens.len(), 1);
+                let mut next = [first, second].into_iter();
+                let mut src = || next.next().unwrap();
+                let mut stream = Words::new(&mut src);
+                let token = draw_token_w(&mut stream, mode);
+                assert_eq!(tokens[0], token);
+                let spare = if token.tag() == Function::Const {
+                    assert_eq!(token.value().to_bits(), 0xc022_a2dc_ac7f_c4d0);
+                    SENTINEL
+                } else {
+                    1
+                };
+                assert_eq!(raw.spare, Some(spare));
+                assert_eq!(stream.spare, Some(spare));
+                let mut first = Some(first);
+                let mut src = || first.take().unwrap();
+                let mut tag = Words::new(&mut src);
+                assert_eq!(draw_tag_w(&mut tag, mode), token.tag());
+                assert_eq!(tag.spare, Some(1));
+            }
+        }
+    }
+
+    #[test]
+    fn single_token_trials_use_the_buffered_selector() {
+        // The high half is u32::MAX, divisible by 85.
+        for payload in [false, true] {
+            let mut pairs = [0xffff_ffff_dead_beef_u64, 0x6000_0000_0000_0001].into_iter();
+            let mut src = || pairs.next().unwrap();
+            let mut stream = Words::new(&mut src);
+            assert_eq!(stream.word(), 0xdead_beef);
+            if payload {
+                let token = draw_token_w(&mut stream, VarMode::Normal);
+                assert_eq!(token.tag(), Function::Const);
+                assert_eq!(token.value().to_bits(), 0xc022_a2dc_ac7f_c4d0);
+            } else {
+                assert_eq!(draw_tag_w(&mut stream, VarMode::Normal), Function::Const);
+            }
+            assert_eq!(stream.spare, None);
+            assert_eq!(pairs.len(), usize::from(!payload));
+        }
+    }
+
+    #[test]
     fn mutation_vectors_and_cursor_follow_the_native_stream() {
         #[derive(serde::Deserialize)]
         struct Case {

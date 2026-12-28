@@ -13,26 +13,6 @@ pub trait FunctionRng {
     fn normal(&mut self, mean: f64, sigma: f64) -> f64;
 }
 
-pub(crate) trait RandomDraw {
-    fn draw(source: &mut impl FunctionRng) -> Self;
-}
-
-impl RandomDraw for u32 {
-    fn draw(source: &mut impl FunctionRng) -> Self {
-        source.word()
-    }
-}
-
-impl RandomDraw for usize {
-    fn draw(source: &mut impl FunctionRng) -> Self {
-        source.index()
-    }
-}
-
-pub(crate) fn random<T: RandomDraw>(source: &mut impl FunctionRng) -> T {
-    T::draw(source)
-}
-
 #[cfg(test)]
 #[derive(Default)]
 pub(crate) struct Draws {
@@ -249,9 +229,7 @@ pub fn draw_tag(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Function {
 
 /// Word-stream variant of [`draw_tag`].
 pub fn draw_tag_w(w: &mut Words<'_>, mode: VarMode) -> Function {
-    FunctionRandomizer::from(mode)
-        .token_for_word(w.word(), || 0.0)
-        .tag()
+    single_token(w, mode, false).tag()
 }
 
 /// Draws a complete [`Token`], sampling `N(0, 1) * 10.2` for constants.
@@ -261,7 +239,37 @@ pub fn draw_token(next: &mut dyn FnMut() -> u64, mode: VarMode) -> Token {
 
 /// Word-stream variant of [`draw_token`].
 pub fn draw_token_w(w: &mut Words<'_>, mode: VarMode) -> Token {
-    FunctionRandomizer::from(mode).draw_token(w)
+    single_token(w, mode, true)
+}
+
+// Force a one-token region without advancing the stream for its length.
+// Tag-only experiments also skip the constant payload.
+fn single_token(w: &mut Words<'_>, mode: VarMode, with_value: bool) -> Token {
+    struct One<'a> {
+        source: &'a mut dyn FunctionRng,
+        with_value: bool,
+    }
+
+    impl FunctionRng for One<'_> {
+        fn word(&mut self) -> u32 {
+            self.source.word()
+        }
+        fn index(&mut self) -> usize {
+            unreachable!("a region does not draw an index")
+        }
+        fn normal(&mut self, mean: f64, sigma: f64) -> f64 {
+            if (mean, sigma) == (10.0, 5.0) {
+                return 1.0;
+            }
+            assert_eq!((mean, sigma), (0.0, CONST_SCALE));
+            if self.with_value { self.source.normal(mean, sigma) } else { 0.0 }
+        }
+    }
+
+    let mut draw = One { source: w, with_value };
+    let tokens = FunctionRandomizer::from(mode).create_random_region(&mut draw);
+    assert_eq!(tokens.len(), 1);
+    tokens[0]
 }
 
 /// Applies a fine-tuning value mutation to a randomly selected leaf (`x`, `y`, or constant) in `tokens`.

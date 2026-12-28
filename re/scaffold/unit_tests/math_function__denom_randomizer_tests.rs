@@ -8,6 +8,7 @@
     //!
     //! 下面用注入分支样本检查边界。原版随机流另由工具对拍。
     use super::*;
+    use crate::_scaffold::evolution_trials::Draws;
 
     fn arity_sum(tokens: &[Token]) -> i32 {
         tokens.iter().map(|t| TOKEN_ARITY[t.tag() as usize]).sum()

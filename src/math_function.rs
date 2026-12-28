@@ -12,8 +12,6 @@ use rand::{random, thread_rng};
 #[cfg(feature = "player-build")]
 use rand_distr::{Distribution, Normal};
 #[cfg(not(feature = "player-build"))]
-use crate::_scaffold::evolution_trials::random;
-#[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::evolution_trials::FunctionRng;
 use regex::Regex;
 
@@ -71,15 +69,24 @@ pub const ADJUST_CONST_RANGE: f64 = 10.2;
 
 // Keep the temporary RNG alive through the caller's statement.
 #[cfg(feature = "player-build")]
-macro_rules! normal {
-    ($mean:expr, $sigma:expr, $rng:ident) => {
+macro_rules! draw {
+    ($rng:ident, $kind:ident) => {
+        random::<$kind>()
+    };
+    ($rng:ident, $mean:expr, $sigma:expr) => {
         Normal::new($mean, $sigma).unwrap().sample(&mut thread_rng())
     };
 }
 
 #[cfg(not(feature = "player-build"))]
-macro_rules! normal {
-    ($mean:expr, $sigma:expr, $rng:ident) => {
+macro_rules! draw {
+    ($rng:ident, u32) => {
+        $rng.word()
+    };
+    ($rng:ident, usize) => {
+        $rng.index()
+    };
+    ($rng:ident, $mean:expr, $sigma:expr) => {
         $rng.normal($mean, $sigma)
     };
 }
@@ -316,8 +323,8 @@ impl FunctionRandomizer {
             }
         }
         for _ in 0..missing {
-            let token = match random::<u32>(#[cfg(not(feature = "player-build"))] rng) % 50 {
-                0..=24 => CONST(normal!(0.0, ADJUST_CONST_RANGE, rng)),
+            let token = match draw!(rng, u32) % 50 {
+                0..=24 => CONST(draw!(rng, 0.0, ADJUST_CONST_RANGE)),
                 42..=49 if self.diff_eq => VAR_Y,
                 _ => VAR_X,
             };
@@ -331,10 +338,29 @@ impl FunctionRandomizer {
         self,
         #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
     ) -> Vec<Token> {
-        let len = normal!(10.0, 5.0, rng) as i32;
         let mut tokens = Vec::new();
+        let len = draw!(rng, 10.0, 5.0) as i32;
         for _ in 0..len {
-            tokens.push(self.draw_token(#[cfg(not(feature = "player-build"))] rng));
+            let token = match draw!(rng, u32) % 85 {
+                0..=10 => CONST(draw!(rng, 0.0, ADJUST_CONST_RANGE)),
+                11..=16 => VAR_X,
+                17..=20 if self.diff_eq => VAR_Y,
+                17..=20 => VAR_X,
+                21..=30 => ADD,
+                31..=35 => SUBTRACT,
+                36..=46 => MULTIPLY,
+                47..=53 => DIVIDE,
+                54..=55 => POW,
+                56 => SQRT,
+                57 => LOG,
+                58 => LN,
+                59..=64 => EXP,
+                65..=71 => ABS,
+                72..=78 => SIN,
+                79..=83 => COS,
+                _ => TAN,
+            };
+            tokens.push(token);
         }
         tokens
     }
@@ -351,36 +377,6 @@ impl FunctionRandomizer {
         MathFunction { tokens }
     }
 
-    pub(crate) fn draw_token(
-        self,
-        #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
-    ) -> Token {
-        let word = random::<u32>(#[cfg(not(feature = "player-build"))] rng);
-        self.token_for_word(word, || normal!(0.0, ADJUST_CONST_RANGE, rng))
-    }
-
-    pub(crate) fn token_for_word(self, word: u32, constant: impl FnOnce() -> f64) -> Token {
-        match word % 85 {
-            0..=10 => CONST(constant()),
-            11..=16 => VAR_X,
-            17..=20 if self.diff_eq => VAR_Y,
-            17..=20 => VAR_X,
-            21..=30 => ADD,
-            31..=35 => SUBTRACT,
-            36..=46 => MULTIPLY,
-            47..=53 => DIVIDE,
-            54..=55 => POW,
-            56 => SQRT,
-            57 => LOG,
-            58 => LN,
-            59..=64 => EXP,
-            65..=71 => ABS,
-            72..=78 => SIN,
-            79..=83 => COS,
-            _ => TAN,
-        }
-    }
-
     /// Perturb one randomly chosen leaf (`CONST`, `VAR_X`, or `VAR_Y`) in `tokens`.
     pub fn mutate_fine_tune(
         mut tokens: Vec<Token>,
@@ -392,20 +388,20 @@ impl FunctionRandomizer {
         if count == 0 {
             return tokens;
         }
-        let index = random::<usize>(#[cfg(not(feature = "player-build"))] rng) % count;
+        let index = draw!(rng, usize) % count;
         let (i, leaf) = leaves.nth(index).unwrap_or((0, &VAR_X));
         match *leaf {
             CONST(value) => {
-                if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
-                    tokens[i] = CONST(normal!(0.0, ADJUST_CONST_RANGE, rng));
+                if (draw!(rng, u32) as i32) < 0 {
+                    tokens[i] = CONST(draw!(rng, 0.0, ADJUST_CONST_RANGE));
                 } else {
-                    tokens[i] = CONST(value * (1.0 + normal!(0.0, 1.0, rng)));
+                    tokens[i] = CONST(value * (1.0 + draw!(rng, 0.0, 1.0)));
                 }
             }
             VAR_X => {
-                tokens.insert(i, CONST(normal!(0.0, ADJUST_CONST_RANGE, rng)));
-                if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
-                    if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+                tokens.insert(i, CONST(draw!(rng, 0.0, ADJUST_CONST_RANGE)));
+                if (draw!(rng, u32) as i32) < 0 {
+                    if (draw!(rng, u32) as i32) < 0 {
                         tokens.insert(i, MULTIPLY);
                     } else {
                         tokens.insert(i, DIVIDE);
@@ -415,9 +411,9 @@ impl FunctionRandomizer {
                 }
             }
             VAR_Y => {
-                tokens.insert(i, CONST(normal!(0.0, ADJUST_CONST_RANGE, rng)));
-                if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
-                    if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+                tokens.insert(i, CONST(draw!(rng, 0.0, ADJUST_CONST_RANGE)));
+                if (draw!(rng, u32) as i32) < 0 {
+                    if (draw!(rng, u32) as i32) < 0 {
                         tokens.insert(i, MULTIPLY);
                     } else {
                         tokens.insert(i, DIVIDE);
@@ -437,7 +433,7 @@ impl FunctionRandomizer {
         tokens: Vec<Token>,
         #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
     ) -> Vec<Token> {
-        if (random::<u32>(#[cfg(not(feature = "player-build"))] rng) as i32) < 0 {
+        if (draw!(rng, u32) as i32) < 0 {
             return Self::mutate_fine_tune(tokens, #[cfg(not(feature = "player-build"))] rng);
         }
 
@@ -451,8 +447,8 @@ impl FunctionRandomizer {
         if tokens.is_empty() {
             tokens = replacement;
         } else {
-            let start_word = random::<usize>(#[cfg(not(feature = "player-build"))] rng);
-            let length_word = random::<usize>(#[cfg(not(feature = "player-build"))] rng);
+            let start_word = draw!(rng, usize);
+            let length_word = draw!(rng, usize);
             let first = start_word % tokens.len();
             let end = first + length_word % (tokens.len() - first);
             drop(tokens.splice(first..end, replacement).collect::<Vec<_>>());
@@ -465,9 +461,6 @@ impl FunctionRandomizer {
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/math_function__parser_tests.rs"]
 mod parser_tests;
-
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::_scaffold::evolution_trials::Draws;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/math_function__denom_randomizer_tests.rs"]

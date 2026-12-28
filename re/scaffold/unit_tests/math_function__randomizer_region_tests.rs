@@ -1,5 +1,6 @@
     //! `create_random_region` / `mutate_fine_tune` / `mutate_function` 的控制流（随机源注入）。
     use super::*;
+    use crate::_scaffold::evolution_trials::Draws;
 
     #[test]
     fn region_length_comes_from_normal_10_5_and_truncates() {
