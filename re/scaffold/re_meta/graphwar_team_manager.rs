@@ -1,6 +1,6 @@
 //! Reverse-engineering audit metadata for `graphwar_team_manager`.
 
-use crate::graphwar_team_manager::GraphwarTeam;
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 
 /// Niche discriminant byte returned by `Option<GraphwarTeam>::None`.
 pub const MISSING_TEAM_BYTE: u8 = 2;
@@ -46,5 +46,44 @@ impl TeamEvent {
             TeamEvent::TeamInfo { .. } => 5,
             TeamEvent::RemoveTeam { .. } => 4,
         }
+    }
+}
+
+/// Event subscriptions registered by `GraphwarTeamManager::new` as `(name, byte_len)`.
+pub const SUBSCRIBED_EVENTS: [(&str, usize); 2] = [
+    ("new_connection_event", 20),
+    ("entity_removed_event", 20),
+];
+
+impl GraphwarTeamManager {
+    /// Drains outbound wire tags from a standalone test instance not attached to a shared event pump.
+    pub fn take_outbox(&mut self) -> Vec<u16> {
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue
+            .borrow_mut()
+            .drain_tags()
+            .into_iter()
+            .map(|e| e.wire_tag())
+            .collect()
+    }
+
+    /// Returns `(team1_count, team2_count)` across all assigned entities.
+    pub fn counts(&self) -> (u32, u32) {
+        let mut c = (0u32, 0u32);
+        for team in self.data.lock().unwrap().teams.values() {
+            match team {
+                GraphwarTeam::Team1 => c.0 += 1,
+                GraphwarTeam::Team2 => c.1 += 1,
+            }
+        }
+        c
+    }
+
+    pub fn len(&self) -> usize {
+        self.data.lock().unwrap().teams.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.data.lock().unwrap().teams.is_empty()
     }
 }

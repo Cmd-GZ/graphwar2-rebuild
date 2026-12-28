@@ -2,6 +2,7 @@
 
 import unittest
 
+from android_grid import inline_release_end
 from android_ready import Image
 
 
@@ -46,6 +47,91 @@ class NodeSpillTest(unittest.TestCase):
         image.code[180], image.code[192] = image.code[192], image.code[180]
         with self.assertRaises(AssertionError):
             image.node_spill(self.sites)
+
+
+class SplitNodeSpillTest(unittest.TestCase):
+    sites = (40, 80, 120, 160, 200, 240, 280)
+
+    def sample(self):
+        image = Image.__new__(Image)
+        image.code = dict.fromkeys(range(0, 280, 4), ("nop", ""))
+        # Register preservation is checked against the instruction bytes.
+        image.rd = lambda address, size: bytes.fromhex("1f2003d5") * (size // 4)
+        image.code.update({
+            28: ("mov", "x1, x20"),
+            32: ("mov", "x0, x21"),
+            52: ("str", "x20, [sp, #0x98]"),
+            56: ("str", "x21, [sp, #0x88]"),
+            184: ("ldr", "x19, [sp, #0x88]"),
+            188: ("ldr", "x1, [sp, #0x98]"),
+            192: ("mov", "x0, x19"),
+            228: ("ldr", "x1, [sp, #0x98]"),
+            232: ("mov", "x0, x19"),
+            264: ("ldr", "x20, [sp, #0x98]"),
+            268: ("mov", "x0, x19"),
+            272: ("mov", "x1, x20"),
+        })
+        return image
+
+    def test_saved_words_reach_the_expected_casts(self):
+        image = self.sample()
+        image.node_spill(self.sites)
+        self.assertEqual(image.node_reloads, {200: (19, 0x88, 0), 280: (20, 0x98, 1)})
+
+    def test_swapped_overwritten_or_late_words(self):
+        for pc, ins in (
+            (52, ("str", "x21, [sp, #0x98]")),
+            (56, ("str", "x20, [sp, #0x88]")),
+            (76, ("str", "x21, [sp, #0x88]")),
+            (184, ("ldr", "x19, [sp, #0x98]")),
+            (188, ("ldr", "x1, [sp, #0x88]")),
+            (232, ("mov", "x0, x20")),
+            (264, ("ldr", "x20, [sp, #0x88]")),
+        ):
+            image = self.sample()
+            image.code[pc] = ins
+            with self.subTest(pc=pc), self.assertRaises(AssertionError):
+                image.node_spill(self.sites)
+        for pc in (52, 56):
+            image = self.sample()
+            image.code[pc], image.code[216] = image.code[216], image.code[pc]
+            with self.subTest(late=pc), self.assertRaises(AssertionError):
+                image.node_spill(self.sites)
+
+
+class GridReleaseTest(unittest.TestCase):
+    def test_release_uses_the_original_loader_and_owner(self):
+        code = {
+            4: ("ldr", "x21, [sp, #0x88]"),
+            8: ("add", "x20, sp, #0x1a0"),
+            12: ("ldr", "x1, [sp, #0x200]"),
+            16: ("cbz", "x1, #0x20"),
+            20: ("mov", "x0, x19"),
+            24: ("mov", "w2, #1"),
+            28: ("bl", "#0x400"),
+            32: ("ldr", "x8, [x22, #0x10]"),
+            36: ("sub", "x8, x8, #1"),
+            40: ("str", "x8, [x22, #0x10]"),
+            44: ("ldr", "x8, [x23, #0x10]"),
+            48: ("add", "x8, x8, #1"),
+            52: ("str", "x8, [x23, #0x10]"),
+            56: ("ldr", "w8, [sp, #0xa4]"),
+        }
+
+        def end(fragment):
+            return inline_release_end(fragment, 0, 0x400, 0xC0, 0x80, registers=True)
+
+        self.assertEqual(end(code), 56)
+        for pc, inst in (
+            (28, ("bl", "#0x404")),
+            (36, ("add", "x8, x8, #1")),
+            (40, ("str", "x8, [x23, #0x10]")),
+            (48, ("sub", "x8, x8, #1")),
+            (52, ("str", "x8, [x22, #0x10]")),
+            (56, ("ldr", "w8, [sp, #0x80]")),
+        ):
+            with self.subTest(pc=pc), self.assertRaises(AssertionError):
+                end(code | {pc: inst})
 
 
 if __name__ == "__main__":

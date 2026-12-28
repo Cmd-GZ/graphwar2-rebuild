@@ -56,6 +56,7 @@ class Image(A64):
         self.bl = {pc: int(arg[1:], 16) for pc, (op, arg) in self.code.items() if op == "bl"}
         self.uc.hook_add(UC_HOOK_CODE, self.step)
         self.root, self.backend, self.loader = self.alloc(0x1800), self.alloc(96), self.alloc(32)
+        self.node_reloads = {}
         self.handlers = {}
         self.source = ROOT / "src/graphwar_root_node.rs"
         print(self.digest, f"ready={self.ready:#x}")
@@ -99,9 +100,35 @@ class Image(A64):
         return self.rd(self.rq(p), n).decode(), *struct.unpack("<II", self.rd(p + 16, 8))
 
     def node_spill(self, sites):
-        """Trace the first Node word saved before the IAP_holder cast."""
+        """Trace the saved Node words used by the later holder casts."""
         first, fifth = sites[0], sites[4]
         setup = [self.code[p] for p in range(fifth - 24, fifth, 4)]
+        if ("ldr", "x19, [sp, #0x88]") in setup or ("ldr", "x1, [sp, #0x98]") in setup:
+            # Split spills after the input lookup. The first word is reloaded
+            # for IAP_holder and the second for GraphwarAdSwitch.
+            sixth, seventh = sites[5:7]
+            eq(self.code[first - 12], ("mov", "x1, x20"))
+            eq(self.code[first - 8], ("mov", "x0, x21"))
+            for slot, source in ((0x88, 21), (0x98, 20)):
+                stores = [
+                    p for p, (op, arg) in self.code.items()
+                    if first < p < seventh and op == "str" and arg.endswith(f", [sp, #{slot:#x}]")
+                ]
+                eq(len(stores), 1)
+                store = stores[0]
+                eq(store < fifth - 16, True)
+                eq(self.code[store], ("str", f"x{source}, [sp, #{slot:#x}]"))
+                check_preserved(self, first + 4, store, source)
+            for site in (fifth, sixth):
+                eq(self.code[site - 12], ("ldr", "x1, [sp, #0x98]"))
+                eq(self.code[site - 8], ("mov", "x0, x19"))
+            eq(self.code[seventh - 12], ("mov", "x0, x19"))
+            eq(self.code[seventh - 8], ("mov", "x1, x20"))
+            check_preserved(self, fifth - 12, seventh - 8, 19)
+            self.node_reloads = {fifth: (19, 0x88, 0), seventh: (20, 0x98, 1)}
+            for site, (reg, slot, _) in self.node_reloads.items():
+                eq(self.code[site - 16], ("ldr", f"x{reg}, [sp, #{slot:#x}]"))
+            return
         reload = ("ldr", "x20, [sp, #0x30]")
         move = ("mov", "x0, x20")
         if reload not in setup and move not in setup:
@@ -134,7 +161,11 @@ class Image(A64):
             if op == "mov" and (m := re.fullmatch(r"x([01]), x(\d+)", arg)):
                 index = int(m[1])
                 source = int(m[2])
-                if source == 20 and ("ldr", "x20, [sp, #0x30]") in (
+                reload = self.node_reloads.get(end)
+                if reload and index == reload[2]:
+                    eq(source, reload[0])
+                    self.wq(SP + reload[1], NODE[index])
+                elif source == 20 and ("ldr", "x20, [sp, #0x30]") in (
                     self.code[q] for q in range(begin, p, 4)
                 ):
                     eq(index, 0)
@@ -476,11 +507,19 @@ class Image(A64):
         )
         # The destination of the input store and the two backend users
         # can reload the root into three registers from one stack slot.
-        op, arg = self.code[start - 4]
+        reload_at = start - 4
+        if self.node_reloads:
+            # ready saves both Node words between the root reload and the input store.
+            eq(self.code[start - 8], ("str", "x20, [sp, #0x98]"))
+            eq(self.code[start - 4], ("str", "x21, [sp, #0x88]"))
+            reload_at -= 8
+        op, arg = self.code[reload_at]
         spill = op == "ldr" and re.fullmatch(rf"x{owner}, \[sp, #(0x[0-9a-f]+)\]", arg)
+        if self.node_reloads:
+            eq(bool(spill), True)
         if spill:
             slot = f"[sp, #{spill[1]}]"
-            capture, save = self.root_spill(start - 4, int(spill[1], 16))
+            capture, save = self.root_spill(reload_at, int(spill[1], 16))
             eq(self.code[start + 12], ("ldr", f"x19, {slot}"))
             owner = 19
         (offset,) = {

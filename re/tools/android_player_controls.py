@@ -48,10 +48,15 @@ def grid(path):
     if clean.inline_load:
         # Both stores follow the reachable update call. Dropping just one
         # should leave exactly its corresponding borrow outstanding.
-        for offset, leaked in ((20, (1, 0, 0)), (4, (0, 2**64 - 1, 0))):
+        releases = (
+            ((16, 0xF9000AC8), (4, 0xF9000AE8))
+            if clean.inline_regs
+            else ((20, 0xF9000928), (4, 0xF9000928))
+        )
+        for (offset, store), leaked in zip(releases, ((1, 0, 0), (0, 2**64 - 1, 0)), strict=True):
             bad = Grid(path, old_lazy=True)
             pc = bad.end - offset
-            tc.assertEqual(bad.rd(pc, 4), struct.pack("<I", 0xF9000928))
+            tc.assertEqual(bad.rd(pc, 4), struct.pack("<I", store))
             bad.wr(pc, struct.pack("<I", NOP))
             with tc.assertRaises(AssertionError) as failure:
                 bad.run(None)

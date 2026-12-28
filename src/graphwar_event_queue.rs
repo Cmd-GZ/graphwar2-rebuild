@@ -40,6 +40,7 @@ impl GraphwarEventQueue {
         self.buffering = buffering;
     }
 
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     /// Returns whether new events are currently routed to the staging buffer.
     pub fn is_buffering(&self) -> bool {
         self.buffering
@@ -59,6 +60,7 @@ impl GraphwarEventQueue {
         self.staged.clear();
     }
 
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     /// Returns the number of events currently held in the staging buffer.
     pub fn staged_len(&self) -> usize {
         self.staged.len()
@@ -79,6 +81,7 @@ impl GraphwarEventQueue {
         self.queue.drain(..).map(|entry| entry.event()).collect()
     }
 
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     /// Clears both the primary queue and the staging buffer.
     pub fn clear(&mut self) {
         self.queue.clear();

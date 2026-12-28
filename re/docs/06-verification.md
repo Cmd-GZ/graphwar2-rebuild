@@ -15228,3 +15228,63 @@ done
 "$P" -B re/tools/replay_export_scene.py --check --client "$DEBUG_CLIENT" --trace-debug
 "$P" -B re/tools/replay_export_scene.py --check --client "$PLAIN_CLIENT" --no-video
 ```
+
+## 605. 玩家和队伍的订阅与研究接口
+
+〔观测〕Linux 2.0.60 在 `0x455410` 和 `0x3c1fc0` 构造玩家与队伍管理器。两者都订阅新连接和实体移除。重发与移除回调分别在 `0x455160/0x455250`、`0x3c1cf0/0x3c1f40`。Android 另有独立的玩家写入入口 `0x49ce1c`。[归属对照](../tools/owner_sync.py)重跑八组夹具，覆盖 54 步级联、90 个通知及 27 步写入、42 个通知。[队伍对照](../tools/team_queue_pair.py)另以 Linux 普通、录像与 Rust 1.96.0 v0 玩家库核对，每库 279 次操作、13 个失败对照、310 个事件，其中重发 228 个。过期弱引用不会回调已释放的管理器。
+
+〔观测〕复查 [§591–592](#591-收到玩家移除和聊天通知时读哪些字段) 的入队与换队。每份映像在玩家归属检查中有 29 次分派、13 次泵送和 32 次出队。队伍检查中有 52 次远端调用、79 次入队、79 次出队，拒绝九个记录反例。固定分配顺序和在借用时改变输入均为检查手段。
+
+〔观测〕复原端保留两个订阅名、弱回调、真实队列和业务查询。玩家与队伍的旧测试队列、字段投影与订阅说明移至各自 `re_meta`。队伍计数辅助方法、玩家克隆和空管理器构造仅研究构建可用。事件处理器的排序编号清单、变体计数及队列状态查询和整体清空也从普通玩家 API 排除。开发库保留这些研究用法，库内测试按需访问队列。
+
+〔观测〕用 Rust 1.99.1 对 `c2d3d4ce` 和本次版本编译相同的外部调用。在 Linux、Windows GNU 和 Android ARM64 的普通玩家配置中，旧版可引用的 23 项在现行版本逐项被拒绝，包含 10 个模块项、10 个方法和 3 个特征实现。Linux 两种研究配置仍可引用。三端逐个检查 163 份集成测试的元数据，已有可编译集合无损失，新增下列三套。Linux 玩家 31 → 34 套，34 套实跑 234 项。另两端各 32 → 35 套，后两项仅代表编译。
+
+[玩家](../tests/graphwar_player_manager.rs)和[队伍](../tests/graphwar_team_manager.rs)测试以真实订阅触发通知。[归属测试](../tests/owner_sync_truth.rs)在玩家配置中分开输入与待发队列，处理完输入后先检查待发载荷，避免继续消费时混入下一轮级联。研究路径仍按单个事件分派。这些是回归检查，不能确证原作者没有同名辅助方法。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/owner_sync.py --check
+"$P" -B re/tools/team_queue_pair.py --check --player "$LINUX"
+"$P" -B re/tools/player_owner_ingress.py --check --negative --player "$LINUX" --player "$ARM"
+"$P" -B re/tools/team_ingress.py --check --negative --player "$LINUX" --player "$ARM"
+cargo test --offline --locked -p gw2-re --no-default-features --features player-build \
+  --test graphwar_player_manager --test graphwar_team_manager --test owner_sync_truth
+```
+
+## 606. 暂存事件追加到非空环形队列
+
+〔观测〕Linux 2.0.60 的 `add_event` 在 `0x3d353b` 根据队列 `+56` 的开关分流。`send_buffer` 在 `0x3d34ae` 克隆每条暂存事件，在 `0x3d3458` 更新主队列长度。`0x3d34d6` 先清零暂存长度，`0x3d34f3` 再释放暂存事件。
+
+〔逐位〕[队列对照](../tools/event_pump_pair.py)先运行原有 6 例普通或暂存、8 例借用冲突。Linux 原件与四种玩家库的 2,504 步规格化记录相同，另核对无订阅时的 23 步。四库为 Rust 1.99.1 普通与录像、1.96.0 传统与 v0 符号。旧库对应的源码行号必须与产物配对。
+
+〔观测〕每份映像另做两次非空刷新。主队列容量 8、头下标 5，已有 6 条 `TickReply`。另存 3 条带独立字符串的 `NameInfo`，分别在保留和关闭暂存开关后发送。两种情况下主队列都扩至容量 16，依次保留原 6 条和后加 3 条。三个副本互不重叠，和源分配也不重叠。再次刷新空暂存区不改变队列。消费完 9 条后副本均释放，暂存区容量、地址和开关不变。这两次单列，不改变原 14 例的分母。
+
+```bash
+.reference/venv/bin/python -B re/tools/event_pump_pair.py --check --player "$LINUX" --player "$VIDEO"
+```
+
+## 607. Android 节点句柄与外观控制器的两种保存方式
+
+〔观测〕纯玩家 ARM64 库 `3fce8de0ef14c9e2` 的 `ready` 从 `0x3e2110` 开始。旧探针在检查外观网格时找不到 `str x10`，在检查 `IAP_holder` 时则从未初始化的模拟栈取回空句柄。下列地址均属于这份复原库。
+
+- [节点初始化](../tools/android_ready.py)在 `0x3e23cc` 取根指针，随后 `0x3e23d0/0x3e23d4` 将节点两字分开保存在栈偏移 `0x98/0x88`。后续分别在 `0x3e3678` 和 `0x3e3760` 装回，抵达 `IAP_holder` 和 `GraphwarAdSwitch`。现在同时检查保存来源、位置、寄存器存活区间、两字实参及输入框两次绑定。三份历史库的检查记录与改动前逐字节相同。
+- [外观网格](../tools/android_grid.py)在 `0x3e2dcc` 从 `x23` 写入根的 `+0x1e0`。加载器在 `x22`，控制器内节点在 `x24`。循环会复用寄存器，调用更新前从 `sp+0xc0/0x70/0x80` 恢复三个指针，再核对接收者和纹理参数。[反例](../tools/android_player_controls.py)分别省去 `0x3e35ac/0x3e35b8` 的写回，逐项检出未释放的共享与独占借用。旧库仍检查从栈重载的两处写回。
+- 〔逐位〕原件 `0x44ded0/0x44fe3c` 与前后两份玩家库各 14 组规范化事件相符。完整加载有 1,475 个事件，包括 57 次订阅和 102 次引用计数检查。另以 `7d5eee14` 的玩家页源码定位历史构建，三库在单独核对引用计数检查后仍有 0、13、0 组差异，与先前结果相同。
+
+〔未知〕这些是离线局部执行与指令核验，未在 Android 设备上验证真实外观页面。单独出现缺指令或空句柄时，先核对保存和重载的两端。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/android_ready.py --check --negative --player "$ARM"
+"$P" -B re/tools/android_grid.py --check --player "$ARM"
+"$P" -B re/tools/android_player_controls.py --player "$ARM" --eager "$EAGER"
+"$P" -B re/tools/test_android_ready.py
+```
+
+## 608. 独立 Android 录像库与合成素材导出
+
+〔逐位〕按 [§599](#599-录像库的原生代码与-android-头文件) 以 `c2d3d4ce` 的干净导出重编两份录像库，均为 Rust 1.96.0、r27-beta2，Rust API 29。C++ API 21 对应 `01f4929726e6c9b9`，C++ API 29 对应 `ff11e5e02cebe092`。两份都在 [§604](#604-合成帧与实际回放的录像输出) 的完整 11 组中匹配原版 ARM64 的编码、封装和模拟文件接口收到的字节。与 Linux 原版校验过的 21 份输出仍一致。
+
+〔观测〕OpenH264 等代码的 814 个函数在两种配置下均仅 6 个函数体原始字节全同。C++ API 21 的 5,381 个差异指令字均可由重定位解释。API 29 的 5,388 个差异中有 7 个位于该范围之外。合成素材的 Linux 宿主在第 4 帧就绪，ARM64 常规与无网络权限两个测试包均完成导出和静态检查。
+
+〔未知〕本轮本机 Waydroid 两次会话都停留在 Android 开机动画，未取得容器地址，未安装测试包。未执行设备冷启动和设备上的片段导出。§600 的七次历史启动只覆盖当时的无录像包。

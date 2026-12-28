@@ -57,12 +57,6 @@ impl GraphwarTeam {
     }
 }
 
-/// Event subscriptions registered by `GraphwarTeamManager::new` as `(name, byte_len)`.
-pub const SUBSCRIBED_EVENTS: [(&str, usize); 2] = [
-    ("new_connection_event", 20),
-    ("entity_removed_event", 20),
-];
-
 /// Thread-safe entity-to-team mapping shared with shot and AI worker threads.
 #[derive(Debug, Default, Clone)]
 pub struct GraphwarTeamData {
@@ -83,7 +77,8 @@ impl GraphwarTeamData {
 
 /// Manages team assignments and synchronizes `TeamInfo` and `RemoveTeam` events.
 #[repr(C)]
-#[derive(Debug, Default)]
+#[derive(Debug)]
+#[cfg_attr(not(feature = "player-build"), derive(Default))]
 pub struct GraphwarTeamManager {
     pub self_weak: Weak<RefCell<Self>>,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -127,29 +122,18 @@ impl GraphwarTeamManager {
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
         handler.subscribe_to_event(
-            SUBSCRIBED_EVENTS[0].0,
+            "new_connection_event",
             Box::new(move |event| {
                 WeakCaller::call(replay.clone(), Self::send_all_info_events, event);
             }),
         );
         let removed = self.self_weak.clone();
         handler.subscribe_to_event(
-            SUBSCRIBED_EVENTS[1].0,
+            "entity_removed_event",
             Box::new(move |event| {
                 WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
             }),
         );
-    }
-
-    /// Drains outbound wire tags from a standalone test instance not attached to a shared event pump.
-    pub fn take_outbox(&mut self) -> Vec<u16> {
-        assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue
-            .borrow_mut()
-            .drain_tags()
-            .into_iter()
-            .map(|e| e.wire_tag())
-            .collect()
     }
 
     /// Assigns `entity_id` to `team` (overwriting any previous assignment) and emits `TeamInfo`.
@@ -219,26 +203,6 @@ impl GraphwarTeamManager {
         } else {
             GraphwarTeam::Team1
         }
-    }
-
-    /// Returns `(team1_count, team2_count)` across all assigned entities.
-    pub fn counts(&self) -> (u32, u32) {
-        let mut c = (0u32, 0u32);
-        for team in self.data.lock().unwrap().teams.values() {
-            match team {
-                GraphwarTeam::Team1 => c.0 += 1,
-                GraphwarTeam::Team2 => c.1 += 1,
-            }
-        }
-        c
-    }
-
-    pub fn len(&self) -> usize {
-        self.data.lock().unwrap().teams.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.data.lock().unwrap().teams.is_empty()
     }
 }
 

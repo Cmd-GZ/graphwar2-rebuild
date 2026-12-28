@@ -157,7 +157,7 @@ def reference_sites(vm, text):
     return vm.rq(0x8AED10), 0x14F0
 
 
-def inline_release_end(code, update, free, loader, owner):
+def inline_release_end(code, update, free, loader, owner, registers=False):
     """Stop after both borrows are released, before ready consumes its flag."""
 
     def spill(pc, reg):
@@ -169,7 +169,12 @@ def inline_release_end(code, update, free, loader, owner):
         return int(hit[1], 16)
 
     pc = update + 4
-    if code[pc][0] == "adrp":
+    if registers:
+        spill(pc, "x21")
+        eq(code[pc + 4][0], "add")
+        eq(re.fullmatch(r"x20, sp, #0x[0-9a-f]+", code[pc + 4][1]) is not None, True)
+        pc += 8
+    elif code[pc][0] == "adrp":
         # Some layouts schedule a page lookup and stack address before the drop.
         for off, op, operands in (
             (0, "adrp", r"x23, #0x[0-9a-f]+"),
@@ -186,12 +191,15 @@ def inline_release_end(code, update, free, loader, owner):
     eq(code[pc + 12], ("mov", "w2, #1"))
     eq(code[pc + 16], ("bl", f"#{free:#x}"))
     pc += 20
-    for slot, op in ((loader, "sub"), (owner, "add")):
-        eq(spill(pc, "x9"), slot)
-        eq(code[pc + 4], ("ldr", "x8, [x9, #0x10]"))
-        eq(code[pc + 8], (op, "x8, x8, #1"))
-        eq(code[pc + 12], ("str", "x8, [x9, #0x10]"))
-        pc += 16
+    for slot, op, base in ((loader, "sub", "x22"), (owner, "add", "x23")):
+        if not registers:
+            eq(spill(pc, "x9"), slot)
+            pc += 4
+            base = "x9"
+        eq(code[pc], ("ldr", f"x8, [{base}, #0x10]"))
+        eq(code[pc + 4], (op, "x8, x8, #1"))
+        eq(code[pc + 8], ("str", f"x8, [{base}, #0x10]"))
+        pc += 12
     flag = spill(pc, "w8")
     eq(len({size, loader, owner, flag}), 4)
     return pc
@@ -206,10 +214,14 @@ def inline_load_sites(vm, code, ready, sizes, one):
         return pc
 
     vm.start = site("ldr", "x8, [x22, #0x1a8]") - 4
-    store = site("str", "x10, [x9, #0x1e0]")
-    vm.load = store + 0x3C
+    (store,) = [
+        p for p, (op, args) in code.items()
+        if op == "str" and args in ("x10, [x9, #0x1e0]", "x23, [x9, #0x1e0]")
+    ]
+    vm.inline_regs = code[store][1].startswith("x23,")
+    alloc = store - (0x64 if vm.inline_regs else 0x68)
+    vm.load = alloc + 0xA4
     update = site("bl", f"#{vm.update:#x}")
-    alloc = store - 0x68
     eq(code[alloc], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
     eq(code[alloc - 4], ("mov", "w1, #8"))
     eq(code[alloc - 8], ("mov", "w0, #0x38"))
@@ -224,14 +236,44 @@ def inline_load_sites(vm, code, ready, sizes, one):
 
     vm.root_slot = spill(vm.start, "ldr", 22)
     vm.rc_slot = spill(alloc + 0x18, "str", 8)
-    vm.loader_slot = spill(vm.load - 4, "str", 8)
-    eq(spill(store - 8, "ldr", 9), vm.root_slot)
-    eq(spill(update - 12, "ldr", 0), vm.rc_slot)
-    eq(code[update - 8], ("add", f"x1, sp, #{vm.loader_slot:#x}"))
-    vm.end = inline_release_end(
-        code, update, one("__rustc::__rust_dealloc"),
-        spill(vm.load - 0x14, "str", 11), spill(alloc + 0x34, "str", 0),
-    )
+    if vm.inline_regs:
+        # This layout stores the controller from x23. The live node is x24.
+        eq(code[alloc + 0x0C], ("mov", "x23, x0"))
+        eq(code[alloc + 0x10], ("mov", "x24, x0"))
+        eq(code[alloc + 0x2C], ("str", "x20, [x24, #0x28]!"))
+        eq(code[store - 8], ("ldr", "x8, [x23, #0x10]"))
+        eq(spill(store - 4, "ldr", 9), vm.root_slot)
+        eq(code[store + 12], ("ldr", "x22, [x9, #0x1a0]"))
+        eq(code[store + 20], ("str", "x8, [x23, #0x10]"))
+        eq(code[store + 24], ("ldr", "x8, [x22, #0x10]"))
+        vm.owner_spill = spill(vm.load - 24, "str", 23)
+        eq(code[vm.load - 20], ("str", "x8, [x22, #0x10]"))
+        eq(code[vm.load - 16], ("add", "x8, x22, #0x18"))
+        eq(code[vm.load - 12], ("ldr", "x19, [x24]"))
+        vm.loader_slot = spill(vm.load - 8, "str", 8)
+        vm.loader_spill = spill(vm.load - 4, "str", 22)
+        eq(len({vm.root_slot, vm.rc_slot, vm.owner_spill, vm.loader_slot, vm.loader_spill}), 5)
+        # All three registers are reused in the item loops and reloaded before update.
+        for off, reg, slot in (
+            (0x90, 22, vm.loader_spill), (0x50, 20, vm.rc_slot), (0x48, 23, vm.owner_spill)
+        ):
+            eq(spill(update - off, "ldr", reg), slot)
+            check_preserved(vm, update - off + 4, update, reg)
+        eq(code[update - 12], ("add", f"x1, sp, #{vm.loader_slot:#x}"))
+        eq(code[update - 8], ("mov", "x0, x20"))
+        vm.end = inline_release_end(
+            code, update, one("__rustc::__rust_dealloc"), vm.loader_spill, vm.owner_spill, True
+        )
+        eq(code[vm.end + 4], ("tbz", f"w8, #0, #{vm.end + 20:#x}"))
+    else:
+        vm.loader_slot = spill(vm.load - 4, "str", 8)
+        eq(spill(store - 8, "ldr", 9), vm.root_slot)
+        eq(spill(update - 12, "ldr", 0), vm.rc_slot)
+        eq(code[update - 8], ("add", f"x1, sp, #{vm.loader_slot:#x}"))
+        vm.end = inline_release_end(
+            code, update, one("__rustc::__rust_dealloc"),
+            spill(vm.load - 0x14, "str", 11), spill(alloc + 0x34, "str", 0),
+        )
     eq(ready < vm.start < store < vm.load < update < vm.end <= ready + sizes[ready], True)
 
     # Three VBox exits share one unwrap. Five other missing values have
@@ -248,6 +290,24 @@ def inline_load_sites(vm, code, ready, sizes, one):
     eq(code[vm.load], ("cbz", f"x19, #{box:#x}"))
     for target in (box + 8, face + 8):
         eq(code[target], ("b", f"#{hat + 8:#x}"))
+    if vm.inline_regs:
+        # The shared VBox exit restores both pointers. Missing scene children
+        # restore only the loader. A texture lookup now takes a known loader.
+        eq(spill(hat + 8, "ldr", 23), vm.owner_spill)
+        eq(spill(hat + 12, "ldr", 22), vm.loader_spill)
+        eq(code[hat + 16], failed)
+        vm.ranges = [(vm.start, vm.end), (box, hat + 20)]
+        cold = [p for p in exits if code.get(p + 8) == failed or code.get(p + 12) == failed]
+        eq([exits[p] for p in cold], [["x8"]] * 5)
+        for i, p in enumerate(cold):
+            if i in (2, 4):
+                eq(spill(p + 8, "ldr", 22), vm.loader_spill)
+                eq(code[p + 12], failed)
+                vm.ranges.append((p, p + 16))
+            else:
+                eq(code[p + 8], failed)
+                vm.ranges.append((p, p + 12))
+        return
     eq(code[hat + 8], failed)
     vm.ranges = [(vm.start, vm.end), (box, hat + 12)]
     cold = [p for p in exits if p != hat and code.get(p + 8) == failed]
@@ -821,7 +881,12 @@ class Grid(A64):
                 sp = u.reg_read(arm.UC_ARM64_REG_SP)
                 eq(self.rq(sp + self.rc_slot), self.rc + 24)
                 eq(self.rq(sp + self.loader_slot), self.loader + 24)
-                eq((self.rq(sp + self.root_slot), g(23), g(19)), (self.root, self.rc + 40, 6))
+                node = g(24) if self.inline_regs else g(23)
+                eq((self.rq(sp + self.root_slot), node, g(19)), (self.root, self.rc + 40, 6))
+                if self.inline_regs:
+                    eq((g(22), g(23)), (self.loader, self.rc))
+                    eq(self.rq(sp + self.owner_spill), self.rc)
+                    eq(self.rq(sp + self.loader_spill), self.loader)
             else:
                 eq((x, self.rq(y) if self.player else y), (self.rc + 24, self.loader + 24))
             eq(self.rd(self.rc, 56), pack(1, 2, MASK, self.config, self.rc, 6, 1006))
@@ -835,6 +900,10 @@ class Grid(A64):
                     self.wq(self.host, 0)
             self.event("load")
         elif pc == self.update:
+            if self.inline_load and self.inline_regs:
+                eq((g(22), g(23)), (self.loader, self.rc))
+                eq(y, u.reg_read(arm.UC_ARM64_REG_SP) + self.loader_slot)
+                eq(self.rq(y), self.loader + 24)
             eq(x, self.rc + 24)
             eq(self.rq(self.config + 16), 0)
             eq(self.word(2 if self.player else 1), "yellow")

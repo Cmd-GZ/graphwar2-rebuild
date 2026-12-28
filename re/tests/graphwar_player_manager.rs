@@ -1,103 +1,241 @@
-//! `graphwar_player_manager` 的验收：**4 个方法（不是 3 个） / `PlayerInfo` 的载荷 / 级联 (6)**。
-//!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
-//!
-//! | 测试 | 钉住的东西 | 证据等级 |
-//! |---|---|---|
-//! | `four_methods_not_three` | 模块确实有 4 个方法（`add_player` 是第 4 个） | **逐位**（arm64 `.symtab` 独立符号 `0x49ce1c`） |
-//! | `two_subscriptions` | `new_connection_event`/`entity_removed_event` → 两个方法 | **逐位**（闭包 `adr` 目标） |
-//! | `player_info_is_two_u32` | 载荷 `+0x08` = `player_id`、`+0x0c` = `connection_id` | **逐位**（`stp w20,w19` + 全表拷贝 `ldur d0`） |
-//! | `add_player_writes_the_table` | key = `player_id`、value = `connection_id` | **逐位**（`insert(self+0x18, w1, w2)`） |
-//! | `cascade_only_when_connection_is_empty` | 该连接最后一人被删 ⇒ 发 (6) | **逐位**（`cmpq $0, len` + 事件 `+0x20`） |
-//! | `tags_match_the_event_table` | 13/6/5/14 与 `events.rs` 一致 | **逐位** |
-#![allow(dead_code)]
+//! 玩家归属、两条订阅与最后一人的移除。原件对照见 owner_sync.py。
+//! ARM64 0x49ce1c 有独立的 add_player，Linux 的分派还要检查内联调用。
 
-use gw2_rebuild::events;
+use gw2_rebuild::graphwar_event::{self as ge, Event, GraphwarEvent};
+use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
+use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
+use std::cell::RefCell;
+use std::rc::Rc;
 
-use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-use gw2_rebuild::graphwar_player_manager;
+type Queue = Rc<RefCell<GraphwarEventQueue>>;
 
-use graphwar_player_manager::*;
+fn bound() -> (
+    Rc<RefCell<GraphwarPlayerManager>>,
+    GraphwarEventHandler,
+    Queue,
+) {
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    let manager = GraphwarPlayerManager::new(&mut handler, queue.clone(), Default::default());
+    (manager, handler, queue)
+}
 
-/// 模块有 4 个方法：`new` / `add_player` / `send_all_info_events` / `handle_entity_removed_event`。
-///
-/// `docs/02` §18.1 只列了 3 个 —— 因为 `add_player` 在 x86 侧被内联进
-/// `remote_event_handler`（`panic::Location` `:66:26` / `:74:39` 落在宿主函数体内）。
+fn take(queue: &Queue) -> Vec<GraphwarEvent> {
+    let mut queue = queue.borrow_mut();
+    std::iter::from_fn(|| queue.get_event()).collect()
+}
+
+fn tags(events: &[GraphwarEvent]) -> Vec<Event> {
+    events.iter().map(GraphwarEvent::event).collect()
+}
+
 #[test]
 fn four_methods_not_three() {
-    // 四个方法都在这里被点名（编译期即证明它们存在）。
-    let mut m = GraphwarPlayerManager::default();
+    let (manager, _handler, queue) = bound();
+    let mut m = manager.borrow_mut();
     m.add_player(1, 2);
     m.send_all_info_events();
-    assert_eq!(m.take_outbox(), [events::Event::PlayerInfo; 2]);
-    m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 1 }));
+    let info = GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+        player_id: 1,
+        connection_id: 2,
+    });
+    let events = take(&queue);
+    assert_eq!(tags(&events), [Event::PlayerInfo; 2]);
+    assert_eq!(events, [info.clone(), info]);
+    m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+        entity_id: 1,
+    }));
     m.send_all_info_events();
-    assert_eq!(m.take_outbox(), [events::Event::ConnectionRemoved]);
+    let events = take(&queue);
+    assert_eq!(tags(&events), [Event::ConnectionRemoved]);
+    assert_eq!(
+        events,
+        [GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
+            connection_id: 2,
+            reason: None,
+        })]
+    );
 }
 
-/// 两条订阅，处理方法分别是"全量重播"与"删实体"。
 #[test]
 fn two_subscriptions() {
-    assert_eq!(SUBSCRIPTIONS.len(), 2);
-    assert_eq!(SUBSCRIPTIONS[0].name, "new_connection_event");
-    assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
-    assert_eq!(SUBSCRIPTIONS[1].name, "entity_removed_event");
-    assert_eq!(SUBSCRIPTIONS[1].handler, "handle_entity_removed_event");
-    assert_eq!(SUBSCRIPTIONS[0].name.len(), 0x14);
-    assert_eq!(SUBSCRIPTIONS[1].name.len(), 0x14);
+    let (manager, mut handler, queue) = bound();
+    let subscriptions = handler.subscribers();
+    assert_eq!(
+        subscriptions,
+        [("entity_removed_event", 1), ("new_connection_event", 1)]
+    );
+    for (name, _) in subscriptions {
+        assert_eq!(name.len(), 0x14);
+    }
+    #[cfg(not(feature = "player-build"))]
+    {
+        use gw2_rebuild::graphwar_player_manager::SUBSCRIPTIONS;
+        assert_eq!(SUBSCRIPTIONS.len(), 2);
+        assert_eq!(SUBSCRIPTIONS[0].name, "new_connection_event");
+        assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
+        assert_eq!(SUBSCRIPTIONS[1].name, "entity_removed_event");
+        assert_eq!(SUBSCRIPTIONS[1].handler, "handle_entity_removed_event");
+        assert_eq!(SUBSCRIPTIONS[0].name.len(), 0x14);
+        assert_eq!(SUBSCRIPTIONS[1].name.len(), 0x14);
+    }
+
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    for name in ["player_info_event", "connection_removed_event"] {
+        let seen = delivered.clone();
+        handler.subscribe_to_event(name, Box::new(move |event| {
+            seen.borrow_mut().push(event.clone());
+        }));
+    }
+    manager.borrow_mut().add_player(7, 100);
+    #[cfg(not(feature = "player-build"))]
+    {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        assert!(catch_unwind(AssertUnwindSafe(|| manager.borrow_mut().take_outbox())).is_err());
+        assert_eq!(manager.borrow().outbox_len(), 1);
+    }
+    let info = queue.borrow_mut().get_event().unwrap();
+    assert_eq!(info.event(), Event::PlayerInfo);
+    for (event, expected) in [
+        (
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 3 }),
+            Some(info),
+        ),
+        (
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 }),
+            Some(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
+                connection_id: 100,
+                reason: None,
+            })),
+        ),
+        (
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 4 }),
+            None,
+        ),
+    ] {
+        queue.borrow_mut().add_event(event);
+        handler.process_events();
+        assert_eq!(&*delivered.take(), expected.as_slice());
+        assert!(queue.borrow().is_empty());
+    }
+    assert_eq!(manager.borrow().get_player_connection_id(7), None);
+    let weak = Rc::downgrade(&manager);
+    drop(manager);
+    assert!(weak.upgrade().is_none());
+    queue.borrow_mut().add_event(GraphwarEvent::NewConnection(
+        ge::NewConnectionEvent { connection_id: 5 },
+    ));
+    handler.process_events();
+    assert!(delivered.borrow().is_empty());
 }
 
-/// `PlayerInfo`(13) 的载荷是**两个 u32**，`player_id` 在前。
 #[test]
 fn player_info_is_two_u32() {
-    assert_eq!(PlayerInfo::PAYLOAD_SIZE, 8);
-    assert_eq!(
-        (PLAYER_INFO_PLAYER_OFFSET, PLAYER_INFO_CONNECTION_OFFSET),
-        (0x08, 0x0c)
-    );
-    assert_eq!(PlayerInfo::tag_word(), 0x8000_0000_0000_000d);
-    // 一张表：`hash(self+0x38)` ⇒ hasher 相对表基 +0x20。
-    assert_eq!((PLAYER_MAP_OFFSET, PLAYER_MAP_HASHER_OFFSET), (0x18, 0x20));
-}
-
-/// `add_player` 写的是 `player_id → connection_id`，并向 (13) 广播同两个数。
-#[test]
-fn add_player_writes_the_table() {
-    let mut m = GraphwarPlayerManager::default();
-    m.add_player(7, 100);
-    assert_eq!(m.get_player_connection_id(7), Some(100));
-    m.send_all_info_events();
-    assert_eq!(m.take_outbox(), [events::Event::PlayerInfo; 2]);
-}
-
-/// 级联：**该连接的最后一个人**被删掉时才发 `ConnectionRemoved`(6)。
-#[test]
-fn cascade_only_when_connection_is_empty() {
-    let mut m = GraphwarPlayerManager::default();
-    m.add_player(1, 100);
-    m.add_player(2, 100);
-    m.add_player(3, 200);
-
-    let mut owned = m.get_players_from_connection(100);
-    owned.sort_unstable();
-    assert_eq!(owned, [1, 2]);
-    m.take_outbox();
-    for (entity_id, count) in [(1, 0), (2, 1), (3, 1), (3, 0)] {
-        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }));
-        assert_eq!(m.take_outbox(), vec![events::Event::ConnectionRemoved; count]);
+    let (manager, _handler, queue) = bound();
+    manager.borrow_mut().add_player(7, 100);
+    let event = queue.borrow_mut().get_event().unwrap();
+    let GraphwarEvent::PlayerInfo(payload) = &event else {
+        panic!("{event:?}")
+    };
+    assert_eq!((payload.player_id, payload.connection_id), (7, 100));
+    assert_eq!(size_of::<ge::PlayerInfoEvent>(), 8);
+    let start = std::ptr::from_ref(&event).addr();
+    assert_eq!(std::ptr::from_ref(&payload.player_id).addr() - start, 0x08);
+    assert_eq!(std::ptr::from_ref(&payload.connection_id).addr() - start, 0x0c);
+    let manager = manager.borrow();
+    let map = std::ptr::from_ref(&manager.players).addr();
+    assert_eq!(map - std::ptr::from_ref(&*manager).addr(), 0x18);
+    assert_eq!(std::ptr::from_ref(manager.players.hasher()).addr() - map, 0x20);
+    #[cfg(not(feature = "player-build"))]
+    {
+        use gw2_rebuild::graphwar_player_manager::*;
+        assert_eq!(PlayerInfo::PAYLOAD_SIZE, 8);
+        assert_eq!(
+            (PLAYER_INFO_PLAYER_OFFSET, PLAYER_INFO_CONNECTION_OFFSET),
+            (0x08, 0x0c)
+        );
+        assert_eq!(PlayerInfo::tag_word(), 0x8000_0000_0000_000d);
+        assert_eq!((PLAYER_MAP_OFFSET, PLAYER_MAP_HASHER_OFFSET), (0x18, 0x20));
     }
 }
 
-/// 判别值与项目事件表逐条一致；级联事件是 (6)。
+#[test]
+fn add_player_writes_the_table() {
+    let (manager, _handler, queue) = bound();
+    let mut m = manager.borrow_mut();
+    for connection_id in [100, 100, 200] {
+        m.add_player(7, connection_id);
+        assert_eq!(m.get_player_connection_id(7), Some(connection_id));
+        m.send_all_info_events();
+        let info = GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+            player_id: 7,
+            connection_id,
+        });
+        let events = take(&queue);
+        assert_eq!(tags(&events), [Event::PlayerInfo; 2]);
+        assert_eq!(events, [info.clone(), info]);
+        assert_eq!(m.get_num_players(), 1);
+    }
+    assert!(m.get_players_from_connection(100).is_empty());
+}
+
+#[test]
+fn cascade_only_when_connection_is_empty() {
+    let (manager, _handler, queue) = bound();
+    let mut m = manager.borrow_mut();
+    m.add_player(1, 100);
+    m.add_player(2, 100);
+    m.add_player(3, 200);
+    let mut owned = m.get_players_from_connection(100);
+    owned.sort_unstable();
+    assert_eq!(owned, [1, 2]);
+    assert_eq!(take(&queue).len(), 3);
+    for (entity_id, expected) in [(1, None), (2, Some(100)), (3, Some(200)), (3, None)] {
+        m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+            entity_id,
+        }));
+        let events = take(&queue);
+        let count = usize::from(expected.is_some());
+        assert_eq!(
+            tags(&events),
+            vec![Event::ConnectionRemoved; count]
+        );
+        if let Some(id) = expected {
+            let GraphwarEvent::ConnectionRemoved(payload) = &events[0] else {
+                panic!("{events:?}")
+            };
+            assert_eq!(payload.connection_id, id);
+            assert_eq!(payload.reason, None);
+            assert_eq!(
+                std::ptr::from_ref(&payload.connection_id).addr()
+                    - std::ptr::from_ref(&events[0]).addr(),
+                0x20
+            );
+        }
+    }
+}
+
 #[test]
 fn tags_match_the_event_table() {
-    assert_eq!(EVENT_PLAYER_INFO, events::Event::PlayerInfo as u16);
-    assert_eq!(EVENT_CONNECTION_REMOVED, events::Event::ConnectionRemoved as u16);
-    assert_eq!(SUBSCRIPTIONS[0].tag, events::Event::NewConnection as u16);
-    assert_eq!(SUBSCRIPTIONS[1].tag, events::Event::EntityRemoved as u16);
-    assert_eq!(ConnectionRemoved::tag_word(), 0x8000_0000_0000_0006);
-    // 级联事件里 `connection_id` 的位置（消费者 `game_state_manager` 读 `+0x20`）。
-    assert_eq!(CONNECTION_REMOVED_ID_OFFSET, 0x20);
-    assert_eq!(ConnectionRemoved::NONE_MARKER, 0x8000_0000_0000_0000);
+    for (name, event, tag) in [
+        ("new_connection_event", Event::NewConnection, 5),
+        ("entity_removed_event", Event::EntityRemoved, 14),
+        ("player_info_event", Event::PlayerInfo, 13),
+        ("connection_removed_event", Event::ConnectionRemoved, 6),
+    ] {
+        assert_eq!(Event::from_dispatch_name(name), Some(event));
+        assert_eq!(event.wire_tag(), tag);
+    }
+    #[cfg(not(feature = "player-build"))]
+    {
+        use gw2_rebuild::graphwar_player_manager::*;
+        assert_eq!(EVENT_PLAYER_INFO, Event::PlayerInfo as u16);
+        assert_eq!(EVENT_CONNECTION_REMOVED, Event::ConnectionRemoved as u16);
+        assert_eq!(SUBSCRIPTIONS[0].tag, Event::NewConnection as u16);
+        assert_eq!(SUBSCRIPTIONS[1].tag, Event::EntityRemoved as u16);
+        assert_eq!(ConnectionRemoved::tag_word(), 0x8000_0000_0000_0006);
+        assert_eq!(CONNECTION_REMOVED_ID_OFFSET, 0x20);
+        assert_eq!(ConnectionRemoved::NONE_MARKER, 0x8000_0000_0000_0000);
+    }
 }

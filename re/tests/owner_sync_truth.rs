@@ -35,7 +35,7 @@ struct Step {
 
 fn fields(event: GraphwarEvent) -> Vec<u64> {
     use GraphwarEvent::*;
-    let tag = u64::from(event.wire_tag());
+    let tag = u64::from(event.event().wire_tag());
     match event {
         PlayerInfo(ge::PlayerInfoEvent {
             player_id,
@@ -72,11 +72,29 @@ fn owner_snapshots_and_notifications() {
     for line in include_str!("../fixtures/owner_sync_truth.jsonl").lines() {
         let case: Case = serde_json::from_str(line).unwrap();
         let q = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::new(q.clone());
+        // Keep publications pending. The player handler only supports pumping to empty.
+        #[cfg(feature = "player-build")]
+        let incoming = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        #[cfg(not(feature = "player-build"))]
+        let incoming = q.clone();
+        let mut handler = GraphwarEventHandler::new(incoming.clone());
         let players = GraphwarPlayerManager::new(&mut handler, q.clone(), Default::default());
         let soldiers = GraphwarSoldierManager::new(&mut handler, q.clone(), Default::default());
         let teams = GraphwarTeamManager::new(&mut handler, q.clone(), Default::default());
         let positions = GraphwarPlanePosManager::new(&mut handler, q.clone());
+        #[cfg(feature = "player-build")]
+        let observed = {
+            let observed = Rc::new(RefCell::new(Vec::new()));
+            for name in ["new_connection_event", "entity_removed_event"] {
+                assert_eq!(handler.subscriber_count(name), 4);
+                let seen = observed.clone();
+                handler.subscribe_to_event(
+                    name,
+                    Box::new(move |event| seen.borrow_mut().push(event.clone())),
+                );
+            }
+            observed
+        };
         let update = |id: u32, args: &[u64]| match case.owner.as_str() {
             "Player" => players
                 .borrow_mut()
@@ -115,8 +133,15 @@ fn owner_snapshots_and_notifications() {
                     } else {
                         GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: key })
                     };
-                    q.borrow_mut().add_event(input.clone());
+                    incoming.borrow_mut().add_event(input.clone());
+                    #[cfg(not(feature = "player-build"))]
                     assert_eq!(handler.process_next_event(), Some((input, true)));
+                    #[cfg(feature = "player-build")]
+                    {
+                        handler.process_events();
+                        assert_eq!(observed.take(), [input]);
+                        assert!(incoming.borrow().is_empty());
+                    }
                 }
                 _ => panic!("{label}"),
             }
@@ -139,7 +164,7 @@ fn owner_snapshots_and_notifications() {
                     let bytes =
                         keys.map(|id| manager.get_team(id).map_or(2, GraphwarTeam::as_byte));
                     assert_eq!(lookup, bytes, "{label}");
-                    manager.len()
+                    manager.get_data().lock().unwrap().teams.len()
                 }
                 "PlanePos" => positions.borrow().get_all_positions().len(),
                 _ => unreachable!(),
@@ -194,9 +219,19 @@ fn team_lock_covers_publication_but_position_lock_ends_before_it() {
 fn checked_removal_methods_reject_other_events() {
     const WRONG: GraphwarEvent = GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 0 });
     for f in [
-        (|| GraphwarPlayerManager::default().handle_entity_removed_event(&WRONG)) as fn(),
+        (|| {
+            let q = Rc::default();
+            let mut h = GraphwarEventHandler::new(Rc::clone(&q));
+            let players = GraphwarPlayerManager::new(&mut h, q, Default::default());
+            players.borrow_mut().handle_entity_removed_event(&WRONG);
+        }) as fn(),
         || GraphwarSoldierManager::default().handle_entity_removed_event(&WRONG),
-        || GraphwarTeamManager::default().handle_entity_removed_event(&WRONG),
+        || {
+            let q = Rc::default();
+            let mut h = GraphwarEventHandler::new(Rc::clone(&q));
+            let teams = GraphwarTeamManager::new(&mut h, q, Default::default());
+            teams.borrow_mut().handle_entity_removed_event(&WRONG);
+        },
         || {
             GraphwarPlanePosManager::with_queue(Default::default())
                 .borrow_mut()

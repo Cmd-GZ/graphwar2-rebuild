@@ -6,6 +6,7 @@ and an empty subscription map. Use the guest name manager and its two real
 callbacks. NameInfo observers are inert probe callbacks. Borrow conflicts are
 injected at pump entry or the first observer, stopping at the panic entry.
 A fresh handler exercises empty-map delivery and destruction separately.
+Two additional checks flush a staged batch into a nonempty, wrapped deque.
 Use --previous-handler with the matching earlier source when checking an
 out-of-line dispatch build. No sockets, engine, real threads or fixture writes.
 """
@@ -679,6 +680,67 @@ def cycle(player, seed, staged):
     return b
 
 
+def wrapped_flush(player, image, buffering):
+    """Flush named events behind pending entries, with the primary ring wrapped."""
+    b = Bus(player)
+    check(b.image == image, "image changed during flush")
+    b.init_names()
+    queue = b.queue + 24
+
+    def state():
+        return struct.unpack("<7QB", b.rd(queue, 57))
+
+    def primary():
+        cap, data, head, size, *_ = state()
+        return [data + 72 * ((head + i) % cap) for i in range(size)]
+
+    def fields():
+        return [b.describe(p) for p in primary()]
+
+    prefix = [(2, tick) for tick in range(800, 806)]
+    for tag, tick in prefix:
+        b.put(tag, tick)
+    cap, _, head, size, *_ = state()
+    check((cap, head, size) == (8, 5, 6) and fields() == prefix, "wrapped primary")
+
+    b.wr(queue + 56, bytes([1]))
+    staged = [(60, 990 + i, name) for i, name in enumerate(("one", "二", "three"))]
+    src = [b.string_event(*event) for event in staged]
+    b.wr(queue + 56, bytes([buffering]))
+    *_, capacity, base, count, flag = state()
+    check(count == 3 and flag == buffering and fields() == prefix, "staged")
+    check([b.describe(base + 72 * i) for i in range(count)] == staged, "stage values")
+    check([b.rq(base + 72 * i + 16) for i in range(count)] == src, "stage ownership")
+    log = []
+
+    def on_clone(_):
+        check(state()[6] == 3 and state()[3] == 6 + len(log), "clone sequence")
+        log.append("clone")
+
+    def on_drop(_):
+        check(state()[6] == 0 and state()[3] == 9, "discard sequence")
+        log.append("drop")
+
+    for pc in b.s.clone_staged:
+        b.at(pc, on_clone)
+    b.at(b.s.drop_staged, on_drop)
+    b.uc.ctl_flush_tb()
+    b.invoke(b.s.flush, queue)
+    saved = state()
+    check(saved[0] == 16 and saved[4:] == (capacity, base, 0, flag), "flush state")
+    check(fields() == prefix + staged, "FIFO after flush")
+    dst = [b.rq(p + 16) for p in primary()[6:]]
+    check(len(set(dst)) == 3 and set(src).isdisjoint(dst), "deep copy")
+    check(all(p in b.blocks for p in dst) and all(p not in b.blocks for p in src), "free staged")
+    b.invoke(b.s.flush, queue)
+    check(state() == saved and fields() == prefix + staged, "empty stage")
+    check(log == ["clone"] * 3 + ["drop"] * 3, "clone/drop order")
+    b.invoke(b.s.pump, b.handler)
+    check(state()[3] == 0 and state()[4:] == saved[4:], "drain and retain storage")
+    check(all(p not in b.blocks for p in dst), "free clones")
+    print("wrapped flush", flag, "6 -> 9 -> 0, 3 independent copies, staged storage retained")
+
+
 def collision(player, when, held, pending):
     b = Bus(player)
     b.register(3)
@@ -777,6 +839,9 @@ def exercise(player, reference=None):
         print(
             f"PASS {player}: 6 FIFO and staging cases, 8 injected conflicts, {steps} matched steps; empty handler matched"
         )
+    for buffering in (False, True):
+        wrapped_flush(player, image, buffering)
+        gc.collect()
     return results
 
 

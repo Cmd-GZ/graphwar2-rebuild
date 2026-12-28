@@ -4,7 +4,9 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
+#[cfg(all(test, not(feature = "player-build")))]
+use crate::graphwar_event::Event;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
@@ -14,78 +16,13 @@ use crate::weak_caller::WeakCaller;
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::graphwar_player_manager::*;
 
-/// Event discriminant for `player_info_event`.
-pub const EVENT_PLAYER_INFO: u16 = 13;
-/// Event discriminant for `connection_removed_event`.
-pub const EVENT_CONNECTION_REMOVED: u16 = 6;
-/// Event discriminant for `new_connection_event`.
-pub const EVENT_NEW_CONNECTION: u16 = 5;
-/// Event discriminant for `entity_removed_event`.
-pub const EVENT_ENTITY_REMOVED: u16 = 14;
-
-/// Event subscription descriptor registered during [`GraphwarPlayerManager::new`].
-#[derive(Debug, Clone, Copy)]
-pub struct Subscription {
-    pub name: &'static str,
-    pub tag: u16,
-    pub handler: &'static str,
-}
-
-/// Event subscriptions installed by [`GraphwarPlayerManager::new`] in registration order.
-pub const SUBSCRIPTIONS: [Subscription; 2] = [
-    Subscription {
-        name: "new_connection_event",
-        tag: EVENT_NEW_CONNECTION,
-        handler: "send_all_info_events",
-    },
-    Subscription {
-        name: "entity_removed_event",
-        tag: EVENT_ENTITY_REMOVED,
-        handler: "handle_entity_removed_event",
-    },
-];
-
-/// Payload descriptor for `player_info_event`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PlayerInfo {
-    pub player_id: u32,
-    pub connection_id: u32,
-}
-
-impl PlayerInfo {
-    /// Wire event discriminant.
-    pub const TAG: u16 = EVENT_PLAYER_INFO;
-    /// Payload size in bytes (two `u32` fields).
-    pub const PAYLOAD_SIZE: usize = 8;
-    /// Niche-encoded 64-bit discriminant word.
-    pub const fn tag_word() -> u64 {
-        0x8000_0000_0000_0000 | EVENT_PLAYER_INFO as u64
-    }
-}
-
-/// Payload descriptor for a cascaded `connection_removed_event`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ConnectionRemoved {
-    pub connection_id: u32,
-}
-
-impl ConnectionRemoved {
-    /// Wire event discriminant.
-    pub const TAG: u16 = EVENT_CONNECTION_REMOVED;
-    /// Niche-encoded `None` sentinel for the optional `reason` field.
-    pub const NONE_MARKER: u64 = 0x8000_0000_0000_0000;
-    /// Niche-encoded 64-bit discriminant word.
-    pub const fn tag_word() -> u64 {
-        0x8000_0000_0000_0000 | EVENT_CONNECTION_REMOVED as u64
-    }
-}
-
 /// Maintains the `player_id -> connection_id` map and synchronizes player and connection lifecycle events.
 #[repr(C)]
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
+#[cfg_attr(not(feature = "player-build"), derive(Clone, Default))]
 pub struct GraphwarPlayerManager {
-    self_weak: Weak<RefCell<Self>>,
-    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    pub(crate) self_weak: Weak<RefCell<Self>>,
+    pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
     pub players: std::collections::HashMap<u32, u32>,
 }
@@ -116,14 +53,14 @@ impl GraphwarPlayerManager {
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
         handler.subscribe_to_event(
-            SUBSCRIPTIONS[0].name,
+            "new_connection_event",
             Box::new(move |_| {
                 WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
             }),
         );
         let removed = self.self_weak.clone();
         handler.subscribe_to_event(
-            SUBSCRIPTIONS[1].name,
+            "entity_removed_event",
             Box::new(move |event| {
                 WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
             }),
@@ -179,21 +116,6 @@ impl GraphwarPlayerManager {
                     },
                 ));
         }
-    }
-
-    /// Drains queued event tags from a standalone test instance's private event queue.
-    pub fn take_outbox(&mut self) -> Vec<Event> {
-        self.local_outbox().drain_tags()
-    }
-
-    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
-        assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut()
-    }
-
-    /// Returns the number of events currently queued in the shared event queue.
-    pub fn outbox_len(&self) -> usize {
-        self.event_queue.borrow().len()
     }
 
     /// Returns an iterator over all registered player IDs.

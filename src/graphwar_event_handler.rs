@@ -251,6 +251,7 @@ subscription_names! {
         GraphwarEvent::ClearBansRequest(ge::ClearBansRequestEvent {});
 }
 
+#[cfg(not(feature = "player-build"))]
 /// Number of event variants addressable by subscription name (`GameHeartbeat` and `VersionInfo` are unnamed).
 pub const NAMED_VARIANT_COUNT: usize = 72;
 
@@ -360,6 +361,7 @@ impl GraphwarEventHandler {
             .map_or(0, Subscribers::len)
     }
 
+    #[cfg(not(feature = "player-build"))]
     /// Returns sorted subscription IDs for `name`; runtime dispatch iterates in hash-table order.
     pub fn subscriber_ids(&self, name: &str) -> Vec<u32> {
         let mut ids = subscription_key(name)
