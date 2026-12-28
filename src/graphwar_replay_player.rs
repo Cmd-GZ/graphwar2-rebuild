@@ -72,8 +72,9 @@ impl GraphwarReplayPlayer {
         }
         // Append the tick of the final event in file order to both checkpoint tables.
         if let Some(last) = events.last() {
-            checkpoints.push(last.tick);
-            clip_checkpoints.push(last.tick);
+            let tick = last.tick;
+            checkpoints.push(tick);
+            clip_checkpoints.push(tick);
         }
         checkpoints.sort_unstable();
         checkpoints.dedup();
@@ -90,9 +91,11 @@ impl GraphwarReplayPlayer {
     /// Returns the first clip checkpoint strictly greater than `current`.
     pub fn get_next_clip_checkpoint(&self, current: u32) -> Option<u32> {
         let clips = &self.clip_checkpoints;
-        clips
-            .get(clips.partition_point(|&tick| tick <= current))
-            .copied()
+        let idx = match clips.binary_search(&current) {
+            Ok(index) => index + 1,
+            Err(index) => index,
+        };
+        clips.get(idx).copied()
     }
 
     fn dispatch(&mut self, index: usize, client: &mut GraphwarGameClient) {
@@ -145,7 +148,10 @@ impl GraphwarReplayPlayer {
     }
 
     pub fn go_to_next_checkpoint(&mut self, client: &mut GraphwarGameClient) {
-        let idx = self.checkpoints.partition_point(|&c| c <= self.tick);
+        let idx = match self.checkpoints.binary_search(&self.tick) {
+            Ok(index) => index + 1,
+            Err(index) => index,
+        };
         if let Some(&until) = self.checkpoints.get(idx) {
             self.inject_events(self.next_index(), until, client);
         }

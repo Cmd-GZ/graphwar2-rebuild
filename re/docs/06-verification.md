@@ -13497,3 +13497,42 @@ P=.reference/venv/bin/python
 ### 536.3. 研究构建中的回放保存
 
 〔观测〕沿用 [§415](#415-自动保存时的路径和文件生命周期) 的玩家保存顺序。去掉 `replay_store::engine_ready` 跨区调用，无绑定的研究构建清空事件，有绑定的研究构建在引擎未初始化时清空并返回，测试文件接管仍在最前。玩家原先就不执行该检查。`replay_path_pair.py --check --player LIB` 对三份新 Linux 库各复核十个路径和关闭用例以及未绑定入口。正式构建没有新增引擎就绪判断。
+
+## 537. 回放检查点的末项与精确命中
+
+### 537.1. 两张表的最后一次追加
+
+〔观测〕[构造探针](../tools/checkpoint_build.py)在 Linux `0x3d6d70` 和 Android `0x3d9878` 分别跟踪普通表、剪辑表。循环结束后取**文件末项**的 tick，先给普通表，再给剪辑表。Linux `0x3d6edc` 读到 EBX，`0x3d6f02 / 0x3d6f2a` 存入两表。Android `0x3d99b4` 读到 W21，`0x3d99d0 / 0x3d99f8` 存入。末项若也是状态切换，循环内的读取另计。只含一条无关事件时，两表均从空表扩容，中间没有重取末项。
+
+〔逐位〕两份原件与改前、改后各四库，每份运行 21 例，共投影 870 项，每项 80 字节。逐例核对输入事件头移入、两表排序去重结果、容量、空表头 `(0,4,0)`、输出偏移 0 与 88 的初值及未触碰的空隙。各自进入 `grow_one` 115 次、`ipnsort` 14 次。分配器用替身，非空指针按各自分配结果核对，未比较绝对地址。〔观测〕对象各字段最终写回顺序仍有差异。
+
+〔推断〕局部变量能表达一次读取。`7c25a29d` 的 Linux 普通、录像及 Android 库在两次追加中间会重读，Linux Rust 1.96 v0 库本来就只读一次。本次四库都只读一次。不能据此确定原版变量写法，未见玩家结果变化。
+
+### 537.2. 命中与插入点
+
+〔观测〕[前后查找探针](../tools/replay_seek_pair.py)给 `[2,4,9,16,99]` 传入 4 和 5。前进与剪辑均读下标 `2,1,2,1,2`，都选 9。五份原件在末次比较后分流，等值用命中位置加一，未命中用插入点。下表给入口和跳转，Windows 为 RVA。
+
+| 2.0.60 | 前进 | 剪辑 | 后退入口 |
+|---|---|---|---|
+| Linux | 0x3d68b0 → 0x3d6905 | 0x515140 → 0x515196 | 0x3d6bb0 |
+| Android | 0x3d929c → 0x3d930c | 0x40745c → 0x4074c0 | 0x3d9658 |
+| Windows | 0x18e5a0 → 0x18e5f7 | 0x12f190 → 0x12f1e7，另有 0x18e8a0 → 0x18e8f7 | 0x18e920 |
+| macOS Intel | 0x4fc80 → 0x4fcd5 | 0x30e70 → 0x30ec6 | 0x4ffa0 |
+| macOS ARM | 0xf2730 → 0xf27a0 | 0x149398 → 0x1493fc | 0xf2b00 |
+
+〔观测〕每份原件及八份新旧库各跑 432 次前后寻址与 216 次剪辑查询，Windows 独立剪辑入口另跑 144 次。时钟与注入使用替身。四份旧库的 `partition_point` 在区分例中走同一条路径，改用 `binary_search` 后四份都重现等值分流。对调新旧判断的 16 项反例全部拒绝，两份原件也均拒绝构造时重读的预期。〔推断〕去重表上的返回值相同，证据约束比较路径，无法确定原作者选择了哪个标准库方法。
+
+### 537.3. 复跑
+
+`P=.reference/venv/bin/python`。下面以同配置的普通 Linux 新旧库为例。构造探针复跑旧 1.96 v0 时改用 `--player`。省略库时只查原件，玩家项跳过。
+
+```bash
+"$P" re/tools/checkpoint_build.py --check --negative --reload "$OLD" --player "$LIB"
+"$P" re/tools/replay_seek_pair.py --check --negative --previous "$OLD" --player "$LIB"
+"$P" re/tools/replay_player_oracle.py --check
+cargo test --offline --locked --test replay_player_truth -- --nocapture
+"$P" re/tools/replay_scene.py --check --check-roots --check-life --check-lines --client "$C"
+"$P" re/tools/replay_export_scene.py --check --check-sizes --client "$VIDEO_CLIENT"
+```
+
+〔观测〕回放原件重跑 14 会话 153 步。冻结 401 份含 103183 条事件，2754 个普通和 1591 个剪辑检查点，Linux 与 Android 共 5568 次查询。Linux 开发、普通、录像三库各对照三段实录，每段 15 个界面状态，另查生命标记和曲线。普通版导出用 `--no-video`，仅生成截图。开发版用 `--trace-debug`，六次按键对照 33 条观测。录像版在 768×464、640×480、960×640 各解码一幅 PNG 与两段 H.264，帧数依次为 4/89、4/90、3/89。未主张编码内容逐位相同。
