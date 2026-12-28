@@ -286,9 +286,11 @@ impl MathFunction {
 
         let left = Self::simplify_recursive(tokens, i);
         let right = Self::simplify_recursive(tokens, i);
-        if let ([CONST(a)], [CONST(b)]) = (left.as_slice(), right.as_slice()) {
-            out.push(CONST(Self::evaluate_token(&t, 0.0, 0.0, 0.0, *a, *b)));
-            return out;
+        if left.len() == 1 && right.len() == 1 {
+            if let (CONST(a), CONST(b)) = (&left[0], &right[0]) {
+                out.push(CONST(Self::evaluate_token(&t, 0.0, 0.0, 0.0, *a, *b)));
+                return out;
+            }
         }
         out.push(t);
         out.extend_from_slice(&left);
