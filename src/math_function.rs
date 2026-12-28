@@ -196,14 +196,16 @@ impl MathFunction {
     pub fn evaluate_recursive(&self, x: f64, y: f64, dy: f64, i: &mut usize) -> f64 {
         let Some(token) = self.tokens.get(*i) else { return 0.0 };
         *i += 1;
-        let (left, right) = if is_unary_tag(*token) {
-            (self.evaluate_recursive(x, y, dy, i), 0.0)
-        } else if is_leaf_tag(*token) {
-            (0.0, 0.0)
-        } else {
-            let left = self.evaluate_recursive(x, y, dy, i);
-            let right = self.evaluate_recursive(x, y, dy, i);
-            (left, right)
+        let (left, right) = match token {
+            UNARY_MINUS | SQRT | LOG | LN | EXP | ABS | SIN | COS | TAN => {
+                (self.evaluate_recursive(x, y, dy, i), 0.0)
+            }
+            VAR_X | VAR_Y | VAR_DY | CONST(_) | LEFT_BRACKET | RIGHT_BRACKET => (0.0, 0.0),
+            ADD | SUBTRACT | MULTIPLY | DIVIDE | POW => {
+                let left = self.evaluate_recursive(x, y, dy, i);
+                let right = self.evaluate_recursive(x, y, dy, i);
+                (left, right)
+            }
         };
 
         Self::evaluate_token(token, x, y, dy, left, right)
@@ -234,7 +236,7 @@ impl MathFunction {
     /// Evaluate one token at the given coordinates with its operands already evaluated.
     #[inline]
     pub fn evaluate_token(t: &Token, x: f64, y: f64, dy: f64, a: f64, b: f64) -> f64 {
-        match *t {
+        match t {
             VAR_X => x,
             VAR_Y => y,
             VAR_DY => dy,
@@ -252,8 +254,8 @@ impl MathFunction {
             SIN => function_math::sin(a),
             COS => function_math::cos(a),
             TAN => function_math::tan(a),
-            CONST(value) => value,
-            LEFT_BRACKET | RIGHT_BRACKET => panic!("Invalid token {t:?}"),
+            CONST(value) => *value,
+            invalid => panic!("Invalid token {invalid:?}"),
         }
     }
 

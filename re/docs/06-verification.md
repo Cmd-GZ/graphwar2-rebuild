@@ -13237,3 +13237,36 @@ python -BI re\tools\windows_player_math.py --check --x87 x87_control.dll --playe
 .\build.cmd --portable --offline --build-only --fill-missing --fallback-font $Font
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 ```
+
+## 529. 求值的分支与尾跳
+
+〔观测〕2.0.60 的递归入口先取词元并推进游标，再判断需要几个操作数。Linux `0x4eba00` 递增后依次用 `0x1fe20` 和 `0xe0007` 判断一元和叶子，二元自调点是 `0x4eba44`、`0x4eba66`，一元是 `0x4eba8c`。括号属于叶子，到第二次分派才进入错误路径。Linux 独立算子与递归求值在 `0x4eb923`、`0x4ebaad` 比较 17，Android 对应 `0x445210`、`0x4453ac`。两平台的两张正常分派表各有 18 项。只在错误分支保存供 `Debug` 使用的词元引用。Linux 三处 `panic_fmt` 共用 `0x95fe90`，Android 共用 `0x8540a8`，均指向 `src/math_function.rs:184:24`。第三处来自化简，未据此断言它在正常输入上能触发。
+
+〔观测〕改动前的 `3c0a522c` 在正常路径也存下词元引用。用 §526 的 Windows GNU 普通数学调用配置逐项改变源码，记录独立算子和递归求值的 `.pdata` 长度，以及递归处七项数学运算的转移指令。
+
+| 受控变化 | 独立 / 递归字节 | 七处转移 | 报错列 |
+| --- | --- | --- | --- |
+| 基线 | 278 / 508 | call | 45 |
+| 只把括号臂改为 `_`，仍引用参数 | 288 / 517 | call | 18 |
+| 在兜底臂绑定借用 | 288 / 798 | jmp | 24 |
+| 再将递归取参改为穷举匹配 | 288 / 683 | jmp | 24 |
+| 原件 `0x2cab0`、`0x2cbd0` | 288 / 683 | jmp | 24 |
+
+〔逐位〕`eval_shape.py` 对 Windows 上表最后两行及 Linux 的两个入口分别比对。Linux 使用 rustc 1.96.0、无录像、仅生成 `cdylib`，原件 `0x4eb920`、`0x4eb9d0` 分别为 171、528 字节。每个函数只归零 14 处经解码确认的四字节位移，Linux 为 RIP 相对寻址，Windows 另含跨函数 `E8/E9`。位移位置、其余字节、18 项表相对函数首的偏移全部一致。内部跳转和自调不掩盖。另核七个数学目标、符号位和绝对值掩码、报错模板、定位和 20 个 `Debug` 名称。复原端报错列同为 24，行号为 258。对调 sin/cos、调换两种括号名或破坏掩码高半部均被拒绝。
+
+〔观测〕Linux 同源码默认同时生成 `rlib` 和 `cdylib` 时为 171、550 字节。间接自调替代三处直接自调。Android ARM64 本机 rustc 1.99.1 双产物交叉构建为 200、592 字节，原件为 200、600 字节。对 Linux、Android 原件和新旧 ELF 的 20 个合法词元逐项执行至普通返回、数学入口或报错格式化处。新实现只在错误路径保存该引用，递归处七项数学运算均为尾跳。旧版也能通过 §514 的调用计数检查。
+
+〔逐位〕Android 另用原件 `.comment` 指向的 rustc 1.96.0、NDK r27c 的 API 24 链接器重做对照。无录像双产物和仅 `cdylib` 两库均与原件 `0x44520c`、`0x4452d4` 的 200、600 字节相符。每个入口仅掩去三对 `ADRP/ADD`、一处 `ADR`、七处外跳 `B` 和一处 `BL` 的目标立即数。两张 18 项表的原始字节相同。数学目标按 PLT 指令与槽重定位逐项核实，另核 `Debug`、`panic_fmt`、模板和报错位置。此处只比较库内代码，未测设备运行。
+
+〔逐位〕在本机 Wine 中重跑 §527 的两档、每档 30,106 行。保留适配的 rustc 1.96.0、1.99.1 两库以及 1.96.0 自带 MinGW 的普通调用对照各为零差异。UCRT 普通调用对照也通过上述 Windows 静态检查，但在 `0x027f`、`0x037f` 各有 7,550、5,156 行不同。与 Windows 11 的记录分列。换用实际链接库后必须重测数值。
+
+〔推断〕兜底臂绑定和显式列举三类词元可以解释对照。另一个解引用写法也能复现两个函数体，无法唯一确定原作者写法。〔未知〕化简的其余指令、完整编译选项及其他发行配置。C-36 保持开放。
+
+在仓库根运行。Linux 选择 Rust 1.96.0 并使用单独的构建目录。`PLAIN` 来自 §526 的普通调用实验，`ADAPTED` 保留原有适配。
+
+```bash
+cargo rustc --offline --locked --release -p gw2-rebuild --no-default-features --features player-build --lib --crate-type cdylib
+"$P" -B re/tools/eval_shape.py --linux --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/eval_shape.py --check --player "$PLAIN"
+"$P" -B re/tools/token_dispatch.py --check --player "$PLAIN" --full "$ADAPTED"
+```

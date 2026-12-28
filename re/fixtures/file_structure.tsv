@@ -300,6 +300,6 @@ src/player_showcase.rs	59	PlayerShowcase::process	src/player_showcase.rs:130	6	2
 src/player_showcase.rs	72	PlayerShowcase::draw	src/player_showcase.rs:153	7	13	顺序一致	9	7	72..82	1	是	0x4e5400	S	—	0	9	63..71
 src/math_function.rs	52	—	—	1	0	未匹配	—	2	52..53	1	是	0x4eb830	—	—	—	—	—
 src/math_function.rs	75	MathFunction::new	src/math_function.rs:123	2	23	首个匹配	21	1	75..75	1	是	0x4ed670	S	—	0	21	54..74
-src/math_function.rs	184	MathFunction::simplify_recursive	src/math_function.rs:261	3	109	同锚组不可定序	108	1	184..184	3	否	0x4eb920,0x4eb9d0,0x4ebbe0	A	—	0	108	76..183
+src/math_function.rs	184	MathFunction::simplify_recursive	src/math_function.rs:263	3	109	同锚组不可定序	108	1	184..184	3	否	0x4eb920,0x4eb9d0,0x4ebbe0	A	—	0	108	76..183
 src/math_function.rs	285	—	—	4	101	未匹配	100	1	285..285	1	是	0x4ec160	—	—	0	100	185..284
-src/math_function.rs	452	FunctionRandomizer::mutate_fine_tune	src/math_function.rs:381	5	167	顺序一致	166	10	452..478	1	是	0x4ee720	S	—	0	166	286..451
+src/math_function.rs	452	FunctionRandomizer::mutate_fine_tune	src/math_function.rs:383	5	167	顺序一致	166	10	452..478	1	是	0x4ee720	S	—	0	166	286..451

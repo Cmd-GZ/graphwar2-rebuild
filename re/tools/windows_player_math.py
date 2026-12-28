@@ -29,8 +29,10 @@ TAGS = {"sin": 14, "cos": 15, "tan": 16, "exp": 12, "ln": 11, "log10": 10, "pow"
 FRAMES = {
     (370, "d5cb77e4be4376211adf682bff9667019eb1be23e4565bbfd63664eb0b6b7579"): "slice",
     (562, "56011348316a80208a396027d0332bd2c1a12dc35acda4a640d753cedeeac408"): "slice",
+    (255, "4c9f8a2efe216b119585449ea2feba67918e3cbde5a5d855e5198437c11809b2"): "vec",
     (263, "e5666b788fe6f4e79c27ee91f761b546b23a68ba565c5e3f4c5ae11ef53fc04e"): "vec",
     (508, "6804012e1e0430a80a597c67efb924853a8be9fa7ec387d391422fa5d10a27e7"): "vec",
+    (683, "dde1b0702225f8a2357fdc0c4e91d31fafa1298c32e886c761839c399d748576"): "vec",
 }
 
 
