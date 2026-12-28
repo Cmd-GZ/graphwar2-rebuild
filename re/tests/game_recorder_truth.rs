@@ -1,7 +1,8 @@
 //! Follow the offline backend fragment, real subscriptions and two save
-//! sites in tools/game_recorder_oracle.py. Only Godot file operations are
-//! replaced on the Rust side. The ordinary game queue delivers the events.
-use gw2_rebuild::_scaffold::{replay_store::ReplayStorage, replaydiff::gz::crc32};
+//! sites in tools/game_recorder_oracle.py. Intercept offline file operations
+//! and the save clock after normal event delivery and state transitions.
+use gw2_rebuild::_scaffold::replay_store::{with_storage, ReplayStorage};
+use gw2_rebuild::_scaffold::replaydiff::gz::crc32;
 use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
@@ -100,13 +101,7 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
         (22, 69)
     );
     let fs = Capture::default();
-    let recorder = GraphwarGameRecorder::new_with_storage(
-        &mut client.event_handler,
-        client.event_queue.clone(),
-        Rc::downgrade(&client.modules),
-        fs.clone(),
-    );
-    client.modules.borrow_mut().add_module(recorder);
+    client.start_game_recorder();
     assert_eq!(
         (client.modules.borrow().len(), subscriber_count(&client)),
         (23, 101)
@@ -139,7 +134,7 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
             fail: row.open_failed.unwrap_or_default(),
             ..Io::default()
         });
-        match row.op.as_str() {
+        with_storage(&rec, fs.clone(), || match row.op.as_str() {
             "tick" => {
                 client.tick();
                 client.event_handler.process_events();
@@ -152,9 +147,9 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
                     .add_event(entry(row.input.as_deref().unwrap()));
                 client.event_handler.process_events();
             }
-            "root_a" | "root_b" => rec.borrow_mut().save_game_with_storage(&fs),
+            "root_a" | "root_b" => rec.borrow_mut().save_game(),
             other => panic!("{other}"),
-        }
+        });
         assert_eq!(clock.borrow().current_tick, row.tick);
         let r = rec.borrow();
         assert_eq!(
@@ -209,4 +204,41 @@ fn registered_recorder_tracks_the_original_buffer_and_file_operations() {
         );
         assert_eq!(output, run.stdout);
     }
+}
+
+#[test]
+fn storage_scope_tracks_one_recorder_and_unwinds() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    client.start_game_recorder();
+    let first = client.get_module::<GraphwarGameRecorder>();
+    client.start_game_recorder();
+    let second = client.get_module::<GraphwarGameRecorder>();
+    assert!(!Rc::ptr_eq(&first, &second));
+    let fs = Capture::default();
+    let refs = (Rc::strong_count(&first), Rc::weak_count(&first));
+    with_storage(&first, fs.clone(), || {
+        assert_eq!(refs, (Rc::strong_count(&first), Rc::weak_count(&first)));
+        second.borrow_mut().save_game();
+        assert!(fs.0.borrow().ops.is_empty());
+        first.borrow_mut().save_game();
+        assert_eq!(fs.0.borrow().bytes.as_ref().unwrap().len(), 20);
+    });
+
+    let ops = fs.0.borrow().ops.clone();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        with_storage(&second, fs.clone(), || {
+            with_storage(&first, fs.clone(), || panic!("should reject nesting"));
+        });
+    }));
+    assert_eq!(
+        result.unwrap_err().downcast_ref::<&str>(),
+        Some(&"nested replay storage")
+    );
+    first.borrow_mut().save_game();
+    second.borrow_mut().save_game();
+    assert_eq!(fs.0.borrow().ops, ops);
+    with_storage(&second, fs.clone(), || second.borrow_mut().save_game());
+    assert_eq!(fs.0.borrow().ops, ops.repeat(2));
 }

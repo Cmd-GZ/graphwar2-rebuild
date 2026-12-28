@@ -1,6 +1,8 @@
 //! Structural checks. The original callback and gzip results live in
 //! game_recorder_truth.rs, obtained independently from the supplied ELF.
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_game_recorder::{STATE_ENDING_GAME, STATE_SETUP};
+use gw2_rebuild::_scaffold::replay_store::replay_path;
 use gw2_rebuild::events;
 
 use gw2_rebuild::graphwar_event_handler;

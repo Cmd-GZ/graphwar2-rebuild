@@ -1,16 +1,14 @@
 //! Replay storage for offline tests.
 
 use core::cell::RefCell;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::graphwar_event::GraphwarEvent;
-use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event_queue::GraphwarEventQueue;
-use crate::graphwar_game_recorder::{replay_path, GraphwarGameRecorder, REPLAY_DIR};
-use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::weak_caller::WeakCaller;
+use crate::graphwar_game_recorder::{GraphwarGameRecorder, REPLAY_DIR};
+
+pub fn replay_path(unix_secs: u64) -> String {
+    format!("{REPLAY_DIR}{unix_secs}")
+}
 
 /// Directory, clock and file operations used when saving a replay.
 pub trait ReplayStorage {
@@ -27,50 +25,58 @@ pub trait ReplayStorage {
     fn close(&self, file: &mut Self::File);
 }
 
-impl GraphwarGameRecorder {
-    /// Variant constructor using an injected [`ReplayStorage`] backend for in-memory testing.
-    pub fn new_with_storage<S: ReplayStorage + Clone + 'static>(
-        event_handler: &mut GraphwarEventHandler,
-        event_queue: Rc<RefCell<GraphwarEventQueue>>,
-        module_container: Weak<RefCell<GraphwarModuleContainer>>,
-        storage: S,
-    ) -> Rc<RefCell<Self>> {
-        Self::register(
-            event_handler,
-            event_queue,
-            module_container,
-            move |weak, event| {
-                WeakCaller::call(
-                    weak,
-                    |me, (event, storage)| me.save_event_with_storage(event, storage),
-                    (event, &storage),
-                );
-            },
-        )
-    }
+type Sink = Box<dyn Fn(&GraphwarGameRecorder)>;
 
-    fn save_event_with_storage(&mut self, event: &GraphwarEvent, storage: &impl ReplayStorage) {
-        let clock =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(self.module_container())
-                .unwrap();
-        let tick = clock.borrow().current_tick;
-        if self.append(tick, event) {
-            self.save_game_with_storage(storage);
+thread_local! {
+    static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
+}
+
+/// Redirect only the named recorder on this thread, keeping its original subscriptions.
+/// Borrowing the owner for the entire call keeps its identity stable without a new weak handle.
+pub fn with_storage<T>(
+    owner: &Rc<RefCell<GraphwarGameRecorder>>,
+    storage: impl ReplayStorage + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SINK.take();
         }
     }
 
-    pub fn save_game_with_storage(&mut self, storage: &impl ReplayStorage) {
-        storage.make_directory(REPLAY_DIR);
-        let path = replay_path(storage.unix_seconds());
-        if let Some(mut file) = storage.open_write(&path) {
-            self.write_game(|bytes| {
-                if let Some(bytes) = bytes {
-                    storage.store(&mut file, bytes);
-                }
-                storage.close(&mut file);
-            });
+    let id = Rc::as_ptr(owner);
+    SINK.with_borrow_mut(|slot| {
+        assert!(slot.is_none(), "nested replay storage");
+        *slot = Some(Box::new(move |recorder| {
+            if recorder.self_weak().as_ptr() == id {
+                store(recorder, &storage);
+            }
+        }));
+    });
+    let _guard = Reset;
+    run()
+}
+
+pub(crate) fn capture(recorder: &GraphwarGameRecorder) {
+    SINK.with_borrow(|slot| {
+        if let Some(save) = slot {
+            save(recorder);
         }
-        self.clear_recording();
+    });
+}
+
+fn store(recorder: &GraphwarGameRecorder, storage: &impl ReplayStorage) {
+    storage.make_directory(REPLAY_DIR);
+    let path = replay_path(storage.unix_seconds());
+    if let Some(mut file) = storage.open_write(&path) {
+        recorder.write_game(|bytes| {
+            if let Some(bytes) = bytes {
+                storage.store(&mut file, bytes);
+            }
+            storage.close(&mut file);
+        });
     }
 }
 

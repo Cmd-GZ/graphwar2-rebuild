@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from godot_pair import FILES, GAME, GODOT
+from godot_pair import FILES, GAME, GODOT, MOUSE_CLICK
 from self_audit_live import find_free_display_num
 
 HERE = Path(__file__).resolve().parent
@@ -89,43 +89,7 @@ func status():
         "save":clip.is_visible_in_tree(), "disabled":clip.disabled,
         "mute":AudioServer.is_bus_mute(0)}
 
-func mouse(node):
-    var row = {"visible":node.is_visible_in_tree(), "disabled":node.disabled,
-        "inside":false, "center_hit":false, "input":[], "pressed":0}
-    if not row.visible or row.disabled:
-        return row
-    var point = (node.get_global_transform_with_canvas() * (node.size * 0.5)).floor() + Vector2(0.5, 0.5)
-    row.point = [point.x, point.y]
-    row.icon = node.icon != null
-    row.inside = node.size.x > 0 and node.size.y > 0 and root.get_visible_rect().has_point(point)
-    if not row.inside:
-        return row
-    var motion = InputEventMouseMotion.new()
-    motion.position = point
-    motion.global_position = point
-    root.push_input(motion, true)
-    row.center_hit = root.gui_get_hovered_control() == node
-    if not row.center_hit:
-        return row
-    var seen = func(event):
-        if event is InputEventMouseButton:
-            row.input.append(event.pressed)
-    var count = func(): row.pressed += 1
-    node.connect("gui_input", seen)
-    node.connect("pressed", count)
-    for down in [true, false]:
-        var event = InputEventMouseButton.new()
-        event.position = point
-        event.global_position = point
-        event.button_index = MOUSE_BUTTON_LEFT
-        event.pressed = down
-        event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
-        root.push_input(event, true)
-    node.disconnect("gui_input", seen)
-    node.disconnect("pressed", count)
-    return row
-
-func run():
+""" + MOUSE_CLICK + r"""func run():
     var home = OS.get_environment("HOME")
     if not ProjectSettings.globalize_path("user://").begins_with(home + "/"):
         stop(5)

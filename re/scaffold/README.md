@@ -60,7 +60,7 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 
 * `events.rs` 复用 `graphwar_event.rs` 的事件编号。`protocol.rs`、`token.rs` 和 `plane.rs` 保留离线分析所需的转换和查询。
 
-* `replay_store.rs` 提供离线存储接口、替身注册和 `save_game_with_storage`，与玩家的 `save_game` 共用事件追加、JSONL 及 gzip 编码。`replay_recorder_model.rs` 保留独立构造与缓冲检查。`replay_reader_model.rs` 保留明文输入、错误分类、最大时刻等研究接口。
+* `replay_store.rs` 在 `with_storage` 的调用范围内为当前线程上指定的录制器提供离线文件和保存时钟，注册、事件到达、自动保存判断与清空仍经过客户端和录制器。`replay_recorder_model.rs` 保留独立构造、缓冲检查和无引擎时的文件调用。`replay_reader_model.rs` 保留明文输入、错误分类、最大时刻等研究接口。
 
 * `player_config_file.rs` 仅在开发构建重导出档案读写接口。档案状态、文本格式和实际 Godot I/O 位于原版同名模块。宿主接口不计入原版复原成果。
 

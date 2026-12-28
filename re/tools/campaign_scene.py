@@ -5,7 +5,20 @@ import json
 from pathlib import Path
 import subprocess
 
-from godot_pair import AUDIO_CLEANUP, ROOT, REPO_ROOT, isolated_home, pair
+from godot_pair import AUDIO_CLEANUP, REPO_ROOT, isolated_home, pair
+
+TARGET_SLOPE = r'''func target_slope():
+    var board = play.find_child("GraphwarPlane", true, false)
+    var positions = []
+    for spr in board.find_children("*", "Sprite2D", true, false):
+        if spr.visible and spr.get_parent().is_class("EntityDrawer") and not positions.has(spr.position):
+            positions.append(spr.position)
+    assert(positions.size() == 2)
+    var delta: Vector2 = positions[1] - positions[0]
+    assert(abs(delta.x) > 0)
+    return -delta.y / delta.x
+
+'''
 
 SCRIPT = r'''extends SceneTree
 const SAVE := "user://campaign.save"
@@ -138,18 +151,7 @@ func run():
         await restart(field, submitted, false)
     await finish_audio(node, active_generators(node))
 
-func target_slope():
-    var board = play.find_child("GraphwarPlane", true, false)
-    var positions = []
-    for spr in board.find_children("*", "Sprite2D", true, false):
-        if spr.visible and spr.get_parent().is_class("EntityDrawer") and not positions.has(spr.position):
-            positions.append(spr.position)
-    assert(positions.size() == 2)
-    var delta: Vector2 = positions[1] - positions[0]
-    assert(abs(delta.x) > 0)
-    return -delta.y / delta.x
-
-func leave_first():
+''' + TARGET_SLOPE + r'''func leave_first():
     press(play, "ask_exit_play")
     var confirm = node.find_child("ConfirmPlayExitPopUp", true, false)
     for i in 60:

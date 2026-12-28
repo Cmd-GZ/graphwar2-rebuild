@@ -15,6 +15,7 @@
 //! | `no_clock_in_this_layer` | 本层不推进 tick ⇒ 分工 (b) | **观测**（被调者里无时间函数） |
 use gw2_rebuild::_scaffold;
 use gw2_rebuild::_scaffold::replay_reader_model::*;
+use gw2_rebuild::_scaffold::replay_store::{compress_replay, replay_path};
 use gw2_rebuild::graphwar_game_recorder;
 use gw2_rebuild::graphwar_replay_reader;
 
@@ -39,7 +40,7 @@ fn replay_file_does_not_double_the_slash() {
     assert_eq!(replay_file(""), "user://replays/");
     // 与 recorder 侧同一口径
     assert_eq!(
-        graphwar_game_recorder::replay_path(1782642754),
+        replay_path(1782642754),
         replay_file("1782642754")
     );
 }
@@ -286,7 +287,7 @@ fn compressed_input_and_inflated_text_have_different_limits() {
     let mut text = "!".repeat(9_999_999);
     text.push('\n');
     text.push_str(LINE_B);
-    let mut bytes = graphwar_game_recorder::compress_replay(text.as_bytes());
+    let mut bytes = compress_replay(text.as_bytes());
     bytes.extend(gzip_stored(LINE_A));
     assert!(bytes.len() < FILE_READ_CAP as usize);
     let events = load_game("first", &bytes);

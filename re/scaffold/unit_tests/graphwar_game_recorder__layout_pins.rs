@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_game_recorder::*;
     use core::mem::{align_of, offset_of, size_of};
 
     /// 结构体 5 个字段的偏移与总尺寸（模块文档 §2 那张表的机检版）。

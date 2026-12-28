@@ -2,7 +2,8 @@
 //! GW2_ORACLE_PYTHON also replays the original load and save routines.
 use gw2_rebuild::_scaffold::replay_reader_model::{load_game, load_games};
 use gw2_rebuild::_scaffold::replaydiff::gz::crc32;
-use gw2_rebuild::graphwar_game_recorder::{compress_replay, EventInfo};
+use gw2_rebuild::_scaffold::replay_store::compress_replay;
+use gw2_rebuild::graphwar_game_recorder::EventInfo;
 use gw2_rebuild::graphwar_replay_reader::{replay_file, GraphwarReplayReader, FILE_READ_CAP};
 use std::io::Read;
 

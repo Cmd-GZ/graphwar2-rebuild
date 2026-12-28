@@ -12,10 +12,6 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::{re_meta::graphwar_game_recorder::*, replay_store::compress_replay};
-
 /// Replay output directory (with trailing slash).
 pub const REPLAY_DIR: &str = "user://replays/";
 
@@ -92,29 +88,14 @@ const _: () = {
 };
 
 #[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/replay_recorder_model.rs");
+#[path = "../re/scaffold/replay_recorder_model.rs"]
+mod offline;
 
 impl GraphwarGameRecorder {
     pub fn new(
         event_handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         module_container: Weak<RefCell<GraphwarModuleContainer>>,
-    ) -> Rc<RefCell<Self>> {
-        Self::register(
-            event_handler,
-            event_queue,
-            module_container,
-            |weak, event| {
-                WeakCaller::call(weak, Self::save_event, event);
-            },
-        )
-    }
-
-    pub(crate) fn register(
-        event_handler: &mut GraphwarEventHandler,
-        event_queue: Rc<RefCell<GraphwarEventQueue>>,
-        module_container: Weak<RefCell<GraphwarModuleContainer>>,
-        record: impl Fn(Weak<RefCell<Self>>, &GraphwarEvent) + Clone + 'static,
     ) -> Rc<RefCell<Self>> {
         let this = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
@@ -125,19 +106,17 @@ impl GraphwarGameRecorder {
                 last_state: None,
             })
         });
-        this.borrow_mut().subscribe_to_events(event_handler, record);
+        this.borrow_mut().subscribe_to_events(event_handler);
         this
     }
 
-    fn subscribe_to_events(
-        &mut self,
-        handler: &mut GraphwarEventHandler,
-        record: impl Fn(Weak<RefCell<Self>>, &GraphwarEvent) + Clone + 'static,
-    ) {
+    fn subscribe_to_events(&mut self, handler: &mut GraphwarEventHandler) {
         for name in SUBSCRIPTIONS {
             let weak = self.self_weak.clone();
-            let record = record.clone();
-            handler.subscribe_to_event(name, Box::new(move |event| record(weak.clone(), event)));
+            handler.subscribe_to_event(
+                name,
+                Box::new(move |event| WeakCaller::call(weak.clone(), Self::save_event, event)),
+            );
         }
     }
 
@@ -151,7 +130,7 @@ impl GraphwarGameRecorder {
         }
     }
 
-    pub(crate) fn append(&mut self, tick: u32, event: &GraphwarEvent) -> bool {
+    fn append(&mut self, tick: u32, event: &GraphwarEvent) -> bool {
         self.events.push(EventInfo {
             event: event.clone(),
             tick,
@@ -188,19 +167,16 @@ impl GraphwarGameRecorder {
         if test_files::save(self) {
             return;
         }
-        #[cfg(not(feature = "gdext-bindings"))]
-        self.events.clear();
+        #[cfg(not(feature = "player-build"))]
+        if offline::save_without_engine(self) {
+            self.events.clear();
+            return;
+        }
 
         #[cfg(feature = "gdext-bindings")]
         {
             use godot::classes::{file_access::ModeFlags, DirAccess, FileAccess};
             use std::time::{SystemTime, UNIX_EPOCH};
-
-            #[cfg(not(feature = "player-build"))]
-            if !godot::sys::is_initialized() {
-                self.events.clear();
-                return;
-            }
 
             DirAccess::make_dir_recursive_absolute(REPLAY_DIR);
             let name = SystemTime::now()

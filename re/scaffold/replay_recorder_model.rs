@@ -1,14 +1,14 @@
-// Offline recorder construction and inspection.
+//! Offline recorder construction and inspection.
+use super::*;
+use crate::_scaffold::re_meta::graphwar_game_recorder::INITIAL_LAST_STATE;
 
-/// Game state discriminants that trigger saving or buffer clearing.
-pub const STATE_ENDING_GAME: u8 = GameState::EndingGame as u8;
-pub const STATE_SETUP: u8 = GameState::Setup as u8;
-
-/// Replay state reported before the first state event.
-pub const INITIAL_LAST_STATE: u8 = 8;
-
-pub fn replay_path(unix_secs: u64) -> String {
-    format!("{REPLAY_DIR}{unix_secs}")
+pub(super) fn save_without_engine(recorder: &GraphwarGameRecorder) -> bool {
+    #[cfg(feature = "gdext-bindings")]
+    if godot::sys::is_initialized() {
+        return false;
+    }
+    crate::_scaffold::replay_store::capture(recorder);
+    true
 }
 
 impl Default for GraphwarGameRecorder {
@@ -33,10 +33,6 @@ impl GraphwarGameRecorder {
         if self.append(tick, &event) {
             self.save_game();
         }
-    }
-
-    pub(crate) fn clear_recording(&mut self) {
-        self.events.clear();
     }
 
     pub fn events(&self) -> &[EventInfo] {
