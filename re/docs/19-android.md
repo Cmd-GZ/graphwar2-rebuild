@@ -146,6 +146,10 @@ P=$PWD/.reference/venv/bin/python
 
 ---
 
+### 4.5 Android 构建环境与证据范围
+
+〔观测〕[两种 NDK 和两种数学提供者](06-verification.md#598-android-工具链与数学提供者)单独比较 F1–7 的 139 例。[录像库的头文件对照](06-verification.md#599-录像库的原生代码与-android-头文件)把 C++ 编译单元使用的 API 与主链接 API 分开。[七次冷启动](06-verification.md#600-waydroid-冷启动与错误消息去向)使用无录像合成测试包，不能替代手机、录像输出或原版 APK 对照。
+
 ## 5. Windows 2.0.60 PE 专项核对成果
 
 仓库中纳入了一套针对 Windows 2.0.60 `graphwarrust.dll` 的静态与 unicorn 核对夹具（16 份文本夹具 + `re/tools/windows_pe_check.py`），在 Linux 上验证结果如下〔逐位 / 观测〕：

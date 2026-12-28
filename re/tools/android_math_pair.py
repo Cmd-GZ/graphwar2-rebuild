@@ -29,13 +29,14 @@ def check(ok, *description):
         raise ValueError(description)
 
 
-def image(path, original=False):
+def image(path, original=False, *, label=None):
     m = ce.A64(path)
     if original:
         check(sha(m.data) == wd.GAME, "reference")
     symbols = subprocess.check_output(["nm", "-nSC", "--defined-only", path], text=True)
     check(Path(path).read_bytes() == m.data, "file changed")
     entry = {}
+    m.target_names = {}
     for s in symbols.splitlines():
         row = s.split(maxsplit=3)
         if len(row) != 4 or row[2] not in ("t", "T"):
@@ -50,6 +51,7 @@ def image(path, original=False):
             if row[-1].endswith((f"::{owner}::{name}", f"::{owner}>::{name}")):
                 check(name not in entry, "multiple", name)
                 entry[name] = tuple(int(v, 16) for v in row[:2])
+                m.target_names[name] = row[-1]
     check(entry.keys() == set(TARGETS), "symbols", entry)
     if original:
         check(
@@ -67,8 +69,9 @@ def image(path, original=False):
             if struct.unpack_from("<I", m.data, offset)[0] == 1
             and struct.unpack_from("<Q", m.data, offset + 16)[0] == ph["va"]
         ]
+    m.label = path if label is None else label
     print(
-        path,
+        m.label,
         sha(m.data),
         "align",
         sorted({p["align"] for p in m.phdrs}),
@@ -251,17 +254,6 @@ def main():
     for i, path in enumerate(paths):
         if not path.is_file() or any(path.samefile(other) for other in paths[:i]):
             p.error(f"require distinct input files, got {path}")
-    inputs = cf.load_inputs()
-    check(sha(Path(cf.PLAN).read_bytes()) == INPUTS_SHA, "input file drift")
-    check([len(inputs[f"F{i}"]) for i in range(1, 8)] == SIZES, "input matrix")
-    frozen = {
-        (row[0], row[2]): (bytes.fromhex(row[6]), int(row[7].split("ntok=")[-1]))
-        for row in [line.split("\t") for line in Path(cf.OUT).read_text().splitlines()]
-        if len(row) == 9
-        and row[1] == "eval"
-        and row[0] in ("F1", "F2", "F3", "F4", "F5")
-    }
-    check(len(frozen) == 103, "scalar fixtures")
     vms = [image(ce.SO_ANDROID, original=True)]
     for old, new in args.pair:
         a, b = image(old), image(new)
@@ -300,6 +292,23 @@ def main():
             else:
                 raise ValueError("whole-section control unexpectedly accepted")
         vms.append(other)
+    compare_functions(vms, args.negative)
+
+
+def compare_functions(vms, negative):
+    """Compare each candidate to the original within each math backend."""
+    check(len(vms) > 1 and sha(vms[0].data) == wd.GAME, "reference and candidate")
+    inputs = cf.load_inputs()
+    check(sha(Path(cf.PLAN).read_bytes()) == INPUTS_SHA, "input file drift")
+    check([len(inputs[f"F{i}"]) for i in range(1, 8)] == SIZES, "input matrix")
+    frozen = {
+        (row[0], row[2]): (bytes.fromhex(row[6]), int(row[7].split("ntok=")[-1]))
+        for row in [line.split("\t") for line in Path(cf.OUT).read_text().splitlines()]
+        if len(row) == 9
+        and row[1] == "eval"
+        and row[0] in ("F1", "F2", "F3", "F4", "F5")
+    }
+    check(len(frozen) == 103, "scalar fixtures")
     corpus = {}
     with wd.OUT.open() as data:
         for entry in csv.DictReader(
@@ -351,9 +360,9 @@ def main():
                 for vm in vms[1:]:
                     got = run(vm, row, paths)
                     if want != got:
-                        print("DIFF", vm.so, backend, key)
+                        print("DIFF", vm.label, backend, key)
                     validate(want, got)
-                if args.negative and i in (3, 7) and want[2] and not hits:
+                if negative and i in (3, 7) and want[2] and not hits:
                     negatives(want)
                     controls += 5
                 hits.update(t[0] for t in want[2])
@@ -390,7 +399,7 @@ def main():
             )
         check(set(total) == MATH, "coverage", total)
         print(backend, "total", sum(total.values()), dict(total))
-    if args.negative:
+    if negative:
         check(controls == 20, "negative controls")
     print(
         "PASS",

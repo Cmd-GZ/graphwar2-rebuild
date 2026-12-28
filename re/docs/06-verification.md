@@ -15065,3 +15065,81 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/android_ready.py --check --negative --player "$ARM"
 "$P" -B re/tools/android_ready_tail.py --check --negative --player "$ARM"
 ```
+
+## 598. Android 工具链与数学提供者
+
+〔观测〕从 `6549380a` 相同源码，用 Rust 1.96.0、`player-build`、release、不带编码器。每种 NDK 做 API 24 默认页对齐和 API 29 显式 16 KiB 对齐两库，构建目录各自独立。原件和候选都按 ELF 元数据、四个加载段、三个方法归属与实际加载字节认领。原件仍要求固定 SHA-256。
+
+| 库 | SHA-256 前缀 | 四个 LOAD 对齐 | 动态依赖 |
+|---|---|---|---|
+| 2.0.60 ARM64 原件 | `8a612e954a030f86` | 16 KiB | `libc++_shared.so`、`libdl.so`、`libm.so`、`libc.so` |
+| r27-beta2 API 24 | `e77c1bae645da016` | 4 KiB | 后三项 |
+| r27-beta2 API 29 | `767f14aec029d44d` | 16 KiB | 后三项 |
+| r27c API 24 | `9f5a901a27300df1` | 4 KiB | 后三项 |
+| r27c API 29 | `fe739034be75c2fc` | 16 KiB | 后三项 |
+
+〔逐位〕r27-beta2 API 29 与原件的 `.comment`（247 B）和 `.note.android.ident`（152 B）分别相等。下面仅比较**同一 API 的两份复原库**。三个函数分别同址同长，数字为不同字节数和总长。原件的 `calculate_function` 在 `0x3b5374`，长 1,020 B。
+
+| API | `.text` | `evaluate_token` | `evaluate_recursive` | `calculate_function` |
+|---|---|---|---|---|
+| 24 | 2,713 / 5,103,936 | 2 / 200 | 2 / 600 | 0 / 1,084 |
+| 29 | 3,288 / 5,103,936 | 2 / 200 | 2 / 600 | 0 / 1,084 |
+
+〔观测〕两组求值入口的差异仅在各自 `+0xb0`、`+0x23c` 的 `ADD X0, X0, #imm12`。配对解析 ADRP 后，两种 NDK 在 `0x17f0e0` 与 `0x17f038` 指向同一份 17 字节的 Invalid token 格式串。用 `--explain` 才要求这种具体差异。构建目录及链接布局也会变化，不能把整段差异都归因于 NDK。
+
+〔逐位〕同一数学提供者下，五份库各 139 例，F1–5 以预构造的词元调用 `evaluate_recursive`，F6–7 调用 `calculate_function`。每库每侧共 56,224 点，127,444 次数学调用。核对返回字节、词元消耗或点数、数学调用顺序和参数结果。宿主对照的一元函数走 glibc，2,714 次 `pow` 用 `crossarch_emu.pow_libm` 的 Python 实现。另一侧执行[固定 ARM64 库](19-android.md#44-waydroid-的-arm64-数学库样本)。两侧各自都与原件一致。
+
+〔逐位〕只在原件上换提供者，F3 `ln_neg1` 由 `fff8000000000000` 变成 `7ff8000000000000`。F6 `sinx_s001`、`tanx_s025`、`sinx_s0001` 和 F7 `sinx_times_y` 分别改动 93、1、1,588 和 15 个坐标分量，点数不变。此处选 F1–7，和含其他输入的 175 例台账分开计数。没有运行手机上的动态链接器或 Godot。
+
+〔观测〕新工具拒绝 14 个身份反例、两组各 5 个链接反例与 20 个行为反例。既有 `android_math_pair.py --pair` 五对共十一库（含原件）复测通过，`--other-target` 的三份独立目录反例仍因代码不同而拒绝。旧入口保留同布局要求。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/android_toolchain_pair.py --check --negative --explain \
+  --beta "$BETA24" "$BETA29" --r27c "$C24" "$C29"
+```
+
+## 599. 录像库的原生代码与 Android 头文件
+
+〔观测〕用 `39a5d2f6` 的独立玩家树、Rust 1.96.0、r27-beta2、`player-build,video-codecs`。Rust 链接、C 和 bindgen 用 API 29，单独改变 OpenH264 的 C++ 目标 API。预处理 `stdio.h`，21、22 的 `stderr` 展开成 `(&__sF[2])`，23、24、29 保留 `stderr`。21 和 22 的两份完整 ELF 逐字节相同（`8b3b92b9bac14f84`），23 和 29 的两份也相同（`42d7098b307b8992`）。另从 `725b888f` 两次重新导出，用[可选构建参数](18-build.md#42-android-录像库与头文件对照)独立构建 21（`0b41cc67ffd06bd3`）和 29（`fbbb1a2c08836127`）。
+
+### 599.1. 同名函数与重定位
+
+〔观测〕原件 `welsStderrTrace` 在 `0x65a83c` 使用 `__sF`。`android_codec_imports.py` 对照未定义符号的名称、版本、类型、绑定、可见性和动态重定位多重集。原件和 21、22 库各 126 个导入、120 项 JUMP_SLOT、3 项 GLOB_DAT、51 项 ABS64。23、29 库各多出 `stderr@LIBC` 和一项 GLOB_DAT。无录像 API 29 对照仅 96 个导入。按 C/C++ 编译单元计 855 个非空函数记录，含别名。额外 25 个 PLT 目标的 982 处直接调用或尾跳与全 `.text` 扫描一致。
+
+〔观测〕`android_codec_objects.py` 用**本地重建**的 API 21 目标文件解释原件，用各候选自己的目标文件解释候选。去除同址别名，逐一对照 814 个函数的 384,324 字节、6,046 个代码重定位项。保留非重定位位，检查绑定目标、GOT 松弛和原件 `0x69a000` 经 `0x844c98` 返回 `0x69a004` 的链接器修补。185 个有内容的数据对象共 18,766 字节，另 4 个 BSS 对象共 28 字节只查布局。核过 484 个 RELATIVE 和 51 个 ABS64 指针。
+
+| 源码与 C++ API | 与原件直接相等的字节 | 改变的 32 位字 | 落在原件侧重定位以外的差异字 |
+|---|---|---|---|
+| `39a5d2f6` 21 / 22 | 370,945 | 5,381 | 0 |
+| `39a5d2f6` 23 / 29 | 370,920 | 5,388 | 7 |
+| `725b888f` 21 | 371,292 | 5,380 | 0 |
+| `725b888f` 29 | 371,253 | 5,388 | 7 |
+
+〔逐位〕各库与原件直接全等的函数体只有 6 个。〔观测〕7 个差异字都在 `welsStderrTrace`。第一组五份映像（原件与四库）拒绝 36 个局部记录反例，另拒绝 7 个命令行反例，包括两次错配目标文件。〔推断〕原件的 C++ 编译单元符合旧式标准错误流展开。〔未知〕不能单独区分 API 21 和 22，不能据此确定原作者使用的命令、正式包最低 SDK 或动态运行库行为。
+
+### 599.2. 导出与实际启动的分界
+
+〔观测〕两次 `725b888f` 独立归档各检查 479 个文件和 45 个链接，源码目录比较一致。录像库的 Android 编译清单有 83 个 `src/` 输入和 1 个 `compat/` 输入，Linux 宿主库分别是 83 和 4，均无 `re/`。默认 C++ API 29 一组在 Linux 导入合成素材，主场景第 4 帧就绪。两个 ARM64 调试 APK 均核对扩展注册和内容、模板库、签名、16 KiB 对齐和资源差异。模板自带 `libc++_shared.so`，选择录像配置还要核对扩展本身的依赖和原生函数。此处没有在 Android 上安装这两个包，也没有用 APK 进行编码。
+
+## 600. Waydroid 冷启动与错误消息去向
+
+〔观测〕[§371](#371-android-纯玩家构建和启动)的旧包在无 INTERNET 时可见 `graphwar_logger.rs:65`。下表为另外七次无录像冷启动，均为 API 33、x86-64 Waydroid 上运行 ARM64，合成素材、目录发现与崩溃上报关闭。检查安装到设备的包摘要、冷启动活动、同进程日志和卸载记录。失败对照单列。
+
+| 提交 | 工具链 | 扩展 SHA-256 前缀 | 有 INTERNET，第 4 帧就绪 | 无 INTERNET，根节点占位且第 4 帧失败 |
+|---|---|---|---:|---:|
+| `1bfc1be7` | Rust 1.99.1，r27c | `95aef29876699dd5` | 2 | 2 |
+| `39a5d2f6` | Rust 1.96.0，r27-beta2 | `132cda60d305ab78` | 2 | 1 |
+
+〔观测〕这三次失败记录没有出现旧日志中的 panic 文本。离线执行 Android 原件的 GDExtension 初始化至安装钩子，`0x3b2ab4` 取得的回调在 `0x3b2f48`。把注册时的线程编号设为 17。编号相同时先在 `0x3b302c` 进入 `print_custom`，再在 `0x3b307c` 进入 `_eprint`。编号 18 和 `2^32+17` 均先在 `0x3b3058` 进入 `_eprint`，后一路相同。两份表内库及录像对照与原件的调用选择相同。旧库 `caa44560` 三次第一次都用 `print_custom`。此处替代了线程查询、格式化和最终输出。
+
+〔推断〕不同的输出选择可能解释为何只从 Godot 日志看不到该文本。〔未知〕真实失败时的线程关系和错误流内容没有实测。没有据此判断系统中未发生 panic，也未覆盖 ARM 手机或完整对局。
+
+```bash
+"$P" -B re/tools/android_panic_output.py --check --negative \
+  --player "$A" --player "$B" --previous "$OLD"
+"$P" -B re/tools/android_cold_start.py --check --extension "$A" --apk-dir "$APK_DIR" \
+  --ready "$RUN" 1 --control "$RUN" 2 --ready "$RUN" 3
+```
+
+`android_cold_start.py` 仅离线复核已留存的证据。第 N 次需要 `install-N`、`installed-N`（设备 APK 的 SHA-256）、`launch-N`（`am start -W`）、`log-N`（仅该应用的 threadtime）和 `uninstall-N`，同时使用导出目录内的 APK 和 `.xmltree`。至少提供一次正向启动，负对照预期本节的占位失败。缺文件、重复日志、错用其他包或把失败冒充就绪都应报错。

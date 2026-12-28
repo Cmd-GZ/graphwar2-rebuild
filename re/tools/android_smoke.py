@@ -23,12 +23,7 @@ import zlib
 import android_player
 from android_resources import alias_paths, inspect_resources
 import check_android_apk as manifest
-from check_player_build_isolation import (
-    check_binary,
-    check_player_exports,
-    read_nm_defined_symbols,
-    require,
-)
+from check_player_build_isolation import require
 from clean_player import (
     check_tree,
     make_test_font,
@@ -40,8 +35,8 @@ from build_client import check_engine_output
 GODOT = "8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e"
 TEMPLATES = "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011"
 VERSION = "4.7.2.stable"
-LINUX = "x86_64-unknown-linux-gnu"
-LIB = "libgw2_rebuild.so"
+LINUX = android_player.LINUX
+LIB = android_player.LIB
 FLAG = "GW2_SMOKE_FLAGS broker=off crash=off"
 
 # Import the build scripts in the exported source tree, not in the research checkout.
@@ -148,16 +143,12 @@ def templates(folder, archive):
     require((folder / "version.txt").read_text().strip() == VERSION, "template version")
 
 
-def libraries(build):
+def libraries(build, *, video_codecs=False):
     root, target = build / "src", build / "target"
-    android_player.verify(root, target)
+    android_player.verify(root, target, video_codecs=video_codecs)
+    android_player.verify_host(root, target, video_codecs=video_codecs)
     android = target / android_player.ANDROID / "release" / LIB
     host = target / LINUX / "release" / LIB
-    require(host.resolve(strict=True) == host, "aliased host library")
-    check_binary(host, LINUX)
-    problems = check_player_exports(read_nm_defined_symbols(host))
-    android_player.verify_inputs(root, host, is_android=False)
-    require(not problems, "\n".join(problems))
     return host, android
 
 
@@ -228,7 +219,40 @@ def stage(root, out, env, engine, host, android):
     return scene
 
 
-def inspect(apk, scene, digest, env, internet):
+def check_registration(z, scene):
+    registrations = "assets/.godot/extension_list.cfg"
+    extension = "gw2rebuild.gdextension"
+    require(
+        registrations in z.namelist()
+        and z.read(registrations).splitlines() == [f"res://{extension}".encode()]
+        and "assets/" + extension in z.namelist()
+        and z.read("assets/" + extension) == (scene / extension).read_bytes(),
+        "missing or changed Godot extension registration",
+    )
+
+
+def packed_libraries(apk, template, libraries, *, video_codecs):
+    # Godot already ships libc++ in the ordinary template. Its presence alone
+    # says nothing about the player extension's own DT_NEEDED entries.
+    expected = {
+        manifest.ENGINE,
+        manifest.EXTENSION,
+        f"lib/{manifest.ABI}/libc++_shared.so",
+    }
+    require(sorted(libraries) == sorted(expected), "unexpected libraries")
+    alignments = {}
+    for name in sorted(expected):
+        data = apk.read(name)
+        if name == manifest.EXTENSION:
+            image = android_player.android_image(data, video_codecs=video_codecs)
+            alignments[name] = image.alignments
+        else:
+            require(data == template.read(name), f"changed template library {name}")
+            alignments[name] = android_player.android_alignments(data)
+    return alignments
+
+
+def inspect(apk, scene, digest, env, internet, *, video_codecs=False):
     def command(*args):
         return subprocess.run(
             args,
@@ -247,13 +271,8 @@ def inspect(apk, scene, digest, env, internet):
     result = manifest.inspect(apk, digest, 1, "1.0", tree=tree, internet=internet)
     (apk.with_suffix(".xmltree")).write_text(tree)
     (apk.with_suffix(".signing")).write_text(signing)
-    expected = {
-        manifest.ENGINE,
-        manifest.EXTENSION,
-        f"lib/{manifest.ABI}/libc++_shared.so",
-    }
-    require(set(result["libraries"]) == expected, "unexpected libraries")
     with ZipFile(apk) as z:
+        check_registration(z, scene)
         doc = manifest.manifest(z.read("AndroidManifest.xml"))
         (sdk,) = doc.findall("uses-sdk")
         result["min_sdk"] = sdk.get("android:minSdkVersion")
@@ -277,10 +296,9 @@ def inspect(apk, scene, digest, env, internet):
                 and z.read(icon + "icon.xml") == tpz.read(icon + "themed_icon.xml"),
                 "icon reference or monochrome variant changed",
             )
-        result["alignments"] = {
-            name: android_player.android_alignments(z.read(name))
-            for name in sorted(expected)
-        }
+            result["alignments"] = packed_libraries(
+                z, tpz, result["libraries"], video_codecs=video_codecs
+            )
         result["resources"] = inspect_resources(z, scene)
     result.update(signature="verified", zipalign="16 KiB", sha256=sha256(apk))
     return result
@@ -334,9 +352,10 @@ def smoke(args):
         out, args.sdk.resolve(strict=True), args.java_home.resolve(strict=True)
     )
     templates(out / "data/godot/export_templates" / VERSION, args.templates)
-    host, android = libraries(build)
+    host, android = libraries(build, video_codecs=args.video_codecs)
     digest = sha256(android)
     scene = stage(build / "src", out, env, engine, host, android)
+    require(sha256(scene / LIB) == sha256(host), "staged host library changed")
 
     def run(name, *options):
         log = out / (name + ".log")
@@ -367,8 +386,10 @@ def smoke(args):
         and log.index(FLAG) < log.index(match[0]),
         "host readiness markers missing or repeated",
     )
-    elf = android_player.android(android)
+    elf = android_player.android(android, video_codecs=args.video_codecs)
     report = dict(host=match[0], godot=VERSION, extension_api=elf.api, ndk=elf.ndk)
+    if args.video_codecs:
+        report.update(video_codecs=True, encoding="not run")
     for internet in [True, False] if args.with_control else [True]:
         name = "smoke" if internet else "without-internet"
         (scene / "export_presets.cfg").write_text(
@@ -378,7 +399,9 @@ def smoke(args):
         log = run("export-" + name, "--export-debug", "AndroidLocal", apk)
         marker = f"Exported import aliases {len(alias_paths())}"
         require(log.splitlines().count(marker) == 1, "import aliases not exported")
-        report[name] = inspect(apk, scene, digest, env, internet)
+        report[name] = inspect(
+            apk, scene, digest, env, internet, video_codecs=args.video_codecs
+        )
     if args.with_control:
         report["differences"] = compare(out / "smoke.apk", out / "without-internet.apk")
     check_tree(build / "src")
@@ -390,6 +413,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("build-dir", "out", "godot", "templates", "sdk", "java-home"):
         parser.add_argument("--" + arg, type=Path, required=True)
+    parser.add_argument(
+        "--video-codecs",
+        action="store_true",
+        help="require both extensions from an android_player.py --video-codecs build",
+    )
     parser.add_argument(
         "--with-control",
         action="store_true",

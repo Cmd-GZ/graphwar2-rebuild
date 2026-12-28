@@ -8,15 +8,19 @@ from hashlib import sha256
 from collections import namedtuple
 from pathlib import Path
 import re
+import shlex
 import struct
 import subprocess
 
 from check_player_build_isolation import (
-    cargo_env,
     VIDEO_WRITER,
     audited_modules,
+    cargo_env,
+    check_binary,
     check_player_dep_info,
+    check_player_exports,
     parse_dep_info_files,
+    read_nm_defined_symbols,
     require,
 )
 from clean_player import check_tree, export_player
@@ -24,6 +28,8 @@ from extract_annotations import lex_rust_comments
 from windows_math_trial import GUARDED
 
 ANDROID = "aarch64-linux-android"
+LINUX = "x86_64-unknown-linux-gnu"
+LIB = "libgw2_rebuild.so"
 ENTRY = "gdext_rust_init"
 
 # Match the link profile of the Android 2.0.60 library. This value describes
@@ -136,7 +142,7 @@ def android_alignments(data: bytes) -> tuple[int, ...]:
     return tuple(p.align for p in _elf_tables(data)[3])
 
 
-def android_image(data: bytes) -> AndroidImage:
+def android_image(data: bytes, *, video_codecs: bool | None = None) -> AndroidImage:
     """Check the extension without loading it or relying on host readelf output."""
     programs, sections, names, loads = _elf_tables(data)
     table = data[names.offset : names.offset + names.size]
@@ -150,9 +156,20 @@ def android_image(data: bytes) -> AndroidImage:
         return s
 
     api, ndk = _identity(data, programs, section(b".note.android.ident", 7))
-    address = _entry(
+    address, needed = _entry(
         data, programs, loads, sections, section(b".dynsym", 11), section(b".dynstr", 3)
     )
+    if video_codecs is not None:
+        require(
+            needed.count(b"libc++_shared.so") == int(video_codecs),
+            "extension DT_NEEDED does not match the selected video profile",
+        )
+        if video_codecs:
+            require(
+                sorted(needed)
+                == [b"libc++_shared.so", b"libc.so", b"libdl.so", b"libm.so"],
+                "unexpected video extension dependencies",
+            )
     return AndroidImage(api, ndk, tuple(p.align for p in loads), address)
 
 
@@ -254,22 +271,38 @@ def _entry(data, programs, loads, sections, symbols, strings):
                 "entry outside executable code",
             )
             entries.append(addr)
-    return _one(entries, ENTRY)
+    return _one(entries, ENTRY), needed
 
 
-def android(path: Path) -> AndroidImage:
-    return android_image(path.read_bytes())
+def android(path: Path, *, video_codecs: bool | None = None) -> AndroidImage:
+    return android_image(path.read_bytes(), video_codecs=video_codecs)
 
 
-def verify(root: Path, target_dir: Path):
+def verify(root: Path, target_dir: Path, *, video_codecs=False):
     """Check the unstripped ARM64 Android library and the clean tree it came from."""
     root = root.resolve(strict=True)
     check_tree(root)
     release = target_dir.resolve(strict=True) / ANDROID / "release"
     require(release.resolve(strict=True) == release, "aliased release")
-    lib = release / "libgw2_rebuild.so"
-    count = verify_inputs(root, lib, is_android=True)
-    android(lib)
+    lib = release / LIB
+    count = verify_inputs(root, lib, is_android=True, video_codecs=video_codecs)
+    android(lib, video_codecs=video_codecs)
+    if video_codecs:
+        check_codec_symbols(lib, video_codecs=True)
+    return count
+
+
+def verify_host(root, target_dir, *, video_codecs=False):
+    """Validate the matching Linux extension before loading it in Godot."""
+    host = target_dir / LINUX / "release" / LIB
+    require(host.resolve(strict=True) == host, "aliased host library")
+    check_binary(host, LINUX)
+    problems = check_player_exports(read_nm_defined_symbols(host))
+    require(not problems, "\n".join(problems))
+    count = verify_inputs(
+        root.resolve(strict=True), host, is_android=False, video_codecs=video_codecs
+    )
+    check_codec_symbols(host, video_codecs=video_codecs)
     return count
 
 
@@ -350,7 +383,7 @@ def check_math_bindings(data, name, blocks, marker):
     require(re.findall(marker, "\n".join(code)) == expected, reason)
 
 
-def check_project_inputs(root, files, *, is_android):
+def check_project_inputs(root, files, *, is_android, video_codecs=False):
     def read(name):
         file = root / name
         require(file.is_file() and file.resolve() == file, f"missing or aliased input {name}")
@@ -360,6 +393,7 @@ def check_project_inputs(root, files, *, is_android):
         return sha256(read(name)).hexdigest()
 
     if is_android and digest("src/lib.rs") == LEGACY_ANDROID["src/lib.rs"]:
+        require(not video_codecs, "historical Android input profile excludes video codecs")
         for name, expected in LEGACY_ANDROID.items():
             require(digest(name) == expected, f"changed historical {name}")
         require(digest("src/math_function.rs") in LEGACY_CALLERS, "changed historical caller")
@@ -379,13 +413,29 @@ def check_project_inputs(root, files, *, is_android):
         for name, expected in CURRENT_ADAPTERS.items():
             require(digest(name) == expected, f"changed current {name}")
     # Current Android and macOS only require the worker guard.
-    errors = check_player_dep_info(files, android=is_android)
+    errors = check_player_dep_info(files, android=is_android, video_codecs=video_codecs)
     require(not errors, "\n".join(errors))
 
 
-def verify_inputs(root, lib, *, is_android):
+def check_codec_symbols(lib, *, video_codecs):
+    """Both codecs are linked into the unstripped library, outside its dynamic API."""
+    table = subprocess.check_output(["nm", "--defined-only", lib], text=True)
+    functions = {
+        row[2]
+        for line in table.splitlines()
+        if len(row := line.split()) == 3 and row[1] in ("t", "T")
+    }
+    codecs = {"WelsCreateSVCEncoder", "mp4_h26x_write_nal"}
+    if video_codecs:
+        missing = codecs - functions
+        require(not missing, f"missing codec functions in {lib}: {sorted(missing)}")
+    else:
+        require(codecs.isdisjoint(functions), f"unexpected codec functions in {lib}")
+
+
+def verify_inputs(root, lib, *, is_android, video_codecs=False):
     files = cargo_inputs(root, lib)
-    check_project_inputs(root, files, is_android=is_android)
+    check_project_inputs(root, files, is_android=is_android, video_codecs=video_codecs)
     for name in files:
         file = root / name
         require(
@@ -395,8 +445,10 @@ def verify_inputs(root, lib, *, is_android):
     return len(files)
 
 
-def android_env(target_dir, ndk):
+def android_env(target_dir, ndk, *, video_codecs=False, video_cxx_api=None):
     """Use the same linker, API level and page size for isolated comparisons."""
+    if video_cxx_api is not None:
+        require(video_codecs, "C++ header comparison requires video codecs")
     tools = ndk.resolve(strict=True) / "toolchains/llvm/prebuilt/linux-x86_64/bin"
     clang = tools / f"aarch64-linux-android{ANDROID_API}-clang"
     ar = tools / "llvm-ar"
@@ -408,20 +460,42 @@ def android_env(target_dir, ndk):
         CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=str(clang),
         CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS=f"-C link-arg=-Wl,-z,max-page-size={PAGE}",
     )
+    if video_codecs:
+        # Vary only the C++ headers in the OpenH264 comparison.
+        api = ANDROID_API if video_cxx_api is None else video_cxx_api
+        cxx = tools / f"aarch64-linux-android{api}-clang++"
+        sysroot = tools.parent / "sysroot"
+        require(
+            cxx.is_file() and sysroot.is_dir(),
+            "missing Android NDK C++ compiler or sysroot",
+        )
+        # cc and bindgen check the hyphenated target first.
+        for prefix in ("CC", "CXX", "AR", "BINDGEN_EXTRA_CLANG_ARGS"):
+            env.pop(f"{prefix}_{ANDROID}", None)
+        env.update(
+            CXX_aarch64_linux_android=str(cxx),
+            BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=shlex.join(
+                [f"--target={ANDROID}{ANDROID_API}", f"--sysroot={sysroot}"]
+            ),
+        )
     for key in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"):
         env.pop(key, None)
     return env
 
 
-def build(work, ndk):
+def build(work, ndk, *, video_codecs=False, video_cxx_api=None):
     """Export a fresh source tree. Build the extension and the host copy used by Godot."""
     work.mkdir(mode=0o700)
     root, target_dir = work / "src", work / "target"
     commit = export_player(root)
     print(f"Clean player inputs from {commit}", flush=True)
     check_tree(root)
-    env = android_env(target_dir, ndk)
-    for triple in (ANDROID, "x86_64-unknown-linux-gnu"):
+    env = android_env(
+        target_dir, ndk, video_codecs=video_codecs, video_cxx_api=video_cxx_api
+    )
+    if video_codecs:
+        print("Android C++ compiler", env["CXX_aarch64_linux_android"], flush=True)
+    for triple in (ANDROID, LINUX):
         subprocess.run(
             [
                 "cargo",
@@ -434,7 +508,7 @@ def build(work, ndk):
                 triple,
                 "--no-default-features",
                 "--features",
-                "player-build",
+                "player-build,video-codecs" if video_codecs else "player-build",
             ],
             cwd=root,
             env=env,
@@ -454,18 +528,47 @@ if __name__ == "__main__":
     )
     cli.add_argument("--target-dir", type=Path, help="Cargo output root for --source")
     cli.add_argument("--ndk", type=Path, help="unpacked Android NDK for --build")
+    cli.add_argument(
+        "--video-codecs",
+        action="store_true",
+        help="build or verify both Android and Linux extensions with OpenH264 and minimp4",
+    )
+    cli.add_argument(
+        "--video-cxx-api",
+        type=int,
+        choices=(21, 22, 23, ANDROID_API),
+        help="test an OpenH264 C++ header level during --build (link API stays 29)",
+    )
     args = cli.parse_args()
+    if args.video_cxx_api is not None and not (args.build and args.video_codecs):
+        cli.error("--video-cxx-api requires --build and --video-codecs")
     if bool(args.build) != bool(args.ndk) or bool(args.source) != bool(args.target_dir):
         cli.error("supply --build with --ndk or --source with --target-dir")
     try:
         src, dst = (
-            build(args.build.resolve(), args.ndk)
+            build(
+                args.build.resolve(),
+                args.ndk,
+                video_codecs=args.video_codecs,
+                video_cxx_api=args.video_cxx_api,
+            )
             if args.build
             else (args.source, args.target_dir)
         )
-        n = verify(src, dst)
-        image = android(dst / ANDROID / "release/libgw2_rebuild.so")
-    except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as exc:
+        n = verify(src, dst, video_codecs=args.video_codecs)
+        image = android(dst / ANDROID / "release" / LIB, video_codecs=args.video_codecs)
+        if args.video_codecs:
+            count = verify_host(src, dst.resolve(strict=True), video_codecs=True)
+            print(
+                f"{LINUX} {count} inputs, both libraries include video codecs. Encoding not run."
+            )
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        struct.error,
+        subprocess.CalledProcessError,
+    ) as exc:
         cli.exit(1, f"Android player check failed {exc}\n")
     print(
         f"{ANDROID} API {image.api} NDK {image.ndk} LOAD {image.alignments}, {ENTRY} at {image.entry:#x}, "

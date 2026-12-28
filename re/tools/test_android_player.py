@@ -1,6 +1,7 @@
 """Synthetic controls only. No host SDK, device, Cargo, or private references."""
 
 from pathlib import Path
+import shlex
 from struct import pack_into
 import sys
 import tempfile
@@ -23,7 +24,10 @@ CODE = 0x580
 SH = 0x600
 
 
-def ndk():
+VIDEO_DEPS = (b"libdl.so", b"libm.so", b"libc++_shared.so")
+
+
+def ndk(*extra_needed):
     image = bytearray(SH + 6 * 64)
     pack_into(
         "<16sHHIQQQI6H",
@@ -46,12 +50,16 @@ def ndk():
     )
     names = b"\0.note.android.ident\0.dynsym\0.dynstr\0.text\0.shstrtab\0"
     strings = b"\0libc.so\0gdext_rust_init\0gw2_parse_len\0"
+    needed = []
+    for name in extra_needed:
+        needed.append((1, len(strings)))
+        strings += name + b"\0"
     for i, (kind, flags, off, addr, size, align) in enumerate(
         [
             (1, 4, 0, 0, 0x500, 0x4000),
             (1, 5, CODE, 0x4000 + CODE, 32, 0x4000),
             (4, 4, NOTE, NOTE, 152, 4),
-            (2, 4, DYN, DYN, 112, 8),
+            (2, 4, DYN, DYN, 112 + 16 * len(needed), 8),
         ]
     ):
         pack_into(
@@ -88,6 +96,7 @@ def ndk():
     for i, (tag, value) in enumerate(
         [
             (1, 1),
+            *needed,
             (5, STR),
             (6, SYM),
             (10, len(strings)),
@@ -102,6 +111,22 @@ def ndk():
     image[STR : STR + len(strings)] = strings
     image[0x500 : 0x500 + len(names)] = names
     return bytes(image)
+
+
+def seed_tree(root, paths):
+    for name in INPUTS:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if name in {"src", "compat", "build_support", "client"}:
+            path.mkdir()
+        else:
+            path.touch()
+    for path in paths:
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.touch()
+    for name in m.CURRENT_ANDROID:
+        (root / name).parent.mkdir(exist_ok=True, parents=True)
+        (root / name).write_bytes((REPO_ROOT / name).read_bytes())
 
 
 class AndroidLibrary(unittest.TestCase):
@@ -131,6 +156,98 @@ class AndroidLibrary(unittest.TestCase):
         data = bytearray(ndk())
         pack_into("<" + fmt, data, offset, value)
         return bytes(data)
+
+    def test_extension_video_dependency(self):
+        video = ndk(*VIDEO_DEPS)
+        self.assertEqual(m.android_image(video, video_codecs=True).api, 29)
+        with self.assertRaisesRegex(ValueError, "DT_NEEDED"):
+            m.android_image(video, video_codecs=False)
+        for data in (
+            ndk() + b"libc++_shared.so",
+            ndk(*VIDEO_DEPS, b"libc++_shared.so"),
+            ndk(*VIDEO_DEPS, b"other.so"),
+            ndk(b"libc++_shared.so"),
+        ):
+            with self.assertRaises(ValueError):
+                m.android_image(data, video_codecs=True)
+
+    def test_selected_toolchain_and_codec_targets(self):
+        ndk_root = self.tmp / "ndk"
+        tools = ndk_root / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+        tools.mkdir(parents=True)
+        (tools / "llvm-ar").touch()
+        clang = tools / "aarch64-linux-android29-clang"
+        clang.touch()
+        target = self.tmp / "build"
+        self.assertEqual(
+            m.android_env(target, ndk_root)["CC_aarch64_linux_android"], str(clang)
+        )
+        cxx, sysroot = tools / (clang.name + "++"), tools.parent / "sysroot"
+        for missing in ("cxx", "sysroot"):
+            with (
+                self.subTest(missing=missing),
+                self.assertRaisesRegex(ValueError, "compiler or sysroot"),
+            ):
+                m.android_env(target, ndk_root, video_codecs=True)
+            if missing == "cxx":
+                cxx.touch()
+        sysroot.mkdir()
+        with (
+            patch.object(m, "export_player", return_value="synthetic"),
+            patch.object(m, "check_tree"),
+            patch.object(
+                m,
+                "cargo_env",
+                return_value={
+                    "CXX_aarch64-linux-android": "wrong",
+                    "BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android": "wrong",
+                    "CXX": "host",
+                },
+            ),
+            patch.object(m.subprocess, "run") as run,
+            patch("builtins.print"),
+        ):
+            m.build(target, ndk_root, video_codecs=True)
+        self.assertEqual(run.call_count, 2)
+        for call, triple in zip(run.call_args_list, (m.ANDROID, m.LINUX)):
+            args = call.args[0]
+            self.assertEqual(args[args.index("--target") + 1], triple)
+            self.assertEqual(
+                args[args.index("--features") + 1], "player-build,video-codecs"
+            )
+            self.assertIn("--no-default-features", args)
+            env = call.kwargs["env"]
+            self.assertEqual(env["CXX"], "host")
+            self.assertNotIn("wrong", env.values())
+            self.assertEqual(env["CXX_aarch64_linux_android"], str(cxx))
+            self.assertEqual(
+                env["CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"], str(clang)
+            )
+            self.assertEqual(
+                shlex.split(env["BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android"]),
+                ["--target=aarch64-linux-android29", f"--sysroot={sysroot}"],
+            )
+
+    def test_header_comparison_changes_only_cxx(self):
+        ndk_root = self.tmp / "ndk"
+        tools = ndk_root / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+        tools.mkdir(parents=True)
+        (tools.parent / "sysroot").mkdir()
+        (tools / "llvm-ar").touch()
+        (tools / "aarch64-linux-android29-clang").touch()
+        (tools / "aarch64-linux-android29-clang++").touch()
+        target = self.tmp / "build"
+        with self.assertRaisesRegex(ValueError, "requires video codecs"):
+            m.android_env(target, ndk_root, video_cxx_api=21)
+        with self.assertRaisesRegex(ValueError, "compiler or sysroot"):
+            m.android_env(target, ndk_root, video_codecs=True, video_cxx_api=21)
+        normal = m.android_env(target, ndk_root, video_codecs=True)
+        for api in (21, 22, 23, 29):
+            with self.subTest(api=api):
+                cxx = tools / f"aarch64-linux-android{api}-clang++"
+                cxx.touch()
+                env = m.android_env(target, ndk_root, video_codecs=True, video_cxx_api=api)
+                self.assertEqual(env, dict(normal, CXX_aarch64_linux_android=str(cxx)))
 
     def test_all_loads_and_table_bounds(self):
         for off, fmt, value in [
@@ -257,6 +374,8 @@ class AndroidLibrary(unittest.TestCase):
                 m.check_project_inputs(root, current, is_android=True)
             lib.write_bytes(b"src/lib.rs")
             m.check_project_inputs(root, old, is_android=True)
+            with self.assertRaisesRegex(ValueError, "historical Android input"):
+                m.check_project_inputs(root, old, is_android=True, video_codecs=True)
             for files in (current, old | {"re/scaffold/mod.rs"}):
                 with self.assertRaisesRegex(ValueError, "historical Android inputs"):
                     m.check_project_inputs(root, files, is_android=True)
@@ -311,13 +430,6 @@ class AndroidLibrary(unittest.TestCase):
         target = self.tmp / "out"
         release = target / m.ANDROID / "release"
         release.mkdir(parents=True)
-        for name in INPUTS:
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            if name in {"src", "compat", "build_support", "client"}:
-                path.mkdir()
-            else:
-                path.touch()
         lib = release / "libgw2_rebuild.so"
         lib.write_bytes(ndk())
         paths = [
@@ -326,12 +438,7 @@ class AndroidLibrary(unittest.TestCase):
             if x.name != "graphwar_video_writer.rs"
         ]
         paths.append(root / "compat/runtime/bot_workers.rs")
-        for path in paths:
-            path.parent.mkdir(exist_ok=True, parents=True)
-            path.touch()
-        for name in m.CURRENT_ANDROID:
-            (root / name).parent.mkdir(exist_ok=True, parents=True)
-            (root / name).write_bytes((REPO_ROOT / name).read_bytes())
+        seed_tree(root, paths)
         dep = lib.with_suffix(".d")
 
         def verify():

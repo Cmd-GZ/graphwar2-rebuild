@@ -381,6 +381,26 @@ unshare --user --map-root-user --net bash -ec 'ip link set lo up; exec "$@"' -- 
 
 查看 `$D/apk/report.json`。两个包都检查清单、签名、资源、ARM64 库身份和对齐。`host` 是 Linux 宿主上的主场景，`launch` 和 `original_comparison` 保留未执行。Android 的启动与原版逻辑另验，见[验证记录](06-verification.md#371-android-纯玩家构建和启动)。导出模板的最低 SDK 为 24，扩展以 API 29 链接，本轮只在 API 33 的 Waydroid 验证，不能据清单承诺 API 24 至 28 可用。
 
+### 4.2 Android 录像库与头文件对照
+
+在 §4.1 的环境中，`--video-codecs` 让 Android 扩展与 Linux 导入宿主都编入 OpenH264 和 minimp4。需要可用的 libclang 和 NDK 的 C++ 工具。两边都在导出树以 `--locked --offline` 构建。以下命令在仓库根运行，`NDK_BETA` 指向已解压的 r27-beta2。若要复核[原生函数对照](06-verification.md#599-录像库的原生代码与-android-头文件)，使用带相同 Android target 的 Rust 1.96.0，保留未剥离的库和各自的 Cargo 对象目录。
+
+```bash
+NDK_BETA="$PWD/.reference/rust-1.96-android/android-ndk-r27-beta2"
+python3 -B re/tools/android_player.py --build "$D/video" --ndk "$NDK_BETA" --video-codecs
+python3 -B re/tools/android_player.py --build "$D/header21" --ndk "$NDK_BETA" --video-codecs --video-cxx-api 21
+T21="$D/header21/target/aarch64-linux-android/release"
+T29="$D/video/target/aarch64-linux-android/release"
+L=libgw2_rebuild.so
+"$P" -B re/tools/android_codec_imports.py --check --negative --video "$T21/$L" --modern "$T29/$L"
+"$P" -B re/tools/android_codec_objects.py --check --negative --objects "$T21/build" \
+  --video "$T21/$L" "$T21/build" --modern "$T29/$L" "$T29/build"
+```
+
+默认 C、C++、bindgen 与链接均用 API 29。`--video-cxx-api` 仅在新建录像库时可用，改变 C++ 目标头文件，候选值为 21、22、23、29。两种检查器的 `--video` 指 21、22，`--modern` 指 23、29。检查器需要原版 Android 库及未裁剪的物证，不能用缺少符号的包替代。换源码后先核对入口与导入项，历史记录的二进制摘要仅对应当时的树。
+
+要导出合成测试包，沿用 §4.1 的隔离命令，将 `--build-dir "$D/build" --out "$D/apk"` 换成 `--video-codecs --build-dir "$D/video" --out "$D/video-apk"`。两端编译清单、函数、APK 中的扩展依赖及 Godot 注册都会检查。导出成功仍需另验设备和 MP4 内容。已保存的启动物证可按[冷启动记录](06-verification.md#600-waydroid-冷启动与错误消息去向)离线核对，录像包同时指定 `--video-codecs`。
+
 ## 5. 公开构建与本地物证
 
 [Native player checks](../../.github/workflows/native.yml) 在推送到 `master`、提交拉取请求和手动触发时运行。每一行均在对应的 [GitHub 托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 上检查系统、CPU 和 `rustc -vV` 的宿主三元组。
