@@ -16,7 +16,13 @@
 //! | `update_clears_rows_and_queues_reversed_order` | `update` 释放旧行、清空并按 `games.iter().rev()` 压入 `VecDeque` | **观测**（Linux `0x4c6cc0` / Win `0x180175f30` / arm64 `0x4caeec`） |
 //! | `play_replay_callback_reloads_and_sends_events` | `PlayReplayButton` 回调重读并发送到通道 | **观测**（Linux `0x4c69a0` / Win `0x180175c20` / arm64 `0x4cac88`） |
 //! | `process_pops_one_replay_per_frame_on_main_thread` | `process` 主线程每帧只弹 1 份回放 | **观测**（Linux `0x4c6f40` / Win `0x180176190` / arm64 `0x4cb138`） |
-#![allow(dead_code)]
+
+#[path = "../scaffold/replay_control_harness.rs"]
+mod replay;
+use replay::{
+    ReplayFiles, ReplayProcessStep, ReplayRowId, ReplayScreenHarness, ReplayScreenHost,
+    ReplaySelection,
+};
 
 use std::collections::HashMap;
 
@@ -130,19 +136,21 @@ fn entry_scene_and_label() {
 #[test]
 fn update_clears_rows_and_queues_reversed_order() {
     let mut host = MiniReplayHost {
-        games: vec!["1782640919".into(), "1782642754".into()],
+        games: vec!["1782640919".into(), "9".into()],
         files: HashMap::from([
-            ("1782640919".into(), vec![game_name_event("Older")]),
-            ("1782642754".into(), vec![game_name_event("Newer")]),
+            ("1782640919".into(), vec![game_name_event("A")]),
+            ("9".into(), vec![game_name_event("B")]),
         ]),
         ..Default::default()
     };
     let (handle, _rx) = ReplayScreenHarness::new([1, 2], &mut host);
     let mut c = handle.borrow_mut();
     assert_eq!(c.update(&mut host), 0);
-    // `update` 按 `games.iter().rev()` 压入队列：最新的排队首
+    // Reverse the directory list, even when that puts an older timestamp first.
+    assert_eq!(c.reader().games, host.games);
+    assert_eq!(c.pending_count(), 2);
     let queued: Vec<String> = c.pending_replays().iter().cloned().collect();
-    assert_eq!(queued, vec!["1782642754", "1782640919"]);
+    assert_eq!(queued, vec!["9", "1782640919"]);
 
     // 加载 2 帧后两行都上屏；再次 `update` 必须 `queue_free` 旧行并重建队列
     assert!(matches!(
@@ -154,13 +162,17 @@ fn update_clears_rows_and_queues_reversed_order() {
         ReplayProcessStep::Added { .. }
     ));
     assert_eq!(c.entry_count(), 2);
+    assert_eq!(c.row_id_of("9"), Some(&host.instantiated[0].0));
+    assert_eq!(c.row_id_of("1782640919"), Some(&host.instantiated[1].0));
 
-    host.games = vec!["1782642754".into()];
+    host.games = vec!["9".into()];
     let freed = c.update(&mut host);
     assert_eq!(freed, 2);
     assert_eq!(host.freed.len(), 2);
     assert_eq!(c.entry_count(), 0);
-    assert_eq!(c.pending_replays().len(), 1);
+    assert_eq!(c.row_id_of("9"), None);
+    assert_eq!(c.pending_count(), 1);
+    assert_eq!(c.pending_replays().front().unwrap(), "9");
 }
 
 #[test]
@@ -183,13 +195,23 @@ fn play_replay_callback_reloads_and_sends_events() {
 
     let mut click = host.callbacks.remove("1782642754").unwrap();
     let loads_before = host.load_games_calls;
+    let selected = host.files.get_mut("1782642754").unwrap();
+    *selected = vec![game_name_event("Replacement")];
     assert!(click(&mut host));
     assert_eq!(host.load_games_calls, loads_before + 1);
 
     let received = rx.try_recv().expect("PlayReplayButton 回调应发送事件流");
     assert_eq!(received.len(), 1);
-    assert_eq!(received[0], game_name_event("Match B"));
+    assert_eq!(received[0], game_name_event("Replacement"));
     assert!(rx.try_recv().is_err());
+
+    host.files.remove("1782642754");
+    assert!(click(&mut host));
+    assert!(rx.try_recv().unwrap().is_empty());
+    drop(rx);
+    assert!(!click(&mut host));
+    assert_eq!(host.load_games_calls, loads_before + 3);
+    assert_eq!(host.load_game_calls, ["1782642754"; 4]);
 }
 
 #[test]

@@ -39,6 +39,7 @@ SUITES = (
     "replay_player_truth",
     "replay_function_truth",
     "lobby_replay_control_truth",
+    "graphwar_replay_control",
     "diff_conv",
     "diffconv_parity",
     "replay_diff",

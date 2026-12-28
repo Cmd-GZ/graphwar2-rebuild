@@ -53,11 +53,13 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕直接调用 Rust API 时，离线构造和模式切换辅助接口只在研究配置保留。玩家配置请通过 `GraphwarModeManager::new` 创建带订阅的房间实例，模式文字仍用枚举的序列化名称。与 `1aed9d25` 的接口差异和测试范围见[验证 §580.1](06-verification.md#5801-玩家入口与研究接口)。
 
-〔观测〕从 `52c853dc` 及以前的玩家配置迁移 Rust 调用者时，将 `gw2_rebuild::events::{Event, GraphwarEvent}` 换成 `gw2_rebuild::graphwar_event::{Event, GraphwarEvent}`，将 `gw2_rebuild::game::GraphwarGameStateManager` 换成 `gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager`。这两个隐藏别名、`CommandAction` 和 `on_command` 仍可在研究配置下使用。玩家用[实际按钮入口](06-verification.md#583-后端实际接收的按钮命令)，两种按钮管理器的 `wired_button_count` 只保留给研究和测试。已按三目标编译核对全部 74 个事件编号，Linux 玩家配置另实跑 30 套 212 项，未对其他平台作相同运行声明。
+〔观测〕从 `52c853dc` 及以前的玩家配置迁移 Rust 调用者时，将 `gw2_rebuild::events::{Event, GraphwarEvent}` 换成 `gw2_rebuild::graphwar_event::{Event, GraphwarEvent}`，将 `gw2_rebuild::game::GraphwarGameStateManager` 换成 `gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager`。这两个隐藏别名、`CommandAction` 和 `on_command` 仍可在研究配置下使用。玩家用[实际按钮入口](06-verification.md#583-后端实际接收的按钮命令)，两种按钮管理器的 `wired_button_count` 只保留给研究和测试。已按三目标编译核对全部 74 个事件编号，`39a5d2f6` 的 Linux 玩家配置另实跑 30 套 212 项，未对其他平台作相同运行声明。
 
-〔观测〕从 `39a5d2f6` 迁移姓名和段位管理器时，请用 `GraphwarNameManager::new`、`GraphwarRankManager::new` 接入处理器、共享队列和模块表的弱引用，在实际队列读取 `GraphwarEvent::{NameInfo, RankInfo}`。研究库仍可用旧布局投影和独立测试队列。用 rustc 1.99.1 分别检查了 41 处旧用法，含 29 个模块项、8 个方法和 4 个 trait 实现。Linux 开发库两种配置仍可编译，Linux x86_64、Windows x64 GNU 和 Android arm64 玩家库均拒绝这些用法。对 163 套测试逐套生成玩家版元数据，能编译的由 30、31、31 套各增一套（姓名）。本次 Linux 实跑其中 31 套共 218 项。跨目标元数据不代表运行结果。
+〔观测〕从 `39a5d2f6` 迁移姓名和段位管理器时，请用 `GraphwarNameManager::new`、`GraphwarRankManager::new` 接入处理器、共享队列和模块表的弱引用，在实际队列读取 `GraphwarEvent::{NameInfo, RankInfo}`。研究库仍可用旧布局投影和独立测试队列。用 rustc 1.99.1 分别检查了 41 处旧用法，含 29 个模块项、8 个方法和 4 个 trait 实现。Linux 开发库两种配置仍可编译，Linux x86_64、Windows x64 GNU 和 Android arm64 玩家库均拒绝这些用法。对 163 套测试生成玩家版元数据，经[历史勘误](06-verification.md#653-玩家测试元数据的历史勘误)复核，能编译的由 31、32、32 套各增一套（姓名）。`44012490` 在 Linux 实跑其中 31 套共 218 项。跨目标元数据不代表运行结果。
 
-〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 76 份共 253 行命中，其中 `_scaffold` 102 行、`../re/` 151 行。颜色管理器沿用一处条件导出，两个特效管理器各增加一处，用于在研究配置下保留原有接口。`check_status.py` 按行复核，包含注释和未启用的条件分支。同一行即使两项都出现，合计也只算一次。实际库的编译输入按每次构建的依赖文件另数，两者都不衡量函数复原率。
+〔观测〕原先仅在研究配置下可从 `graphwar_replay_control` 引入的 `ReplayFiles`、`ReplayProcessStep`、`ReplayRowId`、`ReplayScreenHarness`、`ReplayScreenHost` 和 `ReplaySelection` 已随[离线宿主](../scaffold/replay_control_harness.rs)改由两套集成测试直接加载。请参考[列表测试](../tests/graphwar_replay_control.rs)的引入方式。玩家库调用入口未变。
+
+〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 76 份共 252 行命中，其中 `_scaffold` 102 行、`../re/` 150 行。回放列表的离线宿主改由两套测试直接引入，控制器仍在研究配置下加载目录诊断。颜色管理器沿用一处条件导出，两个特效管理器各增加一处，用于在研究配置下保留原有接口。`check_status.py` 按行复核，包含注释和未启用的条件分支。同一行即使两项都出现，合计也只算一次。实际库的编译输入按每次构建的依赖文件另数，两者都不衡量函数复原率。
 
 〔观测〕提交 `02149296` 的同一份玩家源码清单在禁用外网的环境下得到以下结果。每次使用新的构建目录，复用工具链和第三方依赖缓存。列数取自本次编译的依赖文件，`src/` 包括 `lib.rs`。
 
@@ -485,7 +487,9 @@ GW2_REQUIRE_REPLAY_SNAPSHOT=1 GW2_PARITY_FULL=1 cargo test --release --offline -
 
 `check_player_build_isolation.py` 未指定原版库时会单列 `original_exports_check`。默认文件不存在则显示 `skipped`，此时只核对固定符号集。显式传入 `--orig-so` 会要求文件存在。`v3_source_gap_audit.py --check` 要求所有声明扫描的台账存在且有数据，即使某张表无需登记缺口。
 
-〔观测〕本轮 Linux 无私有文件的副本编入 19 组，16 组执行了 122 项，3 组全部忽略，合计 10 项忽略。分别给 9 个含忽略项的测试目标追加 `-- --ignored`，10 项均失败，0 项通过。另以 `--features gdext-bindings --test wave4_slice3a_truth -- --ignored live_replay_` 强跑 3 项，均因缺物证失败。只保留清单却缺实际回放的目录也未通过必备检查。这些是本机对检查流程的负控，其他架构须查各自的任务记录。
+〔观测〕`62c25bc0` 的 Linux 无私有文件副本编入 19 组，16 组执行了 122 项，3 组全部忽略，合计 10 项忽略。分别给 9 个含忽略项的测试目标追加 `-- --ignored`，10 项均失败，0 项通过。另以 `--features gdext-bindings --test wave4_slice3a_truth -- --ignored live_replay_` 强跑 3 项，均因缺物证失败。只保留清单却缺实际回放的目录也未通过必备检查。这些是本机对检查流程的负控，其他架构须查各自的任务记录。
+
+〔观测〕加入回放列表测试后，在无私有文件的 Linux 源码副本中运行 `python3 -B -X utf8 re/tools/native_ci.py tests x86_64-unknown-linux-gnu`。20 组中有 17 组实际执行，139 项通过，0 项失败，10 项忽略（含 3 组整组忽略）。忽略项不计入实跑或原件证据。普通玩家库的可编译范围与发布回归子集另见[验证 §652](06-verification.md#652-回放列表的玩家库验收)。
 
 ### 5.2 Mac 数学库与回归用例
 

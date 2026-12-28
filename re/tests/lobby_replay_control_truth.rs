@@ -10,6 +10,12 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 #[path = "support/lobby.rs"]
 mod lobby;
 use lobby::{RecordingLanHost, Scene};
+#[path = "../scaffold/replay_control_harness.rs"]
+mod replay;
+use replay::{
+    ReplayFiles, ReplayProcessStep, ReplayRowId, ReplayScreenHarness, ReplayScreenHost,
+    ReplaySelection,
+};
 use serde_json::json;
 
 use gw2_rebuild::events::GameInfo;
@@ -20,11 +26,9 @@ use gw2_rebuild::graphwar_lan_vbox::{
 };
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_replay_control::{
-    extract_replay_entry_info, format_replay_timestamp, ReplayScreenHarness, LoadedGame,
-    ReplayEntryInfo, ReplayFiles, ReplayProcessStep, ReplayRowId, ReplayScreenHost, ReplaySelection,
-    DEFAULT_AXIS_MODE,
-    DEFAULT_FUNCTION_MODE, DEFAULT_TIME_MODE, DEFAULT_TURN_MODE, ENTRY_INFO_SIZE, RC_INNER_SIZE,
-    STRUCT_SIZE,
+    extract_replay_entry_info, format_replay_timestamp, LoadedGame, ReplayEntryInfo,
+    DEFAULT_AXIS_MODE, DEFAULT_FUNCTION_MODE, DEFAULT_TIME_MODE, DEFAULT_TURN_MODE, ENTRY_INFO_SIZE,
+    RC_INNER_SIZE, STRUCT_SIZE,
 };
 use gw2_rebuild::graphwar_replay_reader::{parse_event_lines, GraphwarReplayReader};
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
@@ -1249,6 +1253,7 @@ fn check_replay_list(frozen: bool) {
         }
         assert_eq!(c.update(&mut host), 0);
         assert_eq!(c.reader().games, sample.names);
+        assert_eq!(c.pending_count(), sample.names.len());
         assert!(c.pending_replays().iter().eq(sample.names.iter().rev()));
         assert_eq!(sample.steps.len(), sample.names.len());
 

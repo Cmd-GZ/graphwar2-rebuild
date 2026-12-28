@@ -525,6 +525,30 @@ class TestDynamicRustStructParser(unittest.TestCase):
                     check(others, "fail")
                     check((*others, line.removesuffix("ok") + "ignored"), "fail")
 
+    def test_player_replay_rows_require_all_five_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _make_ctx(Path(tmp))
+            steps = {s.name: s for s in sa.build_step_plan(ctx, ["rust"])}
+            step = steps["cargo_test_release_player_suites"]
+            self.assertIn("graphwar_replay_control", step.cmd)
+            lines = step.expected_output_substrings
+            for case in (
+                "four_mode_buttons",
+                "entry_scene_and_label",
+                "update_clears_rows_and_queues_reversed_order",
+                "play_replay_callback_reloads_and_sends_events",
+                "process_pops_one_replay_per_frame_on_main_thread",
+            ):
+                line = f"test {case} ... ok"
+                self.assertIn(line, lines)
+                for replacement in ("", f"test {case} ... ignored"):
+                    stdout = "\n".join(lines).replace(line, replacement)
+                    proc = subprocess.CompletedProcess(step.cmd, 0, stdout=stdout, stderr="")
+                    with self.subTest(case=case, output=replacement), mock.patch.object(
+                        sa.subprocess, "run", return_value=proc
+                    ):
+                        self.assertEqual(sa.execute_step(ctx, step).status, "fail")
+
     def test_player_lifecycle_includes_both_request_receipt_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             steps = {step.name: step for step in sa.build_step_plan(_make_ctx(Path(tmp)), ["rust"])}

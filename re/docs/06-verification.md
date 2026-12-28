@@ -14632,7 +14632,7 @@ P=.reference/venv/bin/python
 
 〔观测〕完整研究构建通过[房间模型](../scaffold/graphwar_setup_control_model.rs)保留离线构造、名称和前后切换操作。与 `1aed9d25` 对照，三种模式和管理器的公开固有方法签名仍有 37 条。玩家配置去掉其中 22 条，另去掉管理器的 `Default` 和 `MODE_NAME_TABLE`。枚举的序列化、图标、实际计秒、构造和事件路径仍由玩家代码提供。[回归](../scaffold/unit_tests/graphwar_mode_manager.rs)用夹具核对 4 种坐标轴的 `prev`、2 种函数和 6 种时间的 `next`，同时校验名称与序号。另两行属回合模式。
 
-〔观测〕在 Linux、Windows GNU x86-64 和 Android arm64 上将这 24 个名字作为外部调用编译，旧玩家库全部可见，新库分别报 23 个 `E0599` 和一个 `E0425`。同一批 163 个研究测试文件只做玩家配置元数据编译，前后可编译集合分别是 30、31、31 个。余下 133、132、132 个在这项检查中未编译成功。Linux 另用 Cargo 实跑 `misc_modules` 及 `setup_control_ownership_truth`，分别 39、6 项。两个原本借用离线构造的测试改从房间构造路径取得管理器，保持原输入及事件断言。
+〔观测〕在 Linux、Windows GNU x86-64 和 Android arm64 上将这 24 个名字作为外部调用编译，旧玩家库全部可见，新库分别报 23 个 `E0599` 和一个 `E0425`。同一批 163 个研究测试文件只做玩家配置元数据编译，按[§653](#653-玩家测试元数据的历史勘误)复核，前后可编译集合分别是 31、32、32 个。余下 132、131、131 个未编译成功。Linux 另用 Cargo 实跑 `misc_modules` 及 `setup_control_ownership_truth`，分别 39、6 项。两个原本借用离线构造的测试改从房间构造路径取得管理器，保持原输入及事件断言。
 
 ### 580.2 三种下行和新连接
 
@@ -15237,7 +15237,7 @@ done
 
 〔观测〕复原端保留两个订阅名、弱回调、真实队列和业务查询。玩家与队伍的旧测试队列、字段投影与订阅说明移至各自 `re_meta`。队伍计数辅助方法、玩家克隆和空管理器构造仅研究构建可用。事件处理器的排序编号清单、变体计数及队列状态查询和整体清空也从普通玩家 API 排除。开发库保留这些研究用法，库内测试按需访问队列。
 
-〔观测〕用 Rust 1.99.1 对 `c2d3d4ce` 和本次版本编译相同的外部调用。在 Linux、Windows GNU 和 Android ARM64 的普通玩家配置中，旧版可引用的 23 项在现行版本逐项被拒绝，包含 10 个模块项、10 个方法和 3 个特征实现。Linux 两种研究配置仍可引用。三端逐个检查 163 份集成测试的元数据，已有可编译集合无损失，新增下列三套。Linux 玩家 31 → 34 套，34 套实跑 234 项。另两端各 32 → 35 套，后两项仅代表编译。
+〔观测〕用 Rust 1.99.1 对 `c2d3d4ce` 和本次版本编译相同的外部调用。在 Linux、Windows GNU 和 Android ARM64 的普通玩家配置中，旧版可引用的 23 项在现行版本逐项被拒绝，包含 10 个模块项、10 个方法和 3 个特征实现。Linux 两种研究配置仍可引用。三端逐个检查 163 份集成测试的元数据，已有可编译集合无损失，新增下列三套。按[§653](#653-玩家测试元数据的历史勘误)复核，Linux 玩家 32 → 35 套，另两端各 33 → 36 套。当时在 Linux 实跑其中 34 套共 234 项。
 
 [玩家](../tests/graphwar_player_manager.rs)和[队伍](../tests/graphwar_team_manager.rs)测试以真实订阅触发通知。[归属测试](../tests/owner_sync_truth.rs)在玩家配置中分开输入与待发队列，处理完输入后先检查待发载荷，避免继续消费时混入下一轮级联。研究路径仍按单个事件分派。这些是回归检查，不能确证原作者没有同名辅助方法。
 
@@ -15295,7 +15295,7 @@ P=.reference/venv/bin/python
 
 〔观测〕颜色、特效、实体特效、士兵、靶子、时钟和游戏状态的 13 个 `take_outbox` 或 `outbox_len` 方法只供研究。另有 `SoldierEvent`、`drain_entries`、`drain_tags`。相对 `183375c6`，相同的外部调用在 Linux、Windows GNU、Android ARM64 三个普通玩家目标各得到 15 个 E0599 和一个 E0425，两种 Linux 研究配置仍可用。该计数只含公开接口，未计算私有借用辅助方法。
 
-〔观测〕按相同的 163 个集成测试入口试编，Linux 可编译数由 34 增到 36，另两端由 35 增到 37，新增[颜色](../tests/graphwar_color_manager.rs)和[士兵](../tests/graphwar_soldier_manager.rs)。Linux 调试玩家配置的 36 套合计实跑 250 项。单独的发布配置选 12 套、109 项，包含队伍和位置归属，以及特效、姓名和段位的完整字段检查。[常规验收](../tools/self_audit.py)要求每套都有一条具名测试实际通过，空筛选和忽略该项均会失败。跨目标 `cargo check` 只验证编译。
+〔观测〕按相同的 163 个集成测试入口试编，按[§653](#653-玩家测试元数据的历史勘误)复核，Linux 可编译数由 35 增到 37，另两端由 36 增到 38，新增[颜色](../tests/graphwar_color_manager.rs)和[士兵](../tests/graphwar_soldier_manager.rs)。当时在 Linux 调试玩家配置实跑其中 36 套共 250 项。单独的发布配置选 12 套、109 项，包含队伍和位置归属，以及特效、姓名和段位的完整字段检查。[常规验收](../tools/self_audit.py)要求每套都有一条具名测试实际通过，空筛选和忽略该项均会失败。跨目标 `cargo check` 只验证编译。
 
 〔观测〕[双房记录](../tools/bot_replay_order.py)在开发、普通玩家、录像三种配置各核四次搜索的服务端通知，开发配置另核取号顺序。开发配置第一间房的原版准备页退出、原版弹窗退出、复原准备页退出、复原弹窗退出分别有 0、2、2、2 条额外死亡确认。按首次死亡的刻和第二次确认的条件逐条检查后，三种配置仍都观察到局部灰烬对的先后差异。只合并已验证的灰烬对再比才一致，不能据此宣称保存顺序逐条相同。
 
@@ -15417,7 +15417,7 @@ P=.reference/venv/bin/python
 
 〔观测〕[记录替换检查](../tools/function_records_pair.py)在旧式 Rust 符号下按实际装入的模块、订阅者与析构入口，追到构造和注册时钟的具体泛型。重置后修正文本和点列各自的 `None` 判别字在 Rust 1.96.0 的两个版本均为 `1 << 63`，本次 Rust 1.99.1 的普通与录像库为 `u64::MAX`。按各自布局读空值，四份库均通过与 Linux 原件的 10 组替换对照，含两次借用失败、两次分配失败。这里的 `--previous` 单独限定[早期替换顺序](#303-函数文本与移除编号在何时复制)的固定旧库，不能任给一个上次构建。
 
-〔观测〕相对[§609](#609-玩家队列与管理器测试)，再将 8 个诊断方法与两个 `SIZE` 常量限定在研究端。三种普通玩家目标对旧 10 项引用各报 10 个 E0599，两种 Linux 研究配置仍能编译。相同 163 个测试入口中，Linux 由 36 套增加到 37 套，Windows GNU 与 Android ARM64 各由 37 增至 38。新增的都是 `function_manager_truth`。Linux 玩家调试配置实跑 37 套 254 项，发布配置单选 13 套管理器测试实跑 113 项。后两平台只核对可编译性。少任一套指定测试的通过记录，或该项被忽略，均不满足验收。
+〔观测〕相对[§609](#609-玩家队列与管理器测试)，再将 8 个诊断方法与两个 `SIZE` 常量限定在研究端。三种普通玩家目标对旧 10 项引用各报 10 个 E0599，两种 Linux 研究配置仍能编译。按[§653](#653-玩家测试元数据的历史勘误)复核相同的 163 个测试入口，Linux 由 37 套增加到 38 套，Windows GNU 与 Android ARM64 各由 38 增至 39。新增的都是 `function_manager_truth`。Linux 玩家调试配置实跑 37 套 254 项，发布配置单选 13 套管理器测试实跑 113 项。后两平台只核对可编译性。少任一套指定测试的通过记录，或该项被忽略，均不满足验收。
 
 ```bash
 P=.reference/venv/bin/python
@@ -15556,7 +15556,7 @@ P=.reference/venv/bin/python
 
 〔观测〕默认分支没有应答或遗留队列项。七次断开分别检查 `Disconnected`、可选原因以及队列中唯一的状态通知。两张显式事件编号表移至研究接口，保留原诊断回调对照。三种玩家目标分别拒绝两张表的导入，两种 Linux 研究配置仍接受。这里模拟本地分派，没有实际断网。
 
-〔观测〕沿用[§615](#615-函数管理器的玩家测试与旧式符号)的 163 个入口。Linux 可编译套件从 37 增至 38，Windows GNU 与 Android arm64 从 38 增至 39。三者只新增 `remote_output_truth`。Linux 玩家调试配置实跑 38 套 255 项，发布配置另验 13 套管理器 113 项、8 项生命周期及上述输出测试。跨目标的编译不计作运行。
+〔观测〕沿用[§615](#615-函数管理器的玩家测试与旧式符号)的 163 个入口。按[§653](#653-玩家测试元数据的历史勘误)复核，Linux 可编译套件从 38 增至 39，Windows GNU 与 Android arm64 从 39 增至 40。三者只新增 `remote_output_truth`。Linux 玩家调试配置实跑 38 套 255 项，发布配置另验 13 套管理器 113 项、8 项生命周期及上述输出测试。跨目标的编译不计作运行。
 
 ```bash
 .reference/venv/bin/python -B re/tools/remote_output_oracle.py --check
@@ -15743,7 +15743,7 @@ cargo test --offline --locked -p gw2-re --release --test obstacle_manager_truth
 cargo test --offline --locked -p gw2-re --release --no-default-features --features player-build --test obstacle_manager_truth
 ```
 
-〔观测〕沿用 [§609](#609-玩家队列与管理器测试) 的 163 个测试入口，对照 `6f742c95`，Linux 玩家目标可编译套件从 38 增至 39，Windows GNU 和 Android ARM64 各从 39 增至 40。三端只新增 `obstacle_manager_truth`。Linux 调试玩家配置实跑 39 套 257 项，发布配置的 `cargo_test_release_player_managers` 实跑 14 套 115 项。这是回归统计。
+〔观测〕沿用 [§609](#609-玩家队列与管理器测试) 的 163 个测试入口，对照 `6f742c95`，按[§653](#653-玩家测试元数据的历史勘误)复核，Linux 玩家目标可编译套件从 39 增至 40，Windows GNU 和 Android ARM64 各从 40 增至 41。三端只新增 `obstacle_manager_truth`。Linux 调试玩家配置实跑 39 套 257 项，发布配置的 `cargo_test_release_player_managers` 实跑 14 套 115 项。这是回归统计。
 
 〔逐位〕另用 MinGW x64 交叉编译下列 Windows 专项，在隔离网络的 Wine x64 下执行。测试核对 `.reference/windows/graphwarrust-2.0.60.dll` 的 SHA-256 后，在同一进程调用原件与玩家实现，50 张全图逐字节一致。无本地原件时保留忽略标记。未在 Windows 11 客体复跑这项，也没有让 DLL 对短切片触发异常。
 
@@ -15878,7 +15878,7 @@ cargo test --offline --locked -p gw2-re --no-default-features --features player-
 
 〔观测〕[外部调用检查](../tools/appearance_api.py)用和构建时相同的 rustc 逐条编译，保留 `rlib` 同级的 `deps/`。Linux 研究库接受三组常规调用和 48 项研究接口。普通玩家库在 Linux x86_64、Windows GNU x86_64、Android ARM64 各接受三组常规调用，各拒绝全部 48 项。只接受预期位置、名称和错误码。角色倒置、错误目标、文件或参数缺失、目标重复共七组均不能通过。该检查不链接或运行目标程序。
 
-〔观测〕按 [§609](#609-玩家队列与管理器测试) 的 163 个集成测试入口，以 `308629a3` 为基线，Linux 玩家配置可编译套件由 39 增至 40，Windows GNU、Android ARM64 各由 40 增至 41。三者只新增 `appearance_sync_truth`。Linux 调试玩家配置的 40 套实跑 266 项，原有 258 项均在，另有外观同步六项、死亡报文和级联删除各一项。发布玩家配置的管理器子集实跑 15 套、123 项。测试计数、[源码条件引用](18-build.md)和原版物证分开统计。
+〔观测〕按 [§609](#609-玩家队列与管理器测试) 的 163 个集成测试入口，以 `308629a3` 为基线，按[§653](#653-玩家测试元数据的历史勘误)复核，Linux 玩家配置可编译套件由 40 增至 41，Windows GNU、Android ARM64 各由 41 增至 42。三者只新增 `appearance_sync_truth`。Linux 调试玩家配置的 40 套实跑 266 项，原有 258 项均在，另有外观同步六项、死亡报文和级联删除各一项。发布玩家配置的管理器子集实跑 15 套、123 项。测试计数、[源码条件引用](18-build.md)和原版物证分开统计。
 
 ```bash
 "$P" -B re/tools/appearance_api.py --check --research "$RESEARCH_RLIB" \
@@ -15928,7 +15928,7 @@ cargo test --offline --locked --release -p gw2-re --no-default-features --featur
 
 〔观测〕[计时帧](../tools/turn_deadline_frame.py)在原件和三对新旧 Linux 库各核对 31 组、257 事件。面板另查 44 个时钟样本和 24 个刷新帧。原命令的 44 项检查只取了最后一个 `--player`，下文 §650 已逐库补跑。到期自动开火用 `>=`，结束后回房用 `>`。房间偏移 `+284` 取自服务端角色，见[构造与借用](#282-状态机的初始事件与查询时点)。三份 Linux 新库各复跑 13 组状态用例，含四次受控失败。早期离线收集器的等待开关不能解释该字节。
 
-〔观测〕[玩家队列测试](../tests/turn_clock_truth.rs)先消费 `Connecting`，再经序列化、反序列化和真实客户端事件入口核对读数与队列。关闭计时的旧字由已知事件预置。以 `5e170170` 为基线，Linux 可编译玩家测试套件由 40 增至 41，Windows GNU 和 Android ARM64 各由 41 增至 42。新增均为这一套。Linux 调试玩家实跑 41 套 268 项，原有 266 项保留。发布版管理器 16 套 125 项。跨目标编译与这些回归不增加原件证据数。
+〔观测〕[玩家队列测试](../tests/turn_clock_truth.rs)先消费 `Connecting`，再经序列化、反序列化和真实客户端事件入口核对读数与队列。关闭计时的旧字由已知事件预置。以 `5e170170` 为基线，按[§653](#653-玩家测试元数据的历史勘误)复核，Linux 可编译玩家测试套件由 41 增至 42，Windows GNU 和 Android ARM64 各由 42 增至 43。新增均为这一套。Linux 调试玩家实跑 41 套 268 项，原有 266 项保留。发布版管理器 16 套 125 项。跨目标编译与这些回归不增加原件证据数。
 
 ```bash
 "$P" -B re/tools/turn_timer_edges.py --check --player "$L" "$V" "$R96"
@@ -16117,4 +16117,99 @@ cargo test --offline --locked -p gw2-re --no-default-features --features player-
 "$P" -B re/tools/play_endgame_oracle.py --check
 "$P" -B re/tools/play_endgame_scene.py --check --client "$DEBUG_CLIENT"
 "$P" -B re/tools/play_endgame_scene.py --check --client "$RELEASE_CLIENT" --ui-only
+```
+
+## 651. 同一回放行在一帧内被多次点击
+
+〔观测〕[按钮对照](../tools/replay_click_pair.py)在 Linux 临时存档中放一份文件名为 `1767225600`、标题为 `test` 的合成回放。列表稳定后，同一帧内改动文件并对同一行发出一到三次 `pressed`。每次点击后、下一帧到来之前读取按钮所在行的标题。未测试实际触屏或鼠标点击速率。
+
+〔观测〕在 Linux 原版根帧 `0x3a5760` 内，每次按下各有一组 `0x514f20` 启动、`0x3d68b0` 前往下一检查点、`0x3d9b50` 启用回放控件。收到几组就执行几组，随后只见一次 `0x3dcbb0` 刷新面板。跟到启动实参中的事件向量，按 80 字节步长读标签、房名或状态字节和 `+72` 的时刻，见[建行与重读](#253-回放容器建行与重读)。
+
+| 同一行每次按下时的文件 | 启动时分别收到的内容 | 下一帧起连续九帧 |
+|---|---|---|
+| 列表中的原文件 | `test` 及 `ExecutingResults`，第 10、11 刻 | 对局 |
+| 文件已删除，或换成空的 GZIP 回放 | 每例均为一个空向量 | 列表和连接弹窗 |
+| 仅有房名 | `only`，第 1 刻 | 列表和连接弹窗 |
+| 原文件、已删除 | 两条，再零条 | 列表和连接弹窗 |
+| 已删除、执行态 | 零条，再两条 | 对局 |
+| 连接态与执行态、结束态与执行态，各交换一次先后 | 两个向量，各含第 20 刻的房名及第 21 刻的状态，次序随点击交换 | 最后为执行态时显示对局，连接态时列表有连接弹窗，结束态时仅有列表 |
+| 执行态、已删除、执行态 | 2、0、2 条 | 对局 |
+| 已删除、连接态、结束态 | 0、2、2 条 | 仅有列表 |
+
+〔观测〕12 组共 22 次按下，点击后标题均为 `test`。尚未推进根帧时未切换页面。最后一份内容决定这些样本的界面，此前的内容也已启动。按名字核对七个面板的可见性及显隐通知，保留通知次数，不要求不同控件的通知同序。另查总线静音状态。
+
+〔观测〕迁移前 `2850e696` 的开发、普通、录像库，本次三份对应库以及 rustc 1.96.0 v0 和旧符号普通库，共八份不同映像。各自与 Linux 原件核对事件字段、调用顺序、标签与页面。对原件记录逐项改变标题、可见性、事件内容，删调用或交换前两次启动等，176 项反例均被拒绝。此处没有核对事件结构的填充字节。
+
+```bash
+# 每个目录均已导入相应的 Linux 客户端，保留本地符号。可重复传入 --client。
+unshare --user --map-root-user --net bash -ec '
+  ip link set lo up
+  .reference/venv/bin/python -B re/tools/replay_click_pair.py --check --negative \
+    --client "$1" --client "$2" --client "$3" --client "$4" --client "$5"
+' check "$DEBUG_CLIENT" "$PLAYER_CLIENT" "$VIDEO_CLIENT" "$PLAYER96_V0" "$PLAYER96"
+```
+
+## 652. 回放列表的玩家库验收
+
+〔观测〕`38581ce0` 的开发库从 `graphwar_replay_control` 导出六个离线宿主和测试类型，玩家库不含这些类型。此次由[列表测试](../tests/graphwar_replay_control.rs)和[大厅测试](../tests/lobby_replay_control_truth.rs)直接引入[测试宿主](../scaffold/replay_control_harness.rs)。生产控制器的建行、回调和接收队列未改。研究配置仍保留目录诊断。
+
+〔观测〕离线宿主经公开的 `extract_replay_entry_info` 取元数据，输入为借用切片，读完才构造默认值，事件逐个克隆。测试回调自行捕获发送端和文件名。验证同一行反复点击时分别重读、文件被替换或删除、接收端已释放，以及非数值排序的目录倒序。宿主不能证明原版的构造次序、内存布局或释放顺序。
+
+〔观测〕对 Linux 原件和开发、普通、录像配置，分别用短文件和模式变更在 64 KiB 之后的回放，间隔两次进入列表，检查窄屏、按钮信号和文字。恢复文件及保留替换这两种路径各有 21 份行快照。普通和录像库直接观察 40 字节捕获，开发库另有诊断数据。[行与按钮](../tools/replay_rows_scene.py)和[同帧点击](#651-同一回放行在一帧内被多次点击)不依赖离线宿主。
+
+```bash
+# 在独立回环网络中运行。开发库去掉 --release --player。
+P=.reference/venv/bin/python
+for mode in '' --late-modes; do
+  "$P" -B re/tools/replay_rows_scene.py --check --check-narrow $mode \
+    --client "$PLAYER_CLIENT" --release --player
+done
+# 对每个带本地符号的玩家库单独执行
+for probe in replay_row_lifetime replay_owner replay_selection; do
+  "$P" -B "re/tools/$probe.py" --check --player "$PLAYER_CLIENT/libgw2_rebuild.so"
+done
+cargo test --offline --locked --release -p gw2-re --no-default-features \
+  --features player-build --test graphwar_replay_control
+```
+
+〔观测〕Linux 普通、录像和 rustc 1.96.0 v0 普通库各重查行文字、容器引用和每份映像的 24 个回调用例。另核对[列表消费](../tools/replay_playlist.py)、[建行中断](../tools/replay_row_unwind.py)和[释放](../tools/replay_screen_drop.py)。跨架构静态检查不计入系统实跑。
+
+〔观测〕按下一节方法用 rustc 1.99.1 检查 164 个测试入口。对照 `38581ce0`，Linux x86_64 的普通玩家库由 42 套可编译增至 43 套，Windows x64 GNU 和 Android arm64 各由 43 套增至 44 套。三者只新增 `graphwar_replay_control`。其余 121、120、120 套编译失败，整包 `cargo check --tests` 未通过。Linux 调试玩家配置选 43 套实跑 278 项，发布配置的 `cargo_test_release_player_suites` 选 8 套实跑 46 项，其中列表的 5 项均须有具名通过记录。Windows GNU 的这 5 项在 Wine 运行，Android 没有运行这 5 项。
+
+## 653. 玩家测试元数据的历史勘误
+
+〔观测〕[场景文件检查](../tests/wave4_slice3b_truth.rs)通过 `gw2_re::repo_root` 找到项目目录。早期逐文件试编给 `rustc` 传了直接依赖的 `--extern`，遗漏了研究库引用的那份玩家库元数据所在的 `-Ldependency` 目录。旧诊断在这里报 `E0460`，该套被漏计。以 `38581ce0` 和 §652 的版本分别复验，补全搜索路径后，逐文件结果与 Cargo 对三种目标给出的可编译名单完全相同。
+
+〔观测〕取下表 15 份不同的历史提交，各自归档到独立目录，用 Rust 1.99.1 和 Cargo 重查 45 组。交叉编译使用 LLVM-MinGW 20240917 UCRT 和 NDK r27c，Android 目标为 API 24。对照旧名单，每组都只补回以上一套。逐版本核对集成测试文件名及可编译名单。Windows GNU 与 Android arm64 分别试编，表中两者数量相同。各行旧计数均为对应数字减一。历史实跑项数保持原记录，不把这套的四项检查追计到旧报告。
+
+| 记录 | 历史提交 | Linux x86_64 | Windows x64 GNU、Android arm64 各自 |
+|---|---|---:|---:|
+| §580.1 | `1aed9d25` → `52c853dc` | 31 → 31 | 32 → 32 |
+| [按钮命令](18-build.md) | `52c853dc` → `39a5d2f6` | 31 → 31 | 32 → 32 |
+| [姓名与段位](18-build.md) | `39a5d2f6` → `44012490` | 31 → 32 | 32 → 33 |
+| §605 | `c2d3d4ce` → `183375c6` | 32 → 35 | 33 → 36 |
+| §609 | `183375c6` → `810da8d4` | 35 → 37 | 36 → 38 |
+| §615 | `8856cb2f` → `6bd6ed9b` | 37 → 38 | 38 → 39 |
+| §622 | `6bd6ed9b` → `50fc4110` | 38 → 39 | 39 → 40 |
+| §632 | `6f742c95` → `441f3359` | 39 → 40 | 40 → 41 |
+| §638 | `308629a3` → `5e170170` | 40 → 41 | 41 → 42 |
+| §641 | `5e170170` → `5f084c55` | 41 → 42 | 42 → 43 |
+
+〔观测〕表内除 `5f084c55` 有 164 套外，其余版本各 163 套。[清点工具](../tools/player_test_inventory.py)分开列出生成发布版元数据的套件和有编译错误的套件。它核对两个库、源文件路径、目标、特性和 Cargo 结束记录。缺套、同套结果矛盾、元数据版本冲突和无法识别的编译错误均须复查。例如 `1aed9d25` 的 `events` 和 `lobby_replay_control_truth` 在三端均报 `GameInfo` 为私有类型（`E0603`），仍计入编译失败。可编译名单只供选择后续回归范围。完整研究验收依旧使用研究配置。
+
+```bash
+# 从含清点工具的仓库根执行。先配置离线依赖、目标标准库和相应的 C 工具链。
+set -eo pipefail
+rev=5f084c55
+t=x86_64-unknown-linux-gnu  # 另验 x86_64-pc-windows-gnu 和 aarch64-linux-android
+tmp=$(mktemp -d)
+mkdir "$tmp/source"
+git archive "$rev" | tar -x -C "$tmp/source"
+rc=0
+(cd "$tmp/source" && CARGO_TARGET_DIR="$tmp/target" cargo check --locked --offline \
+  --release --keep-going -p gw2-re --target "$t" --no-default-features \
+  --features player-build --tests --message-format=json) >"$tmp/log.jsonl" || rc=$?
+# 在表内这些提交中，部分研究测试依赖未启用的接口，整包命令失败。
+test "$rc" = 101
+python3 re/tools/player_test_inventory.py --target "$t" --root "$tmp/source" "$tmp/log.jsonl"
 ```

@@ -5,11 +5,10 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use super::{
-    replay_entry, AxisMode, FunctionMode, LoadedGame, ReplayCapture, ReplayEntryInfo, TimeMode,
-    TurnMode,
-};
-use crate::graphwar_replay_reader::GraphwarReplayReader;
+use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+use gw2_rebuild::graphwar_replay_control::{extract_replay_entry_info, LoadedGame, ReplayEntryInfo};
+use gw2_rebuild::graphwar_replay_reader::GraphwarReplayReader;
+use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
 /// Two-word opaque node identifier used by headless replay hosts.
 pub type ReplayRowId = [u64; 2];
@@ -141,9 +140,8 @@ impl<N: Clone, C> ReplayScreenHarness<N, C> {
         host: &mut impl ReplayScreenHost<Node = N, Container = C>,
         file_name: String,
     ) -> ReplayProcessStep<N> {
-        let info = ReplayEntryInfo::with_defaults(file_name.clone());
         let events = host.load_game(&self.replay_reader, &file_name);
-        let info = replay_entry(info, &file_name, events);
+        let info = extract_replay_entry_info(&file_name, &events);
         if info.game_name.is_empty() {
             return ReplayProcessStep::SkippedEmptyGameName { file_name };
         }
@@ -151,18 +149,12 @@ impl<N: Clone, C> ReplayScreenHarness<N, C> {
             return ReplayProcessStep::SkippedDuplicate { file_name };
         }
 
-        let capture = ReplayCapture {
-            replay_tx: self.replay_tx.clone(),
-            file_name: file_name.clone(),
-        };
+        let replay_tx = self.replay_tx.clone();
+        let selected = file_name.clone();
         let selection = move |files: &mut dyn ReplayFiles| {
-            let ReplayCapture {
-                replay_tx,
-                file_name,
-            } = &capture;
             let mut reader = GraphwarReplayReader::default();
             files.load_games(&mut reader);
-            let events = files.load_game(&reader, file_name);
+            let events = files.load_game(&reader, &selected);
             replay_tx.send(events).is_ok()
         };
         let row = host.instantiate_replay_row(&mut self.replays_container, &file_name, selection);

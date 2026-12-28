@@ -185,15 +185,6 @@ const _: () = {
     assert!(offset_of!(ReplayEntryInfo, time_mode) == 83);
 };
 
-#[cfg(not(feature = "player-build"))]
-#[path = "../re/scaffold/replay_control_harness.rs"]
-mod harness;
-#[cfg(not(feature = "player-build"))]
-pub use harness::{
-    ReplayFiles, ReplayProcessStep, ReplayRowId, ReplayScreenHarness, ReplayScreenHost,
-    ReplaySelection,
-};
-
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 #[path = "../re/scaffold/replay_control_diagnostics.rs"]
 mod diagnostics;
