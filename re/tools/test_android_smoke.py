@@ -1,9 +1,11 @@
 """No SDK, signing keys or original resources are required for these controls."""
 
+import json
 import os
 from io import BytesIO
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -43,6 +45,53 @@ class ColdStartTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 cold.check_log(text, False)
 
+    def test_clip_requires_one_complete_export_after_launch(self):
+        def line(message):
+            return self.line + message + "\n"
+
+        ready = line(cold.FLAG) + line(cold.READY)
+        seeded = line(cold.SEEDED)
+        viewport = line("GW2_CLIP_START 913x521")
+        data = dict(
+            ok=True, digest="a" * 64, width=914, height=522, samples=4, idr=1,
+            size=22262, hidden_frames=4, elapsed_frames=5,
+        )
+
+        def result(**changes):
+            return line(cold.RESULT + json.dumps(data | changes))
+
+        prefix = ready + seeded + viewport
+        valid = prefix + result()
+        cold.check_log(valid, True, clip=True)
+        # A skipped encode may leave fewer samples than hidden UI frames.
+        cold.check_log(prefix + result(samples=3), True, clip=True)
+        with self.assertRaises(ValueError):
+            cold.check_log(valid, True)
+        for text in (
+            ready, prefix, ready + result(), seeded + ready + viewport + result(),
+            valid + result(), valid + line("GW2_CLIP_FAILED cleanup"),
+            prefix + result().replace("godot", "other"),
+            prefix + result().replace("123", "999"),
+            prefix + result().replace("{", '{"ok": false, '),
+            prefix + result().replace("}", ""),
+            prefix + line(cold.RESULT + "{}"),
+            prefix + line("GW2_CLIP_FAILED writer_state"),
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                cold.check_log(text, True, clip=True)
+        for key, value in (
+            ("width", 913), ("height", 520), ("digest", "z" * 64), ("digest", None),
+            ("ok", 1), ("ok", False), ("size", 0), ("size", (16 << 20) + 1),
+            ("idr", True), ("idr", 0), ("idr", 5), ("samples", -1), ("samples", 4.0),
+            ("hidden_frames", 0), ("elapsed_frames", 4), ("elapsed_frames", 181),
+        ):
+            with self.subTest(field=key, value=value), self.assertRaises(ValueError):
+                cold.check_log(prefix + result(**{key: value}), True, clip=True)
+        control = line(cold.FLAG) + line(cold.PLACEHOLDER) + line(cold.FAILED)
+        cold.check_log(control + line("GW2_CLIP_FAILED root"), False, clip=True)
+        with self.assertRaises(ValueError):
+            cold.check_log(control + seeded + viewport + result(), False, clip=True)
+
     def test_cold_start_requires_every_receipt(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -57,6 +106,8 @@ class ColdStartTests(unittest.TestCase):
                 (root / (name + "-1")).write_text(data, encoding="utf-8")
             digest = inputs["installed"]
             cold.receipt(root, "1", digest, True)
+            with self.assertRaises(ValueError):
+                cold.receipt(root, "1", digest, True, clip=True)
             with self.assertRaisesRegex(ValueError, "APK mismatch"):
                 cold.receipt(root, "1", "c" * 64, True)
             for name, data in inputs.items():
@@ -72,6 +123,41 @@ class ColdStartTests(unittest.TestCase):
 
 
 class SmokeTests(unittest.TestCase):
+    def test_clip_requires_codecs_at_export_and_at_receipt(self):
+        opts = SimpleNamespace(clip=True, video_codecs=False)
+        with patch.object(smoke.socket, "if_nameindex", return_value=[(1, "lo")]):
+            for entry in (smoke.smoke, cold.check):
+                with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "video-codecs"):
+                    entry(opts)
+
+    def test_clip_uses_scoped_probe_and_no_gallery_plugin(self):
+        config = b"autoload/ClipProof\x00*res://android_clip.gd"
+        files = {"assets/project.binary": config, "classes.dex": b"test"}
+        for name in ("android_clip", "clip_mp4"):
+            files[f"assets/{name}.gdc"] = b"probe"
+            files[f"assets/{name}.gd.remap"] = f'[remap]\n\npath="res://{name}.gdc"\n'.encode()
+
+        def inspect(entries):
+            buf = BytesIO()
+            with ZipFile(buf, "w") as z:
+                for path, contents in entries.items():
+                    z.writestr(path, contents)
+            with ZipFile(buf) as z:
+                smoke.check_clip_scripts(z)
+
+        inspect(files)
+        for path in files.keys() - {"classes.dex"}:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                inspect({k: v for k, v in files.items() if k != path})
+        for changes in (
+            {"assets/project.binary": config * 2},
+            {"assets/android_clip.gdc": b""},
+            {"assets/android_clip.gd.remap": files["assets/clip_mp4.gd.remap"]},
+            {"classes10.dex": b"GodotAndroidMediaStorePlugin"},
+        ):
+            with self.assertRaises(ValueError):
+                inspect(files | changes)
+
     def test_only_permission_and_signatures_may_differ(self):
         left = apk(entries=[("META-INF/ANDROIDD.SF", b"debug")])
         right = apk(perm=None, entries=[("META-INF/ANDROIDD.SF", b"control")])

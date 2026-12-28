@@ -401,6 +401,10 @@ L=libgw2_rebuild.so
 
 要导出合成测试包，沿用 §4.1 的隔离命令，将 `--build-dir "$D/build" --out "$D/apk"` 换成 `--video-codecs --build-dir "$D/video" --out "$D/video-apk"`。两端编译清单、函数、APK 中的扩展依赖及 Godot 注册都会检查。导出成功仍需另验设备和 MP4 内容。已保存的启动物证可按[冷启动记录](06-verification.md#600-waydroid-冷启动与错误消息去向)离线核对，录像包同时指定 `--video-codecs`。
 
+要验证保存片段，导出时另加 `--clip` 并使用新的 `--out` 目录。该模式在启动测试包后自动构造一份回放，触发控件并在应用内检查和删除生成的文件。仅用于全新安装的 `org.gw2rebuild.smoke`，不覆盖现有应用、回放或录制目录。测试要求没有 Android 相册插件。导出脚本只生成和检查包，不会自动安装或访问设备。
+
+设备侧的保存和卸载回执用 [android_cold_start.py](../tools/android_cold_start.py) 加 `--video-codecs --clip` 复核，命令与目录格式见[验证 §612](06-verification.md#612-waydroid-从回放列表到片段文件)。在 Linux 上可用同一导出目录内的 `scene/` 分别加载两份 Linux 库，对照[片段与摘要](06-verification.md#613-样本数与画面内容)。两种检查分别记录。
+
 ## 5. 公开构建与本地物证
 
 [Native player checks](../../.github/workflows/native.yml) 在推送到 `master`、提交拉取请求和手动触发时运行。每一行均在对应的 [GitHub 托管运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 上检查系统、CPU 和 `rustc -vV` 的宿主三元组。

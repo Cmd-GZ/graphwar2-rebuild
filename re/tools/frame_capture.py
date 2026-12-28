@@ -582,6 +582,7 @@ def run(cmd, env, timeout=30, check=False):
 
 def wait_display(display, env, seconds=20.0):
     """等 Xvfb 能连上（`xdotool getdisplaygeometry` 成功即算起来）。"""
+    env = dict(env, DISPLAY=display)
     t0 = time.time()
     while time.time() - t0 < seconds:
         p = run(['xdotool', 'getdisplaygeometry'], env)
@@ -593,6 +594,7 @@ def wait_display(display, env, seconds=20.0):
 
 def wait_window(display, env, pattern, seconds=40.0):
     """等游戏窗口出现；返回窗口 id（`xdotool search --name`）。"""
+    env = dict(env, DISPLAY=display)
     t0 = time.time()
     while time.time() - t0 < seconds:
         p = run(['xdotool', 'search', '--name', pattern], env)

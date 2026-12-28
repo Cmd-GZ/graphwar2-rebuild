@@ -175,7 +175,7 @@ def icon(file):
     )
 
 
-def stage(root, out, env, engine, host, android):
+def stage(root, out, env, engine, host, android, *, clip=False):
     scene = out / "scene"
     scene.mkdir()
     font = out / "CIBoxes.ttf"
@@ -194,6 +194,13 @@ def stage(root, out, env, engine, host, android):
     shutil.copyfile(android, dest / LIB)
     shutil.copyfile(root / "build_support/client_smoke.gd", scene / "smoke.gd")
     shutil.copyfile(Path(__file__).with_suffix(".gd"), scene / "smoke_proof.gd")
+    settings = SETTINGS
+    if clip:
+        for script in ("android_clip.gd", "clip_mp4.gd"):
+            shutil.copyfile(Path(__file__).with_name(script), scene / script)
+        settings = settings.replace(
+            "[autoload]", '[autoload]\nClipProof="*res://android_clip.gd"'
+        )
     icon(scene / "test_icon.png")
     cfg = scene / "project.godot"
     data = cfg.read_text(encoding="utf-8")
@@ -205,7 +212,7 @@ def stage(root, out, env, engine, host, android):
         data.replace(
             "[application]", '[application]\nconfig/icon="res://test_icon.png"'
         )
-        + SETTINGS,
+        + settings,
         encoding="utf-8",
     )
     plugin = scene / "addons/gw2_imports"
@@ -229,6 +236,33 @@ def check_registration(z, scene):
         and z.read("assets/" + extension) == (scene / extension).read_bytes(),
         "missing or changed Godot extension registration",
     )
+
+
+def check_clip_scripts(z):
+    entries = z.namelist()
+    require(entries.count("assets/project.binary") == 1, "expected one project configuration")
+    config = z.read("assets/project.binary")
+    require(
+        config.count(b"autoload/ClipProof") == 1
+        and config.count(b"*res://android_clip.gd") == 1,
+        "missing or duplicate synthetic clip autoload",
+    )
+    for name in ("android_clip", "clip_mp4"):
+        path = "assets/" + name + ".gdc"
+        remap = "assets/" + name + ".gd.remap"
+        require(
+            entries.count(path) == 1 and z.getinfo(path).file_size > 0
+            and entries.count(remap) == 1
+            and z.read(remap) == f'[remap]\n\npath="res://{name}.gdc"\n'.encode(),
+            "missing, duplicated or misdirected clip script " + path,
+        )
+    # The running probe also checks both the singleton and the holder.
+    for entry in entries:
+        if entry.endswith(".dex"):
+            require(
+                b"GodotAndroidMediaStorePlugin" not in z.read(entry),
+                "gallery plugin marker in " + entry,
+            )
 
 
 def packed_libraries(apk, template, libraries, *, video_codecs):
@@ -340,6 +374,7 @@ def smoke(args):
         {s for _, s in socket.if_nameindex()} == {"lo"},
         "run in an isolated loopback namespace",
     )
+    require(not args.clip or args.video_codecs, "--clip requires --video-codecs")
     engine = args.godot.resolve(strict=True)
     require(
         sha256(engine) == GODOT, "expected the Godot 4.7.2 stable Linux x86_64 editor"
@@ -354,7 +389,7 @@ def smoke(args):
     templates(out / "data/godot/export_templates" / VERSION, args.templates)
     host, android = libraries(build, video_codecs=args.video_codecs)
     digest = sha256(android)
-    scene = stage(build / "src", out, env, engine, host, android)
+    scene = stage(build / "src", out, env, engine, host, android, clip=args.clip)
     require(sha256(scene / LIB) == sha256(host), "staged host library changed")
 
     def run(name, *options):
@@ -402,6 +437,10 @@ def smoke(args):
         report[name] = inspect(
             apk, scene, digest, env, internet, video_codecs=args.video_codecs
         )
+        if args.clip:
+            with ZipFile(apk) as z:
+                check_clip_scripts(z)
+            report[name]["clip_probe"] = "staged, not run"
     if args.with_control:
         report["differences"] = compare(out / "smoke.apk", out / "without-internet.apk")
     check_tree(build / "src")
@@ -417,6 +456,11 @@ if __name__ == "__main__":
         "--video-codecs",
         action="store_true",
         help="require both extensions from an android_player.py --video-codecs build",
+    )
+    parser.add_argument(
+        "--clip",
+        action="store_true",
+        help="include an Android-only, app-scoped synthetic replay export check",
     )
     parser.add_argument(
         "--with-control",

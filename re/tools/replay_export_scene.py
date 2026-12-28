@@ -9,10 +9,11 @@ import gzip
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 import frame_capture as frames
-from godot_pair import REPO_ROOT, isolated_home, pair
+from godot_pair import GODOT, REPO_ROOT, isolated_home, pair
 from replay_start_scene import ROOT_TYPE, REPLAY_READY, debug_layout, trace_selection
 from self_audit_live import find_free_display_num
 
@@ -115,6 +116,8 @@ Interceptor.attach(base.add(writer.encode), {
 # Zero-based indices with no H.264 bytes appended, within each output.
 # These observations apply only to this input sequence and these viewports.
 SIZES = {(768, 464): ((), (1,)), (640, 480): ((), ()), (960, 640): ((1,), (1,))}
+# Compare against this run's Linux original, without assuming a skip pattern.
+LIVE_SIZES = ((914, 522), (1280, 1024))
 
 
 def check(ok, detail):
@@ -122,7 +125,8 @@ def check(ok, detail):
         raise ValueError(detail)
 
 
-def check_writes(rows, media, size):
+def check_writes(rows, media, size, *, with_skips=False):
+    no_output = []
     runs = [row for row in rows if isinstance(row, dict)]
     blocks = [row["writes"] for row in runs]
     for record in runs:
@@ -143,10 +147,14 @@ def check_writes(rows, media, size):
                     skipped.append(index)
                 prev = curr
                 index += 1
-        check(tuple(skipped) == SIZES[size][i], (size, i, "no output", skipped))
+        check(index > len(skipped), (size, i, "no video output"))
+        if size not in LIVE_SIZES:
+            check(tuple(skipped) == SIZES[size][i], (size, i, "no output", skipped))
+        no_output.append(tuple(skipped))
         check(media[i] == ("h264", *size, index - len(skipped)), (size, i, media))
     check(media[2:] == [("png", *size, 1)], media)
-    return [row for row in rows if isinstance(row, list)]
+    calls = [row for row in rows if isinstance(row, list)]
+    return (calls, tuple(no_output)) if with_skips else calls
 
 
 def source(client=None):
@@ -209,9 +217,12 @@ def streams(directory, no_video):
     files = sorted(directory.glob("graphwar_*"))
     check([p.suffix for p in files] == ([".png"] if no_video else [".mp4", ".mp4", ".png"]), files)
     for path in files:
-        raw = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
-                                       "stream=codec_name,width,height,nb_read_frames", "-of", "json", path])
-        stream, = json.loads(raw)["streams"]
+        probe = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-count_packets", "-show_entries",
+                                "stream=codec_name,width,height,nb_read_frames,nb_read_packets", "-of", "json", path],
+                               check=True, capture_output=True)
+        check(not probe.stderr, (path, probe.stderr[-512:]))
+        stream, = json.loads(probe.stdout)["streams"]
+        check(int(stream["nb_read_packets"]) == int(stream["nb_read_frames"]), (path, stream))
         results.append((stream["codec_name"], stream["width"], stream["height"], int(stream["nb_read_frames"])))
     return results
 
@@ -256,7 +267,7 @@ def run(home, program, script, display, trace, no_video=False, *, size=(768, 464
 
 
 def check_pair(a, b, media, files, calls, seen, args, size):
-    calls = check_writes(calls, media, size)
+    calls, skipped = check_writes(calls, media, size, with_skips=True)
     check(len(calls) == len(BUTTONS), calls)
     check([row[-1][-1] for row in calls] == [0, 0, 14, 18, 18, 18], calls)
     check([r[0] for r in calls[4]] == ["in", "new", "disable", "hidden1", "pause", "clip",
@@ -269,32 +280,65 @@ def check_pair(a, b, media, files, calls, seen, args, size):
         return
     check(a == b and media == files, (a, b, media, files))
     print("Visibility and mute changes:", [[t for t, _ in log] for _, log in a])
-    print("Decoded media:", files, "no bytes at", SIZES[size])
+    print("Decoded media:", files, "original no bytes at", skipped)
     if args.trace_debug:
-        seen = check_writes(seen, files, size)
+        seen, skips = check_writes(seen, files, size, with_skips=True)
+        check(skips == skipped, (size, "debug no output", skips, skipped))
         check(len(seen) == len(calls), seen)
         for key, expected, got in zip(BUTTONS, calls, seen):
             check(expected == got, (key, expected, got))
         print(len(calls), "presses,", sum(map(len, calls)), "matching observations")
 
 
+def placeholder_pair(work, template, client):
+    """Use the same synthetic scene for both Linux libraries, in disposable copies."""
+    from clean_player import verify_placeholders
+
+    verify_placeholders(template / "assets")
+    player = "libgw2_rebuild.so"
+    reference = "libgraphwarrust.so"
+    check(not (template / reference).exists(), "expected a plain smoke scene")
+    left = shutil.copytree(template, work / "original-scene")
+    right = shutil.copytree(left, work / "player-scene")
+    extension = left / "gw2rebuild.gdextension"
+    text = extension.read_text(encoding="utf-8")
+    check(text.count("res://" + player) == 2, "unexpected Linux extension registration")
+    extension.write_text(text.replace("res://" + player, "res://" + reference), encoding="utf-8")
+    (left / player).unlink()
+    shutil.copyfile(work / reference, left / reference)
+    shutil.copyfile(client / player, right / player)
+    return [GODOT, "--path", left], [GODOT, "--path", right]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--client", type=Path, default=REPO_ROOT / "client")
-    parser.add_argument("--check-sizes", action="store_true", help="Check all three encoder output patterns")
+    viewports = parser.add_mutually_exclusive_group()
+    viewports.add_argument("--check-sizes", action="store_true", help="Check all three encoder output patterns")
+    viewports.add_argument("--compare-sizes", action="store_true", help="Compare 914x522 and 1280x1024 on Linux")
+    viewports.add_argument("--smoke-scene", type=Path,
+                           help="Compare the same two sizes in an android_smoke.py scene on Linux")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--trace-debug", action="store_true")
     mode.add_argument("--no-video", action="store_true", help="Exercise the fallback without video-codecs")
     args = parser.parse_args()
     with pair(args.client) as (work, original, rebuilt):
+        if args.smoke_scene:
+            original, rebuilt = placeholder_pair(work, args.smoke_scene, args.client)
+            print("Synthetic scene with original and rebuilt Linux libraries.")
         script = work / "replay_buttons.gd"
         live = source(args.client) if args.trace_debug else None
         xvfb, display, env, log = frames.start_xvfb(find_free_display_num(192, 240), work / "display.log")
         try:
             if not frames.wait_display(display, env):
                 raise RuntimeError("Private Xvfb did not start.")
-            for size in (SIZES if args.check_sizes else [(768, 464)]):
+            sizes = [(768, 464)]
+            if args.check_sizes:
+                sizes = SIZES
+            elif args.compare_sizes or args.smoke_scene:
+                sizes = LIVE_SIZES
+            for size in sizes:
                 suffix = "%dx%d" % size
                 script.write_text(SCENE.replace("768, 464", "%d, %d" % size), encoding="utf-8")
                 a, media, calls = run(work / ("original-" + suffix), original, script, display, source(), size=size)
