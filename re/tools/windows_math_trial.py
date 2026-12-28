@@ -32,12 +32,52 @@ EDITS = {
 }
 
 
-def variant(name, data):
-    if name not in EDITS:
+TARGETS = b"""    all(target_os = "windows", target_arch = "x86_64"),
+    all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_arch = "x86_64",
+        target_pointer_width = "64"
+    )
+"""
+GUARDED = (
+    b"#[cfg(any(\n" + TARGETS + b"))]\n" + EDITS["src/lib.rs"][0]
+    + b"#[cfg(not(any(\n" + TARGETS + b")))]\n" + EDITS["src/lib.rs"][1]
+)
+
+
+def math_edits(lib):
+    if GUARDED in lib:
+        direct = EDITS["src/math_function.rs"][1]
+        return {
+            "src/lib.rs": (GUARDED, EDITS["src/lib.rs"][1]),
+            "src/math_function.rs": (direct, direct),
+        }
+    return EDITS
+
+
+def check_adapter(module, edits):
+    expected = (
+        "593a43d92108e1877d3c08e754739d8718e6a50f839142a72b39fdef56ab7af1"
+        if edits is EDITS
+        else "3788643dd0563368de5b549c186d0aaff24dcaf795de041401adf140e2bb92a2"
+    )
+    pc.require(hashlib.sha256(module).hexdigest() == expected, "unexpected adapter export")
+
+
+def binding(data, name, have, absent):
+    if data.count(have) != 1:
+        return False
+    rest = data.replace(have, b"")
+    return absent not in rest and not any(s in rest for s in EDITS[name])
+
+
+def variant(name, data, edits=EDITS):
+    if name not in edits:
         return data
-    old, new = EDITS[name]
+    old, new = edits[name]
     pc.require(
-        data.count(old) == 1 and new not in data, f"unexpected math binding in {name}"
+        binding(data, name, old, new), f"unexpected math binding in {name}"
     )
     return data.replace(old, new)
 
@@ -67,12 +107,14 @@ def prepare(destination, commit):
                 continue
             sources[path.relative_to(base).as_posix()] = data
         pc.require(EDITS.keys() <= sources.keys(), "missing math input")
+        edits = math_edits(sources["src/lib.rs"])
+        check_adapter(sources.get("compat/math/mod.rs", b""), edits)
         for mode in ("adapter", "f64"):
             filename = destination / (mode + ".zip")
             with ZipFile(filename, "x") as archive:
                 for name, data in sources.items():
                     if mode == "f64":
-                        data = variant(name, data)
+                        data = variant(name, data, edits)
                     archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
             print(mode, commit, len(sources), digest(filename))
 
@@ -104,13 +146,16 @@ def check(root, mode, stamp, phase):
         not os.path.lexists(root / "re") and not list(work.glob("player-*")),
         "not clean",
     )
-    for name, (adapter, standard) in EDITS.items():
+    edits = math_edits((root / "src/lib.rs").read_bytes())
+    for name, (adapter, standard) in edits.items():
         have, absent = (adapter, standard) if mode == "adapter" else (standard, adapter)
         data = (root / name).read_bytes()
         pc.require(
-            data.count(have) == 1 and absent not in data,
+            binding(data, name, have, absent),
             f"unexpected {mode} source in {name}",
         )
+    if mode == "adapter":
+        check_adapter((root / "compat/math/mod.rs").read_bytes(), edits)
     modules = pc.source_modules(root)
     names = {"src/lib.rs"} | modules
     pc.require(

@@ -129,7 +129,7 @@ def build_players(tmp, archive, flags):
     # Replace only the math adapter, in the temporary source tree.
     unary = ("sin", "cos", "tan", "log10", "ln", "exp")
     plain = "".join(f"#[inline] pub(crate) fn {op}(x:f64)->f64 {{x.{op}()}}\n" for op in unary)
-    plain += "#[inline] pub(crate) fn pow(x:f64,y:f64)->f64 {x.powf(y)}\n"
+    plain += "#[inline] pub(crate) fn powf(x:f64,y:f64)->f64 {x.powf(y)}\n"
     (root / "compat/math/mod.rs").write_text(plain, encoding="ascii")
     for name, args in flags.items():
         compile_one("plain-" + name, args)

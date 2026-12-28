@@ -21,7 +21,7 @@ fn double(bits: &str) -> f64 {
 // The two pinned Mac images tail-call these symbols with unmodified operands.
 // Use the fixture tags verified by macos_token_dispatch.py, independent of the Rust enum.
 #[cfg(target_os = "macos")]
-fn macos_import(case: &Case) -> Option<f64> {
+fn macos_import(tag: usize, a: f64, b: f64) -> Option<f64> {
     use std::hint::black_box;
     unsafe extern "C" {
         fn pow(x: f64, y: f64) -> f64;
@@ -34,10 +34,10 @@ fn macos_import(case: &Case) -> Option<f64> {
     }
 
     // SAFETY: libSystem takes one or two scalar doubles. Keep the reference call indirect.
-    let unary: unsafe extern "C" fn(f64) -> f64 = match case.tag {
+    let unary: unsafe extern "C" fn(f64) -> f64 = match tag {
         8 => {
             let binary: unsafe extern "C" fn(f64, f64) -> f64 = pow;
-            return Some(unsafe { black_box(binary)(double(&case.a), double(&case.b)) });
+            return Some(unsafe { black_box(binary)(a, b) });
         }
         10 => log10,
         11 => log,
@@ -47,7 +47,41 @@ fn macos_import(case: &Case) -> Option<f64> {
         16 => tan,
         _ => return None,
     };
-    Some(unsafe { black_box(unary)(double(&case.a)) })
+    Some(unsafe { black_box(unary)(a) })
+}
+
+#[cfg(target_os = "macos")]
+fn check_macos_paths(index: usize, token: FunctionToken, a: f64, b: f64, reference: f64) {
+    use FunctionToken::{CONST, POW, VAR_DY, VAR_X, VAR_Y};
+    let reference = reference.to_bits();
+    let vars = [VAR_X, VAR_Y, VAR_DY];
+    let (left, right) = (index % 3, (index + 1) % 3);
+    let mut xyz = [f64::from_bits(0x4012aabb33114455); 3];
+    xyz[left] = a;
+    xyz[right] = b;
+    for constant in [true, false] {
+        let mut seq = vec![token, if constant { CONST(a) } else { vars[left] }];
+        if token == POW {
+            seq.push(if constant { CONST(b) } else { vars[right] });
+        }
+        let [x, y, dy] = if constant { [0.0; 3] } else { xyz };
+        let mut pos = 0;
+        let f = MathFunction::from_tokens(seq.clone());
+        let actual = f.evaluate_recursive(x, y, dy, &mut pos);
+        assert_eq!(pos, seq.len());
+        assert_eq!(actual.to_bits(), reference, "recursive {index} {seq:?}");
+        pos = 0;
+        let simplified = MathFunction::simplify_recursive(&seq, &mut pos);
+        assert_eq!(pos, seq.len());
+        if constant {
+            let [CONST(value)] = simplified.as_slice() else {
+                panic!("expected folded constant {index} {seq:?}");
+            };
+            assert_eq!(value.to_bits(), reference, "fold {index} {seq:?}");
+        } else {
+            assert_eq!(simplified, seq, "retained {index}");
+        }
+    }
 }
 
 #[test]
@@ -92,8 +126,9 @@ fn token_layout_and_diagnostics_follow_the_supplied_images() {
             let expected = double(&case.value);
             let actual = result.unwrap();
             #[cfg(target_os = "macos")]
-            if let Some(reference) = macos_import(&case) {
+            if let Some(reference) = macos_import(case.tag, double(&case.a), double(&case.b)) {
                 assert_eq!(actual.to_bits(), reference.to_bits(), "{line}");
+                check_macos_paths(imports, token, double(&case.a), double(&case.b), reference);
                 imports += 1;
                 continue;
             }
@@ -110,7 +145,31 @@ fn token_layout_and_diagnostics_follow_the_supplied_images() {
         }
     }
     #[cfg(target_os = "macos")]
-    assert_eq!(imports, 28);
+    {
+        assert_eq!(imports, 28);
+        // Additional signed zeros, subnormals and quiet NaN payloads from the stub probe.
+        for (a, b) in [
+            (1, 0x8000000000000000),
+            (0x7ff9141221000ff2, 0x3fffaabbccddff11),
+            (0x8000000000000000, 0x80000000000000aa),
+        ] {
+            for tag in [8, 10, 11, 12, 14, 15, 16] {
+                let token = FunctionToken::from_parts(Function::ALL[tag], 0.0);
+                // Keep literal inputs opaque to the compiler, including the exponent.
+                let (a, b) = std::hint::black_box((f64::from_bits(a), f64::from_bits(b)));
+                let reference = macos_import(tag, a, b).unwrap();
+                let direct = MathFunction::evaluate_token(&token, 0., 0., 0., a, b);
+                assert_eq!(
+                    direct.to_bits(),
+                    reference.to_bits(),
+                    "token {imports} {token:?}"
+                );
+                check_macos_paths(imports, token, a, b, reference);
+                imports += 1;
+            }
+        }
+        assert_eq!(imports, 49);
+    }
     assert_eq!(tags[..17], [4; 17]);
     assert_eq!(tags[17..], [12, 1, 1]);
 }

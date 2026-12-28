@@ -42,7 +42,7 @@ fn matches_the_direct_original_windows_math_oracle() {
             "exp" => (function_math::exp(a), 0x1375480),
             "ln" => (function_math::ln(a), 0x1375890),
             "log10" => (function_math::log10(a), 0x1374b78),
-            "pow" => (function_math::pow(a, f64::from_bits(bits(exponent))), 0x1375a50),
+            "pow" => (function_math::powf(a, f64::from_bits(bits(exponent))), 0x1375a50),
             _ => panic!("unknown oracle function {op}"),
         };
         assert_eq!(windows_x87::x87_control_word(), 0x027f);

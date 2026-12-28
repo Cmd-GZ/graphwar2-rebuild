@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from hashlib import sha256
 from collections import namedtuple
 from pathlib import Path
 import re
@@ -12,11 +13,15 @@ import subprocess
 
 from check_player_build_isolation import (
     cargo_env,
+    VIDEO_WRITER,
+    audited_modules,
     check_player_dep_info,
     parse_dep_info_files,
     require,
 )
 from clean_player import check_tree, export_player
+from extract_annotations import lex_rust_comments
+from windows_math_trial import GUARDED
 
 ANDROID = "aarch64-linux-android"
 ENTRY = "gdext_rust_init"
@@ -300,11 +305,87 @@ def cargo_inputs(root, lib):
     return files
 
 
+# The default gdext comparison uses 7d5eee14. Keep its exact Android profile.
+LEGACY_ANDROID = {
+    "src/lib.rs": "d8de3ed318d2542de8db8f0c95ef5471c39c92018f520d938d88483a241937b9",
+    "compat/math/mod.rs": "593a43d92108e1877d3c08e754739d8718e6a50f839142a72b39fdef56ab7af1",
+    "compat/math/elf_math.rs": "26e1469481534d41700ca99b44a7ef02d2956608bce08f4eb2d3b4601b10bd3c",
+}
+
+
+# The four historical trees share the adapter and differ in math_function.rs.
+LEGACY_CALLERS = {
+    "bd6316dd1086b90c4ef9270d3b9882f823ab13fd1ce7bf0ce433ab9a553ccd7a",  # 7d5eee14
+    "0887364202a34e8072c1a3eb2aa54132957f027cc694deeb8e77e0cf64b04e1a",  # 9511bca7
+    "700cb9f1554a33aa11377faa92629333b6786ab116a6bac39805c12cfb41548d",  # d8240db1
+    "f65263b5ef3468f2379d3bc4151d35d15b1267a3ac1933636ce35284cfb89574",  # 8c11ce76
+}
+
+# Keep the unused adapter pair consistent with the selected source revision.
+CURRENT_ADAPTERS = {
+    "compat/math/mod.rs": "3788643dd0563368de5b549c186d0aaff24dcaf795de041401adf140e2bb92a2",
+    "compat/math/elf_math.rs": "f59fa28932c61bb6ec26f51cdf6858456cde20dab89d3b038b01820cc015dde4",
+}
+CURRENT_ANDROID = ("src/lib.rs", "src/math_function.rs", *CURRENT_ADAPTERS)
+
+
+def check_math_bindings(data, name, blocks, marker):
+    """Require the current top-level bindings, ignoring comments and literal decoys."""
+    code, display, *_ = lex_rust_comments(data.decode("utf-8"))
+    reason = f"changed current {name} math binding"
+    expected = []
+    for block in blocks:
+        masked, shown, *_ = lex_rust_comments(block)
+        expected.extend(re.findall(marker, "\n".join(masked)))
+        hits = [
+            i for i, line in enumerate(code)
+            if line == masked[0]
+            and code[i:i + len(masked)] == masked
+            and display[i:i + len(shown)] == shown
+        ]
+        require(len(hits) == 1, reason)
+        prefix = "\n".join(code[:hits[0]]).rstrip()
+        require(not prefix or prefix.endswith((";", "}")), reason)
+        require(all(prefix.count(a) == prefix.count(b) for a, b in ("()", "[]", "{}")), reason)
+    require(re.findall(marker, "\n".join(code)) == expected, reason)
+
+
+def check_project_inputs(root, files, *, is_android):
+    def read(name):
+        file = root / name
+        require(file.is_file() and file.resolve() == file, f"missing or aliased input {name}")
+        return file.read_bytes()
+
+    def digest(name):
+        return sha256(read(name)).hexdigest()
+
+    if is_android and digest("src/lib.rs") == LEGACY_ANDROID["src/lib.rs"]:
+        for name, expected in LEGACY_ANDROID.items():
+            require(digest(name) == expected, f"changed historical {name}")
+        require(digest("src/math_function.rs") in LEGACY_CALLERS, "changed historical caller")
+        legacy = (audited_modules() - {VIDEO_WRITER}) | LEGACY_ANDROID.keys() | {"compat/runtime/bot_workers.rs"}
+        diff = sorted(legacy ^ set(files))
+        require(not diff, f"unexpected historical Android inputs {diff}")
+        return
+    if is_android:
+        check_math_bindings(
+            read("src/lib.rs"), "src/lib.rs", (GUARDED.decode(),), r"\bfunction_math\b",
+        )
+        check_math_bindings(
+            read("src/math_function.rs"), "src/math_function.rs",
+            ("use crate::function_math;", "fn m_pow(a: f64, b: f64) -> f64 {\n    function_math::powf(a, b)\n}"),
+            r"\b(?:fn\s+m_pow|function_math\s*::\s*powf?|use\s+crate\s*::\s*function_math)\b",
+        )
+        for name, expected in CURRENT_ADAPTERS.items():
+            require(digest(name) == expected, f"changed current {name}")
+    # Current Android and macOS only require the worker guard.
+    errors = check_player_dep_info(files, android=is_android)
+    require(not errors, "\n".join(errors))
+
+
 def verify_inputs(root, lib, *, is_android):
     files = cargo_inputs(root, lib)
-    # Android uses the same source inputs as macOS, without Linux signals.
-    errors = check_player_dep_info(files, macos=is_android)
-    require(not errors, "\n".join(errors))
+    check_project_inputs(root, files, is_android=is_android)
     for name in files:
         file = root / name
         require(

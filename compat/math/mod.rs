@@ -3,12 +3,12 @@
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod windows_math;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-pub(crate) use windows_math::{cos, exp, ln, log10, pow, sin, tan};
+pub(crate) use windows_math::{cos, exp, ln, log10, pow as powf, sin, tan};
 
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 mod elf_math;
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
-pub(crate) use elf_math::{exp, ln, pow};
+pub(crate) use elf_math::{exp, ln, pow as powf};
 
 #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
 #[inline]

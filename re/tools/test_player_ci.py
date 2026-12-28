@@ -44,6 +44,7 @@ class StandaloneChecks(unittest.TestCase):
                 ({}, iso.REQUIRED_COMPAT_LINUX),
                 ({"windows": True}, iso.REQUIRED_COMPAT_WINDOWS),
                 ({"macos": True}, iso.REQUIRED_COMPAT_MACOS),
+                ({"android": True}, iso.REQUIRED_COMPAT_ANDROID),
             ):
                 selected = modules | compat | {"src/lib.rs"}
                 if not video:

@@ -40,6 +40,9 @@ class WindowsTrialTests(unittest.TestCase):
             path.write_bytes(
                 trial.EDITS[name][int(mode == "f64")] if name in trial.EDITS else b""
             )
+        self.module = self.root / "compat/math/mod.rs"
+        self.current_module = (Path(__file__).resolve().parents[2] / "compat/math/mod.rs").read_bytes()
+        self.module.write_bytes(self.current_module.replace(b"pow as powf", b"pow"))
         sources.remove(trial.pc.VIDEO_WRITER)
         self.names = sources + (
             support if mode == "adapter" else ["compat/runtime/bot_workers.rs"]
@@ -121,6 +124,34 @@ class WindowsTrialTests(unittest.TestCase):
         (self.root / "re").mkdir()
         with self.assertRaisesRegex(ValueError, "not clean"):
             self.check()
+
+    def test_no_new_module_for_old_call(self):
+        self.tree("adapter")
+        self.module.write_bytes(self.current_module)
+        with self.assertRaisesRegex(ValueError, "unexpected adapter export"):
+            self.check("before")
+
+    def test_conditional_adapter_and_old_layout(self):
+        self.tree("adapter")
+        lib, math = "src/lib.rs", "src/math_function.rs"
+        self.assertIs(trial.math_edits(trial.EDITS[lib][0]), trial.EDITS)
+        edits = trial.math_edits(trial.GUARDED)
+        for name, (old, new) in edits.items():
+            data = b"start" + old + b"end"
+            (self.root / name).write_bytes(data)
+            self.assertEqual(trial.variant(name, data, edits), b"start" + new + b"end")
+            for duplicate in (*trial.EDITS[name], old):
+                with self.assertRaisesRegex(ValueError, "unexpected math binding"):
+                    trial.variant(name, data + duplicate, edits)
+        self.assertEqual(edits[math][0], edits[math][1])
+        with self.assertRaisesRegex(ValueError, "unexpected f64 source"):
+            self.check("before", "f64")
+        with self.assertRaisesRegex(ValueError, "unexpected adapter export"):
+            self.check("before")
+        self.module.write_bytes(self.current_module)
+        self.check("before")
+        self.artifacts()
+        self.assertIn("(82, 3, 0)", self.check())
 
     def test_only_edit_known_math_bindings(self):
         for name, (old, new) in trial.EDITS.items():

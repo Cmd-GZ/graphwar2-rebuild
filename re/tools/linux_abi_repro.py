@@ -24,7 +24,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = "x86_64-unknown-linux-gnu"
 ORIGINAL_SHA = "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187"
-PINNED_SHA = "26e1469481534d41700ca99b44a7ef02d2956608bce08f4eb2d3b4601b10bd3c"
+PINNED_SHA = "f59fa28932c61bb6ec26f51cdf6858456cde20dab89d3b038b01820cc015dde4"
 PLAIN_SHA = "f5aea6368a69f7fb147c5b7fe4e32c8798ecb9a6751abb4fe10de1e42c6183b9"
 MATH = "cos exp expf log log10 pow sin sincos tan logf".split()
 # Highest imported glibc version in this build, not the installed runtime.
@@ -104,11 +104,26 @@ def prepare(player):
 
     manifest = player / "Cargo.toml"
     manifest.write_text(player_manifest(manifest.read_text(encoding="utf8")), encoding="utf8")
-    # Promote only the known fallback with x.ln(), x.exp() and x.powf(y).
+    # Preserve the exact plain control from the original import experiment.
     module = player / "compat/math/elf_math.rs"
     if sha(module) != PINNED_SHA:
         raise ValueError("elf_math.rs changed, review the experiment first")
-    plain = b"mod host {" + module.read_bytes().rsplit(b"mod host {", 1)[1]
+    plain = b"""mod host {
+    pub(crate) fn ln(x: f64) -> f64 {
+        x.ln()
+    }
+
+    pub(crate) fn exp(x: f64) -> f64 {
+        x.exp()
+    }
+
+    pub(crate) fn pow(x: f64, y: f64) -> f64 {
+        x.powf(y)
+    }
+}
+
+pub(crate) use host::{exp, ln, pow};
+"""
     if hashlib.sha256(plain).hexdigest() != PLAIN_SHA:
         raise ValueError("unexpected plain Rust math fallback")
     module.write_bytes(plain)

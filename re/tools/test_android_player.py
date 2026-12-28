@@ -5,6 +5,7 @@ from struct import pack_into
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import android_player as m
@@ -232,6 +233,79 @@ class AndroidLibrary(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "research export"):
             m.android_image(bytes(leak))
 
+    def test_android_math_inputs_follow_checked_sources(self):
+        root = self.tmp / "historical"
+        pins = {}
+        for name in m.LEGACY_ANDROID:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+            pins[name] = m.sha256(path.read_bytes()).hexdigest()
+        current = (m.audited_modules() - {m.VIDEO_WRITER}) | {"src/lib.rs", "compat/runtime/bot_workers.rs"}
+        old = current | pins.keys()
+        caller = root / "src/math_function.rs"
+        caller.write_bytes(b"legacy")
+        allowed = {m.sha256(caller.read_bytes()).hexdigest()}
+        with patch.dict(m.LEGACY_ANDROID, pins), patch.object(m, "LEGACY_CALLERS", allowed):
+            caller.write_bytes(b"new")
+            with self.assertRaisesRegex(ValueError, "changed historical caller"):
+                m.check_project_inputs(root, old, is_android=True)
+            caller.write_bytes(b"legacy")
+            lib = root / "src/lib.rs"
+            lib.write_bytes(b"src/lib.rs\n")
+            with self.assertRaisesRegex(ValueError, "changed current"):
+                m.check_project_inputs(root, current, is_android=True)
+            lib.write_bytes(b"src/lib.rs")
+            m.check_project_inputs(root, old, is_android=True)
+            for files in (current, old | {"re/scaffold/mod.rs"}):
+                with self.assertRaisesRegex(ValueError, "historical Android inputs"):
+                    m.check_project_inputs(root, files, is_android=True)
+            (root / "compat/math/mod.rs").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "changed historical"):
+                m.check_project_inputs(root, old, is_android=True)
+        with self.assertRaisesRegex(ValueError, "changed current"):
+            m.check_project_inputs(root, current, is_android=True)
+        for name in m.CURRENT_ANDROID:
+            (root / name).write_bytes((REPO_ROOT / name).read_bytes())
+        m.check_project_inputs(root, current, is_android=True)
+        with self.assertRaisesRegex(ValueError, "unexpected player-build"):
+            m.check_project_inputs(root, old, is_android=True)
+
+    def test_android_rejects_desktop_profiles(self):
+        for platform in ("windows", "macos"):
+            with self.subTest(platform=platform), self.assertRaisesRegex(ValueError, "conflicting"):
+                m.check_player_dep_info([], android=True, **{platform: True})
+
+    def test_current_android_math_bindings(self):
+        root = self.tmp / "current"
+        files = (m.audited_modules() - {m.VIDEO_WRITER}) | {"src/lib.rs", "compat/runtime/bot_workers.rs"}
+        for name in m.CURRENT_ANDROID:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = (REPO_ROOT / name).read_bytes()
+            if name.startswith("src/"):
+                data += b"\nconst OTHER: () = ();\n"
+            path.write_bytes(data)
+        m.check_project_inputs(root, files, is_android=True)
+        for name, old, new in (
+            ("src/lib.rs", b'target_env = "gnu"', b'target_env = "musl"'),
+            ("src/lib.rs", m.GUARDED, b"/*\n" + m.GUARDED + b"*/"),
+            ("src/lib.rs", m.GUARDED, b"#[cfg(any())]\n" + m.GUARDED),
+            ("src/math_function.rs", b"use crate::function_math;", b"use other::function_math;"),
+            ("src/math_function.rs", b"function_math::powf", b"function_math::pow"),
+            ("src/math_function.rs", b"function_math::powf(a, b)", b"function_math::powf(b, a)"),
+            ("compat/math/mod.rs", b"pow as powf", b"pow"),
+            ("compat/math/elf_math.rs", b"GLIBC_2.2.5", b"GLIBC_2.29"),
+        ):
+            with self.subTest(name=name, old=old):
+                path = root / name
+                data = path.read_bytes()
+                self.assertIn(old, data)
+                path.write_bytes(data.replace(old, new, 1))
+                with self.assertRaisesRegex(ValueError, "changed current"):
+                    m.check_project_inputs(root, files, is_android=True)
+                path.write_bytes(data)
+
     def test_same_release_and_clean_inputs(self):
         root = self.tmp / "source"
         target = self.tmp / "out"
@@ -251,13 +325,13 @@ class AndroidLibrary(unittest.TestCase):
             for x in (REPO_ROOT / "src").glob("*.rs")
             if x.name != "graphwar_video_writer.rs"
         ]
-        paths += [
-            root / "compat" / x
-            for x in ("math/mod.rs", "math/elf_math.rs", "runtime/bot_workers.rs")
-        ]
+        paths.append(root / "compat/runtime/bot_workers.rs")
         for path in paths:
             path.parent.mkdir(exist_ok=True, parents=True)
             path.touch()
+        for name in m.CURRENT_ANDROID:
+            (root / name).parent.mkdir(exist_ok=True, parents=True)
+            (root / name).write_bytes((REPO_ROOT / name).read_bytes())
         dep = lib.with_suffix(".d")
 
         def verify():
@@ -273,7 +347,7 @@ class AndroidLibrary(unittest.TestCase):
                 + " ".join(str(p).replace(" ", r"\ ") for p in paths)
             )
             dep.write_text(text, encoding="utf-8")
-            self.assertEqual(verify(), 85)
+            self.assertEqual(verify(), 83)
         text = dep.read_text()
         first = str(paths[0]).replace(" ", r"\ ")
         for bad in [
@@ -284,7 +358,10 @@ class AndroidLibrary(unittest.TestCase):
             text + " compat/runtime/linux_signals.rs",
             text.replace("release", "debug"),
             text.replace("source", "different_source"),
-            text.replace("mod.rs", "windows_math.rs"),
+            text + " compat/math/mod.rs",
+            text + " compat/math/elf_math.rs",
+            text + " compat/math/windows_math.rs",
+            text.replace("bot_workers.rs", "windows_math.rs"),
             text.replace("lib.rs", "other.rs"),
         ]:
             dep.write_text(bad, encoding="utf-8")

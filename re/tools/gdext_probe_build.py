@@ -22,7 +22,6 @@ from check_player_build_isolation import (
     REPO_ROOT,
     cargo_env,
     check_binary,
-    check_player_dep_info,
     parse_dep_info_files,
 )
 from clean_player import INPUTS, check_tree
@@ -241,8 +240,7 @@ def check_candidate(root, artifact, android, pinned, mode=None):
         check_binary(artifact, "x86_64-unknown-linux-gnu")
     release = artifact.parent
     direct = rustc_inputs(root, artifact)
-    errors = check_player_dep_info(direct, macos=android)
-    need(not errors, errors)
+    android_player.check_project_inputs(root, direct, is_android=android)
     project = {root / name for name in direct}
     inputs = {root / item for item in android_player.cargo_inputs(root, artifact)}
     need(project <= inputs, "missing player inputs in Cargo rule")

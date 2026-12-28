@@ -14453,3 +14453,33 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/live_replay_check.py --client "$CLIENT" --require-snapshot
 "$P" -B re/tools/replay_start_scene.py --client "$CLIENT" --check --trace-debug
 ```
+
+## 575. 哪些平台需要数学转发
+
+〔观测〕求值器的七个函数共用 `function_math`。此前所有目标都编译适配模块，其中 Android 和 Apple 路径仅把参数再交给 `f64`。现在只在 Windows x86-64 和 Linux GNU x86-64（64 位指针）选择 `compat/math/`，其余目标直接用 `std::primitive::f64` 的关联函数。保留 `m_pow` 的边界，两份适配都在导出时将原有 `pow` 命名为 `powf`。这项改动不涉及原版计算错误、线程退出保护或信号处理策略。
+
+### 575.1 Android 的同路径对照
+
+〔逐位〕在同一目录用 Rust 1.99.1、NDK r27c 和 API 24 链接器编译不含录像编码的 ARM64 玩家库。基线为 `cc9f768a`。23 个带 `SHF_ALLOC` 的节布局及有文件内容的节数据全同。`.text` 为 5,075,868 字节，SHA-256 为 `f3e424a651a9255839aec46d96bcedb650664848885bce9fd5804c7c2d2016a3`。`.symtab` 和 `.strtab` 有差，四个装载段内仅 ELF 头的节表偏移 `e_shoff` 有一个字节不同。这组是开发交叉编译产物，正式 APK 需另验 API 29 和 16 KiB 对齐。
+
+〔逐位〕原件 `0x44520c / 0x4452d4 / 0x3b5374` 分别为单词元、递归求值、轨迹计算。对照三个地址的对应代码时，在新旧玩家库之间比同一函数的地址、长度和字节，跨原件和玩家库比递归与轨迹的实际执行。分别接宿主数学库及 [Waydroid 的 ARM64 数学库样本](19-android.md#44-waydroid-的-arm64-数学库样本)。各库每轮核 103 条标量、36 条轨迹共 56,224 点，以及 127,444 次数学调用的名字、顺序和操作数。同一数学库下，返回位、词元消费数、点列和调用记录均一致。换数学库后原件自身有 `ln_neg1` 和四条轨迹变化，见 F6 的 `sinx_s001`、`tanx_s025`、`sinx_s0001` 及 F7 的 `sinx_times_y`。未运行手机或整个 Android 进程。
+
+〔观测〕用 20 个负例检查对拍器，另拒绝重复库、链接到同一文件及缺件。新 Android 清单实读 83 个输入，历史四版保留全文件指纹和 85 项清单。分别把新旧 `lib.rs`、`math_function.rs`、`compat/math/mod.rs` 和 `elf_math.rs` 混排，每版 16 种组合各核两份清单，8 组完整组合通过，120 组错配被拒。当前版只核对相关声明、幂调用与适配文件，允许求值器以外的源码变化。清单验证不能替代独立构建。
+
+### 575.2 Apple 的函数入口
+
+〔观测〕两份 2.0.60 Mach-O 原件均在单词元、递归求值与化简中使用 `_sin`、`_cos`、`_tan`、`_exp`、`_log`、`_log10`、`_pow` 对应的导入。每架构分别给递归与化简各 49 组常量、49 组变量、2 组嵌套输入。〔逐位〕按实际跳板传入的参数位和各函数独立的标记返回位核对，递归触发 112 次数学调用，化简 56 次。每架构都能识别错误的跳板指向、数学实参、传递值及词元实参。这里代入标记值检查调用关系，未执行 Apple 数学库。
+
+〔观测〕原生测试在原有 28 个词元输入之外加入 21 个合成输入。每个输入再核对常量与变量两条递归路径，以及常量化简和变量保留。Linux 本机用相同的检查逻辑及 GNU 符号版本做编译控制，调换变量值时在首个 `POW` 反例失败。Apple 原生对照按[运行器的验收流程](18-build.md#52-mac-数学库与回归用例)单列。
+
+### 575.3 保留的两个适配
+
+〔逐位〕改前和改后，Linux Rust 1.99.1 普通版、录像版、Rust 1.96.0 普通版的两种符号命名构建各与宿主上的原件对照 30,106 个输入，八份库各自无差。〔观测〕原件换用 Steam sniper 2.31 数学库后有 10 个返回位型变化。八份宿主构建均依赖 `fmodf@GLIBC_2.38`，在该数学库上全部加载失败，没有这八份库在 2.31 上的求值结果。普通链接的版本控制见 §518。Windows GNU 玩家库清单实读 85 项，其中保留数学模块和线程保护。Wine 复跑 Windows 内核测试通过，另按 §544 重建 `8c11ce76` 的两份试验 ZIP，与原存档各自逐字节相同。未据此更新 Windows 11 原生结论。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/android_math_pair.py --check --negative --pair "$OLD_ARM64" "$NEW_ARM64"
+"$P" -B re/tools/macos_math_edges.py --check --negative
+"$P" -B re/tools/linux_math_probe.py --check --candidate "$LINUX_PLAYER"
+"$P" -B -m unittest discover -s re/tools -p test_android_player.py
+```

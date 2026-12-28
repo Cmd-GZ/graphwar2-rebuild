@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "build_support"))
 from player_checks import (  # noqa: E402
     DESKTOP_TARGETS as DESKTOP_TARGETS,
+    REQUIRED_COMPAT_ANDROID as REQUIRED_COMPAT_ANDROID,
     REQUIRED_COMPAT_LINUX as REQUIRED_COMPAT_LINUX,
     REQUIRED_COMPAT_MACOS as REQUIRED_COMPAT_MACOS,
     REQUIRED_COMPAT_WINDOWS as REQUIRED_COMPAT_WINDOWS,
@@ -197,10 +198,12 @@ def audited_modules() -> set[str]:
 
 def check_player_dep_info(
     files: Iterable[str], *, video_codecs: bool = False, windows: bool = False, macos: bool = False,
+    android: bool = False,
 ) -> list[str]:
     """Require exactly the audited source set for this player profile."""
     return player_input_errors(
         files, audited_modules(), video_codecs=video_codecs, windows=windows, macos=macos,
+        android=android,
     )
 
 

@@ -373,11 +373,7 @@ class CleanPlayer(unittest.TestCase):
             for p in (tools.ROOT / "src").glob("*.rs")
             if video or p.name != "graphwar_video_writer.rs"
         ]
-        files += [
-            "compat/math/mod.rs",
-            "compat/math/elf_math.rs",
-            "compat/runtime/bot_workers.rs",
-        ]
+        files.append("compat/runtime/bot_workers.rs")
         stage = root.resolve()
         for name in set(files) | {"src/graphwar_video_writer.rs"}:
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
@@ -476,7 +472,7 @@ class CleanPlayer(unittest.TestCase):
                     self.assertEqual(runner.call_count, 2)
                     self.assertEqual(font.call_count, int(placeholder))
                     self.assertIn(
-                        f"'src': {82 + video}, 'compat': 3, 're': 0", output.getvalue()
+                        f"'src': {82 + video}, 'compat': 1, 're': 0", output.getvalue()
                     )
 
     def test_mac_rejects_wrong_architecture_and_foreign_inputs(self):
@@ -515,7 +511,10 @@ class CleanPlayer(unittest.TestCase):
                 info.write_bytes(bad)
                 with self.assertRaisesRegex(ValueError, "dep-info"):
                     verify()
-            for extra in (b" compat/runtime/linux_signals.rs", b" re/scaffold/mod.rs"):
+            for extra in (
+                b" compat/math/mod.rs", b" compat/math/elf_math.rs", b" compat/math/windows_math.rs",
+                b" compat/runtime/linux_signals.rs", b" re/scaffold/mod.rs",
+            ):
                 info.write_bytes(original + extra)
                 with self.assertRaisesRegex(ValueError, "unexpected player-build"):
                     verify()

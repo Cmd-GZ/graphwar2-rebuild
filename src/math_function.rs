@@ -49,7 +49,7 @@ fn m_div(a: f64, b: f64) -> f64 {
 
 /// Floating-point exponentiation via the platform math backend.
 fn m_pow(a: f64, b: f64) -> f64 {
-    function_math::pow(a, b)
+    function_math::powf(a, b)
 }
 
 /// Base-10 logarithm via the platform math backend.

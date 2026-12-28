@@ -150,16 +150,13 @@ class NativeCI(unittest.TestCase):
     def test_mac_dep_info_excludes_linux_signal_code(self):
         sources = {"src/" + f.name for f in (ci.ROOT / "src").glob("*.rs")}
         sources.remove("src/graphwar_video_writer.rs")
-        sources.update(
-            {
-                "compat/math/mod.rs",
-                "compat/math/elf_math.rs",
-                "compat/runtime/bot_workers.rs",
-            }
-        )
+        sources.add("compat/runtime/bot_workers.rs")
         self.assertEqual(ci.check_player_dep_info(sources, macos=True), [])
         self.assertTrue(ci.check_player_dep_info(sources))
-        for extra in ("compat/runtime/linux_signals.rs", "re/scaffold/mod.rs"):
+        for extra in (
+            "compat/math/mod.rs", "compat/math/elf_math.rs", "compat/math/windows_math.rs",
+            "compat/runtime/linux_signals.rs", "re/scaffold/mod.rs",
+        ):
             self.assertTrue(ci.check_player_dep_info(sources | {extra}, macos=True))
         with self.assertRaises(ValueError):
             ci.check_player_dep_info(sources, windows=True, macos=True)

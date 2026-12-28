@@ -170,7 +170,7 @@ cargo test --offline --lib native_parser_stages_and_eval_positions
 
 `re/tools/math_function_native.py` 校验 ELF 的 SHA-256，从导出符号 `gdext_rust_init` 确定基址。用原版分配器构造字符串，直接调用 `0x4ed670` 和 `0x4eb9d0`，最后用原版释放入口回收向量。比较两套程序从同一原文独立得到的词元、常量和每个求值结果的 64 位。原版的非恒定词元只比较 tag。无需运行 Godot。
 
-**[观测]** 原版 ELF 导入 `log`、`exp` 和 `pow` 的版本都是 `GLIBC_2.2.5`。本机编译器默认导入 `GLIBC_2.29`。`compat/math/elf_math.rs` 在 Linux x86-64 glibc 上选择原版符号版本，模拟器通过 `dlvsym` 解析同一组入口。Windows x64 由 `compat/math/windows_math.rs` 匹配发行版的 x87 内核与系统 MSVCRT 入口，详见[同机对照](06-verification.md#137-windows-11-与-wine-的同机数值对照)。标量链接与角度调用的独立对照见[验证 §360](06-verification.md#360-windows-玩家库的数学调用)和[验证 §361](06-verification.md#361-linux-数学库的链接与装载)。AMD 与 Intel 之间的舍入差异见[验证 §359](06-verification.md#359-两台处理器的-x87-舍入)。其他平台沿用各自的数学库。Android 的跨架构控制组共用宿主数学库，另有[一份 ARM64 数学库的独立对照](19-android.md#44-waydroid-的-arm64-数学库样本)。结果只适用于这份样本。
+**[观测]** 原版 ELF 导入 `log`、`exp` 和 `pow` 的版本都是 `GLIBC_2.2.5`。本机编译器默认导入 `GLIBC_2.29`。`compat/math/elf_math.rs` 在 Linux x86-64 glibc 上选择原版符号版本，模拟器通过 `dlvsym` 解析同一组入口。Windows x64 由 `compat/math/windows_math.rs` 匹配发行版的 x87 内核与系统 MSVCRT 入口，详见[同机对照](06-verification.md#137-windows-11-与-wine-的同机数值对照)。标量链接与角度调用的独立对照见[验证 §360](06-verification.md#360-windows-玩家库的数学调用)和[验证 §361](06-verification.md#361-linux-数学库的链接与装载)。AMD 与 Intel 之间的舍入差异见[验证 §359](06-verification.md#359-两台处理器的-x87-舍入)。其余平台沿用各自的数学库，直接调用 `f64` 关联函数。移除冗余转发的核对见[验证 §575](06-verification.md#575-哪些平台需要数学转发)。Android 的跨架构控制组共用宿主数学库，另有[一份 ARM64 数学库的独立对照](19-android.md#44-waydroid-的-arm64-数学库样本)。结果只适用于这份样本。
 
 〔观测〕在同一 Rust 1.96.0 构建中改用普通数学调用，链接目标从 glibc 2.28 改为 2.29 时，双精度导入随之改变。见[验证 §518](06-verification.md#518-linux-数学调用的链接目标)。保留适配时，采样和求值绑定的版本也可能不同，见[验证 §519](06-verification.md#519-求值与采样分别绑定的数学符号)。
 

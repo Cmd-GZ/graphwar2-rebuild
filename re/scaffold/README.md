@@ -5,7 +5,7 @@
 Windows DLL 还保留若干原版服务端入口。它们以原模块名在此登记，证据与自建模拟器分列，
 也不改变 [Android 模块表](../docs/02-module-map.md) 的分母。
 
-构建所需的[数学 ABI 兼容层](../../compat/math/mod.rs)由三个原版模块共用，详见[求值器对照](../docs/03-function-language.md) §7。它不计入 82 个原版模块。
+[数学 ABI 兼容层](../../compat/math/mod.rs)仅供 Windows x86-64 和 Linux GNU x86-64（64 位指针）的求值器使用。其余平台直接调用 `f64` 关联函数。详见[求值器对照](../docs/03-function-language.md) §7。兼容层不计入 82 个原版模块。
 
 ## 逐文件
 

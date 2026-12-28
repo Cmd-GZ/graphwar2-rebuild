@@ -62,7 +62,8 @@ REQUIRED_COMPAT_LINUX = frozenset({
     "compat/runtime/bot_workers.rs",
     "compat/runtime/linux_signals.rs",
 })
-REQUIRED_COMPAT_MACOS = REQUIRED_COMPAT_LINUX - {"compat/runtime/linux_signals.rs"}
+REQUIRED_COMPAT_MACOS = frozenset({"compat/runtime/bot_workers.rs"})
+REQUIRED_COMPAT_ANDROID = frozenset({"compat/runtime/bot_workers.rs"})
 REQUIRED_COMPAT_WINDOWS = frozenset({
     "compat/math/mod.rs",
     "compat/math/windows_math.rs",
@@ -219,15 +220,18 @@ def source_modules(root: Path) -> set[str]:
 def player_input_errors(
     files: Iterable[str], modules: set[str], *,
     video_codecs: bool = False, windows: bool = False, macos: bool = False,
+    android: bool = False,
 ) -> list[str]:
     """Verify an exact platform profile against the selected module set."""
-    if windows and macos:
+    if sum((windows, macos, android)) > 1:
         raise ValueError("conflicting platform selections")
     if not video_codecs:
         modules = modules - {VIDEO_WRITER}
     compat = REQUIRED_COMPAT_WINDOWS if windows else REQUIRED_COMPAT_LINUX
     if macos:
         compat = REQUIRED_COMPAT_MACOS
+    elif android:
+        compat = REQUIRED_COMPAT_ANDROID
     required = {"src/lib.rs"} | modules | compat
     actual = set(files)
     errors = []

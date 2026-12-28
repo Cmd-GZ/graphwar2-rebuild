@@ -78,7 +78,7 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕启用 `gdext-bindings`（含 `player-build`）时需要 `hound 3.5.1`。旧离线缓存可在联网时先执行 `cargo fetch --locked`。目录探测与合成输入检查仅在开发构建中使用。两端内存中嗡鸣样本的核对见[音频构造器](06-verification.md#199-音频构造器与静音按钮查找范围)。
 
-〔观测〕`src/lib.rs` 在 `player-build` 下关闭 `_scaffold` 和开发自测入口。`compat/math/` 处理平台数学差异，`compat/runtime/` 负责工作线程生命周期与 [Linux 信号](06-verification.md#235-linux-诊断信号与回溯)。核查玩家库时，从本次构建的 `.d` 文件逐项检查 Rust 输入是否仍指向 `re/`。离线采样兼容层 `sampler.rs`、LAN 固定时钟、测试房间注入、网络帧统计及加入按钮的 `room_address` 元数据只供开发构建使用。玩家版保留实际收发和错误输出，见[局域网公告](06-verification.md#210-局域网公告与玩家构建)。
+〔观测〕`src/lib.rs` 在 `player-build` 下关闭 `_scaffold` 和开发自测入口。仅 Windows x86-64 和 Linux GNU x86-64（64 位指针）编入 `compat/math/`，其他目标直接调用 `f64` 关联函数，见[验证 §575](06-verification.md#575-哪些平台需要数学转发)。`compat/runtime/` 负责工作线程生命周期与 [Linux 信号](06-verification.md#235-linux-诊断信号与回溯)。核查玩家库时，从本次构建的 `.d` 文件逐项检查 Rust 输入是否仍指向 `re/`。离线采样兼容层 `sampler.rs`、LAN 固定时钟、测试房间注入、网络帧统计及加入按钮的 `room_address` 元数据只供开发构建使用。玩家版保留实际收发和错误输出，见[局域网公告](06-verification.md#210-局域网公告与玩家构建)。
 
 〔观测〕历史快照记录的是独立构建改动前的依赖。Linux 的 `check_player_build_isolation.py --check --build --json` 按两份 `.d` 文件分别去重 `re/scaffold/**/*.rs` 路径，开发库为 174 份（含 `re_meta/` 83 份），玩家库为 14 份。更早的 Wave F 基线为 63 份。
 
@@ -359,7 +359,7 @@ A="$D/build/target/aarch64-linux-android/release/libgw2_rebuild.so"
 "$P" -B re/tools/android_logger_init.py --check
 ```
 
-[库检查](../tools/android_player.py)在新目录分别构建 Android 扩展和编辑器所用的 Linux 宿主库。以 `--source "$D/build/src" --target-dir "$D/build/target"` 可重查 Android ELF 与依赖清单。重查不能单独证明事后放入的文件来自同一次编译。保留第一次导出的提交号与产物摘要。
+[库检查](../tools/android_player.py)在新目录分别构建 Android 扩展和编辑器所用的 Linux 宿主库。以 `--source "$D/build/src" --target-dir "$D/build/target"` 可重查 Android ELF 与依赖清单。重查不能单独证明事后放入的文件来自同一次编译。保留第一次导出的提交号与产物摘要。当前无录像 ARM64 库要求 82 份 `src/` 输入（含 `lib.rs`，不含视频编码器）和 `compat/runtime/bot_workers.rs`。四个历史版本使用旧的 85 项清单，校验器同时核对对应的数学源码指纹。
 
 [合成素材检查](../tools/android_smoke.py)只接受仅有回环接口的环境。以下示例需要用户命名空间。SDK 与模板来自本机，导出不访问设备。`--with-control` 同时生成无网络权限的失败对照，两个 APK 和新生成的调试密钥仅用于本地验证。目录中有临时私钥，不要发布或整目录上传。默认房间发现和崩溃上报已关闭，日志监听仍会启动。使用隔离的测试环境，不要导入真实账号或个人存档。
 
@@ -469,4 +469,4 @@ python3 re/tools/macos_token_dispatch.py --host-libm
 
 〔逐位〕`6f5e1a39` 的两台运行器都在公开回归的第 55 行 `tan(-1)` 遇到差异。[Intel](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52023108181/job/160851809847) 与 [Apple Silicon](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52023108181/job/160851809662) 的 `libSystem` 直接调用返回 `bff8eb245cbee3a5`，Linux 夹具为 `bff8eb245cbee3a6`。Intel 另见第 49、50 行 `log10 / log` 返回负 NaN，Linux 为正 NaN。该次两台 Mac 的独立库加载与合成素材启动均通过，公开回归均失败。
 
-[词元测试](../tests/function_token_truth.rs)在 macOS 用经核对的数值标签选择 C ABI 函数指针，传入夹具的原始操作数，对这 28 项逐位比较，包括 NaN 的位型。保留独立的 Python 宿主测量、Linux 原始夹具及其余词元断言。两种测量都不等于在 Mac 上原生运行原版游戏。
+[词元测试](../tests/function_token_truth.rs)在 macOS 用经核对的数值标签选择 C ABI 函数指针，传入夹具的原始操作数，对这 28 项逐位比较，包括 NaN 的位型。同一项 Rust 测试另用带符号零、次正规数和 NaN 载荷构造 21 组输入。对全部 49 组核对单词元，再各运行常量与变量两种表达式的递归和化简。新增的 21 组仅作同机对照。保留独立的 Python 宿主测量、Linux 原始夹具及其余词元断言。两种测量都不等于在 Mac 上原生运行原版游戏。

@@ -12,8 +12,27 @@ use {
 #[cfg(not(feature = "gdext-bindings"))]
 use _scaffold::button_scene::{Gd, GraphwarButton, GraphwarFunctionInput, Node};
 
+#[cfg(any(
+    all(target_os = "windows", target_arch = "x86_64"),
+    all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_arch = "x86_64",
+        target_pointer_width = "64"
+    )
+))]
 #[path = "../compat/math/mod.rs"]
 mod function_math;
+#[cfg(not(any(
+    all(target_os = "windows", target_arch = "x86_64"),
+    all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_arch = "x86_64",
+        target_pointer_width = "64"
+    )
+)))]
+use std::primitive::f64 as function_math;
 
 pub mod axis_drawer;
 pub mod backtracer;
