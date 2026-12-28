@@ -156,12 +156,30 @@ impl GraphwarGameClient {
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
         #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) -> Self {
+        use crate::function_history_recorder::FunctionHistoryRecorder;
+        use crate::graphwar_color_manager::GraphwarColorManager;
+        use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
+        use crate::graphwar_effect_manager::GraphwarEffectManager;
+        use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+        use crate::graphwar_function_manager::GraphwarFunctionManager;
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+        use crate::graphwar_life_manager::GraphwarLifeManager;
+        use crate::graphwar_mode_manager::GraphwarModeManager;
+        use crate::graphwar_name_manager::GraphwarNameManager;
+        use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+        use crate::graphwar_player_manager::GraphwarPlayerManager;
+        use crate::graphwar_rank_manager::GraphwarRankManager;
+        use crate::graphwar_soldier_manager::SoldierTable;
+        use crate::graphwar_target_manager::GraphwarTargetManager;
+        use crate::graphwar_team_manager::GraphwarTeamManager;
+        use crate::graphwar_turn_manager::GraphwarTurnManager;
+
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        modules
-            .borrow_mut()
-            .add_module(GraphwarTickHandler::new(&mut handler, queue.clone()));
+        modules.borrow_mut().add_module(GraphwarTickHandler::new(&mut handler, queue.clone()));
         modules.borrow_mut().add_module(GraphwarClientConnectionHandler::<S>::new(
             &mut handler, queue.clone(), Rc::downgrade(&modules), addr,
         ));
@@ -170,7 +188,59 @@ impl GraphwarGameClient {
             #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
             level_override,
         ));
-        register_game_modules(&modules, &mut handler, &queue, true, false);
+        modules.borrow_mut().add_module(GraphwarPlayerManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(SoldierTable::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarPlanePosManager::new(&mut handler, queue.clone()));
+        modules.borrow_mut().add_module(GraphwarGameStateManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules), false,
+        ));
+        modules.borrow_mut().add_module(GraphwarFunctionManager::new(
+            queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarTargetManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarTeamManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarLifeManager::new(&mut handler, queue.clone()));
+        modules.borrow_mut().add_module(GraphwarObstacleManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarTurnManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarEffectManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarModeManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarGraphicsManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarEntityEffectManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarComputerPlayerManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(FunctionHistoryRecorder::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarNameManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarColorManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarRankManager::new(
+            &mut handler, queue.clone(), Rc::downgrade(&modules),
+        ));
         Self {
             event_queue: queue,
             event_handler: handler,
@@ -275,72 +345,6 @@ impl GraphwarGameClient {
             pump(self);
         }
     }
-}
-
-/// Register the shared set of game state managers into `modules` in initialization order.
-pub(crate) fn register_game_modules(
-    modules: &Rc<RefCell<GraphwarModuleContainer>>,
-    handler: &mut GraphwarEventHandler,
-    queue: &Rc<RefCell<GraphwarEventQueue>>,
-    record_history: bool,
-    is_server: bool,
-) {
-    use crate::function_history_recorder::FunctionHistoryRecorder;
-    use crate::game::GraphwarGameStateManager;
-    use crate::graphwar_color_manager::GraphwarColorManager;
-    use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
-    use crate::graphwar_effect_manager::GraphwarEffectManager;
-    use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-    use crate::graphwar_function_manager::GraphwarFunctionManager;
-    use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
-    use crate::graphwar_life_manager::GraphwarLifeManager;
-    use crate::graphwar_mode_manager::GraphwarModeManager;
-    use crate::graphwar_name_manager::GraphwarNameManager;
-    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
-    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-    use crate::graphwar_player_manager::GraphwarPlayerManager;
-    use crate::graphwar_rank_manager::GraphwarRankManager;
-    use crate::graphwar_soldier_manager::SoldierTable;
-    use crate::graphwar_target_manager::GraphwarTargetManager;
-    use crate::graphwar_team_manager::GraphwarTeamManager;
-    use crate::graphwar_turn_manager::GraphwarTurnManager;
-
-    macro_rules! add {
-        ($manager:expr) => {
-            modules.borrow_mut().add_module($manager)
-        };
-    }
-
-    add!(GraphwarPlayerManager::new(
-        handler,
-        queue.clone(),
-        Rc::downgrade(modules)
-    ));
-    add!(SoldierTable::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarPlanePosManager::new(handler, queue.clone()));
-    add!(GraphwarGameStateManager::new(
-        handler,
-        queue.clone(),
-        Rc::downgrade(modules),
-        is_server
-    ));
-    add!(GraphwarFunctionManager::new(queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarTargetManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarTeamManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarLifeManager::new(handler, queue.clone()));
-    add!(GraphwarObstacleManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarTurnManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarEffectManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarModeManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarGraphicsManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarEntityEffectManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarComputerPlayerManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    if record_history {
-        add!(FunctionHistoryRecorder::new(handler, queue.clone(), Rc::downgrade(modules)));
-    }
-    add!(GraphwarNameManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarColorManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-    add!(GraphwarRankManager::new(handler, queue.clone(), Rc::downgrade(modules)));
 }
 
 impl GraphwarGameClient {

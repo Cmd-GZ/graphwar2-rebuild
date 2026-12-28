@@ -21,6 +21,40 @@ fn rows() -> impl Iterator<Item = Value> {
 }
 
 #[test]
+fn offline_dispatchers_keep_their_own_module_sets() {
+    use gw2_rebuild::function_history_recorder::FunctionHistoryRecorder;
+    use gw2_rebuild::graphwar_ban_list::GraphwarBanList;
+    use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
+    use gw2_rebuild::graphwar_remote_event_handler::{
+        assemble_remote_modules, assemble_server_remote_modules,
+    };
+
+    for server in [false, true] {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let modules = if server {
+            assemble_server_remote_modules(queue.clone())
+        } else {
+            assemble_remote_modules(queue.clone())
+        };
+        let registry = modules.borrow();
+        let state = registry.get_module::<GraphwarGameStateManager>().unwrap();
+        assert_eq!(state.borrow().is_server, server);
+        assert_eq!(registry.len(), if server { 20 } else { 19 });
+        assert_eq!(registry.get_module::<GraphwarBanList>().is_some(), server);
+        assert!(registry.get_module::<GraphwarTickHandler>().is_some());
+        assert!(registry.get_module::<GraphwarLocalPlayerManager>().is_none());
+        assert!(registry.get_module::<FunctionHistoryRecorder>().is_none());
+        assert!(
+            registry
+                .get_module::<GraphwarClientConnectionHandler<TcpStream>>()
+                .is_none()
+        );
+        assert!(queue.borrow_mut().get_event().is_none());
+    }
+}
+
+#[test]
 fn constructor_slots_match_the_original_add_monomorphizations() {
     type C = GraphwarGameClient;
     assert_eq!(size_of::<C>(), 72);

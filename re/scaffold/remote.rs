@@ -166,7 +166,7 @@ pub(crate) mod server_probe {
 
 /// 将全部 19 个被下行远端分派访问的真实 Rust 管理器注册进一个 [`GraphwarModuleContainer`]。
 ///
-/// 共享同一份 `Queue`（对齐原版 `GraphwarGameClient::new` 的对象图）；
+/// 只装配分派用的子集，共享同一份 `Queue`。不安装连接处理器、本机玩家管理器或函数历史记录器。
 /// `GraphwarFunctionManager` 持有容器的弱引用以读取 `GraphwarTickHandler::current_tick`。
 pub fn assemble_remote_modules(event_queue: Queue) -> Rc<RefCell<GraphwarModuleContainer>> {
     assemble_dispatch_modules(event_queue, false)
@@ -176,20 +176,59 @@ fn assemble_dispatch_modules(
     event_queue: Queue,
     is_server: bool,
 ) -> Rc<RefCell<GraphwarModuleContainer>> {
+    use crate::graphwar_color_manager::GraphwarColorManager;
+    use crate::graphwar_effect_manager::GraphwarEffectManager;
+    use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+    use crate::graphwar_function_manager::GraphwarFunctionManager;
+    use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+    use crate::graphwar_life_manager::GraphwarLifeManager;
+    use crate::graphwar_mode_manager::GraphwarModeManager;
+    use crate::graphwar_name_manager::GraphwarNameManager;
+    use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+    use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+    use crate::graphwar_player_manager::GraphwarPlayerManager;
+    use crate::graphwar_rank_manager::GraphwarRankManager;
+    use crate::graphwar_soldier_manager::SoldierTable;
+    use crate::graphwar_target_manager::GraphwarTargetManager;
+    use crate::graphwar_team_manager::GraphwarTeamManager;
     use crate::graphwar_tick_handler::GraphwarTickHandler;
+    use crate::graphwar_turn_manager::GraphwarTurnManager;
 
     let mut handler = crate::graphwar_event_handler::GraphwarEventHandler::new(event_queue.clone());
     let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     modules
         .borrow_mut()
         .add_module(GraphwarTickHandler::new(&mut handler, event_queue.clone()));
-    crate::graphwar_game_client::register_game_modules(
-        &modules,
-        &mut handler,
-        &event_queue,
-        false,
-        is_server,
-    );
+    // The dispatcher fixture has no connection, local player or history recorder.
+    macro_rules! add {
+        ($manager:ident) => {
+            modules.borrow_mut().add_module($manager::new(
+                &mut handler, event_queue.clone(), Rc::downgrade(&modules),
+            ))
+        };
+    }
+    add!(GraphwarPlayerManager);
+    add!(SoldierTable);
+    modules.borrow_mut().add_module(GraphwarPlanePosManager::new(&mut handler, event_queue.clone()));
+    modules.borrow_mut().add_module(GraphwarGameStateManager::new(
+        &mut handler, event_queue.clone(), Rc::downgrade(&modules), is_server,
+    ));
+    modules.borrow_mut().add_module(GraphwarFunctionManager::new(
+        event_queue.clone(), Rc::downgrade(&modules),
+    ));
+    add!(GraphwarTargetManager);
+    add!(GraphwarTeamManager);
+    modules.borrow_mut().add_module(GraphwarLifeManager::new(&mut handler, event_queue.clone()));
+    add!(GraphwarObstacleManager);
+    add!(GraphwarTurnManager);
+    add!(GraphwarEffectManager);
+    add!(GraphwarModeManager);
+    add!(GraphwarGraphicsManager);
+    add!(GraphwarEntityEffectManager);
+    add!(GraphwarComputerPlayerManager);
+    add!(GraphwarNameManager);
+    add!(GraphwarColorManager);
+    add!(GraphwarRankManager);
     // 该探针只测分派器，隔离构造器发出的初始 GameStateInfo。
     handler.process_events();
     modules

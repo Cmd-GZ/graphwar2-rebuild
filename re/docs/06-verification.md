@@ -14483,3 +14483,37 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/linux_math_probe.py --check --candidate "$LINUX_PLAYER"
 "$P" -B -m unittest discover -s re/tools -p test_android_player.py
 ```
+
+## 576. 客户端在哪里安装函数历史记录器
+
+〔观测〕以回放地址执行 2.0.60 的[Linux 与 Android](../tools/history_registration.py)、[Windows](../tools/windows_history_registration.py)和[两种 macOS 架构](../tools/macos_history_registration.py)原件。每份库的 22 次模块插入都由同一个客户端构造入口直接调用。逐项核对调用者、目标、订阅分组与容器借用。五组定位记录都指向 `src/graphwar_game_client.rs` 第 53 至 74 行第 17 列，记录器在第 71 行。
+
+| 原件 | 客户端入口 | 第 19 槽定位记录 | 构造记录器的调用点 | 插入模块的调用点 |
+| --- | --- | --- | --- | --- |
+| Linux x86_64 | `0x517690` | `0x9623c8` | `0x517e27` | `0x517e32` |
+| Android ARM64 | `0x409c70` | `0x852b78` | `0x40a4e0` | `0x40a4ec` |
+| Windows x86_64（RVA） | `0x1325d0` | `0x14dcc48` | `0x132dc4` | `0x132dcf` |
+| macOS x86_64（Mach-O VA） | `0x90e80` | `0x767748` | `0x914f0` | `0x914fb` |
+| macOS ARM64（Mach-O VA） | `0xb9bb4` | `0x70abb0` | `0xba308` | `0xba314` |
+
+〔观测〕第 18 个模块插入后，记录器在容器仍被独占时订阅 `function_info_event`。第 19 次插入收到同一记录器，届时记录器自身已解除借用。构造返回时查表得到 69 个订阅，编号 63 是 tag 35 的唯一回调，仍绑定上述记录器。队列的强计数为 24，容器的弱计数字段为 20（含隐式一份）。这里没有追加网络录像或界面转发器，也没有派发事件。
+
+〔观测〕[订阅表核对](../tools/client_subscriptions.py)在每次插入时核对各回调持有的弱句柄，构造后再从两层散列表读出编号、事件、对象和函数指针。编号只读低地址处的 4 字节。Linux 原件首项编号为 1，相邻 4 字节在本次模拟中为 `aa aa aa aa`。五份原件每份分别拒绝更改一个字段的四种结果、缺一行和错认所有者，共 30 个负例。
+
+〔观测〕模拟器代替了分配、系统时钟和随机种子等环境依赖。Windows 另提供散列表种子所用的线程本地存储。未启动这些原件的引擎。编号取自各自独立初始化的进程，不能套用于连续房间。
+
+〔观测〕改前四份 Linux/Android 同配置库和另两份 Android API 29 库均在前三个模块后转入 `register_game_modules`。实参为记录历史、客户端角色。仅在模拟器把入口参数改为不记录历史，并分别传入两种角色时，才得到 21 个模块、68 个订阅、tag 35 为空，两个计数减至 23 和 19。旧客户端正常调用未见漏记。
+
+〔观测〕复原端把装配放进 `with_transport`，由 `new` 选择 TCP 类型。Linux 1.99.1 普通与录像、1.96.0 普通及 Android ARM64 API 24 共四份新库均在 `new` 完成 22 次插入，订阅、对象关联和计数同上。Linux 普通库与 Android 库的新旧参数对调共四例均被拒绝。〔未知〕原版 Rust 泛型的具体写法及内联前的边界。
+
+〔观测〕[离线分派](../scaffold/remote.rs)另装配 19 个模块，跳过连接、本机玩家和函数历史，服务器分派另加封禁表。[回归](../tests/game_client_truth.rs)分别核对模块、角色和初始事件队列。这两种研究配置只服务单独的分派测试。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/history_registration.py --check --negative
+"$P" -B re/tools/windows_history_registration.py --check --negative
+"$P" -B re/tools/macos_history_registration.py --check --negative
+# OLD 和 NEW 分别指向保留 v0 名字的改前和改后玩家库，可重复给出。
+"$P" -B re/tools/history_registration.py --check --negative --previous "$OLD" --player "$NEW"
+cargo test --offline --test game_client_truth
+```
