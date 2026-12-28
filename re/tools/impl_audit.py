@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import argparse
 import collections
+import csv
 import os
+from pathlib import Path
 import re
 import sys
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -32,45 +35,55 @@ OUT_FAKE = "fixtures/impl_mismatch_fake.tsv"
 OUT_SUMMARY = "fixtures/impl_mismatch_summary.txt"
 BOUNDARY = "fixtures/boundary_audit.tsv"
 COVERAGE_TSV = "fixtures/function_coverage.tsv"
-MODULE_MAP = "docs/02-module-map.md"
 
 # 预注册 §4：注释里**明确声明承接**该 vaddr 的关键词（命中任一 ⇒ declared-merge）
 DECLARED_KEYS = ("原版边界", "接线形态", "共用的报文", "接缝", "真值在", "内联块", "内联副本",
                  "内联 copies", "的结束分支", "共用")
 
 # ---------------------------------------------------------------------------
-# §3-L1 第二腿：`docs/02-module-map.md` §17 的逐模块 symtab 方法表
-#   行格式： | `graphwar_nodes` | `GraphwarNodes`: `get_node_by_name`, `get_node_by_name_rec` |
-#   一个模块可以有多个 `<br>` 段（多个类型）。
-# ---------------------------------------------------------------------------
-ROW_RE = re.compile(r"^\|\s*`([a-zA-Z_0-9]+)`\s*\|\s*(.+?)\s*\|\s*$")
-TYPEM_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)`\s*:\s*(.+)$")
-
-
-def load_symtab_types(path=MODULE_MAP):
-    """→ (mod2type: {module: [type…]}, type2mod: {type: [module…]},
-          mod_type_methods: {(module, type): set(method)})"""
-    mod2type = collections.defaultdict(list)
-    type2mod = collections.defaultdict(list)
-    mtm = collections.defaultdict(set)
+# L1 uses the symbol fields, independent of the Linux Location and manual decision.
+def load_symtab_types(path=fc.DENOM_TSV):
+    """Index Android 2.0.60 business symbols, preserving all generic instances."""
+    mod2type = collections.defaultdict(set)
+    type2mod = collections.defaultdict(set)
+    methods = collections.defaultdict(dict)
+    addresses = set()
     with open(os.path.join(ROOT, path), encoding="utf-8") as fh:
-        for line in fh:
-            m = ROW_RE.match(line.rstrip("\n"))
-            if not m:
+        reader = csv.DictReader((s for s in fh if s.strip() and not s.startswith("#")), delimiter="\t", quoting=csv.QUOTE_NONE)
+        needed = {"android_addr", "module", "owner", "method", "form"}
+        if not needed.issubset(reader.fieldnames or ()) or len(set(reader.fieldnames)) != len(reader.fieldnames):
+            raise ValueError(f"{path}: invalid Android symbol columns")
+        for row in reader:
+            addr = row["android_addr"]
+            if (None in row or None in row.values() or not re.fullmatch(r"0x[0-9a-f]+", addr)
+                    or addr != hex(int(addr, 16)) or addr in addresses):
+                raise ValueError(f"{path}: malformed or duplicate Android address {addr}")
+            addresses.add(addr)
+            if row["form"] != "business":
                 continue
-            mod, body = m.group(1), m.group(2)
-            for seg in body.split("<br>"):
-                tm = TYPEM_RE.search(seg.strip())
-                if not tm:
-                    continue
-                ty = tm.group(1)
-                meths = set(re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", tm.group(2)))
-                if ty not in mod2type[mod]:
-                    mod2type[mod].append(ty)
-                if mod not in type2mod[ty]:
-                    type2mod[ty].append(mod)
-                mtm[(mod, ty)] |= meths
-    return mod2type, type2mod, mtm
+            mod, ty, method = row["module"], row["owner"], row["method"]
+            if not all(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", field) for field in (mod, ty, method)):
+                raise ValueError(f"{path}: invalid symbol at {addr}")
+            mod2type[mod].add(ty)
+            type2mod[ty].add(mod)
+            methods[mod, ty].setdefault(method, set()).add(addr)
+    # Frozen image counts. Full name/size freshness is checked by global_triage.
+    counts = (len(addresses), sum(len(s) for m in methods.values() for s in m.values()),
+              sum(len(m) for m in methods.values()))
+    if counts != (1244, 572, 445):
+        raise ValueError(f"{path}: incomplete Android symbol index {counts}")
+    return mod2type, type2mod, methods
+
+
+def symbol_match(methods, owners, module, owner, name):
+    """A matching family establishes neither the Linux address nor its body."""
+    if not (module and owner and name):
+        return "—", ()
+    group = methods.get((module, owner))
+    if group is None:
+        return ("type-other-module" if owner in owners else "type-not-indexed"), ()
+    hits = group.get(name, ())
+    return ("ok" if hits else "mismatch"), tuple(sorted(hits, key=lambda addr: int(addr, 16)))
 
 
 # ---------------------------------------------------------------------------
@@ -482,13 +495,8 @@ def build_audit():
         name_mod = (m_mod.group(1).replace(".rs", "") if m_mod else "")
         # L1 两腿
         l1_name_strong = r["name_src"].startswith("v2") or r["name_src"] == fc.ANDROID_SRC
-        l1_sym = ""
-        if exp_type and orig_method:
-            mods = type2mod.get(exp_type, [])
-            l1_sym = ("ok" if (mod, exp_type) in mtm and orig_method in mtm[(mod, exp_type)]
-                      else "mismatch" if (mod, exp_type) in mtm and mtm[(mod, exp_type)]
-                      else "type-other-module" if exp_type in type2mod and mod not in mods
-                      else "not-in-symtab")
+        l1_sym, android_hits = symbol_match(mtm, type2mod, name_mod, exp_type, orig_method)
+        loc_sym, _ = symbol_match(mtm, type2mod, mod, exp_type, orig_method)
         # L2
         l2 = b.get("loc_main_file", "")
         l2_other = b.get("loc_other_files", "—")
@@ -500,7 +508,7 @@ def build_audit():
             our_file=(fn.file if fn else rel), our_line=(fn.line if fn else 0),
             our_end=(fn.end_line if fn else 0),
             our_loc=o["pin_where"], link=link, link_why=link_why,
-            l1_name_strong=l1_name_strong, l1_sym=l1_sym,
+            l1_name_strong=l1_name_strong, l1_sym=l1_sym, android_hits=android_hits, loc_sym=loc_sym,
             module=mod, loc_main=l2, loc_other=l2_other, n_anchor=n_anchor,
             ours_file_is_module=(fn is not None and fn.file == l2),
             alt_impls=alt, name_mod=name_mod,
@@ -529,7 +537,7 @@ FAKE_SUB = {   # 假抬的两个子类（严重度不同，必须分开报）
     "no-impl": "我方**没有**这个原版函数的实现（只有提及/元数据/验收用 fn）⇒ F1 站不住",
     "generic-only": "有**泛型本体**，但没有该原版函数/实例的独立 fn 边界 ⇒ 边界级 F1 站不住",
 }
-# 源码注释里已经有 ABI `self`（`[rdi+0x??]`）样本的行（L3 的既有证据，不是本轮新做）
+# Historical receiver samples in re/annotations/graphwar_game_state_manager.md.
 L3_SAMPLED = ("0x477fa0", "0x478010", "0x4780c0")
 
 FAKE_CLASS = {
@@ -557,6 +565,18 @@ def adjudicate(rows):
     return rows
 
 
+def check_link_control(rows):
+    probe = next((r for r in rows if r["link"] == "same-name"), None)
+    if not probe or not probe["our_fn"] or probe["our_fn"] == "—":
+        raise ValueError("missing same-name control")
+    method, name, notes = probe["orig_method"], probe["our_fn"], probe["comm_texts"]
+    positive, _ = classify_link(method, SimpleNamespace(name=name), notes)
+    changed, _ = classify_link(method, SimpleNamespace(name=name + "_X"), notes)
+    if positive != "same-name" or changed == "same-name":
+        raise ValueError("same-name control failed")
+    return probe["addr"], changed
+
+
 def m1_tight(rows_all, idx):
     """两种口径的 M1_tight：
     (a) T132 §11.2 片段（原样复现，`impl_of` 只认行首 `}` 收尾的 `impl`）—— 会**低估**；
@@ -567,11 +587,11 @@ def m1_tight(rows_all, idx):
     blocks = {}
     for p in _glob.glob(os.path.join(fc.REPO_ROOT, "src/**/*.rs"), recursive=True):
         cur = None
-        for i, l in enumerate(open(p, encoding="utf-8").read().split("\n"), 1):
-            m = re.match(r"^impl\s+([A-Za-z_][\w:<>, ]*?)\s*[{(]", l)
+        for i, line in enumerate(Path(p).read_text(encoding="utf-8").split("\n"), 1):
+            m = re.match(r"^impl\s+([A-Za-z_][\w:<>, ]*?)\s*[{(]", line)
             if m:
                 cur = [m.group(1), i, None]
-            elif l == "}" and cur:
+            elif line == "}" and cur:
                 blocks[(os.path.relpath(p, fc.REPO_ROOT).replace(os.sep, "/"), cur[1], i)] = cur[0]
                 cur = None
 
@@ -639,27 +659,28 @@ def write_outputs(rows, rows_all, idx, check=False):
 
     # ---- 1) 主表 --------------------------------------------------------
     head = ("# impl_mismatch.tsv —— T136 `impl` 类型归属审计（当前函数落点与类型审计）\n"
-            "# 生成：python3 tools/impl_audit.py ｜ 预注册：fixtures/impl_mismatch_plan.txt\n"
-            "# 集合 S-A = fixtures/function_coverage.tsv 里 `F1` 且 `指认方式=addr` 的当前行集\n"
+            "# 生成：python3 re/tools/impl_audit.py ｜ 预注册：re/fixtures/impl_mismatch_plan.txt\n"
+            "# 集合 S-A = re/fixtures/function_coverage.tsv 里 `F1` 且 `指认方式=addr` 的当前行集\n"
             "# 判定：move=该搬（真实现存在，impl 类型/落点错）/ keep=不该搬 / unjudged=判不了 /\n"
             "#       fake=假抬（我方落点不是那个原版函数 ⇒ 「挂错类型」这个问题不成立）\n"
             "# pin_ok：ok=落点就是该原版函数的实现 / wrong=落点不是（tsv 的`我方实现位置`列是错的）\n"
-            "# L1：真名类型段 vs docs/02 §17 逐模块 symtab 方法表（ok/mismatch/type-other-module/not-in-symtab）\n"
-            "# L2：boundary_audit 的 panic::Location 主文件（决定「搬到哪个文件」）；conflict=True ⇒ 名字模块≠主文件\n"
-            "# L3：本轮**未逐条做反汇编**（见 summary §8）；只有 3 条在源码注释里已有 [rdi+0x..] 样本\n"
-            "# 列：vaddr | 原版 类型::方法 | 我方文件:行 | 我方 impl_type | 原版模块 | 判定 |\n"
+            "# L1：名字中的模块/类型/方法与 denom_outside.tsv 的 Android 2.0.60 business 三元组交叉。ok 仅指同名族。\n"
+            "# L2：boundary_audit 的 panic::Location 主文件。CONFLICT 表示与名字模块不同，不能单凭行号决定归属。\n"
+            "# L3：仅标记 annotations/graphwar_game_state_manager.md 已归档的接收者样本，本表未逐条验证 ABI。\n"
+            "# 列：vaddr | 原版 类型::方法 | 我方文件:行 | 我方 impl_type | L2 主模块 | 判定 |\n"
             "#     pin_ok | link | 假抬子类 | L1(symtab) | L1名来源强? | L2主文件 | L2锚点 | L2 conflicts |\n"
-            "#     我方 fn 名 | 我方文件==原版模块文件? | 目标 impl 已存在? | 同落点原版函数数 |\n"
-            "#     判定理由（人工，本列即判据） | 搬去哪 / 前置条件 | L3\n")
-    cols = ["vaddr", "原版 类型::方法", "我方文件:行", "我方 impl_type", "原版模块", "判定",
+            "#     我方 fn 名 | 我方文件==L2 主文件? | 目标 impl 已存在? | 同落点原版函数数 |\n"
+            "#     判定理由（人工，本列即判据） | 搬去哪 / 前置条件 | L3 | L1 名字模块 | L1 对应 Android 地址 | 改按 L2 模块查同名族\n")
+    cols = ["vaddr", "原版 类型::方法", "我方文件:行", "我方 impl_type", "L2 主模块", "判定",
             "pin_ok", "link", "假抬子类", "L1(symtab)", "L1名来源强", "L2主文件", "L2锚点",
-            "L2 conflicts", "我方 fn 名", "我方文件==原版模块文件", "目标 impl 已存在",
-            "同落点原版函数数", "判定理由（人工）", "搬去哪 / 前置条件", "L3"]
+            "L2 conflicts", "我方 fn 名", "我方文件==L2 主文件", "目标 impl 已存在",
+            "同落点原版函数数", "判定理由（人工）", "搬去哪 / 前置条件", "L3",
+            "L1名字模块", "L1对应Android地址", "按L2模块查同名族"]
     lines = [head.rstrip("\n"), "# " + "\t".join(cols)]
     for r in sorted(rows, key=lambda x: x["addr"]):
         lines.append("\t".join([
             r["addr"],
-            (f'{r["exp_type"]}::{r["orig_method"]}' if r["exp_type"] else f'（自由函数）{r["orig_method"]}'),
+            (f'{r["exp_type"]}::{r["orig_method"]}' if r["exp_type"] else (r['orig_method'] or '—')),
             f'{r["our_file"]}:{r["our_line"]}',
             r["our_impl"] or "（自由函数）",
             r["module"] or "—",
@@ -668,7 +689,7 @@ def write_outputs(rows, rows_all, idx, check=False):
             r["link"],
             r["fake_class"] or "—",
             r["l1_sym"] or "—",
-            "强" if r["l1_name_strong"] else "弱(推断名)",
+            ("强" if r["l1_name_strong"] else "弱(推断名)") if r["name_mod"] else "—",
             r["loc_main"] or "—",
             str(r["n_anchor"]),
             ("CONFLICT" if r["l1_l2_conflict"] else "—"),
@@ -678,8 +699,10 @@ def write_outputs(rows, rows_all, idx, check=False):
             str(len(r["same_spot"])),
             r["why"],
             r["dest"],
-            ("源码注释内有 [rdi+0x..] 样本" if r["addr"] in L3_SAMPLED
-             else "未做（结论强度=两腿：L1+L2）"),
+            "接收者样本已归档" if r["addr"] in L3_SAMPLED else "未逐条查",
+            r["name_mod"] or "—",
+            ",".join(r["android_hits"]) or "—",
+            r["loc_sym"],
         ]))
     save(OUT_TSV, "\n".join(lines) + "\n")
 
@@ -712,9 +735,17 @@ def write_outputs(rows, rows_all, idx, check=False):
     bad_a2 = [r for r in rows if not r["in_impl"] and r["exp_type"]]
     n_snip, n_tool, snip_free, _, _ = m1_tight(rows_all, idx)
     counts = collections.Counter(o["bucket"] for o in rows_all)
+    hits = [r for r in rows if r["l1_sym"] == "ok"]
+    families = {(r["name_mod"], r["exp_type"], r["orig_method"]) for r in hits}
+    addresses = {pc for r in hits for pc in r["android_hits"]}
     text = [
         "impl 类型归属审计（当前复算；历史判词见 git log）",
         f"S-A = F1 且 pin=addr：{len(rows)} 行；不是全部 F1 的审计。",
+        f"L1 名字模块同名族：{len(hits)} 行，{len(families)} 族，Android 2.0.60 去重 {len(addresses)} 个地址。"
+        f"无名字模块 {sum(not r['name_mod'] for r in rows)} 行。",
+        f"改按 L2 主模块查询：{sum(r['loc_sym'] == 'ok' for r in rows)} 行命中。"
+        f"L1 与 L2 模块冲突 {sum(r['l1_l2_conflict'] for r in rows)} 行。未据此提升 Linux 名字等级。",
+        f"L3 已归档接收者样本 {sum(r['addr'] in L3_SAMPLED for r in rows)} 行，未据此推断其余地址。",
         f"判定：move {vc['move']} / keep {vc['keep']} / unjudged {vc['unjudged']} / fake {vc['fake']}",
         f"假抬：no-impl {fc_['no-impl']} / generic-only {fc_['generic-only']}",
         f"pin_ok=wrong：{len(wrong_pin)} 行；类型不一致：impl 内 {len(bad_a1)} / 自由函数 {len(bad_a2)}。",
@@ -768,15 +799,8 @@ if __name__ == "__main__":
                 print(f"  ATTACHED cmt:{ln}: {tx[:150]}")
         sys.exit(0)
 
-    # 反面对照：把一条 same-name 行的注释原文改一个字，link 必须翻转（证明分类器不恒真）
-    probe = next((r for r in rows if r["link"] == "same-name"), None)
-    if probe is not None:
-        flipped = classify_link(probe["orig_method"] + "_X", None, probe["comm_texts"])
-        print(f"闸④ 反面对照：把 {probe['addr']} 的我方 fn 名改一个字 ⇒ link "
-              f"{probe['link']} → {flipped} "
-              + ("✓" if flipped != "same-name" else "✗ 分类器恒真！"))
-    else:
-        print("闸④ 反面对照：✗ S-A 里没有 same-name 行（分类器没被反向测到）")
+    addr, flipped = check_link_control(rows)
+    print(f"闸④ 反面对照：{addr} 仅改落点函数名，same-name → {flipped}")
 
     vc, fcc, n, bad_a1, bad_a2, badpin, n_snip, n_tool, snip_free = write_outputs(rows, out, idx, check=args.check)
     print(f"\n判定：move {vc['move']} / keep {vc['keep']} / unjudged {vc['unjudged']} / "

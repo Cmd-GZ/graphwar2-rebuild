@@ -52,7 +52,7 @@ Location 只能看见"有 panic 点的模块"：Linux `.so` 里 `<模块>.rs` �
 
     .reference/steam/android-2.0.60/libgraphwarrust.so   # arm64，file 报 "not stripped"
 
-判据（口径与 `docs/02` §18.3 同一套，预注册见 `fixtures/module_denom_plan.txt`）：
+判据（口径与 `docs/02` §8 A 表一致，预注册见 `fixtures/module_denom_plan.txt`）：
 
 * **J1'**（分母用这一档）：demangle 后符号文本**任意位置**出现 `graphwarrust::<m>::`
   ⇒ 该版源码里模块 `<m>` 存在（Rust 名字解析要求模块存在）。0 个自有函数的模块
@@ -154,7 +154,7 @@ TOOL_VERSION = "2"      # 2 = 模块分母改由未 strip 符号表定（78 → 
 
 # ---------------------------------------------------------------------------
 # 模块清单：从未 strip 的 Android 2.0.60 `.symtab` 读**符号路径**（不是 Location）
-#   只用 binutils（`readelf` + `c++filt`，与 `docs/02` §18.9 同一套），不引第三方库。
+#   只用 binutils（`readelf` + `c++filt`，与 `e11ed015` 的 `docs/02` §18.9 同一套），不引第三方库。
 #   返回 None = 这份二进制不在本机（SKIP），不让它变成硬依赖。
 # ---------------------------------------------------------------------------
 _MOD_ANY = re.compile(r"graphwarrust(?:\[[0-9a-f]+\])?::([A-Za-z0-9_]+)(?:::|\b)")
@@ -659,7 +659,7 @@ def graphwar_prefixed():
     2026-11-26 修：本文件原来把 58 写死在 9 处文案里（`docs/149` 因此出现
     "表头 58 / 模块数 62"的自相矛盾）。**数字一律算出来**，别再手写。
 
-    口径（`docs/02` §17 开头）：`scope=graphwar` 共 **66** 个模块（T112 修正前是 62）。
+    口径（`docs/02` §1）：`scope=graphwar` 共 **66** 个模块（T112 修正前是 62）。
     **数字一律算出来** —— 它随 `src/` 与模块清单变化，任何写死的读数都会过期
     （本函数上面那段注释里的 58/62/59 就是 2026-11-26 之前的读数，已作废）。
 
@@ -780,9 +780,10 @@ mod("graphwar_root_node.rs", "graphwar", ("src/graphwar_root_node.rs",), "观测
     "0x3a5760 按帧处理后端、状态迁移与日志，局部控制流见 docs/16 §15、§113。")
 mod("graphwar_server_broker_handler.rs", "graphwar", ("src/graphwar_server_broker_handler.rs",), "观测",
     "0x4585e0 构造 Arc 与房间表，0x4587f0 启动 0x437ce0，0x4588d0 收包，0x458030 按地址查 104 字节桶，0x4586d0 关流（docs/09 §4.2）")
+HANDSHAKE_EXAMPLE = "re/scaffold/offline_handshake.rs"
 mod("graphwar_server_connection_handler.rs", "graphwar", ("src/graphwar_server_connection_handler.rs",), "逐位",
     "Linux 0x45a560/6b0/7b0/ab0/ad0/b020 六个入口与 43 条订阅已接入。128 B 数据区含两张表、监听流、端口与单连接检查位。"
-    "服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 _scaffold/offline_handshake.rs。")
+    f"服务端原版队列、帧字节和移除路径见 docs/06-verification.md §24。固定握手样例在 {HANDSHAKE_EXAMPLE}。")
 mod("graphwar_setup_control.rs", "graphwar", ("src/graphwar_setup_control.rs",), "观测",
     "70 锚 -> 37 函数（矩阵的 21 是压平口径）；四格模式/时间档/玩家条目/Start-Cancel 已落码（docs/16 §16），"
     "原版初始化与清理见 docs/06 §36，按钮与信号见 §66，房主权限、聊天和房名框见 §74")
@@ -902,18 +903,18 @@ SPOT_CHECKS = [
 # 第六步：我们自造的、原版没有的东西（D2）
 # ---------------------------------------------------------------------------
 SELF_MADE = [
-    ("src/_scaffold/api.rs", "内核 → GDScript/JSON 的对外 API；原版把这件事交给 Godot 模块反射，没有这一层"),
-    ("src/_scaffold/capi.rs", "C ABI，纯为把我们自己的实现暴露出去做对拍；原版无此物"),
-    ("src/_scaffold/replaydiff.rs", "回放**消息级**对拍器；原版没有这种工具模块"),
-    ("src/_scaffold/diffconv.rs", "上一条的收敛层；同上"),
-    ("src/_scaffold/replay_inflate.rs", "手写 DEFLATE/gzip；原版用的是第三方 crate，不是游戏模块"),
-    ("src/_scaffold/rng.rs", "rand 线程随机源与 rand_chacha 对拍固定流的适配"),
-    ("src/_scaffold/gdext.rs", "GDExtension 入口脚手架（原版的入口在 Godot 模块侧，不在这 82 个模块里）"),
-    ("src/_scaffold/gdext_class.rs", "同上：classdb_register_extension_class4 的封装"),
-    ("src/_scaffold/broker.rs", "本地目录模拟器。Windows 的原版浏览连接与处理器见 docs/06-verification.md §131，独立于此模拟器"),
-    ("src/_scaffold/protocol.rs", "报文编解码装配层；原版没有同名模块，编解码分散在各 handler 里"),
-    ("src/_scaffold/ai_explain.rs", "AI 决策链解释器（工具）；不引入新行为，只把已对过地址的零件按原版顺序跑一遍"),
-    ("src/_scaffold/sampler.rs", "旧版离线采样接口与求值输入跟踪。原版采样器在 graphwar_shot_calculator.rs。"),
+    ("re/scaffold/api.rs", "内核 → GDScript/JSON 的对外 API；原版把这件事交给 Godot 模块反射，没有这一层"),
+    ("re/scaffold/capi.rs", "C ABI，纯为把我们自己的实现暴露出去做对拍；原版无此物"),
+    ("re/scaffold/replaydiff.rs", "回放**消息级**对拍器；原版没有这种工具模块"),
+    ("re/scaffold/diffconv.rs", "上一条的收敛层；同上"),
+    ("re/scaffold/replay_inflate.rs", "手写 DEFLATE/gzip；原版用的是第三方 crate，不是游戏模块"),
+    ("re/scaffold/rng.rs", "rand 线程随机源与 rand_chacha 对拍固定流的适配"),
+    ("re/scaffold/gdext.rs", "GDExtension 入口脚手架（原版的入口在 Godot 模块侧，不在这 82 个模块里）"),
+    ("re/scaffold/gdext_class.rs", "同上：classdb_register_extension_class4 的封装"),
+    ("re/scaffold/broker.rs", "本地目录模拟器。Windows 的原版浏览连接与处理器见 docs/06-verification.md §131，独立于此模拟器"),
+    ("re/scaffold/protocol.rs", "报文编解码装配层；原版没有同名模块，编解码分散在各 handler 里"),
+    ("re/scaffold/ai_explain.rs", "AI 决策链解释器（工具）；不引入新行为，只把已对过地址的零件按原版顺序跑一遍"),
+    ("re/scaffold/sampler.rs", "旧版离线采样接口与求值输入跟踪。原版采样器在 graphwar_shot_calculator.rs。"),
 ]
 
 
@@ -1063,34 +1064,30 @@ NEGATIVE_CONTROLS = ["graphwarrust", "GraphwarTextureLoader", "GraphwarBanList",
 
 
 def _doc024_modules():
-    """`docs/02` §18.3 A 表的 78 个模块名（来自**另一版、另一架构**的符号表）。
-
-    只用于 PC5（跨版本一致性）。文档结构一变就解析不出来 ⇒ 返回 [] 并让对照 SKIP，
-    绝不因为解析失败而"通过"。
-    """
+    """校验归档清单自身，另由 PC5 检查它与 Android 符号表的包含关系。"""
     path = os.path.join(ROOT, "docs", "02-module-map.md")
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
-    except OSError:
-        return []
-    head = "#### A. 权威模块清单"
-    if head not in text:
-        return []
-    body = text[text.index(head):]
-    tail = body.find("**没有一个自己的函数**")
-    if tail > 0:
-        body = body[:tail]
-    out = []
-    for line in body.splitlines():
-        m = re.match(r"\|\s*`([a-z0-9_]+)`\s*\|", line)
-        if m:
-            out.append(m.group(1) + ".rs")
-    return out
+    except OSError as err:
+        raise SystemExit(f"coverage_matrix: PC5 无法读取 {path} ({err})") from err
+    body, end, _ = text.partition("#### A. 权威模块清单")[2].partition("**没有一个自己的函数**")
+    rows = [line.strip() for line in body.splitlines() if line.lstrip().startswith("|")]
+    names = re.findall(r"^\|\s*`([a-z0-9_]+)`\s*\|", "\n".join(rows[2:]), re.M)
+    if not end or len(rows) != 2 + len(names):
+        raise SystemExit("coverage_matrix: PC5 docs/02 §8 A 表缺少边界或含有不完整的行")
+    # e11ed015:docs/02-module-map.md §18.3 A, sorted bare names with one LF per line.
+    expected = "e2b833160821f6f07b1d5e8e4bfa55932ae5c8f366b1e05cc2b75665edd5a585"
+    actual = hashlib.sha256(("\n".join(sorted(names)) + "\n").encode("ascii")).hexdigest()
+    if len(names) != 78 or len(set(names)) != 78 or actual != expected:
+        raise SystemExit("coverage_matrix: PC5 docs/02 §8 A 表与历史归档的 78 个名字不符"
+                         f"（读取 {len(names)} 行，去重 {len(set(names))} 个，SHA-256 {actual}）")
+    return {name + ".rs" for name in names}
 
 
 def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
     """→ (tsv 文本, 摘要 dict)。`android is None` ⇒ 符号表不在本机，返回 (None, {...SKIP})。"""
+    d24 = _doc024_modules()
     if android is None:
         return None, dict(available=False)
     matrix = {r["module"]: r for r in rows}
@@ -1120,13 +1117,9 @@ def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
     missing_from_android = sorted(set(matrix) - set(android))
     pc("PC4", not missing_from_android,
        "矩阵 − Android = %s（期望空）" % (missing_from_android or "∅"))
-    d24 = _doc024_modules()
-    if d24:
-        d24_missing = sorted(set(d24) - set(android))
-        pc("PC5", not d24_missing,
-           "docs/02 §18.3 的 %d 个名字 ⊂ Android（差集 %s）" % (len(d24), d24_missing or "∅"))
-    else:
-        controls.append(("PC5", None, "docs/02 §18.3 表解析不出来 ⇒ SKIP"))
+    d24_missing = sorted(d24 - set(android))
+    pc("PC5", not d24_missing,
+       "docs/02 §8 A 表的 %d 个名字 ⊂ Android（差集 %s）" % (len(d24), d24_missing or "∅"))
     idm = android.get("graphwar_id_maker.rs", {})
     pc("PC6", (idm.get("func") == 0 and idm.get("obj", 0) >= 1 and idm.get("j1") is True),
        "`graphwar_id_maker` FUNC=0 / OBJECT=%s / J1=%s ⇒「只按 FUNC 数」会漏它（T109 的 65 而非 66）"
@@ -1184,14 +1177,13 @@ def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
                    sym_funcs=sum(v["func"] for v in android.values()),
                    loc_blind=sorted(m for m in matrix if loc_lit.get(m, 0) == 0),
                    n_union=None)
-    if d24:
-        summary["n_union"] = len(set(android) | set(d24))
+    summary["n_union"] = len(set(android) | d24)
 
     head = [
         "# module_denom_audit.tsv —— 模块分母三方差集表（T112；模块 78 → %d）" % len(android),
         "# 口径/判据/正负对照：fixtures/module_denom_plan.txt（§A 判据、§B 正对照、§C 负对照）",
         "# 主证据：%s（arm64 2.0.60，`.symtab` 未 strip）" % os.path.relpath(ANDROID_SO, REPO_ROOT),
-        "# 旁证：docs/02 §18.3 的 78 个名字（2024-07-30 x86-64 未 strip 版；本机**没有**那份二进制，只能用已入库的表）",
+        "# 旁证：docs/02 §8 A 表的 78 个名字（2024-07-30 x86-64 未 strip 版；本机**没有**那份二进制，只能用已入库的表）",
         "# 列：module | android=J1'（任意路径出现）| matrix=矩阵 scope | src_top=src/<模块> 顶层同名文件"
         " | verdict=判定 | android_j1=J1 定义路径的 FUNC/OBJECT 条数"
         " | loc_lit=Linux .so alloc 段里 `src/<模块>.rs` 字面量次数（0 = 旧 Location 口径的盲区）"
@@ -1357,8 +1349,8 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
         A("| N_2.0.60(J1) | %d | 更严：只在**定义路径**里出现的（差 %d 个：%s） |"
           % (su["j1"], su["n_android"] - su["j1"],
              "、".join("`%s`" % m for m in sorted(su.get("j1_missing") or [])) or "—"))
-        A("| N_union(J1') | %s | 并上 `docs/02` §18.3 的 78 个名字（2024-07-30 x86-64 版）；"
-          "两者并集仍是 %d ⇒ **没有「只有 2024 版才有」的模块被漏掉** |"
+        A("| N_union(J1') | %s | 并上 `docs/02` §8 A 表的 78 个名字（2024-07-30 x86-64 版）；"
+          "归档表中的名字全部出现在 Android 的 %d 个模块中 |"
           % (su.get("n_union") if su.get("n_union") is not None else "SKIP", su["n_matrix"]))
         A("")
         A("拆开：**%d 个 `scope=graphwar` + %d 个 `scope=other`**。这轮改的 4 处：\n"
@@ -1470,7 +1462,7 @@ def render_md(rows, spot_rows, totals, grand, meta, md_summary=None):
       else "非 graphwar 前缀里没有「未知」模块（未实现的模块见 §0.2 与 TSV 的 `status` 列）。\n")
     A("## 4. 我们自造的、原版没有的东西（问题 2）\n")
     A("这一栏**不算复原**，列出来是为了别把「能跑」当「还原了」。")
-    A("判据：`src/` 里没有任何原版 `src/<file>.rs` 与它对应，或它实现的是原版明确没有的东西。\n")
+    A("以下举例均位于 `re/scaffold/`，不计入原版模块。文件的存在不能说明玩家构建是否编译了它。\n")
     A("| 位置 | 为什么它不是复原 |")
     A("|---|---|")
     for path, why in SELF_MADE:
@@ -1603,6 +1595,11 @@ def _sha256_file(path):
 def main(argv):
     check = "--check" in argv or "--modules" in argv
     modules_only = "--modules" in argv
+    if not modules_only:
+        examples = [path for path, _ in SELF_MADE] + [HANDSHAKE_EXAMPLE]
+        missing = [p for p in examples if not os.path.isfile(os.path.join(REPO_ROOT, p))]
+        if missing:
+            raise SystemExit("coverage_matrix: 缺少矩阵引用的文件 " + ", ".join(missing))
     rows, spot_rows, totals, grand, meta, _bm, _fn, _files, loc_lit, _E = build()
 
     # ---- 模块分母（T112）：三方差集表 + 正/负对照 ----

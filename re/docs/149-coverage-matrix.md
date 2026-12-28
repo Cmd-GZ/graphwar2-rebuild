@@ -39,7 +39,7 @@
 |---|---|---|
 | **N（总账用这个）** = N_2.0.60(J1') | **82** | 符号路径**任意位置**出现 `graphwarrust::<m>::`（含 impl / 泛型实参） |
 | N_2.0.60(J1) | 81 | 更严：只在**定义路径**里出现的（差 1 个：`time_probe.rs`） |
-| N_union(J1') | 82 | 并上 `docs/02` §18.3 的 78 个名字（2024-07-30 x86-64 版）；两者并集仍是 82 ⇒ **没有「只有 2024 版才有」的模块被漏掉** |
+| N_union(J1') | 82 | 并上 `docs/02` §8 A 表的 78 个名字（2024-07-30 x86-64 版）；归档表中的名字全部出现在 Android 的 82 个模块中 |
 
 拆开：**66 个 `scope=graphwar` + 16 个 `scope=other`**。这轮改的 4 处：
 
@@ -201,22 +201,22 @@
 
 ## 4. 我们自造的、原版没有的东西（问题 2）
 这一栏**不算复原**，列出来是为了别把「能跑」当「还原了」。
-判据：`src/` 里没有任何原版 `src/<file>.rs` 与它对应，或它实现的是原版明确没有的东西。
+以下举例均位于 `re/scaffold/`，不计入原版模块。文件的存在不能说明玩家构建是否编译了它。
 
 | 位置 | 为什么它不是复原 |
 |---|---|
-| `src/_scaffold/api.rs` | 内核 → GDScript/JSON 的对外 API；原版把这件事交给 Godot 模块反射，没有这一层 |
-| `src/_scaffold/capi.rs` | C ABI，纯为把我们自己的实现暴露出去做对拍；原版无此物 |
-| `src/_scaffold/replaydiff.rs` | 回放**消息级**对拍器；原版没有这种工具模块 |
-| `src/_scaffold/diffconv.rs` | 上一条的收敛层；同上 |
-| `src/_scaffold/replay_inflate.rs` | 手写 DEFLATE/gzip；原版用的是第三方 crate，不是游戏模块 |
-| `src/_scaffold/rng.rs` | rand 线程随机源与 rand_chacha 对拍固定流的适配 |
-| `src/_scaffold/gdext.rs` | GDExtension 入口脚手架（原版的入口在 Godot 模块侧，不在这 82 个模块里） |
-| `src/_scaffold/gdext_class.rs` | 同上：classdb_register_extension_class4 的封装 |
-| `src/_scaffold/broker.rs` | 本地目录模拟器。Windows 的原版浏览连接与处理器见 docs/06-verification.md §131，独立于此模拟器 |
-| `src/_scaffold/protocol.rs` | 报文编解码装配层；原版没有同名模块，编解码分散在各 handler 里 |
-| `src/_scaffold/ai_explain.rs` | AI 决策链解释器（工具）；不引入新行为，只把已对过地址的零件按原版顺序跑一遍 |
-| `src/_scaffold/sampler.rs` | 旧版离线采样接口与求值输入跟踪。原版采样器在 graphwar_shot_calculator.rs。 |
+| `re/scaffold/api.rs` | 内核 → GDScript/JSON 的对外 API；原版把这件事交给 Godot 模块反射，没有这一层 |
+| `re/scaffold/capi.rs` | C ABI，纯为把我们自己的实现暴露出去做对拍；原版无此物 |
+| `re/scaffold/replaydiff.rs` | 回放**消息级**对拍器；原版没有这种工具模块 |
+| `re/scaffold/diffconv.rs` | 上一条的收敛层；同上 |
+| `re/scaffold/replay_inflate.rs` | 手写 DEFLATE/gzip；原版用的是第三方 crate，不是游戏模块 |
+| `re/scaffold/rng.rs` | rand 线程随机源与 rand_chacha 对拍固定流的适配 |
+| `re/scaffold/gdext.rs` | GDExtension 入口脚手架（原版的入口在 Godot 模块侧，不在这 82 个模块里） |
+| `re/scaffold/gdext_class.rs` | 同上：classdb_register_extension_class4 的封装 |
+| `re/scaffold/broker.rs` | 本地目录模拟器。Windows 的原版浏览连接与处理器见 docs/06-verification.md §131，独立于此模拟器 |
+| `re/scaffold/protocol.rs` | 报文编解码装配层；原版没有同名模块，编解码分散在各 handler 里 |
+| `re/scaffold/ai_explain.rs` | AI 决策链解释器（工具）；不引入新行为，只把已对过地址的零件按原版顺序跑一遍 |
+| `re/scaffold/sampler.rs` | 旧版离线采样接口与求值输入跟踪。原版采样器在 graphwar_shot_calculator.rs。 |
 
 这里列举 **12 处**。场景与视图脚本的回收情况另见 docs/16。
 

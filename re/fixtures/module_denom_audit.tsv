@@ -1,7 +1,7 @@
 # module_denom_audit.tsv —— 模块分母三方差集表（T112；模块 78 → 82）
 # 口径/判据/正负对照：fixtures/module_denom_plan.txt（§A 判据、§B 正对照、§C 负对照）
 # 主证据：.reference/steam/android-2.0.60/libgraphwarrust.so（arm64 2.0.60，`.symtab` 未 strip）
-# 旁证：docs/02 §18.3 的 78 个名字（2024-07-30 x86-64 未 strip 版；本机**没有**那份二进制，只能用已入库的表）
+# 旁证：docs/02 §8 A 表的 78 个名字（2024-07-30 x86-64 未 strip 版；本机**没有**那份二进制，只能用已入库的表）
 # 列：module | android=J1'（任意路径出现）| matrix=矩阵 scope | src_top=src/<模块> 顶层同名文件 | verdict=判定 | android_j1=J1 定义路径的 FUNC/OBJECT 条数 | loc_lit=Linux .so alloc 段里 `src/<模块>.rs` 字面量次数（0 = 旧 Location 口径的盲区） | orig_funcs=矩阵的 Location 可归属函数数 | sym_funcs=Android FUNC 条数 | note=其它观察（- 表示无）
 # 三读：N_2.0.60(J1')=82；N_2.0.60(J1)=81（差 = ['time_probe.rs']）；N_union(J1')=82
 # 旧 Location 口径的盲区：矩阵里 11 个模块的 `src/<模块>.rs` 字面量在 Linux .so 里 **0 次** ⇒ 它们当初能被列出来全靠人工补行，不是靠扫
@@ -10,7 +10,7 @@
 #   PC2    PASS Android `graphwar_version` FUNC=1（期望 1）
 #   PC3    PASS Android 有 texture_loader（FUNC=4）且矩阵 scope 已修为 graphwar
 #   PC4    PASS 矩阵 − Android = ∅（期望空）
-#   PC5    PASS docs/02 §18.3 的 78 个名字 ⊂ Android（差集 ∅）
+#   PC5    PASS docs/02 §8 A 表的 78 个名字 ⊂ Android（差集 ∅）
 #   PC6    PASS `graphwar_id_maker` FUNC=0 / OBJECT=1 / J1=True ⇒「只按 FUNC 数」会漏它（T109 的 65 而非 66）
 #   NC1-5  PASS 负对照名单里没有一个进了模块集合（无越界）；名单 13 个
 #   NC6    PASS 只解 legacy 与 legacy+v0 的模块集合一致（对称差 ∅）

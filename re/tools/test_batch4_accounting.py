@@ -156,6 +156,43 @@ class Accounting(unittest.TestCase):
                         impl_audit.write_outputs(rows, out, idx, check=True)
                 self.assertEqual(stale.read_text(), "deliberately stale\n")
 
+    def test_impl_address_uses_name_and_location_separately(self):
+        _, owners, families = impl_audit.load_symtab_types()
+        match = impl_audit.symbol_match
+        args = "GraphwarBackend", "start_client_to_local_server"
+        self.assertEqual(match(families, owners, "graphwar_backend", *args), ("ok", ("0x407848",)))
+        self.assertEqual(match(families, owners, "graphwar_game_client", *args), ("type-other-module", ()))
+        self.assertEqual(match(families, owners, "graphwar_backend", args[0], "wrong"), ("mismatch", ()))
+        self.assertEqual(match(families, owners, "", *args), ("—", ()))
+        self.assertEqual(len(match(families, owners, "graphwar_nodes", "GraphwarNodes", "get_node_by_name")[1]), 11)
+
+    def test_impl_input_cannot_silently_disappear(self):
+        raw = (Path(fc.ROOT) / fc.DENOM_TSV).read_text(encoding="utf-8")
+        original = next(row for row in raw.splitlines() if row.startswith("0x407848\t"))
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "symbols.tsv"
+            for broken in (
+                "", raw.replace("android_addr\t", "bad_addr\t"),
+                raw.replace("android_addr\t", "android_addr\tandroid_addr\t"),
+                raw.split("0x390a2c\t")[0], raw.replace(original, ""),
+                raw.replace(original, original.replace("0x407848", "0x0407848")),
+                raw.replace(original, original + "\tunexpected"),
+                raw + original + "\n", raw.replace(original, original.replace("\tbusiness\t", "\tclosure\t")),
+                raw.replace(original, original.replace("\tGraphwarBackend\t", "\t\t")),
+            ):
+                path.write_text(broken, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    impl_audit.load_symtab_types(path)
+
+    def test_impl_negative_control_uses_actual_verdict(self):
+        sample = dict(addr="test", link="same-name", our_fn="main", orig_method="main", comm_texts=[])
+        self.assertNotEqual(impl_audit.check_link_control([sample])[1], "same-name")
+        with self.assertRaises(ValueError):
+            impl_audit.check_link_control([])
+        for verdict in ("same-name", "mention-only"):
+            with patch.object(impl_audit, "classify_link", return_value=(verdict, "")), self.assertRaises(ValueError):
+                impl_audit.check_link_control([sample])
+
     def test_canonical_types_are_recognized(self):
         for addr in ('0x3c1b40', '0x462c10'):
             with self.subTest(addr=addr):

@@ -14135,3 +14135,41 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/level_key_sites.py --check --negative \
   --player "${NEW[0]}" --player "${NEW[2]}" --video "${NEW[1]}"
 ```
+
+## 559. 名字模块与定位文件分别查证
+
+〔观测〕在 `3df8e28f`，`impl_audit.py` 从模块说明中已移走的方法表读到零组类型，于是 56 条都显示 `not-in-symtab`。另两条没有原名。历史方案保留在[预注册记录](../fixtures/impl_mismatch_plan.txt)。[现行核对](../tools/impl_audit.py)只从 [Android 2.0.60 台账](../fixtures/denom_outside.tsv)取地址、模块、类型、方法与符号类别。1,244 个地址中有 572 条 `business`，按后三个名字字段合为 445 族。Linux 的位置、落点和判词不参与建索引。
+
+[地址表](../fixtures/impl_mismatch.tsv)限定在 Linux 的 58 个 F1 地址落点。按现有名字查有 56 行命中，合为 15 族，对应 Android 59 个不同地址。比如 4 条 `get_node_by_name` 共指向一个名字，Android 有 11 个同名实例。换用 `panic::Location` 的主文件查，只余 53 行。`0x515590`、`0x5159a0` 的位置指向客户端，`0x4c1ae0` 指向纹理加载器。三处名字分别指向后端两种连接和准备页清理。`0x438880`、`0x444fd0` 无原名，不据此归到自由函数。L3 只标[已有接收者记录](../annotations/graphwar_game_state_manager.md)中仍属这个集合的 `set_lock` 与 `set_name`。
+
+〔观测〕[独立查符号与按钮调用](../tools/impl_symbol_sites.py)用 Android ELF、Windows COFF 和两份 Mach-O 的符号重查。表中第二列按 Linux 行计，同名的不同实例可重复命中同一族。五份按钮体中，按指令地址排列，相关调用均为本机连接、清理、远端连接、本机连接。Linux 通过 `0x9baa90` 和 `0x9baab0` 两个槽分别调用两种连接。Windows 的位置集合在这 58 行里只把 `0x18012f7b0` 对到 `0x515590`。
+
+| 2.0.60 样本 | 同名族数和命中行数 | 本机连接内查端口的调用与目标 | 另一个启动入口 |
+|---|---:|---|---|
+| Linux x86-64 | 比对基准 | `0x5155ad → 0x44f2b0` | `0x5148a0` |
+| Android arm64 | 15 族、56 行 | `0x40786c → 0x482a5c` | `0x406c64` |
+| Windows x86-64（VA） | 15 族、56 行 | `0x18012f7cb → 0x18016fac0` | `0x18012e530` |
+| macOS x86-64 | 13 族、54 行 | `0x311e1 → 0x31ea0` | `0x30760` |
+| macOS arm64 | 14 族、55 行 | `0x14964c → 0x14a228` | `0x148bd4` |
+
+〔观测〕[C-08 两条说明](../fixtures/c08_adjudications.tsv)已区分取端口与启动。五份本机连接都直呼 `get_server_port`。[连接路径](../tools/backend_connect_paths.py)另查端口有无和换入客户端的顺序。相同扫描器未在远端连接内看到上述两个目标的直呼。检查范围为直接调用和 Linux、Windows 的 RIP 相对调用槽，未据此排除间接路径。〔未知〕这些同名结果不足以推出每一份泛型实参或机器码归属。保留 56 个 Linux 推断名和三处文件冲突。判词和分母均未变。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/global_triage.py --denom-outside --check-ledger
+python3 re/tools/impl_audit.py --check
+"$P" -BO re/tools/impl_symbol_sites.py --check
+"$P" -B re/tools/backend_connect_paths.py --check
+python3 -m unittest discover -s re/tools -p 'test_batch4_accounting.py'
+```
+
+## 560. 归档名字与导出脚本的反例
+
+〔观测〕从 `e11ed015` 的旧表和 `3df8e28f` 的[模块清单](02-module-map.md)提取的 78 个名字顺序相同。按 ASCII 裸名排序，每项末尾加 LF，SHA-256 为 `e2b833160821f6f07b1d5e8e4bfa55932ae5c8f366b1e05cc2b75665edd5a585`。这份清单来自 2024 年的 Linux x86-64 记录，当前只查历史文本。Android 2.0.60 的 82 个模块由另一份实物重算。[矩阵](../tools/coverage_matrix.py)的 PC5 先核对归档本身，再核对包含关系。把 `axis_drawer` 换成表内的 `backtracer` 或表外的 `graphwar_ban_list`，旧检查都接受，现均拒绝。12 个示例和握手引用改指 `re/scaffold/`。在副本中分别移除 `api.rs` 和 `offline_handshake.rs`，全表校验均拒绝。
+
+〔观测〕[玩家副本检查](../tools/check_player_export.py)还按桌面装配规则核对 44 个视图链接和一个广告占位链接。在临时副本与来源清单同时替换 `AdContainer.gd` 使它指向 `ButtonGrid.gd`，或让 `Ad_holder.gd` 选到移动端脚本。两种错链都能解析到随附的普通文件，逐文件比对也一致。新增检查在 Linux 的符号链接及 Windows 目标文本模拟上逐一拒绝。此处未用移动端广告服务。
+
+```bash
+.reference/venv/bin/python -B re/tools/coverage_matrix.py --check
+python3 -m unittest discover -s re/tools -p 'test_player_export.py'
+```

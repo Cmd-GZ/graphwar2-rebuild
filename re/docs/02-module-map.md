@@ -128,7 +128,9 @@ Linux `.so` 的 13,263 个 `.text` 起点中，12,736 个未进 527 行项目行
 
 ## 8. 附录：跨构建符号表模块清单（供 `coverage_matrix.py --check` PC5 校验）
 
-以下列出早期跨构建（arm64）符号表提取的 78 个模块及其类型、行范围与 gdext trait impl（另 4 个在 Android 2.0.60 `.symtab` 中新增/补齐的模块见 [coverage-matrix.tsv](coverage-matrix.tsv) 与 `fixtures/module_denom_audit.tsv`）：
+〔观测〕下表沿用 `e11ed015` 的 `docs/02-module-map.md` §18.3 A 表。原表来自 2024-07-30 的 Linux x86-64 符号表，出处见[模块分母预注册方案](../fixtures/module_denom_plan.txt) A3。PC5 复核归档的 78 个名字，再与 Android 2.0.60 arm64 符号表比对。当前没有重跑旧版二进制。
+
+[Android 台账](../fixtures/module_denom_audit.tsv)与[覆盖矩阵](coverage-matrix.tsv)中另有 `graphwar_ban_list`、`graphwar_crash_reporter`、`graphwar_id_maker`、`graphwar_version`。只凭符号路径的差集无法确定四个模块的引入时间。
 
 #### A. 权威模块清单（78 个模块；其中 76 个有自己的函数）
 

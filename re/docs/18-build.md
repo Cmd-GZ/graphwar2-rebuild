@@ -31,6 +31,8 @@ python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-cod
 - 只有包含 `build_support/player_ci.py` 的版本才导出 `.github/workflows/native.yml`。删去五个研究步骤，调整两处步骤标题，将玩家构建、启动、iPhoneOS 编译三条命令指向独立入口。平台矩阵、条件、工具安装和最小权限与来源提交相同。研究检出仍执行原有测试。
 - `build.cmd` 和 `play.cmd` 按 `.gitattributes` 输出 CRLF。其余共享文件逐字节保留，含源码、场景、资源清单、`compat/`、`build_support/` 和 `build.sh`。
 
+[脚本目标检查](06-verification.md#560-归档名字与导出脚本的反例)还要求 44 个根目录视图别名各自直指 `src/views/` 下的同名文件，`Ad_holder.gd` 直指 `tools/recovered_ad_holder_stub.gd`。导出与 Git 内容一致后仍检查这 45 个目标，防止打开源码工程和启动器实际装配的脚本不同。
+
 〔观测〕用本批工具在 Linux 核对 `ba5204af` 的独立副本，475 个普通文件、45 个符号链接。`python3 -m unittest discover -s re/tools -p 'test_player_export.py'` 覆盖漏改文件、执行位变化、越界链接和锁文件偏差。另以空索引核对忽略规则，旧规则会漏三个 UID，其中 `client/gw2rebuild.gdextension.uid` 是 `stage_views` 的必需输入。已在完整仓库为这三项保留例外。此处 Windows 文本链接的负例使用合成副本。
 
 `PACKAGE` 为自备的 2.0.60 PCK、EXE 或原始 ZIP，`GODOT` 为本机 Godot 4.7.2 可执行文件。工具检查导入后的主场景回执、发布库和本次构建库的字节、Cargo 清单和锁文件、实际编译的全部源文件。`re/tools/check_player_build_isolation.py` 还在完整工程比较开发库和玩家库的导出。两项分别保留。

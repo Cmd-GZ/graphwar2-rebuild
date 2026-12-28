@@ -140,6 +140,20 @@ def _reparse(st):
     return getattr(st, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
 
 
+def _check_view_aliases(files):
+    """The source scene and the launcher must select the same desktop scripts."""
+    expected = {
+        f"client/{p.name}": (stat.S_IFLNK, p.relative_to("client").as_posix().encode())
+        for p in map(PurePosixPath, files)
+        if p.parent == PurePosixPath("client/src/views") and p.suffix == ".gd"
+    }
+    expected["client/Ad_holder.gd"] = (stat.S_IFLNK, b"tools/recovered_ad_holder_stub.gd")
+    aliases = {name for name in files if re.fullmatch(r"client/[^/]+[.]gd", name)}
+    for name in sorted(aliases | expected.keys()):
+        if files.get(name) != expected.get(name):
+            raise ValueError(f"desktop script alias disagrees with staging: {name}")
+
+
 def _check_tree(root: Path, files, *, windows: bool):
     root_stat = root.lstat()
     if not stat.S_ISDIR(root_stat.st_mode) or _reparse(root_stat):
@@ -183,6 +197,7 @@ def _check_tree(root: Path, files, *, windows: bool):
                 raise ValueError(f"wrong bytes: {name}")
     if missing:
         raise ValueError(f"missing exported file: {min(missing)}")
+    _check_view_aliases(files)
     return counts
 
 

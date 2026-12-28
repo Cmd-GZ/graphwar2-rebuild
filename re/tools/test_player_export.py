@@ -82,6 +82,35 @@ class ExportAudit(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unresolved player link"):
             _check_tree(self.root, files, windows=os.name == "nt")
 
+    @unittest.skipIf(os.name == "nt", "POSIX symlink layout")
+    def test_link_to_an_existing_but_unstaged_script(self):
+        self.check_wrong_targets(windows=False)
+
+    def check_wrong_targets(self, *, windows):
+        # Simulate a bad source commit as well as a matching exported file.
+        # The normal byte check alone cannot catch either of these.
+        files = self.files.copy()
+        for name, wrong in (
+            ("client/Ad_holder.gd", b"tools/recovered/Ad_holder.gd"),
+            ("client/AdContainer.gd", b"src/views/ButtonGrid.gd"),
+        ):
+            path = self.root / name
+            self.assertTrue((path.parent / wrong.decode()).is_file())
+            files[name] = 0o120000, wrong
+            path.unlink()
+            if windows:
+                path.write_bytes(wrong)
+            else:
+                path.symlink_to(wrong.decode())
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "desktop script alias"):
+                _check_tree(self.root, files, windows=windows)
+            files[name] = self.files[name]
+            path.unlink()
+            if windows:
+                path.write_bytes(files[name][1])
+            else:
+                path.symlink_to(files[name][1].decode())
+
     def test_missing_and_changed(self):
         for name in ("src/lib.rs", "compat/math/mod.rs", "client/scenes/main.tscn",
                      "client/gw2rebuild.gdextension.uid",
@@ -163,6 +192,7 @@ class ExportAudit(unittest.TestCase):
                 self.audit()
         result = _check_tree(self.root, self.files, windows=True)
         self.assertEqual((result["text_links"], result["posix_modes"]), (45, 0))
+        self.check_wrong_targets(windows=True)
         alias = self.root / "client/Ad_holder.gd"
         alias.write_bytes(alias.read_bytes() + b"\r\n")
         with self.assertRaisesRegex(ValueError, "wrong bytes"):

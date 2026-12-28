@@ -1,5 +1,8 @@
 impl 类型归属审计（当前复算；历史判词见 git log）
 S-A = F1 且 pin=addr：58 行；不是全部 F1 的审计。
+L1 名字模块同名族：56 行，15 族，Android 2.0.60 去重 59 个地址。无名字模块 2 行。
+改按 L2 主模块查询：53 行命中。L1 与 L2 模块冲突 3 行。未据此提升 Linux 名字等级。
+L3 已归档接收者样本 2 行，未据此推断其余地址。
 判定：move 0 / keep 58 / unjudged 0 / fake 0
 假抬：no-impl 0 / generic-only 0
 pin_ok=wrong：0 行；类型不一致：impl 内 0 / 自由函数 0。
