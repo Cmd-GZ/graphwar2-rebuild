@@ -1324,9 +1324,9 @@ impl GraphwarRootNode {
     }
 
     fn start_local_client(&self) {
-        #[cfg(all(not(test), feature = "player-build"))]
+        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
         self.backend.borrow_mut().start_client_to_local_server();
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         let _started = self.backend.borrow_mut()
             .try_local_client(GraphwarBackend::network_client);
         #[cfg(not(feature = "player-build"))]
@@ -1346,7 +1346,7 @@ impl GraphwarRootNode {
         self.start_local_client();
         self.backend.borrow_mut().setup_level(
             self.selected_level.as_deref().unwrap(),
-            #[cfg(any(test, not(feature = "player-build")))]
+            #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
             |core| {
                 #[cfg(feature = "player-build")]
                 core.process();
@@ -1630,7 +1630,7 @@ impl CommandBusHost for GraphwarRootNode {
         self.backend.borrow_mut()
             .start_client_to_remote_server(
                 addr,
-                #[cfg(any(test, not(feature = "player-build")))]
+                #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
                 GraphwarBackend::network_client,
             );
         #[cfg(not(feature = "player-build"))]
@@ -2144,7 +2144,7 @@ impl GraphwarRootNode {
         self.backend.borrow_mut()
             .start_client_to_remote_server(
                 addr,
-                #[cfg(any(test, not(feature = "player-build")))]
+                #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
                 GraphwarBackend::network_client,
             );
         #[cfg(not(feature = "player-build"))]
@@ -2744,7 +2744,7 @@ pub const CLI_COMMAND_NAME: &str = "Graphwar II";
 /// Crate version reported by `--version` on the `clap` command parser.
 pub const CLI_VERSION: &str = "0.1.0";
 
-#[cfg(any(test, not(feature = "player-build")))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 include!("../re/scaffold/graphwar_root_node_model.rs");
 
 #[cfg(not(feature = "player-build"))]

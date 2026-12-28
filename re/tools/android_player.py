@@ -9,10 +9,8 @@ from pathlib import Path
 import re
 import struct
 import subprocess
-import sys
 
 from check_player_build_isolation import (
-    REPO_ROOT,
     cargo_env,
     check_player_dep_info,
     parse_dep_info_files,
@@ -336,17 +334,10 @@ def android_env(target_dir, ndk):
 
 def build(work, ndk):
     """Export a fresh source tree. Build the extension and the host copy used by Godot."""
-    sys.path.insert(0, str(REPO_ROOT))
-    from build_support.client_toolchain import player_manifest
-
     work.mkdir(mode=0o700)
     root, target_dir = work / "src", work / "target"
     commit = export_player(root)
     print(f"Clean player inputs from {commit}", flush=True)
-    manifest = root / "Cargo.toml"
-    manifest.write_text(
-        player_manifest(manifest.read_text(encoding="utf-8")), encoding="utf-8"
-    )
     check_tree(root)
     env = android_env(target_dir, ndk)
     for triple in (ANDROID, "x86_64-unknown-linux-gnu"):

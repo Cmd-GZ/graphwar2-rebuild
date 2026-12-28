@@ -45,7 +45,7 @@ impl GraphwarLocalPlayerManager {
         queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
-        #[cfg(any(test, not(feature = "player-build")))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) -> Rc<RefCell<Self>> {
         let local = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
@@ -59,7 +59,7 @@ impl GraphwarLocalPlayerManager {
         });
         local.borrow_mut().subscribe_to_events_event_handler(
             handler,
-            #[cfg(any(test, not(feature = "player-build")))]
+            #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
             level_override,
         );
         local
@@ -68,7 +68,7 @@ impl GraphwarLocalPlayerManager {
     fn subscribe_to_events_event_handler(
         &mut self,
         handler: &mut GraphwarEventHandler,
-        #[cfg(any(test, not(feature = "player-build")))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) {
         let connected = self.weak_self.clone();
         handler.subscribe_to_event(
@@ -81,9 +81,9 @@ impl GraphwarLocalPlayerManager {
         let callback = move |event: &GraphwarEvent| {
             WeakCaller::call(player.clone(), Self::handle_player_info, event);
         };
-        #[cfg(all(not(test), feature = "player-build"))]
+        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
         let callback = Box::new(callback);
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         let callback = self.profile_callback(callback, level_override);
         handler.subscribe_to_event("player_info_event", callback);
         let removed = self.weak_self.clone();
@@ -205,7 +205,7 @@ impl GraphwarLocalPlayerManager {
     }
 }
 
-#[cfg(any(test, not(feature = "player-build")))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 include!("../re/scaffold/graphwar_local_player_model.rs");
 
 #[cfg(all(test, not(feature = "player-build")))]

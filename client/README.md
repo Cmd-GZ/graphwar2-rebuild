@@ -2,11 +2,11 @@
 
 Supply your own **Graphwar II v2.0.60** package (`Graphwar.pck`, Windows `Graphwar.exe`, `Graphwar.app`, or an official desktop `.zip` archive) to use the original assets. The build script reads the package without running `Graphwar.exe`, loading bundled libraries, or changing your installation. You can also use a [custom asset pack or generated placeholders](#custom-asset-packs-gw2-asset-pack-v1).
 
-Run the commands below from the source root. **`build.cmd` and `./build.sh` work with or without `re/`.** For a player-only copy, keep the launchers, `Cargo.toml`, `Cargo.lock`, `src/`, `compat/`, `build_support/`, `client/`, and `rsc/MANIFEST.tsv`. The manifest lists the original assets. It contains no game media. Direct Cargo commands at the repository root require the full workspace, including `re/`.
+Run the commands below from the source root. `rsc/MANIFEST.tsv` lists the original assets and contains no game media.
 
 > **Local Debug Logger Note:** Both the original v2.0.60 binary and this reconstruction listen on TCP port `46868` (`0.0.0.0:46868`, falling back to an OS-assigned port if busy or when `--logger-port 0` is passed) and expose `/log` over HTTP without authentication. Restrict inbound access to the game process on untrusted networks.
 
-On Linux, `SIGUSR1` and `SIGUSR2` request a backtrace on stdout. The client prints it on the next frame, so it shows the main loop at that time. A stalled main loop cannot respond until it resumes. The full repository includes a [signal comparison](../re/docs/06-verification.md#235-linux-诊断信号与回溯).
+On Linux, `SIGUSR1` and `SIGUSR2` request a backtrace on stdout. The client prints it on the next frame, so it shows the main loop at that time. A stalled main loop cannot respond until it resumes.
 
 Run `./build.sh` or `build.cmd` again whenever you update the repository source code. `./build.sh --play` and `play.cmd` launch the last verified build inside `.gw2-build/client/`.
 
@@ -102,7 +102,7 @@ The client keeps panic messages in `user://crash_log.txt`. Uploads are off by de
 - `global` uses the explicit address if valid. Otherwise it looks up the game directory and sends to its IP on port 42972. An invalid address such as `off` can trigger this lookup.
 - Unset the variable to disable sending. Only the two exact lowercase values above enable it.
 
-The log can include local paths and panic text. The client sends the text over **plain TCP** on startup. A successful write clears the whole file without waiting for an acknowledgement, including anything appended during the upload. The full repository documents the [startup checks](../re/docs/06-verification.md#236-崩溃报告的启动与发送).
+The log can include local paths and panic text. The client sends the text over **plain TCP** on startup. A successful write clears the whole file without waiting for an acknowledgement, including anything appended during the upload.
 
 ---
 
@@ -130,11 +130,16 @@ Choose an empty directory or a new ZIP path for either command. The starter incl
 
 Use `python3 build_support/extract_assets.py --validate-pack /path/to/my-pack` for a quick check of names and file headers. Add `--partial` for an overlay. The full build also imports resources in Godot and checks that the scene loads.
 
-On Windows, replace `python3` in these commands with `.\.gw2-build\python-3.14.11\python.exe` if `build.cmd` installed the local runtime. The full repository includes the [format and slot catalog](../re/docs/22-asset-packs.md).
+On Windows, replace `python3` in these commands with `.\.gw2-build\python-3.14.11\python.exe` if `build.cmd` installed the local runtime.
 
 ---
 
-## Cleanup & Developer Workflow
+## Cleanup
 
-- Delete `.gw2-build/` while the game is closed to remove the generated playable client, cached downloads, and portable build tools. Player profiles, campaign saves, and replays remain untouched in Godot's user data directory.
-- In a full checkout, `bash client/run.sh assets --pck /path/to/Graphwar.pck` prepares assets for development in `client/`. See [the research workspace](../re/README.md) and [developer build instructions](../re/docs/18-build.md).
+Close the game and remove `.gw2-build/` to clear the generated client, downloads, and portable tools. Godot stores profiles, campaign saves, and replays in its user data directory.
+
+## Developer Workflow
+
+In a full checkout, run `bash client/run.sh assets --pck /path/to/Graphwar.pck` to prepare assets in `client/`. For a standalone player source tree, run `python3 re/tools/clean_player.py --export ../gw2-player` with a new destination. Both trees support `build.cmd` and `./build.sh`.
+
+See [the research workspace](../re/README.md), [developer build instructions](../re/docs/18-build.md), the [signal comparison](../re/docs/06-verification.md#235-linux-诊断信号与回溯), the [startup checks](../re/docs/06-verification.md#236-崩溃报告的启动与发送) and the [format and slot catalog](../re/docs/22-asset-packs.md).

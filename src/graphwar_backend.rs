@@ -214,7 +214,7 @@ impl GraphwarBackend {
     pub fn setup_level(
         &mut self,
         level: &str,
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         process: impl FnMut(&mut GraphwarGameClient),
     ) {
         let Some(server) = self.server.as_ref() else {
@@ -223,9 +223,9 @@ impl GraphwarBackend {
         let Some(client) = self.client.as_mut() else {
             return;
         };
-        #[cfg(all(not(test), feature = "player-build"))]
+        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
         client.wait_for_players();
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         client.wait_for_players::<std::net::TcpStream>(process, std::thread::sleep);
         server.setup_level(level);
     }
@@ -539,7 +539,7 @@ impl GraphwarBackend {
     /// Connects a new client to the local embedded server, installs its game recorder, re-subscribes events, and queues `GameNameRequest`.
     pub(crate) fn start_client_to_local_server(
         &mut self,
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         connect: impl FnOnce(
             std::net::SocketAddr,
             Rc<RefCell<GraphwarPlayerConfig>>,
@@ -558,14 +558,14 @@ impl GraphwarBackend {
         };
 
         let addr = (std::net::Ipv6Addr::LOCALHOST, port).into();
-        #[cfg(all(not(test), feature = "player-build"))]
+        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
         let client = {
             let mut client = GraphwarGameClient::new(addr, Some(self.player_config.clone()));
             client.start_game_recorder();
             client.connect();
             client
         };
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         let client = connect(addr, self.player_config.clone());
         self.client = Some(client);
         self.resubscribe_to_events();
@@ -576,20 +576,20 @@ impl GraphwarBackend {
     pub(crate) fn start_client_to_remote_server(
         &mut self,
         addr: std::net::SocketAddr,
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         connect: impl FnOnce(
             std::net::SocketAddr,
             Rc<RefCell<GraphwarPlayerConfig>>,
         ) -> GraphwarGameClient,
     ) {
-        #[cfg(all(not(test), feature = "player-build"))]
+        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
         let client = {
             let mut client = GraphwarGameClient::new(addr, Some(self.player_config.clone()));
             client.start_game_recorder();
             client.connect();
             client
         };
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         let client = connect(addr, self.player_config.clone());
         self.client = Some(client);
         self.resubscribe_to_events();
@@ -762,7 +762,7 @@ impl Drop for GraphwarBackend {
     }
 }
 
-#[cfg(any(test, not(feature = "player-build")))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 include!("../re/scaffold/backend_connection_model.rs");
 
 #[cfg(not(feature = "player-build"))]

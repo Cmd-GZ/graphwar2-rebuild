@@ -23,7 +23,6 @@ import os
 from pathlib import Path
 import shutil
 import struct
-import sys
 import tarfile
 import subprocess
 import tempfile
@@ -98,11 +97,6 @@ def build_players(tmp, archive, flags):
 
     root = tmp / "source"
     print("player source", export_player(root), flush=True)
-    sys.path.insert(0, str(root))
-    from build_support.client_toolchain import player_manifest
-
-    path = root / "Cargo.toml"
-    path.write_text(player_manifest(path.read_text(encoding="utf-8")), encoding="utf-8")
     target = "x86_64-pc-windows-gnu"
     rust = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
     lld = rust / "lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"

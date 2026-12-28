@@ -194,8 +194,36 @@ def _dep_path(value: str) -> PurePosixPath:
     return PurePosixPath(path)
 
 
+def direct_player_inputs(root: Path, library: Path) -> list[str]:
+    """Bind one Cargo rule to this cdylib or its co-produced rlib."""
+    dep = library.with_suffix(".d")
+    for path in (library, dep):
+        require(not path.is_symlink() and path.resolve() == path, f"unexpected build link: {path}")
+        require(path.is_file(), f"missing {path.name}")
+    text = dep.read_text(encoding="utf-8")
+    rules = text.splitlines()
+    require(len(rules) == 1, "expected a single Cargo dep-info rule")
+    lhs, sep, _ = rules[0].partition(": ")
+    output = _dep_path(re.sub(r"\\([ \t:])", r"\1", lhs))
+    require(
+        sep and any(
+            output == _dep_path(str(candidate))
+            and candidate.is_file()
+            and not candidate.is_symlink()
+            for candidate in (library, library.with_name("libgw2_rebuild.rlib"))
+        ),
+        "unexpected dep-info output",
+    )
+    inputs = parse_dep_info_files(text, root, require_direct=True)
+    for name in inputs:
+        path = root / name
+        require(path.is_file() and path.resolve() == path, f"missing or linked input: {name}")
+    return inputs
+
+
 def parse_dep_info_files(
-    dep_info_text: str, repo_root: Path = REPO_ROOT, *, require_staging: bool = False
+    dep_info_text: str, repo_root: Path = REPO_ROOT, *,
+    require_staging: bool = False, require_direct: bool = False,
 ) -> list[str]:
     """Parse all Cargo/rustc prerequisites, including non-Rust files and escaped spaces."""
     paths: set[PurePosixPath] = set()
@@ -215,6 +243,11 @@ def parse_dep_info_files(
     # from each input separately, which could hide a second tree or re/ leak.
     root = _dep_path(str(repo_root))
     bases = {path.parent.parent for path in paths if path.parts[-2:] == ("src", "lib.rs")}
+    if require_direct:
+        if require_staging or bases != {root}:
+            raise ValueError("expected Cargo prerequisites directly from the exported player source")
+        if any(not path.is_relative_to(root) for path in paths):
+            raise ValueError("unexpected player-build input outside the exported source")
     if require_staging and (
         len(bases) != 1
         or any(base.parent != root / ".gw2-build" or not base.name.startswith("player-") for base in bases)

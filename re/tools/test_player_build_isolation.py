@@ -99,6 +99,60 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "compat/runtime/bot_workers.rs", "compat/runtime/linux_signals.rs",
         }
 
+    def test_direct_and_staged_dep_info_must_belong_to_the_expected_export(self):
+        for root in (Path("/tmp/re/one"), Path("D:/project")):
+            direct = str(root).replace("\\", "/")
+            stage = f"{direct}/.gw2-build/player-one"
+            for base, expected in [(direct, "direct"), (stage, "stage"), (direct + "-other", "neither")]:
+                text = f"lib: {base}/src/lib.rs {base}/src/../compat/math/mod.rs"
+                for mode in ("direct", "stage"):
+                    flags = dict(require_direct=mode == "direct", require_staging=mode == "stage")
+                    if mode == expected:
+                        self.assertEqual(iso.parse_dep_info_files(text, root, **flags),
+                                         ["compat/math/mod.rs", "src/lib.rs"])
+                    else:
+                        with self.assertRaises(ValueError):
+                            iso.parse_dep_info_files(text, root, **flags)
+            for extra in ("/elsewhere/src/lib.rs", "../bad", f"{direct}/../neighbor/src/lib.rs", "src/other.rs"):
+                with self.assertRaises(ValueError):
+                    iso.parse_dep_info_files(f"lib: {direct}/src/lib.rs {extra}", root, require_direct=True)
+
+    def test_direct_player_inputs_bind_a_single_existing_cargo_output(self):
+        with tempfile.TemporaryDirectory(prefix="test cargo ") as directory:
+            root = Path(directory).resolve()
+            (root / "target").mkdir()
+            (root / "src").mkdir()
+            source = root / "src/lib.rs"
+            for name in ("gw2_rebuild.dll", "libgw2_rebuild.so", "libgw2_rebuild.dylib"):
+                lib = root / "target" / name
+                lib.touch()
+                dep = lib.with_suffix(".d")
+                rlib = lib.with_name("libgw2_rebuild.rlib")
+
+                def rule(output):
+                    return f"{output}: {root}/src/lib.rs".replace(" ", r"\ ").replace(r":\ ", ": ")
+
+                def verify():
+                    return iso.direct_player_inputs(root, lib)
+
+                dep.write_text(rule(lib), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "missing or linked input"):
+                    verify()
+                source.touch()
+                self.assertEqual(verify(), ["src/lib.rs"])
+                dep.write_text(rule(rlib), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "dep-info output"):
+                    verify()
+                rlib.touch()
+                self.assertEqual(verify(), ["src/lib.rs"])
+                rlib.unlink()
+                for bad in (rule(root / name), rule(lib) + "\nother: src/lib.rs", rule(lib) + "\n" + rule(lib)):
+                    dep.write_text(bad, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "dep-info"):
+                        verify()
+                source.unlink()
+                lib.unlink()
+
     def test_staged_checkout_under_re_and_mixed_roots(self):
         root = (Path("scratch").resolve() / "re" / "Graphwar II" / ".gw2-build" / "player-xyz")
         escaped = root.as_posix().replace(" ", "\\ ")
@@ -243,7 +297,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         self.assertIn('#[cfg(feature = "video-codecs")]\npub mod graphwar_video_writer;', lib_rs)
         client_rs = (REPO_ROOT / "src" / "graphwar_game_client.rs").read_text(encoding="utf-8")
         self.assertIn(
-            '#[cfg(any(test, not(feature = "player-build")))]\n#[path = "../re/scaffold/live_runtime.rs"]\npub mod live_runtime;',
+            '#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]\n#[path = "../re/scaffold/live_runtime.rs"]\npub mod live_runtime;',
             client_rs,
         )
         self.assertNotIn("pub struct LiveGameClient", client_rs)

@@ -180,7 +180,7 @@ impl GraphwarGameRecorder {
 
     /// Save the current buffer, then clear it even if the file could not be opened.
     pub fn save_game(&mut self) {
-        #[cfg(test)]
+        #[cfg(all(test, not(feature = "standalone")))]
         if test_files::save(self) {
             return;
         }
@@ -228,7 +228,7 @@ impl GraphwarGameRecorder {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "standalone")))]
 #[path = "../re/scaffold/unit_tests/graphwar_game_recorder__files.rs"]
 pub(crate) mod test_files;
 

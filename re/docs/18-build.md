@@ -22,6 +22,22 @@ python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-cod
 
 `PACKAGE` 为自备的 2.0.60 PCK、EXE 或原始 ZIP，`GODOT` 为本机 Godot 4.7.2 可执行文件。工具检查导入后的主场景回执、发布库和本次构建库的字节、Cargo 清单和锁文件、实际编译的全部源文件。`re/tools/check_player_build_isolation.py` 还在完整工程比较开发库和玩家库的导出。两项分别保留。
 
+导出时将根清单改为单包工作区，默认启用 `player-build`，录像另加 `--features video-codecs`。锁文件只去掉本地研究包 `gw2-re`，保留第三方条目。完整仓库的默认成员和默认录像功能不变。资源包、Godot、编译器及离线 Cargo 缓存仍由本机提供。下面的命令在导出根目录运行。验证时让 `CARGO_TARGET_DIR` 指向此前不存在的目录。
+
+```bash
+cargo metadata --offline --locked --no-deps --format-version 1
+cargo build --offline --locked --release --lib
+cargo build --offline --locked --release --lib --features video-codecs
+cargo test --offline --locked --lib --no-run
+cargo check --offline --locked --all-targets --all-features
+```
+
+`metadata --no-deps` 只检查清单。库编译要另核 `.d`、动态导出和加载。直接构建与正式启动都检查 Cargo 生成的 `.d`。只接受一条规则，目标须为本次动态库或一同生成的同目录 `libgw2_rebuild.rlib`，文件须存在。要求唯一的 `src/lib.rs` 来自本次导出根目录，拒绝混入其他工作树的路径或拼接其他库的输入。库测试的编译检查不代表执行过研究测试。主场景须经正式构建入口取得 `GW2_CLIENT_READY`。
+
+〔观测〕仅导出清单给 `player-build` 附加 `standalone`。它让测试编译也走玩家版的等待、发送与回放保存路径，无需加载生命周期、请求、录像捕获与 Windows 内核探针。完整仓库的 `--no-default-features --features player-build --lib` 仍能在测试模式加载它们。Linux 以 `cargo test --offline --release -p gw2-rebuild --lib --no-default-features --features player-build -- live_client_lifecycle_truth request_probe::tests` 实跑生命周期 7 项和请求 1 项。另在 Wine 通过 `GW2_WINDOWS_MATH_ORACLE=dll` 运行同特性的 Windows x64 库测试，30,106 个输入逐位对上同进程原版 DLL。历史输出与这次 DLL 的漂移分别是 ln 1、log10 66、tan 72。未由此推断原生 Windows 的运行结果。
+
+〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 76 份共 254 行命中，其中 `_scaffold` 103 行、`../re/` 151 行。这个读数包含未启用的条件分支。实际库的编译输入按每次构建的依赖文件另数，两者都不衡量函数复原率。
+
 〔观测〕提交 `02149296` 的同一份玩家源码清单在禁用外网的环境下得到以下结果。每次使用新的构建目录，复用工具链和第三方依赖缓存。列数取自本次编译的依赖文件，`src/` 包括 `lib.rs`。
 
 | 环境 | 自备包 | 视频编码 | `src/` | `compat/` | `re/` | 主场景 |
@@ -38,7 +54,7 @@ python3 re/tools/clean_player.py --check "$PACKAGE" --godot "$GODOT" --video-cod
 1. `build_support/build_client.py` 在 `.gw2-build/` 中创建临时工程。即使 Git 把 45 个符号链接检出为普通文本，也从 `client/src/views/` 和 `client/tools/recovered_ad_holder_stub.gd` 复制真实脚本。无需修改 Git 全局设置。
 2. 按[原始清单与客户端清单](17-resources.md)准备资源。原版 ZIP 只读取唯一的 `Graphwar.exe` 或 `Graphwar.pck` 成员，目录其他内容不会写到磁盘。若使用自定义替换素材、局部叠加或零原版占位构建，见[`GW2 Asset Pack v1` 资源包规范](22-asset-packs.md)（`--pack`、`--overlay`、`--fill-missing`）。只有提供原版包时才能用 `--also-dump-rsc` 将原始文件另存到 `rsc/` 或 `rsc/macos/`。
 3. Windows 首次启动用 PowerShell 获取 [Python 3.14.11 嵌入包](https://www.python.org/downloads/release/python-31411/)。本机无合适 Rust 或传入 `--portable` 时，在项目内准备 [Rust 1.99.0 GNU](https://static.rust-lang.org/dist/channel-rust-1.99.0.toml) 的 cargo、rustc、rust-std、rust-mingw 和 llvm-tools。扩展用 `rust-lld` 链接，导入库使用 LLVM 的 dlltool 入口。Linux 和 macOS 使用本机 Rust、Cargo 和 `cc`。macOS 根据宿主选择原生 Rust 目标，用 `ditto` 展开完整的通用 `Godot.app`。工具包下载后校验 SHA-256，[Godot 4.7.2](https://godotengine.org/download/archive/4.7.2-stable/) 另按[官方 SHA-512 清单](https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/SHA512-SUMS.txt)核对。
-4. `build_support/client_toolchain.py` 以 `cargo build --locked --release -p gw2-rebuild --lib --no-default-features --features player-build` 编译玩家库，另指定目标三元组和独立的 `.gw2-build/target`。完整检出使用根工作区。缺少 `re/Cargo.toml` 时，脚本在 `.gw2-build/` 内创建只含根包的临时工作区，保留包定义，复制锁文件和 `src/`、`compat/` 下的 Rust 源码。依赖探测与编译通过 `--manifest-path` 共用这份临时清单，原件不变。普通构建无需 C++ 和 libclang。加 `--video-codecs` 时同时启用 `player-build,video-codecs`。常规 Cargo 默认功能含视频编码。即使关闭编码，Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
+4. `build_support/client_toolchain.py` 以 `cargo build --locked --release -p gw2-rebuild --lib --no-default-features --features player-build` 编译玩家库，另指定目标三元组和独立的 `.gw2-build/target`。完整检出和现行干净导出均直接使用各自的根工作区。若手工移除研究目录却仍沿用双成员清单，兼容路径会在 `.gw2-build/` 内创建只含根包的临时工作区，保留包定义，复制锁文件和 `src/`、`compat/` 下的 Rust 源码。依赖探测与编译通过 `--manifest-path` 共用这份临时清单，原件不变。普通构建无需 C++ 和 libclang。加 `--video-codecs` 时同时启用 `player-build,video-codecs`。完整仓库的 Cargo 默认功能含视频编码，干净导出默认不含。即使关闭编码，Cargo 解析锁文件时仍可能需要读取可选依赖 `minimp4.rs` 的 Git 仓库。
 5. 放入当前平台的扩展库后运行 `--headless --import`，再由 `build_support/client_smoke.gd` 实例化主场景，检查 Rust 类、主菜单、实体绘制节点、贴图和字体。五个 MP3 在检查前应已被资源缓存，另从 WAV 文件验证能解码出非空嗡鸣音轨。后者不检查 Rust 内部 PCM 缓冲或实际发声。仅当退出码为零、没有错误或崩溃标记且出现 `GW2_CLIENT_READY` 时，替换 `.gw2-build/client/`。若换入失败则恢复旧工程。`--play` 校验资源后直接启动，不编译。
 
 玩家工程保留 `assets/sounds/` 供下次构建校验。`build_support/client_assets.py` 在新工程中给缓存目录添加 `.gdignore`，只把六项运行资源复制到 `sounds/`。五个 MP3 交给 Godot 导入，`humm.wav` 使用 `keep` 保留原文件。构建完成和 `--play` 启动前都核对六个副本。`.gw2-ready` 第二行 `sounds-v1` 标识这种布局。旧的一行标记仅在没有新目录和缓存忽略标记时有效。更新源码后请重新构建，避免只换库留下旧布局。
@@ -124,7 +140,7 @@ python3 re/tools/test_feature_isolation.py -v
 | 官方 gdext 绑定 | `cargo build --release --offline -p gw2-rebuild --features gdext-bindings` | `src/lib.rs` 通过 `godot` 0.5.4 的 Git 提交 `477501f` 和延迟方法表注册扩展，启用客户端和 Godot 文件接口。`re/scaffold/gdext_mod.rs` 提供开发诊断接口 |
 | 官方绑定的玩家构建 | `cargo build --release --offline -p gw2-rebuild --lib --no-default-features --features player-build` | 一键构建采用此配置。开发自测仍使用上一行。两者的可见成员差异见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表) |
 
-工作区默认成员同时包含库包 `-p gw2-rebuild` 与逆向验证包 `-p gw2-re`（`Cargo.toml` 与 `re/Cargo.toml`）。构建玩家库或核对生产依赖时应显式指定 `-p gw2-rebuild`。运行集成真值测试或 CLI 工具时指定 `-p gw2-re`。`re/Cargo.toml` 通过 `gw2-rebuild = { path = "..", default-features = false }` 保持编解码器特性隔离。关闭默认特性且只启用 `player-build` 时，研究包也不会带入 `minimp4`、`openh264` 或 `openh264-sys2`。研究包仍为 `serde_json` 启用 `arbitrary_precision`，因此工作区构建与独立 `-p gw2-rebuild` 的依赖特性图不同。不能由此推出游戏行为差异。依赖图正负核验见 `re/tools/test_feature_isolation.py`。
+完整仓库的工作区默认成员同时包含库包 `-p gw2-rebuild` 与逆向验证包 `-p gw2-re`（`Cargo.toml` 与 `re/Cargo.toml`）。构建玩家库或核对生产依赖时应显式指定 `-p gw2-rebuild`。运行集成真值测试或 CLI 工具时指定 `-p gw2-re`。`re/Cargo.toml` 通过 `gw2-rebuild = { path = "..", default-features = false }` 保持编解码器特性隔离。关闭默认特性且只启用 `player-build` 时，研究包也不会带入 `minimp4`、`openh264` 或 `openh264-sys2`。研究包仍为 `serde_json` 启用 `arbitrary_precision`，因此工作区构建与独立 `-p gw2-rebuild` 的依赖特性图不同。不能由此推出游戏行为差异。依赖图正负核验见 `re/tools/test_feature_isolation.py`。
 
 两份清单共用同一个 `gdext` 提交和 `lazy-function-tables`。首次从 0.5.5 预载版升级时，原有注册表缓存并不包含新的 Git 仓库。选择依据见[绑定路径](06-verification.md#376-原版绑定的方法表与选项)、[接口失败位置](06-verification.md#377-用接口失败位置区分两份-api-包)和[主线程建表](06-verification.md#403-主线程建表按实际加载的库核对)。原版完整锁文件仍〔未知〕。
 

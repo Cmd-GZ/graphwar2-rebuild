@@ -126,7 +126,7 @@ pub fn add_bot_value(key: &str) -> Option<u32> {
     ADD_BOT_KEYS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-#[cfg(any(test, not(feature = "player-build")))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 pub use live_runtime::FrameTicks;
 
 /// Core game client owning the shared event queue, event handler, and 22-manager module container.
@@ -145,7 +145,7 @@ impl GraphwarGameClient {
     ) -> Self {
         Self::with_transport::<std::net::TcpStream>(
             addr, config,
-            #[cfg(any(test, not(feature = "player-build")))]
+            #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
             None,
         )
     }
@@ -154,7 +154,7 @@ impl GraphwarGameClient {
     pub fn with_transport<S: Transport + Send + 'static>(
         addr: std::net::SocketAddr,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
-        #[cfg(any(test, not(feature = "player-build")))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))] level_override: Option<Box<dyn Fn() -> Option<u32>>>,
     ) -> Self {
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
@@ -167,7 +167,7 @@ impl GraphwarGameClient {
         ));
         modules.borrow_mut().add_module(GraphwarLocalPlayerManager::new(
             &mut handler, queue.clone(), Rc::downgrade(&modules), config,
-            #[cfg(any(test, not(feature = "player-build")))]
+            #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
             level_override,
         ));
         register_game_modules(&modules, &mut handler, &queue, true, false);
@@ -229,17 +229,17 @@ impl GraphwarGameClient {
     /// Pump frames until a player belongs to this connection, even if the
     /// game state changes before the player's entry arrives.
     pub fn wait_for_players<
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         S: Transport + Send + 'static,
     >(
         &mut self,
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         mut process: impl FnMut(&mut Self),
-        #[cfg(any(test, not(feature = "player-build")))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         mut sleep: impl FnMut(std::time::Duration),
     ) {
         use crate::graphwar_player_manager::GraphwarPlayerManager;
-        #[cfg(all(not(test), feature = "player-build"))]
+        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
         use std::{net::TcpStream as S, thread::sleep};
 
         loop {
@@ -257,9 +257,9 @@ impl GraphwarGameClient {
                     }
                 }
             }
-            #[cfg(all(not(test), feature = "player-build"))]
+            #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
             self.process();
-            #[cfg(any(test, not(feature = "player-build")))]
+            #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
             process(self);
             sleep(std::time::Duration::from_millis(1));
         }
@@ -500,6 +500,6 @@ impl GraphwarGameClient {
 #[path = "../re/scaffold/unit_tests/graphwar_game_client__f3_landing_tests.rs"]
 mod f3_landing_tests;
 
-#[cfg(any(test, not(feature = "player-build")))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 #[path = "../re/scaffold/live_runtime.rs"]
 pub mod live_runtime;

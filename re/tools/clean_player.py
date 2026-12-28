@@ -20,7 +20,7 @@ from check_player_build_isolation import (
     REPO_ROOT,
     check_binary,
     check_player_dep_info,
-    parse_dep_info_files,
+    direct_player_inputs,
 )
 
 # Public source inputs only. Never copy assets, a checkout's untracked files,
@@ -42,6 +42,31 @@ INPUTS = (
 )
 
 
+def project_cargo(root: Path) -> None:
+    """Select the player package without running Cargo or resolving dependencies."""
+    from client_toolchain import player_manifest
+
+    path = root / "Cargo.toml"
+    manifest = player_manifest(path.read_bytes().decode("utf-8"))
+    for old, new in (
+        ('default = ["video-codecs"]', 'default = ["player-build"]'),
+        ('player-build = ["gdext-bindings"]', 'player-build = ["gdext-bindings", "standalone"]\nstandalone = []'),
+    ):
+        if manifest.splitlines().count(old) != 1 or manifest.count(old) != 1:
+            raise ValueError(f"unexpected workspace features, expected {old}")
+        manifest = manifest.replace(old, new)
+
+    # The sole removed workspace member has no private dependencies. Keep
+    # every third-party entry byte-for-byte, including source and checksum.
+    lock = root / "Cargo.lock"
+    header, *entries = lock.read_bytes().split(b"[[package]]\n")
+    retained = [p for p in entries if not p.startswith(b'name = "gw2-re"\n')]
+    if len(entries) != len(retained) + 1 or not any(p.startswith(b'name = "gw2-rebuild"\n') for p in retained):
+        raise ValueError("unexpected workspace packages in Cargo.lock")
+    path.write_bytes(manifest.encode("utf-8"))
+    lock.write_bytes(b"[[package]]\n".join([header, *retained]))
+
+
 def export_player(destination: Path) -> str:
     """Use the committed files, even when the checkout contains local builds."""
 
@@ -49,7 +74,10 @@ def export_player(destination: Path) -> str:
         return subprocess.check_output(["git", *args], cwd=REPO_ROOT)
 
     commit = git("rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
-    archive = git("archive", "--format=tar", commit, "--", *INPUTS)
+    archive = git(
+        "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "tar.umask=0002",
+        "archive", "--format=tar", commit, "--", *INPUTS,
+    )
     destination.mkdir()
     with tarfile.open(fileobj=BytesIO(archive)) as tar:
         # A Windows checkout without symlink privileges contains the link
@@ -60,6 +88,7 @@ def export_player(destination: Path) -> str:
                 (destination / safe.name).write_text(safe.linkname, encoding="utf-8")
             else:
                 tar.extract(member, destination, filter="data")
+    project_cargo(destination)
     check_tree(destination)
     return commit
 
@@ -241,11 +270,7 @@ def verify_build(
     binary = library.read_bytes()
     if not binary or unlinked(client / name).read_bytes() != binary:
         raise ValueError("installed client does not contain the newly built extension")
-    files = parse_dep_info_files(
-        unlinked(library.with_suffix(".d")).read_text(encoding="utf-8"),
-        root.resolve(),
-        require_staging=True,
-    )
+    files = direct_player_inputs(root.resolve(), library)
     errors = check_player_dep_info(
         files, windows=windows, macos=macos, video_codecs=video
     )
@@ -326,7 +351,7 @@ def check_player(package: Path | None, godot: Path, video: bool):
             path = scratch / key.lower()
             path.mkdir()
             env[key] = str(path)
-        windows = os.name == "nt"
+        windows = sys.platform == "win32"
         command = [str(root / "build.cmd")] if windows else ["bash", "build.sh"]
         if package is None:
             font = scratch / "CIBoxes.ttf"

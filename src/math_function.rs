@@ -17,7 +17,7 @@ use crate::_scaffold::evolution_trials::random;
 pub use crate::_scaffold::evolution_trials::FunctionRng;
 use regex::Regex;
 
-#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+#[cfg(all(test, not(feature = "standalone"), target_os = "windows", target_arch = "x86_64"))]
 #[path = "../re/tests/support/windows_kernels.rs"]
 mod windows_kernels;
 

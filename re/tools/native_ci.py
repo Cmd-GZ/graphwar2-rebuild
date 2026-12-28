@@ -17,7 +17,7 @@ from check_player_build_isolation import (
     DESKTOP_TARGETS as TARGETS,
     check_binary,
     check_player_dep_info,
-    parse_dep_info_files,
+    direct_player_inputs,
     require,
 )
 from clean_player import check_player, check_tree, export_player
@@ -183,17 +183,10 @@ def check_ios_library(library):
 
 
 def build_player(target):
-    sys.path.insert(0, str(ROOT))
-    from build_support.client_toolchain import player_manifest
-
     with tempfile.TemporaryDirectory(prefix="gw2-native-") as work:
         root = Path(work).resolve() / "source"
-        dest = Path(work) / "build"
+        dest = root.parent / "build"
         commit = export_player(root)
-        manifest = root / "Cargo.toml"
-        manifest.write_text(
-            player_manifest(manifest.read_text(encoding="utf-8")), encoding="utf-8"
-        )
         check_tree(root)
         cmd = [
             "cargo",
@@ -203,9 +196,6 @@ def build_player(target):
             "--lib",
             "--target",
             target,
-            "--no-default-features",
-            "--features",
-            "player-build",
         ]
         ios = target == IOS
         env = dict(os.environ, CARGO_TARGET_DIR=str(dest))
@@ -217,14 +207,13 @@ def build_player(target):
         # The filename and required source set match the Apple desktop profile.
         system, _, name = TARGETS[IOS_HOST if ios else target]
         library = dest / target / "release" / name
+        check_tree(root)
+        require(library.resolve(strict=True) == library, "unexpected library path")
         if ios:
-            check_tree(root)
             check_ios_library(library)
         else:
             check_binary(library, target)
-        files = parse_dep_info_files(
-            library.with_suffix(".d").read_text(encoding="utf-8"), root
-        )
+        files = direct_player_inputs(root, library)
         errors = check_player_dep_info(
             files, windows=system == "Windows", macos=system == "Darwin"
         )

@@ -10,12 +10,12 @@ This repository omits the original artwork, fonts, audio and game binaries. For 
 
 - **Linux x86_64** (requires Python 3.9+, Rust 1.94+, Cargo, and `cc`; Godot 4.7.2 is fetched automatically if not installed):
   ```bash
-  ./build.sh "/path/to/Graphwar.pck"
+  ./build.sh "/path/to/Graphwar.pck" --build-only
   ./build.sh --play
   ```
 - **macOS Intel and Apple silicon** (experimental). Use native stable Rust 1.94+, Cargo, Python 3.9+ and the Xcode command line tools.
   ```bash
-  ./build.sh "/path/to/Graphwar.app"
+  ./build.sh "/path/to/Graphwar.app" --build-only
   ./build.sh --play
   ```
 - **Windows x64**:
@@ -26,6 +26,18 @@ For a test build with generated graphics and audio and a local font, run `./buil
 See [`client/README.md`](client/README.md) for offline/mirror options, MP4 replay export (`--video-codecs`), custom server ports, and troubleshooting.
 
 > **Local Debug Logger Note:** Matching original v2.0.60 behavior, the game listens on TCP port `46868` (`0.0.0.0:46868`, or an ephemeral fallback port via `--logger-port 0`) and serves recent log entries at `/log` without authentication. Restrict inbound network access on untrusted networks.
+
+---
+
+## Building the Extension
+
+Run the following command from the source root to compile the player library with a local Rust toolchain. It works in both a full checkout and a standalone export.
+
+```sh
+cargo build --locked --release --lib -p gw2-rebuild --no-default-features --features player-build
+```
+
+A standalone export also supports `cargo build --locked --release --lib` with the same defaults. Add `--features video-codecs` to that shorter command for replay video export. The launchers above prepare assets, install the compiled extension and verify startup in Godot.
 
 ---
 

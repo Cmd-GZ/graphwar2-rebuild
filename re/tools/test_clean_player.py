@@ -23,7 +23,7 @@ class CleanPlayer(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory(prefix="干净源码 & ")
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.work = self.root / ".gw2-build"
 
     def make_sounds(self, client):
@@ -126,6 +126,66 @@ class CleanPlayer(unittest.TestCase):
         self.assertEqual((self.root / "Cargo.toml").read_bytes(), manifest)
         self.assertEqual((self.root / "Cargo.lock").read_bytes(), lock)
 
+    def test_projected_cargo_uses_player_defaults_and_preserves_third_party_pins(self):
+        import tomllib
+
+        for name in ("Cargo.toml", "Cargo.lock"):
+            text = (tools.ROOT / name).read_text(encoding="utf-8")
+            (self.root / name).write_bytes(text.encode("utf-8"))
+        manifest, lock = self.root / "Cargo.toml", self.root / "Cargo.lock"
+        source = tomllib.loads(manifest.read_text(encoding="utf-8"))
+        pins = tomllib.loads(lock.read_text(encoding="utf-8"))
+        self.assertEqual(source["workspace"]["members"], [".", "re"])
+        self.assertEqual(source["features"]["default"], ["video-codecs"])
+        self.assertEqual(source["features"]["player-build"], ["gdext-bindings"])
+        self.assertNotIn("standalone", source["features"])
+        source["workspace"] = {}
+        source["features"].update({
+            "default": ["player-build"],
+            "player-build": ["gdext-bindings", "standalone"],
+            "standalone": [],
+        })
+        removed, = [p for p in pins["package"] if p["name"] == "gw2-re"]
+        self.assertNotIn("source", removed)
+        pins["package"].remove(removed)
+        clean.project_cargo(self.root)
+        self.assertEqual(tomllib.loads(manifest.read_text(encoding="utf-8")), source)
+        self.assertEqual(tomllib.loads(lock.read_text(encoding="utf-8")), pins)
+        with tools.cargo_workspace(self.root, self.work) as stage:
+            self.assertIsNone(stage)
+        self.assertFalse(self.work.exists())
+
+        # Exercise Cargo itself even without a populated registry or any assets.
+        (self.root / "src").mkdir()
+        (self.root / "src/lib.rs").touch()
+        frozen = lock.read_bytes()
+        meta = json.loads(subprocess.check_output([
+            "cargo", "metadata", "--offline", "--locked", "--no-deps", "--format-version", "1"
+        ], cwd=self.root))
+        package, = meta["packages"]
+        self.assertEqual(package["name"], "gw2-rebuild")
+        self.assertEqual(meta["workspace_members"], [package["id"]])
+        self.assertEqual(package["features"], source["features"])
+        self.assertEqual(lock.read_bytes(), frozen)
+
+    def test_cargo_projection_rejects_ambiguous_inputs_before_writing(self):
+        manifest, lock = self.root / "Cargo.toml", self.root / "Cargo.lock"
+        source = (tools.ROOT / manifest.name).read_text(encoding="utf-8")
+        pins = (tools.ROOT / lock.name).read_text(encoding="utf-8")
+        for raw, raw_lock in (
+            (source.replace('default = ["video-codecs"]', 'default = []'), pins),
+            (source + '\nplayer-build = ["gdext-bindings"]\n', pins),
+            (source, pins.replace('name = "gw2-re"', 'name = "other"')),
+            (source, pins + '\n[[package]]\nname = "gw2-re"\n'),
+            (source, pins.replace('name = "gw2-rebuild"', 'name = "other"')),
+        ):
+            manifest.write_bytes(raw.encode())
+            lock.write_bytes(raw_lock.encode())
+            with self.assertRaisesRegex(ValueError, "unexpected workspace"):
+                clean.project_cargo(self.root)
+            self.assertEqual(manifest.read_bytes(), raw.encode())
+            self.assertEqual(lock.read_bytes(), raw_lock.encode())
+
     def test_preserve_package_and_reject_unrecognized_workspace_settings(self):
         header = "[workspace]\n default-members= ['.', 're',] # check\nmembers = [\n \".\", \"re\"]\n"
         package = '[package]\nname = "gw2-rebuild"\n'
@@ -213,9 +273,13 @@ class CleanPlayer(unittest.TestCase):
             "compat/math/mod.rs",
             "compat/math/elf_math.rs",
         ]
-        stage = self.work.resolve() / "player-fresh"
+        stage = self.root.resolve()
+        for name in inputs:
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
+            (stage / name).touch()
         paths = [str(stage / p).replace(" ", "\\ ") for p in inputs]
-        info.write_text("library: " + " ".join(paths), encoding="utf-8")
+        output = str(lib).replace(" ", "\\ ") + ": "
+        info.write_text(output + " ".join(paths), encoding="utf-8")
         smoke = self.work / "smoke.log"
         smoke.write_text("GW2_CLIENT_READY\n")
         with redirect_stdout(StringIO()):
@@ -223,7 +287,8 @@ class CleanPlayer(unittest.TestCase):
         self.assertEqual(counts, {"src": 83, "compat": 4, "re": 0})
         with self.assertRaisesRegex(ValueError, "asset-pack-v1"):
             clean.verify_build(self.root, windows=False, video=True, placeholder=True)
-        foreign = info.read_bytes().replace(b".gw2-build", b"external")
+        foreign = output + " ".join(str(stage.parent / "another" / p).replace(" ", "\\ ") for p in inputs)
+        foreign = foreign.encode("utf-8")
         for path, bad in [
             (info, b""),
             (info, foreign),
@@ -313,10 +378,13 @@ class CleanPlayer(unittest.TestCase):
             "compat/math/elf_math.rs",
             "compat/runtime/bot_workers.rs",
         ]
-        stage = work.resolve() / "player-fresh"
+        stage = root.resolve()
+        for name in files:
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
+            (stage / name).touch()
         paths = [str(stage / p).replace(" ", "\\ ") for p in files]
         lib.with_suffix(".d").write_text(
-            "library: " + " ".join(paths), encoding="utf-8"
+            str(lib).replace(" ", "\\ ") + ": " + " ".join(paths), encoding="utf-8"
         )
         return lib
 
@@ -438,6 +506,15 @@ class CleanPlayer(unittest.TestCase):
                 verify()
             installed.write_bytes(binary)
             original = info.read_bytes()
+            lhs, rhs = original.split(b": ", 1)
+            for bad in (
+                b"unrelated: " + rhs,
+                lhs + b": " + rhs + b"\nunrelated: " + rhs,
+                lhs + b": " + rhs.partition(b"lib.rs")[0] + b"lib.rs\nunrelated: " + rhs,
+            ):
+                info.write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, "dep-info"):
+                    verify()
             for extra in (b" compat/runtime/linux_signals.rs", b" re/scaffold/mod.rs"):
                 info.write_bytes(original + extra)
                 with self.assertRaisesRegex(ValueError, "unexpected player-build"):
