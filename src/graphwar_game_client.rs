@@ -167,7 +167,7 @@ impl GraphwarGameClient {
             &mut handler, queue.clone(), Rc::downgrade(&modules), addr,
         ));
         modules.borrow_mut().add_module(GraphwarLocalPlayerManager::new(
-            &mut handler, queue.clone(), Rc::downgrade(&modules), config,
+            &mut handler, queue.clone(), Rc::downgrade(&modules), config.clone(),
             #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
             level_override,
         ));

@@ -14857,3 +14857,31 @@ for lib in "$ANDROID" "$OLDER" "$OLDEST"; do
   PYTHONPATH=re/tools "$P" -B -c 'from android_player_controls import wav; from pathlib import Path; import sys; wav(Path(sys.argv[1]))' "$lib"
 done
 ```
+
+## 590. 客户端构造期间谁持有玩家配置
+
+〔观测〕先前的订阅和模块检查用过空配置，只看返回后的强引用数也无法区分两种实现。[配置探针](../tools/client_config_lifetime.py)对五份 2.0.60 原件分别直入构造器三次，从后端进入四次。后端的本地房间、远端 IPv4、远端 IPv6 与回放路径都在构造器返回后截停。端口、分配、时钟等由仿真环境提供，未发包或启动录制。只准备了配置的引用头，若读到配置载荷、写到其他字段就中止。
+
+〔观测〕下表记录原件构造入口和两次写强计数的指令。最后三列是从构造器返回到后端的位置，远端两种地址共用同一位置。Windows 记 RVA，其他平台记映像地址。
+
+| 平台 | 构造 | 增持 | 释放 | 本地 | 远端 | 回放 |
+|---|---|---|---|---|---|---|
+| Linux x86_64 | `517690` | `51790b` | `517f2c` | `515611` | `5159c8` | `514f75` |
+| Android arm64 | `409c70` | `409e98` | `40a624` | `4078bc` | `407bdc` | `40730c` |
+| Windows x64 | `1325d0` | `132863` | `132ecb` | `12f82e` | `12fc06` | `12efb8` |
+| macOS x86_64 | `90e80` | `91101` | `91613` | `31233` | `315ba` | `30d50` |
+| macOS arm64 | `b9bb4` | `b9dd0` | `ba454` | `149698` | `1499a8` | `149248` |
+
+〔观测〕后端开始时设强计数 2，准备实参后为 3。前 27 次订阅入口都读到 3。模块表已有 2 项，借用字为 −1 时，计数变为 4。第 28 次是本地玩家管理器的 `connected_to_server_event`。从这里直到第 69 次订阅入口都是 4。释放时表有 22 项，借用字为 0，计数回到 3。通过事件表和模块表交叉核对 TCP 与本地玩家管理器的身份、队列、自引用和容器。管理器中保存的配置指针仍是实参，弱计数字未变。
+
+〔观测〕直入构造时实参强计数 3 和 1 分别经历 3 → 4 → 3 和 1 → 2 → 1，传 `None` 不写计数。旧版 `39a5d2f6` 和 `44012490` 各取 Linux 普通、录像、1.96.0 两种符号方案和 Android arm64 普通库，另取前者的 1.96.0 与 NDK r27-beta2 构建、`6549380a` 的同工具链 API 29 构建。12 份旧库均在构造内直接移交，非空初值全程不变。
+
+〔推断〕最小源码解释是在构造 `GraphwarLocalPlayerManager` 时传入 `config.clone()`，保留原实参到客户端构造结束。〔观测〕改后上述五种常规玩家构建的三种直入情形都符合原件的计数、订阅和模块表快照。五份原件和五份改后库分别拒绝六种错误轨迹，包括最终计数相同但中间没有增持、提前释放和释放时模块少一项。旧库与新库互换参数也都会被拒绝。玩家库这部分没有执行后端四条入口。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/client_config_lifetime.py --check --negative
+"$P" -B re/tools/client_config_lifetime.py --check --negative \
+  --previous "$BEFORE_LINUX" --previous "$BEFORE_ANDROID" \
+  --player "$AFTER_LINUX" --player "$AFTER_ANDROID"
+```
