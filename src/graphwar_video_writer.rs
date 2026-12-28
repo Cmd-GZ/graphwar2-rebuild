@@ -4,41 +4,11 @@ use minimp4::Mp4Muxer;
 use openh264::encoder::Encoder;
 use openh264::formats::{RgbSliceU8, RgbaSliceU8, YUVBuffer};
 use openh264::Timestamp;
-use std::borrow::Cow;
-use std::io::Cursor;
+use std::io::{self, Cursor, Read};
 use std::time::Duration;
 
 pub const TRACK_NAME: &str = "Graphwar Clip";
 pub const FPS: u32 = 60;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrameFormat {
-    Rgb = 4,
-    Rgba = 5,
-}
-
-impl FrameFormat {
-    pub fn from_godot(format: i32) -> Option<Self> {
-        match format {
-            4 => Some(Self::Rgb),
-            5 => Some(Self::Rgba),
-            _ => None,
-        }
-    }
-
-    pub const fn bytes_per_pixel(self) -> usize {
-        match self {
-            Self::Rgb => 3,
-            Self::Rgba => 4,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FrameError {
-    Empty,
-    SizeMismatch,
-}
 
 pub struct GraphwarVideoWriter {
     // Field declaration order preserves drop order: close the encoder before freeing stream and YUV buffers.
@@ -87,50 +57,46 @@ impl GraphwarVideoWriter {
         &self.stream
     }
 
-    /// Pads odd-sized frames with a zeroed right column and/or bottom row to satisfy YUV420 alignment.
-    fn padded<'a>(
-        &self,
-        format: FrameFormat,
-        pixels: &'a [u8],
-    ) -> Result<Cow<'a, [u8]>, FrameError> {
-        let stride = self.width as usize * format.bytes_per_pixel();
-        if stride.checked_mul(self.height as usize) != Some(pixels.len()) {
-            return Err(FrameError::SizeMismatch);
+    fn padded(&self, mut pixels: Vec<u8>, format: i32) -> (Vec<u8>, (usize, usize)) {
+        let mut width = self.width as u32 as usize;
+        let mut height = self.height as u32 as usize;
+        if width % 2 != 0 || height % 2 != 0 {
+            let channels = if format == 5 { 4 } else { 3 };
+            let mut padded = Vec::new();
+            if width % 2 != 0 {
+                let stride = width * channels;
+                for row in 0..height {
+                    for i in 0..stride {
+                        padded.push(pixels[row * stride + i]);
+                    }
+                    for _ in 0..channels {
+                        padded.push(0);
+                    }
+                }
+                width += 1;
+            } else {
+                padded = pixels;
+            }
+            if height % 2 != 0 {
+                for _ in 0..width {
+                    for _ in 0..channels {
+                        padded.push(0);
+                    }
+                }
+                height += 1;
+            }
+            pixels = padded;
         }
-        if self.frame_width == self.width && self.frame_height == self.height {
-            return Ok(Cow::Borrowed(pixels));
-        }
-        let padded_stride = self.frame_width as usize * format.bytes_per_pixel();
-        let mut padded = vec![0; padded_stride * self.frame_height as usize];
-        for (dst, src) in padded
-            .chunks_exact_mut(padded_stride)
-            .zip(pixels.chunks_exact(stride))
-        {
-            dst[..stride].copy_from_slice(src);
-        }
-        Ok(Cow::Owned(padded))
+        (pixels, (width, height))
     }
 
-    /// Converts a frame to YUV and encodes it into the Annex-B buffer.
-    /// Failed encode attempts skip writing and leave the timestamp unchanged.
-    pub fn add_frame(
-        &mut self,
-        format: FrameFormat,
-        width: usize,
-        height: usize,
-        pixels: &[u8],
-    ) -> Result<(), FrameError> {
-        if width == 0 || height == 0 {
-            return Err(FrameError::Empty);
-        }
-        if (width, height) != (self.width as usize, self.height as usize) {
-            return Err(FrameError::SizeMismatch);
-        }
-        let data = self.padded(format, pixels)?;
-        let dims = (self.frame_width as usize, self.frame_height as usize);
+    /// Takes ownership of the image data and uses the recording's original dimensions.
+    pub fn add_frame(&mut self, pixels: Vec<u8>, format: i32) {
+        let (data, dims) = self.padded(pixels, format);
         match format {
-            FrameFormat::Rgb => self.yuv.read_rgb(RgbSliceU8::new(&data, dims)),
-            FrameFormat::Rgba => self.yuv.read_rgb(RgbaSliceU8::new(&data, dims)),
+            4 => self.yuv.read_rgb(RgbSliceU8::new(&data, dims)),
+            5 => self.yuv.read_rgb(RgbaSliceU8::new(&data, dims)),
+            _ => return,
         }
         // Summary mode encodes each captured frame 30 times while muxing at 60 FPS.
         for _ in 0..if self.summary { 30 } else { 1 } {
@@ -139,24 +105,46 @@ impl GraphwarVideoWriter {
                 self.timestamp = self.timestamp + self.duration;
             }
         }
-        Ok(())
     }
 
-    /// Muxes the accumulated H.264 stream into an in-memory MP4 container and flushes it via `store`.
-    pub fn write_video(
+    #[cfg(feature = "gdext-bindings")]
+    pub fn write_video(&self, path: String) -> io::Result<()> {
+        use godot::builtin::PackedByteArray;
+        use godot::classes::{file_access::ModeFlags, FileAccess};
+        use godot::global::Error;
+
+        self.write_video_to(path, |path, data| {
+            if let Some(mut file) = FileAccess::open(path, ModeFlags::WRITE) {
+                let packed: PackedByteArray = data.into_iter().collect();
+                file.store_buffer(&packed);
+                let error = file.get_error();
+                if error != Error::OK {
+                    return Err(io::Error::other(format!("{error:?}")));
+                }
+            }
+            let error = FileAccess::get_open_error();
+            if error != Error::OK {
+                return Err(io::Error::other(format!("{error:?}")));
+            }
+            Ok(())
+        })
+    }
+
+    #[inline]
+    pub fn write_video_to(
         &self,
         path: String,
-        store: impl FnOnce(&str, &[u8]) -> Result<(), String>,
-    ) -> Result<(), String> {
+        store: impl FnOnce(&String, Vec<u8>) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut cursor = Cursor::new(Vec::new());
-        {
-            // Keep `muxer` pinned in place until `close` finishes writing container headers.
-            let mut muxer = Mp4Muxer::new(&mut cursor);
-            muxer.init_video(self.frame_width, self.frame_height, false, TRACK_NAME);
-            muxer.write_video_with_fps(&self.stream, FPS);
-            muxer.close();
-        }
-        store(&path, cursor.get_ref())
+        let mut muxer = Mp4Muxer::new(&mut cursor);
+        muxer.init_video(self.frame_width, self.frame_height, false, TRACK_NAME);
+        muxer.write_video_with_fps(&self.stream, FPS);
+        muxer.close();
+        cursor.set_position(0);
+        let mut data = Vec::new();
+        cursor.read_to_end(&mut data)?;
+        store(&path, data)
     }
 }
 

@@ -805,7 +805,7 @@ mod("graphwar_turn_manager.rs", "graphwar", ("src/graphwar_turn_manager.rs",), "
     "0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。"
     "同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）")
 mod("graphwar_video_writer.rs", "graphwar", ("src/graphwar_video_writer.rs",), "观测",
-    "3：**真的是录视频**——openh264::Encoder + minimp4（60 fps，轨道名 Graphwar Clip），FileAccess 一次写盘；尺寸向上取偶。本仓只做结构，不产 MP4（无 openh264 依赖）（docs/16 §32）")
+    "3 个入口。video-codecs 使用 OpenH264 和 minimp4。按启动尺寸补边，以 60 FPS 写入 Graphwar Clip 轨，关闭封装后复制 MP4 并用 FileAccess 保存。")
 
 # ---- T112（2026-11-28）补齐 3 个**整模块缺行**的 graphwar 模块：它们的 Location 串在 Linux .so 里 0 次 ----
 # 判据与正/负对照见 `fixtures/module_denom_plan.txt`；三方差集表见 `fixtures/module_denom_audit.tsv`。

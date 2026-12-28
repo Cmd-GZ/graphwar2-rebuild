@@ -259,9 +259,8 @@ impl VideoCaptureHost for Host<'_> {
     fn clear_summary(&mut self) {
         self.state.is_saving_summary = false;
     }
-    fn add_video_frame(&mut self, _: &()) -> std::io::Result<()> {
+    fn add_video_frame(&mut self, _: &()) {
         self.ops.push(json!(["add", 5]));
-        Ok(())
     }
     fn current_tick(&self) -> u32 {
         self.row["frames"][self.index]["tick"].as_u64().unwrap() as u32

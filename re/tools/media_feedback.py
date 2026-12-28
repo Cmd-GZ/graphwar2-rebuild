@@ -75,8 +75,8 @@ class Flow(FrameProbe):
             self.enable_original_video()
         self.video = self.hi != self.root
         self.sites = {}
-        # The frame probe uses a simple ErrorKind when it intercepts the host
-        # method, or an owned error string when the nested writer survives.
+        # The host and non-generic writer use a simple ErrorKind. The
+        # previous generic writer returns an owned error string instead.
         self.direct = False
         m = self.m
         for slot, name, callback in (
@@ -152,6 +152,11 @@ class Flow(FrameProbe):
         self.direct = True
         self.check_path(u.reg_read(SI))
         return super().save_video(u)
+
+    def save_direct(self, u):
+        self.direct = True
+        self.check_path(u.reg_read(SI))
+        return super().save_direct(u)
 
     def save_ref(self, u):
         m = self.m

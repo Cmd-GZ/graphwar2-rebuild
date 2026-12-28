@@ -839,7 +839,7 @@ pub trait VideoCaptureHost: MediaCaptureHost {
     fn video_end_tick(&self) -> u32;
     fn has_capture_panel(&self) -> bool;
     fn clear_summary(&mut self);
-    fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()>;
+    fn add_video_frame(&mut self, image: &Self::Image);
     fn current_tick(&self) -> u32;
     fn advance_summary(&mut self);
     fn next_tick(&mut self);
@@ -914,11 +914,7 @@ impl GraphwarRootNode {
 
     fn capture_video_frame(host: &mut impl VideoCaptureHost, summary: bool) {
         if let Some(image) = host.viewport_image() {
-            if let Err(err) = host.add_video_frame(&image) {
-                // Abort cleanly if the viewport was resized mid-recording.
-                Self::finish_video(host, summary, || format!("Error saving clip {err}."));
-                return;
-            }
+            host.add_video_frame(&image);
         }
         if host.current_tick() < host.video_end_tick() {
             if summary {
@@ -1188,7 +1184,7 @@ fn populate_join_level_popup_nodes(
 }
 
 #[cfg(all(feature = "gdext-bindings", feature = "video-codecs"))]
-use crate::graphwar_video_writer::{FrameFormat, GraphwarVideoWriter};
+use crate::graphwar_video_writer::GraphwarVideoWriter;
 
 #[cfg(feature = "gdext-bindings")]
 impl MediaPathHost for GraphwarRootNode {
@@ -1389,22 +1385,10 @@ impl VideoCaptureHost for GraphwarRootNode {
         self.is_saving_summary = false;
     }
 
-    fn add_video_frame(&mut self, image: &Self::Image) -> std::io::Result<()> {
-        let Some(format) = FrameFormat::from_godot(image.get_format().ord()) else {
-            return Ok(());
-        };
-        let writer = self
-            .video_writer
-            .as_mut()
-            .ok_or_else(|| std::io::Error::other("No video writer"))?;
-        writer
-            .add_frame(
-                format,
-                image.get_width() as usize,
-                image.get_height() as usize,
-                image.get_data().as_slice(),
-            )
-            .map_err(|_| std::io::Error::other("Viewport dimensions changed"))
+    fn add_video_frame(&mut self, image: &Self::Image) {
+        let pixels = image.get_data().to_vec();
+        let format = image.get_format().ord();
+        self.video_writer.as_mut().unwrap().add_frame(pixels, format);
     }
 
     fn current_tick(&self) -> u32 {
@@ -1425,28 +1409,10 @@ impl VideoCaptureHost for GraphwarRootNode {
     }
 
     fn write_video(&mut self, path: String) -> std::io::Result<()> {
-        use godot::classes::{file_access::ModeFlags, FileAccess};
-        let writer = self
-            .video_writer
+        self.video_writer
             .as_ref()
-            .ok_or_else(|| std::io::Error::other("No video writer"))?;
-        writer
-            .write_video(path, |path, bytes| {
-                if let Some(mut file) = FileAccess::open(path, ModeFlags::WRITE) {
-                    let _ = file.store_buffer(&PackedByteArray::from(bytes));
-                    let error = file.get_error();
-                    if error.ord() != 0 {
-                        return Err(error.as_str().to_owned());
-                    }
-                }
-                let error = FileAccess::get_open_error();
-                if error.ord() == 0 {
-                    Ok(())
-                } else {
-                    Err(error.as_str().to_owned())
-                }
-            })
-            .map_err(std::io::Error::other)
+            .ok_or_else(|| std::io::Error::other("No video writer"))?
+            .write_video(path)
     }
 
     fn drop_writer(&mut self) {

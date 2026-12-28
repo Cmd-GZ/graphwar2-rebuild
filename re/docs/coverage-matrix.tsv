@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: d824082c84a33efcb70b4bca2547eb700afd6706a5e83ed93b22810c44876f74
+# src_tree_sha256: 7a6bfb6ed947a98253f711f36697344004fa3cea240b42d67a45a1c75d8a12bf
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 1683
+# src_fns: 1682
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	6	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -85,7 +85,7 @@ graphwar_texture_loader.rs	graphwar	1	0	1	src/graphwar_texture_loader.rs	34	观�
 graphwar_tick_handler.rs	graphwar	2	0	3	src/graphwar_tick_handler.rs	23	逐位	Linux 0x519450、0x519530 两项查询的时长与小数位型，0x519840 推进时的计数、累计和队列字段见 docs/06 §115、§316。113 条抓包按毫秒估算命中 110 条，见 docs/14 §1	6
 graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	31	逐位	0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）	17
 graphwar_version.rs	graphwar	0	0	0	src/graphwar_version.rs	1	观测	**Android 2.0.60 `.symtab`: 1 FUNC**（`graphwar_version_get_full_version` 0x3913e4）。返回**编译期常量** "2.0.60"（4 处立即数拼 6 字节 + sret 3 字）。Linux `.so` 里该模块的 Location 串 **0 次**（T109 落码，T112 补行）	1
-graphwar_video_writer.rs	graphwar	3	0	4	src/graphwar_video_writer.rs	9	观测	3：**真的是录视频**——openh264::Encoder + minimp4（60 fps，轨道名 Graphwar Clip），FileAccess 一次写盘；尺寸向上取偶。本仓只做结构，不产 MP4（无 openh264 依赖）（docs/16 §32）	3
+graphwar_video_writer.rs	graphwar	3	0	4	src/graphwar_video_writer.rs	8	观测	3 个入口。video-codecs 使用 OpenH264 和 minimp4。按启动尺寸补边，以 60 FPS 写入 Graphwar Clip 轨，关闭封装后复制 MP4 并用 FileAccess 保存。	3
 axis_drawer.rs	other	6	0	3	src/axis_drawer.rs	16	观测	3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）	4
 backtracer.rs	other	0	0	0	src/backtracer.rs	7	观测	panic 钩子写 user://crash_log.txt；两侧都**没有** Backtrace::capture（名字误导）（docs/16 §33）	2
 button_manager.rs	other	2	0	3	src/button_manager.rs	4	观测	0x3a2e10 是根节点 ready，内联 ButtonManager::new。0x3aaca0 收集全树按钮，0x3aae60/0x3b70b0 是同一订阅的 FnMut/FnOnce 入口（docs/16 §32.2）	2

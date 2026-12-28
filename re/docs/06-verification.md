@@ -15143,3 +15143,88 @@ P=.reference/venv/bin/python
 ```
 
 `android_cold_start.py` 仅离线复核已留存的证据。第 N 次需要 `install-N`、`installed-N`（设备 APK 的 SHA-256）、`launch-N`（`am start -W`）、`log-N`（仅该应用的 threadtime）和 `uninstall-N`，同时使用导出目录内的 APK 和 `.xmltree`。至少提供一次正向启动，负对照预期本节的占位失败。缺文件、重复日志、错用其他包或把失败冒充就绪都应报错。
+
+## 601. 录像每帧的像素移交与补边
+
+〔观测〕Linux 2.0.60 在摘要和片段中都先取数据，复制为独立分配，销毁临时数组后才读取格式。[逐帧探针](../tools/video_frame_owner.py)执行 Image 包装器，在数组销毁时改写模拟引擎里的原存储，再核对写入器收到的全部字节。
+
+| 调用 | 摘要 | 片段 |
+| --- | --- | --- |
+| 取数组 | `0x3a6422` | `0x3a6840` |
+| 复制非空像素 | `0x3a9a6d` | `0x3a9a25` |
+| 销毁数组 | `0x3a6449` | `0x3a6867` |
+| 取格式 | `0x3a647f` | `0x3a689d` |
+| 交给 `add_frame` | `0x3a648f` | `0x3a68ad` |
+
+〔观测〕`0x4f0e20` 收到写入器、包含容量/指针/长度的三字头和格式值。它读取写入器 `+0x14e8/+0x14ec` 的启动宽高，未再次查询实时图像尺寸。偶宽复用输入，奇宽在 `0x4f110b..0x4f119d` 另建逐行数据并在每行末尾补一个零像素。奇高另补一整行零字节。奇宽时在 `0x4f12c3` 释放原分配。格式 5 用四字节像素，其余按三字节补边。补完才由 `0x4f0e6e` 一带选择 RGB8、RGBA8 或退出。
+
+〔逐位〕36 组 × 两条路径，对原件和本次 Linux 录像库逐例比较有效像素、YUV、时间戳与规格化调用序列。各 56 例到 Image 释放、10 例到 RGB 长度断言、6 例到索引失败。`--negative` 各检出 14 个结果变异、19 个调用现场变异。改动前五份录像库各 48 例到释放、24 例先被尺寸或长度检查拦截。旧路径只对双方均完成的样本比较补边与 YUV。
+
+〔推断〕当前用 `Vec<u8>` 移交像素、`i32` 传格式，不能依此确定作者的类型别名或辅助函数边界。同面积改形仍按原宽高解释。合成短帧即使格式为 7 也可能先在奇宽补边中断。〔未知〕未证实实际窗口调整会送来这种帧或导致玩家崩溃。此处模拟引擎存储、编码器返回与写入，未执行异常展开。实际码流见 §604。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/video_frame_owner.py --check --negative --previous "$OLD_VIDEO" --player "$VIDEO"
+```
+
+## 602. 封装结束后的录像写入与错误顺序
+
+〔观测〕[保存探针](../tools/video_write_lifetime.py)执行 Linux `0x4f0610`，提供可控的封装结果与文件返回值。`0x4f06e8` 关闭 MP4 后，`0x4f06ee` 将光标归零，非空时 `0x4f09f2..0x4f0ab6` 申请另一份字节存储并复制有效范围。`0x4f0726` 才打开路径。容量大于有效长度的样本也只移交有效字节。
+
+- 〔观测〕打开成功时由迭代器构造数组。`0x4f0796` 存储，`0x4f07b7` 取文件错误。成功时先销毁数组、释放文件，再在 `0x4f092d` 读全局打开错误。单独令存储返回 false 且两个错误均为零时仍返回成功。
+- 〔观测〕写入错误 13 在 `0x4f07f3/0x4f0806` 格式化并构造 `Other`，随后才销毁数组与释放文件。此支不查全局打开错误，故同时给出 12 也返回 `ERR_FILE_CANT_WRITE`。
+- 〔观测〕无文件时跳过数组与写入，依据全局错误返回。12 产生 `ERR_FILE_CANT_OPEN`。模拟 49 时两处都得到 `Error { ord: 49 }`，旧库为空文本。尾部依次释放轨名、名称表、光标存储和路径。
+
+〔逐位〕原件与现行库各 17 例，比较复制内容、错误字符串与释放次序，各拒绝 492 个记录反例。五份旧库各拒绝 470 个。旧库提前释放轨名和名称表，借用光标切片，先销毁数组再查写错误。常见错误的最终文本相同，不能仅据文本判断写入时序。
+
+〔推断〕现用 `set_position(0)` 和 `read_to_end` 表达读回与复制。`write_video_to` 让无引擎测试也能接收封装结果，属于复原辅助写法。机器码未证实该辅助边界，也无法区分归零的等价 Rust 写法。§506 的面板验证仍保留，[帧控制](../tools/media_frame_paths.py)和[输出反馈](../tools/media_feedback.py)分别识别旧宿主、旧泛型写入器和直接返回 `io::Result<()>` 的写入器。
+
+```bash
+"$P" -B re/tools/video_write_lifetime.py --check --negative --previous "$OLD_VIDEO" --player "$VIDEO"
+"$P" -B re/tools/media_frame_paths.py --check --player "$VIDEO"
+"$P" -B re/tools/media_feedback.py --check --split-deadlines --player "$VIDEO"
+```
+
+## 603. 桌面三端的取帧路径
+
+〔观测〕[跨端检查](../tools/desktop_video_frames.py)从准备 `get_data` 的位置分别进入两条分支，直到 `add_frame` 返回或命中错误路径。对照程序使用本轮重新运行的 Linux 库。以下为其余三个客体中观察到的地址，Windows 用首选映像地址。
+
+| 2.0.60 客体 | 两处取图准备 | 写入器入口 |
+| --- | --- | --- |
+| macOS x86_64 | `0x12e1e5`、`0x12e5fa` | `0xd78e0` |
+| macOS arm64 | `0x16f3a8`、`0x16f7c0` | `0x10d2a0` |
+| Windows x86_64 | `0x1801c6903`、`0x1801c6d04` | `0x180034640` |
+
+〔逐位〕每份映像分别执行 §601 的 72 例。供给相同像素，补边与 YUV 每字节相同。〔观测〕各 56 次正常返回、10 次长度断言、6 次越界，713 次编码尝试、620 次追加调用。每份均拒绝 26 个记录反例。数组销毁、格式读取、像素移交、宽高读取与时间推进顺序均相符。
+
+〔未知〕客体各自执行颜色转换。引擎方法、编码与写入的返回值由探针提供，不能据此断定各平台生成的码流相同，也未在各系统上实测窗口变化。
+
+```bash
+.reference/venv/bin/python -B re/tools/desktop_video_frames.py --check --negative
+```
+
+## 604. 合成帧与实际回放的录像输出
+
+〔逐位〕Linux 在默认测试构建和 `gdext-bindings` 测试构建中分别导出 11 组样本。[原件编码与封装](../tools/video_writer_oracle.py)逐个核对 11 份 H.264、10 份 MP4，含空码流。打开失败那组没有交给存储接口的 MP4，检查目录也须没有该文件。两组都与 Linux 原件一致。测试库的最终存储回调用于取出待写字节。文件错误和资源释放另按 §602 核对。
+
+〔逐位〕[Android ARM64 写入器](../tools/android_video_writer.py)在原件 `0x449964/0x449b74/0x4494e4` 与试编库 `ed90a886f9b9fd66`（Rust 1.96.0、r27-beta2、Rust API 29、C++ API 21）中实际执行构造、入帧、OpenH264、minimp4。对照 11 组逐帧补边、YUV、累计码流、封装结果及模拟文件接口收到的字节。每库尝试编码 75 次，追加 74 次，核对 92 个 NAL 单元。写入轨名 `Graphwar Clip`，帧率为 60。原件与新库还各通过 19 个记录反例，新库额外检出 9 个内联初始化参数变异。
+
+〔观测〕五份旧 ARM64 库各通过 10 组共同输入。旧接口只能接收 4、5，显式跳过原始格式 7。两份旧库把写入器内联到宿主，另检验空槽只释放路径并返回 `No video writer`。每份拒绝 10 个指令形态变异和 1 个空槽反例。仅 `--previous` 支持该入口。另用 `--compare` 让 Android 原件逐字节核对前述 Linux 原件已经验证的 21 份输出，全部一致。追加一个码流字节或多出一份本应缺失的 MP4 均被拒绝。未指定目录时仅按 Linux 夹具的长度、CRC 及元数据跨端核对。Android 对照使用模拟的时钟、锁、文件和引擎对象，不代表手机实跑。
+
+〔观测〕[实际回放导出](../tools/replay_export_scene.py)由 Linux 界面进入同一份合成回放。原件与录像玩家库在 640×480、768×464、960×640 的片段/摘要解码帧数依次为 4/90、4/89、3/89，每组另存一张 PNG。开发库 768×464 的 6 次点击匹配 33 个观察点。无编码器库只保存截图。编码器没有追加字节的调用仍可能推进时间，见[客户端 §97](16-client.md#97-回放视频导出)。
+
+```bash
+P=.reference/venv/bin/python
+for mode in default gdext-bindings; do
+  opts=()
+  if [ "$mode" = gdext-bindings ]; then opts=(--features gdext-bindings); fi
+  dump=$(mktemp -d)
+  GW2_VIDEO_DUMP="$dump" cargo test --offline "${opts[@]}" --test graphwar_video_writer
+  "$P" -B re/tools/video_writer_oracle.py --check --compare "$dump"
+  if [ "$mode" = default ]; then linux_dump="$dump"; fi
+done
+"$P" -B re/tools/android_video_writer.py --check --negative --compare "$linux_dump" --previous "$OLD_ARM_VIDEO" --player "$ARM_VIDEO"
+"$P" -B re/tools/replay_export_scene.py --check --client "$VIDEO_CLIENT" --check-sizes
+"$P" -B re/tools/replay_export_scene.py --check --client "$DEBUG_CLIENT" --trace-debug
+"$P" -B re/tools/replay_export_scene.py --check --client "$PLAIN_CLIENT" --no-video
+```

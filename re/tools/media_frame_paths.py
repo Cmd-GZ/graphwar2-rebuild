@@ -236,22 +236,22 @@ class FrameProbe(Probe):
 
         hook("::VideoCaptureHost>::current_tick", lambda u: self.tick)
         hook("::VideoCaptureHost>::add_video_frame", self.add)
-        # When the host wrapper is inlined, stub its writer and keep the
-        # caller's String-to-io::Error conversion in the guest.
+        # Intercept the outermost surviving call. The host, the former
+        # generic writer and the current writer have different ABIs.
         host = (
             "<gw2_rebuild::graphwar_root_node::GraphwarRootNode as "
             "gw2_rebuild::graphwar_root_node::VideoCaptureHost>::write_video"
         )
-        writer = (
-            "<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>"
-            f"::write_video::<{host}::{{closure#1}}>"
-        )
-        # Both boundaries may survive optimization. Intercept the outermost
-        # call and leave the inner boundary armed for any inlined callers.
-        names = {n for _, n in m.symbols if n in (host, writer)}
+        writer = "<gw2_rebuild::graphwar_video_writer::GraphwarVideoWriter>::write_video"
+        callbacks = {
+            host: self.save_video,
+            f"{writer}::<{host}::{{closure#1}}>": self.save_writer,
+            writer: self.save_direct,
+        }
+        names = {n for _, n in m.symbols if n in callbacks}
         assert names, "missing video writer boundary"
         for name in sorted(names):
-            self.hook(m.one(name), self.save_video if name == host else self.save_writer)
+            self.hook(m.one(name), callbacks[name])
         hook(
             "::GraphwarReplayPlayer>::go_to_next_checkpoint",
             lambda u: self.note("next"),
@@ -307,6 +307,13 @@ class FrameProbe(Probe):
 
     def save_video(self, u):
         assert u.reg_read(DI) == self.root
+        self.note("save", self.take_path(u, SI, DX))
+        return NOT_FOUND if self.failed else 0
+
+    def save_direct(self, u):
+        # The writer itself takes an owned String and returns io::Result<()>.
+        assert u.reg_read(DI) == self.root + 0xC8 and self.m.rq(self.root + 0xC8) != MASK
+        assert u.reg_read(SI) not in self.m.blocks, "expected an owned video path"
         self.note("save", self.take_path(u, SI, DX))
         return NOT_FOUND if self.failed else 0
 
