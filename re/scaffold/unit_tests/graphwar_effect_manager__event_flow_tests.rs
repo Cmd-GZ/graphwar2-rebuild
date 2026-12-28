@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_event::Event;
 
     /// 订阅方向：`new`（`0x519ba0`）只有一条 `subscribe`（`0x519ca5`，名字 `tick_event`，len `0xa`）。
     #[test]

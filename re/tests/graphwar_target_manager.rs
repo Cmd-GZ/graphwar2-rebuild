@@ -63,8 +63,8 @@ fn tags_match_the_event_table() {
 
 #[test]
 fn register_then_rebroadcast() {
-    let mut handler = graphwar_event_handler::GraphwarEventHandler::default();
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
     let owner = GraphwarTargetManager::new(&mut handler, queue.clone(), Default::default());
     let mut mgr = owner.borrow_mut();
     for id in [1099u32, 1100, 1101] {
@@ -74,7 +74,9 @@ fn register_then_rebroadcast() {
     for id in [1099, 1100, 1101] {
         assert_eq!(
             queue.borrow_mut().get_event(),
-            Some(GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id: id }))
+            Some(GraphwarEvent::TargetInfo(ge::TargetInfoEvent {
+                target_id: id
+            }))
         );
     }
     assert!(queue.borrow().is_empty());
@@ -84,7 +86,9 @@ fn register_then_rebroadcast() {
     #[cfg(not(feature = "player-build"))]
     {
         assert_eq!(mgr.outbox_len(), 3);
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| mgr.take_outbox())).is_err());
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| mgr.take_outbox())).is_err()
+        );
         assert_eq!(mgr.outbox_len(), 3);
     }
     let mut got: Vec<_> = std::iter::from_fn(|| queue.borrow_mut().get_event())
@@ -95,8 +99,135 @@ fn register_then_rebroadcast() {
             target_id
         })
         .collect();
+    assert_eq!(got, mgr.get_all_targets().copied().collect::<Vec<_>>());
     got.sort_unstable();
     assert_eq!(got, vec![1099, 1100, 1101]);
+}
+
+// The relative order of the two subscribers can vary. Each snapshot must
+// use the same subscriber order and each table's actual iteration order.
+#[test]
+fn snapshots_straddle_a_cascade_and_reused_ids() {
+    use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
+    use GraphwarEvent::{EntityRemoved, NewConnection, SoldierInfo, TargetInfo};
+
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
+    let soldiers = GraphwarSoldierManager::new(&mut handler, queue.clone(), Default::default());
+    let targets = GraphwarTargetManager::new(&mut handler, queue.clone(), Default::default());
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    for name in [
+        "new_connection_event",
+        "entity_removed_event",
+        "soldier_info_event",
+        "target_info_event",
+    ] {
+        let seen = seen.clone();
+        handler.subscribe_to_event(name, Box::new(move |e| seen.borrow_mut().push(e.clone())));
+    }
+
+    let soldier = |soldier_id, player_id| {
+        SoldierInfo(ge::SoldierInfoEvent {
+            soldier_id,
+            player_id,
+        })
+    };
+    let target = |target_id| TargetInfo(ge::TargetInfoEvent { target_id });
+    let remove = |entity_id| EntityRemoved(ge::EntityRemovedEvent { entity_id });
+    let sync = |connection_id| NewConnection(ge::NewConnectionEvent { connection_id });
+    let snapshot = |soldiers_first: bool| {
+        let soldiers = soldiers.borrow();
+        let targets = targets.borrow();
+        let s = soldiers
+            .get_all_soldiers()
+            .map(|&id| soldier(id, soldiers.get_soldier_owner(id).unwrap()));
+        let t = targets.get_all_targets().copied().map(target);
+        if soldiers_first {
+            s.chain(t).collect::<Vec<_>>()
+        } else {
+            t.chain(s).collect()
+        }
+    };
+
+    for (id, owner) in [(210, 20), (211, 20), (212, 21)] {
+        soldiers.borrow_mut().add_soldier(id, owner);
+    }
+    for id in [17, 1, 0, 17, 42] {
+        targets.borrow_mut().add_target(id);
+    }
+    handler.process_events();
+    assert_eq!(
+        seen.take(),
+        [
+            soldier(210, 20),
+            soldier(211, 20),
+            soldier(212, 21),
+            target(17),
+            target(1),
+            target(0),
+            target(17),
+            target(42),
+        ]
+    );
+    assert_eq!(targets.borrow().len(), 4);
+
+    let before = [snapshot(false), snapshot(true)];
+    let children = soldiers.borrow().get_soldiers_from_owner(20);
+    let input = [
+        sync(11),
+        remove(20),
+        remove(20),
+        remove(17),
+        remove(17),
+        sync(12),
+    ];
+    for e in &input {
+        queue.borrow_mut().add_event(e.clone());
+    }
+    handler.process_events();
+    let got = seen.take();
+    let soldiers_first = matches!(got.get(input.len()), Some(SoldierInfo(_)));
+    assert_eq!(soldiers.borrow().len(), 1);
+    assert_eq!(soldiers.borrow().get_soldier_owner(212), Some(21));
+    assert!(!targets.borrow().contains(17));
+    assert_eq!(targets.borrow().len(), 3);
+    let after = snapshot(soldiers_first);
+    let mut expected = input.to_vec();
+    expected.extend_from_slice(&before[usize::from(soldiers_first)]);
+    expected.extend(children.into_iter().map(remove));
+    expected.extend_from_slice(&after);
+    assert_eq!(got, expected);
+
+    // The pending removals are processed after the inserts have already
+    // updated both tables. Their queued notifications still get delivered.
+    for pending in [true, false] {
+        queue.borrow_mut().add_event(remove(210));
+        queue.borrow_mut().add_event(remove(17));
+        if !pending {
+            handler.process_events();
+        }
+        soldiers.borrow_mut().add_soldier(210, 21);
+        targets.borrow_mut().add_target(17);
+        assert_eq!(soldiers.borrow().get_soldier_owner(210), Some(21));
+        assert!(targets.borrow().contains(17));
+        queue.borrow_mut().add_event(sync(13));
+        handler.process_events();
+        assert_eq!(
+            soldiers.borrow().get_soldier_owner(210),
+            (!pending).then_some(21)
+        );
+        assert_eq!(targets.borrow().contains(17), !pending);
+        let mut expected = vec![
+            remove(210),
+            remove(17),
+            soldier(210, 21),
+            target(17),
+            sync(13),
+        ];
+        expected.extend(snapshot(soldiers_first));
+        assert_eq!(seen.take(), expected);
+        assert!(queue.borrow().is_empty());
+    }
 }
 
 #[test]
@@ -106,7 +237,9 @@ fn removal_needs_tag_14() {
 
     // 判别值不是 14 ⇒ 原版走 `panic!()`（串 `0x19be09` = `explicit panic`，长度 14）。
     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        mgr.handle_entity_removed_event(&GraphwarEvent::TargetInfo(ge::TargetInfoEvent { target_id: 7 }));
+        mgr.handle_entity_removed_event(&GraphwarEvent::TargetInfo(ge::TargetInfoEvent {
+            target_id: 7,
+        }));
     }))
     .is_err());
     assert!(mgr.contains(7), "判别值不符时不该动表");

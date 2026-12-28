@@ -4,19 +4,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
-/// Wire variant names for [`EffectType`] in discriminant order (`0..=3`).
-pub const EFFECT_TYPE_VARIANTS: [&str; 4] = [
-    "ExplosionEffect",
-    "DeathEffect",
-    "SparkEffect",
-    "AshEffect",
-];
+#[cfg(not(feature = "player-build"))]
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_effect_manager::*;
 
 /// Transient visual effect kind serialized as a string enum on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -52,11 +48,6 @@ impl EffectType {
             _ => None,
         }
     }
-
-    /// Wire variant string (`"ExplosionEffect"`, etc.).
-    pub const fn name(self) -> &'static str {
-        EFFECT_TYPE_VARIANTS[self as usize]
-    }
 }
 
 /// Lifetime of a registered effect entry in ticks (60 seconds at 60 Hz).
@@ -72,27 +63,13 @@ pub struct EffectState {
     pub effect_type: EffectType,
 }
 
-/// Snapshot of an `EffectInfo` payload.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EffectInfo {
-    pub pos_x: f64,
-    pub pos_y: f64,
-    pub effect_id: u32,
-    pub start_tick: u32,
-    pub effect_type: EffectType,
-}
-
-impl EffectInfo {
-    /// Wire discriminant for `EffectInfo`.
-    pub const TAG: u16 = Event::EffectInfo.wire_tag();
-}
-
 /// Stores active transient effects and purges expired entries on each tick.
 #[repr(C)]
-#[derive(Debug, Default)]
+#[derive(Debug)]
+#[cfg_attr(not(feature = "player-build"), derive(Default))]
 pub struct GraphwarEffectManager {
-    self_weak: Weak<RefCell<Self>>,
-    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    pub(crate) self_weak: Weak<RefCell<Self>>,
+    pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
     effects: HashMap<u32, EffectState>,
 }
@@ -126,12 +103,13 @@ impl GraphwarEffectManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let tick = self.self_weak.clone();
-        handler.subscribe_to_event(Self::SUBSCRIPTION, Box::new(move |_| {
-            WeakCaller::call_0(tick.clone(), Self::tick);
-        }));
+        handler.subscribe_to_event(
+            "tick_event",
+            Box::new(move |_| {
+                WeakCaller::call_0(tick.clone(), Self::tick);
+            }),
+        );
     }
-
-    pub const SUBSCRIPTION: &'static str = "tick_event";
 
     /// Remove effects whose `start_tick + EFFECT_LIFETIME_TICKS` has reached the current tick.
     pub fn tick(&mut self) {
@@ -184,18 +162,6 @@ impl GraphwarEffectManager {
             }));
     }
 
-    /// Reconstruct an [`EffectInfo`] snapshot for `effect_id` if still active.
-    pub fn last_effect_info(&self, effect_id: u32) -> Option<EffectInfo> {
-        let d = self.get_effect(effect_id)?;
-        Some(EffectInfo {
-            pos_x: d.pos_x,
-            pos_y: d.pos_y,
-            effect_id,
-            start_tick: d.start_tick,
-            effect_type: d.effect_type,
-        })
-    }
-
     /// Look up the stored [`EffectState`] for `effect_id`.
     pub fn get_effect(&self, effect_id: u32) -> Option<&EffectState> {
         self.effects.get(&effect_id)
@@ -208,24 +174,6 @@ impl GraphwarEffectManager {
 
     pub fn is_empty(&self) -> bool {
         self.effects.is_empty()
-    }
-
-    /// Drain queued event tags when detached for standalone tests.
-    #[cfg(not(feature = "player-build"))]
-    pub fn take_outbox(&mut self) -> Vec<Event> {
-        self.local_outbox().drain_tags()
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
-        assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut()
-    }
-
-    /// Number of pending events in the attached queue.
-    #[cfg(not(feature = "player-build"))]
-    pub fn outbox_len(&self) -> usize {
-        self.event_queue.borrow().len()
     }
 }
 

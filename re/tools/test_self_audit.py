@@ -498,7 +498,7 @@ class TestDynamicRustStructParser(unittest.TestCase):
             *(f"graphwar_{m}_manager" for m in (
                 "color", "effect", "entity_effect", "name", "player", "rank", "soldier", "target", "team",
             )),
-            "function_manager_truth", "misc_modules", "obstacle_manager_truth",
+            "appearance_sync_truth", "function_manager_truth", "misc_modules", "obstacle_manager_truth",
             "owner_sync_truth", "value_tables_truth",
         ])
         required = step.expected_output_substrings

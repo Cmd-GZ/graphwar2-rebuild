@@ -1,66 +1,9 @@
 //! RGB team color representation, per-team palette allocation, and `ColorInfo` event broadcasting.
 
-/// Event discriminant for `color_info_event`.
-pub const EVENT_COLOR_INFO: u16 = 61;
-/// Event discriminant for `new_connection_event`.
-pub const EVENT_NEW_CONNECTION: u16 = 5;
-/// Event discriminant for `entity_removed_event`.
-pub const EVENT_ENTITY_REMOVED: u16 = 14;
-
-/// Byte offset of `self_weak` within [`GraphwarColorManager`].
-pub const SELF_WEAK_OFFSET: usize = 0x00;
-/// Byte offset of `event_queue` within [`GraphwarColorManager`].
-pub const EVENT_QUEUE_OFFSET: usize = 0x08;
-/// Byte offset of `container` within [`GraphwarColorManager`].
-pub const CONTAINER_WEAK_OFFSET: usize = 0x10;
-/// Byte size of the three-pointer manager header preceding the hash maps.
-pub const HEADER_SIZE: usize = 0x18;
-/// Byte offset of the `used` color map within [`GraphwarColorManager`].
-pub const USED_MAP_OFFSET: usize = 0x18;
-/// Byte offset of `used`'s `RandomState` relative to [`USED_MAP_OFFSET`].
-pub const USED_MAP_HASHER_OFFSET: usize = 0x20;
-/// Byte offset of the `pools` color map within [`GraphwarColorManager`].
-pub const POOL_MAP_OFFSET: usize = 0x48;
-/// Byte offset of `pools`'s `RandomState` relative to [`POOL_MAP_OFFSET`].
-pub const POOL_MAP_HASHER_OFFSET: usize = 0x20;
 /// Fixed number of preset colors per team palette.
 pub const TEAM_POOL_LEN: usize = 6;
 /// Upper-bound modulus (`b % 180`) used when generating fallback random RGB channels.
 pub const RANDOM_COLOR_MODULO: u8 = 180;
-
-/// Byte offset of `entity_id` within the `ColorInfo` payload.
-pub const COLOR_INFO_ENTITY_OFFSET: usize = 0x00;
-/// Byte offset of the red channel within the `ColorInfo` payload.
-pub const COLOR_INFO_R_OFFSET: usize = 0x04;
-/// Byte offset of the green channel within the `ColorInfo` payload.
-pub const COLOR_INFO_G_OFFSET: usize = 0x05;
-/// Byte offset of the blue channel within the `ColorInfo` payload.
-pub const COLOR_INFO_B_OFFSET: usize = 0x06;
-
-/// Event subscription descriptor.
-#[derive(Debug, Clone, Copy)]
-pub struct Subscription {
-    /// Subscribed event dispatch name.
-    pub name: &'static str,
-    /// Wire/internal event discriminant.
-    pub tag: u16,
-    /// Handler method name on [`GraphwarColorManager`].
-    pub handler: &'static str,
-}
-
-/// Subscriptions registered by [`GraphwarColorManager::new`].
-pub const SUBSCRIPTIONS: [Subscription; 2] = [
-    Subscription {
-        name: "new_connection_event",
-        tag: EVENT_NEW_CONNECTION,
-        handler: "send_all_info_events",
-    },
-    Subscription {
-        name: "entity_removed_event",
-        tag: EVENT_ENTITY_REMOVED,
-        handler: "handle_entity_removed_event",
-    },
-];
 
 /// Three-byte RGB color value assigned to a player entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, serde::Serialize, serde::Deserialize)]
@@ -79,28 +22,9 @@ impl GraphwarColor {
         Self { r, g, b }
     }
 
-    /// Struct size in bytes.
-    pub const SIZE: usize = 3;
-    /// Serialized field names in declaration order.
-    pub const FIELD_NAMES: [&'static str; 3] = ["r", "g", "b"];
-
     /// Packs the three channels into `r | (g << 8) | (b << 16)`.
     pub const fn to_u32(self) -> u32 {
         (self.r as u32) | ((self.g as u32) << 8) | ((self.b as u32) << 16)
-    }
-
-    /// Unpacks an RGB color from `r | (g << 8) | (b << 16)`.
-    pub const fn from_u32(v: u32) -> Self {
-        Self {
-            r: (v & 0xff) as u8,
-            g: ((v >> 8) & 0xff) as u8,
-            b: ((v >> 16) & 0xff) as u8,
-        }
-    }
-
-    /// Returns `(r, g, b)` as a tuple.
-    pub const fn triple(self) -> (u8, u8, u8) {
-        (self.r, self.g, self.b)
     }
 }
 
@@ -129,26 +53,6 @@ pub const TEAM1_KEY: GraphwarTeam = GraphwarTeam::Team1;
 /// Map key for Team 2's color pool.
 pub const TEAM2_KEY: GraphwarTeam = GraphwarTeam::Team2;
 
-/// Payload layout of `color_info_event`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ColorInfo {
-    /// Entity (player) ID.
-    pub entity_id: u32,
-    /// Assigned RGB color.
-    pub color: GraphwarColor,
-}
-
-impl ColorInfo {
-    /// Event discriminant.
-    pub const TAG: u16 = EVENT_COLOR_INFO;
-    /// Padded payload size in bytes (`u32` + 3-byte color + 1-byte alignment).
-    pub const PAYLOAD_SIZE: usize = 8;
-    /// Full 64-bit tagged discriminant word.
-    pub const fn tag_word() -> u64 {
-        0x8000_0000_0000_0000 | EVENT_COLOR_INFO as u64
-    }
-}
-
 /// Random-number source used when selecting a starting palette index or fallback RGB color.
 pub trait ColorRng {
     /// Draws a `usize` used to pick the initial probe index in a team's palette.
@@ -170,7 +74,8 @@ impl ColorRng for ThreadColors {
 }
 
 #[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::rng::SeqRng;
+#[doc(hidden)]
+pub use crate::_scaffold::re_meta::graphwar_color_manager::*;
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -184,10 +89,11 @@ use crate::weak_caller::WeakCaller;
 
 /// Allocates team colors from two six-color pools with linear probing and tracks active assignments.
 #[repr(C)]
-#[derive(Debug, Clone)]
+#[derive(Debug)]
+#[cfg_attr(not(feature = "player-build"), derive(Clone))]
 pub struct GraphwarColorManager {
-    self_weak: Weak<RefCell<Self>>,
-    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    pub(crate) self_weak: Weak<RefCell<Self>>,
+    pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
     pub used: std::collections::HashMap<u32, GraphwarColor>,
     pub pools: std::collections::HashMap<GraphwarTeam, Vec<GraphwarColor>>,
@@ -199,6 +105,7 @@ const _: () = {
     assert!(std::mem::offset_of!(GraphwarColorManager, pools) == 0x48);
 };
 
+#[cfg(not(feature = "player-build"))]
 impl Default for GraphwarColorManager {
     fn default() -> Self {
         Self {
@@ -230,13 +137,19 @@ impl GraphwarColorManager {
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let replay = self.self_weak.clone();
-        handler.subscribe_to_event(SUBSCRIPTIONS[0].name, Box::new(move |_| {
-            WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
-        }));
+        handler.subscribe_to_event(
+            "new_connection_event",
+            Box::new(move |_| {
+                WeakCaller::call_0(replay.clone(), Self::send_all_info_events);
+            }),
+        );
         let removed = self.self_weak.clone();
-        handler.subscribe_to_event(SUBSCRIPTIONS[1].name, Box::new(move |event| {
-            WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
-        }));
+        handler.subscribe_to_event(
+            "entity_removed_event",
+            Box::new(move |event| {
+                WeakCaller::call(removed.clone(), Self::handle_entity_removed_event, event);
+            }),
+        );
     }
 
     /// Initializes the Team 1 and Team 2 preset color pools.
@@ -332,24 +245,6 @@ impl GraphwarColorManager {
             panic!()
         };
         self.used.remove(&entity_id);
-    }
-
-    /// Drains queued event tags from a standalone test instance.
-    #[cfg(not(feature = "player-build"))]
-    pub fn take_outbox(&mut self) -> Vec<crate::graphwar_event::Event> {
-        self.local_outbox().drain_tags()
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    pub(crate) fn local_outbox(&self) -> std::cell::RefMut<'_, GraphwarEventQueue> {
-        assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut()
-    }
-
-    /// Returns the number of events currently queued in the associated event queue.
-    #[cfg(not(feature = "player-build"))]
-    pub fn outbox_len(&self) -> usize {
-        self.event_queue.borrow().len()
     }
 
     /// Looks up the active color assigned to `entity_id`.

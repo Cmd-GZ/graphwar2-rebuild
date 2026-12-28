@@ -229,6 +229,8 @@ fn gsm_handle_entity_removed_event_emits_tag44_for_alive_positioned_soldiers_and
     assert_ne!(gsm.state, GameState::WaitingForFunctions);
     assert_eq!(Event::EffectInfo.wire_tag(), 44);
     assert_eq!(effects.borrow().len(), 1);
+    assert_eq!(effects.borrow().get_effect(500).unwrap().start_tick, 777);
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(effects.borrow().last_effect_info(500).unwrap().start_tick, 777);
     assert_eq!(ids.cursor(), 501);
 

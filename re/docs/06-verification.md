@@ -15817,3 +15817,73 @@ cargo test --offline --locked -p gw2-re --no-default-features --features player-
 ```
 
 `A` 为 Android ARM64 玩家库。省略全部 `--player` 和 `--previous` 只比较发行库。
+
+## 636. 士兵与靶子的删除和重用
+
+〔观测〕[接收探针](../tools/soldier_target_ingress.py)直接给客户端已解码的合成事件。五份 2.0.60 原件的下行分派与入队入口如下。Linux、Android 用 ELF 虚地址，Windows 和 macOS 从映像基址起算。
+
+| 平台 | 下行 | 入队 |
+|---|---|---|
+| Linux x86_64 | `0x3e2830` | `0x3d3530` |
+| Android ARM64 | `0x3e6df0` | `0x3d7a40` |
+| Windows x86_64 | `0x19b180` | `0x18c9c0` |
+| macOS x86_64 | `0x18c970` | `0x4c520` |
+| macOS ARM64 | `0x91bbc` | `0xedb20` |
+
+〔逐位〕五份原件和五份玩家库每份各走 11 次入口、3 次队列处理、23 次取出和 6 次人为借用冲突。士兵 210 的归属按 20、20、21 写入，靶子 17 连续写入两次。表中各只留一项，队列先保留全部五条。连接通知 5 从本地队列加入，重发只见最后的归属和靶子。按每份库自己的订阅顺序核对，标签、编号、归属和预期相符。Android 原件写靶子时没有独立入队调用，提交仍发生。
+
+〔观测〕在首次保留模块表强引用时改写合成输入，不改变本次已取得的字段。预先借住管理器时，原件分别在 `graphwar_remote_event_handler.rs` 第 544、551 行中止，表未更新。只借住事件队列时，分别停在士兵和靶子管理器第 65 行，已写入表但未加入队列。玩家库停在相同操作，源码行号不同。未观察普通连线触发这种冲突。
+
+〔观测〕[级联探针](../tools/cascade_snapshot.py)另用 Linux、Android 原件和五份玩家库。两条连接通知之间连续两次删玩家 20，再连续两次删靶子 17。队列先走完这六条输入，再取出第一批快照、玩家名下两个士兵的删除通知和第二批快照。首份含士兵 210、211 和靶子 17，第二份均不含。每个士兵只追加一次删除。
+
+〔逐位〕接着先排删除 210、17，再写回士兵 210 和靶子 17，随后排连接通知。若此时才处理队列，新条目也会被旧删除清走。若处理完删除再写回，快照中两项都在。[回归](../tests/graphwar_target_manager.rs)保留两种顺序。仅投影标签 5、14、15、23 及其编号，五批各 8、19、9、2、9 条。Linux 四种固定输入和 Android 一种输入，各玩家库与对应原件逐条相同。未在实际对局观察到重新分配相同编号。
+
+`B`、`V` 为普通和录像 Linux 玩家库，`P96`、`L96` 为 rustc 1.96.0 的 v0 和旧符号普通库，`A` 为 Android ARM64 玩家库。§636–637 三个脚本不传 `--player` 时只跑原件。
+
+```bash
+P=.reference/venv/bin/python
+libs=(--player "$B" --player "$V" --player "$P96" --player "$L96" --player "$A")
+"$P" -B re/tools/soldier_target_ingress.py --check --negative "${libs[@]}"
+"$P" -B re/tools/cascade_snapshot.py --check --negative "${libs[@]}"
+```
+
+## 637. 特效报文经解码和管理器再入队
+
+〔逐位〕[特效探针](../tools/effect_ingress.py)在 §636 表中各入口之前执行真实解码。先给一条标签 13 作为入队对照，再送各 6 条合成的 `EffectInfo` 和 `EntityEffectInfo`，含有符号零、重复编号和覆盖。随后按四条和一条送入[死亡样本](../fixtures/protocol_death.jsonl)中五个原始特效。各库最终保留 8 项特效和 3 项实体特效。每次提交都核对两张表和排队事件，按字段比较，不取填充字节。
+
+〔逐位〕Linux `0x5041b0` 解码后经 `0x504500` 再编码，236、237、239、240 的报文不变。238 的横坐标从 `24.998092519177654` 变为 `24.998092519177657`。解码后的位型为 `0x4038ff82fdc84013`。五份原件和五份玩家库都接收原始报文，核对解码、表中坐标和队列字段。[Rust 回归](../tests/graphwar_effect_manager.rs)另核对五条再编码结果。未把原始报文改成再编码后的文本。
+
+〔观测〕每份库都发布 11 条标签 44 和 6 条标签 56。Windows 原件二者均未经过独立入队入口，Android 原件只有 44 经过，其余三份原件和五份玩家库二者均经过。标签 13 在每份库都能命中独立入口。各分支都检查长度写入、槽位写入和借用归还。
+
+〔观测〕标签 44 在模块查询前读取字段的顺序有差异。按事件起点的字节偏移记录，省略最先读取的判别值。表中合并载入的双字按偏移展开，不代表两条指令。
+
+| 样本 | 偏移顺序 |
+|---|---|
+| Linux、Windows、macOS 两架构原件 | 8、16、24、28、32 |
+| Android 原件 | 24、28、8、16、32 |
+| Linux 四份玩家库 | 24、8、16、32、28 |
+| Android 玩家库 | 8、16、32、24、28 |
+
+〔未知〕所见差异不足以判断原始参数顺序，见 [C-40](CONFLICTS.md)。§636–637 对照 `308629a3` 的同配置构建，地址和映像指纹之外，三份日志各 226、42、65 行分别相同。负例只改采集记录。未运行跨端网络或由此判断屏幕和声音。
+
+```bash
+"$P" -B re/tools/effect_ingress.py --check --negative "${libs[@]}"
+cargo test --offline --locked -p gw2-re --no-default-features --features player-build --test graphwar_effect_manager captured_effects_survive_manager_handoff
+```
+
+## 638. 颜色和特效的玩家接口
+
+〔观测〕颜色、特效与实体特效的订阅名称在注册处直接给出。独立测试队列、字段说明、事件投影及模拟出生和皮肤变更的便捷方法只在研究配置中提供。真实出生和皮肤处理仍在游戏状态管理器。对照[外观同步](../tests/appearance_sync_truth.rs)、[颜色分配](../tests/graphwar_color_manager.rs)和[实体特效](../tests/graphwar_entity_effect_manager.rs)，玩家测试从实际管理器和共享事件队列读值。
+
+〔观测〕[外部调用检查](../tools/appearance_api.py)用和构建时相同的 rustc 逐条编译，保留 `rlib` 同级的 `deps/`。Linux 研究库接受三组常规调用和 48 项研究接口。普通玩家库在 Linux x86_64、Windows GNU x86_64、Android ARM64 各接受三组常规调用，各拒绝全部 48 项。只接受预期位置、名称和错误码。角色倒置、错误目标、文件或参数缺失、目标重复共七组均不能通过。该检查不链接或运行目标程序。
+
+〔观测〕按 [§609](#609-玩家队列与管理器测试) 的 163 个集成测试入口，以 `308629a3` 为基线，Linux 玩家配置可编译套件由 39 增至 40，Windows GNU、Android ARM64 各由 40 增至 41。三者只新增 `appearance_sync_truth`。Linux 调试玩家配置的 40 套实跑 266 项，原有 258 项均在，另有外观同步六项、死亡报文和级联删除各一项。发布玩家配置的管理器子集实跑 15 套、123 项。测试计数、[源码条件引用](18-build.md)和原版物证分开统计。
+
+```bash
+"$P" -B re/tools/appearance_api.py --check --research "$RESEARCH_RLIB" \
+  --player x86_64-unknown-linux-gnu "$LINUX_RLIB" \
+  --player x86_64-pc-windows-gnu "$WINDOWS_RLIB" \
+  --player aarch64-linux-android "$ANDROID_RLIB"
+cargo test --offline --locked --release -p gw2-re --no-default-features --features player-build --test appearance_sync_truth --test graphwar_color_manager --test graphwar_effect_manager --test graphwar_entity_effect_manager --test graphwar_target_manager
+"$P" -B re/tools/self_audit.py --only rust
+```

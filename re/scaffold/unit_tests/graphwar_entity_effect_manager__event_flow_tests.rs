@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_event::Event;
 
     /// 订阅方向：`new`（`0x478490`）的两条 `subscribe`（`0x478515` / `0x478566`）。
     #[test]

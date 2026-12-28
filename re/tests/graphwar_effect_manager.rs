@@ -18,30 +18,36 @@ use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gw2_rebuild::graphwar_effect_manager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
-use gw2_rebuild::graphwar_effect_manager;
 
 use events::Event;
 use graphwar_effect_manager::*;
 
 #[test]
 fn effect_type_codes_are_declaration_order() {
-    assert_eq!(EFFECT_TYPE_VARIANTS.len(), 4);
-    assert_eq!(EffectType::Explosion.code(), 0);
-    assert_eq!(EffectType::Death.code(), 1);
-    assert_eq!(EffectType::Spark.code(), 2);
-    assert_eq!(EffectType::Ash.code(), 3);
-
-    assert_eq!(EffectType::Explosion.name(), "ExplosionEffect");
-    assert_eq!(EffectType::Death.name(), "DeathEffect");
-    assert_eq!(EffectType::Spark.name(), "SparkEffect");
-    assert_eq!(EffectType::Ash.name(), "AshEffect");
-
-    for (i, n) in EFFECT_TYPE_VARIANTS.iter().enumerate() {
-        assert_eq!(EffectType::from_code(i as u8).unwrap().name(), *n);
-        assert_eq!(EffectType::from_code(i as u8).unwrap().code(), i as u8);
+    let cases = [
+        (EffectType::Explosion, "ExplosionEffect"),
+        (EffectType::Death, "DeathEffect"),
+        (EffectType::Spark, "SparkEffect"),
+        (EffectType::Ash, "AshEffect"),
+    ];
+    for (i, (kind, name)) in cases.into_iter().enumerate() {
+        assert_eq!(kind.code(), i as u8);
+        assert_eq!(EffectType::from_code(i as u8), Some(kind));
+        let wire = format!(r#""{name}""#);
+        assert_eq!(serde_json::to_string(&kind).unwrap(), wire);
+        assert_eq!(serde_json::from_str::<EffectType>(&wire).unwrap(), kind);
+        #[cfg(not(feature = "player-build"))]
+        {
+            assert_eq!(EFFECT_TYPE_VARIANTS[i], name);
+            assert_eq!(kind.name(), name);
+        }
     }
+    #[cfg(not(feature = "player-build"))]
+    assert_eq!(EFFECT_TYPE_VARIANTS.len(), cases.len());
+    assert!(serde_json::from_str::<EffectType>(r#""UnknownEffect""#).is_err());
     // 4 是越界：原版 deserialize 到这一步就报 unknown variant。
     assert_eq!(EffectType::from_code(4), None);
 }
@@ -52,13 +58,21 @@ fn subscription_is_tick_event() {
     let bound = GraphwarEffectManager::new(&mut handler, Default::default(), Default::default());
     assert_eq!(std::rc::Rc::weak_count(&bound), 2);
     assert_eq!(handler.subscriber_count("tick_event"), 1);
-    assert_eq!(handler.subscribers().len(), 1);
-    assert_eq!(GraphwarEffectManager::SUBSCRIPTION.len(), 10);
+    assert_eq!(handler.subscribers(), [("tick_event", 1)]);
+    #[cfg(not(feature = "player-build"))]
+    {
+        assert_eq!(GraphwarEffectManager::SUBSCRIPTION.len(), 10);
+        assert_eq!(GraphwarEffectManager::SUBSCRIPTION, "tick_event");
+    }
 }
 
 type Queue = Rc<RefCell<GraphwarEventQueue>>;
 
-fn bound() -> (Rc<RefCell<GraphwarEffectManager>>, GraphwarEventHandler, Queue) {
+fn bound() -> (
+    Rc<RefCell<GraphwarEffectManager>>,
+    GraphwarEventHandler,
+    Queue,
+) {
     let queue = Queue::default();
     let mut handler = GraphwarEventHandler::new(queue.clone());
     let owner = GraphwarEffectManager::new(&mut handler, queue.clone(), Default::default());
@@ -71,7 +85,12 @@ fn add_effect_registers_and_broadcasts() {
     let mut m = owner.borrow_mut();
     assert!(m.is_empty());
 
-    m.add_effect(237, (-10.452779035793856, -2.651563472451839), EffectType::Death, 514);
+    m.add_effect(
+        237,
+        (-10.452779035793856, -2.651563472451839),
+        EffectType::Death,
+        514,
+    );
 
     assert_eq!(m.len(), 1);
     assert_eq!(
@@ -88,18 +107,77 @@ fn add_effect_registers_and_broadcasts() {
     #[cfg(not(feature = "player-build"))]
     {
         let mut detached = GraphwarEffectManager::default();
-        detached.add_effect(237, (-10.452779035793856, -2.651563472451839), EffectType::Death, 514);
+        detached.add_effect(
+            237,
+            (-10.452779035793856, -2.651563472451839),
+            EffectType::Death,
+            514,
+        );
         assert_eq!(detached.take_outbox(), vec![Event::EffectInfo]);
     }
-    assert_eq!(EffectInfo::TAG, 44);
     assert_eq!(Event::EffectInfo.wire_tag(), 44);
 
-    let got = m.last_effect_info(237).unwrap();
-    assert_eq!(got.effect_id, 237);
-    assert_eq!(got.start_tick, 514);
-    assert_eq!(got.effect_type, EffectType::Death);
-    assert_eq!(got.pos_x, -10.452779035793856);
-    assert_eq!(got.pos_y, -2.651563472451839);
+    assert_eq!(
+        m.get_effect(237),
+        Some(&EffectState {
+            pos_x: -10.452779035793856,
+            pos_y: -2.651563472451839,
+            start_tick: 514,
+            effect_type: EffectType::Death,
+        })
+    );
+    #[cfg(not(feature = "player-build"))]
+    {
+        assert_eq!(EffectInfo::TAG, 44);
+        let got = m.last_effect_info(237).unwrap();
+        assert_eq!(got.effect_id, 237);
+        assert_eq!(got.start_tick, 514);
+        assert_eq!(got.effect_type, EffectType::Death);
+        assert_eq!(got.pos_x, -10.452779035793856);
+        assert_eq!(got.pos_y, -2.651563472451839);
+        assert!(m.last_effect_info(238).is_none());
+    }
+}
+
+#[test]
+fn captured_effects_survive_manager_handoff() {
+    let (owner, _handler, queue) = bound();
+    let mut manager = owner.borrow_mut();
+    let mut ids = Vec::new();
+    for frame in include_str!("../fixtures/protocol_death.jsonl")
+        .lines()
+        .filter(|line| line.starts_with(r#"{"EffectInfo":"#))
+    {
+        let incoming = GraphwarEvent::deserialize(frame.as_bytes()).unwrap();
+        let GraphwarEvent::EffectInfo(ref effect) = incoming else {
+            panic!("expected EffectInfo")
+        };
+        ids.push(effect.effect_id);
+        manager.add_effect(
+            effect.effect_id,
+            (effect.pos_x, effect.pos_y),
+            effect.effect_type,
+            effect.start_tick,
+        );
+        let queued = queue.borrow_mut().get_event().unwrap();
+        assert_eq!(queued, incoming);
+        assert!(queue.borrow().is_empty());
+        let state = manager.get_effect(effect.effect_id).unwrap();
+        assert_eq!(state.pos_x.to_bits(), effect.pos_x.to_bits());
+        assert_eq!(state.pos_y.to_bits(), effect.pos_y.to_bits());
+        assert_eq!(state.start_tick, effect.start_tick);
+        assert_eq!(state.effect_type, effect.effect_type);
+
+        // Linux 0x5041b0 → 0x504500 changes this one decimal when decoding and re-encoding.
+        let expected = if effect.effect_id == 238 {
+            assert!(frame.contains("24.998092519177654"));
+            frame.replacen("24.998092519177654", "24.998092519177657", 1)
+        } else {
+            frame.to_owned()
+        };
+        assert_eq!(queued.serialize().unwrap(), expected.as_bytes());
+    }
+    assert_eq!(ids, [236, 237, 238, 239, 240]);
 }
 
 #[test]
@@ -139,7 +217,11 @@ fn tick_emits_nothing() {
     assert_eq!(before, initial + 1);
     clock.borrow_mut().current_tick = 99999;
     m.tick();
-    assert_eq!(client.event_queue.borrow().len(), before, "回收不该广播事件");
+    assert_eq!(
+        client.event_queue.borrow().len(),
+        before,
+        "回收不该广播事件"
+    );
     #[cfg(not(feature = "player-build"))]
     assert_eq!(m.outbox_len(), before);
     assert!(m.get_effect(1).is_none());
@@ -171,9 +253,14 @@ fn payload_layout_matches_the_event_offsets() {
     // 客户端 `audio_control::effect_info_event` 就是按 `+0x20` 的 u8 选音效。
     let (owner, _handler, queue) = bound();
     let mut m = owner.borrow_mut();
-    for (i, t) in [EffectType::Explosion, EffectType::Death, EffectType::Spark, EffectType::Ash]
-        .into_iter()
-        .enumerate()
+    for (i, t) in [
+        EffectType::Explosion,
+        EffectType::Death,
+        EffectType::Spark,
+        EffectType::Ash,
+    ]
+    .into_iter()
+    .enumerate()
     {
         m.add_effect(100 + i as u32, (0.0, 0.0), t, 7);
     }
@@ -184,7 +271,10 @@ fn payload_layout_matches_the_event_offsets() {
         let Some(GraphwarEvent::EffectInfo(info)) = queue.borrow_mut().get_event() else {
             panic!("expected an EffectInfo at {i}");
         };
-        assert_eq!((info.effect_id, info.start_tick, info.effect_type.code()), (100 + i, 7, i as u8));
+        assert_eq!(
+            (info.effect_id, info.start_tick, info.effect_type.code()),
+            (100 + i, 7, i as u8)
+        );
         assert_eq!(m.get_effect(100 + i).unwrap().effect_type.code(), i as u8);
         assert_eq!(m.get_effect(100 + i).unwrap().start_tick, 7);
     }
