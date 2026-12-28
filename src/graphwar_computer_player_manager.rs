@@ -188,6 +188,7 @@ impl SoldierBotData {
         }
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn take_population(&mut self) -> (Vec<FunctionResult>, bool) {
         (std::mem::take(&mut self.population), self.through_obstacles)
     }
@@ -428,7 +429,7 @@ impl GraphwarComputerPlayerManager {
 
     /// Polls active bot workers on each tick, recording finished populations and queueing update and fire requests.
     pub fn handle_tick(&mut self, _event: &GraphwarEvent) {
-        for (&player_id, bot) in &mut self.bots {
+        for (player_id, bot) in &mut self.bots {
             let Some(thread) = bot.thread.as_mut() else {
                 continue;
             };
@@ -443,12 +444,14 @@ impl GraphwarComputerPlayerManager {
 
                 self.event_queue.borrow_mut().add_event(
                     GraphwarEvent::FunctionUpdateRequest(ge::FunctionUpdateRequestEvent {
-                        player_id,
+                        player_id: *player_id,
                         function,
                     }),
                 );
                 self.event_queue.borrow_mut().add_event(
-                    GraphwarEvent::FunctionFireRequest(ge::FunctionFireRequestEvent { player_id }),
+                    GraphwarEvent::FunctionFireRequest(ge::FunctionFireRequestEvent {
+                        player_id: *player_id,
+                    }),
                 );
                 if let Some(handle) = thread.handle.take() {
                     handle.join().expect("Failed to join computer player thread.");
@@ -477,9 +480,12 @@ impl GraphwarComputerPlayerManager {
         else {
             panic!()
         };
-        let Some(bot) = self.bots.get_mut(&player_id).filter(|b| b.can_think()) else {
+        let Some(bot) = self.bots.get_mut(&player_id) else {
             return;
         };
+        if !bot.can_think() {
+            return;
+        }
         let (sender, receiver) = mpsc::channel();
         let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
             &self.container,
@@ -520,12 +526,16 @@ impl GraphwarComputerPlayerManager {
             FunctionMode::NormalFunction => VarMode::Normal,
             FunctionMode::DiffEqFunction => VarMode::DiffEq,
         };
-        let (population, through_obstacles) = bot
+        let params = bot.params;
+        let through_obstacles = bot
+            .soldiers
+            .get(&soldier_id)
+            .is_some_and(|s| s.through_obstacles);
+        let population = bot
             .soldiers
             .get_mut(&soldier_id)
-            .map(|soldier| soldier.take_population())
+            .map(|s| std::mem::take(&mut s.population))
             .unwrap_or_default();
-        let params = bot.params;
         #[cfg(not(feature = "player-build"))]
         if let Some(worker) = crate::_scaffold::offline_evolution::worker_for(&self.self_weak) {
             let job = ComputerFunctionThread {

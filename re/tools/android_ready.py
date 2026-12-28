@@ -98,6 +98,33 @@ class Image(A64):
         eq(0 < n < 512, True)
         return self.rd(self.rq(p), n).decode(), *struct.unpack("<II", self.rd(p + 16, 8))
 
+    def node_spill(self, sites):
+        """Trace the first Node word saved before the IAP_holder cast."""
+        first, fifth = sites[0], sites[4]
+        setup = [self.code[p] for p in range(fifth - 24, fifth, 4)]
+        reload = ("ldr", "x20, [sp, #0x30]")
+        move = ("mov", "x0, x20")
+        if reload not in setup and move not in setup:
+            return
+        eq(setup.count(reload), 1)
+        eq(setup.count(move), 1)
+        eq(setup.index(reload) < setup.index(move), True)
+        # x20 is the reload destination, not necessarily the source.
+        (pair,) = [
+            m.groups()
+            for q, (op, arg) in self.code.items()
+            if q < first and op == "stp"
+            and (m := re.fullmatch(r"(x20|x21), (x26|x28), \[sp, #0x60\]", arg))
+        ]
+        for site in sites[:4]:
+            eq(self.code[site - 12], ("mov", f"x1, {pair[1]}"))
+            eq(self.code[site - 8], ("mov", f"x0, {pair[0]}"))
+        stores = [
+            arg for q, (op, arg) in self.code.items()
+            if first < q < fifth and op == "str" and arg.endswith(", [sp, #0x30]")
+        ]
+        eq(stores, [f"{pair[0]}, [sp, #0x30]"])
+
     def handles(self, begin, end, clone=True):
         # Supply one synthetic live pair to the clone check and to the
         # register or spill sources from which ready passes an owned value.
@@ -111,9 +138,6 @@ class Image(A64):
                     self.code[q] for q in range(begin, p, 4)
                 ):
                     eq(index, 0)
-                    eq(("str", "x20, [sp, #0x30]") in (
-                        self.code[q] for q in range(self.ready, begin, 4)
-                    ), True)
                     self.wq(SP + 0x30, NODE[index])
                 else:
                     self.put(source, NODE[index])
@@ -282,6 +306,8 @@ class Image(A64):
         if self.original:
             eq(sites, CASTS)
         eq(len(sites), 0 if self.previous else 8)
+        if sites:
+            self.node_spill(sites)
         (panic,) = [p for p, n in self.names.items() if n == "core::result::unwrap_failed"]
 
         def check():

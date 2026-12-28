@@ -153,6 +153,9 @@ class BotLaunch:
             _require(len(launches) == 1, ("typed worker launch", launches))
             self.entry, symbol = launches.pop()
             self.builder = symbol == names[1]
+            if self.builder:
+                path = getattr(table, "binary_file", None) or table.path
+                self.no_name = (1 << 63) if rustc_196(path) else (1 << 64) - 1
         else:
             self.entry = table.one(_OLD_LAUNCH)
             self.turn = table.pick("::GraphwarComputerPlayerManager>::turn_with_worker")
@@ -169,7 +172,7 @@ class BotLaunch:
             base, job = u.reg_read(SI), u.reg_read(DX)
             _require(base and job and not (base & 7 or job & 7) and
                      (job + 128 <= base or base + 48 <= job), "worker builder pointers")
-            _require(vm.rq(base) == 0 and vm.rq(base + 16) == (1 << 64) - 1 and
+            _require(vm.rq(base) == 0 and vm.rq(base + 16) == self.no_name and
                      vm.rd(base + 40, 1) == b"\0", "worker builder defaults")
             return job
         _require(u.reg_read(DX) == u.reg_read(R8) == u.reg_read(R9) == 0, "worker builder arguments")

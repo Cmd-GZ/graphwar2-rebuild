@@ -162,6 +162,62 @@
 
 
     #[test]
+    fn manual_launch_takes_only_its_population_after_the_ready_check() {
+        let turn = TurnInfo { player_id: 7, soldier_id: 101 };
+        let mut manager = ComputerPlayers::default();
+        manager.add_with_name_word(NewBot::from_level(7, 3), 0);
+        let winner = FunctionResult::new(vec![crate::Token::constant(1.)]);
+        let population = vec![winner.clone(), winner.clone()];
+        let ptr = population.as_ptr();
+        let bot = manager.bots.get_mut(&7).unwrap();
+        bot.soldiers.insert(
+            101,
+            SoldierBotData {
+                winner: winner.clone(),
+                population,
+                through_obstacles: true,
+            },
+        );
+        // Without a container the event fails before either soldier lookup.
+        let event = GraphwarEvent::TurnInfo(ge::TurnInfoEvent {
+            player_id: turn.player_id,
+            soldier_id: turn.soldier_id,
+        });
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            manager.handle_turn_info_event(&event);
+        }));
+        assert!(failure.is_err());
+        assert!(manager.get(7).unwrap().can_think());
+        assert!(manager.start_turn(TurnInfo { soldier_id: 102, ..turn }, |_, _, empty, through| {
+            assert!(empty.is_empty() && !through);
+            None
+        }));
+        manager.handle_turn_info_event(&event);
+        assert!(!manager.start_turn(turn, |_, _, _, _| unreachable!()));
+        assert_eq!(manager.bots[&7].soldiers.len(), 1);
+        assert_eq!(manager.bots[&7].soldiers[&101].population.as_ptr(), ptr);
+        manager.bots.get_mut(&7).unwrap().thread.take();
+        let mut called = false;
+        assert!(manager.start_turn(turn, |tx, params, old, through| {
+            called = true;
+            assert_eq!(params.level, 3);
+            assert!(through);
+            assert_eq!(old.as_ptr(), ptr);
+            tx.send(old).unwrap();
+            None
+        }));
+        assert!(called);
+        let bot = manager.get(7).unwrap();
+        assert!(bot.soldiers[&101].population.is_empty());
+        assert_eq!(bot.soldiers[&101].winner, winner);
+        assert!(bot.soldiers[&101].through_obstacles);
+        let thread = bot.thread.as_ref().unwrap();
+        assert_eq!(thread.soldier_id, 101);
+        let sent = thread.receiver.try_recv().unwrap();
+        assert_eq!(sent.as_ptr(), ptr);
+    }
+
+    #[test]
     fn state_waits_for_a_result() {
         let mut bots = ComputerPlayers::default();
         let turn = TurnInfo {

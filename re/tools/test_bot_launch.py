@@ -2,6 +2,7 @@
 import struct
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from player_machine import BotLaunch, DX, Machine, R8, R9, SI, SP
 
@@ -64,7 +65,11 @@ class LaunchTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "typed worker launch"):
             BotLaunch(table)
         table.symbols.pop(-2)
-        launch = BotLaunch(table)
+        table.binary_file = "fixture.so"
+        with patch("player_machine.rustc_196", return_value=False):
+            launch = BotLaunch(table)
+        with patch("player_machine.rustc_196", return_value=True):
+            older = BotLaunch(table)
         ret = 0x245
         regs = {SP: 0x500, SI: 0x600, DX: 0x700}
         header = {0x500: ret, 0x600: 0, 0x610: (1 << 64) - 1}
@@ -72,6 +77,13 @@ class LaunchTest(unittest.TestCase):
         vm = SimpleNamespace(rq=header.__getitem__, rd=lambda a, n: data[a, n])
         cpu = SimpleNamespace(reg_read=regs.__getitem__)
         self.assertEqual(launch.job(vm, cpu), 0x700)
+        with self.assertRaisesRegex(AssertionError, "builder defaults"):
+            older.job(vm, cpu)
+        header[0x610] = 1 << 63
+        self.assertEqual(older.job(vm, cpu), 0x700)
+        with self.assertRaisesRegex(AssertionError, "builder defaults"):
+            launch.job(vm, cpu)
+        header[0x610] = (1 << 64) - 1
         for obj, key, value in (
             (regs, DX, 0), (regs, SI, 0), (regs, DX, 0x610), (regs, DX, 0x703),
             (header, 0x600, 1), (header, 0x610, 0), (data, (0x628, 1), b"\x01"),
