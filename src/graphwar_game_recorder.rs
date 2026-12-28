@@ -184,16 +184,19 @@ impl GraphwarGameRecorder {
         if test_files::save(self) {
             return;
         }
-        #[cfg(not(feature = "player-build"))]
-        if !crate::_scaffold::replay_store::engine_ready() {
-            self.events.clear();
-            return;
-        }
+        #[cfg(not(feature = "gdext-bindings"))]
+        self.events.clear();
 
         #[cfg(feature = "gdext-bindings")]
         {
             use godot::classes::{file_access::ModeFlags, DirAccess, FileAccess};
             use std::time::{SystemTime, UNIX_EPOCH};
+
+            #[cfg(not(feature = "player-build"))]
+            if !godot::sys::is_initialized() {
+                self.events.clear();
+                return;
+            }
 
             DirAccess::make_dir_recursive_absolute(REPLAY_DIR);
             let name = SystemTime::now()

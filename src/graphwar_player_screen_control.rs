@@ -305,18 +305,18 @@ impl GraphwarPlayerScreenControl {
 
     /// Writes the selection before looking up the scene and refreshing its previews.
     pub fn skin_button_pressed<S: SkinSelection + ?Sized>(&mut self, source: &mut S, value: &str) {
-        self.config.borrow_mut().set_skin(value, source);
+        self.config.borrow_mut().set_skin(value.to_owned(), source);
         source.refresh(self, value);
     }
 
     /// Updates the player's selected face in `GraphwarPlayerConfig`.
     pub fn face_button_pressed<F: PlayerConfigFile + ?Sized>(&mut self, file: &mut F, value: &str) {
-        self.config.borrow_mut().set_face(value, file);
+        self.config.borrow_mut().set_face(value.to_owned(), file);
     }
 
     /// Updates the player's selected hat in `GraphwarPlayerConfig`.
     pub fn hat_button_pressed<F: PlayerConfigFile + ?Sized>(&mut self, file: &mut F, value: &str) {
-        self.config.borrow_mut().set_hat(value, file);
+        self.config.borrow_mut().set_hat(value.to_owned(), file);
     }
 
     /// Applies the texture for `skin` to every `SkinBackgroundButton` in `FacesVbox` and `HatsVbox`.

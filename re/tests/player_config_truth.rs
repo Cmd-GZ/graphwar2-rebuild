@@ -171,15 +171,15 @@ fn state_load_and_save_bytes_match_original_machine_code() {
                 "hat" => cfg
                     .as_mut()
                     .expect("state initialized")
-                    .set_hat(&step.value, &mut file),
+                    .set_hat(step.value.clone(), &mut file),
                 "face" => cfg
                     .as_mut()
                     .expect("state initialized")
-                    .set_face(&step.value, &mut file),
+                    .set_face(step.value.clone(), &mut file),
                 "skin" => cfg
                     .as_mut()
                     .expect("state initialized")
-                    .set_skin(&step.value, &mut file),
+                    .set_skin(step.value.clone(), &mut file),
                 "lock" => cfg.as_mut().expect("state initialized").lock(),
                 "unlock" => cfg.as_mut().expect("state initialized").unlock(),
                 "save" => cfg.as_ref().expect("state initialized").save(&mut file),

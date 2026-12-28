@@ -395,6 +395,34 @@ def texture_sites(vm, start, size, getters):
     vm.ranges.extend([(start, min(vm.texture_maps)), (finish - 24, finish - 16), (finish, end)])
 
 
+def vbox_result_first(vm, start, recursive):
+    """Trace the result slot and name through get_node_by_name to its recursive lookup."""
+    body = {
+        pc - start: (op, args)
+        for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+            vm.rd(start, 0x94), start
+        )
+    }
+    # Some players put the indirect result in x0 instead of x8 at the outer call.
+    shifted = body[0x1C] == ("mov", "x21, x0")
+    if shifted:
+        eq(body[0x20], ("stp", "x1, x2, [sp, #8]"))
+        eq(body[0x30], ("mov", "x19, x4"))
+        eq(body[0x34], ("mov", "x20, x3"))
+    else:
+        eq(body[0x1C], ("mov", "x20, x2"))
+        eq(body[0x20], ("stp", "x0, x1, [sp, #8]"))
+        eq(body[0x30], ("mov", "x19, x3"))
+        eq(body[0x34], ("mov", "x21, x8"))
+    for reg in (19, 20, 21):
+        check_preserved(vm, start + 0x38, start + 0x84, reg)
+    eq(body[0x84], ("mov", "x8, x21"))
+    eq(body[0x88], ("mov", "x2, x20"))
+    eq(body[0x8C], ("mov", "x3, x19"))
+    eq(body[0x90], ("bl", f"#{recursive:#x}"))
+    return shifted
+
+
 def player_sites(vm, text):
     eq(vm.data[:6], b"\x7fELF\x02\x01")
     eq(struct.unpack_from("<HH", vm.data, 16), (3, 183))
@@ -500,6 +528,11 @@ def player_sites(vm, text):
         for _, _, op, a in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(vm.rd(pc, end - pc), pc)
         if op == "bl"
     }
+    vbox = one("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>")
+    eq(vbox in called, True)
+    vm.vbox_shifted = vbox_result_first(
+        vm, vbox, one("::GraphwarNodes>::get_node_by_name_rec::<", "::VBoxContainer>")
+    )
     # Some builds inline load::<PackedScene> inside PlayerScreenHost::instantiate.
     # Follow the called specialization, even if another codegen unit still has load.
     scenes = set()
@@ -525,7 +558,7 @@ def player_sites(vm, text):
         one("__rustc::__rust_no_alloc_shim_is_unstable_v2"): "shim",
         one("__rustc::__rust_alloc"): "alloc",
         one("__rustc::__rust_dealloc"): "free",
-        one("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>"): "vbox",
+        vbox: "vbox",
         new: "default",
         scene: load_kind,
         one("::PackedScene>::instantiate_as::<", "::Control>"): "instantiate",
@@ -591,6 +624,7 @@ class Grid(A64):
         self.texture_maps = set()
         self.paint_direct = not self.player
         self.insert_host = False
+        self.vbox_shifted = False
         self.new_host = self.cast_host = False
         if old_lazy is None:
             old_lazy = self.player and not previous and cast_location(self.data)[1] == 449
@@ -777,8 +811,15 @@ class Grid(A64):
                 eq((x, y), gd(x))
                 self.event("ref_check", x)
             elif op == "vbox":
+                if self.vbox_shifted:
+                    # The caller tests the Option tag from this same stack slot.
+                    d, x, y = x, y, z
+                    if self.active:
+                        eq(d, u.reg_read(arm.UC_ARM64_REG_SP) + 0x18)
+                    else:
+                        eq(d, u.reg_read(arm.UC_ARM64_REG_FP) - 0x50)
                 eq((x, y), gd(6))
-                name = self.word(2)
+                name = self.word(3 if self.vbox_shifted else 2)
                 if self.active:
                     self.group = BOXES.index(name)
                 else:

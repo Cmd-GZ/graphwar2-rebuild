@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""Check the three appearance callbacks up to the return of the config borrow."""
+
+import argparse
+from pathlib import Path
+import struct
+
+from linux_oracle import REF_DIR, _require as check
+from player_machine import Machine, DI, SI, DX
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+
+KINDS = ("skin", "face", "hat")
+VALUES = ("pink", "cat_eyes", "crown")
+OWNED = "::GodotPlayerConfigFile>"
+BORROW = ", &str>"
+MASK = (1 << 64) - 1
+
+
+class ReturnedBorrow(Exception):
+    pass
+
+
+def exercise(path=None, borrowed=False):
+    m = Machine(
+        path or REF_DIR / "game/libgraphwarrust.so", reference=not path
+    )
+    if path:
+
+        def one(part, suffix):
+            matches = {
+                pc for pc, name in m.symbols if part in name and name.endswith(suffix)
+            }
+            check(len(matches) == 1, (part, suffix, matches))
+            return matches.pop()
+
+        pressed = [
+            one(f"::PlayerScreenHost>::{kind.upper()}_PRESSED::", ">::call_once")
+            for kind in KINDS
+        ]
+        setters = [
+            one(
+                f"::GraphwarPlayerConfig>::set_{kind}::<", BORROW if borrowed else OWNED
+            )
+            for kind in KINDS
+        ]
+        save = one("::GraphwarPlayerConfig>::save::<", OWNED)
+    else:
+        pressed = (0x4F7940, 0x4F7870, 0x4F77A0)
+        setters = (0x417E20, 0x417D50, 0x417C70)
+        save = 0x417560
+    ctrl, rc = m.alloc(32), m.alloc(24 + 176)
+    cfg = rc + 24
+    m.wr(ctrl, struct.pack("<4Q", rc, 0, 6, 1006))
+
+    def header(where):
+        return struct.unpack("<QQQ", m.rd(where, 24))
+
+    def text(where):
+        cap, p, n = header(where)
+        check(cap == n and (m.blocks[p] == (n, 1) if n else p == 1), (where, cap, p, n))
+        return m.rd(p, n) if n else b""
+
+    def put(where, data):
+        size = len(data)
+        p = m.new(size, 1)
+        m.wr(p, data)
+        m.wr(where, struct.pack("<QQQ", size, p, size))
+        return p
+
+    def on_borrow(u, access, addr, size, val, _):
+        check(addr == rc + 16 and size == 8)
+        if not events:
+            check(val & MASK == MASK and set(m.blocks) == {old_saved, old_active})
+            events.append("borrow")
+        else:
+            check(val == 0 and m.rq(addr) == MASK)
+            events.append("release")
+            raise ReturnedBorrow
+
+    def on_set(u, addr, *_):
+        check(addr == setters[idx] and u.reg_read(DI) == cfg and m.rq(rc + 16) == MASK)
+        check(m.u32(cfg + 168) == 13)
+        if borrowed:
+            check((u.reg_read(SI), u.reg_read(DX)) == (src, len(data)))
+            check(set(m.blocks) == {old_saved, old_active})
+        else:
+            arg = u.reg_read(SI)
+            check(text(arg) == data)
+            send.append(header(arg))
+            check(send[0][1] != src and send[0][1] not in (old_saved, old_active))
+            live = {old_saved, old_active}
+            if data:
+                live.add(send[0][1])
+            check(set(m.blocks) == live)
+        events.append("setter")
+
+    def on_save(u):
+        check(unlocked and u.reg_read(DI) == cfg and m.rq(rc + 16) == MASK)
+        check(m.u32(cfg + 168) == 13 and text(saved) == data)
+        check(header(active)[1] == old_active and text(active) == b"old-current")
+        if send and data:
+            check(header(saved)[1] != send[0][1])
+        events.append("save")
+
+    m.uc.hook_add(UC_HOOK_MEM_WRITE, on_borrow, begin=rc + 16, end=rc + 23)
+    for setter in setters:
+        m.uc.hook_add(UC_HOOK_CODE, on_set, begin=setter, end=setter)
+    m.hooks[save] = on_save
+    m.uc.hook_add(UC_HOOK_CODE, m._dispatch, begin=save, end=save)
+    n = 0
+    for idx, kind in enumerate(KINDS):
+        for value in (VALUES[idx], "", "蓝🙂"):
+            data = value.encode()
+            src = m.alloc(len(data) + 1)
+            m.wr(src, data + b"\0")
+            for unlocked in (False, True):
+                m.wr(rc, struct.pack("<3Q", 1, 1, 0) + bytes(176))
+                m.wr(cfg + 168, struct.pack("<IBB", 13, unlocked, 0))
+                saved, active = cfg + 24 * (1 + idx), cfg + 24 * (4 + idx)
+                old_saved = put(saved, b"old-saved")
+                old_active = put(active, b"old-current")
+                events, send = [], []
+                try:
+                    m.invoke(pressed[idx], ctrl, src, len(data))
+                except ReturnedBorrow:
+                    pass
+                else:
+                    raise AssertionError(
+                        "callback never returned the exclusive config borrow"
+                    )
+                check(
+                    events
+                    == ["borrow", "setter"]
+                    + (["save"] if unlocked else [])
+                    + ["release"],
+                    events,
+                )
+                check(
+                    text(active) == data
+                    and text(saved) == (data if unlocked else b"old-saved")
+                )
+                check(m.u32(cfg + 168) == 14)
+                if not borrowed:
+                    check(header(active) == send[0])
+                check(m.rd(src, len(data) + 1) == data + b"\0")
+                check(
+                    m.frees == ([old_saved] if unlocked else []) + [old_active], m.frees
+                )
+                check(
+                    set(m.blocks)
+                    == {header(p)[1] for p in [saved, active] if header(p)[0]}
+                )
+                m.blocks.clear()
+                m.frees.clear()
+                n += 1
+        print(
+            kind,
+            hex(pressed[idx]),
+            hex(setters[idx]),
+            "borrowed" if borrowed else "owned",
+        )
+    check(n == 18)
+    print(n, "callbacks, 9 saves, 9 previews")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", required=True)
+    for flag in ("player", "previous"):
+        parser.add_argument("--" + flag, action="append", type=Path, default=[])
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without -O")
+    exercise()
+    for path in args.previous:
+        exercise(path, True)
+    for path in args.player:
+        exercise(path)
+    if not args.player:
+        print("SKIP updated player: no library specified")

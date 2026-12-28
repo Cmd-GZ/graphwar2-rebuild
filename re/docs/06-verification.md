@@ -13457,3 +13457,43 @@ P=.reference/venv/bin/python
 在仓库根用 `.reference/venv/bin/python` 运行 `re/tools/` 下的脚本。`fde_review.py --check --check-global` 根据原件和冻结证据重算表及主表投影。原始二进制不入库。没有原件时可跑 `test_fde_review.py` 的文本校验，检查登记表、替代关系、块首前驱和偏移错误。这部分不等于重新执行原件。
 
 〔观测〕分别对上表脚本执行 `--check`。`f2_medium.py` 无其他参数。`f2_tls.py` 加 `--player96 LIB`，`f2_fmt.py` 加 `--negative --player96 LIB`，其余四项加 `--negative --player LIB`。这里 `LIB` 用 Linux 1.96.0 v0 未剥离的玩家库。具名对照额外核对调用顺序、表结构或模拟输入，按各脚本输出分列。只生成投影时不计这些额外比较，外部名称也不等于原版 Rust 源码拼写。
+
+## 536. 外观按钮在进入设置方法前复制字符串
+
+### 536.1. 选择、保存与预览
+
+〔观测〕[§363](#363-外观按钮的借用和点击顺序) 的三种按钮都先独占借用玩家配置，再把传入的文本复制成自有串。Linux 2.0.60 选皮肤时，`0x4f7962` 借用，`0x4f79a1` 分配，`0x4f79bb` 复制，`0x4f79e1` 把栈上三字交给配置。Android ARM64 在 `0x44f7d0` 借用，`0x44f808` 分配，`0x44f81c` 复制。表中列的是调用指令及目的地址。
+
+| 按钮 | Linux 调用 → 设置方法 | Android 调用 → 设置方法 | Android 保存调用 → 归还借用的位置 |
+|---|---|---|---|
+| 皮肤 | `0x4f79e1 → 0x417e20` | `0x44f838 → 0x392be8` | `0x392c44 → 0x44f84c` |
+| 脸 | `0x4f7903 → 0x417d50` | `0x44f760 → 0x392b10` | `0x392b6c → 0x44f76c` |
+| 帽子 | `0x4f7833 → 0x417c70` | `0x44f68c → 0x392a38` | `0x392a94 → 0x44f698` |
+
+〔观测〕配置锁定时只替换预览值。解锁时另复制一份，先替换保存值，保存入口仍能看到旧预览。两条路径随后都释放旧预览、移入入参并递增计数。`a06087f5` 的按钮在进入设置方法时还传原始切片，复制发生在方法内。本次将三个设置方法的入参收窄为 `String`，在按钮取得借用后构造。〔推断〕编译结果支持该传值方式，原表达式写法未知。
+
+〔逐位〕[Linux](../tools/profile_selection_pair.py) 和 [Android](../tools/android_selection_pair.py) 各自比较原件与新旧库。Linux 每版含 1.99.1 普通和录像、1.96.0 v0 普通，Android 每版一份 ARM64 库。每份 18 例，三类各测商品名、空串和多字节串，分锁定与解锁。逐例核对原文字节、预览和保存值、容量与长度、计数 13→14，另在每次执行内核对输入输出的指针归属。每份九次进入保存替身、九次只预览。分配和引擎接口使用替身，Linux 到归还借用的写入点，Android 再确认借用字已恢复。没有在模拟器内实写档案。
+
+〔观测〕改名另走 `PlayerShowcase::on_text_change`。Linux `0x4efe72` 独占后，`0x4efe80` 经 `0x9bc298` 调 `0x8bc7a0` 转换，`0x4efeb5` 保存。Android `0x448e00` 独占，`0x448e0c` 调 `0x7cd284` 按值转换 `GString`，`0x448e3c` 保存。〔未知〕这两处不能确定是否另写了独立 `set_name` 及其源签名，保留现有调用。
+
+### 536.2. 实际场景与模拟边界
+
+〔观测〕Linux 每种新玩家库各与原件跑一次 [实际回调](../tools/player_profile_order_scene.py) 和 [编辑与图标](../tools/player_profile_scene.py)。每组 15 次操作含 10 次写入、4 次打开失败、1 次只预览。44 个编辑或档案状态和三组各 42 个图标相符。追踪允许具名的按钮方法和 `open_write` 分别保留独立调用。皮肤查表内联时从刷新方法的调用位置筛选，核对表地址、名称和借用状态。
+
+〔观测〕两份 Android 复原库均由 rustc 1.99.1 构建。`android_grid.py` 先核最外层 VBox 查询如何把结果槽传给递归调用。旧库从 `x8` 取槽，新库从 `x0` 取槽后在递归前重新放进 `x8`，节点和名称各顺移一个寄存器。两库各 14 例与原件轨迹相同。`android_profile_pair.py` 另按具名方法区分串与切片，96 个样本中每份有 33 次保存入口、21 次交付文字、12 次写入打开失败。仅为 ARM64 指令模拟，未在设备上执行。
+
+在仓库根用 `.reference/venv/bin/python` 执行 `re/tools/` 下的检查。下列 `OLD` 与 `LIB` 分别为同平台的旧库和新库，`C` 是导入过资源的完整 Linux 工程。场景检查在单 CPU、隔离网络的进程内运行。
+
+```bash
+P=.reference/venv/bin/python
+"$P" re/tools/profile_selection_pair.py --check --previous "$OLD" --player "$LIB"
+"$P" re/tools/player_profile_order_scene.py --check --client "$C"
+"$P" re/tools/player_profile_scene.py --check --client "$C"
+"$P" re/tools/android_selection_pair.py --check --previous "$OLD_ARM" --player "$ARM"
+"$P" re/tools/android_grid.py --check --player "$ARM"
+"$P" re/tools/android_profile_pair.py --check --player "$ARM"
+```
+
+### 536.3. 研究构建中的回放保存
+
+〔观测〕沿用 [§415](#415-自动保存时的路径和文件生命周期) 的玩家保存顺序。去掉 `replay_store::engine_ready` 跨区调用，无绑定的研究构建清空事件，有绑定的研究构建在引擎未初始化时清空并返回，测试文件接管仍在最前。玩家原先就不执行该检查。`replay_path_pair.py --check --player LIB` 对三份新 Linux 库各复核十个路径和关闭用例以及未绑定入口。正式构建没有新增引擎就绪判断。

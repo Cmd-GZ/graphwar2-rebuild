@@ -123,12 +123,7 @@ impl GraphwarPlayerConfig {
     }
 
     /// Updates the active skin (and `saved_skin` + disk file if unlocked) and increments `change_counter`.
-    pub fn set_skin<F: PlayerConfigFile + ?Sized>(
-        &mut self,
-        skin: impl Into<String>,
-        file: &mut F,
-    ) {
-        let skin = skin.into();
+    pub fn set_skin<F: PlayerConfigFile + ?Sized>(&mut self, skin: String, file: &mut F) {
         if self.selection_unlocked {
             self.saved_skin = skin.clone();
             self.save(file);
@@ -138,12 +133,7 @@ impl GraphwarPlayerConfig {
     }
 
     /// Updates the active face (and `saved_face` + disk file if unlocked) and increments `change_counter`.
-    pub fn set_face<F: PlayerConfigFile + ?Sized>(
-        &mut self,
-        face: impl Into<String>,
-        file: &mut F,
-    ) {
-        let face = face.into();
+    pub fn set_face<F: PlayerConfigFile + ?Sized>(&mut self, face: String, file: &mut F) {
         if self.selection_unlocked {
             self.saved_face = face.clone();
             self.save(file);
@@ -153,8 +143,7 @@ impl GraphwarPlayerConfig {
     }
 
     /// Updates the active hat (and `saved_hat` + disk file if unlocked) and increments `change_counter`.
-    pub fn set_hat<F: PlayerConfigFile + ?Sized>(&mut self, hat: impl Into<String>, file: &mut F) {
-        let hat = hat.into();
+    pub fn set_hat<F: PlayerConfigFile + ?Sized>(&mut self, hat: String, file: &mut F) {
         if self.selection_unlocked {
             self.saved_hat = hat.clone();
             self.save(file);

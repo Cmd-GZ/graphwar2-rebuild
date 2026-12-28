@@ -12,17 +12,6 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
-pub(crate) fn engine_ready() -> bool {
-    #[cfg(feature = "gdext-bindings")]
-    {
-        godot::sys::is_initialized()
-    }
-    #[cfg(not(feature = "gdext-bindings"))]
-    {
-        false
-    }
-}
-
 /// Directory, clock and file operations used when saving a replay.
 pub trait ReplayStorage {
     type File;

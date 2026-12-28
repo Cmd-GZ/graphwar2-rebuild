@@ -12,7 +12,7 @@ import subprocess
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from capstone.x86 import (
-    X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RDI, X86_REG_RDX, X86_REG_RIP, X86_REG_RSI, X86_REG_RSP,
+    X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RCX, X86_REG_RDI, X86_REG_RDX, X86_REG_RIP, X86_REG_RSI, X86_REG_RSP,
     X86_REG_RAX, X86_REG_RBX, X86_REG_RBP, X86_REG_R12, X86_REG_R13, X86_REG_R14, X86_REG_R15,
 )
 
@@ -53,6 +53,12 @@ def player_sites(path):
     config = "::GraphwarPlayerConfig>::"
     string = "::<&godot_core::builtin::strings::gstring::GString>"
     host = "::GodotPlayerScreenHost>"
+    # Earlier players passed a slice into all three setters. The scene checks
+    # the order of the calls. profile_selection_pair checks their arguments.
+    suffixes = ("::GodotPlayerConfigFile>", ", &str>")
+    signatures = [suffix for suffix in suffixes
+                  if all(many(config + f"set_{part}::<", suffix) for part in PARTS)]
+    require(len(signatures) == 1, "expected one complete setter family", signatures)
     saves = sorted(set(many(config + "save::<", host) + many(config + "save::<", "::GodotPlayerConfigFile>")))
     require(1 <= len(saves) <= 2, "expected live config saves", saves)
     icons = many("::Button>::set_button_icon::<&", "::Texture2D>>")
@@ -91,7 +97,8 @@ def player_sites(path):
         subject=[one("::PlayerShowcase>::on_text_change")] +
                 [one(ctrl + f"load_{part}s::<", host + "::{closure#0}") for part in PARTS],
         pressed=[one(f"::PlayerScreenHost>::{part.upper()}_PRESSED::", ">::call_once") for part in PARTS],
-        setter=[one(config + f"set_{part}::<", ", &str>") for part in PARTS],
+        handlers=[many(ctrl + f"{part}_button_pressed::<", "::GodotPlayerConfigFile>") for part in PARTS],
+        setter=[one(config + f"set_{part}::<", signatures[0]) for part in PARTS],
         save=saves, wrappers=wrappers, open_mode=2 if wrappers else 3,
         open=one("::FileAccess>::open" + (string if wrappers else "::<&str>")),
         store=stores[0] if stores else None,
@@ -104,7 +111,9 @@ def player_sites(path):
         close=one("::FileAccess>::close"),
         process=one("::PlayerShowcase as ", "::IControl>::process"),
         redraw=one("::CanvasItem>::queue_redraw"),
-        texture=one("::GraphwarTextureLoader>::get_skin_texture"),
+        texture=many("::GraphwarTextureLoader>::get_skin_texture"),
+        text_lookup=many("::BuildHasher>::hash_one::<&str>"),
+        open_write=many("::GodotPlayerConfigFile as ", "::PlayerConfigFile>::open_write"),
     )
 
 
@@ -162,15 +171,15 @@ def load_arguments(before, after, *, inlined=False):
     return controllers[0], host
 
 
-def loader_field(before):
-    """Trace RSI at get_skin_texture to its field in the refresh host.
+def loader_field(before, reg=X86_REG_RSI):
+    """Trace the loader register to its field in the refresh host.
 
     The optimizer can omit the unused controller, moving the host from
     RSI to RDI. Old hosts carry Rc<RefCell<T>> and pass a pointer 24 bytes
     into it. New hosts carry &T. Also verify the receiver live.
     """
     args = (X86_REG_RDI, X86_REG_RSI)
-    reg, add = X86_REG_RSI, 0
+    add = 0
     for i in reversed(range(len(before))):
         ins = before[i]
         require(ins.mnemonic != "call", "unexpected call before loader lookup", hex(ins.address))
@@ -195,6 +204,27 @@ def loader_field(before):
                     "overwritten host register", ins.op_str)
             return args.index(base), [src.mem.disp, add]
     raise ValueError("Cannot recover refresh host loader field")
+
+
+def skin_lookup(prefix):
+    """The inlined lookup passes (skin table state, name pointer, byte length)."""
+    lea, data, length = prefix[-3:]
+    require(lea.mnemonic == "lea" and lea.operands[0].reg == X86_REG_RDI
+            and lea.operands[1].type == X86_OP_MEM and not lea.operands[1].mem.index
+            and lea.operands[1].mem.disp == 0x170, "wrong skin table", lea.op_str)
+    require((data.mnemonic, data.op_str, length.mnemonic, length.op_str)
+            == ("mov", "rsi, rdx", "mov", "rdx, rcx"), "unexpected skin name arguments")
+    require(all(not {X86_REG_RDX, X86_REG_RCX}.intersection(ins.regs_access()[1])
+                for ins in prefix[:-3]), "overwritten refresh name")
+    reg = lea.operands[1].mem.base
+    name = lea.reg_name(reg)
+    pos, = [i for i, ins in enumerate(prefix)
+            if (ins.mnemonic, ins.op_str) == ("cmp", f"qword ptr [{name} + 0x168], 0")]
+    check, missing, _, empty = prefix[pos-2:pos+2]
+    require(check.mnemonic == "test" and check.op_str == f"{name}, {name}"
+            and missing.mnemonic == empty.mnemonic == "je" and missing.op_str == empty.op_str,
+            "unexpected skin table guards")
+    return loader_field(prefix[:-3], reg)
 
 
 def sites(path):
@@ -270,6 +300,8 @@ def sites(path):
         require(call.address > int(edges["box->validate"][0], 16) and call.mnemonic == "call", "unexpected icon dispatch")
         at["icon_return"] = call.address + call.size
     edge("name->save", at["subject"][0], at["save"])
+    handlers = list(at["pressed"])
+    candidates = at.pop("handlers", [() for _ in PARTS])
     for i, part in enumerate(PARTS):
         closure = at["subject"][i+1]
         # The closure hands the concrete callback to WeakCaller in RSI.
@@ -278,7 +310,12 @@ def sites(path):
                     ins.operands[1].mem.base == X86_REG_RIP and
                     ins.address + ins.size + ins.operands[1].mem.disp == at["pressed"][i]
                     for ins in body), "unexpected pressed callback", part)
-        edge(f"{part}->setter", at["pressed"][i], [at["setter"][i]])
+        # The callback can either contain the handler or call its concrete specialization.
+        if candidates[i] and any(target(ins) in candidates[i] for ins in ops(handlers[i])):
+            require(not any(target(ins) == at["setter"][i] for ins in ops(handlers[i])),
+                    "unexpected extra setter", part)
+            _, handlers[i] = edge(f"{part}->handler", handlers[i], candidates[i])
+        edge(f"{part}->setter", handlers[i], [at["setter"][i]])
         edge(f"set_{part}->save", at["setter"][i], at["save"])
     if original:
         edge("skin->node", at["pressed"][0], at["node"])
@@ -307,6 +344,7 @@ def sites(path):
             edge("close_file->close", finish["close"], [at["close"]])
             for j, save in enumerate(at["save"]):
                 edge(f"save[{j}]->finish", save, [finish["write"]])
+        open_write = at.pop("open_write")
         for i, method in enumerate(("open",) if finish else ("open", "store")):
             caller = method
             pc = at[method]
@@ -314,6 +352,15 @@ def sites(path):
                 caller = "file_" + method
                 edge(f"{caller}->{method}", wrappers[i], [pc])
                 pc = wrappers[i]
+            elif method == "open" and open_write:
+                # open_write can survive even when finish_write is inlined.
+                for save in at["save"]:
+                    (opening,) = [target(ins) for ins in ops(save) if target(ins) in [pc, *open_write]]
+                    if opening != pc:
+                        require(len(at["save"]) == 1, "unexpected shared open_write")
+                        caller = "open_write"
+                        edge("open_write->open", opening, [pc])
+                        pc = opening
             for j, save in enumerate(at["save"]):
                 edge(f"save[{j}]->{caller}", save, [pc])
         direct = at["root_loader"] is None
@@ -339,11 +386,11 @@ def sites(path):
                     at["grid"].append([check.address + check.size, call.address + call.size, name])
         else:
             edge("vbox->node", at["vbox"], at["node"])
-        for part, pc in zip(PARTS, at["pressed"], strict=True):
+        for part, pc in zip(PARTS, handlers, strict=True):
             checks = [hex(ins.address) for ins in ops(pc) if target(ins) in at["node"]]
             require(len(checks) == int(not at["selection"]), "unexpected direct Node checks", part, checks)
             edges[f"{part}->node (direct)"] = checks
-        skin = at["pressed"][0]
+        skin = handlers[0]
         if at["selection"]:
             _, selection = edge("skin->selection", skin, at["selection"])
             edge("selection->node", selection, at["node"])
@@ -359,8 +406,31 @@ def sites(path):
             edge("skin->refresh", skin, [at["refresh"]])
         if not direct:
             edge("root_loader->root", at["root_loader"], [at["root"]])
-        before, _ = edge("refresh->texture", at["refresh"], [at["texture"]])
-        at["refresh_host"], at["loader"] = loader_field(before)
+        getters = at.pop("texture")
+        lookups = at.pop("text_lookup")
+        refresh = ops(at["refresh"])
+        if any(target(ins) in getters for ins in refresh):
+            before, at["texture"] = edge("refresh->texture", at["refresh"], getters)
+            at["refresh_host"], at["loader"] = loader_field(before)
+        else:
+            require(direct, "inlined skin lookup requires loader-only host")
+            before, at["texture"] = edge("refresh->skin map", at["refresh"], lookups)
+            call = refresh[len(before)]
+            require(call.mnemonic == "call", "missing skin lookup return")
+            at["refresh_host"], at["loader"] = skin_lookup(before)
+            at["texture_return"] = call.address + call.size
+            # Check the three tables independently in the initial grids.
+            body = ops(at["load"])
+            rows = [i for i, ins in enumerate(body) if target(ins) == lookup]
+            maps = [i for i, ins in enumerate(body) if target(ins) in lookups]
+            for i, j, stop, offset in zip(rows, maps, rows[1:] + [len(body)], (0x168, 0x198, 0x1c8),
+                                          strict=True):
+                require(i < j < stop and target(body[j]) == at["texture"], "wrong grid lookup order")
+                (guard,) = [ins for ins in body[i+1:j] if ins.mnemonic == "cmp"
+                            and ins.operands[0].type == X86_OP_MEM and ins.operands[0].mem.base != X86_REG_RSP
+                            and ins.operands[0].mem.disp in (0x168, 0x198, 0x1c8)]
+                require(guard.operands[0].mem.disp == offset and guard.operands[1].type == X86_OP_IMM
+                        and guard.operands[1].imm == 0, "wrong grid map", guard.op_str)
         if direct:
             require((at["refresh_host"], at["loader"]) == (1, [0, 0]), "unexpected loader-only host")
     return at, edges
@@ -462,7 +532,7 @@ const base = Process.getModuleByName(library).base;
 const hook = (pc, fn) => Interceptor.attach(base.add(pc), fn);
 const borrowed = p => p.sub(8).readS64().toNumber();
 const hostLoader = host => host.add(at.loader[0]).readPointer().add(at.loader[1]);
-let ctrl, config, loader, active, ui, last, entering, tid, textures;
+let ctrl, config, loader, active, ui, last, entering, tid, textures, skin;
 const actions = [];
 function need(ok, msg) { if (!ok) throw Error(msg); }
 function state(k) {
@@ -593,6 +663,7 @@ hook(at.refresh, {
             need(gridChecks === null && gridIndex === (active.k === "load" ? 3 : null), "load grid order");
             gridIndex = 3;
         }
+        if (at.texture_return) skin = [a[2], a[3]];
         textures = 0;
         ui = true;
         state("refresh");
@@ -610,7 +681,14 @@ hook(at.refresh, {
 });
 if (!original) hook(at.texture, function() {
     if (ui && this.threadId === tid) {
-        need(this.context.rsi.equals(loader) && borrowed(loader) === 1, "skin lookup receiver");
+        const c = this.context;
+        if (at.texture_return) {
+            // Other lookups share the same function, even during refresh.
+            if (!c.rsp.readPointer().equals(base.add(at.texture_return))) return;
+            need(c.rdi.equals(loader.add(0x170)) && c.rsi.equals(skin[0]) && c.rdx.equals(skin[1]),
+                 "wrong skin map or name");
+        } else need(c.rsi.equals(loader), "skin lookup receiver");
+        need(borrowed(loader) === 1, "skin loader borrow");
         ++textures;
     }
 });

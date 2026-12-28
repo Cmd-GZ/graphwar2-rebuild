@@ -39,6 +39,7 @@ def words(*args):
 class Session(AndroidRead):
     def __init__(self, path=None, *, old_lazy=None):
         self.original = path is None
+        self.owned_selection = self.original
         self.old_lazy = False if self.original else old_lazy
         self.ref_return = None
         self.ref_calls = Counter()
@@ -113,10 +114,17 @@ class Session(AndroidRead):
 
         assert hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(self.e.data).digest()
         self.entries = {key: one(OWNER + key) for key in ("lock", "unlock")}
-        for action in ("new", "hat", "face", "skin"):
-            method = "new" if action == "new" else "set_" + action
-            (pc,) = {a for a, n in names if n.startswith(OWNER + method + "::<")}
+        (self.entries["new"],) = {a for a, n in names if n.startswith(OWNER + "new::<")}
+        # The original and newer players take a String by address. Earlier
+        # players take a slice. Only the players have a trailing file host.
+        signatures = set()
+        for action in ("hat", "face", "skin"):
+            (pc, name), = [(a, n) for a, n in names if n.startswith(OWNER + "set_" + action + "::<")]
             self.entries[action] = pc
+            signatures.add(name.rsplit("::GodotPlayerConfigFile", 1)[-1])
+        (suffix,) = signatures
+        assert suffix in (">", ", &str>"), suffix
+        self.owned_selection = suffix == ">"
         self.saves = sorted({a for a, n in names if n.startswith(OWNER + "save::<")})
         (self.entries["save"],) = {
             a for a, n in names if n.startswith(OWNER + "save::<") and "GodotPlayerConfigFile>" in n
@@ -358,12 +366,14 @@ class Session(AndroidRead):
             buf = self.e.alloc(n) if raw else 1
             if n:
                 self.e.wr(buf, raw)
-            if self.original:
+            if self.owned_selection:
                 string = self.e.alloc(24)
                 self.e.wr(string, words(n, buf, n))
                 params.append(string)
             else:
-                params += [buf, n, self.host]
+                params += [buf, n]
+            if not self.original:
+                params.append(self.host)
         elif op == "save":
             if not self.original:
                 params.append(self.host)
