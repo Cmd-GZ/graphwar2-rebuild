@@ -43,20 +43,26 @@ def menu_snapshot(snapshot, required=False):
     return str(snapshot)
 
 
-def check(home, client=REPO_ROOT / 'client', required=False):
+def check(home, client=REPO_ROOT / 'client', required=False, *, polygons=False):
     snapshot = menu_snapshot(REPO_ROOT / '.reference/replays/gw2-replays-snapshot/replays', required)
     prepare_menu(home)
     env = dict(os.environ, HOME=str(home), GW2_TEMP_REPLAY_HOME=str(home),
                GW2_SCREEN_SNAPSHOT=snapshot,
                XDG_DATA_HOME=str(home / 'data'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_CACHE_HOME=str(home / 'cache'), LIBGL_ALWAYS_SOFTWARE='1')
-    run = subprocess.run([env.get('GODOT') or str(GODOT), '--headless', '--path', str(client),
-                          '--script', str(ROOT / 'tools/replay_roundtrip.gd')],
-                         env=env, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         timeout=70, text=True)
+    if polygons:
+        from replay_polygons import observed_roundtrip, verify_roundtrip
+        run, rows = observed_roundtrip(home, client, env)
+    else:
+        run = subprocess.run([env.get('GODOT') or str(GODOT), '--headless', '--path', str(client),
+                              '--script', str(ROOT / 'tools/replay_roundtrip.gd')],
+                             env=env, cwd=REPO_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             timeout=70, text=True)
     log = run.stdout
     print(log, end='')
     run.check_returncode()
+    if polygons:
+        verify_roundtrip(rows, log)
     assert 'REPLAY_EFFECTS_READY' in log
     assert 'REPLAY_SETUP_READY' in log
     assert 'REPLAY_ROUNDTRIP_READY' in log and 'REPLAY_CALLBACKS_READY' in log
@@ -110,8 +116,10 @@ if __name__ == '__main__':
                         help='imported development project to run in a fresh user directory')
     parser.add_argument('--require-snapshot', action='store_true',
                         help='require the frozen replay menu comparison in addition to live recording')
+    parser.add_argument('--trace-polygons', action='store_true',
+                        help='observe live debug triangles on the pinned engine in network isolation')
     args = parser.parse_args()
     work = REPO_ROOT / '.agent-work'
     work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='recording-', dir=work) as tmp:
-        check(Path(tmp), args.client.resolve(strict=True), args.require_snapshot)
+        check(Path(tmp), args.client.resolve(strict=True), args.require_snapshot, polygons=args.trace_polygons)
