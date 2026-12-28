@@ -1224,7 +1224,7 @@ impl RootWiring {
             ));
             out.push((
                 "tick.at_500ms",
-                crate::graphwar_tick_handler::tick_at(0, 0, 500).to_string(),
+                crate::server::tick_at(0, 0, 500).to_string(),
             ));
             out.push(("tick.subs", (Rc::weak_count(&tick) - 1).to_string()));
         }

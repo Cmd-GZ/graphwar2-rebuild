@@ -293,11 +293,39 @@
         assert_eq!(h.base, start + std::time::Duration::new(3, 750), "base 前进暂停时长");
     }
 
-    /// 纳秒进位的边界（`0x90cdd0` / `0x90c180` 这两跳的算术）。
+    /// 仅限离线的 u64 纳秒计数，不能作为实际时钟的上限。
     #[test]
     fn nanosecond_helpers_carry_properly() {
         assert_eq!(nanos_between((2, 0), (1, 0)), 1_000_000_000);
         assert_eq!(nanos_between((1, 5), (1, 9)), 0, "反序夹成 0");
         assert_eq!(add_nanos((1, 999_999_999), 1), (2, 0));
         assert_eq!(add_nanos((0, 0), 1_500_000_000), (1, 500_000_000));
+        assert_eq!(nanos_between((18_446_744_073, 709_551_616), (0, 0)), u64::MAX);
+    }
+
+    #[test]
+    fn resume_adds_the_full_pause_duration_to_the_base() {
+        use std::time::Duration;
+        let mut h = GraphwarTickHandler::default();
+        let start = h.base;
+        let second = Duration::from_secs(1);
+        let ns = Duration::from_nanos(1);
+        // Instant has platform-specific limits. This long sample matches Linux x86_64.
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let wide = Duration::new(18_446_744_073, 709_551_616); // 2^64 ns
+        for (freeze, resume, shift) in [
+            (second - ns, second, ns),
+            (second, second - ns, Duration::ZERO),
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            (Duration::ZERO, wide, wide),
+        ] {
+            h.base = start;
+            with_samples([start + freeze, start + resume], || {
+                h.toggle_pause();
+                assert_eq!(h.frozen_now, Some(start + freeze));
+                h.toggle_pause();
+            });
+            assert_eq!(h.frozen_now, None);
+            assert_eq!(h.base, start + shift);
+        }
     }

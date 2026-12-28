@@ -127,7 +127,7 @@ pub fn add_bot_value(key: &str) -> Option<u32> {
 }
 
 #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
-pub use live_runtime::FrameTicks;
+pub use live_runtime::{add_nanos, nanos_between, FrameTicks};
 
 /// Core game client owning the shared event queue, event handler, and 22-manager module container.
 #[repr(C)]
@@ -366,19 +366,6 @@ impl GraphwarGameClient {
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_game_client__conn_facade_tests.rs"]
 mod conn_facade_tests;
-
-/// Saturating nanosecond difference `later - earlier` between two `(secs, nanos)` timestamps.
-pub fn nanos_between(later: (u64, u32), earlier: (u64, u32)) -> u64 {
-    let l = later.0 as u128 * 1_000_000_000 + later.1 as u128;
-    let e = earlier.0 as u128 * 1_000_000_000 + earlier.1 as u128;
-    l.saturating_sub(e).min(u64::MAX as u128) as u64
-}
-
-/// Add `d` nanoseconds to a `(secs, nanos)` timestamp with normalized carry.
-pub fn add_nanos(base: (u64, u32), d: u64) -> (u64, u32) {
-    let t = base.0 as u128 * 1_000_000_000 + base.1 as u128 + d as u128;
-    ((t / 1_000_000_000) as u64, (t % 1_000_000_000) as u32)
-}
 
 impl GraphwarGameClient {
     /// Look up a registered manager `M` and return its cloned `Rc<RefCell<M>>` after releasing the container borrow.

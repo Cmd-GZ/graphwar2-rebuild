@@ -31,6 +31,8 @@ pub(crate) struct LiveClientDiagnostics {
     pub(crate) pending_chat_messages: Vec<(u32, String)>,
     pub(crate) dead_since_tick: HashMap<u32, u32>,
     pub(crate) replay_probe: Option<Subscription>,
+    #[cfg(test)]
+    pub(crate) replay_deliveries: Vec<crate::_scaffold::replay::player_truth::Delivery>,
     pub(crate) receive_probe: Option<ReceiveProbe>,
     pub(crate) plane_events: Option<PlaneEvents>,
 }
@@ -44,6 +46,13 @@ impl ReplayStats {
 }
 
 impl Observer for ReplayStats {
+    #[cfg(test)]
+    fn before_delivery(&self, player: &crate::graphwar_replay_player::GraphwarReplayPlayer, client: &GraphwarGameClient) {
+        if let Some(row) = crate::_scaffold::replay::player_truth::sample(player, client) {
+            with_mut(self.key(), |diag| diag.replay_deliveries.push(row));
+        }
+    }
+
     fn delivery(&self, entry: &EventInfo) {
         let mut received = self.0.borrow_mut();
         received.observe(&entry.event);

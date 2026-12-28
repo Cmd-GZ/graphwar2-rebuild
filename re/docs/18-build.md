@@ -49,7 +49,7 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕仅导出清单给 `player-build` 附加 `standalone`。它让测试编译也走玩家版的等待、发送与回放保存路径，无需加载生命周期、请求、录像捕获与 Windows 内核探针。完整仓库的 `--no-default-features --features player-build --lib` 仍能在测试模式加载它们。Linux 以 `cargo test --offline --release -p gw2-rebuild --lib --no-default-features --features player-build -- live_client_lifecycle_truth request_probe::tests` 实跑生命周期 7 项和请求 1 项。另在 Wine 通过 `GW2_WINDOWS_MATH_ORACLE=dll` 运行同特性的 Windows x64 库测试，30,106 个输入逐位对上同进程原版 DLL。历史输出与这次 DLL 的漂移分别是 ln 1、log10 66、tan 72。未由此推断原生 Windows 的运行结果。
 
-〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 76 份共 253 行命中，其中 `_scaffold` 102 行、`../re/` 151 行。这个读数包含未启用的条件分支。实际库的编译输入按每次构建的依赖文件另数，两者都不衡量函数复原率。
+〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 76 份共 252 行命中，其中 `_scaffold` 101 行、`../re/` 151 行。这个读数包含未启用的条件分支。实际库的编译输入按每次构建的依赖文件另数，两者都不衡量函数复原率。
 
 〔观测〕提交 `02149296` 的同一份玩家源码清单在禁用外网的环境下得到以下结果。每次使用新的构建目录，复用工具链和第三方依赖缓存。列数取自本次编译的依赖文件，`src/` 包括 `lib.rs`。
 

@@ -4,11 +4,22 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_recorder::EventInfo;
 use crate::graphwar_module_container::GraphwarModuleContainer;
+use crate::graphwar_replay_player::GraphwarReplayPlayer;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
+pub(crate) fn deliver(player: &GraphwarReplayPlayer, client: &GraphwarGameClient, index: usize) {
+    if let Some(probe) = observer(client) {
+        #[cfg(test)]
+        probe.before_delivery(player, client);
+        probe.delivery(&player.events[index]);
+    }
+}
+
 pub(crate) trait Observer {
+    #[cfg(test)]
+    fn before_delivery(&self, _player: &GraphwarReplayPlayer, _client: &GraphwarGameClient) {}
     fn delivery(&self, entry: &EventInfo);
     fn step(&self);
     fn dispatched(&self, _modules: &RefCell<GraphwarModuleContainer>, _event: &GraphwarEvent) {}

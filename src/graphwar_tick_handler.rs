@@ -13,17 +13,10 @@ use crate::weak_caller::WeakCaller;
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_tick_handler::*;
+pub use crate::_scaffold::{re_meta::graphwar_tick_handler::*, server::tick_at};
 
 /// Nominal simulation tick rate in ticks per second.
 pub const TICKS_PER_SECOND: i64 = 60;
-
-/// Estimates the simulation tick at `now_ms` relative to `(base_tick, base_ms)` at 60 Hz.
-pub fn tick_at(base_tick: i64, base_ms: i64, now_ms: i64) -> i64 {
-    let dt = now_ms - base_ms;
-    let ticks = (dt as f64) * (TICKS_PER_SECOND as f64) / 1000.0;
-    base_tick + ticks.round() as i64
-}
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_tick_handler__tests.rs"]

@@ -12,13 +12,17 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+// This table only supplies a bitmap. There is no tick dispatcher in a probe.
 fn new_obstacle_manager() -> Rc<RefCell<GraphwarObstacleManager>> {
-    use crate::graphwar_event_handler::GraphwarEventHandler;
-    use crate::graphwar_event_queue::GraphwarEventQueue;
-
-    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-    let mut handler = GraphwarEventHandler::new(queue.clone());
-    GraphwarObstacleManager::new(&mut handler, queue, std::rc::Weak::new())
+    Rc::new_cyclic(|weak| {
+        RefCell::new(GraphwarObstacleManager {
+            self_weak: weak.clone(),
+            event_queue: Rc::default(),
+            container: Default::default(),
+            data: Default::default(),
+            pending_destroy: HashMap::new(),
+        })
+    })
 }
 
 #[derive(Default)]
@@ -399,5 +403,22 @@ fn pixel(x: i64, y: i64) -> Option<usize> {
         Some(y as usize * CANVAS_W as usize + x as usize)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::_scaffold::id_probe::IdProbe;
+
+    #[test]
+    fn standalone_obstacles_do_not_subscribe_to_ticks() {
+        let ids = IdProbe::install(u32::MAX);
+        let mut probes = PlaneProbes::default();
+        assert!(probes.edit(|data| data.add_obstacle([0.0, 0.0], 1.0)) > 0);
+        assert_eq!(ids.cursor(), u32::MAX);
+        probes.manager = Some(new_obstacle_manager());
+        assert_eq!(probes.edit(|_| {}), 0);
+        assert_eq!(ids.cursor(), u32::MAX);
     }
 }

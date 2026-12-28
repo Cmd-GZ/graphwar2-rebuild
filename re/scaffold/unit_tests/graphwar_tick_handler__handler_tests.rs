@@ -53,12 +53,28 @@
         assert_eq!(h.take_outbox(), vec![Event::TickRequest]);
     }
 
-    /// 接线：`tick_at_now` 就是那条抓包拟合公式（500 ms ⇒ 30 tick）。
+    /// The offline packet fit rounds to the nearest nominal tick.
     #[test]
-    fn tick_at_now_delegates_to_the_captured_formula() {
+    fn offline_estimate_at_half_a_second() {
         assert_eq!(tick_at(5, 0, 500), 35);
         assert_eq!(tick_at(5, 0, 0), 5);
         assert_eq!(tick_at(0, 0, 1000), 60);
+    }
+
+    #[test]
+    fn offline_estimate_can_lead_the_live_clock() {
+        let mut clock = GraphwarTickHandler::default();
+        clock.set_tick(13_116);
+        for ms in [8, 9, 16, 17] {
+            clock.set_elapsed_time(Duration::from_millis(ms));
+            let estimated = tick_at(13_116, 0, ms as i64);
+            assert_eq!(estimated, if ms < 9 { 13_116 } else { 13_117 });
+            assert_eq!(clock.should_tick(), ms == 17);
+            assert_eq!(clock.current_tick(), 13_116);
+        }
+        clock.tick();
+        assert!(!clock.should_tick());
+        assert_eq!(clock.current_tick(), 13_117);
     }
 
     // -----------------------------------------------------------------

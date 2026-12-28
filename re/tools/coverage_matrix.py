@@ -799,7 +799,7 @@ mod("graphwar_team_manager.rs", "graphwar", ("src/graphwar_team_manager.rs",), "
 mod("graphwar_texture_loader.rs", "graphwar", ("src/graphwar_texture_loader.rs",), "观测",
     "**4，不是 1**（旧记 1 是 Location 口径下限：三个 getter 从不 panic）。三张 HashMap<String,_> @ +0x150/+0x180/+0x1b0（步长 0x30、表项 0x28），按名字 memcmp，21KB 饿汉加载；唯一构造点 0x39a328 在 GraphwarRootNode 的 INode impl 里（docs/16 §31/§32）")
 mod("graphwar_tick_handler.rs", "graphwar", ("src/graphwar_tick_handler.rs",), "逐位",
-    "docs/35：113 个真实样本，TickReply 逐字节一致")
+    "Linux 0x519450、0x519530 两项查询的时长与小数位型，0x519840 推进时的计数、累计和队列字段见 docs/06 §115、§316。113 条抓包按毫秒估算命中 110 条，见 docs/14 §1")
 mod("graphwar_turn_manager.rs", "graphwar", ("src/graphwar_turn_manager.rs",), "逐位",
     "0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。"
     "同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）")

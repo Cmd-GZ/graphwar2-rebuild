@@ -91,18 +91,29 @@ pub(crate) mod truth {
     use serde_json::Value;
     use std::cell::RefCell;
 
+    type Site = &'static std::panic::Location<'static>;
+
+    #[derive(Default)]
+    struct Trace {
+        bytes: Vec<u8>,
+        sites: Vec<Site>,
+    }
+
     thread_local! {
-        static INPUTS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+        static INPUTS: RefCell<Option<Trace>> = const { RefCell::new(None) };
     }
 
     pub(crate) struct Traced<'a>(pub(crate) &'a MathFunction);
 
     impl Traced<'_> {
+        #[track_caller]
         pub(crate) fn evaluate(&self, x: f64, y: f64, dy: f64) -> f64 {
+            let site = std::panic::Location::caller();
             INPUTS.with(|trace| {
-                if let Some(bytes) = trace.borrow_mut().as_mut() {
+                if let Some(trace) = trace.borrow_mut().as_mut() {
+                    trace.sites.push(site);
                     for v in [x, y, dy] {
-                        bytes.extend(v.to_le_bytes());
+                        trace.bytes.extend(v.to_le_bytes());
                     }
                 }
             });
@@ -171,6 +182,8 @@ pub(crate) mod truth {
     #[test]
     fn sampler_evaluations_and_points_match_machine_code() {
         let raw = std::env::var_os("GW2_SAMPLER_BYTES").map(|p| std::fs::read(p).unwrap());
+        // Bind first-use order within each mode, as in sampler_calls.py.
+        let mut known = [None; 6];
         let mut offset = 0;
         for (i, line) in include_str!("../fixtures/sampler_truth.jsonl")
             .lines()
@@ -185,17 +198,26 @@ pub(crate) mod truth {
             };
             let function = MathFunction::from_text(row["text"].as_str().unwrap());
             let flip = row["flip"].as_bool().unwrap();
-            INPUTS.with(|v| v.replace(Some(vec![])));
+            INPUTS.with(|v| v.replace(Some(Trace::default())));
             let points =
                 GraphwarShotCalculator::calculate_function(&function, flip, mode, x, y, step);
-            let trace = INPUTS.with(|v| v.take().unwrap());
-            let calls = row["calls"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|v| v.as_u64().unwrap() as usize)
-                .sum::<usize>();
-            assert_eq!(trace.len(), calls * 24, "input count, case {i}");
+            let Trace { bytes: trace, sites } = INPUTS.with(|v| v.take().unwrap());
+            let calls: [usize; 6] = serde_json::from_value(row["calls"].clone()).unwrap();
+            let roles = match mode {
+                FunctionMode::NormalFunction => 0..2,
+                FunctionMode::DiffEqFunction => 2..6,
+            };
+            let mut counts = [0; 6];
+            for site in sites {
+                let slot = known.iter().position(|&s| s == Some(site))
+                    .or_else(|| roles.clone().find(|&i| known[i].is_none()))
+                    .unwrap_or_else(|| panic!("unexpected sampler site {site}, case {i}"));
+                assert!(roles.contains(&slot), "shared sampler site {site}, case {i}");
+                known[slot] = Some(site);
+                counts[slot] += 1;
+            }
+            assert_eq!(counts, calls, "input counts by site, case {i}");
+            assert_eq!(trace.len(), calls.iter().sum::<usize>() * 24, "input count, case {i}");
             let got = digest(&trace);
             if cfg!(target_arch = "aarch64") && row.get("android_trace").is_some() {
                 assert_eq!(got, row["android_trace"], "AArch64 case {i}");
@@ -220,6 +242,7 @@ pub(crate) mod truth {
                 }
             }
         }
+        assert!(known.iter().all(Option::is_some), "missing sampler sites");
         if let Some(raw) = raw {
             assert_eq!(offset, raw.len());
         }

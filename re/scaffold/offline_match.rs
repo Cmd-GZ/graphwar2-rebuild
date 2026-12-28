@@ -6,7 +6,7 @@
 //! * 房间状态（`server::RoomState`）
 //! * 关卡障碍（用于建掩膜）
 //! * 士兵（致死判定）
-//! * tick 基准（`graphwar_tick_handler::tick_at`）
+//! * 按毫秒估算的离线 tick（`server::tick_at`）
 //! * **射手轮转**（`graphwar_turn_manager::TurnManager`）与**按士兵的 AI 进化**（`graphwar_function_evolutionator::SoldierEvolver`）
 //!   —— 见下面的"接线"一节
 //!
@@ -77,9 +77,8 @@ use crate::graphwar_effect_manager::EffectType;
 use crate::plane::{empty_mask, rasterize};
 use crate::_scaffold::protocol::{emit_effect_info, emit_function_points, emit_life_queued_death};
 use crate::_scaffold::rng::ChaCha12;
-use crate::server::RoomState;
+use crate::server::{tick_at, RoomState};
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, ShotOutcome, Target};
-use crate::graphwar_tick_handler::tick_at;
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::graphwar_turn_manager::{self, TurnDecision};
 

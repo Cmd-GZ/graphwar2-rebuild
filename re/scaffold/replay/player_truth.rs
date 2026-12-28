@@ -14,10 +14,9 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-type Delivery = (usize, u16, u32, u32);
+pub(crate) type Delivery = (usize, u16, u32, u32);
 
 thread_local! {
-    static DELIVERIES: RefCell<Vec<Delivery>> = const { RefCell::new(Vec::new()) };
     static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
     static SAMPLES: RefCell<Option<VecDeque<Instant>>> = const { RefCell::new(None) };
 }
@@ -38,14 +37,21 @@ pub(crate) fn read_clock() -> Instant {
     })
 }
 
-pub(crate) fn observe(player: &GraphwarReplayPlayer, target: &crate::graphwar_game_client::GraphwarGameClient) {
-    if NOW.get().is_some() {
-        let index = player.cursor.unwrap();
-        let tag = player.events[index].event.wire_tag();
-        DELIVERIES.with_borrow_mut(|events| {
-            events.push((index, tag, target.get_module::<GraphwarTickHandler>().borrow().current_tick(), player.tick));
-        });
-    }
+pub(crate) fn sample(
+    player: &GraphwarReplayPlayer,
+    target: &crate::graphwar_game_client::GraphwarGameClient,
+) -> Option<Delivery> {
+    NOW.get()?;
+    let index = player.cursor.unwrap();
+    let tag = player.events[index].event.wire_tag();
+    let tick = target.get_module::<GraphwarTickHandler>().borrow().current_tick();
+    Some((index, tag, tick, player.tick))
+}
+
+fn take_deliveries(client: &LiveGameClient) -> Vec<Delivery> {
+    crate::_scaffold::live_client_diagnostics::with_mut(client.diag_key_id(), |diag| {
+        std::mem::take(&mut diag.replay_deliveries)
+    })
 }
 
 struct ClockGuard;
@@ -53,7 +59,6 @@ impl Drop for ClockGuard {
     fn drop(&mut self) {
         NOW.set(None);
         SAMPLES.set(None);
-        DELIVERIES.take();
     }
 }
 
@@ -174,7 +179,7 @@ fn run(session: Session, through_backend: bool, snapshot: &std::path::Path) {
             "{context}"
         );
         assert_eq!(
-            DELIVERIES.take(),
+            take_deliveries(&client),
             s.events,
             "{context} dispatch order and clocks"
         );
@@ -215,6 +220,32 @@ fn run(session: Session, through_backend: bool, snapshot: &std::path::Path) {
             "{context}"
         );
     }
+}
+
+#[test]
+fn deliveries_stay_with_their_live_client_across_rewind() {
+    use crate::graphwar_event::{GraphwarEvent, NameInfoEvent};
+
+    let _guard = ClockGuard;
+    NOW.set(Some(Instant::now()));
+    let open = |n| {
+        let events = (0..=n)
+            .map(|i| EventInfo {
+                tick: if i == n { 2 } else { 0 },
+                event: GraphwarEvent::NameInfo(NameInfoEvent { entity_id: i, name: i.to_string() }),
+            })
+            .collect();
+        LiveGameClient::from_replay_with_config(events, None, Rc::default())
+    };
+    let mut a = open(1u32);
+    let b = open(2);
+    assert_eq!(a.current_tick(), 2);
+    let first = (0, 60, 0, 0);
+    assert_eq!(take_deliveries(&a), [first]);
+    a.replay_seek_tick(0);
+    assert_eq!(take_deliveries(&b), [first, (1, 60, 0, 0)]);
+    assert_eq!(take_deliveries(&a), [first]);
+    assert!(take_deliveries(&b).is_empty());
 }
 
 #[test]
@@ -306,4 +337,36 @@ fn running_and_frozen_clocks_match_original_durations_and_fractional_bits() {
             }
         }
     }
+}
+
+#[test]
+fn a_foreign_watch_can_unsubscribe_without_sampling_its_clock() {
+    use super::probe::{ClockOp, Observer, Subscription};
+    use crate::graphwar_game_client::GraphwarGameClient;
+    use crate::graphwar_event::{GraphwarEvent, NameInfoEvent};
+    struct Watch(Rc<Cell<usize>>, Rc<RefCell<Option<Subscription>>>);
+    impl Observer for Watch {
+        fn delivery(&self, _: &EventInfo) {
+            self.1.borrow_mut().take();
+        }
+        fn step(&self) {}
+        fn clock(&self, op: ClockOp) {
+            if op == ClockOp::Read {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+    }
+    let _guard = ClockGuard;
+    NOW.set(Some(Instant::now()));
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    let mut player = GraphwarReplayPlayer::new(vec![EventInfo {
+        tick: 0,
+        event: GraphwarEvent::NameInfo(NameInfoEvent { entity_id: 1, name: "test".into() }),
+    }]);
+    let reads = Rc::new(Cell::new(0));
+    let watch = Rc::new(RefCell::new(None));
+    watch.replace(Some(Subscription::new(&client, Watch(reads.clone(), watch.clone()))));
+    player.process(&mut client);
+    assert!(watch.borrow().is_none());
+    assert_eq!(reads.get(), 1);
 }

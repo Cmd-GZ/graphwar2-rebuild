@@ -100,12 +100,8 @@ impl GraphwarReplayPlayer {
 
     fn dispatch(&mut self, index: usize, client: &mut GraphwarGameClient) {
         self.cursor = Some(index);
-        #[cfg(all(test, not(feature = "player-build")))]
-        crate::_scaffold::replay::player_truth::observe(self, client);
         #[cfg(not(feature = "player-build"))]
-        if let Some(probe) = crate::_scaffold::replay::probe::observer(client) {
-            probe.delivery(&self.events[index]);
-        }
+        crate::_scaffold::replay::probe::deliver(self, client, index);
         client.inject_event(self.events[index].event.clone());
     }
 

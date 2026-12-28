@@ -15,17 +15,24 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
 import tick_platforms as ticks
 from game_client_oracle import START
 from linux_oracle import REPO_ROOT, _require as check
-from player_machine import DI, SI, DX, Machine, rustc_196
+from player_machine import DI, SI, DX, Machine, player_elf_machines, rustc_196
 from replay_injection_scope import Case, MASK, Run, Stopped
 
 SEC = 1_000_000_000
 ELAPSED = SEC + 16_666_666
+BOUNDARY = SEC - START % SEC
 TEXT = b"overflow when subtracting duration from instant"
 # Operation, freeze and clock offsets in ns, final base and freeze offsets, owner trace.
 TESTS = (
     ("toggle_pause", None, [7], 0, 7, "TZt"),
     ("toggle_pause", 7, [9], 2, None, "TYZt"),
     ("toggle_pause", 9, [7], 0, None, "TYZt"),
+    # Crossing a whole second in the subtraction, the reverse, then in the addition.
+    ("toggle_pause", BOUNDARY - 1, [BOUNDARY], 1, None, "TYZt"),
+    ("toggle_pause", BOUNDARY, [BOUNDARY - 1], 0, None, "TYZt"),
+    ("toggle_pause", 7, [7 + BOUNDARY], BOUNDARY, None, "TYZt"),
+    # This exact duration cannot be represented by a u64 nanosecond counter.
+    ("toggle_pause", 7, [7 + 2**64], 2**64, None, "TYZt"),
     ("inject", None, [10 * SEC], 10 * SEC - ELAPSED, None, "ITSPYst"),
     (
         "inject",
@@ -116,6 +123,7 @@ def probe(path, case, previous):
     check(taken == samples and len(panic) == int(overflow), (op, taken, panic))
     check(m.rd(h + 40, 12) == struct.pack("<QI", *duration))
     check(out["times"][0] == base_end, (op, out["times"]))
+    check(m.rd(h + 24, 12) == struct.pack("<QI", *divmod(START + base_end, SEC)))
     check(out["times"][2] == (None if frozen_end is None else START + frozen_end))
     check(out["edges"] == edges, (op, out["edges"]))
     if overflow:
@@ -186,6 +194,8 @@ def main():
         parser.error("machine checks require Python assertions")
     if not (args.previous or args.player):
         parser.error("supply at least one unstripped optimized Linux player")
+    machines = player_elf_machines(args.player, args.previous)
+    check(set(machines.values()) == {62}, "Linux x86-64 players required")
     original = exercise()
     for previous, paths in ((True, args.previous), (False, args.player)):
         for path in paths:

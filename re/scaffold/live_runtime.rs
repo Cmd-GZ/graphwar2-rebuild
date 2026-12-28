@@ -51,6 +51,24 @@ impl GraphwarFunctionManager {
     }
 }
 
+// Offline tuple arithmetic. The live clock keeps the full Duration.
+fn total_ns((secs, nanos): (u64, u32)) -> u128 {
+    u128::from(secs) * u128::from(NANOS_PER_SECOND) + u128::from(nanos)
+}
+
+/// Saturating elapsed nanoseconds for a fixed-width diagnostic counter.
+pub fn nanos_between(later: (u64, u32), earlier: (u64, u32)) -> u64 {
+    let elapsed = total_ns(later).saturating_sub(total_ns(earlier));
+    elapsed.min(u128::from(u64::MAX)) as u64
+}
+
+/// Add nanoseconds and normalize the subsecond field.
+pub fn add_nanos(base: (u64, u32), delta: u64) -> (u64, u32) {
+    let ns = total_ns(base) + u128::from(delta);
+    let second = u128::from(NANOS_PER_SECOND);
+    ((ns / second) as u64, (ns % second) as u32)
+}
+
 /// Iteration counters observed during a single [`GraphwarGameClient::process`] call.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct FrameTicks {

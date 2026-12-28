@@ -364,8 +364,17 @@ impl GraphwarTurnManager {
 
     /// Check whether `entity_id` is an active soldier or active player on the current turn.
     pub fn is_on_turn(&self, entity_id: u32) -> bool {
-        self.get_current_turn_soldiers().contains(&entity_id)
-            || self.get_current_turn_players().contains(&entity_id)
+        for soldier in self.get_current_turn_soldiers() {
+            if soldier == entity_id {
+                return true;
+            }
+        }
+        for player in self.get_current_turn_players() {
+            if player == entity_id {
+                return true;
+            }
+        }
+        false
     }
 
     /// Return `Some(end_of_turn_tick)` when the low bit of `timer_on` is set.
