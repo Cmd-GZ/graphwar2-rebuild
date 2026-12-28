@@ -79,6 +79,8 @@ class Queries:
             g.trace(site + 5, leave)
 
     def campaign(self):
+        isolated_visits = defaultdict(int)
+        opening_visits = defaultdict(int)
         for level, (_, _, _, accept) in callbacks().items():
             g = Campaign()
             self.attach(g)
@@ -86,6 +88,8 @@ class Queries:
             del g
             gc.collect()
             if level in VERSUS:
+                # Full openings and isolated callbacks visit some of the same instructions.
+                before = {s: len(log) for s, log in self.by_site.items()}
                 g = Predicate(level, accept)
                 self.attach(g)
                 def paths(u, pc):
@@ -102,9 +106,23 @@ class Queries:
                     assert g.rq(g.managers[5] - 8) == 0
                     observed += 1
                     self.layout.clear()
-                assert observed > 0
+                sites = sorted(s for s in self.by_site if self.ctx.fde_extent(s)[0] == accept)
+                assert len(sites) == 3 and observed > 0
+                for i, site in enumerate(sites):
+                    logs = self.by_site[site]
+                    assert {key for _, key, _ in logs} == {bot if i else 90}
+                    full = before.get(site, 0)
+                    isolated = len(logs) - full
+                    assert isolated > 0
+                    owner = 'opponent' if i else 'human'
+                    isolated_visits[owner] += isolated
+                    opening_visits[owner] += full
+                    print(f'level {level} {site:#x}: isolated {isolated}, opening {full}')
                 del g
                 gc.collect()
+
+        assert isolated_visits == {'human': 245, 'opponent': 977}, isolated_visits
+        assert opening_visits == {'human': 8, 'opponent': 29}, opening_visits
 
     def lobby(self):
         g = Campaign()
@@ -173,14 +191,64 @@ class Queries:
         return ('\n'.join(rows) + '\n').encode()
 
 
+class NativePaths(Predicate):
+    """Run level 5 with the real path finder, preserving the captured closure."""
+
+    def invoke(self, addr, *args, **kwargs):
+        if addr == getattr(self, 'accept', None):
+            return self.invoke_sparse(addr, *args)
+        return super().invoke(addr, *args, **kwargs)
+
+    def prepare_paths(self, entities):
+        def paths(u, pc):
+            assert self.rq(self.managers[5] - 8) == 1
+            self.path_calls += 1
+            self.log.append('paths')
+
+        def soldiers(u, _):
+            assert self.rq(self.managers[5] - 8) == 1
+            it = u.reg_read(SI)
+            assert self.rq(it) == self.rq(self.managers[5] + 24)
+            self.log.append((self.rq(u.reg_read(SP)) - 5, self.u32(self.rq(it + 40))))
+
+        self.trace(0x467530, paths)
+        self.trace(COLLECT, soldiers)
+
+
+def check_native_paths():
+    """Change only a blocked soldier's owner after the geometry controls."""
+    g = NativePaths(5, callbacks()[5][-1])
+    assert sorted(g.humans) == [91, 92] and sorted(g.bots) == [94, 95]
+    coords = {91: (-16., -8.), 92: (-16., 8.), 94: (16., -8.), 95: (16., 8.)}
+    blocked = (16., 8., 2.)
+
+    def check(circle, want):
+        g.log = []
+        got = g.run('native', coords, {}, circle)
+        assert got['accept'] == want and got['calls'] == 1, got
+        assert g.log == ['paths', (0x4a0e72, 90), (0x4a0f5e, 93), (0x4a0f5e, 93)], g.log
+        assert g.rq(g.managers[5] - 8) == 0
+
+    for circle, want in ((None, True), (blocked, False), ((16., -8., 2.), False), (None, True)):
+        check(circle, want)
+    for owner, want in ((93, False), (800, True), (93, False)):
+        g.invoke(0x442330, g.managers[5] + 24, 95, owner)
+        assert 95 in g.owned(owner)
+        check(blocked, want)
+    print('level 5: 4 geometry and 3 ownership controls (separate from ledger visits)')
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__)
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument('--write', action='store_true')
     mode.add_argument('--check', action='store_true')
     args = ap.parse_args()
+    if not __debug__:
+        ap.error('the machine-code checks need Python assertions; run without -O')
     queries = Queries()
     raw = queries.render()
+    check_native_paths()
     if args.write:
         OUT.write_bytes(raw)
     else:

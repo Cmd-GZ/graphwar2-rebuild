@@ -37,11 +37,11 @@ impl crate::graphwar_event_handler::GraphwarEventHandler {
     /// Only diagnostic callers collect a trace. The game pump returns no list.
     pub fn process_observed(&mut self) -> Vec<crate::events::Event> {
         let mut delivered = Vec::new();
-        while let Some((event, subscribed)) = self.process_next_event() {
+        self.process_events_with(|event, subscribed| {
             if subscribed {
                 delivered.push(event.event());
             }
-        }
+        });
         delivered
     }
 }

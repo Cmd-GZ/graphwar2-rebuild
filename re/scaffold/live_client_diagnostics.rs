@@ -54,8 +54,12 @@ impl Observer for ReplayStats {
         with_mut(self.key(), |diag| diag.ticks_processed = diag.ticks_processed.wrapping_add(1));
     }
 
-    fn dispatched(&self, client: &GraphwarGameClient, event: &crate::graphwar_event::GraphwarEvent) {
-        with_mut(self.key(), |diag| observe_dispatched_event(client, event, true, diag));
+    fn dispatched(
+        &self,
+        modules: &RefCell<crate::graphwar_module_container::GraphwarModuleContainer>,
+        event: &crate::graphwar_event::GraphwarEvent,
+    ) {
+        with_mut(self.key(), |diag| observe_dispatched_event(modules, event, true, diag));
     }
 }
 

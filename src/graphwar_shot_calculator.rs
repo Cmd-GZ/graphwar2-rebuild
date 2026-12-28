@@ -84,18 +84,15 @@ impl GraphwarShotCalculator {
         step: f64,
     ) -> Vec<Vector2D<f64>> {
         use crate::math_function::hypot;
-        let evaluate = |x, y| {
-            #[cfg(all(test, not(feature = "player-build")))]
-            crate::_scaffold::sampler::truth::record(x, y, 0.0);
-            function.evaluate(x, y, 0.0)
-        };
+        #[cfg(all(test, not(feature = "player-build")))]
+        let function = crate::_scaffold::sampler::truth::Traced(function);
         let mut points = Vec::new();
         points.push(Vector2D::new(x0, y0));
         let mut x = if flip { -x0 } else { x0 };
         let mut y = y0;
         'next: for _ in 0..point_budget(step) {
             let k1 = if mode == FunctionMode::DiffEqFunction {
-                evaluate(x, y)
+                function.evaluate(x, y, 0.0)
             } else {
                 0.0
             };
@@ -105,12 +102,12 @@ impl GraphwarShotCalculator {
                 let mid = (lo + hi) * 0.5;
                 let h = mid - x;
                 let next_y = match mode {
-                    FunctionMode::NormalFunction => evaluate(mid, 0.0),
+                    FunctionMode::NormalFunction => function.evaluate(mid, 0.0, 0.0),
                     FunctionMode::DiffEqFunction => {
                         let half = x + h * 0.5;
-                        let k2 = evaluate(half, y + k1 * h * 0.5);
-                        let k3 = evaluate(half, y + k2 * h * 0.5);
-                        let k4 = evaluate(x + h, y + k3 * h);
+                        let k2 = function.evaluate(half, y + k1 * h * 0.5, 0.0);
+                        let k3 = function.evaluate(half, y + k2 * h * 0.5, 0.0);
+                        let k4 = function.evaluate(x + h, y + k3 * h, 0.0);
                         y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
                     }
                 };
@@ -127,7 +124,7 @@ impl GraphwarShotCalculator {
                 if mode == FunctionMode::NormalFunction {
                     // Reset both bisection bounds if the half-step chord is not strictly shorter.
                     let half = (x + mid) * 0.5;
-                    let half_y = evaluate(half, 0.0);
+                    let half_y = function.evaluate(half, 0.0, 0.0);
                     if !(chord > hypot(half - x, half_y - y)) {
                         lo = x;
                         hi = half;

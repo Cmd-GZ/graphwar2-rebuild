@@ -95,14 +95,19 @@ pub(crate) mod truth {
         static INPUTS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
     }
 
-    pub(crate) fn record(x: f64, y: f64, dy: f64) {
-        INPUTS.with(|trace| {
-            if let Some(bytes) = trace.borrow_mut().as_mut() {
-                for v in [x, y, dy] {
-                    bytes.extend(v.to_le_bytes());
+    pub(crate) struct Traced<'a>(pub(crate) &'a MathFunction);
+
+    impl Traced<'_> {
+        pub(crate) fn evaluate(&self, x: f64, y: f64, dy: f64) -> f64 {
+            INPUTS.with(|trace| {
+                if let Some(bytes) = trace.borrow_mut().as_mut() {
+                    for v in [x, y, dy] {
+                        bytes.extend(v.to_le_bytes());
+                    }
                 }
-            }
-        });
+            });
+            self.0.evaluate(x, y, dy)
+        }
     }
 
     fn digest(bytes: &[u8]) -> String {

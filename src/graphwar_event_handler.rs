@@ -307,12 +307,14 @@ impl GraphwarEventHandler {
         callbacks.insert(id, callback);
     }
 
-    /// Pops and dispatches a single event, releasing the queue borrow beforehand so callbacks may enqueue new events.
+    /// Run one event for a diagnostic caller.
+    #[cfg(not(feature = "player-build"))]
     pub fn process_next_event(&mut self) -> Option<(GraphwarEvent, bool)> {
         self.process_next_event_if(|_| true)
     }
 
-    /// Pops until an accepted event is found and dispatches it, returning `(event, had_subscribers)`.
+    /// Skip filtered events in the session harness.
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     pub(crate) fn process_next_event_if(
         &mut self,
         accept: impl Fn(&GraphwarEvent) -> bool,
@@ -339,11 +341,16 @@ impl GraphwarEventHandler {
 
     /// Drains and dispatches events until the primary queue is empty.
     pub fn process_events(&mut self) {
+        self.process_events_with(|_, _| {});
+    }
+
+    pub(crate) fn process_events_with(&mut self, mut after: impl FnMut(&GraphwarEvent, bool)) {
         loop {
             let Some(event) = self.queue.borrow_mut().get_event() else {
                 break;
             };
-            self.dispatch(&event);
+            let subscribed = self.dispatch(&event);
+            after(&event, subscribed);
         }
     }
 

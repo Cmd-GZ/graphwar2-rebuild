@@ -207,9 +207,8 @@ impl GraphwarGameClient {
     pub fn process_events(&mut self) {
         #[cfg(not(feature = "player-build"))]
         if let Some(probe) = crate::_scaffold::replay::probe::observer(self) {
-            while let Some((event, _)) = self.event_handler.process_next_event() {
-                probe.dispatched(self, &event);
-            }
+            self.event_handler
+                .process_events_with(|event, _| probe.dispatched(&self.modules, event));
             #[cfg(test)]
             probe.pumped(self);
             return;

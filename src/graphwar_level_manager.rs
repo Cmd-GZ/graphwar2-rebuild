@@ -34,8 +34,6 @@ pub const MAX_LEVEL_INDEX: u32 = 20;
 /// Geometric and path-connectivity checks evaluated after each candidate entity placement.
 struct CampaignLayout<'a> {
     humans: &'a [u32],
-    #[cfg(test)]
-    bots: &'a [u32],
     targets: &'a [u32],
 }
 
@@ -162,33 +160,6 @@ impl CampaignLayout<'_> {
         }
         ok
     }
-
-    #[cfg(test)]
-    fn accepts<P>(
-        &self,
-        level: usize,
-        position: impl FnMut(u32) -> [f64; 2],
-        is_obstacle: impl FnMut([f64; 2]) -> bool,
-        paths: impl FnOnce() -> P,
-    ) -> bool
-    where
-        P: FnMut(u32, &[u32]) -> Option<bool>,
-    {
-        match level {
-            0 | 1 | 16 => self.slope(position),
-            2 => self.barrier(Barrier::Reachable, position, is_obstacle, paths),
-            3 => true,
-            4 => self.barrier(Barrier::Beyond(15.0), position, is_obstacle, paths),
-            7 => self.barrier(Barrier::Beyond(10.0), position, is_obstacle, paths),
-            12 => self.barrier(Barrier::HitOnly, position, is_obstacle, paths),
-            6 | 17 => self.connected(true, position, paths),
-            8 | 10 | 13 => self.connected(false, position, paths),
-            5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => {
-                Self::versus(self.humans, || self.bots.to_vec(), paths())
-            }
-            _ => unreachable!("invalid campaign index"),
-        }
-    }
 }
 
 enum Barrier {
@@ -251,8 +222,6 @@ impl<'a> TargetAttempt<'a> {
         let shooter = self.soldiers.get_all_soldiers().next().expect("campaign soldier");
         CampaignLayout {
             humans: std::slice::from_ref(shooter),
-            #[cfg(test)]
-            bots: &[],
             targets,
         }
     }

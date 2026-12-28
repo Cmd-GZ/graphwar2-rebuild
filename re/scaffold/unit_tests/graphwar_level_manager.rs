@@ -31,6 +31,45 @@
         assert_eq!(locks(), [false; 3]);
     }
 
+    // Keep the recorded iteration order for the path and position traces.
+    fn fixture_accepts<P>(
+        layout: &CampaignLayout<'_>,
+        level: usize,
+        opponents: impl FnMut() -> Vec<u32>,
+        position: impl FnMut(u32) -> [f64; 2],
+        is_obstacle: impl FnMut([f64; 2]) -> bool,
+        paths: impl FnOnce() -> P,
+    ) -> bool
+    where
+        P: FnMut(u32, &[u32]) -> Option<bool>,
+    {
+        match level {
+            0 | 1 | 16 => layout.slope(position),
+            2 => layout.barrier(Barrier::Reachable, position, is_obstacle, paths),
+            3 => true,
+            4 => layout.barrier(Barrier::Beyond(15.0), position, is_obstacle, paths),
+            7 => layout.barrier(Barrier::Beyond(10.0), position, is_obstacle, paths),
+            12 => layout.barrier(Barrier::HitOnly, position, is_obstacle, paths),
+            6 | 17 => layout.connected(true, position, paths),
+            8 | 10 | 13 => layout.connected(false, position, paths),
+            5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => {
+                CampaignLayout::versus(layout.humans, opponents, paths())
+            }
+            _ => unreachable!("invalid campaign index"),
+        }
+    }
+
+    fn fixture_soldiers(humans: &[u32], bots: &[u32], bot: u32) -> RefCell<SoldierTable> {
+        let mut soldiers = SoldierTable::default();
+        for &id in humans {
+            soldiers.set_silent(id, 90);
+        }
+        for &id in bots {
+            soldiers.set_silent(id, bot);
+        }
+        RefCell::new(soldiers)
+    }
+
     #[test]
     fn original_layout_callbacks_and_probe_sequences() {
         use crate::graphwar_event_handler::GraphwarEventHandler;
@@ -42,15 +81,19 @@
         use std::rc::{Rc, Weak};
         let rows = include_str!("../../fixtures/campaign_layout_truth.jsonl");
         let mut count = 0;
+        let mut versus_cases = 0;
+        let mut opponent_queries = 0usize;
         for raw in rows.lines() {
             let row: Value = serde_json::from_str(raw).unwrap();
             let ids = |k: &str| serde_json::from_value::<Vec<u32>>(row[k].clone()).unwrap();
             let level = row["level"].as_u64().unwrap() as usize;
             let layout = CampaignLayout {
                 humans: &ids("humans"),
-                bots: &ids("bots"),
                 targets: &ids("targets"),
             };
+            let bots = ids("bots");
+            let bot = 91 + SETUPS[level].soldiers;
+            let soldiers = fixture_soldiers(layout.humans, &bots, bot);
             for c in row["cases"].as_array().unwrap() {
                 let name = format!("level_{level} {}", c["name"]);
                 let coords: HashMap<u32, [f64; 2]> =
@@ -82,8 +125,10 @@
                     CampaignLayout::reaches(&paths, source, goals)
                 };
                 let mut positions = Vec::new();
-                let accept = layout.accepts(
+                let accept = fixture_accepts(
+                    &layout,
                     level,
+                    || bots.clone(),
                     |id| {
                         positions.push(id);
                         coords[&id]
@@ -102,22 +147,29 @@
                 // tools/owner_queries.py observes one opposing lookup per
                 // human in each versus sample, even for an empty path table.
                 if matches!(level, 5 | 9 | 11 | 14 | 15 | 18 | 19 | 20) {
+                    // The live table may iterate in a different order. Compare the
+                    // verdict and query count separately from the recorded trace.
+                    let soldiers = soldiers.borrow();
+                    let humans = soldiers.get_soldiers_from_owner(90);
                     let mut queries = 0;
                     let accepted = CampaignLayout::versus(
-                        layout.humans,
+                        &humans,
                         || {
                             queries += 1;
-                            layout.bots.to_vec()
+                            soldiers.get_soldiers_from_owner(bot)
                         },
                         |id, goals| CampaignLayout::reaches(&paths, id, goals),
                     );
                     assert_eq!(queries, layout.humans.len(), "{name} opponent queries");
                     assert_eq!(json!(accepted), c["accept"], "{name} versus");
+                    versus_cases += 1;
+                    opponent_queries += queries;
                 }
                 count += 1;
             }
         }
         assert_eq!(count, 592);
+        assert_eq!((versus_cases, opponent_queries), (245, 977));
     }
 
     /// Replay every complete candidate at 0x46716a. This also covers terrain
@@ -141,6 +193,7 @@
         }
         let mut attempts = 0;
         let mut path_calls = 0;
+        let mut versus_attempts = 0;
         for line in include_str!("../../fixtures/campaign_open_truth.jsonl").lines() {
             let raw: serde_json::Value = serde_json::from_str(line).unwrap();
             if raw.get("level").is_none() {
@@ -156,9 +209,9 @@
                 soldier_ids.into_iter().partition(|&id| id <= bot_player);
             let layout = CampaignLayout {
                 humans: &humans,
-                bots: &bots,
                 targets: &targets,
             };
+            let soldiers = fixture_soldiers(&humans, &bots, bot_player);
             let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
             let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
             let mut handler = GraphwarEventHandler::new(queue.clone());
@@ -178,8 +231,10 @@
                         positions.borrow().set_position(id, [x, y, r].into());
                     }
                     let mut called = false;
-                    let accept = layout.accepts(
+                    let accept = fixture_accepts(
+                        &layout,
                         level,
+                        || bots.clone(),
                         |id| {
                             let p = positions.borrow().get_position(id).unwrap();
                         let (x, y) = (p.pos_x, p.pos_y);
@@ -199,11 +254,50 @@
                     );
                     assert_eq!(called, candidate.paths.is_some());
                     assert_eq!(accept, candidate.accept, "level_{level} attempt {attempts}");
+                    if !bots.is_empty() {
+                        assert_eq!(
+                            versus(&soldiers, &modules, 90, bot_player),
+                            candidate.accept,
+                            "level_{level} live attempt {attempts}"
+                        );
+                        versus_attempts += 1;
+                    }
                     path_calls += usize::from(called);
                 }
             }
         }
         assert_eq!((attempts, path_calls), (105, 100));
+        assert_eq!(versus_attempts, 8);
+    }
+
+    #[test]
+    fn versus_rechecks_paths_and_soldier_ownership() {
+        // Linux level_5 (0x4a0db0) with native paths (0x467530).
+        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::new(queue.clone());
+        let positions = GraphwarPlanePosManager::with_queue(queue.clone());
+        let obstacles = GraphwarObstacleManager::new(&mut handler, queue, Rc::downgrade(&modules));
+        let soldiers = fixture_soldiers(&[91, 92], &[94, 95], 93);
+        for (id, x, y) in [(91, -16., -8.), (92, -16., 8.), (94, 16., -8.), (95, 16., 8.)] {
+            positions.borrow().set_position(id, [x, y, 0.5].into());
+        }
+        modules.borrow_mut().add_module(positions);
+        modules.borrow_mut().add_module(obstacles.clone());
+        assert!(versus(&soldiers, &modules, 90, 93));
+        for y in [8., -8.] {
+            obstacles.borrow().add_obstacle([16., y], 2.);
+            assert!(!versus(&soldiers, &modules, 90, 93));
+            obstacles.borrow().clear_obstacles();
+        }
+        assert!(versus(&soldiers, &modules, 90, 93));
+
+        // Keep the blocked soldier in the grid while changing its owner.
+        obstacles.borrow().add_obstacle([16., 8.], 2.);
+        for (owner, expected) in [(93, false), (800, true), (93, false)] {
+            soldiers.borrow_mut().set_silent(95, owner);
+            assert_eq!(versus(&soldiers, &modules, 90, 93), expected);
+        }
     }
 
     #[test]

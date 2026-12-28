@@ -205,7 +205,7 @@ pub(crate) fn flush_receive_summary(
 
 #[cfg(not(feature = "player-build"))]
 pub(crate) fn observe_dispatched_event(
-    core: &GraphwarGameClient,
+    modules: &RefCell<GraphwarModuleContainer>,
     entry: &GraphwarEvent,
     is_replay: bool,
     diag: &mut crate::_scaffold::live_client_diagnostics::LiveClientDiagnostics,
@@ -215,15 +215,15 @@ pub(crate) fn observe_dispatched_event(
             if *alive {
                 diag.dead_since_tick.remove(entity_id);
             } else {
-                let tick = core
-                    .get_module::<LifeState>()
-                    .borrow()
-                    .get_death_tick(*entity_id)
-                    .unwrap_or_else(|| {
-                        core.get_module::<GraphwarTickHandler>()
-                            .borrow()
-                            .current_tick()
-                    });
+                let tick = {
+                    let life = modules.borrow().get_module::<LifeState>().unwrap();
+                    let state = life.borrow();
+                    state.get_death_tick(*entity_id).unwrap_or_else(|| {
+                        let clock = modules.borrow().get_module::<GraphwarTickHandler>().unwrap();
+                        let clock = clock.borrow();
+                        clock.current_tick()
+                    })
+                };
                 diag.dead_since_tick.entry(*entity_id).or_insert(tick);
             }
         }
@@ -1415,7 +1415,7 @@ impl LiveGameClient {
         }) {
             #[cfg(not(feature = "player-build"))]
             crate::_scaffold::live_client_diagnostics::with_mut(self.diag_key(), |diag| {
-                observe_dispatched_event(core, &_entry, is_replay, diag);
+                observe_dispatched_event(&core.modules, &_entry, is_replay, diag);
             });
         }
         #[cfg(not(feature = "player-build"))]

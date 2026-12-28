@@ -209,6 +209,8 @@ class Probe:
         self.trial(first, {1: second})
         self.trial(second, {1: first})
         self.trial(first, {0: second, 1: "关卡🎯".encode()}, rotate=True)
+        # Isolate a change of Rc from the word changes in the last key case.
+        self.trial(first, {}, rotate=True)
         if negative:
             self.reject(first, second)
 
@@ -257,10 +259,14 @@ class LinuxProbe(Probe):
         self.calls, self.pcs = {}, {}
         self.methods = []
         self.guard = None
-        # A new root.backend is planted at each action boundary in trial 7.
-        # Record which Rc is actually used rather than faking a fresh read.
+        # Video changes the root layout. It does not determine which client
+        # boundary survives optimization. Every expected borrow is checked below.
+        self.client_inlined = self.inline and not any(
+            name.endswith("::GraphwarBackend>::start_client_to_local_server")
+            for _, name in m.symbols
+        )
         if not self.original:
-            self.owners = (0, 1, 1) if variant == "inline/player" else (0, 0, 0)
+            self.owners = (0, 1, 1) if self.client_inlined else (0, 0, 0)
         self.attach()
         if self.original:
             self.button = 0x3B0830
@@ -283,7 +289,7 @@ class LinuxProbe(Probe):
             return
         self.hook(m.pick("::GraphwarGameServer>::new"), 0)
         self.hook(m.pick("::GraphwarGameServer>::start"), "start")
-        if variant == "inline/player":
+        if self.client_inlined:
             self.inline_client()
         else:
             self.hook(m.pick("::GraphwarBackend>::start_client_to_local_server"), 1)
@@ -361,7 +367,7 @@ class LinuxProbe(Probe):
             m.wr(obj, bytes(128))
             u.reg_write(x86.UC_X86_REG_RAX, obj)
         elif self.inline and i == 1:
-            eq(obj, rc if self.variant == "inline/player" else rc + 24)
+            eq(obj, rc if self.client_inlined else rc + 24)
             eq(m.u32(rc + 0x78), 0)
             m.wq(rc + 0x1F8, 0 if self.guard == "client" else 1)
             if self.guard == "server":
@@ -402,14 +408,27 @@ class LinuxProbe(Probe):
     def trial(self, *args, **kwargs):
         self.handler_count = 0
         self.server = None
-        # The second backend is already hosting a valid test server when
-        # the ordinary build reloads it following the first action of trial 7.
+        # A reloaded backend must already host a server in either rotation trial.
         for i, rc in enumerate(self.backends):
             self.m.wq(rc + 0x78, 0 if i else self.no_server)
             self.m.wq(rc + 0x1F8, 0)
         result = super().trial(*args, **kwargs)
         eq(self.handler_count, 0 if self.original else 1)
         return result
+
+    def reject_wrong_backend(self):
+        # Keep the level constant. Test the observed RefCell borrow, with
+        # only the predicted receiver sequence inverted.
+        owners = self.owners
+        self.owners = (0, 0, 0) if self.original else (0, 1, 2)
+        try:
+            self.trial(b"level_2", {}, rotate=True)
+        except AssertionError as err:
+            eq(err.args, ((0, MASK),))
+        else:
+            raise AssertionError("wrong backend accepted")
+        finally:
+            self.owners = owners
 
     def run(self, negative):
         super().run(negative)
@@ -420,10 +439,12 @@ class LinuxProbe(Probe):
             for self.guard in ("server", "client"):
                 self.trial(b"level_2", {})
             self.guard = None
+        if negative:
+            self.reject_wrong_backend()
         print(
             self.variant,
-            "7 key cases",
-            "2 rejected" if negative else "",
+            "7 key cases, 1 Rc-only rotation",
+            "2 stale keys and 1 wrong backend rejected" if negative else "",
             "2 early exits" if self.inline else "",
         )
         print("  fields", " ".join(f"{k}={v:#x}" for k, v in self.pcs.items()))
@@ -479,7 +500,7 @@ def main():
             *(hex(x) for x in p.reads),
             "calls",
             *(hex(x) for x in p.calls),
-            "7 cases",
+            "7 key cases, 1 Rc-only rotation",
             "2 rejected" if cfg.negative else "",
         )
 

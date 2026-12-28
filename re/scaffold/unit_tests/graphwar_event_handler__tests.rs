@@ -102,6 +102,73 @@
         assert!(queue.borrow().is_empty());
     }
 
+    #[test]
+    fn replay_observes_after_each_dispatch_and_after_empty_pumps() {
+        use crate::_scaffold::replay::probe::{Observer, Subscription};
+        use crate::graphwar_game_client::GraphwarGameClient;
+        use crate::graphwar_game_recorder::EventInfo;
+        use crate::graphwar_module_container::GraphwarModuleContainer;
+
+        #[derive(Debug, PartialEq)]
+        enum Step {
+            Callback,
+            Seen(Event),
+            Done,
+        }
+
+        struct Trace(Rc<RefCell<Vec<Step>>>);
+
+        impl Observer for Trace {
+            fn delivery(&self, _: &EventInfo) {}
+            fn step(&self) {}
+
+            fn dispatched(&self, modules: &RefCell<GraphwarModuleContainer>, event: &GraphwarEvent) {
+                assert!(modules.try_borrow_mut().is_ok());
+                self.0.borrow_mut().push(Step::Seen(event.event()));
+            }
+
+            fn pumped(&self, client: &GraphwarGameClient) {
+                assert!(client.event_queue.borrow().is_empty());
+                self.0.borrow_mut().push(Step::Done);
+            }
+        }
+
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut client = GraphwarGameClient {
+            event_handler: GraphwarEventHandler::new(queue.clone()),
+            event_queue: queue.clone(),
+            modules: Rc::default(),
+        };
+        let steps = Rc::new(RefCell::new(Vec::new()));
+        let trace = steps.clone();
+        let pending = queue.clone();
+        client.subscribe_to_event("tick_request_event", Box::new(move |_| {
+            trace.borrow_mut().push(Step::Callback);
+            pending.borrow_mut().add_event(GraphwarEvent::GameHeartbeat(ge::GameHeartbeatEvent {}));
+        }));
+        let watch = Subscription::new(&client, Trace(steps.clone()));
+        let counts = client.event_handler.subscribers();
+        let enqueue = || queue.borrow_mut().add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));
+
+        enqueue();
+        client.process_events();
+        client.process_events();
+        assert_eq!(client.event_handler.subscribers(), counts);
+        assert_eq!(*steps.borrow(), [
+            Step::Callback, Step::Seen(Event::TickRequest), Step::Seen(Event::GameHeartbeat),
+            Step::Done, Step::Done,
+        ]);
+
+        steps.borrow_mut().clear();
+        enqueue();
+        client.event_handler.process_events();
+        drop(watch);
+        enqueue();
+        client.process_events();
+        assert_eq!(*steps.borrow(), [Step::Callback, Step::Callback]);
+        assert!(queue.borrow().is_empty());
+    }
+
     #[path = "../../tests/support/random_state.rs"]
     mod random_state;
 

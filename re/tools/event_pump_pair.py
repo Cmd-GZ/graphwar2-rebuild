@@ -5,7 +5,9 @@ Run both guests in Unicorn with deterministic RandomState keys, an empty queue
 and an empty subscription map. Use the guest name manager and its two real
 callbacks. NameInfo observers are inert probe callbacks. Borrow conflicts are
 injected at pump entry or the first observer, stopping at the panic entry.
-No sockets, engine, real threads or fixture writes.
+A fresh handler exercises empty-map delivery and destruction separately.
+Use --previous-handler with the matching earlier source when checking an
+out-of-line dispatch build. No sockets, engine, real threads or fixture writes.
 """
 
 import argparse
@@ -18,13 +20,17 @@ import struct
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RAX, X86_REG_RIP
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
+from capstone.x86 import (
+    X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RAX, X86_REG_RDI, X86_REG_RIP,
+    X86_REG_RSI, X86_REG_RSP,
+)
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, x86_const
 
 from linux_oracle import REF_DIR, REPO_ROOT, LinuxOracle, _require as check
-from player_machine import AX, DI, DX, IP, SI, SP, Machine
+from player_machine import AX, DI, DX, IP, SI, SP, Machine, rustc_196
 
 REFERENCE = REF_DIR / "game/libgraphwarrust.so"
 HANDLER = "src/graphwar_event_handler.rs"
@@ -48,14 +54,16 @@ def linux_sites(vm):
         subscribe=0x3D38F0,
         pump=0x3D3630,
         add=0x3D3530,
+        append=(0x3D3530, None, None),
         flush=0x3D3410,
         panic=0x9252F0,
         panic_return=0x3D38B7,
         location=(467, 42),
         keys=vm.rq(0x9BA778 + 8),
         ident=0x9C10C0,
-        dispatch=0x3D3841,
-        drop=0x3D3893,
+        dispatch=(0x3D3841,),
+        event_slot=0x50,
+        drop=(0x3D3893,),
         callback=0x3D372D,
         drop_staged=0x3D34F3,
         clone_staged=(0x3D34AE,),
@@ -64,18 +72,91 @@ def linux_sites(vm):
     )
 
 
-def player_sites(vm):
+class Build(NamedTuple):
+    library: Path
+    previous_handler: Path | None
+
+    def __str__(self):
+        return str(self.library)
+
+
+def inline_delivery(body, callback, drops, trap):
+    """Derive the event stack slot from the callback and every normal drop.
+
+    On the supported builds, the event has been moved into its final slot at
+    the instruction following the queue release. The last release, after the
+    panic call, only runs when the queue had no event. A loop specialized for
+    an empty subscriber map has a second populated-queue release/drop pair.
+    """
+    prior = {i.address: prev for prev, i in zip(body, body[1:])}
+    slots = set()
+    for call, arg in [(callback, X86_REG_RSI)] + [(i, X86_REG_RDI) for i in drops]:
+        mov = prior[call.address]
+        check(mov.mnemonic == "mov", ("missing event address", hex(call.address)))
+        dst, src = mov.operands
+        check(dst.type == X86_OP_REG and dst.reg == arg and src.type == X86_OP_REG)
+        [disp] = {
+            i.operands[1].mem.disp for i in body
+            if i.address < call.address and i.mnemonic == "lea"
+            and i.operands[0].reg == src.reg and i.operands[1].mem.base == X86_REG_RSP
+            and not i.operands[1].mem.index
+        }
+        slots.add(disp)
+    [offset] = slots
+    check(offset > 0 and offset % 8 == 0, ("invalid event slot", offset))
+    releases = []
+    borrow = set()
+    for ins in body:
+        if ins.mnemonic != "mov":
+            continue
+        dst, src = ins.operands
+        if (dst.type != X86_OP_MEM or dst.size != 8 or dst.mem.index
+                or dst.mem.disp != 16 or src.type != X86_OP_IMM):
+            continue
+        if src.imm & MASK == MASK:
+            borrow.add(dst.mem.base)
+        elif src.imm == 0 and ins.address < trap.address:
+            releases.append((ins.address + ins.size, dst.mem.base))
+    check(len(releases) == len(drops) in (1, 2), ("delivery paths", releases))
+    check(len(borrow) == 1 and {reg for _, reg in releases} == borrow, "queue register")
+    return tuple(pc for pc, _ in releases), offset
+
+
+def inline_append(body):
+    """Find the completed NameInfo before the queue chooses FIFO or staging."""
+    matches = []
+    for tag, store, flag in zip(body, body[1:], body[2:]):
+        if tag.mnemonic != "movabs" or store.mnemonic != "mov" or flag.mnemonic != "cmp":
+            continue
+        reg, imm = tag.operands
+        if imm.type != X86_OP_IMM or imm.imm & MASK != HIGH + 60:
+            continue
+        dst, src = store.operands
+        check(dst.type == X86_OP_MEM and dst.size == 8 and dst.mem.base == X86_REG_RSP
+              and not dst.mem.index and src.type == X86_OP_REG and src.reg == reg.reg)
+        guard, off = flag.operands
+        check(guard.type == X86_OP_MEM and guard.size == 1 and not guard.mem.index
+              and guard.mem.disp == 80 and off.type == X86_OP_IMM and off.imm == 0)
+        base = flag.reg_name(guard.mem.base).upper()
+        matches.append((flag.address, dst.mem.disp, getattr(x86_const, "UC_X86_REG_" + base)))
+    [append] = matches
+    return append
+
+
+def player_sites(vm, previous_handler):
     """Resolve call sites per build. Event drop glue has multiple copies."""
     md = Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
 
-    def calls(pc, *, before_return=False):
+    def calls(pc, *, before_return=False, body=None):
         end = min(p for p, _ in vm.symbols if p > pc)
         result = []
         for ins in md.disasm(vm.rd(pc, end - pc), pc):
             # The pump and flush also drop on unwind after their normal epilogues.
             if before_return and ins.mnemonic == "ret":
                 return result
+            if body is not None:
+                body.append(ins)
             if ins.mnemonic != "call":
                 continue
             arg = ins.operands[0]
@@ -101,17 +182,25 @@ def player_sites(vm):
         check(len(hits) == 1, ("expected one call", targets, [hex(i.address) for i in hits]))
         return hits[0]
 
-    pump = vm.pick("::GraphwarEventHandler>::process_events")
-    dispatch = vm.pick("::GraphwarEventHandler>::dispatch")
-    emit = vm.pick("::GraphwarNameManager>::send_all_info_events")
-    flush = vm.pick("::GraphwarEventQueue>::send_buffer")
-    add = vm.pick("::GraphwarEventQueue>::add_event")
+    # rustc 1.96 can also emit legacy symbols for the application crate.
+    legacy = any(n.endswith("::GraphwarEventHandler::process_events") for _, n in vm.symbols)
+
+    def method(suffix):
+        return suffix.replace(">::", "::") if legacy else suffix
+
+    pump = vm.pick(method("::GraphwarEventHandler>::process_events"))
+    emit = vm.pick(method("::GraphwarNameManager>::send_all_info_events"))
+    flush = vm.pick(method("::GraphwarEventQueue>::send_buffer"))
+    add = vm.pick(method("::GraphwarEventQueue>::add_event"))
     panic = vm.one("core::cell::panic_already_borrowed")
     event = "gw2_rebuild::graphwar_event::GraphwarEvent"
-    drops = vm.sites(f"core::ptr::drop_glue::<{event}>")
-    pump_calls = calls(pump, before_return=True)
+    drop_glue = "drop_in_place" if rustc_196(vm.binary_file) else "drop_glue"
+    drops = vm.sites(f"core::ptr::{drop_glue}{'' if legacy else '::'}<{event}>")
+    body = []
+    pump_calls = calls(pump, before_return=True, body=body)
     flush_calls = calls(flush, before_return=True)
-    emit_calls = calls(emit, before_return=True)
+    emit_body = []
+    emit_calls = calls(emit, before_return=True, body=emit_body)
     clone_event = vm.one(f"<{event} as core::clone::Clone>::clone")
     clone_string = vm.one("<alloc::string::String as core::clone::Clone>::clone")
     if any(dest == clone_event for _, dest in flush_calls):
@@ -123,9 +212,32 @@ def player_sites(vm):
         staged = tuple(i.address for i, dest in flush_calls if dest == clone_string)
         check(staged, "missing staged clone")
         offset = 8
-    site(pump_calls, dispatch)
-    site(emit_calls, add)
+    if any(dest == add for _, dest in emit_calls):
+        site(emit_calls, add)
+        append = (add, None, None)
+    else:
+        append = inline_append(emit_body)
+    if not any(dest in drops for _, dest in flush_calls):
+        clear = vm.pick(method("::GraphwarEventQueue>::clear_buffer"))
+        site(flush_calls, clear)
+        drop_staged = site(calls(clear, before_return=True), *drops)
+    else:
+        drop_staged = site(flush_calls, *drops)
     trap = site(pump_calls, panic)
+    dispatch_name = method("::GraphwarEventHandler>::dispatch")
+    if previous_handler is not None:
+        # A separate helper existed in earlier player builds.
+        entry = vm.pick(dispatch_name)
+        site(pump_calls, entry)
+        dispatch, event_slot = (entry,), None
+        callback = site(calls(entry), "callback")
+        drop_calls = [site(pump_calls, *drops)]
+    else:
+        check(not any(n.endswith((dispatch_name, method("::GraphwarEventHandler>::process_events_with")))
+                      for _, n in vm.symbols), "unexpected out-of-line dispatch")
+        callback = site(pump_calls, "callback")
+        drop_calls = [i for i, dest in pump_calls if dest in drops]
+        dispatch, event_slot = inline_delivery(body, callback, drop_calls, trap)
     [keys] = [
         pc
         for pc, name in vm.symbols
@@ -135,26 +247,28 @@ def player_sites(vm):
     # Keep the panic Location check tied to the source of this player.
     [location] = [
         (i, line.index("borrow_mut") + 1)
-        for i, line in enumerate((REPO_ROOT / HANDLER).read_text().splitlines(), 1)
+        for i, line in enumerate((previous_handler or REPO_ROOT / HANDLER).read_text().splitlines(), 1)
         if "let Some(event) = self.queue.borrow_mut().get_event()" in line
     ]
     return SimpleNamespace(
-        ctor=vm.pick("::GraphwarNameManager>::new"),
-        setter=vm.pick("::GraphwarNameManager>::set_name"),
+        ctor=vm.pick(method("::GraphwarNameManager>::new")),
+        setter=vm.pick(method("::GraphwarNameManager>::set_name")),
         emit=emit,
-        subscribe=vm.pick("::GraphwarEventHandler>::subscribe_to_event"),
+        subscribe=vm.pick(method("::GraphwarEventHandler>::subscribe_to_event")),
         pump=pump,
         add=add,
+        append=append,
         flush=flush,
         panic=panic,
         panic_return=trap.address + trap.size,
         location=location,
         keys=keys,
-        ident=vm.pick("::GraphwarIdMaker>::get_unique_id::CURRENT_ID"),
+        ident=vm.pick(method("::GraphwarIdMaker>::get_unique_id::CURRENT_ID")),
         dispatch=dispatch,
-        drop=site(pump_calls, *drops).address,
-        callback=site(calls(dispatch), "callback").address,
-        drop_staged=site(flush_calls, *drops).address,
+        drop=tuple(i.address for i in drop_calls),
+        event_slot=event_slot,
+        callback=callback.address,
+        drop_staged=drop_staged.address,
         clone_staged=staged,
         clone_offset=offset,
         clone_name=site(emit_calls, clone_string).address,
@@ -180,18 +294,15 @@ class Bus(Machine):
         self.orig = player is None
         # Machine prints the image hash. Report it only once per image below.
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            super().__init__(REFERENCE if self.orig else player, reference=self.orig)
+            super().__init__(REFERENCE if self.orig else player.library, reference=self.orig)
         self.image = output.getvalue().strip()
-        self.s = linux_sites(self) if self.orig else player_sites(self)
+        self.s = linux_sites(self) if self.orig else player_sites(self, player.previous_handler)
         check(0 <= self.s.keys <= 65536 - 24, "RandomState TLS offset")
         self.wr(self.tls + self.s.keys, words(seed, 45678, 1))
         # Rc<RefCell<GraphwarEventQueue>> held by the handler and name manager.
         self.queue = self.alloc(88)
         self.wr(self.queue, words(2, 1, 0, 0, 8, 0, 0, 0, 8, 0, 0))
-        self.handler = self.alloc(56)
-        ctrl = self.alloc(32)
-        self.wr(ctrl, b"\xff" * 32)
-        self.wr(self.handler, words(self.queue, ctrl, 0, 0, 0, 123456, 123457))
+        self.handler = self.new_handler()
         self.manager = self.invoke(self.s.ctor, self.handler, self.queue, MASK)
         check(
             (
@@ -204,6 +315,13 @@ class Bus(Machine):
         )
         check(self.rq(self.manager + 80) == seed)
         check(self.u32(self.s.ident) == 3)
+
+    def new_handler(self):
+        handler = self.alloc(56)
+        ctrl = self.alloc(32)
+        self.wr(ctrl, b"\xff" * 32)
+        self.wr(handler, words(self.queue, ctrl, 0, 0, 0, 123456, 123457))
+        return handler
 
     def init_names(self):
         for pid, s in NAMES.items():
@@ -282,10 +400,14 @@ class Bus(Machine):
         self.log = []
         self.cbids = []
         self.trap = None
-        self.at(self.s.dispatch, self.dispatch)
-        self.at(self.s.drop, self.drop)
+        self.deliveries = set()
+        self.releases = set()
+        for pc in self.s.dispatch:
+            self.at(pc, self.dispatch)
+        for pc in self.s.drop:
+            self.at(pc, self.drop)
         self.at(self.s.callback, self.callback)
-        self.at(self.s.add, self.append)
+        self.at(self.s.append[0], self.append)
         self.at(self.s.panic, self.conflict)
         self.at(self.s.drop_staged, self.discard_staged)
         self.clone_pc = None
@@ -341,7 +463,9 @@ class Bus(Machine):
         self.log.append((label, -1 if v == MASK else v))
 
     def dispatch(self, u):
-        p = u.reg_read(SP) + 0x50 if self.orig else u.reg_read(SI)
+        self.deliveries.add(u.reg_read(IP))
+        slot = self.s.event_slot
+        p = u.reg_read(SP) + slot if slot is not None else u.reg_read(SI)
         check(self.current is not None and self.rd(p, 72) == self.current)
         check(self.STACK_BASE <= p and p + 72 <= self.STACK_BASE + self.STACK_SIZE)
         check(self.rq(self.queue + 16) == 0 and self.must_free is None)
@@ -413,18 +537,24 @@ class Bus(Machine):
         self.log.append(("drop-staged", event))
 
     def append(self, u):
-        check(u.reg_read(DI) == self.queue + 24)
+        _, slot, reg = self.s.append
+        if slot is None:
+            check(u.reg_read(DI) == self.queue + 24)
+            data = u.reg_read(SI)
+        else:
+            check(u.reg_read(reg) == self.queue)
+            data = u.reg_read(SP) + slot
         check(
             self.rq(self.queue + 16) == self.rq(self.manager + 16) == MASK
             and self.describe(self.active)[0] == 5
         )
-        data = u.reg_read(SI)
         event = self.describe(data)
         check(event[0] == 60)
         self.emits.append((event, self.rq(data + 16)))
         self.log.append(("append", event, self.rq(self.queue + 48), self.rq(self.queue + 72)))
 
     def drop(self, u):
+        self.releases.add(u.reg_read(IP))
         p = u.reg_read(DI)
         check(p == self.active and self.rd(p, 72) == self.current)
         check(self.rq(self.queue + 16) == self.leak)
@@ -463,6 +593,24 @@ class Bus(Machine):
             check(self.current is None and self.must_free is None)
             check(self.log[-2:] == [("queue", -1), ("queue", 0)])
         self.log.append(("stop", self.rq(self.queue + 48), self.rq(self.queue + 72)))
+
+
+def empty_subscribers(player):
+    """Use a second handler on the same FIFO without registering any callbacks."""
+    b = Bus(player)
+    b.handler = b.new_handler()
+    b.wr(b.queue, words(b.rq(b.queue) + 1))
+    b.cb, b.order = {}, {}
+    b.put(5, 790)  # the original handler on this queue would broadcast
+    ptr = b.string_event(22, 0, "empty subscriptions")
+    b.put(14, 34)
+    b.watch()
+    b.run()
+    check(b.seen == [(5, 790), (22, 0, "empty subscriptions"), (14, 34)])
+    check(ptr not in b.blocks and not b.emits and not b.cbids)
+    check(sum(e[0] == "release" for e in b.log) == 1)
+    check(sum(e[0] == "drop" for e in b.log) == len(b.seen))
+    return b
 
 
 def cycle(player, seed, staged):
@@ -583,6 +731,7 @@ def exercise(player, reference=None):
     results = {}
     image = None
     orders = set()
+    visited = set()
     for label, fn, args in cases():
         try:
             bus = fn(player, *args)
@@ -591,6 +740,8 @@ def exercise(player, reference=None):
                 print(image, "borrow panic", bus.s.location)
             check(bus.image == image, ("image changed during probe", player))
             if fn is cycle:
+                check(len(bus.deliveries) == len(bus.releases) == 1, "nonempty path")
+                visited.update(bus.deliveries | bus.releases)
                 orders.add(tuple(bus.order[60]))
             if reference is not None:
                 trace, order, seen = reference[label]
@@ -609,9 +760,22 @@ def exercise(player, reference=None):
     check(len(orders) == 3, "expected three different subscriber orders")
     steps = sum(len(log) for log, _, _ in results.values())
     check((len(results), steps) == (14, 2504), ("incomplete trace", len(results), steps))
+    # Preserve the original 14-case denominator. Check the empty-map loop separately.
+    empty = empty_subscribers(player)
+    check(empty.image == image, "image changed for empty handler")
+    check(len(empty.deliveries) == len(empty.releases) == 1, "empty path")
+    sites = empty.s
+    check(visited | empty.deliveries | empty.releases == set(sites.dispatch + sites.drop),
+          "missed a release or drop site")
+    check(len(visited) == 2, "expected one nonempty path")
+    check(len(empty.log) == 23, ("empty handler steps", len(empty.log)))
+    results["empty"] = empty.log
+    print("empty handler", len(empty.log), "steps, callback site", hex(sites.callback),
+          "drop sites", *map(hex, sites.drop), "empty used", *map(hex, empty.releases))
     if reference is not None:
+        check(empty.log == reference["empty"], ("empty subscriber table", empty.log))
         print(
-            f"PASS {player}: 6 FIFO and staging cases, 8 injected conflicts, {steps} matched steps"
+            f"PASS {player}: 6 FIFO and staging cases, 8 injected conflicts, {steps} matched steps; empty handler matched"
         )
     return results
 
@@ -626,10 +790,16 @@ def main():
         action="append",
         help="unstripped optimized Linux player ELF (repeatable)",
     )
+    parser.add_argument(
+        "--previous-handler", type=Path,
+        help="source of an older build with a separate dispatch method",
+    )
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("machine-code checks require assertions; run without -O")
     truth = exercise(None)
     for path in args.player:
-        exercise(path, truth)
+        exercise(Build(path, args.previous_handler), truth)
 
 
 if __name__ == "__main__":

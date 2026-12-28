@@ -3,6 +3,7 @@ use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_recorder::EventInfo;
+use crate::graphwar_module_container::GraphwarModuleContainer;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
@@ -10,7 +11,7 @@ use std::rc::{Rc, Weak};
 pub(crate) trait Observer {
     fn delivery(&self, entry: &EventInfo);
     fn step(&self);
-    fn dispatched(&self, _client: &GraphwarGameClient, _event: &GraphwarEvent) {}
+    fn dispatched(&self, _modules: &RefCell<GraphwarModuleContainer>, _event: &GraphwarEvent) {}
     #[cfg(test)]
     fn pumped(&self, _client: &GraphwarGameClient) {}
     #[cfg(test)]

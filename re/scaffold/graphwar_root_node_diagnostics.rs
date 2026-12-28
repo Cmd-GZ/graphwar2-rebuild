@@ -295,11 +295,15 @@ impl crate::_scaffold::replay::probe::Observer for RootReplayStats {
         diag_record_client_tick(self.0);
     }
 
-    fn dispatched(&self, client: &GraphwarGameClient, event: &GraphwarEvent) {
+    fn dispatched(
+        &self,
+        modules: &RefCell<crate::graphwar_module_container::GraphwarModuleContainer>,
+        event: &GraphwarEvent,
+    ) {
         ROOT_DIAGNOSTICS.with(|map| {
             let mut guard = map.borrow_mut();
             let diag = &mut guard.entry(self.0).or_default().session_diag;
-            observe_dispatched_event(client, event, true, diag);
+            observe_dispatched_event(modules, event, true, diag);
         });
     }
 }
@@ -339,7 +343,7 @@ fn drain_root_client_events_diag(
         ROOT_DIAGNOSTICS.with(|map| {
             let mut guard = map.borrow_mut();
             let diag = &mut guard.entry(key).or_default().session_diag;
-            observe_dispatched_event(core, &entry, is_replay, diag);
+            observe_dispatched_event(&core.modules, &entry, is_replay, diag);
         });
     }
     if !is_replay {
