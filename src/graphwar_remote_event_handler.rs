@@ -8,7 +8,7 @@ use crate::_scaffold::remote::server_probe;
 #[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::remote::{
     assemble_remote_modules, assemble_server_remote_modules, ModuleContainerClientRemoteHost,
-    ModuleContainerRemoteHost,
+    ModuleContainerRemoteHost, ServerRemoteLog,
 };
 use crate::graphwar_ban_list::GraphwarBanList;
 use crate::graphwar_color_manager::GraphwarColorManager;
@@ -45,6 +45,22 @@ macro_rules! manager {
         #[cfg(not(feature = "player-build"))]
         server_probe::lookup(stringify!($kind));
         GraphwarModuleContainer::get_module_wk::<$kind>($modules).unwrap()
+    }};
+}
+
+macro_rules! server_log {
+    ($line:literal, $message:expr, $record:expr $(,)?) => {{
+        #[cfg(not(feature = "player-build"))]
+        let captured = server_probe::capture(&$record);
+        #[cfg(feature = "player-build")]
+        let captured = false;
+        if !captured {
+            println!(
+                concat!("[{}] src/graphwar_remote_event_handler.rs:", $line, " - {}"),
+                chrono::Utc::now(),
+                $message
+            );
+        }
     }};
 }
 
@@ -110,7 +126,7 @@ impl GraphwarRemoteEventHandler {
                 };
                 event_queue.borrow_mut().add_event(reply);
             }
-            GraphwarEvent::ConnectionRemoved(_) => {
+            GraphwarEvent::ConnectionRemoved(_event) => {
                 event_queue
                     .borrow_mut()
                     .add_event(GraphwarEvent::ConnectionRemoved(
@@ -395,11 +411,15 @@ impl GraphwarRemoteEventHandler {
                         ge::ConnectedToServerEvent { connection_id: e.connection_id },
                     ));
             }
-            GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { reason, .. }) => {
+            GraphwarEvent::ConnectionRemoved(e) => {
                 let game = manager!(modules, GraphwarGameStateManager);
                 game.borrow_mut().set_state(GameState::Disconnected);
-                ServerRemoteLog::ConnectionRemoved(reason.as_deref()).emit();
-                game.borrow_mut().set_disconnect_reason(reason);
+                server_log!(
+                    465,
+                    format!("{:?}", e.reason),
+                    ServerRemoteLog::ConnectionRemoved(e.reason.as_deref()),
+                );
+                game.borrow_mut().set_disconnect_reason(e.reason);
             }
             GraphwarEvent::BotAdded(ge::BotAddedEvent {
                 player_id, level, ..
@@ -600,7 +620,14 @@ impl GraphwarRemoteEventHandler {
                     .borrow_mut()
                     .add_event(GraphwarEvent::ChatMessage(e));
             }
-            other => ServerRemoteLog::UnhandledEvent(other.event()).emit(),
+            _ => server_log!(
+                129,
+                format!(
+                    r#"Server event handler can't handle event "{:?}"."#,
+                    std::mem::discriminant(&event)
+                ),
+                ServerRemoteLog::UnhandledEvent(event.event()),
+            ),
         }
     }
 }
@@ -666,33 +693,6 @@ pub const fn bot_difficulty_params(level: u32) -> (u32, u32, u32) {
         crate::graphwar_computer_player_manager::PER_SLOT_INDIVIDUALS,
         crate::graphwar_computer_player_manager::limit_for_level(level),
     )
-}
-
-/// Diagnostic log kinds emitted by `handle_server_remote_event`.
-pub enum ServerRemoteLog<'a> {
-    ConnectionRemoved(Option<&'a str>),
-    UnhandledEvent(Event),
-}
-
-impl ServerRemoteLog<'_> {
-    fn emit(self) {
-        #[cfg(not(feature = "player-build"))]
-        if server_probe::capture(&self) {
-            return;
-        }
-        println!("{}", self.format_line(&chrono::Utc::now().to_string()));
-    }
-
-    pub fn format_line(&self, utc: &str) -> String {
-        let prefix = format!("[{utc}] src/graphwar_remote_event_handler.rs");
-        match self {
-            Self::ConnectionRemoved(reason) => format!("{prefix}:465 - {reason:?}"),
-            Self::UnhandledEvent(event) => format!(
-                r#"{prefix}:129 - Server event handler can't handle event "Discriminant({})"."#,
-                event.wire_tag(),
-            ),
-        }
-    }
 }
 
 /// Diagnostic log kinds emitted by `handle_client_remote_event`.

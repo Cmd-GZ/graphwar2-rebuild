@@ -11,8 +11,26 @@ use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::{GraphwarGameStateManager, SkipVote};
 use crate::graphwar_module_container::GraphwarModuleContainer;
-use crate::graphwar_remote_event_handler::ServerRemoteLog;
 use crate::graphwar_remote_event_handler::{ClientRemoteLog, GraphwarRemoteEventHandler};
+
+/// Diagnostic log kinds emitted by `handle_server_remote_event`.
+pub enum ServerRemoteLog<'a> {
+    ConnectionRemoved(Option<&'a str>),
+    UnhandledEvent(Event),
+}
+
+impl ServerRemoteLog<'_> {
+    pub fn format_line(&self, utc: &str) -> String {
+        let prefix = format!("[{utc}] src/graphwar_remote_event_handler.rs");
+        match self {
+            Self::ConnectionRemoved(reason) => format!("{prefix}:465 - {reason:?}"),
+            Self::UnhandledEvent(event) => format!(
+                r#"{prefix}:129 - Server event handler can't handle event "Discriminant({})"."#,
+                event.wire_tag(),
+            ),
+        }
+    }
+}
 
 type Queue = Rc<RefCell<GraphwarEventQueue>>;
 type Registry = Weak<RefCell<GraphwarModuleContainer>>;
