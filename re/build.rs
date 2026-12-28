@@ -27,11 +27,17 @@ fn require_snapshot(snapshot: &Path) {
 
 fn main() {
     let snapshot = Path::new("../.reference/replays/gw2-replays-snapshot/replays");
-    for name in ["gw2_snapshot", "gw2_corpus", "gw2_full_parity"] {
+    for name in [
+        "gw2_snapshot",
+        "gw2_corpus",
+        "gw2_meta_corpus",
+        "gw2_full_parity",
+    ] {
         println!("cargo:rustc-check-cfg=cfg({name})");
     }
     for name in [
         "GW2_REPLAY_DIR",
+        "GW2_REPLAYS_DIR",
         "GW2_PARITY_FULL",
         "GW2_REQUIRE_REPLAY_SNAPSHOT",
     ] {
@@ -47,8 +53,13 @@ fn main() {
         println!("cargo:rustc-cfg=gw2_snapshot");
     }
     // An explicit but incorrect path must fail the selected test.
-    if present || env::var_os("GW2_REPLAY_DIR").is_some() {
+    let corpus = present || env::var_os("GW2_REPLAY_DIR").is_some();
+    if corpus {
         println!("cargo:rustc-cfg=gw2_corpus");
+    }
+    // Older metadata checks accepted the plural form. Keep that choice local.
+    if corpus || env::var_os("GW2_REPLAYS_DIR").is_some() {
+        println!("cargo:rustc-cfg=gw2_meta_corpus");
     }
     if env::var("GW2_PARITY_FULL").as_deref() == Ok("1") {
         println!("cargo:rustc-cfg=gw2_full_parity");

@@ -537,23 +537,23 @@ impl IControl for GraphwarPlane {
         let Some(backend) = self.live_backend() else {
             return;
         };
-        let mut add = self.to_gd();
+        let add = self.to_gd();
         backend
             .borrow_mut()
             .subscribe_to_event(gp::PLANE_READY_EVENTS[0], Box::new(move |event| {
-                add.bind_mut().obstacle_partial_update_event(event);
+                add.clone().bind_mut().obstacle_partial_update_event(event);
             }));
-        let mut destroy = self.to_gd();
+        let destroy = self.to_gd();
         backend
             .borrow_mut()
             .subscribe_to_event(gp::PLANE_READY_EVENTS[1], Box::new(move |event| {
-                destroy.bind_mut().obstacle_partial_update_event(event);
+                destroy.clone().bind_mut().obstacle_partial_update_event(event);
             }));
-        let mut clear = self.to_gd();
+        let clear = self.to_gd();
         backend
             .borrow_mut()
             .subscribe_to_event(gp::PLANE_READY_EVENTS[2], Box::new(move |_| {
-                gp::reset_partial_updates(&mut clear.bind_mut().partial_updates);
+                gp::reset_partial_updates(&mut clear.clone().bind_mut().partial_updates);
             }));
     }
 

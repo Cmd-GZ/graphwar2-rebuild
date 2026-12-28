@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::replay::player_truth::with_samples;
 
     /// 常量与订阅名：16 666 666 = `0xfe502a`、1e9 = `0x3b9aca00`、60 = 那个整除判据。
     #[test]
@@ -246,16 +247,16 @@
         let start = h.base;
         h.base += Duration::from_millis(10_900);
         let pause = start + Duration::from_millis(10_910);
-        h.toggle_pause_at(pause);
+        with_samples([pause], || h.toggle_pause());
         let remaining = h.get_time_to_tick();
         let fractional = h.get_fractional_tick();
-        h.pause();
+        with_samples([], || h.pause());
         assert_eq!(h.frozen_now, Some(pause));
         let resume = start + Duration::from_millis(13_010);
-        h.toggle_pause_at(resume);
+        with_samples([resume], || h.toggle_pause());
         assert!(!h.is_paused());
         assert_eq!(h.base, start + Duration::from_secs(13));
-        h.toggle_pause_at(resume);
+        with_samples([resume], || h.toggle_pause());
         assert_eq!(h.frozen_now, Some(resume));
         assert_eq!(h.get_time_to_tick(), remaining);
         assert_eq!(h.get_fractional_tick(), fractional);
@@ -268,7 +269,7 @@
         let mut h = GraphwarTickHandler::default();
         let base = h.base;
         h.set_elapsed_time(Duration::from_secs(2));
-        h.toggle_pause_at(base + Duration::from_secs(1));
+        with_samples([base + Duration::from_secs(1)], || h.toggle_pause());
         assert_eq!(h.base, base);
         assert!(!h.is_paused());
     }
@@ -276,7 +277,7 @@
     #[test]
     fn pausing_does_not_discard_a_preexisting_tick_backlog() {
         let mut h = GraphwarTickHandler::default();
-        h.toggle_pause_at(h.base + 2 * TICK + Duration::from_nanos(1));
+        with_samples([h.base + 2 * TICK + Duration::from_nanos(1)], || h.toggle_pause());
         assert!(h.get_time_to_tick().is_none());
         h.tick();
         assert!(h.get_time_to_tick().is_none());
@@ -292,12 +293,12 @@
         let start = h.base;
         h.tick();
         h.current_tick = 12345;
-        h.sync_with(|| start + Duration::new(5, 5));
+        with_samples([start + Duration::new(5, 5)], || h.sync_to_now());
         assert_eq!(h.base, start + Duration::new(4, 983_333_339));
         assert!(!h.is_paused());
         h.frozen_now = Some(start + Duration::new(3, 7));
-        let mut samples = [2, 3].into_iter();
-        h.sync_with(|| start + Duration::new(6, samples.next().unwrap()));
+        let samples = [2, 3].map(|n| start + Duration::new(6, n));
+        with_samples(samples, || h.sync_to_now());
         assert_eq!(h.base, start + Duration::new(5, 983_333_336));
         assert_eq!(h.frozen_now, Some(start + Duration::new(6, 3)));
         assert!(h.is_paused());

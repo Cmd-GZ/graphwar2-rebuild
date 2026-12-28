@@ -86,7 +86,7 @@ def cases():
     yield 'overflow', base, base + 1, MAX * SECOND + SECOND - TICK, 2
 
 
-def run(name, vm, methods, now, panic):
+def run(name, vm, methods, now, panic, *, empty=None):
     mac = isinstance(vm, MachMachine)
     win = isinstance(vm, WindowsMachine)
     a64 = isinstance(vm, AndroidOracle) or (mac and vm.arm)
@@ -101,7 +101,8 @@ def run(name, vm, methods, now, panic):
     stack = (vm.alloc(0x4000) + 0x3000) & -16
     handler = vm.alloc(72)
     end = vm.alloc(16)
-    empty = 0xffffffff if mac else SECOND
+    if empty is None:
+        empty = 0xffffffff if mac else SECOND
     reads, errors = [], []
 
     def observe(uc, address, *_):
@@ -130,7 +131,7 @@ def run(name, vm, methods, now, panic):
             uc.reg_write(arm.UC_ARM64_REG_LR, end)
         else:
             uc.reg_write(sp, stack - 8)
-            vm.wq(stack - 8, end)
+            vm.wr(stack - 8, struct.pack('<Q', end))
         uc.emu_start(method, end, count=1000)
         assert reads == ([] if frozen else [now]), (name, case, reads)
         assert vm.rd(handler, 72) == data
@@ -213,6 +214,8 @@ def main():
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--write', action='store_true')
     args = parser.parse_args()
+    if not __debug__:
+        parser.error('clock checks require Python assertions')
     linux_sites()
     systems = platforms(args.history)
     rows = run(*next(systems))

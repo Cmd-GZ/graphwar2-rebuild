@@ -166,31 +166,21 @@ impl GraphwarTickHandler {
     pub fn toggle_pause(&mut self) {
         #[cfg(all(test, not(feature = "player-build")))]
         observe_clock(&self.queue, ClockOp::Toggle);
-        self.toggle_pause_at(read_clock());
-    }
-
-    pub(crate) fn toggle_pause_at(&mut self, now: Instant) {
         self.frozen_now = match self.frozen_now {
             Some(frozen) => {
-                self.base += now.saturating_duration_since(frozen);
+                self.base += read_clock() - frozen;
                 None
             }
-            None => Some(now),
+            None => Some(read_clock()),
         };
     }
 
     pub fn sync_to_now(&mut self) {
         #[cfg(all(test, not(feature = "player-build")))]
         observe_clock(&self.queue, ClockOp::Sync(self.current_tick));
-        self.sync_with(read_clock);
-    }
-
-    fn sync_with(&mut self, mut now: impl FnMut() -> Instant) {
-        self.base = now()
-            .checked_sub(self.elapsed)
-            .expect("overflow when subtracting duration from instant");
+        self.base = read_clock() - self.elapsed;
         if self.is_paused() {
-            self.frozen_now = Some(now());
+            self.frozen_now = Some(read_clock());
         }
     }
 
@@ -213,13 +203,13 @@ impl GraphwarTickHandler {
 
     /// Returns `current_tick` plus the sub-tick elapsed fraction `((now - base) - elapsed) / TICK`.
     pub fn get_fractional_tick(&self) -> f64 {
-        let remainder = self.now().saturating_duration_since(self.base) - self.elapsed;
+        let remainder = self.now() - self.base - self.elapsed;
         self.current_tick as f64 + remainder.as_secs_f64() / TICK.as_secs_f64()
     }
 
     /// Returns the remaining duration until the next tick deadline, or `None` once overdue.
     pub fn get_time_to_tick(&self) -> Option<Duration> {
-        let elapsed = self.now().saturating_duration_since(self.base);
+        let elapsed = self.now() - self.base;
         (self.elapsed + TICK).checked_sub(elapsed)
     }
 

@@ -360,6 +360,41 @@ def check_preserved(vm, start, end, reg):
     eq(cursor, end)
 
 
+def texture_sites(vm, start, size, getters):
+    """Execute the host's kind switch up to the same map as the named getter."""
+    def code(addr, length):
+        return {
+            pc: (op, args)
+            for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+                vm.rd(addr, length), addr
+            )
+        }
+
+    body = code(start, size)
+    end = start + size
+    eq(len(body) * 4, size)
+    eq(body[start + 32], ("ldr", "x22, [x0]"))
+    eq(body[start + 36], ("mov", "x19, x8"))
+    eq(body[end - 4], ("ret", ""))
+    (finish,) = [pc for pc, inst in body.items() if inst == ("str", "x8, [x19]")]
+    eq(body[start + 40], ("cbz", f"x22, #{finish - 24:#x}"))
+    eq(body[finish - 24], ("mov", "x8, xzr"))
+    eq(body[finish - 20], ("b", f"#{finish:#x}"))
+    for kind, getter in getters.items():
+        op, args = code(getter, 36)[getter + 32]
+        eq(op, "ldr")
+        eq(args.startswith("x9, [x0, #"), True)
+        offset = args.split("#")[1].removesuffix("]")
+        (site,) = [pc for pc, ins in body.items() if ins == ("ldr", f"x8, [x22, #{offset}]")]
+        eq(body[site + 4], ("cbz", f"x8, #{finish:#x}"))
+        eq(body[site + 8], ("add", f"x0, x22, #{int(offset, 0) + 8:#x}"))
+        vm.texture_maps.add(site)
+        vm.ops[site] = kind
+    eq(len(vm.texture_maps), 3)
+    vm.texture_finish = finish
+    vm.ranges.extend([(start, min(vm.texture_maps)), (finish - 24, finish - 16), (finish, end)])
+
+
 def player_sites(vm, text):
     eq(vm.data[:6], b"\x7fELF\x02\x01")
     eq(struct.unpack_from("<HH", vm.data, 16), (3, 183))
@@ -401,13 +436,21 @@ def player_sites(vm, text):
     else:
         vm.load = one(ctrl + "load_items::<")
         (call,) = [i for i, (op, a) in code.items() if op == "bl" and int(a[1:], 0) == vm.load]
-        # The flag may be reloaded before the slot store or after both guard drops,
-        # or kept in callee-saved w27 across load_items.
+        # The flag is reloaded from the frame or held across load_items.
+        # In the x24-root layout the spill at -64 is a pointer, not the flag.
+        root24 = code[call - 60] == ("str", "x22, [x24, #0x1e0]")
         early = code[call - 64] == ("ldr", "w20, [sp, #0x64]")
-        vm.start, vm.end = call - (0xBC if early else 0xB8), call + 28
-        eq(code[call - (68 if early else 64)], ("ldr", "x8, [x22, #0x10]"))
+        shifted = early or root24
+        vm.start, vm.end = call - (0xBC if shifted else 0xB8), call + 28
+        eq(code[call - (68 if shifted else 64)], ("ldr", "x8, [x22, #0x10]"))
         test = vm.end
-        if early:
+        if root24:
+            eq(code[call - 64], ("ldr", "x20, [sp, #0x30]"))
+            eq(code[call - 0x2A0], ("ldr", "w26, [sp, #0x3c]"))
+            eq(code[call - 0xE8], ("tbz", f"w26, #0, #{call - 0xD8:#x}"))
+            check_preserved(vm, call - 0x29C, test, 26)
+            flag = "w26"
+        elif early:
             flag = "w20"
         elif code[call - 0x29C] == ("ldr", "w27, [sp, #0x14]"):
             eq(code[call - 0xE4], ("tbz", f"w27, #0, #{call - 0xD4:#x}"))
@@ -418,12 +461,18 @@ def player_sites(vm, text):
             test += 4
             flag = "w8"
         eq(code[test], ("tbz", f"{flag}, #0, #{test + 16:#x}"))
-        # The root and node pair must still be in x19 and x24/x20.
-        eq(code[vm.start - 8], ("mov", "x20, x25"))
-        eq(code[vm.start - 4], ("mov", "x24, x26"))
-        eq(code[vm.start], ("ldr", "x8, [x19, #0x1a8]"))
+        if root24:
+            eq(code[vm.start - 8], ("mov", "x19, x25"))
+            eq(code[vm.start - 4], ("mov", "x20, x21"))
+            eq(code[call - 48], ("ldr", "x19, [x24, #0x1a0]"))
+        else:
+            eq(code[vm.start - 8], ("mov", "x20, x25"))
+            eq(code[vm.start - 4], ("mov", "x24, x26"))
+            vm.setup_regs = (19, 24, 20)
+        root = vm.setup_regs[0]
+        eq(code[vm.start], ("ldr", f"x8, [x{root}, #0x1a8]"))
         eq(code[vm.start + 44], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
-        eq(code[call - 60], ("str", "x22, [x19, #0x1e0]"))
+        eq(code[call - 60], ("str", f"x22, [x{root}, #0x1e0]"))
         eq(code[call + 24], ("str", "x8, [x22, #0x10]"))
         vm.ranges = [(vm.start, vm.end)]
     if vm.old_lazy:
@@ -501,8 +550,18 @@ def player_sites(vm, text):
         path_arg = one("<&str as ", "::AsArg<", "::GString>>::into_arg")
         eq(path_arg in called, True)
         vm.ops[path_arg] = "scene_path"
-    for k in ("skin", "face", "hat"):
-        vm.ops[one(f"::GraphwarTextureLoader>::get_{k}_texture")] = k
+    getters = {
+        k: one(f"::GraphwarTextureLoader>::get_{k}_texture") for k in ("skin", "face", "hat")
+    }
+    wrappers = {
+        pc for pc, _, name in text if pc in called and name.endswith("::PlayerScreenHost>::texture")
+    }
+    if wrappers:
+        (wrapper,) = wrappers
+        eq(set(getters.values()) & called, set())
+        texture_sites(vm, wrapper, sizes[wrapper], getters)
+    else:
+        vm.ops.update({addr: kind for kind, addr in getters.items()})
     if vm.prev:
         vm.ops[one("::VBoxContainer>>::owned_cast::<", "::Node>")] = "vbox_node"
         vm.ops[one("::GraphwarButton>>::owned_cast::<", "::Button>")] = "button_base"
@@ -527,7 +586,9 @@ class Grid(A64):
         self.player = path is not None
         self.prev = previous
         self.inline_load = False
+        self.setup_regs = (24, 20, 19)  # root, node, instance ID
         self.split_buttons = None
+        self.texture_maps = set()
         self.paint_direct = not self.player
         self.insert_host = False
         self.new_host = self.cast_host = False
@@ -610,9 +671,10 @@ class Grid(A64):
             self.put(20, 6)
             self.put(19, 1006)
         else:
-            self.put(19 if self.player else 24, self.root)
-            self.put((20, 24)[self.player], 6)
-            self.put((19, 20)[self.player], 1006)
+            root, node, instance = self.setup_regs
+            self.put(root, self.root)
+            self.put(node, 6)
+            self.put(instance, 1006)
         self.fail, self.rc, self.active = fail, None, False
         self.copy = None
         self.events, self.sites, self.trace, self.inserted = [], {}, deque(maxlen=12), []
@@ -679,7 +741,7 @@ class Grid(A64):
                 (self.rq(self.slot), self.rq(self.config), self.rq(self.loader + 16)),
                 (self.rc, 2, 1),
             )
-            if self.split_buttons:
+            if self.split_buttons or self.texture_maps:
                 self.host = y
                 if self.fail == "no_loader":
                     self.wq(self.host, 0)
@@ -750,9 +812,15 @@ class Grid(A64):
                 self.event("new", self.count)
                 out(*self.entry, 0x1600 + self.count)
             elif op in ("skin", "face", "hat"):
-                eq(x, self.loader + 24)
+                if pc in self.texture_maps:
+                    eq((self.rq(x), g(22)), (self.loader + 24, self.loader + 24))
+                    eq((g(21), g(20)), (z, w))
+                    eq(y & 255, ("skin", "face", "hat").index(op))
+                    self.name = self.word(2)
+                else:
+                    eq(x, self.loader + 24)
+                    self.name = self.word(1)
                 eq((self.rq(self.loader + 16), self.rq(self.rc + 16)), (1, MASK))
-                self.name = self.word(1)
                 if not self.active:
                     eq(
                         (self.group, self.name),
@@ -764,13 +832,17 @@ class Grid(A64):
                     eq((op, self.name), ("skin", "yellow"))
                     self.icon = gd(499)
                 self.event("lookup", op, self.name)
-                out(
-                    int(
-                        self.fail != ("saved" if self.active else op)
-                        and not (self.fail == "pink" and self.name == "pink")
-                    ),
-                    *self.icon,
+                found = int(
+                    self.fail != ("saved" if self.active else op)
+                    and not (self.fail == "pink" and self.name == "pink")
                 )
+                if pc in self.texture_maps:
+                    if found:
+                        self.wr(g(19) + 8, pack(*self.icon))
+                    self.put(8, found)
+                    u.reg_write(arm.UC_ARM64_REG_PC, self.texture_finish)
+                    return
+                out(found, *self.icon)
             elif op == "scene_path":
                 # Trace an owned GString through load_impl and its matching drop.
                 eq(self.word(0), SCENE)
@@ -980,6 +1052,7 @@ def locations(path):
 
 def run(vm, expected_locs):
     traces = []
+    missing_skin = None
     locs = iter(expected_locs)
     for fail, (count, src) in [*CASES.items(), ("replace", (57, None))]:
         result = vm.run(None, old=2) if fail == "replace" else vm.run(fail)
@@ -989,6 +1062,8 @@ def run(vm, expected_locs):
         if src:
             eq(result[0], "unwrap")
             eq(result[2:], next(locs))
+            if fail == "skin":
+                missing_skin = result
             print(
                 f"  {fail:18} items={count:2} unwrap={result[1]:#x} location={result[2]}:{result[3]}"
             )
@@ -1027,14 +1102,16 @@ def run(vm, expected_locs):
                 if k in vm.sites:
                     print(" ", k, *map(hex, sorted(vm.sites[k])))
         traces.append(vm.events)
-    if vm.split_buttons:
+    if vm.split_buttons or vm.texture_maps:
         result = vm.run("no_loader")
-        eq(result, ("unwrap", vm.split_buttons[2], *expected_locs[1]))
-        eq(vm.sites["new"], {vm.split_buttons[1]})
+        eq(result, missing_skin)
+        if vm.split_buttons:
+            eq(result, ("unwrap", vm.split_buttons[2], *expected_locs[1]))
+            eq(vm.sites["new"], {vm.split_buttons[1]})
         eq([e for e in vm.events if e[0] in ("new", "query")], [("query", BOXES[0]), ("new", 0)])
         eq("lookup" in vm.sites, False)
         eq(vm.count, 0)
-        print("  missing loader (synthetic)", *(hex(p) for p in vm.split_buttons))
+        print("  missing loader (synthetic)", *(hex(p) for p in vm.split_buttons or [result[1]]))
     return traces
 
 

@@ -436,9 +436,13 @@ python3 re/tools/native_ci.py player aarch64-apple-ios
 
 ### 5.1 本地语料的选择和失败条件
 
-[研究包的构建脚本](../build.rs) 只影响 `gw2-re`。缺少冻结目录时，依赖该目录的用例显示为 `ignored`。三个语料测试文件 `diff_conv`、`diffconv_parity`、`replay_diff` 优先用显式 `GW2_REPLAY_DIR`，默认用冻结快照。命令行工具仍保留各自的目录选择。指定错误目录、缺必需样本或显式强跑却没有数据都会失败。
+[研究包的构建脚本](../build.rs) 只影响 `gw2-re`。缺少冻结目录时，仅依赖该目录的用例显示为 `ignored`。三个语料测试文件 `diff_conv`、`diffconv_parity`、`replay_diff` 优先用显式 `GW2_REPLAY_DIR`，默认用冻结快照。命令行工具仍保留各自的目录选择。指定错误目录、缺必需样本或显式强跑却没有数据都会失败。
+
+研究包的 `corpus_head_cap_equals_full_parse` 比较预览与全扫描。它先认旧变量 `GW2_REPLAYS_DIR`，再按 `GW2_REPLAY_DIR` 和冻结目录选择。选定自备目录时只说明该目录的结果。验证冻结样本前请取消两项覆盖。时钟测试在主库里，无快照仍检查内嵌会话，同时打印 `SKIP 6`。要求快照时缺料会失败。以下 `--lib` 命令从仓库根同时选中这两项，传 `--nocapture` 可查实际会话和文件数。
 
 ```bash
+unset GW2_REPLAY_DIR GW2_REPLAYS_DIR
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --locked --lib -- --nocapture corpus_head_cap_equals_full_parse backend_clock_queue_and_manager_state_follow_original
 GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --test replay_function_truth -- --include-ignored
 GW2_REQUIRE_REPLAY_SNAPSHOT=1 GW2_PARITY_FULL=1 cargo test --release --offline --test diffconv_parity
 ```

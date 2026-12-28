@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::replay::player_truth::with_samples;
 
     #[test]
     fn setup_requests_use_the_shared_queue_and_preserve_player_bits() {
@@ -281,12 +282,12 @@
         let mut h = GraphwarTickHandler::default();
         let start = h.base;
         let freeze = start + std::time::Duration::new(900, 250);
-        h.toggle_pause_at(freeze);
+        with_samples([freeze], || h.toggle_pause());
         assert!(h.is_paused(), "切换后是暂停");
         assert_eq!(h.frozen_now, Some(freeze));
         assert_eq!(h.base, start, "冻结不动 base");
         let resume = start + std::time::Duration::new(903, 1_000);
-        h.toggle_pause_at(resume);
+        with_samples([resume], || h.toggle_pause());
         assert!(!h.is_paused(), "切换后是播放");
         assert_eq!(h.frozen_now, None, "解冻写回的是 1e9 哨兵");
         assert_eq!(h.base, start + std::time::Duration::new(3, 750), "base 前进暂停时长");

@@ -51,6 +51,8 @@ All numbers below are reproducible via the verification commands at the bottom o
 
 Public CI runs a subset in a checkout without `.reference/`. It lists ignored tests by name. Set `GW2_REQUIRE_REPLAY_SNAPSHOT=1` to require the frozen inventory for Cargo tests and the live replay menu check. The live check also accepts `--require-snapshot`. It verifies the snapshot hashes whenever files are present and reports a missing optional menu comparison as skipped. The three replay checks below also verify its contents. To run the additional parity comparison, set `GW2_PARITY_FULL=1`. See [native checks and local evidence](docs/18-build.md).
 
+The metadata preview test belongs to `gw2-re`. It uses `GW2_REPLAYS_DIR`, then `GW2_REPLAY_DIR`, then the frozen snapshot. Clear both overrides to verify the snapshot. The clock test reports embedded sessions and local sessions separately. Without a snapshot, only the embedded sessions run.
+
 Run from the repository root:
 
 ```bash

@@ -335,6 +335,18 @@ def player(path):
     m.scene, m.owner, container = m.alloc(0x200), m.alloc(0x300), m.alloc(72)
     m.managers = [m.alloc(128) for _ in range(5)]
     axis, guard = m.alloc(64), m.alloc(64)
+    state = guard + 16
+    m.wr(guard, bytes(64))
+    bindings = 0
+
+    def axis_mut(u):
+        nonlocal bindings
+        check(m.rd(state, 25) == bytes(25), "axis already borrowed")
+        # One accessible mutable borrow and its guard's depth snapshot.
+        # Let the linked godot-cell return its own Result from decrement_mut.
+        m.wr(state, words(0, 1, 0))
+        m.wr(u.reg_read(DI), words(guard, axis, 1))
+        bindings += 1
     m.wr(m.scene + 112, words(1, 2))
     ctrl = m.alloc(16)
     m.wr(ctrl, b"\xff" * 16)
@@ -387,8 +399,7 @@ def player(path):
         (("::GraphwarTickHandler>::get_fractional_tick",), lambda u: 0),
         (("::GraphwarFunctionManager>::get_active_functions_on_tick",),
          lambda u: m.wr(u.reg_read(DI), words(0, 4, 0))),
-        (("::AxisDrawer>>::bind_mut",), lambda u: m.wr(u.reg_read(DI), words(guard, axis, 0))),
-        (("::BorrowState>::decrement_mut",), lambda u: m.wr(u.reg_read(DI), b"\xff" * 4)),
+        (("::AxisDrawer>>::bind_mut",), axis_mut),
     ]:
         m.hooks[one(*parts)] = f
     if locate("::FunctionDrawer>::update_transform") or locate("::FunctionDrawer>::draw"):
@@ -413,12 +424,15 @@ def player(path):
             lambda u, addr=addr: claim(addr))
 
     def execute(drawing):
+        before = bindings
         sp = m.STACK_BASE + m.STACK_SIZE - 0x2008
         m.wr(sp, words(m.RET_SENTINEL))
         m.uc.reg_write(SP, sp)
         m.uc.reg_write(DI, m.scene)
         m.uc.emu_start(draw if drawing else process, m.RET_SENTINEL, count=100_000)
         check(m.uc.reg_read(IP) == m.RET_SENTINEL, hex(m.uc.reg_read(IP)))
+        check(bindings == before + int(drawing), ("axis binds", drawing, bindings - before))
+        check(m.rd(state, 25) == bytes(25), "axis borrow not released")
         check(m.rq(m.owner) == 1 and all(m.rq(a) == 1 for a in m.managers))
     return t, execute
 

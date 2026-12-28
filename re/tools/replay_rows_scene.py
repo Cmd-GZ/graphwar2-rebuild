@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check replay row lifetime, actual button capture, and file replacement on click."""
 import argparse
+import gzip
 import json
 from pathlib import Path
 import subprocess
@@ -208,7 +209,7 @@ ORDER = [('bad', '', 'No timestamp'), ('9', '1970-01-01 00:00:09', 'Nine'),
          ('-1', '1969-12-31 23:59:59', 'Old')]
 
 
-def check(result, trace, replace, *, original=False, dev=False, ui_only=False):
+def check(result, trace, replace, *, original=False, dev=False, ui_only=False, late=False):
     frames, pages = result
     if not ui_only:
         message, = trace
@@ -225,6 +226,10 @@ def check(result, trace, replace, *, original=False, dev=False, ui_only=False):
         expected = ORDER if i < 12 else ORDER[:2] + ORDER[3:]
         for j, row in enumerate(rows):
             key, date, name = expected[j]
+            if late and key == '1767225600':
+                name = 'Last 甲'
+                icons = ['axis_option_0', 'dx_dy_option', 'turns_simultaneous', 'turn_inf']
+                assert row[4:8] == [['', f'res://{icon}.svg'] for icon in icons], (i, row)
             assert row[:4] == [j if i < 12 else j + 5, not 5 <= i < 12, date, name], (i, row)
             assert all(not text and icon for text, icon in row[4:7]), (i, row)
             if key == '10':
@@ -246,20 +251,27 @@ def main():
     mode.add_argument('--release', action='store_true', help='use the optimized layout and local symbols')
     mode.add_argument('--ui-only', action='store_true', help='skip callback tracing for a stripped rebuild')
     parser.add_argument('--check-narrow', action='store_true', help='also bound the default headless layout')
+    parser.add_argument('--late-modes', action='store_true', help='place all mode changes after 64 KiB')
     args = parser.parse_args()
+    if not __debug__:
+        parser.error('requires assertions')
     with pair(args.client) as (work, original, rebuilt):
         script = work / 'rows.gd'
         script.write_text(SCENE)
         setup(work / 'cases')
+        if args.late_modes:
+            from replay_row_boundary import NAME, sample
+            head, tail, _ = sample()
+            (work / 'cases' / NAME).write_bytes(gzip.compress(head + tail, compresslevel=0, mtime=0))
         source = None if args.ui_only else hook(args.client, release=args.release)
         for replace in (False, True):
             ref = run(work / f'original-{replace}', original, script, replace, hook())
             got = run(work / f'rebuilt-{replace}', rebuilt, script, replace, source)
-            expected = check(*ref, replace, original=True)
-            actual = check(*got, replace, dev=not args.player, ui_only=args.ui_only)
+            expected = check(*ref, replace, original=True, late=args.late_modes)
+            actual = check(*got, replace, dev=not args.player, ui_only=args.ui_only, late=args.late_modes)
             assert actual == expected, next((i, a, b) for i, (a, b) in enumerate(zip(actual, expected)) if a != b)
             print(f'replace={replace} {len(expected)} snapshots, pages={got[0][1]}, '
-                  f'player={args.player}, capture={got[1][0]["payload"][:4] if source else "skipped"}')
+                  f'player={args.player}, late={args.late_modes}, capture={got[1][0]["payload"][:4] if source else "skipped"}')
         if args.check_narrow:
             script = work / 'small.gd'
             script.write_text(NARROW)

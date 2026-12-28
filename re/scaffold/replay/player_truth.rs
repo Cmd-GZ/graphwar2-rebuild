@@ -10,7 +10,7 @@ use crate::graphwar_replay_player::GraphwarReplayPlayer;
 use crate::graphwar_replay_reader::load_game;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -19,10 +19,23 @@ type Delivery = (usize, u16, u32, u32);
 thread_local! {
     static DELIVERIES: RefCell<Vec<Delivery>> = const { RefCell::new(Vec::new()) };
     static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
+    static SAMPLES: RefCell<Option<VecDeque<Instant>>> = const { RefCell::new(None) };
+}
+
+/// Supply exactly the reads expected inside one clock operation.
+pub(crate) fn with_samples<const N: usize>(times: [Instant; N], run: impl FnOnce()) {
+    assert!(NOW.get().is_none() && SAMPLES.with_borrow(Option::is_none));
+    let _guard = ClockGuard;
+    SAMPLES.set(Some(times.into()));
+    run();
+    assert!(SAMPLES.take().unwrap().is_empty(), "unused clock sample");
 }
 
 pub(crate) fn read_clock() -> Instant {
-    NOW.get().unwrap_or_else(Instant::now)
+    SAMPLES.with_borrow_mut(|samples| match samples {
+        Some(times) => times.pop_front().expect("unexpected clock read"),
+        None => NOW.get().unwrap_or_else(Instant::now),
+    })
 }
 
 pub(crate) fn observe(player: &GraphwarReplayPlayer, target: &crate::graphwar_game_client::GraphwarGameClient) {
@@ -39,6 +52,7 @@ struct ClockGuard;
 impl Drop for ClockGuard {
     fn drop(&mut self) {
         NOW.set(None);
+        SAMPLES.set(None);
         DELIVERIES.take();
     }
 }
@@ -72,21 +86,11 @@ struct Step {
     clips: Option<Vec<u32>>,
 }
 
-fn run(session: Session, through_backend: bool) -> bool {
-    let row_data = match session.rows {
-        Some(events) => events,
-        None => {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(".reference/replays/gw2-replays-snapshot/replays");
-            if !path.exists() {
-                return false;
-            }
-            load_game(
-                &session.case,
-                &std::fs::read(path.join(&session.case)).unwrap(),
-            )
-        }
-    };
+fn run(session: Session, through_backend: bool, snapshot: &std::path::Path) {
+    let row_data = session.rows.unwrap_or_else(|| {
+        let raw = std::fs::read(snapshot.join(&session.case)).expect("missing replay clock input");
+        load_game(&session.case, &raw)
+    });
     let epoch = Instant::now() + Duration::from_secs(1_000_000);
     let mut now = epoch;
     let relative = |t: Instant| {
@@ -211,27 +215,55 @@ fn run(session: Session, through_backend: bool) -> bool {
             "{context}"
         );
     }
-    true
 }
 
 #[test]
 fn backend_clock_queue_and_manager_state_follow_original() {
-    let mut count = 0;
+    use std::io::Write;
+
+    let snapshot = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".reference/replays/gw2-replays-snapshot/replays");
+    let local = snapshot.try_exists().expect("cannot check frozen replay snapshot");
+    if local {
+        assert!(snapshot.is_dir(), "expected a frozen replay directory");
+    }
+    let (mut embedded, mut frozen, mut skipped) = ((0, 0), (0, 0), 0);
     for line in include_str!("../../fixtures/replay_player_truth.jsonl")
         .lines()
         .filter(|l| l.starts_with("{\"case\""))
     {
         for through_backend in [true, false] {
-            if run(serde_json::from_str(line).unwrap(), through_backend) {
-                count += 1;
-            }
+            let session: Session = serde_json::from_str(line).unwrap();
+            let count = if session.rows.is_some() {
+                &mut embedded
+            } else if local {
+                &mut frozen
+            } else {
+                skipped += 1;
+                continue;
+            };
+            count.0 += 1;
+            count.1 += session.steps.len();
+            run(session, through_backend, &snapshot);
         }
     }
-    let have_corpus = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(".reference/replays/gw2-replays-snapshot/replays")
-        .is_dir();
-    assert_eq!(count, if have_corpus { 28 } else { 22 });
-    eprintln!("{count} replay sessions checked");
+    assert_eq!(embedded, (22, 216));
+    eprintln!("22 embedded replay sessions checked (216 steps)");
+    if local {
+        assert_eq!(frozen, (6, 90));
+        eprintln!("6 frozen replay sessions checked (90 steps)");
+    } else {
+        assert_eq!(skipped, 6);
+        assert_ne!(
+            std::env::var("GW2_REQUIRE_REPLAY_SNAPSHOT").as_deref(),
+            Ok("1"),
+            "required frozen replay snapshot is missing"
+        );
+        writeln!(
+            std::io::stderr(),
+            "SKIP {skipped} replay clock sessions: frozen snapshot unavailable"
+        ).unwrap();
+    }
 }
 
 #[test]

@@ -106,7 +106,17 @@ class Image(A64):
             op, arg = self.code[p]
             if op == "mov" and (m := re.fullmatch(r"x([01]), x(\d+)", arg)):
                 index = int(m[1])
-                self.put(int(m[2]), NODE[index])
+                source = int(m[2])
+                if source == 20 and ("ldr", "x20, [sp, #0x30]") in (
+                    self.code[q] for q in range(begin, p, 4)
+                ):
+                    eq(index, 0)
+                    eq(("str", "x20, [sp, #0x30]") in (
+                        self.code[q] for q in range(self.ready, begin, 4)
+                    ), True)
+                    self.wq(SP + 0x30, NODE[index])
+                else:
+                    self.put(source, NODE[index])
                 parts.append(index)
             if op == "ldr" and (m := re.fullmatch(r"x([01]), \[sp, #(0x[0-9a-f]+)\]", arg)):
                 index = int(m[1])
@@ -128,6 +138,69 @@ class Image(A64):
                 self.wr(ptr, pack(*NODE))
         eq(sorted(parts), [0, 1])
 
+    def root_lookup(self, resume, query):
+        """Follow Node -> SceneTree -> Window -> Node before the recursive query."""
+        tree, window, root = (0x20, 0x21), (0x30, 0x31), (0x40, 0x41)
+        sequence = []
+
+        def rtti(pair):
+            eq(self.rd(self.get(0), 16), pack(*pair))
+            eq(self.get(2), 10)
+            eq(self.rd(self.get(1), 10), b"upcast_ref")
+            sequence.append("rtti")
+
+        def get_tree():
+            eq(self.rd(self.get(0), 16), pack(*NODE))
+            self.put(0, tree[0])
+            self.put(1, tree[1])
+            sequence.append("tree")
+
+        def get_root():
+            eq(self.rd(self.get(0), 16), pack(*tree))
+            self.wr(self.get(8), pack(1, *window))
+            sequence.append("window")
+
+        def upcast():
+            eq((self.get(0), self.get(1)), window)
+            self.wr(self.get(8), pack(0, *root))
+            sequence.append("root")
+
+        calls = [dst for pc, dst in self.bl.items() if resume <= pc < query]
+        node_check, tree_get, tree_check, root_get, cast = calls
+        eq(node_check, self.node_rtti)
+        eq(self.names[tree_get].endswith("::Node>::get_tree"), True)
+        eq(self.names[tree_check].endswith("::SceneTree>>::check_rtti"), True)
+        eq(self.names[root_get].endswith("::SceneTree>::get_root"), True)
+        eq(self.names[cast].endswith(
+            "::Window>>::owned_cast::<godot_core::gen::classes::node::re_export::Node>"
+        ), True)
+        self.handlers.update({
+            node_check: lambda: rtti(NODE),
+            tree_get: get_tree,
+            tree_check: lambda: rtti(tree),
+            root_get: get_root,
+            cast: upcast,
+        })
+        self.execute(resume, query)
+        eq(sequence, ["rtti", "tree", "rtti", "window", "root"])
+        eq((self.get(1), self.get(2)), root)
+
+    def folded_name(self, target, name):
+        # The formatted name is loaded as (data, len). The length mismatch
+        # and byte mismatch must both fall through to the recursive search.
+        ops = Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(self.rd(target, 404), target)
+        code = {pc: (op, arg) for pc, _, op, arg in ops}
+        (start,) = [pc for pc, ins in code.items() if ins == ("cmp", f"x8, #{len(name):#x}")]
+        slot = 0x30 if name == b"PlayScreen" else 0x18
+        eq(code[start - 8], ("ldp", f"x0, x8, [x29, #-{slot:#x}]"))
+        eq(code[start + 4][0], "b.ne")
+        miss = int(code[start + 4][1][1:], 0)
+        eq(code[miss - 4][0], "b.eq")
+        match = int(code[miss - 4][1][1:], 0)
+        eq(start + 4 < miss < match, True)
+        eq(code[miss + 48], ("bl", f"#{target:#x}"))
+        return start, match, miss
+
     def query(self, site, resume, name):
         # In the reference four recursive instances fold the name into their
         # comparison. Verify the inlined predicate separately from the caller.
@@ -146,8 +219,18 @@ class Image(A64):
             0x3A4E90: (0x3A4F98, 0x3A5014, 0x3A4FD0),
         }
         target = self.bl[query]
-        if self.original and target in literals:
-            begin, match, miss = literals[target]
+        predicate = literals.get(target) if self.original else None
+        if not self.original and self.code[query - 4][1].startswith("x0, sp, #"):
+            eq("::get_node_by_name_rec::<" in self.names[target], True)
+            if name == b"PlayScreen":
+                self.execute(resume, query)
+                eq((self.get(1), self.get(2)), NODE)
+            else:
+                eq(name in (b"GraphwarFunctionInput", b"GraphwarPlane", b"GraphwarAdSwitch"), True)
+                self.root_lookup(resume, query)
+            predicate = self.folded_name(target, name)
+        if predicate:
+            begin, match, miss = predicate
             text = self.alloc(len(name))
             for i in range(-2, len(name)):
                 b = bytearray(name)

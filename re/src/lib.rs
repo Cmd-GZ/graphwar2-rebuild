@@ -19,3 +19,7 @@ pub fn replay_corpus() -> std::path::PathBuf {
     assert!(dir.is_dir(), "missing replay corpus: {}", dir.display());
     dir
 }
+
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../tests/support/replay_meta.rs"]
+mod replay_meta;
