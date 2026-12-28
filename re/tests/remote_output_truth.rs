@@ -1,4 +1,4 @@
-//! Compare with the original Linux stdout arguments, including Option<String> Debug.
+//! Compare remote diagnostics and clock replies at their output boundaries.
 #[path = "support/event_sample.rs"]
 mod event_sample;
 use event_sample::event_sample;
@@ -188,4 +188,82 @@ fn remote_prints_preserve_tag_niches_and_optional_reason() {
         assert_eq!(text, row.line.split_once(']').unwrap().1);
     }
     assert_eq!(lines.next(), None);
+}
+
+// Timings and write boundaries come from empty_request_platforms.py.
+#[test]
+fn tick_reply_writes_keep_the_clock_and_release_its_borrow() {
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+    use std::cell::RefCell;
+    use std::io::{self, Write};
+    use std::rc::Weak;
+
+    struct Stream {
+        clock: Weak<RefCell<GraphwarTickHandler>>,
+        limits: &'static [usize],
+        attempts: Vec<Vec<u8>>,
+    }
+
+    impl Write for Stream {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            assert_eq!(self.clock.strong_count(), 2);
+            assert!(self.clock.upgrade().unwrap().try_borrow_mut().is_ok());
+            let limit = self.limits.get(self.attempts.len()).copied();
+            self.attempts.push(bytes.to_vec());
+            Ok(bytes.len().min(limit.unwrap_or(usize::MAX)))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            panic!("unexpected flush")
+        }
+    }
+
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    client.event_handler.process_events();
+    let modules = Rc::downgrade(&client.modules);
+    let mut stream = Stream {
+        clock: Rc::downgrade(&client.get_module::<GraphwarTickHandler>()),
+        limits: &[],
+        attempts: vec![],
+    };
+
+    // Each offset is relative to the beginning of the framed reply.
+    let cases: &[(u32, &'static [usize], &[usize])] = &[
+        (0, &[], &[0, 2]),
+        (12345, &[1, 1, 3, 2], &[0, 1, 2, 5, 7]),
+        (7, &[0], &[0]),
+        (42, &[1, 0], &[0, 1]),
+        (100, &[2, 0], &[0, 2]),
+        (999, &[2, 3, 0], &[0, 2, 5]),
+        (u32::MAX, &[], &[0, 2]),
+    ];
+    for &(current_tick, limits, offsets) in cases {
+        GraphwarRemoteEventHandler::handle_server_remote_event(
+            GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick }),
+            &client.event_queue,
+            &modules,
+        );
+        stream.limits = limits;
+        stream.attempts.clear();
+        GraphwarRemoteEventHandler::handle_client_remote_event(
+            10,
+            GraphwarEvent::TickRequest(ge::TickRequestEvent {}),
+            &mut stream,
+            &client.event_queue,
+            &modules,
+        );
+        assert_eq!(stream.clock.strong_count(), 1);
+        assert!(client.event_queue.borrow().is_empty());
+        let body = format!(r#"{{"TickReply":{{"current_tick":{current_tick}}}}}"#);
+        let prefix = u16::try_from(body.len()).unwrap().to_be_bytes();
+        assert_eq!(stream.attempts.len(), offsets.len());
+        for (bytes, &offset) in stream.attempts.iter().zip(offsets) {
+            let expected = if offset < 2 {
+                &prefix[offset..]
+            } else {
+                &body.as_bytes()[offset - 2..]
+            };
+            assert_eq!(bytes, expected, "tick {current_tick}, offset {offset}");
+        }
+    }
 }

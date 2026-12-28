@@ -31,6 +31,7 @@ class MachMachine:
     def __init__(self, image, *, lse=False):
         self.arm = image.arch == "arm64"
         self.image = image
+        self.send_packet = None
         self.free = HEAP
         assert len(image.data) < HEAP
         uc = self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM) if self.arm else Uc(UC_ARCH_X86, UC_MODE_64)
@@ -106,6 +107,8 @@ def mac_imports(e, *, random_bytes=None, mutexes=None, unary_math=None, process_
             result = process_args[0]
         elif process_args is not None and symbol == '__NSGetArgv':
             result = process_args[1]
+        elif symbol == '_send' and e.send_packet is not None:
+            result = e.send_packet(a, b, c, uc.reg_read(e.args[3]))
         elif process_args is not None and symbol == '_strlen':
             while result < 1024 and e.rd(a + result, 1) != b'\0':
                 result += 1

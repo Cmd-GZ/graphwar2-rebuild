@@ -533,6 +533,8 @@ class TestDynamicRustStructParser(unittest.TestCase):
         self.assertIn("remote_output_truth", shared.cmd)
         self.assertIn("test remote_prints_preserve_tag_niches_and_optional_reason ... ok",
                       shared.expected_output_substrings)
+        self.assertIn("test tick_reply_writes_keep_the_clock_and_release_its_borrow ... ok",
+                      shared.expected_output_substrings)
         step = steps["cargo_test_release_player_lifecycle"]
         self.assertIn("--lib", step.cmd)
         self.assertIn("gw2-rebuild", step.cmd)

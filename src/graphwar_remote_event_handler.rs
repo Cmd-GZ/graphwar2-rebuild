@@ -120,7 +120,7 @@ impl GraphwarRemoteEventHandler {
             }};
         }
         match event {
-            GraphwarEvent::TickRequest(_) => {
+            GraphwarEvent::TickRequest(_event) => {
                 let clock = manager!(modules, GraphwarTickHandler);
                 let current_tick = clock.borrow_mut().current_tick();
                 let reply = GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick });
@@ -247,28 +247,28 @@ impl GraphwarRemoteEventHandler {
                         .request_remove_soldier(e.player_id);
                 }
             }
-            GraphwarEvent::AxisModeChangeRequest(_) => {
+            GraphwarEvent::AxisModeChangeRequest(_event) => {
                 if Self::is_leader(modules, connection_id) {
                     manager!(modules, GraphwarGameStateManager)
                         .borrow_mut()
                         .request_axis_mode_change();
                 }
             }
-            GraphwarEvent::FunctionModeChangeRequest(_) => {
+            GraphwarEvent::FunctionModeChangeRequest(_event) => {
                 if Self::is_leader(modules, connection_id) {
                     manager!(modules, GraphwarGameStateManager)
                         .borrow_mut()
                         .request_function_mode_change();
                 }
             }
-            GraphwarEvent::TurnModeChangeRequest(_) => {
+            GraphwarEvent::TurnModeChangeRequest(_event) => {
                 if Self::is_leader(modules, connection_id) {
                     manager!(modules, GraphwarGameStateManager)
                         .borrow_mut()
                         .request_turn_mode_change();
                 }
             }
-            GraphwarEvent::TimeModeChangeRequest(_) => {
+            GraphwarEvent::TimeModeChangeRequest(_event) => {
                 if Self::is_leader(modules, connection_id) {
                     manager!(modules, GraphwarGameStateManager)
                         .borrow_mut()
@@ -282,7 +282,7 @@ impl GraphwarRemoteEventHandler {
                     state.borrow_mut().set_name(name);
                 }
             }
-            GraphwarEvent::GameStartRequest(_) => {
+            GraphwarEvent::GameStartRequest(_event) => {
                 if Self::is_leader(modules, connection_id) {
                     manager!(modules, GraphwarGameStateManager)
                         .borrow_mut()
@@ -301,7 +301,7 @@ impl GraphwarRemoteEventHandler {
                     .borrow_mut()
                     .request_update_function(e.player_id, &e.function);
             }
-            GraphwarEvent::FunctionsCalculated(_) => {
+            GraphwarEvent::FunctionsCalculated(_event) => {
                 manager!(modules, GraphwarGameStateManager)
                     .borrow_mut()
                     .set_function_calculated(connection_id);
