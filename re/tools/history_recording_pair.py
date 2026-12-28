@@ -38,9 +38,24 @@ def arm_owner(owner):
     return f"gw2_rebuild::{module}::{owner}"
 
 
+def module_type(owner):
+    name = arm_owner(owner)
+    if owner == "GraphwarClientConnectionHandler":
+        name += "<std::net::tcp::TcpStream>"
+    return name
+
+
 def arm_targets(symbols, suffix):
     """Resolve an inherent method, retaining both legacy closures for a later tag check."""
-    if suffix == "::time::Instant>::now":
+    if suffix == PLAYER_CLIENT_CTOR:
+        receiver = arm_owner("GraphwarGameClient")
+        # Legacy with_transport omits its type argument and cannot prove TCP.
+        forms = {
+            f"<{receiver}>::new",
+            f"{receiver}::new",
+            f"<{receiver}>::with_transport::<std::net::tcp::TcpStream>",
+        }
+    elif suffix == "::time::Instant>::now":
         forms = {"<std::time::Instant>::now"}
     elif suffix == "core::cell::panic_already_borrowed":
         forms = {suffix}
@@ -61,12 +76,63 @@ def arm_targets(symbols, suffix):
     hits = [(pc, name) for pc, name in symbols if name in forms]
     check(
         len({name for _, name in hits}) == 1,
-        ("missing or mixed ARM64 names", suffix, hits),
+        ("missing or mixed room names", suffix, hits),
     )
     return {pc for pc, _ in hits}
 
 
-class ArmRoom(AndroidOracle):
+class RoomSymbols:
+    def legacy_module_types(self):
+        """Identify concrete registry values without using the expected install order."""
+        # Legacy symbols omit the generic argument of add_module and get_module.
+        # Destructor aliases use the closure registered on the same allocation.
+        drops, callbacks = defaultdict(set), defaultdict(set)
+        for pc, name in self.names:
+            match = re.fullmatch(
+                r"core::ptr::drop_in_place<core::cell::RefCell<(gw2_rebuild::\w+::(\w+)"
+                r"(?:<std::net::tcp::TcpStream>)?)>>",
+                name,
+            )
+            if match and match[1] == module_type(match[2]):
+                drops[pc].add(match[2])
+            match = re.fullmatch(
+                r"(gw2_rebuild::\w+::(\w+))::subscribe_to_events_event_handler::\{\{closure\}\}",
+                name,
+            )
+            if match and match[1] == arm_owner(match[2]):
+                callbacks[pc].add(match[2])
+        connected = defaultdict(set)
+        for b in LinuxOracle.buckets(self, self.handler + 8, 56):
+            if self.rq(b) != 5:
+                continue
+            for v in LinuxOracle.buckets(self, b + 8, 24):
+                pc = self.rq(self.rq(v + 16) + 32)
+                if pc in callbacks:
+                    connected[self.rq(self.rq(v + 8))].update(callbacks[pc])
+        types = {}
+        for h in LinuxOracle.buckets(self, self.rq(self.modules) + 24, 32):
+            rc, vtable = unpack("<2Q", self.rd(h + 16, 16))
+            owners = drops[self.rq(vtable)]
+            if len(owners) > 1 or rc in connected:
+                owners = owners & connected[rc]
+            check(
+                rc not in types and len(owners) == 1,
+                ("registry owner", hex(rc), owners),
+            )
+            types[rc] = next(iter(owners))
+        check(
+            len(types) == len(set(types.values())) == 22,
+            ("client registry", sorted(types.values())),
+        )
+        return types
+
+    def pick(self, s):
+        pcs = arm_targets(self.names, s)
+        check(len(pcs) == 1, ("ambiguous room method", s, pcs))
+        return pcs.pop()
+
+
+class ArmRoom(RoomSymbols, AndroidOracle):
     def __init__(self, path):
         if path:
             A64.__init__(self, str(path))
@@ -112,60 +178,11 @@ class ArmRoom(AndroidOracle):
         self.invoke(self.pump, self.handler)
         check(self.rq(self.queue + 48) == 0)
 
-    def legacy_module_types(self):
-        """Identify concrete registry values without using the expected install order."""
-        # Legacy symbols omit the generic argument of add_module and get_module.
-        # Destructor aliases use the closure registered on the same allocation.
-        drops, callbacks = defaultdict(set), defaultdict(set)
-        for pc, name in self.names:
-            match = re.fullmatch(
-                r"core::ptr::drop_in_place<core::cell::RefCell<(gw2_rebuild::\w+::(\w+))"
-                r"(?:<std::net::tcp::TcpStream>)?>>",
-                name,
-            )
-            if match and match[1] == arm_owner(match[2]):
-                drops[pc].add(match[2])
-            match = re.fullmatch(
-                r"(gw2_rebuild::\w+::(\w+))::subscribe_to_events_event_handler::\{\{closure\}\}",
-                name,
-            )
-            if match and match[1] == arm_owner(match[2]):
-                callbacks[pc].add(match[2])
-        connected = defaultdict(set)
-        for b in LinuxOracle.buckets(self, self.handler + 8, 56):
-            if self.rq(b) != 5:
-                continue
-            for v in LinuxOracle.buckets(self, b + 8, 24):
-                pc = self.rq(self.rq(v + 16) + 32)
-                if pc in callbacks:
-                    connected[self.rq(self.rq(v + 8))].update(callbacks[pc])
-        types = {}
-        for h in LinuxOracle.buckets(self, self.rq(self.modules) + 24, 32):
-            rc, vtable = unpack("<2Q", self.rd(h + 16, 16))
-            owners = drops[self.rq(vtable)]
-            if len(owners) > 1 or rc in connected:
-                owners = owners & connected[rc]
-            check(
-                rc not in types and len(owners) == 1,
-                ("registry owner", hex(rc), owners),
-            )
-            types[rc] = next(iter(owners))
-        check(
-            len(types) == len(set(types.values())) == 22,
-            ("client registry", sorted(types.values())),
-        )
-        return types
-
-    def pick(self, s):
-        pcs = arm_targets(self.names, s)
-        check(len(pcs) == 1, ("ambiguous ARM64 method", s, pcs))
-        return pcs.pop()
-
     now = ArmClient.now
     u32 = LinuxOracle.u32
 
 
-class LinuxRoom(PlayerRoom):
+class LinuxRoom(RoomSymbols, PlayerRoom):
     HEAP_SIZE = 128 << 20
 
     def __init__(self, path):
@@ -173,6 +190,7 @@ class LinuxRoom(PlayerRoom):
         Machine.__init__(
             self, path or REF_DIR / "game/libgraphwarrust.so", reference=path is None
         )
+        self.names = self.symbols
         if path is None:
             self.hooks[0x418170] = lambda u: u.reg_write(DX, 0xFFFFFFFF) or 0
             self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=0x418170, end=0x418170)
@@ -189,6 +207,7 @@ class LinuxRoom(PlayerRoom):
                 "::GraphwarRemoteEventHandler>::handle_server_remote_event"
             )
             self.decoder = self.pick("::GraphwarEvent>::deserialize")
+        self.ctor = self.constructor
 
     def open_client(self):
         self.client = self.alloc(72)

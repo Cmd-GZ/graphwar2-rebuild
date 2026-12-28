@@ -5,8 +5,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
-use crate::events::Event;
-use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::weak_caller::WeakCaller;

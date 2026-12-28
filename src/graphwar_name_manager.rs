@@ -1,6 +1,5 @@
 //! Player display-name registry (`player_id -> String`) and `NameInfo` event broadcaster.
 
-use crate::events::Event;
 
 /// Event discriminant for `name_info_event`.
 pub const EVENT_NAME_INFO: u16 = 60;
@@ -80,7 +79,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_event_handler::GraphwarEventHandler;
-use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;

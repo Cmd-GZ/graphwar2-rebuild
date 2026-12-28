@@ -53,6 +53,8 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕直接调用 Rust API 时，离线构造和模式切换辅助接口只在研究配置保留。玩家配置请通过 `GraphwarModeManager::new` 创建带订阅的房间实例，模式文字仍用枚举的序列化名称。与 `1aed9d25` 的接口差异和测试范围见[验证 §580.1](06-verification.md#5801-玩家入口与研究接口)。
 
+〔观测〕从 `52c853dc` 及以前的玩家配置迁移 Rust 调用者时，将 `gw2_rebuild::events::{Event, GraphwarEvent}` 换成 `gw2_rebuild::graphwar_event::{Event, GraphwarEvent}`，将 `gw2_rebuild::game::GraphwarGameStateManager` 换成 `gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager`。这两个隐藏别名、`CommandAction` 和 `on_command` 仍可在研究配置下使用。玩家用[实际按钮入口](06-verification.md#583-后端实际接收的按钮命令)，两种按钮管理器的 `wired_button_count` 只保留给研究和测试。已按三目标编译核对全部 74 个事件编号，Linux 玩家配置另实跑 30 套 212 项，未对其他平台作相同运行声明。
+
 〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 76 份共 249 行命中，其中 `_scaffold` 98 行、`../re/` 151 行。`check_status.py` 按行复核，包含注释和未启用的条件分支。同一行即使两项都出现，合计也只算一次。实际库的编译输入按每次构建的依赖文件另数，两者都不衡量函数复原率。
 
 〔观测〕提交 `02149296` 的同一份玩家源码清单在禁用外网的环境下得到以下结果。每次使用新的构建目录，复用工具链和第三方依赖缓存。列数取自本次编译的依赖文件，`src/` 包括 `lib.rs`。

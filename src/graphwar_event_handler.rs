@@ -5,9 +5,8 @@ use std::collections::HashMap;
 use std::mem::{discriminant, Discriminant};
 use std::rc::Rc;
 
-use crate::events::Event;
 use crate::graphwar_effect_manager::EffectType;
-use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};

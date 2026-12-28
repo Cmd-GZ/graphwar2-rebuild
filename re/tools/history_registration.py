@@ -2,7 +2,7 @@
 """Observe the client-side installation of FunctionHistoryRecorder.
 
 Run with --check [--negative] [--previous OLD] [--player NEW]. Use Linux or Android libraries
-with v0 symbols. No profile, replay input, network, clock or engine is used.
+with v0 or legacy symbols. No profile, replay input, network, clock or engine is used.
 Only for the old helper, a second and third construction exercise its offline
 parameter combinations. No code is patched and no event is pumped.
 """
@@ -16,10 +16,10 @@ from struct import pack, unpack
 
 from unicorn import UC_HOOK_CODE
 from crossarch_emu import MAGIC, a64c
-from history_recording_pair import REGISTRY, ArmRoom, LinuxRoom, arm_owner
+from history_recording_pair import REGISTRY, ArmRoom, LinuxRoom, arm_owner, module_type
 from linux_oracle import _require as check
 from client_subscriptions import ClientSubscriptions, ROWS, RECORD, ORDER
-from player_client_machine import REPLAY_ENDPOINT
+from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT
 from player_machine import CX, DI, DX, R8, SI, SP, player_elf_machines
 
 HELPER = "gw2_rebuild::graphwar_game_client::register_game_modules"
@@ -41,10 +41,10 @@ def limits(path, pc):
     return range(pc, pc + size)
 
 
-def check_legacy_names(g):
+def check_legacy_names(g, arm):
     from unittest.mock import patch
 
-    new = "::GraphwarGameClient>::new"
+    new = "::GraphwarGameClient>::new" if arm else PLAYER_CLIENT_CTOR
     owner = arm_owner("GraphwarGameClient")
     ctor = owner + "::new"
     check((g.ctor, ctor) in g.names, "legacy constructor")
@@ -67,14 +67,12 @@ def check_legacy_names(g):
         "other::" + ctor,
         ctor.replace("::graphwar_game_client::", "::bad::"),
     ):
-        reject(
-            [(g.ctor, spelling)], lambda: g.pick(new), "missing or mixed ARM64 names"
-        )
-    reject(shuffled + [(g.pump, ctor)], lambda: g.pick(new), "ambiguous ARM64 method")
+        reject([(g.ctor, spelling)], lambda: g.pick(new), "missing or mixed room names")
+    reject(shuffled + [(g.pump, ctor)], lambda: g.pick(new), "ambiguous room method")
     reject(
         shuffled + [(g.pump, f"<{owner}>::new")],
         lambda: g.pick(new),
-        "missing or mixed ARM64 names",
+        "missing or mixed room names",
     )
 
     rank, player = (arm_owner(f"Graphwar{x}Manager") for x in ("Rank", "Player"))
@@ -99,17 +97,41 @@ def check_legacy_names(g):
         g.legacy_module_types,
         "registry owner",
     )
-    print("rejected 6 legacy ARM64 name controls")
+    tcp_handler = "GraphwarClientConnectionHandler"
+    reject(
+        [
+            (pc, name.replace(module_type(tcp_handler), arm_owner(tcp_handler)))
+            for pc, name in shuffled
+        ],
+        g.legacy_module_types,
+        "registry owner",
+    )
+    print("rejected 7 legacy name controls")
+    if not arm:
+        transport = owner + "::with_transport"
+        tcp = "<" + owner + ">::with_transport::<std::net::tcp::TcpStream>"
+        with patch.object(g, "names", [(g.ctor, tcp)]):
+            check(g.pick(new) == g.ctor, "typed TCP wrapper")
+        for spelling in (transport, tcp.replace("TcpStream", "UdpSocket")):
+            reject(
+                [(g.ctor, spelling)], lambda: g.pick(new), "missing or mixed room names"
+            )
+        reject(
+            shuffled + [(g.pump, tcp)],
+            lambda: g.pick(new),
+            "missing or mixed room names",
+        )
+        print("rejected 3 Linux constructor controls")
 
 
-def legacy_adds(path, negative):
+def legacy_adds(path, arm, negative):
     # Resolve the additions on a separate instance before checking the entire
     # constructor, including its independently recorded order and subscriptions.
-    g = ArmRoom(path)
+    g = ArmRoom(path) if arm else LinuxRoom(path)
     additions = {}
 
     def add(uc, pc, *_):
-        rc = uc.reg_read(a64c.UC_ARM64_REG_X1)
+        rc = uc.reg_read(a64c.UC_ARM64_REG_X1 if arm else SI)
         check(rc not in additions, "duplicate module handle")
         additions[rc] = pc
 
@@ -119,7 +141,7 @@ def legacy_adds(path, negative):
     g.open_client()
     types = g.legacy_module_types()
     if negative:
-        check_legacy_names(g)
+        check_legacy_names(g, arm)
     check(additions.keys() == types.keys(), "unbound registration")
     return {pc: types[rc] for rc, pc in additions.items()}
 
@@ -128,10 +150,10 @@ class Installation:
     def __init__(self, arm=False, path=None, old=False, negative=False):
         self.arm, self.old, self.reference = arm, old, path is None
         self.g = g = ArmRoom(path) if arm else LinuxRoom(path)
-        self.ctor = g.ctor if arm else g.constructor
+        self.ctor = g.ctor
         if path:
             self.outer = limits(path, self.ctor)
-            names = g.names if arm else g.symbols
+            names = g.names
             helpers = [pc for pc, name in names if name == HELPER]
             check(
                 len(helpers) == int(old),
@@ -144,10 +166,14 @@ class Installation:
             for pc, name in names:
                 match = re.search(r"::add_module::<gw2_rebuild::\w+::(\w+)", name)
                 if match and match[1] in ORDER:
+                    check(
+                        name == f"<{REGISTRY}>::add_module::<{module_type(match[1])}>",
+                        ("wrong registration owner", name),
+                    )
                     adds[pc] = match[1]
-            if arm and any(name == REGISTRY + "::add_module" for _, name in names):
+            if any(name == REGISTRY + "::add_module" for _, name in names):
                 check(not adds, "mixed registration names")
-                adds = legacy_adds(path, negative)
+                adds = legacy_adds(path, arm, negative)
             self.state = g.pick("::GraphwarGameStateManager>::new")
             self.history = g.pick("::FunctionHistoryRecorder>::new")
             self.sub = g.pick("::GraphwarEventHandler>::subscribe_to_event")

@@ -14,7 +14,7 @@
 //! | `module_emits_67_not_66` | 本模块只发 67 | **观测**（4 个函数里没有 tag 66 的构造） |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use gw2_rebuild::graphwar_event as events;
 
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_rank_manager;

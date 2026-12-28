@@ -17,7 +17,7 @@
 //! | `late_skin_only_rewrites_on_the_bot_prefix` | 迟到的皮肤只有 `bot_*` 改写 | **逐位**（`0x4aa358` 的 `b.ne`） |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use gw2_rebuild::graphwar_event as events;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use std::cell::RefCell;

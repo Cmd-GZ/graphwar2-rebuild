@@ -17,7 +17,7 @@ use std::mem::{align_of, size_of};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::rc::Rc;
 
-use gw2_rebuild::events::Event;
+use gw2_rebuild::graphwar_event::Event;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};

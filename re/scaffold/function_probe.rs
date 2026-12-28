@@ -4,12 +4,14 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
-use crate::events::Event;
+use crate::graphwar_backend::GraphwarBackend;
+use crate::graphwar_event::Event;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_manager::{
     function_fade_on_tick, is_active_on_tick, is_active_on_tick_no_fade, GraphwarFunctionData,
     GraphwarFunctionManager, ACTIVE_TAIL_POINTS, REVEAL_POINTS_PER_TICK,
 };
+use crate::graphwar_game_client::{CMD_FIRE, CMD_START_GAME};
 use crate::{math_function, Token};
 
 /// Returns the maximum non-wrapping elapsed tick offset `d = tick - active_tick` for which a curve of `points_len` points remains active.
@@ -238,6 +240,33 @@ impl FunctionTable {
     /// Returns the number of events currently queued in `outbox`.
     pub fn outbox_len(&self) -> usize {
         self.outbox.len()
+    }
+}
+
+/// Classified action for a forwarded button command name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandAction {
+    /// Push `Event` onto the outbound client event queue.
+    Queue(Event),
+    /// Delegate to [`crate::graphwar_game_client::GraphwarGameClient::fire_function`].
+    FireRequest,
+    /// Ignore unrecognized button command names.
+    Ignored,
+}
+
+/// Project a button command without constructing a client or sending an event.
+pub fn on_command(name: &str) -> CommandAction {
+    GraphwarBackend::classify_button(name)
+}
+
+impl GraphwarBackend {
+    /// Classifies a UI button command into `"start_game"`, `"fire"`, or ignored.
+    pub(crate) fn classify_button(name: &str) -> CommandAction {
+        match name.len() {
+            10 if name == CMD_START_GAME => CommandAction::Queue(Event::GameStartRequest),
+            4 if name == CMD_FIRE => CommandAction::FireRequest,
+            _ => CommandAction::Ignored,
+        }
     }
 }
 

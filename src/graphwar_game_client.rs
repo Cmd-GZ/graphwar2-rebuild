@@ -4,8 +4,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::events::Event;
-use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_client_connection_handler::{GraphwarClientConnectionHandler, Transport};
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
@@ -19,36 +17,21 @@ use crate::graphwar_tick_handler::GraphwarTickHandler;
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
 pub use crate::_scaffold::re_meta::graphwar_game_client::*;
+#[cfg(not(feature = "player-build"))]
+pub use crate::_scaffold::function_probe::{on_command, CommandAction};
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::function_probe::{record_button, ButtonRequest};
 
 /// Command key forwarded from the UI button bus to request starting the match.
 pub const CMD_START_GAME: &str = "start_game";
 /// Command key forwarded from the UI button bus to fire the current function.
 pub const CMD_FIRE: &str = "fire";
 
-/// Classified action for a forwarded button command name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommandAction {
-    /// Push `Event` onto the outbound client event queue.
-    Queue(Event),
-    /// Delegate to [`GraphwarGameClient::fire_function`].
-    FireRequest,
-    /// Ignore unrecognized button command names.
-    Ignored,
-}
-
-/// Classify a UI command string via [`GraphwarBackend::classify_button`].
-pub fn on_command(name: &str) -> CommandAction {
-    GraphwarBackend::classify_button(name)
-}
-
 impl GraphwarGameClient {
     /// Queue a `GameStartRequest` event.
     pub fn request_start_game(&mut self) {
         #[cfg(not(feature = "player-build"))]
-        {
-            use crate::_scaffold::function_probe::{record_button, ButtonRequest};
-            record_button(|| ButtonRequest::StartGame);
-        }
+        record_button(|| ButtonRequest::StartGame);
         self.event_queue.borrow_mut().add_event(
             GraphwarEvent::GameStartRequest(ge::GameStartRequestEvent {}),
         );
@@ -390,10 +373,7 @@ impl GraphwarGameClient {
     /// Send [`Self::update_function`] followed by a `FunctionFireRequest` for the first active local human player.
     pub fn fire_function(&mut self, function: &str) {
         #[cfg(not(feature = "player-build"))]
-        {
-            use crate::_scaffold::function_probe::{record_button, ButtonRequest};
-            record_button(|| ButtonRequest::Fire(function.to_owned()));
-        }
+        record_button(|| ButtonRequest::Fire(function.to_owned()));
         use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
         use crate::graphwar_turn_manager::GraphwarTurnManager;
         self.update_function(function);

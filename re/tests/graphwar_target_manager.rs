@@ -18,7 +18,7 @@
 //! | `reset_condition_truth_table` | 复原的三个条件（`0x4abc80`–`0x4abc94`） | **观测** |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use gw2_rebuild::graphwar_event as events;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use std::cell::RefCell;

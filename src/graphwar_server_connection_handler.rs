@@ -7,9 +7,8 @@ use std::io::{self, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::rc::{Rc, Weak};
 
-use crate::events::Event;
 use crate::graphwar_ban_list::GraphwarBanList;
-use crate::graphwar_event::{self as ge, ConnectionRemovedEvent, GraphwarEvent};
+use crate::graphwar_event::{self as ge, ConnectionRemovedEvent, Event, GraphwarEvent};
 use crate::graphwar_event_handler::{GraphwarEventHandler, dispatch_name};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;

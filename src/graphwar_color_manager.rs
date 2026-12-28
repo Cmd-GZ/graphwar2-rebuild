@@ -335,7 +335,7 @@ impl GraphwarColorManager {
     }
 
     /// Drains queued event tags from a standalone test instance.
-    pub fn take_outbox(&mut self) -> Vec<crate::events::Event> {
+    pub fn take_outbox(&mut self) -> Vec<crate::graphwar_event::Event> {
         self.local_outbox().drain_tags()
     }
 

@@ -14707,3 +14707,80 @@ for test in history_registration draw_overview_ids history_recording_pair; do
 done
 "$P" -B re/tools/android_ready.py --check --negative --player "$BEFORE" --player "$ANDROID"
 ```
+
+## 583. 后端实际接收的按钮命令
+
+〔观测〕Linux `0x514a10` 和 Android `0x406d3c` 先按长度和字节内容区分 `start_game` 与 `fire`。开始按钮只在有客户端时请求入队。开火按钮先复制后端偏移 `0xe0` 的草稿，再查有无客户端。空串只读长度，非空才读取数据地址。其他命令没有读到这两块状态。
+
+| 原件 | 开始时查客户端 | 开火复制 | 开火时查客户端 |
+| --- | --- | --- | --- |
+| Linux | `0x514a50` | `0x514aa6 → 0x9ba8f0 → 0x91e260` | `0x514aac` |
+| Android | `0x406da8` | `0x406dfc → 0x82fda8` | `0x406e00` |
+
+〔逐位〕[command_path.py](../tools/command_path.py) 逐项对照上述两份原件和 10 份玩家库。每份 1,986 次，含四种客户端状态各走主队列和暂存队列，每组 26 次。另有 1,778 次对两个合法命令逐字节换成其余 127 个 ASCII 字节。比较操作顺序、标签、玩家编号、草稿副本和入队文本，不比绝对地址或填充。每份复制 64 次、进入开火和更新各 48 次，非空临时串释放 54 次。8 次空串没有这次释放，另 2 次停在借用失败入口。
+
+〔观测〕每份有 6 次开始请求（31）、14 次更新（34）和 14 次开火（32）。复制后、查客户端时改写原缓冲区，队列仍收到复制前的草稿。没有客户端时也能观测非空副本的释放。把复制移进客户端存在分支的独立编译反例在首次读客户端时即失败。另用 8 个合成错误序列检查漏释放、顺序、载荷和命令判别。计数对应局部调用，不能据此判定一次点击产生多少网络写入。
+
+〔观测〕玩家源码在 `GraphwarBackend::button_pressed` 直接匹配命令。离线分类投影与实际请求记录仍由[研究探针](../scaffold/function_probe.rs)提供。与 `52c853dc` 对比，[command_code.py](../tools/command_code.py) 核对 Linux 的普通、录像、1.96.0 v0 三对库及 Android 一对库。每对 Linux 均为 283 字节 72 条指令，Android 为 316 字节 79 条。逐个核实调用目标以及客户端请求的错误位置从 `52:26` 到 `35:26`，归一化后完整入口相同。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/command_path.py --check --negative --player "$LINUX_V0" --player "$ANDROID"
+"$P" -B re/tools/command_code.py --check --pair "$LINUX_BEFORE" "$LINUX_V0" --pair "$ANDROID_BEFORE" "$ANDROID"
+```
+
+## 584. 房间按钮的捕获与两个回调槽
+
+〔观测〕[共享落点](../fixtures/shared_entries.tsv)中 `graphwar_game_client.rs` 归于 `GraphwarSetupControl::connect_entry_buttons` 和 `ready` 的 16 项，对应 8 张虚表各两个调用入口。依[按钮表](../fixtures/button_callbacks.tsv)核对，前四项是换队、移除玩家、增减士兵（11、12、16、17），后四项是更改坐标轴、函数、回合和时间（18–21）。以换队为例，Linux 的消费入口为 `0x4d8d30`，可重复调用的入口为 `0x4c5b50`。两种入口都从捕获对象借用后端，不读取传入的按钮文字。
+
+〔观测〕[setup_button_slots.py](../tools/setup_button_slots.py) 对 Linux、Android、Windows、macOS 两架构及改动前后各 4 份玩家库，每份比较 384 条轨迹。无客户端时直接归还后端。后端无法借用则未读队列，只有队列冲突时后端仍处于独占状态。调用入队入口时两处均为独占，先还队列再还后端。消费入口正常返回前另减一次强引用，最后一份到达析构入口。由此可区分强引用与弱回调。每份 176 次返回、160 次到达借用失败入口、48 次到达最后一份引用的析构入口。
+
+〔观测〕每份拒绝 8 组错误轨迹，另将新库配给旧客户端源码，拒绝把 `42:26` 解释为 `59:26`。核对玩家库时，预期借用行列由对应版本的两份源码独立定位。入队只读实参，未执行实际插入。未检查 panic 展开、析构体或真实点击触发冲突的条件。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/setup_button_slots.py --check --negative --player "$LINUX_V0" --player "$ANDROID"
+# 对照旧产物时给出同一版本的 src
+"$P" -B re/tools/setup_button_slots.py --check --negative --source-dir "$OLD_SRC" --player "$LINUX_BEFORE"
+```
+
+## 585. 普通按钮的发送与接收端替换
+
+### 585.1 先读取通道的实际返回值
+
+〔观测〕Linux 原件 `0x3a5660` 在 `0x3a56de` 调 `0x3f3890`，返回到 `0x3a56e3`。[button_send_result.py](../tools/button_send_result.py) 先在真实闭包里发送 `fire`，跟踪参数、返回区和首个已发布槽。另启实例给[键盘检查](../tools/keypad_dispatch.py)的合成发送边界校准返回首字。常规键盘检查仍由替身接收最终发送。关闭接收端时的真实错误分支另见 [button_channel_oracle.py](../tools/button_channel_oracle.py)。
+
+〔逐位〕原件及 3 份 1.96.0 v0 库的成功首字均为 `0x8000000000000000`，6 份 1.99.1 普通和录像库为 `0xffffffffffffffff`。每份的独立发送与实际闭包返回相同。特意换成另一种标记，均到达 `unwrap_failed`，原件在 `graphwar_root_node.rs:1338:35`。每库还各拒绝缺块、未发布、改文本、未知标记和错误返回地址五个反例。版本分组只描述样本，探针实际执行发送来选取标记。
+
+〔观测〕[按钮订阅](../tools/button_subscription.py)也在使用替身前执行 `BorrowState::decrement_mut` 核对状态和成功首字。九份玩家库在该配置下各通过 2,268 组常规键盘用例。该结论不涉及远端网络是否接受命令。
+
+### 585.2 替换前释放旧接收端
+
+〔观测〕Linux 原件在 `0x3a3669 → 0x403550` 释放按钮通道接收端，在 `0x3a40ba → 0x404750` 释放回放接收端。实跑到计数变化的地址分别为 `0x403573`、`0x404777`。旧式与新版编译器生成的空值和释放入口并不总是相同。[首次绑定](../tools/ready_first.py)和[回放接收端](../tools/ready_copies.py)分别核对字符串与录像事件向量的载荷类型、空值分支、参数、替换位置。保留调用和内联到列表释放的两种路径都要求非空计数从 2 变为 1，空槽则保持 2。这里只检查非末次释放。
+
+〔观测〕[ready_receiver.py](../tools/ready_receiver.py) 对原件及九份玩家库每份分别反转两次计数操作，另对每份玩家库的两种接收端分别替换载荷、空值、分支和实参，共拒绝 92 项。互换释放目标仍可得到 2 到 1，必须同时检查实际调用的类型。两次分别启用和禁用 Python 断言的输出相同。本组没有验证等待线程唤醒或不同种类的通道。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/button_send_result.py --check --player "$LINUX_V0"
+"$P" -B re/tools/button_subscription.py --check --player "$LINUX_V0"
+"$P" -B re/tools/keypad_dispatch.py --check --player "$LINUX_V0"
+for t in ready_first ready_copies; do
+  "$P" -B "re/tools/$t.py" --check --negative --player "$LINUX_V0"
+done
+"$P" -B re/tools/ready_receiver.py --check --player "$LINUX_V0"
+```
+
+## 586. Linux 旧式符号的房间对象
+
+〔观测〕将[§582.1](#5821-android-旧式符号没有列出泛型实参)的类型判定也用于 Linux。`add_module` 的实际对象来自 Linux `rsi` 或 Android `x1`。在 `52c853dc` 的 Linux 1.96.0 旧式符号库里，Player、Soldier 和 Rank 三种管理器共用析构函数 `0x473550`，同一对象的事件 5 回调分别为 `0x3beca0`、`0x3bf1c0`、`0x3bba60`。查构造函数要求明确的 `new` 或可辨认 TCP 实参的 `with_transport`，不接受已丢失该实参的泛型名称。
+
+〔观测〕两份原件和 12 份新旧玩家库实际执行注册、总览查询与七份回放的历史投影。四份使用旧式符号的库每份拒绝 7 项错名及 3 项查询交换，Linux 两份各另拒绝 3 项构造错误。另用四份分离历史注册的旧库校验 `--previous`。模式派发沿用[§580.2](#5802-三种下行和新连接)的 24 项下行、两次补发和 6 处借用停止检查。ARM64 两种内联次序和单独调用仍由不同参数指定。
+
+```bash
+P=.reference/venv/bin/python
+for t in history_registration draw_overview_ids history_recording_pair; do
+  "$P" -B "re/tools/$t.py" --check --negative --player "$LINUX_LEGACY" --player "$ANDROID_96"
+done
+"$P" -B re/tools/mode_delivery.py --check --player "$LINUX_LEGACY" --inlined "$ANDROID_96"
+```

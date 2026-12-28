@@ -1,7 +1,6 @@
 //! Player rank registry (`GraphwarRankManager`) mapping player entity IDs to rank tiers
 //! and broadcasting `RankInfo` events on updates and new connections.
 
-use crate::events::Event;
 
 /// Discriminant tag for `rank_info_event`.
 pub const EVENT_RANK_INFO: u16 = 67;
@@ -85,7 +84,7 @@ pub const SET_RANK_INSERT: u32 = 1;
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;

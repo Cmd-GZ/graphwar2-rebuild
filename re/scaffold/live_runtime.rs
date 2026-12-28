@@ -8,8 +8,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::net::{SocketAddr, TcpStream};
 use std::rc::{Rc, Weak};
 
-use crate::events::Event;
-use crate::game::GraphwarGameStateManager;
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_client_connection_handler::{
     ConnectionState, GraphwarClientConnectionHandler,
@@ -17,11 +15,11 @@ use crate::graphwar_client_connection_handler::{
 use crate::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::EffectType;
-use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_game_recorder::{EventInfo, GraphwarGameRecorder};
 use crate::graphwar_game_state_manager::{
-    GraphwarGameResult, GraphwarGameState as GameState,
+    GraphwarGameResult, GraphwarGameState as GameState, GraphwarGameStateManager,
 };
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
 use crate::graphwar_life_manager::LifeState;

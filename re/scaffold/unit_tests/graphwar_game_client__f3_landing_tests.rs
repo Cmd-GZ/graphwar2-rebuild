@@ -247,6 +247,13 @@
 
     #[test]
     fn backend_keys_match_legacy_command_entry() {
+        use crate::_scaffold::function_probe::{button_requests, ButtonRequest};
+        use crate::graphwar_backend::GraphwarBackend;
+        use crate::graphwar_event::Event;
+
+        let mut backend = GraphwarBackend::default();
+        backend.function_text = "x+π".into();
+        backend.client = Some(after_initial_state());
         for (name, expected) in [
             ("start_game", CommandAction::Queue(Event::GameStartRequest)),
             ("fire", CommandAction::FireRequest),
@@ -258,6 +265,19 @@
         ] {
             assert_eq!(GraphwarBackend::classify_button(name), expected);
             assert_eq!(on_command(name), expected);
+            let calls = button_requests(&mut backend, name);
+            let mut queue = backend.client.as_ref().unwrap().event_queue.borrow_mut();
+            match expected {
+                CommandAction::Queue(tag) => {
+                    assert_eq!(calls, [ButtonRequest::StartGame]);
+                    assert_eq!(queue.get_event().unwrap().wire_tag(), tag.wire_tag());
+                }
+                CommandAction::FireRequest => {
+                    assert_eq!(calls, [ButtonRequest::Fire("x+π".into())]);
+                }
+                CommandAction::Ignored => assert!(calls.is_empty()),
+            }
+            assert!(queue.is_empty());
         }
     }
 

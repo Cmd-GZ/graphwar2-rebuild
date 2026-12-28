@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Trace root copies and controller handoffs inside the Linux ready routine.
 
-Godot, the controller constructors, destructors and unrelated lookups are
-stubbed. Only the call sites and the ownership logic in ready are executed.
+Stub Godot, the controller constructors, Rc destructors and unrelated
+lookups. Run the old list receiver's non-final release in the guest.
 This does not exercise accounts, Godot, networking or actual sound output.
 """
 
@@ -15,7 +15,7 @@ from capstone import Cs, CS_AC_WRITE, CS_ARCH_X86, CS_MODE_64
 from capstone.x86 import X86_OP_MEM, X86_REG_RSP
 from unicorn import UC_HOOK_CODE, x86_const as reg
 from gdext_layout import cast_location as cast_location
-from player_machine import Machine, DI, SI, DX, CX, IP, SP, AX
+from player_machine import Machine, DI, SI, DX, CX, IP, SP, AX, rustc_196
 
 REF = Path(".reference/game/libgraphwarrust.so")
 NODE = (107, 1107)
@@ -62,9 +62,70 @@ def target(m, ins):
     if mn == "call":
         if args.startswith("0x"):
             return int(args, 0)
-        mo = re.fullmatch(r"qword ptr \[rip \+ (0x\w+)\]", args)
+        mo = re.fullmatch(r"qword ptr \[rip ([+-]) (0x[0-9a-f]+)\]", args)
         if mo:
-            return m.rq(pc + size + int(mo[1], 0))
+            return m.rq(pc + size + int(mo[1] + mo[2], 0))
+
+
+def receiver_call(m, code, field, saved):
+    """Find the typed drop or its list arm, excluding unwind-only calls."""
+    button = field == 0x90
+    payload = {
+        0x90: "alloc::string::String",
+        0xA0: "alloc::vec::Vec<gw2_rebuild::graphwar_game_recorder::EventInfo>",
+    }[field]
+    drop = f"<std::sync::mpmc::Receiver<{payload}> as core::ops::drop::Drop>::drop"
+    release = (
+        f"<std::sync::mpmc::counter::Receiver<std::sync::mpmc::list::Channel<{payload}>>>"
+        f"::release::<{drop}::{{closure#1}}>"
+    )
+    sites = {pc: name == release for pc, name in m.symbols if name in (drop, release)}
+    hits = [(j, sites[pc]) for j, ins in enumerate(code) if (pc := target(m, ins)) in sites]
+    eq(len(hits), 1)
+    [(i, inline)] = hits
+    if inline:
+        # Both inlined paths branch around release to the same replacement.
+        eq(i >= 9, True)
+        load, cmp, skip = code[i - 9 : i - 6]
+        base = "r15" if button else "rax"
+        eq(load[2:], ("mov", f"rax, qword ptr [{base} + {field:#x}]"))
+        eq(cmp[2:], ("cmp", "rax, 3"))
+        eq(skip[2], "je")
+        arg = code[i - 6 if button else i - 5]
+        eq(arg[2:], ("lea", "rdi, [r15 + 0x98]" if button else "rdi, [rcx + 0xa8]"))
+        eq(code[i + 1][2:], ("jmp", skip[3]))
+        (j,) = [n for n, ins in enumerate(code) if ins[0] == int(skip[3], 0)]
+        eq(i < j, True)
+        reload = ("mov", f"{base}, qword ptr [rsp + {saved:#x}]")
+        eq(code[i - 1 if button else j][2:], reload)
+        store = code[j if button else j + 1]
+        empty = 3
+    else:
+        cmp, skip, arg, _, store = code[i - 3 : i + 2]
+        regs = r"r1[2-5]" if button else r"(?:rax|rbx|r13)"
+        rx = re.fullmatch(rf"dword ptr \[({regs}) \+ {field:#x}\], (3|-1|0xffffffff)", cmp[3])
+        eq(cmp[2] == "cmp" and rx is not None, True)
+        base, empty = rx[1], int(rx[2], 0) & 0xFFFFFFFF
+        if base == "rax":
+            # Older eager tables preserve self in a new register just before cmp.
+            base = code[i - 4][3].split(", ")[0]
+            eq(base in ("r12", "r13"), True)
+            eq(code[i - 4][2:], ("mov", f"{base}, rax"))
+        eq(skip[2:], ("je", hex(store[0])))
+        eq(arg[2:], ("lea", f"rdi, [{base} + {field:#x}]"))
+    eq(empty, 3 if rustc_196(m.binary_file) else 0xFFFFFFFF)
+    dst, src = store[3].split(", ")
+    eq((store[2], dst), ("mov", f"qword ptr [{base} + {field:#x}]"))
+    eq(src == "1" if button else src in ("r12", "r15"), True)
+    return code[i][0], inline, empty
+
+
+def seed_receiver(m, slot, empty, present):
+    """Keep a second list receiver so the guest decrements without disconnecting."""
+    channel = m.alloc(0x200, 0x80)
+    m.wr(channel + 0x188, pack(2))
+    m.wr(slot, pack(1 if present else empty, channel))
+    return channel
 
 
 def ready_root_spill(m, ready, reload_pc, dest):
@@ -80,7 +141,10 @@ def ready_root_spill(m, ready, reload_pc, dest):
     eq(load.operands[1].type, X86_OP_MEM)
     slot = load.operands[1].mem.disp
     eq((load.mnemonic, load.op_str), ("mov", f"{dest}, qword ptr [rsp + {slot:#x}]"))
-    eq((code[9].mnemonic, code[9].op_str), ("mov", "rbx, rdi"))
+    saved = code[9].op_str.split(", ")[0]
+    eq(saved in {"rbx", "r14"}, True)
+    eq((code[9].mnemonic, code[9].op_str), ("mov", f"{saved}, rdi"))
+    aliases = {"rbx", "ebx", "bx", "bl", "bh"} if saved == "rbx" else {"r14", "r14d", "r14w", "r14b"}
     eq(code[8].mnemonic, "sub")
     eq(code[8].op_str.startswith("rsp, "), True)
     eq(0 < slot <= code[8].operands[1].imm - 8 and slot % 8 == 0, True)
@@ -92,12 +156,19 @@ def ready_root_spill(m, ready, reload_pc, dest):
         eq(ins.mnemonic != "call", True)
         eq(writes(ins).isdisjoint({"rdi", "edi", "di", "dil"}), True)
     stored = False
-    for ins in code[10:-1]:
+    for i, ins in enumerate(code[10:-1], 10):
         if ins.mnemonic != "call":
             eq(writes(ins).isdisjoint({"rsp", "esp", "sp", "spl"}), True)
         if not stored:
-            eq(writes(ins).isdisjoint({"rbx", "ebx", "bx", "bl", "bh"}), True)
-            eq(ins.mnemonic.startswith("j"), False)
+            eq(writes(ins).isdisjoint(aliases), True)
+            if ins.mnemonic.startswith("j"):
+                # A failed logger borrow can leave ready before the root is saved.
+                eq(ins.mnemonic, "jne")
+                eq((code[i - 1].mnemonic, code[i - 1].op_str), ("cmp", "qword ptr [r13 + 0x10], 0"))
+                at = int(ins.op_str, 0)
+                setup, panic = cs.disasm_lite(m.rd(at, 24), at, 2)
+                eq((setup[2], setup[3].startswith("rdi, [rip ")), ("lea", True))
+                eq(target(m, panic), m.one("core::cell::panic_already_borrowed"))
         for op in ins.operands:
             if op.type != X86_OP_MEM or op.mem.base != X86_REG_RSP:
                 continue
@@ -106,7 +177,7 @@ def ready_root_spill(m, ready, reload_pc, dest):
             eq(op.mem.index, 0)
             if op.mem.disp < slot + 8 and op.mem.disp + op.size > slot:
                 eq(stored, False)
-                eq((ins.mnemonic, ins.op_str), ("mov", f"qword ptr [rsp + {slot:#x}], rbx"))
+                eq((ins.mnemonic, ins.op_str), ("mov", f"qword ptr [rsp + {slot:#x}], {saved}"))
                 stored = True
     eq(stored, True)
     return slot
@@ -175,7 +246,6 @@ def symbols(m):
             "player": m.pick("::GraphwarPlayerScreenControl>::new"),
             "replay": m.pick("::GraphwarReplayScreenControl>::new"),
             "drop_replay": m.pick("::GraphwarReplayScreenControl>>>::drop_slow"),
-            "drop_receiver": used("::EventInfo>> as core::ops::drop::Drop>::drop"),
             "control": one(QUERY + "_rec::<", "::Control>"),
             **lookup,
             "cast": m.pick(NODE_NODE),
@@ -306,6 +376,12 @@ class Ready(Machine):
             if op == "mov" and (match := re.fullmatch(r"rax, qword ptr \[rsp \+ (\w+)\]", args))
         ]
         self.saved = saved
+        self.inline_rx, self.empty_rx = False, 3
+        if not self.orig:
+            site, self.inline_rx, self.empty_rx = receiver_call(
+                self, code[replay : idx("mute")], 0xA0, saved
+            )
+            self.calls[site] = "drop_receiver"
         eq(
             any(
                 op == "mov"
@@ -395,7 +471,7 @@ class Ready(Machine):
         self.prev = {f: self.rc(count) if count else 0 for f in ("replay", "audio")}
         self.wr(self.fields + 0xE8, pack(self.prev["replay"], self.prev["audio"]))
         self.receiver = self.sroot + 0xA0
-        self.wr(self.receiver, pack(1 if count else (3 if self.orig else 0xFFFFFFFF), 12345))
+        self.old_channel = seed_receiver(self, self.receiver, self.empty_rx, count)
         self.uc.emu_start(self.enter, self.end, count=1200)
         eq(self.panic is not None, blocked)
         if not blocked:
@@ -411,6 +487,7 @@ class Ready(Machine):
         eq(self.rq(self.fields + 0xE8), self.replay)
         eq(self.rd(self.sp + self.local, 16), pack(*NODE))
         eq(self.rd(self.receiver, 16), pack(1, 424242))
+        eq(self.rq(self.old_channel + 0x188), 2 - bool(count))
         if count:
             eq(self.rq(self.prev["replay"]), count - 1)
             eq(self.rq(self.prev["audio"]), count - int(not blocked))
@@ -510,7 +587,12 @@ class Ready(Machine):
             )
             eq(self.rq(self.backend + 16), 0)
         elif op == "drop_receiver":
-            eq((a, self.rq(a + 8), self.rq(self.fields + 0xE8)), (self.receiver, 12345, self.replay))
+            eq(a, self.receiver + 8 * self.inline_rx)
+            eq(pair(self.receiver), pack(1, self.old_channel))
+            eq(self.rq(self.fields + 0xE8), self.replay)
+            eq(self.rq(self.old_channel + 0x188), 2)
+            self.trace.append(op)
+            return
         elif op == "cast":
             root_pair(b, c)
             self.wr(a, pack(0, b, c))

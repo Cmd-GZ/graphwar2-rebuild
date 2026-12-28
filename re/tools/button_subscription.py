@@ -155,6 +155,15 @@ class Player(Wiring, Machine):
 
     def __init__(self, path):
         super().__init__(path)
+        # Read the actual BorrowState Result before installing the synthetic guard.
+        state, out = self.alloc(32), self.alloc(32)
+        self.wr(state, q(0, 1, 0, 0))
+        eq(self.invoke(self.pick("::BorrowState>::decrement_mut"), out, state), out)
+        eq(self.rd(state, 32), q(0, 0, 0, 0))
+        self.release_tag = self.rq(out)
+        check(self.release_tag in (3, MUT), self.release_tag)
+        # Make the already-translated decrement entry see its new hook.
+        self.uc.ctl_flush_tb()
         self.guard = self.alloc(32)
         self.wq(self.guard + 24, 42)
         for site in self.sites(
@@ -266,7 +275,7 @@ class Player(Wiring, Machine):
     def release(self, u):
         eq(u.reg_read(SI), self.guard + 16)
         self.observe("release")
-        self.wq(u.reg_read(DI), MUT)
+        self.wq(u.reg_read(DI), self.release_tag)
 
 
 # Each row has entry, recursive finder, call finder, bind, allocate, release.

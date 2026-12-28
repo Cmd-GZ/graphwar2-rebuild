@@ -8,7 +8,7 @@ use std::rc::Rc;
 #[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::lan_runtime::BackendNetworkTickSummary;
 use crate::graphwar_event::GraphwarEvent;
-use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
+use crate::graphwar_game_client::{GraphwarGameClient, CMD_FIRE, CMD_START_GAME};
 use crate::graphwar_game_server::GraphwarGameServer;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
@@ -90,19 +90,6 @@ const _: () = {
 /// Placeholder `[::1]:0` address passed when constructing an offline replay client.
 pub const REPLAY_CLIENT_ADDR: ([u8; 16], u16) =
     ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 0);
-
-impl GraphwarBackend {
-    /// Classifies a UI button command into `"start_game"`, `"fire"`, or ignored.
-    pub(crate) fn classify_button(name: &str) -> CommandAction {
-        use crate::events::Event;
-        use crate::graphwar_game_client::{CMD_FIRE, CMD_START_GAME};
-        match name.len() {
-            10 if name == CMD_START_GAME => CommandAction::Queue(Event::GameStartRequest),
-            4 if name == CMD_FIRE => CommandAction::FireRequest,
-            _ => CommandAction::Ignored,
-        }
-    }
-}
 
 impl std::fmt::Debug for GraphwarBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -671,19 +658,19 @@ impl GraphwarBackend {
 
     /// Handles `"start_game"` and `"fire"` commands from buttons or keyboard submission.
     pub fn button_pressed(&mut self, command: &str) {
-        match Self::classify_button(command) {
-            CommandAction::Queue(_) => {
+        match command {
+            CMD_START_GAME => {
                 if let Some(client) = &mut self.client {
                     client.request_start_game();
                 }
             }
-            CommandAction::FireRequest => {
+            CMD_FIRE => {
                 let text = self.function_text.clone();
                 if let Some(client) = &mut self.client {
                     client.fire_function(&text);
                 }
             }
-            CommandAction::Ignored => {}
+            _ => {}
         }
     }
 

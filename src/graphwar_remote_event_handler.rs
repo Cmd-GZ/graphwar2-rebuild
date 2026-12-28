@@ -10,13 +10,12 @@ pub use crate::_scaffold::remote::{
     assemble_remote_modules, assemble_server_remote_modules, ModuleContainerClientRemoteHost,
     ModuleContainerRemoteHost,
 };
-use crate::events::Event;
 use crate::graphwar_ban_list::GraphwarBanList;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_game_state_manager::{GraphwarGameState as GameState, GraphwarGameStateManager};

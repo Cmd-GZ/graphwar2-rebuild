@@ -3,8 +3,7 @@
 
 use std::collections::VecDeque;
 
-use crate::events::Event;
-use crate::graphwar_event::GraphwarEvent;
+use crate::graphwar_event::{Event, GraphwarEvent};
 
 /// Outbound and internal event queue holding a primary FIFO `VecDeque` and an optional
 /// staging `Vec` used while `buffering` is enabled.

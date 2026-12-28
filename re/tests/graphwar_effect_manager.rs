@@ -12,7 +12,7 @@
 //! | `payload_layout_matches_the_event_offsets` | +0x18 id / +0x1c tick / +0x20 type | **逐位**（与 `audio_control` 的 `+0x20` 分支互校） |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use gw2_rebuild::graphwar_event as events;
 
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;

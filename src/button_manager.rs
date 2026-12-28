@@ -46,6 +46,7 @@ impl ButtonManager {
         manager
     }
 
+    #[cfg(any(test, not(feature = "player-build")))]
     pub fn wired_button_count(&self) -> usize {
         self.buttons.len()
     }

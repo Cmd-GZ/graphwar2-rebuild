@@ -1,6 +1,6 @@
 //! Diagnostic receipts for synchronous, append-only client requests.
-use crate::events::Event;
 use crate::graphwar_backend::GraphwarBackend;
+use crate::graphwar_event::Event;
 use crate::graphwar_game_client::GraphwarGameClient;
 
 impl GraphwarBackend {

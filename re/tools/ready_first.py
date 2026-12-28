@@ -2,7 +2,7 @@
 
 The original and player execute the ordinary button manager constructor,
 the Node -> Node cast, field writes, branches and releases. Substitute Godot
-objects, callback guards, recursive lookups, the keypad and an empty child
+objects, input binding, recursive lookups, the keypad and an empty child
 array. Check failed lookups against the source used for each build.
 """
 
@@ -19,7 +19,7 @@ from unicorn.x86_const import UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R14, UC
 from gdext_layout import player_layout
 from linux_oracle import REF_DIR, REPO_ROOT
 from node_query_pair import window_unwrap
-from ready_copies import base_return_slot, cast_location, ready_root_spill
+from ready_copies import base_return_slot, cast_location, ready_root_spill, receiver_call, seed_receiver
 from player_machine import Machine, DI, SI, DX, CX, R8, IP, SP
 
 PREVIOUS = "cfd0eab24ea6e2ecfa1cea4021c5bc816c23761409b51579a2228ecd47129fbb"
@@ -146,8 +146,9 @@ def player_sites(m, path):
             if re.fullmatch(self_reg + "[bdw]?", args.split(", ")[0]):
                 eq(op in {"test", "cmp", "push"}, True)
         first = start - 2
-    elif code[start - 1][2:] == ("mov", "rsi, r15"):
-        m.stack_root = ready_root_spill(m, ready, code[start - 2][0], "r15")
+    elif code[start - 1][2:] in (("mov", "rsi, r12"), ("mov", "rsi, r15")):
+        via = code[start - 1][3].split(", ")[1]
+        m.stack_root = ready_root_spill(m, ready, code[start - 2][0], via)
         first = start - 3
     else:
         m.stack_root = ready_root_spill(m, ready, code[start - 1][0], "rsi")
@@ -161,7 +162,8 @@ def player_sites(m, path):
         for _, _, op, arg in prefix[-12:]
         if op == "mov" and (v := re.fullmatch(r"rdx, qword ptr \[r\d+ \+ (0x1(?:6)?68)\]", arg))
     }
-    m.success = 0xFFFFFFFF
+    # Derive the receiver's None tag independently of the guard's Result.
+    m.rx_site, m.inline_rx, m.empty_rx = receiver_call(m, prefix, 0x90, m.stack_root)
     m.casts = [ins[0] for ins in prefix if target(ins) == m.root_cast]
     eq(len(m.casts), 0 if m.old else 4)
     for pc in m.casts:
@@ -179,7 +181,8 @@ class Early(Machine):
         super().__init__(player or REF_DIR / "game/libgraphwarrust.so", reference=self.ref)
         node = "::owned_cast::<godot_core::gen::classes::node::re_export::Node>"
         if self.ref:
-            self.start, self.backend_off, self.success = 0x3A2F78, 0x1668, 3
+            self.start, self.backend_off, self.empty_rx = 0x3A2F78, 0x1668, 3
+            self.rx_site, self.inline_rx = 0x3A3669, False
             self.guard_slot = 0x100
             self.live, self.flag, self.stack_root = 0x9C18F0, 0x14F0, 0x58
             self.casts = [0x3A30EF, 0x3A3489, 0x3A396F, 0x3A3AE4]
@@ -195,6 +198,7 @@ class Early(Machine):
                 (LOCATIONS[1], (22, 47)) if self.old else source_locations(source)
             )
         self.uc.hook_add(UC_HOOK_CODE, self.before_cast, begin=self.root_cast, end=self.root_cast)
+        self.uc.hook_add(UC_HOOK_CODE, self.before_drop, begin=self.rx_site, end=self.rx_site)
         self.hook(base, self.base_mut)
         self.hook(leave, self.leave)
         self.hook(play, self.final)
@@ -210,7 +214,6 @@ class Early(Machine):
             (0x8AA900, "::Node as godot_core::obj::traits::GodotClass>::class_id", lambda _: 101),
             (0x409070, "::Node>>::is_dynamic_class", self.cast),
             (0x409B30, "::GraphwarFunctionInput>>::bind_mut", self.bind),
-            (0x8CA920, "::BorrowState>::decrement_mut", self.decrement),
             (0x3AACA0, "::ButtonManager>::find_buttons", self.buttons),
             (0x3F0270, "::FunctionButtonManager>::new", self.keypad),
             (0x8AF300, "::Node>::get_children_full", self.children),
@@ -220,6 +223,9 @@ class Early(Machine):
             (0x925430, "core::result::unwrap_failed", self.upcast_error),
         ):
             self.hook(pc if self.ref else self.pick(suffix), fn)
+        # Let the image return the guard Result in its native layout.
+        release = 0x8CA920 if self.ref else self.pick("::BorrowState>::decrement_mut")
+        self.uc.hook_add(UC_HOOK_CODE, self.decrement, begin=release, end=release)
         self.rtti_sites = {}
         for ty, pc, name in (
             (ROOT, 0x4068F0, "Node"),
@@ -359,10 +365,12 @@ class Early(Machine):
         eq(self.bind_live, False)
         self.bind_live = True
         self.event("bind", kind)
-        self.wr(u.reg_read(DI), words(self.guard_cell, self.input, 823))
+        eq(self.rq(self.guard_cell + 24), 0)
+        self.wr(self.guard_cell + 24, words(1))
+        self.wr(u.reg_read(DI), words(self.guard_cell, self.input, 1))
         return u.reg_read(DI)
 
-    def decrement(self, u):
+    def decrement(self, u, *_):
         eq(u.reg_read(SI), self.guard_cell + 16)
         eq(self.bind_live, True)
         slot = self.input + 0x58 + 16 * self.installed
@@ -370,12 +378,23 @@ class Early(Machine):
         self.event("release", self.installed)
         self.installed += 1
         self.bind_live = False
-        self.wr(u.reg_read(DI), words(self.success))
-        return u.reg_read(DI)
+        eq(self.rq(self.guard_cell + 24), 1)
+
+    def before_drop(self, u, *_):
+        eq(u.reg_read(DI), self.root + 0x90 + 8 * self.inline_rx)
+        eq(self.rd(self.root + 0x90, 16), words(1, self.old_channel))
+        eq(self.rq(self.old_channel + 0x188), 2)
+        self.rx_drops += 1
 
     def buttons(self, u):
+        eq(self.rq(self.guard_cell + 24), 0)
         eq(self.pair(u), gd(ROOT))
         eq(self.rq(self.root + 0x90), 1)
+        channel = self.rq(self.root + 0x98)
+        eq(self.blocks.get(channel), (0x200, 0x80))
+        eq(self.rd(channel + 0x180, 16), words(1, 1))
+        eq(self.rx_drops, int(self.had_rx))
+        eq(self.rq(self.old_channel + 0x188), 2 - self.rx_drops)
         eq(self.rd(self.root + 32, 32), words(1, *user(PLANE)))
         eq(self.installed, 2)
         self.event("buttons")
@@ -424,7 +443,7 @@ class Early(Machine):
         eq((self.rq(self.backend), self.rq(self.loader)), (5, 2))
         raise End("play")
 
-    def run(self, fail=None):
+    def run(self, fail=None, *, had_rx=False):
         self.log, self.calls, self.at = [], [], []
         self.guard = self.borrowed_from = None
         self.bind_live = False
@@ -435,12 +454,12 @@ class Early(Machine):
         self.wr(self.heap, bytes(0x8000))
         self.root = self.alloc(0x2000)
         self.guard_cell, self.input = self.alloc(48), self.alloc(256)
-        self.wr(self.guard_cell + 24, words(823))
         self.backend, self.loader, self.keypad_rc = [self.alloc(32) for _ in range(3)]
         for off, ptr in ((0, self.backend), (56, self.loader)):
             self.wr(ptr, words(1, 1, 0))
             self.wr(self.root + self.backend_off + off, words(ptr))
-        self.wr(self.root + 0x90, words(self.success))
+        self.rx_drops, self.had_rx = 0, had_rx
+        self.old_channel = seed_receiver(self, self.root + 0x90, self.empty_rx, had_rx)
         self.sp = self.STACK_BASE + self.STACK_SIZE - 0x2000
         self.wr(self.sp - 0x2000, bytes(0x3000))
         self.uc.reg_write(SP, self.sp)
@@ -538,6 +557,9 @@ def checks(m):
         eq(m.log, baseline[: j + 1])
         print(case, "=>", result, "events", j + 1)
 
+    eq(m.run(had_rx=True), ("play",))
+    eq(m.log, baseline)
+    eq(m.rx_drops, 1)
     eq(m.run("window1"), ("play",))
     eq(
         m.log,

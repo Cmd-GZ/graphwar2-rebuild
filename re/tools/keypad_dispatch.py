@@ -85,7 +85,6 @@ class Dispatch:
             self.release = vm.rq(0x9BA5A0)
             self.insert = 0x3ECF80
             self.api = "str"
-            self.sender_ok = HIGH
             table = vm.rq(0x9BA6B0)
         else:
             # Supply button_root's real callbacks rather than deleting the terminal call.
@@ -123,7 +122,6 @@ class Dispatch:
                     vm.hook("::GString as core::convert::From<&str>>::from", self.to_gstring)
             else:
                 self.trace_inline_insert(table)
-            self.sender_ok = MUT
             vm.hook("::InitTracker>::assert_constructed", lambda u: 0)
             vm.hook("::LineEdit>>::from_obj_sys_weak", lambda u: u.reg_write(DX, 3) or 2)
             for addr in vm.sites(
@@ -170,7 +168,10 @@ class Dispatch:
         self.trace(
             0x91E260 if self.original else vm.pick("::String as core::clone::Clone>::clone"), self.clone
         )
-        self.hook(0x3F3890, "::mpmc::Sender<alloc::string::String>>::send", self.send)
+        send = 0x3F3890 if self.original else vm.pick("::mpmc::Sender<alloc::string::String>>::send")
+        self.sender_ok = self.sender_tag(send)
+        vm.uc.ctl_flush_tb()
+        vm.hook(send, self.send)
         self.hook(0x516510, "::GraphwarGameClient>::fire_function", self.fire)
         self.hook(0x409B30, "::GraphwarFunctionInput>>::bind_mut", self.input_begin)
         self.hook(0x8CA920, "::BorrowState>::decrement_mut", self.input_end)
@@ -339,6 +340,27 @@ class Dispatch:
         eq((u.reg_read(SI), u.reg_read(DX)), (self.expected, len(self.command)))
         self.log("fire-closure" if i else "send-closure")
 
+    def sender_tag(self, entry):
+        """Read Ok from a real send on an isolated, initially empty list channel."""
+        vm = self.vm
+        channel = (vm.alloc(0x300) + 127) & -128
+        vm.wr(channel + 0x180, q(1, 1))
+        tx, arg, data, out = vm.alloc(16), vm.alloc(24), vm.alloc(4), vm.alloc(24)
+        vm.wr(tx, q(1, channel))
+        vm.wr(data, b"fire")
+        vm.wr(arg, q(4, data, 4))
+        limit = {"max_steps": 100_000} if self.original else {"timeout_us": 1_000_000}
+        eq(vm.invoke(entry, out, tx, arg, **limit), out)
+        block = vm.rq(channel + 8)
+        check(block and block == vm.rq(channel + 0x88), "send did not publish a block")
+        eq(vm.rd(block, 32), q(4, data, 4, 1))
+        eq(vm.rd(data, 4), b"fire")
+        tag = vm.rq(out)
+        check(tag in (HIGH, MUT), ("unknown send result", hex(tag)))
+        if self.original:
+            eq(tag, HIGH)
+        return tag
+
     def send(self, u):
         vm = self.vm
         eq(u.reg_read(SI), self.sender)
@@ -441,7 +463,7 @@ class Dispatch:
         eq((u.reg_read(SI), self.bound, self.base), (vm.guard + 16, True, False))
         self.log("unbind")
         self.bound = False
-        vm.wq(u.reg_read(DI), 3 if self.original else MUT)
+        vm.wq(u.reg_read(DI), 3 if self.original else vm.release_tag)
 
     def getcol(self, u):
         self.log("getcol", self.col)

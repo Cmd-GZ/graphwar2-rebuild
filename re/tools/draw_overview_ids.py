@@ -16,7 +16,7 @@ import struct
 import capstone as cs
 from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, arm64_const as arm
-from history_recording_pair import REGISTRY, ArmRoom, LinuxRoom
+from history_recording_pair import REGISTRY, ArmRoom, LinuxRoom, module_type
 from linux_oracle import ROOT, _require as check
 from player_machine import player_elf_machines
 from player_machine import DI, IP, SI
@@ -50,19 +50,15 @@ def locate(g, entry, is_arm, player, legacy):
             break
     check(len(set(calls)) == 7)
     if player:
-        names = g.names if is_arm else g.symbols
+        names = g.names
         for pc, owner in zip(calls[:4], NAMES):
             if legacy:
                 check(
                     (pc, REGISTRY + "::get_module") in names, ("legacy getter", hex(pc))
                 )
                 continue
-            check(
-                any(
-                    p == pc and "::get_module::<" in n and n.endswith(f"::Graphwar{owner}Manager>")
-                    for p, n in names
-                )
-            )
+            manager = module_type(f"Graphwar{owner}Manager")
+            check((pc, f"<{REGISTRY}>::get_module::<{manager}>") in names)
         check(calls[4] == g.pick("::GraphwarTurnManager>::get_current_turn_players"))
         check(calls[5] == g.pick("::GraphwarTeamManager>::get_team"))
         check(any(p == calls[6] and "::hash_one" in n for p, n in names))
@@ -94,10 +90,8 @@ class Overview:
             self.entry, self.add, self.turn, self.mode = 0x4C3B38, 0x498F8C, 0x49AF84, 0x49A1F4
         else:
             self.entry, self.add, self.turn, self.mode = 0x4BE6E0, 0x3C17D0, 0x4638F0, 0x462D20
-        self.legacy = (
-            is_arm
-            and path is not None
-            and any(name == REGISTRY + "::get_module" for _, name in g.names)
+        self.legacy = path is not None and any(
+            name == REGISTRY + "::get_module" for _, name in g.names
         )
         self.calls = locate(g, self.entry, is_arm, path is not None, self.legacy)
         check(g.invoke(self.entry, 0) & U32 == 0)
