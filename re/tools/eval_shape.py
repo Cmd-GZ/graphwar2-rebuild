@@ -1,7 +1,8 @@
-"""Compare x86-64 evaluator instructions and targets in local player libraries.
+"""Compare x86-64 and AArch64 evaluator instructions and targets in local player libraries.
 
 Run --check --player A.dll [B.dll ...] or --linux --check --player A.so.
-Windows uses GNU DLLs, Linux uses cdylib-only builds. The original is pinned
+For Android arm64 pass --android --check --player A.so. Windows uses GNU
+DLLs and Linux uses cdylib-only builds. The original is pinned
 by SHA-256. A nonmatching player returns 1, unavailable evidence returns 2.
 Only compare the callers and identify their targets. Math providers, results,
 simplification, and the rest of the image need independent checks.
@@ -278,17 +279,17 @@ def inspect_pe(path, expected=None):
     return shapes
 
 
-def inspect_elf(path, expected=None):
+def elf_reader(path, original, *, android=False):
     from linux_oracle import SHA256
     from naming_android import Side
 
-    original = expected is None
+    pinned = "8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df" if android else SHA256
     side = Side(path, path.name)
     elf = side.elf
     digest = sha256(elf.data).hexdigest()
     print(f"{'ORIGINAL' if original else 'PLAYER'} {path.name} sha256={digest}")
-    check(not original or digest == SHA256, "original SHA-256")
-    check(elf.em == 62 and elf.data[16:18] == b"\x03\x00", "expected x86-64 ELF shared object")
+    check(not original or digest == pinned, "original SHA-256")
+    check(elf.em == (183 if android else 62) and elf.data[16:18] == b"\x03\x00", "wrong ELF architecture or type")
 
     def read(addr, size, section=".rodata"):
         s = elf.sec(section)
@@ -310,6 +311,20 @@ def inspect_elf(path, expected=None):
         check(len(rows) == 1, f"expected one ELF symbol {pattern}, got {len(rows)}")
         return rows[0]
 
+    return side, read, relative, symbols, symbol
+
+
+def check_elf_panic(read, relative, template, location, original):
+    check(read(template, len(TEMPLATE)) == TEMPLATE, "Invalid token template")
+    n, line, col = struct.unpack("<QII", read(location + 8, 16, ".data.rel.ro"))
+    check(n == 20 and read(relative(location), n) == b"src/math_function.rs", "panic file")
+    check(0 < line < LINE_MAX and col == 24 and (not original or line == 184), f"panic at {line}:{col}")
+    return line, col
+
+
+def inspect_elf(path, expected=None):
+    original = expected is None
+    side, read, relative, symbols, symbol = elf_reader(path, original)
     panic = 0x925680 if original else symbol(PANIC)[0]
     shared = set()
     shapes = {}
@@ -347,10 +362,7 @@ def inspect_elf(path, expected=None):
         table, sign, mask, debug, template, location = rips
         check(read(sign, 16) == struct.pack("<Q", 1 << 63) * 2, "negation mask")
         check(read(mask, 16) == struct.pack("<Q", (1 << 63) - 1) * 2, "absolute value mask")
-        check(read(template, len(TEMPLATE)) == TEMPLATE, "Invalid token template")
-        n, line, col = struct.unpack("<QII", read(location + 8, 16, ".data.rel.ro"))
-        check(n == 20 and read(relative(location), n) == b"src/math_function.rs", "panic file")
-        check(0 < line < LINE_MAX and col == 24 and (not original or line == 184), f"panic at {line}:{col}")
+        line, col = check_elf_panic(read, relative, template, location, original)
         shared.add((debug, template, location))
         offsets = tuple(table + disp - start for disp in struct.unpack("<18i", read(table, 72)))
         check(all(start + off in positions for off in offsets), "jump table landing")
@@ -406,6 +418,130 @@ def check_debug_labels(read, start):
         )
 
 
+def arm_code(read, start, size):
+    dis = cs.Cs(cs.CS_ARCH_ARM64, cs.CS_MODE_ARM)
+    dis.detail = True
+    code = list(dis.disasm(read(start, size, ".text"), start))
+    check(len(code) * 4 == size, "partial AArch64 disassembly")
+    return code
+
+
+def page_address(code, index):
+    from capstone.arm64 import ARM64_OP_IMM
+
+    page, offset = code[index:index + 2]
+    reg = page.operands[0].reg
+    check(
+        page.mnemonic == "adrp" and offset.mnemonic == "add"
+        and reg == offset.operands[0].reg == offset.operands[1].reg
+        and offset.operands[2].type == ARM64_OP_IMM and not offset.operands[2].shift.value,
+        f"expected ADRP + ADD at {page.address:#x}",
+    )
+    return page.operands[1].imm + offset.operands[2].imm
+
+
+def check_android_labels(read, debug):
+    code = arm_code(read, debug, 396)
+    check([i.mnemonic for i in code[:9]] == [
+        "ldr", "adrp", "add", "mov", "ldr", "adr", "ldrb", "add", "br"
+    ] and code[5].operands[1].imm == debug + 36, "Android Debug dispatch")
+    table = read(page_address(code, 1), 20)
+    for tag, delta in enumerate(table):
+        k = 9 + delta
+        label, length = (k + 3, k + 8) if tag == 17 else (k, k + 2)
+        name = TAGS[tag].encode()
+        check(
+            code[label].reg_name(code[label].operands[0].reg) == "x1"
+            and code[length].mnemonic == "mov"
+            and code[length].reg_name(code[length].operands[0].reg) == "w2"
+            and code[length].operands[1].imm == len(name)
+            and read(page_address(code, label), len(name)) == name,
+            f"Android Debug label {tag}",
+        )
+    return table
+
+
+def inspect_android(path, expected=None):
+    original = expected is None
+    side, read, relative, symbols, symbol = elf_reader(path, original, android=True)
+    crate = "12graphwarrust" if original else "11gw2_rebuild"
+    shapes, shared = {}, set()
+    panic, panic_size = symbol(PANIC)
+    check(panic_size == 40, "Android panic_fmt size")
+    for method, addr, size in (("evaluate_token", 0x44520C, 200), ("evaluate_recursive", 0x4452D4, 600)):
+        name = f"{len(method)}{method}"
+        pattern = f"_ZN{crate}13math_function12MathFunction{name}" + SUFFIX
+        if not original:
+            pattern += rf"|_RNvMNtC[0-9a-zA-Z]+_{crate}13math_functionNtB2_12MathFunction{name}(?:\.llvm\.\d+)?"
+        start, actual = symbol(pattern)
+        check(not original or start == addr, f"unexpected original {method} address")
+        check(size == actual, f"{method} size {actual}, expected {size}")
+        code = arm_code(read, start, size)
+        data = bytearray(read(start, size, ".text"))
+        masks, pages, sites = {}, [], {}
+        dispatch, debug = [], []
+        for k, i in enumerate(code):
+            if i.mnemonic == "adrp":
+                pages.append(page_address(code, k))
+                masks[k], masks[k + 1] = 0x60FFFFE0, 0x3FFC00
+            elif i.mnemonic == "adr":
+                target = i.operands[1].imm
+                if start <= target < start + size:
+                    dispatch.append(target - start)
+                else:
+                    debug.append(target)
+                    masks[k] = 0x60FFFFE0
+            elif i.mnemonic in ("b", "bl"):
+                target = i.operands[0].imm
+                if not start <= target < start + size:
+                    if i.mnemonic == "bl":
+                        check(target == panic, "unexpected external call")
+                        name = "panic_fmt"
+                    else:
+                        name = side.pltmap.get(target)
+                        check(name in MATH.values(), f"unknown tail target {target:#x}")
+                    sites[k] = name
+                    masks[k] = 0x3FFFFFF
+        check(len(pages) == 3 and len(debug) == len(dispatch) == 1 and len(masks) == 15, "address sites")
+        check(set(sites.values()) == {"panic_fmt", *MATH.values()}, "Android tail imports")
+        for k, mask in masks.items():
+            w = struct.unpack_from("<I", data, 4 * k)[0]
+            struct.pack_into("<I", data, 4 * k, w & ~mask)
+        table, template, location = pages
+        offsets = tuple(dispatch[0] + b * 4 for b in read(table, 18))
+        check(all(0 <= off < size for off in offsets), "Android table landing")
+        for tag, name in MATH.items():
+            k = offsets[tag] // 4
+            while k < len(code) and code[k].mnemonic not in {"b", "bl", "br", "ret"}:
+                k += 1
+            check(sites.get(k) == name, f"Android math case {tag} to {name}")
+        line, col = check_elf_panic(read, relative, template, location, original)
+        shared.add((debug[0], template, location))
+        shapes[method] = bytes(data), offsets, sites
+        if expected is not None:
+            check(sites == expected[method][2], f"{method} external branch sites or targets differ")
+            check(data == expected[method][0], f"{method} normalized instruction mismatch")
+            check(offsets == expected[method][1], f"{method} jump table offsets differ")
+        print(f"  {method} {start:#x}+{size} normalized={sha256(data).hexdigest()} "
+              f"immediates={len(masks)} table=18 panic={line}:{col}")
+
+    check(len(shared) == 1, "Android panic references differ between evaluators")
+    debug, template, location = shared.pop()
+    debug_pattern = DEBUG + SUFFIX
+    if not original:
+        debug_pattern += (
+            r"|_RNvX[0-9a-zA-Z]+_NtC[0-9a-zA-Z]+_4core3fmtRNtNtC[0-9a-zA-Z]+_11gw2_rebuild"
+            r"14function_token13FunctionTokenNtB[0-9a-zA-Z]+_5Debug3fmtB[0-9a-zA-Z]+_(?:\.llvm\.\d+)?"
+        )
+    check(
+        any(s["value"] == debug and s["size"] == 396 and re.fullmatch(debug_pattern, s["name"])
+            for s in symbols), "expected Android &T Debug formatter",
+    )
+    shapes["Debug"] = check_android_labels(read, debug)
+    if expected is not None:
+        check(shapes["Debug"] == expected["Debug"], "Android Debug table offsets differ")
+    print(f"  Debug={debug:#x} template={template:#x} location={location:#x} panic_fmt={panic:#x}")
+    return shapes
 ERRORS = (ValueError, IndexError, struct.error, cs.CsError, SystemExit)
 
 
@@ -413,10 +549,17 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--check", action="store_true", required=True)
     cli.add_argument("--original", type=Path)
-    cli.add_argument("--linux", action="store_true", help="compare Linux ELF files instead of Windows DLLs")
+    platform = cli.add_mutually_exclusive_group()
+    platform.add_argument("--android", action="store_true", help="compare Android arm64 ELF files")
+    platform.add_argument("--linux", action="store_true", help="compare Linux ELF files instead of Windows DLLs")
     cli.add_argument("--player", type=Path, nargs="+", action="extend", required=True)
     args = cli.parse_args()
-    if args.linux:
+    if args.android:
+        from itch_reference import REF
+
+        args.original = args.original or REF / "steam/android-2.0.60/libgraphwarrust.so"
+        inspect = inspect_android
+    elif args.linux:
         from itch_reference import REF
 
         args.original = args.original or REF / "game/libgraphwarrust.so"

@@ -4496,7 +4496,8 @@ def cmd_denom_check_ledger(argv=None):
         print("✗ 台账不存在：%s\n  先跑：$PY tools/global_triage.py --denom-outside"
               % os.path.relpath(ref, ROOT))
         return 2
-    old_text = open(ref, encoding="utf-8").read()
+    with open(ref, encoding="utf-8") as stream:
+        old_text = stream.read()
     buf = io.StringIO()
     sub = argparse.Namespace(**vars(argv))
     sub.out_path = buf
@@ -4529,9 +4530,19 @@ def cmd_denom_check_ledger(argv=None):
         ni, nd = n
         if od.get("verdict") != nd.get("verdict"):
             chg["%s → %s" % (od.get("verdict"), nd.get("verdict"))] += 1
-        for k in ("verdict", "subclass", "ours_src", "src_fn_group", "note"):
-            if (od.get(k) or "") != (nd.get(k) or ""):
-                diffs.append((a, oi, k, (od.get(k) or "—")[:110], (nd.get(k) or "—")[:110]))
+        for k in dict.fromkeys([*od, *nd]):
+            if od.get(k) != nd.get(k):
+                before, after = od.get(k, "〈缺列〉"), nd.get(k, "〈缺列〉")
+                # Long Location lists often have the same first hundred characters.
+                common = len(os.path.commonprefix([before, after]))
+                start = max(0, common - 24)
+                prefix = "…" if start else ""
+                diffs.append((a, oi, k, prefix + before[start:start + 110], prefix + after[start:start + 110]))
+    if not diffs:
+        # Headers, comments, line order and trailing newlines also belong to the ledger.
+        common = len(os.path.commonprefix([old_text, new_text]))
+        line = old_text.count("\n", 0, common) + 1
+        diffs.append(("—", line, "文本", repr(old_text[common:common + 70]), repr(new_text[common:common + 70])))
     print("✗ denom_outside 台账**已过期**：重算结果与已入库 fixtures/denom_outside.tsv 不一致")
     print("  差异行 %d 条（verdict 变化 %d 条）；差异字段 %d 处"
           % (len({d[0] for d in diffs}), sum(chg.values()), len(diffs)))
@@ -4541,9 +4552,9 @@ def cmd_denom_check_ledger(argv=None):
     for a, ln, k, ov, nv in diffs[:20]:
         print("    L%-5d %s  %-12s %s → %s" % (ln, a, k, ov, nv))
     if len(diffs) > 20:
-        print("    …还有 %d 处（复跑一次看全量）" % (len(diffs) - 20))
+        print("    …还有 %d 处未列出" % (len(diffs) - 20))
     print("  修法（**改了分母外实现的分支必须在本分支重跑并提交台账**，这是纪律不是环境问题）：")
-    print("    $PY tools/global_triage.py --denom-outside          # 重新生成 fixtures/denom_outside.tsv 并提交")
+    print("    $PY re/tools/global_triage.py --denom-outside      # 重新生成 re/fixtures/denom_outside.tsv 并提交")
     print("  判据 / 为什么要闸：fixtures/denom_refresh2_plan.txt §4 + docs/06-verification.md (6-180)")
     return 2
 

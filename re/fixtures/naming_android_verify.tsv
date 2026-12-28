@@ -2,7 +2,7 @@
 # 判据 = fixtures/naming_android_plan.txt §5。地址 = Linux ELF vaddr。名字一律源码级 module::Type::method。
 # 【A 区】逐条：V1 一致 / V2 冲突 / V3 Android 侧**没有**同名函数 / V4 同名多实例 / V5 同名存在但 L 轴首选不是它（不算冲突、也不算无同名） / V0 无特征
 区域	vaddr	现用真名	判定	结论	L轴指到的Android名字	L轴地址	说明
-A	0x3a2e10	button_manager::ButtonManager::new	V5	同名存在，但 L 轴首选不是它	graphwar_root_node::Graphw	0x39a6f0	Android 同名实例 1 个（0x3a1c24）；L 轴按 Location 键集首选了 0x39a6f0（graphwar_root_node::GraphwarRootNode::ready）——该函数的键在 Android 侧被别的函数共享得更多
+A	0x3a2e10	graphwar_root_node::GraphwarRootNode::ready	V4	一致（Android 同名实例 5 个）	graphwar_root_node::Graphw	0x39a6f0	源码级同一 fn 的多份机器码
 A	0x3a5660	graphwar_root_node::GraphwarRootNode::ready::{{closure}}	V3	Android 侧无同名函数	graphwar_root_node::Graphw	0x39c6e0	跨构建内联/裁剪差异或名字形态不同；既不能证实也不能证伪
 A	0x3a5760	graphwar_root_node::GraphwarRootNode::process	V1	一致	graphwar_root_node::Graphw	0x39c8a0	L 轴 + Android 同名，双向对上
 A	0x3afb00	graphwar_root_node::GraphwarRootNode::purchase_denied	V1	一致	graphwar_root_node::Graphw	0x3a610c	L 轴 + Android 同名，双向对上
@@ -48,7 +48,7 @@ A	0x3dc630	graphwar_play_screen_control::GraphwarPlayScreenControl::update_view_
 A	0x3dc7f0	graphwar_play_screen_control::GraphwarPlayScreenControl::new	V4	一致（Android 同名实例 2 个）	graphwar_play_screen_contr	0x3e1a88	源码级同一 fn 的多份机器码
 A	0x3dcbb0	graphwar_play_screen_control::GraphwarPlayScreenControl::process	V1	一致	graphwar_play_screen_contr	0x3e1ea0	L 轴 + Android 同名，双向对上
 A	0x3dee00	graphwar_remote_event_handler::GraphwarRemoteEventHandler::handle_client_remote_event	V1	一致	graphwar_remote_event_hand	0x3e3ad0	L 轴 + Android 同名，双向对上
-A	0x3e2830	graphwar_color_manager::GraphwarColorManager::set_color	V5	同名存在，但 L 轴首选不是它	graphwar_remote_event_hand	0x3e6df0	Android 同名实例 1 个（0x49cd74）；L 轴按 Location 键集首选了 0x3e6df0（graphwar_remote_event_handler::GraphwarRemoteEventHandler::handle_server_remote_event）——该函数的键在 Android 侧被别的函数共享得更多
+A	0x3e2830	graphwar_remote_event_handler::GraphwarRemoteEventHandler::handle_server_remote_event	V1	一致	graphwar_remote_event_hand	0x3e6df0	L 轴 + Android 同名，双向对上
 A	0x3e5910	graphwar_remote_event_handler::GraphwarRemoteEventHandler::is_leader	V1	一致	graphwar_remote_event_hand	0x3e995c	L 轴 + Android 同名，双向对上
 A	0x3ee190	obstacle_drawer::ObstacleDrawer::update	V1	一致	obstacle_drawer::ObstacleD	0x422590	L 轴 + Android 同名，双向对上
 A	0x3ef990	graphwar_lobby_control::GraphwarLobbyControl::new	V4	一致（Android 同名实例 3 个）	graphwar_lobby_control::Gr	0x423de4	源码级同一 fn 的多份机器码
@@ -68,7 +68,7 @@ A	0x437ce0	server_broker_request_connection::ServerBrokerRequestConnectionClient
 A	0x44dd60	graphwar_logger::GraphwarLogger::new	V1	一致	graphwar_logger::GraphwarL	0x45bce0	L 轴 + Android 同名，双向对上
 A	0x44e8f0	graphwar_game_server::GameServerData::subscribe_to_room_info_updates::{{closure}}	V3	Android 侧无同名函数	graphwar_game_server::Game	0x4820a8	跨构建内联/裁剪差异或名字形态不同；既不能证实也不能证伪
 A	0x44f990	graphwar_game_server::GraphwarGameServer::start	V1	一致	graphwar_game_server::Grap	0x483090	L 轴 + Android 同名，双向对上
-A	0x4500c0	graphwar_server_connection_handler::GraphwarServerConnectionHandler::new	V3	Android 侧无同名函数	graphwar_game_server::_::g	0x483574	跨构建内联/裁剪差异或名字形态不同；既不能证实也不能证伪
+A	0x4500c0	graphwar_game_server::_::game_server_thread	V1	一致	graphwar_game_server::_::g	0x483574	L 轴 + Android 同名，双向对上
 A	0x453a60	graphwar_life_manager::GraphwarLifeManager::get_death_tick	V1	一致	graphwar_life_manager::Gra	0x496af0	L 轴 + Android 同名，双向对上
 A	0x453c60	graphwar_life_manager::GraphwarLifeManager::get_all_entities	V1	一致	graphwar_life_manager::Gra	0x496d0c	L 轴 + Android 同名，双向对上
 A	0x453de0	graphwar_life_manager::GraphwarLifeManager::set_queued_death	V1	一致	graphwar_life_manager::Gra	0x496ea4	L 轴 + Android 同名，双向对上
@@ -132,7 +132,7 @@ A	0x465460	graphwar_color_manager::GraphwarColorManager::send_all_info_events	V1
 A	0x465570	graphwar_color_manager::GraphwarColorManager::handle_entity_removed_event	V1	一致	graphwar_color_manager::Gr	0x49cb14	L 轴 + Android 同名，双向对上
 A	0x465620	graphwar_color_manager::GraphwarColorManager::new	V1	一致	graphwar_color_manager::Gr	0x49cbe8	L 轴 + Android 同名，双向对上
 A	0x465780	graphwar_target_manager::GraphwarTargetManager::send_all_info_events	V3	Android 侧无同名函数	graphwar_target_manager::G	0x3da9bc	跨构建内联/裁剪差异或名字形态不同；既不能证实也不能证伪
-A	0x465870	graphwar_target_manager::GraphwarTargetManager::handle_entity_removed_event	V3	Android 侧无同名函数	graphwar_target_manager::G	0x3daca0	跨构建内联/裁剪差异或名字形态不同；既不能证实也不能证伪
+A	0x465870	graphwar_target_manager::GraphwarTargetManager::subscribe_to_events_event_handler::{{closure}}	V3	Android 侧无同名函数	graphwar_target_manager::G	0x3daca0	跨构建内联/裁剪差异或名字形态不同；既不能证实也不能证伪
 A	0x465910	graphwar_target_manager::GraphwarTargetManager::new	V1	一致	graphwar_target_manager::G	0x3dae34	L 轴 + Android 同名，双向对上
 A	0x465a70	graphwar_level_generator::GraphwarLevelGenerator::place_entity	V1	一致	graphwar_level_generator::	0x3dafc0	L 轴 + Android 同名，双向对上
 A	0x4661a0	graphwar_level_generator::GraphwarLevelGenerator::generate_level::{{closure}}	V3	Android 侧无同名函数	graphwar_level_generator::	0x3db8a8	跨构建内联/裁剪差异或名字形态不同；既不能证实也不能证伪
@@ -335,40 +335,3 @@ A	0x51d080	graphwar_function_evolutionator::GraphwarFunctionEvolutionator::calcu
 A	0x51eb90	graphwar_function_evolutionator::GraphwarFunctionEvolutionator::new	V1	一致	graphwar_function_evolutio	0x415158	L 轴 + Android 同名，双向对上
 # 【B 区】夹具内**同一地址出现多个不同名字**（名字层面的复原冲突）＋ Android 侧裁决
 区域	vaddr	size	夹具里的名字	Android 裁决
-B	0x3a2e10	9928	button_manager::ButtonManager::new; graphwar_root_node::GraphwarRootNode::ready	Android 支持 `graphwar_root_node::GraphwarRootNode::ready`（size 9928/7932）
-B	0x3a5660	246	graphwar_root_node::GraphwarRootNode::ready; graphwar_root_node::GraphwarRootNode::ready::{{closure}}	Android 支持 `graphwar_root_node::GraphwarRootNode::ready::{{closure}}`（size 246/264）
-B	0x3d4fa0	696	graphwar_game_recorder::GraphwarGameRecorder::save_event; graphwar_game_recorder::GraphwarGameRecorder::subscribe_to_events; graphwar_game_recorder::GraphwarGameRecorder::subscribe_to_events::{{closure}}	Android 支持 `graphwar_game_recorder::GraphwarGameRecorder::subscribe_to_events::{{closure}}`（size 696/744）
-B	0x3e2830	12505	graphwar_color_manager::GraphwarColorManager::set_color; graphwar_game_state_manager::GraphwarGameStateManager::report_fired_function; graphwar_remote_event_handler::GraphwarRemoteEventHandler::handle_server_remote_event	Android 支持 `graphwar_remote_event_handler::GraphwarRemoteEventHandler::handle_server_remote_event`（size 12505/11116）
-B	0x3ee190	5202	graphwar_obstacle_manager::GraphwarObstacleManager::get_image; obstacle_drawer::ObstacleDrawer::update	Android 支持 `obstacle_drawer::ObstacleDrawer::update`（size 5202/4688）
-B	0x3f06b0	1924	function_button_manager::FunctionButtonManager::new; function_button_manager::FunctionButtonManager::new::{{closure}}	Android 支持 `function_button_manager::FunctionButtonManager::new::{{closure}}`（size 1924/2040）
-B	0x44e8f0	2297	graphwar_game_server::GameServerData::subscribe_to_room_info_updates; graphwar_game_server::GameServerData::subscribe_to_room_info_updates::{{closure}}	Android 支持 `graphwar_game_server::GameServerData::subscribe_to_room_info_updates::{{closure}}`（size 2297/2260）
-B	0x4500c0	14745	graphwar_game_server::::game_server_thread; graphwar_game_server::_::game_server_thread; graphwar_server_connection_handler::GraphwarServerConnectionHandler::new	Android 支持 `graphwar_game_server::_::game_server_thread`（size 14745/13308）
-B	0x45b020	2138	graphwar_server_connection_handler::GraphwarServerConnectionHandler::subscribe_to_events_event_handler::{{closure}}; graphwar_server_connection_handler::GraphwarServerConnectionHandler::tick	Android 支持 `graphwar_server_connection_handler::GraphwarServerConnectionHandler::tick`（size 2138/1796）
-B	0x465780	231	graphwar_target_manager::GraphwarTargetManager::send_all_info_events; graphwar_target_manager::GraphwarTargetManager::subscribe_to_events_event_handler	Android 首选 `graphwar_target_manager::GraphwarTargetManager::subscribe_to_events_event_handler::{{closure}}`（size 231/740）—— 与夹具里任何一个名字都不同
-B	0x465870	94	graphwar_target_manager::GraphwarTargetManager::handle_entity_removed_event; graphwar_target_manager::GraphwarTargetManager::subscribe_to_events_event_handler; graphwar_target_manager::GraphwarTargetManager::subscribe_to_events_event_handler::{{closure}}	Android 支持 `graphwar_target_manager::GraphwarTargetManager::subscribe_to_events_event_handler::{{closure}}`（size 94/404）
-B	0x4661a0	2677	graphwar_level_generator::GraphwarLevelGenerator::generate_level; graphwar_level_generator::GraphwarLevelGenerator::generate_level::{{closure}}	Android 支持 `graphwar_level_generator::GraphwarLevelGenerator::generate_level::{{closure}}`（size 2677/2192）
-B	0x46f690	4521	graphwar_game_state_manager::GraphwarGameStateManager::start_game; graphwar_turn_manager::GraphwarTurnManager::initialize_turns	Android 支持 `graphwar_game_state_manager::GraphwarGameStateManager::start_game`（size 4521/3996）
-B	0x4759f0	1376	graphwar_game_state_manager::GraphwarGameStateManager::queue_end_turn_trigger; graphwar_game_state_manager::GraphwarGameStateManager::queue_end_turn_trigger::{{closure}}	Android 支持 `graphwar_game_state_manager::GraphwarGameStateManager::queue_end_turn_trigger::{{closure}}`（size 1376/1420）
-B	0x4782f0	243	graphwar_entity_effect_manager::GraphwarEntityEffectManager::send_all_info_events; graphwar_entity_effect_manager::GraphwarEntityEffectManager::subscribe_to_events_event_handler; graphwar_entity_effect_manager::GraphwarEntityEffectManager::subscribe_to_events_event_handler::{{closure}}	Android 支持 `graphwar_entity_effect_manager::GraphwarEntityEffectManager::subscribe_to_events_event_handler::{{closure}}`（size 243/744）
-B	0x4783f0	94	graphwar_entity_effect_manager::GraphwarEntityEffectManager::handle_entity_removed_event; graphwar_entity_effect_manager::GraphwarEntityEffectManager::subscribe_to_events_event_handler	Android 首选 `graphwar_entity_effect_manager::GraphwarEntityEffectManager::subscribe_to_events_event_handler::{{closure}}`（size 94/404）—— 与夹具里任何一个名字都不同
-B	0x499740	20010	graphwar_level_manager::GraphwarLevelManager::setup_level; graphwar_level_manager::GraphwarLevelManager::setup_level_10; graphwar_level_manager::GraphwarLevelManager::setup_level_11; graphwar_level_manager::GraphwarLevelManager::setup_level_12; graphwar_level_manager::GraphwarLevelManager::setup_level_13	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level`（size 20010/20956）
-B	0x49eab0	217	graphwar_level_manager::GraphwarLevelManager::setup_level_1; graphwar_level_manager::GraphwarLevelManager::setup_level_1::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_1::{{closure}}`（size 217/300）
-B	0x49f1c0	401	graphwar_level_manager::GraphwarLevelManager::setup_level_2; graphwar_level_manager::GraphwarLevelManager::setup_level_2::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_2::{{closure}}`（size 401/632）
-B	0x49f370	401	graphwar_level_manager::GraphwarLevelManager::setup_level_3; graphwar_level_manager::GraphwarLevelManager::setup_level_3::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_3::{{closure}}`（size 401/632）
-B	0x49fea0	1583	graphwar_level_manager::GraphwarLevelManager::setup_level_4; graphwar_level_manager::GraphwarLevelManager::setup_level_4::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_4::{{closure}}`（size 1583/1496）
-B	0x4a0db0	1340	graphwar_level_manager::GraphwarLevelManager::setup_level_5; graphwar_level_manager::GraphwarLevelManager::setup_level_5::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_5::{{closure}}`（size 1340/1128）
-B	0x4a1cd0	1845	graphwar_level_manager::GraphwarLevelManager::setup_level_6; graphwar_level_manager::GraphwarLevelManager::setup_level_6::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_6::{{closure}}`（size 1845/1608）
-B	0x4a2dc0	1583	graphwar_level_manager::GraphwarLevelManager::setup_level_7; graphwar_level_manager::GraphwarLevelManager::setup_level_7::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_7::{{closure}}`（size 1583/1496）
-B	0x4a3df0	1451	graphwar_level_manager::GraphwarLevelManager::setup_level_8; graphwar_level_manager::GraphwarLevelManager::setup_level_8::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_8::{{closure}}`（size 1451/1360）
-B	0x4a4c80	1340	graphwar_level_manager::GraphwarLevelManager::setup_level_9; graphwar_level_manager::GraphwarLevelManager::setup_level_9::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_9::{{closure}}`（size 1340/1128）
-B	0x4a5390	1451	graphwar_level_manager::GraphwarLevelManager::setup_level_10; graphwar_level_manager::GraphwarLevelManager::setup_level_10::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_10::{{closure}}`（size 1451/1360）
-B	0x4a5940	1340	graphwar_level_manager::GraphwarLevelManager::setup_level_11; graphwar_level_manager::GraphwarLevelManager::setup_level_11::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_11::{{closure}}`（size 1340/1128）
-B	0x4a63d0	1451	graphwar_level_manager::GraphwarLevelManager::setup_level_13; graphwar_level_manager::GraphwarLevelManager::setup_level_13::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_13::{{closure}}`（size 1451/1360）
-B	0x4a73b0	1340	graphwar_level_manager::GraphwarLevelManager::setup_level_14; graphwar_level_manager::GraphwarLevelManager::setup_level_14::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_14::{{closure}}`（size 1340/1128）
-B	0x4a8320	1340	graphwar_level_manager::GraphwarLevelManager::setup_level_15; graphwar_level_manager::GraphwarLevelManager::setup_level_15::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_15::{{closure}}`（size 1340/1128）
-B	0x4a9f00	1845	graphwar_level_manager::GraphwarLevelManager::setup_level_17; graphwar_level_manager::GraphwarLevelManager::setup_level_17::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_17::{{closure}}`（size 1845/1608）
-B	0x4aafc0	1340	graphwar_level_manager::GraphwarLevelManager::setup_level_18; graphwar_level_manager::GraphwarLevelManager::setup_level_18::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_18::{{closure}}`（size 1340/1128）
-B	0x4abf00	1340	graphwar_level_manager::GraphwarLevelManager::setup_level_19; graphwar_level_manager::GraphwarLevelManager::setup_level_19::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_19::{{closure}}`（size 1340/1128）
-B	0x4ace40	1340	graphwar_level_manager::GraphwarLevelManager::setup_level_20; graphwar_level_manager::GraphwarLevelManager::setup_level_20::{{closure}}	Android 支持 `graphwar_level_manager::GraphwarLevelManager::setup_level_20::{{closure}}`（size 1340/1128）
-B	0x4e2a30	791	effect_drawer::EffectDrawer::ready; effect_drawer::EffectDrawer::ready::{{closure}}	Android 支持 `effect_drawer::EffectDrawer::ready::{{closure}}`（size 791/708）
-B	0x519d80	442	graphwar_effect_manager::GraphwarEffectManager::subscribe_to_events_event_handler::{{closure}}; graphwar_effect_manager::GraphwarEffectManager::tick	Android 支持 `graphwar_effect_manager::GraphwarEffectManager::tick`（size 442/424）

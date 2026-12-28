@@ -30,26 +30,28 @@
   `R_*_GLOB_DAT`·`JUMP_SLOT` → `.dynsym` 名，`.plt` 条目同理）/ 小立即数集 + FDE 尺寸比 + 直接被调者数。
   **不含任何符号名**（Android 的名字只当答案，不当特征）。
 
-三条轴各自都有可量化的正对照（`control` 子命令），见 `docs/06-verification.md` (6-136)。
+三条轴各自都有可量化的正对照（`control` 子命令），见 `docs/06-verification.md` §531。
 
 ## 用法
 
 ```bash
 PY=.reference/venv/bin/python          # 需要 capstone
-$PY tools/naming_android.py control    # 正/负对照（C1–C4，全过才让定名）
-$PY tools/naming_android.py name       # 179 条无名 → fixtures/naming_android.tsv
-$PY tools/naming_android.py verify     # 331 条真名交叉核对 → §V1–V4 冲突清单
-$PY tools/naming_android.py all        # control + verify + name，并打印一页结论
+$PY re/tools/naming_android.py control    # 正/负对照（C1–C4，C1/C2 设闸）
+$PY re/tools/naming_android.py name       # 179 条无名 → fixtures/naming_android.tsv
+$PY re/tools/naming_android.py verify     # 331 条真名交叉核对 → V1–V5 冲突清单
+$PY re/tools/naming_android.py all        # control + verify + name
+$PY re/tools/naming_android.py all --check --rebuild  # 从原件重算，比较两份台账
 ```
 
-⚠️ capstone 在 `.reference/venv` 里有、系统 python3 里没有；`python3 tools/naming_android.py`
+⚠️ capstone 在 `.reference/venv` 里有、系统 python3 里没有；`python3 re/tools/naming_android.py`
 会直接报缺 capstone 并退出（**不会**静默降级成"扫不到"）。
 """
 
 import argparse
-import bisect
+from functools import cached_property
+from pathlib import Path
 import collections
-import json
+import tempfile
 import os
 import pickle
 import re
@@ -67,7 +69,7 @@ AND_SO_REL = ".reference/steam/android-2.0.60/libgraphwarrust.so"
 LIN_SO_REL = ".reference/steam/2026-08-28/libgraphwarrust.so"
 GHIDRA_REL = ".reference/upstream/analysis/funcstarts_ghidra_va.pkl"
 CACHE_DIR = os.path.join(REPO_ROOT, ".agent-work", "naming-android")
-CACHE = os.path.join(CACHE_DIR, "features.pkl")
+CACHE = os.path.join(CACHE_DIR, "features-v2.pkl")
 
 CLOSURE = "{{closure}}"
 TRAILING_NOISE = {"{{closure}}", "{{constructor}}", "{{constant}}", "{{impl}}",
@@ -92,7 +94,7 @@ def capstone_or_die():
     try:
         import capstone
     except ImportError:
-        raise SystemExit("缺 capstone：本工具要用 %s/.reference/venv/bin/python 跑" % ROOT)
+        raise SystemExit("缺 capstone：本工具要用 %s/.reference/venv/bin/python 跑" % REPO_ROOT)
     return capstone
 
 
@@ -321,40 +323,89 @@ def _collect_arm64(capstone, elf, fstart, fend):
     A = capstone.arm64
     code = elf.read(fstart, fend - fstart) or b""
     refs, direct, imms, n = set(), set(), set(), 0
+    x_aliases = [getattr(A, f"ARM64_REG_X{i}") for i in range(31)]
+    volatile = x_aliases[:19] + [A.ARM64_REG_X30]
     pages = {}
     for ins in md.disasm(code, fstart):
         n += 1
         m, ops = ins.mnemonic, ins.operands
-        keep = None
-        if m == "adrp" and ops and ops[0].type == A.ARM64_OP_REG:
-            keep = ops[0].reg
-        elif m in ("add", "sub") and len(ops) == 3 and ops[0].type == A.ARM64_OP_REG \
-                and ops[1].type == A.ARM64_OP_REG and ops[1].reg in pages:
-            keep = ops[0].reg
-        for r in ins.regs_access()[1]:
-            if r != keep:
-                pages.pop(r, None)
-        if m == "adrp" and len(ops) == 2 and ops[0].type == A.ARM64_OP_REG \
-                and ops[1].type == A.ARM64_OP_IMM:
-            pages[ops[0].reg] = ops[1].imm
-        elif m in ("add", "sub") and len(ops) == 3 and ops[0].type == A.ARM64_OP_REG \
-                and ops[1].type == A.ARM64_OP_REG and ops[1].reg in pages \
-                and ops[2].type == A.ARM64_OP_IMM:
-            refs.add(pages[ops[1].reg] + (ops[2].imm if m == "add" else -ops[2].imm))
+        # Apply reads first. A load can overwrite the register that supplied its page.
+        if (m in ("add", "sub") and len(ops) == 3 and ops[0].type == A.ARM64_OP_REG
+                and ops[1].type == A.ARM64_OP_REG and ops[1].reg in pages
+                and ops[2].type == A.ARM64_OP_IMM):
+            disp = ops[2].imm << ops[2].shift.value
+            refs.add(pages[ops[1].reg] + (disp if m == "add" else -disp))
         elif m == "adr" and len(ops) == 2 and ops[1].type == A.ARM64_OP_IMM:
-            refs.add(ins.address + ops[1].imm)
-        elif m.startswith("ld") and len(ops) == 2 and ops[1].type == A.ARM64_OP_MEM \
-                and ops[1].mem.base in pages:
+            # Capstone reports the resolved address for ADR, ADRP and literal loads.
+            refs.add(ops[1].imm)
+        elif (m.startswith("ld") and len(ops) == 2 and ops[1].type == A.ARM64_OP_MEM
+              and not ops[1].mem.index and ops[1].mem.base in pages):
             refs.add(pages[ops[1].mem.base] + ops[1].mem.disp)
         elif m.startswith("ld") and len(ops) == 2 and ops[1].type == A.ARM64_OP_IMM:
             refs.add(ops[1].imm)
         elif m in ("bl", "b") and len(ops) == 1 and ops[0].type == A.ARM64_OP_IMM:
             direct.add(ops[0].imm)
+
+        for r in ins.regs_access()[1]:
+            if A.ARM64_REG_W0 <= r <= A.ARM64_REG_W30:
+                r = x_aliases[r - A.ARM64_REG_W0]
+            pages.pop(r, None)
+        if m in ("bl", "blr"):
+            for reg in volatile:
+                pages.pop(reg, None)
+        if (m == "adrp" and len(ops) == 2 and ops[0].type == A.ARM64_OP_REG
+                and ops[1].type == A.ARM64_OP_IMM):
+            pages[ops[0].reg] = ops[1].imm
         for op in ops:
             if op.type == A.ARM64_OP_IMM and 2 <= op.imm <= 0xffff \
                     and m in ("mov", "cmp", "add", "sub", "and", "orr", "eor", "lsl", "lsr", "tst"):
                 imms.add(op.imm)
     return refs, direct, imms, n
+
+
+def plt_imports(elf, names):
+    """Match each ordinary x86-64 or AArch64 PLT stub to its own JUMP_SLOT."""
+    if elf.em not in (62, 183):
+        raise ValueError(f"unsupported PLT architecture {elf.em}")
+    arm = elf.em == 183
+    slots = {}
+    for slot, kind, sym, _ in rela_entries(elf, ".rela.plt"):
+        if kind != (1026 if arm else 7):
+            continue
+        if slot in slots or not 0 < sym < len(names) or not names[sym]:
+            raise ValueError(f"invalid PLT relocation at {slot:#x}")
+        slots[slot] = names[sym]
+    plt = elf.sec(".plt")
+    if not plt and not slots:
+        return {}
+    header = 32 if arm else 16
+    if not plt or plt["size"] != header + 16 * len(slots):
+        raise ValueError("unexpected PLT layout or relocation count")
+    imports = {}
+    for offset in range(header, plt["size"], 16):
+        pc = plt["addr"] + offset
+        stub = elf.read(pc, 16)
+        if not stub or len(stub) != 16:
+            raise ValueError(f"truncated PLT stub at {pc:#x}")
+        if arm:
+            # adrp x16, page / ldr x17, [x16, #off] / add x16, x16, #off / br x17
+            page, load, add, branch = struct.unpack("<4I", stub)
+            disp = ((load >> 10) & 0xfff) * 8
+            if (page & 0x9f00001f != 0x90000010 or load & 0xffc003ff != 0xf9400211
+                    or add & 0xffc003ff != 0x91000210 or branch != 0xd61f0220
+                    or disp != ((add >> 10) & 0xfff)):
+                raise ValueError(f"unexpected AArch64 PLT stub at {pc:#x}")
+            imm = ((page >> 5) & 0x7ffff) << 2 | ((page >> 29) & 3)
+            pages = imm - (1 << 21) if imm & (1 << 20) else imm
+            slot = (pc & ~0xfff) + (pages << 12) + disp
+        else:
+            if stub[:2] != b"\xff\x25":
+                raise ValueError(f"unexpected x86-64 PLT stub at {pc:#x}")
+            slot = pc + 6 + struct.unpack_from("<i", stub, 2)[0]
+        if slot not in slots:
+            raise ValueError(f"PLT stub {pc:#x} has no distinct JUMP_SLOT at {slot:#x}")
+        imports[pc] = slots.pop(slot)
+    return imports
 
 
 class Side:
@@ -378,16 +429,10 @@ class Side:
                 if typ in glob and sym < len(self.dyn):
                     self.gotmap[roff] = self.dyn[sym]
         self.relk = relk
-        # .plt：x86-64 与 aarch64 条目都是 16 字节，第 0 条是解析器，之后第 i+1 条 ↔ .rela.plt 第 i 条
-        self.pltmap = {}
-        plt = self.elf.sec(".plt")
-        if plt:
-            jmps = sorted((r for r in rela_entries(self.elf, ".rela.plt") if r[1] in glob),
-                          key=lambda r: r[0])
-            for i, (roff, typ, sym, radd) in enumerate(jmps):
-                a = plt["addr"] + 16 * (i + 1)
-                if sym < len(self.dyn):
-                    self.pltmap[a] = self.dyn[sym]
+
+    @cached_property
+    def pltmap(self):
+        return plt_imports(self.elf, self.dyn)
 
     def _in(self, sec, va):
         return sec is not None and sec["addr"] <= va < sec["addr"] + sec["size"]
@@ -532,7 +577,10 @@ def build_cache(verbose=True):
                 android_names=android_names(a_elf, a_rng),
                 meta=dict(android_funcs=len(a_rng), linux_funcs=len(l_rng),
                           fde=n_fde, ghidra=n_gh))
-    pickle.dump(data, open(CACHE, "wb"))
+    data["cache_key"] = cache_key()
+    with tempfile.NamedTemporaryFile(dir=CACHE_DIR, delete=False) as f:
+        pickle.dump(data, f)
+    os.replace(f.name, CACHE)
     if verbose:
         for k in ("android", "linux"):
             d = data[k]
@@ -545,19 +593,34 @@ def build_cache(verbose=True):
     return data
 
 
+def cache_key():
+    """Invalidate the observations when an input or the extractor changes."""
+    import hashlib
+    inputs = (AND_SO_REL, LIN_SO_REL, GHIDRA_REL)
+    files = (Path(__file__), *(Path(find(name)) for name in inputs))
+    return (capstone_or_die().__version__, *(hashlib.sha256(p.read_bytes()).digest() for p in files))
+
+
 def load_cache():
-    if not os.path.exists(CACHE):
-        return build_cache()
-    return pickle.load(open(CACHE, "rb"))
+    key = cache_key()
+    if os.path.isfile(CACHE):
+        try:
+            with open(CACHE, "rb") as f:
+                data = pickle.load(f)
+        except (EOFError, pickle.UnpicklingError):
+            data = None
+        if isinstance(data, dict) and data.get("cache_key") == key:
+            return data
+    return build_cache()
 
 
 # ================================================================ 夹具
 def load_tsv(path):
     rows, hdr = [], None
-    for l in open(path):
-        if l.startswith("#"):
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
             continue
-        c = l.rstrip("\n").split("\t")
+        c = line.split("\t")
         if hdr is None:
             hdr = c
             continue
@@ -575,14 +638,14 @@ def addr_of(s):
 def load_targets():
     """→ (527 全集, 179 无名, 331 具名 addr→(module,type,method))。
 
-    ⚠️ **v1/v2 合并规则（2026-11-27 T92，`docs/06-verification.md` (6-139)）**：`name_to_addr.tsv`（v1，`name_bridge.py`
+    ⚠️ **v1/v2 合并规则（2026-11-27 T92，`docs/06-verification.md` §531）**：`name_to_addr.tsv`（v1，`name_bridge.py`
     的产物）**只在 v2 没有落地该地址时**才参与 `allnames`。理由见下面 v1 循环处的注释。
     """
     boundary = set()
-    for l in open(os.path.join(ROOT, "fixtures/boundary_audit.tsv")):
-        if l.startswith("#"):
+    for line in Path(ROOT, "fixtures/boundary_audit.tsv").read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
             continue
-        c = l.split("\t")
+        c = line.split("\t")
         a = addr_of(c[0])
         if a is not None:
             boundary.add(a)
@@ -607,7 +670,7 @@ def load_targets():
         named[a] = dict(module=rs[0]["module"], type=rs[0]["type"], method=rs[0]["method"],
                         src="name_to_addr_v2")
     _, na = load_tsv(os.path.join(ROOT, "fixtures/name_to_addr.tsv"))
-    # ⚠️ **v2 已落地的地址忽略 v1**（2026-11-27 T92，`docs/06-verification.md` (6-139) ①；T89 在 6-138.4 / 6-138.9-2 的建议）。
+    # ⚠️ **v2 已落地的地址忽略 v1**（2026-11-27 T92，`docs/06-verification.md` §531）。
     #
     # 为什么：v2 经 T89 的同址裁决后是「**一个地址只有一条 `role=outer` 身份**」，该身份由
     # android 2.0.60 / win 2.0.60 / win early2026 三份参照构建的 **size 得票** 选出（§138.1），
@@ -924,14 +987,12 @@ def cmd_control(args):
 
 
 # ================================================================ name
-def cmd_name(args):
+def cmd_name(args, output=None):
     data = load_cache()
     ax = Axes(data)
     boundary, unnamed, named, allnames = load_targets()
     # 同名处数（源码级）
     namecount = collections.Counter()
-    for va, r in unnamed.items():
-        pass
     rows = []
     stat = collections.Counter()
     # 先做一轮「唯一定名」再数同名处数
@@ -950,15 +1011,13 @@ def cmd_name(args):
         L = ax.lin.get(va)
         cur = u.get("cand") or ""
         mod = u.get("module", "")
-        anchor = u.get("anchor", "")
-        sz = L["size"] if L else 0
         if L is None:
             rows.append(dict(addr=va, cur=cur, new="", src="", basis="Linux 侧抽不到特征",
                              tier="未知", cands="", n_same=0, f_note="", missing=""))
             stat["无 Linux 特征"] += 1
             continue
         kind, u_names, nkeys = ax.key_consensus(L)
-        keys = ax.keys_of(L)
+        keys = sorted(ax.keys_of(L))
         cands = sorted(u_names)
         f_note = ""
         if kind == "unique" and len(u_names) == 1:
@@ -1022,17 +1081,17 @@ def cmd_name(args):
                              missing="Android 侧该键只见于无名函数 ⇒ 缺该函数在 Android 上的符号名"))
             stat["R4 键无具名引用 → 不定名"] += 1
 
-    out = os.path.join(ROOT, "fixtures/naming_android.tsv")
-    with open(out, "w") as f:
+    out = os.path.join(output or os.path.join(ROOT, "fixtures"), "naming_android.tsv")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write("# naming_android.tsv —— T87 跨构建符号映射的逐条产物（tools/naming_android.py name 生成，不要手改）\n")
         f.write("# 判据 = fixtures/naming_android_plan.txt（预注册）。地址 = **Linux** ELF vaddr（Ghidra/REA = +0x100000）。\n")
         f.write("# 名字来源：android符号+位置键 = R1 键名共识（Android .symtab 读出源码级名字，档位 观测）；\n")
         f.write("#           android符号(非游戏) = R3，判 na:*，**不是**游戏函数名；空 = 未定（R2/R4）。\n")
-        f.write("# 档位口径同 AGENTS.md：观测 = 能指到地址且链接是编译期常量；未知 = 判不了（写清缺什么）。\n")
+        f.write("# 档位口径同 AGENTS.md：观测 = 能指到地址且链接是编译期常量；未知 = 判不了（写清缺什么）。末列 — 表示该规则无需补证。\n")
         f.write("vaddr\t现用名/预测名\t新定名\t名字来源\t依据\t档位\t候选名字集(未定时)\t同名处数\tF/旁证\t缺什么\n")
         for r in rows:
             f.write("\t".join([hex(r["addr"]), r["cur"], r["new"], r["src"], r["basis"],
-                               r["tier"], r["cands"], str(r["n_same"]), r["f_note"], r["missing"]]) + "\n")
+                               r["tier"], r["cands"], str(r["n_same"]), r["f_note"], r["missing"] or "—"]) + "\n")
     print("=== 179 定名结果（→ %s）" % os.path.relpath(out, ROOT))
     for k, v in sorted(stat.items()):
         print("  %-40s %d" % (k, v))
@@ -1072,7 +1131,7 @@ def dup_name_addrs(allnames):
 
 
 def conflict_self_check():
-    """B 区「0 条」的正/负对照（2026-11-27 T92 加，`docs/06-verification.md` (6-139) ①）。
+    """B 区「0 条」的正/负对照（2026-11-27 T92 加，`docs/06-verification.md` §531）。
 
     * 负对照：真实夹具上 `dup_name_addrs()` 必须是 **0 条**（v2 内部已由 T89 裁决成一地址一身份；
       v1 只在 v2 未落地的 19 个地址上并入 ⇒ 跨表假冲突消失）。
@@ -1119,7 +1178,7 @@ def conflict_self_check():
     return 0 if ok else 1
 
 
-def cmd_verify(args):
+def cmd_verify(args, output=None):
     """交叉核对已有真名：① 逐条判 V1/V2/V3/V4；② 夹具内同址多名的冲突裁决。"""
     data = load_cache()
     ax = Axes(data)
@@ -1203,8 +1262,8 @@ def cmd_verify(args):
             verdict = "Android 侧无具名候选（判不了）"
         conflicts.append((va, names, L["size"], verdict, lst))
 
-    out = os.path.join(ROOT, "fixtures/naming_android_verify.tsv")
-    with open(out, "w") as f:
+    out = os.path.join(output or os.path.join(ROOT, "fixtures"), "naming_android_verify.tsv")
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.write("# naming_android_verify.tsv —— T87 用 Android .symtab 交叉核对已有真名（tools/naming_android.py verify）\n")
         f.write("# 判据 = fixtures/naming_android_plan.txt §5。地址 = Linux ELF vaddr。名字一律源码级 module::Type::method。\n")
         f.write("# 【A 区】逐条：V1 一致 / V2 冲突 / V3 Android 侧**没有**同名函数 / V4 同名多实例 / "
@@ -1233,13 +1292,27 @@ def cmd_verify(args):
 
 # ================================================================ all
 def cmd_all(args):
-    ok = cmd_control(args)
-    print()
-    cmd_verify(args)
-    print()
-    cmd_name(args)
-    print("\n=== 结论闸：C1/C2 %s" % ("通过" if ok else "不通过"))
-    return 0 if ok else 2
+    if not cmd_control(args):
+        print("=== 结论闸：C1/C2 不通过，未写入两份台账")
+        return 2
+    if not args.check:
+        cmd_verify(args)
+        cmd_name(args)
+        return 0
+
+    with tempfile.TemporaryDirectory() as out:
+        cmd_verify(args, out)
+        cmd_name(args, out)
+        stale = []
+        for name in ("naming_android.tsv", "naming_android_verify.tsv"):
+            path = Path(ROOT, "fixtures", name)
+            if not path.is_file() or Path(out, name).read_bytes() != path.read_bytes():
+                stale.append(name)
+    if stale:
+        print("台账与当前物证不符：" + ", ".join(stale), file=sys.stderr)
+        return 1
+    print("T87：C1/C2 通过，两份台账逐字节一致")
+    return 0
 
 
 def main(argv):
@@ -1248,15 +1321,17 @@ def main(argv):
     ap.add_argument("--rebuild", action="store_true", help="强制重建特征缓存")
     ap.add_argument("--self-check", action="store_true",
                     help="verify 专用的 B 区冲突判据 正/负对照（负结论必做，AGENTS.md A.4）")
+    ap.add_argument("--check", action="store_true", help="all 专用：复算并比对，不改台账")
     args = ap.parse_args(argv)
+    if args.check and args.cmd != "all":
+        ap.error("--check requires all")
+    if args.self_check and args.cmd != "verify":
+        ap.error("--self-check requires verify")
     if args.cmd == "build" or args.rebuild:
         build_cache()
         if args.cmd == "build":
             return 0
     if args.self_check:
-        if args.cmd != "verify":
-            print("--self-check 只配 verify 用", file=sys.stderr)
-            return 2
         return conflict_self_check()
     if args.cmd == "control":
         return 0 if cmd_control(args) else 2

@@ -57,14 +57,14 @@ def android_locations():
             grouped[record["src_fn_group"]].add(addr)
     extras = old - new
     need(
-        len(features) == 1244 and len(old) == 2051 and len(new) == 2048 and not new - old,
+        len(features) == 1244 and len(old) == 2045 and len(new) == 2043 and not new - old,
         "location census",
     )
     expected = {
         0x422590: (0x853BF0, 0x17C584, 133, 28, 36, "table_scene_classes.rs"),
         0x44A540: (0x8553D0, 0x17C584, 133, 28, 36, "table_scene_classes.rs"),
-        0x4BB508: (0x8AAD30, 0x17AB0B, 135, 1324, 115, "gdextension_interface.rs"),
     }
+    need({pc for pc, _, _ in extras} == set(expected), "generated-file users")
     for pc, path, line in sorted(extras):
         loc, string, length, n, col, basename = expected[pc]
         refs, *_ = na._collect_arm64(na.capstone_or_die(), side.elf, pc, pc + ranges[pc])
@@ -80,6 +80,23 @@ def android_locations():
             ("source path", hex(pc)),
         )
         print(f"{pc:#x} -> {loc:#x} -> {string:#x} {path}:{line}:{col}")
+
+    # The old ADR decoder added PC twice. Both spurious addresses happen
+    # to hold real panic metadata, so validating the relocation alone is insufficient.
+    for pc, site, target, false_loc, basename, line in (
+        (0x42641C, 0x426440, 0x425C20, 0x84C060, "graphwar_plane_pos_manager.rs", 124),
+        (0x4BB508, 0x4BBE08, 0x3EEF28, 0x8AAD30, "gdextension_interface.rs", 1324),
+    ):
+        raw, = struct.unpack("<I", side.elf.read(site, 4))
+        need(raw & 0x9F000000 == 0x10000000, ("ADR", hex(site)))
+        imm = (raw >> 5 & 0x7FFFF) << 2 | (raw >> 29 & 3)
+        addr = site + (imm ^ 0x100000) - 0x100000
+        need(addr == target and site + addr == false_loc, ("resolved ADR", hex(site)))
+        refs, *_ = na._collect_arm64(na.capstone_or_die(), side.elf, pc, pc + ranges[pc])
+        need(addr in refs and false_loc not in refs, ("double-PC reference", hex(pc)))
+        kind, (source, number) = side.describe_ref(false_loc)
+        need(kind == "loc" and Path(source).name == basename and number == line, ("decoy", hex(false_loc)))
+        print(f"{site:#x} ADR -> {addr:#x}, excluded {false_loc:#x} {basename}:{number}")
 
     def no_loc(entries):
         seen = {a for a, _, _ in entries}
