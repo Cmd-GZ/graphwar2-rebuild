@@ -1184,7 +1184,7 @@ fn effect_drawer_core_pending_spawn_fast_forward_pause_gate_and_draw() {
     let mut tick_handler = GraphwarTickHandler::default();
 
     // 登记一个将在 tick 100 诞生的爆炸组（Explosion: 80 粒子，delay=10，duration=15，过期临界 100+10+15=125）
-    mgr.add_effect(42, (2.0, -1.0), EffectType::Explosion, 100);
+    mgr.add_effect(42, [2.0, -1.0], EffectType::Explosion, 100);
     fx.on_effect_info_event(Event::EffectInfo.wire_tag(), 42);
     assert_eq!(fx.pending_effects, vec![42]);
 

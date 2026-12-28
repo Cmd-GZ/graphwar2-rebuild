@@ -15838,7 +15838,7 @@ cargo test --offline --locked -p gw2-re --no-default-features --features player-
 
 〔逐位〕接着先排删除 210、17，再写回士兵 210 和靶子 17，随后排连接通知。若此时才处理队列，新条目也会被旧删除清走。若处理完删除再写回，快照中两项都在。[回归](../tests/graphwar_target_manager.rs)保留两种顺序。仅投影标签 5、14、15、23 及其编号，五批各 8、19、9、2、9 条。Linux 四种固定输入和 Android 一种输入，各玩家库与对应原件逐条相同。未在实际对局观察到重新分配相同编号。
 
-`B`、`V` 为普通和录像 Linux 玩家库，`P96`、`L96` 为 rustc 1.96.0 的 v0 和旧符号普通库，`A` 为 Android ARM64 玩家库。§636–637 三个脚本不传 `--player` 时只跑原件。
+`B`、`V` 为普通和录像 Linux 玩家库，`P96`、`L96` 为 rustc 1.96.0 的 v0 和旧符号普通库，`A` 为 Android ARM64 玩家库。§636–637 三个脚本不传玩家库时只跑原件。
 
 ```bash
 P=.reference/venv/bin/python
@@ -15867,7 +15867,8 @@ libs=(--player "$B" --player "$V" --player "$P96" --player "$L96" --player "$A")
 〔未知〕所见差异不足以判断原始参数顺序，见 [C-40](CONFLICTS.md)。§636–637 对照 `308629a3` 的同配置构建，地址和映像指纹之外，三份日志各 226、42、65 行分别相同。负例只改采集记录。未运行跨端网络或由此判断屏幕和声音。
 
 ```bash
-"$P" -B re/tools/effect_ingress.py --check --negative "${libs[@]}"
+# 本节历史玩家库取自 5e170170，当前版本见 §642
+"$P" -B re/tools/effect_ingress.py --check --negative --previous "$B" --previous "$V" --previous "$P96" --previous "$L96" --previous "$A"
 cargo test --offline --locked -p gw2-re --no-default-features --features player-build --test graphwar_effect_manager captured_effects_survive_manager_handoff
 ```
 
@@ -15936,4 +15937,94 @@ cargo test --offline --locked --release -p gw2-re --no-default-features --featur
 "$P" -B re/tools/panel_refresh_clock.py --check --player "$L" "$V" "$R96"
 "$P" -B re/tools/state_scope_player.py --check --player "$L" --trace
 cargo test --offline --locked -p gw2-re --no-default-features --features player-build --test turn_clock_truth
+```
+
+## 642. 下行特效的坐标与事件所有权
+
+〔观测〕[下行探针](../tools/effect_ingress.py)沿用 [§637](#637-特效报文经解码和管理器再入队) 的输入，新增 Windows 玩家库和 Android 编译对照。对每次解码分别跟踪判别值、字段、模块表、独占借用、入队及释放。下表的数字是事件中的字节偏移，合并读取拆开列。首个 `0` 为判别值。
+
+| 标签 44 | 2.0.60 原件 | `5f084c55` 玩家库 | 本轮玩家库 |
+|---|---|---|---|
+| Linux、Windows x86_64 | 0 8 16 24 28 32 | 0 24 8 16 32 28 | 0 8 16 24 28 32 |
+| macOS 两架构 | 0 8 16 24 28 32 | 未测 | 未测 |
+| Android ARM64 | 0 24 28 8 16 32 | 0 8 16 32 24 28 | 0 8 16 32 24 28 |
+
+〔观测〕[下行处理](../../src/graphwar_remote_event_handler.rs)按坐标、编号、起点、种类解构，绑定整个载荷。只绑定五个可复制字段的对照构建在末尾又读了一次判别值。完整绑定后，常规构建消除了这次末读。标签 56 仍按 `0 8 12` 读取。Android 关闭 LTO 的两份控制库两种标签均有末读，另查读取地址与首读相同。
+
+〔观测〕[特效管理器](../../src/graphwar_effect_manager.rs)的两个入口用 `[f64; 2]` 传坐标。Android 原件 `0x3e7e38 → 0x40bb20` 在 `x0` 收到已独占借用的对象，`w1` 为编号，`x2` 指向栈上的两个双精度数，`w3` 的低字节为种类，`w4` 为起点。常规 Android 玩家库 `0x43c170 → 0x41cf44` 同形，Linux 玩家库 `0x4de053` 经 `0x98e440 → 0x3f9570` 对应 `rdi esi rdx cl r8d`。旧版 Linux 和 Android 在两只浮点寄存器中传坐标。
+
+〔逐位〕五份原件和 21 份玩家映像各发布 11 条 44、6 条 56，最终两表分别有 8、3 项。逐次核对有效字段，含原报文 238 的坐标。两轮完整输出相同。8 份映像各截到 11 次独立 `add_effect`，未命中的映像不作形参裁决。21 份玩家映像中，14 份构成下述常规对照，另 7 份 Android 控制构建见下一节。
+
+〔观测〕常规对照为 Linux 四对（普通、录像、1.96.0 的 v0 和旧符号）、Windows GNU 一对、Android 两对（1.99.1 和 1.96.0），每对各含修改前后。`--previous` 接 ELF，PE 用 `--windows-previous`。不接受同一库兼任两个角色。给有独立调用的 ELF 增加 `--require-entry` 可拒绝未命中者。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/effect_ingress.py --check --negative \
+  --player "$B" --previous "$B0" --player "$A" --previous "$A0" \
+  --windows-player "$DLL" --windows-previous "$DLL0"
+```
+
+## 643. Android 特效插入的指令与编译对照
+
+〔逐位〕[指令检查](../tools/effect_add_arm.py)以原件 `0x40bb20` 起的 192 字节为界。rustc 1.96.0、NDK r27-beta2、API 29，在干净玩家树只对顶层库传 `-Clto=off`。普通双产物与单独 `cdylib` 的入口分别为 `0x4890b8`、`0x44f3e4`。两者 48 个指令字中，42 个不含地址的字与原件完全相同。逐字翻转各一位，48 个负例均被拒绝。
+
+〔观测〕其余 6 个字单独核目标。相对入口 `+0x44、+0x7c、+0xac、+0xbc` 分别指向原件的插表 `0x461da8`、入队 `0x3d7a40`、借用冲突 `0x836c70`、继续展开 `0x840bf4`。`+0xa4、+0xa8` 取定位槽 `0x852f78`，对应 `src/graphwar_effect_manager.rs:87:26`，当前复原库为 `155:14`。没有据此判定被调函数体相同。
+
+〔观测〕`+0x18` 的 `ldp d8,d9,[x2]` 取坐标。`+0x38` 先写种类，`+0x40` 再写起点。复原的 `EffectState` 在源码中先声明种类，使用 Rust 布局。总长 24 字节，坐标、起点、种类偏移仍为 0、8、16、20。保留起点在前的声明时，无论是否指定 C 布局，这两次存储均反序。只换初始化顺序未消除差异。
+
+〔推断〕当前数组按值传递符合这条路径。仅将 `add_effect` 改为数组引用，同样能通过上述指令检查，无法反推出唯一的 Rust 类型。改变编译参数也能改变调用。另测单独 `cdylib` 的默认配置、8、32 个代码生成单元和双产物优化级别 2，均用普通 `--player`。另两份关闭 LTO 的库用 `--arm-no-lto`。
+
+〔观测〕单独 `cdylib` 限 1 个代码生成单元时用 `--arm-single`。同一源码在 `0x402c40 → 0x3d3b8c` 改用 `d0,d1` 传坐标，种类和起点在 `w2,w3`。标签 13、44、56 分发时都没经过独立 `add_event`。在空队列上单独调用该入口放入一条 13，命中一次。这条阳性对照不计入分发。Android 原件的 44 经过该入口，56 未经过。[C-40](CONFLICTS.md) 仍开放。
+
+```bash
+cargo rustc --locked --offline --release --lib --target aarch64-linux-android \
+  --no-default-features --features player-build -- -Clto=off
+# 只构建 cdylib 时在 -- 前加 --crate-type cdylib。单单元对照把 -- 后参数换成 -Ccodegen-units=1
+"$P" -B re/tools/effect_add_arm.py --check --negative --player "$OFF" --player "$CD_OFF"
+"$P" -B re/tools/effect_ingress.py --check --negative --arm-no-lto "$OFF" \
+  --arm-no-lto "$CD_OFF" --arm-single "$CD_ONE"
+```
+
+## 644. Windows 特效创建和显式编号
+
+〔观测〕[Windows 调用探针](../tools/windows_effect_call.py)在 Linux 用 Unicorn 执行原 DLL，给出受控管理器、哈希表及 16 槽环形队列。原件 `0x180190520` 在 `rdx` 收坐标地址，`0x18019052a` 原子取号。`0x180190532、0x180190537` 取出坐标后，`0x180190547 → 0x180190270`。此时 `rcx edx xmm2 xmm3` 分别为对象、编号、横纵坐标，入口 `rsp+40、rsp+48` 是种类和起点。
+
+〔逐位〕初值 `0xfffffffe`，四次创建依次给出 `0xfffffffe、0xffffffff、0、1`。每次穿插一次显式写入编号 63，覆盖旧表项，队列从第 14 槽起环绕。每步都查表、队列、借用和计数器，坐标含负零及 `1.0000000000000002`。其余候选参数位填不同值。
+
+〔观测〕14 份映像两轮同输出。12 份各测 8 次，另两份仅测 4 次显式插入。原件每次创建都命中独立插入。`5f084c55` 的常规 GNU 玩家库创建时用 `xmm1/2`，显式插入用 `xmm2/3`。当前常规库分别为 `rdx` 和 `r8` 指针。两者的创建路径均未经过独立入口。
+
+〔观测〕同为 rustc 1.96.0，双产物限 1 个代码生成单元能截到调用，此时坐标仍由 `r8` 传入。只编 `cdylib` 时，1 单元的显式插入用 `xmm2/3`，8 单元的显式插入用 `r8`，二者都未找到独立创建入口。角色互换、重复映像、混入 ELF 及缺失所需入口均拒绝。未在 Windows 客体实跑这一组。
+
+```bash
+"$P" -B re/tools/windows_effect_call.py --check --player "$DLL" --previous "$DLL0" \
+  --player "$DLL_ONE" --split-only "$DLL_CD_ONE" --indirect-only "$DLL_CD_EIGHT"
+```
+
+## 645. macOS 四版的特效坐标来源
+
+〔观测〕[历史调用探针](../tools/macos_effect_call.py)在两种指令集上执行 2.0.53、54、57、60 各自的下行入口。直接写入内存中的事件。53、54 依次读 `0 24 28 32 8 16`。53 的 x86_64 在 `0x8abfb → 0x16a410`，arm64 在 `0x9f08c → 0x6ef4c` 调用插入。两版都用与 [§642](#642-下行特效的坐标与事件所有权) 同形的栈坐标指针。
+
+〔逐位〕旧两版只改浮点寄存器，表和队列仍保留原坐标。改指针所指的 16 字节，两处均换成探针给定的坐标。57、60 按 `0 8 16 24 28 32` 读取，此路径未经过独立插入入口。取得管理器独占借用后再改原事件的坐标，两处仍是修改前的值。
+
+〔观测〕60 的 x86_64 在 `0x18dfba、0x18e020` 分别插表和入队，arm64 对应 `0x92d94、0x92dc8`。八份切片预置队列共享借用时都已更新表、尚未改队列，因借用冲突停在展开前，定位均为 `87:26`。未执行展开，也未测 macOS 整端。
+
+```bash
+"$P" -B re/tools/macos_effect_call.py --check --negative
+```
+
+## 646. 特效调用变化后的独立复查
+
+〔观测〕[取号探针](../tools/id_lifetime_probe.py)从 Linux 调试库 `add_new_effect` 首次取号前保存的寄存器识别种类。旧版取 `sil`，间接坐标版取 `dl`。若继续把 `rsi` 低字节当种类，会把地址的一部分当事件数据。寄存器组合不明时停止。原件和修改前后两份调试库做开局、双回合复查，后者各比较四个房间、每份 674 条归一化通知。普通和录像发布库另做报文检查。
+
+〔观测〕[Android 面板探针](../tools/turn_panel_arm.py)从入口指令核对对象和当前 tick 的寄存器。原件为 `x26 w19`，1.99.1 为 `x25 w19`，1.96.0 的默认和关闭 LTO 两份分别为 `x19 w21` 和 `x19 w20`。每份 162 例。`--android-panel` 只添加面板检查，写入路径另用 [设置探针](../tools/turn_setter_platforms.py) 复核。
+
+〔观测〕[历史写入探针](../tools/history_recording_pair.py)分别识别 Android 客户端构造和解码返回位置。§642–643 的构建中，结果指针可在 `x8` 或 `x0`，两处并不总相同。用 Linux、Android 原件和六份玩家映像复跑七项投影，含 Android 1.96.0 单独 `cdylib` 的关闭 LTO 与 32 单元构建。仅计实际执行过的映像。
+
+```bash
+"$P" -B re/tools/bot_opening_scene.py --check --client "$DEBUG_CLIENT"
+"$P" -B re/tools/paired_turn_scene.py --check --client "$DEBUG_CLIENT"
+"$P" -B re/tools/turn_deadline_sites.py --check --player "$B" --player "$V" \
+  --android-panel "$A" --android-panel "$A96" --android-panel "$OFF"
+"$P" -B re/tools/history_recording_pair.py --check --negative --player "$B" \
+  --player "$A" --player "$A96" --player "$OFF" --player "$CD_OFF" --player "$CD_32"
 ```

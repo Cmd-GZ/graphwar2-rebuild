@@ -35,6 +35,17 @@ def record():
     return dict(driver_cfg={}, saw_done=True, script_errors=[], analysis=analysis.analyze_trace(trace()))
 
 
+class EffectArguments(unittest.TestCase):
+    def test_position_abi(self):
+        pair = {"rdi", "xmm0", "xmm1", "sil", "edx"}
+        indirect = {"rdi", "rsi", "dl", "ecx"}
+        self.assertEqual(probe.effect_type_arg(pair), 1)
+        self.assertEqual(probe.effect_type_arg(indirect), 2)
+        for unknown in (set(), pair - {"xmm1"}, indirect - {"dl"}, pair | indirect):
+            with self.assertRaisesRegex(ValueError, "Unknown add_new_effect"):
+                probe.effect_type_arg(unknown)
+
+
 class EvidenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

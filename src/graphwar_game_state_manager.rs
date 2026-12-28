@@ -758,7 +758,7 @@ impl GraphwarGameStateManager {
                         )
                         .unwrap()
                         .borrow_mut()
-                        .add_new_effect((point.x, point.y), EffectType::Explosion, tick);
+                        .add_new_effect([point.x, point.y], EffectType::Explosion, tick);
                     }
                 }
                 ShotResult::Obstacle { x, y, index, .. } => {
@@ -811,7 +811,7 @@ impl GraphwarGameStateManager {
                         if let Some(kind) = effect {
                             effects
                                 .borrow_mut()
-                                .add_new_effect((pos.pos_x, pos.pos_y), kind, tick);
+                                .add_new_effect([pos.pos_x, pos.pos_y], kind, tick);
                         }
                     }
                 }
@@ -1334,7 +1334,7 @@ impl GraphwarGameStateManager {
                 if let Some(pos) = positions.get_position(sid) {
                     let tick = clock.borrow().current_tick;
                     let mut effects = effects.borrow_mut();
-                    effects.add_new_effect((pos.pos_x, pos.pos_y), EffectType::Death, tick);
+                    effects.add_new_effect([pos.pos_x, pos.pos_y], EffectType::Death, tick);
                 }
             }
         }

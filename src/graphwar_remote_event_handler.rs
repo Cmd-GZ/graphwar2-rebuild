@@ -590,10 +590,19 @@ impl GraphwarRemoteEventHandler {
                     .borrow_mut()
                     .set_turn(e.player_id, e.soldier_id);
             }
-            GraphwarEvent::EffectInfo(e) => {
+            // Consume the payload even though all its fields are Copy.
+            GraphwarEvent::EffectInfo(
+                _event @ ge::EffectInfoEvent {
+                    pos_x,
+                    pos_y,
+                    effect_id,
+                    start_tick,
+                    effect_type,
+                },
+            ) => {
                 manager!(modules, GraphwarEffectManager)
                     .borrow_mut()
-                    .add_effect(e.effect_id, (e.pos_x, e.pos_y), e.effect_type, e.start_tick);
+                    .add_effect(effect_id, [pos_x, pos_y], effect_type, start_tick);
             }
             GraphwarEvent::AxisModeInfo(e) => {
                 manager!(modules, GraphwarModeManager)

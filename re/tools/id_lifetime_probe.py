@@ -18,14 +18,9 @@ import socket
 import re
 import struct
 import subprocess
-import sys
 import tempfile
 import threading
 import time
-
-TOOLS_DIR = Path(__file__).resolve().parent
-if str(TOOLS_DIR) not in sys.path:
-    sys.path.insert(0, str(TOOLS_DIR))
 
 from godot_pair import GODOT as GODOT_BIN, pair
 from id_lifetime_analysis import (
@@ -95,6 +90,28 @@ def ensure_loopback_only() -> None:
         )
 
 
+def effect_type_arg(inputs: set[str]) -> int:
+    """Identify the integer argument slot from the Linux debug entry's saved inputs."""
+    # A pair of f64s used XMM0/1. A position passed indirectly takes RSI.
+    pair = {"xmm0", "xmm1", "sil", "edx"}
+    indirect = {"rsi", "dl", "ecx"}
+    found = inputs & (pair | indirect)
+    require(found in (pair, indirect), f"Unknown add_new_effect entry registers: {sorted(found)}")
+    return 2 if found == indirect else 1
+
+
+def effect_entry_inputs(code: bytes) -> set[str]:
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+
+    saves = set()
+    for ins in Cs(CS_ARCH_X86, CS_MODE_64).disasm(code, 0):
+        if ins.mnemonic == "call":
+            return saves
+        if ins.mnemonic in ("mov", "movsd"):
+            saves.add(ins.op_str.rsplit(", ", 1)[-1])
+    raise ValueError("No ID allocation call in add_new_effect")
+
+
 def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
     """Resolve symbol addresses and caller ranges directly from libgw2_rebuild.so .symtab."""
     data = so_path.read_bytes()
@@ -118,6 +135,7 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
     count = sym[5] // sym[9]
 
     counter_rva = None
+    effect_arg = None
     get_unique_id_rva = None
     hooks: dict[str, int] = {}
     caller_ranges: list[dict] = []
@@ -139,7 +157,7 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
         return name[-48:]
 
     for i in range(count):
-        st_name, st_info, _st_other, _st_shndx, st_value, st_size = struct.unpack_from(
+        st_name, st_info, _st_other, st_shndx, st_value, st_size = struct.unpack_from(
             "<IBBHQQ", data, sym[4] + i * sym[9]
         )
         if st_name == 0 or st_value == 0:
@@ -198,7 +216,11 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
                 {"cat": "start_sync_conn", "start": st_value, "end": st_value + st_size, "tag": "GSM::start_game"}
             )
             hooks["start_game"] = st_value
-        elif name.endswith("21GraphwarEffectManager14add_new_effect"):
+        elif not wire_only and name.endswith("21GraphwarEffectManager14add_new_effect"):
+            require("add_new_effect" not in hooks, "Multiple add_new_effect entries")
+            section = secs[st_shndx]
+            offset = section[4] + st_value - section[3]
+            effect_arg = effect_type_arg(effect_entry_inputs(data[offset:offset + st_size]))
             caller_ranges.append(
                 {"cat": "effect_dispatch", "start": st_value, "end": st_value + st_size, "tag": "EffectMgr"}
             )
@@ -256,10 +278,12 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
                 f"Missing backend callers: {backend_callers}")
     require(needed <= hooks.keys() and ("backend_sub_enter" in hooks or backend_sub_entries),
             f"Missing required debug hooks {needed - hooks.keys()} or backend subscriptions")
+    require(effect_arg is not None, "Missing effect argument location")
     return {
         "lib_name": so_path.name,
         "counter_rva": counter_rva,
         "get_unique_id_rva": get_unique_id_rva,
+        "effect_type_arg": effect_arg,
         "hooks": hooks,
         "caller_ranges": caller_ranges,
         "backend_sub_entries": backend_sub_entries,

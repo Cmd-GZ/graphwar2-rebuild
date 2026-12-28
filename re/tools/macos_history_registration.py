@@ -32,6 +32,37 @@ def direct_target(vm, pc):
     return pc + 5 + struct.unpack("<i", vm.rd(pc + 1, 4))[0]
 
 
+def stub_clock(vm, clock):
+    """Pin one constructor call to the verified monotonic clock stub."""
+    stubs = (
+        subprocess.check_output(
+            ["llvm-objdump", "--macho", "--indirect-symbols", "-"], input=vm.image.data
+        )
+        .decode()
+        .split("(__TEXT,__stubs)")[1]
+    )
+    clocks = [
+        int(x, 16)
+        for x in re.findall(
+            r"^(0x\w+)\s+\d+\s+_clock_gettime$",
+            stubs.split("Indirect symbols")[0],
+            re.M,
+        )
+    ]
+    require([direct_target(vm, clock)] == clocks, "clock call target")
+    used = []
+
+    def time_stub(cpu, pc, size, _):
+        require(cpu.reg_read(vm.args[0]) == 8 and not used, "unexpected clock call")
+        vm.wr(cpu.reg_read(vm.args[1]), struct.pack("<QQ", 1234, 5678))
+        cpu.reg_write(vm.result, 0)
+        cpu.reg_write(vm.pc, pc + size)
+        used.append(pc)
+
+    vm.uc.hook_add(UC_HOOK_CODE, time_stub, begin=clock, end=clock)
+    return used
+
+
 def run(image, negative):
     vm = MachMachine(image, lse=True)
     uc, one, rq = vm.uc, image.one, vm.rq
@@ -58,33 +89,9 @@ def run(image, negative):
             adds[one(name)] = match[1]
     require(len(adds) == len(ORDER) == 22 and ORDER[18] == REC, "fixture and symbols")
     clock = 0x486F04 if vm.arm else 0x54A18D
-    stubs = (
-        subprocess.check_output(
-            ["llvm-objdump", "--macho", "--indirect-symbols", "-"], input=image.data
-        )
-        .decode()
-        .split("(__TEXT,__stubs)")[1]
-    )
-    clocks = [
-        int(x, 16)
-        for x in re.findall(
-            r"^(0x\w+)\s+\d+\s+_clock_gettime$",
-            stubs.split("Indirect symbols")[0],
-            re.M,
-        )
-    ]
-    require([direct_target(vm, clock)] == clocks, "clock call target")
+    used = stub_clock(vm, clock)
     table = ClientSubscriptions(vm)
-    used, modules, refs, sites = [], [], {}, {}
-
-    def time_stub(cpu, pc, size, _):
-        require(cpu.reg_read(vm.args[0]) == 8 and not used, "unexpected clock call")
-        vm.wr(cpu.reg_read(vm.args[1]), struct.pack("<QQ", 1234, 5678))
-        cpu.reg_write(vm.result, 0)
-        cpu.reg_write(vm.pc, pc + size)
-        used.append(pc)
-
-    uc.hook_add(UC_HOOK_CODE, time_stub, begin=clock, end=clock)
+    modules, refs, sites = [], {}, {}
     mac_imports(vm, random_bytes=bytes(range(16)), mutexes={})
 
     def site(pc, owner):

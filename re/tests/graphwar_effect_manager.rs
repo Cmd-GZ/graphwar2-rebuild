@@ -87,7 +87,7 @@ fn add_effect_registers_and_broadcasts() {
 
     m.add_effect(
         237,
-        (-10.452779035793856, -2.651563472451839),
+        [-10.452779035793856, -2.651563472451839],
         EffectType::Death,
         514,
     );
@@ -109,7 +109,7 @@ fn add_effect_registers_and_broadcasts() {
         let mut detached = GraphwarEffectManager::default();
         detached.add_effect(
             237,
-            (-10.452779035793856, -2.651563472451839),
+            [-10.452779035793856, -2.651563472451839],
             EffectType::Death,
             514,
         );
@@ -155,7 +155,7 @@ fn captured_effects_survive_manager_handoff() {
         ids.push(effect.effect_id);
         manager.add_effect(
             effect.effect_id,
-            (effect.pos_x, effect.pos_y),
+            [effect.pos_x, effect.pos_y],
             effect.effect_type,
             effect.start_tick,
         );
@@ -188,7 +188,7 @@ fn lifetime_is_3600_ticks() {
     let clock = client.get_module::<GraphwarTickHandler>();
     let manager = client.get_module::<GraphwarEffectManager>();
     let mut m = manager.borrow_mut();
-    m.add_effect(1, (0.0, 0.0), EffectType::Spark, 1000);
+    m.add_effect(1, [0.0, 0.0], EffectType::Spark, 1000);
 
     // 差一 tick 还在
     clock.borrow_mut().current_tick = 1000 + 3599;
@@ -210,7 +210,7 @@ fn tick_emits_nothing() {
     let initial = client.event_queue.borrow().len();
     #[cfg(not(feature = "player-build"))]
     assert_eq!(m.outbox_len(), initial);
-    m.add_effect(1, (0.0, 0.0), EffectType::Explosion, 0);
+    m.add_effect(1, [0.0, 0.0], EffectType::Explosion, 0);
     let before = client.event_queue.borrow().len();
     #[cfg(not(feature = "player-build"))]
     assert_eq!(m.outbox_len(), before);
@@ -233,9 +233,9 @@ fn tick_removes_every_expired_entry() {
     let clock = client.get_module::<GraphwarTickHandler>();
     let manager = client.get_module::<GraphwarEffectManager>();
     let mut m = manager.borrow_mut();
-    m.add_effect(1, (0.0, 0.0), EffectType::Explosion, 0);
-    m.add_effect(2, (1.0, 1.0), EffectType::Death, 5000);
-    m.add_effect(3, (2.0, 2.0), EffectType::Ash, 5001);
+    m.add_effect(1, [0.0, 0.0], EffectType::Explosion, 0);
+    m.add_effect(2, [1.0, 1.0], EffectType::Death, 5000);
+    m.add_effect(3, [2.0, 2.0], EffectType::Ash, 5001);
 
     clock.borrow_mut().current_tick = 5000;
     m.tick();
@@ -262,7 +262,7 @@ fn payload_layout_matches_the_event_offsets() {
     .into_iter()
     .enumerate()
     {
-        m.add_effect(100 + i as u32, (0.0, 0.0), t, 7);
+        m.add_effect(100 + i as u32, [0.0, 0.0], t, 7);
     }
     assert_eq!(queue.borrow().len(), 4);
     #[cfg(not(feature = "player-build"))]

@@ -305,7 +305,8 @@ function attachLibrary(mod) {{
       Interceptor.attach(modBase.add(H.add_new_effect), {{
         onEnter(args) {{
           const tid = Process.getCurrentThreadId();
-          const effType = args[1].toUInt32() & 0xff; // 0=Explosion, 1=Death, 2=Spark, 3=Ash
+          const effType = args[CFG.effect_type_arg].toUInt32() & 0xff;
+          if (effType > 3) throw new Error('Unknown effect type ' + effType);
           const retRva = this.returnAddress.sub(modBase).toUInt32();
           const ctx = lookupRange(CFG.caller_ranges, retRva);
           let cat = 'effect_unknown';

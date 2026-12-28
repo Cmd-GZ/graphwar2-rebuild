@@ -95,7 +95,7 @@ fn table_values_and_expiry_match_original_calls() {
                 ids.insert(id);
                 effects.borrow_mut().add_effect(
                     id,
-                    (float(0), float(8)),
+                    [float(0), float(8)],
                     EffectType::from_code(data[20]).unwrap(),
                     u32::from_le_bytes(data[16..20].try_into().unwrap()),
                 );

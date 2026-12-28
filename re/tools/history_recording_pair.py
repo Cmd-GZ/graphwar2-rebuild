@@ -14,9 +14,11 @@ import json
 import re
 import subprocess
 from collections import Counter, defaultdict
+from functools import cached_property
 from pathlib import Path
 from struct import pack, unpack
 
+import capstone as cs
 from crossarch_emu import A64, MAGIC, a64c
 from game_client_oracle import HIGH
 from linux_oracle import REF_DIR, LinuxOracle
@@ -134,6 +136,7 @@ class RoomSymbols:
 
 class ArmRoom(RoomSymbols, AndroidOracle):
     def __init__(self, path):
+        self.reference = path is None
         if path:
             A64.__init__(self, str(path))
             self.names = [
@@ -160,11 +163,54 @@ class ArmRoom(RoomSymbols, AndroidOracle):
         calls.hook(None, now, self.now)
         self.decoder = self.pick("::GraphwarEvent>::deserialize") if path else 0x4691A4
 
+    def entry_moves(self, address):
+        """Collect register moves up to the first direct call."""
+        dis = cs.Cs(cs.CS_ARCH_ARM64, cs.CS_MODE_ARM)
+        dis.detail = True
+        moves = []
+        for op in dis.disasm(self.rd(address, 160), address):
+            if op.mnemonic == "bl":
+                return moves, op.operands[0].imm
+            if op.mnemonic == "mov" and op.op_str.startswith("x"):
+                moves.append(op.op_str)
+        raise ValueError(f"no direct call at entry {address:#x}")
+
+    @cached_property
+    def client_result_first(self):
+        moves, target = self.entry_moves(self.ctor)
+        if any(move.endswith(", x8") for move in moves):
+            return False
+        check(not self.reference, "original client sret")
+        check((target, "__rustc::__rust_no_alloc_shim_is_unstable_v2") in self.names, "client allocation")
+        check(moves in (["x29, sp", "x19, x2", "x24, x1", "x22, x0"], ["x22, x1", "x21, x0"]),
+              ("unknown client entry", moves))
+        return True
+
+    @cached_property
+    def decoder_result_first(self):
+        moves, target = self.entry_moves(self.decoder)
+        if self.reference:
+            check(target == 0x837850 and moves == ["x19, x8"], "original UTF-8 conversion")
+        else:
+            check((target, "core::str::converts::from_utf8") in self.names, "player UTF-8 conversion")
+        check(moves in (["x19, x8"], ["x19, x0", "x0, x1", "x1, x2"]), ("decoder entry", moves))
+        return moves[0] == "x19, x0"
+
+    def decode_event(self, dest, wire, n):
+        if self.decoder_result_first:
+            self.invoke(self.decoder, dest, wire, n)
+        else:
+            self.call(self.decoder, (wire, n), sret=dest, max_steps=1_000_000)
+            check(self.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC, "decoder return")
+
     def open_client(self):
         self.client = self.alloc(72)
         addr = self.alloc(64)
         self.wr(addr, REPLAY_ENDPOINT)
-        self.call(self.ctor, (addr, 0, 0, 0), sret=self.client, max_steps=4_000_000)
+        if self.client_result_first:
+            self.call(self.ctor, (self.client, addr, 0, 0, 0), max_steps=4_000_000)
+        else:
+            self.call(self.ctor, (addr, 0, 0, 0), sret=self.client, max_steps=4_000_000)
         check(self.uc.reg_read(a64c.UC_ARM64_REG_PC) == MAGIC)
         self.handler, self.queue, self.modules = (
             self.client + 8,
@@ -304,7 +350,7 @@ class History:
         wire = g.alloc(len(body))
         g.wr(wire, body)
         if self.arm:
-            g.call(g.decoder, (wire, len(body)), sret=buf, max_steps=1_000_000)
+            g.decode_event(buf, wire, len(body))
         else:
             g.invoke(g.decoder, buf, wire, len(body))
         check(g.rq(buf) == HIGH + tag, ("decode", tag))

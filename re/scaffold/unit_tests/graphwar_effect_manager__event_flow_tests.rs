@@ -24,7 +24,7 @@
         c.borrow_mut().add_module(clock.clone());
         let manager = GraphwarEffectManager::new(&mut handler, queue.clone(), Rc::downgrade(&c));
         let mut m = manager.borrow_mut();
-        m.add_effect(9006, (1.5, -2.5), EffectType::Death, 100);
+        m.add_effect(9006, [1.5, -2.5], EffectType::Death, 100);
         assert_eq!(queue.borrow_mut().drain_tags(), vec![Event::EffectInfo]);
         assert_eq!(Event::EffectInfo.wire_tag(), 44);
         // 读回写进去的值

@@ -15,6 +15,7 @@ from pathlib import Path
 from struct import pack
 
 import capstone as cs
+from crossarch_emu import A64
 from linux_oracle import LinuxOracle
 from linux_oracle import _require as check
 from macos_machine import mac_imports
@@ -97,6 +98,26 @@ def instructions(m, a, span):
     return list(dis.disasm(m.rd(start, n), start))
 
 
+def android_panel(path):
+    """Inspect both read sites and run the display paths, without assuming generic symbols."""
+    m = A64(path)
+    rows = subprocess.check_output(["nm", "-SC", "--defined-only", path], text=True)
+    check(m.data == path.read_bytes(), "Android player changed during inspection")
+    symbols = []
+    sites = []
+    for row in rows.splitlines():
+        fields = row.split(maxsplit=3)
+        if len(fields) == 4 and fields[2] in ("t", "T"):
+            symbols.append((int(fields[0], 16), int(fields[1], 16), fields[3]))
+    for module, owner, method in KEYS:
+        name = f"gw2_rebuild::{module}::{owner}"
+        forms = (f"<{name}>::{method}", f"{name}::{method}")
+        [entry] = [(p, n) for p, n, label in symbols if label in forms]
+        sites.append(entry)
+    print(path, "Android read sites and panel only")
+    read_sites(path.name, m, True, sites, False, panel_symbols={p: label for p, _, label in symbols})
+
+
 def call_target(m, ins, a):
     if ins.mnemonic not in ("call", "bl"):
         return None
@@ -108,7 +129,7 @@ def call_target(m, ins, a):
     return None
 
 
-def read_sites(label, m, a, sites, previous):
+def read_sites(label, m, a, sites, previous, *, panel_symbols=None):
     getter = sites[0][0]
     targets = {getter}
     if previous:
@@ -150,7 +171,7 @@ def read_sites(label, m, a, sites, previous):
         check(len(tests) == 1, (label, role, "flag check", tests))
         if a and role == "panel" and not isinstance(m, Modules):
             from turn_panel_arm import validate_arm_panel
-            validate_arm_panel(m, ops, j, tests[0])
+            validate_arm_panel(m, ops, j, tests[0], panel_symbols)
         callers.append(f"{role}={ops[j].address:#x}->{target:#x},test={tests[0].address:#x}")
     print(label, *callers)
 
@@ -259,15 +280,20 @@ def main():
     parser.add_argument("--original-only", action="store_true")
     parser.add_argument("--player", type=Path, action="append", default=[])
     parser.add_argument("--previous", type=Path, action="append", default=[])
+    parser.add_argument("--android-panel", type=Path, action="append", default=[],
+                        help="ARM64 player read sites and panel only, including legacy symbols")
     parser.add_argument(
         "--return-only", action="store_true", help="Check only handle_tick's post-turn guard"
     )
     opts = parser.parse_args()
     paths = opts.player + opts.previous
-    if opts.original_only == bool(paths):
-        parser.error("supply --player/--previous or explicitly --original-only")
-    if paths:
-        check(set(player_elf_machines(paths).values()) == {62}, "expected Linux x86-64")
+    if opts.original_only == bool(paths or opts.android_panel):
+        parser.error("supply --player/--previous/--android-panel or explicitly --original-only")
+    if opts.android_panel and opts.return_only:
+        parser.error("--return-only excludes panel checks")
+    platforms = player_elf_machines(paths, opts.android_panel)
+    check(all(platforms[path] == 62 for path in paths), "expected Linux x86-64")
+    check(all(platforms[path] == 183 for path in opts.android_panel), "expected Android ARM64")
 
     def run(row, previous):
         if not opts.return_only:
@@ -285,6 +311,9 @@ def main():
     for path in paths:
         gc.collect()
         run(player(path), path in opts.previous)
+    for path in opts.android_panel:
+        gc.collect()
+        android_panel(path)
 
 
 if __name__ == "__main__":

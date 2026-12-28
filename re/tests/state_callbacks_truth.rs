@@ -610,7 +610,7 @@ fn entity_registration_queues_first_but_death_effects_are_stored_first() {
     assert!(catch_unwind(AssertUnwindSafe(|| {
         effect
             .borrow_mut()
-            .add_effect(9, (1., 2.), EffectType::Death, 241);
+            .add_effect(9, [1., 2.], EffectType::Death, 241);
     }))
     .is_err());
     assert_eq!(effect.borrow().get_effect(9).unwrap().start_tick, 241);

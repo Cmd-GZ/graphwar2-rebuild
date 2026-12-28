@@ -78,7 +78,7 @@ fn four_managers_share_ids_but_explicit_ids_do_not_advance_them() {
         check();
         let effect = em
             .borrow_mut()
-            .add_new_effect((1.375, -99.5), EffectType::Death, u32::MAX);
+            .add_new_effect([1.375, -99.5], EffectType::Death, u32::MAX);
         assert_eq!(effect, target.wrapping_add(1));
         assert_eq!(em.borrow().get_effect(effect).unwrap().start_tick, u32::MAX);
         check();
@@ -93,10 +93,10 @@ fn four_managers_share_ids_but_explicit_ids_do_not_advance_them() {
             assert_eq!(tm.borrow().get_all_targets().count(), 2);
         }
         em.borrow_mut()
-            .add_effect(63, (-0.0, 0.125), EffectType::Explosion, 0);
+            .add_effect(63, [-0.0, 0.125], EffectType::Explosion, 0);
         check();
         em.borrow_mut()
-            .add_effect(63, (0.0, -2.5), EffectType::Spark, 73);
+            .add_effect(63, [0.0, -2.5], EffectType::Spark, 73);
         check();
         assert_eq!(
             em.borrow().get_effect(63).unwrap().effect_type,

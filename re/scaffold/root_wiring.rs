@@ -1477,7 +1477,7 @@ impl RootWiring {
         // ⑪ EffectManager：`add_effect` → `EffectInfo`(44)；`tick_event` 到期回收（不发声）
         if let (Some(effect), Some(tick)) = (self.effect_manager(), self.tick_handler()) {
             self.pump_session();
-            effect.borrow_mut().add_effect(9028, (3.0, -4.0), EffectType::Explosion, 1000);
+            effect.borrow_mut().add_effect(9028, [3.0, -4.0], EffectType::Explosion, 1000);
             let kind = effect.borrow().get_effect(9028).map(|d| d.effect_type.code());
             out.push(("effect.kind", kind.map_or_else(|| "none".into(), |k| k.to_string())));
             out.push(("effect.emitted", self.session_queue().borrow().len().to_string()));
@@ -3115,7 +3115,7 @@ mod tests {
             let mut f = ef.borrow_mut();
             assert_eq!(GraphwarEffectManager::SUBSCRIPTION, "tick_event");
             wiring.pump_session();
-            f.add_effect(9108, (0.0, 0.0), EffectType::Spark, 0);
+            f.add_effect(9108, [0.0, 0.0], EffectType::Spark, 0);
             let entries = wiring.pump_session();
             assert!(matches!(entries.as_slice(), [GraphwarEvent::EffectInfo(ge::EffectInfoEvent { effect_id: 9108, .. })]));
             wiring.tick_handler().unwrap().borrow_mut().current_tick = 3600;
@@ -3171,7 +3171,7 @@ mod tests {
         {
             let ef = wiring.effect_manager().unwrap();
             let mut f = ef.borrow_mut();
-            f.add_effect(9112, (1.0, 1.0), EffectType::Death, 40);
+            f.add_effect(9112, [1.0, 1.0], EffectType::Death, 40);
             let clock = wiring.tick_handler().unwrap();
             for (now, live) in [(3639, true), (3640, false)] {
                 clock.borrow_mut().current_tick = now;

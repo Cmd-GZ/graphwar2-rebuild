@@ -335,11 +335,11 @@ fn two_room_case(order: Dispatch, phase: Phase) {
         let life = srv.modules.borrow().get_module::<LifeState>().unwrap();
         effects
             .borrow_mut()
-            .add_new_effect((0., 0.), EffectType::Explosion, 100);
+            .add_new_effect([0., 0.], EffectType::Explosion, 100);
         for &sid in &soldiers[..hits] {
             effects
                 .borrow_mut()
-                .add_new_effect((0., 0.), EffectType::Death, 150);
+                .add_new_effect([0., 0.], EffectType::Death, 150);
             if matches!(phase, Phase::Applied(_)) {
                 life.borrow_mut().set_alive(sid, false, Some(150));
             } else {

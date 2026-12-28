@@ -55,12 +55,11 @@ pub const EFFECT_LIFETIME_TICKS: u32 = 3600;
 
 /// Stored state for a single active effect entry.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[repr(C)]
 pub struct EffectState {
     pub pos_x: f64,
     pub pos_y: f64,
-    pub start_tick: u32,
     pub effect_type: EffectType,
+    pub start_tick: u32,
 }
 
 /// Stores active transient effects and purges expired entries on each tick.
@@ -76,6 +75,7 @@ pub struct GraphwarEffectManager {
 
 const _: () = {
     assert!(std::mem::size_of::<EffectState>() == 24);
+    assert!(std::mem::offset_of!(EffectState, pos_x) == 0);
     assert!(std::mem::offset_of!(EffectState, pos_y) == 8);
     assert!(std::mem::offset_of!(EffectState, start_tick) == 16);
     assert!(std::mem::offset_of!(EffectState, effect_type) == 20);
@@ -125,7 +125,7 @@ impl GraphwarEffectManager {
     /// Allocate a fresh effect ID, register the effect, and broadcast `EffectInfo`.
     pub fn add_new_effect(
         &mut self,
-        pos: (f64, f64),
+        pos: [f64; 2],
         effect_type: EffectType,
         start_tick: u32,
     ) -> u32 {
@@ -138,25 +138,25 @@ impl GraphwarEffectManager {
     pub fn add_effect(
         &mut self,
         effect_id: u32,
-        pos: (f64, f64),
+        [pos_x, pos_y]: [f64; 2],
         effect_type: EffectType,
         start_tick: u32,
     ) {
         self.effects.insert(
             effect_id,
             EffectState {
-                pos_x: pos.0,
-                pos_y: pos.1,
-                start_tick,
+                pos_x,
+                pos_y,
                 effect_type,
+                start_tick,
             },
         );
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
                 effect_id,
-                pos_x: pos.0,
-                pos_y: pos.1,
+                pos_x,
+                pos_y,
                 effect_type,
                 start_tick,
             }));
