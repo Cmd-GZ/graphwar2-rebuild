@@ -73,6 +73,8 @@ class Scope(Probe):
     def __init__(self, path, connected):
         self.original = path is None
         self.connected = connected
+        # Subscription IDs survive a later disconnect.
+        self.subscription_ids = (70, 72) if connected else (1, 2)
         if self.original:
             m = Subscriptions()
         else:
@@ -399,7 +401,7 @@ class Scope(Probe):
             eq(m.rq(vtable + 32), addr)
             values.append((m.u32(row), name))
         values.sort()
-        eq(values, list(zip((70, 72) if self.connected else (1, 2), EVENTS))[:count])
+        eq(values, list(zip(self.subscription_ids, EVENTS))[:count])
         return values
 
     def check_cache(self):

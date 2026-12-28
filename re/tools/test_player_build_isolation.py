@@ -20,9 +20,23 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import check_player_build_isolation as iso  # noqa: E402
+import check_status  # noqa: E402
 
 
 class PlayerBuildIsolationUnitTest(unittest.TestCase):
+    def test_source_reference_count_is_a_line_union(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory)
+            (src / "a.rs").write_text(
+                '#[cfg(test)] // _scaffold _scaffold\n#[path = "../re/f.rs"] mod _scaffold;\n',
+                encoding="utf-8",
+            )
+            (src / "b.rs").write_text("// ../re/ ../re/\n", encoding="utf-8")
+            (src / "c.rs").write_text("// aa/re/\n", encoding="utf-8")
+            (src / "d.rs.bak").write_text("_scaffold", encoding="utf-8")
+            self.assertEqual(check_status.research_reference_counts(src), (3, 2, 3, 2, 2))
+        self.assertFalse(check_status.contains_field("183 份源码中 76 份共 251 行命中", "83 份源码中 76 份共 251 行命中"))
+
     def test_parse_nm_defined_symbols_strips_versions_and_addresses(self):
         sample = """
         000000000041a2f0 T __cxa_thread_atexit_impl@@GLIBC_2.18
@@ -335,6 +349,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         for mod_name in (
             "capi",
             "broker_runtime",
+            "lan_runtime",
             "function_probe",
             "history_probe",
             "obstacle_probe",
@@ -366,9 +381,24 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         self.assertIn('#[cfg(not(feature = "player-build"))]\n#[no_mangle]\npub unsafe extern "C" fn gw2_replay_state_at', replay_rs)
 
         backend_rs = (REPO_ROOT / "src" / "graphwar_backend.rs").read_text(encoding="utf-8")
-        self.assertIn('#[cfg(not(feature = "player-build"))]\nfn backend_diagnostics_table()', backend_rs)
-        from v3_source_gap_audit import verify_backend_drop_source
+        self.assertNotIn("backend_diagnostics_table", backend_rs)
+        self.assertNotIn("struct BackendDiagnostics", backend_rs)
+        lan_rs = (REPO_ROOT / "re/scaffold/lan_runtime.rs").read_text(encoding="utf-8")
+        for table in ("LAN", "BROKER"):
+            self.assertIn(f"static {table}: Mutex<BTreeMap<", lan_rs)
+            self.assertNotIn(f"static {table}:", backend_rs)
+        from v3_source_gap_audit import rust_code, verify_backend_drop_source
         verify_backend_drop_source(backend_rs)
+        lan = "".join(rust_code(lan_rs).split())
+        self.assertIn(
+            "implDropforNetworkCleanup{fndrop(&mutself){"
+            "entries(&LAN).remove(&self.0);entries(&BROKER).remove(&self.0);}}",
+            lan,
+        )
+        self.assertIn(
+            "fndiagnostics_cleanup(&self)->NetworkCleanup{NetworkCleanup(self.diagnostics_key())}",
+            lan,
+        )
 
         self.assertIn(
             '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::history_probe::{FunctionRecorderEvent, History};',

@@ -7,11 +7,6 @@ use std::rc::Rc;
 
 #[cfg(not(feature = "player-build"))]
 pub use crate::_scaffold::lan_runtime::BackendNetworkTickSummary;
-#[cfg(not(feature = "player-build"))]
-use crate::_scaffold::{
-    broker_runtime::{BrokerDiagnostics, BrokerTickSummary},
-    lan_runtime::{LanDiagnostics, LanTickSummary},
-};
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_game_client::{CommandAction, GraphwarGameClient};
 use crate::graphwar_game_server::GraphwarGameServer;
@@ -189,15 +184,13 @@ impl GraphwarBackend {
             #[cfg(not(feature = "player-build"))]
             self.record_lan_diagnostics(&_tick);
         }
-        #[cfg(feature = "player-build")]
         if let Some(broker) = &mut self.broker {
-            broker.process();
+            let _tick = broker.process();
+            #[cfg(not(feature = "player-build"))]
+            self.record_broker_diagnostics(&_tick);
         }
-        #[cfg(not(feature = "player-build"))]
-        self.process_broker();
     }
 
-    // Dev diagnostics live in a sidecar table gated out of `player-build`.
     /// Returns `(subscription_id, event_name)` pairs sorted by ID for inspection.
     pub fn subscription_names(&self) -> Vec<(u32, String)> {
         let mut names = self
@@ -394,14 +387,6 @@ impl GraphwarBackend {
         }
     }
 
-    #[cfg(not(feature = "player-build"))] pub fn live_lan_packets_received(&self) -> u64 {
-        self.lan_diagnostics_counts().0
-    }
-
-    #[cfg(not(feature = "player-build"))] pub fn live_lan_broadcasts_sent(&self) -> u64 {
-        self.lan_diagnostics_counts().1
-    }
-
     pub fn live_broker_running(&self) -> bool {
         self.broker.is_some()
     }
@@ -421,7 +406,7 @@ impl GraphwarBackend {
             #[cfg(not(feature = "player-build"))]
             timeout,
             #[cfg(not(feature = "player-build"))]
-            self.reset_broker_diagnostics(),
+            self.begin_broker_diagnostics(),
         );
         self.broker = Some(handler);
         true
@@ -437,7 +422,7 @@ impl GraphwarBackend {
         self.broker = None;
         #[cfg(not(feature = "player-build"))]
         if was_running {
-            let _ = self.reset_broker_diagnostics();
+            self.reset_broker_diagnostics();
         }
     }
 
@@ -463,27 +448,8 @@ impl GraphwarBackend {
         )
     }
 
-    #[cfg(not(feature = "player-build"))] pub fn live_broker_error(&self) -> Option<String> {
-        self.broker_diagnostics_error()
-    }
-
     pub fn is_live_broker_connected(&self) -> bool {
         self.broker.as_ref().is_some_and(|h| h.is_live_connected())
-    }
-
-    #[cfg(not(feature = "player-build"))] pub fn live_broker_unexpected(&self) -> u64 {
-        self.broker_diagnostics_counts().0
-    }
-
-    #[cfg(not(feature = "player-build"))] pub fn live_broker_disconnects(&self) -> u64 {
-        self.broker_diagnostics_counts().1
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    pub(crate) fn process_broker(&mut self) -> Option<BrokerTickSummary> {
-        let tick = self.broker.as_mut()?.process();
-        self.observe_broker_diagnostics(&tick);
-        Some(tick)
     }
 
     /// Allocates a subscription ID, records `(name, callback)` in `self.subscriptions`, and attaches a proxy to `self.client` if active.
@@ -732,104 +698,22 @@ impl GraphwarBackend {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
-#[derive(Default)]
-struct BackendDiagnostics {
-    lan: LanDiagnostics,
-    broker: BrokerDiagnostics,
-}
-
-#[cfg(not(feature = "player-build"))]
-fn backend_diagnostics_table() -> &'static std::sync::Mutex<HashMap<usize, BackendDiagnostics>> {
-    static TABLE: std::sync::OnceLock<std::sync::Mutex<HashMap<usize, BackendDiagnostics>>> =
-        std::sync::OnceLock::new();
-    TABLE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
-}
-
 impl Drop for GraphwarBackend {
     fn drop(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        let _diagnostics = self.diagnostics_cleanup();
+
         if let Some(client) = &self.client {
             client.disconnect();
         }
         if let Some(server) = self.server.as_mut() {
             server.stop();
         }
-
-        #[cfg(not(feature = "player-build"))]
-        if let Ok(mut table) = backend_diagnostics_table().lock() {
-            table.remove(&self.diagnostics_key());
-        }
     }
 }
 
 #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 include!("../re/scaffold/backend_connection_model.rs");
-
-#[cfg(not(feature = "player-build"))]
-impl GraphwarBackend {
-    fn diagnostics_key(&self) -> usize {
-        Rc::as_ptr(&self.subscriptions) as usize
-    }
-
-    fn reset_lan_diagnostics(&self) {
-        let key = self.diagnostics_key();
-        if let Ok(mut table) = backend_diagnostics_table().lock() {
-            if let Some(entry) = table.get_mut(&key) {
-                entry.lan = LanDiagnostics::default();
-            }
-        }
-    }
-
-    fn lan_diagnostics_counts(&self) -> (u64, u64) {
-        let key = self.diagnostics_key();
-        backend_diagnostics_table()
-            .lock()
-            .ok()
-            .and_then(|table| table.get(&key).map(|e| (e.lan.received, e.lan.sent)))
-            .unwrap_or((0, 0))
-    }
-
-    pub(crate) fn record_lan_diagnostics(&self, tick: &LanTickSummary) {
-        let key = self.diagnostics_key();
-        if let Ok(mut table) = backend_diagnostics_table().lock() {
-            table.entry(key).or_default().lan.record(tick);
-        }
-    }
-
-    fn reset_broker_diagnostics(&self) -> std::sync::Arc<std::sync::OnceLock<String>> {
-        let key = self.diagnostics_key();
-        if let Ok(mut table) = backend_diagnostics_table().lock() {
-            let entry = table.entry(key).or_default();
-            entry.broker = BrokerDiagnostics::default();
-            return entry.broker.error.clone();
-        }
-        std::sync::Arc::new(std::sync::OnceLock::new())
-    }
-
-    fn broker_diagnostics_error(&self) -> Option<String> {
-        let key = self.diagnostics_key();
-        backend_diagnostics_table()
-            .lock()
-            .ok()
-            .and_then(|table| table.get(&key).and_then(|e| e.broker.error.get().cloned()))
-    }
-
-    fn broker_diagnostics_counts(&self) -> (u64, u64) {
-        let key = self.diagnostics_key();
-        backend_diagnostics_table()
-            .lock()
-            .ok()
-            .and_then(|table| table.get(&key).map(|e| (e.broker.unexpected, e.broker.disconnects)))
-            .unwrap_or((0, 0))
-    }
-
-    fn observe_broker_diagnostics(&self, tick: &BrokerTickSummary) {
-        let key = self.diagnostics_key();
-        if let Ok(mut table) = backend_diagnostics_table().lock() {
-            table.entry(key).or_default().broker.observe(tick);
-        }
-    }
-}
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_backend__lifecycle_tests.rs"]

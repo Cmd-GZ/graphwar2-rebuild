@@ -21,13 +21,22 @@ pub fn format_timer_label(
     turn_limit: Option<u32>,
     turn_count: u32,
 ) -> String {
+    read_timer_label(now_tick, end_of_turn_tick, || turn_limit, || turn_count)
+}
+
+fn read_timer_label(
+    now_tick: u32,
+    end_of_turn_tick: Option<u32>,
+    turn_limit: impl FnOnce() -> Option<u32>,
+    turn_count: impl FnOnce() -> u32,
+) -> String {
     if let Some(end) = end_of_turn_tick {
         let rem = end.saturating_sub(now_tick);
         let mins = rem / 3600;
         let secs = (rem / 60) % 60;
         format!("{:02}:{:02}", mins, secs)
-    } else if let Some(limit) = turn_limit {
-        let rem_turns = limit.saturating_sub(turn_count);
+    } else if let Some(limit) = turn_limit() {
+        let rem_turns = limit.saturating_sub(turn_count());
         format!("{:^5}", rem_turns)
     } else {
         TIMER_BLANK_TEXT.to_string()
@@ -593,17 +602,17 @@ impl PlayScreenState {
         report.ran = true;
 
         // --- Section A: TimerLabel ---
-        let now_tick = host.now_tick();
-        let timer_text = format_timer_label(
-            now_tick,
+        let timer_text = read_timer_label(
+            host.now_tick(),
             host.end_of_turn_tick(),
-            host.turn_limit(),
-            host.turn_count(),
+            || host.turn_limit(),
+            || host.turn_count(),
         );
         host.set_timer_text(&timer_text);
         report.timer_text = Some(timer_text);
 
         // --- Section B: ViewFunctionsLabel ---
+        let now_tick = host.now_tick();
         let game_state = host.game_state();
         let refresh_due = self.refresh_tick.is_some_and(|t| now_tick >= t);
         let dirty = self.function_event_dirty
@@ -1002,6 +1011,7 @@ pub trait PlayScreenProcessHost {
     fn has_game_client(&self) -> bool;
 
     // --- Section A: TimerLabel ---
+    /// Queried separately for the timer and the subsequent history refresh.
     fn now_tick(&self) -> u32;
     fn end_of_turn_tick(&self) -> Option<u32>;
     fn turn_limit(&self) -> Option<u32>;

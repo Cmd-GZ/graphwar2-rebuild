@@ -474,7 +474,9 @@ class TestV3SourceGapAudit(unittest.TestCase):
             ("server.stop();", "server.stop(); server.stop();"),
             ("server.stop();", "server.stop(); self.client = None;"),
             ('feature = "player-build"', 'feature = "other"'),
-            ("table.remove(&self.diagnostics_key());", ""),
+            ("let _diagnostics = self.diagnostics_cleanup();", ""),
+            ("let _diagnostics =", "let _ ="),
+            ("self.diagnostics_cleanup();", "self.stop_server_broker_handler();"),
             ("if let Some(server)", '#[cfg(not(feature = "player-build"))] if let Some(server)'),
             ('#[cfg(not(feature = "player-build"))]', ""),
         ):

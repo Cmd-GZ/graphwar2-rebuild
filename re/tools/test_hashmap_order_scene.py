@@ -160,6 +160,22 @@ class HashMapOrderTests(unittest.TestCase):
             with patch("gdext_layout.player_layout"), self.assertRaisesRegex(ValueError, "gd.rs path"):
                 startup.player_profile(path)
 
+    def test_remote_ack_is_between_the_received_setup_and_start(self):
+        def state(seq, name, direction="rx"):
+            return dict(seq=seq, dir=direction, raw=json.dumps({"GameStateInfo": {"game_state": name}}))
+
+        ack = dict(seq=2, kind="phase_mark", tag="remote_in_setup")
+        setup, start = state(1, "Setup"), state(3, "WaitingForFunctions")
+        runner.check_remote_setup(dict(lifecycle=[ack], wire_frames=[setup, dict(start, dir="tx"), start]))
+        for marks, frames in (
+            ([], [setup, start]), ([ack, ack], [setup, start]),
+            ([ack], [start]), ([ack], [setup]), ([ack], [setup, dict(start, dir="tx")]),
+            ([ack], [dict(setup, seq=2), start]), ([ack], [setup, dict(start, seq=2)]),
+            ([dict(ack, seq=4)], [setup, start]), ([ack], [setup, start, start]),
+        ):
+            with self.subTest(marks=marks, frames=frames), self.assertRaisesRegex(ValueError, "remote needs"):
+                runner.check_remote_setup(dict(lifecycle=marks, wire_frames=frames))
+
     def test_two_process_truth_cannot_lose_a_peer_or_mix_profiles(self):
         specs = resolve_selected_scenarios("p2_two_process_remote", include_extended=True)
         _, rows = load_truth_file(OUT)
@@ -589,8 +605,27 @@ class HashMapOrderTests(unittest.TestCase):
             dict(reb_ev(0, "LocalKey::try_with"), ctor=hooks[0]["tag"]), []
         ), "ModuleContainer::new")
 
-    def test_debug_state_sync_needs_its_own_default_frame(self):
-        kind = "<std::collections::hash::set::HashSet<u16> as core::default::Default>::default"
+    def test_debug_lazy_tables_need_the_complete_type_and_direct_loader(self):
+        table = ("<std::collections::hash::map::HashMap<godot_ffi::extras::lazy_keys::ClassMethodKey, "
+                 "godot_ffi::toolbox::ClassMethodBind>>::new")
+        game = "<gw2_rebuild::graphwar_game_client::GraphwarGameClient>::new"
+
+        def tag(*frames, phase="pre_dlopen"):
+            return canonical_reb(reb_ev(0, simplify_rebuilt_stack(list(frames)), phase=phase), [])
+
+        for name in ("Core", "Servers", "Scene", "Editor"):
+            load = f"<godot_ffi::gen::table_{name.lower()}_classes::Class{name}MethodTable>::load"
+            self.assertEqual(tag(table, load), "gdext_internal")
+            self.assertNotEqual(tag(table, load, phase="m1"), "gdext_internal")
+            for frames in (
+                [table], [load], [table, game, load], [table, load + "::other"],
+                [table.replace("ClassMethodBind", "ClassMethodBody"), load],
+                [table.replace("ClassMethodKey", "ClassMethodVal"), load],
+                ["<std::collections::hash::map::HashMap<u32, u32>>::new", table, load],
+            ):
+                self.assertNotEqual(tag(*frames), "gdext_internal")
+
+    def test_debug_live_fields_need_their_own_default_frame(self):
         owner = ("<gw2_rebuild::_scaffold::live_client_diagnostics::LiveClientDiagnostics "
                  "as core::default::Default>::default")
         noise = "<godot_ffi::toolbox::manual_init_cell::ManualInitCell<T>>::get_unchecked"
@@ -599,10 +634,15 @@ class HashMapOrderTests(unittest.TestCase):
         def tag(frames):
             return canonical_reb(reb_ev(0, simplify_rebuilt_stack(frames)), [])
 
-        self.assertEqual(tag([noise, kind, owner]), "dev_diagnostic")
-        self.assertNotEqual(tag([noise, kind]), "dev_diagnostic")
-        self.assertNotEqual(tag([kind, game, owner]), "dev_diagnostic")
-        self.assertNotEqual(tag([kind.replace("u16", "u32"), noise, owner]), "dev_diagnostic")
+        for ty in ("set::HashSet<u16>", "map::HashMap<alloc::string::String, u32>", "map::HashMap<u32, u32>"):
+            kind = f"<std::collections::hash::{ty} as core::default::Default>::default"
+            self.assertEqual(tag([noise, kind, owner]), "dev_diagnostic")
+            self.assertNotEqual(tag([noise, kind]), "dev_diagnostic")
+            self.assertNotEqual(tag([kind, game, owner]), "dev_diagnostic")
+            self.assertNotEqual(tag([owner, kind]), "dev_diagnostic")
+            self.assertNotEqual(tag([kind.replace(">::default", ">::other"), owner]), "dev_diagnostic")
+            wrong = ty.replace("u32", "u64").replace("u16", "u32")
+            self.assertNotEqual(tag([kind.replace(ty, wrong), noise, owner]), "dev_diagnostic")
 
     def test_path_grid_uses_collection_types_in_the_same_caller(self):
         module = "gw2_rebuild::graphwar_path_calculator::"

@@ -278,7 +278,7 @@ impl IControl for EffectDrawer {
         }
         #[cfg(not(feature = "player-build"))]
         {
-            let started = self.diag_advance_scheduled(self.now_tick() as u32);
+            let started = self.diag_advance_scheduled();
             for id in started {
                 self.signals().effect_started().emit(id);
             }

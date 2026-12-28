@@ -22,7 +22,7 @@ from lan_lifetime_oracle import EMPTY, address
 from linux_oracle import LinuxOracle, REF_DIR, ROOT, _require as check
 from module_container_oracle import AndroidOracle, MAGIC, a64c
 from player_client_machine import PlayerRoom
-from player_machine import AX, CX, DI, DX, SI, SP, Machine
+from player_machine import AX, CX, DI, DX, SI, SP, Machine, rustc_196
 
 
 REF = REF_DIR / "game/libgraphwarrust.so"
@@ -37,12 +37,31 @@ def q(*items):
     return struct.pack(f"<{len(items)}Q", *items)
 
 
+def backend_epilogue(code, call):
+    """Standalone x86-64 player profile, with no result use after the broker."""
+    i = code.index(call) + 1
+    check(i < len(code), "missing backend epilogue")
+    op = code[i]
+    check(op.mnemonic == "add" and op.op_str in ("rsp, 0x48", "rsp, 0x58"), "backend locals")
+    locals_size = op.operands[1].imm
+    expected = [("add", f"rsp, {locals_size:#x}")]
+    expected.extend(("pop", reg) for reg in ("rbx", "r12", "r13", "r14", "r15", "rbp"))
+    expected.append(("ret", ""))
+    tail = code[i:i + len(expected)]
+    check([(op.mnemonic, op.op_str) for op in tail] == expected, "standalone broker epilogue")
+    # Account for the saved registers and the call's return address.
+    return tail[-1].address, locals_size + 7 * 8
+
+
 class Poll(PlayerRoom):
     """Use PlayerRoom's clock and entropy, without starting a game client."""
 
-    def __init__(self, path=None, previous=False):
+    def __init__(self, path=None, previous=False, *, backend_call=False):
         self.ref = path is None
         self.previous = previous
+        self.legacy = self.ref or rustc_196(path)
+        check(not backend_call or not (self.ref or previous), "wrong backend call profile")
+        self.standalone_call = backend_call
         self.seed = 12345
         Machine.__init__(self, path or REF, reference=self.ref)
         self.err = self.alloc(4)
@@ -52,7 +71,7 @@ class Poll(PlayerRoom):
         self.lan = self.backend + 0x110
         self.slot = self.backend + 0x228
         self.wr(self.backend, q(2))  # no replay or game client
-        self.wr(self.lan, q(EMPTY if self.ref else U64 - 1))
+        self.wr(self.lan, q(EMPTY if self.legacy else U64 - 1))
         self.buf = self.tail = b""
         self.inline_batch = None
 
@@ -84,7 +103,7 @@ class Poll(PlayerRoom):
                 self.stub(self.one(name), lambda _: None)
 
         self.stub(lan, self.lan_call)
-        self.trace(self.entry, self.backend_call)
+        self.trace(self.entry, self.backend_enter)
         self.trace(process, self.broker_call)
         self.trace(drain, self.drain)
         self.trace(apply, self.apply)
@@ -92,7 +111,7 @@ class Poll(PlayerRoom):
         self.arc = self.rq(self.slot)
         check(self.blocks[self.arc] == (80, 8) and self.rq(self.arc) == 1, "connection owner")
         self.absent = self.u32(self.arc + 32)
-        check(self.absent == (ABSENT if self.ref else 0xFFFFFFFF), "Option<connection> niche")
+        check(self.absent == (ABSENT if self.legacy else 0xFFFFFFFF), "Option<connection> niche")
         lock = self.arc + 16
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self.lock_change, begin=lock, end=lock)
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self.table_change, begin=self.slot + 8, end=self.slot + 55)
@@ -103,7 +122,7 @@ class Poll(PlayerRoom):
         print("root" if self.inline else "backend", hex(self.entry), "broker", hex(process), kind, hex(drain))
 
     def player_frame(self, lan, process):
-        """Require the standalone backend's tail jump or a verified call inside the root."""
+        """Keep the standalone tail jump and the two non-tail call sites distinct."""
         backend = "::GraphwarBackend>::process"
         frames = {pc for pc, name in self.symbols
                   if name.endswith(backend) or backend + "::<" in name}
@@ -118,19 +137,30 @@ class Poll(PlayerRoom):
         self.lan_after = lan_call.address + lan_call.size
         self.broker_after = call.address + call.size
         check(self.lan_after < call.address, "LAN must precede broker")
-        if frames:
+        if self.standalone_call:
+            check(frames and call.mnemonic == "call", "expected standalone backend call")
+            ret, self.frame_size = backend_epilogue(code, call)
+            self.trace(self.broker_after, self.after_call)
+            self.trace(ret, self.backend_return)
+        elif frames:
             check(call.mnemonic == ("call" if self.previous else "jmp"), "backend broker transfer")
         else:
             check(not self.previous and call.mnemonic == "call", "unexpected inline broker ABI")
             self.inline = InlineBackend(self, self.backend, code, call)
             check(self.lan_after == self.inline.guard, "LAN return to broker guard")
-            self.trace(self.broker_after, self.inline_return)
+            self.trace(self.broker_after, self.after_call)
         print("broker", call.mnemonic, hex(call.address), "in", "backend" if frames else "root")
 
-    def inline_return(self, u):
-        # The disabled arm also reaches the RefMut release, without a call.
+    def backend_return(self, u):
+        check(u.reg_read(SP) == self.entry_sp and self.rq(self.entry_sp) == self.RET_SENTINEL,
+              "backend epilogue stack restoration")
+        check(self.broker_sp is None and not self.returned, "backend return order")
+        self.returned = True
+
+    def after_call(self, u):
+        # A disabled broker reaches this site without a call.
         if self.broker_sp is not None:
-            check(u.reg_read(SP) == self.broker_sp + 8, "inline broker stack restoration")
+            check(u.reg_read(SP) == self.broker_sp + 8, "broker stack restoration")
             u.reg_write(AX, POISON)
             u.reg_write(DX, POISON ^ 0xFF)
             self.broker_sp = None
@@ -199,7 +229,7 @@ class Poll(PlayerRoom):
             return len(part)
         return super().host(u, name)
 
-    def backend_call(self, u):
+    def backend_enter(self, u):
         self.entry_sp = u.reg_read(SP)
         check(self.rq(self.entry_sp) == self.RET_SENTINEL, "backend return")
 
@@ -219,8 +249,10 @@ class Poll(PlayerRoom):
             self.handler_sp, self.written = sp, set()
         else:
             check(di == self.slot, "broker receiver in rdi")
-            if self.inline:
-                check(sp < self.entry_sp and self.rq(sp) == self.broker_after, "inline broker caller")
+            if self.inline or self.standalone_call:
+                check(sp < self.entry_sp and self.rq(sp) == self.broker_after, "broker caller")
+                if self.standalone_call:
+                    check(self.entry_sp - sp == self.frame_size, "standalone backend frame")
                 self.broker_sp = sp
             else:
                 check(sp == self.entry_sp and self.rq(sp) == self.RET_SENTINEL, "not a tail transfer")
@@ -239,7 +271,7 @@ class Poll(PlayerRoom):
         else:
             check(u.reg_read(self.inline_owner) == self.arc, "inline connection owner")
             self.batch = u.reg_read(SP) + self.inline_batch
-        limit = self.broker_sp if self.inline else self.entry_sp
+        limit = self.broker_sp if self.inline or self.standalone_call else self.entry_sp
         check(u.reg_read(SP) + 8 <= self.batch and self.batch + 24 <= limit, "connection result")
         if self.summary:
             check(self.batch + 24 <= self.summary, "overlapping results")
@@ -257,7 +289,7 @@ class Poll(PlayerRoom):
         if value == 0 and self.batch and len(self.locks) == 2:
             # Inspect the returned Option<Vec<_>> before any event is consumed.
             cap, ptr, n = struct.unpack("<3Q", self.rd(self.batch, 24))
-            if cap == (1 << 63 if self.ref else U64):
+            if cap == (1 << 63 if self.legacy else U64):
                 self.drained = None
             else:
                 check(n <= cap <= 1024, ("batch header", cap, n))
@@ -297,6 +329,7 @@ class Poll(PlayerRoom):
         self.applied = self.closed = self.peeks = self.batches = self.reads = 0
         self.calls, self.locks = [], []
         self.broker_sp = None
+        self.returned = False
         self.summary = self.batch = None
         self.drained = "skipped"
         self.eof = case.get("eof", False)
@@ -315,6 +348,8 @@ class Poll(PlayerRoom):
                 check(self.broker_sp is None, "inline broker did not return to the root")
             else:
                 self.invoke(self.entry, self.backend)
+                if self.standalone_call:
+                    check(self.returned, "backend skipped the expected epilogue")
         except UnexpectedEvent:
             panic = True
         self.wr(self.lan, q(old_lan))
@@ -431,10 +466,12 @@ def android():
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--player", type=Path, required=True, help="unstripped Linux player ELF")
     ap.add_argument("--previous", type=Path, help="earlier Linux player with BrokerTickSummary")
+    ap.add_argument("--backend-call", action="store_true",
+                    help="require a standalone call and checked epilogue instead of the original tail jump")
     args = ap.parse_args()
     if not __debug__:
         ap.error("use a Python interpreter with assertions enabled")
@@ -447,10 +484,12 @@ def main():
     if args.previous:
         check(Poll(args.previous, previous=True).suite(cases) == reference, "previous player differs")
         print("Previous player: stack result checked (frames, inserted, removed, unexpected, disconnected)")
-    player = Poll(args.player)
+    player = Poll(args.player, backend_call=args.backend_call)
     check(player.suite(cases) == reference, "player differs")
     print(len(reference), "backend frames per Linux image including", len(cases), "broker fixtures")
     transfer = "root call and borrow release" if player.inline else "backend tail call"
+    if player.standalone_call:
+        transfer = f"standalone call and return, SP delta {player.frame_size:#x}"
     print(f"Linux reference: backend tail call. Player: {transfer}. Both: broker in rdi, separate connection result")
     print("Known difference: GameHeartbeat reaches the reference assertion, players return normally")
 

@@ -19,7 +19,7 @@ from effect_drawer_oracle import Drawer, MASK, SEED
 from game_client_oracle import HIGH
 from level_generator_oracle import SINCOS
 from linux_oracle import LinuxOracle, SHA256, REF_DIR, emu
-from player_machine import CX, DI, DX, IP, SI, SP, XMM0
+from player_machine import CX, DI, DX, IP, SI, SP, XMM0, rustc_196
 from setup_pair import eq, q
 
 REFERENCE = REF_DIR / "game/libgraphwarrust.so"
@@ -114,7 +114,7 @@ class Session(Scope):
             self.method = "toggle"
             m.invoke_sparse(0x3D6080, m.backend, m.client)
         self.running = m.u32(self.clock + 40)
-        eq(self.running, 10**9 if self.original else 0xFFFFFFFF)
+        eq(self.running, 10**9 if self.original or rustc_196(path) else 0xFFFFFFFF)
 
     def captured_storage(self, name):
         return self.storage if name in self.cached else 0

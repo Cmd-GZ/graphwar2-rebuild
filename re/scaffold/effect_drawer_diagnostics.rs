@@ -1,5 +1,5 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 const MAX_PHASE_BYTE: i64 = (Phase::COUNT - 1) as i64;
 
@@ -64,7 +64,8 @@ impl Default for EffectDiagnostics {
 }
 
 thread_local! {
-    static EFFECT_DIAG: RefCell<HashMap<usize, EffectDiagnostics>> = RefCell::new(HashMap::new());
+    static EFFECT_DIAG: RefCell<BTreeMap<usize, EffectDiagnostics>> =
+        const { RefCell::new(BTreeMap::new()) };
 }
 
 impl Drop for EffectDrawer {
@@ -115,9 +116,17 @@ impl EffectDrawer {
         });
     }
 
-    fn diag_advance_scheduled(&self, now: u32) -> Vec<i64> {
-        let key = self.diag_key();
+    fn diag_advance_scheduled(&self) -> Vec<i64> {
+        Self::advance_scheduled_for(self.diag_key(), || self.now_tick() as u32)
+    }
+
+    fn advance_scheduled_for(key: usize, now: impl FnOnce() -> u32) -> Vec<i64> {
         EFFECT_DIAG.with(|map| {
+            if map.borrow().get(&key).is_none_or(|d| d.scheduled.is_empty()) {
+                return Vec::new();
+            }
+            // Reading the clock can re-enter the diagnostics table.
+            let now = now();
             let mut map = map.borrow_mut();
             let Some(diag) = map.get_mut(&key) else {
                 return Vec::new();

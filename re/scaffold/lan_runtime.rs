@@ -1,9 +1,13 @@
 //! LAN diagnostics, fixed-time probes and explicit loopback bindings.
 //! These helpers do not add fields to the original UDP handler.
+use std::collections::BTreeMap;
 use std::io;
 use std::net::SocketAddr;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
+use crate::_scaffold::broker_runtime::BrokerDiagnostics;
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
@@ -146,9 +150,269 @@ impl GraphwarBackend {
         if let Some(tick) = &lan {
             self.record_lan_diagnostics(tick);
         }
-        BackendNetworkTickSummary {
-            lan,
-            broker: self.process_broker(),
+        let broker = self.broker.as_mut().map(|handler| handler.process());
+        if let Some(tick) = &broker {
+            self.record_broker_diagnostics(tick);
         }
+        BackendNetworkTickSummary { lan, broker }
+    }
+}
+
+// These lookups must remain available during thread teardown without
+// advancing RandomState. Worker threads only receive the error slot.
+static LAN: Mutex<BTreeMap<usize, LanDiagnostics>> = Mutex::new(BTreeMap::new());
+static BROKER: Mutex<BTreeMap<usize, BrokerDiagnostics>> = Mutex::new(BTreeMap::new());
+
+fn entries<T>(table: &Mutex<BTreeMap<usize, T>>) -> MutexGuard<'_, BTreeMap<usize, T>> {
+    table
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+// Retain only the key. No table lock spans disconnect or server shutdown.
+pub(crate) struct NetworkCleanup(usize);
+
+impl Drop for NetworkCleanup {
+    fn drop(&mut self) {
+        entries(&LAN).remove(&self.0);
+        entries(&BROKER).remove(&self.0);
+    }
+}
+
+impl GraphwarBackend {
+    pub(crate) fn diagnostics_cleanup(&self) -> NetworkCleanup {
+        NetworkCleanup(self.diagnostics_key())
+    }
+
+    fn diagnostics_key(&self) -> usize {
+        Rc::as_ptr(&self.subscriptions) as usize
+    }
+
+    pub(crate) fn reset_lan_diagnostics(&self) {
+        entries(&LAN).remove(&self.diagnostics_key());
+    }
+
+    pub(crate) fn record_lan_diagnostics(&self, tick: &LanTickSummary) {
+        if tick.received != 0 || tick.broadcast_sent {
+            entries(&LAN)
+                .entry(self.diagnostics_key())
+                .or_default()
+                .record(tick);
+        }
+    }
+
+    pub fn live_lan_packets_received(&self) -> u64 {
+        entries(&LAN)
+            .get(&self.diagnostics_key())
+            .map_or(0, |d| d.received)
+    }
+
+    pub fn live_lan_broadcasts_sent(&self) -> u64 {
+        entries(&LAN)
+            .get(&self.diagnostics_key())
+            .map_or(0, |d| d.sent)
+    }
+
+    pub(crate) fn reset_broker_diagnostics(&self) {
+        entries(&BROKER).remove(&self.diagnostics_key());
+    }
+
+    pub(crate) fn begin_broker_diagnostics(&self) -> Arc<OnceLock<String>> {
+        let entry = BrokerDiagnostics::default();
+        let error = entry.error.clone();
+        entries(&BROKER).insert(self.diagnostics_key(), entry);
+        error
+    }
+
+    pub(crate) fn record_broker_diagnostics(&self, tick: &BrokerTickSummary) {
+        if tick.unexpected != 0 || tick.disconnected {
+            entries(&BROKER)
+                .entry(self.diagnostics_key())
+                .or_default()
+                .observe(tick);
+        }
+    }
+
+    pub fn live_broker_error(&self) -> Option<String> {
+        entries(&BROKER)
+            .get(&self.diagnostics_key())?
+            .error
+            .get()
+            .cloned()
+    }
+
+    pub fn live_broker_unexpected(&self) -> u64 {
+        entries(&BROKER)
+            .get(&self.diagnostics_key())
+            .map_or(0, |d| d.unexpected)
+    }
+
+    pub fn live_broker_disconnects(&self) -> u64 {
+        entries(&BROKER)
+            .get(&self.diagnostics_key())
+            .map_or(0, |d| d.disconnects)
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn borrowed_connection_cannot_leave_diagnostics_for_a_later_backend() {
+        use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
+        use crate::graphwar_game_client::GraphwarGameClient;
+        use std::net::{Ipv6Addr, TcpStream};
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let mut backend = GraphwarBackend::default();
+        let client = GraphwarGameClient::new((Ipv6Addr::LOCALHOST, 0).into(), None);
+        let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+        backend.client = Some(client);
+        let key = backend.diagnostics_key();
+        // Reserve the allocation so another parallel test cannot reuse the address.
+        let reserved = Rc::downgrade(&backend.subscriptions);
+        backend.record_lan_diagnostics(&LanTickSummary {
+            received: 7,
+            ..Default::default()
+        });
+        let error = backend.begin_broker_diagnostics();
+        error.set("old session".into()).unwrap();
+        assert_eq!(backend.live_lan_packets_received(), 7);
+        assert_eq!(backend.live_broker_error().as_deref(), Some("old session"));
+
+        let held = handler.borrow();
+        let err = catch_unwind(AssertUnwindSafe(|| drop(backend)))
+            .expect_err("disconnect must still check the handler borrow");
+        drop(held);
+        let text = err
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| err.downcast_ref::<&str>().copied());
+        assert!(
+            text.is_some_and(|msg| msg.contains("already borrowed")),
+            "{text:?}"
+        );
+        assert!(reserved.upgrade().is_none());
+        let remaining = (
+            entries(&LAN).contains_key(&key),
+            entries(&BROKER).contains_key(&key),
+        );
+        assert_eq!(remaining, (false, false));
+        assert_eq!(Arc::strong_count(&error), 1);
+    }
+
+    #[test]
+    fn idle_polls_leave_no_entries_and_stopped_workers_cannot_update_new_sessions() {
+        use crate::graphwar_server_broker_handler::GraphwarServerBrokerHandler;
+
+        let mut a = GraphwarBackend::default();
+        let key = a.diagnostics_key();
+        // Keep this allocation reserved through the post-drop checks in parallel tests.
+        let _reserved = Rc::downgrade(&a.subscriptions);
+        let b = GraphwarBackend::default();
+        let empty = || {
+            assert!(!entries(&LAN).contains_key(&key));
+            assert!(!entries(&BROKER).contains_key(&key));
+        };
+        a.lan_broadcaster = Some(GraphwarLanBroadcasterV6::new(0));
+        a.broker = Some(GraphwarServerBrokerHandler::new());
+        let tick = a.process_live_network();
+        assert_eq!(tick.lan, Some(LanTickSummary::default()));
+        assert_eq!(tick.broker, Some(BrokerTickSummary::default()));
+        empty();
+
+        a.record_lan_diagnostics(&LanTickSummary {
+            received: 2,
+            broadcast_sent: true,
+            ..Default::default()
+        });
+        assert!(!entries(&BROKER).contains_key(&key));
+        let old = a.begin_broker_diagnostics();
+        a.record_broker_diagnostics(&BrokerTickSummary {
+            unexpected: 3,
+            disconnected: true,
+            ..Default::default()
+        });
+        assert_eq!(
+            (a.live_broker_unexpected(), a.live_broker_disconnects()),
+            (3, 1)
+        );
+        assert_eq!(
+            (b.live_broker_unexpected(), b.live_lan_packets_received()),
+            (0, 0)
+        );
+
+        a.stop_server_broker_handler();
+        assert_eq!(Arc::strong_count(&old), 1);
+        a.broker = Some(GraphwarServerBrokerHandler::new());
+        let current = a.begin_broker_diagnostics();
+        std::thread::spawn(move || old.set("stale".into()).unwrap())
+            .join()
+            .unwrap();
+        assert_eq!(
+            (a.live_broker_error(), a.live_broker_disconnects()),
+            (None, 0)
+        );
+        assert_eq!(
+            (a.live_lan_packets_received(), a.live_lan_broadcasts_sent()),
+            (2, 1)
+        );
+        current.set("new".into()).unwrap();
+        a.stop_lan_broadcaster();
+        assert_eq!(a.live_broker_error().as_deref(), Some("new"));
+        assert_eq!(a.live_lan_packets_received(), 0);
+
+        a.lan_broadcaster = Some(GraphwarLanBroadcasterV6::new(0));
+        a.record_lan_diagnostics(&LanTickSummary {
+            received: 1,
+            ..Default::default()
+        });
+        drop(a);
+        empty();
+        assert_eq!(Arc::strong_count(&current), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn diagnostics_survive_an_owner_thread_local_destructor() {
+        use std::cell::RefCell;
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Owner(GraphwarBackend, Arc<AtomicBool>);
+        impl Drop for Owner {
+            fn drop(&mut self) {
+                let ok = catch_unwind(AssertUnwindSafe(|| {
+                    self.0.live_lan_packets_received() == 4
+                        && self.0.live_broker_error().as_deref() == Some("done")
+                }))
+                .unwrap_or(false);
+                self.1.store(ok, Ordering::SeqCst);
+            }
+        }
+
+        thread_local! {
+            static OWNER: RefCell<Option<Owner>> = const { RefCell::new(None) };
+        }
+        let observed = Arc::new(AtomicBool::new(false));
+        let flag = observed.clone();
+        std::thread::spawn(move || {
+            OWNER.with_borrow_mut(|slot| {
+                let owner = slot.insert(Owner(GraphwarBackend::default(), flag));
+                owner.0.record_lan_diagnostics(&LanTickSummary {
+                    received: 4,
+                    ..Default::default()
+                });
+                owner
+                    .0
+                    .begin_broker_diagnostics()
+                    .set("done".into())
+                    .unwrap();
+            });
+        })
+        .join()
+        .unwrap();
+        assert!(observed.load(Ordering::SeqCst));
     }
 }

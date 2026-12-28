@@ -602,6 +602,8 @@ fn y_button_and_play_pause_predicates_match_disassembly() {
 struct MockProcessHost {
     has_client: bool,
     now_tick: u32,
+    tick_at_set: Option<u32>,
+    clock_ops: std::cell::RefCell<Vec<&'static str>>,
     end_of_turn: Option<u32>,
     turn_limit: Option<u32>,
     turn_count: u32,
@@ -630,21 +632,30 @@ impl PlayScreenProcessHost for MockProcessHost {
         self.has_client
     }
     fn now_tick(&self) -> u32 {
+        self.clock_ops.borrow_mut().push("now_tick");
         self.now_tick
     }
     fn end_of_turn_tick(&self) -> Option<u32> {
+        self.clock_ops.borrow_mut().push("end_of_turn");
         self.end_of_turn
     }
     fn turn_limit(&self) -> Option<u32> {
+        self.clock_ops.borrow_mut().push("turn_limit");
         self.turn_limit
     }
     fn turn_count(&self) -> u32 {
+        self.clock_ops.borrow_mut().push("turn_count");
         self.turn_count
     }
     fn set_timer_text(&mut self, text: &str) {
+        self.clock_ops.get_mut().push("label");
         self.timer_texts.push(text.to_string());
+        if let Some(tick) = self.tick_at_set {
+            self.now_tick = tick;
+        }
     }
     fn game_state(&self) -> u8 {
+        self.clock_ops.borrow_mut().push("game_state");
         self.game_state
     }
     fn function_mode(&self) -> u8 {
@@ -704,6 +715,41 @@ impl PlayScreenProcessHost for MockProcessHost {
     fn set_y_button_disabled(&mut self, disabled: bool) {
         self.y_disabled = disabled;
         self.y_updates.push(disabled);
+    }
+}
+
+#[test]
+fn timer_precedes_a_fresh_clock_read_and_skips_unused_turn_fields() {
+    for (deadline, limit, labels, fields) in [
+        (Some(3730), Some(8), ["01:00", "00:59"], &[][..]),
+        (None, Some(8), ["  3  "; 2], &["turn_limit", "turn_count"][..]),
+        (None, None, ["     "; 2], &["turn_limit"][..]),
+    ] {
+        for (before, after, label, redraw) in [(130, 131, labels[0], true), (131, 130, labels[1], false)] {
+            let mut ctrl = PlayScreenState::default();
+            ctrl.last_game_state = WAITING_FOR_FUNCTIONS_STATE;
+            ctrl.refresh_tick = Some(131);
+            let mut host = MockProcessHost {
+                has_client: true,
+                now_tick: before,
+                tick_at_set: Some(after),
+                end_of_turn: deadline,
+                turn_limit: limit,
+                turn_count: 5,
+                game_state: WAITING_FOR_FUNCTIONS_STATE,
+                ..Default::default()
+            };
+            let report = ctrl.process(&mut host);
+            let mut want = vec!["now_tick", "end_of_turn"];
+            want.extend_from_slice(fields);
+            want.extend(["label", "now_tick", "game_state"]);
+            assert_eq!(host.clock_ops.into_inner(), want);
+            assert_eq!(host.timer_texts, [label]);
+            assert_eq!(report.timer_text.as_deref(), Some(label));
+            assert_eq!(report.view_functions_refreshed, redraw);
+            assert_eq!(host.rt_clears, usize::from(redraw));
+            assert_eq!(ctrl.refresh_tick, Some(131));
+        }
     }
 }
 

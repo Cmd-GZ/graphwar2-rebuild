@@ -25,6 +25,21 @@ def contains_field(line, field):
     return re.search(left + re.escape(field) + right, line) is not None
 
 
+def research_reference_counts(src):
+    """Count source lines, including comments and inactive cfg branches."""
+    files = list(src.glob("*.rs"))
+    matched = total = scaffold = relative = 0
+    for path in files:
+        before = total
+        for line in path.read_text(encoding="utf-8").splitlines():
+            marker, link = "_scaffold" in line, "../re/" in line
+            scaffold += marker
+            relative += link
+            total += marker or link
+        matched += total != before
+    return len(files), matched, total, scaffold, relative
+
+
 def main():
     # function_coverage.tsv 的列名在注释中，列序见 tools/function_coverage.py 的 TSV 输出。
     coverage = rows("function_coverage", header=False)
@@ -202,6 +217,11 @@ def main():
         for value in values:
             if not contains_field(lines[0], value):
                 errors.append(f"{label} 应包含 {value}")
+
+    files, matched, total, scaffold, relative = research_reference_counts(ROOT.parent / "src")
+    check((ROOT / "docs/18-build.md").read_text(encoding="utf-8"), "〔观测〕源码分区",
+          f"{files} 份源码中 {matched} 份共 {total} 行命中",
+          f"`_scaffold` {scaffold} 行、`../re/` {relative} 行")
 
     for label, num, den in [
         ("A", m, n), ("B", m, b), ("B′", m, strong_only), ("D_A", m, n + x),

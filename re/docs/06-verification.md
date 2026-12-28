@@ -14020,3 +14020,118 @@ P=.reference/venv/bin/python
 ```
 
 〔观测〕同轮 Android 的 `ready` 编译结果在 `0x3dc4c4` 保存 `x21, x26`，`0x3dc598` 暂存 `x21`，到 `0x3dd0b4` 用 `x20` 取回。先前检查器假定存取寄存器相同。[检查器](../tools/android_ready.py)现核对节点的两个字、前四处类型转换参数和第五处的保存槽与重读顺序。可运行 `"$P" -B re/tools/android_ready.py --check --negative --player "${NEW[3]}"`。该差异在生成指令与检查器之间，没有据此改动界面逻辑。
+
+## 555. 后端诊断是否改变玩家执行
+
+〔观测〕Linux 2.0.60 的后端帧在 LAN 之后处理房间目录，释放时先断客户端、再停服务端，见[§231](#231-后端释放时的断开与停服)与[§317](#317-后端与两个房间目录的返回区)。在本机重跑 [Linux 和 Android 的后端帧](../tools/backend_frame_oracle.py)，每端 128 种槽位组合有 340 次访问。开发库另用 [Rust 测试跟踪](../tools/backend_frame_trace.py) 核对其中 312 次访问的借用状态和发布房间信息的 12 帧 46 次访问，均无差异。后者只计跟踪器挂到的函数。
+
+〔观测〕旧开发版用 `OnceLock<Mutex<HashMap<usize, BackendDiagnostics>>>` 同管 LAN 与房间目录。即使空后端析构也可能触发首次建表。现在两处记录在 [lan_runtime.rs](../scaffold/lan_runtime.rs) 按订阅表的分配地址独立保存，静态有序表不取随机种子。空轮询不创建记录，收到包或广播成功也无需另建目录的错误槽。每次启动目录连接另给工作线程一个错误槽，停掉的线程不能写入下一次连接的错误槽。网络处理路径保留共同的 `broker.process()`，仅开发配置读取统计结果。
+
+〔观测〕对照中去掉清理守卫，持有连接处理器的共享借用时释放后端，断开冲突触发展开，两张表都残留记录。恢复守卫后，同一借用冲突仍报错，两项均已移除。测试用弱引用保留原分配，避免并行分配复用地址。另验在线程局部所有者析构时仍能清理。守卫只保存键，断开和停服时不持表锁，也不提前清空客户端、服务端或回放槽。〔未知〕正常退房时能否形成这个借用冲突。
+
+### 555.1. 哪些字节相同
+
+〔逐位〕用相同命令在 `f12595a0` 和本批各生成四份 Linux x86-64 玩家库。[逐节核对](../tools/player_elf_sections.py)的每对 `.text` 完全一致。28 个 `SHF_ALLOC` 节的布局相同，文件内容仅 GNU build ID 和 `.data.rel.ro` 有差。后者的 13 个差异字节全部落于 `src/graphwar_backend.rs` 的 12 处 `panic::Location` 行号，两端文件名、列与对应源码整行相同。定位从 `532:60` 移到 `498:60` 改了两个字节。负例分别改副本的一字节指令和列号，均拒绝。整库哈希不同，符号表等非装载节不在这项判据内。
+
+| Linux 玩家库 | `.text` 字节数 | `.text` SHA-256 前 16 位 |
+|---|---:|---|
+| 1.99.1 普通 | 5917985 | `c7121be73c9280fd` |
+| 1.99.1 录像 | 6504273 | `54dc655d5cc0aea2` |
+| 1.96.0 v0 普通 | 5959809 | `9e1454825b144c85` |
+| 1.96.0 旧式符号普通 | 5960017 | `15e7d5ac2aa6afc3` |
+
+〔观测〕[房间目录返回检查](../tools/broker_tick_return.py)原先只识别独立后端尾跳与内联到根节点的调用。当前普通和录像库都在独立后端内 `call`，返回后只回收栈空间、弹出六个寄存器并 `ret`。两份库的调用点分别为 `0x4c25f8`、`0x464638`，进入处理器时 RSP 比后端入口低 `0x80`。`f12595a0` 已如此。`0855692b` 的两个样本栈差为 `0x90`。原件在 `0x516177` 尾跳，栈顶为后端调用者的返回地址。1.96.0 v0 库在根节点 `0x3c134d` 调用，再释放后端独占借用。见 [C-37](CONFLICTS.md)。
+
+〔观测〕调用形态分开指定。`--backend-call` 额外检查整段收尾指令、返回地址和实际栈差。默认检查仍拒绝这种独立普通调用。三批各三库逐份比对 29 帧，含 24 帧目录事件。内层连接仍接收单独的批次返回区，外层接收者在 RDI，未发现开发统计值回传。另取历史尾跳、根节点内联和带统计返回区的旧库作对照，五次错选调用形式均拒绝。§317 已记录的意外事件处理差异仍在。未访问公网目录。
+
+### 555.2. 复跑
+
+`OLD`、`NEW` 按上表次序列出 Linux 库，`REV` 为本批提交号。使用与本批相同源码的工作树时可去掉 `--after "$REV"`。帧跟踪在隔离回环环境运行，普通玩家库需保留符号。
+
+```bash
+P=.reference/venv/bin/python
+for t in backend_drop_oracle backend_lan_oracle backend_frame_oracle broker_lifetime_oracle backend_frame_trace; do
+  "$P" -B "re/tools/$t.py" --check
+done
+for i in 0 1 2 3; do
+  "$P" -B re/tools/player_elf_sections.py --check --negative --before f12595a0 --after "$REV" \
+    --source src/graphwar_backend.rs --locations 12 --previous "${OLD[i]}" --player "${NEW[i]}"
+done
+for i in 0 1 2; do
+  args=()
+  if [ "$i" != 2 ]; then args+=(--backend-call); fi
+  "$P" -B re/tools/broker_tick_return.py --check --player "${NEW[i]}" "${args[@]}"
+  "$P" -B re/tools/lan_tick_return.py --check --player "${NEW[i]}"
+  "$P" -B re/tools/backend_subscription_player.py --check --require-boxed --player "${NEW[i]}"
+done
+cargo test --offline -p gw2-rebuild --lib lan_runtime::diagnostics_tests
+```
+
+## 556. 双进程开局的先后与开发版建表
+
+〔观测〕[场景跟踪器](../tools/hashmap_order_runner.py)原先让房主和远端分别等待固定帧数。两进程推进速度不同。用 `f12595a0` 开发库一次、本批开发库三次，四份远端记录中 `GameStateInfo(WaitingForFunctions)` 均早于 `remote_in_setup`。例如第一次对照，原件按同一进程序号在 210 收到 `Setup`、259 标记、309 收到开局，开发库则是 265 收到 `Setup`、361 收到开局、441 标记。不能跨进程比较这些序号的绝对值。
+
+〔观测〕房主现在仍等原定帧数，再等同组临时目录的确认文件。远端必须在标记时仍看得到准备页。跟踪器独立检查远端接收记录中只有一次准备和一次开局，且唯一标记严格落在两者之间。四组旧记录中，原件四份通过、开发库四份被拒。相同库配比复跑四次，两侧八份均符合。每份主线程由 `force_update_cb` 标记的 `regex::GroupInfo` 在加入、准备、播放三阶段各为 0、26、1 次。旧四份开发库分别有 7 或 8、25、1 次。保留原三联组规则，没有新加允许剔除的阶段。
+
+〔观测〕[调用栈归类](../tools/hashmap_order_analysis.py)还修正了两种开发库漏识别。延迟绑定表的显示名在值类型中间截断，改为截断前核对完整 `ClassMethodKey → ClassMethodBind` 构造帧和紧邻的 Core、Servers、Scene、Editor 加载函数。四个调用点限启动期。接收统计的 `HashSet<u16>` 和三张表要同时核对默认构造与最先出现的项目调用者 `LiveClientDiagnostics::default`。专门更换类型后缀、调用者或阶段的反例均未获得相应归类。
+
+〔观测〕两份开发库的 `p1_mid` 首房、次房服务端分别为 137、140 次，主线程游戏部分各 402 次。开发库绑定层各 50 次，原件 32 次。§555 的后端和 §557 的特效诊断表改用有序表后，开发诊断单列计数从 45 变为 43。完整 11 个开发场景通过，不足以解释[此前的单次顺序差异和缺失终态](CONFLICTS.md)。普通库、录像库的严格检查仍要求诊断建表为零。
+
+在独立回环网络中使用分别已导入的客户端目录。完整比较保留每个线程的随机种子推进量、服务器和搜索线程顺序、主线程非轮询事件及允许的轮询三联组。开发库与发布库验收条件分开。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/hashmap_order_scene.py --check --client "$DEBUG_CLIENT" --all --p1-tail
+for client in "$PLAYER_CLIENT" "$VIDEO_CLIENT"; do
+  "$P" -B re/tools/hashmap_order_scene.py --check --client "$client" --all --strict-main --p1-tail
+done
+```
+
+## 557. 特效断开后的时钟与计时标签
+
+〔观测〕[特效时钟](../tools/effect_idle_clock.py)在 Linux 原件 `0x4e2f80` 运行四种特效。先 `ready` 后连接的原件路径，每类有组时观测到 9 次时钟访问，断开后各四帧为零。另用先装客户端再 `ready` 的顺序配对原件与 §555 表中前三份玩家库。每份 4 种特效各测暂停和运行，共 8 个有组帧、32 个断开帧，其中 16 个断开帧模拟时钟已被独占。两种准备顺序分别记录，未做等价推断。
+
+〔观测〕监视 `EffectDrawer+104` 缓存的 `Rc` 起点相对 `+16..+91` 字节。活动帧暂停时有 9 次访问，运行时 11 次，原件在 `0x4e32fe` 读 `+88`。原件经 `0x9ba990 → 0x5147f0` 真实停止客户端，玩家库经 `on_stop_client`。时钟强引用数从 2 降到 1，第一帧才清空组表。每个断开帧均寻根、按名查找、绑定、请求重绘各一次，旧时钟区读写均为零。计数只含所监视的客体指令，不包括宿主读取。没有据此推断实际游玩时另有独占者。
+
+〔观测〕旧开发版即使没有预约特效也会提前读钟。现在先看预约表，确有任务才在释放表借用后读钟，再查一次以处理回调期间被清空的记录。玩家版不编译预约逻辑。时钟探针按 ELF 中的编译器信息选择空值检查，1.96.0 的 `Option<Instant>` 用纳秒字 1000000000，1.99.1 用 `0xffffffff`。另验漏重绘、重复查找、残留组、停止后读钟、漏读活动刻和错误借用宽度，六种记录均拒绝。
+
+### 557.1. 计时与历史刷新分别取当前刻
+
+〔观测〕[标签与刷新](../tools/panel_refresh_clock.py)从原件 `0x3dcbb0` 进入，`0x3dccd6` 第一次读钟，写标签后在 `0x3dd0ad` 再读。限时只取截止刻，无期限再查回合上限，有上限才查当前回合。人为在写标签时改刻，截止设为 3730，计划刷新设为 131。130 → 131 时标签 `01:00` 且刷新，131 → 130 时为 `00:59` 且不刷新。第二个方向是边界输入。未证明实际写标签能导致这种重入。
+
+〔观测〕原件和三份玩家库各 24 帧的计时调用、读钟顺序和清除行为一致。偏差在[研究模型](../scaffold/play_screen_model.rs)。抽取同一段模型在 1.96.0 和 1.99.1 分别对照，旧版复用第一读，标签文字均相同，刷新和清空各反向 12 次，多读上限 8 次和回合数 16 次。修订后这几项均无差异。[常规时钟回归](../tools/panel_clock.py)另查 16 个实录到达点、28 个合成步骤和无客户端分支。
+
+```bash
+P=.reference/venv/bin/python
+for t in effect_idle_clock panel_refresh_clock; do
+  "$P" -B "re/tools/$t.py" --check --player "${NEW[@]:0:3}"
+done
+for lib in "${NEW[@]:0:3}"; do
+  "$P" -B re/tools/effect_group_lifetime.py --check --player "$lib" --negative
+  "$P" -B re/tools/panel_clock.py --check --player "$lib"
+done
+cargo test --offline --test play_screen_slice1_truth timer_precedes_a_fresh_clock_read_and_skips_unused_turn_fields
+cargo test --offline --features gdext-bindings --lib empty_effect_schedule_does_not_borrow_the_cached_clock
+```
+
+## 558. 选关三次借用的接收者
+
+〔观测〕[七处函数的直接位移](../tools/level_root_slots.py)只统计指令中显式写出的 `+0x1668`。Linux 和 Android 初始化各写一次，位置为 `0x3a2ab2`、`0x39a430`。两端 `ready`、`process`、`process_button_pressed` 分别读 9、13、44 次。下表三项后端方法均未见同位移操作。Linux 另以 `0x9bac98 → 0x3c2530` 验证解析器。统计未覆盖别名或整块写入，次数也不代表单次执行经过的路径。
+
+| 按钮中的操作 | Linux 取引用 | Android 取引用 | 借用失败指向 `src/graphwar_root_node.rs` |
+|---|---|---|---|
+| 启动服务端 | `0x3b2b31` | `0x3a8dac` | `225:34` |
+| 建本地连接 | `0x3b2b66` | `0x3a8ddc` | `226:34` |
+| 设置关卡 | `0x3b2b8e` | `0x3a8e04` | `228:34` |
+
+〔观测〕[原件按钮和后端联跑](../tools/level_backend_chain.py)中，根引用只初始化一次。Linux 从 `0x3b0830`、Android 从 `0x3a6d48` 所属按钮方法进入选关片段。每端先单独试一次成功，再在同一实例上试无端口和恢复端口两次。六次均连续得到同一分配的三次独占借用，每次都在下一次之前释放。成功时两条客户端事件的标签依次为 30、22，服务端只收到一次 `level_1`。无端口时仍进入设置关卡方法，没有这两条事件或关卡命令。字段写入涉及后端内部槽，根节点副本未被改写。故意轮换源码行号的 6 份记录，以及多出派发、读错地址、用错接收者、少一次释放或缺一次写入的 30 份记录均被拒绝。
+
+〔未知〕端口回报、线程启动、准备好的玩家和引擎边界使用替身，未覆盖后台并发写入。另跑[途中轮换](../tools/level_key_sites.py)时五份原件仍依次取 A、B、C。§555 的 1.99.1 普通、录像库都取 A、A、A，1.96.0 v0 库取 A、B、B。沿用三个独立借用，保留 [C-33](CONFLICTS.md)，未向游戏加入强制重读。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/level_root_slots.py --check
+"$P" -B re/tools/level_backend_chain.py --check --negative
+"$P" -B re/tools/level_key_sites.py --check --negative \
+  --player "${NEW[0]}" --player "${NEW[2]}" --video "${NEW[1]}"
+```

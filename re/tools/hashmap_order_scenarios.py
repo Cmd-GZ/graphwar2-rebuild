@@ -216,9 +216,16 @@ EXTRA_CASES_GD = r'''
 		press_key(screen_node("LanLobby"), "create_game")
 		mark("m1_create_game_pressed")
 		if not await configure_setup_room("m1"): quit(1); return
-		# Give the remote process extra frames in GameSetup so its remote_in_setup
-		# phase mark always precedes host start_game without a 15-vs-15 frame race.
+		# The two processes can advance at different frame rates.
 		await wait_frames(int(cfg.get("host_pre_start_frames", 20)))
+		var ack_path := str(cfg["read_setup_ack"])
+		for _i in range(1200):
+			if FileAccess.file_exists(ack_path):
+				break
+			await process_frame
+		if not FileAccess.file_exists(ack_path):
+			push_error("TIMEOUT waiting for remote GameSetup acknowledgement")
+			quit(1); return
 		press_key(screen_node("GameSetup"), "start_game")
 		mark("m1_start_pressed")
 		if not await wait_screen("PlayScreen"): quit(1); return

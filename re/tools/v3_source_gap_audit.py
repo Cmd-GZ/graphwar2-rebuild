@@ -659,7 +659,7 @@ def rust_code(text: str) -> str:
 
 
 def verify_backend_drop_source(text: str) -> None:
-    """Check the two independent shutdown guards before the diagnostics-only tail."""
+    """Require the two shutdown paths even with the diagnostics guard compiled out."""
     code = rust_code(text)
     matches = list(re.finditer(
         r"(?ms)^[ \t]*((?:#\s*\[[^\]]+\]\s*)*)impl\s+Drop\s+for\s+GraphwarBackend\s*\{(.*?)^\}",
@@ -668,19 +668,16 @@ def verify_backend_drop_source(text: str) -> None:
     require(len(matches) == 1 and "cfg" not in matches[0][1], "SG-01: backend Drop missing or gated")
     # stop_client() would clear the client before the server thread joins.
     body = "".join(matches[0][2].split())
-    shutdown = re.match(
+    shutdown = re.fullmatch(
         r"fndrop\(&mutself\)\{"
+        r"#\[cfg\(not\(feature=PLAYER_BUILD\)\)\]"
+        r"let_diagnostics=self\.diagnostics_cleanup\(\);"
         r"ifletSome\((\w+)\)=&self\.client\{\1\.disconnect\(\);\}"
-        r"ifletSome\((\w+)\)=(?:self\.server\.as_mut\(\)|&mutself\.server)\{\2\.stop\(\);\}",
+        r"ifletSome\((\w+)\)=(?:self\.server\.as_mut\(\)|&mutself\.server)\{\2\.stop\(\);\}\}",
         body,
     )
-    require(shutdown is not None, "SG-01: backend must disconnect, then stop without clearing slots")
-    require(re.fullmatch(
-        r"#\[cfg\(not\(feature=PLAYER_BUILD\)\)\]"
-        r"ifletOk\(mut(\w+)\)=backend_diagnostics_table\(\)\.lock\(\)\{"
-        r"\1\.remove\(&self\.diagnostics_key\(\)\);\}\}",
-        body[shutdown.end():],
-    ) is not None, "SG-01: only diagnostics cleanup is excluded from player builds")
+    require(shutdown is not None, "SG-01: only gate diagnostics, then disconnect and stop without clearing slots")
+
 
 
 def verify_server_source(server: str, connection: str, backend: str) -> None:

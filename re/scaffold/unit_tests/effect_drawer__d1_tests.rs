@@ -1,6 +1,39 @@
     use super::*;
 
     #[test]
+    fn empty_effect_schedule_does_not_borrow_the_cached_clock() {
+        let marker = 0u8;
+        let key = &marker as *const u8 as usize;
+        let idle = || EffectDrawer::advance_scheduled_for(key, || panic!("idle clock read"));
+        assert!(idle().is_empty());
+        EFFECT_DIAG.with(|map| {
+            assert!(map.borrow_mut().insert(key, EffectDiagnostics::default()).is_none());
+        });
+        assert!(idle().is_empty());
+        EFFECT_DIAG.with(|map| {
+            map.borrow_mut().get_mut(&key).unwrap().scheduled.push(ScheduledEffect {
+                id: 707,
+                data: Particle::new(Vec2D::new(1.0, 2.0), 160, 33, Phase::CircleLargeA),
+                announced: false,
+            });
+        });
+        let at = |tick| {
+            EffectDrawer::advance_scheduled_for(key, || {
+                EFFECT_DIAG.with(|map| assert!(map.try_borrow_mut().is_ok()));
+                tick
+            })
+        };
+        assert!(at(159).is_empty());
+        assert_eq!(at(160), [707]);
+        assert!(at(193).is_empty());
+        assert!(at(194).is_empty());
+        assert!(idle().is_empty());
+        EFFECT_DIAG.with(|map| {
+            assert!(map.borrow_mut().remove(&key).unwrap().scheduled.is_empty());
+        });
+    }
+
+    #[test]
     fn authoritative_effect_gate_preserves_future_birth_and_inclusive_expiry() {
         let effect = ScheduledEffect {
             id: 70001,

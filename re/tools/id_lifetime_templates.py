@@ -1139,6 +1139,15 @@ func run_scenario() -> void:
 		if not await wait_screen("GameSetup", 900): quit(1); return
 		await wait_frames(15)
 		mark("remote_in_setup")
+		if cfg.has("write_setup_ack"):
+			if not is_screen_visible("GameSetup"):
+				push_error("Remote left GameSetup before acknowledging it")
+				quit(1); return
+			var ack := FileAccess.open(str(cfg["write_setup_ack"]), FileAccess.WRITE)
+			if not ack:
+				push_error("Could not acknowledge remote GameSetup")
+				quit(1); return
+			ack.close()
 		if not await wait_screen("PlayScreen", 1200): quit(1); return
 		await wait_frames(int(cfg.get("play_wait_frames", 30)))
 		mark("remote_play_active")

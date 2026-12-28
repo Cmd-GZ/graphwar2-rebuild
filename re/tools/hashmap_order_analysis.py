@@ -43,18 +43,43 @@ def extract_map_type(frames: list[str]) -> str:
     return ""
 
 
+# The normal display truncates the value type of this map. Match the
+# constructor and its direct loader before losing that information.
+_METHOD_MAP = (
+    "<std::collections::hash::map::HashMap<godot_ffi::extras::lazy_keys::ClassMethodKey, "
+    "godot_ffi::toolbox::ClassMethodBind>>::new"
+)
+_METHOD_LOADS = frozenset(
+    f"<godot_ffi::gen::table_{name.lower()}_classes::Class{name}MethodTable>::load"
+    for name in ("Core", "Servers", "Scene", "Editor")
+)
+_METHOD_LABELS = frozenset(f"{_METHOD_MAP} @ {load}" for load in _METHOD_LOADS)
+_LIVE_OWNER = (
+    "<gw2_rebuild::_scaffold::live_client_diagnostics::LiveClientDiagnostics "
+    "as core::default::Default>::default"
+)
+_LIVE_DEFAULTS = frozenset(
+    f"<std::collections::hash::{kind} as core::default::Default>::default"
+    for kind in ("set::HashSet<u16>", "map::HashMap<alloc::string::String, u32>", "map::HashMap<u32, u32>")
+)
+
+
 def simplify_rebuilt_stack(frames: list[str]) -> str:
     mtype = extract_map_type(frames)
-    # Fuzzy backtraces may include stale Godot frames before the derived
-    # Default that built state_sync_seen. Keep the first project owner
-    # before the generic Default filter drops it.
-    if mtype == "HashSet<u16>":
-        owner = next((f for f in frames if "gw2_rebuild::" in f), "")
-        if owner == (
-            "<gw2_rebuild::_scaffold::live_client_diagnostics::LiveClientDiagnostics "
-            "as core::default::Default>::default"
-        ):
-            return f"{mtype} @ {owner}"
+    # Stale frames in a fuzzy trace can hide the first project owner.
+    if mtype in ("HashSet<u16>", "HashMap<String, u32>", "HashMap<u32, u32>") or _METHOD_MAP in frames:
+        for i, frame in enumerate(frames):
+            if "gw2_rebuild::" in frame:
+                break
+            if not frame.startswith("<std::collections::hash::"):
+                continue
+            if frame == _METHOD_MAP and i + 1 < len(frames) and frames[i + 1] in _METHOD_LOADS:
+                return f"{_METHOD_MAP} @ {frames[i + 1]}"
+            if frame in _LIVE_DEFAULTS:
+                owner = next((f for f in frames[i + 1:] if "gw2_rebuild::" in f), "")
+                if owner == _LIVE_OWNER:
+                    return f"{mtype} @ {owner}"
+            break
     # Control handle checks can occupy all three retained frames before
     # HashMap::new. Discard only those checks before this exact map type.
     if mtype == "HashMap<u32, FunctionData>":
@@ -89,7 +114,8 @@ def simplify_rebuilt_stack(frames: list[str]) -> str:
         if len(useful) >= 3:
             break
     if not useful:
-        useful = frames[:3]
+        # A stray Default frame alone cannot identify a diagnostic table.
+        useful = [f for f in frames[:3] if f != _LIVE_OWNER]
     caller_str = " <- ".join(useful)
     return f"{mtype} @ {caller_str}" if mtype else caller_str
 
@@ -483,6 +509,8 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
         return "dev_diagnostic"
     if ctor:
         return ctor
+    if e.get("phase") in STARTUP_PHASES and lbl in _METHOD_LABELS:
+        return "gdext_internal"
     if any(k in lbl for k in GDEXT_REB_MARKERS):
         return "gdext_internal"
     mtype = lbl.split(" @ ", 1)[0] if " @ " in lbl else ""

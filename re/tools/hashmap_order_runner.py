@@ -844,6 +844,21 @@ def run_traced(
     )
 
 
+def check_remote_setup(trace: dict) -> None:
+    """Use the remote process's own event order, independent of host speed."""
+    marks = [row["seq"] for row in trace["lifecycle"]
+             if row["kind"] == "phase_mark" and row["tag"] == "remote_in_setup"]
+    states = []
+    for frame in trace["wire_frames"]:
+        if frame["dir"] == "rx":
+            payload = json.loads(frame["raw"])
+            if isinstance(payload, dict) and "GameStateInfo" in payload:
+                states.append((frame["seq"], payload["GameStateInfo"]["game_state"]))
+    require(len(marks) == 1 and [state for _, state in states] == ["Setup", "WaitingForFunctions"]
+            and states[0][0] < marks[0] < states[1][0],
+            "remote needs Setup < remote_in_setup < WaitingForFunctions")
+
+
 def run_two_process_traced(
     target: str,
     client_dir: Path,
@@ -864,6 +879,9 @@ def run_two_process_traced(
         ip_file = Path(tmp) / "host_ip.txt"
         host_cfg = dict(host_cfg_base or HOST, turn_mode=turn_mode, soldiers=soldiers, write_ip_file=str(ip_file))
         remote_cfg = dict(remote_cfg_base or REMOTE, read_ip_file=str(ip_file))
+        if host_cfg["scenario"] == "p2_remote_host":
+            ack = str(Path(tmp) / "remote_setup.ack")
+            host_cfg["read_setup_ack"] = remote_cfg["write_setup_ack"] = ack
         results: dict[str, dict] = {}
         errors: list[tuple[str, BaseException]] = []
 
@@ -886,4 +904,6 @@ def run_two_process_traced(
             role_name, exc = errors[0]
             error = TraceFailure if isinstance(exc, TraceFailure) else RuntimeError
             raise error(f"two-process {target}/{role_name} failed: {exc}") from exc
+        if host_cfg["scenario"] == "p2_remote_host":
+            check_remote_setup(results["remote"])
     return results
