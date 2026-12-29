@@ -3,6 +3,7 @@
 import os
 import re
 from pathlib import Path
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -18,6 +19,49 @@ import player_checks
 import player_ci
 import player_smoke
 from player_workflow import standalone
+
+
+class VideoVariantChecks(unittest.TestCase):
+    # The 47-byte message uses six stores. The last byte of the fifth
+    # word is also the first byte of the sixth.
+    plain = (
+        b"\x48\xb9o-codecs\x48\x89\x48\x27"
+        b"\x48\xb9th video\x48\x89\x48\x20"
+        b"\x48\xb9build wi\x48\x89\x48\x18"
+        b"\x48\xb9uires a \x48\x89\x48\x10"
+        b"\x48\xb9port req\x48\x89\x48\x08"
+        b"\x48\xb9Video ex\x48\x89\x08"
+    )
+    track = b"\x48\xb9war Clip\x48\x89\x48\x05\x48\xb9Graphwar\x48\x89\x08"
+    intel = struct.pack("<8I", 0xFEEDFACF, 0x01000007, 3, 6, 0, 0, 0, 0)
+
+    def test_intel_dylib_inline_strings(self):
+        for marker, video in ((self.plain, False), (self.track, True)):
+            image = self.intel + marker
+            player_checks.check_video_variant(image, video=video)
+            with self.assertRaisesRegex(ValueError, "video-codecs variant"):
+                player_checks.check_video_variant(image, video=not video)
+            for pos in range(len(marker)):
+                damaged = bytearray(image)
+                damaged[len(self.intel) + pos] ^= 1
+                with self.subTest(video=video, pos=pos), self.assertRaises(ValueError):
+                    player_checks.check_video_variant(bytes(damaged), video=video)
+
+    def test_inline_signatures_require_an_intel_dylib_and_one_variant(self):
+        for video in (False, True):
+            marker = self.track if video else self.plain
+            for image in (
+                marker,
+                b"\x7fELF" + self.intel[4:] + marker,
+                self.intel[:4] + b"\x0c" + self.intel[5:] + marker,
+                self.intel[:12] + b"\x01" + self.intel[13:] + marker,
+                self.intel + self.plain[14:28] + self.plain[:14] + self.plain[28:],
+                self.intel + self.plain + self.track,
+                self.intel + self.plain + b"Graphwar Clip",
+                self.intel + b"Video export requires a build with video-codecs" + self.track,
+            ):
+                with self.subTest(video=video, size=len(image)), self.assertRaises(ValueError):
+                    player_checks.check_video_variant(image, video=video)
 
 
 class StandaloneChecks(unittest.TestCase):

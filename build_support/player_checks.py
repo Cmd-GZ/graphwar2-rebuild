@@ -55,15 +55,37 @@ def check_binary(path: Path, target: str) -> None:
             )
 
 
+def _intel_literal(text: bytes) -> bytes:
+    """Match LLVM's inline copy of a short string in an Intel dylib."""
+    # movabs $word, %rcx followed by mov %rcx, offset(%rax). The last
+    # word ends at the string boundary and can overlap its predecessor.
+    offsets = [*range(0, len(text) - 8, 8), len(text) - 8]
+    return b"".join(
+        b"\x48\xb9" + text[i:i + 8]
+        + (b"\x48\x89\x48" + bytes([i]) if i else b"\x48\x89\x08")
+        for i in reversed(offsets)
+    )
+
+
 def check_video_variant(binary: bytes, *, video: bool) -> None:
     """Catch swapped builds even when the Cargo input list is correct.
 
     The plain client reports unavailable export. The enabled writer
     supplies the MP4 track name. Neither proves a working export.
     """
-    plain = b"Video export requires a build with video-codecs" in binary
-    track = b"Graphwar Clip" in binary
-    require((plain, track) == (not video, video), "wrong or ambiguous video-codecs variant")
+    intel = len(binary) >= 32 and struct.unpack_from("<II4xI", binary) == (
+        0xFEEDFACF, 0x01000007, 6,
+    )
+
+    def contains(text: bytes) -> bool:
+        return text in binary or (intel and _intel_literal(text) in binary)
+
+    plain = contains(b"Video export requires a build with video-codecs")
+    track = contains(b"Graphwar Clip")
+    require(
+        (plain, track) == (not video, video),
+        f"wrong or ambiguous video-codecs variant (requested={video}, plain={plain}, track={track})",
+    )
 
 
 VIDEO_WRITER = "src/graphwar_video_writer.rs"

@@ -20007,3 +20007,13 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_audio_mix_scene
 "$P" -B re/tools/audio_mix_scene.py --check --client "$PLAYER"
 "$P" -B re/tools/audio_mix_scene.py --check --client "$DEV" --selftest "$SERVER"
 ```
+
+## 816. Intel Mac 的普通玩家库为何没有连续提示文字
+
+〔观测〕§809 的错装检查在 [46a52ce3 的原生构建](https://github.com/Cmd-GZ/graphwar2-rebuild/actions/runs/52624869658/job/162848311507)中拒绝 Intel Mac 的普通库。失败发生在直接 Cargo 编译之后、加载库之前。该次没有运行这一路的干净树启动检查。错误只记录角色不符，无法从那次日志分辨是两个标记都在还是都不在。
+
+〔观测〕另取该提交的玩家导出树，在 Linux 用 rustc 1.101.0（4fe83d837）分别生成两个 Apple 目标的 release rlib。对项目目标文件和 Rust 依赖用 ld64.lld 保留 `_gdext_rust_init` 并启用 `-dead_strip`。两套普通库目标文件均有完整提示。链接后 ARM64 保留连续提示，x86_64 只剩六次立即数写入。各写八字节，依次落在偏移 39、32、24、16、8、0，重叠一字节，共 47 字节。取两个分别返回提示或轨名副本的小函数独立链接也复现该差异，Intel 的 13 字节轨名用偏移 5 和 0 两次写入。
+
+〔推断〕上次拒绝与这次 Intel 样本的两标记均缺失相符。未取回当时的库。离线实验使用最小 C 声明和动态符号查找，未配 Apple SDK，也未加载这些库。轨名的分段样本仅来自小函数。原生编译、加载、启动和实际导出仍须分别验收。
+
+〔观测〕[玩家检查](../../build_support/player_checks.py)保留连续文本检查，仅对 Intel 64 位薄 Mach-O 动态库加认完整写入序列。逐字节破坏序列、交换写入、换架构、改文件类型、同时含两种标记或两种都没有均拒绝。上面两份普通库和四份单标记小样本均识别正确，颠倒角色均拒绝。再复查六组共 24 份 Linux 普通与录像构建、十份 MinGW 普通 DLL，原角色均接受，反向均拒绝。未知的编译器输出仍可能被拒绝。复跑边界测试用 `PYTHONPATH=re/tools python3 -B -m unittest test_player_ci`。
