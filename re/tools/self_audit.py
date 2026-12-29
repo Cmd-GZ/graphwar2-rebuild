@@ -1456,6 +1456,7 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
         add("global_triage_check", "ledgers", (vpy, str(root / "re/tools/global_triage.py"), "--denom-outside", "--check-ledger"))
         add("impl_audit_check", "ledgers", (py, str(root / "re/tools/impl_audit.py"), "--check"))
         add("shared_entries_check", "ledgers", (py, str(root / "re/tools/shared_entries.py"), "--check"))
+        add("acceptance_inventory", "ledgers", (py, str(root / "re/tools/acceptance.py"), "--inventory"))
         add("check_status", "ledgers", (py, str(root / "re/tools/check_status.py")))
         add("check_evidence_ledgers", "ledgers", (vpy, str(root / "re/tools/check_evidence_ledgers.py"), "--check"))
         add("test_shared_entries", "ledgers", (py, str(root / "re/tools/test_shared_entries.py"), "-v"))

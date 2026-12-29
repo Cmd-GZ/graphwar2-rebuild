@@ -2,6 +2,8 @@
 
 本页汇总项目当前的复原进度、行为对拍结果、明确未知项与交付边界。所有统计数字均可通过附带命令直接复算；未决的跨文档或跨平台分歧见 [CONFLICTS.md](CONFLICTS.md)。
 
+[竣工判据](ACCEPTANCE.md)逐项列出必须复验的源码与行为边界、未决差异和可后置研究。运行 `python3 re/tools/acceptance.py --inventory` 查看当前未决编号。
+
 ## 1. 范围与诚实边界
 
 1. **客户端控制器已全面切回原版 Rust，仍需按原版起点与模块逐项核验**：经过 Wave 2–4（含最终 Slice 3B），`client/scenes/main.tscn` 已与 `recovered-src/main.tscn` 逐字节一致，`client/src/` 中 **0 份仿制 GDScript 控制器或外壳脚本**（仅保留 44 份原版视图 `views/*.gd`），全部 15 屏与四模式 60 Hz 运行时均由原版同名 Rust 控制器驱动（[CONFLICTS.md](CONFLICTS.md) C-15 已关闭）。但客户端整端切完不等于 13,503 个原版函数全部复原，剩余函数边界与管理器窄缺口仍以 `fixtures/function_coverage.tsv` 与 [161-manager-gaps.md](161-manager-gaps.md) 为准。

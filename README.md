@@ -89,6 +89,7 @@ The game source lives in `src/` and `client/`. The [research workspace](re/READM
 All reverse-engineering evidence, address mappings, machine-code oracles, and gameplay mechanism manuals live in [`re/`](re/README.md):
 
 - Reverse-engineering overview & verification commands: [`re/README.md`](re/README.md)
+- [Acceptance criteria and outstanding work](re/docs/ACCEPTANCE.md)
 - Technical documentation index: [`re/docs/INDEX.md`](re/docs/INDEX.md)
 - Gameplay mechanism & strategy guide manual: [`re/docs/guide/README.md`](re/docs/guide/README.md)
 

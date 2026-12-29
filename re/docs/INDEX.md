@@ -9,6 +9,7 @@
 
 | 文档 | 内容说明 |
 |---|---|
+| [ACCEPTANCE.md](ACCEPTANCE.md) | 源码级竣工条件、必查分歧、可保留的歧义和验收记录 |
 | [00-status.md](00-status.md) | 项目当前复原进度、三轴对拍数据、已知缺口与交付边界 |
 | [CONFLICTS.md](CONFLICTS.md) | 跨文档、跨平台及源码台账中尚未解决的冲突汇总表 |
 | [HANDOVER.md](HANDOVER.md) | 开发者接手指南：常用复算命令、已证伪方向、优先级队列与踩坑备忘 |

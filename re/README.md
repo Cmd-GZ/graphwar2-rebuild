@@ -64,6 +64,7 @@ cargo test --offline
 cargo test --offline --features gdext-bindings
 
 # 2. Coverage & attribution ledgers
+python3 re/tools/acceptance.py --inventory  # Lists unresolved issues. Does not certify the build.
 .reference/venv/bin/python re/tools/coverage_matrix.py --check
 .reference/venv/bin/python re/tools/boundary_audit.py --check
 python3 re/tools/function_coverage.py --check
