@@ -128,6 +128,25 @@ class Symbols:
         image, self.symbols = player_image(path)
         self.sha = sha256(image.data).hexdigest()
 
+    def launcher(self):
+        return BotLaunch(self)
+
+    def sender(self, image):
+        return BotResultSend(image, self)
+
+    def worker_site(self, suffix):
+        return worker_entry(self, suffix)
+
+    def manager_site(self, key):
+        name = "::GraphwarModuleContainer>::get_module_wk::<"
+        matches = {
+            pc
+            for pc, n in self.symbols
+            if name in n and n.endswith("::Graphwar" + key + ">")
+        }
+        check(len(matches) == 1, (key, matches))
+        return matches.pop()
+
     def returns(self, guest, entry):
         end = min(pc for pc, _ in self.symbols if pc > entry)
         code = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(
@@ -148,7 +167,7 @@ class Trial:
         if not self.sym:
             return original
         if original in (0x47A300, 0x51B440, 0x51D080):
-            return worker_entry(self.sym, suffix)
+            return self.sym.worker_site(suffix)
         return self.sym.pick(suffix)
 
     def module(self, original, key, rc, client=None):
@@ -163,14 +182,7 @@ class Trial:
         if self.sym and client is not None:
             original, receiver = module_getter(self.sym, TCP_HANDLER, self.rq(client + 64), client)
         elif self.sym:
-            name = "::GraphwarModuleContainer>::get_module_wk::<"
-            matches = {
-                pc
-                for pc, n in self.sym.symbols
-                if name in n and n.endswith("::Graphwar" + key + ">")
-            }
-            check(len(matches) == 1, (key, matches))
-            original = matches.pop()
+            original = self.sym.manager_site(key)
         self.hook(original, lookup)
 
     def getrandom(self, uc):
@@ -425,7 +437,7 @@ class Trial:
         )
         self.trace(score, self.score)
         if self.sym:
-            self.send = BotResultSend(self, self.sym)
+            self.send = self.sym.sender(self)
             self.trace(self.send.entry, self.send_result)
             self.trace(self.send.after, self.sent_result)
         else:
@@ -601,7 +613,7 @@ class Player(Trial, ScoringInputs, LinuxOracle):
         finally:
             emu.SO = previous
         check(sha256(self.data).hexdigest() == sym.sha)
-        self.launcher = BotLaunch(sym)
+        self.launcher = sym.launcher()
         self.worker = self.launcher.thread
         self.hash_key = sym.pick("::BuildHasher>::hash_one::<&u32>")
         self.keys = sym.pick(

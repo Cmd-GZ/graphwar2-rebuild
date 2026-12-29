@@ -1,7 +1,9 @@
-"""Synthetic x86_64 prefixes for the Linux search timer probe."""
+"""Timer prefix, search case and Linux symbol selection controls."""
 import unittest
 
-from bot_search_inputs import indirect_clock
+from bot_search_inputs import REF_CLOCK, compare, indirect_clock, probes
+from bot_worker_entropy import Symbols
+from legacy_bot_sites import TURN, resolve_bot
 
 
 class ClockReceiver(unittest.TestCase):
@@ -35,3 +37,38 @@ class ClockReceiver(unittest.TestCase):
             self.decode(self.DIRECT.replace("4c 8b 33", "4c 8b 73 08"), self.LOCK_R14)
         with self.assertRaisesRegex(AssertionError, "clock lock"):
             self.decode(self.BORROWED + " 48 31 db", self.LOCK_RBX)
+
+
+class SearchTrace(unittest.TestCase):
+    @staticmethod
+    def rows():
+        return {
+            c.name: dict(times=[0, 1], words=1, lookups=[], scores=[], sent=[], groups=[1])
+            for c in probes()
+        }
+
+    def test_different_times_with_the_same_results(self):
+        rows = self.rows()
+        self.assertEqual(compare(rows, self.rows(), False), [])
+        rows["witness_delay"]["times"][1] += 1
+        with self.assertRaisesRegex(AssertionError, "times"):
+            compare(rows, self.rows(), False)
+
+    def test_missing_extra_and_renamed_cases(self):
+        for drop, add in ((True, False), (False, True), (True, True)):
+            with self.subTest(drop=drop, add=add):
+                rows = self.rows()
+                if add:
+                    rows["extra"] = rows["witness_delay"]
+                if drop:
+                    del rows["witness_delay"]
+                with self.assertRaisesRegex(AssertionError, "case keys"):
+                    compare(rows, self.rows(), False)
+
+    def test_legacy_detection_uses_the_exact_turn_method(self):
+        image = object.__new__(Symbols)
+        image.symbols = [(1, TURN + "::{{closure}}")]
+        self.assertIs(resolve_bot(image, REF_CLOCK, False), image)
+        image.symbols.append((2, TURN))
+        with self.assertRaisesRegex(AssertionError, "unsupported legacy bot ABI"):
+            resolve_bot(image, REF_CLOCK, True)

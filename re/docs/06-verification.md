@@ -18501,7 +18501,7 @@ done
 
 〔逐位〕[工作线程进入搜索](../tools/bot_search_inputs.py)在 Linux 原库、1.99.1 普通和录像构建、1.96.0 v0 普通构建逐项核对 19 组的耗字数、查询、评分、送出内容和分组。传给发送入口的参数相同，见证样本 `witness_delay` 均耗 71 字。〔观测〕模拟时钟、随机输入、线程调度和发送端。另核对两种 Mac 架构上四个方法的调用次序及 [Linux、Android、Mac 的评分调用点](../tools/bot_score_sites.py)。静态检查不代表在这些平台上执行了同一批试验。
 
-〔未知〕1.96.0 默认符号擦去了闭包类型，按 v0 名称查找时在启动前停止，未计入以上三份玩家对照。辅助函数迁移只说明两种编译配置的边界，无法推断作者在本地测试时使用了哪些工具。
+〔观测〕1.96.0 默认符号擦去了闭包的类型参数，按 v0 名称查找时在启动前停止，未计入以上三份玩家对照。§758 已单独补测。〔未知〕辅助函数迁移只说明两种编译配置的边界，无法推断作者在本地测试时使用了哪些工具。
 
 ```bash
 cargo rustdoc --offline --locked --lib -p gw2-rebuild --no-default-features --features player-build -- --document-private-items
@@ -18509,4 +18509,24 @@ cargo rustdoc --offline --locked --lib -p gw2-rebuild --no-default-features --fe
 "$P" -B re/tools/evolution_snapshot_oracle.py --check
 "$P" -B re/tools/bot_search_inputs.py --check --mac --player "$SO" --player "$VIDEO_SO"
 "$P" -B re/tools/bot_search_inputs.py --check --player "$V0_196"
+```
+
+## 758. 从闭包析构和调用者识别旧符号下的 AI 工作线程
+
+§757 漏测的是旧式符号的玩家库。缺的是工作线程类型在回溯包装上的完整拼写，不能据此判定没有启动。现在[搜索检查](../tools/bot_search_inputs.py)对 1.96.0 默认符号另走[调用点判别](../tools/legacy_bot_sites.py)。原版与 v0 仍用各自的入口。
+
+〔观测〕下列地址只属于 `b85370df` 的 Linux x86-64 无录像复原库，rustc 1.96.0，SHA-256 `6b703ea9a1f9c83371663430191d26bd896a6d72943315949975a3f738a503e9`。
+
+1. `handle_turn_info_event` 的 `0x4cedaa` 调 `0x3fe6c0`。该入口在创建线程前装载的虚表 `0x940df0` 指向带闭包名的析构 `0x402740`。对象长 176、对齐 8。虚表偏移 24 指向 `FnOnce` 的调用入口 `0x400990`。
+2. 该入口调用 `0x414a60` 和 `0x4160f0`。13 个同名回溯包装中，只有后者在 `0x416180` 调 `computer_function_thread`（`0x4cf3d0`）。工作函数在 `0x4cf459` 调构造，两条计算分支的调用都在 `0x4cf4cb` 的发送之前。两种计算各有两次计时调用，目标同为 `0x3ba740`。
+3. 只取处理回合方法实际调用的七个弱引用查询。逐一调用，在房间的 20 个已注册对象中判别类型并归还临时引用。所得角色为障碍、生命、模式、位置、队伍、回合和函数。颠倒符号列表后仍命中相同的入口和对象。
+
+〔逐位〕本次将 1.96.0 默认符号补入 §757 的三份构建。19 个相同的探针输入各自在四库与 Linux 原件之间比较，耗字、模块查询、评分、分组、送出参数和模拟计时都相同。前次已能执行的原件与三份玩家记录也各自不变。`witness_two` 检查到 25,000,000,000 ns 时仍进入第二组，共耗 99 个 u32。只给取位置操作加 1 ns，`witness_delay` 在该次检查时已超限，只做一组，耗 71 个 u32。〔观测〕差别来自人为控制的时钟。复验到达发送入口就停下，不用这个结果推断真实调度或收件时间。
+
+〔观测〕[七个反例](../tools/legacy_bot_controls.py)覆盖压紧参数的旧接口、错误编译器、混用符号、缺失析构、错误调用槽、两个工作入口以及重复的管理器角色。另试把同一份库重复传入、把原库当复原库、传入 ARM64，均在比较前拒绝。〔未知〕其他版本是否仍保留相同的构造和调用形式。
+
+```bash
+"$P" -B re/tools/legacy_bot_controls.py --check --player "$LEGACY_196"
+"$P" -B re/tools/bot_search_inputs.py --check --mac --player "$LEGACY_196" \
+  --player "$V0_196" --player "$SO" --player "$VIDEO_SO"
 ```

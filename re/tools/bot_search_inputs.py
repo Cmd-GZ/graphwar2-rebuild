@@ -6,6 +6,7 @@ the non-scoring locks on the search snapshot are recorded. --previous asserts
 the historical packed ABI and early reads; --player checks the corrected
 ordering (use --packed if it still has the old inputs). The single-ns delay
 on the unscored position read is synthetic. No wall-clock latency is inferred.
+For Linux rustc 1.96 legacy symbols, only the current expanded ABI is supported.
 """
 
 import argparse
@@ -20,7 +21,7 @@ from capstone.x86 import X86_OP_MEM, X86_OP_REG, X86_REG_RDI
 from unicorn import UC_HOOK_MEM_WRITE
 
 from bot_worker_entropy import Case, FOLD, LIMIT, Original, Player, Symbols, X, check
-from player_machine import CX, DI, DX, IP, R8, R9, SI, SP
+from player_machine import CX, DI, DX, IP, R8, R9, SI, SP, player_elf_machines
 
 CLOCK = "<gw2_rebuild::bot_workers::Registry>::clock::{closure#0}"
 REF_CLOCK = f"<&mut {CLOCK} as core::ops::function::FnMut<()>>::call_mut"
@@ -362,6 +363,7 @@ def suite(sym=None, previous=False, packed=False):
 
 def compare(rows, reference, previous):
     different = []
+    check(rows.keys() == reference.keys() == {c.name for c in probes()}, "case keys")
     for c in probes():
         r, expected = rows[c.name], reference[c.name]
         if previous and c.charge and c.mode:
@@ -375,12 +377,16 @@ def compare(rows, reference, previous):
                 [c.name, expected["words"], r["words"], expected["sent"] != r["sent"]]
             )
             expected = reference[c.name.replace("_delay", "_two")]
+        if not previous:
+            check(r["times"] == expected["times"], (c.name, "times"))
         for key in ("words", "lookups", "scores", "sent", "groups"):
             check(r[key] == expected[key], (c.name, key))
     return different
 
 
 def main():
+    from legacy_bot_sites import resolve_bot
+
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--previous", type=Path, action="append", default=[])
@@ -397,6 +403,9 @@ def main():
     args = ap.parse_args()
     if args.packed and not args.player:
         ap.error("--packed requires --player")
+    images = player_elf_machines(args.previous, args.player)
+    if images and set(images.values()) != {62}:
+        ap.error("requires Linux x86-64 players")
     report = {}
     if args.mac:
         report["mach"] = mac_sites()
@@ -412,6 +421,7 @@ def main():
     for previous, paths in ((True, args.previous), (False, args.player)):
         for path in paths:
             sym = Symbols(path)
+            sym = resolve_bot(sym, REF_CLOCK, previous or args.packed)
             rows = suite(sym, previous, previous or args.packed)
             different = compare(rows, original, previous)
             report["players"].append(
