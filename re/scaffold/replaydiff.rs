@@ -1142,7 +1142,12 @@ pub fn queued_deaths(messages: &[Msg]) -> Vec<(i64, i64)> {
 
 /// 从回放里切出所有结算批。
 pub fn split_batches(r: &Replay) -> Vec<Batch> {
+    windows(r).0
+}
+
+fn windows(r: &Replay) -> (Vec<Batch>, usize) {
     let mut out = Vec::new();
+    let mut unclosed = 0;
     let mut i = 0;
     while i < r.msgs.len() {
         let is_calc = r.msgs[i].kind == "GameStateInfo"
@@ -1171,7 +1176,8 @@ pub fn split_batches(r: &Replay) -> Vec<Batch> {
             j += 1;
         }
         let Some(end) = end else {
-            i += 1;
+            unclosed += 1;
+            i = j;
             continue;
         };
         // 延迟段到下一批开始为止
@@ -1213,7 +1219,7 @@ pub fn split_batches(r: &Replay) -> Vec<Batch> {
         out.push(Batch { start, end, tail_end, shots });
         i = end + 1;
     }
-    out
+    (out, unclosed)
 }
 
 fn last_function_before(r: &Replay, upto: usize, owner: i64) -> Option<String> {
@@ -1698,7 +1704,7 @@ pub struct BatchVerdict {
     /// 块内匹配不上的消息（`ours` / `observed` 摘要）
     pub missing: Vec<String>,
     pub extra: Vec<String>,
-    /// 首个分歧（`diffs` 的第一条，或结构分歧）
+    /// First divergence, even when the detail budget is zero.
     pub first: Option<FieldDiff>,
     /// effect_id 偏移（回放首个 - 我方首个）
     pub effect_offset: Option<i64>,
@@ -1916,19 +1922,17 @@ pub fn compare_batch(ours: &[Msg], observed: &[Msg], policy: &Policy, max_diffs:
         return v;
     }
 
-    // ---- 块内比对 ----
+    // File summaries need the first divergence even when details are disabled.
+    let limit = max_diffs.max(1);
     for (a, b) in bo.iter().zip(bx.iter()) {
-        collect_block_diffs(a, b, policy, max_diffs, &mut v);
-        // The reporting budget must not decide the verdict. With a zero
-        // budget (or only order differences so far) later blocks still matter.
-        if !v.content_ok && v.diffs.len() >= max_diffs {
+        collect_block_diffs(a, b, policy, limit, &mut v);
+        // An order-only difference must not hide a later content mismatch.
+        if !v.content_ok && v.diffs.len() >= limit {
             break;
         }
     }
-    if v.diffs.len() > max_diffs {
-        v.diffs.truncate(max_diffs);
-    }
     v.first = v.diffs.first().cloned();
+    v.diffs.truncate(max_diffs);
     v
 }
 
@@ -2051,6 +2055,9 @@ pub struct FileReport {
     pub msgs: usize,
     pub plain_bytes: usize,
     pub batches: usize,
+    /// Windows missing ExecutingResults before EOF or a new calculation.
+    pub unclosed: usize,
+    pub empty_batches: usize,
     /// 有至少一发的批
     pub scored_batches: usize,
     pub shots: usize,
@@ -2063,10 +2070,7 @@ pub struct FileReport {
     pub collapsed: usize,
     /// 我方 emitter 产出非法 JSON 的条数
     pub invalid_json: usize,
-    /// **所有**字段级差异的计数：`"kind|path|class" -> 次数`。
-    ///
-    /// 与 `first` 的区别：`first` 是每份回放的**第一处**；这里是全部（用于
-    /// "分歧集中在哪些消息类型/哪些字段"的统计，`docs/136` §4）。
+    /// Field details subject to the per-batch limit. The first divergence is independent.
     pub diff_counts: std::collections::BTreeMap<String, usize>,
     pub first: Option<FirstDivergence>,
     /// 延迟段：死亡集合是否一致 / 挖洞点是否一致（`None` = 该批不涉及）
@@ -2089,10 +2093,25 @@ pub struct FileReport {
     pub error: Option<String>,
 }
 
+impl FileReport {
+    // A summary must remain valid even when no field details were requested.
+    fn has_divergence(&self) -> bool {
+        self.first.is_some()
+            || self.invalid_json != 0
+            || self.content_ok != self.scored_batches
+            || self.order_ok != self.scored_batches
+            || self.kind_seq_ok != self.scored_batches
+            || self.counter_ok != self.scored_batches
+            || self.deaths_ok != self.deaths_checked
+            || self.destroy_ok != self.destroy_checked
+    }
+}
+
 /// 语料汇总。
 #[derive(Debug, Clone, Default)]
 pub struct CorpusReport {
     pub files: Vec<FileReport>,
+    pub manifests: usize,
     pub dir: String,
 }
 
@@ -2104,6 +2123,8 @@ impl CorpusReport {
             t.msgs += f.msgs;
             t.plain_bytes += f.plain_bytes;
             t.batches += f.batches;
+            t.unclosed += f.unclosed;
+            t.empty_batches += f.empty_batches;
             t.scored_batches += f.scored_batches;
             t.shots += f.shots;
             t.content_ok += f.content_ok;
@@ -2121,11 +2142,15 @@ impl CorpusReport {
             t.destroy_ok += f.destroy_ok;
             if f.error.is_some() {
                 t.files_with_error += 1;
-            }
-            if f.first.is_some() {
-                t.files_with_divergence += 1;
-            } else if f.scored_batches > 0 {
-                t.files_clean += 1;
+            } else {
+                if f.scored_batches > 0 {
+                    t.files_scored += 1;
+                    if f.has_divergence() {
+                        t.files_with_divergence += 1;
+                    } else if f.unclosed == 0 {
+                        t.files_clean += 1;
+                    }
+                }
             }
             for (k, v) in &f.unproduced {
                 *t.unproduced.entry(k.clone()).or_insert(0) += v;
@@ -2210,6 +2235,9 @@ pub fn class_name(c: &DiffClass) -> String {
 pub struct Totals {
     pub files: usize,
     pub files_with_error: usize,
+    pub files_scored: usize,
+    pub unclosed: usize,
+    pub empty_batches: usize,
     pub files_clean: usize,
     pub files_with_divergence: usize,
     pub msgs: usize,
@@ -2306,7 +2334,9 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
         }
     }
 
-    let batches = split_batches(&replay);
+    let (batches, unclosed) = windows(&replay);
+    rep.unclosed = unclosed;
+    rep.empty_batches = batches.iter().filter(|b| b.shots.is_empty()).count();
     rep.batches = batches.len();
     if batches.is_empty() {
         return rep;
@@ -2365,27 +2395,26 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
         let observed: Vec<Msg> = replay.msgs[b.start..=b.end].to_vec();
         let mut v = compare_batch(&p.msgs, &observed, policy, max_diffs);
         v.shots = b.shots.len();
-        for d in &v.diffs {
-            *rep.diff_counts
-                .entry(format!("{}|{}|{}", d.kind, d.path, class_name(&d.class)))
-                .or_insert(0) += 1;
-        }
         if !p.invalid.is_empty() {
             rep.invalid_json += p.invalid.len();
             v.content_ok = false;
             v.order_ok = false;
-            if v.first.is_none() {
-                v.first = Some(FieldDiff {
-                    kind: "<我方 emitter>".into(),
-                    path: "<我方产出的报文不是合法 JSON>".into(),
-                    ours: p.invalid[0].clone(),
-                    observed: observed.first().map(brief).unwrap_or_default(),
-                    class: DiffClass::Value,
-                });
+            let invalid = FieldDiff {
+                kind: "<我方 emitter>".into(),
+                path: "<我方产出的报文不是合法 JSON>".into(),
+                ours: p.invalid[0].clone(),
+                observed: observed.first().map(brief).unwrap_or_default(),
+                class: DiffClass::Value,
+            };
+            v.first.get_or_insert_with(|| invalid.clone());
+            if v.diffs.len() < max_diffs {
+                v.diffs.push(invalid);
             }
-            if let Some(f) = &v.first {
-                v.diffs.push(f.clone());
-            }
+        }
+        for d in &v.diffs {
+            *rep.diff_counts
+                .entry(format!("{}|{}|{}", d.kind, d.path, class_name(&d.class)))
+                .or_insert(0) += 1;
         }
         if v.collapsed > 0 {
             rep.collapsed += v.collapsed;
@@ -2598,6 +2627,10 @@ pub fn run_dir(dir: &std::path::Path, policy: &Policy, max_diffs: usize) -> Corp
     names.sort();
     let mut rep = CorpusReport { dir: dir.display().to_string(), ..Default::default() };
     for p in names {
+        if matches!(p.file_name().and_then(|n| n.to_str()), Some("MANIFEST.tsv" | "SHA256SUMS")) {
+            rep.manifests += 1;
+            continue;
+        }
         rep.files.push(run_file(&p, policy, max_diffs));
     }
     rep

@@ -199,38 +199,8 @@ pub fn resolve_points_interleaved(
         outcome_from_retained(points, retained[i], blocked[i], targets, owner)).collect()
 }
 
-// ===========================================================================
-// 坐标计算：**唯一**一份实现（`docs/06-verification.md` (6-30)）
-// ===========================================================================
-//
-// 这一节把"函数原文 → 报文里所有坐标"的规则收成**一个入口**：
-//
-// ```text
-// 原文 ──corrected_text──▶ (发出串, 采样串)
-//                             │              │
-//                             │              └─shot_points─▶ 点序列
-//                             │                                  │
-//                             │                        resolve_points_owned
-//                             │                                  ▼
-//                             └─────explosion_point──────  stop / blocked / killed / hits
-//                                                        （爆炸点 = 挖洞点）
-// ```
-//
-// **为什么要收**（工程债，`docs/142` §5 点名的"跨任务结构债"）：
-// `game::Match` 与 `_scaffold::diffconv::ConvPredictor` 曾经各写一份坐标计算，
-// 于是同一个分歧要先猜"是驱动错了还是内核错了"。现在驱动层只剩"驱动"：
-// 它调 [`resolve_shot`]，自己**不碰任何算式**。
-//
-// 两处规则各自的证据在 `docs/06-verification.md` (6-25)（修正文本按 3 位小数印出来
-// 再解析回去采样）与 §29（多出来的 `)` 要去掉、缺的要补齐）。本节的函数**不改**
-// 既有 [`resolve`] / [`resolve_points_owned`] 的语义，只是把"两串文本 + 采样 + 爆炸点"
-// 这条流水线也变成内核的一部分（`只加不改`）。
-
-/// 一条函数原文对应的**两串**修正文本（`docs/06-verification.md` (6-29)）。
-///
-/// 为什么必须是两串：真值发出去的 `corrected_function` 是 `原文 + ")"×缺 + " ± c.ddd"`，
-/// **只补不删**；而采样器吃的那一串必须把**没有配对**的 `)` 去掉 —— 我方
-/// `_scaffold::token::parse` 遇到它会在原地截断，把追加的修正常数一起丢掉。
+/// Both diagnostic fields carry the same text. Preserve the two names for callers
+/// that separately inspect the broadcast and sampler inputs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CorrectedText {
     /// 报文里发出去的那一串（`FunctionInfo.corrected_function`）。
@@ -252,71 +222,13 @@ pub fn unbalanced_brackets(text: &str) -> usize {
     depth.max(0) as usize
 }
 
-/// 括号的两种处理：`(只补不删, 去掉没有配对的 ) 再补齐)`。
-fn balanced_texts(text: &str) -> (String, String) {
-    let mut depth = 0i64;
-    let mut stripped = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '(' => {
-                depth += 1;
-                stripped.push(ch);
-            }
-            ')' => {
-                if depth > 0 {
-                    depth -= 1;
-                    stripped.push(ch);
-                }
-                // depth == 0 ⇒ 这条 `)` 没有配对：真解析器当噪声跳过，
-                // 我方 `parse` 会在这里截断（`docs/06-verification.md` (6-29)）。
-            }
-            _ => stripped.push(ch),
-        }
-    }
-    let mut closed = String::from(text);
-    let mut samplable = stripped;
-    for _ in 0..depth {
-        closed.push(')');
-        samplable.push(')');
-    }
-    (closed, samplable)
-}
-
-/// 修正文本（两串）。
-///
-/// * `Mode::Ode`（DiffEq 局）：`corrected_function == function`，**不加后缀**
-///   —— 回放 550/550 零例外，所以两串都等于原文；
-/// * `Mode::Normal`：`to_text(parse(function)) + " ± c.ddd"`，其中 `c = y0 - f(±x0)`
-///   按 **3 位小数**印出来，**采样器吃的就是印出来的文本**（`docs/06-verification.md` (6-25)：
-///   这是 `end_x` 从 27/739 修到 605/739 的那一条）。
+/// Parse the original text for the offset and use the calculator's output verbatim.
 pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> CorrectedText {
-    match mode {
-        Mode::Ode => CorrectedText {
-            emitted: text.to_string(),
-            sampled: text.to_string(),
-        },
-        Mode::Normal => {
-            let (closed, samplable) = balanced_texts(text);
-            // `c` 由**补完括号、去掉多余 `)`** 的树算：真解析器看的就是整条表达式。
-            let suffix = crate::_scaffold::sampler::correction_text(
-                &crate::_scaffold::token::parse(&samplable),
-                x0,
-                y0,
-                flip,
-            );
-            CorrectedText {
-                emitted: format!("{closed}{suffix}"),
-                sampled: format!("{samplable}{suffix}"),
-            }
-        }
-    }
+    let emitted = crate::_scaffold::offline_match::corrected_function_text_mode(mode, text, x0, y0, flip);
+    CorrectedText { sampled: emitted.clone(), emitted }
 }
 
-/// 爆炸点（= 挖洞点）：拿**发出去的**那一串在 `x = ±stop.x` 处再求一次值。
-///
-/// 证据（`docs/06-verification.md` (6-24)、`docs/14` §12）：回放里 503/503 条 `DestroyObstacle` 的坐标与
-/// 同一批 `EffectInfo(ExplosionEffect)` **逐位相同**；而它与采样停点的 y 最多差 ~5e-4，
-/// 因为停点用**原文**采样，爆炸点用**印刷版修正文本**（常数只有 3 位小数）回代。
+/// Legacy diagnostic re-evaluation at the stop x. The production path uses the sampled stop.
 ///
 /// * `Mode::Ode`：`corrected == function`，回代无意义，爆炸点就是停点；
 /// * 非有限值（NaN / ±inf）**一律回退到停点**：`±inf` 写进报文是 `"pos_y":-inf`，
@@ -344,9 +256,7 @@ pub fn explosion_point(
     }
 }
 
-/// 一次开火的**全部几何**：点序列 + 停止点 / 致死 + 两串修正文本 + 爆炸点。
-///
-/// 驱动的报文只需要从这里取字段，**不需要**（也不允许）自己再算一遍。
+/// Diagnostic geometry, including the inputs to the legacy stop evaluation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShotGeometry {
     /// 点序列 / 停止点 / 阻挡 / 致死（[`resolve_points_owned`] 的产物）。
@@ -357,7 +267,7 @@ pub struct ShotGeometry {
     pub explosion: (f64, f64),
 }
 
-/// 内核里**唯一**的"一条函数原文 → 全部坐标"入口。
+/// Geometry helper for diagnostic callers.
 ///
 /// `mask` 只应包含障碍；`targets` 可以**包含射手本人**（`owner` 会在内核里被排除，
 /// 只比 id，不比位置 —— 见 [`resolve_points_owned`] 的文档与 `docs/122` §4）。
@@ -421,14 +331,6 @@ mod tests {
         assert!(r.killed.is_empty());
     }
 
-    // -----------------------------------------------------------------------
-    // 坐标计算只有一份（`docs/06-verification.md` (6-30)）
-    //
-    // 下面两条**机械**地把新入口钉在 `game.rs` 那两份既有实现上：
-    // 谁改动其中一边而另一边没跟上，这里立刻红。等 `game.rs` 下次被它的
-    // 负责人动到时，应当改成直接调本节，那时这两条就成了恒等式（可以删）。
-    // -----------------------------------------------------------------------
-
     /// 原文样本全部来自只读语料（名字即回放 id），覆盖四种括号形态。
     const CORPUS_TEXTS: &[(&str, f64, f64, bool)] = &[
         // 普通：0 常数、负常数
@@ -450,13 +352,15 @@ mod tests {
     ];
 
     #[test]
-    fn corrected_text_is_the_same_rule_as_the_kernel_copy() {
+    fn corrected_text_preserves_the_calculator_result() {
         for (text, x0, y0, flip) in CORPUS_TEXTS {
             let c = corrected_text(text, *x0, *y0, *flip, Mode::Normal);
-            // `game.rs` 私有的两份实现（`pub(crate)`）：发出的串与采样的串。
-            assert_eq!(c.emitted, crate::_scaffold::offline_match::corrected_function_text(text, *x0, *y0, *flip));
-            assert_eq!(c.sampled, crate::_scaffold::offline_match::sampling_function_text(text, *x0, *y0, *flip));
+            assert_eq!(c.emitted, crate::_scaffold::sampler::corrected_text(text, *x0, *y0, *flip));
+            assert_eq!(c.sampled, c.emitted);
         }
+        let c = corrected_text("x+2)3", 1.0, 0.0, false, Mode::Normal);
+        assert_eq!(c.sampled, "x+2)3 - 9.000");
+        assert_eq!(c.emitted, c.sampled);
     }
 
     #[test]

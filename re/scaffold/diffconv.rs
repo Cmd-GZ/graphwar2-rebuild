@@ -33,30 +33,9 @@ pub fn mode_of(function_mode: &str) -> Mode {
     crate::_scaffold::offline_match::sampling_mode(crate::_scaffold::offline_match::function_mode_of(function_mode))
 }
 
-/// 修正文本的**唯一**规则 —— 直接转调内核（`docs/06-verification.md` (6-30.2 / 6-33.2)）。
-///
-/// * `Mode::Normal`：**就是** `crate::_scaffold::offline_match::corrected_function_text`。
-///   内核那份是 `docs/06-verification.md` (6-29) 修出来的真值形状：`补齐缺失的 ")" + 保留多余的 ")"`
-///   作为**发出去**的串，而修正常数 `c` 由**去掉多余 ")" 的树**算（真解析器不会被多余的
-///   `)` 截断）。旧实现自己拼，且 `c` 用的是**原文**解析出来的树 ⇒ 那 8 条多余的 `)`
-///   会让后缀与真值不同。
-/// * `Mode::Ode`（DiffEq 局）：`corrected_function == function`，**不加后缀**
-///   —— 全语料 550/550 零例外（回放实读）。这条规则原先只在本模块里，现在与内核
-///   共用同一个实现（`game::corrected_function_text_mode`）。
+/// Normal mode uses the game calculator. Differential mode keeps the input verbatim.
 pub fn corrected_function(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> String {
     crate::_scaffold::offline_match::corrected_function_text_mode(mode, text, x0, y0, flip)
-}
-
-/// **采样器吃的串** —— 内核同一条规则（`docs/06-verification.md` (6-25 / 6-30.2 / 6-33.2)）。
-///
-/// `Normal` 直接转调 [`crate::_scaffold::offline_match::sampling_function_text`]：与**发出去**的修正文本的
-/// 唯一差别是多出来的 `)` 被去掉（理由见 `game::balanced_texts`）。
-/// 旧实现走 `settle::resolve(原文, …)`，那条路内部按 `shifted_tokens`（**全精度** `c`）
-/// 平移 —— 与真值差 1e-6~1e-3，正是归因表 `Y2` 那一桶。
-///
-/// `Ode` 局采样串就是函数原文（不带修正常数），同样转调内核。
-fn sampling_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> String {
-    crate::_scaffold::offline_match::sampling_function_text_mode(mode, text, x0, y0, flip)
 }
 
 /// 爆炸点 / 挖洞点 —— 转调内核 `crate::_scaffold::offline_match::hole_point`，只补一个 `Mode` 适配。
@@ -66,29 +45,8 @@ fn hole_point(text: &str, x0: f64, y0: f64, flip: bool, stop: (f64, f64), mode: 
     crate::_scaffold::offline_match::hole_point(mode == Mode::Ode, text, x0, y0, flip, stop)
 }
 
-/// 字符串里没闭合的 `(` 个数（`(` 减 `)`, 下限 0）。
-///
-/// 真游戏发的是 `to_text(parse(function)) + 后缀`，而它的 `to_text` **原样保留**
-/// 输入文本（740 条 Normal 里 736 条是 `function + 后缀` 的字面拼接），唯一的差别
-/// 是**没闭合的括号会被补齐**（11 条，例 `5/155sin(4exp(4*6cos(` →
-/// `5/155sin(4exp(4*6cos()))`）。本项目的 `_scaffold::token::to_text` 会重新加括号
-/// （`to_text(parse("(40)*(1/(...))")) != "(40)*(1/(...))"`），所以不能直接用它。
-///
-/// ⚠️ **本函数已不在任何产出/坐标路径上**（`docs/06-verification.md` (6-30.2)）：补括号那条规则现在只有
-/// 内核一份（`game::balanced_texts`），本模块通过 [`corrected_function`] /
-/// `sampling_text` 调它。这里保留纯属**兼容**（`tests/diff_conv.rs` 用它钉住
-/// "缺几个括号"这个可读的量、探针用它打印），实现是纯词法计数、不参与任何坐标。
-pub fn unbalanced_brackets(text: &str) -> usize {
-    let mut depth: i64 = 0;
-    for ch in text.chars() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth = (depth - 1).max(0),
-            _ => {}
-        }
-    }
-    depth.max(0) as usize
-}
+/// Compatibility helper for diagnostics. Correction runs through the game calculator.
+pub use crate::_scaffold::shot_settle::unbalanced_brackets;
 
 /// 爆炸点：**普通模式下它不是采样器的停点**。
 ///
@@ -139,9 +97,9 @@ pub fn explosion_point(corrected: &str, stop: (f64, f64), flip: bool, mode: Mode
 pub struct ShotOutcome {
     pub owner: i64,
     pub function: String,
-    /// 修正文本（我方）= 内核 `game::corrected_function_text` 的产出
+    /// Text emitted in FunctionInfo.
     pub corrected: String,
-    /// **采样串**（我方）= 内核 `game::sampling_function_text` 的产出（`Ode` 时 = 原文）
+    /// Text passed to the sampler.
     pub sampling: String,
     /// 弹道点序列（含起点）—— 与 `game::fire_functions` 返回的 `points` 逐位相同
     pub points: Vec<(f64, f64)>,
@@ -311,7 +269,7 @@ impl ConvPredictor {
         // ① 几何并行：先按批开始那一刻的士兵表把每一发算完，再动状态。
         //
         // **每一步都是内核同一入口**（`docs/06-verification.md` (6-30)）：
-        //   * 采样串   `sampling_text` → `game::sampling_function_text`
+        //   * The corrected text supplied to both the sampler and FunctionInfo.
         //   * 点序列   `_scaffold::sampler::shot_points(…, apply_correction=false)`
         //     （与 `game::fire_functions` 同一个调用、同一个 `SERVER_STEP`）
         //   * 停点/致死 [`resolve_points_owned`] —— **射手由内核按 id 排除**，
@@ -319,10 +277,10 @@ impl ConvPredictor {
         //
         // 点列单独留着不只为对拍：第二遍（②）要用它算**到达弧长**。
         let mut resolved = Vec::with_capacity(shots.len());
-        let mut samplings: Vec<String> = Vec::with_capacity(shots.len());
+        let mut corrected: Vec<String> = Vec::with_capacity(shots.len());
         let mut points: Vec<Vec<(f64, f64)>> = Vec::with_capacity(shots.len());
         for s in shots {
-            let sampling = sampling_text(&s.text, s.x0, s.y0, s.flip, self.mode);
+            let sampling = corrected_function(&s.text, s.x0, s.y0, s.flip, self.mode);
             let pts = crate::_scaffold::sampler::shot_points(
                 &sampling,
                 s.x0,
@@ -332,7 +290,7 @@ impl ConvPredictor {
                 self.mode,
                 false,
             );
-            samplings.push(sampling);
+            corrected.push(sampling);
             resolved.push(resolve_points_owned(
                 &self.mask,
                 &self.soldiers,
@@ -373,11 +331,6 @@ impl ConvPredictor {
             &points,
             &mut resolved,
         );
-
-        let corrected: Vec<String> = shots
-            .iter()
-            .map(|s| corrected_function(&s.text, s.x0, s.y0, s.flip, self.mode))
-            .collect();
 
         let execution_tick = now_tick as u32;
         self.execution_deadline = Some(crate::_scaffold::offline_match::execution_end_tick(execution_tick, &resolved));
@@ -495,12 +448,12 @@ impl ConvPredictor {
         let outs = shots
             .iter()
             .zip(resolved.into_iter())
-            .zip(corrected.into_iter().zip(samplings.into_iter()))
-            .map(|((s, r), (c, samp))| ShotOutcome {
+            .zip(corrected)
+            .map(|((s, r), c)| ShotOutcome {
                 owner: s.owner,
                 function: s.text.clone(),
-                corrected: c,
-                sampling: samp,
+                corrected: c.clone(),
+                sampling: c,
                 points: r.points,
                 retained_len: r.retained_len,
                 stop_index: r.stop_index,
@@ -715,7 +668,7 @@ pub fn probe_file(path: &std::path::Path) -> Vec<ShotGeom> {
         let targets = inputs.field();
         for (shot_i, shot) in b.shots.iter().enumerate() {
             // 几何一律走内核同一入口（与 [`ConvPredictor::fire_batch`] 逐行同构）。
-            let sampling = sampling_text(&shot.text, shot.x0, shot.y0, shot.flip, mode);
+            let sampling = corrected_function(&shot.text, shot.x0, shot.y0, shot.flip, mode);
             let pts = crate::_scaffold::sampler::shot_points(
                 &sampling,
                 shot.x0,
@@ -747,7 +700,7 @@ pub fn probe_file(path: &std::path::Path) -> Vec<ShotGeom> {
                 killed: r.killed.clone(),
                 obs_death_effects,
                 obs_died: obs_died.clone(),
-                corrected_ours: corrected_function(&shot.text, shot.x0, shot.y0, shot.flip, mode),
+                corrected_ours: sampling,
                 corrected_obs: obs_corrected.get(shot_i).cloned().unwrap_or_default(),
                 flip: shot.flip,
                 h1_y: {
@@ -2091,9 +2044,8 @@ mod tests {
         for (text, x0, y0, flip) in cases {
             let printed = corrected_function(text, x0, y0, flip, Mode::Normal);
             // 这一发自己的停点（与 `ConvPredictor::fire_batch` 同一个内核入口）
-            let samp = sampling_text(text, x0, y0, flip, Mode::Normal);
             let pts = crate::_scaffold::sampler::shot_points(
-                &samp, x0, y0, crate::SERVER_STEP, flip, Mode::Normal, false,
+                &printed, x0, y0, crate::SERVER_STEP, flip, Mode::Normal, false,
             );
             let stop = *pts.last().expect("弹道不该是空的");
             let ours = explosion_point(&printed, stop, flip, Mode::Normal);
@@ -2114,27 +2066,26 @@ mod tests {
         assert_eq!(REAL_EXPLOSION_AT_END, (1050, 1179, 1291));
     }
 
-    /// `sampling_text` 就是内核那条规则：`Normal` 与 `game::sampling_function_text` 逐字节相同，
-    /// `Ode` 是原文（内核没有 Ode 开火路径，见 §30.4）。
     #[test]
-    fn sampling_text_is_the_kernel_rule() {
+    fn sampling_preserves_stray_closes_and_uses_the_broadcast_offset() {
+        // Linux and Android 2.0.60. Start at (1, 0) so the offset and slope
+        // both distinguish "x+1)*2" from "x+1*2". The constant case changes
+        // the offset but yields the same path, so check the text as well.
+        for (raw, expected, len) in [
+            ("x+1)*2", "x+1)*2 - 4.000", 1715),
+            ("1+2)*3", "1+2)*3 - 9.000", 2561),
+            ("x+2)3", "x+2)3 - 9.000", 1601),
+        ] {
+            let mut model = ConvPredictor::new(&[], vec![], Mode::Normal);
+            let (_, shot) = model.fire(1, raw, 1.0, 0.0, false, 0);
+            assert_eq!(shot.corrected, expected);
+            assert_eq!(shot.sampling, expected);
+            assert_eq!(shot.points.len(), len);
+        }
         let f = "5/155sin(4exp(4*6cos(";
         let (x0, y0) = (-2.632134919326489, 6.05141758173637);
-        assert_eq!(
-            sampling_text(f, x0, y0, false, Mode::Normal),
-            crate::_scaffold::offline_match::sampling_function_text(f, x0, y0, false)
-        );
-        // 多余右括号：采样串要去掉（否则我方 parse 截断、常数被丢掉，弹道退化成 1 个点）
-        let g = "14/(1+exp(100*(x-19)^2)))+24/(1+exp(100*(x-24)^2))";
-        let samp = sampling_text(g, 22.908325288230134, -4.32330978206142, true, Mode::Normal);
-        assert!(!samp.contains(")))+24"), "采样串里不该有多余的 `)`：{samp:?}");
-        // 发出去的串只补不删 —— 两者不是同一个串
-        let printed = corrected_function(g, 22.908325288230134, -4.32330978206142, true, Mode::Normal);
-        assert!(printed.starts_with(g), "报文串必须逐字符保留原文：{printed:?}");
-        // DiffEq：采样串 = 原文（一个字符都不加）
-        assert_eq!(sampling_text(f, x0, y0, false, Mode::Ode), f);
-        // T59 真值：真语料 19 条括号不平衡的**定稿**报文，采样串（去掉多余右括号那一步）
-        // 在真报文里的体现 = 定稿串以原文开头且括号平衡（见 REAL_UNBALANCED）
+        assert_eq!(corrected_function(f, x0, y0, false, Mode::Normal), "5/155sin(4exp(4*6cos())) + 6.055");
+        assert_eq!(corrected_function(f, x0, y0, false, Mode::Ode), f);
         assert_eq!(REAL_UNBALANCED[0].0, f, "真语料里就是这条原文（1782642986）");
     }
 

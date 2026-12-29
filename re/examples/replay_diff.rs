@@ -1,4 +1,4 @@
-//! 回放**消息级**对拍的命令行入口（`docs/136-replay-diff.md`）。
+//! 回放**消息级**对拍的命令行入口。
 //!
 //! ```text
 //! cargo run --release --example replay_diff -- [选项]
@@ -6,11 +6,11 @@
 //!   --dir <路径>      回放目录（默认 $GW2_REPLAY_DIR 或 ~/.local/share/godot/.../replays）
 //!   --limit <N>       只看前 N 份（调试用）
 //!   --show <K>        打印前 K 条"第一分歧"（默认 8）
-//!   --max-diffs <N>   每批最多记几条字段差异（默认 4）
+//!   --max-diffs <N>   每批字段明细上限（默认 4，0 仍保留首差）
 //!   --quiet           只打汇总
 //!   --json <路径>     把逐文件结论写成 JSONL（一行一份，便于二次统计）
 //!
-//! 退出码：0 = 跑完（无论有没有分歧）；2 = 目录不存在 / 一份都没读到。
+//! 退出码 0 表示诊断跑完，分歧和失败另列。无可读取的回放时返回 2。
 //! ```
 use gw2_rebuild::_scaffold::replaydiff::{
     class_name, default_corpus_dir, run_dir, CorpusReport, DiffClass, Policy, Replay,
@@ -84,6 +84,7 @@ fn main() {
     println!("== 语料 ==");
     println!("目录: {}", report.dir);
     let t = report.total();
+    println!("另跳过清单 {} 份", report.manifests);
     println!(
         "文件 {}（读取失败 {}）；报文 {} 条；解压后 {:.2} MB",
         t.files,
@@ -94,6 +95,11 @@ fn main() {
     println!(
         "结算批 {}（有开火的 {}）；开火 {} 发",
         t.batches, t.scored_batches, t.shots
+    );
+
+    println!(
+        "未闭合窗口 {}，闭合空窗 {}，无计分窗的可读文件 {}",
+        t.unclosed, t.empty_batches, t.files - t.files_with_error - t.files_scored
     );
 
     // ---- 消息词汇表 + 我方能力 ----
@@ -168,8 +174,8 @@ fn main() {
         println!("我方 emitter 产出非法 JSON: {} 条", t.invalid_json);
     }
     println!(
-        "完全一致的回放            : {} / {}  ({})",
-        t.files_clean, t.files, pct(t.files_clean, t.files)
+        "有计分窗、无未闭合窗且受检项无差异的回放  {} / {}  ({})",
+        t.files_clean, t.files_scored, pct(t.files_clean, t.files_scored)
     );
     println!(
         "有分歧的回放              : {}；读取/建模失败 {}",
@@ -275,15 +281,19 @@ fn main() {
             });
             writeln!(
                 f,
-                "{{\"file\":{},\"msgs\":{},\"batches\":{},\"scored\":{},\"shots\":{},\"content_ok\":{},\"order_ok\":{},\"kind_seq_ok\":{},\"deaths_ok\":{},\"deaths_checked\":{},\"destroy_ok\":{},\"destroy_checked\":{},\"error\":{},\"first\":{}}}",
+                "{{\"file\":{},\"msgs\":{},\"batches\":{},\"scored\":{},\"unclosed\":{},\"empty_batches\":{},\"shots\":{},\"content_ok\":{},\"order_ok\":{},\"kind_seq_ok\":{},\"counter_ok\":{},\"invalid_json\":{},\"deaths_ok\":{},\"deaths_checked\":{},\"destroy_ok\":{},\"destroy_checked\":{},\"error\":{},\"first\":{}}}",
                 jstr(&fr.name),
                 fr.msgs,
                 fr.batches,
                 fr.scored_batches,
+                fr.unclosed,
+                fr.empty_batches,
                 fr.shots,
                 fr.content_ok,
                 fr.order_ok,
                 fr.kind_seq_ok,
+                fr.counter_ok,
+                fr.invalid_json,
                 fr.deaths_ok,
                 fr.deaths_checked,
                 fr.destroy_ok,
@@ -298,6 +308,9 @@ fn main() {
 
     // 汇总一遍分布，便于写文档
     let _ = report_summary(&report);
+    if t.files_with_error == t.files {
+        std::process::exit(2);
+    }
 }
 
 fn report_summary(r: &CorpusReport) -> Vec<(String, usize)> {

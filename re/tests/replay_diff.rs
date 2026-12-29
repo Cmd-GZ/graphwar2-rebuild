@@ -15,7 +15,7 @@
 
 use gw2_rebuild::_scaffold::offline_match::Match;
 use gw2_rebuild::_scaffold::replaydiff::{
-    compare_batch, compare_msg, gz, run_file, Msg, Policy, Replay,
+    compare_batch, compare_msg, gz, run_dir, run_file, CorpusReport, DiffClass, Msg, Policy, Replay,
 };
 use gw2_rebuild::_scaffold::server::RoomState;
 use gw2_rebuild::_scaffold::shot_settle::Target;
@@ -110,6 +110,41 @@ fn baseline_window() -> Vec<String> {
 // ---------------------------------------------------------------------------
 // ① 一条完整回放跑通，且逐批一致
 // ---------------------------------------------------------------------------
+
+#[test]
+fn corpus_counts_only_closed_scored_replays_as_clean() {
+    let d = tmpdir().join("corpus_counts");
+    std::fs::create_dir_all(&d).unwrap();
+    let base = replay_text(&baseline_window());
+    let start = r#"{"event":{"GameStateInfo":{"game_state":"CalculatingResults"}},"tick":5001}"#;
+    let end = r#"{"event":{"GameStateInfo":{"game_state":"ExecutingResults"}},"tick":5002}"#;
+    std::fs::write(d.join("clean"), &base).unwrap();
+    std::fs::write(d.join("partial"), format!("{base}{start}\n")).unwrap();
+    std::fs::write(d.join("empty"), replay_text(&[start.into(), end.into()])).unwrap();
+    std::fs::write(d.join("no_shot"), replay_text(&[])).unwrap();
+    std::fs::write(d.join("new_calculation"), replay_text(&[start.into(), start.into(), end.into()])).unwrap();
+    for name in ["SHA256SUMS", "MANIFEST.tsv", "not_a_replay"] {
+        std::fs::write(d.join(name), "not a JSON event\n").unwrap();
+    }
+    let report = run_dir(&d, &Policy::default(), 0);
+    let totals = report.total();
+    assert_eq!((totals.files, report.manifests, totals.files_with_error), (6, 2, 1));
+    assert_eq!((totals.files_scored, totals.files_clean, totals.files_with_divergence), (2, 1, 0));
+    assert_eq!((totals.batches, totals.empty_batches, totals.unclosed), (4, 2, 2));
+    let p = report.files.iter().find(|f| f.name == "partial").unwrap();
+    assert_eq!((p.scored_batches, p.unclosed), (1, 1));
+}
+
+#[test]
+fn counter_only_failure_cannot_be_clean() {
+    let p = write_replay("counter", &replay_text(&baseline_window()));
+    let mut file = run_file(&p, &Policy::default(), 0);
+    assert_eq!(file.counter_ok, 1);
+    assert!(file.first.is_none());
+    file.counter_ok = 0;
+    let totals = CorpusReport { files: vec![file], ..Default::default() }.total();
+    assert_eq!((totals.files_clean, totals.files_with_divergence), (0, 1));
+}
 
 #[test]
 fn positional_and_named_coordinates_keep_negative_zero() {
@@ -364,6 +399,12 @@ fn single_field_difference_is_reported() {
     let ours: f64 = first.diff.ours.parse().unwrap();
     let obs: f64 = first.diff.observed.parse().unwrap();
     assert!((obs - ours - 0.25).abs() < 1e-12, "差异值要对得上: {ours} vs {obs}");
+
+    let quiet = run_file(&p, &Policy::default(), 0);
+    assert!(quiet.diff_counts.is_empty());
+    assert_eq!(quiet.first.as_ref().unwrap().diff.path, first.diff.path);
+    let totals = CorpusReport { files: vec![quiet], ..Default::default() }.total();
+    assert_eq!((totals.files_clean, totals.files_with_divergence), (0, 1));
 }
 
 /// 数值**格式**差异（`10` vs `10.0`）要报成"数值格式"，而不是"值不同"。
@@ -437,8 +478,9 @@ fn diff_budget_never_hides_later_blocks() {
         let v = compare_batch(&swapped, &observed, &policy, limit);
         assert!(!v.content_ok && !v.order_ok && v.kind_seq_ok);
         assert_eq!(v.diffs.len(), limit.min(2));
+        assert!(matches!(v.first.as_ref().map(|d| &d.class), Some(DiffClass::MessageOrder)));
         let ok = compare_batch(&observed, &observed, &policy, limit);
-        assert!(ok.content_ok && ok.order_ok && ok.diffs.is_empty());
+        assert!(ok.content_ok && ok.order_ok && ok.diffs.is_empty() && ok.first.is_none());
     }
 }
 

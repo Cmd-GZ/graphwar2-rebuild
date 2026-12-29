@@ -1839,6 +1839,8 @@ cargo run --release --offline -q --example replay_diff -- --dir "$R" --quiet
 
 〔观测〕冻结语料有 1,291 条 `FunctionPoints`，其中 `1782762445` 截至同步阶段，未进入执行。其余 1,290 发按批内顺序配对爆炸，240 发的横坐标与记录末点不同，涉及 226 批，含 162 个单发批。95 批的差异不超过 `1e-9`，131 批更大。〔逐位〕用**已知**爆炸横坐标、起点和修正文本作为接收端输入，保留录制时的 f64 位型，原版重算 8,065,413 点，1,290 个末点横坐标全部与记录一致。该项是事后接收端对照。§28 研究的是再读一遍录像时的舍入。
 
+关于保留多余右括号的原版核对和文件汇总口径，见[验证 §723](#723-离线预测中的右括号)和[§724](#724-首差与回放计分分母)。
+
 ### 65.2. 前向对拍与出生坐标的多解
 
 〔观测〕`replay_attrib --drive fire --policy default --recording` 仍用 §64 的回放输入、执行时基、投影与逐字段比较器。新增分数只处理预测得到的 `FunctionInfo / FunctionPoints / EffectInfo`，其他报文原样通过。用完整窗口的射手顺序、提交文本、模式和激活时间，不把观测到的修正值、末点、爆炸坐标或后续伤亡回填。`--max-diffs` 只限制报告明细，设为 0 也检查后续消息块。
@@ -17673,4 +17675,45 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/test_boundary_audit.py
 "$P" -B re/tools/test_denom_owners.py
 python3 re/tools/check_status.py
+```
+
+## 723. 离线预测中的右括号
+
+〔观测〕普通模式用原文算偏移，再补齐尚未闭合的左括号并追加定稿后缀。多余的右括号留在原处。微分模式保留输入。此前游戏端的 `GraphwarShotCalculator` 已走这条路径，离线预测在送入解析器前另删右括号，可能改变优先级或拼接相邻数字。现在 `offline_match`、`diffconv` 和 `shot_settle` 复用游戏端结果。
+
+〔逐位〕[原件对照](../tools/correction_parens.py)使用 Linux `0x3c5c50`、`0x3c2530` 与 Android ARM64 `0x3b79a8`、`0x3b5374`，ARM64 模拟沿用 Linux 的数学函数版本。与[候选程序](../examples/correction_paths.rs)比较定稿文本、词元标签、常量位型和完整点列。空目标的离线预测也逐点比游戏计算器。10 个合成输入 18,891 点，冻结语料中普通模式缺右括号 9 发 60,231 点、多余右括号 8 发 61,695 点，共 140,817 点。只比常量的有效载荷。另核对 17 发的已录定稿、原件接收裁切前缀和录制末点，不将完整点列长度当作客户端保留长度。
+
+〔观测〕起点 (1, 0)，正向，步长 0.01。另用独立 Linux 房间和接收端核对这三例的发送、解码和录制。删括号的反事实直接喂原件计算，历史预测器对部分输入连偏移也会改变。
+
+| 原文 | 原件后缀 | 删多余右括号后的后缀 | 完整点列长度 |
+|---|---|---|---|
+| `x+1)*2` | ` - 4.000` | ` - 3.000` | 1,715 与 2,000 |
+| `x+2)3` | ` - 9.000` | ` - 24.000` | 1,601 与 2,000 |
+| `1+2)*3` | ` - 9.000` | ` - 7.000` | 两条常值函数去偏移后的点列相同 |
+
+〔观测〕合成输入有 7 组点列会变。8 发多余右括号中有 1 发词元改变，但偏移为 `+ NaN`，两种路径均只保留起点，另 7 发词元相同。不能从现有快照没有分差推断预处理对所有输入安全。三轴的受检 JSONL 见 §724。
+
+```bash
+cargo build --release --offline --locked --example correction_paths
+.reference/venv/bin/python -B re/tools/correction_parens.py \
+  --candidate "$CARGO_TARGET_DIR/release/examples/correction_paths"
+```
+
+## 724. 首差与回放计分分母
+
+〔观测〕原诊断在同类消息块内先按 `--max-diffs` 截断，再取第一条差异。上限为 0 时，原始内容分不变，文件级首差却可能消失，后续延迟事件还可能被错当作首差。对同一冻结目录实跑旧程序，上限 4 时 88 份无差异，上限 0 时误报为 220 份。多出的 132 份涉及 305 个失败窗口。现保留首差，再限制字段明细；文件汇总还核对批次结果、计数器、无效输出和受检延迟字段。
+
+〔观测〕[消息诊断](../examples/replay_diff.rs)单列两份清单。401 份回放均读取成功，1,088 个闭合窗口中 8 个为空。另有 1 个未闭合窗。119 份无计分窗，余下 282 份中 88 份在受检范围内没有差异，194 份有差异。0 和 4 两次逐文件输出逐字节相同。该统计不保证每个延迟通知或绝对时刻都已核对，`files_clean` 只限当前比较策略。缺窗口、空窗口和读取失败都不计为通过。目录内没有任何可读取回放时，命令以 2 退出。
+
+〔观测〕分别执行 `fire/default`、`batch/default` 和 `batch_conv/batch/strict`，内容各 652/1,080，三份逐轴 JSONL 与改动前各自相同。三轴仍保留快照清单的两行说明，行数和计分键不可混用。详见[竣工判据](ACCEPTANCE.md)。
+
+```bash
+R=.reference/replays/gw2-replays-snapshot/replays
+D=$(mktemp -d)
+for n in 0 4; do
+  cargo run --release --offline --locked --example replay_diff -- \
+    --dir "$R" --quiet --max-diffs "$n" --json "$D/$n.jsonl" || exit 1
+done
+cmp "$D/0.jsonl" "$D/4.jsonl"
+cargo test --offline --test replay_diff
 ```

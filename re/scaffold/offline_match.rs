@@ -319,24 +319,7 @@ pub(crate) fn hole_point(
     if toks.is_empty() {
         return stop;
     }
-    // 原版发出去的修正文本 = `to_text(parse(function))` + 带符号常量的 3 位小数后缀。
-    // `to_text` 原样保留输入文本，唯一的改动是**补齐没闭合的括号**（11 条，实测），
-    // 所以这里先补括号再接后缀（与 `_scaffold::diffconv::corrected_function` 同一条规则）。
-    let mut printed = String::from(function_text);
-    let mut depth = 0i64;
-    for ch in function_text.chars() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth = (depth - 1).max(0),
-            _ => {}
-        }
-    }
-    for _ in 0..depth {
-        printed.push(')');
-    }
-    printed.push_str(&crate::_scaffold::sampler::correction_text(
-        &toks, x0, y0, flip,
-    ));
+    let printed = corrected_function_text(function_text, x0, y0, flip);
     let printed_toks = crate::_scaffold::token::parse(&printed);
     if printed_toks.is_empty() {
         return stop;
@@ -352,55 +335,8 @@ pub(crate) fn hole_point(
     }
 }
 
-// ---------------------------------------------------------------------------
-// 修正文本：补齐括号 / 去掉多余右括号（`docs/06-verification.md` (6-29)）
-// ---------------------------------------------------------------------------
-
-/// 括号平衡：返回 `(真值发出的串, 我方采样器能吃的串)`。
-///
-/// **为什么要有两个串**（`docs/06-verification.md` (6-29)，4 批种类序列由对变错的根因）：
-///
-/// * 真值的修正文本 = `原文 + ")"×缺 + " ± c.ddd"`（回放 `corrected_function` 逐字节核对，
-///   `docs/142` §2.2 的 739/739）—— 只**补**括号，从不删。所以**发出去的**必须是它。
-/// * 但我方 `_scaffold::token::parse` 遇到**没有配对**的 `)` 时会**就地截断**（`expr()` 直接返
-///   回已建好的子树，后面的记号全丢）。真解析器不截断：`1782675382#0` 的原文
-///   `14/(1+exp(100*(x-19)^2)))+24/(...)` 用"去掉多余 `)` + 补 `")`"的文本采样，端点
-///   `(-24.99612783676475, -4.323)` 与回放 `EffectInfo(Explosion)` **逐位相同**。
-///   而若照原文采样，`+24/(...)` **和追加的修正常数**一起被丢掉 —— 曲线不经过 `(x0,y0)`
-///   （`|y0 − f(x0)| ≈ 4.3 ≫ step 0.01`），采样器第一步就收敛不了，弹道退化成 1 个点。
-///
-/// 所以：**采样**用"补齐 + 去掉多余 `)`"的串，**报文**用"只补齐"的串。
-fn balanced_texts(text: &str) -> (String, String) {
-    let mut depth = 0i64;
-    let mut stripped = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '(' => {
-                depth += 1;
-                stripped.push(ch);
-            }
-            ')' => {
-                if depth > 0 {
-                    depth -= 1;
-                    stripped.push(ch);
-                }
-                // depth == 0 ⇒ 这条 `)` 没有配对：真解析器当噪声跳过去，我方 parse 会截断。
-            }
-            _ => stripped.push(ch),
-        }
-    }
-    let mut closed = String::from(text);
-    let mut samplable = stripped;
-    for _ in 0..depth {
-        closed.push(')');
-        samplable.push(')');
-    }
-    (closed, samplable)
-}
-
-/// 真值**发出去**的 `corrected_function`：`原文 + ")"×缺 + " ± c.ddd"`。
-///
-/// `c` 由**补完括号的树**算（真解析器看的就是整条表达式，不会被多余的 `)` 截断）。
+/// The offset uses the original text. A stray ')' can change precedence
+/// or separate two literals, so keep it in both the parser and the output.
 ///
 /// ⚠️ **别把 `x0` 挪 1 ulp 来"修" `C` 桶**（试过，已否）。`docs/06-verification.md` (6-42)：
 /// 真值那个 `calculate_function_offset_str`（x86-64 `0x3c5f70`）就是
@@ -418,28 +354,7 @@ pub(crate) fn corrected_function_text(
     y0: f64,
     flip: bool,
 ) -> String {
-    let (closed, samplable) = balanced_texts(function_text);
-    let toks = crate::_scaffold::token::parse(&samplable);
-    format!(
-        "{closed}{}",
-        crate::_scaffold::sampler::correction_text(&toks, x0, y0, flip)
-    )
-}
-
-/// **采样器**吃的修正文本：与 [`corrected_function_text`] 同一条规则，但把多余的 `)`
-/// 去掉（理由见 [`balanced_texts`] 的文档）。
-pub(crate) fn sampling_function_text(
-    function_text: &str,
-    x0: f64,
-    y0: f64,
-    flip: bool,
-) -> String {
-    let (_, samplable) = balanced_texts(function_text);
-    let toks = crate::_scaffold::token::parse(&samplable);
-    format!(
-        "{samplable}{}",
-        crate::_scaffold::sampler::correction_text(&toks, x0, y0, flip)
-    )
+    crate::_scaffold::sampler::corrected_text(function_text, x0, y0, flip)
 }
 
 // ---------------------------------------------------------------------------
@@ -489,24 +404,6 @@ pub(crate) fn corrected_function_text_mode(
 ) -> String {
     match mode {
         Mode::Normal => corrected_function_text(function_text, x0, y0, flip),
-        Mode::Ode => function_text.to_string(),
-    }
-}
-
-/// **模式感知**的采样串（见 [`sampling_function_text`] 与
-/// [`corrected_function_text_mode`] 的两条规则）。
-///
-/// `Ode` 局采样**原文**（与发出去的那串是同一个）：修正文本这一步不执行，
-/// 采样器直接吃玩家写的函数原文（`dy/dx = f(x, y)` 的右侧）。
-pub(crate) fn sampling_function_text_mode(
-    mode: Mode,
-    function_text: &str,
-    x0: f64,
-    y0: f64,
-    flip: bool,
-) -> String {
-    match mode {
-        Mode::Normal => sampling_function_text(function_text, x0, y0, flip),
         Mode::Ode => function_text.to_string(),
     }
 }
@@ -1769,11 +1666,8 @@ impl OfflineMatch {
             //     所以轨迹里的常量是**印出来的三位小数**，不是全精度 `c`。
             // 旧实现走 `resolve_owned(原文, …)`，内部按 `shifted_tokens`（全精度 `c`）平移，
             // 与真值差 3 位小数的舍入量（1e-6~1e-3）—— 正是归因表 `Y2` 那一桶。
-            //
-            // **括号处理**（2026-11 第二次修，`docs/06-verification.md` (6-29)）：原文的括号既可能少
-            // （要补 `)`）也可能多（多出来的 `)` 会让我方 `parse` 截断、把追加的常数一起丢掉）。
-            // 采样串与报文串因此不是同一个串，见 [`balanced_texts`]。
-            let corrected = sampling_function_text_mode(mode, s.function_text, s.x0, s.y0, s.flip);
+            // The same corrected text is parsed for sampling and sent in FunctionInfo.
+            let corrected = corrected_function_text_mode(mode, s.function_text, s.x0, s.y0, s.flip);
             let pts = crate::_scaffold::sampler::shot_points(
                 &corrected,
                 s.x0,
@@ -1864,8 +1758,6 @@ impl OfflineMatch {
         // ① 按类型分组的前缀
         let mut msgs = vec![crate::_scaffold::protocol::emit_game_state("CalculatingResults")];
         for s in shots {
-            // 发出去的是**只补括号、不删**的那一串（回放 `corrected_function` 逐字节同形）；
-            // 采样用的另一串见 [`balanced_texts`]。`DiffEq` 局两个串都不带修正常数。
             msgs.push(crate::_scaffold::protocol::emit_function_info(
                 s.owner_id,
                 s.function_text,
@@ -1967,28 +1859,16 @@ mod tests {
         end
     }
 
-    /// 真值的括号规则（回放 1291 发里的 8 多 / 11 缺，`docs/06-verification.md` (6-29.4)）：
-    /// * **发出去**的串只补括号、从不删（多出来的 `)` 原样保留）；
-    /// * **采样**用的串把没有配对的 `)` 去掉 —— 否则我方 `parse` 在那里截断，
-    ///   追加的修正常数被整段丢掉，弹道退化成 1 个点。
     #[test]
-    fn bracket_balancing_splits_emitted_and_sampled_text() {
-        // 缺 `)`：两个串都是"补到平衡"（真值 11/11 这么做）
-        let (closed, samplable) = balanced_texts("5/155sin(4exp(4*6cos(");
-        assert_eq!(closed, "5/155sin(4exp(4*6cos()))");
-        assert_eq!(samplable, closed);
+    fn correction_closes_open_groups_and_preserves_stray_closes() {
+        let missing = corrected_function_text("5/155sin(4exp(4*6cos(", -2.632134919326489, 6.05141758173637, false);
+        assert_eq!(missing, "5/155sin(4exp(4*6cos())) + 6.055");
 
-        // 多 `)`：发出去的串**逐字符不变**（回放 `corrected_function` 就是这样），
-        // 采样串去掉那一个多余的 `)`。样本原文来自 `1782675382#0`。
-        let (closed, samplable) =
-            balanced_texts("14/(1+exp(100*(x-19)^2)))+24/(1+exp(100*(x-24)^2))");
-        assert_eq!(closed, "14/(1+exp(100*(x-19)^2)))+24/(1+exp(100*(x-24)^2))");
-        assert_eq!(samplable, "14/(1+exp(100*(x-19)^2))+24/(1+exp(100*(x-24)^2))");
-
-        // 采样串真的能走过第一步：`(x0, y0)` 被修正常数接上了。
+        // Replay 1782675382. The parser keeps the term after the stray close.
         let fn_text = "14/(1+exp(100*(x-19)^2)))+24/(1+exp(100*(x-24)^2))";
         let (x0, y0, flip) = (22.908325288230134_f64, -4.32330978206142_f64, true);
-        let sampled = sampling_function_text(fn_text, x0, y0, flip);
+        let sampled = corrected_function_text(fn_text, x0, y0, flip);
+        assert_eq!(sampled, format!("{fn_text} - 4.323"));
         let pts = crate::_scaffold::sampler::shot_points(
             &sampled,
             x0,
@@ -2102,11 +1982,11 @@ mod tests {
         let shot = Submission { owner_id: 1, function_text: text, x0, y0, flip };
 
         let pn = crate::_scaffold::sampler::shot_points(
-            &sampling_function_text_mode(Mode::Normal, text, x0, y0, flip),
+            &corrected_function_text_mode(Mode::Normal, text, x0, y0, flip),
             x0, y0, crate::SERVER_STEP, flip, Mode::Normal, false,
         );
         let po = crate::_scaffold::sampler::shot_points(
-            &sampling_function_text_mode(Mode::Ode, text, x0, y0, flip),
+            &corrected_function_text_mode(Mode::Ode, text, x0, y0, flip),
             x0, y0, crate::SERVER_STEP, flip, Mode::Ode, false,
         );
         assert_ne!(pn.len(), po.len(), "两种采样器的点数不该一样：{} vs {}", pn.len(), po.len());
