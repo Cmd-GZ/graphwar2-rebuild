@@ -16,7 +16,7 @@ use {
 use crate::_scaffold::re_meta::graphwar_graphics_manager::GraphicsKind;
 use crate::graphwar_event as ge;
 use crate::_scaffold::live_runtime::{get_all_positions_sorted, positions_sorted};
-use crate::graphwar_life_manager::MISSING_STATE;
+use crate::_scaffold::re_meta::graphwar_life_manager::MISSING_STATE;
 use crate::graphwar_plane_pos_manager::PosDef;
 use crate::graphwar_turn_manager::{TurnHolder, TurnMode};
 

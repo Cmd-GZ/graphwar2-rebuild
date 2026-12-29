@@ -13,9 +13,9 @@ use std::sync::{mpsc::Sender, Arc, Mutex};
 use crate::graphwar_computer_player_manager::{BotParams, GraphwarComputerPlayerManager, TurnInfo};
 use crate::graphwar_function_manager::GraphwarFunctionData;
 
-use crate::_scaffold::evolution_trials::{evolve_with_budget, initial_population, Params, Words};
+use crate::_scaffold::evolution_trials::{evolve_old_with_clock, evolve_with_budget, initial_population, Params, Words};
 use crate::graphwar_function_evolutionator::{
-    evolve_old_with_clock, prepare_score_function,
+    prepare_score_function,
     Evaluation, GraphwarFunctionEvolutionator, FunctionResult, Phase, VarMode, TEAM_UNKNOWN,
 };
 use crate::graphwar_life_manager::GraphwarLifeData;

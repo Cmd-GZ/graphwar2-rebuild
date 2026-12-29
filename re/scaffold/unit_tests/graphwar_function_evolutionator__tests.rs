@@ -5,7 +5,7 @@
         evolve, evolve_with_budget, evolve_with_clock, factory_child_w, gen_tokens_w,
         initial_population, is_well_formed, mutate, mutate_w, next_generation, params,
         random_function, random_individual, random_length, repair, table, Params, Words,
-        CONST_SCALE, TOTAL_WEIGHT,
+        scalar_scorer, sort_scores, CONST_SCALE, TOTAL_WEIGHT,
     };
     use crate::_scaffold::offline_evolution::{
         fitness_eval, score_prepared_tokens, ScoringContext, SoldierEvolver, SoldierFunctions,

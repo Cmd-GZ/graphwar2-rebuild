@@ -1,9 +1,11 @@
 //! Deterministic word streams and isolated search experiments.
 
 use crate::graphwar_function_evolutionator::{
-    normal_generation, normal_search, Evaluation, FunctionResult, Phase, VarMode,
+    normal_generation, normal_search, prepare_score_function, score_ordering, select_candidate,
+    single_search, Evaluation, FunctionResult, GraphwarFunctionEvolutionator, Phase, VarMode,
+    DIST_SENTINEL, GAME_TIME_BUDGET_SECS,
 };
-use crate::math_function::FunctionRandomizer;
+use crate::math_function::{FunctionRandomizer, MathFunction};
 use crate::{_scaffold::token::Function, Token};
 
 /// Injects deterministic draws into expression generation.
@@ -580,4 +582,97 @@ pub fn initial_population(p: &Params, mode: VarMode, next: &mut dyn FnMut() -> u
     (0..p.population)
         .map(|_| FunctionResult::new(random_individual_w(&mut w, mode)))
         .collect()
+}
+
+impl Evaluation {
+    /// Wraps a scalar fitness value into an [`Evaluation`] with sentinel distance and zero hits.
+    pub const fn scalar(score: f64) -> Self {
+        Self { score, dist: DIST_SENTINEL, hits: 0, esi: 0 }
+    }
+}
+
+/// Adapts a phase-independent scalar fitness closure into a two-phase scorer.
+pub fn scalar_scorer<F>(mut f: F) -> impl FnMut(&[Token], Phase) -> Evaluation
+where
+    F: FnMut(&[Token]) -> f64,
+{
+    move |tokens: &[Token], _phase: Phase| Evaluation::scalar(f(tokens))
+}
+
+/// Sorts `scores` in ascending order via [`score_ordering`], panicking on `NaN`.
+pub fn sort_scores(scores: &mut [f64]) {
+    scores.sort_by(|a, b| score_ordering(*a, *b));
+}
+
+/// Returns the temporary offset-adjusted prefix token vector used when scoring `tokens`.
+pub fn prepare_score_tokens(
+    tokens: &[Token],
+    mode: VarMode,
+    origin: (f64, f64),
+    flip: bool,
+) -> Vec<Token> {
+    prepare_score_function(tokens, mode, origin, flip).into_tokens()
+}
+
+impl GraphwarFunctionEvolutionator {
+    /// Runs normal-mode evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn calculate_functions_with_score<'a, F>(
+        previous: Vec<FunctionResult>,
+        p: &Params,
+        mode: VarMode,
+        origin: (f64, f64),
+        flip: bool,
+        next: impl Into<Words<'a>>,
+        now: &mut dyn FnMut() -> std::time::Duration,
+        mut score: F,
+    ) -> Vec<FunctionResult>
+    where
+        F: FnMut(&MathFunction, Phase) -> Evaluation,
+    {
+        evolve_with_clock(
+            previous, p, mode, next,
+            |tokens, phase| score(&prepare_score_function(tokens, mode, origin, flip), phase),
+            Some(GAME_TIME_BUDGET_SECS), now,
+        )
+    }
+
+    /// Runs single-incumbent evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
+    /// The production search controls mutation, ranking and convergence.
+    pub fn calculate_functions_old_with_score<'a, F>(
+        initial: Option<MathFunction>,
+        p: &Params,
+        mode: VarMode,
+        origin: (f64, f64),
+        flip: bool,
+        next: impl Into<Words<'a>>,
+        now: &mut dyn FnMut() -> std::time::Duration,
+        mut score: F,
+    ) -> Vec<FunctionResult>
+    where
+        F: FnMut(&MathFunction, Phase) -> Evaluation,
+    {
+        evolve_old_with_clock(
+            initial, p, mode, next,
+            |tokens, phase| score(&prepare_score_function(tokens, mode, origin, flip), phase),
+            Some(GAME_TIME_BUDGET_SECS), now,
+        )
+    }
+}
+
+pub(crate) fn evolve_old_with_clock<'a, F>(
+    initial: Option<MathFunction>,
+    p: &Params,
+    mode: VarMode,
+    next: impl Into<Words<'a>>,
+    mut score: F,
+    max_secs: Option<f64>,
+    now: impl FnMut() -> std::time::Duration,
+) -> Vec<FunctionResult>
+where
+    F: FnMut(&[Token], Phase) -> Evaluation,
+{
+    single_search(initial, p.generations, mode, next.into(), max_secs, now, |best, raw, simplified, w| {
+        select_candidate(best, raw, simplified, p.population, mode, w, |t, phase| (score(t, phase), ()));
+    })
 }

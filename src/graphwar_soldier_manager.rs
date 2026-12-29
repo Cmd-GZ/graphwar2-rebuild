@@ -104,6 +104,7 @@ impl GraphwarSoldierManager {
         self.owners.get(&soldier_id).copied()
     }
 
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     /// Iterates over `(soldier_id, owner_id)` pairs without enqueueing events.
     pub(crate) fn pairs(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.owners.iter().map(|(&id, &owner)| (id, owner))

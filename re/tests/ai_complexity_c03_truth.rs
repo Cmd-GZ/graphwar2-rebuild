@@ -15,9 +15,9 @@ use gw2_rebuild::_scaffold::offline_evolution::{
     fitness_eval, fitness_eval_mode, score_prepared_tokens, ScoringContext, SoldierEvolver,
     SoldierFunctions,
 };
-use gw2_rebuild::_scaffold::evolution_trials::Params;
+use gw2_rebuild::_scaffold::evolution_trials::{prepare_score_tokens, Params};
 use gw2_rebuild::graphwar_function_evolutionator::{
-    prepare_score_tokens, score_from_terms, Evaluation, GraphwarFunctionEvolutionator, FunctionResult,
+    score_from_terms, Evaluation, GraphwarFunctionEvolutionator, FunctionResult,
     Phase, VarMode, COARSE_STEP, DIST_SENTINEL, FINE_STEP,
 };
 use gw2_rebuild::_scaffold::shot_settle::Target;

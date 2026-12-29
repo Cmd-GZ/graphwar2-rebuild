@@ -324,3 +324,19 @@ fn process_turn(host: &mut dyn FunctionInputHost, local: bool, target: Option<Op
         host.queue_redraw();
     }
 }
+
+/// Returns the signal name connected to `handler`.
+pub fn signal_for_handler(handler: &str) -> Option<&'static str> {
+    SIGNAL_WIRING
+        .iter()
+        .find(|(_, h)| *h == handler)
+        .map(|(s, _)| *s)
+}
+
+/// Returns the deferred clear method name (`"clear"`) invoked on the base `LineEdit`.
+pub fn clear() -> &'static str {
+    CLEAR_METHOD
+}
+
+/// `GraphwarFunctionInput` does not intercept up/down arrow keys for history navigation.
+pub const HAS_ARROW_KEY_HISTORY_NAVIGATION: bool = false;

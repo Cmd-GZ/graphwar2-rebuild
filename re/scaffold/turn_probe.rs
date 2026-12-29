@@ -3,7 +3,8 @@
 
 use crate::_scaffold::events::Event;
 use crate::graphwar_event::{GraphwarEvent, TurnInfoEvent, TurnModeInfoEvent};
-use crate::graphwar_life_manager::{is_alive_byte, LifeState, MISSING_STATE};
+use crate::_scaffold::re_meta::graphwar_life_manager::{is_alive_byte, MISSING_STATE};
+use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder, TurnMode, SUBSCRIBED_EVENTS};
 use std::collections::BTreeMap;
 

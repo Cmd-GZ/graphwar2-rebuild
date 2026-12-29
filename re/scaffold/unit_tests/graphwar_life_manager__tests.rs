@@ -1,4 +1,7 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_life_manager::{
+        is_alive_byte, is_drawable_alive_byte, MISSING_STATE,
+    };
 
     /// 两张表的往返 —— 期望值换成**真实抓包**里的实体与 tick。
     ///

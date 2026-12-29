@@ -24,14 +24,6 @@ pub fn handler_for_signal(signal: &str) -> Option<&'static str> {
         .map(|(_, h)| *h)
 }
 
-/// Returns the signal name connected to `handler`.
-pub fn signal_for_handler(handler: &str) -> Option<&'static str> {
-    SIGNAL_WIRING
-        .iter()
-        .find(|(_, h)| *h == handler)
-        .map(|(s, _)| *s)
-}
-
 /// Scale the font by the UTF-8 byte length and available width.
 fn font_size_for_len(byte_len: usize, input_width: f32, viewport_width: f32) -> i32 {
     let mut font_size = (viewport_width as i32) / FONT_SIZE_VIEWPORT_DIVISOR;
@@ -623,11 +615,6 @@ mod d1_tests {
 /// Deferred method name invoked by `GraphwarFunctionInput::clear`.
 pub const CLEAR_METHOD: &str = "clear";
 
-/// Returns the deferred clear method name (`"clear"`) invoked on the base `LineEdit`.
-pub fn clear() -> &'static str {
-    CLEAR_METHOD
-}
-
 /// Absolute value threshold above which `OffsetLabel` switches to `{:.1e}` scientific notation.
 pub const OFFSET_SCIENTIFIC_THRESHOLD: f64 = 100_000.0;
 
@@ -648,9 +635,6 @@ pub const FONT_SIZE_CHAR_WIDTH_FACTOR: f32 = 0.55;
 
 /// Key label code point for the dead-key caret (`'^'`).
 pub const KEY_LABEL_CARET: u32 = CARET_CHAR as u32;
-
-/// `GraphwarFunctionInput` does not intercept up/down arrow keys for history navigation.
-pub const HAS_ARROW_KEY_HISTORY_NAVIGATION: bool = false;
 
 /// Full 43-entry dead-key circumflex and Unicode superscript folding table.
 ///

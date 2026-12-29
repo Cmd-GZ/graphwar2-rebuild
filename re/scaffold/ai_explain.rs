@@ -174,7 +174,7 @@ pub fn evaluate(tokens: &[Token], sit: &Situation, step: f64) -> Score {
 }
 
 /// 按给定步长与函数模式评一次分：
-/// - `VarMode::Normal`：先通过 [`graphwar_function_evolutionator::prepare_score_tokens`]
+/// - `VarMode::Normal`：先通过 [`evolution_trials::prepare_score_tokens`]
 ///   插入偏移（`V = source_len + 2`）再按 Normal 路径采样与评分；
 /// - `VarMode::DiffEq`：不插偏移（`V = source_len`），按 ODE 路径采样与评分。
 pub fn evaluate_in_mode(tokens: &[Token], sit: &Situation, step: f64, mode: VarMode) -> Score {

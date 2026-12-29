@@ -18486,3 +18486,27 @@ done
 "$P" -B re/tools/hashmap_order_scene.py --check --client "$PLAYER" \
   --include-tier3 --only p3_bot4_rematch --strict-main --rematch-polygons
 ```
+
+## 757. 玩家构建中的 AI 评分、输入和管理器辅助项
+
+〔观测〕按 3d74d96f 和本次候选各生成一次含私有项的 Linux 普通玩家库文档。逐页核对，候选少九个独立条目、四个方法和一个参数。以下是编译项的差异。已内联或未实例化的函数不能靠发行库中是否有同名符号来计数。
+
+| 位置 | 玩家构建撤下的项 | 研究构建如何使用 |
+|---|---|---|
+| 进化器 | `prepare_score_tokens`、`scalar_scorer`、`sort_scores`、`Evaluation::scalar`，以及 `normal_generation` 的长度回调 | [评分试验](../scaffold/evolution_trials.rs)调用同一准备、比较和搜索逻辑。带自定义评分与时钟的入口原先已排除在玩家构建外，本次集中放在这里。 |
+| 输入框 | `signal_for_handler`、无接收者的 `clear`、`HAS_ARROW_KEY_HISTORY_NAVIGATION` | [输入模型](../scaffold/graphwar_function_input_model.rs)保留这些查询。实际 `GraphwarFunctionInput::clear` 仍对基类延迟调用，玩家测试用的正向信号查询保留。 |
+| 生命、回合和士兵 | `MISSING_STATE`、`is_alive_byte`、`is_drawable_alive_byte`、`TurnMode::{from_known_byte,is_sequential}`、`GraphwarSoldierManager::pairs` | 原始标记字节的判读移至 [生命](../scaffold/re_meta/graphwar_life_manager.rs)和[回合](../scaffold/re_meta/graphwar_turn_manager.rs)诊断。士兵迭代器沿用研究模块的编译条件，供内部测试取得私有表中的配对。 |
+
+〔观测〕研究端按新模块路径导入独立的评分函数和生命常量，不再从玩家模块导出。无录像配置的玩家集成测试沿用先前的清单。研究构建仍在截断检查之前记录候选长度，玩家构建已无此回调。超限时两者都重新解析 `"0"`，继续用起点调整后的对象评分，参见 [C-03](CONFLICTS.md)。
+
+〔逐位〕[工作线程进入搜索](../tools/bot_search_inputs.py)在 Linux 原库、1.99.1 普通和录像构建、1.96.0 v0 普通构建逐项核对 19 组的耗字数、查询、评分、送出内容和分组。传给发送入口的参数相同，见证样本 `witness_delay` 均耗 71 字。〔观测〕模拟时钟、随机输入、线程调度和发送端。另核对两种 Mac 架构上四个方法的调用次序及 [Linux、Android、Mac 的评分调用点](../tools/bot_score_sites.py)。静态检查不代表在这些平台上执行了同一批试验。
+
+〔未知〕1.96.0 默认符号擦去了闭包类型，按 v0 名称查找时在启动前停止，未计入以上三份玩家对照。辅助函数迁移只说明两种编译配置的边界，无法推断作者在本地测试时使用了哪些工具。
+
+```bash
+cargo rustdoc --offline --locked --lib -p gw2-rebuild --no-default-features --features player-build -- --document-private-items
+"$P" -B re/tools/bot_score_sites.py --check
+"$P" -B re/tools/evolution_snapshot_oracle.py --check
+"$P" -B re/tools/bot_search_inputs.py --check --mac --player "$SO" --player "$VIDEO_SO"
+"$P" -B re/tools/bot_search_inputs.py --check --player "$V0_196"
+```

@@ -2,7 +2,7 @@
 //! generation, two-phase trajectory fitness scoring, and normal/differential-equation evolution.
 
 #[cfg(not(feature = "player-build"))]
-use crate::_scaffold::evolution_trials::{evolve_with_clock, Params, Words};
+use crate::_scaffold::evolution_trials::Words;
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::offline_evolution::SearchInputs;
 use crate::graphwar_computer_player_manager::TurnInfo;
@@ -102,11 +102,6 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
-    /// Wraps a scalar fitness value into an [`Evaluation`] with sentinel distance and zero hits.
-    pub const fn scalar(score: f64) -> Self {
-        Self { score, dist: DIST_SENTINEL, hits: 0, esi: 0 }
-    }
-
     /// Returns `true` when `self` (fine) matches `coarse` in `hits` and stays within
     /// [`CONSISTENCY_TOL`] in `dist` (treating `NaN` distance differences as consistent).
     pub fn consistent_with(self, coarse: &Evaluation) -> bool {
@@ -115,14 +110,6 @@ impl Evaluation {
         }
         !((self.dist - coarse.dist).abs() > CONSISTENCY_TOL)
     }
-}
-
-/// Adapts a phase-independent scalar fitness closure into a two-phase scorer.
-pub fn scalar_scorer<F>(mut f: F) -> impl FnMut(&[Token], Phase) -> Evaluation
-where
-    F: FnMut(&[Token]) -> f64,
-{
-    move |tokens: &[Token], _phase: Phase| Evaluation::scalar(f(tokens))
 }
 
 /// Candidate formula paired with its most recent four-component [`Evaluation`].
@@ -203,7 +190,7 @@ pub(crate) fn normal_generation<T>(
     mode: VarMode,
     #[cfg(not(feature = "player-build"))] w: &mut Words<'_>,
     mut score: impl FnMut(&[Token], Phase) -> (Evaluation, T),
-    mut record_length: impl FnMut(usize),
+    #[cfg(not(feature = "player-build"))] mut record_length: impl FnMut(usize),
 ) -> Vec<FunctionResult> {
     let mut out = Vec::new();
 
@@ -227,6 +214,7 @@ pub(crate) fn normal_generation<T>(
                 )
             };
             // Replace over-limit unadjusted candidates with a freshly parsed "0" before scoring.
+            #[cfg(not(feature = "player-build"))]
             record_length(tokens.len());
             if tokens.len() > limit as usize {
                 tokens = MathFunction::new("0".to_owned()).into_tokens();
@@ -391,6 +379,7 @@ impl GraphwarFunctionEvolutionator {
                         let prepared = prepare_score_function(tokens, mode, origin, flip);
                         (self.score_function(&prepared, owner, phase.step()), prepared)
                     },
+                    #[cfg(not(feature = "player-build"))]
                     |_| {},
                 )
             },
@@ -497,80 +486,9 @@ impl GraphwarFunctionEvolutionator {
     pub fn score_function(&mut self, prepared: &MathFunction, owner: u32, step: f64) -> Evaluation {
         self.score_with_contacts(prepared, owner, step).0
     }
-
-    #[cfg(not(feature = "player-build"))]
-    /// Runs normal-mode evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn calculate_functions_with_score<'a, F>(
-        previous: Vec<FunctionResult>,
-        p: &Params,
-        mode: VarMode,
-        origin: (f64, f64),
-        flip: bool,
-        next: impl Into<Words<'a>>,
-        now: &mut dyn FnMut() -> std::time::Duration,
-        mut score: F,
-    ) -> Vec<FunctionResult>
-    where
-        F: FnMut(&MathFunction, Phase) -> Evaluation,
-    {
-        evolve_with_clock(
-            previous, p, mode, next,
-            |tokens, phase| score(&prepare_score_function(tokens, mode, origin, flip), phase),
-            Some(GAME_TIME_BUDGET_SECS), now,
-        )
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    /// Runs single-incumbent evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
-    ///
-    /// - Starts from `initial` if `Some` (stripping any existing offset in [`VarMode::Normal`]),
-    ///   or generates a fresh random formula if `None`.
-    /// - Each generation evaluates slot `0` (incumbent), slots `1..=20` (random formulas),
-    ///   slots `21..=35` (mutations of the raw incumbent), and slots `36..population` (mutations
-    ///   of the simplified incumbent) at [`COARSE_STEP`], sorts stably by descending score, and
-    ///   adopts the first candidate whose [`FINE_STEP`] evaluation satisfies [`variant_b_converged`].
-    /// - Simplifies the winning incumbent before returning a single-element `Vec<FunctionResult>`.
-    pub fn calculate_functions_old_with_score<'a, F>(
-        initial: Option<MathFunction>,
-        p: &Params,
-        mode: VarMode,
-        origin: (f64, f64),
-        flip: bool,
-        next: impl Into<Words<'a>>,
-        now: &mut dyn FnMut() -> std::time::Duration,
-        mut score: F,
-    ) -> Vec<FunctionResult>
-    where
-        F: FnMut(&MathFunction, Phase) -> Evaluation,
-    {
-        evolve_old_with_clock(
-            initial, p, mode, next,
-            |tokens, phase| score(&prepare_score_function(tokens, mode, origin, flip), phase),
-            Some(GAME_TIME_BUDGET_SECS), now,
-        )
-    }
 }
 
-#[cfg(not(feature = "player-build"))]
-pub(crate) fn evolve_old_with_clock<'a, F>(
-    initial: Option<MathFunction>,
-    p: &Params,
-    mode: VarMode,
-    next: impl Into<Words<'a>>,
-    mut score: F,
-    max_secs: Option<f64>,
-    now: impl FnMut() -> std::time::Duration,
-) -> Vec<FunctionResult>
-where
-    F: FnMut(&[Token], Phase) -> Evaluation,
-{
-    single_search(initial, p.generations, mode, next.into(), max_secs, now, |best, raw, simplified, w| {
-        select_candidate(best, raw, simplified, p.population, mode, w, |t, phase| (score(t, phase), ()));
-    })
-}
-
-fn single_search(
+pub(crate) fn single_search(
     initial: Option<MathFunction>,
     generations: u32,
     mode: VarMode,
@@ -678,11 +596,6 @@ pub fn score_ordering(a: f64, b: f64) -> core::cmp::Ordering {
     a.partial_cmp(&b).unwrap()
 }
 
-/// Sorts `scores` in ascending order via [`score_ordering`], panicking on `NaN`.
-pub fn sort_scores(scores: &mut [f64]) {
-    scores.sort_by(|a, b| score_ordering(*a, *b));
-}
-
 /// Computes `(score, hits)` from the prepared token length `v`, signed `net` hit count,
 /// closest enemy miss `dist`, sampling `step`, complexity `limit`, and obstacle sample count `esi`.
 ///
@@ -730,16 +643,6 @@ pub(crate) fn prepare_score_function(
         function.add_offset(offset);
     }
     function
-}
-
-/// Returns the temporary offset-adjusted prefix token vector used when scoring `tokens`.
-pub fn prepare_score_tokens(
-    tokens: &[Token],
-    mode: VarMode,
-    origin: (f64, f64),
-    flip: bool,
-) -> Vec<Token> {
-    prepare_score_function(tokens, mode, origin, flip).into_tokens()
 }
 
 #[cfg(all(test, not(feature = "player-build")))]
