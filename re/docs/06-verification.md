@@ -20069,3 +20069,36 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/broker_request_log.py --check --player "$NEW"
 "$P" -B re/tools/replay_clip_exit_scene.py --check --client "$VIDEO_CLIENT"
 ```
+
+## 819. 八份 Windows 玩家库在两套运行环境中的数值和错误码
+
+〔观测〕沿用 §776 的原件 `ab490af66861` 和同一 AMD 主机。Wine 11.23 与断网的 Windows 11 x64 客体分别跑一轮。客体 26300.10251，AMD64 Family 25 Model 97 Stepping 2，MSVCRT 与 UCRTBASE 版本及文件摘要和 §776 的第二轮相同。测试盘按清单核对 65 份输入。17 个子进程依次测一次原版指数、八次采样和八次求值。核对每份回执的名称、顺序、退出码、行数和还原 CRLF 的输出摘要。求值和采样时，原件与待测玩家库在同一客体进程中运行。
+
+〔观测〕交叉编译用 Rust 1.99.1 与 LLVM-MinGW 20240917 UCRT，便携构建用 Windows GNU Rust 1.99.0 和 rust-lld。每格为 DLL 的 SHA-256 前缀。表的末两列在两批均相同，调用数来自 §514 的三组受控输入。错误码列按 §776 的 36 对统计，每对都同时核对两个线程局部单元。
+
+| 构建 | `902ad380` | `76c74b5d` | 独立调用 | 错误码异于同机原件 |
+|---|---|---|---|---|
+| 交叉普通 | `60b6a0c58dd0` | `8273e150f734` | 5、3、4 | 18 对 |
+| 交叉录像 | `5b7a5336e070` | `2e27187d91fd` | 5、3、4 | 18 对 |
+| 便携含适配 | `44a2f58fec82` | `c2200883b2ae` | 5、3、4 | 18 对 |
+| 便携直接调用 f64 | `955e5dd245f8` | `6ab2a5617954` | 0、0、4 | 0 对 |
+
+〔观测〕`76c74b5d` 交叉组从导出副本执行 `cargo build --release --offline --locked --lib --target x86_64-pc-windows-gnu`，录像加 `--features video-codecs`。便携组在 Wine 的两份独立无研究目录副本执行 `build.cmd PACKAGE.zip --build-only --offline --portable`，524 项中只有 `src/lib.rs` 不同。核对构建前后的封印、Cargo 和 rustc 两份依赖、部署摘要与 `GW2_CLIENT_READY`。直接调用组的 src、compat、re 分别为 82、1、0 项，保留适配为 82、3、0。含适配组首次外层调度中断，构建产物留存。另起命令核实两份依赖和部署，随后复用缓存完整重跑入口，成功且 DLL 摘要相同。客体本次只执行库内对照。
+
+〔逐位〕每库在每套环境中用 `027f`、`037f` 各比 30,106 个返回值，均与该环境的原版相符。原件自身相对历史表仍有差异。Windows 的 `027f` 仅 `ln` 1 项，`037f` 另有 `sin` 和 `cos` 各 1,216 项、`exp` 472 项、`pow` 1,948 项。Wine 两档各再多 `tan` 72 项、`log10` 66 项。两环境不可混用原件摘要。
+
+〔逐位〕表内六份带适配库在三种异常输入各六对保留原初值。另两库在这些输入只改 MSVCRT，和原版同为 34、33、34。两份直接调用库的 288 字节单词元函数和 683 字节递归函数在 §529 的归一规则下均与原件一致。〔观测〕另以 §543.3 的全 UCRT 和直接导入对照补足五种路径，在原件和十份玩家库各查 30 条路径。调用数、参数和实际错误码分开核对。
+
+〔逐位〕§777 的 42 行 TSV 摘要仍为 `7958091467d7dec2a779c744c48d41fcf93513b3e8dd949b9e2c3b25ba94bfda`。两环境实调每库八例，前三项各耗四字，第四项耗六字，两档均同原件。〔观测〕沿用 §778 的模拟，四份交叉库在 `037f`、阈值 `3fe4a0dc877742b1` 与模拟原件的决策有差，四份便携库无差。用实测原件的指数表投影时，九份均相符。每份错置阈值和分支各一次，均被拒。投影无法取代实调，实调又只覆盖采样入口。〔未知〕历史表对应硬件、编译和运行环境组合未唯一确定。
+
+复跑沿用 §544、§776–778 的材料。旧便携双包以固定提交生成，按模式在 Windows 运行 [before 与 both](../tools/windows_math_trial.py)。两份直接调用库按 `msvcrt` 核对，其余六份用 `unchanged`。下列命令各取一份对应角色，补充对照 `DUAL` 和 `UCRT` 见 §543.3。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/token_dispatch.py --check --player "$F64" --full "$ADAPTER" --full "$CROSS"
+"$P" -B re/tools/eval_shape.py --check --windows-paths --player "$F64"
+"$P" -B re/tools/windows_math_routes.py --check --negative --portable "$F64" --adapter "$ADAPTER" \
+  --adapter-ucrt "$CROSS" --dual "$DUAL" --ucrt "$UCRT"
+"$P" -B re/tools/windows_mutation_threshold.py --check --negative --replay-local --iat-tsv "$TSV" \
+  --iat-sha256 7958091467d7dec2a779c744c48d41fcf93513b3e8dd949b9e2c3b25ba94bfda --player "$F64" "$ADAPTER" "$CROSS"
+```
