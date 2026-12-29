@@ -1123,7 +1123,7 @@ impl LiveGameClient {
     pub fn turn_limit(&self) -> Option<u32> {
         self.module::<GraphwarGameStateManager>()
             .borrow()
-            .turn_limit_opt()
+            .turn_limit
     }
 
     pub fn end_of_turn_tick(&self) -> Option<u32> {

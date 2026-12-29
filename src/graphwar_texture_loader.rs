@@ -12,14 +12,6 @@ use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_play_screen_control::ViewFunctionMode;
 use crate::graphwar_turn_manager::TurnMode;
 
-
-/// Registered texture entry pairing a lookup key with its resource path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TextureEntry {
-    pub name: &'static str,
-    pub path: &'static str,
-}
-
 /// Cosmetic sprite layer table selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextureKind {
@@ -113,38 +105,6 @@ pub const RANKS: [&str; 22] = [
     "rank_0", "rank_1", "rank_2", "rank_3", "rank_4", "rank_5", "rank_6", "rank_7", "rank_8",
     "rank_9", "rank_10", "rank_11", "rank_12", "rank_13", "rank_14", "rank_15", "rank_16",
     "rank_17", "rank_18", "rank_19", "rank_20", "rank_21",
-];
-
-/// UI icon names (28).
-pub const UI_ICONS: [&str; 28] = [
-    "axis_option_0",
-    "axis_option_1",
-    "axis_option_2",
-    "axis_option_3",
-    "fx_option",
-    "dx_dy_option",
-    "empty_set",
-    "mute",
-    "unmute",
-    "play_option",
-    "pause_option",
-    "lock",
-    "unlock",
-    "turn_30s",
-    "turn_1m",
-    "turn_2m",
-    "turn_3m",
-    "turn_5m",
-    "turn_inf",
-    "turns_sequential",
-    "turns_simultaneous",
-    "no_chat",
-    "view_chat",
-    "no_chat_new_chat",
-    "view_names",
-    "hide_names",
-    "view_recent_functions",
-    "view_all_functions",
 ];
 
 /// Formats the canonical `res://<dir>/<name>.svg` resource path for a cosmetic layer.
@@ -386,53 +346,6 @@ pub const fn lock_button_icon_name(locked: bool) -> &'static str {
     }
 }
 
-pub const fn chat_button_icon_name(state: u8) -> Option<&'static str> {
-    match state {
-        0 => Some("no_chat"),
-        1 => Some("view_chat"),
-        2 => Some("no_chat_new_chat"),
-        _ => None,
-    }
-}
-
-pub const fn axis_mode_icon_name(mode: u8) -> Option<&'static str> {
-    match mode {
-        0 => Some("axis_option_0"),
-        1 => Some("axis_option_1"),
-        2 => Some("axis_option_2"),
-        3 => Some("axis_option_3"),
-        _ => None,
-    }
-}
-
-pub const fn function_mode_icon_name(mode: u8) -> Option<&'static str> {
-    match mode {
-        0 => Some("fx_option"),
-        1 => Some("dx_dy_option"),
-        _ => None,
-    }
-}
-
-pub const fn turn_mode_icon_name(mode: u8) -> Option<&'static str> {
-    match mode {
-        0 => Some("turns_sequential"),
-        1 => Some("turns_simultaneous"),
-        _ => None,
-    }
-}
-
-pub const fn time_mode_icon_name(mode: u8) -> Option<&'static str> {
-    match mode {
-        0 => Some("turn_30s"),
-        1 => Some("turn_1m"),
-        2 => Some("turn_2m"),
-        3 => Some("turn_3m"),
-        4 => Some("turn_5m"),
-        5 => Some("turn_inf"),
-        _ => None,
-    }
-}
-
 pub fn ui_icon_path(name: &str) -> String {
     format!("res://{name}.svg")
 }
@@ -486,37 +399,6 @@ const _: () = {
         assert!(size_of::<std::cell::RefCell<GraphwarTextureLoader>>() + 16 == 696);
     }
 };
-
-#[cfg(feature = "gdext-bindings")]
-impl GraphwarTextureLoader {
-    /// Returns `(field_name, byte_offset, byte_size)` for all 18 loader fields.
-    pub const fn field_layout() -> [(&'static str, usize, usize); 18] {
-        use std::collections::HashMap;
-        use std::mem::{offset_of, size_of};
-        let map_sz = size_of::<HashMap<u32, Gd<Texture2D>>>();
-        let slot_sz = size_of::<Gd<Texture2D>>();
-        [
-            ("axis", offset_of!(Self, axis), map_sz),
-            ("function", offset_of!(Self, function), map_sz),
-            ("turns", offset_of!(Self, turns), map_sz),
-            ("time", offset_of!(Self, time), map_sz),
-            ("view", offset_of!(Self, view), map_sz),
-            ("names", offset_of!(Self, names), map_sz),
-            ("mute", offset_of!(Self, mute), map_sz),
-            ("skin", offset_of!(Self, skin), map_sz),
-            ("face", offset_of!(Self, face), map_sz),
-            ("hat", offset_of!(Self, hat), map_sz),
-            ("ranks", offset_of!(Self, ranks), map_sz),
-            ("chat", offset_of!(Self, chat), map_sz),
-            ("play", offset_of!(Self, play), slot_sz),
-            ("pause", offset_of!(Self, pause), slot_sz),
-            ("lock", offset_of!(Self, lock), slot_sz),
-            ("unlock", offset_of!(Self, unlock), slot_sz),
-            ("empty", offset_of!(Self, empty), slot_sz),
-            ("empty_set", offset_of!(Self, empty_set), slot_sz),
-        ]
-    }
-}
 
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/texture_catalog.rs");

@@ -10,7 +10,7 @@ use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_campaign_control::CAMPAIGN_LEVEL_COUNT;
 use crate::_scaffold::server_clock::ServerThreadConfig;
 use crate::graphwar_audio_control::{
-    hum_frames_per_buffer, ActiveFunctionSnapshot, AudioPlayedRecord, SoundSlot, HUM_BUFFER_LENGTH,
+    ActiveFunctionSnapshot, AudioPlayedRecord, SoundSlot, HUM_BUFFER_LENGTH, HUM_FRAMES_PER_BUFFER,
     HUM_MIX_RATE, MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM,
 };
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
@@ -1705,7 +1705,7 @@ impl GraphwarRootNode {
         d.set("pcm_full_scale", PCM_FULL_SCALE as f64);
         d.set(
             "frames_per_buffer",
-            hum_frames_per_buffer() as i64,
+            HUM_FRAMES_PER_BUFFER as i64,
         );
         if let Some(audio) = &self.audio_control {
             let a = audio.borrow();
@@ -2343,7 +2343,7 @@ impl GraphwarRootNode {
         d.set("turn_count", i64::from(gsm.turn_count_u32()));
         d.set(
             "turn_limit",
-            gsm.turn_limit_opt().map(i64::from).unwrap_or(-1),
+            gsm.turn_limit.map(i64::from).unwrap_or(-1),
         );
         d.set(
             "end_of_turn_tick",

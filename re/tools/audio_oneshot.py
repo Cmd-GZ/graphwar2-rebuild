@@ -20,7 +20,9 @@ MASK = 0xFFFFFFFF
 
 
 def mirror(a, binary):
-    m = AudioMachine(a, binary)
+    from audio_legacy_callbacks import CallbackPlayer
+
+    m = CallbackPlayer(a, binary)
     one = m.one_audio
     m.audio = {
         name: one("::graphwar_audio_control::GraphwarAudioControl", ">::" + name) for name in SITES
@@ -96,7 +98,9 @@ def monitor(m):
         if player(uc) == 1001:
             m.wr(m.tick + 64, struct.pack("<I", 40))
 
-    if is_player:
+    if is_player and m.legacy:
+        m.hooks[m.node_rtti] = clone_node
+    elif is_player:
         for pc, name in m.symbols:
             if name.endswith("::Node>>::check_rtti"):
                 m.hooks[pc] = clone_node
@@ -160,6 +164,8 @@ def process(m, tick, paused=False, offline=False, failed=False):
     m.wr(m.tick + 40, struct.pack("<I", 0 if paused else none))
     word(m, m.client, 0 if offline else m.queue)
     m.invoke(m.audio["process"], m.scene, m.owner)
+    if isinstance(m, AudioMachine) and m.legacy:
+        m.check_frame(offline)
     word(m, m.client, m.queue)
     return snapshot(m)
 
@@ -394,13 +400,16 @@ def validate(m, previous=False):
     eq(len(m.rows), 38)
     if isinstance(m, AudioMachine):
         eq(m.blocks, {})
-        eq(
-            sum(
-                "::EffectAudioData" in n and (">::retain::" if not previous else ">::retain_mut::") in n
-                for _, n in m.symbols
-            ),
-            1,
-        )
+        if m.legacy:
+            eq(previous, False)  # Real queue retain checked at every connected frame.
+        else:
+            eq(
+                sum(
+                    "::EffectAudioData" in n and (">::retain::" if not previous else ">::retain_mut::") in n
+                    for _, n in m.symbols
+                ),
+                1,
+            )
     print("drop", " ".join(f"{key}({n})" for key, n in actual))
     print("rows", len(m.rows), "engine and growth observations", sum(len(x[2]) for x in m.rows))
     return dropped

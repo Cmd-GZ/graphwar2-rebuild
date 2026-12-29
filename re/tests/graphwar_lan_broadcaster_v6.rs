@@ -10,7 +10,14 @@
 //! | `layout` | 结构 0xc0、桶步长 0x78、表偏移 | **观测**（`new` 的写点 + 6×32 拷贝） |
 //! | `recv_buf_and_fd` | 收包缓冲 1000、`fd == -1` = 未 bind | **逐位**（`0x3de398` / `0x3de0f0`） |
 //! | `process_reads_exactly_one_packet_per_tick_and_refreshes_before_ttl` | 收一包后清过期，再判断发送 | **观测**（`0x457865` → `0x457c25` → `0x457c65`） |
+use gw2_rebuild::_scaffold::lan_runtime::is_group_target;
 use gw2_rebuild::_scaffold::protocol;
+use gw2_rebuild::_scaffold::re_meta::graphwar_lan_broadcaster_v6::{
+    FD_NONE, OFF_ROOMS, OFF_ROOMS_HASHER, OFF_ROOMS_LEN, STRUCT_SIZE,
+};
+use gw2_rebuild::_scaffold::re_meta::graphwar_lan_vbox::{
+    LAN_BUCKET_BYTES as BUCKET_STRIDE, LAN_TABLE_OFFSET as VBOX_ROOM_TABLE_OFF,
+};
 use gw2_rebuild::graphwar_lan_broadcaster_v6::*;
 
 use std::net::SocketAddr;
@@ -126,7 +133,7 @@ fn layout() {
     assert_eq!(OFF_ROOMS, 0x78);
     assert_eq!(OFF_ROOMS_LEN, 0x90);
     assert_eq!(OFF_ROOMS_HASHER, 0x98);
-    // vbox 读的是**另一张表**（+0x1a0），不是本模块的 +0x78
+    // 同一张 LAN 表，以后端容器为基址时偏移为 0x128 + 0x78。
     assert_eq!(VBOX_ROOM_TABLE_OFF, 0x128 + OFF_ROOMS);
 }
 

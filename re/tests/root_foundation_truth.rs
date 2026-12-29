@@ -26,10 +26,9 @@ use graphwar_root_node::{
     GAME_STATE_NONE_NICHE, STATIC_BUTTON_COMMAND_KEYS,
 };
 use gw2_rebuild::graphwar_texture_loader::{
-    axis_mode_icon_name, chat_button_icon_name, function_mode_icon_name, lock_button_icon_name,
-    mute_button_icon_name, names_button_icon_name, play_pause_icon_name, rank_icon_path,
-    time_mode_icon_name, turn_mode_icon_name, ui_icon_path, view_functions_button_icon_name,
-    EMPTY_SET_ICON, RANKS, UI_ICONS,
+    lock_button_icon_name, mute_button_icon_name, names_button_icon_name, play_pause_icon_name,
+    rank_icon_path, ui_icon_path, view_functions_button_icon_name, ChatTextures, EMPTY_SET_ICON,
+    RANKS,
 };
 
 // ---------------------------------------------------------------------------
@@ -861,25 +860,31 @@ fn texture_loader_ui_and_rank_mappings_are_exact() {
     assert_eq!(play_pause_icon_name(false), "pause_option");
     assert_eq!(lock_button_icon_name(true), "lock");
     assert_eq!(lock_button_icon_name(false), "unlock");
-    assert_eq!(chat_button_icon_name(0), Some("no_chat"));
-    assert_eq!(chat_button_icon_name(1), Some("view_chat"));
-    assert_eq!(chat_button_icon_name(2), Some("no_chat_new_chat"));
-    assert_eq!(chat_button_icon_name(3), None);
+    use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+    use serde_json::Value;
 
-    for m in 0..=3 {
-        let name = axis_mode_icon_name(m).unwrap();
-        assert!(UI_ICONS.contains(&name));
+    // Match the keys and paths used by the constructor to the original resource calls.
+    let textures: Vec<Value> = include_str!("../fixtures/resource_truth.jsonl")
+        .lines()
+        .skip(1)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for (offset, paths, count) in [
+        (0x000, AxisMode::ALL.map(AxisMode::icon_path).to_vec(), 4),
+        (0x030, FunctionMode::ALL.map(FunctionMode::icon_path).to_vec(), 2),
+        (0x060, TurnMode::ALL.map(TurnMode::icon_path).to_vec(), 2),
+        (0x090, TimeMode::ALL.map(TimeMode::icon_path).to_vec(), 6),
+        (0x210, ChatTextures::ALL.map(ChatTextures::icon_path).to_vec(), 3),
+    ] {
+        let rows = textures.iter().filter(|r| r["offset"] == offset);
+        assert_eq!(rows.clone().count(), count);
+        for (key, row) in rows.enumerate() {
+            assert_eq!(row["key"], key);
+            assert_eq!(row["path"], paths[key]);
+        }
+        assert!(paths.get(count).is_none());
     }
-    assert_eq!(axis_mode_icon_name(4), None);
-    assert_eq!(function_mode_icon_name(0), Some("fx_option"));
-    assert_eq!(function_mode_icon_name(1), Some("dx_dy_option"));
-    assert_eq!(turn_mode_icon_name(0), Some("turns_sequential"));
-    assert_eq!(turn_mode_icon_name(1), Some("turns_simultaneous"));
-    for m in 0..=5 {
-        let name = time_mode_icon_name(m).unwrap();
-        assert!(UI_ICONS.contains(&name));
-    }
-    assert_eq!(time_mode_icon_name(6), None);
 
     assert_eq!(ui_icon_path(EMPTY_SET_ICON), "res://empty_set.svg");
     assert_eq!(rank_icon_path(RANKS[0]), "res://ranks/rank_0.svg");

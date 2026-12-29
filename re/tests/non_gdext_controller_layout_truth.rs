@@ -380,7 +380,22 @@ mod gdext_controllers_layout_truth {
             16 + size_of::<RefCell<GraphwarTextureLoader>>(),
             expected_tex + RC_REFCELL_HEADER
         );
-        let tex_fields = GraphwarTextureLoader::field_layout();
+        fn width<T>(_: fn(&GraphwarTextureLoader) -> &T) -> usize {
+            std::mem::size_of::<T>()
+        }
+        macro_rules! texture_fields {
+            ($($field:ident),+ $(,)?) => {
+                [$((
+                    stringify!($field),
+                    std::mem::offset_of!(GraphwarTextureLoader, $field),
+                    width(|loader| &loader.$field),
+                )),+]
+            };
+        }
+        let tex_fields = texture_fields![
+            axis, function, turns, time, view, names, mute, skin, face, hat, ranks, chat,
+            play, pause, lock, unlock, empty, empty_set,
+        ];
         assert_disjoint_offsets("GraphwarTextureLoader", expected_tex, &tex_fields);
         assert_eq!(tex_fields[0], ("axis", 0x000, 48));
         assert_eq!(tex_fields[7], ("skin", 0x150, 48));

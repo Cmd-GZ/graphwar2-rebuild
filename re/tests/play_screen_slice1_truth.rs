@@ -16,8 +16,8 @@ use gw2_rebuild::graphwar_audio_control::{
     synthesize_humm_frames_f32, synthesize_humm_frames_i16, AudioControlHost, RecordingAudioControl,
     HummStreamState, SoundSlot, GAME_STATE_CLEAR, HUMM_RUNNING_NANOS, HUM_BUFFER_LENGTH,
     HUM_HEIGHT_DIVISOR, HUM_MIX_RATE, HUM_MOD_DEPTH, HUM_POINTS_PER_TICK, HUM_SLOPE_SCALE,
-    HUM_TICKS_PER_SAMPLE, MUTE_BUTTON_NODE, MUTE_BUTTON_OFFSET, MUTE_ICON_PATH, PCM_FULL_SCALE,
-    SOUND_PARENT_OFFSET, TEXTURE_LOADER_OFFSET, UNMUTE_ICON_PATH,
+    HUM_TICKS_PER_SAMPLE, MUTE_BUTTON_NODE, MUTE_BUTTON_OFFSET, PCM_FULL_SCALE,
+    SOUND_PARENT_OFFSET, TEXTURE_LOADER_OFFSET,
 };
 use gw2_rebuild::_scaffold::re_meta::graphwar_play_screen_control::{
     FN_ADD_TIE_ICON, FN_READY_LABELS, FUNCTION_EVENT_DIRTY_OFFSET, LAST_GAME_STATE_OFFSET,
@@ -880,8 +880,9 @@ fn audio_constants_and_layout_offsets_match_arm64_and_x86() {
     assert_eq!(SOUND_PARENT_OFFSET, 0x60);
     assert_eq!(MUTE_BUTTON_OFFSET, 0x70);
     assert_eq!(MUTE_BUTTON_NODE, "MuteButton");
-    assert_eq!(MUTE_ICON_PATH, "res://mute.svg");
-    assert_eq!(UNMUTE_ICON_PATH, "res://unmute.svg");
+    use gw2_rebuild::graphwar_texture_loader::{mute_button_icon_name, ui_icon_path};
+    assert_eq!(ui_icon_path(mute_button_icon_name(true)), "res://mute.svg");
+    assert_eq!(ui_icon_path(mute_button_icon_name(false)), "res://unmute.svg");
     assert_eq!(
         audio_asset_candidates("res://assets", SoundSlot::Explosion.path()),
         vec!["res://sounds/explosion.mp3", "res://assets/sounds/explosion.mp3"]

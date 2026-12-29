@@ -803,10 +803,6 @@ impl GraphwarGameStateManager {
         self.set_state(GameState::ExecutingResults);
     }
 
-    pub fn turn_limit_opt(&self) -> Option<u32> {
-        self.turn_limit
-    }
-
     /// Updates `turn_count` and emits `TurnCountInfo`.
     pub fn set_turn_count(&mut self, count: u32) {
         self.turn_count = count;

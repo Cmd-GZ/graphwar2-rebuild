@@ -238,6 +238,7 @@ impl GraphwarLanVBox {
         true
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn show_global(&self) -> bool {
         self.show_global
     }

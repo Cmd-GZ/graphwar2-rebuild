@@ -51,7 +51,19 @@ impl LanDiagnostics {
     }
 }
 
+/// Returns `true` if `addr` is an IPv6 multicast socket address targeting `port`.
+pub fn is_group_target(addr: &SocketAddr, port: u16) -> bool {
+    match addr {
+        SocketAddr::V6(v6) => v6.ip().is_multicast() && v6.port() == port,
+        SocketAddr::V4(_) => false,
+    }
+}
+
 impl GraphwarLanBroadcasterV6 {
+    pub fn has_room_info(&self) -> bool {
+        self.room_info().is_some()
+    }
+
     /// Give a test its own unicast endpoints. Only this opt-in path redirects
     /// a zero destination port back to the socket assigned by the OS.
     pub fn start_on(&mut self, bind: SocketAddr, mut target: SocketAddr) -> io::Result<SocketAddr> {

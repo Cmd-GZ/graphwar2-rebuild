@@ -43,17 +43,35 @@ def merged_events(code, connected_call):
     """Anchor the branch consuming the drained batch and the first word of each event."""
     unlocks = [i for i, ins in enumerate(code) if ins.mnemonic == "xchg"]
     check(len(unlocks) == 2, "broker unlock paths")
-    i = unlocks[1]
+    # In the newer standalone connection the first unlock releases a
+    # drained batch. The later one belongs to the no-connection path.
+    first = connected_call and code[unlocks[0]].op_str == "dword ptr [r14], eax"
+    i = unlocks[0] if first else unlocks[1]
     check(i + 6 < len(code), "truncated unlock sequence")
     unlock, wake, slow, start = code[i:i + 4]
-    lock = "r15" if connected_call else "rcx"
+    lock = "r14" if first else "r15" if connected_call else "rcx"
     check(unlock.op_str == f"dword ptr [{lock}], eax" and
           (wake.mnemonic, wake.op_str, slow.mnemonic) == ("cmp", "eax, 2", "je"),
           "unlock before batch")
     offset = None
     if connected_call:
         head = [(op.mnemonic, op.op_str) for op in code[i + 3:i + 6]]
-        if head == [
+        if first:
+            other = unlocks[1]
+            check(i + 8 < other and other + 3 < len(code), "truncated first unlock profile")
+            check([(op.mnemonic, op.op_str) for op in code[other:other + 2]] == [
+                ("xchg", "dword ptr [r14], eax"), ("cmp", "eax, 2"),
+            ] and code[other + 2].mnemonic == "je" and code[other + 3].mnemonic == "lea",
+                  "disconnected unlock")
+            check(head[:2] == [
+                ("mov", "rax, qword ptr [rsp + 0xd8]"), ("cmp", "rax, -1"),
+            ] and code[i + 5].mnemonic == "je" and
+                  [(op.mnemonic, op.op_str) for op in code[i + 6:i + 8]] == [
+                      ("mov", "rbp, qword ptr [rsp + 0xe0]"),
+                      ("mov", "rcx, qword ptr [rsp + 0xe8]"),
+                  ], "minus-one batch header")
+            offset = 0xD8
+        elif head == [
             ("mov", "rax, qword ptr [rsp + 0xf8]"),
             ("movabs", "rcx, 0x8000000000000000"),
             ("cmp", "rax, rcx"),
@@ -75,6 +93,8 @@ def merged_events(code, connected_call):
         cursor, tag = x86_const.UC_X86_REG_R13, "rsi, qword ptr [r13 - 0x48]"
     loads = [ins for ins in code[i + 4:] if ins.mnemonic == "mov" and ins.op_str == tag]
     check(len(loads) == 1, "event tag load")
+    if first:
+        check(i + 7 < code.index(loads[0]) < unlocks[1], "batch cursor outside the connected arm")
     return start.address, loads[0].address, registers, cursor, offset
 
 
@@ -144,6 +164,8 @@ class Poll(PlayerRoom):
                 events, apply, self.batch_regs, self.cursor, self.batch_offset = merged_events(
                     body(self, process), drain is not None
                 )
+                if self.batch_offset is not None:
+                    check((self.batch_offset == 0xD8) != self.legacy, "connection result sentinel")
                 print("inline event loop", hex(events), hex(apply))
             if drain is None:
                 drain = self.inline_drain(process, events)

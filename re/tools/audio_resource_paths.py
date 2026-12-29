@@ -109,19 +109,45 @@ def trace(label, vm, ctor, mp3, wav, paths, stack, *, arm=False, args=(DI, SI, D
     assert run() == paths
 
 
+def linux_player_sites(vm):
+    owner = "gw2_rebuild::graphwar_audio_control::GraphwarAudioControl"
+    typed, legacy = f"<{owner}>::new", f"{owner}::new"
+    ctors = {(pc, name) for pc, name in vm.symbols if name in (typed, legacy)}
+    assert len(ctors) == 1, ("missing or ambiguous audio constructor", ctors)
+    ctor, name = ctors.pop()
+    if name == typed:
+        mp3 = vm.pick(
+            "save_load::load::<godot_core::gen::classes::audio_stream_mp3::re_export::AudioStreamMp3, &str>"
+        )
+        return ctor, mp3, linux_bytes(vm, vm.binary_file)
+
+    # Legacy symbols erase the type arguments of load and get_file_as_bytes.
+    # Follow the constructor's five calls, then check the requested and cast types.
+    from gdext_legacy_calls import LegacyCalls
+
+    graph = LegacyCalls(vm)
+    load = "godot_core::tools::save_load::load"
+    mp3 = graph.called(ctor, load, 5)
+    impl = graph.called(mp3, load + "_impl")
+    assert (mp3, load) in vm.symbols and (impl, load + "_impl") in vm.symbols
+    graph.called(impl, "::ResourceLoader::load_full")
+    cast = graph.called(impl, "::Gd<T>::owned_cast")
+    assert graph.class_id(impl, 3) == graph.class_id(cast) == "AudioStreamMp3", "wrong audio class"
+    wav = vm.one("godot_core::gen::classes::file_access::re_export::FileAccess::get_file_as_bytes")
+    string = "godot_core::builtin::strings::gstring::GString"
+    convert = vm.one(f"<&str as godot_core::meta::args::as_arg::AsArg<{string}>>::into_arg")
+    for target in (mp3, wav):
+        assert graph.called(target, f"AsArg<{string}>>::into_arg") == convert, "wrong path type"
+    return ctor, mp3, wav
+
+
 def linux(paths, player=None):
     if player is None:
         vm = Machine(REF_DIR / "game/libgraphwarrust.so", reference=True)
         ctor, mp3, wav = 0x4BF550, 0x4B1DA0, 0x3EAA00
     else:
         vm = Machine(player)
-        ctor = vm.one(
-            "<gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>::new"
-        )
-        mp3 = vm.pick(
-            "save_load::load::<godot_core::gen::classes::audio_stream_mp3::re_export::AudioStreamMp3, &str>"
-        )
-        wav = linux_bytes(vm, player)
+        ctor, mp3, wav = linux_player_sites(vm)
     trace(
         "Linux player" if player else "Linux original",
         vm,

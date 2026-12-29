@@ -79,10 +79,11 @@ fn three_tables_have_the_rodata_counts() {
     assert_eq!(FACES.len(), 17);
     assert_eq!(HATS.len(), 28);
     assert_eq!(RANKS.len(), 22);
-    assert_eq!(UI_ICONS.len(), 28);
 
     // 三个 getter 各自查自己的表。
     let t = TextureCatalog::paths();
+    // The standalone empty slot repeats no_hat and is not a UI icon.
+    assert_eq!(t.loaded_count() - t.len() - t.ranks.len() - 1, 28);
     assert_eq!(t.skin.len(), SKINS.len());
     assert_eq!(t.face.len(), FACES.len());
     assert_eq!(t.hat.len(), HATS.len());
@@ -178,9 +179,17 @@ fn every_load_reaches_the_original_field_and_key() {
         };
         assert_eq!(tag, i, "{row}");
     }
-    for icon in UI_ICONS {
-        assert_eq!(textures[t.ui_by_name(icon).unwrap()]["path"], ui_icon_path(icon));
+    let mut icons = std::collections::BTreeSet::new();
+    for (index, row) in textures.iter().enumerate() {
+        let path = row["path"].as_str().unwrap();
+        let stem = path.strip_prefix("res://").unwrap().strip_suffix(".svg").unwrap();
+        if !stem.contains('/') {
+            assert!(icons.insert(stem));
+            assert_eq!(ui_icon_path(stem), path);
+            assert_eq!(t.ui_by_name(stem), Some(index));
+        }
     }
+    assert_eq!(icons.len(), 28);
     assert!(t.ui_by_name("no_hat").is_none());
     for rank in [22, 23, u32::MAX] {
         assert_eq!(t.get_rank_texture(rank), None);

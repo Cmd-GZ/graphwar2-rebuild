@@ -59,17 +59,6 @@ impl SoundSlot {
         self as usize
     }
 
-    /// Resource path loaded into this slot.
-    pub const fn path(self) -> &'static str {
-        match self {
-            SoundSlot::Explosion => SFX_EXPLOSION,
-            SoundSlot::Squash => SFX_SQUASH,
-            SoundSlot::Spark => SFX_SPARK,
-            SoundSlot::Pop => SFX_POP,
-            SoundSlot::Unpop => SFX_UNPOP,
-        }
-    }
-
     /// Playback gain in dB configured when enqueueing this slot.
     pub const fn volume_db(self) -> f32 {
         match self {
@@ -78,18 +67,6 @@ impl SoundSlot {
             SoundSlot::Unpop => UNPOP_VOLUME_DB,
         }
     }
-
-    /// All five slots in initialization and resource-load order.
-    pub const ALL: [SoundSlot; 5] = [
-        SoundSlot::Explosion,
-        SoundSlot::Squash,
-        SoundSlot::Spark,
-        SoundSlot::Pop,
-        SoundSlot::Unpop,
-    ];
-
-    /// Byte stride between consecutive stream handle slots.
-    pub const STRIDE: usize = 0x10;
 }
 
 /// Playback gain in dB for the three hit-effect sound slots.
@@ -105,8 +82,6 @@ pub const HUM_MIX_RATE: f32 = 16000.0;
 pub const HUM_BUFFER_LENGTH: f32 = 0.1;
 /// Full-scale `i16` divisor used when normalizing WAV PCM samples to `[-1.0, 1.0]`.
 pub const PCM_FULL_SCALE: f32 = 32767.0;
-/// Frame capacity of one `AudioStreamGenerator` buffer (`HUM_MIX_RATE * HUM_BUFFER_LENGTH`).
-pub const HUM_FRAMES_PER_BUFFER: usize = 1600;
 
 /// Event discriminant for `effect_info_event`.
 pub const EVENT_EFFECT_INFO: u16 = 44;
@@ -157,10 +132,6 @@ pub const MASTER_BUS: &str = "Master";
 
 /// Scene node name of the mute toggle button.
 pub const MUTE_BUTTON_NODE: &str = "MuteButton";
-/// Icon resource path displayed when audio is muted.
-pub const MUTE_ICON_PATH: &str = "res://mute.svg";
-/// Icon resource path displayed when audio is unmuted.
-pub const UNMUTE_ICON_PATH: &str = "res://unmute.svg";
 
 /// Game ticks elapsed per synthesized `humm` audio sample (`60.0 / 16000.0`).
 pub const HUM_TICKS_PER_SAMPLE: f32 = 0.00375;
@@ -183,11 +154,6 @@ pub const fn slot_for_effect_kind(kind: u8) -> SoundSlot {
         1 => SoundSlot::Squash,
         _ => SoundSlot::Spark,
     }
-}
-
-/// Returns the number of stereo frames in a single `humm` generator buffer.
-pub const fn hum_frames_per_buffer() -> usize {
-    HUM_FRAMES_PER_BUFFER
 }
 
 /// Scale signed PCM by [`PCM_FULL_SCALE`].

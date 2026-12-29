@@ -71,6 +71,9 @@ class AudioMachine(Machine):
         sentinel = self.alloc(16)
         self.wr(sentinel, b"\xff" * 16)
         word(self, self.scene + 40, sentinel)
+        self.bind_audio()
+
+    def bind_audio(self):
         for pc in {
             p for p, name in self.symbols if "::RawGd<" in name and name.endswith(">>::check_rtti")
         }:

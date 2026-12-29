@@ -212,7 +212,7 @@ fn humm_pipeline_constants() {
     assert_eq!(HUM_MIX_RATE, 16000.0);
     assert_eq!(HUM_BUFFER_LENGTH, 0.1);
     assert_eq!(PCM_FULL_SCALE, 32767.0);
-    assert_eq!(hum_frames_per_buffer(), 1600);
+    assert_eq!(HUM_FRAMES_PER_BUFFER, 1600);
 
     // i16 满量程归一化。
     assert_eq!(normalize_pcm(32767), 1.0);

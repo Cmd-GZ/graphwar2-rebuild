@@ -6,6 +6,16 @@ use std::sync::{Arc, OnceLock};
 use crate::graphwar_server_broker_handler::{Applied, GraphwarServerBrokerHandler};
 
 impl GraphwarServerBrokerHandler {
+    /// Number of rooms currently listed in the table.
+    pub fn len(&self) -> usize {
+        self.rooms.len()
+    }
+
+    /// Whether the room table is empty.
+    pub fn is_empty(&self) -> bool {
+        self.rooms.is_empty()
+    }
+
     /// Parse and apply a single JSON event string to the room map.
     pub fn apply_event(&mut self, text: &str) -> Option<Applied> {
         Some(self.apply(serde_json::from_str(text).ok()?))

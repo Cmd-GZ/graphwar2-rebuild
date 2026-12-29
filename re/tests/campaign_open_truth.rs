@@ -31,7 +31,7 @@ fn check_room(room: &Room, row: &Value, index: usize) -> HashMap<u32, u32> {
     assert_eq!(gsm.game_name, format!("Level {index}"));
     assert_eq!(gsm.game_state(), GameState::WaitingForFunctions);
     assert_eq!(gsm.reset_targets_on_partial_hit, row["reset"]);
-    assert_eq!(gsm.turn_limit_opt(), cfg.turn_limit);
+    assert_eq!(gsm.turn_limit, cfg.turn_limit);
     let modes = room.module::<GraphwarModeManager>();
     let modes = modes.borrow();
     assert_eq!(modes.time_mode, TimeMode::TimerInf);

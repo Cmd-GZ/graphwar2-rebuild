@@ -87,7 +87,7 @@ fn get_global_server_address(url: &str, diagnostics: &OnceLock<String>) -> Optio
 }
 
 /// Resolve a broker directory URL through `BrokerEndpoint::Directory` and `reqwest`.
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 pub fn fetch_and_parse_global_server_address_from_url(
     url: &str,
     diagnostics: &OnceLock<String>,
@@ -136,6 +136,7 @@ impl GraphwarServerBrokerHandler {
         }
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn is_live_connected(&self) -> bool {
         self.connection.lock().unwrap().is_some()
     }
@@ -257,16 +258,6 @@ impl GraphwarServerBrokerHandler {
             self.stop();
             self.rooms.clear();
         }
-    }
-
-    /// Number of rooms currently listed in the table.
-    pub fn len(&self) -> usize {
-        self.rooms.len()
-    }
-
-    /// Whether the room table is empty.
-    pub fn is_empty(&self) -> bool {
-        self.rooms.is_empty()
     }
 }
 

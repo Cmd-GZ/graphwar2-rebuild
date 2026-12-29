@@ -33,25 +33,6 @@ pub const ENTRY_TTL_SECS: u64 = 10;
 /// Minimum interval in seconds between outgoing room broadcasts (`elapsed > 1s`).
 pub const BROADCAST_PERIOD_SECS: u64 = 1;
 
-/// Byte stride of each `(SocketAddr, LanGameInfoInt)` bucket entry in the room table.
-pub const BUCKET_STRIDE: usize = 0x78;
-
-/// Byte offset of the discovered-rooms map inside `GraphwarLanBroadcasterV6`.
-pub const OFF_ROOMS: usize = 0x78;
-/// Byte offset of the discovered-rooms entry count inside `GraphwarLanBroadcasterV6`.
-pub const OFF_ROOMS_LEN: usize = 0x90;
-/// Byte offset of the discovered-rooms `RandomState` hasher inside `GraphwarLanBroadcasterV6`.
-pub const OFF_ROOMS_HASHER: usize = 0x98;
-
-/// Sentinel file descriptor value indicating an unbound UDP socket on Unix builds.
-pub const FD_NONE: i32 = -1;
-
-/// Total size in bytes of `GraphwarLanBroadcasterV6` on 64-bit Unix targets.
-pub const STRUCT_SIZE: usize = 0xc0;
-
-/// Byte offset of the LAN room table relative to `GraphwarModuleContainer`.
-pub const VBOX_ROOM_TABLE_OFF: usize = 0x1a0;
-
 /// Discovered LAN room announcement paired with the local timestamp when it was last received.
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
@@ -114,18 +95,17 @@ impl GraphwarLanBroadcasterV6 {
         self.socket.as_ref()?.local_addr().ok()
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn is_live(&self) -> bool {
         self.socket.is_some()
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn clear_room_info(&mut self) {
         self.room_info = None;
     }
 
-    pub fn has_room_info(&self) -> bool {
-        self.room_info.is_some()
-    }
-
+    #[cfg(not(feature = "player-build"))]
     pub fn room_info(&self) -> Option<&GameInfo> {
         self.room_info.as_ref()
     }
@@ -298,14 +278,6 @@ impl GraphwarLanBroadcasterV6 {
 pub fn local_broadcast_address(port: u16) -> SocketAddr {
     let ip: IpAddr = LOCAL_ADDR.parse().expect("failed to parse ::1");
     SocketAddr::new(ip, port)
-}
-
-/// Returns `true` if `addr` is an IPv6 multicast socket address targeting `port`.
-pub fn is_group_target(addr: &SocketAddr, port: u16) -> bool {
-    match addr {
-        SocketAddr::V6(v6) => v6.ip().is_multicast() && v6.port() == port,
-        SocketAddr::V4(_) => false,
-    }
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

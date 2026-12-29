@@ -1,6 +1,34 @@
 // In-memory controller host and per-frame observations for the offline oracle.
 use crate::graphwar_event as ge;
 
+/// Nominal frame count. Live playback queries the generator for available space.
+pub const HUM_FRAMES_PER_BUFFER: usize = (HUM_MIX_RATE * HUM_BUFFER_LENGTH) as usize;
+
+impl SoundSlot {
+    /// Resource path loaded into this slot.
+    pub const fn path(self) -> &'static str {
+        match self {
+            SoundSlot::Explosion => SFX_EXPLOSION,
+            SoundSlot::Squash => SFX_SQUASH,
+            SoundSlot::Spark => SFX_SPARK,
+            SoundSlot::Pop => SFX_POP,
+            SoundSlot::Unpop => SFX_UNPOP,
+        }
+    }
+
+    /// All five slots in initialization and resource-load order.
+    pub const ALL: [SoundSlot; 5] = [
+        SoundSlot::Explosion,
+        SoundSlot::Squash,
+        SoundSlot::Spark,
+        SoundSlot::Pop,
+        SoundSlot::Unpop,
+    ];
+
+    /// Byte stride between consecutive stream handle slots.
+    pub const STRIDE: usize = 0x10;
+}
+
 /// Expands a `res://sounds/<file>` path into `[res_path, "{assets_root}/sounds/<file>"]` fallback candidates.
 pub fn audio_asset_candidates(assets_root: &str, res_path: &str) -> Vec<String> {
     let rel = res_path.strip_prefix("res://").unwrap_or(res_path);

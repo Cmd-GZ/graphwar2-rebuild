@@ -469,7 +469,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     dispatch(&mut host, GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent { turn_count: 3 }), &mut covered);
     {
         let gsm = container.borrow().get_module::<GraphwarGameStateManager>().unwrap();
-        assert_eq!(gsm.borrow().turn_limit_opt(), Some(10));
+        assert_eq!(gsm.borrow().turn_limit, Some(10));
         assert_eq!(gsm.borrow().turn_count_u32(), 3);
     }
     assert_eq!(
@@ -723,7 +723,7 @@ fn guarded_arms_and_edge_cases_match_binary_semantics() {
             .get_module::<GraphwarGameStateManager>()
             .unwrap()
             .borrow()
-            .turn_limit_opt(),
+            .turn_limit,
         None
     );
 

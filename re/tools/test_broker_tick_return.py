@@ -99,6 +99,33 @@ class MergedEvents(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 merged_events(code, not direct)
 
+    def test_connected_arm_unlocks_first_and_uses_minus_one(self):
+        unlock = [("xchg", "dword ptr [r14], eax"), ("cmp", "eax, 2"), ("je", "slow")]
+        batch = [
+            ("mov", "rax, qword ptr [rsp + 0xd8]"), ("cmp", "rax, -1"), ("je", "none"),
+            ("mov", "rbp, qword ptr [rsp + 0xe0]"), ("mov", "rcx, qword ptr [rsp + 0xe8]"),
+            ("mov", "rsi, qword ptr [rbp - 0x48]"),
+        ]
+        code = [SimpleNamespace(address=i, mnemonic=op, op_str=text)
+                for i, (op, text) in enumerate(unlock + batch + unlock + [("lea", "next")])]
+        start, tag, regs, _, offset = merged_events(code, True)
+        self.assertEqual((start, tag, regs, offset), (3, 8, (), 0xD8))
+        for index, op, text in (
+            (0, "xchg", "dword ptr [r15], eax"), (3, "mov", "rax, qword ptr [rsp + 0xc8]"),
+            (4, "cmp", "rax, 0"), (5, "jne", "none"), (6, "mov", "rbp, qword ptr [rsp + 0xe8]"),
+            (7, "mov", "rcx, qword ptr [rsp + 0xe0]"), (9, "xchg", "dword ptr [r15], eax"),
+            (10, "cmp", "eax, 0"), (11, "jne", "slow"), (12, "mov", "next"),
+        ):
+            wrong = code.copy()
+            wrong[index] = SimpleNamespace(address=index, mnemonic=op, op_str=text)
+            with self.subTest(index=index), self.assertRaises(AssertionError):
+                merged_events(wrong, True)
+        for wrong in (code[:-1], code[1:], code[:8] + code[9:] + [code[8]], code + [code[8]]):
+            with self.assertRaises(AssertionError):
+                merged_events(wrong, True)
+        with self.assertRaises(AssertionError):
+            merged_events(code, False)
+
     def test_preloaded_sentinel_belongs_to_the_shorter_spill(self):
         code = self.code(True)
         code[6].op_str = "rax, qword ptr [rsp + 0xc8]"

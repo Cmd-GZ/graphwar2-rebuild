@@ -162,7 +162,7 @@ fn original_target_levels_through_ending_and_return() {
                 let gsm = gsm.borrow();
                 assert_eq!(gsm.turn_count, check["count"], "{label} count");
                 assert_eq!(
-                    gsm.turn_limit_opt()
+                    gsm.turn_limit
                         .is_some_and(|limit| gsm.turn_count >= limit),
                     check["at_limit"],
                     "{label} limit"

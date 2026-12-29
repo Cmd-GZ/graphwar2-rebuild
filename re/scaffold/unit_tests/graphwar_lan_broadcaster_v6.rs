@@ -1,4 +1,9 @@
     use super::*;
+    use crate::_scaffold::lan_runtime::is_group_target;
+    use crate::_scaffold::re_meta::graphwar_lan_broadcaster_v6::{
+        FD_NONE, OFF_ROOMS, OFF_ROOMS_HASHER, OFF_ROOMS_LEN, STRUCT_SIZE,
+    };
+    use crate::_scaffold::re_meta::graphwar_lan_vbox::LAN_BUCKET_BYTES as BUCKET_STRIDE;
 
     fn info(address: &str) -> GameInfo {
         GameInfo {
