@@ -17542,6 +17542,8 @@ P=.reference/venv/bin/python
 
 〔观测〕一轮额外实验中，Linux 原版、常规和录像版分别录为 128 → 61，调试版录为 127 → 61。每份均读到两条请求，文件仍只有相同的七条事件。原版房间脚本在第 39、123 帧读取。房间最后才排空缓冲，这两个时间不能用来计算客户端发送间隔。此例只证明多收请求可以复现，无法还原首次调度。复核时在仅回环网络中用 `.reference/venv/bin/python -B re/tools/replay_tick_scene.py --check --extra-period --client CLIENT`，可重复传入已导入的项目。
 
+〔观测〕复核 §763 时，调试库在常规 k=187 也曾失败。房间在第 30 帧（2117 ms）和第 66 帧（2758 ms）分别读到请求，存档七行的 tick 为 `1,8,8,50,61,61,77`。该轮在条数断言处停止，未完成七行内容校验。原参数重跑，原件和三份复原库通过六处切分及额外等待。调试库 k=187 这次仅在第 40 帧（1718 ms）读到一条，函数两条和结束记录仍为 `61,61,77`。〔未知〕两条请求实际写出的间隔，不能用两次读取相差的 641 ms 代替。
+
 ## 716. 单个实体的布点和管理器边界
 
 〔观测〕[位置引用](../tools/level_place_sites.py)从已重定位的客体指令解析 `src/graphwar_level_generator.rs`。Linux、Android、Windows 2.0.60、早期 Windows 和 macOS 2.0.53、54、57、60 各两个切片，共 12 份的 `place_entity` 都引用以下九处。下表行差为本次六份新库的行号减原件行号，列号全部相同。配置同 §709。
@@ -18660,4 +18662,21 @@ for script in replay_stop_player replay_stop_playback; do
     --player "$LEGACY_196" --player "$V0_196"
 done
 PYTHONPATH=re/tools "$P" -B -m unittest test_replay_stop_boundary
+```
+
+## 763. 玩家启动参数在两次解析之间的差异
+
+〔观测〕给进程传入 `exe -- --server-port=314 --selftest`，Linux 2.0.60 在 Core 检查帮助信息时和 `GraphwarRootNode` 初始化时都保留最后一项。前者在 `0x3b52a9/0x3b52b6`，后者在 `0x3a239e/0x3a23b3`，分别调用 `user_args`（`0x3b5390`）和解析器（`0x3aab20`）。两处都把它判为未知参数。前者继续启动，后者记录一次解析错误并回退，连带放弃指定的端口。旧玩家库（`8e44fed4`）只在第二处删掉该项，结果读出了 314。现将该过滤限于研究构建。用于自测时避免自动访问房间目录的独立判断未改。
+
+〔逐位〕13 组输入分别比较收集的 UTF-8 字节、解析成功时的选项值或失败时的类别。原件 Linux、Android ARM64、Windows x64、macOS 双架构分别复核收集器和解析器。三组成功，单独指定 314 或把 `--selftest` 放在分隔符之前都得到 314，无分隔符时只保留 `graphwar`。其余十组均返回类别 1。
+
+〔观测〕另在 Linux、Android、Windows 分别执行两处完整的取参到解析片段。Android 原件的两对调用在 `0x3ab1b0/0x3ab1bc`、`0x399eb8/0x399ec4`，Windows 原件在 `0x1801d6908/0x1801d6915`、`0x1801c2bf3/0x1801c2c08`（PE VA）。各平台对照自己的原件。Linux 两代各四库（Rust 1.96.0、1.99.1 的普通版和录像版），Android 和 Windows GNU 两代各一库。六份旧库都在初始化时漏报五例，即端口后的 `--selftest`、`--dump-tree`、`--shots=local`、`--shots=`，以及端口前的 `--selftest`。另外五个相似拼法仍报错。六份新库两处均与原件一致。三平台各取一对新旧库交换预期，六次都在初始化的 `--selftest` 处被拒绝。
+
+复跑时给下列命令传入各自平台未剥离符号的玩家库，可重复给出同名选项。离线合成参数，截在日志服务启动之前。未核 macOS 候选库、操作系统实传参数、错误全文或真实端口绑定。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/startup_sites.py --check
+"$P" -B re/tools/player_cli_diagnostics.py --check --filtered "$OLD_SO" --player "$SO"
+"$P" -B re/tools/player_cli_platforms.py --check --filtered "$OLD_ARM" --player "$ARM" --filtered "$OLD_DLL" --player "$DLL"
 ```

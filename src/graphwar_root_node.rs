@@ -2168,8 +2168,9 @@ fn diagnostic_arg(arg: &str) -> bool {
 }
 
 #[cfg(feature = "gdext-bindings")]
-fn initial_options(mut argv: Vec<String>) -> StartupOptions {
-    argv.retain(|arg| !diagnostic_arg(arg));
+fn initial_options(argv: Vec<String>) -> StartupOptions {
+    #[cfg(not(feature = "player-build"))]
+    let argv = argv.into_iter().filter(|arg| !diagnostic_arg(arg)).collect();
     Args::startup_from(argv, |line, message| {
         println!("[{}] src/graphwar_root_node.rs:{line} - {message}", chrono::Utc::now());
     })

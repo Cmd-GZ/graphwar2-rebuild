@@ -110,11 +110,7 @@ def parse(vm, addr, argv, *, allocated=None, mac=False):
 
 
 def cli():
-    from macos_machine import MachMachine, mac_imports
-    from macos_symbols import images
-    from module_container_oracle import AndroidOracle
     from root_args_oracle import Arguments, OUT
-    from windows_machine import WindowsMachine
 
     cases = [json.loads(line) for line in OUT.read_text().splitlines()]
     counts = Counter()
@@ -129,6 +125,15 @@ def cli():
         assert events == once * (1 if row['exit'] == 0 else 2), row['case']
         counts.update(events)
     print('Linux both passes', dict(counts))
+    check_other_parsers(cases)
+
+
+def check_other_parsers(cases):
+    """Compare argument vectors captured on Linux against the four other original slices."""
+    from macos_machine import MachMachine, mac_imports
+    from macos_symbols import images
+    from module_container_oracle import AndroidOracle
+    from windows_machine import WindowsMachine
 
     def check(vm, label, addresses, **kwargs):
         addr, augment, extract = addresses
