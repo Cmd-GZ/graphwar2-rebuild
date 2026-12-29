@@ -79,6 +79,23 @@ def module_getter(table, module, registry, client=None):
     return pc, receiver
 
 
+def backend_process_entry(image):
+    """Resolve the player frame, including the former two-callback instance."""
+    direct = "<gw2_rebuild::graphwar_backend::GraphwarBackend>::process"
+    legacy = "gw2_rebuild::graphwar_backend::GraphwarBackend::process"
+    previous = (
+        direct + "::<<gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer>::process, "
+        "<gw2_rebuild::graphwar_root_node::GraphwarRootNode>::pump_live_backend_frame::{closure#0}>"
+    )
+    entries = set()
+    for pc, name in image.symbols:
+        if name == legacy or name == direct or name.startswith(direct + "::<"):
+            _require(name in (legacy, direct, previous), ("unknown backend callback", name))
+            entries.add(pc)
+    _require(len(entries) <= 1, ("ambiguous backend", entries))
+    return next(iter(entries), None)
+
+
 def client_process_entry(image):
     """Locate the direct client loop and its receiver on Linux x86-64."""
     from capstone import Cs, CS_ARCH_X86, CS_MODE_64

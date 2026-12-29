@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from broker_tick_return import CONNECTION, backend_epilogue, merged_events
 from lan_tick_return import LAN, method
+from player_machine import backend_process_entry
 
 
 def epilogue(size):
@@ -33,6 +34,25 @@ class BrokerEpilogue(unittest.TestCase):
                 backend_epilogue(bad, bad[0])
 
 class PlayerMethods(unittest.TestCase):
+    def test_backend_frame_requires_a_known_owner_and_callback_pair(self):
+        direct = "<gw2_rebuild::graphwar_backend::GraphwarBackend>::process"
+        legacy = "gw2_rebuild::graphwar_backend::GraphwarBackend::process"
+        old = (
+            direct + "::<<gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer>::process, "
+            "<gw2_rebuild::graphwar_root_node::GraphwarRootNode>::pump_live_backend_frame::{closure#0}>"
+        )
+
+        def find(*names):
+            return backend_process_entry(SimpleNamespace(symbols=list(enumerate(names, 1))))
+
+        for name in (legacy, direct, old):
+            self.assertEqual(find(name), 1)
+        self.assertIsNone(find(direct.replace("gw2_rebuild", "other"), legacy + "_events"))
+        for names in ((old, direct), (legacy, direct), (old.replace("closure#0", "closure#1"),),
+                      (old.replace("GraphwarReplayPlayer", "AnotherPlayer"),)):
+            with self.subTest(names=names), self.assertRaises(AssertionError):
+                find(*names)
+
     def test_v0_and_legacy_methods(self):
         for symbol in (f"<gw2_rebuild::{LAN}>::process", f"gw2_rebuild::{LAN}::process"):
             vm = SimpleNamespace(symbols=[(1, symbol), (2, symbol + "_events")])
@@ -70,13 +90,33 @@ class MergedEvents(unittest.TestCase):
     def test_require_unlock_and_one_cursor(self):
         for direct in (True, False):
             code = self.code(direct)
-            start, load, registers, _ = merged_events(code, direct)
+            start, load, registers, _, offset = merged_events(code, direct)
+            self.assertEqual(offset, 0xF8 if direct else None)
             self.assertEqual((start, load, len(registers)), (6, len(code) - 1, 0 if direct else 3))
             for wrong in (code[:-1], code[1:], code + [code[-1]], code[:5] + code[6:]):
                 with self.assertRaises(AssertionError):
                     merged_events(wrong, direct)
             with self.assertRaises(AssertionError):
                 merged_events(code, not direct)
+
+    def test_preloaded_sentinel_belongs_to_the_shorter_spill(self):
+        code = self.code(True)
+        code[6].op_str = "rax, qword ptr [rsp + 0xc8]"
+        code[8].op_str = "rax, r14"
+        saved = code.pop(7)
+        saved.op_str = "r14, 0x8000000000000000"
+        code.insert(0, saved)
+        self.assertEqual(merged_events(code, True)[-1], 0xC8)
+        for bad in (code[1:], [saved] + code, code[1:] + [saved]):
+            with self.assertRaises(AssertionError):
+                merged_events(bad, True)
+        for index, key, text in ((0, "op_str", "r14, -1"), (7, "op_str", "rax, qword ptr [rsp + 0xf8]"),
+                                 (8, "op_str", "rax, rcx"), (9, "mnemonic", "je")):
+            old = getattr(code[index], key)
+            setattr(code[index], key, text)
+            with self.subTest(index=index), self.assertRaises(AssertionError):
+                merged_events(code, True)
+            setattr(code[index], key, old)
 
     def test_reject_changed_batch_and_tag(self):
         for direct in (True, False):

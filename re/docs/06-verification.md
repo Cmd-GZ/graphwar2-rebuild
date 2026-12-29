@@ -17086,7 +17086,7 @@ done
 
 〔观测〕Linux 1.99.1 普通玩家库相对 `7087a2a3` 的 MIR 函数标题由 4,280 条变为 4,278 条。LAN 的 `process_with_clock` 和内部闭包消失，`process` 下增加发送闭包，Global 撤下 `apply_event`。这只统计编译器输出的标题。另行输出 MIR 的两份动态库都能执行 LAN 检查，两份都找不到独立的 `get_game_info`，未完成 Global 对照，不列入下表。
 
-〔观测〕下表为四份正常编译的 Linux 玩家库。每份在模拟时钟和收发下复跑 LAN 9 帧，扰动 7 次返回寄存器，核对 3 份各 213 字节的数据报。Global 各 29 帧，含 24 项事件夹具。[目录探针](../tools/broker_tick_return.py) 须显式指定 `--inline-events`。表中后两列分别是解锁后检查批次和每次读取事件首字的位置。
+〔观测〕下表为移除目录统计返回值后、[改动后端帧入口](#696-后端怎样调用回放和客户端)前的四份 Linux 玩家库。每份在模拟时钟和收发下复跑 LAN 9 帧，扰动 7 次返回寄存器，核对 3 份各 213 字节的数据报。Global 各 29 帧，含 24 项事件夹具。[目录探针](../tools/broker_tick_return.py) 须显式指定 `--inline-events`。表中后两列分别是解锁后检查批次和每次读取事件首字的位置。
 
 | 玩家库 | Global 调用点 | 批次 | 事件 |
 |---|---|---|---|
@@ -17118,4 +17118,59 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/android_grid.py --check --player "$ANDROID"
 "$P" -B re/tools/replay_seek_tail.py --check --player "$VIDEO"
 "$P" -B re/tools/replay_clip_exit_scene.py --check --client "$VIDEO_CLIENT"
+```
+
+## 696. 后端怎样调用回放和客户端
+
+〔观测〕[帧入口探针](../tools/backend_client_history.py) 从原版 `GraphwarBackend::process` 执行到网络检查前。第一处对象读取检查客户端，缺席时两次调用都跳过。有客户端且回放首字为 0 或 1 时，回放方法接收后端起始处的回放和该客户端。首字为 2 时跳过回放。三种情况下客户端方法都收到同一个客户端指针。以下是调用点，macOS 旧版地址由探针逐一列出。
+
+| 发行样本 | 客户端相对后端 | 回放调用 | 客户端调用 |
+|---|---|---|---|
+| Linux 2.0.60 | `+0x1e0` | `0x515df0` | `0x515df8` |
+| Android 2.0.60 | `+0x1e0` | `0x407f30` | `0x407f38` |
+| 早期 Windows | `+0x1b8` | `0x18019f612` | `0x18019f61a` |
+| Windows 2.0.60 | `+0x1e8` | `0x180130033` | `0x18013003b` |
+| macOS 2.0.60 Intel | `+0x1e0` | `0x31976` | `0x3197e` |
+| macOS 2.0.60 ARM | `+0x1e0` | `0x149cfc` | `0x149d04` |
+
+〔观测〕加上 macOS 2.0.53、54、57 各两架构，12 份原件共执行 144 个帧开头。客户端首字 0/1 与回放首字 0/1/2 均为合成输入。两套通用寄存器条件各见回放 24 次、客户端 36 次。Linux 在 `0x515df0` 直调 `0x3d7380`，第二次调用通过槽 `0x9bc468` 到 `0x518400`。入口到这里未看到按外传参数挑选这两个方法。调换顺序、误传地址、改变返回点或栈差等共 144 个记录反例均被拒。两个被调方法在入口立即返回。另用 [ELF 检查](../tools/backend_frame_oracle.py) 复核 Linux 和 Android 各 128 个组合、340 次访问。
+
+〔推断〕玩家源码据此将回放和客户端两次调用直接放回后端。研究版保留替身，供单步时钟和事件观测使用。〔未知〕优化后的原版无法排除源码中曾有零大小闭包或未使用的参数。〔观测〕相对 `18386797`，1.99.1 普通玩家库的 MIR 中，后端方法只剩一个可变接收者，根节点少一个客户端闭包。按 [§694](#694-房间列表轮询如何交出统计) 编译外部调用时，三份玩家库可把它赋给 `fn(&mut GraphwarBackend)`。同样的赋值在改动前玩家库被拒。两份研究库均保留双回调入口。
+
+〔观测〕在保有独立方法的 Linux 玩家库中再跑 12 份，使用同一组输入和记录反例。包括 §555 的普通和录像，`04c4d475`、`8abeb0d5`、`18386797` 的 1.96.0 v0 和旧式符号库，以及下表四份。分别核对两处调用槽与对应方法。没有客户端时，玩家库跳到 LAN 入口前，略过中间只对有客户端的房间有用的发布代码。探针不接受已内联进根节点的帧方法。下表栈差从后端进入时量到任一被调入口，原版 Linux 为 `0xb0`。
+
+| 本次 Linux 玩家库 | 回放调用 | 客户端调用 | 栈差 | Global 调用 |
+|---|---|---|---|---|
+| 1.99.1 普通 | `0x4e5df1` | `0x4e5dfa` | `0x80` | `0x4e605b` 普通调用 |
+| 1.99.1 录像 | `0x4e5ff2` | `0x4e5ffb` | `0x80` | `0x4e6278` 普通调用 |
+| 1.96.0 v0 | `0x40ce6c` | `0x40ce75` | `0xa0` | `0x40d107` 尾跳 |
+| 1.96.0 旧式符号 | `0x4053ac` | `0x4053b5` | `0xa0` | `0x405647` 尾跳 |
+
+〔观测〕与 [§693](#693-后端移交给房间目录时的调用与返回)、§694 合计 20 份 Linux 玩家库，各核对 LAN 9 帧及 Global 29 帧。本批 1.96.0 解锁后从 `RSP+0xc8` 读取连接交出的批次，和预装到 `R14` 的空值标记比较，另核对运行时的结果地址和标记。原有 `RSP+0xf8` 形态仍单独检查。普通调用后要恢复栈并返回，尾跳直接移交。两者继续分开验收，C-37 和 §317 的异常心跳差异均未关闭。
+
+以下 `PLAYER` 指本批保留独立方法的库，`--player` 在帧入口探针中可重复。末行 `CALL` 对 1.99.1 这两份是 `--backend-call`，对 1.96.0 这两份留空。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/backend_client_history.py --check --negative --player "$PLAYER"
+"$P" -B re/tools/backend_frame_oracle.py --check
+"$P" -B re/tools/lan_tick_return.py --check --player "$PLAYER"
+"$P" -B re/tools/broker_tick_return.py --check --inline-events --player "$PLAYER" $CALL
+```
+
+## 697. Android 启动时的句柄与外观网格借用
+
+〔观测〕[启动检查](../tools/android_ready.py) 在本次 ARM64 玩家库看到 `0x39d8c8` 依次保存 `X19/X20` 到 `SP+0xe0`。`0x39d8d4`、`0x39d94c` 又把这两个字分别存入 `SP+0xa0`、`SP+0x98`。因此 `IAP_holder` 和 `Ad_holder` 在 `0x39eb74`、`0x39ebe0` 以 `X1,X0` 的顺序重载。广告开关在 `0x39ec50` 载入 `X20,X0`，再将 `X20` 交给 `X1`。三处在转换入口都恢复相同的两字顺序。输入框路径在 `0x39d948` 读取根节点，与回写之间隔着一次保存。
+
+〔观测〕复跑原版及三份玩家库的八处转换，检查成功和失败路径。探针在后三处配对重载前执行相应的保存指令。对这份玩家库，保留反汇编记录而仅在模拟内存遮掉三次保存、三次重载或一次移动，七个反例都被拒。另改动 18 处寄存器、位移或存储目标，静态与执行检查均保留，逐一拒绝。这里使用合成句柄和 Godot 替身，未运行 Android 系统。
+
+〔观测〕[外观网格](../tools/android_grid.py) 的加载代码本次内联进 `ready`。`0x39ea84` 调更新后先计算 `SP+0x1a0`，再从 `SP+0x200` 读取长度。非空时 `0x39ea9c` 释放名字副本，之后在 `0x39eaac` 归还加载器借用，`0x39eabc` 归还控制器借用。分别移除两条写入，[控制器检查](../tools/android_player_controls.py) 观察到借用计数残留 1 和 `2^64−1`。本次及 `18386797`、`8abeb0d5` 的玩家库各与原库对照 14 个用例，除另行核对的引用计数路径外，事件轨迹相符。
+
+复跑时 `ANDROID` 为本次普通玩家库，`EAGER` 为使用 0.5.5 的旧对照库。前两行检查均可重复追加 `--player`。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/android_ready.py --check --negative --player "$ANDROID"
+"$P" -B re/tools/android_grid.py --check --player "$ANDROID"
+"$P" -B re/tools/android_player_controls.py --player "$ANDROID" --eager "$EAGER"
 ```

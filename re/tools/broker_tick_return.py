@@ -16,7 +16,7 @@ from capstone.x86_const import X86_REG_RDI, X86_REG_RSI, X86_REG_RSP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ, x86_const
 
 from lan_tick_return import (
-    BROKER, LAN, LEGACY_BACKEND, InlineBackend, POISON, ROOT_PROCESS, body, edge, method,
+    BROKER, LAN, InlineBackend, POISON, ROOT_PROCESS, body, edge, method,
 )
 from broker_events_oracle import UnexpectedEvent, frame, info
 from broker_lifetime_oracle import ABSENT, DIRECT, Lifetime
@@ -24,7 +24,7 @@ from lan_lifetime_oracle import EMPTY, address
 from linux_oracle import LinuxOracle, REF_DIR, ROOT, _require as check
 from module_container_oracle import AndroidOracle, MAGIC, a64c
 from player_client_machine import PlayerRoom
-from player_machine import AX, CX, DI, DX, SI, SP, Machine, rustc_196
+from player_machine import AX, CX, DI, DX, SI, SP, Machine, backend_process_entry, rustc_196
 
 
 REF = REF_DIR / "game/libgraphwarrust.so"
@@ -50,12 +50,22 @@ def merged_events(code, connected_call):
     check(unlock.op_str == f"dword ptr [{lock}], eax" and
           (wake.mnemonic, wake.op_str, slow.mnemonic) == ("cmp", "eax, 2", "je"),
           "unlock before batch")
+    offset = None
     if connected_call:
-        check([(op.mnemonic, op.op_str) for op in code[i + 3:i + 6]] == [
+        head = [(op.mnemonic, op.op_str) for op in code[i + 3:i + 6]]
+        if head == [
             ("mov", "rax, qword ptr [rsp + 0xf8]"),
             ("movabs", "rcx, 0x8000000000000000"),
             ("cmp", "rax, rcx"),
-        ] and code[i + 6].mnemonic == "jne", "connection result load")
+        ] and code[i + 6].mnemonic == "jne":
+            offset = 0xF8
+        elif (head[:2] == [("mov", "rax, qword ptr [rsp + 0xc8]"), ("cmp", "rax, r14")]
+              and code[i + 5].mnemonic == "jne"):
+            check(sum(op.mnemonic == "movabs" and op.op_str == "r14, 0x8000000000000000"
+                      for op in code[:i]) == 1, "missing batch sentinel")
+            offset = 0xC8
+        else:
+            raise AssertionError("connection result load")
         registers = ()
         cursor, tag = x86_const.UC_X86_REG_RBP, "rsi, qword ptr [rbp - 0x48]"
     else:
@@ -65,7 +75,7 @@ def merged_events(code, connected_call):
         cursor, tag = x86_const.UC_X86_REG_R13, "rsi, qword ptr [r13 - 0x48]"
     loads = [ins for ins in code[i + 4:] if ins.mnemonic == "mov" and ins.op_str == tag]
     check(len(loads) == 1, "event tag load")
-    return start.address, loads[0].address, registers, cursor
+    return start.address, loads[0].address, registers, cursor, offset
 
 
 def backend_epilogue(code, call):
@@ -131,7 +141,7 @@ class Poll(PlayerRoom):
             drain = method(self, CONNECTION, "process", legacy_params="<S>", optional=True)
             if inline_events:
                 check(events is None and apply is None, "expected inlined batch and event loop")
-                events, apply, self.batch_regs, self.cursor = merged_events(
+                events, apply, self.batch_regs, self.cursor, self.batch_offset = merged_events(
                     body(self, process), drain is not None
                 )
                 print("inline event loop", hex(events), hex(apply))
@@ -165,14 +175,9 @@ class Poll(PlayerRoom):
 
     def player_frame(self, lan, process):
         """Keep the standalone tail jump and the two non-tail call sites distinct."""
-        backend = "::GraphwarBackend>::process"
-        frames = {pc for pc, name in self.symbols
-                  if name == LEGACY_BACKEND or name.endswith(backend) or backend + "::<" in name}
-        if frames:
-            check(len(frames) == 1, ("ambiguous backend", frames))
-            [self.entry] = frames
-        else:
-            self.entry = self.pick(ROOT_PROCESS)
+        entry = backend_process_entry(self)
+        standalone = entry is not None
+        self.entry = entry if standalone else self.pick(ROOT_PROCESS)
         code = body(self, self.entry)
         lan_call = edge(self, code, lan)
         call = edge(self, code, process, ("call", "jmp"))
@@ -180,18 +185,18 @@ class Poll(PlayerRoom):
         self.broker_after = call.address + call.size
         check(self.lan_after < call.address, "LAN must precede broker")
         if self.standalone_call:
-            check(frames and call.mnemonic == "call", "expected standalone backend call")
+            check(standalone and call.mnemonic == "call", "expected standalone backend call")
             ret, self.frame_size = backend_epilogue(code, call)
             self.trace(self.broker_after, self.after_call)
             self.trace(ret, self.backend_return)
-        elif frames:
+        elif standalone:
             check(call.mnemonic == ("call" if self.previous else "jmp"), "backend broker transfer")
         else:
             check(not self.previous and call.mnemonic == "call", "unexpected inline broker ABI")
             self.inline = InlineBackend(self, self.backend, code, call)
             check(self.lan_after == self.inline.guard, "LAN return to broker guard")
             self.trace(self.broker_after, self.after_call)
-        print("broker", call.mnemonic, hex(call.address), "in", "backend" if frames else "root")
+        print("broker", call.mnemonic, hex(call.address), "in", "backend" if standalone else "root")
 
     def backend_return(self, u):
         check(u.reg_read(SP) == self.entry_sp and self.rq(self.entry_sp) == self.RET_SENTINEL,
@@ -336,7 +341,9 @@ class Poll(PlayerRoom):
             if self.batch_regs:
                 check(tuple(map(u.reg_read, self.batch_regs)) == self.header, "batch registers changed")
             else:
-                check(u.reg_read(SP) + 0xF8 == self.batch, "inlined connection result address")
+                check(u.reg_read(SP) + self.batch_offset == self.batch, "inlined connection result address")
+                if self.batch_offset == 0xC8:
+                    check(u.reg_read(x86_const.UC_X86_REG_R14) == 1 << 63, "batch sentinel changed")
         else:
             args = [u.reg_read(r) for r in (DI, SI, DX)]
             want = ([self.summary] if self.previous else []) + [self.slot, self.batch]

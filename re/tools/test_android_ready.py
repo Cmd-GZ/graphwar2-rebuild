@@ -100,6 +100,44 @@ class SplitNodeSpillTest(unittest.TestCase):
 
 
 class GridReleaseTest(unittest.TestCase):
+    def test_stack_pointer_setup_before_drop(self):
+        code = {
+            4: ("add", "x20, sp, #0x1a0"),
+            8: ("ldr", "x1, [sp, #0x200]"),
+            12: ("cbz", "x1, #0x1c"),
+            16: ("mov", "x0, x19"),
+            20: ("mov", "w2, #1"),
+            24: ("bl", "#0x400"),
+            28: ("ldr", "x9, [sp, #0x70]"),
+            32: ("ldr", "x8, [x9, #0x10]"),
+            36: ("sub", "x8, x8, #1"),
+            40: ("str", "x8, [x9, #0x10]"),
+            44: ("ldr", "x9, [sp, #0x88]"),
+            48: ("ldr", "x8, [x9, #0x10]"),
+            52: ("add", "x8, x8, #1"),
+            56: ("str", "x8, [x9, #0x10]"),
+            60: ("ldr", "w8, [sp, #0xac]"),
+            64: ("tbz", "w8, #0, #0x50"),
+        }
+
+        def end(fragment):
+            return inline_release_end(fragment, 0, 0x400, 0x70, 0x88)
+
+        self.assertEqual(end(code), 60)
+        for pc in code:
+            with self.subTest(omitted=pc), self.assertRaises((AssertionError, ValueError)):
+                end(code | {pc: ("nop", "")})
+        for pc, inst in (
+            (4, ("add", "x20, sp, #0x198")),
+            (8, ("ldr", "x1, [sp, #0x208]")),
+            (28, code[44]),
+            (44, code[28]),
+            (60, ("ldr", "w8, [sp, #0x88]")),
+            (64, ("tbz", "w8, #0, #0x4c")),
+        ):
+            with self.subTest(pc=pc), self.assertRaises((AssertionError, ValueError)):
+                end(code | {pc: inst})
+
     def test_release_uses_the_original_loader_and_owner(self):
         code = {
             4: ("ldr", "x21, [sp, #0x88]"),

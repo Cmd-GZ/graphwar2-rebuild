@@ -67,7 +67,7 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕[26 个研究接口](06-verification.md#686-离线对局和关卡工具从哪层引入)涉及回合表、关卡生成参数、函数表、面板时钟和离线对局事件。使用方直接引入 `turn_probe`、`level_catalog`、`function_probe`、`turnstate` 和 `offline_events`。[数学工具](06-verification.md#687-解析和轨迹工具从哪层引入)从 `token`、`evolution_trials`、`sampler`、`plane` 和 `shot_settle` 取研究用的解析、演化、轨迹和判定接口。
 
-〔观测〕[界面、网络与回放模型](06-verification.md#688-界面网络与回放模型从哪层引入)也从 `gw2_rebuild::_scaffold` 下直接引入。按钮、长按、广告开关分别用 `graphwar_button_model`、`graphwar_long_press_animation_model`、`graphwar_ad_switch_model`。网络汇总用 `lan_runtime` 和 `broker_runtime`。[两种目录轮询](06-verification.md#694-房间列表轮询如何交出统计) 在玩家库直接调用 `process()`。研究代码用 `process_observed()` 取得当次统计，或向 `process` 传入可变统计引用。内存回放与解压辅助用 `replay`。
+〔观测〕[界面、网络与回放模型](06-verification.md#688-界面网络与回放模型从哪层引入)也从 `gw2_rebuild::_scaffold` 下直接引入。按钮、长按、广告开关分别用 `graphwar_button_model`、`graphwar_long_press_animation_model`、`graphwar_ad_switch_model`。网络汇总用 `lan_runtime` 和 `broker_runtime`。[两种目录轮询](06-verification.md#694-房间列表轮询如何交出统计) 在玩家库直接调用 `process()`。研究代码用 `process_observed()` 取得当次统计，或向 `process` 传入可变统计引用。[后端帧入口](06-verification.md#696-后端怎样调用回放和客户端) 在玩家版也是 `process()`，研究版接收回放和客户端两项驱动。内存回放与解压辅助用 `replay`。
 
 〔观测〕时钟的离线换算、回合时限和位型常量由研究测试直接引入。设置冻结时刻、清除冻结和读取累计时长的实验接口只随研究用的 `tick_probe` 编译。远端消息测试直接引用模拟宿主和标签表，分发器只在研究配置下引用日志与查找探针。回放列表的离线宿主改由两套测试直接引入，控制器仍在研究配置下加载目录诊断。回放读取器不再加载离线模型。录制器移除了对布局常量和压缩工具的导出。事件、连接、容器和玩家资料等模块的测试直接从各自的研究模块导入布局、消息标签和注册表。根节点用于诊断的注册总数与导入也由研究侧提供。离线测试通过正式客户端安装录制器，仍需文件操作与保存时钟替身。全部 82 个原版模块及 `lib.rs` 都已撤下对 `re_meta` 的直接引用，原有模块登记与元数据文件仍在研究目录。研究测试需要布局、编号或注册表时，从 `_scaffold::re_meta` 取值。士兵、靶子和对局状态三个管理器的队列检查方法只在研究配置下定义。
 

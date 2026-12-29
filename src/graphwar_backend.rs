@@ -121,11 +121,11 @@ impl GraphwarBackend {
     /// before polling LAN and the broker, even if no new room is available.
     pub fn process(
         &mut self,
-        replay_frame: impl FnOnce(
+        #[cfg(not(feature = "player-build"))] replay_frame: impl FnOnce(
             &mut crate::graphwar_replay_player::GraphwarReplayPlayer,
             &mut GraphwarGameClient,
         ),
-        client_frame: impl FnOnce(&mut GraphwarGameClient, bool),
+        #[cfg(not(feature = "player-build"))] client_frame: impl FnOnce(&mut GraphwarGameClient, bool),
     ) {
         use crate::graphwar_game_state_manager::{GraphwarGameState, GraphwarGameStateManager};
         use crate::graphwar_mode_manager::GraphwarModeManager;
@@ -134,8 +134,14 @@ impl GraphwarBackend {
 
         if let Some(client) = &mut self.client {
             if let Some(player) = &mut self.replay {
+                #[cfg(feature = "player-build")]
+                player.process(client);
+                #[cfg(not(feature = "player-build"))]
                 replay_frame(player, client);
             }
+            #[cfg(feature = "player-build")]
+            client.process();
+            #[cfg(not(feature = "player-build"))]
             client_frame(client, self.replay.is_some());
         }
         if let (Some(lan), Some(server), Some(client)) =

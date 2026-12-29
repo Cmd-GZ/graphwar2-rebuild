@@ -1498,8 +1498,10 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         while Instant::now() < deadline {
             backend.borrow_mut().process(
+                #[cfg(not(feature = "player-build"))]
                 |player, core| player.process(core),
-                |core, _| { core.process(); },
+                #[cfg(not(feature = "player-build"))]
+                |core, _| core.process(),
             );
             if let Some(client) = backend.borrow().client.as_ref() {
                 if pred(client) {

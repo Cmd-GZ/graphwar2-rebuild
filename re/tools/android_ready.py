@@ -57,6 +57,7 @@ class Image(A64):
         self.uc.hook_add(UC_HOOK_CODE, self.step)
         self.root, self.backend, self.loader = self.alloc(0x1800), self.alloc(96), self.alloc(32)
         self.node_reloads = {}
+        self.reversed_sites = ()
         self.handlers = {}
         self.source = ROOT / "src/graphwar_root_node.rs"
         print(self.digest, f"ready={self.ready:#x}")
@@ -103,6 +104,57 @@ class Image(A64):
         """Trace the saved Node words used by the later holder casts."""
         first, fifth = sites[0], sites[4]
         setup = [self.code[p] for p in range(fifth - 24, fifth, 4)]
+        if ("ldp", "x1, x0, [sp, #0x98]") in setup or self.code.get(first - 76) == (
+            "stp", "x19, x20, [sp, #0xe0]"
+        ):
+            # Node itself keeps the usual word order. Two independent saves
+            # put its second word below its first for later paired reloads.
+            seventh = sites[6]
+            pair, low, high = first - 76, first + 56, first - 64
+            eq(self.code[pair], ("stp", "x19, x20, [sp, #0xe0]"))
+            eq(self.code[high], ("str", "x19, [sp, #0xa0]"))
+            eq(self.code[low], ("str", "x20, [sp, #0x98]"))
+            eq(self.code[first - 12], ("mov", "x1, x20"))
+            eq(self.code[first - 8], ("mov", "x0, x19"))
+            check_preserved(self, pair + 4, first - 8, 19)
+            # Capstone also reports x20 as written by this CMP alias.
+            check_preserved(self, pair + 4, pair + 8, 20)
+            eq(self.code[pair + 8], ("cmp", "x20, #0"))
+            check_preserved(self, pair + 12, low, 20)
+            second = sites[1]
+            eq(self.code[second - 56], ("ldr", "x20, [sp, #0x98]"))
+            eq(self.code[second - 12], ("ldr", "x0, [sp, #0xa0]"))
+            eq(self.code[second - 8], ("mov", "x1, x20"))
+            for site in sites[2:4]:
+                eq(self.code[site - 56], ("ldp", "x19, x20, [sp, #0x98]"))
+                eq(self.code[site - 12], ("mov", "x1, x19"))
+                eq(self.code[site - 8], ("mov", "x0, x20"))
+            for site in sites[4:6]:
+                eq(self.code[site - 8], ("ldp", "x1, x0, [sp, #0x98]"))
+            eq(self.code[seventh - 12], ("ldp", "x20, x0, [sp, #0x98]"))
+            eq(self.code[seventh - 8], ("mov", "x1, x20"))
+            # Exclude overlapping direct stack stores before the last paired reload.
+            cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+            cs.detail = True
+            words = list(cs.disasm(self.rd(pair, seventh - pair), pair))
+            eq(len(words) * 4, seventh - pair)
+            widths = {"stp x": 16, "str x": 8, "str w": 4, "strb w": 1}
+            for ins in words:
+                eq(any(ins.reg_name(r) in ("sp", "wsp") for r in ins.regs_access()[1]), False)
+                if ins.address in (pair, low, high) or not ins.mnemonic.startswith("st"):
+                    continue
+                if "[sp" not in ins.op_str:
+                    continue
+                key = f"{ins.mnemonic} {ins.op_str[0]}"
+                eq(key in widths, True)
+                span = widths[key]
+                addr = ins.operands[-1].mem
+                eq(addr.index, 0)
+                for off in (0x98, 0xe0):
+                    eq(addr.disp + span <= off or addr.disp >= off + 16, True)
+            self.reversed_sites = sites[4:7]
+            self.node_stores = pair, high, low
+            return
         if ("ldr", "x19, [sp, #0x88]") in setup or ("ldr", "x1, [sp, #0x98]") in setup:
             # Split spills after the input lookup. The first word is reloaded
             # for IAP_holder and the second for GraphwarAdSwitch.
@@ -156,13 +208,24 @@ class Image(A64):
         # Supply one synthetic live pair to the clone check and to the
         # register or spill sources from which ready passes an owned value.
         parts = []
+        if end in self.reversed_sites:
+            # Execute the three actual stores before starting the clipped path.
+            self.put(19, NODE[0])
+            self.put(20, NODE[1])
+            for pc in self.node_stores:
+                self.execute(pc, pc + 4)
+            self.put(19, 0)
+            self.put(20, 0)
+            eq(self.rd(SP + 0x98, 16), pack(NODE[1], NODE[0]))
         for p in range(begin, end, 4):
             op, arg = self.code[p]
             if op == "mov" and (m := re.fullmatch(r"x([01]), x(\d+)", arg)):
                 index = int(m[1])
                 source = int(m[2])
                 reload = self.node_reloads.get(end)
-                if reload and index == reload[2]:
+                if end in self.reversed_sites:
+                    eq((end, index, source), (self.reversed_sites[2], 1, 20))
+                elif reload and index == reload[2]:
                     eq(source, reload[0])
                     self.wq(SP + reload[1], NODE[index])
                 elif source == 20 and ("ldr", "x20, [sp, #0x30]") in (
@@ -177,6 +240,8 @@ class Image(A64):
                 index = int(m[1])
                 self.wq(SP + int(m[2], 16), NODE[index])
                 parts.append(index)
+            if op == "ldp" and end in self.reversed_sites:
+                parts.extend((0,) if end == self.reversed_sites[2] else (0, 1))
             if op == "ldp" and (m := re.fullmatch(r"x0, x1, \[sp, #(0x[0-9a-f]+)\]", arg)):
                 # The paired reload must use the spill of the first cast's two registers.
                 source = f"x20, x19, [sp, #{m[1]}]"
@@ -190,7 +255,11 @@ class Image(A64):
                 else:
                     eq(arg.startswith("x0, sp, #"), True)
                     ptr = SP + int(arg.split("#")[1], 16)
-                self.wr(ptr, pack(*NODE))
+                if end in self.reversed_sites:
+                    eq(ptr, SP + 0xe0)
+                    eq(self.rd(ptr, 16), pack(*NODE))
+                else:
+                    self.wr(ptr, pack(*NODE))
         eq(sorted(parts), [0, 1])
 
     def root_lookup(self, resume, query):
@@ -439,7 +508,9 @@ class Image(A64):
                 self.reset()
                 self.handles(clone, site)
                 self.handlers.update({rtti: check, class_id: lambda: self.put(0, 107), dynamic: isa})
-                self.execute(clone, branch_pc + 4 if ok else panic)
+                self.execute(clone, site)
+                eq((self.get(0), self.get(1)), NODE)
+                self.execute(site, branch_pc + 4 if ok else panic)
                 eq(self.log, ["clone", "cast", "class"])
                 if ok:
                     eq(self.rd(dest, 24), pack(0, *NODE))
@@ -513,9 +584,12 @@ class Image(A64):
             eq(self.code[start - 8], ("str", "x20, [sp, #0x98]"))
             eq(self.code[start - 4], ("str", "x21, [sp, #0x88]"))
             reload_at -= 8
+        elif self.reversed_sites:
+            eq(self.code[start - 4], ("str", "x20, [sp, #0x98]"))
+            reload_at -= 4
         op, arg = self.code[reload_at]
         spill = op == "ldr" and re.fullmatch(rf"x{owner}, \[sp, #(0x[0-9a-f]+)\]", arg)
-        if self.node_reloads:
+        if self.node_reloads or self.reversed_sites:
             eq(bool(spill), True)
         if spill:
             slot = f"[sp, #{spill[1]}]"
@@ -651,6 +725,14 @@ class Image(A64):
         if self.original:
             eq((begin, site, self.bl[site], last), (0x39B728, 0x39B798, 0x4C4964, 0x39B7A8))
 
+        if self.reversed_sites:
+            # x20 carries the second word from the switch cast along the live branch.
+            eq(self.code[site - 52], ("tbz", f"w8, #0, #{site - 36:#x}"))
+            check_preserved(self, self.reversed_sites[-1] - 8, site - 52, 20)
+            check_preserved(self, site - 36, site - 8, 20)
+            eq(self.code[site - 16], ("ldr", "x0, [sp, #0xa0]"))
+            eq(self.code[site - 8], ("mov", "x1, x20"))
+
         def observe(uc, _access, addr, n, value, _):
             if addr in (self.backend + 16, self.loader):
                 eq(n, 8)
@@ -712,6 +794,25 @@ class Image(A64):
             self.uc.hook_del(hook)
 
 
+def missing_node_word(path, image):
+    """Require actual stores and loads, even if the decoded listing still contains them."""
+    pair, high, low = image.node_stores
+    fifth, sixth, seventh = image.reversed_sites
+    for pc in (pair, high, low, fifth - 8, sixth - 8, seventh - 12, seventh - 8):
+        vm = Image(path)
+        vm.wr(pc, struct.pack("<I", 0xD503201F))
+        try:
+            vm.casts()
+        except AssertionError as error:
+            actual, expected = error.args[0]
+            wanted = pack(*NODE) if pc == pair else pack(NODE[1], NODE[0]) if pc in (high, low) else NODE
+            eq(expected, wanted)
+            eq(actual == expected, False)
+            print(f"rejected missing Node transfer at {pc:#x}")
+        else:
+            raise AssertionError(("accepted missing Node transfer", hex(pc)))
+
+
 def negative():
     # Patch guest memory only, in a fresh emulator per case.
     for pc, action in [
@@ -753,6 +854,8 @@ def main():
         image.casts()
         image.input()
         image.audio()
+        if args.negative and image.reversed_sites:
+            missing_node_word(path, image)
     if args.negative:
         negative()
 

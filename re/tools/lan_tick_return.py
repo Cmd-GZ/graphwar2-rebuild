@@ -24,7 +24,7 @@ from lan_lifetime_oracle import Lan, NS, PORT, address
 from linux_oracle import LinuxOracle, _require as check, jsonl
 from module_container_oracle import AndroidOracle
 from setup_pair import WRITER
-from player_machine import AX, CX, DI, DX, IP, SI, SP, XMM0, Machine, rustc_196
+from player_machine import AX, CX, DI, DX, IP, SI, SP, XMM0, Machine, backend_process_entry, rustc_196
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
 
 
@@ -125,7 +125,6 @@ ROOT_PROCESS = "::GraphwarRootNode as godot_core::gen::classes::node::re_export:
 
 LAN = "graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6"
 BROKER = "graphwar_server_broker_handler::GraphwarServerBrokerHandler"
-LEGACY_BACKEND = "gw2_rebuild::graphwar_backend::GraphwarBackend::process"
 
 
 def method(vm, owner, name, *, generic="", legacy_params="", optional=False):
@@ -312,15 +311,8 @@ class Player(Machine):
         self.broker_slot = backend + 0x228
         self.stack_top = self.STACK_BASE + self.STACK_SIZE - 0x2000
         self.now = 100 * NS
-        frames = {pc for pc, name in self.symbols
-                  if name == LEGACY_BACKEND or
-                  ("::GraphwarBackend>::process::<" in name and
-                   "::GraphwarRootNode>::pump_live_backend_frame::" in name)}
-        if frames:
-            check(len(frames) == 1, ("live backend", frames))
-            [frame_pc] = frames
-        else:
-            frame_pc = self.pick(ROOT_PROCESS)
+        entry = backend_process_entry(self)
+        frame_pc = self.pick(ROOT_PROCESS) if entry is None else entry
         lan = method(self, LAN, "process")
         recv = self.pick("::udp::UdpSocket>::recv_from")
         send = self.pick("::socket::UdpSocket>::send_to")
@@ -328,7 +320,7 @@ class Player(Machine):
         backend_code, lan_code = body(self, frame_pc), body(self, lan)
         call = edge(self, backend_code, lan)
         self.broker_edge = edge(self, backend_code, broker, ("call", "jmp"))
-        self.inline = None if frames else InlineBackend(self, backend, backend_code, self.broker_edge)
+        self.inline = None if entry is not None else InlineBackend(self, backend, backend_code, self.broker_edge)
         self.direct_broker = (not self.inline and self.broker_edge.mnemonic == "call" and
                               self.direct_broker_call(backend_code, self.broker_edge))
         if self.inline:

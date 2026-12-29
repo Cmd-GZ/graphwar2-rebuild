@@ -169,11 +169,16 @@ def inline_release_end(code, update, free, loader, owner, registers=False):
         return int(hit[1], 16)
 
     pc = update + 4
+    stack_address = code[pc] == ("add", "x20, sp, #0x1a0")
     if registers:
         spill(pc, "x21")
         eq(code[pc + 4][0], "add")
         eq(re.fullmatch(r"x20, sp, #0x[0-9a-f]+", code[pc + 4][1]) is not None, True)
         pc += 8
+    elif stack_address:
+        # ready prepares a stack address before freeing the name copy.
+        eq(code[pc + 4], ("ldr", "x1, [sp, #0x200]"))
+        pc += 4
     elif code[pc][0] == "adrp":
         # Some layouts schedule a page lookup and stack address before the drop.
         for off, op, operands in (
@@ -202,6 +207,8 @@ def inline_release_end(code, update, free, loader, owner, registers=False):
         pc += 12
     flag = spill(pc, "w8")
     eq(len({size, loader, owner, flag}), 4)
+    if stack_address:
+        eq(code[pc + 4], ("tbz", f"w8, #0, #{pc + 20:#x}"))
     return pc
 
 

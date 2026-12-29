@@ -267,6 +267,9 @@ def verify(path, role, rows, target=None, *, root=False):
         compile_batch(label, lines, expected, names)
     if any(n == "LanTickSummary" for _, _, n in rows):
         compile_batch("network-signatures", network_signatures(role))
+        backend = "gw2_rebuild::graphwar_backend::GraphwarBackend"
+        frame = f"{backend}::process" if target else "|b| b.process(|_, _| {}, |_, _| {})"
+        compile_batch("backend-frame", [f"const _: fn(&mut {backend}) = {frame};"])
         broker = "gw2_rebuild::graphwar_server_broker_handler"
         handler = f"{broker}::GraphwarServerBrokerHandler"
         compile_batch(

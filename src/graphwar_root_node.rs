@@ -2131,9 +2131,8 @@ impl GraphwarRootNode {
         #[cfg(not(feature = "player-build"))]
         let mut ticks_stepped = 0;
         self.backend.borrow_mut().process(
+            #[cfg(not(feature = "player-build"))]
             crate::graphwar_replay_player::GraphwarReplayPlayer::process,
-            #[cfg(feature = "player-build")]
-            |core, _| core.process(),
             #[cfg(not(feature = "player-build"))]
             |core, replay| ticks_stepped = self.diag_process_client(core, replay),
         );

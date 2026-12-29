@@ -19,7 +19,7 @@ from event_codec_oracle import replay
 from game_client_oracle import ClientRuntime, PROFILE, START, HIGH
 from linux_oracle import REF_DIR, SHA256, emu
 from player_client_machine import PlayerRoom
-from player_machine import Machine, DI, SI, DX, IP, client_process_entry, rustc_196
+from player_machine import Machine, DI, SI, DX, IP, backend_process_entry, client_process_entry, rustc_196
 from replay_player_oracle import tables
 from replay_reader_oracle import SNAPSHOT
 from screenshot_lifetime import player_shift
@@ -165,12 +165,6 @@ class Run:
             self.start = m.pick("::GraphwarBackend>::start_client_to_replay")
             self.decode = m.pick("::GraphwarEvent>::deserialize")
             self.command = m.pick("::GraphwarRootNode>::process_button_pressed")
-            frames = [
-                p
-                for p, n in m.symbols
-                if n.endswith("::GraphwarBackend>::process")
-                or ("::GraphwarBackend>::process::<" in n and "::pump_live_backend_frame::" in n)
-            ]
             receive = m.pick("::GraphwarRemoteEventHandler>::handle_server_remote_event")
             watch = {
                 name: m.pick("::GraphwarReplayPlayer>::" + method)
@@ -186,9 +180,8 @@ class Run:
             # Check the permissions callback store and the video writer symbol.
             shift = player_shift(m, m.pick("::GraphwarRootNode>::request_permissions_result"))
             mode, slot = 0x204 + shift, 0x168 + shift
-            if frames:
-                [self.frame] = frames
-            else:
+            self.frame = backend_process_entry(m)
+            if self.frame is None:
                 self.frame, self.frame_end, self.frame_root = inline_frame(m, watch, slot)
         else:
             # Let the original RandomState accessors share one ELF TLS block.
