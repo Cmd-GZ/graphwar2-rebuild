@@ -25,6 +25,8 @@ from unicorn.x86_const import UC_X86_REG_RBX as BX
 from game_client_oracle import HIGH, START
 from linux_oracle import _require as check
 from player_client_machine import PlayerRoom
+from history_recording_pair import arm_owner, REGISTRY
+from room_recorder_pair import RecorderSymbols
 from player_machine import AX, DI, SI, DX, CX, IP
 from state_callbacks_oracle import Probe as Client
 
@@ -158,12 +160,37 @@ def writeq(m, a, v):
     m.wr(a, pack(v & MASK))
 
 
+class ReplayRoom(RecorderSymbols, PlayerRoom):
+    """Keep PlayerRoom's offline host for both mangling schemes."""
+
+
+def legacy_getters(m, registry, clock, game):
+    """Identify erased get_module<T> by the Rc returned for this client's registry."""
+    check(m.rq(registry + 16) == 0 and clock != game, "registry or modules")
+    wanted = {clock: ("T", "GraphwarTickHandler"), game: ("S", "GraphwarGameStateManager")}
+    result = {}
+    for pc in m.sites(REGISTRY + "::get_module"):
+        rc = m.invoke(pc, registry + 24)
+        check(m.rq(registry + 16) == 0, "unbalanced registry")
+        if not rc:
+            continue
+        check(rc in m.owners and m.rq(rc) == 2, "unexpected client clone")
+        m.wr(rc, pack(1))
+        if rc in wanted:
+            label, owner = wanted[rc]
+            check(m.owners[rc] == owner, "wrong replay module owner")
+            check(label not in result.values() and pc not in result, "duplicate replay getter")
+            result[pc] = label
+    check(sorted(result.values()) == ["S", "T"], "missing replay getter")
+    return result
+
+
 class Run:
     def __init__(self, path: Path | None, data: Case, *, video=False):
         self.inline_step = video and data.op == "step"
         self.player = bool(path)
         self.data = data
-        m = self.m = PlayerRoom(path, 77) if path else Client(77)
+        m = self.m = ReplayRoom(path, 77) if path else Client(77)
         self.modules = m.rq(m.client + 64)
         check(m.rq(self.modules + 48) == 22, "registry size")
         self.h = m.managers[1] - 24
@@ -287,6 +314,9 @@ class Run:
         m = self.m
 
         def methods(owner, name):
+            if m.legacy:
+                path = arm_owner(owner) + "::" + name
+                return [(pc, n) for pc, n in m.symbols if n == path]
             key = "::" + owner + ">::" + name
             return [
                 (pc, s)
@@ -296,7 +326,7 @@ class Run:
                 and not s.endswith("}")
             ]
 
-        self.own = {
+        self.own = legacy_getters(m, self.modules, self.h, self.s) if m.legacy else {
             m.pick(
                 "::GraphwarModuleContainer>::get_module::<gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler>"
             ): "T",
@@ -306,7 +336,7 @@ class Run:
         }
         [(e, s)] = methods("GraphwarReplayPlayer", "inject_events")
         self.entry = {"inject": e, "step": e}
-        if s.endswith((">::inject_events", "::graphwar_game_client::GraphwarGameClient>")):
+        if m.legacy or s.endswith((">::inject_events", "::graphwar_game_client::GraphwarGameClient>")):
             self.wrap = self.client
         else:
             check(s.endswith("::graphwar_root_node::RootReplayTarget>"), s)

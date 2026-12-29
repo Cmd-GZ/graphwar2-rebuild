@@ -18431,3 +18431,29 @@ cargo build --offline --locked --release -p gw2-re --example replay_receipt_play
   --reader "$B/replay_receipt_playback" --jobs 8 "${L[@]}"
 "$P" -B re/tools/replay_window_playback.py --check "${L[@]}"
 ```
+
+## 755. 旧式符号下的跳转和回放借用
+
+〔观测〕§741 支持了四段录制的播放，但单独运行[尾段跳转](../tools/replay_seek_tail.py)时，rustc 1.96.0 默认符号库仍在解析 `CURRENT_ID` 时中止。[注入检查](../tools/replay_injection_scope.py)也找不到按目标类型区分的两个 `get_module`。这两项当时都没有执行到对局结果比较。
+
+〔观测〕用 `c7ba121c` 的玩家源码构建。旧式符号库的 SHA-256 前缀为 `d0235acb`。从后端 `0x405f70` 内的 `0x405fac` 和 `0x405fb5` 分别核对回放、客户端两次调用，目标为 `0x3e97d0` 和 `0x5010f0`。客户端的接收者在 RDI，另核对其事件队列。旧式符号省去了模块查询的类型参数。用该客户端已装配的 22 项注册表逐个调用同名查询，核对返回的 `Rc` 地址、所属类型和强引用计数，再归还临时引用。时钟和游戏状态两处分别为 `0x5042c0` 和 `0x504770`。这些地址仅对应本次复原库。
+
+〔观测〕倒转查询顺序仍是同一对。分别漏掉、重复任一入口，以及交换两个对象的类型，五项均被[检查](../tools/legacy_replay_controls.py)拒绝。每次检查后都回读注册表借用和模块引用计数。合计 25 项反例，包含 §741 的 20 项。
+
+〔观测〕对 Linux 原件重做五条跳转轨迹的 73 个边界，以及四段录制和五组对照。1.99.1 普通、录像及 1.96.0 旧式、v0 四份库均吻合。注入检查另比对调用次序、派发、时钟、借用和受控失败入口，三份普通库各 52 例，录像库 68 例。普通库不据此取得录像版首检查点、单步与暂停的全部覆盖。§754 的同一受控输入也产生相同结果表。这里只验证离线后端，不含视频编码、设备输出或实际用户存档。
+
+以下变量依次指定三份普通库和一份录像库，均保留符号。
+
+```bash
+L=()
+for lib in "$PLAYER" "$LEGACY_SO" "$V0_SO" "$VIDEO"; do
+  L+=(--player "$lib")
+  "$P" -B re/tools/replay_seek_tail.py --check --player "$lib"
+done
+for lib in "$LEGACY_SO" "$V0_SO"; do
+  "$P" -B re/tools/replay_injection_scope.py --check --player "$lib"
+done
+"$P" -B re/tools/replay_injection_scope.py --check --player "$PLAYER" --video "$VIDEO"
+"$P" -B re/tools/replay_window_playback.py --check "${L[@]}"
+"$P" -B re/tools/legacy_replay_controls.py --check --player "$LEGACY_SO"
+```

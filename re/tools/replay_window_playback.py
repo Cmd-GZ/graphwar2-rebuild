@@ -15,17 +15,14 @@ from pathlib import Path
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 from function_replay_loaded import Load
-from history_recording_pair import arm_owner
-from legacy_room import called
 from linux_oracle import REF_DIR, SHA256, LinuxOracle, emu
 from player_machine import (
-    DI, DX, IP, SI, SP, client_process_receiver, player_elf_machines, rustc_196,
+    DI, DX, IP, SI, SP, player_elf_machines, rustc_196,
 )
 from replay_corpus_pair import Reader, TAGS
 from replay_player_oracle import tables
-from replay_seek_tail import Player, Run, T
+from replay_seek_tail import Run, T
 from replay_window_pair import contrasts, replay, room
-from room_recorder_pair import RecorderSymbols
 
 
 # Expected file rows, execution checkpoints, clips, phase after frame 1, result.
@@ -81,22 +78,7 @@ def controls(files):
         yield key, gzip.compress(b"".join(lines), mtime=0)
 
 
-class WindowPlayer(RecorderSymbols, Player):
-    """Share legacy name resolution, keeping offline playback's clock and host."""
-
-    def client_entry(self, frame, replay):
-        if not self.legacy:
-            return super().client_entry(frame, replay)
-        assert frame is not None
-        client = self.pick("::GraphwarGameClient>::process")
-        for pc, owner in ((replay, "GraphwarReplayPlayer"), (client, "GraphwarGameClient")):
-            assert pc == called(self, frame, arm_owner(owner) + "::process", 1)
-        return client, client_process_receiver(self, client)
-
-
 class Playback(Run):
-    player_type = WindowPlayer
-
     def record(self, u, pc, *args):
         # The seek-tail fixture uses different checkpoint values.
         if args[-1] == "I":

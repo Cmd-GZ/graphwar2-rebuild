@@ -17,9 +17,12 @@ from unicorn.x86_const import UC_X86_REG_RBX as BX, UC_X86_REG_RSP as SP
 import replay_injection_scope as injection
 from event_codec_oracle import replay
 from game_client_oracle import ClientRuntime, PROFILE, START, HIGH
+from history_recording_pair import arm_owner
+from legacy_room import called
+from room_recorder_pair import RecorderSymbols
 from linux_oracle import REF_DIR, SHA256, emu
 from player_client_machine import PlayerRoom
-from player_machine import Machine, DI, SI, DX, IP, backend_process_entry, client_process_entry, rustc_196
+from player_machine import Machine, DI, SI, DX, IP, backend_process_entry, client_process_entry, client_process_receiver, rustc_196
 from replay_player_oracle import tables
 from replay_reader_oracle import SNAPSHOT
 from screenshot_lifetime import player_shift
@@ -30,7 +33,7 @@ T = 16_666_666
 COMMANDS = {"toggle": b"play_pause", "next": "\u23ed".encode(), "previous": "\u23ee\ufe0e".encode()}
 
 
-class Player(PlayerRoom):
+class Player(RecorderSymbols, PlayerRoom):
     def __init__(self, library):
         Machine.__init__(self, library)
         self.timer, self.seed = START, 12345
@@ -38,7 +41,13 @@ class Player(PlayerRoom):
         self.wr(self.profile, pack("<QQQ", 8, 1, 0) + b"".join(self.string(x) for x in PROFILE) + bytes(8))
 
     def client_entry(self, frame, replay):
-        return client_process_entry(self)
+        if not self.legacy:
+            return client_process_entry(self)
+        assert frame is not None
+        client = self.pick("::GraphwarGameClient>::process")
+        for pc, owner in ((replay, "GraphwarReplayPlayer"), (client, "GraphwarGameClient")):
+            assert pc == called(self, frame, arm_owner(owner) + "::process", 1)
+        return client, client_process_receiver(self, client)
 
     def host(self, u, name):
         if name == "clock_gettime":
@@ -152,12 +161,11 @@ def inline_frame(m, watch, slot):
 
 
 class Run:
-    player_type = Player
 
     def __init__(self, rebuilt):
         self.rebuilt = rebuilt
         self.ns_none = 1_000_000_000 if not rebuilt or rustc_196(rebuilt) else 0xFFFFFFFF
-        self.m = m = self.player_type(rebuilt) if rebuilt else ClientRuntime(12345, None, True)
+        self.m = m = Player(rebuilt) if rebuilt else ClientRuntime(12345, None, True)
         self.commands = []
         self.injected = []
         self.ranges = []
@@ -266,6 +274,8 @@ class Run:
         m.modules = self.client + 64
         assert m.rq(m.rq(m.modules) + 48) == 22
         if self.rebuilt:
+            m.handler = self.client + 8
+            assert m.rq(m.handler) == self.queue
             assert m.u32(m.pick("::GraphwarIdMaker>::get_unique_id::CURRENT_ID")) == 70
             self.tick, self.gsm = m.manager("tick_handler"), m.manager("game_state_manager")
         else:

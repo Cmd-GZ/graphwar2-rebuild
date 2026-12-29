@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 import room_recorder_pair as pair
 import replay_window_playback as p
+from replay_seek_tail import Player
+from replay_injection_scope import ReplayRoom, legacy_getters, REGISTRY
 from player_client_machine import PLAYER_CLIENT_CTOR
 import legacy_room
 from history_recording_pair import RoomSymbols, arm_owner
@@ -79,6 +81,33 @@ def check_recording(p):
             m.registered_module(pair.TCP_HANDLER, m.client)
 
 
+def check_getters(path):
+    m = ReplayRoom(path, 77)
+    registry, clock, game = m.rq(m.modules), m.tick - 24, m.gsm - 24
+    pcs = sorted(m.sites(REGISTRY + "::get_module"))
+    expected = {rc: (m.rq(rc), m.rq(rc + 16)) for rc in m.owners}
+
+    def read(sites):
+        with patch.object(m, "sites", return_value=sites):
+            try:
+                return legacy_getters(m, registry, clock, game)
+            finally:
+                assert m.rq(registry + 16) == 0
+                assert expected == {rc: (m.rq(rc), m.rq(rc + 16)) for rc in m.owners}
+
+    observed = read(pcs)
+    assert read(pcs[::-1]) == observed
+    print("paired replay getters", {tag: hex(pc) for pc, tag in observed.items()})
+    for pc, tag in observed.items():
+        with reject("missing " + tag, "missing replay getter"):
+            read([site for site in pcs if site != pc])
+        with reject("duplicate " + tag, "duplicate replay getter"):
+            read([*pcs, pc])
+    with patch.dict(m.owners, {clock: m.owners[game], game: m.owners[clock]}):
+        with reject("swapped clock and state", "wrong replay module owner"):
+            read(pcs)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--player", required=True, type=Path)
@@ -91,16 +120,17 @@ def main():
     assert rustc_196(path), "requires a rustc 1.96 build"
     outcomes.clear()
     check_recording(path)
+    check_getters(path)
     with reject("duplicate image", "duplicate or original"):
         player_elf_machines([path, path])
     with reject("unexpected compiler", "legacy manager compiler"):
         with patch("legacy_manager_sites.rustc_196", return_value=False):
-            p.WindowPlayer(path)
+            Player(path)
 
     g = p.Playback(path)
     m = g.m
     assert m.legacy
-    assert m.host.__func__ is p.Player.host and m.invoke.__func__ is p.Player.invoke
+    assert m.host.__func__ is Player.host and m.invoke.__func__ is Player.invoke
     with reject("socket call outside offline host", "send", ValueError):
         m.host(m.uc, "send")
 
@@ -195,7 +225,7 @@ def main():
     corrupt[5]["winner"] = 1
     with reject("corrupted winner after playback"):
         p.verify("empty", corrupt, source.loaded)
-    assert len(outcomes) == 20
+    assert len(outcomes) == 25
     print("PASS", len(outcomes), "negative controls")
 
 
