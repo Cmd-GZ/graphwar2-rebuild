@@ -1,5 +1,6 @@
     use crate::_scaffold::re_meta::entity_drawer as metadata;
     use super::*;
+    use crate::_scaffold::entity_drawer_model;
 
     /// 默认外观 = `GraphwarPlayerConfig::new` 那三条字面量（arm64 `0x39152c..0x3915a4`）。
     ///
@@ -67,7 +68,7 @@
         assert_eq!(texture_kind(EntityChildNode::HatSprite), Some(TextureKind::Hat));
         assert_eq!(texture_kind(EntityChildNode::NameLabel), None);
         // 缓存键要带种类：`bot_0` 在 skins 与 faces 两张表里都有，光用名字会串表。
-        for kind in entity_drawer::ENTITY_CHILD_NODES.iter().filter(|k| k.is_sprite()) {
+        for kind in entity_drawer_model::ENTITY_CHILD_NODES.iter().filter(|k| k.is_sprite()) {
             let look = EntityLook::default_look();
             assert!(look.name_for(*kind).is_some(), "{kind:?} 应该有名字");
         }
@@ -77,7 +78,7 @@
     /// 子节点顺序：前三个是 sprite，最后一个是名字标签（原版 `ENTITY_CHILD_NODES`）。
     #[test]
     fn child_node_order_is_three_sprites_then_label() {
-        let kinds = entity_drawer::ENTITY_CHILD_NODES;
+        let kinds = entity_drawer_model::ENTITY_CHILD_NODES;
         assert_eq!(kinds.len(), 4);
         assert_eq!(LAYER_COLORS.len(), 3, "三层贴图各有颜色");
         for (i, kind) in kinds.iter().enumerate() {
@@ -96,7 +97,7 @@
     #[test]
     fn layer_colors_are_distinct_and_cover_all_sprites() {
         let mut seen = std::collections::BTreeSet::new();
-        for kind in entity_drawer::ENTITY_CHILD_NODES.iter().filter(|k| k.is_sprite()) {
+        for kind in entity_drawer_model::ENTITY_CHILD_NODES.iter().filter(|k| k.is_sprite()) {
             let method = kind.texture_method().expect("sprite 一定有贴图方法名");
             let color = layer_color(method);
             // `color` 是 f32 元组，转成整数键比较。
@@ -196,7 +197,7 @@
     /// 且弧的实参就是 `docs/140` §2 的那几条立即数（10 折点 / 0.3 宽 / 关 AA / `∓H`）。
     ///
     /// 这条测试钉的是"脚手架**没有**偷偷改算术"：它把
-    /// [`entity_drawer::entity_primitives`] 原样跑一遍，逐条对形参。
+    /// [`entity_drawer_model::entity_primitives`] 原样跑一遍，逐条对形参。
     #[test]
     fn ring_issues_three_arcs_then_three_arrows_with_the_immediate_values() {
         let input = entity_drawer::EntityRingInput {
@@ -206,7 +207,7 @@
             base: None,
             color: entity_drawer::Color::from_packed_rgb(0x0068_7d),
         };
-        let prims = entity_drawer::entity_primitives(input);
+        let prims = entity_drawer_model::entity_primitives(input);
         assert_eq!(prims.len(), RING_PRIMITIVES_PER_ENTITY);
         assert_eq!(RING_PRIMITIVES_PER_ENTITY, 6);
 
@@ -216,7 +217,7 @@
 
         for (i, prim) in prims.iter().enumerate() {
             match prim {
-                entity_drawer::Primitive::Polygon { points, colors } => {
+                entity_drawer_model::Primitive::Polygon { points, colors } => {
                     assert!(i >= 3, "回跳后才绘制箭头，i={i}");
                     assert_eq!(points.len(), 3);
                     assert_eq!(colors.len(), 3, "同一个颜色 3 份（0x4b9c19/0x4b9c3c/0x4b9c5c）");
@@ -229,7 +230,7 @@
                         "d1={d1}"
                     );
                 }
-                entity_drawer::Primitive::Arc {
+                entity_drawer_model::Primitive::Arc {
                     radius: r,
                     start_angle,
                     end_angle,
@@ -351,7 +352,7 @@
         // 槽号是 `.got` 里的偏移（逐位）
         assert_eq!(calls.map(|c| c.1), [0x9bc0b8, 0x9bc0c0, 0x9bb260]);
         // 实参常量的真值（同一份 `.rodata`/立即数）
-        assert_eq!(entity_drawer::SPRITE_TEXTURE_FILTER, 4);
+        assert_eq!(entity_drawer_model::SPRITE_TEXTURE_FILTER, 4);
         assert!(entity_drawer::SPRITE_FLIP_V);
     }
 
@@ -360,7 +361,7 @@
     /// 每个 getter 的下标和原版四张表的顺序一致。
     #[test]
     fn sprite_index_mirrors_child_node_order() {
-        let sprites: Vec<EntityChildNode> = entity_drawer::ENTITY_CHILD_NODES
+        let sprites: Vec<EntityChildNode> = entity_drawer_model::ENTITY_CHILD_NODES
             .iter()
             .copied()
             .filter(|k| k.is_sprite())
@@ -371,7 +372,7 @@
         }
         assert_eq!(EntityChildNode::NameLabel.sprite_index(), None);
         // `texture_method` 与 `sprite_index` 必须同进同退（三层都有贴图方法、标签都没有）
-        for kind in entity_drawer::ENTITY_CHILD_NODES {
+        for kind in entity_drawer_model::ENTITY_CHILD_NODES {
             assert_eq!(kind.is_sprite(), kind.texture_method().is_some());
             assert_eq!(kind.is_sprite(), kind.sprite_index().is_some());
         }

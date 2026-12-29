@@ -17,10 +17,12 @@ use std::time::{Duration, Instant};
 
 use gw2_rebuild::_scaffold::player_config_file::PlayerConfigFile;
 use gw2_rebuild::_scaffold::re_meta::entity_drawer::EntityChildNode;
+use gw2_rebuild::_scaffold::entity_drawer_model::{
+    EntityDrawContext, EntityDrawerCore, EntityDrawerHost, EntityProcessContext, NameLabelContent,
+    SPRITE_TEXTURE_FILTER,
+};
 use gw2_rebuild::entity_drawer::{
-    Color as EntColor, EntityDrawContext, EntityDrawerCore, EntityDrawerHost,
-    EntityProcessContext, NameLabelContent, NameLabelLayout, SpriteTransform, Vec2 as EntVec2,
-    SPRITE_FLIP_V, SPRITE_TEXTURE_FILTER,
+    Color as EntColor, NameLabelLayout, SpriteTransform, Vec2 as EntVec2, SPRITE_FLIP_V,
 };
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};

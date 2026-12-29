@@ -227,7 +227,7 @@ fn bad_hit(code: &'static str) -> api::HitOutcome {
 mod tests {
     use super::*;
     use crate::_scaffold::axis_drawer_class::{clamp_mode, line_primitive_count};
-    use crate::axis_drawer::{self, AxisMode};
+    use crate::axis_drawer::AxisMode;
     use crate::_scaffold::api::{HIT_KEYS, OBSTACLE_KEYS, RESULT_KEYS};
 
     /// 判别值收窄：与 `axis_drawer_class.rs` 的同名规则一致（负数→0，>255→255）。
@@ -246,7 +246,7 @@ mod tests {
         for (raw, expected) in [(0u8, 0usize), (1, 2), (2, 20), (3, 102), (200, 20)] {
             assert_eq!(line_primitive_count(raw), expected, "raw={raw}");
             assert_eq!(
-                axis_drawer::line_count(AxisMode::from_raw(raw)),
+                crate::_scaffold::axis_drawer_model::line_count(AxisMode::from_raw(raw)),
                 expected,
                 "formula raw={raw}"
             );

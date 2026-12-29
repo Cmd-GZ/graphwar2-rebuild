@@ -6,23 +6,31 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gw2_rebuild::axis_drawer::{self, AxisDrawerCore, AxisDrawerHost, AxisMode};
+use gw2_rebuild::_scaffold::axis_drawer_model::{AxisDrawerCore, AxisDrawerHost};
+use gw2_rebuild::axis_drawer::{self, AxisMode};
+use gw2_rebuild::_scaffold::effect_drawer_model::{
+    EffectDrawerCore, EffectDrawerHost, EffectGroup, Particle,
+};
 use gw2_rebuild::effect_drawer::{
-    self, Color as FxColor, EffectData, EffectDrawerCore, EffectDrawerHost, EffectGroup, Particle,
-    Phase, Transform as FxTransform, Vec2D,
+    self, Color as FxColor, EffectData, Phase, Transform as FxTransform, Vec2D,
 };
 use gw2_rebuild::_scaffold::re_meta::entity_drawer::EntityChildNode;
+use gw2_rebuild::_scaffold::entity_drawer_model::{
+    EntityDrawContext, EntityDrawerCore, EntityDrawerHost, EntityProcessContext,
+    NameLabelContent, SPRITE_TEXTURE_FILTER,
+};
 use gw2_rebuild::entity_drawer::{
-    self, Color as EntColor, EntityDrawContext, EntityDrawerCore, EntityDrawerHost,
-    EntityProcessContext, NameLabelLayout, SpriteTransform, Vec2 as EntVec2, DEATH_FADE_TICKS,
-    READY_EVENTS as ENTITY_READY_EVENTS, SPRITE_FLIP_V, SPRITE_TEXTURE_FILTER,
+    self, Color as EntColor, NameLabelLayout, SpriteTransform, Vec2 as EntVec2, DEATH_FADE_TICKS,
+    READY_EVENTS as ENTITY_READY_EVENTS, SPRITE_FLIP_V,
 };
 use gw2_rebuild::_scaffold::events::Event;
+use gw2_rebuild::_scaffold::function_drawer_model::{
+    comet_head_circles, revealed_point_count, unpack_rgb_color, FunctionDrawerCore,
+    FunctionDrawerHost, DEFAULT_Z_INDEX, LINE_JOINT_MODE_ROUND,
+};
 use gw2_rebuild::function_drawer::{
-    self, comet_head_circles, revealed_point_count, unpack_rgb_color, FunctionDrawerCore,
-    FunctionDrawerHost, ADD_POINT_INDEX, COMET_ANTIALIASED, COMET_CIRCLE_COUNT,
-    COMET_CIRCLE_RADII, COMET_FILLED, COMET_WIDTH, DEFAULT_Z_INDEX, LINE_JOINT_MODE_ROUND,
-    LINE_WIDTH, MISSING_OWNER_COLOR_PACKED,
+    self, ADD_POINT_INDEX, COMET_ANTIALIASED, COMET_CIRCLE_COUNT, COMET_CIRCLE_RADII, COMET_FILLED,
+    COMET_WIDTH, LINE_WIDTH, MISSING_OWNER_COLOR_PACKED,
 };
 use gw2_rebuild::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
@@ -40,12 +48,14 @@ use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::_scaffold::obstacle_probe::ObstacleTable;
+use gw2_rebuild::_scaffold::graphwar_plane_model::{
+    GraphwarPlaneCore, PixelRect, PlaneDrawContext, PlaneHost,
+};
 use gw2_rebuild::graphwar_plane::{
-    self, obstacle_partial_update_rect, GraphwarPlaneCore, PixelRect, PlaneDrawContext, PlaneHost,
-    BOARD_ANTIALIASED, BOARD_COLOR, BOARD_FILLED, BOARD_RECT, BOARD_WIDTH, ENTITY_TAG_A,
-    ENTITY_TAG_B, FULL_CANVAS_RECT, PLANE_CHILD_CLASSES, PLANE_READY_EVENTS, RESIZED_HANDLER,
-    RESIZED_SIGNAL, Z_OFFSET_AXIS, Z_OFFSET_EFFECT, Z_OFFSET_ENTITY, Z_OFFSET_FUNCTION,
-    Z_OFFSET_OBSTACLE,
+    self, obstacle_partial_update_rect, BOARD_ANTIALIASED, BOARD_COLOR, BOARD_FILLED, BOARD_RECT,
+    BOARD_WIDTH, ENTITY_TAG_A, ENTITY_TAG_B, FULL_CANVAS_RECT, PLANE_CHILD_CLASSES,
+    PLANE_READY_EVENTS, RESIZED_HANDLER, RESIZED_SIGNAL, Z_OFFSET_AXIS, Z_OFFSET_EFFECT,
+    Z_OFFSET_ENTITY, Z_OFFSET_FUNCTION, Z_OFFSET_OBSTACLE,
 };
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
@@ -53,9 +63,8 @@ use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
-use gw2_rebuild::obstacle_drawer::{
-    ObstacleDrawerCore, ObstacleDrawerHost, IMAGE_BYTES, IMAGE_FORMAT_LA8,
-};
+use gw2_rebuild::_scaffold::obstacle_drawer_model::{ObstacleDrawerCore, ObstacleDrawerHost};
+use gw2_rebuild::obstacle_drawer::{IMAGE_BYTES, IMAGE_FORMAT_LA8};
 
 // ===========================================================================
 // 测试宿主记录器
@@ -325,7 +334,7 @@ struct RecordingEntityHost {
     sprites_created: Vec<(u64, u32, EntityChildNode, String, i32, bool)>,
     sprite_updates: Vec<(u64, SpriteTransform, bool)>,
     sprite_vis: Vec<(u64, bool)>,
-    labels_created: Vec<(u64, u32, entity_drawer::NameLabelContent)>,
+    labels_created: Vec<(u64, u32, NameLabelContent)>,
     label_updates: Vec<(u64, NameLabelLayout, bool)>,
     label_vis: Vec<(u64, bool)>,
     visible_labels: std::collections::HashMap<u64, bool>,
@@ -368,7 +377,7 @@ impl EntityDrawerHost for RecordingEntityHost {
     fn create_name_label(
         &mut self,
         entity_id: u32,
-        content: &entity_drawer::NameLabelContent,
+        content: &NameLabelContent,
     ) -> (u64, EntVec2) {
         self.next_handle += 1;
         let h = self.next_handle;

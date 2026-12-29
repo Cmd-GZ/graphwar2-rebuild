@@ -50,10 +50,10 @@ impl AxisDrawer {
         crate::_scaffold::axis_drawer_class::line_primitive_count(self.axis_mode) as i64
     }
 
-    /// 公式法数线：`axis_drawer::line_count`（闭式公式，用来对拍枚举法）。
+    /// 公式法数线：`crate::_scaffold::axis_drawer_model::line_count`（闭式公式，用来对拍枚举法）。
     #[func]
     fn axis_line_count_formula(&self) -> i64 {
-        line_count(AxisMode::from_raw(self.axis_mode)) as i64
+        crate::_scaffold::axis_drawer_model::line_count(AxisMode::from_raw(self.axis_mode)) as i64
     }
 
     /// `_draw` 被引擎调用过几次。

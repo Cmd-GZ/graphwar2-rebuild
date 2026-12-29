@@ -5,12 +5,13 @@
 //!
 //! 目标函数：`EntityDrawer::draw` = **vaddr `0x4b2890`**（体 `0x4b2890..=0x4b3fea`）。
 
+use gw2_rebuild::_scaffold::entity_drawer_model::{
+    arrow_primitives, entity_primitives, ring_primitives, Primitive, HALF_ANGLE_SWEEP_RAD,
+};
 use gw2_rebuild::entity_drawer::{
-    arrow_head, arrow_primitives, entity_primitives, half_angle, ring_primitives, segment_angles,
-    Color, EntityRingInput, Primitive, Vec2, ARROW_HALF_SPREAD_RAD, ARROW_RADIUS_DELTA,
-    ARC_ANTIALIASED, ARC_POINT_COUNT, ARC_WIDTH,
-    HALF_ANGLE_MAX_RAD, HALF_ANGLE_MIN_RAD, HALF_ANGLE_SWEEP_RAD, SEGMENT_COUNT,
-    SEGMENT_STEP2_RAD, SEGMENT_STEP_RAD,
+    arrow_head, half_angle, segment_angles, Color, EntityRingInput, Vec2, ARROW_HALF_SPREAD_RAD,
+    ARROW_RADIUS_DELTA, ARC_ANTIALIASED, ARC_POINT_COUNT, ARC_WIDTH, HALF_ANGLE_MAX_RAD,
+    HALF_ANGLE_MIN_RAD, SEGMENT_COUNT, SEGMENT_STEP2_RAD, SEGMENT_STEP_RAD,
 };
 
 fn input(v: f64, base: Option<f64>) -> EntityRingInput {
@@ -346,12 +347,14 @@ fn radius_scale_is_applied_in_f32_then_widened() {
 use gw2_rebuild::_scaffold::re_meta::entity_drawer::{
     EntityChildNode, ENTITY_DRAWER_FUNCS, ENTITY_DRAWER_INIT_ADDR, READY_FLAG_OFFSET,
 };
+use gw2_rebuild::_scaffold::entity_drawer_model::{
+    offset_triangle, ENTITY_CHILD_NODES, SPRITE_TEXTURE_FILTER,
+};
 use gw2_rebuild::entity_drawer::{
-    death_alpha, name_label_layout, offset_triangle, sprite_transform, team_mirror,
-    team_mirror_sign, NameLabelLayout, SpriteTransform, DEATH_FADE_DIVISOR, DEATH_FADE_TICKS,
-    ENTITY_CHILD_NODES, NAME_LABEL_SCENE, PIXELS_PER_UNIT_DIVISOR, READY_EVENTS,
-    RESIZED_HANDLER, RESIZED_SIGNAL, SPRITE_BASE_SIZE, SPRITE_FLIP_V, SPRITE_SCALE_DIVISOR,
-    SPRITE_SCALE_DIVISOR_NEG, SPRITE_TEXTURE_FILTER,
+    death_alpha, name_label_layout, sprite_transform, team_mirror, team_mirror_sign,
+    NameLabelLayout, SpriteTransform, DEATH_FADE_DIVISOR, DEATH_FADE_TICKS, NAME_LABEL_SCENE,
+    PIXELS_PER_UNIT_DIVISOR, READY_EVENTS, RESIZED_HANDLER, RESIZED_SIGNAL, SPRITE_BASE_SIZE,
+    SPRITE_FLIP_V, SPRITE_SCALE_DIVISOR, SPRITE_SCALE_DIVISOR_NEG,
 };
 
 // ---------------------------------------------------------------------------

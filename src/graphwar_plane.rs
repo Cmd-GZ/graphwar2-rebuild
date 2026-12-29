@@ -4,9 +4,6 @@
 use crate::graphwar_event as ge;
 use crate::obstacle_drawer::ObstacleUpdateData;
 
-#[cfg(not(feature = "player-build"))]
-pub use crate::obstacle_drawer::ObstacleUpdateData as PixelRect;
-
 /// Registered Godot class name for the plane control.
 pub const CLASS_NAME: &str = "GraphwarPlane";
 
@@ -175,9 +172,6 @@ pub fn obstacle_partial_update_rect(x: f64, y: f64, size: f64) -> ObstacleUpdate
         max_y: py.wrapping_add(r),
     }
 }
-
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/graphwar_plane_model.rs");
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_plane__tests.rs"]

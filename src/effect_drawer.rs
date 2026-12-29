@@ -2,6 +2,8 @@
 
 
 use crate::graphwar_effect_manager::EffectType;
+#[cfg(not(feature = "gdext-bindings"))]
+use crate::_scaffold::effect_drawer_model::EffectDrawer;
 
 /// Backend event names subscribed to during `EffectDrawer::ready`.
 pub const SUBSCRIBED_EVENTS: [&str; 2] = ["effect_info_event", "tick_event"];
@@ -99,9 +101,6 @@ impl Phase {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/effect_drawer_model.rs");
-
 /// Builds the board-to-control canvas transform, mirroring X when `team_overview` favors Team 2.
 pub fn board_draw_transform(size_w: f32, size_h: f32, team_overview: u32) -> Transform {
     let unit = size_w / SCALE_DIVISOR;
@@ -160,7 +159,7 @@ use {
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 use {
-    crate::{effect_drawer, graphwar_backend::GraphwarBackend},
+    crate::graphwar_backend::GraphwarBackend,
     std::{cell::RefCell, rc::Rc},
 };
 
@@ -373,14 +372,7 @@ impl IControl for EffectDrawer {
             self.diag_emit_standalone(_now, &mut emit);
         } else {
             #[cfg(not(feature = "player-build"))]
-            {
-                let now = self.now_tick() as u32;
-                let (w, h) = size();
-                let t = effect_drawer::draw_transform(w, h, self.diag_get_flip_y());
-                emit(Primitive::SetTransform(t));
-                Self::draw_groups(&self.groups, now, &mut emit);
-                self.diag_emit_standalone(now, &mut emit);
-            }
+            self.diag_draw_standalone(size, &mut emit);
         }
         #[cfg(not(feature = "player-build"))]
         self.diag_add_draw_totals(transform, circle, polygon, line);
@@ -594,7 +586,7 @@ impl EffectData {
 }
 
 #[inline]
-fn integrate(
+pub(crate) fn integrate(
     particles: &mut [EffectParticle],
     now_tick: u32,
     delta_seconds: f64,
@@ -646,7 +638,7 @@ fn integrate(
 }
 
 /// Computes a particle's canvas primitive in `f64` before narrowing vertex coordinates to `f32`.
-fn primitive(center: Vec2D, p: &EffectParticle, now_tick: u32) -> Option<Primitive> {
+pub(crate) fn primitive(center: Vec2D, p: &EffectParticle, now_tick: u32) -> Option<Primitive> {
     if !p.is_alive_at(now_tick) {
         return None;
     }
@@ -861,7 +853,7 @@ pub mod runtime {
         }
 
         /// Instantiates and fast-forwards pending effect IDs whose `start_tick <= now`.
-        pub(super) fn add_new_effects(
+        pub(crate) fn add_new_effects(
             pending: &mut Vec<u32>,
             groups: &mut HashMap<u32, EffectData>,
             manager: &GraphwarEffectManager,
@@ -892,7 +884,7 @@ pub mod runtime {
         }
 
         /// Removes expired particle groups whenever the match clock is not paused.
-        pub(super) fn remove_expired_effects(
+        pub(crate) fn remove_expired_effects(
             groups: &mut HashMap<u32, EffectData>,
             clock: &GraphwarTickHandler,
         ) {

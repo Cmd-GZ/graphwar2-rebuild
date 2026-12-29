@@ -135,7 +135,7 @@ pub struct EntityRingInput {
 }
 
 impl EntityRingInput {
-    fn arcs(self) -> [(f64, f64); SEGMENT_COUNT] {
+    pub(crate) fn arcs(self) -> [(f64, f64); SEGMENT_COUNT] {
         let half = half_angle(self.v, self.base);
         let first = self.v / ANGLE_DIVISOR;
         let second = first + SEGMENT_STEP_RAD;
@@ -145,7 +145,7 @@ impl EntityRingInput {
     }
 }
 
-fn ring_input(
+pub(crate) fn ring_input(
     id: u32,
     tick: f64,
     closing_ticks: &mut std::collections::HashMap<u32, f64>,
@@ -322,9 +322,6 @@ pub fn death_alpha(dead_ticks: u32) -> f64 {
         0.0
     }
 }
-
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/entity_drawer_model.rs");
 
 #[cfg(feature = "gdext-bindings")]
 use {

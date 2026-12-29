@@ -19,8 +19,8 @@
 //! | 类 | `AxisDrawer` | 父类 `Control` | 观测（`.rodata` 类名 + `IControl` impl） |
 //! | 属性 | `axis_mode` | `int` | 推断（`self+0x18` 是 `u8` 判别值，见 `docs/16` §18） |
 //! | 方法 | `get_axis_mode` / `set_axis_mode` | `() -> int` / `(int) -> void` | 属性的读写器 |
-//! | 方法 | `axis_line_count` | `() -> int` | 跑 [`crate::axis_drawer::axis_primitives`] 数 `Line` |
-//! | 方法 | `axis_line_count_formula` | `() -> int` | 跑闭式 [`crate::axis_drawer::line_count`] |
+//! | 方法 | `axis_line_count` | `() -> int` | 跑 [`axis_drawer_model::axis_primitives`] 数 `Line` |
+//! | 方法 | `axis_line_count_formula` | `() -> int` | 跑闭式 [`axis_drawer_model::line_count`] |
 //!
 //! 两个"数线"的方法**故意重复**：一个走图元生成、一个走闭式公式。GDScript 里断言
 //! `axis_line_count() == axis_line_count_formula()`（并且 0/2/20/102 对得上）⇒ 复原出的
@@ -55,7 +55,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 use crate::_scaffold::gdext_class::{ClassMethodInfo, CreationInfo4};
-use crate::axis_drawer::{self, AxisMode, Primitive, Vec2};
+use crate::_scaffold::axis_drawer_model;
+use crate::axis_drawer::{AxisMode, Primitive, Vec2};
+#[cfg(test)]
+use crate::axis_drawer;
 
 // ---------------------------------------------------------------------------
 // 1. GDExtension 接口（Godot 4 的 `get_proc_address` 口径，逐条照头文件）
@@ -236,7 +239,7 @@ pub(crate) fn clamp_mode(value: i64) -> u8 {
     value.clamp(0, u8::MAX as i64) as u8
 }
 
-/// 某个判别值下 `draw_line` 的**实际条数**：跑 [`axis_drawer::axis_primitives`] 数
+/// 某个判别值下 `draw_line` 的**实际条数**：跑 [`axis_drawer_model::axis_primitives`] 数
 /// `Primitive::Line`。这是"复原逻辑真的被执行了"的那个观测点。
 ///
 /// # 为什么在这里（T72 归一，不是原版的东西）
@@ -249,7 +252,7 @@ pub(crate) fn clamp_mode(value: i64) -> u8 {
 /// 与本文件 [`BOARD_SIZE`] 同源）。
 pub(crate) fn line_primitive_count(raw_mode: u8) -> usize {
     let mode = AxisMode::from_raw(raw_mode);
-    axis_drawer::axis_primitives(mode, BOARD_SIZE)
+    axis_drawer_model::axis_primitives(mode, BOARD_SIZE)
         .iter()
         .filter(|p| matches!(p, Primitive::Line { .. }))
         .count()
@@ -402,7 +405,7 @@ unsafe extern "C" fn get_axis_mode_call(
     }));
 }
 
-/// `axis_line_count() -> int`：跑一遍 [`axis_drawer::axis_primitives`] 数 `Line`。
+/// `axis_line_count() -> int`：跑一遍 [`axis_drawer_model::axis_primitives`] 数 `Line`。
 unsafe extern "C" fn axis_line_count_call(
     _ud: *mut c_void,
     instance: *mut c_void,
@@ -421,7 +424,7 @@ unsafe extern "C" fn axis_line_count_call(
     }));
 }
 
-/// `axis_line_count_formula() -> int`：跑闭式 [`axis_drawer::line_count`]（与上一个对拍）。
+/// `axis_line_count_formula() -> int`：跑闭式 [`axis_drawer_model::line_count`]（与上一个对拍）。
 unsafe extern "C" fn axis_line_count_formula_call(
     _ud: *mut c_void,
     instance: *mut c_void,
@@ -433,7 +436,7 @@ unsafe extern "C" fn axis_line_count_formula_call(
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let Some(ifc) = ifaces() else { return };
         let Some(inst) = instance_mut(instance) else { return };
-        let n = axis_drawer::line_count(AxisMode::from_raw(inst.axis_mode));
+        let n = axis_drawer_model::line_count(AxisMode::from_raw(inst.axis_mode));
         if write_int(ifc, ret, n as i64) {
             LINE_COUNT_CALLS.fetch_add(1, Ordering::Relaxed);
         }
@@ -774,9 +777,9 @@ mod tests {
         ];
         for (raw, want) in expected {
             let mode = AxisMode::from_raw(raw);
-            assert_eq!(axis_drawer::line_count(mode), want, "闭式公式 mode={raw}");
+            assert_eq!(axis_drawer_model::line_count(mode), want, "闭式公式 mode={raw}");
             assert_eq!(line_primitive_count(raw), want, "图元枚举 mode={raw}");
-            assert_eq!(line_primitive_count(raw), axis_drawer::line_count(mode));
+            assert_eq!(line_primitive_count(raw), axis_drawer_model::line_count(mode));
         }
     }
 

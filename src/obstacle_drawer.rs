@@ -95,9 +95,6 @@ pub fn sprite_transform(size: (f32, f32), flip_x: bool) -> ((f32, f32), (f32, f3
     (position, scale)
 }
 
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/obstacle_drawer_model.rs");
-
 #[cfg(feature = "gdext-bindings")]
 use {
     crate::graphwar_game_client::GraphwarGameClient,

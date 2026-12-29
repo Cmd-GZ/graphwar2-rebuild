@@ -1,7 +1,14 @@
+#[cfg(feature = "gdext-bindings")]
+use crate::effect_drawer::EffectDrawer;
+use crate::effect_drawer::{
+    ALPHA_GAIN, Color, EffectData, EffectParticle, HALF, Phase, Primitive, SCALE_DIVISOR,
+    TICKS_PER_SECOND, TICK_DELTA_SECONDS, Transform, Vec2D, board_draw_transform, integrate,
+    primitive,
+};
+
 // Standalone particle simulation and primitive collectors for offline checks.
 
-pub use EffectData as EffectGroup;
-pub use EffectParticle as Particle;
+pub use crate::effect_drawer::{EffectData as EffectGroup, EffectParticle as Particle};
 
 /// Bitmask of terminal particle phases (`{0, 1, 3, 4, 6}`) that do not transition during integration.
 pub const STATE_TERMINAL_MASK: u32 = 0x5b;

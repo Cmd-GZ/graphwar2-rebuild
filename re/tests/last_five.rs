@@ -26,6 +26,7 @@ mod button_tree;
 use gw2_rebuild::_scaffold::re_meta::button_manager as bm;
 use gw2_rebuild::_scaffold::re_meta::function_button_manager as fbm;
 use gw2_rebuild::_scaffold::re_meta::function_drawer as fd;
+use gw2_rebuild::_scaffold::function_drawer_model::CurveStore;
 use gw2_rebuild::function_drawer as fd_rt;
 use gw2_rebuild::_scaffold::re_meta::function_history_recorder as fhr;
 use gw2_rebuild::_scaffold::re_meta::obstacle_drawer as od;
@@ -168,7 +169,7 @@ fn fd_add_point_is_incremental_append() {
 /// 模型层：一条曲线第 n 帧只补新增的那段，绝不重画。
 #[test]
 fn fd_curve_store_only_appends_the_new_tail() {
-    let mut s = fd_rt::CurveStore::new();
+    let mut s = CurveStore::new();
     assert!(s.is_empty());
     // 第 1 帧：0 → 5，补 5 个点
     assert_eq!(s.points_to_append(7, 5), 5);

@@ -1,3 +1,8 @@
+use crate::function_drawer::{
+    ADD_POINT_INDEX, COMET_ANTIALIASED, COMET_FILLED, COMET_WIDTH, LINE_WIDTH, append_window,
+    comet_head_samples, function_color,
+};
+
 // Engine-free curve, draw-call and append tests.
 
 /// Deterministic model tracking how many points have been appended per curve ID.
@@ -345,30 +350,5 @@ impl FunctionDrawerCore {
             self.update_function_fade(id, fade, host);
         }
         appended
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl FunctionDrawer {
-    pub(crate) fn line(&self, id: u32) -> Option<&Gd<Line2D>> {
-        self.lines.get(&id).map(|curve| &curve.line)
-    }
-
-    pub(crate) fn written(&self, id: u32) -> Option<usize> {
-        self.lines.get(&id).map(|curve| curve.written)
-    }
-
-    pub(crate) fn appended_since(&self, id: u32, before: Option<usize>) -> usize {
-        self.written(id)
-            .unwrap_or(0)
-            .saturating_sub(before.unwrap_or(0))
-    }
-
-    pub(crate) fn alpha(&self, id: u32) -> Option<f32> {
-        self.lines.get(&id).map(|curve| curve.color.a)
-    }
-
-    pub(crate) fn line_count(&self) -> usize {
-        self.lines.len()
     }
 }

@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::graphwar_plane_model::PixelRect;
 
     #[test]
     fn canvas_and_curve_use_their_own_size_even_at_zero_width() {
@@ -47,7 +48,7 @@
     #[test]
     fn partial_update_rect_matches_the_hand_computed_pixels() {
         // (5, 5) → (600, 400)；半宽 = ceil(1.5)*20 = 40。
-        let mut plane = gp::PlaneIntent::new();
+        let mut plane = crate::_scaffold::graphwar_plane_model::PlaneIntent::new();
         let r = plane.on_obstacle_partial_update(gp::ENTITY_TAG_A, 5.0, 5.0, 1.5);
         assert_eq!(
             r,
@@ -70,7 +71,7 @@
     /// `ready_plan()` 给出的信号名 / 处理者名 / 3 个事件名就是本类用的那几个字符串。
     #[test]
     fn ready_plan_supplies_the_names_the_node_class_uses() {
-        let mut plane = gp::PlaneIntent::new();
+        let mut plane = crate::_scaffold::graphwar_plane_model::PlaneIntent::new();
         let ((signal, handler), events) = plane.ready_plan();
         assert_eq!(signal, "resized");
         assert_eq!(handler, "on_resized");
@@ -83,7 +84,7 @@
 
     #[test]
     fn process_plan_counts_rectangles_instead_of_static_call_sites() {
-        let mut plane = gp::PlaneIntent::new();
+        let mut plane = crate::_scaffold::graphwar_plane_model::PlaneIntent::new();
         assert_eq!(plane.process_plan(), (0, false));
         for count in 1..=3 {
             plane.on_obstacle_partial_update(gp::ENTITY_TAG_A, 0., 0., 0.5);

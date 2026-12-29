@@ -17,6 +17,7 @@ use gw2_rebuild::_scaffold::re_meta::graphwar_plane::{
     OBSTACLE_UPDATE_CALL_SITES, PLANE_FUNCS, PLANE_GDEXT_ENTRIES, PLANE_TAIL_CHAIN, READY_EVENTS,
     UNKNOWNS,
 };
+use gw2_rebuild::_scaffold::graphwar_plane_model::PlaneIntent;
 use gw2_rebuild::graphwar_plane::*;
 
 // ---------------------------------------------------------------------------

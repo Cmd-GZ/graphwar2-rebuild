@@ -1,3 +1,8 @@
+use crate::axis_drawer::{
+    AxisMode, Color, MAJOR_STEP, Primitive, Rect2, Vec2, X_MAX, X_MIN, Y_MAX, Y_MIN,
+    emit_primitives,
+};
+
 // Engine-free canvas adapter and counting helpers.
 
 /// Materializes the ordered list of `CanvasItem` primitives emitted by `AxisDrawer::draw`.

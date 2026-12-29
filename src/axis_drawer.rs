@@ -161,7 +161,7 @@ pub fn unit_px(size: Vec2) -> f32 {
 
 // Read the mode again after each drawing phase.
 #[inline(always)]
-fn emit_primitives<T: ?Sized>(
+pub(crate) fn emit_primitives<T: ?Sized>(
     target: &mut T,
     size: Vec2,
     mode: impl Fn(&T) -> AxisMode,
@@ -254,9 +254,6 @@ fn hline(y: f32, color: Color, width: f32) -> Primitive {
         antialiased: ANTIALIASED,
     }
 }
-
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/axis_drawer_model.rs");
 
 const _: () = {
     assert!(AxisMode::NoAxis as u8 == 0);

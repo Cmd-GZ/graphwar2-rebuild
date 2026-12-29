@@ -62,9 +62,6 @@ pub fn comet_head_samples(count: usize) -> impl Iterator<Item = (usize, f32)> {
         })
 }
 
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/function_drawer_model.rs");
-
 #[cfg(feature = "gdext-bindings")]
 use godot::{
     classes::{line_2d::LineJointMode, Control, Line2D},
@@ -223,6 +220,9 @@ impl FunctionDrawer {
         self.lines.clear();
     }
 }
+
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+include!("../re/scaffold/function_drawer_diagnostics.rs");
 
 #[cfg(all(test, feature = "gdext-bindings", not(feature = "player-build")))]
 mod tests {

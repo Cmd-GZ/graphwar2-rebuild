@@ -1,3 +1,5 @@
+use crate::_scaffold::entity_drawer_model::ENTITY_CHILD_NODES;
+use crate::_scaffold::re_meta::entity_drawer::EntityChildNode;
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
 use {
     crate::graphwar_event_queue::GraphwarEventQueue,
@@ -113,7 +115,7 @@ fn solid_texture(edge: i32, rgba: (f32, f32, f32, f32)) -> Option<Gd<Texture2D>>
 }
 
 fn layer_color(texture_method: &str) -> (f32, f32, f32, f32) {
-    let index = entity_drawer::ENTITY_CHILD_NODES
+    let index = ENTITY_CHILD_NODES
         .iter()
         .filter(|k| k.is_sprite())
         .position(|k| k.texture_method() == Some(texture_method));
@@ -712,7 +714,7 @@ impl EntityDrawer {
         let Ok(key_id) = u32::try_from(id) else {
             return;
         };
-        for kind in entity_drawer::ENTITY_CHILD_NODES {
+        for kind in ENTITY_CHILD_NODES {
             let Some(i) = kind.sprite_index() else {
                 continue;
             };

@@ -1,3 +1,9 @@
+use crate::graphwar_plane::{CANVAS_H, CANVAS_W};
+use crate::obstacle_drawer::{
+    BYTES_PER_PIXEL, IMAGE_FORMAT_LA8, ObstacleUpdateData, fill_pixels, sprite_transform,
+    update_alpha,
+};
+
 /// Host abstraction bridging [`ObstacleDrawerCore`] to Godot texture/sprite APIs or test recorders.
 pub trait ObstacleDrawerHost {
     /// Initial upload: creates the `Image`, `ImageTexture`, and child `Sprite2D` on the plane.

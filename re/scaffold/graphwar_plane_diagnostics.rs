@@ -59,8 +59,8 @@ struct FunctionEntry {
     active_tick_writes: u32,
 }
 
-/// Packs a `PixelRect`'s four corner coordinates `[min_x, min_y, max_x, max_y]` into a `PackedInt32Array`.
-fn pixels_of(r: PixelRect) -> PackedInt32Array {
+/// Packs the update bounds in `[min_x, min_y, max_x, max_y]` order.
+fn pixels_of(r: ObstacleUpdateData) -> PackedInt32Array {
     let mut out = PackedInt32Array::new();
     out.push(r.min_x);
     out.push(r.min_y);

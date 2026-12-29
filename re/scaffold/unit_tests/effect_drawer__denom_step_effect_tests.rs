@@ -7,6 +7,7 @@
     //!  * `0x4eb507 mov byte [..],6` ⇒ 其余可推进相位 **→ 6**
     //!  * `0x19f918` = `60.0`（`mulsd` @ `0x4eb481`）、`0x19ed20`/`0x19f9f0` = `1/600`（`mulpd` @ `0x4eb56f`）
     use super::*;
+    use crate::_scaffold::effect_drawer_model::{EffectDrawerCore, EffectGroup, Particle, STATE_TERMINAL_MASK};
 
     fn group_with(phase: Phase, start_tick: u32, source_start_tick: u32) -> EffectGroup {
         let mut p = Particle::new(Vec2D::new(1.0, 2.0), start_tick, 600, phase);

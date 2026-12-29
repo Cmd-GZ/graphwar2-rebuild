@@ -6,7 +6,7 @@ const MAX_PHASE_BYTE: i64 = (Phase::COUNT - 1) as i64;
 /// Standalone scheduled single-particle entry used by diagnostic harnesses.
 struct ScheduledEffect {
     id: i64,
-    data: Particle,
+    data: EffectParticle,
     announced: bool,
 }
 
@@ -27,7 +27,7 @@ struct EffectDiagnostics {
     actual_tick_steps: i64,
     flip_y: bool,
     spawned_counts: [i64; 4],
-    effects: Vec<EffectGroup>,
+    effects: Vec<EffectData>,
     scheduled: Vec<ScheduledEffect>,
     local_effect_id: u32,
     shared_clock: bool,
@@ -148,6 +148,19 @@ impl EffectDrawer {
         })
     }
 
+    fn diag_draw_standalone(
+        &self,
+        size: impl FnOnce() -> (f32, f32),
+        mut emit: impl FnMut(Primitive),
+    ) {
+        let now = self.now_tick() as u32;
+        let (w, h) = size();
+        let t = crate::_scaffold::effect_drawer_model::draw_transform(w, h, self.diag_get_flip_y());
+        emit(Primitive::SetTransform(t));
+        Self::draw_groups(&self.groups, now, &mut emit);
+        self.diag_emit_standalone(now, &mut emit);
+    }
+
     fn diag_emit_standalone(&self, now: u32, emit: impl FnMut(Primitive)) {
         let mut primitives = Vec::new();
         let key = self.diag_key();
@@ -215,7 +228,7 @@ impl EffectDrawer {
             let diag = map.entry(key).or_default();
             diag.now_tick = diag
                 .now_tick
-                .saturating_add(effect_drawer::ticks_for_delta(delta_seconds));
+                .saturating_add(crate::_scaffold::effect_drawer_model::ticks_for_delta(delta_seconds));
             let now = diag.now_tick;
             for group in &mut diag.effects {
                 group.step_effect(now, delta_seconds, |_| false);
@@ -237,7 +250,7 @@ impl EffectDrawer {
         now as i64
     }
 
-    fn visible_data_copy(&self, index: i64) -> Option<Particle> {
+    fn visible_data_copy(&self, index: i64) -> Option<EffectParticle> {
         let index = usize::try_from(index).ok()?;
         let now = self.now_tick() as u32;
         let key = self.diag_key();
@@ -291,7 +304,7 @@ impl EffectDrawer {
         let tick = self.now_tick() as u32;
         self.groups.insert(
             id,
-            EffectGroup::new(Vec2D::new(x, y), kind, tick, rand::random::<f64>),
+            EffectData::new(Vec2D::new(x, y), kind, tick, rand::random::<f64>),
         );
         self.base_mut().queue_redraw();
         i64::from(id)
@@ -408,7 +421,7 @@ impl EffectDrawer {
             let diag = map.entry(key).or_default();
             diag.scheduled.push(ScheduledEffect {
                 id: effect_id,
-                data: Particle::new(Vec2D::new(x, y), start_tick, duration_ticks, phase),
+                data: EffectParticle::new(Vec2D::new(x, y), start_tick, duration_ticks, phase),
                 announced: false,
             });
             diag.scheduled.len() as i64
@@ -473,8 +486,8 @@ impl EffectDrawer {
         let len = EFFECT_DIAG.with(|map| {
             let mut map = map.borrow_mut();
             let diag = map.entry(key).or_default();
-            let particle = Particle::new(center, diag.now_tick, duration_ticks, phase);
-            diag.effects.push(EffectGroup::single_particle(
+            let particle = EffectParticle::new(center, diag.now_tick, duration_ticks, phase);
+            diag.effects.push(EffectData::single_particle(
                 Vec2D::new(0.0, 0.0),
                 particle,
                 diag.now_tick,

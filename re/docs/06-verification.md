@@ -17301,3 +17301,33 @@ done
 "$P" -B re/tools/obstacle_texture_retry.py --check --previous "$PREVIOUS"
 "$P" -B re/tools/plane_upload_scene.py --check --client "$CLIENT"
 ```
+
+## 704. 平面和绘制器的研究接口
+
+〔观测〕原先的六份 `*_model.rs` 通过 `include!` 在游戏模块内定义类型和函数。以 `685475ce` 为基线，按原模块名计，平面 6、坐标轴 4、障碍 2、曲线 10、特效 13、实体 14，共 49 个名字改由 `_scaffold::<模块名>_model` 提供。这里按可导入的名字计数，包含别名。无 Godot 绑定时另查 `EffectDrawer`，该类型此时指向 `EffectDrawerCore`。在启用绑定的库里它一直是实际的特效控制器。
+
+〔观测〕用 rustc 1.99.1 给每个名字分别生成 `use`，按路径分批编译，错误须命中指定行、名字及错误码。六个原模块始终能导入。带绑定的五份库均另查六个真实类名。
+
+| 供编译器使用的库 | 原模块下的 49 项 | 研究模块下的 49 项 |
+|---|---|---|
+| 基线 Linux 离线库和开发客户端库 | 均可用 | 各 49 个 `E0432`，当时尚无这些模块 |
+| 本批 Linux 离线库 | 49 个 `E0432` | 均可用 |
+| 本批 Linux 开发客户端库 | 48 个 `E0432`，诊断代码私用的 `ENTITY_CHILD_NODES` 为 `E0603` | 均可用 |
+| 普通玩家库，Linux x86-64、Windows GNU x86-64、Android ARM64 | 各 49 个 `E0432` | 各 49 个 `E0433`，无 `_scaffold` |
+
+〔观测〕新版离线库仍私下导入特效类型，原路径得到 `E0603`。另将别名的值直接交给返回核心类型的闭包，基线走原路径，新版走研究路径。把旧开发库当作旧离线库时，两个类名都能引入，但此处编译失败。其余反例包括互换库、错误架构和重复目标。
+
+沿用 [§686](#686-离线对局和关卡工具从哪层引入)的编译方法。离线库去掉 `--features gdext-bindings`。不同库分别保留构建目录和依赖，`--drawers` 单独运行。
+
+```bash
+python3 -B re/tools/research_imports.py --check --drawers \
+  --before "$OLD_GDEXT" --before-headless "$OLD_HEADLESS" \
+  --research "$NEW_GDEXT" --headless "$NEW_HEADLESS" \
+  --player x86_64-unknown-linux-gnu "$LINUX_RLIB" \
+  --player x86_64-pc-windows-gnu "$WINDOWS_RLIB" \
+  --player aarch64-linux-android "$ANDROID_RLIB"
+```
+
+〔观测〕七个计算入口调整为 crate 内可见，供离线模型直接调用。曲线的五个诊断方法仍在开发配置下读取私有字段。按 [§670](#670-玩家库是否引用研究接口) 的命令，把基线换成 `685475ce`，取新增 `re/scaffold/function_drawer_diagnostics.rs` 的提交作 `after`。两次构建对照各有 680,025 行 MIR、4,275 个函数头。513 行差异均可映射到六份源码中的未改动片段，涉及 265 处 `impl` 和 331 处闭包位置。此结论限于本机普通玩家库的编译中间表示。另按 §700、§703 复跑原版曲线追加和障碍上传，四份 Linux 玩家库的曲线轨迹、五份客户端库的纹理样本仍相符。
+
+〔未知〕原版七处源码的可见性。编译对照也不能确定原作者如何组织测试或证明整端行为等价。

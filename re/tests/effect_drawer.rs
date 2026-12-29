@@ -12,12 +12,14 @@ use gw2_rebuild::_scaffold::re_meta::effect_drawer::{
     PROCESS_STEPS, PROCESS_VADDR, READY_SUBSCRIPTIONS, READY_VADDR, STEP_EFFECT_VADDR,
     TICK_CLOSURE_VADDR, TIME_PROBE_LOCATION, TIME_PROBE_THRESHOLD_NS,
 };
-use gw2_rebuild::effect_drawer::{
+use gw2_rebuild::_scaffold::effect_drawer_model::{
     alpha_at, draw_transform, effect_primitive, frame_primitives, polygon_alpha, step_effects,
-    ticks_for_delta, Color, EffectData, EffectGroup, Particle, Phase, Primitive, Vec2D, ALPHA_GAIN,
-    ALPHA_PHASE6, ANTIALIASED, COLOR_PHASE0, COLOR_PHASE23, COLOR_PHASE45, COLOR_PHASE6,
-    FIXED_STEP_SECONDS, PHASE_TICKS, RADIUS_LARGE, RADIUS_SMALL, SCALE_DIVISOR,
-    STATE_TERMINAL_MASK, SUBSCRIBED_EVENTS, TICKS_PER_SECOND, WIDTH_UNUSED,
+    ticks_for_delta, EffectGroup, Particle, STATE_TERMINAL_MASK,
+};
+use gw2_rebuild::effect_drawer::{
+    Color, EffectData, Phase, Primitive, Vec2D, ALPHA_GAIN, ALPHA_PHASE6, ANTIALIASED, COLOR_PHASE0,
+    COLOR_PHASE23, COLOR_PHASE45, COLOR_PHASE6, FIXED_STEP_SECONDS, PHASE_TICKS, RADIUS_LARGE,
+    RADIUS_SMALL, SCALE_DIVISOR, SUBSCRIBED_EVENTS, TICKS_PER_SECOND, WIDTH_UNUSED,
 };
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 

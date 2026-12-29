@@ -7,7 +7,8 @@ use gw2_rebuild::graphwar_game_client::{live_runtime::LiveGameClient, GraphwarGa
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
-use gw2_rebuild::graphwar_plane::{self as gp, PixelRect};
+use gw2_rebuild::_scaffold::graphwar_plane_model::{PixelRect, PlaneIntent};
+use gw2_rebuild::graphwar_plane::self as gp;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use gw2_rebuild::obstacle_drawer as od;
@@ -155,7 +156,7 @@ fn obstacle_callbacks_match_native_order_and_per_frame_uploads() {
         let mut c = row.roster.client();
         let manager = c.module::<GraphwarObstacleManager>();
         assert_eq!(c.take_plane_events(), [GraphwarEvent::ClearObstacles(ge::ClearObstaclesEvent {})]);
-        let mut plane = gp::PlaneIntent::new();
+        let mut plane = PlaneIntent::new();
         let ((signal, method), events) = plane.ready_plan();
         assert_eq!(row.hooks[0], method);
         assert_eq!(row.hooks[1], signal);

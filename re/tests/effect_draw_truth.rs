@@ -1,9 +1,8 @@
 //! Raw f32 argument bits at all four Linux EffectDrawer draw calls.
 //! No color conversion through a screenshot or rendered image.
 
-use gw2_rebuild::effect_drawer::{
-    board_draw_transform, Color, EffectData, Particle, Phase, Primitive, Vec2D,
-};
+use gw2_rebuild::_scaffold::effect_drawer_model::Particle;
+use gw2_rebuild::effect_drawer::{board_draw_transform, Color, EffectData, Phase, Primitive, Vec2D};
 use serde::Deserialize;
 use serde_json::{json, Value};
 

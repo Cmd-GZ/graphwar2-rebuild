@@ -1,4 +1,7 @@
     use super::*;
+    use crate::_scaffold::effect_drawer_model;
+    use crate::effect_drawer;
+    use crate::_scaffold::effect_drawer_model::Particle;
 
     #[test]
     fn empty_effect_schedule_does_not_borrow_the_cached_clock() {
@@ -49,7 +52,7 @@
         // the legacy phase stepper that changes start_tick by 600.
         assert_eq!(effect.data.start_tick, 160);
         assert_eq!(effect.data.phase, Phase::CircleLargeA);
-        assert!((effect_drawer::alpha_at(171, effect.data.start_tick, 33) - 0.6).abs() < 1e-6);
+        assert!((effect_drawer_model::alpha_at(171, effect.data.start_tick, 33) - 0.6).abs() < 1e-6);
     }
 
     /// 相位表就是 `effect_drawer::Phase` 的 7 个值，`MAX_PHASE_BYTE` 与它同步。
@@ -87,7 +90,7 @@
     #[test]
     fn frame_primitives_is_one_transform_plus_one_per_effect() {
         let e = Particle::new(Vec2D::new(5.0, 5.0), 0, 60, Phase::CircleSmall);
-        let prims = effect_drawer::frame_primitives(&[e], 0, false, (500.0, 300.0));
+        let prims = effect_drawer_model::frame_primitives(&[e], 0, false, (500.0, 300.0));
         assert_eq!(prims.len(), 2, "1 条 SetTransform + 1 条图元");
         assert!(matches!(prims[0], Primitive::SetTransform(_)));
         let Primitive::Circle { center, radius, color, .. } = prims[1] else {
@@ -103,10 +106,10 @@
     #[test]
     fn expired_effects_do_not_emit_primitives() {
         let e = Particle::new(Vec2D::new(0.0, 0.0), 0, 10, Phase::CircleSmall);
-        assert!(!effect_drawer::frame_primitives(&[e], 11, false, (500.0, 300.0))
+        assert!(!effect_drawer_model::frame_primitives(&[e], 11, false, (500.0, 300.0))
             .iter()
             .any(|p| matches!(p, Primitive::Circle { .. })));
-        assert!(effect_drawer::frame_primitives(&[e], 10, false, (500.0, 300.0))
+        assert!(effect_drawer_model::frame_primitives(&[e], 10, false, (500.0, 300.0))
             .iter()
             .any(|p| matches!(p, Primitive::Circle { .. })));
     }
@@ -114,7 +117,7 @@
     #[test]
     fn polygon_has_a_tip_and_two_base_colors() {
         let e = Particle::new(Vec2D::new(5.0, 0.0), 0, 60, Phase::Polygon);
-        let prims = effect_drawer::frame_primitives(&[e], 30, false, (500.0, 300.0));
+        let prims = effect_drawer_model::frame_primitives(&[e], 30, false, (500.0, 300.0));
         let Primitive::Polygon { points, colors } = &prims[1] else { panic!() };
         assert_eq!(*points, [(5.0, 0.0), (0.0, 0.2), (0.0, -0.2)]);
         assert_eq!(colors[0], effect_drawer::COLOR_POLYGON_TIP.with_alpha(0.45));
@@ -126,7 +129,7 @@
     fn line_uses_velocity_direction_and_squared_distance() {
         let mut e = Particle::new(Vec2D::new(1.0, 0.5), 0, 60, Phase::LineA);
         e.vel = Vec2D::new(0.0, -3.0);
-        let prims = effect_drawer::frame_primitives(&[e], 10, false, (500.0, 300.0));
+        let prims = effect_drawer_model::frame_primitives(&[e], 10, false, (500.0, 300.0));
         let Primitive::Line { from, to, color, .. } = &prims[1] else { panic!() };
         assert_eq!(*from, (1.0, 0.5));
         assert_eq!(*to, (1.0, 0.3));
@@ -137,16 +140,16 @@
     /// 由纯逻辑决定，别在这里"修"它）。
     #[test]
     fn step_advances_ticks_by_the_pure_rule() {
-        assert_eq!(effect_drawer::ticks_for_delta(1.0), 60);
-        assert_eq!(effect_drawer::ticks_for_delta(0.5), 30);
-        assert_eq!(effect_drawer::ticks_for_delta(-1.0), 0, "负数夹到 0");
+        assert_eq!(effect_drawer_model::ticks_for_delta(1.0), 60);
+        assert_eq!(effect_drawer_model::ticks_for_delta(0.5), 30);
+        assert_eq!(effect_drawer_model::ticks_for_delta(-1.0), 0, "负数夹到 0");
         // ⚠️ `60.0 × (1.0/60.0)` 在 f64 里**不是**精确的 1（实测截断后得 **1**），所以
         // "一帧 = 几 tick"由浮点舍入决定，靠整除猜会错。这里只钉住它落在 `0..=1` 里。
-        let per_frame = effect_drawer::ticks_for_delta(1.0 / 60.0);
+        let per_frame = effect_drawer_model::ticks_for_delta(1.0 / 60.0);
         assert!(per_frame <= 1, "per_frame={per_frame}");
         // 1/600 s（物理子步）比一帧还小一个数量级 ⇒ 60·(1/600) = 0.1 ⇒ 截断成 0。
         assert_eq!(
-            effect_drawer::ticks_for_delta(effect_drawer::FIXED_STEP_SECONDS),
+            effect_drawer_model::ticks_for_delta(effect_drawer::FIXED_STEP_SECONDS),
             0
         );
     }

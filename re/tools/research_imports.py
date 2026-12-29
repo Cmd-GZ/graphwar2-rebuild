@@ -87,6 +87,43 @@ MODELS = (
         "gw2_replay_state_at",
     ),
 )
+# This batch starts at 685475ce. Unlike the earlier helpers, the six model
+# modules did not exist as importable paths in that revision.
+DRAWERS = (
+    ("axis_drawer", "axis_primitives line_count AxisDrawerHost AxisDrawerCore"),
+    ("obstacle_drawer", "ObstacleDrawerHost ObstacleDrawerCore"),
+    (
+        "graphwar_plane",
+        "PixelRect NodeRef PlaneIntent PlaneDrawContext PlaneHost GraphwarPlaneCore",
+    ),
+    (
+        "function_drawer",
+        "CurveStore LINE_JOINT_MODE_ROUND DEFAULT_Z_INDEX REVEAL_POINTS_PER_TICK "
+        "unpack_rgb_color revealed_point_count CometCircle comet_head_circles "
+        "FunctionDrawerHost FunctionDrawerCore",
+    ),
+    (
+        "effect_drawer",
+        "EffectGroup Particle STATE_TERMINAL_MASK Y_FLIP alpha_at polygon_alpha ticks_for_delta "
+        "step_effects EffectDrawerHost EffectDrawerCore draw_transform effect_primitive frame_primitives",
+    ),
+    (
+        "entity_drawer",
+        "PI HALF_ANGLE_SWEEP_RAD ENTITY_CHILD_NODES SPRITE_TEXTURE_FILTER NameLabelContent "
+        "Primitive ring_primitives arrow_primitives entity_primitives offset_triangle EntityDrawerHost "
+        "EntityProcessContext EntityDrawContext EntityDrawerCore",
+    ),
+)
+DRAWER_TYPES = (
+    "axis_drawer::AxisDrawer",
+    "obstacle_drawer::ObstacleDrawer",
+    "graphwar_plane::GraphwarPlane",
+    "function_drawer::FunctionDrawer",
+    "effect_drawer::EffectDrawer",
+    "entity_drawer::EntityDrawer",
+)
+
+
 PRIVATE = {"Params", "Words", "FunctionRng", "BrokerTickSummary", "LanTickSummary"}
 # Godot imports its own Color in both research and player builds.
 MODEL_PRIVATE = {"Color"}
@@ -119,8 +156,18 @@ def network_signatures(role):
     """Compile the outside caller for each role, including old summary returns."""
     signatures = []
     for module, owner, probe, name in (
-        ("graphwar_lan_broadcaster_v6", "GraphwarLanBroadcasterV6", "lan_runtime", "LanTickSummary"),
-        ("graphwar_server_broker_handler", "GraphwarServerBrokerHandler", "broker_runtime", "BrokerTickSummary"),
+        (
+            "graphwar_lan_broadcaster_v6",
+            "GraphwarLanBroadcasterV6",
+            "lan_runtime",
+            "LanTickSummary",
+        ),
+        (
+            "graphwar_server_broker_handler",
+            "GraphwarServerBrokerHandler",
+            "broker_runtime",
+            "BrokerTickSummary",
+        ),
     ):
         ty = f"gw2_rebuild::{module}::{owner}"
         if role == "before":
@@ -133,7 +180,7 @@ def network_signatures(role):
     return signatures
 
 
-def verify(path, role, rows, target=None, *, root=False):
+def verify(path, role, rows, target=None, *, root=False, drawers=False, headless=False):
     path = path.resolve(strict=True)
     start = sha256(path.read_bytes()).hexdigest()
     base = path.parent
@@ -161,6 +208,8 @@ def verify(path, role, rows, target=None, *, root=False):
         for r in rows
         if (role == "research" and r[2] in PRIVATE)
         or (role != "before" and r[2] in MODEL_PRIVATE)
+        # Only the development client includes the entity diagnostics.
+        or (role == "research" and not headless and r[2] == "ENTITY_CHILD_NODES")
     ]
     former = [r for r in rows if r not in private]
     # The settle alias names a module, one path segment shorter than the item imports.
@@ -184,13 +233,34 @@ def verify(path, role, rows, target=None, *, root=False):
             "" if role == "before" else "E0432",
             [n for _, _, n in former],
         ),
-        (
-            "direct",
-            direct,
-            "E0433" if target else "",
-            ["_scaffold"] * len(direct),
-        ),
     ]
+    if drawers and role == "before":
+        batches.append(("absent", direct, "E0432", [b for _, b, _ in rows]))
+    else:
+        batches.append(
+            ("direct", direct, "E0433" if target else "", ["_scaffold"] * len(direct))
+        )
+    if drawers:
+        if headless:
+            # In a Godot library this path still names the actual class.
+            batches.extend(
+                [
+                    (
+                        "headless-former",
+                        ["effect_drawer::EffectDrawer"],
+                        "" if role == "before" else "E0603",
+                        ["EffectDrawer"],
+                    ),
+                    (
+                        "headless-direct",
+                        ["_scaffold::effect_drawer_model::EffectDrawer"],
+                        "E0432" if role == "before" else "",
+                        ["effect_drawer_model"],
+                    ),
+                ]
+            )
+        else:
+            batches.append(("godot-classes", DRAWER_TYPES, "", []))
     if any(n == "Color" for _, _, n in rows):
         # Require the Godot configuration before interpreting a private Color.
         batches.append(
@@ -265,16 +335,33 @@ def verify(path, role, rows, target=None, *, root=False):
     for label, paths, expected, names in batches:
         lines = [f"use gw2_rebuild::{p} as Item{i};" for i, p in enumerate(paths)]
         compile_batch(label, lines, expected, names)
+    if headless:
+        # The old Godot library also has a public EffectDrawer. Only the
+        # no-Godot build aliases it to the offline core.
+        module = (
+            "effect_drawer" if role == "before" else "_scaffold::effect_drawer_model"
+        )
+        compile_batch(
+            "headless-alias",
+            [
+                f"use gw2_rebuild::{module}::{{EffectDrawer, EffectDrawerCore}};",
+                "const _: fn(EffectDrawer) -> EffectDrawerCore = |d| d;",
+            ],
+        )
     if any(n == "LanTickSummary" for _, _, n in rows):
         compile_batch("network-signatures", network_signatures(role))
         backend = "gw2_rebuild::graphwar_backend::GraphwarBackend"
-        frame = f"{backend}::process" if target else "|b| b.process(|_, _| {}, |_, _| {})"
+        frame = (
+            f"{backend}::process" if target else "|b| b.process(|_, _| {}, |_, _| {})"
+        )
         compile_batch("backend-frame", [f"const _: fn(&mut {backend}) = {frame};"])
         broker = "gw2_rebuild::graphwar_server_broker_handler"
         handler = f"{broker}::GraphwarServerBrokerHandler"
         compile_batch(
             "json-observer",
-            [f"const _: fn(&mut {handler}, &str) -> Option<{broker}::Applied> = {handler}::apply_event;"],
+            [
+                f"const _: fn(&mut {handler}, &str) -> Option<{broker}::Applied> = {handler}::apply_event;"
+            ],
             "E0599" if target else "",
             ["apply_event"],
         )
@@ -287,7 +374,11 @@ def verify(path, role, rows, target=None, *, root=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", required=True)
-    parser.add_argument("--before", type=Path, help="research rlib from 6ecf12f4")
+    parser.add_argument(
+        "--before",
+        type=Path,
+        help="research rlib from 6ecf12f4 (685475ce for --drawers)",
+    )
     parser.add_argument("--research", type=Path, required=True)
     parser.add_argument(
         "--player", nargs=2, action="append", required=True, metavar=("TARGET", "RLIB")
@@ -307,7 +398,41 @@ def main():
         action="store_true",
         help="also check the five module aliases and Function at the crate root",
     )
+    parser.add_argument(
+        "--drawers",
+        action="store_true",
+        help="check the plane and drawer models separately, with Godot bindings",
+    )
+    parser.add_argument(
+        "--headless", type=Path, help="additional no-Godot library for --drawers"
+    )
+    parser.add_argument(
+        "--before-headless", type=Path, help="no-Godot library from 685475ce"
+    )
     args = parser.parse_args()
+    tags = [t for t, _ in args.player]
+    if len(tags) != len(set(tags)) or not all(tags):
+        parser.error("supply distinct, nonempty player targets")
+    if args.drawers:
+        if args.formula or args.root or args.models:
+            parser.error("--drawers uses a separate baseline")
+        if args.before_headless and not args.headless:
+            parser.error("--before-headless also needs --headless")
+        rows = [(a, f"{a}_model", n) for a, names in DRAWERS for n in names.split()]
+        check(len(rows) == len(set(rows)) == 49, "changed drawer set")
+        for role, path, headless in (
+            ("before", args.before, False),
+            ("before", args.before_headless, True),
+            ("research", args.research, False),
+            ("research", args.headless, True),
+        ):
+            if path:
+                verify(path, role, rows, drawers=True, headless=headless)
+        for target, path in args.player:
+            verify(Path(path), target, rows, target, drawers=True)
+        return
+    if args.headless or args.before_headless:
+        parser.error("no-Godot checks require --drawers")
     groups = GROUPS + FORMULA if args.formula else GROUPS
     rows = [(a, b, name) for a, b, group in groups for name in group.split()]
     check(
@@ -324,9 +449,6 @@ def main():
             "overlapping modules",
         )
         batches.append(models)
-    tags = [t for t, _ in args.player]
-    if len(tags) != len(set(tags)) or not all(tags):
-        parser.error("supply distinct, nonempty player targets")
     for i, batch in enumerate(batches):
         root = args.root and i == 0
         if args.before:

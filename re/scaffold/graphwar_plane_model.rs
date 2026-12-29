@@ -1,3 +1,14 @@
+use crate::_scaffold::axis_drawer_model::AxisDrawerCore;
+use crate::_scaffold::obstacle_drawer_model::{ObstacleDrawerCore, ObstacleDrawerHost};
+use crate::_scaffold::function_drawer_model::{FunctionDrawerCore, FunctionDrawerHost};
+use crate::graphwar_plane::{
+    BOARD_ANTIALIASED, BOARD_COLOR, BOARD_FILLED, BOARD_RECT, BOARD_WIDTH, FULL_CANVAS_RECT,
+    PLANE_CHILD_CLASSES, PLANE_READY_EVENTS, RESIZED_HANDLER, RESIZED_SIGNAL, X_SCALE_DIV,
+    Z_OFFSET_AXIS, Z_OFFSET_EFFECT, Z_OFFSET_ENTITY, Z_OFFSET_FUNCTION, flush_obstacle_updates,
+    obstacle_partial_update_event, reset_partial_updates,
+};
+pub use crate::obstacle_drawer::ObstacleUpdateData as PixelRect;
+
 // Engine-free plane lifecycle and drawing tests.
 
 /// Opaque handle representing a child node instance in engine-independent models.
@@ -74,8 +85,8 @@ pub trait PlaneHost {
         width: f32,
         antialiased: bool,
     );
-    fn obstacle_host(&mut self) -> &mut dyn crate::obstacle_drawer::ObstacleDrawerHost;
-    fn function_host(&mut self) -> &mut dyn crate::function_drawer::FunctionDrawerHost;
+    fn obstacle_host(&mut self) -> &mut dyn ObstacleDrawerHost;
+    fn function_host(&mut self) -> &mut dyn FunctionDrawerHost;
     fn mark_entity_drawer_dirty(&mut self);
     fn clear_effect_drawer_effects(&mut self);
     fn set_axis_drawer_mode(&mut self, mode: crate::axis_drawer::AxisMode);
@@ -84,10 +95,10 @@ pub trait PlaneHost {
 /// Pure Rust core driving `GraphwarPlane` lifecycle, obstacle updates, and trajectory rendering.
 #[derive(Clone, Debug)]
 pub struct GraphwarPlaneCore {
-    pub obstacle_drawer: crate::obstacle_drawer::ObstacleDrawerCore,
+    pub obstacle_drawer: ObstacleDrawerCore,
     pub partial_updates: Vec<PixelRect>,
-    pub function_drawer: crate::function_drawer::FunctionDrawerCore,
-    pub axis_drawer: crate::axis_drawer::AxisDrawerCore,
+    pub function_drawer: FunctionDrawerCore,
+    pub axis_drawer: AxisDrawerCore,
     pub axis_drawer_handle: u64,
     pub entity_drawer_handle: u64,
     pub effect_drawer_handle: u64,
@@ -104,16 +115,16 @@ impl GraphwarPlaneCore {
         host.set_clip_contents(true);
 
         host.set_child_z_index(axis_drawer_handle, plane_z_index + Z_OFFSET_AXIS);
-        let mut function_drawer = crate::function_drawer::FunctionDrawerCore::new();
+        let mut function_drawer = FunctionDrawerCore::new();
         function_drawer.set_z_index(plane_z_index + Z_OFFSET_FUNCTION, host.function_host());
         host.set_child_z_index(entity_drawer_handle, plane_z_index + Z_OFFSET_ENTITY);
         host.set_child_z_index(effect_drawer_handle, plane_z_index + Z_OFFSET_EFFECT);
 
         Self {
-            obstacle_drawer: crate::obstacle_drawer::ObstacleDrawerCore::new(),
+            obstacle_drawer: ObstacleDrawerCore::new(),
             partial_updates: vec![FULL_CANVAS_RECT],
             function_drawer,
-            axis_drawer: crate::axis_drawer::AxisDrawerCore::new(),
+            axis_drawer: AxisDrawerCore::new(),
             axis_drawer_handle,
             entity_drawer_handle,
             effect_drawer_handle,

@@ -1,3 +1,10 @@
+use crate::entity_drawer::{
+    ARC_ANTIALIASED, ARC_POINT_COUNT, ARC_WIDTH, Color, EntityRingInput, HALF_ANGLE_MAX_RAD,
+    HALF_ANGLE_MIN_RAD, NameLabelLayout, PIXELS_PER_UNIT_DIVISOR, RADIUS_SCALE, READY_EVENTS,
+    SPRITE_FLIP_V, SpriteTransform, Vec2, arrow_head, death_alpha, drawn_radius, name_label_layout,
+    ring_input, segment_angles, sprite_transform, team_mirror_sign,
+};
+
 // Engine-free host and recorded primitives for the drawer tests.
 
 use crate::_scaffold::re_meta::entity_drawer::EntityChildNode;

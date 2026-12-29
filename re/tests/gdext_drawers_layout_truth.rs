@@ -89,7 +89,7 @@ fn non_gdext_drawer_core_and_data_layouts() {
             ],
             [0, 48, 56]
         );
-        assert!(gw2_rebuild::entity_drawer::EntityDrawerCore::new().dirty);
+        assert!(gw2_rebuild::_scaffold::entity_drawer_model::EntityDrawerCore::new().dirty);
     }
 }
 
