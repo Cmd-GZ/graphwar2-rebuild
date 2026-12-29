@@ -65,11 +65,11 @@ struct ThreadColors;
 
 impl ColorRng for ThreadColors {
     fn next_usize(&mut self) -> usize {
-        rand::random::<u64>() as usize
+        rand::random::<usize>()
     }
 
     fn next_u8(&mut self) -> u8 {
-        rand::random::<u32>() as u8
+        rand::random::<u8>()
     }
 }
 

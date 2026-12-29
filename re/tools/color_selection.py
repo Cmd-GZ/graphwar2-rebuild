@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Exercise real team palette constructors and selection with an injected rand thread state."""
+"""Exercise real team palette constructors and selection with a fixed random stream.
+
+Pass --check to reproduce the original rows. --player adds a symbolized Linux
+library to the comparison. Only the reference run may write the fixture.
+"""
+import argparse
 import struct
+from pathlib import Path
+
 from unicorn import UC_HOOK_CODE, arm64_const as arm, x86_const as x86
 
 from appearance_sync import COLOR, method_name
-from linux_oracle import LinuxOracle, ROOT, fixture_mode, jsonl
+from linux_oracle import LinuxOracle, ROOT, jsonl
+from lan_tick_return import method as player_method
+from player_machine import Machine, player_elf_machines
 from macos_closures import direct_calls
 from macos_history import load, require
 from macos_machine import MachMachine, mac_imports
@@ -138,6 +147,10 @@ def sample(linux, vm, spec, image=None):
         require(any('HashMap<graphwarrust::graphwar_team_manager::GraphwarTeam, '
                     'alloc::vec::Vec<graphwarrust::graphwar_color_manager::GraphwarColor>' in name
                     for name in image.names), 'typed pool map')
+    yield from choices(linux, vm, add, manager, queue, state, palettes)
+
+
+def choices(linux, vm, add, manager, queue, state, palettes):
     # A full-width start for each residue, including usize::MAX. Each low byte
     # in the tail is paired with nonzero high bytes in its own 32-bit word.
     inputs = [[n & 0xffffffff, n >> 32, 0x112233b3, 0x556677b4, 0x99aabbff]
@@ -174,19 +187,88 @@ def sample(linux, vm, spec, image=None):
         empty_vector(vm, manager, queue, state)
 
 
+BYTE = "rand::random::<u8>"
+INDEX = "rand::random::<usize>"
+RANDOM_CALLS = {
+    ("2.0.54", "x86_64"): (0xC0850, [
+        (0xC0A57, 0xB35A0, BYTE), (0xC0A69, 0xB35A0, BYTE), (0xC0A7B, 0xB35A0, BYTE),
+    ]),
+    ("2.0.57", "x86_64"): (0x124D00, [
+        (0x124DC0, 0x120430, INDEX), (0x124ED4, 0x120360, BYTE),
+        (0x124EE6, 0x120360, BYTE), (0x124EF6, 0x120360, BYTE),
+    ]),
+    ("2.0.57", "arm64"): (0xC7F6C, [(0xC8038, 0xC371C, INDEX)]),
+    ("2.0.60", "x86_64"): (0x17D700, [
+        (0x17D904, 0x179730, BYTE), (0x17D916, 0x179730, BYTE), (0x17D926, 0x179730, BYTE),
+    ]),
+    ("2.0.60", "arm64"): (0x842F4, [(0x843C0, 0x7F79C, INDEX)]),
+}
+
+
+def random_types(images):
+    """Resolve direct calls only. Some targets inline the random draw."""
+    observed = {}
+    for version, pair in images.items():
+        for arch, image in pair.items():
+            entry = mac_entry(image, 'add_team_color')
+            random = {address for name, addresses in image.names.items()
+                      if name.startswith('rand::random::<') for address in addresses}
+            hits = []
+            for site, target in direct_calls(image, entry):
+                if target in random:
+                    # A second name at the same address would make the type ambiguous.
+                    name, = [n for n, addresses in image.names.items() if target in addresses]
+                    hits.append((site, target, name))
+            if hits:
+                observed[version, arch] = entry, hits
+    require(observed == RANDOM_CALLS, ('palette direct calls', observed))
+    print('macOS direct palette draws:', sum(len(row[1]) for row in observed.values()),
+          'across', len(observed), 'slices with named calls')
+
+
+class Player(Machine):
+    def wq(self, ptr, value):
+        self.wr(ptr, struct.pack('<Q', value))
+
+
+def player_rows(linux, path):
+    vm = Player(path)
+    owner = 'graphwar_color_manager::GraphwarColorManager'
+    manager, queue = create_pair(vm, player_method(vm, owner, 'new'))
+    add = player_method(vm, owner, 'add_team_color')
+    state = rng(vm, vm.one('rand::rngs::thread::thread_rng'), False)
+    palettes = buckets(vm, manager + 72)
+    return list(choices(linux, vm, add, manager, queue, state, palettes))
+
+
 def main():
-    write = fixture_mode(__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--check', action='store_true')
+    mode.add_argument('--write', action='store_true')
+    parser.add_argument('--player', type=Path, action='append', default=[],
+                        help='also check a symbolized Linux x86-64 player')
+    args = parser.parse_args()
+    if args.player and args.write:
+        parser.error('use --player with --check')
+    players = player_elf_machines(args.player)
+    require(all(abi == 62 for abi in players.values()), 'expected Linux x86-64 players')
     linux = LinuxOracle()
     linux.init_event_bus()
     rows = list(sample(linux, linux, LINUX))
     require(rows == list(sample(linux, ArmClient(), ANDROID)), 'Android')
-    for version, pair in load()[0].items():
+    images = load()[0]
+    random_types(images)
+    for version, pair in images.items():
         for arch, image in pair.items():
             vm = MachMachine(image, lse=True)
             mac_imports(vm, random_bytes=struct.pack('<QQ', 11, 22))
             require(rows == list(sample(linux, vm, mac_spec(image), image)), f'{version} {arch}')
-    jsonl(OUT, rows, write)
-    print('10 constructors, 6 standalone entries, 768 choices + two missing pools per image, Linux empty Vec')
+    jsonl(OUT, rows, args.write)
+    print('10 original constructors, 6 standalone entries, 768 choices + two missing pools per image, Linux empty Vec')
+    for path in players:
+        require(player_rows(linux, path) == rows, ('player palette', path))
+        print('Linux player matched both palettes, 768 choices and two missing pools')
 
 
 if __name__ == '__main__':

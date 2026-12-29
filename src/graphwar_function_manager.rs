@@ -212,23 +212,17 @@ impl GraphwarFunctionManager {
 
     /// Returns a clone of the parsed [`MathFunction`] for `owner_id`.
     pub fn get_function(&self, owner_id: u32) -> Option<MathFunction> {
-        self.data
-            .lock()
-            .expect("function data mutex poisoned")
-            .get_function(owner_id)
+        self.data.lock().unwrap().get_function(owner_id)
     }
 
     /// Returns a clone of the raw input function text for `owner_id`.
     pub fn get_function_text(&self, owner_id: u32) -> Option<String> {
-        self.data
-            .lock()
-            .expect("function data mutex poisoned")
-            .get_function_text(owner_id)
+        self.data.lock().unwrap().get_function_text(owner_id)
     }
 
     /// Updates `active_tick` for an existing `owner_id`, emitting `FunctionActive` when `active_tick` is `Some`.
     pub fn set_function_active_tick(&mut self, owner_id: u32, active_tick: Option<u32>) {
-        let mut data = self.data.lock().expect("function data mutex poisoned");
+        let mut data = self.data.lock().unwrap();
         let Some(entry) = data.functions.get_mut(&owner_id) else {
             return;
         };
@@ -245,7 +239,7 @@ impl GraphwarFunctionManager {
 
     /// Updates trajectory points for an existing `owner_id`, emitting `FunctionPoints` when `points` is non-empty.
     pub fn set_function_points(&mut self, owner_id: u32, points: Option<Vec<Vector2D<f64>>>) {
-        let mut data = self.data.lock().expect("function data mutex poisoned");
+        let mut data = self.data.lock().unwrap();
         let Some(entry) = data.functions.get_mut(&owner_id) else {
             return;
         };
@@ -268,7 +262,7 @@ impl GraphwarFunctionManager {
     pub fn get_active_functions_on_tick(&self, tick: u32) -> Vec<u32> {
         self.data
             .lock()
-            .expect("function data mutex poisoned")
+            .unwrap()
             .functions
             .iter()
             .filter(|(_, state)| {
@@ -285,7 +279,7 @@ impl GraphwarFunctionManager {
     pub fn get_active_functions_on_tick_no_fade(&self, tick: u32) -> Vec<u32> {
         self.data
             .lock()
-            .expect("function data mutex poisoned")
+            .unwrap()
             .functions
             .iter()
             .filter(|(_, state)| {

@@ -3,6 +3,36 @@
     use std::mem::{offset_of, size_of};
 
     #[test]
+    fn poisoned_function_data_reports_the_lock_error() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let mut manager = GraphwarFunctionManager::skeleton();
+        let data = manager.get_data();
+        let cause = catch_unwind(|| {
+            let _guard = data.lock().unwrap();
+            panic!("poison the function table");
+        });
+        assert!(cause.is_err() && data.is_poisoned());
+
+        let operations: [fn(&mut GraphwarFunctionManager); 6] = [
+            |m| drop(m.get_function(9)),
+            |m| drop(m.get_function_text(9)),
+            |m| m.set_function_active_tick(9, None),
+            |m| m.set_function_points(9, None),
+            |m| drop(m.get_active_functions_on_tick(100)),
+            |m| drop(m.get_active_functions_on_tick_no_fade(100)),
+        ];
+        for operation in operations {
+            let error = catch_unwind(AssertUnwindSafe(|| operation(&mut manager))).unwrap_err();
+            let message = error.downcast_ref::<String>().unwrap();
+            assert!(
+                message.starts_with("called `Result::unwrap()` on an `Err` value: PoisonError"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
     #[should_panic(expected = "called `Option::unwrap()` on a `None` value")]
     fn set_function_requires_a_bound_tick_handler() {
         GraphwarFunctionManager::skeleton().set_function(9, "x", None);

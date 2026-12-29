@@ -17174,3 +17174,45 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/android_grid.py --check --player "$ANDROID"
 "$P" -B re/tools/android_player_controls.py --player "$ANDROID" --eager "$EAGER"
 ```
+
+## 698. 函数表加锁失败时的参数
+
+〔观测〕[锁检查](../tools/function_lock.py)对五份 2.0.60 原库逐项运行。每次从同一种无争用空表开始，只变更中毒标志。正常组读到 0 并解锁，只有 `set_function` 向表和队列各加一项。标志为 1 时，程序先取得锁，再读标志，带着本次守卫进入 `core::result::unwrap_failed`。此时没有写表或追加事件。
+
+| 函数管理器方法 | Linux 入口 | 错误调用 | 原版行列 |
+|---|---|---|---|
+| `get_function` | `0x455b60` | `0x455dcc` | `165:26` |
+| `set_function` | `0x455e30` | `0x45647a` | `158:41` |
+| `get_function_text` | `0x4565f0` | `0x4567a0` | `169:26` |
+| `set_function_points` | `0x456810` | `0x456ab7` | `192:41` |
+| `set_function_active_tick` | `0x456b80` | `0x456d79` | `181:41` |
+| `get_active_functions_on_tick` | `0x456df0` | `0x456f15` | `208:37` |
+| `get_active_functions_on_tick_no_fade` | `0x456f80` | `0x4570a5` | `213:37` |
+
+〔逐位〕上述各处传入的 43 字节消息、文件名 `src/graphwar_function_manager.rs` 和相应行列在五份原库相同。Linux 经 `0x9ba678 → 0x925430`，Android 到 `0x836d90`，macOS ARM64 和 Intel 分别到 `0x4e2ad8` 和 `0x5b1c20`，Windows 到 RVA `0x135f6d0`。除下述三处外从方法入口执行。
+
+〔观测〕Intel Mac 的带淡出查询从 `GraphwarPlane::draw` 内的 `0x150909` 执行，查注册表并取得借用，正常组在 `0x150b75` 停下。Windows 两个查询分别从绘制和音频的 RVA `0xc494a`、`0xcf905` 开始，提供管理器和刻，正常组在解锁后停下。Mac 的 pthread 调用由模拟器提供。检查不覆盖整帧、操作系统调度或 panic 展开，也没有证据表明正常对局会使这把锁中毒。
+
+〔观测〕复原端用玩家库自己的 `FunctionActive` 解码和分派找到管理器。比较 `82796e0a` 与本次 Linux 发布构建，各取 Rust 1.99.1 普通和录像版、1.96.0 v0 和 legacy 普通版。旧版只有 `set_function` 传入原版消息，另六处传入 `function data mutex poisoned`。改用 `unwrap()` 后四份库的七处消息均与原版逐字节一致。复原端另按自身源码核对所在方法与 `unwrap()` 列，行号与原版不同。把两代库的参数对调时，检查在 `get_function` 拒绝错误消息。此结论限于上表七处，逐条绘制曲线时的再次加锁另查。
+
+用对应提交的带符号 Linux 库复跑。省略 `--previous` 可只核对原库和本次玩家库。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/function_lock.py --check --player "$PLAYER" --previous "$PREVIOUS"
+"$P" -B re/tools/function_manager_oracle.py --check
+```
+
+## 699. 队伍配色的随机数类型
+
+〔观测〕[取色检查](../tools/color_selection.py)扫描八份 Mac 切片的 `add_team_color`，只采纳目标唯一具名的直接调用。五份切片共命中 12 处。2.0.60 ARM64 的 `0x843c0 → 0x7f79c` 取 `rand::random::<usize>`，Intel 的 `0x17d904 / 0x17d916 / 0x17d926 → 0x179730` 各取 `rand::random::<u8>`。2.0.57 Intel 同时保留两种实例。内联可能消除具名调用，未命中的切片不作反证。
+
+〔观测〕复原端 `ThreadColors` 原先抽 `u64` 和 `u32` 再缩成返回类型，现直接抽 `usize` 和 `u8`。用 Rust 1.99.1 的发布 MIR 核对了两处实例。锁定的 rand 0.8.5 在 64 位目标上以 `next_u64` 实现 `usize`，取 `u8` 时截取 `next_u32` 的低字节。这里的改动保留了对 180 取余的顺序。
+
+〔逐位〕对照 Linux、Android 和八份 Mac 原库，再加上 §698 两代各四份 Linux 玩家库。给每份库注入同样的线程随机流，核对两队各 64 种占用组合和 6 个 64 位起点，共 768 次选色，另测两次缺池。各份的队池、颜色事件、写回内容和消耗字数一致。只对原版 Linux 另测了池存在但长度为零。这里只比较注入后的取值，未比较系统播种或 32 位程序。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/color_selection.py --check --player "$PLAYER" --player "$PREVIOUS"
+"$P" -B re/tools/color_position_scope.py --check --player "$PLAYER"
+```
