@@ -36,7 +36,6 @@ import collections
 import csv
 import hashlib
 import math
-import os
 import struct
 import subprocess
 import sys
@@ -983,7 +982,14 @@ def build_and_verify_rows(ref: Path, elf: LinuxElf) -> list[dict[str, str]]:
     require(elf.rel[vt_43b210] == 0x43C160 and elf.u64(vt_43b210 + 8) == 0x50 and elf.u64(vt_43b210 + 16) == 8)
     require(elf.lea_fns(vt_43b210) == [0x439260])
     require(elf.direct_call_fns(0x439260) == [0x4587F0])
-    require(("src/graphwar_server_broker_handler.rs", 60, 55) in elf.fn_locations(0x437CE0))
+    # The setup stub is shared. The next call in this shim uses the worker slot.
+    require(elf.rel_by_target[0x437CE0] == [0x9BB908])
+    require(elf.scan_text()[2][0x9BB908] == [0x43B27A])
+    require(0x43B26F in elf.scan_text()[2][0x9BB920] and elf.rel[0x9BB920] == 0x438750)
+    require(elf.fn_locations(0x437CE0) == [
+        ("src/graphwar_server_broker_handler.rs", 60, 55),
+        ("src/server_broker_request_connection.rs", 66, 42),
+    ])
     sym_43b210 = (
         "<std::thread::lifecycle::spawn_unchecked<<"
         "graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>::start::{closure#0}, ()>"

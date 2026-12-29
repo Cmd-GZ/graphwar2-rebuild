@@ -15,6 +15,31 @@ import function_coverage as fc
 import global_triage as gt
 
 
+class BrokerWorker(unittest.TestCase):
+    def test_shim_and_body_are_distinct(self):
+        [worker] = [r for r in fc.load_boundary() if r["addr"] == "0x437ce0"]
+        before = worker.copy()
+        fc.overlay_broker_worker([worker])
+        self.assertEqual(worker["name"], "graphwar_server_broker_handler::GraphwarServerBrokerHandler::start::{{closure}}")
+        self.assertEqual((worker["name_src"], worker["verdict"]), (fc.BROKER_SRC, "multi"))
+        idx, rows = fc.indexed_rows("fixtures/unknown_b_core.tsv", "addr")
+        [shim] = [r for r in rows if r[idx["addr"]] == "0x43b210"]
+        for key, old, new in (
+            ("verdict", "resolved", "unresolved"),
+            ("inner_type_status", "unique", "ambiguous"),
+            ("owner_or_caller", "0x439260", "0x439850"),
+            ("evidence_detail", "0x9bb908", "0x9bb920"),
+            ("concrete_symbol", "closure#1", "closure#2"),
+            ("concrete_symbol", " as core::ops", "::{closure#0} as core::ops"),
+        ):
+            bad = shim.copy()
+            bad[idx[key]] = bad[idx[key]].replace(old, new)
+            self.assertNotEqual(shim, bad)
+            with self.subTest(key=key), mock.patch.object(fc, "indexed_rows", return_value=(idx, [bad])):
+                with self.assertRaises(ValueError):
+                    fc.overlay_broker_worker([before.copy()])
+
+
 class RegionPriority(unittest.TestCase):
     def test_region_only_fills_unassigned_families(self):
         for seed, opposing in ((gt.CLS_IMPL, gt.CLS_GDX), (gt.CLS_STD, gt.CLS_REAL)):
@@ -959,8 +984,8 @@ class CallAttributionAndCacheTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 rc = gt.cmd_write_diff(str(legacy_tsv), str(diff_tsv))
             self.assertEqual(rc, 0)
-            diff_lines = [l for l in diff_tsv.read_text(encoding="utf-8").splitlines()
-                          if l.strip() and not l.startswith("#")]
+            diff_lines = [line for line in diff_tsv.read_text(encoding="utf-8").splitlines()
+                          if line.strip() and not line.startswith("#")]
             self.assertEqual(len(diff_lines), 2)  # header + exactly 1 changed row (0x94eb70)
             self.assertIn("\t0x94eb70\t", diff_lines[1])
 

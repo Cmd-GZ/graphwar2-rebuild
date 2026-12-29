@@ -219,18 +219,18 @@ SPECS: list[TargetSpec] = [
     ),
     TargetSpec(
         0x3C9A30, 0x4F, "resolved", "na:other", "drop-glue", "std-or-third-party", "unique",
-        "core::ptr::drop_in_place<regex_automata::meta::wrappers::ReverseHybridCache>",
-        "0x3ca020 (drop_in_place<regex_automata::meta::regex::Cache>)",
+        "core::ptr::drop_in_place<regex_automata::meta::wrappers::HybridCache>",
+        "0x3ca020 (drop_in_place<alloc::boxed::Box<regex_automata::meta::regex::Cache>>)",
         "观测",
-        "FDE sz=0x4f; sole caller 0x3ca020; checks Option/enum tag dword[rdi]==2, drops two consecutive 0x160-byte hybrid::dfa::Cache fields via 0x3c8e70 (at +0 and +0x160)",
+        "FDE sz=0x4f; 0x3ca020 cleanup 0x3ca1be; tag 2 skips both fields, otherwise 0x3c9a44 calls 0x3c8e70 on +0, 0x3c9a5a tail-jumps on +0x160 (cleanup call 0x3c9a6c); macOS x86_64 0xdb0d0 -> 0xdc470 (HybridCache) -> 0xdc6a0 (hybrid::dfa::Cache)",
         "drop_glue", {"callers": [0x3CA020], "callees": [0x3C8E70]},
     ),
     TargetSpec(
         0x3CA020, 0x1D9, "resolved", "na:other", "drop-glue", "std-or-third-party", "unique",
-        "core::ptr::drop_in_place<regex_automata::meta::regex::Cache>",
+        "core::ptr::drop_in_place<alloc::boxed::Box<regex_automata::meta::regex::Cache>>",
         "0x3c7cb0 (regex-automata pool.rs);0x3cc7c0",
         "观测",
-        "FDE sz=0x1d9; closed 2-caller set: 0x3c7cb0 (anchored to regex-automata-0.4.7/src/util/pool.rs:769,606,619,350) & 0x3cc7c0; drops Arc at +0x440 (0x7a2950), sub-cache at +0x448 (0x3c9a80), ReverseHybridCache (0x3c9a30), and Vec buffers; Windows witness 0x1804cde10",
+        "FDE sz=0x1d9; closed 2-caller set: 0x3c7cb0 (anchored to regex-automata-0.4.7/src/util/pool.rs:769,606,619,350) & 0x3cc7c0; drops Arc at +0x440 (0x7a2950), sub-cache at +0x448 (0x3c9a80), paired HybridCache (+0, +0x160; cleanup 0x3ca1be -> 0x3c9a30), separate DFA Cache at +0x2c0, and Vec buffers; then deallocates Box storage (0x578 bytes, align 8) on normal and cleanup paths; macOS x86_64 0xdbef0 -> 0xdb0d0",
         "drop_glue", {"callers": [0x3C7CB0, 0x3CC7C0], "callees": [0x3C9A30, 0x3C9A80, 0x7A2950]},
     ),
     # --- Family F: #[derive(Clone)] (2) ---

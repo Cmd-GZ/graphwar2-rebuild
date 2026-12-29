@@ -1288,7 +1288,7 @@ LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$GODOT" --display-driver x11 --rendering-me
 | 后端停用 | `0x5151b0 → 0x4586d0` | `0x4074f8 → 0x489e50` | 先持锁取走连接，再按引用计数决定是否销毁 |
 | 释放最后一份引用 | `0x43d4f0` | `0x45f2e4` | 线程晚于停用完成时，旧连接仍被关闭 |
 
-〔观测〕原版线程入口仍按历史跨版本名指向 `ServerBrokerRequestConnectionClient::new`。它包含内联建连过程，外层是 `GraphwarServerBrokerHandler::start` 的线程体。地址发现分支另见 §47。复原端主线程只保存一份处理器。连接错误和统计记录放在宿主诊断中。线程创建失败与连不上服务器的处理不同，见 §238。
+〔观测〕历史表 `boundary_audit.tsv` 按内联构造标作 `ServerBrokerRequestConnectionClient::new`。现行 `function_coverage.tsv` 和 `global_triage.tsv` 按外层线程体归入 `GraphwarServerBrokerHandler::start` 的闭包，见 §810。地址发现分支另见 §47。复原端主线程只保存一份处理器。连接错误和统计记录放在宿主诊断中。线程创建失败与连不上服务器的处理不同，见 §238。
 
 〔观测〕`re/tools/broker_events_oracle.py` 从 Linux `0x4588d0` 经 `0x3e5a80` 到 `0x3d86a0`，接管底层流、时钟和日志，保留帧层和 JSON 解析。`fixtures/broker_events_truth.jsonl` 的 24 轮涵盖半个长度前缀、分段数据、八种对局状态、替换、移除、错误、132 条连读与断开。按每一轮的帧头读取次数、剩余字节、返回数量、表内房间与连接关闭情况对照。最后一个样本只记录意外事件进入原版断言分支。复原端将其计为异常并继续运行。
 
@@ -19823,3 +19823,23 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_selftest_polygons
 〔观测〕对玩家库做独立错装实验。四组 Linux 构建每组有三个普通库和一个录像库，另有十份 MinGW 交叉编译的普通 x86_64 DLL。核对头部和版本特征后，26 份按构建时角色均被接受，逐份颠倒角色均被拒绝。普通库包含未启用录像的提示，录像库包含 MP4 轨名。两者都有或都没有也拒绝。实际装入的库、直接 Cargo 产物与正式入口的构建还须分别核对。此实验只验证错装识别，未在 Windows 上执行这些 DLL，也没有测编码质量。
 
 [合并检查](../tools/merge_check.py)的实跑模式将目标解析为提交，执行前后都核对工作树，默认生成三对新输出，联合复查 §739 的排期和死亡记录。静态模式、显式子集、忽略项另报。复跑步骤见[交接说明](HANDOVER.md)。未替代 G06、G08、G09 的其他条件。
+
+## 810. 线程入口和分母外的清理区间
+
+〔观测〕Linux 2.0.60 目录线程由 `0x4587f0` 经过 `0x439260` 建立。虚表 `0x955970` 的第一个方法槽（偏移 24）指向 `0x43b210`，后者在 `0x43b26f` 调用线程设置函数，再从 `0x43b27a` 经槽 `0x9bb908` 进入 `0x437ce0`。处理器的 `60:55` 与内联构造的 `66:42` 都在这一工作体内。连接失败时使用的 `0x435fc0` 是字符串格式化器，调用在构造客户端之前。复核用 `re/tools/broker_platform_scope.py --check --negative`。
+
+〔推断〕沿上述入口及跨平台特化，将现行工作体记为 `GraphwarServerBrokerHandler::start::{{closure}}`。这是归属名，未从 Linux 文件读得该符号。保留内联、多来源标记、历史表、父方法的无行号记录和现行 F1。复算后严格同名同类型仍为 424/527，旧简化解析器的对照由 368 变成 369。
+
+〔观测〕以原件展开区间的起点和终点联查 V3 任务 F2 的 874 条预分类。[清理表](../fixtures/fde_cleanup.tsv)含高风险 37 条和中风险 38 条，其中按项目类型、项目字段、库分成 25、5、45 条。[依赖表](../fixtures/fde_dependencies.tsv)另有中风险 117 条。两表恰好覆盖这组的全部高、中风险区间，低风险 682 条未在本次复核。原预分类保留，未给行号分母增加条目。
+
+〔观测〕清理表有 15 组共 31 段指令形状相同，其中 5 组有不同的类型候选。跨版归一后也有同形异名的按钮样本。依赖表按调用、跳转、取址和重定位复核，另在隔离输入上对照生命周期、搜索和排序等路径。受测的 23 对函数在每个映像各跑 514 例，有 156 例退出偏移轨迹不同，不能将同族视为逐指令等价。
+
+〔观测〕正则缓存的异常清理路径 `0x501280` 先调用 `0x3cc7c0` 遍历元素，再释放外层分配。正常路径另见 `0x5013b0`。裸缓存 `0x501970` 的四个调用点及一个尾跳是静态引用，不能相加成单次执行次数。〔推断〕据此及各自的调用方修正 `0x3c9a30`、`0x3ca020`、`0x3cc7c0`、`0x5015f0` 的候选名，分别区分混合缓存、装箱缓存、外层向量析构和混合 DFA 缓存。与线程体合计改动总表五行，分类与层级不变。具体 Linux 泛型实参未能唯一确定。
+
+使用装有依赖的 Python 在仓库根执行。第一项含 2024 年 Linux 对照，前两项分别拒绝 7 和 93 个反例。最后一项检查表间关系，不能代替对原件的复核。
+
+```bash
+.reference/venv/bin/python re/tools/fde_cleanup.py --check --legacy
+.reference/venv/bin/python re/tools/fde_dependencies.py --check
+.reference/venv/bin/python -m unittest discover -s re/tools -p test_fde_cleanup.py
+```

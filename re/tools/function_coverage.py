@@ -71,7 +71,7 @@ T85 接进计分的那份台账（`fixtures/f3_triage.tsv`，T82 人工裁决）
 三层机判：
   S0 ours 文件不存在 / 空                     -> F4
   S1 ours 文件没有任何**实现函数**（非 #[cfg(test)]）-> F3 子类 skel
-  P1 NAME 原版真名（v2*、naming_android、campaign_callback、button_callback、drawer_callback、manager_callback）的函数段在我方同名实现函数里命中 -> pin=name
+  P1 NAME 原版真名（v2*、naming_android、campaign_callback、button_callback、drawer_callback、manager_callback、broker_worker）的函数段在我方同名实现函数里命中 -> pin=name
   P2 ADDR 原版地址出现在我方注释里且能贴到一个 fn 上                 -> pin=addr
   P3 HYB  只有结构指纹预测名（name_src=hyb:*）命中                  -> pin=hyb（只能到 F2）
   定档：pin∈{name,addr} 且 grade≠推断 -> F1；pin∈{hyb,scaffold} 或 grade=推断 -> F2；
@@ -781,6 +781,7 @@ CAMPAIGN_SRC = "campaign_callback"
 BUTTON_SRC = "button_callback"
 DRAWER_SRC = "drawer_callback"
 MANAGER_SRC = "manager_callback"
+BROKER_SRC = "broker_worker"
 
 
 def overlay_registrations(rows, ledger):
@@ -845,6 +846,31 @@ def validate_manager_callbacks(rows):
     if any(r[k] == "-" for r in rows for k in ("2.0.53_x86_64", "2.0.53_arm64")):
         raise ValueError("缺少具名方法参数")
     return rows
+
+
+def overlay_broker_worker(rows):
+    """§49、§238：v2 的 :66:42 只标识线程内的构造。旧标签留在 boundary 与 na 历史表。"""
+    [worker] = [r for r in rows if r["addr"] == "0x437ce0"]
+    if (worker["name"], worker["name_src"], worker["loc_main_file"], worker["verdict"]) != (
+        "server_broker_request_connection.rs::ServerBrokerRequestConnectionClient::new",
+        "v2跨版本", "src/graphwar_server_broker_handler.rs", "multi",
+    ):
+        raise ValueError("0x437ce0 原始跨文件记录变化，须复核内联构造")
+    idx, data = indexed_rows("fixtures/unknown_b_core.tsv", "addr")
+    [shim] = [r for r in data if r[idx["addr"]] == "0x43b210"]
+    path = "graphwar_server_broker_handler::GraphwarServerBrokerHandler"
+    body = f"<graphwarrust::{path}>::start::{{closure#0}}"
+    wrapper = (f"<std::thread::lifecycle::spawn_unchecked<{body}, ()>"
+               "::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0}")
+    chain = ("vt 0x955970[+0x18]@0x955988 (drop=0x43c160, sz=0x50) <- spawn_unchecked 0x439260"
+             " <- 0x4587f0 (GraphwarServerBrokerHandler::start)")
+    edge = ("thread-setup 0x438750 (GOT 0x9bb920) -> broker worker 0x437ce0 "
+            "(GOT 0x9bb908, src/graphwar_server_broker_handler.rs:60:55)")
+    keys = ("verdict", "proposed_sub", "inner_type_status", "evidence_grade", "concrete_symbol", "owner_or_caller")
+    if (tuple(shim[idx[k]] for k in keys) != ("resolved", "vtable-shim", "unique", "观测", wrapper, chain)
+            or edge not in shim[idx["evidence_detail"]] or worker["loc_main_lines"] != "60"):
+        raise ValueError("0x43b210 线程入口、工作函数或父方法变化")
+    worker.update(name=path + "::start::{{closure}}", name_src=BROKER_SRC)
 
 
 def overlay_managers(rows):
@@ -1399,7 +1425,7 @@ def judge(row, matrix, idx, na=None):
     cands, kind, note = name_candidates(row["name"], row["name_src"])
     v2 = row["name_src"].startswith("v2")
     # T87：`naming_android` 与 `v2*` **同级**（都是真名来源，预注册 §6）⇒ 一起走 P1
-    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC, BUTTON_SRC, DRAWER_SRC, MANAGER_SRC)
+    true_name = v2 or row["name_src"] in (ANDROID_SRC, CAMPAIGN_SRC, BUTTON_SRC, DRAWER_SRC, MANAGER_SRC, BROKER_SRC)
     hyb = row["name_src"].startswith("hyb")
 
     hit = None
@@ -1696,6 +1722,7 @@ def build(ledger=None, android_names=None):
         overlay_buttons(rows)
         overlay_drawers(rows)
         overlay_managers(rows)
+        overlay_broker_worker(rows)
         if ledger:
             overlay_registrations(rows, ledger)
     matrix = load_matrix()
@@ -1706,6 +1733,8 @@ def build(ledger=None, android_names=None):
     UNK = ("hyb-miss", "noname")
     for r in rows:
         j = judge(r, matrix, idx, ledger)
+        if r["name_src"] == BROKER_SRC:
+            j["judge_method"] += "；start 线程闭包，:66:42 归内联 Client::new，见 broker_spawn_oracle.py"
         if r["addr"] in conflicts and r["name_src"] == ANDROID_SRC:
             if "GraphwarLanVBox::update_game_list" not in r["name"]:
                 raise ValueError("C-23 的原归属已变，请复核统计口径")

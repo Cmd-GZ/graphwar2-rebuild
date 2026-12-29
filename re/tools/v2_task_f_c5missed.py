@@ -227,10 +227,10 @@ SPEC_21: Dict[int, Dict[str, object]] = {
         "root_cause": "bug1_rip_lea_missing",
         "kind": "std_fmt_impl",
         "certainty": "unique",
-        "symbol": "<alloc::string::String as core::fmt::Display>::fmt [CGU:server_broker_request_connection]",
+        "symbol": "<alloc::string::String as core::fmt::Display>::fmt",
         "body_kind": "string_display_fmt",
         "xplat": "Android:30 copies (0x3b27a8); macOS x64:26 (0x3e3c0); macOS arm64:27 (0x4d134); Win64:55 (RVA 0x24f80)",
-        "src_note": "std Display::fmt for String in ServerBrokerRequestConnectionClient::new (and non-G gdext/crash-reporter logs); 0 game logic",
+        "src_note": "std Display::fmt for String in GraphwarServerBrokerHandler::start worker connect failure (:62), before Client::new; also gdext and crash-report logs outside seed G; 0 game logic",
     },
     0x43AE00: {
         "group": "target9_rip_lea",
@@ -847,9 +847,9 @@ def verify_cross_platform(ref_root: str) -> Dict[str, str]:
     if os.path.exists(android_so):
         nm_out = subprocess.check_output(["nm", "-C", "--defined-only", android_so], text=True, stderr=subprocess.DEVNULL)
         lines = nm_out.splitlines()
-        str_disp = [l for l in lines if l.endswith(" <alloc::string::String as core::fmt::Display>::fmt")]
-        refstr_disp = [l for l in lines if l.endswith(" <&str as core::fmt::Display>::fmt")]
-        play_clos = [l for l in lines if l.startswith("00000000003e1e7c ") and "GraphwarPlayScreenControl::new::{{closure}}" in l]
+        str_disp = [line for line in lines if line.endswith(" <alloc::string::String as core::fmt::Display>::fmt")]
+        refstr_disp = [line for line in lines if line.endswith(" <&str as core::fmt::Display>::fmt")]
+        play_clos = [line for line in lines if line.startswith("00000000003e1e7c ") and "GraphwarPlayScreenControl::new::{{closure}}" in line]
         check(len(str_disp) == 30, f"Android String::Display::fmt count={len(str_disp)} != 30")
         check(len(refstr_disp) == 2, f"Android &str::Display::fmt count={len(refstr_disp)} != 2")
         check(len(play_clos) == 1, "Android 0x3e1e7c GraphwarPlayScreenControl::new::{{closure}} missing")
@@ -965,6 +965,23 @@ def verify_cross_platform(ref_root: str) -> Dict[str, str]:
         results["windows_pe"] = f"OK(String:{c_wstr},&str:{c_wref},OptDbg:RVA 0x1a4660)"
 
     return results
+
+
+def verify_broker_log(elf: Elf, rel_map, sites) -> None:
+    """Check the worker's failed-connect arm, not the inline constructor."""
+    check([(fn, pc, target) for fn, pc, _, target in sites] == [(0x437CE0, 0x437DC1, 0x906630)],
+          "broker log formatter edge")
+    def rip(pc, opcode):
+        check(elf.read(pc, len(opcode)) == opcode, f"broker opcode at {pc:#x}")
+        end = pc + len(opcode) + 4
+        return end + struct.unpack("<i", elf.read(end - 4, 4))[0]
+    check(rel_map.get(rip(0x437D4A, b"\xff\x15")) == 0x8F40A0
+          and rip(0x437D55, b"\x0f\x85") == 0x437E02
+          and rel_map.get(rip(0x437E34, b"\xff\x15")) == 0x8F44F0, "connect/constructor branch")
+    msg = b"\x1fFailed to connect to broker at \xc0\x01.\0"
+    log = b"\x01[\xc0-] src/graphwar_server_broker_handler.rs:62 - \xc0\x01\n\0"
+    check(elf.read(rip(0x437D7D, b"\x48\x8d\x35"), len(msg)) == msg
+          and elf.read(rip(0x437DCD, b"\x48\x8d\x3d"), len(log)) == log, "broker failure log")
 
 
 def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict[str, object]]:
@@ -1127,8 +1144,7 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
     elf_rip_sites: Dict[int, List[Tuple[Optional[int], int]]] = collections.defaultdict(list)
     elf_vt_sites: Dict[int, List[Tuple[Optional[int], int]]] = collections.defaultdict(list)
 
-    tb = elf.data[tsec["offset"] : tsec["offset"] + tsec["size"]]
-    # Use Capstone over all exec sections for 100% accurate instruction-boundary ref counting
+    # Scan executable sections at decoded instruction boundaries.
     md_scan = Cs(CS_ARCH_X86, CS_MODE_64)
     md_scan.detail = True
     md_scan.skipdata = True
@@ -1168,6 +1184,8 @@ def analyze_all(so_path: str, pkl_path: str) -> Tuple[List[Dict[str, str]], Dict
         if spec["group"] == "target9_rip_lea":
             check(len(rslots) == 0, f"Target9 {addr:#x} unexpectedly has reloc slots: {rslots}")
             gs = g_rip_sites[addr]
+            if addr == 0x435FC0:
+                verify_broker_log(elf, rel_map, gs)
             g_fdes = sorted({x[0] for x in gs})
             g_sites = len(gs)
             check(g_sites > 0, f"Target9 {addr:#x} has 0 G sites")
@@ -1250,6 +1268,7 @@ def validate_rows(rows: Sequence[Dict[str, str]], gstarts: Set[int]) -> None:
         check(r["in_ghidra_13263"] == "false" and a not in gstarts, f"{r['fde_start']}: must remain off-denominator (outside 13,263)")
         check(r["evidence_grade"] in VALID_GRADES, f"{r['fde_start']}: invalid evidence_grade {r['evidence_grade']!r}")
         check(r["concrete_symbol"] == str(SPEC_21[a]["symbol"]), f"{r['fde_start']}: concrete_symbol mismatch")
+        check(r["src_parity_note"] == str(SPEC_21[a]["src_note"]), f"{r['fde_start']}: source note mismatch")
         check(r["has_missing_src_behavior"] == "false", f"{r['fde_start']}: unexpected missing src/ behavior flag")
         check(int(r["direct_call_count"]) == 0, f"{r['fde_start']}: direct_call_count must be 0")
         if r["discovery_group"] == "target9_rip_lea":
@@ -1314,6 +1333,11 @@ def run_negative_tests(rows: List[Dict[str, str]], gstarts: Set[int]) -> int:
         m7[i_opt]["concrete_symbol"],
     )
     tests.append(("symbol_swap_between_rows", m7))
+
+    m8 = [dict(r) for r in rows]
+    broker = next(r for r in m8 if r["fde_start"] == "0x435fc0")
+    broker["src_parity_note"] = "ServerBrokerRequestConnectionClient::new"
+    tests.append(("broker_worker_changed_to_constructor", m8))
 
     for name, mutated in tests:
         rejected = False

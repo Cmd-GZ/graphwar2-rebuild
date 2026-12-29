@@ -19,7 +19,6 @@ import bisect
 import csv
 import difflib
 import hashlib
-import os
 import re
 import struct
 import subprocess
@@ -543,7 +542,7 @@ MAC_WITNESS_VA: dict[int, tuple[int, float]] = {
     0x3BB1C0: (0x26660, 0.0),
     0x3C8590: (0xDD9C0, 0.85),
     0x3C9950: (0xF90, 0.70),
-    0x3CA020: (0x8B540, 0.80),
+    0x3CA020: (0xDB0D0, 0.95),
     0x3E8FD0: (0x57AB0, 0.70),
     0x3E9050: (0x57A00, 0.60),
     0x41AE60: (0x2C850, 0.75),
@@ -868,21 +867,28 @@ def _verify_symbol_binding(
         return
 
     if spec.addr == 0x3C9A30:
-        # Sole caller 0x3ca020 (verified macOS meta::regex::Cache), drops two hybrid::dfa::Cache fields (0x3c8e70)
+        # Sole caller 0x3ca020 (verified macOS Box<meta::regex::Cache>), drops two hybrid::dfa::Cache fields (0x3c8e70)
         require(
-            xp.mac_demangle_all(0x8B540) == ["core::ptr::drop_glue::<regex_automata::meta::regex::Cache>"],
+            xp.mac_demangle_all(0xDB0D0) == ["core::ptr::drop_glue::<alloc::boxed::Box<regex_automata::meta::regex::Cache>>"]
+            and spec.owner_or_caller == "0x3ca020 (drop_in_place<alloc::boxed::Box<regex_automata::meta::regex::Cache>>)",
             "0x3ca020 macOS witness mismatch",
         )
         require(
-            xp.mac_demangle_all(0x3D6850) == ["core::ptr::drop_glue::<regex_automata::hybrid::dfa::Cache>"],
-            "0x3c8e70 macOS witness mismatch",
+            xp.mac_demangle_all(0xDC470) == ["core::ptr::drop_glue::<regex_automata::meta::wrappers::HybridCache>"]
+            and xp.mac_demangle_all(0xDC6A0) == ["core::ptr::drop_glue::<regex_automata::hybrid::dfa::Cache>"]
+            and xp.mac_callees(0xDB0D0).count(0xDC470) == 1
+            and xp.mac_callees(0xDC470).count(0xDC6A0) == 3,
+            "0x3c9a30 macOS Box -> HybridCache -> DFA Cache chain mismatch",
         )
         require(
             any(i.mnemonic == "cmp" and i.op_str == "dword ptr [rdi], 2" for i in insns[:10])
-            and any("0x160" in i.op_str for i in insns),
-            "0x3c9a30 missing ReverseHybridCache enum tag 2 / +0x160 field offset",
+            and any("0x160" in i.op_str for i in insns)
+            and elf.read_va(0x3CA1BE, 5) == bytes.fromhex("e8 6d f8 ff ff")
+            and [(i.address, i.mnemonic) for i in insns if i.op_str == "0x3c8e70"]
+            == [(0x3C9A44, "call"), (0x3C9A5A, "jmp"), (0x3C9A6C, "call")],
+            "0x3c9a30 missing boxed HybridCache cleanup or paired DFA fields",
         )
-        want = "core::ptr::drop_in_place<regex_automata::meta::wrappers::ReverseHybridCache>"
+        want = "core::ptr::drop_in_place<regex_automata::meta::wrappers::HybridCache>"
         require(sym == want, f"0x3c9a30 concrete_symbol={sym!r} != {want!r}")
         return
 
@@ -1052,6 +1058,17 @@ def _verify_symbol_binding(
         raise AssertionError(f"{hex(spec.addr)}: unexpected certainty {spec.inner_certainty!r}")
 
     # 4. Linux caller / SVG / Location / object-type corroboration (blocks synchronized mac_va+symbol swaps!)
+    if spec.addr == 0x3CA020:
+        # The boxed variant also frees its own storage in the normal and unwind exits.
+        args = bytes.fromhex("be 78 05 00 00 ba 08 00 00 00")
+        require(
+            elf.read_va(0x3CA118, len(args)) == elf.read_va(0x3CA1D8, len(args)) == args
+            and elf.read_va(0x3CA12A, 6) == bytes.fromhex("ff 25 70 04 5f 00")
+            and elf.read_va(0x3CA1E5, 6) == bytes.fromhex("ff 15 b5 03 5f 00")
+            and elf.rel_by_slot.get(0x9BA5A0) == 0x528070
+            and mac_va == 0xDB0D0 and xp.mac_callees(0xDBEF0).count(mac_va) == 2,
+            "0x3ca020 missing Box<Cache> storage deallocation or macOS CacheLine caller",
+        )
     if spec.addr in TEXTURE_REHASH_SVGS:
         want_svg, want_key = TEXTURE_REHASH_SVGS[spec.addr]
         svgs = elf.texture_loader_svgs_for(p["callers"][0])
@@ -1489,6 +1506,11 @@ def run_negative_tests(
         TargetSpec(**{**by_addr[0x39EF30].__dict__, "owner_or_caller": "vtable 0x952530+0x18 (slot 0x952548)"}),
     )
 
+    cache = by_addr[0x3C9A30]
+    must_reject(
+        "0x3c9a30 old single-DFA label",
+        TargetSpec(**{**cache.__dict__, "concrete_symbol": cache.concrete_symbol.replace("HybridCache", "ReverseHybridCache")}),
+    )
     # 7. Positive controls: legitimate closed-ICF and partial-certainty rows pass
     verify_one(elf, s_icf7, callers_map, witnesses)
     verify_one(elf, by_addr[0x460AD0], callers_map, witnesses)

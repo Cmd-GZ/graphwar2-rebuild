@@ -868,7 +868,7 @@ def _verify_all_36(
         _has_got_target(elf, 0x501970, 0x7A2950)
         and _has_got_target(elf, 0x501970, 0x528070)
         and {0x5020C0, 0x5015F0, 0x5024D0, 0x502070, 0x94B340}.issubset(set(fn["direct_calls"]))
-        and 0x5015F0 in fn["tail_jmps"],
+        and fn["direct_calls"].count(0x5015F0) == 4 and fn["tail_jmps"].count(0x5015F0) == 1,
         "0x501970 missing meta::regex::Cache drop topology",
     )
     mx_hit = [h for h in mac_x64.find(("drop_glue", "regex_automata", "4meta5regex5Cache")) if "UnsafeCell" not in h[2] and "3Box" not in h[2] and "3Vec" not in h[2] and "4Pool" not in h[2]]
@@ -883,7 +883,7 @@ def _verify_all_36(
     add_row(
         0x501970, "G4", "unattributed", True, "na:other", "drop-glue", "regex_automata",
         "core::ptr::drop_in_place<regex_automata::meta::regex::Cache>",
-        "OVERTURNED unattributed: 19-call drop topology (GroupInfoInner Arc 0x7a2950, __rust_dealloc 0x528070, PikeVMCache 0x5020c0, hybrid::dfa::Cache 0x5015f0 x4, BoundedBacktrackerCache 0x5024d0, HybridCache 0x502070); chain 0x501970<-0x5013b0(Pool)<-0x501560(Regex)<-0x4ed670(regex-automata/pool.rs+math_function.rs)",
+        "OVERTURNED unattributed: 19-call drop topology (GroupInfoInner Arc 0x7a2950, __rust_dealloc 0x528070, PikeVMCache 0x5020c0, hybrid::dfa::Cache 0x5015f0 (4 call sites + 1 tail jump across normal and cleanup paths), BoundedBacktrackerCache 0x5024d0, HybridCache 0x502070); chain 0x501970<-0x5013b0(Pool)<-0x501560(Regex)<-0x4ed670(regex-automata/pool.rs+math_function.rs)",
         f"mac_x64={mx_hit[0][0]:#x}({mx_hit[0][1]}B,19-call match); mac_arm={ma_hit[0][0]:#x}({ma_hit[0][1]}B); android={an_hit[0][0]:#x}({an_hit[0][1]}B); win_pe_crate={wp:#x}",
     )
 

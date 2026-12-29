@@ -286,6 +286,10 @@ class CrossPlatformChecker:
                 if cpu == 0x01000007:
                     d = d[off : off + sz]
                     break
+        check(hashlib.sha256(d).hexdigest() == "eabe28f631648a491d8a4ba9e2450f06969edf9d1bb908bacae4877b4b50bbc6",
+              "unexpected macOS x86_64 slice for 2.0.60")
+        self.mac_data = d
+        needed_mac_vas = needed_mac_vas | {0xDBEF0, 0xDB0D0}
         ncmds = struct.unpack_from("<I", d, 16)[0]
         off = 32
         raw_by_va: dict[int, list[str]] = collections.defaultdict(list)
@@ -336,12 +340,17 @@ class CrossPlatformChecker:
 
 
 # Compact pinned 149-target binary proof rules:
+# macOS has a separate Vec glue wrapper. Linux exposes the element loop.
+CACHE_BOX = "alloc::boxed::Box<regex_automata::meta::regex::Cache>"
+CACHE_LINE = f"regex_automata::util::pool::inner::CacheLine<std::sync::poison::mutex::Mutex<alloc::vec::Vec<{CACHE_BOX}>>>"
+CACHE_LINES = f"alloc::vec::Vec<{CACHE_LINE}>"
+
 # (va, prox, pre_idx, cls_idx, sub, cert, grade, req_callees, req_imms, req_callers, req_slots, req_strs, mac_chk, win_chk, sym_tok)
 RULES = [
     (3900160, '1-hop', 0, 2, 'drop-glue', 'unique', '观测', (4736720, 4740288, 4742064, 4313824), (600, 680), (3810032,), (), (), (1146272, 'GraphwarTextureLoader'), None, 'GraphwarTextureLoader'),
     (3905792, '2-hop', 0, 2, 'drop-glue', 'unique', '观测', (5394480, 5396528, 5397680, 5406832), (64, 96, 104), (3807792,), (9769320,), (), (262912, 'drop_glue::<graphwarrust::effect_drawer::EffectDrawer>'), None, 'drop_in_place::<graphwarrust::effect_drawer::EffectDrawer>'),
     (3974448, '2-hop', 0, 2, 'third-party', 'unique', '观测', (9745216, 9589931), (24, 64, 88), (3983104,), (), (), (897696, 'Bucket<http::header::value::HeaderValue>'), None, 'Bucket<http::header::value::HeaderValue>'),
-    (3983296, '2-hop', 0, 2, 'third-party', 'unique', '观测', (3973152, 5406832, 9745216), (8,), (5247920, 5247616), (), (), (900848, 'regex_automata::util::pool::inner::CacheLine'), None, 'regex_automata::util::pool::inner::CacheLine'),
+    (3983296, '2-hop', 0, 2, 'third-party', 'unique', '观测', (3973152, 5406832, 9745216), (8,), (5247920, 5247616), (), (), (0x8A600, CACHE_LINES), None, f"<{CACHE_LINES} as core::ops::drop::Drop>::drop"),
     (4197840, '1-hop', 2, 0, 'spec-drop', 'unique', '观测', (5406832, 4201664), (1248, 62, 264), (5213824,), (), (), None, 'mpmc::list::Channel', 'SocketAddr'),
     (4200112, '2-hop', 2, 0, 'spec-drop', 'partial', '观测', (5406832, 9395632, 9466624), (9223372036854775807,), (4155008,), (), (), (715888, 'Channel<core::result::Result<u16, alloc::string::String>>'), None, 'Result<u16, alloc::string::String>'),
     (4203584, '2-hop', 2, 2, 'third-party', 'unique', '观测', (5406832,), (4, 8, 176), (4203056,), (), (), (571184, 'regex_automata::meta::wrappers::PikeVMCache'), None, 'regex_automata::meta::wrappers::PikeVMCache'),
@@ -534,6 +543,25 @@ def verify_binaries(elf: LinuxElf, xp: CrossPlatformChecker) -> dict[int, tuple[
         actual_slots = set(elf.rev_rela.get(va, ()))
         for sl in req_slots:
             check(sl in actual_slots, f"{va:#x}: missing reloc slot {sl:#x}")
+        if va == 0x3CC7C0:
+            # Vec len and data, 64-byte line stride, then 8-byte Box pointers.
+            check(elf.rd(0x3CC7CE, 4) == bytes.fromhex("48 8b 47 10")
+                  and elf.rd(0x3CC7DF, 4) == bytes.fromhex("4c 8b 67 08")
+                  and elf.rd(0x3CC7F9, 4) == bytes.fromhex("48 c1 e0 06")
+                  and elf.rd(0x3CC825, 4) == bytes.fromhex("4a 8b 3c fb"),
+                  "0x3cc7c0 missing nested Vec strides")
+            # The Mac wrapper, element and Box are separate bodies, in this order.
+            for addr, ty in ((0x8A600, CACHE_LINES), (0xDBEF0, CACHE_LINE), (0xDB0D0, CACHE_BOX)):
+                check(f"core::ptr::drop_glue::<{ty}>" in xp.mac_dem.get(addr, ()),
+                      f"macOS {addr:#x} missing exact drop_glue for {ty}")
+            for site, dest in ((0x8A62D, 0xDBEF0), (0x8A68D, 0xDBEF0),
+                               (0xDBF4C, 0xDB0D0), (0xDBFDC, 0xDB0D0)):
+                check(xp.mac_data[site:site + 5] == b"\xe8" + struct.pack("<i", dest - site - 5),
+                      f"macOS {site:#x} missing call to {dest:#x}")
+        if va == 0x5013B0:
+            check(elf.rd(0x5013EC, 5) == b"\xe8" + struct.pack("<i", 0x3CC7C0 - 0x5013F1)
+                  and elf.rd(0x5013FD, 9) == bytes.fromhex("48 c1 e6 06 ba 40 00 00 00"),
+                  "0x5013b0 missing Vec::drop and caller-side storage release")
         if va == 0x94A820:
             check(elf.has_eh_cie_ref(0x9C14F0), "0x94a820 missing .eh_frame CIE ref to 0x9c14f0")
             xp.check_android("DW.ref.__gxx_personality_v0")
@@ -581,10 +609,22 @@ def validate_tsv_rows(
             check(r["proposed_cls"] == "unknown", f"{va:#x}: unknown verdict requires cls=unknown")
         check(r["src_gap"] == "-", f"{va:#x}: unexpected src_gap {r['src_gap']!r}")
         check(sym_tok in r["concrete_symbol"], f"{va:#x}: concrete_symbol missing proven token {sym_tok!r}")
+        if va == 0x3CC7C0:
+            check(r["concrete_symbol"] == sym_tok, "0x3cc7c0 must name the outer Vec drop method")
         # Bind evidence_detail & witness directly to this FDE's binary facts
         check(f"{sz}B" in r["evidence_detail"], f"{va:#x}: evidence_detail missing size {sz}B")
         if mac_chk is not None:
             check(f"{mac_chk[0]:#x}" in r["cross_platform_witness"], f"{va:#x}: witness missing macOS {mac_chk[0]:#x}")
+        if va == 0x3CC7C0:
+            check(r["cross_platform_witness"] == "macOS-x86_64 0x8a600 (whole Vec glue) -> 0xdbef0 (item) -> 0xdb0d0 (Box)",
+                  "0x3cc7c0 incorrect macOS Vec -> item -> Box chain")
+            for fact in ("Vec::drop", "stride 64 at 0x3cc7f9",
+                         "inner stride 8 calls 0x3ca020 (Box<Cache>) at 0x3cc82c",
+                         "outer allocation freed by caller"):
+                check(fact in r["evidence_detail"], f"0x3cc7c0 missing {fact}")
+        if va == 0x5013B0:
+            check("0x5013ec calls Vec::drop(0x3cc7c0)" in r["evidence_detail"],
+                  "0x5013b0 must reference the outer Vec::drop")
         for sl in req_slots:
             check(f"{sl:#x}" in r["evidence_detail"], f"{va:#x}: missing reloc slot {sl:#x} in evidence_detail")
         if req_callers:
@@ -642,6 +682,18 @@ def run_negative_tests(
     m7[19]["evidence_detail"], m7[23]["evidence_detail"] = m7[23]["evidence_detail"], m7[19]["evidence_detail"]
     must_fail(m7, "same_size_evidence_only_swap")
 
+    # 8-11. Reject old or truncated witnesses even if the FDE size is right.
+    for addr, field, old, new in (
+        ("0x3cc7c0", "cross_platform_witness", "0x8a600", "0x8a6000"),
+        ("0x3cc7c0", "cross_platform_witness", "0xdb0d0", "0x8b540"),
+        ("0x3cc7c0", "evidence_detail", "Vec::drop", "CacheLine drop"),
+        ("0x5013b0", "evidence_detail", "Vec::drop", "CacheLine drop"),
+    ):
+        altered = [dict(r) for r in rows]
+        item = next(r for r in altered if r["addr"] == addr)
+        item[field] = item[field].replace(old, new)
+        must_fail(altered, f"{addr} {field} {old} -> {new}")
+
 
 def read_tsv() -> list[dict[str, str]]:
     check(TSV_PATH.is_file(), f"missing TSV {TSV_PATH}")
@@ -674,7 +726,7 @@ def main() -> int:
     print(
         f"PASS v3_task_c2_reexposed: {len(rows)}/149 rows verified "
         f"(verdict={dict(by_ver)}, cls={dict(by_cls)}, cert={dict(by_cert)}, "
-        f"src_gaps={gaps}, neg_tests=7/7, script_bytes={SCRIPT_PATH.stat().st_size})"
+        f"src_gaps={gaps}, neg_tests=11/11, script_bytes={SCRIPT_PATH.stat().st_size})"
     )
     return 0
 

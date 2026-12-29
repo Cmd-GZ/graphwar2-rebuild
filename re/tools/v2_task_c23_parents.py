@@ -91,9 +91,9 @@ SPECS = [
     (5087888, 2, 1, [5087899], 'M', 1, 'O', 'drop-glue', 'u', '@DIP@@VEC@(u32, (@OPT@@STR@>, @STR@))>>', '0x4dbab0(GraphwarSetupControl::drop<-0x4bd030)', '观测', '-', {'d': 1, 'cr': [5094064], 'im': '0x38'}),
     (5089296, 2, 1, [5089311], 'M', 1, 'S', 'drop-glue', 'p', '@DIP@@BOX@dyn _>> [GraphwarCrashReporter/reqwest]', '0x4d9d60<-0x4c6520(graphwar_crash_reporter.rs)', '观测', '@BDYN@', {'d': 1, 'b90': 1, 'cr': [5086560]}),
     (5096560, 3, 0, [5096634], 'D', 1, 'E', 'gdext-derive', 'u', '<godot_cell::borrow_state::BorrowStateErr as core::fmt::Debug>::fmt', 'vtable@0x95e1e0+0x18<-0x4b0f20,0x4b1000,0x4b10e0', '观测', '-', {'sl': 9822712, 'ro': ['IsPoisoned', 'Poisoned', 'Custom'], 'xp': ['BorrowStateErr']}),
-    (5248496, 2, 1, [5248597], 'T', 1, 'O', 'drop-glue', 'u', '@DIP@regex_automata::meta::regex::Cache>', '0x501970,0x502070<-0x5013b0<-0x501560<-0x4ed670(math_function.rs)', '观测', '-', {'d': 1, 'cr': [5249392, 5251184], 'ce': [5251504, 8006624], 'xp': ['regex_automata']}),
+    (5248496, 2, 1, [5248597], 'T', 1, 'O', 'drop-glue', 'u', '@DIP@regex_automata::hybrid::dfa::Cache>', '0x501970,0x502070<-0x5013b0<-0x501560<-0x4ed670(math_function.rs)', '观测', '-', {'d': 1, 'cr': [5249392, 5251184], 'ce': [5251504, 8006624], 'xp': ['regex_automata']}),
     (5250704, 2, 1, [5250720], 'T', 1, 'E', 'drop-glue', 'u', '@DIP@godot_core::meta::error::convert_error::ErrorKind>', '0x501b30<-0x3d05a0,0x41d4d0,0x4de210(godot-core/meta/signature.rs)', '观测', '-', {'d': 1, 'cr': [5249840], 'ce': [9237680], 'im': '0x8000000000000002', 'xp': ['convert_error', 'ErrorKind']}),
-    (5251504, 3, 0, [5251573], 'T', 1, 'O', 'drop-glue', 'u', '@DIP@regex_automata::util::sparse_set::SparseSets>', '0x5015f0(regex_automata::meta::regex::Cache)', '观测', '-', {'d': 1, 'cr': [5248496], 'al': [4], 'xp': ['sparse_set', 'SparseSets']}),
+    (5251504, 3, 0, [5251573], 'T', 1, 'O', 'drop-glue', 'u', '@DIP@regex_automata::util::sparse_set::SparseSets>', '0x5015f0(regex_automata::hybrid::dfa::Cache)', '观测', '-', {'d': 1, 'cr': [5248496], 'al': [4], 'xp': ['sparse_set', 'SparseSets']}),
     (5269696, 2, 1, [5269701], 'D', 1, 'O', 'serde-derive', 'u', '<<@GW@graphwar_event::TurnInfoEvent@SERDE@', 'vtable@0x950e60+0x18<-0x3982b0', '观测', '-', {'sl': 9768568, 'ce': [9586080], 'ro': ['struct TurnInfoEvent'], 'xp': ['TurnInfoEvent']}),
     (5270400, 2, 1, [5270405], 'D', 1, 'O', 'serde-derive', 'u', '<<@GW@graphwar_event::TimeModeInfoEvent@SERDE@', 'vtable@0x9507e0+0x18<-0x382000', '观测', '-', {'sl': 9766904, 'ce': [9586080], 'ro': ['struct TimeModeInfoEvent'], 'xp': ['TimeModeInfoEvent']}),
     (5273968, 2, 1, [5273977], 'D', 1, 'O', 'serde-derive', 'u', '<<@GW@graphwar_event::NewConnectionEvent@SERDE@', 'vtable@0x950d60+0x18<-0x394eb0', '观测', '-', {'sl': 9768312, 'ce': [9586080], 'ro': ['struct NewConnectionEvent'], 'xp': ['NewConnectionEvent']}),
@@ -432,7 +432,7 @@ class BinaryContext:
             errs.append(f"positive control GOT {POS_CTRL_GOT_SLOT:#x} != {POS_CTRL_GOT_VAL:#x}")
         if self.pos_got_refs < 1:
             errs.append(f"positive control GOT {POS_CTRL_GOT_SLOT:#x} has 0 .text refs")
-        if not any("src/math_function.rs" in l for l in self.fde_locs.get(POS_CTRL_LOC_FN, ())):
+        if not any("src/math_function.rs" in line for line in self.fde_locs.get(POS_CTRL_LOC_FN, ())):
             errs.append(f"positive control panic::Location missing on {POS_CTRL_LOC_FN:#x}")
         return errs
 
@@ -512,6 +512,22 @@ class BinaryContext:
         dis_blob = "\n".join(all_ops)
         ev_parts = [f"fde={lo:#x}..{hi:#x}({fsize}B)"]
 
+        if a == 0x5015F0:
+            # The adjoining meta::regex::Cache destructor calls into this field.
+            parent = 0x501970
+            body = self.elf.read(parent, self.fde_map[parent][1] - parent)
+            sites = [(pc, op) for pc, _, op, dst in self.md.disasm_lite(body, parent)
+                     if op in ("call", "jmp") and dst == hex(a)]
+            if sites != [(0x501A41, "call"), (0x501A4D, "call"), (0x501A74, "jmp"),
+                         (0x501A88, "call"), (0x501B0F, "call")]:
+                errs.append("0x501970 missing hybrid::dfa::Cache field drops")
+            if (sym != "core::ptr::drop_in_place<regex_automata::hybrid::dfa::Cache>"
+                    or b"14regex_automata6hybrid3dfa5Cache" not in self.mac_strtab):
+                errs.append("0x5015f0 hybrid::dfa::Cache type mismatch")
+            ev_parts.append("meta::regex::Cache@0x501970->hybrid::dfa::Cache (4 call sites + 1 tail jump)")
+        if a == 0x5021B0 and owner != "0x5015f0(regex_automata::hybrid::dfa::Cache)":
+            errs.append("0x5021b0 hybrid::dfa::Cache caller mismatch")
+
         if chk.get("d"):
             if DEALLOC_VA not in callees:
                 errs.append(f"{a:#x}: expected __rust_dealloc ({DEALLOC_VA:#x}) call/jmp")
@@ -584,7 +600,7 @@ class BinaryContext:
             ev_parts.append(f"imm={chk['im']}")
         if "ol" in chk:
             ol = chk["ol"]
-            if not any(ol in l for l in self.fde_locs.get(a, ())):
+            if not any(ol in line for line in self.fde_locs.get(a, ())):
                 errs.append(f"{a:#x}: missing own panic::Location {ol}")
             ev_parts.append(f"loc={ol}")
         if "cl" in chk:

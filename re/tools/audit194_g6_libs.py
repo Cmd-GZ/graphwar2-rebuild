@@ -1116,7 +1116,7 @@ def chk_drop_regex(mac, sub, is_hybrid):
         e = c.e
         cl = e.calls(a)
         require(cl.count("g:528070") >= 7)
-        # Caller-chain proof: 0x3ca020 (meta::regex::Cache drop) called by 0x3c7cb0 (regex-automata-0.4.7/src/util/pool.rs)
+        # Caller-chain proof: 0x3ca020 (Box<meta::regex::Cache> drop) called by 0x3c7cb0 (regex-automata-0.4.7/src/util/pool.rs)
         c3ca = e.body(0x3CA020)
         require(any(f.endswith("regex-automata-0.4.7/src/util/pool.rs") for f, _, _ in e.fn_locs(0x3C7CB0).values()), "missing pool.rs")
         if is_hybrid:

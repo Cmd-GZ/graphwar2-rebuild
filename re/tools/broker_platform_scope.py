@@ -248,7 +248,11 @@ def verify(im, sites, edges):
         "site ownership",
     )
     if im.name in ("arm64", "x86_64"):
-        named(sites.worker, "__rust_begin_short_backtrace", PROCESS, "start")
+        # The same shim also invokes a nested spawn_unchecked setup thunk.
+        direct = ("std::sys::backtrace::__rust_begin_short_backtrace::"
+                  "<<graphwarrust::graphwar_server_broker_handler::GraphwarServerBrokerHandler>"
+                  "::start::{closure#0}, ()>")
+        check(im.names[sites.worker] == [direct], "direct broker closure")
     if im.name == "android":
         named(sites.worker, "__rust_begin_short_backtrace")
     if im.name != "linux":
@@ -328,6 +332,11 @@ def controls(im, sites, edges):
     else:
         bad_names = {**im.names, sites.worker: [*im.names[sites.worker], HOST + "::new"]}
         cases.append((replace(im, names=bad_names), edges))
+    if im.name in ("x86_64", "arm64"):
+        nested = 0x28B10 if im.name == "x86_64" else 0x142E80
+        wrong = im.names[nested]
+        check(any("spawn_unchecked" in n and PROCESS in n and "start" in n for n in wrong), "setup control")
+        cases.append((replace(im, names={**im.names, sites.worker: wrong}), edges))
     for k, (bad, events) in enumerate(cases):
         try:
             verify(bad, sites, events)
