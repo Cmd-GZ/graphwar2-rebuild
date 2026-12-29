@@ -160,10 +160,18 @@ class Guest(PlayerRoom):
         return self.rd(self.rq(arc + 32), 600_000)
 
     def drain(self, packets):
+        self.prepare_wire(packets)
+        return self.dispatch_wire()
+
+    def prepare_wire(self, packets):
+        # Clear the previous sample before advancing either guest. A tick can
+        # itself receive, send or dispatch before the explicit event pump.
         self.writes.clear()
         self.incoming.clear()
         self.delivered.clear()
         self.bufs.update(packets)
+
+    def dispatch_wire(self):
         self.invoke(self.pump, self.handler)
         check(not any(self.bufs.values()))
         check(self.rq(self.queue + 48) == self.rq(self.queue + 72) == 0)
@@ -201,6 +209,7 @@ class BuiltPeer(Guest):
         check(self.rd(self.conn + 104, 1) == b"\1")
 
     def step_wire(self, data, local):
+        self.prepare_wire({FD: data})
         self.invoke(self.next_tick, self.client)
         if local:
             raw = json.dumps(local, separators=(",", ":")).encode()
@@ -212,7 +221,7 @@ class BuiltPeer(Guest):
                 and json.loads(self.serialize(self.rd(event, 72))) == local
             )
             self.invoke(self.qadd, self.queue + ALLOCATION, event)
-        events = self.drain({FD: data})
+        events = self.dispatch_wire()
         check(
             self.u32(self.stream + 16)
             == self.rq(self.conn - 8)
@@ -390,10 +399,11 @@ class BuiltRoom(Guest):
         return super().host(u, name)
 
     def step_wire(self, now, accept, uplink):
+        self.prepare_wire(uplink)
         self.accepted = list(accept)
         self.wr(self.tick + 64, words(now))
         self.invoke(self.qadd, self.queue + ALLOCATION, self.event(0, words(now)))
-        events = self.drain(uplink)
+        events = self.dispatch_wire()
         check(not self.accepted)
         return events
 

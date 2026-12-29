@@ -44,7 +44,7 @@ PLAYER_CLIENT_CTOR = (
 
 
 class PlayerRoom(Machine):
-    def __init__(self, path, seed):
+    def __init__(self, path, seed, *, drain_opening=True):
         super().__init__(path)
         self.seed = seed
         self.delivered = []
@@ -79,7 +79,10 @@ class PlayerRoom(Machine):
         self.managers = {i: self.manager(name) for i, name in MANAGERS.items()}
         self.tick, self.gsm = self.managers[1], self.managers[7]
         self.uc.hook_add(UC_HOOK_MEM_WRITE, self.dequeue, begin=self.queue + 48, end=self.queue + 48)
-        _require(self.step() == [b'{"GameStateInfo":{"game_state":"Connecting"}}'], "startup event")
+        if drain_opening:
+            _require(self.step() == [b'{"GameStateInfo":{"game_state":"Connecting"}}'], "startup event")
+        else:
+            _require(self.rq(self.queue + 48) + self.rq(self.queue + 72) == 1, "queued opening")
 
     def host(self, u, name):
         a, b, n = (u.reg_read(r) for r in (DI, SI, DX))
