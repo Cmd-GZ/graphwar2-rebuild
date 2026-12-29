@@ -132,6 +132,17 @@ def rows():
     yield f.tick('other', '{"GameHeartbeat":{}}')
 
 
+def verified_rows():
+    """Recreate all inputs and expected observations before using any subset."""
+    if not __debug__:
+        raise SystemExit("run the broker oracle with Python assertions enabled")
+    cases = list(rows())
+    jsonl(ROOT / "fixtures/broker_events_truth.jsonl", cases, False)
+    if len(cases) != 24 or [c["case"] for c in cases if c["unexpected"]] != ["other"]:
+        raise AssertionError("unexpected broker coverage")
+    return cases
+
+
 def main():
     write = fixture_mode(__doc__)
     jsonl(ROOT / 'fixtures/broker_events_truth.jsonl', list(rows()), write)

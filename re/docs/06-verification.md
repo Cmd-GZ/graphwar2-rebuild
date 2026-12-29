@@ -20017,3 +20017,55 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_audio_mix_scene
 〔推断〕上次拒绝与这次 Intel 样本的两标记均缺失相符。未取回当时的库。离线实验使用最小 C 声明和动态符号查找，未配 Apple SDK，也未加载这些库。轨名的分段样本仅来自小函数。原生编译、加载、启动和实际导出仍须分别验收。
 
 〔观测〕[玩家检查](../../build_support/player_checks.py)保留连续文本检查，仅对 Intel 64 位薄 Mach-O 动态库加认完整写入序列。逐字节破坏序列、交换写入、换架构、改文件类型、同时含两种标记或两种都没有均拒绝。上面两份普通库和四份单标记小样本均识别正确，颠倒角色均拒绝。再复查六组共 24 份 Linux 普通与录像构建、十份 MinGW 普通 DLL，原角色均接受，反向均拒绝。未知的编译器输出仍可能被拒绝。复跑边界测试用 `PYTHONPATH=re/tools python3 -B -m unittest test_player_ci`。
+
+## 817. 轮询结束后面板从哪里取得后端
+
+〔观测〕Linux 2.0.60 在 `0x3a6a30` 取后端，`0x3a6a4e` 调 `0x515dc0`，`0x3a6a54` 返回后释放原来的独占借用。若有对局面板，根节点先独占面板，在 `0x3a6a7f` 再读同一后端字段，取得共享借用，`0x3a6aaf` 调 `0x3dcbb0`。无面板时只读一次。此处观察的是字段中的指针，另核对各对象借用计数的读写。
+
+〔观测〕[历史对照](../tools/backend_root_history.py)覆盖 §693 的 Linux、Android、两份 Windows 和四版双架构 Mac。每个镜像执行八段，分别切换面板有无、返回寄存器原样或改写、返回后根字段原样或替换。跑实际根节点片段和后端，客户端、回放、局域网均为空，Global 和面板入口直接返回。12 份均先归还旧借用，再按面板有无读取字段。静态识别的读取位置与执行点相符。360 条改坏的记录均遭拒。
+
+〔观测〕替换只在模拟器里进行。根字段改指另一个空后端，两对象都活到该帧结束。原版面板收到新对象。先前 Linux 玩家库会继续借用旧对象。玩家构建给 `pump_live_backend_frame` 加内联提示后复测如下。两批的源码差异只有这处属性，保留开发库入口。表内为 SHA-256 前缀，调用一栏指后端移交 Global 的方式。
+
+| Linux 玩家 | 旧库 | 新库 | 有面板时字段读取次数 | 移交，前后相同 |
+|---|---|---|---|---|
+| 1.99.1 普通 | `ed4521414559` | `738f1a9bd5a8` | 1 → 2 | 普通调用 |
+| 1.99.1 录像 | `9b888d663d7a` | `50dad31eb747` | 1 → 2 | 普通调用 |
+| 1.96.0 普通，legacy | `14414b1c8609` | `0cc1e863ccf4` | 1 → 2 | 尾跳 |
+| 1.96.0 普通，v0 | `35779dff90ae` | `d51caa287893` | 1 → 2 | 尾跳 |
+
+〔观测〕[Linux 联合对照](../tools/backend_poll_loan.py)把实际房间目录处理、解码、应用及无客户端的面板纳入同一片段。连接、读包、时钟、日志和局域网返回受控，无外部网络。原件和上表每库各跑八组，每组 28 帧，进入局域网 3 次、Global 26 次，上锁与解锁各 28 次、取事件 22 次、应用 155 次。逐帧检查顺序、栈恢复及排序后的房名。替换时旧库面板看到轮询后的旧表，新库与原件看到空表。未替换时结果相符。旧库每份拒绝 50 条改写，新库与原件各拒绝 52 条。另按库交换读取次数、调用形态和重复传入，共 24 次均拒绝。
+
+〔未知〕未见正常游戏在此期间更换后端。人为干预可区分两种机器码，不能据此认定有玩家可见的房间列表故障，也不能反推原源码含相同属性。C-37 的普通调用与尾跳差异仍在。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/backend_root_history.py --check --negative
+# 上表从上往下传入前后两组库。至少指定一份有两次读取的当前玩家库。
+"$P" -B re/tools/backend_poll_loan.py --check --negative \
+  --call "$NEW" --call "$NEW_VIDEO" --tail "$NEW_96" --tail "$NEW_V0" \
+  --previous-call "$OLD" --previous-call "$OLD_VIDEO" --previous-tail "$OLD_96" --previous-tail "$OLD_V0"
+```
+
+## 818. 区分字段读取、输入覆盖和录像构建的寄存器变化
+
+〔逐位〕对 §817 改动前后各做一对 Rust 1.96.0 诊断构建，每对只改 `-Zmutable-noalias`。每对的两份 MIR 文件逐字节一致，两个帧辅助方法各复制一次后端字段。〔观测〕在 LLVM IR 的 `INode::process` 内，从进入后端前到面板调用，检查两次接收者如何来自 `self+360` 和相应指针偏移 24。改前 yes/no 分别装载 1/2 次，改后都是 2 次。另用改前源码和 v0 符号，不导出 MIR 或 IR，实际执行 yes、no 和省略选项三份库，依次读 1、2、1 次，均尾跳。〔推断〕借用属性和内联都能影响这处生成结果。仅据读取次数不能还原编译选项，诊断参数未进正式构建。
+
+〔观测〕检查 Global 输入时发现旧校验接受了一个反例。保留用例标签和预期，把 `WaitingForFunctions` 到 `Disconnected` 的六组帧换成 `Connecting` 的帧，仍能给出相同观察结果。现在[先从原件生成并比对完整 24 行](../tools/broker_events_oracle.py)，再选输入，包含只选五条的请求日志检查。夹具 SHA-256 仍为 `0edaf0ed017cba8541b594b29744715ab9db723bcda50f90ee88fdea9876fba1`。
+
+〔观测〕§817 的 28 帧不含意外事件。另用 [返回路径检查](../tools/broker_tick_return.py) 对前后八库各测 29 帧，包含这项的异常路径，另核 Android。四份普通调用库还各测六个请求失败与五个轮询对照。没有把意外事件计作正常返回。
+
+〔观测〕录像库 `50dad31eb747` 把根指针存入 `[rsp+0x88]`，七次恢复到 R13，状态也由 R13 读取。旧检查只认这里另用 RBX 读取状态，因而在运行场景前失败。[新检查](../tools/replay_clip_exit_scene.py)沿控制流确认保存、恢复、借用结束刻的指针来源和两处时钟调用。58 份历史库的静态报告不变，另两份这种新形态可识别。新库片段的 32 个反例均拒绝。原件及上表新录像库各跑首次录制 19 帧、已有录像 61 帧，均含退出后两帧。
+
+〔观测〕同批开发库 `60059ee802ff7900` 首轮完成 24 份检查和 34 组 783 项自检，严格验收仍失败。第 38、40、42 行各有一条三角剖分错误，均在 `fire_fx` 与 `play_flow` 组尾之间。一次不带观察和两次带观察的独立诊断没有重现，完整复跑通过。〔未知〕没有取得这三次的顶点或调用者，不能归给 §814 的粒子。
+
+```bash
+# 每次在对应源码树指定独立的 CARGO_TARGET_DIR。用 Rust 1.96.0，清空外部 Rust 标志，N 依次取 yes 和 no。
+RUSTC_BOOTSTRAP=gw2_rebuild cargo rustc --offline --locked --release --lib -p gw2-rebuild \
+  --no-default-features --features player-build -- --emit=mir,llvm-ir -Zmutable-noalias="$N"
+P=.reference/venv/bin/python
+"$P" -B re/tools/backend_root_llvm.py --check --negative --before "$OLD_YES" "$OLD_NO" --after "$NEW_YES" "$NEW_NO"
+# 普通调用库用 --backend-call，尾跳库删去该项。请求日志一条用于表内普通调用库。
+"$P" -B re/tools/broker_tick_return.py --check --inline-events --panic-unexpected --backend-call --player "$NEW"
+"$P" -B re/tools/broker_request_log.py --check --player "$NEW"
+"$P" -B re/tools/replay_clip_exit_scene.py --check --client "$VIDEO_CLIENT"
+```

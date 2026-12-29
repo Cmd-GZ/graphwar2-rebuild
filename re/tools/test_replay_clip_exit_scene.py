@@ -141,6 +141,48 @@ class ClipTraceTests(unittest.TestCase):
             with self.subTest(replacement=op), self.assertRaises(ValueError):
                 inspect(rows[:j] + [op] + rows[j + 1 :])
 
+    def test_spilled_root_reused_for_state_after_both_borrows(self):
+        rows = [
+            "push r13", "push rbx", "sub rsp,0x48", "mov r13,rdi", "je 6", "nop",
+            "mov QWORD PTR [rsp+0x28],r13",
+        ]
+        for _ in range(2):
+            start = len(rows)
+            rows.extend([
+                "cmp QWORD PTR [r13+0xc8],0xffffffffffffffff", f"je {start + 10:x}",
+                "add r13,0xec", "mov QWORD PTR [rsp+0x18],r13",
+                f"call QWORD PTR [rip+{0x100 - start - 5:#x}] # 100",
+                "cmp eax,DWORD PTR [r13+0x0]", f"jae {start + 8:x}", "nop",
+                "mov r13,QWORD PTR [rsp+0x28]", "nop",
+            ])
+        rows.extend([
+            "movzx eax,BYTE PTR [r13+0x105]", "cmp BYTE PTR [r13+0x105],0xff",
+            "cmp BYTE PTR [r13+0x104],0x4", "movzx eax,BYTE PTR [r13+0x104]",
+            "cmp BYTE PTR [r13+0x105],0x6",
+        ])
+
+        def inspect(body):
+            with patch("replay_clip_exit_scene.switch_edges", return_value={}), \
+                    patch("replay_clip_exit_scene.current_tick_slot", return_value=0x100):
+                return process_receivers(
+                    list(enumerate(body)), 0x104, "fake.so", 0xC8, "0xffffffffffffffff", 0xEC,
+                )
+
+        self.assertEqual(inspect(rows), ("r13",) * 4)
+        for j, op in (
+            (0, "push rax"), (3, "mov r13,rsi"), (4, "je 3"), (4, "je 7"),
+            (5, "xor r13d,r13d"), (6, "mov QWORD PTR [rsp+0x28],rbx"),
+            (8, "je b"), (9, "add r13,0xf0"), (10, "movups XMMWORD PTR [rsp+0x20],xmm0"),
+            (11, "call QWORD PTR [rip+0xf3] # 100"), (13, "jae 10"),
+            (15, "mov r13,QWORD PTR [rsp+0x18]"), (16, "mov r13b,0x1"),
+            (17, "cmp QWORD PTR [r13+0xc0],0xffffffffffffffff"),
+            (18, "je 15"), (19, "nop"), (21, "call QWORD PTR [rip+0xea] # 110"),
+            (23, "jae 1b"), (25, "mov rbx,QWORD PTR [rsp+0x28]"), (26, "pop r13"),
+            (27, "movzx eax,BYTE PTR [rbx+0x105]"), (29, "cmp BYTE PTR [rbx+0x104],0x4"),
+        ):
+            with self.subTest(index=j, replacement=op), self.assertRaises(ValueError):
+                inspect(rows[:j] + [op] + rows[j + 1:])
+
     def test_recording_clock_must_have_one_relocated_slot(self):
         symbol = ("00008000 l F .text\t00000011 <app::VideoFrame as app::RecordingFrame>::current_tick\n")
         slot = "0000a000 R_X86_64_RELATIVE  *ABS*+0x00008000\n"

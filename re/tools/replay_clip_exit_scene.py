@@ -440,13 +440,14 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
     names = {"rbx": ("rbx", "ebx", "bx", "bl", "bh"), "rdx": ("rdx", "edx", "dx", "dl", "dh")}
     if saved_root is not None or direct_clock is not None:
         names["r13"] = ("r13", "r13d", "r13w", "r13b")
+    direct_root = direct_clock is not None and saved_root is None
     proven = set()
 
     def prove(j, reg, visiting, offset=0):
         key = j, reg, offset
         if key in proven:
             return
-        if direct_clock is not None and reg == "rbx":
+        if direct_root and reg == "rbx":
             require(not offset and j in intact, "clobbered or unreachable process root")
             return
         require(reg in names and parents[j] and key not in visiting, "unresolved process receiver")
@@ -455,7 +456,7 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
             if loads.get(p) == reg:
                 require(not offset, "target comparison lacks field offset")
                 continue
-            if direct_clock is not None and offset and body[p] == f"lea r13,[rbx+{offset:#x}]":
+            if direct_root and offset and body[p] == f"lea r13,[rbx+{offset:#x}]":
                 prove(p, "rbx", visiting | {key})
                 continue
             if offset and body[p] == f"add {reg},{offset:#x}":
@@ -509,7 +510,7 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
         live = reachable()
         parents = [[p for p in incoming if p in live] for incoming in parents]
 
-    if direct_clock is not None:
+    if direct_root:
         # The root stays in callee-saved RBX across loops and dispatch tables.
         # Any path through its restore, a subregister write or an unknown
         # register use invalidates it. Reads of [rbx+offset] do not.
@@ -529,6 +530,8 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
         # Ignore unreachable alignment padding, but require each reload
         # to be reachable from entry and dominated by the single spill.
         entry, save, slot_offset = saved_root
+        require(not parents[0] and all(parents[j] == [j - 1] for j in range(1, entry + 1)),
+                "re-entered root assignment")
         require((set(loads) | {save}) <= live, "unreachable root spill or reload")
         require(not (set(loads) - {entry}) & reachable(save), "uninitialized root spill")
         # Outgoing call arguments can change rsp between the spill and
@@ -587,7 +590,7 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
     if inline_target is not None:
         # Summary and clip each compare the current tick via a borrowed
         # end-tick pointer. Trace both pointers back to the root receiver.
-        owner = "r13" if direct_clock is None else "rbx"
+        owner = "rbx" if direct_root else "r13"
         checks = [j for j, op in enumerate(body) if op == f"cmp QWORD PTR [{owner}+{writer:#x}],{absent}"]
         clocks = [j for j, op in enumerate(body) if op == "cmp eax,DWORD PTR [r13+0x0]"]
         require(len(checks) == len(clocks) == 2 and checks[0] < clocks[0] < checks[1] < clocks[1],
@@ -597,11 +600,12 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
                     and clock + 1 < len(body) and body[clock + 1].startswith("jae "),
                     "unexpected recording guard")
             if direct_clock is not None:
-                target = only((j for j in range(check, clock)
-                               if body[j] == f"lea r13,[rbx+{inline_target:#x}]"), "end-tick pointer")
+                pointer = (f"lea r13,[rbx+{inline_target:#x}]" if direct_root
+                           else f"add r13,{inline_target:#x}")
+                target = only((j for j in range(check, clock) if body[j] == pointer), "end-tick pointer")
                 call = re.fullmatch(rf"call QWORD PTR \[rip\+(0x[0-9a-f]+)\] # {direct_clock:x}(?: .*)?",
                                     body[clock - 1])
-                require((state, empty, replay) == ("rbx",) * 3 and parents[check + 1] == [check]
+                require((state, empty, replay) == (owner,) * 3 and parents[check + 1] == [check]
                         and any(j > clock + 1 for j in children[check + 1]),
                         "recording guard does not bypass capture")
                 require(call and frame[clock][0] + int(call[1], 16) == direct_clock
@@ -643,11 +647,17 @@ def process_receivers(frame, mode, library=None, writer=None, absent=None, inlin
         require(size and int(size[1], 16) >= 16 and body[i + 1] == "mov r13,rdi",
                 "expected root in r13")
         # A borrowed VideoFrame extends the lifetime of the root spill
-        # past several temporary slots. The state register reloads this slot.
+        # past several temporary slots. In some inlined builds R13 itself
+        # reloads the root after each borrow and keeps it for state reads.
+        reader = only((m[1] for ins in body
+                       if (m := re.fullmatch(rf"movzx \w+,BYTE PTR \[(r\w+)\+{mode + 1:#x}\]", ins))),
+                      "state reader")
+        reused = reader == "r13" and inline_target is not None and "push r13" in body[:i]
+        require(reader == "rbx" or reused, "unknown spilled state receiver")
         offset = only(
             (int(m[1], 16) for ins in body
              if (m := re.fullmatch(r"mov QWORD PTR \[rsp\+(0x[0-9a-f]+)\],r13", ins))
-             and f"mov rbx,QWORD PTR [rsp+{m[1]}]" in body),
+             and f"mov {reader},QWORD PTR [rsp+{m[1]}]" in body),
             "root spill shared with state reader",
         )
         require(offset % 8 == 0 and offset + 8 <= int(size[1], 16), "invalid root spill")
@@ -660,9 +670,11 @@ def process_receivers(frame, mode, library=None, writer=None, absent=None, inlin
                 copy = re.fullmatch(rf"mov (r\w+),QWORD PTR {re.escape(slot)}", ins)
                 require(copy and j > save, "unexpected root slot access")
                 loads[j] = copy[1]
-        require("rbx" in loads.values(), "missing state reload")
+        require(any(j > save and reg == reader for j, reg in loads.items()), "missing state reload")
+        require(not reused or set(loads.values()) == {reader}, "mixed state reloads")
         return late_receivers(frame, loads, switch_edges(frame, library), mode, writer, absent,
-                              saved_root=(i + 1, save, offset), inline_target=inline_target)
+                              saved_root=(i + 1, save, offset), inline_target=inline_target,
+                              direct_clock=current_tick_slot(library) if reused else None)
 
     require(inline_target is None, "unknown inline root spill")
     offset = int(saved[1], 16)

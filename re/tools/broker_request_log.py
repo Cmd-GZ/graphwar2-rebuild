@@ -8,10 +8,10 @@ to the same image's format_inner, retaining the output instead of using stdout.
 
 import argparse
 import hashlib
-import json
 from pathlib import Path
 
-from broker_tick_return import DI, DX, ROOT, SI, Poll, check, info, x86_const
+from broker_events_oracle import verified_rows
+from broker_tick_return import DI, DX, SI, Poll, check, info, x86_const
 from unicorn import UC_HOOK_MEM_WRITE
 
 PREFIX = b"Failed to read tcp_stream. "
@@ -159,14 +159,12 @@ class Logs(Poll):
         return line
 
 
-def run(path, borrowed=False):
+def run(path, cases, borrowed=False):
     machine = Logs(path, borrowed)
     lines = [machine.failure(n, error) for n in (0, 2, 5) for error in ERRORS]
     machine.steps.clear()
     machine.connect()
-    fixtures = (ROOT / "fixtures/broker_events_truth.jsonl").read_text().splitlines()
-    for key, raw in zip(("idle", "header", "body", "complete", "replace"), fixtures[:5], strict=True):
-        case = json.loads(raw)
+    for key, case in zip(("idle", "header", "body", "complete", "replace"), cases[:5], strict=True):
         check(case["case"] == key, "idle/partial fixture")
         machine.run(case)
         check(not machine.steps, ("unexpected logging or close", key))
@@ -184,11 +182,12 @@ def main():
     p.add_argument("--player", action="append", type=Path, required=True)
     p.add_argument("--previous", action="append", type=Path, default=[])
     args = p.parse_args()
-    reference = run(None)
+    cases = verified_rows()
+    reference = run(None, cases)
     for path in args.player:
-        check(run(path) == reference, path)
+        check(run(path, cases) == reference, path)
     for path in args.previous:
-        check(run(path, borrowed=True) == reference, path)
+        check(run(path, cases, borrowed=True) == reference, path)
 
 
 if __name__ == "__main__":

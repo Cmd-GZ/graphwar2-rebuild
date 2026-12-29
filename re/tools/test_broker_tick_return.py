@@ -1,7 +1,12 @@
 """Reject ambiguous network methods and unchecked backend epilogues."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
+import broker_events_oracle as events
 from broker_tick_return import CONNECTION, backend_epilogue, merged_events
 from lan_tick_return import LAN, method
 from player_machine import backend_process_entry
@@ -16,6 +21,34 @@ def epilogue(size):
     code.append(op("ret"))
     code[-1].address = 0x5000
     return code
+
+
+class BrokerCases(unittest.TestCase):
+    def test_inputs_checked_before_filtering_or_slicing(self):
+        # Identically shaped results cannot distinguish these seven states.
+        name = "fixtures/broker_events_truth.jsonl"
+        raw = (events.ROOT / name).read_bytes()
+        cases = [json.loads(line) for line in raw.splitlines()]
+        names = [case["case"] for case in cases]
+        first, last = names.index("Connecting"), names.index("Disconnected")
+        self.assertEqual(last - first, 6)
+        wrong = [row.copy() for row in cases]
+        for row in wrong[first + 1:last + 1]:
+            row["frames"] = wrong[first]["frames"]
+        with TemporaryDirectory() as tmp, patch.object(events, "ROOT", Path(tmp)), \
+                patch.object(events, "rows", return_value=cases):
+            path = Path(tmp) / name
+            path.parent.mkdir()
+            path.write_bytes(raw)
+            self.assertEqual(events.verified_rows(), cases)
+            for changed in (wrong, [cases[1], cases[0], *cases[2:]], cases[:-1]):
+                data = "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
+                               for row in changed).encode()
+                self.assertNotEqual(data, raw)
+                path.write_bytes(data)
+                with self.assertRaisesRegex(SystemExit, "differs from Linux ELF"):
+                    events.verified_rows()
+                self.assertEqual(path.read_bytes(), data)
 
 
 class BrokerEpilogue(unittest.TestCase):
@@ -121,6 +154,39 @@ class MergedEvents(unittest.TestCase):
                 wrong[i] = SimpleNamespace(address=i, mnemonic="changed", op_str="changed")
                 with self.subTest(slot=slot, index=i), self.assertRaises(AssertionError):
                     merged_events(wrong, True)
+
+    def test_computed_sentinel_and_spilled_cursor_limit(self):
+        unlock = [("xchg", "dword ptr [r15], eax"), ("cmp", "eax, 2"), ("je", "slow")]
+        ops = [("movabs", "r13, 0x7fffffffffffffff")] + unlock + [
+            ("lea", "rsi, [rbx + 0x18]"), ("lea", "rdi, [rsp + 0x108]"), ("call", "drain"),
+        ] + [("nop", "")] * 6 + unlock + [
+            ("mov", "rax, qword ptr [rsp + 0x108]"), ("lea", "rbp, [r13 + 1]"),
+            ("cmp", "rax, rbp"), ("jne", "0x15"), ("nop", ""),
+            ("mov", "r14, qword ptr [rsp + 0x110]"), ("mov", "rcx, qword ptr [rsp + 0x118]"),
+            ("lea", "rdx, [rcx + rcx*8]"), ("lea", "rdx, [r14 + rdx*8]"),
+            ("mov", "qword ptr [rsp + 0x48], rdx"), ("add", "r14, 0x48"), ("jmp", "0x20"),
+            ("add", "r14, 0x48"), ("add", "r15, 0x48"),
+            ("cmp", "r15, qword ptr [rsp + 0x48]"), ("je", "end"),
+            ("mov", "rsi, qword ptr [r14 - 0x48]"),
+        ]
+        code = [SimpleNamespace(address=i, mnemonic=m, op_str=s) for i, (m, s) in enumerate(ops)]
+        start, tag, regs, _, slot = merged_events(code, True, drain_call=code[6])
+        self.assertEqual((start, tag, regs, slot), (18, 32, (), 0x108))
+        for i in (*range(7), *range(13, 20), *range(21, 33)):
+            bad = code.copy()
+            bad[i] = SimpleNamespace(address=i, mnemonic="nop", op_str="")
+            with self.subTest(index=i), self.assertRaises(AssertionError):
+                merged_events(bad, True, drain_call=bad[6])
+        for i in (4, 5, 7):
+            with self.subTest(call=i), self.assertRaises(AssertionError):
+                merged_events(code, True, drain_call=code[i])
+        for i, operand in ((0, "r13, 0x8000000000000000"), (5, "rdi, [rsp + 0xf8]"),
+                           (17, "rbp, [r12 + 1]"), (19, "0x16"),
+                           (25, "qword ptr [rsp + 0x50], rdx"), (30, "r15, rbp")):
+            bad = code.copy()
+            bad[i] = SimpleNamespace(address=i, mnemonic=ops[i][0], op_str=operand)
+            with self.subTest(operand=operand), self.assertRaises(AssertionError):
+                merged_events(bad, True, drain_call=bad[6])
 
     def test_require_unlock_and_one_cursor(self):
         for direct in (True, False):

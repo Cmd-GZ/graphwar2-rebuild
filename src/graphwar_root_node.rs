@@ -2220,6 +2220,7 @@ impl GraphwarRootNode {
         self.pump_audio_frame();
     }
 
+    #[cfg_attr(feature = "player-build", inline(always))]
     fn pump_live_backend_frame(&mut self) {
         #[cfg(not(feature = "player-build"))]
         let mut ticks_stepped = 0;

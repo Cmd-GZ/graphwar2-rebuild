@@ -8,7 +8,6 @@ serves as a positive control for the discarded BrokerTickSummary.
 """
 
 import argparse
-import json
 import struct
 from pathlib import Path
 
@@ -18,10 +17,10 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_RE
 from lan_tick_return import (
     BROKER, LAN, InlineBackend, POISON, ROOT_PROCESS, body, edge, method,
 )
-from broker_events_oracle import UnexpectedEvent, frame, info
+from broker_events_oracle import UnexpectedEvent, frame, info, verified_rows
 from broker_lifetime_oracle import ABSENT, DIRECT, Lifetime
 from lan_lifetime_oracle import EMPTY, address
-from linux_oracle import LinuxOracle, REF_DIR, ROOT, _require as check
+from linux_oracle import LinuxOracle, REF_DIR, _require as check
 from module_container_oracle import AndroidOracle, MAGIC, a64c
 from player_client_machine import PlayerRoom
 from player_machine import AX, CX, DI, DX, SI, SP, Machine, backend_process_entry, rustc_196
@@ -41,10 +40,12 @@ def q(*items):
 
 def owned_cursor(code, ptr, slot, reg):
     """The iterator may save its bounds for unwinding and move the cursor out of rbp."""
+    spilled = slot == 0x108
+    bound = "rdx" if spilled else "rbp"
     expected = [
         ("mov", f"{reg}, qword ptr [rsp + {slot + 8:#x}]"),
         ("mov", f"rcx, qword ptr [rsp + {slot + 16:#x}]"),
-        ("lea", "rdx, [rcx + rcx*8]"), ("lea", f"rbp, [{reg} + rdx*8]"),
+        ("lea", "rdx, [rcx + rcx*8]"), ("lea", f"{bound}, [{reg} + rdx*8]"),
     ]
     check([(i.mnemonic, i.op_str) for i in code[ptr:ptr + 4]] == expected,
           "owned batch pointer and length")
@@ -55,11 +56,15 @@ def owned_cursor(code, ptr, slot, reg):
     steps = [i for i in range(ptr + 4, load)
              if code[i].mnemonic == "add" and code[i].op_str == f"{reg}, 0x48"]
     limit = "r14" if reg == "r12" else "rbx"
+    if spilled:
+        limit, bound = "r15", "qword ptr [rsp + 0x48]"
+        check([(op.mnemonic, op.op_str) for op in code[ptr+4:load]].count(("mov", bound + ", rdx")) == 1,
+              "batch limit slot")
     check(len(steps) == 2 and steps[1] == load - 4 and
           [ins.op_str for ins in code[steps[0] + 1:steps[1]] if ins.mnemonic == "jmp"] ==
           [hex(code[load].address)] and
           [(ins.mnemonic, ins.op_str) for ins in code[load - 3:load - 1]] ==
-          [("add", f"{limit}, 0x48"), ("cmp", f"{limit}, rbp")] and
+          [("add", f"{limit}, 0x48"), ("cmp", f"{limit}, {bound}")] and
           code[load - 1].mnemonic == "je", "owned batch stride")
     return getattr(x86_const, "UC_X86_REG_" + reg.upper()), tag
 
@@ -129,6 +134,28 @@ def merged_events(code, connected_call, *, drain_call=None):
                 positions = [n for n, ins in enumerate(code) if hex(ins.address) == code[i + 6].op_str]
                 check(len(positions) == 1 and positions[0] > i + 6, "owned batch jump")
                 cursor, tag = owned_cursor(code, positions[0], offset, "r14")
+        elif head == [
+            ("mov", "rax, qword ptr [rsp + 0x108]"),
+            ("lea", "rbp, [r13 + 1]"),
+            ("cmp", "rax, rbp"),
+        ]:
+            check(i - 9 > a and [(op.mnemonic, op.op_str) for op in code[a:a + 2]] == [
+                ("xchg", "dword ptr [r15], eax"), ("cmp", "eax, 2"),
+            ] and code[a + 2].mnemonic == "je", "computed batch unlock")
+            check(code[i - 7] is drain_call and code[i - 7].mnemonic == "call"
+                  and [(op.mnemonic, op.op_str) for op in code[i - 9:i - 7]] == [
+                      ("lea", "rsi, [rbx + 0x18]"), ("lea", "rdi, [rsp + 0x108]"),
+                  ], "computed batch drain")
+            loads = [j for j, op in enumerate(code[:i]) if op.mnemonic == "movabs"
+                     and op.op_str == "r13, 0x7fffffffffffffff"]
+            check(len(loads) == 1 and loads[0] < a, "computed batch header")
+            offset = 0x108
+            start = code[i + 5]
+            target = code[i + 6]
+            positions = [j for j, op in enumerate(code) if hex(op.address) == target.op_str]
+            check(target.mnemonic == "jne" and len(positions) == 1 and positions[0] > i + 6,
+                  "computed batch branch")
+            cursor, tag = owned_cursor(code, positions[0], offset, "r14")
         elif (head[:2] == [("mov", "rax, qword ptr [rsp + 0xc8]"), ("cmp", "rax, r14")]
               and code[i + 5].mnemonic == "jne"):
             check(sum(op.mnemonic == "movabs" and op.op_str == "r14, 0x8000000000000000"
@@ -185,6 +212,7 @@ class Poll(PlayerRoom):
         self.err = self.alloc(4)
         self.wr(self.err, struct.pack("<I", 11))  # EAGAIN
         self.inline = None
+        self.backend_caller = self.RET_SENTINEL
         self.backend = self.alloc(24 + 0x270) + 24  # Rc<RefCell<_>> header for an inlined backend
         self.lan = self.backend + 0x110
         self.slot = self.backend + 0x228
@@ -286,7 +314,7 @@ class Poll(PlayerRoom):
         print("broker", call.mnemonic, hex(call.address), "in", "backend" if standalone else "root")
 
     def backend_return(self, u):
-        check(u.reg_read(SP) == self.entry_sp and self.rq(self.entry_sp) == self.RET_SENTINEL,
+        check(u.reg_read(SP) == self.entry_sp and self.rq(self.entry_sp) == self.backend_caller,
               "backend epilogue stack restoration")
         check(self.broker_sp is None and not self.returned, "backend return order")
         self.returned = True
@@ -376,7 +404,7 @@ class Poll(PlayerRoom):
 
     def backend_enter(self, u):
         self.entry_sp = u.reg_read(SP)
-        check(self.rq(self.entry_sp) == self.RET_SENTINEL, "backend return")
+        check(self.rq(self.entry_sp) == self.backend_caller, "backend return")
 
     def lan_call(self, u):
         check(u.reg_read(DI) == self.lan, "LAN receiver")
@@ -400,7 +428,7 @@ class Poll(PlayerRoom):
                     check(self.entry_sp - sp == self.frame_size, "standalone backend frame")
                 self.broker_sp = sp
             else:
-                check(sp == self.entry_sp and self.rq(sp) == self.RET_SENTINEL, "not a tail transfer")
+                check(sp == self.entry_sp and self.rq(sp) == self.backend_caller, "not a tail transfer")
 
     def summary_access(self, u, op, p, n, value, _):
         if self.summary and p < self.summary + 33 and p + n > self.summary:
@@ -429,6 +457,9 @@ class Poll(PlayerRoom):
                 check(tuple(map(u.reg_read, self.batch_regs)) == self.header, "batch registers changed")
             else:
                 check(u.reg_read(SP) + self.batch_offset == self.batch, "inlined connection result address")
+                if self.batch_offset == 0x108:
+                    check(u.reg_read(x86_const.UC_X86_REG_RBP) == 1 << 63 and
+                          u.reg_read(AX) == self.header[0], "computed batch sentinel changed")
                 if self.batch_offset == 0xC8:
                     check(u.reg_read(x86_const.UC_X86_REG_R14) == 1 << 63, "batch sentinel changed")
         else:
@@ -658,8 +689,7 @@ def main():
         ap.error("use a Python interpreter with assertions enabled")
     if args.previous and args.previous.samefile(args.player):
         ap.error("provide separate player and previous libraries")
-    cases = [json.loads(s) for s in (ROOT / "fixtures/broker_events_truth.jsonl").read_text().splitlines()]
-    check(len(cases) == 24 and {r["case"] for r in cases if r["unexpected"]} == {"other"}, "fixtures")
+    cases = verified_rows()
     reference = Poll().suite(cases)
     android()
     if args.previous:
