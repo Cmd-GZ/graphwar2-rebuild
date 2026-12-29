@@ -193,14 +193,18 @@ class AssetPackUnitTests(unittest.TestCase):
         marker = client / build_client.MARKER
         marker.write_text("asset-pack-v1\n")
         lib = self.tmp / "stub.so"
-        lib.write_bytes(b"")
+        lib.write_bytes(b"Video export requires a build with video-codecs")
         with patch.dict(os.environ, {"GW2_PCK": ""}), \
                 patch.multiple(build_client, WORK=work, CLIENT=client, WINDOWS=False), \
                 patch.object(build_client.platform, "machine", return_value="x86_64"), \
                 patch.object(build_client.sys, "platform", "linux"), \
                 patch.object(build_client, "godot_path", return_value=("godot", "godot")), \
                 patch.object(build_client, "compile_library", return_value=lib), \
-                patch.object(build_client, "check_engine"), redirect_stdout(StringIO()):
+                patch.object(build_client, "check_engine") as check, redirect_stdout(StringIO()):
+            with self.assertRaisesRegex(ValueError, "video-codecs variant"):
+                build_client.main(["--offline", "--build-only", "--video-codecs"])
+            check.assert_not_called()
+            self.assertEqual(marker.read_text(), "asset-pack-v1\n")
             self.assertEqual(build_client.main(["--offline", "--build-only"]), 0)
         self.assertEqual(marker.read_text(), "asset-pack-v1\nsounds-v1\n")
         client_assets.verify_sounds(client)

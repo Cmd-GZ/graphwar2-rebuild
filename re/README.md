@@ -88,3 +88,16 @@ python3 re/tools/bit_exact_attrib.py --json .agent-work/f.jsonl --check-baseline
 python3 re/tools/bit_exact_attrib.py --json .agent-work/b.jsonl --check-baseline --axis batch --snapshot "$R"
 python3 re/tools/bit_exact_attrib.py --json .agent-work/c.jsonl --check-baseline --axis batch_conv --snapshot "$R"
 ```
+
+For a committed candidate, run the [merge checks](tools/merge_check.py) in a
+clean checkout of that commit. The example covers the latest commit and leaves
+the review of the written report to the reviewer.
+
+```bash
+.reference/venv/bin/python re/tools/merge_check.py --base HEAD^ --cg HEAD \
+  --no-report --run-tests --snapshot "$R"
+```
+
+The three drivers write fresh per-batch records and schedules. The checks
+compare the input inventory, scores, deaths and event queues. Matching totals
+alone cannot identify the driver. Keep skipped tests separate from passes.

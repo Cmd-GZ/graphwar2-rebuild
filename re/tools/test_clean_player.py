@@ -20,6 +20,10 @@ import client_assets
 import client_toolchain as tools
 
 
+PLAIN = b"Video export requires a build with video-codecs"
+TRACK = b"\xffGraphwar Clip\x80"
+
+
 class CleanPlayer(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory(prefix="干净源码 & ")
@@ -274,6 +278,7 @@ class CleanPlayer(unittest.TestCase):
         header = bytearray(64)
         header[:6] = b"\x7fELF\x02\x01"
         struct.pack_into("<HH", header, 16, 3, 62)
+        header.extend(TRACK)
         lib.write_bytes(header)
         installed = client / name
         installed.write_bytes(header)
@@ -297,6 +302,16 @@ class CleanPlayer(unittest.TestCase):
         with redirect_stdout(StringIO()):
             counts = clean.verify_build(self.root, windows=False, video=True)
         self.assertEqual(counts, {"src": 83, "compat": 4, "re": 0})
+        # A matching installed copy, dep-info and smoke log cannot prove
+        # which of two release libraries actually occupies that filename.
+        for marker in (PLAIN, PLAIN + TRACK, b"", b"[OpenH264] this = 0x%p"):
+            changed = header[:64] + marker
+            lib.write_bytes(changed)
+            installed.write_bytes(changed)
+            with self.assertRaisesRegex(ValueError, "video-codecs variant"):
+                clean.verify_build(self.root, windows=False, video=True)
+        lib.write_bytes(header)
+        installed.write_bytes(header)
         with self.assertRaisesRegex(ValueError, "asset-pack-v1"):
             clean.verify_build(self.root, windows=False, video=True, placeholder=True)
         foreign = output + " ".join(str(stage.parent / "another" / p).replace(" ", "\\ ") for p in inputs)
@@ -392,7 +407,8 @@ class CleanPlayer(unittest.TestCase):
         }[arch]
         lib = work / "target" / target / "release/libgw2_rebuild.dylib"
         lib.parent.mkdir(parents=True)
-        lib.write_bytes(struct.pack("<4I", 0xFEEDFACF, cpu, 0, 6).ljust(64, b"\0"))
+        image = struct.pack("<4I", 0xFEEDFACF, cpu, 0, 6).ljust(64, b"\0")
+        lib.write_bytes(image + (TRACK if video else PLAIN))
         (client / lib.name).write_bytes(lib.read_bytes())
         files = [
             "src/" + p.name
@@ -527,6 +543,10 @@ class CleanPlayer(unittest.TestCase):
                 verify()
         with patch.object(clean.player_smoke.platform, "machine", return_value="arm64"):
             binary = lib.read_bytes()
+            lib.write_bytes(binary[:64] + TRACK)
+            installed.write_bytes(lib.read_bytes())
+            with self.assertRaisesRegex(ValueError, "video-codecs variant"):
+                verify()
             for bad in (
                 binary[:8],
                 binary[:4] + b"\x07" + binary[5:],

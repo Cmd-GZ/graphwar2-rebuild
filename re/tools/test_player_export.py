@@ -47,6 +47,14 @@ class ExportAudit(unittest.TestCase):
                     self.audit()
                 path.chmod(self.files[name][0])
 
+    def test_matching_non_executable_launcher_is_invalid(self):
+        files = self.files.copy()
+        files["build.sh"] = 0o100644, files["build.sh"][1]
+        if os.name != "nt":
+            (self.root / "build.sh").chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "executable build.sh"):
+            _check_tree(self.root, files, windows=os.name == "nt")
+
     def test_input_contract_is_not_a_no_op_on_new_workspace_features(self):
         raw = (REPO_ROOT / "Cargo.toml").read_bytes().replace(b"\r\n", b"\n")
         for key in (b"default", b"player-build"):

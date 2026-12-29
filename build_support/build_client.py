@@ -19,6 +19,7 @@ from client_assets import (DEFAULT_PCK, dump_raw_rsc, stage_sounds, verified_pac
                            verify_client, verify_sounds)
 from client_toolchain import MAC_HOSTS, ROOT, WINDOWS, WORK, compile_library, godot_path
 from extract_assets import prepare_assets
+from player_checks import check_video_variant
 from player_smoke import check_engine_output, verify_import
 
 CLIENT = WORK / "client"
@@ -205,7 +206,9 @@ def build(args):
         stage_sounds(stage)
         print("[3/4] 构建 Rust 扩展")
         library = compile_library(args.offline, args.portable, args.video_codecs)
-        shutil.copyfile(library, stage / library.name)
+        installed = stage / library.name
+        shutil.copyfile(library, installed)
+        check_video_variant(installed.read_bytes(), video=args.video_codecs)
         print("[4/4] 首次导入并加载主场景、字体、图形和音频")
         shutil.copyfile(Path(__file__).with_name("client_smoke.gd"), stage / "smoke.gd")
         check_engine(console, stage)

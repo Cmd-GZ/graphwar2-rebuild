@@ -13,7 +13,8 @@ import subprocess
 import sys
 
 from player_checks import (
-    DESKTOP_TARGETS, check_binary, direct_player_inputs, player_input_errors, source_modules,
+    DESKTOP_TARGETS, check_binary, check_video_variant, direct_player_inputs,
+    player_input_errors, source_modules,
 )
 
 
@@ -269,6 +270,7 @@ def verify_build(
     binary = library.read_bytes()
     if not binary or unlinked(client / name).read_bytes() != binary:
         raise ValueError("installed client does not contain the newly built extension")
+    check_video_variant(binary, video=video)
     files = direct_player_inputs(root.resolve(), library)
     errors = player_input_errors(
         files, source_modules(root), windows=windows, macos=macos, video_codecs=video
@@ -348,7 +350,7 @@ def run_smoke(
         path.mkdir()
         env[key] = str(path)
     windows = sys.platform == "win32"
-    command = [str(root / "build.cmd")] if windows else ["bash", "build.sh"]
+    command = [str(root / "build.cmd")] if windows else ["./build.sh"]
     if package is None:
         font = scratch / "CIBoxes.ttf"
         make_test_font(font)

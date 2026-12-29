@@ -8,12 +8,13 @@
 缺节、碰禁区、二进制、dispatch 带进 master 都直接非 0 —— 不跑完就不许合。
 
     python3 re/tools/merge_check.py --cg origin/gemini               # 默认：< 5 s，不跑测试
-    python3 re/tools/merge_check.py --cg origin/gemini --run-tests   # 再跑四件套
+    python3 re/tools/merge_check.py --cg origin/gemini --run-tests --snapshot "$R"  # 再跑四件套
     python3 re/tools/merge_check.py --branch gemini                  # 没有远端时用本地分支
     python3 re/tools/merge_check.py --self-test                  # 自测大文件三档（造假分支，不碰真仓库）
     python3 re/tools/merge_check.py --cg origin/gemini --allow-large 'fixtures/foo.tsv=任务书 §5 的真值表'
 
-退出码：0 = 通过；1 = 有阻断项；2 = 用法 / 环境错（不是 git 仓库、分支解析不到）。
+退出码 0 表示所选范围内未发现阻断项，1 表示有阻断项，2 表示用法或环境错误。
+静态检查、选择部分驱动或忽略测试时，须另记未执行范围。
 
 判断依据（全部来自分支上的真实数据，不采信报告自述）：
 
@@ -34,9 +35,10 @@
   | ② 文本真值表 | `fixtures/` 下的 tsv/jsonl/md/txt/json/csv | 默认 **8 MB** | 超了要 `--allow-large 'PATTERN=理由'`，理由逐条登记 |
   | ③ 二进制/压缩 | 扩展名或 git 判定的二进制 | **任何大小都拦** | 不放宽（`--allow-large` 无效） |
 * D 四件套：``cargo test --offline`` / ``coverage_matrix --check`` / ``check_doc_refs`` /
-  三条轴护栏 —— 只有 ``--run-tests`` 才跑，默认只打印命令；红 = 阻断。
+  三条轴护栏。实跑需在目标提交的干净工作树，报告和输出可放 .agent-work/。
+  只有 ``--run-tests`` 才跑，默认只打印命令；红 = 阻断。
 
-只用标准库（与 tools/*.py 其它脚本一致），不写任何文件、不联网。
+静态检查只读。实跑会写入 Cargo 目标目录和回放输出目录，自测使用临时仓库。
 """
 
 from __future__ import annotations
@@ -677,10 +679,11 @@ def run(cmd, cwd, label):
 
 
 def summarize_cargo(p):
-    passed = sum(int(x) for x in re.findall(r"test result: ok\. (\d+) passed", p.stdout))
-    failed = sum(int(x) for x in re.findall(r"test result: FAILED\. (\d+) passed", p.stdout))
-    failed += sum(int(x) for x in re.findall(r"(\d+) failed", p.stdout))
-    return passed, failed
+    counts = re.findall(
+        r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;",
+        p.stdout, re.M,
+    )
+    return tuple(sum(int(row[i]) for row in counts) for i in range(3))
 
 
 def _disp(cmd, py, outdir):
@@ -713,19 +716,46 @@ def _pick_denom_py(repo, py):
     return py
 
 
+def _require_checkout(repo, cg, action):
+    """Check both sides of a run against the commit read by A–C."""
+    actual = git(repo, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
+    if actual != cg:
+        raise EnvError(f"{action}：--repo 的 HEAD {actual} 与目标 {cg} 不同")
+    # Ignore local reference inputs and avoid refreshing the index.
+    entries = git_bytes(repo, "ls-files", "-v", "-z").stdout.split(b"\0")
+    if any(entry[:1].islower() or entry.startswith(b"S ") for entry in entries):
+        raise EnvError(f"{action}：索引含 assume-unchanged 或 skip-worktree，无法核对工作树")
+    if git_bytes(repo, "--no-optional-locks", "status", "--porcelain", "-z",
+                 "--untracked-files=no", "--ignore-submodules=none").stdout:
+        raise EnvError(f"{action}：暂存区或工作树有改动")
+    if git_bytes(repo, "ls-files", "--others", "-z", "--exclude-standard", "--",
+                 ".", ":(exclude).codex-attachments/**").stdout:
+        raise EnvError(f"{action}：有未跟踪文件，报告和输出请放在仓库外或 .agent-work/")
+
+
 def section_d(repo, mb, cg, args, state):
+    head("D", "四件套" + ("" if args.run_tests else "（未跑；加 --run-tests 才跑）"))
+    if args.run_tests:
+        _require_checkout(repo, cg, "D 未运行")
+        snapshot = (repo / args.snapshot).resolve()
+        if not snapshot.is_dir():
+            raise EnvError("D 未运行：--snapshot 目录不存在")
+        parent = (repo / args.workdir if args.workdir else Path(tempfile.gettempdir())).resolve()
+        if parent.is_relative_to(snapshot):
+            raise EnvError("D 未运行：--workdir 不得写入回放快照")
+        bullet(f"实测目录 {repo}，目标提交 {cg}")
     py = sys.executable or "python3"
-    axes = [a.strip() for a in args.axes.split(",") if a.strip()]
-    drive = {"fire": "fire", "batch": "batch", "batch_conv": "conv"}
-    outdir = args.workdir or tempfile.mkdtemp(prefix="mergecheck-")
-    if args.workdir:
+    outdir = "$OUT"
+    if args.run_tests:
+        outdir = str(repo / args.workdir) if args.workdir else tempfile.mkdtemp(prefix="mergecheck-")
         os.makedirs(outdir, exist_ok=True)
 
     guard_cmds = []
-    for ax in axes:
-        if ax not in drive:
-            continue
+    for ax in args.axes:
         json_p = os.path.join(outdir, "%s.jsonl" % ax)
+        queues_p = os.path.join(outdir, "%s.queues" % ax)
+        if args.run_tests and any(os.path.lexists(p) for p in (json_p, queues_p)):
+            raise EnvError(f"D 未运行：{ax} 的输出已存在，请换用新目录")
         policy = "default" if ax in ("fire", "batch") else "strict"
         if ax == "batch_conv":
             # 收敛层是**另一个 example**（`batch_conv`），不是 `replay_attrib --drive conv`：
@@ -735,8 +765,10 @@ def section_d(repo, mb, cg, args, state):
                       "--policy", policy, "--json", json_p]
         else:
             replay = ["cargo", "run", "--release", "--offline", "-q", "--example", "replay_attrib",
-                      "--", "--dir", args.snapshot or "<快照>", "--drive", drive[ax],
+                      "--", "--dir", args.snapshot or "<快照>", "--drive", ax,
                       "--policy", policy, "--json", json_p]
+        # Both Rust drivers create both files exclusively when queues are requested.
+        replay.extend(["--queues", queues_p])
         guard_cmds.append((
             "③ 护栏 %s" % ax,
             replay,
@@ -759,7 +791,7 @@ def section_d(repo, mb, cg, args, state):
         #    ⚠️ 代价是设计意图：任何"让分母外某个函数从 real-missing 变 implemented"的分支都会被它挡住
         #    —— 修法是在**自己的分支**里重跑 `--denom-outside` 并提交台账（与 coverage_matrix.tsv /
         #    function_coverage.tsv 同纪律，见 AGENTS.md「合并纪律」A.0）。
-        ("③ denomout", [_pick_denom_py(repo, py), "re/tools/global_triage.py",
+        ("③ denomout", [_pick_denom_py(repo, py) if args.run_tests else py, "re/tools/global_triage.py",
                         "--denom-outside", "--check-ledger"], None),
         # ③ 函数级台账的自校验（C1/C2/C3：F1 里混着"未入 na 台账"的行、527 行缺台账行、
         #    F1 里混着宏族形态却没标 na ⇒ 任一非 0 就 rc=2）。
@@ -769,7 +801,6 @@ def section_d(repo, mb, cg, args, state):
         ("③ funccov", [py, "re/tools/function_coverage.py", "--check"], None),
     ]
 
-    head("D", "四件套" + ("" if args.run_tests else "（未跑；加 --run-tests 才跑）"))
     if not os.environ.get("CARGO_TARGET_DIR"):
         bullet(paint("CARGO_TARGET_DIR 未设 —— 多 worktree 共用 target 会串味（AGENTS 踩坑 2）", YEL))
 
@@ -780,9 +811,17 @@ def section_d(repo, mb, cg, args, state):
         p, dt, _l = run(cmd, repo, label)
         ok = p.returncode == 0
         extra = ""
-        if "cargo test" in " ".join(cmd):
-            passed, failed = summarize_cargo(p)
-            extra = " — %d passed / %d failed" % (passed, failed)
+        if cmd[:2] == ["cargo", "test"]:
+            for line in (p.stdout + "\n" + p.stderr).splitlines():
+                if line.startswith("SKIP "):
+                    ok = False
+                    bullet(paint("未执行 " + line[5:], YEL))
+                    state["blockers"].append("cargo test 缺少物证")
+            passed, failed, ignored = summarize_cargo(p)
+            ok = ok and passed > 0 and failed == 0
+            extra = f" — {passed} passed / {failed} failed / {ignored} ignored"
+            if not passed and not failed:
+                extra += "（未见执行结果）"
         print("  %s %s%s（%.1f s）" % (
             paint("✅" if ok else "❌", GRN if ok else RED), label, extra, dt))
         if not ok:
@@ -796,16 +835,16 @@ def section_d(repo, mb, cg, args, state):
                              "（判据 re/fixtures/denom_refresh2_plan.txt §4；"
                              "台账是生成物，与 coverage_matrix.tsv / function_coverage.tsv 同纪律）", YEL))
 
+    axes_ready = True
     for label, replay, check in guard_cmds:
-        if not args.run_tests or not args.snapshot:
+        if not args.run_tests:
             print("  " + _disp(replay, py, outdir))
             print("  " + _disp(check, py, outdir))
-            if args.run_tests and not args.snapshot:
-                bullet(paint("护栏跳过：缺 --snapshot <快照目录>", YEL))
             continue
         pr, dtr, _l = run(replay, repo, label)
         if pr.returncode != 0:
             print("  %s %s 回放失败（%.1f s）" % (paint("❌", RED), label, dtr))
+            axes_ready = False
             state["blockers"].append("%s 回放失败" % label)
             continue
         pc, dtc, _l = run(check, repo, label)
@@ -813,12 +852,32 @@ def section_d(repo, mb, cg, args, state):
         print("  %s %s 护栏（%.1f s）" % (paint("✅" if ok else "❌", GRN if ok else RED),
                                        label, dtr + dtc))
         if not ok:
+            axes_ready = False
             state["blockers"].append("%s 护栏不一致" % label)
             for ln in (pc.stdout or pc.stderr).splitlines()[-10:]:
                 print(paint("      " + ln, DIM))
 
-    if len(axes) == 2:
-        bullet(paint("第三条轴 batch_conv 默认没跑；要跑就 --axes fire,batch,batch_conv", DIM))
+    if len(args.axes) == 3 and axes_ready:
+        axes = ("fire", "batch", "batch_conv")
+        source = ["--check", "--snapshot", args.snapshot or "<快照>", "--json",
+                  *(os.path.join(outdir, f"{ax}.jsonl") for ax in axes)]
+        queues = ["--queues", *(os.path.join(outdir, f"{ax}.queues") for ax in axes)]
+        for name, flags in (("removal_replays", []), ("replay_queue_trace", queues)):
+            cmd = [py, f"re/tools/{name}.py", *source, *flags]
+            if not args.run_tests:
+                print("  " + _disp(cmd, py, outdir))
+                continue
+            p, elapsed, _ = run(cmd, repo, name)
+            ok = p.returncode == 0
+            bullet(f"{name} {'通过' if ok else '失败'}（{elapsed:.1f} s）")
+            if not ok:
+                state["blockers"].append(f"{name} 失败")
+                for line in (p.stderr or p.stdout).splitlines()[-10:]:
+                    print(paint("      " + line, DIM))
+    if args.run_tests:
+        _require_checkout(repo, cg, "D 结果作废")
+    if len(args.axes) < 3:
+        bullet(paint("仅选择护栏子集 " + ",".join(args.axes), YEL))
 
 
 # ---------------------------------------------------------------- 自测（--self-test）
@@ -972,14 +1031,20 @@ def parse_args(argv):
                     help="自测：在临时仓库里造假分支（大 tsv / 大 md / 大 png …）验证三档各自生效")
     ap.add_argument("--allow-dispatch", action="store_true",
                     help="承认合并时用路径剔除 dispatch/（否则 dispatch 进 master 算阻断）")
-    ap.add_argument("--run-tests", action="store_true", help="跑四件套（默认只打印命令）")
+    ap.add_argument("--run-tests", action="store_true", help="在目标提交的干净工作树跑四件套（默认只打印命令）")
     ap.add_argument("--snapshot", help="三条轴护栏需要的回放快照目录")
     ap.add_argument("--workdir", help="护栏产物目录（默认临时目录；要留证就指定）")
-    ap.add_argument("--axes", default="fire,batch",
-                    help="护栏轴（默认 fire,batch；可 fire,batch,batch_conv）")
+    ap.add_argument("--axes", default="fire,batch,batch_conv",
+                    help="护栏轴，默认三轴。可用逗号分隔指定子集")
     ap.add_argument("--color", choices=["auto", "always", "never"], default="auto")
     ap.add_argument("-v", "--verbose", action="store_true", help="B 节逐文件列出")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    if args.run_tests and not (args.snapshot and args.snapshot.strip()):
+        ap.error("--run-tests requires --snapshot")
+    args.axes = [v.strip() for v in args.axes.split(",")]
+    if len(args.axes) != len(set(args.axes)) or set(args.axes) - {"fire", "batch", "batch_conv"}:
+        ap.error("--axes must list distinct axes from fire,batch,batch_conv")
+    return args
 
 
 def main(argv):
@@ -996,7 +1061,11 @@ def main(argv):
     t0 = time.time()
     if args.self_test:
         return self_test()
-    repo = find_repo(args.repo or os.getcwd()) or find_repo(Path(__file__).resolve().parent.parent)
+    repo = find_repo(args.repo or os.getcwd())
+    if repo is None and args.repo is None:
+        repo = find_repo(Path(__file__).resolve().parent.parent)
+    if args.run_tests and args.repo is not None and repo != Path(args.repo).resolve():
+        raise EnvError("D 未运行：--repo 必须指向目标 Git 工作树根目录")
     if repo is None:
         print(paint("不是 git 仓库：%s（用 --repo 指定）" % (args.repo or os.getcwd()), RED))
         return 2
@@ -1008,13 +1077,15 @@ def main(argv):
         if wanted.startswith("origin/"):
             print("  没有远端时用本地分支：--branch %s" % wanted[len("origin/"):])
         return 2
+    cg_ref = cg
+    cg = git(repo, "rev-parse", "--verify", "--end-of-options", cg_ref + "^{commit}").stdout.strip()
     base = pick_base(repo, args.base)
     mb = git(repo, "merge-base", base, cg, check=False).stdout.strip()
     if not mb:
         print(paint("没有共同祖先：%s 与 %s" % (base, cg), RED))
         return 2
 
-    print(paint("=== 合并前检查 %s → %s（merge-base %s）===" % (cg, base, mb[:8]), BOLD))
+    print(paint("=== 合并前检查 %s → %s（merge-base %s）===" % (cg_ref, base, mb[:8]), BOLD))
 
     state = {"blockers": []}
     report_lines = []
@@ -1062,9 +1133,13 @@ def main(argv):
                 seen.add(b)
                 uniq.append(b)
         print(paint("❌ 不许合：%d 个阻断项 —— %s" % (len(uniq), "；".join(uniq)), RED))
+    elif not args.run_tests:
+        print(paint("静态检查未发现阻断项，D 未运行", YEL))
+    elif len(args.axes) < 3:
+        print(paint("所选检查未发现阻断项，未运行全部三轴", YEL))
     else:
-        print(paint("✅ 可以合（A 节已打印，自曝句 %d 行请先读完）" % len(hits), GRN))
-    print(paint("耗时 %.2f s（%s）" % (dt, "含四件套" if args.run_tests else "未跑测试"),
+        print(paint("✅ 所选检查通过，忽略项未执行（自曝句 %d 行请先读完）" % len(hits), GRN))
+    print(paint("耗时 %.2f s（%s）" % (dt, "已选护栏 " + ",".join(args.axes) if args.run_tests else "未跑测试"),
                 DIM))
     return 1 if state["blockers"] else 0
 

@@ -222,10 +222,14 @@ def windows(files):
     return keys, skipped, stats
 
 
-def read_axis(records, expected, no_window):
+def axis_inputs(records, expected, no_window):
+    """Verify the ordered input inventory independently of forecast quality."""
     table, skipped = {}, set()
+    previous = ""
     for row in records:
         name = row["file"]
+        check(type(name) is str and name >= previous, "unordered input files")
+        previous = name
         if "error" in row:
             check(row.keys() == {"file", "error"} and name not in skipped, "unexpected issue")
             if name in no_window:
@@ -233,7 +237,7 @@ def read_axis(records, expected, no_window):
             else:
                 check(
                     name in {"MANIFEST.tsv", "SHA256SUMS"}
-                    and row["error"].startswith("第 1 行: json:"),
+                    and type(row["error"]) is str and row["error"].startswith("第 1 行: json:"),
                     "unexpected file error",
                 )
             skipped.add(name)
@@ -252,6 +256,15 @@ def read_axis(records, expected, no_window):
             (row["tick"], row["owners"], row["shots"]) == (tick, owners, len(owners)),
             "input identity",
         )
+        table[key] = row
+    check(skipped == no_window | {"MANIFEST.tsv", "SHA256SUMS"}, "missing metadata or exclusion")
+    check(list(table) == list(expected), "missing or reordered keys")
+    return table
+
+
+def read_axis(records, expected, no_window):
+    table = {}
+    for key, row in axis_inputs(records, expected, no_window).items():
         check(row["kind_seq_ok"] is True and row["counter_ok"] is True, "kinds or counter differ")
         check(
             all(
@@ -265,8 +278,6 @@ def read_axis(records, expected, no_window):
         check(paths <= COORDS | {EXPR}, "unclassified discrepancy")
         check(row["content_ok"] is row["order_ok"] is (not paths), "verdict disagrees with details")
         table[key] = paths
-    check(skipped == no_window | {"MANIFEST.tsv", "SHA256SUMS"}, "missing metadata or exclusion")
-    check(list(table) == list(expected), "missing or reordered keys")
     return table
 
 

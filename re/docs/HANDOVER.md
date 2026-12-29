@@ -180,12 +180,22 @@ python3 re/fixtures/guide_debt_recount.py --check
 
 # 4. 三轴回放行为护栏（必须在冻结语料上运行，三条轴分开汇报）
 R=.reference/replays/gw2-replays-snapshot/replays
-cargo run --release --offline -q --example replay_attrib -- --dir $R --drive fire  --policy default --json .agent-work/f.jsonl
-cargo run --release --offline -q --example replay_attrib -- --dir $R --drive batch --policy default --json .agent-work/b.jsonl
-cargo run --release --offline -q --example batch_conv    -- --dir $R --policy strict --drive batch --json .agent-work/c.jsonl
-python3 re/tools/bit_exact_attrib.py --json .agent-work/f.jsonl --axis fire --check-baseline
-python3 re/tools/bit_exact_attrib.py --json .agent-work/b.jsonl --axis batch --check-baseline
-python3 re/tools/bit_exact_attrib.py --json .agent-work/c.jsonl --axis batch_conv --check-baseline
+mkdir -p .agent-work
+D=$(mktemp -d .agent-work/axes.XXXXXXXX) || exit 1
+cargo run --release --offline -q --example replay_attrib -- --dir "$R" --drive fire  --policy default --json "$D/f.jsonl" --queues "$D/f.queues"
+cargo run --release --offline -q --example replay_attrib -- --dir "$R" --drive batch --policy default --json "$D/b.jsonl" --queues "$D/b.queues"
+cargo run --release --offline -q --example batch_conv    -- --dir "$R" --policy strict --drive batch --json "$D/c.jsonl" --queues "$D/c.queues"
+python3 re/tools/bit_exact_attrib.py --json "$D/f.jsonl" --axis fire --check-baseline --snapshot "$R"
+python3 re/tools/bit_exact_attrib.py --json "$D/b.jsonl" --axis batch --check-baseline --snapshot "$R"
+python3 re/tools/bit_exact_attrib.py --json "$D/c.jsonl" --axis batch_conv --check-baseline --snapshot "$R"
+python3 re/tools/removal_replays.py --check --snapshot "$R" --json "$D"/{f,b,c}.jsonl
+python3 re/tools/replay_queue_trace.py --check --snapshot "$R" --json "$D"/{f,b,c}.jsonl --queues "$D"/{f,b,c}.queues
+
+# 已提交的候选也可在干净工作树按以下方式复跑合并检查。
+# 这里仅检查最近一笔，验收报告另阅。换分支时指定实际基线、目标和报告。
+# 显式 --axes 子集、没有 --run-tests 的静态检查均不能代替完整三轴。
+.reference/venv/bin/python re/tools/merge_check.py --base HEAD^ --cg HEAD --no-report \
+  --run-tests --snapshot "$R" --workdir "$D/merge"
 
 # 5. 客户端视觉帧对拍（回放流必须带 --seed-replays）
 cargo build --offline --features gdext-bindings && cp $CARGO_TARGET_DIR/debug/libgw2_rebuild.so client/

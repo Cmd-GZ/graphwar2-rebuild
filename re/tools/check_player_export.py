@@ -159,6 +159,9 @@ def _check_view_aliases(files):
 
 
 def _check_tree(root: Path, files, *, windows: bool):
+    # A matching checkout can still lack the executable bit required by ./build.sh.
+    if "build.sh" not in files or files["build.sh"][0] != 0o100755:
+        raise ValueError("expected an executable build.sh in the source commit")
     root_stat = root.lstat()
     if not stat.S_ISDIR(root_stat.st_mode) or _reparse(root_stat):
         raise ValueError("export root must be a real directory")

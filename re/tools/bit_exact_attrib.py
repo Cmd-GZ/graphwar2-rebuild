@@ -3,7 +3,8 @@
 
 输入为三条驱动之一的逐批 JSONL。fire 和 batch 使用 replay_attrib，batch_conv
 使用 batch_conv --drive batch --policy strict。--check-baseline 配合 --snapshot
-先核对冻结快照的逐文件 SHA-256，再核对该轴的分数。新样本必须另放目录。
+核对冻结快照的逐文件 SHA-256、输入清单、现行差异范围及单轴汇总。省略 --snapshot 时仅对比
+汇总，不能作为冻结回放验收。逐轴原始输出与排期另用 replay_queue_trace.py 核对。
 
 互斥分类按 classify 的顺序。种类序列不符时先分 D、S、SD、K。种类吻合时
 依次检查 corrected_function、end_x、pos_x、pos_y。E1 和 Y 的阈值只决定
@@ -21,24 +22,50 @@ import contextlib
 import hashlib
 import json
 import os
+from pathlib import Path
 import sys
 
 DEATH_EFFECTS = ("EffectInfo/DeathEffect", "EffectInfo/AshEffect", "EffectInfo/SparkEffect")
 E1_MAX_DELTA = 0.02   # 仅供失败分类，保留历史阈值。
 
 
-def load(path):
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"重复字段 {key!r}")
+        obj[key] = value
+    return obj
+
+
+def read_guard():
+    with open(GUARDRAILS, encoding="utf-8") as f:
+        return json.load(f, object_pairs_hook=unique_object)
+
+
+def records(path):
     rows = []
-    with open(path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
+    with open(path, encoding="utf-8") as f:
+        for index, line in enumerate(f, 1):
+            if not line.strip():
                 continue
-            r = json.loads(line)
-            if r.get("batch", -1) >= 0:
-                rows.append(r)
-    rows.sort(key=lambda r: (r["file"], r["batch"]))
+            try:
+                row = json.loads(line, object_pairs_hook=unique_object)
+                if not isinstance(row, dict):
+                    raise ValueError("记录必须是对象")
+            except ValueError as error:
+                raise ValueError(f"第 {index} 行：{error}") from error
+            rows.append(row)
     return rows
+
+
+def scored(rows):
+    return sorted((r for r in rows if r.get("batch", -1) >= 0),
+                  key=lambda r: (r["file"], r["batch"]))
+
+
+def load(path):
+    return scored(records(path))
 
 
 def num(s):
@@ -233,9 +260,11 @@ def check_corpus(g, snapshot):
         return 1
     exp = {}
     for line in want["files"]:
-        sha, _sep, name = line.partition("  ")
-        if name.strip():
-            exp[name.strip()] = sha.strip()
+        sha, sep, name = line.partition("  ")
+        if not sep or not name or name in exp:
+            print("  文件清单含无效条目或同名重复项")
+            return 1
+        exp[name] = sha
     added = sorted(set(files) - set(exp))
     missing = sorted(set(exp) - set(files))
     changed = sorted(n for n in set(exp) & set(files) if exp[n] != files[n])
@@ -243,7 +272,7 @@ def check_corpus(g, snapshot):
     bad = 0
     def _row(label, got, want_s):
         nonlocal bad
-        same = got == want_s
+        same = type(got) is type(want_s) and got == want_s
         bad += 0 if same else 1
         shown_got = got if not isinstance(got, str) or len(got) <= 16 else got[:16] + "…"
         shown_want = want_s if not isinstance(want_s, str) or len(want_s) <= 16 else want_s[:16] + "…"
@@ -273,8 +302,7 @@ def check_corpus(g, snapshot):
 
 def require_snapshot(snapshot):
     """Check the complete frozen inventory without contaminating binary stdout."""
-    with open(GUARDRAILS, encoding="utf-8") as f:
-        guard = json.load(f)
+    guard = read_guard()
     with contextlib.redirect_stdout(sys.stderr):
         if check_corpus(guard, snapshot):
             raise ValueError("frozen replay inventory mismatch")
@@ -284,12 +312,11 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", required=True)
     ap.add_argument("--check-baseline", action="store_true",
-                    help="核对护栏值（读 fixtures/guardrails.json；用 --axis 指定哪条轴）")
+                    help="核对单轴汇总。冻结语料验收须提供 --snapshot")
     ap.add_argument("--snapshot", metavar="DIR",
-                    help="语料快照目录（--check-baseline 的**语料指纹检查**要用它；"
-                         "--update-corpus 必填）。给了就逐文件 sha256 比一遍。")
+                    help="--check-baseline 时核对冻结语料及计分输入；--update-corpus 必填")
     ap.add_argument("--axis", default="fire", choices=["fire", "batch", "batch_conv"],
-                    help="这条 JSONL 是哪条驱动轴（默认 fire）。轴不能混，混了必红。")
+                    help="选择汇总基线（默认 fire）。汇总值相同的轴须另核驱动命令。")
     ap.add_argument("--update-baseline", action="store_true",
                     help="把当前实测写回 fixtures/guardrails.json 对应轴（改基线必须在 docs/06 说明）")
     ap.add_argument("--update-corpus", action="store_true",
@@ -297,8 +324,29 @@ def main(argv):
                          "（= 承认换了语料；必须在 docs/06 写明多了/少了哪些文件）")
     args = ap.parse_args(argv)
 
-    rows = load(args.json)
+    if args.snapshot is not None and not args.snapshot.strip():
+        ap.error("--snapshot must name a directory")
+    if args.check_baseline and (args.update_baseline or args.update_corpus):
+        ap.error("--check-baseline cannot update guardrails")
+    if args.check_baseline and not args.snapshot and os.environ.get("GW2_REQUIRE_REPLAY_SNAPSHOT") == "1":
+        ap.error("--check-baseline requires --snapshot when GW2_REQUIRE_REPLAY_SNAPSHOT=1")
+    try:
+        raw = records(args.json)
+        rows = scored(raw)
+        if args.update_baseline or args.check_baseline or args.update_corpus:
+            g = read_guard()
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        print(f"  无法读取护栏输入：{error}")
+        return 1
     total = len(rows)
+    if args.check_baseline or args.update_baseline:
+        if any(type(r.get(k)) is not bool for r in rows for k in ("content_ok", "kind_seq_ok")):
+            print("  判定字段必须为布尔值")
+            return 1
+        if any(type(r.get(k)) is not list or any(type(i) is not int for i in r[k])
+               for r in rows for k in ("killed", "obs_deaths")):
+            print("  死亡记录必须为整数列表")
+            return 1
     fails = [r for r in rows if not r["content_ok"]]
     cats = collections.Counter()
     sole = collections.Counter()
@@ -343,11 +391,10 @@ def main(argv):
             if not args.snapshot:
                 print("\n--update-corpus 需要 --snapshot <快照目录>")
                 return 2
-            g = json.load(open(gp, encoding="utf-8"))
             rec = corpus_record(args.snapshot)
             old = (g.get("corpus") or {}).get("count")
             g["corpus"] = rec
-            open(gp, "w", encoding="utf-8").write(json.dumps(g, ensure_ascii=False, indent=2) + "\n")
+            Path(gp).write_text(json.dumps(g, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"\n已把语料指纹写回 {gp}")
             print(f"  快照 {args.snapshot}：{rec['count']} 个文件（其中 {rec['replays']} 份回放）"
                   + ("" if old is None else f"；原登记 {old} 个文件"))
@@ -355,35 +402,48 @@ def main(argv):
                   "提交信息里也要写。")
             return 0
         if args.update_baseline:
-            g = json.load(open(gp, encoding="utf-8"))
             g["axes"][args.axis].update(cur)
-            open(gp, "w", encoding="utf-8").write(json.dumps(g, ensure_ascii=False, indent=2) + "\n")
+            Path(gp).write_text(json.dumps(g, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"\n已把 {args.axis} 轴的实测写回 {gp}")
             return 0
-        g = json.load(open(gp, encoding="utf-8"))
         want = g["axes"][args.axis]
         print(f"\n== 对护栏基线的校验（轴 = {args.axis}；值来自 fixtures/guardrails.json）==")
         bad = 0
         # 语料指纹**先**比：语料变了的话，下面那些数字全都没有意义（任务书 68 §0-B）
         print("  ── 语料指纹（冻结纪律：新样本另开 replay-new/，不许混进快照）──")
         if args.snapshot:
-            bad += check_corpus(g, args.snapshot)
+            if check_corpus(g, args.snapshot):
+                return 1
+            # Check the unsorted dump, including exclusions, before comparing totals.
+            import ballistic_residuals as br
+
+            files = sorted(p for p in Path(args.snapshot).iterdir() if p.name.isdigit() and p.is_file())
+            try:
+                keys, skipped, stats = br.windows(files)
+                br.read_axis(raw, keys, skipped)
+            except (OSError, KeyError, TypeError, ValueError) as error:
+                print(f"  输入清单不一致：{error}")
+                return 1
+            print(f"  计分键、顺序、时刻、发射人与排除记录一致（{len(keys)} 批）")
+            print(f"  闭合无发射 {stats['empty']} 窗，未闭合 {stats['incomplete']} 窗，未计分")
         else:
             print("  ⚠️ 未校验：没给 --snapshot <快照目录> —— 冻结语料纪律要求带上它")
             print("     （merge_check.py 跑护栏时会自动带上）")
-        print("\n  ── 三轴数字 ──")
+        print("\n  ── 单轴汇总 ──")
         for k, label in [("batches", "结算批数"), ("content_ok", "内容命中"),
                          ("kind_seq_ok", "种类序列命中"), ("deaths_ok", "死亡集合命中"),
                          ("deaths_checked", "死亡集合分母"), ("destroy_ok", "挖洞点命中"),
                          ("destroy_checked", "挖洞点分母")]:
             exp = want.get(k)
             if exp is None:
+                bad += 1
                 print(f"  {label:<16} 实测 {cur[k]:>6}   基线 未设置（该轴未登记）")
                 continue
-            same = cur[k] == exp
+            same = type(exp) is int and cur[k] == exp
             bad += 0 if same else 1
             print(f"  {label:<16} 实测 {cur[k]:>6}   基线 {exp:>6}   {'OK' if same else '不一致'}")
-        print(f"  校验结果： {'全部一致' if bad == 0 else f'{bad} 项不一致'}")
+        scope = "快照、输入清单及单轴汇总" if args.snapshot else "仅单轴汇总，未核验快照和输入清单"
+        print(f"  校验结果（{scope}）：{'相符' if bad == 0 else f'{bad} 项未通过'}")
         return 0 if bad == 0 else 1
 
     return 0 if ok else 1

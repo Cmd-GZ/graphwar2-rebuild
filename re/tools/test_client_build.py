@@ -1058,7 +1058,7 @@ class MacPlayer(TempCase):
                 self.assertEqual(command[command.index("--target") + 1], host)
                 out = self.work / "target" / host / "release/libgw2_rebuild.dylib"
                 out.parent.mkdir(parents=True)
-                out.write_bytes(host.encode())
+                out.write_bytes(image)
             else:
                 self.assertEqual(command[:3], [engine, "--headless", "--path"])
                 self.assertTrue(Path(kwargs["env"]["HOME"]).is_relative_to(self.work))
@@ -1074,6 +1074,7 @@ class MacPlayer(TempCase):
             ("arm64", "aarch64-apple-darwin", app),
             ("x86_64", "x86_64-apple-darwin", engine),
         ):
+            image = host.encode() + b"\0Video export requires a build with video-codecs"
             info = f"host: {host}\nrelease: 1.94.0\n"
             with self.subTest(machine=machine), patch.object(build.platform, "machine", return_value=machine), \
                     patch.object(build, "prepare_assets", side_effect=lambda _, out, **kw: sound_cache(out)) as assets, \
@@ -1085,7 +1086,7 @@ class MacPlayer(TempCase):
                 self.assertEqual(assets.call_args.args[0], game / "Contents/Resources/Graphwar.pck")
                 self.assertEqual(probe.call_args.kwargs["env"]["RUSTUP_AUTO_INSTALL"], "0")
                 self.assertEqual(commands.call_count, 3)
-                self.assertEqual((self.client / "libgw2_rebuild.dylib").read_bytes(), host.encode())
+                self.assertEqual((self.client / "libgw2_rebuild.dylib").read_bytes(), image)
                 launch.assert_not_called()
 
 

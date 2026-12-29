@@ -55,6 +55,17 @@ def check_binary(path: Path, target: str) -> None:
             )
 
 
+def check_video_variant(binary: bytes, *, video: bool) -> None:
+    """Catch swapped builds even when the Cargo input list is correct.
+
+    The plain client reports unavailable export. The enabled writer
+    supplies the MP4 track name. Neither proves a working export.
+    """
+    plain = b"Video export requires a build with video-codecs" in binary
+    track = b"Graphwar Clip" in binary
+    require((plain, track) == (not video, video), "wrong or ambiguous video-codecs variant")
+
+
 VIDEO_WRITER = "src/graphwar_video_writer.rs"
 REQUIRED_COMPAT_LINUX = frozenset({
     "compat/math/mod.rs",

@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 from player_checks import (
-    DESKTOP_TARGETS as TARGETS, INPUTS, ROOT, check_binary, check_tree,
+    DESKTOP_TARGETS as TARGETS, INPUTS, ROOT, check_binary, check_tree, check_video_variant,
     direct_player_inputs, player_input_errors, require, source_modules,
 )
 
@@ -206,6 +206,7 @@ def build_player(target):
             check_ios_library(library)
         else:
             check_binary(library, target)
+            check_video_variant(library.read_bytes(), video=False)
         files = direct_player_inputs(root, library)
         errors = player_input_errors(
             files, modules, windows=system == "Windows", macos=system == "Darwin"

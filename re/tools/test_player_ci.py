@@ -89,6 +89,33 @@ class StandaloneChecks(unittest.TestCase):
             self.assertFalse(target.is_relative_to(self.root))
             self.assertFalse(target.exists())
 
+    def test_direct_build_rejects_a_video_dll_before_loading(self):
+        target = "x86_64-pc-windows-msvc"
+        inputs = (iso.audited_modules() - {iso.VIDEO_WRITER}) | {"src/lib.rs"} | iso.REQUIRED_COMPAT_WINDOWS
+        # Use a PE32+ DLL header and the same plain dep-info for both variants.
+        header = b"MZ".ljust(60, b"\0") + b"\x40\0\0\0"
+        header += b"PE\0\0\x64\x86".ljust(23, b"\0") + b"\x20\x0b\x02"
+
+        def build(cmd, *, cwd, env):
+            dll = Path(env["CARGO_TARGET_DIR"]) / target / "release/gw2_rebuild.dll"
+            dll.parent.mkdir(parents=True)
+            dll.write_bytes(header + marker)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            patch.object(player_ci, "ROOT", self.root),
+            patch.object(player_ci, "cargo_run", side_effect=build),
+            patch.object(player_ci, "direct_player_inputs", return_value=inputs),
+            patch.object(player_ci, "load_entry") as load,
+        ):
+            marker = b"Graphwar Clip"
+            with self.assertRaisesRegex(ValueError, "video-codecs variant"):
+                player_ci.build_player(target)
+            load.assert_not_called()
+            marker = b"Video export requires a build with video-codecs"
+            player_ci.build_player(target)
+            load.assert_called_once()
+
     def test_entry_receipt_must_follow_symbol_lookup(self):
         library = self.root / "test library"
 
@@ -144,6 +171,16 @@ class StandaloneChecks(unittest.TestCase):
         descriptor.unlink()
         with self.assertRaisesRegex(ValueError, "missing Godot"):
             player_smoke.verify_launch_files(client, source=player_checks.ROOT)
+
+    @unittest.skipIf(os.name == "nt", "POSIX launcher")
+    def test_smoke_requires_the_documented_executable(self):
+        script = self.root / "build.sh"
+        script.write_bytes(b"#!/bin/sh\nexit 29\n")
+        script.chmod(0o644)
+        with self.assertRaises(PermissionError):
+            player_smoke.run_smoke(
+                self.root, self.work, self.root / "Cargo.lock", Path(sys.executable), False
+            )
 
     def test_smoke_uses_a_fresh_copy_and_separate_downloads(self):
         def run(root, scratch, package, engine, video, *, expected_target):
