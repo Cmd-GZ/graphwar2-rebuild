@@ -155,7 +155,7 @@ def batches(games):
             yield order, batch
 
 
-def run(path, order, batch, totals, wires, checks, codec=None):
+def run(path, order, batch, totals, wires, checks, codec=None, capture=None):
     gc.collect()
     m, rec, life = matrix.connect(path, SEED[order])
     obs = m.managers[12] if path else m.registry[11][3] + 24
@@ -225,7 +225,10 @@ def run(path, order, batch, totals, wires, checks, codec=None):
         )
         totals.update(windows=1, rows=len(seen), calls=len(taps.calls), gzips=1)
         totals.update(source + ">" + kind for _, kind, _, source in wanted)
-        checks.update(pack("<I", len(saved[-1])) + saved[-1])
+        frame = pack("<I", len(saved[-1])) + saved[-1]
+        checks.update(frame)
+        if capture is not None:
+            capture.extend(frame)
     assert before == subscriber_maps(m)[0]
 
 

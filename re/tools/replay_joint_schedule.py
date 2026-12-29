@@ -14,6 +14,7 @@ from hashlib import sha256
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from struct import pack
 
@@ -214,11 +215,28 @@ def reconstruct(args):
     return games, pairs, report
 
 
-def exercise(guest, path, games, codec):
+def store_stream(destination, snapshot, payload, expected):
+    """Publish a new private file only after all recorder checks pass."""
+    check(
+        not destination.resolve().is_relative_to(snapshot.resolve()),
+        "snapshot is read-only",
+    )
+    check(
+        payload and sha256(payload).hexdigest() == expected, "incomplete replay stream"
+    )
+    with tempfile.NamedTemporaryFile(dir=destination.parent) as temp:
+        temp.write(payload)
+        temp.flush()
+        os.link(temp.name, destination)
+
+
+def exercise(guest, path, games, codec, capture=None):
     totals = Counter()
     wires, saves = sha256(), sha256()
     for order, batch in guest.batches(games):
-        guest.run(path, order, batch, totals, wires, saves, codec=codec)
+        guest.run(
+            path, order, batch, totals, wires, saves, codec=codec, capture=capture
+        )
     return dict(
         counts=totals, input_sha256=wires.hexdigest(), saves_sha256=saves.hexdigest()
     )
@@ -259,12 +277,22 @@ def main():
             metavar=("FIRE", "BATCH", "CONV"),
         )
     p.add_argument("--player", required=True, action="append", type=Path)
+    p.add_argument(
+        "--save-stream",
+        type=Path,
+        help="Write checked original recordings to a new local file",
+    )
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--print", action="store_true")
     args = p.parse_args()
     if not __debug__ or os.environ.get("LD_PRELOAD"):
         p.error("run with assertions and unset LD_PRELOAD")
+    if args.save_stream is not None:
+        if not args.check or args.save_stream.exists() or args.save_stream.is_symlink():
+            p.error("--save-stream requires --check and a new path")
+        if args.save_stream.resolve().is_relative_to(args.snapshot.resolve()):
+            p.error("snapshot is read-only")
     import replay_confirmation_guest as guest
 
     check(
@@ -284,12 +312,16 @@ def main():
     text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.check:
         check(text.encode() == OUT.read_bytes(), "changed schedule or witness")
+    capture = bytearray() if args.save_stream is not None else None
     with redirect_stdout(sys.stderr):
         for path in [None, *args.player]:
+            saves = capture if path is None else None
             check(
-                exercise(guest, path, games, codec) == expected,
+                exercise(guest, path, games, codec, saves) == expected,
                 "changed calls, wires or saves",
             )
+    if capture is not None:
+        store_stream(args.save_stream, args.snapshot, capture, expected["saves_sha256"])
     print(text, end="")
 
 

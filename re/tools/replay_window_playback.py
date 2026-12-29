@@ -127,8 +127,11 @@ class Playback(Run):
                     assert self.m.u32(p) == event["turn_count"]
 
     def load(self, source, packed, key):
+        self.load_expected(source, packed, *EXPECTED[key][:3])
+
+    def load_expected(self, source, packed, count, points, clips):
         m, b = self.m, self.backend
-        count, self.points, clips, _, _ = EXPECTED[key]
+        self.points = points
         lines = [json.loads(line) for line in gzip.decompress(packed).splitlines()]
         assert len(lines) == count
         self.lines = lines

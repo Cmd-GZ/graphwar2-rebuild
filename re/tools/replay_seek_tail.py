@@ -293,6 +293,10 @@ class Run:
             assert self.commands in ([op], [op, "I"]), self.commands
         self.snapshot(op)
 
+    def cursor(self):
+        assert self.m.rq(self.backend) == 1
+        return self.m.rq(self.backend + 8)
+
     def snapshot(self, op):
         m, b, c = self.m, self.backend, self.tick
 
@@ -306,13 +310,12 @@ class Run:
         lock = time_at(c + 32)
         assert m.rq(b - 8) == m.rq(c - 8) == m.rq(self.queue + 16) == 0
         assert m.rd(self.root + self.mode, 1) == b"\x04"
-        assert m.rq(b) == 1
         row = dict(
             op=op,
             ns=m.timer - START,
             tick=m.u32(b + 88),
             clock=m.u32(c + 64),
-            cursor=m.rq(b + 8),
+            cursor=self.cursor(),
             state=m.rd(self.gsm + 288, 1)[0],
             frozen=None if lock is None else lock - START,
             base=time_at(c) - START,
