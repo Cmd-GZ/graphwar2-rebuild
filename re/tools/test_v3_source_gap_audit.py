@@ -106,6 +106,21 @@ class TestV3SourceGapAudit(unittest.TestCase):
             found = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)]
             self.assertEqual(found, [], f"{path.name} contains ast.Assert at lines {found}")
 
+    def test_request_server_scope_survives_a_reworded_counterexample(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fx, reg = copy_sandbox(Path(tmp))
+            mutate_tsv_cell(
+                fx / "cross_platform_helpers.tsv", "owner", "ServerBrokerRequestConnectionServer",
+                "target_2060_counter_evidence", "Direct-call search only. Inlining unresolved.",
+            )
+            rows, _, _ = sga.validate_registry(
+                fixtures_dir=fx, registry_path=reg, repo_root=REPO_ROOT, check_live_src=False,
+            )
+            self.assertEqual(
+                {r["gap_id"] for r in rows if r["status"] == "open-platform-limited"},
+                {"SG-09", "SG-10", "SG-11"},
+            )
+
     def test_live_repo_passes_check(self) -> None:
         rows, sigs, counts = sga.validate_registry(
             fixtures_dir=FIXTURES_DIR,

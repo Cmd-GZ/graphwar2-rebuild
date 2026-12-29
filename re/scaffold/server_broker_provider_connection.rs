@@ -7,7 +7,7 @@ use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::server_broker_request_connection::MSG_NONBLOCKING;
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::net::{IpAddr, Ipv6Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 #[repr(C)]
@@ -58,7 +58,7 @@ impl<S: ServerStream> ServerBrokerProviderConnectionServer<S> {
             stream,
             rooms: HashMap::new(),
             last_heartbeat: Instant::now(),
-            local_ip: IpAddr::V6(Ipv6Addr::LOCALHOST),
+            local_ip: "::1".parse().unwrap(),
         }
     }
 }
@@ -74,39 +74,93 @@ impl<S: PeekRead> ServerBrokerProviderConnectionServer<S> {
         now: &impl Fn() -> Instant,
     ) -> Option<Vec<GraphwarEvent>> {
         let mut events = Vec::new();
-        loop {
-            let mut event = match GraphwarStreamBuffer::read_event(&mut self.stream) {
+        let pending = loop {
+            let event = match GraphwarStreamBuffer::read_event(&mut self.stream) {
                 Ok(Some(event)) => event,
-                Ok(None) => break,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Ok(None) => break None,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break Some(e),
                 Err(_) => return None,
             };
-            match &mut event {
-                GraphwarEvent::GameHeartbeat(_) => {
-                    // 0x19ed60 是读取循环内唯一更新计时的位置。
-                    self.last_heartbeat = now();
-                    continue;
-                }
-                GraphwarEvent::GameInfo(info) => {
+            match event {
+                GraphwarEvent::GameHeartbeat(_) => self.last_heartbeat = now(),
+                GraphwarEvent::GameInfo(incoming) => {
+                    // Preserve the wire event until the outgoing and stored copies are ready.
+                    let mut info = incoming.clone();
                     let addr = &mut info.game_info.address;
                     if addr.ip() == self.local_ip {
                         addr.set_ip(self.peer_addr.ip());
                     }
-                    // 0x19f170..0x19f18f。是否处于 Setup 由浏览客户端判断。
-                    self.rooms.insert(*addr, event.clone());
+                    let key = *addr;
+                    let outgoing = GraphwarEvent::GameInfo(info);
+                    self.rooms.insert(key, outgoing.clone());
+                    events.push(outgoing);
                 }
-                GraphwarEvent::GameRemoved(removed) => {
+                GraphwarEvent::GameRemoved(mut removed) => {
                     let addr = &mut removed.game_address;
                     if addr.ip() == self.local_ip {
                         addr.set_ip(self.peer_addr.ip());
                     }
                     self.rooms.remove(addr);
+                    events.push(GraphwarEvent::GameRemoved(removed));
                 }
-                _ => continue,
+                _ => {}
             }
-            events.push(event);
+        };
+        // The error stays live through the inclusive timeout check.
+        let alive = now().duration_since(self.last_heartbeat) <= Duration::from_secs(60);
+        drop(pending);
+        alive.then_some(events)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct FailingRead(io::ErrorKind, Arc<io::Error>);
+
+    impl PeekRead for FailingRead {
+        fn peek(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::new(self.0, self.1.clone()))
         }
-        // 0x19f299 / 0x19f2cf。恰好 60 s 仍有效，含纳秒参与比较。
-        (now().duration_since(self.last_heartbeat) <= Duration::from_secs(60)).then_some(events)
+
+        fn read_exact(&mut self, _: &mut [u8]) -> io::Result<()> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn provider_owns_would_block_through_timeout_check() {
+        let limit = Duration::from_secs(60);
+        for (kind, elapsed, expected) in [
+            (io::ErrorKind::WouldBlock, limit, true),
+            (
+                io::ErrorKind::WouldBlock,
+                limit + Duration::from_nanos(1),
+                false,
+            ),
+            (io::ErrorKind::ConnectionReset, Duration::ZERO, false),
+        ] {
+            let start = Instant::now();
+            let stream = FailingRead(kind, Arc::new(io::Error::other("probe")));
+            let token = Arc::downgrade(&stream.1);
+            let mut conn = ServerBrokerProviderConnectionServer {
+                last_heartbeat: start,
+                peer_addr: "192.0.2.1:1070".parse().unwrap(),
+                stream,
+                rooms: HashMap::new(),
+                local_ip: "::1".parse().unwrap(),
+            };
+            let clocks = std::cell::Cell::new(0);
+            let batch = conn.process_with_clock(&|| {
+                clocks.set(clocks.get() + 1);
+                assert_eq!(token.strong_count(), 2, "error dropped before elapsed");
+                start + elapsed
+            });
+            assert_eq!(batch.is_some(), expected);
+            assert_eq!(clocks.get(), usize::from(kind == io::ErrorKind::WouldBlock));
+            assert_eq!(token.strong_count(), 1);
+        }
     }
 }

@@ -45,8 +45,9 @@ impl<L: ServerListener> ServerBrokerRoomProviderHandler<L> {
                 Err(e) => panic!("IO error: {e}"),
             };
             println!(
-                "[{}] src/server_broker_room_provider_handler.rs:51 - New connection from {addr}.",
-                chrono::Utc::now()
+                "[{}] src/server_broker_room_provider_handler.rs:51 - {}",
+                chrono::Utc::now(),
+                format!("New connection from {addr}.")
             );
             let id = GraphwarIdMaker::get_unique_id();
             self.connections

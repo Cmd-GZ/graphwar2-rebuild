@@ -555,14 +555,18 @@ def scan_all_ledgers(
                     expected_sub=cls_v,
                 )
             )
-        # Partial-platform-only Windows broker-server host entries (absent from client 2.0.60)
-        elif "server-only" in ce.lower() or "absent from linux/android/macos 2.0.60 client" in ce.lower():
+        # Keep request-server helpers in scope regardless of how the search limit is worded.
+        elif (
+            (mod, own) == ("server_broker_request_connection", "ServerBrokerRequestConnectionServer")
+            or "server-only" in ce.lower()
+            or "absent from linux/android/macos 2.0.60 client" in ce.lower()
+        ):
             add_sig(
                 TriggerSignal(
                     key=f"non-linux:{full_sym}",
                     addr="—",
                     ledger="cross_platform_helpers.tsv",
-                    trigger=f"target_2060_counter_evidence=Windows server-only target;classification={cls_v}",
+                    trigger=f"owner={own};classification={cls_v}",
                     triage_cls="non-linux",
                     symbol=full_sym,
                     is_game_behavior_gap=False,
