@@ -530,6 +530,30 @@
     #[test]
     fn linux_terrain_handles_and_obstacle_bits() {
         use crate::_scaffold::server_scope::ServerScope;
+        use crate::graphwar_game_server::GameServerData;
+        use crate::graphwar_server_connection_handler::ServerListener;
+        use std::io;
+        use std::net::{SocketAddr, TcpStream};
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        struct NoClients;
+
+        impl ServerListener for NoClients {
+            type Stream = TcpStream;
+
+            fn local_addr(&self) -> io::Result<SocketAddr> {
+                Ok(([127, 0, 0, 1], 0).into())
+            }
+
+            fn set_nonblocking(&self, _: bool) -> io::Result<()> {
+                Ok(())
+            }
+
+            fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
+                panic!("terrain generation should not poll the listener")
+            }
+        }
+
 
         #[derive(serde::Deserialize)]
         struct Terrain {
@@ -543,17 +567,23 @@
         let mut cases = 0;
         for line in include_str!("../../fixtures/level_sampling.jsonl").lines() {
             let Terrain { level, floor, words, groups, events } = serde_json::from_str(line).unwrap();
-            let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-            let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-            let mut handler = GraphwarEventHandler::new(queue.clone());
-            let manager = GraphwarObstacleManager::new(&mut handler, queue.clone(), Rc::downgrade(&modules));
-            modules.borrow_mut().add_module(manager.clone());
+            let mut data = GameServerData::new(Default::default(), Default::default());
+            data.assemble(|| Ok(NoClients), false).unwrap();
+            data.event_handler.process_events();
+            let queue = &data.event_queue;
+            let modules = &data.modules;
+            let manager = modules.borrow().get_module::<GraphwarObstacleManager>().unwrap();
+            if level.is_some() {
+                let state = modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
+                assert!(state.borrow_mut().request_new_player(8).is_some());
+                data.event_handler.process_events();
+            }
 
             let mut stream = words.into_iter();
             let expected = stream.len();
             let observed = manager.clone();
             let owners = Rc::strong_count(&manager);
-            let scope = ServerScope::with_level_words(&queue, move || {
+            let scope = ServerScope::with_level_words(queue, move || {
                 assert_eq!(Rc::strong_count(&observed), owners + 1);
                 // Scattered terrain keeps the manager borrowed. The center draw is between borrows.
                 assert_eq!(observed.try_borrow().is_err(), floor.is_some());
@@ -561,9 +591,31 @@
                 stream.next().expect("extra terrain draw")
             });
             scope.during(|| match (level, floor) {
-                (Some(0 | 1 | 16), None) => { clear_terrain(&modules); }
-                (Some(2 | 3 | 12), None) => center_obstacle(&modules),
-                (None, Some(min)) => GraphwarLevelGenerator::generate_terrain(Rc::downgrade(&modules), min),
+                (Some(index @ (0 | 1 | 2 | 3 | 12 | 16)), None) => {
+                    // Run the actual setup callback. Stop at the position reset immediately
+                    // after terrain generation, before the first placement draw.
+                    let positions = modules.borrow().get_module::<GraphwarPlanePosManager>().unwrap();
+                    let _held = positions.borrow();
+                    let result = catch_unwind(AssertUnwindSafe(|| {
+                        GraphwarLevelManager::setup_level(
+                            &format!("level_{index}"), 8, modules, queue, &mut data.event_handler,
+                        )
+                    }));
+                    let panic = result.expect_err("position reset must require exclusive access");
+                    assert_eq!(panic.downcast_ref::<String>().map(String::as_str), Some("RefCell already borrowed"));
+                    assert!(queue.borrow().is_buffering());
+                    assert_eq!(queue.borrow().staged_len(), events.len());
+                    use ge::Event::{AxisModeInfo, FunctionModeInfo, TimeModeInfo, TurnLimitInfo};
+                    let pending = match index {
+                        0 => vec![TimeModeInfo],
+                        12 => vec![AxisModeInfo, TimeModeInfo, TurnLimitInfo],
+                        16 => vec![TimeModeInfo, FunctionModeInfo],
+                        _ => vec![TimeModeInfo, TurnLimitInfo],
+                    };
+                    assert_eq!(queue.borrow_mut().drain_tags(), pending);
+                    queue.borrow_mut().send_buffer();
+                }
+                (None, Some(min)) => GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), min),
                 _ => panic!("unexpected preset {line}"),
             });
             assert_eq!(Rc::strong_count(&manager), owners);

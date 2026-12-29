@@ -1,20 +1,19 @@
 # level_setup_anchors.tsv —— `graphwar_level_manager` 的关卡开场臂族：**每个函数的真实指令范围**
 #
-# 为什么有这张表：我方曾把原版 21 个 `setup_level_N`（+31 个不同闭包入口）**压成一张 `SETUPS` 数据表 +
-# 一个 `level_setup(index)`**，于是整族函数边界消失（T38 `docs/06` §87：本模块 gap 31/40）。
-# 这张表把每一个函数重新钉到它**自己的指令范围**（或钉死"它没有独立范围，被内联了"）。
+# 原版按关卡拆分 `setup_level_N`。早期复原库用 `SETUPS` 和单一入口合并了这些分支。
+# 这里区分独立起点、内联臂和共享的回调入口。分派与回调见 re/docs/06-verification.md §63。
+# 地址一律为 Linux ELF vaddr（RVA）。
 #
-# 口径：地址一律 **ELF vaddr（RVA）**，不要减 0x100000。
+# 从仓库根目录复核：
+#   SO=.reference/game/libgraphwarrust.so
+#   PY=.reference/venv/bin/python
+#   $PY re/tools/addr_probe.py fde 0x49f510
+#   $PY re/tools/loc_xrefs.py func 0x49f510 0x499740
+#   objdump -d --no-show-raw-insn --start-address=0x499740 --stop-address=0x49e56a "$SO"
+#   $PY re/tools/campaign_callbacks.py --check
+#   $PY re/tools/campaign_source_sites.py --check
+# 跨平台符号见 re/fixtures/name_to_addr_v2.tsv 的 graphwar_level_manager 行。
 #
-# 复算命令（全部只读原版 .so，不需要 Ghidra）：
-#   SO=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream/libgraphwarrust.so
-#   PY=/home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python
-#   ① 函数范围（FDE，独立裁判）：   $PY tools/addr_probe.py fde 0x49f510
-#   ② 源文件 + 源行号锚点：          $PY tools/loc_xrefs.py func 0x49f510 0x499740 …
-#   ③ 真名（跨版本符号表）：        fixtures/name_to_addr_v2.tsv 里 module=graphwar_level_manager 的行
-#   ④ 调用序/立即数：                objdump -d --no-show-raw-insn $SO   （`call`/`jmp` 的立即数）
-#
-#   ⑤ 分派、捕获、FDE 与具名实参：$PY tools/campaign_callbacks.py --check
 # 列：
 #   level        关卡下标（0 基），与 `SETUPS` 的行号一一对应
 #   kind         standalone = 有**自己独立的 FDE**（是真正的独立函数）

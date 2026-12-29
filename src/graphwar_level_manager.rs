@@ -3,7 +3,13 @@
 
 use std::cell::{Ref, RefCell};
 use std::rc::Rc;
+use rand::Rng;
+#[cfg(feature = "player-build")]
+use rand::thread_rng;
 use vector2d::Vector2D;
+
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::server_scope::level_stream;
 
 use crate::graphwar_campaign_control::LEVEL_INFO;
 use crate::graphwar_event_handler::GraphwarEventHandler;
@@ -149,25 +155,6 @@ enum Barrier {
 }
 
 type Modules = Rc<RefCell<GraphwarModuleContainer>>;
-
-fn clear_terrain(modules: &Modules) -> Rc<RefCell<GraphwarObstacleManager>> {
-    let obstacles = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
-    obstacles.borrow_mut().clear_obstacles();
-    obstacles
-}
-
-fn center_obstacle(modules: &Modules) {
-    use rand::Rng;
-    #[cfg(feature = "player-build")]
-    use rand::thread_rng;
-
-    let obstacles = clear_terrain(modules);
-    #[cfg(not(feature = "player-build"))]
-    let thread_rng = || crate::_scaffold::server_scope::level_stream(&obstacles.borrow().event_queue)();
-
-    let radius = thread_rng().gen::<f64>() * 5.0 + 3.0;
-    obstacles.borrow_mut().add_obstacle([0.0, 0.0], radius);
-}
 
 fn path_lookup(modules: &Modules) -> impl Fn(u32, &[u32]) -> Option<bool> {
     let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
@@ -319,12 +306,16 @@ impl GraphwarLevelManager {
 
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
 
+            let terrain = Box::new(|| {
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                obstacle_manager.borrow_mut().clear_obstacles();
+            });
             let generator = GraphwarLevelGenerator {
                 container: Rc::downgrade(modules),
                 event_queue: event_queue.clone(),
             };
             generator.generate_level_custom(
-                Box::new(|| { clear_terrain(modules); }),
+                terrain,
                 Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
             );
             state_manager.borrow_mut().start_game();
@@ -367,12 +358,16 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
+            let terrain = Box::new(|| {
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                obstacle_manager.borrow_mut().clear_obstacles();
+            });
             let generator = GraphwarLevelGenerator {
                 container: Rc::downgrade(modules),
                 event_queue: event_queue.clone(),
             };
             generator.generate_level_custom(
-                Box::new(|| { clear_terrain(modules); }),
+                terrain,
                 Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
             );
             state_manager.borrow_mut().start_game();
@@ -389,6 +384,8 @@ impl GraphwarLevelManager {
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
     ) -> Option<()> {
+        #[cfg(not(feature = "player-build"))]
+        let thread_rng = level_stream(event_queue);
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -415,12 +412,18 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
+            let terrain = Box::new(|| {
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                obstacle_manager.borrow_mut().clear_obstacles();
+                let radius = thread_rng().gen::<f64>() * 5.0 + 3.0;
+                obstacle_manager.borrow_mut().add_obstacle([0.0, 0.0], radius);
+            });
             let generator = GraphwarLevelGenerator {
                 container: Rc::downgrade(modules),
                 event_queue: event_queue.clone(),
             };
             generator.generate_level_custom(
-                Box::new(|| center_obstacle(modules)),
+                terrain,
                 Box::new(|| {
                     TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
                         .barrier(modules, Barrier::Reachable)
@@ -440,6 +443,8 @@ impl GraphwarLevelManager {
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
     ) -> Option<()> {
+        #[cfg(not(feature = "player-build"))]
+        let thread_rng = level_stream(event_queue);
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -465,12 +470,18 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(10));
 
+            let terrain = Box::new(|| {
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                obstacle_manager.borrow_mut().clear_obstacles();
+                let radius = thread_rng().gen::<f64>() * 5.0 + 3.0;
+                obstacle_manager.borrow_mut().add_obstacle([0.0, 0.0], radius);
+            });
             let generator = GraphwarLevelGenerator {
                 container: Rc::downgrade(modules),
                 event_queue: event_queue.clone(),
             };
             generator.generate_level_custom(
-                Box::new(|| center_obstacle(modules)),
+                terrain,
                 Box::new(|| true),
             );
             state_manager.borrow_mut().start_game();
@@ -562,9 +573,8 @@ impl GraphwarLevelManager {
                 team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
                 event_handler.process_events();
 
-                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                    connection_id, player_id: bot_id, level: 3,
-                }));
+                let event = ge::BotAddedEvent { connection_id, player_id: bot_id, level: 3 };
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(event));
                 event_handler.process_events();
 
                 state_manager.borrow_mut().set_player_num_soldiers(bot_id, 2);
@@ -781,9 +791,8 @@ impl GraphwarLevelManager {
                 team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
                 event_handler.process_events();
 
-                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                    connection_id, player_id: bot_id, level: 25,
-                }));
+                let event = ge::BotAddedEvent { connection_id, player_id: bot_id, level: 25 };
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(event));
                 event_handler.process_events();
 
                 state_manager.borrow_mut().set_player_num_soldiers(bot_id, 3);
@@ -896,9 +905,8 @@ impl GraphwarLevelManager {
                 team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
                 event_handler.process_events();
 
-                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                    connection_id, player_id: bot_id, level: 50,
-                }));
+                let event = ge::BotAddedEvent { connection_id, player_id: bot_id, level: 50 };
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(event));
                 event_handler.process_events();
 
                 state_manager.borrow_mut().set_player_num_soldiers(bot_id, 3);
@@ -933,6 +941,8 @@ impl GraphwarLevelManager {
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
     ) -> Option<()> {
+        #[cfg(not(feature = "player-build"))]
+        let thread_rng = level_stream(event_queue);
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -960,12 +970,18 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
+            let terrain = Box::new(|| {
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                obstacle_manager.borrow_mut().clear_obstacles();
+                let radius = thread_rng().gen::<f64>() * 5.0 + 3.0;
+                obstacle_manager.borrow_mut().add_obstacle([0.0, 0.0], radius);
+            });
             let generator = GraphwarLevelGenerator {
                 container: Rc::downgrade(modules),
                 event_queue: event_queue.clone(),
             };
             generator.generate_level_custom(
-                Box::new(|| center_obstacle(modules)),
+                terrain,
                 Box::new(|| {
                     TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
                         .barrier(modules, Barrier::HitOnly)
@@ -1065,9 +1081,8 @@ impl GraphwarLevelManager {
                 team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
                 event_handler.process_events();
 
-                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                    connection_id, player_id: bot_id, level: 100,
-                }));
+                let event = ge::BotAddedEvent { connection_id, player_id: bot_id, level: 100 };
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(event));
                 event_handler.process_events();
 
                 state_manager.borrow_mut().set_player_num_soldiers(bot_id, 4);
@@ -1127,9 +1142,8 @@ impl GraphwarLevelManager {
                 team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
                 event_handler.process_events();
 
-                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                    connection_id, player_id: bot_id, level: 250,
-                }));
+                let event = ge::BotAddedEvent { connection_id, player_id: bot_id, level: 250 };
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(event));
                 event_handler.process_events();
 
                 state_manager.borrow_mut().set_player_num_soldiers(bot_id, 5);
@@ -1190,12 +1204,16 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
+            let terrain = Box::new(|| {
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                obstacle_manager.borrow_mut().clear_obstacles();
+            });
             let generator = GraphwarLevelGenerator {
                 container: Rc::downgrade(modules),
                 event_queue: event_queue.clone(),
             };
             generator.generate_level_custom(
-                Box::new(|| { clear_terrain(modules); }),
+                terrain,
                 Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
             );
             state_manager.borrow_mut().start_game();
@@ -1291,9 +1309,8 @@ impl GraphwarLevelManager {
                 team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
                 event_handler.process_events();
 
-                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                    connection_id, player_id: bot_id, level: 100,
-                }));
+                let event = ge::BotAddedEvent { connection_id, player_id: bot_id, level: 100 };
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(event));
                 event_handler.process_events();
 
                 state_manager.borrow_mut().set_player_num_soldiers(bot_id, 3);
@@ -1351,9 +1368,8 @@ impl GraphwarLevelManager {
                 team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
                 event_handler.process_events();
 
-                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                    connection_id, player_id: bot_id, level: 100,
-                }));
+                let event = ge::BotAddedEvent { connection_id, player_id: bot_id, level: 100 };
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(event));
                 event_handler.process_events();
 
                 state_manager.borrow_mut().set_player_num_soldiers(bot_id, 4);
@@ -1412,9 +1428,8 @@ impl GraphwarLevelManager {
                 team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
                 event_handler.process_events();
 
-                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                    connection_id, player_id: bot_id, level: 250,
-                }));
+                let event = ge::BotAddedEvent { connection_id, player_id: bot_id, level: 250 };
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(event));
                 event_handler.process_events();
 
                 state_manager.borrow_mut().set_player_num_soldiers(bot_id, 5);
