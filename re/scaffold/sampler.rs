@@ -161,7 +161,6 @@ pub(crate) mod truth {
 
     #[test]
     fn empty_input_matches_room_cycle_endpoints() {
-        use crate::graphwar_shot_calculator::shot_points;
         // room_cycle_truth.jsonl empty / timeout_ode. Normal goes through
         // FunctionInfo before sampling, ODE keeps the original empty text.
         for (mode, flip, x0, end) in [

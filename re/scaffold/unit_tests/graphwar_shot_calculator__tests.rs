@@ -1,4 +1,6 @@
     use super::*;
+    use crate::_scaffold::plane::{simulate, Obstacle};
+    use crate::_scaffold::sampler::shot_points;
 
     // -----------------------------------------------------------------------
     // 真值来源（本模块三条 shot 测试共用）

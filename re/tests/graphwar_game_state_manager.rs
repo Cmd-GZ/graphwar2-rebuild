@@ -18,7 +18,7 @@
 //! 测试只防"有人把边界又糊回去"。
 
 use gw2_rebuild::game::{Match, Submission};
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::server::RoomState;
 use gw2_rebuild::turnstate::{next_state, should_auto_fire, winner_byte, GameState, TurnEvent};
 

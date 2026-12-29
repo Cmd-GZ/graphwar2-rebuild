@@ -45,7 +45,7 @@ use gw2_rebuild::_scaffold::replaydiff::{
 };
 use gw2_rebuild::game::Match;
 use gw2_rebuild::graphwar_path_calculator::{point_budget, Mode};
-use gw2_rebuild::graphwar_shot_calculator::settle::{
+use gw2_rebuild::_scaffold::shot_settle::{
     explosion_point, resolve_points_owned, ShotOutcome, Target,
 };
 use gw2_rebuild::math_function::MathFunction;

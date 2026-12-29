@@ -326,5 +326,5 @@
             " + 3.598"
         );
         // ⑤ 旧 API 也跟着修好了（之前只 `format!("{}{}")`，不补括号）
-        assert_eq!(corrected_text("(x", 1.0, 2.0, false), "(x) + 1.000");
+        assert_eq!(crate::_scaffold::sampler::corrected_text("(x", 1.0, 2.0, false), "(x) + 1.000");
     }

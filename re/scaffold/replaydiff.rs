@@ -1242,7 +1242,7 @@ use crate::game::{Match, Submission};
 use crate::graphwar_entity_effect_manager::BOT_SKIN_PREFIX;
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::server::RoomState;
-use crate::graphwar_shot_calculator::settle::Target;
+use crate::_scaffold::shot_settle::Target;
 use std::collections::{BTreeMap, VecDeque};
 
 /// 从回放里攒出来的**输入态**（几何与身份）；不含 tick。
@@ -2497,7 +2497,7 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
             let key = format!("{mode_name} step={step} mask={mask_name}");
             for shot in &b.shots {
                 let targets: Vec<Target> = field.iter().copied().filter(|t| t.id != shot.owner).collect();
-                let out = crate::graphwar_shot_calculator::settle::resolve(
+                let out = crate::_scaffold::shot_settle::resolve(
                     &shot.text,
                     shot.x0,
                     shot.y0,

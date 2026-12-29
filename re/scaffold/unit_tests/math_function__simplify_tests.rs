@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::token::{eval, parse};
 
     // Both tables share their inputs. H14 exercises argument reduction for sin(1e300).
     // Linux 0x4ebbe0 and Windows x64 RVA 0x2ce80 return different constant bits.

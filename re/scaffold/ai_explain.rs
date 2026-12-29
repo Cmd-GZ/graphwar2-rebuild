@@ -27,14 +27,16 @@
 //! 逐位对拍范围见 `fixtures/evolutionator_truth.jsonl`。解释器按首次出手建局，
 //! 没有上一次出手的历史，故只用普通裁剪。进化过程报告本身仅作回归检查。
 
+use crate::_scaffold::evolution_trials::{self, Params, Words};
 use crate::graphwar_function_evolutionator::{
-    self, Evaluation, FunctionResult, Params, Phase, VarMode, Words, COARSE_STEP,
+    self, Evaluation, FunctionResult, Phase, VarMode, COARSE_STEP,
     DIST_SENTINEL, FINE_RANKS, FINE_STEP,
 };
-use crate::math_function::{to_text, MathFunction};
+use crate::_scaffold::token::to_text;
+use crate::math_function::MathFunction;
 use crate::graphwar_function_evolutionator::GraphwarFunctionEvolutionator;
 use crate::_scaffold::offline_evolution::ScoringContext;
-use crate::graphwar_shot_calculator::settle::Target;
+use crate::_scaffold::shot_settle::Target;
 use crate::plane::{rasterize, EMPTY};
 use crate::_scaffold::rng::ChaCha12;
 use crate::{Function, Token};
@@ -303,7 +305,7 @@ pub struct Generation {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub params: Params,
-    /// 若来源是关卡难度值，记下它（见 [`graphwar_function_evolutionator::difficulty_params`]）。
+    /// 若来源是关卡难度值，记下它（见 [`evolution_trials::difficulty_params`]）。
     pub difficulty: Option<u32>,
     pub mode: VarMode,
     pub generations: Vec<Generation>,
@@ -368,7 +370,7 @@ impl Settings {
     /// 按**关卡难度值**建设置（真链路：`bot_added_event` 载荷 +0x10）。
     pub fn from_difficulty(difficulty: u32, mode: VarMode) -> Self {
         Self {
-            params: graphwar_function_evolutionator::difficulty_params(difficulty),
+            params: evolution_trials::difficulty_params(difficulty),
             mode,
             difficulty: Some(difficulty),
             max_generations: None,
@@ -379,7 +381,7 @@ impl Settings {
     /// 按 `docs/AI.md` 的六档建设置（那是**实测**的一套参数组合，不是关卡难度值）。
     pub fn from_level(level: u8, mode: VarMode) -> Self {
         Self {
-            params: graphwar_function_evolutionator::params(level),
+            params: evolution_trials::params(level),
             mode,
             difficulty: None,
             max_generations: None,
@@ -440,7 +442,7 @@ pub fn explain(sit: &Situation, settings: &Settings, seed: u64) -> Report {
         let mut accepted = None;
         match mode {
             VarMode::Normal => {
-                population = graphwar_function_evolutionator::generation_with_lengths(
+                population = evolution_trials::generation_with_lengths(
                     &population, &p, mode, &mut words, &mut score, |len| lengths.push(len),
                 );
             }

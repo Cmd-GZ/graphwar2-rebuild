@@ -19,7 +19,7 @@ use gw2_rebuild::graphwar_event as ge;
 use gw2_rebuild::game::{Match, Submission};
 use gw2_rebuild::_scaffold::protocol::parse_message;
 use gw2_rebuild::server::RoomState;
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::_scaffold::turn_probe::{RoundCollection, SubmitResult};
 
 // ===========================================================================

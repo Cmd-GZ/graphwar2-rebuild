@@ -25,7 +25,7 @@
 //! | `GwTurnDriver.next_shooter()` | [`crate::_scaffold::turn_probe::PlayerTurns::next_shooter`] | **逐位**（`0x463f40`–`0x463f58` 先自增再取；`0x463fc7` 最多试 len 次；`0x463fb6` 判活；`0x464016` 全灭哨兵 0） |
 //! | `GwTurnDriver.round_*()` | [`crate::_scaffold::turn_probe::RoundCollection`] | **观测**（`docs/141` §4：130/130 批按公告顺序） |
 //! | `GwTurnDriver` 的**玩家之间**轮转 | 本文件的 `cursor` | **未知**（原版是 `HashMap` 迭代序，`docs/109` §6-A）；这里固定成调用方给的玩家顺序 |
-//! | `GwShotFlow.judge()` | [`crate::graphwar_shot_calculator::settle::resolve_points_owned`] | **逐位**（规则本体；射手按 id 排除 = `0x3c4452`/`0x3c3e81`） |
+//! | `GwShotFlow.judge()` | [`crate::_scaffold::shot_settle::resolve_points_owned`] | **逐位**（规则本体；射手按 id 排除 = `0x3c4452`/`0x3c3e81`） |
 //! | `GwLevelRules.evaluate_soldiers()` | [`crate::game::Match::get_alive_teams`] 的入参整形 + 同一个 `evaluate` | **逐位**（`0x473520`：枚举生命表 → `0x454950` 判活 → `0x3c2120` 查队伍；只数"有没有"） |
 //! | `GwTurnState.apply()` / `can_fire()` | [`crate::turnstate::next_state`] / `GameState::index` | 状态字节 **逐位**（变体表 `.data.rel.ro 0x9586d0`、`set_state` `0x4780cc`、`cmp BYTE [self+0x120],2` `0x470989`）；迁移序列 **观测**（真报文 `GameStateInfo`） |
 //!
@@ -70,7 +70,7 @@ use crate::graphwar_team_manager::TeamTable;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::_scaffold::turnstate::{TurnAction, TurnClock};
 use crate::graphwar_play_screen_control::BotTurn;
-use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
+use crate::_scaffold::shot_settle::{resolve_points_owned, Target};
 use crate::_scaffold::turn_probe::{PlayerTurns, RoundCollection, SubmitResult, SOLDIER_ID_NONE};
 use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use crate::turnstate::{GameState, TurnEvent};
@@ -82,7 +82,7 @@ const SOLDIER_ID_SHIFT: i64 = 1;
 ///
 /// 数值与 `client/src/screens/play_screen.gd` 的 `TARGET_ID_BASE` **同值**（1000），
 /// 但两处用途不同：界面上它给**实体 id** 编不撞的号；这里只用来把
-/// [`crate::graphwar_shot_calculator::settle::Target`] 的一张表切成两类。
+/// [`crate::_scaffold::shot_settle::Target`] 的一张表切成两类。
 /// 它是我方的映射约定，**不是**原版常量。
 const TARGET_ID_BASE: i64 = 1000;
 
@@ -2239,7 +2239,7 @@ impl GwShotFlow {
     /// 这一格原来在 `.gd` 的 `_judge_shots()` 里 —— 它自己建实体表、自己调内核
     /// `hit_test`、再**用同一个判据重算一遍点序号**（`_first_point_within()` 的注释
     /// 写着"与内核判死是同一条规则…所以这里按同一个判据再算一次序号"）。
-    /// 现在判定本体只走 [`crate::graphwar_shot_calculator::settle::resolve_points_owned`]
+    /// 现在判定本体只走 [`crate::_scaffold::shot_settle::resolve_points_owned`]
     /// **一份**，它回的 `Hit{index, arc}` 就是"第几点打中的"，不需要第二次扫描。
     ///
     /// 与 `.gd` 旧实现的三处**语义对齐**（不是改写，是照原版指令）：

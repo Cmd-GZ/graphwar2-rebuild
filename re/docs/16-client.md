@@ -92,10 +92,11 @@
 
 ### 4.1 一页结论
 
-- **结论**：内核只暴露一个命中入口 `hit_test(points, obstacles, soldiers) -> {ok, hits, hit_points, first_hit, stop, blocked, error}`（字段顺序固定），判定本体是 `graphwar_shot_calculator::settle::resolve_points` —— `settle::resolve` 也委托给它，**全仓只有一份实现**。
-- **结论**：**障碍与士兵不是一回事**：障碍进掩膜、让弹道**停下**；士兵**不**进掩膜，只记命中点。
-- **证据**：`re/scaffold/shot_settle.rs` 的 `resolve_points`；等价性测试 `agrees_with_settle_resolve_on_captured_shots`；形状测试 `result_shape_is_exactly_the_contract`；`get_method_list` + 注册日志。
-- **档位**：逐位验证（与 `settle::resolve` 对拍）。
+〔观测〕`GW2Rebuild.hit_test` 是研究配置提供的 GDScript 接口。`re/scaffold/gdext_mod.rs` 转换入参后调用 `api::hit_test(points, obstacles, soldiers)`。返回字段依序是 `ok, hits, hit_points, first_hit, stop, blocked, error`。障碍写入掩膜并截断轨迹。士兵不进掩膜，接口按轨迹首次接触的先后返回士兵在入参中的下标及接触点，同一点按士兵入参顺序处理。
+
+`api::hit_test` 和 `shot_settle::resolve` 共用 `re/scaffold/shot_settle.rs` 中的 `resolve_points`。`agrees_with_settle_resolve_on_captured_shots` 检查两条研究路径的内部一致性，`result_shape_is_exactly_the_contract` 检查返回格式。两项均不独立证明原版行为。
+
+〔观测〕正式对局由 `GraphwarGameStateManager::fire_functions` 调用 `GraphwarShotCalculator::calculate_shot_results`，结果交给 `execute_results` 结算。原版依据见[目标扫描](05-shot-pipeline.md#7-结算结果与目标扫描)与[回合时序](06-verification.md#241-从求解到回合结束的轨迹与引用)。
 
 ## 5. 视觉保真：启动画面 / 背景 / 图标
 

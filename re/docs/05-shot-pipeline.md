@@ -74,7 +74,7 @@ FunctionPointsEvent {
 
 ## 6. 独立装配校验
 
-开火模拟原语（`src/graphwar_shot_calculator::simulate` / C ABI `gw2_simulate`）串联了采点、光栅化与掩膜点测三块逐位验证的积木，经 `re/tools/simulate_check.py` 与原生机器码组合对拍 15 组用例（含 Normal/ODE/flip 与真实障碍命中），命中序号与点总数全部一致（逐位）。
+〔逐位〕研究区的 `_scaffold::plane::simulate` 由 `re/scaffold/capi.rs` 的 `gw2_simulate` 导出。`re/tools/simulate_check.py` 用 `graphwar_curve` 处理表达式和偏移，再调用原版采点、光栅化和掩膜点测入口。5 组固定输入和 10 组种子 7 生成的输入均得到相同的首次障碍命中序号和总点数。这个比较只覆盖两项整数结果，不覆盖逐点坐标、士兵命中或整回合结算。
 
 ## 7. 结算结果与目标扫描
 

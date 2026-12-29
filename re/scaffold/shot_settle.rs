@@ -13,7 +13,7 @@
 
 use crate::graphwar_path_calculator::Mode;
 use crate::plane::is_occupied;
-use crate::graphwar_shot_calculator::shot_points;
+use crate::_scaffold::sampler::shot_points;
 
 /// 参与结算的士兵。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,7 +235,7 @@ pub fn resolve_points_interleaved(
 pub struct CorrectedText {
     /// 报文里发出去的那一串（`FunctionInfo.corrected_function`）。
     pub emitted: String,
-    /// 采样器吃的那一串（喂给 [`crate::graphwar_shot_calculator::shot_points`]，不修正）。
+    /// 采样器吃的那一串（喂给 [`crate::_scaffold::sampler::shot_points`]，不修正）。
     pub sampled: String,
 }
 
@@ -298,8 +298,8 @@ pub fn corrected_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> C
         Mode::Normal => {
             let (closed, samplable) = balanced_texts(text);
             // `c` 由**补完括号、去掉多余 `)`** 的树算：真解析器看的就是整条表达式。
-            let suffix = crate::graphwar_shot_calculator::correction_text(
-                &crate::math_function::parse(&samplable),
+            let suffix = crate::_scaffold::sampler::correction_text(
+                &crate::_scaffold::token::parse(&samplable),
                 x0,
                 y0,
                 flip,
@@ -330,13 +330,13 @@ pub fn explosion_point(
     if mode == Mode::Ode {
         return stop;
     }
-    let toks = crate::math_function::parse(emitted);
+    let toks = crate::_scaffold::token::parse(emitted);
     if toks.is_empty() {
         return stop;
     }
     // 修正文本写在射手自己的坐标系里，`flip` 的射手要把 x 取反再代。
     let x = if flip { -stop.0 } else { stop.0 };
-    let y = crate::math_function::eval(&toks, x, 0.0, 0.0);
+    let y = crate::_scaffold::token::eval(&toks, x, 0.0, 0.0);
     if y.is_finite() {
         (stop.0, y)
     } else {

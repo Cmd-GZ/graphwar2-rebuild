@@ -16,7 +16,7 @@
 //! | `SELF_CONSISTENT` | 复算 **等于** 回放 `pos_y` | 正对照：链路能得出「自洽」（否则"全都不自洽"只是工具坏了） |
 //! | `OFF_BY_ONE_ULP` | 复算与回放 `pos_y` **恰好差 1 ulp**，且有符号 | 残差 `Y` 桶的形态（`docs/06-verification.md` (6-44.3)） |
 //! | `MUZZLE` | `pos == (x0, y0)` 时 `pos_y` **不是**任何一次采样求值 | 数组退化到只剩起点 ⇒ 不能拿 `y=f(x)` 判它 |
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::_scaffold::token::{eval, parse};
 
 /// `"0x401878d4fdf3b648"` → `u64`（回放里 `pos_y` 的位模式就是按这个形态记的）。
 fn bits(s: &str) -> u64 {

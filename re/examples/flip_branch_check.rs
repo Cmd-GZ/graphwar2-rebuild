@@ -21,8 +21,8 @@
 //! 看哪一个**逐位等于**那个尾随常数。
 //!
 //! 只读输入 + 纯计算：不改任何文件、不连游戏。
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
-use gw2_rebuild::graphwar_shot_calculator::correction;
+use gw2_rebuild::_scaffold::sampler::{calculate, correction};
+use gw2_rebuild::graphwar_path_calculator::Mode;
 use gw2_rebuild::{Function, Token};
 use std::io::Write;
 

@@ -12,7 +12,7 @@ use crate::graphwar_function_manager::{
     GraphwarFunctionData, GraphwarFunctionManager, ACTIVE_TAIL_POINTS, REVEAL_POINTS_PER_TICK,
 };
 use crate::graphwar_game_client::{CMD_FIRE, CMD_START_GAME};
-use crate::{math_function, Token};
+use crate::{_scaffold::token, Token};
 
 /// Returns the maximum non-wrapping elapsed tick offset `d = tick - active_tick` for which a curve of `points_len` points remains active.
 pub fn active_window_ticks(points_len: usize) -> u64 {
@@ -133,7 +133,7 @@ impl FunctionTable {
         function: &str,
         corrected_function: Option<&str>,
     ) {
-        let tokens = math_function::parse(corrected_function.unwrap_or(""));
+        let tokens = token::parse(corrected_function.unwrap_or(""));
         self.slots.insert(owner_id, tokens);
         self.function_text.insert(owner_id, function.to_string());
         if let Some(corrected) = corrected_function {
@@ -158,7 +158,7 @@ impl FunctionTable {
         if let Some(text) = self.function_text.get(&soldier_id) {
             return Some(text.clone());
         }
-        self.get_function(soldier_id).map(math_function::to_text)
+        self.get_function(soldier_id).map(token::to_text)
     }
 
     /// Returns the corrected function text stored by [`Self::set_function_with_corrected`].

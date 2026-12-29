@@ -19,7 +19,7 @@
 use gw2_rebuild::_scaffold::diffconv::mode_of;
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Msg, Replay, StateMask};
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::_scaffold::token::{eval, parse};
 use std::io::Write;
 
 fn jstr(s: &str) -> String {

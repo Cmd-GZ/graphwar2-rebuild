@@ -11,8 +11,8 @@
 
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Replay};
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
-use gw2_rebuild::graphwar_shot_calculator::{corrected_text, shot_points};
+use gw2_rebuild::_scaffold::sampler::{corrected_text, shot_points};
+use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::SERVER_STEP;
 
 fn main() {

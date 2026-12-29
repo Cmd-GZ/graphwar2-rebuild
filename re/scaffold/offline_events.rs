@@ -6,7 +6,7 @@ use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::_scaffold::re_meta::graphwar_game_state_manager::SUBSCRIBED_EVENTS;
 use crate::graphwar_life_manager::LifeState;
-use crate::graphwar_shot_calculator::settle::Target;
+use crate::_scaffold::shot_settle::Target;
 
 /// Direct state access for standalone replay and match checks.
 impl LifeState {

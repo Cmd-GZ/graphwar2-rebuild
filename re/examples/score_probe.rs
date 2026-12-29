@@ -24,10 +24,10 @@
 
 use gw2_rebuild::_scaffold::ai_explain::{self, Entity, Situation};
 use gw2_rebuild::_scaffold::offline_evolution::{self, ScoringContext};
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
-use gw2_rebuild::graphwar_shot_calculator::{correction, shifted_tokens};
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
-use gw2_rebuild::math_function::parse;
+use gw2_rebuild::_scaffold::sampler::{calculate, correction, shifted_tokens};
+use gw2_rebuild::_scaffold::shot_settle::Target;
+use gw2_rebuild::graphwar_path_calculator::Mode;
+use gw2_rebuild::_scaffold::token::parse;
 
 struct EntitySpec {
     id: i64,

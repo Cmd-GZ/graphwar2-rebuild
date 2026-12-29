@@ -12,17 +12,12 @@ use rand::{random, thread_rng};
 #[cfg(feature = "player-build")]
 use rand_distr::{Distribution, Normal};
 #[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::evolution_trials::FunctionRng;
+use crate::_scaffold::evolution_trials::FunctionRng;
 use regex::Regex;
 
 #[cfg(all(test, not(feature = "standalone"), target_os = "windows", target_arch = "x86_64"))]
 #[path = "../re/tests/support/windows_kernels.rs"]
 mod windows_kernels;
-
-#[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::token::{
-    const_text, eval, is_printable, parse, to_text, try_to_text, InvalidToken, CONST_DECIMALS,
-};
 
 fn normalize(text: &mut String) {
     text.make_ascii_lowercase();

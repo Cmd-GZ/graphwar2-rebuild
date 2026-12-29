@@ -15,7 +15,7 @@ use crate::_scaffold::replaydiff::{
     captured_execution_tick, compare_batch, split_batches, BatchVerdict, Inputs, Msg, Policy,
     Replay, ReplayInput, ShotInput, StateMask,
 };
-use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
+use crate::_scaffold::shot_settle::{resolve_points_owned, Target};
 
 /// Legacy constant re-exported solely for historical example compatibility (unused by `ConvPredictor`).
 pub use crate::game::DESTROY_DELAY_TICKS;
@@ -122,12 +122,12 @@ pub fn explosion_point(corrected: &str, stop: (f64, f64), flip: bool, mode: Mode
     if mode != Mode::Normal {
         return stop;
     }
-    let toks = crate::math_function::parse(corrected);
+    let toks = crate::_scaffold::token::parse(corrected);
     if toks.is_empty() {
         return stop;
     }
     let x = if flip { -stop.0 } else { stop.0 };
-    let y = crate::math_function::eval(&toks, x, 0.0, 0.0);
+    let y = crate::_scaffold::token::eval(&toks, x, 0.0, 0.0);
     if !y.is_finite() {
         return stop;
     }
@@ -152,7 +152,7 @@ pub struct ShotOutcome {
     pub blocked: bool,
     pub killed: Vec<i64>,
     /// 与 `killed` 一一对应的命中细节（弧长 + 采样点下标）
-    pub hits: Vec<crate::graphwar_shot_calculator::settle::Hit>,
+    pub hits: Vec<crate::_scaffold::shot_settle::Hit>,
 }
 
 /// **模式感知**的预测器：与 `game::Match::fire` 同序同格式，但采样模式取自回放。
@@ -323,7 +323,7 @@ impl ConvPredictor {
         let mut points: Vec<Vec<(f64, f64)>> = Vec::with_capacity(shots.len());
         for s in shots {
             let sampling = sampling_text(&s.text, s.x0, s.y0, s.flip, self.mode);
-            let pts = crate::graphwar_shot_calculator::shot_points(
+            let pts = crate::_scaffold::sampler::shot_points(
                 &sampling,
                 s.x0,
                 s.y0,
@@ -716,7 +716,7 @@ pub fn probe_file(path: &std::path::Path) -> Vec<ShotGeom> {
         for (shot_i, shot) in b.shots.iter().enumerate() {
             // 几何一律走内核同一入口（与 [`ConvPredictor::fire_batch`] 逐行同构）。
             let sampling = sampling_text(&shot.text, shot.x0, shot.y0, shot.flip, mode);
-            let pts = crate::graphwar_shot_calculator::shot_points(
+            let pts = crate::_scaffold::sampler::shot_points(
                 &sampling,
                 shot.x0,
                 shot.y0,
@@ -756,19 +756,19 @@ pub fn probe_file(path: &std::path::Path) -> Vec<ShotGeom> {
                     if t.is_empty() {
                         f64::NAN
                     } else {
-                        let toks = crate::math_function::parse(&t);
-                        crate::math_function::eval(&toks, if shot.flip { -xe } else { xe }, 0.0, 0.0)
+                        let toks = crate::_scaffold::token::parse(&t);
+                        crate::_scaffold::token::eval(&toks, if shot.flip { -xe } else { xe }, 0.0, 0.0)
                     }
                 },
                 h2: {
                     let t = obs_corrected.get(shot_i).cloned().unwrap_or_default();
-                    let pts = crate::graphwar_shot_calculator::shot_points(&t, shot.x0, shot.y0, crate::SERVER_STEP, shot.flip, mode, true);
+                    let pts = crate::_scaffold::sampler::shot_points(&t, shot.x0, shot.y0, crate::SERVER_STEP, shot.flip, mode, true);
                     let last = pts.last().copied().unwrap_or((f64::NAN, f64::NAN));
                     (last.0, last.1)
                 },
                 h2_n: {
                     let t = obs_corrected.get(shot_i).cloned().unwrap_or_default();
-                    crate::graphwar_shot_calculator::shot_points(&t, shot.x0, shot.y0, crate::SERVER_STEP, shot.flip, mode, true).len()
+                    crate::_scaffold::sampler::shot_points(&t, shot.x0, shot.y0, crate::SERVER_STEP, shot.flip, mode, true).len()
                 },
                 our_n: n_points,
             });
@@ -2092,7 +2092,7 @@ mod tests {
             let printed = corrected_function(text, x0, y0, flip, Mode::Normal);
             // 这一发自己的停点（与 `ConvPredictor::fire_batch` 同一个内核入口）
             let samp = sampling_text(text, x0, y0, flip, Mode::Normal);
-            let pts = crate::graphwar_shot_calculator::shot_points(
+            let pts = crate::_scaffold::sampler::shot_points(
                 &samp, x0, y0, crate::SERVER_STEP, flip, Mode::Normal, false,
             );
             let stop = *pts.last().expect("弹道不该是空的");

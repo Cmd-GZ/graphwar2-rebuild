@@ -2,6 +2,8 @@
 //! generation, two-phase trajectory fitness scoring, and normal/differential-equation evolution.
 
 #[cfg(not(feature = "player-build"))]
+use crate::_scaffold::evolution_trials::{evolve_with_clock, Params, Words};
+#[cfg(not(feature = "player-build"))]
 use crate::_scaffold::offline_evolution::SearchInputs;
 use crate::graphwar_computer_player_manager::TurnInfo;
 use crate::graphwar_function_manager::GraphwarFunctionData;
@@ -14,16 +16,6 @@ use crate::graphwar_turn_manager::GraphwarTurnData;
 use std::sync::{Arc, Mutex};
 
 use crate::math_function::{FunctionRandomizer, MathFunction};
-#[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::evolution_trials::{
-    assemble_w, cross_from, cross_from_w, crossover, difficulty_params, draw_tag, draw_tag_w,
-    draw_token, draw_token_w, evolve, evolve_with_budget, factory_child, factory_child_w,
-    gen_tokens_w, initial_population, is_well_formed, mutate, mutate_w, next_generation,
-    next_generation_w, params, random_function, random_individual, random_individual_w,
-    random_length, random_length_w, repair, table, Params, Words, CONST_SCALE, TOTAL_WEIGHT,
-};
-#[cfg(not(feature = "player-build"))]
-pub(crate) use crate::_scaffold::evolution_trials::{evolve_with_clock, generation_with_lengths};
 
 #[cfg(all(test, not(feature = "player-build")))]
 use crate::Function;

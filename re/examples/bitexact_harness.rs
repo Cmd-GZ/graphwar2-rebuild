@@ -29,8 +29,9 @@
 //!
 //! 解析完全手写（本 crate **零依赖**，不能引入 serde）。
 
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
-use gw2_rebuild::math_function;
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::Mode;
+use gw2_rebuild::_scaffold::token;
 use gw2_rebuild::polish_notation_converter::PolishNotationConverter;
 use gw2_rebuild::{Function, Token};
 
@@ -126,19 +127,19 @@ fn main() {
         let cid = c[0];
         match mode.as_str() {
             "parse" => {
-                let toks = math_function::parse(c[1]);
+                let toks = token::parse(c[1]);
                 write!(out, "{}|", cid).unwrap();
                 wr_tokens(&mut out, &toks).unwrap();
                 writeln!(out).unwrap();
             }
             "eval" => {
-                let toks = math_function::parse(c[1]);
+                let toks = token::parse(c[1]);
                 let (x, y, dy) = (rd_hex(c[2]), rd_hex(c[3]), rd_hex(c[4]));
-                let v = math_function::eval(&toks, x, y, dy);
+                let v = token::eval(&toks, x, y, dy);
                 writeln!(out, "{}|{}", cid, hex16(v)).unwrap();
             }
             "path" => {
-                let toks = math_function::parse(c[1]);
+                let toks = token::parse(c[1]);
                 let (x0, y0, step) = (rd_hex(c[2]), rd_hex(c[3]), rd_hex(c[4]));
                 let flip = c[5].trim() != "0";
                 let mode = if c[6].trim() == "0" { Mode::Normal } else { Mode::Ode };

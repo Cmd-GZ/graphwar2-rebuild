@@ -100,7 +100,7 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_name_manager::GraphwarNameManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_rank_manager::GraphwarRankManager;
-use crate::graphwar_shot_calculator::settle::Target;
+use crate::_scaffold::shot_settle::Target;
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};

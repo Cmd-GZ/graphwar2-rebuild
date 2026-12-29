@@ -61,7 +61,7 @@ use gw2_rebuild::graphwar_server_broker_handler::resolve_global_server_address_w
 use gw2_rebuild::graphwar_server_broker_handler::{
     BrokerDirectoryStage, DEFAULT_BROKER_PORT, DEFAULT_BROKER_URL,
 };
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::graphwar_shot_calculator::{
     GraphwarShotCalculator, GraphwarShotResult,
 };

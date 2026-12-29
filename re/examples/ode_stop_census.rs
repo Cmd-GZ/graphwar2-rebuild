@@ -14,7 +14,8 @@
 //! 每行字段见下方 `writeln!`；`null` 表示回放没给 / 我方没有。
 use gw2_rebuild::_scaffold::diffconv::{corrected_function, mode_of};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::Mode;
 use gw2_rebuild::plane::{empty_mask, is_occupied, rasterize};
 use std::io::Write;
 
@@ -136,7 +137,7 @@ fn main() {
             }
             for shot in &b.shots {
                 let corrected = corrected_function(&shot.text, shot.x0, shot.y0, shot.flip, mode);
-                let tokens = gw2_rebuild::math_function::parse(&corrected);
+                let tokens = gw2_rebuild::_scaffold::token::parse(&corrected);
                 let pts = calculate(
                     &tokens,
                     shot.x0,

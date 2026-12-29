@@ -9,7 +9,7 @@
 //!
 //! 真机抓到的一发里，采样器 `0x3c2530` 的**入参**（`mode/flip/x0/y0/step` + 喂进去的
 //! token 流）和**返回的整条点数组**（`(ptr, n)` + 16·n 字节）都是现成的。
-//! ⇒ 把同一组入参喂给内核 [`graphwar_path_calculator::calculate`]，**逐点逐位**比：
+//! ⇒ 把同一组入参喂给内核 [`gw2_rebuild::_scaffold::sampler::calculate`]，**逐点逐位**比：
 //!
 //! | 结果 | 含义 |
 //! |---|---|
@@ -30,7 +30,8 @@
 //! `source` / `shot` / `seq` / `ret` / `mode` / `n_captured` / `n_ours` / `same_len` /
 //! `same_bytes` / `diff_points` / `first_diff_index` / `verdict`。
 //! `--json` 把同一个列表写成 JSON（供 `tools/frida_ode_probe.py --extract --repro` 并进入库样本）。
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::Mode;
 use gw2_rebuild::{Function, Token};
 use std::io::Write;
 

@@ -15,12 +15,14 @@ use gw2_rebuild::_scaffold::offline_evolution::{
     fitness_eval, fitness_eval_mode, score_prepared_tokens, ScoringContext, SoldierEvolver,
     SoldierFunctions,
 };
+use gw2_rebuild::_scaffold::evolution_trials::Params;
 use gw2_rebuild::graphwar_function_evolutionator::{
     prepare_score_tokens, score_from_terms, Evaluation, GraphwarFunctionEvolutionator, FunctionResult,
-    Params, Phase, VarMode, COARSE_STEP, DIST_SENTINEL, FINE_STEP,
+    Phase, VarMode, COARSE_STEP, DIST_SENTINEL, FINE_STEP,
 };
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
-use gw2_rebuild::math_function::{eval, parse, MathFunction};
+use gw2_rebuild::_scaffold::shot_settle::Target;
+use gw2_rebuild::_scaffold::token::{eval, parse};
+use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::plane::empty_mask;
 use gw2_rebuild::{Function, Token};
 use std::time::Duration;

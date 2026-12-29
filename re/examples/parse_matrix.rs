@@ -20,7 +20,7 @@
 //! ```text
 //! cargo run --release --offline -q --example parse_matrix -- --xy '0,0,0;1,0,0' < cases.txt > ours.jsonl
 //! ```
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::_scaffold::token::{eval, parse};
 use std::io::{BufRead, Write};
 
 /// 求值用的 `(x, y, dy)` 默认表。前 6 条 `y = dy = 0`（游戏里的真实取值），

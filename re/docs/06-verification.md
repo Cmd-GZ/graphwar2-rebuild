@@ -1013,7 +1013,7 @@ cargo test --offline --features gdext-bindings --test server_gsm_slice3_truth --
 
 〔逐位〕`fixtures/correction_string_truth.jsonl` 逐条保留 50 组完整输出文本和容量。合法方向位两平台一致。另有两组原始寄存器探针超出 Rust `bool` 值域。`0x100` 在 Linux 只读低字节，在 Android `0x3b7d00` 比较整个 `w21`，分别给出 ` + 2.402` 和 ` + 3.598`。Rust 测试只传入各自对应的合法布尔值。
 
-〔推断〕采样入口按指向单个 24 字节 `MathFunction` 的引用传参。修正入口从同一地址读取两个连续 `f64`，以 `&[f64; 2]` 表示。原始源码中起点类型的拼法未知。离线工具保留 `graphwar_path_calculator::calculate` 入口。普通对局先修正文本再解析，直调 `shot_points` 的全精度偏移选项与实战的三位小数有别。
+〔推断〕采样入口按指向单个 24 字节 `MathFunction` 的引用传参。修正入口从同一地址读取两个连续 `f64`，以 `&[f64; 2]` 表示。原始源码中起点类型的拼法未知。当时的离线入口 `graphwar_path_calculator::calculate` 现为 [`_scaffold::sampler::calculate`](#687-解析和轨迹工具从哪层引入)。普通对局先修正文本再解析，直调 `shot_points` 的全精度偏移选项与实战的三位小数有别。
 
 在仓库根目录运行，原始字节只写入临时目录。下面两次 Rust 命令均读取原始字节验证。
 
@@ -16912,3 +16912,18 @@ python3 -B re/tools/research_imports.py --check \
 ```
 
 研究库用 `cargo build --locked --offline -p gw2-rebuild --lib --features gdext-bindings`。三份玩家库分别加 `--release --no-default-features --features player-build --target` 和对应的目标三元组，去掉 `--features gdext-bindings`。各文件保留同次构建的 `deps/`，跨平台依赖另见[构建说明](18-build.md)。不提供 `--before` 时只检查现有库。
+
+## 687. 解析和轨迹工具从哪层引入
+
+〔观测〕本批从函数演化、公式、路径和发射计算四个模块撤下 52 个公开研究名及两处仅限 crate 的转引。调整 34 个示例、21 个集成测试和研究区内 26 个调用文件。研究配置仍私下引用 `Params`、`Words`、`FunctionRng` 和 `evolve_with_clock`。这里的 `settle` 是整个模块的别名，按一个名字计。
+
+| 原模块 | 研究区入口 | 此次撤下的公开名 |
+|---|---|---|
+| `graphwar_function_evolutionator` | `evolution_trials` | 32 |
+| `math_function` | `token`、`evolution_trials` | 9 |
+| `graphwar_path_calculator` | `sampler` | 1 |
+| `graphwar_shot_calculator` | `plane`、`sampler`、`shot_settle` | 10 |
+
+〔观测〕使用[§686](#686-离线对局和关卡工具从哪层引入)中的命令，另加 `--formula`。仍以 `6ecf12f4` 的研究库为起点。两批合计 78 个名字，分布在九个模块。九个模块本身始终可导入。旧库允许两种路径，新研究库仅允许研究路径。原路径的 75 项为 `E0432`，三个私下引用的公开名为 `E0603`。Linux、Windows GNU 和 Android 普通玩家库的 78 项原路径均为 `E0432`，研究路径有 77 项为 `E0433`。直接引入 `_scaffold::shot_settle` 时路径短一层，报 `E0432`，单独检查。
+
+〔观测〕Linux x86-64 rustc 1.99.1 的普通玩家版相对 `b772c7da` 仍为 680,415 行 MIR 和 4,280 个函数头。将四份变动源码中相同块的行号对应后，228 行原文差异消失。复算按[§670](#670-玩家库是否引用研究接口)替换基线，`after` 取本节所在提交。此处只验证接口与指定编译配置，算法行为仍需单独与原件比较。

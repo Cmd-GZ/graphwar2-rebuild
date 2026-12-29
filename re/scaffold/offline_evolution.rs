@@ -13,13 +13,14 @@ use std::sync::{mpsc::Sender, Arc, Mutex};
 use crate::graphwar_computer_player_manager::{BotParams, GraphwarComputerPlayerManager, TurnInfo};
 use crate::graphwar_function_manager::GraphwarFunctionData;
 
+use crate::_scaffold::evolution_trials::{evolve_with_budget, initial_population, Params, Words};
 use crate::graphwar_function_evolutionator::{
-    evolve_old_with_clock, evolve_with_budget, initial_population, prepare_score_function,
-    Evaluation, GraphwarFunctionEvolutionator, FunctionResult, Params, Phase, VarMode, TEAM_UNKNOWN,
+    evolve_old_with_clock, prepare_score_function,
+    Evaluation, GraphwarFunctionEvolutionator, FunctionResult, Phase, VarMode, TEAM_UNKNOWN,
 };
 use crate::graphwar_life_manager::GraphwarLifeData;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosData;
-use crate::graphwar_shot_calculator::settle::Target;
+use crate::_scaffold::shot_settle::Target;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder};
 use crate::math_function::MathFunction;
@@ -60,7 +61,7 @@ const _: () = {
 };
 
 pub(crate) type SearchInputs<'a, 'b> = Option<(
-    crate::graphwar_function_evolutionator::Words<'a>,
+    Words<'a>,
     &'b mut dyn FnMut() -> std::time::Duration,
 )>;
 
@@ -126,7 +127,7 @@ impl ComputerFunctionThread {
     /// Run the captured worker with a deterministic stream and clock.
     pub fn run_with<'a>(
         self,
-        next: impl Into<crate::graphwar_function_evolutionator::Words<'a>>,
+        next: impl Into<Words<'a>>,
         now: &mut dyn FnMut() -> std::time::Duration,
     ) {
         GraphwarComputerPlayerManager::computer_function_thread(

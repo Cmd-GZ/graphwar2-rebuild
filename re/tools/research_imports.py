@@ -38,6 +38,33 @@ GROUPS = (
     ),
 )
 
+FORMULA = (
+    (
+        "graphwar_function_evolutionator",
+        "evolution_trials",
+        "assemble_w cross_from cross_from_w crossover difficulty_params draw_tag draw_tag_w "
+        "draw_token draw_token_w evolve evolve_with_budget factory_child factory_child_w "
+        "gen_tokens_w initial_population is_well_formed mutate mutate_w next_generation "
+        "next_generation_w params random_function random_individual random_individual_w "
+        "random_length random_length_w repair table Params Words CONST_SCALE TOTAL_WEIGHT",
+    ),
+    ("math_function", "evolution_trials", "FunctionRng"),
+    (
+        "math_function",
+        "token",
+        "const_text eval is_printable parse to_text try_to_text InvalidToken CONST_DECIMALS",
+    ),
+    ("graphwar_path_calculator", "sampler", "calculate"),
+    ("graphwar_shot_calculator", "plane", "simulate Obstacle ShotOutcome"),
+    (
+        "graphwar_shot_calculator",
+        "sampler",
+        "correction correction_text corrected_text shifted_tokens shot_default shot_points",
+    ),
+    ("graphwar_shot_calculator", "shot_settle", "settle"),
+)
+PRIVATE = {"Params", "Words", "FunctionRng"}
+
 
 def check(condition, message):
     if not condition:
@@ -84,21 +111,45 @@ def verify(path, role, rows, target=None):
             cmd += ["-L", f"dependency={base.parent.parent / base.name / 'deps'}"]
     # Check the public module names independently of the two negative batches.
     modules = sorted({module for module, _, _ in rows})
+    # These types are still imported privately inside the research build.
+    private = [r for r in rows if role == "research" and r[2] in PRIVATE]
+    former = [r for r in rows if r not in private]
+    # The settle alias names a module, one path segment shorter than the item imports.
+    aliases = [f"_scaffold::{b}" for _, b, n in rows if n == "settle"]
+    direct = [f"_scaffold::{b}::{n}" for _, b, n in rows if n != "settle"]
     batches = [
         ("module", modules, "", []),
         (
             "former",
-            [f"{a}::{n}" for a, _, n in rows],
+            [f"{a}::{n}" for a, _, n in former],
             "" if role == "before" else "E0432",
-            [n for _, _, n in rows],
+            [n for _, _, n in former],
         ),
         (
             "direct",
-            [f"_scaffold::{b}::{n}" for _, b, n in rows],
+            direct,
             "E0433" if target else "",
-            ["_scaffold"] * len(rows),
+            ["_scaffold"] * len(direct),
         ),
     ]
+    if aliases:
+        batches.append(
+            (
+                "direct-module",
+                aliases,
+                "E0432" if target else "",
+                ["_scaffold"] * len(aliases),
+            )
+        )
+    if private:
+        batches.append(
+            (
+                "private",
+                [f"{a}::{n}" for a, _, n in private],
+                "E0603",
+                [n for _, _, n in private],
+            )
+        )
     for label, paths, expected, names in batches:
         lines = [f"use gw2_rebuild::{p} as Item{i};" for i, p in enumerate(paths)]
         with tempfile.TemporaryDirectory() as output:
@@ -133,9 +184,18 @@ def main():
     parser.add_argument(
         "--player", nargs=2, action="append", required=True, metavar=("TARGET", "RLIB")
     )
+    parser.add_argument(
+        "--formula",
+        action="store_true",
+        help="also check math, search and trajectory helpers",
+    )
     args = parser.parse_args()
-    rows = [(a, b, name) for a, b, group in GROUPS for name in group.split()]
-    check(len(rows) == len(set(rows)) == 26, "changed export set")
+    groups = GROUPS + FORMULA if args.formula else GROUPS
+    rows = [(a, b, name) for a, b, group in groups for name in group.split()]
+    check(
+        len(rows) == len(set(rows)) == (78 if args.formula else 26),
+        "changed export set",
+    )
     tags = [t for t, _ in args.player]
     if len(tags) != len(set(tags)) or not all(tags):
         parser.error("supply distinct, nonempty player targets")

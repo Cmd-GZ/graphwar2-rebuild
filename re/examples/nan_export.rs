@@ -27,7 +27,7 @@
 //! 归因（NaN 进入点、逐批判定）交给 `tools/nan_batches.py`（分桶规则要能随时改，不重新编译）。
 use gw2_rebuild::_scaffold::diffconv::{corrected_function, mode_of};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Replay};
-use gw2_rebuild::graphwar_shot_calculator::correction;
+use gw2_rebuild::_scaffold::sampler::correction;
 use std::io::Write;
 
 fn jstr(s: &str) -> String {
@@ -130,14 +130,14 @@ fn main() {
                 shots += 1;
                 let ours = corrected_function(&s.text, s.x0, s.y0, s.flip, mode);
                 let obs_s = obs.get(i).cloned().unwrap_or_default();
-                let toks = gw2_rebuild::math_function::parse(&s.text);
+                let toks = gw2_rebuild::_scaffold::token::parse(&s.text);
                 let c = correction(&toks, s.x0, s.y0, s.flip);
                 let x_tz = toward_zero_1ulp(s.x0);
                 let ours_tz = corrected_function(&s.text, x_tz, s.y0, s.flip, mode);
                 // 后缀单独导出：`corrected_function` = 括号补全后的原文 + 这一个后缀，
                 // 而真二进制那个函数 `0x3c5f70` **只**产出后缀 ⇒ 比对只能比后缀。
-                let suf = gw2_rebuild::graphwar_shot_calculator::correction_text(&toks, s.x0, s.y0, s.flip);
-                let suf_tz = gw2_rebuild::graphwar_shot_calculator::correction_text(&toks, x_tz, s.y0, s.flip);
+                let suf = gw2_rebuild::_scaffold::sampler::correction_text(&toks, s.x0, s.y0, s.flip);
+                let suf_tz = gw2_rebuild::_scaffold::sampler::correction_text(&toks, x_tz, s.y0, s.flip);
                 // 回放那一串的后缀 = 去掉**同一个前缀**之后剩下的部分（前缀 = 补全括号后的原文）。
                 // `Ode` 局没有后缀（`corrected_function == function`），所以前缀就是原文本身。
                 let prefix: &str = match mode {

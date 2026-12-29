@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::sampler::{corrected_text, shot_points};
 
     /// 真实抓包样本：士兵 234 用 `0.00` 开火，修正文本是 `0.00 + 4.638`。
     #[test]

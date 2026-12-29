@@ -254,12 +254,12 @@ src/graphwar_level_generator.rs	49	GraphwarLevelGenerator::generate_level_custom
 src/graphwar_level_generator.rs	94	GraphwarLevelGenerator::generate_level	src/graphwar_level_generator.rs:81	2	45	交叠(G2)	0	5	94..111	1	是	0x4661a0	W	—	—	—	—
 src/graphwar_level_generator.rs	179	GraphwarLevelGenerator::generate_terrain	src/graphwar_level_generator.rs:139	3	85	顺序一致	67	2	179..180	1	是	0x466c40	S	—	2	62	112..173,176..178
 src/graphwar_level_generator.rs	208	GraphwarLevelGenerator::place_entity	src/graphwar_level_generator.rs:154	4	29	顺序一致	27	9	208..261	1	是	0x465a70	S	—	4	10	181..183,186..195,198..207
-src/graphwar_function_evolutionator.rs	67	GraphwarFunctionEvolutionator::new	src/graphwar_function_evolutionator.rs:331	1	0	首个匹配	—	5	67..72	1	是	0x51eb90	S	—	—	—	—
-src/graphwar_function_evolutionator.rs	106	GraphwarFunctionEvolutionator::calculate_functions	src/graphwar_function_evolutionator.rs:368	2	39	顺序一致	33	3	106..188	1	是	0x51b440	S	—	0	33	73..105
+src/graphwar_function_evolutionator.rs	67	GraphwarFunctionEvolutionator::new	src/graphwar_function_evolutionator.rs:323	1	0	首个匹配	—	5	67..72	1	是	0x51eb90	S	—	—	—	—
+src/graphwar_function_evolutionator.rs	106	GraphwarFunctionEvolutionator::calculate_functions	src/graphwar_function_evolutionator.rs:360	2	39	顺序一致	33	3	106..188	1	是	0x51b440	S	—	0	33	73..105
 src/graphwar_function_evolutionator.rs	169	—	—	3	63	交叠(G2)	0	1	169..169	6	否	0x41a9d0,0x41b500,0x41b880,0x4600e0…	—	—	—	—	—
-src/graphwar_function_evolutionator.rs	203	GraphwarFunctionEvolutionator::calculate_functions_old	src/graphwar_function_evolutionator.rs:464	4	34	顺序一致	33	4	203..237	1	是	0x51d080	S	—	1	18	170..187,189..202
+src/graphwar_function_evolutionator.rs	203	GraphwarFunctionEvolutionator::calculate_functions_old	src/graphwar_function_evolutionator.rs:456	4	34	顺序一致	33	4	203..237	1	是	0x51d080	S	—	1	18	170..187,189..202
 src/graphwar_function_evolutionator.rs	273	—	—	5	70	同锚组不可定序	35	1	273..273	6	否	0x41ab40,0x41b720,0x41bdf0,0x4602f0…	—	—	0	35	238..272
-src/graphwar_function_evolutionator.rs	306	GraphwarFunctionEvolutionator::score_function	src/graphwar_function_evolutionator.rs:507	6	33	顺序一致	32	5	306..331	1	是	0x51a750	S	—	0	32	274..305
+src/graphwar_function_evolutionator.rs	306	GraphwarFunctionEvolutionator::score_function	src/graphwar_function_evolutionator.rs:499	6	33	顺序一致	32	5	306..331	1	是	0x51a750	S	—	0	32	274..305
 src/graphwar_server_connection_handler.rs	206	tick	src/graphwar_server_connection_handler.rs:211	1	0	首个匹配	—	8	206..303	1	是	0x45b020	W	—	—	—	—
 src/graphwar_server_connection_handler.rs	224	handle_connection_removed_event	src/graphwar_server_connection_handler.rs:276	2	18	交叠(G2)	0	3	224..316	1	是	0x45a7b0	W	—	—	—	—
 src/graphwar_server_connection_handler.rs	233	handle_ban_connection_request_event	src/graphwar_server_connection_handler.rs:295	3	9	交叠(G2)	0	4	233..242	1	是	0x45ad30	W	—	—	—	—
@@ -299,7 +299,7 @@ src/player_showcase.rs	37	—	—	5	6	未匹配	3	1	37..37	1	是	0x4e8b20	—	�
 src/player_showcase.rs	59	PlayerShowcase::process	src/player_showcase.rs:123	6	22	顺序一致	21	2	59..62	1	是	0x4e68f0	S	—	1	14	38..51,53..58
 src/player_showcase.rs	72	PlayerShowcase::draw	src/player_showcase.rs:146	7	13	顺序一致	9	7	72..82	1	是	0x4e5400	S	—	0	9	63..71
 src/math_function.rs	52	—	—	1	0	未匹配	—	2	52..53	1	是	0x4eb830	—	—	—	—	—
-src/math_function.rs	75	MathFunction::new	src/math_function.rs:130	2	23	首个匹配	21	1	75..75	1	是	0x4ed670	S	—	0	21	54..74
-src/math_function.rs	184	MathFunction::simplify_recursive	src/math_function.rs:270	3	109	同锚组不可定序	108	1	184..184	3	否	0x4eb920,0x4eb9d0,0x4ebbe0	A	—	0	108	76..183
+src/math_function.rs	75	MathFunction::new	src/math_function.rs:125	2	23	首个匹配	21	1	75..75	1	是	0x4ed670	S	—	0	21	54..74
+src/math_function.rs	184	MathFunction::simplify_recursive	src/math_function.rs:265	3	109	同锚组不可定序	108	1	184..184	3	否	0x4eb920,0x4eb9d0,0x4ebbe0	A	—	0	108	76..183
 src/math_function.rs	285	—	—	4	101	未匹配	100	1	285..285	1	是	0x4ec160	—	—	0	100	185..284
-src/math_function.rs	452	FunctionRandomizer::mutate_fine_tune	src/math_function.rs:381	5	167	顺序一致	166	10	452..478	1	是	0x4ee720	S	—	0	166	286..451
+src/math_function.rs	452	FunctionRandomizer::mutate_fine_tune	src/math_function.rs:376	5	167	顺序一致	166	10	452..478	1	是	0x4ee720	S	—	0	166	286..451

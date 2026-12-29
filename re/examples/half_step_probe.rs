@@ -22,8 +22,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gw2_rebuild::math_function::{parse, MathFunction};
-use gw2_rebuild::graphwar_shot_calculator::{correction, shifted_tokens};
+use gw2_rebuild::_scaffold::token::parse;
+use gw2_rebuild::math_function::MathFunction;
+use gw2_rebuild::_scaffold::sampler::{correction, shifted_tokens};
 use gw2_rebuild::{Function, Token, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, SERVER_STEP, TOTAL_LEN};
 
 // ---- 与 src/path.rs 同值 -----------------------------------------------------
@@ -984,7 +985,7 @@ fn fidelity(fixtures: &[Case]) {
             (c.mode == Mode::Normal) == (prod == gw2_rebuild::graphwar_path_calculator::Mode::Normal)
         }) {
             let (p, _) = sample(&c.tokens, c.x0, c.y0, c.step, c.flip, v);
-            let q = gw2_rebuild::graphwar_path_calculator::calculate(&c.tokens, c.x0, c.y0, c.step, c.flip, prod);
+            let q = gw2_rebuild::_scaffold::sampler::calculate(&c.tokens, c.x0, c.y0, c.step, c.flip, prod);
             n += 1;
             if first_divergence(&p, &q).is_some() || p.len() != q.len() {
                 bad += 1;

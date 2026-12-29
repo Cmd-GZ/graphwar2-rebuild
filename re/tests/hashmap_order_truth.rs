@@ -11,8 +11,9 @@
 use std::path::Path;
 
 use gw2_rebuild::Token;
+use gw2_rebuild::_scaffold::evolution_trials::{next_generation_w, Params, Words};
 use gw2_rebuild::graphwar_function_evolutionator::{
-    Evaluation, FunctionResult, Params, Phase, VarMode, Words, next_generation_w,
+    Evaluation, FunctionResult, Phase, VarMode,
 };
 use gw2_rebuild::math_function::MathFunction;
 

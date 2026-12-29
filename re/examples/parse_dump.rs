@@ -13,7 +13,7 @@
 //! （`analysis/difftest_parser.py`、`fixtures/parse.tsv` 同样只看 tag 和常数）。
 //!
 //! 无主 `)` 的 13 条观测钉在 `tests/parse_stray_paren.rs`，规则说明见 `docs/03` §10。
-use gw2_rebuild::math_function::parse;
+use gw2_rebuild::_scaffold::token::parse;
 
 fn main() {
     use std::io::BufRead;

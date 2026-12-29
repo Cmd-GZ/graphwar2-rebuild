@@ -8,8 +8,8 @@
 //! cargo run --release --offline --example nan_x0_probe -- '<text>' <x0bits> <y0bits> [flip]
 //! ```
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::graphwar_shot_calculator::{correction, correction_text, shot_points};
-use gw2_rebuild::math_function::parse;
+use gw2_rebuild::_scaffold::sampler::{correction, correction_text, shot_points};
+use gw2_rebuild::_scaffold::token::parse;
 
 fn main() {
     let mut a = std::env::args().skip(1);

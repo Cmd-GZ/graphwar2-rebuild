@@ -15,7 +15,8 @@
 //! 并标注回放的 `end_x` 命中我方的第几个点（`idx=-1` 表示不在点列上）。
 use gw2_rebuild::_scaffold::diffconv::{corrected_function, mode_of};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};
-use gw2_rebuild::graphwar_path_calculator::{calculate, point_budget};
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::point_budget;
 
 fn main() {
     let mut dir = gw2_rebuild::_scaffold::replaydiff::default_corpus_dir();
@@ -103,7 +104,7 @@ fn main() {
         }
         for shot in &b.shots {
             let corrected = corrected_function(&shot.text, shot.x0, shot.y0, shot.flip, mode);
-            let tokens = gw2_rebuild::math_function::parse(&corrected);
+            let tokens = gw2_rebuild::_scaffold::token::parse(&corrected);
             let pts = calculate(&tokens, shot.x0, shot.y0, gw2_rebuild::SERVER_STEP, shot.flip, mode);
             let stop = pts.last().copied().unwrap_or((f64::NAN, f64::NAN));
             let ex = end_x.iter().find(|(o, _)| *o == shot.owner).map(|(_, v)| *v);

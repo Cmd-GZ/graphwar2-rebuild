@@ -1,4 +1,11 @@
     use super::*;
+    use crate::_scaffold::evolution_trials::{
+        assemble_w, cross_from, cross_from_w, draw_tag, draw_tag_w, draw_token, draw_token_w,
+        evolve, evolve_with_budget, evolve_with_clock, factory_child_w, gen_tokens_w,
+        initial_population, is_well_formed, mutate, mutate_w, next_generation, params,
+        random_function, random_individual, random_length, repair, table, Params, Words,
+        CONST_SCALE, TOTAL_WEIGHT,
+    };
     use crate::_scaffold::offline_evolution::{
         fitness_eval, score_prepared_tokens, ScoringContext, SoldierEvolver, SoldierFunctions,
     };
@@ -878,7 +885,7 @@
         // 初始种群是随机函数，几乎不可能命中（分数约 -1e6）；
         // 跑若干代后应当出现能命中的个体（分数 > 0）。
         use crate::plane::empty_mask;
-        use crate::graphwar_shot_calculator::settle::Target;
+        use crate::_scaffold::shot_settle::Target;
 
         let mask = empty_mask();
         let targets = vec![Target { id: 1, x: 0.0, y: 0.0, radius: 0.5 }];
@@ -969,11 +976,11 @@
     /// `0x51ae51`/`0x51ae62` 决定符号。只有未命中的敌人才贡献距离。
     #[test]
     fn friendly_fire_is_negative_and_hits_are_not_a_constant() {
-        use crate::graphwar_shot_calculator::settle::Target;
+        use crate::_scaffold::shot_settle::Target;
 
         let mask = crate::plane::empty_mask();
         // `0` 从 (0,0) 出发是一条 y=0 的水平线（x: 0→20，`examples/score_probe` 的点列）。
-        let tokens = crate::math_function::parse("0");
+        let tokens = crate::_scaffold::token::parse("0");
         let target_at = |x: f64, y: f64| vec![Target { id: 201, x, y, radius: 0.5 }];
 
         // ① 敌人（队 1，射手队 0）：Normal 模式先偏移（V = 1 + 2 = 3）⇒ 2e6 − d − 3²/100
@@ -1080,7 +1087,7 @@
         assert!(is_occupied(&mask, 1.25, 0.0), "精评应踩到墙");
         assert_eq!(to_pixel(1.25, 0.0), (525, 300));
 
-        use crate::graphwar_shot_calculator::settle::Target;
+        use crate::_scaffold::shot_settle::Target;
         let targets = vec![Target { id: 1, x: 0.0, y: 0.0, radius: 0.5 }];
         let ctx = ScoringContext {
             x0: 10.0,
@@ -1126,7 +1133,7 @@
     #[test]
     fn fine_pass_keeps_individual_when_consistent() {
         use crate::plane::empty_mask;
-        use crate::graphwar_shot_calculator::settle::Target;
+        use crate::_scaffold::shot_settle::Target;
 
         // 空场：粗评、精评都说命中 ⇒ 一致 ⇒ 什么都不换
         let mask = empty_mask();
@@ -1321,7 +1328,7 @@
     fn cross_from_yields_a_well_formed_function() {
         // 工厂只有**一个**父代（docs/99 §2）：取一棵完整子树再补齐，必须仍然合法
         let mut next = stream(0xC2055_u64);
-        let parent = crate::math_function::parse("(((-0.35+x)/1.01)/-9.23)");
+        let parent = crate::_scaffold::token::parse("(((-0.35+x)/1.01)/-9.23)");
         for _ in 0..200 {
             let child = cross_from(&parent, VarMode::Normal, &mut next);
             assert!(is_well_formed(&child), "cross_from 产出不合法: {child:?}");
@@ -1335,7 +1342,7 @@
         let mut next = stream(0x5A1E_u64);
         let pop: Vec<FunctionResult> = (0..10)
             .map(|i| {
-                let toks = crate::math_function::parse(&format!("(* {} x)", i as f64 + 0.5));
+                let toks = crate::_scaffold::token::parse(&format!("(* {} x)", i as f64 + 0.5));
                 FunctionResult::new(toks)
             })
             .collect();
@@ -1353,7 +1360,7 @@
     /// 空场 + 无目标时，分数只由 `V²/100` 决定 ⇒ **token 最少的个体一定赢**
     /// （同分时 `sort_by` 是稳定排序，克隆排在子代前面，所以克隆保住第 0 名）。
     /// 于是"塞一条 1 token 的函数当种子"就能让存活者**确定**，测试不依赖 RNG。
-    fn empty_field_targets() -> Vec<crate::graphwar_shot_calculator::settle::Target> {
+    fn empty_field_targets() -> Vec<crate::_scaffold::shot_settle::Target> {
         Vec::new()
     }
 
@@ -1373,7 +1380,7 @@
     /// 填满，与本测试的断言无关。
     fn empty_field_evolver<'a>(
         mask: &'a [u8],
-        targets: &'a [crate::graphwar_shot_calculator::settle::Target],
+        targets: &'a [crate::_scaffold::shot_settle::Target],
     ) -> SoldierEvolver<'a> {
         let ctx = ScoringContext {
             x0: 10.0,

@@ -45,7 +45,7 @@
 
 use gw2_rebuild::_scaffold::diffconv::mode_of;
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Msg, Replay};
-use gw2_rebuild::graphwar_shot_calculator::settle::{resolve_shot, Target};
+use gw2_rebuild::_scaffold::shot_settle::{resolve_shot, Target};
 use gw2_rebuild::plane::{empty_mask, rasterize};
 
 /// 逐位相等容差：只吸收 JSON 打印位数，不吸收算法差。

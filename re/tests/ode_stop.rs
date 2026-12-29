@@ -31,8 +31,9 @@
 //!     --text "" --x0 20 --y0 0 --ode --tail 2
 //! ```
 
-use gw2_rebuild::graphwar_path_calculator::{calculate, point_budget, Mode};
-use gw2_rebuild::math_function::parse;
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::{point_budget, Mode};
+use gw2_rebuild::_scaffold::token::parse;
 use gw2_rebuild::{MAX_ABS_X, MAX_ABS_Y, SERVER_STEP};
 
 fn run(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> Vec<(f64, f64)> {

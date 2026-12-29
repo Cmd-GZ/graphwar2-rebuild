@@ -5,7 +5,7 @@
 
 use gw2_rebuild::_scaffold::replaydiff::{Inputs, Replay};
 use gw2_rebuild::game::{Ending, EndingReason, Match};
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::_scaffold::turn_probe::Team;
 use gw2_rebuild::server::RoomState;
 use serde_json::json;

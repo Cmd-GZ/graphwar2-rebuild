@@ -23,8 +23,9 @@
 //!
 //! ⚠ 它只做加法：**不**证明真机当初喂的就是那个 `k`。`k` 是不是 `+1`、以及那个 1 ulp
 //! 从哪来（`FunctionPoints.start_x` 的写法？两次调用取了不同的那个？），仍要下一轮定。
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
-use gw2_rebuild::math_function::parse;
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::Mode;
+use gw2_rebuild::_scaffold::token::parse;
 
 /// `x0` 沿"数值方向"挪 `k` 个 ulp（负数也按数值单调方向，不是按位模式）
 fn shift_ulp(x: f64, k: i32) -> f64 {

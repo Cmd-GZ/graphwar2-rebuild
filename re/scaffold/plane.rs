@@ -3,7 +3,7 @@
 
 use crate::graphwar_mode_manager::FunctionMode;
 use crate::graphwar_obstacle_manager::GraphwarObstacleData;
-use crate::graphwar_shot_calculator::shot_points;
+use crate::_scaffold::sampler::shot_points;
 
 pub use crate::graphwar_obstacle_manager::CELL_EMPTY as EMPTY;
 pub use crate::graphwar_plane::{to_pixel, BOARD_H, BOARD_W, CANVAS_H, CANVAS_W, PX_PER_UNIT};

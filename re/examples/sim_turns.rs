@@ -25,10 +25,11 @@
 //! SHOT <idx> <owner> <npts> <stopi> <blocked> <arclen_stop> <stopx> <stopy>
 //! HIT <idx> <tid> <first_i> <arclen_i> <mindist>
 //! ```
-use gw2_rebuild::math_function::parse;
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
+use gw2_rebuild::_scaffold::token::parse;
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::Mode;
 use gw2_rebuild::plane::{empty_mask, is_occupied, rasterize};
-use gw2_rebuild::graphwar_shot_calculator::{correction, shifted_tokens};
+use gw2_rebuild::_scaffold::sampler::{correction, shifted_tokens};
 
 struct Shot {
     idx: usize,
@@ -138,7 +139,7 @@ fn sweep(
 ) -> (std::collections::BTreeMap<String, Bucket>, std::collections::BTreeMap<String, usize>) {
     use gw2_rebuild::game::{Match, Submission};
     use gw2_rebuild::_scaffold::replaydiff::{compare_batch, split_batches, Inputs, Msg, Replay};
-    use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+    use gw2_rebuild::_scaffold::shot_settle::Target;
 
     let mut why: std::collections::BTreeMap<String, usize> = Default::default();
     let mut out: std::collections::BTreeMap<String, Bucket> = Default::default();

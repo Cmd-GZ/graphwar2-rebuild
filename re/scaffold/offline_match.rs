@@ -79,7 +79,7 @@ use crate::_scaffold::protocol::{emit_effect_info, emit_function_points, emit_li
 use crate::_scaffold::rng::ChaCha12;
 use crate::server::{tick_at, RoomState};
 use crate::turnstate::end_of_turn_tick_wire;
-use crate::graphwar_shot_calculator::settle::{resolve_points_owned, ShotOutcome, Target};
+use crate::_scaffold::shot_settle::{resolve_points_owned, ShotOutcome, Target};
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::_scaffold::turn_probe::{self, TurnDecision};
 
@@ -315,7 +315,7 @@ pub(crate) fn hole_point(
     if diff_eq {
         return stop;
     }
-    let toks = crate::math_function::parse(function_text);
+    let toks = crate::_scaffold::token::parse(function_text);
     if toks.is_empty() {
         return stop;
     }
@@ -334,17 +334,17 @@ pub(crate) fn hole_point(
     for _ in 0..depth {
         printed.push(')');
     }
-    printed.push_str(&crate::graphwar_shot_calculator::correction_text(
+    printed.push_str(&crate::_scaffold::sampler::correction_text(
         &toks, x0, y0, flip,
     ));
-    let printed_toks = crate::math_function::parse(&printed);
+    let printed_toks = crate::_scaffold::token::parse(&printed);
     if printed_toks.is_empty() {
         return stop;
     }
     // 客户端拿**印出来的**文本重算爆炸点：`x = ±end_x`，
     // 修正文本写在射手自己的坐标系里，`flip` 的射手要把 x 取反再代。
     let x = if flip { -stop.0 } else { stop.0 };
-    let y = crate::math_function::eval(&printed_toks, x, 0.0, 0.0);
+    let y = crate::_scaffold::token::eval(&printed_toks, x, 0.0, 0.0);
     if y.is_finite() {
         (stop.0, y)
     } else {
@@ -419,10 +419,10 @@ pub(crate) fn corrected_function_text(
     flip: bool,
 ) -> String {
     let (closed, samplable) = balanced_texts(function_text);
-    let toks = crate::math_function::parse(&samplable);
+    let toks = crate::_scaffold::token::parse(&samplable);
     format!(
         "{closed}{}",
-        crate::graphwar_shot_calculator::correction_text(&toks, x0, y0, flip)
+        crate::_scaffold::sampler::correction_text(&toks, x0, y0, flip)
     )
 }
 
@@ -435,10 +435,10 @@ pub(crate) fn sampling_function_text(
     flip: bool,
 ) -> String {
     let (_, samplable) = balanced_texts(function_text);
-    let toks = crate::math_function::parse(&samplable);
+    let toks = crate::_scaffold::token::parse(&samplable);
     format!(
         "{samplable}{}",
-        crate::graphwar_shot_calculator::correction_text(&toks, x0, y0, flip)
+        crate::_scaffold::sampler::correction_text(&toks, x0, y0, flip)
     )
 }
 
@@ -568,7 +568,7 @@ pub struct Submission<'a> {
 /// | [`SettleOrder::S6MessageHoles`] | 报文序 | 是 | 55 号的 `prefix` 档（**控制项**） |
 ///
 /// 为什么"到达序"= **到停点的弧长升序**：同一批的弹丸 `active_tick` 相同、速度相同
-/// （`docs/141` §2），所以"谁先到"⇔"谁的弧长更短"（[`crate::graphwar_shot_calculator::settle::Hit::arc`]
+/// （`docs/141` §2），所以"谁先到"⇔"谁的弧长更短"（[`crate::_scaffold::shot_settle::Hit::arc`]
 /// 用的就是这条）。**不需要**先知道速度本身 —— 只有 S4 的取整分桶用到
 /// [`PROJECTILE_UNITS_PER_TICK`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -757,7 +757,7 @@ pub(crate) fn settle_in_order_with_holes(
             .zip(shots)
             .map(|(pts, shot)| (pts.as_slice(), Some(shot.owner_id)))
             .collect();
-        let resolved = crate::graphwar_shot_calculator::settle::resolve_points_interleaved(
+        let resolved = crate::_scaffold::shot_settle::resolve_points_interleaved(
             mask, soldiers, &paths, true,
         );
         outcomes.clone_from_slice(&resolved);
@@ -1181,7 +1181,7 @@ impl OfflineMatch {
     // 我们**不存**提交（收集阶段在 `graphwar_game_server`），这里只有 AI 侧。
     // ─────────────────────────────────────────────────────────────────────
     pub fn ai_function_text(&self, soldier_id: i64) -> Option<String> {
-        self.functions.tokens(soldier_id).map(crate::math_function::to_text)
+        self.functions.tokens(soldier_id).map(crate::_scaffold::token::to_text)
     }
 
     /// AI 这一回合**提交**时要发的那条 `FunctionInfo`（`docs/127` §2.1、§3.1）。
@@ -1231,7 +1231,7 @@ impl OfflineMatch {
             PopScope::Soldier => soldier_id,
             PopScope::Player => player_id,
         };
-        let params = graphwar_function_evolutionator::params(self.ai.level);
+        let params = crate::_scaffold::evolution_trials::params(self.ai.level);
         let mode = self.ai.mode;
         let budget = self.ai.budget_secs;
         let (pop, through) = self.ai_pops.get_mut(&key)
@@ -1774,7 +1774,7 @@ impl OfflineMatch {
             // （要补 `)`）也可能多（多出来的 `)` 会让我方 `parse` 截断、把追加的常数一起丢掉）。
             // 采样串与报文串因此不是同一个串，见 [`balanced_texts`]。
             let corrected = sampling_function_text_mode(mode, s.function_text, s.x0, s.y0, s.flip);
-            let pts = crate::graphwar_shot_calculator::shot_points(
+            let pts = crate::_scaffold::sampler::shot_points(
                 &corrected,
                 s.x0,
                 s.y0,
@@ -1989,7 +1989,7 @@ mod tests {
         let fn_text = "14/(1+exp(100*(x-19)^2)))+24/(1+exp(100*(x-24)^2))";
         let (x0, y0, flip) = (22.908325288230134_f64, -4.32330978206142_f64, true);
         let sampled = sampling_function_text(fn_text, x0, y0, flip);
-        let pts = crate::graphwar_shot_calculator::shot_points(
+        let pts = crate::_scaffold::sampler::shot_points(
             &sampled,
             x0,
             y0,
@@ -2101,11 +2101,11 @@ mod tests {
         let ode = Match::new(diffeq_room(), vec![], vec![], (0, 0));
         let shot = Submission { owner_id: 1, function_text: text, x0, y0, flip };
 
-        let pn = crate::graphwar_shot_calculator::shot_points(
+        let pn = crate::_scaffold::sampler::shot_points(
             &sampling_function_text_mode(Mode::Normal, text, x0, y0, flip),
             x0, y0, crate::SERVER_STEP, flip, Mode::Normal, false,
         );
-        let po = crate::graphwar_shot_calculator::shot_points(
+        let po = crate::_scaffold::sampler::shot_points(
             &sampling_function_text_mode(Mode::Ode, text, x0, y0, flip),
             x0, y0, crate::SERVER_STEP, flip, Mode::Ode, false,
         );
@@ -2797,14 +2797,14 @@ mod tests {
         assert!(!text.is_empty(), "进化过就不是空串");
         // 文本**只**来自槽里的 token（不是常量、不是客户端给的那条 "0.00"）。
         let toks = m.functions().tokens(231).expect("231 应已登记");
-        assert_eq!(text, crate::math_function::to_text(toks));
+        assert_eq!(text, crate::_scaffold::token::to_text(toks));
         assert_eq!(Some(text.as_str()), m.ai_function_text(231).as_deref());
         // 提交时没有修正文本（抓包帧 135/158/200）。
         assert!(get_str(&info, "corrected_function").is_none(), "提交时的 corrected_function 是 null");
         assert_eq!(get_str(&info, "corrected_function"), None);
         // 与 `TurnStart.evolution`（同一份 token）同源。
         let ev = st.evolution.as_ref().expect("电脑玩家应进化");
-        assert_eq!(crate::math_function::to_text(&ev.tokens), text);
+        assert_eq!(crate::_scaffold::token::to_text(&ev.tokens), text);
     }
 
     /// 人类玩家的回合**一条都不多**（不替人类编函数）。
@@ -2864,7 +2864,7 @@ mod tests {
             r#"{"FunctionInfo":{"owner_id":231,"function":"","corrected_function":null}}"#
         );
         assert_eq!(
-            crate::graphwar_shot_calculator::corrected_text("", -19.512760846799154, 10.99018276610812, false),
+            crate::_scaffold::sampler::corrected_text("", -19.512760846799154, 10.99018276610812, false),
             " + 10.990",
             "空函数的修正文本就是抓包里那条"
         );
@@ -2879,9 +2879,9 @@ mod tests {
         for pid in [229, 230, 229, 230] {
             let st = m.begin_next_turn(pid, false, 0, "Timer1m");
             let text = get_str(&ai_info(&st).expect("两个都是电脑玩家"), "function").unwrap();
-            let toks = crate::math_function::parse(&text);
+            let toks = crate::_scaffold::token::parse(&text);
             assert!(!toks.is_empty(), "文本解析回空 token 流：{text}");
-            assert_eq!(crate::math_function::to_text(&toks), text, "文本不是不动点（{text}）");
+            assert_eq!(crate::_scaffold::token::to_text(&toks), text, "文本不是不动点（{text}）");
             seen += 1;
         }
         assert_eq!(seen, 4);

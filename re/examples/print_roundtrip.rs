@@ -37,8 +37,8 @@
 
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Replay};
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::graphwar_shot_calculator::{correction, correction_text, shot_points};
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::_scaffold::sampler::{correction, correction_text, shot_points};
+use gw2_rebuild::_scaffold::token::{eval, parse};
 use std::io::Write;
 
 fn jstr(s: &str) -> String {
@@ -276,7 +276,7 @@ fn main() {
                     .zip(oe)
                     .map(|(t, ex)| eval(t, sx(ex), 0.0, 0.0));
                 // C：全精度常数（前置 Add，数值上与真值后置 Sub/Add 相同 —— §26.5 ①）
-                let toks_full = gw2_rebuild::graphwar_shot_calculator::shifted_tokens(
+                let toks_full = gw2_rebuild::_scaffold::sampler::shifted_tokens(
                     &parse(&s.text),
                     c_full,
                 );

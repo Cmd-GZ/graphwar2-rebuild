@@ -25,7 +25,7 @@
 //!
 //! `Normal` 模式 `y` 是 `x` 的函数，上面这条直接成立。
 //! `DiffEq/Ode` 模式的 `y` **不是** `x` 的函数，是初值问题的解 ⇒ 必须积分。
-//! 复算走内核**同一个**采样器 [`graphwar_path_calculator::calculate`]（RK4 + 等弦长二分），
+//! 复算走内核**同一个**采样器 [`gw2_rebuild::_scaffold::sampler::calculate`]（RK4 + 等弦长二分），
 //! 在这一发自己的点列里找 `x == pos_x` 的那一点，比它的 `y`：
 //!
 //! * `ode_found = true`  且 `y` 逐位相同 ⇒ **命中**（点落在曲线上）；
@@ -44,9 +44,9 @@
 //! 并补上 `DiffEq` 分支（`posy_mech` 在 `Mode::Ode` 上整列返回 NaN）。
 use gw2_rebuild::_scaffold::diffconv::mode_of;
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
-use gw2_rebuild::graphwar_shot_calculator::correction_text;
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::_scaffold::sampler::{calculate, correction_text};
+use gw2_rebuild::graphwar_path_calculator::Mode;
+use gw2_rebuild::_scaffold::token::{eval, parse};
 use std::io::Write;
 
 fn jstr(s: &str) -> String {
@@ -244,10 +244,10 @@ fn main() {
                     let v = eval(&toks, x_obs, 0.0, 0.0);
                     let v2 = eval(&toks, x_end, 0.0, 0.0);
                     let mut ftoks = parse(&fn_text);
-                    let c_full = gw2_rebuild::graphwar_shot_calculator::correction(
+                    let c_full = gw2_rebuild::_scaffold::sampler::correction(
                         &ftoks, shot.x0, shot.y0, shot.flip,
                     );
-                    ftoks = gw2_rebuild::graphwar_shot_calculator::shifted_tokens(&ftoks, c_full);
+                    ftoks = gw2_rebuild::_scaffold::sampler::shifted_tokens(&ftoks, c_full);
                     let v3 = eval(&ftoks, x_obs, 0.0, 0.0);
                     (
                         v,

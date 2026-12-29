@@ -16,14 +16,6 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use vector2d::Vector2D;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::{
-    plane::{simulate, Obstacle, ShotOutcome},
-    sampler::{correction, correction_text, corrected_text, shifted_tokens, shot_default, shot_points},
-    shot_settle as settle,
-};
-
 pub(crate) fn format_offset(c: f64) -> String {
     // Non-negative values, -0.0, and NaN all format with the `" + "` prefix.
     let (prefix, value) = if c < 0.0 { (" - ", -c) } else { (" + ", c) };

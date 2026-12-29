@@ -23,7 +23,7 @@
 //! 未闭合的 `(` 是**另一条**规则，没被这条改动碰到：`(x -> x`、`sin(x -> SIN x`
 //! （见 `unclosed_open_is_unchanged`）。
 
-use gw2_rebuild::math_function::parse;
+use gw2_rebuild::_scaffold::token::parse;
 use gw2_rebuild::Function::*;
 use gw2_rebuild::Token;
 

@@ -16,7 +16,8 @@
 
     #[test]
     fn region_buckets_cover_all_85_values() {
-        use crate::graphwar_function_evolutionator::{table, VarMode};
+        use crate::_scaffold::evolution_trials::table;
+        use crate::graphwar_function_evolutionator::VarMode;
         for (diff_eq, mode) in [(false, VarMode::Normal), (true, VarMode::DiffEq)] {
             let mut r = 0;
             for &(want, n) in table(mode) {

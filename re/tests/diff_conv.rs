@@ -10,7 +10,7 @@ use gw2_rebuild::_scaffold::diffconv::{
 };
 use gw2_rebuild::graphwar_path_calculator::Mode;
 use gw2_rebuild::_scaffold::replaydiff::{captured_execution_tick, Msg, Policy};
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::_scaffold::shot_settle::Target;
 
 /// 回放里的一行 `FunctionInfo` / `EffectInfo` 原文，按同一口径解析。
 fn kinds(msgs: &[String]) -> Vec<String> {

@@ -1,9 +1,9 @@
 //! 一次性探针：回放里**原版自己写的** `corrected_function`，以及我们把它代进采样器 /
 //! 把"原文 + 各种修正常数"代进采样器，各自得到什么端点。
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
-use gw2_rebuild::graphwar_shot_calculator::{correction, shifted_tokens};
-use gw2_rebuild::math_function::{parse, to_text};
+use gw2_rebuild::_scaffold::sampler::{calculate, correction, shifted_tokens};
+use gw2_rebuild::graphwar_path_calculator::Mode;
+use gw2_rebuild::_scaffold::token::{parse, to_text};
 use gw2_rebuild::SERVER_STEP;
 
 fn endpoint(label: &str, text: &str, x0: f64, y0: f64, flip: bool, shift: Option<f64>) {

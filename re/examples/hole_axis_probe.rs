@@ -17,7 +17,7 @@ use gw2_rebuild::_scaffold::diffconv::{
     corrected_function, explosion_point, mode_of, DESTROY_DELAY_TICKS,
 };
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Replay};
-use gw2_rebuild::graphwar_shot_calculator::settle::{resolve, Target};
+use gw2_rebuild::_scaffold::shot_settle::{resolve, Target};
 use gw2_rebuild::plane::{empty_mask, rasterize};
 use std::io::Write;
 
@@ -139,7 +139,7 @@ fn main() {
                 let hole = if mode == gw2_rebuild::graphwar_path_calculator::Mode::Ode {
                     out.stop
                 } else {
-                    let toks = gw2_rebuild::math_function::parse(&shot.text);
+                    let toks = gw2_rebuild::_scaffold::token::parse(&shot.text);
                     if toks.is_empty() {
                         out.stop
                     } else {
@@ -155,15 +155,15 @@ fn main() {
                         for _ in 0..depth {
                             printed.push(')');
                         }
-                        printed.push_str(&gw2_rebuild::graphwar_shot_calculator::correction_text(
+                        printed.push_str(&gw2_rebuild::_scaffold::sampler::correction_text(
                             &toks, shot.x0, shot.y0, shot.flip,
                         ));
-                        let pt = gw2_rebuild::math_function::parse(&printed);
+                        let pt = gw2_rebuild::_scaffold::token::parse(&printed);
                         let x = if shot.flip { -out.stop.0 } else { out.stop.0 };
                         let y = if pt.is_empty() {
                             f64::NAN
                         } else {
-                            gw2_rebuild::math_function::eval(&pt, x, 0.0, 0.0)
+                            gw2_rebuild::_scaffold::token::eval(&pt, x, 0.0, 0.0)
                         };
                         if y.is_finite() { (out.stop.0, y) } else { out.stop }
                     }

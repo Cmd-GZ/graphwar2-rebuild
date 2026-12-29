@@ -20,7 +20,7 @@ use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
 use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-use gw2_rebuild::graphwar_shot_calculator::settle::{self, Hit, Target};
+use gw2_rebuild::_scaffold::shot_settle::{self as settle, Hit, Target};
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
 use gw2_rebuild::server::RoomState;

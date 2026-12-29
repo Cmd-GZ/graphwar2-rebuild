@@ -23,10 +23,10 @@
 //!
 //! ## 只用真采样器
 //!
-//! 兼容入口 [`crate::graphwar_path_calculator::calculate`] 转发到 [`crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function`]（`0x3c2530`）。
+//! 兼容入口 [`crate::_scaffold::sampler::calculate`] 转发到 [`crate::graphwar_shot_calculator::GraphwarShotCalculator::calculate_function`]（`0x3c2530`）。
 //! 步长 [`crate::STEP_DEFAULT`]（0.01）、容差 [`crate::LENGTH_TOL`]、
 //! 点数预算 `(200/step) as i32`、平面边界 `|x|<=25 / |y|<=15`、修正常数
-//! [`crate::graphwar_shot_calculator::correction`]。本文件**不重新采样**，只做类型转换与错误翻译。
+//! [`crate::_scaffold::sampler::correction`]。本文件**不重新采样**，只做类型转换与错误翻译。
 //!
 //! ## 不 panic
 //!
@@ -55,16 +55,15 @@
 //! 第 5 个参数是**字符串** `"normal"` / `"ode"`（大小写不敏感、忽略两侧空白），
 //! 非法值走 `ok:false, error:"bad_arguments"`（沿用既有错误码，不新造）。
 //! `"normal"` 直接**委托给** [`calculate_path`]（所以逐位相同，不是第二份实现）；
-//! `"ode"` 走 [`calculate_path_ode`]，**不做**修正常数（与 [`crate::graphwar_shot_calculator::shot_points`]
+//! `"ode"` 走 [`calculate_path_ode`]，**不做**修正常数（与 [`crate::_scaffold::sampler::shot_points`]
 //! 里 `apply_correction && mode == Mode::Normal` 一致），`offset` 恒为 `NaN`。
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-use crate::math_function::parse;
-use crate::graphwar_path_calculator::calculate;
-use crate::graphwar_shot_calculator::{correction, shifted_tokens};
+use crate::_scaffold::token::parse;
+use crate::_scaffold::sampler::{calculate, correction, shifted_tokens};
 use crate::graphwar_path_calculator::Mode;
 use crate::{Token, MAX_ABS_X, MAX_ABS_Y, STEP_DEFAULT};
 
@@ -116,7 +115,7 @@ pub const E_PANIC: &str = "internal_panic";
 ///
 /// 唯一的行为决策在这里：先用 [`correction`] 求 `c`，再用 [`shifted_tokens`] 得到
 /// `f(x)+c` 的 token 列表，最后交给 [`calculate`] —— 与
-/// [`crate::graphwar_shot_calculator::shot_points`] 完全相同的三步，所以结果逐位一致
+/// [`crate::_scaffold::sampler::shot_points`] 完全相同的三步，所以结果逐位一致
 /// （单测 `matches_shot_points_pipeline` 钉住了这一点）。
 pub fn calculate_path(expr: &str, x0: f64, y0: f64, direction: f64) -> PathOutcome {
     if !x0.is_finite() || !y0.is_finite() {
@@ -185,7 +184,7 @@ pub fn parse_mode(mode: &str) -> Option<Mode> {
 /// ODE 模式：`dy/dx = f(x, y)`，一阶 RK4（[`Mode::Ode`]，见 `src/graphwar_shot_calculator.rs`）。
 ///
 /// 与 [`calculate_path`] 的**唯一**差别：**不求修正常数**、也不做 `shifted_tokens`。
-/// 依据是 [`crate::graphwar_shot_calculator::shot_points`] 的那一行判断
+/// 依据是 [`crate::_scaffold::sampler::shot_points`] 的那一行判断
 /// `if apply_correction && mode == Mode::Normal { … }` —— 微分方程局里修正常数
 /// 根本不参与运算，所以这里传进采样器的就是**原样**的 `f(x, y)` token。
 /// （单测 `ode_matches_shot_points_without_correction` 钉住这一点：本函数与
@@ -299,7 +298,7 @@ pub fn result_pairs(out: &PathOutcome) -> Vec<(&'static str, ApiValue)> {
 // 这是 `docs/116` §8.2 留的坑。要点只有两条，其余全是搬运：
 //
 // * **规则本体唯一**：本函数先按 `docs/30` 把障碍光栅化进掩膜、把士兵变成
-//   `graphwar_shot_calculator::settle::Target`，然后调用 [`crate::graphwar_shot_calculator::settle::resolve_points`] ——
+//   `crate::_scaffold::shot_settle::Target`，然后调用 [`crate::_scaffold::shot_settle::resolve_points`] ——
 //   与 `graphwar_shot_calculator::settle::resolve`（以及 `tests/live_hits.rs` 里那 12 条真对局回放）
 //   走的是**同一个函数**，没有第二份判定；
 // * **坐标只换一次**：进参 `points`/`obstacles`/`soldiers` 全是**棋盘坐标**，
@@ -390,14 +389,14 @@ pub fn hit_test(
         crate::plane::rasterize(&mut mask, x, y, size, 0x00);
     }
 
-    let targets: Vec<crate::graphwar_shot_calculator::settle::Target> = soldiers
+    let targets: Vec<crate::_scaffold::shot_settle::Target> = soldiers
         .iter()
         .enumerate()
-        .map(|(i, &(x, y, radius))| crate::graphwar_shot_calculator::settle::Target { id: i as i64, x, y, radius })
+        .map(|(i, &(x, y, radius))| crate::_scaffold::shot_settle::Target { id: i as i64, x, y, radius })
         .collect();
 
-    // ↓ 判定本体：与 `graphwar_shot_calculator::settle::resolve` 同一函数，没有第二份实现。
-    let out = crate::graphwar_shot_calculator::settle::resolve_points(&mask, &targets, points);
+    // ↓ 判定本体：与 `crate::_scaffold::shot_settle::resolve` 同一函数，没有第二份实现。
+    let out = crate::_scaffold::shot_settle::resolve_points(&mask, &targets, points);
 
     // 下面两次扫描**只决定"报哪几个序号"，不参与判定**：
     // `resolve_points` 只回 `killed: Vec<id>`，没有点序号，而界面要的是"第几点打中的"。
@@ -1895,7 +1894,7 @@ pub unsafe fn register_level_obstacles_method(get: GetProc, library: *mut c_void
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graphwar_shot_calculator::shot_points;
+    use crate::_scaffold::sampler::shot_points;
 
     fn close(a: f64, b: f64, eps: f64) -> bool {
         (a - b).abs() <= eps
@@ -2274,7 +2273,7 @@ mod tests {
 mod hit_tests {
     use super::*;
     use crate::plane::to_pixel;
-    use crate::graphwar_shot_calculator::settle::{resolve, Target};
+    use crate::_scaffold::shot_settle::{resolve, Target};
 
     /// 棋盘 y = 0 上从 x = `from` 走到 `to` 的直线点序列（步长 0.01，与内核弦长一致）。
     fn line(from: f64, to: f64, y: f64) -> Vec<(f64, f64)> {

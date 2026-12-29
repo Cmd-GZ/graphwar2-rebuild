@@ -1,5 +1,6 @@
     use super::*;
-    use crate::{_scaffold::rng::ChaCha12, math_function::{parse, MathFunction}};
+    use crate::_scaffold::evolution_trials::{factory_child_w, is_well_formed, Params, Words};
+    use crate::{_scaffold::{rng::ChaCha12, token::parse}, math_function::MathFunction};
     use std::time::Duration;
 
     fn config(generations: u32, population: u32) -> Params {

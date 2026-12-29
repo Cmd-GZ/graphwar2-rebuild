@@ -6,7 +6,7 @@ use crate::_scaffold::{
 use crate::game::{AiConfig, Match, PopScope, TurnStart};
 use crate::graphwar_function_evolutionator::VarMode;
 use crate::_scaffold::level_catalog;
-use crate::graphwar_shot_calculator::settle::Target;
+use crate::_scaffold::shot_settle::Target;
 use crate::_scaffold::turn_probe::{SkipReason, Team};
 use crate::server::{on_new_connection, on_tick_request, RoomState};
 use std::io::{Read, Write};
@@ -98,10 +98,10 @@ impl TurnRecord {
         let function_text = st
             .evolution
             .as_ref()
-            .map(|e| crate::math_function::to_text(&e.tokens));
+            .map(|e| crate::_scaffold::token::to_text(&e.tokens));
         let corrected = match (function_text.as_deref(), announced) {
             (Some(text), Some((_, sid))) => m.soldiers.iter().find(|t| t.id == sid).map(|t| {
-                crate::graphwar_shot_calculator::corrected_text(
+                crate::_scaffold::sampler::corrected_text(
                     text,
                     t.x,
                     t.y,

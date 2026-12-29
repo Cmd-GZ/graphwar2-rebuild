@@ -186,12 +186,12 @@ impl Board {
     }
 
     /// 除 `me` 之外所有还活着的士兵（服务端 `Match::fire` 的 `others` 同形）。
-    fn others(&self, me: i64) -> Vec<gw2_rebuild::graphwar_shot_calculator::settle::Target> {
+    fn others(&self, me: i64) -> Vec<gw2_rebuild::_scaffold::shot_settle::Target> {
         self.alive
             .iter()
             .filter(|id| **id != me)
             .filter_map(|id| {
-                self.pos.get(id).map(|(x, y)| gw2_rebuild::graphwar_shot_calculator::settle::Target {
+                self.pos.get(id).map(|(x, y)| gw2_rebuild::_scaffold::shot_settle::Target {
                     id: *id,
                     x: *x,
                     y: *y,
@@ -289,10 +289,10 @@ fn candidate_exprs(m: f64, x0: f64, y0: f64, target: (f64, f64)) -> Vec<String> 
 }
 
 /// 这一发的**服务端判定**（与 `Match::fire` 同一个函数、同一个步长、同一份掩膜）。
-fn judge(expr: &str, board: &Board, shooter: i64) -> Option<gw2_rebuild::graphwar_shot_calculator::settle::ShotOutcome> {
+fn judge(expr: &str, board: &Board, shooter: i64) -> Option<gw2_rebuild::_scaffold::shot_settle::ShotOutcome> {
     let &(x0, y0) = board.pos.get(&shooter)?;
     let mask = board.mask();
-    Some(gw2_rebuild::graphwar_shot_calculator::settle::resolve(
+    Some(gw2_rebuild::_scaffold::shot_settle::resolve(
         expr,
         x0,
         y0,
@@ -676,10 +676,10 @@ fn ai_functions_are_broadcast_and_round_trip_over_tcp() {
         texts.push(text.clone());
 
         // ---- 2) 往返闭合：文本 → token → 文本 ----
-        let toks = gw2_rebuild::math_function::parse(&text);
+        let toks = gw2_rebuild::_scaffold::token::parse(&text);
         assert!(!toks.is_empty(), "AI 文本解析回空 token 流：{text:?}");
         assert_eq!(
-            gw2_rebuild::math_function::to_text(&toks),
+            gw2_rebuild::_scaffold::token::to_text(&toks),
             text,
             "AI 文本经 parse/to_text 往返后变了：{text:?}"
         );
@@ -726,7 +726,7 @@ fn ai_functions_are_broadcast_and_round_trip_over_tcp() {
         let y0 = gw2_rebuild::_scaffold::protocol::get_f64(&pts, "start_y").expect("FunctionPoints.start_y");
         let flip = team_of.get(&sid).map(|t| t == "Team2").expect("每名士兵都有 TeamInfo");
         // c = y0 - f(±x0)：与 `src/graphwar_shot_calculator::correction` 同一定义，但这里**自己算**。
-        let f_at = gw2_rebuild::math_function::eval(&toks, if flip { -x0 } else { x0 }, 0.0, 0.0);
+        let f_at = gw2_rebuild::_scaffold::token::eval(&toks, if flip { -x0 } else { x0 }, 0.0, 0.0);
         let c = y0 - f_at;
         // 运算符本身带符号：`c >= 0` ⇒ `" + "`、`c < 0` ⇒ `" - "`。
         // 真机形态见抓包帧 143/182/203（`" - 3.420"` / `" - 3.686"` / `" - 11.416"`），

@@ -1,5 +1,6 @@
-use gw2_rebuild::math_function::parse;
-use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
+use gw2_rebuild::_scaffold::token::parse;
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::Mode;
 fn main() {
     // 直接用"已修正"的完整文本，不再做 correction/shifted
     let text = "(abs(cos((-1.43*x)))*8.65) + 4.635142442441488";

@@ -15,7 +15,8 @@
 //! 的返回值**逐位比较**，不一致就 `panic` —— 追踪结果因此不是"另一个实现"的说法。
 use gw2_rebuild::_scaffold::diffconv::{corrected_function, mode_of};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};
-use gw2_rebuild::graphwar_path_calculator::{calculate, point_budget, Mode};
+use gw2_rebuild::_scaffold::sampler::calculate;
+use gw2_rebuild::graphwar_path_calculator::{point_budget, Mode};
 use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::{LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, TOTAL_LEN};
 

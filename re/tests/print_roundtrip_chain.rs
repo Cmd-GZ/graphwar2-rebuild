@@ -13,8 +13,8 @@
 //! 这些断言钉的是**外部数据**（回放里的文本与位模式）：改实现不该让它们变色。
 //! 它们一变，说明 `correction_text` 的打印规则、`math_function` 的求值器、
 //! 或"修正常数如何入树"被动了。
-use gw2_rebuild::graphwar_shot_calculator::{correction_text, shifted_tokens};
-use gw2_rebuild::math_function::{eval, parse};
+use gw2_rebuild::_scaffold::sampler::{correction_text, shifted_tokens};
+use gw2_rebuild::_scaffold::token::{eval, parse};
 
 fn hx(v: f64) -> String {
     format!("{:#018x}", v.to_bits())
@@ -102,7 +102,7 @@ fn replay_case_is_one_ulp_out_of_reach() {
 
     // ① 常数：全精度 → 3 位小数（这一步语料里 186/186 一致）
     let toks = parse("19/(1+exp(999(x-8)))");
-    let c = gw2_rebuild::graphwar_shot_calculator::correction(&toks, x0, y0, false);
+    let c = gw2_rebuild::_scaffold::sampler::correction(&toks, x0, y0, false);
     assert_eq!(hx(c), "0xc03e517dacfe00ab", "c = y0 - f(∓x0)");
     assert_eq!(correction_text(&toks, x0, y0, false), " - 30.318");
 

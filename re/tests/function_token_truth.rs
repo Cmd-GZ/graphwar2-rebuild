@@ -182,7 +182,8 @@ mod windows_function;
 /// A trailing constant fills that slot. No complete right operand remains for ADD.
 #[test]
 fn appending_an_offset_preserves_the_prefix_order() {
-    use gw2_rebuild::graphwar_shot_calculator::{shifted_tokens, GraphwarShotCalculator};
+    use gw2_rebuild::_scaffold::sampler::shifted_tokens;
+    use gw2_rebuild::graphwar_shot_calculator::GraphwarShotCalculator;
     use FunctionToken::*;
     let tokens = [MULTIPLY, VAR_X];
     let mut f = MathFunction::new("x*".to_owned());

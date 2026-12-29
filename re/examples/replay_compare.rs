@@ -2,11 +2,12 @@
 //!
 //! 用法: `cargo run --release --example replay_compare -- <state.txt> <等级>`
 use gw2_rebuild::_scaffold::offline_evolution::{self, ScoringContext};
-use gw2_rebuild::graphwar_function_evolutionator::{self, FunctionResult, VarMode};
-use gw2_rebuild::math_function::parse;
+use gw2_rebuild::_scaffold::evolution_trials;
+use gw2_rebuild::graphwar_function_evolutionator::{FunctionResult, VarMode};
+use gw2_rebuild::_scaffold::token::parse;
 use gw2_rebuild::plane::{empty_mask, rasterize};
 use gw2_rebuild::_scaffold::rng::ChaCha12;
-use gw2_rebuild::graphwar_shot_calculator::settle::Target;
+use gw2_rebuild::_scaffold::shot_settle::Target;
 use std::io::BufRead;
 
 /// 取轨迹上 x 最接近 target 的点的 y。
@@ -91,7 +92,7 @@ fn main() {
     }
     println!("掩膜自检: {}/{} 个障碍中心被正确标记", centers_ok, obstacles.len());
 
-    let p = graphwar_function_evolutionator::params(level);
+    let p = evolution_trials::params(level);
     let real_tokens = parse(&func);
     // 这里没有队伍信息（回放里的队伍要靠 `TeamInfo` 事件喂）：只把射手记成队 0，
     // 其余实体查不到 = `TEAM_UNKNOWN` ⇒ 走真值的"敌人"分支（`0x51ae3f`）。
@@ -107,8 +108,8 @@ fn main() {
     println!("真游戏函数 ({} token): {}", real_tokens.len(), func);
     {
         // 顺便报出"我们的物理预测这一发打死几个人"
-        use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
-        use gw2_rebuild::graphwar_shot_calculator::{correction, shifted_tokens};
+        use gw2_rebuild::_scaffold::sampler::{calculate, correction, shifted_tokens};
+        use gw2_rebuild::graphwar_path_calculator::Mode;
         if !real_tokens.is_empty() {
             let c = correction(&real_tokens, shooter.0, shooter.1, flip);
             let shifted = shifted_tokens(&real_tokens, c);
@@ -130,8 +131,8 @@ fn main() {
 
     // 几何校验：用真实函数算弹道，看停止点是否与 replay 记录的 end_x 一致
     if let Some(end_x_real) = real_end_x {
-        use gw2_rebuild::graphwar_path_calculator::{calculate, Mode};
-        use gw2_rebuild::graphwar_shot_calculator::{correction, shifted_tokens};
+        use gw2_rebuild::_scaffold::sampler::{calculate, correction, shifted_tokens};
+        use gw2_rebuild::graphwar_path_calculator::Mode;
         let c = correction(&real_tokens, shooter.0, shooter.1, flip);
         let shifted = shifted_tokens(&real_tokens, c);
         let step: f64 = std::env::var("GW2_STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(gw2_rebuild::SERVER_STEP);
@@ -197,10 +198,10 @@ fn main() {
     key[..8].copy_from_slice(&0x5EED_1234_5678_9ABCu64.to_le_bytes());
     let mut rng = ChaCha12::from_seed(&key);
     let mut next = move || rng.next_u64();
-    let pop: Vec<FunctionResult> = graphwar_function_evolutionator::initial_population(&p, mode, &mut next);
+    let pop: Vec<FunctionResult> = evolution_trials::initial_population(&p, mode, &mut next);
     // 两阶段评分（docs/97）：粗评 0.5 全部、精评 0.01 只跑前 3 名
     let mut score = |t: &[gw2_rebuild::Token], phase| ctx.evaluate(t, phase);
-    let out = graphwar_function_evolutionator::evolve(pop, &p, mode, &mut next, &mut score);
+    let out = evolution_trials::evolve(pop, &p, mode, &mut next, &mut score);
     let best = &out[0];
     println!("我们的模型 ({} 代 × {} 种群) 最优 = {:.0}（{} token）",
              p.generations, p.population, best.score, best.function.len());
