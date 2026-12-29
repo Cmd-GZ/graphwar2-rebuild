@@ -54,3 +54,25 @@ class StreamTiming(unittest.TestCase):
                 validate(75, [[1, 3]], bad, FUNCTIONS)
         with self.assertRaises(AssertionError):
             validate(75, [[1, 3]], expected, FUNCTIONS[::-1])
+
+    def test_second_request_at_the_unsplit_boundary(self):
+        ticks = [1, 8, 8, 50, 61, 61, 77]
+        entries = rows(61, 61)
+        for row, tick in zip(entries, ticks, strict=True):
+            row["tick"] = tick
+        requests = [[30, 2117], [66, 2758]]
+        self.assertEqual(validate(187, requests[:1], entries, FUNCTIONS), (61, 61, 77))
+        for sample in (entries, [{"tick": tick} for tick in ticks]):
+            with self.assertRaises(AssertionError) as raised:
+                validate(187, requests, sample, FUNCTIONS)
+            self.assertEqual(raised.exception.args, (("TickRequest count", 187, 1, requests, ticks),))
+
+    def test_clock_periods_between_replies(self):
+        from replay_tick_window import CASES
+
+        for (first, second, tail), sends in CASES.items():
+            with self.subTest(first=first, second=second, tail=tail):
+                before = first // 60
+                between = (50 + second - first) // 60
+                after = (77 + tail) // 60 - 1
+                self.assertEqual(len(sends), before + between + after)

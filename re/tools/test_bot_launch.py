@@ -4,7 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from player_machine import BotLaunch, DX, Machine, R8, R9, SI, SP
+from player_machine import BotLaunch, BotResultSend, DX, Machine, R8, R9, SI, SP
 
 TURN = "<gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager>::handle_turn_info_event"
 DIRECT = TURN + "::{closure#2}"
@@ -108,3 +108,41 @@ class LaunchTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerResultTest(unittest.TestCase):
+    @staticmethod
+    def sender(legacy, direct):
+        image = SimpleNamespace(symbols=[], binary_file="test")
+        with patch("player_machine.worker_entry", return_value=0x123), \
+             patch("player_machine.rustc_196", return_value=legacy), \
+             patch("player_machine._bot_mailbox_call", return_value=(7, 12, 23, direct)):
+            return BotResultSend(image)
+
+    def test_list_deadline_depends_on_compiler(self):
+        image = SimpleNamespace(rq={17: 12}.__getitem__)
+        for legacy, expected, wrong in ((True, 1_000_000_000, 0xffffffff), (False, 0xffffffff, 1_000_000_000)):
+            with self.subTest(legacy=legacy):
+                send = self.sender(legacy, True)
+                regs = {SP: 17, SI: 51, R8: expected}
+                uc = SimpleNamespace(reg_read=regs.__getitem__)
+                send.check_args(image, uc, 51)
+                regs[R8] = wrong
+                with self.assertRaisesRegex(AssertionError, "bot send deadline"):
+                    send.check_args(image, uc, 51)
+
+    def test_direct_and_wrapped_injection(self):
+        buf = struct.pack("<QQ", 1, 51)
+        for legacy, expected in ((True, 1_000_000_000), (False, 0xffffffff)):
+            for direct in (True, False):
+                with self.subTest(legacy=legacy, direct=direct):
+                    calls = []
+                    send = self.sender(legacy, direct)
+                    image = SimpleNamespace(
+                        rd=lambda p, n: {(30, 16): buf}[p, n], alloc={32: 80, 24: 70}.__getitem__,
+                        invoke=lambda *args: calls.append(args),
+                    )
+                    with patch.object(send, "check_result") as check:
+                        send.inject(image, 30, 51, 64)
+                        check.assert_called_once_with(image, 80 if direct else 70, None)
+                    self.assertEqual(calls, [(23, 80, 51, 64, 0, expected) if direct else (23, 70, 30, 64)])

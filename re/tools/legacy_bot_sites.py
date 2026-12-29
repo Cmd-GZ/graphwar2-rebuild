@@ -72,7 +72,8 @@ class Send(BotResultSend):
     def __init__(self, m, body):
         self.entry = called(m, body, "std::sync::mpmc::Sender<T>::send", 1)
         self.call, self.after = callsite(m, body, self.entry)
-        self.direct = False  # This probe stops at entry, before the channel is used.
+        self.direct = False
+        self.vec_niche = 1 << 63  # Sender::send success on the verified 1.96 ABI.
         pcs = [
             callsite(m, body, m.one(AI_OLD + n))[0]
             for n in ("new", "calculate_functions", "calculate_functions_old")
@@ -116,6 +117,8 @@ def module_sites(m, turn):
 
 
 class LegacySymbols(Symbols):
+    registry_prefix = "gw2_rebuild::bot_workers::Registry::"
+
     def __init__(self, syms, clock):
         self.path, self.sha, self.symbols = syms.path, syms.sha, syms.symbols
         m = RequestRoom(self.path, 78901, first=77)
@@ -140,6 +143,7 @@ class LegacySymbols(Symbols):
             timer == called(m, m.one(AI_OLD + "calculate_functions_old"), CLOCK, 2),
             "split clocks",
         )
+        self.clock_site = timer
         self.callees = {
             clock: timer,
             SLOW: called(m, m.one("rand::rngs::thread::thread_rng"), SLOW_OLD, 1),

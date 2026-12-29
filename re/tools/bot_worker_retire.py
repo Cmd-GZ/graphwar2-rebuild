@@ -116,7 +116,7 @@ class After:
         )
 
     def registry_stage(self, start):
-        name = REG + ("start" if start else "shutdown")
+        name = self.registry_prefix + ("start" if start else "shutdown")
         if any(n.endswith(name) for _, n in self.sym.symbols):
             self.invoke_sparse(self.sym.pick(name), self.registry)
         else:
@@ -132,21 +132,23 @@ class After:
         self.release, self.freed = {}, 0
         self.cancelled, self.clock_returns = [], []
         if self.sym:
+            self.registry_prefix = getattr(self.sym, "registry_prefix", REG)
+            clock = getattr(self.sym, "clock_site", None)
             self.registry = r = self.sym.pick("::bot_workers::WORKERS")
             check(self.rq(r + 8) == HIGH)
             if phase != "Inactive":
                 self.registry_stage(True)
                 check(self.rq(r) == 0 and self.rq(r + 8) == 0 and self.rq(r + 24) == 0)
             self.hook(self.sym.one("std::thread::current::current"), self.current)
-            self.trace(self.sym.pick(REG + "retire"), self.retire)
+            self.trace(self.sym.pick(self.registry_prefix + "retire"), self.retire)
             for pc, name in self.sym.symbols:
-                if name.endswith(REG + "cancelled"):
+                if name.endswith(self.registry_prefix + "cancelled"):
                     for ret in self.sym.returns(self, pc):
                         self.trace(
                             ret,
                             lambda u, p: self.cancelled.append(u.reg_read(AX) & 255),
                         )
-                if name.endswith(REG + "clock::{closure#0}") or name == (
+                if pc == clock or name.endswith(REG + "clock::{closure#0}") or name == (
                     "<&mut <gw2_rebuild::bot_workers::Registry>::clock::{closure#0}"
                     " as core::ops::function::FnMut<()>>::call_mut"
                 ):

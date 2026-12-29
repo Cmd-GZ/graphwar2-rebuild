@@ -148,7 +148,7 @@ def locate(m, s):
         try:
             if s.direct:
                 a, b, c, d = pre
-                check(d.mnemonic == "mov" and d.op_str == "r8d, 0xffffffff", "deadline")
+                check(d.mnemonic == "mov" and d.op_str == f"r8d, {s.deadline:#x}", "deadline")
                 out, arg, ptr = stack(a, "rdi"), stack(b, "rdx"), stack(c, "rsi", "mov")
             else:
                 a, b, c = pre
@@ -162,6 +162,7 @@ def locate(m, s):
             setups.append((s.call - n, out, arg, ptr))
         except (AssertionError, ValueError):
             pass
+    check(len(setups) == 1, ("worker send argument setup", len(setups), s.direct))
     [(start, out, arg, ptr)] = setups
     restore = tail[tx + 1]
     check(

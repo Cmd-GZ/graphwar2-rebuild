@@ -272,8 +272,9 @@ class BotResultSend:
         table = image if symbols is None else symbols
         worker = worker_entry(table, _BOT_BODY)
         # The 1.96.0 and 1.99.1 guests choose different niches for the
-        # returned Vec and the inactive receiver. Pick one ABI per image.
+        # returned Vec, the inactive receiver and the absent deadline.
         old = rustc_196(image.binary_file if symbols is None else symbols.path)
+        self.deadline = 1_000_000_000 if old else 0xFFFFFFFF
         self.vec_niche = (1 << 63) if old else (1 << 64) - 1
         self.idle = 3 if old else (1 << 64) - 1
         self.call, self.after, self.entry, self.direct = _bot_mailbox_call(
@@ -286,7 +287,7 @@ class BotResultSend:
         _require(image.rq(u.reg_read(SP)) == self.after, "bot send caller")
         if self.direct:
             _require(u.reg_read(SI) == channel, "bot list channel")
-            _require(u.reg_read(R8) == 0xFFFFFFFF, "bot send deadline")
+            _require(u.reg_read(R8) == self.deadline, "bot send deadline")
         else:
             _require(image.rd(u.reg_read(SI), 16) == struct.pack("<QQ", 1, channel), "bot list sender")
 
@@ -306,7 +307,7 @@ class BotResultSend:
         """Send a synthetic population using the worker's actual callee and ABI."""
         _require(image.rd(sender, 16) == struct.pack("<QQ", 1, channel), "bot list sender")
         out = image.alloc(32 if self.direct else 24)
-        args = (channel, arg, 0, 0xFFFFFFFF) if self.direct else (sender, arg)
+        args = (channel, arg, 0, self.deadline) if self.direct else (sender, arg)
         image.invoke(self.entry, out, *args)
         self.check_result(image, out, failed_vec)
 
