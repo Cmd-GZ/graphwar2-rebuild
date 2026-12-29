@@ -9,7 +9,7 @@
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::new(queue.clone());
         let targets = GraphwarTargetManager::new(&mut handler, queue.clone(), Weak::new());
-        let soldiers = SoldierTable::new(&mut handler, queue.clone(), Weak::new());
+        let soldiers = GraphwarSoldierManager::new(&mut handler, queue.clone(), Weak::new());
         let positions = GraphwarPlanePosManager::new(&mut handler, queue);
         let (target, shooter) = (u32::MAX, 1 << 31);
         targets.borrow_mut().add_target(target);
@@ -76,7 +76,7 @@
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
         let mut handler = GraphwarEventHandler::new(queue.clone());
         let targets = GraphwarTargetManager::new(&mut handler, queue.clone(), Weak::new());
-        let soldiers = SoldierTable::new(&mut handler, queue.clone(), Weak::new());
+        let soldiers = GraphwarSoldierManager::new(&mut handler, queue.clone(), Weak::new());
         let positions = GraphwarPlanePosManager::new(&mut handler, queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let field = GraphwarObstacleManager::new(&mut handler, queue, Rc::downgrade(&modules));
@@ -129,8 +129,8 @@
         }
     }
 
-    fn fixture_soldiers(humans: &[u32], bots: &[u32], bot: u32) -> RefCell<SoldierTable> {
-        let mut soldiers = SoldierTable::default();
+    fn fixture_soldiers(humans: &[u32], bots: &[u32], bot: u32) -> RefCell<GraphwarSoldierManager> {
+        let mut soldiers = GraphwarSoldierManager::default();
         for &id in humans {
             soldiers.set_silent(id, 90);
         }

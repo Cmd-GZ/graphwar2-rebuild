@@ -183,3 +183,55 @@ fn absent_player_and_unknown_keys_do_nothing() {
     }
     assert_eq!(count, 6);
 }
+
+#[test]
+fn campaign_lookup_needs_exclusive_access_before_testing_the_player_count() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::rc::Rc;
+
+    let mut room = Room::empty();
+    room.connect(false);
+    let registry = room.data.modules.clone();
+    let players = room.module::<GraphwarPlayerManager>();
+    let state = room.module::<GraphwarGameStateManager>();
+    let before = (Rc::strong_count(&players), Rc::strong_count(&state));
+
+    let reader = registry.borrow();
+    assert!(!room.setup("level_21", 89));
+    assert!(catch_unwind(AssertUnwindSafe(|| room.setup("level_0", 89))).is_err());
+    drop(reader);
+    let reader = players.borrow();
+    assert!(catch_unwind(AssertUnwindSafe(|| room.setup("level_5", 89))).is_err());
+    drop(reader);
+    assert!(!room.setup("level_5", 89));
+    assert_eq!((Rc::strong_count(&players), Rc::strong_count(&state)), before);
+    assert!(room.written().is_empty());
+}
+
+#[test]
+fn target_subscribers_see_the_partial_hit_rule_during_target_dispatch() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    for (level, count, reset) in [
+        (3, 3, false), (6, 2, true), (8, 3, true),
+        (10, 2, true), (13, 2, true), (17, 2, true),
+    ] {
+        let mut room = Room::empty();
+        room.connect(true);
+        let state = room.module::<GraphwarGameStateManager>();
+        let players = room.module::<GraphwarPlayerManager>();
+        let observers = Rc::downgrade(&players);
+        let before = observers.strong_count();
+        let seen = Rc::new(Cell::new(0));
+        let events = seen.clone();
+        room.data.event_handler.subscribe_to_event("target_info_event", Box::new(move |_| {
+            assert_eq!(state.borrow().reset_targets_on_partial_hit, reset);
+            assert_eq!(observers.strong_count(), before + 1);
+            events.set(events.get() + 1);
+        }));
+        assert!(room.setup(&format!("level_{level}"), 89));
+        assert_eq!(seen.get(), count);
+        assert_eq!(Rc::strong_count(&players), before);
+    }
+}

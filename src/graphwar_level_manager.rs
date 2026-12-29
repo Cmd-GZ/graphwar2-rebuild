@@ -17,10 +17,10 @@ use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_path_calculator::GraphwarPathCalculator;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
-use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_soldier_manager::GraphwarSoldierManager;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
-use crate::graphwar_turn_manager::{TurnManager, TurnMode};
+use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 
 /// Total number of campaign levels (`level_0` through `level_20`).
 pub const LEVEL_COUNT: usize = 21;
@@ -177,14 +177,14 @@ fn path_lookup(modules: &Modules) -> impl Fn(u32, &[u32]) -> Option<bool> {
 /// Manager borrows held for one layout check, in release order.
 struct TargetAttempt<'a> {
     positions: Ref<'a, GraphwarPlanePosManager>,
-    soldiers: Ref<'a, SoldierTable>,
+    soldiers: Ref<'a, GraphwarSoldierManager>,
     targets: Ref<'a, GraphwarTargetManager>,
 }
 
 impl<'a> TargetAttempt<'a> {
     fn read(
         targets: &'a RefCell<GraphwarTargetManager>,
-        soldiers: &'a RefCell<SoldierTable>,
+        soldiers: &'a RefCell<GraphwarSoldierManager>,
         positions: &'a RefCell<GraphwarPlanePosManager>,
     ) -> Self {
         Self {
@@ -235,7 +235,7 @@ impl<'a> TargetAttempt<'a> {
 }
 
 fn versus(
-    soldiers: &RefCell<SoldierTable>,
+    soldiers: &RefCell<GraphwarSoldierManager>,
     modules: &Modules,
     human: u32,
     bot: u32,
@@ -244,102 +244,6 @@ fn versus(
     let paths = path_lookup(modules);
     let humans = soldiers.get_soldiers_from_owner(human);
     CampaignLayout::versus(&humans, || soldiers.get_soldiers_from_owner(bot), paths)
-}
-
-/// Server room context shared across the 21 `setup_level_N` campaign openers.
-struct CampaignSetup<'a> {
-    connection_id: u32,
-    modules: &'a Rc<RefCell<GraphwarModuleContainer>>,
-    queue: &'a Rc<RefCell<GraphwarEventQueue>>,
-    handler: &'a mut GraphwarEventHandler,
-}
-
-impl CampaignSetup<'_> {
-    fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
-        self.modules
-            .borrow()
-            .get_module()
-            .expect("campaign manager")
-    }
-
-    /// Configures the human player's room title, Team 1 assignment, and soldier count, flushing events after each step.
-    fn prepare_player(&mut self, index: usize) -> Option<u32> {
-        let info = &LEVEL_INFO[index];
-        let player = *self
-            .module::<GraphwarPlayerManager>()
-            .borrow()
-            .get_players_from_connection(self.connection_id)
-            .first()?;
-        let gsm = self.module::<GraphwarGameStateManager>();
-        gsm.borrow_mut().set_name(info.title.to_owned());
-        self.handler.process_events();
-        self.module::<GraphwarTeamManager>()
-            .borrow_mut()
-            .add_to_team(player, GraphwarTeam::Team1);
-        self.handler.process_events();
-        gsm.borrow_mut()
-            .set_player_num_soldiers(player, info.soldiers);
-        self.handler.process_events();
-        Some(player)
-    }
-
-    fn add_targets(&mut self, count: u32) {
-        let gsm = self.module::<GraphwarGameStateManager>();
-        for _ in 0..count {
-            gsm.borrow_mut().add_target(GraphwarTeam::Team2);
-        }
-        self.handler.process_events();
-    }
-
-    /// Creates a computer player on Team 2, emits `BotAdded`, and assigns its soldier count.
-    fn add_bot(&mut self, level: u32, soldiers: u32) -> Option<u32> {
-        let gsm = self.module::<GraphwarGameStateManager>();
-        let teams = self.module::<GraphwarTeamManager>();
-        let bot = gsm.borrow_mut().request_new_player(self.connection_id)?;
-        self.handler.process_events();
-        teams.borrow_mut().add_to_team(bot, GraphwarTeam::Team2);
-        self.handler.process_events();
-        self.queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                connection_id: self.connection_id,
-                player_id: bot,
-                level,
-            }));
-        self.handler.process_events();
-        gsm.borrow_mut().set_player_num_soldiers(bot, soldiers);
-        self.handler.process_events();
-        Some(bot)
-    }
-
-    fn modes(&self) -> Rc<RefCell<GraphwarModeManager>> {
-        self.module()
-    }
-
-    fn target_tables(
-        &self,
-    ) -> (
-        Rc<RefCell<GraphwarTargetManager>>,
-        Rc<RefCell<SoldierTable>>,
-        Rc<RefCell<GraphwarPlanePosManager>>,
-    ) {
-        (self.module(), self.module(), self.module())
-    }
-
-    fn generate_and_start(
-        &mut self,
-        terrain: impl FnMut(),
-        accept: impl FnMut() -> bool,
-    ) {
-        let generator = GraphwarLevelGenerator {
-            container: Rc::downgrade(self.modules),
-            event_queue: self.queue.clone(),
-        };
-        generator.generate_level_custom(Box::new(terrain), Box::new(accept));
-        self.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .start_game();
-    }
 }
 
 /// Campaign level metadata table and match-setup dispatcher.
@@ -356,451 +260,1186 @@ impl GraphwarLevelManager {
         queue: &Rc<RefCell<GraphwarEventQueue>>,
         handler: &mut GraphwarEventHandler,
     ) -> bool {
-        let mut room = CampaignSetup {
-            connection_id,
-            modules,
-            queue,
-            handler,
-        };
         match name {
-            "level_0" => Self::setup_level_0(&mut room),
-            "level_1" => Self::setup_level_1(&mut room),
-            "level_2" => Self::setup_level_2(&mut room),
-            "level_3" => Self::setup_level_3(&mut room),
-            "level_4" => Self::setup_level_4(&mut room),
-            "level_5" => Self::setup_level_5(&mut room),
-            "level_6" => Self::setup_level_6(&mut room),
-            "level_7" => Self::setup_level_7(&mut room),
-            "level_8" => Self::setup_level_8(&mut room),
-            "level_9" => Self::setup_level_9(&mut room),
-            "level_10" => Self::setup_level_10(&mut room),
-            "level_11" => Self::setup_level_11(&mut room),
-            "level_12" => Self::setup_level_12(&mut room),
-            "level_13" => Self::setup_level_13(&mut room),
-            "level_14" => Self::setup_level_14(&mut room),
-            "level_15" => Self::setup_level_15(&mut room),
-            "level_16" => Self::setup_level_16(&mut room),
-            "level_17" => Self::setup_level_17(&mut room),
-            "level_18" => Self::setup_level_18(&mut room),
-            "level_19" => Self::setup_level_19(&mut room),
-            "level_20" => Self::setup_level_20(&mut room),
+            "level_0" => Self::setup_level_0(connection_id, modules, queue, handler),
+            "level_1" => Self::setup_level_1(connection_id, modules, queue, handler),
+            "level_2" => Self::setup_level_2(connection_id, modules, queue, handler),
+            "level_3" => Self::setup_level_3(connection_id, modules, queue, handler),
+            "level_4" => Self::setup_level_4(connection_id, modules, queue, handler),
+            "level_5" => Self::setup_level_5(connection_id, modules, queue, handler),
+            "level_6" => Self::setup_level_6(connection_id, modules, queue, handler),
+            "level_7" => Self::setup_level_7(connection_id, modules, queue, handler),
+            "level_8" => Self::setup_level_8(connection_id, modules, queue, handler),
+            "level_9" => Self::setup_level_9(connection_id, modules, queue, handler),
+            "level_10" => Self::setup_level_10(connection_id, modules, queue, handler),
+            "level_11" => Self::setup_level_11(connection_id, modules, queue, handler),
+            "level_12" => Self::setup_level_12(connection_id, modules, queue, handler),
+            "level_13" => Self::setup_level_13(connection_id, modules, queue, handler),
+            "level_14" => Self::setup_level_14(connection_id, modules, queue, handler),
+            "level_15" => Self::setup_level_15(connection_id, modules, queue, handler),
+            "level_16" => Self::setup_level_16(connection_id, modules, queue, handler),
+            "level_17" => Self::setup_level_17(connection_id, modules, queue, handler),
+            "level_18" => Self::setup_level_18(connection_id, modules, queue, handler),
+            "level_19" => Self::setup_level_19(connection_id, modules, queue, handler),
+            "level_20" => Self::setup_level_20(connection_id, modules, queue, handler),
             _ => None,
         }
         .is_some()
     }
 
     /// Sets up Campaign Level 0 (1 soldier, 1 target, no obstacles, bounded target slope).
-    fn setup_level_0(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(0)?;
-        room.add_targets(1);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.generate_and_start(
-            || { clear_terrain(modules); },
-            || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
-        );
-        Some(())
+    fn setup_level_0(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 0".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| { clear_terrain(modules); }),
+                Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 1 (1 soldier, 1 target, 5 turns, no obstacles, bounded target slope).
-    fn setup_level_1(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(1)?;
-        room.add_targets(1);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(5));
-        room.generate_and_start(
-            || { clear_terrain(modules); },
-            || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
-        );
-        Some(())
+    fn setup_level_1(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 1".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(5));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| { clear_terrain(modules); }),
+                Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 2 (1 soldier, 1 target, 5 turns, center obstacle blocking direct line).
-    fn setup_level_2(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(2)?;
-        room.add_targets(1);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(5));
-        room.generate_and_start(
-            || center_obstacle(modules),
-            || {
-                TargetAttempt::read(&targets, &soldiers, &positions)
-                    .barrier(modules, Barrier::Reachable)
-            },
-        );
-        Some(())
+    fn setup_level_2(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 2".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(5));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| center_obstacle(modules)),
+                Box::new(|| {
+                    TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
+                        .barrier(modules, Barrier::Reachable)
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 3 (2 soldiers, 3 targets, 10 turns, center obstacle, unconditional layout).
-    fn setup_level_3(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        room.prepare_player(3)?;
-        room.add_targets(3);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(10));
-        room.generate_and_start(|| center_obstacle(modules), || true);
-        Some(())
+    fn setup_level_3(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 3".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 2);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(10));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| center_obstacle(modules)),
+                Box::new(|| true),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 4 (1 soldier, 1 target, 10 turns, scattered obstacles `min_count = 15`).
-    fn setup_level_4(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(4)?;
-        room.add_targets(1);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(10));
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15),
-            || {
-                TargetAttempt::read(&targets, &soldiers, &positions)
-                    .barrier(modules, Barrier::Beyond(15.0))
-            },
-        );
-        Some(())
+    fn setup_level_4(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 4".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(10));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15)),
+                Box::new(|| {
+                    TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
+                        .barrier(modules, Barrier::Beyond(15.0))
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 5 (2 soldiers vs. difficulty-3 bot, scattered obstacles `min_count = 5`).
-    fn setup_level_5(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let soldiers = room.module::<SoldierTable>();
-        let human = room.prepare_player(5)?;
-        let bot = room.add_bot(3, 2)?;
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5),
-            || versus(&soldiers, modules, human, bot),
-        );
-        Some(())
+    fn setup_level_5(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 5".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 2);
+            event_handler.process_events();
+
+            let bot_id = state_manager.borrow_mut().request_new_player(connection_id);
+            event_handler.process_events();
+            if let Some(bot_id) = bot_id {
+                team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
+                event_handler.process_events();
+
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id, player_id: bot_id, level: 3,
+                }));
+                event_handler.process_events();
+
+                state_manager.borrow_mut().set_player_num_soldiers(bot_id, 2);
+                event_handler.process_events();
+
+                mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+
+                let generator = GraphwarLevelGenerator {
+                    container: Rc::downgrade(modules),
+                    event_queue: event_queue.clone(),
+                };
+                generator.generate_level_custom(
+                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5)),
+                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
+                );
+                state_manager.borrow_mut().start_game();
+                Some(())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 6 (1 soldier, 2 all-in-one-shot targets, 6 turns, scattered obstacles `min_count = 10`).
-    fn setup_level_6(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(6)?;
-        room.add_targets(2);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .reset_targets_on_partial_hit = true;
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(6));
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
-            || {
-                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
-                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                attempt.connected(modules, &ids, true)
-            },
-        );
-        Some(())
+    fn setup_level_6(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 6".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().reset_targets_on_partial_hit = true;
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(6));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
+                Box::new(|| {
+                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
+                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                    attempt.connected(modules, &ids, true)
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 7 (1 soldier, 1 target, 1 turn, scattered obstacles `min_count = 6`).
-    fn setup_level_7(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(7)?;
-        room.add_targets(1);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(1));
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 6),
-            || {
-                TargetAttempt::read(&targets, &soldiers, &positions)
-                    .barrier(modules, Barrier::Beyond(10.0))
-            },
-        );
-        Some(())
+    fn setup_level_7(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 7".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(1));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 6)),
+                Box::new(|| {
+                    TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
+                        .barrier(modules, Barrier::Beyond(10.0))
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 8 (1 soldier, 3 all-in-one-shot targets, 6 turns, scattered obstacles `min_count = 10`).
-    fn setup_level_8(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(8)?;
-        room.add_targets(3);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .reset_targets_on_partial_hit = true;
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(6));
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
-            || {
-                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
-                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                attempt.connected(modules, &ids, false)
-            },
-        );
-        Some(())
+    fn setup_level_8(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 8".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().reset_targets_on_partial_hit = true;
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(6));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
+                Box::new(|| {
+                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
+                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                    attempt.connected(modules, &ids, false)
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 9 (3 soldiers vs. difficulty-25 bot, scattered obstacles `min_count = 5`).
-    fn setup_level_9(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let soldiers = room.module::<SoldierTable>();
-        let human = room.prepare_player(9)?;
-        let bot = room.add_bot(25, 3)?;
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5),
-            || versus(&soldiers, modules, human, bot),
-        );
-        Some(())
+    fn setup_level_9(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 9".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 3);
+            event_handler.process_events();
+
+            let bot_id = state_manager.borrow_mut().request_new_player(connection_id);
+            event_handler.process_events();
+            if let Some(bot_id) = bot_id {
+                team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
+                event_handler.process_events();
+
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id, player_id: bot_id, level: 25,
+                }));
+                event_handler.process_events();
+
+                state_manager.borrow_mut().set_player_num_soldiers(bot_id, 3);
+                event_handler.process_events();
+
+                mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+
+                let generator = GraphwarLevelGenerator {
+                    container: Rc::downgrade(modules),
+                    event_queue: event_queue.clone(),
+                };
+                generator.generate_level_custom(
+                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5)),
+                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
+                );
+                state_manager.borrow_mut().start_game();
+                Some(())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 10 (1 soldier, 2 all-in-one-shot targets, 6 turns, `EveryFive` grid).
-    fn setup_level_10(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(10)?;
-        room.add_targets(2);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .reset_targets_on_partial_hit = true;
-        room.modes()
-            .borrow_mut()
-            .set_axis_mode(AxisMode::EveryFive);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(6));
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
-            || {
-                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
-                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                attempt.connected(modules, &ids, false)
-            },
-        );
-        Some(())
+    fn setup_level_10(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 10".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().reset_targets_on_partial_hit = true;
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_axis_mode(AxisMode::EveryFive);
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(6));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
+                Box::new(|| {
+                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
+                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                    attempt.connected(modules, &ids, false)
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 11 (3 soldiers vs. difficulty-50 bot, `SimultaneousTurns`, `EveryFive` grid).
-    fn setup_level_11(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let soldiers = room.module::<SoldierTable>();
-        let human = room.prepare_player(11)?;
-        let bot = room.add_bot(50, 3)?;
-        room.modes()
-            .borrow_mut()
-            .set_axis_mode(AxisMode::EveryFive);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<TurnManager>()
-            .borrow_mut()
-            .set_turn_mode(TurnMode::SimultaneousTurns);
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5),
-            || versus(&soldiers, modules, human, bot),
-        );
-        Some(())
+    fn setup_level_11(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let turn_manager = modules.borrow_mut().get_module::<GraphwarTurnManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 11".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 3);
+            event_handler.process_events();
+
+            let bot_id = state_manager.borrow_mut().request_new_player(connection_id);
+            event_handler.process_events();
+            if let Some(bot_id) = bot_id {
+                team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
+                event_handler.process_events();
+
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id, player_id: bot_id, level: 50,
+                }));
+                event_handler.process_events();
+
+                state_manager.borrow_mut().set_player_num_soldiers(bot_id, 3);
+                event_handler.process_events();
+
+                mode_manager.borrow_mut().set_axis_mode(AxisMode::EveryFive);
+                mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+                turn_manager.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
+
+                let generator = GraphwarLevelGenerator {
+                    container: Rc::downgrade(modules),
+                    event_queue: event_queue.clone(),
+                };
+                generator.generate_level_custom(
+                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5)),
+                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
+                );
+                state_manager.borrow_mut().start_game();
+                Some(())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 12 (1 soldier, 1 target, 5 turns, center obstacle, `OnlyMain` axes).
-    fn setup_level_12(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(12)?;
-        room.add_targets(1);
-        room.modes()
-            .borrow_mut()
-            .set_axis_mode(AxisMode::OnlyMain);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(5));
-        room.generate_and_start(
-            || center_obstacle(modules),
-            || {
-                TargetAttempt::read(&targets, &soldiers, &positions)
-                    .barrier(modules, Barrier::HitOnly)
-            },
-        );
-        Some(())
+    fn setup_level_12(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 12".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_axis_mode(AxisMode::OnlyMain);
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(5));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| center_obstacle(modules)),
+                Box::new(|| {
+                    TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
+                        .barrier(modules, Barrier::HitOnly)
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 13 (1 soldier, 2 all-in-one-shot targets, 5 turns, `OnlyMain` axes).
-    fn setup_level_13(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(13)?;
-        room.add_targets(2);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .reset_targets_on_partial_hit = true;
-        room.modes()
-            .borrow_mut()
-            .set_axis_mode(AxisMode::OnlyMain);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(5));
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
-            || {
-                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
-                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                attempt.connected(modules, &ids, false)
-            },
-        );
-        Some(())
+    fn setup_level_13(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 13".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().reset_targets_on_partial_hit = true;
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_axis_mode(AxisMode::OnlyMain);
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(5));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
+                Box::new(|| {
+                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
+                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                    attempt.connected(modules, &ids, false)
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 14 (4 soldiers vs. difficulty-100 bot, `SimultaneousTurns`, `OnlyMain` axes).
-    fn setup_level_14(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let soldiers = room.module::<SoldierTable>();
-        let human = room.prepare_player(14)?;
-        let bot = room.add_bot(100, 4)?;
-        room.modes()
-            .borrow_mut()
-            .set_axis_mode(AxisMode::OnlyMain);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<TurnManager>()
-            .borrow_mut()
-            .set_turn_mode(TurnMode::SimultaneousTurns);
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5),
-            || versus(&soldiers, modules, human, bot),
-        );
-        Some(())
+    fn setup_level_14(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let turn_manager = modules.borrow_mut().get_module::<GraphwarTurnManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 14".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 4);
+            event_handler.process_events();
+
+            let bot_id = state_manager.borrow_mut().request_new_player(connection_id);
+            event_handler.process_events();
+            if let Some(bot_id) = bot_id {
+                team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
+                event_handler.process_events();
+
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id, player_id: bot_id, level: 100,
+                }));
+                event_handler.process_events();
+
+                state_manager.borrow_mut().set_player_num_soldiers(bot_id, 4);
+                event_handler.process_events();
+
+                mode_manager.borrow_mut().set_axis_mode(AxisMode::OnlyMain);
+                mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+                turn_manager.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
+
+                let generator = GraphwarLevelGenerator {
+                    container: Rc::downgrade(modules),
+                    event_queue: event_queue.clone(),
+                };
+                generator.generate_level_custom(
+                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5)),
+                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
+                );
+                state_manager.borrow_mut().start_game();
+                Some(())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 15 (5 soldiers vs. difficulty-250 bot, `NoAxis`).
-    fn setup_level_15(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let soldiers = room.module::<SoldierTable>();
-        let human = room.prepare_player(15)?;
-        let bot = room.add_bot(250, 5)?;
-        room.modes().borrow_mut().set_axis_mode(AxisMode::NoAxis);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<TurnManager>()
-            .borrow_mut()
-            .set_turn_mode(TurnMode::SequentialTurns);
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
-            || versus(&soldiers, modules, human, bot),
-        );
-        Some(())
+    fn setup_level_15(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let turn_manager = modules.borrow_mut().get_module::<GraphwarTurnManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 15".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 5);
+            event_handler.process_events();
+
+            let bot_id = state_manager.borrow_mut().request_new_player(connection_id);
+            event_handler.process_events();
+            if let Some(bot_id) = bot_id {
+                team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
+                event_handler.process_events();
+
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id, player_id: bot_id, level: 250,
+                }));
+                event_handler.process_events();
+
+                state_manager.borrow_mut().set_player_num_soldiers(bot_id, 5);
+                event_handler.process_events();
+
+                mode_manager.borrow_mut().set_axis_mode(AxisMode::NoAxis);
+                mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+                turn_manager.borrow_mut().set_turn_mode(TurnMode::SequentialTurns);
+
+                let generator = GraphwarLevelGenerator {
+                    container: Rc::downgrade(modules),
+                    event_queue: event_queue.clone(),
+                };
+                generator.generate_level_custom(
+                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
+                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
+                );
+                state_manager.borrow_mut().start_game();
+                Some(())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 16 (1 soldier, 1 target, `DiffEqFunction`, no obstacles, bounded target slope).
-    fn setup_level_16(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(16)?;
-        room.add_targets(1);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.modes()
-            .borrow_mut()
-            .set_function_mode(FunctionMode::DiffEqFunction);
-        room.generate_and_start(
-            || { clear_terrain(modules); },
-            || TargetAttempt::read(&targets, &soldiers, &positions).slope(),
-        );
-        Some(())
+    fn setup_level_16(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 16".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| { clear_terrain(modules); }),
+                Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 17 (1 soldier, 2 all-in-one-shot targets, 6 turns, `DiffEqFunction`).
-    fn setup_level_17(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let (targets, soldiers, positions) = room.target_tables();
-        room.prepare_player(17)?;
-        room.add_targets(2);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .reset_targets_on_partial_hit = true;
-        room.modes()
-            .borrow_mut()
-            .set_function_mode(FunctionMode::DiffEqFunction);
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.module::<GraphwarGameStateManager>()
-            .borrow_mut()
-            .set_turn_limit(Some(6));
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
-            || {
-                let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
-                let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                attempt.connected(modules, &ids, true)
-            },
-        );
-        Some(())
+    fn setup_level_17(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let target_manager = modules.borrow_mut().get_module::<GraphwarTargetManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+        let pos_manager = modules.borrow_mut().get_module::<GraphwarPlanePosManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 17".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().add_target(GraphwarTeam::Team2);
+            state_manager.borrow_mut().reset_targets_on_partial_hit = true;
+            event_handler.process_events();
+
+            mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
+            mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+            state_manager.borrow_mut().set_turn_limit(Some(6));
+
+            let generator = GraphwarLevelGenerator {
+                container: Rc::downgrade(modules),
+                event_queue: event_queue.clone(),
+            };
+            generator.generate_level_custom(
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
+                Box::new(|| {
+                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
+                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
+                    attempt.connected(modules, &ids, true)
+                }),
+            );
+            state_manager.borrow_mut().start_game();
+            Some(())
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 18 (3 soldiers vs. difficulty-100 bot, `DiffEqFunction`).
-    fn setup_level_18(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let soldiers = room.module::<SoldierTable>();
-        let human = room.prepare_player(18)?;
-        let bot = room.add_bot(100, 3)?;
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.modes()
-            .borrow_mut()
-            .set_function_mode(FunctionMode::DiffEqFunction);
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
-            || versus(&soldiers, modules, human, bot),
-        );
-        Some(())
+    fn setup_level_18(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 18".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 3);
+            event_handler.process_events();
+
+            let bot_id = state_manager.borrow_mut().request_new_player(connection_id);
+            event_handler.process_events();
+            if let Some(bot_id) = bot_id {
+                team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
+                event_handler.process_events();
+
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id, player_id: bot_id, level: 100,
+                }));
+                event_handler.process_events();
+
+                state_manager.borrow_mut().set_player_num_soldiers(bot_id, 3);
+                event_handler.process_events();
+
+                mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+                mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
+
+                let generator = GraphwarLevelGenerator {
+                    container: Rc::downgrade(modules),
+                    event_queue: event_queue.clone(),
+                };
+                generator.generate_level_custom(
+                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
+                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
+                );
+                state_manager.borrow_mut().start_game();
+                Some(())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 19 (4 soldiers vs. difficulty-100 bot, `DiffEqFunction`, `OnlyMain` axes).
-    fn setup_level_19(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let soldiers = room.module::<SoldierTable>();
-        let human = room.prepare_player(19)?;
-        let bot = room.add_bot(100, 4)?;
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.modes()
-            .borrow_mut()
-            .set_axis_mode(AxisMode::OnlyMain);
-        room.modes()
-            .borrow_mut()
-            .set_function_mode(FunctionMode::DiffEqFunction);
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10),
-            || versus(&soldiers, modules, human, bot),
-        );
-        Some(())
+    fn setup_level_19(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 19".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 4);
+            event_handler.process_events();
+
+            let bot_id = state_manager.borrow_mut().request_new_player(connection_id);
+            event_handler.process_events();
+            if let Some(bot_id) = bot_id {
+                team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
+                event_handler.process_events();
+
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id, player_id: bot_id, level: 100,
+                }));
+                event_handler.process_events();
+
+                state_manager.borrow_mut().set_player_num_soldiers(bot_id, 4);
+                event_handler.process_events();
+
+                mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+                mode_manager.borrow_mut().set_axis_mode(AxisMode::OnlyMain);
+                mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
+
+                let generator = GraphwarLevelGenerator {
+                    container: Rc::downgrade(modules),
+                    event_queue: event_queue.clone(),
+                };
+                generator.generate_level_custom(
+                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
+                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
+                );
+                state_manager.borrow_mut().start_game();
+                Some(())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 
     /// Sets up Campaign Level 20 (5 soldiers vs. difficulty-250 bot, `DiffEqFunction`, `NoAxis`, `min_count = 15`).
-    fn setup_level_20(room: &mut CampaignSetup) -> Option<()> {
-        let modules = room.modules;
-        let soldiers = room.module::<SoldierTable>();
-        let human = room.prepare_player(20)?;
-        let bot = room.add_bot(250, 5)?;
-        room.modes().borrow_mut().set_time_mode(TimeMode::TimerInf);
-        room.modes().borrow_mut().set_axis_mode(AxisMode::NoAxis);
-        room.modes()
-            .borrow_mut()
-            .set_function_mode(FunctionMode::DiffEqFunction);
-        room.generate_and_start(
-            || GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15),
-            || versus(&soldiers, modules, human, bot),
-        );
-        Some(())
+    fn setup_level_20(
+        connection_id: u32,
+        modules: &Modules,
+        event_queue: &Rc<RefCell<GraphwarEventQueue>>,
+        event_handler: &mut GraphwarEventHandler,
+    ) -> Option<()> {
+        let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
+        let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
+        let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
+        let mode_manager = modules.borrow_mut().get_module::<GraphwarModeManager>().unwrap();
+        let soldier_manager = modules.borrow_mut().get_module::<GraphwarSoldierManager>().unwrap();
+
+        let player_id = player_manager.borrow_mut().get_players_from_connection(connection_id).first().copied();
+        if let Some(player_id) = player_id {
+
+            state_manager.borrow_mut().set_name("Level 20".to_owned());
+            event_handler.process_events();
+
+            team_manager.borrow_mut().add_to_team(player_id, GraphwarTeam::Team1);
+            event_handler.process_events();
+
+            state_manager.borrow_mut().set_player_num_soldiers(player_id, 5);
+            event_handler.process_events();
+
+            let bot_id = state_manager.borrow_mut().request_new_player(connection_id);
+            event_handler.process_events();
+            if let Some(bot_id) = bot_id {
+                team_manager.borrow_mut().add_to_team(bot_id, GraphwarTeam::Team2);
+                event_handler.process_events();
+
+                event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(ge::BotAddedEvent {
+                    connection_id, player_id: bot_id, level: 250,
+                }));
+                event_handler.process_events();
+
+                state_manager.borrow_mut().set_player_num_soldiers(bot_id, 5);
+                event_handler.process_events();
+
+                mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
+                mode_manager.borrow_mut().set_axis_mode(AxisMode::NoAxis);
+                mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
+
+                let generator = GraphwarLevelGenerator {
+                    container: Rc::downgrade(modules),
+                    event_queue: event_queue.clone(),
+                };
+                generator.generate_level_custom(
+                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15)),
+                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
+                );
+                state_manager.borrow_mut().start_game();
+                Some(())
+            } else {
+                None
+            }
+        } else {
+            None
+        }
     }
 }
 
