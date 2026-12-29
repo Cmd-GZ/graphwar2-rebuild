@@ -3,7 +3,13 @@
 import argparse
 from pathlib import Path
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-from player_machine import Machine, TCP_HANDLER, rustc_196
+from campaign_dispatch import calls, function_insns
+from capstone.x86_const import X86_OP_MEM, X86_REG_RIP
+from legacy_manager_sites import legacy_manager
+from legacy_room import called
+from module_registration import INSERT
+from player_machine import CX, Machine, TCP_HANDLER, rustc_196
+from result_authority_player import port_payload_register
 import struct
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, arm64_const as a, x86_const as x
 from client_wait_oracle import HANDLER, PLAYERS, Wait, cases, elf_targets, mach_targets
@@ -52,7 +58,18 @@ def windows():
 class Player(Machine):
     rc = LinuxOracle.rc
     module_container = Modules.module_container
-    add_module = LinuxOracle.add_module
+
+    def add_module(self, container, add, module):
+        if isinstance(add, int):
+            return LinuxOracle.add_module(self, container, add, module)
+        # The 1.96 TCP add is inlined. Use the client's TypeId, vtable and
+        # actual HashMap::insert with the same synthetic strong clone.
+        insert, key, vtable = add
+        strong = self.rq(module)
+        self.wq(module, strong + 1)
+        previous = self.invoke(insert, container + 24, key, module, vtable)
+        assert previous == 0
+        assert self.rq(module) == strong + 1 and self.rq(container + 48) == 1
 
     def wq(self, pc, x):
         self.wr(pc, struct.pack("<Q", x))
@@ -91,36 +108,112 @@ class Player(Machine):
         print(f"inline calls {a:#x} -> {wait:#x}, {b:#x} -> {server:#x} (static only)")
 
 
+def inlined_tcp(e, game, wait, cname, legacy):
+    """Resolve both registrations and observe TCP lookup inside its registry borrow."""
+    reg = "gw2_rebuild::graphwar_module_container::GraphwarModuleContainer"
+    new = e.one(game + "new")
+    sites = list(calls(e, new))
+
+    def registration(constructor):
+        ctor = e.one(constructor + "::new")
+        [(start, end, target)] = [
+            (a[1], b[0], b[2]) for a, b in zip(sites, sites[1:]) if a[2] == ctor
+        ]
+        return start, end, target
+
+    if legacy:
+        tcp = TCP_HANDLER.replace("<std::net::tcp::TcpStream>", "<S>")
+        insert_name = "hashbrown::map::HashMap<K,V,S,A>::insert"
+        add_name, getter = reg + "::add_module", reg + "::get_module"
+        wrapper = game + "get_module"
+        hasher = "core::hash::BuildHasher::hash_one"
+    else:
+        tcp, cname = f"<{TCP_HANDLER}>", f"<{cname}>"
+        insert_name = INSERT
+        add_name = f"<{reg}>::add_module::{cname}"
+        getter = f"<{reg}>::get_module::{cname}"
+        wrapper = game + "get_module::" + tcp
+        hasher = (
+            "<std::hash::random::RandomState as core::hash::BuildHasher>"
+            "::hash_one::<&core::any::TypeId>"
+        )
+    start, end, insert = registration(tcp)
+    _, _, add = registration(cname)
+    assert insert in e.sites(insert_name) and add in e.sites(add_name)
+    refs = [
+        (i.mnemonic, i.reg_name(i.operands[0].reg), i.address + i.size + i.disp)
+        for i in function_insns(e, new)
+        if start <= i.address < end
+        and len(i.operands) == 2
+        and i.operands[1].type == X86_OP_MEM
+        and i.operands[1].mem.base == X86_REG_RIP
+    ]
+    [(_, _, key), (_, _, vtable)] = refs
+    assert refs == [("movups", "xmm0", key), ("lea", "rcx", vtable)]
+    get = called(e, wait, wrapper, 2)
+    assert all(
+        called(e, e.one(game + name), wrapper, 1) == get
+        for name in ("connect", "disconnect")
+    )
+    # At wrapper entry the registry is still unborrowed. Observe the
+    # TypeId hash call inside the borrow so Wait checks the same counts.
+    hash_one = called(e, get, hasher, 1)
+    [borrow] = [pc for pc, _, target in calls(e, get) if target == hash_one]
+
+    def verify(u, *_):
+        assert u.reg_read(x.UC_X86_REG_RSI) == key, "TCP lookup key"
+
+    e.uc.hook_add(UC_HOOK_CODE, verify, begin=borrow, end=borrow)
+    return (
+        {HANDLER: (insert, key, vtable), PLAYERS: add},
+        {HANDLER: borrow, PLAYERS: called(e, wait, getter, 1)},
+    )
+
+
 def player(path, require_setup, mutant):
     e = Player(path)
+    old = rustc_196(path)
     game = "<gw2_rebuild::graphwar_game_client::GraphwarGameClient>::"
     back = "<gw2_rebuild::graphwar_backend::GraphwarBackend>::setup_level"
+    room = "<gw2_rebuild::graphwar_game_server::GraphwarGameServer>::setup_level"
     assert not any(
         n.startswith((back + "::<", game + "wait_for_players::<")) for _, n in e.symbols
     )
+    legacy = legacy_manager(e, "graphwar_game_client::GraphwarGameClient")
+    if legacy:
+        assert old and not any(n == game + "wait_for_players" for _, n in e.symbols)
+        game, back, room = [n[1:].replace(">::", "::") for n in (game, back, room)]
     wait = e.one(game + "wait_for_players")
-    send = e.one(
-        "<std::sync::mpmc::Sender<gw2_rebuild::graphwar_game_server::RxTxData>>::send"
-    )
-    server = e.one(
-        "<gw2_rebuild::graphwar_game_server::GraphwarGameServer>::setup_level"
-    )
+    server = e.one(room)
     backend = (
         e.one(back) if require_setup or any(n == back for _, n in e.symbols) else None
     )
     if backend is None:
         e.inline_calls(wait, server)
     cname = "gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager"
-    [collect] = [
-        pc
-        for pc, s in e.symbols
-        if "Filter<std::collections::hash::map::Iter<u32, u32>" in s
-        and all(
-            f"<{cname}>::get_players_from_connection::{{closure#{j}}}" in s
-            for j in (0, 1)
+    if legacy:
+        send = called(e, server, "std::sync::mpmc::Sender<T>::send", 1)
+        collect = called(
+            e,
+            wait,
+            "<alloc::vec::Vec<T> as alloc::vec::spec_from_iter_nested::"
+            "SpecFromIterNested<T,I>>::from_iter",
+            1,
         )
-        and s.endswith("::from_iter")
-    ]
+    else:
+        send = e.one(
+            "<std::sync::mpmc::Sender<gw2_rebuild::graphwar_game_server::RxTxData>>::send"
+        )
+        [collect] = [
+            pc
+            for pc, s in e.symbols
+            if "Filter<std::collections::hash::map::Iter<u32, u32>" in s
+            and all(
+                f"<{cname}>::get_players_from_connection::{{closure#{j}}}" in s
+                for j in (0, 1)
+            )
+            and s.endswith("::from_iter")
+        ]
 
     def index(method):
         return {
@@ -130,7 +223,14 @@ def player(path, require_setup, mutant):
             for k, v in [(HANDLER, TCP_HANDLER), (PLAYERS, cname)]
         }
 
-    # Mutation tests change only the private emulator's code bytes.
+    if legacy or (
+        old and any(n == game + f"get_module::<{TCP_HANDLER}>" for _, n in e.symbols)
+    ):
+        add, get = inlined_tcp(e, game, wait, cname, legacy)
+    else:
+        add, get = index("add_module"), index("get_module")
+
+    # Mutations affect only this guest's code or call arguments.
     if mutant == "sleep":
         [ins] = [
             i
@@ -147,11 +247,25 @@ def player(path, require_setup, mutant):
             for i in e.code(backend)
             if i.mnemonic == "cmp" and i.op_str.startswith("dword ptr [rdi + 0x60],")
         ]
-        assert ins.bytes[-1] == 0xFE
-        e.wr(ins.address + ins.size - 1, b"\xfd")
+        assert ins.bytes[-1] == (4 if old else 0xFE)
+        e.wr(ins.address + ins.size - 1, b"\x05" if old else b"\xfd")
         print(f"mutant: unrecognized missing server at {ins.address:#x}")
+    elif mutant == "argument":
+        if isinstance(add[HANDLER], tuple):
+            pc = get[HANDLER]
+            assert e.rd(pc - 7, 3) == b"\x48\x8d\x35"
+            e.wr(pc - 4, bytes([e.rd(pc - 4, 1)[0] ^ 1]))
+            print(f"mutant: wrong lookup TypeId at {pc:#x}")
+        else:
+            assert port_payload_register(e, send) == CX
+
+            def corrupt(u, *_):
+                u.reg_write(x.UC_X86_REG_RDX, u.reg_read(x.UC_X86_REG_RDX) ^ 8)
+
+            e.uc.hook_add(UC_HOOK_CODE, corrupt, begin=send, end=send)
+            print(f"mutant: wrong channel pointer at {send:#x}")
     pcs = wait, e.one(game + "process"), e.one("std::thread::functions::sleep"), collect
-    w = Wait(e, False, pcs, index("add_module"), index("get_module"), None)
+    w = Wait(e, False, pcs, add, get, None)
     assert not e.blocks
     return str(path), w, backend, server, send, e.blocks
 
@@ -218,8 +332,18 @@ def check(name, w, backend, handoff, send, live, negative):
     poison = 0xBEEFC0FFEE7856A5
     linux = name == "linux" or isinstance(e, Player)
 
+    # Some players pass (tag, channel, &String) instead of (&Sender, &String).
+    # Determine the ABI from the callee before examining any caller reads.
+    split = isinstance(e, Player) and port_payload_register(e, send) == CX
+    if split:
+        channel = e.alloc(16)
+        e.wq(server + 8, channel)
+
     def mem(_, access, address, size, value, label):
-        assert size == (8 if arm or label == "client" else 4), (name, label, size)
+        at = {"server": server, "client": w.client, "channel": server + 8}
+        assert address == at[label], (name, label, address)
+        wide = arm or label == "client" or (split and "handoff" in seen)
+        assert size == (8 if wide else 4), (name, label, size)
         if label == "server" and seen:
             assert w.events == trace[case]
         seen.append(label)
@@ -235,12 +359,16 @@ def check(name, w, backend, handoff, send, live, negative):
             if linux and state == unsent:
                 u.reg_write(x.UC_X86_REG_RAX, poison)
         elif pc == send:
-            out, chan, string = (
-                (u.reg_read(a.UC_ARM64_REG_X8), arg0, arg1)
-                if arm
-                else (arg0, arg1, arg2)
-            )
-            assert chan == server
+            if split:
+                assert (arg1, arg2) == (state, channel), "split sender arguments"
+                out, string = arg0, u.reg_read(CX)
+            else:
+                out, chan, string = (
+                    (u.reg_read(a.UC_ARM64_REG_X8), arg0, arg1)
+                    if arm
+                    else (arg0, arg1, arg2)
+                )
+                assert chan == server
             v = e.rd(string, 24)
             cap, p, n = struct.unpack("<3Q", v)
             assert n == cap == len(payload) and (
@@ -253,6 +381,8 @@ def check(name, w, backend, handoff, send, live, negative):
 
     for address, label in [(server, "server"), (w.client, "client")]:
         e.uc.hook_add(UC_HOOK_MEM_READ, mem, label, address, address + 7)
+    if split:
+        e.uc.hook_add(UC_HOOK_MEM_READ, mem, "channel", server + 8, server + 15)
     for address, label in [(w.wait, "wait"), (handoff, "handoff"), (send, "send")]:
         if address:
             e.uc.hook_add(UC_HOOK_CODE, call, label, address, address)
@@ -283,6 +413,7 @@ def check(name, w, backend, handoff, send, live, negative):
                 ["wait"]
                 + (["handoff"] if handoff else [])
                 + ["server"]
+                + (["channel"] if split and state != unsent else [])
                 + (["send"] if state != unsent else [])
             )
         if negative and go:
@@ -327,7 +458,7 @@ def main():
     )
     m.add_argument(
         "--mutant",
-        choices=["sleep", "server"],
+        choices=["sleep", "server", "argument"],
         help="alter Linux candidate in memory; should fail",
     )
     args = ap.parse_args()

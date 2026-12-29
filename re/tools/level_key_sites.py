@@ -10,10 +10,12 @@ import argparse
 from pathlib import Path
 from struct import pack
 
+import capstone as cs
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 from unicorn import arm64_const as arm, x86_const as x86
 
 from android_grid import symbols
+from linux_history_contracts import CS, relative
 from macos_machine import MachMachine
 from macos_symbols import images
 from module_container_oracle import AndroidOracle
@@ -259,6 +261,32 @@ def method(m, owner, name, *, optional=False):
     return matches.pop()
 
 
+def callee(m, i):
+    if i.mnemonic not in ("bl", "call"):
+        return None
+    if i.operands[0].type == cs.CS_OP_IMM:
+        return i.operands[0].imm
+    slot = relative(i)
+    return m.rq(slot) if slot is not None else None
+
+
+def dispatch_edges(m, button, end):
+    """Map both real branches by callee. Code layout may reorder the blocks."""
+    if any(n.endswith("::CommandBusHost>::on_start_level") for _, n in m.symbols):
+        raise AssertionError("separate level handler in dispatch build")
+    targets = [method(m, "GraphwarBackend", name) for name in ACTIONS]
+    eq(len(set(targets)), 3)
+    edges = [{} for _ in targets]
+    for ins in CS.disasm(m.rd(button, end - button), button):
+        target = callee(m, ins)
+        if target in targets:
+            edges[targets.index(target)][ins.address] = ins.address + ins.size
+    counts = [len(group) for group in edges]
+    if counts != [2, 2, 1]:
+        raise AssertionError(("backend calls inside dispatcher", counts))
+    return targets, edges
+
+
 class LinuxProbe(Probe):
     """Trace Linux with the same trials, retaining codegen differences."""
 
@@ -268,6 +296,7 @@ class LinuxProbe(Probe):
         self.variant = variant
         self.rc_offset = 0x168 if variant.endswith("player") else 0x1668
         self.original = variant == "original"
+        self.dispatch = variant.startswith("dispatch/")
         self.inline = variant.startswith("inline/")
         from player_machine import rustc_196
 
@@ -286,7 +315,7 @@ class LinuxProbe(Probe):
             )
             is None
         )
-        if not self.original:
+        if not self.original and not self.dispatch:
             self.owners = (0, 1, 1) if self.client_inlined else (0, 0, 0)
         self.attach()
         if self.original:
@@ -300,10 +329,14 @@ class LinuxProbe(Probe):
                 self.hook(pc, i)
             return
         self.button = method(m, "GraphwarRootNode", "process_button_pressed")
-        self.handler = m.pick("::CommandBusHost>::on_start_level")
-        m.uc.hook_add(
-            UC_HOOK_CODE, self.handler_entry, begin=self.handler, end=self.handler
-        )
+        if self.dispatch:
+            self.end = min(addr for addr, _ in m.symbols if addr > self.button)
+            self.targets, self.edges = dispatch_edges(m, self.button, self.end)
+        else:
+            self.handler = m.pick("::CommandBusHost>::on_start_level")
+            m.uc.hook_add(
+                UC_HOOK_CODE, self.handler_entry, begin=self.handler, end=self.handler
+            )
         if not self.inline:
             for i, name in enumerate(ACTIONS):
                 self.hook(method(m, "GraphwarBackend", name), i)
@@ -436,14 +469,28 @@ class LinuxProbe(Probe):
             self.m.wq(rc + 0x78, 0 if i else self.no_server)
             self.m.wq(rc + 0x1F8, 0)
         result = super().trial(*args, **kwargs)
-        eq(self.handler_count, 0 if self.original else 1)
+        eq(self.handler_count, 0 if self.original or self.dispatch else 1)
+        if self.dispatch and result != [("key", 0xB0)]:
+            self.check_dispatch(3)
         return result
+
+    def check_dispatch(self, count):
+        """The Linux player must call the backend directly in the button branch."""
+        eq(sorted(self.calls), list(range(count)))
+        sites = []
+        for i in range(count):
+            eq(self.calls[i] in self.edges[i], True)
+            sites.extend(
+                (self.pcs[f"rc{i + 1}"], self.pcs[f"take{i + 1}"], self.calls[i])
+            )
+        eq(all(self.button <= pc < self.end for pc in sites), True)
+        eq(len(set(sites)), 3 * count)
 
     def reject_wrong_backend(self):
         # Keep the level constant. Test the observed RefCell borrow, with
         # only the predicted receiver sequence inverted.
         owners = self.owners
-        self.owners = (0, 0, 0) if self.original else (0, 1, 2)
+        self.owners = (0, 0, 0) if owners == (0, 1, 2) else (0, 1, 2)
         try:
             self.trial(b"level_2", {}, rotate=True)
         except AssertionError as err:
@@ -500,6 +547,13 @@ def linux_checks(cfg):
                 method(m, "GraphwarBackend", "setup_level", optional=True) is not None
             )
             label = kind if direct else "inline/" + kind
+            if not any(
+                n.endswith("::CommandBusHost>::on_start_level") for _, n in m.symbols
+            ):
+                eq(direct, True)
+                label = "dispatch/" + kind
+            if cfg.dispatch:
+                eq(label, "dispatch/" + kind)
             p = LinuxProbe(label, m)
             p.run(cfg.negative)
             if p.owners != (0, 1, 2):
@@ -510,9 +564,16 @@ def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--check", required=True, action="store_true")
     args.add_argument("--negative", action="store_true")
+    args.add_argument(
+        "--dispatch",
+        action="store_true",
+        help="require direct backend calls inside the player button dispatcher",
+    )
     args.add_argument("--player", type=Path, action="append", default=[])
     args.add_argument("--video", type=Path, action="append", default=[])
     cfg = args.parse_args()
+    if cfg.dispatch and not (cfg.player or cfg.video):
+        args.error("--dispatch needs a player or video build")
     if not __debug__:
         args.error("run without -O, imported machines use assertions")
     linux_checks(cfg)

@@ -18352,7 +18352,7 @@ common=(--snapshot "$R" --bins "$B" --variants "$OUT/variants.jsonl"
 - [同一实例](../tools/level_same_cell.py)在三次读引用前、三次调用前与最后一次归还后分别进入七个独占包装。294 次均拒绝第二份根独占。另 42 次日志入口只跟到线程局部存储。核对原实例、根、后端和外层独占字，24 个反例均被拒绝。
 - [附加命令](../tools/level_nested_queue.py)在第一次调用前和第二次读取前用普通按钮闭包分别发送 `toggle_mute`、`start_level`。同一帧第一次按钮处理返回后才依次投递到其余两个按钮入口，跳过两个附加命令的正文。四帧成功各有事件 30、22 和一次 `level_1`。两帧无端口仍调用设置关卡，未出现上述事件和关卡命令。36 个反例均被拒绝。
 
-〔未知〕真实引擎中能否在三步之间合法替换后端引用。两种模拟未展示这样的路径。C-33 保留，不在生产代码强制重读。
+〔未知〕真实引擎中能否在三步之间合法替换后端引用。两种模拟未展示这样的路径。当时保留 C-33，没有在生产代码强制重读。旧入口合并的具体阶段及后续裁决见 §811–812。
 
 ```bash
 # P 指向有 Unicorn、Capstone 的 Python。普通和录像库用 1.99.1，另外两库见 §741。
@@ -19843,3 +19843,95 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_selftest_polygons
 .reference/venv/bin/python re/tools/fde_dependencies.py --check
 .reference/venv/bin/python -m unittest discover -s re/tools -p test_fde_cleanup.py
 ```
+
+## 811. 旧选关入口何时复用了后端
+
+〔观测〕取 `044c4fdd` 的 Linux 普通玩家源码。分别用 rustc 1.96.0 和 1.99.1 构建常规版、对本包禁用 LLVM 默认优化流水线的对照版和打印常规优化过程的跟踪版。每种编译器单独比较。〔逐位〕同一编译器三份 MIR 文件相同，跟踪与常规两份最终 LLVM IR 和动态库分别相同。
+
+〔观测〕[旧入口检查](../tools/level_llvm_loads.py)限定 `CommandBusHost::on_start_level` 一项。在成功路径上，MIR 的 bb1、bb3、bb5 分别复制根的第 11 号字段内指针，经 bb14、bb16、bb18 进入开服、连本地客户端、设置关卡，每步返回后各自释放一次独占。两种编译器的起始 LLVM IR 都三次计算根偏移 360 的地址，三次载入指针。
+
+- 〔观测〕只计指定函数的 LLVM 新优化器转储，逐份截到当前函数末尾。两版第 10 份、第一次 `EarlyCSEPass` 后，地址计算从三次变一次，指针仍载入三次。紧随另一轮 `SROAPass` 的第二次 `EarlyCSEPass` 才把载入合为一次。1.96.0 和 1.99.1 中分别在第 28 和 25 份看到该变化。四个反例分别改调用名、优化名、跟踪尾部和字段偏移。
+- 〔观测〕保持关卡键，在私有模拟器中由替身在前两步返回前改写后端。两版禁用流水线的库均取 A、B、C，两版常规库均取 A、A、A。稳定引用下每步仍独占、归还同一单元。所有实验都替换了部分后端调用，边界随实际内联而异。
+- 〔推断〕旧源码在这里发生的合并有直接的中间结果支持。禁用整组优化还改变了其他内联决定，不能只由最终两库认定是某一个开关，更不能反推作者使用过什么属性。没有向玩家代码加入易失读取、别名转换或编译屏障。
+
+复跑用 Bash。`TOP` 是现行工具所在仓库，`P` 是含依赖的 Python，`T` 是全新绝对目录。按 §741 准备 Cargo 离线依赖。分别将两套工具链的 `bin` 放到 PATH 最前面，使用不同的 `T`。不沿用项目外的编译选项。
+
+```bash
+set -euo pipefail
+mkdir -p "$T/source"
+git -C "$TOP" archive 044c4fdd | tar -xf - -C "$T/source"
+cd "$T/source"
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+export CARGO_INCREMENTAL=0
+probe="$TOP/re/tools/level_llvm_loads.py"
+build_level_ir() {
+    local output="$1"
+    shift
+    CARGO_TARGET_DIR="$T/$output" cargo rustc --offline --locked --release \
+        --lib -p gw2-rebuild --no-default-features --features player-build \
+        -- --emit=mir,llvm-ir "$@"
+}
+build_level_ir post
+build_level_ir pre -Cno-prepopulate-passes
+symbol=$("$P" -B "$probe" --symbol "$T/post")
+build_level_ir logged -Cllvm-args=-print-after-all \
+    "-Cllvm-args=-filter-print-funcs=$symbol" >"$T/trace" 2>&1
+"$P" -B "$probe" --check --negative --post "$T/post" --pre "$T/pre" \
+    --logged "$T/logged" --trace "$T/trace"
+```
+
+〔观测〕再固定 rustc 1.96.0、普通玩家源码和标准优化流程，仅对当前包分别给出 `-Zmutable-noalias=yes` 和 `no`。〔逐位〕两份 MIR 相同。〔观测〕两边的根字段地址都只计算一次。前者的 `%self` 带 `noalias`，载入一次，人工轮换仍取 A、A、A。后者没有该标注，载入三次，取 A、B、C。两库均内联建关的前置判断。本实验让替换的 C 持有就绪客户端，否则它没有经过第二步建连，可能提前返回。这是人工构造的区分条件。该选项作用于本包的可变引用，不能把结果缩小为只改了这一个形参。1.99.1 报选项未知，未计入这个对照。
+
+```bash
+# 仅用于上述旧源码的 1.96.0 隔离实验，沿用本节函数及环境。
+for flag in yes no
+do
+    RUSTC_BOOTSTRAP=gw2_rebuild build_level_ir "alias-$flag" "-Zmutable-noalias=$flag"
+done
+"$P" -B "$probe" --negative --alias-pair "$T/alias-yes" "$T/alias-no"
+```
+
+## 812. 选关与建房在按钮分派内取得后端
+
+〔观测〕§752 的两次人工替换提供了原件选关的 A、B、C 及建房的 A、B 对照。按相同五个位置复测，分开判断根字段读取、独占、实际调用、归还和借用失败地点。保留当时的普通引用和模拟重入实验，轮换由探针显式写入，未要求游戏或引擎实际替换引用。
+
+〔观测〕将玩家构建的选关、建房两个分支内联进按钮分派。原来分开的开服、本地连接测试钩子只在研究区使用。仅合入两个分支的四份中间库，分派内对开服、连本地客户端、设置关卡的独立调用点各为 1、2、1。建房开服被内联。保留独立的 `GraphwarBackend::start_server` 后分别为 2、2、1。这里的两个 `inline(always)` 和一个 `inline(never)` 是为保留受测调用边界选的工程写法。〔未知〕作者的源文件是否有这些标注。两次建房调用与三次选关调用在机器码中的先后布局也不要求相同。
+
+〔观测〕[原件驱动](../tools/level_button_loans.py)复核 14 个平台及版本切片，其中目标 2.0.60 占 5 个。[玩家驱动](../tools/level_player_loans.py)在四库分别从稳定引用的五条失败分支取得位置，再用独立的模拟器和同一个原件驱动执行两次稳定引用、两次轮换及十次借用失败。每个位置分别预置共享占用和独占占用，到借用失败入口即停，核对先前调用、传入位置和引用头部，不执行展开。每份映像都拒绝五个跨分支错位反例。
+
+〔观测〕Linux 1.99.1 普通和录像、1.96.0 普通 legacy 和 v0 四库的选关分别读取三次，建房分别两次。换后端时实参依次属于 A、B、C 和 A、B。保持同一后端时各次独占、归还完整。选关失败位置为 `1641:26`、`1642:26`、`1644:26`，建房为 `1651:22`、`1652:22`。每组内部的行距及两组列差与原件一致，绝对行列及两组相对行距不同。进一步用[关卡键实验](../tools/level_key_sites.py)核对读取时机和错误接收者。要求分派内调用时，§752 结构的四份旧库和上述四份中间库均被拒绝。
+
+〔观测〕C-33 按已知分歧关闭，范围限上述人工替换和借用路径。〔未知〕真实界面有没有合法路径能在持有根独占时改写这一引用。若新构建在同一对照下复用旧接收者、借用位置合流，或找到能在两次调用之间替换后端的真实输入，须重开。未用本项替代等待、网络握手、引擎事件或其他平台玩家端的验收。
+
+```bash
+# 变量含义、原件和旧库命令见 §752，以下在当前仓库根执行。
+libs=(--player "$PLAYER" --player "$LEGACY" --player "$V0" --video "$VIDEO")
+"$P" -B re/tools/level_button_loans.py --check --negative
+"$P" -B re/tools/level_player_loans.py --check --negative --dispatch --paired "${libs[@]}"
+"$P" -B re/tools/level_key_sites.py --check --negative --dispatch "${libs[@]}"
+```
+
+## 813. 建关等待的调用约定和注册表
+
+〔观测〕恢复 §812 受测的独立调用后，旧[等待探针](../tools/setup_wait.py)在 1.99.1 两库读到 8 字节而要求 4 字节。1.96.0 的 v0 库找不到独立 TCP 注册，legacy 库按 v0 名称查不到等待方法。四次失败都发生在完成对照之前。
+
+〔观测〕1.99.1 会在后端入口按 4 字节检查是否有服务端。在交给服务端后，普通库 `0x3dd1fe`、录像库 `0x4041ce` 各读 8 字节标签，需要发送时另读通道指针。按发送者入口对 RSI 的第一处使用区分传参方式，再分别核对调用方的读取宽度、地址和顺序。拆开的标签、通道指针和字符串参数分别在 RSI、RDX、RCX，另一路保持发送者指针和字符串指针。
+
+〔观测〕1.96.0 两库 TCP 注册均内联。由客户端构造的相邻调用定位类型键、虚表和插入操作，以受控的引用计数执行实际插入。在查找的哈希调用处核对类型键和容器借用，另查连接和断连方法调用同一查找包装。legacy 路径按具名调用者区分去掉泛型实参后重名的函数。
+
+〔观测〕五份 2.0.60 原件和 §812 四库各完成 12 个受控等待、6 个建关用例，都进了独立入口。缺任一端即返回，两端都有时先等待后交给服务端，无发送者时也先等待。〔逐位〕空串和含 NUL 的非空键到发送参数时容量、长度和字节相符，非空键有独立缓冲。〔未知〕这些实验以替身控制处理、休眠和发送，发送只注入返回所有权的错误，不能证明实际网络时序或成功发送。
+
+```bash
+# libs 续 §812。后面的命令均为应在对应断言处失败的反例。
+"$P" -B re/tools/setup_wait.py --check --require-setup "${libs[@]}"
+"$P" -B re/tools/setup_wait.py --negative
+for lib in "$PLAYER" "$VIDEO" "$LEGACY" "$V0"
+do
+    for m in sleep server argument
+    do
+        "$P" -B re/tools/setup_wait.py --require-setup --mutant "$m" --player "$lib"
+    done
+done
+```
+
+〔观测〕原件颠倒读取顺序以及每库各三次突变合计 13 个反例，均在预期位置失败。`sleep` 改动一纳秒，`server` 改空服务端标签，`argument` 在 1.99.1 改通道指针、在 1.96.0 改查找键。仅改私有模拟器。

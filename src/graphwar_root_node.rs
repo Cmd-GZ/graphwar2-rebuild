@@ -497,9 +497,8 @@ pub trait CommandBusHost {
         self.on_show_pop_up(Screen::JoinLevelPopUp);
     }
     fn on_open_add_bot_popup(&mut self) {}
-    fn on_start_server(&mut self, _level: Option<&str>) {}
+    fn on_create_game(&mut self);
     fn on_stop_server(&mut self) {}
-    fn on_start_client_to_local_server(&mut self) {}
     fn on_start_client_to_remote_server(&mut self, _addr: std::net::SocketAddr) {}
     fn on_stop_client(&mut self) {}
     fn on_start_level(&mut self);
@@ -656,10 +655,7 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             *host.app_mode_mut() = AppMode::Multiplayer;
             host.on_show_screen(Screen::LanLobby);
         }
-        ButtonCommand::CreateGame => {
-            host.on_start_server(None);
-            host.on_start_client_to_local_server();
-        }
+        ButtonCommand::CreateGame => host.on_create_game(),
         ButtonCommand::ToggleMute => {
             host.on_toggle_mute();
         }
@@ -1342,6 +1338,7 @@ impl MediaCaptureHost for GraphwarRootNode {
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarRootNode {
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     fn start_local_server(
         &self,
         #[cfg(not(feature = "player-build"))] level: Option<&str>,
@@ -1356,10 +1353,8 @@ impl GraphwarRootNode {
         backend.start_server(self.requested_server_port);
     }
 
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     fn start_local_client(&self) {
-        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
-        self.backend.borrow_mut().start_client_to_local_server();
-        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         let _started = self.backend.borrow_mut()
             .try_local_client(GraphwarBackend::network_client);
         #[cfg(not(feature = "player-build"))]
@@ -1639,27 +1634,36 @@ impl CommandBusHost for GraphwarRootNode {
         }
     }
 
-    fn on_start_server(&mut self, _level: Option<&str>) {
-        self.start_local_server(
-            #[cfg(not(feature = "player-build"))]
-            _level,
-        );
-    }
-
-    fn on_start_client_to_local_server(&mut self) {
-        self.start_local_client();
-    }
-
+    #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
+    #[inline(always)]
     fn on_start_level(&mut self) {
-        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
         if let Some(level) = &self.selected_level {
             self.backend.borrow_mut().start_server(self.requested_server_port);
             self.backend.borrow_mut().start_client_to_local_server();
 
             self.backend.borrow_mut().setup_level(level);
         }
-        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
+    }
+
+    #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
+    #[inline(always)]
+    fn on_create_game(&mut self) {
+        self.backend.borrow_mut().start_server(self.requested_server_port);
+        self.backend.borrow_mut().start_client_to_local_server();
+    }
+
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
+    fn on_start_level(&mut self) {
         self.start_selected_level();
+    }
+
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
+    fn on_create_game(&mut self) {
+        self.start_local_server(
+            #[cfg(not(feature = "player-build"))]
+            None,
+        );
+        self.start_local_client();
     }
 
     fn on_join_address(&mut self) -> Option<std::net::SocketAddr> {

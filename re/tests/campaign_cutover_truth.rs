@@ -251,6 +251,12 @@ mod button_model;
 use button_model::{process_button_pressed, ModelHooks};
 
 impl ModelHooks for button_model::Model<'_, RecordingCommandHost> {
+    fn on_start_server(&mut self, _: Option<&str>) {
+        self.events.push("start_server".to_owned());
+    }
+    fn on_start_client_to_local_server(&mut self) {
+        self.events.push("start_client_local".to_owned());
+    }
     fn on_setup_level(&mut self, level_key: &str) {
         self.setup_levels.push(level_key.to_owned());
         self.events.push(format!("setup_level:{level_key}"));
@@ -275,14 +281,8 @@ impl CommandBusHost for button_model::Model<'_, RecordingCommandHost> {
             self.on_show_pop_up(Screen::AddBotPopUp);
         }
     }
-    fn on_start_server(&mut self, _: Option<&str>) {
-        self.events.push("start_server".to_owned());
-    }
     fn on_stop_server(&mut self) {
         self.events.push("stop_server".to_owned());
-    }
-    fn on_start_client_to_local_server(&mut self) {
-        self.events.push("start_client_local".to_owned());
     }
     fn on_start_client_to_remote_server(&mut self, addr: SocketAddr) {
         self.remote_addrs.push(addr);

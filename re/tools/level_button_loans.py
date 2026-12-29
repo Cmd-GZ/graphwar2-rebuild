@@ -14,7 +14,7 @@ import capstone as cs
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn import arm64_const as arm
 
-from level_key_sites import ACTIONS, MASK, eq
+from level_key_sites import ACTIONS, MASK, callee, eq
 from level_loan_history import ROOT, BACK, PROC, SOURCE, machines
 from level_root_slots import arm_methods
 from linux_history_contracts import DI, SI, DX, IP, SP, PTR, Guest, relative, word
@@ -135,15 +135,6 @@ def decode(cs_, m, pc, n):
     return list(cs_.disasm(m.rd(pc, n), pc))
 
 
-def callee(m, i):
-    if i.mnemonic not in ("bl", "call"):
-        return None
-    if i.operands[0].type == cs.CS_OP_IMM:
-        return i.operands[0].imm
-    slot = relative(i)
-    return m.rq(slot) if slot is not None else None
-
-
 def describe(version, arch, m, button, size, process, n, targets):
     a = arch in ("android", "arm64")
     cs_ = cs.Cs(cs.CS_ARCH_ARM64, 0) if a else cs.Cs(cs.CS_ARCH_X86, cs.CS_MODE_64)
@@ -211,12 +202,9 @@ class Denied(Exception):
 
 
 class Driver:
-    def __init__(self, row, sites):
-        version, self.arch, m, self.button, _, _, _, self.targets = row
-        self.m = m
-        self.sites = sites
-        self.port = version == "2.0.60"
-        self.slot, key, _ = SLOT[version]
+    def __init__(self, arch, m, button, targets, sites, *, slot, key, port):
+        self.arch, self.m, self.button, self.targets = arch, m, button, targets
+        self.sites, self.slot, self.port = sites, slot, port
         self.arm = self.arch in ("arm64", "android")
         self.pc = arm.UC_ARM64_REG_PC if self.arm else IP
         self.args = (
@@ -233,7 +221,7 @@ class Driver:
         m.wr(self.level, KEY)
         m.wr(self.root + key - 8, pack("<QQQ", len(KEY), self.level, len(KEY)))
         if self.port:
-            m.wr(self.root + 0x16F8, pack("<HH", 1, 35245))
+            m.wr(self.root + self.port, pack("<HH", 1, 35245))
         m.uc.hook_add(
             UC_HOOK_MEM_WRITE, self.root_write, begin=self.root, end=self.root + 0x17FF
         )
@@ -356,7 +344,19 @@ def originals(negative):
         eq(row[:2] in seen, False)
         seen.add(row[:2])
         sites = describe(*row)
-        bad = Driver(row, sites).suite(negative)
+        version, arch, m, button, _, _, _, targets = row
+        slot, key, _ = SLOT[version]
+        driver = Driver(
+            arch,
+            m,
+            button,
+            targets,
+            sites,
+            slot=slot,
+            key=key,
+            port=0x16F8 if version == "2.0.60" else None,
+        )
+        bad = driver.suite(negative)
         print(
             *row[:2],
             hex(row[3]),

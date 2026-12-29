@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""C-33. Five startup borrow guards on a stable Linux player root.
+"""C-33. Five startup borrow guards on a Linux player root.
 
 Run complete button selection and RefCell instructions. The backend internals
 are stubbed at level_key_sites boundaries. Resolve the failure Location from
 the branch at each borrow, including an inc fused with the next borrow test.
+With --dispatch, exercise receiver replacement and busy paths on a fresh
+guest via the original-image driver. These injections cannot show UI reachability.
 """
 
 from argparse import ArgumentParser
@@ -12,8 +14,8 @@ from struct import pack, unpack
 
 from unicorn import UC_HOOK_MEM_READ
 
-from level_key_sites import LinuxProbe, eq, linux_machine, MASK
-from level_button_loans import SOURCE, LEVEL, ROOM, KEY, callee
+from level_key_sites import LinuxProbe, callee, eq, linux_machine, MASK
+from level_button_loans import Driver, SOURCE, LEVEL, ROOM, KEY
 from linux_history_contracts import CS, relative
 from player_machine import IP
 
@@ -40,7 +42,7 @@ def sites(m, log, count):
         eq(n, len(SOURCE))
         eq(m.rd(name, n), SOURCE)
         eq(k, len(found))
-        found.append((row, col))
+        found.append((failed, ref, panic, (row, col)))
     eq(len(found), count)
     return found
 
@@ -75,9 +77,9 @@ def negative(groups, shared, both):
     return len(errors)
 
 
-def inspect(path, variant, shared, both, mutants):
+def inspect(path, variant, shared, both, mutants, dispatch):
     m = linux_machine(path, False)
-    p = LinuxProbe("inline/" + variant, m)
+    p = LinuxProbe(("dispatch/" if dispatch else "inline/") + variant, m)
     backend = p.backends[0]
     q = backend + 16
 
@@ -93,7 +95,7 @@ def inspect(path, variant, shared, both, mutants):
         log.append(("load" if state == 0 else "release", u.reg_read(IP), k))
 
     m.uc.hook_add(UC_HOOK_MEM_READ, read, begin=q, end=q + 7)
-    groups = []
+    groups, guards = [], []
     for cmd, n in ((LEVEL, 3), (ROOM, 2)):
         p.guard, p.rotate, p.stale, p.changes = None, False, 0, {}
         p.calls, p.pcs, p.handler_count, p.trace = {}, {}, 0, []
@@ -107,12 +109,14 @@ def inspect(path, variant, shared, both, mutants):
         m.invoke(p.button, p.root, p.command, len(cmd))
         eq(m.rq(p.root + p.rc_offset), backend)
         eq(m.rd(backend, 24), pack("<3Q", 3, 1, 0))
-        eq(p.handler_count, int(cmd == LEVEL))
+        eq(p.handler_count, int(cmd == LEVEL and not dispatch))
+        if dispatch:
+            p.check_dispatch(n)
         take, release = ("borrow", 0, MASK), ("borrow", 0, 0)
         expected = [
             take,
             "start_server",
-            "start",
+            *([] if dispatch else ["start"]),
             release,
             take,
             "start_client_to_local_server",
@@ -125,12 +129,17 @@ def inspect(path, variant, shared, both, mutants):
                 take,
                 ("key", 0xB8),
                 ("key", 0xC0),
-                "wait",
+                *([] if dispatch else ["wait"]),
                 "setup_level",
                 release,
             ]
         eq([event for event in p.trace if event != "backend"], expected)
-        found = sites(m, log, n)
+        info = sites(m, log, n)
+        found = [entry[-1] for entry in info]
+        if dispatch:
+            for i, site in enumerate(info):
+                ret = p.edges[i][p.calls[i]]
+                guards.append((p.pcs[f"rc{i + 1}"], ret, *site))
         groups.append(found)
         reads = [pc for k, pc in p.pcs.items() if k.startswith("rc")]
         eq(len(reads) == p.trace.count("backend") and 1 <= len(reads) <= n, True)
@@ -144,12 +153,32 @@ def inspect(path, variant, shared, both, mutants):
     validate(groups, shared, both)
     if mutants:
         print("rejected", negative(groups, shared, both))
+    if dispatch:
+        for field in (0, 1, 3):
+            eq(len({site[field] for site in guards}), 5)
+        guest = linux_machine(path, False)
+        driver = Driver(
+            "linux",
+            guest,
+            p.button,
+            p.targets,
+            guards,
+            slot=p.rc_offset,
+            key=0xB8,
+            port=p.rc_offset + 0x90,
+        )
+        print("unchanged=2 rotated=2 busy=10 rejected", driver.suite(mutants))
 
 
 def main():
     p = ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("--check", action="store_true", required=True)
     p.add_argument("--negative", action="store_true")
+    p.add_argument(
+        "--dispatch",
+        action="store_true",
+        help="require both branches in the player button dispatcher",
+    )
     p.add_argument(
         "--shared",
         action="store_true",
@@ -167,8 +196,8 @@ def main():
         p.error("run without -O")
     if not (opt.player or opt.video):
         p.error("provide at least one player")
-    if opt.shared and opt.paired:
-        p.error("shared and paired are incompatible")
+    if opt.shared and (opt.paired or opt.dispatch):
+        p.error("shared is incompatible with paired or dispatch")
     seen = set()
     for variant in ("player", "video"):
         for path in getattr(opt, variant):
@@ -176,7 +205,7 @@ def main():
             ident = key.st_dev, key.st_ino
             eq(ident in seen, False)
             seen.add(ident)
-            inspect(path, variant, opt.shared, opt.paired, opt.negative)
+            inspect(path, variant, opt.shared, opt.paired, opt.negative, opt.dispatch)
 
 
 if __name__ == "__main__":

@@ -35,6 +35,8 @@ pub(super) trait ModelHooks {
     fn start_video(&mut self, _summary: bool) -> Option<()> {
         Some(())
     }
+    fn on_start_server(&mut self, _level: Option<&str>) {}
+    fn on_start_client_to_local_server(&mut self) {}
     fn on_setup_level(&mut self, _level_key: &str) {}
     fn on_save_game(&mut self) {}
     fn has_play_screen_control(&self) -> bool {
@@ -89,6 +91,10 @@ macro_rules! model_fields {
         }
         fn permission_wait_mut(&mut self) -> &mut bool {
             &mut self.state.waiting_for_permissions
+        }
+        fn on_create_game(&mut self) {
+            self.on_start_server(None);
+            self.on_start_client_to_local_server();
         }
         fn on_start_level(&mut self) {
             if let Some(key) = self.state.selected_level.clone() {

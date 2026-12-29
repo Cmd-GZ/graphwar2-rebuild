@@ -244,6 +244,7 @@ impl GraphwarBackend {
     }
 
     /// Spawns a new embedded server thread and installs it into `self.server`.
+    #[inline(never)]
     pub fn start_server(&mut self, port: Option<u16>) {
         let mut server = GraphwarGameServer::new(port, false);
         server.start();

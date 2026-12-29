@@ -487,6 +487,12 @@ mod transition_model;
 use transition_model::process_game_state_transition;
 
 impl ModelHooks for button_model::Model<'_, BusRecorder> {
+    fn on_start_server(&mut self, _: Option<&str>) {
+        self.ops.push("start_server".into());
+    }
+    fn on_start_client_to_local_server(&mut self) {
+        self.ops.push("client_local".into());
+    }
     fn start_video(&mut self, summary: bool) -> Option<()> {
         self.ops.push(if summary { "start_summary" } else { "start_clip" }.into());
         Some(())
@@ -522,14 +528,8 @@ impl CommandBusHost for button_model::Model<'_, BusRecorder> {
             self.on_show_pop_up(Screen::AddBotPopUp);
         }
     }
-    fn on_start_server(&mut self, _: Option<&str>) {
-        self.ops.push("start_server".into());
-    }
     fn on_stop_server(&mut self) {
         self.ops.push("stop_server".into());
-    }
-    fn on_start_client_to_local_server(&mut self) {
-        self.ops.push("client_local".into());
     }
     fn on_start_client_to_remote_server(&mut self, addr: SocketAddr) {
         self.ops.push(format!("client_remote:{addr}"));
