@@ -197,7 +197,7 @@ fn wire_names_match_the_captured_strings() {
     assert_eq!(TurnMode::SequentialTurns.name(), "SequentialTurns");
     assert_eq!(TurnMode::SimultaneousTurns.name(), "SimultaneousTurns");
     for t in TimeMode::ALL {
-        // `graphwar_tick_handler::turn_duration_ticks` 认的就是这 6 个字符串（抓包实测）
+        // 六档线上名字见 `docs/14-turn.md` §1。
         assert!(
             matches!(
                 t.name(),
@@ -226,7 +226,7 @@ fn time_mode_discriminants_are_the_icon_ids() {
     assert_eq!(MODE_NAME_TABLE[11], "TimerInf");
 }
 
-/// 时长：真实抓包（`docs/42` / `src/graphwar_tick_handler.rs`）——秒数逐档：
+/// 时长与观测范围见 `docs/14-turn.md` §1，秒数逐档为
 /// 30 / 60 / 120 / 180 / 300；`TimerInf` 没有截止时刻。
 #[test]
 fn durations_match_the_captured_turn_lengths() {
@@ -240,7 +240,7 @@ fn durations_match_the_captured_turn_lengths() {
     for t in TimeMode::ALL {
         let want = t.duration_secs().map(|s| s as i64 * 60);
         assert_eq!(
-            gw2_rebuild::graphwar_tick_handler::turn_duration_ticks(t.name()),
+            gw2_rebuild::_scaffold::turnstate::turn_duration_ticks(t.name()),
             want,
             "{} 的 tick 数",
             t.name()

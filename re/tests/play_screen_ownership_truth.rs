@@ -1153,10 +1153,11 @@ fn waiting_active_shot_replay_button_visibility_and_pause_transitions() {
     assert_eq!(r_pause.play_pause_icon_updated, Some(PlayPauseIcon::Play));
 
     let clock = backend.client.as_ref().unwrap().get_module::<GraphwarTickHandler>();
-    for nanos in [0, 1, 16_666_667, 999_999_999] {
-        clock
-            .borrow_mut()
-            .set_elapsed_time(std::time::Duration::from_nanos(nanos as u64));
+    for nanos in [0u32, 1, 16_666_667, 999_999_999] {
+        {
+            let mut tick = clock.borrow_mut();
+            tick.frozen_now = Some(tick.base + std::time::Duration::from_nanos(u64::from(nanos)));
+        }
         let frozen = extract_backend_frame_snapshot(&backend, false).unwrap();
         assert_eq!(frozen.tick_override_nanos, nanos);
         let report = harness.sync_from_backend(&mut ctrl.borrow_mut(), &backend);

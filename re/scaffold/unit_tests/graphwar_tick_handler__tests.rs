@@ -1,4 +1,4 @@
-    use super::*;
+    use crate::_scaffold::server::tick_at;
 
     /// 真实抓包样本：`(距基准的毫秒数, current_tick)`。
     fn samples() -> Vec<(i64, i64)> {

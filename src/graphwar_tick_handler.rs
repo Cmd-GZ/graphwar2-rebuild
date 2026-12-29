@@ -12,14 +12,6 @@ use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::{
-    re_meta::graphwar_tick_handler::*,
-    server::{tick_at, TICKS_PER_SECOND},
-    turnstate::{end_of_turn_tick, end_of_turn_tick_wire, turn_duration_ticks},
-};
-
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_tick_handler__tests.rs"]
 mod tests;
@@ -48,7 +40,8 @@ pub fn tick_seconds() -> f64 {
 
 /// Monotonic 60 Hz simulation clock driving client, server, and replay tick events.
 #[repr(C)]
-#[derive(Debug, Clone)]
+#[derive(Debug)]
+#[cfg_attr(not(feature = "player-build"), derive(Clone))]
 pub struct GraphwarTickHandler {
     pub base: Instant,
     pub elapsed: Duration,
@@ -60,6 +53,7 @@ pub struct GraphwarTickHandler {
 
 const TICK: Duration = Duration::from_nanos(NANOS_PER_TICK as u64);
 
+#[cfg(not(feature = "player-build"))]
 /// Creates a standalone clock backed by a private outbound event queue.
 impl Default for GraphwarTickHandler {
     fn default() -> Self {
@@ -100,31 +94,14 @@ impl GraphwarTickHandler {
         handler.subscribe_to_event(
             SUBSCRIPTION,
             Box::new(move |event| {
-                WeakCaller::call(
-                    connected.clone(),
-                    |tick, _| tick.handle_connected_to_server_event(),
-                    event,
-                );
+                WeakCaller::call(connected.clone(), Self::handle_connected_to_server_event, event);
             }),
         );
         tick
     }
 
-    pub fn accum(&self) -> (u64, u32) {
-        (self.elapsed.as_secs(), self.elapsed.subsec_nanos())
-    }
-
     pub fn now(&self) -> Instant {
         self.frozen_now.unwrap_or_else(read_clock)
-    }
-
-    /// Freezes the clock at `base + duration` for deterministic frame and virtual-clock stepping.
-    pub fn set_elapsed_time(&mut self, duration: Duration) {
-        self.frozen_now = Some(self.base + duration);
-    }
-
-    pub fn clear_now(&mut self) {
-        self.frozen_now = None;
     }
 
     pub fn is_paused(&self) -> bool {
@@ -158,8 +135,7 @@ impl GraphwarTickHandler {
         }
     }
 
-    /// Advances the accumulated duration by one tick, increments `current_tick` with wrapping,
-    /// enqueues `TickEvent`, and enqueues `TickRequest` every 60 ticks.
+    /// Enqueue the tick first, then request sync if the wrapped count is divisible by 60.
     pub fn tick(&mut self) {
         self.elapsed += TICK;
         self.current_tick = self.current_tick.wrapping_add(1);
@@ -210,7 +186,7 @@ impl GraphwarTickHandler {
     }
 
     /// Enqueues an immediate `TickRequest` upon connecting to a server.
-    pub fn handle_connected_to_server_event(&mut self) {
+    pub fn handle_connected_to_server_event(&mut self, _event: &GraphwarEvent) {
         self.queue
             .borrow_mut()
             .add_event(GraphwarEvent::TickRequest(ge::TickRequestEvent {}));

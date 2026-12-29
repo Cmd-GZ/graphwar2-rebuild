@@ -1,5 +1,7 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_tick_handler::TICK_SECONDS_BITS;
     use crate::_scaffold::replay::player_truth::with_samples;
+    use crate::_scaffold::server::tick_at;
 
     /// 常量与订阅名：16 666 666 = `0xfe502a`、1e9 = `0x3b9aca00`、60 = 那个整除判据。
     #[test]
@@ -48,9 +50,68 @@
     #[test]
     fn connected_to_server_requests_a_tick() {
         let mut h = GraphwarTickHandler::default();
-        h.handle_connected_to_server_event();
+        let callback: fn(&mut GraphwarTickHandler, &GraphwarEvent) =
+            GraphwarTickHandler::handle_connected_to_server_event;
+        callback(&mut h, &GraphwarEvent::ConnectedToServer(
+            ge::ConnectedToServerEvent { connection_id: 0 },
+        ));
         assert_eq!(h.current_tick, 0);
         assert_eq!(h.take_outbox(), vec![Event::TickRequest]);
+
+        // 订阅表筛选事件类型，回调本身不读取载荷。
+        callback(&mut h, &GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick: 91 }));
+        assert_eq!(h.current_tick, 0);
+        assert_eq!(h.take_outbox(), vec![Event::TickRequest]);
+    }
+
+    #[test]
+    fn connected_subscription_stages_one_request_while_the_clock_is_alive() {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::new(queue.clone());
+        let clock = GraphwarTickHandler::new(&mut handler, queue.clone());
+        let connected = GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent {
+            connection_id: u32::MAX,
+        });
+        queue.borrow_mut().set_buffering(true);
+        assert!(handler.dispatch(&connected));
+        assert_eq!((Rc::strong_count(&clock), Rc::weak_count(&clock)), (1, 2));
+        assert_eq!(clock.borrow().current_tick(), 0);
+        drop(clock);
+        assert!(handler.dispatch(&connected));
+        let mut queue = queue.borrow_mut();
+        assert!(queue.get_event().is_none());
+        assert_eq!(queue.staged_len(), 1);
+        queue.send_buffer();
+        assert!(matches!(queue.get_event(), Some(GraphwarEvent::TickRequest(_))));
+        assert!(queue.get_event().is_none());
+    }
+
+    #[test]
+    fn request_period_follows_the_wrapped_counter_in_both_queues() {
+        for buffered in [false, true] {
+            let mut h = GraphwarTickHandler::default();
+            h.current_tick = u32::MAX - 16;
+            h.queue.borrow_mut().set_buffering(buffered);
+            let mut requests = vec![];
+            for step in 1..=78 {
+                h.tick();
+                let mut queue = h.queue.borrow_mut();
+                if buffered {
+                    assert!(queue.get_event().is_none());
+                    queue.send_buffer();
+                }
+                let Some(GraphwarEvent::Tick(tick)) = queue.get_event() else {
+                    panic!("expected tick at step {step}");
+                };
+                if let Some(event) = queue.get_event() {
+                    assert!(matches!(event, GraphwarEvent::TickRequest(_)));
+                    requests.push((step, tick.current_tick));
+                }
+                assert!(queue.get_event().is_none());
+            }
+            assert_eq!(h.elapsed, 78 * TICK);
+            assert_eq!(requests, [(1, u32::MAX - 15), (17, 0), (77, 60)]);
+        }
     }
 
     /// The offline packet fit rounds to the nearest nominal tick.

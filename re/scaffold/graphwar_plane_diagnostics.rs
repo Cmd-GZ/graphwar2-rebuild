@@ -774,7 +774,9 @@ impl GraphwarPlane {
         PLANE_DIAG.with(|map| {
             let mut map = map.borrow_mut();
             let diag = map.entry(key).or_default();
-            diag.tick_source.handle_connected_to_server_event();
+            diag.tick_source.handle_connected_to_server_event(
+                &ge::GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent { connection_id: 0 }),
+            );
             diag.frame_tick_requests = 0;
             for e in diag.tick_source.take_outbox() {
                 if matches!(e, crate::events::Event::TickRequest) {

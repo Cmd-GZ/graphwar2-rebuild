@@ -3,6 +3,21 @@
 
 use crate::graphwar_tick_handler::{NANOS_PER_SECOND, NANOS_PER_TICK};
 
+impl crate::graphwar_tick_handler::GraphwarTickHandler {
+    pub fn accum(&self) -> (u64, u32) {
+        (self.elapsed.as_secs(), self.elapsed.subsec_nanos())
+    }
+
+    /// Freezes the clock at `base + duration` for deterministic frame and virtual-clock stepping.
+    pub fn set_elapsed_time(&mut self, duration: std::time::Duration) {
+        self.frozen_now = Some(self.base + duration);
+    }
+
+    pub fn clear_now(&mut self) {
+        self.frozen_now = None;
+    }
+}
+
 /// 两个离线驱动共用整数纳秒余量，避免用浮点 tick 累计时漂移。
 pub(crate) fn fold_dt_into_ticks(dt_seconds: f64, carry_ns: &mut u64) -> u64 {
     if !dt_seconds.is_finite() || dt_seconds <= 0.0 {

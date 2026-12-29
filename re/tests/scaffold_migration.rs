@@ -20,7 +20,7 @@ use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_function_manager::FunctionTable;
 use gw2_rebuild::graphwar_obstacle_manager::ObstacleTable;
-use gw2_rebuild::graphwar_tick_handler::TICKS_PER_SECOND;
+use gw2_rebuild::_scaffold::server::TICKS_PER_SECOND;
 use gw2_rebuild::_scaffold::root_wiring::ObstacleTable as ScaffoldObstacleTable;
 use gw2_rebuild::_scaffold::root_wiring::FunctionTable as ScaffoldFunctionTable;
 
@@ -191,6 +191,6 @@ fn event_handler_subscribes_by_name_and_drops_unsubscribed() {
     assert_eq!(delivered, vec![Event::TickEvent], "没人订阅的 PosInfo 被丢掉");
     assert!(queue.borrow().is_empty());
     assert!(h.process_observed().is_empty(), "投递过的事件不能再投");
-    // `TICKS_PER_SECOND` 只是把它带进编译，确认 tick handler 模块仍可依赖（无关断言）
+    // 离线估算按每秒 60 tick 换算。
     assert_eq!(TICKS_PER_SECOND, 60);
 }

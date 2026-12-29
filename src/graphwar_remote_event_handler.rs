@@ -467,13 +467,11 @@ impl GraphwarRemoteEventHandler {
                 );
                 game.borrow_mut().set_disconnect_reason(e.reason);
             }
-            GraphwarEvent::BotAdded(ge::BotAddedEvent {
-                player_id, level, ..
-            }) => {
-                let (elite, individuals, limit) = bot_difficulty_params(level);
-                manager!(modules, GraphwarComputerPlayerManager)
-                    .borrow_mut()
-                    .add_computer_player(player_id, level, elite, individuals, limit);
+            GraphwarEvent::BotAdded(e) => {
+                let bots = manager!(modules, GraphwarComputerPlayerManager);
+                let (elite, individuals, limit) = bot_difficulty_params(e.level);
+                bots.borrow_mut()
+                    .add_computer_player(e.player_id, e.level, elite, individuals, limit);
             }
             GraphwarEvent::PlayerInfo(e) => {
                 manager!(modules, GraphwarPlayerManager)

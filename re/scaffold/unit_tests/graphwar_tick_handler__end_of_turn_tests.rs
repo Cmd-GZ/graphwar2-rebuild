@@ -1,4 +1,6 @@
-    use super::*;
+    use crate::_scaffold::turnstate::{
+        end_of_turn_tick, end_of_turn_tick_wire, turn_duration_ticks,
+    };
 
     /// 真实抓包里的 `(当时 current_tick, end_of_turn_tick, time_mode)`。
     ///
