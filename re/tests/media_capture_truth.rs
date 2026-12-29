@@ -9,7 +9,7 @@ use graphwar_root_node::{
     PermissionsResult, RecordingFrame, RootControlState, Screen, VideoCaptureHost,
 };
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 struct Host<'a> {
     state: RootControlState,
@@ -119,8 +119,11 @@ impl MediaCaptureHost for Host<'_> {
     fn make_directory(&mut self, path: &str) {
         self.ops.push(json!(["mkdir", path]));
     }
-    fn unix_seconds(&mut self) -> u64 {
-        self.row["second"].as_u64().unwrap()
+    fn capture_time(&mut self) -> SystemTime {
+        if self.row["pre_epoch"] == true {
+            return UNIX_EPOCH - Duration::from_secs(1);
+        }
+        UNIX_EPOCH + Duration::from_secs(self.row["second"].as_u64().unwrap())
     }
     fn save_png(&mut self, _: &(), path: &str) -> &'static str {
         self.ops.push(json!(["save_png", path]));
@@ -143,6 +146,36 @@ impl MediaCaptureHost for Host<'_> {
     }
     fn now(&self) -> Instant {
         self.now
+    }
+}
+
+#[test]
+fn pre_epoch_clock_stops_each_capture_after_mkdir() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    // Keep the log clock valid. Only the file timestamp precedes the epoch.
+    let row = json!({
+        "pre_epoch": true, "second": 1, "platform": "Android", "pictures": "/Pictures",
+        "frames": [{"tick": 23}], "missing": false, "error": 0,
+    });
+    for mode in ["png", "summary", "clip"] {
+        let mut state = RootControlState::new();
+        state.capture_active = mode != "clip";
+        state.capture_countdown = 0;
+        state.is_saving_summary = mode == "summary";
+        state.video_end_tick = (mode != "png").then_some(23);
+        let mut host = Host {
+            state, log: vec![], os_index: 0, row: &row, index: 0, ops: vec![], now: Instant::now(),
+        };
+        let failure = catch_unwind(AssertUnwindSafe(|| {
+            GraphwarRootNode::process_capture(&mut host);
+            GraphwarRootNode::process_video_capture(&mut host);
+        }));
+        assert!(failure.is_err(), "{mode}");
+        assert_eq!(host.ops.last().unwrap()[0], "mkdir", "{mode}");
+        assert_eq!(host.log.len(), 1);
+        assert_eq!(host.state.video_end_tick.is_some(), mode != "png");
+        assert_eq!(host.ops.iter().filter(|op| op[0] == "add").count(), usize::from(mode != "png"));
     }
 }
 
@@ -284,10 +317,10 @@ impl RecordingFrame for &mut Host<'_> {
     fn current_tick(&self) -> u32 {
         self.row["frames"][self.index]["tick"].as_u64().unwrap() as u32
     }
-    fn video_destination(&mut self) -> (String, u64) {
+    fn video_destination(&mut self) -> (String, SystemTime) {
         let dir = GraphwarRootNode::get_media_storage_path(&mut **self);
         self.make_directory(&dir);
-        (dir, self.unix_seconds())
+        (dir, self.capture_time())
     }
     fn write_video(&mut self, path: String) -> std::io::Result<()> {
         self.ops.push(json!(["save", path]));

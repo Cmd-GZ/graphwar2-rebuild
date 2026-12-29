@@ -18879,7 +18879,7 @@ P=.reference/venv/bin/python
 
 〔观测〕桌面 Godot 在独立构建中分别模拟两个系统名称，用内存单例接收发布请求。每路 55 项检查，三次交付。FFmpeg 各自解出 640×480、60 帧每秒的 H.264 片段 5 帧、摘要 90 帧。这里另走了复原端的实际文件写入、节点查询和两个相册脚本。场景测试不接触设备相册。
 
-〔未知〕这些检查不判断 Android 或 iOS 原生插件是否成功入库、系统相册何时可见，也没有运行原生 iOS 程序。系统时钟早于 Unix 纪元时的失败路径单独核对。
+〔未知〕这些检查不判断 Android 或 iOS 原生插件是否成功入库、系统相册何时可见，也没有运行原生 iOS 程序。系统时钟早于 Unix 纪元时的失败路径见 §772。
 
 ```bash
 "$P" -B re/tools/media_gates.py --check --negative
@@ -18888,3 +18888,24 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/album_lookup.py --check --player "$N" --player "$V"
 "$P" -B re/tools/album_scene.py
 ```
+
+## 772. 截图、整场录像与片段各自读取文件时间，纪元前停止在哪里
+
+〔观测〕2.0.60 的三条路径均先尝试创建目录，再读系统时间。Linux `process` 在 PNG、整场、片段三处分别从 `0x3a5a18 / 0x3a7c6d / 0x3a6f03` 经 `0x9ba8c8` 调 `duration_since`（`0x8fc430`）。失败时 `0x3a958e / 0x3a9526 / 0x3a915e` 经 `0x9ba678` 进入 `unwrap_failed`（`0x925430`）。五份原件（Linux、Windows、Android ARM64、macOS 两架构）的定位均为 `src/graphwar_root_node.rs` 的 `934:104 / 1017:104 / 1091:96`，顺序同上。
+
+〔逐位〕从 `now` 返回处注入相对 Unix 纪元的 −δ、−1 秒−δ、0、δ、1 秒−δ、1 秒。Windows δ 为 100 ns，其余为 1 ns。5 × 3 × 6 次原指令执行，30 个负值逐个比对错误携带的秒和纳秒，60 个非负值检查成功分支。执行止于错误入口或成功分支，不涉及修改系统时钟。Android 和 Windows 的 PNG 另从玩家库继续执行到保存调用，非负样本取得 `graphwar_0.png` 或 `graphwar_1.png`。这两组复用相同原件输入。
+
+〔观测〕Linux 原件与录像版各测三路 × 9 个时间（含秒字段两端），另测同帧 PNG 加片段的 8 例。第一次取时失败，尚未保存图片或送入视频帧。仅第二次失败，已保存图片并送入帧，尚未调用录像保存或走正常的写入器释放路径。普通玩家库只跑 PNG。`866b058a` 遇负值仍以 0 命名；现保留 `SystemTime` 至各调用点再 `unwrap`。共用的录像代码以 `#[track_caller]` 区分两处来源，核对三个定位落在各自源码调用处。合并两个录像定位和调换新旧库的负对照均被拒绝。
+
+〔观测〕另查 Linux 的回放文件名。原件 `graphwar_game_recorder.rs:150:81`（错误返回地址 `0x3d5e90`）与四个玩家库在三次负值下均未打开文件。三次非负值均到达 `user://replays/{秒}` 的 WRITE 调用，此处注入打开失败。这条路径之前已有 `unwrap`，保留实现。
+
+复核（在仓库根用参考虚拟环境执行，`V` 和 `O` 分别指新旧 Linux 录像库，可重复传入普通版及 Rust 1.96.0 两种符号格式的库）：
+
+```sh
+python re/tools/media_epoch_cross.py --check --negative
+python re/tools/media_epoch.py --check --negative --source src/graphwar_root_node.rs --player "$V" --previous "$O"
+python re/tools/recorder_epoch.py --check --player "$V"
+python re/tools/media_epoch_player.py --check --android "$arm" --windows "$dll" --previous-android "$oldarm" --previous-windows "$olddll"
+```
+
+〔未知〕原版是否使用相同的辅助函数和属性、失败后的展开或进程退出方式、非 Linux 录像玩家库在这些输入下的整条路径。离线截获保存调用不证明实际写盘或相册入库。

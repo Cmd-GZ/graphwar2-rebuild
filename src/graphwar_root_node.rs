@@ -1,6 +1,8 @@
 //! Main scene root node (`GraphwarRootNode`) coordinating screens, popups,
 //! UI button command routing, game-state transitions, media capture, and CLI arguments.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 #[cfg(feature = "gdext-bindings")]
 use std::{
     cell::RefCell,
@@ -817,7 +819,7 @@ pub trait MediaCaptureHost {
     fn call_album_holder(&mut self, holder: &str, method: &str, path: &str);
     fn viewport_image(&mut self) -> Option<Self::Image>;
     fn make_directory(&mut self, dir: &str);
-    fn unix_seconds(&mut self) -> u64;
+    fn capture_time(&mut self) -> SystemTime;
     fn save_png(&mut self, image: &Self::Image, path: &str) -> &'static str;
     fn show_save_result(&mut self, message: impl FnOnce() -> String);
     fn enable_replay_buttons(&mut self);
@@ -832,7 +834,7 @@ pub trait RecordingFrame {
     fn add_video_frame(&mut self, image: &Self::Image);
     fn current_tick(&self) -> u32;
     fn video_end_tick(&self) -> u32;
-    fn video_destination(&mut self) -> (String, u64);
+    fn video_destination(&mut self) -> (String, SystemTime);
     fn write_video(&mut self, path: String) -> std::io::Result<()>;
 }
 
@@ -893,7 +895,8 @@ impl GraphwarRootNode {
             if let Some(image) = host.viewport_image() {
                 let dir = Self::get_media_storage_path(host.path_owner());
                 host.make_directory(&dir);
-                let path = format!("{dir}/graphwar_{}.png", host.unix_seconds());
+                let seconds = host.capture_time().duration_since(UNIX_EPOCH).unwrap().as_secs();
+                let path = format!("{dir}/graphwar_{seconds}.png");
                 let result = host.save_png(&image, &path);
                 host.media_paths().media_log(939, format_args!("saving {path} = {result}."));
                 Self::publish_media(host, "publish_image_to_album", &path);
@@ -928,6 +931,7 @@ impl GraphwarRootNode {
     }
 
     #[inline(always)]
+    #[track_caller]
     fn capture_video_frame(host: &mut impl VideoCaptureHost, summary: bool) {
         let Some(mut frame) = host.recording(summary) else {
             return;
@@ -945,7 +949,8 @@ impl GraphwarRootNode {
             return;
         }
 
-        let (dir, seconds) = frame.video_destination();
+        let (dir, time) = frame.video_destination();
+        let seconds = time.duration_since(UNIX_EPOCH).unwrap().as_secs();
         let path = format!("{dir}/graphwar_{seconds}.mp4");
         let result = frame.write_video(path.clone());
         drop(frame);
@@ -1250,13 +1255,6 @@ impl GraphwarRootNode {
     fn create_media_dir(dir: &str) {
         let _ = DirAccess::make_dir_recursive_absolute(dir);
     }
-
-    fn media_timestamp() -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    }
 }
 
 #[cfg(feature = "gdext-bindings")]
@@ -1309,8 +1307,8 @@ impl MediaCaptureHost for GraphwarRootNode {
         Self::create_media_dir(dir);
     }
 
-    fn unix_seconds(&mut self) -> u64 {
-        Self::media_timestamp()
+    fn capture_time(&mut self) -> SystemTime {
+        SystemTime::now()
     }
 
     fn save_png(&mut self, image: &Self::Image, path: &str) -> &'static str {
@@ -1487,10 +1485,10 @@ impl RecordingFrame for VideoFrame<'_> {
         tick
     }
 
-    fn video_destination(&mut self) -> (String, u64) {
+    fn video_destination(&mut self) -> (String, SystemTime) {
         let dir = GraphwarRootNode::get_media_storage_path(Rc::clone(self.logger));
         GraphwarRootNode::create_media_dir(&dir);
-        (dir, GraphwarRootNode::media_timestamp())
+        (dir, SystemTime::now())
     }
 
     fn write_video(&mut self, path: String) -> std::io::Result<()> {
