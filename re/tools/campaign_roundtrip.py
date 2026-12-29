@@ -99,14 +99,14 @@ def events(m, path):
     return [m.wire(e) for e in m.delivered]
 
 
-def setup(room, path):
+def setup(room, path, name="level_0"):
     if path:
         pc = (
             room.one(arm_owner("GraphwarLevelManager") + "::setup_level")
             if room._legacy
             else room.pick("::GraphwarLevelManager>::setup_level")
         )
-        key = b"level_0"
+        key = name.encode("ascii")
         p = room.alloc(len(key) + 1)
         room.wr(p, key)
         assert (
@@ -118,7 +118,7 @@ def setup(room, path):
         )
     else:
         # The caller at 0x452419 does not use the original return register.
-        Campaign.dispatch(room, "level_0")
+        Campaign.dispatch(room, name)
     pump(room, path)
 
 

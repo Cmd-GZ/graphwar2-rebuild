@@ -13,7 +13,7 @@ from room_cycle_oracle import digest
 PATHS = {"0": "01deb178de0d5498", "-0.142*x": "f3131c99040a1ec7"}
 
 
-def vectors(m, path, *, room=False):
+def vectors(m, path, *, room=False, sizes=(4405,)):
     """Keep every binary64 pair for direct comparison, independently of the digest."""
     if not path:
         pc = 0x456810
@@ -28,8 +28,9 @@ def vectors(m, path, *, room=False):
             assert m.rq(u.reg_read(SP)) == (0x471A8D if room else 0x3E44D9)
         vec = u.reg_read(DX)
         assert u.reg_read(SI) & 0xFFFFFFFF == 92
-        assert m.rq(vec + 16) == 4405 <= m.rq(vec)
-        points.append(m.rd(m.rq(vec + 8), 4405 * 16))
+        count = m.rq(vec + 16)
+        assert count in sizes and count <= m.rq(vec)
+        points.append(m.rd(m.rq(vec + 8), count * 16))
 
     m.uc.hook_add(UC_HOOK_CODE, store, begin=pc, end=pc)
     m.uc.ctl_flush_tb()

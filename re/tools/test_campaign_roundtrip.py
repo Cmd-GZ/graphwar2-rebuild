@@ -1,4 +1,4 @@
-"""Mutation checks for the independent first-level room/client comparison."""
+"""Mutation checks for the independent campaign room/client comparisons."""
 
 import json
 from types import SimpleNamespace
@@ -6,6 +6,7 @@ import unittest
 
 import campaign_contacts as contacts
 import campaign_readback as readback
+from campaign_crater import verify_remote
 from campaign_roundtrip import Case, DEAD, Game, HIT, Step, client_state, compare
 from campaign_transport import FD, Stage, check_start
 from result_authority_player import BuiltPeer, BuiltRoom
@@ -52,6 +53,53 @@ def opening():
 
 
 class CampaignRoundtripTests(unittest.TestCase):
+    def test_decimal_conversion_and_frame_order(self):
+        old = {"EffectInfo": {"effect_id": 96, "pos_y": 2.9343937983001602}}
+        new = {"EffectInfo": {"effect_id": 96, "pos_y": 2.93439379830016}}
+        tx, rx = bytearray(72), bytearray(72)
+        tx[16:24] = bytes.fromhex("7846aa74a3790740")
+        rx[16:24] = bytes.fromhex("7746aa74a3790740")
+
+        def trial(index=2, raw=rx, decoded=new):
+            filler = bytes(72)
+            room = SimpleNamespace(
+                attempts=[(8, filler)] * 5,
+                wire=lambda packet: old if packet is tx else "TickRequest",
+            )
+            received, values = [filler] * 5, ["TickRequest"] * 5
+            room.attempts[index - 1] = (8, tx)
+            received[index - 1], values[index - 1] = raw, decoded
+            data = bytearray()
+            for _, packet in room.attempts:
+                body = json.dumps(room.wire(packet)).encode()
+                data += len(body).to_bytes(2, "big") + body
+            verify_remote(175, room, received, data, values)
+
+        trial()
+        for kwargs in (
+            dict(index=3),
+            dict(raw=tx),
+            dict(decoded=old),
+            dict(decoded={"EffectInfo": {"effect_id": 97, "pos_y": 2.93439379830016}}),
+        ):
+            with self.subTest(fields=list(kwargs)), self.assertRaises(AssertionError):
+                trial(**kwargs)
+
+    def test_remote_requires_complete_frames_and_payloads(self):
+        payload = bytes(72)
+        room = SimpleNamespace(attempts=[(8, payload)], serialize=lambda _: b"1")
+        data = b"\x00\x011"
+        verify_remote(4, room, [payload], data, [1])
+        for raw, sent, remote in (
+            ([], data, [1]),
+            ([payload], data, []),
+            ([payload], data[:-1], [1]),
+            ([payload], data, [2]),
+            ([payload], b"\x00\x012", [2]),
+        ):
+            with self.assertRaises((AssertionError, ValueError)):
+                verify_remote(4, room, raw, sent, remote)
+
     def test_worker_state_and_packet(self):
         trace = opening()
         check_start(trace, 0, 0, True)

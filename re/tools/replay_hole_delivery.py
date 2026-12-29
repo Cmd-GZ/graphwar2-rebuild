@@ -106,7 +106,7 @@ def connect(path, seed):
 
 
 class Changes:
-    def __init__(self, m, obs, path):
+    def __init__(self, m, obs, path, *, collect_incoming=True):
         # The table is sampled after adding the recorder subscriptions.
         ids = []
         (tick_table,) = [e for e in LinuxOracle.buckets(m, m.handler + 8, 56) if m.rq(e) == 0]
@@ -154,7 +154,7 @@ class Changes:
 
         def remote(u, *_):
             p = u.reg_read(DI)
-            if path:
+            if path and collect_incoming:
                 m.incoming.append(m.rd(p, 72))
             # Inspect the decoded 24-byte circles, not Python re-parses of decimal text.
             if m.rq(p) == HIGH + 42:
@@ -213,7 +213,12 @@ def shape(data):
 def queries(m, path, obs, areas, mask):
     """Ask the guest about both centers and every pixel in their outer rings."""
     xy = m.alloc(16)
-    hit = m.pick(MGR + "is_obstacle") if path else 0x3F15B0
+    if path and getattr(m, "_legacy", False):
+        from history_recording_pair import arm_owner
+
+        hit = m.one(arm_owner("GraphwarObstacleManager") + "::is_obstacle")
+    else:
+        hit = m.pick(MGR + "is_obstacle") if path else 0x3F15B0
     values = {}
     for _, area in areas:
         x, y, r = unpack("<ddd", area)
