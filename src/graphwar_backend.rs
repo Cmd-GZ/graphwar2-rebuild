@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_game_client::{GraphwarGameClient, CMD_FIRE, CMD_START_GAME};
 use crate::graphwar_game_server::GraphwarGameServer;
-use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
+use crate::graphwar_lan_broadcaster_v6::{GraphwarLanBroadcasterV6, LanStart};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, GraphwarServerBrokerHandler};
 
@@ -347,15 +347,20 @@ impl GraphwarBackend {
     }
 
     /// Installs and starts the LAN IPv6 multicast broadcaster if the slot is currently empty.
-    pub fn start_lan_broadcaster(&mut self, port: u16) -> std::io::Result<std::net::SocketAddr> {
+    pub fn start_lan_broadcaster(&mut self, port: u16) -> LanStart {
         self.install_lan(port, GraphwarLanBroadcasterV6::start)
     }
 
     pub(crate) fn install_lan(
         &mut self,
         port: u16,
-        start: impl FnOnce(&mut GraphwarLanBroadcasterV6) -> std::io::Result<std::net::SocketAddr>,
-    ) -> std::io::Result<std::net::SocketAddr> {
+        start: impl FnOnce(&mut GraphwarLanBroadcasterV6) -> LanStart,
+    ) -> LanStart {
+        #[cfg(feature = "player-build")]
+        if self.lan_broadcaster.is_some() {
+            return;
+        }
+        #[cfg(not(feature = "player-build"))]
         if let Some(lan) = &self.lan_broadcaster {
             return lan.local_addr().ok_or_else(|| {
                 std::io::Error::new(

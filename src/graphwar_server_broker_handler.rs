@@ -124,6 +124,7 @@ pub enum Applied {
     Inserted,
     Removed,
     NotFound,
+    #[cfg(not(feature = "player-build"))]
     Unexpected,
 }
 
@@ -203,7 +204,9 @@ impl GraphwarServerBrokerHandler {
                 info.address
             }
             GraphwarEvent::GameRemoved(event) => event.game_address,
-            // Only GameInfo and GameRemoved are expected from the broker stream.
+            #[cfg(feature = "player-build")]
+            _ => panic!(),
+            #[cfg(not(feature = "player-build"))]
             _ => return Applied::Unexpected,
         };
         if self.rooms.remove(&address).is_some() {

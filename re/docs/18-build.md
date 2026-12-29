@@ -179,6 +179,8 @@ python3 re/tools/test_feature_isolation.py -v
 | 官方 gdext 绑定 | `cargo build --release --offline -p gw2-rebuild --features gdext-bindings` | `src/lib.rs` 通过 `godot` 0.5.4 的 Git 提交 `477501f` 和延迟方法表注册扩展，启用客户端和 Godot 文件接口。`re/scaffold/gdext_mod.rs` 提供开发诊断接口 |
 | 官方绑定的玩家构建 | `cargo build --release --offline -p gw2-rebuild --lib --no-default-features --features player-build` | 一键构建采用此配置。开发自测仍使用上一行。两者的可见成员差异见[玩家构建与屏表](06-verification.md#101-玩家构建与屏表) |
 
+〔观测〕手写 FFI 在 `re/scaffold/gdext.rs` 填写 `LEVEL_CORE`。它只用于研究。官方绑定的开发和玩家构建由 `GraphwarExtension::min_level` 单独声明 `Core`。旧构建即使声明 `Scene` 也可能正常显示帮助。最低等级要读实际初始化结构，见[启动与卸载](06-verification.md#793-扩展向引擎声明的最低层级)。
+
 完整仓库的工作区默认成员同时包含库包 `-p gw2-rebuild` 与逆向验证包 `-p gw2-re`（`Cargo.toml` 与 `re/Cargo.toml`）。构建玩家库或核对生产依赖时应显式指定 `-p gw2-rebuild`。运行集成真值测试或 CLI 工具时指定 `-p gw2-re`。`re/Cargo.toml` 通过 `gw2-rebuild = { path = "..", default-features = false }` 保持编解码器特性隔离。关闭默认特性且只启用 `player-build` 时，研究包也不会带入 `minimp4`、`openh264` 或 `openh264-sys2`。研究包仍为 `serde_json` 启用 `arbitrary_precision`，因此工作区构建与独立 `-p gw2-rebuild` 的依赖特性图不同。不能由此推出游戏行为差异。依赖图正负核验见 `re/tools/test_feature_isolation.py`。
 
 两份清单共用同一个 `gdext` 提交和 `lazy-function-tables`。首次从 0.5.5 预载版升级时，原有注册表缓存并不包含新的 Git 仓库。选择依据见[绑定路径](06-verification.md#376-原版绑定的方法表与选项)、[接口失败位置](06-verification.md#377-用接口失败位置区分两份-api-包)和[主线程建表](06-verification.md#403-主线程建表按实际加载的库核对)。原版完整锁文件仍〔未知〕。

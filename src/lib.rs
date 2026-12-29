@@ -132,6 +132,10 @@ struct GraphwarExtension;
 #[cfg(feature = "gdext-bindings")]
 #[godot::init::gdextension]
 unsafe impl godot::init::ExtensionLibrary for GraphwarExtension {
+    fn min_level() -> godot::init::InitLevel {
+        godot::init::InitLevel::Core
+    }
+
     fn on_stage_init(stage: godot::init::InitStage) {
         if stage == godot::init::InitStage::Core {
             graphwar_root_node::GraphwarRootNode::print_help_and_exit_if_requested();

@@ -12,6 +12,12 @@ use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_turn_manager::TurnMode;
 
+// Research callers can query ephemeral ports after binding.
+#[cfg(feature = "player-build")]
+pub(crate) type LanStart = ();
+#[cfg(not(feature = "player-build"))]
+pub(crate) type LanStart = io::Result<SocketAddr>;
+
 /// Default UDP port used for LAN multicast room announcements.
 pub const DEFAULT_BROADCAST_PORT: u16 = 42968;
 
@@ -44,20 +50,32 @@ pub struct LanGameInfoInt {
 }
 
 /// Non-blocking IPv6 multicast broadcaster and listener for LAN room discovery.
-#[repr(C)]
 #[derive(Debug)]
 pub struct GraphwarLanBroadcasterV6 {
+    socket: Option<UdpSocket>,
+    pub rooms: HashMap<SocketAddr, LanGameInfoInt>,
     room_info: Option<GameInfo>,
     pub last_broadcast: Instant,
     pub group: SocketAddr,
-    pub rooms: HashMap<SocketAddr, LanGameInfoInt>,
-    #[cfg(windows)]
-    socket: Option<UdpSocket>,
     multicast: Ipv6Addr,
-    #[cfg(not(windows))]
-    socket: Option<UdpSocket>,
     pub port: u16,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    type Lan = GraphwarLanBroadcasterV6;
+
+    let extra = if cfg!(windows) { 8 } else { 0 };
+    assert!(size_of::<Lan>() == 192 + extra);
+    assert!(offset_of!(Lan, room_info) == 0);
+    assert!(offset_of!(Lan, last_broadcast) == 72);
+    assert!(offset_of!(Lan, group) == 88);
+    assert!(offset_of!(Lan, rooms) == 120);
+    assert!(offset_of!(Lan, multicast) == 168 + extra);
+    assert!(offset_of!(Lan, socket) == if cfg!(windows) { 168 } else { 184 });
+    assert!(offset_of!(Lan, port) == if cfg!(windows) { 192 } else { 188 });
+};
 
 impl GraphwarLanBroadcasterV6 {
     pub fn new(port: u16) -> Self {
@@ -74,23 +92,33 @@ impl GraphwarLanBroadcasterV6 {
     }
 
     /// Binds an IPv6 UDP socket to `[::]:port`, joins the multicast group, and enables non-blocking I/O.
-    pub fn start(&mut self) -> io::Result<SocketAddr> {
+    pub fn start(&mut self) -> LanStart {
         let addr = SocketAddr::new(BIND_ADDR.parse().expect("::"), self.port);
         self.bind(addr)
     }
 
-    pub(crate) fn bind(&mut self, addr: SocketAddr) -> io::Result<SocketAddr> {
-        let bound = UdpSocket::bind(addr);
-        self.socket = None;
-        self.socket = Some(bound?);
-        let socket = self.socket.as_ref().unwrap();
-        if addr.is_ipv6() {
+    pub(crate) fn bind(&mut self, addr: SocketAddr) -> LanStart {
+        let socket = match UdpSocket::bind(addr) {
+            Ok(socket) => self.socket.insert(socket),
+            Err(_err) => {
+                self.socket = None;
+                #[cfg(feature = "player-build")]
+                return;
+                #[cfg(not(feature = "player-build"))]
+                return Err(_err);
+            }
+        };
+        if cfg!(feature = "player-build") || addr.is_ipv6() {
             let _ = socket.join_multicast_v6(&self.multicast, 0);
         }
         let _ = socket.set_nonblocking(true);
-        socket.local_addr()
+        #[cfg(not(feature = "player-build"))]
+        {
+            socket.local_addr()
+        }
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn local_addr(&self) -> Option<SocketAddr> {
         self.socket.as_ref()?.local_addr().ok()
     }
@@ -158,11 +186,20 @@ impl GraphwarLanBroadcasterV6 {
 
         let _expired = self.expire(&now);
         let mut _sent = false;
-        if self.room_info.is_some() && self.due_to_broadcast(now()) {
-            if let Some(data) = self.broadcast_payload() {
-                _sent = send(self.socket.as_ref().unwrap(), data.as_bytes(), self.group).is_ok();
+        if let Some(info) = &self.room_info {
+            if self.due_to_broadcast(now()) {
+                let encoded = serde_json::to_string(info);
+                if let Ok(data) = encoded {
+                    _sent = send(self.socket.as_ref().unwrap(), data.as_bytes(), self.group).is_ok();
+                } else {
+                    println!(
+                        "[{}] src/graphwar_lan_broadcaster_v6.rs:126 - {}",
+                        chrono::Utc::now(),
+                        "Failed to serialize game info.".to_owned()
+                    );
+                }
+                self.last_broadcast = now();
             }
-            self.last_broadcast = now();
         }
         #[cfg(not(feature = "player-build"))]
         {
@@ -199,6 +236,7 @@ impl GraphwarLanBroadcasterV6 {
         });
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn broadcast_payload(&self) -> Option<String> {
         match serde_json::to_string(self.room_info.as_ref()?) {
             Ok(text) => Some(text),
@@ -238,7 +276,8 @@ impl GraphwarLanBroadcasterV6 {
         let Ok(text) = std::str::from_utf8(bytes) else {
             return false;
         };
-        let Ok(mut info) = serde_json::from_str::<GameInfo>(text) else {
+        let parsed = serde_json::from_str::<GameInfo>(text);
+        let Ok(mut info) = parsed else {
             println!(
                 "[{}] src/graphwar_lan_broadcaster_v6.rs:97 - {}",
                 chrono::Utc::now(),

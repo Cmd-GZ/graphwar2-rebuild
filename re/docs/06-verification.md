@@ -19472,3 +19472,117 @@ args=(--client "$DEBUG" --server "$CARGO_TARGET_DIR/debug/examples/serve_match")
 "$P" -B re/tools/selftest_polygons.py "${args[@]}"
 "$P" -B re/tools/selftest_polygons.py "${args[@]}" --watch
 ```
+
+## 793. 扩展向引擎声明的最低层级
+
+〔观测〕Linux 2.0.60 的 `gdext_rust_init` 在 `0x4dc6e1` 调用 `0x436030`。`0x4360f2` 在引擎提供的初始化结构头写 32 位零，随后填入用户数据、初始化回调 `0x4361a0` 和反初始化回调 `0x436240`。Windows、Android、macOS Intel 和 ARM 在 `0x1800b896b`、`0x3b2b60`、`0x41a23`、`0xe1578` 也写零。[四份映像检查](../tools/extension_levels.py)核对八个回调指针，分别改动等级和两处指针的 12 个反例都被拒绝。
+
+〔观测〕旧版真实绑定采用 gdext 的默认值 `Scene`（2）。现在 [GraphwarExtension](../../src/lib.rs) 显式选 `Core`（0）。下文四份 Linux 玩家库依次为 Rust 1.99.1 普通版和录像版、1.96.0 的 v0 和旧式符号版，SHA-256 前缀为 `d5b7538a`、`9f399809`、`73094022`、`fe9431fa`。除另注外，地址来自原件。
+
+〔逐位〕[回调执行](../tools/extension_init.py)以非零初值接收注册结果。原件与四份玩家库最低等级都是零，`80746f07` 的四份均为 2。从未初始化状态单独传入 Core 或 Scene，分别跑 [23 组参数](../fixtures/root_args_truth.jsonl)。每条路径五组提前退出，标准输出正文共 2,679 字节。所有九份映像的正文、退出选择一致。另查空用户数据、失败写入、未知等级、重复初始化及卸载。引擎接口、线程、宿主 I/O 有替代。
+
+〔观测〕最低等级与实际回调序列要分别查。首次进入 Scene 可补 Core，已经加载后再进 Scene 不重复处理帮助。Linux 的 `0x420f10` 包装层接到层级字节和用户数据。检查仍只挂在 Core。将参数处理同时放入两个层级会改变调用次数。
+
+### 793.1 发行宿主与调试构建
+
+〔观测〕[宿主片段](../tools/extension_reentry.py)执行 Linux 主程序 `0x2fe3705..0x2fe3796`。设管理器层级为 2，上述九份映像均从 0、1 走到 2。卸载 `0x2fd8aab..0x2fd8bae` 在主循环启动和未启动两种情况下均经过结束槽，再按 2、1、0 降级。原件每轮只在 Core 释放一次用户数据。保留同一映射可在受控空状态跑第二轮。发行程序另有 `reload_extension`，`0x2fc2f50` 报告仅编辑器支持并返回 1。这里没让完整进程热替换库。
+
+〔观测〕玩家库在主循环结束和 Scene 降级都会恢复信号处理并关闭工作线程注册表。对已内联的调用，按两个宿主包装内到 `restore` 的唯一调用及各自返回地址区分阶段，注册表按实际互斥字的原子获取识别。[负对照](../tools/test_extension_init.py)拒绝重叠或缺失调用点、错误返回地址和不符合条件的写入。沿用同一映射时，旧、新开发库第二次在 `OnceLock` 设置处到达 `hot reloading should only be set once`，早于第二次 FFI 初始化。〔未知〕上述空状态没有实际发送信号，也不裁决带在途机器人的退出安全性。
+
+〔逐位〕[完整启动](../tools/extension_launch.py)另用同一 Godot 4.7.2、回环网络和独立用户目录，每边每组均起新进程。四份玩家库的五组输出含横幅均与原件相同，返回 0，标准错误为空。开发库 `37e9d2d8` 首次按发行标准验收失败，五次横幅均为 `safeguards strict`，原件为 `safeguards balanced`。明确加 `--debug` 仅允许该处替换。反过来将普通玩家库传给调试检查也失败。
+
+下列命令从仓库根运行。`SO` 指向保留符号的 Linux 玩家库，`CLIENT` 指向部署该库且已完成导入的客户端。`P` 使用绝对路径。旧版最低等级可追加 `--previous`，开发库另用 `--debug-player` 或 `--debug-previous`。
+
+```bash
+P="$PWD/.reference/venv/bin/python"
+"$P" re/tools/root_args_oracle.py --check
+"$P" re/tools/extension_levels.py --check
+"$P" re/tools/extension_init.py --check --player "$SO"
+"$P" re/tools/extension_reentry.py --check --player "$SO"
+PYTHONPATH=re/tools "$P" -m unittest test_extension_init
+unshare -Urn bash -ec 'ip link set lo up; "$1" re/tools/extension_launch.py --check --client "$2"' _ "$P" "$CLIENT"
+```
+
+## 794. 局域网广播器的安装与套接字替换
+
+〔观测〕[调用点](../tools/lan_bind_edges.py)从 Linux 按钮 `0x3b0830` 确认六处启动和一处停止。后端 `0x514eb4` 检查是否已经安装。空槽从 `0x514ec8`、`0x514ed1` 到构造和启动。`0x514eeb` 复制 192 字节到后端 `+0x110`，绑定失败也留下已安装的对象。再次请求只查槽。Android 的 `UdpSocket::local_addr` 与 TCP 同址，不能仅据符号判明 UDP 端有查询。
+
+〔观测〕[Windows 和 Android](../tools/lan_start_platforms.py)各执行 12 次安装、6 次替换和 18 次重复启动。虚拟网络覆盖端口零、创建或绑定失败、加入组及切换非阻塞失败。保留直接查询本地地址的阳性对照。重复启动只读首字，不再调用网络接口。Linux [四份旧库](../tools/lan_retention.py)每库额外查地址 6 次，原件和 §793 四份新库为 0。玩家版的启动返回单元值。研究入口仍能读临时端口。
+
+〔观测〕[Linux 重绑](../tools/lan_socket_assignment.py)每库 16 例。成功路径在新绑定完成后关闭旧描述符，直接写新值，再试加组和非阻塞。原件写点 `0x4576e6`。失败才写空。单独移除查询的中间版本仍会在成功时先写空再写新值。现在使用 `Option::insert`。另在 [Windows 和 Android](../tools/lan_socket_platforms.py) 各跑 12 例，写点分别为 RVA `0x190f32` 与 `0x3de278`。Windows 使用大于 32 位的句柄。
+
+〔观测〕原始解析输入为 `::`。强制只替换解析器输入为 IPv4 文本，三端仍尝试 IPv6 加组。玩家版移除了原先对地址族的额外判断。〔未知〕没有发现正常配置可传入这份替换文本。不能当成原版提供 IPv4 回退的证据。
+
+〔观测〕Linux `0x457c25` 使用 `+0x78` 的房间表，`0x4451c0` 遍历非空桶。`0x445276` 每桶取时，`0x44528c` 比较完整秒数。向同一地址写入 28 个不同作用域的房间，按实际桶序让前八个相距 10 秒差 1 纳秒，其余 20 个刚满 10 秒。每库仅留下前八个，过期房名依次释放。测试保留真实解码和插入，替换时钟和 UDP。此处的先后由桶序决定。
+
+```bash
+for t in lan_bind_edges lan_start_platforms lan_socket_platforms; do
+  "$P" "re/tools/$t.py" --check || exit 1
+done
+for t in lan_retention lan_socket_assignment; do
+  "$P" "re/tools/$t.py" --check --player "$SO" || exit 1
+done
+```
+
+## 795. 关闭广播器和释放错误的时点
+
+〔观测〕Linux 的显式停止 `0x514d20` 先关闭套接字并置空，再走字段析构。不调用停止而释放后端时，`0x521b50` 仍先关闭套接字（`0x521b69`），再释放缓存名、表和本地房间名（`0x521c1d`、`0x521c56`、`0x521c84`）。旧版按内存偏移声明字段，本地信息排在套接字前面。现在按这三个有析构动作的字段的释放顺序声明，让 Rust 安排偏移。编译断言保留 64 位 Windows 200 字节、其他受检平台 192 字节的约束。
+
+〔观测〕[Linux 验证](../tools/lan_cache_exit.py)给每份库都准备两条缓存和本机房名。分别经 `exit_lan_lobby` 按钮 `0x3b0830`、后端内层析构 `0x3b7dd0` 和最后一个强引用的慢路径 `0x525f60` 退出。每条路径各跑套接字活跃和接收出错后两种状态。原件与 §793 四库顺序一致。另有四份已去掉地址查询、尚未调整字段的中间库，能复现旧顺序。直接析构没有显式停止的清空写入，已经关闭的句柄不会再关闭。
+
+〔观测〕[其他四份原件](../tools/lan_drop_platforms.py)每份在停止、内层析构和慢路径上各跑六例，共 72 例。关闭和缓存、本地房名相对次序相同。只计有资源的字段，不能反推出其他声明顺序。
+
+〔观测〕[JSON 返回区](../tools/lan_json_return.py)分别在 Linux `0x457a11`、`0x457dce` 和 Android `0x3de4e4`、`0x3de8ec` 追查读写错误的释放。读取保留真实解析。临时错误与最终返回的错误分开计，后者在日志之后释放。发送成功时先释放已编码数据，再记广播时间。发送返回错误也会记时。
+
+〔观测〕[Linux 的八帧](../tools/lan_json_scope.py)在原件、四份新库和四份调整析构但仍过早丢弃错误的库上运行。人为将一次序列化返回改成该库自己的无指针错误。最终时刻一样，但析构错误时，原件和新库已记入相对时间 4,000,000,013 ns，四份旧对照仍为 2,000,000,016 ns。〔未知〕没有观察到合法房间信息自然引发该序列化失败。
+
+〔观测〕另用 Godot 在回环网络分别对照普通、录像、开发构建。每次双方 18 个快照、两次标准输出警告，加入时使用更新后的端口。只有开发库要求诊断元数据。
+
+```bash
+"$P" re/tools/lan_drop_platforms.py --check
+"$P" re/tools/lan_json_return.py --check
+"$P" re/tools/lan_cache_exit.py --check --player "$SO"
+"$P" re/tools/lan_json_scope.py --check --player "$SO"
+unshare -Urn bash -ec 'ip link set lo up; "$1" re/tools/lan_output_scene.py --check --player --client "$2"' _ "$P" "$CLIENT"
+```
+
+## 796. 目录客户端遇到意外事件
+
+〔观测〕仅考察浏览连接。Linux `0x515dc0` 尾跳 `0x4588d0`。读取完成后先解开连接锁，再处理这一批。`0x458ce2`、`0x458ce8` 分别接受房间信息和移除。其余已解码变体到 `0x458fd8`，经 `0x9ba608` 进入 `0x925660`，原始定位为 `src/graphwar_server_broker_handler.rs:129:22`。玩家版恢复 `panic!()`，开发版保留意外事件计数及继续处理，以便检查整批。该差异也适用于 §317、§694 的历史对照。
+
+〔观测〕[离线批次](../tools/broker_unexpected.py)连续执行十帧，六次正常返回，四次命中显式 panic。意外事件前已经生效的插入或移除保留，不再应用同一批的余项。分别检查过分片、未能解码、末尾断连，三者不能一概按已解码事件处理。四份旧对照会继续处理。§793 四份玩家库在断言入口前与原件相符。[后端返回区](../tools/broker_tick_return.py)另对新旧库分别核对 29 帧，其中 24 帧来自目录夹具。
+
+〔观测〕保留原件虚调 `0x3aa9a0`、根回调、内置展开库和错误载荷。四次均看到 `0x45928d` 清理批次、`0x3a9fdd` 释放后端借用、`0x42aa5d` 释放根借用和 `0x90b601` 捕获。包装保存 `GraphwarRootNode::process()` 的失败记录，随后虚调返回。宿主 I/O、panic 报告钩子和模块列表有替代。〔未知〕未执行玩家库的外部展开运行库，未实测正常游戏进程是否沿同一路径返回，也未向线上服务发送请求。
+
+〔观测〕[静态复核](../tools/broker_panic_scope.py)另查 Windows、Android 和两个 macOS 切片从虚调到默认分支的路径，拒绝 68 处改变关键条件或指针的反例。没有在这四个平台执行异常展开。R01 的默认分支已处理，完整运行时结果仍须单计。
+
+以下为 1.99.1 普通或录像玩家库的命令。两份 1.96.0 玩家库的后端为尾跳，第二条改用 `--tail-player`，第三条去掉 `--backend-call`。完整研究库的继续处理路径不作为玩家验收。
+
+```bash
+"$P" re/tools/broker_panic_scope.py --check
+"$P" re/tools/broker_unexpected.py --check --player "$SO"
+"$P" re/tools/broker_tick_return.py --check --inline-events --backend-call --panic-unexpected --player "$SO"
+```
+
+## 797. 关卡分派末端和建人结果
+
+〔观测〕[关卡入口](../tools/campaign_leaf.py)分别从 Linux `0x499740`、Windows `0x18006a600`、Android `0x3f0644`、macOS Intel `0x16a010`、macOS ARM `0x64620` 输入 21 个有效键。关卡 4–9、14–20 共 13 个独立目标都由直接跳转到达，栈顶和返回地址沿用外层。另八个键先触及模块容器。Linux 还核对内联臂起点。四份玩家库分组相同。
+
+〔推断〕结合 [§789](#789-用实际开局判断关卡分派结果) 的上层调用点，玩家版不再为各关构造 `Option<()>`，叶子与外层均用单元结果。研究端直接返回实际是否开局的布尔值。〔未知〕没有读取结果、尾跳或单个寄存器的残留值都不能唯一恢复原作者的类型拼写。
+
+〔逐位〕Linux 原件和 §793 四份玩家库每份各跑下表 58 个房间。比较分派入口至返回的取号、派发、建人进出、生成与实际开局顺序及下行字节。使用固定输入和模拟连接，预置完成后才开始计数，返回后不另排空。建人返回值受干预的一组只用来定位分支。
+
+| 条件 | 房间 | 取号 | 派发 | 下行字节 |
+|---|---:|---:|---:|---:|
+| 缺少玩家 | 21 | 0 | 0 | 0 |
+| 机器人关满房 | 8 | 13 | 55 | 2,868 |
+| 已建人后将成功标记置零 | 8 | 21 | 79 | 4,125 |
+| 已有本机玩家 | 21 | 92 | 316 | 16,090 |
+
+〔观测〕建人失败前已产生的事件或已分配的 ID 不回滚。另跑每库 224 组配置顺序检查，371 个派发事件，18,958 字节。每份玩家库的回放往返覆盖 10 局、3 次失败连接和 8 个存档各读两次。21 关迟到输入对照每份 94 回合、98 发、39,731 点，其中 13 发是脚本指定的机器人输入，未验证机器人搜索。
+
+```bash
+for t in campaign_leaf campaign_setup_return campaign_setup_order campaign_late_input campaign_roundtrip; do
+  "$P" "re/tools/$t.py" --check --player "$SO" || exit 1
+done
+```

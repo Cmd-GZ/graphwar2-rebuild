@@ -87,6 +87,41 @@ class MergedEvents(unittest.TestCase):
         return [SimpleNamespace(address=i, mnemonic=op, op_str=text)
                 for i, (op, text) in enumerate(unlock + unlock + read)]
 
+    def test_owned_cursor_headers_and_two_increments(self):
+        for slot, reg, limit in ((0xD8, "r12", "r14"), (0xF0, "r12", "r14"), (0xF8, "r14", "rbx")):
+            first = reg == "r12"
+            unlock = [
+                ("xchg", "dword ptr [r14], eax" if first else "dword ptr [r15], eax"),
+                ("cmp", "eax, 2"), ("je", "slow"),
+            ]
+            start = [("mov", f"rax, qword ptr [rsp + {slot:#x}]")]
+            if first:
+                start += [("cmp", "rax, -1"), ("je", "none"), ("mov", "rsi, r12")]
+            else:
+                start += [("movabs", "rcx, 0x8000000000000000"), ("cmp", "rax, rcx"),
+                          ("jne", "0xb"), ("nop", "")]
+            ops = (unlock if first else unlock * 2) + start
+            ptr = len(ops)
+            ops += [
+                ("mov", f"{reg}, qword ptr [rsp + {slot + 8:#x}]"),
+                ("mov", f"rcx, qword ptr [rsp + {slot + 16:#x}]"),
+                ("lea", "rdx, [rcx + rcx*8]"), ("lea", f"rbp, [{reg} + rdx*8]"),
+                ("add", f"{reg}, 0x48"), ("jmp", hex(ptr + 10)),
+                ("add", f"{reg}, 0x48"), ("add", f"{limit}, 0x48"),
+                ("cmp", f"{limit}, rbp"), ("je", "end"),
+                ("mov", f"rsi, qword ptr [{reg} - 0x48]"),
+            ]
+            if first:
+                ops += unlock + [("lea", "rdi, [rsp + 0x20]")]
+            code = [SimpleNamespace(address=i, mnemonic=m, op_str=s) for i, (m, s) in enumerate(ops)]
+            start, load, regs, _, offset = merged_events(code, True)
+            self.assertEqual((start, load, regs, offset), (3 if first else 6, ptr + 10, (), slot))
+            for i in [ptr - (1 if first else 2), *range(ptr, ptr + 11)]:
+                wrong = code.copy()
+                wrong[i] = SimpleNamespace(address=i, mnemonic="changed", op_str="changed")
+                with self.subTest(slot=slot, index=i), self.assertRaises(AssertionError):
+                    merged_events(wrong, True)
+
     def test_require_unlock_and_one_cursor(self):
         for direct in (True, False):
             code = self.code(direct)

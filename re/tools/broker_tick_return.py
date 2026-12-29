@@ -39,6 +39,31 @@ def q(*items):
     return struct.pack(f"<{len(items)}Q", *items)
 
 
+def owned_cursor(code, ptr, slot, reg):
+    """The iterator may save its bounds for unwinding and move the cursor out of rbp."""
+    expected = [
+        ("mov", f"{reg}, qword ptr [rsp + {slot + 8:#x}]"),
+        ("mov", f"rcx, qword ptr [rsp + {slot + 16:#x}]"),
+        ("lea", "rdx, [rcx + rcx*8]"), ("lea", f"rbp, [{reg} + rdx*8]"),
+    ]
+    check([(i.mnemonic, i.op_str) for i in code[ptr:ptr + 4]] == expected,
+          "owned batch pointer and length")
+    tag = f"rsi, qword ptr [{reg} - 0x48]"
+    hits = [i for i, ins in enumerate(code) if ins.mnemonic == "mov" and ins.op_str == tag]
+    check(len(hits) == 1 and hits[0] > ptr + 4, "owned batch tag")
+    load = hits[0]
+    steps = [i for i in range(ptr + 4, load)
+             if code[i].mnemonic == "add" and code[i].op_str == f"{reg}, 0x48"]
+    limit = "r14" if reg == "r12" else "rbx"
+    check(len(steps) == 2 and steps[1] == load - 4 and
+          [ins.op_str for ins in code[steps[0] + 1:steps[1]] if ins.mnemonic == "jmp"] ==
+          [hex(code[load].address)] and
+          [(ins.mnemonic, ins.op_str) for ins in code[load - 3:load - 1]] ==
+          [("add", f"{limit}, 0x48"), ("cmp", f"{limit}, rbp")] and
+          code[load - 1].mnemonic == "je", "owned batch stride")
+    return getattr(x86_const, "UC_X86_REG_" + reg.upper()), tag
+
+
 def merged_events(code, connected_call, *, drain_call=None):
     """Anchor the branch consuming the drained batch and the first word of each event."""
     unlocks = [i for i, ins in enumerate(code) if ins.mnemonic == "xchg"]
@@ -58,6 +83,7 @@ def merged_events(code, connected_call, *, drain_call=None):
           "unlock before batch")
     offset = None
     if connected_call:
+        cursor, tag = x86_const.UC_X86_REG_RBP, "rsi, qword ptr [rbp - 0x48]"
         head = [(op.mnemonic, op.op_str) for op in code[i + 3:i + 6]]
         if bypass:
             check(a + 8 < b and [(op.mnemonic, op.op_str) for op in code[a + 1:a + 4:2]] == [
@@ -81,20 +107,28 @@ def merged_events(code, connected_call, *, drain_call=None):
                 ("xchg", "dword ptr [r14], eax"), ("cmp", "eax, 2"),
             ] and code[other + 2].mnemonic == "je" and code[other + 3].mnemonic == "lea",
                   "disconnected unlock")
+            offset = 0xF0 if head[0][1] == "rax, qword ptr [rsp + 0xf0]" else 0xD8
             check(head[:2] == [
-                ("mov", "rax, qword ptr [rsp + 0xd8]"), ("cmp", "rax, -1"),
-            ] and code[i + 5].mnemonic == "je" and
-                  [(op.mnemonic, op.op_str) for op in code[i + 6:i + 8]] == [
-                      ("mov", "rbp, qword ptr [rsp + 0xe0]"),
-                      ("mov", "rcx, qword ptr [rsp + 0xe8]"),
-                  ], "minus-one batch header")
-            offset = 0xD8
+                ("mov", f"rax, qword ptr [rsp + {offset:#x}]"), ("cmp", "rax, -1"),
+            ] and code[i + 5].mnemonic == "je", "minus-one batch header")
+            if (code[i + 6].mnemonic, code[i + 6].op_str) == ("mov", "rsi, r12"):
+                cursor, tag = owned_cursor(code, i + 7, offset, "r12")
+            else:
+                check(offset == 0xD8 and
+                      [(op.mnemonic, op.op_str) for op in code[i + 6:i + 8]] == [
+                          ("mov", "rbp, qword ptr [rsp + 0xe0]"),
+                          ("mov", "rcx, qword ptr [rsp + 0xe8]"),
+                      ], "minus-one batch pointer")
         elif head == [
             ("mov", "rax, qword ptr [rsp + 0xf8]"),
             ("movabs", "rcx, 0x8000000000000000"),
             ("cmp", "rax, rcx"),
         ] and code[i + 6].mnemonic == "jne":
             offset = 0xF8
+            if any(ins.op_str == "rsi, qword ptr [r14 - 0x48]" for ins in code):
+                positions = [n for n, ins in enumerate(code) if hex(ins.address) == code[i + 6].op_str]
+                check(len(positions) == 1 and positions[0] > i + 6, "owned batch jump")
+                cursor, tag = owned_cursor(code, positions[0], offset, "r14")
         elif (head[:2] == [("mov", "rax, qword ptr [rsp + 0xc8]"), ("cmp", "rax, r14")]
               and code[i + 5].mnemonic == "jne"):
             check(sum(op.mnemonic == "movabs" and op.op_str == "r14, 0x8000000000000000"
@@ -103,7 +137,6 @@ def merged_events(code, connected_call, *, drain_call=None):
         else:
             raise AssertionError("connection result load")
         registers = ()
-        cursor, tag = x86_const.UC_X86_REG_RBP, "rsi, qword ptr [rbp - 0x48]"
     else:
         check(start.mnemonic == "cmp" and start.op_str == "rbx, -1" and
               code[i + 4].mnemonic == "je", "batch presence")
@@ -138,9 +171,12 @@ def backend_epilogue(code, call):
 class Poll(PlayerRoom):
     """Use PlayerRoom's clock and entropy, without starting a game client."""
 
-    def __init__(self, path=None, previous=False, *, backend_call=False, inline_events=False):
+    def __init__(self, path=None, previous=False, *, backend_call=False, inline_events=False,
+                 panic_unexpected=False):
         self.ref = path is None
         self.previous = previous
+        check(not (previous and panic_unexpected), "old summary is a continue control")
+        self.panic_unexpected = self.ref or panic_unexpected
         self.legacy = self.ref or rustc_196(path)
         check(not backend_call or not (self.ref or previous), "wrong backend call profile")
         self.standalone_call = backend_call
@@ -168,13 +204,16 @@ class Poll(PlayerRoom):
             new, self.stop, self.lookup = 0x4585E0, 0x4586D0, 0x458030
             drain, apply = 0x3E5A80, 0x458CE2
             self.install_logging(self.rq(0x9BA768), self.rq(0x9BA770))
-            self.trace(0x458FD8, self.unexpected)
+            check(self.rq(0x9BA608) == 0x925660, "panic GOT")
+            self.trace(0x925660, self.unexpected)
         else:
             lan = method(self, LAN, "process")
             new, self.stop, self.lookup, process = (
                 method(self, BROKER, m) for m in ("new", "stop", "get_game_info", "process")
             )
             self.player_frame(lan, process)
+            if panic_unexpected or inline_events:
+                self.trace(self.one("core::panicking::panic"), self.unexpected)
             events = method(self, BROKER, "process_events", optional=inline_events)
             apply = method(self, BROKER, "apply", optional=inline_events)
             drain = method(self, CONNECTION, "process", legacy_params="<S>", optional=True)
@@ -186,7 +225,7 @@ class Poll(PlayerRoom):
                     drain_call=edge(self, instructions, drain) if drain is not None else None,
                 )
                 if self.batch_offset is not None:
-                    check((self.batch_offset == 0xD8) != self.legacy, "connection result sentinel")
+                    check((self.batch_offset in (0xD8, 0xF0)) != self.legacy, "connection result sentinel")
                 print("inline event loop", hex(events), hex(apply))
             if drain is None:
                 drain = self.inline_drain(process, events)
@@ -436,8 +475,16 @@ class Poll(PlayerRoom):
 
     def unexpected(self, u):
         location = u.reg_read(DX)
-        check(self.rd(self.rq(location), self.rq(location + 8)) == b"src/graphwar_server_broker_handler.rs")
-        check((self.u32(location + 16), self.u32(location + 20)) == (129, 22))
+        source = b"src/graphwar_server_broker_handler.rs"
+        check(self.rq(location + 8) == len(source) and self.rd(self.rq(location), len(source)) == source,
+              "unexpected panic origin")
+        check(u.reg_read(SI) == 14 and self.rd(u.reg_read(DI), 14) == b"explicit panic",
+              "unexpected panic text")
+        check(not self.locked() and self.locks == [1, 0] and self.applied,
+              "panic outside unlocked event loop")
+        if self.ref:
+            check(self.rq(u.reg_read(SP)) == 0x458FDE, "unexpected panic caller")
+            check((self.u32(location + 16), self.u32(location + 20)) == (129, 22), "panic source line")
         raise UnexpectedEvent
 
     def rooms(self):
@@ -490,7 +537,10 @@ class Poll(PlayerRoom):
             check(self.reads == self.peeks, (label, "inline read calls", self.reads, self.peeks))
         check(self.batches == int(not self.ref and enabled and connected), (label, "process_events"))
         count = self.drained if isinstance(self.drained, int) else 0
-        check(self.applied == count, (label, self.applied, self.drained))
+        check(panic == (self.panic_unexpected and case["unexpected"]), (label, "unexpected event policy"))
+        expected = case.get("unexpected_at", count) if panic else count
+        check(0 <= expected <= count and self.applied == expected,
+              (label, self.applied, expected, self.drained))
         if self.previous and enabled:
             check(set(range(33)) <= self.written, (label, "partial summary write"))
             got = struct.unpack("<4QB", self.rd(self.summary, 33))
@@ -507,7 +557,6 @@ class Poll(PlayerRoom):
                       rooms=[r[0] for r in rooms], closed=bool(self.closed), connected=self.connected())
         for field, value in result.items():
             check(value == case[field], (label, field, value, case[field]))
-        check(panic == (self.ref and case["unexpected"]), (label, "unexpected event policy"))
         return result, rooms, self.locks
 
     def suite(self, cases):
@@ -602,6 +651,8 @@ def main():
                     help="require the batch and event loop inlined into the broker poll")
     ap.add_argument("--backend-call", action="store_true",
                     help="require a standalone call and checked epilogue instead of the original tail jump")
+    ap.add_argument("--panic-unexpected", action="store_true",
+                    help="require the player's explicit panic on unexpected events")
     args = ap.parse_args()
     if not __debug__:
         ap.error("use a Python interpreter with assertions enabled")
@@ -614,7 +665,8 @@ def main():
     if args.previous:
         check(Poll(args.previous, previous=True).suite(cases) == reference, "previous player differs")
         print("Previous player: stack result checked (frames, inserted, removed, unexpected, disconnected)")
-    player = Poll(args.player, backend_call=args.backend_call, inline_events=args.inline_events)
+    player = Poll(args.player, backend_call=args.backend_call, inline_events=args.inline_events,
+                  panic_unexpected=args.panic_unexpected)
     check(player.suite(cases) == reference, "player differs")
     print(len(reference), "backend frames per Linux image including", len(cases), "broker fixtures")
     transfer = "root call and borrow release" if player.inline else "backend tail call"
@@ -622,7 +674,10 @@ def main():
         transfer = f"standalone call and return, SP delta {player.frame_size:#x}"
     connection = "local event vector" if player.batch_regs else "separate connection result"
     print(f"Linux reference: backend tail call. Player: {transfer}, {connection}. Both: broker in rdi")
-    print("Known difference: GameHeartbeat reaches the reference assertion, players return normally")
+    if args.panic_unexpected:
+        print("Unexpected GameHeartbeat: reference and player reach explicit panic after unlocking")
+    else:
+        print("Known difference: GameHeartbeat reaches the reference panic, player returns normally")
 
 
 if __name__ == "__main__":

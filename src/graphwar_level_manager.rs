@@ -42,6 +42,15 @@ type SetupStatus = ();
 #[cfg(not(feature = "player-build"))]
 type SetupStatus = bool;
 
+#[cfg(feature = "player-build")]
+const STARTED: SetupStatus = ();
+#[cfg(feature = "player-build")]
+const NOT_STARTED: SetupStatus = ();
+#[cfg(not(feature = "player-build"))]
+const STARTED: SetupStatus = true;
+#[cfg(not(feature = "player-build"))]
+const NOT_STARTED: SetupStatus = false;
+
 /// Campaign level metadata table and match-setup dispatcher.
 pub struct GraphwarLevelManager {
     levels: std::collections::HashMap<String, LevelData>,
@@ -56,7 +65,7 @@ impl GraphwarLevelManager {
         queue: &Rc<RefCell<GraphwarEventQueue>>,
         handler: &mut GraphwarEventHandler,
     ) -> SetupStatus {
-        let _setup = match name {
+        match name {
             "level_0" => Self::setup_level_0(connection_id, modules, queue, handler),
             "level_1" => Self::setup_level_1(connection_id, modules, queue, handler),
             "level_2" => Self::setup_level_2(connection_id, modules, queue, handler),
@@ -78,11 +87,7 @@ impl GraphwarLevelManager {
             "level_18" => Self::setup_level_18(connection_id, modules, queue, handler),
             "level_19" => Self::setup_level_19(connection_id, modules, queue, handler),
             "level_20" => Self::setup_level_20(connection_id, modules, queue, handler),
-            _ => None,
-        };
-        #[cfg(not(feature = "player-build"))]
-        {
-            _setup.is_some()
+            _ => NOT_STARTED,
         }
     }
 
@@ -92,7 +97,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -141,9 +146,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -153,7 +158,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -203,9 +208,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -215,7 +220,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         #[cfg(not(feature = "player-build"))]
         let thread_rng = level_stream(event_queue);
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
@@ -289,9 +294,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -301,7 +306,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         #[cfg(not(feature = "player-build"))]
         let thread_rng = level_stream(event_queue);
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
@@ -341,9 +346,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -353,7 +358,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -422,9 +427,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -434,7 +439,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -493,12 +498,12 @@ impl GraphwarLevelManager {
                 generator.generate_level_custom(terrain, accept);
 
                 state_manager.borrow_mut().start_game();
-                Some(())
+                STARTED
             } else {
-                None
+                NOT_STARTED
             }
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -508,7 +513,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -589,9 +594,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -601,7 +606,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -670,9 +675,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -682,7 +687,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -756,9 +761,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -768,7 +773,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -827,12 +832,12 @@ impl GraphwarLevelManager {
                 generator.generate_level_custom(terrain, accept);
 
                 state_manager.borrow_mut().start_game();
-                Some(())
+                STARTED
             } else {
-                None
+                NOT_STARTED
             }
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -842,7 +847,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -916,9 +921,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -928,7 +933,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -990,12 +995,12 @@ impl GraphwarLevelManager {
                 generator.generate_level_custom(terrain, accept);
 
                 state_manager.borrow_mut().start_game();
-                Some(())
+                STARTED
             } else {
-                None
+                NOT_STARTED
             }
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1005,7 +1010,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         #[cfg(not(feature = "player-build"))]
         let thread_rng = level_stream(event_queue);
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
@@ -1072,9 +1077,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1084,7 +1089,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -1158,9 +1163,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1170,7 +1175,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -1232,12 +1237,12 @@ impl GraphwarLevelManager {
                 generator.generate_level_custom(terrain, accept);
 
                 state_manager.borrow_mut().start_game();
-                Some(())
+                STARTED
             } else {
-                None
+                NOT_STARTED
             }
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1247,7 +1252,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -1309,12 +1314,12 @@ impl GraphwarLevelManager {
                 generator.generate_level_custom(terrain, accept);
 
                 state_manager.borrow_mut().start_game();
-                Some(())
+                STARTED
             } else {
-                None
+                NOT_STARTED
             }
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1324,7 +1329,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -1374,9 +1379,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1386,7 +1391,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -1468,9 +1473,9 @@ impl GraphwarLevelManager {
             generator.generate_level_custom(terrain, accept);
 
             state_manager.borrow_mut().start_game();
-            Some(())
+            STARTED
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1480,7 +1485,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -1540,12 +1545,12 @@ impl GraphwarLevelManager {
                 generator.generate_level_custom(terrain, accept);
 
                 state_manager.borrow_mut().start_game();
-                Some(())
+                STARTED
             } else {
-                None
+                NOT_STARTED
             }
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1555,7 +1560,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -1616,12 +1621,12 @@ impl GraphwarLevelManager {
                 generator.generate_level_custom(terrain, accept);
 
                 state_manager.borrow_mut().start_game();
-                Some(())
+                STARTED
             } else {
-                None
+                NOT_STARTED
             }
         } else {
-            None
+            NOT_STARTED
         }
     }
 
@@ -1631,7 +1636,7 @@ impl GraphwarLevelManager {
         modules: &Modules,
         event_queue: &Rc<RefCell<GraphwarEventQueue>>,
         event_handler: &mut GraphwarEventHandler,
-    ) -> Option<()> {
+    ) -> SetupStatus {
         let state_manager = modules.borrow_mut().get_module::<GraphwarGameStateManager>().unwrap();
         let player_manager = modules.borrow_mut().get_module::<GraphwarPlayerManager>().unwrap();
         let team_manager = modules.borrow_mut().get_module::<GraphwarTeamManager>().unwrap();
@@ -1692,12 +1697,12 @@ impl GraphwarLevelManager {
                 generator.generate_level_custom(terrain, accept);
 
                 state_manager.borrow_mut().start_game();
-                Some(())
+                STARTED
             } else {
-                None
+                NOT_STARTED
             }
         } else {
-            None
+            NOT_STARTED
         }
     }
 }
