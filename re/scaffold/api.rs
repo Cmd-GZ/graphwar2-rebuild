@@ -32,7 +32,7 @@
 //!
 //! 跨 FFI 的 panic 会直接崩掉 Godot（Rust 的 abort 无法被引擎捕获），所以：
 //! 1. 所有错误都走 `ok: false + error`；
-//! 2. [`path_calculate_call`] 整个函数体包在 `catch_unwind` 里，兜底再把 panic 翻成
+//! 2. `path_calculate_call` 整个函数体包在 `catch_unwind` 里，兜底再把 panic 翻成
 //!    `ok: false, error: "internal_panic"`。
 //!
 //! ## Godot ABI（实测，见 `docs/116-kernel-api.md` §3）

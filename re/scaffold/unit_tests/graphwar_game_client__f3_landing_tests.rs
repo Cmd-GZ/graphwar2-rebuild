@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_game_client::{EVENT_TAG_BASE, REQUEST_CONSTRUCTORS};
     use crate::_scaffold::replay::player_truth::with_samples;
 
     #[test]
@@ -247,7 +248,9 @@
 
     #[test]
     fn backend_keys_match_legacy_command_entry() {
-        use crate::_scaffold::function_probe::{button_requests, ButtonRequest};
+        use crate::_scaffold::function_probe::{
+            button_requests, on_command, ButtonRequest, CommandAction,
+        };
         use crate::graphwar_backend::GraphwarBackend;
         use crate::graphwar_event::Event;
 

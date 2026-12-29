@@ -24,9 +24,16 @@ use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gw2_rebuild::graphwar_local_player_manager;
-
-use graphwar_local_player_manager::*;
+use gw2_rebuild::_scaffold::re_meta::graphwar_local_player_manager::{
+    CONFIG_FACE_OFFSET, CONFIG_HAT_OFFSET, CONFIG_NAME_OFFSET, CONFIG_SKIN_OFFSET,
+    CONNECTED_OFFSET, CONNECTION_ID_OFFSET, EVENT_CHANNEL_OFFSET, EVENT_NAME_REQUEST,
+    EVENT_RANK_REQUEST, MODULE_CONTAINER_OFFSET, PLAYER_CONFIG_OFFSET, PLAYER_IDS_OFFSET,
+    PLAYER_INFO_CONNECTION_OFFSET, PLAYER_INFO_PLAYER_OFFSET, RANK_REQUEST_FLAG,
+    RANK_REQUEST_FLAG_OFFSET, RANK_REQUEST_LEVEL_OFFSET, RANK_REQUEST_PLAYER_OFFSET,
+    STRING_REQUEST_PAYLOAD_SIZE, STRING_REQUEST_PLAYER_OFFSET, STRING_REQUEST_STRING_OFFSET,
+    SUBSCRIPTIONS,
+};
+use gw2_rebuild::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlayerProfile};
 
 fn mgr() -> GraphwarLocalPlayerManager {
     GraphwarLocalPlayerManager::standalone(LocalPlayerProfile {

@@ -7,7 +7,7 @@
 //!
 //! | 原来的 GDScript | 行数 | 它复刻的真值 | 本轮的落点 |
 //! |---|---|---|---|
-//! | `client/src/game/level_rules.gd`（`GwLevelRules`） | 219 | `0x473520` + `0x4759f0` + `0x478133`–`0x478236` | [`GwLevelRules`]（本文件）→ [`crate::graphwar_play_screen_control::LevelRules`] |
+//! | `client/src/game/level_rules.gd`（`GwLevelRules`） | 219 | `0x473520` + `0x4759f0` + `0x478133`–`0x478236` | [`GwLevelRules`]（本文件）→ [`crate::_scaffold::offline_game_rules::LevelRules`] |
 //! | `client/src/game/turn_driver.gd`（`GwTurnDriver`） | 121 | `0x463da0`（`TurnManager::next_turn`） | [`GwTurnDriver`]（本文件）→ [`crate::graphwar_turn_manager`] |
 //!
 //! 第三块（T31 本轮）不是"某份 `.gd` 的替身"，而是**本屏从来就没有过的那个东西**：
@@ -21,7 +21,7 @@
 //!
 //! | 方法 | 落到的纯逻辑 | 那份逻辑的档位 |
 //! |---|---|---|
-//! | `GwLevelRules.evaluate()` | [`crate::graphwar_play_screen_control::LevelRules::evaluate`] → `turnstate::winner_byte` | **逐位**（`0x478133`–`0x478236`）+ **逐位**（`0x475a64`/`0x475a80`/`0x475a88`） |
+//! | `GwLevelRules.evaluate()` | [`crate::_scaffold::offline_game_rules::LevelRules::evaluate`] → `turnstate::winner_byte` | **逐位**（`0x478133`–`0x478236`）+ **逐位**（`0x475a64`/`0x475a80`/`0x475a88`） |
 //! | `GwTurnDriver.next_shooter()` | [`crate::graphwar_turn_manager::PlayerTurns::next_shooter`] | **逐位**（`0x463f40`–`0x463f58` 先自增再取；`0x463fc7` 最多试 len 次；`0x463fb6` 判活；`0x464016` 全灭哨兵 0） |
 //! | `GwTurnDriver.round_*()` | [`crate::graphwar_turn_manager::RoundCollection`] | **观测**（`docs/141` §4：130/130 批按公告顺序） |
 //! | `GwTurnDriver` 的**玩家之间**轮转 | 本文件的 `cursor` | **未知**（原版是 `HashMap` 迭代序，`docs/109` §6-A）；这里固定成调用方给的玩家顺序 |
@@ -1662,7 +1662,7 @@ mod tests {
     fn the_rebuilt_set_is_exactly_the_twenty_two_registered_by_game_client_new() {
         use super::register_fresh_online_match_modules;
         use crate::_scaffold::root_wiring::Wired;
-        use crate::graphwar_module_container::REGISTRATION_SITES;
+        use crate::_scaffold::re_meta::graphwar_module_container::REGISTRATION_SITES;
 
         let _ = fresh_bus();
         let modules = register_fresh_online_match_modules();

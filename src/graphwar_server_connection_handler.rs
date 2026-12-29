@@ -17,13 +17,6 @@ use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::offline_handshake::{RoomState, on_new_connection, to_wire};
-
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_server_connection_handler::*;
-
 /// Ordered list of 43 events subscribed by [`GraphwarServerConnectionHandler`].
 ///
 /// The first six use dedicated handlers or connection-targeted routing; the remaining 37 share

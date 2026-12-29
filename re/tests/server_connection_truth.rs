@@ -3,6 +3,7 @@
 #[path = "support/server_io.rs"]
 mod server_io;
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_module_container;
 use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::ServerScope};
 use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_ban_list::GraphwarBanList;
@@ -67,8 +68,7 @@ fn server_object_graph_and_subscriptions() {
     for (i, r) in rows.iter().enumerate() {
         if i < 20 {
             assert_eq!(SERVER_MANAGER_NAMES[i], r["name"]);
-            let entry =
-                gw2_rebuild::graphwar_module_container::find(SERVER_MANAGER_NAMES[i]).unwrap();
+            let entry = graphwar_module_container::find(SERVER_MANAGER_NAMES[i]).unwrap();
             assert_eq!(json!(entry.x86.add), r["add"]);
             assert_eq!(json!(entry.size), r["size"]);
         }

@@ -15,8 +15,11 @@
 
 #![allow(dead_code)]
 
-use gw2_rebuild::graphwar_ban_list::{BanTarget, GraphwarBanList, RC_INNER_SIZE, SIZE};
-use gw2_rebuild::graphwar_module_container;
+use gw2_rebuild::_scaffold::re_meta::{
+    graphwar_ban_list::{RC_INNER_SIZE, SIZE},
+    graphwar_module_container,
+};
+use gw2_rebuild::graphwar_ban_list::{BanTarget, GraphwarBanList};
 use gw2_rebuild::graphwar_version::{graphwar_version_get_full_version, FULL_VERSION};
 
 #[test]

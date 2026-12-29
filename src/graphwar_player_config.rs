@@ -2,10 +2,6 @@
 //! saved and active avatar cosmetics, audio mute state, purchase unlock state, and
 //! change counter backed by `user://player.config`.
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_player_config::*;
-
 /// Godot user path where the local player profile is persisted.
 pub const PLAYER_CONFIG_PATH: &str = "user://player.config";
 

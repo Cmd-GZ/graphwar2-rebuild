@@ -1,10 +1,12 @@
 //! Full constructor and event runs from tools/game_client_oracle.py.
+use gw2_rebuild::_scaffold::re_meta::{
+    graphwar_game_client::WIRED_MANAGERS, graphwar_module_container::MODULES,
+};
 use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-use gw2_rebuild::graphwar_game_client::{GraphwarGameClient, WIRED_MANAGERS};
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-use gw2_rebuild::graphwar_module_container::MODULES;
 use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::{Value, json};

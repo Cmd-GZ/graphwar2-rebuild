@@ -6,10 +6,6 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::rc::Rc;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_ban_list::*;
-
 /// Peer IP address tracked for connection-level bans.
 pub type BanTarget = IpAddr;
 

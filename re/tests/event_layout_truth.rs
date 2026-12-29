@@ -3,7 +3,8 @@
 //! original-image probes. See re/tools/event_platforms.py and §111.
 //! Regenerate with `re/tools/event_layout_oracle.py --write`.
 
-use gw2_rebuild::graphwar_event::{GraphwarEvent, EVENT_BYTES, TAG_BASE};
+use gw2_rebuild::_scaffold::re_meta::graphwar_event::{EVENT_BYTES, TAG_BASE};
+use gw2_rebuild::graphwar_event::GraphwarEvent;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 

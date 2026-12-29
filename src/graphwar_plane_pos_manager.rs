@@ -187,10 +187,6 @@ impl GraphwarPlanePosManager {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_plane_pos_manager::*;
-
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_plane_pos_manager.rs"]
 mod tests;

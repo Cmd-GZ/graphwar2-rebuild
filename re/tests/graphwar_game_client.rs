@@ -8,7 +8,9 @@
 //!
 //! 本文件只碰公开 API，故意**不**依赖 `src/` 里的 `mod tests`。
 
-use gw2_rebuild::graphwar_game_client::*;
+use gw2_rebuild::_scaffold::function_probe::{on_command, CommandAction};
+use gw2_rebuild::_scaffold::re_meta::graphwar_game_client::*;
+use gw2_rebuild::graphwar_game_client::{add_bot_value, ADD_BOT_KEYS, CMD_FIRE, CMD_START_GAME};
 
 /// 36 = `tools/coverage_matrix.py` 的口径（`docs/coverage-matrix.tsv` 里本模块的 `orig_funcs`）。
 ///

@@ -12,10 +12,6 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_player_manager::*;
-
 /// Maintains the `player_id -> connection_id` map and synchronizes player and connection lifecycle events.
 #[repr(C)]
 #[derive(Debug)]

@@ -19,7 +19,7 @@
 //! | 6 | 整帧到齐才消费，消费 `len+2` 字节 | `read_event` ④ | 一致 |
 //!
 //! ⚠️ GDScript 侧手里是**一整块缓冲**（Godot `StreamPeerTCP` 没有 `peek`），所以这里把
-//! `read_event` 的"peek ⇒ 判断 ⇒ 消费"改写成**带游标的纯函数** [`GwStreamBuffer::decode_one`]：
+//! `read_event` 的"peek ⇒ 判断 ⇒ 消费"改写成**带游标的纯函数** `GwStreamBuffer::decode_one`：
 //! 判据（2 字节大端 / 4096 / `len+2`）全部来自 Rust，**游标推进由调用方按 `consumed` 做**。
 //! "用 peek 不消费"这一点在 `.gd` 侧靠"没切走的部分留在 `rest`"表达，语义等价。
 //!

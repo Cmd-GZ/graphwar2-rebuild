@@ -21,9 +21,8 @@ use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_lan_broadcaster_v6::{
     GraphwarLanBroadcasterV6, DEFAULT_BROADCAST_PORT,
 };
-use gw2_rebuild::graphwar_local_player_manager::{
-    GraphwarLocalPlayerManager, LocalPlayerProfile, EVENT_RANK_REQUEST,
-};
+use gw2_rebuild::_scaffold::re_meta::graphwar_local_player_manager::EVENT_RANK_REQUEST;
+use gw2_rebuild::graphwar_local_player_manager::{GraphwarLocalPlayerManager, LocalPlayerProfile};
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_rank_manager::GraphwarRankManager;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};

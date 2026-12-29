@@ -22,7 +22,7 @@
 //! 1. **基础屏 vs 弹窗的划分是我方的**：原版 `0x3af850` 对 15 个屏**一视同仁**
 //!    （命中 ⇒ `set_visible(true)`，其余 ⇒ `set_visible(false)`，`background` 除外）。
 //!    我们的客户端需要"基础屏 + 弹窗叠层"两套结构，所以这里把 7 个基础屏单独列出来 ——
-//!    **划分依据是名字形状，不是原版数据**（推断），见 [`BASE_SCREENS`]。
+//!    **划分依据是名字形状，不是原版数据**（推断），见 `BASE_SCREENS`。
 //! 2. **屏表的成员对不上**（`docs/06-verification.md` (6-118.6) 挖到的语义错）：原版 15 槽里
 //!    `ConfirmPlay`(0x1bdb0d, 11 B) 与 `ExitPopUp`(0x1bdb18, 9 B) 是 `.rodata` 里**紧邻的两项**
 //!    （合起来正好是 `"ConfirmPlayExitPopUp"` 20 B，即 `0x3b3783` 那个长度立即数 `0x14`），
@@ -31,7 +31,7 @@
 //!    节点名 ⇒ 像素风险），只把两处不一致登记出来。
 //! 3. **命令键只有 12 条是有证据的**：`0x3b0830` 是 131 KB 的函数，还有 8 / 0x14 / 0xf / 6 / 3
 //!    等长度分支没过完（`graphwar_root_node` 模块文档的未知清单第 2 条）⇒
-//!    [`GwRootNode::command_kind`] 对不认识的键返回空串，**不声称命令全集**。
+//!    `GwRootNode::command_kind` 对不认识的键返回空串，**不声称命令全集**。
 //!
 //! # 接口
 //!
@@ -110,9 +110,9 @@ impl IRefCounted for GwRootNode {
 
 #[godot_api]
 impl GwRootNode {
-    /// 7 个基础屏的名字（顺序 = [`BASE_SCREENS`]，取值 = 原版 `.rodata` 原文）。
+    /// 7 个基础屏的名字（顺序 = `BASE_SCREENS`，取值 = 原版 `.rodata` 原文）。
     ///
-    /// `.gd` 的 `App.BASE_SCREENS` 从这里取 ⇒ 屏名不再有第二份。分组理由见 [`BASE_SCREENS`]。
+    /// `.gd` 的 `App.BASE_SCREENS` 从这里取 ⇒ 屏名不再有第二份。分组理由见 `BASE_SCREENS`。
     #[func]
     fn base_screen_names() -> PackedStringArray {
         let mut out = PackedStringArray::new();

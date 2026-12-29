@@ -34,7 +34,7 @@ pub fn mode_of(function_mode: &str) -> Mode {
 
 /// 修正文本的**唯一**规则 —— 直接转调内核（`docs/06-verification.md` (6-30.2 / 6-33.2)）。
 ///
-/// * `Mode::Normal`：**就是** [`crate::game::corrected_function_text`]。
+/// * `Mode::Normal`：**就是** `crate::game::corrected_function_text`。
 ///   内核那份是 `docs/06-verification.md` (6-29) 修出来的真值形状：`补齐缺失的 ")" + 保留多余的 ")"`
 ///   作为**发出去**的串，而修正常数 `c` 由**去掉多余 ")" 的树**算（真解析器不会被多余的
 ///   `)` 截断）。旧实现自己拼，且 `c` 用的是**原文**解析出来的树 ⇒ 那 8 条多余的 `)`
@@ -58,7 +58,7 @@ fn sampling_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> String
     crate::game::sampling_function_text_mode(mode, text, x0, y0, flip)
 }
 
-/// 爆炸点 / 挖洞点 —— 转调内核 [`crate::game::hole_point`]，只补一个 `Mode` 适配。
+/// 爆炸点 / 挖洞点 —— 转调内核 `crate::game::hole_point`，只补一个 `Mode` 适配。
 ///
 /// `DiffEq` 局不重算、直接回停点（`hole_point` 的 `diff_eq` 参数就是这件事）。
 fn hole_point(text: &str, x0: f64, y0: f64, flip: bool, stop: (f64, f64), mode: Mode) -> (f64, f64) {
@@ -75,7 +75,7 @@ fn hole_point(text: &str, x0: f64, y0: f64, flip: bool, stop: (f64, f64), mode: 
 ///
 /// ⚠️ **本函数已不在任何产出/坐标路径上**（`docs/06-verification.md` (6-30.2)）：补括号那条规则现在只有
 /// 内核一份（`game::balanced_texts`），本模块通过 [`corrected_function`] /
-/// [`sampling_text`] 调它。这里保留纯属**兼容**（`tests/diff_conv.rs` 用它钉住
+/// `sampling_text` 调它。这里保留纯属**兼容**（`tests/diff_conv.rs` 用它钉住
 /// "缺几个括号"这个可读的量、探针用它打印），实现是纯词法计数、不参与任何坐标。
 pub fn unbalanced_brackets(text: &str) -> usize {
     let mut depth: i64 = 0;
@@ -110,7 +110,7 @@ pub fn unbalanced_brackets(text: &str) -> usize {
 /// 见 `docs/06-verification.md` (6-25.7)。回退值本身**不是真值**（真值未知），
 /// 只是"别发出一个不是数字的坐标"。
 ///
-/// ⚠️ **产出路径已改调内核 [`crate::game::hole_point`]**（`docs/06-verification.md` (6-30.3)）：报文里的
+/// ⚠️ **产出路径已改调内核 `crate::game::hole_point`**（`docs/06-verification.md` (6-30.3)）：报文里的
 /// 爆炸点/挖洞点现在由 `hole_point` 给。本函数保留是因为**入参不同** —— 它吃
 /// **已经印出来的**修正文本，而 `hole_point` 吃**函数原文**并在内部印一遍
 /// （补括号 + 三位小数后缀）。两者对同一条原文必须逐位一致，这由本模块的单元测试
@@ -310,7 +310,7 @@ impl ConvPredictor {
         // ① 几何并行：先按批开始那一刻的士兵表把每一发算完，再动状态。
         //
         // **每一步都是内核同一入口**（`docs/06-verification.md` (6-30)）：
-        //   * 采样串   [`sampling_text`] → `game::sampling_function_text`
+        //   * 采样串   `sampling_text` → `game::sampling_function_text`
         //   * 点序列   `graphwar_shot_calculator::shot_points(…, apply_correction=false)`
         //     （与 `game::fire_functions` 同一个调用、同一个 `SERVER_STEP`）
         //   * 停点/致死 [`resolve_points_owned`] —— **射手由内核按 id 排除**，

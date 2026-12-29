@@ -16563,3 +16563,32 @@ done
 〔未知〕文件末尾没有说明停止录制的原因。`FunctionActive` 证明记录了启用通知，无法单凭它推断画面已经显示。仅凭名字与皮肤无法确认谁在计算，不能把这些事件当成有身份标注的机器人样本。早期 375 份回放的统计问题见[旧统计的限制](13-ai.md#6-真实回放语料统计对照)。
 
 复核用 `.reference/venv/bin/python re/tools/replay_bot_events.py --check --player LIB`。脚本先校验冻结语料，再测只给外观、同号登记和异号登记等场景。
+
+## 670. 玩家库是否引用研究接口
+
+〔观测〕以 `1ac5f7a6` 为基线，本次从事件、玩家资料、连接、容器等 14 个模块撤下 `re_meta` 的通配导出。研究调用者直接引用 `_scaffold::re_meta`。命令对照通过 `_scaffold::function_probe` 访问，离线入房仍可经 `_scaffold::server` 访问。根节点诊断用的导入与管理器注册总数跟随原有的诊断文件，仍在相同的条件和作用域内展开。使用旧路径的外部研究程序需要调整导入。正式库能否独立构建另按[玩家版构建与验收](18-build.md#试玩构建与验收)检查。
+
+〔观测〕Linux x86_64 的 rustc 1.99.1 在同一路径编译两次普通玩家版。仅替换 `src/`，共 15 个文件删去 74 行。两个 MIR 文本各 679,955 行，均有 4,275 行以 `fn ` 开头。逐行比较时有 2,050 行不同，涉及 13 个文件。用连续相同源码块映射起止行后，差异全部落在 2,465 处 `impl` 和 407 处闭包位置。保留路径、列号、引号内的值和其余文本。另在临时副本中删去[两次初始加兵](#666-两次加兵和机器人通知)中的一次，比较在第 491,425 行报错。
+
+〔未知〕两份动态库字节不同。MIR 核对限于本次编译器和配置，不能证明机器码、运行时报告的行号、其它平台或原版源码相同。原版证据仍须按方法分别核对。
+
+从仓库根目录复算，先备好锁文件对应的依赖。使用新建目录并保留两版源码供行映射。
+
+```bash
+set -eu
+d=$(mktemp -d)
+after=$(git log -1 --diff-filter=A --format=%H -- re/tools/player_mir.py)
+mkdir "$d/tree" "$d/before" "$d/after"
+git archive 1ac5f7a6 | tar -xf - -C "$d/tree"
+cp -R "$d/tree/src" "$d/before/"
+git archive "$after" src | tar -xf - -C "$d/after"
+for version in before after; do
+    cp -R "$d/$version/src/." "$d/tree/src/"
+    (cd "$d/tree" && CARGO_TARGET_DIR="$d/target" CARGO_INCREMENTAL=0 \
+        cargo rustc --release --locked --offline -p gw2-rebuild --lib \
+        --no-default-features --features player-build -- --emit=mir="$d/out.mir")
+    mv "$d/out.mir" "$d/$version.mir"
+done
+python3 re/tools/player_mir.py --check --before "$d/before" "$d/before.mir" \
+    --after "$d/after" "$d/after.mir"
+```

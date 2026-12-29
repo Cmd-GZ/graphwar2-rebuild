@@ -14,10 +14,6 @@ use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_turn_manager::TurnMode;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_event::*;
-
 /// Advances the match simulation clock to `current_tick`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickEvent {

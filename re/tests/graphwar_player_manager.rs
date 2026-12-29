@@ -71,7 +71,7 @@ fn two_subscriptions() {
     }
     #[cfg(not(feature = "player-build"))]
     {
-        use gw2_rebuild::graphwar_player_manager::SUBSCRIPTIONS;
+        use gw2_rebuild::_scaffold::re_meta::graphwar_player_manager::SUBSCRIPTIONS;
         assert_eq!(SUBSCRIPTIONS.len(), 2);
         assert_eq!(SUBSCRIPTIONS[0].name, "new_connection_event");
         assert_eq!(SUBSCRIPTIONS[0].handler, "send_all_info_events");
@@ -149,7 +149,10 @@ fn player_info_is_two_u32() {
     assert_eq!(std::ptr::from_ref(manager.players.hasher()).addr() - map, 0x20);
     #[cfg(not(feature = "player-build"))]
     {
-        use gw2_rebuild::graphwar_player_manager::*;
+        use gw2_rebuild::_scaffold::re_meta::graphwar_player_manager::{
+            PlayerInfo, PLAYER_INFO_CONNECTION_OFFSET, PLAYER_INFO_PLAYER_OFFSET,
+            PLAYER_MAP_HASHER_OFFSET, PLAYER_MAP_OFFSET,
+        };
         assert_eq!(PlayerInfo::PAYLOAD_SIZE, 8);
         assert_eq!(
             (PLAYER_INFO_PLAYER_OFFSET, PLAYER_INFO_CONNECTION_OFFSET),
@@ -229,7 +232,10 @@ fn tags_match_the_event_table() {
     }
     #[cfg(not(feature = "player-build"))]
     {
-        use gw2_rebuild::graphwar_player_manager::*;
+        use gw2_rebuild::_scaffold::re_meta::graphwar_player_manager::{
+            ConnectionRemoved, CONNECTION_REMOVED_ID_OFFSET, EVENT_CONNECTION_REMOVED,
+            EVENT_PLAYER_INFO, SUBSCRIPTIONS,
+        };
         assert_eq!(EVENT_PLAYER_INFO, Event::PlayerInfo as u16);
         assert_eq!(EVENT_CONNECTION_REMOVED, Event::ConnectionRemoved as u16);
         assert_eq!(SUBSCRIPTIONS[0].tag, Event::NewConnection as u16);

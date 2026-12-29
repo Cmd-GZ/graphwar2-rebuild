@@ -1,5 +1,6 @@
     //! 只做"类型能编译 + 最基本的往返"检查；判据在 `tests/graphwar_module_container.rs`。
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_module_container::CONTAINER_SIZE;
 
     #[test]
     fn container_is_48_bytes_and_roundtrips() {

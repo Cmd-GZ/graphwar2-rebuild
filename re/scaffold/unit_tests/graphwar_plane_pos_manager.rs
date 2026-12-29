@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_plane_pos_manager::ENTITY_REMOVED_EVENT_TAG;
     use std::mem::{offset_of, size_of};
 
     /// 24 字节 = 3 个 8 字节字段，偏移 `+0x00` / `+0x08` / `+0x10`

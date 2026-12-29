@@ -12,7 +12,7 @@ pub const TAG_SOLDIER_INFO: u64 = 0x8000_0000_0000_000f;
 /// ABI discriminant literal for `GraphwarEvent::EntityRemoved`.
 pub const TAG_ENTITY_REMOVED: u64 = 0x8000_0000_0000_000e;
 
-/// Standalone snapshot of an event emitted by [`GraphwarSoldierManager`].
+/// Standalone snapshot of an event emitted by [`GraphwarSoldierManager`](crate::graphwar_soldier_manager::GraphwarSoldierManager).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoldierEvent {
     /// Ownership record `(soldier_id, player_id)`.

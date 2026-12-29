@@ -126,7 +126,3 @@ pub fn encode_len(len: usize) -> Option<[u8; LEN_PREFIX_LEN]> {
 pub fn decode_len(prefix: [u8; LEN_PREFIX_LEN]) -> u16 {
     u16::from_be_bytes(prefix)
 }
-
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_stream_buffer::*;

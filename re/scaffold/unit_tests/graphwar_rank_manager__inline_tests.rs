@@ -1,4 +1,9 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_rank_manager::{
+        RankInfo, EVENT_RANK_INFO, EVENT_RANK_REQUEST, RANK_INFO_FLAG_OFFSET,
+        RANK_INFO_PLAYER_OFFSET, RANK_INFO_VALUE_OFFSET, RANK_MAP_HASHER_OFFSET,
+        RANK_MAP_OFFSET, SUBSCRIPTIONS,
+    };
     use crate::graphwar_event::Event;
 
     #[test]

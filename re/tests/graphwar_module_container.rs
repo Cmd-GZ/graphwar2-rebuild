@@ -28,7 +28,8 @@ use std::panic::AssertUnwindSafe;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use gw2_rebuild::graphwar_module_container as mc;
+use gw2_rebuild::_scaffold::re_meta::graphwar_module_container as mc;
+use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 
 /// 25 个类型名（arm64 2.0.60 `.symtab` 原文），用于锁死 [`mc::MODULES`]。
 const NAMES: &[&str] = &[
@@ -381,7 +382,7 @@ fn container_layout_is_a_type_id_hash_map() {
     use std::any::{Any, TypeId};
     use std::collections::HashMap;
 
-    assert_eq!(std::mem::size_of::<mc::GraphwarModuleContainer>(), mc::CONTAINER_SIZE);
+    assert_eq!(std::mem::size_of::<GraphwarModuleContainer>(), mc::CONTAINER_SIZE);
     assert_eq!(mc::CONTAINER_SIZE, 48);
     assert_eq!(std::mem::size_of::<TypeId>(), 16, "键是 128 位");
     assert_eq!(
@@ -464,7 +465,7 @@ fn add_module_replaces_and_drops_the_previous_instance() {
         }
     }
 
-    let mut c = mc::GraphwarModuleContainer::new();
+    let mut c = GraphwarModuleContainer::new();
     assert!(c.is_empty() && c.len() == 0);
 
     c.add_module(Rc::new(RefCell::new(Tracked(1))));
@@ -491,7 +492,7 @@ fn add_module_replaces_and_drops_the_previous_instance() {
 /// （取胖指针并加计数），不等分支只做 `decq` + `Rc::drop_slow`。
 #[test]
 fn get_module_clones_and_never_panics_on_type_mismatch() {
-    let mut c = mc::GraphwarModuleContainer::new();
+    let mut c = GraphwarModuleContainer::new();
     let m = Rc::new(RefCell::new(41u32));
     c.add_module(Rc::clone(&m));
     assert_eq!(Rc::strong_count(&m), 2, "容器自己持一份");
@@ -515,19 +516,19 @@ fn get_module_clones_and_never_panics_on_type_mismatch() {
 /// 例如 0x46ecff 对 RcBox+0 加一，命中时 0x46ed5e 跳过 0x46ed60 的回滚。
 #[test]
 fn get_module_wk_upgrades_the_container_and_returns_an_owned_module() {
-    let container = Rc::new(RefCell::new(mc::GraphwarModuleContainer::new()));
+    let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let weak = Rc::downgrade(&container);
     let module = Rc::new(RefCell::new(vec![1u8, 2, 3]));
     container.borrow_mut().add_module(Rc::clone(&module));
-    assert!(mc::GraphwarModuleContainer::get_module_wk::<String>(&weak).is_none());
-    let owned = mc::GraphwarModuleContainer::get_module_wk::<Vec<u8>>(&weak).unwrap();
+    assert!(GraphwarModuleContainer::get_module_wk::<String>(&weak).is_none());
+    let owned = GraphwarModuleContainer::get_module_wk::<Vec<u8>>(&weak).unwrap();
     assert!(Rc::ptr_eq(&owned, &module));
     assert_eq!((Rc::strong_count(&module), Rc::weak_count(&module)), (3, 0));
     assert_eq!((Rc::strong_count(&container), Rc::weak_count(&container)), (1, 1));
     drop(module);
     drop(container);
     assert!(weak.upgrade().is_none());
-    assert!(mc::GraphwarModuleContainer::get_module_wk::<Vec<u8>>(&weak).is_none());
+    assert!(GraphwarModuleContainer::get_module_wk::<Vec<u8>>(&weak).is_none());
     assert_eq!(Rc::strong_count(&owned), 1);
     assert_eq!(*owned.borrow(), vec![1, 2, 3]);
 }
@@ -537,7 +538,7 @@ fn original_slots_and_refcount_deltas_match_both_architectures() {
     let rows: Vec<serde_json::Value> = include_str!("../fixtures/module_container_truth.jsonl")
         .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(rows.len(), mc::MODULES.len());
-    let container = Rc::new(RefCell::new(mc::GraphwarModuleContainer::new()));
+    let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     let weak = Rc::downgrade(&container);
     // One marker type exercises the shared generic body. The oracle probes
     // the individual original vtables, including a mismatched downcast.
@@ -555,7 +556,7 @@ fn original_slots_and_refcount_deltas_match_both_architectures() {
         serde_json::json!([after[0] - before[0], after[1] - before[1]])
     };
     let via_container = delta(container.borrow().get_module::<u32>().unwrap());
-    let via_weak = delta(mc::GraphwarModuleContainer::get_module_wk::<u32>(&weak).unwrap());
+    let via_weak = delta(GraphwarModuleContainer::get_module_wk::<u32>(&weak).unwrap());
     for (entry, row) in mc::MODULES.iter().zip(rows) {
         assert_eq!(entry.name, row["module"]);
         assert_eq!(entry.size, row["size"]);
@@ -573,8 +574,8 @@ fn original_slots_and_refcount_deltas_match_both_architectures() {
 /// / 对应 x86 `cmp $-1`，即 `Weak::inner()` 的判据。
 #[test]
 fn get_module_wk_handles_the_empty_weak_sentinel() {
-    let empty: Weak<RefCell<mc::GraphwarModuleContainer>> = Weak::new();
-    assert!(mc::GraphwarModuleContainer::get_module_wk::<u8>(&empty).is_none());
+    let empty: Weak<RefCell<GraphwarModuleContainer>> = Weak::new();
+    assert!(GraphwarModuleContainer::get_module_wk::<u8>(&empty).is_none());
 }
 
 /// 判据 12：容器已被可变借用时，`get_module_wk` **panic**
@@ -587,7 +588,7 @@ fn get_module_wk_handles_the_empty_weak_sentinel() {
 fn get_module_wk_panics_when_the_container_is_mutably_borrowed() {
     assert_eq!(mc::WK_BORROW_LOCATION, (30, 28));
 
-    let container = Rc::new(RefCell::new(mc::GraphwarModuleContainer::new()));
+    let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
     container.borrow_mut().add_module(Rc::new(RefCell::new(1u8)));
     let weak = Rc::downgrade(&container);
 
@@ -596,7 +597,7 @@ fn get_module_wk_panics_when_the_container_is_mutably_borrowed() {
     let hooked = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {})); // 安静点，别把 panic 打到测试输出
     let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        let _ = mc::GraphwarModuleContainer::get_module_wk::<u8>(&weak);
+        let _ = GraphwarModuleContainer::get_module_wk::<u8>(&weak);
     }));
     std::panic::set_hook(hooked);
     drop(guard);
@@ -612,8 +613,8 @@ fn get_module_wk_panics_when_the_container_is_mutably_borrowed() {
 /// 容器只认类型，不认装配顺序、不认偏移。
 #[test]
 fn lookup_is_purely_type_based() {
-    let mut a = mc::GraphwarModuleContainer::new();
-    let mut b = mc::GraphwarModuleContainer::new();
+    let mut a = GraphwarModuleContainer::new();
+    let mut b = GraphwarModuleContainer::new();
     let x = Rc::new(RefCell::new(1u16));
     let y = Rc::new(RefCell::new(2u16));
     a.add_module(Rc::clone(&x));

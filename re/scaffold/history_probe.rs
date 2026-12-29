@@ -11,7 +11,7 @@ pub enum FunctionRecorderEvent {}
 
 /// 旧装配探针的独立模型。活体客户端使用 [`crate::function_history_recorder::FunctionHistoryRecorder`]。
 ///
-/// 与原版一致的三条性质：`push` 只追加、**不去重**、**无上限**（[`DEDUP`] / [`MAX_ENTRIES`]）。
+/// `push` 只追加。去重和条数限制见 [`DEDUP`](crate::_scaffold::re_meta::function_history_recorder::DEDUP) 和 [`MAX_ENTRIES`](crate::_scaffold::re_meta::function_history_recorder::MAX_ENTRIES)。
 ///
 /// # 事件流（任务 77 补，`wired` 的第二件；见模块文档）
 ///

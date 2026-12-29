@@ -78,6 +78,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::_scaffold::re_meta::{
+    self, graphwar_graphics_manager::GraphicsKind, graphwar_module_container,
+};
 use crate::events::Event;
 use crate::function_history_recorder::FunctionHistoryRecorder;
 use crate::game::GraphwarGameStateManager;
@@ -85,7 +88,7 @@ use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-use crate::graphwar_graphics_manager::{GraphicsKind, GraphwarGraphicsManager};
+use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
 use crate::graphwar_life_manager::{
     LifeState,
 };
@@ -93,7 +96,7 @@ use crate::graphwar_local_player_manager::{
     GraphwarLocalPlayerManager, LocalPlayerProfile,
 };
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
-use crate::graphwar_module_container::{self, GraphwarModuleContainer};
+use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_name_manager::GraphwarNameManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_rank_manager::GraphwarRankManager;
@@ -1378,7 +1381,7 @@ impl RootWiring {
             out.push(("player.emitted", player.outbox_len().to_string()));
             out.push((
                 "player.subs",
-                crate::graphwar_player_manager::SUBSCRIPTIONS
+                re_meta::graphwar_player_manager::SUBSCRIPTIONS
                     .len()
                     .to_string(),
             ));
@@ -1566,7 +1569,10 @@ impl RootWiring {
             m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9011 }));
             out.push(("rank.removed", (present && m.get_rank(9011).is_none()).to_string()));
             out.push(("rank.present_after", m.get_rank(9011).is_some().to_string()));
-            out.push(("rank.subs", crate::graphwar_rank_manager::SUBSCRIPTIONS.len().to_string()));
+            out.push((
+                "rank.subs",
+                re_meta::graphwar_rank_manager::SUBSCRIPTIONS.len().to_string(),
+            ));
             let _ = m.take_outbox();
         }
 
@@ -1593,7 +1599,10 @@ impl RootWiring {
             m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9012 }));
             out.push(("name.removed", (present && m.get_name(9012).is_none()).to_string()));
             out.push(("name.present_after", m.get_name(9012).is_some().to_string()));
-            out.push(("name.subs", crate::graphwar_name_manager::SUBSCRIPTIONS.len().to_string()));
+            out.push((
+                "name.subs",
+                re_meta::graphwar_name_manager::SUBSCRIPTIONS.len().to_string(),
+            ));
             let _ = m.take_outbox();
         }
 
@@ -1632,7 +1641,10 @@ impl RootWiring {
             m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9013 }));
             out.push(("local_player.removed", (before - m.player_ids.len()).to_string()));
             out.push(("local_player.ids_after", m.player_ids.len().to_string()));
-            out.push(("local_player.subs", crate::graphwar_local_player_manager::SUBSCRIPTIONS.len().to_string()));
+            out.push((
+                "local_player.subs",
+                re_meta::graphwar_local_player_manager::SUBSCRIPTIONS.len().to_string(),
+            ));
             let _ = m.take_requests();
             // 复位（幂等口，见上面的 ⚠️）
             m.player_ids.clear();
@@ -1745,7 +1757,10 @@ impl RootWiring {
                     || m.get_hat_graphics(9044).is_some()).to_string(),
             ));
             out.push(("graphics.outbox_after_remove", m.outbox_len().to_string()));
-            out.push(("graphics.subs", crate::graphwar_graphics_manager::SUBSCRIPTIONS.len().to_string()));
+            out.push((
+                "graphics.subs",
+                re_meta::graphwar_graphics_manager::SUBSCRIPTIONS.len().to_string(),
+            ));
             let _ = m.take_outbox();
         }
 
@@ -2007,7 +2022,7 @@ impl RootWiring {
 
 /// 事件通道的替身（**scaffold**；原版是 `GraphwarEventHandler` + `GraphwarGameClient` 的那个字段）。
 ///
-/// 生命周期：挂在 [`KERNEL_BUS`] 这个 `thread_local` 上（节点层随手可取，见
+/// 生命周期：挂在 `KERNEL_BUS` 这个 `thread_local` 上（节点层随手可取，见
 /// [`install_kernel_bus`]）。原版那条链是"节点 → `GraphwarRootNode +0x1668` → `GraphwarBackend +0x220`
 /// → 容器 → `get_module`"，本层没有那条对象图 ⇒ 用 thread-local 代替（**形状不同**，
 /// 但"从容器里按类型取回 manager"这一步仍是原版的 `get_module`）。
@@ -3073,7 +3088,7 @@ mod tests {
             let player = wiring.player_manager().unwrap();
             let mut p = player.borrow_mut();
             assert_eq!(
-                crate::graphwar_player_manager::SUBSCRIPTIONS.map(|s| s.name),
+                re_meta::graphwar_player_manager::SUBSCRIPTIONS.map(|s| s.name),
                 ["new_connection_event", "entity_removed_event"]
             );
             let _ = p.take_outbox();

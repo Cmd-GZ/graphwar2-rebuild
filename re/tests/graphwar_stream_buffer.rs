@@ -1,6 +1,9 @@
 //! 原版字节与传输调用顺序来自 tools/stream_buffer_oracle.py --check --history。
 //! 这里用 Read/Write 的默认读满和写满循环，检查每一步的请求长度、消费与返回。
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_stream_buffer::{
+    CUSTOM_ERROR_KIND, TAG_ERR, TAG_OK_NONE,
+};
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_stream_buffer::*;
 use serde_json::{json, Value};

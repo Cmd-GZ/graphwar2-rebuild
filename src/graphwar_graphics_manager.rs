@@ -10,10 +10,6 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_graphics_manager::*;
-
 /// Stores per-entity skin, face, and hat names and synchronizes them via the shared event queue.
 #[repr(C)]
 #[derive(Debug, Clone, Default)]

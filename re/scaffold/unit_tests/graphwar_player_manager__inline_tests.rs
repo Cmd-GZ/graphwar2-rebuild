@@ -1,4 +1,8 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_player_manager::{
+        ConnectionRemoved, PlayerInfo, CONNECTION_REMOVED_ID_OFFSET, EVENT_CONNECTION_REMOVED,
+        EVENT_PLAYER_INFO, PLAYER_INFO_CONNECTION_OFFSET, PLAYER_INFO_PLAYER_OFFSET, SUBSCRIPTIONS,
+    };
 
     #[test]
     fn player_info_is_two_u32() {

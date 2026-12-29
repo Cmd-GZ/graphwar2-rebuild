@@ -15,11 +15,6 @@ use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 
 #[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_game_client::*;
-#[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::function_probe::{on_command, CommandAction};
-#[cfg(not(feature = "player-build"))]
 use crate::_scaffold::function_probe::{record_button, ButtonRequest};
 
 /// Command key forwarded from the UI button bus to request starting the match.

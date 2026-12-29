@@ -6,6 +6,7 @@
 //!
 //! 地址以 Android 2.0.60 arm64 ELF vaddr 为准。收发字节另由 Linux ELF 直接裁决。
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_event::*;
 use gw2_rebuild::graphwar_event::*;
 
 // ---------------------------------------------------------------------------

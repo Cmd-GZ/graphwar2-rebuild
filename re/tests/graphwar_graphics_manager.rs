@@ -13,9 +13,10 @@
 use gw2_rebuild::events;
 
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-use gw2_rebuild::graphwar_graphics_manager;
-
-use graphwar_graphics_manager::*;
+use gw2_rebuild::_scaffold::re_meta::graphwar_graphics_manager::{
+    GraphicsKind, MAP_HASHER_OFFSET, MAP_ITEMS_OFFSET, MAP_STRIDE, NAME_OFFSET, SUBSCRIPTIONS,
+};
+use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
 
 /// 两条订阅，处理方法分别是"全量重播"与"删实体"。
 #[test]

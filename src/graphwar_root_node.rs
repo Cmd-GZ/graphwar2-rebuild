@@ -43,16 +43,6 @@ use crate::{
     graphwar_texture_loader::GraphwarTextureLoader,
     graphwar_tick_handler::GraphwarTickHandler,
 };
-#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
-use crate::{
-    _scaffold::root_wiring::{RootWiring, DEMO_SOLDIERS},
-    entity_drawer::EntityDrawer,
-    graphwar_audio_control::{ActiveFunctionSnapshot, AudioPlayedRecord},
-    graphwar_event::GraphwarEvent,
-    graphwar_game_client::GraphwarGameClient,
-    graphwar_mode_manager::GraphwarModeManager,
-    graphwar_module_container::{self, MODULES},
-};
 
 /// Identifier for each of the 15 UI screen and popup controls under `ScreensControl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -989,10 +979,6 @@ pub const HOLDER_NAMES: [&str; 3] = ["ScreensControl", "IAP_holder", "Ad_holder"
 #[cfg(feature = "gdext-bindings")]
 /// Child class name under `Ad_holder` storing ad-free purchase ownership.
 pub const AD_HOLDER_CLASS: &str = crate::graphwar_ad_switch::CLASS;
-
-#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
-/// Number of modules registered by `GraphwarGameClient::new`.
-pub const MANAGER_REGISTRATION_COUNT: usize = graphwar_module_container::REGISTRATION_SITES[0].count;
 
 #[cfg(feature = "gdext-bindings")]
 /// Node name of the room setup screen (`GameSetup`).

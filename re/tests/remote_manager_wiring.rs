@@ -20,7 +20,8 @@ use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
-use gw2_rebuild::graphwar_graphics_manager::{GraphwarGraphicsManager, GraphicsKind};
+use gw2_rebuild::_scaffold::re_meta::graphwar_graphics_manager::GraphicsKind;
+use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{
     AxisMode, FunctionMode, GraphwarModeManager, TimeMode,

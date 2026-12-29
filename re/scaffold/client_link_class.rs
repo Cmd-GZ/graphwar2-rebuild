@@ -27,7 +27,7 @@
 //! # 框架差异（照实写）
 //!
 //! 原版的 30 s 是**阻塞在 `TcpStream::connect_timeout` 里**的（超时由 libstd 判），
-//! 我方单线程必须每帧自己比 `elapsed`。所以 [`GwClientLink::step`] 里那条
+//! 我方单线程必须每帧自己比 `elapsed`。所以 `GwClientLink::step` 里那条
 //! `elapsed >= CONNECT_TIMEOUT_SECS ⇒ Failed` 是**等价物**，不是"原版有这么一条比较"。
 //!
 //! GDScript 用法（`client/src/net/link.gd`）：

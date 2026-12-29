@@ -1,4 +1,8 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_game_client::{
+        CONN_FACADE_ANCHORS, CONN_FACADE_TARGETS, CONN_FACADE_VIRTUAL_SLOTS,
+        FN_GAMECLIENT_CONNECT, FN_GAMECLIENT_DISCONNECT, FN_GET_CONNECTION_HANDLER,
+    };
 
     #[test]
     fn conn_facade_anchor_table_is_self_consistent() {

@@ -13,10 +13,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_module_container::*;
-
 /// Type-erased registry mapping each manager type `M` to its shared `Rc<RefCell<M>>`.
 #[derive(Default)]
 pub struct GraphwarModuleContainer {

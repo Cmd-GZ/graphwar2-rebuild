@@ -277,7 +277,7 @@ impl EntityDrawerCore {
 
     /// Synchronizes sprites and name labels, updates 60-tick death fades, frees removed entities, and queues a redraw.
     pub fn process_live(&mut self, ctx: &EntityProcessContext<'_>, host: &mut dyn EntityDrawerHost) {
-        use crate::graphwar_graphics_manager::GraphicsKind;
+        use crate::_scaffold::re_meta::graphwar_graphics_manager::GraphicsKind;
 
         for id in ctx.pos_mgr.get_all_positions() {
             let Some(pos) = ctx.pos_mgr.get_position(id) else {

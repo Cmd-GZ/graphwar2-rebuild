@@ -1,4 +1,9 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_name_manager::{
+        NameInfo, EVENT_NAME_INFO, EVENT_NAME_REQUEST, HASHER_SIZE, NAME_INFO_PLAYER_OFFSET,
+        NAME_INFO_STRING_OFFSET, NAME_MAP_HASHER_OFFSET, NAME_MAP_OFFSET, RC_BOX_SIZE,
+        SELF_WEAK_OFFSET, SUBSCRIPTIONS,
+    };
     use crate::graphwar_event::Event;
 
     #[test]

@@ -354,6 +354,7 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "history_probe",
             "obstacle_probe",
             "offline_handshake",
+            "server",
             "offline_match",
             "remote",
             "replaydiff",
@@ -417,13 +418,32 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             (REPO_ROOT / "src" / "graphwar_turn_manager.rs").read_text(encoding="utf-8"),
         )
         self.assertIn(
-            '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::offline_handshake::{RoomState, on_new_connection, to_wire};',
-            (REPO_ROOT / "src" / "graphwar_server_connection_handler.rs").read_text(encoding="utf-8"),
+            "pub use crate::_scaffold::offline_handshake::{on_new_connection, to_wire, RoomState};",
+            (REPO_ROOT / "re/scaffold/server.rs").read_text(encoding="utf-8"),
         )
+        self.assertNotIn(
+            "offline_handshake",
+            (REPO_ROOT / "src/graphwar_server_connection_handler.rs").read_text(encoding="utf-8"),
+        )
+        self.assertNotIn("pub use crate::_scaffold::function_probe", client_rs)
         self.assertIn(
             '#[cfg(not(feature = "player-build"))]\n        crate::_scaffold::receive_probe::record(&self.event_queue, &event);',
             (REPO_ROOT / "src" / "graphwar_client_connection_handler.rs").read_text(encoding="utf-8"),
         )
+
+    def test_layout_metadata_stays_available_without_runtime_reexports(self):
+        registry = (REPO_ROOT / "re/scaffold/re_meta/mod.rs").read_text(encoding="utf-8")
+        for name in (
+            "ban_list", "event", "game_client", "game_info", "graphics_manager",
+            "local_player_manager", "module_container", "name_manager", "plane_pos_manager",
+            "player_config", "player_manager", "rank_manager", "server_connection_handler",
+            "stream_buffer",
+        ):
+            module = f"graphwar_{name}"
+            with self.subTest(module=module):
+                self.assertIn(f"pub mod {module};", registry)
+                source = (REPO_ROOT / "src" / f"{module}.rs").read_text(encoding="utf-8")
+                self.assertNotIn("pub use crate::_scaffold::re_meta", source)
 
     def test_cli_help_exits_zero(self):
         res = subprocess.run(

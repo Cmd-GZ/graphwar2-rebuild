@@ -9,10 +9,6 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_rank_manager::*;
-
 /// Tracks active player ranks and emits `RankInfo` synchronization events.
 #[repr(C)]
 #[derive(Debug)]

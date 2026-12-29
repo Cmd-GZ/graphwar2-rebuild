@@ -1,9 +1,5 @@
 //! Room advertisement metadata shared across LAN discovery, lobby listings, and the server broker.
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_game_info::*;
-
 /// Room summary broadcast over LAN beacons and broker room listings.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GameInfo {

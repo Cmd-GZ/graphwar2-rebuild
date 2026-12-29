@@ -1,15 +1,22 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::live_client_diagnostics::LiveClientDiagnostics;
 use crate::_scaffold::protocol::Broadcast;
+use crate::_scaffold::re_meta::graphwar_module_container::{MODULES, REGISTRATION_SITES};
 use crate::_scaffold::receive_probe::ReceiveProbe;
 use crate::_scaffold::replay_reader_model::{load_game_at, parse_event_lines};
-use crate::_scaffold::root_wiring::{self, Wired};
+use crate::_scaffold::root_wiring::{self, RootWiring, Wired, DEMO_SOLDIERS};
+use crate::entity_drawer::EntityDrawer;
 use crate::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use crate::graphwar_campaign_control::CAMPAIGN_LEVEL_COUNT;
 use crate::_scaffold::server_clock::ServerThreadConfig;
-use crate::graphwar_audio_control::{hum_frames_per_buffer, SoundSlot, HUM_BUFFER_LENGTH, HUM_MIX_RATE, MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM};
+use crate::graphwar_audio_control::{
+    hum_frames_per_buffer, ActiveFunctionSnapshot, AudioPlayedRecord, SoundSlot, HUM_BUFFER_LENGTH,
+    HUM_MIX_RATE, MASTER_BUS, MUTE_BUTTON_NODE, PCM_FULL_SCALE, SFX_HUMM,
+};
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
+use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
+use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_client::live_runtime::{
     active_local_human_turn_from, entities_snapshot_from, flush_receive_summary, team_overview_from,
     fractional_tick_from, observe_dispatched_event, players_snapshot_from,
@@ -18,7 +25,7 @@ use crate::graphwar_game_client::live_runtime::{
 use crate::graphwar_lan_broadcaster_v6::local_broadcast_address;
 use crate::graphwar_lan_vbox::RoomSnapshot;
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use crate::graphwar_play_screen_control::{
     PendingFunctionEntry, PlayPauseIcon, PlayScreenFrameSnapshot,
 };
@@ -26,6 +33,9 @@ use crate::graphwar_setup_control::ChatButtonSlot;
 use crate::graphwar_setup_control::godot_host::DEFAULT_LOCAL_SERVER_PORT;
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 use crate::player_showcase::NODE_NAME_EDIT;
+
+/// Number of modules registered by `GraphwarGameClient::new`.
+pub const MANAGER_REGISTRATION_COUNT: usize = REGISTRATION_SITES[0].count;
 
 impl GraphwarRootNode {
     /// Converts a discovered room snapshot into a Godot `VarDictionary` for inspection.

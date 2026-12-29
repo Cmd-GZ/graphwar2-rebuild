@@ -1,4 +1,5 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+use crate::_scaffold::re_meta::graphwar_graphics_manager::GraphicsKind;
 use crate::graphwar_event as ge;
 use crate::graphwar_life_manager::MISSING_STATE;
 use crate::graphwar_plane_pos_manager::PosDef;
@@ -1916,9 +1917,9 @@ impl EntityDrawer {
             return false;
         };
         let kind = match layer {
-            0 => crate::graphwar_graphics_manager::GraphicsKind::Skin,
-            1 => crate::graphwar_graphics_manager::GraphicsKind::Face,
-            2 => crate::graphwar_graphics_manager::GraphicsKind::Hat,
+            0 => GraphicsKind::Skin,
+            1 => GraphicsKind::Face,
+            2 => GraphicsKind::Hat,
             _ => return false,
         };
         match crate::_scaffold::root_wiring::kernel_bus() {
@@ -1987,13 +1988,13 @@ impl EntityDrawer {
 
         let skins = bus
             .borrow()
-            .graphics(crate::graphwar_graphics_manager::GraphicsKind::Skin);
+            .graphics(GraphicsKind::Skin);
         let faces = bus
             .borrow()
-            .graphics(crate::graphwar_graphics_manager::GraphicsKind::Face);
+            .graphics(GraphicsKind::Face);
         let hats = bus
             .borrow()
-            .graphics(crate::graphwar_graphics_manager::GraphicsKind::Hat);
+            .graphics(GraphicsKind::Hat);
         let mut looks: BTreeMap<i64, EntityLook> = BTreeMap::new();
         for (id, name) in skins {
             looks

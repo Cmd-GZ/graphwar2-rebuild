@@ -1,4 +1,9 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_graphics_manager::{
+        GraphicsKind, CONTAINER_WEAK_OFFSET, EVENT_FACE_GRAPHICS_INFO, EVENT_HAT_GRAPHICS_INFO,
+        EVENT_QUEUE_OFFSET, EVENT_SKIN_GRAPHICS_INFO, HEADER_SIZE, MAP_STRIDE,
+        SELF_WEAK_OFFSET, SUBSCRIPTIONS,
+    };
 
     #[test]
     fn maps_are_thirty_bytes_apart() {

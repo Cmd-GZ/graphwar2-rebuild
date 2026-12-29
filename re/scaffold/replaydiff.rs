@@ -10,9 +10,9 @@
 //!
 //! 1. [`gz`] —— 独立的 gzip/DEFLATE 解压，用于冻结语料对拍；
 //! 2. [`wire`] —— 保**原始文本**的 JSON 读取（`1.0` 与 `1` 是两种字节，必须区分）；
-//! 3. [`cmp`] —— 口径 + 逐字段/逐块比对 + 第一处分歧定位。
+//! 3. [`compare_msg`] 与 [`compare_batch`] 按 [`Policy`] 逐字段比较报文和结算批。
 //!
-//! 语料在 `~/.local/share/godot/app_userdata/Graphwar/replays/`（**只读**，378+ 份）。
+//! 冻结语料只读，位于 `.reference/replays/gw2-replays-snapshot/replays`。
 
 // ===========================================================================
 // 1. gzip / DEFLATE（纯 std）

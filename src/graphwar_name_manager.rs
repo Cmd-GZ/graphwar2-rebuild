@@ -9,10 +9,6 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_name_manager::*;
-
 /// Stores player display names keyed by entity ID and broadcasts `NameInfo` updates.
 #[repr(C)]
 #[derive(Debug)]
