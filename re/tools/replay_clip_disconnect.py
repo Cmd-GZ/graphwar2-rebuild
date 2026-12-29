@@ -25,6 +25,7 @@ from unicorn.x86_const import (
 
 from unicorn.x86_const import UC_X86_REG_RBP as BP
 from video_target_order import Startup
+from media_frame_paths import frame_abi
 from gdext_layout import linux_player_layout
 from screenshot_lifetime import HASH, player_shift
 from player_machine import DI, SP, client_process_entry
@@ -414,11 +415,17 @@ def frame_clock(path, summary, held, present, previous=False):
     got = None
     try:
         if path:
-            addr = m.pick("::VideoCaptureHost>::current_tick")
-            names = [name for pc, name in m.symbols if pc == addr and name.endswith("::VideoCaptureHost>::current_tick")]
+            interface, fields = frame_abi(m, root)
+            suffix = interface + "::current_tick"
+            addr = m.pick(suffix)
+            names = [name for pc, name in m.symbols if pc == addr and name.endswith(suffix)]
             assert len(names) == 1, names
             receiver = root
-            if "::RootCaptureProxy as " in names[0]:
+            if fields is not None:
+                assert "::VideoFrame as " in names[0], names[0]
+                receiver = m.alloc(len(fields))
+                m.wr(receiver, fields)
+            elif "::RootCaptureProxy as " in names[0]:
                 # Older players stored the root reference after the frame snapshot.
                 receiver = m.alloc(0x50)
                 writeq(m, receiver + 0x40, root)

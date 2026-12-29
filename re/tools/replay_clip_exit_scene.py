@@ -410,7 +410,7 @@ def switch_edges(frame, library):
     return edges
 
 
-def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None):
+def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None, inline_target=None):
     """Prove each receiver comes from the original spill on every inbound path."""
     body = [ins for _, ins in frame]
     indexes = {pc: j for j, (pc, _) in enumerate(frame)}
@@ -432,16 +432,20 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
         names["r13"] = ("r13", "r13d", "r13w", "r13b")
     proven = set()
 
-    def prove(j, reg, visiting):
-        key = j, reg
+    def prove(j, reg, visiting, offset=0):
+        key = j, reg, offset
         if key in proven:
             return
         require(reg in names and parents[j] and key not in visiting, "unresolved process receiver")
         for p in parents[j]:
             op = body[p].split(" ", 1)[0]
             if loads.get(p) == reg:
+                require(not offset, "target comparison lacks field offset")
                 continue
-            if (saved_root and reg == "r13" and (p, reg) in visiting
+            if offset and body[p] == f"add {reg},{offset:#x}":
+                prove(p, reg, visiting | {key})
+                continue
+            if (saved_root and reg == "r13" and (p, reg, 0) in visiting
                     and saved_root[0] < j < p < saved_root[1] and op == "jb"):
                 # This is the signal loop before the spill. Its body has
                 # already been checked backwards. Require the fallthrough
@@ -452,11 +456,11 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
                         "unexpected root loop")
                 continue
             if m := re.fullmatch(rf"mov {reg},(rbx|rdx|r13)", body[p]):
-                prove(p, m[1], visiting | {key})
+                prove(p, m[1], visiting | {key}, offset)
                 continue
             if reg == "r13" and re.fullmatch(r"xchg QWORD PTR \[rip\+0x[0-9a-f]+\],rbx # .+", body[p]):
                 # The pending-signal exchange changes RBX and memory, not the root.
-                prove(p, reg, visiting | {key})
+                prove(p, reg, visiting | {key}, offset)
                 continue
             require(
                 (reg in ("rbx", "r13") or op != "call")
@@ -467,13 +471,13 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
                 )),
                 f"clobbered {reg} before field read at {frame[j][0]:#x}",
             )
-            prove(p, reg, visiting | {key})
+            prove(p, reg, visiting | {key}, offset)
         proven.add(key)
 
     if saved_root is not None:
         # Ignore unreachable alignment padding, but require each reload
         # to be reachable from entry and dominated by the single spill.
-        entry, save = saved_root
+        entry, save, slot_offset = saved_root
         children = [[] for _ in frame]
         for j, incoming in enumerate(parents):
             for source in incoming:
@@ -516,8 +520,13 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
             else:
                 require(not re.match(r"(?:pop|leave|enter)\b|\w+ (?:rsp|esp|sp|spl)\b", ins),
                         "unexpected stack change")
-                if re.search(r"\[rsp(?:\+0x[\da-f])?\]", ins):
-                    require(d == 0 and re.search(r"\bBYTE PTR \[rsp\+0x[0-7]\]", ins),
+                if "[rsp" in ins:
+                    loc = re.search(r"(?:(\w+) PTR )?\[rsp(?:\+(0x[0-9a-f]+))?\]", ins)
+                    require(loc, "indexed stack access")
+                    pos = int(loc[2] or "0", 16) - d
+                    width = {"BYTE": 1, "WORD": 2, "DWORD": 4, "QWORD": 8, "XMMWORD": 16}
+                    n = 1 if ins.startswith("lea ") else width.get(loc[1])
+                    require(n and (pos + n <= slot_offset or pos >= slot_offset + 8),
                             "overlapping root slot access")
             for target in children[j]:
                 if target in used:
@@ -541,6 +550,20 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
     require(field(rf"movzx \w+,BYTE PTR \[(r\w+)\+{mode:#x}\]") == state, "mode receiver")
     empty = field(rf"cmp BYTE PTR \[(r\w+)\+{prev:#x}\],0xff")
     replay = field(rf"cmp BYTE PTR \[(r\w+)\+{mode:#x}\],0x4")
+    if inline_target is not None:
+        # Summary and clip each compare the current tick via a borrowed
+        # end-tick pointer. Trace both pointers back to the root receiver.
+        checks = [j for j, op in enumerate(body) if op == f"cmp QWORD PTR [r13+{writer:#x}],{absent}"]
+        clocks = [j for j, op in enumerate(body) if op == "cmp eax,DWORD PTR [r13+0x0]"]
+        require(len(checks) == len(clocks) == 2 and checks[0] < clocks[0] < checks[1] < clocks[1],
+                "expected two recording arms in process")
+        for check, clock in zip(checks, clocks):
+            require(body[check + 1].startswith("je ") and body[clock - 1].startswith("call ")
+                    and clock + 1 < len(body) and body[clock + 1].startswith("jae "),
+                    "unexpected recording guard")
+            prove(check, "r13", set())
+            prove(clock, "r13", set(), inline_target)
+        return state, empty, replay, "r13"
     load = rf"mov (r\w+),QWORD PTR \[(r\w+)\+{writer:#x}\]"
     j, owner = only(
         ((j, m[2]) for j, ins in enumerate(body[:-1])
@@ -551,7 +574,7 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
     return state, empty, replay, owner
 
 
-def process_receivers(frame, mode, library=None, writer=None, absent=None):
+def process_receivers(frame, mode, library=None, writer=None, absent=None, inline_target=None):
     """Resolve state, empty tag, Replay and writer reads of the same receiver."""
     body = [ins for _, ins in frame]
     i = 0
@@ -561,11 +584,22 @@ def process_receivers(frame, mode, library=None, writer=None, absent=None):
     size = re.fullmatch(r"sub rsp,(0x[0-9a-f]+)", body[i]) if i < len(body) else None
     if not size or i + 1 >= len(body) or not (saved := re.fullmatch(spill, body[i + 1])):
         reg = root_register(frame)
+        require(inline_target is None or (reg == "r13" and library is not None),
+                "unknown inline recording receiver")
         if reg != "r13" or library is None:
             return (reg,) * 4
         require(size and int(size[1], 16) >= 16 and body[i + 1] == "mov r13,rdi",
                 "expected root in r13")
-        slot = "[rsp+0x8]"
+        # A borrowed VideoFrame extends the lifetime of the root spill
+        # past several temporary slots. The state register reloads this slot.
+        offset = only(
+            (int(m[1], 16) for ins in body
+             if (m := re.fullmatch(r"mov QWORD PTR \[rsp\+(0x[0-9a-f]+)\],r13", ins))
+             and f"mov rbx,QWORD PTR [rsp+{m[1]}]" in body),
+            "root spill shared with state reader",
+        )
+        require(offset % 8 == 0 and offset + 8 <= int(size[1], 16), "invalid root spill")
+        slot = f"[rsp+{offset:#x}]"
         save = only((j for j, op in enumerate(body) if op == f"mov QWORD PTR {slot},r13"),
                     "root spill from r13")
         loads = {i + 1: reg}
@@ -576,8 +610,9 @@ def process_receivers(frame, mode, library=None, writer=None, absent=None):
                 loads[j] = copy[1]
         require("rbx" in loads.values(), "missing state reload")
         return late_receivers(frame, loads, switch_edges(frame, library), mode, writer, absent,
-                              saved_root=(i + 1, save))
+                              saved_root=(i + 1, save, offset), inline_target=inline_target)
 
+    require(inline_target is None, "unknown inline root spill")
     offset = int(saved[1], 16)
     require(offset % 8 == 0 and offset + 8 <= int(size[1], 16), "invalid root spill")
     slot = f"[rsp+{saved[1]}]"
@@ -629,16 +664,18 @@ def direct_fields(mode, frame, start, scope, capture, library=None):
     store = rf"mov DWORD PTR \[{host}\+(0x\w+)\],(?!0x)\w+"
     stores = [int(m[1], 16) for _, ins in scope if (m := re.fullmatch(store, ins))]
     target = only(stores, "video_end_tick")
-    reader = root_register(capture)
-    require(
-        len(stores) == 2 and any(ins == f"cmp eax,DWORD PTR [{reader}+{target:#x}]" for _, ins in capture),
-        "expected two video_end_tick stores and a matching capture comparison",
-    )
+    require(len(stores) == 2, "expected two video_end_tick stores")
+    if capture is not None:
+        reader = root_register(capture)
+        require(any(ins == f"cmp eax,DWORD PTR [{reader}+{target:#x}]" for _, ins in capture),
+                "missing capture comparison")
     reset = rf"mov QWORD PTR \[{host}\+(0x\w+)\],(0x[0-9a-f]+)"
     writer, absent = only(
         ((int(m[1], 16), m[2]) for _, ins in scope if (m := re.fullmatch(reset, ins))), "writer reset"
     )
-    root, empty, replay, owner = process_receivers(frame, mode, library, writer, absent)
+    root, empty, replay, owner = process_receivers(
+        frame, mode, library, writer, absent, target if capture is None else None,
+    )
     body = [ins for _, ins in frame]
     # Only previous_game_state is checked against EndingGame in the transition.
     ending = rf"cmp BYTE PTR \[{root}\+(0x\w+)\],0x6"
@@ -654,7 +691,7 @@ def direct_fields(mode, frame, start, scope, capture, library=None):
         "expected paired Replay and previous_game_state reads in process",
     )
     require(
-        any(
+        capture is None or any(
             (m := re.fullmatch(rf"mov (r\w+),QWORD PTR \[{owner}\+{writer:#x}\]", load))
             and check == f"cmp {m[1]},{absent}"
             for load, check in zip(body, body[1:])
@@ -758,12 +795,12 @@ def release(library):
     live = None
     if current:
         scope = only(current, "on_video_target")
-        capture = find(r"::GraphwarRootNode>?::capture_video_frame::<.*::GraphwarRootNode>$")
+        captures = matches(r"::GraphwarRootNode>?::capture_video_frame::<.*::GraphwarRootNode>$")
         live = dict(
             library=library,
             frame=disassemble(library, syms["frame"]),
             scope=disassemble(library, scope),
-            capture=disassemble(library, capture),
+            capture=disassemble(library, only(captures, "capture")) if captures else None,
         )
     fields = layout(
         disassemble(library, syms["button"]),

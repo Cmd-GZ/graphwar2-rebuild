@@ -99,6 +99,47 @@ class ClipTraceTests(unittest.TestCase):
             with self.subTest(replacement=op), self.assertRaises(ValueError):
                 inspect(rows[:j] + [op] + rows[j + 1 :])
 
+    def test_inlined_capture_borrows_both_targets_from_the_spilled_root(self):
+        prefix = [
+            "push r13", "push rbx", "sub rsp,0x48", "mov r13,rdi",
+            "mov QWORD PTR [rsp+0x28],r13", "movups XMMWORD PTR [rsp+0x10],xmm0",
+        ]
+        arm = [
+            "mov r13,QWORD PTR [rsp+0x28]", "cmp QWORD PTR [r13+0xc8],0xffffffffffffffff",
+            "je {end}", "add r13,0xec", "call 400000", "cmp eax,DWORD PTR [r13+0x0]", "jae {end}",
+        ]
+        rows = prefix.copy()
+        for _ in range(2):
+            end = f"{len(rows) + len(arm):x}"
+            rows.extend(op.format(end=end) for op in arm)
+        rows.extend([
+            "mov rbx,QWORD PTR [rsp+0x28]", "movzx eax,BYTE PTR [rbx+0x105]",
+            "cmp BYTE PTR [rbx+0x105],0xff", "cmp BYTE PTR [rbx+0x104],0x4",
+            "movzx eax,BYTE PTR [rbx+0x104]", "cmp BYTE PTR [rbx+0x105],0x6",
+        ])
+
+        def inspect(body):
+            with patch("replay_clip_exit_scene.switch_edges", return_value={}):
+                return process_receivers(
+                    list(enumerate(body)), 0x104, "fake.so", 0xC8, "0xffffffffffffffff", 0xEC,
+                )
+
+        self.assertEqual(inspect(rows), ("rbx", "rbx", "rbx", "r13"))
+        for j, op in (
+            (5, "movups XMMWORD PTR [rsp+0x20],xmm0"),  # Cross the spill without naming it.
+            (7, "cmp QWORD PTR [r13+0xc0],0xffffffffffffffff"),
+            (8, "je a"),  # One edge bypasses the first addition.
+            (9, "add r13,0xf0"),
+            (11, "cmp eax,DWORD PTR [r13+0x4]"),
+            (13, "nop"),  # Stale end-tick pointer in the second arm.
+            (15, "jne 14"),
+            (16, "xor r13d,r13d"),
+            (17, "nop"),
+            (19, "jl 14"),
+        ):
+            with self.subTest(replacement=op), self.assertRaises(ValueError):
+                inspect(rows[:j] + [op] + rows[j + 1 :])
+
     def test_signed_dispatch_needs_two_complete_tables(self):
         rows = []
         for base in (0x100, 0x200):

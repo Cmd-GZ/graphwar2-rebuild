@@ -6,7 +6,7 @@ use gw2_rebuild::graphwar_replay_player::GraphwarReplayPlayer;
 pub mod graphwar_root_node;
 use graphwar_root_node::{
     CommandBusHost, GraphwarRootNode, MediaCaptureHost, MediaPathHost,
-    PermissionsResult, RootControlState, Screen, VideoCaptureHost,
+    PermissionsResult, RecordingFrame, RootControlState, Screen, VideoCaptureHost,
 };
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -59,8 +59,32 @@ impl MediaPathHost for Host<'_> {
     }
 }
 
+impl MediaPathHost for &mut Host<'_> {
+    type Directory = String;
+    fn media_log(&mut self, line: u32, message: std::fmt::Arguments<'_>) {
+        (**self).media_log(line, message);
+    }
+    fn system_dir(&mut self, dir: i32, shared: bool) -> String {
+        (**self).system_dir(dir, shared)
+    }
+    fn os_name(&mut self) -> String {
+        (**self).os_name()
+    }
+    fn globalize_media_dir(&mut self, path: &str) -> String {
+        (**self).globalize_media_dir(path)
+    }
+}
+
 impl MediaCaptureHost for Host<'_> {
     type Image = ();
+
+    fn media_paths(&mut self) -> &mut impl MediaPathHost {
+        self
+    }
+
+    fn path_owner(&mut self) -> impl MediaPathHost + '_ {
+        self
+    }
 
     fn is_saving_summary(&self) -> bool {
         self.state.is_saving_summary
@@ -246,24 +270,50 @@ impl CommandBusHost for button_model::Model<'_, Host<'_>> {
     }
 }
 
-impl VideoCaptureHost for Host<'_> {
-    fn has_video_writer(&self) -> bool {
-        self.state.video_end_tick.is_some()
-    }
+impl RecordingFrame for &mut Host<'_> {
+    type Image = ();
     fn video_end_tick(&self) -> u32 {
         self.state.video_end_tick.unwrap()
     }
-    fn has_capture_panel(&self) -> bool {
-        self.row["panel"] != false
-    }
-    fn clear_summary(&mut self) {
-        self.state.is_saving_summary = false;
+    fn video_image(&mut self) -> Option<()> {
+        self.viewport_image()
     }
     fn add_video_frame(&mut self, _: &()) {
         self.ops.push(json!(["add", 5]));
     }
     fn current_tick(&self) -> u32 {
         self.row["frames"][self.index]["tick"].as_u64().unwrap() as u32
+    }
+    fn video_destination(&mut self) -> (String, u64) {
+        let dir = GraphwarRootNode::get_media_storage_path(&mut **self);
+        self.make_directory(&dir);
+        (dir, self.unix_seconds())
+    }
+    fn write_video(&mut self, path: String) -> std::io::Result<()> {
+        self.ops.push(json!(["save", path]));
+        if self.row["error"] == true || self.row["error"] == 13 {
+            return Err(std::io::Error::other("ERR_FILE_CANT_WRITE"));
+        }
+        Ok(())
+    }
+}
+
+impl VideoCaptureHost for Host<'_> {
+    fn recording(&mut self, summary: bool) -> Option<impl RecordingFrame + '_> {
+        let s = &mut self.state;
+        GraphwarRootNode::active_writer(
+            summary,
+            || s.capture_active.then_some(&mut s.capture_countdown),
+            &mut s.video_end_tick,
+            &s.waiting_for_permissions,
+        )?;
+        Some(self)
+    }
+    fn has_capture_panel(&self) -> bool {
+        self.row["panel"] != false
+    }
+    fn clear_summary(&mut self) {
+        self.state.is_saving_summary = false;
     }
     fn advance_summary(&mut self) {
         self.ops.push(json!(["next"]));
@@ -273,13 +323,6 @@ impl VideoCaptureHost for Host<'_> {
     fn next_tick(&mut self) {
         let tick = self.row["frames"][self.index]["player"].as_u64().unwrap();
         self.ops.push(json!(["inject", 14, tick + 1]));
-    }
-    fn write_video(&mut self, path: String) -> std::io::Result<()> {
-        self.ops.push(json!(["save", path]));
-        if self.row["error"] == true || self.row["error"] == 13 {
-            return Err(std::io::Error::other("ERR_FILE_CANT_WRITE"));
-        }
-        Ok(())
     }
     fn drop_writer(&mut self) {
         self.ops.push(json!(["drop"]));

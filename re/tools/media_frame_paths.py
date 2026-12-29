@@ -222,6 +222,14 @@ def cases():
     return rows
 
 
+def frame_abi(m, root):
+    """The active frame borrows five root fields in these Linux builds."""
+    if any(n.endswith("::RecordingFrame>::current_tick") for _, n in m.symbols):
+        fields = words(*(root + off for off in (0xC8, 0x1638, 0x1668, 0x16FC, 0x16B0)))
+        return "::RecordingFrame>", fields
+    return "::VideoCaptureHost>", None
+
+
 class FrameProbe(Probe):
     """Execute a real optimized player process up to the first button_rx read."""
 
@@ -234,8 +242,15 @@ class FrameProbe(Probe):
         def hook(suffix, cb):
             self.hook(m.pick(suffix), cb)
 
-        hook("::VideoCaptureHost>::current_tick", lambda u: self.tick)
-        hook("::VideoCaptureHost>::add_video_frame", self.add)
+        interface, self.frame_fields = frame_abi(m, self.root)
+
+        def clock(u):
+            if self.frame_fields is not None:
+                assert m.rd(u.reg_read(DI), len(self.frame_fields)) == self.frame_fields
+            return self.tick
+
+        hook(interface + "::current_tick", clock)
+        hook(interface + "::add_video_frame", self.add)
         # Intercept the outermost surviving call. The host, the former
         # generic writer and the current writer have different ABIs.
         host = (
@@ -288,7 +303,11 @@ class FrameProbe(Probe):
         m.uc.ctl_flush_tb()
 
     def add(self, u):
-        assert u.reg_read(DI) == self.root and self.m.rq(u.reg_read(SI)) == 3
+        if self.frame_fields is None:
+            assert u.reg_read(DI) == self.root and self.m.rq(u.reg_read(SI)) == 3
+        else:
+            assert self.m.rd(u.reg_read(DI), len(self.frame_fields)) == self.frame_fields
+            assert self.m.rq(u.reg_read(SI)) == 3
         return self.note("add")
 
     def take_path(self, u, arg, length):

@@ -11,7 +11,7 @@
         dir_text: String,
     }
 
-    impl MediaPathHost for FakeHost {
+    impl MediaPathHost for &mut FakeHost {
         type Directory = String;
         fn media_log(&mut self, line: u32, message: std::fmt::Arguments<'_>) {
             self.log.push(format!("[{}] src/graphwar_root_node.rs:{line} - {message}", self.stamp));

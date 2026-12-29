@@ -231,8 +231,46 @@ VIDEO_FRAME = (
 )
 
 
+ROOT_TYPE = "gw2_rebuild::graphwar_root_node::GraphwarRootNode"
+FINISH_VIDEO = (
+    f"<{ROOT_TYPE}>::finish_video::<{ROOT_TYPE}, "
+    f"<{ROOT_TYPE}>::capture_video_frame<{ROOT_TYPE}>::{{closure#0}}>"
+)
+
+
+def inlined_media(m, publications, finishes):
+    """Bind the three in-process publication sites to image, summary and clip."""
+    image, summary, clip = publications
+    eq(len({e.owner for e in publications}), 1)
+    (logger,) = [a for a, n in m.symbols if n.endswith("::MediaPathHost>::media_log")]
+    for edge, line in zip(publications, (939, 1022, 1096), strict=True):
+        eq(edge.op, "call")
+        log = max(i for i, ins in enumerate(edge.prior) if ins[2] == "call")
+        eq(edge.prior[log - 1][2:], ("mov", f"esi, {line:#x}"))
+        pc, size, _, arg = edge.prior[log]
+        eq(arg.startswith("qword ptr [rip "), True)
+        disp = struct.unpack("<i", m.rd(pc + size - 4, 4))[0]
+        eq(m.relative_slots[pc + size + disp], logger)
+        pc, size, op, arg = edge.prior[-2]
+        eq((op, arg.startswith("rsi, [rip ")), ("lea", True))
+        disp = struct.unpack("<i", m.rd(pc + size - 4, 4))[0]
+        method = b"publish_image_to_album" if edge == image else b"publish_video_to_album"
+        eq(m.rd(pc + size + disp, len(method)), method)
+        eq(edge.prior[-1][2:], ("mov", "rdi, r15" if edge == image else "rdi, r13"))
+    # The next call on each video path finishes that same recording.
+    eq(len(finishes), 2)
+    flags = (("mov", "esi, 1"), ("xor", "esi, esi"))
+    for edge, finish, flag in zip((summary, clip), finishes, flags, strict=True):
+        eq((finish.owner, finish.op), (edge.owner, "call"))
+        eq(finish.prior[-2][2:], edge.prior[-1][2:])
+        eq(finish.prior[-1][2:], flag)
+        last = next(i for i in reversed(finish.prior) if i[2].startswith(("call", "j", "ret")))
+        eq(last[0], edge.site)
+    print("inlined image, summary and clip publication", [hex(e.site) for e in publications])
+
+
 def setup_name(m, entries, rec):
-    """The video player can specialize all three setup calls to a fixed name."""
+    """Optimized players can specialize all three setup calls to a fixed name."""
     (wrapper,) = [p for p, ty in entries.items() if ty == "GraphwarSetupControl"]
     (body,) = [p for p, ty in rec.items() if ty == "GraphwarSetupControl"]
     end = min(pc for pc, _ in m.symbols if pc > body)
@@ -248,7 +286,13 @@ def setup_name(m, entries, rec):
     i, j = match
     eq(j, i + 2)
     seq = [(op, arg) for _, _, op, arg in ops]
-    eq(seq[i - 3], ("cmp", "qword ptr [rsp + 0x20], 0x14"))
+    # The optimized String can move by a stack slot. Match capacity,
+    # pointer and length together before accepting the shifted comparison.
+    if seq[i - 4] == ("mov", "rdi, qword ptr [rsp + 0x20]"):
+        eq(seq[i - 5], ("mov", "rsi, qword ptr [rsp + 0x18]"))
+        eq(seq[i - 3], ("cmp", "qword ptr [rsp + 0x28], 0x14"))
+    else:
+        eq(seq[i - 3], ("cmp", "qword ptr [rsp + 0x20], 0x14"))
     eq(seq[i - 2][0], "jne")
     eq(seq[i - 1], ("movdqu", "xmm0, xmmword ptr [rdi]"))
     eq(seq[i + 1], ("movd", "xmm1, dword ptr [rdi + 0x10]"))
@@ -304,11 +348,15 @@ def player(m, path):
     if frames:
         eq((len(media), len(frames)), (1, 1))
         aux.update(frames)
+    finishes = [a for a, n in m.symbols if n == FINISH_VIDEO and not frames]
+    if finishes:
+        eq((len(media), len(finishes)), (1, 1))
     sec = Elf(path).sec(".text")
     base = sec["addr"]
     incoming, direct = defaultdict(list), []
     for e in edges(
-        m.rd(base, sec["size"]), base, sorted(names), entries.keys() | aux | buttons, m.relative_slots
+        m.rd(base, sec["size"]), base, sorted(names),
+        entries.keys() | aux | buttons | set(finishes), m.relative_slots
     ):
         if e.target in entries:
             direct.append(e)
@@ -341,10 +389,15 @@ def player(m, path):
         process = root + "process"
         if frames:
             eq([owner_name(names[e.owner]) for e in incoming[frames[0]]], [process] * 2)
-        eq(
-            Counter(owner_name(names[e.owner]) for e in incoming[media[0]]),
-            Counter([process, root + "capture_video_frame" if frames else process]),
-        )
+        publications = incoming[media[0]]
+        if finishes:
+            eq([owner_name(names[e.owner]) for e in publications], [process] * 3)
+            inlined_media(m, publications, incoming[finishes[0]])
+        else:
+            eq(
+                Counter(owner_name(names[e.owner]) for e in publications),
+                Counter([process, root + "capture_video_frame" if frames else process]),
+            )
 
     def roots(e, chain=()):
         if e.owner in aux:
@@ -362,11 +415,14 @@ def player(m, path):
         if not symbol.endswith("::MediaCaptureHost>::call_album_holder"):
             continue
         for site in incoming[pc]:
+            if finishes:
+                eq(site.owner, media[0])
+                eq(site.prior[-4][2:], ("mov", "r8d, 0x16"))
             for owner, _ in roots(site):
                 eq(owner, "graphwar_root_node::GraphwarRootNode::process")
                 m.holder_names.extend(literal(m, site, "rsi", "edx"))
-    if m.holder_names:
-        count = 1 + bool(media) + bool(frames)
+    if m.holder_names or finishes:
+        count = 1 + bool(media) + bool(frames or finishes)
         eq(Counter(name for name, _ in m.holder_names),
            Counter(IOS_album_holder=count, Android_mediastore_holder=count))
 

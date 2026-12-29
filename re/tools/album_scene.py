@@ -30,8 +30,11 @@ def prepare(work):
     (work / 're').symlink_to(ROOT, target_is_directory=True)
     file = work / 'src/graphwar_root_node.rs'
     text = file.read_text()
-    start = text.index('impl MediaPathHost for GraphwarRootNode {')
-    end = text.index('impl MediaCaptureHost for GraphwarRootNode {', start)
+    # Root and frame-borrow builds keep the OS query in one shared media host.
+    [host] = re.finditer(r'^impl MediaPathHost for (?:GraphwarRootNode|Rc<RefCell<GraphwarLogger>>) \{$',
+                         text, re.M)
+    start = host.start()
+    end = text.index('\n}', host.end())
     original = 'Os::singleton().get_name().to_string()'
     section = text[start:end]
     if section.count(original) != 1:

@@ -805,8 +805,10 @@ pub struct GraphwarRootNode;
 
 
 /// Host interface for screenshot capture and media status banner expiration.
-pub trait MediaCaptureHost: MediaPathHost {
+pub trait MediaCaptureHost {
     type Image;
+    fn media_paths(&mut self) -> &mut impl MediaPathHost;
+    fn path_owner(&mut self) -> impl MediaPathHost + '_;
     fn is_saving_summary(&self) -> bool;
     fn capture_countdown_mut(&mut self) -> Option<&mut u32>;
     fn clear_capture_countdown(&mut self);
@@ -823,17 +825,24 @@ pub trait MediaCaptureHost: MediaPathHost {
     fn now(&self) -> std::time::Instant;
 }
 
-/// Host interface for frame-by-frame video clip and summary capture.
-pub trait VideoCaptureHost: MediaCaptureHost {
-    fn has_video_writer(&self) -> bool;
-    fn video_end_tick(&self) -> u32;
-    fn has_capture_panel(&self) -> bool;
-    fn clear_summary(&mut self);
+/// Resources borrowed while recording one frame, until the last encoder use.
+pub trait RecordingFrame {
+    type Image;
+    fn video_image(&mut self) -> Option<Self::Image>;
     fn add_video_frame(&mut self, image: &Self::Image);
     fn current_tick(&self) -> u32;
+    fn video_end_tick(&self) -> u32;
+    fn video_destination(&mut self) -> (String, u64);
+    fn write_video(&mut self, path: String) -> std::io::Result<()>;
+}
+
+/// Host interface for frame-by-frame video clip and summary capture.
+pub trait VideoCaptureHost: MediaCaptureHost {
+    fn recording(&mut self, summary: bool) -> Option<impl RecordingFrame + '_>;
+    fn has_capture_panel(&self) -> bool;
+    fn clear_summary(&mut self);
     fn advance_summary(&mut self);
     fn next_tick(&mut self);
-    fn write_video(&mut self, path: String) -> std::io::Result<()>;
     fn drop_writer(&mut self);
     fn set_hidden_muted(&mut self, hidden: bool);
 }
@@ -841,34 +850,52 @@ pub trait VideoCaptureHost: MediaCaptureHost {
 impl GraphwarRootNode {
     /// Publishes a saved image or video file path to the iOS or Android media album holder.
     fn publish_media(host: &mut impl MediaCaptureHost, method: &str, path: &str) {
-        if host.os_name() == IOS_OS_NAME {
+        if host.media_paths().os_name() == IOS_OS_NAME {
             host.call_album_holder("IOS_album_holder", method, path);
         }
-        if host.os_name() == "Android" {
+        if host.media_paths().os_name() == "Android" {
             host.call_album_holder("Android_mediastore_holder", method, path);
         }
     }
 
-    fn capture_ready(host: &mut impl MediaCaptureHost) -> bool {
-        let Some(delay) = host.capture_countdown_mut() else {
+    fn capture_due(delay: Option<&mut u32>) -> bool {
+        let Some(delay) = delay else {
             return false;
         };
         if *delay != 0 {
             *delay -= 1;
             return false;
         }
-        !host.waiting_for_permissions()
+        true
+    }
+
+    /// A summary needs both a countdown and a writer before consuming any delay.
+    pub fn active_writer<'a, 'b, W>(
+        summary: bool,
+        countdown: impl FnOnce() -> Option<&'b mut u32>,
+        writer: &'a mut Option<W>,
+        waiting: &bool,
+    ) -> Option<&'a mut W> {
+        if !summary {
+            return writer.as_mut();
+        }
+        let delay = countdown()?;
+        let writer = writer.as_mut()?;
+        (Self::capture_due(Some(delay)) && !*waiting).then_some(writer)
     }
 
     /// Processes pending screenshot capture and clears expired media status messages at the start of a frame.
     pub fn process_capture(host: &mut impl MediaCaptureHost) {
-        if !host.is_saving_summary() && Self::capture_ready(host) {
+        if !host.is_saving_summary()
+            && Self::capture_due(host.capture_countdown_mut())
+            && !host.waiting_for_permissions()
+        {
             if let Some(image) = host.viewport_image() {
-                let dir = Self::get_media_storage_path(host);
+                let dir = Self::get_media_storage_path(host.path_owner());
                 host.make_directory(&dir);
                 let path = format!("{dir}/graphwar_{}.png", host.unix_seconds());
                 let result = host.save_png(&image, &path);
-                host.media_log(939, format_args!("saving {path} = {result}."));
+                host.media_paths().media_log(939, format_args!("saving {path} = {result}."));
                 Self::publish_media(host, "publish_image_to_album", &path);
                 host.show_save_result(|| {
                     if result == "OK" {
@@ -894,19 +921,22 @@ impl GraphwarRootNode {
     /// Captures the previous frame's viewport into the active video encoder before advancing replay ticks.
     pub fn process_video_capture(host: &mut impl VideoCaptureHost) {
         // A pending screenshot can overlap clip recording. Check both paths in order.
-        if host.capture_countdown_mut().is_some() && host.has_video_writer() && Self::capture_ready(host) {
-            Self::capture_video_frame(host, true);
-        }
-        if !host.is_saving_summary() && host.has_video_writer() {
+        Self::capture_video_frame(host, true);
+        if !host.is_saving_summary() {
             Self::capture_video_frame(host, false);
         }
     }
 
+    #[inline(always)]
     fn capture_video_frame(host: &mut impl VideoCaptureHost, summary: bool) {
-        if let Some(image) = host.viewport_image() {
-            host.add_video_frame(&image);
+        let Some(mut frame) = host.recording(summary) else {
+            return;
+        };
+        if let Some(image) = frame.video_image() {
+            frame.add_video_frame(&image);
         }
-        if host.current_tick() < host.video_end_tick() {
+        if frame.current_tick() < frame.video_end_tick() {
+            drop(frame);
             if summary {
                 host.advance_summary();
             } else {
@@ -915,14 +945,14 @@ impl GraphwarRootNode {
             return;
         }
 
-        let dir = Self::get_media_storage_path(host);
-        host.make_directory(&dir);
-        let path = format!("{dir}/graphwar_{}.mp4", host.unix_seconds());
-        let result = host.write_video(path.clone());
+        let (dir, seconds) = frame.video_destination();
+        let path = format!("{dir}/graphwar_{seconds}.mp4");
+        let result = frame.write_video(path.clone());
+        drop(frame);
         if summary {
-            host.media_log(1022, format_args!("saving {path} = {result:?}."));
+            host.media_paths().media_log(1022, format_args!("saving {path} = {result:?}."));
         } else {
-            host.media_log(1096, format_args!("saving {path} = {result:?}."));
+            host.media_paths().media_log(1096, format_args!("saving {path} = {result:?}."));
         }
         Self::publish_media(host, "publish_video_to_album", &path);
         Self::finish_video(host, summary, || {
@@ -1173,13 +1203,13 @@ fn populate_join_level_popup_nodes(
 use crate::graphwar_video_writer::GraphwarVideoWriter;
 
 #[cfg(feature = "gdext-bindings")]
-impl MediaPathHost for GraphwarRootNode {
+impl MediaPathHost for Rc<RefCell<GraphwarLogger>> {
     type Directory = GString;
 
     fn media_log(&mut self, line: u32, message: std::fmt::Arguments<'_>) {
         let prefix = format!("[{}] src/graphwar_root_node.rs:{line} - ", chrono::Utc::now());
         let message = message.to_string();
-        self.logger.borrow_mut().log(prefix + &message);
+        self.borrow_mut().log(prefix + &message);
     }
 
     fn system_dir(&mut self, dir: i32, shared_storage: bool) -> GString {
@@ -1200,8 +1230,46 @@ impl MediaPathHost for GraphwarRootNode {
 }
 
 #[cfg(feature = "gdext-bindings")]
+impl GraphwarRootNode {
+    fn frame_image(screens: &ScreenMap) -> Option<Gd<Image>> {
+        #[cfg(not(feature = "player-build"))]
+        if DisplayServer::singleton().get_name() == "headless" {
+            return None;
+        }
+        screens.get(Screen::PlayScreen.name()).map(|screen| {
+            screen
+                .get_viewport()
+                .unwrap()
+                .get_texture()
+                .unwrap()
+                .get_image()
+                .unwrap()
+        })
+    }
+
+    fn create_media_dir(dir: &str) {
+        let _ = DirAccess::make_dir_recursive_absolute(dir);
+    }
+
+    fn media_timestamp() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
 impl MediaCaptureHost for GraphwarRootNode {
     type Image = Gd<Image>;
+
+    fn media_paths(&mut self) -> &mut impl MediaPathHost {
+        &mut self.logger
+    }
+
+    fn path_owner(&mut self) -> impl MediaPathHost + '_ {
+        Rc::clone(&self.logger)
+    }
 
     fn is_saving_summary(&self) -> bool {
         self.is_saving_summary
@@ -1234,30 +1302,15 @@ impl MediaCaptureHost for GraphwarRootNode {
     }
 
     fn viewport_image(&mut self) -> Option<Self::Image> {
-        #[cfg(not(feature = "player-build"))]
-        if DisplayServer::singleton().get_name() == "headless" {
-            return None;
-        }
-        self.screens.get(Screen::PlayScreen.name()).map(|screen| {
-            screen
-                .get_viewport()
-                .unwrap()
-                .get_texture()
-                .unwrap()
-                .get_image()
-                .unwrap()
-        })
+        Self::frame_image(&self.screens)
     }
 
     fn make_directory(&mut self, dir: &str) {
-        let _ = DirAccess::make_dir_recursive_absolute(dir);
+        Self::create_media_dir(dir);
     }
 
     fn unix_seconds(&mut self) -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
+        Self::media_timestamp()
     }
 
     fn save_png(&mut self, image: &Self::Image, path: &str) -> &'static str {
@@ -1354,13 +1407,30 @@ impl GraphwarRootNode {
 }
 
 #[cfg(all(feature = "gdext-bindings", feature = "video-codecs"))]
-impl VideoCaptureHost for GraphwarRootNode {
-    fn has_video_writer(&self) -> bool {
-        self.video_writer.is_some()
-    }
+struct VideoFrame<'a> {
+    writer: &'a mut GraphwarVideoWriter,
+    screens: &'a ScreenMap,
+    backend: &'a Rc<RefCell<GraphwarBackend>>,
+    end_tick: &'a u32,
+    logger: &'a Rc<RefCell<GraphwarLogger>>,
+}
 
-    fn video_end_tick(&self) -> u32 {
-        self.video_end_tick
+#[cfg(all(feature = "gdext-bindings", feature = "video-codecs"))]
+impl VideoCaptureHost for GraphwarRootNode {
+    fn recording(&mut self, summary: bool) -> Option<impl RecordingFrame + '_> {
+        let writer = Self::active_writer(
+            summary,
+            || self.capture_countdown.as_mut(),
+            &mut self.video_writer,
+            &self.waiting_for_permissions,
+        )?;
+        Some(VideoFrame {
+            writer,
+            screens: &self.screens,
+            backend: &self.backend,
+            end_tick: &self.video_end_tick,
+            logger: &self.logger,
+        })
     }
 
     fn has_capture_panel(&self) -> bool {
@@ -1369,20 +1439,6 @@ impl VideoCaptureHost for GraphwarRootNode {
 
     fn clear_summary(&mut self) {
         self.is_saving_summary = false;
-    }
-
-    fn add_video_frame(&mut self, image: &Self::Image) {
-        let pixels = image.get_data().to_vec();
-        let format = image.get_format().ord();
-        self.video_writer.as_mut().unwrap().add_frame(pixels, format);
-    }
-
-    fn current_tick(&self) -> u32 {
-        let backend = self.backend.borrow_mut();
-        let Some(client) = &backend.client else { return 0 };
-        let clock = client.get_module::<GraphwarTickHandler>();
-        let tick = clock.borrow().current_tick();
-        tick
     }
 
     fn advance_summary(&mut self) {
@@ -1394,13 +1450,6 @@ impl VideoCaptureHost for GraphwarRootNode {
         self.replay_next_tick_live();
     }
 
-    fn write_video(&mut self, path: String) -> std::io::Result<()> {
-        self.video_writer
-            .as_ref()
-            .ok_or_else(|| std::io::Error::other("No video writer"))?
-            .write_video(path)
-    }
-
     fn drop_writer(&mut self) {
         self.video_writer = None;
     }
@@ -1409,6 +1458,43 @@ impl VideoCaptureHost for GraphwarRootNode {
         if let Some(audio) = self.audio_control.as_ref() {
             audio.borrow_mut().set_hidden_muted(hidden);
         }
+    }
+}
+
+#[cfg(all(feature = "gdext-bindings", feature = "video-codecs"))]
+impl RecordingFrame for VideoFrame<'_> {
+    type Image = Gd<Image>;
+
+    fn video_end_tick(&self) -> u32 {
+        *self.end_tick
+    }
+
+    fn video_image(&mut self) -> Option<Self::Image> {
+        GraphwarRootNode::frame_image(self.screens)
+    }
+
+    fn add_video_frame(&mut self, image: &Self::Image) {
+        let pixels = image.get_data().to_vec();
+        let format = image.get_format().ord();
+        self.writer.add_frame(pixels, format);
+    }
+
+    fn current_tick(&self) -> u32 {
+        let backend = self.backend.borrow_mut();
+        let Some(client) = &backend.client else { return 0 };
+        let clock = client.get_module::<GraphwarTickHandler>();
+        let tick = clock.borrow().current_tick();
+        tick
+    }
+
+    fn video_destination(&mut self) -> (String, u64) {
+        let dir = GraphwarRootNode::get_media_storage_path(Rc::clone(self.logger));
+        GraphwarRootNode::create_media_dir(&dir);
+        (dir, GraphwarRootNode::media_timestamp())
+    }
+
+    fn write_video(&mut self, path: String) -> std::io::Result<()> {
+        self.writer.write_video(path)
     }
 }
 
@@ -2331,7 +2417,7 @@ impl GraphwarRootNode {
 
 impl GraphwarRootNode {
     /// Resolves and logs the output directory used for saving screenshots and video clips.
-    pub fn get_media_storage_path<H: MediaPathHost + ?Sized>(host: &mut H) -> String {
+    pub fn get_media_storage_path(mut host: impl MediaPathHost) -> String {
         let dir = host.system_dir(PICTURES_SYSTEM_DIR, false);
         host.media_log(904, format_args!("save_path = {dir}."));
         if host.os_name() == IOS_OS_NAME {
