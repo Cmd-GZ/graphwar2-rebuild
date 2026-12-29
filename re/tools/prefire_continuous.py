@@ -149,8 +149,8 @@ class StreamRoom(pm.Room):
                 self.chunk.append(body)
 
 
-def sender(lib, roster, obstacles, turns):
-    room = StreamRoom(lib, True, True, 0.0, 5.0, 100)
+def sender(lib, roster, obstacles, turns, *, room_type=StreamRoom):
+    room = room_type(lib, True, True, 0.0, 5.0, 100)
     assert all(
         a not in room.hook_funcs
         for a in (0x3DEE00, 0x3D3630, 0x3C2BC0, 0x463DA0, 0x4759F0, 0x504500)

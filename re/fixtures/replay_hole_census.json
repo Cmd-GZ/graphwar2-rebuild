@@ -1,0 +1,86 @@
+{
+  "groups": {
+    "all_match": {
+      "all_four_fixed_routes": 192,
+      "all_host_openings": 184,
+      "batches": 194,
+      "files": 102,
+      "history_content": 193,
+      "multi_shot": 45,
+      "points": 211,
+      "points_missed": 0,
+      "raw_content": 174,
+      "rows": 313,
+      "shots": 263,
+      "some_host_openings": 10
+    },
+    "cut": {
+      "all_four_fixed_routes": 7,
+      "all_host_openings": 7,
+      "batches": 7,
+      "files": 7,
+      "history_content": 7,
+      "multi_shot": 0,
+      "points": 0,
+      "points_missed": 0,
+      "raw_content": 5,
+      "rows": 0,
+      "shots": 7,
+      "some_host_openings": 0
+    },
+    "earlier_miss": {
+      "all_four_fixed_routes": 13,
+      "all_host_openings": 10,
+      "batches": 13,
+      "files": 12,
+      "history_content": 12,
+      "multi_shot": 13,
+      "points": 31,
+      "points_missed": 16,
+      "raw_content": 0,
+      "rows": 43,
+      "shots": 53,
+      "some_host_openings": 3
+    },
+    "last_miss": {
+      "all_four_fixed_routes": 87,
+      "all_host_openings": 60,
+      "batches": 87,
+      "files": 50,
+      "history_content": 80,
+      "multi_shot": 33,
+      "points": 100,
+      "points_missed": 89,
+      "raw_content": 0,
+      "rows": 147,
+      "shots": 140,
+      "some_host_openings": 27
+    }
+  },
+  "keyed_sha256": "83a6b4789f5aebeec41e02be840e792c84f134f4d7223ebc11d7da7b1bf63ce8",
+  "stats": {
+    "all_points_match": 194,
+    "at_explosion": 323,
+    "destroy_rows": 503,
+    "first_order_differs": 21,
+    "last_blocker_hits": 207,
+    "last_blocker_not_last_shot": 32,
+    "matching_points": 237,
+    "max_repeat_lag": 44,
+    "observed_batches": 294,
+    "observed_points": 342,
+    "one_tick_early": 19,
+    "position_diffs": 568,
+    "repeat_later": 69,
+    "repeat_same_tick": 92
+  },
+  "tail_leads": [
+    41,
+    87,
+    156,
+    163,
+    172,
+    254,
+    257
+  ]
+}

@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -51,6 +52,25 @@ def sample():
 
 
 class TestResiduals(unittest.TestCase):
+    def test_export_private_verdicts(self):
+        trials = sample()[-1]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "votes.jsonl"
+            b.write_verdicts(path, trials)
+            expected = b"".join(b.ph.line([k, v]) for k, v in trials.items())
+            self.assertEqual(path.read_bytes(), expected)
+            if sys.platform.startswith("linux"):
+                self.assertEqual(path.stat().st_mode & 0o077, 0)
+            with self.assertRaises(FileExistsError):
+                b.write_verdicts(path, {})
+            self.assertEqual(path.read_bytes(), expected)
+
+    def test_export_requires_a_verified_run(self):
+        cmd = [sys.executable, "-B", b.__file__, "--bins", "absent", "--libm231", "absent"]
+        run = subprocess.run(cmd + ["--variant-output", "unused"], capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("--variant-output requires --check", run.stderr)
+
     def test_metadata_and_input_order(self):
         required = {(NAME, 0): (7, [41]), (NAME, 2): (7, [41])}
         rows = [record(0, False), record(2, True), *issues()]

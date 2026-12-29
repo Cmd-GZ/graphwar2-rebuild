@@ -187,6 +187,19 @@ AXES = {
 }
 
 
+def verified_dumps(paths, digests):
+    """Read the three untouched dumps. Two axes can legitimately have identical bytes."""
+    stats = [path.stat() for path in paths]
+    check(
+        len(stats) == len(AXES) == len({(st.st_dev, st.st_ino) for st in stats}),
+        "require all three separate outputs",
+    )
+    for label, path in zip(AXES, paths, strict=True):
+        data = path.read_bytes()
+        check(hashlib.sha256(data).hexdigest() == digests[label], label + ": changed dump")
+        yield label, list(map(json.loads, data.splitlines()))
+
+
 def windows(files):
     keys, skipped, stats = {}, set(), Counter(files=len(files))
     for path in files:
@@ -412,13 +425,25 @@ def summarize(files, raw, envelope, verdicts):
     )
 
 
+def write_verdicts(path, results):
+    """Private input for additional projections. Never overwrite a prior run."""
+    with open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
+        for key, scores in results.items():
+            out.write(ph.line([key, scores]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bins", required=True, type=Path, help="directory of release examples")
     parser.add_argument("--libm231", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=4, choices=range(1, 17))
     parser.add_argument("--check", action="store_true", help="compare against the archived summary")
+    parser.add_argument(
+        "--variant-output", type=Path, help="save private ordered verdicts after --check"
+    )
     args = parser.parse_args()
+    if args.variant_output is not None and not args.check:
+        parser.error("--variant-output requires --check")
     if (
         not __debug__
         or os.environ.get("LD_PRELOAD")
@@ -462,6 +487,8 @@ def main():
     text = json.dumps(summary, indent=2, sort_keys=True) + "\n"
     if args.check:
         check(text == OUT.read_text(encoding="utf-8"), "compatibility summary differs")
+        if args.variant_output is not None:
+            write_verdicts(args.variant_output, results)
     print(text, end="")
 
 
