@@ -150,6 +150,28 @@ def check_ios_library(library):
     )
 
 
+def load_entry(root, library):
+    # A loader exiting early with status zero must not count as resolving the symbol.
+    receipt = os.urandom(16).hex()
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import ctypes,sys; ctypes.CDLL(sys.argv[1]).gdext_rust_init; print(sys.argv[2])",
+            str(library),
+            receipt,
+        ],
+        cwd=root,
+        check=True,
+        stdout=subprocess.PIPE,
+    )
+    require(
+        (probe.stdout or b"").splitlines() == [receipt.encode("ascii")],
+        "missing or invalid player library load receipt",
+    )
+
+
 def build_player(target):
     with tempfile.TemporaryDirectory(prefix="gw2-native-") as work:
         root = ROOT
@@ -190,24 +212,13 @@ def build_player(target):
         )
         require(not errors, "\n".join(errors))
         if ios:
-            summary(
+            return (
                 f"**iPhoneOS library built** · `{target}` · {len(files)} inputs, "
                 f"no research tree. Checked iOS {IOS_MINIMUM} minimum, device platform and exported entry. "
                 "No app packaging, signing, device run or original comparison."
             )
-            return
-        subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-c",
-                "import ctypes,sys; ctypes.CDLL(sys.argv[1]).gdext_rust_init",
-                str(library),
-            ],
-            cwd=root,
-            check=True,
-        )
-        summary(
+        load_entry(root, library)
+        return (
             f"**Player library passed** · `{target}` · {len(files)} inputs, "
             "no research tree. Checked the binary header, loader and entry symbol. "
             "No engine initialization or game assets."
@@ -233,9 +244,10 @@ def smoke(target):
                 shutil.copy2(src, dest)
         check_tree(root)
         engine, _ = godot_path(None, False, work=scratch / "engine")
-        run_smoke(root, scratch, None, engine, False)
+        counts = run_smoke(root, scratch, None, engine, False, expected_target=target)
+        require(counts, "missing verified smoke outputs")
     check_tree(ROOT, checkout=True)
-    summary(
+    return (
         f"**Headless scene passed** · `{target}` · offline build from a clean copy. "
         "Synthetic images, fonts and sounds only. No comparison to the original."
     )
@@ -245,15 +257,19 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("stage", choices=("player", "smoke"))
     cli.add_argument("target", choices=(*TARGETS, IOS))
+    cli.add_argument("--receipt", type=Path, help=argparse.SUPPRESS)
     args = cli.parse_args()
     if args.target == IOS and args.stage != "player":
         cli.error("iPhoneOS is a compile-only target")
     try:
         native_host(args.target)
-        if args.stage == "player":
-            build_player(args.target)
-        else:
-            smoke(args.target)
+        run = build_player if args.stage == "player" else smoke
+        result = run(args.target)
+        require(isinstance(result, str) and result, "player check did not finish")
+        if args.receipt:
+            with args.receipt.open("xb") as out:
+                out.write(f"{args.stage} {args.target}\n".encode("ascii"))
+        summary(result)
     except Exception as exc:
         annotate(
             "error", f"{args.stage} on {args.target} failed ({type(exc).__name__})."

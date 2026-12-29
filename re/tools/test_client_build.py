@@ -46,6 +46,27 @@ def sound_cache(directory):
     return folder
 
 
+def check_staged_client(work):
+    with TemporaryDirectory(dir=work) as scratch:
+        stage = Path(scratch)
+        sound_cache(stage / "assets")
+        assets.stage_sounds(stage)
+        build.check_engine("godot", stage)
+
+
+def editor_outputs(stage):
+    imported = stage / ".godot/imported"
+    imported.mkdir(parents=True)
+    (imported.parent / "extension_list.cfg").write_bytes(b"res://gw2rebuild.gdextension\r\n")
+    for sound in (stage / "sounds").glob("*.mp3"):
+        target = f"{sound.name}-1234.mp3str"
+        (imported / target).write_bytes(b"RSRC")
+        sound.with_suffix(".mp3.import").write_text(
+            f'path="res://.godot/imported/{target}"\n'
+            f'source_file="res://sounds/{sound.name}"\n'
+        )
+
+
 class SoundLayout(TempCase):
     def setUp(self):
         super().setUp()
@@ -886,22 +907,56 @@ class Installation(TempCase):
             with self.assertRaisesRegex(ValueError, "CrashHandlerException"):
                 build.check_engine("godot", stage)
 
+    def test_incomplete_import_prevents_smoke_even_on_exit_zero(self):
+        def run(args, stdout, **kwargs):
+            self.assertIn("--import", args)
+            stdout.write(result)
+            if result != b"Editor started\n":
+                editor_outputs(args[3])
+            if result == b"Partial":
+                (args[3] / ".godot/imported/pop.mp3-1234.mp3str").unlink()
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch.object(build, "WORK", self.tmp), patch.object(subprocess, "run", run):
+            result = b"Editor started\n"
+            editor_outputs(self.tmp)
+            with self.assertRaisesRegex(ValueError, "fresh Godot import"):
+                build.check_engine("godot", self.tmp)
+            for result in (b"", b"  \r\n", b"\x1b[0m\r\n", b"GW2_CLIENT_READY\n"):
+                with self.subTest(result=result), self.assertRaisesRegex(ValueError, "Godot import"):
+                    check_staged_client(self.tmp)
+            result = b"Editor started\n"
+            with self.assertRaisesRegex(ValueError, "import registration"):
+                check_staged_client(self.tmp)
+            result = b"Partial"
+            with self.assertRaisesRegex(ValueError, "audio import"):
+                check_staged_client(self.tmp)
+
     def test_smoke_requires_marker_and_no_errors_even_on_exit_zero(self):
         def run(args, stdout, **kwargs):
             if "--script" in args:
                 stdout.write(result)
+            else:
+                editor_outputs(args[3])
+                stdout.write(b"Editor import complete\n")
             return build.subprocess.CompletedProcess(args, 0)
 
-        stage = self.tmp / "client"
-        stage.mkdir()
         with patch.object(build, "WORK", self.tmp), patch.object(build.subprocess, "run", run):
             for result in (b"", b"NOT_GW2_CLIENT_READY\n", b"GW2_CLIENT_READY_BUT_FAILED\n",
                            b"ERROR: missing texture\nGW2_CLIENT_READY\n",
+                           b"GW2_CLIENT_READY\n  handle_crash: fatal\n",
+                           b"GW2_CLIENT_READY\nfatal runtime error: aborting\n",
+                           b"GW2_CLIENT_READY\nFATAL: engine aborted\n",
+                           b"GW2_CLIENT_READY\nterminate called after throwing\n",
+                           b"GW2_CLIENT_READY\nStack overflow\n",
+                           b"GW2_CLIENT_READY\n\x1b[31mERROR\x1b[0m: failed\n",
+                           b"GW2_CLIENT_READY\n" * 2,
+                           b"GW2_CLIENT_READY\nthread 'worker' panicked at src/example.rs:1:1\n",
                            b"GW2_CLIENT_READY\nCrashHandlerException: Program crashed with signal 11\n"):
                 with self.assertRaisesRegex(ValueError, "smoke"):
-                    build.check_engine("godot", stage)
-            result = b"GW2_CLIENT_READY\n"
-            build.check_engine("godot", stage)
+                    check_staged_client(self.tmp)
+            for result in (b"GW2_CLIENT_READY\n", b"\x1b[0mGW2_CLIENT_READY\x1b[0m\r\n"):
+                check_staged_client(self.tmp)
 
 
 class MacPlayer(TempCase):
@@ -1011,6 +1066,8 @@ class MacPlayer(TempCase):
                     kwargs["stdout"].write(b"GW2_CLIENT_READY\n")
                 else:
                     self.assertIn("--import", command)
+                    editor_outputs(command[3])
+                    kwargs["stdout"].write("导入完成\r\n".encode("utf-8"))
             return subprocess.CompletedProcess(command, 0)
 
         for machine, host, supplied in (

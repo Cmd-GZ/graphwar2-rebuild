@@ -19,6 +19,7 @@ from client_assets import (DEFAULT_PCK, dump_raw_rsc, stage_sounds, verified_pac
                            verify_client, verify_sounds)
 from client_toolchain import MAC_HOSTS, ROOT, WINDOWS, WORK, compile_library, godot_path
 from extract_assets import prepare_assets
+from player_smoke import check_engine_output, verify_import
 
 CLIENT = WORK / "client"
 MARKER = ".gw2-ready"
@@ -111,6 +112,8 @@ def stage_views(client, stage):
 
 
 def check_engine(engine, stage):
+    if os.path.lexists(stage / ".godot"):
+        raise ValueError("expected a fresh Godot import stage")
     # Keep first-run checks independent of the player's settings and saves.
     env = os.environ.copy()
     if sys.platform == "darwin":
@@ -129,15 +132,9 @@ def check_engine(engine, stage):
                                 env=env, timeout=300).returncode
         text = log.read_text(encoding="utf-8", errors="replace")
         check_engine_output(name, log, rc, text)
-
-
-def check_engine_output(name, log, rc, text):
-    # Wine can report exit code zero even after Godot logs a crash at shutdown.
-    errors = ("ERROR:", "CrashHandlerException:", "Program crashed with signal")
-    lines = [line for line in text.splitlines() if any(reason in line for reason in errors)]
-    if rc or lines or (name == "smoke" and "GW2_CLIENT_READY" not in text.splitlines()):
-        lines = lines or text.splitlines()[-4:]
-        raise ValueError(f"Godot {name} 失败，详见 {log}\n" + "\n".join(lines[:4]))
+        if name == "import":
+            # The fresh stage must be usable before the smoke run can touch it.
+            verify_import(stage)
 
 
 def publish(stage):

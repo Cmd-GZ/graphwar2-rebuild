@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import hashlib
 from pathlib import Path
 import os
 import struct
@@ -28,12 +29,23 @@ class CleanPlayer(unittest.TestCase):
 
     def make_sounds(self, client):
         cache = client / "assets/sounds"
-        cache.mkdir(parents=True)
+        cache.mkdir(parents=True, exist_ok=True)
+        for file in ("project.godot", "gw2rebuild.gdextension"):
+            (client / file).write_bytes((tools.ROOT / "client" / file).read_bytes())
+        root = client.parents[1]
+        for staged, original in (("smoke.gd", "build_support/client_smoke.gd"),
+                                 ("scenes/main.tscn", "client/scenes/main.tscn")):
+            for path in (client / staged, root / original):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((tools.ROOT / original).read_bytes())
         imported = client / ".godot/imported"
         imported.mkdir(parents=True)
+        (imported.parent / "extension_list.cfg").write_text("res://gw2rebuild.gdextension\n")
+        (client.parent / "import.log").write_text("Editor import complete\n")
         for stem in asset_pack.REQUIRED_AUDIO_SLOTS:
             name = asset_pack.AUDIO_SLOTS[stem]["staged"]
-            (cache / name).write_bytes(name.encode())
+            if not (cache / name).exists():
+                (cache / name).write_bytes(name.encode())
         client_assets.stage_sounds(client)
         for sound in (client / "sounds").glob("*.mp3"):
             target = f"{sound.name}-1234.mp3str"
@@ -289,11 +301,24 @@ class CleanPlayer(unittest.TestCase):
             clean.verify_build(self.root, windows=False, video=True, placeholder=True)
         foreign = output + " ".join(str(stage.parent / "another" / p).replace(" ", "\\ ") for p in inputs)
         foreign = foreign.encode("utf-8")
+        import_log = self.work / "import.log"
+        import_log.unlink()
+        with self.assertRaisesRegex(ValueError, "missing Godot import log"):
+            clean.verify_build(self.root, windows=False, video=True)
+        import_log.write_text("Editor import complete\n")
         for path, bad in [
+            (import_log, b""),
+            (import_log, b"GW2_CLIENT_READY\n"),
+            (import_log, b"CrashHandlerException: Program crashed with signal 11\n"),
+            (client / ".godot/extension_list.cfg", b"res://other.gdextension\n"),
             (info, b""),
             (info, foreign),
             (info, info.read_bytes() + b" re/test.rs"),
+            (client / "smoke.gd", b'extends SceneTree\nfunc _initialize():\n\tprint("GW2_CLIENT_READY")\n'),
             (smoke, b"no GW2_CLIENT_READY"),
+            (smoke, b"GW2_CLIENT_READY\nthread 'worker' panicked at src/example.rs:1:1\n"),
+            (smoke, b"GW2_CLIENT_READY\nERROR: failed at exit\n"),
+            (smoke, b"GW2_CLIENT_READY\n" * 2),
             (installed, b"old"),
             (lib, b"NOT-ELF"),
         ]:
@@ -304,31 +329,18 @@ class CleanPlayer(unittest.TestCase):
             path.write_bytes(data)
 
     @staticmethod
-    def placeholder_data():
-        marker = {
-            "mode": "placeholder",
-            "base": None,
-            "overlays": [],
-            "fill_missing": True,
-            "counts": {
-                "textures": 142,
-                "fonts": 2,
-                "resources": 1,
-                "sounds": 6,
-                "placeholders": 148,
-            },
-        }
-        fonts = "# source\tfile\tbytes\tsha256\n" + "".join(
-            f"placeholder:system-font:CIBoxes.ttf\t{name}.fontdata\t1\tx\n"
-            for name in ("ComicRelief-Bold", "EraserRegular")
-        )
-        return marker, fonts
+    def placeholder_data(assets):
+        def compile_stub(_engine, textures, fonts):
+            return ({name: b"GST2" for name in textures}, {name: b"RSCC" for name in fonts})
+
+        with patch.object(asset_pack, "compile_with_godot", compile_stub), patch.object(
+            asset_pack, "find_system_font", return_value=(".ttf", "CIBoxes.ttf", b"font")
+        ):
+            return asset_pack.stage_asset_pack(assets, fill_missing=True)
 
     def test_synthetic_check_rejects_original_overlay_or_system_font(self):
-        marker, fonts = self.placeholder_data()
+        marker = self.placeholder_data(self.root)
         path = self.root / "ASSET_PACK.json"
-        manifest = self.root / "MANIFEST.tsv"
-        manifest.write_text(fonts, encoding="utf-8")
         for key, value in (
             ("mode", "custom"),
             ("base", "original-2.0.60"),
@@ -341,8 +353,26 @@ class CleanPlayer(unittest.TestCase):
                 clean.verify_placeholders(self.root)
         path.write_text(json.dumps(marker), encoding="utf-8")
         clean.verify_placeholders(self.root)
-        manifest.write_text(fonts.replace("CIBoxes", "system", 1), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "generated CI"):
+        for filename, key, old, new in (
+            ("MANIFEST.tsv", "graphics", b"CIBoxes", b"system"),
+            ("MANIFEST.tsv", "graphics", b"placeholder:transparent", b"pack:other"),
+            ("MANIFEST.tsv", "graphics", b"placeholder:system-font:CIBoxes.ttf (button_font)", b"pack:other"),
+            ("sounds/AUDIO_MANIFEST.tsv", "audio", b"placeholder:silent-mp3", b"placeholder:svg"),
+        ):
+            manifest = self.root / filename
+            original = manifest.read_bytes()
+            changed = original.replace(old, new, 1)
+            self.assertNotEqual(changed, original)
+            manifest.write_bytes(changed)
+            updates = {key + "_manifest_sha256": hashlib.sha256(changed).hexdigest()}
+            path.write_text(json.dumps({**marker, **updates}), encoding="utf-8")
+            self.assertEqual(client_assets.verify_client(self.root)["mode"], "placeholder")
+            with self.assertRaisesRegex(ValueError, "generated CI"):
+                clean.verify_placeholders(self.root)
+            manifest.write_bytes(original)
+        path.write_text(json.dumps(marker), encoding="utf-8")
+        (self.root / "button_font.res").write_bytes(b"RSCC changed")
+        with self.assertRaisesRegex(ValueError, "generated CI button font"):
             clean.verify_placeholders(self.root)
 
     def mac_build(self, root, arch="arm64", *, video=False, placeholder=False):
@@ -351,11 +381,7 @@ class CleanPlayer(unittest.TestCase):
         assets = client / "assets"
         assets.mkdir(parents=True)
         if placeholder:
-            marker, fonts = self.placeholder_data()
-            (assets / "ASSET_PACK.json").write_text(
-                json.dumps(marker), encoding="utf-8"
-            )
-            (assets / "MANIFEST.tsv").write_text(fonts, encoding="utf-8")
+            self.placeholder_data(assets)
         mode = "asset-pack-v1" if placeholder else "2.0.60"
         (client / ".gw2-ready").write_text(mode + "\nsounds-v1\n")
         self.make_sounds(client)
@@ -397,7 +423,7 @@ class CleanPlayer(unittest.TestCase):
             (root / "Cargo.lock").touch()
             return "test"
 
-        def run(cmd, *, cwd, env, check):
+        def run(cmd, *, cwd, env, check, stdout=None):
             self.assertTrue(check)
             self.assertFalse((cwd / "re").exists())
             for key in (
@@ -426,7 +452,9 @@ class CleanPlayer(unittest.TestCase):
             self.assertEqual(env["GODOT"], str(godot.resolve()))
             if "--check" in cmd:
                 self.assertEqual("--strict-original" in cmd, not placeholder)
-                return
+                self.assertIn("--checked-mode", cmd)
+                self.assertEqual(stdout, subprocess.PIPE)
+                return subprocess.CompletedProcess(cmd, 0, receipt)
             self.assertIn("--build-only", cmd)
             self.assertIn("--offline", cmd)
             self.assertEqual("--video-codecs" in cmd, video)
@@ -468,12 +496,18 @@ class CleanPlayer(unittest.TestCase):
                     patch.object(clean.subprocess, "run", side_effect=run) as runner,
                     redirect_stdout(StringIO()) as output,
                 ):
+                    receipt = b"placeholder\r\n" if placeholder else b"original\n"
                     clean.check_player(None if placeholder else package, godot, video)
                     self.assertEqual(runner.call_count, 2)
                     self.assertEqual(font.call_count, int(placeholder))
                     self.assertIn(
                         f"'src': {82 + video}, 'compat': 1, 're': 0", output.getvalue()
                     )
+
+                    wrong = b"original\n" if placeholder else b"placeholder\n"
+                    for receipt in (receipt * 2, wrong, b""):
+                        with self.assertRaisesRegex(ValueError, "asset check result"):
+                            clean.check_player(None if placeholder else package, godot, video)
 
     def test_mac_rejects_wrong_architecture_and_foreign_inputs(self):
         lib = self.mac_build(self.root)
@@ -483,6 +517,11 @@ class CleanPlayer(unittest.TestCase):
         def verify():
             clean.verify_build(self.root, windows=False, macos=True, video=False)
 
+        with self.assertRaisesRegex(ValueError, "expected smoke target"):
+            clean.verify_build(
+                self.root, windows=False, macos=True, video=False,
+                expected_target="x86_64-apple-darwin",
+            )
         with patch.object(clean.player_smoke.platform, "machine", return_value="x86_64"):
             with self.assertRaisesRegex(ValueError, "native macOS"):
                 verify()
@@ -531,6 +570,8 @@ class CleanPlayer(unittest.TestCase):
                 lib,
                 lib.with_suffix(".d"),
                 self.work / "client" / lib.name,
+                self.work / "client/scenes",
+                self.work / "client/scenes/main.tscn",
                 lib.parent,
                 lib.parent.parent,
                 self.work / "target",

@@ -42,10 +42,12 @@ A standalone export also supports `cargo build --locked --release --lib` with th
 For a **fresh standalone export**, the following optional checks use the native Rust toolchain. The first command builds and loads the library. The second builds a separate copy and starts Godot with generated assets. It needs the Cargo downloads from the first step and fontTools 4.69.1. Set `GODOT` to use a local Godot 4.7.2 executable.
 
 ```sh
-# Linux example. Replace the target with your native Rust host triple.
+# Linux x86_64 example. Use the Python interpreter with fontTools installed.
 python3 -E -s -B -X utf8 build_support/player_ci.py player x86_64-unknown-linux-gnu
 python3 -E -s -B -X utf8 build_support/player_ci.py smoke x86_64-unknown-linux-gnu
 ```
+
+For macOS, use `x86_64-apple-darwin` or `aarch64-apple-darwin` to match the host. On Windows, use `python` and `x86_64-pc-windows-msvc`. The portable GNU toolchain is available through `build.cmd`. These checks skip Python's user site, so install fontTools in a virtual environment and run its interpreter.
 
 ---
 

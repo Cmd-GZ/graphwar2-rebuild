@@ -1237,7 +1237,7 @@ def init_starter_pack(dest, empty=False, include_optional=False, fallback_font=N
 
 def discover_godot(explicit=None):
     """Locate a local Godot 4.7.x binary for Route B asset compilation."""
-    from client_toolchain import ENGINE, MAC_EXECUTABLE
+    from client_toolchain import ENGINE, engine_file, supplied_godot
 
     def version(candidate):
         return subprocess.check_output(
@@ -1246,13 +1246,11 @@ def discover_godot(explicit=None):
             timeout=20,
         ).decode("utf-8", "replace").strip()
 
-    supplied = explicit or os.environ.get("GODOT")
-    if supplied:
-        raw = str(supplied)
-        # Path("./godot") loses its slash. Never let the subprocess look it up again on PATH.
-        cand = Path(shutil.which(raw) or raw).expanduser().resolve()
-        if sys.platform == "darwin" and cand.is_dir() and cand.suffix.lower() == ".app":
-            cand /= MAC_EXECUTABLE
+    try:
+        cand = supplied_godot(explicit)
+    except ValueError as error:
+        raise PackError(str(error)) from error
+    if cand is not None:
         if not cand.is_file():
             raise PackError(f"找不到指定的 Godot 4.7 可执行文件：{cand}")
         try:
@@ -1269,12 +1267,10 @@ def discover_godot(explicit=None):
     cached = ROOT / ".gw2-build/tools" / ENGINE
     if ENGINE.endswith(".exe"):
         candidates.append(cached / (ENGINE[:-4] + "_console.exe"))
-    if sys.platform == "darwin":
-        relative = Path("Godot.app") / MAC_EXECUTABLE
-        candidates.extend((cached / relative, ROOT / ".reference/godot" / relative))
+    relative = engine_file()
     candidates.extend((
-        cached / ENGINE,
-        ROOT / ".reference/godot/Godot_v4.7.2-stable_linux.x86_64",
+        cached / relative,
+        ROOT / ".reference/godot" / relative,
         ROOT / ".gw2-build/tools/godot-4.7.2/Godot_v4.7.2-stable_linux.x86_64",
         ROOT / ".gw2-build/tools/godot-4.7.2/Godot_v4.7.2-stable_win64_console.exe",
         ROOT / ".gw2-build/tools/godot-4.7.2/Godot_v4.7.2-stable_win64.exe",
@@ -1364,13 +1360,12 @@ def compile_with_godot(godot_bin, textures_raw, fonts_raw):
             timeout=300,
         )
         out_text = proc.stdout.decode("utf-8", "replace")
-        bad = [
-            line for line in out_text.splitlines()
-            if any(tok in line for tok in ("CrashHandlerException:", "Program crashed with signal"))
-        ]
-        if proc.returncode != 0 or bad:
-            tail = "\n".join(out_text.splitlines()[-12:])
-            raise PackError(f"Godot --import 编译资源包失败（rc={proc.returncode}）：\n{tail}")
+        from player_smoke import engine_errors
+
+        issues = engine_errors(out_text)
+        if proc.returncode or issues:
+            detail = "\n".join(issues[:12] or out_text.splitlines()[-12:])
+            raise PackError(f"Godot --import 编译资源包失败（rc={proc.returncode}）：\n{detail}")
 
         compiled_tex = {}
         for stem, src_path in tex_paths.items():

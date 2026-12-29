@@ -44,6 +44,41 @@ def _make_pcm_wav(samples, rate=44100, channels=2, bits=16):
 
 
 class AssetPackUnitTests(unittest.TestCase):
+    def test_checked_mode_reports_the_verified_assets(self):
+        for marker, expected, flags in (
+            (None, "original\n", ["--strict-original"]),
+            ({"mode": "placeholder"}, "placeholder\n", []),
+            ({"mode": "custom"}, "custom\n", []),
+        ):
+            with patch.object(extract_assets, "verify_client", return_value=marker) as check, \
+                    redirect_stdout(StringIO()) as out:
+                args = ["--check", "--out", str(self.tmp), "--checked-mode", *flags]
+                self.assertEqual(extract_assets.main(args), 0)
+                check.assert_called_once_with(self.tmp, strict_original=bool(flags))
+                self.assertEqual(out.getvalue(), expected)
+
+    def test_import_errors_fail_even_if_a_product_exists_and_the_exit_code_is_zero(self):
+        import subprocess
+
+        def run(cmd, **kwargs):
+            work = Path(cmd[cmd.index("--path") + 1])
+            (work / "tex/icon.svg.import").write_text('path="res://icon.ctex"\n')
+            (work / "icon.ctex").write_bytes(b"GST2")
+            return subprocess.CompletedProcess(cmd, 0, result)
+
+        with (patch.object(asset_pack, "discover_godot", return_value="fake"),
+              patch.object(asset_pack.subprocess, "run", side_effect=run)):
+            textures = {"icon": (".svg", b"<svg/>")}
+            result = b"Editor import complete\n"
+            self.assertEqual(asset_pack.compile_with_godot(None, textures, {}), ({"icon": b"GST2"}, {}))
+            for result in (
+                b"", b"\x1b[0m  \n", b"GW2_CLIENT_READY\n",
+                b"\x1b[31mERROR\x1b[0m: late import failure\n" + b"progress\n" * 18,
+            ):
+                reason = "late import failure" if b"ERROR" in result else "Godot --import"
+                with self.subTest(result=result), self.assertRaisesRegex(asset_pack.PackError, reason):
+                    asset_pack.compile_with_godot(None, textures, {})
+
     def setUp(self):
         td = TemporaryDirectory(prefix="gw2-pack-test-")
         self.addCleanup(td.cleanup)
@@ -315,6 +350,45 @@ class AssetPackUnitTests(unittest.TestCase):
                     self.assertEqual(check.call_count, 1)
                     self.assertEqual(check.call_args.args[0][0], str(here.resolve()))
 
+    def test_empty_godot_argument_cannot_use_environment_or_cache(self):
+        other = self.tmp / "other"
+        other.touch()
+        for override in ("", str(other)):
+            with self.subTest(env=override), patch.dict(os.environ, GODOT=override), \
+                    patch("client_toolchain.download") as download, patch("subprocess.check_output") as version:
+                with self.assertRaisesRegex(pck_extract.PackError, "--godot"):
+                    asset_pack.discover_godot("")
+                with self.assertRaisesRegex(ValueError, "--godot"):
+                    build_client.godot_path("", True)
+                download.assert_not_called()
+                version.assert_not_called()
+
+    def test_godot_path_argument_is_already_local(self):
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.tmp)
+        local = Path("./godot")
+        local.touch()
+        other = self.tmp / "other"
+        other.touch()
+        with patch("shutil.which", return_value=str(other)) as which, \
+                patch("subprocess.check_output", return_value=b"4.7.2.stable.local"):
+            self.assertEqual(asset_pack.discover_godot(local), str(local.resolve()))
+            self.assertEqual(build_client.godot_path(local, True)[0], local.resolve())
+            which.assert_not_called()
+
+    def test_mac_bundle_link_need_not_share_its_target_suffix(self):
+        bundle = self.tmp / "Godot.app"
+        binary = self.tmp / "store/Contents/MacOS/Godot"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        try:
+            bundle.symlink_to(binary.parents[2], target_is_directory=True)
+        except OSError:
+            self.skipTest("directory symlinks unavailable")
+        with patch("sys.platform", "darwin"), patch("subprocess.check_output", return_value=b"4.7.2.stable.local"):
+            self.assertEqual(asset_pack.discover_godot(str(bundle)), str(binary.resolve()))
+            self.assertEqual(build_client.godot_path(bundle, True)[0], binary.resolve())
+
     def test_godot_command_bundle_and_cached_macos_app(self):
         folder = "Godot_v4.7.2-stable_macos.universal"
         bundle = self.tmp / ".gw2-build/tools" / folder / "Godot.app"
@@ -323,11 +397,47 @@ class AssetPackUnitTests(unittest.TestCase):
         binary.touch()
         with patch.object(asset_pack, "ROOT", self.tmp), patch("client_toolchain.ENGINE", folder), \
                 patch.dict(os.environ, GODOT=""), patch("sys.platform", "darwin"), \
+                patch("client_toolchain.WINDOWS", False), \
                 patch("shutil.which", side_effect=lambda cmd: str(binary) if cmd == "godot4" else None), \
                 patch("subprocess.check_output", return_value=b"4.7.2.stable.local") as check:
             for explicit in ("godot4", bundle, None):
                 self.assertEqual(Path(asset_pack.discover_godot(explicit)).resolve(), binary.resolve())
                 self.assertEqual(Path(check.call_args.args[0][0]).resolve(), binary.resolve())
+
+    def test_windows_toolchain_and_pack_share_the_reference_exe(self):
+        exe = "Godot_v4.7.2-stable_win64.exe"
+        reference = self.tmp / ".reference/godot" / exe
+        reference.parent.mkdir(parents=True)
+        reference.touch()
+        other = self.tmp / "godot.exe"
+        other.touch()
+        with (
+            patch.object(asset_pack, "ROOT", self.tmp),
+            patch("client_toolchain.ROOT", self.tmp),
+            patch("client_toolchain.WINDOWS", True),
+            patch("client_toolchain.ENGINE", exe),
+            patch.dict(os.environ, GODOT=""),
+            patch("shutil.which", return_value=str(other)),
+            patch("subprocess.check_output", return_value=b"4.7.2.stable.local"),
+        ):
+            self.assertEqual(Path(asset_pack.discover_godot()), reference)
+            self.assertEqual(build_client.godot_path(None, True, work=self.tmp)[0], reference)
+
+    def test_missing_explicit_exe_cannot_use_a_second_extension(self):
+        name = self.tmp / "missing.exe"
+        alternate = name.with_suffix(".exe.exe")
+        alternate.touch()
+        with (
+            patch("client_toolchain.WINDOWS", True),
+            patch("shutil.which", return_value=str(alternate)) as which,
+            patch("subprocess.check_output") as version,
+        ):
+            with self.assertRaisesRegex(pck_extract.PackError, "missing.exe"):
+                asset_pack.discover_godot(str(name))
+            with self.assertRaisesRegex(ValueError, "missing.exe"):
+                build_client.godot_path(str(name), True)
+            which.assert_not_called()
+            version.assert_not_called()
 
     def test_godot_explicit_startup_failure_does_not_fall_back(self):
         path = self.tmp / "unusable"

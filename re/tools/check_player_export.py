@@ -149,6 +149,10 @@ def _check_view_aliases(files):
     }
     expected["client/Ad_holder.gd"] = (stat.S_IFLNK, b"tools/recovered_ad_holder_stub.gd")
     aliases = {name for name in files if re.fullmatch(r"client/[^/]+[.]gd", name)}
+    for name, (mode, _) in files.items():
+        # Only the desktop view aliases have a Windows text-link fallback.
+        if stat.S_ISLNK(mode) and name not in expected:
+            raise ValueError(f"unreviewed player link: {name}")
     for name in sorted(aliases | expected.keys()):
         if files.get(name) != expected.get(name):
             raise ValueError(f"desktop script alias disagrees with staging: {name}")

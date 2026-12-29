@@ -111,6 +111,20 @@ class ExportAudit(unittest.TestCase):
             else:
                 path.symlink_to(files[name][1].decode())
 
+    def test_reject_matching_link_outside_desktop_aliases(self):
+        name = "client/scenes/main.tscn"
+        target = "screens/campaign.tscn"
+        files = self.files.copy()
+        files[name] = (0o120000, target.encode())
+        path = self.root / name
+        path.unlink()
+        if os.name == "nt":
+            path.write_bytes(target.encode())
+        else:
+            path.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "unreviewed player link"):
+            _check_tree(self.root, files, windows=os.name == "nt")
+
     def test_missing_and_changed(self):
         for name in ("src/lib.rs", "compat/math/mod.rs", "client/scenes/main.tscn",
                      "client/gw2rebuild.gdextension.uid",

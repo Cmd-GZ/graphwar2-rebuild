@@ -118,7 +118,9 @@ def _dep_path(value: str) -> PurePosixPath:
     """Normalize paths lexically. The standalone build removes its staging tree."""
     path = posixpath.normpath(value.replace("\\", "/"))
     if re.match(r"^[A-Za-z]:/|^//", path):
-        path = path.casefold()
+        # Match pathlib's Windows spelling. casefold() merges distinct
+        # names, for example "Straße" and "Strasse".
+        path = path.lower()
     return PurePosixPath(path)
 
 
@@ -135,7 +137,9 @@ def direct_player_inputs(root: Path, library: Path) -> list[str]:
         require(not path.is_symlink() and path.resolve() == path, f"unexpected build link: {path}")
         require(path.is_file(), f"missing {path.name}")
     text = dep.read_text(encoding="utf-8")
-    rules = text.splitlines()
+    # read_text already converts CRLF. Unicode line separators can be
+    # part of a filename and are emitted literally by Cargo.
+    rules = text.removesuffix("\n").split("\n")
     require(len(rules) == 1, "expected a single Cargo dep-info rule")
     lhs, sep, _ = rules[0].partition(": ")
     raw_output = re.sub(r"\\([ \t:])", r"\1", lhs)
@@ -164,15 +168,17 @@ def parse_dep_info_files(
     workspaces can only be checked lexically.
     """
     inputs: dict[str, PurePosixPath] = {}
-    for line in re.sub(r"\\\r?\n", " ", dep_info_text).splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
+    continued = re.sub(r"\\\r?\n", " ", dep_info_text)
+    for line in re.split(r"\r?\n", continued):
+        if not line.strip(" \t") or line.lstrip(" \t").startswith("#"):
             continue
-        # A drive letter is followed by a slash, not whitespace or end of line.
-        rule = re.search(r":(?=\s|$)", line)
+        # A drive letter is followed by a slash. Only ASCII space and tab
+        # delimit paths, including in directories with non-ASCII whitespace.
+        rule = re.search(r":(?=[ \t]|$)", line)
         if not rule:
             raise ValueError(f"invalid dep-info rule: {line!r}")
         rhs = line[rule.end():]
-        for token in re.findall(r"(?:\\[ \t]|[^\s])+", rhs):
+        for token in re.findall(r"(?:\\[ \t]|[^ \t])+", rhs):
             raw = re.sub(r"\\([ \t:])", r"\1", token)
             inputs[raw] = _dep_path(raw)
     paths = inputs.values()

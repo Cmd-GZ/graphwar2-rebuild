@@ -102,7 +102,8 @@ def check_player(package: Path | None, godot: Path, video: bool):
         scratch = Path(directory).resolve(strict=True)
         root = scratch / "source"
         print(f"Testing {export_player(root)} without re/ (video={video})", flush=True)
-        player_smoke.run_smoke(root, scratch, package, godot, video)
+        if not player_smoke.run_smoke(root, scratch, package, godot, video):
+            raise ValueError("missing verified smoke outputs")
 
 
 def main():

@@ -186,6 +186,7 @@ def main(argv):
                     help="路线 B 编译所需 Godot 4.7 可执行文件路径（默认自动探测）")
     ap.add_argument("--also-dump-rsc", action="store_true",
                     help="路线 A 可选：顺带将原版全部 692 个原始文件解包至 rsc/")
+    ap.add_argument("--checked-mode", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--strict-original", action="store_true",
                     help="配合 --check：强制按原版 2.0.60 SHA-256 校验，拒绝自定义资源包")
     ap.add_argument("--required-only", action="store_true",
@@ -210,6 +211,8 @@ def main(argv):
     if (args.check or args.list or args.export_pack or args.init_pack or args.validate_pack) and (
             args.pack or args.overlay or args.fill_missing):
         ap.error("检查、列举、导出或初始化命令不能与资源准备参数 --pack / --overlay / --fill-missing 混用")
+    if args.checked_mode and not args.check:
+        ap.error("--checked-mode requires --check")
     if args.strict_original and not args.check:
         ap.error("--strict-original 需要配合 --check")
     if args.pck and (args.check or args.init_pack or args.validate_pack):
@@ -217,6 +220,9 @@ def main(argv):
     try:
         if args.check:
             marker = verify_client(args.out, strict_original=args.strict_original)
+            if args.checked_mode:
+                print("original" if marker is None else marker["mode"])
+                return 0
             if marker is None:
                 print(f"资源校验通过（原版 2.0.60），图形与字体 {GRAPHICS[2]} 个，音频 {SOUNDS[2]} 个，位于 {args.out}")
             else:

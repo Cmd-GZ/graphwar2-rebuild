@@ -141,17 +141,43 @@ def download(url, digest, offline, *, github_release=False, rust_servers=None, c
     raise ValueError("\n".join(errors) + f"\n也可手动将 {sources[0]} 保存到 {dest} 再重试。")
 
 
+def supplied_godot(explicit):
+    """Only command strings may search PATH. A Path already identifies a local file."""
+    if explicit is None:
+        explicit = os.environ.get("GODOT")
+        if not explicit:
+            return None
+    if explicit == "":
+        raise ValueError("--godot 不能为空")
+    if isinstance(explicit, str):
+        # Do not replace a missing explicit *.exe with *.exe.exe via PATHEXT.
+        if not os.path.dirname(explicit) or (WINDOWS and not Path(explicit).suffix):
+            explicit = shutil.which(explicit) or explicit
+    source = Path(explicit).expanduser()
+    engine = source.resolve()
+    # A bundle link and its target need not have the same extension.
+    if sys.platform == "darwin" and engine.is_dir() and (
+        source.suffix.lower() == ".app" or engine.suffix.lower() == ".app"
+    ):
+        engine /= MAC_EXECUTABLE
+    return engine
+
+
+def engine_file():
+    if sys.platform == "darwin" and not WINDOWS:
+        return Path("Godot.app") / MAC_EXECUTABLE
+    return Path(ENGINE)
+
+
 def godot_path(explicit, offline, *, work=None):
-    supplied = explicit or os.environ.get("GODOT")
+    supplied = supplied_godot(explicit)
     macos = sys.platform == "darwin" and not WINDOWS
-    relative = Path("Godot.app") / MAC_EXECUTABLE if macos else Path(ENGINE)
+    relative = engine_file()
     tools = TOOLS if work is None else work / "tools"
     install = tools / ENGINE
     engine = install / relative
-    if supplied:
-        engine = Path(shutil.which(str(supplied)) or supplied).expanduser().resolve()
-        if macos and engine.is_dir() and engine.suffix.lower() == ".app":
-            engine /= MAC_EXECUTABLE
+    if supplied is not None:
+        engine = supplied
     elif not engine.is_file():
         existing = ROOT / ".reference/godot" / relative
         if existing.is_file():

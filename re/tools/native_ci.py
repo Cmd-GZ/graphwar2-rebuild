@@ -65,10 +65,21 @@ def player_stage(stage, target):
         root = Path(work).resolve() / "source"
         commit = export_player(root)
         print(f"Player {stage} from {commit}", flush=True)
+        receipt = root.parent / "player-result"
+        env = os.environ.copy()
+        if stage == "smoke" and env.get("GODOT"):
+            # Resolve relative paths and PATH entries before changing the working directory.
+            from client_toolchain import supplied_godot
+            env["GODOT"] = os.fspath(supplied_godot(env["GODOT"]))
         subprocess.run(
             [sys.executable, "-E", "-s", "-B", "-X", "utf8",
-             "build_support/player_ci.py", stage, target],
-            cwd=root, check=True,
+             "build_support/player_ci.py", stage, target, "--receipt", str(receipt)],
+            cwd=root, env=env, check=True,
+        )
+        require(
+            not receipt.is_symlink() and receipt.is_file()
+            and receipt.read_bytes() == f"{stage} {target}\n".encode("ascii"),
+            f"missing or wrong completion record for {stage} on {target}",
         )
         check_export(ROOT, commit, root)
         summary(f"Verified clean {stage} source at `{commit[:12]}` before and after the check.")

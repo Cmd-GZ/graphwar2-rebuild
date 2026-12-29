@@ -458,6 +458,12 @@ python3 re/tools/native_ci.py smoke x86_64-unknown-linux-gnu
 - `player` 按当前提交导出玩家文件，由副本自己的脚本用独立 Cargo 目录和默认特性编译无视频库。检查依赖清单、目标格式和架构，在新进程加载动态库并查找 `gdext_rust_init`。这一步只到符号查找，仍需另验 Godot 初始化、资源导入、显示、视频和原版对照。Windows 这一步走 MSVC，原版数值环境见[验证 §360](06-verification.md#360-windows-玩家库的数学调用)。
 - `smoke` 重新导出另一份干净源码，用公开的 `build.cmd` 或 `build.sh` 离线构建，资源全部生成，字体只画方框。检查占位来源、Godot 导入、主场景、装入的库与本次构建输出、同目标 `.d` 依赖。先前的 `player` 步骤提供 Cargo 下载缓存，两个构建目录互不共用。CI 下载的 [fontTools](https://pypi.org/project/fonttools/4.69.1/) 纯 Python wheel 固定 SHA-256。已备齐依赖时也可运行 `python3 re/tools/clean_player.py --check-placeholder --godot "$GODOT"`。
 
+指定 `GODOT=./工具/godot` 时，研究入口在切换目录前按调用者的工作目录定位引擎。只有命令名需要搜索 `PATH`。Windows 无后缀的程序名也可按 `PATHEXT` 补齐，macOS 可传 `.app` 目录或它的链接。干净副本中的子进程仍须校验版本，并在实际完成加载或启动后回写本次目标。仅有子进程退出码 0 不足以证明执行过指定步骤。
+
+`smoke` 从空导入目录开始，检查 Godot 的导入和启动日志、主场景和启动脚本、导入的六种音频以及唯一的 `GW2_CLIENT_READY`。合成包还逐项核对纹理、两个字体、按钮字体和音频的来源。导出检查只允许已列明的 45 个视图链接使用对应的文本形式。反例见[独立入口](../tools/test_player_ci.py)、[资源包](../tools/test_asset_pack.py)和[导出校验](../tools/test_player_export.py)测试。
+
+〔观测〕用 `0612228d` 的无 `re/` 副本叠加本次构建脚本，在断网的 Wine 环境执行 `build.cmd C:\Graphwar_II_windows.zip --build-only --offline --portable`。45 个链接均为文本，使用本地缓存和自备 2.0.60 包。空目标目录编到主场景后外层会话中断。同目录复跑正常退出，核对启动标记、DLL 内容和 `x86_64-pc-windows-gnu` 的依赖清单，含 82 个 `src`、3 个 `compat`、0 个 `re` 输入。只覆盖这次离线构建，联网下载和原生 Windows 启动须另验。
+
 检查现存的 Cargo 构建时，`player` 和 `smoke` 会在归并路径之前逐项核对 `.d` 中的输出和输入。〔观测〕Linux 含空格目录的直接构建中，`4370d2cf` 普通版实际列出 82 个 `src` 和 4 个 `compat` 文件。另在清单副本中经目录链接再取 `..`，能指向另一棵树的同名输入或输出。先做字符串归一会误收，现有检查也会拒绝夹在合法项中的同名路径。反例为人工构造，未在原始清单中看到混入。对于已经删除临时工作区的历史记录，只能检查路径文本。
 
 独立源码副本直接使用以下入口。`player` 在副本根目录调用 Cargo，将产物放到新临时目录。`smoke` 另建临时副本，Godot 下载、资源导入及用户目录互相隔离。引擎可由 `GODOT` 指定，离线构建前需备齐 Cargo 依赖与字体工具。两条命令均拒绝含研究目录、旧产物或素材缓存的检出。完整工程的研究入口会在新的 Python 进程中调用相同脚本，在执行前后都对照导出提交。模块集合从副本 `src/` 读取，完整工程再与 Android 原件模块表独立比较。

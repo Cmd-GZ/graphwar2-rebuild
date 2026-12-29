@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import configparser
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 
@@ -80,14 +82,37 @@ def verify_placeholders(assets: Path):
         }
     ):
         raise ValueError("expected a purely synthetic asset pack")
-    rows = (
-        unlinked(assets / "MANIFEST.tsv").read_text(encoding="utf-8").splitlines()[1:]
-    )
-    fonts = [
-        row.split("\t")[0] for row in rows if row.split("\t")[1].endswith(".fontdata")
-    ]
-    if fonts != ["placeholder:system-font:CIBoxes.ttf"] * 2:
-        raise ValueError("expected both fonts to use the generated CI glyphs")
+    from asset_pack import TEXTURE_SLOTS
+
+    def origins(path, filename):
+        rows = unlinked(path).read_text(encoding="utf-8").splitlines()
+        header = "# source\tfile" if filename == 1 else "# file\tsource"
+        if not rows or rows[0] != header + "\tbytes\tsha256":
+            raise ValueError(f"invalid manifest header: {path.name}")
+        result = []
+        for row in rows[1:]:
+            fields = row.split("\t")
+            if len(fields) != 4:
+                raise ValueError(f"invalid manifest row: {path.name}")
+            result.append((fields[filename], fields[1 - filename]))
+        return sorted(result)
+
+    font = "placeholder:system-font:CIBoxes.ttf"
+    graphics = {
+        slot["staged"]: "placeholder:svg" if slot["required"] else "placeholder:transparent"
+        for slot in TEXTURE_SLOTS.values()
+    }
+    graphics.update({
+        "ComicRelief-Bold.fontdata": font, "EraserRegular.fontdata": font,
+        "button_font.res": font + " (button_font)",
+    })
+    audio = {f"{key}.mp3": "placeholder:silent-mp3" for key in ("explosion", "squash", "spark", "pop", "unpop")}
+    audio["humm.wav"] = "placeholder:humm-pcm16-16k"
+    if (origins(assets / "MANIFEST.tsv", 1) != sorted(graphics.items())
+            or origins(unlinked(assets / "sounds") / "AUDIO_MANIFEST.tsv", 0) != sorted(audio.items())):
+        raise ValueError("expected generated CI textures, fonts and sounds")
+    if unlinked(assets / "button_font.res").read_bytes() != unlinked(assets / "ComicRelief-Bold.fontdata").read_bytes():
+        raise ValueError("expected generated CI button font")
 
 
 def verify_imported_audio(client: Path):
@@ -112,6 +137,81 @@ def verify_imported_audio(client: Path):
                 raise ValueError(f"invalid imported audio: {resource}")
 
 
+_SGR = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def engine_errors(text, *, smoke=False):
+    # Wine can report exit code zero even after Godot logs a crash at shutdown.
+    lines = _SGR.sub("", text).splitlines()
+    errors = ("ERROR:", "panicked at", "CrashHandlerException:", "Program crashed with signal")
+    fatal = ("handle_crash:", "FATAL:", "fatal runtime error:", "terminate called", "Stack overflow")
+    issues = [line for line in lines
+              if line.lstrip().startswith(fatal) or any(reason in line for reason in errors)]
+    if not any(line.strip() for line in lines):
+        issues.append("Godot 未输出日志")
+    elif lines.count("GW2_CLIENT_READY") != (1 if smoke else 0):
+        issues.append("Godot 就绪标记缺失、重复或阶段不符")
+    return issues
+
+
+def check_engine_output(name, log, rc, text):
+    issues = engine_errors(text, smoke=name == "smoke")
+    if rc or issues:
+        lines = issues or text.splitlines()[-4:]
+        raise ValueError(f"Godot {name} 失败，详见 {log}\n" + "\n".join(lines[:4]))
+
+
+def verify_import(client: Path):
+    """Use the editor's outputs, independent of localized progress and version banners."""
+    config = unlinked(unlinked(client / ".godot") / "extension_list.cfg")
+    if not config.is_file():
+        raise ValueError("missing Godot import registration")
+    entries = [line.strip() for line in config.read_text(encoding="utf-8-sig").splitlines()
+               if line.strip() and not line.lstrip().startswith(("#", ";"))]
+    if entries != ["res://gw2rebuild.gdextension"]:
+        raise ValueError("unexpected Godot import registration")
+    verify_imported_audio(client)
+
+
+def verify_launch_files(client: Path, *, source: Path):
+    """Tie the checked library and scene to this project's desktop selectors."""
+    def config(name):
+        path = unlinked(client / name)
+        if not path.is_file():
+            raise ValueError(f"missing Godot {name}")
+        cfg = configparser.ConfigParser(delimiters=("=",), interpolation=None)
+        cfg.optionxform = str
+        # project.godot starts with config_version before the first named section.
+        cfg.read_string("[header]\n" + path.read_text(encoding="utf-8-sig"))
+        return cfg
+
+    app = config("project.godot")["application"]
+    if {k: v for k, v in app.items() if k.split(".")[0] == "run/main_scene"} != {
+        "run/main_scene": '"res://scenes/main.tscn"'
+    }:
+        raise ValueError("smoke scene differs from the player entry")
+    ext = config("gw2rebuild.gdextension")
+    expected = {}
+    for system, arch, file in DESKTOP_TARGETS.values():
+        for mode in ("debug", "release"):
+            key = f"macos.{mode}" if system == "Darwin" else f"{system.lower()}.{mode}.{arch}"
+            expected[key] = f'"res://{file}"'
+    desktop = {k: v for k, v in ext["libraries"].items() if not k.startswith("android.")}
+    if desktop != expected or ext["configuration"]["entry_symbol"] != '"gdext_rust_init"':
+        raise ValueError("unexpected desktop GDExtension mapping")
+    for published, original in (
+        ("smoke.gd", "build_support/client_smoke.gd"),
+        ("scenes/main.tscn", "client/scenes/main.tscn"),
+    ):
+        path, ref = client / published, source / original
+        for base, relative in ((client, published), (source, original)):
+            entry = base
+            for part in Path(relative).parts:
+                entry = unlinked(entry / part)
+        if not path.is_file() or not ref.is_file() or path.read_bytes() != ref.read_bytes():
+            raise ValueError(f"unexpected staged file: {published}")
+
+
 def verify_build(
     root: Path,
     *,
@@ -119,6 +219,7 @@ def verify_build(
     video: bool,
     placeholder: bool = False,
     macos: bool = False,
+    expected_target: str | None = None,
 ):
     if windows and macos:
         raise ValueError("conflicting platform selections")
@@ -129,16 +230,16 @@ def verify_build(
     expected = "asset-pack-v1" if placeholder else "2.0.60"
     if unlinked(client / ".gw2-ready").read_text(encoding="ascii").splitlines() != [expected, "sounds-v1"]:
         raise ValueError(f"expected {expected} resources")
-    verify_imported_audio(client)
+    verify_import(client)
+    verify_launch_files(client, source=root)
     if placeholder:
         verify_placeholders(unlinked(client / "assets"))
-    if (
-        "GW2_CLIENT_READY"
-        not in unlinked(work / "smoke.log")
-        .read_text(encoding="utf-8", errors="replace")
-        .splitlines()
-    ):
-        raise ValueError("missing Godot smoke result")
+
+    for name in ("import", "smoke"):
+        log = unlinked(work / f"{name}.log")
+        if not log.is_file():
+            raise ValueError(f"missing Godot {name} log")
+        check_engine_output(name, log, 0, log.read_text(encoding="utf-8", errors="replace"))
     name = "gw2_rebuild.dll" if windows else "libgw2_rebuild.so"
     if macos:
         name = "libgw2_rebuild.dylib"
@@ -153,6 +254,8 @@ def verify_build(
         raise ValueError(f"expected one fresh release library, found {len(libraries)}")
     library = libraries[0]
     target = library.parent.parent.name
+    if expected_target is not None and target != expected_target:
+        raise ValueError(f"expected smoke target {expected_target}, found {target}")
     if macos:
         if DESKTOP_TARGETS.get(target) != ("Darwin", platform.machine().lower(), name):
             raise ValueError(f"expected a native macOS release target, found {target}")
@@ -183,13 +286,16 @@ def verify_build(
     return counts
 
 
-def run_smoke(root: Path, scratch: Path, package: Path | None, godot: Path, video: bool):
+def run_smoke(
+    root: Path, scratch: Path, package: Path | None, godot: Path, video: bool,
+    *, expected_target: str | None = None,
+):
     """Run the real offline entry in a fresh source directory and private home."""
+    from client_toolchain import supplied_godot
+
     if package is not None:
         package = package.resolve(strict=True)
-    godot = godot.resolve(strict=True)
-    if sys.platform == "darwin" and godot.is_dir() and godot.suffix.lower() == ".app":
-        godot = (godot / "Contents/MacOS/Godot").resolve(strict=True)
+    godot = supplied_godot(godot).resolve(strict=True)
     inputs = {
         name: (root / name).read_bytes() for name in ("Cargo.toml", "Cargo.lock")
     }
@@ -258,23 +364,31 @@ def run_smoke(root: Path, scratch: Path, package: Path | None, godot: Path, vide
     assets = unlinked(client / "assets")
     validate = [
         sys.executable,
+        "-E",
+        "-s",
+        "-B",
         "-X",
         "utf8",
         "build_support/extract_assets.py",
         "--check",
+        "--checked-mode",
         "--out",
         str(assets),
     ]
     if package is not None:
         validate.append("--strict-original")
-    subprocess.run(validate, cwd=root, env=env, check=True)
+    verified = subprocess.run(validate, cwd=root, env=env, check=True, stdout=subprocess.PIPE)
+    expected = b"original" if package is not None else b"placeholder"
+    if (verified.stdout or b"").splitlines() != [expected]:
+        raise ValueError("missing or wrong asset check result")
     for name, data in inputs.items():
         if unlinked(root / name).read_bytes() != data:
             raise ValueError(f"build modified {name}")
-    verify_build(
+    return verify_build(
         root,
         windows=windows,
         macos=sys.platform == "darwin",
         video=video,
         placeholder=package is None,
+        expected_target=expected_target,
     )
