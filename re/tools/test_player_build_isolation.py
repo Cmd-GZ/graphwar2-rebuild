@@ -414,10 +414,20 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             (REPO_ROOT / "src/graphwar_obstacle_manager.rs").read_text(encoding="utf-8"),
         )
         self.assertIn('#[cfg(not(feature = "player-build"))]\npub mod obstacle_probe;', mod_rs)
-        self.assertIn(
-            '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::turn_probe::{',
-            (REPO_ROOT / "src" / "graphwar_turn_manager.rs").read_text(encoding="utf-8"),
-        )
+        for name, interface in (
+            ("turn_manager", "turn_probe"),
+            ("level_generator", "level_catalog"),
+            ("function_manager", "function_probe"),
+            ("play_screen_control", "turnstate"),
+            ("game_state_manager", "turnstate"),
+            ("game_state_manager", "offline_events"),
+        ):
+            with self.subTest(module=name, research=interface):
+                contents = (REPO_ROOT / "src" / f"graphwar_{name}.rs").read_text(encoding="utf-8")
+                self.assertNotIn(interface, contents)
+                self.assertIn(
+                    f'#[cfg(not(feature = "player-build"))]\npub mod {interface};', mod_rs
+                )
         self.assertIn(
             "pub use crate::_scaffold::offline_handshake::{on_new_connection, to_wire, RoomState};",
             (REPO_ROOT / "re/scaffold/server.rs").read_text(encoding="utf-8"),

@@ -16886,3 +16886,29 @@ P=.reference/venv/bin/python
 ## 685. 选关按钮的纹理参数
 
 〔观测〕同批 Android 选关网格在缺加载器分支仍以 `x19` 持有宿主，正常路径才把它复用为皮肤游标。`0x3cc0a8` 读出 `x24`、`x25`。沿宿主、加载器、表项到纹理入口核对实参，原件和两份复原库各测十四种输入。正常路径逐次检查两轮各十五次查询，缺加载器时未查纹理、未插入按钮。引擎使用替身。复算用 `.reference/venv/bin/python -B re/tools/android_grid.py --check --player "$ARM99"`。
+
+## 686. 离线对局和关卡工具从哪层引入
+
+〔观测〕以 `6ecf12f4` 为基线。在回合管理器撤下 10 个研究导出，关卡生成器 9 个，函数管理器 2 个，面板 3 个，状态管理器 2 个。外部调用方改从 `_scaffold` 下的 `turn_probe`、`level_catalog`、`function_probe`、`turnstate` 和 `offline_events` 取得。研究接口和原版类型由各自的模块提供，见[构建说明](18-build.md)。
+
+〔观测〕用同一 rustc 1.99.1 为每份 rlib 编译三组外部调用。第一组检查五个游戏模块可以引入。另两组逐行引入 26 个名字，分别使用旧路径与研究模块路径。
+
+| 供编译器使用的 rlib | 旧路径 | 研究模块路径 |
+|---|---|---|
+| 迁移前的 Linux 开发库 | 26 个接受 | 26 个接受 |
+| 迁移后的 Linux 开发库 | 26 个 `E0432` | 26 个接受 |
+| 普通玩家库，Linux x86-64、Windows GNU x86-64 和 Android ARM64 | 每份 26 个 `E0432` | 每份 26 个 `E0433` |
+
+〔观测〕拒绝时要求每个导入各有一条对应行号、文本、名称和错误码的诊断。八个对照覆盖交换前后版本、把玩家和研究库写到对方位置、目标架构错配、重复和空目标。此处只编译元数据，未执行目标程序。
+
+〔观测〕普通 Linux 玩家配置在同一路径只换 `src/`。两次 MIR 各 680,415 行、4,280 个函数头。原文有差异的 612 行涉及五个文件，换算位置后相同。库文件字节有别。〔未知〕其他编译配置是否有同样的结果。复算用[§670](#670-玩家库是否引用研究接口)的流程，基线换为 `6ecf12f4`，`after` 取增加 `re/tools/research_imports.py` 的提交。
+
+```bash
+python3 -B re/tools/research_imports.py --check \
+  --before "$OLD_RESEARCH_RLIB" --research "$RESEARCH_RLIB" \
+  --player x86_64-unknown-linux-gnu "$LINUX_RLIB" \
+  --player x86_64-pc-windows-gnu "$WIN_RLIB" \
+  --player aarch64-linux-android "$ANDROID_RLIB"
+```
+
+研究库用 `cargo build --locked --offline -p gw2-rebuild --lib --features gdext-bindings`。三份玩家库分别加 `--release --no-default-features --features player-build --target` 和对应的目标三元组，去掉 `--features gdext-bindings`。各文件保留同次构建的 `deps/`，跨平台依赖另见[构建说明](18-build.md)。不提供 `--before` 时只检查现有库。

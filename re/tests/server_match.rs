@@ -859,7 +859,7 @@ fn search_ai_seed() {
         let seed = [k; 32];
         let mut rng = gw2_rebuild::_scaffold::rng::ChaCha12::from_seed(&seed);
         let mut next = || rng.next_u64();
-        let n = gw2_rebuild::graphwar_level_generator::generate(&mut next, 0).len();
+        let n = gw2_rebuild::_scaffold::level_catalog::generate(&mut next, 0).len();
         counts.push((n, k));
     }
     counts.sort();

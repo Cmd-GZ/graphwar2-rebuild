@@ -18,7 +18,7 @@
 
 use gw2_rebuild::events::Event;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
-use gw2_rebuild::graphwar_function_manager::FunctionTable;
+use gw2_rebuild::_scaffold::function_probe::FunctionTable;
 use gw2_rebuild::_scaffold::obstacle_probe::ObstacleTable;
 use gw2_rebuild::_scaffold::server::TICKS_PER_SECOND;
 use gw2_rebuild::_scaffold::root_wiring::ObstacleTable as ScaffoldObstacleTable;

@@ -7,7 +7,7 @@ use super::replaydiff::{Batch, Inputs, Msg, Policy, Predictor, Replay, ShotInput
 use crate::graphwar_event::{FunctionModeInfoEvent, GraphwarEvent, TeamInfoEvent};
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_recorder::GraphwarGameRecorder;
-use crate::graphwar_level_generator::{place_entity_x_abs, place_entity_y};
+use crate::_scaffold::level_catalog::{place_entity_x_abs, place_entity_y};
 use crate::graphwar_mode_manager::FunctionMode;
 use crate::_scaffold::remote::ModuleContainerRemoteHost;
 use crate::graphwar_team_manager::GraphwarTeam;

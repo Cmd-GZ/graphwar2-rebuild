@@ -20,7 +20,7 @@ use gw2_rebuild::game::{Match, Submission};
 use gw2_rebuild::_scaffold::protocol::parse_message;
 use gw2_rebuild::server::RoomState;
 use gw2_rebuild::graphwar_shot_calculator::settle::Target;
-use gw2_rebuild::graphwar_turn_manager::{RoundCollection, SubmitResult};
+use gw2_rebuild::_scaffold::turn_probe::{RoundCollection, SubmitResult};
 
 // ===========================================================================
 // T73 真值表：`fixtures/test_expectation_truth4.tsv` 的 `T/S*` 段
@@ -522,7 +522,7 @@ fn empty_announcement_is_immediately_complete() {
 /// ③ 结算批的分组与顺序就是上面那几条测试钉住的形状。
 #[test]
 fn a_full_simultaneous_round_runs_all_three_phases() {
-    use gw2_rebuild::graphwar_turn_manager::Team;
+    use gw2_rebuild::_scaffold::turn_probe::Team;
 
     let mut m = field(vec![tgt(10, -8.0, -4.0), tgt(11, 8.0, 4.0)], vec![]);
     m.register_player(7, Team::One, &[10]);

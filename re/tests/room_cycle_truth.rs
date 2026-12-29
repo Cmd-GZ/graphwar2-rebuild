@@ -440,7 +440,7 @@ fn calculated_points_through_receive_and_recording() {
     use gw2_rebuild::_scaffold::recording::{placement_candidates, recording_views};
     use gw2_rebuild::_scaffold::replaydiff::{Msg, ShotInput};
     use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
-    use gw2_rebuild::graphwar_level_generator::{place_entity_x_abs, place_entity_y};
+    use gw2_rebuild::_scaffold::level_catalog::{place_entity_x_abs, place_entity_y};
 
     let lines = include_str!("../fixtures/recording_endpoints.jsonl");
     assert_eq!(lines.lines().count(), 16);

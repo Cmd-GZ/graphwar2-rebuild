@@ -48,7 +48,7 @@ fn all_buckets_wedges_and_both_tails_match_linux() {
 
 #[test]
 fn generated_circles_match_terrain_call_arguments() {
-    use gw2_rebuild::graphwar_level_generator::generate;
+    use gw2_rebuild::_scaffold::level_catalog::generate;
 
     #[derive(Deserialize)]
     struct Input {

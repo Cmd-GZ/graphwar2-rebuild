@@ -462,7 +462,7 @@ pub fn hit_result_pairs(out: &HitOutcome) -> Vec<(&'static str, ApiValue)> {
 // `obstacles` = `[x, y, size] * n`，**棋盘坐标**、`size` = 半径（游戏单位）——
 // 与 `hit_test` 的第 2 个入参**同一种数组**，客户端拿到就原样传回去，中间不重排。
 //
-// 生成本体在 [`crate::graphwar_level_generator::obstacles_from_seed`]（既有、已逐位验证的实现），
+// 生成本体在 [`crate::_scaffold::level_catalog::obstacles_from_seed`]（既有、已逐位验证的实现），
 // 这里只做三件事：参数校验、类型转换、错误翻译。**没有第二份公式。**
 
 /// 一关的障碍生成结果。
@@ -492,7 +492,7 @@ pub const LEVEL_COUNT: usize = crate::graphwar_level_generator::LEVEL_COUNT;
 /// * `level_index`：**0 基**，`0..=20`（`level_0`..`level_20`，与客户端
 ///   `GwCampaign.level(i)`、`state.level_index` 同一套编号）；越界 → `bad_level_index`。
 /// * `seed`：**调用方给的种子**。同 `(level_index, seed)` ⇒ 逐位相同；换 seed ⇒ 换一局布局。
-///   语义与"为什么不是原版那条流"写在 [`crate::graphwar_level_generator::obstacles_from_seed`] 的文档里
+///   语义与"为什么不是原版那条流"写在 [`crate::_scaffold::level_catalog::obstacles_from_seed`] 的文档里
 ///   （要点：原版每局开局从 `/dev/urandom` 抽种子 ⇒ 逐局不同，`docs/118` §7.1 的 `R` 列）。
 ///
 /// `seed` 是 `i64`：负值也接受，按 `u64` 位模式解释（GDScript 的 `int` 就是 64 位有符号）。
@@ -500,7 +500,7 @@ pub fn level_obstacles(level_index: i64, seed: i64) -> ObstacleOutcome {
     if level_index < 0 || level_index as usize >= LEVEL_COUNT {
         return ObstacleOutcome::err(E_BAD_LEVEL_INDEX);
     }
-    let Some(obs) = crate::graphwar_level_generator::obstacles_from_seed(level_index as usize, seed as u64) else {
+    let Some(obs) = crate::_scaffold::level_catalog::obstacles_from_seed(level_index as usize, seed as u64) else {
         // `obstacles_from_seed` 只在关卡号越界时返回 None —— 上面已挡住，这里再兜一次。
         return ObstacleOutcome::err(E_BAD_LEVEL_INDEX);
     };
@@ -2733,7 +2733,7 @@ mod obstacle_tests {
     fn agrees_with_levelgen_entry_point_bit_for_bit() {
         for i in 0..LEVEL_COUNT {
             let seed = 0x5EED_0000_0000_0000u64 + i as u64;
-            let want = crate::graphwar_level_generator::obstacles_from_seed(i, seed).unwrap();
+            let want = crate::_scaffold::level_catalog::obstacles_from_seed(i, seed).unwrap();
             let got = level_obstacles(i as i64, seed as i64);
             assert_eq!(got.obstacles.len(), want.len(), "level_{i} 个数不同");
             for (k, (g, w)) in got.obstacles.iter().zip(want.iter()).enumerate() {

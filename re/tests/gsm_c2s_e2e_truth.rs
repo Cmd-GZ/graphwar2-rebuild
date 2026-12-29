@@ -23,8 +23,9 @@ use gw2_rebuild::graphwar_event::*;
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
 use gw2_rebuild::_scaffold::re_meta::graphwar_game_state_manager::SkipVote;
+use gw2_rebuild::_scaffold::turnstate::time_mode_turn_ticks;
 use gw2_rebuild::graphwar_game_state_manager::{
-    time_mode_turn_ticks, ShotResult,
+    ShotResult,
     EXECUTION_END_TURN_OFFSET_TICKS, EXECUTION_LEAD_IN_TICKS, MAX_PLAYERS,
     MAX_SOLDIERS_PER_PLAYER, OBSTACLE_HOLE_RADIUS,
 };

@@ -5,11 +5,6 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use vector2d::Vector2D;
 
-#[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::level_catalog::{
-    generate, generate_center, obstacles_from_seed, params_for_level, place_entity_x_abs,
-    place_entity_y, ObstacleParams, LEVEL_OBSTACLE_PARAMS, TWO_M53,
-};
 pub use crate::graphwar_campaign_control::ObstacleMode;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 pub use crate::graphwar_level_manager::LEVEL_COUNT;

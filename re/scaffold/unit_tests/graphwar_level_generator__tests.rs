@@ -1,5 +1,11 @@
     use super::*;
-    use crate::_scaffold::{level_catalog::seed_key, rng::{normal, ChaCha12}};
+    use crate::_scaffold::{
+        level_catalog::{
+            generate, generate_center, obstacles_from_seed, params_for_level, seed_key,
+            LEVEL_OBSTACLE_PARAMS,
+        },
+        rng::{normal, ChaCha12},
+    };
     use crate::graphwar_event as ge;
 
     // ===================================================================

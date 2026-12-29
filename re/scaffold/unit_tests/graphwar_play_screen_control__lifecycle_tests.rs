@@ -7,6 +7,7 @@
     use crate::_scaffold::offline_game_rules::{
         LifecycleSnapshot, PlannedKill, ShotEvent, ShotLifecycle, ShotPhase,
     };
+    use crate::_scaffold::turnstate::{TurnAction, TurnClock};
 
     // ===================================================================
     // T59 真值（**冻结语料 403 份快照**的实测值）—— 观测档

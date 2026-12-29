@@ -1,5 +1,6 @@
     use super::*;
     use crate::_scaffold::obstacle_probe::ObstacleTable;
+    use crate::_scaffold::level_catalog::{place_entity_x_abs, place_entity_y, TWO_M53};
     use crate::graphwar_event as ge;
     use crate::graphwar_event_queue::GraphwarEventQueue;
     use std::cell::RefCell;

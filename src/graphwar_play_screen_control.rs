@@ -190,9 +190,6 @@ pub fn rgb_to_entry_color(rgb: Option<[u8; 3]>) -> [f32; 4] {
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/play_screen_model.rs");
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::turnstate::{ClockSnapshot, TurnAction, TurnClock};
 
 /// Keep the model available to callers built without Godot.
 #[cfg(not(feature = "gdext-bindings"))]

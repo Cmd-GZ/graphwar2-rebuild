@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::function_probe::{active_window_ticks, FunctionTable};
     use std::mem::{offset_of, size_of};
 
     #[test]

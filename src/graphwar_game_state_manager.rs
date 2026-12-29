@@ -31,10 +31,6 @@ use std::sync::{Arc, Mutex};
 
 use self::GraphwarGameState as GameState;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::turnstate::time_mode_turn_ticks;
-
 /// Eight-phase room and match lifecycle shared across server, client, and protocol events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
@@ -174,7 +170,6 @@ pub use crate::graphwar_shot_calculator::GraphwarShotResult as ShotResult;
 /// Scheduled callback invoked on a target simulation tick.
 pub type TickTrigger = Box<dyn FnMut(&mut GraphwarGameStateManager)>;
 
-#[cfg(not(feature = "player-build"))] pub use crate::_scaffold::offline_events::GsmEvents;
 
 /// Authoritative or mirrored room and match state manager.
 #[repr(C)]

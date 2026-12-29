@@ -13,9 +13,6 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::math_function::MathFunction;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::function_probe::{active_window_ticks, FunctionTable};
 
 /// Per-soldier function record stored inside [`GraphwarFunctionData`].
 #[repr(C)]

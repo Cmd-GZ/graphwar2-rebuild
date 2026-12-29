@@ -81,7 +81,7 @@ use crate::server::{tick_at, RoomState};
 use crate::turnstate::end_of_turn_tick_wire;
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, ShotOutcome, Target};
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
-use crate::graphwar_turn_manager::{self, TurnDecision};
+use crate::_scaffold::turn_probe::{self, TurnDecision};
 
 pub use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 
@@ -1034,7 +1034,7 @@ impl OfflineMatch {
     // （`set_hat/face/skin_graphics`，行号锚 503–538）。我们只做队伍 + 函数槽 +
     // 生命表这三件事，图形侧在 `graphwar_graphics_manager`（`docs/14` §11.7）。
     // ─────────────────────────────────────────────────────────────────────
-    pub fn register_player(&mut self, player_id: i64, team: graphwar_turn_manager::Team, soldiers: &[i64]) {
+    pub fn register_player(&mut self, player_id: i64, team: turn_probe::Team, soldiers: &[i64]) {
         for id in soldiers {
             self.set_team(*id, team.id());
             self.functions.register(*id);
@@ -1077,7 +1077,7 @@ impl OfflineMatch {
         time_mode: &str,
     ) -> TurnStart {
         let decision = {
-            let state = graphwar_turn_manager::life_state_of(&self.life);
+            let state = turn_probe::life_state_of(&self.life);
             self.turns.begin_turn(player_id, state, timed_out)
         };
         // **先定射手、再进化**——顺序本身是结论的一部分（`docs/98` §0：AI 不选射手）。
@@ -1119,7 +1119,7 @@ impl OfflineMatch {
     /// `decision.broadcast()` 给出 `soldier_id != 0` 的那些 `player_id`。
     ///
     /// 那个顺序同时就是结算批里射击者的顺序（`docs/141` §4，130/130 批实测），
-    /// 所以调用方把它原样交给 [`crate::graphwar_turn_manager::RoundCollection`] 即可。
+    /// 所以调用方把它原样交给 [`crate::_scaffold::turn_probe::RoundCollection`] 即可。
     ///
     /// 全灭的玩家照样拿到 `TurnInfo{p, 0}`（`0x463fd0` 的观测），但**不在等待名单里**：
     /// 他没有士兵可以开火，等他只会把回合卡死。真回放里正是这样（9 条 `TurnInfo`、
@@ -1138,7 +1138,7 @@ impl OfflineMatch {
         let mut starts = Vec::with_capacity(players.len());
         for pid in players {
             let decision = {
-                let state = graphwar_turn_manager::life_state_of(&self.life);
+                let state = turn_probe::life_state_of(&self.life);
                 self.turns.begin_turn(*pid, state, false)
             };
             // 与逐玩家路径同序：**先定射手、再进化**（`docs/98` §0）。
@@ -1219,7 +1219,7 @@ impl OfflineMatch {
         flip: bool,
         turn_no: u64,
     ) -> Option<SoldierTurn> {
-        if soldier_id == graphwar_turn_manager::SOLDIER_ID_NONE || !self.is_bot(player_id) {
+        if soldier_id == turn_probe::SOLDIER_ID_NONE || !self.is_bot(player_id) {
             return None;
         }
         // 射手的局面（不在场上 ⇒ 没有这一回合的进化）。
@@ -1243,7 +1243,7 @@ impl OfflineMatch {
             let others: Vec<Target> = soldiers.iter().filter(|t| t.id != soldier_id).copied().collect();
             // Match 使用 1/2，原版评分表使用 0/1，2 在后者表示缺失。
             let team_pairs: Vec<(i64, u8)> = teams.iter().filter_map(|(&id, &wire)| {
-                graphwar_turn_manager::Team::from_id(wire).map(|t| (id, u8::from(t.flip())))
+                turn_probe::Team::from_id(wire).map(|t| (id, u8::from(t.flip())))
             }).collect();
             let ctx = ScoringContext {
                 x0,
@@ -1299,7 +1299,7 @@ impl OfflineMatch {
 
     /// 恢复回放的队伍表。离线工具用 Team::id() (1,2)，原版管理器内部用 (0,1)。
     pub(crate) fn restore_replay_teams(&mut self, teams: &std::collections::BTreeMap<i64, String>) {
-        use graphwar_turn_manager::Team;
+        use crate::_scaffold::turn_probe::Team;
         self.all_teams = [Team::One.id(), Team::Two.id()].into();
         self.teams = teams
             .iter()
@@ -1450,8 +1450,8 @@ impl OfflineMatch {
     // 真值枚举**生命表**取活实体，再按队伍置两个位；行号锚 867:105 … 876:50。
     // ─────────────────────────────────────────────────────────────────────
     pub fn get_alive_teams(&self) -> (bool, bool) {
-        let t1 = self.team_has_survivor(graphwar_turn_manager::Team::One.id());
-        let t2 = self.team_has_survivor(graphwar_turn_manager::Team::Two.id());
+        let t1 = self.team_has_survivor(turn_probe::Team::One.id());
+        let t2 = self.team_has_survivor(turn_probe::Team::Two.id());
         (t1, t2)
     }
 
@@ -2585,8 +2585,8 @@ mod tests {
             .with_ai(ai)
             .with_ai_seed(&[7u8; 32]);
         // 士兵顺序原样给（`docs/98` §6-C：顺序不是我推的，是调用方给的）。
-        m.register_player(229, crate::graphwar_turn_manager::Team::One, &[230, 231]);
-        m.register_player(230, crate::graphwar_turn_manager::Team::Two, &[232, 233]);
+        m.register_player(229, crate::_scaffold::turn_probe::Team::One, &[230, 231]);
+        m.register_player(230, crate::_scaffold::turn_probe::Team::Two, &[232, 233]);
         for p in bots {
             m.set_bot(*p);
         }
@@ -2643,8 +2643,8 @@ mod tests {
             Target { id: 232, x: 10.0, y: 0.0, radius: 0.5 },
         ];
         let mut m = Match::new(room(), vec![], soldiers, (0, 0)).with_ai(replay_ai());
-        m.register_player(229, crate::graphwar_turn_manager::Team::One, &[231]);
-        m.register_player(230, crate::graphwar_turn_manager::Team::Two, &[232]);
+        m.register_player(229, crate::_scaffold::turn_probe::Team::One, &[231]);
+        m.register_player(230, crate::_scaffold::turn_probe::Team::Two, &[232]);
         m.set_bot(230);
         m.fire(231, "0.00", -10.0, 0.0, false, 0);
         finish_execution(&mut m, 0);
@@ -2666,7 +2666,7 @@ mod tests {
         let d = m.begin_next_turn(229, true, 0, "Timer1m");
         assert_eq!(
             d.decision.skip_reason(),
-            Some(crate::graphwar_turn_manager::SkipReason::TurnTimeout),
+            Some(crate::_scaffold::turn_probe::SkipReason::TurnTimeout),
             "超时必须是显式的 TurnTimeout，不是别的原因"
         );
         assert!(d.messages.is_empty(), "超时不发报文");
@@ -2681,7 +2681,7 @@ mod tests {
     fn unknown_player_is_skipped() {
         let mut m = wired(replay_ai(), &[]);
         let d = m.begin_next_turn(999, false, 0, "Timer1m");
-        assert_eq!(d.decision.skip_reason(), Some(crate::graphwar_turn_manager::SkipReason::UnknownPlayer));
+        assert_eq!(d.decision.skip_reason(), Some(crate::_scaffold::turn_probe::SkipReason::UnknownPlayer));
         assert!(d.messages.is_empty());
     }
 

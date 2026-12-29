@@ -22,8 +22,8 @@
 //! | 方法 | 落到的纯逻辑 | 那份逻辑的档位 |
 //! |---|---|---|
 //! | `GwLevelRules.evaluate()` | [`crate::_scaffold::offline_game_rules::LevelRules::evaluate`] → `turnstate::winner_byte` | **逐位**（`0x478133`–`0x478236`）+ **逐位**（`0x475a64`/`0x475a80`/`0x475a88`） |
-//! | `GwTurnDriver.next_shooter()` | [`crate::graphwar_turn_manager::PlayerTurns::next_shooter`] | **逐位**（`0x463f40`–`0x463f58` 先自增再取；`0x463fc7` 最多试 len 次；`0x463fb6` 判活；`0x464016` 全灭哨兵 0） |
-//! | `GwTurnDriver.round_*()` | [`crate::graphwar_turn_manager::RoundCollection`] | **观测**（`docs/141` §4：130/130 批按公告顺序） |
+//! | `GwTurnDriver.next_shooter()` | [`crate::_scaffold::turn_probe::PlayerTurns::next_shooter`] | **逐位**（`0x463f40`–`0x463f58` 先自增再取；`0x463fc7` 最多试 len 次；`0x463fb6` 判活；`0x464016` 全灭哨兵 0） |
+//! | `GwTurnDriver.round_*()` | [`crate::_scaffold::turn_probe::RoundCollection`] | **观测**（`docs/141` §4：130/130 批按公告顺序） |
 //! | `GwTurnDriver` 的**玩家之间**轮转 | 本文件的 `cursor` | **未知**（原版是 `HashMap` 迭代序，`docs/109` §6-A）；这里固定成调用方给的玩家顺序 |
 //! | `GwShotFlow.judge()` | [`crate::graphwar_shot_calculator::settle::resolve_points_owned`] | **逐位**（规则本体；射手按 id 排除 = `0x3c4452`/`0x3c3e81`） |
 //! | `GwLevelRules.evaluate_soldiers()` | [`crate::game::Match::get_alive_teams`] 的入参整形 + 同一个 `evaluate` | **逐位**（`0x473520`：枚举生命表 → `0x454950` 判活 → `0x3c2120` 查队伍；只数"有没有"） |
@@ -68,11 +68,11 @@ use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::TeamTable;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::graphwar_play_screen_control::{BotTurn, TurnAction, TurnClock};
+use crate::_scaffold::turnstate::{TurnAction, TurnClock};
+use crate::graphwar_play_screen_control::BotTurn;
 use crate::graphwar_shot_calculator::settle::{resolve_points_owned, Target};
-use crate::graphwar_turn_manager::{
-    GraphwarTurnManager, PlayerTurns, RoundCollection, SubmitResult, TurnMode, SOLDIER_ID_NONE,
-};
+use crate::_scaffold::turn_probe::{PlayerTurns, RoundCollection, SubmitResult, SOLDIER_ID_NONE};
+use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use crate::turnstate::{GameState, TurnEvent};
 
 /// 士兵下标 → `PlayerTurns` 内部 id 的偏移（见文件头"编号换算"）。
@@ -1300,7 +1300,7 @@ impl GwTurnDriver {
     /// 判据出处（**逐位**，`docs/06-verification.md` (6-148) P1-1）：`Match::handle_tick`（x86 **`0x470840`**）
     /// 的 ②段 —— `0x4709dc cmp ebp,edx` / `0x4709de jb`（`jb` 是无符号"<"⇒ 跳过）⇒
     /// **`now_tick >= end_of_turn_tick`** 才把"已提交的"打出去（`0x4709ec call 0x470eb0 fire_functions`）。
-    /// 我方 [`crate::graphwar_turn_manager::RoundCollection::expired`] 的边界与之一致（`>=`），
+    /// 我方 [`crate::_scaffold::turn_probe::RoundCollection::expired`] 的边界与之一致（`>=`），
     /// 所以这里**只接 deadline，不改边界**。
     ///
     /// `now_tick` 的轴：与 `deadline_ticks` **同一根**。本地局没有服务端 `EndOfTurnInfo`

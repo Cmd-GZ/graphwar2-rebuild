@@ -105,7 +105,8 @@ use crate::graphwar_soldier_manager::SoldierTable;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::graphwar_turn_manager::{GraphwarTurnManager, Team, TurnHolder, TurnMode};
+use crate::_scaffold::turn_probe::Team;
+use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnHolder, TurnMode};
 use crate::server::RoomState;
 use crate::graphwar_client_connection_handler::{ConnectionState, GraphwarClientConnectionHandler};
 use crate::graphwar_function_manager::GraphwarFunctionManager;
@@ -529,7 +530,7 @@ pub fn slot_status(name: &str) -> &'static str {
 pub type ClientConnection = GraphwarClientConnectionHandler<TcpStream>;
 
 // 旧探针公开路径。实际插入容器的是上面的管理器类型。
-pub use crate::graphwar_function_manager::FunctionTable;
+pub use crate::_scaffold::function_probe::FunctionTable;
 pub use crate::_scaffold::obstacle_probe::ObstacleTable;
 
 // ---------------------------------------------------------------------------

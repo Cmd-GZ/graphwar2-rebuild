@@ -1,6 +1,7 @@
     use super::*;
     use crate::graphwar_event::Event;
     use crate::_scaffold::re_meta::graphwar_game_state_manager::SUBSCRIBED_EVENTS;
+    use crate::_scaffold::offline_events::GsmEvents;
     use crate::server::RoomState;
 
     fn room() -> RoomState {

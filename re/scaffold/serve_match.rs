@@ -5,9 +5,9 @@ use crate::_scaffold::{
 };
 use crate::game::{AiConfig, Match, PopScope, TurnStart};
 use crate::graphwar_function_evolutionator::VarMode;
-use crate::graphwar_level_generator;
+use crate::_scaffold::level_catalog;
 use crate::graphwar_shot_calculator::settle::Target;
-use crate::graphwar_turn_manager::{SkipReason, Team};
+use crate::_scaffold::turn_probe::{SkipReason, Team};
 use crate::server::{on_new_connection, on_tick_request, RoomState};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -269,7 +269,7 @@ struct SimShot {
 
 /// Collection state for a simultaneous-turn round.
 struct SimRound {
-    col: crate::graphwar_turn_manager::RoundCollection<SimShot>,
+    col: crate::_scaffold::turn_probe::RoundCollection<SimShot>,
     /// Mapping from `player_id` to the active `soldier_id` announced for this round.
     shooters: std::collections::BTreeMap<i64, i64>,
 }
@@ -283,7 +283,7 @@ impl SimRound {
         &mut self,
         player_id: i64,
         shot: SimShot,
-    ) -> crate::graphwar_turn_manager::SubmitResult {
+    ) -> crate::_scaffold::turn_probe::SubmitResult {
         self.col.submit(player_id, shot)
     }
 }
@@ -301,7 +301,7 @@ fn start_sim_round(
     for (pid, st) in order.iter().zip(starts.iter()) {
         log.records.push(TurnRecord::from_start(m, *pid, st));
         if let Some((p, s)) = st.decision.broadcast() {
-            if s != crate::graphwar_turn_manager::SOLDIER_ID_NONE {
+            if s != crate::_scaffold::turn_probe::SOLDIER_ID_NONE {
                 waitlist.push(p);
             }
         }
@@ -312,7 +312,7 @@ fn start_sim_round(
     let mut shooters = std::collections::BTreeMap::new();
     for st in &starts {
         if let Some((p, s)) = st.decision.broadcast() {
-            if s != crate::graphwar_turn_manager::SOLDIER_ID_NONE {
+            if s != crate::_scaffold::turn_probe::SOLDIER_ID_NONE {
                 shooters.insert(p, s);
             }
         }
@@ -320,7 +320,7 @@ fn start_sim_round(
     (
         msgs,
         SimRound {
-            col: crate::graphwar_turn_manager::RoundCollection::new(waitlist, deadline),
+            col: crate::_scaffold::turn_probe::RoundCollection::new(waitlist, deadline),
             shooters,
         },
     )
@@ -371,7 +371,7 @@ fn resolve_sim_round(
         return (
             out,
             SimRound {
-                col: crate::graphwar_turn_manager::RoundCollection::new(Vec::<i64>::new(), None),
+                col: crate::_scaffold::turn_probe::RoundCollection::new(Vec::<i64>::new(), None),
                 shooters: Default::default(),
             },
         );
@@ -434,7 +434,7 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                 started = true;
                 let mut rng = ChaCha12::from_seed(&cfg.seed);
                 let mut next = || rng.next_u64();
-                let obstacles = graphwar_level_generator::generate(&mut next, 0);
+                let obstacles = level_catalog::generate(&mut next, 0);
 
                 let mut msgs: Vec<String> = obstacles
                     .iter()
@@ -623,7 +623,7 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                         function,
                     };
                     match round.submit(pid, shot) {
-                        crate::graphwar_turn_manager::SubmitResult::Accepted => {
+                        crate::_scaffold::turn_probe::SubmitResult::Accepted => {
                             eprintln!("COLLECTED pid={pid} soldier={soldier}");
                         }
                         other => {
