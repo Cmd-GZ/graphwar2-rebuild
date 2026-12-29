@@ -1,7 +1,7 @@
 //! Campaign level preview metadata table, per-level match setup routines, and terrain acceptance
 //! predicates (`GraphwarLevelManager`).
 
-use std::cell::{Ref, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use rand::Rng;
 #[cfg(feature = "player-build")]
@@ -34,204 +34,7 @@ pub const LEVEL_COUNT: usize = 21;
 /// Highest zero-based campaign level index.
 pub const MAX_LEVEL_INDEX: u32 = 20;
 
-/// Geometric and path-connectivity checks evaluated after each candidate entity placement.
-struct CampaignLayout<'a> {
-    humans: &'a [u32],
-    targets: &'a [u32],
-}
-
-impl CampaignLayout<'_> {
-    /// Checks whether `source` reaches all `goals` in `paths`, returning `None` if `source` has no row.
-    fn reaches(
-        paths: &std::collections::HashMap<u32, Vec<u32>>,
-        source: u32,
-        goals: &[u32],
-    ) -> Option<bool> {
-        paths
-            .get(&source)
-            .map(|row| goals.iter().all(|target| row.contains(target)))
-    }
-
-    fn slope(&self, mut position: impl FnMut(u32) -> [f64; 2]) -> bool {
-        let b = position(self.targets[0]);
-        let a = position(self.humans[0]);
-        let slope = ((b[1] - a[1]) / (b[0] - a[0])).abs();
-        0.1 < slope && slope < 2.0
-    }
-
-    fn barrier<O, P>(
-        &self,
-        rule: Barrier,
-        mut position: impl FnMut(u32) -> [f64; 2],
-        obstacles: impl FnOnce() -> O,
-        paths: impl FnOnce() -> P,
-    ) -> bool
-    where
-        O: FnMut(&Vector2D<f64>) -> bool,
-        P: FnMut(u32, &[u32]) -> Option<bool>,
-    {
-        let shooter = self.humans[0];
-        let target: Vector2D<f64> = position(self.targets[0]).into();
-        let origin: Vector2D<f64> = position(shooter).into();
-        let direction = (target - origin).normalise();
-        let mut is_obstacle = obstacles();
-        let step = direction * 0.05;
-        let mut point = origin;
-        let mut blocked = false;
-        for _ in 0..1000 {
-            point += step;
-            blocked |= is_obstacle(&point);
-            if (matches!(rule, Barrier::HitOnly) && blocked) || point.x > target.x {
-                break;
-            }
-        }
-        if matches!(rule, Barrier::HitOnly) {
-            return blocked;
-        }
-        let reached = paths()(shooter, &self.targets[..1]) == Some(true);
-        let separated = match rule {
-            Barrier::Beyond(dx) => origin.x < -dx && target.x > dx,
-            _ => true,
-        };
-        blocked && reached && separated
-    }
-
-    fn connected<P>(
-        &self,
-        leftmost: bool,
-        mut position: impl FnMut(u32) -> [f64; 2],
-        paths: impl FnOnce() -> P,
-    ) -> bool
-    where
-        P: FnMut(u32, &[u32]) -> Option<bool>,
-    {
-        let shooter = self.humans[0];
-        let x = position(shooter)[0];
-        let mut reaches = paths();
-        let from_shooter = reaches(shooter, self.targets) != Some(false);
-        let Some((&initial, rest)) = self.targets.split_first() else {
-            return x < -10.0 && from_shooter;
-        };
-        let from_target = if leftmost {
-            // Strict comparison preserves the first-seen target when x-coordinates tie.
-            let mut first = initial;
-            let mut left = position(first)[0];
-            for &target in rest {
-                let tx = position(target)[0];
-                if left > tx {
-                    first = target;
-                    left = tx;
-                }
-            }
-            reaches(first, self.targets) != Some(false)
-        } else {
-            reaches(initial, self.targets) == Some(true)
-        };
-        x < -10.0 && from_shooter && from_target
-    }
-
-    fn versus(
-        humans: &[u32],
-        mut opponents: impl FnMut() -> Vec<u32>,
-        mut reaches: impl FnMut(u32, &[u32]) -> Option<bool>,
-    ) -> bool {
-        let mut ok = true;
-        for &source in humans {
-            for target in &opponents() {
-                if reaches(source, std::slice::from_ref(target)) == Some(false) {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        ok
-    }
-}
-
-enum Barrier {
-    HitOnly,
-    Reachable,
-    Beyond(f64),
-}
-
 type Modules = Rc<RefCell<GraphwarModuleContainer>>;
-
-fn path_lookup(modules: &Modules) -> impl Fn(u32, &[u32]) -> Option<bool> {
-    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
-    move |id, goals| CampaignLayout::reaches(&paths, id, goals)
-}
-
-/// Manager borrows held for one layout check, in release order.
-struct TargetAttempt<'a> {
-    positions: Ref<'a, GraphwarPlanePosManager>,
-    soldiers: Ref<'a, GraphwarSoldierManager>,
-    targets: Ref<'a, GraphwarTargetManager>,
-}
-
-impl<'a> TargetAttempt<'a> {
-    fn read(
-        targets: &'a RefCell<GraphwarTargetManager>,
-        soldiers: &'a RefCell<GraphwarSoldierManager>,
-        positions: &'a RefCell<GraphwarPlanePosManager>,
-    ) -> Self {
-        Self {
-            targets: targets.borrow(),
-            soldiers: soldiers.borrow(),
-            positions: positions.borrow(),
-        }
-    }
-
-    fn layout<'b>(&'b self, targets: &'b [u32]) -> CampaignLayout<'b> {
-        let shooter = self.soldiers.get_all_soldiers().next().unwrap();
-        CampaignLayout {
-            humans: std::slice::from_ref(shooter),
-            targets,
-        }
-    }
-
-    fn single(&self) -> CampaignLayout<'_> {
-        let target = self.targets.get_all_targets().next().unwrap();
-        self.layout(std::slice::from_ref(target))
-    }
-
-    fn position(&self, id: u32) -> [f64; 2] {
-        let p = self.positions.get_position(id).unwrap();
-        [p.pos_x, p.pos_y]
-    }
-
-    fn slope(&self) -> bool {
-        self.single().slope(|id| self.position(id))
-    }
-
-    fn barrier(&self, modules: &Modules, rule: Barrier) -> bool {
-        self.single().barrier(
-            rule,
-            |id| self.position(id),
-            || {
-                let obstacles = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
-                move |p: &Vector2D<f64>| obstacles.borrow().is_obstacle(p)
-            },
-            || path_lookup(modules),
-        )
-    }
-
-    fn connected(&self, modules: &Modules, targets: &[u32], leftmost: bool) -> bool {
-        self.layout(targets)
-            .connected(leftmost, |id| self.position(id), || path_lookup(modules))
-    }
-}
-
-fn versus(
-    soldiers: &RefCell<GraphwarSoldierManager>,
-    modules: &Modules,
-    human: u32,
-    bot: u32,
-) -> bool {
-    let soldiers = soldiers.borrow();
-    let paths = path_lookup(modules);
-    let humans = soldiers.get_soldiers_from_owner(human);
-    CampaignLayout::versus(&humans, || soldiers.get_soldiers_from_owner(bot), paths)
-}
 
 /// Campaign level metadata table and match-setup dispatcher.
 pub struct GraphwarLevelManager {
@@ -306,18 +109,28 @@ impl GraphwarLevelManager {
 
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
 
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
             });
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                terrain,
-                Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
-            );
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_id = target_manager.get_all_targets().next().unwrap();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let target_pos = pos_manager.get_position(*target_id).unwrap();
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+
+                let slope = (target_pos.pos_y - soldier_pos.pos_y) / (target_pos.pos_x - soldier_pos.pos_x);
+                slope.abs() > 0.1 && slope.abs() < 2.0
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -358,18 +171,28 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
             });
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                terrain,
-                Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
-            );
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_id = target_manager.get_all_targets().next().unwrap();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let target_pos = pos_manager.get_position(*target_id).unwrap();
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+
+                let slope = (target_pos.pos_y - soldier_pos.pos_y) / (target_pos.pos_x - soldier_pos.pos_x);
+                slope.abs() > 0.1 && slope.abs() < 2.0
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -412,23 +235,49 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
                 let radius = thread_rng().gen::<f64>() * 5.0 + 3.0;
                 obstacle_manager.borrow_mut().add_obstacle([0.0, 0.0], radius);
             });
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                terrain,
-                Box::new(|| {
-                    TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
-                        .barrier(modules, Barrier::Reachable)
-                }),
-            );
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_id = target_manager.get_all_targets().next().unwrap();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let target_pos = pos_manager.get_position(*target_id).unwrap();
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+
+                let mut pos = Vector2D::new(soldier_pos.pos_x, soldier_pos.pos_y);
+                let target = Vector2D::new(target_pos.pos_x, target_pos.pos_y);
+                let step = (target - pos).normalise() * 0.05;
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                let mut blocked = false;
+                for _ in 0..1000 {
+                    pos += step;
+                    if obstacle_manager.borrow().is_obstacle(&pos) {
+                        blocked = true;
+                    }
+                    if pos.x > target_pos.pos_x {
+                        break;
+                    }
+                }
+
+                let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                let mut reached = false;
+                if let Some(path) = paths.get(soldier_id) {
+                    reached = path.contains(target_id);
+                }
+                blocked && reached
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -470,20 +319,17 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(10));
 
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
                 let radius = thread_rng().gen::<f64>() * 5.0 + 3.0;
                 obstacle_manager.borrow_mut().add_obstacle([0.0, 0.0], radius);
             });
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                terrain,
-                Box::new(|| true),
-            );
+
+            let accept = Box::new(|| true);
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -524,17 +370,46 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(10));
 
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15)),
-                Box::new(|| {
-                    TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
-                        .barrier(modules, Barrier::Beyond(15.0))
-                }),
-            );
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let terrain = Box::new(|| {
+                GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15);
+            });
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_id = target_manager.get_all_targets().next().unwrap();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let target_pos = pos_manager.get_position(*target_id).unwrap();
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+
+                let mut pos = Vector2D::new(soldier_pos.pos_x, soldier_pos.pos_y);
+                let target = Vector2D::new(target_pos.pos_x, target_pos.pos_y);
+                let step = (target - pos).normalise() * 0.05;
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                let mut blocked = false;
+                for _ in 0..1000 {
+                    pos += step;
+                    if obstacle_manager.borrow().is_obstacle(&pos) {
+                        blocked = true;
+                    }
+                    if pos.x > target_pos.pos_x {
+                        break;
+                    }
+                }
+
+                let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                let mut reached = false;
+                if let Some(path) = paths.get(soldier_id) {
+                    reached = path.contains(target_id);
+                }
+                blocked && reached && soldier_pos.pos_x < -15.0 && target_pos.pos_x > 15.0
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -582,14 +457,29 @@ impl GraphwarLevelManager {
 
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
 
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(modules),
-                    event_queue: event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5)),
-                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
-                );
+                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let terrain = Box::new(|| {
+                    GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5);
+                });
+
+                let accept = Box::new(|| {
+                    let soldier_manager = soldier_manager.borrow();
+                    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                    let mut valid = true;
+                    for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
+                        for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
+                            if let Some(path) = paths.get(&soldier_id) {
+                                if !path.contains(&opponent_id) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    valid
+                });
+                generator.generate_level_custom(terrain, accept);
+
                 state_manager.borrow_mut().start_game();
                 Some(())
             } else {
@@ -635,18 +525,57 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(6));
 
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
-                Box::new(|| {
-                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
-                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                    attempt.connected(modules, &ids, true)
-                }),
-            );
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let terrain = Box::new(|| {
+                GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
+            });
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_ids: Vec<_> = target_manager.get_all_targets().map(|id| *id).collect();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+                let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+
+                let mut valid = soldier_pos.pos_x < -10.0;
+                if let Some(path) = paths.get(soldier_id) {
+                    for target_id in &target_ids {
+                        if !path.contains(target_id) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+
+                let mut leftmost = None;
+                let mut min_x = 0.0;
+
+                for target_id in &target_ids {
+                    let target_pos = pos_manager.get_position(*target_id).unwrap();
+                    if leftmost.is_none() || target_pos.pos_x < min_x {
+                        leftmost = Some(target_id);
+                        min_x = target_pos.pos_x;
+                    }
+                }
+
+                if let Some(source) = leftmost {
+                    if let Some(path) = paths.get(source) {
+                        for target_id in &target_ids {
+                            if !path.contains(target_id) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                valid
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -687,17 +616,46 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(1));
 
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 6)),
-                Box::new(|| {
-                    TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
-                        .barrier(modules, Barrier::Beyond(10.0))
-                }),
-            );
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let terrain = Box::new(|| {
+                GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 6);
+            });
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_id = target_manager.get_all_targets().next().unwrap();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let target_pos = pos_manager.get_position(*target_id).unwrap();
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+
+                let mut pos = Vector2D::new(soldier_pos.pos_x, soldier_pos.pos_y);
+                let target = Vector2D::new(target_pos.pos_x, target_pos.pos_y);
+                let step = (target - pos).normalise() * 0.05;
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                let mut blocked = false;
+                for _ in 0..1000 {
+                    pos += step;
+                    if obstacle_manager.borrow().is_obstacle(&pos) {
+                        blocked = true;
+                    }
+                    if pos.x > target_pos.pos_x {
+                        break;
+                    }
+                }
+
+                let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                let mut reached = false;
+                if let Some(path) = paths.get(soldier_id) {
+                    reached = path.contains(target_id);
+                }
+                blocked && reached && soldier_pos.pos_x < -10.0 && target_pos.pos_x > 10.0
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -741,18 +699,48 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(6));
 
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
-                Box::new(|| {
-                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
-                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                    attempt.connected(modules, &ids, false)
-                }),
-            );
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let terrain = Box::new(|| {
+                GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
+            });
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_ids: Vec<_> = target_manager.get_all_targets().map(|id| *id).collect();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+                let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+
+                let mut valid = soldier_pos.pos_x < -10.0;
+                if let Some(path) = paths.get(soldier_id) {
+                    for target_id in &target_ids {
+                        if !path.contains(target_id) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(source) = target_ids.first() {
+                    if let Some(path) = paths.get(source) {
+                        for target_id in &target_ids {
+                            if !path.contains(target_id) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    } else {
+                        valid = false;
+                    }
+                }
+                valid
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -800,14 +788,29 @@ impl GraphwarLevelManager {
 
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
 
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(modules),
-                    event_queue: event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5)),
-                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
-                );
+                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let terrain = Box::new(|| {
+                    GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5);
+                });
+
+                let accept = Box::new(|| {
+                    let soldier_manager = soldier_manager.borrow();
+                    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                    let mut valid = true;
+                    for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
+                        for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
+                            if let Some(path) = paths.get(&soldier_id) {
+                                if !path.contains(&opponent_id) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    valid
+                });
+                generator.generate_level_custom(terrain, accept);
+
                 state_manager.borrow_mut().start_game();
                 Some(())
             } else {
@@ -854,18 +857,48 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(6));
 
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
-                Box::new(|| {
-                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
-                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                    attempt.connected(modules, &ids, false)
-                }),
-            );
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let terrain = Box::new(|| {
+                GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
+            });
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_ids: Vec<_> = target_manager.get_all_targets().map(|id| *id).collect();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+                let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+
+                let mut valid = soldier_pos.pos_x < -10.0;
+                if let Some(path) = paths.get(soldier_id) {
+                    for target_id in &target_ids {
+                        if !path.contains(target_id) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(source) = target_ids.first() {
+                    if let Some(path) = paths.get(source) {
+                        for target_id in &target_ids {
+                            if !path.contains(target_id) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    } else {
+                        valid = false;
+                    }
+                }
+                valid
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -916,14 +949,29 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
                 turn_manager.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
 
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(modules),
-                    event_queue: event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5)),
-                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
-                );
+                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let terrain = Box::new(|| {
+                    GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5);
+                });
+
+                let accept = Box::new(|| {
+                    let soldier_manager = soldier_manager.borrow();
+                    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                    let mut valid = true;
+                    for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
+                        for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
+                            if let Some(path) = paths.get(&soldier_id) {
+                                if !path.contains(&opponent_id) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    valid
+                });
+                generator.generate_level_custom(terrain, accept);
+
                 state_manager.borrow_mut().start_game();
                 Some(())
             } else {
@@ -970,23 +1018,42 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
                 let radius = thread_rng().gen::<f64>() * 5.0 + 3.0;
                 obstacle_manager.borrow_mut().add_obstacle([0.0, 0.0], radius);
             });
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                terrain,
-                Box::new(|| {
-                    TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager)
-                        .barrier(modules, Barrier::HitOnly)
-                }),
-            );
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_id = target_manager.get_all_targets().next().unwrap();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let target_pos = pos_manager.get_position(*target_id).unwrap();
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+
+                let mut pos = Vector2D::new(soldier_pos.pos_x, soldier_pos.pos_y);
+                let step = (Vector2D::new(target_pos.pos_x, target_pos.pos_y) - pos).normalise() * 0.05;
+                let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+
+                for _ in 0..1000 {
+                    pos += step;
+                    if obstacle_manager.borrow().is_obstacle(&pos) {
+                        return true;
+                    }
+                    if pos.x > target_pos.pos_x {
+                        break;
+                    }
+                }
+                false
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -1030,18 +1097,48 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
-                Box::new(|| {
-                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
-                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                    attempt.connected(modules, &ids, false)
-                }),
-            );
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let terrain = Box::new(|| {
+                GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
+            });
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_ids: Vec<_> = target_manager.get_all_targets().map(|id| *id).collect();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+                let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+
+                let mut valid = soldier_pos.pos_x < -10.0;
+                if let Some(path) = paths.get(soldier_id) {
+                    for target_id in &target_ids {
+                        if !path.contains(target_id) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(source) = target_ids.first() {
+                    if let Some(path) = paths.get(source) {
+                        for target_id in &target_ids {
+                            if !path.contains(target_id) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    } else {
+                        valid = false;
+                    }
+                }
+                valid
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -1092,14 +1189,29 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
                 turn_manager.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
 
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(modules),
-                    event_queue: event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5)),
-                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
-                );
+                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let terrain = Box::new(|| {
+                    GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5);
+                });
+
+                let accept = Box::new(|| {
+                    let soldier_manager = soldier_manager.borrow();
+                    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                    let mut valid = true;
+                    for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
+                        for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
+                            if let Some(path) = paths.get(&soldier_id) {
+                                if !path.contains(&opponent_id) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    valid
+                });
+                generator.generate_level_custom(terrain, accept);
+
                 state_manager.borrow_mut().start_game();
                 Some(())
             } else {
@@ -1153,14 +1265,29 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
                 turn_manager.borrow_mut().set_turn_mode(TurnMode::SequentialTurns);
 
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(modules),
-                    event_queue: event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
-                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
-                );
+                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let terrain = Box::new(|| {
+                    GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
+                });
+
+                let accept = Box::new(|| {
+                    let soldier_manager = soldier_manager.borrow();
+                    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                    let mut valid = true;
+                    for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
+                        for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
+                            if let Some(path) = paths.get(&soldier_id) {
+                                if !path.contains(&opponent_id) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    valid
+                });
+                generator.generate_level_custom(terrain, accept);
+
                 state_manager.borrow_mut().start_game();
                 Some(())
             } else {
@@ -1204,18 +1331,28 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
             });
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                terrain,
-                Box::new(|| TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager).slope()),
-            );
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_id = target_manager.get_all_targets().next().unwrap();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let target_pos = pos_manager.get_position(*target_id).unwrap();
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+
+                let slope = (target_pos.pos_y - soldier_pos.pos_y) / (target_pos.pos_x - soldier_pos.pos_x);
+                slope.abs() > 0.1 && slope.abs() < 2.0
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -1259,18 +1396,57 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(6));
 
-            let generator = GraphwarLevelGenerator {
-                container: Rc::downgrade(modules),
-                event_queue: event_queue.clone(),
-            };
-            generator.generate_level_custom(
-                Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
-                Box::new(|| {
-                    let attempt = TargetAttempt::read(&target_manager, &soldier_manager, &pos_manager);
-                    let ids: Vec<_> = attempt.targets.get_all_targets().map(|target| *target).collect();
-                    attempt.connected(modules, &ids, true)
-                }),
-            );
+            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let terrain = Box::new(|| {
+                GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
+            });
+
+            let accept = Box::new(|| {
+                let target_manager = target_manager.borrow();
+                let soldier_manager = soldier_manager.borrow();
+                let pos_manager = pos_manager.borrow();
+
+                let target_ids: Vec<_> = target_manager.get_all_targets().map(|id| *id).collect();
+                let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
+
+                let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
+                let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+
+                let mut valid = soldier_pos.pos_x < -10.0;
+                if let Some(path) = paths.get(soldier_id) {
+                    for target_id in &target_ids {
+                        if !path.contains(target_id) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                }
+
+                let mut leftmost = None;
+                let mut min_x = 0.0;
+
+                for target_id in &target_ids {
+                    let target_pos = pos_manager.get_position(*target_id).unwrap();
+                    if leftmost.is_none() || target_pos.pos_x < min_x {
+                        leftmost = Some(target_id);
+                        min_x = target_pos.pos_x;
+                    }
+                }
+
+                if let Some(source) = leftmost {
+                    if let Some(path) = paths.get(source) {
+                        for target_id in &target_ids {
+                            if !path.contains(target_id) {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                valid
+            });
+            generator.generate_level_custom(terrain, accept);
+
             state_manager.borrow_mut().start_game();
             Some(())
         } else {
@@ -1319,14 +1495,29 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
                 mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(modules),
-                    event_queue: event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
-                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
-                );
+                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let terrain = Box::new(|| {
+                    GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
+                });
+
+                let accept = Box::new(|| {
+                    let soldier_manager = soldier_manager.borrow();
+                    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                    let mut valid = true;
+                    for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
+                        for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
+                            if let Some(path) = paths.get(&soldier_id) {
+                                if !path.contains(&opponent_id) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    valid
+                });
+                generator.generate_level_custom(terrain, accept);
+
                 state_manager.borrow_mut().start_game();
                 Some(())
             } else {
@@ -1379,14 +1570,29 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_axis_mode(AxisMode::OnlyMain);
                 mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(modules),
-                    event_queue: event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10)),
-                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
-                );
+                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let terrain = Box::new(|| {
+                    GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
+                });
+
+                let accept = Box::new(|| {
+                    let soldier_manager = soldier_manager.borrow();
+                    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                    let mut valid = true;
+                    for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
+                        for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
+                            if let Some(path) = paths.get(&soldier_id) {
+                                if !path.contains(&opponent_id) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    valid
+                });
+                generator.generate_level_custom(terrain, accept);
+
                 state_manager.borrow_mut().start_game();
                 Some(())
             } else {
@@ -1439,14 +1645,29 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_axis_mode(AxisMode::NoAxis);
                 mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
-                let generator = GraphwarLevelGenerator {
-                    container: Rc::downgrade(modules),
-                    event_queue: event_queue.clone(),
-                };
-                generator.generate_level_custom(
-                    Box::new(|| GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15)),
-                    Box::new(|| versus(&soldier_manager, modules, player_id, bot_id)),
-                );
+                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let terrain = Box::new(|| {
+                    GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15);
+                });
+
+                let accept = Box::new(|| {
+                    let soldier_manager = soldier_manager.borrow();
+                    let paths = GraphwarPathCalculator::calculate_paths(&Rc::downgrade(modules));
+                    let mut valid = true;
+                    for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
+                        for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
+                            if let Some(path) = paths.get(&soldier_id) {
+                                if !path.contains(&opponent_id) {
+                                    valid = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    valid
+                });
+                generator.generate_level_custom(terrain, accept);
+
                 state_manager.borrow_mut().start_game();
                 Some(())
             } else {
@@ -1460,7 +1681,7 @@ impl GraphwarLevelManager {
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_level_manager.rs"]
-mod tests;
+pub(crate) mod tests;
 
 /// Byte size of [`LevelData`] in 64-bit builds.
 pub const LEVEL_DATA_SIZE: usize = 64;

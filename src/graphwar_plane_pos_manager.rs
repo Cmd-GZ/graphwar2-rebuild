@@ -139,6 +139,8 @@ impl GraphwarPlanePosManager {
 
     /// Returns the position of `id`, if present.
     pub fn get_position(&self, id: u32) -> Option<PosDef> {
+        #[cfg(all(test, not(feature = "player-build")))]
+        crate::graphwar_level_manager::tests::position_read(self, id);
         self.data.lock().unwrap().get_position(id)
     }
 

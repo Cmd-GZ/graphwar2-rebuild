@@ -157,7 +157,7 @@ class GridReleaseTest(unittest.TestCase):
         }
 
         def end(fragment):
-            return inline_release_end(fragment, 0, 0x400, 0xC0, 0x80, registers=True)
+            return inline_release_end(fragment, 0, 0x400, 0xC0, 0x80, owner_reg=23)
 
         self.assertEqual(end(code), 56)
         for pc, inst in (
@@ -167,6 +167,44 @@ class GridReleaseTest(unittest.TestCase):
             (48, ("sub", "x8, x8, #1")),
             (52, ("str", "x8, [x22, #0x10]")),
             (56, ("ldr", "w8, [sp, #0x80]")),
+        ):
+            with self.subTest(pc=pc), self.assertRaises(AssertionError):
+                end(code | {pc: inst})
+
+    def test_release_with_root_in_x28_and_early_flag(self):
+        code = {
+            4: ("ldp", "x24, x20, [sp, #0x68]"),
+            8: ("adrp", "x26, #0x9000"),
+            12: ("ldr", "x23, [sp, #0x48]"),
+            16: ("ldr", "w25, [sp, #0x64]"),
+            20: ("ldr", "x26, [x26, #0xf48]"),
+            24: ("ldr", "x1, [sp, #0x200]"),
+            28: ("cbz", "x1, #0x2c"),
+            32: ("mov", "x0, x19"),
+            36: ("mov", "w2, #1"),
+            40: ("bl", "#0x400"),
+            44: ("ldr", "x8, [x22, #0x10]"),
+            48: ("sub", "x8, x8, #1"),
+            52: ("str", "x8, [x22, #0x10]"),
+            56: ("ldr", "x8, [x27, #0x10]"),
+            60: ("add", "x8, x8, #1"),
+            64: ("str", "x8, [x27, #0x10]"),
+            68: ("tbz", "w25, #0, #0x54"),
+        }
+
+        def end(fragment):
+            return inline_release_end(fragment, 0, 0x400, 0x98, 0x78, owner_reg=27, root=0x48)
+
+        self.assertEqual(end(code), 68)
+        for pc, inst in (
+            (12, ("ldr", "x23, [sp, #0x78]")),
+            (16, ("ldr", "w25, [sp, #0x98]")),
+            (28, ("cbz", "x1, #0x38")),
+            (52, ("str", "x8, [x27, #0x10]")),
+            (56, ("ldr", "x8, [x23, #0x10]")),
+            (64, ("str", "x8, [x22, #0x10]")),
+            (68, ("tbz", "w8, #0, #0x54")),
+            (68, ("tbz", "w25, #0, #0x58")),
         ):
             with self.subTest(pc=pc), self.assertRaises(AssertionError):
                 end(code | {pc: inst})

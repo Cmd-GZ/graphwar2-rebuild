@@ -10,7 +10,15 @@ import struct
 from collections import Counter
 from pathlib import Path
 
-from campaign_layout_edges import originals, open_player
+from campaign_layout_edges import (
+    Layout,
+    borrow_conflicts,
+    open_player,
+    originals,
+    player,
+    relative_locations,
+    run,
+)
 from campaign_setup_order import BOTS, ROOT, SOURCE
 from linux_oracle import _require as check
 
@@ -98,15 +106,17 @@ def source_sites():
     return sites
 
 
-def verify(tag, sites, groups, previous=False):
+def verify(tag, sites, groups, role="player"):
+    previous = role == "previous"
+    helpers_expected = {"previous": 14, "grouped": 10, "player": 0}[role]
     # The first GameState lookup has both a RefCell and an Option panic.
     pool = set(sites)
     starts = [x for x, c in sites if c == 37 and (x, 91) in pool]
     check(len(starts) == 21, (tag, starts))
     helpers = [site for site in sites if site[0] < starts[0]]
-    check(len(helpers) == (14 if previous else 10), (tag, helpers))
+    check(len(helpers) == helpers_expected, (tag, helpers))
     count = 0
-    for level, (setup, terrain, _, last_col) in enumerate(groups):
+    for level, (setup, terrain, layout, last_col) in enumerate(groups):
         first = starts[level]
         stop = starts[level + 1] if level < 20 else sites[-1][0] + 1
         block = [(line, col) for line, col in sites if first <= line < stop]
@@ -117,7 +127,13 @@ def verify(tag, sites, groups, previous=False):
             want = [(x - 1 if x == queue else x + int(x > queue), c) for x, c in setup]
             count += sum(x != y for x, y in zip(want, setup))
         prefix = relative(block[: len(setup)])
-        preset = relative(block[len(setup) : -1])
+        offset = len(setup) + (0 if previous else len(terrain))
+        preset = relative(block[len(setup) : offset])
+        placement = relative(block[offset:-1])
+        check(
+            placement == (layout if role == "player" else []),
+            (tag, level, "layout", placement, layout),
+        )
         check(prefix == want, (tag, level, "setup", prefix, want))
         check(preset == ([] if previous else terrain), (tag, level, "terrain", preset))
         check(
@@ -128,9 +144,68 @@ def verify(tag, sites, groups, previous=False):
     return count
 
 
+def spacing(base, source):
+    # Keep residual differences visible without prescribing source formatting.
+    stats = Counter()
+    offsets = {}
+    for row in anchors():
+        a, b = map(int, row["src_lines"].split("-"))
+        entries = [(line, col) for line, col in base if a <= line <= b]
+        block, source = source[: len(entries)], source[len(entries) :]
+        check(len(entries) == len(block), row)
+        for (i, col), (j, actual) in zip(
+            relative(entries), relative(block), strict=True
+        ):
+            check(col == actual, (row, col, actual))
+            if i != j:
+                kind = "start_game" if i == b - a else "body"
+                stats[kind] += 1
+                offsets.setdefault(kind, {}).setdefault(j - i, set()).add(
+                    int(row["level"])
+                )
+    check(not source, source)
+    for kind, groups in offsets.items():
+        print(
+            kind,
+            "line shift -> levels",
+            {k: sorted(v) for k, v in sorted(groups.items())},
+        )
+    return dict(stats)
+
+
+def link_layout(image, sites, groups, baseline=None):
+    """Require every static layout coordinate to occur in its own callback."""
+    vm = Layout(*image)
+    rows, points = run(vm, baseline)
+    borrows = borrow_conflicts(vm)
+    relative_locations(points, borrows)
+    offset = 0
+    for level, (setup, terrain, layout, _) in enumerate(groups):
+        offset += len(setup) + len(terrain)
+        expected = set(sites[offset : offset + len(layout)])
+        observed = {
+            position
+            for events in (points, borrows)
+            for (k, _, _), position in events.items()
+            if k == level
+        }
+        check(
+            observed == expected, (vm.tag, level, "layout sites", observed ^ expected)
+        )
+        offset += len(layout) + 1
+    check(offset == len(sites), ("unassigned sites", vm.tag))
+    print(vm.tag, "observed all 96 layout sites in their own levels")
+    return rows
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument(
+        "--execute-layout",
+        action="store_true",
+        help="match controlled failures to the tables of all originals and each --player",
+    )
     parser.add_argument("--player", action="append", type=Path, default=[])
     parser.add_argument(
         "--previous",
@@ -139,49 +214,77 @@ def main():
         default=[],
         help="ae0860ec before terrain callback recovery",
     )
+    parser.add_argument(
+        "--grouped",
+        action="append",
+        type=Path,
+        default=[],
+        help="96ca8be5 with shared layout helpers",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
     base = None
     seen = set()
-    for tag, machine, *_ in originals():
-        sites = locations(tag, machine)
+    baseline = None
+    for image in originals(all_layouts=args.execute_layout):
+        tag = image[0]
+        sites = locations(tag, image[1])
         if base is None:
             base = sites
+            groups = reference(base)
         check(sites == base, (tag, "original table differs"))
         print(tag, len(sites), "original sites")
+        if args.execute_layout:
+            rows = link_layout(image, sites, groups)
+            if baseline is None:
+                baseline = rows
+            check(rows == baseline, (tag, "original traces differ"))
         seen.add(tag)
-        del machine
+        del image
         gc.collect()
     check(seen == {"linux", "windows", "android", "mac_x86", "mac_arm"}, seen)
-    groups = reference(base)
     source = source_sites()
     verify("source", source, groups)
     print(
         "source",
         len(source),
-        "sites; compared 452 setup, 21 preset and 21 start columns",
+        "sites; compared 452 setup, 21 preset, 96 layout and 21 start columns",
+        "whole-level line deltas",
+        spacing(base, source),
     )
-    for previous, paths in ((False, args.player), (True, args.previous)):
+    images = set()
+    for role, paths in (
+        ("player", args.player),
+        ("grouped", args.grouped),
+        ("previous", args.previous),
+    ):
         for path in paths:
-            tag, machine, _ = open_player(path)
-            sites = locations(tag, machine)
-            diff = verify(tag, sites, groups, previous)
-            if not previous:
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            check(digest not in images, ("duplicate library", path))
+            images.add(digest)
+            execute = args.execute_layout and role == "player"
+            image = player(path, all_layouts=True) if execute else open_player(path)
+            tag = image[0]
+            sites = locations(tag, image[1])
+            diff = verify(tag, sites, groups, role)
+            if role == "player":
                 check(sites == source, (tag, "binary and source sites differ"))
+                if execute:
+                    link_layout(image, sites, groups, baseline)
             print(
-                "previous" if previous else "player",
+                role,
                 tag,
-                hashlib.sha256(path.read_bytes()).hexdigest(),
+                digest,
                 len(sites),
                 "sites",
                 diff,
                 "setup offsets different",
             )
-            del machine
+            del image
             gc.collect()
     print(
-        f"PASS originals={len(seen)} players={len(args.player)} previous={len(args.previous)}"
+        f"PASS originals={len(seen)} players={len(args.player)} previous={len(args.previous)} grouped={len(args.grouped)}"
     )
 
 

@@ -41,6 +41,10 @@ impl GraphwarLevelGenerator {
         mut terrain: Box<dyn FnMut() + '_>,
         mut accept: Box<dyn FnMut() -> bool + '_>,
     ) {
+        #[cfg(all(test, not(feature = "player-build")))]
+        if crate::graphwar_level_manager::tests::drive_layout(&self.container, &mut *accept) {
+            return;
+        }
         self.event_queue.borrow_mut().set_buffering(true);
         loop {
             self.event_queue.borrow_mut().clear_buffer();

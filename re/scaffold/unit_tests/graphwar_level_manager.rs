@@ -2,39 +2,123 @@
     use crate::_scaffold::level_catalog::*;
     use crate::_scaffold::re_meta::graphwar_level_manager::{Role, FUNCTIONS};
 
+    use crate::graphwar_game_server::GameServerData;
+    use crate::graphwar_server_connection_handler::ServerListener;
+    use std::io;
+    use std::net::{SocketAddr, TcpStream};
+
+    struct NoClients;
+
+    impl ServerListener for NoClients {
+        type Stream = TcpStream;
+
+        fn local_addr(&self) -> io::Result<SocketAddr> {
+            Ok(([127, 0, 0, 1], 0).into())
+        }
+
+        fn set_nonblocking(&self, _: bool) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
+            panic!("terrain generation should not poll the listener")
+        }
+    }
+
+    type Acceptance<'a> = &'a mut dyn FnMut() -> bool;
+    type Driver = Box<dyn FnOnce(&Modules, Acceptance<'_>)>;
+    type OnPosition = Box<dyn FnMut(&GraphwarPlanePosManager, u32)>;
+
+    thread_local! {
+        static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+        static ON_POSITION: RefCell<Option<OnPosition>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) fn drive_layout(
+        container: &std::rc::Weak<RefCell<GraphwarModuleContainer>>,
+        accept: Acceptance<'_>,
+    ) -> bool {
+        let Some(run) = DRIVER.take() else { return false };
+        run(&container.upgrade().unwrap(), accept);
+        true
+    }
+
+    pub(crate) fn position_read(manager: &GraphwarPlanePosManager, id: u32) {
+        ON_POSITION.with_borrow_mut(|slot| {
+            if let Some(observe) = slot {
+                observe(manager, id);
+            }
+        });
+    }
+
+    fn module<M: 'static>(modules: &Modules) -> Rc<RefCell<M>> {
+        modules.borrow().get_module().unwrap()
+    }
+
+    // Drive the real closure with the same managers and player IDs as the opening fixture.
+    fn with_layout(level: usize, run: impl FnOnce(&Modules, Acceptance<'_>) + 'static) {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                DRIVER.take();
+                ON_POSITION.take();
+            }
+        }
+
+        let _ids = crate::_scaffold::id_probe::IdProbe::install(2);
+        let mut data = GameServerData::new(Default::default(), Default::default());
+        data.assemble(|| Ok(NoClients), false).unwrap();
+        data.event_handler.process_events();
+        let state = module::<GraphwarGameStateManager>(&data.modules);
+        assert_eq!(state.borrow_mut().request_new_player(8), Some(90));
+        data.event_handler.process_events();
+
+        let _reset = Reset;
+        assert!(DRIVER.replace(Some(Box::new(run))).is_none());
+        assert!(GraphwarLevelManager::setup_level(
+            &format!("level_{level}"), 8, &data.modules, &data.event_queue, &mut data.event_handler,
+        ));
+        assert!(DRIVER.take().is_none());
+    }
+
     #[test]
     fn target_layout_keeps_the_three_shared_borrows_through_position_queries() {
-        use std::rc::Weak;
+        for level in [0, 1, 16] {
+            with_layout(level, |modules, check| {
+                let targets = module::<GraphwarTargetManager>(modules);
+                let soldiers = module::<GraphwarSoldierManager>(modules);
+                let positions = module::<GraphwarPlanePosManager>(modules);
+                let target = *targets.borrow().get_all_targets().next().unwrap();
+                let shooter = *soldiers.borrow().get_all_soldiers().next().unwrap();
+                positions.borrow().set_position(target, [16., 8., 0.5].into());
+                positions.borrow().set_position(shooter, [-16., 0., 0.5].into());
 
-        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::new(queue.clone());
-        let targets = GraphwarTargetManager::new(&mut handler, queue.clone(), Weak::new());
-        let soldiers = GraphwarSoldierManager::new(&mut handler, queue.clone(), Weak::new());
-        let positions = GraphwarPlanePosManager::new(&mut handler, queue);
-        let (target, shooter) = (u32::MAX, 1 << 31);
-        targets.borrow_mut().add_target(target);
-        soldiers.borrow_mut().add_soldier(shooter, 90);
-        positions.borrow().set_position(target, [16., 8., 0.5].into());
-        positions.borrow().set_position(shooter, [-16., 0., 0.5].into());
-        let locks = || [
-            targets.try_borrow_mut().is_err(),
-            soldiers.try_borrow_mut().is_err(),
-            positions.try_borrow_mut().is_err(),
-        ];
-        let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
-        assert_eq!(locks(), [true; 3]);
-        assert!(attempt.slope());
-        let one = attempt.single();
-        assert!(std::ptr::eq(&one.targets[0], targets.borrow().get_all_targets().next().unwrap()));
-        assert!(std::ptr::eq(&one.humans[0], soldiers.borrow().get_all_soldiers().next().unwrap()));
-        assert_eq!(locks(), [true; 3]);
-        drop(attempt);
-        assert_eq!(locks(), [false; 3]);
+                let seen = Rc::new(RefCell::new(Vec::new()));
+                let trace = seen.clone();
+                let registry = modules.clone();
+                ON_POSITION.set(Some(Box::new(move |manager, id| {
+                    let target_table = module::<GraphwarTargetManager>(&registry);
+                    let soldier_table = module::<GraphwarSoldierManager>(&registry);
+                    let pos_table = module::<GraphwarPlanePosManager>(&registry);
+                    assert!(std::ptr::eq(manager, &*pos_table.borrow()));
+                    assert!(target_table.try_borrow_mut().is_err());
+                    assert!(soldier_table.try_borrow_mut().is_err());
+                    assert!(pos_table.try_borrow_mut().is_err());
+                    trace.borrow_mut().push(id);
+                })));
+                assert!(check());
+                ON_POSITION.take();
+                assert_eq!(*seen.borrow(), [target, shooter]);
+                assert!(targets.try_borrow_mut().is_ok());
+                assert!(soldiers.try_borrow_mut().is_ok());
+                assert!(positions.try_borrow_mut().is_ok());
+            });
+        }
     }
 
     #[test]
     fn empty_multi_target_roster_still_checks_the_shooter_and_paths() {
-        let layout = CampaignLayout { humans: &[7], targets: &[] };
+        let layout = FixtureLayout { humans: &[7], targets: &[] };
         for leftmost in [false, true] {
             for (x, want) in [
                 (-11.0, true),
@@ -66,43 +150,184 @@
                 }
             }
         }
+
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        for level in [6, 8, 10, 13, 17] {
+            with_layout(level, |modules, check| {
+                let targets = module::<GraphwarTargetManager>(modules);
+                let soldiers = module::<GraphwarSoldierManager>(modules);
+                let positions = module::<GraphwarPlanePosManager>(modules);
+                let field = module::<GraphwarObstacleManager>(modules);
+                let ids: Vec<_> = targets.borrow().get_all_targets().copied().collect();
+                assert!(!ids.is_empty());
+                for entity_id in ids {
+                    targets.borrow_mut().handle_entity_removed_event(
+                        &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }),
+                    );
+                }
+                let id = *soldiers.borrow().get_all_soldiers().next().unwrap();
+                for x in [-11.0, f64::from_bits((-10.0_f64).to_bits() + 1), -10.0, 0.0, f64::NAN] {
+                    positions.borrow().set_position(id, [x, 0., 0.5].into());
+                    // Path calculation still reads the grid, even when x fails the cutoff.
+                    let writer = field.borrow_mut();
+                    assert!(catch_unwind(AssertUnwindSafe(&mut *check)).is_err());
+                    drop(writer);
+                    assert_eq!(check(), x < -10.0);
+                }
+            });
+        }
     }
 
     #[test]
     fn barrier_requires_exclusive_registry_access_and_releases_the_obstacle_handle() {
         use std::panic::{catch_unwind, AssertUnwindSafe};
-        use std::rc::Weak;
+        with_layout(12, |modules, check| {
+            let targets = module::<GraphwarTargetManager>(modules);
+            let soldiers = module::<GraphwarSoldierManager>(modules);
+            let positions = module::<GraphwarPlanePosManager>(modules);
+            let field = module::<GraphwarObstacleManager>(modules);
+            let target = *targets.borrow().get_all_targets().next().unwrap();
+            let shooter = *soldiers.borrow().get_all_soldiers().next().unwrap();
+            positions.borrow().set_position(target, [1., 0., 0.5].into());
+            positions.borrow().set_position(shooter, [-1., 0., 0.5].into());
+            let before = Rc::strong_count(&field);
+            assert!(!check());
+            let reader = modules.borrow();
+            assert!(catch_unwind(AssertUnwindSafe(&mut *check)).is_err());
+            drop(reader);
+            let writer = field.borrow_mut();
+            assert!(catch_unwind(AssertUnwindSafe(&mut *check)).is_err());
+            drop(writer);
+            assert!(!check());
+            assert!(modules.try_borrow_mut().is_ok());
+            assert_eq!(Rc::strong_count(&field), before);
+        });
+    }
 
-        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::new(queue.clone());
-        let targets = GraphwarTargetManager::new(&mut handler, queue.clone(), Weak::new());
-        let soldiers = GraphwarSoldierManager::new(&mut handler, queue.clone(), Weak::new());
-        let positions = GraphwarPlanePosManager::new(&mut handler, queue.clone());
-        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        let field = GraphwarObstacleManager::new(&mut handler, queue, Rc::downgrade(&modules));
-        modules.borrow_mut().add_module(field.clone());
-        targets.borrow_mut().add_target(19);
-        soldiers.borrow_mut().add_soldier(7, 90);
-        positions.borrow().set_position(19, [1., 0., 0.5].into());
-        positions.borrow().set_position(7, [-1., 0., 0.5].into());
-        let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
-        let before = Rc::strong_count(&field);
-        let check = || attempt.barrier(&modules, Barrier::HitOnly);
-        assert!(!check());
-        let reader = modules.borrow();
-        assert!(catch_unwind(AssertUnwindSafe(check)).is_err());
-        drop(reader);
-        let writer = field.borrow_mut();
-        assert!(catch_unwind(AssertUnwindSafe(check)).is_err());
-        drop(writer);
-        assert!(!check());
-        assert!(modules.try_borrow_mut().is_ok());
-        assert_eq!(Rc::strong_count(&field), before);
+    // Replay synthetic path responses and probe traces in the original iteration order.
+    // The live callbacks are exercised independently through with_layout.
+    struct FixtureLayout<'a> {
+        humans: &'a [u32],
+        targets: &'a [u32],
+    }
+
+    impl FixtureLayout<'_> {
+        /// Checks whether `source` reaches all `goals` in `paths`, returning `None` if `source` has no row.
+        fn reaches(
+            paths: &std::collections::HashMap<u32, Vec<u32>>,
+            source: u32,
+            goals: &[u32],
+        ) -> Option<bool> {
+            paths
+                .get(&source)
+                .map(|row| goals.iter().all(|target| row.contains(target)))
+        }
+
+        fn slope(&self, mut position: impl FnMut(u32) -> [f64; 2]) -> bool {
+            let b = position(self.targets[0]);
+            let a = position(self.humans[0]);
+            let slope = ((b[1] - a[1]) / (b[0] - a[0])).abs();
+            0.1 < slope && slope < 2.0
+        }
+
+        fn barrier<O, P>(
+            &self,
+            rule: Barrier,
+            mut position: impl FnMut(u32) -> [f64; 2],
+            obstacles: impl FnOnce() -> O,
+            paths: impl FnOnce() -> P,
+        ) -> bool
+        where
+            O: FnMut(&Vector2D<f64>) -> bool,
+            P: FnMut(u32, &[u32]) -> Option<bool>,
+        {
+            let shooter = self.humans[0];
+            let target: Vector2D<f64> = position(self.targets[0]).into();
+            let origin: Vector2D<f64> = position(shooter).into();
+            let direction = (target - origin).normalise();
+            let mut is_obstacle = obstacles();
+            let step = direction * 0.05;
+            let mut point = origin;
+            let mut blocked = false;
+            for _ in 0..1000 {
+                point += step;
+                blocked |= is_obstacle(&point);
+                if (matches!(rule, Barrier::HitOnly) && blocked) || point.x > target.x {
+                    break;
+                }
+            }
+            if matches!(rule, Barrier::HitOnly) {
+                return blocked;
+            }
+            let reached = paths()(shooter, &self.targets[..1]) == Some(true);
+            let separated = match rule {
+                Barrier::Beyond(dx) => origin.x < -dx && target.x > dx,
+                _ => true,
+            };
+            blocked && reached && separated
+        }
+
+        fn connected<P>(
+            &self,
+            leftmost: bool,
+            mut position: impl FnMut(u32) -> [f64; 2],
+            paths: impl FnOnce() -> P,
+        ) -> bool
+        where
+            P: FnMut(u32, &[u32]) -> Option<bool>,
+        {
+            let shooter = self.humans[0];
+            let x = position(shooter)[0];
+            let mut reaches = paths();
+            let from_shooter = reaches(shooter, self.targets) != Some(false);
+            let Some((&initial, rest)) = self.targets.split_first() else {
+                return x < -10.0 && from_shooter;
+            };
+            let from_target = if leftmost {
+                // Strict comparison preserves the first-seen target when x-coordinates tie.
+                let mut first = initial;
+                let mut left = position(first)[0];
+                for &target in rest {
+                    let tx = position(target)[0];
+                    if left > tx {
+                        first = target;
+                        left = tx;
+                    }
+                }
+                reaches(first, self.targets) != Some(false)
+            } else {
+                reaches(initial, self.targets) == Some(true)
+            };
+            x < -10.0 && from_shooter && from_target
+        }
+
+        fn versus(
+            humans: &[u32],
+            mut opponents: impl FnMut() -> Vec<u32>,
+            mut reaches: impl FnMut(u32, &[u32]) -> Option<bool>,
+        ) -> bool {
+            let mut ok = true;
+            for &source in humans {
+                for target in &opponents() {
+                    if reaches(source, std::slice::from_ref(target)) == Some(false) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            ok
+        }
+    }
+
+    enum Barrier {
+        HitOnly,
+        Reachable,
+        Beyond(f64),
     }
 
     // Keep the recorded iteration order for the path and position traces.
     fn fixture_accepts<P>(
-        layout: &CampaignLayout<'_>,
+        layout: &FixtureLayout<'_>,
         level: usize,
         opponents: impl FnMut() -> Vec<u32>,
         position: impl FnMut(u32) -> [f64; 2],
@@ -123,7 +348,7 @@
             6 | 17 => layout.connected(true, position, paths),
             8 | 10 | 13 => layout.connected(false, position, paths),
             5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => {
-                CampaignLayout::versus(layout.humans, opponents, paths())
+                FixtureLayout::versus(layout.humans, opponents, paths())
             }
             _ => unreachable!("invalid campaign index"),
         }
@@ -157,7 +382,7 @@
             let row: Value = serde_json::from_str(raw).unwrap();
             let ids = |k: &str| serde_json::from_value::<Vec<u32>>(row[k].clone()).unwrap();
             let level = row["level"].as_u64().unwrap() as usize;
-            let layout = CampaignLayout {
+            let layout = FixtureLayout {
                 humans: &ids("humans"),
                 targets: &ids("targets"),
             };
@@ -192,7 +417,7 @@
                     if !paths.is_empty() {
                         lookups.push(source);
                     }
-                    CampaignLayout::reaches(&paths, source, goals)
+                    FixtureLayout::reaches(&paths, source, goals)
                 };
                 let mut positions = Vec::new();
                 let accept = fixture_accepts(
@@ -222,13 +447,13 @@
                     let soldiers = soldiers.borrow();
                     let humans = soldiers.get_soldiers_from_owner(90);
                     let mut queries = 0;
-                    let accepted = CampaignLayout::versus(
+                    let accepted = FixtureLayout::versus(
                         &humans,
                         || {
                             queries += 1;
                             soldiers.get_soldiers_from_owner(bot)
                         },
-                        |id, goals| CampaignLayout::reaches(&paths, id, goals),
+                        |id, goals| FixtureLayout::reaches(&paths, id, goals),
                     );
                     assert_eq!(queries, layout.humans.len(), "{name} opponent queries");
                     assert_eq!(json!(accepted), c["accept"], "{name} versus");
@@ -277,11 +502,10 @@
             let bot_player = 91 + SETUPS[level].soldiers;
             let (humans, bots): (Vec<_>, Vec<_>) =
                 soldier_ids.into_iter().partition(|&id| id <= bot_player);
-            let layout = CampaignLayout {
+            let layout = FixtureLayout {
                 humans: &humans,
                 targets: &targets,
             };
-            let soldiers = fixture_soldiers(&humans, &bots, bot_player);
             let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
             let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
             let mut handler = GraphwarEventHandler::new(queue.clone());
@@ -290,14 +514,14 @@
             let obstacles = GraphwarObstacleManager::new(&mut handler, queue, container.clone());
             modules.borrow_mut().add_module(positions.clone());
             modules.borrow_mut().add_module(obstacles.clone());
-            for round in rounds {
+            for round in &rounds {
                 obstacles.borrow().clear_obstacles();
                 for &[x, y, r] in round[0].obstacles.as_ref().unwrap() {
                     obstacles.borrow().add_obstacle([x, y], r);
                 }
                 for candidate in round {
                     attempts += 1;
-                    for (id, x, y, r) in candidate.positions {
+                    for &(id, x, y, r) in &candidate.positions {
                         positions.borrow().set_position(id, [x, y, r].into());
                     }
                     let mut called = false;
@@ -307,7 +531,7 @@
                         || bots.clone(),
                         |id| {
                             let p = positions.borrow().get_position(id).unwrap();
-                        let (x, y) = (p.pos_x, p.pos_y);
+                            let (x, y) = (p.pos_x, p.pos_y);
                             [x, y]
                         },
                         |xy| obstacles.borrow().is_obstacle(&xy.into()),
@@ -319,22 +543,49 @@
                                 candidate.paths.as_ref().unwrap(),
                                 "level_{level} attempt {attempts}"
                             );
-                            move |id, goals: &[u32]| CampaignLayout::reaches(&paths, id, goals)
+                            move |id, goals: &[u32]| FixtureLayout::reaches(&paths, id, goals)
                         },
                     );
                     assert_eq!(called, candidate.paths.is_some());
                     assert_eq!(accept, candidate.accept, "level_{level} attempt {attempts}");
                     if !bots.is_empty() {
-                        assert_eq!(
-                            versus(&soldiers, &modules, 90, bot_player),
-                            candidate.accept,
-                            "level_{level} live attempt {attempts}"
-                        );
                         versus_attempts += 1;
                     }
                     path_calls += usize::from(called);
                 }
             }
+            with_layout(level, move |modules, check| {
+                let roster = module::<GraphwarTargetManager>(modules);
+                let positions = module::<GraphwarPlanePosManager>(modules);
+                let obstacles = module::<GraphwarObstacleManager>(modules);
+                let actual: Vec<_> = roster.borrow().get_all_targets().copied().collect();
+                assert_eq!(actual.len(), targets.len());
+                // Random table iteration can change both the surviving single soldier and
+                // target order. Match each role separately before loading the positions.
+                let soldiers = module::<GraphwarSoldierManager>(modules);
+                let mut remap: HashMap<_, _> = targets.into_iter().zip(actual).collect();
+                for (player, recorded) in [(90, humans), (bot_player, bots)] {
+                    let current = soldiers.borrow().get_soldiers_from_owner(player);
+                    assert_eq!(current.len(), recorded.len(), "level_{level} roster");
+                    for (old, new) in recorded.into_iter().zip(current) {
+                        assert!(remap.insert(old, new).is_none());
+                    }
+                }
+                for round in rounds {
+                    obstacles.borrow().clear_obstacles();
+                    for &[x, y, r] in round[0].obstacles.as_ref().unwrap() {
+                        obstacles.borrow().add_obstacle([x, y], r);
+                    }
+                    for candidate in round {
+                        positions.borrow().data.lock().unwrap().positions.clear();
+                        for (id, x, y, r) in candidate.positions {
+                            let id = remap[&id];
+                            positions.borrow().set_position(id, [x, y, r].into());
+                        }
+                        assert_eq!(check(), candidate.accept, "level_{level} live candidate");
+                    }
+                }
+            });
         }
         assert_eq!((attempts, path_calls), (105, 100));
         assert_eq!(versus_attempts, 8);
@@ -342,32 +593,29 @@
 
     #[test]
     fn versus_rechecks_paths_and_soldier_ownership() {
-        // Linux level_5 (0x4a0db0) with native paths (0x467530).
-        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let mut handler = GraphwarEventHandler::new(queue.clone());
-        let positions = GraphwarPlanePosManager::with_queue(queue.clone());
-        let obstacles = GraphwarObstacleManager::new(&mut handler, queue, Rc::downgrade(&modules));
-        let soldiers = fixture_soldiers(&[91, 92], &[94, 95], 93);
-        for (id, x, y) in [(91, -16., -8.), (92, -16., 8.), (94, 16., -8.), (95, 16., 8.)] {
-            positions.borrow().set_position(id, [x, y, 0.5].into());
-        }
-        modules.borrow_mut().add_module(positions);
-        modules.borrow_mut().add_module(obstacles.clone());
-        assert!(versus(&soldiers, &modules, 90, 93));
-        for y in [8., -8.] {
-            obstacles.borrow().add_obstacle([16., y], 2.);
-            assert!(!versus(&soldiers, &modules, 90, 93));
-            obstacles.borrow().clear_obstacles();
-        }
-        assert!(versus(&soldiers, &modules, 90, 93));
+        with_layout(5, |modules, check| {
+            let soldiers = module::<GraphwarSoldierManager>(modules);
+            let positions = module::<GraphwarPlanePosManager>(modules);
+            let obstacles = module::<GraphwarObstacleManager>(modules);
+            assert_eq!(soldiers.borrow().get_soldier_owner(95), Some(93));
+            for (id, x, y) in [(91, -16., -8.), (92, -16., 8.), (94, 16., -8.), (95, 16., 8.)] {
+                positions.borrow().set_position(id, [x, y, 0.5].into());
+            }
+            assert!(check());
+            for y in [8., -8.] {
+                obstacles.borrow().add_obstacle([16., y], 2.);
+                assert!(!check());
+                obstacles.borrow().clear_obstacles();
+            }
+            assert!(check());
 
-        // Keep the blocked soldier in the grid while changing its owner.
-        obstacles.borrow().add_obstacle([16., 8.], 2.);
-        for (owner, expected) in [(93, false), (800, true), (93, false)] {
-            soldiers.borrow_mut().set_silent(95, owner);
-            assert_eq!(versus(&soldiers, &modules, 90, 93), expected);
-        }
+            // Keep the blocked soldier in the grid while changing its owner.
+            obstacles.borrow().add_obstacle([16., 8.], 2.);
+            for (owner, expected) in [(93, false), (800, true), (93, false)] {
+                soldiers.borrow_mut().set_silent(95, owner);
+                assert_eq!(check(), expected);
+            }
+        });
     }
 
     #[test]
@@ -530,30 +778,7 @@
     #[test]
     fn linux_terrain_handles_and_obstacle_bits() {
         use crate::_scaffold::server_scope::ServerScope;
-        use crate::graphwar_game_server::GameServerData;
-        use crate::graphwar_server_connection_handler::ServerListener;
-        use std::io;
-        use std::net::{SocketAddr, TcpStream};
         use std::panic::{catch_unwind, AssertUnwindSafe};
-
-        struct NoClients;
-
-        impl ServerListener for NoClients {
-            type Stream = TcpStream;
-
-            fn local_addr(&self) -> io::Result<SocketAddr> {
-                Ok(([127, 0, 0, 1], 0).into())
-            }
-
-            fn set_nonblocking(&self, _: bool) -> io::Result<()> {
-                Ok(())
-            }
-
-            fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
-                panic!("terrain generation should not poll the listener")
-            }
-        }
-
 
         #[derive(serde::Deserialize)]
         struct Terrain {

@@ -48,11 +48,11 @@ def grid(path):
     if clean.inline_load:
         # Both stores follow the reachable update call. Dropping just one
         # should leave exactly its corresponding borrow outstanding.
-        releases = (
-            ((16, 0xF9000AC8), (4, 0xF9000AE8))
-            if clean.inline_regs
-            else ((20, 0xF9000928), (4, 0xF9000928))
-        )
+        releases = {
+            None: ((20, 0xF9000928), (4, 0xF9000928)),
+            23: ((16, 0xF9000AC8), (4, 0xF9000AE8)),
+            27: ((16, 0xF9000AC8), (4, 0xF9000B68)),
+        }[clean.owner_reg]
         for (offset, store), leaked in zip(releases, ((1, 0, 0), (0, 2**64 - 1, 0)), strict=True):
             bad = Grid(path, old_lazy=True)
             pc = bad.end - offset

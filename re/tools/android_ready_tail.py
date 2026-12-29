@@ -190,6 +190,7 @@ class Tail(Image):
             ):
                 eq(self.names[pc].endswith(f"::{name}>>::check_rtti"), True)
         self.root_save = None if self.original or self.old else self.saved_root()
+        self.grid_root = None
         self.binding_load = None if self.original else self.hoisted_binding(layout.got)
         self.stop_cast = one("core::result::unwrap_failed")
         self.stop_miss = one("core::option::unwrap_failed")
@@ -227,26 +228,41 @@ class Tail(Image):
             ("mov", f"w8, #{self.live:#x}"),
             ("ldr", f"x{reg}, [x{reg}, #{got & 0xFFF:#x}]"),
         ]
-        (start,) = [
-            p
-            for p in range(self.ready, self.first - 8, 4)
-            if self.code[p] == prefix[0] and self.code[p + 8] == prefix[2]
+        (start, load), = [
+            (p, p + gap)
+            for gap in (8, 12)
+            for p in range(self.ready, self.first - gap, 4)
+            if self.code[p] == prefix[0] and self.code[p + gap] == prefix[2]
         ]
         self.loads_live = self.code[start + 4] == prefix[1]
-        if not self.loads_live:
-            # ready may fetch BINDING after updating the player buttons.
-            # Check the offset at each Callable drop in the executed tail.
+        if load == start + 12:
+            # The inlined grid restores self and a flag across the BINDING load.
+            eq((reg, self.owner, self.root_save), (26, 23, None))
+            eq(self.code[start + 4], ("ldr", "x23, [sp, #0x48]"))
+            eq(self.code[start + 8], ("ldr", "w25, [sp, #0x64]"))
+            capture = self.ready + 0x28
+            eq(self.code[capture], ("mov", "x28, x0"))
+            (save,) = [
+                pc for pc in range(capture + 4, start, 4)
+                if self.code[pc] == ("str", "x28, [sp, #0x48]")
+            ]
+            check_preserved(self, capture + 4, save, 28)
+            check_preserved(self, start + 8, self.first, self.owner)
+            self.grid_root = capture, save
+        elif not self.loads_live:
             op, args = self.code[start + 4]
             eq(op, "add")
             eq(re.fullmatch(r"x20, sp, #0x[0-9a-f]+", args) is not None, True)
             eq(reg != 20, True)
+        if not self.loads_live:
+            # The live byte address is formed at each Callable drop.
             for pc in range(self.first, self.end, 4):
                 if self.code[pc] == ("ldr", f"x8, [x{reg}, #0xb10]"):
                     eq(self.code[pc - 16], prefix[1])
                     eq(self.code[pc - 12], ("add", f"x8, x{reg}, x8"))
-        check_preserved(self, start + 12, self.end, reg)
+        check_preserved(self, load + 4, self.end, reg)
         print(f"hoisted BINDING at {start:#x} via {got:#x} in x{reg}")
-        return start, reg
+        return start, load + 4, reg
 
     def step(self, uc, pc, *_):
         if pc == self.weak:
@@ -451,9 +467,15 @@ class Tail(Image):
         self.guard_at = self.token = None
         self.constructing = False
         self.failure = failure
+        if self.grid_root:
+            capture, save = self.grid_root
+            self.put(0, self.root)
+            self.execute(capture, capture + 4)
+            self.execute(save, save + 4)
+            self.put(self.owner, 0)
         if self.binding_load:
-            start, reg = self.binding_load
-            self.execute(start, start + 12)
+            start, end, reg = self.binding_load
+            self.execute(start, end)
             eq(self.get(reg), self.binding)
             if self.loads_live:
                 eq(self.get(8), self.live)
@@ -466,6 +488,8 @@ class Tail(Image):
             self.put(21, self.root + 0x40)
             self.wq(SP + 0x60, self.root)
             self.put(23, SP + 0x140)
+        elif self.grid_root:
+            eq(self.get(self.owner), self.root)
         elif self.root_save:
             capture, save = self.root_save
             self.put(0, self.root)

@@ -17,6 +17,7 @@ from pathlib import Path
 
 from campaign_dispatch import calls
 from campaign_open_oracle import Predicate, callbacks
+from campaign_setup_order import BOTS
 from crossarch_emu import A64
 from level_shims import ROOT, read
 from linux_oracle import LinuxOracle
@@ -68,7 +69,7 @@ def q(*xs):
     return struct.pack(f"<{len(xs)}Q", *xs)
 
 
-def originals():
+def originals(*, all_layouts=False):
     rows = {
         int(r["level"]): r
         for r in read(ROOT / "campaign_callbacks.tsv")
@@ -96,7 +97,7 @@ def originals():
             )
             mac_imports(m, mutexes={})
         targets = {}
-        for k in LEVELS:
+        for k in range(21) if all_layouts else LEVELS:
             table = tables[k]
             pc = int(table["windows_body"] if tag == "windows" else rows[k][tag], 16)
             check(m.rq(int(table[tag + "_vt"], 16) + 32) == pc, (tag, k, "FnMut slot"))
@@ -142,7 +143,7 @@ def open_player(path):
     return tag, m, syms
 
 
-def player(path):
+def player(path, grouped=False, *, all_layouts=False):
     tag, m, symbols = open_player(path)
 
     def one(suffix):
@@ -150,20 +151,76 @@ def player(path):
         check(len(group) == 1, (suffix, sorted(group)))
         return group.pop()
 
-    legacy = any(n.endswith("::TargetAttempt::barrier") for _, n in symbols)
+    legacy = any(
+        n.endswith("::GraphwarPlanePosManager::get_position") for _, n in symbols
+    )
     if legacy:
         check(tag == "linux" and rustc_196(path), "unsupported legacy compiler")
 
     def method(s):
         return one(s.replace(">::", "::") if legacy else s)
 
+    pos = method("::GraphwarPlanePosManager>::get_position")
+    # Grouped builds share three layout helpers and a smaller set of
+    # failure sites. Never let a new image opt into that reduced check.
+    attempts = {}
+    for name in ("slope", "barrier", "connected"):
+        suffix = ("::TargetAttempt::" if legacy else "::TargetAttempt>::") + name
+        entries = {pc for pc, n in symbols if n.endswith(suffix)}
+        check(
+            len(entries) == int(grouped),
+            (tag, "layout role", grouped, suffix, sorted(entries)),
+        )
+        if grouped:
+            attempts[name] = entries.pop()
+    targets = {}
+    paths = method("::GraphwarPathCalculator>::calculate_paths")
+    check(not (all_layouts and grouped), "full entry check requires per-level closures")
+    levels = (0, *BARRIERS, *MULTI) if grouped else LEVELS
+    if all_layouts:
+        levels = range(21)
+    for k in levels:
+        suffix = f"::GraphwarLevelManager>::setup_level_{k}::{{closure#1}}"
+        if legacy:
+            # Both FnMut implementations can have the same demangled name.
+            callee = paths if k in BOTS else pos
+            if grouped:
+                name = (
+                    "slope"
+                    if k in SLOPES
+                    else "barrier"
+                    if k in BARRIERS
+                    else "connected"
+                )
+                callee = attempts[name]
+            suffix = suffix.replace(">::", "::").replace("{closure#1}", "{{closure}}")
+            choices = {addr for addr, n in symbols if n.endswith(suffix)}
+            if k == 3:
+                # The other closure generates terrain. This one just returns true.
+                [pc] = [a for a in choices if not list(calls(m, a))]
+            else:
+                [pc] = [
+                    a for a in choices if callee in {dst for _, _, dst in calls(m, a)}
+                ]
+        else:
+            pc = one(suffix)
+        targets[k] = pc
+    if not grouped:
+        check(
+            len(set(targets.values())) == len(levels), (tag, "layout aliases", targets)
+        )
+
     if legacy:
         picks = {
             a for a, n in symbols if n.endswith("::GraphwarModuleContainer::get_module")
         }
-        [oget] = [
-            t for _, _, t in calls(m, method("::TargetAttempt>::barrier")) if t in picks
-        ]
+        lookup = set()
+        for owner in (
+            [attempts["barrier"]] if grouped else [targets[k] for k in BARRIERS]
+        ):
+            [target] = [t for _, _, t in calls(m, owner) if t in picks]
+            lookup.add(target)
+        [oget] = lookup
     else:
         [oget] = {
             a
@@ -171,27 +228,6 @@ def player(path):
             if "::GraphwarModuleContainer>::get_module::<" in n
             and n.endswith("::GraphwarObstacleManager>")
         }
-    # Check one slope entry only. Do not assume distinct symbols for 1 and 16.
-    targets = {}
-    for k in (0, *BARRIERS, *MULTI):
-        suffix = f"::GraphwarLevelManager>::setup_level_{k}::{{closure#1}}"
-        if legacy:
-            # Both FnMut implementations have the same demangled name.
-            method_name = (
-                "slope" if k == 0 else "barrier" if k in BARRIERS else "connected"
-            )
-            callee = method("::TargetAttempt>::" + method_name)
-            suf = suffix.replace(">::", "::").replace("{closure#1}", "{{closure}}")
-            [pc] = {
-                pc
-                for pc, n in symbols
-                if n.endswith(suf) and callee in {dst for _, _, dst in calls(m, pc)}
-            }
-        else:
-            pc = one(suffix)
-        targets[k] = pc
-    pos = method("::GraphwarPlanePosManager>::get_position")
-    paths = method("::GraphwarPathCalculator>::calculate_paths")
     err = [
         one(x)
         for x in (
@@ -442,10 +478,10 @@ def check_original(case, value, sequence, samples):
                 )
 
 
-def run(vm, baseline=None):
+def run(vm, baseline=None, grouped=False):
     rows = {}
     points = {}
-    for case in cases(vm.targets):
+    for case in cases(LEVELS if not grouped else vm.targets):
         level, mode, x = case
         key = (level, mode, x.hex())
         value, sequence, samples = vm.run(*case)
@@ -462,11 +498,72 @@ def run(vm, baseline=None):
         if vm.location:
             points[key] = vm.location
     check(
-        (len(rows), len(points)) == ((113, 66) if baseline is None else (101, 56)),
+        (len(rows), len(points)) == ((101, 56) if grouped else (113, 66)),
         vm.tag,
     )
     print(vm.tag, len(rows), "layouts,", len(points), "panic locations")
     return rows, points
+
+
+def borrow_conflicts(vm):
+    """Stop at the first failed RefCell read. Do not unwind artificial handles."""
+    m = vm.m
+    check(set(vm.targets) == {*LEVELS, *BOTS, 3} == set(range(21)), vm.targets)
+    check(len(set(vm.targets.values())) == 21, ("aliased layouts", vm.targets))
+    points = {}
+    controls = 0
+    for level in range(21):
+        # Target callbacks capture the three tables in order. Bot callbacks
+        # only borrow soldiers here. Level 3 ignores even a busy environment.
+        bot = level in BOTS
+        slots = (vm.soldiers, vm.modules, 90, 93) if bot else vm.refs[:4]
+        m.wr(vm.env + 48, q(*slots))
+        for busy in (MAX, (1 << 63) - 1):
+            for mask in (2,) if bot else range(1, 8):
+                key = (level, mask, busy)
+                before = [busy if mask & (1 << i) else 0 for i in range(len(vm.refs))]
+                for ptr, value in zip(vm.refs, before, strict=True):
+                    m.wr(ptr, q(5, 3, value))
+                vm.requests = []
+                vm.location = None
+                try:
+                    result = m.invoke(vm.targets[level], vm.env)
+                except Stop as stop:
+                    check(level != 3 and vm.location is not None, (key, stop))
+                    first = before.index(busy)
+                    if not bot:
+                        before[:first] = [1] * first
+                    failure = "panic_already_mutably_borrowed"
+                    check(stop.args == (failure,), (key, stop))
+                    check(
+                        vm.requests == [(failure, tuple(before), 0)], (key, vm.requests)
+                    )
+                    points[key] = vm.location
+                else:
+                    value = (result[0] if vm.tag == "windows" else result) & 255
+                    check(level == 3 and value == 1 and not vm.requests, (key, value))
+                    check(vm.hold() == tuple(before), (key, vm.hold()))
+                    controls += 1
+    check((len(points), controls) == (184, 14), (vm.tag, len(points), controls))
+    print(vm.tag, len(points), "borrow failures,", controls, "constant controls")
+    return points
+
+
+def relative_locations(points, borrows):
+    # Several scenarios hit the same panic. Count distinct source coordinates
+    # separately from the number of times execution stopped there.
+    reads = set(borrows.values())
+    later = set(points.values())
+    counts = len(reads), len(later), len(reads | later)
+    check(counts == (44, 52, 96), ("layout coverage", counts))
+    # First RefCell read per callback. Use the same origin for all failures,
+    # including the roster and obstacle checks after the borrows succeed.
+    anchors = {k: borrows[k, 2 if k in BOTS else 1, MAX][0] for k in (*LEVELS, *BOTS)}
+    return {
+        key: (line - anchors[key[0]], col)
+        for group in (points, borrows)
+        for key, (line, col) in group.items()
+    }
 
 
 def previous(vm):
@@ -532,40 +629,56 @@ def empty_targets():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", required=True, action="store_true")
-    for kind in ("player", "previous"):
-        parser.add_argument("--" + kind, type=Path, action="append", default=[])
+    for kind, role in (
+        ("player", "per-level closures, including all 21 entry checks"),
+        ("grouped", "shared helpers with empty-target handling, e.g. 96ca8be5"),
+        ("previous", "shared helpers before the empty-target fix, e.g. 341e8ee4"),
+    ):
+        parser.add_argument(
+            "--" + kind, type=Path, action="append", default=[], help=role
+        )
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
     baseline = None
-    for image in originals():
-        rows, points = run(Layout(*image))
+    for image in originals(all_layouts=True):
+        vm = Layout(*image)
+        rows, points = run(vm)
+        borrows = borrow_conflicts(vm)
         if baseline is None:
-            baseline = rows, points
+            baseline = rows, points, borrows
+            want = relative_locations(points, borrows)
             for k in LEVELS:
                 print(
                     "level",
                     k,
                     [(mode, loc) for (i, mode, x), loc in points.items() if k == i],
                 )
-        check((rows, points) == baseline, (image[0], "reference disagreement"))
-        del image
+        check((rows, points, borrows) == baseline, (image[0], "reference disagreement"))
+        del vm, image
     empty_targets()
     seen = set()
-    for path in args.previous + args.player:
+    for path in args.previous + args.grouped + args.player:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         check(digest not in seen, ("repeated library", path))
         seen.add(digest)
         print("checking", path.name, digest)
-        vm = Layout(*player(path))
+        grouped = path in args.previous or path in args.grouped
+        vm = Layout(*player(path, grouped, all_layouts=not grouped))
         if path in args.previous:
             previous(vm)
         else:
-            run(vm, baseline[0])
+            _, points = run(vm, baseline[0], grouped)
+            if not grouped:
+                actual = relative_locations(points, borrow_conflicts(vm))
+                check(
+                    actual == want,
+                    (vm.tag, "layout failure locations", actual.items() ^ want.items()),
+                )
         del vm
         gc.collect()
     print(
-        f"PASS originals={len(ORIGINALS)} players={len(args.player)} previous={len(args.previous)}"
+        f"PASS originals={len(ORIGINALS)} players={len(args.player)} previous={len(args.previous)} grouped={len(args.grouped)}"
     )
 
 
