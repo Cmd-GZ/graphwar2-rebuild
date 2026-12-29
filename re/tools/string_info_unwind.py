@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Compare input ownership and load timing for four String-plus-ID notifications.
+"""Compare input ownership and load timing for a name request and four notifications.
 
 Drive 59 upstream and 51/53/55/60 downstream. Replace the ID plus the
 entire String header with a second guest-owned value at a borrow boundary.
 The swap is synthetic. Neither the host nor an actual peer changes a value
-after it has moved. In x86_64 manager conflicts, route the intercepted panic
-to its caller's LSDA pad with a synthetic exception. Stop at the call to
+after it has moved. On x86_64 and ARM64, route the manager borrow panic to
+its caller's LSDA pad with a synthetic exception. Stop at the call to
 _Unwind_Resume. No OS unwinder, networking, or guest process is involved.
 Use --early for the normal release role, --player for the target split,
-and --deferred for the separate Linux O2 experiment.
+and --deferred or --before-lock for Linux or Android O2, respectively.
 """
 
 import argparse
@@ -17,6 +17,7 @@ from hashlib import sha256
 from pathlib import Path
 from struct import pack, unpack
 
+from android_grid import symbols
 from appearance_sync import GRAPHICS, bindings
 from history_recording_pair import ArmRoom, LinuxRoom, arm_targets
 from linux_oracle import LinuxOracle
@@ -27,9 +28,11 @@ from unicorn import arm64_const as a
 from unicorn import x86_const as x
 from v3_gap_b6_backend_drop import (
     Elf,
+    disasm_arm64,
     disasm_x64,
     parse_elf_eh_frame,
     parse_lsda,
+    resolve_arm64_call,
     resolve_x64_call,
 )
 
@@ -45,6 +48,14 @@ LANDINGS = {
     55: (0x3E4897, 0x3E55AD),
     59: (0x3E1CB7, 0x3E2203),
     60: (0x3E48CD, 0x3E5539),
+}
+# Original ARM64 panic call, landing pad and first strong-reference drop.
+ARM_SITES = {
+    51: (0x3E8C44, 0x3E93A0, 0x3E93B0),
+    53: (0x3E8BB8, 0x3E94B8, 0x3E94C8),
+    55: (0x3E8A98, 0x3E9728, 0x3E9738),
+    59: (0x3E6248, 0x3E67E0, 0x3E67F0),
+    60: (0x3E8AC8, 0x3E96B0, 0x3E96C0),
 }
 NAME = "GraphwarNameManager"
 INDEX = {51: 0, 53: 1, 55: 2, 60: 0, 59: 0}
@@ -117,6 +128,40 @@ def ex_table(m, path, panic, entries):
     return sites, stops
 
 
+def arm_ex_table(m, panic, entries):
+    names = symbols(m)
+
+    def unique(name):
+        [pc] = [pc for pc, _, n in names if n == name]
+        return pc
+
+    resume = unique("_Unwind_Resume")
+    assert panic == unique("core::cell::panic_already_borrowed")
+    sec = m.secmap[".eh_frame"]
+    frames = parse_elf_eh_frame(m.data, sec["off"], sec["size"], sec["va"])
+    sites = {}
+    exits = {}
+    for start in entries:
+        lo, hi, lsda = frames[start]
+        assert lo == start and hi > lo and lsda
+        rows = parse_lsda(m.rd(lsda, 16384), lo, lsda)
+        exits[start] = set()
+        for i in disasm_arm64(m.rd(lo, hi - lo), lo):
+            if i.mnemonic != "bl":
+                continue
+            target = resolve_arm64_call(i)
+            if target == resume:
+                exits[start].add(i.address)
+            if target != panic:
+                continue
+            [(_, end, pad, action)] = [r for r in rows if r[0] <= i.address < r[1]]
+            assert not action and lo <= pad < hi and pad % 4 == 0
+            assert i.address + i.size <= end
+            sites[start, i.address + i.size] = (i.address, pad)
+        assert exits[start] and any(k[0] == start for k in sites)
+    return sites, exits, unique("__rustc::__rust_dealloc")
+
+
 class Stop(Exception):
     pass
 
@@ -171,7 +216,22 @@ class Compare:
         self.event = m.alloc(72)
         self.stream = m.alloc(16)
         self.unwind = False
-        if not arm:
+        if arm:
+            self.sites, self.exits, dealloc = arm_ex_table(
+                m, panic, [self.up, m.remote]
+            )
+            for pc in set.union(*self.exits.values()):
+                m.uc.hook_add(UC_HOOK_CODE, self.resume, begin=pc, end=pc)
+            m.uc.hook_add(UC_HOOK_CODE, self.arm_dealloc, begin=dealloc, end=dealloc)
+            imported = m._do_import
+
+            def arm_import(name):
+                if self.active and self.unwind and name == "free":
+                    self.frees.append(m.uc.reg_read(self.args[0]))
+                return imported(name)
+
+            m._do_import = arm_import
+        else:
             self.sites, stops = ex_table(m, path, panic, [self.up, m.remote])
             for pc in stops:
                 m.uc.hook_add(UC_HOOK_CODE, self.resume, begin=pc, end=pc)
@@ -288,6 +348,14 @@ class Compare:
         self.first_call = (key & 0xFFFFFFFF, self.string(src))
         self.record(u, "set")
 
+    def arm_dealloc(self, u, *_):
+        if self.active and self.unwind:
+            ptr, cap, align = (u.reg_read(r) for r in self.args)
+            self.releases.append(
+                (ptr, cap, align, self.m.rq(self.rc), self.m.rq(self.player_rc))
+            )
+            self.record(u, "free.A" if ptr == self.first[2] else "free.B")
+
     def stop(self, u, *_):
         ptr, n, line, col = unpack("<2QII", self.m.rd(u.reg_read(self.args[0]), 24))
         assert 0 < n < 256
@@ -296,6 +364,16 @@ class Compare:
         if not self.unwind:
             raise Stop(*self.loc)
         assert not self.landing
+        if self.arm:
+            self.entry = self.up if self.tag == 59 else self.m.remote
+            ret = u.reg_read(a.UC_ARM64_REG_X30)
+            self.landing = self.sites[self.entry, ret]
+            if not self.path:
+                assert self.landing == ARM_SITES[self.tag][:2]
+            u.reg_write(self.args[0], MARK)
+            u.reg_write(self.args[1], 0)
+            u.reg_write(self.pc, self.landing[1])
+            return
         sp = u.reg_read(SP)
         ret = self.m.rq(sp)
         call, pad = self.sites[ret]
@@ -316,7 +394,16 @@ class Compare:
         u.reg_write(IP, pad)
 
     def resume(self, u, pc, *_):
-        assert self.active and self.unwind and self.landing and u.reg_read(DI) == MARK
+        assert self.active and self.unwind and self.landing
+        if self.arm:
+            assert pc in self.exits[self.entry] and u.reg_read(self.args[0]) == MARK
+            if not self.path:
+                if self.tag == 59:
+                    assert pc == 0x3E6DD0
+                else:
+                    assert pc == (0x3E9848 if self.first[1] else 0x3E9958)
+        else:
+            assert u.reg_read(DI) == MARK
         self.record(u, "resume")
         raise Stop(*self.loc)
 
@@ -374,6 +461,7 @@ class Compare:
         self.unwind = unwind
         self.landing = None
         self.releases = []
+        self.frees = []
         self.freed_at_start = None if self.arm else len(m.frees)
         self.first = self.make(*initial)
         self.second = self.make(b"xyz", 19)
@@ -423,6 +511,11 @@ class Compare:
                 for p in m.frees[self.freed_at_start :]
                 if p in (self.first[2], self.second[2])
             ] == [p for p, *_ in self.releases]
+        elif unwind:
+            assert self.frees == [p for p, *_ in self.releases]
+            if not self.path:
+                drops = [pc for op, pc in self.ops if op in ("own.drop", "player.drop")]
+                assert drops == [ARM_SITES[tag][2]] + ([0x3E6BB8] if tag == 59 else [])
         self.verified = (
             self.role,
             [k for k, _ in self.ops],
@@ -462,12 +555,16 @@ class Compare:
         player = ["player.take", "player.lock", "player.give"] if up else []
         tail = ["player.drop"] if up else []
         expected = [*player, "own.take"]
-        late = role == "deferred" or not up and role == "split"
-        wants = self.second if swap and late else self.first
+        before_lock = up and role == "before-lock"
+        late = role == "deferred" or not up and role in ("split", "before-lock")
+        changed = swap and (late or before_lock and swap == "own.take")
+        wants = self.second if changed else self.first
         if c == "own":
             assert entry is None and queued is None and not table
             expected.append("stop")
         else:
+            if before_lock:
+                expected.extend([8, 16, 24])
             expected.append("own.lock")
             if late:
                 expected.extend([8, 16, 24] if self.arm else [24, 8, 16])
@@ -494,7 +591,7 @@ class Compare:
         released = []
         if self.unwind:
             expected.extend(["own.drop", *tail])
-            deferred = role == "deferred" and not up
+            deferred = role in ("deferred", "before-lock") and not up
             changed = deferred and swap
             _, cap, ptr = self.second if changed else self.first
             if deferred:
@@ -531,9 +628,11 @@ class Compare:
 
         omit(32)
         if self.tag != 59:
-            for role in ("early", "split", "deferred"):
+            for role in ("early", "split", "before-lock" if self.arm else "deferred"):
                 if role != self.role:
                     self.reject(role=role)
+        elif self.arm and not self.unwind:
+            self.reject(role="early" if self.role == "before-lock" else "before-lock")
         if self.unwind:
             omit("own.drop")
             if self.tag == 59:
@@ -573,19 +672,19 @@ class Compare:
                 self.negative()
             self.step(t, conflict="own")
             self.step(t, conflict="queue")
-            failure = "-"
-            if not self.arm:
-                for initial in ((b"ABCDEF", 13), (b"", 13), (b"", 0)):
-                    self.step(t, None, "own", True, initial)
-                    result = self.step(t, "own.take", "own", True, initial)
-                    if result:
-                        failure = result
-                        if negative:
-                            self.negative()
+            failure = None
+            for initial in ((b"ABCDEF", 13), (b"", 13), (b"", 0)):
+                self.step(t, None, "own", True, initial)
+                result = self.step(t, "own.take", "own", True, initial)
+                if result:
+                    failure = result
+                    if negative:
+                        self.negative()
+            assert success in ("A", "B") and failure in ("A", "B")
             results[t] = success + failure
-        assert self.cases == len(INDEX) * (5 if self.arm else 11)
+        assert self.cases == len(INDEX) * 11
         if negative:
-            assert self.rejections == (48 if self.arm else 87)
+            assert self.rejections == (88 if self.arm else 87)
         print(
             "checked",
             self.arch,
@@ -606,15 +705,22 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--negative", action="store_true")
-    for flag in ("player", "early", "deferred"):
+    for flag in ("player", "early", "deferred", "before-lock"):
         ap.add_argument("--" + flag, action="append", default=[], type=Path)
     args = ap.parse_args()
     if not __debug__:
         ap.error("run without -O")
-    roles = {"split": args.player, "early": args.early, "deferred": args.deferred}
+    roles = {
+        "split": args.player,
+        "early": args.early,
+        "deferred": args.deferred,
+        "before-lock": args.before_lock,
+    }
     machines = player_elf_machines(*roles.values())
     if any(machines[p] != 62 for p in args.deferred):
         ap.error("--deferred requires a Linux x86_64 library")
+    if any(machines[p] != 183 for p in args.before_lock):
+        ap.error("--before-lock requires an Android ARM64 library")
     for arm in (False, True):
         Compare(None, arm, "split").run(args.negative)
     for role, paths in roles.items():

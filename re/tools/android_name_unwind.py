@@ -25,8 +25,10 @@ MARK = 0x61BACED
 
 
 class Watch(d.Room):
-    def __init__(self, path, role):
+    def __init__(self, path, role, *, id_before_len=False):
+        assert not id_before_len or role == "early"
         super().__init__(True, path, role)
+        self.id_before_len = id_before_len
         self.busy_cleanup = False
         self.timing = None
         g = self.g
@@ -61,9 +63,12 @@ class Watch(d.Room):
         super().verify_order(tag, missing, busy)
         if tag not in (59, 60):
             return
-        role, ops = self.role, self.ops
+        self.verify_reads(tag, self.ops)
+
+    def verify_reads(self, tag, ops):
+        role = self.role
         first = {
-            ("early", 59): [8, 16, 24, 32],
+            ("early", 59): [8, 16, 32, 24] if self.id_before_len else [8, 16, 24, 32],
             ("early", 60): [8, 16, 24, 32],
             ("split", 59): [8, 16, 32, 24],
             ("split", 60): [32, 8, 16],
@@ -226,6 +231,18 @@ class Watch(d.Room):
                 continue
             accepted.append(role)
         assert accepted == [self.role], accepted
+        if self.role == "early":
+            # Both early traces read all four fields before borrowing Player.
+            bad = ops59.copy()
+            i, j = bad.index(("input", 24)), bad.index(("input", 32))
+            bad[i], bad[j] = bad[j], bad[i]
+            d.check_order(bad, 59, "early", False, None)
+            try:
+                self.verify_reads(59, bad)
+            except AssertionError:
+                print("rejected swapped 59 length and ID")
+            else:
+                raise AssertionError("accepted wrong early order for 59")
         if self.role == "before-lock":
             for i, op in enumerate(ops59):
                 bad = ops59[:i] + ops59[i + 1 :]
@@ -248,8 +265,8 @@ class Watch(d.Room):
         print("rejected 3 wrong paired 59/60 roles")
 
 
-def inspect(path, role, negative):
-    w = Watch(path, role)
+def inspect(path, role, negative, *, id_before_len=False):
+    w = Watch(path, role, id_before_len=id_before_len)
     w.run(negative)
     ops, sites = w.logs[59, False, None]
     print("tag 59", *(f"{pc}/{k}:{v}" for (k, v), pc in zip(ops, sites, strict=True)))
@@ -272,10 +289,19 @@ def main():
     parser.add_argument("--player", type=Path, action="append", default=[])
     parser.add_argument("--early", type=Path, action="append", default=[])
     parser.add_argument("--before-lock", type=Path, action="append", default=[])
+    parser.add_argument(
+        "--early-id-before-len",
+        type=Path,
+        action="append",
+        default=[],
+        help="Require early reads with ID before length on 59 only.",
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
-    machines = player_elf_machines(args.player, args.early, args.before_lock)
+    machines = player_elf_machines(
+        args.player, args.early, args.before_lock, args.early_id_before_len
+    )
     if any(m != 183 for m in machines.values()):
         parser.error("expected ARM64 inputs")
     inspect(None, "split", args.negative)
@@ -286,6 +312,8 @@ def main():
     ):
         for path in paths:
             inspect(path, role, args.negative)
+    for path in args.early_id_before_len:
+        inspect(path, "early", args.negative, id_before_len=True)
 
 
 if __name__ == "__main__":
