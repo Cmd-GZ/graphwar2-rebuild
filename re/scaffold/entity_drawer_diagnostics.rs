@@ -176,7 +176,7 @@ struct GateManagers {
 
 impl GateManagers {
     fn use_sequential_fallback(&self, data: &crate::graphwar_turn_manager::GraphwarTurnData) -> bool {
-        self.sequential_fallback && data.mode.is_sequential() && data.order.is_empty()
+        self.sequential_fallback && data.mode.is_sequential() && data.rotation.0.is_empty()
     }
 
     fn current_players(&self) -> Vec<u32> {
@@ -1423,7 +1423,7 @@ impl EntityDrawer {
         if let Some(gate) = gate {
             let turn = gate.turn.borrow();
             let data = turn.data.lock().unwrap();
-            for &id in &data.order {
+            for &id in &data.rotation.0 {
                 out.push(i64::from(id));
             }
         }
@@ -1439,7 +1439,7 @@ impl EntityDrawer {
             Some(gate) => {
                 let turn = gate.turn.borrow();
                 let data = turn.data.lock().unwrap();
-                data.order.get(data.current).map_or(-1, |&id| i64::from(id))
+                data.rotation.0.get(data.rotation.1).map_or(-1, |&id| i64::from(id))
             }
             None => -1,
         }
@@ -1454,7 +1454,7 @@ impl EntityDrawer {
             Some(gate) => {
                 let turn = gate.turn.borrow();
                 let data = turn.data.lock().unwrap();
-                data.mode.is_sequential() && data.order.get(data.current).is_some()
+                data.mode.is_sequential() && data.rotation.0.get(data.rotation.1).is_some()
             }
             None => false,
         }

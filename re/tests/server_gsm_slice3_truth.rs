@@ -290,7 +290,7 @@ fn gsm_tick_runs_end_turn_in_the_live_container_before_deadlines() {
         ]
     );
 
-    turns.borrow_mut().set_end_of_turn_tick(1, 1000);
+    turns.borrow_mut().set_end_of_turn_tick(Some(1000).into());
     drain();
     gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 999 }));
     gsm.is_server = false;

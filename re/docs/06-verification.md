@@ -7330,9 +7330,10 @@ cargo build --release --locked --offline -p gw2-rebuild --no-default-features --
 # 轮转探针的 --previous 使用 9f3b0a3c。结算探针仍使用 §241 的 0ea169e4。
 for mode in -B -BO; do
   "$P" "$mode" re/tools/turn_manager_oracle.py --check
-  "$P" "$mode" re/tools/turn_lifetime_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
   "$P" "$mode" re/tools/result_lifetime_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 done
+# §743 起，轮转探针支持旧式符号，模块解析需要保留断言。
+"$P" -B re/tools/turn_lifetime_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
 PYTHONPATH=re/tools "$P" -BO -m unittest test_guest_map
 ```
 
@@ -15901,7 +15902,7 @@ cargo test --offline --locked --release -p gw2-re --no-default-features --featur
 
 〔观测〕五份 2.0.60 原件都由房间与面板调用同一入口。Linux 从 `0x4709ce`、`0x3dcd2c` 调 `0x462ec0`，前者在 `0x4709d7` 比较整个标志字是否为 1，后者在 `0x3dcd35` 只看最低位。每份原件、三份 Linux 新旧玩家库各自的同一读取入口都通过九种标志乘三种截止值的 27 次返回值和原位内存检查。非规范字仅用于区分机器读法。[§563](#563-面板和房间读哪一次计时) 的分离入口是更早的对照组。
 
-〔观测〕`5e170170` 的共享入口名为 `deadline_words`。Windows GNU 还保留了单独的 `get_end_of_turn_tick` 投影，但两个实际调用点都指向前者。复原端现在由 `GraphwarTurnManager::get_end_of_turn_tick` 持锁一次返回两个 `u32`，调用方归还回合借用后各自检查标志。旧的两个可选值投影和载荷辅助方法留在研究区。外部 Rust 调用方要一并更新，关闭计时后不能把第二个字当成有效时刻。
+〔观测〕`5e170170` 的共享入口名为 `deadline_words`。Windows GNU 还保留了单独的 `get_end_of_turn_tick` 投影，但两个实际调用点都指向前者。该轮由 `GraphwarTurnManager::get_end_of_turn_tick` 持锁一次返回两个 `u32`（现行玩家源码见[§742](#742-截止时间的类型与构造)），调用方归还回合借用后各自检查标志。旧的两个可选值投影和载荷辅助方法留在研究区。外部 Rust 调用方要一并更新，关闭计时后不能把第二个字当成有效时刻。
 
 〔逐位〕[链接后对照](../tools/turn_getter_image.py)取 Linux 普通、录像、1.96 v0 及 1.96 旧符号格式各一对新旧库。八份入口均长 273 B。逐条解码确认 12 个四字节相对位移，另查目标槽、错误字符串、析构与位置记录。只去掉这 48 B，余下 225 B 均与原件相同。逐库对比较副本改动一个指令字节、错配锁与唤醒目标、错移错误串地址，三者均被拒绝。
 
@@ -18072,4 +18073,133 @@ F="$OUT/frozen.jsonl"
 L+=(--player "$LEGACY_SO")
 "$P" -B re/tools/legacy_replay_controls.py --check --player "$LEGACY_SO"
 "$P" -B re/tools/replay_window_playback.py --check "${L[@]}"
+```
+
+## 742. 截止时间的类型与构造
+
+〔观测〕[三份 Linux 原件](../tools/turn_deadline_history.py)都让房间和面板调用同一读入口。下表为十六进制 RVA。2.0.50 的面板与房间均比较整个标志字是否为 1，后两版面板只测最低位，房间不变。设置时间的路径写入两字后，在入队前回读标志。2.0.50 读四字节，后两版读一字节。
+
+| Linux 版本 | 管理器构造 → 循环构造 | 读入口 | 房间调用 / 判定 | 面板调用 / 判定 | 接收入站 → 写入口 |
+|---|---|---|---|---|---|
+| 2.0.50 | 1dc670 → 201e30 | 1dec00 | 1a7d1c / 1a7d25 | 11fc64 / 11fc6d | 19f5c0 → 1de5a0 |
+| 2.0.54 | 44d200 → 444990 | 44c930 | 45850e / 458517 | 4ba896 / 4ba89f | 4c0f81 → 44cbe0 |
+| 2.0.60 | 463790 → 5242f0 | 462ec0 | 4709ce / 4709d7 | 3dcd2c / 3dcd35 | 3e35a1 → 463170 |
+
+〔逐位〕每版在构造栈槽分别填 0、1、`0xa1b2c3d4`、`0xffffffff`。数据体 `+32` 为零，`+36` 跟着标记改变。只改前后相邻的字则保持底值 `0xa5a5a5a5`。六种模式各送入截止值 0、1、`u32::MAX`。18 例都写入所给值，无限时的读入口仍带出该字，发布时改用零。上述四次初建和 18 例入站分别检查两个调用者的分支，共 44 次。只执行来包分派后的片段，替代分配、哈希键初始化、模块查找及入队边界。不要在 Rust 中读取 `None` 的载荷。
+
+〔推断〕[玩家实现](../../src/graphwar_turn_manager.rs)采用 `(Vec<u32>, usize)` 保存出场顺序与游标，随后声明玩家表、模式和 `Option<u32>` 截止时间。按此顺序，自然布局的偏移为 0、24、40、88、32，总长 96 B。最初没有时间，轮换关闭时只撤去有效标志，接收关闭时仍可能带入第二个字。研究配置用[两个显式的字](../scaffold/turnstate.rs)记录这些状态和非规范标志，供原始字探针使用。合法值走同一组调用者，不能据研究配置的初始化推断玩家库的写入。
+
+〔逐位〕只遮去 RIP 相对寻址和直接调用的位移，2.0.54、2.0.60 的管理器构造、循环构造、读取、设置和房间 `handle_tick` 五段依次相同（345、552、273、457、813 B）。以 Rust 1.96.0、v0 符号编译的普通玩家库前四段也相同，另验构造和入队实际指向及六次栈标记试验。未据此认定房间整段、其余调用目标或整个二进制相同。
+
+〔未知〕在截止字段紧随玩家表的对照里，将轮转改成 `TurnHolder`，或把可选值改成无载荷与单个 `u32` 载荷的双分支枚举，或同时改两处，都可以生成相同的四段。采用的声明顺序另据 [Windows 独立构造器](#745-跨平台验证回合数据的声明顺序) 选择。把截止字段的声明移到玩家表前即使布局断言仍过，循环构造也会被拒。现有符号不能唯一决定源声明，若发现保留成员类型的调试信息、专门的泛型实例或不同的可达读写轨迹，再复核 C-38。
+
+```bash
+P=.reference/venv/bin/python
+# 在独立构建目录使用 rustc 1.96.0。省略 --typed-player 时单列未验的玩家库。
+RUSTFLAGS="-C symbol-mangling-version=v0" cargo build --offline --locked --release \
+  -p gw2-rebuild --lib --no-default-features --features player-build
+V0_SO="$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
+"$P" -B re/tools/turn_deadline_history.py --check --typed-player "$V0_SO"
+"$P" -B re/tools/turn_timer_init.py --check
+"$P" -B re/tools/turn_timer_inbound.py --check --negative
+```
+
+## 743. 截止字的发布与读取
+
+〔观测〕[房间](../../src/graphwar_game_state_manager.rs)先查有无时间，再按到期与房主标志处理。[面板](../../src/graphwar_play_screen_control.rs)按可选值显示。入站时间的模式由设置时的分支决定，入队时从共享数据重新取值。在原件及优化库里单独改变这两次读取间的内容，可以分别改变模式和发布值。非规范标签和中途替换只用在模拟器内，不构造非法的 Rust 枚举，也不视为合法玩家输入。
+
+〔逐位〕Linux 原件与四份玩家库分别检查两个轮转模式，每模式 36 对输入、133 次换人、18 次入站、286 条序列化结果。另测 [18 次入站、21 次直接设置和五次替换](../tools/deadline_projection.py)，共 41 条序列化结果。检查 [20 组名单、120 次换人](../tools/turn_lifetime_oracle.py)时，310 次生命检查、266 次借用、120 次计时。每库 [31 组跨帧样本](../tools/turn_deadline_frame.py)共 257 条事件。未指定 `--previous` 时跳过相应的旧实现复测。
+
+〔观测〕旧式符号未保留哈希表类型参数。Rust 1.96.0 的这份库从实体移除处理器 `0x409270` 内的 `0x4092ee / 0x409301` 分别跟到哈希和删除，再检查其接收者与编号地址。事件 5 和 14 的闭包同名，按实际登记的标签、捕获对象与虚表区分。轮转探针现逐一处理重复的 `--player`，拒绝同一镜像、原件冒充玩家、非目标架构或关闭断言。
+
+〔逐位〕[跨平台写入](../tools/turn_setter_platforms.py)分别比较 Windows 和 Android 与各自原件。Windows GNU 优化库及三份 Android 库均匹配 18 个入站头、21 次直接设置及五个替换结果。Android 改用整字装入后判断最低位，旧显式双字版在 `(2,1)`、`(2,0xffffffff)` 以及一次替换上仍被区分，见[§570](#570-windows-和-android-玩家库如何发布截止时间)。这是两平台原件本就有差别的人工输入。测试同时核对两处调用、27 组原始读数、18 组返回分支及三份 Setup 载荷。
+
+```bash
+# Linux 四库同 §733、§741。A99 为 1.99.1 + r27c，B96、C96 为 1.96.0 + r27-beta2、r27c。WIN 为 Windows GNU 玩家库。
+P=.reference/venv/bin/python
+L=(--player "$PLAYER_SO" --player "$VIDEO_SO" --player "$LEGACY_SO" --player "$V0_SO")
+for t in turn_timer_edges turn_deadline_sites turn_lifetime_oracle turn_deadline_frame turn_removal_oracle; do
+  "$P" -B "re/tools/$t.py" --check "${L[@]}"
+done
+for t in deadline_projection turn_removal_order; do
+  "$P" -B "re/tools/$t.py" --check --negative "${L[@]}"
+done
+for arm in "$A99" "$B96" "$C96"; do
+  "$P" -B re/tools/turn_setter_platforms.py --check --negative --typed-android \
+    --android-player "$arm" --windows-player "$WIN"
+done
+```
+
+## 744. Android 待发名单何时能被读取
+
+〔观测〕[§682](#682-android-待发名单的写入顺序) 的顺序 A 先成对写容量和指针，归还回合借用后写长度。顺序 B 先写长度，再写容量和指针，最后归还借用。另查 `FunctionFire` 的首次长度读取相对游戏状态独占借用的时点。下列为本批 ARM64 产物的 RVA，三份玩家库均禁用默认特性。
+
+| 库 | 顺序 | 成对写 / 归还 / 长度写 | 借用冲突检查 / 独占标记 / 首读长度 |
+|---|---|---|---|
+| 原件 2.0.60 | A | 4ae4cc / 4ae4d0 / 4ae4dc | 3e7fe8 / 3e7ff8 / 4ab5ec |
+| Rust 1.96.0，r27-beta2 与 r27c | A | 3e7aa8 / 3e7aac / 3e7ab8 | 39f7dc / 39f7f0 / 39f7e8 |
+| Rust 1.99.1，r27c | B | 3f7c58 / 3f7c5c / 3f7c4c | 3f1a2c / 3f1a40 / 3f1a38 |
+
+〔观测〕[客户端](../tools/pending_visibility.py)交叉分批与连续投递、有无另一份共享回合借用。每组把名单长度从 0 改为 6、5 改为 6、6 改为 1，归还回合借用时 A 仍为 0、5、6，B 已为 6、6、1。第三次替换中 A 曾在容量为 4 时残留长度 6。仅观察机器字，不能据此构造切片。从首次写入至引用计数递减，A 的七条和 B 的六条指令均无分支、回调或读取名单。四库各测四次借用冲突，均在碰名单前被拒。两次实际消费看到的名单与排队的通知相符。三份玩家库首读均早于写独占标记，但都已先查冲突。
+
+〔逐位〕[房主](../tools/pending_server.py)走两个内存连接，从请求、入队和归还到下行。每个场景分别比较两端完整输出、入队序列与请求调用。原件及三份玩家库各运行三个场景，三次状态发布均为等待、同步、等待。原件在 `0x4abb08` 读取。下表为两端各自的帧数和字节数，字节比较按同一端点进行。
+
+| 场景 | 三次发布的 tick | 首轮消费次序 | 每端帧数 | 每端字节 |
+|---|---|---|---:|---:|
+| 同时 | 5、7、168 | 92、96 | 109 | 6793 |
+| 顺序 | 5、7、168 | 96 | 100 | 6134 |
+| 超时 | 5、3605、3766 | 92、96 | 184 | 9554 |
+
+〔观测〕反转预计的写序、反转首读时点、拆开成对写、在写区间加入调用、截断末帧、漏报入队各被拒。〔未知〕哪一步编译优化改变首读时点。所测单线程没有观察到中间状态引起的对外差异，未涵盖真机调度或未测路径。保留 C-41 和两项独立判据。
+
+```bash
+A=(--player "$B96" --player "$C96" --length-first-arm "$A99")
+"$P" -B re/tools/state_pending_turn.py --check "${A[@]}"
+"$P" -B re/tools/pending_server.py --check --negative "${A[@]}"
+"$P" -B re/tools/pending_visibility.py --check --negative \
+  --pair-first-preload "$B96" --pair-first-preload "$C96" --length-first-preload "$A99"
+```
+
+## 745. 跨平台验证回合数据的声明顺序
+
+〔观测〕[Windows 独立构造](../tools/turn_init_windows_player.py)提供了 Linux 四个片段之外的判据。原件的 `GraphwarTurnData::new`（`0x18004a6f0`）在 `0x18004a741` 写模式，紧接着 `0x18004a745` 写截止标志。只改字段声明顺序时，即使大小、偏移、最终值及 §742 四个归一化片段都相同，独立构造仍可能不同。下表的模式位置是模式声明与另三个字段的位置关系。其余顺序固定为轮转、玩家表、截止时间。表中偏移相对独立构造入口，取 Windows GNU、Rust 1.96.0 旧式符号。
+
+| 模式位置 | 写模式 | 写标志 | 独立构造的 101 B 归一化结果 |
+|---|---|---|---|
+| 轮转前 | +0x1b | +0x55 | 异 |
+| 轮转与玩家表之间 | +0x31 | +0x55 | 异 |
+| 玩家表与截止时间之间 | +0x51 | +0x55 | 同 |
+| 截止时间后 | +0x58 | +0x51 | 异 |
+
+〔逐位〕声明在最后时，只把构造表达式中的模式移到末尾仍未匹配。采用表中第三行，两种 1.96.0 符号格式的独立构造、管理器构造和循环构造至首个返回的 101、241、406 B 各自匹配。遮罩同 §742，另验 TLS、分配和注册目标。1.99.1 后两段仍同，第一段改为 129 B，内含线程保护和 TLS 查询，仍先写模式后写标志。每份库分别用两对哈希键和四个标记、两个相邻槽复跑两条路径。独立构造只写 `[0,36)` 和 `[40,89)`，循环构造的 `ArcInner+60` 来自栈。三份截止声明在模式前的对照仍保留非零标记，但会颠倒最后两次写入。显式双字旧库则清掉标记，循环体为 370 B。
+
+〔逐位〕[Android 构造](../tools/turn_init_android_player.py)从 `0x49adf8` 进入 `0x418f08`，在循环构造相对位置 `+0x90` 从栈加载、`+0xa0` 清标志、`+0xac` 带入第二个字，在 `+0xf8 / +0x100` 一起复制到 `ArcInner+56`。原件和三份新库至首个返回的两段各为 268、288 B，遮去直接调用目标、页址和已识别地址低位后相同。核对实际调用及两次订阅的事件和捕获值。四个栈标记、两个相邻槽逐一检查。显式双字版循环体为 264 B。每库分别去掉标志写、复制写或最终归还，15 次均被拒。
+
+〔推断〕选择第三行能同时解释所测窗口。〔未知〕仍无法唯一恢复类型名或未测试的声明。两平台均模拟已就绪的哈希键、分配和注册边界。未执行真实的订阅回调、异常清理或设备启动。
+
+```bash
+# WIN96 与 WV96 为 1.96.0 Windows GNU 默认和 v0 符号。控制组用各自的独立目录。
+# ZERO 为 3e47f1ed 的 1.99.1 普通库。LATE 用本批源码只交换模式与玩家配置截止时间的声明顺序。
+"$P" -B re/tools/turn_init_windows_player.py --check \
+  --player "$WIN96" --player "$WV96" --player "$WIN" --previous "$ZERO_WIN" \
+  --deadline-first "$LATE_WIN96" --deadline-first "$LATE_WV96" --deadline-first "$LATE_WIN"
+"$P" -B re/tools/turn_init_android_player.py --check --negative \
+  --player "$A99" --player "$B96" --player "$C96" --previous "$ZERO_ARM"
+```
+
+## 746. ARM64 网格更新与启动时的节点恢复
+
+〔观测〕用 §743 的 A99 复跑时，旧脚本没有识别玩家库 `ready` 内联段的另一种寄存器分配。以下是这份库的 RVA。原件脚本和预期事件均未改动。
+
+- [网格](../tools/android_grid.py)在 `0x44f0e0` 写控制器。另一个同形写 `0x450408` 后跟 `_Unwind_Resume`，不能当正常入口。`0x44f888` 恢复加载器，`0x44f8a4` 恢复接收者，`0x44f8b0` 调用更新。依次核对 `x25` 的共享借用和栈槽恢复到 `x9` 的独占借用。正常加载的 1,475 项事件相同。[分别抹掉](../tools/android_player_controls.py) `0x44f8e4` 或 `0x44f8f0` 后恰好残留对应一项借用。
+- [节点转换](../tools/android_ready.py)先把两字保存在 `sp+0xe0`，另在 `sp+0x80`、`sp+0x78` 分存。第五至第七次转换和音频处用 `ldp x1, x0` 恢复。检查写入后至读取前的栈槽重叠、实际装入顺序和转换失败分支。
+- [信号绑定](../tools/android_ready_tail.py)中，`0x44e588` 的 `x24` 先保存自身，`0x44e7b8` 溢出到 `sp+0xa8`，`0x44f8b8` 从此处恢复到 `x23`。此后 `x24` 可装入绑定对象。去掉保存、恢复或绑定装载均被拒。以上为客体片段，未覆盖实际设备启动或移动插件。
+
+```bash
+"$P" -B -m unittest discover -s re/tools -p test_android_ready.py
+"$P" -B re/tools/android_grid.py --check --player "$A99"
+"$P" -B re/tools/android_ready.py --check --negative --player "$A99"
+"$P" -B re/tools/android_ready_tail.py --check --negative --player "$A99"
+# EAGER 是 gdext 0.5.5 的提前装入对照。
+"$P" -B re/tools/android_player_controls.py --player "$A99" --eager "$EAGER"
 ```

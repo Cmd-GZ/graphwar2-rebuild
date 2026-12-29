@@ -171,6 +171,48 @@ class GridReleaseTest(unittest.TestCase):
             with self.subTest(pc=pc), self.assertRaises(AssertionError):
                 end(code | {pc: inst})
 
+    def test_reload_owner_during_x25_loader_release(self):
+        code = {
+            4: ("adrp", "x24, #0x9000"),
+            8: ("ldr", "x23, [sp, #0xa8]"),
+            12: ("add", "x20, sp, #0x1a0"),
+            16: ("ldr", "x24, [x24, #0xbb0]"),
+            20: ("ldr", "x1, [sp, #0x200]"),
+            24: ("cbz", "x1, #0x28"),
+            28: ("mov", "x0, x19"),
+            32: ("mov", "w2, #1"),
+            36: ("bl", "#0x400"),
+            40: ("ldr", "x8, [x25, #0x10]"),
+            44: ("ldr", "x9, [sp, #0x70]"),
+            48: ("sub", "x8, x8, #1"),
+            52: ("str", "x8, [x25, #0x10]"),
+            56: ("ldr", "x8, [x9, #0x10]"),
+            60: ("add", "x8, x8, #1"),
+            64: ("str", "x8, [x9, #0x10]"),
+            68: ("ldr", "w8, [sp, #0x94]"),
+            72: ("tbz", "w8, #0, #0x58"),
+        }
+
+        def end(fragment):
+            return inline_release_end(fragment, 0, 0x400, 0xC0, 0x70, owner_reg=22, root=0xA8)
+
+        self.assertEqual(end(code), 68)
+        for pc, inst in (
+            (8, ("ldr", "x23, [sp, #0xc0]")),
+            (24, ("cbz", "x1, #0x2c")),
+            (40, ("ldr", "x8, [x22, #0x10]")),
+            (44, ("ldr", "x9, [sp, #0xa8]")),
+            (48, ("add", "x8, x8, #1")),
+            (52, ("str", "x8, [x9, #0x10]")),
+            (56, ("ldr", "x8, [x22, #0x10]")),
+            (60, ("sub", "x8, x8, #1")),
+            (64, ("str", "x8, [x25, #0x10]")),
+            (68, ("ldr", "w8, [sp, #0xc0]")),
+            (72, ("tbz", "w8, #0, #0x54")),
+        ):
+            with self.subTest(pc=pc), self.assertRaises(AssertionError):
+                end(code | {pc: inst})
+
     def test_release_with_root_in_x28_and_early_flag(self):
         code = {
             4: ("ldp", "x24, x20, [sp, #0x68]"),

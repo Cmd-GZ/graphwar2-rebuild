@@ -63,18 +63,28 @@ def originals():
         yield "mac-" + image.arch, m, image.arch == "arm64", [(p, len(image.span(p))) for p in pcs]
 
 
+def player_scope(m):
+    from legacy_manager_sites import legacy_manager
+
+    return "::" if legacy_manager(m, "graphwar_turn_manager::GraphwarTurnManager") else ">::"
+
+
 def deadline_entry(m):
     """Look up one shared player entry, including previous builds for controls."""
-    targets = {
-        addr
-        for addr, name in m.symbols
-        if name.endswith(
-            (
-                "::GraphwarTurnManager>::get_end_of_turn_tick",
-                "::GraphwarTurnManager>::deadline_words",
-            )
-        )
+    scope = player_scope(m)
+    methods = ("get_end_of_turn_tick", "deadline_words")
+    patterns = {
+        sep: tuple(f"::GraphwarTurnManager{sep}{f}" for f in methods)
+        for sep in (">::", "::")
     }
+    hits = {
+        (addr, sep)
+        for addr, name in m.symbols
+        for sep, choices in patterns.items()
+        if name.endswith(choices)
+    }
+    check({s for _, s in hits} == {scope}, ("getter symbol format", hits))
+    targets = {addr for addr, _ in hits}
     check(len(targets) == 1, ("player deadline getter", targets))
     [entry] = targets
     names = {name.rsplit("::", 1)[-1] for pc, name in m.symbols if pc == entry}
@@ -84,8 +94,9 @@ def deadline_entry(m):
 
 def player(path):
     m = Machine(path)
-    pcs = [deadline_entry(m)] + [m.pick(f"::{b}>::{c}") for _, b, c in KEYS[1:]]
-    x = [p for p, n in m.symbols if n.endswith("::GraphwarTurnManager>::server_deadline")]
+    scope = player_scope(m)
+    pcs = [deadline_entry(m)] + [m.pick(f"::{b}{scope}{c}") for _, b, c in KEYS[1:]]
+    x = [p for p, n in m.symbols if n.endswith(f"::GraphwarTurnManager{scope}server_deadline")]
     check(len(set(x)) <= 1, "ambiguous previous timer getter")
     pcs.extend(sorted(set(x)))
     return str(path), m, False, [(p, min(a for a, _ in m.symbols if a > p) - p) for p in pcs]
@@ -168,6 +179,17 @@ def read_sites(label, m, a, sites, previous, *, panel_symbols=None):
             )
 
         tests = [ins for ins in ops[j + 1 : j + 6] if branch(ins)]
+        if a and role == "panel" and not isinstance(m, Modules) and not tests:
+            # A second stack spill can put the bit test one instruction later.
+            # Keep the release sequence straight-line and the result registers live.
+            prefix = ops[j + 1 : j + 6]
+            check([op.mnemonic for op in prefix] == ["ldr", "sub", "str", "sub", "str"],
+                  (label, "unexpected panel prefix"))
+            for op in prefix:
+                check(not {"x0", "w0", "x1", "w1"}.intersection(
+                    op.reg_name(reg) for reg in op.regs_access()[1]
+                ), (label, "clobbered deadline"))
+            tests = [ins for ins in ops[j + 6 : j + 7] if branch(ins)]
         check(len(tests) == 1, (label, role, "flag check", tests))
         if a and role == "panel" and not isinstance(m, Modules):
             from turn_panel_arm import validate_arm_panel

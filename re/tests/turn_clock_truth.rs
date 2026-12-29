@@ -64,7 +64,11 @@ fn inbound_deadlines_keep_the_received_word_and_republish_the_timer_class() {
                 let selected = modes.borrow().time_mode;
                 deliver(&client, deadline(timer, tick));
                 let flag = u32::from(duration.is_some());
-                assert_eq!(turns.borrow().get_end_of_turn_tick(), (flag, tick));
+                let actual = turns.borrow().get_end_of_turn_tick();
+                #[cfg(not(feature = "player-build"))]
+                assert_eq!(actual.words(), (flag, tick));
+                #[cfg(feature = "player-build")]
+                assert_eq!(actual, (flag == 1).then_some(tick));
                 assert_eq!(modes.borrow().time_mode, selected);
                 let event = if duration.is_some() {
                     deadline(TimeMode::Timer1m, tick)
@@ -117,7 +121,11 @@ fn rotation_clears_only_the_flag_and_wraps_finite_deadlines() {
                 stored = now.wrapping_add(duration);
             }
             let flag = u32::from(duration.is_some());
-            assert_eq!(turns.borrow().get_end_of_turn_tick(), (flag, stored));
+            let actual = turns.borrow().get_end_of_turn_tick();
+            #[cfg(not(feature = "player-build"))]
+            assert_eq!(actual.words(), (flag, stored));
+            #[cfg(feature = "player-build")]
+            assert_eq!(actual, (flag == 1).then_some(stored));
             let published = if duration.is_some() { stored } else { 0 };
             expect_only(&client, deadline(time_mode, published));
         }

@@ -50,6 +50,7 @@ def grid(path):
         # should leave exactly its corresponding borrow outstanding.
         releases = {
             None: ((20, 0xF9000928), (4, 0xF9000928)),
+            22: ((16, 0xF9000B28), (4, 0xF9000928)),
             23: ((16, 0xF9000AC8), (4, 0xF9000AE8)),
             27: ((16, 0xF9000AC8), (4, 0xF9000B68)),
         }[clean.owner_reg]

@@ -27,6 +27,59 @@ use crate::graphwar_game_state_manager::GraphwarGameResult;
 use crate::graphwar_mode_manager::TimeMode;
 use crate::_scaffold::server::TICKS_PER_SECOND;
 
+/// Raw machine probes also cover disabled payloads and noncanonical tags.
+/// No Rust enum is created from these words.
+#[repr(C)]
+#[derive(Default, Debug, Copy, Clone)]
+pub struct RawDeadline {
+    pub flag: u32,
+    pub tick: u32,
+}
+
+impl From<(u32, u32)> for RawDeadline {
+    fn from((flag, tick): (u32, u32)) -> Self {
+        Self { flag, tick }
+    }
+}
+
+impl From<Option<u32>> for RawDeadline {
+    fn from(tick: Option<u32>) -> Self {
+        Self { flag: u32::from(tick.is_some()), tick: tick.unwrap_or_default() }
+    }
+}
+
+impl RawDeadline {
+    pub fn words(self) -> (u32, u32) {
+        (self.flag, self.tick)
+    }
+
+    pub(crate) fn take(&mut self) {
+        self.flag = 0;
+    }
+
+    pub(crate) fn replace(&mut self, tick: u32) {
+        *self = (1, tick).into();
+    }
+
+    // Room, panel and queued event inspect different widths.
+    pub(crate) fn is_some(self) -> bool {
+        self.flag == 1
+    }
+
+    pub(crate) fn unwrap(self) -> u32 {
+        assert!(self.is_some());
+        self.tick
+    }
+
+    pub(crate) fn as_ref(&self) -> Option<&u32> {
+        (self.flag & 1 != 0).then_some(&self.tick)
+    }
+
+    pub(crate) fn unwrap_or(self, default: u32) -> u32 {
+        if self.flag as u8 == 0 { default } else { self.tick }
+    }
+}
+
 /// 驱动状态机的事件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnEvent {

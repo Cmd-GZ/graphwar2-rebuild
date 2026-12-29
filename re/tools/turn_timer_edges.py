@@ -14,7 +14,8 @@ from struct import unpack
 
 from linux_oracle import _require as check
 from player_machine import player_elf_machines
-from turn_removal_order import EmptyClient, PlayerRoom, Probe, words
+from turn_lifetime_oracle import turn_room
+from turn_removal_order import EmptyClient, Probe, words
 
 
 NAMES = ("Timer30s", "Timer1m", "Timer2m", "Timer3m", "Timer5m", "TimerInf")
@@ -90,5 +91,5 @@ if __name__ == "__main__":
             gc.collect()
             print(path)
             check(
-                exercise(PlayerRoom(path, 12281), mode) == reference, ("timer history", mode, path)
+                exercise(turn_room(path, 12281), mode) == reference, ("timer history", mode, path)
             )

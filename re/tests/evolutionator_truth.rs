@@ -119,7 +119,7 @@ impl Case {
         }
         for (n, &unit) in active.iter().enumerate() {
             let player = n as u32 + 7;
-            turn.order.push(player);
+            turn.rotation.0.push(player);
             turn.players.insert(
                 player,
                 TurnHolder {

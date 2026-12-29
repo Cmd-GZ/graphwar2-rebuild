@@ -181,7 +181,7 @@ fn complete_client_receives_each_explicit_server_broadcast() {
                 .get_data();
             let turns = turns.lock().unwrap();
             assert_eq!(
-                json!([turns.timer_on, turns.end_of_turn_tick]),
+                json!([turns.end_of_turn_tick.flag, turns.end_of_turn_tick.tick]),
                 row["timer"],
                 "{label} stored timer"
             );
@@ -440,7 +440,7 @@ fn projected_calls(
                         .borrow()
                         .get_data();
                     let data = data.lock().unwrap();
-                    args = json!({"timer_on":data.timer_on,"tick":data.end_of_turn_tick});
+                    args = json!({"timer_on":data.end_of_turn_tick.flag,"tick":data.end_of_turn_tick.tick});
                     "GraphwarTurnManager::set_end_of_turn_tick"
                 }
                 GraphwarEvent::SkinGraphicsInfo(_) => "GraphwarGraphicsManager::set_skin_graphics",

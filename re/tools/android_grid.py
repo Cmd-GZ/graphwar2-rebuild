@@ -181,6 +181,15 @@ def inline_release_end(code, update, free, loader, owner, owner_reg=None, root=N
         eq(code[pc + 16][0], "ldr")
         eq(re.fullmatch(r"x26, \[x26, #0x[0-9a-f]+\]", code[pc + 16][1]) is not None, True)
         pc += 20
+    elif owner_reg == 22:
+        # This loop restores self here and reloads the owner during the loader drop.
+        eq(code[pc][0], "adrp")
+        eq(re.fullmatch(r"x24, #0x[0-9a-f]+", code[pc][1]) is not None, True)
+        eq(spill(pc + 4, "x23"), root)
+        eq(code[pc + 8], ("add", "x20, sp, #0x1a0"))
+        eq(code[pc + 12][0], "ldr")
+        eq(re.fullmatch(r"x24, \[x24, #0x[0-9a-f]+\]", code[pc + 12][1]) is not None, True)
+        pc += 16
     elif owner_reg is not None:
         eq(owner_reg, 23)
         spill(pc, "x21")
@@ -208,6 +217,19 @@ def inline_release_end(code, update, free, loader, owner, owner_reg=None, root=N
     eq(code[pc + 12], ("mov", "w2, #1"))
     eq(code[pc + 16], ("bl", f"#{free:#x}"))
     pc += 20
+    if owner_reg == 22:
+        eq(code[pc], ("ldr", "x8, [x25, #0x10]"))
+        eq(spill(pc + 4, "x9"), owner)
+        eq(code[pc + 8], ("sub", "x8, x8, #1"))
+        eq(code[pc + 12], ("str", "x8, [x25, #0x10]"))
+        eq(code[pc + 16], ("ldr", "x8, [x9, #0x10]"))
+        eq(code[pc + 20], ("add", "x8, x8, #1"))
+        eq(code[pc + 24], ("str", "x8, [x9, #0x10]"))
+        pc += 28
+        flag = spill(pc, "w8")
+        eq(len({size, loader, owner, flag, root}), 5)
+        eq(code[pc + 4], ("tbz", f"w8, #0, #{pc + 20:#x}"))
+        return pc
     for slot, op, base in ((loader, "sub", "x22"), (owner, "add", f"x{owner_reg}")):
         if owner_reg is None:
             eq(spill(pc, "x9"), slot)
@@ -237,20 +259,23 @@ def inline_load_sites(vm, code, ready, sizes, one):
         return pc
 
     update = site("bl", f"#{vm.update:#x}")
-    # A cold cleanup also stores x27 into the root, after update.
+    # A cold cleanup also stores x22 or x27 into the root, after update.
     stores = {
         "x10, [x9, #0x1e0]": None,
+        "x22, [x23, #0x1e0]": 22,
         "x23, [x9, #0x1e0]": 23,
         "x27, [x28, #0x1e0]": 27,
     }
     (store,) = [
         pc for pc, (op, args) in code.items()
-        if op == "str" and args in stores and (pc < update or stores[args] != 27)
+        if op == "str" and args in stores and (pc < update or stores[args] not in (22, 27))
     ]
     vm.owner_reg = stores[code[store][1]]
     pinned = vm.owner_reg == 27
-    alloc = store - {None: 0x68, 23: 0x64, 27: 0x5C}[vm.owner_reg]
-    vm.load = alloc + (0x9C if pinned else 0xA4)
+    reload_owner = vm.owner_reg == 22
+    vm.loader_reg = 25 if reload_owner else 22
+    alloc = store - {None: 0x68, 23: 0x64, 22: 0x5C, 27: 0x5C}[vm.owner_reg]
+    vm.load = alloc + (0x9C if pinned or reload_owner else 0xA4)
     eq(code[alloc], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
     eq(code[alloc - 4], ("mov", "w1, #8"))
     eq(code[alloc - 8], ("mov", "w0, #0x38"))
@@ -272,6 +297,21 @@ def inline_load_sites(vm, code, ready, sizes, one):
         eq(code[vm.start + 4], ("mov", "x20, x24"))
         vm.root_slot = spill(vm.load + 0x48, "str", 28)
         vm.setup_regs = (28, 24, 23)
+    elif reload_owner:
+        # Self is spilled before x24 is reused. x23 carries it into this fragment.
+        vm.start = site("ldr", "x8, [x23, #0x1a8]")
+        eq(code[ready + 0x28], ("mov", "x24, x0"))
+        vm.root_slot = spill(update + 8, "ldr", 23)
+        save = site("str", f"x24, [sp, #{vm.root_slot:#x}]")
+        (restore,) = [
+            p for p, op in code.items()
+            if save < p < vm.start and op == ("ldr", f"x23, [sp, #{vm.root_slot:#x}]")
+        ]
+        check_preserved(vm, ready + 0x2C, save, 24)
+        check_preserved(vm, restore + 4, store + 16, 23)
+        eq(code[vm.start - 4], ("ldp", "x19, x20, [sp, #0x78]"))
+        (cleanup,) = [p for p, op in code.items() if p > update and op == code[store]]
+        eq(code[cleanup + 4], ("bl", f"#{one('_Unwind_Resume'):#x}"))
     else:
         vm.start = site("ldr", "x8, [x22, #0x1a8]") - 4
         vm.root_slot = spill(vm.start, "ldr", 22)
@@ -279,38 +319,50 @@ def inline_load_sites(vm, code, ready, sizes, one):
     if vm.owner_reg is not None:
         owner = vm.owner_reg
         vm.node_reg = 23 if pinned else 24
-        root = 28 if pinned else 9
+        root = {22: 23, 23: 9, 27: 28}[owner]
+        loader = vm.loader_reg
         eq(code[alloc + 0x0C], ("mov", f"x{owner}, x0"))
         eq(code[alloc + 0x10], ("mov", f"x{vm.node_reg}, x0"))
         eq(code[alloc + 0x2C], ("str", f"x20, [x{vm.node_reg}, #0x28]!"))
-        eq(code[store - (4 if pinned else 8)], ("ldr", f"x8, [x{owner}, #0x10]"))
-        if not pinned:
+        eq(code[store - (8 if root == 9 else 4)], ("ldr", f"x8, [x{owner}, #0x10]"))
+        if root == 9:
             eq(spill(store - 4, "ldr", 9), vm.root_slot)
-        eq(code[store + 12], ("ldr", f"x22, [x{root}, #0x1a0]"))
+        eq(code[store + 12], ("ldr", f"x{loader}, [x{root}, #0x1a0]"))
         eq(code[store + 20], ("str", f"x8, [x{owner}, #0x10]"))
-        eq(code[store + 24], ("ldr", "x8, [x22, #0x10]"))
+        eq(code[store + 24], ("ldr", f"x8, [x{loader}, #0x10]"))
         vm.owner_spill = spill(vm.load - 24, "str", owner)
-        eq(code[vm.load - 20], ("str", "x8, [x22, #0x10]"))
-        eq(code[vm.load - 16], ("add", "x8, x22, #0x18"))
+        eq(code[vm.load - 20], ("str", f"x8, [x{loader}, #0x10]"))
+        eq(code[vm.load - 16], ("add", f"x8, x{loader}, #0x18"))
         eq(code[vm.load - 12], ("ldr", f"x19, [x{vm.node_reg}]"))
         vm.loader_slot = spill(vm.load - 8, "str", 8)
-        vm.loader_spill = spill(vm.load - 4, "str", 22)
+        vm.loader_spill = spill(vm.load - 4, "str", loader)
         eq(len({vm.root_slot, vm.rc_slot, vm.owner_spill, vm.loader_slot, vm.loader_spill}), 5)
-        # All three registers are reused in the item loops and reloaded before update.
-        for off, reg, slot in (
-            (0xA0 if pinned else 0x90, 22, vm.loader_spill),
-            (0x50, 20, vm.rc_slot),
-            (0x48, owner, vm.owner_spill),
-        ):
-            eq(spill(update - off, "ldr", reg), slot)
-            check_preserved(vm, update - off + 4, update, reg)
-        eq(code[update - 12], ("add", f"x1, sp, #{vm.loader_slot:#x}"))
-        eq(code[update - 8], ("mov", "x0, x20"))
+        if reload_owner:
+            # The clone keeps x25. Only the inner Rc pointer reaches update in x0.
+            eq(spill(update - 0x28, "ldr", loader), vm.loader_spill)
+            check_preserved(vm, update - 0x24, update, loader)
+            eq(spill(update - 12, "ldr", 0), vm.rc_slot)
+            eq(code[update - 8], ("add", f"x1, sp, #{vm.loader_slot:#x}"))
+            eq(code[update - 4], ("mov", "x2, x19"))
+        else:
+            # All three registers are reused in the item loops and reloaded before update.
+            for off, reg, slot in (
+                (0xA0 if pinned else 0x90, 22, vm.loader_spill),
+                (0x50, 20, vm.rc_slot),
+                (0x48, owner, vm.owner_spill),
+            ):
+                eq(spill(update - off, "ldr", reg), slot)
+                check_preserved(vm, update - off + 4, update, reg)
+            eq(code[update - 12], ("add", f"x1, sp, #{vm.loader_slot:#x}"))
+            eq(code[update - 8], ("mov", "x0, x20"))
         vm.end = inline_release_end(
             code, update, one("__rustc::__rust_dealloc"),
             vm.loader_spill, vm.owner_spill, owner, vm.root_slot,
         )
-        if not pinned:
+        if reload_owner:
+            eq(code[vm.start - 0x30], code[vm.end])
+            eq(code[vm.start - 0x28], ("tbz", f"w8, #0, #{vm.start - 0x18:#x}"))
+        elif not pinned:
             eq(code[vm.end + 4], ("tbz", f"w8, #0, #{vm.end + 20:#x}"))
     else:
         vm.loader_slot = spill(vm.load - 4, "str", 8)
@@ -338,18 +390,21 @@ def inline_load_sites(vm, code, ready, sizes, one):
     for target in (box + 8, face + 8):
         eq(code[target], ("b", f"#{hat + 8:#x}"))
     if vm.owner_reg is not None:
-        # The shared VBox exit restores both pointers. Missing scene children
-        # restore only the loader. A texture lookup now takes a known loader.
+        # VBox failure restores both pointers. The x25 layout restores the
+        # loader only for the first missing child. Textures have direct exits.
         eq(spill(hat + 8, "ldr", vm.owner_reg), vm.owner_spill)
-        eq(spill(hat + 12, "ldr", 22), vm.loader_spill)
+        eq(spill(hat + 12, "ldr", vm.loader_reg), vm.loader_spill)
         eq(code[hat + 16], failed)
+        vm.box_failure = hat + 16
+        vm.child_failures = set()
         vm.ranges = [(vm.start, vm.end), (box, hat + 20)]
         cold = [p for p in exits if code.get(p + 8) == failed or code.get(p + 12) == failed]
         eq([exits[p] for p in cold], [["x8"]] * 5)
         for i, p in enumerate(cold):
-            if i in (2, 4):
-                eq(spill(p + 8, "ldr", 22), vm.loader_spill)
+            if i == 2 or (i == 4 and not reload_owner):
+                eq(spill(p + 8, "ldr", vm.loader_reg), vm.loader_spill)
                 eq(code[p + 12], failed)
+                vm.child_failures.add(p + 12)
                 vm.ranges.append((p, p + 16))
             else:
                 eq(code[p + 8], failed)
@@ -885,6 +940,8 @@ class Grid(A64):
         self.uc.reg_write(arm.UC_ARM64_REG_SP, STACK + STACK_SZ - 0x1000)
         if self.inline_load and self.owner_reg != 27:
             self.wq(STACK + STACK_SZ - 0x1000 + self.root_slot, self.root)
+            if self.owner_reg == 22:
+                self.put(23, self.root)
             self.put(20, 6)
             self.put(19, 1006)
         else:
@@ -923,7 +980,7 @@ class Grid(A64):
             ),
             (0, 0, 0),
         )
-        if self.inline_load and self.owner_reg == 27:
+        if self.inline_load and self.owner_reg in (22, 27):
             eq(self.get(23), self.root)
         eq(self.rq(self.rc + 8), 59)
         if old:
@@ -958,7 +1015,9 @@ class Grid(A64):
                 root = g(28) if self.owner_reg == 27 else self.rq(sp + self.root_slot)
                 eq((root, node, g(19)), (self.root, self.rc + 40, 6))
                 if self.owner_reg is not None:
-                    eq((g(22), g(self.owner_reg)), (self.loader, self.rc))
+                    if self.owner_reg == 22:
+                        eq(g(23), self.root)
+                    eq((g(self.loader_reg), g(self.owner_reg)), (self.loader, self.rc))
                     eq(self.rq(sp + self.owner_spill), self.rc)
                     eq(self.rq(sp + self.loader_spill), self.loader)
             else:
@@ -977,7 +1036,12 @@ class Grid(A64):
             if self.inline_load and self.owner_reg is not None:
                 if self.owner_reg == 27:
                     eq(self.rq(u.reg_read(arm.UC_ARM64_REG_SP) + self.root_slot), self.root)
-                eq((g(22), g(self.owner_reg)), (self.loader, self.rc))
+                if self.owner_reg == 22:
+                    sp = u.reg_read(arm.UC_ARM64_REG_SP)
+                    eq(self.rq(sp + self.owner_spill), self.rc)
+                    eq(g(self.loader_reg), self.loader)
+                else:
+                    eq((g(22), g(self.owner_reg)), (self.loader, self.rc))
                 eq(y, u.reg_read(arm.UC_ARM64_REG_SP) + self.loader_slot)
                 eq(self.rq(y), self.loader + 24)
             eq(x, self.rc + 24)
@@ -1236,6 +1300,12 @@ class Grid(A64):
                 eq((z, w) if self.paint_direct else (w, g(4)), self.icon)
                 self.event("paint", self.group)
             elif op == "unwrap":
+                if self.inline_load and self.owner_reg is not None:
+                    call = self.lr - 4
+                    if call == self.box_failure:
+                        eq(g(self.owner_reg), self.rc)
+                    if call == self.box_failure or call in self.child_failures:
+                        eq(g(self.loader_reg), self.loader)
                 loc = self.rd(self.rq(x), self.rq(x + 8)).decode()
                 eq(loc, "src/graphwar_player_screen_control.rs")
                 raise Stop("unwrap", self.lr - 4, *struct.unpack("<II", self.rd(x + 16, 8)))

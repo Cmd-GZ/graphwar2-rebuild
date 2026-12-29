@@ -149,7 +149,7 @@ fn run(case: &Value, variants: &[Value]) {
     let state = || snapshot(&gsm.borrow(), &grid.borrow(), &ids);
     assert_eq!(state(), case["initial"], "{name}");
     if let Some(timeout) = case["timeout"].as_u64() {
-        turns.borrow_mut().set_end_of_turn_tick(1, timeout as u32);
+        turns.borrow_mut().set_end_of_turn_tick(Some(timeout as u32).into());
         client.event_handler.process_events();
         seen.take();
     }

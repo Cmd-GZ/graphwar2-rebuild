@@ -14,7 +14,8 @@ from itertools import product
 
 from linux_oracle import _require as check
 from player_machine import DI, SI, DX, IP, player_elf_machines
-from turn_removal_order import EmptyClient, PlayerRoom, Probe, MAX, fn, words
+from turn_lifetime_oracle import turn_room
+from turn_removal_order import EmptyClient, Probe, MAX, fn, words
 from unicorn import UC_HOOK_CODE, UC_MEM_READ, UC_MEM_WRITE
 
 MASK = (1 << 32) - 1
@@ -150,7 +151,7 @@ def main():
         for path in getattr(args, role):
             gc.collect()
             print(role, path)
-            result = exercise(PlayerRoom(path, 12281), role == "previous", args.negative)
+            result = exercise(turn_room(path, 12281), role == "previous", args.negative)
             check(result == reference, ("setter or serialized events", path))
 
 

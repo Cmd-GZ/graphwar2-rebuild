@@ -236,18 +236,27 @@ class Tail(Image):
         ]
         self.loads_live = self.code[start + 4] == prefix[1]
         if load == start + 12:
-            # The inlined grid restores self and a flag across the BINDING load.
-            eq((reg, self.owner, self.root_save), (26, 23, None))
-            eq(self.code[start + 4], ("ldr", "x23, [sp, #0x48]"))
-            eq(self.code[start + 8], ("ldr", "w25, [sp, #0x64]"))
+            # x24 can hold self until the input store and be repurposed
+            # for BINDING once x23 reloads self from the saved stack word.
+            eq((self.owner, self.root_save), (23, None))
+            if reg == 24:
+                source, offset = 24, 0xA8
+                eq(self.code[start + 8], ("add", "x20, sp, #0x1a0"))
+            else:
+                eq(reg, 26)
+                source, offset = 28, 0x48
+                eq(self.code[start + 8], ("ldr", "w25, [sp, #0x64]"))
+            eq(self.code[start + 4], ("ldr", f"x23, [sp, #{offset:#x}]"))
             capture = self.ready + 0x28
-            eq(self.code[capture], ("mov", "x28, x0"))
+            eq(self.code[capture], ("mov", f"x{source}, x0"))
             (save,) = [
                 pc for pc in range(capture + 4, start, 4)
-                if self.code[pc] == ("str", "x28, [sp, #0x48]")
+                if self.code[pc] == ("str", f"x{source}, [sp, #{offset:#x}]")
             ]
-            check_preserved(self, capture + 4, save, 28)
+            check_preserved(self, capture + 4, save, source)
+            self.stack_spills(save + 4, start + 4, (), [(offset, 8)], vector=reg == 26)
             check_preserved(self, start + 8, self.first, self.owner)
+            eq(self.code[self.first - 24], ("add", "x0, x23, #0x120"))
             self.grid_root = capture, save
         elif not self.loads_live:
             op, args = self.code[start + 4]
@@ -479,7 +488,11 @@ class Tail(Image):
             eq(self.get(reg), self.binding)
             if self.loads_live:
                 eq(self.get(8), self.live)
-        self.put(0, self.root + self.tracker)
+        if self.grid_root:
+            self.put(0, 0)
+            self.execute(self.first - 24, self.first - 20)
+        else:
+            self.put(0, self.root + self.tracker)
         if self.original:
             self.put(24, self.root)
             self.put(19, self.tracker)
@@ -577,6 +590,25 @@ class Tail(Image):
             self.run_case(failure="cast")
 
 
+def missing_grid_word(path, image):
+    """Delete one spill, reload or tracker computation after decoding."""
+    start, end, _ = image.binding_load
+    for pc in (*image.grid_root, start + 4, end - 4, image.first - 24):
+        vm = Tail(path, source=image.source)
+        vm.wr(pc, struct.pack("<I", 0xD503201F))
+        try:
+            vm.run_case()
+        except AssertionError as error:
+            if pc == end - 4:
+                page = int(vm.code[start][1].split("#")[1], 16)
+                eq(error.args[0], (page, vm.binding))
+            else:
+                eq(error.args[0], (0, vm.root + (vm.tracker if pc == image.first - 24 else 0)))
+            print(f"rejected missing saved-root or binding transfer at {pc:#x}")
+        else:
+            raise AssertionError(("accepted missing transfer", hex(pc)))
+
+
 def negative():
     # Change one instruction in each new emulator only after verifying the
     # unmodified location. Require a failure at the intended boundary.
@@ -630,7 +662,10 @@ def main():
     args = parser.parse_args()
     Tail().check()
     for p in args.player:
-        Tail(p, source=args.source).check()
+        vm = Tail(p, source=args.source)
+        vm.check()
+        if args.negative and vm.grid_root:
+            missing_grid_word(p, vm)
     for p in args.immediate:
         Tail(p, source=args.source, immediate=True).check()
     for p in args.previous:

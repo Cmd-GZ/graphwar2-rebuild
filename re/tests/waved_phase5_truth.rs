@@ -376,12 +376,11 @@ fn one_crater_truncates_both_paths_for_the_same_shooter() {
     }
     let mut turn = GraphwarTurnData {
         mode: TurnMode::SimultaneousTurns,
-        timer_on: 1,
-        end_of_turn_tick: 240,
+        end_of_turn_tick: Some(240).into(),
         ..Default::default()
     };
     for player in [7, 8] {
-        turn.order.push(player);
+        turn.rotation.0.push(player);
         turn.players.insert(player, TurnHolder { soldiers: vec![101], current: 0 });
     }
     let cfg = GraphwarShotCalculator {
@@ -484,15 +483,14 @@ fn phase5_guide05_settlement_5_rows_match_unicorn_hits_misses_paths() {
 
         let mut turn_data = GraphwarTurnData {
             mode: TurnMode::SimultaneousTurns,
-            timer_on: 1,
-            end_of_turn_tick: 240,
+            end_of_turn_tick: Some(240).into(),
             ..Default::default()
         };
         let mut func_data = GraphwarFunctionData::default();
         let parsed = MathFunction::from_text(expr);
         for (idx, &shooter_id) in active.iter().enumerate() {
             let pid = 7 + idx as u32;
-            turn_data.order.push(pid);
+            turn_data.rotation.0.push(pid);
             turn_data.players.insert(
                 pid,
                 TurnHolder {
@@ -1254,7 +1252,7 @@ fn waved_ai_mode_dispatch_and_manager_writeback_match_unicorn() {
                     .data
                     .clone();
                 let mut t = turn_arc.lock().unwrap();
-                t.order = vec![7];
+                t.rotation.0 = vec![7];
                 t.players.insert(
                     7,
                     TurnHolder {
@@ -1262,8 +1260,7 @@ fn waved_ai_mode_dispatch_and_manager_writeback_match_unicorn() {
                         current: 0,
                     },
                 );
-                t.timer_on = 1;
-                t.end_of_turn_tick = 240;
+                t.end_of_turn_tick = Some(240).into();
             }
             m.get_module::<GraphwarFunctionManager>()
                 .unwrap()
@@ -1658,7 +1655,7 @@ fn waved_ai_obstacles_passthrough_and_target_independence_match_unicorn() {
                     .data
                     .clone();
                 let mut t = turn_arc.lock().unwrap();
-                t.order = vec![7];
+                t.rotation.0 = vec![7];
                 t.players.insert(
                     7,
                     TurnHolder {
@@ -1666,8 +1663,7 @@ fn waved_ai_obstacles_passthrough_and_target_independence_match_unicorn() {
                         current: 0,
                     },
                 );
-                t.timer_on = 1;
-                t.end_of_turn_tick = 240;
+                t.end_of_turn_tick = Some(240).into();
             }
             m.get_module::<GraphwarFunctionManager>()
                 .unwrap()

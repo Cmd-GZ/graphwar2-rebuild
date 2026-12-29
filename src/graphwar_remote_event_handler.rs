@@ -616,10 +616,12 @@ impl GraphwarRemoteEventHandler {
                     .set_time_mode(e.time_mode);
             }
             GraphwarEvent::EndOfTurnInfo(e) => {
-                let timer_on = u32::from(e.time_mode != TimeMode::TimerInf);
+                let end = (e.time_mode != TimeMode::TimerInf).then_some(e.end_of_turn_tick);
+                #[cfg(not(feature = "player-build"))]
+                let end = (u32::from(end.is_some()), e.end_of_turn_tick).into();
                 manager!(modules, GraphwarTurnManager)
                     .borrow_mut()
-                    .set_end_of_turn_tick(timer_on, e.end_of_turn_tick);
+                    .set_end_of_turn_tick(end);
             }
             GraphwarEvent::SkinGraphicsInfo(e) => {
                 manager!(modules, GraphwarGraphicsManager)

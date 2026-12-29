@@ -424,7 +424,7 @@ impl Case {
         }
         {
             let mut t = turns.lock().unwrap();
-            t.order = vec![7];
+            t.rotation.0 = vec![7];
             t.players.insert(
                 7,
                 TurnHolder {
@@ -432,8 +432,7 @@ impl Case {
                     current: 0,
                 },
             );
-            t.timer_on = 1;
-            t.end_of_turn_tick = 240;
+            t.end_of_turn_tick = Some(240).into();
         }
         if let Some(initial) = self.initial.as_ref() {
             functions

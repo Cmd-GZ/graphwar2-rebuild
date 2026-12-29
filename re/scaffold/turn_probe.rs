@@ -33,9 +33,9 @@ impl GraphwarTurnData {
         match self.mode {
             TurnMode::SequentialTurns => {
                 // Skip removed players and players with no living soldiers, scanning at most one full cycle.
-                for _ in 0..self.order.len() {
-                    self.current = self.current.wrapping_add(1) % self.order.len();
-                    let id = self.order[self.current];
+                for _ in 0..self.rotation.0.len() {
+                    self.rotation.1 = self.rotation.1.wrapping_add(1) % self.rotation.0.len();
+                    let id = self.rotation.0[self.rotation.1];
                     if let Some(sid) = self.players.get_mut(&id).and_then(|p| p.select(&mut alive))
                     {
                         announce(id, sid);

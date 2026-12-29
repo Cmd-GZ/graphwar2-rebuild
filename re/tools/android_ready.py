@@ -58,6 +58,7 @@ class Image(A64):
         self.root, self.backend, self.loader = self.alloc(0x1800), self.alloc(96), self.alloc(32)
         self.node_reloads = {}
         self.reversed_sites = ()
+        self.paired_audio = None
         self.handlers = {}
         self.source = ROOT / "src/graphwar_root_node.rs"
         print(self.digest, f"ready={self.ready:#x}")
@@ -100,10 +101,58 @@ class Image(A64):
         eq(0 < n < 512, True)
         return self.rd(self.rq(p), n).decode(), *struct.unpack("<II", self.rd(p + 16, 8))
 
+    def stack_spills(self, start, end, stores, slots, *, vector=False):
+        """Exclude other direct stores to saved words in a clipped fragment."""
+        cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+        cs.detail = True
+        words = list(cs.disasm(self.rd(start, end - start), start))
+        eq(len(words) * 4, end - start)
+        widths = {"stp x": 16, "str x": 8, "str w": 4, "strb w": 1}
+        if vector:
+            widths["str q"] = 16
+        for ins in words:
+            eq(any(ins.reg_name(r) in ("sp", "wsp") for r in ins.regs_access()[1]), False)
+            if ins.address in stores or not ins.mnemonic.startswith("st") or "[sp" not in ins.op_str:
+                continue
+            key = f"{ins.mnemonic} {ins.op_str[0]}"
+            eq(key in widths, True)
+            addr = ins.operands[-1].mem
+            eq(addr.index, 0)
+            for off, size in slots:
+                eq(addr.disp + widths[key] <= off or addr.disp >= off + size, True)
+
     def node_spill(self, sites):
         """Trace the saved Node words used by the later holder casts."""
         first, fifth = sites[0], sites[4]
         setup = [self.code[p] for p in range(fifth - 24, fifth, 4)]
+        if ("ldp", "x1, x0, [sp, #0x78]") in setup or self.code.get(first - 72) == (
+            "stp", "x23, x28, [sp, #0xe0]"
+        ):
+            # The first word is already saved alongside self at the input
+            # store. The second survives four casts before the adjacent spill.
+            pair, high, low = first - 72, first + 56, sites[3] + 72
+            eq(self.code[pair], ("stp", "x23, x28, [sp, #0xe0]"))
+            eq(self.code[high], ("str", "x23, [sp, #0x80]"))
+            eq(self.code[low], ("str", "x28, [sp, #0x78]"))
+            check_preserved(self, pair + 4, high, 23)
+            eq(self.code[pair + 8], ("cmp", "x28, #0"))
+            check_preserved(self, pair + 4, pair + 8, 28)
+            check_preserved(self, pair + 12, low, 28)
+            reload = sites[1] - 60
+            eq(self.code[reload], ("ldr", "x23, [sp, #0x80]"))
+            check_preserved(self, reload + 4, sites[3], 23)
+            for site in sites[:4]:
+                eq(self.code[site - 12], ("mov", "x1, x28"))
+                eq(self.code[site - 8], ("mov", "x0, x23"))
+            (audio,) = self.calls("::GraphwarAudioControl>::new")
+            eq(sites[6] < audio < sites[7], True)
+            for pc in [s - 8 for s in sites[4:7]] + [audio - 12]:
+                eq(self.code[pc], ("ldp", "x1, x0, [sp, #0x78]"))
+            self.node_stores = pair, high, low
+            self.stack_spills(pair, audio, self.node_stores, [(0x78, 16), (0xe0, 16)])
+            self.reversed_sites = sites[4:7]
+            self.paired_audio = audio
+            return
         if ("ldp", "x1, x0, [sp, #0x98]") in setup or self.code.get(first - 76) == (
             "stp", "x19, x20, [sp, #0xe0]"
         ):
@@ -133,25 +182,7 @@ class Image(A64):
                 eq(self.code[site - 8], ("ldp", "x1, x0, [sp, #0x98]"))
             eq(self.code[seventh - 12], ("ldp", "x20, x0, [sp, #0x98]"))
             eq(self.code[seventh - 8], ("mov", "x1, x20"))
-            # Exclude overlapping direct stack stores before the last paired reload.
-            cs = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
-            cs.detail = True
-            words = list(cs.disasm(self.rd(pair, seventh - pair), pair))
-            eq(len(words) * 4, seventh - pair)
-            widths = {"stp x": 16, "str x": 8, "str w": 4, "strb w": 1}
-            for ins in words:
-                eq(any(ins.reg_name(r) in ("sp", "wsp") for r in ins.regs_access()[1]), False)
-                if ins.address in (pair, low, high) or not ins.mnemonic.startswith("st"):
-                    continue
-                if "[sp" not in ins.op_str:
-                    continue
-                key = f"{ins.mnemonic} {ins.op_str[0]}"
-                eq(key in widths, True)
-                span = widths[key]
-                addr = ins.operands[-1].mem
-                eq(addr.index, 0)
-                for off in (0x98, 0xe0):
-                    eq(addr.disp + span <= off or addr.disp >= off + 16, True)
+            self.stack_spills(pair, seventh, (pair, high, low), [(0x98, 16), (0xe0, 16)])
             self.reversed_sites = sites[4:7]
             self.node_stores = pair, high, low
             return
@@ -208,22 +239,27 @@ class Image(A64):
         # Supply one synthetic live pair to the clone check and to the
         # register or spill sources from which ready passes an owned value.
         parts = []
-        if end in self.reversed_sites:
-            # Execute the three actual stores before starting the clipped path.
-            self.put(19, NODE[0])
-            self.put(20, NODE[1])
+        paired = end in self.reversed_sites or end == self.paired_audio
+        if paired:
+            # The audio slice can use x23 for self. Preserve the live
+            # inputs around the isolated execution of the earlier stores.
+            a, b, offset = (23, 28, 0x78) if self.paired_audio else (19, 20, 0x98)
+            saved = (self.get(a), self.get(b)) if end == self.paired_audio else (0, 0)
+            self.put(a, NODE[0])
+            self.put(b, NODE[1])
             for pc in self.node_stores:
                 self.execute(pc, pc + 4)
-            self.put(19, 0)
-            self.put(20, 0)
-            eq(self.rd(SP + 0x98, 16), pack(NODE[1], NODE[0]))
+            self.put(a, saved[0])
+            self.put(b, saved[1])
+            eq(self.rd(SP + offset, 16), pack(NODE[1], NODE[0]))
         for p in range(begin, end, 4):
             op, arg = self.code[p]
             if op == "mov" and (m := re.fullmatch(r"x([01]), x(\d+)", arg)):
                 index = int(m[1])
                 source = int(m[2])
                 reload = self.node_reloads.get(end)
-                if end in self.reversed_sites:
+                if paired:
+                    eq(self.paired_audio, None)
                     eq((end, index, source), (self.reversed_sites[2], 1, 20))
                 elif reload and index == reload[2]:
                     eq(source, reload[0])
@@ -240,8 +276,9 @@ class Image(A64):
                 index = int(m[1])
                 self.wq(SP + int(m[2], 16), NODE[index])
                 parts.append(index)
-            if op == "ldp" and end in self.reversed_sites:
-                parts.extend((0,) if end == self.reversed_sites[2] else (0, 1))
+            if op == "ldp" and paired:
+                split = self.paired_audio is None and end == self.reversed_sites[2]
+                parts.extend((0,) if split else (0, 1))
             if op == "ldp" and (m := re.fullmatch(r"x0, x1, \[sp, #(0x[0-9a-f]+)\]", arg)):
                 # The paired reload must use the spill of the first cast's two registers.
                 source = f"x20, x19, [sp, #{m[1]}]"
@@ -255,7 +292,7 @@ class Image(A64):
                 else:
                     eq(arg.startswith("x0, sp, #"), True)
                     ptr = SP + int(arg.split("#")[1], 16)
-                if end in self.reversed_sites:
+                if paired:
                     eq(ptr, SP + 0xe0)
                     eq(self.rd(ptr, 16), pack(*NODE))
                 else:
@@ -579,7 +616,13 @@ class Image(A64):
         # The destination of the input store and the two backend users
         # can reload the root into three registers from one stack slot.
         reload_at = start - 4
-        if self.node_reloads:
+        if self.paired_audio:
+            eq((owner, self.code[start - 8]), (24, ("str", "x24, [sp, #0xa8]")))
+            eq(self.code[start - 4], ("str", "x23, [sp, #0x80]"))
+            capture = self.ready + 0x28
+            eq(self.code[capture], ("mov", "x24, x0"))
+            check_preserved(self, capture + 4, start, 24)
+        elif self.node_reloads:
             # ready saves both Node words between the root reload and the input store.
             eq(self.code[start - 8], ("str", "x20, [sp, #0x98]"))
             eq(self.code[start - 4], ("str", "x21, [sp, #0x88]"))
@@ -589,7 +632,9 @@ class Image(A64):
             reload_at -= 4
         op, arg = self.code[reload_at]
         spill = op == "ldr" and re.fullmatch(rf"x{owner}, \[sp, #(0x[0-9a-f]+)\]", arg)
-        if self.node_reloads or self.reversed_sites:
+        if self.paired_audio:
+            eq(bool(spill), False)
+        elif self.node_reloads or self.reversed_sites:
             eq(bool(spill), True)
         if spill:
             slot = f"[sp, #{spill[1]}]"
@@ -630,7 +675,11 @@ class Image(A64):
                 eq(self.names[rtti].endswith("::GraphwarFunctionInput>>::check_rtti"), True)
         self.reset()
         state, obj = self.alloc(64), self.alloc(192)
-        if spill:
+        if self.paired_audio:
+            self.put(0, self.root)
+            self.execute(capture, capture + 4)
+            self.put(23, NODE[0])
+        elif spill:
             self.put(0, self.root)
             self.execute(capture, capture + 4)
             self.execute(save, save + 4)
@@ -687,6 +736,8 @@ class Image(A64):
             }
         )
         self.execute(start, second + 4)
+        if self.paired_audio:
+            eq((self.rq(SP + 0xa8), self.rq(SP + 0x80)), (self.root, NODE[0]))
         eq(self.log, ([] if self.previous else ["clone"]) + ["bind", "release", "bind"])
         eq(self.rd(self.root, 32), pack(1, *INPUT))
         eq(self.rq(self.rq(obj + 0x58)), self.backend)
@@ -725,7 +776,10 @@ class Image(A64):
         if self.original:
             eq((begin, site, self.bl[site], last), (0x39B728, 0x39B798, 0x4C4964, 0x39B7A8))
 
-        if self.reversed_sites:
+        if self.paired_audio:
+            eq(site, self.paired_audio)
+            eq(self.code[site - 48], ("tbz", f"w8, #0, #{site - 32:#x}"))
+        elif self.reversed_sites:
             # x20 carries the second word from the switch cast along the live branch.
             eq(self.code[site - 52], ("tbz", f"w8, #0, #{site - 36:#x}"))
             check_preserved(self, self.reversed_sites[-1] - 8, site - 52, 20)
@@ -798,14 +852,20 @@ def missing_node_word(path, image):
     """Require actual stores and loads, even if the decoded listing still contains them."""
     pair, high, low = image.node_stores
     fifth, sixth, seventh = image.reversed_sites
-    for pc in (pair, high, low, fifth - 8, sixth - 8, seventh - 12, seventh - 8):
+    last = image.paired_audio - 12 if image.paired_audio else seventh - 12
+    for pc in (pair, high, low, fifth - 8, sixth - 8, seventh - 8, last):
         vm = Image(path)
+        vm.source = image.source
         vm.wr(pc, struct.pack("<I", 0xD503201F))
         try:
             vm.casts()
+            if image.paired_audio and pc == last:
+                vm.audio()
         except AssertionError as error:
             actual, expected = error.args[0]
             wanted = pack(*NODE) if pc == pair else pack(NODE[1], NODE[0]) if pc in (high, low) else NODE
+            if image.paired_audio and pc == last:
+                wanted = (*NODE, vm.backend + 24, vm.loader)
             eq(expected, wanted)
             eq(actual == expected, False)
             print(f"rejected missing Node transfer at {pc:#x}")

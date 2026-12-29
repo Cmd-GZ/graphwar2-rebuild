@@ -8,7 +8,8 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WR
 
 from linux_oracle import LinuxOracle, REF_DIR, SHA256, _require, emu
 from player_machine import CX, DI, DX, IP, SI, SP
-from turn_lifetime_oracle import EmptyClient, PlayerRoom, read_roster, words
+from player_machine import player_elf_machines
+from turn_lifetime_oracle import EmptyClient, turn_room, read_roster, words
 
 HASH = "<std::hash::random::RandomState as core::hash::BuildHasher>::hash_one::<&u32>"
 REMOVE = (
@@ -18,6 +19,19 @@ REMOVE = (
 )
 # The second and third players have one soldier each. Only 101 and 102 own turns.
 NOTICES = ((1010,), (103, 1030), (101, 1011), (101,), (102, 1020))
+
+
+def removal_sites(m):
+    enter = m.pick("::GraphwarTurnManager>::handle_entity_removed_event")
+    if getattr(m, "legacy", False):
+        # Legacy symbols omit the TurnHolder type. Resolve both instantiations
+        # from the event handler and check the receiver and key at each call.
+        from legacy_room import called
+
+        hasher = called(m, enter, "core::hash::BuildHasher::hash_one", 1)
+        remove = called(m, enter, "hashbrown::raw::RawTable<T,A>::remove_entry", 1)
+        return enter, hasher, remove
+    return enter, m.one(HASH), m.one(REMOVE)
 
 
 class Watch:
@@ -33,9 +47,7 @@ class Watch:
             pcs = (0x463580, 0x47DEC0, 0x486F20, 0x528070)
         else:
             pcs = (
-                m.pick("::GraphwarTurnManager>::handle_entity_removed_event"),
-                m.one(HASH),
-                m.one(REMOVE),
+                *removal_sites(m),
                 m.one("__rustc::__rust_dealloc"),
             )
         for role, pc in zip(("enter", "hash", "remove", "free"), pcs):
@@ -197,24 +209,29 @@ def main():
     p.add_argument(
         "--player",
         type=Path,
+        action="append",
+        default=[],
         help="Unstripped player expected to copy the ID before locking",
     )
     args = p.parse_args()
     if not __debug__:
         p.error("Run with assertions enabled")
+    previous = [args.previous] if args.previous else []
+    subjects = [(p, True) for p in previous] + [(p, False) for p in args.player]
+    if any(not path.is_file() for path, _ in subjects):
+        p.error("Expected an existing unstripped Linux player library")
+    if subjects:
+        _require(
+            set(player_elf_machines(args.player, previous).values()) == {62},
+            "Linux x86-64 required",
+        )
     emu.SO = str(REF_DIR / "game/libgraphwarrust.so")
-    for path in (args.player, args.previous):
-        if path and (not path.is_file() or path.samefile(emu.SO)):
-            p.error(f"Expected a separate player build, got {path}")
-    if args.player and args.previous and args.player.samefile(args.previous):
-        p.error("--player and --previous must be different builds")
     print("Linux reference", SHA256)
     expected = run(EmptyClient(77))
-    for path, previous in ((args.previous, True), (args.player, False)):
-        if path:
-            result = run(PlayerRoom(path, 77), previous)
-            _require(result == expected, ("rosters or serialized queue", str(path)))
-            print("matched turn tables, order, cursors and serialized queue")
+    for path, previous in subjects:
+        result = run(turn_room(path, 77), previous)
+        _require(result == expected, ("rosters or serialized queue", str(path)))
+        print("matched turn tables, order, cursors and serialized queue", path)
 
 
 if __name__ == "__main__":

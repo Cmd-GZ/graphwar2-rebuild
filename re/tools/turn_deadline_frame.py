@@ -16,7 +16,8 @@ from pathlib import Path
 
 from linux_oracle import _require as check
 from player_machine import DI, IP, SI, player_elf_machines
-from result_lifetime_oracle import Original, PlayerRoom, ids, phase, triggers, words
+from turn_lifetime_oracle import turn_room
+from result_lifetime_oracle import Original, ids, phase, triggers, words
 from turn_deadline_sites import deadline_entry
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
@@ -149,7 +150,7 @@ def run(path, case, previous, verbose):
     if path is None:
         m = Original(77, 0, True)
     else:
-        m = PlayerRoom(path, 77)
+        m = turn_room(path, 77)
         m.setup(False, True)
     m.step(48, words(mode))
     m.step(49, words(STALE, 0))

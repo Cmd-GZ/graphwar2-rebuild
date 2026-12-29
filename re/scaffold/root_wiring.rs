@@ -1287,15 +1287,14 @@ impl RootWiring {
                 let t = turn.borrow();
                 let mut data = t.data.lock().unwrap();
                 let saved = (
-                    data.order.clone(),
-                    data.current,
+                    data.rotation.0.clone(),
+                    data.rotation.1,
                     data.mode,
-                    data.timer_on,
                     data.end_of_turn_tick,
                 );
                 data.mode = TurnMode::SequentialTurns;
-                data.order = vec![9021];
-                data.current = 0;
+                data.rotation.0 = vec![9021];
+                data.rotation.1 = 0;
                 data.players.insert(
                     9021,
                     TurnHolder {
@@ -1347,10 +1346,9 @@ impl RootWiring {
                 let t = turn.borrow();
                 let mut data = t.data.lock().unwrap();
                 (
-                    data.order,
-                    data.current,
+                    data.rotation.0,
+                    data.rotation.1,
                     data.mode,
-                    data.timer_on,
                     data.end_of_turn_tick,
                 ) = saved;
             }
@@ -3155,8 +3153,8 @@ mod tests {
                 let t = turn.borrow();
                 let mut data = t.data.lock().unwrap();
                 data.mode = TurnMode::SequentialTurns;
-                data.order = vec![9110];
-                data.current = 0;
+                data.rotation.0 = vec![9110];
+                data.rotation.1 = 0;
                 data.players.insert(
                     9110,
                     TurnHolder {

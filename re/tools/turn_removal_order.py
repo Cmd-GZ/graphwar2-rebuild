@@ -14,9 +14,9 @@ from struct import pack, unpack
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
 from linux_oracle import LinuxOracle, REF_DIR, SHA256, _require as check, emu
-from player_machine import CX, DI, DX, IP, R8, SI
-from turn_lifetime_oracle import EmptyClient, PlayerRoom, fn, ids, read_roster, words
-from turn_removal_oracle import REMOVE
+from player_machine import CX, DI, DX, IP, R8, SI, player_elf_machines
+from turn_lifetime_oracle import EmptyClient, turn_room, fn, ids, read_roster, words
+from turn_removal_oracle import removal_sites
 
 HIGH = 1 << 63
 MAX = 2 * HIGH - 1
@@ -35,6 +35,15 @@ def slot(m, tag, owner):
             (vt, once, body) == {5: (0x957BE8, 0x47ACA0, 0x463750), 14: (0x957C10, 0x47AF60, 0x463770)}[tag],
             "vtable",
         )
+    elif getattr(m, "legacy", False):
+        # Both callbacks have the same legacy spelling. The registered tag,
+        # manager handle and callback vtable above distinguish the two slots.
+        name = (
+            "gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager::"
+            "subscribe_to_events_event_handler::{{closure}}"
+        )
+        hits = m.sites(name)
+        check(len(hits) == 2 and body in hits, ("turn closures", hits))
     else:
         check(body == m.pick(METHOD + str(int(tag == 14)) + "}"), "callback body")
     return body, capture
@@ -51,6 +60,7 @@ class Probe:
         self.life = m.managers[11]
         self.l_arc = m.rq(self.life + 16)
         self.send, self.remove = [slot(m, k, self.rc) for k in (5, 14)]
+        check(self.send[0] != self.remove[0], "merged turn callbacks")
         self.out = m.alloc(24)
         self.event = m.alloc(72)
         self.rows, self.counts = [], Counter()
@@ -83,7 +93,7 @@ class Probe:
             fn(m, 0x454950, "LifeManager", "get_alive"): "alive",
             self.queries[0]: "players",
             self.queries[1]: "soldiers",
-            0x486F20 if self.ref else m.one(REMOVE): "erase",
+            0x486F20 if self.ref else removal_sites(m)[2]: "erase",
             0x528070 if self.ref else m.one("__rustc::__rust_dealloc"): "free",
             0x3D3530 if self.ref else m.qadd: "publish",
             0x9252F0 if self.ref else m.one("core::cell::panic_already_borrowed"): "busy",
@@ -453,13 +463,15 @@ def main():
     paths = [Path(emu.SO)] + args.player + args.previous
     if any(not f.is_file() for f in paths) or len({f.resolve() for f in paths}) != len(paths):
         p.error("provide distinct unstripped Linux builds")
+    if len(paths) > 1:
+        check(set(player_elf_machines(paths[1:]).values()) == {62}, "Linux x86-64 required")
     print("original", SHA256)
     for mode in (0, 1):
         ref = Probe(EmptyClient(12281), mode, False).run(args.negative)
         gc.collect()
         for path in paths[1:]:
             print("cached" if path in args.previous else "reread", path)
-            actual = Probe(PlayerRoom(path, 12281), mode, path in args.previous).run(args.negative)
+            actual = Probe(turn_room(path, 12281), mode, path in args.previous).run(args.negative)
             for group, a, b in zip(("accesses", "serialization"), actual, ref, strict=True):
                 for i, (got, want) in enumerate(zip(a, b, strict=True)):
                     check(got == want, (group, i, got, want))

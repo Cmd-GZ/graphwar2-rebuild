@@ -17,8 +17,20 @@ from unicorn.x86_const import UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI
 
 from linux_oracle import _require, LinuxOracle, ROOT
 from player_client_machine import PlayerRoom
+from player_machine import player_elf_machines
 from result_lifetime_oracle import Original, Monitor, words, vec, play
 from state_callbacks_oracle import Probe as Client
+
+
+def turn_room(path, seed):
+    # The recorder also inspects turn rosters. Import only when building a
+    # fully registered peer so that pure roster helpers stay independent.
+    from room_recorder_pair import RecorderSymbols
+
+    class Client(RecorderSymbols, PlayerRoom):
+        pass
+
+    return Client(path, seed)
 
 
 class EmptyClient(Original):
@@ -136,7 +148,7 @@ def run(m, row):
     seq = []
     out = m.alloc(24)
     has_setter = isinstance(m, Original) or any(
-        name.endswith("::GraphwarModeManager>::set_time_mode") for _, name in m.symbols
+        name.endswith(("::GraphwarModeManager>::set_time_mode", "::GraphwarModeManager::set_time_mode")) for _, name in m.symbols
     )
     for j, step in enumerate(row["steps"]):
         m.wr(m.tick + 64, words(step["tick"]))
@@ -231,11 +243,22 @@ def check_old_caller(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check all cases (default)")
-    parser.add_argument("--player", type=Path, help="Unstripped Linux player library")
+    parser.add_argument(
+        "--player", type=Path, action="append", default=[], help="Unstripped Linux player library"
+    )
     parser.add_argument("--previous", type=Path, help="Pre-fix player from 9f3b0a3c")
     args = parser.parse_args()
     if args.previous and not args.player:
         parser.error("--previous requires --player")
+    if not __debug__:
+        parser.error("run without -O")
+    previous = [args.previous] if args.previous else []
+    if args.player or previous:
+        _require(
+            set(player_elf_machines(args.player, previous).values()) == {62},
+            "Linux x86-64 required",
+        )
+    subjects = [(p, False) for p in args.player] + [(p, True) for p in previous]
     # 64 hash seeds are consumed before the roster table in the full client.
     seed = 12281
     rows = map(json.loads, (ROOT / "fixtures/turn_manager_truth.jsonl").read_text().splitlines())
@@ -259,10 +282,8 @@ def main():
                     counts["active" if entry[2] else "eliminated"] += 1
                 elif entry[0] == 49:
                     counts["timer"] += 1
-        for path, previous in [(args.player, False), (args.previous, True)]:
-            if not path:
-                continue
-            actual = run(PlayerRoom(path, seed), row)
+        for path, previous in subjects:
+            actual = run(turn_room(path, seed), row)
             if previous:
                 old["events"] += actual["events"] != ref["events"]
                 old["seq"] += actual["seq"] != ref["seq"]
@@ -277,7 +298,7 @@ def main():
         == {"turns": 120, "timer": 120, "checks": 310, "borrows": 266, "active": 132, "eliminated": 24},
         ("turn coverage", counts),
     )
-    print("20 rosters", dict(counts))
+    print("20 rosters", dict(counts), len(args.player), "current players")
     if args.previous:
         _require(old == {"events": 14, "seq": 16}, ("old cases", old))
         print("old player differing borrows in 16/20 cases, including 14/20 at enqueue")

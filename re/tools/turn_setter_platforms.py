@@ -21,7 +21,7 @@ from module_container_oracle import AndroidOracle
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE
 from unicorn import arm64_const as arm
 from unicorn import x86_const as x86
-from player_machine import player_elf_machines
+from player_machine import player_elf_machines, rustc_196
 from turn_deadline_sites import KEYS, call_target, direct, instructions, read_sites, setup
 from turn_membership import Arm
 from windows_machine import WindowsMachine
@@ -203,9 +203,9 @@ def exercise(vm, negative):
 class Rebuilt(Subject):
     """Resolve the player symbols and verify the borrow and publication sites."""
 
-    def __init__(self, m, symbol, android):
+    def __init__(self, m, symbol, android, typed=False):
         self.m = m
-        self.low_bit = False
+        self.low_bit = android and typed
         lookup = symbol(
             "::GraphwarModuleContainer>::get_module_wk::<gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager>"
         )[0]
@@ -228,8 +228,20 @@ class Rebuilt(Subject):
                 and op.op_str.endswith(", #0x10]")
             ]
             [self.read_flag] = [
-                op.address for op in ops if op.mnemonic == "ldrb" and op.op_str.endswith(", #0x38]")
+                op.address
+                for op in ops
+                if op.mnemonic == ("ldr" if typed else "ldrb")
+                and op.op_str.startswith("w")
+                and op.op_str.endswith(", #0x38]")
             ]
+            if typed:
+                [read] = [op for op in ops if op.address == self.read_flag]
+                [guard] = [op for op in ops if op.address == self.read_flag + 4]
+                check(
+                    guard.mnemonic == "tbz"
+                    and guard.op_str.startswith(read.op_str.split(",")[0] + ", #0,"),
+                    "typed deadline must test bit zero",
+                )
             [self.read_tick] = [
                 op.address
                 for op in ops
@@ -266,7 +278,7 @@ class Rebuilt(Subject):
         m.uc.ctl_flush_tb()
 
 
-def player(path, android, negative):
+def player(path, android, negative, typed=False):
     if android:
         check(player_elf_machines([path]) == {path: 183}, "expected Android AArch64 player")
         m = Arm(path)
@@ -288,8 +300,36 @@ def player(path, android, negative):
     check(data == path.read_bytes(), "player changed during inspection")
     print(path.name, sha256(data).hexdigest())
 
+    # Resolve old generic lookups by the inbound branch that calls this setter.
+    # Legacy names omit the type argument, including the desired turn module.
+    legacy = android and rustc_196(path) and any(
+        line.endswith("::GraphwarTurnManager::set_end_of_turn_tick") for line in lines
+    )
+
     def symbol(end):
-        matches = [line.split() for line in lines if line.endswith(end)]
+        lookup = end.startswith("::GraphwarModuleContainer>::get_module_wk::")
+        if legacy and lookup:
+            handler = symbol("::GraphwarRemoteEventHandler>::handle_server_remote_event")
+            setter = symbol("::GraphwarTurnManager>::set_end_of_turn_tick")[0]
+            ops = instructions(m, True, handler)
+            [index] = [i for i, op in enumerate(ops) if call_target(m, op, True) == setter]
+            before = [op for op in ops[:index] if op.mnemonic in ("bl", "blr")]
+            caller = before[-1]
+            callee = call_target(m, caller, True)
+            check(callee and caller.address + 44 == ops[index].address, "turn lookup call")
+            key = "gw2_rebuild::graphwar_module_container::GraphwarModuleContainer::get_module_wk"
+            matches = [
+                row for line in lines
+                if (row := line.split(None, 3))[-1] == key and int(row[0], 16) == callee
+            ]
+        elif legacy:
+            from history_recording_pair import arm_owner
+
+            owner, method = end.removeprefix("::").split(">::")
+            key = arm_owner(owner) + "::" + method
+            matches = [line.split() for line in lines if line.split(None, 3)[-1] == key]
+        else:
+            matches = [line.split() for line in lines if line.endswith(end)]
         check(len(matches) == 1, ("missing or ambiguous player method", end, len(matches)))
         [row] = matches
         start = int(row[0], 16)
@@ -312,7 +352,7 @@ def player(path, android, negative):
     # Finish the separate setup-queue experiment before attaching setter hooks.
     for test in (read_sites, direct, setup):
         test(path.name, m, android, sites, False)
-    return exercise(Rebuilt(m, symbol, android), negative)
+    return exercise(Rebuilt(m, symbol, android, typed), negative)
 
 
 def compare(reference, other, mismatches, negative):
@@ -333,7 +373,13 @@ def main():
     p.add_argument("--negative", action="store_true")
     p.add_argument("--windows-player", type=Path)
     p.add_argument("--android-player", type=Path)
+    p.add_argument(
+        "--typed-android", action="store_true",
+        help="require a word read followed by a bit-zero test in the Android player",
+    )
     args = p.parse_args()
+    if args.typed_android and args.android_player is None:
+        p.error("--typed-android requires --android-player")
     if not __debug__:
         p.error("run without -O")
     win = exercise(Subject(False), args.negative)
@@ -346,8 +392,8 @@ def main():
         if path:
             compare(
                 baseline,
-                player(path.resolve(strict=True), android, args.negative),
-                android,
+                player(path.resolve(strict=True), android, args.negative, args.typed_android and android),
+                android and not args.typed_android,
                 args.negative,
             )
         else:

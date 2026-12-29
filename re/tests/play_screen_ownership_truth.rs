@@ -731,7 +731,7 @@ fn turn_progression_timer_countdown_turn_limit_blank_and_turn_change_clear() {
         client
             .get_module::<GraphwarTurnManager>()
             .borrow_mut()
-            .set_end_of_turn_tick(1, 3600);
+            .set_end_of_turn_tick(Some(3600).into());
         client
             .get_module::<GraphwarTickHandler>()
             .borrow_mut()
@@ -776,7 +776,7 @@ fn turn_progression_timer_countdown_turn_limit_blank_and_turn_change_clear() {
         client
             .get_module::<GraphwarTurnManager>()
             .borrow_mut()
-            .set_end_of_turn_tick(0, 0);
+            .set_end_of_turn_tick(None.into());
         let gs = client.get_module::<GraphwarGameStateManager>();
         gs.borrow_mut().turn_limit = Some(6);
         gs.borrow_mut().turn_count = 0;

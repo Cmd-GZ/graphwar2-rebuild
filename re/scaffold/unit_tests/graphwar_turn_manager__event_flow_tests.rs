@@ -26,7 +26,7 @@
     #[test]
     fn set_end_of_turn_tick_keeps_the_tick_when_timed() {
         let mut tm = GraphwarTurnManager::default();
-        tm.set_end_of_turn_tick(1, 3685); // Timer1m 档 + 真实报文里的那个 tick
+        tm.set_end_of_turn_tick((1, 3685).into()); // Timer1m 档 + 真实报文里的那个 tick
         assert_eq!(tm.end_of_turn_payload(), (3685, 1));
         assert_eq!(tm.event_queue.borrow().len(), 1);
         assert_eq!(
@@ -45,7 +45,7 @@
     #[test]
     fn set_end_of_turn_tick_zeroes_the_tick_when_untimed() {
         let mut tm = GraphwarTurnManager::default();
-        tm.set_end_of_turn_tick(0, 3685);
+        tm.set_end_of_turn_tick((0, 3685).into());
         assert_eq!(
             tm.end_of_turn_payload(),
             (0, 5),
@@ -67,8 +67,8 @@
             data.start_timer(85, crate::graphwar_mode_manager::TimeMode::Timer1m);
             data.start_timer(90, crate::graphwar_mode_manager::TimeMode::TimerInf);
         }
-        assert_eq!(tm.get_end_of_turn_tick(), (0, 3685));
-        assert_eq!(tm.deadline_words(), tm.get_end_of_turn_tick());
+        assert_eq!(tm.get_end_of_turn_tick().words(), (0, 3685));
+        assert_eq!(tm.deadline_words(), tm.get_end_of_turn_tick().words());
         assert_eq!(tm.panel_deadline(), None);
         assert_eq!(tm.server_deadline(), None);
         assert_eq!(tm.end_of_turn_payload(), (0, 5));
@@ -77,18 +77,18 @@
     #[test]
     fn set_end_of_turn_tick_uses_the_low_bit_for_the_mode_but_byte_zero_for_the_tick() {
         let mut tm = GraphwarTurnManager::default();
-        tm.set_end_of_turn_tick(2, 100);
-        assert_eq!(tm.get_end_of_turn_tick(), (2, 100));
-        assert_eq!(tm.deadline_words(), tm.get_end_of_turn_tick());
+        tm.set_end_of_turn_tick((2, 100).into());
+        assert_eq!(tm.get_end_of_turn_tick().words(), (2, 100));
+        assert_eq!(tm.deadline_words(), tm.get_end_of_turn_tick().words());
         assert_eq!(
             tm.end_of_turn_payload(),
             (100, 5),
             "偶 ⇒ 判别值 5，但第 1 格非 0 ⇒ tick 保留"
         );
         assert_eq!(tm.server_deadline(), None);
-        tm.set_end_of_turn_tick(3, 200);
-        assert_eq!(tm.get_end_of_turn_tick(), (3, 200));
-        assert_eq!(tm.deadline_words(), tm.get_end_of_turn_tick());
+        tm.set_end_of_turn_tick((3, 200).into());
+        assert_eq!(tm.get_end_of_turn_tick().words(), (3, 200));
+        assert_eq!(tm.deadline_words(), tm.get_end_of_turn_tick().words());
         assert_eq!(tm.panel_deadline(), Some(200));
         assert_eq!(tm.server_deadline(), None);
         assert_eq!(tm.end_of_turn_payload(), (200, 1), "奇 ⇒ 判别值 1");

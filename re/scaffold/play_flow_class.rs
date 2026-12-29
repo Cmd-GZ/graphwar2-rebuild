@@ -478,7 +478,7 @@ fn register_fresh_online_turn_manager() -> (TurnMode, i64, Result<(), String>) {
         match guard.get_module::<GraphwarTurnManager>() {
             Some(tm) => {
                 let tm = tm.borrow();
-                let order_empty = tm.data.lock().unwrap().order.is_empty();
+                let order_empty = tm.data.lock().unwrap().rotation.0.is_empty();
                 if order_empty && tm.get_current_turn_players().is_empty() {
                     Ok(())
                 } else {
@@ -501,8 +501,8 @@ fn read_online_turn_snapshot() -> Option<OnlineTurnSnapshot> {
     let data = tm.data.lock().unwrap();
     let players = data.get_current_turn_players().into_iter().map(i64::from).collect();
     let soldiers = data.get_current_turn_soldiers().into_iter().map(i64::from).collect();
-    let order = data.order.iter().copied().map(i64::from).collect();
-    let current_player = data.order.get(data.current).map_or(-1, |&id| i64::from(id));
+    let order = data.rotation.0.iter().copied().map(i64::from).collect();
+    let current_player = data.rotation.0.get(data.rotation.1).map_or(-1, |&id| i64::from(id));
     let mode_byte = data.mode.byte();
     Some(OnlineTurnSnapshot {
         players,

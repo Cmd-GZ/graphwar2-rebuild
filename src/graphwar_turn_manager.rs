@@ -95,27 +95,31 @@ pub struct TurnHolder {
     pub current: usize,
 }
 
+#[cfg(feature = "player-build")]
+type Deadline = Option<u32>;
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::turnstate::RawDeadline as Deadline;
+
 /// Shared mutable turn rotation state protected by a mutex inside [`GraphwarTurnManager`].
-#[repr(C)]
+#[cfg_attr(not(feature = "player-build"), repr(C))]
 #[derive(Debug, Default, Clone)]
 pub struct GraphwarTurnData {
-    pub order: Vec<u32>,
-    pub current: usize,
-    pub timer_on: u32,
-    pub end_of_turn_tick: u32,
+    pub rotation: (Vec<u32>, usize),
+    #[cfg(not(feature = "player-build"))]
+    pub end_of_turn_tick: Deadline,
     pub players: HashMap<u32, TurnHolder>,
     pub mode: TurnMode,
+    #[cfg(feature = "player-build")]
+    pub end_of_turn_tick: Deadline,
 }
 
 impl GraphwarTurnData {
     pub fn new() -> Self {
         Self {
-            order: Vec::new(),
-            current: 0,
-            timer_on: 0,
-            end_of_turn_tick: 0,
-            players: HashMap::new(),
             mode: TurnMode::SequentialTurns,
+            rotation: (Vec::new(), 0),
+            players: HashMap::new(),
+            end_of_turn_tick: Deadline::default(),
         }
     }
 
@@ -124,8 +128,8 @@ impl GraphwarTurnData {
         let mut players = Vec::new();
         match self.mode {
             TurnMode::SequentialTurns => {
-                if !self.order.is_empty() {
-                    players.push(self.order[self.current]);
+                if !self.rotation.0.is_empty() {
+                    players.push(self.rotation.0[self.rotation.1]);
                 }
             }
             TurnMode::SimultaneousTurns => {
@@ -140,10 +144,10 @@ impl GraphwarTurnData {
         let mut soldiers = Vec::new();
         match self.mode {
             TurnMode::SequentialTurns => {
-                if self.order.is_empty() {
+                if self.rotation.0.is_empty() {
                     return soldiers;
                 }
-                let Some(player) = self.players.get(&self.order[self.current]) else {
+                let Some(player) = self.players.get(&self.rotation.0[self.rotation.1]) else {
                     return soldiers;
                 };
                 if !player.soldiers.is_empty() {
@@ -162,7 +166,7 @@ impl GraphwarTurnData {
     }
 
     fn announce(&mut self, player_id: u32, soldier_id: u32) {
-        self.current = find_or_append(&mut self.order, player_id);
+        self.rotation.1 = find_or_append(&mut self.rotation.0, player_id);
         if soldier_id == 0 {
             self.players.remove(&player_id);
         } else {
@@ -197,9 +201,9 @@ const _: () = {
     assert!(std::mem::size_of::<TurnHolder>() == 32);
     assert!(std::mem::offset_of!(TurnHolder, current) == 0x18);
     assert!(std::mem::offset_of!(GraphwarTurnManager, data) == 0x18);
-    assert!(std::mem::offset_of!(GraphwarTurnData, current) == 0x18);
-    assert!(std::mem::offset_of!(GraphwarTurnData, timer_on) == 0x20);
-    assert!(std::mem::offset_of!(GraphwarTurnData, end_of_turn_tick) == 0x24);
+    assert!(std::mem::offset_of!(GraphwarTurnData, rotation.0) == 0);
+    assert!(std::mem::offset_of!(GraphwarTurnData, rotation.1) == 0x18);
+    assert!(std::mem::offset_of!(GraphwarTurnData, end_of_turn_tick) == 0x20);
 
     assert!(std::mem::offset_of!(GraphwarTurnData, players) == 0x28);
     assert!(std::mem::offset_of!(GraphwarTurnData, mode) == 0x58);
@@ -276,10 +280,10 @@ impl GraphwarTurnManager {
             };
             match data.mode {
                 TurnMode::SequentialTurns => {
-                    'players: for _ in 0..data.order.len() {
+                    'players: for _ in 0..data.rotation.0.len() {
                         let life = life.borrow();
-                        data.current = data.current.wrapping_add(1) % data.order.len();
-                        let id = data.order[data.current];
+                        data.rotation.1 = data.rotation.1.wrapping_add(1) % data.rotation.0.len();
+                        let id = data.rotation.0[data.rotation.1];
                         let Some(player) = data.players.get_mut(&id) else {
                             continue;
                         };
@@ -325,7 +329,7 @@ impl GraphwarTurnManager {
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
-                end_of_turn_tick: if data.timer_on as u8 == 0 { 0 } else { data.end_of_turn_tick },
+                end_of_turn_tick: data.end_of_turn_tick.unwrap_or(0),
                 time_mode: mode,
             }));
     }
@@ -338,20 +342,18 @@ impl GraphwarTurnManager {
         self.data.lock().unwrap().get_current_turn_soldiers()
     }
 
-    /// Store the end-of-turn timer flag and deadline tick, then broadcast `EndOfTurnInfo`.
-    pub fn set_end_of_turn_tick(&mut self, timer_on: u32, tick: u32) {
+    /// Store the optional deadline, then broadcast `EndOfTurnInfo`.
+    pub fn set_end_of_turn_tick(&mut self, tick: Deadline) {
         let mut data = self.data.lock().unwrap();
-        data.timer_on = timer_on;
         data.end_of_turn_tick = tick;
-        let time = if timer_on & 1 == 1 {
-            TimeMode::Timer1m
-        } else {
-            TimeMode::TimerInf
+        let time = match tick.as_ref() {
+            Some(_) => TimeMode::Timer1m,
+            None => TimeMode::TimerInf,
         };
         self.event_queue
             .borrow_mut()
             .add_event(GraphwarEvent::EndOfTurnInfo(ge::EndOfTurnInfoEvent {
-                end_of_turn_tick: if data.timer_on as u8 == 0 { 0 } else { data.end_of_turn_tick },
+                end_of_turn_tick: data.end_of_turn_tick.unwrap_or(0),
                 time_mode: time,
             }));
     }
@@ -383,11 +385,9 @@ impl GraphwarTurnManager {
         false
     }
 
-    /// Return the timer flag and tick from one locked snapshot.
-    /// The tick may be stale when the flag is zero.
-    pub fn get_end_of_turn_tick(&self) -> (u32, u32) {
-        let data = self.data.lock().unwrap();
-        (data.timer_on, data.end_of_turn_tick)
+    /// Return the optional deadline from one locked snapshot.
+    pub fn get_end_of_turn_tick(&self) -> Deadline {
+        self.data.lock().unwrap().end_of_turn_tick
     }
 
     /// Rebroadcast `TurnModeInfo` on a new connection.
@@ -416,7 +416,7 @@ impl GraphwarTurnManager {
         // Every registered player is expected to have a team. An unassigned
         // player stays in the list and is looked up again under the same lock.
         let mut data = self.data.lock().unwrap();
-        data.order.clear();
+        data.rotation.0.clear();
         while !players.is_empty() {
             for side in [GraphwarTeam::Team1, GraphwarTeam::Team2] {
                 if let Some(i) = players.iter().position(|&pid| {
@@ -425,16 +425,16 @@ impl GraphwarTurnManager {
                     let team = teams.borrow().get_team(pid);
                     team == Some(side)
                 }) {
-                    data.order.push(players[i]);
+                    data.rotation.0.push(players[i]);
                     players.remove(i);
                 }
             }
         }
 
-        let shift = (thread_rng().gen::<f64>() * data.order.len() as f64) as usize;
+        let shift = (thread_rng().gen::<f64>() * data.rotation.0.len() as f64) as usize;
         for _ in 0..shift {
-            let player = data.order.remove(0);
-            data.order.push(player);
+            let player = data.rotation.0.remove(0);
+            data.rotation.0.push(player);
         }
     }
 
@@ -462,12 +462,13 @@ impl GraphwarTurnManager {
 }
 
 impl GraphwarTurnData {
-    /// Compute the turn deadline tick for `mode` at 60 Hz, leaving `end_of_turn_tick` unchanged for `TimerInf`.
+    /// Compute the turn deadline at 60 Hz.
     fn start_timer(&mut self, now: u32, mode: TimeMode) {
         let deadline = mode.seconds().map(|seconds| now.wrapping_add(seconds * 60));
-        self.timer_on = u32::from(deadline.is_some());
         if let Some(tick) = deadline {
-            self.end_of_turn_tick = tick;
+            self.end_of_turn_tick.replace(tick);
+        } else {
+            self.end_of_turn_tick.take();
         }
     }
 }

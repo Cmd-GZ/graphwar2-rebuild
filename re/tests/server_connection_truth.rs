@@ -623,7 +623,7 @@ fn opening_tick(
     if let Some((case, trials)) = trial {
         let want = expected_order(server, case);
         let turns = module::<GraphwarTurnManager>(server).borrow().get_data();
-        assert_eq!(turns.lock().unwrap().order, want);
+        assert_eq!(turns.lock().unwrap().rotation.0, want);
         first = want.get(1).copied();
         if want.len() == 3 && case["action"] == "disconnect" && case["later"] == false {
             // The last player shares a team with the leader. Follow the ELF

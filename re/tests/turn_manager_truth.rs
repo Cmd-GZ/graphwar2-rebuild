@@ -24,8 +24,8 @@ struct State {
 
 impl State {
     fn verify(&self, data: &GraphwarTurnData) {
-        assert_eq!(data.order, self.order);
-        assert_eq!(data.current, self.current);
+        assert_eq!(data.rotation.0, self.order);
+        assert_eq!(data.rotation.1, self.current);
         assert_eq!(data.players.len(), self.entries.len());
         for (pid, soldiers, index) in &self.entries {
             let entry = &data.players[pid];
@@ -204,8 +204,7 @@ impl Rig {
             let data = turns.data.lock().unwrap();
             step.before.verify(&data);
             let mut probe = GraphwarTurnData {
-                order: data.order.clone(),
-                current: data.current,
+                rotation: data.rotation.clone(),
                 mode: data.mode,
                 players: data.players.clone(),
                 ..Default::default()
@@ -246,7 +245,7 @@ impl Rig {
         let [mut ref_pids, mut ref_sids] = step.current.clone();
         let data = turns.data.lock().unwrap();
         step.after.verify(&data);
-        assert_eq!([data.timer_on, data.end_of_turn_tick], step.timer);
+        assert_eq!([data.end_of_turn_tick.flag, data.end_of_turn_tick.tick], step.timer);
         if simultaneous {
             let ids: Vec<_> = actual.iter().filter(|e| e[0] == 43).map(|e| e[1]).collect();
             assert_eq!(ids, bucket_order);
@@ -303,8 +302,8 @@ fn turn_lists_keep_empty_players_and_skip_their_soldiers() {
             .zip(data.players.keys().copied())
             .collect();
         let rename = |id: &u32| players.get(id).copied().unwrap_or(*id);
-        data.order = state.order.iter().map(rename).collect();
-        data.current = state.current;
+        data.rotation.0 = state.order.iter().map(rename).collect();
+        data.rotation.1 = state.current;
         for (id, soldiers, current) in state.entries {
             *data.players.get_mut(&rename(&id)).unwrap() = TurnHolder { soldiers, current };
         }
@@ -335,10 +334,10 @@ fn linux_turn_events_and_timer_words() {
                 assert!(orders.contains(&rig.connect()));
             }
             Case::Deadline { flag, tick, events } => {
-                rig.turns.borrow_mut().set_end_of_turn_tick(flag, tick);
+                rig.turns.borrow_mut().set_end_of_turn_tick((flag, tick).into());
                 let tm = rig.turns.borrow();
                 let data = tm.data.lock().unwrap();
-                assert_eq!([data.timer_on, data.end_of_turn_tick], [flag, tick]);
+                assert_eq!([data.end_of_turn_tick.flag, data.end_of_turn_tick.tick], [flag, tick]);
                 assert_eq!(rig.drain(), events);
             }
             Case::Rotation {
@@ -546,7 +545,7 @@ fn nested_turn_draws_do_not_replace_the_enclosing_room_stream() {
         // Missing team assignments are checked by the bounded instruction probe.
         let mut turns = rig.turns.borrow_mut();
         ServerScope::with_turn_words(&rig.queue, || 0).during(|| turns.initialize_players_turns());
-        assert_eq!(turns.data.lock().unwrap().order, [1, 2]);
+        assert_eq!(turns.data.lock().unwrap().rotation.0, [1, 2]);
         pm.borrow_mut().players.remove(&1);
         turns.initialize_players_turns();
         expected.next_u64();

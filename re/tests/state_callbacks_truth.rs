@@ -118,7 +118,7 @@ fn seven_callbacks_match_the_linux_state_and_queue() {
         drop(modules);
         tick.borrow_mut().set_tick(1200);
         if let Some(timer) = case["timer"].as_u64() {
-            turns.borrow_mut().set_end_of_turn_tick(1, timer as u32);
+            turns.borrow_mut().set_end_of_turn_tick(Some(timer as u32).into());
         }
         for i in 0..case["roster"].as_u64().unwrap() as u32 {
             players.borrow_mut().add_player(100 + i, 7 + i);
@@ -496,7 +496,7 @@ fn installed_slots_match_the_ten_image_trace() {
         if let Some(t) = args["deadline"].as_u64() {
             c.get_module::<TurnManager>()
                 .borrow_mut()
-                .set_end_of_turn_tick(1, t as u32);
+                .set_end_of_turn_tick(Some(t as u32).into());
         }
         c.event_queue.borrow_mut().drain_tags();
         let text = || args["text"].as_str().unwrap().to_owned();
