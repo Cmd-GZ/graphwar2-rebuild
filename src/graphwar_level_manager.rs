@@ -3,6 +3,7 @@
 
 use std::cell::{Ref, RefCell};
 use std::rc::Rc;
+use vector2d::Vector2D;
 
 use crate::graphwar_campaign_control::LEVEL_INFO;
 use crate::graphwar_event_handler::GraphwarEventHandler;
@@ -45,38 +46,6 @@ impl CampaignLayout<'_> {
             .map(|row| goals.iter().all(|target| row.contains(target)))
     }
 
-    /// Steps along the normalized segment from `p` toward `target` in increments of `0.05` (up to
-    /// 1000 samples, stopping once `p.x > target.x`) to test whether any obstacle blocks the line of sight.
-    fn blocked(
-        mut p: [f64; 2],
-        target: [f64; 2],
-        mut is_obstacle: impl FnMut([f64; 2]) -> bool,
-        stop_on_hit: bool,
-    ) -> bool {
-        let dx = target[0] - p[0];
-        let dy = target[1] - p[1];
-        let squared = dy * dy + dx * dx;
-        let step = |d: f64| {
-            let component = if squared == 0.0 {
-                d
-            } else {
-                d / squared.sqrt()
-            };
-            component * 0.05
-        };
-        let delta = [step(dx), step(dy)];
-        let mut hit = false;
-        for _ in 0..1000 {
-            p[0] += delta[0];
-            p[1] += delta[1];
-            hit |= is_obstacle(p);
-            if (stop_on_hit && hit) || p[0] > target[0] {
-                break;
-            }
-        }
-        hit
-    }
-
     fn slope(&self, mut position: impl FnMut(u32) -> [f64; 2]) -> bool {
         let b = position(self.targets[0]);
         let a = position(self.humans[0]);
@@ -84,26 +53,38 @@ impl CampaignLayout<'_> {
         0.1 < slope && slope < 2.0
     }
 
-    fn barrier<P>(
+    fn barrier<O, P>(
         &self,
         rule: Barrier,
         mut position: impl FnMut(u32) -> [f64; 2],
-        is_obstacle: impl FnMut([f64; 2]) -> bool,
+        obstacles: impl FnOnce() -> O,
         paths: impl FnOnce() -> P,
     ) -> bool
     where
+        O: FnMut(&Vector2D<f64>) -> bool,
         P: FnMut(u32, &[u32]) -> Option<bool>,
     {
         let shooter = self.humans[0];
-        let b = position(self.targets[0]);
-        let a = position(shooter);
-        if let Barrier::HitOnly = rule {
-            return Self::blocked(a, b, is_obstacle, true);
+        let target: Vector2D<f64> = position(self.targets[0]).into();
+        let origin: Vector2D<f64> = position(shooter).into();
+        let direction = (target - origin).normalise();
+        let mut is_obstacle = obstacles();
+        let step = direction * 0.05;
+        let mut point = origin;
+        let mut blocked = false;
+        for _ in 0..1000 {
+            point += step;
+            blocked |= is_obstacle(&point);
+            if (matches!(rule, Barrier::HitOnly) && blocked) || point.x > target.x {
+                break;
+            }
         }
-        let blocked = Self::blocked(a, b, is_obstacle, false);
+        if matches!(rule, Barrier::HitOnly) {
+            return blocked;
+        }
         let reached = paths()(shooter, &self.targets[..1]) == Some(true);
         let separated = match rule {
-            Barrier::Beyond(dx) => a[0] < -dx && b[0] > dx,
+            Barrier::Beyond(dx) => origin.x < -dx && target.x > dx,
             _ => true,
         };
         blocked && reached && separated
@@ -122,11 +103,14 @@ impl CampaignLayout<'_> {
         let x = position(shooter)[0];
         let mut reaches = paths();
         let from_shooter = reaches(shooter, self.targets) != Some(false);
+        let Some((&initial, rest)) = self.targets.split_first() else {
+            return x < -10.0 && from_shooter;
+        };
         let from_target = if leftmost {
             // Strict comparison preserves the first-seen target when x-coordinates tie.
-            let mut first = self.targets[0];
+            let mut first = initial;
             let mut left = position(first)[0];
-            for &target in &self.targets[1..] {
+            for &target in rest {
                 let tx = position(target)[0];
                 if left > tx {
                     first = target;
@@ -135,7 +119,7 @@ impl CampaignLayout<'_> {
             }
             reaches(first, self.targets) != Some(false)
         } else {
-            reaches(self.targets[0], self.targets) == Some(true)
+            reaches(initial, self.targets) == Some(true)
         };
         x < -10.0 && from_shooter && from_target
     }
@@ -165,10 +149,6 @@ enum Barrier {
 }
 
 type Modules = Rc<RefCell<GraphwarModuleContainer>>;
-
-fn obstacles(modules: &Modules) -> Rc<RefCell<GraphwarObstacleManager>> {
-    modules.borrow().get_module().expect("campaign obstacles")
-}
 
 fn clear_terrain(modules: &Modules) -> Rc<RefCell<GraphwarObstacleManager>> {
     let obstacles = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
@@ -215,7 +195,7 @@ impl<'a> TargetAttempt<'a> {
     }
 
     fn layout<'b>(&'b self, targets: &'b [u32]) -> CampaignLayout<'b> {
-        let shooter = self.soldiers.get_all_soldiers().next().expect("campaign soldier");
+        let shooter = self.soldiers.get_all_soldiers().next().unwrap();
         CampaignLayout {
             humans: std::slice::from_ref(shooter),
             targets,
@@ -223,12 +203,12 @@ impl<'a> TargetAttempt<'a> {
     }
 
     fn single(&self) -> CampaignLayout<'_> {
-        let target = self.targets.get_all_targets().next().expect("campaign target");
+        let target = self.targets.get_all_targets().next().unwrap();
         self.layout(std::slice::from_ref(target))
     }
 
     fn position(&self, id: u32) -> [f64; 2] {
-        let p = self.positions.get_position(id).expect("placed entity");
+        let p = self.positions.get_position(id).unwrap();
         [p.pos_x, p.pos_y]
     }
 
@@ -237,11 +217,13 @@ impl<'a> TargetAttempt<'a> {
     }
 
     fn barrier(&self, modules: &Modules, rule: Barrier) -> bool {
-        let obstacles = obstacles(modules);
         self.single().barrier(
             rule,
             |id| self.position(id),
-            |p| obstacles.borrow().is_obstacle(&p.into()),
+            || {
+                let obstacles = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
+                move |p: &Vector2D<f64>| obstacles.borrow().is_obstacle(p)
+            },
             || path_lookup(modules),
         )
     }

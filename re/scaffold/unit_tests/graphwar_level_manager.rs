@@ -32,25 +32,94 @@
         assert_eq!(locks(), [false; 3]);
     }
 
+    #[test]
+    fn empty_multi_target_roster_still_checks_the_shooter_and_paths() {
+        let layout = CampaignLayout { humans: &[7], targets: &[] };
+        for leftmost in [false, true] {
+            for (x, want) in [
+                (-11.0, true),
+                (f64::from_bits((-10.0_f64).to_bits() + 1), true),
+                (-10.0, false),
+                (0.0, false),
+                (f64::NAN, false),
+            ] {
+                for row in [None, Some(true)] {
+                    let mut queried = vec![];
+                    let mut called = 0;
+                    let actual = layout.connected(
+                        leftmost,
+                        |id| {
+                            assert_eq!(id, 7);
+                            [x, 0.]
+                        },
+                        || {
+                            called += 1;
+                            |id, goals: &[u32]| {
+                                assert!(goals.is_empty());
+                                queried.push(id);
+                                row
+                            }
+                        },
+                    );
+                    assert_eq!((actual, called), (want, 1));
+                    assert_eq!(queried, [7]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn barrier_requires_exclusive_registry_access_and_releases_the_obstacle_handle() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::rc::Weak;
+
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let mut handler = GraphwarEventHandler::new(queue.clone());
+        let targets = GraphwarTargetManager::new(&mut handler, queue.clone(), Weak::new());
+        let soldiers = SoldierTable::new(&mut handler, queue.clone(), Weak::new());
+        let positions = GraphwarPlanePosManager::new(&mut handler, queue.clone());
+        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let field = GraphwarObstacleManager::new(&mut handler, queue, Rc::downgrade(&modules));
+        modules.borrow_mut().add_module(field.clone());
+        targets.borrow_mut().add_target(19);
+        soldiers.borrow_mut().add_soldier(7, 90);
+        positions.borrow().set_position(19, [1., 0., 0.5].into());
+        positions.borrow().set_position(7, [-1., 0., 0.5].into());
+        let attempt = TargetAttempt::read(&targets, &soldiers, &positions);
+        let before = Rc::strong_count(&field);
+        let check = || attempt.barrier(&modules, Barrier::HitOnly);
+        assert!(!check());
+        let reader = modules.borrow();
+        assert!(catch_unwind(AssertUnwindSafe(check)).is_err());
+        drop(reader);
+        let writer = field.borrow_mut();
+        assert!(catch_unwind(AssertUnwindSafe(check)).is_err());
+        drop(writer);
+        assert!(!check());
+        assert!(modules.try_borrow_mut().is_ok());
+        assert_eq!(Rc::strong_count(&field), before);
+    }
+
     // Keep the recorded iteration order for the path and position traces.
     fn fixture_accepts<P>(
         layout: &CampaignLayout<'_>,
         level: usize,
         opponents: impl FnMut() -> Vec<u32>,
         position: impl FnMut(u32) -> [f64; 2],
-        is_obstacle: impl FnMut([f64; 2]) -> bool,
+        mut is_obstacle: impl FnMut([f64; 2]) -> bool,
         paths: impl FnOnce() -> P,
     ) -> bool
     where
         P: FnMut(u32, &[u32]) -> Option<bool>,
     {
+        let obstacles = || move |p: &Vector2D<f64>| is_obstacle([p.x, p.y]);
         match level {
             0 | 1 | 16 => layout.slope(position),
-            2 => layout.barrier(Barrier::Reachable, position, is_obstacle, paths),
+            2 => layout.barrier(Barrier::Reachable, position, obstacles, paths),
             3 => true,
-            4 => layout.barrier(Barrier::Beyond(15.0), position, is_obstacle, paths),
-            7 => layout.barrier(Barrier::Beyond(10.0), position, is_obstacle, paths),
-            12 => layout.barrier(Barrier::HitOnly, position, is_obstacle, paths),
+            4 => layout.barrier(Barrier::Beyond(15.0), position, obstacles, paths),
+            7 => layout.barrier(Barrier::Beyond(10.0), position, obstacles, paths),
+            12 => layout.barrier(Barrier::HitOnly, position, obstacles, paths),
             6 | 17 => layout.connected(true, position, paths),
             8 | 10 | 13 => layout.connected(false, position, paths),
             5 | 9 | 11 | 14 | 15 | 18 | 19 | 20 => {
