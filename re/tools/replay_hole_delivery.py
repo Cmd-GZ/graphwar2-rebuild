@@ -210,15 +210,19 @@ def shape(data):
     return pack("<ddd", data["pos_x"], data["pos_y"], data["radius"])
 
 
-def queries(m, path, obs, areas, mask):
-    """Ask the guest about both centers and every pixel in their outer rings."""
-    xy = m.alloc(16)
+def collision_site(m, path):
     if path and getattr(m, "_legacy", False):
         from history_recording_pair import arm_owner
 
-        hit = m.one(arm_owner("GraphwarObstacleManager") + "::is_obstacle")
+        return m.one(arm_owner("GraphwarObstacleManager") + "::is_obstacle")
     else:
-        hit = m.pick(MGR + "is_obstacle") if path else 0x3F15B0
+        return m.pick(MGR + "is_obstacle") if path else 0x3F15B0
+
+
+def queries(m, path, obs, areas, mask):
+    """Ask the guest about both centers and every pixel in their outer rings."""
+    xy = m.alloc(16)
+    hit = collision_site(m, path)
     values = {}
     for _, area in areas:
         x, y, r = unpack("<ddd", area)

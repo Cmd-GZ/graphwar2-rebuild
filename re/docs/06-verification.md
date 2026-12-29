@@ -18670,7 +18670,7 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_replay_stop_boundary
 
 〔逐位〕13 组输入分别比较收集的 UTF-8 字节、解析成功时的选项值或失败时的类别。原件 Linux、Android ARM64、Windows x64、macOS 双架构分别复核收集器和解析器。三组成功，单独指定 314 或把 `--selftest` 放在分隔符之前都得到 314，无分隔符时只保留 `graphwar`。其余十组均返回类别 1。
 
-〔观测〕另在 Linux、Android、Windows 分别执行两处完整的取参到解析片段。Android 原件的两对调用在 `0x3ab1b0/0x3ab1bc`、`0x399eb8/0x399ec4`，Windows 原件在 `0x1801d6908/0x1801d6915`、`0x1801c2bf3/0x1801c2c08`（PE VA）。各平台对照自己的原件。Linux 两代各四库（Rust 1.96.0、1.99.1 的普通版和录像版），Android 和 Windows GNU 两代各一库。六份旧库都在初始化时漏报五例，即端口后的 `--selftest`、`--dump-tree`、`--shots=local`、`--shots=`，以及端口前的 `--selftest`。另外五个相似拼法仍报错。六份新库两处均与原件一致。三平台各取一对新旧库交换预期，六次都在初始化的 `--selftest` 处被拒绝。
+〔观测〕另在 Linux、Android、Windows 分别执行两处完整的取参到解析片段。Android 原件的两对调用在 `0x3ab1b0/0x3ab1bc`、`0x399eb8/0x399ec4`，Windows 原件在 `0x1801d6908/0x1801d6915`、`0x1801c2bf3/0x1801c2c08`（PE VA）。各平台对照自己的原件。Linux 两代各四库（Rust 1.99.1 普通版和录像版、1.96.0 普通版的旧式和 v0 符号），Android 和 Windows GNU 两代各一库。六份旧库都在初始化时漏报五例，即端口后的 `--selftest`、`--dump-tree`、`--shots=local`、`--shots=`，以及端口前的 `--selftest`。另外五个相似拼法仍报错。六份新库两处均与原件一致。三平台各取一对新旧库交换预期，六次都在初始化的 `--selftest` 处被拒绝。
 
 复跑时给下列命令传入各自平台未剥离符号的玩家库，可重复给出同名选项。离线合成参数，截在日志服务启动之前。未核 macOS 候选库、操作系统实传参数、错误全文或真实端口绑定。
 
@@ -18679,4 +18679,59 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/startup_sites.py --check
 "$P" -B re/tools/player_cli_diagnostics.py --check --filtered "$OLD_SO" --player "$SO"
 "$P" -B re/tools/player_cli_platforms.py --check --filtered "$OLD_ARM" --player "$ARM" --filtered "$OLD_DLL" --player "$DLL"
+```
+
+## 764. 三个重叠的洞与少掉的一个点
+
+〔观测〕在[第三关](#761-第三关从挖洞到第二发命中)重复发射同一直线，可以把地形变化、传输舍入和录像写入分开。房间和接收端各自执行 Linux 原件或 `a103a583` 的同一份玩家库，四种构建同 §761。第 2、173、346 刻提交 `0.33139*x`，第 521 刻改为 `0.025*x^2+0.396*x`。每局上行 28 帧 950 字节，下行 129 帧 7783 字节。五份库各自跑六种回调顺序。时钟、输入、熵源、收发边界和文件存储仍受控。
+
+| 提交刻 | 接收端筛选前点数 | 房间保留 | 接收端保留 | 结果 |
+|---:|---:|---:|---:|---|
+| 2 | 4905 | 1478 | 1478 | 113 挖洞 |
+| 173 | 4905 | 1535 | 1535 | 286 挖洞 |
+| 346 | 4905 | 1592 | 1591 | 461 挖洞 |
+| 521 | 5462 | 5462 | 5462 | 713 靶子死亡，825 结束 |
+
+〔逐位〕客户端在 Linux `0x3e2d35` 经槽 `0x9bac98` 调 `0x3c2530`，取 `0x3e2d3b` 返回的向量。前三发筛选前的点列相同，房间保留的都是它的前缀，连续两个圆心距离均在半径 0.5 和直径 1 之间。逐刻比对双向流，按同一排期比较五库的点列、待办项、地形与压缩存档。每洞只绘一次时，两端的 600,000 字节掩码相同。重复绘制时，三次挖洞后两端分别有 28、46、64 个字节不同，逐格判断是否为 255 仍相同。两端实际调用 `is_obstacle` 检查各发的房间末点，挖洞前为障碍，到期后转为空，旧洞保持空。
+
+〔逐位〕第二洞圆心的纵坐标在传输后变动一格。第三发第 347 刻收到的六帧中，第五帧是 92 的 `FunctionPoints`。`end_x` 在 72 字节事件偏移 24，发送为 `c00ff420c99b103c`，报文为 `-3.9942031622358893`，解码为 `c00ff420c99b103d`。这是负数，接收上界比发送值小一格。第 348 刻预告和特效、第 461 刻实际挖洞的横坐标也有这对位型。录像中轨迹终点与洞的圆心从这里分开。
+
+〔观测〕[原件现场](../tools/campaign_clipping.py)从 `0x3e2bbc` 的上界读取跟到 `0x3e44aa` 调用的 `0x3cae50`。`0x3cae85`、`0x3cae8d` 在本例核对闭区间的两个边界。第 1592 点刚好等于发送上界，超过收到的上界。随后 `0x4569b8` 读取保留向量的最后一个横坐标，`0x4569e1` 经 `0x9bac80` 送入 `0x3d3530`。写入的是第 1591 点的 `-4.002953162235889`。
+
+〔逐位〕只在原件 OLT 排期（键 75）的第 347 刻，解码后将该上界向正无穷方向移动一格或两格。两次均多留一个点。115 行中仅第 91 行的 `end_x` 改回发送值，gzip 由 1323 变为 1320 字节。反方向移动一格或两格，存档逐字节不变。四个对照中双向报文、筛选前点列、房间点列、两端掩码、挖洞与死亡次数均与未干预时相同。
+
+〔逐位〕六种排期生成四种不同文件。五份库各自逐刻播放四份、另各跳转四份，共 16,520 个逐刻观察和 380 个跳转观察。逐刻播放时首次挖洞在到期刻，跳转时分别在第 4、175、348 刻施加。保存了同一洞两条记录的文件还会在到期刻再次施加。两种播放都核对完整点列、抽查刻地形、死亡和胜负。另复跑 §761 的两发场景，30 局和两种播放的摘要未变。
+
+复跑用 `.reference/venv/bin/python -B re/tools/campaign_crater.py --check --overlap --player "$SO"`，多份库重复传入 `--player`。去掉 `--overlap` 回到两发。〔未知〕其他关卡与历次房间实际使用的数学库、初始位置及排期。这个例子能证明原件会少留一点，未将它用作复原端补点规则。
+
+## 765. 从一个关卡反例回到冻结语料
+
+〔观测〕[末点复核](../tools/replay_endpoint_projection.py)按文件、结算窗口和发射顺序连接事件，要求爆炸与激活者匹配。1,080 个计分窗口中配成 1,290 发，另一个窗口外的点列不计。226 个窗口共 240 发的录像末点横坐标与爆炸横坐标不同（§65）。这里按发计数，与三轴中 428 个未命中批次是两种口径。
+
+〔逐位〕固定所录起点和函数，将已知爆炸横坐标作为边界送入 Linux 原件接收器，共保留 8,065,413 个点。1,290 发最后一点的横坐标均与记录相同。再用 `0x504500` 重编码起点、末点和发射者，逐发还原相应的 `FunctionPoints` 事件字节。录像未保存整条曲线，无法与历史中间点直接比较。
+
+〔观测〕在每发的方向上向内和向外各移一个相邻二进制浮点值。另将向外的候选边界经原版 `0x504500 → 0x5041b0` 往返，检查是否恰好读回原先的爆炸横坐标。下表只列末点不同的 240 发。
+
+| 把接收边界向外移一格 | 往返后回到原值 | 往返后偏离原值 |
+|---|---:|---:|
+| 多留一点 | 85 | 6 |
+| 保留点数不变 | 17 | 132 |
+
+〔逐位〕沿 §750、§751 的同局交集重新生成 282 局共 8,569 种开局与数学库组合。逐局固定开局序号和发送、接收两端的数学库，每回合检查开局档案、归属和实际起点。逐发固定接收端的数学库与已解码起点，只将发送边界换成收到的边界。对上述 240 发，所有相容组合都在同一组 85 发上向内少留一点（向右 68，向左 17）。独立的交叉表和整局对照因此能相互检验。另六发虽对移动一格敏感，所试外侧值却不能经这条编解码路径读回实录边界。
+
+〔观测〕还有不同于单换边界的比较。把整套发送输入与整套接收输入分别交给原版接收器，比较两次生成的完整向量。1,290 发中有 80 发在全部相容组合下长度和最后一点的两个坐标都相同，但去掉首末点后仍有字节差异。另 279 发仅部分组合如此。〔未知〕历史房间实际使用的输入与库。不能凭相同末点认定整条弹道逐位复原，也不能用这组事后结果上调 `fire/default`、`batch/default` 或 `batch_conv batch/strict` 的 652/1080。
+
+复跑只把汇总纳入仓库。下列临时目录存放本机逐局判定，要求具备冻结快照及两套数学库。仅跑第一条 Python 命令只能检验接收端。
+
+```bash
+export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference/cargo-home/target"
+P=.reference/venv/bin/python
+R=.reference/replays/gw2-replays-snapshot/replays
+M=$PWD/.reference/steam/sniper-3.0.20261110.268881/x86_64-linux-gnu/libm-2.31.so
+B="$CARGO_TARGET_DIR/release/examples"
+V=$(mktemp -d)
+"$P" -B re/tools/replay_endpoint_projection.py --snapshot "$R" --check re/fixtures/replay_endpoint_receiver.json
+cargo build --offline --locked --release --example prefire --example placement_envelope --example replay_attrib --example batch_conv
+"$P" -B re/tools/ballistic_residuals.py --check --bins "$B" --libm231 "$M" --variant-output "$V/trials.jsonl"
+"$P" -B re/tools/replay_endpoint_projection.py --snapshot "$R" --variants "$V/trials.jsonl" --libm231 "$M" --prefire "$B/prefire" --check re/fixtures/replay_endpoint_projection.json
 ```

@@ -1,0 +1,104 @@
+{
+  "clip_sha256": "31428d184c3e747612ff3d0b3069efa959f9ed95e02e8d7fb963864bd08a21f8",
+  "observations": {
+    "category": {
+      "inner_ulp.left": 30,
+      "inner_ulp.right": 50,
+      "other_small.left": 9,
+      "other_small.right": 18,
+      "over_1e-9.left": 40,
+      "over_1e-9.right": 93,
+      "same.left": 330,
+      "same.right": 720
+    },
+    "count_diff.different": {
+      "-1": 132,
+      "-2": 1,
+      "-34": 1,
+      "-36": 1,
+      "0": 104,
+      "1": 1
+    },
+    "count_diff.same": {
+      "0": 1050
+    },
+    "end_only.different": {
+      "left.fixed.+0": 28,
+      "left.in.+0": 2,
+      "left.in.-1": 17,
+      "left.out.+0": 32,
+      "right.fixed.+0": 32,
+      "right.in.+0": 8,
+      "right.in.-1": 68,
+      "right.out.+0": 53
+    },
+    "end_only.same": {
+      "left.fixed.+0": 328,
+      "left.fixed.+0,out.+1": 1,
+      "left.out.+1": 1,
+      "right.fixed.+0": 706,
+      "right.in.+0": 14
+    },
+    "equal_all": {
+      "different.all": 35,
+      "different.none": 181,
+      "different.some": 24,
+      "same.all": 515,
+      "same.none": 288,
+      "same.some": 247
+    },
+    "equal_x": {
+      "different.all": 78,
+      "different.none": 162,
+      "same.all": 1034,
+      "same.none": 15,
+      "same.some": 1
+    },
+    "equal_xy": {
+      "different.all": 72,
+      "different.none": 168,
+      "same.all": 956,
+      "same.none": 92,
+      "same.some": 2
+    },
+    "equal_xy_changed_interior": {
+      "different.all": 5,
+      "different.none": 213,
+      "different.some": 22,
+      "same.all": 75,
+      "same.none": 718,
+      "same.some": 257
+    },
+    "one_extra": {
+      "other_small.right": 3,
+      "over_1e-9.left": 21,
+      "over_1e-9.right": 67
+    },
+    "outward_ulp": {
+      "adds_0.back_0": 132,
+      "adds_0.back_1": 17,
+      "adds_1.back_0": 6,
+      "adds_1.back_1": 85
+    },
+    "rows": {
+      "different": 240,
+      "same": 1050
+    },
+    "sample": {
+      "distinct_tuples": 5355,
+      "retained": 8065413,
+      "slot_conditions": 105045
+    },
+    "single_point": {
+      "different": 2,
+      "same": 55
+    },
+    "varied": {
+      "fixed": 1222,
+      "x": 54,
+      "x,end": 1,
+      "y": 13
+    }
+  },
+  "selected_sha256": "6fef939f0707b772971d5e4d8b760902c2adb0d91cc4cf149372b72a58419147"
+}

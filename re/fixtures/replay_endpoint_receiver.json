@@ -1,0 +1,37 @@
+{
+  "clip_sha256": "31428d184c3e747612ff3d0b3069efa959f9ed95e02e8d7fb963864bd08a21f8",
+  "observations": {
+    "category": {
+      "inner_ulp.left": 30,
+      "inner_ulp.right": 50,
+      "other_small.left": 9,
+      "other_small.right": 18,
+      "over_1e-9.left": 40,
+      "over_1e-9.right": 93,
+      "same.left": 330,
+      "same.right": 720
+    },
+    "one_extra": {
+      "other_small.right": 3,
+      "over_1e-9.left": 21,
+      "over_1e-9.right": 67
+    },
+    "outward_ulp": {
+      "adds_0.back_0": 132,
+      "adds_0.back_1": 17,
+      "adds_1.back_0": 6,
+      "adds_1.back_1": 85
+    },
+    "rows": {
+      "different": 240,
+      "same": 1050
+    },
+    "sample": {
+      "retained": 8065413
+    },
+    "single_point": {
+      "different": 2,
+      "same": 55
+    }
+  }
+}

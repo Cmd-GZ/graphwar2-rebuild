@@ -6,7 +6,8 @@ import unittest
 
 import campaign_contacts as contacts
 import campaign_readback as readback
-from campaign_crater import verify_remote
+from campaign_clipping import compare as compare_clip, d64, shift
+from campaign_crater import TRIPLE, verify_remote
 from campaign_roundtrip import Case, DEAD, Game, HIT, Step, client_state, compare
 from campaign_transport import FD, Stage, check_start
 from result_authority_player import BuiltPeer, BuiltRoom
@@ -84,6 +85,76 @@ class CampaignRoundtripTests(unittest.TestCase):
         ):
             with self.subTest(fields=list(kwargs)), self.assertRaises(AssertionError):
                 trial(**kwargs)
+
+    def test_third_drill_compares_wire_and_memory(self):
+        sent, received = 0xC00FF420C99B103C, 0xC00FF420C99B103D
+        self.assertEqual(shift(received, 1), sent)
+        self.assertEqual(shift(sent, -1), received)
+
+        def trial(index=4, owner=92, raw=received, decoded=received):
+            def event(q):
+                return {"FunctionPoints": {"owner_id": owner, "end_x": d64(q)}}
+
+            def payload(q):
+                return bytes(24) + q.to_bytes(8, "little") + bytes(40)
+
+            tx = payload(sent)
+            room = SimpleNamespace(
+                attempts=[(8, bytes(72))] * 6,
+                wire=lambda packet: event(sent) if packet is tx else "TickRequest",
+            )
+            rx, values = [bytes(72)] * 6, ["TickRequest"] * 6
+            room.attempts[index] = (8, tx)
+            rx[index], values[index] = payload(raw), event(decoded)
+            data = bytearray()
+            for _, packet in room.attempts:
+                body = json.dumps(room.wire(packet)).encode()
+                data += len(body).to_bytes(2, "big") + body
+            verify_remote(347, room, rx, data, values, TRIPLE)
+
+        trial()
+        for kwargs in (
+            dict(index=3),
+            dict(owner=93),
+            dict(raw=sent),
+            dict(decoded=sent),
+        ):
+            with self.subTest(**kwargs), self.assertRaises(AssertionError):
+                trial(**kwargs)
+
+    def test_counterfactual_is_confined_to_the_third_endpoint(self):
+        old = b'{"tick":347,"end_x":-4.002953162235889}'
+        new = b'{"tick":347,"end_x":-3.9942031622358893}'
+        natural = SimpleNamespace(
+            wire=[1],
+            full=[2],
+            room=[3],
+            masks=[4],
+            grids=[5],
+            circles=[6],
+            holes=2,
+            deaths=2,
+            vectors=[1, 2, 3, 4],
+            lines=[b"{}"] * 90 + [old, old],
+            blob=b"a",
+        )
+        changed = dict(
+            vars(natural),
+            vectors=[1, 2, 5, 4],
+            lines=[b"{}"] * 90 + [new, old],
+            blob=b"b",
+        )
+        compare_clip(natural, natural, -1)
+        compare_clip(natural, SimpleNamespace(**changed), 1)
+        for diff in (
+            dict(lines=[b"{}"] * 90 + [old, new]),
+            dict(lines=[b"{}"] * 90 + [new, new]),
+            dict(vectors=[1, 5, 3, 4]),
+            dict(wire=[0]),
+            dict(masks=[0]),
+        ):
+            with self.subTest(fields=list(diff)), self.assertRaises(AssertionError):
+                compare_clip(natural, SimpleNamespace(**(changed | diff)), 1)
 
     def test_remote_requires_complete_frames_and_payloads(self):
         payload = bytes(72)
