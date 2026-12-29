@@ -59,7 +59,8 @@ func drain(peer):
     while requests.is_empty():
         await process_frame
         drain(peer)
-    await create_timer(0.30).timeout
+    var extra_period = OS.get_environment("GW2_EXTRA_PERIOD") == "1"
+    await create_timer(1.10 if extra_period else 0.30).timeout
     var stream = OS.get_environment("GW2_STREAM").hex_decode()
     var cut = int(OS.get_environment("GW2_CUT"))
     if peer.put_data(stream.slice(0, cut)) != OK:
@@ -86,8 +87,13 @@ func drain(peer):
 )
 
 
-def validate(cut, requests, rows, functions):
-    assert cut in CUTS and len(requests) == 1
+def validate(cut, requests, rows, functions, *, extra_period=False):
+    assert cut in CUTS
+    ticks = [item["tick"] for item in rows]
+    expected_requests = 2 if extra_period else 1
+    assert len(requests) == expected_requests, (
+        "TickRequest count", cut, expected_requests, requests, ticks
+    )
     expected = [
         state("Connecting"),
         state("Setup"),
@@ -99,7 +105,9 @@ def validate(cut, requests, rows, functions):
     # A changed integer field (e.g. 92 to 92.0) compares equal in Python.
     observed = [item["event"] for item in rows]
     assert json.dumps(observed, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True)
-    connect, setup, name, waiting, a, b, end = [item["tick"] for item in rows]
+    connect, setup, name, waiting, a, b, end = ticks
+    if extra_period:
+        assert cut == 75 and a >= 120 and requests[1][1] > requests[0][1], (requests, ticks)
     assert 0 < connect <= setup == name and waiting == 50 and end > b
     if 75 <= cut < 110:
         assert a > 61 and b == 61
@@ -110,16 +118,24 @@ def validate(cut, requests, rows, functions):
     return (a, b, end)
 
 
-def trial(work, role, program, data, functions, cut):
+def trial(work, role, program, data, functions, cut, *, extra_period=False):
+    if extra_period:
+        role += "-extra-period"
     home = work / f"{role}-{cut}"
     env = dict(isolated_home(home), GW2_STREAM=data.hex(), GW2_CUT=str(cut))
+    env["GW2_EXTRA_PERIOD"] = "1" if extra_period else "0"
     requests, files = capture(home, program, env, work / "test.gd")
     assert len(files) == 1 and disk(home) == files
     ((name, blob),) = files.items()
     assert name.isdecimal()
     rows = records(bytes.fromhex(blob))
-    times = validate(cut, requests, rows, functions)
-    print(role, cut, "functions and end", times, flush=True)
+    try:
+        times = validate(cut, requests, rows, functions, extra_period=extra_period)
+    except AssertionError:
+        # These times are when the room drained the stream, not client send times.
+        print(role, cut, "requests", requests, "ticks", [r["tick"] for r in rows], flush=True)
+        raise
+    print(role, cut, "functions and end", times, "requests", requests, flush=True)
 
 
 def main():
@@ -129,6 +145,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--client", type=Path, required=True, action="append")
+    parser.add_argument("--extra-period", action="store_true",
+                        help="also delay the 75-byte cut until a second sync request is due")
     args = parser.parse_args()
     clients = [p.resolve(strict=True) for p in args.client]
     if not __debug__ or set(player_elf_machines([c / "libgw2_rebuild.so" for c in clients]).values()) != {62}:
@@ -143,7 +161,13 @@ def main():
                 if i == 0:
                     trial(work, "original", original, data, functions, cut)
                 trial(work, client.name, rebuilt, data, functions, cut)
+            if args.extra_period:
+                if i == 0:
+                    trial(work, "original", original, data, functions, 75, extra_period=True)
+                trial(work, client.name, rebuilt, data, functions, 75, extra_period=True)
     print("PASS", len(CUTS), "cuts on original and", len(clients), "rebuilds")
+    if args.extra_period:
+        print("PASS second request on original and", len(clients), "rebuilds")
 
 
 if __name__ == "__main__":

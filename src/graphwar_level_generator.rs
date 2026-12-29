@@ -10,10 +10,11 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 pub use crate::graphwar_level_manager::LEVEL_COUNT;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+use crate::graphwar_path_calculator::GraphwarPathCalculator;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_soldier_manager::{GraphwarSoldierManager, SoldierTable};
 use crate::graphwar_target_manager::GraphwarTargetManager;
-use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager, TeamTable};
 
 /// Circular terrain obstacle in board coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,60 +84,72 @@ impl GraphwarLevelGenerator {
 
     /// Checks cross-team reachability and balances equally sized teams.
     pub fn generate_level(&self) {
-        use crate::graphwar_path_calculator::GraphwarPathCalculator;
+        let terrain = Box::new(|| Self::generate_terrain(self.container.clone(), 5));
+        let modules = self.container.clone();
+        let accept = Box::new(|| Self::check_layout(modules.clone()));
+        self.generate_level_custom(terrain, accept);
+    }
 
-        let container = self.container.clone();
-        self.generate_level_custom(
-            Box::new(|| Self::generate_terrain(self.container.clone(), 5)),
-            Box::new(|| {
-                let modules = container.clone();
-                let calculator = modules.clone();
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
-                #[cfg(all(test, not(feature = "player-build")))]
-                let paths = generation_flow_tests::path_rows(&calculator, paths);
+    fn check_layout(modules: Weak<RefCell<GraphwarModuleContainer>>) -> bool {
+        let calculator = modules.clone();
+        let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+        #[cfg(all(test, not(feature = "player-build")))]
+        let paths = generation_flow_tests::path_rows(&calculator, paths);
 
-                let soldiers = GraphwarModuleContainer::get_module_wk::<SoldierTable>(&modules).unwrap();
-                let soldiers = soldiers.borrow();
-                let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&modules).unwrap();
-                let mut team1 = Vec::new();
-                let mut team2 = Vec::new();
-                for &id in soldiers.get_all_soldiers() {
-                    match teams.borrow().get_team(id) {
-                        Some(GraphwarTeam::Team1) => team1.push(id),
-                        Some(GraphwarTeam::Team2) => team2.push(id),
-                        None => (),
-                    }
-                }
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&modules).unwrap();
+        let soldier_manager = soldier_manager.borrow();
+        let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&modules).unwrap();
 
-                let mut valid = true;
-                for (&id, reachable) in &paths {
-                    let teams = teams.borrow();
-                    let opponents = match teams.get_team(id) {
-                        Some(GraphwarTeam::Team1) => &team2,
-                        Some(GraphwarTeam::Team2) => &team1,
-                        None => continue,
-                    };
-                    if opponents.iter().any(|other| !reachable.contains(other)) {
+        let mut team1 = Vec::new();
+        let mut team2 = Vec::new();
+
+        for &id in soldier_manager.get_all_soldiers() {
+            match team_manager.borrow().get_team(id) {
+                Some(GraphwarTeam::Team1) => team1.push(id),
+                Some(GraphwarTeam::Team2) => team2.push(id),
+                None => (),
+            }
+        }
+
+        let mut valid = true;
+        for (&id, path) in &paths {
+            match team_manager.borrow().get_team(id) {
+                Some(GraphwarTeam::Team1) => {
+                    if team2.iter().any(|other| !path.iter().any(|id| id == other)) {
                         valid = false;
                         break;
                     }
                 }
-
-                if team1.len() == team2.len() {
-                    // Count directed pairs, including each reachable soldier itself.
-                    let count = |ids: &[u32]| -> u32 {
-                        ids.iter()
-                            .filter_map(|id| paths.get(id))
-                            .map(|row| ids.iter().filter(|id| row.contains(id)).count() as u32)
-                            .fold(0, u32::wrapping_add)
-                    };
-                    let a = count(&team1);
-                    let b = count(&team2);
-                    valid &= a.abs_diff(b) <= a.max(b) / 100;
+                Some(GraphwarTeam::Team2) => {
+                    if team1.iter().any(|other| !path.iter().any(|id| id == other)) {
+                        valid = false;
+                        break;
+                    }
                 }
-                valid
-            }),
-        )
+                None => (),
+            }
+        }
+
+        if team1.len() == team2.len() {
+            // Count directed pairs, including a soldier reaching itself.
+            let count = |ids: &[u32]| {
+                let mut total = 0u32;
+                for source in ids {
+                    if let Some(path) = paths.get(source) {
+                        for target in ids {
+                            if path.iter().any(|id| id == target) {
+                                total = total.wrapping_add(1);
+                            }
+                        }
+                    }
+                }
+                total
+            };
+            let a = count(&team1);
+            let b = count(&team2);
+            valid &= a.abs_diff(b) <= a.max(b) / 100;
+        }
+        valid
     }
 
     /// Populates `GraphwarObstacleManager` with scattered obstacles having at least `min_count` entries.

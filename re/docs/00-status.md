@@ -143,7 +143,7 @@ python3 re/tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jso
 | 回合状态机与生命规则 | 逐位 | 6 状态 7 事件 13 次迁移一致；统一胜负规则指令闭环 | [14-turn.md](14-turn.md)、[15-target-life.md](15-target-life.md) |
 | 协议事件与编解码 | 逐位 / 观测 | 已核对 74 个事件各自的载荷读写入口。官服 1,717 帧分别核对发送原文及原版接收后的重编码，24 帧发生舍入 | [07-protocol.md](07-protocol.md)、[验证 §142](06-verification.md#142-协议枚举与事件载荷分派) |
 | 60 Hz tick 时钟与服务端循环 | 逐位 | 113 条真实 `TickReply` 样本一致；真 TCP 跑通整局 | [09-network.md](09-network.md)、[14-turn.md](14-turn.md) |
-| 关卡生成与 21 关战役 | 逐位 | 13/13 障碍坐标逐位预测；21/21 关参数与描述完整 | [10-campaign.md](10-campaign.md)、[11-levelgen.md](11-levelgen.md) |
+| 关卡生成与 21 关战役 | 逐位 | 13/13 障碍坐标逐位预测，21/21 关参数与描述完整。[普通房布局](06-verification.md#714-普通房的两次分配和路径行短路)另核验受控路径表上的判定和查找顺序 | [10-campaign.md](10-campaign.md)、[11-levelgen.md](11-levelgen.md) |
 | AI 搜索 | 逐位 / 观测 | 71 组参数、67 组随机化及 30 组 Linux 完整线程输入，覆盖普通和微分方程两种模式 | [13-ai.md](13-ai.md) |
 | GDExtension 12 类注册 | 观测 | Godot 4.7.2 真引擎注册通过，原版 12 类全部节点化 | [18-build.md](18-build.md) |
 | 客户端 15 界面 | 入口场景逐字节核对，画面为观测 | Wave 4 Slice 3B 的 Linux OpenGL 样本中，9 屏差异为 0 px。回放播放、回放结束和实局飞行的差异分别为 0.0384%、0.0506% 和 0.0723%。桌面抗锯齿另测。 | [客户端 §58、§89](16-client.md) |

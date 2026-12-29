@@ -14,7 +14,8 @@ from pathlib import Path
 
 from linux_oracle import REF_DIR
 from linux_oracle import _require as check
-from player_machine import DI, IP, SI, Machine
+from ordinary_layout_sites import resolve
+from player_machine import DI, IP, SI, Machine, rustc_196
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
 
@@ -70,22 +71,56 @@ class Probe(Machine):
             place, send, panic = 0x465A70, self.rq(0x9BAEE0), self.rq(0x9BA6D0)
             gets = [[0x46C9E0], [0x46E580], [0x46EE00]]
         else:
-            self.entry = self.pick("::GraphwarLevelGenerator>::generate_level_custom")
+            legacy = any(
+                n.endswith("::GraphwarLevelGenerator::generate_level_custom")
+                for _, n in self.symbols
+            )
+            close = "" if legacy else ">"
+            self.entry = self.pick(
+                "::GraphwarLevelGenerator" + close + "::generate_level_custom"
+            )
             end = min(a for a, _ in self.symbols if a > self.entry)
-            place = self.pick("::GraphwarLevelGenerator>::place_entity")
-            send = self.pick("::GraphwarEventQueue>::send_buffer")
+            place = self.pick("::GraphwarLevelGenerator" + close + "::place_entity")
+            send = self.pick("::GraphwarEventQueue" + close + "::send_buffer")
             panic = self.one("core::cell::panic_already_borrowed")
-            gets = [
-                sorted(
-                    {
-                        a
-                        for a, n in self.symbols
-                        if "::GraphwarModuleContainer>::get_module" in n
-                        and n.endswith("::Graphwar" + m + "Manager>")
-                    }
+            if legacy:
+                # A lookup may be inlined up to get_module. Its caller still
+                # fixes the roster order, checked again at each borrow.
+                check(rustc_196(path), "legacy player")
+                getters = {
+                    a
+                    for a, n in self.symbols
+                    if n.endswith(
+                        (
+                            "::GraphwarModuleContainer::get_module",
+                            "::GraphwarModuleContainer::get_module_wk",
+                        )
+                    )
+                }
+                gets = [
+                    [dest[0]]
+                    for i in disasm_x64(
+                        self.rd(self.entry, end - self.entry), self.entry
+                    )
+                    if i.mnemonic == "call"
+                    and (dest := resolve_x64_call(i, self.relative_slots))
+                    and dest[0] in getters
+                ]
+                check(
+                    len(gets) == len({a for [a] in gets}) == 3, ("legacy lookups", gets)
                 )
-                for m in ("PlanePos", "Soldier", "Target")
-            ]
+            else:
+                gets = [
+                    sorted(
+                        {
+                            a
+                            for a, n in self.symbols
+                            if "::GraphwarModuleContainer>::get_module" in n
+                            and n.endswith("::Graphwar" + m + "Manager>")
+                        }
+                    )
+                    for m in ("PlanePos", "Soldier", "Target")
+                ]
         for addresses, p in zip(gets, (self.pos, self.sold, self.tgt)):
             check(len(addresses) > 0, ("missing getter", p))
             for a in addresses:
@@ -264,17 +299,10 @@ class Closures(Machine):
                 0x3C2120,
             )
         else:
-            self.terrain = self.pick("::GraphwarLevelGenerator>::generate_level::{closure#0}")
-            self.accept = self.pick("::GraphwarLevelGenerator>::generate_level::{closure#1}")
-            make = self.pick("::GraphwarLevelGenerator>::generate_terrain")
-            paths = self.pick("::GraphwarPathCalculator>::calculate_paths")
-            sold = self.pick(
-                "::GraphwarModuleContainer>::get_module_wk::<gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager>"
-            )
-            team = self.pick(
-                "::GraphwarModuleContainer>::get_module_wk::<gw2_rebuild::graphwar_team_manager::GraphwarTeamManager>"
-            )
-            get = self.pick("::GraphwarTeamManager>::get_team")
+            methods = resolve("linux", self, path)
+            self.terrain, self.accept = methods.terrain, methods.layout
+            make, paths = methods.make, methods.calc
+            sold, team, get = methods.soldier, methods.team, methods.get
         for a, f in (
             (make, self.make),
             (paths, self.inject),
