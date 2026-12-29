@@ -289,7 +289,7 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertEqual([(c.args[0], c.kwargs["p1_tail"]) for c in run.call_args_list],
                          [("original", True), ("rebuilt", True), ("original", False), ("rebuilt", False)])
 
-    def _fake_skip(self, emit, *, flush_error=None):
+    def _fake_skip(self, emit, *, flush_error=None, **options):
         # Feed only synthetic callbacks. No Frida device, process or game files.
         dev = Mock()
         dev.spawn.return_value = 27
@@ -317,7 +317,57 @@ class HashMapOrderTests(unittest.TestCase):
             ),
         ):
             return runner.run_traced("rebuilt", {"scenario": "same_room_skip"}, Path(tmp), Path(tmp),
-                                     timeout_s=0)
+                                     timeout_s=0, **options)
+
+    def test_rematch_drawing_option_is_read_only_and_scoped(self):
+        for args in (
+            ["--write"], ["--write", "--check", "--only", "p3_bot4_rematch"],
+            ["--static-check"], ["--check"], ["--check", "--only", "p1_mid"],
+            ["--check", "--only", "p3_bot4_rematch,p1_mid"], ["--only", "p3_bot4_rematch"],
+        ):
+            with (self.subTest(args=args), patch("sys.stderr"),
+                  patch.object(scene, "static_check") as check, self.assertRaises(SystemExit) as error):
+                scene.main(["--rematch-polygons", *args])
+            self.assertEqual(error.exception.code, 2)
+            check.assert_not_called()
+
+    def test_live_drawing_needs_both_drawers_and_a_submission(self):
+        import rematch_polygons as shapes
+
+        observed = [dict(kind="drawer", source=key) for key in ("entity", "effect", "submission")]
+        rejection = dict(kind="rejection", source="effect", draw=3, submission=1,
+                         words=shapes.PLAYER[2], candidates=[])
+        def verify(events):
+            def emit(cb):
+                for event in events + [dict(kind="final_trace", done=True, trace={})]:
+                    cb["message"]({"type": "send", "payload": event}, None)
+                cb["detached"]("process-terminated", None)
+                cb["output"](27, 1, b"")
+                cb["output"](27, 2, b"")
+            with patch.object(shapes, "probe_entries", return_value=dict(drawers={})), patch("builtins.print"):
+                return self._fake_skip(emit, scenario_name="p3_bot4_rematch", rematch_polygons=True)
+        self.assertEqual(verify(observed), "verified")
+        for events in [observed[:i] + observed[i+1:] for i in range(3)] + [observed + [rejection]]:
+            with self.assertRaisesRegex(runner.TraceFailure, "missing drawing evidence or rejected geometry"):
+                verify(events)
+        self.assertNotIn(shapes.DRAW_TRACE, runner.build_agent_js({}))
+        self.assertIn(shapes.DRAW_TRACE, runner.build_agent_js(dict(drawers={})))
+
+    def test_matching_the_original_particle_cannot_pass_live_geometry(self):
+        import rematch_polygons as shapes
+
+        hits = [dict(kind="drawer", source=key) for key in ("entity", "effect", "submission")]
+        item = dict(tip=["c038fe339361d4ac", "4027b619e6917208"],
+                    center=["c038fe2bd0a0cf4c", "4027b625bf8a3eb8"])
+        wrong = dict(item, center=["0", "0"])
+        bad = dict(kind="rejection", source="effect", draw=326, submission=7,
+                   words=shapes.ORIGINAL, candidates=[wrong, item])
+        with patch("builtins.print") as log:
+            self.assertFalse(shapes.report("original", hits + [bad]))
+        log.assert_any_call("tip candidates", 2, "exact", [item], flush=True)
+        for event in (dict(bad, words=[1] * 5), dict(bad, source="entity"), hits[0]):
+            with self.assertRaises(AssertionError):
+                shapes.report("original", hits + [event])
 
     def test_skip_failure_retains_last_complete_local_marker_only(self):
         def emit(cb):

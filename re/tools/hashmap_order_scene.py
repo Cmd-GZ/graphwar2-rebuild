@@ -137,6 +137,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Run all scenarios (equivalent to --include-tier3 --include-extended)",
     )
     ap.add_argument("--strict-main", action="store_true", help="Check the staged player's binding prefix and reject diagnostic maps on main")
+    ap.add_argument("--rematch-polygons", action="store_true",
+                    help="Trace rejected geometry in --check --only p3_bot4_rematch")
     ap.add_argument("--p1-tail", action="store_true",
                     help="Add parser/shot call context to p1_mid server mismatch diagnostics")
     ap.add_argument("--static-check", action="store_true", help="Verify Linux 2.0.60 static sites and TSV ledger only")
@@ -153,6 +155,7 @@ def execute_scenarios(
     *,
     strict_main: bool,
     p1_tail: bool = False,
+    rematch_polygons: bool = False,
 ) -> tuple[list[dict], str | None]:
     results: list[dict] = []
     with pair(client_path, snapshot_client=True) as (stage, _, client):
@@ -201,6 +204,7 @@ def execute_scenarios(
                     scenario_name=spec.name, pin_hash=spec.seed, pin_chacha=spec.chacha,
                     bot_test=orig_bot,
                     p1_tail=trace_tail,
+                    rematch_polygons=rematch_polygons,
                     seed_campaign_save=spec.seed_campaign_save,
                     seed_replay=spec.seed_replay,
                     timeout_s=spec.timeout_s,
@@ -210,6 +214,7 @@ def execute_scenarios(
                     scenario_name=spec.name, pin_hash=spec.seed, pin_chacha=spec.chacha,
                     bot_test=reb_bot,
                     p1_tail=trace_tail,
+                    rematch_polygons=rematch_polygons,
                     seed_campaign_save=spec.seed_campaign_save,
                     seed_replay=spec.seed_replay,
                     timeout_s=spec.timeout_s,
@@ -225,6 +230,10 @@ def main(argv: list[str] | None = None) -> None:
     ap = build_arg_parser()
     args = ap.parse_args(argv)
 
+    if args.rematch_polygons and (
+        not args.check or args.write or args.static_check or args.only != "p3_bot4_rematch"
+    ):
+        ap.error("--rematch-polygons requires --check --only p3_bot4_rematch")
     if args.p1_tail and (args.static_check or args.write):
         ap.error("--p1-tail is a live diagnostic and cannot be combined with --static-check or --write")
     if args.static_check:
@@ -259,7 +268,10 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"error: {exc}") from exc
 
     static_check()
-    results, profile = execute_scenarios(resolved_specs, args.client, strict_main=args.strict_main, p1_tail=args.p1_tail)
+    results, profile = execute_scenarios(
+        resolved_specs, args.client, strict_main=args.strict_main, p1_tail=args.p1_tail,
+        rematch_polygons=args.rematch_polygons,
+    )
 
     if target_write is not None:
         atomic_write_truth(target_write, results, requested_specs=resolved_specs, default_out=OUT, profile=profile)

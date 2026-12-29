@@ -73,6 +73,10 @@ _P1_HOOKS = """
 
 
 def build_agent_js(cfg: dict) -> str:
+    draw_hooks = ""
+    if "drawers" in cfg:
+        from rematch_polygons import DRAW_TRACE
+        draw_hooks = DRAW_TRACE
     p1_scope = "scope: scope[tid] || null, " if cfg.get("p1_entries") else ""
     return f"""
 'use strict';
@@ -132,7 +136,7 @@ function attachLibrary(mod) {{
   tidRole[Process.getCurrentThreadId()] = 'main';
   modBase = mod.base;
   modEnd = mod.base.add(mod.size);
-  {_P1_HOOKS if p1_scope else ""}
+  {_P1_HOOKS if p1_scope else ""}{draw_hooks}
 
   Interceptor.attach(modBase.add(CFG.server_entry), {{
     onEnter() {{
@@ -688,6 +692,7 @@ def run_traced(
     seed_replay: Path | None = None,
     timeout_s: float = 150.0,
     p1_tail: bool = False,
+    rematch_polygons: bool = False,
     scenario_name: str | None = None,
 ) -> dict:
     ensure_loopback_only()
@@ -749,6 +754,11 @@ def run_traced(
                 pin_hash=pin_hash,
                 pin_chacha=pin_chacha,
             )
+        draw_events = []
+        if rematch_polygons:
+            from rematch_polygons import probe_entries, report
+            require(__debug__ and scenario_name == "p3_bot4_rematch", "rematch scenario required")
+            cfg.update(probe_entries(target, client_dir))
         if p1_tail:
             cfg["p1_entries"] = _p1_entries(target, orig_fdes, rebuilt_syms)
         if bot_test:
@@ -823,6 +833,8 @@ def run_traced(
                     script_errors.append(f"{label} line={line}" if type(line) is int and 0 < line < 10000 else label)
                 elif message.get("type") == "send":
                     p = message.get("payload")
+                    if rematch_polygons and isinstance(p, dict) and p.get("kind") in ("drawer", "rejection"):
+                        draw_events.append(p)
                     if isinstance(p, dict) and p.get("kind") == "final_trace":
                         if done_evt.is_set():
                             script_errors.append("duplicate final trace")
@@ -865,6 +877,8 @@ def run_traced(
                 pass
 
     # Frida's detached event has no exit status. A marker cannot replace final_trace.
+    if rematch_polygons and not report(target, draw_events):
+        script_errors.append("missing drawing evidence or rejected geometry")
     stage_info = f"scenario={scenario_name} last_stdout_mark={context.mark} "
     if not (pushed_done[0] and not script_errors and trace is not None
             and detach_reason == "process-terminated" and not timed_out and not kill_requested
