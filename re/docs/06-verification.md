@@ -3410,6 +3410,8 @@ unshare --user --map-root-user --net bash -ec '
 
 〔逐位〕[53 组输入](../fixtures/tick_getters.jsonl)分别在实时读钟和冻结状态执行。Linux、Windows、Android 2.0.60 与 macOS 四个版本各两种架构的等待时长、空值、小数刻 `f64` 位型及溢出消息一致。保留各自的 `Instant` 减法，固定 `Instant::now` 与 Windows 计数器频率，异常截在 `expect_failed`。不比较空值中无定义的秒寄存器。〔未知〕系统时钟实际分辨率及调度延迟。
 
+〔观测〕这里只把原件与 `tick_getters.jsonl` 的比较称为逐位。宿主 Rust 1.101.0 的 `Duration` 加法和减法都换了溢出消息。53 组中有 1 组等待量加法溢出、9 组小数刻减法下溢，直接使用旧消息会让两项 Rust 回归测试失败。[回放时钟](../scaffold/replay/player_truth.rs)用宿主的 `Duration::MAX + 1 ns` 与 `Duration::ZERO − 1 ns` 捕获对应消息，只映射夹具中的两类异常。其余等待值、空值和浮点位型仍按原值断言。[下溢测试](../scaffold/unit_tests/graphwar_tick_handler__handler_tests.rs)只捕获目标调用的异常并比较完整消息。此适配不改变原件夹具和[玩家库逐字核验](../tools/tick_return.py)。
+
 - 〔观测〕Linux `0x51945f` 和 `0x51953f` 在 `+0x28` 为十亿时读钟。Android、Windows 同值。macOS Intel `0x17cf2c` 与 ARM `0x83ab8` 等处使用 `0xffffffff`。等待结果为空时各自也返回对应标记。〔推断〕源码分别使用 `Option<Instant>` 和 `Option<Duration>`。保留枚举语义，避免依赖某一构建的寄存器编码。
 - 〔逐位〕等待量为已累计时长加 16,666,666 ns 再对当前相对时间做 `checked_sub`。相等得到 `Some(Duration::ZERO)`，多 1 ns 得到 `None`。Windows 独立方法 `should_tick` 在 `0x1340b4` 调前者，`0x1340bf` 的 `sete` 只在空值时为真。客户端追赶与服务端休眠见[客户端循环 §48](16-client.md)和[服务端循环](09-network.md#25-服务端时钟与控制命令)。
 - 〔逐位〕小数刻按 `current_tick + ((now − base) − elapsed).as_secs_f64() / 0.016666666` 求值。先算 `Instant` 差，早于基准时得零。再减累计 `Duration`，不足时触发溢出。常量在 `0x19f7f8`，位型为 `0x3f911111059d0921`。整刻仍为 0、恰处在第一拍边界时，此值已为 1.0。

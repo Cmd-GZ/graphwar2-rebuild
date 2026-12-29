@@ -21,6 +21,8 @@
 - **路线 A（原版 2.0.60 直通）** 先核对 PCK 内部的 MD5，再对照 `rsc/MANIFEST.tsv` 的 692 个路径、大小与 SHA-256。工具原样复制 `.ctex`、`.fontdata` 和 `button_font.res`，并解码 10 个音频。〔逐位〕完整性校验只覆盖这些资源及项目设置。帧差还受运行时和渲染器影响，需另行采样。仅显式传入 `--also-dump-rsc` 才写入 `rsc/`。
 - **路线 B（自定义资源包 / 叠加 / 占位模式）**：由 `re/tools/asset_pack.py` 校验槽位与文件头，通过本机 Godot 4.7 (`--headless --import`) 将创作者提供的标准图片与字体原生编译为 `.ctex` / `.fontdata` / `button_font.res`，并对音频做格式规范化，落盘到与路线 A 完全相同的路径。**无需手搓 `.ctex`/`.fontdata`/`.gdc`，无需修改 `src/*.rs` 或跟踪的 `client/*.import` 映射。**
 
+直接用 `bash client/run.sh assets` 或 `build_support/extract_assets.py` 编译自定义资源时，`--godot` 优先于 `GODOT`。可以给出可执行文件、`PATH` 中的命令名或 macOS 的 `Godot.app`。例如 `--godot ./godot` 固定使用当前目录的程序。指定的程序缺失、启动失败或版本不属于 4.7 时，编译停止并说明原因。两项都未指定时才自动探测，若没有可用程序会列出已查到的不兼容版本。一键构建仍固定使用 Godot 4.7.2 stable。
+
 ---
 
 ## 2. `GW2 Asset Pack v1` 目录规范

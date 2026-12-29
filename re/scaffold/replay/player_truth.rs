@@ -315,6 +315,24 @@ fn running_and_frozen_clocks_match_original_durations_and_fractional_bits() {
         }
     }
 
+    let host_sub_panic = result(|| {
+        let _ = std::hint::black_box(Duration::ZERO) - Duration::from_nanos(1);
+        json!(null)
+    });
+    let host_add_panic = result(|| {
+        let _ = std::hint::black_box(Duration::MAX) + Duration::from_nanos(1);
+        json!(null)
+    });
+    assert!(host_sub_panic.is_string(), "expected Duration::sub to panic");
+    assert!(host_add_panic.is_string(), "expected Duration::add to panic");
+    let normalize_expected = |expected: &Value| -> Value {
+        match expected.as_str() {
+            Some("overflow when subtracting durations") => host_sub_panic.clone(),
+            Some("overflow when adding durations") => host_add_panic.clone(),
+            _ => expected.clone(),
+        }
+    };
+
     let _guard = ClockGuard;
     let origin = Instant::now();
     for line in include_str!("../../fixtures/tick_getters.jsonl").lines() {
@@ -330,8 +348,12 @@ fn running_and_frozen_clocks_match_original_durations_and_fractional_bits() {
             clock.frozen_now = frozen.then_some(now);
             let wait = result(|| json!(clock.get_time_to_tick().map(|d| (d.as_secs(), d.subsec_nanos()))));
             let fractional = result(|| json!(format!("{:016x}", clock.get_fractional_tick().to_bits())));
-            assert_eq!(wait, row["wait"], "{line}, frozen={frozen}");
-            assert_eq!(fractional, row["fractional"], "{line}, frozen={frozen}");
+            assert_eq!(wait, normalize_expected(&row["wait"]), "{line}, frozen={frozen}");
+            assert_eq!(
+                fractional,
+                normalize_expected(&row["fractional"]),
+                "{line}, frozen={frozen}"
+            );
             if !wait.is_string() {
                 assert_eq!(clock.should_tick(), wait.is_null(), "{line}, frozen={frozen}");
             }

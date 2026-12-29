@@ -259,6 +259,8 @@ tmp_lib="$(mktemp client/.libgw2_rebuild.XXXXXXXX)" &&
 
 若另一个 Godot 进程仍在运行，原地覆盖共享库可能使正在映射该文件的进程收到 `SIGBUS`。上面先在同一目录写好临时文件，校验后再改名。已经运行的实例沿用旧库，重启后才使用新库。
 
+在 Linux 上运行 `bash client/run.sh dump` 或 `selftest` 时，显式设置的 `GODOT` 应指向可执行文件。未设置时先找 `.reference/godot/`，再找 `./build.sh` 安装的 `.gw2-build/tools/Godot_v4.7.2-stable_linux.x86_64/`，然后尝试旧的 `tools/` 目录。启动器使用仓库内的 `client/`，仍需按上面步骤部署动态库。自定义资源编译的版本检查另见[资源包说明](22-asset-packs.md)。
+
 ### `selftest` 的运行环境
 
 `@@SELFTEST_COVERAGE` 中的 `checks` 统计实际执行的断言，失败断言也占一条。核对 `SELFTEST … passed, … failed`、缺项和最终退出码。最近一次遇到 24 项脚本通过、自测执行 783 条而进程返回 1，旧报告只留下解析非法 JSON 的栈尾。同库复测 783 条通过时也出现该诊断。〔未知〕首次失败的是哪条断言。验收仍保留失败记录。现在[报告器](../tools/self_audit_live.py)优先保留自测汇总、失败提示与引擎错误首行，超时也保留退出诊断。
