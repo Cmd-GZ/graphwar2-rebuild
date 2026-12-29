@@ -8,7 +8,13 @@
 //! 这里同时引 `graphwar_nodes`，因为本模块**全部**节点都是经它取的——
 //! 那条跨模块接缝本身就是判据之一。
 
-use gw2_rebuild::graphwar_nodes;
+use gw2_rebuild::_scaffold::re_meta::graphwar_player_screen_control::{
+    field_of_callback, lines_of, unknowns, ANCHOR_LINES, ATTRIBUTED, ATTRIBUTED_FUNCS,
+    BUTTON_ACTIONS, FN_FACE_BUTTON_PRESSED, FN_HAT_BUTTON_PRESSED, FN_SKIN_BUTTON_PRESSED,
+    GAME_CALLEES, INLINED_LOADERS, LOADER_LINES, LOAD_ITEMS_GODOT_CALLS, NAME_ROWS, NODES_BY_FUNC,
+    NODE_ACCESSORS_USED, NODE_NAMES, SET_VISIBLE_SLOT, SET_VISIBLE_WRAPPER, UNANCHORED_ARM64,
+};
+use gw2_rebuild::_scaffold::re_meta::graphwar_nodes;
 use gw2_rebuild::graphwar_player_screen_control::*;
 
 /// 判据 1：8 个可归属函数，8 条 `唯一锚`（`fixtures/name_to_addr.tsv`）。

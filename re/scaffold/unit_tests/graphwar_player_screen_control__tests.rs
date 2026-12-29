@@ -22,6 +22,13 @@
     }
 
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_player_screen_control::{
+        field_of_callback, field_of_setter, lines_of, unknowns, ANCHOR_LINES, ATTRIBUTED,
+        ATTRIBUTED_FUNCS, BUTTON_ACTIONS, FN_FACE_BUTTON_PRESSED, FN_HAT_BUTTON_PRESSED,
+        FN_LOAD_ITEMS, FN_LOCK, FN_PENDING, FN_SKIN_BUTTON_PRESSED, FN_UNLOCK, GAME_CALLEES,
+        INLINED_LOADERS, LOADER_LINES, LOAD_ITEMS_GODOT_CALLS, NAME_ROWS, NODES_BY_FUNC,
+        NODE_ACCESSORS_USED, NODE_NAMES, SET_VISIBLE_SLOT, SET_VISIBLE_WRAPPER, UNANCHORED_ARM64,
+    };
 
     /// 8 个可归属函数地址升序、互不相同，且 `ATTRIBUTED_FUNCS` 对得上。
     #[test]

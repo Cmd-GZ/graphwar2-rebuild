@@ -12,9 +12,6 @@ use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_play_screen_control::ViewFunctionMode;
 use crate::graphwar_turn_manager::TurnMode;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_texture_loader::*;
 
 /// Registered texture entry pairing a lookup key with its resource path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

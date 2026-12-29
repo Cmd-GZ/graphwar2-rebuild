@@ -14,9 +14,10 @@ use gw2_rebuild::events::Event;
 use gw2_rebuild::game::GraphwarGameStateManager;
 use gw2_rebuild::_scaffold::function_probe::{button_requests, ButtonRequest};
 use gw2_rebuild::graphwar_backend::{GraphwarBackend, DEFAULT_ROOM_NAME, LOCAL_SERVER_IP};
+use gw2_rebuild::_scaffold::re_meta::graphwar_client_connection_handler::GAME_STATE_ON_CONNECT_FAILED;
 use gw2_rebuild::graphwar_client_connection_handler::{
     ConnectionState, GraphwarClientConnectionHandler, EVENT_CONNECTED_TO_SERVER_NAME, EVENT_TICK,
-    FORWARDED_REQUEST_EVENTS, GAME_STATE_ON_CONNECT_FAILED, SUBSCRIBED_EVENT_COUNT,
+    FORWARDED_REQUEST_EVENTS, SUBSCRIBED_EVENT_COUNT,
 };
 use gw2_rebuild::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;

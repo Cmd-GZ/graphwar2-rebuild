@@ -2,6 +2,9 @@
 
     use std::cell::RefCell;
     use std::rc::Rc;
+    use crate::_scaffold::re_meta::graphwar_replay_player::{
+        REPLAY_EVENT_STRIDE, REPLAY_EVENT_TICK_OFFSET, TICK_HANDLER_TICK_OFFSET,
+    };
     use crate::_scaffold::replay::probe::{ClockOp, Observer, Subscription};
     use crate::graphwar_game_state_manager::GraphwarGameState;
 

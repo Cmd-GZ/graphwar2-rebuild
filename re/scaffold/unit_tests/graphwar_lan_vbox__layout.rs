@@ -1,4 +1,8 @@
 use super::*;
+use crate::_scaffold::re_meta::graphwar_lan_vbox::{
+    BASE_OFFSET, INSTANCE_SIZE, RECEIVER_OFFSET, ROWS_OFFSET, ROW_BUCKET_BYTES, SENDER_OFFSET,
+    SHOW_GLOBAL_OFFSET,
+};
 use std::mem::{offset_of, size_of};
 
 #[test]

@@ -7,6 +7,13 @@
 //!
 //! 地址口径：一律 **ELF 虚地址**（`objdump`）；Ghidra/REA 地址 = 本值 + `0x100000`。
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_button::{
+    arm_sym, orig_fn, property, ARM64_SYMS, CLASS, CLASS_NAME_FNS, CLASS_NAME_VADDR,
+    FN_NAME_DISPATCH, FN_REGISTER_EXPORTS, NAME_BRIDGE_CONFLICTS, NODE_ANIMATION_RECT_VADDR,
+    OFF_ANIMATION_RECT_TAG, OFF_ANIMATION_TAG, OFF_HOLD_DURATION, OFF_INPUT_TEXT,
+    OFF_LONG_PRESS_TEXT, OFF_PRESS_STAMP, OFF_SUBSCRIBERS, ORIG_FUNCS, PROPERTIES, SIGNAL_LINKS,
+    SRC_ANCHORS, TRAIT_IMPLS,
+};
 use gw2_rebuild::graphwar_button::*;
 
 /// 6 个方法、6 个互不相同的地址、大小单调可核。

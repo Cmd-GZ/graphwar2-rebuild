@@ -1,4 +1,7 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_game_server::{
+        ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE, ROOM_INFO_UPDATE_CLOSURE_X86_SIZE,
+    };
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use crate::graphwar_turn_manager::TurnMode;
 

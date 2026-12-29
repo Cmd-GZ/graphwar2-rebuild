@@ -1,4 +1,16 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+use {
+    crate::graphwar_event_queue::GraphwarEventQueue,
+    crate::graphwar_texture_loader::{TextureCatalog, TextureKind},
+    crate::graphwar_turn_manager::GraphwarTurnManager,
+    crate::_scaffold::re_meta::player_showcase::{DEFAULT_FACE, DEFAULT_HAT, DEFAULT_SKIN},
+    godot::classes::image::Format,
+    godot::classes::{FileAccess, Image, ImageTexture, ResourceLoader, Texture2D},
+    std::cell::RefCell,
+    std::collections::BTreeMap,
+    std::rc::Rc,
+};
+
 use crate::_scaffold::re_meta::graphwar_graphics_manager::GraphicsKind;
 use crate::graphwar_event as ge;
 use crate::graphwar_life_manager::MISSING_STATE;

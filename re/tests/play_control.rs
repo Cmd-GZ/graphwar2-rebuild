@@ -12,6 +12,11 @@ mod play_meta;
 
 #[cfg(feature = "player-build")]
 use play_meta::*;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_play_screen_control::{
+    FN_CONNECT, FN_READY_LABELS, FN_SET_WIDGETS_A, FN_SET_WIDGETS_B, FN_SHOW_VICTORY,
+    PANIC_LOCATION,
+};
 use play_model::*;
 
 /// `0x3d9b50` / `0x3d9e40` 这一对：5 个节点的布尔值**恰好互补**。

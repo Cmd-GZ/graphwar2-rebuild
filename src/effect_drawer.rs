@@ -1,8 +1,5 @@
 //! Particle effect simulation and canvas rendering (`EffectDrawer` and `EffectData`).
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::effect_drawer::*;
 
 use crate::graphwar_effect_manager::EffectType;
 

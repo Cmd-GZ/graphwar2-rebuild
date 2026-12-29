@@ -7,11 +7,11 @@
 //! 目标函数：`AxisDrawer::draw` = **x86 vaddr `0x4e05b0`**（体长 `0x670`），
 //! arm64 2.0.60 同名符号 @ `0x43b400`（长 1492）。
 
+use gw2_rebuild::_scaffold::re_meta::axis_drawer::{DRAW_ARM64_VADDR, DRAW_LEN, DRAW_VADDR};
 use gw2_rebuild::axis_drawer::{
     axis_primitives, line_count, unit_px, AxisMode, Color, Primitive, Rect2, Vec2, AXIS_COLOR,
-    AXIS_WIDTH, BOARD_COLOR, BOARD_RECT, DRAW_ARM64_VADDR, DRAW_LEN, DRAW_VADDR, GRID_WIDTH,
-    MAJOR_COLOR, MAJOR_STEP, MINOR_COLOR, MINOR_STEP, RECT_WIDTH, SCALE_DIVISOR, X_MAX, X_MIN,
-    Y_MAX, Y_MIN,
+    AXIS_WIDTH, BOARD_COLOR, BOARD_RECT, GRID_WIDTH, MAJOR_COLOR, MAJOR_STEP, MINOR_COLOR,
+    MINOR_STEP, RECT_WIDTH, SCALE_DIVISOR, X_MAX, X_MIN, Y_MAX, Y_MIN,
 };
 
 fn size() -> Vec2 {

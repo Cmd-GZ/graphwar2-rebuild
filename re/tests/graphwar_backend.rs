@@ -7,6 +7,8 @@
 //! 地址口径同 `tests/graphwar_client_connection_handler.rs`：arm64 = Android 2.0.60
 //! 未 strip 构建的 ELF 虚地址；x86 = steam 2026-08-28（Ghidra = `+0x100000`）。
 //!
+use gw2_rebuild::_scaffold::re_meta::graphwar_backend as be_meta;
+use gw2_rebuild::_scaffold::re_meta::graphwar_client_connection_handler::Link;
 use gw2_rebuild::graphwar_backend as be;
 
 /// 判据 1：本模块在 arm64 `.symtab` 里是 **18 个方法**。
@@ -16,7 +18,7 @@ use gw2_rebuild::graphwar_backend as be;
 /// `docs/07` 记的"15 个方法名"是只数到其中一部分；**不是**"15 个函数"的意思。
 #[test]
 fn eighteen_methods_match_both_elfs_with_four_unique_location_anchors() {
-    use be::FUNCTIONS;
+    use be_meta::FUNCTIONS;
     assert_eq!(FUNCTIONS.len(), 18);
     let addresses: std::collections::BTreeSet<_> =
         FUNCTIONS.iter().map(|f| f.x86.expect(f.name)).collect();
@@ -33,7 +35,7 @@ fn eighteen_methods_match_both_elfs_with_four_unique_location_anchors() {
     // `fixtures/name_to_addr.tsv`：只有 4 个是"唯一锚"
     let unique: Vec<&str> = FUNCTIONS
         .iter()
-        .filter(|f| f.link == be::Link::Unique)
+        .filter(|f| f.link == Link::Unique)
         .map(|f| f.name)
         .collect();
     assert_eq!(
@@ -173,7 +175,7 @@ fn local_server_address_is_ipv6_loopback() {
     assert_eq!(be::SOCKET_ADDR_V6, 1);
     // 事件订阅示例中的地址，与本机对局和 Global 目录失败分支无关。
     assert_eq!(be::FALLBACK_SOCKET_ADDR, "127.0.0.1:8080");
-    assert!(be::ClientTarget::Local { server_port: 35245 }.opens_socket());
+    assert!(be_meta::ClientTarget::Local { server_port: 35245 }.opens_socket());
 }
 
 /// 判据 4：**(b) 远端地址只认 IP 字面量**——`SocketAddr::from_str`，没有 DNS。
@@ -189,11 +191,11 @@ fn local_server_address_is_ipv6_loopback() {
 /// （`from_str` 是纯文法解析，不做 DNS）。
 #[test]
 fn remote_address_is_parsed_not_resolved() {
-    assert!(be::ClientTarget::Remote.opens_socket());
-    assert!(!be::ClientTarget::Replay.opens_socket());
-    assert!(be::ClientTarget::Replay.address_source().starts_with("[::1]:0"));
-    assert!(be::ClientTarget::Remote.address_source().contains("SocketAddr::from_str"));
-    assert!(be::ClientTarget::Local { server_port: 1 }.address_source().contains("get_server_port"));
+    assert!(be_meta::ClientTarget::Remote.opens_socket());
+    assert!(!be_meta::ClientTarget::Replay.opens_socket());
+    assert!(be_meta::ClientTarget::Replay.address_source().starts_with("[::1]:0"));
+    assert!(be_meta::ClientTarget::Remote.address_source().contains("SocketAddr::from_str"));
+    assert!(be_meta::ClientTarget::Local { server_port: 1 }.address_source().contains("get_server_port"));
     assert_eq!(be::GLOBAL_SERVER_URL, "https://graphwar.com/graphwar_II_ip.txt");
     assert_eq!(be::GLOBAL_SERVER_URL.len(), 39); // mov w1,#0x27
     assert_eq!(be::LOCAL_IP_CACHE, "user://local_ip.config");
@@ -212,7 +214,7 @@ fn remote_address_is_parsed_not_resolved() {
 /// 都调（`0x450c20` 的调用表）。
 #[test]
 fn lan_and_broker_are_two_independent_channels() {
-    use be::HostChannel::*;
+    use be_meta::HostChannel::*;
     assert_eq!(LanBroadcast.field_offset(), 0x110);
     assert_eq!(Broker.field_offset(), 0x228);
     // 传输层不同：UDP/组播/数据报分帧 vs TCP/u16 大端
@@ -230,9 +232,9 @@ fn lan_and_broker_are_two_independent_channels() {
 /// `0x407870 tbz w0,#0`（`get_server_port()` 返回 `None` 也 return）。
 #[test]
 fn local_client_requires_a_running_server() {
-    assert!(be::local_client_allowed(0, Some(35245)));
-    assert!(!be::local_client_allowed(0, None));
-    assert!(!be::local_client_allowed(4, Some(35245)));
+    assert!(be_meta::local_client_allowed(0, Some(35245)));
+    assert!(!be_meta::local_client_allowed(0, None));
+    assert!(!be_meta::local_client_allowed(4, Some(35245)));
 }
 
 /// 判据 7：12 条 `panic::Location`，`process` 独占 7 条。
@@ -244,7 +246,7 @@ fn local_client_requires_a_running_server() {
 /// x86 侧 `fixtures/name_to_addr.tsv` 报的行号与之一致。
 #[test]
 fn twelve_locations_with_seven_inside_process() {
-    let locs = be::LOCATIONS;
+    let locs = be_meta::LOCATIONS;
     assert_eq!(locs.len(), 12);
     for w in locs.windows(2) {
         assert!(w[0] < w[1]);
@@ -254,8 +256,8 @@ fn twelve_locations_with_seven_inside_process() {
     for line in [79u32, 173, 344, 350, 359] {
         assert!(locs.iter().any(|(l, _)| *l == line), "missing line {line}");
     }
-    assert_eq!(be::SOURCE_FILE, "src/graphwar_backend.rs");
-    assert_eq!(be::MODULE, "graphwar_backend");
+    assert_eq!(be_meta::SOURCE_FILE, "src/graphwar_backend.rs");
+    assert_eq!(be_meta::MODULE, "graphwar_backend");
 }
 
 /// 判据 8：结构体偏移与默认房间名。
@@ -265,7 +267,7 @@ fn twelve_locations_with_seven_inside_process() {
 /// `+0x228` 写 `0x8000000000000000`（`Option::None` 的 niche）。
 #[test]
 fn backend_layout_and_default_room_name() {
-    use be::BackendField as F;
+    use be_meta::BackendField as F;
     assert_eq!(
         [F::MODE, F::STATE, F::LAN_BROADCASTER, F::SHARED, F::CLIENT, F::MODULES, F::BROKER],
         [0x00, 0x60, 0x110, 0x1d0, 0x1e0, 0x220, 0x228]

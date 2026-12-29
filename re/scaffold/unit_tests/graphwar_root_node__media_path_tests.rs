@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_root_node::{media_path, permissions_result};
 
     /// 一个只会照抄给定输入、并记录调用序的宿主。
     struct FakeHost {

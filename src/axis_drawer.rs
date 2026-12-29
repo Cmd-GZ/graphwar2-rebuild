@@ -1,9 +1,6 @@
 //! Coordinate grid and axis background renderer (`AxisDrawer`).
 //! Draws the centered board transform, white board rectangle, and grid/axis lines for the active `AxisMode`.
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::axis_drawer::*;
 
 /// Godot registered class name for `AxisDrawer`.
 pub const CLASS_NAME: &str = "AxisDrawer";

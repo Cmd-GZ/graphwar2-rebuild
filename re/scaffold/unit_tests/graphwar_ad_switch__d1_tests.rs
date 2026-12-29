@@ -32,6 +32,6 @@
         assert_eq!(graphwar_ad_switch::AD_UNIT_ID.len(), 38);
         assert_eq!(
             graphwar_ad_switch::AD_UNIT_ID.len() as u32,
-            graphwar_ad_switch::AD_UNIT_ID_LEN
+            crate::_scaffold::re_meta::graphwar_ad_switch::AD_UNIT_ID_LEN
         );
     }

@@ -1,5 +1,6 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块，诊断状态存于侧挂表不占节点布局。
 use crate::_scaffold::player_showcase_model as psm;
+use crate::_scaffold::re_meta::player_showcase::{self as ps_meta, TextureKind};
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use godot::classes::{image::Format, Image, ImageTexture, Sprite2D, Texture2D};
 use std::cell::RefCell;
@@ -78,9 +79,9 @@ impl Default for ShowcaseDiagnostics {
     fn default() -> Self {
         let config = GraphwarPlayerConfig {
             name: String::new(),
-            skin: ps::DEFAULT_SKIN.to_string(),
-            face: ps::DEFAULT_FACE.to_string(),
-            hat: ps::DEFAULT_HAT.to_string(),
+            skin: ps_meta::DEFAULT_SKIN.to_string(),
+            face: ps_meta::DEFAULT_FACE.to_string(),
+            hat: ps_meta::DEFAULT_HAT.to_string(),
             change_counter: 0,
             ..GraphwarPlayerConfig::default()
         };
@@ -323,12 +324,12 @@ impl PlayerShowcase {
         self.with_diag(|d| d.config.change_counter as i64)
     }
 
-    /// 原版 `ready` 的 6 步（[`ps::READY_PLAN`]），给验收脚本对着看。
+    /// 原版 `ready` 的 6 步（[`ps_meta::READY_PLAN`]），给验收脚本对着看。
     #[func]
     fn ready_steps(&self) -> PackedStringArray {
         let mut out = PackedStringArray::new();
-        for step in ps::READY_PLAN {
-            out.push(&GString::from(ps::ready_step_label(step)));
+        for step in ps_meta::READY_PLAN {
+            out.push(&GString::from(ps_meta::ready_step_label(step)));
         }
         out
     }
@@ -422,11 +423,11 @@ impl PlayerShowcase {
 
     /// 本类读不读段位 / 队色 —— 恒 `false`。
     ///
-    /// 有界否定：原版本模块 10 个函数的具名被调者穷举在 [`ps::CALLEES`]，
-    /// 没有 `graphwar_color_manager`、没有段位函数（[`ps::touches_color_manager`] 也是 `false`）。
+    /// 有界否定：原版本模块 10 个函数的具名被调者穷举在 [`ps_meta::CALLEES`]，
+    /// 没有 `graphwar_color_manager`、没有段位函数（[`ps_meta::touches_color_manager`] 也是 `false`）。
     #[func]
     fn touches_rank(&self) -> bool {
-        ps::touches_color_manager()
+        ps_meta::touches_color_manager()
     }
 
     /// `_draw` 被引擎调用过几次。

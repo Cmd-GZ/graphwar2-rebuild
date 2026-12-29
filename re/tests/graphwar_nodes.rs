@@ -10,6 +10,15 @@
 #[path = "support/nodes_model.rs"]
 mod graphwar_nodes;
 use graphwar_nodes::*;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_nodes::{
+    accessor, accessor_by_tail, accessors_with_callers, name_len, names_of, unknowns, GdOp,
+    ACCESSORS, ANCHOR_REFERRING_FUNCS, ARM64_GET_NODE_BY_NAME, ARM64_GET_NODE_BY_NAME_REC,
+    ARM64_GET_NODE_BY_TYPE_REC, ARM64_SYMBOLS, ATTRIBUTED_FUNCS, CALLERS, CONTESTED_FN,
+    DIRECT_CALL_SITES, GD_OP_WRAPPER_A, GD_OP_WRAPPER_B, GET_NODE_BY_NAME,
+    GET_NODE_BY_NAME_REC, GET_NODE_BY_TYPE_REC, NAMES_BY_ACCESSOR, NAME_SOURCE,
+    NODE_ACCESSOR_GD_OP, NODE_NAMES, PANIC_ANCHOR, PANIC_LOCATION_SLOT, REC_CLASSES, TYPE_TAILS,
+};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 

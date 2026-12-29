@@ -10,14 +10,20 @@ use std::net::SocketAddr;
 
 #[path = "support/root_model.rs"]
 pub mod graphwar_root_node;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_root_node::{
+    constructor_init_fields, FN_SCREEN_GET, FN_SHOW_POP_UP,
+};
+#[cfg(feature = "player-build")]
+use graphwar_root_node::{constructor_init_fields, FN_SCREEN_GET, FN_SHOW_POP_UP};
 use graphwar_root_node::{
-    apply_show_screen, classify_button_command, constructor_init_fields,
+    apply_show_screen, classify_button_command,
     decode_optional_game_state, encode_optional_game_state,
     screen_swap, show_pop_up, AppMode, ButtonCommand,
     CommandBusHost, GameStateTransitionHost, GraphwarGameState, PopUpHost, RootControlState,
     Screen, ScreenHost, ScreenSwap, ADD_BOT_STRENGTHS, ALL_GAME_STATES, ALL_SCREENS,
-    CMD_NEXT_CHECKPOINT, CMD_PREV_CHECKPOINT, DEFAULT_DISCONNECT_REASON, FN_SCREEN_GET,
-    FN_SHOW_POP_UP, GAME_STATE_NONE_NICHE, STATIC_BUTTON_COMMAND_KEYS,
+    CMD_NEXT_CHECKPOINT, CMD_PREV_CHECKPOINT, DEFAULT_DISCONNECT_REASON,
+    GAME_STATE_NONE_NICHE, STATIC_BUTTON_COMMAND_KEYS,
 };
 use gw2_rebuild::graphwar_texture_loader::{
     axis_mode_icon_name, chat_button_icon_name, function_mode_icon_name, lock_button_icon_name,

@@ -1,3 +1,4 @@
+    use crate::_scaffold::re_meta::entity_drawer as metadata;
     use super::*;
 
     /// 默认外观 = `GraphwarPlayerConfig::new` 那三条字面量（arm64 `0x39152c..0x3915a4`）。
@@ -299,7 +300,7 @@
     /// 若某个函数读的是**另一类**字段（例如 8 B 的 `Gd` 槽），步长就不会是 0x30。
     #[test]
     fn getter_name_map_offsets_step_by_hashmap_size() {
-        let rows = entity_drawer::ENTITY_GETTER_NAME_MAP_OFFSETS;
+        let rows = metadata::ENTITY_GETTER_NAME_MAP_OFFSETS;
         // 层序与原版调用序一致（skin → face → hat，`docs/16` §21.5）
         assert_eq!(
             rows.map(|r| r.3),
@@ -327,12 +328,12 @@
     /// 逐位：`addr_probe.py dis 0x4ba4a0` 里出现 `[rsi+0xd8]` 与 `[rsi+0xf0]` 两个立即数。
     #[test]
     fn name_label_map_is_the_fourth_hashmap() {
-        let hat_base = entity_drawer::ENTITY_GETTER_NAME_MAP_OFFSETS[2].1;
-        let label_base = entity_drawer::ENTITY_GETTER_NAME_LABEL_MAP_BASE;
+        let hat_base = metadata::ENTITY_GETTER_NAME_MAP_OFFSETS[2].1;
+        let label_base = metadata::ENTITY_GETTER_NAME_LABEL_MAP_BASE;
         assert_eq!(label_base, hat_base + 0x30, "第 4 张表紧跟帽子表");
         assert_eq!(label_base, 0xd8, "0x4ba4a0 里的 [rsi+0xd8]");
         assert_eq!(
-            entity_drawer::ENTITY_GETTER_NAME_LABEL_CMP_IMMEDIATE,
+            metadata::ENTITY_GETTER_NAME_LABEL_CMP_IMMEDIATE,
             label_base + 0x18,
             "0x4ba4a0 里的 [rsi+0xf0]"
         );
@@ -344,7 +345,7 @@
     /// 实参 `4` / `true` 是 arm64 `0x4bfe10` / `0x4bfe30` 的立即数（**观测**）。
     #[test]
     fn getter_creation_path_is_three_engine_calls() {
-        let calls = entity_drawer::ENTITY_GETTER_ENGINE_CALLS;
+        let calls = metadata::ENTITY_GETTER_ENGINE_CALLS;
         assert_eq!(calls.map(|c| c.0), ["set_texture_filter", "set_flip_v", "add_child"]);
         assert_eq!(calls.map(|c| c.2), ["CanvasItem", "Sprite2D", "Node"]);
         // 槽号是 `.got` 里的偏移（逐位）

@@ -1,5 +1,7 @@
 // Engine-free host and recorded primitives for the drawer tests.
 
+use crate::_scaffold::re_meta::entity_drawer::EntityChildNode;
+
 pub const PI: f64 = std::f64::consts::PI;
 
 /// Total half-angle sweep from open to closed (`HALF_ANGLE_MAX_RAD - HALF_ANGLE_MIN_RAD`).

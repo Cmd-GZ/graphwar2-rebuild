@@ -5,9 +5,6 @@ use super::{button_manager::Subscriber, Gd, GraphwarButton, GraphwarFunctionInpu
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::function_button_manager::*;
 
 #[repr(C)]
 pub struct FunctionButtonManager {

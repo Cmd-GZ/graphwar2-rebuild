@@ -12,9 +12,6 @@ use crate::server_broker_request_connection::{
     ServerBrokerRequestConnectionClient, CONNECT_TIMEOUT_SECS, VERSION,
 };
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_server_broker_handler::*;
 
 /// Default directory URL queried when no explicit `--broker-address` is supplied.
 pub const DEFAULT_BROKER_URL: &str = crate::graphwar_backend::GLOBAL_SERVER_URL;

@@ -8,7 +8,8 @@
 //! arm64 地址只用于定名，**不在**断言里当 x86 地址用。
 
 use gw2_rebuild::_scaffold::player_showcase_model as psm;
-use gw2_rebuild::player_showcase as ps;
+use gw2_rebuild::_scaffold::re_meta::player_showcase as ps;
+use gw2_rebuild::player_showcase as ps_rt;
 
 // ---------------------------------------------------------------------------
 // 判据 1：函数表 = 10 个，且 21 条 Location 引用点与 module_map 对得上
@@ -230,18 +231,18 @@ fn hat_lines_are_one_column_shorter() {
 /// 后三条首尾相接（地址差 = 前一条长度：18、14）。
 #[test]
 fn node_and_signal_names_self_check() {
-    assert_eq!(ps::NODE_ROOT, "GraphwarRootNode");
-    assert_eq!(ps::str_len(ps::NODE_ROOT), ps::NODE_ROOT_LEN);
-    assert_eq!(ps::NODE_NAME_EDIT, "PlayerNameLineEdit");
-    assert_eq!(ps::str_len(ps::NODE_NAME_EDIT), ps::NODE_NAME_EDIT_LEN);
-    assert_eq!(ps::METHOD_ON_TEXT_CHANGE, "on_text_change");
+    assert_eq!(ps_rt::NODE_ROOT, "GraphwarRootNode");
+    assert_eq!(ps::str_len(ps_rt::NODE_ROOT), ps::NODE_ROOT_LEN);
+    assert_eq!(ps_rt::NODE_NAME_EDIT, "PlayerNameLineEdit");
+    assert_eq!(ps::str_len(ps_rt::NODE_NAME_EDIT), ps::NODE_NAME_EDIT_LEN);
+    assert_eq!(ps_rt::METHOD_ON_TEXT_CHANGE, "on_text_change");
     assert_eq!(
-        ps::str_len(ps::METHOD_ON_TEXT_CHANGE),
+        ps::str_len(ps_rt::METHOD_ON_TEXT_CHANGE),
         ps::METHOD_ON_TEXT_CHANGE_LEN
     );
-    assert_eq!(ps::SIGNAL_TEXT_CHANGED, "text_changed");
+    assert_eq!(ps_rt::SIGNAL_TEXT_CHANGED, "text_changed");
     assert_eq!(
-        ps::str_len(ps::SIGNAL_TEXT_CHANGED),
+        ps::str_len(ps_rt::SIGNAL_TEXT_CHANGED),
         ps::SIGNAL_TEXT_CHANGED_LEN
     );
 
@@ -253,15 +254,15 @@ fn node_and_signal_names_self_check() {
     assert_eq!(run[2].0 - run[1].0, ps::METHOD_ON_TEXT_CHANGE_LEN as u64);
 
     // 自校验函数本身要能拒错
-    assert!(!ps::literal_pair_ok(0x1c42ed, 17, ps::NODE_NAME_EDIT));
-    assert!(ps::literal_pair_ok(0x1c42ed, 18, ps::NODE_NAME_EDIT));
+    assert!(!ps::literal_pair_ok(0x1c42ed, 17, ps_rt::NODE_NAME_EDIT));
+    assert!(ps::literal_pair_ok(0x1c42ed, 18, ps_rt::NODE_NAME_EDIT));
 }
 
 /// 判据 10：连线的三元组 = `text_changed` → `on_text_change`。
 #[test]
 fn ready_connects_text_changed_to_on_text_change() {
     assert_eq!(
-        ps::TEXT_CHANGED_LINK,
+        ps_rt::TEXT_CHANGED_LINK,
         ("text_changed", "on_text_change"),
         "信号名 → 自己方法名"
     );

@@ -15,26 +15,27 @@
 //! `#[path]` 包含会让 `crate::` 指到测试二进制根、编不过；换成真 crate 引用即可，
 //! 且测试从此验的是**库里真正被编译的那份**代码。
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_client_connection_handler as ch_meta;
 use gw2_rebuild::graphwar_client_connection_handler as ch;
 
 /// Android 上有 7 个方法及 3 个订阅闭包，另有连接线程的编译器入口。
 /// 真值：`readelf -sW libgraphwarrust.so | grep graphwar_client_connection_handler`。
 #[test]
 fn eleven_functions_with_the_expected_arm64_layout() {
-    assert_eq!(ch::FUNCTIONS.len(), 11);
+    assert_eq!(ch_meta::FUNCTIONS.len(), 11);
     // `disconnect` 是最大的方法（948 字节），`handle_connected_to_server` 最小（64 字节）。
-    let disc = ch::FUNCTIONS.iter().find(|f| f.name.ends_with("::disconnect")).unwrap();
+    let disc = ch_meta::FUNCTIONS.iter().find(|f| f.name.ends_with("::disconnect")).unwrap();
     assert_eq!((disc.arm64, disc.arm64_size), (0x48a8a0, 948));
-    let hconn = ch::FUNCTIONS
+    let hconn = ch_meta::FUNCTIONS
         .iter()
         .find(|f| f.name.ends_with("handle_connected_to_server"))
         .unwrap();
     assert_eq!((hconn.arm64, hconn.arm64_size), (0x48af7c, 64));
     // 地址严格递增、互不重叠（`.symtab` 的记录本来就该这样）
-    for w in ch::FUNCTIONS.windows(2) {
+    for w in ch_meta::FUNCTIONS.windows(2) {
         assert!(w[0].arm64 + u64::from(w[0].arm64_size) <= w[1].arm64);
     }
-    let linux: Vec<_> = ch::FUNCTIONS.iter().map(|f| f.x86.unwrap()).collect();
+    let linux: Vec<_> = ch_meta::FUNCTIONS.iter().map(|f| f.x86.unwrap()).collect();
     assert_eq!(&linux[4..7], &[0x4599b0, 0x4599d0, 0x459990]);
     assert_eq!(linux[10], 0x438880);
 }
@@ -71,7 +72,8 @@ fn connection_state_has_exactly_four_one_byte_variants() {
 /// `0x48b4b8`/`0x48b518`（两条分支都把闩锁置 1）。
 #[test]
 fn tick_dispatch_is_latched_and_three_way() {
-    use ch::{tick_action, ConnectionState::*, TickAction::*};
+    use ch::ConnectionState::*;
+    use ch_meta::{tick_action, TickAction::*};
     assert_eq!(tick_action(false, Disconnected), Idle);
     assert_eq!(tick_action(false, Connecting), Idle); // 连接线程还在跑
     assert_eq!(tick_action(false, Connected), SendNewConnectionRequest);
@@ -81,7 +83,7 @@ fn tick_dispatch_is_latched_and_three_way() {
         assert_eq!(tick_action(true, s), Idle);
     }
     // `docs/14` 的 GameState 是另一套 8 个状态，唯一交点是这句 set_state(7)
-    assert_eq!(ch::GAME_STATE_ON_CONNECT_FAILED, 7);
+    assert_eq!(ch_meta::GAME_STATE_ON_CONNECT_FAILED, 7);
 }
 
 /// 判据 4：连接线程只有 **30 秒** 一个时间常量，且没有重连/退避。
@@ -91,10 +93,10 @@ fn tick_dispatch_is_latched_and_three_way() {
 #[test]
 fn connect_timeout_is_thirty_seconds_and_nothing_else_is_timed() {
     assert_eq!(ch::CONNECT_TIMEOUT_SECS, 30);
-    assert_eq!(ch::CONNECT_API, "std::net::TcpStream::connect_timeout");
+    assert_eq!(ch_meta::CONNECT_API, "std::net::TcpStream::connect_timeout");
     // 线程结束后的两个去向（0x48de10 写 2 / 0x48dd1c 写 3）
-    assert_eq!(ch::state_after_connect_attempt(true), ch::ConnectionState::Connected);
-    assert_eq!(ch::state_after_connect_attempt(false), ch::ConnectionState::Failed);
+    assert_eq!(ch_meta::state_after_connect_attempt(true), ch::ConnectionState::Connected);
+    assert_eq!(ch_meta::state_after_connect_attempt(false), ch::ConnectionState::Failed);
 }
 
 /// 判据 5：订阅表 = **26 个名字** = 24 个转发 + `tick_event` + `connected_to_server_event`。
@@ -141,16 +143,16 @@ fn subscribed_event_names_are_twenty_six_and_are_not_alphabetical() {
 ///   `write_event` 的返回值），不是"多久没收到包"。
 #[test]
 fn there_is_no_heartbeat_in_the_client_connection_layer() {
-    assert_eq!(ch::HEARTBEAT_EVENT_NAME, None);
+    assert_eq!(ch_meta::HEARTBEAT_EVENT_NAME, None);
     assert!(!ch::FORWARDED_REQUEST_EVENTS.contains(&"game_heartbeat_event"));
     assert_eq!(ch::EVENT_TICK, "tick_event");
     assert_eq!(ch::EVENT_CONNECTED_TO_SERVER_NAME, "connected_to_server_event");
     // 非阻塞读空 = WouldBlock(13) 被吞掉；别的错才算断线（0x48b67c）
     assert_eq!(ch::ERROR_KIND_WOULD_BLOCK, 13);
     // 只有"已握手"才合成断线事件（0x48b698 tbz w8,#0）
-    assert!(!ch::read_error_dispatches_local_event(0));
-    assert!(ch::read_error_dispatches_local_event(1));
-    assert!(ch::read_error_dispatches_local_event(3));
+    assert!(!ch_meta::read_error_dispatches_local_event(0));
+    assert!(ch_meta::read_error_dispatches_local_event(1));
+    assert!(ch_meta::read_error_dispatches_local_event(3));
 }
 
 /// 判据 7：握手只发 `NewConnectionRequest{major_version:"2.0", minor_version:"60"}`。
@@ -162,7 +164,7 @@ fn there_is_no_heartbeat_in_the_client_connection_layer() {
 fn the_only_outbound_handshake_is_new_connection_request() {
     assert_eq!(ch::NEW_CONNECTION_REQUEST_MAJOR, "2.0");
     assert_eq!(ch::NEW_CONNECTION_REQUEST_MINOR, "60");
-    assert_eq!(ch::MINIMAL_CLIENT_HANDSHAKE, "NewConnectionRequest");
+    assert_eq!(ch_meta::MINIMAL_CLIENT_HANDSHAKE, "NewConnectionRequest");
 }
 
 /// 判据 8：`GraphwarEvent` 的**内部**判别值（不是协议 tag），本模块只用两个。
@@ -173,16 +175,16 @@ fn the_only_outbound_handshake_is_new_connection_request() {
 /// `read_event` 的两个"没有事件"返回值是 `0x…4a` / `0x…4b`（`0x48b5fc`/`0x48b600`）。
 #[test]
 fn internal_event_discriminants_are_not_protocol_tags() {
-    assert_eq!(ch::EVENT_CONNECTED_TO_SERVER, 0x8000_0000_0000_0007);
-    assert_eq!(ch::EVENT_CONNECTION_LOST, 0x8000_0000_0000_0006);
-    assert_eq!(ch::STREAM_READ_NONE, 0x8000_0000_0000_004a);
-    assert_eq!(ch::STREAM_READ_ERROR, 0x8000_0000_0000_004b);
+    assert_eq!(ch_meta::EVENT_CONNECTED_TO_SERVER, 0x8000_0000_0000_0007);
+    assert_eq!(ch_meta::EVENT_CONNECTION_LOST, 0x8000_0000_0000_0006);
+    assert_eq!(ch_meta::STREAM_READ_NONE, 0x8000_0000_0000_004a);
+    assert_eq!(ch_meta::STREAM_READ_ERROR, 0x8000_0000_0000_004b);
     // 高位恒为 0x8000…：这是枚举的 niche 编码，不是 docs/07 的协议 tag
     for v in [
-        ch::EVENT_CONNECTED_TO_SERVER,
-        ch::EVENT_CONNECTION_LOST,
-        ch::STREAM_READ_NONE,
-        ch::STREAM_READ_ERROR,
+        ch_meta::EVENT_CONNECTED_TO_SERVER,
+        ch_meta::EVENT_CONNECTION_LOST,
+        ch_meta::STREAM_READ_NONE,
+        ch_meta::STREAM_READ_ERROR,
     ] {
         assert_eq!(v >> 48, 0x8000);
     }
@@ -196,7 +198,7 @@ fn internal_event_discriminants_are_not_protocol_tags() {
 /// `Option<JoinHandle>` 在 `0x50/0x58/0x60`。
 #[test]
 fn handler_layout_is_consistent_and_ordered() {
-    use ch::HandlerField as F;
+    use ch_meta::HandlerField as F;
     assert_eq!(
         [F::CONNECTED, F::CONNECTION_ID, F::ADDR, F::STREAM, F::EVENT_QUEUE, F::MODULES, F::STATE, F::JOIN_HANDLE, F::LATCH],
         [0x00, 0x04, 0x08, 0x30, 0x38, 0x40, 0x48, 0x50, 0x68]
@@ -208,11 +210,11 @@ fn handler_layout_is_consistent_and_ordered() {
     assert_eq!(F::JOIN_HANDLE + 24, F::LATCH);
     assert!(F::SIZE > F::LATCH);
     // Mutex 内部三件套：futex / poison / data 相邻且递增
-    use ch::MutexField as M;
+    use ch_meta::MutexField as M;
     assert!(M::FUTEX < M::POISON && M::POISON < M::DATA);
     assert_eq!(M::DATA - M::POISON, 1);
     // Option<TcpStream> 的 None 就是 fd -1（0x48a9a4 cmn w0,#1）
-    assert_eq!(ch::NO_STREAM_FD, -1);
+    assert_eq!(ch_meta::NO_STREAM_FD, -1);
 }
 
 /// 判据 10：三条断线入口的共同动作与差异。
@@ -223,7 +225,7 @@ fn handler_layout_is_consistent_and_ordered() {
 /// `GraphwarRemoteEventHandler::handle_server_remote_event`（`0x3e6df0`），因为已经写不出去了。
 #[test]
 fn disconnect_paths_differ_in_delivery_and_transport_state() {
-    use ch::DisconnectCause::*;
+    use ch_meta::DisconnectCause::*;
     assert!(LocalRequest.writes_event_to_socket());
     assert!(!LocalRequest.dispatches_locally());
     for c in [WriteFailed, ReadFailed] {
@@ -242,17 +244,17 @@ fn disconnect_paths_differ_in_delivery_and_transport_state() {
 /// 这就是"两个架构同一份源码"的硬证据。
 #[test]
 fn sixteen_locations_and_they_agree_with_the_x86_anchors() {
-    assert_eq!(ch::LOCATIONS.len(), 16);
-    for w in ch::LOCATIONS.windows(2) {
+    assert_eq!(ch_meta::LOCATIONS.len(), 16);
+    for w in ch_meta::LOCATIONS.windows(2) {
         assert!(w[0] < w[1], "{:?} >= {:?}", w[0], w[1]);
     }
     // x86 `name_to_addr.tsv` 里有锚的那几行必须在表里
     for line in [65u32, 124, 150, 161, 190, 249, 255] {
         assert!(
-            ch::LOCATIONS.iter().any(|(l, _)| *l == line),
+            ch_meta::LOCATIONS.iter().any(|(l, _)| *l == line),
             "missing line {line}"
         );
     }
-    assert_eq!(ch::SOURCE_FILE, "src/graphwar_client_connection_handler.rs");
-    assert_eq!(ch::MODULE, "graphwar_client_connection_handler");
+    assert_eq!(ch_meta::SOURCE_FILE, "src/graphwar_client_connection_handler.rs");
+    assert_eq!(ch_meta::MODULE, "graphwar_client_connection_handler");
 }

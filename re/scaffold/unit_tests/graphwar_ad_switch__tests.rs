@@ -1,4 +1,9 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_ad_switch::{
+        export, function_at, ghidra, AD_UNIT_ID_LEN, AD_UNIT_ID_LITERAL, AD_VIEW_CHAIN,
+        ANCHOR_LINES, CLASS_LEN, CLASS_LITERAL, EXPORTS, FUNCTIONS, MODULE_HAS_NO_OWNED_WRITER,
+        OWNED_WRITERS, SOURCE_FILE,
+    };
 
     #[test]
     fn six_functions_match_the_arm64_count() {
@@ -22,7 +27,7 @@
         // 两组 gdext 单态化被两个类各实例化一次：跨度多重集相同
         let mut here: Vec<u32> = FUNCTIONS.iter().map(|f| f.span).collect();
         here.sort_unstable();
-        let mut there: Vec<u32> = crate::graphwar_function_input::FUNCTIONS[..6]
+        let mut there: Vec<u32> = crate::_scaffold::re_meta::graphwar_function_input::FUNCTIONS[..6]
             .iter()
             .map(|f| f.span)
             .collect();

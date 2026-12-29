@@ -10,6 +10,11 @@ use gw2_rebuild::_scaffold::level_catalog;
 use gw2_rebuild::graphwar_level_manager;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode};
 use gw2_rebuild::graphwar_root_node::Screen;
+use gw2_rebuild::_scaffold::re_meta::graphwar_setup_control::{
+    ATTRIBUTED_FUNCS_AFTER_FLATTENING, FN_EVENT_CALLBACKS, FN_ICON_PATH_TABLE, FN_MODE_PANEL_SYNC,
+    FN_PLAYER_NAME, FN_PLAYER_ROW, FN_RANK_ICON, FN_SETUP_WIRING, FN_SOLDIER_ICONS,
+    FN_TEAM_LIST_REBUILD, LOCATION_ANCHOR_COUNT, MODULE_FUNCS,
+};
 use gw2_rebuild::graphwar_setup_control::*;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 

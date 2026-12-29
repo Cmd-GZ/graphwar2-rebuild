@@ -5,8 +5,9 @@
 //! - `fixtures/windows_execution_timing_truth.json` (verified identical on Linux, Android arm64,
 //!   and Windows 2.0.60 binaries).
 
+use gw2_rebuild::_scaffold::history_probe::History;
 use gw2_rebuild::function_history_recorder::{
-    FunctionData, History, EVENT_FUNCTION_INFO_TAG, SUBSCRIPTION_NAME,
+    FunctionData, EVENT_FUNCTION_INFO_TAG, SUBSCRIPTION_NAME,
 };
 use gw2_rebuild::game::{self, GraphwarGameStateManager, Match, Submission};
 use gw2_rebuild::graphwar_event::GraphwarEvent;

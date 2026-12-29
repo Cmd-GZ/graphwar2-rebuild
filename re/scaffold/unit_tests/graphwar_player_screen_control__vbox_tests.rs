@@ -1,4 +1,7 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_player_screen_control::{
+        INSERT_ADD_CHILD_FLAGS, INSERT_ADD_CHILD_SITES,
+    };
 
     /// 名字、容量、类名与 `.rodata`/立即数读出来的一致。
     #[test]

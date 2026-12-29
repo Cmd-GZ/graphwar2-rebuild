@@ -401,8 +401,8 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             lan,
         )
 
-        self.assertIn(
-            '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::history_probe::{FunctionRecorderEvent, History};',
+        self.assertNotIn(
+            "history_probe",
             (REPO_ROOT / "src" / "function_history_recorder.rs").read_text(encoding="utf-8"),
         )
         self.assertIn(
@@ -433,20 +433,24 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
         )
 
     def test_layout_metadata_stays_available_without_runtime_reexports(self):
-        registry = (REPO_ROOT / "re/scaffold/re_meta/mod.rs").read_text(encoding="utf-8")
-        for name in (
-            "ban_list", "event", "game_client", "game_info", "graphics_manager",
-            "local_player_manager", "module_container", "name_manager", "plane_pos_manager",
-            "player_config", "player_manager", "rank_manager", "server_connection_handler",
-            "stream_buffer", "team_manager", "soldier_manager", "color_manager",
-            "effect_manager", "entity_effect_manager", "obstacle_manager", "level_manager",
-            "plane", "shot_calculator",
-        ):
-            module = f"graphwar_{name}"
-            with self.subTest(module=module):
-                self.assertIn(f"pub mod {module};", registry)
-                source = (REPO_ROOT / "src" / f"{module}.rs").read_text(encoding="utf-8")
-                self.assertNotIn("pub use crate::_scaffold::re_meta", source)
+        matrix = REPO_ROOT / "re/docs/coverage-matrix.tsv"
+        files = [
+            line.split("\t", 1)[0]
+            for line in matrix.read_text(encoding="utf-8").splitlines()
+            if line and not line.startswith(("#", "module\t"))
+        ]
+        self.assertEqual(len(files), 82)
+        self.assertEqual(len(set(files)), 82)
+        src = REPO_ROOT / "src"
+        meta = REPO_ROOT / "re/scaffold/re_meta"
+        self.assertEqual({p.name for p in src.glob("*.rs")}, {*files, "lib.rs"})
+        self.assertEqual({p.name for p in meta.glob("*.rs")}, {*files, "mod.rs"})
+        registry = (meta / "mod.rs").read_text(encoding="utf-8").splitlines()
+        for filename in files:
+            with self.subTest(module=filename):
+                self.assertIn(f"pub mod {Path(filename).stem};", registry)
+                self.assertNotIn("re_meta", (src / filename).read_text(encoding="utf-8"))
+        self.assertNotIn("re_meta", (src / "lib.rs").read_text(encoding="utf-8"))
 
     def test_cli_help_exits_zero(self):
         res = subprocess.run(

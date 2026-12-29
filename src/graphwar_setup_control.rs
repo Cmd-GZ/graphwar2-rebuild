@@ -1096,9 +1096,6 @@ impl IControl for GraphwarSetupControl {
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 include!("../re/scaffold/graphwar_setup_control_diagnostics.rs");
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_setup_control::*;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_setup_control__f3_landing_tests.rs"]

@@ -1,10 +1,6 @@
 //! Player avatar preview control (`PlayerShowcase`) displaying the local player's
 //! skin, face, and hat layers alongside their editable profile name.
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::player_showcase::*;
-
 /// Root scene node name looked up by `ready`, `process`, `draw`, and `on_text_change`.
 pub const NODE_ROOT: &str = "GraphwarRootNode";
 

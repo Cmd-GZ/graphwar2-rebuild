@@ -1,4 +1,7 @@
     use super::*;
+    use crate::_scaffold::re_meta::server_broker_request_connection::{
+        LOC_CONNECT, MODULE_PATH, PROCESS_ARM64_SIZE, PROCESS_X86_SIZE, TYPE_NAME,
+    };
 
     #[test]
     #[cfg(all(target_pointer_width = "64", any(target_os = "linux", windows)))]

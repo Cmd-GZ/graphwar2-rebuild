@@ -1,4 +1,9 @@
     use super::*;
+    use crate::_scaffold::history_probe::History;
+    use crate::_scaffold::re_meta::function_history_recorder::{
+        is_fire_event, is_function_info_event, EVENT_FIRE_TAG, PLAYER_ID_OFFSET, RECORD_SIZE,
+        SOLDIER_ID_OFFSET, SUBSCRIPTION_NAME_LEN, TEXT_OFFSET,
+    };
 
     #[test]
     fn recorder_and_record_offsets_match_the_elf() {

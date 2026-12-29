@@ -14,9 +14,6 @@ use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_server_broker_handler::{BrokerEndpoint, GraphwarServerBrokerHandler};
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_backend::*;
 
 /// Default room name initialized on backend construction and local server connection.
 pub const DEFAULT_ROOM_NAME: &str = "Graphwar Game";

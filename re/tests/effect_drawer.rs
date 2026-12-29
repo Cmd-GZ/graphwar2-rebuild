@@ -7,15 +7,17 @@
 //! `draw` `0x4e1520`、`ready` `0x4e25b0`、`tick_event` 闭包 `0x4e2a30`、
 //! `effect_info_event` 闭包 `0x4e2d50`、`process` `0x4e2f80`、`step_effect` `0x4eb450`。
 
+use gw2_rebuild::_scaffold::re_meta::effect_drawer::{
+    effect_data_offset, ProcessStep, CLASS_NAME, DRAW_VADDR, EFFECT_STRIDE, INFO_CLOSURE_VADDR,
+    PROCESS_STEPS, PROCESS_VADDR, READY_SUBSCRIPTIONS, READY_VADDR, STEP_EFFECT_VADDR,
+    TICK_CLOSURE_VADDR, TIME_PROBE_LOCATION, TIME_PROBE_THRESHOLD_NS,
+};
 use gw2_rebuild::effect_drawer::{
-    alpha_at, draw_transform, effect_data_offset, effect_primitive, frame_primitives,
-    polygon_alpha, step_effects, ticks_for_delta, Color, EffectData, EffectGroup, Particle, Phase,
-    Primitive, ProcessStep, Vec2D, ALPHA_GAIN, ALPHA_PHASE6, ANTIALIASED, CLASS_NAME,
-    COLOR_PHASE0, COLOR_PHASE23, COLOR_PHASE45, COLOR_PHASE6, DRAW_VADDR, EFFECT_STRIDE,
-    FIXED_STEP_SECONDS, INFO_CLOSURE_VADDR, PHASE_TICKS, PROCESS_STEPS, PROCESS_VADDR,
-    RADIUS_LARGE, RADIUS_SMALL, READY_SUBSCRIPTIONS, READY_VADDR, SCALE_DIVISOR,
-    STATE_TERMINAL_MASK, STEP_EFFECT_VADDR, SUBSCRIBED_EVENTS, TICK_CLOSURE_VADDR,
-    TICKS_PER_SECOND, TIME_PROBE_LOCATION, TIME_PROBE_THRESHOLD_NS, WIDTH_UNUSED,
+    alpha_at, draw_transform, effect_primitive, frame_primitives, polygon_alpha, step_effects,
+    ticks_for_delta, Color, EffectData, EffectGroup, Particle, Phase, Primitive, Vec2D, ALPHA_GAIN,
+    ALPHA_PHASE6, ANTIALIASED, COLOR_PHASE0, COLOR_PHASE23, COLOR_PHASE45, COLOR_PHASE6,
+    FIXED_STEP_SECONDS, PHASE_TICKS, RADIUS_LARGE, RADIUS_SMALL, SCALE_DIVISOR,
+    STATE_TERMINAL_MASK, SUBSCRIBED_EVENTS, TICKS_PER_SECOND, WIDTH_UNUSED,
 };
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 

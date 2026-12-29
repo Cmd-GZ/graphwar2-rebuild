@@ -6,6 +6,10 @@
 //!
 //! 地址口径：一律 **ELF 虚地址**（`objdump`）；Ghidra/REA 地址 = 本值 + `0x100000`。
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_long_press_animation::{
+    arm_sym, orig_fn, ARM64_SYMS, CLASS_NAME_FNS, CLASS_NAME_LEN, CLASS_NAME_VADDR,
+    COLOR_BLACK_VADDR, COLOR_WHITE_VADDR, DRAW, DRAW_CONSTS, ORIG_FUNCS, SRC_ANCHORS, TRAIT_IMPLS,
+};
 use gw2_rebuild::graphwar_long_press_animation::*;
 
 /// `draw` 的唯一锚：4 个（两两成对）。

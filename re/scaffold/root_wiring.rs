@@ -1844,9 +1844,10 @@ impl RootWiring {
         //     幂等：固定 key 9046，末尾 erase。
         if let Some(cpm) = self.computer_player_manager() {
             let mut m = cpm.borrow_mut();
-            let profile = crate::graphwar_computer_player_manager::BotProfile::new(1000, 0);
+            let profile =
+                crate::_scaffold::re_meta::graphwar_computer_player_manager::BotProfile::new(1000, 0);
             let events =
-                crate::graphwar_computer_player_manager::add_computer_player_events(9046, &profile);
+                crate::_scaffold::re_meta::graphwar_computer_player_manager::add_computer_player_events(9046, &profile);
             out.push((
                 "computer.tags",
                 events

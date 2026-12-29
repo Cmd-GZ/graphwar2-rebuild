@@ -75,9 +75,6 @@ pub trait PlayerScreenHost: ButtonIconSink {
     fn insert(&mut self, vbox: Self::VBox, entry: Self::Entry);
 }
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_player_screen_control::*;
 
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/player_screen_offline.rs");

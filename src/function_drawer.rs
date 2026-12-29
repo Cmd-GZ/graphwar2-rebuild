@@ -1,9 +1,6 @@
 //! Function trajectory renderer (`FunctionDrawer`).
 //! Maintains per-soldier `Line2D` nodes, incrementally appends revealed points, updates fade alpha, and draws comet-head circles.
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::function_drawer::*;
 
 /// Index passed to `Line2D::add_point` (`-1` appends at the end of the polyline).
 pub const ADD_POINT_INDEX: i32 = -1;

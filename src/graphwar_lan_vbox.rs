@@ -26,9 +26,6 @@ pub const ROW_NODE_NAMES: [(&str, u32); 7] = [
 #[cfg(not(feature = "player-build"))]
 include!("../re/scaffold/graphwar_lan_vbox_model.rs");
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_lan_vbox::*;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_lan_vbox.rs"]

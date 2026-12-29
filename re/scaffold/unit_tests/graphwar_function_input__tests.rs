@@ -1,4 +1,9 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_function_input::{
+        function_at, ghidra, named_functions, Grade, EXPORTS, FN_DELETE_TOKEN_AFTER_CARET,
+        FN_DELETE_TOKEN_AT_CARET, FN_FORCE_UPDATE_CB, FN_GUI_INPUT, FN_MOVE_CARET_LEFT,
+        FN_MOVE_CARET_RIGHT, FN_PROCESS, FN_READY, FUNCTIONS, SOURCE_FILE, VIRTUALS,
+    };
 
     #[test]
     fn seven_unique_anchors_are_exactly_the_named_functions() {

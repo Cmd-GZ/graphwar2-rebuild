@@ -9,7 +9,8 @@ use crate::events::Event;
 use crate::graphwar_computer_player_manager::{GraphwarComputerPlayerManager, NewBot};
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_queue::GraphwarEventQueue;
-use crate::graphwar_game_state_manager::{GraphwarGameStateManager, SkipVote};
+use crate::_scaffold::re_meta::graphwar_game_state_manager::SkipVote;
+use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
 

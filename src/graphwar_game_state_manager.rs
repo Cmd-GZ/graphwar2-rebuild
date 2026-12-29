@@ -33,10 +33,7 @@ use self::GraphwarGameState as GameState;
 
 #[cfg(not(feature = "player-build"))]
 #[doc(hidden)]
-pub use crate::_scaffold::{
-    re_meta::graphwar_game_state_manager::*,
-    turnstate::time_mode_turn_ticks,
-};
+pub use crate::_scaffold::turnstate::time_mode_turn_ticks;
 
 /// Eight-phase room and match lifecycle shared across server, client, and protocol events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]

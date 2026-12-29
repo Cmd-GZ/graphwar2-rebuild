@@ -23,11 +23,12 @@
 #[path = "support/button_tree.rs"]
 mod button_tree;
 
-use gw2_rebuild::button_manager as bm;
-use gw2_rebuild::function_button_manager as fbm;
-use gw2_rebuild::function_drawer as fd;
-use gw2_rebuild::function_history_recorder as fhr;
-use gw2_rebuild::obstacle_drawer as od;
+use gw2_rebuild::_scaffold::re_meta::button_manager as bm;
+use gw2_rebuild::_scaffold::re_meta::function_button_manager as fbm;
+use gw2_rebuild::_scaffold::re_meta::function_drawer as fd;
+use gw2_rebuild::function_drawer as fd_rt;
+use gw2_rebuild::_scaffold::re_meta::function_history_recorder as fhr;
+use gw2_rebuild::_scaffold::re_meta::obstacle_drawer as od;
 
 /// 同源闸：x86 字节数 ÷ arm64 字节数 必须落在 `0.61–1.19`。
 fn inside_same_source_gate(r: f64) -> bool {
@@ -148,7 +149,7 @@ fn fd_size_ratios_capture_unrolled_draw() {
 /// `new_len <= 已写入数` 时一个点都不加。
 #[test]
 fn fd_add_point_is_incremental_append() {
-    assert_eq!(fd::ADD_POINT_INDEX, -1);
+    assert_eq!(fd_rt::ADD_POINT_INDEX, -1);
     assert_eq!(fd::POINT_STRIDE, 16);
     assert_eq!(fd::POINT_X_OFFSET, 0);
     assert_eq!(fd::POINT_Y_OFFSET, 8);
@@ -158,16 +159,16 @@ fn fd_add_point_is_incremental_append() {
     let u = fd::func("update_function").unwrap().x86.unwrap();
     assert!((u..u + 0x3e0).contains(&fd::ADD_POINT_CALL_SITE));
 
-    assert_eq!(fd::append_window(0, 5), Some(0..5));
-    assert_eq!(fd::append_window(5, 7), Some(5..7));
-    assert_eq!(fd::append_window(7, 7), None); // 变短/不变 ⇒ 什么都不做
-    assert_eq!(fd::append_window(7, 3), None);
+    assert_eq!(fd_rt::append_window(0, 5), Some(0..5));
+    assert_eq!(fd_rt::append_window(5, 7), Some(5..7));
+    assert_eq!(fd_rt::append_window(7, 7), None); // 变短/不变 ⇒ 什么都不做
+    assert_eq!(fd_rt::append_window(7, 3), None);
 }
 
 /// 模型层：一条曲线第 n 帧只补新增的那段，绝不重画。
 #[test]
 fn fd_curve_store_only_appends_the_new_tail() {
-    let mut s = fd::CurveStore::new();
+    let mut s = fd_rt::CurveStore::new();
     assert!(s.is_empty());
     // 第 1 帧：0 → 5，补 5 个点
     assert_eq!(s.points_to_append(7, 5), 5);
@@ -263,7 +264,7 @@ fn fhr_no_cap_and_no_dedup() {
     assert_eq!(fhr::MAX_ENTRIES, None);
     assert!(!fhr::DEDUP);
 
-    let mut h = fhr::History::new();
+    let mut h = gw2_rebuild::_scaffold::history_probe::History::new();
     assert!(h.is_empty());
     // 期望值改自 `(0x00ff_0000/0x0000_ff00, 1/2)` → `(player_id 229/231, soldier_id 230/232)`：
     // 原版 writer（0x1801023c1 写 +0x18、0x1801023c6 写 +0x1c）证明这两格是**玩家 id 与士兵 id**，

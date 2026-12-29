@@ -1,10 +1,6 @@
 //! In-game and replay play-screen UI controller (`GraphwarPlayScreenControl`).
 //! Synchronizes the turn timer, function history overlay, button textures, replay controls, and end-game victory popup.
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_play_screen_control::*;
-
 /// Node names of the three interactive play-mode widget containers.
 pub const PLAY_WIDGET_NODES: [&str; 3] = ["LeftButtonGrid", "RightButtonGrid", "FireContainer"];
 

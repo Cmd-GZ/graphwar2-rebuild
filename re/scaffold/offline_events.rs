@@ -4,7 +4,7 @@ use crate::events::Event;
 use crate::game::OfflineMatch;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
-use crate::graphwar_game_state_manager::SUBSCRIBED_EVENTS;
+use crate::_scaffold::re_meta::graphwar_game_state_manager::SUBSCRIBED_EVENTS;
 use crate::graphwar_life_manager::LifeState;
 use crate::graphwar_shot_calculator::settle::Target;
 

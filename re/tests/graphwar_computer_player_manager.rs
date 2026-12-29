@@ -11,6 +11,10 @@
 //! | `profile_requests_are_five` | 建档发 5 条 request：59/50/52/54/66 | **观测** |
 //! | `bot_is_created_only_by_bot_added` | 建档入口唯一；**没有**掉线/超时接管 | **观测**（订阅表 + `0x3e2830` 的 `case 10`） |
 //! | `turn_info_needs_state_three` | 三道门：tag=43 / 表非空 / `state == 3` | **观测** |
+use gw2_rebuild::_scaffold::re_meta::graphwar_computer_player_manager::{
+    add_computer_player_events, BotEvent, BotProfile, EVENT_BOT_ADDED, EVENT_ENTITY_REMOVED,
+    EVENT_TURN_INFO, TAG_ENTITY_REMOVED, TAG_TURN_INFO,
+};
 use gw2_rebuild::graphwar_computer_player_manager::*;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 

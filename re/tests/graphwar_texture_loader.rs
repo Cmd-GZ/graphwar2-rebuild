@@ -1,6 +1,9 @@
 //! 由 tools/resource_oracle.py 生成的 Linux / Android 2.0.60 构造和查询真值。
 //! Godot 实际引用计数另由 tools/resource_scene.py 检查。
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_texture_loader::{
+    FACE_MAP_OFFSET, GETTER_SIZE, HAT_MAP_OFFSET, NEW_SIZE, SKIN_MAP_OFFSET,
+};
 use gw2_rebuild::graphwar_texture_loader::*;
 
 // Compare the bytes fed to SipHash independently of the table's random seed.

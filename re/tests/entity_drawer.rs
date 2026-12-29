@@ -343,12 +343,14 @@ fn radius_scale_is_applied_in_f32_then_widened() {
 // 每个期望值仍抄自真二进制，注释给 x86 / arm64 两侧的指令或槽地址。
 // ===========================================================================
 
+use gw2_rebuild::_scaffold::re_meta::entity_drawer::{
+    EntityChildNode, ENTITY_DRAWER_FUNCS, ENTITY_DRAWER_INIT_ADDR, READY_FLAG_OFFSET,
+};
 use gw2_rebuild::entity_drawer::{
     death_alpha, name_label_layout, offset_triangle, sprite_transform, team_mirror,
-    team_mirror_sign, EntityChildNode, NameLabelLayout, SpriteTransform, DEATH_FADE_DIVISOR,
-    DEATH_FADE_TICKS, ENTITY_CHILD_NODES, ENTITY_DRAWER_FUNCS, ENTITY_DRAWER_INIT_ADDR,
-    NAME_LABEL_SCENE, PIXELS_PER_UNIT_DIVISOR, READY_EVENTS, READY_FLAG_OFFSET, RESIZED_HANDLER,
-    RESIZED_SIGNAL, SPRITE_BASE_SIZE, SPRITE_FLIP_V, SPRITE_SCALE_DIVISOR,
+    team_mirror_sign, NameLabelLayout, SpriteTransform, DEATH_FADE_DIVISOR, DEATH_FADE_TICKS,
+    ENTITY_CHILD_NODES, NAME_LABEL_SCENE, PIXELS_PER_UNIT_DIVISOR, READY_EVENTS,
+    RESIZED_HANDLER, RESIZED_SIGNAL, SPRITE_BASE_SIZE, SPRITE_FLIP_V, SPRITE_SCALE_DIVISOR,
     SPRITE_SCALE_DIVISOR_NEG, SPRITE_TEXTURE_FILTER,
 };
 

@@ -10,6 +10,12 @@
 #[path = "support/root_model.rs"]
 pub mod graphwar_root_node;
 use graphwar_root_node::*;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_root_node::{
+    constructor_init_fields, decode_init_word, screen_addr, FN_CHECK_SAVE_LEVEL, FN_COMMAND_BUS,
+    FN_CONSTRUCT, FN_READY, FN_SCREEN_GET, FN_SHOW_SCREEN, FN_STATE_MACHINE, INIT_WORD_1702,
+    MODULE_FUNCS, READY_NODES,
+};
 
 /// §15.2：15 个屏名，**地址与长度逐条**。这些数是从 `.rodata` 读回的字节 + 使用点的
 /// 长度立即数两路互证的（`EndGamePopUp = 12`，旧表的 11 是错的）。

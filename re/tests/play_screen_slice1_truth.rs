@@ -19,16 +19,19 @@ use gw2_rebuild::graphwar_audio_control::{
     HUM_TICKS_PER_SAMPLE, MUTE_BUTTON_NODE, MUTE_BUTTON_OFFSET, MUTE_ICON_PATH, PCM_FULL_SCALE,
     SOUND_PARENT_OFFSET, TEXTURE_LOADER_OFFSET, UNMUTE_ICON_PATH,
 };
+use gw2_rebuild::_scaffold::re_meta::graphwar_play_screen_control::{
+    FN_ADD_TIE_ICON, FN_READY_LABELS, FUNCTION_EVENT_DIRTY_OFFSET, LAST_GAME_STATE_OFFSET,
+    RCBOX_SIZE, REFRESH_TICK_OFFSET, SHOW_NAMES_OFFSET, STRUCT_SIZE, VIEW_FUNCTIONS_OFFSET,
+    VIEW_FUNCTIONS_TOGGLE_DIRTY_OFFSET,
+};
 use gw2_rebuild::graphwar_play_screen_control::{
     compute_team_overview, end_game_banner_texts, format_timer_label, play_pause_is_paused,
     rgb_to_entry_color, y_button_disabled_for_function_mode, ButtonIconSink, ButtonSlot,
     EndGamePlayer, EndGamePopUpHost, PlayScreenState, IconTable, PlayPauseIcon,
     PlayScreenProcessHost, TeamOverview, TieIconSink, VictoryTextureKind, DEFAULT_ENTRY_COLOR,
-    DIFF_EQ_FUNCTION_MODE, EMPTY_SET_ICON_PATH, FN_ADD_TIE_ICON, FN_READY_LABELS,
-    FUNCTION_EVENT_DIRTY_OFFSET, INITIAL_LAST_GAME_STATE, LAST_GAME_STATE_OFFSET,
-    RUNNING_TICK_NANOS, RCBOX_SIZE, REFRESH_TICK_OFFSET, SHOW_NAMES_OFFSET, STRUCT_SIZE,
+    DIFF_EQ_FUNCTION_MODE, EMPTY_SET_ICON_PATH, INITIAL_LAST_GAME_STATE, RUNNING_TICK_NANOS,
     TIE_SLOT_CONTAINER, TIMER_BLANK_TEXT, VICTORY_SLOT_COUNT, VIEW_FUNCTIONS_LABEL_Z_INDEX,
-    VIEW_FUNCTIONS_OFFSET, VIEW_FUNCTIONS_TOGGLE_DIRTY_OFFSET, WAITING_FOR_FUNCTIONS_STATE,
+    WAITING_FOR_FUNCTIONS_STATE,
 };
 
 // ---------------------------------------------------------------------------

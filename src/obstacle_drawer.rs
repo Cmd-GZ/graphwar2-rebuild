@@ -3,10 +3,6 @@
 
 use crate::graphwar_plane::{CANVAS_H, CANVAS_W};
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::obstacle_drawer::*;
-
 /// Dirty rectangle in pixel space stored as corner coordinates `(min_x, min_y, max_x, max_y)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ObstacleUpdateData {
@@ -112,9 +108,6 @@ use {
     std::cell::RefCell,
     std::rc::Rc,
 };
-
-#[cfg(all(feature = "gdext-bindings", test, not(feature = "player-build")))]
-use {crate::graphwar_obstacle_manager::CELL_EMPTY as EMPTY, crate::obstacle_drawer as od};
 
 #[cfg(feature = "gdext-bindings")]
 pub const IMAGE_FORMAT: Format = Format::LA8;

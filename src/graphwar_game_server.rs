@@ -18,7 +18,6 @@ use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::{mpsc, Arc, Mutex};
-#[cfg(not(feature = "player-build"))] #[doc(hidden)] pub use crate::_scaffold::re_meta::graphwar_game_server::*;
 
 /// Error message logged when the server thread exits before sending its bound port.
 pub const SERVER_THREAD_DIED: &str = "Server thread died before reporting port.";

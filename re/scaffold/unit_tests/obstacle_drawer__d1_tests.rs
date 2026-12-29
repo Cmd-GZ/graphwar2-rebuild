@@ -1,4 +1,6 @@
     use super::*;
+    use crate::graphwar_obstacle_manager::CELL_EMPTY as EMPTY;
+    use crate::_scaffold::re_meta::obstacle_drawer as od;
 
     /// 掩膜字节 → 像素：障碍不透明、空全透明（`0x422cd0` 的 `mvn`）。
     #[test]

@@ -41,6 +41,7 @@
 use godot::classes::RefCounted;
 use godot::prelude::*;
 
+use crate::_scaffold::re_meta::graphwar_client_connection_handler as cch_meta;
 use crate::graphwar_client_connection_handler as cch;
 
 /// 连接状态机的**判定出口**（scaffold；原版没有这个类，见模块文档）。
@@ -126,7 +127,7 @@ impl GwClientLink {
     /// 连接线程结束后的状态（原版：成功 ⇒ `Connected`，失败 ⇒ `Failed`）。
     #[func]
     fn after_connect_attempt(tcp_established: bool) -> i64 {
-        state_id(cch::state_after_connect_attempt(tcp_established))
+        state_id(cch_meta::state_after_connect_attempt(tcp_established))
     }
 
     /// **一帧的连接状态机**：`(当前状态, Godot TCP status, 已用秒数)` → 下一步。
@@ -137,7 +138,7 @@ impl GwClientLink {
     /// * `action = "failed"` —— 失败（`timed_out` 区分"超时"与"对端报错"）。
     ///
     /// 判据来源：
-    /// * `Connected`/`Failed` 两个终态 = [`cch::state_after_connect_attempt`]（观测，两个 `strb`）；
+    /// * `Connected`/`Failed` 两个终态 = [`cch_meta::state_after_connect_attempt`]（观测，两个 `strb`）；
     /// * 超时阈值 = [`cch::CONNECT_TIMEOUT_SECS`]（逐位 30）；
     /// * **框架差异**：原版超时由 `TcpStream::connect_timeout` 内部判（阻塞线程），
     ///   这里改成每帧比 `elapsed` —— 等价物，不是原版的比较指令。
@@ -154,19 +155,19 @@ impl GwClientLink {
         }
         let (next, action, timed_out) = match tcp_status {
             TCP_STATUS_CONNECTED => (
-                cch::state_after_connect_attempt(true),
+                cch_meta::state_after_connect_attempt(true),
                 "connected",
                 false,
             ),
             TCP_STATUS_CONNECTING => {
                 if elapsed_s >= cch::CONNECT_TIMEOUT_SECS as f64 {
-                    (cch::state_after_connect_attempt(false), "failed", true)
+                    (cch_meta::state_after_connect_attempt(false), "failed", true)
                 } else {
                     (cch::ConnectionState::Connecting, "wait", false)
                 }
             }
             // `TCP_STATUS_NONE` = 对端关了/没建；其余（含 `ERROR = 3`）都算失败。
-            _ => (cch::state_after_connect_attempt(false), "failed", false),
+            _ => (cch_meta::state_after_connect_attempt(false), "failed", false),
         };
         out.set("next_state", state_id(next));
         out.set("action", &GString::from(action));
@@ -180,24 +181,24 @@ impl GwClientLink {
     ///
     /// * `latched` —— 本模块的**闩锁**（`self+0x68`）：`connect()` 清零、`tick` 置 1；
     ///   没有它，状态 2 会在每一帧重发 `NewConnectionRequest`。
-    /// * 状态 2 ⇒ 发握手；状态 3 ⇒ `set_state(7)`（[`cch::GAME_STATE_ON_CONNECT_FAILED`]）。
+    /// * 状态 2 ⇒ 发握手；状态 3 ⇒ `set_state(7)`（[`cch_meta::GAME_STATE_ON_CONNECT_FAILED`]）。
     #[func]
     fn tick(latched: bool, state: i64) -> VarDictionary {
         let mut out = VarDictionary::new();
         let action = match state_of(state) {
-            Some(s) => cch::tick_action(latched, s),
-            None => cch::TickAction::Idle,
+            Some(s) => cch_meta::tick_action(latched, s),
+            None => cch_meta::TickAction::Idle,
         };
         match action {
-            cch::TickAction::Idle => {
+            cch_meta::TickAction::Idle => {
                 out.set("send_handshake", false);
                 out.set("game_state", -1i64);
             }
-            cch::TickAction::SendNewConnectionRequest => {
+            cch_meta::TickAction::SendNewConnectionRequest => {
                 out.set("send_handshake", true);
                 out.set("game_state", -1i64);
             }
-            cch::TickAction::SetGameState(g) => {
+            cch_meta::TickAction::SetGameState(g) => {
                 out.set("send_handshake", false);
                 out.set("game_state", g as i64);
             }
@@ -208,7 +209,7 @@ impl GwClientLink {
     /// 连接失败时要置的 `GameState`（原版 `0x48b564 mov w1,#7`）。
     #[func]
     fn game_state_on_connect_failed() -> i64 {
-        cch::GAME_STATE_ON_CONNECT_FAILED as i64
+        cch_meta::GAME_STATE_ON_CONNECT_FAILED as i64
     }
 
     /// `is_open()`：状态是不是 `Connected`（= [`cch::ConnectionState::Connected`]，2）。
@@ -233,7 +234,7 @@ impl GwClientLink {
     /// `make_new_connection_request_event` `0x4693c0`）。
     #[func]
     fn handshake_event_name() -> GString {
-        GString::from(cch::MINIMAL_CLIENT_HANDSHAKE)
+        GString::from(cch_meta::MINIMAL_CLIENT_HANDSHAKE)
     }
 
     /// 出处自检：每个值的 Rust 常量/函数 + 指令地址 + 档位。
@@ -262,8 +263,8 @@ impl GwClientLink {
                  0x48b518 strb #1,[x19,#0x68]",
             ),
         );
-        d.set("game_state_on_failed", cch::GAME_STATE_ON_CONNECT_FAILED as i64);
-        d.set("handshake", &GString::from(cch::MINIMAL_CLIENT_HANDSHAKE));
+        d.set("game_state_on_failed", cch_meta::GAME_STATE_ON_CONNECT_FAILED as i64);
+        d.set("handshake", &GString::from(cch_meta::MINIMAL_CLIENT_HANDSHAKE));
         d.set(
             "framework_note",
             &GString::from(

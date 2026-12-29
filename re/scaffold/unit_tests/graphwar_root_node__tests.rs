@@ -1,4 +1,10 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_root_node::{
+        constructor_init_fields, decode_init_word, field, CONSTRUCTOR_IMM_STORES,
+        FN_CHECK_SAVE_LEVEL, FN_COMMAND_BUS, FN_CONSTRUCT, FN_READY, FN_SCREEN_GET,
+        FN_SHOW_SCREEN, FN_STATE_MACHINE, INIT_WORD_1702, MODULE_FUNCS, READY_NODES,
+        READY_POOL_LITERALS, SCREENS_MAP_OFFSET, SCREEN_TABLE,
+    };
 
     /// 记录宿主动作的顺序，用来验证 `call_deferred` 先于 `set_visible`。
     #[derive(Default)]

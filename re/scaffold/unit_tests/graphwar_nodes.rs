@@ -1,4 +1,13 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_nodes::{
+        accessor, accessor_by_tail, accessors_with_callers, get_node_by_name_instance, name_len,
+        names_of, unknowns, GdOp, ACCESSORS, ANCHOR_REFERRING_FUNCS, ARM64_GET_NODE_BY_NAME,
+        ARM64_GET_NODE_BY_NAME_REC, ARM64_GET_NODE_BY_TYPE_REC, ARM64_SYMBOLS, ATTRIBUTED_FUNCS,
+        CALLERS, DIRECT_CALL_SITES, GET_NODE_BY_NAME, GET_NODE_BY_NAME_INSTANCES,
+        GET_NODE_BY_NAME_REC, GET_NODE_BY_TYPE_REC, MODULE_PATH, NAMES_BY_ACCESSOR,
+        NODE_ACCESSOR_GD_OP, NODE_NAMES, PANIC_ANCHOR, REC_ARM64_SIZE_RANGE, REC_X86_SIZE_RANGE,
+        TYPE_TAILS,
+    };
 
     // ---- T80：11 个单态化落码的自校验（期望值 = 每个函数体最后一条 call rel32）----
 

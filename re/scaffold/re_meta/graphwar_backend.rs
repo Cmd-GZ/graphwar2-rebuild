@@ -1,6 +1,6 @@
 //! Reverse-engineering audit metadata for `graphwar_backend`.
 
-pub use crate::graphwar_client_connection_handler::Link;
+pub use crate::_scaffold::re_meta::graphwar_client_connection_handler::Link;
 
 pub const MODULE: &str = "graphwar_backend";
 pub const SOURCE_FILE: &str = "src/graphwar_backend.rs";

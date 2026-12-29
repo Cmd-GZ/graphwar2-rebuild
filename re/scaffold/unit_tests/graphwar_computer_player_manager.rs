@@ -1,4 +1,7 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_computer_player_manager::{
+        add_computer_player_events, BotEvent, BotProfile,
+    };
 
     /// `level` → 六档的**边界**逐个钉住：`0/3` 一档、`4/10` 一档、`11/25` 一档、
     /// `26/100` 一档、`101/250` 一档、`251` 起一档。

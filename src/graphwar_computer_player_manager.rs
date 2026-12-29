@@ -27,9 +27,6 @@ use std::sync::{
 };
 use std::thread::JoinHandle;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_computer_player_manager::*;
 
 /// Event subscriptions registered by `GraphwarComputerPlayerManager::new` as `(name, byte_len)`.
 pub const SUBSCRIBED_EVENTS: [(&str, usize); 3] = [

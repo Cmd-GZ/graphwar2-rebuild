@@ -5,7 +5,7 @@
 //! and forwards `on_text_change` to `GraphwarPlayerConfig::set_name`. These
 //! offline value types are kept here for RE contract tests and diagnostics.
 
-use crate::player_showcase::TextureKind;
+use crate::_scaffold::re_meta::player_showcase::TextureKind;
 
 /// Redraw polling state tracking the last observed player config change counter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -19,9 +19,6 @@ use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_client_connection_handler::*;
 
 /// Four-state client transport lifecycle stored inside `Arc<Mutex<ConnectionState>>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

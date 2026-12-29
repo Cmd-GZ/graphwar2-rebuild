@@ -1,5 +1,6 @@
     use super::*;
     use crate::_scaffold::player_showcase_model as psm;
+    use crate::_scaffold::re_meta::player_showcase::{self as ps_meta, TextureKind};
 
     /// 绘制顺序是**皮肤 → 脸 → 帽子**（后画的盖住先画的），三层颜色互不相同。
     #[test]
@@ -62,14 +63,14 @@
     /// 档案三个默认外观名就是 `GraphwarPlayerConfig::new` 写进去的那三条字面量。
     #[test]
     fn default_appearance_names_come_from_the_pure_module() {
-        assert_eq!(ps::DEFAULT_SKIN, "yellow");
-        assert_eq!(ps::DEFAULT_FACE, "regular_eyes");
-        assert_eq!(ps::DEFAULT_HAT, "soldier_helmet");
-        assert_eq!(ps::DEFAULT_LENS, (6, 12, 14));
+        assert_eq!(ps_meta::DEFAULT_SKIN, "yellow");
+        assert_eq!(ps_meta::DEFAULT_FACE, "regular_eyes");
+        assert_eq!(ps_meta::DEFAULT_HAT, "soldier_helmet");
+        assert_eq!(ps_meta::DEFAULT_LENS, (6, 12, 14));
         let mut cfg = GraphwarPlayerConfig::default();
-        cfg.skin = ps::DEFAULT_SKIN.to_string();
-        cfg.face = ps::DEFAULT_FACE.to_string();
-        cfg.hat = ps::DEFAULT_HAT.to_string();
+        cfg.skin = ps_meta::DEFAULT_SKIN.to_string();
+        cfg.face = ps_meta::DEFAULT_FACE.to_string();
+        cfg.hat = ps_meta::DEFAULT_HAT.to_string();
         assert_eq!(appearance_name(&cfg, TextureKind::Skin), "yellow");
         assert_eq!(appearance_name(&cfg, TextureKind::Face), "regular_eyes");
         assert_eq!(appearance_name(&cfg, TextureKind::Hat), "soldier_helmet");
@@ -78,20 +79,20 @@
     /// 有界否定：本模块**不读**段位 / 队色。本类的 `touches_rank()` 就是这一条的直接映射。
     #[test]
     fn the_module_never_touches_rank_or_team_colors() {
-        assert!(!ps::touches_color_manager());
-        assert!(!ps::CALLEES.iter().any(|c| c.contains("color_manager")));
-        assert!(!ps::CALLEES.iter().any(|c| c.contains("rank")));
+        assert!(!ps_meta::touches_color_manager());
+        assert!(!ps_meta::CALLEES.iter().any(|c| c.contains("color_manager")));
+        assert!(!ps_meta::CALLEES.iter().any(|c| c.contains("rank")));
     }
 
     /// `ready` 的 6 步与两个节点名都是原版字面量（长度也照原版记的）。
     #[test]
     fn ready_plan_and_node_names_are_the_original_literals() {
-        assert_eq!(ps::READY_PLAN.len(), 6);
+        assert_eq!(ps_meta::READY_PLAN.len(), 6);
         assert_eq!(ps::NODE_ROOT, "GraphwarRootNode");
         assert_eq!(ps::NODE_NAME_EDIT, "PlayerNameLineEdit");
-        assert_eq!(ps::NODE_ROOT_LEN as usize, ps::NODE_ROOT.len());
-        assert_eq!(ps::NODE_NAME_EDIT_LEN as usize, ps::NODE_NAME_EDIT.len());
+        assert_eq!(ps_meta::NODE_ROOT_LEN as usize, ps::NODE_ROOT.len());
+        assert_eq!(ps_meta::NODE_NAME_EDIT_LEN as usize, ps::NODE_NAME_EDIT.len());
         assert_eq!(ps::TEXT_CHANGED_LINK, ("text_changed", "on_text_change"));
-        assert_eq!(ps::METHOD_ON_TEXT_CHANGE_LEN as usize, "on_text_change".len());
-        assert_eq!(ps::SIGNAL_TEXT_CHANGED_LEN as usize, "text_changed".len());
+        assert_eq!(ps_meta::METHOD_ON_TEXT_CHANGE_LEN as usize, "on_text_change".len());
+        assert_eq!(ps_meta::SIGNAL_TEXT_CHANGED_LEN as usize, "text_changed".len());
     }

@@ -114,9 +114,6 @@ impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::server_broker_request_connection::*;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/server_broker_request_connection.rs"]

@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_lan_vbox as lv_meta;
 use gw2_rebuild::graphwar_lan_vbox as lv;
 
 fn v4(last: u8, port: u16) -> SocketAddr {
@@ -43,10 +44,10 @@ fn row(name: &str, players: u32, locked: bool) -> lv::RoomEntry {
 /// `(file,line,col)`），`__register_constants` / `update_game_list` / `init` 是**歧义**。
 #[test]
 fn thirteen_symbols_and_only_three_have_one_to_one_anchors() {
-    assert_eq!(lv::FUNCTIONS.len(), 13);
-    let unique: Vec<&str> = lv::FUNCTIONS
+    assert_eq!(lv_meta::FUNCTIONS.len(), 13);
+    let unique: Vec<&str> = lv_meta::FUNCTIONS
         .iter()
-        .filter(|f| f.link == lv::Link::UniqueAnchor)
+        .filter(|f| f.link == lv_meta::Link::UniqueAnchor)
         .map(|f| f.name)
         .collect();
     assert_eq!(
@@ -59,15 +60,15 @@ fn thirteen_symbols_and_only_three_have_one_to_one_anchors() {
     );
     // 歧义项必须**没有** x86 地址（不替原版挑候选）
     assert_eq!(
-        lv::FUNCTIONS
+        lv_meta::FUNCTIONS
             .iter()
-            .filter(|f| f.link == lv::Link::Ambiguous && f.x86.is_some())
+            .filter(|f| f.link == lv_meta::Link::Ambiguous && f.x86.is_some())
             .count(),
         0
     );
     // 有独立构造与通道实测，无源码行号。
-    let init = lv::function_named("<GraphwarLanVBox as IVBoxContainer>::init").unwrap();
-    assert_eq!(init.link, lv::Link::Observed);
+    let init = lv_meta::function_named("<GraphwarLanVBox as IVBoxContainer>::init").unwrap();
+    assert_eq!(init.link, lv_meta::Link::Observed);
     let records: Vec<serde_json::Value> = include_str!("../fixtures/room_init.jsonl")
         .lines().map(|line| serde_json::from_str(line).unwrap()).collect();
     assert_eq!(records.len(), 4);
@@ -76,14 +77,14 @@ fn thirteen_symbols_and_only_three_have_one_to_one_anchors() {
     assert_eq!(records[0]["empty"], "020000");
     assert_eq!(records[0]["disconnected"], "020001");
     for record in records {
-        assert_eq!(record["show_global"], lv::DEFAULT_SHOW_GLOBAL);
+        assert_eq!(record["show_global"], lv_meta::DEFAULT_SHOW_GLOBAL);
         assert_eq!(record["same_channel"], true);
         assert_eq!(record["table"], serde_json::json!([0, 0, 0, 123, 456]));
     }
     assert_eq!(init.size, 400);
     assert_eq!(init.anchor, None);
     // 2024 版有 `get_join_address`，2.0.60 没有这个符号 ⇒ 本表里也不许出现
-    assert!(lv::function_named("get_join_address").is_none());
+    assert!(lv_meta::function_named("get_join_address").is_none());
 }
 
 /// 判据 2：`process` 的 x86 落点是 `0x4f90b0`（Ghidra `0x5f90b0`），arm64 是 `0x450c20`。
@@ -93,15 +94,15 @@ fn thirteen_symbols_and_only_three_have_one_to_one_anchors() {
 /// 是 **16640** —— 那是**上界**，不是大小（`docs/02` §19：这一版函数被整体重排）。
 #[test]
 fn process_addresses_and_the_size_upper_bound() {
-    assert_eq!(lv::PROCESS_X86, 0x4f90b0);
-    assert_eq!(lv::ghidra(lv::PROCESS_X86), 0x5f90b0);
-    assert_eq!(lv::PROCESS_X86 + u64::from(lv::PROCESS_X86_SPAN), 0x4fd1b0);
-    assert_eq!(lv::PROCESS_ARM64_SIZE, 14524);
-    let p = lv::function_at(0x450c20).unwrap();
-    assert_eq!(p.x86, Some(lv::PROCESS_X86));
-    assert_eq!(p.size, lv::PROCESS_ARM64_SIZE);
+    assert_eq!(lv_meta::PROCESS_X86, 0x4f90b0);
+    assert_eq!(lv_meta::ghidra(lv_meta::PROCESS_X86), 0x5f90b0);
+    assert_eq!(lv_meta::PROCESS_X86 + u64::from(lv_meta::PROCESS_X86_SPAN), 0x4fd1b0);
+    assert_eq!(lv_meta::PROCESS_ARM64_SIZE, 14524);
+    let p = lv_meta::function_at(0x450c20).unwrap();
+    assert_eq!(p.x86, Some(lv_meta::PROCESS_X86));
+    assert_eq!(p.size, lv_meta::PROCESS_ARM64_SIZE);
     // 14 524 B 的原因：同一段行更新代码在两条分支里各一份（arm64 0x450f70 / 0x45218c）
-    assert!(lv::PROCESS_ARM64_SIZE > 14_000);
+    assert!(lv_meta::PROCESS_ARM64_SIZE > 14_000);
 }
 
 /// 判据 3：`process` 引用的 15 个 `(line, col)` 锚，且其中 8 个成 4 对（4 个模式按钮）。
@@ -114,18 +115,18 @@ fn process_addresses_and_the_size_upper_bound() {
 /// `src/graphwar_root_node.rs:630:22`（`process` 内联了根节点取 backend 的那一句）。
 #[test]
 fn process_anchors_are_fifteen_lines_and_four_pairs() {
-    assert_eq!(lv::PROCESS_ANCHORS.len(), 15);
-    assert_eq!(lv::PROCESS_ANCHORS[0], (90, 140), "name_to_addr 展示的锚");
-    assert_eq!(lv::PROCESS_ANCHORS[14], (174, 62));
+    assert_eq!(lv_meta::PROCESS_ANCHORS.len(), 15);
+    assert_eq!(lv_meta::PROCESS_ANCHORS[0], (90, 140), "name_to_addr 展示的锚");
+    assert_eq!(lv_meta::PROCESS_ANCHORS[14], (174, 62));
     // 3 个字段锚 + 8 个模式按钮锚 = 11 个；剩下 4 个在 90/167/172/174
     let mut field_lines = 0;
-    for (a, b) in lv::MODE_BUTTON_ANCHOR_PAIRS.iter() {
+    for (a, b) in lv_meta::MODE_BUTTON_ANCHOR_PAIRS.iter() {
         assert_eq!(*b, a + 1);
         field_lines += 2;
     }
-    assert_eq!(field_lines + lv::ROW_FIELD_ANCHOR_LINES.len(), 11);
+    assert_eq!(field_lines + lv_meta::ROW_FIELD_ANCHOR_LINES.len(), 11);
     // `init` 在 145 行 ⇒ 2.0.60 的这个文件比 docs/02 §18 A 表写的 28–135 长
-    assert!(lv::SOURCE_LAST_ANCHOR_LINE >= 174);
+    assert!(lv_meta::SOURCE_LAST_ANCHOR_LINE >= 174);
 }
 
 /// 判据 4：实例布局 `0x70` 字节 —— Sender / Receiver / base / 行缓存 / show_global。
@@ -140,16 +141,16 @@ fn process_anchors_are_fifteen_lines_and_four_pairs() {
 /// * 通道载荷类型是硬证据：`init` 的 unwind 引 `drop_in_place<…Channel<SocketAddr>>`（`0x433b54`）。
 #[test]
 fn instance_layout_matches_the_observed_offsets() {
-    assert_eq!(lv::INSTANCE_SIZE, 0x70);
-    assert_eq!(lv::SENDER_OFFSET, 0x00);
-    assert_eq!(lv::RECEIVER_OFFSET, 0x10);
-    assert_eq!(lv::BASE_OFFSET, 0x20);
-    assert_eq!(lv::ROWS_OFFSET, 0x38);
-    assert_eq!(lv::SHOW_GLOBAL_OFFSET, 0x68);
-    assert!(lv::BASE_OFFSET + 24 == lv::ROWS_OFFSET);
-    assert!(lv::ROWS_OFFSET + 48 == lv::SHOW_GLOBAL_OFFSET);
-    assert_eq!(lv::ROW_BUCKET_BYTES, std::mem::size_of::<SocketAddr>() + 16);
-    assert_eq!(lv::DEFAULT_SHOW_GLOBAL, false);
+    assert_eq!(lv_meta::INSTANCE_SIZE, 0x70);
+    assert_eq!(lv_meta::SENDER_OFFSET, 0x00);
+    assert_eq!(lv_meta::RECEIVER_OFFSET, 0x10);
+    assert_eq!(lv_meta::BASE_OFFSET, 0x20);
+    assert_eq!(lv_meta::ROWS_OFFSET, 0x38);
+    assert_eq!(lv_meta::SHOW_GLOBAL_OFFSET, 0x68);
+    assert!(lv_meta::BASE_OFFSET + 24 == lv_meta::ROWS_OFFSET);
+    assert!(lv_meta::ROWS_OFFSET + 48 == lv_meta::SHOW_GLOBAL_OFFSET);
+    assert_eq!(lv_meta::ROW_BUCKET_BYTES, std::mem::size_of::<SocketAddr>() + 16);
+    assert_eq!(lv_meta::DEFAULT_SHOW_GLOBAL, false);
 }
 
 /// 判据 5：Local / Global = 一个 bool 选两套表；两套表的槽与表偏移都不同。
@@ -168,9 +169,9 @@ fn local_and_global_are_two_sources_behind_one_flag() {
     assert_eq!(lv::Source::Broker.slot_offset(), 0x240);
     assert_eq!(lv::Source::Lan.table_offset(), 0x1a0);
     assert_eq!(lv::Source::Broker.table_offset(), 0x248);
-    assert_eq!(lv::LAN_BUCKET_BYTES, 120, "docs/144 §1.1 的 0x78");
-    assert_eq!(lv::ROOT_MODULE_CONTAINER_OFFSET, 0x1668);
-    assert_eq!(lv::ROOT_TEXTURE_LOADER_OFFSET, 0x16a0);
+    assert_eq!(lv_meta::LAN_BUCKET_BYTES, 120, "docs/144 §1.1 的 0x78");
+    assert_eq!(lv_meta::ROOT_MODULE_CONTAINER_OFFSET, 0x1668);
+    assert_eq!(lv_meta::ROOT_TEXTURE_LOADER_OFFSET, 0x16a0);
 
     let mut vb = lv::LanVBox::new();
     assert_eq!(vb.source(), lv::Source::Lan, "init 之后是 Local 页");
@@ -244,7 +245,7 @@ fn no_sorting_the_frame_order_is_the_source_order() {
         ]
     );
     // 名字/人数完全不参与排序：plan_frame 根本不看 `RoomEntry`
-    assert!(lv::ORDER_IS_HASH_ORDER);
+    assert!(lv_meta::ORDER_IS_HASH_ORDER);
 }
 
 /// 判据 8：人数文本是 `"  {n}  "`（前后各 2 个空格）。
@@ -257,7 +258,7 @@ fn player_count_is_padded_with_two_spaces_on_each_side() {
     assert_eq!(row("US Room 3", 0, false).player_count_text(), "  0  ");
     assert_eq!(row("EU Room 4", 5, false).player_count_text(), "  5  ");
     assert_eq!(row("x", 12, false).player_count_text(), "  12  ");
-    assert_eq!(lv::PLAYER_COUNT_PAD, 2);
+    assert_eq!(lv_meta::PLAYER_COUNT_PAD, 2);
     // 去掉两侧空格就是线上字段 `current_player_count` 的十进制写法
     assert_eq!(row("x", 12, false).player_count_text().trim(), "12");
 }
@@ -272,7 +273,7 @@ fn player_count_is_padded_with_two_spaces_on_each_side() {
 fn join_button_is_disabled_for_locked_rooms() {
     assert!(row("a", 1, false).join_enabled());
     assert!(!row("b", 2, true).join_enabled());
-    assert_eq!(lv::CONSUMED_FIELDS, 7, "9 字段里本模块读 7 个");
+    assert_eq!(lv_meta::CONSUMED_FIELDS, 7, "9 字段里本模块读 7 个");
 }
 
 /// 判据 10：Join 走自己的通道，**下一帧**才连（不是点一下就直连）。
@@ -329,8 +330,8 @@ fn invisible_vbox_skips_the_whole_refresh() {
 #[test]
 fn row_scene_and_node_names_are_the_observed_literals() {
     assert_eq!(lv::ROW_SCENE, "res://game_room_entry.tscn");
-    assert_eq!(lv::ROW_SCENE.len() as u32, lv::ROW_SCENE_LEN);
-    assert_eq!(lv::ROW_SCENE_LEN, 0x1a);
+    assert_eq!(lv::ROW_SCENE.len() as u32, lv_meta::ROW_SCENE_LEN);
+    assert_eq!(lv_meta::ROW_SCENE_LEN, 0x1a);
     let got: Vec<&str> = lv::ROW_NODE_NAMES.iter().map(|(n, _)| *n).collect();
     assert_eq!(
         got,
@@ -348,18 +349,18 @@ fn row_scene_and_node_names_are_the_observed_literals() {
         assert_eq!(name.len() as u32, *len, "{name}");
     }
     // 行场景的两条 load 与 JoinButton 的四条引用都在 process 里，且不越界
-    let lo = lv::PROCESS_X86;
-    let hi = lv::PROCESS_X86 + u64::from(lv::PROCESS_X86_SPAN);
-    for a in lv::ROW_SCENE_X86_REFS.iter().chain(lv::JOIN_BUTTON_X86_REFS.iter()) {
+    let lo = lv_meta::PROCESS_X86;
+    let hi = lv_meta::PROCESS_X86 + u64::from(lv_meta::PROCESS_X86_SPAN);
+    for a in lv_meta::ROW_SCENE_X86_REFS.iter().chain(lv_meta::JOIN_BUTTON_X86_REFS.iter()) {
         assert!(*a > lo && *a < hi, "{a:#x} 不在 process 里");
     }
-    assert_eq!(lv::ROW_SCENE_X86_REFS, [0x4f97ed, 0x4fac67]);
+    assert_eq!(lv_meta::ROW_SCENE_X86_REFS, [0x4f97ed, 0x4fac67]);
     assert_eq!(
-        lv::JOIN_BUTTON_X86_REFS,
+        lv_meta::JOIN_BUTTON_X86_REFS,
         [0x4f9942, 0x4f9cef, 0x4fadc1, 0x4fb183]
     );
     // 两条分支 ⇒ 场景字面量正好 2 条引用
-    assert_eq!(lv::ROW_SCENE_X86_REFS.len(), 2);
+    assert_eq!(lv_meta::ROW_SCENE_X86_REFS.len(), 2);
 }
 
 /// 判据 13：本模块**不消费事件** —— 74 个事件里一个都不在这里。
@@ -371,10 +372,10 @@ fn row_scene_and_node_names_are_the_observed_literals() {
 #[test]
 fn this_module_consumes_no_events_only_two_maps() {
     // 只有一个 ready-less 的实现：init + process
-    assert!(lv::function_named("<GraphwarLanVBox as IVBoxContainer>::init").is_some());
-    assert!(lv::function_named("<GraphwarLanVBox as IVBoxContainer>::process").is_some());
-    assert!(lv::function_named("<GraphwarLanVBox as IControl>::ready").is_none());
-    assert!(lv::function_named("<GraphwarLanVBox as ILineEdit>::ready").is_none());
+    assert!(lv_meta::function_named("<GraphwarLanVBox as IVBoxContainer>::init").is_some());
+    assert!(lv_meta::function_named("<GraphwarLanVBox as IVBoxContainer>::process").is_some());
+    assert!(lv_meta::function_named("<GraphwarLanVBox as IControl>::ready").is_none());
+    assert!(lv_meta::function_named("<GraphwarLanVBox as ILineEdit>::ready").is_none());
     // 表的取法：每帧现取（不是缓存快照）
     let mut vb = lv::LanVBox::new();
     let a = v4(1, 1);
@@ -387,17 +388,17 @@ fn this_module_consumes_no_events_only_two_maps() {
 /// 判据 14：未知项与"与 client 的出入"都被登记，且没有被写成结论。
 #[test]
 fn unknowns_and_client_diffs_are_registered() {
-    assert_eq!(lv::UNKNOWNS.len(), 2);
-    assert_eq!(lv::CLIENT_DIFF_COUNT, 6);
+    assert_eq!(lv_meta::UNKNOWNS.len(), 2);
+    assert_eq!(lv_meta::CLIENT_DIFF_COUNT, 6);
     // 每条未知都必须带档位词（未知 / 未定 / 推断），不许写成陈述句
-    for u in lv::UNKNOWNS.iter() {
+    for u in lv_meta::UNKNOWNS.iter() {
         assert!(
             u.contains("未知") || u.contains("未定") || u.contains("推断"),
             "未标档位：{u}"
         );
     }
-    assert_eq!(lv::CLASS, "GraphwarLanVBox");
-    assert_eq!(lv::BASE_CLASS, "VBoxContainer");
-    assert_eq!(lv::SOURCE_FILE, "src/graphwar_lan_vbox.rs");
+    assert_eq!(lv_meta::CLASS, "GraphwarLanVBox");
+    assert_eq!(lv_meta::BASE_CLASS, "VBoxContainer");
+    assert_eq!(lv_meta::SOURCE_FILE, "src/graphwar_lan_vbox.rs");
     assert_eq!(lv::ROOT_NODE_NAME, "GraphwarRootNode");
 }

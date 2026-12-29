@@ -3,6 +3,10 @@
 
 use gw2_rebuild::graphwar_event::{GraphwarEvent, VersionInfoEvent};
 use gw2_rebuild::graphwar_stream_buffer::GraphwarStreamBuffer;
+use gw2_rebuild::_scaffold::re_meta::server_broker_request_connection::{
+    LOC_CONNECT, MODULE_PATH, PROCESS_ARM64, PROCESS_ARM64_SIZE, PROCESS_X86, PROCESS_X86_SIZE,
+    TYPE_NAME,
+};
 use gw2_rebuild::server_broker_request_connection::*;
 use std::time::Instant;
 

@@ -4,6 +4,7 @@
     //! （`llvm-objdump -d --start-address=0x406b4c --stop-address=0x406d3c <arm64 so>`），
     //! **不来自**我方实现的输出（AGENTS.md §0.5）。
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_backend::{PLAYER_SLOT_EMPTY, SERVER_SLOT_EMPTY};
 
     /// `0x406be8 mov w8,#0x2` / `0x406c48 mov w8,#0x4`：两个槽的"空"判别字。
     /// 契约断言（不含语义）：钉住常量与指令立即数的对应关系。

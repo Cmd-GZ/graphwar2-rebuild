@@ -7,6 +7,8 @@
 
 #[cfg(not(feature = "player-build"))]
 use gw2_rebuild::graphwar_function_input as fi;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_function_input as input_meta;
 
 #[cfg(feature = "player-build")]
 #[allow(dead_code)]
@@ -16,7 +18,6 @@ mod input_meta;
 #[cfg(feature = "player-build")]
 #[allow(dead_code)]
 mod fi {
-    pub use super::input_meta::*;
     pub use gw2_rebuild::graphwar_function_input::*;
 
     include!("../scaffold/graphwar_function_input_buffer.rs");
@@ -33,7 +34,7 @@ mod fi {
 /// 共 10 个，与 `name_to_addr.tsv` 的「10 个双向唯一 (file,line,col) 锚」一致。
 #[test]
 fn seven_unique_anchors_are_verified_against_the_fixture() {
-    let mut named = fi::named_functions();
+    let mut named = input_meta::named_functions();
     named.sort_by_key(|f| f.vaddr);
     let got: Vec<(&str, u64)> = named.iter().map(|f| (f.name.unwrap(), f.vaddr)).collect();
     assert_eq!(
@@ -50,7 +51,7 @@ fn seven_unique_anchors_are_verified_against_the_fixture() {
     );
     // 每个都必须是 Ghidra 的函数入口（REA procedure_info 复核过 process/ready 等）
     for f in named.iter() {
-        assert_eq!(fi::ghidra(f.vaddr), f.vaddr + 0x100000, "{}", f.name.unwrap());
+        assert_eq!(input_meta::ghidra(f.vaddr), f.vaddr + 0x100000, "{}", f.name.unwrap());
     }
 }
 
@@ -61,27 +62,27 @@ fn seven_unique_anchors_are_verified_against_the_fixture() {
 /// `FN_GUI_INPUT` —— 它们没有 panic 路径，靠调用关系与虚拟注册链定位。
 #[test]
 fn seventeen_functions_split_thirteen_anchored_plus_four() {
-    assert_eq!(fi::FUNCTIONS.len(), 17);
-    let anchored = fi::FUNCTIONS.iter().filter(|f| f.name.is_some()).count();
+    assert_eq!(input_meta::FUNCTIONS.len(), 17);
+    let anchored = input_meta::FUNCTIONS.iter().filter(|f| f.name.is_some()).count();
     assert_eq!(anchored, 7, "只有 7 条落了原版名字");
-    let unanchored_namedless = fi::FUNCTIONS.iter().filter(|f| f.name.is_none()).count();
+    let unanchored_namedless = input_meta::FUNCTIONS.iter().filter(|f| f.name.is_none()).count();
     assert_eq!(unanchored_namedless, 10); // 6 个注册驱动 + 4 个无锚助手
 
     // 注册驱动的地址（Location 434:1 / 466:1 / 27:10 的引用者）
     for a in [
-        fi::FN_REGISTER_A,
-        fi::FN_REGISTER_B,
-        fi::FN_REGISTER_C,
-        fi::FN_REGISTER_D,
-        fi::FN_REGISTER_E,
-        fi::FN_CLASS_INIT,
+        input_meta::FN_REGISTER_A,
+        input_meta::FN_REGISTER_B,
+        input_meta::FN_REGISTER_C,
+        input_meta::FN_REGISTER_D,
+        input_meta::FN_REGISTER_E,
+        input_meta::FN_CLASS_INIT,
     ] {
-        assert_eq!(fi::function_at(a).unwrap().grade, fi::Grade::Observed);
+        assert_eq!(input_meta::function_at(a).unwrap().grade, input_meta::Grade::Observed);
     }
     // gui_input 无 Location 锚，注册名和 trampoline 的重定位均已复核。
     assert_eq!(
-        fi::function_at(fi::FN_GUI_INPUT).unwrap().grade,
-        fi::Grade::Observed
+        input_meta::function_at(input_meta::FN_GUI_INPUT).unwrap().grade,
+        input_meta::Grade::Observed
     );
 }
 
@@ -152,7 +153,7 @@ fn dead_key_requires_a_caret_label_and_zero_unicode() {
     assert_eq!(fi::gui_input_key_action(true, false, 94, 0).as_deref(), Some("^"));
     assert_eq!(fi::gui_input_key_action(true, false, 94, 94), None);
     assert_eq!(fi::gui_input_key_action(true, false, 65, 0), None);
-    assert_eq!(fi::function_at(fi::FN_GUI_INPUT).unwrap().span, 0x4ff3d1 - 0x4fedc0);
+    assert_eq!(input_meta::function_at(input_meta::FN_GUI_INPUT).unwrap().span, 0x4ff3d1 - 0x4fedc0);
 }
 
 /// 判据 7。折叠后插入 `format!("^{ch}")`，延迟刷新。
@@ -217,7 +218,7 @@ fn ready_wires_three_self_connections() {
     );
     // 三条处理函数都是 #[func] 导出（docs/18 §6.5 的扩展 API 表）
     for (_, h) in fi::SIGNAL_WIRING.iter() {
-        assert!(fi::EXPORTS.iter().any(|e| e.name == *h));
+        assert!(input_meta::EXPORTS.iter().any(|e| e.name == *h));
     }
     // "force_update" 是 process 里 call 的方法名，不是信号
     assert_eq!(fi::handler_for_signal("force_update"), None);
@@ -230,7 +231,7 @@ fn ready_wires_three_self_connections() {
 /// 闭包在 `0x9bb530/0x9bb538/0x9bb540` 连号，由 `0x40d600` 使用。
 #[test]
 fn four_exports_and_three_virtuals() {
-    let names: Vec<&str> = fi::EXPORTS.iter().map(|e| e.name).collect();
+    let names: Vec<&str> = input_meta::EXPORTS.iter().map(|e| e.name).collect();
     assert_eq!(
         names,
         [
@@ -240,13 +241,13 @@ fn four_exports_and_three_virtuals() {
             "force_update_cb"
         ]
     );
-    for e in fi::EXPORTS.iter() {
+    for e in input_meta::EXPORTS.iter() {
         assert_eq!(e.name.len() as u32, e.name_len);
     }
-    assert_eq!(fi::VIRTUALS[0].name, "ready");
-    assert_eq!(fi::VIRTUALS[0].implementation, fi::FN_READY);
-    assert_eq!(fi::VIRTUALS[1].implementation, fi::FN_PROCESS);
-    assert_eq!(fi::VIRTUALS[2].implementation, fi::FN_GUI_INPUT);
+    assert_eq!(input_meta::VIRTUALS[0].name, "ready");
+    assert_eq!(input_meta::VIRTUALS[0].implementation, input_meta::FN_READY);
+    assert_eq!(input_meta::VIRTUALS[1].implementation, input_meta::FN_PROCESS);
+    assert_eq!(input_meta::VIRTUALS[2].implementation, input_meta::FN_GUI_INPUT);
     assert_eq!(fi::CLASS, "GraphwarFunctionInput");
     assert_eq!(fi::CLASS.len(), 21); // 0x1c41e1，长度立即数 0x15
 }
@@ -254,11 +255,11 @@ fn four_exports_and_three_virtuals() {
 /// 判据 12：未知项必须写成未知（防止后人把推断当结论）。
 #[test]
 fn unknowns_are_declared() {
-    assert_eq!(fi::UNKNOWNS.len(), 1);
-    for u in fi::UNKNOWNS.iter() {
+    assert_eq!(input_meta::UNKNOWNS.len(), 1);
+    for u in input_meta::UNKNOWNS.iter() {
         assert!(u.contains("未知") || u.contains("没有") || u.contains("未"));
     }
     // 线性边界表的坑也写下来了（gui_input 被 0x4fefd5 截断）
-    assert!(fi::LINEAR_END_CAVEAT.contains("0x4fedc0"));
-    assert!(fi::LINEAR_END_CAVEAT.contains("0x4fefd5"));
+    assert!(input_meta::LINEAR_END_CAVEAT.contains("0x4fedc0"));
+    assert!(input_meta::LINEAR_END_CAVEAT.contains("0x4fefd5"));
 }

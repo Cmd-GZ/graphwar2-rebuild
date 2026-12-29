@@ -1,12 +1,13 @@
     use crate::graphwar_button::{self, ButtonState, Stamp};
     use crate::_scaffold::api::join_text;
+    use crate::_scaffold::re_meta::graphwar_button::SIGNAL_LINKS;
 
     /// `ready` 连的必须是原版那 3 条，且信号名 = 处理函数名（同一个 `&str`）。
     #[test]
     fn ready_connects_exactly_the_three_original_signals() {
-        let names: Vec<&str> = graphwar_button::SIGNAL_LINKS.iter().map(|l| l.name).collect();
+        let names: Vec<&str> = SIGNAL_LINKS.iter().map(|l| l.name).collect();
         assert_eq!(names, vec!["pressed", "button_up", "button_down"]);
-        for link in graphwar_button::SIGNAL_LINKS {
+        for link in SIGNAL_LINKS {
             // 原版是"信号名与处理函数名同一地址"⇒ 名字相同。
             assert_eq!(link.name.len() as u8, link.len, "{}", link.name);
         }

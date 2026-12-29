@@ -1,5 +1,6 @@
     use super::*;
-    use crate::graphwar_root_node::{screen_swap, ScreenSwap, READY_NODES, SPECIAL_MAP_KEYS};
+    use crate::_scaffold::re_meta::graphwar_root_node::READY_NODES;
+    use crate::graphwar_root_node::{screen_swap, ScreenSwap, SPECIAL_MAP_KEYS};
 
     #[test]
     fn broadcast_port_is_read_after_the_engine_separator() {

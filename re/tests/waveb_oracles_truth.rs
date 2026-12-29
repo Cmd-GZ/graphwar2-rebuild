@@ -16,8 +16,9 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gw2_rebuild::_scaffold::player_config_file::PlayerConfigFile;
+use gw2_rebuild::_scaffold::re_meta::entity_drawer::EntityChildNode;
 use gw2_rebuild::entity_drawer::{
-    Color as EntColor, EntityChildNode, EntityDrawContext, EntityDrawerCore, EntityDrawerHost,
+    Color as EntColor, EntityDrawContext, EntityDrawerCore, EntityDrawerHost,
     EntityProcessContext, NameLabelContent, NameLabelLayout, SpriteTransform, Vec2 as EntVec2,
     SPRITE_FLIP_V, SPRITE_TEXTURE_FILTER,
 };
@@ -226,7 +227,7 @@ fn entity_drawer_init_matches_linux_unicorn_truth() {
 
         #[cfg(not(feature = "player-build"))]
         {
-            use gw2_rebuild::entity_drawer::{
+            use gw2_rebuild::_scaffold::re_meta::entity_drawer::{
                 ENTITY_DRAWER_INIT_ADDR, ENTITY_GETTER_NAME_LABEL_MAP_BASE,
                 ENTITY_GETTER_NAME_MAP_OFFSETS, READY_FLAG_OFFSET,
             };

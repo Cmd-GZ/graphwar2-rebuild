@@ -5,9 +5,6 @@ use super::{Gd, GraphwarButton, Node};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::button_manager::*;
 
 pub type Subscriber = Box<dyn FnMut(&str)>;
 

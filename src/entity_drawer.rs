@@ -1,8 +1,5 @@
 //! Board entity rendering: turn-indicator rings, directional arrows, layered cosmetic `Sprite2D` nodes, and fading name labels.
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::entity_drawer::*;
 
 /// Vertex count per arc segment passed to `CanvasItem::draw_arc`.
 pub const ARC_POINT_COUNT: u32 = 10;
@@ -343,20 +340,6 @@ use {
     },
     godot::prelude::*,
     std::collections::HashMap,
-};
-
-#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
-use {
-    crate::graphwar_event_queue::GraphwarEventQueue,
-    crate::graphwar_texture_loader::{TextureCatalog, TextureKind},
-    crate::graphwar_turn_manager::GraphwarTurnManager,
-    crate::player_showcase::{DEFAULT_FACE, DEFAULT_HAT, DEFAULT_SKIN},
-    godot::classes::image::Format,
-    godot::classes::{FileAccess, Image, ImageTexture, ResourceLoader, Texture2D},
-    godot::obj::Singleton,
-    std::cell::RefCell,
-    std::collections::BTreeMap,
-    std::rc::Rc,
 };
 
 #[cfg(feature = "gdext-bindings")]

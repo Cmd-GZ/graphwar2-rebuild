@@ -4,9 +4,6 @@
 
 use std::borrow::Cow;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_function_input::*;
 
 /// GDExtension class name registered for the function input control.
 pub const CLASS: &str = "GraphwarFunctionInput";

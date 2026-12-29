@@ -59,8 +59,9 @@ fn compiled_owned_field_offset_includes_debug_rtti() {
 #[cfg(not(feature = "player-build"))]
 #[test]
 fn ad_unit_id_is_38_bytes_and_points_at_the_test_unit() {
+    use gw2_rebuild::_scaffold::re_meta::graphwar_ad_switch as ads_meta;
     assert_eq!(ads::AD_UNIT_ID.len(), 38);
-    assert_eq!(ads::AD_UNIT_ID.len() as u32, ads::AD_UNIT_ID_LEN);
+    assert_eq!(ads::AD_UNIT_ID.len() as u32, ads_meta::AD_UNIT_ID_LEN);
     assert_eq!(
         ads::AD_UNIT_ID,
         "ca-app-pub-3940256099942544/6300978111",
@@ -73,10 +74,10 @@ fn ad_unit_id_is_38_bytes_and_points_at_the_test_unit() {
     };
     assert_eq!(ads::AdSwitch::new().get_ad_unit_id(), unit_id);
     // 引用这条字面量的两条指令就是 get_ad_unit_id 的两个 trampoline
-    assert_eq!(ads::AD_UNIT_ID_REFS, [0x42e500, 0x42e920]);
+    assert_eq!(ads_meta::AD_UNIT_ID_REFS, [0x42e500, 0x42e920]);
     assert_eq!(
-        ads::AD_UNIT_ID_REFS,
-        [ads::EXPORTS[1].trampoline_b, ads::EXPORTS[1].trampoline_a]
+        ads_meta::AD_UNIT_ID_REFS,
+        [ads_meta::EXPORTS[1].trampoline_b, ads_meta::EXPORTS[1].trampoline_a]
     );
 }
 
@@ -85,20 +86,21 @@ fn ad_unit_id_is_38_bytes_and_points_at_the_test_unit() {
 #[cfg(not(feature = "player-build"))]
 #[test]
 fn six_source_anchored_registration_entries() {
-    assert_eq!(ads::FUNCTIONS.len(), 6);
-    let mut addrs: Vec<u64> = ads::FUNCTIONS.iter().map(|f| f.vaddr).collect();
+    use gw2_rebuild::_scaffold::re_meta::graphwar_ad_switch as ads_meta;
+    assert_eq!(ads_meta::FUNCTIONS.len(), 6);
+    let mut addrs: Vec<u64> = ads_meta::FUNCTIONS.iter().map(|f| f.vaddr).collect();
     addrs.sort_unstable();
     assert_eq!(
         addrs,
         vec![0x4e5100, 0x4e5280, 0x4e9730, 0x4e98e0, 0x4e9af0, 0x4e9c90]
     );
-    for f in ads::FUNCTIONS.iter() {
-        assert_eq!(ads::ghidra(f.vaddr), f.vaddr + 0x100000);
+    for f in ads_meta::FUNCTIONS.iter() {
+        assert_eq!(ads_meta::ghidra(f.vaddr), f.vaddr + 0x100000);
         // 每个都引用了本文件的 Location（归属证据）
         assert!(f.anchor.is_some());
     }
     // 只有三行 Location ⇒ 原版这个文件很短（docs/02 §18 A 表：7–45 行）
-    assert_eq!(ads::ANCHOR_LINES, [(7, 10), (14, 1), (45, 1)]);
+    assert_eq!(ads_meta::ANCHOR_LINES, [(7, 10), (14, 1), (45, 1)]);
 }
 
 /// 判据 5：这个类对外只有两个 getter，没有 setter。
@@ -109,15 +111,16 @@ fn six_source_anchored_registration_entries() {
 #[cfg(not(feature = "player-build"))]
 #[test]
 fn two_exports_only_getters() {
-    let names: Vec<&str> = ads::EXPORTS.iter().map(|e| e.name).collect();
+    use gw2_rebuild::_scaffold::re_meta::graphwar_ad_switch as ads_meta;
+    let names: Vec<&str> = ads_meta::EXPORTS.iter().map(|e| e.name).collect();
     assert_eq!(names, ["are_ads_enabled", "get_ad_unit_id"]);
-    for e in ads::EXPORTS.iter() {
+    for e in ads_meta::EXPORTS.iter() {
         assert_eq!(e.name.len() as u32, e.name_len, "{}", e.name);
-        assert!(ads::export(e.name).is_some());
+        assert!(ads_meta::export(e.name).is_some());
     }
     // 没有 set_owned / set_ads_enabled 之类
     for absent in ["set_owned", "set_ads_enabled", "unlock", "lock"] {
-        assert!(ads::export(absent).is_none(), "{absent} 不应存在");
+        assert!(ads_meta::export(absent).is_none(), "{absent} 不应存在");
     }
 }
 
@@ -129,15 +132,16 @@ fn two_exports_only_getters() {
 #[cfg(not(feature = "player-build"))]
 #[test]
 fn owned_is_written_only_by_the_root_node() {
-    assert!(ads::MODULE_HAS_NO_OWNED_WRITER);
-    assert_eq!(ads::OWNED_WRITERS.len(), 2);
+    use gw2_rebuild::_scaffold::re_meta::graphwar_ad_switch as ads_meta;
+    assert!(ads_meta::MODULE_HAS_NO_OWNED_WRITER);
+    assert_eq!(ads_meta::OWNED_WRITERS.len(), 2);
     assert_eq!(
-        ads::OWNED_WRITERS[0].0,
+        ads_meta::OWNED_WRITERS[0].0,
         "GraphwarRootNode::purchase_confirmed"
     );
-    assert_eq!(ads::OWNED_WRITERS[0].1, true);
-    assert_eq!(ads::OWNED_WRITERS[1].0, "GraphwarRootNode::purchase_denied");
-    assert_eq!(ads::OWNED_WRITERS[1].1, false);
+    assert_eq!(ads_meta::OWNED_WRITERS[0].1, true);
+    assert_eq!(ads_meta::OWNED_WRITERS[1].0, "GraphwarRootNode::purchase_denied");
+    assert_eq!(ads_meta::OWNED_WRITERS[1].1, false);
 
     // 两个回调的效果与 AdSwitch 的方法一致
     let mut s = ads::AdSwitch::new();
@@ -156,24 +160,26 @@ fn owned_is_written_only_by_the_root_node() {
 #[cfg(not(feature = "player-build"))]
 #[test]
 fn ad_view_chain_is_outside_this_module() {
-    assert_eq!(ads::AD_VIEW_CHAIN.0, "create_ad_view");
-    assert_eq!(ads::AD_VIEW_CHAIN.1, "destroy_ad_view");
-    assert_eq!(ads::AD_VIEW_CHAIN.2, 0x3af850);
+    use gw2_rebuild::_scaffold::re_meta::graphwar_ad_switch as ads_meta;
+    assert_eq!(ads_meta::AD_VIEW_CHAIN.0, "create_ad_view");
+    assert_eq!(ads_meta::AD_VIEW_CHAIN.1, "destroy_ad_view");
+    assert_eq!(ads_meta::AD_VIEW_CHAIN.2, 0x3af850);
     // 本模块既没有 create_ad_view 也没有 destroy_ad_view 的字面量
-    assert!(ads::export("create_ad_view").is_none());
-    assert!(ads::export("destroy_ad_view").is_none());
+    assert!(ads_meta::export("create_ad_view").is_none());
+    assert!(ads_meta::export("destroy_ad_view").is_none());
 }
 
 /// 判据 8：类名/源文件名/未知项都写清楚了。
 #[cfg(not(feature = "player-build"))]
 #[test]
 fn class_identity_and_unknowns() {
+    use gw2_rebuild::_scaffold::re_meta::graphwar_ad_switch as ads_meta;
     assert_eq!(ads::CLASS, "GraphwarAdSwitch");
-    assert_eq!(ads::CLASS.len() as u32, ads::CLASS_LEN);
-    assert_eq!(ads::CLASS_LITERAL, 0x19e6a0);
-    assert_eq!(ads::SOURCE_FILE, "src/graphwar_ad_switch.rs");
-    assert_eq!(ads::UNKNOWNS.len(), 2);
-    for u in ads::UNKNOWNS.iter() {
+    assert_eq!(ads::CLASS.len() as u32, ads_meta::CLASS_LEN);
+    assert_eq!(ads_meta::CLASS_LITERAL, 0x19e6a0);
+    assert_eq!(ads_meta::SOURCE_FILE, "src/graphwar_ad_switch.rs");
+    assert_eq!(ads_meta::UNKNOWNS.len(), 2);
+    for u in ads_meta::UNKNOWNS.iter() {
         assert!(!u.is_empty());
     }
 }

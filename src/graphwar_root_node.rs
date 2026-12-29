@@ -2693,10 +2693,6 @@ pub const CLI_VERSION: &str = "0.1.0";
 #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 include!("../re/scaffold/graphwar_root_node_model.rs");
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_root_node::*;
-
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_root_node__user_args_tests.rs"]
 mod user_args_tests;

@@ -1,6 +1,7 @@
 //! Linux 0x3b5290 and 0x3a2396..0x3a27c6. Reproduce with tools/root_args_oracle.py.
 use clap::{error::ErrorKind, Parser};
-use gw2_rebuild::graphwar_root_node::{classify_cli_error, user_args_from, Args, HelpOutcome};
+use gw2_rebuild::_scaffold::re_meta::graphwar_root_node::{classify_cli_error, HelpOutcome};
+use gw2_rebuild::graphwar_root_node::{user_args_from, Args};
 use serde_json::{json, Value};
 
 #[test]

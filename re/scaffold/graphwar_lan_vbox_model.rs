@@ -1,6 +1,10 @@
 // Offline room list models for tests and loopback fixtures.
 use std::collections::VecDeque;
 
+use crate::_scaffold::re_meta::graphwar_lan_vbox::{
+    BROKER_TABLE_OFFSET, CONTAINER_BROKER_SLOT, CONTAINER_LAN_SLOT, DEFAULT_SHOW_GLOBAL,
+    LAN_TABLE_OFFSET,
+};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_turn_manager::TurnMode;
 

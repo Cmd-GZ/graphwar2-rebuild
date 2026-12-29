@@ -1,5 +1,6 @@
     use super::*;
     use crate::_scaffold::offline_game_rules::{LevelRules, MatchState, TARGET_TEAM};
+    use crate::_scaffold::re_meta::graphwar_play_screen_control::PANIC_LOCATION;
 
     #[test]
     fn play_mode_shows_only_play_widgets() {

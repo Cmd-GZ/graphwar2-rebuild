@@ -5,6 +5,9 @@
     //! `.reference/steam/android-2.0.60/libgraphwarrust.so``），**不来自**我方实现的输出
     //! （AGENTS.md §0.5）。x86 侧这些函数没有 `panic::Location` 锚 ⇒ 档位只能到 **观测**。
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_backend::{
+        BackendField, LAN_FD_CLOSED, LAN_SLOT_EMPTY,
+    };
 
     /// `get_next_clip_checkpoint` = **upper_bound**（严格大于）。用例覆盖
     /// 0x4074c4（等值 +1）、0x4074dc（小于 +1）、0x4074e0（大于不动）、0x4074cc/0x4074e4（越界 None）、

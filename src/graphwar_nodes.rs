@@ -77,10 +77,6 @@ impl GraphwarNodes {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_nodes::*;
-
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_nodes.rs"]
 mod tests;

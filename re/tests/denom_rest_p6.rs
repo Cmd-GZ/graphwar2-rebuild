@@ -14,11 +14,17 @@ include!("support/play_screen.rs");
 use play_model::{DebugLabelSink, PlayScreenState};
 #[path = "support/root_model.rs"]
 pub mod graphwar_root_node;
-use graphwar_root_node::{
-    classify_cli_error, show_pop_up, HelpOutcome, PopUpHost, CLAP_ERROR_INNER_SIZE,
-    CLAP_ERROR_KIND_OFFSET, CLAP_PRINT_KINDS_EQ, CLAP_PRINT_KINDS_MASK,
-    POPUP_TABLE_ITEMS_OFFSET, POPUP_TABLE_STRIDE,
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_root_node::{
+    classify_cli_error, HelpOutcome, CLAP_ERROR_INNER_SIZE, CLAP_ERROR_KIND_OFFSET,
+    CLAP_PRINT_KINDS_EQ, CLAP_PRINT_KINDS_MASK, POPUP_TABLE_ITEMS_OFFSET, POPUP_TABLE_STRIDE,
 };
+#[cfg(feature = "player-build")]
+use graphwar_root_node::{
+    classify_cli_error, HelpOutcome, CLAP_ERROR_INNER_SIZE, CLAP_ERROR_KIND_OFFSET,
+    CLAP_PRINT_KINDS_EQ, CLAP_PRINT_KINDS_MASK, POPUP_TABLE_ITEMS_OFFSET, POPUP_TABLE_STRIDE,
+};
+use graphwar_root_node::{show_pop_up, PopUpHost};
 
 // ── clear_state ───────────────────────────────────────────────────────────────
 

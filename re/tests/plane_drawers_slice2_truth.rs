@@ -11,11 +11,11 @@ use gw2_rebuild::effect_drawer::{
     self, Color as FxColor, EffectData, EffectDrawerCore, EffectDrawerHost, EffectGroup, Particle,
     Phase, Transform as FxTransform, Vec2D,
 };
+use gw2_rebuild::_scaffold::re_meta::entity_drawer::EntityChildNode;
 use gw2_rebuild::entity_drawer::{
-    self, Color as EntColor, EntityChildNode, EntityDrawContext, EntityDrawerCore,
-    EntityDrawerHost, EntityProcessContext, NameLabelLayout, SpriteTransform, Vec2 as EntVec2,
-    DEATH_FADE_TICKS, READY_EVENTS as ENTITY_READY_EVENTS, SPRITE_FLIP_V,
-    SPRITE_TEXTURE_FILTER,
+    self, Color as EntColor, EntityDrawContext, EntityDrawerCore, EntityDrawerHost,
+    EntityProcessContext, NameLabelLayout, SpriteTransform, Vec2 as EntVec2, DEATH_FADE_TICKS,
+    READY_EVENTS as ENTITY_READY_EVENTS, SPRITE_FLIP_V, SPRITE_TEXTURE_FILTER,
 };
 use gw2_rebuild::events::Event;
 use gw2_rebuild::function_drawer::{
