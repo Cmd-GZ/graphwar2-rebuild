@@ -15,7 +15,9 @@ from pathlib import Path
 from capstone.x86_const import X86_REG_RDI, X86_REG_RSI, X86_REG_RSP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ, x86_const
 
-from lan_tick_return import InlineBackend, POISON, ROOT_PROCESS, body, edge
+from lan_tick_return import (
+    BROKER, LAN, LEGACY_BACKEND, InlineBackend, POISON, ROOT_PROCESS, body, edge, method,
+)
 from broker_events_oracle import UnexpectedEvent, frame, info
 from broker_lifetime_oracle import ABSENT, DIRECT, Lifetime
 from lan_lifetime_oracle import EMPTY, address
@@ -28,7 +30,7 @@ from player_machine import AX, CX, DI, DX, SI, SP, Machine, rustc_196
 REF = REF_DIR / "game/libgraphwarrust.so"
 FD = 37
 U64 = (1 << 64) - 1
-BROKER = "::GraphwarServerBrokerHandler>::"
+CONNECTION = "server_broker_request_connection::ServerBrokerRequestConnectionClient"
 STATES = {"Connecting", "WaitingForFunctions", "CalculatingResults",
           "SynchronizingResults", "ExecutingResults", "EndingGame", "Disconnected"}
 
@@ -87,20 +89,21 @@ class Poll(PlayerRoom):
             self.stub(self.rq(0x9BA718), lambda u: self.wr(u.reg_read(DI), q(0, 1, 0)))
             self.trace(0x458FD8, self.unexpected)
         else:
-            lan = self.pick("::GraphwarLanBroadcasterV6>::process")
+            lan = method(self, LAN, "process")
             new, self.stop, self.lookup, process, apply = (
-                self.pick(BROKER + m) for m in ("new", "stop", "get_game_info", "process", "apply")
+                method(self, BROKER, m) for m in ("new", "stop", "get_game_info", "process", "apply")
             )
             self.player_frame(lan, process)
-            events = self.pick(BROKER + "process_events")
-            connection = "::ServerBrokerRequestConnectionClient>::process"
-            if any(name.endswith(connection) for _, name in self.symbols):
-                drain = self.pick(connection)
-            else:
+            events = method(self, BROKER, "process_events")
+            drain = method(self, CONNECTION, "process", legacy_params="<S>", optional=True)
+            if drain is None:
                 drain = self.inline_drain(process, events)
             self.trace(events, self.events)
-            for name in ("<chrono::offset::utc::Utc>::now", "std::io::stdio::_print"):
-                self.stub(self.one(name), lambda _: None)
+            clock = {pc for pc, name in self.symbols
+                     if name in ("<chrono::offset::utc::Utc>::now", "chrono::offset::utc::Utc::now")}
+            check(len(clock) == 1, ("clock", clock))
+            self.stub(clock.pop(), lambda _: None)
+            self.stub(self.one("std::io::stdio::_print"), lambda _: None)
 
         self.stub(lan, self.lan_call)
         self.trace(self.entry, self.backend_enter)
@@ -125,7 +128,7 @@ class Poll(PlayerRoom):
         """Keep the standalone tail jump and the two non-tail call sites distinct."""
         backend = "::GraphwarBackend>::process"
         frames = {pc for pc, name in self.symbols
-                  if name.endswith(backend) or backend + "::<" in name}
+                  if name == LEGACY_BACKEND or name.endswith(backend) or backend + "::<" in name}
         if frames:
             check(len(frames) == 1, ("ambiguous backend", frames))
             [self.entry] = frames
@@ -168,7 +171,8 @@ class Poll(PlayerRoom):
     def inline_drain(self, process, events):
         """Locate the stream setup before the loop and the batch passed after unlock."""
         code = body(self, process)
-        decoder = self.pick("::GraphwarStreamBuffer>::read_event::<std::net::tcp::TcpStream>")
+        decoder = method(self, "graphwar_stream_buffer::GraphwarStreamBuffer", "read_event",
+                         generic="::<std::net::tcp::TcpStream>")
         read = edge(self, code, decoder)
         call = edge(self, code, events)
         [stream] = [i for i in code[:code.index(read)] if i.mnemonic == "lea"

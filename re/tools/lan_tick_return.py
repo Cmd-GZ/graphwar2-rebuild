@@ -9,19 +9,21 @@ import argparse
 import gc
 from pathlib import Path
 import struct
+from types import SimpleNamespace
 
 from unicorn import UC_HOOK_CODE
 from unicorn.arm64_const import (
     UC_ARM64_REG_X0 as X0, UC_ARM64_REG_X1 as X1,
     UC_ARM64_REG_X8 as X8, UC_ARM64_REG_X30 as LR,
 )
-from unicorn.x86_const import UC_X86_REG_R13 as R13
+from unicorn.x86_const import UC_X86_REG_R13 as R13, UC_X86_REG_RBP as BP
 
 from backend_frame_oracle import Frames, OUT
 from backend_lan_oracle import Publish
 from lan_lifetime_oracle import Lan, NS, PORT, address
 from linux_oracle import LinuxOracle, _require as check, jsonl
 from module_container_oracle import AndroidOracle
+from setup_pair import WRITER
 from player_machine import AX, CX, DI, DX, IP, SI, SP, XMM0, Machine, rustc_196
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
 
@@ -121,34 +123,87 @@ def edge(vm, instructions, target, kinds=("call",)):
 ROOT_PROCESS = "::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::process"
 
 
+LAN = "graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6"
+BROKER = "graphwar_server_broker_handler::GraphwarServerBrokerHandler"
+LEGACY_BACKEND = "gw2_rebuild::graphwar_backend::GraphwarBackend::process"
+
+
+def method(vm, owner, name, *, generic="", legacy_params="", optional=False):
+    """Resolve one inherent method across Rust v0 and legacy symbol mangling."""
+    v0 = f"<gw2_rebuild::{owner}>::{name}{generic}"
+    legacy = f"gw2_rebuild::{owner}{legacy_params}::{name}"
+    pcs = {pc for pc, symbol in vm.symbols if symbol == v0 or symbol == legacy}
+    if not pcs and optional:
+        return None
+    check(len(pcs) == 1, ("ambiguous or missing method", owner, name, sorted(pcs)))
+    return pcs.pop()
+
+
+def inline_guard(code, call, video):
+    """Check the receiver, optional broker and drop of the same Rc borrow."""
+    idx = code.index(call)
+    test, skip, arg, _, release = code[idx - 3:idx + 2]
+    carrier = "rbp" if video else "r13"
+    if video:
+        owners = [i for i, ins in enumerate(code[:idx])
+                  if ins.mnemonic == "mov" and ins.op_str == "rbp, qword ptr [rbx + 0x1668]"]
+        check(len(owners) == 1, "video backend owner")
+    check(test.mnemonic == "cmp" and test.op_str == f"qword ptr [{carrier} + 0x240], 0" and
+          skip.mnemonic == "je" and skip.operands[0].imm == release.address and
+          arg.mnemonic == "lea" and arg.op_str == f"rdi, [{carrier} + 0x240]", "broker guard")
+    check(release.address == call.address + call.size and
+          release.mnemonic == "inc" and release.op_str == f"qword ptr [{carrier} + 0x10]",
+          "backend release after broker")
+    return test.address, release, owners[0] if video else None
+
+
+def reject_wrong_owner(code, call, video, owner):
+    """Substitute another register at each use, without touching guest bytes."""
+    idx = code.index(call)
+    mutations = [(idx - 3, "broker guard"), (idx - 1, "broker guard"),
+                 (idx + 1, "backend release after broker")]
+    if owner is not None:
+        mutations.append((owner, "video backend owner"))
+    for pos, reason in mutations:
+        changed = list(code)
+        ins = code[pos]
+        changed[pos] = SimpleNamespace(address=ins.address, mnemonic=ins.mnemonic,
+                                       op_str=ins.op_str.replace("rbp" if video else "r13", "r12"))
+        try:
+            inline_guard(changed, call, video)
+        except AssertionError as exc:
+            check(str(exc) == reason, (reason, str(exc)))
+        else:
+            raise AssertionError(("wrong owner accepted", pos))
+    print("Rejected inline owner substitutions", len(mutations))
+
+
 class InlineBackend:
     """Run the root through the release of its inlined backend borrow."""
 
     def __init__(self, vm, backend, code, broker_edge):
         self.vm, self.entry = vm, vm.pick(ROOT_PROCESS)
         check(code[0].address == self.entry and broker_edge.mnemonic == "call", "root broker call")
-        idx = code.index(broker_edge)
-        test, skip, arg, _, release = code[idx - 3:idx + 2]
-        self.guard = test.address
-        check(test.mnemonic == "cmp" and test.op_str == "qword ptr [r13 + 0x240], 0" and
-              skip.mnemonic == "je" and skip.operands[0].imm == release.address and
-              arg.mnemonic == "lea" and arg.op_str == "rdi, [r13 + 0x240]", "broker guard")
-        check(release.address == broker_edge.address + broker_edge.size and
-              release.mnemonic == "inc" and release.op_str == "qword ptr [r13 + 0x10]",
-              "backend release after broker")
+        video = any(symbol == WRITER for _, symbol in vm.symbols)
+        bias = 0x1500 if video else 0
+        self.register = BP if video else R13
+        self.guard, release, owner = inline_guard(code, broker_edge, video)
+        reject_wrong_owner(code, broker_edge, video, owner)
         self.end = release.address + release.size
         self.owner = backend - 24
         vm.wr(self.owner, struct.pack("<3Q", 1, 1, 0))
-        self.root = vm.alloc(0x210)
+        self.root = vm.alloc(0x210 + bias)
+        if video:
+            vm.wr(self.root + 0xC8, struct.pack("<q", -1))
         # No button/replay receivers or pending capture timer.
         for offset in (0x90, 0xA0):
             vm.wr(self.root + offset, struct.pack("<q", 3 if vm.legacy else -1))
-        vm.wr(self.root + 0xD8, struct.pack("<i", NS if vm.legacy else -1))
-        vm.wr(self.root + 0x168, struct.pack("<Q", self.owner))
+        vm.wr(self.root + bias + 0xD8, struct.pack("<i", NS if vm.legacy else -1))
+        vm.wr(self.root + bias + 0x168, struct.pack("<Q", self.owner))
         observe(vm, release.address, self.before_release)
 
     def before_release(self, u, *_):
-        check(not self.released and u.reg_read(R13) == self.owner and
+        check(not self.released and u.reg_read(self.register) == self.owner and
               self.vm.rq(self.owner + 16) == (1 << 64) - 1,
               "exclusive backend borrow")
         self.released = True
@@ -242,17 +297,19 @@ class Player(Machine):
         self.broker_slot = backend + 0x228
         self.stack_top = self.STACK_BASE + self.STACK_SIZE - 0x2000
         self.now = 100 * NS
-        frames = {pc for pc, name in self.symbols if "::GraphwarBackend>::process::<" in name
-                  and "::GraphwarRootNode>::pump_live_backend_frame::" in name}
+        frames = {pc for pc, name in self.symbols
+                  if name == LEGACY_BACKEND or
+                  ("::GraphwarBackend>::process::<" in name and
+                   "::GraphwarRootNode>::pump_live_backend_frame::" in name)}
         if frames:
             check(len(frames) == 1, ("live backend", frames))
             [frame_pc] = frames
         else:
             frame_pc = self.pick(ROOT_PROCESS)
-        lan = self.pick("::GraphwarLanBroadcasterV6>::process")
+        lan = method(self, LAN, "process")
         recv = self.pick("::udp::UdpSocket>::recv_from")
         send = self.pick("::socket::UdpSocket>::send_to")
-        broker = self.pick("::GraphwarServerBrokerHandler>::process")
+        broker = method(self, BROKER, "process")
         backend_code, lan_code = body(self, frame_pc), body(self, lan)
         call = edge(self, backend_code, lan)
         self.broker_edge = edge(self, backend_code, broker, ("call", "jmp"))
@@ -297,7 +354,7 @@ class Player(Machine):
         absent = struct.pack("<Q", (1 << 63) + 1 if self.legacy else (1 << 64) - 2)
         self.wr(slot, absent)
         frame(0, [], None)
-        self.invoke(self.pick("::GraphwarLanBroadcasterV6>::new"), slot, PORT)
+        self.invoke(method(self, LAN, "new"), slot, PORT)
         frame(0, [], 0)
         self.wr(slot + 0xB8, struct.pack("<I", 37))
         frame(0, ["recv"], 0)
@@ -305,7 +362,7 @@ class Player(Machine):
         self.wr(text, b"LAN")
         self.wr(name, struct.pack("<3Q", 3, text, 3))
         self.wr(self.stack_top, struct.pack("<4Q", 0, 1, 2, 1))
-        setter = self.pick("::GraphwarLanBroadcasterV6>::set_room_info")
+        setter = method(self, LAN, "set_room_info")
         self.invoke(setter, slot, name, 1, 2, 35245, 1)
         frame(NS, ["recv"], 0)
         frame(NS + 1, ["recv", "send"], NS + 1)

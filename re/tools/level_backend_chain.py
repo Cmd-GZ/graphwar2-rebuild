@@ -82,7 +82,7 @@ class Threads(Server):
                 self.hook(site, site, self.on_detach)
 
 
-def run(arm, retry, negative):
+def run(arm, retry, negative, frame_type=None):
     m = ArmClient() if arm else ClientRuntime(12345, None, True)
     z = Threads(m)
     s = "Android" if arm else "Linux"
@@ -151,6 +151,7 @@ def run(arm, retry, negative):
     m.wr(data, key)
     m.wr(root + 0xB0, pack("<3Q", len(key), data, len(key)))
     m.wr(field + 0x90, pack("<HH", 1, PORT))
+    frame = frame_type(m, arm, root, rc, button) if frame_type else None
     initial = m.rd(root, 0x1800)
     ident = 0x8B4378 if arm else 0x9C10C0
     eq(m.u32(ident), 3)
@@ -271,7 +272,10 @@ def run(arm, retry, negative):
             seq.clear()
         first = m.rq(server + 8)
         before_refs = m.rd(rc, 16)
-        call(0x3A6D48 if arm else 0x3B0830, root, button, len(BUTTON))
+        if frame is None:
+            call(0x3A6D48 if arm else 0x3B0830, root, button, len(BUTTON))
+        else:
+            frame.process()
         record = (arm, rc, port, events, reads, receivers, loans, writes)
         validate(*record)
         if negative:

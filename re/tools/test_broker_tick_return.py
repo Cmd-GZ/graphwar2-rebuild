@@ -1,8 +1,9 @@
-"""Only accept a standalone call followed by the verified stack cleanup."""
+"""Reject ambiguous network methods and unchecked backend epilogues."""
 import unittest
 from types import SimpleNamespace
 
-from broker_tick_return import backend_epilogue
+from broker_tick_return import CONNECTION, backend_epilogue
+from lan_tick_return import LAN, method
 
 
 def epilogue(size):
@@ -30,3 +31,20 @@ class BrokerEpilogue(unittest.TestCase):
                     epilogue(0x50)):
             with self.subTest(bad=bad), self.assertRaises(AssertionError):
                 backend_epilogue(bad, bad[0])
+
+class PlayerMethods(unittest.TestCase):
+    def test_v0_and_legacy_methods(self):
+        for symbol in (f"<gw2_rebuild::{LAN}>::process", f"gw2_rebuild::{LAN}::process"):
+            vm = SimpleNamespace(symbols=[(1, symbol), (2, symbol + "_events")])
+            self.assertEqual(method(vm, LAN, "process"), 1)
+            self.assertIsNone(method(vm, CONNECTION, "process", optional=True))
+        vm = SimpleNamespace(symbols=[(3, f"gw2_rebuild::{CONNECTION}<S>::process")])
+        self.assertEqual(method(vm, CONNECTION, "process", legacy_params="<S>"), 3)
+
+    def test_foreign_or_ambiguous_symbols(self):
+        vm = SimpleNamespace(symbols=[(1, f"<another::{LAN}>::process")])
+        with self.assertRaises(AssertionError):
+            method(vm, LAN, "process")
+        vm.symbols += [(2, f"<gw2_rebuild::{LAN}>::process"), (3, f"gw2_rebuild::{LAN}::process")]
+        with self.assertRaises(AssertionError):
+            method(vm, LAN, "process", optional=True)
