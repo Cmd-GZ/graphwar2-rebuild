@@ -41,6 +41,7 @@ struct MiniReplayHost {
     callbacks: HashMap<String, ReplaySelection>,
     load_games_calls: usize,
     load_game_calls: Vec<String>,
+    loaded_title: Option<*const u8>,
 }
 
 impl ReplayFiles for MiniReplayHost {
@@ -55,7 +56,12 @@ impl ReplayFiles for MiniReplayHost {
         file_name: &str,
     ) -> LoadedGame {
         self.load_game_calls.push(file_name.to_string());
-        self.files.get(file_name).cloned().unwrap_or_default()
+        let events = self.files.get(file_name).cloned().unwrap_or_default();
+        self.loaded_title = events.iter().rev().find_map(|row| match &row.event {
+            GraphwarEvent::GameNameInfo(info) => Some(info.game_name.as_ptr()),
+            _ => None,
+        });
+        events
     }
 }
 
@@ -220,7 +226,7 @@ fn process_pops_one_replay_per_frame_on_main_thread() {
         games: vec!["1700000001".into(), "1700000002".into()],
         files: HashMap::from([
             ("1700000001".into(), vec![game_name_event("G1")]),
-            ("1700000002".into(), vec![game_name_event("G2")]),
+            ("1700000002".into(), vec![game_name_event("Old"), game_name_event("G2")]),
         ]),
         ..Default::default()
     };
@@ -236,6 +242,7 @@ fn process_pops_one_replay_per_frame_on_main_thread() {
         ReplayProcessStep::Added { info, .. } => {
             assert_eq!(info.file_name, "1700000002");
             assert_eq!(info.game_name, "G2");
+            assert_eq!(host.loaded_title, Some(info.game_name.as_ptr()));
         }
         other => panic!("expected Added, got {other:?}"),
     }
@@ -247,6 +254,7 @@ fn process_pops_one_replay_per_frame_on_main_thread() {
         ReplayProcessStep::Added { info, .. } => {
             assert_eq!(info.file_name, "1700000001");
             assert_eq!(info.game_name, "G1");
+            assert_eq!(host.loaded_title, Some(info.game_name.as_ptr()));
         }
         other => panic!("expected Added, got {other:?}"),
     }

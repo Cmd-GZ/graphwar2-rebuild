@@ -14,10 +14,11 @@ from pathlib import Path
 
 from campaign_guest import BEFORE, CampaignGuest, values, words
 from gdext_layout import linux_player_layout
+from gdext_legacy_calls import LegacyCalls
 from refcounted_checks import RefChecks
 from linux_oracle import ROOT, SHA256
 from linux_oracle import _require as check
-from player_machine import CX, DI, DX, IP, R8, SI, SP
+from player_machine import CX, DI, DX, IP, R8, SI, SP, Machine
 
 PATH = "user://campaign.save"
 MASK = (1 << 64) - 1
@@ -25,6 +26,103 @@ MASK = (1 << 64) - 1
 
 class AbsentButton(Exception):
     pass
+
+
+class LegacyCampaign:
+    """Offer the existing hooks a local name view, without changing the ELF symbols."""
+
+    def __init__(self, m):
+        graph = LegacyCalls(m)
+        self.vm = m
+        self.symbols = list(m.symbols)
+
+        def add(name, pc):
+            check(not graph.matching(name), ("mixed campaign symbols", name))
+            self.symbols.append((pc, name))
+            return pc
+
+        owner = "gw2_rebuild::graphwar_campaign_control::GraphwarCampaignControl"
+        classes = "godot_core::gen::classes::"
+        rtti = "godot_core::obj::raw_gd::RawGd<T>::check_rtti"
+        file = classes + "file_access::re_export::FileAccess"
+        ref = classes + "ref_counted::re_export::RefCounted"
+        canvas = classes + "canvas_item::re_export::CanvasItem"
+        binding = "godot_ffi::binding::single_threaded::BindingStorage"
+
+        def method(name):
+            return add(f"<{owner}>::{name}", m.one(f"{owner}::{name}"))
+
+        parse = method("get_level_as_int")
+        get = method("get_current_level")
+        save = method("save_current_level")
+        show = method("show_hide_campaign_levels")
+        check(
+            graph.targets(get).count(parse) == 1 and graph.targets(save).count(parse) == 3,
+            "campaign parse",
+        )
+        check(graph.targets(save).count(show) == 1, "campaign show")
+
+        # Both &str and &String survive under the same method name.
+        arg = "AsArg<godot_core::builtin::strings::gstring::GString>>::into_arg"
+        plain = m.one("<&str as godot_core::meta::args::as_arg::" + arg)
+        for op, count in (("open", 2), ("store_string", 1)):
+            pc = graph.called(save, f"{file}::{op}", count)
+            if op == "open":
+                check(pc == graph.called(get, f"{file}::open"), "campaign open")
+            check(graph.called(pc, arg) == plain, ("campaign argument", op))
+            add(f"<{file}>::{op}::<&str>", pc)
+
+        # Distinguish the button specialization by its recursive cast.
+        nodes = "gw2_rebuild::graphwar_nodes::GraphwarNodes"
+        lookup = graph.called(show, nodes + "::get_node_by_name")
+        rec = graph.called(lookup, nodes + "::get_node_by_name_rec")
+        check(graph.targets(rec).count(rec) == 1, "campaign node recursion")
+        button = classes + "button::re_export::Button"
+        cast = graph.called(rec, "godot_core::obj::gd::Gd<T>::owned_cast")
+        check(graph.class_id(cast) == "Button", "campaign lookup cast")
+        add(f"<{nodes}>::get_node_by_name::<{button}>", lookup)
+
+        # Keep RefCounted checks live. Only the other typed checks are stubbed.
+        def checked(pc, target, cls, count=1):
+            calls = graph.targets(pc)
+            checks = [calls[i - 1] if i else None for i, t in enumerate(calls) if t == target]
+            check(len(checks) == count and len(set(checks)) == 1, ("campaign RTTI count", cls))
+            site = checks[0]
+            check(site in graph.matching(rtti), ("missing campaign RTTI", cls))
+            check(graph.class_id(site) == cls.split("::")[-1], ("campaign RTTI type", cls))
+            return site
+
+        def direct(cls, op):
+            return add(f"<{cls}>::{op}", m.one(f"{cls}::{op}"))
+
+        read = direct(file, "get_as_text")
+        close = direct(file, "close")
+        unref = direct(ref, "unreference")
+        store = graph.called(save, f"{file}::store_string")
+        file_check = checked(save, store, file)
+        for pc, count in ((get, 1), (save, 2)):
+            check(checked(pc, read, file) == checked(pc, close, file, count) == file_check, "file RTTI")
+        ref_check = checked(get, unref, ref)
+        check(checked(save, unref, ref, 2) == ref_check, "release RTTI")
+        node = classes + "node::re_export::Node"
+        node_check = checked(show, lookup, node)
+        check(graph.called(rec, rtti, 3) == node_check, "lookup RTTI")
+        button_check = checked(show, direct(canvas, "set_visible"), button)
+        for cls, pc in (
+            (file, file_check),
+            (ref, ref_check),
+            (node, node_check),
+            (button, button_check),
+        ):
+            add(f"<godot_core::obj::raw_gd::RawGd<{cls}>>::check_rtti", pc)
+        direct(binding, "ensure_main_thread")
+        direct(binding, "storage::BINDING")
+        direct("godot_core::meta::class_id::ClassId", "to_cow_str")
+
+    pick = Machine.pick
+
+    def __getattr__(self, name):
+        return getattr(self.vm, name)
 
 
 class Campaign(CampaignGuest):
@@ -61,14 +159,15 @@ class Campaign(CampaignGuest):
             self.engine_stub(0x11E0, self.drop_string)
             self.engine_stub(0x418, self.destroy)
         else:
-            self.install_player(path)
+            if any(n.endswith("::GraphwarCampaignControl::get_level_as_int") for _, n in m.symbols):
+                check(not previous, "unexpected legacy historical ABI")
+                m = LegacyCampaign(m)
+            self.install_player(path, m)
         self.refs = RefChecks(m, self.hook, path)
         self.observe(self.parse, self.trace_parse)
         self.observe(self.show, self.trace_show)
 
-    def install_player(self, path):
-        m = self.vm
-
+    def install_player(self, path, m):
         def locate(owner, method):
             hits = {
                 a

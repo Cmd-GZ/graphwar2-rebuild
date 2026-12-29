@@ -292,11 +292,6 @@ impl GraphwarPlayerScreenControl {
         godot::meta::GodotType::from_ffi(self.node.clone())
     }
 
-    /// Borrows the shared player configuration immutably.
-    pub fn config(&self) -> std::cell::Ref<'_, GraphwarPlayerConfig> {
-        self.config.borrow()
-    }
-
     /// Populates the skin, face, and hat grids and refreshes face/hat backgrounds using `saved_skin`.
     pub fn load_items<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
         self.load_skins(host);

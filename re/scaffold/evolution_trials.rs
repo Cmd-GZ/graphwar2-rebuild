@@ -614,7 +614,29 @@ pub fn prepare_score_tokens(
     prepare_score_function(tokens, mode, origin, flip).into_tokens()
 }
 
+impl FunctionResult {
+    /// Constructs an unscored individual with `score = 0.0` and `dist = DIST_SENTINEL`.
+    pub fn new(tokens: Vec<Token>) -> Self {
+        Self { function: MathFunction::from_tokens(tokens), score: 0.0, dist: DIST_SENTINEL, hits: 0, esi: 0 }
+    }
+
+    /// Overwrites the stored evaluation components.
+    pub fn set_evaluation(&mut self, eval: Evaluation) {
+        self.score = eval.score;
+        self.dist = eval.dist;
+        self.hits = eval.hits;
+        self.esi = eval.esi;
+    }
+}
+
 impl GraphwarFunctionEvolutionator {
+    /// Applies shooter-offset preparation to `tokens` (in normal mode) and evaluates it at `phase`.
+    pub fn evaluate_candidate(&mut self, tokens: &[Token], owner: u32, phase: Phase) -> Evaluation {
+        let (origin, flip) = self.shooter_origin(owner);
+        let prepared = prepare_score_function(tokens, self.mode, origin, flip);
+        self.score_function(&prepared, owner, phase.step())
+    }
+
     /// Runs normal-mode evolution with an injected scorer and monotonic clock under [`GAME_TIME_BUDGET_SECS`].
     #[allow(clippy::too_many_arguments)]
     pub fn calculate_functions_with_score<'a, F>(

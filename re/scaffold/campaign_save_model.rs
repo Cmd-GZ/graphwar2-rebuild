@@ -34,7 +34,7 @@ impl CampaignSave {
     /// Parses optional save file text (`None` when the file cannot be opened).
     pub fn from_text(content: Option<&str>) -> Self {
         Self {
-            last_cleared: content.and_then(parse_level_key),
+            last_cleared: content.and_then(GraphwarCampaignControl::get_level_as_int),
         }
     }
 

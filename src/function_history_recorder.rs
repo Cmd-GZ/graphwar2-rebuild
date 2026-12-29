@@ -11,13 +11,8 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_soldier_manager::SoldierTable;
 use crate::weak_caller::WeakCaller;
 
-
-/// Niche-encoded discriminant for `function_info_event`.
-pub const EVENT_FUNCTION_INFO_TAG: u64 = 0x8000_0000_0000_0023;
-
 /// Event name subscribed to by [`FunctionHistoryRecorder`].
 pub const SUBSCRIPTION_NAME: &str = "function_info_event";
-
 
 /// Recorded function entry storing corrected function text and resolved entity IDs.
 #[repr(C)]

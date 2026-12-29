@@ -1,6 +1,7 @@
 //! Reverse-engineering audit metadata for `function_history_recorder`.
 
-use crate::function_history_recorder::EVENT_FUNCTION_INFO_TAG;
+/// Encoded FunctionInfo tag compared by the original history callback.
+pub const EVENT_FUNCTION_INFO_TAG: u64 = 0x8000_0000_0000_0023;
 
 /// Address and size metadata for an original `function_history_recorder` function.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

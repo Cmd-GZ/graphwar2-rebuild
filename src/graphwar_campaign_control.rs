@@ -385,12 +385,6 @@ pub const LEVEL_INFO: [CampaignLevel; 21] = [
 /// Godot user path storing campaign progress.
 pub const CAMPAIGN_SAVE_PATH: &str = "user://campaign.save";
 
-/// Parses the trailing decimal `u32` after the last `'_'` in `text`.
-/// Trailing whitespace or newlines are rejected by `u32::from_str`.
-pub fn parse_level_key(text: &str) -> Option<u32> {
-    GraphwarCampaignControl::get_level_as_int(text)
-}
-
 /// Monotonic save decision comparing a candidate level string against existing save contents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveAction {
@@ -401,8 +395,8 @@ pub enum SaveAction {
 /// Determines whether `new_text` should overwrite `existing`:
 /// skips if `existing` parses to a valid level `>= new`, or if `new_text` is invalid while `existing` is valid.
 pub fn save_action(existing: Option<&str>, new_text: &str) -> SaveAction {
-    let new = parse_level_key(new_text);
-    let old = existing.and_then(parse_level_key);
+    let new = GraphwarCampaignControl::get_level_as_int(new_text);
+    let old = existing.and_then(GraphwarCampaignControl::get_level_as_int);
     let skip = match (new, old) {
         (Some(n), Some(o)) => n <= o,
         (None, Some(_)) => true,
@@ -422,6 +416,7 @@ pub struct GraphwarCampaignControl {
 }
 
 impl GraphwarCampaignControl {
+    /// Parse the final underscore-separated field without trimming it.
     pub fn get_level_as_int(level_name: &str) -> Option<u32> {
         let parts = level_name.split("_").collect::<Vec<_>>();
         parts.last()?.parse::<u32>().ok()

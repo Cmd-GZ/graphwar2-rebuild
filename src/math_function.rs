@@ -168,14 +168,6 @@ impl MathFunction {
         self.tokens
     }
 
-    pub fn len(&self) -> usize {
-        self.tokens.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.tokens.is_empty()
-    }
-
     /// Evaluate the root prefix tree at `(x, y, dy)`.
     pub fn evaluate(&self, x: f64, y: f64, dy: f64) -> f64 {
         self.evaluate_recursive(x, y, dy, &mut 0)

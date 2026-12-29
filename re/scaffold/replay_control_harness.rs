@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-use gw2_rebuild::graphwar_replay_control::{extract_replay_entry_info, LoadedGame, ReplayEntryInfo};
+use gw2_rebuild::graphwar_replay_control::{replay_entry, LoadedGame, ReplayEntryInfo};
 use gw2_rebuild::graphwar_replay_reader::GraphwarReplayReader;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 
@@ -140,8 +140,9 @@ impl<N: Clone, C> ReplayScreenHarness<N, C> {
         host: &mut impl ReplayScreenHost<Node = N, Container = C>,
         file_name: String,
     ) -> ReplayProcessStep<N> {
+        let info = ReplayEntryInfo::with_defaults(file_name.clone());
         let events = host.load_game(&self.replay_reader, &file_name);
-        let info = extract_replay_entry_info(&file_name, &events);
+        let info = replay_entry(info, &file_name, events);
         if info.game_name.is_empty() {
             return ReplayProcessStep::SkippedEmptyGameName { file_name };
         }

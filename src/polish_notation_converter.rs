@@ -6,9 +6,6 @@
 
 use crate::Token;
 
-// Shared precedence table with `FunctionToken::precedes`.
-pub use crate::function_token::PRECEDENCE;
-
 /// Bitmask of token tags that are not binary operators:
 /// variables (`X`, `Y`, `DY`), unary minus, unary math functions, and `CONST`.
 pub const MASK_NOT_BINARY: u64 = 0x3fe27;

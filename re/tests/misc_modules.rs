@@ -24,7 +24,7 @@ mod function_token_tests {
     use gw2_rebuild::{function_token as ft, E, PI};
 
     fn tok(s: &str) -> Token {
-        ft::new(s).unwrap_or_else(|| panic!("{s:?} 应该能切出 token"))
+        Token::new(s).unwrap_or_else(|| panic!("{s:?} 应该能切出 token"))
     }
 
     #[test]
@@ -90,21 +90,21 @@ mod function_token_tests {
         assert_eq!(tok("n"), Token::CONST(PI));
         assert_eq!(tok("e"), Token::CONST(E));
         // "pi" 在 MathFunction::new 里已被换成 "n"，但这一臂原版仍在（死臂），行为一致
-        assert_eq!(tok(ft::PI_ALIAS_UNREACHABLE), Token::CONST(PI));
+        assert_eq!(tok("pi"), Token::CONST(PI));
     }
 
     #[test]
     fn caret_alias_is_tag_8() {
-        assert_eq!(ft::new_with_caret_alias("\u{02c6}"), Some(Token::POW));
+        assert_eq!(Token::new("\u{02c6}"), Some(Token::POW));
         // 普通 ^ 也还是 8
-        assert_eq!(ft::new_with_caret_alias("^"), Some(Token::POW));
+        assert_eq!(Token::new("^"), Some(Token::POW));
     }
 
     #[test]
     fn unrecognised_fragment_has_no_token() {
         // 原版返回 tag 20；FunctionToken 只到 19，所以映射成 None
-        assert_eq!(ft::new("%"), None);
-        assert_eq!(ft::new("xyz"), None);
+        assert_eq!(Token::new("%"), None);
+        assert_eq!(Token::new("xyz"), None);
     }
 }
 
@@ -125,16 +125,14 @@ mod polish_tests {
     //!   非 CONST token 的 value 槽是堆上残留（实测，见脚本文件头口径第 1 条）。
     //! * **不能**改用 `MathFunction::new 0x4ed670` 的输出当真值：那条路径是「文本 → 分词 → reorder」，
     //!   多了一趟分词（`-x` 在解析器路径上分词成 tag 5 `UnaryMinus`，而这里的输入是
-    //!   `ft::new("-")` = tag 4 `Sub`）——两份口径不同，混用会把分词器的行为记成转换器的行为。
+    //!   `Token::new("-")` = tag 4 `Sub`）——两份口径不同，混用会把分词器的行为记成转换器的行为。
 
     use super::{token_tag, Token};
-    use gw2_rebuild::function_token as ft;
-    use gw2_rebuild::polish_notation_converter::{
-        self as pnc, PolishNotationConverter, PRECEDENCE,
-    };
+    use gw2_rebuild::function_token::PRECEDENCE;
+    use gw2_rebuild::polish_notation_converter::{self as pnc, PolishNotationConverter};
 
     fn infix(s: &[&str]) -> Vec<Token> {
-        s.iter().map(|t| ft::new(t).expect("token")).collect()
+        s.iter().map(|t| Token::new(t).expect("token")).collect()
     }
 
     fn to_prefix(s: &[&str]) -> Vec<Token> {
@@ -289,8 +287,8 @@ mod polish_tests {
     ///   （补洞的是转换器，不是分词器）。
     #[test]
     fn raw_sub_and_contextual_minus_are_distinct() {
-        assert_eq!(ft::new("-").unwrap(), Token::SUBTRACT);
-        assert_ne!(ft::new("-").unwrap(), Token::UNARY_MINUS);
+        assert_eq!(Token::new("-").unwrap(), Token::SUBTRACT);
+        assert_ne!(Token::new("-").unwrap(), Token::UNARY_MINUS);
         // 真值 M11：4 17:0 0
         assert_reorder(
             &["-", "x"],

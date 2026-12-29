@@ -81,14 +81,13 @@ impl PlayerConfigFile for File {
         self.active_write = self.opened;
         self.opened
     }
-    fn store_string(&mut self, text: &str) {
+    fn finish_write(&mut self, text: String) {
         assert!(self.active_write);
-        self.writes.push(text.into());
-    }
-    fn close(&mut self) {
+        self.writes.push(text.clone());
         assert!(self.active_write && !self.active_read);
         self.active_write = false;
         self.closes += 1;
+        drop(text);
     }
 }
 
@@ -105,10 +104,12 @@ impl PlayerConfigReadFile for File {
         assert!(self.active_read);
         self.file_text.clone().expect("open_read succeeded")
     }
-    fn close(&mut self) {
+    fn finish_read(&mut self, text: String) {
         assert!(self.active_read && !self.active_write);
+        assert_eq!(self.file_text.as_deref(), Some(text.as_str()));
         self.active_read = false;
         self.closes += 1;
+        drop(text);
     }
 }
 

@@ -133,16 +133,8 @@ pub fn format_replay_timestamp(file_name: &str) -> String {
     dt.format(TIMESTAMP_FORMAT).to_string()
 }
 
-/// Scans `events` in order and extracts the [`ReplayEntryInfo`] metadata for `file_name`.
-pub fn extract_replay_entry_info(file_name: &str, events: &[EventInfo]) -> ReplayEntryInfo {
-    replay_entry(
-        ReplayEntryInfo::with_defaults(file_name.to_owned()),
-        file_name,
-        events.iter().cloned(),
-    )
-}
-
-fn replay_entry(
+/// Fill a row from the queued file name and the events owned by its reader.
+pub fn replay_entry(
     mut info: ReplayEntryInfo,
     file_name: &str,
     events: impl IntoIterator<Item = EventInfo>,

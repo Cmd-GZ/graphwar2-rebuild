@@ -1,8 +1,8 @@
     use super::*;
     use crate::_scaffold::history_probe::History;
     use crate::_scaffold::re_meta::function_history_recorder::{
-        is_fire_event, is_function_info_event, EVENT_FIRE_TAG, PLAYER_ID_OFFSET, RECORD_SIZE,
-        SOLDIER_ID_OFFSET, SUBSCRIPTION_NAME_LEN, TEXT_OFFSET,
+        is_fire_event, is_function_info_event, EVENT_FIRE_TAG, EVENT_FUNCTION_INFO_TAG,
+        PLAYER_ID_OFFSET, RECORD_SIZE, SOLDIER_ID_OFFSET, SUBSCRIPTION_NAME_LEN, TEXT_OFFSET,
     };
 
     #[test]
@@ -74,6 +74,11 @@
         assert_eq!(h.subscribed.len(), 1);
         assert_eq!(SUBSCRIPTION_NAME.len(), SUBSCRIPTION_NAME_LEN);
         assert_eq!(EVENT_FUNCTION_INFO_TAG, 0x8000_0000_0000_0023);
+        assert_eq!(
+            EVENT_FUNCTION_INFO_TAG,
+            crate::_scaffold::re_meta::graphwar_event::TAG_BASE
+                | u64::from(ge::Event::FunctionInfo.wire_tag()),
+        );
         assert!(h.outbox.is_empty());
         assert!(h.is_empty());
     }

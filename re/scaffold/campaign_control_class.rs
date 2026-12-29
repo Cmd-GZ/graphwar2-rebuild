@@ -173,18 +173,11 @@ impl GwCampaignControl {
         out
     }
 
-    /// 解析 `level_<n>` 命令键（原版 `0x417ef0` / 命令分派 `0x499740` 的 21 条比较）。
-    ///
-    /// 语义**逐位**（`docs/10` §1）：`rsplit('_')` 取最后一段
-    /// 再 `parse::<u32>()` —— **不宽容**：`"level_20\n"` 的最后一段是 `"20\n"` ⇒ 失败。
-    /// 失败返回 `-1`（原版在 `get_current_level` 里三次 `unwrap` ⇒ **会 panic**；
-    /// 这里不 panic，把"原版会炸"留在文档里）。
-    ///
-    /// 改前 `app.gd` 用 `int(cmd.substr(len))` —— **宽容**解析：`"level_x"` 会得到 `0`
-    /// ⇒ 静默选中第 0 关，而真值那一步是解析失败。这是一处**语义错**（`docs/06-verification.md` (6-118.4)）。
+    /// Parse the final field using the same method as the save reader.
+    /// The diagnostic binding exposes `None` as `-1`.
     #[func]
     fn parse_level_key(text: GString) -> i64 {
-        match cc::parse_level_key(text.to_string().as_str()) {
+        match cc::GraphwarCampaignControl::get_level_as_int(text.to_string().as_str()) {
             Some(n) => n as i64,
             None => -1,
         }

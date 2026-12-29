@@ -8,6 +8,7 @@ Only fixed sample data. No real replays, file system scans or Godot sessions.
 
 import argparse
 import struct
+from functools import cached_property
 from pathlib import Path
 
 from gdext_layout import linux_player_layout
@@ -158,19 +159,43 @@ class PlayerTree(PlayerNodes):
 
 
 class Player(PlayerTree):
-    def __init__(self, path):
+    @cached_property
+    def legacy(self):
+        if any(n.endswith("::GraphwarReplayScreenControl::new") for _, n in self.symbols):
+            from replay_row_legacy import LegacyReplay
+
+            return LegacyReplay(self, row=self.observe_row)
+
+    def pick(self, suffix):
+        if self.legacy:
+            method = suffix.partition("::<")[0]
+            if method in self.legacy.methods:
+                return self.legacy.methods[method]
+            if suffix.startswith("::") and " as " not in suffix and suffix != "::GString>::is_empty":
+                suffix = suffix.replace(">::", "::", 1)
+        return super().pick(suffix)
+
+    def __init__(self, path, *, observe_row=False):
+        self.observe_row = observe_row
         super().__init__(path)
         self.ctor = self.pick("::GraphwarReplayScreenControl>::new")
+        cyclic, self.lookup = self.constructor_sites()
+        self.watch(cyclic, lambda *_: self.events.append("cyclic"))
+        self.watch(self.lookup, self.record_visit)
+
+    def constructor_sites(self):
+        if self.legacy:
+            self.hook(self.legacy.node, self.check_node)
+            return self.legacy.cyclic, self.legacy.lookup
         (cyclic,) = {
             pc for pc, n in self.symbols if "::GraphwarReplayScreenControl>>>::new_cyclic_in::" in n
         }
-        (self.lookup,) = {
+        (lookup,) = {
             pc
             for pc, n in self.symbols
             if "::get_node_by_name_rec::<" in n and n.endswith("::VBoxContainer>")
         }
-        self.watch(cyclic, lambda *_: self.events.append("cyclic"))
-        self.watch(self.lookup, self.record_visit)
+        return cyclic, lookup
 
     def check_node(self, u):
         op = self.rd(u.reg_read(SI), u.reg_read(DX)).decode()

@@ -9,7 +9,6 @@ pub use crate::graphwar_mode_manager::FunctionMode as Mode;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-pub use crate::graphwar_shot_calculator::point_budget;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct V32(i32, i32);

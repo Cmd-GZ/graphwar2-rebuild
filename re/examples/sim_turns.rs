@@ -523,7 +523,7 @@ fn geometry(path: &str) {
         let (sx, sy) = pts[stopi];
         // 路径是"正常终止"（撞障碍 / 出边界 / 点数用尽）还是"采样提前中止"？
         // 提前中止 = 折长二分在 100 次内没收敛 ⇒ 我们的采样器放弃了，真游戏没有。
-        let n_budget = gw2_rebuild::graphwar_path_calculator::point_budget(step) as usize;
+        let n_budget = gw2_rebuild::graphwar_shot_calculator::point_budget(step) as usize;
         let normal_end = blocked as usize
             + (sx.abs() > 24.99) as usize
             + (sy.abs() > 14.99) as usize

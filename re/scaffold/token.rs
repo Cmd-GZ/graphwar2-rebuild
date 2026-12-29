@@ -112,7 +112,15 @@ impl FunctionToken {
     }
 }
 
-impl crate::math_function::MathFunction {
+impl MathFunction {
+    pub fn len(&self) -> usize {
+        self.tokens.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
     /// Compatibility spelling for the original `evaluate` entry.
     pub fn eval(&self, x: f64, y: f64, dy: f64) -> f64 {
         self.evaluate(x, y, dy)

@@ -27,7 +27,7 @@ use gw2_rebuild::graphwar_lan_vbox::{
 };
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_replay_control::{
-    extract_replay_entry_info, format_replay_timestamp, LoadedGame, ReplayEntryInfo,
+    format_replay_timestamp, replay_entry, LoadedGame, ReplayEntryInfo,
     DEFAULT_AXIS_MODE, DEFAULT_FUNCTION_MODE, DEFAULT_TIME_MODE, DEFAULT_TURN_MODE, ENTRY_INFO_SIZE,
     RC_INNER_SIZE, STRUCT_SIZE,
 };
@@ -902,9 +902,11 @@ fn replay_control_defaults_event_scanning_latest_wins_and_skip_guards() {
     assert_eq!(DEFAULT_TIME_MODE, TimeMode::Timer1m);
 
     // 1. 仅含 GameNameInfo 时四个模式必须等于二进制初值 0x01030000
-    let default_info = extract_replay_entry_info(
-        "1782640359",
-        &[ev("GameNameInfo", "\"game_name\":\"Default Modes\"", 2)],
+    let name = "1782640359";
+    let default_info = replay_entry(
+        ReplayEntryInfo::with_defaults(name.to_owned()),
+        name,
+        vec![ev("GameNameInfo", "\"game_name\":\"Default Modes\"", 2)],
     );
     assert_eq!(
         default_info,
@@ -921,9 +923,11 @@ fn replay_control_defaults_event_scanning_latest_wins_and_skip_guards() {
     );
 
     // 2. 同类事件多次出现：以最后一条为准（包括 TurnLimitInfo 从 Some 回到 None）
-    let latest_wins = extract_replay_entry_info(
-        "1782640433",
-        &[
+    let name = "1782640433";
+    let latest_wins = replay_entry(
+        ReplayEntryInfo::with_defaults(name.to_owned()),
+        name,
+        vec![
             ev("GameNameInfo", "\"game_name\":\"Graphwar Game\"", 2),
             ev("AxisModeInfo", "\"axis_mode\":\"NoAxis\"", 2),
             ev(
@@ -1263,9 +1267,10 @@ fn check_replay_list(frozen: bool) {
             host.icon_before_limit = None;
             let before = host.time_button_lookups;
             let name = step.file;
-            let info = extract_replay_entry_info(
+            let info = replay_entry(
+                ReplayEntryInfo::with_defaults(name.clone()),
                 &name,
-                host.files.get(&name).map(Vec::as_slice).unwrap_or_default(),
+                host.files.get(&name).cloned().unwrap_or_default(),
             );
             assert_eq!(info.game_name, step.game, "{name}");
             assert_eq!(info.replay_name, step.replay, "{name}");

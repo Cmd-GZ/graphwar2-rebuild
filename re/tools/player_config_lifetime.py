@@ -32,9 +32,56 @@ BEFORE_FFI = {
     "768f78ae53591e55f41c00071a66c66cf069c2c0edac795587fa93ffb4940109",
 }
 CONFIG = "<gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig>::"
+LEGACY = "gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig::"
 GSTRING = "godot_core::builtin::strings::gstring::GString"
 PATH = "user://player.config"
 FALLBACK = "FALLBACK-12345678"
+
+
+def legacy_profile(m):
+    """Recover erased type arguments from the Rust 1.96 config call paths."""
+    from gdext_legacy_calls import LegacyCalls
+
+    graph = LegacyCalls(m)
+    check(not any(n.startswith(CONFIG) for _, n in m.symbols), "mixed config symbols")
+
+    def typed(pc, kind):
+        arg = f"<&{kind} as godot_core::meta::args::as_arg::AsArg<{GSTRING}>>::into_arg"
+        check(graph.called(pc, f"AsArg<{GSTRING}>>::into_arg") == m.one(arg),
+              ("legacy config argument", hex(pc), kind))
+        return pc
+
+    new, load, save = (m.one(LEGACY + action) for action in ("new", "load", "save"))
+    check(graph.called(new, LEGACY + "load") == load, "legacy config load")
+    read = graph.called(load, "::PlayerConfigReadFile>::get_as_text")
+    close = graph.called(load, "::PlayerConfigReadFile>::finish_read")
+    # Some builds inline finish_write into save.
+    write = "::PlayerConfigFile>::finish_write"
+    output = graph.called(save, write) if graph.matching(write) else save
+    op = typed(graph.called(load, "::FileAccess::open"), "str")
+    check(graph.called(save, "::FileAccess::open") == op, "legacy open instance")
+
+    # One erased check_rtti name covers many Godot classes. Follow only
+    # those reached by this config and verify the actual class_id callees.
+    rtti = graph.matching("::RawGd<T>::check_rtti")
+    reached = {pc: set(graph.targets(pc)) & rtti for pc in (load, save, read, close, output)}
+    classes = {}
+    for pc in set.union(*reached.values()):
+        owner = graph.class_id(pc)
+        check(owner not in classes, ("duplicate config RTTI", owner))
+        classes[owner] = pc
+    check(classes.keys() == {"Os", "FileAccess", "RefCounted"}, ("legacy config RTTI", classes))
+    file, ref, os = (classes[k] for k in ("FileAccess", "RefCounted", "Os"))
+    check(reached[read] == {file} and reached[close] == {file, ref}
+          and reached[load] == {os, ref} and reached[output] == {file, ref}
+          and (output == save or reached[save] == {ref}), "legacy config RTTI owners")
+    return dict(
+        new=new, load=load, save=save, rtti=classes, open=op,
+        store=typed(graph.called(output, "::FileAccess::store_string"), "alloc::string::String"),
+        has=typed(graph.called(load, "::Os::has_environment", 2), "str"),
+        get=typed(graph.called(load, "::Os::get_environment", 2), "str"),
+        reserve=graph.called(save, "::RawVecInner<A>::reserve::do_reserve_and_handle", 15),
+    )
 
 
 class InlineMethods:
@@ -167,8 +214,36 @@ class Profile(CampaignGuest):
         check(not self.loading and u.reg_read(DI) == self.config, "unexpected save receiver")
         self.at_save.append(self.state())
 
+    def install_legacy(self, path):
+        m = self.vm
+        check(not self.borrowed, "unverified borrowed legacy config")
+        sites = legacy_profile(m)
+        self.new, self.saves = sites["new"], [sites["save"]]
+        self.local_new = self.local_save = self.rtti = True
+        self.binding = m.one("godot_ffi::binding::single_threaded::BindingStorage::storage::BINDING")
+        layout = linux_player_layout(m, path, self.binding)
+        m.wr(self.binding + layout.live, b"\1")
+        self.observe(sites["load"], self.local_config)
+        self.observe(sites["reserve"], self.reserve)
+        self.hook(sites["rtti"]["FileAccess"], self.noop)
+        self.hook(sites["rtti"]["Os"], self.noop)
+        self.hook(sites["rtti"]["RefCounted"], self.ref_check)
+        self.hook(sites["open"], self.open)
+        self.hook(sites["store"], self.store)
+        self.hook(sites["has"], self.has_env)
+        self.hook(sites["get"], self.get_env)
+        self.hook(m.pick("::FileAccess::get_as_text"), self.read)
+        self.hook(m.pick("::FileAccess::close"), self.close)
+        self.hook(m.pick("::RefCounted::unreference"), self.unref)
+        self.hook(m.pick("::BindingStorage::ensure_main_thread"), self.noop)
+        self.hook(m.pick("::GString as core::fmt::Display>::fmt"), self.display)
+        self.hook(m.pick("::Os as godot_core::obj::traits::Singleton>::singleton"), self.os)
+        self.observe(m.one("<alloc::string::String as core::clone::Clone>::clone"), self.clone)
+
     def install_player(self, path):
         m = self.vm
+        if any(n.startswith(LEGACY) for _, n in m.symbols):
+            return self.install_legacy(path)
 
         def entries(method):
             hits = sorted({pc for pc, n in m.symbols if n == CONFIG + method

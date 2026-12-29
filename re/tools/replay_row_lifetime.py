@@ -316,8 +316,25 @@ def receiver_save(proc, restore, root_reg):
     alloc, save = proc[i : i + 2]
     sp, frame = alloc.op_str.split(", ")
     eq((alloc.mnemonic, sp), ("sub", "rsp"))
-    slot, source = save.op_str.split(", ")
-    eq((save.mnemonic, source), ("mov", "rdi"))
+    moves = [save]
+    source = "rdi"
+    j = i + 1
+    if (save.mnemonic, save.op_str) == ("mov", "r13, rdi"):
+        # Across the interrupt check the receiver lives in a callee-saved register.
+        source = "r13"
+        for j in range(i + 2, restore):
+            ins = proc[j]
+            if ins.mnemonic == "mov" and re.fullmatch(r"qword ptr \[rsp[^\]]*\], r13", ins.op_str):
+                break
+            writes = {ins.reg_name(r) for r in ins.regs_access()[1]}
+            if ins.mnemonic != "call" and writes & {"r13", "r13d", "r13w", "r13b", "rsp", "esp", "sp", "spl"}:
+                raise ValueError(("receiver clobbered before spill", hex(ins.address)))
+        else:
+            raise ValueError("receiver spill missing")
+        save = proc[j]
+        moves.append(save)
+    slot, value = save.op_str.split(", ")
+    eq((save.mnemonic, value), ("mov", source))
     dest = save.operands[0]
     eq((dest.type, dest.size, dest.mem.base, dest.mem.index), (X86_OP_MEM, 8, X86_REG_RSP, 0))
     offset = dest.mem.disp
@@ -328,7 +345,7 @@ def receiver_save(proc, restore, root_reg):
 
     # Reject reuse of this slot, accounting for temporary stack arguments.
     depth = 0
-    for ins in proc[i + 2 : restore]:
+    for ins in proc[j + 1 : restore]:
         if ins.mnemonic == "push":
             depth += 8
         elif ins.op_str.startswith("rsp, "):
@@ -339,7 +356,7 @@ def receiver_save(proc, restore, root_reg):
                 if op.mem.index or (start < offset + 8 and offset < start + op.size):
                     raise ValueError(("root spill may be overwritten", hex(ins.address)))
     eq(depth, 0)
-    return save.address, save.address + save.size
+    return [(move.address, move.address + move.size) for move in moves]
 
 
 def restored_limit(proc, index, root_reg, limit_reg, texture_slot):
@@ -410,6 +427,7 @@ class Browser(Player):
         ]
         eq([row[2] for row in code[index + 1 : index + 3]], ["dec", "inc"])
         self.save = None
+        self.reload_root = False
         self.reload_limit = False
         if self.stop == code[index + 4][0]:
             if proc[index + 3].mnemonic == "movabs":
@@ -421,11 +439,28 @@ class Browser(Player):
                 self.save = receiver_save(proc, index + 3, root_reg)
         else:
             eq(self.stop, code[index + 3][0])
+            load = proc[index + 3]
+            if load.mnemonic == "mov" and load.op_str.startswith(f"{root_reg}, qword ptr [rsp"):
+                # The two reloads for the controller and loader must use this same slot.
+                first = next(i for i, op in enumerate(proc) if op.address == self.start)
+                eq((proc[first - 1].mnemonic, proc[first - 1].op_str), ("mov", load.op_str))
+                (second,) = [
+                    i for i in range(first + 1, index)
+                    if proc[i].mnemonic == "mov" and proc[i].op_str == load.op_str
+                ]
+                after = proc[second + 1]
+                eq(after.mnemonic, "mov")
+                eq(after.op_str.split(", ")[1], f"qword ptr [{root_reg} + {self.texture_slot:#x}]")
+                self.save = receiver_save(proc, index + 3, root_reg)
+                self.reload_root = True
+                self.start, self.stop = proc[first - 1].address, proc[index + 4].address
         self.watch(site, self.enter)
         self.update = self.pick("::GraphwarReplayScreenControl>::update")
 
     def __init__(self, path, *, previous=False, previous_gstrings=False):
-        super().__init__(path)
+        super().__init__(path, observe_row=True)
+        if self.legacy:
+            eq(previous or previous_gstrings, False)
         self.previous = previous
         # Both load_impl and decrement_mut return a success niche in the low word.
         self.rustc_196 = rustc_196(path)
@@ -468,17 +503,24 @@ class Browser(Player):
             )
             return addr
 
-        for pc, name in self.symbols:
-            if name.endswith(("::Label>>::check_rtti", "::Button>>::check_rtti")):
-                self.hook(pc, self.args.check_rtti)
-            elif name.endswith(">>::check_rtti"):
-                self.hook(pc, lambda _: 0)
+        if self.legacy:
+            for pc, ty in self.legacy.rtti.items():
+                self.hook(pc, self.args.check_rtti if ty in ("Label", "Button") else lambda _: 0)
+        else:
+            for pc, name in self.symbols:
+                if name.endswith(("::Label>>::check_rtti", "::Button>>::check_rtti")):
+                    self.hook(pc, self.args.check_rtti)
+                elif name.endswith(">>::check_rtti"):
+                    self.hook(pc, lambda _: 0)
         for name in ("GraphwarButton", "Label", "Button"):
-            self.hook(choose("::GraphwarNodes>::get_node_by_name_rec::<", "::" + name + ">"), self.child)
+            addr = self.legacy.children[name] if self.legacy else choose(
+                "::GraphwarNodes>::get_node_by_name_rec::<", "::" + name + ">"
+            )
+            self.hook(addr, self.child)
         self.fill_modes()
         self.hook("::RefCounted>::init_ref", self.texture_ref)
         self.watch(
-            choose(
+            self.legacy.insert if self.legacy else choose(
                 "<hashbrown::map::HashMap<alloc::string::String, ",
                 "::Control>, std::hash::random::RandomState>>::insert",
             ),
@@ -651,9 +693,12 @@ class Browser(Player):
         keys = (("Axis", 3), ("Function", 0), ("Turn", 0), ("Time", 1))
         for i, (mode, key) in enumerate(keys):
             entry = self.texture + 24 + i * 48
-            (pc,) = {
-                pc for pc, n in self.symbols if "::hash_one::<&" in n and n.endswith(f"::{mode}Mode>")
-            }
+            if self.legacy:
+                pc = self.legacy.modes[i]
+            else:
+                (pc,) = {
+                    pc for pc, n in self.symbols if "::hash_one::<&" in n and n.endswith(f"::{mode}Mode>")
+                }
             control = self.alloc(16 * 24 + 32, 16) + 16 * 24
             self.wr(entry, words(control, 15, 13, 1, 0x1234, 0x5678))
             h = self.invoke(pc, entry + 32, self.block(bytes([key]), 1))
@@ -700,11 +745,12 @@ class Browser(Player):
         sp = self.STACK_BASE + self.STACK_SIZE - 0x2000
         self.uc.reg_write(SP, sp)
         if self.save:
-            # Execute the guest's store with the frame already allocated.
+            # Execute the guest's receiver moves with the frame already allocated.
             self.uc.reg_write(DI, self.owner)
-            self.uc.emu_start(*self.save, count=1)
-            eq(self.uc.reg_read(IP), self.save[1])
-        self.uc.reg_write(self.root_reg, self.owner)
+            for start, end in self.save:
+                self.uc.emu_start(start, end, count=1)
+                eq(self.uc.reg_read(IP), end)
+        self.uc.reg_write(self.root_reg, 0 if self.reload_root else self.owner)
         self.uc.reg_write(self.limit_reg, 2**63 - 1)
         self.uc.emu_start(self.start, self.stop, timeout=10000000)
         eq(self.uc.reg_read(IP), self.stop)

@@ -23,9 +23,6 @@ pub(crate) fn format_offset(c: f64) -> String {
     out
 }
 
-/// Total byte count of the obstacle pixel mask buffer.
-pub const MASK_BYTES: usize = GRID_COLS * GRID_ROWS;
-
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__tests.rs"]
 mod tests;

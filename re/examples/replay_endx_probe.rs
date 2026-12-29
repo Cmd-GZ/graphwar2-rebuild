@@ -16,7 +16,7 @@
 use gw2_rebuild::_scaffold::diffconv::{corrected_function, mode_of};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};
 use gw2_rebuild::_scaffold::sampler::calculate;
-use gw2_rebuild::graphwar_path_calculator::point_budget;
+use gw2_rebuild::graphwar_shot_calculator::point_budget;
 
 fn main() {
     let mut dir = gw2_rebuild::_scaffold::replaydiff::default_corpus_dir();

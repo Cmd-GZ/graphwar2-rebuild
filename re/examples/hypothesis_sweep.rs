@@ -44,7 +44,8 @@ use gw2_rebuild::_scaffold::replaydiff::{
     compare_batch, split_batches, Batch, Inputs, Kind, Msg, Policy, Replay, ShotInput,
 };
 use gw2_rebuild::_scaffold::offline_match::Match;
-use gw2_rebuild::graphwar_path_calculator::{point_budget, Mode};
+use gw2_rebuild::graphwar_path_calculator::Mode;
+use gw2_rebuild::graphwar_shot_calculator::point_budget;
 use gw2_rebuild::_scaffold::shot_settle::{
     explosion_point, resolve_points_owned, ShotOutcome, Target,
 };

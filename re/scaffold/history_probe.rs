@@ -1,6 +1,7 @@
 //! 旧装配探针。实际客户端使用 `FunctionHistoryRecorder` 和共享事件处理器。
 
-use crate::function_history_recorder::{FunctionData, EVENT_FUNCTION_INFO_TAG, SUBSCRIPTION_NAME};
+use crate::_scaffold::re_meta::function_history_recorder::EVENT_FUNCTION_INFO_TAG;
+use crate::function_history_recorder::{FunctionData, SUBSCRIPTION_NAME};
 
 /// 本模块**会发**的事件种类 —— **一个都没有**（"发 0 条"是正面证据，见模块文档）。
 ///

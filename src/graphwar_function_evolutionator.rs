@@ -129,11 +129,6 @@ pub struct FunctionResult {
 }
 
 impl FunctionResult {
-    /// Constructs an unscored individual with `score = 0.0` and `dist = DIST_SENTINEL`.
-    pub fn new(tokens: Vec<Token>) -> Self {
-        Self { function: MathFunction::from_tokens(tokens), score: 0.0, dist: DIST_SENTINEL, hits: 0, esi: 0 }
-    }
-
     /// Constructs an individual initialized with `eval`.
     pub fn with_evaluation(tokens: Vec<Token>, eval: Evaluation) -> Self {
         Self { function: MathFunction::from_tokens(tokens), score: eval.score, dist: eval.dist, hits: eval.hits, esi: eval.esi }
@@ -147,14 +142,6 @@ impl FunctionResult {
             hits: self.hits,
             esi: self.esi,
         }
-    }
-
-    /// Overwrites the stored evaluation components.
-    pub fn set_evaluation(&mut self, eval: Evaluation) {
-        self.score = eval.score;
-        self.dist = eval.dist;
-        self.hits = eval.hits;
-        self.esi = eval.esi;
     }
 }
 
@@ -429,13 +416,6 @@ impl GraphwarFunctionEvolutionator {
         let pos = self.positions.lock().unwrap().get_position(owner).unwrap_or_default();
         let flip = self.teams.lock().unwrap().get_team(owner) == Some(GraphwarTeam::Team2);
         ((pos.pos_x, pos.pos_y), flip)
-    }
-
-    /// Applies shooter-offset preparation to `tokens` (in normal mode) and evaluates it at `phase`.
-    pub fn evaluate_candidate(&mut self, tokens: &[Token], owner: u32, phase: Phase) -> Evaluation {
-        let (origin, flip) = self.shooter_origin(owner);
-        let prepared = prepare_score_function(tokens, self.mode, origin, flip);
-        self.score_function(&prepared, owner, phase.step())
     }
 
     /// Runs single-incumbent evolution (used for differential-equation mode) starting from the

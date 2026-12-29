@@ -37,11 +37,6 @@ pub enum FunctionToken {
 pub const TOKEN_PATTERN: &str =
     r"[0-9]*\.?[0-9]+|\(|\)|x|y'|y|\+|-|\*|/|\^|sqrt|log|abs|sin|cos|tan|ln|n|exp|e";
 
-/// Fragment alias for pi (`"pi"` is replaced with `"n"` before regex tokenization in full formulas).
-pub const PI_ALIAS_UNREACHABLE: &str = "pi";
-/// Modifier letter circumflex accent accepted as an exponentiation alias by fragment parsing.
-pub const CARET_ALIAS: char = 'ˆ';
-
 /// Operator precedence table indexed by [`FunctionToken`] discriminant.
 ///
 /// Smaller numbers bind tighter. Brackets have precedence `1` and are handled explicitly
@@ -104,7 +99,7 @@ impl FunctionToken {
             // Two-byte tokens
             "y'" => Self::VAR_DY,
             "ln" => Self::LN,
-            PI_ALIAS_UNREACHABLE => Self::CONST(crate::PI),
+            "pi" => Self::CONST(crate::PI),
             // Three-byte tokens
             "log" => Self::LOG,
             "abs" => Self::ABS,
@@ -117,16 +112,6 @@ impl FunctionToken {
             _ => return None,
         })
     }
-}
-
-/// Convenience wrapper around [`FunctionToken::new`].
-pub fn new(text: &str) -> Option<FunctionToken> {
-    FunctionToken::new(text)
-}
-
-/// Convenience wrapper around [`FunctionToken::new`] preserving caret-alias support.
-pub fn new_with_caret_alias(text: &str) -> Option<FunctionToken> {
-    FunctionToken::new(text)
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

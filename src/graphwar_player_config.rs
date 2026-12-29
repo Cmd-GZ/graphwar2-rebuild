@@ -234,26 +234,17 @@ impl GraphwarPlayerConfig {
 // Host interfaces for live profile I/O and test doubles.
 pub trait PlayerConfigFile {
     fn open_write(&mut self, path: &str) -> bool;
-    fn store_string(&mut self, text: &str);
-    fn close(&mut self);
 
-    /// Writes the complete profile once and closes the file.
-    fn finish_write(&mut self, text: String) {
-        self.store_string(&text);
-        self.close();
-        drop(text);
-    }
+    /// Store the complete profile and close the file before releasing the text.
+    fn finish_write(&mut self, text: String);
 }
 
 pub trait PlayerConfigReadFile {
     fn open_read(&mut self, path: &str) -> bool;
     fn get_as_text(&mut self) -> String;
-    fn close(&mut self);
 
-    fn finish_read(&mut self, text: String) {
-        self.close();
-        drop(text);
-    }
+    /// Close the file while the decoded text is still alive.
+    fn finish_read(&mut self, text: String);
 }
 
 pub trait PlayerConfigEnv {
@@ -294,16 +285,6 @@ mod godot_host {
             self.open(path, ModeFlags::WRITE)
         }
 
-        fn store_string(&mut self, text: &str) {
-            if let Some(file) = self.0.as_mut() {
-                file.store_string(text);
-            }
-        }
-
-        fn close(&mut self) {
-            self.close_file(String::new());
-        }
-
         fn finish_write(&mut self, text: String) {
             if let Some(file) = self.0.as_mut() {
                 file.store_string(&text);
@@ -322,10 +303,6 @@ mod godot_host {
                 .as_ref()
                 .map(|file| file.get_as_text().to_string())
                 .unwrap_or_default()
-        }
-
-        fn close(&mut self) {
-            self.close_file(String::new());
         }
 
         fn finish_read(&mut self, text: String) {

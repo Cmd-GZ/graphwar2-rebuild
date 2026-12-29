@@ -432,7 +432,7 @@ mod gdext_controllers_layout_truth {
     #[test]
     fn player_screen_default_does_not_require_a_godot_runtime() {
         let psc = GraphwarPlayerScreenControl::default();
-        assert_eq!(psc.config().saved_skin, "yellow");
+        assert_eq!(psc.config.borrow().saved_skin, "yellow");
         drop(psc);
     }
 

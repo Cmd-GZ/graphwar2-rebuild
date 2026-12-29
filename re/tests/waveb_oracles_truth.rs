@@ -671,10 +671,9 @@ impl PlayerConfigFile for RecordingPlayerHost {
         assert_eq!(path, "user://player.config");
         true
     }
-    fn store_string(&mut self, text: &str) {
-        self.writes.push(text.to_owned());
+    fn finish_write(&mut self, text: String) {
+        self.writes.push(text);
     }
-    fn close(&mut self) {}
 }
 
 impl ButtonIconSink for RecordingPlayerHost {

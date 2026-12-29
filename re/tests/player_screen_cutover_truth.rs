@@ -62,10 +62,9 @@ impl PlayerConfigFile for TruthHost {
         assert_eq!(path, "user://player.config");
         true
     }
-    fn store_string(&mut self, text: &str) {
-        self.writes.push(text.to_string());
+    fn finish_write(&mut self, text: String) {
+        self.writes.push(text);
     }
-    fn close(&mut self) {}
 }
 
 impl ButtonIconSink for TruthHost {
@@ -438,7 +437,7 @@ fn registered_callback_and_supplied_text_have_separate_roles() {
         assert_eq!(host.last_skin_lookup.take(), lookup);
         assert_eq!(host.painted.len(), paints);
         let ctrl = ctrl.borrow();
-        let cfg = ctrl.config();
+        let cfg = ctrl.config.borrow();
         assert_eq!(cfg.change_counter, 1);
         if skin {
             assert_eq!(cfg.saved_skin, value);

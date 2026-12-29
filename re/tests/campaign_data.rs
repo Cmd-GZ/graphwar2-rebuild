@@ -17,6 +17,7 @@
 
 #[path = "support/campaign_model.rs"]
 mod cc;
+use cc::GraphwarCampaignControl as Campaign;
 use gw2_rebuild::graphwar_level_generator as lg;
 
 #[cfg(not(feature = "player-build"))]
@@ -612,42 +613,42 @@ fn table_matches_level_manager_copy() {
 #[test]
 fn parse_level_key_is_split_then_strict_parse() {
     // 正常形状
-    assert_eq!(cc::parse_level_key("level_0"), Some(0));
-    assert_eq!(cc::parse_level_key("level_20"), Some(20));
+    assert_eq!(Campaign::get_level_as_int("level_0"), Some(0));
+    assert_eq!(Campaign::get_level_as_int("level_20"), Some(20));
     assert_eq!(
-        cc::parse_level_key("anything_7"),
+        Campaign::get_level_as_int("anything_7"),
         Some(7),
         "前缀任意，只看最后一段"
     );
     assert_eq!(
-        cc::parse_level_key(" level_3"),
+        Campaign::get_level_as_int(" level_3"),
         Some(3),
         "前导空格在最后一段之前 ⇒ 不影响"
     );
-    assert_eq!(cc::parse_level_key("level_007"), Some(7), "u32 允许前导 0");
+    assert_eq!(Campaign::get_level_as_int("level_007"), Some(7), "u32 允许前导 0");
     // 尾换行 **必须** 失败（docs/118 附录 A 的用户实测：多一个 \n 进度归零）
     assert_eq!(
-        cc::parse_level_key("level_20\n"),
+        Campaign::get_level_as_int("level_20\n"),
         None,
         "尾换行 ⇒ 解析失败（逐位要求）"
     );
-    assert_eq!(cc::parse_level_key("level_20\n\n"), None);
-    assert_eq!(cc::parse_level_key("level_20 "), None, "尾空格同样失败");
-    assert_eq!(cc::parse_level_key("level_20\r\n"), None, "CRLF 同样失败");
+    assert_eq!(Campaign::get_level_as_int("level_20\n\n"), None);
+    assert_eq!(Campaign::get_level_as_int("level_20 "), None, "尾空格同样失败");
+    assert_eq!(Campaign::get_level_as_int("level_20\r\n"), None, "CRLF 同样失败");
     // 其它失败形状
-    assert_eq!(cc::parse_level_key(""), None);
-    assert_eq!(cc::parse_level_key("level_"), None, "空尾段");
-    assert_eq!(cc::parse_level_key("level_-1"), None, "u32 不接受负号");
-    assert_eq!(cc::parse_level_key("level_abc"), None);
+    assert_eq!(Campaign::get_level_as_int(""), None);
+    assert_eq!(Campaign::get_level_as_int("level_"), None, "空尾段");
+    assert_eq!(Campaign::get_level_as_int("level_-1"), None, "u32 不接受负号");
+    assert_eq!(Campaign::get_level_as_int("level_abc"), None);
     assert_eq!(
-        cc::parse_level_key("level_4294967296"),
+        Campaign::get_level_as_int("level_4294967296"),
         None,
         "超出 u32 上界"
     );
-    // 旧名字必须是同一个语义（既有验收在用它）
+    // 兼容入口须与控制器使用同一解析规则
     assert_eq!(
         cc::get_level_as_int("level_7"),
-        cc::parse_level_key("level_7")
+        Campaign::get_level_as_int("level_7")
     );
     assert_eq!(
         cc::get_level_as_int("level_20\n"),
@@ -670,7 +671,7 @@ fn encode_save_has_no_trailing_newline_and_is_zero_based() {
             "level_{n} 不许带尾字节"
         );
         assert_eq!(
-            cc::parse_level_key(&text),
+            Campaign::get_level_as_int(&text),
             Some(n),
             "写出去必须能原样读回来"
         );
@@ -922,10 +923,10 @@ fn lm_action(existing: Option<&str>, new_text: &str) -> bool {
 
 #[test]
 fn save_cluster_matches_level_manager_copy() {
-    // ① 解析：cc::parse_level_key ≡ lm::parse_level_key
+    // ① 解析：Campaign::get_level_as_int ≡ lm::parse_level_key
     for s in SAVE_SAMPLES {
         assert_eq!(
-            cc::parse_level_key(s),
+            Campaign::get_level_as_int(s),
             lm::parse_level_key(s),
             "{s:?}：parse_level_key"
         );
@@ -943,7 +944,7 @@ fn save_cluster_matches_level_manager_copy() {
     // ③ 读：cc 的 parse 失败语义 ≡ lm::decode_save 的"失败读 0"
     for s in SAVE_SAMPLES {
         assert_eq!(
-            cc::parse_level_key(s).unwrap_or(0),
+            Campaign::get_level_as_int(s).unwrap_or(0),
             lm::decode_save(Some(s)),
             "{s:?}：decode_save"
         );

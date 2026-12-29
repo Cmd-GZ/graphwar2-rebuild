@@ -32,7 +32,8 @@
 //! ```
 
 use gw2_rebuild::_scaffold::sampler::calculate;
-use gw2_rebuild::graphwar_path_calculator::{point_budget, Mode};
+use gw2_rebuild::graphwar_path_calculator::Mode;
+use gw2_rebuild::graphwar_shot_calculator::point_budget;
 use gw2_rebuild::_scaffold::token::parse;
 use gw2_rebuild::{MAX_ABS_X, MAX_ABS_Y, SERVER_STEP};
 

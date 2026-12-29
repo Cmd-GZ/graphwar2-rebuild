@@ -38,8 +38,8 @@ pub mod campaign_control_harness;
 #[cfg(not(feature = "player-build"))]
 pub mod campaign_model {
     use crate::graphwar_campaign_control::{
-        parse_level_key, save_action, CampaignLevel, GraphwarCampaignControl, SaveAction,
-        CAMPAIGN_LEVEL_COUNT, LEVEL_INFO,
+        save_action, CampaignLevel, GraphwarCampaignControl, SaveAction, CAMPAIGN_LEVEL_COUNT,
+        LEVEL_INFO,
     };
 
     include!("campaign_level_diagnostics.rs");

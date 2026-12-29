@@ -6,9 +6,8 @@
 //!   and Windows 2.0.60 binaries).
 
 use gw2_rebuild::_scaffold::history_probe::History;
-use gw2_rebuild::function_history_recorder::{
-    FunctionData, EVENT_FUNCTION_INFO_TAG, SUBSCRIPTION_NAME,
-};
+use gw2_rebuild::_scaffold::re_meta::function_history_recorder::EVENT_FUNCTION_INFO_TAG;
+use gw2_rebuild::function_history_recorder::{FunctionData, SUBSCRIPTION_NAME};
 use gw2_rebuild::_scaffold::offline_match::{self as game, GraphwarGameStateManager, Match, Submission};
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;

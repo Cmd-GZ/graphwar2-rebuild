@@ -18735,3 +18735,30 @@ cargo build --offline --locked --release --example prefire --example placement_e
 "$P" -B re/tools/ballistic_residuals.py --check --bins "$B" --libm231 "$M" --variant-output "$V/trials.jsonl"
 "$P" -B re/tools/replay_endpoint_projection.py --snapshot "$R" --variants "$V/trials.jsonl" --libm231 "$M" --prefire "$B/prefire" --check re/fixtures/replay_endpoint_projection.json
 ```
+
+## 766. 玩家配置、关卡与回放列表中的实际调用
+
+〔观测〕研究程序曾从两个入口构造相同词元，从路径计算器导入射击器的点数预算，还能另建和重写一份 AI 候选。逐一追到调用处后，词元改用 `FunctionToken::new`，关卡编号直接用 `GraphwarCampaignControl::get_level_as_int`。评分试验和历史事件内部标签留在研究区。移除按切片克隆事件的测试入口后，研究驱动和玩家列表都把读取器交出的事件按顺序交给 `replay_entry`。没有用这些辅助项的增减推算原件独立函数数。
+
+〔观测〕原版 Linux `0x416350 / 0x417560` 读取和保存玩家配置。完成读写时文本仍在，关闭文件后才释放。删除两种文件接口的分步缺省实现和未用的玩家页借用方法，保留传入已有字符串的 `finish_read / finish_write`。这不同于删除写操作。以 Rust 1.96 的旧符号库为例，保存时此前可直接见到 `store_string`，这次经 `finish_write` 到达同一类调用。两者均核过参数和关闭顺序。
+
+〔观测〕在 Linux 上分别以 Rust 1.99.1 构建普通、录像玩家库，以 1.96.0 构建普通库的旧符号、v0 两种版本。改动前后各四库均与原件比对。旧符号不能区分所有 Godot 泛型实例。[调用解析](../tools/gdext_legacy_calls.py)从已知调用者沿直接调用和重定位槽跟到 `class_id` 与字符串参数转换，核对 `&str` 和 `&String` 的实际去向。缺失、歧义和同名错误实例均须另查。
+
+| Linux 原件与候选的同输入对照 | 本轮核对范围 |
+|---|---|
+| [玩家配置](../tools/player_config_lifetime.py) | 44 次新建或保存及 56 组长度、分隔符边界，核对文件访问和文本释放 |
+| [关卡](../tools/campaign_lifetime.py) | `0x417ef0 / 0x418170 / 0x4183b0 / 0x418820`，解析、读取、保存、显示共 88 条轨迹 |
+| [列表构造](../tools/replay_owner.py)和[单行](../tools/replay_row_lifetime.py) | 5 种节点结构，12 例共 406 项观察。另核[标题缓冲](../tools/replay_title_move.py)和[八处清理](../tools/replay_row_unwind.py)，首个按钮与其后节点查找失败时释放次序不同 |
+
+〔观测〕再从原件复核配置 110 例、关卡 91 例和数学函数 150 行夹具。四份新库的 [AI 工作线程](../tools/bot_search_inputs.py)各 19 例均对上耗字、查询、评分、分组、发送和时刻。配置与关卡分别拒绝 8 和 9 项干扰，列表拒绝 7 项。标题字节相同但缓冲区不同也被检出。〔未知〕原作者写过哪些未留下调用的便利方法，现有机器码无法判定。这里的文件和节点边界由探针提供，不代表真机的文件系统或绘制结果。
+
+复核时在仓库根令 `P=.reference/venv/bin/python`，`SO` 指向待核玩家库，`OLD` 指向上述旧符号格式的库。改动前后的玩家库分别执行。
+
+```bash
+for t in player_config_lifetime campaign_lifetime replay_owner replay_row_lifetime replay_title_move replay_row_unwind; do
+  "$P" -B "re/tools/$t.py" --check --player "$SO" || exit 1
+done
+for t in gdext_legacy_controls replay_row_legacy_controls; do
+  "$P" -B "re/tools/$t.py" --check --player "$OLD" || exit 1
+done
+```
