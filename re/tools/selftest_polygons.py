@@ -10,6 +10,8 @@ Both modes fail on a rejection, even if the group counts pass and Godot exits 0.
 import argparse
 import hashlib
 import json
+import math
+import struct
 import os
 from pathlib import Path
 import shutil
@@ -94,11 +96,51 @@ def validate_snapshot(capture, *, start):
         raise ValueError("missing observation window")
 
 
+def triangle(words):
+    return (
+        isinstance(words, list)
+        and len(words) == 6
+        and all(type(x) is int and 0 <= x < 2**32 for x in words)
+    )
+
+
+def rejected_rows(capture):
+    """Report raw reject-side observations even if no draw could be verified."""
+    rows = capture.get("rows") if isinstance(capture, dict) else None
+    if not isinstance(rows, list):
+        return None
+    total, first = 0, []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or row.get("event") != "reject":
+            continue
+        total += 1
+        if len(first) == 8:
+            continue
+        item, actual = row.get("item"), row.get("actual")
+        item = item if isinstance(item, dict) else {}
+        kind = item.get("kind")
+        note = dict(row=index, kind=kind if kind in ("effect", "arrow", "other", "unpaired") else None)
+        count = row.get("vertexCount")
+        if type(count) is int and 0 <= count < 2**53:
+            note["vertexCount"] = count
+        if triangle(actual):
+            note["actual"] = actual
+            # Never infer an owner from matching coordinates alone.
+            if triangle(item.get("words")):
+                note["sameWords"] = actual == item["words"]
+        first.append(note)
+    return dict(count=total, first=first)
+
+
 def validate_capture(capture, log, polygons):
     validate_snapshot(capture, start=False)
     seen = {}
     for row in capture["rows"]:
         item = row["item"]
+        if row["event"] not in ("sample", "reject") or item["kind"] not in ("effect", "arrow"):
+            raise ValueError("unrecognized polygon or unpaired rejection")
+        if row["event"] == "reject" and not triangle(row.get("actual")):
+            raise ValueError("missing triangle coordinates")
         if any(type(item[key]) is not int for key in ("frame", "ordinal", "draw", "submission")):
             raise ValueError("bad submission counters")
         if not (
@@ -206,6 +248,7 @@ def analyze(rc, log, script, out, capture=None, polygons=None):
     report = dict(rc=rc, watched=polygons is not None, errors=_polygon_errors(log, script))
     failures = []
     if polygons is not None:
+        report["observed_rejects"] = rejected_rows(capture)
         try:
             report["windows"] = group_windows(log, script)
             rejected = validate_capture(capture, log, polygons)
@@ -219,7 +262,11 @@ def analyze(rc, log, script, out, capture=None, polygons=None):
                 )
                 for item in rejected
             ]
-        except (AssertionError, KeyError, TypeError, ValueError) as exc:
+            if any(not math.isfinite(a) for item in report["rejected"] for a in item["areas"]):
+                raise ValueError("non-finite triangle area")
+        except (AssertionError, KeyError, TypeError, ValueError, OverflowError, struct.error) as exc:
+            report.pop("rejected", None)
+            report["observer_error"] = type(exc).__name__
             failures.append(f"observer verification failed ({type(exc).__name__})")
     try:
         report["coverage"] = verify_selftest(log, script)

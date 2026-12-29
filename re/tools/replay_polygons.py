@@ -138,10 +138,11 @@ TRACE = r"""
         return {kind:"arrow", entity:d.entity, tick:d.tick, arm, center:d.ring.slice(0,2),
                 radius:d.ring[2], fractional:d.ring[3], angle:a.angles[arm], vertices};
     }
-    function points(array) {
+    function points(array, rejection) {
         const data = array.add(8).readPointer();
-        if (data.isNull() || data.sub(16).readU64().toNumber() !== 3) return null;
-        return seq(data,6);
+        const n = data.isNull() ? 0 : data.sub(16).readU64().toNumber();
+        if (rejection) rejection.vertexCount = n;
+        return n === 3 ? seq(data, 6) : null;
     }
     Interceptor.attach(ptr(0x3ba2880), {
         onEnter(a) {
@@ -162,10 +163,12 @@ TRACE = r"""
     });
     Interceptor.attach(ptr(0x3ba2c28), {onEnter() {
         const current = calls.get(this.threadId), arg = this.context.rbx;
-        const actual = points(arg);
+        const details = {};
+        const actual = points(arg, details);
         const same = current && current.arg.equals(arg) && actual &&
                      current.item.words && actual.join() === current.item.words.join();
-        emit({event:"reject", item:same ? current.item : {kind:"unpaired"}, actual});
+        emit({event:"reject", item:same ? current.item : {kind:"unpaired"},
+              actual, vertexCount:details.vertexCount});
     }});
 C35_SNAPSHOT
 })(C35_SITES,C35_EMIT);
@@ -243,6 +246,8 @@ def check_trace(rows, expected_errors, *, both):
             assert item["kind"] not in samples
             samples.add(item["kind"])
         else:
+            # Old captures have no count. A new one must describe the same triangle.
+            assert type(r.get("vertexCount", 3)) is int and r.get("vertexCount", 3) == 3
             assert item["words"] == r["actual"]
             assert not rejected or item["submission"] > rejected[-1]["submission"]
             rejected.append(item)

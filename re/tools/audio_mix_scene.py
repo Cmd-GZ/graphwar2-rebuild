@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 
 from audio_frame_scene import PATHS, SCENE, check_ui, fixture
+from godot_audio_watch import MAX_STOPS
 from godot_expected import verify_godot_diagnostics
 from godot_pair import REPO_ROOT, isolated_home, pair
 from replay_start_scene import REPLAY_READY
@@ -94,7 +95,7 @@ def run_scene(home, program, args, environment, limit):
             if line.startswith(
                 ("MIX stopped", "Python Exception", "@@SELFTEST_DONE", "@@SELFTEST_COVERAGE")
             ):
-                reason = line[:145]
+                reason = line[:224] if line.startswith("MIX stopped") else line[:145]
                 if line.startswith(("MIX stopped", "Python Exception")):
                     break
         raise RuntimeError(
@@ -119,10 +120,13 @@ def read_counts(log, held):
     stats = json.loads(row, object_pairs_hook=counters)
     if not isinstance(stats, dict):
         raise ValueError("invalid mix record")
-    required = {"pending", "matched", "set", "stops"}
+    required = {"pending", "matched", "set", "stops", "skip_enter", "skip_step"}
     groups = ("other", "matched")
+    routes = ("mode0", "mode1", "stored", "changed")
     optional = {"other"} | {
-        f"{field}_{group}" for field in ("zero", "output", "zero_rate") for group in groups
+        f"{field}_{group}"
+        for field in ("zero", "output", "zero_rate", *routes)
+        for group in groups
     }
     if not required <= stats.keys() or stats.keys() - required - optional:
         raise ValueError("unexpected monitor fields")
@@ -133,10 +137,13 @@ def read_counts(log, held):
         not stats["set"]
         or not stats["matched"]
         or stats["pending"]
-        or stats["stops"] < 3 * paired + stats["set"]
+        or stats["stops"] > MAX_STOPS
+        or stats["stops"] != 3 * paired + stats["set"] + stats["skip_enter"] + stats["skip_step"]
     ):
         raise ValueError(f"incomplete or unexpected mix observations: {stats}")
     for group in groups:
+        if sum(stats.get(field + "_" + group, 0) for field in routes) != stats.get(group, 0):
+            raise ValueError(f"incomplete rate provenance: {stats}")
         zeros = stats.get("zero_" + group, 0)
         if stats.get("zero_rate_" + group, 0) > zeros or zeros + stats.get(
             "output_" + group, 0

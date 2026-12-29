@@ -7,12 +7,15 @@ import unittest
 from unittest.mock import patch
 
 from audio_mix_scene import check_cleanup, read_counts, read_selftest, replay_text, run_scene
-from godot_audio_watch import HZ16, HZ44, ONE, stopped
+from godot_audio_watch import HZ16, HZ44, ONE, route, stopped
 
 
 def sample(**changes):
-    stats = dict(matched=4, pending=0, stops=19, set=1)
+    stats = dict(matched=4, pending=0, set=1, skip_enter=3, skip_step=3, stored_matched=4)
+    if type(changes.get("other")) is int and changes["other"] > 0:
+        stats["mode0_other"] = changes["other"]
     stats.update(changes)
+    stats.setdefault("stops", 3 * (stats["matched"] + stats.get("other", 0)) + 7)
     return "MIX " + json.dumps(stats) + "\n"
 
 
@@ -26,11 +29,11 @@ SELFTEST 3 passed, 0 failed
 
 class MixCounts(unittest.TestCase):
     def test_stopped_conversion_inputs_survive_the_child_summary(self):
-        args = HZ16, False, 0x7FC01234, ONE, ONE, HZ44
+        args = HZ16, False, 0x7FC01234, ONE, ONE, HZ44, 2, 0x7FC01234
         report = stopped("oversized", 1 << 63, args, 0x9C2000)
         self.assertEqual(report, (
             "MIX stopped oversized step=8000000000000000 tag=0 rate=7fc01234 "
-            "pitch=3f800000 speed=3f800000 out=472c4400 cfg=467a0000 rem=1c2000"
+            "pitch=3f800000 speed=3f800000 out=472c4400 cfg=467a0000 mode=00000002 stored=7fc01234 rem=1c2000"
         ))
         for rc in (0, 255):
             proc = subprocess.CompletedProcess([], rc, REPORT + report + "\n")
@@ -56,6 +59,22 @@ class MixCounts(unittest.TestCase):
             self.assertTrue(read_counts(sample(**extra), False))
             with self.assertRaises(ValueError):
                 read_counts(sample(**extra), True)
+
+    def test_route_distinguishes_bits_from_output_mode(self):
+        self.assertEqual(route(0, 0, HZ44), "mode0")
+        self.assertEqual(route(1, HZ16, HZ16), "mode1")
+        self.assertEqual(route(2, 0x7FC01234, 0x7FC01234), "stored")
+        self.assertEqual(route(0xFFFFFFFF, 0x80000000, 0), "changed")
+        self.assertTrue(read_counts(sample(stored_matched=2, mode1_matched=1, changed_matched=1), False))
+        self.assertTrue(read_counts(sample(skip_enter=3, skip_step=1, stops=17), False))
+        for log in (
+            sample(stops=18), sample(stops=20), sample(skip_enter=4), sample(skip_step=4),
+            sample(skip_step=32768, stops=32784), sample(stored_matched=3),
+            sample(other=1, changed_other=1), sample(mode0_other=1),
+            sample().replace('"skip_step": 3, ', ""),
+        ):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                read_counts(log, False)
 
     def test_missing_or_incomplete_capture_fails(self):
         for log in (

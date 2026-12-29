@@ -109,6 +109,45 @@ class SelftestPolygons(unittest.TestCase):
         )
         geo.check_trace.assert_called_once_with(capture["rows"], 1, both=True)
 
+    def test_unverified_draws_keep_the_rejection_observation(self):
+        actual = [0, 1, 2, 3, 4, 5]
+        rows = [
+            dict(event="reject", item=dict(kind="other", submission=3, words=actual), actual=actual),
+            dict(event="reject", item=dict(kind="unpaired"), actual=actual),
+            dict(event="reject", item=dict(kind="unpaired"), actual=None, vertexCount=4),
+        ]
+        geo = SimpleNamespace(check_trace=Mock(return_value=[]))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            for i, row in enumerate(rows):
+                capture = snapshot()
+                capture["submissions"] = 3
+                capture["rows"].append(row)
+                for log in (console(), console() + "\n" + diag.POLYGON_ERROR, ""):
+                    with self.assertRaisesRegex(ValueError, "observer verification failed"):
+                        diag.analyze(0, log, TEST, path, capture, geo)
+                    saved = json.loads((path / "report.json").read_text())
+                    self.assertIn("observer_error", saved)
+                    self.assertNotIn("rejected", saved)
+                    raw = saved["observed_rejects"]
+                    self.assertEqual(raw["count"], 1)
+                    expected = dict(row=2, kind=row["item"]["kind"])
+                    if i < 2:
+                        expected["actual"] = actual
+                    else:
+                        expected["vertexCount"] = 4
+                    if i == 0:
+                        expected["sameWords"] = True
+                    self.assertEqual(raw["first"], [expected])
+        geo.check_trace.assert_not_called()
+
+    def test_failure_details_are_bounded_and_do_not_copy_arbitrary_payloads(self):
+        raw = dict(event="reject", item=dict(kind="unexpected"), actual=[False] * 6)
+        note = diag.rejected_rows(dict(rows=[raw] * 10))
+        self.assertEqual(note, dict(count=10, first=[dict(row=i, kind=None) for i in range(8)]))
+        for invalid in (None, [0] * 5, [-1] * 6, [2**32] * 6, [0.0] * 6):
+            self.assertFalse(diag.triangle(invalid))
+
     def test_no_silent_pass(self):
         geo = SimpleNamespace(check_trace=Mock(return_value=[]))
         with tempfile.TemporaryDirectory() as d:
@@ -137,7 +176,7 @@ class SelftestPolygons(unittest.TestCase):
         capture = snapshot()
         geo = SimpleNamespace(check_trace=Mock(return_value=[]))
         row = deepcopy(capture["rows"][-1])
-        row["event"] = "reject"
+        row.update(event="reject", actual=[0] * 6)
         capture["rows"].append(row)
         diag.validate_capture(capture, console(), geo)
         row["item"]["frame"] -= 1
