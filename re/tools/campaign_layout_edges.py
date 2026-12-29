@@ -90,12 +90,13 @@ def originals(*, all_layouts=False):
             m = AndroidOracle()
         elif tag == "windows":
             m = WindowsMachine()
-            m.memory_imports()
+            m.blocks = m.memory_imports()
         else:
             m = MachMachine(
                 images()["arm64" if tag == "mac_arm" else "x86_64"], lse=True
             )
-            mac_imports(m, mutexes={})
+            m.mutexes = {}
+            m.blocks = mac_imports(m, mutexes=m.mutexes)
         targets = {}
         for k in range(21) if all_layouts else LEVELS:
             table = tables[k]
@@ -118,7 +119,7 @@ def open_player(path):
                 return load_dll(path, expect_sha=False)
 
         m = DLL()
-        m.memory_imports()
+        m.blocks = m.memory_imports()
         data = m.pe.data
         tag = "windows"
     elif header[18:20] == b"\xb7\x00":

@@ -123,7 +123,7 @@ class Stopped(Exception):
     pass
 
 
-def probe(path, level, mode, ids, choice):
+def probe(path, level, mode, ids, choice, *, on_generate=None):
     m, refs, function, pcs = build(path, mode)
     init = {i: m.rq(p) for i, p in refs.items()}
     reader = {"registry": 0, "players": 4, "unknown": 0}.get(mode)
@@ -162,6 +162,8 @@ def probe(path, level, mode, ids, choice):
         this = u.reg_read(DI)
         if kind == "generate":
             check((m.rq(this), m.rq(this + 8)) == (refs[0], m.queue), "generator")
+            if on_generate is not None:
+                on_generate(m, refs, u)
         else:
             check(this == (m.handler if kind == "pump" else m.gsm), kind)
         stage.append(

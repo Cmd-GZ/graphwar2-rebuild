@@ -134,7 +134,7 @@ python3 re/tools/removal_replays.py --snapshot "$R" --json f.jsonl b.jsonl c.jso
 |---|---|---|---|
 | 内部队列与连接转发 | 逐位 / 观测 | Linux 的 74 种事件分别经直接入队和暂存核对重编码。连接探针每轮送入 26 条，24 条进入写流回调 | [06-verification.md §108](06-verification.md#108-共享事件队列与原样转发) |
 | 服务端连接与房间更新 | 观测 / 逐位 | Linux 20 槽、88 条订阅，九组脚本核对 103 步事件、连接表与每条流的帧字节。系统调用由探针提供 | [06-verification.md §24](06-verification.md#24-服务端装配与连接生命周期) |
-| 战役开局与布阵 | 观测 / 逐位 | 21 关按连接建人和分队，调用原版两组闭包并记录布局重试、路径表、待发事件及后续随机字 | [06-verification.md §25](06-verification.md#25-战役开场与布局验收) |
+| 战役开局与布阵 | 观测 / 逐位 | 21 关按连接建人和分队，调用原版两组闭包并记录布局重试、路径表、待发事件及后续随机字 | [开场](06-verification.md#25-战役开场与布局验收)、[布局回调](06-verification.md#712-布局验收怎样用完一张路径表) |
 | 函数文法、求值与 `to_text` | 逐位 / 观测 | Linux 原版 CPU 的 7,106 条矩阵与 16,821 条真实语料词元、167,489 次求值全匹配。仅 Unicorn 有 7 个 NaN 位差 | [03-function-language.md](03-function-language.md) |
 | 等弦长采点与 RK4 | 逐位 | 224 条夹具与原生机器码逐位相等 | [04-path-sampling.md](04-path-sampling.md) |
 | 本地视角与障碍刷新 | 逐位 / 观测 | 170 组视角、35 组矩形及错误输入、49 帧回调、16 组 LA8 探针。Linux 双端实播回读 11 份纹理，未测显存传输量 | [视角](06-verification.md#12-视角平面回调与障碍纹理)、[引擎回读](06-verification.md#297-棋盘绘制与障碍纹理回读) |
