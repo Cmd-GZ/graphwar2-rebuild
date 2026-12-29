@@ -486,13 +486,13 @@ impl IControl for GraphwarPlane {
         let mut entity_drawer = EntityDrawer::new_alloc();
         let mut effect_drawer = EffectDrawer::new_alloc();
         let mut parent = base.to_init_gd();
-        let mut function_drawer = FunctionDrawer::new(parent.clone(), gp::Z_OFFSET_FUNCTION);
+        let mut function_drawer = FunctionDrawer::new(parent.clone());
         parent.add_child(&axis_drawer);
         parent.add_child(&entity_drawer);
         parent.add_child(&effect_drawer);
         parent.set_clip_contents(true);
         axis_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_AXIS);
-        function_drawer.line_z_index = parent.get_z_index() + gp::Z_OFFSET_FUNCTION;
+        function_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_FUNCTION);
         entity_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_ENTITY);
         effect_drawer.set_z_index(parent.get_z_index() + gp::Z_OFFSET_EFFECT);
         let axis_drawer = axis_drawer.clone();

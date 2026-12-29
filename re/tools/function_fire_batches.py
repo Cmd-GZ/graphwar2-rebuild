@@ -123,9 +123,72 @@ def server():
     return [setup, opening, reply, fire, repeat], final, lengths, duplicate, ask
 
 
+def inline_insertion(m, new, q, modules):
+    """Run start_game_recorder when add_module was inlined into it."""
+    from module_registration import INSERT, RECORDER
+    from remote_route import decode
+
+    start, insert = m.pick(RECORDER), m.one(INSERT)
+    code, calls = decode(m, start)
+    (ctor,) = [i for i, target in calls.items() if target == new]
+    (put,) = [i for i, target in calls.items() if target == insert]
+    assert ctor < put
+    returned = code[ctor + 1].address
+    events, owners = [], []
+
+    def call(u, pc, *_):
+        assert (m.rq(q), m.rq(modules + 8)) == (25, 21)
+        assert m.rq(modules + 16) == MASK and m.rq(modules + 48) == 22
+        if pc == returned:
+            owners.append(u.reg_read(x.UC_X86_REG_RAX))
+            assert m.rq(owners[0]) == 1
+            events.append("constructed")
+            return
+        a, b, c = map(
+            u.reg_read, (x.UC_X86_REG_RDI, x.UC_X86_REG_RSI, x.UC_X86_REG_RDX)
+        )
+        if pc == new:
+            assert (a, b, c) == (m.handler, q, modules)
+            events.append("new")
+        else:
+            assert pc == insert and a == modules + 24
+            assert owners == [c] and m.rq(c) == 2
+            events.append("insert")
+
+    def borrow(u, op, addr, size, value, _):
+        assert (addr, size) == (modules + 16, 8)
+        if value & MASK == MASK:
+            assert m.rq(modules + 16) == 0 and m.rq(modules + 48) == 22
+            events.append("borrow")
+        else:
+            # The write hook runs before the guest returns the borrow.
+            assert value == 0
+            assert m.rq(modules + 16) == MASK and m.rq(modules + 48) == 23
+            events.append("release")
+
+    hooks = [
+        m.uc.hook_add(UC_HOOK_CODE, call, begin=new, end=new),
+        m.uc.hook_add(UC_HOOK_CODE, call, begin=returned, end=returned),
+        m.uc.hook_add(UC_HOOK_CODE, call, begin=insert, end=insert),
+        m.uc.hook_add(UC_HOOK_MEM_WRITE, borrow, begin=modules + 16, end=modules + 23),
+    ]
+    m.uc.ctl_flush_tb()
+    try:
+        m.invoke(start, m.client)
+    finally:
+        for hook in hooks:
+            m.uc.hook_del(hook)
+        m.uc.ctl_flush_tb()
+    assert events == ["borrow", "new", "constructed", "insert", "release"], events
+    (rc,) = owners
+    assert m.rq(rc) == 1 and m.rq(modules + 16) == 0
+    entries = [m.rq(p + 16) for p in LinuxOracle.buckets(m, modules + 24, 32)]
+    assert len(entries) == 23 and entries.count(rc) == 1
+    print("recorder inline insertion", hex(start), hex(insert))
+    return rc, insert
+
+
 def install(m, player):
-    # Recreate the mutable borrow and both count increments, then execute
-    # the original constructor and actual module installation. The guest does not start a second thread.
     def subs():
         return [
             (m.rq(b), m.rq(m.rq(v + 8)), m.rq(m.rq(v + 16) + 32))
@@ -138,8 +201,11 @@ def install(m, player):
     new, insert = 0x3D5260, 0x469C70
     if player:
         new = m.pick("::GraphwarGameRecorder>::new")
-        insert = m.pick(
+        suffix = (
             "::add_module::<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>"
+        )
+        insert = (
+            m.pick(suffix) if any(n.endswith(suffix) for _, n in m.symbols) else None
         )
     q, modules = m.queue, m.rq(m.client + 64)
     assert (m.rq(q), m.rq(modules + 8), m.rq(modules + 16), m.rq(modules + 48)) == (
@@ -148,13 +214,23 @@ def install(m, player):
         0,
         22,
     )
-    m.wr(modules + 16, pack("<Q", MASK))
-    m.wr(q, pack("<Q", 25))
-    m.wr(modules + 8, pack("<Q", 21))
-    rc = m.invoke(new, m.handler, q, modules)
-    m.invoke(insert, modules + 24, rc)
-    assert m.rq(modules + 16) == MASK and m.rq(modules + 48) == 23
-    m.wr(modules + 16, pack("<Q", 0))
+    if insert is None:
+        rc, insert = inline_insertion(m, new, q, modules)
+    else:
+        # Recreate the borrow and both count increments for separate calls.
+        m.wr(modules + 16, pack("<Q", MASK))
+        m.wr(q, pack("<Q", 25))
+        m.wr(modules + 8, pack("<Q", 21))
+        rc = m.invoke(new, m.handler, q, modules)
+        m.invoke(insert, modules + 24, rc)
+        assert m.rq(modules + 16) == MASK and m.rq(modules + 48) == 23
+        m.wr(modules + 16, pack("<Q", 0))
+    assert (m.rq(q), m.rq(modules + 8), m.rq(modules + 16), m.rq(modules + 48)) == (
+        25,
+        21,
+        0,
+        23,
+    )
     after = subs()
     assert len(after) == 101 and set(before) <= set(after)
     [(owner, callback)] = [(p, pc) for k, p, pc in after if k == 33]

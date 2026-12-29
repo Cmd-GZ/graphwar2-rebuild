@@ -10,14 +10,14 @@
 # tool_version: 2
 # binary_sha256: 9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187
 # funcstarts_sha256: b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a
-# src_tree_sha256: 3395f4ff6cb6f1298f9b16c52d9f936e1fb1775b9e613d9aa070f60bb5164c30
+# src_tree_sha256: 330df57156c704b38001001d6325ba2393da977811da1a6e684caa4776d2acdf
 # funcstarts_n: 13263
 # src_modules: 246
 # loc_structs: 2042
 # attributed_funcs: 527
 # contested_funcs: 86
 # src_files: 83
-# src_fns: 1628
+# src_fns: 1632
 # module_denom_n: 82
 module	scope	orig_funcs	contested	anchors	ours_file	ours_funcs	status	evidence	sym_funcs
 graphwar_ad_switch.rs	graphwar	6	0	3	src/graphwar_ad_switch.rs	6	观测	6 条全是 gdext 惰性注册驱动；两个 getter trampoline + owned(+0x18) 已钉死	8
@@ -38,7 +38,7 @@ graphwar_event_handler.rs	graphwar	2	0	4	src/graphwar_event_handler.rs	15	观测
 graphwar_event_queue.rs	graphwar	0	0	0	src/graphwar_event_queue.rs	11	观测	0x3d3530 按 +0x38 分流。0x3d3410 克隆暂存事件到主队尾，清暂存且保留开关。Windows 0x18cac0 出队，空时首字为高位加 74。见 docs/06 §108–109	2
 graphwar_function_evolutionator.rs	graphwar	16	0	25	src/graphwar_function_evolutionator.rs	33	观测	docs/13-ai.md。Linux 0x51eb90 构造，0x51a750 评分。tools/evolution_search_oracle.py 核对 0x51b440 和 0x51d080 完整多代搜索的候选、评分和返回种群，随机熵和时钟受控	4
 graphwar_function_input.rs	graphwar	13	2	33	src/graphwar_function_input.rs	45	观测	0x4f2200 更新回调先传原文，0x4f4250 回车只传 fire。0x4f3210/0x4f3910 光标与 0x4f44c0/0x4f4a60 同向删除共用匹配表。0x4fd4a0 切换本地/只读回合（docs/16 §32.2）	24
-graphwar_function_manager.rs	graphwar	7	0	12	src/graphwar_function_manager.rs	20	观测	0x5236e0 构造，0x456165..0x4561db 写 112 B 值。0x45638f / 0x456ce1 / 0x4569e1 发布 35/36/37。七方法、活跃窗口、淡出及事件泵的机器码对拍见 tools/function_manager_oracle.py	10
+graphwar_function_manager.rs	graphwar	7	0	12	src/graphwar_function_manager.rs	22	观测	0x5236e0 构造，0x456165..0x4561db 写 112 B 值。0x45638f / 0x456ce1 / 0x4569e1 发布 35/36/37。七方法、活跃窗口、淡出及事件泵的机器码对拍见 tools/function_manager_oracle.py	10
 graphwar_game_client.rs	graphwar	36	19	59	src/graphwar_game_client.rs	30	观测	0x517690 构造 22 个模块，69 条订阅。0x518400 追赶至首个无需推进的探测。0x516fd0 等连接有玩家，未命中时处理一帧再睡 1 ms。跨构建调用与五组完整 Linux 时序见 docs/06 §73	14
 graphwar_game_info.rs	graphwar	0	0	0	src/graphwar_game_info.rs	1	观测	九字段 GameInfo 复用同一 serde 类型。0x5060d0 键序，0x5041b0 的 +24 地址、+56 人数与 5 个枚举的位置均已复核，见 docs/06 §29。	1
 graphwar_game_recorder.rs	graphwar	2	1	4	src/graphwar_game_recorder.rs	8	观测	Linux 0x3d5260 与 Android 0x3d7e3c 注册 32 个订阅。0x3d4fa0 按客户端时钟记录，0x3d5740 写单成员 gzip 后清空，打开失败也清空。见 tools/game_recorder_oracle.py	3
@@ -83,7 +83,7 @@ graphwar_target_manager.rs	graphwar	3	0	4	src/graphwar_target_manager.rs	10	观�
 graphwar_team_manager.rs	graphwar	7	0	10	src/graphwar_team_manager.rs	16	观测	Linux 0x3c1fc0 的 32 B 管理器与两份弱订阅，0x3c1b40 平手进 Team1。0x3cbe80 直接写出 0→Team1、1→Team2。见 tools/life_team_oracle.py、docs/10 §6	9
 graphwar_texture_loader.rs	graphwar	1	0	1	src/graphwar_texture_loader.rs	34	观测	**4，不是 1**（旧记 1 是 Location 口径下限：三个 getter 从不 panic）。三张 HashMap<String,_> @ +0x150/+0x180/+0x1b0（步长 0x30、表项 0x28），按名字 memcmp，21KB 饿汉加载；唯一构造点 0x39a328 在 GraphwarRootNode 的 INode impl 里（docs/16 §31/§32）	4
 graphwar_tick_handler.rs	graphwar	2	0	3	src/graphwar_tick_handler.rs	20	逐位	Linux 0x519450、0x519530 两项查询的时长与小数位型，0x519840 推进时的计数、累计和队列字段见 docs/06 §115、§316。113 条抓包按毫秒估算命中 110 条，见 docs/14 §1	6
-graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	28	逐位	0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）	17
+graphwar_turn_manager.rs	graphwar	14	1	45	src/graphwar_turn_manager.rs	29	逐位	0x463790、0x463da0、0x462fe0 的原版样本见 tools/turn_manager_oracle.py。固定输入下核对游标、按玩家的生命查询、发出事件及截止 tick 两个 u32。同时模式按桶序发 43，先发 0 再删除无可用单位的项。跨进程哈希顺序不作逐位承诺（docs/14 §3）	17
 graphwar_version.rs	graphwar	0	0	0	src/graphwar_version.rs	1	观测	**Android 2.0.60 `.symtab`: 1 FUNC**（`graphwar_version_get_full_version` 0x3913e4）。返回**编译期常量** "2.0.60"（4 处立即数拼 6 字节 + sret 3 字）。Linux `.so` 里该模块的 Location 串 **0 次**（T109 落码，T112 补行）	1
 graphwar_video_writer.rs	graphwar	3	0	4	src/graphwar_video_writer.rs	8	观测	3 个入口。video-codecs 使用 OpenH264 和 minimp4。按启动尺寸补边，以 60 FPS 写入 Graphwar Clip 轨，关闭封装后复制 MP4 并用 FileAccess 保存。	3
 axis_drawer.rs	other	6	0	3	src/axis_drawer.rs	16	观测	3 个 pub fn / 24 常量：四档轴模式与全部数值逐条登记（docs/16 §21）	4
@@ -92,7 +92,7 @@ button_manager.rs	other	2	0	3	src/button_manager.rs	4	观测	0x3a2e10 是根节�
 effect_drawer.rs	other	11	3	17	src/effect_drawer.rs	40	观测	0x4e25b0 在 ready 中订阅效果 ID 和 tick（docs/06 §72），0x4e2f80 查询管理器再补建组。Linux 0x4ea690 / 0x4eb450 固定随机输入逐字节核对 56 B 组和 48 B 粒子的已知字段，见 docs/06 §34。现场种子未知	6
 entity_drawer.rs	other	14	6	36	src/entity_drawer.rs	52	观测	10 个函数定位：draw/ready/process/update_sprite/update_name_label/draw_offset_triangle/get_entity_{hat,name_label,face,skin}。**士兵/靶子不是图元而是子节点**——3 个 Sprite2D（skin/face/hat 贴图）+ 1 个 RichTextLabel（res://name_label.tscn），懒建缓存于 4 张 HashMap，由 process 每帧摆位置；draw() 只画准星（3 弧 + 3 箭头）。0x4b347a 按实体取色，视角另从 0x4be6e0 取得，见 docs/16 §23.3、§24	13
 function_button_manager.rs	other	2	0	3	src/function_button_manager.rs	5	观测	0x3f00b0 收集 PlayScreen 后代，0x3f0270 构造，0x3f06b0 追加的回调分发 8 种输入操作、fire 或忽略。原版 ELF 与双端 Godot 场景复核见 docs/16 §32.2	3
-function_drawer.rs	other	1	0	1	src/function_drawer.rs	12	观测	Linux 5 个独立方法中只有 update_function（0x498c70）有源码行号。GraphwarPlane 内嵌 1 个绘制器，按需创建 Line2D。HashMap<u32, FunctionData> 保存节点、颜色与已写点数，仅追加新增点。draw（0x4993c0）绘制彗头圆。已有线条按键表顺序收集和删除，见 docs/06 §213、tools/line_collector.py。	5
+function_drawer.rs	other	1	0	1	src/function_drawer.rs	13	观测	Linux 5 个独立方法中只有 update_function（0x498c70）有源码行号。GraphwarPlane 内嵌 1 个绘制器，按需创建 Line2D。HashMap<u32, FunctionData> 保存节点、颜色与已写点数，仅追加新增点。draw（0x4993c0）绘制彗头圆。已有线条按键表顺序收集和删除，见 docs/06 §213、tools/line_collector.py。	5
 function_history_recorder.rs	other	1	0	3	src/function_history_recorder.rs	5	观测	0x3f10a0 订阅 FunctionInfo(35)，0x3f0e40 按士兵查玩家，追加修正文本、玩家 ID 和士兵 ID。PlayScreen 逆序读取，见 docs/16 §32.4	3
 function_token.rs	other	0	0	0	src/function_token.rs	5	逐位	FunctionToken::new 0x47fd60 / 0x3c0da0，42 个片段的 tag 与常量位逐一对拍，含无效值 20。0x47ffb0 / 0x3c10fc 给出 20 个枚举名和 CONST 的 f64 载荷，见 docs/06 §40。Windows RVA 0x4a330 precedes 比较全部 400 对变体，见 §41。完整公式另受 77 B 正则限制，见 docs/03 §2	1
 math_function.rs	other	7	0	15	src/math_function.rs	33	逐位	MathFunction::new 0x4ed670 与 evaluate_recursive 0x4eb9d0。双平台分词、前缀和求值游标。0x4eb920 单词元与 0x4ec160 各层 String 容量、文本和游标见 docs/06 §40。Windows 的 add_offset、evaluate、simplify、to_string 和两种 x87 精度的数值对照见 §41。FunctionRandomizer 四个入口同流对拍见 docs/13。模拟器 NaN 与 CPU 差异见 docs/03 §7 和 docs/06 §17	10

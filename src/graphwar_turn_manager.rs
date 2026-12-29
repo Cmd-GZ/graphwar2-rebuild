@@ -113,6 +113,17 @@ pub struct GraphwarTurnData {
 }
 
 impl GraphwarTurnData {
+    pub fn new() -> Self {
+        Self {
+            order: Vec::new(),
+            current: 0,
+            timer_on: 0,
+            end_of_turn_tick: 0,
+            players: HashMap::new(),
+            mode: TurnMode::SequentialTurns,
+        }
+    }
+
     /// Return the player IDs currently on turn.
     pub fn get_current_turn_players(&self) -> Vec<u32> {
         let mut players = Vec::new();
@@ -222,7 +233,7 @@ impl GraphwarTurnManager {
                 self_weak: weak.clone(),
                 event_queue,
                 container,
-                data: Arc::default(),
+                data: Arc::new(Mutex::new(GraphwarTurnData::new())),
             })
         });
         manager.borrow_mut().subscribe_to_events_event_handler(handler);

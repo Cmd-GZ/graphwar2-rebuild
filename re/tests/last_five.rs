@@ -197,13 +197,12 @@ fn fd_line_is_a_child_of_the_plane() {
     }
 }
 
-/// **两版不一致**：2024-07-30 的符号表里有 `clear_functions` / `set_z_index`，
-/// 2.0.60 arm64 里没有 —— 以 Android 为准，记录差异。
+/// The Windows 2.0.60 COFF table retains both names. The Android inventory omits them.
 #[test]
 fn fd_legacy_only_method_names() {
-    assert_eq!(fd::LEGACY_2024_ONLY, ["clear_functions", "set_z_index"]);
-    for n in fd::LEGACY_2024_ONLY {
-        assert!(fd::func(n).is_none(), "{n} 不该在 2.0.60 的名单里");
+    assert_eq!(fd::ANDROID_2060_ABSENT, ["clear_functions", "set_z_index"]);
+    for n in fd::ANDROID_2060_ABSENT {
+        assert!(fd::func(n).is_none(), "{n} 不该在 Android 2.0.60 的独立符号名单里");
     }
 }
 

@@ -13,6 +13,7 @@ from pathlib import Path
 import struct
 import subprocess
 
+from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn import arm64_const as a
 
@@ -65,6 +66,13 @@ def legacy_sites(m):
 
     def calls(pc):
         end = min(q for q, _ in m.symbols if q > pc)
+        if isinstance(m, Arm):
+            insns = list(Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(m.rd(pc, end - pc), pc))
+            check(insns and len(insns) * 4 == end - pc, ("incomplete ARM64 range", hex(pc)))
+            return [
+                target for _, _, op, arg in insns
+                if op == "bl" and (target := int(arg[1:], 0)) in getters
+            ]
         return [
             d[0]
             for i in disasm_x64(m.rd(pc, end - pc), pc)
@@ -80,6 +88,8 @@ def legacy_sites(m):
     check(len({targets, life, tick, turn}) == 4)
     check(set(calls(teams)) & set(calls(entry)) == {life})
     check(set(calls(state)) == {turn})
+    if isinstance(m, Arm):
+        check(calls(state) == [turn, turn] and len(calls(teams)) == 2, "ARM64 getter sites")
     return dict(
         entry=entry,
         teams=teams,
@@ -107,10 +117,8 @@ def load(path, arm):
         ]
     else:
         m = Machine(path)
-        if any(
-            n.endswith("::GraphwarGameStateManager::set_state") for _, n in m.symbols
-        ):
-            return m, legacy_sites(m)
+    if any(n.endswith("::GraphwarGameStateManager::set_state") for _, n in m.symbols):
+        return m, legacy_sites(m)
     return m, dict(
         addresses(m),
         advance=m.pick("::GraphwarTurnManager>::next_turn"),

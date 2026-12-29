@@ -1,8 +1,8 @@
 # re/fixtures/headless_assertion_audit.tsv —— `client/tools/*_check.gd` 逐条断言的**期望值来源**审计
 # 生成：`python3 re/tools/headless_audit.py --out re/fixtures/headless_assertion_audit.tsv`
 # 判据写在 `re/tools/headless_audit.py` 头部（可复算）；正/反面对照：`--self-test`
-# 本表 1493 行 = 14 个脚本里 `ok(...)` 的**静态调用点**（运行期 passed 数更多，因为有循环）。
-# 分布：M-镜像 3 / C-契约 1388 / G-出处线索 102 / ?-未定 0
+# 本表 1499 行 = 14 个脚本里 `ok(...)` 的**静态调用点**（运行期 passed 数更多，因为有循环）。
+# 分布：M-镜像 3 / C-契约 1394 / G-出处线索 102 / ?-未定 0
 # tier  M=期望值由被测代码同一套算术算出（改错不会红）
 #       C=契约/接线/插桩计数/冻结字面常量（能防回归，不是复原证据）
 #       G=外部出处候选（反汇编 vaddr / 冻结语料 / 真帧像素 / 已入库 fixtures），语义须另核
@@ -890,17 +890,23 @@ function_drawer_check	365	C	C2-probe		我方插桩观测（计数/布尔/字符�
 function_drawer_check	366	C	C2-probe		我方插桩观测（计数/布尔/字符串），不含算法数值语义	"ent.call(""kernel_dirty"")"	清场设置实体层脏标志		""
 function_drawer_check	369	C	C1-shape		接口形状/存在性/接线（`get_children\(\)`），不含数值语义	c.get_children() == children and not is_instance_valid(first)	释放曲线后只留下原有三个控件		""
 function_drawer_check	370	C	C2-probe		我方插桩观测（计数/布尔/字符串），不含算法数值语义	"not ent.call(""kernel_dirty"")"	实体层处理后清除脏标志		""
-function_drawer_check	388	C	C1-shape		接口形状/存在性/接线（`!=\s*null\b`），不含数值语义	empty != null and full != null	断线前同时存在空线和非空线		""
-function_drawer_check	395	C	C2-probe		我方插桩观测（计数/布尔/字符串），不含算法数值语义	"c.call(""transform_total"") > transforms"	无客户端时仍执行棋盘变换		""
-function_drawer_check	396	C	C2-probe		我方插桩观测（计数/布尔/字符串），不含算法数值语义	"c.call(""drawn_rect_total"") == before"	无客户端时跳过黑框		""
-function_drawer_check	397	C	C1-shape		接口形状/存在性/接线（`get_child_count\(`），不含数值语义	"c.call(""line_count"") == 0 and c.get_child_count() == 3"	无客户端的绘制分支清空曲线表		""
-function_drawer_check	398	C	C1-shape		接口形状/存在性/接线（`is_instance_valid\(`），不含数值语义	not is_instance_valid(empty) and not is_instance_valid(full)	空线与非空线都已释放		""
-function_drawer_check	400	C	C1-shape		接口形状/存在性/接线（`get_child_count\(`），不含数值语义	"c.call(""line_count"") == 0 and c.get_child_count() == 3"	第二帧仍保留三个控件		""
-function_drawer_check	411	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""GW2Rebuild"")"	对照组：单例 GW2Rebuild 仍在		""
-function_drawer_check	412	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""AxisDrawer"")"	对照组：AxisDrawer 仍在（§31）		""
-function_drawer_check	413	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""EntityDrawer"")"	对照组：EntityDrawer 仍在（§34）		""
-function_drawer_check	414	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""EffectDrawer"")"	对照组：EffectDrawer 仍在（§37）		""
-function_drawer_check	416	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"not ClassDB.class_exists(""FunctionDrawer"")"	曲线绘制器为棋盘内部字段		""
+function_drawer_check	376	C	C1-shape		接口形状/存在性/接线（`!=\s*null\b`），不含数值语义	"c != null and c.has_method(""set_curve_z_for_test"")"	可直接调用曲线层级方法		""
+function_drawer_check	388	C	C1-shape		接口形状/存在性/接线（`!=\s*null\b`），不含数值语义	a != null and b != null and a.z_index == -3 and b.z_index == -3	空表设置的层级用于后建的两条线		""
+function_drawer_check	392	C	C3-frozen		期望侧是已声明的真值/冻结常量（能防回归，不是复原证据）	a.z_index == 22 and b.z_index == 22	改变层级时同步已有的每条线		""
+function_drawer_check	395	C	C3-frozen		期望侧是已声明的真值/冻结常量（能防回归，不是复原证据）	a.z_index == 7	继续追加点不重设已有线的层级		""
+function_drawer_check	397	C	C3-frozen		期望侧是已声明的真值/冻结常量（能防回归，不是复原证据）	a.z_index == 22 and b.z_index == 22	重复设为相同值仍更新所有已有线		""
+function_drawer_check	400	C	C1-shape		接口形状/存在性/接线（`!=\s*null\b`），不含数值语义	fresh != null and fresh.z_index == 22	新线继承最近设置的层级		""
+function_drawer_check	414	C	C1-shape		接口形状/存在性/接线（`!=\s*null\b`），不含数值语义	empty != null and full != null	断线前同时存在空线和非空线		""
+function_drawer_check	421	C	C2-probe		我方插桩观测（计数/布尔/字符串），不含算法数值语义	"c.call(""transform_total"") > transforms"	无客户端时仍执行棋盘变换		""
+function_drawer_check	422	C	C2-probe		我方插桩观测（计数/布尔/字符串），不含算法数值语义	"c.call(""drawn_rect_total"") == before"	无客户端时跳过黑框		""
+function_drawer_check	423	C	C1-shape		接口形状/存在性/接线（`get_child_count\(`），不含数值语义	"c.call(""line_count"") == 0 and c.get_child_count() == 3"	无客户端的绘制分支清空曲线表		""
+function_drawer_check	424	C	C1-shape		接口形状/存在性/接线（`is_instance_valid\(`），不含数值语义	not is_instance_valid(empty) and not is_instance_valid(full)	空线与非空线都已释放		""
+function_drawer_check	426	C	C1-shape		接口形状/存在性/接线（`get_child_count\(`），不含数值语义	"c.call(""line_count"") == 0 and c.get_child_count() == 3"	第二帧仍保留三个控件		""
+function_drawer_check	440	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""GW2Rebuild"")"	对照组：单例 GW2Rebuild 仍在		""
+function_drawer_check	441	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""AxisDrawer"")"	对照组：AxisDrawer 仍在（§31）		""
+function_drawer_check	442	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""EntityDrawer"")"	对照组：EntityDrawer 仍在（§34）		""
+function_drawer_check	443	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"ClassDB.class_exists(""EffectDrawer"")"	对照组：EffectDrawer 仍在（§37）		""
+function_drawer_check	445	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	"not ClassDB.class_exists(""FunctionDrawer"")"	曲线绘制器为棋盘内部字段		""
 gdext_check	48	C	C1-shape		接口形状/存在性/接线（`ClassDB\.class_exists`），不含数值语义	ClassDB.class_exists(KERNEL_CLASS)	"ClassDB.class_exists(\""%s\"")"		""
 gdext_check	54	C	C1-shape		接口形状/存在性/接线（`!=\s*null\b`），不含数值语义	kernel != null	"ClassDB.instantiate(\""%s\"") 非空"		""
 gdext_check	68	C	C1-shape		接口形状/存在性/接线（`names\.has\(`），不含数值语义	names.has(w)	内核方法 %s() 存在		""

@@ -94,6 +94,7 @@ class Transitions:
         self.locks = {}
         self.stats = Counter()
         self.stores = set()
+        self.arm_writes = {}
         self.calls = {2: set(), 4: set()}
         m.wr(self.g, bytes(296))
         m.wr(self.g + 72, q(0, 4, 0))
@@ -136,6 +137,12 @@ class Transitions:
         check(m.rq(self.turn + 16) == self.prior + reading, "borrow")
         check(m.rq(self.turn) == 1 + held, "strong")
 
+    def record_write(self, name):
+        self.writes.append(name)
+        if self.a64 and not self.mac:
+            pc = self.m.uc.reg_read(arm.UC_ARM64_REG_PC)
+            self.arm_writes.setdefault(name, set()).add(pc)
+
     def write(self, u, access, addr, width, value, name):
         if name == "state":
             check(value == self.phase and width == 1)
@@ -144,7 +151,7 @@ class Transitions:
             check(not self.locked(), "mutex on replacement")
             check(width in (8, 16) and (addr - self.g - 72) % 8 == 0)
             for i in range(0, width, 8):
-                self.writes.append(("cap", "ptr", "len")[(addr - self.g - 72 + i) // 8])
+                self.record_write(("cap", "ptr", "len")[(addr - self.g - 72 + i) // 8])
             return
         elif name == "release":
             if value == self.prior + 1:
@@ -152,7 +159,7 @@ class Transitions:
             else:
                 check(value == self.prior)
                 self.loan(1, 1)
-                self.writes.append("release")
+                self.record_write("release")
         else:
             self.result()
             check(value == 1)
@@ -361,8 +368,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--player", type=Path, action="append", default=[])
+    parser.add_argument(
+        "--length-first-arm",
+        action="append",
+        default=[],
+        type=Path,
+        metavar="SO",
+        help="require a rebuilt Android library to differ by writing length before the pair",
+    )
     args = parser.parse_args()
-    players = player_elf_machines(args.player)
+    players = player_elf_machines(args.player, args.length_first_arm)
+    if any(players[path] != 183 for path in args.length_first_arm):
+        parser.error("--length-first-arm requires a rebuilt Android ARM64 ELF")
+    length_first = {str(path) for path in args.length_first_arm}
     linux = LinuxOracle()
     rows = [
         json.loads(line)
@@ -376,12 +394,23 @@ def main():
                 t.run(linux, row, inputs, flag)
         check(len(t.calls[2]) == len(t.calls[4]) == 1)
         check(t.calls[2] != t.calls[4], "merged source branch")
-        # ARM64 Android interleaves returning the Ref with the final length store.
-        if t.mac:
+        # Keep the original Android order strict, including for --player.
+        if name in length_first:
+            fields = "len cap ptr release"
+        elif t.mac:
             fields = "cap ptr len release" if t.a64 else "len ptr cap release"
         else:
             fields = "cap ptr release len" if t.a64 else "len cap ptr release"
-        check(t.stores == {tuple(fields.split())}, t.stores)
+        check(t.stores == {tuple(fields.split())}, (name, "store order", fields, t.stores))
+        if t.a64 and not t.mac:
+            # A single vector store accounts for two adjacent hook events.
+            sites = t.arm_writes
+            check(set(sites) == {"cap", "ptr", "len", "release"}, sites)
+            check(sites["cap"] == sites["ptr"] and all(len(s) == 1 for s in sites.values()), sites)
+            check(len(set.union(*sites.values())) == 3, sites)
+            print("ARM64 stores", {k: hex(next(iter(v))) for k, v in sites.items()})
+            if name in length_first:
+                print("DISTINCT Android order: length first", name)
         check(
             t.stats
             == {

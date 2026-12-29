@@ -71,6 +71,9 @@ fn fade(fm: &GraphwarFunctionManager, id: u32, tick: u32) -> f64 {
 fn slot(fm: &GraphwarFunctionManager, sid: u32) -> Value {
     let Some(function) = fm.get_function(sid) else {
         assert_eq!(fm.get_function_text(sid), None);
+        let data = fm.data.lock().unwrap();
+        assert_eq!(data.get_corrected_function_text(sid), None);
+        assert_eq!(data.get_function_update_tick(sid), None);
         return Value::Null;
     };
     let text = fm.get_function_text(sid);
@@ -78,6 +81,8 @@ fn slot(fm: &GraphwarFunctionManager, sid: u32) -> Value {
     let result = {
         let data = fm.data.lock().unwrap();
         let state = &data.functions[&sid];
+        assert_eq!(data.get_corrected_function_text(sid), state.corrected_function_text);
+        assert_eq!(data.get_function_update_tick(sid), state.update_tick);
         let points = data
             .get_function_points(sid)
             .map(|points| points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>());

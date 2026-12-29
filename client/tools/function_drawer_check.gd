@@ -371,9 +371,35 @@ func _check_plane() -> void:
 	c.queue_free()
 	await process_frame
 
-# ---------------------------------------------------------------------------
-# 入口
-# ---------------------------------------------------------------------------
+func _check_curve_depth() -> void:
+	var c := ClassDB.instantiate(PLANE) as Control
+	ok(c != null and c.has_method("set_curve_z_for_test"), "可直接调用曲线层级方法")
+	if c == null:
+		return
+	if c.has_method("set_curve_z_for_test"):
+		c.size = Vector2(1000.0, 600.0)
+		root.add_child(c)
+		var points := _make_points(4.0, 5)
+		c.call("set_curve_z_for_test", -3)
+		for id in [17, 33]:
+			c.call("update_function", id, points, PACKED_COLOR)
+		var a := _line_by_id(c, 17)
+		var b := _line_by_id(c, 33)
+		ok(a != null and b != null and a.z_index == -3 and b.z_index == -3,
+			"空表设置的层级用于后建的两条线")
+		if a != null and b != null:
+			c.call("set_curve_z_for_test", 22)
+			ok(a.z_index == 22 and b.z_index == 22, "改变层级时同步已有的每条线")
+			a.z_index = 7
+			c.call("update_function", 17, _make_points(4.0, 9), PACKED_COLOR)
+			ok(a.z_index == 7, "继续追加点不重设已有线的层级")
+			c.call("set_curve_z_for_test", 22)
+			ok(a.z_index == 22 and b.z_index == 22, "重复设为相同值仍更新所有已有线")
+			c.call("update_function", 49, points, PACKED_COLOR)
+			var fresh := _line_by_id(c, 49)
+			ok(fresh != null and fresh.z_index == 22, "新线继承最近设置的层级")
+	c.queue_free()
+	await process_frame
 
 func _check_disconnect() -> void:
 	var c := ClassDB.instantiate(PLANE) as Control
@@ -401,6 +427,9 @@ func _check_disconnect() -> void:
 	c.queue_free()
 	await process_frame
 
+# ---------------------------------------------------------------------------
+# 入口
+# ---------------------------------------------------------------------------
 
 func _initialize() -> void:
 	# 0) 扩展加载了吗？第一次跑到（没有 `.godot/extension_list.cfg`）时不会，显式补一次。
@@ -431,6 +460,7 @@ func _initialize() -> void:
 		await process_frame
 
 	await _check_plane()
+	await _check_curve_depth()
 	await _check_disconnect()
 	_finish()
 

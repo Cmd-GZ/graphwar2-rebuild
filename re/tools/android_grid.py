@@ -371,8 +371,6 @@ def lazy_button_sites(vm, code, sizes, one, text):
         skin = call(one("::GraphwarTextureLoader>::get_skin_texture"))
         normal = skin - 20
         eq(code[normal + 8], ("sub", "x8, x29, #0x70"))
-        eq(code[normal + 12], ("mov", "x1, x22"))
-        eq(code[normal + 16], ("mov", "x2, x23"))
         eq(code[skin + 4], ("ldur", "x8, [x29, #-0x70]"))
         missing = code[skin + 8]
         eq(missing[0], "cbz")
@@ -381,8 +379,8 @@ def lazy_button_sites(vm, code, sizes, one, text):
         cold = fail - 4
         eq(set(constructors), {normal, cold})
         (guard,) = [p for p, insn in code.items() if insn == ("cbz", f"x8, #{cold - 4:#x}")]
-        # x1 holds the host. Follow both the early spill and the build
-        # that keeps it in x20 until after the missing-loader branch.
+        # x1 holds the host. Some builds preserve it across both branches.
+        # Another saves just the loader and reuses x19 as the skin cursor.
         vm.host_spilled = code[vm.load + 0x2C] == ("str", "x1, [sp, #0x10]")
         if vm.host_spilled:
             eq(code[guard - 20], ("ldr", "x8, [sp, #0x10]"))
@@ -391,6 +389,15 @@ def lazy_button_sites(vm, code, sizes, one, text):
             eq(code[guard - 8], ("stp", "x9, x10, [sp, #0xa0]"))
             eq(code[guard - 4], ("str", "x8, [sp, #0x70]"))
             vm.button_loader_slot = 0x70
+        elif code[vm.load + 0x3C] == ("mov", "x19, x1"):
+            check_preserved(vm, vm.load + 0x40, guard, 19)
+            eq(code[guard - 16], ("ldp", "x9, x10, [x29, #-0x68]"))
+            eq(code[guard - 12], ("ldr", "x8, [x19]"))
+            eq(code[guard - 8], ("str", "x8, [sp, #0x70]"))
+            eq(code[guard - 4], ("stp", "x9, x10, [sp, #0xa0]"))
+            vm.host_read = guard - 12
+            vm.button_loader_slot = 0x70
+            eq(code[normal - 8], ("ldp", "x24, x25, [x19, #-8]"))
         else:
             eq(code[vm.load + 0x3C], ("mov", "x20, x1"))
             check_preserved(vm, vm.load + 0x40, guard, 20)
@@ -398,6 +405,9 @@ def lazy_button_sites(vm, code, sizes, one, text):
             eq(code[guard - 8], ("str", "x8, [sp, #0x78]"))
             eq(code[guard + 0x30], ("str", "x20, [sp, #0x10]"))
             vm.button_loader_slot = 0x78
+        name_reg = 24 if vm.host_read else 22
+        eq(code[normal + 12], ("mov", f"x1, x{name_reg}"))
+        eq(code[normal + 16], ("mov", f"x2, x{name_reg + 1}"))
         eq(code[normal + 4], ("ldr", f"x0, [sp, #{vm.button_loader_slot:#x}]"))
         eq(vm.load < guard < normal < skin < call(cast) < call(vm.update) < cold, True)
         for p in constructors:
@@ -735,6 +745,7 @@ class Grid(A64):
         self.inline_load = False
         self.setup_regs = (24, 20, 19)  # root, node, instance ID
         self.split_buttons = None
+        self.host_read = None
         self.texture_maps = set()
         self.paint_direct = not self.player
         self.insert_host = False
@@ -863,6 +874,8 @@ class Grid(A64):
 
     def observe(self, u, pc, size, user):
         self.trace.append(pc)
+        if pc == self.host_read:
+            eq(self.get(19), self.host)
         if pc not in (self.load, self.update) and any(a <= pc < b for a, b in self.ranges):
             return
         self.lr = u.reg_read(arm.UC_ARM64_REG_LR)
@@ -966,8 +979,14 @@ class Grid(A64):
                     eq(self.lr - 4, self.split_buttons[int(no_loader)])
                     sp = u.reg_read(arm.UC_ARM64_REG_SP)
                     eq(d, sp + 0xB0)
-                    in_register = no_loader and not self.host_spilled
-                    eq(g(20) if in_register else self.rq(sp + 0x10), self.host)
+                    if self.host_read:
+                        if no_loader:
+                            eq(g(19), self.host)
+                        else:
+                            eq((g(24), g(25)), self.pair(g(19) - 8))
+                    else:
+                        in_register = no_loader and not self.host_spilled
+                        eq(g(20) if in_register else self.rq(sp + 0x10), self.host)
                     eq(self.rq(sp + self.button_loader_slot), self.rq(self.host))
                     eq(self.rq(self.host), 0 if no_loader else self.loader + 24)
                 elif self.new_host:
@@ -984,6 +1003,9 @@ class Grid(A64):
                     self.name = self.word(2)
                 else:
                     eq(x, self.loader + 24)
+                    if self.split_buttons and op == "skin" and not self.active:
+                        eq(d, u.reg_read(arm.UC_ARM64_REG_FP) - 0x70)
+                        eq((y, z), self.pair(g(19 if self.host_read else 27) - 8))
                     self.name = self.word(1)
                 eq((self.rq(self.loader + 16), self.rq(self.rc + 16)), (1, MASK))
                 if not self.active:

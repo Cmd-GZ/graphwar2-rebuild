@@ -89,7 +89,7 @@ struct FunctionData {
 pub struct FunctionDrawer {
     lines: HashMap<u32, FunctionData>,
     parent: Gd<Control>,
-    pub(crate) line_z_index: i32,
+    line_z_index: i32,
 }
 
 #[cfg(feature = "gdext-bindings")]
@@ -118,11 +118,18 @@ const _: () = {
 
 #[cfg(feature = "gdext-bindings")]
 impl FunctionDrawer {
-    pub(crate) fn new(parent: Gd<Control>, line_z_index: i32) -> Self {
+    pub(crate) fn new(parent: Gd<Control>) -> Self {
         Self {
             lines: HashMap::new(),
             parent,
-            line_z_index,
+            line_z_index: 1,
+        }
+    }
+
+    pub(crate) fn set_z_index(&mut self, z_index: i32) {
+        self.line_z_index = z_index;
+        for curve in self.lines.values_mut() {
+            curve.line.set_z_index(z_index);
         }
     }
 

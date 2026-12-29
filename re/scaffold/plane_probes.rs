@@ -176,6 +176,11 @@ impl GraphwarPlane {
     }
 
     #[func]
+    fn set_curve_z_for_test(&mut self, depth: i32) {
+        self.function_drawer.set_z_index(depth);
+    }
+
+    #[func]
     fn line_instance_id(&self, player_id: i64) -> i64 {
         u32::try_from(player_id)
             .ok()

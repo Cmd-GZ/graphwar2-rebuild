@@ -520,7 +520,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 23.3 四个方法体（观测）
 
-- `init`：三平台（Linux `0x4b7380` / arm64 `0x4bd73c` / Win `0xc43d0`）证实挂载 **3 个** `Control` 子节点（顺序 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`；`ObstacleDrawer` 与 `FunctionDrawer` 为普通 Rust 字段而非 `GodotClass`），设 `set_clip_contents(true)` 与相对 `z_index`（`Axis = z-1`、`Obstacle = z`、`Function = z+1`、`Entity = z+2`、`Effect = z+3`），初始化 `partial_updates = [(0, 0, 1000, 600)]`；`ready`：3 条 `subscribe`；`process`：无条件 `queue_redraw()` 并遍历全部 `partial_updates` 调 `ObstacleDrawer::update` 后清空；`draw`：无条件 `draw_set_transform` + `function_drawer.update_transform`，未连接时 `clear_functions()` 返回，已连接时画黑框 `(-25,-15,50,30)` 宽 `0.2`、同步 `FunctionManager`、调 `FunctionDrawer::draw`（`0x4993c0`）并推送 `ModeManager::axis_mode` 至 `AxisDrawer`；`on_resized`/`clear_state` 将 `partial_updates` 复位为 `FULL_CANVAS_RECT = (0, 0, 1000, 600)`；`obstacle_partial_update_event`（`0x4be3e0`）仅收 tag `0x28`/`0x29` 并用 `libm::ceil` 计算脏区半径。
+- `init`：三平台（Linux `0x4b7380` / arm64 `0x4bd73c` / Win `0xc5b40`）证实挂载 **3 个** `Control` 子节点（顺序 `["AxisDrawer", "EntityDrawer", "EffectDrawer"]`；`ObstacleDrawer` 与 `FunctionDrawer` 为普通 Rust 字段而非 `GodotClass`），设 `set_clip_contents(true)` 与相对 `z_index`（`Axis = z-1`、`Obstacle = z`、`Function = z+1`、`Entity = z+2`、`Effect = z+3`），初始化 `partial_updates = [(0, 0, 1000, 600)]`；`ready`：3 条 `subscribe`；`process`：无条件 `queue_redraw()` 并遍历全部 `partial_updates` 调 `ObstacleDrawer::update` 后清空；`draw`：无条件 `draw_set_transform` + `function_drawer.update_transform`，未连接时 `clear_functions()` 返回，已连接时画黑框 `(-25,-15,50,30)` 宽 `0.2`、同步 `FunctionManager`、调 `FunctionDrawer::draw`（`0x4993c0`）并推送 `ModeManager::axis_mode` 至 `AxisDrawer`；`on_resized`/`clear_state` 将 `partial_updates` 复位为 `FULL_CANVAS_RECT = (0, 0, 1000, 600)`；`obstacle_partial_update_event`（`0x4be3e0`）仅收 tag `0x28`/`0x29` 并用 `libm::ceil` 计算脏区半径。
 
 〔观测〕`ready 0x4b7a70` 连接 `resized → on_resized` 并立即执行一次尺寸同步。`0x4bddb0` 对 `+0xc8/+0xe0/+0xf8` 调 `Control::set_size`。`0x514b40` 保存后端回调，`0x515320` 在当前客户端处理器上注册转发器，`0x5153f0` 再取原来的回调。40、41 的回调入口均为 `0x4b8210`，39 为 `0x4b8010`。`0x4b842b` 无条件请求重画，`0x4b843e` 在队列为空时跳过总览读取，`0x4b8592` 在客户端缺席时直接清队列。逐帧事件与矩形见 [08-plane.md](08-plane.md) §6。
 
@@ -719,7 +719,9 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 32. 最后 8 个可归属函数：5 个非 `graphwar_` 前缀的小模块
 
 〔观测〕五个模块的 Location 归属与实际函数边界需分开统计。`FunctionDrawer` 的 `remove_function`、`update_function`、`update_transform` 和 `update_function_fade` 分别在 `0x498b70`、`0x498c70`、`0x499050` 和 `0x4992b0`。历史回调在 `0x3f0e40`。按钮管理器另有无独立 Location 的递归函数，见下文。
-- **结论**：`FunctionDrawer::set_z_index` 在 arm64 **有**、x86 **无** —— 但 `CanvasItem::set_z_index` 的调用**还在**，在 `update_function` 的"建节点"分支里（arm64 `0x390d04`）⇒ 最可能**被内联**（推断）。
+
+〔观测〕Windows x86-64 保留 `FunctionDrawer::set_z_index`（RVA `0x15b4e0`），会更新已有线。棋盘 `init` 在 `0xc5b40`，原先误列的 `0xc43d0` 是 `draw`。Android `0x390d04` 属于 `CanvasItem::set_z_index`，在创建曲线节点时调用。不能用这处调用判断绘制器方法是否独立。初始化和曲线复用见[曲线层级的五份原件对照](06-verification.md#681-曲线层级何时传给节点)。
+
 ### 32.1 两个管理器如何装配
 
 〔观测〕Linux `GraphwarRootNode::ready`（`0x3a2e10`）先内联构造 `ButtonManager`，再从本根节点按名和 `Node` 类型查找 `PlayScreen`，以该子树构造 `FunctionButtonManager`。此时尚未建立屏幕表。函数框查找的起点为窗口。在两棵树中都能找到的按钮先后得到两个回调。两次遍历均按子节点顺序先检查 `GraphwarButton` 类型，再递归访问该子树。遍历根本身跳过，类型检查失败也继续向下。

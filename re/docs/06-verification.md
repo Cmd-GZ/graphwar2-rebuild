@@ -16761,3 +16761,128 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/replay_function_oracle.py --check
 "$P" -B re/tools/client_function_oracle.py --check
 ```
+
+## 678. 方法名能定位到哪个类型
+
+〔观测〕按模块、类型、方法和 trait 末名核对 Android 的 970 条、Windows 的 1,402 条和 macOS 双架构各 881 条具名记录。4,134 条中普通方法 2,122 条，泛型 248 条。其余是 500 条闭包父路径、763 条生成项、495 条生成的 trait 项、4 个 Godot 访问器和 2 个线程局部项。
+
+〔观测〕普通和泛型去重后共 627 个键，含 9 个泛型键。Mac 两架构共有 125 条不同的具体泛型路径。19 个键落在五个独立的研究模块。另有 37 个仅从闭包看到的父项，单独查找，例如 `GraphwarLanVBox::update_game_list`。闭包数量不转算为源码函数。
+
+〔观测〕在 `097d2602` 上，主源码缺少下文的构造、两个读取方法和曲线层级设置。在加入这四个方法的源码上未再发现缺键。对照 `name_to_addr_v2.tsv` 的主记录还有九个例外。五个有别名，一个是 crate 根的写法，另三个仅由本组 Mac 样本直接指认，分别是 `GraphwarFunctionInput::substr`、`GraphwarGameRecorder::save_event`、`GraphwarObstacleManager::get_image`。
+
+〔未知〕各特性下的实际可达性、完整泛型签名及方法体等价。静态扫描只看有函数体且非测试、非局部的源码条目，另核对泛型参数数量。它无法覆盖无名或被优化掉的函数，也不改变 Linux 的分母。复算时须保留四份来源，历史源码可从该提交单独取出。
+
+```bash
+P=.reference/venv/bin/python
+before=$(mktemp -d)
+git archive 097d2602 src | tar -xf - -C "$before"
+"$P" -B re/tools/named_source_owners.py --check --before "$before/src"
+```
+
+## 679. 回合数据的构造和截止字
+
+〔观测〕Windows 2.0.60 保留 `GraphwarTurnData::new`（VA `0x18004a6f0`），可与管理器内部构造 `0x180140380` 对照。历史 Windows 的对应入口为 `0x1800f3fc0` 与 `0x1801971a0`。本次补出数据构造方法，管理器先构造数据，再装入 `Mutex` 和 `Arc`。初始顺序表和玩家表为空，游标和计时标志清零，模式为顺序回合。
+
+〔逐位〕每版两组哈希种子。两条构造路径中数据体的 `[0,36)` 和 `[40,89)` 合计 85 字节相同。构造只清 `+32` 的标志，不能把 `+36` 处未启用的载荷当作实测零值。复原端仍显式初始化该字为零。
+
+〔观测〕两份 Windows、Android、Linux 和 macOS 2.0.53、54、57、60 的两种架构共十二个样本。分别核对截止时间读取和调用处的判别。Linux 由调用地址指认，另十一份有符号。〔未知〕原声明是 `Option` 还是同形枚举。符号留有互斥守卫及 `TurnHolder` 等类型，未给出这两个字的字段声明。[C-38](CONFLICTS.md) 保持开放。
+
+```bash
+.reference/venv/bin/python -B re/tools/turn_type_history.py --check
+```
+
+## 680. 原文和修正文本的读取者
+
+〔观测〕Windows 2.0.60 中四个独立入口都属于 `GraphwarFunctionData`。下表给出 RVA 和以键为起点、步长 120 字节的桶内位置。
+
+| 读取方法 | RVA | 桶内偏移 |
+|---|---|---|
+| `get_function_text` | `0xd83a0` | `+0x20` |
+| `get_corrected_function_text` | `0xd8840` | `+0x38` |
+| `get_function_update_tick` | `0xd8650` | `+0x68` |
+| `get_function_active_tick` | `0xd8580` | `+0x70` |
+
+〔观测〕用原件 `hash_one` 和人工表，让同一哈希片段的键 18、2575 从槽 15 绕到 0，再查未插入的 3832。合计 28 次文本和 28 次时间读取，覆盖空串、UTF-8、缺值及无符号边界。改写返回的非空文本不影响原串。复原端在数据层补出修正文本的独立副本和更新时间读取。未把缺值分支的载荷作为有效返回。
+
+〔观测〕当前和历史 Windows 的符号均能区分这两项与管理器的原文读取。五份 2.0.60 样本在输入框两处、对局屏一处和发射一处均直接读管理器的 `get_function_text`。Linux 目标为 `0x4565f0`，Windows 为 VA `0x1800d92d0`。用已知调用、取址和 Linux 槽 `0x9bac98` 校验扫描。另用 Linux 原件跑 13 组发射样本，共 22 次读取、22 次复制和 20 次写入。两版 PE 未见直达上述两个新增数据入口的独立调用或尾跳。〔未知〕内联使用和其他间接调用。管理器的同名研究方法仍留在研究区。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/win_function_fields.py --check
+"$P" -B re/tools/function_field_callers.py --check
+"$P" -B re/tools/fire_correction_order.py --check
+```
+
+## 681. 曲线层级何时传给节点
+
+〔观测〕Windows 2.0.60 独立的 `FunctionDrawer::new`（VA `0x18015bfc0`）创建空表并保留父控件，`+0x40` 初值为 1。两组种子都推进线程局部的首个键。`set_z_index`（`0x18015b4e0`）先改字段，再逐个取出 48 字节桶中的已有线，检查句柄后调用 `CanvasItem::set_z_index`（`0x180709f70`）。用替身记录引擎入口。九次设置共 28 次已有线调用，覆盖空表、稀疏表和重复值。
+
+〔观测〕在五份原件的棋盘初始化路径上均可定位两次写入。Windows 的 `init` 是 RVA `0xc5b40`，在 `0xc5c27` 写初值，`0xc5dce` 再取父层级，`0xc5dd5` 写加一的结果。Mac 两份按指令核对。Linux 和 Android 实跑初始化及建线，各用三组父层级读数，每组另作一次只改绘制器层级字段的对照。初始化时两次写入都发生在空表。
+
+〔逐位〕只比替身记录的层级值。给出变化读数 `3, -7, 9, 14`，两端轴、实体、特效、首条和第二条线均为 `2, 11, 17, -6, -6`。第一条线创建后只改存储为 15，已有线复用时没有再设置，第二条线取得 15。这个干预绕开了上段的设置方法。Android `0x390d04` 是引擎的设置入口，不能据此指认绘制器的独立方法。
+
+〔观测〕复原端将构造和设层级分开，并在设置时更新已有线。Godot 检查包含两条已有线、重复设置和新增线，共 162 项。测试副本分别跳过已有线、跳过同值调用会失败两项、一项。研究用入口只用于开发库。〔未知〕实际游玩中是否还会在非空表上调用该独立方法。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/win_drawer_z.py --check
+"$P" -B re/tools/line_z.py --check
+```
+
+## 682. Android 待发名单的写入顺序
+
+〔观测〕[§675](#675-状态切换和回调何时归还借用) 中的原版 Android 在 `0x4ae4cc` 一起写容量和指针，`0x4ae4d0` 归还回合借用，`0x4ae4dc` 写长度。下面称之为顺序 A。顺序 B 先写长度，再一起写容量和指针，归还借用。按真实写事件和指令地址检查，要求容量和指针来自同一条指令。
+
+〔观测〕从 `097d2602` 的干净副本起步，T 只更新 `graphwar_turn_manager.rs`，F 更新 `graphwar_function_manager.rs`，Z 同时更新 `graphwar_plane.rs` 和 `function_drawer.rs`。取值来自增加 `win_drawer_z.py` 的提交。均用 Android API 24，目标 `aarch64-linux-android`，按各行使用对应版本的 rustc 和 Cargo。
+
+| Rust | NDK | 顺序 A | 顺序 B |
+|---|---|---|---|
+| 1.99.1 | r27c | 基线、F、Z、FZ | T、TF、TZ、TFZ |
+| 1.96.0 | r27-beta2 | 基线、FZ、T、TFZ | 无 |
+| 1.99.1 | r27-beta2 | 基线 | TFZ |
+| 1.96.0 | r27c | 基线、TFZ | 无 |
+
+〔观测〕另在 1.99.1、r27c 的 TFZ 上一次改一项。保留 `new` 而调用处退回 `Arc::default()`、`new` 改为调用 `Self::default()`、手写 `Default` 调用 `new` 三份都是 B。去掉 `new` 并显式包裹 `GraphwarTurnData::default()` 是 A。仅有构造方法定义、没有该处调用也可能改变指令顺序。
+
+〔观测〕全部 20 份每份走 28 表、280 次状态转换及四条借用冲突路径。复原端的 TFZ 1.99.1 r27c 在 `0x4530ac`、`0x4530b8`、`0x4530bc` 依次写长度、写二项、归还，1.96.0 r27-beta2 在 `0x4c79c0`、`0x4c79c4`、`0x4c79d0` 按 A 执行。两种都在释放强引用前换完。〔未知〕引起调度变化的具体编译步骤及游戏内可观察影响。没有据此调整源码赋值顺序。
+
+复算时每个副本使用单独的目标目录。按构建选取 `--player` 或仅限 ARM64 玩家库的 `--length-first-arm`，后者要求 B 并明确报告差异。两者对调、给后者传 Linux 库或两次传相同内容均拒绝。
+
+```bash
+cargo build --offline --locked --release --lib -p gw2-rebuild --target aarch64-linux-android --no-default-features --features player-build
+.reference/venv/bin/python -B re/tools/state_pending_turn.py --check \
+  --player "$ARM96" --length-first-arm "$ARM99"
+```
+
+## 683. 录像版的录制器和回放入口
+
+〔观测〕Linux 1.99.1 录像玩家库的 `start_game_recorder` 在 `0x402600`。这一份没有独立的录制器 `add_module` 实例。从该入口执行，核对构造 `0x52b220`、返回的对象和 `0x40266b` 调用的插入 `0x40c470`，模块数在独占期间从 22 到 23。缺入口、多入口、队列或引用计数错误、错过借用或释放等十个反例均被拒绝。保留独立实例的旧库仍走原检查。
+
+〔观测〕在七个报文边界的全部 128 种分批中逐次与 Linux 原件比较。按末态待发编号和确认数分组，空表加一次确认 32 种，只有 94 加一次 32 种，92、94 加两次 64 种。另测一次重复到达。录制时间另用原件与三份玩家库各跑 48 种安排。结果限于离线样本。
+
+〔观测〕录像版根节点的后端已内联。`0x510801` 起从 `rbx` 取后端到 `rbp`，`r13` 保存掩码。跟踪独占、回放与客户端的先后和接收者、空分支、房间目录处理及归还，到 `0x510b4d` 为止。对调用识别的 24 个反例只更改解码后的观测。普通、录像、1.96.0 v0 和前一版录像库各核五段轨迹的 73 个成对边界。没有由寄存器差别推断新的类或方法。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/function_fire_batches.py --check --player "$VIDEO" --all-splits
+"$P" -B re/tools/function_replay_batches.py --check --player "$VIDEO"
+"$P" -B re/tools/replay_tick_stream.py --check --player "$VIDEO"
+"$P" -B re/tools/replay_seek_tail.py --check --player "$VIDEO"
+```
+
+## 684. 融合回调怎样验证借用
+
+〔观测〕五份原件、当前普通与录像 Linux、Android、三份旧构建和一份 1.96.0 Linux 玩家库分别观察时钟连接回调。先临时增加弱引用，升级强引用，独占时钟和队列，调用入队，再逆序释放。非活动目标只增减弱引用。独占冲突时检查进入失败分支前的写入。额外记录每一次计数写入，可以识别在两个取样点之间改变又恢复的六个反例。
+
+〔观测〕当前普通 Linux `0x3fbae0` 经 GOT、Android `0x4acfb0` 直接分支到 `add_event`，调用方都是登记的闭包。实际返回分别为 `0x3fbae6`、`0x4acfb4`。这两份缺独立的 `WeakCaller::call` 和处理方法，无法在中间入口检查传递的事件参数。录像库仍有两个入口。只少其一、找不到目标或闭包尺寸组合未知都拒绝。Android 记录到下一文本符号的距离，不当作展开表长度。
+
+〔观测〕1.96.0 v0 的两组处理和周期函数长度分别为 314、714 字节与 297、676 字节。相对位移归一后的首差在各自 `+0x110`、`+0x285`。本次内联队列实测连接 5 次、周期 162 次、请求 6 次，逐次检查标志、来源、槽、长度和借用。18 个闭包反例、20 个内部写入反例与 7 个参数反例均拒绝。未比较完整展开路径。
+
+```bash
+.reference/venv/bin/python -B re/tools/tick_lifecycle.py --check --shape \
+  --player "$LINUX" --player "$VIDEO" --player "$ARM99" --inline-player "$LINUX96"
+```
+
+## 685. 选关按钮的纹理参数
+
+〔观测〕同批 Android 选关网格在缺加载器分支仍以 `x19` 持有宿主，正常路径才把它复用为皮肤游标。`0x3cc0a8` 读出 `x24`、`x25`。沿宿主、加载器、表项到纹理入口核对实参，原件和两份复原库各测十四种输入。正常路径逐次检查两轮各十五次查询，缺加载器时未查纹理、未插入按钮。引擎使用替身。复算用 `.reference/venv/bin/python -B re/tools/android_grid.py --check --player "$ARM99"`。

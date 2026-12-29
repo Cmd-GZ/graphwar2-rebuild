@@ -10,7 +10,7 @@ from struct import pack, unpack
 import struct
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-from capstone.x86_const import X86_OP_MEM, X86_REG_R12, X86_REG_RIP
+from capstone.x86_const import X86_OP_MEM, X86_REG_R12, X86_REG_RBP, X86_REG_RBX, X86_REG_RIP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
 from unicorn.x86_const import UC_X86_REG_R12 as R12, UC_X86_REG_RBP as BP
 from unicorn.x86_const import UC_X86_REG_RBX as BX, UC_X86_REG_RSP as SP
@@ -62,13 +62,15 @@ def inline_frame(m, watch, slot):
                 return m.relative_slots.get(i.address + i.size + op.mem.disp)
 
     [k] = [k for k, i in enumerate(code) if target(i) == watch["P"]]
+    assert 16 <= k < len(code) - 2
     assert target(code[k + 2]) == watch["C"]
     ops = [(i.mnemonic, i.op_str) for i in code]
-    [(j, reg)] = [
-        (j, reg)
+    # The video build may keep the backend in rbp while r13 holds a mask.
+    [(j, reg, backend)] = [
+        (j, root, held)
         for j in range(k - 16, k)
-        for reg in ("rbx", "r12", "rbp")
-        if ops[j] == ("mov", f"r13, qword ptr [{reg} + {slot:#x}]")
+        for root, held in (("rbx", "r13"), ("r12", "r13"), ("rbp", "r13"), ("rbx", "rbp"))
+        if ops[j] == ("mov", f"{held}, qword ptr [{root} + {slot:#x}]")
     ]
     # The root is either kept in rbx or spilled from r12 and reloaded at this arm.
     if reg == "rbx":
@@ -84,19 +86,43 @@ def inline_frame(m, watch, slot):
         [save] = [i for i in range(reload_at) if ops[i] == ("mov", f"{spill}, r12")]
         entry = ops.index(("mov", "r12, rdi"))
         assert entry < save and not any(X86_REG_R12 in i.regs_access()[1] for i in code[entry + 1 : save])
-    assert ops[j + 1] == ("cmp", "qword ptr [r13 + 0x10], 0") and code[j + 2].mnemonic == "jne"
-    assert ("mov", "qword ptr [r13 + 0x10], 0xffffffffffffffff") in ops[j + 3 : k]
+    assert ops[j + 1] == ("cmp", f"qword ptr [{backend} + 0x10], 0") and code[j + 2].mnemonic == "jne"
+    assert ("mov", f"qword ptr [{backend} + 0x10], 0xffffffffffffffff") in ops[j + 3 : k]
 
-    # A different root arm may release its own r13 borrow before the backend does.
+    # A different root arm may release a different borrow before the backend does.
     broker = m.pick("::GraphwarServerBrokerHandler>::process")
     [tail] = [n for n in range(k + 3, len(code)) if target(code[n]) == broker]
     stop = code[tail + 1]
     assert ops[tail - 3 : tail] == [
-        ("cmp", "qword ptr [r13 + 0x240], 0"),
+        ("cmp", f"qword ptr [{backend} + 0x240], 0"),
         ("je", f"{stop.address:#x}"),
-        ("lea", "rdi, [r13 + 0x240]"),
+        ("lea", f"rdi, [{backend} + 0x240]"),
     ]
-    assert ops[tail + 1] == ("inc", "qword ptr [r13 + 0x10]")
+    assert ops[tail + 1] == ("inc", f"qword ptr [{backend} + 0x10]")
+
+    if backend == "rbp":
+        entry = ops.index(("mov", "rbx, rdi"))
+        assert not any(X86_REG_RBX in i.regs_access()[1] for i in code[entry + 1 : j])
+        assert not any(X86_REG_RBP in i.regs_access()[1] for i in code[j + 1 : tail + 1])
+        empty_reads = [
+            ("lea", "r12, [rbp + 0x128]"),
+            ("mov", "rax, qword ptr [rbp + 0x128]"),
+        ]
+        [empty] = [
+            n for n in range(k + 3, tail - 4)
+            if ops[n : n + 2] == empty_reads
+            and ops[n + 4] == ("jmp", f"{code[tail - 3].address:#x}")
+        ]
+        assert ops[j + 3 : j + 8] == [
+            ("movabs", "r13, 0x7fffffffffffffff"),
+            ("mov", "qword ptr [rbp + 0x10], 0xffffffffffffffff"),
+            ("lea", "r15, [rbp + 0x18]"),
+            ("cmp", "qword ptr [rbp + 0x1f8], 0"),
+            ("je", f"{code[empty].address:#x}"),
+        ]
+        assert ops[k - 5] == ("lea", "r14, [rbp + 0x1f8]")
+        assert ops[k - 2 : k] == [("mov", "rdi, r15"), ("mov", "rsi, r14")]
+        assert ops[k + 1] == ("mov", "rdi, r14")
     return code[j].address, stop.address + stop.size, {"rbx": BX, "r12": R12, "rbp": BP}[reg]
 
 

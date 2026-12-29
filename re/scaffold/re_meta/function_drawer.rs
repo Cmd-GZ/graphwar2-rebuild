@@ -54,7 +54,7 @@ pub const FUNCTIONS: [Func; 5] = [
     },
 ];
 
-pub const LEGACY_2024_ONLY: [&str; 2] = ["clear_functions", "set_z_index"];
+pub const ANDROID_2060_ABSENT: [&str; 2] = ["clear_functions", "set_z_index"];
 
 pub const LOCATIONS: [(u32, u32, u32, u32); 1] = [(45, 38, 0x0095_a270, 0x0049_8c70)];
 

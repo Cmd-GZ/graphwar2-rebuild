@@ -74,6 +74,18 @@ impl GraphwarFunctionData {
             .and_then(|st| st.function_text.clone())
     }
 
+    /// Returns a clone of the corrected function text for `owner_id`.
+    pub fn get_corrected_function_text(&self, owner_id: u32) -> Option<String> {
+        self.functions
+            .get(&owner_id)
+            .and_then(|st| st.corrected_function_text.clone())
+    }
+
+    /// Returns the tick at which `owner_id`'s function was last updated.
+    pub fn get_function_update_tick(&self, owner_id: u32) -> Option<u32> {
+        self.functions.get(&owner_id).and_then(|st| st.update_tick)
+    }
+
     /// Returns the cached trajectory points for `owner_id`.
     pub fn get_function_points(&self, owner_id: u32) -> Option<&[Vector2D<f64>]> {
         self.functions

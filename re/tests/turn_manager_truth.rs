@@ -291,7 +291,7 @@ fn turn_lists_keep_empty_players_and_skip_their_soldiers() {
         let Case { state, results } = serde_json::from_str(line).unwrap();
         let rig = Rig::new();
         let turns = rig.turns.borrow();
-        let mut data = GraphwarTurnData::default();
+        let mut data = GraphwarTurnData::new();
         for &(pid, _, _) in &state.entries {
             data.players.insert(pid, TurnHolder::default());
         }

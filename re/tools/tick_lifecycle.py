@@ -3,11 +3,13 @@
 
 The original Linux, Windows, Android and both macOS slices use synthetic private
 event tables. Supply unstripped x86-64 Linux or AArch64 Android release ELF
-players with distinct WeakCaller, handler and add_event calls in the guest.
---previous expects the earlier, inlined callback. Conflicts, dead references,
+players. When WeakCaller and the handler are fused into the stored closure,
+require a known pair of entry sizes and a direct queue call from the guest.
+--previous expects the earlier fused callback. Conflicts, dead references,
 and unrelated tags sent directly to the closure are artificial controls.
 --inline-player checks actual 1.96 slot stores in both inlined queue paths.
---shape only compares the separate-call builds against the Linux FDEs.
+--shape compares Linux tick FDEs and handler FDEs where independently present.
+Fused handlers have no separate function or observable forwarded event argument.
 """
 
 import argparse
@@ -63,12 +65,13 @@ def elf_sites(symbols, previous):
         hits = {p for p, n in symbols if n.endswith(end)}
         if inline and previous:
             check(not hits, ("previous should lack", end))
+        if inline and not hits:
             return None
         check(len(hits) == 1, ("missing or ambiguous", end, hits))
         return hits.pop()
 
     cls = TYPE + ">::"
-    return Sites(
+    sites = Sites(
         pick(cls + "new"),
         pick("::GraphwarEventHandler>::subscribe_to_event"),
         pick(cls + "new::{closure#1}"),
@@ -81,6 +84,31 @@ def elf_sites(symbols, previous):
         pick("::GraphwarEventQueue>::add_event"),
         pick("core::cell::panic_already_borrowed"),
     )
+    check((sites.weak is None) == (sites.handle is None), "partial WeakCaller/handler pair")
+    return sites
+
+
+def fused_return(m, previous):
+    """Recognize both generations of fused callback, independently of library names."""
+    s = m.points
+    if s.weak:
+        return None
+    if m.arm:
+        # Distances to the next text symbols, not DWARF extents.
+        spans = tuple(min(p for p, _ in m.names if p > a) - a for a in (s.new, s.body))
+        check(spans == ((280, 392) if previous else (388, 396)), ("ARM fused callback", spans))
+        call = s.body + 0x74
+        word = m.u32(call)
+        delta = ((word & 0x3FFFFFF) ^ 0x2000000) - 0x2000000
+        check(word >> 26 == 0x25 and call + 4 * delta == s.add, "fused BL add_event")
+        return call + 4
+    image = Elf(m.binary_file)
+    spans = tuple(image.func_of(a)[1] - a for a in (s.new, s.body))
+    check(spans in (((241, 310), (245, 310)) if previous else ((385, 303),)), ("Linux fused callback", spans))
+    call = s.body + 0x80
+    slot = call + 6 + unpack("<i", m.rd(call + 2, 4))[0]
+    check(m.rd(call, 2) == b"\xff\x15" and m.relative_slots[slot] == m.rq(slot) == s.add, "fused GOT add_event")
+    return call + 6
 
 
 class Linux(Machine):
@@ -92,6 +120,7 @@ class Linux(Machine):
         self.none = SECOND if not path or rustc_196(path) else MOD - 1
         if path:
             self.points = elf_sites(self.symbols, previous)
+            self.fused = fused_return(self, previous)
         else:
             check(self.rq(0x9BAC98) == 0x3C2530, "Linux GOT")
             self.points = Sites(
@@ -120,7 +149,11 @@ class InlineLinux(Linux):
     def __init__(self, path):
         check(rustc_196(path), "--inline-player requires rustc 1.96.0")
         super().__init__(path)
+        check(self.points.weak and self.points.handle, "1.96 requires separate methods")
         self.elf = Elf(path)
+        # Both observed pairs use identical slot sites and different trailing code.
+        self.extents = tuple(self.elf.func_of(a)[1] - a for a in (self.points.handle, self.points.tick))
+        check(self.extents in ((314, 714), (297, 676)), ("1.96 inline FDE pair", self.extents))
         self.completed = [0, 0, 0]
 
     def observe(self, q, *, handle=False, emit, after=None):
@@ -130,7 +163,7 @@ class InlineLinux(Linux):
         begin, end = self.elf.func_of(entry)
         # Pairs of offsets from the owning method to flag read and guard release.
         markers = [(0x2C, 0xF7)] if handle else [(0x70, 0x13C), (0x175, 0x241)]
-        check(begin == entry and end - begin == (314 if handle else 714), "1.96 inline FDE")
+        check(begin == entry and end - begin == self.extents[0 if handle else 1], "1.96 inline FDE")
         sites = {entry + start: (entry + stop, i) for i, (start, stop) in enumerate(markers)}
         guard = q - 8
         pending = None
@@ -202,6 +235,8 @@ class Android(ArmRoom):
             if path
             else Sites(0x40B528, 0x486BC8, 0x40B6B0, 0x3D6290, 0x40B4B8, 0x40B6E0, 0x3D7A40, 0x836C70)
         )
+        if path:
+            self.fused = fused_return(self, previous)
 
     def now(self):
         self.reads += 1
@@ -398,6 +433,14 @@ def callback(m, original):
 
     event = m.alloc(72)
     calls, reads, conflicts = [], [], []
+    changes = []
+
+    def write(u, op, p, n, value, _):
+        check(n == 8 and p in (rc, rc + 8, rc + 16, q + 16), "callback reference write")
+        changes.append(("queue" if p == q + 16 else p - rc, value & MUT))
+
+    for start, end in ((rc, rc + 23), (q + 16, q + 23)):
+        hooks.append(m.uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=start, end=end))
 
     def upgrade(p, method, arg, *_):
         check((p, method, arg) == (rc, points.handle, event) and refs(rc) == counts, "WeakCaller")
@@ -410,6 +453,10 @@ def callback(m, original):
     def emit(ptr, value, *_):
         check(ptr == q + 24 and m.rq(value) == HIGH + 1, "TickRequest")
         check(m.rq(q + 16) == MUT and refs(rc) == (2, 4, -1), "queue guard")
+        if not points.weak:
+            ret = m.uc.reg_read(LR) if m.arm else m.rq(m.uc.reg_read(SP))
+            check(ret == m.fused, "queue caller is the stored closure")
+        changes.append(("add", 1))
         calls.append("add")
 
     def panic(loc, *_):
@@ -428,14 +475,19 @@ def callback(m, original):
         )
     m.uc.ctl_flush_tb()
     path = ["weak", "handle"] if points.weak else []
+    # Clone the weak target, upgrade, borrow the clock and queue, then release in reverse.
+    acquired = [(8, 4), (0, 2), (16, MUT)]
+    live = acquired + [("queue", MUT), ("add", 1), ("queue", 0), (16, 0), (0, 1), (8, 3)]
     counts = (1, 4, 0)
     # The last three cases intentionally bypass tag filtering by the event pump.
     for i, (tag, arg) in enumerate([(7, 0), (7, MOD - 1), (0, 301), (5, 71), (14, 88)]):
         calls.clear()
         reads.clear()
         m.wr(event, pack("<QI", HIGH + tag, arg).ljust(72, b"\0"))
+        changes.clear()
         m.invoke(body, env, event)
         check(calls == path + ["add"] and reads == [env], ("dispatch, read control", calls, reads))
+        check(changes == live, ("callback write order", changes))
         check(clock == m.rd(rc, 96) and m.reads == 1 and m.rq(q + 16) == 0, "preserve clock")
         check(m.rq(q + 48) == i + 1 and m.rq(m.rq(q + 32) + ((15 + i) % 16) * 72) == HIGH + 1, "queue result")
 
@@ -447,22 +499,29 @@ def callback(m, original):
     reads.clear()
     dead = m.rd(rc, 96)
     queue = m.rd(q, 88)
+    changes.clear()
     m.invoke(body, env, event)
+    check(changes == [(8, 2), (8, 1)], ("expired write order", changes))
     check(calls == path[:1] and reads == [env], "expired target")
     check(m.rd(rc, 96) == dead and m.rd(q, 88) == queue, "expired target changed clock or queue")
     m.wr(rc, clock)
     counts = (1, 4, 0)
     calls.clear()
     m.wr(q + 16, pack("<Q", 1))
+    changes.clear()
     try:
         m.invoke(body, env, event)
     except Stopped:
         pass
+    check(changes == acquired, ("conflict write order", changes))
     check(calls == path and len(conflicts) == 1 and m.rq(q + 48) == 5, "queue borrow conflict")
     if original:
         check(conflicts == [(125, 26)], "connection line")
     for hook in hooks:
         m.uc.hook_del(hook)
+    if not points.weak:
+        print("fused closure to add_event, return", hex(m.fused), "no separate handler or argument observed")
+    print("callback writes verified: weak, strong, clock, queue, add, then release in reverse")
     print(
         "new/body/weak/handle",
         *(hex(p) if p else "-" for p in (points.new, body, points.weak, points.handle)),
@@ -683,6 +742,7 @@ def run(m, original):
         m.conflict()
     if isinstance(m, InlineLinux):
         check(m.completed == [5, 162, 6], ("incomplete inline path", m.completed))
+        print("1.96 FDE pair", m.extents)
         print("1.96 inline slots (connection, tick, request)", m.completed)
     return trace
 
