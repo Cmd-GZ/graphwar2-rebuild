@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from function_coverage import f3_match_counts
+from function_coverage import f3_match_counts, load_matrix
 import shared_entries
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,9 +40,34 @@ def research_reference_counts(src):
     return len(files), matched, total, scaffold, relative
 
 
+def check_boundary_files(coverage, boundary, matrix):
+    """Join source files by address. The F1 pin can legitimately live in another module."""
+    sources = {p.name for p in (ROOT.parent / "src").glob("*.rs") if p.is_file()} - {"lib.rs"}
+    if set(matrix) != sources or any(r["ours_file"] != "src/" + name for name, r in matrix.items()):
+        raise SystemExit("coverage-matrix 与现行扁平源码文件不一致")
+
+    by_address = {r["addr"]: r for r in boundary}
+    if (len(by_address) != len(boundary) or len(coverage) != len(boundary)
+            or {r[0] for r in coverage} != set(by_address)):
+        raise SystemExit("函数覆盖表和边界表地址重复或缺失")
+    counts, multi = Counter(), Counter()
+    for r in coverage:
+        addr, module, path, verdict = r[0], r[3], r[4], r[10]
+        ref = by_address[addr]
+        if (module not in matrix or path != matrix[module]["ours_file"]
+                or path != ref["ours_file"] or path != ref["loc_main_file"] or verdict != ref["verdict"]):
+            raise SystemExit(f"{addr} 的模块或路径与边界不符，请依次重跑 coverage_matrix、boundary_audit、function_coverage")
+        counts[module] += 1
+        multi[module] += verdict == "multi"
+    for name, row in matrix.items():
+        if counts[name] != row["orig_funcs"] or multi[name] != row["contested"]:
+            raise SystemExit(f"{name} 的归属数或跨模块数与覆盖矩阵不符")
+
+
 def main():
     # function_coverage.tsv 的列名在注释中，列序见 tools/function_coverage.py 的 TSV 输出。
     coverage = rows("function_coverage", header=False)
+    check_boundary_files(coverage, rows("boundary_audit"), load_matrix())
     f1 = [r for r in coverage if r[6] == "F1"]
     by_addr = {r[0] for r in f1 if r[8] == "addr"}
     audit = rows("impl_mismatch", header=False)

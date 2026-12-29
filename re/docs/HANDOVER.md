@@ -163,6 +163,7 @@ python3 re/tools/shared_entries.py --check
 COVERAGE_MATRIX_UPSTREAM=$PWD/.reference/upstream \
 COVERAGE_MATRIX_PYTHON=$PWD/.reference/venv/bin/python \
 python3 re/tools/coverage_matrix.py --check
+.reference/venv/bin/python re/tools/boundary_audit.py --check
 .reference/venv/bin/python re/tools/global_triage.py --denom-outside --check-ledger
 # 修改方法位置后，先按当前 GDExtension 开发库重算 file_structure.tsv
 .reference/venv/bin/python re/tools/file_structure.py check --ours-so "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
@@ -237,7 +238,7 @@ python3 re/tools/frame_diff.py --orig .agent-work/cap_original --mine .agent-wor
    - `cargo build` 后未将新的 `libgw2_rebuild.so` 复制覆盖到 `client/`；
    - 仓库根残留旧的 `target/debug/examples/serve_match`。
 4. **worktree 隔离**：每棵 worktree 必须使用独立的 `CARGO_TARGET_DIR`，共用会导致增量编译静默跳过或测试计数漂移。
-5. **五份派生台账随 `src/` 同步更新**：修改 `src/` 后必须在同分支重跑 `re/tools/coverage_matrix.py`、`re/tools/function_coverage.py`、`re/tools/global_triage.py --denom-outside`、`re/tools/impl_audit.py` 与 `re/tools/shared_entries.py --write`，勿手动编辑派生文件。
+5. **五份派生台账随 `src/` 同步更新**：修改 `src/` 后必须在同分支重跑 `re/tools/coverage_matrix.py`、`re/tools/function_coverage.py`、`re/tools/global_triage.py --denom-outside`、`re/tools/impl_audit.py` 与 `re/tools/shared_entries.py --write`，勿手动编辑派生文件。 若文件映射有变，在矩阵与函数覆盖之间运行 `.reference/venv/bin/python re/tools/boundary_audit.py`。核对方法见[§722](06-verification.md#722-文件映射和函数边界校验)。
 6. **严禁在 `src/` 注释中写裸地址**：`re/tools/function_coverage.py` 现统一读取外部台账 `re/fixtures/addr_pins.tsv` 作为 `pin=addr` 锚点（不再从 `src/` 注释抓取裸地址）；按 `AGENTS.md` §1.5，`src/*.rs` 仅保留简洁英文注释，地址归属统一登记至 `re/fixtures/addr_pins.tsv`，并在改完后检查生成物 diff。
 7. **冻结语料只读**：`.reference/replays/gw2-replays-snapshot/replays`（401 份回放 + `MANIFEST.tsv` + `SHA256SUMS`）严禁混入新样本；新录制样本统一另放临时目录。
 8. **临时产物与 `/tmp`**：`.agent-work/` 为可丢弃临时工作区，文档中不得引用其中的路径作为长期证据；跨命令文件不要放在逐命令隔离的 `/tmp`。

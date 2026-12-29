@@ -91,16 +91,17 @@ $PWD/.reference/venv/bin/python re/tools/parse_matrix.py --check-truth
 
 ## 7. 函数级与模块级覆盖率校验
 
-仓库按 `AGENTS.md` §5 同步重生成四组派生台账：模块矩阵、函数覆盖、分母外函数与 impl 审计。下列清单另含函数边界审计及证据索引：
+按 `AGENTS.md` §5 同步模块矩阵、函数覆盖、分母外函数、实现归属和共享落点。若模块文件映射有变，在矩阵之后、函数覆盖之前重生边界表。见[文件映射和函数边界校验](#722-文件映射和函数边界校验)。
 
 1. `docs/coverage-matrix.tsv` 与 `docs/149-coverage-matrix.md`：模块级覆盖矩阵（82 个原版模块，由 `re/tools/coverage_matrix.py` 生成与校验）。
 2. `fixtures/function_coverage.tsv`：函数级覆盖率台账（分母 527，区分 `F1/F2/F3/F4` 与 `na:*`，由 `re/tools/function_coverage.py --check` 校验 C1/C2/C3 不变式）。
 3. `fixtures/boundary_audit.tsv`：函数边界与模块硬归属台账（527 行，`match 441 / multi 86 / mismatch 0`，由 `re/tools/boundary_audit.py --check` 校验）。配合 **R0 FDE 起点闸门**：527 条中 523 条为 `.eh_frame` FDE 起点，仅 4 条非 FDE 起点（2 条由独立符号锚豁免，另 2 条 `0x4eb94b`/`0x4ebb68` 实为 `evaluate_token`/`evaluate_recursive` 函数体内地址，不计为独立函数）。
 4. `fixtures/denom_outside.tsv`：Android 无项目行号的源码组台账（133 组 / 195 条机器码，见 §247，由 `re/tools/global_triage.py --denom-outside --check-ledger` 校验）。
 5. `fixtures/impl_mismatch*.{tsv,txt}`：F1 地址指认的 impl 与落点审计，由 `python3 re/tools/impl_audit.py` 重生成；`--check` 只读比较三份产物。
-6. `fixtures/evidence_index.tsv`：由历史 185 节 `docs/06-verification.md`（提交 `61c122f`）抽取的机器可读证据索引表，保留全部历史节号、关联反汇编地址与夹具指针，便于查阅原始轮次取证位置而不污染正文可读性。
+6. `fixtures/shared_entries.tsv` 由 `python3 re/tools/shared_entries.py --check` 核对共享落点，证据按原地址保留。
+7. `fixtures/evidence_index.tsv`：由历史 185 节 `docs/06-verification.md`（提交 `61c122f`）抽取的机器可读证据索引表，保留全部历史节号、关联反汇编地址与夹具指针，便于查阅原始轮次取证位置而不污染正文可读性。
 
-> **防止假抬**：地址注释只提供候选，人工否决见 `re/tools/function_coverage.py` 的 `ADDR_MANUAL`。已知缺失记 F3，合并/片段模型记 F2；`ADDR_TARGETS` 对重名引用指定已复核函数体，落点失效时硬失败。审计必须复用覆盖表选中的真实落点，不能再次取首条地址提及。回归检查：`python3 re/tools/test_batch4_accounting.py`。
+> **防止假抬**：地址注释只提供候选，人工否决见 `re/tools/function_coverage.py` 的 `ADDR_MANUAL`。F3 需结合子类和排除裁决解读，不能直接按缺失计数。F2 记录合并或片段实现。`ADDR_TARGETS` 对重名引用指定已复核函数体，落点失效时硬失败。审计必须复用覆盖表选中的真实落点，不能再次取首条地址提及。回归检查：`python3 re/tools/test_batch4_accounting.py`。
 
 换队闭包 `0x4c5b50` 的新增外部验收可用 `.reference/venv/bin/python re/tools/entry_change_team_oracle.py --check` 复跑：在 Unicorn 中执行原版机器码，只截获 `add_event` 的输入与 panic 入口，18 组覆盖可选客户端、载荷位型、两级借用冲突和正常借用归还。Rust 回归入口为 `cargo test --offline --test setup_control_truth --test entry_change_team`。〔观测〕此探针只投影涉及借用和队列的字段，不检验 panic 展开。注册与客户端队列见[§66](#66-准备页请求与按钮闭包入口)。
 
@@ -17654,3 +17655,22 @@ P=.reference/venv/bin/python
 ```
 
 〔推断〕闭区间写法与指令相容，无法据此确定原始循环语法。〔未知〕极端半径下的运行时间及全部溢出分支。取消提前裁行会增加离屏大圆的循环次数。动态对照限定在半径 −0.05 至 1.25 的有界输入，没有用极端值压测。
+
+## 722. 文件映射和函数边界校验
+
+〔观测〕以 `906a6aa4` 为对照。模块矩阵已指向扁平的 82 份文件，边界表中 58 行的 `ours_file` 仍包含迁移前的七个旧路径。每行都保留了一个有效文件，函数覆盖表沿用了相同列表，旧的函数覆盖检查能通过。独立重算[边界表](../fixtures/boundary_audit.tsv)则返回不一致。
+
+〔观测〕按原版地址连接两次结果。边界表 44 条 `match` 的路径和 `basis` 改变，14 条 `multi` 仅路径改变。函数覆盖表同一集合的 49 条 F1、9 条 F3 仅第 5 列改变。两表各 527 条记录，地址、主文件、锚点数、判定和已指认的源码落点均未变。`match` 表明同名文件存在。函数边界、类型和行为仍需独立证据。C-23 保留的历史错名见[冲突表](CONFLICTS.md)。
+
+〔观测〕旧检查在无法解析 `.eh_frame` 时可报告跳过并成功退出。未登记的起点若也找不到所属区间，空查询值还可能恰好相等。现要求 Linux 原件的 13,430 个区间起点无重复、长度为正且不重叠，再比较全部体内地址与所属区间。四个已知关系为 `0x4eb86a → 0x4eb830`、`0x4eb94b → 0x4eb920`、`0x4ebb68 → 0x4eb9d0`、`0x4eccb3 → 0x4ec160`。表中保留原 Ghidra 键。
+
+本地审计的 `ledgers` 组已加入完整边界检查。仅有仓库文本时可用 `check_status.py` 逐地址、逐模块检查文件关联。缺原件时该检查不能充当区间解析。反例包括两表同步引用消失的文件、矩阵重复、缺失解析器、区间缺失、体内地址归到另一个区间和互斥检查模式混用。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/boundary_audit.py --check
+"$P" -BO re/tools/boundary_audit.py --check
+"$P" -B re/tools/test_boundary_audit.py
+"$P" -B re/tools/test_denom_owners.py
+python3 re/tools/check_status.py
+```

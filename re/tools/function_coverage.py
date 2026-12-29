@@ -720,14 +720,26 @@ def read_rows(path):
     return rows
 
 
+def indexed_rows(path, key):
+    rows = read_rows(path)
+    if not rows or key not in rows[0] or len(rows[0]) != len(set(rows[0])):
+        raise SystemExit(f"{path}: missing or duplicate column names")
+    idx = {name: i for i, name in enumerate(rows[0])}
+    seen = set()
+    for n, row in enumerate(rows[1:], 1):
+        if len(row) != len(idx):
+            raise SystemExit(f"{path}: row {n} has {len(row)} fields, expected {len(idx)}")
+        identity = row[idx[key]]
+        if not identity or identity in seen:
+            raise SystemExit(f"{path}: empty or duplicate {key} at row {n}")
+        seen.add(identity)
+    return idx, rows[1:]
+
+
 def load_boundary():
-    rows = read_rows(BOUNDARY)
-    hdr = rows[0]
-    idx = {k: i for i, k in enumerate(hdr)}
+    idx, rows = indexed_rows(BOUNDARY, "addr")
     out = []
-    for r in rows[1:]:
-        if len(r) < len(hdr):
-            continue
+    for r in rows:
         out.append(dict(
             addr=r[idx["addr"]],
             addr_int=int(r[idx["addr"]], 16),
@@ -744,13 +756,9 @@ def load_boundary():
 
 
 def load_matrix():
-    rows = read_rows(MATRIX)
-    hdr = rows[0]
-    idx = {k: i for i, k in enumerate(hdr)}
+    idx, rows = indexed_rows(MATRIX, "module")
     m = {}
-    for r in rows[1:]:
-        if len(r) < len(hdr):
-            continue
+    for r in rows:
         m[r[idx["module"]]] = dict(
             module=r[idx["module"]], scope=r[idx["scope"]],
             orig_funcs=int(r[idx["orig_funcs"]]), contested=int(r[idx["contested"]]),
@@ -1351,7 +1359,6 @@ def judge(row, matrix, idx, na=None):
     module = os.path.basename(row["loc_main_file"])
     ours = row["ours_file"]
     grade = matrix.get(module, {}).get("status", "")
-    module_evidence = matrix.get(module, {}).get("evidence", "")
     na_entry = (na or {}).get(row["addr"].lower())
 
     base = dict(
@@ -1935,7 +1942,7 @@ def stats(out, verbose=True, na=None, noloc=None):
     if noloc is not None and na:
         X = noloc["X"]
         lo = X - noloc["n_serde"]
-        print(f"\n=== 第四口径 D（T105，预注册 fixtures/denom_outside_plan.txt）")
+        print("\n=== 第四口径 D（T105，预注册 fixtures/denom_outside_plan.txt）")
         owners = noloc["owner_counts"]
         print(f"  X = Android 无项目行号的 {noloc['X_mc']} 个机器码入口归并的 {X} 个源码组。"
               f"T105 含人工裁决，本模块命中 {noloc['X_impl']} / 跨模块同名 {noloc['X_alt']} / "
@@ -1958,8 +1965,6 @@ def stats(out, verbose=True, na=None, noloc=None):
         print(f"  按是否计入这些组，X ∈ [{lo}, {X}]，D_A ∈ [{m1*100.0/(dA+X):.1f}%, {m1*100.0/(dA+lo):.1f}%]"
               f"、D_B ∈ [{m1*100.0/(dB+X):.1f}%, {m1*100.0/(dB+lo):.1f}%]")
 
-    GAP = ("skel", "register-only", "named-miss", "parent-missing")
-    UNK = ("hyb-miss", "noname")
     permod = collections.defaultdict(lambda: collections.Counter())
     for o in out:
         mod = os.path.basename(o["row"]["loc_main_file"])
@@ -2017,7 +2022,7 @@ def control(out):
         cc = collections.Counter(o["bucket"] for o in rows)
         print(f"\n  {mod}   n={len(rows)}（台账 orig_funcs 见 coverage-matrix）")
         print(f"    T30 当时规格    {want}")
-        print(f"    本次分类        " + "  ".join(f"{k}={cc[k]}" for k in ("F1", "F2", "F3", "F4")))
+        print("    本次分类        " + "  ".join(f"{k}={cc[k]}" for k in ("F1", "F2", "F3", "F4")))
         for o in sorted(rows, key=lambda x: x["row"]["addr"]):
             print(f"      {o['row']['addr']}  {o['bucket']}/{o['sub']:16s} pin={o['pin']:9s} "
                   f"{o['row']['name'][:62]}")

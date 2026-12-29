@@ -1,36 +1,17 @@
 #!/usr/bin/env python3
 """「原版函数 → 真实源文件」的**逐函数**审计：527 个可归属函数 vs 我们的文件布局。
 
-## 为什么要有这个脚本
+以 `panic::Location` 和 Ghidra 起点归属为索引，连接模块矩阵的文件映射。
+输出 `re/fixtures/boundary_audit.tsv`。此表不裁决具体方法身份、内联调用者或行为等价。
 
-`AGENTS.md` §0 说源码级还原的终点是「**文件 / 模块 / 函数边界**能对上」。
-在那之前，`docs/coverage-matrix.tsv` 只到**模块**粒度：它说「`graphwar_play_screen_control.rs`
-这一行有 10 个可归属函数、ours_file 是 `src/graphwar_play_screen_control.rs`」——
-但它**不能**回答「这 10 个函数各自的原版 `panic::Location` 落在哪个文件，
-我们是不是把它们放进了同名文件」。已知的反例：`LevelRules` 那三个判据函数
-（`0x473520` / `0x4759f0` / `0x4780c0`）的 Location **全落 `graphwar_game_state_manager.rs`**，
-可它们的我方实现住在 `src/graphwar_play_screen_control.rs`（`docs/02` §17.4 登记了很久）。
-
-本脚本把这件事做成机器可判的 527 行台账（`fixtures/boundary_audit.tsv`）。
-
-## 判据（三档；`AGENTS.md` §4「边界无证据时不猜、不搬」）
-
-| 判定 | 条件 | 处置 |
-|---|---|---|
-| `multi` | 该函数的 `panic::Location` **锚点跨 ≥2 个原版模块文件**（内联把别的文件的行号带进来） | **一律不搬**，只登记 |
-| `mismatch` | 单模块，但**我们的布局里没有这个模块名的文件**（`src/<module>` ∉ 矩阵的 `ours_file`）⇒ 我们的实现在另一个名字的文件里 | 登记；有强证据才搬 |
-| `match` | 单模块，且 `src/<module>` ∈ `ours_file` ⇒ 我们的布局有一份同名文件 | — |
-
-`match` 再分两级（写在 `basis` 里，不改判定）：
-
-* `clean` —— 该模块**只**对应一个我方文件（`ours_file` 就那一个）⇒ 逐函数边界干净；
-* `split-N` —— 该模块被我方拆进 **N** 个文件（`docs/02` §17.4 的「混装（待拆）」那一类）
-  ⇒ 文件名对得上，但**具体某个函数落在哪个文件**没有证据，仍不搬。
+* `match` 单模块且映射含同名文件。`clean` 表示仅一份，`split-N` 对应历史多文件布局。
+* `mismatch` 单模块但映射没有同名文件，需人工复核。
+* `multi` 锚点跨文件，登记各处依据，不能凭多数票移动实现。
 
 ## 两个必须说清的口径
 
 1. **函数边界用 Ghidra 的 13,263 个 funcstarts**（`analysis/funcstarts_ghidra_va.pkl`），
-   和 `tools/coverage_matrix.py` **同口径**，所以总数必须都是 **527 / 86**。
+   和 `re/tools/coverage_matrix.py` **同口径**，所以总数必须都是 **527 / 86**。
    ⚠️ 但 `.eh_frame` 的 FDE 和 Ghidra 边界**不是一回事**：求值器 `0x4eb9d0` 的 FDE 是
    `0x4eb9d0..0x4ebbe0`，而 Ghidra 在这段里切出了 `0x4eb9d0 / 0x4ebb01 / 0x4ebb59 / 0x4ebb68`
    四个入口；`0x4ebbce` 那条 `lea`（→ `math_function.rs:184:24`）按 Ghidra 边界归 **`0x4ebb68`**，
@@ -42,13 +23,13 @@
 
 ## 名字从哪来
 
-* `fixtures/name_to_addr_v2.tsv` —— **三向符号匹配**（Windows COFF + Android arm64 `.symtab`
-  × 本 Linux 二进制，落地键是 `(file,line,col)` 双向唯一）。**这是真名字**，`name_src=v2*`。
+* `re/fixtures/name_to_addr_v2.tsv` —— **三向符号匹配**（Windows COFF + Android arm64 `.symtab`
+  × 本 Linux 二进制，落地键是 `(file,line,col)` 双向唯一）。以匹配到的外层名作候选，`name_src=v2*`。
   同址多名（大函数把小函数内联掉，小函数的名字仍然合法地指向同一个地址）已由
   `three_way_match.py::assign_roles` 裁决：**一个地址只有一条 `role=outer` 行**当身份，
-  其余降为 `inline-alias` 写在该行的 `inline_alias` 列（判据与正对照见 `docs/06-verification.md` (6-137)）。
+  其余降为 `inline-alias` 写在该行的 `inline_alias` 列（判据与正对照见 `re/docs/06-verification.md` (6-137)）。
   本脚本**只认 outer**；同一地址出现两条 outer 直接 `SystemExit`。
-* `fixtures/hybrid_names.tsv` —— 结构指纹/顺序轴**预测**的候选名，`name_src=hyb:*`
+* `re/fixtures/hybrid_names.tsv` —— 结构指纹/顺序轴**预测**的候选名，`name_src=hyb:*`
   （高置信/推断/歧义/未知 四档）。候选名可用于阅读定位，**不能当结论**。
 * 都没有 ⇒ `name_src=—`。
 
@@ -58,15 +39,15 @@
 **`panic::Location`** —— 两个独立来源。8 个函数两边不一致（内联/外联边界），
 在 `basis` 里标 `名字模块≠主文件(名字=…)`；这是**线索**不是判据（已知一例 `0x4500c0`：
 符号说 `graphwar_server_connection_handler::new`，Location 说 `graphwar_game_server.rs`，
-`docs/06-verification.md` (6-65) 已按 Location 结案）。
+`re/docs/06-verification.md` (6-65) 已按 Location 结案）。
 
 ## 用法
 
-    .reference/venv/bin/python tools/boundary_audit.py            # 生成 + 打印总账
-    .reference/venv/bin/python tools/boundary_audit.py --check    # 只校验已入库台账是否还一致
-    .reference/venv/bin/python tools/boundary_audit.py --control  # 只跑正对照（锚点自检）
+    .reference/venv/bin/python re/tools/boundary_audit.py            # 生成 + 打印总账
+    .reference/venv/bin/python re/tools/boundary_audit.py --check    # 只校验已入库台账是否还一致
+    .reference/venv/bin/python re/tools/boundary_audit.py --control  # 只跑正对照（锚点自检）
 
-产物：`fixtures/boundary_audit.tsv`（527 行，唯一真源；本脚本生成，不要手改）。
+产物：`re/fixtures/boundary_audit.tsv`（527 行，唯一真源；本脚本生成，不要手改）。
 需要 `.reference/upstream/` 里的 `.so` 与 funcstarts pkl（都不入库，见 README）。
 """
 
@@ -82,8 +63,8 @@ REPO_ROOT = os.path.dirname(ROOT)                 # gw2-rebuild/
 sys.path.insert(0, HERE)
 
 # ---------------------------------------------------------------------------
-# 依赖 `tools/coverage_matrix.py` 做三件事：找二进制/pkl、解析 Location、
-# 读它硬编码的 78 个模块记录（module -> ours_file）。**不复制那套数据**，
+# 依赖 `re/tools/coverage_matrix.py` 做三件事：找二进制/pkl、解析 Location、
+# 读取它的模块记录（module -> ours_file）。**不复制那套数据**，
 # 否则两份模块表会漂。
 # ---------------------------------------------------------------------------
 import coverage_matrix as CM  # noqa: E402
@@ -97,7 +78,7 @@ TOOL_VERSION = "1"
 # 正对照：解析器必须落 math_function.rs（`AGENTS.md`「间接调用与函数归属」第 2 条）
 CONTROL_MUST_LAND = [(0x4ED670, "math_function.rs")]
 
-# 已知的、必须能复现的三条 LevelRules 证据（`docs/02` §17.4 / `docs/06-verification.md` (6-59.2)）
+# 已知的、必须能复现的三条 LevelRules 证据（`docs/02` §17.4 / `re/docs/06-verification.md` (6-59.2)）
 LEVELRULES_ANCHORS = [
     (0x473520, "graphwar_game_state_manager.rs", 5,  "get_alive_teams"),
     (0x4759F0, "graphwar_game_state_manager.rs", 12, "queue_end_turn_trigger::{{closure}}"),
@@ -126,7 +107,7 @@ def load_names():
 
     优先级：name_to_addr_v2（三向真名）> hybrid_names（候选）。
 
-    **同址多名**（`docs/06-verification.md` (6-137)）：v2 夹具里 `role=outer` 才是该地址的源码级身份，
+    **同址多名**（`re/docs/06-verification.md` (6-137)）：v2 夹具里 `role=outer` 才是该地址的源码级身份，
     `role=inline-alias` 是**被内联掉**的同址别名 —— 旧实现（本函数 2026-11-27 之前）是
     「文件序最后一行赢」，没有任何判据，实测挑错 7 处（`0x4500c0` 挑到 `...::new`，
     真值是 `game_server_thread`；`0x499740` 挑到 `setup_level_13`，真值是 `setup_level` …）。
@@ -304,12 +285,12 @@ HEADER_COLS = ["addr", "name", "name_src", "loc_main_file", "loc_main_lines",
 
 def render(rows, meta, control):
     out = []
-    out.append("# boundary_audit.tsv —— 由 tools/boundary_audit.py 生成，**不要手改**")
-    out.append("# 重算：python3 tools/boundary_audit.py          只校验：--check          正对照：--control")
+    out.append("# boundary_audit.tsv —— 由 re/tools/boundary_audit.py 生成，**不要手改**")
+    out.append("# 重算：.reference/venv/bin/python re/tools/boundary_audit.py          只校验：--check          正对照：--control")
     out.append("# 一行 = 一个**可归属函数**（按 panic::Location 硬归属，Ghidra 13,263 个 funcstarts 口径）")
-    out.append("# 判定（AGENTS.md §4「边界无证据时不猜、不搬」）：")
+    out.append("# 判定仅描述文件映射，具体函数归属与行为须另核：")
     out.append("#   match    单模块，且我方布局有一份同名文件 src/<模块>（basis 里再分 clean / split-N）")
-    out.append("#   mismatch 单模块，但我方**没有**这个模块名的文件 ⇒ 我们的实现在另一个名字的文件里")
+    out.append("#   mismatch 单模块，映射不含同名文件，须核对实际源码")
     out.append("#   multi    Location 锚点跨 ≥2 个原版模块文件 ⇒ **一律不搬**，只登记")
     out.append("# loc_main_file：锚点行数最多的模块（并列取字典序，与 coverage_matrix.attribute 同规则）")
     out.append("# loc_main_lines：主文件里被引用的行号（升序）—— 可当证据直接去 diff 原版行号")
@@ -329,6 +310,11 @@ def render(rows, meta, control):
 # ---------------------------------------------------------------------------
 # 生成 + 自校验
 # ---------------------------------------------------------------------------
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
 def build():
     if not os.path.exists(CM.SO):
         raise SystemExit("boundary_audit: 找不到原版二进制 %s（本仓库不入库，见 README）" % CM.SO)
@@ -343,11 +329,9 @@ def build():
     rows = build_rows(votes, names, aliases)
 
     # ---- 自校验 1：总数与跨模块数与 coverage_matrix 一致（同口径的硬证据） ----
-    assert len(rows) == EXPECT_ATTRIBUTED, \
-        "boundary_audit: 可归属函数 %d != %d（口径与 coverage_matrix 不一致）" % (len(rows), EXPECT_ATTRIBUTED)
+    require(len(rows) == EXPECT_ATTRIBUTED, "boundary_audit: 可归属函数 %d != %d（口径与 coverage_matrix 不一致）" % (len(rows), EXPECT_ATTRIBUTED))
     contested = sum(1 for r in rows if r["verdict"] == "multi")
-    assert contested == EXPECT_CONTESTED, \
-        "boundary_audit: multi %d != %d（口径与 coverage_matrix 不一致）" % (contested, EXPECT_CONTESTED)
+    require(contested == EXPECT_CONTESTED, "boundary_audit: multi %d != %d（口径与 coverage_matrix 不一致）" % (contested, EXPECT_CONTESTED))
 
     # ---- 自校验 2：正对照（AGENTS.md 的取数链自检） ----
     per_func = {}
@@ -356,23 +340,19 @@ def build():
     control_bits = []
     for addr, want in CONTROL_MUST_LAND:
         got = per_func.get(addr)
-        assert got == "src/" + want, \
-            "boundary_audit 正对照失败：0x%x 落 %r，期望 src/%s" % (addr, got, want)
+        require(got == "src/" + want, "boundary_audit 正对照失败：0x%x 落 %r，期望 src/%s" % (addr, got, want))
         control_bits.append("0x%x -> %s ✓" % (addr, want))
     # 求值器 0x4eb9d0：Ghidra 口径下**不在** 527 里（见文件头口径 1），这里显式钉住
-    assert 0x4EB9D0 not in per_func, \
-        "boundary_audit: 0x4eb9d0 出现在 527 里了 —— 文件头口径 1 的前提已变，需要复核"
+    require(0x4EB9D0 not in per_func, "boundary_audit: 0x4eb9d0 出现在 527 里了 —— 文件头口径 1 的前提已变，需要复核")
     control_bits.append("0x4eb9d0 不在 527（Ghidra 切分，见文件头口径 1）✓")
 
     # ---- 自校验 3：LevelRules 三条证据必须复现（docs/02 §17.4 / docs/06-verification.md (6-59.2)） ----
     for addr, want, want_anchors, label in LEVELRULES_ANCHORS:
         got = per_func.get(addr)
-        assert got == "src/" + want, \
-            "boundary_audit: LevelRules 证据 %s(0x%x) 落 %r，期望 src/%s" % (label, addr, got, want)
+        require(got == "src/" + want, "boundary_audit: LevelRules 证据 %s(0x%x) 落 %r，期望 src/%s" % (label, addr, got, want))
         row = next(r for r in rows if r["addr"] == "0x%06x" % addr)
-        assert row["loc_main_anchors"] == want_anchors, \
-            "boundary_audit: %s(0x%x) 锚点数 %s != %d" % (
-                label, addr, row["loc_main_anchors"], want_anchors)
+        require(row["loc_main_anchors"] == want_anchors, "boundary_audit: %s(0x%x) 锚点数 %s != %d" % (
+                label, addr, row["loc_main_anchors"], want_anchors))
 
     # ---- 自校验 4：同址多名已裁决（docs/06-verification.md (6-137)）----
     # `load_names()` 已经保证「一个地址只有一条 outer」；这里只报裁决规模，并把数字写进表头。
@@ -398,7 +378,6 @@ def summary(rows, meta):
     print("%d 个可归属函数：match %d / mismatch %d / multi %d"
           % (meta["rows"], meta["match"], meta["mismatch"], meta["multi"]))
     print("名字：同址多名已裁决（role=outer 唯一）——降为 inline-alias 的见各行的 basis")
-    by_mod = collections.Counter(r["loc_main_file"] for r in rows)
     print()
     print("multi 的来源（主文件:次文件 锚点行数分布）：")
     dist = collections.Counter(r["loc_other_files"].count(";") + 1 for r in rows if r["verdict"] == "multi")
@@ -506,24 +485,32 @@ def check_fde_starts(rows):
         eh = elf.sec(".eh_frame")
         fdes = parse_eh_frame(elf.data[eh["offset"]:eh["offset"] + eh["size"]], eh["addr"])
     except Exception as exc:                                    # noqa: BLE001
-        return "跳过（读不到 / 解不了 .eh_frame：%s）" % exc
+        return "无法读取或解析 .eh_frame：%s" % exc
     starts = {s for s, _ in fdes}
-    unknown = []
+    if len(starts) != 13430 or len(fdes) != len(starts):
+        return f"FDE 数量不符或起点重复：{len(fdes)}/{len(starts)}"
+    ordered = sorted(fdes)
+    if (any(length <= 0 for _, length in ordered)
+            or any(a + size > b for (a, size), (b, _) in zip(ordered, ordered[1:]))):
+        return "FDE 区间非正或重叠"
+    interior = {}
     for r in rows:
         a = int(r["addr"], 16)
         if a in starts:
             continue
-        host = next((s for s, ln in fdes if s <= a < s + ln), None)
-        if KNOWN_NON_FDE_STARTS.get(a) != host:
-            unknown.append((a, host))
-    if unknown:
-        return ("有 %d 条 addr 既不是 FDE 起点、也不在已知集里：%s"
-                % (len(unknown), ", ".join("%#x(host=%s)" % (a, hex(h) if h else "—")
-                                           for a, h in unknown[:8])))
+        interior[a] = next((s for s, ln in fdes if s < a < s + ln), None)
+    if interior != KNOWN_NON_FDE_STARTS:
+        changed = interior.items() ^ KNOWN_NON_FDE_STARTS.items()
+        keys = sorted({a for a, _ in changed})
+        return "FDE 体内锚点或所属起点与已知集不一致：" + ", ".join(
+            f"{a:#x}(host={hex(interior[a]) if interior.get(a) is not None else '—'})" for a in keys[:8]
+        )
     return None
 
 
 def main(argv):
+    if len(argv) > 1 or (argv and argv[0] not in ("--check", "--control", "--citations")):
+        raise SystemExit("usage: boundary_audit.py [--check | --control | --citations]")
     check = "--check" in argv
     control_only = "--control" in argv
     want_citations = "--citations" in argv
@@ -537,6 +524,10 @@ def main(argv):
         print_citations(rows)
         return 0
 
+    fde_err = check_fde_starts(rows)
+    if fde_err:
+        print("boundary_audit: ✗ " + fde_err)
+        return 1
     text = render(rows, meta, control)
     if check:
         if not os.path.exists(TSV_PATH):
@@ -548,12 +539,7 @@ def main(argv):
                 print("boundary_audit --check: %s 与重算结果不一致（重跑一次生成）"
                       % os.path.relpath(TSV_PATH, ROOT))
                 return 1
-        fde_err = check_fde_starts(rows)
-        if fde_err and not fde_err.startswith("跳过"):
-            print("boundary_audit --check: ✗ " + fde_err)
-            return 1
-        print("boundary_audit --check: OK"
-              + ("（FDE 起点检查：" + fde_err + "）" if fde_err else "（FDE 起点检查：通过）"))
+        print("boundary_audit --check: OK（FDE 起点检查：通过）")
         summary(rows, meta)
         return 0
 

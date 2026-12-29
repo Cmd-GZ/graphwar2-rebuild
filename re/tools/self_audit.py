@@ -1451,6 +1451,7 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
 
     if "ledgers" in group_set:
         add("coverage_matrix_check", "ledgers", (vpy, str(root / "re/tools/coverage_matrix.py"), "--check"))
+        add("boundary_audit_check", "ledgers", (vpy, str(root / "re/tools/boundary_audit.py"), "--check"))
         add("function_coverage_check", "ledgers", (py, str(root / "re/tools/function_coverage.py"), "--check"))
         add("global_triage_check", "ledgers", (vpy, str(root / "re/tools/global_triage.py"), "--denom-outside", "--check-ledger"))
         add("impl_audit_check", "ledgers", (py, str(root / "re/tools/impl_audit.py"), "--check"))

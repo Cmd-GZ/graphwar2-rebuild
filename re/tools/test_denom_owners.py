@@ -138,6 +138,43 @@ impl<T: Fn() -> Option<Vec<u8>>> api::Factory<Vec<T>> for Widget<Gd<T>, Slot>
 
 
 class StatusTests(unittest.TestCase):
+    def test_boundary_and_matrix_rows_cannot_disappear_or_override(self):
+        for path, loader in [(fc.BOUNDARY, fc.load_boundary), (fc.MATRIX, fc.load_matrix)]:
+            rows = fc.read_rows(path)
+            for row in (rows[1], rows[1][:-1], [*rows[1], "extra"]):
+                with self.subTest(path=path), patch.object(fc, "read_rows", return_value=[*rows, row]):
+                    with self.assertRaisesRegex(SystemExit, "duplicate|fields"):
+                        loader()
+            with patch.object(fc, "read_rows", return_value=[[rows[0][0]] * len(rows[0]), *rows[1:]]):
+                with self.assertRaisesRegex(SystemExit, "column names"):
+                    loader()
+
+    def test_boundary_paths_must_track_the_flat_source_tree(self):
+        validate = check_status.check_boundary_files
+        coverage = check_status.rows("function_coverage", header=False)
+        boundary = check_status.rows("boundary_audit")
+        matrix = fc.load_matrix()
+        validate(coverage, list(reversed(boundary)), matrix)
+        row = next(r for r in coverage if r[3] == "graphwar_plane.rs")
+        ref = next(r for r in boundary if r["addr"] == row[0])
+        stale = row[4] + "+src/plane.rs"
+        for bad in ("coverage", "boundary", "both", "all"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(SystemExit, "路径|扁平"):
+                row[4] = stale if bad != "boundary" else ref["loc_main_file"]
+                ref["ours_file"] = stale if bad != "coverage" else ref["loc_main_file"]
+                matrix[row[3]]["ours_file"] = stale if bad == "all" else ref["loc_main_file"]
+                validate(coverage, boundary, matrix)
+
+    def test_boundary_address_and_module_counts(self):
+        coverage = check_status.rows("function_coverage", header=False)
+        boundary = check_status.rows("boundary_audit")
+        matrix = fc.load_matrix()
+        with self.assertRaisesRegex(SystemExit, "地址重复"):
+            check_status.check_boundary_files(coverage, boundary[:-1] + boundary[:1], matrix)
+        matrix[coverage[0][3]]["contested"] += 1
+        with self.assertRaisesRegex(SystemExit, "跨模块数"):
+            check_status.check_boundary_files(coverage, boundary, matrix)
+
     def test_archived_labels_are_checked_even_when_candidate_totals_match(self):
         original = check_status.rows
 
