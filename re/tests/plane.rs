@@ -3,7 +3,7 @@
 //! 期望值来自 `docs/08-plane.md` §4 的变换式与 §6 的掩膜语义，
 //! 二者都是对 Ghidra 伪代码的直接读取（观测），不是猜的。
 
-use gw2_rebuild::plane::*;
+use gw2_rebuild::_scaffold::plane::*;
 
 #[test]
 fn canvas_corners_match_the_board() {

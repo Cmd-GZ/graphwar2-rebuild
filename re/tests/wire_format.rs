@@ -389,7 +389,7 @@ fn payload_structs_have_the_binary_key_order() {
     // GameInfo：`--struct 0x5060d0` → 9 个字段，顺序如下
     let info = GameInfo {
         room_name: "Graphwar Game".into(),
-        game_state: gw2_rebuild::turnstate::GameState::Setup,
+        game_state: gw2_rebuild::_scaffold::turnstate::GameState::Setup,
         current_player_count: 2,
         address: "[::1]:35245".parse().unwrap(),
         axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,
@@ -422,7 +422,7 @@ fn payload_structs_have_the_binary_key_order() {
 
 #[test]
 fn tag_column_agrees_with_events_rs() {
-    use gw2_rebuild::events::VARIANT_COUNT;
+    use gw2_rebuild::_scaffold::events::VARIANT_COUNT;
     let with_tag = WIRE_SPEC.iter().filter(|e| e.tag.is_some()).count();
     assert_eq!(
         with_tag, VARIANT_COUNT,
@@ -450,11 +450,11 @@ fn tag_column_agrees_with_events_rs() {
     // 每个有判别值的事件都能在 enum Event 里找到同判别值的变体。
     // ⚠️ 不能用 DISPATCH_NAME_TAGS 查：63(GameHeartbeat) / 65(VersionInfo) 没有 `*_event`
     // 派发名、不进那张表（docs/07 §5.1）。改为按 RELAY 的全量判别值集合校验。
-    let all_tags: std::collections::HashSet<u16> = gw2_rebuild::events::ALL_VARIANTS
+    let all_tags: std::collections::HashSet<u16> = gw2_rebuild::_scaffold::events::ALL_VARIANTS
         .iter()
         .map(|e| e.wire_tag())
         .collect();
-    assert_eq!(all_tags.len(), gw2_rebuild::events::VARIANT_COUNT);
+    assert_eq!(all_tags.len(), gw2_rebuild::_scaffold::events::VARIANT_COUNT);
     for e in WIRE_SPEC {
         if let Some(t) = e.tag {
             assert!(

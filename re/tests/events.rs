@@ -1,6 +1,6 @@
 //! 事件枚举与生命表的验收。
 
-use gw2_rebuild::events::{
+use gw2_rebuild::_scaffold::events::{
     Event, GameInfo, DISPATCH_NAME_TAGS, GAME_INFO_FIELD_COUNT, NAMED_VARIANT_COUNT,
 };
 use gw2_rebuild::graphwar_life_manager::LifeState;

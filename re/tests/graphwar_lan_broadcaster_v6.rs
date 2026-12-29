@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 fn info(address: &str) -> protocol::Broadcast {
     protocol::Broadcast {
         room_name: "Graphwar Game".into(),
-        game_state: gw2_rebuild::turnstate::GameState::Setup,
+        game_state: gw2_rebuild::_scaffold::turnstate::GameState::Setup,
         current_player_count: 2,
         address: address.parse().unwrap(),
         axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,

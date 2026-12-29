@@ -73,7 +73,7 @@ use gw2_rebuild::graphwar_turn_manager::{
 };
 use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::polish_notation_converter::PolishNotationConverter;
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::{_scaffold::token::Function, Token};
 use serde_json::{json, Value};
 
 const PHASE5_FIXTURE: &str = include_str!("../fixtures/phase5_guide05_boundary_truth.jsonl");

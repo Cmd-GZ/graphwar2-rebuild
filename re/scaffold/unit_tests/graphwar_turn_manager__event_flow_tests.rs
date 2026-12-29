@@ -1,5 +1,5 @@
     use super::*;
-    use crate::events::Event;
+    use crate::_scaffold::events::Event;
 
     #[test]
     fn new_connection_announces_the_turn_mode_once() {

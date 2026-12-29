@@ -13,11 +13,11 @@
 //! 所以本文件自带一份**合成回放**：它的结算批由我们自己的 `Match::fire` 生成，
 //! 保证"期望值"与"我方预测"在构造上一致 —— 然后只改一个字节，看比对器抓不抓得到。
 
-use gw2_rebuild::game::Match;
+use gw2_rebuild::_scaffold::offline_match::Match;
 use gw2_rebuild::_scaffold::replaydiff::{
     compare_batch, compare_msg, gz, run_file, Msg, Policy, Replay,
 };
-use gw2_rebuild::server::RoomState;
+use gw2_rebuild::_scaffold::server::RoomState;
 use gw2_rebuild::_scaffold::shot_settle::Target;
 
 fn room() -> RoomState {

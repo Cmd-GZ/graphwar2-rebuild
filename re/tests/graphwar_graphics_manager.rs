@@ -10,7 +10,7 @@
 //! | `entity_names_resolve_in_the_right_texture_table` | 外观名与资源表衔接 | `resource_truth.jsonl` 的路径 |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use gw2_rebuild::_scaffold::events;
 
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::_scaffold::re_meta::graphwar_graphics_manager::{

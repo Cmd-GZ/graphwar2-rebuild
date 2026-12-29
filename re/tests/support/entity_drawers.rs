@@ -2,7 +2,7 @@
 //! Each step enters through the server event decoder, with the same previous
 //! frame's modules and drawer. No expected visibility or timer is injected.
 use super::*;
-use gw2_rebuild::game::GraphwarGameStateManager;
+use gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::_scaffold::remote::ModuleContainerRemoteHost;

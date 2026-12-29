@@ -3,12 +3,12 @@ use crate::_scaffold::{
     protocol::{parse_message, Frame, RawMessage},
     rng::ChaCha12,
 };
-use crate::game::{AiConfig, Match, PopScope, TurnStart};
+use crate::_scaffold::offline_match::{AiConfig, Match, PopScope, TurnStart};
 use crate::graphwar_function_evolutionator::VarMode;
 use crate::_scaffold::level_catalog;
 use crate::_scaffold::shot_settle::Target;
 use crate::_scaffold::turn_probe::{SkipReason, Team};
-use crate::server::{on_new_connection, on_tick_request, RoomState};
+use crate::_scaffold::server::{on_new_connection, on_tick_request, RoomState};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Instant;
@@ -354,9 +354,9 @@ fn resolve_sim_round(
 ) -> (Vec<String>, SimRound) {
     let shots = round.col.resolve();
     let mut out = Vec::new();
-    let subs: Vec<crate::game::Submission<'_>> = shots
+    let subs: Vec<crate::_scaffold::offline_match::Submission<'_>> = shots
         .iter()
-        .map(|(_, s)| crate::game::Submission {
+        .map(|(_, s)| crate::_scaffold::offline_match::Submission {
             owner_id: s.soldier_id,
             function_text: &s.function,
             x0: s.x0,
@@ -416,7 +416,7 @@ fn serve(sock: &mut TcpStream, cfg: &Config, addr: String) -> std::io::Result<(S
                 if let Some(cid) = crate::_scaffold::protocol::get_int(&frame, "connection_id") {
                     my_connection_id = cid;
                 }
-                let msg = crate::game::player_info_message(FIRST_PLAYER_ID, my_connection_id);
+                let msg = crate::_scaffold::offline_match::player_info_message(FIRST_PLAYER_ID, my_connection_id);
                 send(sock, &[msg])?;
                 eprintln!(
                     "PLAYER_INFO player_id={} connection_id={}",

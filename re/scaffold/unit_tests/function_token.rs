@@ -1,5 +1,5 @@
     use super::*;
-    use crate::{Function, Token};
+    use crate::{_scaffold::token::Function, Token};
 
     #[test]
     fn numbers_become_const_tokens() {

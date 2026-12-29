@@ -10,7 +10,7 @@ fn main() -> Result<(), std::net::AddrParseError> {
         .unwrap_or_else(|| "[::1]:35217".to_string());
     let b = gw2_rebuild::_scaffold::protocol::Broadcast {
         room_name: "Graphwar Game".into(),
-        game_state: gw2_rebuild::turnstate::GameState::Setup,
+        game_state: gw2_rebuild::_scaffold::turnstate::GameState::Setup,
         current_player_count: 1,
         address: addr.parse()?,
         axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,

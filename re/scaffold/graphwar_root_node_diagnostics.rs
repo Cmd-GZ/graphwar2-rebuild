@@ -1569,7 +1569,7 @@ impl GraphwarRootNode {
         out
     }
 
-    /// 胜方字节真值表（直接转发至 `crate::turnstate::winner_byte`：`0`=Team1、`1`=Team2、`2`=Tie）。
+    /// 胜方字节真值表（直接转发至 `crate::_scaffold::turnstate::winner_byte`：`0`=Team1、`1`=Team2、`2`=Tie）。
     #[func]
     fn end_game_winner_byte(
         &self,
@@ -1577,7 +1577,7 @@ impl GraphwarRootNode {
         team2_alive: bool,
         turn_limit_set: bool,
     ) -> i64 {
-        i64::from(crate::turnstate::winner_byte(
+        i64::from(crate::_scaffold::turnstate::winner_byte(
             team1_alive,
             team2_alive,
             turn_limit_set,

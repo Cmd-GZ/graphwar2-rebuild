@@ -174,9 +174,3 @@ pub use function_token::FunctionToken as Token;
 #[doc(hidden)]
 #[path = "../re/scaffold/mod.rs"]
 pub mod _scaffold;
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use _scaffold::token::Function;
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use _scaffold::{events, offline_match as game, plane, server, turnstate};

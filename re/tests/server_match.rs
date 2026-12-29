@@ -178,9 +178,9 @@ impl Board {
 
     /// 掩膜：**与服务端 `Match::new` 同一套**（只把障碍光栅化进去，士兵不进掩膜）。
     fn mask(&self) -> Vec<u8> {
-        let mut mask = gw2_rebuild::plane::empty_mask();
+        let mut mask = gw2_rebuild::_scaffold::plane::empty_mask();
         for (x, y, r) in &self.obstacles {
-            gw2_rebuild::plane::rasterize(&mut mask, *x, *y, *r, 0x00);
+            gw2_rebuild::_scaffold::plane::rasterize(&mut mask, *x, *y, *r, 0x00);
         }
         mask
     }

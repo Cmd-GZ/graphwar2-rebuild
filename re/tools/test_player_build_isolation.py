@@ -391,9 +391,8 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             self.assertNotIn(f"static {table}:", backend_rs)
         from v3_source_gap_audit import rust_code, verify_backend_drop_source
         verify_backend_drop_source(backend_rs)
-        # The crate root still carries compatibility aliases for the research harness.
-        modules = sorted(p for p in (REPO_ROOT / "src").glob("*.rs") if p.name != "lib.rs")
-        self.assertEqual(len(modules), 82)
+        modules = sorted((REPO_ROOT / "src").glob("*.rs"))
+        self.assertEqual(len(modules), 83)
         export = re.compile(r"\bpub\s*(?:\([^)]*\)\s*)?use\b[^;]*\b_scaffold\b")
         for module in modules:
             with self.subTest(module=module.name):

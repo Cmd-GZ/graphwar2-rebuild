@@ -43,13 +43,13 @@
 use gw2_rebuild::_scaffold::replaydiff::{
     compare_batch, split_batches, Batch, Inputs, Kind, Msg, Policy, Replay, ShotInput,
 };
-use gw2_rebuild::game::Match;
+use gw2_rebuild::_scaffold::offline_match::Match;
 use gw2_rebuild::graphwar_path_calculator::{point_budget, Mode};
 use gw2_rebuild::_scaffold::shot_settle::{
     explosion_point, resolve_points_owned, ShotOutcome, Target,
 };
 use gw2_rebuild::math_function::MathFunction;
-use gw2_rebuild::plane::{empty_mask, rasterize};
+use gw2_rebuild::_scaffold::plane::{empty_mask, rasterize};
 use gw2_rebuild::{LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, SERVER_STEP};
 use std::io::Write;
 
@@ -694,10 +694,10 @@ fn run_pass(replay: &Replay, batches: &[Batch], cfgs: &[Named], verify: bool) ->
         model.tick_base = (tick, 0);
         let now_tick = model.tick_now(0);
 
-        let subs: Vec<gw2_rebuild::game::Submission<'_>> = b
+        let subs: Vec<gw2_rebuild::_scaffold::offline_match::Submission<'_>> = b
             .shots
             .iter()
-            .map(|s| gw2_rebuild::game::Submission {
+            .map(|s| gw2_rebuild::_scaffold::offline_match::Submission {
                 owner_id: s.owner,
                 function_text: &s.text,
                 x0: s.x0,

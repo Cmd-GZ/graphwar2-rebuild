@@ -16,7 +16,7 @@
 // 所以"老路径仍指到同一类型"这条闸只在那个特性下跑；其余断言与特性无关。
 #![cfg(feature = "gdext-bindings")]
 
-use gw2_rebuild::events::Event;
+use gw2_rebuild::_scaffold::events::Event;
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::_scaffold::function_probe::FunctionTable;
 use gw2_rebuild::_scaffold::obstacle_probe::ObstacleTable;

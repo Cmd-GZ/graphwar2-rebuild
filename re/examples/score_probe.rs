@@ -107,7 +107,7 @@ fn main() {
             .iter()
             .map(|e| Target { id: e.id, x: e.x, y: e.y, radius: e.radius })
             .collect();
-        let mask = gw2_rebuild::plane::empty_mask();
+        let mask = gw2_rebuild::_scaffold::plane::empty_mask();
         // 队伍表 = 射手一条 + 每个实体一条（真值是两张表，这里合成一张扁平表；
         // ⚠️ 射手必须在这张表里 —— 查不到就是 `TEAM_UNKNOWN`，而 `2` vs `2` 判"自己人"）
         let mut teams: Vec<(i64, u8)> = vec![(shooter_id, shooter_team)];

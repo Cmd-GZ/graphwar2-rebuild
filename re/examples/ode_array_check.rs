@@ -32,7 +32,7 @@
 //! `--json` 把同一个列表写成 JSON（供 `tools/frida_ode_probe.py --extract --repro` 并进入库样本）。
 use gw2_rebuild::_scaffold::sampler::calculate;
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::{_scaffold::token::Function, Token};
 use std::io::Write;
 
 fn tag_of(t: u64) -> Option<Function> {

@@ -4,8 +4,6 @@ use crate::function_math;
 use crate::function_token::FunctionToken::*;
 use crate::function_token::{FunctionToken, TOKEN_PATTERN};
 use crate::polish_notation_converter::PolishNotationConverter;
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::Function::{self, *};
 use crate::Token;
 #[cfg(feature = "player-build")]
 use rand::{random, thread_rng};

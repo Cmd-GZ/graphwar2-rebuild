@@ -29,7 +29,7 @@ fn main() {
     }
     println!("GOT {}", String::from_utf8_lossy(&body));
 
-    let state = gw2_rebuild::server::RoomState {
+    let state = gw2_rebuild::_scaffold::server::RoomState {
         room_name: "Graphwar Game".into(),
         game_state: "Setup".into(),
         axis_mode: "EveryUnit".into(),
@@ -37,8 +37,8 @@ fn main() {
         turn_mode: "SequentialTurns".into(),
         time_mode: "Timer1m".into(),
     };
-    let msgs = gw2_rebuild::server::on_new_connection(&state, 228);
-    let wire = gw2_rebuild::server::to_wire(&msgs);
+    let msgs = gw2_rebuild::_scaffold::server::on_new_connection(&state, 228);
+    let wire = gw2_rebuild::_scaffold::server::to_wire(&msgs);
     sock.write_all(&wire).expect("write");
     sock.flush().ok();
     println!("SENT {} frames, {} bytes", msgs.len(), wire.len());

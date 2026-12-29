@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::token::Function::{self, *};
     use crate::_scaffold::token::{eval, parse};
 
     // Both tables share their inputs. H14 exercises argument reduction for sin(1e300).

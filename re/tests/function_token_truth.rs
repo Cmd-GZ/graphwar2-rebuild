@@ -1,5 +1,5 @@
 //! Original token ABI, diagnostic formatting and single-token dispatch.
-use gw2_rebuild::{function_token::FunctionToken, math_function::MathFunction, Function};
+use gw2_rebuild::{function_token::FunctionToken, math_function::MathFunction, _scaffold::token::Function};
 use serde::Deserialize;
 use std::mem::{align_of, size_of};
 use std::panic::catch_unwind;

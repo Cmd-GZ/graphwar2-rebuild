@@ -1,7 +1,7 @@
 //! Standalone i64 turn policies used by Match and the original GDExtension probes.
 //! Real client and server containers register GraphwarTurnManager directly.
 
-use crate::events::Event;
+use crate::_scaffold::events::Event;
 use crate::graphwar_event::{GraphwarEvent, TurnInfoEvent, TurnModeInfoEvent};
 use crate::graphwar_life_manager::{is_alive_byte, LifeState, MISSING_STATE};
 use crate::graphwar_turn_manager::{GraphwarTurnData, TurnHolder, TurnMode, SUBSCRIBED_EVENTS};

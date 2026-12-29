@@ -20,7 +20,7 @@ mod client_delivery;
 mod event_sample;
 use event_sample::event_sample;
 
-use gw2_rebuild::game::GraphwarGameStateManager;
+use gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_ban_list::{BanTarget, GraphwarBanList};
 use gw2_rebuild::graphwar_event::*;
 use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
@@ -39,7 +39,7 @@ use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -243,7 +243,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             let _ = p.add_player(102, 20); // non-leader
             assert_eq!(
                 host.event_queue().borrow_mut().drain_tags(),
-                [gw2_rebuild::events::Event::PlayerInfo; 2]
+                [gw2_rebuild::_scaffold::events::Event::PlayerInfo; 2]
             );
         }
 
@@ -255,7 +255,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             let _ = s.add_soldier(203, 102);
             assert_eq!(
                 host.event_queue().borrow_mut().drain_tags(),
-                [gw2_rebuild::events::Event::SoldierInfo; 3]
+                [gw2_rebuild::_scaffold::events::Event::SoldierInfo; 3]
             );
         }
 
@@ -271,7 +271,7 @@ fn module_container_client_remote_host_wires_real_server_managers() {
             // The constructor wired the Team manager directly into this queue.
             assert_eq!(
                 host.event_queue().borrow_mut().drain_tags(),
-                vec![gw2_rebuild::events::Event::TeamInfo; 5]
+                vec![gw2_rebuild::_scaffold::events::Event::TeamInfo; 5]
             );
         }
 

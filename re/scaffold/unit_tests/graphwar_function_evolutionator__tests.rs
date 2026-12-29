@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::token::Function;
     use crate::_scaffold::evolution_trials::{
         assemble_w, cross_from, cross_from_w, draw_tag, draw_tag_w, draw_token, draw_token_w,
         evolve, evolve_with_budget, evolve_with_clock, factory_child_w, gen_tokens_w,
@@ -197,7 +198,7 @@
     const REAL_KEY1: &str =
         "25303b46515c67727d88939ea9b4bfcad5e0ebf6010c17222d38434e59646f7a";
     /// 真二进制 `mode=0`（Normal）**1200 次** `random_function` 的 tag 直方图（共 **11351** token）。
-    /// tag 见 `crate::Function`：0=VarX / 3=Add / 4=Sub / 6=Mul / 7=Divide / 8=Pow / 9=Sqrt /
+    /// tag 见 `crate::_scaffold::token::Function`：0=VarX / 3=Add / 4=Sub / 6=Mul / 7=Divide / 8=Pow / 9=Sqrt /
     /// 10=Log / 11=Ln / 12=Exp / 13=Abs / 14=Sin / 15=Cos / 16=Tan / 17=Const。
     /// **没有** 1(VarY)/2(VarDy)/5(UnaryMinus)/18,19(括号) ⇒ "Normal 不产 y/负号"是真机行为。
     const REAL_TAG_HIST: [(u64, usize); 15] = [
@@ -884,7 +885,7 @@
         // 端到端：射手在 (10,0)，敌人在 (0,0)，空场。
         // 初始种群是随机函数，几乎不可能命中（分数约 -1e6）；
         // 跑若干代后应当出现能命中的个体（分数 > 0）。
-        use crate::plane::empty_mask;
+        use crate::_scaffold::plane::empty_mask;
         use crate::_scaffold::shot_settle::Target;
 
         let mask = empty_mask();
@@ -978,7 +979,7 @@
     fn friendly_fire_is_negative_and_hits_are_not_a_constant() {
         use crate::_scaffold::shot_settle::Target;
 
-        let mask = crate::plane::empty_mask();
+        let mask = crate::_scaffold::plane::empty_mask();
         // `0` 从 (0,0) 出发是一条 y=0 的水平线（x: 0→20，`examples/score_probe` 的点列）。
         let tokens = crate::_scaffold::token::parse("0");
         let target_at = |x: f64, y: f64| vec![Target { id: 201, x, y, radius: 0.5 }];
@@ -1072,7 +1073,7 @@
     /// 精评 step=0.01 一定踩进墙里 ⇒ 知道打不到。这正是"精评纠偏"。
     #[test]
     fn fine_pass_replaces_individuals_when_hits_disagree() {
-        use crate::plane::{empty_mask, is_occupied, to_pixel};
+        use crate::_scaffold::plane::{empty_mask, is_occupied, to_pixel};
 
         let mut mask = empty_mask();
         // 一点点试出墙的位置：要求粗评（0.5）的采样都躲开、精评（0.01）踩中
@@ -1132,7 +1133,7 @@
 
     #[test]
     fn fine_pass_keeps_individual_when_consistent() {
-        use crate::plane::empty_mask;
+        use crate::_scaffold::plane::empty_mask;
         use crate::_scaffold::shot_settle::Target;
 
         // 空场：粗评、精评都说命中 ⇒ 一致 ⇒ 什么都不换
@@ -1422,7 +1423,7 @@
     /// **不共享**：为士兵 A 进化，同一玩家的士兵 B 的槽一点不动（`docs/98` §3.3）。
     #[test]
     fn two_soldiers_of_one_player_have_separate_slots() {
-        let mask = crate::plane::empty_mask();
+        let mask = crate::_scaffold::plane::empty_mask();
         let targets = empty_field_targets();
         let ev = empty_field_evolver(&mask, &targets);
         let mut slots = SoldierFunctions::new();
@@ -1458,7 +1459,7 @@
     /// tick 168 / 12269 / 26038 三次文本都不一样）。
     #[test]
     fn same_soldier_is_recomputed_next_turn() {
-        let mask = crate::plane::empty_mask();
+        let mask = crate::_scaffold::plane::empty_mask();
         let targets = empty_field_targets();
         let ev = empty_field_evolver(&mask, &targets);
         let mut slots = SoldierFunctions::new();
@@ -1483,7 +1484,7 @@
     /// 进化结果就是"存活者第 0 个"（`evolve` 返回按分数降序的存活者）。
     #[test]
     fn slot_holds_the_best_survivor() {
-        let mask = crate::plane::empty_mask();
+        let mask = crate::_scaffold::plane::empty_mask();
         let targets = empty_field_targets();
         let ev = empty_field_evolver(&mask, &targets);
         let mut slots = SoldierFunctions::new();
@@ -1498,7 +1499,7 @@
     /// 预算接的是真游戏那档（25 s，`docs/93`）。
     #[test]
     fn budget_is_wired_to_the_game_value() {
-        let mask = crate::plane::empty_mask();
+        let mask = crate::_scaffold::plane::empty_mask();
         let targets = empty_field_targets();
         let ev = empty_field_evolver(&mask, &targets);
         assert_eq!(ev.budget_secs, None, "默认不限时（测试可复现）");
@@ -1508,7 +1509,7 @@
     /// `soldier_id` 由**外部**给出，本层不选射手：传什么 id 就写谁的槽。
     #[test]
     fn soldier_id_comes_from_the_caller_not_the_ai() {
-        let mask = crate::plane::empty_mask();
+        let mask = crate::_scaffold::plane::empty_mask();
         let targets = empty_field_targets();
         let ev = empty_field_evolver(&mask, &targets);
         let mut slots = SoldierFunctions::new();

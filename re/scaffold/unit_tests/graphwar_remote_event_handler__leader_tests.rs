@@ -87,7 +87,7 @@
     /// 使用同一个玩家表和队列，交叉核对 0x3e59dd 与 0x47572c 两处 min 扫描。
     #[test]
     fn agrees_with_request_remove_player_min_scan() {
-        use crate::events::Event;
+        use crate::_scaffold::events::Event;
         let (modules, host) = ModuleContainerClientRemoteHost::with_default_modules();
         let players = modules.borrow().get_module::<crate::graphwar_player_manager::GraphwarPlayerManager>().unwrap();
         let weak = Rc::downgrade(&modules);

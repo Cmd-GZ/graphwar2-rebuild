@@ -9,8 +9,6 @@ use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PosDef};
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::GraphwarTurnData;
 use crate::math_function::MathFunction;
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::{Function, Token};
 use crate::{LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, MAX_BISECT_STEPS, TOTAL_LEN};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};

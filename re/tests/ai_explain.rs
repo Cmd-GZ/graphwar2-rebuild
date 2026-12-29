@@ -13,7 +13,7 @@ use gw2_rebuild::_scaffold::ai_explain::{
 };
 use gw2_rebuild::_scaffold::evolution_trials::{difficulty_params, params};
 use gw2_rebuild::graphwar_function_evolutionator::{VarMode, DIST_SENTINEL};
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::{_scaffold::token::Function, Token};
 
 fn const_fn(v: f64) -> Vec<Token> {
     vec![Token::constant(v)]

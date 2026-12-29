@@ -37,9 +37,9 @@ use crate::math_function::MathFunction;
 use crate::graphwar_function_evolutionator::GraphwarFunctionEvolutionator;
 use crate::_scaffold::offline_evolution::ScoringContext;
 use crate::_scaffold::shot_settle::Target;
-use crate::plane::{rasterize, EMPTY};
+use crate::_scaffold::plane::{rasterize, EMPTY};
 use crate::_scaffold::rng::ChaCha12;
-use crate::{Function, Token};
+use crate::{_scaffold::token::Function, Token};
 
 /// 队伍字节"查不到"时的哨兵 —— **转发**模块侧的唯一一份
 /// （[`crate::graphwar_function_evolutionator::TEAM_UNKNOWN`]，依据见那里的注释）。
@@ -101,7 +101,7 @@ impl Situation {
             y0,
             flip,
             shooter_team,
-            mask: crate::plane::empty_mask(),
+            mask: crate::_scaffold::plane::empty_mask(),
             entities: Vec::new(),
             limit,
         }

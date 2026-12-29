@@ -3,7 +3,7 @@
     use crate::_scaffold::rng::ChaCha12;
     use crate::graphwar_event as ge;
     use crate::_scaffold::server_scope::ServerScope;
-    use crate::{events::Event, graphwar_event_queue::GraphwarEventQueue};
+    use crate::{_scaffold::events::Event, graphwar_event_queue::GraphwarEventQueue};
     use std::{cell::RefCell, rc::Rc};
 
     pub(super) fn test_generator(

@@ -274,7 +274,7 @@
         let tags: Vec<u16> = entity_drawer::READY_EVENTS
             .iter()
             .map(|name| {
-                crate::events::Event::from_dispatch_name(name)
+                crate::_scaffold::events::Event::from_dispatch_name(name)
                     .unwrap_or_else(|| panic!("{name} 不在 0x3d38f0 的派发表里"))
                     .wire_tag()
             })

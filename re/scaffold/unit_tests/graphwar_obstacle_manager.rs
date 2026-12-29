@@ -92,7 +92,7 @@
             .add_event(GraphwarEvent::Tick(ge::TickEvent { current_tick: 12 }));
         assert_eq!(
             handler.process_observed(),
-            vec![crate::events::Event::TickEvent]
+            vec![crate::_scaffold::events::Event::TickEvent]
         );
         assert!(queue.borrow().is_empty());
     }

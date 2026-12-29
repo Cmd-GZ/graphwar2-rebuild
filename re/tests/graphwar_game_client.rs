@@ -185,7 +185,7 @@ fn command_keys_and_their_immediates_agree() {
 fn command_entry_truth_table() {
     assert_eq!(
         on_command("start_game"),
-        CommandAction::Queue(gw2_rebuild::events::Event::GameStartRequest)
+        CommandAction::Queue(gw2_rebuild::_scaffold::events::Event::GameStartRequest)
     );
     assert_eq!(on_command("fire"), CommandAction::FireRequest);
 
@@ -217,7 +217,7 @@ fn start_game_tag_equals_event_discriminant() {
     match on_command("start_game") {
         CommandAction::Queue(e) => {
             assert_eq!(e.wire_tag(), 0x1f);
-            assert_eq!(e, gw2_rebuild::events::Event::GameStartRequest);
+            assert_eq!(e, gw2_rebuild::_scaffold::events::Event::GameStartRequest);
         }
         _ => panic!("start_game 必须投一条事件"),
     }
@@ -263,7 +263,7 @@ fn subscribed_event_names_match_the_event_enum() {
     let mut rodata: Vec<u32> = Vec::new();
     for ((name, ev, rodata_addr, lea_at), want_len) in SUBSCRIBED_EVENTS.iter().zip(lens) {
         assert_eq!(
-            gw2_rebuild::events::Event::from_dispatch_name(name),
+            gw2_rebuild::_scaffold::events::Event::from_dispatch_name(name),
             Some(*ev),
             "{name} 反查不到 {ev:?}"
         );

@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 mod event_sample;
 use event_sample::event_sample;
 
-use gw2_rebuild::events::{ALL_VARIANTS, Event};
-use gw2_rebuild::game::GraphwarGameStateManager;
+use gw2_rebuild::_scaffold::events::{ALL_VARIANTS, Event};
+use gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
 use gw2_rebuild::graphwar_computer_player_manager::{
     BOT_NAMES, BOT_STATE_READY, ComputerPlayers,
@@ -39,7 +39,7 @@ use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 
 fn dispatch(host: &mut ModuleContainerRemoteHost, ev: GraphwarEvent, covered: &mut BTreeSet<u16>) {
     covered.insert(ev.wire_tag());
@@ -55,7 +55,7 @@ fn all_41_explicit_server_tags_wire_end_to_end_into_real_managers_and_queue() {
     assert!(!host.game_state_manager().borrow().is_server);
     assert_eq!(
         host.game_state_manager().borrow().state,
-        gw2_rebuild::turnstate::GameState::Connecting
+        gw2_rebuild::_scaffold::turnstate::GameState::Connecting
     );
 
     // 1) tag 5 NewConnection -> remaps to tag 7 ConnectedToServer on GraphwarEventQueue

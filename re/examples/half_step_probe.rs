@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use gw2_rebuild::_scaffold::token::parse;
 use gw2_rebuild::math_function::MathFunction;
 use gw2_rebuild::_scaffold::sampler::{correction, shifted_tokens};
-use gw2_rebuild::{Function, Token, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, SERVER_STEP, TOTAL_LEN};
+use gw2_rebuild::{_scaffold::token::Function, Token, LENGTH_TOL, MAX_ABS_X, MAX_ABS_Y, SERVER_STEP, TOTAL_LEN};
 
 // ---- 与 src/path.rs 同值 -----------------------------------------------------
 

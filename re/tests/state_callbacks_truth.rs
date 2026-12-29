@@ -1,5 +1,5 @@
 //! 0x477bc0 and the seven real 0x3d3630 callback paths. See tools/state_callbacks_oracle.py.
-use gw2_rebuild::events::Event;
+use gw2_rebuild::_scaffold::events::Event;
 use gw2_rebuild::graphwar_event_handler::{DISPATCH_NAME_TAGS, GraphwarEventHandler};
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
@@ -9,7 +9,7 @@ use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::TurnManager;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};

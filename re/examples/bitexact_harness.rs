@@ -33,7 +33,7 @@ use gw2_rebuild::_scaffold::sampler::calculate;
 use gw2_rebuild::graphwar_path_calculator::Mode;
 use gw2_rebuild::_scaffold::token;
 use gw2_rebuild::polish_notation_converter::PolishNotationConverter;
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::{_scaffold::token::Function, Token};
 
 use std::io::{self, BufRead, Write};
 

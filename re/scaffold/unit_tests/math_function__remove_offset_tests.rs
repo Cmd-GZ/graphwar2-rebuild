@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::token::Function;
 
     /// 快捷构造：`c(3.0)` = `CONST 3`。
     fn c(v: f64) -> Token {

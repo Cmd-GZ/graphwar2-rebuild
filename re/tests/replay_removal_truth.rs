@@ -151,7 +151,7 @@ fn original_room_removal_before_and_after_publication() {
             );
             assert_eq!(
                 model.take_outbox(),
-                vec![gw2_rebuild::events::Event::LifeInfo; row["deaths"].as_array().unwrap().len()],
+                vec![gw2_rebuild::_scaffold::events::Event::LifeInfo; row["deaths"].as_array().unwrap().len()],
                 "outbox row {i}"
             );
             assert_eq!(life_events(|t| conv.tick(t)), row["deaths"], "conv row {i}");

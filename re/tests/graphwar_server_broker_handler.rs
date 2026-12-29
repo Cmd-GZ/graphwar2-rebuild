@@ -19,7 +19,7 @@ fn addr(s: &str) -> SocketAddr {
 fn info_event(address: &str, name: &str) -> String {
     _scaffold::broker::game_info_event(&protocol::Broadcast {
         room_name: name.into(),
-        game_state: gw2_rebuild::turnstate::GameState::Setup,
+        game_state: gw2_rebuild::_scaffold::turnstate::GameState::Setup,
         current_player_count: 2,
         address: address.parse().unwrap(),
         axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,

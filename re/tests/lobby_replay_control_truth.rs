@@ -19,7 +19,7 @@ use replay::{
 use serde_json::json;
 
 use gw2_rebuild::_scaffold::replay_reader_model::parse_event_lines;
-use gw2_rebuild::events::GameInfo;
+use gw2_rebuild::_scaffold::events::GameInfo;
 use gw2_rebuild::graphwar_game_recorder::{EventInfo, GraphwarEvent};
 use gw2_rebuild::graphwar_lan_vbox::{
     format_player_count, LanVBox, LanVBoxCore, RoomRowView, RoomSnapshot, RowId,

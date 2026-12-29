@@ -1,8 +1,6 @@
 //! Match state machine, roster management, shot synchronization, and round settlement manager.
 //! Coordinates lobby setup, turn deadlines, function calculation/synchronization, trajectory execution, and win/draw resolution.
 
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::game::Match;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
 use crate::graphwar_entity_effect_manager::{GraphwarEntityEffectManager, BOT_SKIN_PREFIX};

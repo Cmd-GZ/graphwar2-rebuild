@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::token::Function::{self, *};
     use crate::_scaffold::token::{const_text, to_text, try_to_text};
 
     fn t(tag: Function) -> Token {

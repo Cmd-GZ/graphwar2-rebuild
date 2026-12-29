@@ -46,7 +46,7 @@
 use gw2_rebuild::_scaffold::diffconv::mode_of;
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Msg, Replay};
 use gw2_rebuild::_scaffold::shot_settle::{resolve_shot, Target};
-use gw2_rebuild::plane::{empty_mask, rasterize};
+use gw2_rebuild::_scaffold::plane::{empty_mask, rasterize};
 
 /// 逐位相等容差：只吸收 JSON 打印位数，不吸收算法差。
 const EPS: f64 = 1e-12;
@@ -350,12 +350,12 @@ fn main() {
         let batches = split_batches(&replay);
         // `kernel` 档：**一个回放一个 `Match`**（与 `replay_attrib --drive batch` 同一接线）。
         // 掩膜随批推进（`execute_results` ③ 挖洞），所以这一档量的就是落地实现的真实状态。
-        let mut kernel_model: Option<gw2_rebuild::game::Match> = if a.mask_mode == MaskMode::Kernel {
+        let mut kernel_model: Option<gw2_rebuild::_scaffold::offline_match::Match> = if a.mask_mode == MaskMode::Kernel {
             let first = batches.first().map(|b| b.start).unwrap_or(0);
             let inp = Inputs::scan(&replay, first);
             let soldiers: Vec<Target> = inp.field();
             let base_tick = replay.msgs.get(first).map(|m| m.tick).unwrap_or(1);
-            let mut m = gw2_rebuild::game::Match::new(
+            let mut m = gw2_rebuild::_scaffold::offline_match::Match::new(
                 inp.room.clone(),
                 inp.obstacles.clone(),
                 soldiers,
@@ -423,10 +423,10 @@ fn main() {
             // `execute_results` 落地挖洞）。逐发手算那条路只服务 `none|prev|same|arrival|prefix`。
             if let Some(m) = kernel_model.as_mut() {
                 m.tick_base = (tick, 0);
-                let subs: Vec<gw2_rebuild::game::Submission<'_>> = b
+                let subs: Vec<gw2_rebuild::_scaffold::offline_match::Submission<'_>> = b
                     .shots
                     .iter()
-                    .map(|s| gw2_rebuild::game::Submission {
+                    .map(|s| gw2_rebuild::_scaffold::offline_match::Submission {
                         owner_id: s.owner,
                         function_text: &s.text,
                         x0: s.x0,

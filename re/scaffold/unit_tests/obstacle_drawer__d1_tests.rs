@@ -24,7 +24,7 @@
         assert_eq!(IMAGE_FORMAT_LA8, 1, "Format::LA8 = 1");
         assert_eq!(IMAGE_BYTES, 1_200_000);
 
-        let mask = crate::plane::empty_mask();
+        let mask = crate::_scaffold::plane::empty_mask();
         assert_eq!(mask.len(), CANVAS_W as usize * CANVAS_H as usize);
         assert!(mask.iter().all(|&b| b == EMPTY), "空掩膜全是 0xFF");
 

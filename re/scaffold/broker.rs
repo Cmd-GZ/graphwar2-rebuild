@@ -516,7 +516,7 @@ mod tests {
     fn sample(addr: &str, players: u32) -> Broadcast {
         Broadcast {
             room_name: "Graphwar Game".into(),
-            game_state: crate::turnstate::GameState::Setup,
+            game_state: crate::_scaffold::turnstate::GameState::Setup,
             current_player_count: players,
             address: addr.parse().unwrap(),
             axis_mode: crate::graphwar_mode_manager::AxisMode::EveryUnit,

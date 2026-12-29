@@ -3,7 +3,7 @@
 //! and the save clock after normal event delivery and state transitions.
 use gw2_rebuild::_scaffold::replay_store::{with_storage, ReplayStorage};
 use gw2_rebuild::_scaffold::replaydiff::gz::crc32;
-use gw2_rebuild::events::Event;
+use gw2_rebuild::_scaffold::events::Event;
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_recorder::{GraphwarGameRecorder, SUBSCRIPTIONS};

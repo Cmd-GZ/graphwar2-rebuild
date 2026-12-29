@@ -16,7 +16,7 @@ use gw2_rebuild::_scaffold::diffconv::{corrected_function, mode_of};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};
 use gw2_rebuild::_scaffold::sampler::calculate;
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::plane::{empty_mask, is_occupied, rasterize};
+use gw2_rebuild::_scaffold::plane::{empty_mask, is_occupied, rasterize};
 use std::io::Write;
 
 /// 点列里第一个落进障碍圆的点（`None` = 一个都没有）。

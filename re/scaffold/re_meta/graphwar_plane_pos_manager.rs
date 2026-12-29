@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::events::Event;
+use crate::_scaffold::events::Event;
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, GraphwarPlanePosManager};
 
 /// Expected byte size of [`GraphwarPlanePosManager`].

@@ -447,12 +447,12 @@ impl EntryButtonKind {
     }
 
     /// Request `Event` variant dispatched when pressed.
-    pub const fn event(self) -> crate::events::Event {
+    pub const fn event(self) -> crate::graphwar_event::Event {
         match self {
-            EntryButtonKind::ChangeTeam => crate::events::Event::ChangeTeamRequest,
-            EntryButtonKind::RemovePlayer => crate::events::Event::RemovePlayerRequest,
-            EntryButtonKind::AddSoldier => crate::events::Event::AddSoldierRequest,
-            EntryButtonKind::RemoveSoldier => crate::events::Event::RemoveSoldierRequest,
+            EntryButtonKind::ChangeTeam => crate::graphwar_event::Event::ChangeTeamRequest,
+            EntryButtonKind::RemovePlayer => crate::graphwar_event::Event::RemovePlayerRequest,
+            EntryButtonKind::AddSoldier => crate::graphwar_event::Event::AddSoldierRequest,
+            EntryButtonKind::RemoveSoldier => crate::graphwar_event::Event::RemoveSoldierRequest,
         }
     }
 }
@@ -490,12 +490,12 @@ impl SetupModeButton {
     }
 
     /// Request `Event` variant dispatched when pressed.
-    pub const fn event(self) -> crate::events::Event {
+    pub const fn event(self) -> crate::graphwar_event::Event {
         match self {
-            SetupModeButton::Axis => crate::events::Event::AxisModeChangeRequest,
-            SetupModeButton::Function => crate::events::Event::FunctionModeChangeRequest,
-            SetupModeButton::Turn => crate::events::Event::TurnModeChangeRequest,
-            SetupModeButton::Time => crate::events::Event::TimeModeChangeRequest,
+            SetupModeButton::Axis => crate::graphwar_event::Event::AxisModeChangeRequest,
+            SetupModeButton::Function => crate::graphwar_event::Event::FunctionModeChangeRequest,
+            SetupModeButton::Turn => crate::graphwar_event::Event::TurnModeChangeRequest,
+            SetupModeButton::Time => crate::graphwar_event::Event::TimeModeChangeRequest,
         }
     }
 }
@@ -939,10 +939,10 @@ impl SetupControlCore {
     }
 
     /// Marks `ip_dirty` when a `GameStateInfo` event reports transition into `Setup`.
-    pub fn on_game_state_info_event(&mut self, event: crate::events::Event, state_byte: u8) {
+    pub fn on_game_state_info_event(&mut self, event: crate::graphwar_event::Event, state_byte: u8) {
         assert_eq!(
             event,
-            crate::events::Event::GameStateInfo,
+            crate::graphwar_event::Event::GameStateInfo,
             "game_state_info_event expects Event::GameStateInfo (tag 30)"
         );
         if state_byte == GAME_STATE_SETUP_BYTE {
@@ -954,13 +954,13 @@ impl SetupControlCore {
     pub fn on_chat_message_event<H: SetupControlHost>(
         &mut self,
         host: &mut H,
-        event: crate::events::Event,
+        event: crate::graphwar_event::Event,
         sender_connection_id: u32,
         message: String,
     ) {
         assert_eq!(
             event,
-            crate::events::Event::ChatMessage,
+            crate::graphwar_event::Event::ChatMessage,
             "chat_message_event expects Event::ChatMessage (tag 71)"
         );
         self.chat_messages.push((sender_connection_id, (None, message)));
@@ -1306,7 +1306,7 @@ pub fn make_chat_toggle_callback<H: SetupControlHost + 'static>(
 /// Builds a `game_state_info_event` subscription callback forwarding to [`SetupControlCore::on_game_state_info_event`].
 pub fn make_game_state_event_callback(
     core: std::rc::Rc<std::cell::RefCell<SetupControlCore>>,
-) -> Box<dyn FnMut(crate::events::Event, u8)> {
+) -> Box<dyn FnMut(crate::graphwar_event::Event, u8)> {
     Box::new(move |event, state_byte| {
         core.borrow_mut().on_game_state_info_event(event, state_byte);
     })
@@ -1316,7 +1316,7 @@ pub fn make_game_state_event_callback(
 pub fn make_chat_message_event_callback<H: SetupControlHost + 'static>(
     core: std::rc::Rc<std::cell::RefCell<SetupControlCore>>,
     host: std::rc::Rc<std::cell::RefCell<H>>,
-) -> Box<dyn FnMut(crate::events::Event, u32, String)> {
+) -> Box<dyn FnMut(crate::graphwar_event::Event, u32, String)> {
     Box::new(move |event, sender_connection_id, message| {
         let mut core = core.borrow_mut();
         let mut host = host.borrow_mut();

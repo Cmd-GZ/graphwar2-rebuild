@@ -1,5 +1,5 @@
 //! One test process isolates the process counter from unrelated Rust tests.
-use gw2_rebuild::game::GraphwarGameStateManager;
+use gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::_scaffold::{rng::ChaCha12, server_scope::ServerScope};
 use std::{cell::RefCell, rc::Rc};
@@ -8,7 +8,7 @@ use gw2_rebuild::_scaffold::id_probe::IdProbe;
 use gw2_rebuild::graphwar_id_maker::GraphwarIdMaker;
 use gw2_rebuild::_scaffold::remote::ModuleContainerClientRemoteHost;
 use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 use serde_json::Value;
 
 #[test]

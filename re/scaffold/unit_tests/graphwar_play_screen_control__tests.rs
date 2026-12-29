@@ -129,7 +129,7 @@
     /// 胜方字节 = 真值 `0x478133`–`0x478236` 那张表，本层**没有**第二份实现。
     #[test]
     fn winner_byte_table_is_the_binary_one() {
-        use crate::turnstate::winner_byte;
+        use crate::_scaffold::turnstate::winner_byte;
         assert_eq!(winner_byte(false, false, false), 2);
         assert_eq!(winner_byte(false, true, false), 1);
         assert_eq!(winner_byte(true, false, false), 0);

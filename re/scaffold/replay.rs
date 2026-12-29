@@ -659,7 +659,7 @@ pub fn parse_line(line: &str) -> Option<ReplayEvent> {
 
 /// Nominal rate for the offline replay driver.
 #[cfg(not(feature = "player-build"))]
-pub use crate::server::TICKS_PER_SECOND;
+pub use crate::_scaffold::server::TICKS_PER_SECOND;
 
 /// 按 tick 推进的播放器：游标 + 累加局面。
 ///

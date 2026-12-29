@@ -35,7 +35,7 @@ impl crate::graphwar_event::GraphwarEvent {
 
 impl crate::graphwar_event_handler::GraphwarEventHandler {
     /// Only diagnostic callers collect a trace. The game pump returns no list.
-    pub fn process_observed(&mut self) -> Vec<crate::events::Event> {
+    pub fn process_observed(&mut self) -> Vec<crate::_scaffold::events::Event> {
         let mut delivered = Vec::new();
         self.process_events_with(|event, subscribed| {
             if subscribed {
@@ -715,7 +715,7 @@ mod tests {
     ///
     /// 为什么要有这条：原版只有**一个** `struct GameInfo`（`0x5060d0`，9 字段），
     /// 而我方在 T66 之前有 **3 处**形态（`events.rs` / 本文件的 `GameInfo` / 本文件的 `Broadcast`）。
-    /// 收敛之后剩 **1 处定义**（`crate::events::GameInfo`，本文件 `pub use` 它、`Broadcast` 是它的别名），
+    /// 收敛之后剩 **1 处定义**（`crate::_scaffold::events::GameInfo`，本文件 `pub use` 它、`Broadcast` 是它的别名），
     /// 这条测试把「字段集 + 键序 + serde 两方向」钉死：谁加/删/改名一个字段，这里立刻编不过或测红。
     #[test]
     fn game_info_has_one_definition_with_pinned_fields_and_key_order() {
@@ -723,7 +723,7 @@ mod tests {
 
         let info = GameInfo {
             room_name: "Graphwar Game".into(),
-            game_state: crate::turnstate::GameState::Setup,
+            game_state: crate::_scaffold::turnstate::GameState::Setup,
             current_player_count: 2,
             address: "[::1]:35245".parse().unwrap(),
             axis_mode: crate::graphwar_mode_manager::AxisMode::EveryUnit,

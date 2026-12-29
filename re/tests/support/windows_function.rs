@@ -3,7 +3,7 @@
 #![cfg(all(target_os = "windows", target_arch = "x86_64"))]
 
 use gw2_rebuild::graphwar_shot_calculator::GraphwarShotCalculator;
-use gw2_rebuild::{math_function::MathFunction, Function, Token};
+use gw2_rebuild::{math_function::MathFunction, _scaffold::token::Function, Token};
 use std::fs;
 use std::mem;
 use std::ptr;

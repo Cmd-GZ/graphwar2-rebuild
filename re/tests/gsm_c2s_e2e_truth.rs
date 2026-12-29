@@ -13,8 +13,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gw2_rebuild::events::Event;
-use gw2_rebuild::game::GraphwarGameStateManager;
+use gw2_rebuild::_scaffold::events::Event;
+use gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_color_manager::GraphwarColorManager;
 use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
 use gw2_rebuild::graphwar_effect_manager::EffectType;
@@ -45,7 +45,7 @@ use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager, Team
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnManager};
 use gw2_rebuild::_scaffold::id_probe::IdProbe;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 
 fn get_mod<M: 'static>(
     weak: &std::rc::Weak<RefCell<GraphwarModuleContainer>>,

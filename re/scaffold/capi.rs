@@ -143,11 +143,11 @@ pub unsafe extern "C" fn gw2_rasterize(
     len: usize,
     fill: u8,
 ) -> i64 {
-    if out.is_null() || len < crate::plane::CANVAS_W as usize * crate::plane::CANVAS_H as usize {
+    if out.is_null() || len < crate::_scaffold::plane::CANVAS_W as usize * crate::_scaffold::plane::CANVAS_H as usize {
         return -1;
     }
     let buf = std::slice::from_raw_parts_mut(out, len);
-    crate::plane::rasterize(buf, x, y, size, fill);
+    crate::_scaffold::plane::rasterize(buf, x, y, size, fill);
     0
 }
 
@@ -161,7 +161,7 @@ pub unsafe extern "C" fn gw2_is_occupied(mask: *const u8, len: usize, x: f64, y:
         return 1; // 无掩膜时保守当作命中，与原程序越界即命中的语义一致
     }
     let buf = std::slice::from_raw_parts(mask, len);
-    if crate::plane::is_occupied(buf, x, y) {
+    if crate::_scaffold::plane::is_occupied(buf, x, y) {
         1
     } else {
         0

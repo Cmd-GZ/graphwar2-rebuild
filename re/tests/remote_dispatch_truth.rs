@@ -22,7 +22,7 @@ use gw2_rebuild::_scaffold::re_meta::graphwar_remote_event_handler::EXPLICIT_SER
 use gw2_rebuild::graphwar_remote_event_handler::{GraphwarRemoteEventHandler, FUNCTION_POINTS_STEP};
 use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 use serde::Deserialize;
 use serde_json::{json, Value};
 

@@ -28,7 +28,7 @@
 use gw2_rebuild::_scaffold::token::parse;
 use gw2_rebuild::_scaffold::sampler::calculate;
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::plane::{empty_mask, is_occupied, rasterize};
+use gw2_rebuild::_scaffold::plane::{empty_mask, is_occupied, rasterize};
 use gw2_rebuild::_scaffold::sampler::{correction, shifted_tokens};
 
 struct Shot {
@@ -137,7 +137,7 @@ fn sweep(
     policy: &gw2_rebuild::_scaffold::replaydiff::Policy,
     batch_driver: bool,
 ) -> (std::collections::BTreeMap<String, Bucket>, std::collections::BTreeMap<String, usize>) {
-    use gw2_rebuild::game::{Match, Submission};
+    use gw2_rebuild::_scaffold::offline_match::{Match, Submission};
     use gw2_rebuild::_scaffold::replaydiff::{compare_batch, split_batches, Inputs, Msg, Replay};
     use gw2_rebuild::_scaffold::shot_settle::Target;
 

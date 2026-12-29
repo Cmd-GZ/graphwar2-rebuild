@@ -1,7 +1,7 @@
 //! 离线 Match 脚本记录事件名和收发次数。实时房间走共享 GraphwarEventQueue。
 
-use crate::events::Event;
-use crate::game::OfflineMatch;
+use crate::_scaffold::events::Event;
+use crate::_scaffold::offline_match::OfflineMatch;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::_scaffold::re_meta::graphwar_game_state_manager::SUBSCRIBED_EVENTS;

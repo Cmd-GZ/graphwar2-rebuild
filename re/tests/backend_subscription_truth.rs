@@ -205,7 +205,7 @@ fn linux_ctor_guards_replacement_and_network_routes() {
                 match ev {
                     GraphwarEvent::GameNameRequest(ge::GameNameRequestEvent { game_name }) => assert_eq!(game_name, row.room),
                     GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state }) => {
-                        assert_eq!(game_state, gw2_rebuild::turnstate::GameState::Connecting)
+                        assert_eq!(game_state, gw2_rebuild::_scaffold::turnstate::GameState::Connecting)
                     }
                     _ => panic!("{ev:?}"),
                 }
@@ -340,7 +340,7 @@ fn starting_a_second_recorder_leaves_only_weak_callbacks_on_the_first() {
 /// client queue operations. Linux setup_requests.jsonl checks the UI closures.
 #[test]
 fn setup_requests_use_the_attached_client_and_respect_buffering() {
-    use gw2_rebuild::events::Event;
+    use gw2_rebuild::_scaffold::events::Event;
 
     let mut backend = GraphwarBackend::default();
     for has_client in [false, true] {

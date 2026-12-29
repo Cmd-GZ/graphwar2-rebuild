@@ -81,9 +81,9 @@ use std::rc::Rc;
 use crate::_scaffold::re_meta::{
     self, graphwar_graphics_manager::GraphicsKind, graphwar_module_container,
 };
-use crate::events::Event;
+use crate::_scaffold::events::Event;
 use crate::function_history_recorder::FunctionHistoryRecorder;
-use crate::game::GraphwarGameStateManager;
+use crate::_scaffold::offline_match::GraphwarGameStateManager;
 use crate::graphwar_color_manager::GraphwarColorManager;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::{EffectType, GraphwarEffectManager};
@@ -107,7 +107,7 @@ use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::_scaffold::turn_probe::Team;
 use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnHolder, TurnMode};
-use crate::server::RoomState;
+use crate::_scaffold::server::RoomState;
 use crate::graphwar_client_connection_handler::{ConnectionState, GraphwarClientConnectionHandler};
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
@@ -1228,7 +1228,7 @@ impl RootWiring {
             ));
             out.push((
                 "tick.at_500ms",
-                crate::server::tick_at(0, 0, 500).to_string(),
+                crate::_scaffold::server::tick_at(0, 0, 500).to_string(),
             ));
             out.push(("tick.subs", (Rc::weak_count(&tick) - 1).to_string()));
         }
@@ -1938,7 +1938,7 @@ impl RootWiring {
             queue.borrow_mut().drain_tags();
 
             // 用独立客户端的队列观察七个回调中的五个，不修改演示房间。
-            use crate::turnstate::GameState;
+            use crate::_scaffold::turnstate::GameState;
             let client = crate::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
             let gsm = client.get_module::<GraphwarGameStateManager>();
             let mut g = gsm.borrow_mut();
@@ -2562,7 +2562,7 @@ mod tests {
 
         // 取回的对象是活的：3 个假士兵 / 2 个玩家
         let game = wiring.game_state().expect("GameStateManager 取不回来");
-        assert_eq!(game.borrow().state, crate::turnstate::GameState::Connecting);
+        assert_eq!(game.borrow().state, crate::_scaffold::turnstate::GameState::Connecting);
         let turns = wiring.turn_manager().expect("TurnManager 取不回来");
         assert_eq!(std::mem::size_of_val(&*turns.borrow()), 32, "原版 GraphwarTurnManager 32 字节");
         {

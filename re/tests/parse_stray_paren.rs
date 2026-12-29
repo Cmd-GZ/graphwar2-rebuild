@@ -24,7 +24,7 @@
 //! （见 `unclosed_open_is_unchanged`）。
 
 use gw2_rebuild::_scaffold::token::parse;
-use gw2_rebuild::Function::*;
+use gw2_rebuild::_scaffold::token::Function::*;
 use gw2_rebuild::Token;
 
 /// 一个 token 的"可比较"形式：算子只看 tag，`CONST` 才看值。
@@ -41,7 +41,7 @@ impl std::fmt::Debug for T {
     }
 }
 
-const fn op(f: gw2_rebuild::Function) -> T {
+const fn op(f: gw2_rebuild::_scaffold::token::Function) -> T {
     T(f as u32, 0.0)
 }
 

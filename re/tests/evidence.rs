@@ -4,6 +4,7 @@
 //! 而测试里写的是 `.rodata` 的原始比特，改它就等于宣称"二进制变了"。
 
 use gw2_rebuild::*;
+use gw2_rebuild::_scaffold::token::Function;
 
 #[test]
 fn step_default_is_bit_exact_server_value() {

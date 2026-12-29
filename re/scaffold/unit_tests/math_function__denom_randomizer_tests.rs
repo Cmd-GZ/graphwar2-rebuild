@@ -8,6 +8,7 @@
     //!
     //! 下面用注入分支样本检查边界。原版随机流另由工具对拍。
     use super::*;
+    use crate::_scaffold::token::Function::{self, *};
     use crate::_scaffold::evolution_trials::Draws;
     use crate::_scaffold::token::parse;
 

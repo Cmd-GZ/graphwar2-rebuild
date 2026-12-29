@@ -20,7 +20,7 @@ use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
 use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use gw2_rebuild::graphwar_turn_manager::TurnManager;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 

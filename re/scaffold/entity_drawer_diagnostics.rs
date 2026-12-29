@@ -853,7 +853,7 @@ impl EntityDrawer {
 
     fn is_kernel_event(tag: u16) -> bool {
         entity_drawer::READY_EVENTS.iter().any(|name| {
-            crate::events::Event::from_dispatch_name(name)
+            crate::_scaffold::events::Event::from_dispatch_name(name)
                 .is_some_and(|event| event.wire_tag() == tag)
         })
     }

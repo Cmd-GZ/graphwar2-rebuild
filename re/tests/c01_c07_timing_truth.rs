@@ -9,7 +9,7 @@ use gw2_rebuild::_scaffold::history_probe::History;
 use gw2_rebuild::function_history_recorder::{
     FunctionData, EVENT_FUNCTION_INFO_TAG, SUBSCRIPTION_NAME,
 };
-use gw2_rebuild::game::{self, GraphwarGameStateManager, Match, Submission};
+use gw2_rebuild::_scaffold::offline_match::{self as game, GraphwarGameStateManager, Match, Submission};
 use gw2_rebuild::graphwar_event::GraphwarEvent;
 use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
@@ -23,8 +23,8 @@ use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::_scaffold::shot_settle::{self as settle, Hit, Target};
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
-use gw2_rebuild::server::RoomState;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::server::RoomState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 use serde_json::Value;
 
 fn truth() -> Value {
@@ -178,7 +178,7 @@ fn real_captured_inputs_reproduce_future_ticks_and_exact_bucket_commit() {
 #[test]
 fn wrapping_u32_timing_formulas_match_all_boundary_controls() {
     let data = truth();
-    let mask = gw2_rebuild::plane::empty_mask();
+    let mask = gw2_rebuild::_scaffold::plane::empty_mask();
     for case in data["arithmetic_controls"].as_array().unwrap() {
         let tick = case["T"].as_u64().unwrap() as u32;
         let outcomes: Vec<_> = case["present_lengths"]
@@ -215,8 +215,8 @@ fn wrapping_u32_timing_formulas_match_all_boundary_controls() {
 /// 3. SampleInterleaved loop nesting: outer I, inner shot order; same-I scratch hole visibility.
 #[test]
 fn sample_interleaved_same_index_visibility_and_loop_order_counterexample() {
-    let mut mask = gw2_rebuild::plane::empty_mask();
-    gw2_rebuild::plane::rasterize(&mut mask, 0.0, 0.0, 0.1, 0);
+    let mut mask = gw2_rebuild::_scaffold::plane::empty_mask();
+    gw2_rebuild::_scaffold::plane::rasterize(&mut mask, 0.0, 0.0, 0.1, 0);
     let before = mask.clone();
 
     // Same-index: first shot hits (0,0) at I=0 and digs scratch hole; second passes through at I=0.
@@ -256,8 +256,8 @@ fn sample_interleaved_same_index_visibility_and_loop_order_counterexample() {
 #[test]
 fn raw_stop_coordinates_used_for_huge_slope_and_malformed_shots() {
     // (a) Direct emitter test: raw stop y disagrees with re-evaluating "0".
-    let mut mask = gw2_rebuild::plane::empty_mask();
-    gw2_rebuild::plane::rasterize(&mut mask, 1.0, 3.125, 0.1, 0);
+    let mut mask = gw2_rebuild::_scaffold::plane::empty_mask();
+    gw2_rebuild::_scaffold::plane::rasterize(&mut mask, 1.0, 3.125, 0.1, 0);
     let outcome = settle::resolve_points(&mask, &[], &[(0.0, 0.0), (1.0, 3.125)]);
     assert!(outcome.blocked);
     let shot = Submission {
@@ -340,7 +340,7 @@ fn c11_death_sort_is_stable_strictly_on_u32_sample_index_with_first_occurrence_d
         (14, 0),
         (15, u32::MAX),
     ];
-    let mask = gw2_rebuild::plane::empty_mask();
+    let mask = gw2_rebuild::_scaffold::plane::empty_mask();
     let mut outcome = settle::resolve_points(&mask, &[], &[]);
     outcome.hits = input
         .iter()

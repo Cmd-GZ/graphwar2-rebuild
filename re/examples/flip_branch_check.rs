@@ -23,7 +23,7 @@
 //! 只读输入 + 纯计算：不改任何文件、不连游戏。
 use gw2_rebuild::_scaffold::sampler::{calculate, correction};
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::{_scaffold::token::Function, Token};
 use std::io::Write;
 
 fn tag_of(t: u64) -> Option<Function> {

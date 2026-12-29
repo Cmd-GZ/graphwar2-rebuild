@@ -25,7 +25,7 @@
 pub use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_game_state_manager::GraphwarGameResult;
 use crate::graphwar_mode_manager::TimeMode;
-use crate::server::TICKS_PER_SECOND;
+use crate::_scaffold::server::TICKS_PER_SECOND;
 
 /// 驱动状态机的事件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -12,6 +12,8 @@
     //!  * `S2S3-extra` = 本轮读反汇编后**新发现**的行为（未闭合 `(` 补 `)`；`-0.0`/`±inf` 边界）
     //!    11 组，标注为"不在预注册输入集内"。
     use super::*;
+    use crate::_scaffold::token::Function;
+    use crate::Token;
 
     const TRUTH: &str = include_str!("../../fixtures/denom_drawers_math_truth.tsv");
 

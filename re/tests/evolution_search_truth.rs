@@ -24,7 +24,7 @@ use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnHolder};
 use gw2_rebuild::math_function::MathFunction;
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::{_scaffold::token::Function, Token};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{cell::Cell, time::Duration};

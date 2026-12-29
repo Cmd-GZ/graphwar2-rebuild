@@ -14,7 +14,7 @@ use gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use gw2_rebuild::_scaffold::remote::{ModuleContainerClientRemoteHost, ModuleContainerRemoteHost};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;

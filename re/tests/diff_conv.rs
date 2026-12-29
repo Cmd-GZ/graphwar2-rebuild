@@ -305,7 +305,7 @@ fn captured_origin_drives_future_ticks_and_exact_life_commit() {
             .get_i64(field)
             .unwrap() as u32
     };
-    let death = gw2_rebuild::game::indexed_result_tick(execution, outcome.hits[0].index);
+    let death = gw2_rebuild::_scaffold::offline_match::indexed_result_tick(execution, outcome.hits[0].index);
     assert_eq!(timestamp("FunctionActive", "active_tick"), active);
     assert_eq!(timestamp("LifeQueuedDeath", "tick"), death);
     assert_eq!(timestamp("EffectInfo", "start_tick"), death);
@@ -318,7 +318,7 @@ fn captured_origin_drives_future_ticks_and_exact_life_commit() {
         .unwrap();
     assert_eq!(
         explosion.get_i64("start_tick"),
-        Some(i64::from(gw2_rebuild::game::indexed_result_tick(
+        Some(i64::from(gw2_rebuild::_scaffold::offline_match::indexed_result_tick(
             execution,
             outcome.retained_len
         )))
@@ -382,7 +382,7 @@ fn real_hole_waits_for_its_exact_tick_instead_of_fire_or_fixed_delay() {
     assert!(first.blocked);
     assert_eq!(
         hole,
-        i64::from(gw2_rebuild::game::indexed_result_tick(
+        i64::from(gw2_rebuild::_scaffold::offline_match::indexed_result_tick(
             100,
             first.stop_index.unwrap()
         ))

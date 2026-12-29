@@ -10,8 +10,8 @@ use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use gw2_rebuild::events::Event;
-use gw2_rebuild::game::GraphwarGameStateManager;
+use gw2_rebuild::_scaffold::events::Event;
+use gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager;
 use gw2_rebuild::_scaffold::function_probe::{button_requests, ButtonRequest};
 use gw2_rebuild::graphwar_backend::{GraphwarBackend, DEFAULT_ROOM_NAME, LOCAL_SERVER_IP};
 use gw2_rebuild::_scaffold::re_meta::graphwar_client_connection_handler::GAME_STATE_ON_CONNECT_FAILED;
@@ -51,7 +51,7 @@ use gw2_rebuild::graphwar_target_manager::GraphwarTargetManager;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, TeamTable};
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
 use gw2_rebuild::_scaffold::id_probe::IdProbe;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 
 fn new_gsm(name: &str, state: &str) -> GraphwarGameStateManager {
     let mut gsm = GraphwarGameStateManager::default();

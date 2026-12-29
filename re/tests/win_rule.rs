@@ -4,10 +4,10 @@
 //! 以及 .reference/venv/bin/python tools/gen_test_expectations3.py --check
 
 use gw2_rebuild::_scaffold::replaydiff::{Inputs, Replay};
-use gw2_rebuild::game::{Ending, EndingReason, Match};
+use gw2_rebuild::_scaffold::offline_match::{Ending, EndingReason, Match};
 use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::_scaffold::turn_probe::Team;
-use gw2_rebuild::server::RoomState;
+use gw2_rebuild::_scaffold::server::RoomState;
 use serde_json::json;
 
 const TEAM_1: u8 = Team::One.id();

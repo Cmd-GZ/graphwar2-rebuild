@@ -2,7 +2,7 @@
 use gw2_rebuild::_scaffold::re_meta::{
     graphwar_game_client::WIRED_MANAGERS, graphwar_module_container::MODULES,
 };
-use gw2_rebuild::events::Event;
+use gw2_rebuild::_scaffold::events::Event;
 use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
@@ -104,7 +104,7 @@ fn constructor_slots_match_the_original_add_monomorphizations() {
         gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager,
         gw2_rebuild::graphwar_soldier_manager::SoldierTable,
         gw2_rebuild::graphwar_plane_pos_manager::GraphwarPlanePosManager,
-        gw2_rebuild::game::GraphwarGameStateManager,
+        gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager,
         gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager,
         gw2_rebuild::graphwar_target_manager::GraphwarTargetManager,
         gw2_rebuild::graphwar_team_manager::GraphwarTeamManager,

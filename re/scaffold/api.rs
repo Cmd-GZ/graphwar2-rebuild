@@ -384,9 +384,9 @@ pub fn hit_test(
     }
 
     // 掩膜只放**障碍**（`docs/30` §2：把士兵画进掩膜会让弹道错误地停在士兵处）。
-    let mut mask = crate::plane::empty_mask();
+    let mut mask = crate::_scaffold::plane::empty_mask();
     for &(x, y, size) in obstacles {
-        crate::plane::rasterize(&mut mask, x, y, size, 0x00);
+        crate::_scaffold::plane::rasterize(&mut mask, x, y, size, 0x00);
     }
 
     let targets: Vec<crate::_scaffold::shot_settle::Target> = soldiers
@@ -418,7 +418,7 @@ pub fn hit_test(
     let first_hit = if out.blocked {
         points
             .iter()
-            .position(|&(px, py)| crate::plane::is_occupied(&mask, px, py))
+            .position(|&(px, py)| crate::_scaffold::plane::is_occupied(&mask, px, py))
             .map(|i| i as i64)
             .unwrap_or(-1)
     } else {
@@ -2272,7 +2272,7 @@ mod tests {
 #[cfg(test)]
 mod hit_tests {
     use super::*;
-    use crate::plane::to_pixel;
+    use crate::_scaffold::plane::to_pixel;
     use crate::_scaffold::shot_settle::{resolve, Target};
 
     /// 棋盘 y = 0 上从 x = `from` 走到 `to` 的直线点序列（步长 0.01，与内核弦长一致）。
@@ -2350,11 +2350,11 @@ mod hit_tests {
     /// 几何近似会说"没撞到"，掩膜说"撞到了"——真实规则是后者。
     #[test]
     fn graze_into_the_antialias_ring_still_counts_as_a_hit() {
-        let mut mask = crate::plane::empty_mask();
-        crate::plane::rasterize(&mut mask, 0.0, 0.0, 1.0, 0x00);
-        assert_eq!(crate::plane::to_pixel(1.0, 0.1), (520, 302), "前提：这个点落在环上");
-        let v = mask[crate::plane::mask_index(520, 302)];
-        assert!(v != crate::plane::EMPTY && v < 0x40, "环上的值应在 (0, 0x40) 之间，实际 {v:#x}");
+        let mut mask = crate::_scaffold::plane::empty_mask();
+        crate::_scaffold::plane::rasterize(&mut mask, 0.0, 0.0, 1.0, 0x00);
+        assert_eq!(crate::_scaffold::plane::to_pixel(1.0, 0.1), (520, 302), "前提：这个点落在环上");
+        let v = mask[crate::_scaffold::plane::mask_index(520, 302)];
+        assert!(v != crate::_scaffold::plane::EMPTY && v < 0x40, "环上的值应在 (0, 0x40) 之间，实际 {v:#x}");
 
         let pts = vec![(5.0, 0.1), (1.0, 0.1), (0.0, 0.1)];
         let out = hit_test(&pts, &[(0.0, 0.0, 1.0)], &[]);
@@ -2542,9 +2542,9 @@ mod hit_tests {
         ];
 
         // 掩膜只放障碍（docs/30 §2）
-        let mut mask = crate::plane::empty_mask();
+        let mut mask = crate::_scaffold::plane::empty_mask();
         for (x, y, r) in OBSTACLES {
-            crate::plane::rasterize(&mut mask, x, y, r, 0x00);
+            crate::_scaffold::plane::rasterize(&mut mask, x, y, r, 0x00);
         }
 
         // (函数原文, 起点 x, 起点 y, flip) —— 两发都来自 Bot 234

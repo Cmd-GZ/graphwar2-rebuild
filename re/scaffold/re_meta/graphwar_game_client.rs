@@ -1,6 +1,6 @@
 //! Reverse-engineering audit metadata for `graphwar_game_client`.
 
-use crate::events::Event;
+use crate::_scaffold::events::Event;
 
 /// Categories of the 36 attributable functions in `graphwar_game_client`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

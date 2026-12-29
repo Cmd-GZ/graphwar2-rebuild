@@ -52,7 +52,7 @@ fn transform_saturates_and_maps_nan_to_zero() {
 fn moved_transform_is_shared_with_plane_module() {
     // 搬家后 `plane::to_pixel` 是 `graphwar_plane::to_pixel` 的再导出（同一项）
     for x in [-25.0, -0.05, 0.0, 0.05, 3.5] {
-        assert_eq!(gw2_rebuild::plane::to_pixel(x, x), to_pixel(x, x));
+        assert_eq!(gw2_rebuild::_scaffold::plane::to_pixel(x, x), to_pixel(x, x));
     }
 }
 

@@ -16,9 +16,9 @@
 //! | `unregistered_entity_emits_no_death_effect` | 查不到就**一条都不发**（不是默认 Death） | **逐位**（`0x4a8c38`） |
 //! | `target_birth_registers_spark` | 靶子出生登记 `SparkEffect` | **逐位**（`0x4a58d0`） |
 use gw2_rebuild::graphwar_event as ge;
-use gw2_rebuild::game::{Match, Submission};
+use gw2_rebuild::_scaffold::offline_match::{Match, Submission};
 use gw2_rebuild::_scaffold::protocol::parse_message;
-use gw2_rebuild::server::RoomState;
+use gw2_rebuild::_scaffold::server::RoomState;
 use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::_scaffold::turn_probe::{RoundCollection, SubmitResult};
 

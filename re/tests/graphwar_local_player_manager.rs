@@ -13,7 +13,7 @@
 //! | `module_does_not_emit_function_info` | 35 不在本模块的 5 条里 | **观测**（tag 35 全扫只有 function_manager 两处） |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use gw2_rebuild::_scaffold::events;
 use gw2_rebuild::graphwar_computer_player_manager::{ComputerPlayers, NewBot};
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};

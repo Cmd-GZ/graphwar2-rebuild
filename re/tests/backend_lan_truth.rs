@@ -6,7 +6,7 @@ use gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_player_manager::GraphwarPlayerManager;
 use gw2_rebuild::graphwar_turn_manager::{TurnManager, TurnMode};
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 use std::{
     net::UdpSocket,
     time::{Duration, Instant},

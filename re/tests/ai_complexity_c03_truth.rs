@@ -23,8 +23,8 @@ use gw2_rebuild::graphwar_function_evolutionator::{
 use gw2_rebuild::_scaffold::shot_settle::Target;
 use gw2_rebuild::_scaffold::token::{eval, parse};
 use gw2_rebuild::math_function::MathFunction;
-use gw2_rebuild::plane::empty_mask;
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::_scaffold::plane::empty_mask;
+use gw2_rebuild::{_scaffold::token::Function, Token};
 use std::time::Duration;
 
 fn empty_ctx<'a>(mask: &'a [u8], targets: &'a [Target], limit: u32, teams: &'a [(i64, u8)]) -> ScoringContext<'a> {

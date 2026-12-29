@@ -115,7 +115,7 @@ def check_errors(stderr, lines, code, names):
     check(len(found) == (len(lines) if code else 0), (code, sorted(found)))
 
 
-def verify(path, role, rows, target=None):
+def verify(path, role, rows, target=None, *, root=False):
     path = path.resolve(strict=True)
     start = sha256(path.read_bytes()).hexdigest()
     base = path.parent
@@ -203,6 +203,26 @@ def verify(path, role, rows, target=None):
                 [n for _, _, n in private],
             )
         )
+    if root:
+        old = ["events", "game", "plane", "server", "turnstate", "Function"]
+        modules = ["events", "offline_match", "plane", "server", "turnstate"]
+        batches.extend(
+            [
+                ("former-root", old, "" if role == "before" else "E0432", old),
+                (
+                    "root-modules",
+                    [f"_scaffold::{m}" for m in modules],
+                    "E0432" if target else "",
+                    ["_scaffold"] * len(modules),
+                ),
+                (
+                    "root-type",
+                    ["_scaffold::token::Function"],
+                    "E0433" if target else "",
+                    ["_scaffold"],
+                ),
+            ]
+        )
     for label, paths, expected, names in batches:
         lines = [f"use gw2_rebuild::{p} as Item{i};" for i, p in enumerate(paths)]
         with tempfile.TemporaryDirectory() as output:
@@ -247,6 +267,11 @@ def main():
         action="store_true",
         help="also check UI, network and replay helpers (requires gdext-bindings in every rlib)",
     )
+    parser.add_argument(
+        "--root",
+        action="store_true",
+        help="also check the five module aliases and Function at the crate root",
+    )
     args = parser.parse_args()
     groups = GROUPS + FORMULA if args.formula else GROUPS
     rows = [(a, b, name) for a, b, group in groups for name in group.split()]
@@ -267,12 +292,13 @@ def main():
     tags = [t for t, _ in args.player]
     if len(tags) != len(set(tags)) or not all(tags):
         parser.error("supply distinct, nonempty player targets")
-    for batch in batches:
+    for i, batch in enumerate(batches):
+        root = args.root and i == 0
         if args.before:
-            verify(args.before, "before", batch)
-        verify(args.research, "research", batch)
+            verify(args.before, "before", batch, root=root)
+        verify(args.research, "research", batch, root=root)
         for target, path in args.player:
-            verify(Path(path), target, batch, target)
+            verify(Path(path), target, batch, target, root=root)
 
 
 if __name__ == "__main__":

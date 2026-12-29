@@ -74,11 +74,11 @@ use crate::graphwar_mode_manager::FunctionMode;
 use crate::graphwar_path_calculator::Mode;
 use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
 use crate::graphwar_effect_manager::EffectType;
-use crate::plane::{empty_mask, rasterize};
+use crate::_scaffold::plane::{empty_mask, rasterize};
 use crate::_scaffold::protocol::{emit_effect_info, emit_function_points, emit_life_queued_death};
 use crate::_scaffold::rng::ChaCha12;
-use crate::server::{tick_at, RoomState};
-use crate::turnstate::end_of_turn_tick_wire;
+use crate::_scaffold::server::{tick_at, RoomState};
+use crate::_scaffold::turnstate::end_of_turn_tick_wire;
 use crate::_scaffold::shot_settle::{resolve_points_owned, ShotOutcome, Target};
 use crate::_scaffold::turn_probe::TurnProbe as TurnManager;
 use crate::_scaffold::turn_probe::{self, TurnDecision};
@@ -848,7 +848,7 @@ pub enum EndingReason {
 /// `winner` 存的是**实体队伍号**（`set_team` 记进去的那个 u8），不是真值
 /// `[self+0x11f]` 里的那个**序号字节**。两者只在"队伍号恰好是 0/1"时才同值：
 /// 真值那个字节由 `set_state` 的 `EndingGame` 分支算出（0=`Team1`、1=`Team2`、
-/// 2=没人），公式已落成 [`crate::turnstate::winner_byte`]（`docs/14` §11.4）。
+/// 2=没人），公式已落成 [`crate::_scaffold::turnstate::winner_byte`]（`docs/14` §11.4）。
 /// `None` 对应真值的 `2`（两边都没活实体）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ending {
@@ -1502,7 +1502,7 @@ impl OfflineMatch {
     /// ```
     ///
     /// 胜方（`[self+0x11f]` 那个字节的真实算法在 `set_state` `0x478133`–`0x478236`，
-    /// 逐行落成 [`crate::turnstate::winner_byte`]）：`0`=Team1、`1`=Team2、
+    /// 逐行落成 [`crate::_scaffold::turnstate::winner_byte`]）：`0`=Team1、`1`=Team2、
     /// `2`=没人（两边都没活实体）。
     ///
     /// ⚠️ 本方法返回的 `winner` 是**实体队伍号**（`Some(team)`），不等于那个序号字节；

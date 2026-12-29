@@ -15,7 +15,7 @@ use std::time::Duration;
 fn sample(addr: &str, players: u32, state: &str) -> Broadcast {
     Broadcast {
         room_name: "Graphwar Game".into(),
-        game_state: gw2_rebuild::turnstate::GameState::from_str(state).expect("合法状态名"),
+        game_state: gw2_rebuild::_scaffold::turnstate::GameState::from_str(state).expect("合法状态名"),
         current_player_count: players,
         address: addr.parse().unwrap(),
         axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,

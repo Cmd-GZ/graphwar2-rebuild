@@ -176,7 +176,7 @@ impl EffectDrawerCore {
     pub fn on_effect_info_event(&mut self, tag: u16, effect_id: u32) {
         assert_eq!(
             tag,
-            crate::events::Event::EffectInfo.wire_tag(),
+            crate::_scaffold::events::Event::EffectInfo.wire_tag(),
             "EffectDrawer::effect_info_event expects EffectInfo tag"
         );
         self.pending_effects.push(effect_id);

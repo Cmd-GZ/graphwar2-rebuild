@@ -17,7 +17,7 @@ use gw2_rebuild::entity_drawer::{
     EntityProcessContext, NameLabelLayout, SpriteTransform, Vec2 as EntVec2, DEATH_FADE_TICKS,
     READY_EVENTS as ENTITY_READY_EVENTS, SPRITE_FLIP_V, SPRITE_TEXTURE_FILTER,
 };
-use gw2_rebuild::events::Event;
+use gw2_rebuild::_scaffold::events::Event;
 use gw2_rebuild::function_drawer::{
     self, comet_head_circles, revealed_point_count, unpack_rgb_color, FunctionDrawerCore,
     FunctionDrawerHost, ADD_POINT_INDEX, COMET_ANTIALIASED, COMET_CIRCLE_COUNT,

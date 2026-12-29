@@ -1,5 +1,5 @@
     use super::*;
-    use crate::events::Event;
+    use crate::_scaffold::events::Event;
 
     /// 订阅方向：`new`（`0x5186c0`）只订一条 `new_connection_event`。
     #[test]

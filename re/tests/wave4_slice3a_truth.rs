@@ -24,7 +24,7 @@ use gw2_rebuild::graphwar_local_player_manager::LocalPlayerProfile;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
 use gw2_rebuild::graphwar_game_recorder::EventInfo;
 use gw2_rebuild::graphwar_soldier_manager::SoldierTable;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 
 fn start_server(config: ServerThreadConfig) -> GraphwarGameServer {
     let mut server = GraphwarGameServer::new(None, false);

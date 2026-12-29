@@ -11,7 +11,7 @@
 //! 用同一套采样器重算轨迹，再沿轨迹查掩膜，看第一个被占据的点是不是抓到的命中点。
 
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::plane::{empty_mask, is_occupied, rasterize};
+use gw2_rebuild::_scaffold::plane::{empty_mask, is_occupied, rasterize};
 use gw2_rebuild::_scaffold::sampler::shot_points;
 
 /// 真实对局里的 4 名士兵（`PosInfo`）。
@@ -382,7 +382,7 @@ fn generated_events_follow_captured_protocol_sequence() {
 
 /// 多发回放的测试驱动：逐整数 tick 提交当前发的真实 death/hole bucket，
 /// 再收尾并接续下一发的时间基准。LifeQueuedDeath 报文只是预告。
-fn advance_match_execution(m: &mut gw2_rebuild::game::Match, now_ms: i64) -> Vec<String> {
+fn advance_match_execution(m: &mut gw2_rebuild::_scaffold::offline_match::Match, now_ms: i64) -> Vec<String> {
     let deadline = m.execution_deadline().expect("fire 必须记录实际执行截止 tick");
     let mut tick = m.tick_now(now_ms) as u32;
     let mut committed = Vec::new();
@@ -461,9 +461,9 @@ fn replays_every_shot_of_the_death_level() {
 
 #[test]
 fn match_replays_the_death_level_through_the_protocol_layer() {
-    use gw2_rebuild::game::Match;
+    use gw2_rebuild::_scaffold::offline_match::Match;
     use gw2_rebuild::_scaffold::protocol::{get_f64, get_int, get_str, parse_message};
-    use gw2_rebuild::server::RoomState;
+    use gw2_rebuild::_scaffold::server::RoomState;
     use gw2_rebuild::_scaffold::shot_settle::Target;
 
     let room = RoomState {
@@ -560,9 +560,9 @@ const PAIRED_SOLDIERS: [(i64, f64, f64); 4] = [
 
 #[test]
 fn paired_replay_reproduces_exact_kill_sets() {
-    use gw2_rebuild::game::Match;
+    use gw2_rebuild::_scaffold::offline_match::Match;
     use gw2_rebuild::_scaffold::protocol::{get_f64, get_int, parse_message};
-    use gw2_rebuild::server::RoomState;
+    use gw2_rebuild::_scaffold::server::RoomState;
     use gw2_rebuild::_scaffold::shot_settle::Target;
 
     let room = RoomState {
@@ -628,11 +628,11 @@ fn paired_replay_reproduces_exact_kill_sets() {
 /// 改成"退一格"会让整局对拍 324 → 229（`docs/06-verification.md` (6-27.4)），所以这里把两点都钉住。
 #[test]
 fn end_x_and_explosion_x_are_the_same_sample_point() {
-    use gw2_rebuild::game::Match;
+    use gw2_rebuild::_scaffold::offline_match::Match;
     use gw2_rebuild::graphwar_path_calculator::Mode;
     use gw2_rebuild::_scaffold::sampler::{corrected_text, shot_points};
     use gw2_rebuild::_scaffold::shot_settle::Target;
-    use gw2_rebuild::server::RoomState;
+    use gw2_rebuild::_scaffold::server::RoomState;
     use gw2_rebuild::_scaffold::protocol::{get_f64, get_str, parse_message};
 
     fn room() -> RoomState {

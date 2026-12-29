@@ -12,7 +12,7 @@
 //!
 //! 第三块（T31 本轮）不是"某份 `.gd` 的替身"，而是**本屏从来就没有过的那个东西**：
 //! 原版的**对局状态机**（8 个 `GameState`，`[self+0x120]` 那一个字节）。播放屏在此之前
-//! 只有一列 `_shot_in_flight` 布尔当投影 ⇒ [`GwTurnState`]（本文件）→ [`crate::turnstate::next_state`]。
+//! 只有一列 `_shot_in_flight` 布尔当投影 ⇒ [`GwTurnState`]（本文件）→ [`crate::_scaffold::turnstate::next_state`]。
 //!
 //! 两个类名**保持不变**（`GwLevelRules` / `GwTurnDriver`），所以播放屏的调用点只需从
 //! "`.gd` 里的实现"换成"扩展类的同名方法"，不需要重命名任何概念。
@@ -26,8 +26,8 @@
 //! | `GwTurnDriver.round_*()` | [`crate::_scaffold::turn_probe::RoundCollection`] | **观测**（`docs/141` §4：130/130 批按公告顺序） |
 //! | `GwTurnDriver` 的**玩家之间**轮转 | 本文件的 `cursor` | **未知**（原版是 `HashMap` 迭代序，`docs/109` §6-A）；这里固定成调用方给的玩家顺序 |
 //! | `GwShotFlow.judge()` | [`crate::_scaffold::shot_settle::resolve_points_owned`] | **逐位**（规则本体；射手按 id 排除 = `0x3c4452`/`0x3c3e81`） |
-//! | `GwLevelRules.evaluate_soldiers()` | [`crate::game::Match::get_alive_teams`] 的入参整形 + 同一个 `evaluate` | **逐位**（`0x473520`：枚举生命表 → `0x454950` 判活 → `0x3c2120` 查队伍；只数"有没有"） |
-//! | `GwTurnState.apply()` / `can_fire()` | [`crate::turnstate::next_state`] / `GameState::index` | 状态字节 **逐位**（变体表 `.data.rel.ro 0x9586d0`、`set_state` `0x4780cc`、`cmp BYTE [self+0x120],2` `0x470989`）；迁移序列 **观测**（真报文 `GameStateInfo`） |
+//! | `GwLevelRules.evaluate_soldiers()` | [`crate::_scaffold::offline_match::Match::get_alive_teams`] 的入参整形 + 同一个 `evaluate` | **逐位**（`0x473520`：枚举生命表 → `0x454950` 判活 → `0x3c2120` 查队伍；只数"有没有"） |
+//! | `GwTurnState.apply()` / `can_fire()` | [`crate::_scaffold::turnstate::next_state`] / `GameState::index` | 状态字节 **逐位**（变体表 `.data.rel.ro 0x9586d0`、`set_state` `0x4780cc`、`cmp BYTE [self+0x120],2` `0x470989`）；迁移序列 **观测**（真报文 `GameStateInfo`） |
 //!
 //! # 一处必须说明的编号换算
 //!
@@ -73,7 +73,7 @@ use crate::graphwar_play_screen_control::BotTurn;
 use crate::_scaffold::shot_settle::{resolve_points_owned, Target};
 use crate::_scaffold::turn_probe::{PlayerTurns, RoundCollection, SubmitResult, SOLDIER_ID_NONE};
 use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
-use crate::turnstate::{GameState, TurnEvent};
+use crate::_scaffold::turnstate::{GameState, TurnEvent};
 
 /// 士兵下标 → `PlayerTurns` 内部 id 的偏移（见文件头"编号换算"）。
 const SOLDIER_ID_SHIFT: i64 = 1;
@@ -353,7 +353,7 @@ impl GwLevelRules {
 
 /// 真值 `[self+0x11f]` 那个胜方字节，**给自检对拍用**（`0`=Team1、`1`=Team2、`2`=没人）。
 ///
-/// 它是从 [`crate::turnstate::winner_byte`] 的同一张表来的（`0x478133`–`0x478236`），
+/// 它是从 [`crate::_scaffold::turnstate::winner_byte`] 的同一张表来的（`0x478133`–`0x478236`），
 /// 但 [`crate::graphwar_play_screen_control::Verdict`] 只保留界面要的四项，所以这里
 /// 再算一次给诊断/断言看 —— **不是**第二条判定路径。
 fn verdict_byte(v: &Verdict) -> i64 {
@@ -735,7 +735,7 @@ fn register_fresh_online_match_modules() -> OnlineModules {
     }
 
     {
-        use crate::game::GraphwarGameStateManager;
+        use crate::_scaffold::offline_match::GraphwarGameStateManager;
         let count = |g: &GraphwarGameStateManager| i64::from(g.turn_count);
         let before = read_of::<GraphwarGameStateManager, _, _>(&container, count);
         let fresh = wiring.fresh_game_state();
@@ -1837,7 +1837,7 @@ mod tests {
     /// **名字 → 变体**这一层，纯逻辑、不碰引擎。
     #[test]
     fn turn_event_names_cover_every_variant() {
-        use crate::turnstate::TurnEvent;
+        use crate::_scaffold::turnstate::TurnEvent;
         let all = [
             ("fire", TurnEvent::Fire),
             ("results_computed", TurnEvent::ResultsComputed),
@@ -2273,13 +2273,13 @@ impl GwShotFlow {
         soldier_radius: f64,
     ) -> VarDictionary {
         // ① 掩膜只放**障碍**（`docs/30` §2：把士兵画进掩膜会让弹道错误地停在士兵处）。
-        let mut mask = crate::plane::empty_mask();
+        let mut mask = crate::_scaffold::plane::empty_mask();
         for i in 0..obstacles.len() {
             let Some(v) = obstacles.get(i) else { continue };
             let o = v.to::<VarDictionary>();
             let (x, y) = vec2_of(o.get("pos"));
             let size = o.get("size").map(|v| v.to::<f64>()).unwrap_or(0.0);
-            crate::plane::rasterize(&mut mask, x, y, size, 0x00);
+            crate::_scaffold::plane::rasterize(&mut mask, x, y, size, 0x00);
         }
 
         // ② 参评实体表：士兵（id = **士兵下标**）+ 靶子（id = TARGET_ID_BASE + target_id）。
@@ -2420,7 +2420,7 @@ impl GwShotFlow {
 // 8 个变体的名字与判别值在 `.data.rel.ro 0x9586d0`–`0x958740` 那张表里。
 // 本类只是把那**一个字节 + 那张迁移表**抬到 GDScript 能问的地方。
 //
-// 逻辑本体在 [`crate::turnstate`]（`GameState` / `TurnEvent` / `next_state`），
+// 逻辑本体在 [`crate::_scaffold::turnstate`]（`GameState` / `TurnEvent` / `next_state`），
 // 本文件**没有**第二份迁移表。
 
 /// 对局状态机（原版 `GraphwarGameState`，8 个变体）。
@@ -2493,7 +2493,7 @@ impl GwTurnState {
         let Some(ev) = parse_turn_event(&event.to_string()) else {
             return GString::new();
         };
-        match crate::turnstate::next_state(self.state, ev) {
+        match crate::_scaffold::turnstate::next_state(self.state, ev) {
             Some(next) => {
                 self.state = next;
                 GString::from(next.as_str())
@@ -2551,7 +2551,7 @@ impl GwTurnState {
 //
 // **不是原版的东西**：原版这圈流程在 `graphwar_game_state_manager::handle_tick`
 // （`0x470840`）里，没有单独的类。本类只把"回合开始 → 截止 tick → 动作"这一段
-// 与 [`crate::turnstate::should_auto_fire`] 的谓词接起来。
+// 与 [`crate::_scaffold::turnstate::should_auto_fire`] 的谓词接起来。
 
 /// 回合时钟（tick 制，60 Hz）。
 ///

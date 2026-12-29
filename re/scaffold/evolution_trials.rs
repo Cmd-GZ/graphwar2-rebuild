@@ -4,7 +4,7 @@ use crate::graphwar_function_evolutionator::{
     normal_generation, normal_search, Evaluation, FunctionResult, Phase, VarMode,
 };
 use crate::math_function::FunctionRandomizer;
-use crate::{Function, Token};
+use crate::{_scaffold::token::Function, Token};
 
 /// Injects deterministic draws into expression generation.
 pub trait FunctionRng {

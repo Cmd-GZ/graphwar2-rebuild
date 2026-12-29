@@ -79,7 +79,7 @@
 
     #[test]
     fn mask_bytes_matches_canvas() {
-        use crate::plane::mask_index;
+        use crate::_scaffold::plane::mask_index;
         assert_eq!(MASK_BYTES, 1000 * 600);
         assert_eq!(mask_index(0, 0), 0);
         assert_eq!(mask_index(999, 599), 1000 * 600 - 1);

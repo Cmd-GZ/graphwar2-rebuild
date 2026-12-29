@@ -726,11 +726,11 @@ impl GraphwarPlane {
             diag.frame_tick_requests = 0;
             for e in diag.tick_source.take_outbox() {
                 match e {
-                    crate::events::Event::TickRequest => {
+                    crate::_scaffold::events::Event::TickRequest => {
                         diag.frame_tick_requests += 1;
                         diag.tick_requests_total += 1;
                     }
-                    crate::events::Event::TickEvent => diag.tick_events_total += 1,
+                    crate::_scaffold::events::Event::TickEvent => diag.tick_events_total += 1,
                     _ => {}
                 }
             }
@@ -779,10 +779,10 @@ impl GraphwarPlane {
             );
             diag.frame_tick_requests = 0;
             for e in diag.tick_source.take_outbox() {
-                if matches!(e, crate::events::Event::TickRequest) {
+                if matches!(e, crate::_scaffold::events::Event::TickRequest) {
                     diag.frame_tick_requests += 1;
                     diag.tick_requests_total += 1;
-                } else if matches!(e, crate::events::Event::TickEvent) {
+                } else if matches!(e, crate::_scaffold::events::Event::TickEvent) {
                     diag.tick_events_total += 1;
                 }
             }

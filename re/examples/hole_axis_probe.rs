@@ -18,7 +18,7 @@ use gw2_rebuild::_scaffold::diffconv::{
 };
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Inputs, Replay};
 use gw2_rebuild::_scaffold::shot_settle::{resolve, Target};
-use gw2_rebuild::plane::{empty_mask, rasterize};
+use gw2_rebuild::_scaffold::plane::{empty_mask, rasterize};
 use std::io::Write;
 
 fn jstr(s: &str) -> String {

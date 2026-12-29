@@ -5,7 +5,7 @@ use gw2_rebuild::_scaffold::offline_evolution::{self, ScoringContext};
 use gw2_rebuild::_scaffold::evolution_trials;
 use gw2_rebuild::graphwar_function_evolutionator::{FunctionResult, VarMode};
 use gw2_rebuild::_scaffold::token::parse;
-use gw2_rebuild::plane::{empty_mask, rasterize};
+use gw2_rebuild::_scaffold::plane::{empty_mask, rasterize};
 use gw2_rebuild::_scaffold::rng::ChaCha12;
 use gw2_rebuild::_scaffold::shot_settle::Target;
 use std::io::BufRead;
@@ -84,7 +84,7 @@ fn main() {
     // 掩膜自检：障碍中心应当全被标记为占用
     let mut centers_ok = 0;
     for &(x, y, r) in &obstacles {
-        if gw2_rebuild::plane::is_occupied(&mask, x, y) {
+        if gw2_rebuild::_scaffold::plane::is_occupied(&mask, x, y) {
             centers_ok += 1;
         } else {
             println!("  ⚠ 障碍中心 ({x:.2}, {y:.2}) r={r:.2} 未被标记为占用");
@@ -122,7 +122,7 @@ fn main() {
                     let d = ((px - t.x).powi(2) + (py - t.y).powi(2)).sqrt();
                     if d <= t.radius { killed.push(t.id); }
                 }
-                if gw2_rebuild::plane::is_occupied(&mask, px, py) { break; }
+                if gw2_rebuild::_scaffold::plane::is_occupied(&mask, px, py) { break; }
             }
             println!("PREDICTED_KILLS {}", killed.len());
         }
@@ -139,7 +139,7 @@ fn main() {
         let pts = calculate(&shifted, shooter.0, shooter.1, step, flip, Mode::Normal);
         // ⚠️ 必须沿路径查掩膜：撞到第一个被占据的点就停（和 _scaffold::shot_settle::resolve 一致）
         // ALT_STOP: 三种查询方式各算一次停点，比较谁更贴近真实终点
-        let q_trunc = |x: f64, y: f64| gw2_rebuild::plane::is_occupied(&mask, x, y);
+        let q_trunc = |x: f64, y: f64| gw2_rebuild::_scaffold::plane::is_occupied(&mask, x, y);
         let q_round = |x: f64, y: f64| {
             // 用四舍五入的像素坐标重算
             let px = (x * 20.0 + 500.0).round() as i64;
@@ -170,7 +170,7 @@ fn main() {
                  end_x_real, end_x_ours, (end_x_real - end_x_ours).abs());
         // 我们算的轨迹在真实终点 x 处的 y
         if let (Some(ex), Some(ey)) = (real_end_x, real_end_y) {
-        let occ = gw2_rebuild::plane::is_occupied(&mask, ex, ey);
+        let occ = gw2_rebuild::_scaffold::plane::is_occupied(&mask, ex, ey);
         println!("ENDPOINT_OCCUPIED {}", if occ { 1 } else { 0 });
         println!("  真实终点 = ({ex:.3}, {ey:.3})，该点掩膜占用 = {occ}");
     }

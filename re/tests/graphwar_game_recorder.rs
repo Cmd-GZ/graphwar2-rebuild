@@ -3,10 +3,10 @@
 
 use gw2_rebuild::_scaffold::re_meta::graphwar_game_recorder::{STATE_ENDING_GAME, STATE_SETUP};
 use gw2_rebuild::_scaffold::replay_store::replay_path;
-use gw2_rebuild::events;
+use gw2_rebuild::_scaffold::events;
 
 use gw2_rebuild::graphwar_event_handler;
-use gw2_rebuild::turnstate;
+use gw2_rebuild::_scaffold::turnstate;
 use gw2_rebuild::graphwar_game_recorder;
 
 use events::Event;

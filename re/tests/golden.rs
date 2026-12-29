@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use gw2_rebuild::_scaffold::token::{eval, parse};
 use gw2_rebuild::_scaffold::sampler::calculate;
 use gw2_rebuild::graphwar_path_calculator::Mode;
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::{_scaffold::token::Function, Token};
 
 fn fixture(name: &str) -> String {
     let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

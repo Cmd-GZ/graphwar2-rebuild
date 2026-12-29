@@ -4,7 +4,7 @@
 
 use crate::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
 use crate::graphwar_plane::{GraphwarPlane, FULL_CANVAS_RECT};
-use crate::plane::{CANVAS_H, CANVAS_W, EMPTY};
+use crate::_scaffold::plane::{CANVAS_H, CANVAS_W, EMPTY};
 use godot::classes::{Control, Sprite2D};
 use godot::obj::EngineEnum;
 use godot::prelude::*;

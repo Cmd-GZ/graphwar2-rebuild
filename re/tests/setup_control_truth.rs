@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 
-use gw2_rebuild::events::Event;
+use gw2_rebuild::_scaffold::events::Event;
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
@@ -1156,7 +1156,7 @@ fn button_dispatch_uses_the_cached_play_chat_button_if_present() {
 #[test]
 fn linux_ready_and_chat_callbacks_follow_the_supplied_image() {
     use gw2_rebuild::graphwar_setup_control::ChatMessageEntry;
-    use gw2_rebuild::turnstate::GameState;
+    use gw2_rebuild::_scaffold::turnstate::GameState;
     use serde::Deserialize;
     use serde_json::Value;
 

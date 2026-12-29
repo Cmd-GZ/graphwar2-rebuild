@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::token::Function;
     use crate::_scaffold::evolution_trials::{factory_child_w, is_well_formed, Params, Words};
     use crate::{_scaffold::{rng::ChaCha12, token::parse}, math_function::MathFunction};
     use std::time::Duration;

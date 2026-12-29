@@ -17,7 +17,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use gw2_rebuild::_scaffold::token::{const_text, eval, parse, to_text, try_to_text};
-use gw2_rebuild::{Function, Token};
+use gw2_rebuild::{_scaffold::token::Function, Token};
 
 fn fixture(name: &str) -> String {
     let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

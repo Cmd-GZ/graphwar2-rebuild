@@ -53,7 +53,7 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕直接调用 Rust API 时，离线构造和模式切换辅助接口只在研究配置保留。玩家配置请通过 `GraphwarModeManager::new` 创建带订阅的房间实例，模式文字仍用枚举的序列化名称。与 `1aed9d25` 的接口差异和测试范围见[验证 §580.1](06-verification.md#5801-玩家入口与研究接口)。
 
-〔观测〕从 `52c853dc` 及以前的玩家配置迁移 Rust 调用者时，将 `gw2_rebuild::events::{Event, GraphwarEvent}` 换成 `gw2_rebuild::graphwar_event::{Event, GraphwarEvent}`，将 `gw2_rebuild::game::GraphwarGameStateManager` 换成 `gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager`。这两个隐藏别名、`CommandAction` 和 `on_command` 仍可在研究配置下使用。玩家用[实际按钮入口](06-verification.md#583-后端实际接收的按钮命令)，两种按钮管理器的 `wired_button_count` 只保留给研究和测试。已按三目标编译核对全部 74 个事件编号，`39a5d2f6` 的 Linux 玩家配置另实跑 30 套 212 项，未对其他平台作相同运行声明。
+〔观测〕从 `52c853dc` 及以前的玩家配置迁移 Rust 调用者时，将 `gw2_rebuild::events::{Event, GraphwarEvent}` 换成 `gw2_rebuild::graphwar_event::{Event, GraphwarEvent}`，将 `gw2_rebuild::game::GraphwarGameStateManager` 换成 `gw2_rebuild::graphwar_game_state_manager::GraphwarGameStateManager`。研究配置的旧别名已迁到 `_scaffold::events` 和 `_scaffold::offline_match`。`_scaffold::function_probe` 中的 `CommandAction` 和 `on_command` 仍供研究配置使用。玩家用[实际按钮入口](06-verification.md#583-后端实际接收的按钮命令)，两种按钮管理器的 `wired_button_count` 只保留给研究和测试。已按三目标编译核对全部 74 个事件编号，`39a5d2f6` 的 Linux 玩家配置另实跑 30 套 212 项，未对其他平台作相同运行声明。
 
 〔观测〕从 `39a5d2f6` 迁移姓名和段位管理器时，请用 `GraphwarNameManager::new`、`GraphwarRankManager::new` 接入处理器、共享队列和模块表的弱引用，在实际队列读取 `GraphwarEvent::{NameInfo, RankInfo}`。研究库仍可用旧布局投影和独立测试队列。用 rustc 1.99.1 分别检查了 41 处旧用法，含 29 个模块项、8 个方法和 4 个 trait 实现。Linux 开发库两种配置仍可编译，Linux x86_64、Windows x64 GNU 和 Android arm64 玩家库均拒绝这些用法。对 163 套测试生成玩家版元数据，经[历史勘误](06-verification.md#653-玩家测试元数据的历史勘误)复核，能编译的由 31、32、32 套各增一套（姓名）。`44012490` 在 Linux 实跑其中 31 套共 218 项。跨目标元数据不代表运行结果。
 
@@ -61,7 +61,9 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕若在研究工具中使用内存回放、明文 JSONL、错误分类、事件名或最大 tick，请从 `gw2_rebuild::_scaffold::replay_reader_model` 引入[离线辅助函数](../scaffold/replay_reader_model.rs)。`graphwar_replay_reader` 保留 Godot 读取器、拼接回放路径和解析单行事件的入口。玩家版不提供离线模型。
 
-〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 70 份共 180 行命中，其中 `_scaffold` 31 行、`../re/` 149 行。82 个原版模块已无直接指向 `_scaffold` 的 `pub use`。根文件 `src/lib.rs` 仍为研究调用方保留两条转引。条件模块声明和测试路径另计，不能从文本命中推断玩家库的编译输入。
+〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 70 份共 178 行命中，其中 `_scaffold` 29 行、`../re/` 149 行。原版模块和根文件已无直接指向 `_scaffold` 的 `pub use`。研究配置仍声明这个模块。条件模块声明和测试路径另计，不能从文本命中推断玩家库的编译输入。
+
+〔观测〕[根模块的研究入口](06-verification.md#691-根模块的研究入口)也统一从 `gw2_rebuild::_scaffold` 直接引入。旧 `game` 叫 `offline_match`，旧 `Function` 在 `token` 下。`events`、`plane`、`server` 和 `turnstate` 保留各自的模块名。
 
 〔观测〕[26 个研究接口](06-verification.md#686-离线对局和关卡工具从哪层引入)涉及回合表、关卡生成参数、函数表、面板时钟和离线对局事件。使用方直接引入 `turn_probe`、`level_catalog`、`function_probe`、`turnstate` 和 `offline_events`。[数学工具](06-verification.md#687-解析和轨迹工具从哪层引入)从 `token`、`evolution_trials`、`sampler`、`plane` 和 `shot_settle` 取研究用的解析、演化、轨迹和判定接口。
 

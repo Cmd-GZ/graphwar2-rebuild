@@ -10,7 +10,7 @@
 
 use crate::_scaffold::re_meta::graphwar_entity_effect_manager::TARGET_SKIN;
 use crate::graphwar_path_calculator::Mode;
-use crate::plane::empty_mask;
+use crate::_scaffold::plane::empty_mask;
 use crate::_scaffold::replaydiff::{
     captured_execution_tick, compare_batch, split_batches, BatchVerdict, Inputs, Msg, Policy,
     Replay, ReplayInput, ShotInput, StateMask,
@@ -18,7 +18,7 @@ use crate::_scaffold::replaydiff::{
 use crate::_scaffold::shot_settle::{resolve_points_owned, Target};
 
 /// Legacy constant re-exported solely for historical example compatibility (unused by `ConvPredictor`).
-pub use crate::game::DESTROY_DELAY_TICKS;
+pub use crate::_scaffold::offline_match::DESTROY_DELAY_TICKS;
 
 /// 回放里 `FunctionModeInfo` 的字符串 → 采样模式。
 ///
@@ -30,12 +30,12 @@ pub use crate::game::DESTROY_DELAY_TICKS;
 /// `set_function_mode`）。本函数只是保留旧名字给本模块与探针用，实现直接转调内核，
 /// 不再是一份独立的规则。
 pub fn mode_of(function_mode: &str) -> Mode {
-    crate::game::sampling_mode(crate::game::function_mode_of(function_mode))
+    crate::_scaffold::offline_match::sampling_mode(crate::_scaffold::offline_match::function_mode_of(function_mode))
 }
 
 /// 修正文本的**唯一**规则 —— 直接转调内核（`docs/06-verification.md` (6-30.2 / 6-33.2)）。
 ///
-/// * `Mode::Normal`：**就是** `crate::game::corrected_function_text`。
+/// * `Mode::Normal`：**就是** `crate::_scaffold::offline_match::corrected_function_text`。
 ///   内核那份是 `docs/06-verification.md` (6-29) 修出来的真值形状：`补齐缺失的 ")" + 保留多余的 ")"`
 ///   作为**发出去**的串，而修正常数 `c` 由**去掉多余 ")" 的树**算（真解析器不会被多余的
 ///   `)` 截断）。旧实现自己拼，且 `c` 用的是**原文**解析出来的树 ⇒ 那 8 条多余的 `)`
@@ -44,26 +44,26 @@ pub fn mode_of(function_mode: &str) -> Mode {
 ///   —— 全语料 550/550 零例外（回放实读）。这条规则原先只在本模块里，现在与内核
 ///   共用同一个实现（`game::corrected_function_text_mode`）。
 pub fn corrected_function(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> String {
-    crate::game::corrected_function_text_mode(mode, text, x0, y0, flip)
+    crate::_scaffold::offline_match::corrected_function_text_mode(mode, text, x0, y0, flip)
 }
 
 /// **采样器吃的串** —— 内核同一条规则（`docs/06-verification.md` (6-25 / 6-30.2 / 6-33.2)）。
 ///
-/// `Normal` 直接转调 [`crate::game::sampling_function_text`]：与**发出去**的修正文本的
+/// `Normal` 直接转调 [`crate::_scaffold::offline_match::sampling_function_text`]：与**发出去**的修正文本的
 /// 唯一差别是多出来的 `)` 被去掉（理由见 `game::balanced_texts`）。
 /// 旧实现走 `settle::resolve(原文, …)`，那条路内部按 `shifted_tokens`（**全精度** `c`）
 /// 平移 —— 与真值差 1e-6~1e-3，正是归因表 `Y2` 那一桶。
 ///
 /// `Ode` 局采样串就是函数原文（不带修正常数），同样转调内核。
 fn sampling_text(text: &str, x0: f64, y0: f64, flip: bool, mode: Mode) -> String {
-    crate::game::sampling_function_text_mode(mode, text, x0, y0, flip)
+    crate::_scaffold::offline_match::sampling_function_text_mode(mode, text, x0, y0, flip)
 }
 
-/// 爆炸点 / 挖洞点 —— 转调内核 `crate::game::hole_point`，只补一个 `Mode` 适配。
+/// 爆炸点 / 挖洞点 —— 转调内核 `crate::_scaffold::offline_match::hole_point`，只补一个 `Mode` 适配。
 ///
 /// `DiffEq` 局不重算、直接回停点（`hole_point` 的 `diff_eq` 参数就是这件事）。
 fn hole_point(text: &str, x0: f64, y0: f64, flip: bool, stop: (f64, f64), mode: Mode) -> (f64, f64) {
-    crate::game::hole_point(mode == Mode::Ode, text, x0, y0, flip, stop)
+    crate::_scaffold::offline_match::hole_point(mode == Mode::Ode, text, x0, y0, flip, stop)
 }
 
 /// 字符串里没闭合的 `(` 个数（`(` 减 `)`, 下限 0）。
@@ -111,7 +111,7 @@ pub fn unbalanced_brackets(text: &str) -> usize {
 /// 见 `docs/06-verification.md` (6-25.7)。回退值本身**不是真值**（真值未知），
 /// 只是"别发出一个不是数字的坐标"。
 ///
-/// ⚠️ **产出路径已改调内核 `crate::game::hole_point`**（`docs/06-verification.md` (6-30.3)）：报文里的
+/// ⚠️ **产出路径已改调内核 `crate::_scaffold::offline_match::hole_point`**（`docs/06-verification.md` (6-30.3)）：报文里的
 /// 爆炸点/挖洞点现在由 `hole_point` 给。本函数保留是因为**入参不同** —— 它吃
 /// **已经印出来的**修正文本，而 `hole_point` 吃**函数原文**并在内部印一遍
 /// （补括号 + 三位小数后缀）。两者对同一条原文必须逐位一致，这由本模块的单元测试
@@ -185,7 +185,7 @@ impl ConvPredictor {
     pub fn new(obstacles: &[(f64, f64, f64)], soldiers: Vec<Target>, mode: Mode) -> Self {
         let mut mask = empty_mask();
         for (x, y, r) in obstacles {
-            crate::plane::rasterize(&mut mask, *x, *y, *r, 0x00);
+            crate::_scaffold::plane::rasterize(&mut mask, *x, *y, *r, 0x00);
         }
         let mut life = crate::graphwar_life_manager::LifeState::default();
         for s in &soldiers {
@@ -276,7 +276,7 @@ impl ConvPredictor {
     ///
     ///    ⚠ **"并行"只对士兵表成立，对掩膜不成立**（`docs/06-verification.md` (6-34.4 / 6-42)）：同批更早
     ///    爆炸的那几发会挖洞，后解算的那几发**看得见**那些洞。所以第二遍按到达序逐发
-    ///    重解（[`crate::game::settle_in_order_with_holes`]）—— 与内核**同一个函数**。
+    ///    重解（[`crate::_scaffold::offline_match::settle_in_order_with_holes`]）—— 与内核**同一个函数**。
     ///    第一遍（上面 ①）算出来的停点只用来给第二遍定**序**。
     ///
     /// 死亡块里同一名士兵**只出现一次**，归属**最早到达**的那一发：同一回合所有弹丸的
@@ -287,25 +287,25 @@ impl ConvPredictor {
     /// `N = 1` 时本函数与 [`ConvPredictor::fire`] 逐字节相同 ⇒ 单发批**不可能**变差。
     ///
     /// 批内**结算顺序**（`docs/06-verification.md` (6-42)）走 [`ConvPredictor::fire_batch_with`]，档位由
-    /// [`crate::game::settle_order`] 给（`GW2_SETTLE_ORDER`，默认
-    /// [`crate::game::DEFAULT_SETTLE_ORDER`] = S3）——
+    /// [`crate::_scaffold::offline_match::settle_order`] 给（`GW2_SETTLE_ORDER`，默认
+    /// [`crate::_scaffold::offline_match::DEFAULT_SETTLE_ORDER`] = S3）——
     /// **与内核 `Match::fire_functions` 读的是同一个开关、同一档**。
     pub fn fire_batch(
         &mut self,
         shots: &[ShotInput],
         now_tick: i64,
     ) -> (Vec<String>, Vec<ShotOutcome>) {
-        self.fire_batch_with(shots, now_tick, crate::game::settle_order())
+        self.fire_batch_with(shots, now_tick, crate::_scaffold::offline_match::settle_order())
     }
 
     /// [`ConvPredictor::fire_batch`] 的**显式档位**版本（理由与
-    /// [`crate::game::Match::fire_functions_with`] 完全一样：`settle_order()` 读环境变量，
+    /// [`crate::_scaffold::offline_match::Match::fire_functions_with`] 完全一样：`settle_order()` 读环境变量，
     /// 而 `cargo test` 是多线程的 —— 档位从参数进，产品路径从环境变量进）。
     pub fn fire_batch_with(
         &mut self,
         shots: &[ShotInput],
         now_tick: i64,
-        strategy: crate::game::SettleOrder,
+        strategy: crate::_scaffold::offline_match::SettleOrder,
     ) -> (Vec<String>, Vec<ShotOutcome>) {
         // ---- 结算阶段 ----
         // ① 几何并行：先按批开始那一刻的士兵表把每一发算完，再动状态。
@@ -345,7 +345,7 @@ impl ConvPredictor {
         // ② **批内结算顺序 / 逐发挖洞（S3）** —— 与内核**同一个函数**。
         //
         // 这一段就是"两层为什么同构"的答案：不是各写一遍，而是
-        // [`crate::game::settle_in_order_with_holes`] 一个实现、两个驱动器
+        // [`crate::_scaffold::offline_match::settle_in_order_with_holes`] 一个实现、两个驱动器
         // （内核 `Match::fire_functions_with` / 本收敛层）。它按到达序（到停点弧长升序）
         // 重解，每解完一发把洞写进**本批的工作掩膜拷贝**，于是后解的发看得见前面的洞。
         //
@@ -354,9 +354,9 @@ impl ConvPredictor {
         // 这一个变量被打开。
         //
         // 单发批 / S1 / S2 在函数里**直接返回** ⇒ 与 65 号之前的行为逐位相同。
-        let subs: Vec<crate::game::Submission<'_>> = shots
+        let subs: Vec<crate::_scaffold::offline_match::Submission<'_>> = shots
             .iter()
-            .map(|s| crate::game::Submission {
+            .map(|s| crate::_scaffold::offline_match::Submission {
                 owner_id: s.owner,
                 function_text: &s.text,
                 x0: s.x0,
@@ -364,7 +364,7 @@ impl ConvPredictor {
                 flip: s.flip,
             })
             .collect();
-        crate::game::settle_in_order_with_holes(
+        crate::_scaffold::offline_match::settle_in_order_with_holes(
             strategy,
             self.mode,
             &self.mask,
@@ -380,7 +380,7 @@ impl ConvPredictor {
             .collect();
 
         let execution_tick = now_tick as u32;
-        self.execution_deadline = Some(crate::game::execution_end_tick(execution_tick, &resolved));
+        self.execution_deadline = Some(crate::_scaffold::offline_match::execution_end_tick(execution_tick, &resolved));
         // ③ Stable full-index sort precedes deduplication and /30 quantization.
         let mut merged: Vec<(u32, i64)> = resolved
             .iter()
@@ -412,7 +412,7 @@ impl ConvPredictor {
 
         // ⑤ Send future timestamps now; LifeState commits only at the exact tick.
         for (index, id) in &deaths {
-            let death_tick = crate::game::indexed_result_tick(execution_tick, *index as usize);
+            let death_tick = crate::_scaffold::offline_match::indexed_result_tick(execution_tick, *index as usize);
             if let Ok(eid) = u32::try_from(*id) {
                 self.life.set_queued_death(eid, death_tick);
             }
@@ -441,12 +441,12 @@ impl ConvPredictor {
             if !out.blocked {
                 continue;
             }
-            let (hx, hy) = if strategy == crate::game::SettleOrder::SampleInterleaved {
+            let (hx, hy) = if strategy == crate::_scaffold::offline_match::SettleOrder::SampleInterleaved {
                 out.stop
             } else {
                 hole_point(&s.text, s.x0, s.y0, s.flip, out.stop, self.mode)
             };
-            let hole_tick = crate::game::indexed_result_tick(
+            let hole_tick = crate::_scaffold::offline_match::indexed_result_tick(
                 execution_tick,
                 out.stop_index
                     .expect("blocked result retains its collision sample"),
@@ -466,13 +466,13 @@ impl ConvPredictor {
         for (s, out) in shots.iter().zip(resolved.iter()) {
             msgs.push(crate::_scaffold::protocol::emit_function_active(
                 s.owner,
-                i64::from(crate::game::function_activation_tick(execution_tick)),
+                i64::from(crate::_scaffold::offline_match::function_activation_tick(execution_tick)),
             ));
             if out.retained_len == 0 {
                 continue;
             }
             self.next_effect_id += 1;
-            let (ex, ey) = if strategy == crate::game::SettleOrder::SampleInterleaved {
+            let (ex, ey) = if strategy == crate::_scaffold::offline_match::SettleOrder::SampleInterleaved {
                 out.stop
             } else {
                 hole_point(&s.text, s.x0, s.y0, s.flip, out.stop, self.mode)
@@ -482,7 +482,7 @@ impl ConvPredictor {
                 ex,
                 ey,
                 "ExplosionEffect",
-                i64::from(crate::game::indexed_result_tick(
+                i64::from(crate::_scaffold::offline_match::indexed_result_tick(
                     execution_tick,
                     out.retained_len,
                 )),
@@ -529,7 +529,7 @@ impl ConvPredictor {
             .into_iter()
             .map(|id| format!(r#"{{"LifeInfo":{{"entity_id":{id},"alive":false}}}}"#))
             .collect();
-        messages.extend(crate::game::drain_due_destroy(
+        messages.extend(crate::_scaffold::offline_match::drain_due_destroy(
             &mut self.pending_destroy,
             tick,
             &mut self.mask,
@@ -1157,10 +1157,10 @@ pub fn parity_replay(
 
         // ---- 路径 K ----
         kernel.tick_base = (tick, 0);
-        let subs: Vec<crate::game::Submission> = b
+        let subs: Vec<crate::_scaffold::offline_match::Submission> = b
             .shots
             .iter()
-            .map(|s| crate::game::Submission {
+            .map(|s| crate::_scaffold::offline_match::Submission {
                 owner_id: s.owner,
                 function_text: &s.text,
                 x0: s.x0,
@@ -1956,8 +1956,8 @@ mod tests {
     // -----------------------------------------------------------------------
 
     /// 内核测试用的那间房（`RoomState` 只是 `Match::new` 的入参，几何用不到）。
-    fn room() -> crate::server::RoomState {
-        crate::server::RoomState {
+    fn room() -> crate::_scaffold::server::RoomState {
+        crate::_scaffold::server::RoomState {
             room_name: "Graphwar Game".into(),
             game_state: "Setup".into(),
             axis_mode: "EveryUnit".into(),
@@ -1995,9 +1995,9 @@ mod tests {
             ShotInput { owner: 1, x0: 10.0, y0: 0.0, flip: true, text: "0".into() },
         ];
         let pred = || ConvPredictor::new(&obstacles, Vec::new(), Mode::Normal);
-        let (_w1, s1) = pred().fire_batch_with(&shots, 0, crate::game::SettleOrder::S1Message);
+        let (_w1, s1) = pred().fire_batch_with(&shots, 0, crate::_scaffold::offline_match::SettleOrder::S1Message);
         let (w3, s3) =
-            pred().fire_batch_with(&shots, 0, crate::game::SettleOrder::S3ArrivalHoles);
+            pred().fire_batch_with(&shots, 0, crate::_scaffold::offline_match::SettleOrder::S3ArrivalHoles);
 
         // ① 两发都撞墙（否则这个几何什么都没量到）；先到的那发不受影响，后到的看得见洞
         assert!(s1[0].blocked && s1[1].blocked, "两发都该撞墙：{:?}", (s1[0].blocked, s1[1].blocked));
@@ -2011,10 +2011,10 @@ mod tests {
         );
 
         // ② 与内核逐位相同（两边都调 `game::settle_in_order_with_holes`）
-        let kernel = crate::game::Match::new(room(), obstacles.clone(), Vec::new(), (0, 0));
-        let subs: Vec<crate::game::Submission<'_>> = shots
+        let kernel = crate::_scaffold::offline_match::Match::new(room(), obstacles.clone(), Vec::new(), (0, 0));
+        let subs: Vec<crate::_scaffold::offline_match::Submission<'_>> = shots
             .iter()
-            .map(|s| crate::game::Submission {
+            .map(|s| crate::_scaffold::offline_match::Submission {
                 owner_id: s.owner,
                 function_text: &s.text,
                 x0: s.x0,
@@ -2022,7 +2022,7 @@ mod tests {
                 flip: s.flip,
             })
             .collect();
-        let ko = kernel.fire_functions_with(&subs, crate::game::SettleOrder::S3ArrivalHoles);
+        let ko = kernel.fire_functions_with(&subs, crate::_scaffold::offline_match::SettleOrder::S3ArrivalHoles);
         for i in 0..shots.len() {
             assert_eq!(bits_pair(ko[i].stop), bits_pair(s3[i].stop), "第 {i} 发停点");
             assert_eq!(ko[i].blocked, s3[i].blocked, "第 {i} 发 blocked");
@@ -2097,7 +2097,7 @@ mod tests {
             );
             let stop = *pts.last().expect("弹道不该是空的");
             let ours = explosion_point(&printed, stop, flip, Mode::Normal);
-            let kern = crate::game::hole_point(false, text, x0, y0, flip, stop);
+            let kern = crate::_scaffold::offline_match::hole_point(false, text, x0, y0, flip, stop);
             assert_eq!(ours.0.to_bits(), kern.0.to_bits(), "x 位不同：text={text:?} flip={flip}");
             assert_eq!(
                 ours.1.to_bits(),
@@ -2108,7 +2108,7 @@ mod tests {
         // DiffEq：两边都**不重算**，直接回停点
         let stop = (1.5, -2.5);
         assert_eq!(explosion_point("whatever", stop, true, Mode::Ode), stop);
-        assert_eq!(crate::game::hole_point(true, "whatever", 0.0, 0.0, true, stop), stop);
+        assert_eq!(crate::_scaffold::offline_match::hole_point(true, "whatever", 0.0, 0.0, true, stop), stop);
         // T59 真值：真语料 1291 条 `FunctionPoints` 里 1050 条 `ExplosionEffect.pos_x` 逐位相同、
         // 1179 条在 1e-4 内 ⇒ "爆炸点由停点决定"这条规则有真报文背书
         assert_eq!(REAL_EXPLOSION_AT_END, (1050, 1179, 1291));
@@ -2122,7 +2122,7 @@ mod tests {
         let (x0, y0) = (-2.632134919326489, 6.05141758173637);
         assert_eq!(
             sampling_text(f, x0, y0, false, Mode::Normal),
-            crate::game::sampling_function_text(f, x0, y0, false)
+            crate::_scaffold::offline_match::sampling_function_text(f, x0, y0, false)
         );
         // 多余右括号：采样串要去掉（否则我方 parse 截断、常数被丢掉，弹道退化成 1 个点）
         let g = "14/(1+exp(100*(x-19)^2)))+24/(1+exp(100*(x-24)^2))";

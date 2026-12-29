@@ -81,7 +81,7 @@
     fn moved_transform_is_the_same_function() {
         // 搬家后 `plane::to_pixel` 是同一项的再导出 ⇒ 任意点的结果必须相同。
         for x in [-25.0, -1.5, 0.0, 0.05, 7.25] {
-            assert_eq!(crate::plane::to_pixel(x, x), to_pixel(x, x));
+            assert_eq!(crate::_scaffold::plane::to_pixel(x, x), to_pixel(x, x));
         }
     }
 

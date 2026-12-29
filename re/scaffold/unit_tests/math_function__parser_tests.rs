@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::token::Function::*;
     use crate::_scaffold::token::parse;
 
     /// Tokenize normalized input without unary-minus rewriting or implicit multiplication.

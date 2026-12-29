@@ -31,7 +31,7 @@ use gw2_rebuild::graphwar_server_broker_handler::{
 use gw2_rebuild::graphwar_stream_buffer::{decode_len, LEN_PREFIX_LEN};
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
 use gw2_rebuild::server_broker_request_connection::VERSION;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 
 
 /// 还原原版 32 字节 SocketAddr 的值，忽略不参与哈希和相等比较的填充。

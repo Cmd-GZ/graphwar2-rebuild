@@ -39,7 +39,7 @@ fn version_strings_agree_with_client_connection_handler_constants() {
 /// 两边独立取证、必须相等。**观测**。
 #[test]
 fn tag_low_word_equals_the_events_enum_discriminant() {
-    use gw2_rebuild::events::Event;
+    use gw2_rebuild::_scaffold::events::Event;
     assert_eq!(
         (TAG_NEW_CONNECTION_REQUEST & 0xffff_ffff) as u16,
         Event::NewConnectionRequest as u16
@@ -115,7 +115,7 @@ fn two_failure_arms_carry_two_different_source_lines() {
 /// 首字低位等于变体数。此处只核对该构建的记录，其他构建见验证 §111。
 #[test]
 fn invalid_sentinel_is_outside_the_74_variant_tag_space() {
-    let n = gw2_rebuild::events::ALL_VARIANTS.len();
+    let n = gw2_rebuild::_scaffold::events::ALL_VARIANTS.len();
     assert_eq!(n, 74);
     assert_eq!(TAG_INVALID & 0xffff_ffff, n as u64);
     // 合法判别值最大是 n-1 = 73，哨兵 74 恰好越界一格：这条挡"把哨兵写成 73"

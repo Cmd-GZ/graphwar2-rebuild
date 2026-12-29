@@ -17,8 +17,6 @@ use std::sync::{Arc, Mutex};
 
 use crate::math_function::{FunctionRandomizer, MathFunction};
 
-#[cfg(all(test, not(feature = "player-build")))]
-use crate::Function;
 use crate::Token;
 
 /// Formula variable mode controlling whether random variable slots emit only `x` or both `x` and `y`.

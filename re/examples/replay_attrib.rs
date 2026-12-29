@@ -34,7 +34,7 @@ use gw2_rebuild::_scaffold::replaydiff::{
     captured_execution_tick, class_name, compare_batch, project_observed, queued_deaths, split_batches,
     DiffClass, Inputs, Msg, Policy, Predictor, Replay,
 };
-use gw2_rebuild::game::Submission;
+use gw2_rebuild::_scaffold::offline_match::Submission;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
 use std::io::Write;
 
@@ -340,7 +340,7 @@ fn main() {
             let mode = if let Some(predictor) = &pred_fire {
                 predictor.function_mode()
             } else if let Some(model) = &model_batch {
-                gw2_rebuild::game::function_mode_of(&model.room.function_mode)
+                gw2_rebuild::_scaffold::offline_match::function_mode_of(&model.room.function_mode)
             } else if pred_conv.as_ref().is_some_and(|p| matches!(p.mode, gw2_rebuild::graphwar_path_calculator::Mode::Ode)) {
                 FunctionMode::DiffEqFunction
             } else {

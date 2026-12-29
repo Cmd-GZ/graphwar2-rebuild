@@ -78,7 +78,7 @@
         let mut m = GraphwarColorManager::default();
         m.set_color(1, GraphwarColor::new(1, 2, 3));
         assert_eq!(m.outbox_len(), 1);
-        assert_eq!(m.take_outbox(), vec![crate::events::Event::ColorInfo]);
+        assert_eq!(m.take_outbox(), vec![crate::_scaffold::events::Event::ColorInfo]);
         // `add_team_color` 走同一条 `set_color` ⇒ 同样一条
         m.add_team_color_with_rng(2, TEAM1_KEY, &mut rng);
         assert_eq!(m.get_color(2), Some(&TEAM1_COLORS[0]));

@@ -2,7 +2,7 @@
 
 use super::*;
 use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::ServerScope};
-use gw2_rebuild::events::Event;
+use gw2_rebuild::_scaffold::events::Event;
 use gw2_rebuild::graphwar_game_server::GameServerData;
 use gw2_rebuild::graphwar_soldier_manager::GraphwarSoldierManager;
 use std::io::{self, Write};

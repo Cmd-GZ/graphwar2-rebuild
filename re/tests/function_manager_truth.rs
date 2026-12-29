@@ -51,7 +51,7 @@ fn token_words(token: &Token) -> [u64; 2] {
     #[cfg(not(feature = "player-build"))]
     {
         assert_eq!(tag, token.tag() as u64);
-        if token.tag() == gw2_rebuild::Function::Const {
+        if token.tag() == gw2_rebuild::_scaffold::token::Function::Const {
             assert_eq!(bits, token.value().to_bits());
         }
     }

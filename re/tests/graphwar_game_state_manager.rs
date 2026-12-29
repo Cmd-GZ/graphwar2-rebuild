@@ -17,10 +17,10 @@
 //! ⚠️ 按 `AGENTS.md` §0 第 2 条：**这些测试全绿不构成复原证据**。证据是上表的地址；
 //! 测试只防"有人把边界又糊回去"。
 
-use gw2_rebuild::game::{Match, Submission};
+use gw2_rebuild::_scaffold::offline_match::{Match, Submission};
 use gw2_rebuild::_scaffold::shot_settle::Target;
-use gw2_rebuild::server::RoomState;
-use gw2_rebuild::turnstate::{next_state, should_auto_fire, winner_byte, GameState, TurnEvent};
+use gw2_rebuild::_scaffold::server::RoomState;
+use gw2_rebuild::_scaffold::turnstate::{next_state, should_auto_fire, winner_byte, GameState, TurnEvent};
 
 fn room() -> RoomState {
     RoomState {
@@ -310,7 +310,7 @@ fn handle_tick_carries_the_destroy_queue() {
     let due = m.handle_tick(scheduled);
     assert_eq!(due.len(), 1);
     assert!(due[0].starts_with(r#"{"DestroyObstacle""#));
-    assert_eq!(m.take_outbox(), [gw2_rebuild::events::Event::DestroyObstacle]);
+    assert_eq!(m.take_outbox(), [gw2_rebuild::_scaffold::events::Event::DestroyObstacle]);
 }
 
 // ---------------------------------------------------------------------------

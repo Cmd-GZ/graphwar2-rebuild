@@ -8,7 +8,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gw2_rebuild::_scaffold::receive_probe::ReceiveProbe;
-use gw2_rebuild::game::GraphwarGameStateManager;
+use gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager;
 use gw2_rebuild::graphwar_client_connection_handler::{GraphwarClientConnectionHandler, Transport};
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;

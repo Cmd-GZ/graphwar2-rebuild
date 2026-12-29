@@ -1,6 +1,6 @@
     use super::*;
     use crate::_scaffold::remote::ModuleContainerRemoteHost;
-    use crate::events::Event;
+    use crate::_scaffold::events::Event;
     use std::rc::Rc;
 
     #[derive(Default)]

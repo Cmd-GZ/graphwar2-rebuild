@@ -41,9 +41,9 @@
         assert_eq!(
             g.take_outbox(),
             vec![
-                crate::events::Event::SkinGraphicsInfo,
-                crate::events::Event::FaceGraphicsInfo,
-                crate::events::Event::HatGraphicsInfo
+                crate::_scaffold::events::Event::SkinGraphicsInfo,
+                crate::_scaffold::events::Event::FaceGraphicsInfo,
+                crate::_scaffold::events::Event::HatGraphicsInfo
             ]
         );
         assert_eq!(g.outbox_len(), 0, "取走之后清空");
@@ -84,9 +84,9 @@
         assert_eq!(
             g.take_outbox(),
             vec![
-                crate::events::Event::SkinGraphicsInfo,
-                crate::events::Event::FaceGraphicsInfo,
-                crate::events::Event::HatGraphicsInfo
+                crate::_scaffold::events::Event::SkinGraphicsInfo,
+                crate::_scaffold::events::Event::FaceGraphicsInfo,
+                crate::_scaffold::events::Event::HatGraphicsInfo
             ]
         );
         // 删一条：三张表各删一次，**一条事件都不发**（0x469220 体内零 add_event）

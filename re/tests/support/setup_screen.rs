@@ -4,7 +4,7 @@ use gw2_rebuild::graphwar_setup_control as setup_model;
 
 #[cfg(feature = "player-build")]
 use gw2_rebuild::{
-    graphwar_backend, graphwar_campaign_control, graphwar_color_manager, graphwar_event as events,
+    graphwar_backend, graphwar_campaign_control, graphwar_color_manager, graphwar_event,
     graphwar_name_manager, graphwar_player_manager, graphwar_root_node, graphwar_team_manager,
     graphwar_texture_loader,
 };

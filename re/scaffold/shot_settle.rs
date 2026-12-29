@@ -12,7 +12,7 @@
 //! * 传入**除射手本人以外**的士兵（射手不会打死自己，这一点由调用方保证）。
 
 use crate::graphwar_path_calculator::Mode;
-use crate::plane::is_occupied;
+use crate::_scaffold::plane::is_occupied;
 use crate::_scaffold::sampler::shot_points;
 
 /// 参与结算的士兵。
@@ -107,7 +107,7 @@ pub fn resolve_owned(
 /// 3. 同一士兵只记一次；`killed` 的顺序 = 弹道经过的先后。
 ///
 /// `points` 用**棋盘坐标**，`mask` 是**像素空间**的 1000×600 掩膜；
-/// 两者之间的换算在 [`crate::plane::is_occupied`] 里（`px = 20x+500`），
+/// 两者之间的换算在 [`crate::_scaffold::plane::is_occupied`] 里（`px = 20x+500`），
 /// 本函数与调用方都**不要**再翻一次（`docs/120` §2）。
 pub fn resolve_points(mask: &[u8], targets: &[Target], points: &[(f64, f64)]) -> ShotOutcome {
     resolve_points_owned(mask, targets, points, None)
@@ -190,7 +190,7 @@ pub fn resolve_points_interleaved(
                 blocked[path_index] = true;
                 retained[path_index] = index + 1;
                 if dig_holes {
-                    crate::plane::rasterize(&mut work, x, y, 0.5, 0xff);
+                    crate::_scaffold::plane::rasterize(&mut work, x, y, 0.5, 0xff);
                 }
             }
         }
@@ -384,7 +384,7 @@ pub fn resolve_shot(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plane::{empty_mask, rasterize};
+    use crate::_scaffold::plane::{empty_mask, rasterize};
 
     #[test]
     fn obstacle_stops_the_shot() {
@@ -454,8 +454,8 @@ mod tests {
         for (text, x0, y0, flip) in CORPUS_TEXTS {
             let c = corrected_text(text, *x0, *y0, *flip, Mode::Normal);
             // `game.rs` 私有的两份实现（`pub(crate)`）：发出的串与采样的串。
-            assert_eq!(c.emitted, crate::game::corrected_function_text(text, *x0, *y0, *flip));
-            assert_eq!(c.sampled, crate::game::sampling_function_text(text, *x0, *y0, *flip));
+            assert_eq!(c.emitted, crate::_scaffold::offline_match::corrected_function_text(text, *x0, *y0, *flip));
+            assert_eq!(c.sampled, crate::_scaffold::offline_match::sampling_function_text(text, *x0, *y0, *flip));
         }
     }
 
@@ -480,13 +480,13 @@ mod tests {
             for stop in stops {
                 let emitted = corrected_text(text, *x0, *y0, *flip, Mode::Normal).emitted;
                 let p = explosion_point(&emitted, stop, *flip, Mode::Normal);
-                let q = crate::game::hole_point(false, text, *x0, *y0, *flip, stop);
+                let q = crate::_scaffold::offline_match::hole_point(false, text, *x0, *y0, *flip, stop);
                 assert_eq!(p.0.to_bits(), q.0.to_bits(), "{text} @ {stop:?}");
                 assert_eq!(p.1.to_bits(), q.1.to_bits(), "{text} @ {stop:?}");
                 // DiffEq 局：两边都不重算
                 assert_eq!(
                     explosion_point(text, stop, *flip, Mode::Ode),
-                    crate::game::hole_point(true, text, *x0, *y0, *flip, stop)
+                    crate::_scaffold::offline_match::hole_point(true, text, *x0, *y0, *flip, stop)
                 );
             }
         }
@@ -507,7 +507,7 @@ mod tests {
         // 本节：回代 = 常数
         assert_eq!(explosion_point(&emitted, stop, flip, Mode::Normal), (2.0, -3.686));
         // game.rs：原文为空 ⇒ 停点
-        assert_eq!(crate::game::hole_point(false, "", x0, y0, flip, stop), stop);
+        assert_eq!(crate::_scaffold::offline_match::hole_point(false, "", x0, y0, flip, stop), stop);
     }
 
     /// 非有限值不是坐标：`1/(0)` 的回代是 `±inf`，必须回退到停点。

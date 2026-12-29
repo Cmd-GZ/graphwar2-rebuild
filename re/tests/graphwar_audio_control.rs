@@ -16,7 +16,7 @@
 //! | `humm_pipeline_constants` | 16000 / 0.1 / 32767 / 1600 | **观测**（`movss` 立即数） |
 #![allow(dead_code)]
 
-use gw2_rebuild::events;
+use gw2_rebuild::_scaffold::events;
 
 use gw2_rebuild::graphwar_audio_control;
 

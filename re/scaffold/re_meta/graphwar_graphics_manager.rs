@@ -53,12 +53,12 @@ impl GraphicsKind {
         }
     }
 
-    /// Returns the corresponding [`crate::events::Event`] variant.
-    pub const fn event(self) -> crate::events::Event {
+    /// Returns the corresponding [`crate::_scaffold::events::Event`] variant.
+    pub const fn event(self) -> crate::_scaffold::events::Event {
         match self {
-            GraphicsKind::Skin => crate::events::Event::SkinGraphicsInfo,
-            GraphicsKind::Face => crate::events::Event::FaceGraphicsInfo,
-            GraphicsKind::Hat => crate::events::Event::HatGraphicsInfo,
+            GraphicsKind::Skin => crate::_scaffold::events::Event::SkinGraphicsInfo,
+            GraphicsKind::Face => crate::_scaffold::events::Event::FaceGraphicsInfo,
+            GraphicsKind::Hat => crate::_scaffold::events::Event::HatGraphicsInfo,
         }
     }
 
@@ -112,7 +112,7 @@ pub const SUBSCRIPTIONS: [Subscription; 2] = [
 
 impl GraphwarGraphicsManager {
     /// Drains queued event tags from a standalone test instance's private event queue.
-    pub fn take_outbox(&mut self) -> Vec<crate::events::Event> {
+    pub fn take_outbox(&mut self) -> Vec<crate::_scaffold::events::Event> {
         self.local_outbox().drain_tags()
     }
 

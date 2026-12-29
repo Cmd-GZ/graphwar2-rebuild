@@ -1,4 +1,4 @@
-use crate::events::Event;
+use crate::_scaffold::events::Event;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 
 #[test]

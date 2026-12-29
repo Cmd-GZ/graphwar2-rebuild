@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use crate::events::Event;
+use crate::_scaffold::events::Event;
 use crate::graphwar_computer_player_manager::{GraphwarComputerPlayerManager, NewBot};
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -372,7 +372,7 @@ impl ModuleContainerRemoteHost {
     }
 
     /// 客户端与服务端都从容器第 7 槽取得状态。
-    pub fn game_state_manager(&self) -> Rc<RefCell<crate::game::GraphwarGameStateManager>> {
+    pub fn game_state_manager(&self) -> Rc<RefCell<crate::_scaffold::offline_match::GraphwarGameStateManager>> {
         GraphwarModuleContainer::get_module_wk(&self.modules).unwrap()
     }
 
@@ -493,7 +493,7 @@ impl ModuleContainerClientRemoteHost {
     }
 
     /// 客户端与服务端都从容器第 7 槽取得状态。
-    pub fn game_state_manager(&self) -> Rc<RefCell<crate::game::GraphwarGameStateManager>> {
+    pub fn game_state_manager(&self) -> Rc<RefCell<crate::_scaffold::offline_match::GraphwarGameStateManager>> {
         GraphwarModuleContainer::get_module_wk(&self.modules).unwrap()
     }
 
@@ -542,7 +542,7 @@ impl ModuleContainerClientRemoteHost {
         vote
     }
 
-    /// 在容器全部真实管理器上执行 [`crate::game::GraphwarGameStateManager::start_game`]，
+    /// 在容器全部真实管理器上执行 [`crate::_scaffold::offline_match::GraphwarGameStateManager::start_game`]，
     /// 并按原版顺序向共享 `GraphwarEventQueue` 发布完整载荷事件流。
     pub fn execute_start_game(&mut self) {
         let scope = crate::_scaffold::server_scope::ServerScope::new(

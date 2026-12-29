@@ -1238,10 +1238,10 @@ fn last_team_before(r: &Replay, upto: usize, entity: i64) -> Option<String> {
 // 6. 我方预测：用 `game::Match::fire` 产报文
 // ===========================================================================
 
-use crate::game::{Match, Submission};
+use crate::_scaffold::offline_match::{Match, Submission};
 use crate::graphwar_entity_effect_manager::BOT_SKIN_PREFIX;
 use crate::graphwar_soldier_manager::SoldierTable;
-use crate::server::RoomState;
+use crate::_scaffold::server::RoomState;
 use crate::_scaffold::shot_settle::Target;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -1540,7 +1540,7 @@ pub struct BatchPrediction {
 impl Predictor {
     /// Current sampler mode after the latest call to `predict`.
     pub fn function_mode(&self) -> crate::graphwar_mode_manager::FunctionMode {
-        crate::game::function_mode_of(&self.model.room.function_mode)
+        crate::_scaffold::offline_match::function_mode_of(&self.model.room.function_mode)
     }
 
     /// 用回放**第一批之前**的输入态建模型。
@@ -2627,7 +2627,7 @@ pub struct StateMask {
 
 impl StateMask {
     pub fn new() -> Self {
-        StateMask { mask: crate::plane::empty_mask(), obstacles: 0, holes: 0, ring: true }
+        StateMask { mask: crate::_scaffold::plane::empty_mask(), obstacles: 0, holes: 0, ring: true }
     }
 
     pub fn without_ring() -> Self {
@@ -2636,23 +2636,23 @@ impl StateMask {
 
     fn draw(&mut self, x: f64, y: f64, size: f64, fill: u8) {
         if self.ring {
-            crate::plane::rasterize(&mut self.mask, x, y, size, fill);
+            crate::_scaffold::plane::rasterize(&mut self.mask, x, y, size, fill);
             return;
         }
         // 硬填：像素中心落在圆内才填（与 `plane::rasterize` 第 ① 步同构，但没有环）
-        let (px, py, r) = crate::plane::raster_params(x, y, size);
+        let (px, py, r) = crate::_scaffold::plane::raster_params(x, y, size);
         let r2 = r * r;
         for dy in -r..=r {
             let row = py + dy;
-            if !(0..crate::plane::CANVAS_H as i32).contains(&row) {
+            if !(0..crate::_scaffold::plane::CANVAS_H as i32).contains(&row) {
                 continue;
             }
             let inside = r2 - dy * dy;
             let hw = (inside as f64).sqrt() as i32;
-            let base = row as usize * crate::plane::CANVAS_W as usize;
+            let base = row as usize * crate::_scaffold::plane::CANVAS_W as usize;
             for dx in -hw..=hw {
                 let col = px + dx;
-                if (0..crate::plane::CANVAS_W as i32).contains(&col) {
+                if (0..crate::_scaffold::plane::CANVAS_W as i32).contains(&col) {
                     self.mask[base + col as usize] = fill;
                 }
             }
@@ -2664,7 +2664,7 @@ impl StateMask {
         for m in msgs {
             match m.kind.as_str() {
                 "ClearObstacles" => {
-                    self.mask = crate::plane::empty_mask();
+                    self.mask = crate::_scaffold::plane::empty_mask();
                     self.obstacles = 0;
                     self.holes = 0;
                 }

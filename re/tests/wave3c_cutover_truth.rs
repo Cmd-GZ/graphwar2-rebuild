@@ -30,7 +30,7 @@ use gw2_rebuild::graphwar_setup_control::{
     resolve_rank_icon, EMPTY_RANK_FALLBACK_ICON_PATH,
 };
 use gw2_rebuild::graphwar_turn_manager::TurnMode;
-use gw2_rebuild::turnstate::GameState;
+use gw2_rebuild::_scaffold::turnstate::GameState;
 
 fn sample_broadcast(name: &str, address: &str, players: u32, locked: bool) -> Broadcast {
     Broadcast {
