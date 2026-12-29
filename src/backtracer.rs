@@ -21,23 +21,9 @@ pub(crate) extern "C" fn handle_interrupt(signal: libc::c_int) {
 
 pub struct Backtracer;
 
-impl Backtracer {
-    #[cfg(feature = "gdext-bindings")]
-    pub fn install_panic_log_hook() {
-        use godot::classes::{Os, ProjectSettings};
-        use godot::obj::Singleton;
-
-        let path = ProjectSettings::singleton().globalize_path(USER_LOG_PATH);
-        let name = Os::singleton().get_name();
-        Self::install_panic_log_hook_with(path.to_string(), name.to_string());
-    }
-
-    /// Chain the previous hook using the first resolved path and system name.
-    #[inline]
-    pub fn install_panic_log_hook_with(path: String, os_name: String) {
-        let _ = CRASH_LOG_PATH.set(path);
-        let _ = OS_NAME.set(os_name);
-
+// Keep the captured hook local to each installer.
+macro_rules! chain_panic_hook {
+    () => {
         let previous = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
             let current = thread::current();
@@ -54,9 +40,32 @@ impl Backtracer {
                     let _ = fs::write(path, output);
                 }
             }
-            // Always forward the panic info to the previous hook even on I/O failure or cap overflow.
             previous(info);
         }));
+    };
+}
+
+impl Backtracer {
+    #[cfg(feature = "gdext-bindings")]
+    pub fn install_panic_log_hook() {
+        use godot::classes::{Os, ProjectSettings};
+        use godot::obj::Singleton;
+
+        let path = ProjectSettings::singleton()
+            .globalize_path(USER_LOG_PATH)
+            .to_string();
+        let _ = CRASH_LOG_PATH.set(path);
+        let _ = OS_NAME.set(Os::singleton().get_name().to_string());
+        chain_panic_hook!();
+    }
+
+    /// Chain the previous hook using the first resolved path and system name.
+    #[inline]
+    pub fn install_panic_log_hook_with(path: String, os_name: String) {
+        let _ = CRASH_LOG_PATH.set(path);
+        let _ = OS_NAME.set(os_name);
+
+        chain_panic_hook!();
     }
 }
 

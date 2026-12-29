@@ -45,11 +45,19 @@ def verify(root, alter=None):
         pub fn install_panic_log_hook() {
             use godot::classes::{Os, ProjectSettings};
             use godot::obj::Singleton;
-            let path = ProjectSettings::singleton().globalize_path(USER_LOG_PATH);
-            let name = Os::singleton().get_name();
-            Self::install_panic_log_hook_with(path.to_string(), name.to_string());
+            let path = ProjectSettings::singleton().globalize_path(USER_LOG_PATH).to_string();
+            let _ = CRASH_LOG_PATH.set(path);
+            let _ = OS_NAME.set(Os::singleton().get_name().to_string());
+            chain_panic_hook!();
         }
     """, "hook boundary")
+    sequence(bt, """
+        macro_rules! chain_panic_hook {
+            () => {
+                let previous = panic::take_hook();
+                panic::set_hook(Box::new(move |info| {
+    """, "hook capture")
+    sequence(bt, "previous(info); }));", "hook forwarding")
     sequence(worker, """
         #[cfg(feature = "gdext-bindings")]
         pub fn send_pending_report(address: Option<std::net::SocketAddr>) {

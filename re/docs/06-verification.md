@@ -5826,7 +5826,7 @@ $P re/tools/function_button_live.py --client .gw2-build/client
 
 ### 198.1 先固定窗口布局，再找场景控件
 
-〔观测〕Linux 2.0.60 的 `GraphwarRootNode::ready` 先安装异常钩子。原版随后检查待发报告。复原端仍只在显式宿主中测试发送，见[启动与报告](#60-启动参数与崩溃报告)。`0x3a2f88` 取得一次可变基类借用，`0x3a2fac / 0x3a2fe8` 取树和窗口，窗口存在时才传 `LayoutDirection::LTR`。`0x3a302d` 释放这次借用，`0x3a303d` 再借基类，克隆用于控制器的节点。
+〔观测〕Linux 2.0.60 的 `GraphwarRootNode::ready` 先安装异常钩子。原版随后检查待发报告。复原端同样进入发送入口，但只在显式启用后才检查文件，见[崩溃报告的启动与发送](#236-崩溃报告的启动与发送)。`0x3a2f88` 取得一次可变基类借用，`0x3a2fac / 0x3a2fe8` 取树和窗口，窗口存在时才传 `LayoutDirection::LTR`。`0x3a302d` 释放这次借用，`0x3a303d` 再借基类，克隆用于控制器的节点。
 
 〔逐位〕[布局探针](../tools/root_layout_oracle.py)在下列原版中执行从取树到布局设置后的分支。引擎接口由探针替代，提供两字的树句柄和有、无窗口两种返回，核对两次转型前的句柄、字符串以及传入 setter 的整型。窗口存在时接收同一窗口的两个字和参数 `2`，为空时跳过窗口检查和 setter。地址按各文件的 VA，Windows 保留映像基址。
 
@@ -18594,7 +18594,7 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_campaign_roundtrip
 
 〔逐位〕两份队伍行场景各与回收件相同。`ChangeTeamButton` 分别绑定 `arrow_right.svg` 和 `arrow_left.svg`。另从原件 Linux `0x3b31bb`、`0x3b3679`、`0x3b397a`、`0x3b3eb9`、`0x3b40d9`、`0x3b41f1` 的调用点取六档 3、10、25、100、250、1000。重放[64 条请求](../fixtures/add_bot_requests.jsonl)，Linux `0x516970` 核对序列化，Android `0x408e7c` 与 macOS 两架构核对事件投影。[根节点命令测试](../tests/root_foundation_truth.rs)改由夹具逐档给出期望，避免与实现共用一张表。
 
-〔观测〕Linux x86-64、Windows GNU x86-64 和 Android ARM64 三个玩家配置各自仍能编译同一批 43 套研究集成测试，另外 121 套不能在此配置编译。这里对照的是可编译套件名，不把它们计作三平台实跑。〔未知〕没有核实仓外 Rust 调用者。诊断查询的原有导入位置不保证兼容。源码边界仍须按原件单独裁决。
+〔观测〕按 §653 的方法复核本节提交 `8e44fed4` 的三份编译记录。三个玩家配置共有 43 个可编译的研究测试入口。Linux x86-64 另有 121 个入口编译失败。Windows GNU x86-64 和 Android ARM64 各有 44 个入口可编译、120 个失败。多出的 [effect_drawer_truth](../tests/effect_drawer_truth.rs) 仅适用于 Linux GNU x86-64，交叉目标通过条件编译排除了整份文件。编译记录不计作测试实跑。〔未知〕没有核实仓外 Rust 调用者。诊断查询的原有导入位置不保证兼容。源码边界仍须按原件单独裁决。
 
 ```bash
 cargo rustdoc --offline --locked --lib -p gw2-rebuild --no-default-features --features player-build -- --document-private-items
@@ -18808,3 +18808,33 @@ P=.reference/venv/bin/python
 〔逐位〕原件与 §766 四份新库各跑 10 种安排，七行 tick 都是 `1,8,8,50,61,61,77`。正文也相同，50 份保存结果均为相同的 200 字节 gzip（SHA-256 前缀 `6aede06ae5151eff`）。校时会改写时钟，却不会撤销本步已排入的请求。继续推进还可能在保存后发请求。
 
 〔未知〕未加入新连接应答触发的额外校时，也没有真实帧长、锁竞争或网络排队。上表只能说明为何同一存档可以伴随不同条数，不能还原 §715 失败现场。合成反例仍要求常规场景出现两次请求就失败。对每份候选运行 `.reference/venv/bin/python -B re/tools/replay_tick_window.py --check --player "$SO"`，实际引擎另按 §715 验收。
+
+## 769. 安装异常钩子时哪些值已经生效
+
+〔观测〕[安装器](../tools/hook_install_order.py)在同一客体调用两次，每次提供不同路径和系统名。2.0.60 的 Linux `0x4b8bd0`、Android `0x4becec`、Windows `0x18016e530`、macOS Intel `0x4ba80` 和 ARM `0xed6bc` 有相同次序。
+
+1. 路径转成 Rust 字符串，销毁临时 `GString`，尝试写入路径缓存。进入 OS 单例时已能读取该值。
+2. 取得系统名，转成 Rust 字符串，尝试写入名称缓存，随后销毁名称的 `GString`。
+3. 取出原有钩子，将原回调指针和虚表指针交给新闭包，再安装新钩子。重复调用时两次转换仍发生，两个缓存保留首次写入的值，闭包捕获上一轮的钩子。
+
+〔观测〕对照 §766 的四种 Linux 玩家构建。修改前先取两项，再转两个字符串，直到安装完成才按名称、路径的次序销毁。现在两轮的事件和保留值均对上原件。生产入口自行取得两项，测试入口仍可传入两个现成字符串。两处分别生成挂钩闭包，共用宏只是为了让正文保持一致。〔未知〕原源码是否使用宏。
+
+〔观测〕[失败清理](../tools/hook_install_cleanup.py)对 Linux 原件和改动前后各四份库依次注入路径转换失败、名称转换失败、两次成功、名称转换失败、路径转换失败。格式化器写入非空合成值后按安排返回 `fmt::Error`。沿调用点的异常表执行清理段，在恢复展开前停止。
+
+| 第几次 | Linux 原件 | 新库 | 旧库 |
+|---|---|---|---|
+| 1 | `0x4b8e53 → 0x4b8f66`，释放路径缓冲再销毁路径临时值 | 同原件，无缓存 | 还须销毁名称临时值，无缓存 |
+| 2 | `0x4b8e9e → 0x4b8f27`，释放名称缓冲再销毁名称临时值 | 同原件，路径取第 2 次 | 两个缓冲都释放，仍无缓存 |
+| 3 至 6 | 路径取第 2 次，名称取第 3 次 | 同原件 | 两项均取第 3 次 |
+
+只有第 3、4 次调用取出并安装钩子。〔未知〕真实引擎是否会产生这种格式化错误。此处替换了 Godot 接口和钩子注册边界，没有触发宿主异常或实际上传。报告开关仍见 [§236](#236-崩溃报告的启动与发送)，SG-04 仍开放。
+
+〔观测〕[交叉构建](../tools/hook_install_cross.py)另跑 Android ARM64 和 Windows x64 GNU 普通玩家库各一份。新库两轮都符合上述安装顺序，旧库都晚至安装后才销毁临时值。逐平台交换新旧预期，四次均从第一轮事件序列检出。这里只在模拟器内执行安装器，不含这两端的失败清理、Mac 候选或设备启动。回调正文另按 [§236](#236-崩溃报告的启动与发送) 及 `panic_hook_oracle.py --check` 的平台范围核对。
+
+复跑时 `P` 指向项目虚拟环境的 Python，`SO`、`ARM`、`DLL` 指向新构建的未裁符号库。前两项可重复传 `--player`，用 `--previous` 传改动前的 Linux 库。最后一项用旧库复现时再加 `--previous`。
+
+```bash
+"$P" -B re/tools/hook_install_order.py --check --player "$SO"
+"$P" -B re/tools/hook_install_cleanup.py --check --player "$SO"
+"$P" -B re/tools/hook_install_cross.py --check --android "$ARM" --windows "$DLL"
+```
