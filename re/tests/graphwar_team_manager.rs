@@ -130,7 +130,7 @@ fn events_match_the_project_event_table() {
     assert_eq!(size_of_val(&gone.entity_id), 4);
     #[cfg(not(feature = "player-build"))]
     {
-        use gw2_rebuild::graphwar_team_manager::{TeamEvent, EVENT_ENTITY_REMOVED};
+        use gw2_rebuild::_scaffold::re_meta::graphwar_team_manager::{TeamEvent, EVENT_ENTITY_REMOVED};
         let info = TeamEvent::TeamInfo {
             player_id: 1,
             team: GraphwarTeam::Team2,
@@ -162,7 +162,7 @@ fn subscription_names_are_self_consistent() {
     assert!(weak.upgrade().is_none());
     #[cfg(not(feature = "player-build"))]
     {
-        use gw2_rebuild::graphwar_team_manager::SUBSCRIBED_EVENTS;
+        use gw2_rebuild::_scaffold::re_meta::graphwar_team_manager::SUBSCRIBED_EVENTS;
         assert_eq!(SUBSCRIBED_EVENTS.len(), 2);
         for (name, len) in SUBSCRIBED_EVENTS {
             assert_eq!(name.len(), len, "{name}");

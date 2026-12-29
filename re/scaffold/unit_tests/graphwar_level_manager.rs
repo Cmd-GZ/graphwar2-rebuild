@@ -1,5 +1,6 @@
     use super::*;
     use crate::_scaffold::level_catalog::*;
+    use crate::_scaffold::re_meta::graphwar_level_manager::{Role, FUNCTIONS};
 
     #[test]
     fn target_layout_keeps_the_three_shared_borrows_through_position_queries() {

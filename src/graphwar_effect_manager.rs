@@ -10,10 +10,6 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_effect_manager::*;
-
 /// Transient visual effect kind serialized as a string enum on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]

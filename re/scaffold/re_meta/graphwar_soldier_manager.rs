@@ -1,5 +1,8 @@
 //! Reverse-engineering audit metadata for `graphwar_soldier_manager`.
 
+use crate::graphwar_event::{self as ge, GraphwarEvent};
+use crate::graphwar_soldier_manager::GraphwarSoldierManager;
+
 /// Wire tag index for `soldier_info_event`.
 pub const EVENT_SOLDIER_INFO: u8 = 15;
 
@@ -36,5 +39,35 @@ impl SoldierEvent {
             SoldierEvent::SoldierInfo { .. } => 2,
             SoldierEvent::EntityRemoved { .. } => 1,
         }
+    }
+}
+
+impl GraphwarSoldierManager {
+    /// Drains pending events from an isolated event queue for standalone testing.
+    pub fn take_outbox(&mut self) -> Vec<SoldierEvent> {
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue
+            .borrow_mut()
+            .drain_entries()
+            .into_iter()
+            .map(|event| match event {
+                GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
+                    soldier_id,
+                    player_id,
+                }) => SoldierEvent::SoldierInfo {
+                    first: soldier_id,
+                    second: player_id,
+                },
+                GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
+                    SoldierEvent::EntityRemoved { entity_id }
+                }
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    /// Returns the number of queued events in the attached event queue.
+    pub fn outbox_len(&self) -> usize {
+        self.event_queue.borrow().len()
     }
 }

@@ -530,7 +530,7 @@ pub type ClientConnection = GraphwarClientConnectionHandler<TcpStream>;
 
 // 旧探针公开路径。实际插入容器的是上面的管理器类型。
 pub use crate::graphwar_function_manager::FunctionTable;
-pub use crate::graphwar_obstacle_manager::ObstacleTable;
+pub use crate::_scaffold::obstacle_probe::ObstacleTable;
 
 // ---------------------------------------------------------------------------
 // 4. 演示数据（**我方选择**：不是原版的对局数据）
@@ -1421,7 +1421,7 @@ impl RootWiring {
                     GraphwarTeam::Team2 => "Team2".to_string(),
                 },
             ));
-            out.push(("team.subs", crate::graphwar_team_manager::SUBSCRIBED_EVENTS.len().to_string()));
+            out.push(("team.subs", re_meta::graphwar_team_manager::SUBSCRIBED_EVENTS.len().to_string()));
             let before = team.event_queue.borrow().len();
             team.send_all_info_events(&GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 0 }));
             let replayed = team.event_queue.borrow().len() - before;
@@ -1465,7 +1465,7 @@ impl RootWiring {
                 },
             ));
             out.push(("entity_effect.emitted", e.outbox_len().to_string()));
-            out.push(("entity_effect.subs", crate::graphwar_entity_effect_manager::SUBSCRIPTIONS.len().to_string()));
+            out.push(("entity_effect.subs", re_meta::graphwar_entity_effect_manager::SUBSCRIPTIONS.len().to_string()));
             let before = e.outbox_len();
             e.send_all_info_events();
             out.push(("entity_effect.replayed", (e.outbox_len() - before).to_string()));
@@ -1658,7 +1658,7 @@ impl RootWiring {
         // （原版用线程局部 ChaCha，本层只验"判定规则"，模块文档 §6 已登记这条差异）。
         if let Some(color) = self.color_manager() {
             let mut m = color.borrow_mut();
-            let mut rng = crate::graphwar_color_manager::SeqRng::new(vec![0], vec![0]);
+            let mut rng = re_meta::graphwar_color_manager::SeqRng::new(vec![0], vec![0]);
             m.add_team_color_with_rng(9041, crate::graphwar_color_manager::TEAM1_KEY, &mut rng);
             let rgb = |c: crate::graphwar_color_manager::GraphwarColor| format!("{},{},{}", c.r, c.g, c.b);
             out.push(("color.rgb", rgb(m.used[&9041])));
@@ -1678,7 +1678,7 @@ impl RootWiring {
             m.handle_entity_removed_event(&GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 9041 }));
             out.push(("color.removed", (present && m.get_color(9041).is_none()).to_string()));
             out.push(("color.present_after", m.get_color(9041).is_some().to_string()));
-            out.push(("color.subs", crate::graphwar_color_manager::SUBSCRIPTIONS.len().to_string()));
+            out.push(("color.subs", re_meta::graphwar_color_manager::SUBSCRIPTIONS.len().to_string()));
             let _ = m.take_outbox();
         }
 
@@ -3120,7 +3120,7 @@ mod tests {
         {
             let ee = wiring.entity_effect_manager().unwrap();
             let mut e = ee.borrow_mut();
-            assert_eq!(crate::graphwar_entity_effect_manager::SUBSCRIPTIONS, ["new_connection_event", "entity_removed_event"]);
+            assert_eq!(re_meta::graphwar_entity_effect_manager::SUBSCRIPTIONS, ["new_connection_event", "entity_removed_event"]);
             let _ = e.take_outbox();
             e.register_soldier(9107, None);
             assert_eq!(e.take_outbox(), vec![Event::EntityEffectInfo], "EntityEffectInfo(56)");

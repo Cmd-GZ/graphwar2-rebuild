@@ -1101,7 +1101,7 @@ impl GraphwarPlane {
     #[func]
     fn ready_event_names(&self) -> PackedStringArray {
         let mut out = PackedStringArray::new();
-        for (name, _slot) in gp::READY_EVENTS {
+        for (name, _slot) in crate::_scaffold::re_meta::graphwar_plane::READY_EVENTS {
             out.push(&GString::from(name));
         }
         out

@@ -1,10 +1,10 @@
-//! Target entity ID registry, connection state rebroadcast, and campaign target reset predicate.
+//! Target entity ID registry and connection state rebroadcast.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
-use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
@@ -13,21 +13,12 @@ use crate::weak_caller::WeakCaller;
 /// Subscribed event names for target state synchronization and cleanup.
 pub const SUBSCRIPTIONS: [&str; 2] = ["new_connection_event", "entity_removed_event"];
 
-/// Wire discriminant for `EntityRemoved`.
-pub const ENTITY_REMOVED_TAG: u16 = Event::EntityRemoved.wire_tag();
-
-/// Wire discriminant for `NewConnection`.
-pub const NEW_CONNECTION_EVENT_TAG: u16 = Event::NewConnection.wire_tag();
-
-/// Wire discriminant for `TargetInfo`.
-pub const TARGET_INFO_TAG: u16 = Event::TargetInfo.wire_tag();
-
 /// Tracks active target entity IDs without storing per-target life state.
 #[repr(C)]
 #[derive(Debug, Default)]
 pub struct GraphwarTargetManager {
-    self_weak: Weak<RefCell<Self>>,
-    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    pub(crate) self_weak: Weak<RefCell<Self>>,
+    pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
     targets: HashSet<u32>,
 }
@@ -118,29 +109,4 @@ impl GraphwarTargetManager {
         };
         self.targets.remove(&entity_id);
     }
-
-    #[cfg(not(feature = "player-build"))]
-    /// Drain queued event tags when the manager is detached for standalone unit tests.
-    pub fn take_outbox(&mut self) -> Vec<Event> {
-        assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue.borrow_mut().drain_tags()
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    /// Number of pending events in the attached queue.
-    pub fn outbox_len(&self) -> usize {
-        self.event_queue.borrow().len()
-    }
-}
-
-/// End-of-turn target revival predicate evaluated by `GraphwarGameStateManager`:
-/// revives all registered targets when the turn limit has not expired, both teams
-/// remain alive, and the level's all-in-one-turn target reset flag is enabled.
-pub fn should_reset_targets(
-    turn_clamped: i32,
-    team1_alive: bool,
-    team2_alive: bool,
-    reset_mode_flag: u8,
-) -> bool {
-    (turn_clamped & 1) == 0 && team1_alive && team2_alive && reset_mode_flag == 1
 }

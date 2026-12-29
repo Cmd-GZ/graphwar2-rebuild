@@ -1,21 +1,17 @@
 //! `graphwar_target_manager` 的验收：**靶子表里没有「复原」这件事**，
 //! 复原的判定点在 `queue_end_turn_trigger` 的闭包里。
 //!
-//! 取源方式：**真 crate 引用**（`use gw2_rebuild::…`）。T66 把本文件原来的 `#[path]` 包含换成真
-//! crate 引用（`src/lib.rs` 的 `pub mod` 早已落地；**断言行一条没动**，只改取源方式）。
-//!
-//! 每条断言指向的证据见 `src/graphwar_target_manager.rs` 的模块文档
-//! （地址一律 vaddr，Ghidra 地址 = vaddr + `0x100000`）：
+//! 下表地址使用原版 Android ARM64 的 vaddr。回合末的两处条件分别见 `re/tools/target_reset_gate.py` 和 `target_reset_order.py`。
 //!
 //! | 测试 | 钉住的东西 | 证据等级 |
 //! |---|---|---|
 //! | `two_subscriptions_are_the_20_byte_names` | 两条订阅名与长度（20/20） | **逐位**（`0x3dae34` 的两个 `mov w2,#0x14`） |
 //! | `tags_match_the_event_table` | 14 = `EntityRemoved`、23 = `TargetInfo` | **逐位**（`movk #0x8000,lsl#48` 立即数 + `events.rs`） |
 //! | `register_then_rebroadcast` | 重播 = 每个 id 一条 `TargetInfo` | **逐位**（`0x3da9bc` 的循环体） |
-//! | `removal_needs_tag_14` | 判别值不符直接 `Err`（原版 `panic!()`） | **逐位**（`0x3dad08` 的 `subs/ b.ne`） |
+//! | `removal_needs_tag_14` | 判别值不符触发 `panic!()` | **逐位**（`0x3dad08` 的 `subs/ b.ne`） |
 //! | `removed_target_is_not_rebroadcast` | 删号后重播里没有它 | **逐位**（`RawTable::remove_entry`） |
 //! | `no_alive_state_means_reset_must_live_elsewhere` | 本模块**没有** alive 字段 | **逐位**（桶距 4 + 值尾随 0 字节） |
-//! | `reset_condition_truth_table` | 复原的三个条件（`0x4abc80`–`0x4abc94`） | **观测** |
+//! | `reset_condition_truth_table` | 回合上限、队伍和开关通过后才查靶子是否存活（`0x4abc60`–`0x4abc94`、`0x4abd48`–`0x4abd5c`） | **观测** |
 #![allow(dead_code)]
 
 use gw2_rebuild::graphwar_event as events;
@@ -50,10 +46,9 @@ fn two_subscriptions_are_the_20_byte_names() {
 
 #[test]
 fn tags_match_the_event_table() {
-    assert_eq!(ENTITY_REMOVED_TAG, 14);
-    assert_eq!(TARGET_INFO_TAG, 23);
-    assert_eq!(Event::EntityRemoved.wire_tag(), ENTITY_REMOVED_TAG);
-    assert_eq!(Event::TargetInfo.wire_tag(), TARGET_INFO_TAG);
+    assert_eq!(Event::EntityRemoved.wire_tag(), 14);
+    assert_eq!(Event::TargetInfo.wire_tag(), 23);
+    assert_eq!(Event::NewConnection.wire_tag(), 5);
     // 分派名字也要对得上（`0x3d38f0` 的表）。
     assert_eq!(
         Event::from_dispatch_name("target_info_event"),
@@ -298,7 +293,6 @@ fn no_alive_state_means_reset_must_live_elsewhere() {
     assert!(mgr.contains(5));
     assert_eq!(mgr.len(), 1);
     // 没有任何 API 能表达「这个靶子现在死了但保留」：表里只有 id。
-    // （`should_reset_targets` 是**另一个**模块里那段内联判断的投影，不是本表的状态。）
     assert!(!src_decld_alive(), "表结构里不该出现 alive 字段");
 }
 
@@ -311,16 +305,70 @@ fn src_decld_alive() -> bool {
         .any(|l| l.contains("alive"))
 }
 
-/// 复原判定 = 三个条件的合取（arm64 `0x4abc80`–`0x4abc94`）。
+/// ARM64 0x4abc60..94 tests the limit after the count was incremented.
+/// The scan must also find a live target before the second traversal starts.
 #[test]
 fn reset_condition_truth_table() {
-    // 偶数 + 两队都活着 + 标志位 1 ⇒ 复原
-    assert!(should_reset_targets(0, true, true, 1));
-    assert!(should_reset_targets(2, true, true, 1));
-    // 任一条不满足 ⇒ 不复原
-    assert!(!should_reset_targets(1, true, true, 1), "w23 奇数");
-    assert!(!should_reset_targets(0, false, true, 1), "Team1 全灭");
-    assert!(!should_reset_targets(0, true, false, 1), "Team2 全灭");
-    assert!(!should_reset_targets(0, true, true, 0), "标志位不是 1");
-    assert!(!should_reset_targets(0, true, true, 2), "标志位不是 1");
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+    use gw2_rebuild::graphwar_game_state_manager::{GraphwarGameState as State, GraphwarGameStateManager};
+    use gw2_rebuild::graphwar_life_manager::GraphwarLifeManager;
+    use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+    use gw2_rebuild::graphwar_turn_manager::GraphwarTurnManager;
+
+    // Keep team survival independent of target survival. The two registered targets
+    // have life records only as specified, and no team membership in this fixture.
+    let cases = [
+        // completed turns, limit, surviving teams, reset flag, second target, expected state, revived
+        (0, Some(3), [true, true], true, Some(true), State::WaitingForFunctions, true),
+        (1, Some(3), [true, true], true, Some(true), State::WaitingForFunctions, true),
+        (2, Some(3), [true, true], true, Some(true), State::EndingGame, false),
+        (1, Some(2), [true, true], true, Some(true), State::EndingGame, false),
+        (2, Some(1), [true, true], true, Some(true), State::EndingGame, false),
+        (2, None, [true, true], true, Some(true), State::WaitingForFunctions, true),
+        (0, None, [false, true], true, Some(true), State::EndingGame, false),
+        (0, None, [true, false], true, Some(true), State::EndingGame, false),
+        (0, None, [true, true], false, Some(true), State::WaitingForFunctions, false),
+        (0, None, [true, true], true, Some(false), State::WaitingForFunctions, false),
+        (0, None, [true, true], true, None, State::WaitingForFunctions, false),
+    ];
+    for (played, limit, teams, reset, second, state, revived) in cases {
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+        let gsm = client.get_module::<GraphwarGameStateManager>();
+        let mut gsm = gsm.borrow_mut();
+        gsm.is_server = true;
+        gsm.state = State::ExecutingResults;
+        gsm.set_turn_count(played);
+        gsm.set_turn_limit(limit);
+        gsm.reset_targets_on_partial_hit = reset;
+        client.get_module::<GraphwarTickHandler>().borrow_mut().set_tick(500);
+        client.get_module::<GraphwarTurnManager>().borrow_mut().set_turn(1, 101);
+        let life = client.get_module::<GraphwarLifeManager>();
+        let table = client.get_module::<GraphwarTeamManager>();
+        for (id, team, alive) in [
+            (101, GraphwarTeam::Team1, teams[0]),
+            (201, GraphwarTeam::Team2, teams[1]),
+        ] {
+            table.borrow_mut().add_to_team(id, team);
+            life.borrow_mut().set_alive(id, alive, None);
+        }
+        let targets = client.get_module::<GraphwarTargetManager>();
+        targets.borrow_mut().add_target(301);
+        targets.borrow_mut().add_target(302);
+        life.borrow_mut().set_alive(301, false, None);
+        if let Some(alive) = second {
+            life.borrow_mut().set_alive(302, alive, None);
+        }
+        let events = || std::iter::from_fn(|| client.event_queue.borrow_mut().get_event());
+        events().for_each(drop);
+        gsm.queue_end_turn_trigger(500);
+        gsm.handle_tick(&GraphwarEvent::Tick(ge::TickEvent { current_tick: 500 }));
+        let case = (played, limit, teams, reset, second);
+        assert_eq!(gsm.turn_count, played + 1, "{case:?}");
+        assert_eq!(gsm.state, state, "{case:?}");
+        assert_eq!(life.borrow().get_alive(301), Some(revived), "{case:?}");
+        assert_eq!(life.borrow().get_alive(302), second, "{case:?}");
+        let life_events = events().filter(|event| event.event() == Event::LifeInfo).count();
+        assert_eq!(life_events, if revived { 2 } else { 0 }, "{case:?}");
+    }
 }

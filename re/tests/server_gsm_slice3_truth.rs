@@ -36,9 +36,10 @@ use gw2_rebuild::graphwar_game_state_manager::{
 use gw2_rebuild::_scaffold::level_catalog::{
     runtime_config, runtime_config_by_name, setup_level_by_name, LEVELS, SETUPS,
 };
-use gw2_rebuild::graphwar_level_manager::{
-    C04_TARGET_RESET_FLAGS, C04_TARGET_RESET_LEVELS, LEVEL_COUNT,
+use gw2_rebuild::_scaffold::re_meta::graphwar_level_manager::{
+    C04_TARGET_RESET_FLAGS, C04_TARGET_RESET_LEVELS,
 };
+use gw2_rebuild::graphwar_level_manager::LEVEL_COUNT;
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;

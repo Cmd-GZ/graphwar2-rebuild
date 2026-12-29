@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::obstacle_probe::ObstacleTable;
     use crate::graphwar_event as ge;
     use crate::graphwar_event_queue::GraphwarEventQueue;
     use std::cell::RefCell;
@@ -126,7 +127,7 @@
         // 0x465ae9 cmp al,2 / 0x465aeb je 0x465f8e：队表里没有这个 id ⇒ 直接 false
         let teams = TeamTable::default();
         let pos = pos_mgr();
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let probe = ObstacleTable::new();
         let obs = &probe.manager;
         let (ok, calls) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
         assert!(!ok, "get_team=空 ⇒ 返回 false（0x465aeb je 0x465f8e 那条出口）");
@@ -141,7 +142,7 @@
             let mut teams = TeamTable::default();
             teams.add_to_team(7, team);
             let pos = pos_mgr();
-            let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+            let probe = ObstacleTable::new();
             let obs = &probe.manager;
             let (gave_up, calls) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
             assert!(!gave_up, "{team:?}：空表 + 空障碍 ⇒ 第一次就该落点成功（返回 false）");
@@ -161,7 +162,7 @@
         let pos = pos_mgr();
         // 先在落点 (-12.5, 0.0) 附近放一个 radius=0.5 的实体：距离 1.0 < 0.5+0.5+2.0=3.0 ⇒ 太近
         pos.borrow().set_position(1, [-13.5, Y_HALF, 0.5].into());
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let probe = ObstacleTable::new();
         let obs = &probe.manager;
         let (gave_up, calls) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
         assert!(gave_up, "每次都被判太近 ⇒ 100 轮后返回 true（0x465f2b mov bl,1）");
@@ -176,7 +177,7 @@
         teams.add_to_team(7, GraphwarTeam::Team1);
         let pos = pos_mgr();
         pos.borrow().set_position(1, [-8.0, Y_HALF, 0.5].into()); // dx = 4.5, dy = 0
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let probe = ObstacleTable::new();
         let obs = &probe.manager;
         let (gave_up, _) = place(&teams, &pos, obs, 7, std::iter::repeat(DRAW_HALF));
         assert!(!gave_up);
@@ -194,7 +195,7 @@
         teams.add_to_team(7, GraphwarTeam::Team1);
 
         // (a) 障碍压在 k=1.0 那个探针上（Δx=+1.0）⇒ 被挡 ⇒ 100 轮后放弃
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let probe = ObstacleTable::new();
         let obs = &probe.manager;
         obs.borrow().add_obstacle([-11.5, Y_HALF], 0.1);
         let pos = pos_mgr();
@@ -202,7 +203,7 @@
         assert!(gave_up, "探针 (x+1.0, y) 上有障碍 ⇒ 每一轮都被挡 ⇒ 放弃");
 
         // (b) 障碍在 Δx=+1.5（超出 1.0 的探针环）⇒ 16 个角度 × 3 个探针都不碰它 ⇒ 通过
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let probe = ObstacleTable::new();
         let obs2 = &probe.manager;
         obs2.borrow().add_obstacle([-11.0, Y_HALF], 0.1);
         let pos2 = pos_mgr();
@@ -260,7 +261,7 @@
             }
             let pos = pos_mgr();
             let queue = pos.borrow().event_queue.clone();
-            let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
+            let probe = ObstacleTable::with_queue(queue.clone());
             if let Some(p) = row.before {
                 pos.borrow().set_position(19, p.into());
             }
@@ -313,7 +314,7 @@
     fn bottom_edge_is_legal_but_top_rounds_to_the_outside_row() {
         let mut teams = TeamTable::default();
         teams.add_to_team(7, GraphwarTeam::Team2);
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::new();
+        let probe = ObstacleTable::new();
         let pos = pos_mgr();
         assert!(!place(&teams, &pos, &probe.manager, 7, [0, 0].into_iter()).0);
         assert_eq!(pos.borrow().get_position(7), Some([1.0, -14.0, 0.5].into()));

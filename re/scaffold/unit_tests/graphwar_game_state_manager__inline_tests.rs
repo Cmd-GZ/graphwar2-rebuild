@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_event::Event;
     use crate::server::RoomState;
 
     fn room() -> RoomState {

@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::obstacle_probe::ObstacleTable;
     use crate::_scaffold::rng::ChaCha12;
     use crate::graphwar_event as ge;
     use crate::_scaffold::server_scope::ServerScope;
@@ -39,7 +40,7 @@
         let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team2);
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
+        let probe = ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[7; 32]);
         let (_world, generator) = test_generator(&teams, &p, &probe.manager, &[1], &[2]);
         let scope = ServerScope::with_level_words(&generator.event_queue, move || rng.next_u64());
@@ -80,7 +81,7 @@
         let p = positions();
         let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
+        let probe = ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[9; 32]);
         let mut terrain_calls = 0;
         let mut candidates = Vec::new();
@@ -113,7 +114,7 @@
     #[test]
     fn fifth_rejected_layout_regenerates_and_discards_old_events() {
         let p = positions();
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
+        let probe = ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut terrain_calls = 0;
         let mut accepted_calls = 0;
         let (_world, generator) = test_generator(&TeamTable::default(), &p, &probe.manager, &[], &[]);
@@ -132,7 +133,7 @@
         let p = positions();
         let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
+        let probe = ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut terrain_calls = 0;
         let mut accept_calls = 0;
         let half = 1u64 << 63;
@@ -184,7 +185,7 @@
         slots: Vec<Paths>,
     ) -> Vec<usize> {
         let p = positions();
-        let obstacles = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
+        let obstacles = ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let (world, generator) = test_generator(teams, &p, &obstacles.manager, soldiers, targets);
         let queue = generator.event_queue.clone();
         let weak = Rc::weak_count(&world);
@@ -288,7 +289,7 @@
         let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team2);
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(p.borrow().event_queue.clone());
+        let probe = ObstacleTable::with_queue(p.borrow().event_queue.clone());
         let mut rng = ChaCha12::from_seed(&[13; 32]);
         let (world, generator) = test_generator(&teams, &p, &probe.manager, &[1, 2], &[]);
         let before = Rc::weak_count(&world);
@@ -334,7 +335,7 @@
         }
         let p = positions();
         let queue = p.borrow().event_queue.clone();
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
+        let probe = ObstacleTable::with_queue(queue.clone());
         let (_world, generator) = test_generator(&TeamTable::default(), &p, &probe.manager, &[], &[]);
         let log = RefCell::new(Vec::new());
         let terrain = Capture(&log, "terrain", &queue);
@@ -376,7 +377,7 @@
     fn placement_borrows_one_roster_and_keeps_the_team_lookup_alive() {
         let p = positions();
         let queue = p.borrow().event_queue.clone();
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
+        let probe = ObstacleTable::with_queue(queue.clone());
         let mut teams = TeamTable::default();
         teams.add_to_team(1, GraphwarTeam::Team1);
         teams.add_to_team(2, GraphwarTeam::Team2);

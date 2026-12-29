@@ -408,10 +408,6 @@ pub fn sqrt_sumsq(a: f64, b: f64) -> f64 {
     (a * a + b * b).sqrt()
 }
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_shot_calculator::*;
-
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__heavy2_tests.rs"]
 mod heavy2_tests;

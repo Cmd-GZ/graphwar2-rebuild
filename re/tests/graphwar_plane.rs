@@ -12,6 +12,11 @@
 //! | [`ready_*`] | `0x1c2a8e` `resized` / `0x1c2a7a` `on_resized` / 3 条事件字面量（观测） |
 //! | [`plane_does_not_draw_the_trajectory`] | 全二进制 `draw_line` GOT 槽 `0x9bc228` 的 8 个调用点（有界否定） |
 
+use gw2_rebuild::_scaffold::re_meta::graphwar_plane::{
+    DRAW_LINE_CALLS_IN_PLANE, DRAW_LINE_SLOT, DRAW_RECT_SLOT, DRAW_SET_TRANSFORM_SLOT,
+    OBSTACLE_UPDATE_CALL_SITES, PLANE_FUNCS, PLANE_GDEXT_ENTRIES, PLANE_TAIL_CHAIN, READY_EVENTS,
+    UNKNOWNS,
+};
 use gw2_rebuild::graphwar_plane::*;
 
 // ---------------------------------------------------------------------------

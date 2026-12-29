@@ -1,4 +1,8 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_soldier_manager::{
+        SoldierEvent, EVENT_ENTITY_REMOVED, EVENT_SOLDIER_INFO, TAG_ENTITY_REMOVED,
+        TAG_SOLDIER_INFO,
+    };
 
     /// 两列表：写进去能按主人取回来。
     #[test]

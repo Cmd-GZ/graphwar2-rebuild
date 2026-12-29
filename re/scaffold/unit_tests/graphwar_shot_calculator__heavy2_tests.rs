@@ -5,6 +5,7 @@
     //!  2. **段级值级对拍**：`fixtures/f3_heavy2_segtruth.tsv` —— 真机器码在 unicorn 下
     //!     段内单步执行得到的输出。生成器 `tools/heavy2_seg_truth.py`，正/负对照见 `--controls`。
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_shot_calculator::ShotConfig;
 
     /// S6 像素换算：`col = sat_i32(1000*x/50 + 500)`、`row = sat_i32(1000*y/50 + 300)`。
     #[test]

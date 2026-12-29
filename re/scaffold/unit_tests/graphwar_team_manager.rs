@@ -1,4 +1,8 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_team_manager::{
+        TeamEvent, EVENT_ENTITY_REMOVED, EVENT_REMOVE_TEAM, EVENT_TEAM_INFO, MISSING_TEAM_BYTE,
+        SUBSCRIBED_EVENTS, TAG_ENTITY_REMOVED, TAG_REMOVE_TEAM, TAG_TEAM_INFO,
+    };
 
     /// 分队算术 = "#Team2 < #Team1"，平手进 Team1。
     ///

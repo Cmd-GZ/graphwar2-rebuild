@@ -1,4 +1,9 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_color_manager::{
+        ColorInfo, SeqRng, COLOR_INFO_B_OFFSET, COLOR_INFO_ENTITY_OFFSET, COLOR_INFO_G_OFFSET,
+        COLOR_INFO_R_OFFSET, CONTAINER_WEAK_OFFSET, EVENT_QUEUE_OFFSET, HEADER_SIZE,
+        POOL_MAP_OFFSET, SELF_WEAK_OFFSET, SUBSCRIPTIONS, USED_MAP_OFFSET,
+    };
 
     #[test]
     fn color_is_three_bytes_rgb() {

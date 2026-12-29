@@ -52,7 +52,7 @@
     fn terrain_events(min_count: i32) -> Vec<Obstacle> {
         use crate::graphwar_event::GraphwarEvent;
         let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let probe = crate::graphwar_obstacle_manager::ObstacleTable::with_queue(queue.clone());
+        let probe = crate::_scaffold::obstacle_probe::ObstacleTable::with_queue(queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         modules.borrow_mut().add_module(probe.manager.clone());
         let d = draws();

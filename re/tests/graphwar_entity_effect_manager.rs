@@ -15,6 +15,10 @@
 //! | `soldier_birth_registers_by_skin_prefix` | 士兵出生：空/人类皮肤 ⇒ `Death`，`bot_*` ⇒ `Ash` | **逐位**（`0x4ab09c`/`0x4ab120`/`0x4ab270` 的 `mov w2,#1/#3`） |
 //! | `target_birth_registers_spark` | 靶子出生 ⇒ `Spark` | **逐位**（`0x4a58d0` 的 `mov w2,#0x2`） |
 //! | `late_skin_only_rewrites_on_the_bot_prefix` | 迟到的皮肤只有 `bot_*` 改写 | **逐位**（`0x4aa358` 的 `b.ne`） |
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_entity_effect_manager::{
+    EntityEffectInfo, ENTITY_EFFECT_INFO_TAG, ENTITY_REMOVED_TAG, SUBSCRIPTIONS, TARGET_SKIN,
+};
 use gw2_rebuild::graphwar_effect_manager::EffectType;
 use gw2_rebuild::graphwar_entity_effect_manager::*;
 use gw2_rebuild::graphwar_event::{self as ge, Event, GraphwarEvent};

@@ -23,6 +23,10 @@ use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 
 use events::Event;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_effect_manager::{
+    EffectInfo, EFFECT_TYPE_VARIANTS,
+};
 use graphwar_effect_manager::*;
 
 #[test]

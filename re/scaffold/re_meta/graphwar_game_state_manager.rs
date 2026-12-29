@@ -1,5 +1,8 @@
 //! Reverse-engineering audit metadata for `graphwar_game_state_manager`.
 
+use crate::graphwar_event::Event;
+use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+
 pub const EVENT_TICK: u16 = 0;
 pub const EVENT_NEW_CONNECTION: u16 = 5;
 pub const EVENT_CONNECTION_REMOVED: u16 = 6;
@@ -95,4 +98,11 @@ pub enum SkipVote {
     Recorded,
     /// Every connected player has voted `-skip` in a non-campaign match during `WaitingForFunctions`.
     AllVoted,
+}
+
+impl GraphwarGameStateManager {
+    pub fn take_outbox(&mut self) -> Vec<Event> {
+        assert_eq!(self.self_weak.strong_count(), 0);
+        self.event_queue.borrow_mut().drain_tags()
+    }
 }

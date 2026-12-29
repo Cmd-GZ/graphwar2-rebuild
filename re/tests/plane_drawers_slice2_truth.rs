@@ -39,7 +39,7 @@ use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
 use gw2_rebuild::graphwar_life_manager::LifeState;
 use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager, TimeMode};
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
-use gw2_rebuild::graphwar_obstacle_manager::ObstacleTable;
+use gw2_rebuild::_scaffold::obstacle_probe::ObstacleTable;
 use gw2_rebuild::graphwar_plane::{
     self, obstacle_partial_update_rect, GraphwarPlaneCore, PixelRect, PlaneDrawContext, PlaneHost,
     BOARD_ANTIALIASED, BOARD_COLOR, BOARD_FILLED, BOARD_RECT, BOARD_WIDTH, ENTITY_TAG_A,

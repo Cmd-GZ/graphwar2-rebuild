@@ -6,6 +6,11 @@
     //!
     //! 这里断言的是**位模式全等**（f64 走 `to_bits()`），不是"数值接近"。
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_shot_calculator::{
+        hashbrown_find_u32, s11_moves_result_vec, s7_append_bytes, s9_takes_bypass,
+        shot_binary_search_max_steps, shot_bucket_skip, shot_record_iterations,
+        shot_reduction_iterations, shot_result_gate, sip13_hash_u32, Probe, SHOT_RECORD_STRIDE,
+    };
 
     const TSV: &str = include_str!("../../fixtures/f3_heavy2_rest_truth.tsv");
 

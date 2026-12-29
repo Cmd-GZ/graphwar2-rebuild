@@ -23,6 +23,12 @@ use gw2_rebuild::graphwar_color_manager;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 
 use graphwar_color_manager::*;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_color_manager::{
+    ColorInfo, SeqRng, COLOR_INFO_B_OFFSET, COLOR_INFO_ENTITY_OFFSET, COLOR_INFO_G_OFFSET,
+    COLOR_INFO_R_OFFSET, EVENT_COLOR_INFO, POOL_MAP_HASHER_OFFSET, POOL_MAP_OFFSET, SUBSCRIPTIONS,
+    USED_MAP_HASHER_OFFSET, USED_MAP_OFFSET,
+};
 
 // The player library excludes the research RNG. Keep deterministic draws here.
 #[cfg(feature = "player-build")]

@@ -19,8 +19,8 @@ pub const SUBSCRIBED_EVENTS: [(&str, usize); 2] =
 #[repr(C)]
 #[derive(Debug, Clone, Default)]
 pub struct GraphwarSoldierManager {
-    self_weak: Weak<RefCell<Self>>,
-    event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    pub(crate) self_weak: Weak<RefCell<Self>>,
+    pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
     container: Weak<RefCell<GraphwarModuleContainer>>,
     owners: HashMap<u32, u32>,
 }
@@ -138,36 +138,6 @@ impl GraphwarSoldierManager {
         });
     }
 
-    #[cfg(not(feature = "player-build"))]
-    /// Drains pending events from an isolated event queue for standalone testing.
-    pub fn take_outbox(&mut self) -> Vec<SoldierEvent> {
-        assert_eq!(self.self_weak.strong_count(), 0);
-        self.event_queue
-            .borrow_mut()
-            .drain_entries()
-            .into_iter()
-            .map(|event| match event {
-                GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
-                    soldier_id,
-                    player_id,
-                }) => SoldierEvent::SoldierInfo {
-                    first: soldier_id,
-                    second: player_id,
-                },
-                GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
-                    SoldierEvent::EntityRemoved { entity_id }
-                }
-                _ => unreachable!(),
-            })
-            .collect()
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    /// Returns the number of queued events in the attached event queue.
-    pub fn outbox_len(&self) -> usize {
-        self.event_queue.borrow().len()
-    }
-
     /// Returns the number of registered soldiers.
     pub fn len(&self) -> usize {
         self.owners.len()
@@ -178,10 +148,6 @@ impl GraphwarSoldierManager {
         self.owners.is_empty()
     }
 }
-
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_soldier_manager::*;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_soldier_manager.rs"]

@@ -1,6 +1,6 @@
     use super::GraphwarPathCalculator;
     use crate::graphwar_event_queue::GraphwarEventQueue;
-    use crate::graphwar_obstacle_manager::ObstacleTable;
+    use crate::_scaffold::obstacle_probe::ObstacleTable;
     use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
     use std::{cell::RefCell, rc::Rc};
 

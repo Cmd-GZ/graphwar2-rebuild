@@ -13,15 +13,6 @@ use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_plane::to_pixel;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[allow(unused_imports)]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_obstacle_manager::*;
-
-// Re-exported for standalone headless probes and regression tests.
-#[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::obstacle_probe::ObstacleTable;
-
 /// Shared 1000-by-600 obstacle byte grid (`255` = empty, any other byte = solid).
 #[repr(transparent)]
 #[derive(Debug, Clone)]

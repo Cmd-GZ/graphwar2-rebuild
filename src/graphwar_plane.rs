@@ -7,10 +7,6 @@ use crate::obstacle_drawer::ObstacleUpdateData;
 #[cfg(not(feature = "player-build"))]
 pub use crate::obstacle_drawer::ObstacleUpdateData as PixelRect;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_plane::*;
-
 /// Registered Godot class name for the plane control.
 pub const CLASS_NAME: &str = "GraphwarPlane";
 

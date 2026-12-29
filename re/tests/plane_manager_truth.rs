@@ -220,7 +220,7 @@ fn obstacle_callbacks_match_native_order_and_per_frame_uploads() {
             assert_eq!(frame.redraw, 1);
             assert_eq!(reads * 4, frame.lookups, "{case}");
             assert_eq!(uploads, frame.draws.len(), "{case}");
-            let site = gp::OBSTACLE_UPDATE_CALL_SITES[usize::from(!row.bound)];
+            let site = gw2_rebuild::_scaffold::re_meta::graphwar_plane::OBSTACLE_UPDATE_CALL_SITES[usize::from(!row.bound)];
             for ((r, f), (caller, expected_rect, expected_flip)) in draws.iter().zip(&frame.draws) {
                 assert_eq!(caller, &format!("{site:#x}"));
                 assert_eq!((r, f), (expected_rect, expected_flip), "{case}");

@@ -73,10 +73,6 @@ impl ColorRng for ThreadColors {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_color_manager::*;
-
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 

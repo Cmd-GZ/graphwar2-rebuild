@@ -5,6 +5,10 @@
 use gw2_rebuild::graphwar_event::{self as ge, Event, GraphwarEvent};
 use gw2_rebuild::graphwar_event_handler::GraphwarEventHandler;
 use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::re_meta::graphwar_soldier_manager::{
+    SoldierEvent, EVENT_ENTITY_REMOVED, EVENT_SOLDIER_INFO, TAG_ENTITY_REMOVED, TAG_SOLDIER_INFO,
+};
 use gw2_rebuild::graphwar_soldier_manager::*;
 use std::cell::RefCell;
 use std::rc::Rc;

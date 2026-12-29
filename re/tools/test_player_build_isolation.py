@@ -409,10 +409,11 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             '#[cfg(not(feature = "player-build"))]\n        if let Some(id) = crate::_scaffold::id_probe::take()',
             (REPO_ROOT / "src" / "graphwar_id_maker.rs").read_text(encoding="utf-8"),
         )
-        self.assertIn(
-            '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::obstacle_probe::ObstacleTable;',
-            (REPO_ROOT / "src" / "graphwar_obstacle_manager.rs").read_text(encoding="utf-8"),
+        self.assertNotIn(
+            "obstacle_probe",
+            (REPO_ROOT / "src/graphwar_obstacle_manager.rs").read_text(encoding="utf-8"),
         )
+        self.assertIn('#[cfg(not(feature = "player-build"))]\npub mod obstacle_probe;', mod_rs)
         self.assertIn(
             '#[cfg(not(feature = "player-build"))]\npub use crate::_scaffold::turn_probe::{',
             (REPO_ROOT / "src" / "graphwar_turn_manager.rs").read_text(encoding="utf-8"),
@@ -437,7 +438,9 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             "ban_list", "event", "game_client", "game_info", "graphics_manager",
             "local_player_manager", "module_container", "name_manager", "plane_pos_manager",
             "player_config", "player_manager", "rank_manager", "server_connection_handler",
-            "stream_buffer",
+            "stream_buffer", "team_manager", "soldier_manager", "color_manager",
+            "effect_manager", "entity_effect_manager", "obstacle_manager", "level_manager",
+            "plane", "shot_calculator",
         ):
             module = f"graphwar_{name}"
             with self.subTest(module=module):

@@ -21,10 +21,6 @@ use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_turn_manager::{TurnManager, TurnMode};
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_level_manager::*;
-
 /// Total number of campaign levels (`level_0` through `level_20`).
 pub const LEVEL_COUNT: usize = 21;
 

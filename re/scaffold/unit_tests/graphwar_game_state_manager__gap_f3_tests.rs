@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_event::Event;
     fn match_with(name: &str) -> GraphwarGameStateManager {
         GraphwarGameStateManager {
             game_name: name.into(),

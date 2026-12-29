@@ -37,15 +37,26 @@ GROUPS = [
 ]
 
 
-def cases():
+QUEUES = [
+    ("soldier", "GraphwarSoldierManager", "add_soldier", "take_outbox outbox_len"),
+    ("target", "GraphwarTargetManager", "add_target", "take_outbox outbox_len"),
+    ("game_state", "GraphwarGameStateManager", "queue_end_turn_trigger", "take_outbox"),
+]
+
+
+def cases(research):
     for stem, name, shared, items, types, members, traits in GROUPS:
         header = f"use gw2_rebuild::graphwar_{stem}_manager::{{self as m, {name} as T}};\n"
         public = "".join(f"let _ = T::{member};" for member in shared.split())
         yield header, public, "", ""
-        for item in items.split():
-            yield header, f"let _ = m::{item};", item, "E0425"
-        for typ in types.split():
-            yield header, f"let _: Option<m::{typ}> = None;", typ, "E0425"
+        # The public modules in both configurations must reject old metadata paths.
+        # Only research consumers can name the new paths.
+        for item in items.split() + types.split():
+            expr = f"let _: Option<m::{item}> = None;" if item in types.split() else f"let _ = m::{item};"
+            yield header, expr, item, "E0425"
+            if research:
+                meta = f"use gw2_rebuild::_scaffold::re_meta::graphwar_{stem}_manager as m;\n"
+                yield meta, expr, item, ""
         for member in members.split() + ["take_outbox", "outbox_len"]:
             yield header, f"let _ = T::{member};", member, "E0599"
         for trait in traits.split():
@@ -55,6 +66,11 @@ def cases():
                 yield header, f"let _ = m::GraphwarColor::{key};", key, "E0599"
         if stem == "effect":
             yield header, "let _ = m::EffectType::name;", "name", "E0599"
+    for stem, name, shared, members in QUEUES:
+        header = f"use gw2_rebuild::graphwar_{stem}_manager::{name} as T;\n"
+        yield header, f"let _ = T::{shared};", "", ""
+        for member in members.split():
+            yield header, f"let _ = T::{member};", member, "E0599"
 
 
 def verify(path, output, target=None):
@@ -72,15 +88,16 @@ def verify(path, output, target=None):
             args += ["-L", f"dependency={host}"]
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     accepted = rejected = 0
-    checks = list(cases())
-    if len(checks) != 51 or len(set(checks)) != len(checks):
-        raise RuntimeError("expected three controls and 48 distinct probes")
+    checks = list(cases(target is None))
+    expected = 59 if target else 85
+    if len(checks) != expected or len(set(checks)) != len(checks):
+        raise RuntimeError(f"expected {expected} distinct probes")
     for header, expr, name, code in checks:
         result = subprocess.run(
             [*args, "-"], input=header + "fn main() { " + expr + " }\n",
             text=True, capture_output=True, timeout=45,
         )
-        expect = target and code
+        expect = code if target or code == "E0425" else ""
         if result.returncode == 0 and not expect:
             accepted += 1
             continue

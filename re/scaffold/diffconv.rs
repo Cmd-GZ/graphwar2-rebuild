@@ -8,6 +8,7 @@
 //! Agreement is an internal regression check. The separate replay drivers
 //! compare against recorded messages (see `re/docs/06-verification.md`).
 
+use crate::_scaffold::re_meta::graphwar_entity_effect_manager::TARGET_SKIN;
 use crate::graphwar_path_calculator::Mode;
 use crate::plane::empty_mask;
 use crate::_scaffold::replaydiff::{
@@ -174,7 +175,7 @@ pub struct ConvPredictor {
 /// 此处接收已投影的登记，不能直接使用回放中士兵自己的皮肤（见 docs/06 §64）。
 pub fn death_effect_type(skin: Option<&str>) -> &'static str {
     match skin {
-        Some(crate::graphwar_entity_effect_manager::TARGET_SKIN) => "SparkEffect",
+        Some(TARGET_SKIN) => "SparkEffect",
         Some(s) if s.starts_with(crate::graphwar_entity_effect_manager::BOT_SKIN_PREFIX) => "AshEffect",
         _ => "DeathEffect",
     }
@@ -208,7 +209,7 @@ impl ConvPredictor {
         let mut pred = Self::new(&inputs.obstacles, inputs.field(), mode_of(&inputs.room.function_mode));
         inputs.restore_life(&mut pred.life);
         for &id in &inputs.targets {
-            pred.skin.insert(id, crate::graphwar_entity_effect_manager::TARGET_SKIN.into());
+            pred.skin.insert(id, TARGET_SKIN.into());
         }
         pred.skin.extend(inputs.skins.iter().cloned());
         pred

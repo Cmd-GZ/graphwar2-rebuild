@@ -12,10 +12,6 @@ use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::weak_caller::WeakCaller;
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::re_meta::graphwar_entity_effect_manager::*;
-
 /// Skin prefix identifying bot players whose soldiers emit `EffectType::Ash` on death.
 pub const BOT_SKIN_PREFIX: &str = "bot_";
 
