@@ -19,7 +19,7 @@ from clean_player import export_player
 from check_player_export import check_export
 from player_ci import (
     IOS, TARGETS, annotate, cargo_run, check_ios_library as check_ios_library,
-    failed_checks as failed_checks, native_host, summary,
+    failed_checks as failed_checks, native_host, summary, test_report,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -121,7 +121,7 @@ def declared_cases(suite, windows):
 
 
 def results(output):
-    output = output.replace("\r\n", "\n")
+    output = test_report(output)
     counts, ignored, passed = _test_lines(output)
     blocks = re.split(r"^[ \t]*Running (.+)$", output, flags=re.M)
     return counts, ignored, passed, list(zip(blocks[1::2], blocks[2::2]))

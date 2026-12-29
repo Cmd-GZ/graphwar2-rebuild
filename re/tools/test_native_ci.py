@@ -265,6 +265,57 @@ class NativeCI(unittest.TestCase):
                 with self.subTest(bad), self.assertRaises(ValueError):
                     ci.validate(*ci.results(bad))
 
+    def test_capture_from_failed_cases_is_not_a_second_test_run(self):
+        fixture = (
+            "     Running tests/fail.rs (target/debug/deps/fail-123a)\n"
+            "\nrunning 4 tests\n"
+            "test good ... ok\n"
+            "test missed - should panic ... FAILED\n"
+            "test omitted ... ignored, local data\n"
+            "test replay ... FAILED\n"
+            "\nfailures:\n\n---- missed stdout ----\n"
+            "note: test did not panic as expected at tests/fail.rs:21:5\n"
+            "---- replay stdout ----\n"
+            "     Running tests/nested.rs (target/debug/deps/nested-a6)\n"
+            "\nrunning 1 test\ntest captured ... ok\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+            "test echoed ... FAILED\ntest other ... ignored, reason\n"
+            "failures:\n    echoed\n\n"
+            "test result: FAILED. 0 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out;\n"
+            "test trailing ... FAILED\n"
+            "thread 'replay' panicked at tests/fail.rs:31:5:\n"
+            "mismatch\n\nfailures:\n    missed\n    replay\n\n"
+            "test result: FAILED. 1 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out;\n"
+        )
+        following = (
+            "     Running tests/after.rs (target/debug/deps/after-9a)\n"
+            "\nrunning 1 test\ntest last ... ok\n"
+            "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;\n"
+        )
+        cases = {"fail": {"good", "missed", "omitted", "replay"}, "after": {"last"}}
+        with (
+            patch.object(ci, "SUITES", tuple(cases)),
+            patch.object(ci, "declared_cases", side_effect=lambda name, _: cases[name]),
+            patch.object(ci, "PRIVATE", {"omitted"}),
+        ):
+            for sep in ("\n", "\r\n"):
+                output = (fixture + following).replace("\n", sep)
+                counts, ignored, passed, blocks = ci.results(output)
+                self.assertEqual(ci.totals(counts), (2, 2, 1))
+                self.assertEqual(ignored, ["omitted"])
+                self.assertEqual(passed, ["good", "last"])
+                self.assertEqual(ci.failed_checks(output), ["missed", "replay", "tests/fail.rs:31:5"])
+                self.assertEqual(
+                    ci.suite_rows(blocks, False),
+                    {"fail": ("failed", (1, 2, 1)), "after": ("ran", (1, 0, 0))},
+                )
+                with self.assertRaises(ValueError):
+                    ci.validate(counts, ignored, passed, blocks)
+            interrupted = fixture.split("\nfailures:\n    missed")[0]
+            with self.assertRaises(ValueError):
+                ci.validate(*ci.results(interrupted + following))
+            self.assertEqual(len(ci.results(fixture * 2)[3]), 2)
+
     def test_report_stale_declared_inputs_and_aborted_suites(self):
         valid = "     Running tests/events.rs (target/debug/deps/events-801b70a)\n"
         failed = valid + (

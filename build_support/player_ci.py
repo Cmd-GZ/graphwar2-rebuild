@@ -37,9 +37,26 @@ def annotate(level, message):
         print(f"::{level} title=Native player::{data}", flush=True)
 
 
+def test_report(output):
+    """Omit captured libtest stdout, keeping the actual failure counts."""
+    return re.sub(
+        # A test may itself run libtest. Its footer belongs to the captured
+        # output unless it names the outer failing test.
+        r"^failures:\n\n---- (\S+) stdout ----\n.*?^failures:\n"
+        r"(?=(?:    \S+\n)*    \1\n(?:    \S+\n)*\ntest result: FAILED\. )",
+        "",
+        output.replace("\r\n", "\n"),
+        flags=re.M | re.S,
+    )
+
+
 def failed_checks(output):
     """Keep annotations limited to public test names, source locations and error codes."""
-    names = re.findall(r"^test ([a-zA-Z0-9_:]{1,150}) \.\.\. FAILED$", output, re.M)
+    names = re.findall(
+        r"^test ([a-zA-Z0-9_:]{1,150})(?: - should panic)? \.\.\. FAILED$",
+        test_report(output),
+        re.M,
+    )
     sites = re.findall(
         r"(?:panicked at |--> )((?:re/)?(?:tests|src)/[A-Za-z0-9_/]+\.rs:\d+:\d+)",
         output.replace("\\", "/"),
