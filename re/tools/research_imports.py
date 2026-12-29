@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check research imports with the rustc that built the supplied rlibs.
 
-Each row is one import with its own line and alias. An unrelated compiler
-failure, a missing diagnostic or an unexpected success invalidates the check.
+Compile imports, handler signatures and method calls in separate batches.
+An unrelated error, missing diagnostic or unexpected success fails the check.
 """
 
 import argparse
@@ -87,9 +87,9 @@ MODELS = (
         "gw2_replay_state_at",
     ),
 )
-PRIVATE = {"Params", "Words", "FunctionRng"}
-# The summaries are unit aliases in players. Godot also imports its own Color.
-MODEL_PRIVATE = {"BrokerTickSummary", "LanTickSummary", "Color"}
+PRIVATE = {"Params", "Words", "FunctionRng", "BrokerTickSummary", "LanTickSummary"}
+# Godot imports its own Color in both research and player builds.
+MODEL_PRIVATE = {"Color"}
 
 
 def check(condition, message):
@@ -113,6 +113,24 @@ def check_errors(stderr, lines, code, names):
         check(names[i] in row["message"], row["message"])
         found.add(i)
     check(len(found) == (len(lines) if code else 0), (code, sorted(found)))
+
+
+def network_signatures(role):
+    """Compile the outside caller for each role, including old summary returns."""
+    signatures = []
+    for module, owner, probe, name in (
+        ("graphwar_lan_broadcaster_v6", "GraphwarLanBroadcasterV6", "lan_runtime", "LanTickSummary"),
+        ("graphwar_server_broker_handler", "GraphwarServerBrokerHandler", "broker_runtime", "BrokerTickSummary"),
+    ):
+        ty = f"gw2_rebuild::{module}::{owner}"
+        if role == "before":
+            signature = f"fn(&mut {ty}) -> gw2_rebuild::{module}::{name}"
+        elif role == "research":
+            signature = f"fn(&mut {ty}, &mut gw2_rebuild::_scaffold::{probe}::{name})"
+        else:
+            signature = f"fn(&mut {ty})"
+        signatures.append(f"const _: {signature} = {ty}::process;")
+    return signatures
 
 
 def verify(path, role, rows, target=None, *, root=False):
@@ -223,8 +241,8 @@ def verify(path, role, rows, target=None, *, root=False):
                 ),
             ]
         )
-    for label, paths, expected, names in batches:
-        lines = [f"use gw2_rebuild::{p} as Item{i};" for i, p in enumerate(paths)]
+
+    def compile_batch(label, lines, expected="", names=()):
         with tempfile.TemporaryDirectory() as output:
             result = subprocess.run(
                 [*cmd, "--out-dir", output, "-"],
@@ -242,7 +260,21 @@ def verify(path, role, rows, target=None, *, root=False):
                 Path(output, "libimport_consumer.rmeta").is_file() == (not expected),
                 label,
             )
-        print(role, label, len(paths), expected or "accepted")
+        print(role, label, len(lines), expected or "accepted")
+
+    for label, paths, expected, names in batches:
+        lines = [f"use gw2_rebuild::{p} as Item{i};" for i, p in enumerate(paths)]
+        compile_batch(label, lines, expected, names)
+    if any(n == "LanTickSummary" for _, _, n in rows):
+        compile_batch("network-signatures", network_signatures(role))
+        broker = "gw2_rebuild::graphwar_server_broker_handler"
+        handler = f"{broker}::GraphwarServerBrokerHandler"
+        compile_batch(
+            "json-observer",
+            [f"const _: fn(&mut {handler}, &str) -> Option<{broker}::Applied> = {handler}::apply_event;"],
+            "E0599" if target else "",
+            ["apply_event"],
+        )
     check(
         start == sha256(path.read_bytes()).hexdigest(), f"changed during check: {path}"
     )

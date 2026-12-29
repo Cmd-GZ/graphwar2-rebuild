@@ -3,7 +3,21 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::graphwar_server_broker_handler::Applied;
+use crate::graphwar_server_broker_handler::{Applied, GraphwarServerBrokerHandler};
+
+impl GraphwarServerBrokerHandler {
+    /// Parse and apply a single JSON event string to the room map.
+    pub fn apply_event(&mut self, text: &str) -> Option<Applied> {
+        Some(self.apply(serde_json::from_str(text).ok()?))
+    }
+
+    /// Return diagnostics from a single production poll.
+    pub fn process_observed(&mut self) -> BrokerTickSummary {
+        let mut tick = BrokerTickSummary::default();
+        self.process(&mut tick);
+        tick
+    }
+}
 
 /// Counters for one global room directory poll.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

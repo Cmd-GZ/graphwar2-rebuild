@@ -11,12 +11,12 @@ from pathlib import Path
 import struct
 from types import SimpleNamespace
 
-from unicorn import UC_HOOK_CODE
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
 from unicorn.arm64_const import (
     UC_ARM64_REG_X0 as X0, UC_ARM64_REG_X1 as X1,
     UC_ARM64_REG_X8 as X8, UC_ARM64_REG_X30 as LR,
 )
-from unicorn.x86_const import UC_X86_REG_R13 as R13, UC_X86_REG_RBP as BP
+from unicorn.x86_const import UC_X86_REG_R12 as R12, UC_X86_REG_R13 as R13, UC_X86_REG_RBP as BP
 
 from backend_frame_oracle import Frames, OUT
 from backend_lan_oracle import Publish
@@ -143,32 +143,41 @@ def inline_guard(code, call, video):
     """Check the receiver, optional broker and drop of the same Rc borrow."""
     idx = code.index(call)
     test, skip, arg, _, release = code[idx - 3:idx + 2]
-    carrier = "rbp" if video else "r13"
-    if video:
-        owners = [i for i, ins in enumerate(code[:idx])
-                  if ins.mnemonic == "mov" and ins.op_str == "rbp, qword ptr [rbx + 0x1668]"]
-        check(len(owners) == 1, "video backend owner")
+    carrier, reg = ("rbp", BP) if video else ("r13", R13)
+    if not video and test.op_str == "qword ptr [r12 + 0x240], 0":
+        carrier, reg = "r12", R12
     check(test.mnemonic == "cmp" and test.op_str == f"qword ptr [{carrier} + 0x240], 0" and
           skip.mnemonic == "je" and skip.operands[0].imm == release.address and
           arg.mnemonic == "lea" and arg.op_str == f"rdi, [{carrier} + 0x240]", "broker guard")
     check(release.address == call.address + call.size and
           release.mnemonic == "inc" and release.op_str == f"qword ptr [{carrier} + 0x10]",
           "backend release after broker")
-    return test.address, release, owners[0] if video else None
+    owners = []
+    if video or reg == R12:
+        offset = 0x1668 if video else 0x168
+        profiles = [("rbx", 1), ("r13", 2)] if video else [("rax", 1)]
+        for base, count in profiles:
+            expected = f"{carrier}, qword ptr [{base} + {offset:#x}]"
+            loads = [i for i, ins in enumerate(code[:idx])
+                     if ins.mnemonic == "mov" and ins.op_str == expected]
+            if loads:
+                check(len(loads) == count and not owners, "backend owner load")
+                owners = loads
+        check(owners, "backend owner load")
+    return test.address, release, owners, carrier, reg
 
 
-def reject_wrong_owner(code, call, video, owner):
+def reject_wrong_owner(code, call, video, owners, carrier):
     """Substitute another register at each use, without touching guest bytes."""
     idx = code.index(call)
     mutations = [(idx - 3, "broker guard"), (idx - 1, "broker guard"),
                  (idx + 1, "backend release after broker")]
-    if owner is not None:
-        mutations.append((owner, "video backend owner"))
+    mutations.extend((owner, "backend owner load") for owner in owners)
     for pos, reason in mutations:
         changed = list(code)
         ins = code[pos]
         changed[pos] = SimpleNamespace(address=ins.address, mnemonic=ins.mnemonic,
-                                       op_str=ins.op_str.replace("rbp" if video else "r13", "r12"))
+                                       op_str=ins.op_str.replace(carrier, "r11"))
         try:
             inline_guard(changed, call, video)
         except AssertionError as exc:
@@ -186,9 +195,8 @@ class InlineBackend:
         check(code[0].address == self.entry and broker_edge.mnemonic == "call", "root broker call")
         video = any(symbol == WRITER for _, symbol in vm.symbols)
         bias = 0x1500 if video else 0
-        self.register = BP if video else R13
-        self.guard, release, owner = inline_guard(code, broker_edge, video)
-        reject_wrong_owner(code, broker_edge, video, owner)
+        self.guard, release, owners, carrier, self.register = inline_guard(code, broker_edge, video)
+        reject_wrong_owner(code, broker_edge, video, owners, carrier)
         self.end = release.address + release.size
         self.owner = backend - 24
         vm.wr(self.owner, struct.pack("<3Q", 1, 1, 0))
@@ -199,11 +207,18 @@ class InlineBackend:
         for offset in (0x90, 0xA0):
             vm.wr(self.root + offset, struct.pack("<q", 3 if vm.legacy else -1))
         vm.wr(self.root + bias + 0xD8, struct.pack("<i", NS if vm.legacy else -1))
-        vm.wr(self.root + bias + 0x168, struct.pack("<Q", self.owner))
+        self.field = self.root + bias + 0x168
+        vm.wr(self.field, struct.pack("<Q", self.owner))
+        vm.uc.hook_add(UC_HOOK_MEM_READ, self.owner_load, begin=self.field, end=self.field + 7)
         observe(vm, release.address, self.before_release)
 
+    def owner_load(self, u, op, addr, size, value, _):
+        check(addr == self.field and size == 8 and self.vm.rq(addr) == self.owner,
+              "root backend field")
+        self.loaded = True
+
     def before_release(self, u, *_):
-        check(not self.released and u.reg_read(self.register) == self.owner and
+        check(self.loaded and not self.released and u.reg_read(self.register) == self.owner and
               self.vm.rq(self.owner + 16) == (1 << 64) - 1,
               "exclusive backend borrow")
         self.released = True
@@ -215,7 +230,7 @@ class InlineBackend:
         vm.uc.reg_write(SP, sp)
         vm.uc.reg_write(DI, self.root)
         vm.uc.reg_write(XMM0, 0)
-        self.released = False
+        self.loaded = self.released = False
         vm.uc.emu_start(self.entry, self.end, timeout=30_000_000)
         check(vm.uc.reg_read(IP) == self.end and self.released and
               vm.rd(self.owner, 24) == struct.pack("<3Q", 1, 1, 0), "backend release")

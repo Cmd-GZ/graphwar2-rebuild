@@ -39,6 +39,35 @@ def q(*items):
     return struct.pack(f"<{len(items)}Q", *items)
 
 
+def merged_events(code, connected_call):
+    """Anchor the branch consuming the drained batch and the first word of each event."""
+    unlocks = [i for i, ins in enumerate(code) if ins.mnemonic == "xchg"]
+    check(len(unlocks) == 2, "broker unlock paths")
+    i = unlocks[1]
+    check(i + 6 < len(code), "truncated unlock sequence")
+    unlock, wake, slow, start = code[i:i + 4]
+    lock = "r15" if connected_call else "rcx"
+    check(unlock.op_str == f"dword ptr [{lock}], eax" and
+          (wake.mnemonic, wake.op_str, slow.mnemonic) == ("cmp", "eax, 2", "je"),
+          "unlock before batch")
+    if connected_call:
+        check([(op.mnemonic, op.op_str) for op in code[i + 3:i + 6]] == [
+            ("mov", "rax, qword ptr [rsp + 0xf8]"),
+            ("movabs", "rcx, 0x8000000000000000"),
+            ("cmp", "rax, rcx"),
+        ] and code[i + 6].mnemonic == "jne", "connection result load")
+        registers = ()
+        cursor, tag = x86_const.UC_X86_REG_RBP, "rsi, qword ptr [rbp - 0x48]"
+    else:
+        check(start.mnemonic == "cmp" and start.op_str == "rbx, -1" and
+              code[i + 4].mnemonic == "je", "batch presence")
+        registers = x86_const.UC_X86_REG_RBX, x86_const.UC_X86_REG_R13, x86_const.UC_X86_REG_RBP
+        cursor, tag = x86_const.UC_X86_REG_R13, "rsi, qword ptr [r13 - 0x48]"
+    loads = [ins for ins in code[i + 4:] if ins.mnemonic == "mov" and ins.op_str == tag]
+    check(len(loads) == 1, "event tag load")
+    return start.address, loads[0].address, registers, cursor
+
+
 def backend_epilogue(code, call):
     """Standalone x86-64 player profile, with no result use after the broker."""
     i = code.index(call) + 1
@@ -58,7 +87,7 @@ def backend_epilogue(code, call):
 class Poll(PlayerRoom):
     """Use PlayerRoom's clock and entropy, without starting a game client."""
 
-    def __init__(self, path=None, previous=False, *, backend_call=False):
+    def __init__(self, path=None, previous=False, *, backend_call=False, inline_events=False):
         self.ref = path is None
         self.previous = previous
         self.legacy = self.ref or rustc_196(path)
@@ -76,6 +105,9 @@ class Poll(PlayerRoom):
         self.wr(self.lan, q(EMPTY if self.legacy else U64 - 1))
         self.buf = self.tail = b""
         self.inline_batch = None
+        self.inline_events = inline_events
+        self.batch_regs = ()
+        check(not inline_events or not (self.ref or previous), "wrong event profile")
 
         if self.ref:
             check(self.rq(0x9BAC98) == 0x3C2530, "GOT control")
@@ -90,12 +122,19 @@ class Poll(PlayerRoom):
             self.trace(0x458FD8, self.unexpected)
         else:
             lan = method(self, LAN, "process")
-            new, self.stop, self.lookup, process, apply = (
-                method(self, BROKER, m) for m in ("new", "stop", "get_game_info", "process", "apply")
+            new, self.stop, self.lookup, process = (
+                method(self, BROKER, m) for m in ("new", "stop", "get_game_info", "process")
             )
             self.player_frame(lan, process)
-            events = method(self, BROKER, "process_events")
+            events = method(self, BROKER, "process_events", optional=inline_events)
+            apply = method(self, BROKER, "apply", optional=inline_events)
             drain = method(self, CONNECTION, "process", legacy_params="<S>", optional=True)
+            if inline_events:
+                check(events is None and apply is None, "expected inlined batch and event loop")
+                events, apply, self.batch_regs, self.cursor = merged_events(
+                    body(self, process), drain is not None
+                )
+                print("inline event loop", hex(events), hex(apply))
             if drain is None:
                 drain = self.inline_drain(process, events)
             self.trace(events, self.events)
@@ -174,11 +213,22 @@ class Poll(PlayerRoom):
         decoder = method(self, "graphwar_stream_buffer::GraphwarStreamBuffer", "read_event",
                          generic="::<std::net::tcp::TcpStream>")
         read = edge(self, code, decoder)
-        call = edge(self, code, events)
         [stream] = [i for i in code[:code.index(read)] if i.mnemonic == "lea"
                     and i.operands[1].mem.disp == 72 and not i.operands[1].mem.index]
         owner = stream.reg_name(stream.operands[1].mem.base)
         self.inline_owner = getattr(x86_const, "UC_X86_REG_" + owner.upper())
+        self.trace(read.address, self.read_event)
+        if self.inline_events:
+            init = code[code.index(stream) - 3:code.index(stream)]
+            check(len(init) == 3, "missing event vector")
+            self.inline_batch = init[0].operands[0].mem.disp
+            for i, (ins, value) in enumerate(zip(init, (0, 8, 0))):
+                slot = self.inline_batch + 8 * i
+                check(ins.mnemonic == "mov" and ins.op_str == f"qword ptr [rsp + {slot:#x}], {value}",
+                      "initial event vector")
+            check(read.address < events, "read before batch")
+            return stream.address
+        call = edge(self, code, events)
         load, receiver = code[code.index(call) - 2:code.index(call)]
         check(read.address < load.address and load.mnemonic == "lea" and
               load.operands[0].reg == X86_REG_RSI and receiver.mnemonic == "mov" and
@@ -186,7 +236,6 @@ class Poll(PlayerRoom):
         batch = load.operands[1].mem
         check(batch.base == X86_REG_RSP and not batch.index, "inline batch base")
         self.inline_batch = batch.disp
-        self.trace(read.address, self.read_event)
         return stream.address
 
     def read_event(self, u):
@@ -282,9 +331,16 @@ class Poll(PlayerRoom):
 
     def events(self, u):
         check(not self.locked() and self.locks == [1, 0], "processing a locked batch")
-        args = [u.reg_read(r) for r in (DI, SI, DX)]
-        want = ([self.summary] if self.previous else []) + [self.slot, self.batch]
-        check(args[:len(want)] == want, "process_events arguments")
+        if self.inline_events:
+            check(self.batch is not None and not self.batches, "inlined batch after unlock")
+            if self.batch_regs:
+                check(tuple(map(u.reg_read, self.batch_regs)) == self.header, "batch registers changed")
+            else:
+                check(u.reg_read(SP) + 0xF8 == self.batch, "inlined connection result address")
+        else:
+            args = [u.reg_read(r) for r in (DI, SI, DX)]
+            want = ([self.summary] if self.previous else []) + [self.slot, self.batch]
+            check(args[:len(want)] == want, "process_events arguments")
         self.batches += 1
 
     def lock_change(self, uc, op, p, size, value, _):
@@ -292,8 +348,16 @@ class Poll(PlayerRoom):
         self.locks.append(value)
         if value == 0 and self.batch and len(self.locks) == 2:
             # Inspect the returned Option<Vec<_>> before any event is consumed.
-            cap, ptr, n = struct.unpack("<3Q", self.rd(self.batch, 24))
-            if cap == (1 << 63 if self.legacy else U64):
+            self.header = struct.unpack("<3Q", self.rd(self.batch, 24))
+            absent = 1 << 63 if self.legacy else U64
+            if self.batch_regs:
+                # A disconnect drops the accumulator before unlocking. Only
+                # the capacity register carries the None sentinel then.
+                live = tuple(map(uc.reg_read, self.batch_regs))
+                check(live[0] == absent or self.header == live, ("batch snapshot", self.header, live))
+                self.header = live
+            cap, ptr, n = self.header
+            if cap == absent:
                 self.drained = None
             else:
                 check(n <= cap <= 1024, ("batch header", cap, n))
@@ -306,7 +370,12 @@ class Poll(PlayerRoom):
 
     def apply(self, u):
         check(not self.locked() and self.locks == [1, 0], "event dispatch before unlock")
-        if not self.ref:
+        if self.inline_events:
+            check(self.batches == 1 and self.drained is not None and self.applied < self.drained,
+                  "event outside batch")
+            check(u.reg_read(self.cursor) == self.header[1] + 72 * (self.applied + 1),
+                  "inlined event cursor")
+        elif not self.ref:
             check(u.reg_read(DI) == self.slot, "apply receiver")
         self.applied += 1
 
@@ -474,6 +543,8 @@ def main():
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--player", type=Path, required=True, help="unstripped Linux player ELF")
     ap.add_argument("--previous", type=Path, help="earlier Linux player with BrokerTickSummary")
+    ap.add_argument("--inline-events", action="store_true",
+                    help="require the batch and event loop inlined into the broker poll")
     ap.add_argument("--backend-call", action="store_true",
                     help="require a standalone call and checked epilogue instead of the original tail jump")
     args = ap.parse_args()
@@ -488,13 +559,14 @@ def main():
     if args.previous:
         check(Poll(args.previous, previous=True).suite(cases) == reference, "previous player differs")
         print("Previous player: stack result checked (frames, inserted, removed, unexpected, disconnected)")
-    player = Poll(args.player, backend_call=args.backend_call)
+    player = Poll(args.player, backend_call=args.backend_call, inline_events=args.inline_events)
     check(player.suite(cases) == reference, "player differs")
     print(len(reference), "backend frames per Linux image including", len(cases), "broker fixtures")
     transfer = "root call and borrow release" if player.inline else "backend tail call"
     if player.standalone_call:
         transfer = f"standalone call and return, SP delta {player.frame_size:#x}"
-    print(f"Linux reference: backend tail call. Player: {transfer}. Both: broker in rdi, separate connection result")
+    connection = "local event vector" if player.batch_regs else "separate connection result"
+    print(f"Linux reference: backend tail call. Player: {transfer}, {connection}. Both: broker in rdi")
     print("Known difference: GameHeartbeat reaches the reference assertion, players return normally")
 
 

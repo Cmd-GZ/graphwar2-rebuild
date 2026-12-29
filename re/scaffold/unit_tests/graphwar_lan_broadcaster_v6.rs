@@ -116,6 +116,19 @@
             b.process_at(t0 + Duration::from_secs(11)),
             LanTickSummary::default()
         );
+        let mut tick = LanTickSummary {
+            received: 1,
+            expired: 2,
+            broadcast_sent: true,
+            socket_closed_on_error: true,
+        };
+        b.process_io(
+            || panic!("inactive socket read the clock"),
+            |_, _| panic!("inactive socket received"),
+            |_, _, _| panic!("inactive socket sent"),
+            &mut tick,
+        );
+        assert_eq!(tick, LanTickSummary::default());
         assert!(b.get_game_info(&addr(1)).is_some());
         assert_eq!(b.last_broadcast, t0);
     }
@@ -255,7 +268,8 @@
                 "process" => {
                     let mut read = None;
                     let mut sent = None;
-                    let tick = backend.lan_broadcaster.as_mut().unwrap().process_io(
+                    let mut tick = LanTickSummary::default();
+                    backend.lan_broadcaster.as_mut().unwrap().process_io(
                         || now,
                         |_, buf| {
                             read = Some(buf.len());
@@ -276,6 +290,7 @@
                                 Ok(data.len())
                             }
                         },
+                        &mut tick,
                     );
                     assert_eq!(
                         read,

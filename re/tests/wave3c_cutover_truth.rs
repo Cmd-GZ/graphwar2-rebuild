@@ -100,7 +100,7 @@ fn lan_broadcaster_ephemeral_port_sync_and_room_info_accessors() {
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut sent = false;
     while Instant::now() < deadline && lan.rooms.is_empty() {
-        sent |= lan.process().broadcast_sent;
+        sent |= lan.process_observed().broadcast_sent;
         thread::sleep(Duration::from_millis(10));
     }
     assert!(sent);

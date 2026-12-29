@@ -2,7 +2,7 @@
 import unittest
 from types import SimpleNamespace
 
-from broker_tick_return import CONNECTION, backend_epilogue
+from broker_tick_return import CONNECTION, backend_epilogue, merged_events
 from lan_tick_return import LAN, method
 
 
@@ -48,3 +48,40 @@ class PlayerMethods(unittest.TestCase):
         vm.symbols += [(2, f"<gw2_rebuild::{LAN}>::process"), (3, f"gw2_rebuild::{LAN}::process")]
         with self.assertRaises(AssertionError):
             method(vm, LAN, "process", optional=True)
+
+class MergedEvents(unittest.TestCase):
+    @staticmethod
+    def code(connected_call):
+        lock = "r15" if connected_call else "rcx"
+        unlock = [("xchg", f"dword ptr [{lock}], eax"), ("cmp", "eax, 2"), ("je", "slow")]
+        if connected_call:
+            read = [
+                ("mov", "rax, qword ptr [rsp + 0xf8]"),
+                ("movabs", "rcx, 0x8000000000000000"),
+                ("cmp", "rax, rcx"), ("jne", "some"),
+                ("mov", "rsi, qword ptr [rbp - 0x48]"),
+            ]
+        else:
+            read = [("cmp", "rbx, -1"), ("je", "none"), ("nop", ""),
+                    ("mov", "rsi, qword ptr [r13 - 0x48]")]
+        return [SimpleNamespace(address=i, mnemonic=op, op_str=text)
+                for i, (op, text) in enumerate(unlock + unlock + read)]
+
+    def test_require_unlock_and_one_cursor(self):
+        for direct in (True, False):
+            code = self.code(direct)
+            start, load, registers, _ = merged_events(code, direct)
+            self.assertEqual((start, load, len(registers)), (6, len(code) - 1, 0 if direct else 3))
+            for wrong in (code[:-1], code[1:], code + [code[-1]], code[:5] + code[6:]):
+                with self.assertRaises(AssertionError):
+                    merged_events(wrong, direct)
+            with self.assertRaises(AssertionError):
+                merged_events(code, not direct)
+
+    def test_reject_changed_batch_and_tag(self):
+        for direct in (True, False):
+            for index in (3, 4, 6, -1):
+                code = self.code(direct)
+                code[index].op_str = "r11, -2"
+                with self.assertRaises(AssertionError):
+                    merged_events(code, direct)

@@ -379,8 +379,9 @@ def lazy_button_sites(vm, code, sizes, one, text):
         cold = fail - 4
         eq(set(constructors), {normal, cold})
         (guard,) = [p for p, insn in code.items() if insn == ("cbz", f"x8, #{cold - 4:#x}")]
-        # x1 holds the host. Some builds preserve it across both branches.
-        # Another saves just the loader and reuses x19 as the skin cursor.
+        # The host register before the loader guard does not determine
+        # which register walks the names in the nonempty branch.
+        vm.skin_cursor = 27
         vm.host_spilled = code[vm.load + 0x2C] == ("str", "x1, [sp, #0x10]")
         if vm.host_spilled:
             eq(code[guard - 20], ("ldr", "x8, [sp, #0x10]"))
@@ -389,15 +390,25 @@ def lazy_button_sites(vm, code, sizes, one, text):
             eq(code[guard - 8], ("stp", "x9, x10, [sp, #0xa0]"))
             eq(code[guard - 4], ("str", "x8, [sp, #0x70]"))
             vm.button_loader_slot = 0x70
-        elif code[vm.load + 0x3C] == ("mov", "x19, x1"):
-            check_preserved(vm, vm.load + 0x40, guard, 19)
+        elif code[vm.load + 0x38] == ("mov", "x19, x1") or code[vm.load + 0x3C] == ("mov", "x19, x1"):
+            early = code[vm.load + 0x38] == ("mov", "x19, x1")
+            check_preserved(vm, vm.load + (0x3C if early else 0x40), guard, 19)
             eq(code[guard - 16], ("ldp", "x9, x10, [x29, #-0x68]"))
             eq(code[guard - 12], ("ldr", "x8, [x19]"))
-            eq(code[guard - 8], ("str", "x8, [sp, #0x70]"))
             eq(code[guard - 4], ("stp", "x9, x10, [sp, #0xa0]"))
             vm.host_read = guard - 12
-            vm.button_loader_slot = 0x70
-            eq(code[normal - 8], ("ldp", "x24, x25, [x19, #-8]"))
+            if early:
+                eq(code[guard - 8], ("str", "x8, [sp, #0x78]"))
+                eq(code[normal - 36], ("mov", "w19, #0xf0"))
+                eq(code[normal - 20], ("subs", "x19, x19, #0x10"))
+                eq(code[normal - 16], ("add", "x27, x27, #0x10"))
+                eq(code[normal - 8], ("ldp", "x22, x23, [x27, #-8]"))
+                vm.button_loader_slot = 0x78
+            else:
+                eq(code[guard - 8], ("str", "x8, [sp, #0x70]"))
+                eq(code[normal - 8], ("ldp", "x24, x25, [x19, #-8]"))
+                vm.button_loader_slot = 0x70
+                vm.skin_cursor = 19
         else:
             eq(code[vm.load + 0x3C], ("mov", "x20, x1"))
             check_preserved(vm, vm.load + 0x40, guard, 20)
@@ -405,7 +416,7 @@ def lazy_button_sites(vm, code, sizes, one, text):
             eq(code[guard - 8], ("str", "x8, [sp, #0x78]"))
             eq(code[guard + 0x30], ("str", "x20, [sp, #0x10]"))
             vm.button_loader_slot = 0x78
-        name_reg = 24 if vm.host_read else 22
+        name_reg = 24 if vm.skin_cursor == 19 else 22
         eq(code[normal + 12], ("mov", f"x1, x{name_reg}"))
         eq(code[normal + 16], ("mov", f"x2, x{name_reg + 1}"))
         eq(code[normal + 4], ("ldr", f"x0, [sp, #{vm.button_loader_slot:#x}]"))
@@ -983,7 +994,8 @@ class Grid(A64):
                         if no_loader:
                             eq(g(19), self.host)
                         else:
-                            eq((g(24), g(25)), self.pair(g(19) - 8))
+                            key = 24 if self.skin_cursor == 19 else 22
+                            eq((g(key), g(key + 1)), self.pair(g(self.skin_cursor) - 8))
                     else:
                         in_register = no_loader and not self.host_spilled
                         eq(g(20) if in_register else self.rq(sp + 0x10), self.host)
@@ -1005,7 +1017,7 @@ class Grid(A64):
                     eq(x, self.loader + 24)
                     if self.split_buttons and op == "skin" and not self.active:
                         eq(d, u.reg_read(arm.UC_ARM64_REG_FP) - 0x70)
-                        eq((y, z), self.pair(g(19 if self.host_read else 27) - 8))
+                        eq((y, z), self.pair(g(self.skin_cursor) - 8))
                     self.name = self.word(1)
                 eq((self.rq(self.loader + 16), self.rq(self.rc + 16)), (1, MASK))
                 if not self.active:

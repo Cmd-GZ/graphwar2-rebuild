@@ -4,6 +4,36 @@
         LOC_THREAD_BODY, MODULE_PATH, TIME_PROBE_THRESHOLD_SECS, TYPE_NAME,
     };
 
+    #[test]
+    fn polling_overwrites_the_previous_observation() {
+        let mut handler = GraphwarServerBrokerHandler::new();
+        let mut tick = BrokerTickSummary {
+            frames_read: 9,
+            inserted: 4,
+            removed: 3,
+            unexpected: 2,
+            disconnected: true,
+        };
+        handler.process(&mut tick);
+        assert_eq!(tick, BrokerTickSummary::default());
+        let event = serde_json::from_str(&info_event("[::1]:1")).unwrap();
+        handler.process_events(Some(vec![event]), &mut tick);
+        assert_eq!(tick, BrokerTickSummary {
+            frames_read: 1,
+            inserted: 1,
+            ..Default::default()
+        });
+        assert_eq!(handler.len(), 1);
+        handler.process_events(None, &mut tick);
+        assert_eq!(tick, BrokerTickSummary {
+            disconnected: true,
+            ..Default::default()
+        });
+        assert!(handler.is_empty());
+        handler.process_events(Some(Vec::new()), &mut tick);
+        assert_eq!(tick, BrokerTickSummary::default());
+    }
+
     fn addr(s: &str) -> SocketAddr {
         s.parse().unwrap()
     }
@@ -169,7 +199,7 @@
             let r: serde_json::Value = serde_json::from_str(line).unwrap();
             let label = r["case"].as_str().unwrap();
             if r["drained"] == "skipped" {
-                assert_eq!(handler.process(), BrokerTickSummary::default());
+                assert_eq!(handler.process_observed(), BrokerTickSummary::default());
                 continue;
             }
             let wire = &mut client.stream;
@@ -193,7 +223,8 @@
             );
             assert_eq!(r["peeks"], client.stream.peeks, "{label}");
             assert_eq!(r["remaining"], client.stream.data.len(), "{label}");
-            let tick = handler.process_events(events);
+            let mut tick = BrokerTickSummary::default();
+            handler.process_events(events, &mut tick);
             assert_eq!(r["closed"], tick.disconnected, "{label}");
             assert_eq!(r["unexpected"], tick.unexpected > 0, "{label}");
             let mut rooms: Vec<_> = handler.rooms.values().map(|info| &info.room_name).collect();

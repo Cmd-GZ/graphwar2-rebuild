@@ -2,16 +2,15 @@
 //! These helpers do not add fields to the original UDP handler.
 use std::collections::BTreeMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{SocketAddr, UdpSocket};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
-use crate::_scaffold::broker_runtime::BrokerDiagnostics;
+use crate::_scaffold::broker_runtime::{BrokerDiagnostics, BrokerTickSummary};
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
-use crate::_scaffold::broker_runtime::BrokerTickSummary;
 
 // A child being spawned can briefly retain a UDP fd until exec. Keep
 // stdout capture and ephemeral binds outside immediate rebind assertions.
@@ -78,8 +77,22 @@ impl GraphwarLanBroadcasterV6 {
         );
     }
 
+    /// Return diagnostics from a single production poll.
+    pub fn process_observed(&mut self) -> LanTickSummary {
+        let mut tick = LanTickSummary::default();
+        self.process(&mut tick);
+        tick
+    }
+
     pub fn process_at(&mut self, now: Instant) -> LanTickSummary {
-        self.process_with_clock(|| now)
+        let mut tick = LanTickSummary::default();
+        self.process_io(
+            || now,
+            UdpSocket::recv_from,
+            |s, data, addr| s.send_to(data, addr),
+            &mut tick,
+        );
+        tick
     }
 
     pub fn ingest(&mut self, from: SocketAddr, bytes: &[u8], now: Instant) -> bool {
@@ -134,7 +147,7 @@ impl GraphwarBackend {
 
     /// Polls installed LAN and broker network handlers for one frame using the current monotonic clock.
     pub fn process_live_network(&mut self) -> BackendNetworkTickSummary {
-        self.poll_network(GraphwarLanBroadcasterV6::process)
+        self.poll_network(GraphwarLanBroadcasterV6::process_observed)
     }
 
     /// Polls installed LAN and broker network handlers for one frame at explicit timestamp `now`.
@@ -150,7 +163,7 @@ impl GraphwarBackend {
         if let Some(tick) = &lan {
             self.record_lan_diagnostics(tick);
         }
-        let broker = self.broker.as_mut().map(|handler| handler.process());
+        let broker = self.broker.as_mut().map(|handler| handler.process_observed());
         if let Some(tick) = &broker {
             self.record_broker_diagnostics(tick);
         }

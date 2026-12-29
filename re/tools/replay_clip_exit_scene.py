@@ -410,7 +410,7 @@ def switch_edges(frame, library):
     return edges
 
 
-def late_receivers(frame, loads, edges, mode, writer, absent):
+def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None):
     """Prove each receiver comes from the original spill on every inbound path."""
     body = [ins for _, ins in frame]
     indexes = {pc: j for j, (pc, _) in enumerate(frame)}
@@ -426,9 +426,10 @@ def late_receivers(frame, loads, edges, mode, writer, absent):
                 require(pc in indexes, "process branch outside body")
                 parents[indexes[pc]].append(j)
 
-    # This lowering spills once and uses just RBX and RDX as receivers.
     # A caller-saved register may only cross a call after a fresh reload.
     names = {"rbx": ("rbx", "ebx", "bx", "bl", "bh"), "rdx": ("rdx", "edx", "dx", "dl", "dh")}
+    if saved_root is not None:
+        names["r13"] = ("r13", "r13d", "r13w", "r13b")
     proven = set()
 
     def prove(j, reg, visiting):
@@ -440,11 +441,25 @@ def late_receivers(frame, loads, edges, mode, writer, absent):
             op = body[p].split(" ", 1)[0]
             if loads.get(p) == reg:
                 continue
-            if m := re.fullmatch(rf"mov {reg},(rbx|rdx)", body[p]):
+            if (saved_root and reg == "r13" and (p, reg) in visiting
+                    and saved_root[0] < j < p < saved_root[1] and op == "jb"):
+                # This is the signal loop before the spill. Its body has
+                # already been checked backwards. Require the fallthrough
+                # from the prologue too, so the cycle cannot prove itself.
+                require(j - 1 in parents[j] and p == j + 6 and body[j:p - 2] == [
+                    "xor eax,eax", "bt rbx,r14", "setb al", "mov edi,DWORD PTR [r15+rax*4]",
+                ] and body[p - 2].startswith("call ") and body[p - 1] == "add r14d,0xffffffff",
+                        "unexpected root loop")
+                continue
+            if m := re.fullmatch(rf"mov {reg},(rbx|rdx|r13)", body[p]):
                 prove(p, m[1], visiting | {key})
                 continue
+            if reg == "r13" and re.fullmatch(r"xchg QWORD PTR \[rip\+0x[0-9a-f]+\],rbx # .+", body[p]):
+                # The pending-signal exchange changes RBX and memory, not the root.
+                prove(p, reg, visiting | {key})
+                continue
             require(
-                (reg == "rbx" or op != "call")
+                (reg in ("rbx", "r13") or op != "call")
                 and op not in ("mul", "div", "idiv", "cdq", "cqo", "leave", "xchg", "push", "pop")
                 and not re.match(r"(?:add|sub|mov|lea) rsp,", body[p])
                 and (op in ("test", "cmp") or not re.match(
@@ -454,6 +469,65 @@ def late_receivers(frame, loads, edges, mode, writer, absent):
             )
             prove(p, reg, visiting | {key})
         proven.add(key)
+
+    if saved_root is not None:
+        # Ignore unreachable alignment padding, but require each reload
+        # to be reachable from entry and dominated by the single spill.
+        entry, save = saved_root
+        children = [[] for _ in frame]
+        for j, incoming in enumerate(parents):
+            for source in incoming:
+                children[source].append(j)
+
+        def reachable(skip=None):
+            todo, seen = {0}, set()
+            while todo:
+                j = todo.pop()
+                if j == skip:
+                    continue
+                seen.add(j)
+                todo.update(set(children[j]) - seen)
+            return seen
+
+        live = reachable()
+        require((set(loads) | {save}) <= live, "unreachable root spill or reload")
+        require(not (set(loads) - {entry}) & reachable(save), "uninitialized root spill")
+        parents = [[p for p in incoming if p in live] for incoming in parents]
+        # Outgoing call arguments can change rsp between the spill and
+        # later reloads. Track all paths that lead to a use of this slot.
+        used, todo = set(), list(loads)
+        while todo:
+            j = todo.pop()
+            if j not in used:
+                used.add(j)
+                if j != entry:
+                    todo.extend(parents[j])
+        depth, todo = {entry: 0}, [entry]
+        while todo:
+            j = todo.pop()
+            ins, d = body[j], depth[j]
+            if j == save or j in loads:
+                require(d == 0, "shifted root slot")
+            elif ins.startswith("push "):
+                d += 8
+            elif ins == "add rsp,0x20":
+                require(d == 32, "unbalanced process call")
+                d = 0
+            else:
+                require(not re.match(r"(?:pop|leave|enter)\b|\w+ (?:rsp|esp|sp|spl)\b", ins),
+                        "unexpected stack change")
+                if re.search(r"\[rsp(?:\+0x[\da-f])?\]", ins):
+                    require(d == 0 and re.search(r"\bBYTE PTR \[rsp\+0x[0-7]\]", ins),
+                            "overlapping root slot access")
+            for target in children[j]:
+                if target in used:
+                    if target in depth:
+                        require(depth[target] == d, "inconsistent stack depth")
+                    else:
+                        depth[target] = d
+                        todo.append(target)
+        require(used == set(depth), "untraced root slot")
+        prove(save, "r13", set())
 
     def field(pattern):
         pairs = [(j, m[1]) for j, ins in enumerate(body) if (m := re.fullmatch(pattern, ins))]
@@ -486,7 +560,23 @@ def process_receivers(frame, mode, library=None, writer=None, absent=None):
     spill = r"mov QWORD PTR \[rsp\+(0x[0-9a-f]+)\],rdi"
     size = re.fullmatch(r"sub rsp,(0x[0-9a-f]+)", body[i]) if i < len(body) else None
     if not size or i + 1 >= len(body) or not (saved := re.fullmatch(spill, body[i + 1])):
-        return (root_register(frame),) * 4
+        reg = root_register(frame)
+        if reg != "r13" or library is None:
+            return (reg,) * 4
+        require(size and int(size[1], 16) >= 16 and body[i + 1] == "mov r13,rdi",
+                "expected root in r13")
+        slot = "[rsp+0x8]"
+        save = only((j for j, op in enumerate(body) if op == f"mov QWORD PTR {slot},r13"),
+                    "root spill from r13")
+        loads = {i + 1: reg}
+        for j, ins in enumerate(body):
+            if slot in ins and j != save:
+                copy = re.fullmatch(rf"mov (r\w+),QWORD PTR {re.escape(slot)}", ins)
+                require(copy and j > save, "unexpected root slot access")
+                loads[j] = copy[1]
+        require("rbx" in loads.values(), "missing state reload")
+        return late_receivers(frame, loads, switch_edges(frame, library), mode, writer, absent,
+                              saved_root=(i + 1, save))
 
     offset = int(saved[1], 16)
     require(offset % 8 == 0 and offset + 8 <= int(size[1], 16), "invalid root spill")

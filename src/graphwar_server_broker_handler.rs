@@ -104,8 +104,6 @@ fn parse_global_server_address(text: &str) -> Result<SocketAddr, String> {
 
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::broker_runtime::BrokerTickSummary;
-#[cfg(feature = "player-build")]
-type BrokerTickSummary = ();
 
 /// Maintains the asynchronous broker connection and the active global room table.
 #[repr(C)]
@@ -193,12 +191,7 @@ impl GraphwarServerBrokerHandler {
         self.rooms.iter()
     }
 
-    /// Parse and apply a single JSON event string to the room map.
-    pub fn apply_event(&mut self, text: &str) -> Option<Applied> {
-        Some(self.apply(serde_json::from_str(text).ok()?))
-    }
-
-    fn apply(&mut self, event: GraphwarEvent) -> Applied {
+    pub(crate) fn apply(&mut self, event: GraphwarEvent) -> Applied {
         let address = match event {
             GraphwarEvent::GameInfo(event) => {
                 let info = event.game_info;
@@ -220,39 +213,49 @@ impl GraphwarServerBrokerHandler {
     }
 
     /// Drain incoming frames under the connection lock, then apply room table updates.
-    pub fn process(&mut self) -> BrokerTickSummary {
+    pub fn process(&mut self, #[cfg(not(feature = "player-build"))] tick: &mut BrokerTickSummary) {
         let _probe =
             crate::time_probe::TimeProbe::new("src/graphwar_server_broker_handler.rs:94", false);
         let events = {
             let mut connection = self.connection.lock().unwrap();
             let Some(client) = connection.as_mut() else {
-                return Default::default();
+                #[cfg(not(feature = "player-build"))]
+                {
+                    *tick = BrokerTickSummary::default();
+                }
+                return;
             };
             client.process()
         };
-        self.process_events(events)
+        self.process_events(
+            events,
+            #[cfg(not(feature = "player-build"))]
+            tick,
+        );
     }
 
-    pub fn process_events(&mut self, events: Option<Vec<GraphwarEvent>>) -> BrokerTickSummary {
+    fn process_events(
+        &mut self,
+        events: Option<Vec<GraphwarEvent>>,
+        #[cfg(not(feature = "player-build"))] tick: &mut BrokerTickSummary,
+    ) {
         #[cfg(not(feature = "player-build"))]
-        let mut summary = BrokerTickSummary {
-            frames_read: events.as_ref().map_or(0, Vec::len),
-            disconnected: events.is_none(),
-            ..Default::default()
-        };
+        {
+            *tick = BrokerTickSummary {
+                frames_read: events.as_ref().map_or(0, Vec::len),
+                disconnected: events.is_none(),
+                ..Default::default()
+            };
+        }
         if let Some(events) = events {
             for event in events {
                 let _applied = self.apply(event);
                 #[cfg(not(feature = "player-build"))]
-                summary.record(_applied);
+                tick.record(_applied);
             }
         } else {
             self.stop();
             self.rooms.clear();
-        }
-        #[cfg(not(feature = "player-build"))]
-        {
-            summary
         }
     }
 

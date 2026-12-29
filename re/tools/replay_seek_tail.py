@@ -10,9 +10,9 @@ from struct import pack, unpack
 import struct
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-from capstone.x86_const import X86_OP_MEM, X86_REG_R12, X86_REG_RBP, X86_REG_RBX, X86_REG_RIP
+from capstone.x86_const import X86_OP_MEM, X86_REG_R12, X86_REG_RBP, X86_REG_RBX, X86_REG_RIP, X86_REG_RSP
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ
-from unicorn.x86_const import UC_X86_REG_R12 as R12, UC_X86_REG_RBP as BP
+from unicorn.x86_const import UC_X86_REG_R12 as R12, UC_X86_REG_R13 as R13, UC_X86_REG_RBP as BP
 from unicorn.x86_const import UC_X86_REG_RBX as BX, UC_X86_REG_RSP as SP
 import replay_injection_scope as injection
 from event_codec_oracle import replay
@@ -69,12 +69,33 @@ def inline_frame(m, watch, slot):
     [(j, reg, backend)] = [
         (j, root, held)
         for j in range(k - 16, k)
-        for root, held in (("rbx", "r13"), ("r12", "r13"), ("rbp", "r13"), ("rbx", "rbp"))
+        for root, held in (("rbx", "r13"), ("r12", "r13"), ("rbp", "r13"),
+                           ("rbx", "rbp"), ("r13", "rbp"))
         if ops[j] == ("mov", f"{held}, qword ptr [{root} + {slot:#x}]")
     ]
-    # The root is either kept in rbx or spilled from r12 and reloaded at this arm.
+    # The video build can reload the root before jumping past replay input.
     if reg == "rbx":
         assert ("mov", "rbx, rdi") in ops[:10]
+    elif reg == "r13":
+        assert slot == 0x1668 and backend == "rbp"
+        entry = ops[:10].index(("mov", "r13, rdi"))
+        spill = "qword ptr [rsp + 8]"
+        [save] = [n for n in range(j) if ops[n] == ("mov", f"{spill}, r13")]
+        assert entry < save
+        for i in code[entry + 1:save]:
+            assert not {i.reg_name(r) for r in i.regs_access()[1]} & {"r13", "r13d", "r13w", "r13b"}
+        [restore] = [n for n in range(save + 1, j) if ops[n:n + 2] == [
+            ("mov", f"r13, {spill}"), ("je", f"{code[j].address:#x}")
+        ]]
+        assert ops[restore - 1] == ("cmp", "dword ptr [r14], -1")
+        assert ops[j - 1] == ("jmp", f"{code[restore - 1].address:#x}")
+        for i in code[save + 1:restore]:
+            if i.mnemonic != "call":
+                assert X86_REG_RSP not in i.regs_access()[1]
+            for op in i.operands:
+                if op.type == X86_OP_MEM and op.mem.base == X86_REG_RSP:
+                    if op.mem.disp < 16 and op.mem.disp + op.size > 8:
+                        assert (i.mnemonic, i.op_str) == ("mov", f"r13, {spill}")
     else:
         assert ("mov", "r12, rdi") in ops[:10]
         reload_at = j - 1
@@ -101,8 +122,9 @@ def inline_frame(m, watch, slot):
     assert ops[tail + 1] == ("inc", f"qword ptr [{backend} + 0x10]")
 
     if backend == "rbp":
-        entry = ops.index(("mov", "rbx, rdi"))
-        assert not any(X86_REG_RBX in i.regs_access()[1] for i in code[entry + 1 : j])
+        if reg == "rbx":
+            entry = ops.index(("mov", "rbx, rdi"))
+            assert not any(X86_REG_RBX in i.regs_access()[1] for i in code[entry + 1 : j])
         assert not any(X86_REG_RBP in i.regs_access()[1] for i in code[j + 1 : tail + 1])
         empty_reads = [
             ("lea", "r12, [rbp + 0x128]"),
@@ -123,7 +145,7 @@ def inline_frame(m, watch, slot):
         assert ops[k - 5] == ("lea", "r14, [rbp + 0x1f8]")
         assert ops[k - 2 : k] == [("mov", "rdi, r15"), ("mov", "rsi, r14")]
         assert ops[k + 1] == ("mov", "rdi, r14")
-    return code[j].address, stop.address + stop.size, {"rbx": BX, "r12": R12, "rbp": BP}[reg]
+    return code[j].address, stop.address + stop.size, {"rbx": BX, "r12": R12, "rbp": BP, "r13": R13}[reg]
 
 
 class Run:

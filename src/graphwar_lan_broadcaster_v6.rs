@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::lan_runtime::LanTickSummary;
-#[cfg(feature = "player-build")]
-type LanTickSummary = ();
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
@@ -133,26 +131,31 @@ impl GraphwarLanBroadcasterV6 {
     }
 
     /// Polls at most one incoming datagram, prunes expired entries, and sends a due announcement.
-    pub fn process(&mut self) -> LanTickSummary {
+    pub fn process(&mut self, #[cfg(not(feature = "player-build"))] tick: &mut LanTickSummary) {
         let _probe =
             crate::time_probe::TimeProbe::new("src/graphwar_lan_broadcaster_v6.rs:78", false);
-        self.process_with_clock(Instant::now)
+        self.process_io(
+            Instant::now,
+            UdpSocket::recv_from,
+            |s, data, addr| s.send_to(data, addr),
+            #[cfg(not(feature = "player-build"))]
+            tick,
+        );
     }
 
-    pub(crate) fn process_with_clock(&mut self, now: impl Fn() -> Instant) -> LanTickSummary {
-        self.process_io(now, UdpSocket::recv_from, |s, data, addr| {
-            s.send_to(data, addr)
-        })
-    }
-
-    fn process_io(
+    pub(crate) fn process_io(
         &mut self,
         now: impl Fn() -> Instant,
         recv: impl FnOnce(&UdpSocket, &mut [u8]) -> io::Result<(usize, SocketAddr)>,
         send: impl FnOnce(&UdpSocket, &[u8], SocketAddr) -> io::Result<usize>,
-    ) -> LanTickSummary {
+        #[cfg(not(feature = "player-build"))] tick: &mut LanTickSummary,
+    ) {
+        #[cfg(not(feature = "player-build"))]
+        {
+            *tick = LanTickSummary::default();
+        }
         let Some(socket) = &self.socket else {
-            return Default::default();
+            return;
         };
         let mut buf = [0; RECV_BUF];
         let _received = match recv(socket, &mut buf) {
@@ -165,13 +168,11 @@ impl GraphwarLanBroadcasterV6 {
                     format!("LAN broadcast socket error, closing: {err}")
                 );
                 self.stop();
-                #[cfg(feature = "player-build")]
-                return;
                 #[cfg(not(feature = "player-build"))]
-                return LanTickSummary {
-                    socket_closed_on_error: true,
-                    ..Default::default()
-                };
+                {
+                    tick.socket_closed_on_error = true;
+                }
+                return;
             }
         };
 
@@ -184,11 +185,10 @@ impl GraphwarLanBroadcasterV6 {
             self.last_broadcast = now();
         }
         #[cfg(not(feature = "player-build"))]
-        LanTickSummary {
-            received: usize::from(_received),
-            expired: _expired,
-            broadcast_sent: _sent,
-            socket_closed_on_error: false,
+        {
+            tick.received = usize::from(_received);
+            tick.expired = _expired;
+            tick.broadcast_sent = _sent;
         }
     }
 

@@ -16930,7 +16930,7 @@ python3 -B re/tools/research_imports.py --check \
 
 ## 688. 界面、网络与回放模型从哪层引入
 
-〔观测〕从原版七个模块撤下 42 个公开研究名。下表按旧模块下的名字计数，通配符逐名展开。网络层的 `LanTickSummary` 和 `BrokerTickSummary` 改为私下引入，玩家版仍以单元类型表示两处返回值。`broker_runtime` 仅在研究配置下对外开放，`BrokerDiagnostics` 继续限 crate 内使用。
+〔观测〕从原版七个模块撤下 42 个公开研究名。下表按旧模块下的名字计数，通配符逐名展开。网络层的 `LanTickSummary` 和 `BrokerTickSummary` 改为私下引入，当时玩家版仍以单元类型表示两处返回值，后续移除别名见[§694](#694-房间列表轮询如何交出统计)。`broker_runtime` 仅在研究配置下对外开放，`BrokerDiagnostics` 继续限 crate 内使用。
 
 | 旧模块 | `_scaffold` 下的模块 | 名字数 |
 |---|---|---:|
@@ -17076,4 +17076,46 @@ P=.reference/venv/bin/python
 for t in lan_tick_return broker_tick_return; do
   "$P" -B "re/tools/$t.py" --check --player "$PLAYER"
 done
+```
+
+## 694. 房间列表轮询如何交出统计
+
+〔观测〕[§693](#693-后端移交给房间目录时的调用与返回) 的原版调用没有交出可供上层读取的网络统计。玩家版的 LAN 和 Global `process` 现均为 `fn(&mut Self)`，撤下两个 `()` 别名。研究版把两份统计分别写入额外的可变参数，每次覆盖旧观测。无套接字、无连接时也清零。研究侧的 `process_observed` 只轮询一次，`process_at` 仍可指定 LAN 时钟。单条文本注入 `apply_event` 只留给研究侧，实际目录仍在连接锁内接收、解锁后逐项应用。
+
+〔观测〕按[§686](#686-离线对局和关卡工具从哪层引入) 给 `research_imports.py` 加 `--formula --models --root`。除导入路径外，`--models` 现在也编译两条方法指针和单条注入入口。`6ecf12f4` 研究库返回两份统计，当前研究库接收两个相应的输出参数，Linux、Windows GNU 和 Android 玩家库只接受无额外参数的签名。注入入口在两份研究库可用，三个玩家库均报 `E0599`。把仍返回统计的过渡研究库当成当前研究库时，方法签名检查拒绝。
+
+〔观测〕Linux 1.99.1 普通玩家库相对 `7087a2a3` 的 MIR 函数标题由 4,280 条变为 4,278 条。LAN 的 `process_with_clock` 和内部闭包消失，`process` 下增加发送闭包，Global 撤下 `apply_event`。这只统计编译器输出的标题。另行输出 MIR 的两份动态库都能执行 LAN 检查，两份都找不到独立的 `get_game_info`，未完成 Global 对照，不列入下表。
+
+〔观测〕下表为四份正常编译的 Linux 玩家库。每份在模拟时钟和收发下复跑 LAN 9 帧，扰动 7 次返回寄存器，核对 3 份各 213 字节的数据报。Global 各 29 帧，含 24 项事件夹具。[目录探针](../tools/broker_tick_return.py) 须显式指定 `--inline-events`。表中后两列分别是解锁后检查批次和每次读取事件首字的位置。
+
+| 玩家库 | Global 调用点 | 批次 | 事件 |
+|---|---|---|---|
+| 1.99.1 普通 | 根节点 `0x4d3487` | `0x3c7ab8` | `0x3c7b68` |
+| 1.99.1 录像 | 根节点 `0x50d8a1` | `0x4d5e98` | `0x4d5f48` |
+| 1.96.0 v0 | 后端尾跳 `0x4c9d47` | `0x3ddd79` | `0x3ddec3` |
+| 1.96.0 旧式符号 | 后端尾跳 `0x4cdd27` | `0x3db489` | `0x3db5d3` |
+
+〔观测〕1.99.1 在连接收包也内联时，解锁前后核对 `RBX/R13/RBP` 中的容量、指针、长度。断开时仅容量的空值标记有意义。1.96.0 从连接调用交出的局部结果取批次。两种形态都逐次确认已解锁，且游标按每项 72 字节前进。旧三批 12 份库仍按 §693 运行，错用新旧参数被拒。§317 的意外下行 `GameHeartbeat` 差异仍在。〔未知〕原版源码返回类型及调用位置变化的唯一成因，C-37 仍开放。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/lan_tick_return.py --check --player "$PLAYER"
+"$P" -B re/tools/broker_tick_return.py --check --inline-events --player "$PLAYER"
+```
+
+## 695. 外观网格和录像时的接收者
+
+〔观测〕本次 Android ARM64 玩家库在 `0x447400` 将宿主放入 `X19`，`0x447444` 从中取加载器，保存到 `SP+0x78`。非空分支把 `W19` 改作剩余字节数，`0x4474b0` 从 `X27-8` 读名字到 `X22/X23`。[网格检查](../tools/android_grid.py) 分别跟踪宿主和名字游标，仍检查缺加载器分支。与所供原库离线对照 14 个用例，除已单列的引用计数检查外没有轨迹差异。此处未运行 Android 界面。
+
+〔观测〕本次 Linux 1.99.1 录像库在 `0x50cfb1` 将根节点放入 `R13`，处理待发信号后在 `0x50d010` 存入 `RSP+8`。回放输入在 `0x50d4d4` 重新取出根节点，后端借用区间为 `[0x50d56b,0x50d8ab)`，状态检查另经 `RBX` 读取。普通和录像两种库各在改动前后复跑五条跳转轨迹，每次 73 处边界相符。单独对 Android 网格、Linux 跳转各遮掉七处指令，每次只遮一处，均被拒。
+
+〔观测〕[录像退出检查](../tools/replay_clip_exit_scene.py) 对这类序言解析两张跳转表，检查能否绕过保存点到达重载、栈深、槽位覆盖及寄存器改写。离线反例见 `test_replay_clip_exit_scene.py`。原版 Linux 和本次录像客户端从未录制状态各检查 19 帧，已有一次录制时各查 61 帧，均覆盖退出后两帧。仅限所测输入和写入、静音、状态等观测点。
+
+复跑时 `ANDROID` 和 `VIDEO` 指向保留符号的玩家库，`VIDEO_CLIENT` 是已导入并部署录像库的客户端副本，使用本地冻结回放。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/android_grid.py --check --player "$ANDROID"
+"$P" -B re/tools/replay_seek_tail.py --check --player "$VIDEO"
+"$P" -B re/tools/replay_clip_exit_scene.py --check --client "$VIDEO_CLIENT"
 ```

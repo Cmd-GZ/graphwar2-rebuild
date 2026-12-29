@@ -53,6 +53,52 @@ class ClipTraceTests(unittest.TestCase):
             with self.subTest(edges=edges), self.assertRaises(ValueError):
                 inspect(rows, edges)
 
+    def test_root_saved_after_signal_loop(self):
+        rows = [
+            "push r13", "push rbx", "sub rsp,0x28", "mov r13,rdi",
+            "je d", "xchg QWORD PTR [rip+0x10],rbx # a471c0 <pending>",
+            "xor eax,eax", "bt rbx,r14", "setb al", "mov edi,DWORD PTR [r15+rax*4]",
+            "call 400000", "add r14d,0xffffffff", "jb 6",
+            "mov QWORD PTR [rsp+0x8],r13", "mov r13,QWORD PTR [rsp+0x8]",
+            "mov rax,QWORD PTR [r13+0xc8]", "cmp rax,0xffffffffffffffff",
+            "mov rbx,QWORD PTR [rsp+0x8]", "nop",
+            "movzx eax,BYTE PTR [rbx+0x105]", "cmp BYTE PTR [rbx+0x105],0xff",
+            "cmp BYTE PTR [rbx+0x104],0x4", "movzx eax,BYTE PTR [rbx+0x104]",
+            "cmp BYTE PTR [rbx+0x105],0x6",
+        ]
+
+        def inspect(body):
+            with patch("replay_clip_exit_scene.switch_edges", return_value={}):
+                return process_receivers(
+                    list(enumerate(body)), 0x104, "fake.so", 0xC8, "0xffffffffffffffff",
+                )
+
+        self.assertEqual(inspect(rows), ("rbx", "rbx", "rbx", "r13"))
+        args = ["push r11", "push r10", "push rax", "push rbx", "call 500000", "add rsp,0x20"]
+        self.assertEqual(inspect(rows[:17] + args + rows[17:]), ("rbx", "rbx", "rbx", "r13"))
+        for extra in (
+            args[1:], args[:-1], ["je 13", "push rax"], ["mov BYTE PTR [rsp+0xf],al"],
+            ["mov DWORD PTR [rsp+0x7],eax"],
+        ):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                inspect(rows[:17] + extra + rows[17:])
+        for j, op in (
+            (2, "sub rsp,0x8"),
+            (4, "je e"),  # Reach the first reload without the spill.
+            (4, "je 11"),  # Bypass the spill only for the late state reads.
+            (5, "xchg QWORD PTR [rip+0x10],r13 # a471c0 <pending>"),
+            (5, "mov r13d,0x0"),
+            (8, "setb r13b"),
+            (9, "mov edi,DWORD PTR [r15+rax*8]"),
+            (12, "jb 7"),
+            (13, "mov QWORD PTR [rsp+0x8],rbx"),
+            (14, "mov QWORD PTR [rsp+0x8],rax"),
+            (17, "mov rbx,QWORD PTR [rsp+0x10]"),
+            (18, "xor ebx,ebx"),
+        ):
+            with self.subTest(replacement=op), self.assertRaises(ValueError):
+                inspect(rows[:j] + [op] + rows[j + 1 :])
+
     def test_signed_dispatch_needs_two_complete_tables(self):
         rows = []
         for base in (0x100, 0x200):
