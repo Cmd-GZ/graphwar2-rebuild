@@ -159,22 +159,6 @@ impl Team {
             Team::Two => Team::One,
         }
     }
-
-    /// Returns the Godot container node name for this team.
-    pub const fn container(self) -> &'static str {
-        match self {
-            Team::One => "Team1Container",
-            Team::Two => "Team2Container",
-        }
-    }
-
-    /// Returns the `ChangeTeamButton` arrow icon resource path for a row in this team.
-    pub const fn change_icon(self) -> &'static str {
-        match self {
-            Team::One => "res://arrow_right.svg",
-            Team::Two => "res://arrow_left.svg",
-        }
-    }
 }
 
 /// Converts an `enable_play_chat_button(enabled)` flag into the `BaseButton::set_disabled` boolean (`!enabled`).

@@ -1,4 +1,5 @@
 // 开发版 Godot 自测接口。通过 include! 与节点共用模块和私有字段。
+use crate::_scaffold::graphwar_plane_model as model;
 use crate::graphwar_color_manager::{GraphwarColor, TEAM1_COLORS, TEAM2_COLORS, TEAM_POOL_LEN};
 use crate::graphwar_tick_handler::{NANOS_PER_SECOND, NANOS_PER_TICK};
 use std::collections::{BTreeMap, HashMap};
@@ -231,7 +232,7 @@ impl GraphwarPlane {
             .filter(|_| self.diag_get_game_client_present());
         let flip = self.diag_get_mirror_x();
         let parent = self.to_gd().upcast::<Control>();
-        let updated = gp::flush_obstacle_updates(
+        let updated = model::flush_obstacle_updates(
             &mut self.partial_updates,
             || Some((client?, flip)),
             |client, rect, flip| {
@@ -652,13 +653,13 @@ impl GraphwarPlane {
         size: f64,
     ) -> PackedInt32Array {
         let tag = tag.clamp(0, u32::MAX as i64) as u32;
-        if !gp::is_partial_update_tag(tag) {
+        if !model::is_partial_update_tag(tag) {
             godot_warn!(
                 "GraphwarPlane::on_obstacle_partial_update 坏 tag {tag}（原版在这里 panic!）"
             );
             return PackedInt32Array::new();
         }
-        pixels_of(gp::obstacle_partial_update_event(
+        pixels_of(model::obstacle_partial_update_event(
             &mut self.partial_updates,
             tag,
             x,

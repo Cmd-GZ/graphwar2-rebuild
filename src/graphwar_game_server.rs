@@ -555,11 +555,6 @@ impl GameServerData {
         }
         update
     }
-
-    /// Count subscribers registered under `name` on this server's event handler.
-    pub fn room_info_subscriber_count(&self, name: &str) -> usize {
-        self.event_handler.subscriber_count(name)
-    }
 }
 
 /// Callback environment that snapshots five server managers into the shared [`GameInfo`] mutex.
@@ -571,11 +566,6 @@ pub struct RoomInfoUpdate {
 }
 
 impl RoomInfoUpdate {
-    /// Return the nine event names this publisher subscribes to in registration order.
-    pub fn event_names(&self) -> &'static [&'static str] {
-        &ROOM_INFO_UPDATE_EVENTS
-    }
-
     /// Snapshot all nine [`GameInfo`] fields from the server managers and mark `state` updated.
     pub fn call(&self) {
         self.call_for::<TcpListener>();

@@ -195,6 +195,21 @@ pub const EVENT_TAG_BASE: u64 = 0x8000_0000_0000_0000;
 /// Little-endian u64 immediate for `"add_bot_"`.
 pub const ADD_BOT_PREFIX: u64 = 0x5f74_6f62_5f64_6461;
 
+/// UI command keys `add_bot_0`..`add_bot_5` and their corresponding bot difficulty level values.
+pub const ADD_BOT_KEYS: &[(&str, u32)] = &[
+    ("add_bot_0", 3),
+    ("add_bot_1", 10),
+    ("add_bot_2", 25),
+    ("add_bot_3", 100),
+    ("add_bot_4", 250),
+    ("add_bot_5", 1000),
+];
+
+/// Map an `add_bot_N` command key to its bot difficulty level, or `None` if unrecognized.
+pub fn add_bot_value(key: &str) -> Option<u32> {
+    ADD_BOT_KEYS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+}
+
 /// Three events subscribed inline during `GraphwarLocalPlayerManager` construction inside `GraphwarGameClient::new`.
 pub const SUBSCRIBED_EVENTS: &[(&str, Event, u32, u32)] = &[
     ("connected_to_server_event", Event::ConnectedToServer, 0x1c64c2, 0x5179bb),

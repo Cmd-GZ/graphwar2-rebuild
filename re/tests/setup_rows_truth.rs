@@ -76,6 +76,7 @@ fn delayed_player_fields_match_the_original_setup_pass() {
 #[test]
 fn each_setup_entry_template_has_the_original_required_children() {
     let expected = [
+        ("ChangeTeamButton", "GraphwarButton", 1),
         ("PlayerNameLabel", "Label", 1),
         ("RankIcon", "TextureRect", 1),
         ("SoldierIconContainer", "HBoxContainer", 1),
@@ -88,14 +89,16 @@ fn each_setup_entry_template_has_the_original_required_children() {
         include_str!("../recovered-src/GameSetup.tscn"),
         include_str!("../../client/scenes/screens/game_setup.tscn"),
     ];
-    for (team, original, rebuilt) in [
+    for (team, arrow, original, rebuilt) in [
         (
             "Team1",
+            "res://arrow_right.svg",
             include_str!("../recovered-src/team1_entry.tscn"),
             include_str!("../../client/scenes/screens/team1_entry.tscn"),
         ),
         (
             "Team2",
+            "res://arrow_left.svg",
             include_str!("../recovered-src/team2_entry.tscn"),
             include_str!("../../client/scenes/screens/team2_entry.tscn"),
         ),
@@ -104,6 +107,20 @@ fn each_setup_entry_template_has_the_original_required_children() {
             assert!(setup.contains(&format!(
                 r#"[node name="{team}Container" type="VBoxContainer""#
             )));
+        }
+        for scene in [original, rebuilt] {
+            let button = scene
+                .split_once(r#"[node name="ChangeTeamButton" type="GraphwarButton""#)
+                .expect("missing ChangeTeamButton")
+                .1;
+            let icon = button
+                .lines()
+                .take_while(|line| !line.starts_with('['))
+                .find_map(|line| line.strip_prefix("icon = ExtResource("))
+                .and_then(|value| value.strip_suffix(')'))
+                .expect("missing change-team icon");
+            let texture = format!(r#"[ext_resource type="Texture2D" path="{arrow}" id={icon}]"#);
+            assert!(scene.lines().any(|line| line == texture), "{team} {arrow}");
         }
         for (node, class, count) in expected {
             let key = format!(r#"[node name="{node}" type="{class}""#);

@@ -4,12 +4,59 @@ use crate::_scaffold::function_drawer_model::{FunctionDrawerCore, FunctionDrawer
 use crate::graphwar_plane::{
     BOARD_ANTIALIASED, BOARD_COLOR, BOARD_FILLED, BOARD_RECT, BOARD_WIDTH, FULL_CANVAS_RECT,
     PLANE_CHILD_CLASSES, PLANE_READY_EVENTS, RESIZED_HANDLER, RESIZED_SIGNAL, X_SCALE_DIV,
-    Z_OFFSET_AXIS, Z_OFFSET_EFFECT, Z_OFFSET_ENTITY, Z_OFFSET_FUNCTION, flush_obstacle_updates,
-    obstacle_partial_update_event, reset_partial_updates,
+    Z_OFFSET_AXIS, Z_OFFSET_EFFECT, Z_OFFSET_ENTITY, Z_OFFSET_FUNCTION, reset_partial_updates,
 };
+pub use crate::graphwar_plane::obstacle_partial_update_rect as obstacle_rect;
 pub use crate::obstacle_drawer::ObstacleUpdateData as PixelRect;
 
 // Engine-free plane lifecycle and drawing tests.
+
+/// Wire discriminant for `AddObstacleEvent`.
+pub const ENTITY_TAG_A: u32 = 0x28;
+/// Wire discriminant for `DestroyObstacleEvent`.
+pub const ENTITY_TAG_B: u32 = 0x29;
+
+/// Returns `true` if `tag` is an obstacle add or destroy event discriminant.
+#[inline]
+pub fn is_partial_update_tag(tag: u32) -> bool {
+    tag == ENTITY_TAG_A || tag == ENTITY_TAG_B
+}
+
+/// Computes and appends an obstacle dirty rectangle for `tag`, panicking on any non-obstacle tag.
+pub fn obstacle_partial_update_event(
+    rects: &mut Vec<PixelRect>,
+    tag: u32,
+    x: f64,
+    y: f64,
+    size: f64,
+) -> PixelRect {
+    if !is_partial_update_tag(tag) {
+        panic!();
+    }
+    let rect = obstacle_rect(x, y, size);
+    rects.push(rect);
+    rect
+}
+
+/// Flushes queued obstacle dirty rectangles through `update` if non-empty and clears the queue while preserving capacity.
+pub fn flush_obstacle_updates<T>(
+    rects: &mut Vec<PixelRect>,
+    resolve: impl FnOnce() -> Option<(T, bool)>,
+    mut update: impl FnMut(&mut T, &PixelRect, bool),
+) -> usize {
+    if rects.is_empty() {
+        return 0;
+    }
+    let mut count = 0;
+    if let Some((mut target, flip)) = resolve() {
+        for rect in rects.iter() {
+            update(&mut target, rect, flip);
+        }
+        count = rects.len();
+    }
+    rects.clear();
+    count
+}
 
 /// Opaque handle representing a child node instance in engine-independent models.
 pub type NodeRef = u64;

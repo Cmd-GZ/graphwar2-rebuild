@@ -446,10 +446,6 @@ impl GraphwarBackend {
         )
     }
 
-    pub fn is_live_broker_connected(&self) -> bool {
-        self.broker.as_ref().is_some_and(|h| h.is_live_connected())
-    }
-
     /// Allocates a subscription ID, records `(name, callback)` in `self.subscriptions`, and attaches a proxy to `self.client` if active.
     pub fn subscribe_to_event(
         &mut self,
@@ -683,16 +679,6 @@ impl GraphwarBackend {
             }
             _ => {}
         }
-    }
-
-    /// Returns `true` if a game client is currently installed.
-    pub fn has_client(&self) -> bool {
-        self.client.is_some()
-    }
-
-    /// Returns `true` if both a game client and a replay player are currently installed.
-    pub fn is_replay_active(&self) -> bool {
-        self.client.is_some() && self.replay.is_some()
     }
 }
 

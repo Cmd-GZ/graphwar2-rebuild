@@ -1,5 +1,7 @@
 //! Reverse-engineering audit metadata for `graphwar_game_server`.
 
+use crate::graphwar_game_server::{GameServerData, RoomInfoUpdate, ROOM_INFO_UPDATE_EVENTS};
+
 /// Byte offset of the cached port discriminant in the ARM64 `GraphwarGameServer` layout.
 pub const PORT_FLAG_OFFSET: usize = 0x74;
 /// Byte offset of the cached `u16` port value in the ARM64 `GraphwarGameServer` layout.
@@ -17,3 +19,17 @@ pub const ROOM_INFO_UPDATE_CLOSURE_ARM64: u64 = 0x4820a8;
 pub const ROOM_INFO_UPDATE_CLOSURE_X86_SIZE: usize = 0x8f9;
 /// Android ARM64 symbol size in bytes of the room info update closure.
 pub const ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE: usize = 0x8d4;
+
+impl GameServerData {
+    /// Count subscribers registered under `name` on this server's event handler.
+    pub fn room_info_subscriber_count(&self, name: &str) -> usize {
+        self.event_handler.subscriber_count(name)
+    }
+}
+
+impl RoomInfoUpdate {
+    /// Return the nine event names this publisher subscribes to in registration order.
+    pub fn event_names(&self) -> &'static [&'static str] {
+        &ROOM_INFO_UPDATE_EVENTS
+    }
+}

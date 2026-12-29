@@ -1,5 +1,7 @@
     use super::*;
-    use crate::_scaffold::graphwar_plane_model::PixelRect;
+    use crate::_scaffold::graphwar_plane_model::{
+        is_partial_update_tag, PixelRect, ENTITY_TAG_A, ENTITY_TAG_B,
+    };
 
     #[test]
     fn canvas_and_curve_use_their_own_size_even_at_zero_width() {
@@ -49,7 +51,7 @@
     fn partial_update_rect_matches_the_hand_computed_pixels() {
         // (5, 5) → (600, 400)；半宽 = ceil(1.5)*20 = 40。
         let mut plane = crate::_scaffold::graphwar_plane_model::PlaneIntent::new();
-        let r = plane.on_obstacle_partial_update(gp::ENTITY_TAG_A, 5.0, 5.0, 1.5);
+        let r = plane.on_obstacle_partial_update(ENTITY_TAG_A, 5.0, 5.0, 1.5);
         assert_eq!(
             r,
             PixelRect {
@@ -62,10 +64,10 @@
         assert_eq!((r.width(), r.height()), (80, 80), "0x4be41f");
         assert_eq!(plane.partial_updates.len(), 1);
         // 第二个合法 tag 也收。
-        plane.on_obstacle_partial_update(gp::ENTITY_TAG_B, -5.0, -5.0, 0.5);
+        plane.on_obstacle_partial_update(ENTITY_TAG_B, -5.0, -5.0, 0.5);
         assert_eq!(plane.partial_updates.len(), 2);
-        assert!(!gp::is_partial_update_tag(0));
-        assert!(!gp::is_partial_update_tag(0x27));
+        assert!(!is_partial_update_tag(0));
+        assert!(!is_partial_update_tag(0x27));
     }
 
     /// `ready_plan()` 给出的信号名 / 处理者名 / 3 个事件名就是本类用的那几个字符串。
@@ -87,7 +89,7 @@
         let mut plane = crate::_scaffold::graphwar_plane_model::PlaneIntent::new();
         assert_eq!(plane.process_plan(), (0, false));
         for count in 1..=3 {
-            plane.on_obstacle_partial_update(gp::ENTITY_TAG_A, 0., 0., 0.5);
+            plane.on_obstacle_partial_update(ENTITY_TAG_A, 0., 0., 0.5);
             assert_eq!(plane.process_plan(), (count, true));
         }
     }

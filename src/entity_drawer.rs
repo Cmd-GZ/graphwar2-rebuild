@@ -506,7 +506,11 @@ impl EntityDrawer {
             ) else {
                 continue;
             };
-            self.draw_arcs(i64::from(id), input);
+            self.draw_arcs(
+                #[cfg(not(feature = "player-build"))]
+                i64::from(id),
+                input,
+            );
             if let Some(owner) = soldiers.get_soldier_owner(id) {
                 if local.is_local_player(owner) && !bots.is_computer_player(owner) {
                     self.draw_arrows(input);
@@ -515,10 +519,14 @@ impl EntityDrawer {
         }
     }
 
-    fn draw_arcs(&mut self, _id: i64, input: entity_drawer::EntityRingInput) {
+    fn draw_arcs(
+        &mut self,
+        #[cfg(not(feature = "player-build"))] id: i64,
+        input: entity_drawer::EntityRingInput,
+    ) {
         use entity_drawer::{ARC_ANTIALIASED, ARC_POINT_COUNT, ARC_WIDTH};
         #[cfg(not(feature = "player-build"))]
-        self.diag_push_drawn_id(_id);
+        self.diag_push_drawn_id(id);
 
         let center = Vector2::new(input.center.x as f32, input.center.y as f32);
         let radius = entity_drawer::drawn_radius(input.pos_radius) as f32;

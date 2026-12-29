@@ -1774,6 +1774,7 @@ impl CommandBusHost for GraphwarRootNode {
     }
 
     fn on_enable_play_chat_button(&mut self, enabled: bool) {
+        #[cfg(not(feature = "player-build"))]
         if self.has_demo_wiring() {
             return;
         }
@@ -1784,6 +1785,7 @@ impl CommandBusHost for GraphwarRootNode {
     }
 
     fn on_setup_clear_state(&mut self) {
+        #[cfg(not(feature = "player-build"))]
         if self.has_demo_wiring() {
             return;
         }
@@ -1925,11 +1927,6 @@ pub struct GraphwarRootNode {
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarRootNode {
-    #[cfg(feature = "player-build")]
-    fn has_demo_wiring(&self) -> bool {
-        false
-    }
-
     pub fn get_texture_loader(&self) -> Rc<RefCell<GraphwarTextureLoader>> {
         Rc::clone(&self.texture_loader)
     }
@@ -2159,6 +2156,7 @@ impl GraphwarRootNode {
         Self::process_video_capture(self);
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn is_demo_wired(&self) -> bool {
         self.has_demo_wiring()
     }
@@ -2557,6 +2555,9 @@ impl INode for GraphwarRootNode {
             self.process_replay_button_pressed(events);
         }
 
+        #[cfg(feature = "player-build")]
+        self.pump_live_backend_frame();
+        #[cfg(not(feature = "player-build"))]
         if !self.is_demo_wired() {
             self.pump_live_backend_frame();
         }

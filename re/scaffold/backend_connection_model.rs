@@ -1,6 +1,16 @@
 // Transport overrides for standalone clients and session diagnostics.
 
 impl GraphwarBackend {
+    /// Returns `true` if a game client is currently installed.
+    pub fn has_client(&self) -> bool {
+        self.client.is_some()
+    }
+
+    /// Returns `true` if both a game client and a replay player are currently installed.
+    pub fn is_replay_active(&self) -> bool {
+        self.client.is_some() && self.replay.is_some()
+    }
+
     #[cfg(feature = "gdext-bindings")]
     pub(crate) fn network_client(
         addr: std::net::SocketAddr,
@@ -31,6 +41,10 @@ impl GraphwarBackend {
 
 #[cfg(not(feature = "player-build"))]
 impl GraphwarBackend {
+    pub fn is_live_broker_connected(&self) -> bool {
+        self.broker.as_ref().is_some_and(|h| h.is_live_connected())
+    }
+
     fn offline_client(
         addr: std::net::SocketAddr,
         config: Rc<RefCell<GraphwarPlayerConfig>>,

@@ -214,7 +214,7 @@ pub struct ThreadData {
     pub soldier_id: u32,
 }
 
-#[cfg(feature = "gdext-bindings")]
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 impl ThreadData {
     /// Checks whether the background worker thread is still running.
     pub(crate) fn worker_is_running(&self) -> bool {
@@ -672,6 +672,7 @@ impl GraphwarComputerPlayerManager {
         self.bots.retain(|&id, _| id != entity_id);
     }
 
+    #[cfg(not(feature = "player-build"))]
     pub fn ready_count(&self) -> usize {
         self.bots.values().filter(|b| b.can_think()).count()
     }

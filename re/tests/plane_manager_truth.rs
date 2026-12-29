@@ -8,7 +8,7 @@ use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;
-use gw2_rebuild::_scaffold::graphwar_plane_model::{PixelRect, PlaneIntent};
+use gw2_rebuild::_scaffold::graphwar_plane_model::{self as model, PixelRect, PlaneIntent};
 use gw2_rebuild::graphwar_plane::self as gp;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
@@ -111,7 +111,7 @@ fn partial_update_matches_native_rects_and_panic_gate() {
         let tag = u32::try_from(row.tag).unwrap_or(62);
         let actual = std::panic::catch_unwind(|| {
             let mut rects = vec![];
-            let rect = gp::obstacle_partial_update_event(&mut rects, tag, x, y, r);
+            let rect = model::obstacle_partial_update_event(&mut rects, tag, x, y, r);
             assert_eq!(rects, [rect]);
             corners(rect)
         });
@@ -206,7 +206,7 @@ fn obstacle_callbacks_match_native_order_and_per_frame_uploads() {
             let queued: Vec<_> = rects.iter().map(std::ptr::from_ref).collect();
             let mut draws = vec![];
             let mut reads = 0;
-            let uploads = gp::flush_obstacle_updates(
+            let uploads = model::flush_obstacle_updates(
                 rects,
                 || {
                     row.client.then(|| {

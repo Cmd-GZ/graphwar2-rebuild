@@ -704,7 +704,22 @@ fn command_bus_executes_key_branches_and_edge_cases() {
     process_button_pressed(&mut st, &mut rec, "add_bot");
     assert_eq!(rec.ops, vec!["popup:AddBotPopUp"]);
 
-    for (tier, &strength) in ADD_BOT_STRENGTHS.iter().enumerate() {
+    // Read the six call-site immediates independently of the command dispatcher.
+    #[derive(serde::Deserialize)]
+    struct BotRequest {
+        index: Option<usize>,
+        level: u32,
+    }
+    let mut levels = [None; 6];
+    for line in include_str!("../fixtures/add_bot_requests.jsonl").lines() {
+        let BotRequest { index, level } = serde_json::from_str(line).unwrap();
+        if let Some(tier) = index {
+            assert_eq!(ADD_BOT_STRENGTHS[tier], level);
+            levels[tier] = Some(level);
+        }
+    }
+    for (tier, strength) in levels.into_iter().enumerate() {
+        let strength = strength.expect("missing add-bot call site");
         rec.ops.clear();
         let key = format!("add_bot_{tier}");
         process_button_pressed(&mut st, &mut rec, &key);

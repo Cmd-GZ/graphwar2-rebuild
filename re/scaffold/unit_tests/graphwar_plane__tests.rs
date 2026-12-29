@@ -1,5 +1,8 @@
     use super::*;
-    use crate::_scaffold::graphwar_plane_model::{PixelRect, PlaneIntent};
+    use crate::_scaffold::graphwar_plane_model::{
+        is_partial_update_tag, obstacle_partial_update_event, obstacle_rect, PixelRect, PlaneIntent,
+        ENTITY_TAG_A,
+    };
     use crate::_scaffold::re_meta::graphwar_plane::{
         DRAW_LINE_CALLS_IN_PLANE, DRAW_LINE_SLOT, DRAW_RECT_SLOT, DRAW_SET_TRANSFORM_SLOT,
         ON_RESIZED_CHILD_OFFSETS, ON_RESIZED_ENGINE_SLOTS, PLANE_FUNCS, PLANE_GDEXT_ENTRIES,

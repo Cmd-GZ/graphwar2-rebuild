@@ -89,21 +89,6 @@ impl GraphwarGameClient {
     }
 }
 
-/// UI command keys `add_bot_0`..`add_bot_5` and their corresponding bot difficulty level values.
-pub const ADD_BOT_KEYS: &[(&str, u32)] = &[
-    ("add_bot_0", 3),
-    ("add_bot_1", 10),
-    ("add_bot_2", 25),
-    ("add_bot_3", 100),
-    ("add_bot_4", 250),
-    ("add_bot_5", 1000),
-];
-
-/// Map an `add_bot_N` command key to its bot difficulty level, or `None` if unrecognized.
-pub fn add_bot_value(key: &str) -> Option<u32> {
-    ADD_BOT_KEYS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
-}
-
 /// Core game client owning the shared event queue, event handler, and 22-manager module container.
 #[repr(C)]
 pub struct GraphwarGameClient {

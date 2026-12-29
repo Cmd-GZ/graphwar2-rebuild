@@ -388,19 +388,13 @@ fn add_and_remove_soldier_saturate() {
     assert_eq!(q.soldiers, 0);
 }
 
-/// `ChangeTeamButton` 换到对面；两个容器的名字是 `get_node` 实参（逐位：0x1c2d7f/0x1c2d8d）。
 #[test]
 fn change_team_flips_between_the_two_containers() {
-    assert_eq!(Team::One.container(), "Team1Container");
-    assert_eq!(Team::Two.container(), "Team2Container");
     let mut p = PlayerEntry::human("user", Team::Two, 1);
     p.change_team();
     assert_eq!(p.team, Team::One);
     p.change_team();
     assert_eq!(p.team, Team::Two);
-    // 图标只在 .tscn 里（.so 无字面量）⇒ 推断档，但方向不能反
-    assert_eq!(Team::One.change_icon(), "res://arrow_right.svg");
-    assert_eq!(Team::Two.change_icon(), "res://arrow_left.svg");
 }
 
 /// Bot 的难度档 0..=5（`AddBotPopUp` 六个按钮），超界钳位；人类没有难度档。

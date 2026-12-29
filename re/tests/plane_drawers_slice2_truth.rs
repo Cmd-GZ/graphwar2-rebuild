@@ -49,11 +49,11 @@ use gw2_rebuild::graphwar_mode_manager::{FunctionMode, GraphwarModeManager, Time
 use gw2_rebuild::graphwar_name_manager::GraphwarNameManager;
 use gw2_rebuild::_scaffold::obstacle_probe::ObstacleTable;
 use gw2_rebuild::_scaffold::graphwar_plane_model::{
-    GraphwarPlaneCore, PixelRect, PlaneDrawContext, PlaneHost,
+    GraphwarPlaneCore, PixelRect, PlaneDrawContext, PlaneHost, ENTITY_TAG_A, ENTITY_TAG_B,
 };
 use gw2_rebuild::graphwar_plane::{
     self, obstacle_partial_update_rect, BOARD_ANTIALIASED, BOARD_COLOR, BOARD_FILLED, BOARD_RECT,
-    BOARD_WIDTH, ENTITY_TAG_A, ENTITY_TAG_B, FULL_CANVAS_RECT, PLANE_CHILD_CLASSES,
+    BOARD_WIDTH, FULL_CANVAS_RECT, PLANE_CHILD_CLASSES,
     PLANE_READY_EVENTS, RESIZED_HANDLER, RESIZED_SIGNAL, Z_OFFSET_AXIS, Z_OFFSET_EFFECT,
     Z_OFFSET_ENTITY, Z_OFFSET_FUNCTION, Z_OFFSET_OBSTACLE,
 };

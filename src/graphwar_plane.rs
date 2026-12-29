@@ -39,35 +39,6 @@ pub fn to_pixel(x: f64, y: f64) -> (i32, i32) {
     (px as i32, py as i32)
 }
 
-/// Wire discriminant for `AddObstacleEvent`.
-pub const ENTITY_TAG_A: u32 = 0x28;
-/// Wire discriminant for `DestroyObstacleEvent`.
-pub const ENTITY_TAG_B: u32 = 0x29;
-
-/// Returns `true` if `tag` is an obstacle add or destroy event discriminant.
-#[inline]
-pub fn is_partial_update_tag(tag: u32) -> bool {
-    tag == ENTITY_TAG_A || tag == ENTITY_TAG_B
-}
-
-pub use obstacle_partial_update_rect as obstacle_rect;
-
-/// Computes and appends an obstacle dirty rectangle for `tag`, panicking on any non-obstacle tag.
-pub fn obstacle_partial_update_event(
-    rects: &mut Vec<ObstacleUpdateData>,
-    tag: u32,
-    x: f64,
-    y: f64,
-    size: f64,
-) -> ObstacleUpdateData {
-    if !is_partial_update_tag(tag) {
-        panic!();
-    }
-    let rect = obstacle_rect(x, y, size);
-    rects.push(rect);
-    rect
-}
-
 /// Extracts the pixel dirty rectangle from an `AddObstacle` or `DestroyObstacle` event.
 pub fn queued_obstacle_rect(event: &crate::graphwar_event::GraphwarEvent) -> ObstacleUpdateData {
     use crate::graphwar_event::GraphwarEvent::{AddObstacle, DestroyObstacle};
@@ -84,26 +55,6 @@ pub fn queued_obstacle_rect(event: &crate::graphwar_event::GraphwarEvent) -> Obs
         }) => obstacle_partial_update_rect(pos_x, pos_y, radius),
         _ => panic!(),
     }
-}
-
-/// Flushes queued obstacle dirty rectangles through `update` if non-empty and clears the queue while preserving capacity.
-pub fn flush_obstacle_updates<T>(
-    rects: &mut Vec<ObstacleUpdateData>,
-    resolve: impl FnOnce() -> Option<(T, bool)>,
-    mut update: impl FnMut(&mut T, &ObstacleUpdateData, bool),
-) -> usize {
-    if rects.is_empty() {
-        return 0;
-    }
-    let mut count = 0;
-    if let Some((mut target, flip)) = resolve() {
-        for rect in rects.iter() {
-            update(&mut target, rect, flip);
-        }
-        count = rects.len();
-    }
-    rects.clear();
-    count
 }
 
 /// Clears `rects` without releasing capacity and pushes a single full-canvas dirty rectangle.
@@ -343,6 +294,7 @@ impl GraphwarPlane {
 #[cfg(feature = "gdext-bindings")]
 #[godot_api]
 impl GraphwarPlane {
+    #[cfg(not(feature = "player-build"))]
     pub fn entity_drawer(&self) -> Gd<EntityDrawer> {
         self.entity_drawer.clone()
     }
@@ -366,7 +318,11 @@ impl GraphwarPlane {
         }
     }
 
-    fn feed_functions_from(&mut self, client: &GraphwarGameClient, draw_heads: bool) {
+    fn feed_functions_from(
+        &mut self,
+        client: &GraphwarGameClient,
+        #[cfg(not(feature = "player-build"))] draw_heads: bool,
+    ) {
         let functions = client.get_module::<GraphwarFunctionManager>();
         let functions = functions.borrow();
         let soldiers = client.get_module::<SoldierTable>();
@@ -396,10 +352,12 @@ impl GraphwarPlane {
             #[cfg(not(feature = "player-build"))]
             self.diag_record_function_update(id, before);
         }
-        if draw_heads {
-            let mut canvas = self.base_mut().clone();
-            self.function_drawer.draw(&mut canvas);
+        #[cfg(not(feature = "player-build"))]
+        if !draw_heads {
+            return;
         }
+        let mut canvas = self.base_mut().clone();
+        self.function_drawer.draw(&mut canvas);
     }
 
     /// Handles `resized` by syncing child drawer sizes and resetting obstacle dirty updates to the full canvas.
@@ -623,7 +581,11 @@ impl IControl for GraphwarPlane {
             self.diag_add_rects(1);
             self.diag_reconcile_lines(Some(client));
         }
-        self.feed_functions_from(client, true);
+        self.feed_functions_from(
+            client,
+            #[cfg(not(feature = "player-build"))]
+            true,
+        );
         let modes = client.get_module::<GraphwarModeManager>();
         let axis_mode = modes.borrow().axis_mode;
         self.axis_drawer.bind_mut().axis_mode = axis_mode.as_u8();

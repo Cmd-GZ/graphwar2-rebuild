@@ -18576,3 +18576,24 @@ cargo rustdoc --offline --locked --lib -p gw2-rebuild --no-default-features --fe
 "$P" -B re/tools/campaign_observation_controls.py --check --player "$SO"
 PYTHONPATH=re/tools "$P" -B -m unittest test_campaign_roundtrip
 ```
+
+## 760. 玩家版的诊断查询和两份队伍场景
+
+〔观测〕以 `e335d273` 为基线，用同一份 Linux rustc 1.99.1 生成含私有项的普通玩家版文档。取所有结构体和枚举的 `method.` 锚点，并对照源码里的条件编译。共少 12 个方法锚点、3 个常量页、4 个函数页，另少一个重导出和两个形参。这些是本工程构建表面的变化，不计作新指认的原版函数。
+
+| 位置 | 玩家版变化 | 保留的路径 |
+|---|---|---|
+| 后端、服务器和机器人 | 三个后端查询、两个房间订阅查询、`worker_is_running` 和 `ready_count` 不再编入 | [后端模型](../scaffold/backend_connection_model.rs)和[服务器元数据](../scaffold/re_meta/graphwar_game_server.rs)等仍供研究测试取值。保留实际房间端口和目录运行状态的读取。 |
+| 根节点和客户端 | 去掉演示接线的恒假分支与中转方法。加机器人键名表和查表函数移入[研究模块](../scaffold/re_meta/graphwar_game_client.rs) | 每帧直接推进后端。六个按钮仍由根节点匹配。 |
+| 组队 | 去掉 `Team::container`、`Team::change_icon` 两个只有测试取用的查询 | [场景测试](../tests/setup_rows_truth.rs)直接检查两个容器和按钮图标的资源绑定。 |
+| 棋盘和实体 | 数字标签、判别、填表和通用刷新函数移入[棋盘模型](../scaffold/graphwar_plane_model.rs)。取绘制器的诊断入口、弧线诊断 ID 和跳过线头的参数只在研究侧使用 | 保留实际接收 `GraphwarEvent` 的同名 `GraphwarPlane::obstacle_partial_update_event` 方法、贴图刷新与绘制。 |
+
+〔逐位〕两份队伍行场景各与回收件相同。`ChangeTeamButton` 分别绑定 `arrow_right.svg` 和 `arrow_left.svg`。另从原件 Linux `0x3b31bb`、`0x3b3679`、`0x3b397a`、`0x3b3eb9`、`0x3b40d9`、`0x3b41f1` 的调用点取六档 3、10、25、100、250、1000。重放[64 条请求](../fixtures/add_bot_requests.jsonl)，Linux `0x516970` 核对序列化，Android `0x408e7c` 与 macOS 两架构核对事件投影。[根节点命令测试](../tests/root_foundation_truth.rs)改由夹具逐档给出期望，避免与实现共用一张表。
+
+〔观测〕Linux x86-64、Windows GNU x86-64 和 Android ARM64 三个玩家配置各自仍能编译同一批 43 套研究集成测试，另外 121 套不能在此配置编译。这里对照的是可编译套件名，不把它们计作三平台实跑。〔未知〕没有核实仓外 Rust 调用者。诊断查询的原有导入位置不保证兼容。源码边界仍须按原件单独裁决。
+
+```bash
+cargo rustdoc --offline --locked --lib -p gw2-rebuild --no-default-features --features player-build -- --document-private-items
+"$P" -B re/tools/add_bot_oracle.py --check
+cargo test --offline --test setup_rows_truth --test root_foundation_truth
+```
