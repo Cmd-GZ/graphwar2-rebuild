@@ -214,15 +214,37 @@
 
     /// Windows `0x180134294..0x180134353`：elapsed - accum 下溢必须 panic。
     #[test]
-    #[should_panic(expected = "overflow when subtracting durations")]
     fn fractional_tick_panics_when_elapsed_is_below_accum() {
+        fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+            if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                (*payload
+                    .downcast_ref::<&str>()
+                    .expect("expected string panic payload"))
+                .to_string()
+            }
+        }
+
+        let expected = panic_message(
+            std::panic::catch_unwind(|| {
+                let _ = std::hint::black_box(Duration::ZERO) - Duration::from_nanos(1);
+            })
+            .expect_err("Duration::sub underflow must panic"),
+        );
         let mut h = GraphwarTickHandler::default();
         for _ in 0..5 {
             h.tick();
         }
         h.set_elapsed_time(Duration::new(0, 0)); // Instant 差为零，但 Duration 累加器已非零
         assert_eq!(h.get_time_to_tick(), Some(TICK * 6));
-        h.get_fractional_tick();
+        let got = panic_message(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                h.get_fractional_tick();
+            }))
+            .expect_err("get_fractional_tick must panic when elapsed < accum"),
+        );
+        assert_eq!(got, expected);
     }
 
     /// Windows should_tick `0x1801340b4/b9/bf`：Some(ZERO) 与 None 的 nanos 哨兵不同。

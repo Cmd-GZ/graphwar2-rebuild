@@ -1237,16 +1237,35 @@ def init_starter_pack(dest, empty=False, include_optional=False, fallback_font=N
 
 def discover_godot(explicit=None):
     """Locate a local Godot 4.7.x binary for Route B asset compilation."""
+    supplied = explicit or os.environ.get("GODOT")
+    if supplied:
+        raw = str(supplied)
+        cand = Path(shutil.which(raw) or raw).expanduser()
+        if sys.platform == "darwin" and cand.is_dir() and cand.suffix.lower() == ".app":
+            cand = cand / "Contents/MacOS/Godot"
+        if not cand.is_file():
+            raise PackError(f"找不到指定的 Godot 4.7 可执行文件：{cand}")
+        try:
+            ver = subprocess.check_output(
+                [str(cand), "--headless", "--version"],
+                stderr=subprocess.STDOUT,
+                timeout=20,
+            ).decode("utf-8", "replace").strip()
+        except (OSError, subprocess.SubprocessError) as error:
+            raise PackError(f"无法执行指定的 Godot 可执行文件 {cand}：{error}") from error
+        if not ver.startswith("4.7."):
+            first = ver.splitlines()[0] if ver else "未知"
+            raise PackError(f"编译自定义资源包需要 Godot 4.7，但指定的 {cand} 版本为：{first}")
+        return str(cand)
+
     candidates = []
-    if explicit:
-        candidates.append(Path(explicit).expanduser())
-    if os.environ.get("GODOT"):
-        candidates.append(Path(os.environ["GODOT"]).expanduser())
     # Match the platform-specific directory populated by the one-click build.
     from client_toolchain import ENGINE
     cached = ROOT / ".gw2-build/tools" / ENGINE
     if ENGINE.endswith(".exe"):
         candidates.append(cached / (ENGINE[:-4] + "_console.exe"))
+    if sys.platform == "darwin":
+        candidates.append(cached / "Godot.app/Contents/MacOS/Godot")
     candidates.extend((
         cached / ENGINE,
         ROOT / ".reference/godot/Godot_v4.7.2-stable_linux.x86_64",
@@ -1261,6 +1280,7 @@ def discover_godot(explicit=None):
             candidates.append(Path(found))
 
     seen = set()
+    skipped = []
     for cand in candidates:
         key = str(cand)
         if key in seen or not cand.is_file():
@@ -1276,8 +1296,11 @@ def discover_godot(explicit=None):
             continue
         if ver.startswith("4.7."):
             return str(cand)
+        first = ver.splitlines()[0] if ver else "未知"
+        skipped.append(f"{cand} ({first})")
+    detail = f"（已跳过不兼容版本：{'；'.join(skipped)}）" if skipped else ""
     raise PackError(
-        "编译自定义资源包需要 Godot 4.7 可执行文件；请传入 --godot /path/to/godot 或设置环境变量 GODOT"
+        f"编译自定义资源包需要 Godot 4.7 可执行文件{detail}；请传入 --godot /path/to/godot 或设置环境变量 GODOT"
     )
 
 

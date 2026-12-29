@@ -283,6 +283,42 @@ class AssetPackUnitTests(unittest.TestCase):
             self.assertEqual(args.pack, self.tmp)
             self.assertTrue(args.fill_missing)
 
+    def test_discover_godot_rejects_explicit_mismatch_and_reports_skipped_versions(self):
+        wrong = self.tmp / "godot-4.8"
+        wrong.touch()
+        cached_root = self.tmp / "repo"
+        cached_bin = cached_root / ".gw2-build/tools/Godot_v4.7.2-stable_linux.x86_64/Godot_v4.7.2-stable_linux.x86_64"
+        cached_bin.parent.mkdir(parents=True)
+        cached_bin.touch()
+
+        def fake_version(cmd, **_kwargs):
+            return b"4.7.2.stable.official\n" if Path(cmd[0]) == cached_bin else b"4.8.stable.arch_linux\n"
+
+        with patch.object(asset_pack, "ROOT", cached_root), \
+                patch("client_toolchain.ENGINE", "Godot_v4.7.2-stable_linux.x86_64"), \
+                patch("subprocess.check_output", side_effect=fake_version):
+            # Explicit --godot or GODOT env with an incompatible version must fail instead of falling back.
+            with patch.dict(os.environ, GODOT=""), \
+                    self.assertRaisesRegex(pck_extract.PackError, r"4\.8\.stable\.arch_linux"):
+                asset_pack.discover_godot(wrong)
+            with patch.dict(os.environ, GODOT=str(wrong)), \
+                    self.assertRaisesRegex(pck_extract.PackError, r"4\.8\.stable\.arch_linux"):
+                asset_pack.discover_godot()
+            with patch.dict(os.environ, GODOT=""), \
+                    self.assertRaisesRegex(pck_extract.PackError, "找不到指定的 Godot 4.7"):
+                asset_pack.discover_godot(self.tmp / "nonexistent-godot")
+
+        # Auto-discovery with only an incompatible PATH binary reports the skipped version.
+        empty_root = self.tmp / "empty-repo"
+        empty_root.mkdir()
+        with patch.object(asset_pack, "ROOT", empty_root), \
+                patch("client_toolchain.ENGINE", "Godot_v4.7.2-stable_linux.x86_64"), \
+                patch.dict(os.environ, GODOT=""), \
+                patch("shutil.which", side_effect=lambda n: str(wrong) if n == "godot" else None), \
+                patch("subprocess.check_output", return_value=b"4.8.stable.arch_linux\n"), \
+                self.assertRaisesRegex(pck_extract.PackError, r"4\.8\.stable\.arch_linux"):
+            asset_pack.discover_godot()
+
 
 class AssetPackIntegrationTests(unittest.TestCase):
     def setUp(self):

@@ -23,6 +23,7 @@ first_existing() { for c in "$@"; do [ -n "$c" ] && [ -e "$c" ] && { printf '%s'
 ws="${GW2_WS:-$(first_existing "$repo" "$parent")}"
 godot="${GODOT:-$(first_existing \
     "$repo/.reference/godot/Godot_v4.7.2-stable_linux.x86_64" \
+    "$repo/.gw2-build/tools/Godot_v4.7.2-stable_linux.x86_64/Godot_v4.7.2-stable_linux.x86_64" \
     "$ws/tools/Godot_v4.7.2-stable_linux.x86_64" \
     "$repo/tools/Godot_v4.7.2-stable_linux.x86_64" \
     "$parent/tools/Godot_v4.7.2-stable_linux.x86_64")}"
