@@ -167,14 +167,28 @@ TRACE = r"""
                      current.item.words && actual.join() === current.item.words.join();
         emit({event:"reject", item:same ? current.item : {kind:"unpaired"}, actual});
     }});
+C35_SNAPSHOT
 })(C35_SITES,C35_EMIT);
 """
 
+# Take a synchronous snapshot at a scene barrier, before the child exits.
+SNAPSHOT = """
+    rpc.exports = {snapshot() {
+        return {frames, draws, submissions:index, openDraws:ptrs.size,
+                openCalls:calls.size, rows:c35};
+    }};
+"""
 
-def source(library, control=False):
-    return TRACE.replace("C35_SITES", json.dumps(sites(library))).replace(
-        "C35_EMIT", "row => c35.push(row)" if control else "row => send(row)"
+
+def source(library, control=False, *, buffered=False):
+    if control and buffered:
+        raise ValueError("the controlled frame owns its own buffer")
+    script = TRACE.replace("C35_SITES", json.dumps(sites(library))).replace(
+        "C35_EMIT", "row => c35.push(row)" if control or buffered else "row => send(row)"
     )
+    if buffered:
+        return "const c35 = [];\n" + script.replace("C35_SNAPSHOT", SNAPSHOT)
+    return script.replace("C35_SNAPSHOT\n", "")
 
 
 def doubles(words):

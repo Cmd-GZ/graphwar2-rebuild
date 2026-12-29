@@ -485,12 +485,13 @@ pub(crate) fn single_search(
     ),
 ) -> Vec<FunctionResult> {
     let mut function = match initial {
-        Some(function) => function.clone(),
+        Some(function) => function,
         None => FunctionRandomizer::from(mode).create_random_function(
             #[cfg(not(feature = "player-build"))]
             &mut w,
         ),
-    };
+    }
+    .clone();
     if mode == VarMode::Normal {
         function.remove_offset();
     }

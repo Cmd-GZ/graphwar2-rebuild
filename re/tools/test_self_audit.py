@@ -802,6 +802,33 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
 
     import_ok = "Initialize godot-rust (test)\n[ DONE ] first_scan_filesystem\n"
 
+    def test_shared_selftest_pipe_keeps_group_ends_and_errors_in_order(self) -> None:
+        marker = "@@SELFTEST_GROUP one checks=1 fails=0 skips=0 total=1"
+        error = sal.POLYGON_ERROR
+        records = [
+            (2, error), (1, marker), (2, "\x1b[31m" + error + "\x1b[0m"),
+            (1, marker.replace("one", "two")), (1, "@@SELFTEST_DONE code=0"), (2, error),
+        ]
+        code = "import os\n" + "".join(f"os.write({fd}, {(line + chr(10)).encode()!r})\n"
+                                         for fd, line in records)
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "selftest.gd"
+            script.write_text('const GROUP_EXPECT := {\n    "one": 1,\n    "two": 1,\n}\n')
+            proc = sal._run_headless([sys.executable, "-c", code], Path(tmp), {}, 10, merge=True)
+            self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+            report = sal._polygon_errors(proc.stdout, script)
+            self.assertEqual(report["count"], 3)
+            self.assertEqual(
+                [(r["line"], r["previous_group_end"], r["next_group_end"], r["after_done"])
+                 for r in report["first"]],
+                [(1, None, "one", False), (3, "one", "two", False), (6, "two", None, True)],
+            )
+            spam = marker.replace("one", "private") + "\n" + (error + "\n") * 80
+            limited = sal._polygon_errors(spam, script)
+            self.assertNotIn("private", json.dumps(limited))
+            self.assertEqual((limited["count"], len(limited["first"])), (80, 16))
+            self.assertEqual(sal._polygon_errors(marker, script), {})
+
     def test_godot_timeout_after_success_marker_is_a_failed_run(self) -> None:
         output = (
             b"@@SELFTEST_COVERAGE groups=34 checks=783 expected=783 missing=0(claimed 0)\n"
@@ -930,6 +957,7 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             def audit(st=success, report=summary, editor=self.import_ok):
                 def engine(cmd, **kw):
                     self.assertTrue(overrides.keys().isdisjoint(kw["env"]))
+                    self.assertEqual(kw["stderr"], subprocess.STDOUT if "--selftest" in cmd else subprocess.PIPE)
                     text = st if "--selftest" in cmd else report if "--script" in cmd else editor
                     return subprocess.CompletedProcess(cmd, 0, text, "")
 
@@ -940,6 +968,15 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             self.assertEqual(audit().status, "fail")
             (scripts / "play_flow_check.gd").touch()
             self.assertEqual(audit().status, "pass")
+            self.assertEqual(audit(st=success + "partialERROR: hidden").status, "fail")
+            for prefix in ("", "partial"):
+                injected = audit(st=success + prefix + sal.POLYGON_ERROR)
+                self.assertEqual(injected.status, "fail")
+                self.assertFalse(injected.details["selftest_ok"])
+                self.assertIn("selftest polygon errors=1", injected.summary_tail)
+                record = injected.details["selftest_polygon_errors"]["first"][0]
+                self.assertEqual(record["previous_group_end"], "one")
+                self.assertTrue(record["after_done"])
             for evidence in ("", "ERROR: broken\n" + self.import_ok, "Initialize godot-rust (x)\n",
                              "[ DONE ] first_scan_filesystem\n"):
                 with self.subTest(evidence=evidence):

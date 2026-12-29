@@ -7,6 +7,7 @@ from pathlib import Path
 from hashlib import sha256
 from unicorn import UC_HOOK_CODE
 from input_draft_lifetime import prepare, queued
+from legacy_turn_input import CutPlayer, legacy_bot
 from input_signal_lifetime import observed, registrations, PROCESS, FORCE, Q, DEFER
 from input_turn_transitions import actor, selection, trace
 from player_machine import DI, DX, SI, SP, BotLaunch, BotResultSend, BotResultPoll
@@ -45,7 +46,7 @@ CASES = {
 
 class Cut:
     def __init__(self, tables, path):
-        self.m = m = prepare(tables, path, False)
+        self.m = m = prepare(tables, path, False, player_cls=CutPlayer)
         self.player = bool(path)
         self.sender = None
         self.ops = []
@@ -81,10 +82,16 @@ class Cut:
             self.invoke = m.invoke
             self.tick = m.pick("::GraphwarGameClient>::tick")
             self.pump = m.pump
-            self.launcher = BotLaunch(m)
+            if m.legacy:
+                self.launcher, self.send, joins, poll = legacy_bot(m)
+            else:
+                self.launcher = BotLaunch(m)
+                self.send = BotResultSend(m)
+                joins = m.sites("<std::thread::lifecycle::JoinInner<()>>::join")
+                poll = BotResultPoll(
+                    m, m.pick("::GraphwarComputerPlayerManager>::handle_tick")
+                ).call
             spawn = self.launcher.entry
-            self.send = BotResultSend(m)
-            joins = m.sites("<std::thread::lifecycle::JoinInner<()>>::join")
             c = m.registered_module(TCP_HANDLER, m.client)
             m.is_server = False
             old = m.host
@@ -99,6 +106,7 @@ class Cut:
             self.invoke = m.invoke_sparse
             self.tick, self.pump = 0x518240, 0x3D3630
             spawn, self.send, joins = 0x438D20, 0x3F27D0, [0x43AA80]
+            poll = 0x3F99E0
             c = m.registry[-21][-1] + 24
             m.fail = set()
             for slot, fn in [
@@ -113,14 +121,13 @@ class Cut:
                 m.uc.hook_add(UC_HOOK_CODE, m._dispatch, begin=pc, end=pc)
             else:
                 m.hook(pc, fn)
-        poll = (
-            BotResultPoll(
-                m, m.pick("::GraphwarComputerPlayerManager>::handle_tick")
-            ).call
-            if path
-            else 0x3F99E0
-        )
-        trace(m, poll, lambda u: self.polls.append(self.n))
+
+        def record_poll(u):
+            if path and m.legacy:
+                check(u.reg_read(SI) == self.channel, "worker channel mismatch")
+            self.polls.append(self.n)
+
+        trace(m, poll, record_poll)
         trace(
             m,
             m.remote if path else 0x3E2830,
@@ -243,7 +250,10 @@ def main():
     check(
         sha256((REF_DIR / "game/libgraphwarrust.so").read_bytes()).hexdigest() == SHA256
     )
-    check(set(player_elf_machines(args.player).values()) == {62}, "expected Linux x86-64 players")
+    check(
+        set(player_elf_machines(args.player).values()) == {62},
+        "expected Linux x86-64 players",
+    )
     tables = registrations()
     for name, params in CASES.items():
 

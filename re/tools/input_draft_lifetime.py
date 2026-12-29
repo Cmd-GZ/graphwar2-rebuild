@@ -191,13 +191,13 @@ class Sizes:
 TEXTS = ("", "x", "x + 4", "π" * 6, "汉" * 5, "𝑥" * 4, "a\0b", "x" * 4096)
 
 
-def prepare(tables, path, local):
+def prepare(tables, path, local, *, player_cls=Player):
     if path is None:
         m = Input(tables, local)
         for name, off in (("edit", 0x58), ("submit", 0x68)):
             check(m.rq(m.editor + off + 8) == tables[name])
     else:
-        m = Player(path)
+        m = player_cls(path)
         m.start(local)
         m.wr(m.backend + 0xE0, m.string(""))
         for i, (name, off) in enumerate((("edit", 0x58), ("submit", 0x68))):

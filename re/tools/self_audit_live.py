@@ -18,7 +18,7 @@ import tempfile
 import time
 from typing import TYPE_CHECKING, Any, Callable
 
-from godot_expected import verify_godot_diagnostics, verify_import
+from godot_expected import ANSI, verify_godot_diagnostics, verify_import
 
 if TYPE_CHECKING:
     from self_audit import AuditContext, StepResult, StepSpec
@@ -573,15 +573,50 @@ def build_negative_steps(ctx: AuditContext, add: Callable[..., None]) -> None:
         )
 
 
+POLYGON_ERROR = "ERROR: Invalid polygon data, triangulation failed."
+
+
+def _polygon_errors(log: str, script: Path) -> dict[str, Any]:
+    """Count messages on the shared pipe. Adjacent group ends do not identify a draw caller."""
+    log = ANSI.sub("", log)
+    count = log.count(POLYGON_ERROR)
+    if not count:
+        return {}
+    try:
+        known = _selftest_groups(script)
+    except (OSError, ValueError):
+        known = {}
+    rows: list[dict[str, Any]] = []
+    pending = 0
+    previous = None
+    done = False
+    for number, line in enumerate(log.splitlines(), 1):
+        if line.startswith("@@SELFTEST_GROUP "):
+            match = re.fullmatch(r"@@SELFTEST_GROUP (\w+) +checks=\d+ +fails=\d+ +skips=\d+ +total=\d+", line)
+            previous = match[1] if match and match[1] in known else None
+            for item in rows[pending:]:
+                item["next_group_end"] = previous
+            pending = len(rows)
+        if line.startswith("@@SELFTEST_DONE "):
+            done = True
+        for _ in range(min(line.count(POLYGON_ERROR), 16 - len(rows))):
+            rows.append(dict(line=number, previous_group_end=previous, next_group_end=None, after_done=done))
+    return {"count": count, "first": rows}
+
+
 def _run_headless(
-    cmd: list[str], cwd: Path, env: dict[str, str], timeout: int
+    cmd: list[str], cwd: Path, env: dict[str, str], timeout: int, *, merge: bool = False
 ) -> subprocess.CompletedProcess[str]:
     """Require a clean engine exit, even after the script reports success."""
     try:
-        return subprocess.run(
-            cmd, cwd=cwd, env=env, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", check=False, timeout=timeout,
+        result = subprocess.run(
+            cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if merge else subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", check=False, timeout=timeout,
         )
+        if result.stderr is None:
+            result.stderr = ""
+        return result
     except subprocess.TimeoutExpired as exc:
         # Captured pipes on TimeoutExpired can still be bytes in text mode.
         def text(value: str | bytes | None) -> str:
@@ -599,7 +634,7 @@ def _godot_failure(proc: subprocess.CompletedProcess[str]) -> str:
     stderr = proc.stderr.splitlines()
     reasons = [s.strip() for s in stdout if s.lstrip().startswith(("FAIL ", "@@SELFTEST_SKIP "))]
     result = [s for s in stdout if s.startswith(("SELFTEST ", "@@SELFTEST_TIMEOUT"))]
-    errors = [s for s in stderr if s.lstrip().startswith(("ERROR:", "SCRIPT ERROR:", "thread "))]
+    errors = [s for s in stderr + stdout if s.lstrip().startswith(("ERROR:", "SCRIPT ERROR:", "thread "))]
     highlights = result[-1:] + reasons[:4] + errors[:2]
     if proc.returncode == 124:
         groups = [s for s in stdout if s.startswith("@@SELFTEST_GROUP ")]
@@ -786,7 +821,9 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             "--",
             "--selftest",
         ]
-        st = _run_headless(st_cmd, ctx.repo_root, _mk_env("selftest"), timeout=300)
+        st = _run_headless(st_cmd, ctx.repo_root, _mk_env("selftest"), timeout=300, merge=True)
+        script = staged_client / "tools" / "selftest.gd"
+        polygons = _polygon_errors(st.stdout, script)
         output = f"{st.stdout}\n{st.stderr}"
         cov = parse_selftest_coverage(output)
         selftest_ok = False
@@ -794,11 +831,20 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             failures.append(f"selftest (rc={st.returncode}): {_godot_failure(st)}")
         else:
             try:
-                verify_selftest(output, staged_client / "tools" / "selftest.gd")
+                verify_selftest(output, script)
+                if "ERROR:" in ANSI.sub("", output):
+                    raise ValueError("Godot diagnostic on an incomplete output line")
             except (ValueError, OSError) as exc:
                 failures.append(f"selftest (rc=0 rejected): {exc}")
             else:
                 selftest_ok = True
+
+        if polygons:
+            first = polygons["first"][0]
+            failures.append(
+                f"selftest polygon errors={polygons['count']}, first line={first['line']}, "
+                f"adjacent group ends={first['previous_group_end']!r}, {first['next_group_end']!r}"
+            )
 
         passed = len(completed)
         cov_str = (
@@ -825,6 +871,7 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
                 "check_assertion_counts": completed,
                 "selftest_ok": selftest_ok,
                 "selftest_coverage": cov,
+                **({"selftest_polygon_errors": polygons} if polygons else {}),
             },
         )
     finally:

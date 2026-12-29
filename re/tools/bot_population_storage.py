@@ -4,6 +4,7 @@
 Use --check with one or more --player LIB or --previous OLD_LIB. --copies
 also requires the current player to match the observed simplification and
 clone order. The previous path must independently reproduce the old defects.
+Only --player supports the rustc 1.96 legacy symbol layout.
 
 Supply the same isolated clock, TLS, board, bot inputs and actual scorer as
 bot_worker_entropy. Stop at send entry. Track libc allocations, reallocations,
@@ -19,6 +20,7 @@ import json
 from pathlib import Path
 from struct import pack, unpack
 
+from bot_search_inputs import REF_CLOCK
 from bot_worker_entropy import (
     AX,
     DI,
@@ -33,6 +35,7 @@ from bot_worker_entropy import (
     X,
     check,
 )
+from legacy_bot_sites import LegacySymbols, resolve_bot
 from linux_oracle import SHA256
 
 ZERO = ((17, 0.0),)
@@ -121,10 +124,24 @@ class Observe:
             check(self.rd(a, n) == self.rd(b, n), ("memcpy", hex(pc)))
             self.clones[a] = (b, self.tick, pc)
 
+    def check_tokens(self, p):
+        # Decoding by length alone would also accept the absent Option tag.
+        cap, ptr, size = unpack("<3Q", self.rd(p, 24))
+        if cap and (size or self.case.initial != ()):
+            valid = (
+                size <= cap
+                and ptr not in self.released
+                and self.sizes.get(ptr) == 16 * cap
+            )
+        else:
+            valid = (cap, ptr, size) == (0, 8, 0)
+        check(valid, "invalid token storage")
+
     def simplify(self, uc, pc):
         if self.in_search and self.return_ptr is None and self.rq(uc.reg_read(DX)) == 0:
             self.tick += 1
             vec = uc.reg_read(SI)
+            self.check_tokens(vec)
             self.roots.append((self.tick, self.rq(vec + 8), self.rq(uc.reg_read(SP))))
 
     def ranked(self):
@@ -139,13 +156,14 @@ class Observe:
             : self.case.slots
         ]
 
-    def candidate_block(self):
+    def candidate_block(self, *, empty_prefix=0):
         """Find a unique heap image of the sorted live prefix at the first fine call.
 
         The ODE search has begun consuming the array by value at this point.
         Slot zero can be a residual image, not an independent live owner.
         """
         ranked = self.ranked()
+        check(0 <= empty_prefix <= len(ranked))
         rows = []
         for p, block in self.blocks.items():
             if (
@@ -158,13 +176,18 @@ class Observe:
             for index, (arg, evaluation) in enumerate(ranked):
                 pos = p + index * STRIDE
                 cap, ptr, size = unpack("<3Q", self.rd(pos, 24))
-                if (
+                if index < empty_prefix:
+                    # A measured zero-capacity Vec<Token> has no heap block.
+                    if arg or (cap, ptr, size) != (0, 8, 0):
+                        break
+                elif (
                     size != len(arg)
                     or not 0 < size <= cap
                     or ptr in self.released
                     or self.sizes.get(ptr) != 16 * cap
-                    or self.individual(pos) != [arg, evaluation]
                 ):
+                    break
+                if self.individual(pos) != [arg, evaluation]:
                     break
                 slots.append(ptr)
             else:
@@ -177,6 +200,7 @@ class Observe:
         if self.xmm_get(0) == FINE and self.first_fine is None:
             self.first_fine = self.candidate_block()
         arg = uc.reg_read(DX)
+        self.check_tokens(arg)
         self.samples.append([self.tick, self.rq(arg + 8), self.rq(uc.reg_read(SP))])
         super().score(uc, pc)
 
@@ -197,6 +221,8 @@ class Observe:
             check(self.sizes.get(self.ptr) == self.capacity * STRIDE)
         else:
             check(self.ptr == 8)
+        for i in range(len(self.sent)):
+            self.check_tokens(self.ptr + i * STRIDE)
         raise AtSend
 
     def growth(self, p):
@@ -332,7 +358,15 @@ class Reference(Observe, Original):
 
 
 class Current(Observe, Player):
-    pass
+    def site(self, original, suffix):
+        if (
+            isinstance(self.sym, LegacySymbols)
+            and suffix == "::MathFunction>::simplify_recursive"
+        ):
+            return self.sym.one(
+                "gw2_rebuild::math_function::MathFunction::simplify_recursive"
+            )
+        return super().site(original, suffix)
 
 
 def run(sym, c):
@@ -479,7 +513,7 @@ def main():
     )
     for kind, paths in (("previous", args.previous), ("player", args.player)):
         for path in paths:
-            symbols = Symbols(path)
+            symbols = resolve_bot(Symbols(path), REF_CLOCK, kind == "previous")
             rows = sample(
                 symbols,
                 previous=kind == "previous",
