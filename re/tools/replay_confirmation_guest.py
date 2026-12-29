@@ -45,7 +45,8 @@ def packet(slot, queue):
     return frame("DestroyObstacle", pos_x=x, pos_y=y, radius=0.5)
 
 
-def packets(w, order, fresh):
+def packets(w, order, fresh, codec=None):
+    send = packet if codec is None else codec.packet
     # A synthetic TickReply in setup sets the local counter. No resynchronizing
     # or skipping any step from execution through the cut or the end envelope.
     data = defaultdict(bytes)
@@ -56,14 +57,14 @@ def packets(w, order, fresh):
     for s in w.slots:
         if s.kind == "L":
             data[before] += frame("LifeInfo", entity_id=s.key, alive=True)
-        data[w.start] += packet(s, True)
+        data[w.start] += send(s, True)
     data[w.start] += EXEC
     for t, entity in w.removals:
         data[t] += frame("EntityRemoved", entity_id=entity)
     arrivals = model.schedule(w, order)
     assert arrivals is not None
     for t, slot in arrivals:
-        data[t] += packet(slot, False)
+        data[t] += send(slot, False)
     assert not ({t for t, _ in w.removals} & {t for t, _ in arrivals})
     # A controlled save after the observation interval, never within it.
     assert not any(s.due == w.end + 1 for s in w.slots)
@@ -154,7 +155,7 @@ def batches(games):
             yield order, batch
 
 
-def run(path, order, batch, totals, wires, checks):
+def run(path, order, batch, totals, wires, checks, codec=None):
     gc.collect()
     m, rec, life = matrix.connect(path, SEED[order])
     obs = m.managers[12] if path else m.registry[11][3] + 24
@@ -167,7 +168,7 @@ def run(path, order, batch, totals, wires, checks):
     before = subscriber_maps(m)[0]
     assert before[0] == (SEED[order] + 4, 45678)
     for index, w in enumerate(batch):
-        plan = packets(w, order, index == 0)
+        plan = packets(w, order, index == 0, codec)
         taps.calls.clear()
         taps.silent.clear()
         seen = []
@@ -178,7 +179,10 @@ def run(path, order, batch, totals, wires, checks):
             row = m.step_wire(packet, None) if path else m.step(data=packet)
             assert row["tick"] == t and row["connected"] and row["id"] == 90
             assert row["game"] == (1 if t < w.start else 5 if t <= w.end else 6)
-            assert row["remote"] == frames(packet)
+            if codec is None:
+                assert row["remote"] == frames(packet)
+            else:
+                codec.check_remote(packet, row["remote"])
             assert "".join(taps.order) == order
             for event in row["events"]:
                 ((kind, value),) = event.items()

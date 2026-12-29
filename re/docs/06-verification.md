@@ -18295,3 +18295,31 @@ cargo test --release --offline --locked --example hole_notices
 "$P" -B re/tools/replay_hole_routes.py --check --snapshot "$R" --bins "$B" --libm231 "$M" --jobs 4 \
   --json "$OUT/"{fire,batch,conv}.jsonl --queues "$OUT/"{fire,batch,conv}.queues --variants "$OUT/variants.jsonl"
 ```
+
+## 751. 从同一房主排期到受控确认和存档
+
+〔观测〕[联合检查](../tools/replay_joint_schedule.py)把 §750 的每次房主输出保留为一个整体。先取死亡块，后取挖洞块。死亡保留实体号，挖洞保留发射槽、房主圆心和解码后的圆心，两者都带相对到期刻。对执行期通知按到期刻稳定排序，利用唯一发射槽还原插入次序，再核对原样传递的房主队列。锁定明细后才把每条路线与整局开局的交集用于选择。
+
+| 检查范围 | 结果 |
+|---|---|
+| 全部 1,080 个计分窗 | 69,472 组候选的排期种类、实体号或发射槽、先后和相对刻与 §739 三轴相符。其中 1,892 组的挖洞圆心组合与整局相容的候选不同 |
+| 整局不换开局和数学库 | 8,569 组候选覆盖 60,189 个候选窗，其中 57,192 个有排期。每个计分窗内，全部保留候选还给出相同的房主及解码圆心 |
+| 未计分 | 8 个闭合空窗没有排期。另一个计算中截断的窗口有 32 组候选，没有完整执行段，单列且不计胜负或相符 |
+
+〔逐位〕以已知激活刻为参照，244 份文件有 518 个排期窗，含 163 个死亡挖洞混合窗。以候选给出的 874 项死亡、349 项挖洞重建队列，不以录像圆心替代发送值。三轴到选中房主的圆心改变 30 个，房主到接收者改变 86 个，三轴与接收者直接相比差 107 个。后两组各含 2 个晚于截点的圆心。7 个晚于截点的预测圆心在解码后都等于对应实录爆炸位置，无法据此确认后续会收到挖洞通知。
+
+〔逐位〕将每项的实体号或两份整数位型、绝对到期刻交给 `hole_notices --frames`，通过 `GraphwarStreamBuffer::write_event` 和 `read_event` 分别核验排期、即时确认两类帧，共 2,446 帧。[接收核对](../tools/replay_schedule_codec.py)分别检查长度前缀、帧中原值、解码字段和客体实际收到的事件，区分负零、整数、浮点数与布尔值。将编号或时刻改为等值浮点、把零坐标改为布尔假、把死亡标记改为整数的 27 项合成反例均被拒绝。即时确认仍只对可见项投递。对照 §748，81 窗共 165 个刻的输入字节改变。Linux 原件和四份玩家库各执行 186,821 刻，1,701 行与实录对应行相同，518 份合成存档按长度和内容累积的[摘要](../fixtures/replay_joint_schedule.json)不变。
+
+〔未知〕真实房间的序列化字节、投递时刻及截点之后的结局。这里用复原端预测排期，沿用实录给定的时间参照、移除、重复和截尾条件，仍分窗设置执行状态并补结束状态。此项没有把历史房主、网络和真实播放整段接通，不能提高 §740 的预测分数。
+
+```bash
+# 取 §739、§748、§750 的输入，先在私有目录生成全新的排期明细。
+cargo build --release --offline --locked --example hole_notices --example prefire
+cargo test --release --offline --locked --example hole_notices
+common=(--snapshot "$R" --bins "$B" --variants "$OUT/variants.jsonl"
+        --json "$OUT/"{fire,batch,conv}.jsonl --queues "$OUT/"{fire,batch,conv}.queues)
+"$P" -B re/tools/replay_hole_routes.py --check "${common[@]}" --libm231 "$M" --jobs 4 \
+  --joint-output "$OUT/room.jsonl"
+"$P" -B re/tools/replay_joint_schedule.py --check "${common[@]}" --joined "$J" \
+  --schedules "$OUT/room.jsonl" "${L[@]}"
+```

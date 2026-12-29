@@ -36,6 +36,10 @@ def packets(wires):
         yield kind, fields, wire
 
 
+def queue_block(entries):
+    return [wire for k, _, wire in entries if k in ("LifeQueuedDeath", "QueueDestroyObstacle")]
+
+
 def schedule(packet, owners):
     """Bind room slots by exact raw f64 pairs before any receiver rounding."""
     check(packet.keys() == {"mode", "teams", "wires"}, "unexpected room fields")
@@ -47,24 +51,23 @@ def schedule(packet, owners):
         "room clock not relative",
     )
     points, starts, _ = hc.explosions(window, owners, [])
-    wires = [wire for k, _, wire in entries if k == "QueueDestroyObstacle"]
-    _, holes = qt.unpack(wires)
+    both = queue_block(entries)
+    deaths, holes = qt.unpack(both)
+    check(all(t >= 60 for _, t in deaths), "early death")
+    wires = both[len(deaths):]
     slots = [points.index(point) for point, _ in holes]
     check(slots == sorted(set(slots)), "ambiguous or reordered queue")
     raw = []
     for i, (point, due) in zip(slots, holes, strict=True):
         check(60 <= due and starts[i] - due in (0, 1), "queue clock")
         raw.append((i, due, point))
-    return wires, raw
+    return wires, raw, deaths, both
 
 
 def deliver(queues, notices, recorded, owners):
     """Derive tick order from the room, check it against actual recorder callbacks."""
     entries = list(packets(recorded))
-    check(
-        [s for k, _, s in entries if k == "QueueDestroyObstacle"] == queues[0],
-        "changed queue in ballistic projection",
-    )
+    check(queue_block(entries) == queues[3], "changed queue in ballistic projection")
     events = [(0, k, v) for k, v, _ in entries]
     points, starts, _ = hc.explosions(events, owners, [])
     holes = []
@@ -88,6 +91,13 @@ def deliver(queues, notices, recorded, owners):
         )
         holes.append((slot, due, point, hc.xy(body)))
     return points, starts, holes
+
+
+def room_order(queues, deliveries):
+    """Restore insertion order without guessing which of two deliveries came first."""
+    delivered = sorted(deliveries, key=lambda e: e[0])
+    check([h[:3] for h in delivered] == queues[1], "changed room slot, tick or center")
+    return queues[2], delivered
 
 
 def forecast_group(jobs, bins, steam):
@@ -120,7 +130,8 @@ def forecast_group(jobs, bins, steam):
         outputs = br.call(bins / "hole_notices", "--receive", [q[0] for q in queues], lib)
         results = []
         for q, out, row, t in zip(queues, outputs, records, turns, strict=True):
-            results.append((ph.visible(row), out, deliver(q, out, row, t)))
+            observed = deliver(q, out, row, t)
+            results.append((ph.visible(row), out, observed, room_order(q, observed[2])))
         return results
 
     columns = [receive(s, lib) for lib in (None, steam) for s in sources]
@@ -149,7 +160,7 @@ def forecast(files, bins, steam, jobs, reference):
             span += len(turns)
     if group:
         groups.append(group)
-    outputs, digest, trace = {}, sha256(), sha256()
+    outputs, digest, trace, schedules = {}, sha256(), sha256(), {}
     with ThreadPoolExecutor(jobs) as pool:
         groups = pool.map(lambda g: forecast_group(g, bins, steam), groups)
         rows = (row for group in groups for row in group)
@@ -163,12 +174,13 @@ def forecast(files, bins, steam, jobs, reference):
                         ph.line([prefix, [[col[part] for col in row] for row in batch]])
                     )
                 outputs[name, j] = [[col[2] for col in row] for row in batch]
+                schedules[name, j] = [[col[3] for col in row] for row in batch]
         check(next(rows, None) is None, "unassigned output")
     check(digest.hexdigest() == reference["forecast_sha256"], "different four-route forecasts")
     print(
         "Forecasts locked", digest.hexdigest(), trace.hexdigest(), file=sys.stderr, flush=True
     )
-    return outputs, trace.hexdigest()
+    return outputs, trace.hexdigest(), schedules
 
 
 def observe(row, window, tail):
@@ -434,10 +446,15 @@ def main():
         "--queues", required=True, type=Path, nargs=3, metavar=("FIRE", "BATCH", "CONV")
     )
     parser.add_argument("--variants", required=True, type=Path)
+    parser.add_argument(
+        "--joint-output", type=Path, help="save private room schedules after --check"
+    )
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--print", action="store_true")
     args = parser.parse_args()
+    if args.joint_output and not args.check:
+        parser.error("--joint-output requires --check")
     if (
         not __debug__
         or os.environ.get("LD_PRELOAD")
@@ -461,7 +478,7 @@ def main():
 
     before = identity()
     files = hc.snapshot(args.snapshot)
-    outputs, stamp = forecast(files, root, steam, args.jobs, reference)
+    outputs, stamp, schedules = forecast(files, root, steam, args.jobs, reference)
     raw, verdicts = reference_inputs(args, files, reference)
     initial = original_queues(files, args.json, args.queues)
     report = grade(files, outputs, raw, verdicts, initial)
@@ -470,6 +487,8 @@ def main():
     text = json.dumps(report, indent=2, sort_keys=True) + "\n"
     if args.check:
         check(text.encode() == OUT.read_bytes(), "fixed-route hole results changed")
+    if args.joint_output:
+        br.write_verdicts(args.joint_output, schedules)
     print(text, end="")
 
 

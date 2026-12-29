@@ -1,0 +1,57 @@
+{
+  "counts": {
+    "axis_vs_decoded": 107,
+    "axis_vs_decoded_visible": 105,
+    "axis_vs_room": 30,
+    "axis_vs_room_visible": 30,
+    "compatible_pairs": 60189,
+    "different_centers": 1892,
+    "empty": 562,
+    "games": 282,
+    "hole_after_cut": 7,
+    "holes": 349,
+    "host_host": 2143,
+    "host_steam": 2143,
+    "keys": 1080,
+    "life": 874,
+    "life_ties": 2,
+    "mixed": 163,
+    "openings": 8569,
+    "queued": 518,
+    "queued_pairs": 57192,
+    "room_vs_decoded": 86,
+    "room_vs_decoded_visible": 84,
+    "scheduled_files": 244,
+    "scored_pairs": 69472,
+    "steam_host": 2142,
+    "steam_steam": 2141
+  },
+  "guest": {
+    "counts": {
+      "L>L": 856,
+      "O>O": 342,
+      "T>L": 342,
+      "T>O": 161,
+      "calls": 1701,
+      "gzips": 518,
+      "rows": 1701,
+      "ticks": 186821,
+      "windows": 518
+    },
+    "input_sha256": "36e02f62373979df56fbcdea45e867b49c141368c5d9a0ef0782c5e905c7f10b",
+    "saves_sha256": "19ba431a62e5544f3a1b11fd882bd1c823e0061b3c9d2313d2e10e38ce506d91"
+  },
+  "plans": {
+    "changed_inputs": 165,
+    "changed_windows": 81,
+    "input_sha256": "36e02f62373979df56fbcdea45e867b49c141368c5d9a0ef0782c5e905c7f10b",
+    "ticks": 186821
+  },
+  "schedule_sha256": "a845d57283f86f17e61bec60907b8c411d2274d48a76dabe7f1fd25dd4f01623",
+  "selection_sha256": "1f48371373a138326d8ee478bbbcd720384ab42457da0ba2ab88bf4cfa5004f2",
+  "unscored": {
+    "empty": 8,
+    "incomplete": 1,
+    "incomplete_trials": 32
+  }
+}

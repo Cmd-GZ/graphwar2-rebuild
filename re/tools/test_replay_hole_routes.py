@@ -54,6 +54,21 @@ class TestHoleRoutes(unittest.TestCase):
         self.assertTrue(hr.compare(capture, forecast)["first"])
         self.assertTrue(hr.compare(capture, forecast)["explosions"])
 
+    def test_joint_deaths_and_holes_stay_in_room_order(self):
+        room, _, _, notices = trial()
+        q = json.dumps({"LifeQueuedDeath": {"entity_id": 9, "tick": 72}})
+        room["wires"].insert(0, q)
+        queues = hr.schedule(room, [6, 3])
+        forecast = hr.deliver(queues, notices, room["wires"], [6, 3])
+        life, holes = hr.room_order(queues, forecast[2])
+        self.assertEqual(life, [[9, 72]])
+        self.assertEqual([(i, t) for i, t, _, _ in holes], [(0, 80), (1, 70)])
+        with self.assertRaisesRegex(ValueError, "changed queue"):
+            hr.deliver(queues, notices, room["wires"][1:], [6, 3])
+        room["wires"].append(room["wires"].pop(0))
+        with self.assertRaisesRegex(ValueError, "death block"):
+            hr.schedule(room, [6, 3])
+
     def test_drop_clock_slot_bits_and_effect(self):
         for fault in ("drop", "clock", "slot", "bits", "order", "effect"):
             room, window, tail, notices = trial()
