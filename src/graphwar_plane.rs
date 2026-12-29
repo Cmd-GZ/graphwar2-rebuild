@@ -386,7 +386,7 @@ impl GraphwarPlane {
         self.retain_lines(&active);
 
         for id in active {
-            let data = functions.data.lock().expect("function data mutex poisoned");
+            let data = functions.data.lock().unwrap();
             let Some(points) = data.get_function_points(id) else {
                 continue;
             };

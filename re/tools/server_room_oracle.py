@@ -197,6 +197,59 @@ class Rooms(WindowsMachine):
         print('PE get_client_id:', len(groups), 'bucket layouts. LAN stop:', len(closed), 'handles')
 
 
+def room_lock_failures():
+    """Stop at Result::unwrap_failed, before any destructor or panic unwinding."""
+    class Stopped(Exception):
+        pass
+
+    # Method, keep_updated, poisoned field, return RVA, Location RVA, source line and column.
+    cases = [('is_game_info_updated', None, 'flag', 0x16fe3f, 0x14e00b0, 184, 40)]
+    for keep in (False, True):
+        cases.extend([('get_game_info', keep, 'flag', 0x16f9a7, 0x14dffe0, 189, 67),
+                      ('get_game_info', keep, 'info', 0x16fa08, 0x14dfff8, 193, 31)])
+    text = b'called `Result::unwrap()` on an `Err` value'
+    source = b'src/graphwar_game_server.rs'
+    for dirty in (False, True):
+        for name, keep, field, ret, site, line, column in cases:
+            vm = Rooms()
+            vm.wr(vm.flag + 18, bytes([dirty]))
+            lock = getattr(vm, field) + 16
+            vm.wr(lock + 1, bytes([1]))
+            receipt = []
+
+            def stop(uc, *_):
+                reg = uc.reg_read
+                sp = reg(x86.UC_X86_REG_RSP)
+                msg, size, error, vtable = (reg(r) for r in vm.ARGS)
+                loc = vm.rq(sp + 40)
+                assert vm.rq(sp) == B + ret and vm.rq(error) == lock
+                assert msg == B + 0x14e23c8 and size == len(text) and vm.rd(msg, size) == text
+                assert vtable == B + (0x14e2478 if field == 'flag' else 0x14e2498)
+                assert loc == B + site and vm.rq(loc + 8) == len(source)
+                assert vm.rd(vm.rq(loc), len(source)) == source
+                assert struct.unpack('<II', vm.rd(loc + 16, 8)) == (line, column)
+                receipt.append(vm.rd(lock, 2))
+                raise Stopped
+
+            assert any(n.endswith('4core6result13unwrap_failed') for n in vm.text[B + 0x135f6d0])
+            vm.observe(0x135f6d0, stop)
+            args = (vm.obj,) if keep is None else (vm.alloc(72), vm.obj, keep)
+            try:
+                vm.invoke(vm.entries[name], *args)
+            except Stopped:
+                pass
+            assert receipt == [bytes([1, 1])]
+            second = field == 'info'
+            flag = dirty and (not second or keep)
+            expected = [] if keep is None else [(0, 0, dirty)]
+            if second:
+                expected.extend([(1, 0, dirty), (1, 0, flag)])
+            assert vm.locks == expected, (name, keep, field, vm.locks)
+            assert vm.rd(vm.flag + 16, 3) == bytes([1, not second, flag])
+            assert vm.rd(vm.info + 16, 2) == bytes([second, second])
+    print('Windows room snapshot: 10 stops at three Result::unwrap_failed sites')
+
+
 def linux_updates():
     vm = Worker()
     states = []
@@ -223,6 +276,7 @@ def main():
     vm = Rooms()
     rows = list(vm.snapshots()) + list(vm.commands())
     vm.helpers()
+    room_lock_failures()
     linux_updates()
     jsonl(OUT, rows, write)
 

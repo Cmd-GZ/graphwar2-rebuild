@@ -340,6 +340,50 @@ fn room_cases(case: &str) -> impl Iterator<Item = Value> + '_ {
 }
 
 #[test]
+fn poisoned_room_locks_preserve_the_snapshot_read_order() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::Mutex;
+
+    fn poison<T>(lock: &Mutex<T>) {
+        let cause = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = lock.lock().unwrap();
+            panic!("poison room mutex");
+        }));
+        assert!(cause.is_err() && lock.is_poisoned());
+    }
+
+    fn fails_on_lock(action: impl FnOnce()) {
+        let error = catch_unwind(AssertUnwindSafe(action)).unwrap_err();
+        let message = error.downcast_ref::<String>().unwrap();
+        assert!(
+            message.starts_with("called `Result::unwrap()` on an `Err` value: PoisonError"),
+            "{message}"
+        );
+    }
+
+    for keep in [false, true] {
+        let server = Server::new(Some(8341), false);
+        *server.room_state.lock().unwrap() = true;
+        poison(&server.room_state);
+        fails_on_lock(|| {
+            server.is_game_info_updated();
+        });
+        fails_on_lock(|| drop(server.get_game_info(keep)));
+        assert!(*server.room_state.lock().unwrap_err().into_inner());
+        assert!(!server.room_info.is_poisoned());
+
+        let server = Server::new(Some(8341), false);
+        *server.room_state.lock().unwrap() = true;
+        poison(&server.room_info);
+        assert!(server.is_game_info_updated());
+        fails_on_lock(|| drop(server.get_game_info(keep)));
+        // Inspect the flag even if unwinding poisoned the first lock.
+        let flag = server.room_state.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(*flag, keep);
+    }
+}
+
+#[test]
 fn room_snapshot_preserves_or_consumes_an_update() {
     let server = Server::new(Some(8341), false);
     let mut count = 0;

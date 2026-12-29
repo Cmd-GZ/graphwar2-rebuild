@@ -23,13 +23,16 @@ from unicorn.x86_const import (
     UC_X86_REG_RBP as BP,
 )
 
+from campaign_dispatch import calls
 from client_function_oracle import frame
 from game_client_oracle import HIGH
 from input_signal_lifetime import Player
 from linux_oracle import LinuxOracle, REF_DIR, _require as check, emu
 from plane_draw_oracle import Shot
 from plane_oracle import f32
-from player_client_machine import PlayerRoom
+from history_recording_pair import RoomSymbols, arm_owner
+from legacy_room import called
+from player_client_machine import PlayerRoom, PLAYER_CLIENT_CTOR
 from player_machine import AX, DI, SI, DX, CX, R8, R9, XMM0, SP, IP, rustc_196
 from ring_draw_lifetime import MASK, Q, S, TICK, fl, observe_clock, x32
 
@@ -70,6 +73,89 @@ class Original(Shot):
 
 class Rebuilt(PlayerRoom):
     _hook = Player._hook
+    legacy = None
+
+    def pick(self, suffix):
+        if self.legacy is None:
+            legacy = any(n == arm_owner("GraphwarGameClient") + "::new" for _, n in self.symbols)
+            self.legacy = legacy
+            if legacy:
+                check(rustc_196(self.binary_file), "unverified legacy compiler")
+                check(not any(n.endswith(PLAYER_CLIENT_CTOR) for _, n in self.symbols),
+                      "mixed client constructors")
+        if not self.legacy:
+            return super().pick(suffix)
+        if suffix == PLAYER_CLIENT_CTOR:
+            return self.one(arm_owner("GraphwarGameClient") + "::new")
+        if isinstance(suffix, tuple):
+            check(all(n.startswith("::GraphwarRemoteEventHandler>::handle_client_remote_event::")
+                      for n in suffix), suffix)
+            return self.one(arm_owner("GraphwarRemoteEventHandler") + "::handle_client_remote_event")
+        if suffix.startswith("::Graphwar") and ">::" in suffix and " as " not in suffix:
+            owner, name = suffix[2:].split(">::", 1)
+            ty = ("gw2_rebuild::graphwar_function_manager::GraphwarFunctionData"
+                  if owner == "GraphwarFunctionData" else arm_owner(owner))
+            return self.one(ty + "::" + name)
+        if suffix.startswith("::FunctionDrawer>::"):
+            return self.one(arm_owner("FunctionDrawer") + "::" + suffix.split(">::")[1])
+        # Only non-generic Godot methods have this simple legacy spelling.
+        if suffix.startswith(("::InitTracker>::", "::Control>::", "::CanvasItem>::",
+                              "::Node2D>::", "::Line2D>::", "::Node>::")):
+            suffix = suffix.replace(">::", "::")
+        return super().pick(suffix)
+
+    def manager(self, slug):
+        if not self.legacy:
+            return super().manager(slug)
+        if not hasattr(self, "by_type"):
+            # Lookup names no longer say which Rc they return. Recover the
+            # owners independently from registry vtables and subscriptions.
+            self.names = self.symbols
+            types = RoomSymbols.legacy_module_types(self)
+            self.by_type = {}
+            for pc in self.sites(arm_owner("GraphwarModuleContainer") + "::get_module_wk"):
+                rc = self.invoke(pc, self.modules)
+                check(self.rq(self.rq(self.modules) + 16) == 0, "leaked registry borrow")
+                if rc:
+                    check(rc in types and types[rc] not in self.by_type and self.rq(rc) == 2,
+                          ("module getter", pc, rc))
+                    self.by_type[types[rc]] = rc + 24
+                    self.wr(rc, Q(1))  # Release the temporary lookup clone.
+            absent = {"FunctionHistoryRecorder", "GraphwarClientConnectionHandler",
+                      "GraphwarLocalPlayerManager"}
+            check(set(self.by_type) == set(types.values()) - absent, "legacy weak lookups")
+        return self.by_type["Graphwar" + "".join(w.title() for w in slug.split("_"))]
+
+    def hook_legacy_control(self):
+        # Generic Rust names have lost their type parameters. Resolve the
+        # concrete callees from the owning methods, checking call multiplicities.
+        raw = "godot_core::obj::raw_gd::RawGd<T>::"
+        entry = self.entry
+        self._hook(called(self, entry, "godot_core::obj::traits::WithBaseField::base_mut", 3),
+                   lambda u: self.wr(u.reg_read(DI), Q(0, 0, 0, 1, 2)))
+        guard = "<godot_cell::guards::InaccessibleGuard<T> as core::ops::drop::Drop>::drop"
+        self._hook(called(self, entry, guard, 6), lambda u: 0)
+        self._hook(called(self, entry, "godot_core::obj::gd::Gd<T>::from_obj_sys_weak", 1),
+                   lambda u: u.reg_write(DX, 2) or 1)
+        self._hook(called(self, entry, raw + "bind_mut", 1), self.axis_borrow)
+        rtti = raw + "check_rtti"
+        # remove_function has only a Line2D receiver. draw also checks Control.
+        line = called(self, self.pick("::FunctionDrawer>::remove_function"), rtti, 1)
+        targets = set(self.sites(rtti))
+        hits = [t for _, _, t in calls(self, entry) if t in targets]
+        control, = set(hits) - {line}
+        check(hits.count(line) == 1 and hits.count(control) == 7, "unexpected draw checks")
+        for pc in (line, control):
+            self._hook(pc, lambda u: 0)
+
+    def line_calls(self):
+        update = self.pick("::FunctionDrawer>::update_function")
+        ctor = called(self, update, "godot_core::classes::class_runtime::construct_engine_object", 1)
+        arg = ("<&godot_core::obj::gd::Gd<T> as godot_core::meta::args::as_arg::"
+               "AsArg<godot_core::obj::gd::Gd<Base>>>::into_arg")
+        wrapper = called(self, update, arg, 1)
+        cast = called(self, wrapper, "godot_core::obj::raw_gd::RawGd<T>::owned_cast", 1)
+        return ctor, wrapper, cast
 
     def __init__(self, path):
         super().__init__(path, 77)
@@ -95,6 +181,9 @@ class Rebuilt(PlayerRoom):
         self.guard, self.axis = self.alloc(64), self.alloc(64)
         self._hook("::GraphwarPlane>::live_backend", self.backend)
         self._hook("::InitTracker>::assert_constructed", lambda u: 0)
+        if self.legacy:
+            self.hook_legacy_control()
+            return
         self._hook(
             "::GraphwarPlane as godot_core::obj::traits::WithBaseField>::base_mut",
             lambda u: self.wr(u.reg_read(DI), Q(0, 0, 0, 1, 2)),
@@ -181,7 +270,11 @@ class Renderer:
         else:
             line = "godot_core::gen::classes::line_2d::re_export::Line2D"
             ctor = f"::construct_engine_object::<{line}>"
-            if any(name.endswith(ctor) for _, name in m.symbols):
+            if m.legacy:
+                alloc, start, cast = m.line_calls()
+                m._hook(alloc, self.allocate)
+                m._hook("::class_runtime::ensure_object_alive", self.line_alive)
+            elif any(name.endswith(ctor) for _, name in m.symbols):
                 m._hook(ctor, self.allocate)
                 # Line2D's upcast check can be inlined independently of the
                 # constructor and FunctionDrawer::draw.
@@ -196,9 +289,10 @@ class Renderer:
                 f"<&{gd}<{line}> as godot_core::meta::args::as_arg::AsArg<{gd}<{node}>>>::into_arg",
                 f"<godot_core::gen::classes::node::ExAddChild>::new::<&{gd}<{line}>>",
             }
-            [start] = {pc for pc, name in m.symbols if name in wrappers}
+            if not m.legacy:
+                [start] = {pc for pc, name in m.symbols if name in wrappers}
+                cast = m.one(f"<godot_core::obj::raw_gd::RawGd<{line}>>::owned_cast::<{node}>")
             end = min(pc for pc, _ in m.symbols if pc > start)
-            cast = m.one(f"<godot_core::obj::raw_gd::RawGd<{line}>>::owned_cast::<{node}>")
             (self.cast_return,) = (
                 pc + size
                 for pc, size, op, arg in Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(
@@ -209,7 +303,7 @@ class Renderer:
             m._hook(cast, self.upcast)
             m.clock_entry = m.pick("::GraphwarTickHandler>::get_fractional_tick")
             observe_clock(m)
-            if not any(n.endswith("::FunctionDrawer>::update_function") for _, n in m.symbols):
+            if not m.legacy and not any(n.endswith("::FunctionDrawer>::update_function") for _, n in m.symbols):
                 self.inline_drawer()
                 return
             for suffix, hook in [("update_function", self.update), ("update_function_fade", self.fade)]:

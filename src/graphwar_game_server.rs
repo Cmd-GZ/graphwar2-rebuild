@@ -146,16 +146,16 @@ impl GraphwarGameServer {
 
     /// Check whether `room_info` has been updated since the last consumed read.
     pub fn is_game_info_updated(&self) -> bool {
-        *self.room_state.lock().expect("room update mutex poisoned")
+        *self.room_state.lock().unwrap()
     }
 
     /// Clone the current [`GameInfo`] snapshot, clearing the update flag unless `keep_updated` is true.
     pub fn get_game_info(&self, keep_updated: bool) -> GameInfo {
-        let mut updated = self.room_state.lock().expect("room update mutex poisoned");
+        let mut updated = self.room_state.lock().unwrap();
         if !keep_updated {
             *updated = false;
         }
-        let info = self.room_info.lock().expect("GameInfo mutex poisoned");
+        let info = self.room_info.lock().unwrap();
         let result = info.clone();
         drop(updated);
         drop(info);

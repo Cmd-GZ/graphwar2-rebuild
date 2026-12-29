@@ -17216,3 +17216,47 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/color_selection.py --check --player "$PLAYER" --player "$PREVIOUS"
 "$P" -B re/tools/color_position_scope.py --check --player "$PLAYER"
 ```
+
+## 700. 收集活跃函数后，绘制端再取一次锁
+
+〔观测〕Linux 2.0.60 的 `GraphwarPlane::draw` 在 `0x4b6339` 调 §698 的 `0x456df0`。用空曲线缓存、ID 210、起始刻 100、214 点在第 107 刻检查同一共享表的两次借用。仅改变锁的中毒标志，分开执行两条路径。
+
+| 设置时机 | 截止失败前收集的 ID | 调用 `0x925430` 的位置 | 原版定位 |
+|---|---|---|---|
+| 调用收集器前 | 无返回 | `0x456f15` | `src/graphwar_function_manager.rs:208:37` |
+| 收集器返回到 `0x4b633e` 时 | `[210]` | `0x4b6d85` | `src/graphwar_plane.rs:108:54` |
+
+〔逐位〕两次都传入 §698 的 43 字节 `Result::unwrap` 消息，错误内的指针均指向共享分配起点加 16 的持有中互斥量。第二处的定位槽是 `0x95e900`，尚未为该 ID 计算查表哈希。此处和缺失起始刻时 `0x4b6ba3` 的 `Option` 失败是两条路径。
+
+〔观测〕`7b1897c8` 仅第二处仍传自定义消息。改用 `unwrap` 后，在 Rust 1.99.1 普通和录像版、1.96.0 两种符号格式的 Linux 玩家库上分组复测。两代各四库都保留 12 个查表状态，旧库只在第二次取锁的消息上有差异。更早的 `40b11d62` 普通和录像版仍各能重现原先四个查表差异。此处的模拟从绘制内部开始，在错误入口截停，未测真实线程交错和展开。
+
+〔观测〕1.96 的旧式符号省略了泛型参数。对照注册表内 22 个对象的类型与弱查询实际返回值，可配出 19 个不同类型。再沿 `remove_function` 和 `draw` 分辨 `Line2D` 与 `Control` 的类型检查，其中 `draw` 分别调用 1 和 7 次。沿 `update_function` 和参数转换定位构造与转型。拿掉注册表映射或删去、重复相应调用的负例都被拒绝。
+
+〔逐位〕现四库分别用运行和冻结时钟重放六个绘制样例。每种时钟 497 帧，4207 次追加、2088 次曲线头位置记录、7 次排队释放。登记的逐帧轨迹与原库一致。Godot 接口使用替身，释放时的调用地址随构建变化，未比较画面像素。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/curve_lookup_order.py --check --player "$PLAYER"
+"$P" -B re/tools/curve_lookup_order.py --check --previous-lock "$PREVIOUS"
+"$P" -B re/tools/curve_lookup_order.py --check --previous "$BEFORE_LOOKUP"
+"$P" -B re/tools/function_draw_reveal.py --check --player "$PLAYER"
+```
+
+## 701. 游戏服务器读取房间快照时的更新标志
+
+〔观测〕Windows 2.0.60 原版 DLL。用两个初始标志分别执行一次 `is_game_info_updated` 和四次 `get_game_info`（两种 `keep_updated`，分别设置一把锁的中毒位）。十次均停在 RVA `0x135f6d0`。表中地址为栈顶的返回 RVA。
+
+| 入口 RVA | 失败的锁 | 返回 RVA | `src/graphwar_game_server.rs` 行列 |
+|---|---|---|---|
+| `0x16fd90` | 更新标志 | `0x16fe3f` | `184:40` |
+| `0x16f7f0` | 更新标志 | `0x16f9a7` | `189:67` |
+| `0x16f7f0` | 房间详情 | `0x16fa08` | `193:31` |
+
+〔逐位〕三个位置的 43 字节消息与 §698 一致。标志锁失败时保留输入位，未持有详情锁。仅详情锁失败时，两把锁均在持有中，此时标志已经是 `dirty && keep_updated`。原有 15 行夹具不变。
+
+〔观测〕复原端三处读锁由 `expect` 改成 `unwrap`，发布 MIR 复核调用。用 `7b1897c8` 和当前代码单独编译普通、录像两种玩家测试，旧版均在消息断言处失败，新版均通过。Rust 测试以展开后的标志作回归，原库只取错误入口的现场。这里只覆盖 `GraphwarGameServer` 的读取方法，研究侧房主程序使用这组接口。未据此推定玩家界面会走该分支，也未改 LAN 或 Broker 的同名查找。
+
+```bash
+.reference/venv/bin/python -B re/tools/server_room_oracle.py --check
+cargo test --offline --test server_lifetime_truth poisoned_room_locks_preserve_the_snapshot_read_order
+```
