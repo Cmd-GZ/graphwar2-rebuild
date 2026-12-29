@@ -17,6 +17,7 @@ from id_lifetime_cases import CHACHA_PIN, HOST, REMOTE, SEED_A
 from id_lifetime_probe import ensure_loopback_only, make_isolated_env, stage_target
 
 from hashmap_order_analysis import annotate_and_verify, release_site_ordinals
+from hashmap_order_p1 import SKIP_MARKS, check_room_capture
 from hashmap_order_scenarios import CUSTOM_DRIVER, scenarios_list
 from hashmap_order_static import (
     ORIG_FORCE_UPDATE_CB_FN,
@@ -63,9 +64,12 @@ _P1_HOOKS = """
           ? ret.sub(modBase).toUInt32() : 0;
         calls[tid] = (calls[tid] || 0) + 1;
         scope[tid] = { kind, entry, rva, call: calls[tid] };
+        pushLife('p1_enter', { scope: scope[tid] });
       },
       onLeave() {
-        if (this.owner !== undefined) scope[this.owner] = this.previous;
+        if (this.owner === undefined) return;
+        pushLife('p1_leave', { scope: scope[this.owner] });
+        scope[this.owner] = this.previous;
       },
     });
   }
@@ -78,6 +82,13 @@ def build_agent_js(cfg: dict) -> str:
         from rematch_polygons import DRAW_TRACE
         draw_hooks = DRAW_TRACE
     p1_scope = "scope: scope[tid] || null, " if cfg.get("p1_entries") else ""
+    setup = attach = window = ""
+    if cfg.get("echo_sites"):
+        from hashmap_echo_stack import SCOPE
+        setup = SCOPE
+        attach = "echoSites();"
+        window = "echoWindow(roleOf(tid), dir, txt);"
+        p1_scope += "echo_path: echoStack.length && roleOf(tid) === 'main' ? echoStack.slice() : undefined, "
     return f"""
 'use strict';
 const CFG = {json.dumps(cfg)};
@@ -130,13 +141,14 @@ function safeUtf8(ptr, len) {{
   try {{ return ptr.readUtf8String(len); }} catch (e) {{ return ''; }}
 }}
 
+{setup}
 function attachLibrary(mod) {{
   if (attached) return;
   attached = true;
   tidRole[Process.getCurrentThreadId()] = 'main';
   modBase = mod.base;
   modEnd = mod.base.add(mod.size);
-  {_P1_HOOKS if p1_scope else ""}{draw_hooks}
+  {attach}{_P1_HOOKS if cfg.get("p1_entries") else ""}{draw_hooks}
 
   Interceptor.attach(modBase.add(CFG.server_entry), {{
     onEnter() {{
@@ -444,9 +456,8 @@ function scanStdout(u8) {{
   if (stdoutCarry.length > 8192) stdoutCarry = stdoutCarry.slice(-1024);
 }}
 
-function feedWire(table, dir, fd, u8, tid) {{
-  let st = table[fd];
-  if (!st) st = table[fd] = {{ buf: new Uint8Array(0), bad: 0 }};
+function feedWire(st, dir, fd, u8, tid) {{
+  if (CFG.peek_handoff && dir === 'rx' && roleOf(tid) === 'main') st.main = true;
   if (st.bad > 3) return;
   const nb = new Uint8Array(st.buf.length + u8.length);
   nb.set(st.buf, 0);
@@ -461,78 +472,71 @@ function feedWire(table, dir, fd, u8, tid) {{
     if (body[0] !== 0x7b) {{ st.bad++; st.buf = new Uint8Array(0); return; }}
     let txt = '';
     for (let i = 0; i < body.length; i++) txt += String.fromCharCode(body[i]);
-    wireFrames.push({{ seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase, dir: dir, fd: fd, raw: txt }});
+    {window}wireFrames.push({{ seq: seq++, tid: tid, role: roleOf(tid), phase: currentPhase, dir: dir, fd: fd, raw: txt,
+      fd_epoch: fdEpoch ? (fdEpoch[fd] || 0) : undefined }});
     off += 2 + len;
   }}
   if (off > 0) st.buf = st.buf.slice(off);
 }}
 
-const writeFn = libc.findExportByName('write');
-if (writeFn) {{
-  Interceptor.attach(writeFn, {{
+// Record completed I/O only. A closed descriptor can be reused by the next room.
+const fdEpoch = CFG.handoff_probe || CFG.peek_handoff ? {{}} : null;
+function hookWire(name, dir, buffers) {{
+  const fn = libc.findExportByName(name);
+  if (!fn) return;
+  Interceptor.attach(fn, {{
     onEnter(args) {{
       const fd = args[0].toInt32();
-      const cnt = args[2].toInt32();
-      if (cnt <= 0 || cnt > 65536) return;
-      if (fd === 1 || fd === 2) {{
-        const ab = args[1].readByteArray(cnt);
+      const len = args[2].toUInt32();
+      if (name === 'write' && fd === 1 && len > 0 && len <= 65536) {{
+        const ab = args[1].readByteArray(len);
         if (ab) scanStdout(new Uint8Array(ab));
-      }} else if (fd >= 3 && gameCaller(this.returnAddress, null)) {{
-        const ab = args[1].readByteArray(cnt);
-        if (ab) feedWire(txBufs, 'tx', fd, new Uint8Array(ab), Process.getCurrentThreadId());
+        return;
       }}
+      if (fd < 3 || !len || !gameCaller(this.returnAddress, null)) return;
+      if (name === 'recv' && (args[3].toInt32() & 2)) return; // MSG_PEEK
+      this._wire_fd = fd;
+      this._wire_data = args[1];
+      this._wire_len = len;
+      this._wire_stream = buffers[fd] || (buffers[fd] = {{ buf: new Uint8Array(0), bad: 0 }});
+    }},
+    onLeave(ret) {{
+      if (!this._wire_stream || this._wire_stream !== buffers[this._wire_fd]) return;
+      const n = ret.toInt32();
+      if (n <= 0 || n > this._wire_len || n > 65536) return;
+      const ab = this._wire_data.readByteArray(n);
+      if (ab) feedWire(this._wire_stream, dir, this._wire_fd, new Uint8Array(ab), Process.getCurrentThreadId());
     }},
   }});
 }}
-for (const nm of ['send', 'sendto']) {{
-  const fn = libc.findExportByName(nm);
-  if (fn) {{
-    Interceptor.attach(fn, {{
-      onEnter(args) {{
-        const fd = args[0].toInt32();
-        const cnt = args[2].toInt32();
-        if (fd >= 3 && cnt > 0 && cnt <= 65536 && gameCaller(this.returnAddress, null)) {{
-          const ab = args[1].readByteArray(cnt);
-          if (ab) feedWire(txBufs, 'tx', fd, new Uint8Array(ab), Process.getCurrentThreadId());
+
+for (const name of ['write', 'send', 'sendto']) hookWire(name, 'tx', txBufs);
+for (const name of ['read', 'recv']) hookWire(name, 'rx', rxBufs);
+// Opt-in observation of one local Linux socket. These bytes do not enter the stream.
+const peek = CFG.peek_handoff ? new SystemFunction(libc.getExportByName('recv'), 'long',
+  ['int', 'pointer', 'ulong', 'int'], {{scheduling: 'exclusive'}}) : null;
+const closeFn = libc.findExportByName('close');
+if (fdEpoch && !closeFn) throw new Error('handoff needs the close observer');
+if (closeFn) {{
+  Interceptor.attach(closeFn, {{
+    onEnter(args) {{
+      const fd = args[0].toInt32();
+      if (peek && currentPhase === 'm1_before_exit' && rxBufs[fd] && rxBufs[fd].main) {{
+        const saved = this.errno;
+        try {{
+          const ptr = Memory.alloc(75);
+          const ret = peek(fd, ptr, 75, 0x42); // MSG_DONTWAIT | MSG_PEEK
+          const n = Number(ret.value);
+          const bytes = n > 0 ? Array.from(new Uint8Array(ptr.readByteArray(n))) : [];
+          pushLife('unread_tail', {{fd: fd, fd_epoch: fdEpoch[fd] || 0,
+                                  n: n, errno: n < 0 ? ret.errno : 0, bytes: bytes}});
+        }} finally {{
+          this.errno = saved;
         }}
-      }},
-    }});
-  }}
-}}
-const recvFn = libc.findExportByName('recv');
-if (recvFn) {{
-  Interceptor.attach(recvFn, {{
-    onEnter(args) {{
-      const flags = args[3].toInt32();
-      if ((flags & 2) === 0 && args[0].toInt32() >= 3 && gameCaller(this.returnAddress, null)) {{
-        this._fd = args[0].toInt32();
-        this._buf = args[1];
       }}
-    }},
-    onLeave(r) {{
-      const n = r.toInt32();
-      if (this._buf && n > 0 && n <= 65536) {{
-        const ab = this._buf.readByteArray(n);
-        if (ab) feedWire(rxBufs, 'rx', this._fd, new Uint8Array(ab), Process.getCurrentThreadId());
-      }}
-    }},
-  }});
-}}
-const readFn = libc.findExportByName('read');
-if (readFn) {{
-  Interceptor.attach(readFn, {{
-    onEnter(args) {{
-      if (args[0].toInt32() >= 3 && gameCaller(this.returnAddress, null)) {{
-        this._fd = args[0].toInt32();
-        this._buf = args[1];
-      }}
-    }},
-    onLeave(r) {{
-      const n = r.toInt32();
-      if (this._buf && n > 0 && n <= 65536) {{
-        const ab = this._buf.readByteArray(n);
-        if (ab) feedWire(rxBufs, 'rx', this._fd, new Uint8Array(ab), Process.getCurrentThreadId());
-      }}
+      if (fdEpoch && (txBufs[fd] || rxBufs[fd])) fdEpoch[fd] = (fdEpoch[fd] || 0) + 1;
+      delete txBufs[fd];
+      delete rxBufs[fd];
     }},
   }});
 }}
@@ -556,12 +560,7 @@ _MARKS.update(
     prefix + suffix for prefix in ("m1", "m2", "mp")
     for suffix in re.findall(r'\bmark\((?:match_tag|tag) \+ "(_[a-z0-9_]+)"\)', CUSTOM_DRIVER)
 )
-_SKIP_MARKS = {
-    "boot_ready", "lan_lobby", "create_game_pressed", "m1_setup_joined",
-    "m1_bot_added", "m1_start_pressed", "m1_play_active", "m2_skip_vote_sent",
-    "m2_after_skip", "m3_skip_vote_sent", "m3_after_skip", "final_exited_to_lobby",
-    "scenario_abort", "scenario_done",
-}
+_SKIP_MARKS = {*SKIP_MARKS, "scenario_abort"}
 _MARKS.update(f"camp_level_{i}_{step}" for i in (0, 6, 7, 8)
               for step in ("select", "start", "before_exit", "exited"))
 _MODULES = {
@@ -601,6 +600,7 @@ class _FailureContext:
         self.marks = _SKIP_MARKS if scenario_name == "p4_same_room_skip" else _MARKS
         self.carry = {1: b"", 2: b""}
         self.mark = "unseen"
+        self.stdout_marks = []
         self.signal = None
         self.first_error = None
         self.pending_tabs = (
@@ -645,6 +645,7 @@ class _FailureContext:
                     self.first_error = self.first_error or (self.mark, fd, "tab-sequence")
             if fd == 1 and line.startswith("PHASE_MARK ") and line[11:] in self.marks:
                 self.mark = line[11:]
+                self.stdout_marks.append(self.mark)
                 if self.mark == "boot_ready" and self.signal is None:
                     self._snapshot(pid, self.mark)
             match = re.fullmatch(r"(?:\w+: )?(?:Program crashed )?with signal (\d{1,2})", line.strip())
@@ -763,6 +764,20 @@ def run_traced(
             cfg["p1_entries"] = _p1_entries(target, orig_fdes, rebuilt_syms)
         if bot_test:
             cfg["bot_test"] = dict(entry=bot_test[0], inputs=list(bot_test[1]))
+
+        if mode := scenario_cfg.get("handoff_probe"):
+            require(scenario_name == "p3_bot_case1" and scenario_cfg["wait_for_bot_handoff"],
+                    "unexpected handoff observation")
+            cfg["handoff_probe"] = mode
+            cfg["peek_handoff"] = mode in ("peek", "delay")
+
+        echo = None
+        if scenario_cfg.get("handoff_stack"):
+            from hashmap_echo_stack import prepare
+            require(scenario_name == "p3_bot_case1" and scenario_cfg.get("handoff_probe")
+                    and bot_test and not p1_tail, "unexpected stack observation")
+            image = ORIG_SO if target == "original" else client_dir / "libgw2_rebuild.so"
+            echo = prepare(image, target, cfg)
 
         script_path = work_dir / "driver.gd"
         script_path.write_text(CUSTOM_DRIVER, encoding="utf-8")
@@ -893,9 +908,20 @@ def run_traced(
             f"missing_tabs={len(context.pending_tabs)} "
             f"drained={drained.is_set()} errs={script_errors} {context.summary()}"
         )
-    return annotate_and_verify(
+    if scenario_name in ("p1_mid", "p4_same_room_skip"):
+        try:
+            check_room_capture(trace, context.stdout_marks, cfg.get("p1_entries"),
+                               name=scenario_name, pin_hash=pin_hash)
+        except ValueError as exc:
+            raise TraceFailure(f"{target} {scenario_name} capture failed: {exc}") from None
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise TraceFailure(f"{target} {scenario_name} malformed capture: {type(exc).__name__}") from None
+    data = annotate_and_verify(
         target, trace, orig_fdes, rebuilt_syms, release_fn_names, release_site_ranks
     )
+    if echo:
+        data["echo_paths"] = (echo, [e for e in trace["map_inits"] if e.get("echo_path")])
+    return data
 
 
 def check_remote_setup(trace: dict) -> None:

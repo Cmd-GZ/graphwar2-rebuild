@@ -1,9 +1,12 @@
 """Negative controls for multi-worker turn and clock observations."""
 import copy
 import json
+import shutil
+import subprocess
 import unittest
 
 from id_lifetime_evidence import validate_capture
+from id_lifetime_templates import make_frida_source
 from paired_turn_scene import CASES, OUT, inputs, messages, relative, timing
 
 
@@ -39,16 +42,59 @@ class PairedTurn(unittest.TestCase):
                 validate_capture(r, search_inputs=plan, draws_per_worker=1)
 
     def test_cross_check_both_directions_and_room(self):
-        frames = [dict(phase="m1_play_active", role=role, dir=d, raw=json.dumps({name: {}}))
+        frames = [dict(phase="m1_play_active", role=role, dir=d, raw=json.dumps({name: {}}),
+                       fd=7 if role == "main" else 8, fd_epoch=0)
                   for name, sender, recipient in (("Request", "main", "server#1"), ("Reply", "server#1", "main"))
                   for role, d in ((sender, "tx"), (recipient, "rx"))]
         for out, name in ((True, "Reply"), (False, "Request")):
             self.assertEqual(messages(dict(wire_frames=frames), 1, outgoing=out)[0][0], name)
-            for edit in (dict(raw='{"Other":{}}'), dict(phase="m2_play_active")):
+            for edit in (dict(raw='{"Other":{}}'), dict(phase="m2_play_active"), dict(fd=9),
+                         dict(fd_epoch=1), dict(fd_epoch=False), dict(fd_epoch=None)):
                 changed = copy.deepcopy(frames)
                 changed[3 if out else 0].update(edit)
                 with self.assertRaises(ValueError):
                     messages(dict(wire_frames=changed), 1, outgoing=out)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required to execute generated Frida callbacks")
+    def test_closed_endpoint_does_not_reenter_the_wire_trace(self):
+        source = make_frida_source("paired", {"trace_ticks": True}, "", "")
+        env = """
+const assert = require('node:assert/strict');
+const CFG = {trace_ticks: true}, fdsTx = {}, fdsRx = {}, wireFrames = [], handlers = {};
+const Process = {getCurrentThreadId: () => 2}, roleOf = () => 'main', nowNs = () => 0;
+const Interceptor = {attach(name, ops) {handlers[name] = ops;}};
+const libc = {findExportByName: name => name};
+const lastTicks = {2: 9}, tickCalls = {2: 10};
+let seq = 0, currentPhase = 'm1_play_active';
+"""
+        hooks = source[source.index("const wireEpochs ="):source.index("rpc.exports")]
+        run = """
+const num = n => ({toInt32: () => n, toUInt32: () => n >>> 0});
+const raw = '{"FunctionFireRequest":{}}';
+const data = Buffer.concat([Buffer.from([0, raw.length]), Buffer.from(raw)]);
+function begin(name, bytes=data, flags=0) {
+    const ctx = {}, p = {readByteArray: n => bytes.subarray(0, n)};
+    handlers[name].onEnter.call(ctx, [num(7), p, num(bytes.length), num(flags)]);
+    return n => handlers[name].onLeave.call(ctx, num(n));
+}
+begin('recv',data,2|64)(data.length);
+begin('send')(-1);
+begin('write')(0);
+assert.equal(wireFrames.length, 0);
+begin('send')(1);
+begin('send',data.subarray(1))(data.length - 1);
+const oldTx = begin('send'), oldRx = begin('recv');
+handlers.close.onEnter([num(7)]);
+currentPhase = 'm2_play_active';
+begin('recv')(1);
+oldTx(data.length);
+oldRx(data.length);
+begin('recv',data.subarray(1))(data.length - 1);
+begin('write')(data.length);
+assert.deepEqual(wireFrames.map(row => [row.dir, row.fd_epoch]), [['tx',0],['rx',1],['tx',1]]);
+assert(wireFrames.every((row,i) => row.seq === i && row.raw === raw && row.tick_call === 10));
+"""
+        subprocess.run(["node"], input=env + hooks + run, text=True, timeout=10, check=True)
 
     def test_check_clocks_before_subtracting_the_common_epoch(self):
         deadlines = [(3659, 59), (3929, 329)]

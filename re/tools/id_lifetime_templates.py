@@ -20,6 +20,7 @@ let serverSeq = 0;
 let clientSeq = 0;
 const threadRoles = {{}};
 const lastTicks = {{}};
+const tickCalls = {{}};
 
 const allocs = [];
 const lifecycle = [];
@@ -135,6 +136,8 @@ function attachLibrary(mod) {{
         const after = this.clock.readU32();
         if (after !== ((this.before + 1) >>> 0)) throw new Error('unexpected tick layout');
         lastTicks[this.threadId] = after;
+        // The clock can be resynchronized between calls. Count observed returns per thread.
+        tickCalls[this.threadId] = (tickCalls[this.threadId] || 0) + 1;
       }},
     }});
   }}
@@ -453,6 +456,12 @@ function scanStdout(u8) {{
   if (stdoutCarry.length > 8192) stdoutCarry = stdoutCarry.slice(-1024);
 }}
 
+// A completed call belongs to the descriptor generation seen at entry.
+const wireEpochs = CFG.trace_ticks ? {{}} : null;
+function wireEpoch(fd) {{
+  return wireEpochs ? (wireEpochs[fd] || 0) : undefined;
+}}
+
 function feedWire(table, dir, fd, u8, tid) {{
   let st = table[fd];
   if (!st) st = table[fd] = {{ buf: new Uint8Array(0), bad: 0 }};
@@ -478,8 +487,10 @@ function feedWire(table, dir, fd, u8, tid) {{
       phase: currentPhase,
       dir: dir,
       fd: fd,
+      fd_epoch: wireEpoch(fd),
       raw: txt,
       last_tick: lastTicks[tid],
+      tick_call: tickCalls[tid],
     }});
     off += 2 + len;
   }}
@@ -501,11 +512,12 @@ function hookTx(name) {{
       }}
       if (fd <= 2) return;
       this._fd = fd;
+      this._epoch = wireEpoch(fd);
       this._buf = args[1];
       this._tid = Process.getCurrentThreadId();
     }},
     onLeave(retval) {{
-      if (this._fd <= 2) return;
+      if (this._fd <= 2 || this._epoch !== wireEpoch(this._fd)) return;
       const n = retval.toInt32();
       if (n <= 0 || n > 65536) return;
       try {{
@@ -523,11 +535,12 @@ function hookRx(name) {{
   Interceptor.attach(p, {{
     onEnter(args) {{
       this._fd = args[0].toInt32();
+      this._epoch = wireEpoch(this._fd);
       this._buf = args[1];
       this._skip = (name === 'recv' && ((args[3].toUInt32() & 2) !== 0)); // ignore MSG_PEEK
     }},
     onLeave(retval) {{
-      if (this._skip) return;
+      if (this._skip || this._epoch !== wireEpoch(this._fd)) return;
       const n = retval.toInt32();
       if (this._fd <= 2 || n <= 0 || n > 65536) return;
       try {{
@@ -539,11 +552,13 @@ function hookRx(name) {{
 hookRx('recv');
 
 const closePtr = libc.findExportByName('close');
+if (wireEpochs && !closePtr) throw new Error("paired trace requires close");
 if (closePtr) {{
   Interceptor.attach(closePtr, {{
     onEnter(args) {{
       const fd = args[0].toInt32();
       if (fd > 2) {{
+        if (wireEpochs) wireEpochs[fd] = wireEpoch(fd) + 1;
         delete fdsTx[fd];
         delete fdsRx[fd];
       }}
@@ -617,15 +632,15 @@ func wait_screen(name: String, max_frames: int = 1200) -> bool:
 	push_error("TIMEOUT waiting for screen " + name + " visible=" + str(visible_screens()))
 	return false
 
-func wait_for_bot_handoff() -> bool:
+func wait_for_bot_handoff(settle_frames: int) -> bool:
 	var field := screen_node("PlayScreen").find_child("GraphwarFunctionInput", true, false) as LineEdit
 	var saw_bot := false
 	for _i in range(3600):
 		if not field.editable:
 			saw_bot = true
 		elif saw_bot:
-			# Allow the rest of the turn notifications to reach the recorder.
-			await wait_frames(5)
+			# Record how long the observer waited for trailing notifications.
+			await wait_frames(settle_frames)
 			return true
 		await process_frame
 	push_error("TIMEOUT waiting for the local input after the bot turn")
@@ -1023,7 +1038,7 @@ func run_scenario() -> void:
 					if not is_screen_visible("EndGamePopUp"): quit(1); return
 				mark(tag + "_exit_from_" + exit_screen)
 			elif m == 1 and cfg.get("wait_for_bot_handoff", false):
-				if not await wait_for_bot_handoff(): quit(1); return
+				if not await wait_for_bot_handoff(int(cfg.get("handoff_frames", 5))): quit(1); return
 			elif int(cfg.get("wait_frames_in_play", 0)) > 0:
 				await wait_frames(int(cfg.get("wait_frames_in_play", 0)))
 			else:

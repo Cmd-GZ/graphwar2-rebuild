@@ -24,5 +24,9 @@
     "case": 1,
     "original": "e80aeb01c94c6e69d9b2069da78996ad4b879336cd2721dc69926a6093687043",
     "rebuilt": "382fc594dc545f296dca6e98106d3d62faa9a3c32f2241c8d47a4e4ce4f36053"
+  },
+  "turn_case1_rebuilt": {
+    "commands": "bc143f4caccd22d4387c1b1cfa3bb888fb923b355462323391c9a73f1fe6dde6",
+    "sha256": "524a297367beb344a0dd9c5efdc523123dace5a235982447a04cf1221abf50d7"
   }
 }

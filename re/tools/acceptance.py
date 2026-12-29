@@ -81,7 +81,7 @@ def conflicts(doc):
         need(status in {"已关闭", "开放", "部分裁决"}, f"{key}: {state}")
         states[key] = status
     need(
-        set(states) == numbered("C-", max(41, len(states))),
+        set(states) == numbered("C-", max(42, len(states))),
         "conflict inventory changed",
     )
     return states

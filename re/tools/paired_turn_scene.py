@@ -41,6 +41,15 @@ def messages(trace, room, *, outgoing):
     frames = [x for x in trace["wire_frames"] if x["role"] == server or
               (x["role"] == "main" and x["phase"].startswith(f"m{room}_"))]
 
+    endpoints = {}
+    for row in frames:
+        fd, epoch, role = row.get("fd"), row.get("fd_epoch"), row["role"]
+        require(type(fd) is int and fd > 2 and type(epoch) is int and epoch >= 0,
+                f"room {room}: missing or invalid endpoint")
+        require(endpoints.setdefault(role, (fd, epoch)) == (fd, epoch),
+                f"room {room}: {role} connection changed")
+    require(len(set(endpoints.values())) == 2, f"room {room}: expected two distinct endpoints")
+
     def side(role, direction):
         return [x for x in frames if x["role"] == role and x["dir"] == direction]
 
@@ -204,28 +213,70 @@ def diagnostic_streams(result, room):
 
 
 def stamp(frame):
-    return {k: frame.get(k) for k in ("role", "seq", "tid", "phase", "last_tick", "t_ms")}
+    return {k: frame.get(k) for k in ("role", "seq", "tid", "phase", "fd", "fd_epoch", "last_tick", "tick_call", "t_ms")}
 
 
 def after_confirmation(result, room, streams):
     """Retain callback observations only. Each process has its own sequence and clocks."""
-    ack = next((tx["seq"] for k, _, tx, _ in streams["commands"][1] if k == "FunctionsCalculated"), None)
+    ack = next(((tx, rx) for k, _, tx, rx in streams["commands"][1] if k == "FunctionsCalculated"), None)
     if ack is None:
         return {}
+    # A send callback can return after the corresponding receive. Use each sender's own boundary.
+    boundary = dict(commands=ack[0]["seq"], notifications=ack[1]["seq"])
     window = {"workers": [dict(kind=e["kind"], **stamp(e)) for e in result["trace"]["lifecycle"]
                           if e["kind"] in ("search_enter", "search_input", "search_leave")
-                          and e["phase"].startswith(f"m{room}_") and e["seq"] > ack]}
+                          and e["phase"].startswith(f"m{room}_") and e["seq"] > boundary["commands"]]}
     for name, (_, pairs) in streams.items():
         window[name] = []
         for index, (tag, v, tx, rx) in enumerate(pairs):
-            if tx["seq"] <= ack or tag not in ("TurnInfo", "FunctionUpdateRequest", "FunctionFireRequest",
-                                               "FunctionInfo", "FunctionFire"):
+            if tx["seq"] <= boundary[name] or tag not in (
+                "TurnCountInfo", "TurnInfo", "EndOfTurnInfo", "GameStateInfo", "FunctionUpdateRequest",
+                "FunctionFireRequest", "FunctionInfo", "FunctionFire",
+            ):
                 continue
             ids = {k: v[k] for k in ("player_id", "soldier_id", "owner_id") if k in v}
+            if tag == "TurnCountInfo":
+                ids["turn_count"] = v["turn_count"]
+            if tag == "GameStateInfo":
+                ids["game_state"] = v["game_state"]
             if "function" in v:
                 ids["empty"] = v["function"] == ""
             window[name].append(dict(index=index, tag=tag, **ids, tx=stamp(tx), rx=stamp(rx)))
+    window["tick_runs"] = {
+        "main": tick_runs(window, "main", "tx", "rx"),
+        "server": tick_runs(window, f"server#{room}", "rx", "tx"),
+    }
     return window
+
+
+def tick_runs(window, role, command_side, notice_side):
+    """Order wire observations on one thread by completed tick calls, never by wall time."""
+    events = [(e[side], e) for name, side in (("commands", command_side), ("notifications", notice_side))
+              for e in window[name]]
+    if not events or len({s["tid"] for s, _ in events}) != 1:
+        return None
+    seqs = [s["seq"] for s, _ in events]
+    if any(type(seq) is not int or seq < 0 for seq in seqs) or len(set(seqs)) != len(seqs):
+        return None
+    runs = []
+    for s, event in sorted(events, key=lambda entry: entry[0]["seq"]):
+        call, tick = s["tick_call"], s["last_tick"]
+        if (s["role"] != role or type(s["tid"]) is not int or type(call) is not int or call < 1
+                or type(tick) is not int or not 0 <= tick <= 0xffffffff):
+            return None
+        if not runs or call > runs[-1]["tick_call"]:
+            runs.append(dict(tick_call=call, last_tick=tick, events=[]))
+        elif call != runs[-1]["tick_call"] or tick != runs[-1]["last_tick"]:
+            return None
+        runs[-1]["events"].append({k: v for k, v in event.items() if k not in ("tx", "rx")})
+    return runs
+
+
+def observed_ticks(window):
+    runs = window.get("tick_runs")
+    require(runs and runs.get("main") and runs.get("server"),
+            "incomplete tick observations after confirmation")
+    return runs
 
 
 def diagnose(original, rebuilt, room, reference=None):
@@ -275,7 +326,7 @@ def main():
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true")
     ap.add_argument("--explain-order", action="store_true",
-                    help="also reconstruct the recorded case-2 request and notification digests")
+                    help="show local tick runs and reconstruct both recorded first-room permutations")
     args = ap.parse_args()
     if args.explain_order and not args.check:
         ap.error("--explain-order requires --check")
@@ -319,10 +370,17 @@ def main():
                         print(json.dumps(dict(case=case, allocations=detail, historical=baseline,
                                               original=observed, rebuilt=row.get("allocations"))), flush=True)
                     require(row == expected, f"case {case}: original {expected}, rebuilt {row}")
-                    if args.explain_order and case == 2:
+                    if args.explain_order:
+                        for target, capture in (("original", original), ("rebuilt", result)):
+                            for item in row["rooms"]:
+                                room = item["room"]
+                                _, streams = diagnostic_streams(capture, room)
+                                window = after_confirmation(capture, room, streams)
+                                print("Observed tick runs", case, target, room, json.dumps(observed_ticks(window)))
+
                         from room_order_cases import check_turn
                         _, streams = diagnostic_streams(original, 1)
-                        check_turn(streams["commands"][0], streams["notifications"][0])
+                        check_turn(streams["commands"][0], streams["notifications"][0], case=case)
     encoded = "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows)
     if args.write:
         OUT.write_text(encoded)

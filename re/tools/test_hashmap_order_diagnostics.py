@@ -89,7 +89,7 @@ class Diagnostics(unittest.TestCase):
     def test_final_trace_does_not_excuse_an_engine_error(self):
         def report(fd, line):
             def emit(cb):
-                payload = dict(kind="final_trace", done=True, trace={})
+                payload = dict(kind="final_trace", done=True, trace=suite.skip_trace(cb))
                 cb["message"]({"type": "send", "payload": payload}, None)
                 cb["detached"]("process-terminated", None)
                 cb["output"](27, fd, line[:3])
@@ -112,7 +112,7 @@ class Diagnostics(unittest.TestCase):
     def test_final_trace_cannot_hide_forced_exit_or_detachment(self):
         def finish(reason, *, done=True, repeat=False):
             def emit(cb):
-                payload = dict(kind="final_trace", done=done, trace={})
+                payload = dict(kind="final_trace", done=done, trace=suite.skip_trace(cb))
                 for _ in range(2 if repeat else 1):
                     cb["message"]({"type": "send", "payload": payload}, None)
                 if reason:

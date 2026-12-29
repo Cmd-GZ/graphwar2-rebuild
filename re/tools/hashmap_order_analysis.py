@@ -534,8 +534,13 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
         if outer and mtype in ("HashMap<u32, Vec<u32>>", "HashMap<u32, Vec<u32>"):
             return "PathCalculator::result"
         return f"UNKNOWN_GRID:{lbl[:80]}"
-    if "GraphwarShotCalculator" in lbl or "GraphwarShotResult" in lbl or ("HashSet<u32>" in lbl and "Target" not in lbl):
+    if "GraphwarShotCalculator" in lbl or "GraphwarShotResult" in lbl:
         return "ShotCalculator::seen"
+    if "HashSet<u32>" in lbl and "Target" not in lbl:
+        # A bare set type alone must not overrule a recorded non-shot context.
+        scope = e.get("scope")
+        if "scope" not in e or (isinstance(scope, dict) and scope.get("kind") == "shot"):
+            return "ShotCalculator::seen"
     if "<GraphwarModuleContainer>::new" in lbl:
         return "ModuleContainer::new"
     if "<GraphwarEventHandler>::new" in lbl:
@@ -947,6 +952,44 @@ def _p1_event(i: int, tag: str, phase: str, event: dict) -> str:
     return text + " scope=invalid"
 
 
+def _case1_cut(data: dict, events: list[dict]) -> str:
+    """Keep only known first-room milestones, never wire text or identifiers."""
+    from hashmap_echo_stack import ECHO, RESET
+
+    names = {
+        '{"GameStateInfo":{"game_state":"ExecutingResults"}}': "executing",
+        '{"LifeInfo":{"entity_id":230,"alive":false}}': "death",
+        '{"TurnInfo":{"player_id":229,"soldier_id":231}}': "turn",
+        '{"GameStateInfo":{"game_state":"WaitingForFunctions"}}': "waiting",
+        RESET: "reset",
+        ECHO: "echo",
+    }
+    points = []
+
+    def add(row, text):
+        seq = row.get("seq")
+        if type(seq) is int and 0 <= seq < 2**32:
+            points.append((seq, text))
+
+    for row in data.get("lifecycle", []):
+        if row.get("kind") == "phase_mark" and row.get("tag") == "m1_before_exit":
+            add(row, "exit")
+        elif row.get("kind") == "server_leave" and row.get("role") == "server#1":
+            add(row, "leave")
+    for row in data.get("wire_frames", []):
+        if row.get("phase") not in ("m1_play_active", "m1_before_exit"):
+            continue
+        role, direction, raw = row.get("role"), row.get("dir"), row.get("raw")
+        if role not in ("main", "server#1") or direction not in ("tx", "rx") or not isinstance(raw, str):
+            continue
+        label = "remove" if raw.startswith('{"ConnectionRemoved":') else names.get(raw)
+        if label:
+            add(row, f"{role}.{direction}.{label}")
+    for row in events[-5:]:
+        add(row, f"map#{row['ordinal']}")
+    return "case1 observations: " + (" ".join(f"{seq}:{text}" for seq, text in sorted(points)) or "none")
+
+
 def checked_thread(name: str, role: str, orig: dict, reb: dict) -> dict:
     """Compare tags strictly. Only p1_mid server mismatches expand the full tail."""
     require(role in orig["ledgers"] and role in reb["ledgers"], f"{name}: missing {role}")
@@ -969,6 +1012,8 @@ def checked_thread(name: str, role: str, orig: dict, reb: dict) -> dict:
         ):
             expanded = expand_canonical(side, events)
             lines.append(f"{side} count={len(expanded)} sha={digest}")
+            if name == "p3_bot_case1" and role == "server#1":
+                lines.append(_case1_cut(orig if side == "original" else reb, events))
             # A single write can cover several constructors. Locate its site
             # by expanded ordinal, without including payloads from the session.
             start, stop = max(0, first - 2), len(expanded) if p1_tail else first + 12
@@ -1014,6 +1059,18 @@ def summarize_pair(
     s_roles = sorted(r for r in set(orig["ledgers"]) | set(reb["ledgers"]) if r.startswith("server#"))
     for role in s_roles:
         servers[role] = checked_thread(name, role, orig, reb)
+        if name == "p1_mid":
+            # Preserve the complete first disagreement above. A matching summary
+            # still needs a witnessed call at each shot site when using --p1-tail.
+            for side, data in (("original", orig), ("rebuilt", reb)):
+                rows = data["ledgers"][role]["events"]
+                if not any("scope" in row for row in rows):
+                    continue
+                owners = (row for row in rows for _ in range(row["delta"]))
+                for entry, row in zip(expand_canonical(side, rows), owners, strict=True):
+                    if entry[1] == "ShotCalculator::seen":
+                        require((row.get("scope") or {}).get("kind") == "shot",
+                                f"{name} {side} {role} missing shot context at {entry[0]}")
 
     searches = {}
     q_roles = sorted(r for r in set(orig["ledgers"]) | set(reb["ledgers"]) if r.startswith("search#"))

@@ -17,17 +17,20 @@ def observations():
     return json.loads((FIX / "room_order_cases.json").read_bytes())
 
 
-def check_turn(commands, events):
-    """Replay only the final three records in a different cross-player order."""
-    expected = json.loads((FIX / "paired_turn_truth.jsonl").read_text().splitlines()[1])
-    require(expected["case"] == 2, "wrong paired turn")
+def check_turn(commands, events, *, case=2):
+    """Rotate only the last three records in a fixture-matching first room."""
+    require(type(case) is int and case in (1, 2), "unknown paired case")
+    expected = json.loads((FIX / "paired_turn_truth.jsonl").read_text().splitlines()[case - 1])
     room = expected["rooms"][0]
-    seen = observations()["turn"]
-    for key, records, count in (("commands", commands, 11), ("sha256", events, 170)):
+    require(expected["case"] == case and room["room"] == 1, "wrong paired turn")
+    # Case 1 was observed on the rebuild. The older case 2 was on the original.
+    seen = observations()["turn_case1_rebuilt" if case == 1 else "turn"]
+    total = 168 if case == 1 else 170
+    for key, records, count in (("commands", commands, 11), ("sha256", events, total)):
         require(len(records) == count and digest(records) == room[key], f"unexpected base {key}")
         candidate = records[:-3] + records[-2:] + [records[-3]]
         require(digest(candidate) == seen[key] != room[key], f"wrong rotated {key}")
-        print(f"{key}: moving index {count - 3} to {count - 1} reproduces {seen[key]}")
+        print(f"case {case} {key}: moving index {count - 3} to {count - 1} reproduces {seen[key]}")
 
 
 def baseline(run_id="g4c_seedB_1shot_bot3"):

@@ -137,6 +137,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Run all scenarios (equivalent to --include-tier3 --include-extended)",
     )
     ap.add_argument("--strict-main", action="store_true", help="Check the staged player's binding prefix and reject diagnostic maps on main")
+    ap.add_argument("--handoff-stack", action="store_true",
+                    help="In --case1-handoff, also check the calls enclosing each echo construction")
+    ap.add_argument("--case1-handoff", choices=("passive", "peek", "delay"),
+                    help="Observe the first handoff instead of the fixed wait in --check --only p3_bot_case1")
     ap.add_argument("--rematch-polygons", action="store_true",
                     help="Trace rejected geometry in --check --only p3_bot4_rematch")
     ap.add_argument("--p1-tail", action="store_true",
@@ -219,6 +223,10 @@ def execute_scenarios(
                     seed_replay=spec.seed_replay,
                     timeout_s=spec.timeout_s,
                 )
+                if mode := spec.driver_cfg.get("handoff_probe"):
+                    import hashmap_handoff
+                    for data in (orig, reb):
+                        hashmap_handoff.check(data, mode)
                 row = summarize(spec.name, orig, reb, spec.allowed_polling_phases)
             results.append(row)
             print(_format_summary_line(row), flush=True)
@@ -230,6 +238,13 @@ def main(argv: list[str] | None = None) -> None:
     ap = build_arg_parser()
     args = ap.parse_args(argv)
 
+    if args.handoff_stack and not args.case1_handoff:
+        ap.error("--handoff-stack requires --case1-handoff")
+    if args.case1_handoff and (
+        not args.check or args.write or args.static_check or args.only != "p3_bot_case1"
+        or args.truth is not None or args.out is not None
+    ):
+        ap.error("--case1-handoff requires --check --include-tier3 --only p3_bot_case1 and the standard fixtures")
     if args.rematch_polygons and (
         not args.check or args.write or args.static_check or args.only != "p3_bot4_rematch"
     ):
@@ -250,6 +265,10 @@ def main(argv: list[str] | None = None) -> None:
             include_tier3=include_tier3,
             include_extended=include_extended,
         )
+        if args.case1_handoff:
+            import hashmap_handoff
+            [spec] = resolved_specs
+            resolved_specs = [hashmap_handoff.scenario(spec, args.case1_handoff, args.handoff_stack)]
         if args.p1_tail and not any(s.name == "p1_mid" for s in resolved_specs):
             raise ValueError("--p1-tail requires selecting p1_mid")
         full_suite_names = [s.name for s in scenarios_list(include_tier3=True, include_extended=True)]

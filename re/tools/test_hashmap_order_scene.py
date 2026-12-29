@@ -124,6 +124,34 @@ def sample_truth_row(name: str, *, polling: bool = False) -> dict:
     )
 
 
+def skip_trace(cb, omit=None):
+    from struct import unpack
+    from id_lifetime_cases import SEED_A
+
+    k0, k1 = unpack("<QQ", bytes.fromhex(SEED_A))
+    data = dict(map_inits=[], lifecycle=[], entropy=[], wire_frames=[])
+
+    def add(key, tid, **attrs):
+        seq = sum(map(len, data.values()))
+        data[key].append(dict(seq=seq, tid=tid, role="main" if tid == 10 else "server#1",
+                              phase=phase, **attrs))
+
+    for phase in ("boot_ready lan_lobby create_game_pressed m1_setup_joined m1_bot_added "
+                  "m1_start_pressed m1_play_active m2_skip_vote_sent m2_after_skip m3_skip_vote_sent "
+                  "m3_after_skip final_exited_to_lobby scenario_done").split():
+        if phase == omit:
+            continue
+        cb["output"](27, 1, f"PHASE_MARK {phase}\n".encode())
+        add("lifecycle", 10, kind="phase_mark", tag=phase)
+        if phase == "create_game_pressed":
+            add("lifecycle", 11, kind="server_enter")
+            add("entropy", 11, kind="hash16", pinned=True, k0=str(k0), k1=str(k1))
+            add("map_inits", 11, delta=2 if omit == "unit" else 1, frames=[1], k0=str(k0))
+        if phase == "m3_after_skip" and omit != "leave":
+            add("lifecycle", 11, kind="server_leave")
+    return data
+
+
 class HashMapOrderTests(unittest.TestCase):
     def test_paired_load_through_copied_base(self):
         from types import SimpleNamespace
@@ -308,6 +336,7 @@ class HashMapOrderTests(unittest.TestCase):
             patch.object(runner.frida, "get_local_device", return_value=dev),
             patch.multiple(
                 runner, ensure_loopback_only=Mock(), make_isolated_env=Mock(return_value={}),
+                _exec_maps=Mock(return_value=[]),
                 extract_orig_k0_sites=Mock(return_value=([], [])),
                 resolve_rebuilt_rs_sites=Mock(return_value=([1], [], [], 2)),
                 resolve_rebuilt_force_update_cb=Mock(return_value=3),
@@ -422,7 +451,20 @@ class HashMapOrderTests(unittest.TestCase):
                 cb["output"](27, 2, b"")
             return emit
 
-        self.assertEqual(self._fake_skip(finish(True, {})), "verified")
+        with self.assertRaisesRegex(runner.TraceFailure, "stdout markers"):
+            self._fake_skip(finish(True, {}))
+
+        def skip(omit):
+            def emit(cb):
+                finish(True, skip_trace(cb, omit))(cb)
+            return self._fake_skip(emit)
+
+        with patch.object(runner, "_exec_maps", return_value=[]):
+            self.assertEqual(skip(None), "verified")
+            for omit, expected in (("m2_after_skip", "stdout markers"), ("m3_skip_vote_sent", "stdout markers"),
+                                   ("unit", "increment"), ("leave", "server entry or exit")):
+                with self.assertRaisesRegex(runner.TraceFailure, expected):
+                    skip(omit)
         for emit, expected in (
             (finish(False, {}), "final_trace=True trace_present=True"),
             (finish(True, None), "final_trace=True trace_present=False"),
@@ -435,6 +477,35 @@ class HashMapOrderTests(unittest.TestCase):
             self.assertNotIn("PRIVATE", str(ctx.exception))
         with self.assertRaisesRegex(RuntimeError, "flush failed"):
             self._fake_skip(lambda cb: None, flush_error=RuntimeError("flush failed"))
+
+    def test_case1_server_failure_keeps_a_redacted_cut(self):
+        from hashmap_echo_stack import ECHO, RESET
+
+        role = "server#1"
+        events = orig_rx_triple(0, phase="m1_play_active", polling_rx=False)
+        for i, e in enumerate(events):
+            e.update(seq=i + 4, role=role)
+        def frame(seq, raw, phase="m1_play_active"):
+            return dict(seq=seq, role=role, dir="rx", phase=phase, raw=raw)
+
+        left = dict(ledgers={role: dict(events=events)},
+                    lifecycle=[dict(kind="phase_mark", tag="m1_before_exit", seq=9),
+                               dict(kind="server_leave", role=role, seq=12)],
+                    wire_frames=[frame(1, RESET.replace("229", "888")),
+                                 frame(2, "PRIVATE"), frame(3, RESET),
+                                 dict(frame(7, ECHO), dir="tx"),
+                                 dict(frame(8, ECHO), role="other"),
+                                 frame(10, '{"ConnectionRemoved":"PRIVATE"}', "m1_before_exit"),
+                                 frame(22, RESET, "m2_play_active")])
+        right = dict(ledgers={role: dict(events=[])})
+        with self.assertRaises(ValueError) as exc:
+            checked_thread("p3_bot_case1", role, left, right)
+        lines = str(exc.exception).splitlines()
+        self.assertIn("server#1 diffs", lines[0])
+        self.assertIn("case1 observations: 3:server#1.rx.reset 4:map#0 5:map#1 6:map#2 "
+                      "7:server#1.tx.echo 9:exit 10:server#1.rx.remove 12:leave", lines)
+        self.assertIn("case1 observations: none", lines)
+        self.assertNotIn("PRIVATE", str(exc.exception))
 
     def test_p1_tail_is_complete_redacted_and_still_strict(self):
         role = "server#1@913245"

@@ -19,6 +19,8 @@ def capture(order, *, tick=10, radius=1, seed="draw"):
                 dict(
                     role=role,
                     dir=direction,
+                    fd=7 if role == "main" else 8,
+                    fd_epoch=0,
                     raw=json.dumps({name: payload}),
                     phase="m1_play",
                     seq=len(wire),
@@ -82,7 +84,7 @@ class TestPairedTrace(unittest.TestCase):
             p.diagnose(a, b, 1)
 
 
-def turn(late=False, chat=""):
+def turn(late=False, chat="", *, ticks=None):
     result = capture([])
     trace = result["trace"]
     wire = trace["wire_frames"]
@@ -94,11 +96,17 @@ def turn(late=False, chat=""):
         for role, direction in zip(roles, ("tx", "rx")):
             seq = len(wire) + len(trace["lifecycle"])
             wire.append(dict(role=role, dir=direction, raw=json.dumps({tag: body}), phase=phase,
+                             fd=7 if role == "main" else 8, fd_epoch=0,
                              seq=seq, tid=2 if role == "main" else 3, t_ms=seq // 2, last_tick=30))
 
     emit(False, "FunctionsCalculated")
+    if ticks:
+        emit(True, "TurnCountInfo", turn_count=2)
     emit(True, "TurnInfo", player_id=1, soldier_id=11)
     emit(True, "TurnInfo", player_id=2, soldier_id=22)
+    if ticks:
+        emit(True, "EndOfTurnInfo", end_of_turn_tick=3600)
+        emit(True, "GameStateInfo", game_state="WaitingForFunctions")
     for kind in ("search_enter", "search_input", "search_leave"):
         seq = len(wire) + len(trace["lifecycle"])
         trace["lifecycle"].append(dict(kind=kind, phase=phase, seq=seq, t_ms=seq // 2,
@@ -112,10 +120,64 @@ def turn(late=False, chat=""):
             emit(True, "FunctionFire", soldier_id=22)
     if chat:
         emit(True, "ChatMessage", entity_id=1, message=chat)
+    if ticks:
+        # The same clock value may recur after a resync. Keep both last_tick values at 30.
+        split = next(e["seq"] for e in wire if "GameStateInfo" in e["raw"])
+        for e in wire:
+            e["tick_call"] = 42 + int(e["seq"] >= split and e["role"] == ticks)
     return result
 
 
 class TestBoundary(unittest.TestCase):
+    def test_clock_groups_use_tick_calls_on_one_thread(self):
+        diff = p.diagnose(turn(ticks="main"), turn(ticks="server#1"), 1)
+        self.assertNotIn("commands", diff)
+        self.assertNotIn("notifications", diff)
+        for target, split, same in (("original", "main", "server"), ("rebuilt", "server", "main")):
+            window = diff["after_confirmation"][target]
+            runs = p.observed_ticks(window)
+            self.assertEqual(len(runs[same]), 1)
+            first, second = runs[split]
+            self.assertEqual((first["last_tick"], second["last_tick"]), (30, 30))
+            self.assertEqual((first["tick_call"], second["tick_call"]), (42, 43))
+            self.assertEqual([e["tag"] for e in first["events"]],
+                             ["TurnCountInfo", "TurnInfo", "TurnInfo", "EndOfTurnInfo"])
+            self.assertNotIn("end_of_turn_tick", first["events"][-1])
+            self.assertEqual(first["events"][0]["turn_count"], 2)
+            self.assertEqual(second["events"][0]["game_state"], "WaitingForFunctions")
+            self.assertTrue(second["events"][1]["empty"])
+
+    def test_explanation_rejects_missing_series_and_duplicate_sequence(self):
+        window = p.diagnose(turn(ticks="main"), turn(), 1)["after_confirmation"]
+        original = window["original"]
+        for frames in ({}, window["rebuilt"], {"tick_runs": {"server": [], "main": [1]}}):
+            with self.assertRaisesRegex(ValueError, "incomplete tick observations"):
+                p.observed_ticks(frames)
+        original["notifications"][-1]["rx"]["seq"] = original["commands"][0]["tx"]["seq"]
+        self.assertIsNone(p.tick_runs(original, "main", "tx", "rx"))
+
+    def test_no_inferred_tick_from_incomplete_or_inconsistent_observations(self):
+        for edit in (dict(tick_call=None), dict(tick_call=True), dict(tick_call=41),
+                     dict(last_tick=0), dict(tid=77)):
+            capture = turn(ticks="server#1")
+            notice = next(e for e in capture["trace"]["wire_frames"]
+                          if "TurnInfo" in e["raw"] and e["role"] == "main")
+            notice.update(edit)
+            window = p.diagnose(capture, turn(), 1)["after_confirmation"]
+            self.assertIsNone(window["original"]["tick_runs"]["main"])
+            self.assertEqual(len(window["original"]["tick_runs"]["server"]), 2)
+            self.assertEqual(window["rebuilt"]["tick_runs"], dict(main=None, server=None))
+
+    def test_late_ack_send_callback_keeps_earlier_server_reply(self):
+        capture = turn(ticks="main")
+        wire = capture["trace"]["wire_frames"]
+        i = next(i for i, e in enumerate(wire) if "FunctionsCalculated" in e["raw"])
+        wire.insert(i + 2, wire.pop(i))
+        for j in range(i, i + 3):
+            wire[j]["seq"] = j
+        window = p.diagnose(capture, turn(ticks="main"), 1)["after_confirmation"]
+        self.assertEqual(window["original"]["tick_runs"], window["rebuilt"]["tick_runs"])
+
     def test_chat_changes_are_compared_without_echoing_text(self):
         diff = p.diagnose(turn(chat="synthetic-a"), turn(chat="synthetic-b"), 1)
         self.assertEqual(diff["notifications"]["field"], ["payload", "message"])
@@ -171,6 +233,34 @@ class TestBoundary(unittest.TestCase):
         self.assertEqual(hashes["original"], hashes["rebuilt"])
         self.assertNotEqual(hashes["reference"], hashes["original"])
         self.assertEqual(diff["after_confirmation"]["original"], diff["after_confirmation"]["rebuilt"])
+
+
+class RecordedTurn(unittest.TestCase):
+    def test_case_specific_command_rotation_does_not_admit_it_as_the_base(self):
+        from room_order_cases import check_turn, observations
+
+        def update(player, text):
+            return ["FunctionUpdateRequest", dict(player_id=player, function=text)]
+
+        def fire(player):
+            return ["FunctionFireRequest", dict(player_id=player)]
+
+        for case, key in ((1, "turn_case1_rebuilt"), (2, "turn")):
+            room = json.loads(p.OUT.read_text().splitlines()[case - 1])["rooms"][0]
+            first, second = room["functions"]
+            start = [update(229, ""), update(232, first), fire(232), update(229, "0"),
+                     update(229, "0"), fire(229), update(229, "0"), ["FunctionsCalculated", {}]]
+            tail = [update(229, ""), update(232, second), fire(232)]
+            normal, late = start + tail, start + tail[1:] + tail[:1]
+            self.assertEqual(p.digest(normal), room["commands"])
+            self.assertEqual(p.digest(late), observations()[key]["commands"])
+            with self.assertRaisesRegex(ValueError, "unexpected base commands"):
+                check_turn(late, [], case=case)
+            with self.assertRaisesRegex(ValueError, "unexpected base commands"):
+                check_turn(normal, [], case=3 - case)
+            # Matching the command permutation never excuses missing notifications.
+            with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "unexpected base sha256"):
+                check_turn(normal, [], case=case)
 
 
 class RecordedOpening(unittest.TestCase):
