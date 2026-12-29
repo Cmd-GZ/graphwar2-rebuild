@@ -33,7 +33,12 @@ class Load:
         self.parse = ref.sites_run["parse"]
         self.raw = raw
         self.expected = ref.loaded
-        if path:
+        if path and getattr(self.s, "legacy_196", False):
+            # Reader already resolved the erased FileAccess and PackedElement calls.
+            self.open_pc = self.s.read_open
+            self.read_pc = self.s.read
+            self.index_pc = self.s.read_index
+        elif path:
             self.open_pc = ref.one(FILE + "open::<&alloc::string::String>")
             self.read_pc = ref.one(FILE + "get_buffer")
             self.index_pc = ref.one(ARRAY + "ffi_index_const")

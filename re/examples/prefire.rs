@@ -2,6 +2,7 @@
 //! grading in separate processes so predictions can be frozen before scoring.
 //! An open starts the control/weighted pair. A trial starts one fixed opening
 //! assignment and returns the same profile, followed by one wire list per turn.
+//! --predict-delayed retains the tick outputs in the control/weighted pair.
 //! --send-trial and --receive split that trial across two processes so
 //! the room and recorder can run under independently selected math libraries.
 use gw2_rebuild::_scaffold::recording::{
@@ -58,6 +59,26 @@ fn choose(observed: f64, weights: &[(f64, u32)]) -> Result<[f64; 2], String> {
     Ok([single, weighted])
 }
 
+/// Retain the exact tick output. Also publish a separate receiver view after
+/// canonical server serialization and one decode, without applying the recorder.
+fn delayed_view(wire: &str) -> Result<String, String> {
+    use gw2_rebuild::graphwar_event::DestroyObstacleEvent;
+    let msg = Msg::parse_wire(wire).map_err(|e| e.to_string())?;
+    let coord = |key| msg.get_f64(key).ok_or("missing obstacle field");
+    let event = match msg.kind.as_str() {
+        "LifeInfo" => serde_json::from_str(wire).map_err(|e| e.to_string())?,
+        "DestroyObstacle" => GraphwarEvent::DestroyObstacle(DestroyObstacleEvent {
+            pos_x: coord("pos_x")?,
+            pos_y: coord("pos_y")?,
+            radius: coord("radius")?,
+        }),
+        _ => return Err(format!("unexpected delayed message: {wire}")),
+    };
+    let bytes = event.serialize().ok_or("delayed serialization failed")?;
+    let decoded = GraphwarEvent::deserialize(&bytes).ok_or("delayed decode failed")?;
+    serde_json::to_string(&decoded).map_err(|e| e.to_string())
+}
+
 struct Model {
     predictor: Predictor,
     positions: BTreeMap<i64, (f64, f64)>,
@@ -68,6 +89,7 @@ impl Model {
         &mut self,
         turn: &Turn,
         teams: &BTreeMap<i64, String>,
+        observe: impl FnMut(u32, &[String]),
     ) -> Result<(Vec<ShotInput>, Vec<Msg>), String> {
         for &id in &turn.removed {
             self.positions.remove(&i64::from(id));
@@ -107,7 +129,7 @@ impl Model {
         if batch.shots.is_empty() {
             return Ok((vec![], vec![]));
         }
-        let prediction = self.predictor.predict(&batch, 0);
+        let prediction = self.predictor.predict_with_ticks(&batch, 0, observe);
         if !prediction.invalid.is_empty() {
             return Err("invalid predicted messages".into());
         }
@@ -118,13 +140,34 @@ impl Model {
         &mut self,
         turn: &Turn,
         teams: &BTreeMap<i64, String>,
-    ) -> Result<Vec<String>, String> {
-        let (shots, messages) = self.send(turn, teams)?;
+        delayed: bool,
+    ) -> Result<Value, String> {
+        let mut end: u32 = 0;
+        let mut events = Vec::new();
+        let (shots, messages) = self.send(turn, teams, |tick, emitted| {
+            if delayed {
+                assert_eq!(tick, end.wrapping_add(1));
+                end = tick;
+                for wire in emitted {
+                    events.push(delayed_view(wire).map(|view| (tick, wire.clone(), view)));
+                }
+            }
+        })?;
         if shots.is_empty() {
-            return Ok(Vec::new());
+            return Ok(if delayed {
+                json!({"wires":[],"end":null,"events":[]})
+            } else {
+                json!([])
+            });
         }
         let output = recording_views(&shots, self.predictor.function_mode(), &messages)?;
-        Ok(wires(&output.recorded))
+        let recorded = wires(&output.recorded);
+        if delayed {
+            let events = events.into_iter().collect::<Result<Vec<_>, _>>()?;
+            Ok(json!({"wires":recorded,"end":end,"events":events}))
+        } else {
+            Ok(json!(recorded))
+        }
     }
 }
 
@@ -278,13 +321,33 @@ fn predict(state: &mut Option<Game>, line: &str) -> Result<Value, String> {
 }
 
 fn forecast(state: &mut Option<Game>, line: &str, room_only: bool) -> Result<Value, String> {
+    forecast_inner(state, line, room_only, false)
+}
+
+fn forecast_inner(
+    state: &mut Option<Game>,
+    line: &str,
+    room_only: bool,
+    delayed: bool,
+) -> Result<Value, String> {
     let (wires, trial) = match serde_json::from_str(line).map_err(|e| e.to_string())? {
         Input::Open(_) if room_only => return Err("fixed trial required".into()),
-        Input::Open(wires) => (wires, None),
+        Input::Open(wires) => {
+            if delayed {
+                for wire in &wires {
+                    validate_trial_wire(wire)?;
+                }
+            }
+            (wires, None)
+        }
+        Input::Trial(_) if delayed => return Err("paired opening required".into()),
         Input::Trial((wires, n)) => (wires, Some(n)),
         Input::Turn(turn) => {
             let game = state.as_mut().ok_or("missing setup")?;
-            if game.weighted.is_none() {
+            if delayed && game.weighted.is_none() {
+                return Err("paired opening required".into());
+            }
+            if game.weighted.is_none() || delayed {
                 // Serde also accepts positional arrays for named structs.
                 serde_json::from_str::<Objects>(line).map_err(|e| e.to_string())?;
             }
@@ -292,17 +355,17 @@ fn forecast(state: &mut Option<Game>, line: &str, room_only: bool) -> Result<Val
                 if game.weighted.is_some() {
                     return Err("fixed trial required".into());
                 }
-                let (shots, messages) = game.primary.send(&turn, &game.teams)?;
+                let (shots, messages) = game.primary.send(&turn, &game.teams, |_, _| {})?;
                 return Ok(json!(Delivery {
                     mode: game.primary.predictor.function_mode(),
                     teams: shots.iter().map(|s| (s.owner, s.flip)).collect(),
                     wires: wires(&messages),
                 }));
             }
-            let first = game.primary.predict(&turn, &game.teams)?;
+            let first = game.primary.predict(&turn, &game.teams, delayed)?;
             return match &mut game.weighted {
-                Some(model) => Ok(json!([first, model.predict(&turn, &game.teams)?])),
-                None => Ok(json!(first)),
+                Some(model) => Ok(json!([first, model.predict(&turn, &game.teams, delayed)?])),
+                None => Ok(first),
             };
         }
     };
@@ -339,13 +402,13 @@ fn main() -> Result<(), String> {
             [arg]
                 if matches!(
                     arg.as_str(),
-                    "--predict" | "--grade" | "--send-trial" | "--receive"
+                    "--predict" | "--predict-delayed" | "--grade" | "--send-trial" | "--receive"
                 ) =>
             {
                 arg.as_str()
             }
             _ => return Err(
-                "usage: prefire --predict | --grade | --send-trial | --receive (JSONL on stdin)"
+                "usage: prefire --predict | --predict-delayed | --grade | --send-trial | --receive (JSONL on stdin)"
                     .into(),
             ),
         };
@@ -355,6 +418,7 @@ fn main() -> Result<(), String> {
         let line = line.map_err(|e| e.to_string())?;
         let row = match action {
             "--predict" => predict(&mut state, &line),
+            "--predict-delayed" => forecast_inner(&mut state, &line, false, true),
             "--grade" => grade(&line),
             "--send-trial" => forecast(&mut state, &line, true),
             "--receive" => receive(&line),
@@ -373,6 +437,43 @@ mod tests {
     const POS: &str = r#"{"PosInfo":{"entity_id":101,"pos_x":-23.72311439353351,"pos_y":0.0324569185983119,"radius":0.5}}"#;
     const TEAM: &str = r#"{"TeamInfo":{"entity_id":101,"team":"Team1"}}"#;
     const EMPTY: &str = r#"{"turn":{"removed":[],"shots":[]}}"#;
+
+    #[test]
+    fn delayed_preserves_pairs_and_rejects_fixed_trials() {
+        let mut state = None;
+        let mut base = None;
+        let open = json!({"open":[POS, TEAM]}).to_string();
+        let trial = json!({"trial":[[POS, TEAM], 1]}).to_string();
+        let shot = r#"{"turn":{"removed":[],"shots":[[101,"sin(x)+1"]]}}"#;
+        let delayed = |s: &mut Option<Game>, line| forecast_inner(s, line, false, true);
+        let extra = json!({"open":[POS, r#"{"ClearObstacles":{"observed":1}}"#]}).to_string();
+        assert!(delayed(&mut state, &extra).is_err());
+        assert!(delayed(&mut state, &trial).is_err());
+        predict(&mut state, &trial).unwrap();
+        assert!(delayed(&mut state, shot).is_err());
+        assert_eq!(delayed(&mut state, &open), predict(&mut base, &open));
+        assert!(delayed(&mut state, r#"{"turn":[[],[]]}"#).is_err());
+        for request in [EMPTY, shot, shot] {
+            let views = delayed(&mut state, request).unwrap();
+            let normal = predict(&mut base, request).unwrap();
+            for i in 0..2 {
+                assert_eq!(views[i]["wires"], normal[i]);
+                assert_eq!(views[i]["end"].is_null(), request == EMPTY);
+                assert!(views[i]["events"].is_array());
+            }
+        }
+    }
+
+    #[test]
+    fn delayed_view_rounds_once_and_keeps_negative_zero() {
+        let y = f64::from_bits(0x4027e7997e296b96);
+        let wire = format!(r#"{{"DestroyObstacle":{{"pos_x":-0,"pos_y":{y},"radius":0.5}}}}"#);
+        let view = delayed_view(&wire).unwrap();
+        let msg = Msg::parse_wire(&view).unwrap();
+        assert_eq!(msg.get_f64("pos_x").unwrap().to_bits(), (-0.0f64).to_bits());
+        assert_eq!(msg.get_f64("pos_y").unwrap().to_bits(), 0x4027e7997e296b97);
+        assert!(delayed_view(r#"{"ClearObstacles":{}}"#).is_err());
+    }
 
     #[test]
     fn trial_uses_every_position_in_sorted_profile_order() {

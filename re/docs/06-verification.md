@@ -18007,3 +18007,69 @@ cargo rustc --release --offline --locked --no-default-features --features player
     --lib -p gw2-rebuild -- --emit=mir="$OUT/player.mir"
 "$P" -B re/tools/replay_storage_pair.py --check --player "$LIB"
 ```
+
+## 739. 三轴排期与首次通知
+
+〔观测〕[排期记录](../examples/support/queue_trace.rs)只取各驱动本次发出的 `LifeQueuedDeath` 和 `QueueDestroyObstacle`。在录制投影前保留线序、重复和浮点原文，每个计分批写一行，包括空队列。`--queues` 与同时指定的 `--json` 都要求新文件。在同一候选上用 §732 原命令和下列命令各跑一次。三份原计分文件逐份字节不变，各自仍为 652/1,080。三个新文件除驱动头外逐字节相同。这是**复原驱动的排期**，原录像没有给出房主完整队列。
+
+〔观测〕[逐批核对](../tools/replay_queue_trace.py)取录像中同批唯一的激活刻 `A`，以 `T = A − 60` 为原点。只在 133/1,080 批与进入执行状态的外层时刻相同，有排期时为 79/518。死亡按实体和 §734 的效果关联。挖洞先分别以两侧的圆心位型匹配本侧唯一爆炸，再用发射次序关联两侧。逐项核对半径、射手、最后阻挡、实录全部挖洞行和原计分轴的死亡列表。没有按时间接近程度配对。
+
+| 范围 | 有排期的批 | 排期数 | 有首次通知的批 | 首次通知数 | 因提前移除未见 | 晚于末窗截点 | 额外通知 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 死亡 | 380 | 874 | 369 | 856 | 3 | 15 | 342 |
+| 挖洞 | 301 | 349 | 294 | 342 | 0 | 7 | 161 |
+| 合并 | 518 | 1,223 | 505 | 1,198 | 3 | 22 | 503 |
+
+- 〔观测〕163 批两种都排期，158 批两种都看到首次通知。按到期刻稳定排序、逐项比对，1,198 项首次通知的相对刻和先后均相符。57 批与直接照抄排队次序不同，其中 21 批仅看挖洞也有次序变化。2 批存在死亡同刻，未见两孔同刻或死亡与挖洞同刻，后两者的优先级不能由此推出。
+- 〔逐位〕342 个首次挖洞里，237 个圆心与对应排期相同。105 个不同点落在 100 批，连重复共 153 行。另有 19 个点的首次通知早于爆炸一刻，与挖洞排期同刻。见[排期汇总](../fixtures/replay_queue_trace.json)和 §736。〔未知〕实际处理确认的时刻、重复写入来源和截断后的通知。此处不把 505 批改算为内容命中。
+
+`P`、`R` 和 `B` 沿用 §732 的 Python、冻结语料目录和 release 示例目录。先创建仅自己可读的空目录 `OUT`。下列明细留在本地，入库只保留汇总和摘要。
+
+```bash
+umask 077
+cargo build --release --offline --locked --example replay_attrib --example batch_conv --example prefire
+"$B/replay_attrib" --dir "$R" --drive fire --policy default --json "$OUT/fire.jsonl" --queues "$OUT/fire.queues"
+"$B/replay_attrib" --dir "$R" --drive batch --policy default --json "$OUT/batch.jsonl" --queues "$OUT/batch.queues"
+"$B/batch_conv" --dir "$R" --drive batch --policy strict --json "$OUT/conv.jsonl" --queues "$OUT/conv.queues"
+"$P" -B re/tools/replay_queue_trace.py --check --snapshot "$R" \
+  --json "$OUT/"{fire,batch,conv}.jsonl --queues "$OUT/"{fire,batch,conv}.queues --details "$OUT/joined.jsonl"
+```
+
+## 740. 结算前预测与完整延迟记录
+
+〔观测〕[预测器](../examples/prefire.rs)的 `--predict-delayed` 在每次推进管理器时保存相对刻、原始事件和一次发送序列化再由接收端解码的字段。按 §165 的开局规则同时保留两支。`control` 仅在候选唯一时换回出生分量，`weighted` 在有多个候选时按支持数、与观测值的距离和数值顺序选择。各自连续推进。与改动前 `--predict` 逐项比较 1,376 个返回值，原有投影全部相同。此接收视图没有模拟网络分包、订阅者交错、确认重发或真实录制器。
+
+- 〔观测〕[冻结和评分](../tools/prefire_delayed.py)逐次截断至进入计算的记录，复算请求并绑定本局累计输入。预测进程看不到文件名、窗号、评分时钟和同批结果。先落盘 1,089 组预测，再用另一进程核对完整[预测与评分摘要](../fixtures/prefire_delayed.json)。评分要求执行期射手、顺序和输入文本一致，以 §739 的 `T` 平移，逐支排除跨越 `u32` 上界的情形。这里预测了相对排期，未预测绝对时钟。
+- 〔观测〕1 批没有执行段，8 批无发射。1,080 个非空批中，18 批缺退出状态，3 批夹有外部状态变动，560 批双方都无目标事件。余 499 批按**完整顺序、刻、负载和次数**比较。死亡键含实体号与存活值，挖洞键含两个圆心分量与半径的双精度位型，保留正负零。只在另列的首次诊断中，按窗内第一次出现的完整负载取一条。未删除原序列中的重复。
+
+| 比较对象 | 计分批 | 原始输出完整相同，control / weighted | 接收视图完整相同 | 接收视图仅比首次 |
+|---|---:|---:|---:|---:|
+| 死亡 | 363 | 181 / 181 | 181 / 181 | 363 / 363 |
+| 挖洞 | 294 | 100 / 101 | 138 / 139 | 271 / 275 |
+| 合并 | 499 | 186 / 186 | 216 / 215 | 476 / 480 |
+
+〔观测〕连接 §739 的 1,080 行后，两支的相对排期、事件种类、死亡目标和次序均与按期排序的三轴队列一致，原始负载分别有 7、13 窗不同。499 批中，按首次通知比，三轴排期的完整负载命中 399 批，两支未经接收的输出命中 404、406 批。两支接收视图都命中 475 批，仅 control 命中 1 批，仅 weighted 命中 5 批，均失配 18 批。275 批实录有重复。保留重复后，只有 control 独中的 1 批仍为单支命中。首次诊断多对四批并未改善完整记录。
+
+〔未知〕仅凭这些差异不能指定每局的开局、运行库或确认抵达时刻。§734–736 的受控原件能产生重复，仍须在每份录像内部用一致的订阅顺序和实际批次约束复核。不得将首次成绩并入三轴或 §286 的预测分。
+
+```bash
+F="$OUT/frozen.jsonl"
+"$P" -B re/tools/prefire_delayed.py --snapshot "$R" --predictions "$F" --binary "$B/prefire"
+"$P" -B re/tools/prefire_delayed.py --snapshot "$R" --predictions "$F" \
+  --grade "$OUT/report.jsonl" --check --queue-details "$OUT/joined.jsonl"
+```
+
+〔观测〕第一条也可带 `--control "$OLD_PREFIRE"` 比较改动前的同配置程序。省略 `--check` 只作探索。将一条接收视图替换后连同行摘要一起重算，整份预测摘要仍会拒绝。删掉排期明细末行也会在写评分文件前失败。
+
+## 741. 旧式符号下的录制与播放对照
+
+〔观测〕§733 和 §737 使用的三份玩家库之外，再加一份 rustc 1.96.0 的 Linux 玩家库，保留默认的旧式符号。四份都从 `3e47f1ed` 的玩家源码构建。旧式符号中不同的泛型实例可同名，不能依符号表先后任选一个。[录制探针](../tools/room_recorder_pair.py)核对 22 个已注册的模块、19 个弱查询结果与借用计数。连接模块要求连接和断开两条调用边各指向同一查询。另以录制函数内的实际调用锁定插入实例。[反例](../tools/legacy_replay_controls.py)颠倒符号顺序后仍得到相同结果，另有 20 个破坏性输入被拒绝。
+
+〔观测〕四份库分别重跑 §733–737 的房间、录制、生命、双发挖洞与播放实验。每库的四段录制和五组播放对照共查 144 个边界，判胜和检查点结果仍与原件相符。旧式符号解析只扩展本地工具的适用范围，没有据此认定所有工具、客户端渲染或历史回放已经通过。
+
+```bash
+# 向 §733 的 L 数组追加旧式符号版本，然后重跑该节的五条命令和 §737。
+L+=(--player "$LEGACY_SO")
+"$P" -B re/tools/legacy_replay_controls.py --check --player "$LEGACY_SO"
+"$P" -B re/tools/replay_window_playback.py --check "${L[@]}"
+```

@@ -23,7 +23,8 @@ from game_client_oracle import HIGH
 from linux_oracle import LinuxOracle, REF_DIR, SHA256, emu
 from player_machine import DI, SI, SP, XMM0, player_elf_machines
 from result_authority import frames
-from result_authority_player import BuiltPeer, OriginalPeer, return_sites, subscriber_maps
+from room_recorder_pair import RecorderPeer
+from result_authority_player import OriginalPeer, return_sites, subscriber_maps
 from room_recorder_pair import files
 from server_connection_oracle import frame
 
@@ -89,7 +90,7 @@ def pending(m, obstacle):
 def connect(path, seed):
     gc.collect()
     if path:
-        m = BuiltPeer(path, seed)
+        m = RecorderPeer(path, seed)
         m.pc, m.remote_pc = m.next_tick, m.remote
         obstacle = m.managers[12]
     else:

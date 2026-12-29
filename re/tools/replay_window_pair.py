@@ -25,7 +25,8 @@ from match_late_input import FD, PLAYERS, edit, pending, phase, submit, values
 from player_machine import DI, SI, player_elf_machines
 from replay_storage_pair import linux_sites, player_sites
 from result_authority import frames
-from result_authority_player import BuiltPeer, BuiltRoom, OriginalPeer, OriginalRoom
+from room_recorder_pair import RecorderPeer, RecorderRoom
+from result_authority_player import OriginalPeer, OriginalRoom
 from room_recorder_pair import files, Slots
 from server_connection_oracle import V4, V6, frame
 from turn_missing_team import HELLO, GO
@@ -49,7 +50,7 @@ DEADLINE = {"single": [96], "partial": [92], "none": [96, 92]}
 C, S, X, E = "CalculatingResults", "SynchronizingResults", "ExecutingResults", "EndingGame"
 
 
-class Candidate(BuiltRoom):
+class Candidate(RecorderRoom):
     """Permit a clean EOF only on the first peer's stream."""
 
     def host(self, u, name):
@@ -198,7 +199,7 @@ def replay(path, mode, rows):
     seed = 2 if mode == "seed" else 1
     sources = []
     if path:
-        m = BuiltPeer(path, seed)
+        m = RecorderPeer(path, seed)
         m.pc, m.remote_pc = m.next_tick, m.remote
 
         def watch(u, *_):

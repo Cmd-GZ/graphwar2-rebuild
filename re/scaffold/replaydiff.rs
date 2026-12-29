@@ -1603,6 +1603,16 @@ impl Predictor {
     /// 单发批的行为**逐位不变**（`fire(f)` ≡ `fire_batch(&[f])`），所以这条分支只影响
     /// `shots ≥ 2` 的批。`--drive batch` 走的是 `Match` 的另一套接线，不受影响。
     pub fn predict(&mut self, batch: &Batch, obs_start_tick: i64) -> BatchPrediction {
+        self.predict_with_ticks(batch, obs_start_tick, |_, _| {})
+    }
+
+    /// Observe actual manager outputs as they are drained, including empty buckets.
+    pub fn predict_with_ticks(
+        &mut self,
+        batch: &Batch,
+        obs_start_tick: i64,
+        mut observe: impl FnMut(u32, &[String]),
+    ) -> BatchPrediction {
         for change in self.updates.before(batch.start) {
             change.apply(&mut self.model, true);
         }
@@ -1668,7 +1678,8 @@ impl Predictor {
                 let mut tick = execution_tick;
                 while tick != end {
                     tick = tick.wrapping_add(1);
-                    self.model.tick(i64::from(tick));
+                    let messages = self.model.tick(i64::from(tick));
+                    observe(tick, &messages);
                 }
             }
         }

@@ -9,6 +9,7 @@
 //! cargo run --release --example replay_attrib -- \
 //!     --dir <语料> --drive fire|batch|conv --policy default|strict --json out.jsonl [--recording]
 //!
+//!   --queues <新文件>  同时指定 --json 时两者均须为新文件。另存所选驱动各计分批的原始排期序列，含空序列。
 //!   --drive fire   `replaydiff::Predictor`（**批内 ≥2 发**一次 `Match::fire_batch`，单发批仍
 //!                  走 `Match::fire`）—— 与 `replay_diff` 逐位同口径。2026-11-08 起口径变了，
 //!                  见 `docs/06-verification.md` (6-39)
@@ -28,6 +29,9 @@
 //!   （`tools/bit_exact_attrib.py --check-baseline` 会核对）；
 //! * 额外只多导三样**比较器内部已经算过、但没写进 JSON 的东西**：投影后的种类序列、
 //!   逐条 diff 的数值幅度、延迟段的两组集合。
+#[path = "support/queue_trace.rs"]
+mod queue_trace;
+
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
 use gw2_rebuild::_scaffold::recording::{recording_views, PlacementPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
@@ -36,7 +40,6 @@ use gw2_rebuild::_scaffold::replaydiff::{
 };
 use gw2_rebuild::_scaffold::offline_match::Submission;
 use gw2_rebuild::graphwar_mode_manager::FunctionMode;
-use std::io::Write;
 
 fn kind_of(m: &Msg) -> String {
     if m.kind == "EffectInfo" {
@@ -137,6 +140,7 @@ fn main() {
     let mut max_diffs = 16usize;
     let mut drive = "fire".to_string();
     let mut policy_kind = "default".to_string();
+    let mut queue_path = None;
     let mut json_out: Option<std::path::PathBuf> = None;
     let mut recording = false;
 
@@ -154,6 +158,7 @@ fn main() {
                 policy_kind = args.next().expect("--policy 需要值");
                 assert!(policy_kind == "default" || policy_kind == "strict", "--policy 只认 default|strict");
             }
+            "--queues" => queue_path = Some(args.next().expect("--queues 需要值")),
             "--json" => json_out = Some(args.next().expect("--json 需要值").into()),
             "--recording" => recording = true,
             other => {
@@ -177,10 +182,8 @@ fn main() {
     names.sort();
     names.truncate(limit);
 
-    let mut sink: Box<dyn Write> = match &json_out {
-        Some(p) => Box::new(std::io::BufWriter::new(std::fs::File::create(p).expect("--json 打不开"))),
-        None => Box::new(std::io::stdout()),
-    };
+    let (mut sink, mut queues) =
+        queue_trace::outputs(json_out.as_deref(), queue_path.as_deref(), &drive, &policy_kind);
 
     let mut files_ok = 0usize;
     let mut files_excluded = 0usize;
@@ -329,6 +332,8 @@ fn main() {
                     for w in &wire {
                         if let Ok(m) = Msg::parse_wire(w) {
                             all.push(m);
+                        } else if queues.is_some() {
+                            panic!("{name} #{idx}: invalid predicted wire data");
                         }
                     }
                 }
@@ -337,6 +342,10 @@ fn main() {
                 Vec::new()
             };
 
+            if let Some(trace) = &mut queues {
+                assert_eq!(invalid, 0, "{name} #{idx}: invalid predicted wire data");
+                trace.record(&name, idx, tick, &ours);
+            }
             let mode = if let Some(predictor) = &pred_fire {
                 predictor.function_mode()
             } else if let Some(model) = &model_batch {

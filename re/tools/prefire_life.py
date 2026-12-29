@@ -23,7 +23,8 @@ from player_machine import player_elf_machines
 from prefire_continuous import StreamRoom, plan, sender
 from prefire_math import HOST_SHA, IMPORTS, TWO, Math, frame, ph, team
 from result_authority import frames
-from result_authority_player import BuiltPeer, OriginalPeer, subscriber_maps
+from room_recorder_pair import RecorderPeer
+from result_authority_player import OriginalPeer, subscriber_maps
 from room_recorder_pair import files
 from unicorn import UC_HOOK_CODE
 from unicorn import x86_const as x
@@ -174,7 +175,7 @@ def watch(vm, path):
 def receive(path, seed, when):
     gc.collect()
     if path:
-        m = BuiltPeer(path, seed)
+        m = RecorderPeer(path, seed)
         m.pc, m.remote_pc = m.next_tick, m.remote
 
         def observe(u, *_):

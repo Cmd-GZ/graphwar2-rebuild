@@ -9,6 +9,7 @@ No client writes are looped back. Godot files and clocks are in-memory.
 import argparse
 import gc
 import gzip
+from functools import cached_property
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -18,10 +19,13 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 from function_fire_batches import install
 from game_client_oracle import HIGH
-from history_recording_pair import History
+from history_recording_pair import History, REGISTRY, RoomSymbols, arm_owner
+from legacy_manager_sites import legacy_manager
+from legacy_room import HANDLER, RequestRoom, called
 from linux_oracle import LinuxOracle, REF_DIR, SHA256, emu
 from match_late_input import FD, PLAYERS, edit, phase, submit, values
-from player_machine import DI, SI, IP, DX, player_elf_machines, rustc_196
+from module_registration import INSERT, RECORDER
+from player_machine import DI, SI, IP, DX, TCP_HANDLER, player_elf_machines, rustc_196
 from replay_storage_pair import linux_sites, player_sites
 from result_authority import frames
 from result_authority_player import BuiltPeer, BuiltRoom, OriginalPeer, OriginalRoom
@@ -59,8 +63,85 @@ def requests(skip):
     return script
 
 
+class RecorderRoom(RequestRoom):
+    # Use the existing legacy resolver without permitting extra socket operations.
+    host = BuiltRoom.host
+
+
+class RecorderSymbols:
+    """Resolve erased type arguments against the actual client and call sites."""
+
+    @cached_property
+    def legacy(self):
+        self.names = self.symbols
+        return legacy_manager(self, "graphwar_game_client::GraphwarGameClient")
+
+    def pick(self, key):
+        if not self.legacy:
+            return super().pick(key)
+        if key == "::GraphwarClientConnectionHandler<std::net::tcp::TcpStream>>::tick":
+            return self.one(arm_owner("GraphwarClientConnectionHandler") + "<S>::tick")
+        if key == (HANDLER, HANDLER.replace("<std::", "<&mut std::")):
+            key = HANDLER
+        return RoomSymbols.pick(self, key)
+
+    def one(self, key):
+        if self.legacy and key == INSERT:
+            return called(
+                self, self.pick(RECORDER), "hashbrown::map::HashMap<K,V,S,A>::insert", 1
+            )
+        return super().one(key)
+
+    @cached_property
+    def owners(self):
+        return RoomSymbols.legacy_module_types(self)
+
+    @cached_property
+    def weak(self):
+        # The server and client share getter symbols. Only installed Rc values
+        # can satisfy a lookup. Release just the probe's temporary clone.
+        found = {}
+        registry = self.rq(self.modules)
+        assert self.rq(registry + 16) == 0
+        for pc in self.sites(REGISTRY + "::get_module_wk"):
+            rc = self.invoke(pc, self.modules)
+            assert self.rq(registry + 16) == 0
+            if rc:
+                owner = self.owners[rc]
+                assert owner not in found and self.rq(rc) == 2, ("weak lookup", owner)
+                found[owner] = rc + 24
+                self.wr(rc, pack("<Q", 1))
+        return found
+
+    def manager(self, slug):
+        if not self.legacy:
+            return super().manager(slug)
+        return self.weak["Graphwar" + "".join(w.title() for w in slug.split("_"))]
+
+    def registered_module(self, module, client=None):
+        if not self.legacy:
+            return super().registered_module(module, client)
+        assert module == TCP_HANDLER and client == self.client
+        owner = arm_owner("GraphwarGameClient") + "::"
+        get = called(self, self.one(owner + "connect"), owner + "get_module", 1)
+        assert get == called(
+            self, self.one(owner + "disconnect"), owner + "get_module", 1
+        ), "different connection getters"
+        registry = self.rq(self.modules)
+        assert self.rq(registry + 16) == 0
+        rc = self.invoke(get, client)
+        assert self.rq(registry + 16) == 0 and rc and self.rq(rc) == 2
+        assert self.owners[rc] == "GraphwarClientConnectionHandler", "wrong TCP owner"
+        self.wr(rc, pack("<Q", 1))
+        return rc + 24
+
+
+class RecorderPeer(RecorderSymbols, BuiltPeer):
+    """Preserve the TCP receiver and the synthetic input stream."""
+
+
 def room(path, skip):
-    m = BuiltRoom(path, 78901) if path else OriginalRoom(78901)
+    m = RecorderRoom(path, 78901) if path else OriginalRoom(78901)
     script = requests(skip)
     traces = []
     if not path:
@@ -250,7 +331,7 @@ class Tap(History):
 
 def peer(path, skip, wire):
     if path:
-        m = BuiltPeer(path, 77)
+        m = RecorderPeer(path, 77)
         m.pc, m.remote_pc = m.next_tick, m.remote
 
         def observe(u, *_):

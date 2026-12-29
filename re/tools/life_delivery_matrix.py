@@ -22,7 +22,8 @@ from linux_oracle import LinuxOracle
 from player_machine import player_elf_machines
 from prefire_life import setup, watch
 from result_authority import frames
-from result_authority_player import BuiltPeer, OriginalPeer, subscriber_maps
+from room_recorder_pair import RecorderPeer
+from result_authority_player import OriginalPeer, subscriber_maps
 from room_recorder_pair import files
 from server_connection_oracle import frame
 
@@ -175,7 +176,7 @@ def state(m, life):
 
 def connect(path, seed):
     if path:
-        m = BuiltPeer(path, seed)
+        m = RecorderPeer(path, seed)
         m.pc, m.remote_pc = m.next_tick, m.remote
 
         def observe(u, *_):

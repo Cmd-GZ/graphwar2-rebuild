@@ -37,6 +37,9 @@ class Player(PlayerRoom):
         self.profile = self.new(200, 8)
         self.wr(self.profile, pack("<QQQ", 8, 1, 0) + b"".join(self.string(x) for x in PROFILE) + bytes(8))
 
+    def client_entry(self, frame, replay):
+        return client_process_entry(self)
+
     def host(self, u, name):
         if name == "clock_gettime":
             self.wr(u.reg_read(SI), pack("<QQ", *divmod(self.timer, 10**9)))
@@ -149,10 +152,12 @@ def inline_frame(m, watch, slot):
 
 
 class Run:
+    player_type = Player
+
     def __init__(self, rebuilt):
         self.rebuilt = rebuilt
         self.ns_none = 1_000_000_000 if not rebuilt or rustc_196(rebuilt) else 0xFFFFFFFF
-        self.m = m = Player(rebuilt) if rebuilt else ClientRuntime(12345, None, True)
+        self.m = m = self.player_type(rebuilt) if rebuilt else ClientRuntime(12345, None, True)
         self.commands = []
         self.injected = []
         self.ranges = []
@@ -176,11 +181,11 @@ class Run:
                     ("I", "inject_events"),
                 )
             }
-            watch["C"], self.client_receiver = client_process_entry(m)
+            self.frame = backend_process_entry(m)
+            watch["C"], self.client_receiver = m.client_entry(self.frame, watch["P"])
             # Check the permissions callback store and the video writer symbol.
             shift = player_shift(m, m.pick("::GraphwarRootNode>::request_permissions_result"))
             mode, slot = 0x204 + shift, 0x168 + shift
-            self.frame = backend_process_entry(m)
             if self.frame is None:
                 self.frame, self.frame_end, self.frame_root = inline_frame(m, watch, slot)
         else:

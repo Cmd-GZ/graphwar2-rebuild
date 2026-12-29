@@ -98,9 +98,6 @@ def backend_process_entry(image):
 
 def client_process_entry(image):
     """Locate the direct client loop and its receiver on Linux x86-64."""
-    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
-    from capstone.x86_const import X86_OP_MEM, X86_OP_REG, X86_REG_RDI, X86_REG_RSI
-
     direct = {pc for pc, n in image.symbols if n.endswith("::GraphwarGameClient>::process")}
     if not direct:
         direct = {
@@ -112,6 +109,14 @@ def client_process_entry(image):
         }
     _require(len(direct) == 1, ("no unique direct process() symbol", direct))
     [pc] = direct
+    return pc, client_process_receiver(image, pc)
+
+
+def client_process_receiver(image, pc):
+    """Identify the receiver of a resolved Linux client loop."""
+    from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+    from capstone.x86_const import X86_OP_MEM, X86_OP_REG, X86_REG_RDI, X86_REG_RSI
+
     # Both builds load client.modules (+64) in the entry block. An earlier
     # FrameTicks return shifted the receiver to RSI. Reject unknown layouts.
     cs = Cs(CS_ARCH_X86, CS_MODE_64)
@@ -129,7 +134,7 @@ def client_process_entry(image):
                 elif src.type == X86_OP_MEM:
                     mem = src.mem
                     if mem.disp == 64 and not mem.index and mem.base in bases:
-                        return pc, bases[mem.base]
+                        return bases[mem.base]
         for reg in ins.regs_access()[1]:
             bases.pop(reg, None)
         if alias is not None:

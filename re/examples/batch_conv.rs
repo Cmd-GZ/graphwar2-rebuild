@@ -6,6 +6,7 @@
 //! cargo run --release --offline --example batch_conv -- \
 //!     --dir <语料> --drive fire|batch|both --policy default|strict --json <out.jsonl>
 //!
+//!   --queues <新文件>  同时指定 --json 时两者均须为新文件。另存所选驱动各计分批的原始排期序列，含空序列，both 只存 batch。
 //!   --drive fire   逐发驱动：每发调一次 `ConvPredictor::fire`，把报文拼起来（= 接线**前**）
 //!   --drive batch  按批驱动：每批调一次 `ConvPredictor::fire_batch`（= 接线**后**，`docs/141` §3）
 //!   --drive both   两种都跑，逐批对照（默认）
@@ -21,12 +22,14 @@
 //!
 //! 输出格式与 `examples/replay_attrib.rs` 一致，所以 `tools/bit_exact_attrib.py --json <out>`
 //! 可以直接对**接线后**的产物做归因分桶（桶名含义见那个脚本头部表）。
+#[path = "support/queue_trace.rs"]
+mod queue_trace;
+
 use gw2_rebuild::_scaffold::diffconv::{strict_policy, ConvPredictor};
 use gw2_rebuild::_scaffold::replaydiff::{
     captured_execution_tick, class_name, compare_batch, project_observed, queued_deaths, split_batches,
     DiffClass, Inputs, Msg, Policy, Replay,
 };
-use std::io::Write;
 
 fn kind_of(m: &Msg) -> String {
     if m.kind == "EffectInfo" {
@@ -239,6 +242,7 @@ fn main() {
     let mut max_diffs = 16usize;
     let mut drive = "both".to_string();
     let mut policy_kind = "strict".to_string();
+    let mut queue_path = None;
     let mut json_out: Option<std::path::PathBuf> = None;
 
     let mut args = std::env::args().skip(1);
@@ -258,6 +262,7 @@ fn main() {
                 policy_kind = args.next().expect("--policy 需要值");
                 assert!(policy_kind == "default" || policy_kind == "strict", "--policy 只认 default|strict");
             }
+            "--queues" => queue_path = Some(args.next().expect("--queues 需要值")),
             "--json" => json_out = Some(args.next().expect("--json 需要值").into()),
             other => {
                 eprintln!("未知参数 {other}");
@@ -286,12 +291,8 @@ fn main() {
     names.sort();
     names.truncate(limit);
 
-    let mut sink: Box<dyn Write> = match &json_out {
-        Some(p) => Box::new(std::io::BufWriter::new(
-            std::fs::File::create(p).expect("--json 打不开"),
-        )),
-        None => Box::new(std::io::stdout()),
-    };
+    let (mut sink, mut queues) =
+        queue_trace::outputs(json_out.as_deref(), queue_path.as_deref(), &drive, &policy_kind);
 
     let mut tallies: [Tally; 2] = [Tally::default(), Tally::default()];
     // 逐批对照（只统计"两边判定不同"的批，用来回答"有没有变差的批次"）
@@ -419,6 +420,10 @@ fn main() {
                 let selected = if both { k == 1 } else { is_batch == json_batch };
                 verdicts.push(Some((v.kind_seq_ok, v.content_ok)));
                 if selected {
+                    if let Some(trace) = &mut queues {
+                        assert_eq!(invalid, 0, "{name} #{idx}: invalid predicted wire data");
+                        trace.record(&name, idx, tick, &ours);
+                    }
                     let obs_p = project_observed(&observed, &policy);
                     let our_p = project_ours(&ours, &policy);
                     let bm_equal = multiset(obs_p.iter().map(|m| normalize(m, &policy)).collect())
@@ -517,6 +522,7 @@ fn main() {
             }
         }
     }
+    sink.flush().expect("写出对拍结果失败");
     drop(sink);
 
     if both {
