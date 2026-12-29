@@ -50,17 +50,11 @@ impl GraphwarObstacleData {
     pub fn draw_circle(mask: &mut [u8], x: f64, y: f64, radius: f64, fill: u8) {
         let (px, py) = to_pixel(x, y);
         let r = (radius * 1000.0 / 50.0) as i32;
-        if r < 0 {
-            return;
-        }
         let inner_sq = r.wrapping_mul(r);
         let outer = r.wrapping_add(1);
         let outer_sq = outer.wrapping_mul(outer);
         let max_x = GRID_COLS as i32 - 1;
-        // Clamp row iteration to visible canvas bounds.
-        let first = (-r).max(py.saturating_neg());
-        let last = r.min((GRID_ROWS as i32 - 1).saturating_sub(py));
-        for dy in first..=last {
+        for dy in r.wrapping_neg()..=r {
             let row = py.saturating_add(dy);
             if (row as u32) >= GRID_ROWS as u32 {
                 continue;
@@ -69,7 +63,7 @@ impl GraphwarObstacleData {
             let dy_sq = dy.wrapping_mul(dy);
             let half = f64::from(inner_sq.wrapping_sub(dy_sq)).sqrt().floor() as i32;
             let edge = f64::from(outer_sq.wrapping_sub(dy_sq)).sqrt().ceil() as i32;
-            let left = px.saturating_sub(half).clamp(0, max_x) as usize;
+            let left = px.saturating_add(-half).clamp(0, max_x) as usize;
             let right = px.saturating_add(half).clamp(0, max_x) as usize;
             for col in left..=right {
                 mask[base + col] = fill;
