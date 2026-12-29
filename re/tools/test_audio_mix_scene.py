@@ -7,7 +7,9 @@ import unittest
 from unittest.mock import patch
 
 from audio_mix_scene import check_cleanup, read_counts, read_selftest, replay_text, run_scene
-from godot_audio_watch import HZ16, HZ44, ONE, route, stopped
+from godot_audio_watch import (
+    ENTER, STEP, HIGH, HZ16, HZ44, ONE, category, route, skip_arithmetic, special, stopped,
+)
 
 
 def sample(**changes):
@@ -15,6 +17,17 @@ def sample(**changes):
     if type(changes.get("other")) is int and changes["other"] > 0:
         stats["mode0_other"] = changes["other"]
     stats.update(changes)
+    for group, source in (("matched", "stored"), ("other", "mode0")):
+        output = stats.get("output_" + group, 0)
+        zero = stats.get("zero_rate_" + group, 0)
+        small = stats.get("zero_" + group, 0) - zero
+        custom = stats.get(source + "_" + group, 0) - output - zero - small
+        for name, count in (("output", output), ("zero", zero), ("small", small), ("custom", custom)):
+            if count:
+                stats.setdefault(f"pair_{group}_{source}_{name}", count)
+    for source in ("mode1", "changed"):
+        if n := stats.get(source + "_matched"):
+            stats.setdefault(f"pair_matched_{source}_custom", n)
     stats.setdefault("stops", 3 * (stats["matched"] + stats.get("other", 0)) + 7)
     return "MIX " + json.dumps(stats) + "\n"
 
@@ -28,6 +41,22 @@ SELFTEST 3 passed, 0 failed
 
 
 class MixCounts(unittest.TestCase):
+    def test_filter_only_unrelated_playbacks(self):
+        key = (3, 11, 9)
+        others = {(4, 11, 9), (3, 12, 9), (3, 11, 10)}
+        for pc, before, after in ((ENTER, {key}, set()), (STEP, set(), {key})):
+            self.assertTrue(skip_arithmetic(pc, key, False, others, set()))
+            with self.assertRaises(RuntimeError):
+                skip_arithmetic(pc, key, True, others, set())
+            for tagged in (True, False):
+                self.assertFalse(skip_arithmetic(pc, key, tagged, before, after))
+                with self.assertRaises(RuntimeError):
+                    skip_arithmetic(pc, key, tagged, after, before)
+                with self.assertRaises(RuntimeError):
+                    skip_arithmetic(pc, key, tagged, {key}, {key})
+        with self.assertRaises(RuntimeError):
+            skip_arithmetic(0, key, False, set(), set())
+
     def test_stopped_conversion_inputs_survive_the_child_summary(self):
         args = HZ16, False, 0x7FC01234, ONE, ONE, HZ44, 2, 0x7FC01234
         report = stopped("oversized", 1 << 63, args, 0x9C2000)
@@ -48,6 +77,41 @@ class MixCounts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 read_counts(log, True)
         self.assertEqual(read_counts(sample(), True)["matched"], 4)
+
+    def test_coincident_pairs_and_blocks_must_match_the_totals(self):
+        log = sample(other=1, zero_other=1, block512=5, residue=1)
+        self.assertEqual(read_counts(log, False)["pair_other_mode0_small"], 1)
+        for bad in (
+            log.replace("mode0_small", "mode1_small"),
+            log.replace("mode0_small", "mode0_zero"),
+            log.replace("mode0_small", "mode0_output"),
+            log.replace("mode0_small", "mode0_unknown"),
+            log.replace('"pair_other_mode0_small": 1', '"pair_other_mode0_small": false'),
+            sample(pair_matched_stored_custom=5),
+            sample(block512=5), sample(residue=5),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                read_counts(bad, False)
+
+    def test_rate_classes_require_the_corresponding_step(self):
+        for rate, result in (
+            (0, "zero"), (1 << 31, "zero"),
+            (1, "small"), (0xBF2C43FF, "small"),
+            (0x5F2C4400, "overflow"), (0x7F800000, "overflow"),
+        ):
+            self.assertEqual(category(rate, 0), result)
+            self.assertIsNone(category(rate, 23777))
+        for rate in (0x3F2C4400, 0xBF2C4400, 0x5F2C43FF, 0xDEAC43FF):
+            self.assertEqual(special(rate), (None, None))
+            self.assertIsNone(category(rate, 0))
+        for rate in (0x5EAC4400, 0xDEAC4400, 0xFF800000, 0x7F800001, 0xFFC01234):
+            self.assertEqual(special(rate)[1], HIGH)
+            self.assertIsNone(category(rate, 0))
+            self.assertIsNone(category(rate, HIGH))
+        self.assertEqual(category(HZ16, 23777), "custom")
+        self.assertEqual(category(HZ44, 65536), "output")
+        self.assertIsNone(category(HZ44, 23777))
+        self.assertIsNone(category(HZ16, 65536))
 
     def test_zero_steps_preserve_both_tag_and_zero_rate_observations(self):
         log = sample(other=1, zero_other=1, zero_matched=2, zero_rate_matched=1)

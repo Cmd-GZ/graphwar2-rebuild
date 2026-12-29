@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 
 from audio_frame_scene import PATHS, SCENE, check_ui, fixture
-from godot_audio_watch import MAX_STOPS
+from godot_audio_watch import CATEGORIES, MAX_STOPS, ROUTES
 from godot_expected import verify_godot_diagnostics
 from godot_pair import REPO_ROOT, isolated_home, pair
 from replay_start_scene import REPLAY_READY
@@ -122,10 +122,11 @@ def read_counts(log, held):
         raise ValueError("invalid mix record")
     required = {"pending", "matched", "set", "stops", "skip_enter", "skip_step"}
     groups = ("other", "matched")
-    routes = ("mode0", "mode1", "stored", "changed")
-    optional = {"other"} | {
+    pairs = {f"pair_{group}_{source}_{kind}"
+             for group in groups for source in ROUTES for kind in CATEGORIES}
+    optional = pairs | {"other", "block512", "residue"} | {
         f"{field}_{group}"
-        for field in ("zero", "output", "zero_rate", *routes)
+        for field in ("zero", "output", "zero_rate", *ROUTES)
         for group in groups
     }
     if not required <= stats.keys() or stats.keys() - required - optional:
@@ -141,13 +142,22 @@ def read_counts(log, held):
         or stats["stops"] != 3 * paired + stats["set"] + stats["skip_enter"] + stats["skip_step"]
     ):
         raise ValueError(f"incomplete or unexpected mix observations: {stats}")
+    if any(stats.get(field, 0) > paired for field in ("block512", "residue")):
+        raise ValueError(f"inconsistent block observations: {stats}")
     for group in groups:
-        if sum(stats.get(field + "_" + group, 0) for field in routes) != stats.get(group, 0):
-            raise ValueError(f"incomplete rate provenance: {stats}")
-        zeros = stats.get("zero_" + group, 0)
-        if stats.get("zero_rate_" + group, 0) > zeros or zeros + stats.get(
-            "output_" + group, 0
-        ) > stats.get(group, 0):
+        totals = {kind: 0 for kind in CATEGORIES}
+        for source in ROUTES:
+            row = {kind: stats.get(f"pair_{group}_{source}_{kind}", 0) for kind in CATEGORIES}
+            if sum(row.values()) != stats.get(f"{source}_{group}", 0):
+                raise ValueError(f"incomplete rate provenance: {stats}")
+            for kind, amount in row.items():
+                totals[kind] += amount
+        if (
+            sum(totals.values()) != stats.get(group, 0)
+            or totals["output"] != stats.get("output_" + group, 0)
+            or totals["zero"] != stats.get("zero_rate_" + group, 0)
+            or totals["zero"] + totals["small"] + totals["overflow"] != stats.get("zero_" + group, 0)
+        ):
             raise ValueError(f"inconsistent rate observations: {stats}")
     if held and (stats.get("other") or stats.get("zero_matched") or stats.get("output_matched")):
         raise ValueError(f"generator tag or step changed with retention: {stats}")

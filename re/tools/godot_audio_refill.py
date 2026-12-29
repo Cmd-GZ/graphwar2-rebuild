@@ -123,8 +123,10 @@ def check_driver(image):
     )
 
 
-def mix(image, rate, step, active, frames, *, fast):
+def mix(image, rate, step, active, frames, *, fast, start=RESIDUE):
+    check(0 <= start < UNIT, "initial phase")
     u = machine(image)
+    u.mem_write(PLAYBACK + 0x5C0, pack("<Q", start))
     u.mem_write(PLAYBACK + 0x5FC, bytes([active]))
     u.reg_write(R15, PLAYBACK)
     u.reg_write(R13, frames)
@@ -180,7 +182,7 @@ def mix(image, rate, step, active, frames, *, fast):
             returns.append(i)
         elif pc == 0x3AF4097:
             pos = word(u, PLAYBACK + 0x5C0)
-            total = RESIDUE + step * (i + 1)
+            total = start + step * (i + 1)
             check(
                 i == len(done) and pos == total % UNIT and sum(at) == total // UNIT,
                 ("progress", i, at[i], pos),
@@ -199,6 +201,36 @@ def mix(image, rate, step, active, frames, *, fast):
     return sum(at), sum(direct), done[-1]
 
 
+def residue_controls(image):
+    """Pass only phase between synthetic blocks, never a playback identity."""
+    for active in (0, 1):
+        pos = rounds = 0
+        for block in range(1, 17):
+            n, calls, pos = mix(image, 16000, 23777, active, 512, fast=False, start=pos)
+            rounds += calls
+            check(
+                n == calls and divmod(block * 512 * 23777, UNIT) == (rounds, pos),
+                "16 kHz block phase",
+            )
+            check((pos == RESIDUE) == (block == 16), "first matching block")
+        check(rounds == 23, "16 kHz total")
+        for word, expected, end in (
+            (0x451767C3, 3599, RESIDUE - 512),
+            (0x451767C4, 3600, RESIDUE),
+            (0x451767C5, 3600, RESIDUE),
+        ):
+            rate = unpack("<f", pack("<I", word))[0]
+            got = mix(image, rate, expected, active, 512, fast=False, start=0)
+            check(got == (0, 0, end), ("different one-block rate", word, got))
+        for rate, step, n in ((0, 0, 0), (44100, 65536, 4)):
+            got = mix(image, rate, step, active, 512, fast=False, start=pos)
+            check(got == (n, n, RESIDUE), "phase-preserving block")
+    print(
+        "Phase from zero: 16 x 512 at 16000 Hz or one block at either "
+        "0x451767c4 or 0x451767c5. Lower neighbor 0x451767c3 differs."
+    )
+
+
 def main():
     p = ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("--godot", required=True, type=Path)
@@ -208,6 +240,7 @@ def main():
     check(sha256(image).hexdigest() == SHA, "engine SHA")
     call_edges(a.godot, image)
     check_driver(image)
+    residue_controls(image)
     direct = 0
     for active in (0, 1):
         for n in (1, 2, 512):
