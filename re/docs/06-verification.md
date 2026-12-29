@@ -18966,3 +18966,79 @@ python re/tools/lan_tick_return.py --check --player "$p"
 ```
 
 〔未知〕原版源码的返回类型，以及哪一项编译或源码差异决定此处的尾跳。
+
+## 776. Windows 求值出错时写入哪一个运行库
+
+〔观测〕用 §544 的 Windows 2.0.60 原件（SHA-256 前缀 `ab490af66861`）复查 C-36。在同一 AMD 主机分别用离线 Windows 11 x64 客体（KVM，26300.10251，MSVCRT 7.0.26100.10248，UCRTBASE 10.0.26100.10248）和 Wine 11.23。每个玩家另起进程，与原件共处该进程。两边使用 Windows Python 3.14.11 和本地构建的 x87 控制库。
+
+〔观测〕[双运行库探针](../tools/windows_player_math.py)核实两个 `_errno()` 返回不同地址，并把 DLL 导入表中对应槽的实时值与系统导出作比较。每次单独调用一次递归求值器，读回两个线程局部值，同时检查词元消耗和控制字。最后恢复现场。原件的槽在 RVA `0x19c2038`，指向 MSVCRT。
+
+〔逐位〕每库 6 个输入 × 2 个控制字（`027f` 和 `037f`）× 3 组初值（`0/0`、`17713/22307`、`22307/17713`）。第二组先调玩家，其余先调原件。原件的 `ln(0)`、`pow(-1.5,1.25)`、`exp(720)` 分别只改 MSVCRT 为 34、33、34，返回 `fff0000000000000`、`fff8000000000000`、`7ff0000000000000`。三个正例把首参数换成 1.5，都保留两个初值。
+
+下表为两环境共同的 **252 对** 观测，按不同玩家去重。三项异常每库有 18 对。名称是构建标签，七库的递归调用入口均单独核对为 `Vec`。
+
+| 玩家 DLL（SHA-256 前缀） | 异常时被改写的单元 | 与原件的差异 |
+| --- | --- | --- |
+| `902ad380` 普通与录像 `60b6a0c58dd0`、`5b7a5336e070`，前一普通库 `10141bdcd90f` | 无，各自不导入 `_errno` | 每库 18 对 |
+| `1e893915` 无研究目录的 Windows 便携版 `0aba9d95902a` | 无，虽有 MSVCRT 导入槽 `0x1590180` | 18 对 |
+| 普通数学调用 `plain-os_ex`、`plain-portable`（`f117739b0fd9`、`5aa9a6f990c8`） | MSVCRT | 每库 0 对 |
+| `plain-slice`（`d41089e8aa92`） | UCRT | 18 对 |
+
+〔逐位〕另比两档各 30,106 个返回值，上表各库分别与同机原件相符。Windows 原件与历史表的差数同 §544，Wine 另有每档 `tan` 72 个、`log10` 66 个。单列全 UCRT 负例 `1531d6561f26`，Windows 下与同机原件相差 7,633 / 5,243 个，未混入错误码比较。
+
+〔观测〕用 `token_dispatch.py` 重查上表前两行中 `902ad380` 的两库与便携版，三组独立调用次数仍为 5、3、4。`plain-portable` 和原件均为 0、0、4。`windows_math_routes.py` 复查原件和五库的 30 条路径，交换提供方的负例被拒。仅看 DLL 导入表不能判定某项输入会写入该单元。
+
+在 Windows x64 上沿用 §544 的本地文件。`$p` 指一份玩家 DLL，按实际构建在 `unchanged`、`msvcrt`、`ucrt` 中指定预期，不能根据运行结果自动挑选。额外的全 UCRT 对照用 `--negative` 替代 `--errno-pair` 及其值。
+
+```powershell
+rustc --crate-type cdylib --edition=2021 --target x86_64-pc-windows-gnu -Copt-level=3 -Clinker=rust-lld.exe re/tests/support/windows_x87.rs -o x87_control.dll
+python -IB re/tools/windows_player_math.py --check --original game.dll --x87 x87_control.dll --player $p --errno-pair unchanged
+```
+
+〔未知〕其他游戏逻辑是否读取这些错误码。仍需限定编译器、链接器与实际导入路径，尚不能把某个普通调用构建的结果推广到所有 Windows 玩家。
+
+## 777. 同一个正态采样入口何时重抽
+
+〔观测〕在 Windows 原件的变异入口 `0x2f820`，按 `00..1f` 的 32 字节种子顺序执行。变异编号从 0 起。第 108 次的第二个正态采样在 `0x30647` 调 `0x49ba0`，返回到 `0x3064c`。`RCX` 指向 `(0,10.2)`，`RDX` 指向随机源指针。从第 1357 个 32 位字进入，用到 1361，变异结束时累计 1376。
+
+〔观测〕[调用现场](../tools/windows_mutation_frame.py)在 Unicorn 2.1.4 复用原始快照，并把相同抽样序列分别放在缓冲区偏移 13、0、58（单位为 32 位字）。两档控制字、四种抽数、四种现场共 32 次，核对结果、内存写入与消耗，未见导入或 TLS 访问。另在 §776 两个环境中[直接调用](../tools/windows_mutation_sample.py) DLL，三个偏移各重复两次，核对缓冲区边界和控制字。偏移 58 在多取两字时刚好用到缓冲区末尾。
+
+〔逐位〕原件与 12 份玩家的实调结果如下。除 §776 八库外还包括 §544 两库 `f244e0c39ac1`、`f4e66a208456`，以及 `b54888369aaa`、`93c3e746cecb`。第一行沿用真实种子产生的抽数，后三行仅替换从字 1359 开始的一个 `u64`。表中给出采样返回的 `f64` 位型。
+
+| 抽数 | 比较阈值 | 消耗的 32 位字 | 返回值 |
+| --- | --- | ---: | --- |
+| `1996b6a588df578e` | `3fe49fdc3915c1dc` | 4 | `c0231ddbda9c660b` |
+| `1396e6f7c759e800` | `3fe4a0dc877742b0` | 4 | `c0231ddbda9c660b` |
+| `1396e6f7c753e800` | `3fe4a0dc877742b1` | 4 | `c0231ddbda9c660b` |
+| `1396e6f7c74de800` | `3fe4a0dc877742b2` | 6 | `40233c2fcf61371e` |
+
+〔逐位〕另取未改动的 128 次变异中送入 `exp` 的七个实参，实调原件 `0x1375480`、MSVCRT 和 UCRT 的 `exp`。两档控制字共 42 行。Win11 两次及 Wine 一次输出完全一致，TSV SHA-256 为 `7958091467d7dec2a779c744c48d41fcf93513b3e8dd949b9e2c3b25ba94bfda`。上表第三行所测的实参 `bfdc19b4288433fa` 得 `3fe4a0dc877742b2`，故阈值小一位时接受，等于时重抽。
+
+```powershell
+python -IB re/tools/windows_mutation_exp.py --original game.dll --x87 x87_control.dll --out inputs.tsv
+python -IB re/tools/windows_mutation_sample.py --check --original game.dll --x87 x87_control.dll --player $p
+```
+
+使用新的输出路径。请将采集时的摘要独立保留。读取时校验每行的实参、位置、来源与结果区间，能拒绝不相干的行串换。相邻末位可能仍在相同区间内，需要另传摘要。摘要只校验文件，不能证明该文件来自哪个平台。
+
+## 778. 模拟器与实机在临界抽数上的分歧
+
+〔逐位〕[完整变异对照](../tools/windows_mutation_threshold.py)在 Unicorn 中执行 §777 的 13 个 PE。未替换抽数时，128 次均对上词元与累计耗字，最终 1,565 字。控制字 `037f` 下原件自身执行的 `exp` 有一项与 §777 采集值不同，第 108 次得 `3fe4a0dc877742b1`。原抽数阈值离得较远，两个结果都能通过。
+
+〔观测〕对每个入口检查 Rust 符号所属的 crate 和模块，对 `.text` 的文件映射部分去重。这 13 份均有不同代码段。负例仅在内存中更改原件的 COFF 时间戳，全库摘要随之改变，旧检查仍把它计为玩家。现按归属拒绝，保留玩家代码而只换头部也会被判为重复。
+
+〔观测〕在 `902ad380` 两库与原件的对照中，原件用 `XMM11` 在 `0x49d93` 作 `jbe`，普通玩家用 `XMM13` 在 `0x80453` 作 `ja`，录像玩家从 `0xb1a40` 调 `0xb1a60`，用 `XMM7` 在 `0xb1c58` 作 `jbe`。需同时识别阈值寄存器和分支方向。每个 PE 各错置一次寄存器和一次分支，26 项负例均被拒。
+
+〔逐位〕只改成 §777 第三行的临界抽数，`037f` 下的模拟原件和六库在 PE 内计算 `exp`，相等后重抽，整次变异累计到 1384 字。另六库在导入处代入所采 UCRT 返回值，累计到 1376 字。改给这六库宿主 `math.exp`，本组结论相同。向其余七库也代入原件的 Windows 实测返回值后，13 份均到 1376。整次变异的差额包括重抽改变的后续选择。
+
+〔推断〕本例在模拟器中的分歧可由这一次返回值解释。§777 的两种实调环境未见相同的跨库采样分歧。模拟替换只验证所设返回值的影响，未实调 Windows 中的整条变异链，也不代表其他控制字、种子或整局机器人选择。
+
+用本机的 Python 解释器（禁用 `-O`）、§777 的输出及其独立记录的摘要。`"$@"` 为要比较的玩家 DLL 列表。
+
+```sh
+python -B re/tools/windows_mutation_frame.py --check --iat-tsv inputs.tsv --iat-sha256 "$digest"
+python -B re/tools/windows_mutation_threshold.py --check --negative --iat-tsv inputs.tsv --iat-sha256 "$digest" --replay-local --player "$@"
+python -B re/tools/windows_mutation_threshold.py --check --negative --host-exp --player "$@"
+```
+
+〔未知〕历史录制机的浮点环境。C-12 与 C-36 继续单列。
